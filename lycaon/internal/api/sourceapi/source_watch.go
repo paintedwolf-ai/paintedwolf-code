@@ -26,35 +26,70 @@ func (s *Watch) ScheduleSourceWatch(parent context.Context, projectID string) {
 	s.scheduleSourceWatch(parent, projectID, true)
 }
 
+// ScheduleSourceWatchIfActive schedules workspace watching only when the
+// project is not parked, deferring admission if suspension or draining is in
+// flight.
+func (s *Watch) ScheduleSourceWatchIfActive(parent context.Context, projectID string) bool {
+	return s.scheduleSourceWatch(parent, projectID, false)
+}
+
+type watchStartOutcome int
+
+const (
+	watchStartOutcomeBound watchStartOutcome = iota
+	watchStartOutcomeGenerationStale
+	watchStartOutcomeReadFailed
+	watchStartOutcomeParkedOrSuspended
+	watchStartOutcomeProjectGone
+)
+
 func (s *Watch) scheduleSourceWatch(parent context.Context, projectID string, reactivate bool) bool {
 	if projectID == "" {
 		return false
 	}
-	p, err := s.ProjectRegistry.Get(parent, projectID)
-	if err != nil || p == nil {
-		if projectDefinitelyDeleted(err) {
-			s.retireProjectWatchLifecycle(projectID)
+	admission, epoch, parkCount := s.admitWatchStart(projectID, reactivate)
+	switch admission {
+	case watchStartRejected:
+		return false
+	case watchStartDeferred:
+		return true
+	case watchStartAdmitted, watchStartEpochChanged:
+	}
+	for {
+		p, err := s.ProjectRegistry.Get(parent, projectID)
+		if err != nil || p == nil {
+			if projectDefinitelyDeleted(err) {
+				s.retireProjectWatchLifecycle(projectID)
+			}
+			return false
 		}
-		return false
+		confirmed, confirmedEpoch, confirmedParkCount := s.confirmWatchStart(projectID, epoch, parkCount, reactivate)
+		switch confirmed {
+		case watchStartRejected:
+			return false
+		case watchStartDeferred:
+			return true
+		case watchStartEpochChanged:
+			if parent.Err() != nil {
+				return false
+			}
+			epoch = confirmedEpoch
+			parkCount = confirmedParkCount
+			continue
+		case watchStartAdmitted:
+		}
+		return s.enqueueSourceWatchForEpoch(parent, projectID, p.RootsGeneration, confirmedEpoch)
 	}
-	s.watchBindingMu.Lock()
-	if !reactivate && (s.watchStopped[projectID] || s.suspendedWatches[projectID] > 0) {
-		s.watchBindingMu.Unlock()
-		return false
-	}
-	if reactivate {
-		delete(s.watchStopped, projectID)
-	}
-	epoch := s.watchLifecycleEpoch[projectID]
-	s.watchBindingMu.Unlock()
+}
 
+func (s *Watch) enqueueSourceWatchForEpoch(parent context.Context, projectID string, requestedGeneration int, epoch uint64) bool {
 	s.sourceWatchMu.Lock()
 	if s.sourceWatchJobs == nil {
 		s.sourceWatchJobs = make(map[string]*sourceWatchJob)
 	}
 	if active := s.sourceWatchJobs[projectID]; active != nil {
-		if p.RootsGeneration > active.requestedGeneration {
-			active.requestedGeneration = p.RootsGeneration
+		if requestedGeneration > active.requestedGeneration {
+			active.requestedGeneration = requestedGeneration
 		}
 		if epoch > active.requestedEpoch {
 			active.requestedEpoch = epoch
@@ -63,7 +98,7 @@ func (s *Watch) scheduleSourceWatch(parent context.Context, projectID string, re
 		return true
 	}
 	job := &sourceWatchJob{
-		requestedGeneration: p.RootsGeneration,
+		requestedGeneration: requestedGeneration,
 		requestedEpoch:      epoch,
 	}
 	s.sourceWatchJobs[projectID] = job
@@ -72,15 +107,65 @@ func (s *Watch) scheduleSourceWatch(parent context.Context, projectID string, re
 		for {
 			s.sourceWatchMu.Lock()
 			attemptEpoch := job.requestedEpoch
+			attemptGeneration := job.requestedGeneration
 			s.sourceWatchMu.Unlock()
 
-			appliedGeneration, exists := s.ensureSourceWatchForEpoch(ctx, projectID, attemptEpoch)
-			s.sourceWatchMu.Lock()
-			settled := !exists || (job.requestedGeneration <= appliedGeneration && job.requestedEpoch <= attemptEpoch)
-			if settled {
-				delete(s.sourceWatchJobs, projectID)
+			appliedGeneration, outcome := s.ensureSourceWatchForEpoch(ctx, projectID, attemptEpoch)
+			var settled bool
+			switch outcome {
+			case watchStartOutcomeBound:
+				s.sourceWatchMu.Lock()
+				settled = job.requestedGeneration <= appliedGeneration && job.requestedEpoch <= attemptEpoch
+				if settled {
+					delete(s.sourceWatchJobs, projectID)
+				}
+				s.sourceWatchMu.Unlock()
+			case watchStartOutcomeGenerationStale:
+				if ctx.Err() != nil {
+					s.sourceWatchMu.Lock()
+					delete(s.sourceWatchJobs, projectID)
+					s.sourceWatchMu.Unlock()
+					return
+				}
+				if curEpoch, ok := s.activeWatchEpoch(projectID); ok && curEpoch > attemptEpoch {
+					s.sourceWatchMu.Lock()
+					if curEpoch > job.requestedEpoch {
+						job.requestedEpoch = curEpoch
+					}
+					s.sourceWatchMu.Unlock()
+				}
+			case watchStartOutcomeReadFailed:
+				s.sourceWatchMu.Lock()
+				settled = job.requestedGeneration <= attemptGeneration && job.requestedEpoch <= attemptEpoch
+				if settled {
+					delete(s.sourceWatchJobs, projectID)
+				}
+				s.sourceWatchMu.Unlock()
+			case watchStartOutcomeParkedOrSuspended:
+				if ctx.Err() == nil {
+					if curEpoch, ok := s.activeWatchEpoch(projectID); ok && curEpoch > attemptEpoch {
+						s.sourceWatchMu.Lock()
+						if curEpoch > job.requestedEpoch {
+							job.requestedEpoch = curEpoch
+						}
+						s.sourceWatchMu.Unlock()
+						continue
+					}
+				}
+				s.sourceWatchMu.Lock()
+				settled = job.requestedEpoch <= attemptEpoch
+				if settled {
+					delete(s.sourceWatchJobs, projectID)
+				}
+				s.sourceWatchMu.Unlock()
+			case watchStartOutcomeProjectGone:
+				s.sourceWatchMu.Lock()
+				settled = job.requestedEpoch <= attemptEpoch
+				if settled {
+					delete(s.sourceWatchJobs, projectID)
+				}
+				s.sourceWatchMu.Unlock()
 			}
-			s.sourceWatchMu.Unlock()
 			if settled {
 				return
 			}
@@ -119,56 +204,56 @@ func (s *Watch) ScheduleDegradedWatchRecovery(parent context.Context, p *project
 
 // Bind the watcher before the catalog walk begins.
 func (s *Watch) EnsureSourceWatch(ctx context.Context, projectID string) (int, bool) {
-	s.watchBindingMu.Lock()
-	if s.suspendedWatches[projectID] == 0 && !s.hasDrainingProjectWorkLocked(projectID) {
-		delete(s.watchStopped, projectID)
+	epoch, ok := s.activeWatchEpoch(projectID)
+	if !ok {
+		return 0, false
 	}
-	epoch := s.watchLifecycleEpoch[projectID]
-	s.watchBindingMu.Unlock()
-	return s.ensureSourceWatchForEpoch(ctx, projectID, epoch)
+	gen, outcome := s.ensureSourceWatchForEpoch(ctx, projectID, epoch)
+	return gen, outcome == watchStartOutcomeBound
 }
 
-func (s *Watch) ensureSourceWatchForEpoch(ctx context.Context, projectID string, attemptEpoch uint64) (int, bool) {
+func (s *Watch) ensureSourceWatchForEpoch(ctx context.Context, projectID string, attemptEpoch uint64) (int, watchStartOutcome) {
 	p, err := s.ProjectRegistry.Get(ctx, projectID)
 	if err != nil || p == nil {
 		s.clearProjectWatchCoverage(projectID)
 		if projectDefinitelyDeleted(err) {
 			s.retireProjectWatchLifecycle(projectID)
+			return 0, watchStartOutcomeProjectGone
 		}
-		return 0, false
+		return 0, watchStartOutcomeReadFailed
 	}
-	s.ensureWorkspaceWatchForEpoch(ctx, p, attemptEpoch)
+	_, outcome := s.ensureWorkspaceWatchForEpoch(ctx, p, attemptEpoch)
+	if outcome != watchStartOutcomeBound {
+		return 0, outcome
+	}
 	if s.StartCredentialIndex != nil {
 		s.StartCredentialIndex(projectID)
 	}
-	return p.RootsGeneration, true
+	return p.RootsGeneration, watchStartOutcomeBound
 }
 
 func (s *Watch) ensureWorkspaceWatch(ctx context.Context, p *project.Project) bool {
 	if p == nil {
 		return false
 	}
-	s.watchBindingMu.Lock()
-	if s.suspendedWatches[p.ID] > 0 || s.hasDrainingProjectWorkLocked(p.ID) {
-		s.watchBindingMu.Unlock()
+	epoch, ok := s.activeWatchEpoch(p.ID)
+	if !ok {
 		return false
 	}
-	delete(s.watchStopped, p.ID)
-	epoch := s.watchLifecycleEpoch[p.ID]
-	s.watchBindingMu.Unlock()
-	return s.ensureWorkspaceWatchForEpoch(ctx, p, epoch)
+	bound, _ := s.ensureWorkspaceWatchForEpoch(ctx, p, epoch)
+	return bound
 }
 
-func (s *Watch) ensureWorkspaceWatchForEpoch(ctx context.Context, p *project.Project, attemptEpoch uint64) bool {
+func (s *Watch) ensureWorkspaceWatchForEpoch(ctx context.Context, p *project.Project, attemptEpoch uint64) (bool, watchStartOutcome) {
 	ctx, finish, err := s.watchWork.Begin(ctx)
 	if err != nil {
-		return false
+		return false, watchStartOutcomeParkedOrSuspended
 	}
 	defer finish()
 	uncovered := uncoveredWorkspaceRoots(p)
-	bound, active, covState, boundGen := s.bindWorkspaceWatchForEpoch(ctx, p, attemptEpoch)
-	if !active {
-		return false
+	bound, outcome, covState, boundGen := s.bindWorkspaceWatchForEpoch(ctx, p, attemptEpoch)
+	if outcome != watchStartOutcomeBound {
+		return false, outcome
 	}
 	if bound {
 		resyncUncoveredRoots(ctx, uncovered)
@@ -178,7 +263,7 @@ func (s *Watch) ensureWorkspaceWatchForEpoch(ctx context.Context, p *project.Pro
 	s.publishWatchCoverageChangesForState(ctx, p, covState, boundGen)
 	s.seedSourceWatch(ctx, p, attemptEpoch)
 	s.publishWatchCoverageChangesForState(ctx, p, covState, boundGen)
-	return bound
+	return bound, watchStartOutcomeBound
 }
 
 type projectWatchCoverage struct {

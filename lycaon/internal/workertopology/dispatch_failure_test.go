@@ -201,11 +201,18 @@ func TestDispatchUnitStagesOutboxEventBeforeClaimAndRollsBackOnStagingFailure(t 
 	}
 
 	// 3. Outbox staging failure rolls back the entire DispatchUnit transaction.
+	notifiesBefore := outbox.notifies.Load()
 	outbox.failNext.Store(true)
 	_, err = f.rt.DispatchUnit(ctx, f.batch.ID, f.units[1].ID)
 	outbox.failNext.Store(false)
 	if err == nil {
 		t.Fatal("DispatchUnit succeeded despite outbox staging failure")
+	}
+	if got := outbox.notifies.Load(); got != notifiesBefore {
+		t.Fatalf("failed DispatchUnit notified outbox: notifies=%d, want %d", got, notifiesBefore)
+	}
+	if got := len(readWorkerEvents()); got != 1 {
+		t.Fatalf("worker outbox events after failed DispatchUnit = %d, want 1", got)
 	}
 	var jobCount, roundCount int
 	testutil.FailErr(t, "count worker jobs", f.sqlDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM worker_jobs`).Scan(&jobCount))

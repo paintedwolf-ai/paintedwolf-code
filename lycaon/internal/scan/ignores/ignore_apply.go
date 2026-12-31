@@ -49,12 +49,14 @@ func PartitionIgnored(
 // MatchedOn renders the entry's predicates in the ignore file's syntax.
 func (e IgnoreEntry) MatchedOn() string {
 	parts := make([]string, 0, 6)
+	if strings.TrimSpace(e.Path) != "" {
+		parts = append(parts, "path: "+e.Path)
+	}
 	add := func(key, value string) {
 		if value = strings.TrimSpace(value); value != "" {
 			parts = append(parts, key+": "+value)
 		}
 	}
-	add("path", e.Path)
 	add("kind", e.Kind)
 	add("scanner", e.Scanner)
 	add("rule", e.Rule)

@@ -7,6 +7,7 @@ import { sessionScope } from "../../notices/notice-scope.ts";
 import { NoticeReporterProvider } from "../../notices/notice-reporter.tsx";
 import { ensureSessionChrome } from "../../chat/session/session-chrome.ts";
 import { BlueprintReviewModal } from "../blueprint/BlueprintReviewModal.tsx";
+import { DenButton } from "../primitives/DenButton.tsx";
 import { useChatTabChrome } from "../../chat/composer/chat-tab-chrome.tsx";
 import { isPendingSessionId } from "../../chat/session/session-scope.ts";
 import { setChatTabRailBindings } from "../../chat/composer/chat-tab-rail-bindings.ts";
@@ -15,6 +16,7 @@ import { createChatTabsState } from "./chat-tabs.ts";
 import { createChatWorkflowState } from "./chat-workflow-state.ts";
 import { createQueueController } from "./queue-controller.ts";
 import { SessionRecoverDialog } from "../transcript/SessionRecoverDialog.tsx";
+import { announce } from "../../platform/interaction/announcer.tsx";
 import { createInvocationLiveToolRecording } from "../../chat/visual/invocation-live-tool-recording.ts";
 import type { ChatViewProps } from "./chat-view-props.ts";
 import { createChatViewActivity } from "./chat-view-activity.ts";
@@ -132,7 +134,11 @@ export function ChatView(props: ChatViewProps) {
   const { sendWithStreamFollow, sendPromptWithStreamFollow, hasPromptOwner } = composer;
 
   const recoveryState = createChatViewRecovery(props, { chatLive, sendWithStreamFollow, sendPromptWithStreamFollow, hasPromptOwner, setComposerRehydrate, setComposerRefocus });
-  const { recoverTarget, recoverBusy, recoverPreview, recoverPreviewLoading, setRecoverPreviewRevision, recoverError, committedRecovery, confirmRecovery, cancelRecovery } = recoveryState;
+  const { recoverTarget, recoverBusy, recoverPreview, recoverPreviewLoading, setRecoverPreviewRevision, canReplayRecovery, expiredRecovery, committedContinueOnly, replacesUnsentComposer, confirmWillSend, hasUnfinishedRewind, canDiscardRecovery, bannerKind, showUnfinishedBanner, recoverError, committedRecovery, confirmRecovery, cancelRecovery, discardRecovery, reopenRecovery } = recoveryState;
+  createEffect(bannerKind, (kind) => {
+    if (kind === "unfinished") announce("A rewind in this chat is unfinished.");
+    else if (kind === "expired") announce("A previous rewind may have been done; the message text cannot be brought back.");
+  });
 
   const gitBinding = createChatGitBinding({
     appStore: () => props.appStore,
@@ -224,6 +230,37 @@ export function ChatView(props: ChatViewProps) {
             runtime={transcript} workflow={workflow} blueprint={blueprint}
             recoveryState={recoveryState} sendWithStreamFollow={sendWithStreamFollow}
             connectedClient={connectedClient} chatNotices={chatNotices} surfaceActive={surfaceActive} />
+          <Show when={showUnfinishedBanner()}>
+            <div
+              class="den-chat-unfinished-rewind"
+              role="region"
+              aria-label={
+                bannerKind() === "running"
+                  ? "Rewind in progress"
+                  : bannerKind() === "reloading"
+                    ? "Reloading chat"
+                    : "Unfinished rewind"
+              }
+              data-testid="chat-unfinished-rewind-banner"
+            >
+              <span>
+                {bannerKind() === "running"
+                  ? "Rewinding this chat…"
+                  : bannerKind() === "reloading"
+                    ? "Reloading this chat…"
+                    : bannerKind() === "expired"
+                      ? "A previous rewind may have been done; the message text cannot be brought back."
+                      : "A rewind in this chat is unfinished."}
+              </span>
+              <DenButton
+                variant="link"
+                data-testid="chat-reopen-unfinished-rewind"
+                onClick={reopenRecovery}
+              >
+                Open rewind
+              </DenButton>
+            </div>
+          </Show>
           {composer.render()}
         </div>
 
@@ -232,6 +269,13 @@ export function ChatView(props: ChatViewProps) {
           busy={recoverBusy()}
           stopsLive={chatLive()}
           committed={Boolean(committedRecovery())}
+          expired={expiredRecovery()}
+          continueOnly={committedContinueOnly()}
+          canReplay={canReplayRecovery()}
+          replacesUnsentComposer={replacesUnsentComposer()}
+          confirmWillSend={confirmWillSend()}
+          canClose={hasUnfinishedRewind()}
+          canDiscard={canDiscardRecovery()}
           preview={recoverPreview()}
           roots={currentProject()?.roots}
           previewLoading={recoverPreviewLoading()}
@@ -239,6 +283,7 @@ export function ChatView(props: ChatViewProps) {
           error={recoverError()}
           onConfirm={() => void confirmRecovery()}
           onCancel={cancelRecovery}
+          onDiscard={discardRecovery}
         />
 
         <BlueprintReviewModal
@@ -248,11 +293,19 @@ export function ChatView(props: ChatViewProps) {
           blueprintName={blueprint.name()}
           error={blueprint.error()}
           warning={blueprint.warning()}
+          serverContent={blueprint.reviewServerContent()}
+          displayContent={blueprint.reviewDisplayContent()}
+          tasks={blueprint.reviewTasks()}
+          tasksError={blueprint.reviewTasksError()}
+          tasksMissing={blueprint.reviewTasksMissing()}
+          tasksLoading={blueprint.reviewTasksLoading()}
+          tasksStale={blueprint.reviewTasksStale()}
+          tasksStaleMessage={blueprint.reviewTasksStaleMessage()}
           projectId={props.projectId}
           appStore={props.appStore}
           roots={currentProject()?.roots ?? []}
           awaitingApproval={blueprint.awaitingApproval()}
-          canApprove={blueprint.canApprove()}
+          canApprove={blueprint.reviewCanApprove()}
           changed={blueprint.blueprintChangedWarning()}
           choiceTransitions={blueprint.choiceTransitions()}
           onClose={() => blueprint.closeReview()}

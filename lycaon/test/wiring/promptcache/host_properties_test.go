@@ -182,14 +182,14 @@ func (l *hostSendLedger) fail(format string, args ...any) {
 	l.errs = append(l.errs, fmt.Sprintf(format, args...))
 }
 
-// check asserts the adoption and append-only properties over every session
-// the cell sent for.
-func (l *hostSendLedger) check(t *testing.T, cellID string) {
-	t.Helper()
+// validate returns every violation of the adoption and append-only properties
+// recorded for the cell, or nil when all sessions satisfy them.
+func (l *hostSendLedger) validate(cellID string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	var violations []string
 	for _, e := range l.errs {
-		t.Errorf("%s: %s", cellID, e)
+		violations = append(violations, fmt.Sprintf("%s: %s", cellID, e))
 	}
 	bySession := map[string][]hostSend{}
 	var order []string
@@ -201,35 +201,54 @@ func (l *hostSendLedger) check(t *testing.T, cellID string) {
 	}
 	for _, sessID := range order {
 		sends := bySession[sessID]
-		checkGenerations(t, cellID, sessID, sends)
-		checkAppendOnly(t, cellID, sessID, sends)
+		violations = append(violations, checkGenerations(cellID, sessID, sends)...)
+		violations = append(violations, checkAppendOnly(cellID, sessID, sends)...)
 	}
+	if len(violations) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%s", strings.Join(violations, "\n"))
+}
+
+// check asserts the adoption and append-only properties over every session
+// the cell sent for, reporting failures on t and returning any violation error.
+func (l *hostSendLedger) check(t *testing.T, cellID string) error {
+	t.Helper()
+	err := l.validate(cellID)
+	if err != nil {
+		for _, line := range strings.Split(err.Error(), "\n") {
+			t.Errorf("%s", line)
+		}
+	}
+	return err
 }
 
 // checkGenerations is P3: within one boot, no request is built from an older
 // compaction generation than the session's previous request.
-func checkGenerations(t *testing.T, cellID, sessID string, sends []hostSend) {
-	t.Helper()
+func checkGenerations(cellID, sessID string, sends []hostSend) []string {
+	var out []string
 	for i := 1; i < len(sends); i++ {
 		prev, cur := sends[i-1], sends[i]
 		if prev.boot == cur.boot && cur.layout.Generation < prev.layout.Generation {
-			t.Errorf("%s session %s: send %d is built from generation %d after generation %d", cellID, sessID, i, cur.layout.Generation, prev.layout.Generation)
+			out = append(out, fmt.Sprintf("%s session %s: send %d is built from generation %d after generation %d", cellID, sessID, i, cur.layout.Generation, prev.layout.Generation))
 		}
 	}
+	return out
 }
 
 // P4 compares adjacent sends within the same session and boot.
-func checkAppendOnly(t *testing.T, cellID, sessID string, sends []hostSend) {
-	t.Helper()
+func checkAppendOnly(cellID, sessID string, sends []hostSend) []string {
+	var out []string
 	for i := 1; i < len(sends); i++ {
 		prev, cur := sends[i-1], sends[i]
 		if prev.boot != cur.boot {
 			continue
 		}
 		if err := validateAppendOnly(prev.layout, cur.layout); err != nil {
-			t.Errorf("%s session %s: send %d: %v (change %q, receipts %s)", cellID, sessID, i, err, cur.layout.Change, receiptKinds(cur.layout.Receipts))
+			out = append(out, fmt.Sprintf("%s session %s: send %d: %v (change %q, receipts %s)", cellID, sessID, i, err, cur.layout.Change, receiptKinds(cur.layout.Receipts)))
 		}
 	}
+	return out
 }
 
 func validateAppendOnly(previous, current sentLayout) error {
@@ -295,4 +314,29 @@ func receiptKinds(receipts []sentLayoutReceipt) string {
 		return "none"
 	}
 	return strings.Join(kinds, ",")
+}
+
+func TestHostSendLedgerCheckGenerationOrder(t *testing.T) {
+	t.Run("backward generation returns error", func(t *testing.T) {
+		ledger := newHostSendLedger(t, t.Name())
+		ledger.sends = []hostSend{
+			{boot: 1, session: "s1", layout: sentLayout{Generation: 2}},
+			{boot: 1, session: "s1", layout: sentLayout{Generation: 1}},
+		}
+		err := ledger.validate("fixture/cell")
+		if err == nil || !strings.Contains(err.Error(), "generation 1 after generation 2") {
+			t.Fatalf("validate backward generation = %v, want generation regression error", err)
+		}
+	})
+
+	t.Run("non-decreasing generation passes", func(t *testing.T) {
+		ledger := newHostSendLedger(t, t.Name())
+		ledger.sends = []hostSend{
+			{boot: 1, session: "s1", layout: sentLayout{Generation: 1}},
+			{boot: 1, session: "s1", layout: sentLayout{Generation: 2}},
+		}
+		if err := ledger.check(t, "fixture/cell"); err != nil {
+			t.Fatalf("check valid generations = %v, want nil", err)
+		}
+	})
 }

@@ -60,7 +60,7 @@ func candidate(data []byte) (*yaml.Node, bool, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	var root yaml.Node
 	if err := dec.Decode(&root); err != nil {
-		return nil, false, nil
+		return nil, false, nil //nolint:nilerr // Text that is not YAML is not a candidate document.
 	}
 	firstCandidate := isCandidateDoc(&root)
 	var extra yaml.Node

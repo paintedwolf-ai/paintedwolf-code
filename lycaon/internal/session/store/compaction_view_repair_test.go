@@ -1,9 +1,13 @@
 package store
 
 import (
+	"context"
+	"database/sql"
+	"errors"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -77,5 +81,35 @@ func TestDamagedCurrentFormatViewRejectedForCanonicalRebuild(t *testing.T) {
 	reopened := NewSQL(database)
 	if _, ok, err := reopened.Compaction.GetCompactionView(t.Context(), sess.ID); err != nil || ok {
 		t.Fatalf("damaged current-format view was accepted: ok=%v err=%v", ok, err)
+	}
+}
+
+type failOpeningMessageDBTX struct {
+	db.DBTX
+}
+
+func (f failOpeningMessageDBTX) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	if strings.Contains(query, "FROM session_source_turns WHERE session_id = ? AND turn = ?") {
+		cancelled, cancel := context.WithCancel(ctx)
+		cancel()
+		ctx = cancelled
+	}
+	return f.DBTX.QueryRowContext(ctx, query, args...)
+}
+
+func TestReadCurrentIntentRowTxPropagatesOpeningMessageQueryError(t *testing.T) {
+	database := testdbfixture.Open(t, "intent-query-err.db")
+	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
+	st := NewSQL(database)
+
+	sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	testutil.FailErr(t, "append user message", st.Transcript.AppendMessages(t.Context(), sess.ID,
+		api.Message{ID: "msg-user-1", Role: api.MessageRoleUser, Content: "hello"}))
+
+	qtx := db.New(failOpeningMessageDBTX{DBTX: database})
+	msg, err := readCurrentIntentRowTx(t.Context(), qtx, sess.ID, nil)
+	if !errors.Is(err, context.Canceled) || msg != nil {
+		t.Fatalf("readCurrentIntentRowTx = (%+v, %v), want (nil, context.Canceled)", msg, err)
 	}
 }

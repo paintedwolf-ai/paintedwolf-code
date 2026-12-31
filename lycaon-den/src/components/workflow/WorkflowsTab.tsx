@@ -109,6 +109,7 @@ export function WorkflowsTab(props: Props) {
           <section
             class="den-workflows-tab__zone den-workflows-tab__zone--active"
             data-testid="workflow-active-row"
+            data-workflow-run-id={run.id}
           >
             <button
               type="button"

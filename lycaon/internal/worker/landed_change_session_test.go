@@ -83,6 +83,22 @@ func TestInsertLandedChangeAccumulatesSessionPathDeltas(t *testing.T) {
 	if bound != 2 {
 		t.Fatalf("session scan bindings = %d, want 2", bound)
 	}
+	for _, tc := range []struct {
+		id          string
+		wantChanged string
+		wantDeleted string
+	}{
+		{id: "lc-1", wantChanged: `["a.go","b.go"]`, wantDeleted: `[]`},
+		{id: "lc-2", wantChanged: `["c.go"]`, wantDeleted: `["b.go"]`},
+	} {
+		var changedJSON, deletedJSON string
+		testutil.FailErr(t, "read landed_changes "+tc.id, sqlDB.QueryRowContext(ctx,
+			`SELECT changed_paths_json, deleted_paths_json FROM landed_changes WHERE id = ?`, tc.id).Scan(&changedJSON, &deletedJSON))
+		if changedJSON != tc.wantChanged || deletedJSON != tc.wantDeleted {
+			t.Fatalf("landed_changes %s = (changed=%s, deleted=%s), want (%s, %s)",
+				tc.id, changedJSON, deletedJSON, tc.wantChanged, tc.wantDeleted)
+		}
+	}
 }
 
 func heldPromotionBytes(files []api.FileEditSnapshot) int {

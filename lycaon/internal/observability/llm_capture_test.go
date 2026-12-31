@@ -89,6 +89,7 @@ func TestLogLLMRequestCapturesCommandGuidanceTemplatesAndFacts(t *testing.T) {
 				"reviews_confined_writes":  false,
 				"command_external_hidden":  false,
 			},
+			Error: "template missing",
 		},
 	}, nil, "")
 
@@ -99,7 +100,7 @@ func TestLogLLMRequestCapturesCommandGuidanceTemplatesAndFacts(t *testing.T) {
 	cg := rows[0].CommandGuidance
 	wantTemplates := []string{"tools/schemas/command.yaml", "partials/command-surface.md", "units/runner-operating-procedure.md"}
 	wantFacts := map[string]any{"profile_command_mutation": true, "reviews_confined_writes": false, "command_external_hidden": false}
-	if !reflect.DeepEqual(cg.Templates, wantTemplates) || !reflect.DeepEqual(cg.Facts, wantFacts) {
+	if !reflect.DeepEqual(cg.Templates, wantTemplates) || !reflect.DeepEqual(cg.Facts, wantFacts) || cg.Error != "template missing" {
 		t.Fatalf("command_guidance = %+v, want templates %v facts %v", cg, wantTemplates, wantFacts)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 )
 
@@ -52,10 +53,10 @@ func (b *batch) sql() {
 func (b *batch) push(ch byte) error {
 	b.read++
 	if b.read > sqlconn.MaxSQL*MaxStatements {
-		return fail(BudgetExceeded, "script exceeds input limit")
+		return reached(hardening.BoundScript, sqlconn.MaxSQL*MaxStatements)
 	}
 	if b.text.Len() >= sqlconn.MaxSQL {
-		return fail(BudgetExceeded, "statement exceeds SQL limit")
+		return reached(hardening.BoundStatement, sqlconn.MaxSQL)
 	}
 	b.text.WriteByte(ch)
 	b.bol = ch == '\n'

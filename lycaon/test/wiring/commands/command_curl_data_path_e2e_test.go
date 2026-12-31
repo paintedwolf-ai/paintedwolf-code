@@ -350,10 +350,28 @@ func TestCommandProgramCurlResultIngestionAndFileCustody(t *testing.T) {
 			t.Fatal("listener grant failed")
 		}
 
+		savedPath := filepath.Join(s.dir, "saved.txt")
 		_, err := s.h.Sessions.Manager.Submissions.Prompt(t.Context(), s.session, "step 1 download")
 		testutil.FailErr(t, "step 1 download", err)
+		if out := s.outcome(t, "program-1"); out.State != "completed" || out.Status != 0 {
+			t.Fatalf("step 1 download outcome = %+v", out)
+		}
+		afterDownload, err := os.ReadFile(savedPath)
+		testutil.FailErr(t, "read saved.txt after download", err)
+		if !strings.Contains(string(afterDownload), "line-1") {
+			t.Fatalf("saved.txt after download = %q, want line-1", string(afterDownload))
+		}
+
 		_, err = s.h.Sessions.Manager.Submissions.Prompt(t.Context(), s.session, "step 2 partial sed")
 		testutil.FailErr(t, "step 2 partial sed", err)
+		if out := s.outcome(t, "program-2"); out.State != "completed" || out.Status != 0 {
+			t.Fatalf("step 2 partial sed outcome = %+v", out)
+		}
+		afterPartial, err := os.ReadFile(savedPath)
+		testutil.FailErr(t, "read saved.txt after sed -i", err)
+		if !strings.Contains(string(afterPartial), "line-one") || strings.Contains(string(afterPartial), "line-1") {
+			t.Fatalf("saved.txt after sed -i = %q, want line-1 replaced with line-one", string(afterPartial))
+		}
 		evAfterPartial, err := s.h.Store.Evidence.LoadLedger(t.Context(), s.session)
 		testutil.FailErr(t, "LoadLedger after sed -i", err)
 		custodyAfterPartial := evidence.ExternalCustody(evAfterPartial, []string{"saved.txt"})
@@ -363,6 +381,14 @@ func TestCommandProgramCurlResultIngestionAndFileCustody(t *testing.T) {
 
 		_, err = s.h.Sessions.Manager.Submissions.Prompt(t.Context(), s.session, "step 3 full overwrite")
 		testutil.FailErr(t, "step 3 full overwrite", err)
+		if out := s.outcome(t, "program-3"); out.State != "completed" || out.Status != 0 {
+			t.Fatalf("step 3 full overwrite outcome = %+v", out)
+		}
+		afterOverwrite, err := os.ReadFile(savedPath)
+		testutil.FailErr(t, "read saved.txt after > overwrite", err)
+		if string(afterOverwrite) != "clean local replacement\n" {
+			t.Fatalf("saved.txt after overwrite = %q, want %q", string(afterOverwrite), "clean local replacement\n")
+		}
 		evAfterOverwrite, err := s.h.Store.Evidence.LoadLedger(t.Context(), s.session)
 		testutil.FailErr(t, "LoadLedger after > overwrite", err)
 		custodyAfterOverwrite := evidence.ExternalCustody(evAfterOverwrite, []string{"saved.txt"})
@@ -372,6 +398,9 @@ func TestCommandProgramCurlResultIngestionAndFileCustody(t *testing.T) {
 
 		_, err = s.h.Sessions.Manager.Submissions.Prompt(t.Context(), s.session, "step 4 cat after overwrite")
 		testutil.FailErr(t, "step 4 cat after overwrite", err)
+		if out := s.outcome(t, "program-4"); out.State != "completed" || out.Status != 0 || out.Stdout != "clean local replacement\n" {
+			t.Fatalf("step 4 cat outcome = %+v", out)
+		}
 		untrustedAfterCleanRead, err := store.NewSQL(s.h.DB).Evidence.SessionUntrustedContentResult(t.Context(), s.session)
 		testutil.FailErr(t, "SessionUntrustedContentResult after cat of overwritten file", err)
 		if untrustedAfterCleanRead {

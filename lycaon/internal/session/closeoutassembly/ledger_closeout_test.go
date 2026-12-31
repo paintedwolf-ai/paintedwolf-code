@@ -28,13 +28,13 @@ func TestAssembleFanoutCloseoutFromLegs(t *testing.T) {
 			key: "job-a", legID: "leg-a",
 			title: "auth",
 			brief: "Rate limiter added to login.",
-			cited: []api.CitationGroundingCitedEvidence{{Handle: "read#1", Path: "auth/login.go", Line: 12}},
+			cited: []api.CitationGroundingFinding{{Handle: "read#1", Path: "auth/login.go", Line: 12}},
 		},
 		{
 			key: "job-b", legID: "leg-b",
 			title: "billing",
 			brief: "Invoice totals now reconcile.",
-			cited: []api.CitationGroundingCitedEvidence{{Handle: "read#1", Path: "billing/invoice.go", Line: 40}},
+			cited: []api.CitationGroundingFinding{{Handle: "read#1", Path: "billing/invoice.go", Line: 40}},
 		},
 	}
 	ev := guidance.CloseoutEvidence{Ledger: evidence.AssembleLedger([]evidence.Record{
@@ -72,7 +72,7 @@ func TestAssembleFanoutCloseoutFromLegs(t *testing.T) {
 }
 
 func TestCoordinatorCitationFromLegNamespacesWorkerHandle(t *testing.T) {
-	got := coordinatorCitationFromLeg("leg-1", api.CitationGroundingCitedEvidence{
+	got := coordinatorCitationFromLeg("leg-1", api.CitationGroundingFinding{
 		Handle: "read#1",
 		Path:   "worker.go",
 		Line:   7,
@@ -106,7 +106,7 @@ func TestStructuredWorkerSummaryCloseoutPreservesPinnedReport(t *testing.T) {
 				AgentType:      "repo-researcher",
 				Status:         api.WorkerSummaryStatusComplete,
 				Envelope:       envelope,
-				Grounding: &api.CitationGrounding{Traced: true, CitedEvidence: []api.CitationGroundingCitedEvidence{{
+				Grounding: &api.CitationGrounding{Traced: true, Findings: []api.CitationGroundingFinding{{
 					Handle: "read#1", Path: "internal/session.go", Line: 1, Excerpt: "package session",
 				}}},
 			},
@@ -141,7 +141,7 @@ func TestLedgerFallbackDoesNotMarkStaleWorkerCitationTraced(t *testing.T) {
 	}})}
 	legs := []legCloseout{{
 		key: "job-1", legID: "leg-1", brief: "Surveyed the package.",
-		cited: []api.CitationGroundingCitedEvidence{{Handle: "read#99", Path: "phantom.go", Line: 1}},
+		cited: []api.CitationGroundingFinding{{Handle: "read#99", Path: "phantom.go", Line: 1}},
 	}}
 	report, grounding := assembleGroundedLedgerCloseout(
 		evidence.CitationRoots{}, "implement_synthesis", ev, legs, draftOf("Pinned report."), nil,

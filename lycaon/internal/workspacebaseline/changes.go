@@ -118,7 +118,8 @@ func overlayContent(info os.FileInfo) (bool, error) {
 	return !info.IsDir() && !kind.IsSpecial(), nil
 }
 
-// Time selects which bodies need comparison. An unpinned body cannot prove equality.
+// statChange compares pinned bodies, because a restored time hides an edit. An
+// unpinned body has nothing to compare with, so its time decides.
 func statChange(current branchEntry, before File) (ChangeKind, os.FileMode, error) {
 	after := current.info
 	if after != nil && after.IsDir() {
@@ -143,7 +144,11 @@ func statChange(current branchEntry, before File) (ChangeKind, os.FileMode, erro
 		if target != before.LinkTarget {
 			return ChangeModified, mode, nil
 		}
-	} else if after.ModTime().UnixNano() != before.MtimeNano {
+	} else if before.Opaque || before.SHA256 == "" {
+		if after.ModTime().UnixNano() != before.MtimeNano {
+			return ChangeModified, mode, nil
+		}
+	} else {
 		equal, err := matchesBody(current, before)
 		if err != nil {
 			return "", 0, err

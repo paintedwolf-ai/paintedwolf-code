@@ -1,5 +1,5 @@
 description: >-
-  The user answers through this tool. Parks until answered; one request at a time. Prefer choices.
+  Ask the user; parks until answered (one request at a time). Prefer choices.
 path_arguments: []
 schema:
   type: object
@@ -7,60 +7,58 @@ schema:
     prompt:
       type: string
       maxLength: 800
-      description: "One decision at a glance. Brief Markdown context is okay; use options for choices."
+      description: "Decision at a glance; brief Markdown ok, use options for choices."
     purpose:
       type: string
       enum: [clarify, review, compare]
       description: >-
-        Defaults to clarify without visuals, review with visuals. Use compare explicitly for 2–4
-        alternatives.
+        Defaults to clarify (review with visuals); set compare for 2–4 alternatives.
     response_type:
       type: string
       enum: [text, single_choice, multi_choice, secret]  # codegen:FeedbackResponseType
       description: >-
-        Defaults to text. Use secret for credentials; returns its variable and reference. For visuals, text
-        is open critique and single_choice supplies review or variant choices.
+        Defaults to text. secret returns variable/reference. With visuals: text=critique,
+        single_choice=review/variant choices.
     options:
       type: array
       maxItems: 6
       items: { type: string }
       description: >-
-        Prefer 2–4. The composer accepts off-menu replies; omit an Other option. Omit for text,
-        secret, and compare.
+        Prefer 2–4; omit Other (composer accepts free text) and omit for text/secret/compare.
     artifacts:
       type: array
       maxItems: 4
       items: { type: string }
       description: >-
-        Session visual UUIDs, evidence handles, or workspace images (.png, .jpg, .jpeg, .webp, .gif,
-        .svg). Review supplies Approve/Request changes/Reject; compare labels variants A–D.
+        Visual UUIDs, evidence handles, or images (.png/.jpg/.jpeg/.webp/.gif/.svg). review adds
+        Approve/Request changes/Reject; compare labels A–D.
     secret:
       type: object
-      description: "Secret request details."
+      description: "Secret request."
       properties:
         name:
           type: string
           minLength: 1
           maxLength: 80
-          description: "Name shown to the user."
+          description: "Display name."
         variable:
           type: string
           pattern: '^[A-Za-z_][A-Za-z0-9_]{0,63}$'
-          description: "Shell name to use it by, e.g. `DB_PASSWORD`."
+          description: "Shell variable, e.g. `DB_PASSWORD`."
         purpose:
           type: string
           maxLength: 240
-          description: "Why it is needed (required for project scope)."
+          description: "Reason (required for project scope)."
         scope:
           type: string
           enum: [chat, project]  # codegen:ManagedSecretScope
           default: chat
-          description: "Chat and its workers, or reuse across project chats."
+          description: "Chat subtree or project chats."
         agent_use_ttl_seconds:
           type: integer
           minimum: 0
           maximum: 31536000
-          description: "Seconds of agent access; 0 disables it. Humans can still reveal."
+          description: "Agent access seconds (0 disables; humans can reveal)."
       required: [name]
       additionalProperties: false
       allOf:

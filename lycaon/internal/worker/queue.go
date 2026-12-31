@@ -61,6 +61,7 @@ type WorkerQueue interface {
 	// gate and wakes claimers after it commits.
 	CommitStart(ctx context.Context, task api.WorkerTask, write func(tx *sql.Tx) error) error
 	InsertTaskTx(ctx context.Context, tx *sql.Tx, task api.WorkerTask) error
+	AnnounceTaskTx(ctx context.Context, tx *sql.Tx, jobID string) error
 	ClaimNext(ctx context.Context, req ClaimRequest) (*api.WorkerTask, error)
 	Complete(ctx context.Context, claimed *api.WorkerTask, result api.WorkerResult) (bool, error)
 	CompleteDelivered(ctx context.Context, claimed *api.WorkerTask, result api.WorkerResult) (bool, error)

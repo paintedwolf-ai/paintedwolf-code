@@ -325,11 +325,11 @@ func TestAReviewerInItsViewNeedsNoRecord(t *testing.T) {
 // result says so.
 func TestAFailedWorkersUnpublishedChangesGoToTheRecoveryFolder(t *testing.T) {
 	f := newEngineFixture(t)
+	f.losePublications()
 	task := f.claimMaterializedWorker()
 	f.giveParentSession(task)
 	testutil.FailErr(t, "read claim", f.database.QueryRowContext(t.Context(), `SELECT claim_token FROM worker_jobs WHERE id = ?`, task.ID).Scan(&task.ClaimToken))
 	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "unpromoted edit\n")
-	blockPublication(t, task.WorkspaceRoot)
 
 	won, err := f.engine.Queue.Fail(t.Context(), task, errors.New("provider failed"))
 	if err != nil || !won {

@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "secrets"))
 
 from checker import Grade
 import credential_discovery
+from host_route_stub import host_route
 import project_removal
 
 
@@ -31,6 +32,7 @@ class DiscoveryTests(unittest.TestCase):
                 project_count = [0]
 
                 def api(_app, path, _statuses, payload=None):
+                    path = host_route("GET" if payload is None else "POST", path)
                     if path == "/v1/projects":
                         project_count[0] += 1
                         directory = Path(payload["roots"][0]["path"])
@@ -91,6 +93,7 @@ class ProjectRemovalTests(unittest.TestCase):
             api_calls = {}
 
             def api(_app, path, statuses, body=None):
+                path = host_route("GET" if body is None else "POST", path)
                 if path.endswith("/secrets"):
                     if body is not None:
                         self.assertEqual(body["secret_value"], TOKENS["A"])
@@ -102,9 +105,12 @@ class ProjectRemovalTests(unittest.TestCase):
                     self.assertEqual(body["assessment_token"], "bound-to-assessment")
                     self.assertTrue(body["force"])
                     api_calls["operation"] = body["operation_id"]
+                    api_calls["digest"] = body.get("dependents_digest")
                     return {}
                 if "/removals/" in path:
                     self.assertTrue(path.endswith(api_calls["operation"]))
+                    if api_calls["digest"] != "open-note":
+                        return {"project_state": "retained", "failure_code": "root_busy", "dependents_digest": "open-note"}
                     return {"project_state": "deleted"}
                 if statuses == (404,):
                     return {"code": "not_found"}

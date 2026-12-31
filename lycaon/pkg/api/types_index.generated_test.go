@@ -89,6 +89,8 @@ var generatedDTOs = map[string]any{
 	"BlueprintListResponse":                 api.BlueprintListResponse{},
 	"BlueprintMeta":                         api.BlueprintMeta{},
 	"BlueprintSummary":                      api.BlueprintSummary{},
+	"BlueprintTask":                         api.BlueprintTask{},
+	"BlueprintTasksError":                   api.BlueprintTasksError{},
 	"BoardEvent":                            api.BoardEvent{},
 	"BoardForensicWorkers":                  api.BoardForensicWorkers{},
 	"BoardGitRepoLine":                      api.BoardGitRepoLine{},

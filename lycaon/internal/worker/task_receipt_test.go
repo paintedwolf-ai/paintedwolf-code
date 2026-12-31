@@ -87,8 +87,9 @@ func TestTaskToolReplaysReceiptAfterWorkflowMovedOn(t *testing.T) {
 	var a, b map[string]any
 	testutil.FailErr(t, "decode first", json.Unmarshal([]byte(first), &a))
 	testutil.FailErr(t, "decode replay", json.Unmarshal([]byte(replay), &b))
-	if a["job_id"] != b["job_id"] || bound != 1 {
-		t.Fatalf("replay created work: %s; %s; bound=%d", first, replay, bound)
+	name, _ := a["worker"].(string)
+	if name == "" || b["worker"] != name || bound != 1 {
+		t.Fatalf("replay created work or lost the worker: %s; %s; bound=%d", first, replay, bound)
 	}
 	args["workflow_work_id"] = "leg-2"
 	if _, err = reg.Run(t.Context(), "task", args, tctx); err == nil {
@@ -102,16 +103,9 @@ type endingQueue struct {
 	end func()
 }
 
-func (q endingQueue) EnqueueWithTx(
-	ctx context.Context,
-	projectID string,
-	task api.WorkerTask,
-	write func(ctx context.Context, prepared api.WorkerTask, hooks worker.TxJobHooks) (string, error),
-) (api.WorkerTask, error) {
-	return q.WorkerQueue.EnqueueWithTx(ctx, projectID, task, func(ctx context.Context, prepared api.WorkerTask, hooks worker.TxJobHooks) (string, error) {
-		q.end()
-		return write(ctx, prepared, hooks)
-	})
+func (q endingQueue) CommitStart(ctx context.Context, task api.WorkerTask, write func(tx *sql.Tx) error) error {
+	q.end()
+	return q.WorkerQueue.CommitStart(ctx, task, write)
 }
 
 // A run can end right before the atomic worker, job, and round transaction

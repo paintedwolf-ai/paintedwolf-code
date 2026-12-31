@@ -8,7 +8,7 @@ webE2e.describe("prompt", () => {
     const stage = liveChatStage(page);
     // The e2e fixture puts the manual model on auto-reply with this text.
     const reply = stage.getByTestId("transcript-article-assistant").last();
-    await expect(reply).toContainText("Harness reply.", { timeout: 90_000 });
+    await expect(reply.locator(".assistant-prose")).toContainText("Harness reply.", { timeout: 90_000 });
     await expect(reply).not.toHaveAttribute("aria-busy", /.*/, { timeout: 90_000 });
     await expect(stage.getByTestId("stop-coordinator")).toHaveCount(0);
     await expect(stage.getByTestId("thinking-indicator")).toHaveCount(0);

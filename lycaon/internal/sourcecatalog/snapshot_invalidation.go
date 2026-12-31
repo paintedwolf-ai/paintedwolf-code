@@ -130,6 +130,20 @@ func (c *Catalog) requestReconcile(projectID string, root Root, full bool) {
 	}
 }
 
+// requestRecheck asks for a whole-tree build once watch no longer vouches for
+// what the last one read, and reports whether it did.
+func (c *Catalog) requestRecheck(projectID string, root Root, watch repochange.WatchCoverage) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	rec := c.records[rootKey(projectID, root)]
+	if rec == nil || !watch.RevalidationDue(rec.sweptAt, c.now()) {
+		return false
+	}
+	rec.stale, rec.fullReconcile, rec.recheck = true, true, true
+	rec.dirtyPaths = nil
+	return true
+}
+
 func (c *Catalog) markRootStale(rootPath string, advanceRevision bool, paths ...string) string {
 	if c == nil {
 		return ""

@@ -156,7 +156,9 @@ func (a *ServeApp) Run(ctx context.Context) error {
 	startupReady := false
 	defer func() {
 		if !startupReady && a.startup != nil {
-			_ = a.startup.Failed("serve_failed")
+			if err := a.startup.Failed("serve_failed"); err != nil {
+				slog.WarnContext(ctx, "report startup failure failed", "error", err)
+			}
 		}
 	}()
 	if a.startup != nil {
@@ -224,8 +226,7 @@ func (a *ServeApp) Run(ctx context.Context) error {
 		sock, err := clisocket.Listen(ctx, a.projects, a.eventPub, models)
 		if err != nil {
 			slog.WarnContext(ctx, "cli socket unavailable", "err", err)
-		} else {
-			a.resources.setCLISocket(sock)
+		} else if a.resources.setCLISocket(sock) {
 			slog.InfoContext(ctx, "cli socket listening", "path", sock.Path())
 		}
 	}
@@ -236,12 +237,15 @@ func (a *ServeApp) Run(ctx context.Context) error {
 		}
 	}
 
-	a.resources.setHTTPServer(&http.Server{
+	if !a.resources.setHTTPServer(&http.Server{
 		Handler:           a.Server,
 		ConnContext:       descriptors.ConnectionContext,
 		IdleTimeout:       60 * time.Second,
 		ReadHeaderTimeout: 10 * time.Second,
-	})
+	}) {
+		_ = listener.Close()
+		return nil
+	}
 
 	errChan := make(chan error, 1)
 	go func() {

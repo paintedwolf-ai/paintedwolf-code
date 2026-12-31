@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -257,7 +258,7 @@ func (w *WorkerRows) Enter(ctx context.Context, c recordcommits.Commit, requests
 		}
 		start, err := decodeStart(r)
 		if err == nil {
-			err = w.queue.CheckStart(ctx, start.Task)
+			err = runstate.RefuseToolCall(toolcontract.ToolTask, w.queue.CheckStart(ctx, start.Task))
 		}
 		if err != nil {
 			leave()

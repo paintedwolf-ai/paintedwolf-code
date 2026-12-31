@@ -58,6 +58,11 @@ func TestByteFiltersNeverExcludeMatcherResults(t *testing.T) {
 			}
 		}
 	}
+	absentMatcher, compileErr := textsearch.Compile(t.Context(), textsearch.Spec{Dialect: textsearch.Fixed, Patterns: []string{"NeedlesThatDoNotExist"}}, limits)
+	testutil.FailErr(t, "compile absent pattern", compileErr)
+	if !index.CanPruneBytes(root, absentMatcher.Requirement(), entries[0], index.cache.versionOf(root, entries[0])) {
+		t.Fatal("byte filter failed to prune a file lacking the required fixed literal")
+	}
 }
 
 func TestCanonicalByteFiltersPreserveEveryByteSubstring(t *testing.T) {

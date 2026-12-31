@@ -11,7 +11,7 @@ var outputSpaceRoom = []invariants.Invariant{{
 		invariants.Func(toolOutputDir, "NewSpillRoom"),
 		invariants.Func(toolOutputDir, "newKeptRoom"),
 		invariants.Func(toolOutputDir, "Room.Grow"),
-		invariants.Func("internal/tools/native/textutil", "sorter.newRun"),
+		invariants.Func("internal/tools/native/textutil", "ExternalSort.newRun"),
 	},
 	Check: checkOutputSpaceRoom,
 }}
@@ -37,7 +37,7 @@ func checkOutputSpaceRoom(r *invariants.Run) {
 						seen++
 						return
 					}
-					if rule.method == "ReserveSpill" && f.Dir == "internal/tools/native/textutil" && owner == "sorter.newRun" {
+					if rule.method == "ReserveSpill" && f.Dir == "internal/tools/native/textutil" && owner == "ExternalSort.newRun" {
 						return
 					}
 				}

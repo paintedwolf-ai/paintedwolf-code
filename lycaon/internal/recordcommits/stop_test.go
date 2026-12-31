@@ -1,7 +1,9 @@
 package recordcommits_test
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -151,4 +153,55 @@ func TestValidateSeesWhatEarlierCommitsOwe(t *testing.T) {
 	testutil.FailErr(t, "stop", b.Store.Stop(t.Context(), []string{"s"}))
 	commit(b.Store.Begin("s", "last", "worker"), "five", atEnd("fourth"))
 	sees("after a stop")
+}
+
+// A record that was set aside for good is not owed to a later commit. One whose
+// requests cannot be read still is, and the service is told only that.
+func TestWhatIsSetAsideIsNotOwedAsARequest(t *testing.T) {
+	for name, c := range map[string]struct {
+		verdict    recordcommits.RootVerdict
+		apply      error
+		aside      recordcommits.SetAside
+		unreadable bool
+	}{
+		"root replaced":       {verdict: recordcommits.RootReplaced, aside: recordcommits.RootWasReplaced},
+		"prepared unreadable": {verdict: recordcommits.RootCommitted, apply: recordcommits.ErrPreparedUnreadable, aside: recordcommits.RequestsUnreadable, unreadable: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := recordcommitstest.New(t, "s")
+			b.Roots = scriptedRoot(func(context.Context) (recordcommits.RootVerdict, error) { return c.verdict, nil })
+			b.Open()
+			_, pending := prepare(t, b, "s", "earlier")
+			pending.Release()
+			b.Refuse = func(string, []recordrelations.WriteRequest) error { return c.apply }
+			testutil.FailErr(t, "recover", b.NewStore().Recover(t.Context(), "s"))
+			if want := []string{"prepared:" + string(c.aside)}; !slices.Equal(b.Unsettled(), want) {
+				t.Fatalf("unsettled %v, want %v", b.Unsettled(), want)
+			}
+			b.Refuse = nil
+			var owed recordcommits.Owed
+			b.Owed = func(_ string, o recordcommits.Owed) { owed = o }
+			call := b.Store.Begin("s", "next", "worker")
+			_, err := call.Commit(t.Context(), propose(t, call, "later"))
+			testutil.FailErr(t, "commit after it", err)
+			if len(owed.Requests) != 0 || owed.Unreadable != c.unreadable {
+				t.Fatalf("the later commit was told %+v", owed)
+			}
+		})
+	}
+}
+
+// Every user of one call counts the commits of an operation together.
+func TestUsersOfOneCallShareItsPositions(t *testing.T) {
+	b := recordcommitstest.New(t, "s")
+	first, second := b.Store.Begin("s", "call", "worker"), b.Store.Begin("s", "call", "worker")
+	for i, call := range []*recordcommits.Call{first, second, first} {
+		p, err := call.Propose(t.Context(), "op", finding(fmt.Sprintf("row %d", i)), recordcommits.Admission{})
+		testutil.FailErr(t, "propose", err)
+		_, err = call.Commit(t.Context(), p)
+		testutil.FailErr(t, "commit", err)
+	}
+	if got := b.Records("op"); got != 3 {
+		t.Fatalf("%d records, want 3", got)
+	}
 }

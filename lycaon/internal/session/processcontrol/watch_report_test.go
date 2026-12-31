@@ -2,6 +2,7 @@ package processcontrol
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -75,6 +76,8 @@ func TestWatchIntegrationRecordsCommandAndHeldSettlements(t *testing.T) {
 	service.Held = heldReg
 
 	releaseCh := make(chan struct{})
+	var closeRelease sync.Once
+	t.Cleanup(func() { closeRelease.Do(func() { close(releaseCh) }) })
 	out, err := heldReg.Run(t.Context(), heldcall.Spec{
 		DisplayTitle: "slow call",
 		ProjectID:    testdbseed.DefaultProjectID,
@@ -83,8 +86,11 @@ func TestWatchIntegrationRecordsCommandAndHeldSettlements(t *testing.T) {
 		Tool:         "read",
 		ArgsDigest:   "a=1",
 		Budget:       time.Millisecond,
-	}, func(context.Context) heldcall.Settled {
-		<-releaseCh
+	}, func(ctx context.Context) heldcall.Settled {
+		select {
+		case <-releaseCh:
+		case <-ctx.Done():
+		}
 		return heldcall.Settled{
 			Tool:    "read",
 			Content: "done",
@@ -104,8 +110,8 @@ func TestWatchIntegrationRecordsCommandAndHeldSettlements(t *testing.T) {
 	})
 	testutil.FailErr(t, "register held watch", err)
 
-	close(releaseCh)
-	<-settledCh
+	closeRelease.Do(func() { close(releaseCh) })
+	testutil.Receive(t, "held call settles", settledCh)
 
 	heldSnap, err := ws.Inspect(t.Context(), owner, heldWatch.Handle)
 	testutil.FailErr(t, "inspect held watch", err)

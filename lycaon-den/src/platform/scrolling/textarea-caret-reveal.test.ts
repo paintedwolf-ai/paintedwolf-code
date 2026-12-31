@@ -141,4 +141,51 @@ describe("revealTextareaCaret", () => {
 
     expect(revealSpan).toHaveBeenCalledWith(100 + 19 * LINE, 100 + 20 * LINE + 2 * PADDING);
   });
+
+  it("reveals a soft-wrapped caret in a narrow capped composer while leaving a wide one unshifted", () => {
+    const CHAR_WIDTH = 8;
+    const visualLineFor = (mirror: HTMLElement, before: string): number => {
+      const width = Number.parseFloat(mirror.style.width);
+      const wraps =
+        mirror.style.whiteSpace === "pre-wrap" &&
+        (mirror.style.overflowWrap === "break-word" || mirror.style.wordBreak === "break-word") &&
+        Number.isFinite(width) &&
+        width > 0;
+      const cols = wraps ? Math.max(1, Math.floor(width / CHAR_WIDTH)) : Number.POSITIVE_INFINITY;
+      let lines = 0;
+      for (const segment of before.split("\n")) {
+        lines += Math.max(1, Math.ceil((segment.length + 1) / cols));
+      }
+      return lines - 1;
+    };
+    vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (this: HTMLElement) {
+      const mirror = this.parentElement;
+      const before = this.previousSibling?.textContent ?? "";
+      return PADDING + (mirror ? visualLineFor(mirror, before) : 0) * LINE;
+    });
+
+    // A single long line with no hard newlines wraps onto many visual lines in a narrow composer.
+    const longLine = "word ".repeat(60).trim();
+    const narrow = composerFixture(longLine, { viewportHeight: 120, scrollTop: 0 });
+    narrow.textarea.style.width = "80px"; // 10 chars/line -> ~30 wrapped lines
+    const narrowHeight = 30 * LINE + 2 * PADDING;
+    Object.defineProperty(narrow.viewport, "scrollHeight", { configurable: true, value: narrowHeight });
+    narrow.textarea.getBoundingClientRect = () => rect(100 - narrow.viewport.scrollTop, narrowHeight);
+    narrow.textarea.setSelectionRange(longLine.length, longLine.length);
+
+    const measuredNarrow = measureTextareaCaretLine(narrow.textarea);
+    expect(measuredNarrow.top).toBeGreaterThan(PADDING + 20 * LINE);
+    revealTextareaCaret(narrow.textarea, narrow.viewport);
+    expect(narrow.viewport.scrollTop).toBeGreaterThan(0);
+    // After settlement the caret line and bottom padding fit inside the viewport.
+    expect(measuredNarrow.bottom + PADDING - narrow.viewport.scrollTop).toBeLessThanOrEqual(120);
+
+    // The same line in a wide composer stays on the first visual line and needs no scroll.
+    const wide = composerFixture(longLine, { viewportHeight: 120, scrollTop: 0 });
+    wide.textarea.style.width = "3200px";
+    wide.textarea.setSelectionRange(longLine.length, longLine.length);
+    expect(measureTextareaCaretLine(wide.textarea)).toEqual({ top: PADDING, bottom: PADDING + LINE });
+    revealTextareaCaret(wide.textarea, wide.viewport);
+    expect(wide.viewport.scrollTop).toBe(0);
+  });
 });

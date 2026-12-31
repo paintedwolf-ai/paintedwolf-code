@@ -1,6 +1,7 @@
 package recordrelations
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -201,6 +202,14 @@ func TestAuthorizeWriteStrictTargetPolicyAndInFlightPreservation(t *testing.T) {
 			LegID:     "leg-1",
 			IsWorker:  true,
 		},
+	}
+
+	// An INSERT is open to an actor who must name some columns.
+	coordinator := worker
+	coordinator.Topology = Topology{SessionID: "sess-coord", ChildWorkerSessions: map[string]string{"w1": "sess-w1"}}
+	want := []string{"`INSERT`", "`UPDATE (text)`", "`DELETE`"}
+	if got := coordinator.Statements(rel, WriteModeNormal, func(string) bool { return true }); !slices.Equal(got, want) {
+		t.Fatalf("coordinator statements = %v, want %v", got, want)
 	}
 
 	// A profile that grants no operation writes nothing.

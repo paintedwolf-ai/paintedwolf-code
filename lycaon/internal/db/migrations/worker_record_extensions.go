@@ -20,6 +20,8 @@ var (
 	workerReplyRequestsSQL []byte
 	//go:embed worker_assignment_state.sql
 	workerAssignmentStateSQL []byte
+	//go:embed worker_isolated_workspace.sql
+	workerIsolatedWorkspaceSQL []byte
 	//go:embed worker_start_sources.sql
 	workerStartSourcesSQL []byte
 )
@@ -49,6 +51,10 @@ func WorkerReplyRequests() Part { return sqlPart(workerReplyRequestsSQL, 0) }
 // each worker's assignment readiness inputs once for all queue and notice
 // readers.
 func WorkerAssignmentState() Part { return sqlPart(workerAssignmentStateSQL, 0) }
+
+// WorkerIsolatedWorkspace records at admission whether a job requires its own
+// isolated workspace view at claim time.
+func WorkerIsolatedWorkspace() Part { return sqlPart(workerIsolatedWorkspaceSQL, 0) }
 
 // WorkerStartSources lets one tool call start several workers, and records for
 // each whether its assignment holds copied text.

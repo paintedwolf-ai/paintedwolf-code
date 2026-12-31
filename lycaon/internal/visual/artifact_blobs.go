@@ -71,7 +71,7 @@ func readArtifactBlob(dir, hash string, byteSize int64) ([]byte, bool) {
 }
 
 func removeArtifactBlob(dir, hash string) error {
-	err := fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveFile,
+	_, err := fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveFile,
 		Location: fseffect.Location{Root: dir, Rel: artifactBlobName(hash)},
 	})
 	if errors.Is(err, os.ErrNotExist) {
@@ -92,11 +92,11 @@ func pruneArtifactBlobBatch(dir string, state *artifactPruneState, isOrphan func
 		state.dir = opened
 	}
 	entries, readErr := state.dir.ReadDir(artifactPruneBatchSize)
-	done := errors.Is(readErr, io.EOF) || len(entries) < artifactPruneBatchSize
-	if readErr != nil && !done {
+	if readErr != nil && !errors.Is(readErr, io.EOF) {
 		state.close()
 		return false, readErr
 	}
+	done := errors.Is(readErr, io.EOF) || len(entries) < artifactPruneBatchSize
 	for _, entry := range entries {
 		if entry.IsDir() {
 			continue
@@ -115,7 +115,7 @@ func pruneArtifactBlobBatch(dir string, state *artifactPruneState, isOrphan func
 		if !orphan {
 			continue
 		}
-		if err := fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveFile,
+		if _, err := fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveFile,
 			Location: fseffect.Location{Root: dir, Rel: entry.Name()},
 		}); err != nil && !errors.Is(err, os.ErrNotExist) {
 			state.close()

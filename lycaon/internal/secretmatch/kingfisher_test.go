@@ -18,8 +18,15 @@ func TestKingfisherRuleScreensOutboundAndScansAtRest(t *testing.T) {
 
 	profile, err := BuildScannerProfile()
 	testutil.FailErr(t, "BuildScannerProfile with Kingfisher", err)
-	if _, ok := profile.Config().Rules["kingfisher.ai71.1"]; !ok {
+	rule, ok := profile.Config().Rules["kingfisher.ai71.1"]
+	if !ok {
 		t.Fatal("at-rest profile is missing Kingfisher rule")
+	}
+	if rule.Regex == nil || !rule.Regex.MatchString(ai71Key) {
+		t.Fatalf("at-rest Kingfisher rule %q did not match %q", rule.RuleID, ai71Key)
+	}
+	if rule.RuleID != "kingfisher.ai71.1" {
+		t.Fatalf("at-rest Kingfisher rule attribution = %q, want kingfisher.ai71.1", rule.RuleID)
 	}
 	if _, ok := profile.Config().Rules["kingfisher.jwt.1"]; !ok {
 		t.Fatal("outbound-only JWT exclusion must remain active at rest")

@@ -57,7 +57,11 @@
     "commit": "9c2fd72e172babb1e3719327a723717d98ccbe97",
     "mlx_c_commit": "c74db5307cc8ce122f48d97ef951b30578674e7f",
     "source_url": "https://github.com/oxiglade/mlx-rs",
-    "directory": "lycaon/internal/decide/native/vendor/mlx-sys"
+    "directory": "lycaon/internal/decide/native/vendor/mlx-sys",
+    "patch": {
+      "file": "mlx-sys.patch",
+      "sha256": "c05ad26e75ab78d4ccb63f648fa649eb1654ad19a095e084139f366da803408a"
+    }
   },
   "bialy_mlx_sys_crate": {
     "version": "0.7.0",

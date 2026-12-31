@@ -38,7 +38,7 @@ export async function relayDocumentOutbox(projectId: string | undefined, client:
   await prepareClientIdentity();
   if (stopped()) return;
   const state = deliveryAttempts(outbox);
-  for (const item of await outbox.list(projectId)) {
+  itemLoop: for (const item of await outbox.list(projectId)) {
     const projectId = item.projectId;
     if (stopped()) return;
     if (item.synchronized === true) { state.delete(item.documentId); continue; }
@@ -55,13 +55,16 @@ export async function relayDocumentOutbox(projectId: string | undefined, client:
       state.set(item.documentId, attempt);
     }
     let observedRecords: OutboxRecord[] = [];
-    const relinquished = () => stopped() || (!isResident && resident(item.documentId));
+    const opened = () => !isResident && resident(item.documentId);
+    const relinquished = () => stopped() || opened();
     try {
       const records = await readReservedRecovery(outbox, item.documentId, reservation);
-      if (relinquished()) return;
+      if (stopped()) return;
+      if (opened()) continue;
       observedRecords = records;
       await reservation.expand(1024 * 1024 + recoveryBytes(records) * 2);
-      if (relinquished()) return;
+      if (stopped()) return;
+      if (opened()) continue;
       const pending = records.filter((record) => record.kind === "format" || (record.kind === "update" && !record.acknowledged) || (record.kind === "command" && !record.result));
       if (pending.length === 0) { state.delete(item.documentId); continue; }
       if (isResident && !pending.some(record => record.kind === "command" && !record.historyBase)) continue;
@@ -71,33 +74,42 @@ export async function relayDocumentOutbox(projectId: string | undefined, client:
       }
       if (attempt.retryAt > Date.now()) continue;
       let document = await client.createEditorDocumentSnapshot(projectId, item.documentId, { client_id: clientIdentity() });
-      if (relinquished()) return;
+      if (stopped()) return;
+      if (opened()) continue;
       attempt.revision = Math.max(attempt.revision ?? 0, document.revision);
-      document = (await resumeDocumentCommands(client, document, outbox, records, () => readReservedRecovery(outbox, item.documentId, reservation))).document;
-      if (relinquished()) return;
+      document = (await resumeDocumentCommands(client, document, outbox, records, () => readReservedRecovery(outbox, item.documentId, reservation), relinquished)).document;
+      if (stopped()) return;
+      if (opened()) continue;
       if (isResident) { state.delete(item.documentId); continue; }
       for (const command of pending) {
-        if (stopped() || resident(item.documentId)) return;
+        if (stopped()) return;
+        if (resident(item.documentId)) continue itemLoop;
         if (command.kind !== "command" || !command.historyBase || command.clientId === clientIdentity()) continue;
         const accepted = await deliverDocumentCommand(client, command, outbox);
-        if (stopped() || resident(item.documentId)) return;
+        if (stopped()) return;
+        if (resident(item.documentId)) continue itemLoop;
         if (accepted.revision >= document.revision) document = accepted;
       }
-      if (stopped() || resident(item.documentId)) continue;
+      if (stopped()) return;
+      if (resident(item.documentId)) continue;
       const latestRecords = await readReservedRecovery(outbox, item.documentId, reservation);
-      if (stopped() || resident(item.documentId)) continue;
+      if (stopped()) return;
+      if (resident(item.documentId)) continue;
       observedRecords = latestRecords;
       replica = new DocumentReplica(document, () => client, () => undefined, outbox, undefined, attempt.incarnation, undefined, false);
       await replica.initialize(latestRecords);
       attempt.revision = Math.max(attempt.revision ?? 0, replica.accepted.revision);
-      if (stopped() || resident(item.documentId)) return;
+      if (stopped()) return;
+      if (resident(item.documentId)) continue;
       await replica.flush();
-      if (stopped() || resident(item.documentId)) return;
+      if (stopped()) return;
+      if (resident(item.documentId)) continue;
       if (!replica.pendingCount) synchronized?.(replica.accepted);
       attempt.failures = 0;
       attempt.retryAt = 0;
     } catch (error) {
-      if (relinquished()) return;
+      if (stopped()) return;
+      if (opened()) continue;
       if (error instanceof LycaonApiError && error.code === API_ERROR_CODE.EDITOR_DOCUMENT_NOT_FOUND) {
         // Atomically retire only the exact records observed before this
         // failure; storage errors fall through to retry backoff.

@@ -181,6 +181,7 @@ pub fn ipc_begin_file_item_window_drag(
     project_id: String,
     root_id: String,
     path: String,
+    file_id: Option<String>,
     worktree_id: Option<String>,
     branch_id: Option<String>,
     title: String,
@@ -194,6 +195,7 @@ pub fn ipc_begin_file_item_window_drag(
         None,
         Some(root_id),
         Some(path),
+        file_id,
         worktree_id,
         branch_id,
         None,
@@ -355,6 +357,7 @@ fn emit_file_tab_drag_event(
             project_id: view.project_id.clone(),
             root_id: view.root_id.clone().unwrap_or_default(),
             path: view.path.clone().unwrap_or_default(),
+            file_id: view.file_id.clone(),
             worktree_id: view.worktree_id.clone(),
             branch_id: view.branch_id.clone(),
             title: view.title.clone(),
@@ -667,10 +670,11 @@ mod tests {
         assert!(!left.load(Ordering::SeqCst));
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn destroyed_target_window_refuses_pending_drop() {
         let acks = Arc::new(Mutex::new(DropAcks::default()));
         let acks_for_destroy = Arc::clone(&acks);
+        let start = tokio::time::Instant::now();
         let outcome = finish_target_drop_with(
             &acks,
             "drag-3",
@@ -689,6 +693,11 @@ mod tests {
         .unwrap();
 
         assert_eq!(outcome, DropOutcome::Refused);
+        assert_eq!(
+            start.elapsed(),
+            Duration::ZERO,
+            "destroyed window must refuse the pending drop immediately without waiting for timeout"
+        );
     }
 
     #[tokio::test(start_paused = true)]

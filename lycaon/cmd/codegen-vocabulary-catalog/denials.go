@@ -6,6 +6,7 @@ import (
 	"go/format"
 	"os"
 	"regexp"
+	"regexp/syntax"
 	"sort"
 	"strconv"
 	"strings"
@@ -56,12 +57,16 @@ func parseDenials(raw []byte) (denialCatalog, error) {
 	}
 	compiled := make([]*regexp.Regexp, 0, len(catalog.Patterns))
 	for _, p := range catalog.Patterns {
-		if !strings.HasPrefix(p.Pattern, "^") || !strings.HasSuffix(p.Pattern, "$") {
-			return denialCatalog{}, fmt.Errorf("denied pattern %q must be anchored with ^ and $", p.Pattern)
-		}
 		re, err := regexp.Compile(p.Pattern)
 		if err != nil {
 			return denialCatalog{}, fmt.Errorf("denied pattern %q: %w", p.Pattern, err)
+		}
+		anchored, err := matchesWholeTerm(p.Pattern)
+		if err != nil {
+			return denialCatalog{}, fmt.Errorf("denied pattern %q: %w", p.Pattern, err)
+		}
+		if !anchored {
+			return denialCatalog{}, fmt.Errorf("denied pattern %q must be anchored with ^ and $ around the whole pattern", p.Pattern)
 		}
 		compiled = append(compiled, re)
 	}
@@ -87,6 +92,18 @@ func parseDenials(raw []byte) (denialCatalog, error) {
 		}
 	}
 	return catalog, nil
+}
+
+// matchesWholeTerm reports whether ^ and $ enclose the whole pattern. In
+// ^a|b$ each anchor binds one alternative only; ^(a|b)$ is anchored.
+func matchesWholeTerm(pattern string) (bool, error) {
+	parsed, err := syntax.Parse(pattern, syntax.Perl)
+	if err != nil {
+		return false, err
+	}
+	return parsed.Op == syntax.OpConcat &&
+		parsed.Sub[0].Op == syntax.OpBeginText &&
+		parsed.Sub[len(parsed.Sub)-1].Op == syntax.OpEndText, nil
 }
 
 // loadRetiredWorkflowTerms reads the workflow_terms vocabulary of the

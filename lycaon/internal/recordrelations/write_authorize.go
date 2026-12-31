@@ -249,7 +249,16 @@ func (r Reach) Statements(rel Relation, mode WriteMode, serves func(service stri
 	for _, op := range rel.Write.Operations {
 		for _, form := range op.Forms {
 			text := form.statement()
-			if text != "" && !slices.Contains(out, text) && r.MayState(rel, form.Kind, form.Columns, mode, serves) {
+			if text == "" || slices.Contains(out, text) {
+				continue
+			}
+			if slices.ContainsFunc(op.Owner, func(rule WriteOwnerRule) bool {
+				cols := form.Columns
+				if form.Kind == WriteFormInsert {
+					cols = rule.RequiredColumns
+				}
+				return r.MayState(rel, form.Kind, cols, mode, serves)
+			}) {
 				out = append(out, text)
 			}
 		}

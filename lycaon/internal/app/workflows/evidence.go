@@ -2,6 +2,7 @@ package workflows
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
@@ -58,12 +59,14 @@ func (r *Runtime) bindEvidence(sessions sessiontree.Reader, database db.Handle, 
 		if err != nil || projectID == "" {
 			return
 		}
-		_ = search.ProjectGateEvidenceComplete(c, database, search.ProjectGateEvidenceInput{
+		if err := search.ProjectGateEvidenceComplete(c, database, search.ProjectGateEvidenceInput{
 			ProjectID:     projectID,
 			SessionID:     sessionID,
 			WorkflowRunID: workflowRunID,
 			Record:        rec,
-		})
+		}); err != nil {
+			slog.WarnContext(c, "project gate evidence complete failed", "session_id", sessionID, "workflow_run_id", workflowRunID, "error", err)
+		}
 	}
 
 	r.Evidence = evidenceStore

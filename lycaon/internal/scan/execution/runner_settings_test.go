@@ -137,7 +137,7 @@ func TestRunnerMainOffCancelsRunningScannerContext(t *testing.T) {
 	rec := api.CodeScan{
 		ID: "scan-running", CanonicalPath: projectDir, Categories: []api.ScanCategory{api.ScanCategorySAST},
 		ScannerID: "cancel-probe", Status: api.CodeScanStatusRunning, CreatedAt: time.Now().UTC(),
-		SourceSnapshotID: publishTestSnapshot(t, snapshots, projectDir), ClaimToken: "claim-scan-running",
+		SourceSnapshotID: publishTestSnapshot(t, snapshots, projectDir), ScanClaim: api.ScanClaim{ClaimToken: "claim-scan-running"},
 	}
 	testutil.FailErr(t, "Insert", store.Runs.Insert(t.Context(), rec, nil, ""))
 	settingsStore, err := settings.NewSecurityScannersStoreAt(filepath.Join(t.TempDir(), "security.yaml"))

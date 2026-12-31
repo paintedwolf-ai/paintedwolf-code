@@ -202,12 +202,14 @@ class NixAppArmorGrantTests(unittest.TestCase):
             grant_file = out_dir / "share/painted-wolf-code/apparmor/paintedwolf-scanner-builder-abc123"
             grant_file.parent.mkdir(parents=True)
             grant_file.write_text('abi <abi/4.0>,\n\nprofile paintedwolf-scanner-builder-abc123 "/nix/store/x/bin/opengrep" flags=(unconfined) {\n  userns,\n}\n')
+            unrelated_file = out_dir / "share/painted-wolf-code/apparmor/unrelated-profile"
+            unrelated_file.write_text("unrelated\n")
 
             fake_cat = bin_dir / "cat"
             fake_cat.write_text(f"""#!{sys.executable}
-import sys
+import os, sys
 if len(sys.argv) == 2 and sys.argv[1] == "/proc/sys/kernel/apparmor_restrict_unprivileged_userns":
-    print("1")
+    print(os.environ.get("FAKE_RESTRICT_USERNS", "1"))
 else:
     for path in sys.argv[1:]:
         sys.stdout.write(open(path).read())
@@ -215,13 +217,18 @@ else:
             fake_cat.chmod(0o755)
             fake_python = bin_dir / "python3"
             fake_python.write_text(f"""#!{sys.executable}
+import os, sys
+assert os.environ["PATH"].split(os.pathsep)[0] == os.environ["FAKE_BIN_DIR"], os.environ["PATH"]
+assert len(sys.argv) >= 3 and sys.argv[1] == "-c" and "nix_closure_notices" in sys.argv[2] and "derivation" in sys.argv[2], sys.argv
 print("/nix/store/00000000000000000000000000000000-scanner-builder.drv")
 """)
             fake_python.chmod(0o755)
             fake_nix = bin_dir / "nix"
             fake_nix.write_text(f"""#!{sys.executable}
 import os, sys
+assert os.environ["PATH"].split(os.pathsep)[0] == os.environ["FAKE_BIN_DIR"], os.environ["PATH"]
 assert sys.argv[1] == "build"
+assert "/nix/store/00000000000000000000000000000000-scanner-builder.drv^out" in sys.argv, sys.argv
 print(os.environ["FAKE_NIX_OUT"])
 """)
             fake_nix.chmod(0o755)
@@ -247,6 +254,7 @@ else:
             env = {
                 **os.environ,
                 "PATH": str(bin_dir) + os.pathsep + os.environ["PATH"],
+                "FAKE_BIN_DIR": str(bin_dir),
                 "FAKE_NIX_OUT": str(out_dir),
                 "FAKE_ETC_APPARMOR": str(etc_apparmor),
                 "SUDO_LOG": str(log),
@@ -256,10 +264,16 @@ else:
             self.assertEqual([c[0] for c in calls], ["install", "apparmor_parser"])
             self.assertEqual(calls[1], ["apparmor_parser", "-r", "/etc/apparmor.d/paintedwolf-scanner-builder-abc123"])
             self.assertEqual((etc_apparmor / "paintedwolf-scanner-builder-abc123").read_text(), grant_file.read_text())
+            self.assertFalse((etc_apparmor / "unrelated-profile").exists())
+
+            log.unlink()
+            disabled = subprocess.run(["bash", "-c", script], env={**env, "FAKE_RESTRICT_USERNS": "0"},
+                                      cwd=root, capture_output=True)
+            self.assertEqual(disabled.returncode, 0, disabled.stderr)
+            self.assertFalse(log.exists())
 
             empty_out = root / "empty-out"
             empty_out.mkdir()
-            log.unlink()
             failed = subprocess.run(["bash", "-c", script], env={**env, "FAKE_NIX_OUT": str(empty_out)},
                                     cwd=root, capture_output=True)
             self.assertNotEqual(failed.returncode, 0)

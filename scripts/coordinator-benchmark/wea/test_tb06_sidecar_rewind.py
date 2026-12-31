@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from capture_storage import ledger_path
+from host_route_stub import host_route
 from wea import tb06_sidecar_runner as tb06
 
 
@@ -70,6 +71,7 @@ class TestTB06SidecarRewind(unittest.TestCase):
                     return "tool-call", {"outcome": "completed"}, {}
 
                 def api(app, path, body, *, method):
+                    path = host_route(method, path)
                     nonlocal first_rewind
                     calls.append((app, path, body, method))
                     if path.endswith("/editor-documents"):

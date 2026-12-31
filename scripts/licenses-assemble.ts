@@ -102,6 +102,54 @@ function requireField(value: string | undefined, label: string, pinFile: string)
   return value.trim();
 }
 
+function stripGoComments(source: string): string {
+  let out = "";
+  let i = 0;
+  const n = source.length;
+  while (i < n) {
+    const ch = source[i]!;
+    const nxt = i + 1 < n ? source[i + 1]! : "";
+    if (ch === "/" && nxt === "/") {
+      i += 2;
+      while (i < n && source[i] !== "\n") i++;
+    } else if (ch === "/" && nxt === "*") {
+      i += 2;
+      while (i < n && !(source[i] === "*" && i + 1 < n && source[i + 1] === "/")) {
+        if (source[i] === "\n") out += "\n";
+        i++;
+      }
+      i += 2;
+    } else if (ch === '"') {
+      out += ch;
+      i++;
+      while (i < n) {
+        const c = source[i]!;
+        out += c;
+        i++;
+        if (c === "\\" && i < n) {
+          out += source[i]!;
+          i++;
+        } else if (c === '"') {
+          break;
+        }
+      }
+    } else if (ch === "`") {
+      out += ch;
+      i++;
+      while (i < n) {
+        const c = source[i]!;
+        out += c;
+        i++;
+        if (c === "`") break;
+      }
+    } else {
+      out += ch;
+      i++;
+    }
+  }
+  return out;
+}
+
 function resolvePin(pin: CatalogPin, rootDir: string): ResolvedPin {
   if (!pin || typeof pin.file !== "string" || !pin.file.trim() || typeof pin.entry !== "string" || !pin.entry.trim()) {
     throw new Error(`invalid pin specification: ${JSON.stringify(pin)}`);
@@ -163,7 +211,8 @@ function resolvePin(pin: CatalogPin, rootDir: string): ResolvedPin {
     if (entry !== "chrome-headless-shell") {
       throw new Error(`unknown pin entry ${entry} in ${pinFile}`);
     }
-    const match = raw.match(/const\s+PinnedChromeHeadlessShell\s*=\s*"([^"]+)"/);
+    const stripped = stripGoComments(raw);
+    const match = stripped.match(/const\s+PinnedChromeHeadlessShell\s*=\s*"([^"]+)"/);
     if (!match || !match[1]) {
       throw new Error(`pin ${pinFile} is missing PinnedChromeHeadlessShell constant`);
     }

@@ -210,7 +210,10 @@ func TestARunOutsideItsWorkflowDoesNotGoOn(t *testing.T) {
 			return err
 		},
 		"advance": func() error { _, err := mgr.Phases.TryAutoAdvance(ctx, run.ID); return err },
-		"approve": func() error { _, err := mgr.Approvals.SyncHumanApproval(ctx, run.ID, "", "expected-digest"); return err },
+		"approve": func() error {
+			_, err := mgr.Approvals.SyncHumanApproval(ctx, run.ID, "", "expected-digest")
+			return err
+		},
 		"awaits approval": func() error {
 			approval := *run
 			approval.BlueprintPath = "plan.md"

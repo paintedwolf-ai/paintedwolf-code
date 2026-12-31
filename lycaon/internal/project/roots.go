@@ -157,6 +157,19 @@ func hasEdgeWhitespace(p string) bool {
 	return strings.TrimSpace(p) != p || strings.TrimSpace(filepath.Base(filepath.Clean(p))) != filepath.Base(filepath.Clean(p))
 }
 
+// absoluteSpelling makes path absolute without folding "..": after a link, ".."
+// is the parent of the link's target, which only the disk can tell.
+func absoluteSpelling(path string) (string, error) {
+	if filepath.IsAbs(path) {
+		return path, nil
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	return cwd + string(filepath.Separator) + path, nil
+}
+
 // ResolveExistingDir returns the absolute path when path exists and is a directory.
 func ResolveExistingDir(path string) (string, error) {
 	if strings.TrimSpace(path) == "" {
@@ -166,11 +179,10 @@ func ResolveExistingDir(path string) (string, error) {
 		return "", fmt.Errorf("%w: %q: a folder whose name begins or ends with whitespace cannot be used as a project folder", ErrInvalidPath, path)
 	}
 
-	abs, err := filepath.Abs(path)
+	abs, err := absoluteSpelling(path)
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrInvalidPath, err)
 	}
-	abs = filepath.Clean(abs)
 
 	resolved, err := filepath.EvalSymlinks(abs)
 	if err != nil {

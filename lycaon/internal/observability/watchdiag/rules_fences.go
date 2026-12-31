@@ -53,12 +53,14 @@ func checkTerminalDeliveryBeforeReport(obs Observation, now time.Time) (Finding,
 	var deliveryClock, pubClock ClockDomain
 
 	for _, d := range obs.Deliveries {
-		if !d.Terminal || !d.Committed || !d.RequiresReport {
+		if !d.Committed {
 			continue
 		}
 		pub, found := matchPublicationPhase(d, obs.SessionID, pubByOcc, pubByHandle)
 		if !found {
-			if obs.RetentionGap {
+			// Without an explicit report requirement, an unobserved publication
+			// is unknown rather than a contradiction.
+			if !d.Terminal || !d.RequiresReport || obs.RetentionGap {
 				continue
 			}
 			missingCount++

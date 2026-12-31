@@ -370,11 +370,15 @@ type policyAct struct {
 	// refused gives a refusal the form that the act's caller reports. It is nil
 	// for a tool call.
 	refused func(error) error
+	// source is where the act works now. It is nil for a tool call, whose folders
+	// stay the ones it was admitted with.
+	source func() tools.InvocationSource
 
 	eval     platform.PolicyContext
 	decision *platform.PolicyDecision
-	// settled means that a person approved without a reason to judge again by.
-	settled bool
+	// settled is the action that a person approved without a reason to judge
+	// again by.
+	settled *string
 }
 
 func (a *policyAct) refuse(err error) error {
@@ -384,14 +388,17 @@ func (a *policyAct) refuse(err error) error {
 	return a.refused(err)
 }
 
-// judge decides the act by the policy that holds now. What a person has
-// reviewed for this act counts as answered.
+// judge decides the act by the policy and the folders that hold now. What a
+// person has reviewed counts as answered for the action that the person saw.
 func (b *Boundary) judge(ctx context.Context, act *policyAct) error {
-	if act.settled {
-		return nil
+	if act.source != nil {
+		act.tc.Source = act.source()
 	}
 	act.eval = b.preInvokePolicyContext(act.tool, act.profileID, act.args, *act.tc, act.confine)
 	act.eval.RecordWriteOperation = act.recordOperation
+	if act.settled != nil && *act.settled == hitl.ActionKeyForCurrentReview(proposedActionFromPolicy(act.eval)) {
+		return nil
+	}
 	act.eval.CurrentActionReview = act.tc.CurrentActionReview(act.args, act.confine)
 	act.eval.BoundaryApprovalSatisfied = act.boundaryApprovalSatisfied
 	act.eval.PolicyWritesReviewed = act.boundaryApprovalSatisfied &&
@@ -430,11 +437,13 @@ func (b *Boundary) reviewUntilSettled(ctx context.Context, acts []*policyAct, as
 	}
 }
 
-// recordReview keeps what the person has just approved with the act.
+// recordReview keeps what the person has just approved with the act, whose
+// folders are still the ones that the person saw.
 func (b *Boundary) recordReview(act *policyAct) {
 	reviewed := act.decision.Approval
 	if reviewed == nil {
-		act.decision, act.settled = &platform.PolicyDecision{Allowed: true}, true
+		action := hitl.ActionKeyForCurrentReview(proposedActionFromPolicy(b.preInvokePolicyContext(act.tool, act.profileID, act.args, *act.tc, act.confine)))
+		act.decision, act.settled = &platform.PolicyDecision{Allowed: true}, &action
 		return
 	}
 	act.tc.Files.ApprovedFileAccess = append(slices.Clone(act.tc.Files.ApprovedFileAccess), reviewed.FileAccess...)

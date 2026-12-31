@@ -191,15 +191,24 @@ class LinuxPayloadTests(unittest.TestCase):
             state = root / "home/vault"
             state.parent.mkdir()
             state.write_text("preserve")
+            launch_cfg = root / "etc/paintedwolf/launch.json"
+            launch_cfg.parent.mkdir(parents=True)
+            launch_cfg.write_text("{}\n")
             script = (ROOT / "packaging/linux/rpm/postun").read_text()
             script = script.replace("/opt/painted-wolf-code", str(root / "package"))
             script = script.replace("/run/systemd/system", str(root / "systemd"))
-            for action in ("0", "1"):
+            script = script.replace("/etc/paintedwolf", str(root / "etc/paintedwolf"))
+            script = script.replace("/run/paintedwolf", str(root / "run/paintedwolf"))
+            for action in ("1", "0"):
                 result = subprocess.run(["sh", "-s", "--", action], input=script,
                                         env={**os.environ, "PATH": str(commands) + os.pathsep + os.environ["PATH"],
                                              "POLICY_CALLS": str(log), "HOME": str(state.parent)},
                                         capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
+                if action == "1":
+                    self.assertTrue(launch_cfg.exists())
+                else:
+                    self.assertFalse(launch_cfg.exists())
             self.assertFalse(log.exists())
             self.assertEqual(state.read_text(), "preserve")
 

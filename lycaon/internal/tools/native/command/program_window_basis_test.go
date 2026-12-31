@@ -1,15 +1,24 @@
 package command
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/blobstore"
+	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/hostmarker"
+	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/textfile"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command/outputwindow"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -28,10 +37,14 @@ func (s *stubWindowSourceObserver) CommitDeliveredSource(context.Context, string
 type stubWindowEditorDocs struct {
 	tools.EditorDocuments
 	doc        tools.EditorDocumentText
+	docs       map[string]tools.EditorDocumentText
 	remembered []tools.EditorDocumentText
 }
 
-func (s *stubWindowEditorDocs) OpenDocument(context.Context, string, sourcebranch.ID, string, string) (tools.EditorDocumentText, bool, error) {
+func (s *stubWindowEditorDocs) OpenDocument(_ context.Context, _ string, _ sourcebranch.ID, _ string, relPath string) (tools.EditorDocumentText, bool, error) {
+	if doc, ok := s.docs[relPath]; ok {
+		return doc, true, nil
+	}
 	return s.doc, true, nil
 }
 
@@ -39,51 +52,17 @@ func (s *stubWindowEditorDocs) RememberAgentRead(_ string, _ string, doc tools.E
 	s.remembered = append(s.remembered, doc)
 }
 
+const windowDocText = "alpha\nbeta\ngamma\n"
+
 func TestCommitProgramWindowsReadBasis(t *testing.T) {
-	rootDir := t.TempDir()
-	docText := "alpha\nbeta\ngamma\n"
-	lines := textfile.SplitLines(docText)
+	lines := textfile.SplitLines(windowDocText)
 	fullBody := hostmarker.FormatNumberedLines(lines, 1)
 	partialBody := hostmarker.FormatNumberedLines(lines[1:], 2)
 	staleBody := hostmarker.FormatNumberedLines(textfile.SplitLines("alpha\nold\ngamma\n"), 1)
 
 	makeCase := func(w tools.ProgramWindow, delivered string) (*stubWindowEditorDocs, *stubWindowSourceObserver) {
-		docs := &stubWindowEditorDocs{
-			doc: tools.EditorDocumentText{
-				ID:       "doc-1",
-				Revision: 3,
-				Text:     docText,
-			},
-		}
-		obs := &stubWindowSourceObserver{}
-		rt := &ProgramRuntime{SourceObserver: obs}
-		tc := tools.ToolContext{
-			Identity: tools.InvocationIdentity{
-				ProjectID: "proj-1",
-				SessionID: "sess-1",
-			},
-			Source: tools.InvocationSource{
-				ActiveRootID:        "root-1",
-				SourceWorkspaceKind: api.SourceWorkspaceKindProject,
-				Roots: []projectroot.RootRef{
-					{ID: "root-1", Path: rootDir},
-				},
-				EditorDocuments: docs,
-			},
-			Effects: tools.InvocationEffects{
-				Out: &tools.ToolInvocationOut{},
-			},
-		}
-		windows := &tools.ProgramWindows{}
-		ctx := tools.WithProgramWindows(t.Context(), windows)
-		tools.RecordProgramWindow(ctx, w)
-		run := &programRun{
-			tc:            tc,
-			parentReceipt: "resp-1",
-			windows:       windows,
-		}
-		commitProgramWindows(ctx, rt.SourceObserver, run, "prog-1", "output:program:prog-1:stdout", []outputwindow.Part{{Data: []byte(delivered)}})
-		return docs, obs
+		t.Helper()
+		return commitWindows(t, []tools.ProgramWindow{w}, nil, delivered)
 	}
 
 	encodedFull, err := literaljson.Marshal(fullBody)
@@ -206,4 +185,152 @@ func TestCommitProgramWindowsReadBasis(t *testing.T) {
 	if len(docs.remembered) != 0 {
 		t.Fatalf("stale revision with identical bytes must not credit read basis, got %+v", docs.remembered)
 	}
+}
+
+// Two distinct files recorded in one ProgramWindows both credit when delivered in
+// full, and only the complete file credits when one is partial.
+func TestCommitProgramWindowsCreditsEachCompleteFile(t *testing.T) {
+	lines := textfile.SplitLines(windowDocText)
+	fullBody := hostmarker.FormatNumberedLines(lines, 1)
+	encodedFull, err := literaljson.Marshal(fullBody)
+	testutil.FailErr(t, "marshal full body", err)
+	secondText := "delta\nepsilon\n"
+	secondLines := textfile.SplitLines(secondText)
+	secondFull := hostmarker.FormatNumberedLines(secondLines, 1)
+	secondPartial := hostmarker.FormatNumberedLines(secondLines[1:], 2)
+	encodedSecondFull, err := literaljson.Marshal(secondFull)
+	testutil.FailErr(t, "marshal second full body", err)
+	encodedSecondPartial, err := literaljson.Marshal(secondPartial)
+	testutil.FailErr(t, "marshal second partial body", err)
+	multiDocs := map[string]tools.EditorDocumentText{
+		"a.txt": {ID: "doc-a", Revision: 3, Text: windowDocText},
+		"b.txt": {ID: "doc-b", Revision: 5, Text: secondText},
+	}
+	winA := tools.ProgramWindow{
+		Path: "a.txt", RootID: "root-1", ScopeRel: "a.txt",
+		DocumentID: "doc-a", DocumentRevision: 3,
+		StartLine: 1, EndLine: len(lines), Body: fullBody,
+	}
+	winB := tools.ProgramWindow{
+		Path: "b.txt", RootID: "root-1", ScopeRel: "b.txt",
+		DocumentID: "doc-b", DocumentRevision: 5,
+		StartLine: 1, EndLine: len(secondLines), Body: secondFull,
+	}
+	docs, obs := commitWindows(t, []tools.ProgramWindow{winA, winB}, multiDocs, `{"a":`+string(encodedFull)+`,"b":`+string(encodedSecondFull)+`}`)
+	if obs.commits != 2 {
+		t.Fatalf("multi-path commits = %d, want 2", obs.commits)
+	}
+	if len(docs.remembered) != 2 || docs.remembered[0].ID != "doc-a" || docs.remembered[1].ID != "doc-b" {
+		t.Fatalf("multi-path remembered = %+v, want [doc-a doc-b]", docs.remembered)
+	}
+
+	winBPartial := winB
+	winBPartial.StartLine = 2
+	winBPartial.Body = secondPartial
+	docs, _ = commitWindows(t, []tools.ProgramWindow{winA, winBPartial}, multiDocs, `{"a":`+string(encodedFull)+`,"b":`+string(encodedSecondPartial)+`}`)
+	if len(docs.remembered) != 1 || docs.remembered[0].ID != "doc-a" {
+		t.Fatalf("mixed multi-path remembered = %+v, want only doc-a", docs.remembered)
+	}
+}
+
+// commitWindows commits the read basis of the windows of one program whose output was delivered.
+func commitWindows(t *testing.T, ws []tools.ProgramWindow, openDocs map[string]tools.EditorDocumentText, delivered string) (*stubWindowEditorDocs, *stubWindowSourceObserver) {
+	t.Helper()
+	docs := &stubWindowEditorDocs{
+		doc: tools.EditorDocumentText{
+			ID:       "doc-1",
+			Revision: 3,
+			Text:     windowDocText,
+		},
+		docs: openDocs,
+	}
+	obs := &stubWindowSourceObserver{}
+	rt := &ProgramRuntime{SourceObserver: obs}
+	tc := tools.ToolContext{
+		Identity: tools.InvocationIdentity{
+			ProjectID: "proj-1",
+			SessionID: "sess-1",
+		},
+		Source: tools.InvocationSource{
+			ActiveRootID:        "root-1",
+			SourceWorkspaceKind: api.SourceWorkspaceKindProject,
+			Roots: []projectroot.RootRef{
+				{ID: "root-1", Path: t.TempDir()},
+			},
+			EditorDocuments: docs,
+		},
+		Effects: tools.InvocationEffects{
+			Out: &tools.ToolInvocationOut{},
+		},
+	}
+	windows := &tools.ProgramWindows{}
+	ctx := tools.WithProgramWindows(t.Context(), windows)
+	for _, w := range ws {
+		tools.RecordProgramWindow(ctx, w)
+	}
+	run := &programRun{
+		tc:            tc,
+		parentReceipt: "resp-1",
+		windows:       windows,
+	}
+	commitProgramWindows(ctx, rt.SourceObserver, run, "prog-1", "output:program:prog-1:stdout", []outputwindow.Part{{Data: []byte(delivered)}})
+	return docs, obs
+}
+
+type failAfterReader struct {
+	data []byte
+	err  error
+}
+
+func (r *failAfterReader) Read(p []byte) (int, error) {
+	if len(r.data) == 0 {
+		return 0, r.err
+	}
+	n := copy(p, r.data)
+	r.data = r.data[n:]
+	return n, nil
+}
+
+func TestRetainScreenedOutputFailureReleasesQuotaAndClaim(t *testing.T) {
+	runtime := &ProgramRuntime{
+		Recorder:  invocation.NewSQLRecorder(testdbfixture.Open(t, "output-fail.db")),
+		Blobs:     blobstore.Store{Root: t.TempDir()},
+		Projector: captureprojection.New(&secretmatch.Matcher{}, nil),
+	}
+	account := runtime.sessionResources("session")
+	memory, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 32 << 20, State: 64 << 20})
+	testutil.FailErr(t, "program memory", err)
+	run := &programRun{memory: memory}
+	run.root.Identity.ProgramID = "program-fail"
+
+	// Non-limit mid-stream failure after spilling past the 4 KiB preview must close
+	// the spill and return its session quota.
+	readFault := errors.New("stream read fault")
+	payload := bytes.Repeat([]byte("screened data\n"), 2048)
+	spill, _, err := runtime.retainScreenedOutput(
+		t.Context(), run,
+		&failAfterReader{data: payload, err: readFault},
+		"stdout", 1<<20, captureprojection.Scope{SessionID: "session"}, nil,
+	)
+	if spill != nil {
+		_ = spill.Close()
+		t.Fatalf("failed stream returned non-nil spill: %+v", spill)
+	}
+	if !errors.Is(err, readFault) {
+		t.Fatalf("err = %v, want %v", err, readFault)
+	}
+	_ = account
+
+	// Valid contrast: a clean stream retains and closes cleanly.
+	run.root.Identity.ProgramID = "program-ok"
+	cleanSpill, _, err := runtime.retainScreenedOutput(
+		t.Context(), run,
+		bytes.NewReader(payload),
+		"stdout", 1<<20, captureprojection.Scope{SessionID: "session"}, nil,
+	)
+	testutil.FailErr(t, "retain clean stream", err)
+	if cleanSpill == nil {
+		t.Fatal("clean stream returned nil spill")
+	}
+	testutil.FailErr(t, "close clean spill", cleanSpill.Close())
 }

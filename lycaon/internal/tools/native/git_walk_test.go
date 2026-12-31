@@ -2,6 +2,7 @@ package native
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -91,7 +92,19 @@ func TestNativeCommitAndAmendProduceStandaloneWalkSteps(t *testing.T) {
 			t.Fatalf("native commit walk = %+v", page)
 		}
 	}
-	_, _, _ = mutations.Commit(t.Context(), tc, GitCommitRequest{Message: "Nothing changed", Paths: []string{"first.txt"}})
+	head, err := git.ReadHeadSHA(dir)
+	testutil.FailErr(t, "read head before the unchanged commit", err)
+	tc.Identity.ToolCallID = "unchanged-commit"
+	hash, _, err := mutations.Commit(t.Context(), tc, GitCommitRequest{Message: "Nothing changed", Paths: []string{"first.txt"}})
+	var failed *git.CommitFailed
+	if !errors.As(err, &failed) || hash != "" {
+		t.Fatalf("commit of unchanged work = %q, %v, want Git's own failure", hash, err)
+	}
+	after, err := git.ReadHeadSHA(dir)
+	testutil.FailErr(t, "read head after the unchanged commit", err)
+	if after != head {
+		t.Fatalf("failed commit moved HEAD from %s to %s", head, after)
+	}
 	page, err := ledger.Walk.QueryWalk(t.Context(), "p1", sourceledger.Baseline{Kind: sourceledger.BaselineSession, SessionID: "s1"}, 10, 0, sourceledger.CommitLens{})
 	testutil.FailErr(t, "read after failed commit", err)
 	if len(page.GitChanges) != 2 {

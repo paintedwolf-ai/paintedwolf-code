@@ -52,8 +52,16 @@ func TestProvenanceCoversCatalogExactly(t *testing.T) {
 		if entry.License == "" || entry.LicenseFile == "" || entry.Copyright == "" {
 			t.Fatalf("font %q: incomplete provenance %#v", f.Family, entry)
 		}
-		if _, err := readEmbedded(entry.LicenseFile); err != nil {
+		licenseBytes, err := readEmbedded(entry.LicenseFile)
+		if err != nil {
 			t.Fatalf("font %q: licence %q not embedded: %v", f.Family, entry.LicenseFile, err)
+		}
+		firstLine, _, _ := strings.Cut(string(licenseBytes), "\n")
+		firstLine = strings.TrimSpace(strings.TrimSuffix(firstLine, "\r"))
+		normFirst := strings.Replace(firstLine, "Copyright © ", "Copyright ", 1)
+		normWant := strings.Replace(strings.TrimSpace(entry.Copyright), "Copyright © ", "Copyright ", 1)
+		if !strings.HasPrefix(normFirst, normWant) {
+			t.Fatalf("font %q: provenance copyright %q disagrees with first line of %s: %q", f.Family, entry.Copyright, entry.LicenseFile, firstLine)
 		}
 	}
 

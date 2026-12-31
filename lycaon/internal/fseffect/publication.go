@@ -12,11 +12,16 @@ const (
 	PublicationReplaced
 	// PublicationDurable additionally observes successful directory synchronization.
 	PublicationDurable
+	// PublicationVerified additionally confirms the committed bytes and digest.
+	PublicationVerified
+	// PublicationUnknown means the operation modified or staged filesystem state
+	// and could not confirm a clean rollback, leaving the entry unsettled.
+	PublicationUnknown
 )
 
 // Committed reports whether the publication crossed its irreversible rename.
 func (s PublicationState) Committed() bool {
-	return s >= PublicationReplaced && s <= PublicationDurable
+	return s >= PublicationReplaced && s <= PublicationVerified
 }
 
 // PublicationError carries the observed result when synchronization fails after a rename.

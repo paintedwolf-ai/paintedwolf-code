@@ -11,9 +11,12 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -48,6 +51,7 @@ type SQLQueue struct {
 	reads             *TaskReads
 	mu                sync.Mutex
 	cancelReports     ChangeReportDeps
+	cancelWriteLosses map[string][]string
 	runnable          *wakeSignal
 	outcomes          *wakeSignal
 	waitLoop          WaitLoop
@@ -59,6 +63,41 @@ func (q *SQLQueue) SetCancellationReports(deps ChangeReportDeps) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.cancelReports = deps
+}
+
+func (q *SQLQueue) recordCancelWriteLoss(jobID string, observed []string) []string {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	existing := q.cancelWriteLosses[jobID]
+	for _, detail := range observed {
+		detail = strings.TrimSpace(detail)
+		if detail == "" {
+			continue
+		}
+		dup := false
+		for _, prev := range existing {
+			if prev == detail {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			existing = append(existing, detail)
+		}
+	}
+	if len(existing) > 0 {
+		if q.cancelWriteLosses == nil {
+			q.cancelWriteLosses = make(map[string][]string)
+		}
+		q.cancelWriteLosses[jobID] = existing
+	}
+	return append([]string(nil), existing...)
+}
+
+func (q *SQLQueue) clearCancelWriteLoss(jobID string) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	delete(q.cancelWriteLosses, jobID)
 }
 
 // SetSessionAdmission wires session admission.
@@ -122,7 +161,11 @@ func (q *SQLQueue) AdmitSession(ctx context.Context, sessionID string) (leave fu
 	if admit == nil || sessionID == "" {
 		return func() {}, nil
 	}
-	return admit(ctx, sessionID)
+	leave, err = admit(ctx, sessionID)
+	if errors.Is(err, tree.ErrChatRead) && !errors.Is(err, sessionstore.ErrSessionNotFound) {
+		return nil, runstate.NotWritten(err)
+	}
+	return leave, err
 }
 
 // SetFailureRenderer wires user-notice rendering for failed worker execute copy.
@@ -245,4 +288,30 @@ func (q *SQLQueue) SettleLeftHeldJobs(ctx context.Context) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// jobChanges publishes derived board state after durable job transitions.
+type jobChanges struct {
+	store     *SQLStore
+	publisher *events.Publisher
+}
+
+func (c *jobChanges) board(ctx context.Context, task api.WorkerTask, projectID string) {
+	if c.publisher == nil {
+		return
+	}
+	key := strings.TrimSpace(task.ProjectID)
+	if key == "" {
+		key = strings.TrimSpace(projectID)
+	}
+	c.publisher.PublishBoard(ctx, key, strings.TrimSpace(task.ParentSessionID))
+}
+
+func (c *jobChanges) byID(ctx context.Context, jobID string) {
+	// Read the committed job even if its caller has canceled.
+	lookupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sqlQueueGetTimeout)
+	defer cancel()
+	if task, ok := c.store.getTask(lookupCtx, jobID); ok {
+		c.board(ctx, *task, task.ProjectID)
+	}
 }

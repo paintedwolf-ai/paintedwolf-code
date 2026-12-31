@@ -1,0 +1,8 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: project }
+title: Project deletion canceled
+message: Project deletion was canceled before the project was removed.
+suggested_action: Delete the project again if you still want to remove it.
+scenarios:
+  - id: default
+    vars: {}

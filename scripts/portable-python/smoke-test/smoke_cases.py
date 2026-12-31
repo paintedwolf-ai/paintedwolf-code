@@ -385,13 +385,52 @@ def test_metadata_and_resources():
     assert "2020-12" in draft_schema.read_text(encoding="utf-8")
 
 
+EXPECTED_CHECKS = (
+    "stdlib",
+    "PyYAML",
+    "openpyxl",
+    "pytest",
+    "tomlkit",
+    "ruamel.yaml",
+    "packaging",
+    "jsonschema+rpds",
+    "asttokens",
+    "Jinja2+MarkupSafe",
+    "beautifulsoup4+soupsieve",
+    "markdown-it-py",
+    "requests+certifi",
+    "pypdf",
+    "metadata+resources",
+)
+
+
+def run_checks(workloads):
+    seen = []
+    for name, fn in workloads:
+        seen.append(name)
+        check(name, fn)
+    duplicates = sorted({name for name in seen if seen.count(name) > 1})
+    missing = [name for name in EXPECTED_CHECKS if name not in seen]
+    unexpected = [name for name in seen if name not in EXPECTED_CHECKS]
+    if duplicates:
+        FAILURES.append(("suite", f"duplicate workloads: {duplicates}"))
+    if missing:
+        FAILURES.append(("suite", f"missing workloads: {missing}"))
+    if unexpected:
+        FAILURES.append(("suite", f"unexpected workloads: {unexpected}"))
+    if FAILURES:
+        print(f"\nFAILED {len(FAILURES)} checks: {FAILURES}")
+        sys.exit(1)
+    print(f"\nALL {len(EXPECTED_CHECKS)} GUEST CHECKS PASSED")
+
+
 def main():
     if sys.platform == "wasi":
         sys.path.insert(0, "/packages")
         os.chdir("/tmp")
     with tempfile.TemporaryDirectory(prefix="portable-python-smoke-") as work:
         scratch = Path(work)
-        for name, fn in [
+        run_checks([
             ("stdlib", test_stdlib),
             ("PyYAML", test_pyyaml),
             ("openpyxl", lambda: test_openpyxl(scratch)),
@@ -407,12 +446,7 @@ def main():
             ("requests+certifi", test_requests),
             ("pypdf", lambda: test_pypdf(scratch)),
             ("metadata+resources", test_metadata_and_resources),
-        ]:
-            check(name, fn)
-    if FAILURES:
-        print(f"\nFAILED {len(FAILURES)} checks: {FAILURES}")
-        sys.exit(1)
-    print("\nALL 15 GUEST CHECKS PASSED")
+        ])
 
 
 if __name__ == "__main__":

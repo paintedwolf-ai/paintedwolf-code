@@ -465,49 +465,106 @@ func TestInvariant4_UnsafeRawValueRejection(t *testing.T) {
 }
 
 // resolve_secret_references: false keeps reference tokens literal
-// and skips resolution, malformed-token checks, and secret screening.
+// and skips resolution, malformed-token checks, and secret screening
+// across both scalar and nested secret-reference slots.
 func TestInvariant5_ExplicitLiteralTokenOptOut(t *testing.T) {
-	const literalRef = "{{paintedwolf-secret:77777777-7777-7777-7777-777777777777}}"
 	const malformedRef = "{{paintedwolf-secret:[REDACTED]}}"
+	const secretValue = "secret-value"
 
 	fixture := testsecret.New(t, "proj-1", "root-1", "sess-1")
-	reference := fixture.Put(t, "literal test", "secret-value", secretcap.ScopeChat, secretcap.OriginGenerated).Reference
+	reference := fixture.Put(t, "literal test", secretValue, secretcap.ScopeChat, secretcap.OriginGenerated).Reference
 	resolution := fixture.Resolve(t, map[string]any{"content": reference})
 
 	exec := NewExecutor(nil, tools.NewDefaultRegistry(), "implement")
+	exec.Secrets.secretResolver = fixture.Service.Resolve
+
+	makeArgs := func(tool, val string, optOut bool) map[string]any {
+		var args map[string]any
+		switch tool {
+		case "write":
+			args = map[string]any{"content": val}
+		case "edit":
+			args = map[string]any{"old_string": "before", "new_string": val}
+		case "replace_lines":
+			args = map[string]any{"operations": []any{map[string]any{"start_line": 1, "end_line": 1, "new_content": val}}}
+		case "jq_edit":
+			args = map[string]any{"vars": map[string]any{"token": val}}
+		default:
+			t.Fatalf("unexpected tool %q", tool)
+		}
+		if optOut {
+			args["resolve_secret_references"] = false
+		}
+		return args
+	}
+	readSlot := func(tool string, args map[string]any) string {
+		switch tool {
+		case "write":
+			v, _ := args["content"].(string)
+			return v
+		case "edit":
+			v, _ := args["new_string"].(string)
+			return v
+		case "replace_lines":
+			ops, _ := args["operations"].([]any)
+			if len(ops) == 0 {
+				return ""
+			}
+			op, _ := ops[0].(map[string]any)
+			v, _ := op["new_content"].(string)
+			return v
+		case "jq_edit":
+			vars, _ := args["vars"].(map[string]any)
+			v, _ := vars["token"].(string)
+			return v
+		default:
+			t.Fatalf("unexpected tool %q", tool)
+			return ""
+		}
+	}
 
 	for _, tool := range []string{"write", "edit", "replace_lines", "jq_edit"} {
 		contract := catalogContract(t, tool)
-
-		args := map[string]any{
-			"content":                   literalRef,
-			"old_string":                literalRef,
-			"new_string":                literalRef,
-			"resolve_secret_references": false,
-		}
-		got, err := exec.Secrets.resolveSecretReferences(context.Background(), tool, args, invokedAs(contract))
-		testutil.FailErr(t, "resolve with opt-out", err)
-		if got.Arguments["content"] != literalRef {
-			t.Fatalf("%s: content changed despite opt-out", tool)
-		}
-
-		malformedArgs := map[string]any{
-			"content":                   malformedRef,
-			"old_string":                malformedRef,
-			"new_string":                malformedRef,
-			"resolve_secret_references": false,
-		}
-		got, err = exec.Secrets.resolveSecretReferences(context.Background(), tool, malformedArgs, invokedAs(contract))
-		testutil.FailErr(t, "resolve malformed with opt-out", err)
-		if got.Arguments["content"] != malformedRef {
-			t.Fatalf("%s: malformed content changed despite opt-out", tool)
-		}
-
 		tc := tools.ToolContext{
+			Identity:   tools.InvocationIdentity{ProjectID: "proj-1", SessionID: "sess-1", ParentSessionID: "root-1"},
+			Invocation: tools.Invocation{Contract: contract},
+		}
+
+		// Positive control: with resolution enabled, the real slot resolves the managed reference.
+		enabledArgs := makeArgs(tool, reference, false)
+		resolved, err := exec.Secrets.resolveSecretReferences(context.Background(), tool, enabledArgs, tc)
+		testutil.FailErr(t, tool+" resolve enabled", err)
+		if gotVal := readSlot(tool, resolved.Arguments); gotVal != secretValue {
+			t.Fatalf("%s enabled slot = %q, want %q", tool, gotVal, secretValue)
+		}
+
+		// Opt-out with complete reference preserves the literal token untouched.
+		optOutArgs := makeArgs(tool, reference, true)
+		got, err := exec.Secrets.resolveSecretReferences(context.Background(), tool, optOutArgs, tc)
+		testutil.FailErr(t, tool+" resolve with opt-out", err)
+		if gotVal := readSlot(tool, got.Arguments); gotVal != reference {
+			t.Fatalf("%s opt-out slot = %q, want literal %q", tool, gotVal, reference)
+		}
+
+		// Negative control: with resolution enabled, a malformed token in the real slot fails.
+		malformedEnabled := makeArgs(tool, malformedRef, false)
+		if _, err := exec.Secrets.resolveSecretReferences(context.Background(), tool, malformedEnabled, tc); !errors.Is(err, errSecretReferenceMalformed) {
+			t.Fatalf("%s malformed without opt-out err = %v, want errSecretReferenceMalformed", tool, err)
+		}
+
+		// Opt-out with malformed reference skips malformed-token rejection and keeps text literal.
+		malformedOptOut := makeArgs(tool, malformedRef, true)
+		got, err = exec.Secrets.resolveSecretReferences(context.Background(), tool, malformedOptOut, tc)
+		testutil.FailErr(t, tool+" resolve malformed with opt-out", err)
+		if gotVal := readSlot(tool, got.Arguments); gotVal != malformedRef {
+			t.Fatalf("%s malformed opt-out slot = %q, want %q", tool, gotVal, malformedRef)
+		}
+
+		screenTC := tools.ToolContext{
 			Invocation: tools.Invocation{Contract: contract},
 			Effects:    tools.InvocationEffects{Secrets: resolution},
 		}
-		if err := exec.Secrets.screenFileSecrets(context.Background(), tool, args, tc); err != nil {
+		if err := exec.Secrets.screenFileSecrets(context.Background(), tool, optOutArgs, screenTC); err != nil {
 			t.Fatalf("%s: screenFileSecrets failed with opt-out: %v", tool, err)
 		}
 	}

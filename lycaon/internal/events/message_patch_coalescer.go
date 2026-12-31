@@ -17,16 +17,20 @@ type messagePatchCoalescer struct {
 	// pending is keyed by project, session, and message.
 	pending map[string]patchPending
 	timers  map[string]*time.Timer
+	nextGen uint64
 	// inFlight tracks active deliveries (both timer-triggered and flushSession)
 	// per session so concurrent flushSession calls wait for them before a
 	// trailing idle event can overtake a patch.
 	inFlight     map[string]int
 	inFlightCond *sync.Cond
+	// onTimerFire is an optional test hook run by timer callbacks before flush acquires mu.
+	onTimerFire func()
 }
 
 type patchPending struct {
 	key PublishKey
 	ev  api.MessageEvent
+	gen uint64
 }
 
 func newMessagePatchCoalescer(hub EventHub) *messagePatchCoalescer {
@@ -56,7 +60,9 @@ func (c *messagePatchCoalescer) schedule(ctx context.Context, key PublishKey, ev
 		return
 	}
 
-	c.pending[patchKey] = patchPending{key: key, ev: ev}
+	c.nextGen++
+	gen := c.nextGen
+	c.pending[patchKey] = patchPending{key: key, ev: ev, gen: gen}
 	if timer, ok := c.timers[patchKey]; ok {
 		if timer.Stop() {
 			c.wg.Done()
@@ -64,18 +70,21 @@ func (c *messagePatchCoalescer) schedule(ctx context.Context, key PublishKey, ev
 	}
 	// Deferred patches remain deliverable after the turn is canceled.
 	flushCtx := context.WithoutCancel(ctx)
+	onFire := c.onTimerFire
 	c.wg.Add(1)
 	c.timers[patchKey] = time.AfterFunc(DebounceMessagePatch, func() {
 		defer c.wg.Done()
-		c.flush(flushCtx, patchKey)
+		if onFire != nil {
+			onFire()
+		}
+		c.flush(flushCtx, patchKey, gen)
 	})
 }
 
-func (c *messagePatchCoalescer) flush(ctx context.Context, patchKey string) {
+func (c *messagePatchCoalescer) flush(ctx context.Context, patchKey string, gen uint64) {
 	c.mu.Lock()
 	entry, ok := c.pending[patchKey]
-	if !ok {
-		delete(c.timers, patchKey)
+	if !ok || entry.gen != gen {
 		c.mu.Unlock()
 		return
 	}

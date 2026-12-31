@@ -1,9 +1,58 @@
 package orchestration
 
 import (
+	"context"
 	"testing"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
+
+type statusWorkflowRunsStub struct {
+	run *api.WorkflowRun
+}
+
+func (s *statusWorkflowRunsStub) Get(_ context.Context, _ string) (*api.WorkflowRun, error) {
+	cp := *s.run
+	return &cp, nil
+}
+
+func (s *statusWorkflowRunsStub) ActiveBySession(_ context.Context, _ string) (*api.WorkflowRun, error) {
+	return s.Get(context.Background(), "")
+}
+
+func TestOrchestratorStatusClearsActiveWhenWorkflowCanceled(t *testing.T) {
+	runs := &statusWorkflowRunsStub{
+		run: &api.WorkflowRun{
+			ID:           "wf-run-1",
+			Status:       api.WorkflowRunStatusRunning,
+			CurrentPhase: "hunt",
+		},
+	}
+	orch := NewOrchestratorImpl(OrchestratorDeps{
+		Workflows: &WorkflowRunLifecycle{Runs: runs},
+	})
+	orch.registerRun("topo-run-1", &runState{
+		runID:         "topo-run-1",
+		workflowRunID: "wf-run-1",
+		phase:         "hunt",
+		active:        true,
+	})
+
+	before, err := orch.Status(t.Context(), "topo-run-1")
+	testutil.FailErr(t, "read active topology status", err)
+	if !before.Active || before.Phase != "hunt" {
+		t.Fatalf("active status = %+v, want Active=true Phase=hunt", before)
+	}
+
+	runs.run.Status = api.WorkflowRunStatusCanceled
+	after, err := orch.Status(t.Context(), "topo-run-1")
+	testutil.FailErr(t, "read canceled topology status", err)
+	if after.Active || after.Phase != string(api.WorkflowRunStatusCanceled) {
+		t.Fatalf("canceled status = %+v, want Active=false Phase=canceled", after)
+	}
+}
 
 // TestOrchestratorRegisterRunPrunesOldCompletedRuns guards the retention
 // policy for OrchestratorImpl.runs: entries must stay queryable for a bounded

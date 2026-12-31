@@ -809,9 +809,13 @@ func TestExclusiveLeaseCreationPreservesExistingRecordWhenStartupListingFails(t 
 	store2, err := NewRetainedObjectStoreContext(ctx, storeRoot)
 	testutil.FailErr(t, "open store2 with unreadable leasesDir", err)
 
-	// Restore directory readability after startup failed to list it; store2 still
-	// has nextLease == 0, so CreateExclusive must advance past existing lease1.
+	// Restore directory readability after startup failed to list it. When running as root
+	// chmod 0300 does not block os.ReadDir, so reset nextLease explicitly to guarantee
+	// CreateExclusive collides with lease1 and must advance past it without overwriting.
 	testutil.FailErr(t, "restore leasesDir 0755", os.Chmod(leasesDir, 0o755))
+	store2.mu.Lock()
+	store2.nextLease = 0
+	store2.mu.Unlock()
 
 	lease2, err := store2.RetainForCheckpoint("cp-new", []string{oidB})
 	testutil.FailErr(t, "retain cp-new", err)
@@ -919,13 +923,14 @@ func TestConsolidateCheckpointLeasesMergesAllReposAndSurvivesStop(t *testing.T) 
 		testutil.FailErr(t, "mkdir unref dir", os.MkdirAll(filepath.Dir(objPath), 0o755))
 		testutil.FailErr(t, "write unref object", os.WriteFile(objPath, []byte("obj-"+oidUnref), 0o644))
 
-		// One checkpoint has a lease per repository and a third covering both commits.
+		// One checkpoint has pack-only leases per repository and a third OID-only lease covering
+		// both commits so dropping either pack union or OID union fails GC.
 		leasesDir := filepath.Join(storeRoot, "leases")
 		writeLease := func(id, body string) {
 			testutil.FailErr(t, "write "+id, os.WriteFile(filepath.Join(leasesDir, id+".json"), []byte(body), 0o600))
 		}
-		writeLease("lease-checkpoint-000001", fmt.Sprintf(`{"format_version":1,"id":"lease-checkpoint-000001","kind":"checkpoint","holder":"cp-multi","oids":[%q],"packs":[%q]}`, oidRepo1, pack1))
-		writeLease("lease-checkpoint-000002", fmt.Sprintf(`{"format_version":1,"id":"lease-checkpoint-000002","kind":"checkpoint","holder":"cp-multi","oids":[%q],"packs":[%q]}`, oidRepo2, pack2))
+		writeLease("lease-checkpoint-000001", fmt.Sprintf(`{"format_version":1,"id":"lease-checkpoint-000001","kind":"checkpoint","holder":"cp-multi","oids":[],"packs":[%q]}`, pack1))
+		writeLease("lease-checkpoint-000002", fmt.Sprintf(`{"format_version":1,"id":"lease-checkpoint-000002","kind":"checkpoint","holder":"cp-multi","oids":[],"packs":[%q]}`, pack2))
 		writeLease("lease-checkpoint-000003", fmt.Sprintf(`{"format_version":1,"id":"lease-checkpoint-000003","kind":"checkpoint","holder":"cp-multi","oids":[%q,%q]}`, oidRepo1, oidRepo2))
 		return storeRoot, oidRepo1, oidRepo2, pack1, pack2, oidUnref
 	}
@@ -961,16 +966,24 @@ func TestConsolidateCheckpointLeasesMergesAllReposAndSurvivesStop(t *testing.T) 
 
 		store1, err := NewRetainedObjectStoreContext(ctx, storeRoot)
 		testutil.FailErr(t, "open store1", err)
+		var removeCalls int
 		store1.mu.Lock()
-		store1.removeLeaseRecordFn = func(_ string) error {
-			return errors.New("simulated stop before extra lease removal")
+		store1.removeLeaseRecordFn = func(path string) error {
+			removeCalls++
+			if removeCalls == 1 {
+				return os.Remove(path)
+			}
+			return errors.New("simulated stop between extra lease removals")
 		}
 		store1.mu.Unlock()
 
 		if err := store1.ReleaseOrphanedCheckpointLeases(func(cpID string) (bool, error) {
 			return cpID == "cp-multi", nil
 		}); err == nil {
-			t.Fatal("expected error when releasing extra leases is blocked")
+			t.Fatal("expected error when releasing second extra lease is blocked")
+		}
+		if removeCalls != 2 {
+			t.Fatalf("expected first extra lease removed and second blocked, got %d calls", removeCalls)
 		}
 
 		// Reopen anew and run cleanup again: merged lease 1 already persisted, extras are released cleanly.

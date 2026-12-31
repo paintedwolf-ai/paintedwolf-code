@@ -88,6 +88,20 @@ describe("file tab drop-target cache", () => {
       projectId: "p1",
       ...rectA,
     });
+
+    // Changing one field at a time (width, then projectId) publishes each distinct drop target.
+    const widerRect = { ...rectA, width: rectA.width + 40 };
+    await updateFileTabDropTarget("p1", widerRect);
+    await updateFileTabDropTarget("p2", widerRect);
+    expect(tauriMocks.invoke).toHaveBeenCalledTimes(4);
+    expect(tauriMocks.invoke).toHaveBeenNthCalledWith(3, "update_file_tab_drop_target", {
+      projectId: "p1",
+      ...widerRect,
+    });
+    expect(tauriMocks.invoke).toHaveBeenNthCalledWith(4, "update_file_tab_drop_target", {
+      projectId: "p2",
+      ...widerRect,
+    });
   });
 
   it("retries same clear after rejection and deduplicates once confirmed", async () => {

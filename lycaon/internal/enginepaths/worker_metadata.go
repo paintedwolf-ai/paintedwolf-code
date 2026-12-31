@@ -14,6 +14,7 @@ const (
 	WorkerReadCache
 	WorkerSourceSnapshot
 	WorkerRemoving
+	WorkerLentModes
 )
 
 // WorkerCapture identifies which part of a backup owns a worker record.
@@ -40,6 +41,7 @@ var workerMetadata = [...]struct {
 	WorkerReadCache:      {"read", true, WorkerTransient},
 	WorkerSourceSnapshot: {"source-snapshot.json", false, WorkerTransient},
 	WorkerRemoving:       {"removing", true, WorkerTransient},
+	WorkerLentModes:      {"lent-modes", false, WorkerTransient},
 }
 
 func (part WorkerMetadata) Name() string { return workerMetadata[part].name }

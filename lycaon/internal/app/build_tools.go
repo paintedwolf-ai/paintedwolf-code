@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"log/slog"
 
 	"github.com/lycaon/lycaon/internal/app/sessions"
 	"github.com/lycaon/lycaon/internal/app/workerruntime"
@@ -156,7 +157,9 @@ func newCoordinatorWatchStore(
 				subscriptions.Waits.BreakSleep(ctx, lease.SessionID, winner.Kind, true)
 			}
 			if workerRuntime != nil && workerRuntime.Queue != nil {
-				_, _ = workerRuntime.Queue.ResumeReadyWaits(ctx)
+				if _, err := workerRuntime.Queue.ResumeReadyWaits(ctx); err != nil {
+					slog.WarnContext(ctx, "a ready worker resumes with the next queue pass", "job_id", lease.WorkerJobID, "error", err)
+				}
 			}
 			return
 		}
@@ -205,7 +208,9 @@ func wireCoordinatorWatchDelivery(
 	if mgr.Coordinator.Guidance != nil {
 		mgr.Coordinator.Guidance.SetKickAdmittedObserver(func(ctx context.Context, sessionID, kickID, subject, receiptID string) {
 			if anchor.SameInform(kickID, anchor.ProcessFinished) && subject != "" {
-				_ = watch.MarkPresentationAdmittedByHandle(ctx, watchStore, sessionID, subject, receiptID)
+				watchStore.RecordOrHold(ctx, watch.Happening{Key: "mark_presentation:" + sessionID + ":" + subject + ":" + receiptID, Record: func(ctx context.Context) error {
+					return watch.MarkPresentationAdmittedByHandle(ctx, watchStore, sessionID, subject, receiptID)
+				}})
 			}
 		})
 	}
@@ -354,11 +359,13 @@ func (b *serveBuilder) wireMCP() error {
 	mcpOpts := mcp.RuntimeOptions{
 		OnSettingsChange: func() {
 			if b.events.Hub != nil {
-				_ = b.events.Hub.Publish(b.startup.ctx, wire.EventTopicSettings, events.PublishKey{Facet: string(wire.SettingsAreaMcp)}, wire.SettingsEvent{
+				if err := b.events.Hub.Publish(b.startup.ctx, wire.EventTopicSettings, events.PublishKey{Facet: string(wire.SettingsAreaMcp)}, wire.SettingsEvent{
 					Area:   wire.SettingsAreaMcp,
 					Scope:  wire.SettingsScopeGlobal,
 					Action: "updated",
-				})
+				}); err != nil {
+					slog.WarnContext(b.startup.ctx, "publish mcp settings change event failed", "error", err)
+				}
 			}
 		},
 	}
@@ -441,7 +448,8 @@ func (b *serveBuilder) wireMCP() error {
 			b.execution.Host.Executor.Secrets.SetSecretMatcher(matcher)
 			b.execution.Host.Executor.Secrets.SetSecretIgnores(b.security.Ignores)
 		}
-		sourcecatalog.Process().SetSecretMatcher(matcher)
+		releaseCatalogMatcher := sourcecatalog.Process().SetSecretMatcher(matcher)
+		b.startup.resources.Track("source-catalog-secret-matcher", 160, func(context.Context) error { releaseCatalogMatcher(); return nil })
 		// Editor spans preview outbound screening.
 		b.security.Spans = secretspan.New(matcher)
 		b.security.BindTranscript(matcher, b.sessions.Manager.Runner.Transcript)

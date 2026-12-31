@@ -26,9 +26,15 @@ func Folders(t testing.TB, branch string) api.WorkerFolders {
 
 func Capture(t testing.TB, rootID, dir string) string {
 	t.Helper()
+	return CaptureRoots(t, dir, []projectroot.RootRef{{ID: rootID, Path: dir, IsPrimary: true}})
+}
+
+// CaptureRoots records what every root of a branch holds before its worker writes.
+func CaptureRoots(t testing.TB, branch string, roots []projectroot.RootRef) string {
+	t.Helper()
 	root := t.TempDir()
 	store := workspacebaseline.New(nil, sourceblob.New(filepath.Join(root, "source-content")), filepath.Join(root, "manifests"))
-	path, err := store.Capture(t.Context(), "fixture", workspacebaseline.Branch([]projectroot.RootRef{{ID: rootID, Path: dir, IsPrimary: true}}, dir))
+	path, err := store.Capture(t.Context(), "fixture", workspacebaseline.Branch(roots, branch))
 	testutil.FailErr(t, "capture workspace baseline", err)
 	return path
 }

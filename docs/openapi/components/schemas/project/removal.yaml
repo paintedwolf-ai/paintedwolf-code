@@ -58,6 +58,11 @@ components:
             Active background commands running in this project that removing the
             project will terminate.
           items: {$ref: '../events.yaml#/components/schemas/ProjectBackgroundProcess'}
+        background_processes_state:
+          description: >-
+            Whether the running background commands could be read. When unknown,
+            background_processes is absent and commands may still be running.
+          $ref: ../project-removal-check-state.generated.yaml#/components/schemas/ProjectRemovalCheckState
     ProjectRemovalRequest:
       x-go-generate: true
       type: object
@@ -72,6 +77,9 @@ components:
           maxItems: 256
           items: {type: string}
         force: {type: boolean}
+        dependents_digest:
+          type: string
+          description: Canonical digest of reviewed in-flight dependents from a prior root_busy result; required when force=true and dependents are present.
     ProjectRemovalProgress:
       x-go-generate: true
       type: object
@@ -114,9 +122,24 @@ components:
         sessions: {type: integer, minimum: 0}
         workers: {type: integer, minimum: 0}
         overlays: {type: integer, minimum: 0}
+        document_paths:
+          type: array
+          description: >-
+            Paths or identifiers of open or unsaved documents that blocked an
+            unforced removal.
+          items: {type: string}
+        session_titles:
+          type: array
+          description: >-
+            Titles or identifiers of active or preparing chats that blocked an
+            unforced removal.
+          items: {type: string}
         background_processes:
           type: array
           description: >-
             Running background commands in this project that blocked an unforced
             removal.
           items: {$ref: '../events.yaml#/components/schemas/ProjectBackgroundProcess'}
+        dependents_digest:
+          type: string
+          description: Canonical digest of the enumerated in-flight dependents when failure_code is root_busy.

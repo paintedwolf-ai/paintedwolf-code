@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -142,5 +143,38 @@ func TestReadPTYExactLimitIsNotTruncated(t *testing.T) {
 				t.Fatalf("size=%d: Truncated=%v PageContinuation=%v, want %v", tc.size, res.Truncated, res.PageContinuation, tc.truncated)
 			}
 		})
+	}
+}
+
+func TestInspectProcessOutputUsesScreenedWindowNotSecondReadSince(t *testing.T) {
+	h := newProjectionHarness(t, 16)
+	payload := "process output beyond capacity"
+	end := int64(len(payload))
+	h.write("stdout", payload)
+
+	// A writer can append while screening holds publishMu. Only its later
+	// publication must wait. Force that interleaving without a timing race.
+	appendHost := sync.OnceFunc(func() {
+		h.proc.buffer.AppendWithOrigin("stderr", []byte("H"), true)
+	})
+	matcher := &secretmatch.Matcher{}
+	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
+		appendHost()
+		return nil
+	})
+	h.reg.Output.SetCaptureProjector(captureprojection.New(matcher, nil))
+
+	state, err := h.reg.Output.InspectProcessOutput(t.Context(), "s1", "h1", 0)
+	testutil.FailErr(t, "inspect during eviction", err)
+	if head := h.proc.buffer.Head(); head != end {
+		t.Fatalf("retained head = %d, want host byte at %d after eviction", head, end)
+	}
+	if state.Head != 0 || state.NextCursor != end || !state.HasProcessBytes || state.ProcessEndCursor != end {
+		t.Fatalf("first inspection = %+v, want process bytes [0, %d)", state, end)
+	}
+	next, err := h.reg.Output.InspectProcessOutput(t.Context(), "s1", "h1", end)
+	testutil.FailErr(t, "inspect after eviction", err)
+	if next.Head != end || next.NextCursor != end+1 || next.HasProcessBytes {
+		t.Fatalf("next inspection = %+v, want only the host byte at %d", next, end)
 	}
 }

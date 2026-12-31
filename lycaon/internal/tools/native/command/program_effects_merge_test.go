@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -107,7 +108,21 @@ func TestProgramCarriesEffectsOfFailedWork(t *testing.T) {
 				}
 				return nil
 			})
-			_, _ = f.Call(t, t.Context(), tc.source)
+			raw, err := f.Call(t, t.Context(), tc.source)
+			if tc.fail {
+				if err == nil {
+					outcome := decodeOutcome(t, raw)
+					if outcome.State == api.CommandProgramStateCompleted && outcome.Status == 0 {
+						t.Fatalf("stage failure reported clean success: %+v", outcome)
+					}
+				}
+			} else {
+				testutil.FailErr(t, "run failing statement program", err)
+				outcome := decodeOutcome(t, raw)
+				if outcome.Status != 3 {
+					t.Fatalf("later statement exit status = %d, want 3 (outcome=%+v)", outcome.Status, outcome)
+				}
+			}
 			if editedPath(out) != "a.go" || out.Listener == nil || len(out.SourceReads) != 1 || out.SourceContext == nil {
 				t.Fatalf("failed work dropped a recorded effect: edit=%q listener=%v reads=%d context=%+v",
 					editedPath(out), out.Listener != nil, len(out.SourceReads), out.SourceContext)
@@ -276,5 +291,64 @@ func TestParkedProgramHandsItsLaterEditsToTheCallsStoredResult(t *testing.T) {
 	testutil.FailErr(t, "settle parked program", settled.err)
 	if want := []string{f.Session + "/model-call-1:late.go"}; !slices.Equal(effects.recorded(), want) {
 		t.Fatalf("stored result received %v, want %v", effects.recorded(), want)
+	}
+}
+
+func TestBackgroundedProgramCarriesKnownFeedbackBeforeItsCallReturned(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	f, out := effectFixture(t, func(call int, tc tools.ToolContext) error {
+		if call == 1 {
+			tc.Effects.DatabaseLimits.Add(3, false)
+			tc.Effects.GitNoRepository.Store(true)
+			return nil
+		}
+		close(entered)
+		<-release
+		tc.Effects.DatabaseLimits.Add(4, true)
+		return nil
+	})
+	clock := programtest.NewManualClock()
+	f.Runtime.Clock = clock
+	done := make(chan callResult, 1)
+	go func() {
+		s, e := f.Call(t, t.Context(), "head; head")
+		done <- callResult{s, e}
+	}()
+	<-entered
+	clock.Advance(toolcontract.ProgramInlineWait)
+	got := <-done
+	testutil.FailErr(t, "return running program", got.err)
+	var running command.RunningProgramResult
+	testutil.FailErr(t, "decode running program", json.Unmarshal([]byte(got.content), &running))
+	if running.State != "running" {
+		t.Fatalf("running result = %+v", running)
+	}
+	if !out.Facts.HasCode(policycode.CommandDatabaseLimitedFiles) {
+		t.Fatalf("backgrounded program omitted database-limit feedback: %+v", out.Facts)
+	}
+	details := out.Facts.FeedbackFor(policycode.CommandDatabaseLimitedFiles).Details
+	if details["database_limited_files"] != int64(3) || details["database_limited_prefix"] != true {
+		t.Fatalf("database-limit details = %+v, want files=3 prefix=true", details)
+	}
+	if !out.Facts.HasCode(policycode.GitNoRepositoryOnWriteLeg) {
+		t.Fatalf("backgrounded program omitted git-no-repo feedback: %+v", out.Facts)
+	}
+	countFeedback := func(code policycode.Code) int {
+		n := 0
+		for _, item := range out.Facts.Feedback {
+			if item.Code == code.String() {
+				n++
+			}
+		}
+		return n
+	}
+	if countFeedback(policycode.CommandDatabaseLimitedFiles) != 1 || countFeedback(policycode.GitNoRepositoryOnWriteLeg) != 1 {
+		t.Fatalf("expected each feedback once, got %+v", out.Facts.Feedback)
+	}
+	close(release)
+	_, _, err := f.Background.Lifecycle.Wait(t.Context(), f.Session, running.Handle)
+	testutil.FailErr(t, "join program", err)
+	if countFeedback(policycode.CommandDatabaseLimitedFiles) != 1 || countFeedback(policycode.GitNoRepositoryOnWriteLeg) != 1 {
+		t.Fatalf("feedback duplicated after background job settled: %+v", out.Facts.Feedback)
 	}
 }

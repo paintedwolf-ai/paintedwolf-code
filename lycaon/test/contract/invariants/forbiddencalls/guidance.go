@@ -5,7 +5,6 @@ import (
 	"go/token"
 	"go/types"
 	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -165,10 +164,6 @@ var prose = []invariants.Invariant{{
 // coordinatorScanRoots run turns; their decisions branch on typed state.
 var coordinatorScanRoots = []string{"internal/session", "internal/coordinator", "internal/workflow"}
 
-var userTextProbes = []string{"Contains", "HasPrefix", "HasSuffix", "EqualFold", "MatchString"}
-
-var userTextParams = []string{"userPrompt", "userMessage", "message", "text"}
-
 var userText = []invariants.Invariant{{
 	Name:    "no-error-text-parsing-in-coordinator-packages",
 	Claim:   "Errors are classified by sentinel and errors.Is, never by their text.",
@@ -211,27 +206,14 @@ var userText = []invariants.Invariant{{
 	Claim:   "A string probe of the user's text never feeds a behavior sink.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/session"), invariants.Package("internal/workflow")},
 	Check: func(r *invariants.Run) {
-		for _, f := range r.GoFiles(invariants.Production, coordinatorScanRoots...) {
-			f.Funcs(func(fn *ast.FuncDecl) {
-				params := map[string]bool{}
-				for _, field := range fn.Type.Params.List {
-					for _, name := range field.Names {
-						if slices.Contains(userTextParams, name.Name) {
-							params[name.Name] = true
-						}
+		for _, pkg := range r.TypedPackages(coordinatorScanRoots...) {
+			for _, f := range pkg.Files {
+				f.Funcs(func(fn *ast.FuncDecl) {
+					if fn.Body != nil && newUserTextScan(r, pkg.Info, f, fn).probeControlsGuidance() {
+						r.ReportAt(fn.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(fn.Pos())}, "%s probes user text and reaches a behavior sink", fn.Name.Name)
 					}
-				}
-				probes, sinks := false, false
-				invariants.CallExprs(fn.Body, func(call *ast.CallExpr) {
-					name := invariants.CalleeName(call)
-					probes = probes || slices.Contains(userTextProbes, name) && len(call.Args) > 0 &&
-						isUserText(r, f, call.Args[0], params) && !probesNewline(name, call)
-					sinks = sinks || deliversGuidance(r, f, call)
 				})
-				if probes && sinks {
-					r.ReportAt(fn.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(fn.Pos())}, "%s probes user text and reaches a behavior sink", fn.Name.Name)
-				}
-			})
+			}
 		}
 	},
 }}
@@ -257,31 +239,4 @@ func deliversGuidance(r *invariants.Run, f *invariants.GoFile, call *ast.CallExp
 		return ok && t.Obj().Pkg() != nil && t.Obj().Pkg().Path() == "github.com/lycaon/lycaon/internal/coordinator/anchor" && t.Obj().Name() == name
 	}
 	return isAnchor(params.Len()-2, "ID") && isAnchor(params.Len()-1, "Envelope")
-}
-
-func probesNewline(name string, call *ast.CallExpr) bool {
-	if name != "Contains" || len(call.Args) < 2 {
-		return false
-	}
-	value, _ := invariants.LiteralString(call.Args[1])
-	return value == "\n"
-}
-
-func isUserText(r *invariants.Run, f *invariants.GoFile, expr ast.Expr, params map[string]bool) bool {
-	switch e := expr.(type) {
-	case *ast.Ident:
-		return params[e.Name] || slices.Contains(userTextParams, e.Name)
-	case *ast.CallExpr:
-		if res := r.ResolveCall(f, e); res.IsResolved() && res.Object.Recv == "" && res.Object.Pkg == "strings" {
-			switch res.Object.Name {
-			case "TrimSpace", "ToLower", "ToUpper":
-				return len(e.Args) > 0 && isUserText(r, f, e.Args[0], params)
-			}
-		}
-	case *ast.SelectorExpr:
-		if id, ok := e.X.(*ast.Ident); ok {
-			return params[id.Name] || slices.Contains(userTextParams, id.Name)
-		}
-	}
-	return false
 }

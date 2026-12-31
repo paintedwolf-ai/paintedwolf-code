@@ -89,12 +89,11 @@ func TestMutationBrokeParseFixEndsWithCompleteActionAcrossSurfaces(t *testing.T)
 			gc := NewGuardContext()
 			gc.Invocation.Tool = tc.tool
 			gc.ObservedRejectCode = policycode.MutationBrokeParse
+			RegisterRecoveryProvider(gc, KeyCommandTeeReachable, func(*GuardContext) bool { return tc.teeReachable })
 			gc.PutRejectData("MUTATION_BROKE_PARSE", map[string]any{
 				"path":                     "app.py",
 				"parse_error":              "line 2: missing token",
 				"mutation_new_path":        false,
-				"command_surface":          tc.commandSurface,
-				"command_tee_reachable":    tc.teeReachable,
 				"syntax_override_commands": "tee",
 			})
 			result, err := pipeline.EvaluateBlock(context.Background(), AnchorToolRejected, gc)
@@ -108,6 +107,14 @@ func TestMutationBrokeParseFixEndsWithCompleteActionAcrossSurfaces(t *testing.T)
 			}
 			if strings.HasSuffix(fix, ",") || !strings.HasSuffix(fix, ".") {
 				t.Fatalf("rendered fix ends mid-sentence: %q", fix)
+			}
+			if !strings.Contains(strings.ToLower(fix), "syntax") && !strings.Contains(strings.ToLower(fix), "fix") && !strings.Contains(strings.ToLower(fix), "edit") && !strings.Contains(strings.ToLower(fix), "write") {
+				t.Fatalf("%s: rendered fix lost correction action: %q", tc.name, fix)
+			}
+			hasTee := strings.Contains(fix, "tee")
+			wantTee := tc.commandSurface && tc.teeReachable
+			if hasTee != wantTee {
+				t.Fatalf("%s: fix tee offer = %v, want %v: %q", tc.name, hasTee, wantTee, fix)
 			}
 		})
 	}

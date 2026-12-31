@@ -75,8 +75,10 @@ class PublicObservationTests(unittest.TestCase):
             self.observe()
         self.backend.public = observation.PUBLIC_CACHE
         self.authorize.return_value = False
-        with self.assertRaises(ValueError):
-            self.observe()
+        with patch.object(self.backend, 'read', wraps=self.backend.read) as read_mock:
+            with self.assertRaises(ValueError):
+                self.observe()
+            read_mock.assert_not_called()
         self.assertEqual(self.backend.checked, [])
 
     def test_missing_changed_or_withdrawn_control_refuses(self):

@@ -259,7 +259,10 @@ export function resolveFirstTimeTipPosition(
 }
 
 export function FirstTimeTipsLayer() {
-  const [position, setPosition] = createSignal<Position | null>(null);
+  const [position, setPosition] = createSignal<{
+    id: FirstTimeTipId;
+    position: Position;
+  } | null>(null);
   const [tipElement, setTipElement] = createSignal<HTMLElement | null>(null);
   const [viewportVersion, setViewportVersion] = createSignal(0);
   // Scrolls that can carry an anchor; the tip waits offscreen until they settle.
@@ -352,6 +355,9 @@ export function FirstTimeTipsLayer() {
       setPosition(null);
       return;
     }
+    if (untrack(position)?.id !== id) {
+      setPosition(null);
+    }
     const tip = FIRST_TIME_TIPS[id];
     let active = true;
 
@@ -379,7 +385,11 @@ export function FirstTimeTipsLayer() {
       );
       // The panel ref triggers one post-mount measurement.
       // Stable positions keep the keyed popout mounted.
-      setPosition((previous) => (samePosition(previous, next) ? previous : next));
+      setPosition((previous) =>
+        previous && previous.id === id && samePosition(previous.position, next)
+          ? previous
+          : { id, position: next },
+      );
     };
 
     const coalescedPosition = createFrameCoalescer(updatePosition);
@@ -445,8 +455,12 @@ export function FirstTimeTipsLayer() {
     <Show when={activeId()} keyed>
       {(id) => {
         const tip = FIRST_TIME_TIPS[id];
+        const currentPosition = () => {
+          const measured = position();
+          return measured?.id === id ? measured.position : null;
+        };
         return (
-          <Show when={position()}>
+          <Show when={currentPosition()}>
             {(tipPosition) => (
               <ResidentPortal mount={document.body}>
                 <section

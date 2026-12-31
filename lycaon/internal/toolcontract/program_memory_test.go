@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -78,19 +79,80 @@ func TestProgramMemoryConcurrentReservationsNeverExceedCapacity(t *testing.T) {
 	if err != nil {
 		testutil.FailErr(t, "create concurrent reservation ledger", err)
 	}
+
+	// Barrier phase: 16 concurrent size-8 reservations against a 64-byte ledger
+	// must admit exactly 8 and refuse 8 with *ProgramMemoryLimitError while held.
+	const contenders = 16
+	start := make(chan struct{})
+	releaseAll := make(chan struct{})
+	var attempted, finished sync.WaitGroup
+	var admitted, refused, unexpectedErr atomic.Int64
+	attempted.Add(contenders)
+	finished.Add(contenders)
+	for range contenders {
+		go func() {
+			defer finished.Done()
+			<-start
+			release, err := memory.Reserve(t.Context(), 8)
+			if err == nil {
+				admitted.Add(1)
+				attempted.Done()
+				<-releaseAll
+				release()
+				return
+			}
+			var limit *ProgramMemoryLimitError
+			if errors.As(err, &limit) && limit.LimitID == "evaluation_memory_bytes" {
+				refused.Add(1)
+			} else {
+				unexpectedErr.Add(1)
+			}
+			attempted.Done()
+		}()
+	}
+	close(start)
+	attempted.Wait()
+	if admitted.Load() != 8 || refused.Load() != 8 || unexpectedErr.Load() != 0 {
+		close(releaseAll)
+		finished.Wait()
+		t.Fatalf("barrier results: admitted=%d refused=%d unexpected=%d, want 8/8/0", admitted.Load(), refused.Load(), unexpectedErr.Load())
+	}
+	if memory.InUse().Working != 64 || memory.Peak().Working != 64 {
+		close(releaseAll)
+		finished.Wait()
+		t.Fatalf("at barrier: inUse=%+v peak=%+v, want Working=64/64", memory.InUse(), memory.Peak())
+	}
+	close(releaseAll)
+	finished.Wait()
+	if memory.InUse().Working != 0 {
+		t.Fatalf("after barrier release: inUse=%+v, want 0", memory.InUse())
+	}
+
+	// High-contention churn phase: never exceed capacity and admit work.
 	var wg sync.WaitGroup
+	var churnAdmitted, churnUnexpected atomic.Int64
 	for range 32 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for range 100 {
-				if release, err := memory.Reserve(t.Context(), 8); err == nil {
+				release, err := memory.Reserve(t.Context(), 8)
+				if err == nil {
+					churnAdmitted.Add(1)
 					release()
+					continue
+				}
+				var limit *ProgramMemoryLimitError
+				if !errors.As(err, &limit) {
+					churnUnexpected.Add(1)
 				}
 			}
 		}()
 	}
 	wg.Wait()
+	if churnAdmitted.Load() == 0 || churnUnexpected.Load() != 0 {
+		t.Fatalf("churn admitted=%d unexpected=%d", churnAdmitted.Load(), churnUnexpected.Load())
+	}
 	if memory.Peak().Working > 64 || memory.InUse().Working != 0 {
 		t.Fatalf("peak %+v in use %+v", memory.Peak(), memory.InUse())
 	}

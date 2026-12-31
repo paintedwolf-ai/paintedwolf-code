@@ -54,7 +54,7 @@ type SourceContentFixture struct {
 
 func (f SourceContentFixture) Open(t *testing.T) wire.EditorDocument {
 	t.Helper()
-	w := SourceJSONRequest(t, f.Server, http.MethodPost, f.Url+"/editor-documents", wire.OpenEditorDocumentRequest{
+	w := SourceJSONRequest(t, f.Server, http.MethodPost, f.Url+"/editor-documents?checkout_target=project", wire.OpenEditorDocumentRequest{
 		Path: "content.txt", RootID: f.Project.Roots[0].ID, ClientID: "window",
 	})
 	return DecodeSourceDocument(t, w)

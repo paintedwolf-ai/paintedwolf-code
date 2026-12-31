@@ -2,15 +2,18 @@ package invocation_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/nativemanifest"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestProgramActivitiesKeepLedgerIdentityAndSourceCoordinates(t *testing.T) {
@@ -280,5 +283,167 @@ func TestEmptyProgramActivityTracksSettlementAndDeclaredRunRule(t *testing.T) {
 	row := after.Activities[0]
 	if !ok || row.ID != f.program || row.Group != want.Group || row.Label != want.Label || row.Phase != want.Phase || row.HeadlineTier != want.HeadlineTier {
 		t.Fatalf("settled activity = %+v, want default run %+v", row, want)
+	}
+}
+
+func TestReceiptRevisionTracksScopedActivityDisplayChange(t *testing.T) {
+	f := newProgramReceiptFixture(t)
+	label := "app"
+	f.recorder.SetRoots(func(context.Context, string) ([]projectroot.RootRef, string) {
+		return []projectroot.RootRef{
+			{ID: "root-primary", Label: "main", Path: "/workspace/main", IsPrimary: true},
+			{ID: "root-app", Label: label, Path: "/workspace/app"},
+		}, "root-primary"
+	})
+
+	contract, ok := toolcontract.Lookup("read")
+	if !ok {
+		t.Fatal("read contract missing")
+	}
+	definition, err := toolcontract.ToolOperation("read", json.RawMessage(`{"type":"object"}`), contract)
+	testutil.FailErr(t, "freeze read operation", err)
+	in := toolcontract.OperationInvocation{
+		Kind:          toolcontract.ProgramChildInvocation,
+		Identity:      toolcontract.ExecutionIdentity{ProgramID: f.program, NodeID: "cat-node", ExecutionID: uuid.NewString(), ParentExecutionID: f.root},
+		ActorID:       "fixture-person",
+		SessionID:     f.session,
+		Scope:         toolcontract.OperationScope{Kind: toolcontract.SessionOperationScope},
+		SourceUnitID:  "submitted",
+		Span:          f.span,
+		CatalogDigest: toolcontract.LanguageCatalogDigest(),
+	}
+	args := map[string]any{"path": "/workspace/app/src/a.go"}
+	expanded, releaseExpanded, err := toolcontract.NewReviewedOperationInputs(t.Context(), progressMemory(t), args)
+	testutil.FailErr(t, "freeze expanded read inputs", err)
+	defer releaseExpanded()
+	testutil.FailErr(t, "prepare read child", f.recorder.PrepareChild(t.Context(), toolcontract.ProgramChildStart{
+		ParentReceiptID:    f.parent,
+		Invocation:         in,
+		Definition:         definition,
+		ArgumentsReference: "output:read-expanded",
+		ExpandedInputs:     expanded,
+		Canonical:          "cat /workspace/app/src/a.go",
+	}))
+	command := definition.Facts().Commands[0]
+	for _, attached := range definition.Facts().Commands {
+		if attached.Name == "cat" {
+			command = attached
+		}
+	}
+	bound, err := toolcontract.BindOperation(definition, in, command.Name, command.Effects[0].Mode, nil)
+	testutil.FailErr(t, "bind read operation", err)
+	review, releaseReview, err := toolcontract.NewReviewedOperationInputs(t.Context(), progressMemory(t), args)
+	testutil.FailErr(t, "freeze reviewed read inputs", err)
+	defer releaseReview()
+	observer := invocation.ProgramAdmissionRecorder{Recorder: f.recorder, Inputs: f.capture(t)}
+	testutil.FailErr(t, "start read child", observer.BeforeNativeOwner(t.Context(), bound, f.call, review))
+
+	activityID := in.Identity.ExecutionID
+	scoped := []invocation.ReceiptScope{{ProgramID: f.program, ActivityID: activityID}}
+	whole := []invocation.ReceiptScope{{ProgramID: f.program}}
+
+	before := readReceipt(t, f, scoped, 0, 1)
+	beforeRecords := decodeReceiptRows(t, before.Rows)
+	if len(beforeRecords) != 1 || beforeRecords[0].Activity == nil || beforeRecords[0].Activity.Subject != "@app/src/a.go" {
+		t.Fatalf("scoped header before rename = %+v", beforeRecords)
+	}
+	wholeBefore := readReceipt(t, f, whole, 0, 1)
+
+	// Unchanged display keeps the revision stable for pinned read and search.
+	same, err := f.recorder.ReadReceiptDocument(t.Context(), f.session, scoped, before.Revision, 0, 1)
+	testutil.FailErr(t, "pinned read before rename", err)
+	if same.Revision != before.Revision {
+		t.Fatalf("revision changed without display change: %s != %s", same.Revision, before.Revision)
+	}
+	searchBefore, err := f.recorder.SearchReceiptDocument(t.Context(), f.session, scoped, invocation.ReceiptSearch{Revision: before.Revision, Query: "@app/src/a.go", CaseSensitive: true, Limit: 10})
+	testutil.FailErr(t, "pinned search before rename", err)
+	// The header names the subject itself and again in its step.
+	if len(searchBefore.Matches) != 2 || searchBefore.Matches[0].Row != 0 || searchBefore.Matches[1].Row != 0 {
+		t.Fatalf("search matches before rename = %+v", searchBefore.Matches)
+	}
+
+	// Renaming the inactive attached root changes the rendered activity header without touching the ledger.
+	label = "code"
+
+	after := readReceipt(t, f, scoped, 0, 1)
+	afterRecords := decodeReceiptRows(t, after.Rows)
+	if len(afterRecords) != 1 || afterRecords[0].Activity == nil || afterRecords[0].Activity.Subject != "@code/src/a.go" {
+		t.Fatalf("scoped header after rename = %+v", afterRecords)
+	}
+	if after.Revision == before.Revision {
+		t.Fatalf("scoped revision unchanged after root rename: %s", after.Revision)
+	}
+	if _, err := f.recorder.ReadReceiptDocument(t.Context(), f.session, scoped, before.Revision, 0, 1); !errors.Is(err, invocation.ErrReceiptChanged) {
+		t.Fatalf("pinned read with stale revision err = %v, want ErrReceiptChanged", err)
+	}
+	if _, err := f.recorder.SearchReceiptDocument(t.Context(), f.session, scoped, invocation.ReceiptSearch{Revision: before.Revision, Query: "@app/src/a.go", CaseSensitive: true, Limit: 10}); !errors.Is(err, invocation.ErrReceiptChanged) {
+		t.Fatalf("pinned search with stale revision err = %v, want ErrReceiptChanged", err)
+	}
+	searchAfter, err := f.recorder.SearchReceiptDocument(t.Context(), f.session, scoped, invocation.ReceiptSearch{Revision: after.Revision, Query: "@code/src/a.go", CaseSensitive: true, Limit: 10})
+	testutil.FailErr(t, "pinned search after rename", err)
+	if len(searchAfter.Matches) != 2 || searchAfter.Matches[0].Row != 0 || searchAfter.Matches[1].Row != 0 {
+		t.Fatalf("search matches after rename = %+v", searchAfter.Matches)
+	}
+
+	// Whole-program scope renders no activity header, so its revision stays unchanged.
+	wholeAfter, err := f.recorder.ReadReceiptDocument(t.Context(), f.session, whole, wholeBefore.Revision, 0, 1)
+	testutil.FailErr(t, "whole-program pinned read after rename", err)
+	if wholeAfter.Revision != wholeBefore.Revision {
+		t.Fatalf("whole-program revision changed after root rename: %s != %s", wholeAfter.Revision, wholeBefore.Revision)
+	}
+}
+
+func TestActivitySummaryRecoveryRequiresCompleteUtilityExit(t *testing.T) {
+	cases := []struct {
+		name       string
+		complete   bool
+		wantFailed int
+		wantState  wire.CommandActivityState
+	}{
+		{
+			name:       "incomplete nonzero foreground exit remains failed",
+			complete:   false,
+			wantFailed: 1,
+			wantState:  wire.CommandActivityStateFailed,
+		},
+		{
+			name:       "complete nonzero foreground exit recovers under succeeded parent",
+			complete:   true,
+			wantFailed: 0,
+			wantState:  wire.CommandActivityStateCompleted,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newProgramReceiptFixture(t)
+			child := f.child(t)
+			f.start(t, child)
+			result := toolcontract.ProducerResult{
+				Status:          2,
+				Terminal:        toolcontract.ProducerFailed,
+				Complete:        tc.complete,
+				EffectCertainty: toolcontract.EffectNone,
+			}
+			testutil.FailErr(t, "settle foreground child", f.recorder.SettleChild(t.Context(), child.Invocation().Identity.ExecutionID, toolcontract.ProgramChildSettlement{
+				Result:          result,
+				OwnerInvoked:    true,
+				DetailReference: "output:exit",
+			}))
+			status := 0
+			testutil.FailErr(t, "settle succeeded parent program", f.recorder.SettleProgram(t.Context(), f.program, toolcontract.ProgramSettlement{
+				State:           wire.CommandProgramStateCompleted,
+				Status:          &status,
+				DetailReference: "output:program",
+			}))
+			summary, err := f.recorder.ActivitySummary(t.Context(), f.session, f.program)
+			testutil.FailErr(t, "read activity summary", err)
+			if len(summary.Activities) != 1 {
+				t.Fatalf("activities = %+v, want 1", summary.Activities)
+			}
+			got := summary.Activities[0]
+			if got.FailedCount != tc.wantFailed || got.State != tc.wantState {
+				t.Fatalf("complete=%v activity = %+v, want FailedCount=%d State=%s", tc.complete, got, tc.wantFailed, tc.wantState)
+			}
+		})
 	}
 }

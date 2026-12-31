@@ -1,5 +1,6 @@
 import { For, Show, createSignal } from "solid-js";
 import type { LycaonClient } from "../../../api/client.ts";
+import type { CheckoutWriteTarget } from "../../../api/http.ts";
 import type { SourceEncoding } from "../../../api/types.ts";
 import { DenButton } from "../../primitives/DenButton.tsx";
 import { Scrollport } from "../../primitives/Scrollport.tsx";
@@ -14,7 +15,7 @@ export type HunkReviewTarget = {
   projectId: string;
   sessionId: string;
   rootId: string;
-  worktreeId: string | readonly string[] | undefined;
+  checkout: CheckoutWriteTarget;
   path: string;
   before: string;
   after: string;
@@ -57,7 +58,7 @@ export function HunkReviewPanel(props: Props) {
       const next = applyHunkReject(after(), t.before, hunk);
       const res = await writeFileContent(c, t.projectId, {
         rootId: t.rootId,
-        worktreeId: t.worktreeId,
+        checkout: t.checkout,
         path: t.path,
         content: next,
         encoding: t.encoding,

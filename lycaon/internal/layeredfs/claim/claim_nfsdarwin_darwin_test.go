@@ -45,7 +45,7 @@ func TestRealNFSDarwinMountedClaimZeroLowerDirReads(t *testing.T) {
 		Hooks: ClaimHooks{Retention: ret, VerifyConfinement: passingConfinement},
 	})
 	testutil.FailErr(t, "claim real nfsdarwin", err)
-	defer func() { _ = coord.ReleaseWorkerView(context.Background(), "v-nfs", ret) }()
+	defer func() { _, _ = coord.ReleaseWorkerView(context.Background(), "v-nfs", ret) }()
 
 	if snap.Adapter.AdapterID != adapter.AdapterNFSDarwin || snap.Readiness != StateReady {
 		t.Fatalf("expected ready nfsdarwin claim with lazy git init, got %+v", snap)

@@ -14,6 +14,7 @@ import {
   FINDING_LEVEL,
   SCAN_COVERAGE_STATUS,
 } from "../api/vocab.generated.ts";
+import { slashPath } from "../platform/files/reveal-in-file-manager.ts";
 
 const LEVEL_ORDER = Object.values(FINDING_LEVEL);
 
@@ -68,7 +69,7 @@ function normalizeScanUri(uri: string): string {
       path = `/${path}`;
     }
   }
-  return path.replace(/\\/g, "/");
+  return slashPath(path);
 }
 
 export function relativizeScanUri(uri: string, repoRoot?: string | null): string {

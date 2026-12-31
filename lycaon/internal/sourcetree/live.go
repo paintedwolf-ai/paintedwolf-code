@@ -107,8 +107,11 @@ func (v *View) runLive() {
 				delete(v.live.dirty, address)
 				continue
 			}
-			// The read under way may have passed the change already.
+			// The read under way may have passed the change already; queue a follow-up relist.
 			if _, reading := v.loading[address]; reading {
+				if relist {
+					v.relistPending[address] = true
+				}
 				continue
 			}
 			v.loadLocked(v.roots[address.Root].Root, address.Path, relist)

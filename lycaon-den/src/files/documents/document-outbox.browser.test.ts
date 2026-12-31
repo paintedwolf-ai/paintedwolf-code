@@ -2,6 +2,7 @@ import { IDBFactory } from "fake-indexeddb";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { EditorDocument } from "../../api/types.ts";
 import { DocumentFixture } from "../../test/document-fixture.ts";
+import { memoryDocumentOutbox } from "../../test/memory-document-outbox.ts";
 import type { PendingDocumentFormat } from "./document-format.ts";
 import {
   DocumentStorageError,
@@ -102,6 +103,33 @@ beforeAll(() => {
 
 afterAll(() => {
   vi.unstubAllGlobals();
+});
+
+describe.each([
+  { store: "browser", open: documentOutbox },
+  { store: "memory", open: () => memoryDocumentOutbox() },
+])("$store document outbox commit", ({ store, open }) => {
+  it("settles only the committed document and counts it synchronized once no other record remains", async () => {
+    const outbox = open();
+    const formatted = `doc-${store}-formatted`;
+    const unrelated = `doc-${store}-unrelated`;
+    const format = makeFormat(formatted, "client-a", "fmt-1");
+    await outbox.commit([makeCheckpoint(formatted, "client-a"), format]);
+    await outbox.commit([makeCheckpoint(unrelated, "client-a")]);
+
+    await outbox.commit([], [format]);
+    expect(await outbox.read(formatted)).toMatchObject([{ kind: "checkpoint", synchronized: true }]);
+    expect((await outbox.inspect(formatted))?.synchronized).toBe(true);
+    expect(await outbox.read(unrelated)).toMatchObject([{ kind: "checkpoint", synchronized: false }]);
+    expect((await outbox.inspect(unrelated))?.synchronized).toBe(false);
+
+    const acknowledged = makeUpdate(formatted, "client-a", "op-1", { acknowledged: true });
+    await outbox.commit([acknowledged]);
+    expect((await outbox.inspect(formatted))?.synchronized).toBe(false);
+    expect((await outbox.inspect(unrelated))?.synchronized).toBe(false);
+    await outbox.commit([], [acknowledged]);
+    expect((await outbox.inspect(formatted))?.synchronized).toBe(true);
+  });
 });
 
 describe("browser document outbox atomic retirement", () => {

@@ -116,6 +116,7 @@ func TestSedAlternationMarkersAndFoldedBackrefs(t *testing.T) {
 
 func TestSedRefusesBeforeReading(t *testing.T) {
 	h := sedHarness(t)
+	h.seed("f", "a\n")
 	for _, c := range []struct{ source, code string }{
 		{"sed 'e date'", "COMMAND_OPTION_UNSUPPORTED"},
 		{"sed 's/a/b/e'", "COMMAND_OPTION_UNSUPPORTED"},
@@ -132,18 +133,38 @@ func TestSedRefusesBeforeReading(t *testing.T) {
 		{"sed 'pq'", "COMMAND_OPERAND_INVALID"},
 		{"sed 'b nowhere'", "COMMAND_OPERAND_INVALID"},
 		{"sed 's/[/x/'", "COMMAND_OPERAND_INVALID"},
-		{"sed 's//x/'", "COMMAND_OPERAND_INVALID"},
-		{"sed ':a;ba'", "COMMAND_LIMIT_EXCEEDED"},
 		{"sed", "COMMAND_OPERAND_INVALID"},
 	} {
-		h.seed("f", "a\n")
-		h.run(c.source, "a\n").expectRefusal(t, c.source, c.code)
+		r := h.run(c.source, "a\n")
+		r.expectRefusal(t, c.source, c.code)
+		if r.stdinReads != 0 {
+			t.Fatalf("%s: read stdin %d times before refusal", c.source, r.stdinReads)
+		}
 	}
 	h.seed("writes.sed", "w out\n")
-	h.run("sed -f writes.sed", "a\n").expectRefusal(t, "w from a script file", "COMMAND_NATIVE_FORM_UNSUPPORTED")
+	if r := h.run("sed -f writes.sed", "a\n"); r.stdinReads != 0 {
+		t.Fatalf("sed -f writes.sed: read stdin %d times before refusal", r.stdinReads)
+	} else {
+		r.expectRefusal(t, "w from a script file", "COMMAND_NATIVE_FORM_UNSUPPORTED")
+	}
 	unwired := newHarness(t)
 	unwired.owners.Regex = nil
-	unwired.run("sed p", "a\n").expectRefusal(t, "no shared engine", "COMMAND_PLATFORM_UNAVAILABLE")
+	if r := unwired.run("sed p", "a\n"); r.stdinReads != 0 {
+		t.Fatalf("unwired sed p: read stdin %d times before refusal", r.stdinReads)
+	} else {
+		r.expectRefusal(t, "no shared engine", "COMMAND_PLATFORM_UNAVAILABLE")
+	}
+	// Runtime refusals are positive controls that must consume input before failing.
+	for _, c := range []struct{ source, code string }{
+		{"sed 's//x/'", "COMMAND_OPERAND_INVALID"},
+		{"sed ':a;ba'", "COMMAND_LIMIT_EXCEEDED"},
+	} {
+		r := h.run(c.source, "a\n")
+		r.expectRefusal(t, c.source, c.code)
+		if r.stdinReads == 0 {
+			t.Fatalf("%s: runtime refusal control did not read stdin", c.source)
+		}
+	}
 }
 
 // GNU forms beyond the POSIX core: script files, separate streams, NUL

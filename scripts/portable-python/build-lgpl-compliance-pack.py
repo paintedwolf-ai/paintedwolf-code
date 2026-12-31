@@ -126,7 +126,7 @@ def export_fpdf2_patch(fpdf2_sdist: Path, patch_out: Path) -> str:
         return sha256_file(patch_out)
 
 
-def reconcile_staged_image(image_dir: Path, locked=()) -> dict[str, Any]:
+def reconcile_staged_image(image_dir: Path, locked=(), lgpl_sources=None) -> dict[str, Any]:
     """Reconcile every staged distribution, resource, font, and transitive license
     against image-manifest.json and THIRD_PARTY_NOTICES.txt.
     """
@@ -175,6 +175,14 @@ def reconcile_staged_image(image_dir: Path, locked=()) -> dict[str, Any]:
 
     if missing_notices:
         raise RuntimeError(f"THIRD_PARTY_NOTICES.txt missing entries: {missing_notices[:10]}")
+
+    if lgpl_sources is not None:
+        staged_lgpl = {(e["name"], e["version"]) for e in lgpl_entries}
+        supplied_lgpl = {(s["distribution"], s["version"]) for s in lgpl_sources}
+        if len(lgpl_entries) != len(staged_lgpl) or staged_lgpl != supplied_lgpl:
+            raise RuntimeError(
+                f"Staged LGPL identities {sorted(staged_lgpl)} do not match supplied lgpl_sources {sorted(supplied_lgpl)}"
+            )
 
     return {
         "image_id": manifest["image_id"],
@@ -341,7 +349,11 @@ def main() -> None:
         shutil.copy2(args.bundled_manifest, scripts_out / "bundled-manifest.yaml")
 
     if args.reconcile_image is not None:
-        report = reconcile_staged_image(args.reconcile_image, lock["distributions"])
+        report = reconcile_staged_image(
+            args.reconcile_image,
+            lock["distributions"],
+            lgpl_sources=lock.get("lgpl_sources") or [],
+        )
         summary["reconciliation"] = report
         (out_dir / "reconciliation-report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
         shutil.copy2(args.reconcile_image / "THIRD_PARTY_NOTICES.txt", out_dir / "THIRD_PARTY_NOTICES.txt")

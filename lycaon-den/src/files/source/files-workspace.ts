@@ -27,6 +27,7 @@ import { workspaceMismatchId } from "./source-workspace-identity.ts";
 import { resolveSourceWorkspaceRoots } from "./source-workspace-roots.ts";
 import { recordOutsideRoot } from "./outside-namespace.ts";
 import { observeWorkspaceInvalidation } from "./workspace-invalidation.ts";
+import { readSourceWorkspace } from "./read-source-workspace.ts";
 import { dropRefusedPicks, isPickRefusal } from "../../components/git/git-worktree-inspection.ts";
 
 type FilesWorkspacePresentation = {
@@ -75,6 +76,8 @@ export function createFilesWorkspace(options: {
     previousRootIds = current;
   });
   let workspaceRequest = 0;
+  let watchCoverageRequest = 0;
+  let lastWorkspaceRefreshRevision = 0;
   let hotExitRestored = false;
   const workspacePresentation = createPresentation<FilesWorkspacePresentation>();
   onCleanup(workspacePresentation.dispose);
@@ -110,8 +113,14 @@ export function createFilesWorkspace(options: {
     const sessionId = untrack(chatSessionId);
     const wt = untrack(worktrees);
     const request = workspaceRequest;
-    const workspace = wt ? await c.getSourceWorkspace(options.projectId, sessionId, wt) : await c.getSourceWorkspace(options.projectId, sessionId);
-    if (request !== workspaceRequest || c !== client() || sessionId !== untrack(chatSessionId)) return;
+    const watchReq = ++watchCoverageRequest;
+    const workspace = await readSourceWorkspace(c, options.projectId, sessionId, wt, { fresh: true });
+    if (
+      watchReq !== watchCoverageRequest ||
+      request !== workspaceRequest ||
+      c !== client() ||
+      sessionId !== untrack(chatSessionId)
+    ) return;
     recordWatchCoverage(workspace.roots);
   };
   const observationNoticeFor = (buffer: FileBuffer): string | null => {
@@ -156,9 +165,12 @@ export function createFilesWorkspace(options: {
     revision: workspaceRefreshRevision(),
   } : undefined, (input) => {
     if (!input) return;
-    const { c, projectId, reachable, sessionId, wt, scopeKey } = input;
+    const { c, projectId, reachable, sessionId, wt, scopeKey, revision } = input;
+    const refreshedByChange = revision !== lastWorkspaceRefreshRevision;
+    lastWorkspaceRefreshRevision = revision;
     const roots = untrack(options.roots, false);
     const request = ++workspaceRequest;
+    watchCoverageRequest += 1;
     const candidate = untrack(workspacePresentation.begin);
     if (!reachable) {
       if (!sessionId) {
@@ -192,7 +204,7 @@ export function createFilesWorkspace(options: {
     let identityReconciliations = 0;
     const resolveWorkspace = (attempt: number) => {
       if (disposed || request !== workspaceRequest) return;
-      void (wt ? c.getSourceWorkspace(projectId, sessionId, wt) : c.getSourceWorkspace(projectId, sessionId))
+      void readSourceWorkspace(c, projectId, sessionId, wt, { fresh: refreshedByChange || attempt > 0 })
         .then(async (workspace: SourceWorkspace) => {
           if (disposed || request !== workspaceRequest) return;
           const workspaceId = workspace.workspace_id.trim();

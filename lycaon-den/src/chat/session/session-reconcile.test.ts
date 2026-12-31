@@ -73,6 +73,28 @@ describe("reconcileActiveScope", () => {
     expect(store.state.messages).toEqual([]);
   });
 
+  it("installs no transcript when authority expires while the workflow run is still loading", async () => {
+    const store = createAppStore();
+    const session: Session = { mode: "agent" as const, started: true, root_session_id: "kept", id: "kept", owner_person_id: "00000000-0000-4000-8000-000000000002", project_id: "p1", workspace_path: "/project", posture: "build", status: "idle", created_at: "t", activity_at: "t", updated_at: "t" };
+    store.actions.setCurrentSession(session);
+    const incoming: Message = { id: "old-message", role: "assistant", origin: "model", authority: "none", trust_tier: "trusted", content: "Old host reply", created_at: "t", seq: 1 };
+    let current = true;
+    let finishRun!: () => void;
+    const getActiveWorkflowRun = vi.fn(() => new Promise<undefined>((resolve) => { finishRun = () => resolve(undefined); }));
+    const client = stubClient({
+      getSessionBootstrap: async () => bootstrap(session, [incoming], 1),
+      getActiveWorkflowRun,
+      listSessionWorkflowRuns: async () => ({ runs: [] }),
+      listWorkflows: async () => [], listBlueprints: async () => [],
+    });
+    const reading = reconcileActiveScope(store, client, [], { resumeVisible: true, shouldApply: () => current });
+    await vi.waitFor(() => expect(getActiveWorkflowRun).toHaveBeenCalled());
+    current = false;
+    finishRun();
+    await reading;
+    expect(store.state.messages).toEqual([]);
+  });
+
   it.each(["running_tool", "awaiting_wake", "preparing_context"] as const)(
     "replaces missed %s activity edges from the host snapshot without touching another chat",
     async (kind) => {

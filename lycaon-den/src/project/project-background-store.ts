@@ -9,25 +9,11 @@ import type {
   SessionEvent,
 } from "../api/types.ts";
 import { SESSION_EVENT_ACTION } from "../api/vocab.generated.ts";
-
-export type ProjectBackgroundChatGroup = {
-  readonly sessionId: string;
-  readonly sessionTitle?: string;
-  readonly sessionArchived: boolean;
-  readonly processes: readonly ProjectBackgroundProcess[];
-};
-
-export type ProjectBackgroundView = {
-  readonly projectId: string;
-  readonly hydrated: boolean;
-  readonly loading: boolean;
-  readonly error: string | null;
-  readonly runningCount: number;
-  readonly runningGroups: readonly ProjectBackgroundChatGroup[];
-  readonly recentlyEnded: readonly ProjectBackgroundProcess[];
-  readonly stoppingIds: ReadonlySet<string>;
-  readonly stopErrors: ReadonlyMap<string, string>;
-};
+import {
+  buildProjectBackgroundView,
+  emptyProjectBackgroundView,
+  type ProjectBackgroundView,
+} from "./project-background-view.ts";
 
 type SessionPatch = {
   session_title?: string;
@@ -48,6 +34,7 @@ type PendingProcessDelta = {
   exit_code?: number;
   termination_reason?: ProjectBackgroundProcess["termination_reason"];
   ended?: boolean;
+  endedAt?: string;
 };
 
 type ProjectState = {
@@ -64,6 +51,8 @@ type ProjectState = {
   resyncClient: LycaonClient | null;
   /** True when the active resync fetch was started as a reconnect. */
   resyncReconnect: boolean;
+  /** Caller-supplied token identifying one connection/interruption for reconnect sharing. */
+  resyncReconnectToken: unknown;
   /** True when the active resync started while another read on the same client was already in flight. */
   resyncStartedWithPriorRead: boolean;
   /** Number of list reads currently in flight on this project (resync + metadata refresh). */
@@ -87,29 +76,15 @@ type ProjectState = {
   stoppingIds: Set<string>;
   stopErrors: Map<string, string>;
   sessionPatches: Map<string, SessionPatchEntry>;
+  /** Process IDs whose "started" event arrived before hydration (not part of summary fallback). */
+  preHydrationStartedIds: Set<string>;
+  /** Monotonic millisecond clock for synthetic ended_at timestamps on ended events lacking one. */
+  lastSyntheticEndMs: number;
 };
 
-const MAX_RECENTLY_ENDED = 32;
 const MAX_PENDING_DELTAS = 256;
 const MAX_SESSION_PATCHES = 256;
 const MAX_RESYNC_BUFFER = 512;
-const EMPTY_SET: ReadonlySet<string> = new Set();
-const EMPTY_MAP: ReadonlyMap<string, string> = new Map();
-
-function emptyView(projectId: string): ProjectBackgroundView {
-  return {
-    projectId,
-    hydrated: false,
-    loading: false,
-    error: null,
-    runningCount: 0,
-    runningGroups: [],
-    recentlyEnded: [],
-    stoppingIds: EMPTY_SET,
-    stopErrors: EMPTY_MAP,
-  };
-}
-
 const states = new Map<string, ProjectState>();
 const published = new Map<string, ProjectBackgroundView>();
 const [viewVersion, bumpViewVersion] = createSignal(0);
@@ -139,6 +114,7 @@ function state(projectId: string): ProjectState {
       resyncInFlight: false,
       resyncClient: null,
       resyncReconnect: false,
+      resyncReconnectToken: undefined,
       resyncStartedWithPriorRead: false,
       activeReads: 0,
       lastReadClient: null,
@@ -156,6 +132,8 @@ function state(projectId: string): ProjectState {
       stoppingIds: new Set(),
       stopErrors: new Map(),
       sessionPatches: new Map(),
+      preHydrationStartedIds: new Set(),
+      lastSyntheticEndMs: 0,
     };
     states.set(projectId, found);
   }
@@ -172,9 +150,16 @@ function setBounded<K, V>(map: Map<K, V>, key: K, value: V, limit: number): void
   map.set(key, value);
 }
 
+function nextMonotonicEndIso(s: ProjectState): string {
+  const nextMs = Math.max(Date.now(), s.lastSyntheticEndMs + 1);
+  s.lastSyntheticEndMs = nextMs;
+  return new Date(nextMs).toISOString();
+}
+
 function mergePendingDelta(
   prev: PendingProcessDelta | undefined,
   event: ProjectBackgroundEvent,
+  s: ProjectState,
 ): PendingProcessDelta {
   const sessionId = event.session_id.trim() || prev?.sessionId;
   const next: PendingProcessDelta = {
@@ -189,10 +174,12 @@ function mergePendingDelta(
       next.hasLiveness = true;
     }
     next.ended = false;
+    next.endedAt = undefined;
   } else {
     next.liveness = undefined;
     next.hasLiveness = true;
     if (event.action === "ended") next.ended = true;
+    next.endedAt = prev?.endedAt ?? nextMonotonicEndIso(s);
   }
   if (event.ports !== undefined) {
     next.ports = event.ports;
@@ -215,11 +202,13 @@ function applyPendingDeltaToProcess(
   const liveness = running
     ? (delta.hasLiveness ? delta.liveness : base.liveness)
     : undefined;
+  const endedAt = !running ? (base.ended_at ?? delta.endedAt) : undefined;
   return {
     ...base,
     running,
     liveness,
     ports: delta.ports ?? base.ports,
+    ...(endedAt !== undefined ? { ended_at: endedAt } : {}),
     ...(delta.exit_code !== undefined ? { exit_code: delta.exit_code } : {}),
     ...(delta.termination_reason !== undefined
       ? { termination_reason: delta.termination_reason }
@@ -248,85 +237,9 @@ function applySessionPatchToProcess(
   return next;
 }
 
-function compareRunningProcesses(
-  a: ProjectBackgroundProcess,
-  b: ProjectBackgroundProcess,
-): number {
-  const byStart = a.started_at.localeCompare(b.started_at);
-  if (byStart !== 0) return byStart;
-  return a.process_id.localeCompare(b.process_id);
-}
-
-function compareEndedProcesses(
-  a: ProjectBackgroundProcess,
-  b: ProjectBackgroundProcess,
-): number {
-  const endA = a.ended_at ?? a.started_at;
-  const endB = b.ended_at ?? b.started_at;
-  const byEnd = endB.localeCompare(endA);
-  if (byEnd !== 0) return byEnd;
-  const byStart = b.started_at.localeCompare(a.started_at);
-  if (byStart !== 0) return byStart;
-  return a.process_id.localeCompare(b.process_id);
-}
-
-function buildView(projectId: string, s: ProjectState): ProjectBackgroundView {
-  const running: ProjectBackgroundProcess[] = [];
-  const ended: ProjectBackgroundProcess[] = [];
-  for (const proc of s.processes.values()) {
-    if (proc.running) {
-      running.push(proc);
-    } else {
-      ended.push(proc);
-    }
-  }
-  running.sort(compareRunningProcesses);
-  ended.sort(compareEndedProcesses);
-
-  const groupsBySession = new Map<
-    string,
-    {
-      sessionId: string;
-      sessionTitle?: string;
-      sessionArchived: boolean;
-      processes: ProjectBackgroundProcess[];
-    }
-  >();
-  for (const proc of running) {
-    let group = groupsBySession.get(proc.session_id);
-    if (!group) {
-      group = {
-        sessionId: proc.session_id,
-        sessionTitle: proc.session_title,
-        sessionArchived: proc.session_archived,
-        processes: [],
-      };
-      groupsBySession.set(proc.session_id, group);
-    } else {
-      if (proc.session_title !== undefined) {
-        group.sessionTitle = proc.session_title;
-      }
-      group.sessionArchived = proc.session_archived;
-    }
-    group.processes.push(proc);
-  }
-
-  return {
-    projectId,
-    hydrated: s.hydrated,
-    loading: s.loading,
-    error: s.error,
-    runningCount: running.length,
-    runningGroups: [...groupsBySession.values()],
-    recentlyEnded: ended.slice(0, MAX_RECENTLY_ENDED),
-    stoppingIds: new Set(s.stoppingIds),
-    stopErrors: new Map(s.stopErrors),
-  };
-}
-
 function publish(projectId: string): void {
   const current = states.get(projectId);
-  if (current) published.set(projectId, buildView(projectId, current));
+  if (current) published.set(projectId, buildProjectBackgroundView(projectId, current));
   else published.delete(projectId);
   bumpViewVersion(value => value + 1);
 }
@@ -334,9 +247,9 @@ function publish(projectId: string): void {
 /** Reactive background command state for one project. */
 export function projectBackgroundFor(projectId: string): ProjectBackgroundView {
   const id = projectId.trim();
-  if (!id) return emptyView("");
+  if (!id) return emptyProjectBackgroundView("");
   viewVersion();
-  return published.get(id) ?? emptyView(id);
+  return published.get(id) ?? emptyProjectBackgroundView(id);
 }
 
 function applyEventToState(
@@ -349,6 +262,9 @@ function applyEventToState(
   if (!procId) return false;
   if (event.revision <= (s.revisions.get(procId) ?? s.floor)) return false;
   s.revisions.set(procId, event.revision);
+  if (!s.hydrated && event.action === "started") {
+    s.preHydrationStartedIds.add(procId);
+  }
 
   const existing = s.processes.get(procId);
   let nextProc: ProjectBackgroundProcess | undefined = event.process;
@@ -360,11 +276,16 @@ function applyEventToState(
         : event.action === "ports_changed"
           ? []
           : existing.ports;
+    const endedAt =
+      !event.running || event.action === "ended"
+        ? (existing.ended_at ?? nextMonotonicEndIso(s))
+        : existing.ended_at;
     nextProc = {
       ...existing,
       running: event.running,
       liveness,
       ports,
+      ...(endedAt !== undefined ? { ended_at: endedAt } : {}),
       ...(event.exit_code !== undefined ? { exit_code: event.exit_code } : {}),
       ...(event.termination_reason !== undefined
         ? { termination_reason: event.termination_reason }
@@ -377,7 +298,7 @@ function applyEventToState(
     setBounded(
       s.pendingDeltas,
       procId,
-      mergePendingDelta(s.pendingDeltas.get(procId), event),
+      mergePendingDelta(s.pendingDeltas.get(procId), event, s),
       MAX_PENDING_DELTAS,
     );
     publish(projectId);
@@ -548,6 +469,7 @@ function applySnapshotInternal(
   s.processes = nextProcesses;
   s.floor = snapshot.revision;
   s.hydrated = true;
+  s.preHydrationStartedIds.clear();
   s.loading = false;
   s.error = null;
   publish(id);
@@ -670,6 +592,7 @@ function clearResyncState(s: ProjectState): void {
   s.resyncBufferOverflowed = false;
   s.resyncClient = null;
   s.resyncReconnect = false;
+  s.resyncReconnectToken = undefined;
   s.resyncStartedWithPriorRead = false;
 }
 
@@ -701,6 +624,12 @@ async function refreshProjectBackgroundMetadata(
 type ResyncProjectBackgroundOptions = {
   /** True for a fresh reconnect after transport interruption or host restart. */
   reconnect?: boolean;
+  /**
+   * Optional identity for a single connection/interruption. Two concurrent
+   * reconnect callers share an in-flight read only when they pass the same
+   * non-undefined token; otherwise each reconnect starts a fresh read.
+   */
+  reconnectToken?: unknown;
 };
 
 /**
@@ -730,23 +659,35 @@ async function resyncProjectBackgroundInternal(
   const seq = ++s.snapshotSeq;
   const isReconnect = Boolean(options.reconnect);
   const sameClientResyncInFlight = s.resyncInFlight && s.resyncClient === client;
-  const crossesReconnectBoundary =
-    sameClientResyncInFlight && isReconnect && !s.resyncReconnect;
-  const { hadPriorRead, fetchedAtPatchSeq } = beginRead(s, client, followUp);
+  const sameReconnectBoundary =
+    sameClientResyncInFlight &&
+    isReconnect &&
+    s.resyncReconnect &&
+    options.reconnectToken !== undefined &&
+    s.resyncReconnectToken === options.reconnectToken;
+  const startFreshReconnectRead =
+    isReconnect && (followUp || !sameReconnectBoundary);
+  const { hadPriorRead, fetchedAtPatchSeq } = beginRead(
+    s,
+    client,
+    followUp || startFreshReconnectRead,
+  );
 
   if (followUp) {
     s.resyncClient = client;
     s.resyncReconnect = isReconnect;
+    s.resyncReconnectToken = options.reconnectToken;
     s.resyncStartedWithPriorRead = false;
-  } else if (!sameClientResyncInFlight || crossesReconnectBoundary) {
-    // Fence replay across client/epoch changes and reconnect boundaries while
+  } else if (!sameClientResyncInFlight || startFreshReconnectRead) {
+    // Fence replay across client/epoch changes and new reconnect boundaries while
     // retaining buffered events and overflow across overlapping resyncs that
     // share one in-flight GET within the same boundary.
     s.resyncBuffer = [];
     s.resyncBufferOverflowed = false;
     s.resyncClient = client;
     s.resyncReconnect = isReconnect;
-    s.resyncStartedWithPriorRead = hadPriorRead;
+    s.resyncReconnectToken = isReconnect ? options.reconnectToken : undefined;
+    s.resyncStartedWithPriorRead = startFreshReconnectRead ? false : hadPriorRead;
   }
   s.resyncInFlight = true;
   s.loading = true;
@@ -759,7 +700,9 @@ async function resyncProjectBackgroundInternal(
     endRead(id, s);
   };
   try {
-    const snapshot = await client.listProjectBackgroundProcesses(id);
+    const snapshot = await (startFreshReconnectRead
+      ? client.listProjectBackgroundProcesses(id, { bypassSharedRead: true })
+      : client.listProjectBackgroundProcesses(id));
     finishRead();
     if (states.get(id) !== s || s.generation !== generation) return;
     if (seq < s.lastCommittedSnapshotSeq) {
@@ -806,6 +749,17 @@ async function resyncProjectBackgroundInternal(
     }
     if (overflowed) {
       void resyncProjectBackgroundInternal(client, id, options, false);
+    } else if (!followUp) {
+      let missingStartedRev = 0;
+      for (const [procId, delta] of s.pendingDeltas) {
+        if (delta.running && !s.processes.has(procId) && delta.maxRevision > missingStartedRev) {
+          missingStartedRev = delta.maxRevision;
+        }
+      }
+      if (missingStartedRev > s.lastHydrateAttemptRevision) {
+        s.lastHydrateAttemptRevision = missingStartedRev;
+        void resyncProjectBackgroundInternal(client, id, { reconnect: false }, true);
+      }
     }
   } catch (err) {
     finishRead();
@@ -857,12 +811,19 @@ export async function stopProjectBackgroundCommand(
   publish(id);
 
   try {
-    await client.stopProjectBackgroundProcess(id, procId);
+    const result = await client.stopProjectBackgroundProcess(id, procId);
     if (states.get(id) !== s) return true;
     const current = s.processes.get(procId);
     if (!current || !current.running) {
       s.stoppingIds.delete(procId);
       publish(id);
+      return true;
+    }
+    if (result && result.running === false) {
+      s.stoppingIds.delete(procId);
+      s.stopErrors.delete(procId);
+      publish(id);
+      void resyncProjectBackground(client, id);
     }
     return true;
   } catch (err) {
@@ -931,12 +892,39 @@ export function sessionRunningBackgroundCount(
   if (view.hydrated) {
     return liveCount;
   }
-  if (liveCount > 0) {
-    return Math.max(fallback, liveCount);
+  const startedBeforeHydrate = s?.preHydrationStartedIds;
+  let startedRunning = 0;
+  let baselineRunning = 0;
+  for (const proc of liveGroup?.processes ?? []) {
+    if (startedBeforeHydrate?.has(proc.process_id)) startedRunning += 1;
+    else baselineRunning += 1;
   }
-  const endedForSession = view.recentlyEnded.filter((p) => p.session_id === sid).length;
-  if (endedForSession > 0) {
-    return Math.max(0, fallback - endedForSession);
+  if (s) {
+    for (const [procId, delta] of s.pendingDeltas) {
+      if (delta.running && delta.sessionId === sid && !s.processes.has(procId)) {
+        if (startedBeforeHydrate?.has(procId)) startedRunning += 1;
+        else baselineRunning += 1;
+      }
+    }
   }
-  return fallback;
+  let baselineEnded = 0;
+  for (const proc of view.recentlyEnded) {
+    if (proc.session_id === sid && !startedBeforeHydrate?.has(proc.process_id)) {
+      baselineEnded += 1;
+    }
+  }
+  if (s) {
+    for (const [procId, delta] of s.pendingDeltas) {
+      if (
+        !delta.running &&
+        delta.ended &&
+        delta.sessionId === sid &&
+        !s.processes.has(procId) &&
+        !startedBeforeHydrate?.has(procId)
+      ) {
+        baselineEnded += 1;
+      }
+    }
+  }
+  return Math.max(Math.max(0, fallback - baselineEnded), baselineRunning) + startedRunning;
 }

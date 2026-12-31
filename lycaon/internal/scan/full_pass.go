@@ -563,11 +563,14 @@ func (s *FullPassStore) FullPassForReceipt(ctx context.Context, id string) (*Ful
 
 func loadScanPathsWith(ctx context.Context, qtx *db.Queries, id string) ([]string, error) {
 	pathsJSON, err := qtx.GetScanPathsJSON(ctx, id)
-	if db.IsNoRows(err) || pathsJSON == "" {
+	if db.IsNoRows(err) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
+	}
+	if pathsJSON == "" {
+		return nil, nil
 	}
 	var paths []string
 	if err := json.Unmarshal([]byte(pathsJSON), &paths); err != nil {
@@ -723,9 +726,11 @@ func summaryScanFromRow(r db.CodeScans, passID string) api.CodeScan {
 		SourceSnapshotID:  r.SourceSnapshotID,
 		ReplacementScanID: r.ReplacementScanID,
 		ScannerID:         db.StringFromNull(r.ScannerID),
-		ClaimedBy:         db.StringFromNull(r.ClaimedBy),
-		ClaimToken:        db.StringFromNull(r.ClaimToken),
-		Attempt:           int(r.Attempt),
+		ScanClaim: api.ScanClaim{
+			ClaimedBy:  db.StringFromNull(r.ClaimedBy),
+			ClaimToken: db.StringFromNull(r.ClaimToken),
+			Attempt:    int(r.Attempt),
+		},
 	}
 	if t, err := db.ParseTime(r.CreatedAt); err == nil {
 		scan.CreatedAt = t

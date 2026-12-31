@@ -6,6 +6,9 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/observability"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func writeJSONLLine(t *testing.T, path string, v any, appendMode bool) {
@@ -525,13 +528,17 @@ func TestAlignedVsSplitCapBoundaryRetainsExactRecordAndNoReplay(t *testing.T) {
 		t.Fatalf("split cap must retain complete r3; seen=%+v", engSplit.seenMsg)
 	}
 
-	// Post-attach cumulative snapshot repeats m2 and m3 and adds m4: aligned engine emits ONLY m4.
+	// Post-attach cumulative snapshot repeats m1 (outside aligned cap), m2, m3, and adds m4:
+	// aligned engine emits ONLY post-attach timestamped m4.
+	oldTS := time.Now().Add(-5 * time.Minute).UTC()
+	postTS := time.Now().Add(time.Second).UTC()
 	writeJSONLLine(t, llmPath, LLMRecord{
-		SessionID: "s1", AgentType: "coordinator", Iteration: 4,
+		TS: postTS, SessionID: "s1", AgentType: "coordinator", Iteration: 4,
 		Messages: []LLMMessage{
-			{ID: "m2", Role: "assistant", Content: rawStr(t, "second-record-bbb")},
-			{ID: "m3", Role: "assistant", Content: rawStr(t, "third-record-cccc")},
-			{ID: "m4", Role: "assistant", Content: rawStr(t, "fourth-post-attach")},
+			{ID: "m1", Role: "assistant", TS: oldTS, Content: rawStr(t, "first-record-aaaa")},
+			{ID: "m2", Role: "assistant", TS: oldTS, Content: rawStr(t, "second-record-bbb")},
+			{ID: "m3", Role: "assistant", TS: oldTS, Content: rawStr(t, "third-record-cccc")},
+			{ID: "m4", Role: "assistant", TS: postTS, Content: rawStr(t, "fourth-post-attach")},
 		},
 	}, true)
 	recs, err := alignedTail.Poll()
@@ -542,4 +549,183 @@ func TestAlignedVsSplitCapBoundaryRetainsExactRecordAndNoReplay(t *testing.T) {
 	if len(evs) != 1 || evs[0].MsgID != "m4" {
 		t.Fatalf("expected only m4 without replaying m2 or m3, got %+v", evs)
 	}
+}
+
+func TestAttachFollowReadsCreatedAtFromRealCaptureWriterUnderBoundedCap(t *testing.T) {
+	dir := t.TempDir()
+	llmPath := filepath.Join(dir, "llm-requests.jsonl")
+	sessPath := filepath.Join(dir, "sessions.jsonl")
+
+	t.Setenv("LYCAON_LLM_DEBUG", "1")
+	t.Setenv("LYCAON_LLM_DEBUG_FILE", llmPath)
+	observability.CloseLLMDebug()
+	t.Cleanup(observability.CloseLLMDebug)
+
+	oldTS := time.Now().Add(-5 * time.Minute).UTC()
+	// Dormant session s-old written by the real capture writer (serializing created_at).
+	observability.LogLLMRequest("local", "model", "stream", []api.Message{
+		{ID: "real-old-1", Role: api.MessageRoleAssistant, Content: "dormant history from real writer", CreatedAt: oldTS},
+	}, nil, observability.LLMRequestTiming{}, observability.LLMUsageCapture{}, observability.LLMRequestDebug{
+		SessionID: "s-old", AgentType: "coordinator", Iteration: 1,
+	}, nil, "")
+
+	// Padding records from the real writer push s-old outside the bounded prime window.
+	for i := 0; i < 6; i++ {
+		observability.LogLLMRequest("local", "model", "stream", []api.Message{
+			{ID: "pad-" + string(rune('a'+i)), Role: api.MessageRoleAssistant, Content: "padding payload to exceed bounded prime cap", CreatedAt: oldTS},
+		}, nil, observability.LLMRequestTiming{}, observability.LLMUsageCapture{}, observability.LLMRequestDebug{
+			SessionID: "s-pad", AgentType: "worker", Iteration: i + 1,
+		}, nil, "")
+	}
+
+	eng, llmTail, _ := AttachFollow(llmPath, sessPath, 256)
+	if eng.primedComplete {
+		t.Fatalf("expected bounded prime cap to mark primedComplete=false")
+	}
+
+	postTS := time.Now().Add(time.Second).UTC()
+	observability.LogLLMRequest("local", "model", "stream", []api.Message{
+		{ID: "real-old-1", Role: api.MessageRoleAssistant, Content: "dormant history from real writer", CreatedAt: oldTS},
+		{ID: "real-new-2", Role: api.MessageRoleAssistant, Content: "fresh post-attach message from real writer", CreatedAt: postTS},
+	}, nil, observability.LLMRequestTiming{}, observability.LLMUsageCapture{}, observability.LLMRequestDebug{
+		SessionID: "s-old", AgentType: "coordinator", Iteration: 2,
+	}, nil, "")
+
+	recs, err := llmTail.Poll()
+	if err != nil {
+		t.Fatalf("poll real writer record: %v", err)
+	}
+	evs := eng.LLMEvents(recs)
+	if len(evs) != 1 || evs[0].MsgID != "real-new-2" {
+		t.Fatalf("expected real-writer created_at post-attach message real-new-2 to emit without replaying real-old-1, got %+v", evs)
+	}
+
+	// Legacy ts-only JSONL records must still be accepted alongside created_at.
+	legacyTS := time.Now().Add(2 * time.Second).UTC()
+	writeJSONLLine(t, llmPath, LLMRecord{
+		TS: legacyTS, SessionID: "s-legacy", AgentType: "worker", Iteration: 2,
+		Messages: []LLMMessage{
+			{ID: "legacy-old", Role: "assistant", TS: oldTS, Content: rawStr(t, "legacy old")},
+			{ID: "legacy-new", Role: "assistant", TS: legacyTS, Content: rawStr(t, "legacy new")},
+		},
+	}, true)
+	legacyRecs, err := llmTail.Poll()
+	if err != nil {
+		t.Fatalf("poll legacy ts record: %v", err)
+	}
+	legacyEvs := eng.LLMEvents(legacyRecs)
+	if len(legacyEvs) != 1 || legacyEvs[0].MsgID != "legacy-new" {
+		t.Fatalf("expected legacy ts post-attach message legacy-new only, got %+v", legacyEvs)
+	}
+}
+
+func TestAttachFollowPartialHistoryTracksPerMessageAndUsesMessageTime(t *testing.T) {
+	t.Run("iteration_1_does_not_leak_pre_attach_messages", func(t *testing.T) {
+		dir := t.TempDir()
+		llmPath := filepath.Join(dir, "llm-requests.jsonl")
+		sessPath := filepath.Join(dir, "sessions.jsonl")
+
+		t.Setenv("LYCAON_LLM_DEBUG", "1")
+		t.Setenv("LYCAON_LLM_DEBUG_FILE", llmPath)
+		observability.CloseLLMDebug()
+		t.Cleanup(observability.CloseLLMDebug)
+
+		oldTS := time.Now().Add(-5 * time.Minute).UTC()
+		for i := 0; i < 6; i++ {
+			observability.LogLLMRequest("local", "model", "stream", []api.Message{
+				{ID: "pad-" + string(rune('a'+i)), Role: api.MessageRoleAssistant, Content: "padding payload to force partial prime history", CreatedAt: oldTS},
+			}, nil, observability.LLMRequestTiming{}, observability.LLMUsageCapture{}, observability.LLMRequestDebug{
+				SessionID: "s-pad", AgentType: "worker", Iteration: i + 1,
+			}, nil, "")
+		}
+
+		eng, llmTail, _ := AttachFollow(llmPath, sessPath, 256)
+		if eng.primedComplete {
+			t.Fatalf("expected partial prime history (primedComplete=false)")
+		}
+
+		postTS := time.Now().Add(time.Second).UTC()
+		// An iteration-1 post-attach record carrying both an old pre-attach message and a new message.
+		observability.LogLLMRequest("local", "model", "stream", []api.Message{
+			{ID: "iter1-old", Role: api.MessageRoleUser, Content: "historical prompt from before attach", CreatedAt: oldTS},
+			{ID: "iter1-new", Role: api.MessageRoleAssistant, Content: "fresh post-attach response at iter 1", CreatedAt: postTS},
+		}, nil, observability.LLMRequestTiming{}, observability.LLMUsageCapture{}, observability.LLMRequestDebug{
+			SessionID: "s-iter1", AgentType: "coordinator", Iteration: 1,
+		}, nil, "")
+
+		recs, err := llmTail.Poll()
+		if err != nil {
+			t.Fatalf("poll iter1: %v", err)
+		}
+		evs := eng.LLMEvents(recs)
+		if len(evs) != 1 || evs[0].MsgID != "iter1-new" {
+			t.Fatalf("iteration 1 under partial history must emit only iter1-new and suppress iter1-old, got %+v", evs)
+		}
+	})
+
+	t.Run("seen_session_does_not_leak_unprimed_old_messages", func(t *testing.T) {
+		dir := t.TempDir()
+		llmPath := filepath.Join(dir, "llm-requests.jsonl")
+		sessPath := filepath.Join(dir, "sessions.jsonl")
+
+		t.Setenv("LYCAON_LLM_DEBUG", "1")
+		t.Setenv("LYCAON_LLM_DEBUG_FILE", llmPath)
+		observability.CloseLLMDebug()
+		t.Cleanup(observability.CloseLLMDebug)
+
+		oldTS := time.Now().Add(-5 * time.Minute).UTC()
+		// Earlier pre-attach message for s-seen falls BEFORE the prime window.
+		observability.LogLLMRequest("local", "model", "stream", []api.Message{
+			{ID: "seen-older-1", Role: api.MessageRoleUser, Content: "older message outside prime window", CreatedAt: oldTS},
+		}, nil, observability.LLMRequestTiming{}, observability.LLMUsageCapture{}, observability.LLMRequestDebug{
+			SessionID: "s-seen", AgentType: "coordinator", Iteration: 1,
+		}, nil, "")
+
+		// Padding pushes seen-older-1 outside the prime cap.
+		for i := 0; i < 6; i++ {
+			observability.LogLLMRequest("local", "model", "stream", []api.Message{
+				{ID: "pad-" + string(rune('a'+i)), Role: api.MessageRoleAssistant, Content: "padding payload to separate older and newer records", CreatedAt: oldTS},
+			}, nil, observability.LLMRequestTiming{}, observability.LLMUsageCapture{}, observability.LLMRequestDebug{
+				SessionID: "s-pad", AgentType: "worker", Iteration: i + 1,
+			}, nil, "")
+		}
+
+		// Later pre-attach record for the SAME session s-seen IS inside the prime window
+		// (only carrying seen-window-2, not seen-older-1).
+		observability.LogLLMRequest("local", "model", "stream", []api.Message{
+			{ID: "seen-window-2", Role: api.MessageRoleAssistant, Content: "in-window message", CreatedAt: oldTS},
+		}, nil, observability.LLMRequestTiming{}, observability.LLMUsageCapture{}, observability.LLMRequestDebug{
+			SessionID: "s-seen", AgentType: "coordinator", Iteration: 2,
+		}, nil, "")
+
+		eng, llmTail, _ := AttachFollow(llmPath, sessPath, 600)
+		if eng.primedComplete {
+			t.Fatalf("expected partial prime history (primedComplete=false)")
+		}
+		if !eng.seenMsg["seen-window-2"] {
+			t.Fatalf("expected seen-window-2 to be inside prime window; seen=%+v", eng.seenMsg)
+		}
+		if eng.seenMsg["seen-older-1"] {
+			t.Fatalf("expected seen-older-1 to fall outside prime window; seen=%+v", eng.seenMsg)
+		}
+
+		// Post-attach snapshot for s-seen includes seen-older-1 (unprimed old), seen-window-2 (primed), and seen-fresh-3 (new).
+		postTS := time.Now().Add(time.Second).UTC()
+		observability.LogLLMRequest("local", "model", "stream", []api.Message{
+			{ID: "seen-older-1", Role: api.MessageRoleUser, Content: "older message outside prime window", CreatedAt: oldTS},
+			{ID: "seen-window-2", Role: api.MessageRoleAssistant, Content: "in-window message", CreatedAt: oldTS},
+			{ID: "seen-fresh-3", Role: api.MessageRoleAssistant, Content: "fresh post-attach message", CreatedAt: postTS},
+		}, nil, observability.LLMRequestTiming{}, observability.LLMUsageCapture{}, observability.LLMRequestDebug{
+			SessionID: "s-seen", AgentType: "coordinator", Iteration: 3,
+		}, nil, "")
+
+		recs, err := llmTail.Poll()
+		if err != nil {
+			t.Fatalf("poll seen session: %v", err)
+		}
+		evs := eng.LLMEvents(recs)
+		if len(evs) != 1 || evs[0].MsgID != "seen-fresh-3" {
+			t.Fatalf("seen session under partial history must emit only seen-fresh-3 and suppress unprimed seen-older-1, got %+v", evs)
+		}
+	})
 }

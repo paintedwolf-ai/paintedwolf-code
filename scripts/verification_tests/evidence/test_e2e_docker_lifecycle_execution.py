@@ -143,11 +143,12 @@ exit 0
             )
             # Extract and run the shard listing invocation logic via a minimal harness that
             # stubs prepare_e2e_images and prepare_engine so no Docker build runs.
+            (tmp_path / "lycaon-den").mkdir()
             harness = tmp_path / "run-list.sh"
             patched = (
                 script.replace(
                     'ROOT="$(cd "$(dirname "$0")/.." && pwd)"',
-                    f'ROOT="{REPO_ROOT}"',
+                    f'ROOT="{tmp_path}"',
                 )
                 .replace(
                     'DIR="$(cd "$(dirname "$0")" && pwd)"',
@@ -173,7 +174,7 @@ exit 0
             }
             subprocess.run(
                 ["bash", str(harness)],
-                cwd=REPO_ROOT,
+                cwd=tmp_path,
                 env=env,
                 capture_output=True,
                 text=True,

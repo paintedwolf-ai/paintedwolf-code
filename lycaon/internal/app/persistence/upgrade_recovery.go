@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 
@@ -49,7 +50,9 @@ func (b *Runtime) openUpgradeableStore(ctx context.Context, path string) (*db.St
 			default:
 				return
 			}
-			_ = b.startup.Phase(stage)
+			if err := b.startup.Phase(stage); err != nil {
+				slog.WarnContext(ctx, "report upgrade startup phase failed", "phase", stage, "error", err)
+			}
 		},
 	}
 	hooks.BeforeCurrentOpen = func(ctx context.Context, source *sql.DB, plan migrations.Plan) error {
@@ -68,7 +71,9 @@ func (b *Runtime) openUpgradeableStore(ctx context.Context, path string) (*db.St
 		observability.RecordWork("store.upgrade", counters)
 	}
 	if err := b.prepareUpgradeReadiness(ctx, database, path); err != nil {
-		_ = database.Shutdown(ctx)
+		if shutErr := database.Shutdown(ctx); shutErr != nil {
+			slog.WarnContext(ctx, "shutdown store after upgrade readiness failure failed", "error", shutErr)
+		}
 		return nil, recoveryStateFailure(err, db.SchemaVersion, "Could not preserve upgrade recovery state before startup.")
 	}
 	return database, nil

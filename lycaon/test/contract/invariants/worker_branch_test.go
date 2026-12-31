@@ -76,6 +76,9 @@ func cleanupFailedPrepare() { _ = RemoveAllForceWritable("failed") }`,
 		"lycaon/internal/layeredfs/adapter/eagercopy_release.go": `package adapter
 type eagerViewState struct{}
 func (*eagerViewState) settleRelease() { _ = RemoveAllForceWritable("runtime") }`,
+		"lycaon/internal/layeredfs/adapter/tree_writer.go": `package adapter
+type TreeWriter struct{}
+func (*TreeWriter) remove() error { return RemoveAllForceWritable("entry") }`,
 		"lycaon/internal/workspacebaseline/proof.go": "package workspacebaseline\nfunc VerifyDisposal() {}",
 		"lycaon/internal/workspace/branch_inspection.go": `package workspace
 import "github.com/lycaon/lycaon/internal/workspacebaseline"

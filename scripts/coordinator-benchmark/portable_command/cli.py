@@ -62,12 +62,21 @@ def main(argv=None, *, runner=run_case, suite_runner=run_suite, envelope_prober=
     target = args.case or args.replay
     case = resolve_case(target)
     result = runner(case, args.out, export_dir=args.export, **extra)
-    disposition = classify_case_disposition({
+    audit = result.get('audit') or {}
+    used_sibling = any(
+        isinstance(tb, dict) and tb.get('envelope_mode') == 'sibling_update_progress'
+        for tb in (audit.get('turn_batches') or ())
+    )
+    case_rec = {
         'qualification': result['grade']['qualification'],
         'passed': result['grade']['passed'],
-        'observation_gaps': list((result.get('audit') or {}).get('observation_gaps', [])),
+        'observation_gaps': list(audit.get('observation_gaps', [])),
         'attempt': 'measured',
-    })
+    }
+    if used_sibling:
+        case_rec['envelope_mode'] = 'sibling_update_progress'
+        case_rec['native_envelope_qualified'] = False
+    disposition = classify_case_disposition(case_rec, engine_provenance=result.get('engine_provenance'))
     summary = {
         'mode': 'replay' if args.replay else 'run',
         'case_id': result['case_id'],

@@ -470,6 +470,39 @@ func (r *symbolSearchRun) tryIndexedDeclarations(
 		return Result{}, false, err
 	}
 
+	// Match live discovery's abbreviation-pass rule (progress.go): once an exact
+	// match exists or non-hump matches already fill the page, abbreviations from
+	// files that had no non-hump match are excluded so results never depend on
+	// whether the index is warm.
+	type fileKey struct {
+		rootID string
+		path   string
+	}
+	nonHumpFiles := make(map[fileKey]bool)
+	betterThanPrefix := 0
+	betterThanHump := 0
+	for _, c := range candidates {
+		if c.match.tier < symbolTierPrefix {
+			betterThanPrefix++
+		}
+		if c.match.tier < symbolTierHump {
+			betterThanHump++
+		}
+		if c.match.tier != symbolTierHump {
+			nonHumpFiles[fileKey{rootID: c.match.RootID, path: c.match.Path}] = true
+		}
+	}
+	if betterThanPrefix > 0 || betterThanHump >= limit {
+		filtered := candidates[:0]
+		for _, c := range candidates {
+			if c.match.tier == symbolTierHump && !nonHumpFiles[fileKey{rootID: c.match.RootID, path: c.match.Path}] {
+				continue
+			}
+			filtered = append(filtered, c)
+		}
+		candidates = filtered
+	}
+
 	sort.SliceStable(candidates, func(i, j int) bool { return symbolMatchLess(candidates[i].match, candidates[j].match) })
 	limited := len(candidates) > limit
 	if len(candidates) > limit {
@@ -500,7 +533,7 @@ func (r *symbolSearchRun) tryIndexedDeclarations(
 	}
 	return Result{
 		Symbols:  matches,
-		Limited:  limited,
+		Limited:  limited && !incomplete,
 		Coverage: coverage,
 		Passes: []Pass{{
 			Match:     passMatch,
@@ -534,7 +567,7 @@ func (r *symbolSearchRun) hydrateIndexedMatches(
 			return verified, true, nil
 		}
 		key := projectsource.DeclarationFileKey{RootID: matches[i].RootID, Path: matches[i].Path}
-		if verifyRevision != nil && revisions[i] != "" {
+		if verifyRevision != nil && revisions[i] != "" && revisions[i] != "draft" {
 			if !verifyRevision(rootPaths[key.RootID], key.Path, revisions[i]) {
 				return 0, false, nil
 			}

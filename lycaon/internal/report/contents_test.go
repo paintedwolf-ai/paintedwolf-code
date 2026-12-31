@@ -1,10 +1,13 @@
 package report
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/johnfercher/go-tree/node"
 	"github.com/johnfercher/maroto/v2"
+	"github.com/johnfercher/maroto/v2/pkg/core"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -62,6 +65,46 @@ func TestContents_NumbersFollowTheLayout(t *testing.T) {
 	entries := contentsEntries(blocks[len(briefBlocks(ms, long)):], nil)
 	if len(entries) == 0 {
 		t.Fatal("no anchored blocks found")
+	}
+	contentsTitleIdx := -1
+	for i, b := range blocks {
+		if strings.TrimSpace(joinRowValues([]block{b})) == sectionContents {
+			contentsTitleIdx = i
+			break
+		}
+	}
+	if contentsTitleIdx < 0 || contentsTitleIdx+1 >= len(blocks) {
+		t.Fatalf("contents section block not found (idx=%d)", contentsTitleIdx)
+	}
+	type printedEntry struct {
+		title string
+		page  int
+	}
+	var printed []printedEntry
+	for _, r := range blocks[contentsTitleIdx+1].rows {
+		var vals []string
+		collectRowStrings(r.row.GetStructure(), &vals)
+		if len(vals) == 0 {
+			continue
+		}
+		if len(vals) != 2 {
+			t.Fatalf("contents row values = %q, want [title page]", vals)
+		}
+		page, err := strconv.Atoi(vals[1])
+		testutil.FailErr(t, "parse contents page number for "+vals[0], err)
+		printed = append(printed, printedEntry{title: vals[0], page: page})
+	}
+	if len(printed) != len(entries) {
+		t.Fatalf("printed contents entries = %d, want %d", len(printed), len(entries))
+	}
+	for i, want := range entries {
+		got := printed[i]
+		if got.title != want.title {
+			t.Fatalf("contents entry %d title = %q, want %q", i, got.title, want.title)
+		}
+		if got.page != pageOf[want.title] {
+			t.Fatalf("contents entry %q printed page %d, but section landed on page %d", want.title, got.page, pageOf[want.title])
+		}
 	}
 	if pageOf[sectionScan] < 3 {
 		t.Fatalf("scan section landed on page %d; the fixture was meant to run past two pages", pageOf[sectionScan])
@@ -146,5 +189,17 @@ func TestPreserveIndent(t *testing.T) {
 		if got := preserveIndent(in); got != want {
 			t.Fatalf("preserveIndent(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func collectRowStrings(n *node.Node[core.Structure], out *[]string) {
+	if n == nil {
+		return
+	}
+	if s, ok := n.GetData().Value.(string); ok && s != "" {
+		*out = append(*out, s)
+	}
+	for _, next := range n.GetNexts() {
+		collectRowStrings(next, out)
 	}
 }

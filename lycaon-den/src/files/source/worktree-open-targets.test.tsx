@@ -5,6 +5,7 @@ import type {
   GitDiffStatItem,
   GitWorktreesView,
   NavigationTarget,
+  SourceComparison,
   SourceComparisonSelector,
 } from "../../api/types.ts";
 import { fileEditPreviewFixture } from "../../test/file-edit-fixture.ts";
@@ -16,7 +17,12 @@ import { GitStrip } from "../../components/GitStrip.tsx";
 import { loaded } from "../../store/load-state.ts";
 import { gitWorkspaceStatus } from "../../test/git-status-fixture.ts";
 import { pickNavigatedWorktree, pickRepoWorktree, repoWorktreeChoice } from "../../components/git/git-worktree-inspection.ts";
-import { loadWorktreeInventory, resetWorktreeInventoryForTests } from "../../components/git/worktree-inventory.ts";
+import {
+  createWorktreeChoiceScope,
+  loadWorktreeInventory,
+  resetWorktreeInventoryForTests,
+  worktreeInventoryView,
+} from "../../components/git/worktree-inventory.ts";
 import { SourcePathLink } from "../../components/source/SourcePathLink.tsx";
 import { openSourceInFilesStage } from "../components/project-files-open.ts";
 import { projectFilesState } from "../documents/files-buffer-state.ts";
@@ -141,14 +147,7 @@ describe("worktree and revision open targets", () => {
       }],
     });
 
-    // Open a primary buffer AND pre-open the worker checkout's buffer with an existing documentId.
-    const primaryKey = openFilesBuffer(PROJECT_ID, {
-      rootId: ROOT_ID,
-      rootLabel: "repo",
-      path: "src/app.ts",
-      intent: "permanent",
-      documentId: "doc-primary",
-    });
+    // The worker buffer is already open, and the primary buffer is the one in front.
     const existingWorkerKey = openFilesBuffer(PROJECT_ID, {
       rootId: ROOT_ID,
       rootLabel: "repo",
@@ -157,6 +156,14 @@ describe("worktree and revision open targets", () => {
       worktreeId: WORKER_WT,
       documentId: "doc-worker-existing",
     });
+    const primaryKey = openFilesBuffer(PROJECT_ID, {
+      rootId: ROOT_ID,
+      rootLabel: "repo",
+      path: "src/app.ts",
+      intent: "permanent",
+      documentId: "doc-primary",
+    });
+    expect(projectFilesState(PROJECT_ID).activeKey).toBe(primaryKey);
 
     registerOpenSourceProjectLookup(() => ({ roots: ROOTS }));
     registerOpenSourceSink((req) => {
@@ -600,6 +607,114 @@ describe("worktree and revision open targets", () => {
     expect(await screen.findByTestId("navigation-chooser")).toBeTruthy();
   });
 
+  it("loads worktree inventory on cold start when navigating to an ambiguous live path", async () => {
+    const appStore = createAppStore();
+    expect(worktreeInventoryView(PROJECT_ID, "", REPO_ID)).toBeUndefined();
+
+    const listGitRepos = vi.fn(async () => ({
+      repos: [{ repo_id: REPO_ID, label: "repo", available: true, root_ids: [ROOT_ID] }],
+    }));
+    const listGitWorktrees = vi.fn(async () => worktreesFixture());
+    const client = stubClient({
+      listGitRepos,
+      listGitWorktrees,
+      browseProjectSource: vi.fn(async (_pid, input: { rootId: string; dir: string }, _sid, worktreeId?: string | readonly string[]) => ({
+        workspace_id: `ws-${String(worktreeId ?? "primary")}`,
+        root_id: input.rootId,
+        dir: input.dir,
+        watch_complete: true,
+        entries: [{ name: "shared.ts", is_dir: false }],
+      })),
+    });
+    setLycaonClientForTest(client);
+
+    const scope = createWorktreeChoiceScope({
+      appStore,
+      client: () => client,
+      activeProjectId: () => undefined,
+      loadRepos: async (c, pid) => (await c.listGitRepos(pid)).repos,
+    });
+    try {
+      // Inventory remains cold until opening the ambiguous path triggers the first load.
+      expect(worktreeInventoryView(PROJECT_ID, "", REPO_ID)).toBeUndefined();
+      expect(listGitRepos).not.toHaveBeenCalled();
+      expect(listGitWorktrees).not.toHaveBeenCalled();
+
+      registerOpenSourceProjectLookup(() => ({ roots: ROOTS }));
+      registerOpenFilesSurfaceSink((req) => {
+        applyOpenFilesSurfaceRequest(req, ROOTS);
+      });
+      const openedRequests: unknown[] = [];
+      registerOpenSourceSink((req) => {
+        openedRequests.push(req);
+        if (req.selectCheckout && req.worktreeId) {
+          void pickNavigatedWorktree(appStore, req.projectId, req.worktreeId);
+        }
+      });
+
+      const legacyPart = {
+        id: "legacy-cold-1",
+        toolCallId: "legacy-cold-1",
+        tool: "edit",
+        kind: "write",
+        status: "completed",
+        args: { path: "src/shared.ts" },
+      } as unknown as ToolPartView;
+
+      render(() => (
+        <ActionLinks
+          projectId={PROJECT_ID}
+          sessionId="sess-1"
+          rootRefs={ROOTS}
+          part={legacyPart}
+          action={{
+            label: "Edited src/shared.ts",
+            status: "done",
+            ran: { text: "src/shared.ts", noun: "path" },
+            facts: [],
+            row: [],
+            links: [],
+            opener: { kind: "file", path: "src/shared.ts" },
+          }}
+        />
+      ));
+
+      expect(listGitRepos).not.toHaveBeenCalled();
+      expect(listGitWorktrees).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole("button", { name: "Open in Files" }));
+      const chooser = await screen.findByTestId("navigation-chooser");
+      expect(listGitRepos).toHaveBeenCalledTimes(1);
+      expect(listGitRepos).toHaveBeenCalledWith(PROJECT_ID, undefined);
+      expect(listGitWorktrees).toHaveBeenCalledTimes(1);
+      expect(listGitWorktrees).toHaveBeenCalledWith(PROJECT_ID, REPO_ID, undefined);
+      expect(worktreeInventoryView(PROJECT_ID, "", REPO_ID)?.repo_id).toBe(REPO_ID);
+
+      const workerChoice = [...chooser.querySelectorAll("button.den-context-menu__item")].find((btn) =>
+        btn.textContent?.includes("feat/worker"),
+      );
+      if (!workerChoice) throw new Error("expected worker checkout choice");
+      fireEvent.click(workerChoice);
+
+      await waitFor(() => {
+        expect(repoWorktreeChoice(appStore, PROJECT_ID, REPO_ID).shownWorktreeId).toBe(WORKER_WT);
+      });
+      expect(listGitWorktrees).toHaveBeenCalledTimes(1);
+      expect(openedRequests).toContainEqual(
+        expect.objectContaining({
+          projectId: PROJECT_ID,
+          rootId: ROOT_ID,
+          path: "src/shared.ts",
+          repoId: REPO_ID,
+          worktreeId: WORKER_WT,
+          selectCheckout: true,
+        }),
+      );
+    } finally {
+      scope.dispose();
+    }
+  });
+
   it("resolves live, git-blob, effect, version, and ambiguous activity and diff open targets", () => {
     const liveDiff = gitDiffSideOpenTarget({
       projectId: PROJECT_ID,
@@ -730,7 +845,7 @@ describe("worktree and revision open targets", () => {
         after_blob_oid: "bbbb0002",
       }],
     }));
-    const readerHost = sourceReaderFixture(async () => ({
+    const readComparison = vi.fn(async (_project: string, _source: SourceComparisonSelector): Promise<SourceComparison> => ({
       in_range: true,
       location_changed: false,
       truncated: false,
@@ -750,6 +865,7 @@ describe("worktree and revision open targets", () => {
         content: "new\n",
       },
     }));
+    const readerHost = sourceReaderFixture(readComparison);
     const client = stubFilesClient({
       ...readerHost.methods,
       getGitDiff,
@@ -819,7 +935,28 @@ describe("worktree and revision open targets", () => {
         REPO_ID,
         expect.objectContaining({ worktree_id: WORKER_WT, mode: "staged", path: "src/staged.ts" }),
       );
-      expect(Object.keys(projectFilesState(PROJECT_ID).byKey).length).toBeGreaterThan(0);
+      expect(projectFilesState(PROJECT_ID).order).toHaveLength(1);
     });
+
+    // The tab in front shows the staged side of this file, read from the two staged blobs.
+    const state = projectFilesState(PROJECT_ID);
+    const opened = state.activeKey ? state.byKey[state.activeKey] : undefined;
+    expect(opened).toMatchObject({
+      kind: "diff",
+      rootId: ROOT_ID,
+      path: "src/staged.ts",
+      diffPreview: { version: { path: "src/staged.ts", versionId: "bbbb0002", availability: "available" } },
+    });
+    expect(readComparison.mock.calls.map(([, source]) => source)).toEqual([expect.objectContaining({
+      kind: "blob",
+      root_id: ROOT_ID,
+      before_blob_oid: "bbbb0001",
+      blob_oid: "bbbb0002",
+    })]);
+    const source = opened?.diffPreview?.version.source;
+    if (source?.kind !== "reader") throw new Error("expected readable diff content");
+    const reader = sourceReaderAccess(client, PROJECT_ID, source.reader);
+    expect(await reader.content("before")).toBe("old\n");
+    expect(await reader.content("after")).toBe("new\n");
   });
 });

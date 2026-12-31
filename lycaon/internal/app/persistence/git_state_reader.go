@@ -3,6 +3,7 @@ package persistence
 import (
 	"context"
 	"errors"
+	"log/slog"
 
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
@@ -31,7 +32,10 @@ func (r gitStateReader) HeadState(ctx context.Context, rootAbs string) gitstate.
 	}
 	// A branch without commits still names itself: a repository with an empty
 	// position, not an unreadable one.
-	branch, _ := git.ReadBranch(rootAbs)
+	branch, branchErr := git.ReadBranch(rootAbs)
+	if branchErr != nil && !errors.Is(branchErr, git.ErrRefNotFound) {
+		slog.WarnContext(ctx, "read git branch failed", "root", rootAbs, "error", branchErr)
+	}
 	return gitstate.State{Repo: gitstate.RepoPresent, HeadCommit: head, HeadRef: branch}
 }
 

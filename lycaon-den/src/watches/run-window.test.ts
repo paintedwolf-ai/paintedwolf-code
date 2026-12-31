@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { createLycaonClient } from "../api/client-impl.ts";
 import type { ProjectWatchSnapshot, StandingWatch, WatchRun } from "../api/types.ts";
@@ -6,6 +8,17 @@ import {
   applyWatchRunUpdatedEvent, applyWatchUpdatedEvent, invalidateWatchesForReconnect,
   projectWatchesFor, refreshProjectWatches, retainProjectWatchesProject,
 } from "./watches-store.ts";
+import { RunWindow } from "./run-window.ts";
+
+type ActiveRunCase = {
+  name: string;
+  runs: Array<Pick<WatchRun, "run_id" | "status" | "scheduled_at" | "created_at" | "ended_at">>;
+  expected_active_run_id: string | null;
+};
+// The host answers the same cases in lycaon/internal/watch/run_projection_test.go.
+const activeRunCases = (JSON.parse(
+  readFileSync(resolve(__dirname, "../../../schemas/fixtures/watch-active-run-cases.json"), "utf8"),
+) as { cases: ActiveRunCase[] }).cases;
 
 const pid = "00000000-0000-4000-8000-000000000101";
 const wid = "00000000-0000-4000-8000-000000000102";
@@ -106,6 +119,62 @@ it("repairs a missing event from the current project client without waiting for 
   deliver(newest);
   await vi.waitFor(() => expect(projectWatchesFor(pid).outstandingRuns).toHaveLength(2));
   expect(fetchWindow).toHaveBeenCalledTimes(2);
+});
+
+it("selects the host's highest-ranked outstanding run as active_run and expires ended runs independently", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-01T12:00:00Z"));
+  const client = createLycaonClient({ baseUrl: "http://127.0.0.1:8787", apiToken: "test" });
+  const olderWaiting = row(1, "waiting_for_owner", {
+    run_id: "00000000-0000-4000-8000-000000000201",
+    scheduled_at: "2026-12-01T10:00:00Z",
+  });
+  const newerPending = row(2, "pending", {
+    run_id: "00000000-0000-4000-8000-000000000202",
+    scheduled_at: "2026-12-01T11:00:00Z",
+  });
+  const newerWaiting = row(5, "waiting_for_owner", {
+    run_id: "00000000-0000-4000-8000-000000000205",
+    scheduled_at: "2026-12-01T10:15:00Z",
+  });
+  const endedEarly = row(3, "completed", {
+    run_id: "00000000-0000-4000-8000-000000000203",
+    scheduled_at: "2026-12-01T08:00:00Z",
+    ended_at: "2026-12-01T09:00:00Z",
+  });
+  const endedLate = row(4, "completed", {
+    run_id: "00000000-0000-4000-8000-000000000204",
+    scheduled_at: "2026-12-01T10:30:00Z",
+    ended_at: "2026-12-01T11:30:00Z",
+  });
+  vi.stubGlobal("fetch", vi.fn(async () => response(5, [endedLate, olderWaiting, endedEarly, newerPending, newerWaiting], watch)));
+  await refreshProjectWatches(client, pid);
+
+  const view = () => projectWatchesFor(pid);
+  // A run waiting for its owner outranks a newer pending one; among equals the newest leads.
+  expect(view().standingById.get(wid)?.active_run?.run_id).toBe(newerWaiting.run_id);
+  expect(view().recentlyEndedRuns.map((r) => r.run_id)).toEqual([endedLate.run_id, endedEarly.run_id]);
+
+  // First ended run expires at 2026-12-02T09:00:00Z while the second stays visible.
+  vi.advanceTimersByTime(21 * 3_600_000);
+  expect(view().recentlyEndedRuns.map((r) => r.run_id)).toEqual([endedLate.run_id]);
+
+  // Second ended run expires at 2026-12-02T11:30:00Z.
+  vi.advanceTimersByTime(2.5 * 3_600_000);
+  expect(view().recentlyEndedRuns).toEqual([]);
+});
+
+it.each(activeRunCases)("picks the active run the host picks: $name", ({ runs, expected_active_run_id }) => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(start));
+  const events = runs.map((run, index) => row(index + 1, run.status, run));
+  for (const arrival of [events, [...events].reverse()]) {
+    const window = new RunWindow();
+    for (const run of arrival) window.merge(run);
+    const [standing] = window.project([watch], new Set(), () => {}).standing;
+    window.dispose();
+    expect(standing?.active_run?.run_id ?? null).toBe(expected_active_run_id);
+  }
 });
 
 it("refreshes after a shared pre-reconnect request settles without further events", async () => {

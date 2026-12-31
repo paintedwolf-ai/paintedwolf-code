@@ -171,7 +171,7 @@ export function useCommandActivitySnapshots(entries: () => readonly ActivitySpan
       ? cacheForClient(client).settled.get(summaryCacheKey(session, program.id, program.activity_revision))
       : undefined;
     const latest = settled();
-    const sameBatch = latest?.session === session && latest?.client === client;
+    const sameBatch = latest !== undefined && latest.session === session && latest.client === client;
     const fetched = sameBatch ? latest.results.get(program.id) : undefined;
     const retained = preferredCommandProgram(fetched, warm);
     const live = currentProgress(session, part, retained);

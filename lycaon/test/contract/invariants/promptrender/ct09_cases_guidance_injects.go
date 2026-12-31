@@ -150,6 +150,7 @@ func workerRoundCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, er
 		{"retained-shelved", "retained", "shelved", false},
 		{"retained-landed", "retained", "landed", false},
 		{"refreshed", "refreshed", "landed", false},
+		{"refreshed-undone", "refreshed", "undone", false},
 		{"refreshed-start-rejected", "refreshed", "landed", true},
 		{"reset", "reset", "rejected", false},
 		{"reset-start-rejected", "reset", "rejected", true},

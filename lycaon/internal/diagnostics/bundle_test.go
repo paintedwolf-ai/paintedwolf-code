@@ -516,14 +516,18 @@ func TestBundleJSONEntriesRemainValidJSONAndRedactEscapedQuotes(t *testing.T) {
 	})
 	testutil.FailErr(t, "build bundle", err)
 
-	for _, leaked := range []string{secretHead, secretTail, geminiVal, logHead, logTail} {
-		if bytes.Contains(raw, []byte(leaked)) {
-			t.Fatalf("bundle leaked secret fragment %q", leaked)
+	entries := bundleEntries(t, raw)
+	for _, required := range []string{"health.json", "preflight.json", "logs/sidecar.log"} {
+		if _, ok := entries[required]; !ok {
+			t.Fatalf("bundle missing required entry %q", required)
 		}
 	}
-
-	entries := bundleEntries(t, raw)
 	for name, body := range entries {
+		for _, leaked := range []string{secretHead, secretTail, geminiVal, logHead, logTail} {
+			if strings.Contains(body, leaked) {
+				t.Fatalf("bundle entry %s leaked secret fragment %q:\n%s", name, leaked, body)
+			}
+		}
 		if !strings.HasSuffix(name, ".json") {
 			continue
 		}
@@ -531,6 +535,11 @@ func TestBundleJSONEntriesRemainValidJSONAndRedactEscapedQuotes(t *testing.T) {
 		if err := json.Unmarshal([]byte(body), &parsed); err != nil {
 			t.Fatalf("%s is not valid JSON after redaction: %v\n%s", name, err, body)
 		}
+	}
+
+	sidecarLog := entries["logs/sidecar.log"]
+	if !strings.Contains(sidecarLog, "[REDACTED]") || !strings.Contains(sidecarLog, "ok") {
+		t.Fatalf("logs/sidecar.log did not redact escaped-quote secret while preserving context: %q", sidecarLog)
 	}
 
 	var health map[string]any
@@ -544,6 +553,12 @@ func TestBundleJSONEntriesRemainValidJSONAndRedactEscapedQuotes(t *testing.T) {
 	nested, ok := health["nested"].(map[string]any)
 	if !ok || nested["keep"] != "normal-value" || nested["GEMINI_API_KEY"] != "[REDACTED]" {
 		t.Fatalf("health.json nested = %#v", health["nested"])
+	}
+
+	var preflight map[string]any
+	testutil.FailErr(t, "decode preflight.json", json.Unmarshal([]byte(entries["preflight.json"]), &preflight))
+	if preflight["overall"] != "ok" || preflight["OPENAI_API_KEY"] != "[REDACTED]" {
+		t.Fatalf("preflight.json = %#v", preflight)
 	}
 }
 

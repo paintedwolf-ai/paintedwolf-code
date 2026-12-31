@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
@@ -267,6 +268,37 @@ func TestARecordCommitFollowsTheRulesOfItsToolUntilItIsApplied(t *testing.T) {
 	}
 }
 
+// An approval counts for the folder that the person saw. When the project's
+// folder moves while the card is open, the person decides about the new one too.
+func TestAnApprovalOfARecordCommitStaysWithItsFolder(t *testing.T) {
+	for _, approved := range []bool{true, false} {
+		t.Run(fmt.Sprintf("second answer %t", approved), func(t *testing.T) {
+			w := newRuledCommit(t, "task")
+			testutil.FailErr(t, "set the rule", w.rules.PutGlobal(settings.ApprovalConfig{Rules: []settings.ApprovalRule{
+				{Category: settings.ApprovalCategoryTool, Pattern: w.tool, Effect: settings.ApprovalEffectAsk},
+			}}))
+			done := w.commit(t)
+			w.awaitCard(t, done)
+			moved := t.TempDir()
+			w.folder.Store(&moved)
+			w.manager.approve()
+			w.awaitCard(t, done)
+			want := 1
+			if !approved {
+				want = 0
+				testutil.FailErr(t, "deny in the new folder", w.rules.PutProject(moved, settings.ApprovalConfig{Rules: []settings.ApprovalRule{
+					{Category: settings.ApprovalCategoryTool, Pattern: w.tool, Effect: settings.ApprovalEffectDeny},
+				}}))
+			}
+			w.manager.approve()
+			err := <-done
+			if applied := w.bench.Effects(recordcommitstest.Findings, "row"); len(applied) != want || (err == nil) != approved {
+				t.Fatalf("applied %v: %v", applied, err)
+			}
+		})
+	}
+}
+
 // ruledCommit is an executor whose one tool commits a row that stands for
 // another tool.
 type ruledCommit struct {
@@ -276,6 +308,8 @@ type ruledCommit struct {
 	manager    *separateReviewHITL
 	executor   *toolexecution.Executor
 	held       chan struct{}
+	// folder is where the project is now.
+	folder atomic.Pointer[string]
 	// outcome is what the commit told the tool, which reports it in its own words.
 	outcome error
 }
@@ -291,6 +325,7 @@ func newRuledCommit(t *testing.T, tool string) *ruledCommit {
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "0")
 	stageApprovals(t, settings.ApprovalEffectAsk)
 	w := &ruledCommit{tool: tool, root: t.TempDir(), held: make(chan struct{}, 1)}
+	w.folder.Store(&w.root)
 	w.bench = recordcommitstest.New(t, "task")
 	w.bench.After = recordcommitstest.Never
 	w.bench.Serve = func(name string, base recordcommits.Service) recordcommits.Service {
@@ -312,7 +347,7 @@ func newRuledCommit(t *testing.T, tool string) *ruledCommit {
 	approvals := settings.NewRuleApprovalGate(w.rules, settingstest.EmptySources())
 	boundary := sandbox.NewBoundary(fixtureSandboxConfig(), []sandbox.ToolProfile{{
 		ID: "implement", Tools: map[string]bool{committingTool: true, tool: true}, CommandEffects: toolcontract.AllCommandEffects(),
-		RecordWriteOperations: recordcommitstest.Operations,
+		RecordWriteOperations: recordcommitstest.Operations(),
 	}})
 	registry := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register the committing tool", registry.Register(committingTool, func(ctx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
@@ -327,7 +362,10 @@ func newRuledCommit(t *testing.T, tool string) *ruledCommit {
 	w.executor = toolexecution.NewExecutor(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), approvals), registry, "implement")
 	w.executor.Records.SetWrites(toolexecution.RecordWrites{
 		Store: w.bench.Store, Relations: recordcommitstest.Relations(), Profiles: boundary,
-		Current: func(_ context.Context, tc tools.ToolContext) (tools.ToolContext, error) { return tc, nil },
+		Current: func(_ context.Context, tc tools.ToolContext) (tools.ToolContext, error) {
+			tc.Source.Roots = []projectroot.RootRef{{ID: "root", Path: *w.folder.Load(), IsPrimary: true}}
+			return tc, nil
+		},
 	})
 	w.manager = &separateReviewHITL{asyncHITL: asyncHITL{requested: make(chan struct{}, 4)}}
 	w.executor.Approvals.SetCheckpointManager(t.Context(), w.manager, approvals)

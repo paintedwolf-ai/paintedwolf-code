@@ -2,7 +2,6 @@ package checkpoint
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -19,7 +18,7 @@ import (
 
 // CheckCoverage blocks a rewind when checkpoint metadata shows host mutations
 // missing source authorship.
-func CheckCoverage(ctx context.Context, repository References, p *project.Project, rootSession string, anchors []string, op *sourcerewind.Operation) error {
+func CheckCoverage(ctx context.Context, stateRoot string, repository References, p *project.Project, rootSession string, anchors []string, op *sourcerewind.Operation) error {
 	issues := []sourceledger.RewindIssue{}
 	for _, anchor := range anchors {
 		raw, err := repository.ReadCheckpointForRewind(ctx, rootSession, anchor)
@@ -29,11 +28,11 @@ func CheckCoverage(ctx context.Context, repository References, p *project.Projec
 		if err != nil {
 			return err
 		}
-		var man Manifest
-		if err := json.Unmarshal([]byte(raw), &man); err != nil {
+		man, err := decodeManifestWithTruncatedMarker(raw, stateRoot, "", rootSession, anchor)
+		if err != nil {
 			return err
 		}
-		if man.Version != ManifestVersion || man.SessionID != rootSession || man.AnchorMessageID != anchor {
+		if man.SessionID != rootSession || man.AnchorMessageID != anchor {
 			return fmt.Errorf("invalid rewind coverage identity")
 		}
 		rootID := ""

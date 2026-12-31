@@ -357,17 +357,19 @@ describe("WebResearchSettingsPanel", () => {
     expect(getByTestId("web-research-key-status-github").getAttribute("data-configured")).toBe("true");
   });
 
-  it("puts Guess domains on Direct detail and Warming on Local index", async () => {
+  it("puts Guess domains on Direct detail and Warming on Local index, and guessing turns warming on", async () => {
+    const enabled_providers = ["marginalia", "direct", "brave"];
     const put = vi.fn().mockImplementation(
       async (req: { warming: boolean; guess_domains: boolean }) =>
         sampleStatus({
           warming: req.warming,
           guess_domains: req.guess_domains,
+          enabled_providers,
         }),
     );
     const client = {
-      getWebResearchProviders: vi.fn().mockResolvedValue(sampleStatus()),
-      getWebResearchSettings: vi.fn().mockResolvedValue(sampleStatus()),
+      getWebResearchProviders: vi.fn().mockResolvedValue(sampleStatus({ enabled_providers })),
+      getWebResearchSettings: vi.fn().mockResolvedValue(sampleStatus({ enabled_providers })),
       getWebResearchIndex: vi.fn().mockResolvedValue({ available: false }),
       updateWebResearchSettings: put,
     };
@@ -415,6 +417,17 @@ describe("WebResearchSettingsPanel", () => {
       const last = calls[calls.length - 1]?.[0];
       expect(last?.warming).toBe(false);
       expect(last?.guess_domains).toBe(false);
+    });
+
+    fireEvent.click(getByTestId("web-research-tab-providers"));
+    fireEvent.click(getByTestId("web-research-domain-guess-toggle"));
+    await waitFor(() => {
+      expect(put.mock.lastCall?.[0]).toEqual({
+        warming: true,
+        guess_domains: true,
+        search_enabled: true,
+        enabled_providers: ["brave", "direct", "marginalia"],
+      });
     });
   });
 

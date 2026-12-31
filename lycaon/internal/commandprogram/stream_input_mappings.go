@@ -23,7 +23,7 @@ type MappedInput interface {
 	SettledSourceMappings(ctx context.Context) ([]toolcontract.StreamSourceMapping, error)
 }
 
-type inputSpan struct{ input, output, length int64 }
+type inputSpan struct{ input, output, length, printedLine int64 }
 
 // InputProjection carries a producer's mappings through a stage that copies
 // exact slices of its stdin. Spans are input and output byte ranges of equal
@@ -49,10 +49,17 @@ func NewInputProjection(ctx context.Context, input io.Reader, memory *toolcontra
 // Copied records that output bytes [output, output+length) equal input bytes
 // [input, input+length).
 func (p *InputProjection) Copied(input, output, length int64) {
+	p.CopiedLine(input, output, length, 0)
+}
+
+// CopiedLine records that output bytes [output, output+length) equal input
+// bytes [input, input+length), optionally carrying the line number printed
+// beside this line by the current stage.
+func (p *InputProjection) CopiedLine(input, output, length, printedLine int64) {
 	if p == nil || p.disabled || length <= 0 || input < 0 || output < 0 {
 		return
 	}
-	if n := len(p.spans); n > 0 {
+	if n := len(p.spans); n > 0 && printedLine == 0 {
 		last := &p.spans[n-1]
 		if last.input+last.length == input && last.output+last.length == output {
 			last.length += length
@@ -61,7 +68,7 @@ func (p *InputProjection) Copied(input, output, length int64) {
 	}
 	if len(p.spans) == cap(p.spans) {
 		capacity := max(8, cap(p.spans)*2)
-		release, err := p.memory.ReserveProgramState(p.ctx, int64(capacity)*24+256)
+		release, err := p.memory.ReserveProgramState(p.ctx, int64(capacity)*32+256)
 		if err != nil {
 			p.Close()
 			p.disabled = true
@@ -74,7 +81,7 @@ func (p *InputProjection) Copied(input, output, length int64) {
 		}
 		p.spans, p.release = spans, release
 	}
-	p.spans = append(p.spans, inputSpan{input: input, output: output, length: length})
+	p.spans = append(p.spans, inputSpan{input: input, output: output, length: length, printedLine: printedLine})
 }
 
 // Record waits for the producer's mappings and records their projection
@@ -96,9 +103,13 @@ func (p *InputProjection) Record(recorder SourceMappingRecorder) error {
 		if err != nil {
 			return err
 		}
+		attachLine := span.printedLine > 0 && len(lease.Mappings) == 1 && lease.Mappings[0].OutputStartByte == 0 && lease.Mappings[0].OutputEndByte == span.length
 		for _, m := range lease.Mappings {
 			m.OutputStartByte += span.output
 			m.OutputEndByte += span.output
+			if attachLine {
+				m.PrintedLine = span.printedLine
+			}
 			if err := recorder.RecordSourceMapping(m); err != nil {
 				_ = lease.Close()
 				return err

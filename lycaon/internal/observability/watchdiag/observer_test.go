@@ -282,7 +282,7 @@ type workloadCounts struct {
 	workUnitsExecuted      int
 }
 
-func runSyntheticWatchWorkload(base time.Time, diagEnabled bool) (workloadCounts, LocalReport) {
+func runSyntheticWatchWorkload(base time.Time, diagEnabled bool) (workloadCounts, Stats, LocalReport) {
 	obs := NewObserver(Config{
 		Enabled:        diagEnabled,
 		QueueCapacity:  16,
@@ -317,21 +317,177 @@ func runSyntheticWatchWorkload(base time.Time, diagEnabled bool) (workloadCounts
 		obs.Submit(snapshot)
 	}
 	obs.Close()
-	return counts, obs.reportSnapshot()
+	return counts, obs.stats(), obs.reportSnapshot()
 }
 
 func TestEnabledAndDisabledParityByCount(t *testing.T) {
 	base := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
 
-	disabledCounts, disabledReport := runSyntheticWatchWorkload(base, false)
-	enabledCounts, enabledReport := runSyntheticWatchWorkload(base, true)
+	disabledCounts, disabledStats, disabledReport := runSyntheticWatchWorkload(base, false)
+	enabledCounts, enabledStats, enabledReport := runSyntheticWatchWorkload(base, true)
 
 	if disabledCounts != enabledCounts {
 		t.Fatalf("enabled vs disabled parity mismatch: disabled=%+v enabled=%+v", disabledCounts, enabledCounts)
 	}
+	if disabledStats.Enqueued != 0 || enabledStats.Enqueued != int64(enabledCounts.workUnitsExecuted) {
+		t.Fatalf("observer enqueue stats mismatch: disabled=%+v enabled=%+v", disabledStats, enabledStats)
+	}
 	if disabledReport.TotalFindings != 0 || enabledReport.TotalFindings != 0 {
 		t.Fatalf("expected 0 findings on clean parity workload, disabled=%+v enabled=%+v", disabledReport, enabledReport)
 	}
+}
+
+func TestCrossObservationDeliveryBeforeReportJoinedBySessionAndOccurrence(t *testing.T) {
+	base := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
+	const (
+		sessA = "11111111-2222-3333-4444-555555555555"
+		sessB = "66666666-7777-8888-9999-000000000000"
+		occ1  = "occ-real-1"
+		occ2  = "occ-real-2"
+	)
+
+	makeDeliveryObs := func(sess, occ string, committedAt time.Time) Observation {
+		// Matches real watch/diagnostics_hooks.go output: Committed=true,
+		// Terminal=false, RequiresReport=false, no PublicationPhases.
+		return Observation{
+			SessionID:   sess,
+			WatchID:     "watch-real",
+			Handle:      "bg-1",
+			ClockDomain: ClockDomainSystem,
+			Deliveries: []DeliveryFact{{
+				DeliveryID:      "del-" + occ,
+				WatchID:         "watch-real",
+				Handle:          "bg-1",
+				OccurrenceID:    occ,
+				OwnerSessionID:  sess,
+				RoutedSessionID: sess,
+				Committed:       true,
+				CommittedAt:     committedAt,
+				ClockDomain:     ClockDomainSystem,
+			}},
+		}
+	}
+	makePubObs := func(sess, occ string, recordedAt time.Time) Observation {
+		// Matches real session/processcontrol/wake.go output: only PublicationPhases.
+		return Observation{
+			SessionID:   sess,
+			Handle:      "bg-1",
+			ClockDomain: ClockDomainSystem,
+			PublicationPhases: []PublicationPhaseFact{{
+				SessionID:    sess,
+				Handle:       "bg-1",
+				OccurrenceID: occ,
+				Phase:        PhaseProcessReportPublished,
+				RecordedAt:   recordedAt,
+				ClockDomain:  ClockDomainSystem,
+			}},
+		}
+	}
+
+	for _, deliveryFirst := range []bool{true, false} {
+		name := "publication_then_delivery"
+		if deliveryFirst {
+			name = "delivery_then_publication"
+		}
+		t.Run("premature_"+name, func(t *testing.T) {
+			obs := NewObserver(Config{Enabled: true, QueueCapacity: 8, ReportCapacity: 8, Now: func() time.Time { return base }})
+			del := makeDeliveryObs(sessA, occ1, base)
+			pub := makePubObs(sessA, occ1, base.Add(2*time.Second))
+			if deliveryFirst {
+				obs.Submit(del)
+				obs.Submit(pub)
+			} else {
+				obs.Submit(pub)
+				obs.Submit(del)
+			}
+			obs.Close()
+			rep := obs.reportSnapshot()
+			if rep.TotalFindings != 1 || rep.Findings[0].RuleID != RuleTerminalDeliveryBeforeReport ||
+				rep.Findings[0].Disposition != DispositionContradiction ||
+				rep.Findings[0].Reason != "terminal_delivery_committed_before_report_published" {
+				t.Fatalf("expected premature delivery contradiction, got %+v", rep.Findings)
+			}
+		})
+	}
+
+	t.Run("clean_order_produces_no_finding", func(t *testing.T) {
+		obs := NewObserver(Config{Enabled: true, QueueCapacity: 8, ReportCapacity: 8, Now: func() time.Time { return base }})
+		obs.Submit(makeDeliveryObs(sessA, occ1, base.Add(2*time.Second)))
+		obs.Submit(makePubObs(sessA, occ1, base))
+		obs.Close()
+		if rep := obs.reportSnapshot(); rep.TotalFindings != 0 {
+			t.Fatalf("expected 0 findings for clean order, got %+v", rep.Findings)
+		}
+	})
+
+	t.Run("missing_publication_is_unknown_not_a_fault", func(t *testing.T) {
+		obs := NewObserver(Config{Enabled: true, QueueCapacity: 8, ReportCapacity: 8, Now: func() time.Time { return base }})
+		obs.Submit(makeDeliveryObs(sessA, occ1, base))
+		obs.Close()
+		if rep := obs.reportSnapshot(); rep.TotalFindings != 0 {
+			t.Fatalf("missing publication for real delivery must stay unknown, got %+v", rep.Findings)
+		}
+	})
+
+	t.Run("other_session_or_occurrence_does_not_join", func(t *testing.T) {
+		obs := NewObserver(Config{Enabled: true, QueueCapacity: 8, ReportCapacity: 8, Now: func() time.Time { return base }})
+		obs.Submit(makeDeliveryObs(sessA, occ1, base))
+		obs.Submit(makePubObs(sessB, occ1, base.Add(2*time.Second)))
+		obs.Submit(makePubObs(sessA, occ2, base.Add(2*time.Second)))
+		obs.Close()
+		if rep := obs.reportSnapshot(); rep.TotalFindings != 0 {
+			t.Fatalf("unrelated session/occurrence must not join, got %+v", rep.Findings)
+		}
+	})
+}
+
+func TestFenceRulesSequenceVsTimeAndEqualEpochs(t *testing.T) {
+	base := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
+
+	t.Run("sequence_precedence_overrides_timestamps", func(t *testing.T) {
+		// CommittedSeq < RecordedSeq flags contradiction even when CommittedAt is later.
+		prematureBySeq := cleanWatchObservation(base)
+		prematureBySeq.Deliveries[0].CommittedSeq = 5
+		prematureBySeq.Deliveries[0].CommittedAt = base.Add(10 * time.Second)
+		prematureBySeq.PublicationPhases[0].RecordedSeq = 6
+		prematureBySeq.PublicationPhases[0].RecordedAt = base
+		if f, ok := checkTerminalDeliveryBeforeReport(prematureBySeq, base); !ok || f.RuleID != RuleTerminalDeliveryBeforeReport {
+			t.Fatalf("expected contradiction when CommittedSeq < RecordedSeq, got ok=%t f=%+v", ok, f)
+		}
+
+		// CommittedSeq >= RecordedSeq passes even when CommittedAt is earlier.
+		orderedBySeq := cleanWatchObservation(base)
+		orderedBySeq.Deliveries[0].CommittedSeq = 6
+		orderedBySeq.Deliveries[0].CommittedAt = base
+		orderedBySeq.PublicationPhases[0].RecordedSeq = 6
+		orderedBySeq.PublicationPhases[0].RecordedAt = base.Add(10 * time.Second)
+		if f, ok := checkTerminalDeliveryBeforeReport(orderedBySeq, base); ok {
+			t.Fatalf("expected no finding when CommittedSeq >= RecordedSeq, got %+v", f)
+		}
+	})
+
+	t.Run("equal_stop_epoch_triggers_fence_contradiction", func(t *testing.T) {
+		equalEpoch := cleanWatchObservation(base)
+		equalEpoch.StopFence.StopEpoch = 4
+		equalEpoch.StopFence.StoppedAt = base.Add(10 * time.Second)
+		equalEpoch.AdmittedTurns[0].StopEpoch = 4
+		equalEpoch.AdmittedTurns[0].AdmittedAt = base
+		equalEpoch.AdmittedTurns[0].Admitted = true
+		f, ok := checkWatchTurnPastStopFence(equalEpoch, base)
+		if !ok || f.RuleID != RuleWatchTurnPastStopFence || f.Reason != "watch_turn_admitted_at_or_after_stop_epoch" {
+			t.Fatalf("equal stop epoch must flag fence contradiction, got ok=%t f=%+v", ok, f)
+		}
+
+		priorEpoch := cleanWatchObservation(base)
+		priorEpoch.StopFence.StopEpoch = 4
+		priorEpoch.StopFence.StoppedAt = base.Add(10 * time.Second)
+		priorEpoch.AdmittedTurns[0].StopEpoch = 3
+		priorEpoch.AdmittedTurns[0].AdmittedAt = base
+		priorEpoch.AdmittedTurns[0].Admitted = true
+		if f, ok := checkWatchTurnPastStopFence(priorEpoch, base); ok {
+			t.Fatalf("prior stop epoch must not flag contradiction, got %+v", f)
+		}
+	})
 }
 
 // Stats returns the current enqueued, dropped, emitted, deduplicated, and

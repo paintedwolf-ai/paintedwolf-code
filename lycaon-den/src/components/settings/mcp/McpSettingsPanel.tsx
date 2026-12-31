@@ -76,6 +76,7 @@ export type McpSettingsScope = {
   ) => McpProviderMutationSlot;
   reloadProviders: () => Promise<unknown>;
   catchNotice: (error: unknown) => AppNotice;
+  operationError: () => AppNotice | undefined;
   setOperationError: (notice: AppNotice | undefined) => void;
 };
 
@@ -166,10 +167,17 @@ export function McpSettingsPanel(props: Props) {
       },
     };
   };
+  const reloadProviders = async () => {
+    const next = await providerQuery.refresh();
+    if (next === undefined && providerQuery.cause() !== undefined) {
+      throw providerQuery.cause();
+    }
+    return next;
+  };
   const scope: McpSettingsScope = {
     currentClient: () => props.client, projectId: () => projectId(), projectLocal: () => projectLocal(),
-    live, providers, providerWriter, beginProviderMutation, reloadProviders: () => providerQuery.refresh(),
-    catchNotice: (error) => catchNotice(error), setOperationError,
+    live, providers, providerWriter, beginProviderMutation, reloadProviders,
+    catchNotice: (error) => catchNotice(error), operationError, setOperationError,
   };
   const { checkRows, setCheckRows, checkRunning, checkError, togglingId, busyOverride,
     projectOverrideEnabled, observeOverride, toggleEnabled, toggleAlwaysLoad,

@@ -16,22 +16,30 @@ export type TranscriptOrder = {
   drawsWhileRunning: (tool: string) => boolean;
 };
 
+export const UNORDERED = Number.MAX_SAFE_INTEGER;
+
+/** A message without a durable ordinal sorts last. */
+export function messageOrd(message: Message): number {
+  return message.ord ?? UNORDERED;
+}
+
 export function buildTranscriptOrder(
   messages: readonly Message[],
   opts: TranscriptBuildOptions = {},
+  position: (message: Message) => number = messageOrd,
 ): TranscriptOrder {
   const ordById = new Map<string, number>();
   const noteIds = new Set<string>();
   const byId = new Map<string, Message>();
   for (const msg of messages) {
-    ordById.set(msg.id, msg.ord ?? 0);
+    ordById.set(msg.id, position(msg));
     byId.set(msg.id, msg);
   }
   // A note sits with the carrier the host named; one without a stored carrier keeps its own place.
   for (const msg of messages) {
     const carrier = msg.kind === MESSAGE_KIND.AGENT_NOTE && msg.note_carrier_id ? byId.get(msg.note_carrier_id) : undefined;
     if (carrier?.tool_calls?.length) {
-      ordById.set(msg.id, carrier.ord ?? 0);
+      ordById.set(msg.id, position(carrier));
       noteIds.add(msg.id);
     }
   }
@@ -57,8 +65,6 @@ export type TranscriptOrdSortKey = {
   /** Position within the tier. */
   index: number;
 };
-
-export const UNORDERED = Number.MAX_SAFE_INTEGER;
 
 /** A call's row sits at its assistant row when drawn while running, otherwise at its result. */
 export function callOrd(part: ToolPartView, order: TranscriptOrder): number {
@@ -156,7 +162,7 @@ export function transcriptItemOrd(
   let first: number | undefined;
   for (const id of transcriptRowMessageIds(item)) {
     const ord = ordById.get(id);
-    if (ord !== undefined && ord > 0 && (first === undefined || ord < first)) first = ord;
+    if (ord !== undefined && ord > 0 && ord !== UNORDERED && (first === undefined || ord < first)) first = ord;
   }
   return first;
 }
@@ -177,34 +183,33 @@ export function compareTranscriptOrdSortKeys(
   return a.ord - b.ord || a.tier - b.tier || a.index - b.index;
 }
 
-export function sortTranscriptItemsByOrd<T extends RawTranscriptItem>(
-  items: readonly T[],
-  messages: readonly Message[],
-  opts?: TranscriptBuildOptions,
-): T[] {
-  return sortItemsInOrder(items, buildTranscriptOrder(messages, opts));
-}
-
 /**
  * A row whose message is outside the order shares its neighbor's key, so the stable sort keeps
  * it where the span placed it instead of sending it to the tail.
  */
-function holdUnorderedRowsInPlace(rows: { key: TranscriptOrdSortKey }[]): void {
+function holdUnorderedRowsInPlace(
+  rows: { key: TranscriptOrdSortKey; keepLast: boolean }[],
+): void {
   let previous: TranscriptOrdSortKey | undefined;
   for (const row of rows) {
     if (row.key.ord !== UNORDERED) previous = row.key;
-    else if (previous) row.key = previous;
+    else if (!row.keepLast && previous) row.key = previous;
   }
   const leading = rows.find((row) => row.key.ord !== UNORDERED)?.key;
   if (!leading) return;
   for (const row of rows) {
     if (row.key.ord !== UNORDERED) break;
-    row.key = leading;
+    if (!row.keepLast) row.key = leading;
   }
 }
 
 export function sortItemsInOrder<T extends RawTranscriptItem>(items: readonly T[], order: TranscriptOrder): T[] {
-  const indexed = items.map((item) => ({ item, key: transcriptItemOrdKey(item, order) }));
+  const indexed = items.map((item) => ({
+    item,
+    key: transcriptItemOrdKey(item, order),
+    // Known messages without a durable ordinal sort last rather than riding an earlier row's tier.
+    keepLast: order.ordById.get(item.key) === UNORDERED,
+  }));
   holdUnorderedRowsInPlace(indexed);
   indexed.sort((a, b) => compareTranscriptOrdSortKeys(a.key, b.key));
   return indexed.map((row) => row.item);

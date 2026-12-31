@@ -48,6 +48,12 @@ export function outsideFileId(projectId: string, file: { rootId: string; fileId?
   return isOutsideRoot(projectId, file.rootId) ? file.fileId ?? undefined : undefined;
 }
 
+/** Only an outside tab opens by file ID. Project files use their checkout-relative path. */
+export function editorDocumentAddress(projectId: string, file: { rootId: string; path: string; fileId?: string | null }) {
+  const fileId = outsideFileId(projectId, file);
+  return fileId ? { file_id: fileId } : { path: file.path, root_id: file.rootId };
+}
+
 export function outsideHostPath(path: string): string {
   return `/${path.replace(/^\/+/, "")}`;
 }

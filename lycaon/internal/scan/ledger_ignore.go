@@ -91,10 +91,6 @@ func ignoreVerdict(subject db.ListScanFindingLedgerSubjectsRow, catalog *scanign
 
 // Clearing cached verdicts restores findings whose declarations were removed.
 func (s *IgnoreStore) applyIgnores(ctx context.Context, canonicalPath string, catalog *scanignore.IgnoreCatalog, secretDecisions map[string]projectignore.SecretEntry) error {
-	subjects, err := s.tx.queries.ListScanFindingLedgerSubjects(ctx, canonicalPath)
-	if err != nil {
-		return fmt.Errorf("read ledger subjects: %w", err)
-	}
 	tx, err := s.tx.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("apply ignores: %w", err)
@@ -102,6 +98,12 @@ func (s *IgnoreStore) applyIgnores(ctx context.Context, canonicalPath string, ca
 	defer func() { _ = tx.Rollback() }()
 	qtx := s.tx.queries.WithTx(tx)
 
+	// A finding recorded after this read clears the digest again, so it is
+	// either read here or applied on the next read.
+	subjects, err := qtx.ListScanFindingLedgerSubjects(ctx, canonicalPath)
+	if err != nil {
+		return fmt.Errorf("read ledger subjects: %w", err)
+	}
 	if err := qtx.ClearScanFindingLedgerIgnores(ctx, canonicalPath); err != nil {
 		return fmt.Errorf("clear ledger ignores: %w", err)
 	}
@@ -150,8 +152,8 @@ func (s *IgnoreStore) InvalidateIgnoreDigest(ctx context.Context, canonicalPath 
 
 // IgnoreEntryKey is the id a row records; entries without one use source and predicates.
 func IgnoreEntryKey(rule scanignore.IgnoreRule) string {
-	if id := strings.TrimSpace(rule.ID); id != "" {
-		return id
+	if strings.TrimSpace(rule.ID) != "" {
+		return rule.ID
 	}
 	return string(rule.Source) + ":" + rule.MatchedOn()
 }

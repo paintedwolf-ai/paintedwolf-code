@@ -551,143 +551,11 @@ func TestCF03_K03_GenerationsAndRestart(t *testing.T) {
 
 		switch mode {
 		case 0:
-			// Completed generation stays readable while refresh is held at broker barrier.
-			// Decision 107 (K03-555): verify pinned gen1 reader never drifts AND join root + generation identity
-			// for any fresh OpenIndex read during refresh (must be exact gen1 or exact newly published gen2, never partial).
-			nFiles := 2 + rng.IntN(20)
-			for i := range nFiles {
-				writeIndexFile(t, rootDir, fmt.Sprintf("src/f_%03d.go", i), "v1")
-			}
-			gen1 := waitIndex(t, c, root)
-			gen1Rev := gen1.Status.Revision
-			gen1Inst := gen1.Status.Instance
-			gen1Files := cf03AllIndexedPaths(t, gen1, FileScope{Audience: HumanAudience, IncludeHidden: true})
-			if len(gen1Files) != nFiles {
-				t.Fatalf("K03[%d] root=%s gen1(%d:%d) count=%d want %d", idx, root.ID, gen1Inst, gen1Rev, len(gen1Files), nFiles)
-			}
-			// Hold metadata lane so background refresh is blocked.
-			release, err := c.Trees.broker.Acquire(t.Context(), backgroundwork.Request{
-				Lane: root.Path, Volume: c.Trees.volumesBelow(root.Path).Of(root.Path), Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
-			})
-			testutil.FailErr(t, "hold refresh", err)
-			writeIndexFile(t, rootDir, "src/added_during_refresh.go", "v2")
-			c.InvalidateRoot(root.Path, "src/added_during_refresh.go")
-
-			// 1) Already-opened gen1 reader MUST remain pinned to gen1Files (zero drift).
-			pinnedFiles := cf03AllIndexedPaths(t, gen1, FileScope{Audience: HumanAudience, IncludeHidden: true})
-			if !slices.Equal(pinnedFiles, gen1Files) {
-				release()
-				t.Fatalf("K03[%d] root=%s pinned gen1(%d:%d) drifted: %d vs %d", idx, root.ID, gen1Inst, gen1Rev, len(pinnedFiles), len(gen1Files))
-			}
-
-			// 2) Fresh OpenIndex read must return a complete generation (either gen1 or newly published gen2 with rev != gen1Rev).
-			during, _, err := c.Trees.OpenIndex(t.Context(), "p", root, 0)
-			testutil.FailErr(t, "open during refresh", err)
-			if during == nil {
-				release()
-				t.Fatalf("K03[%d] root=%s completed generation became unreadable during refresh", idx, root.ID)
-			}
-			duringFiles := cf03AllIndexedPaths(t, during, FileScope{Audience: HumanAudience, IncludeHidden: true})
-			wantGen2 := append(slices.Clone(gen1Files), "src/added_during_refresh.go")
-			sort.Strings(wantGen2)
-			if during.Status.Revision == gen1Rev && during.Status.Instance == gen1Inst {
-				if !slices.Equal(duringFiles, gen1Files) {
-					release()
-					t.Fatalf("K03[%d] root=%s same gen(%d:%d) drifted mid-refresh: %d vs %d", idx, root.ID, gen1Inst, gen1Rev, len(duringFiles), len(gen1Files))
-				}
-			} else if !slices.Equal(duringFiles, wantGen2) {
-				release()
-				t.Fatalf("K03[%d] root=%s new gen(%d:%d) incomplete/corrupt: got=%d want=%d", idx, root.ID, during.Status.Instance, during.Status.Revision, len(duringFiles), len(wantGen2))
-			}
-			testutil.FailErr(t, "close during", during.Close())
-			testutil.FailErr(t, "close gen1", gen1.Close())
-			release()
-
+			cf03CheckReadableDuringRefresh(t, c, root, idx, rng)
 		case 1:
-			// Mid-walk restart resumes from persisted frontier without re-reading finished dirs by count.
-			dirCount := 3 + rng.IntN(4)
-			for d := range dirCount {
-				writeIndexFile(t, rootDir, fmt.Sprintf("d%02d/item.txt", d), "body")
-			}
-			s1, w1 := indexWalkFixture(t, c, root)
-			visitedBefore := map[string]int{}
-			// Visit "." and first child dir, then simulate process crash/restart.
-			for range 2 {
-				d := stepIndexDir(t, w1)
-				if d != "" {
-					visitedBefore[d]++
-				}
-			}
-			closeIndexWalkFixture(t, w1)
-			dbPath := s1.file
-			testutil.FailErr(t, "drain before restart", c.Drain(context.Background()))
-
-			// Restart: new Catalog pointing at same LYCAON_CONFIG_DIR / persisted SQLite frontier.
-			c2 := New()
-			s2, err := c2.Trees.indexStore(t.Context(), "p", root)
-			testutil.FailErr(t, "reopen store", err)
-			if s2.file != dbPath {
-				t.Fatalf("K03[%d] restarted store used different db path", idx)
-			}
-			release2, err := s2.writer.Write(t.Context(), s2.writable)
-			testutil.FailErr(t, "writer gate 2", err)
-			s2.mu.Lock()
-			err = loadStore(t.Context(), s2)
-			s2.mu.Unlock()
-			release2()
-			testutil.FailErr(t, "loadStore 2", err)
-			db2, err := openTreeDB(t.Context(), s2.file)
-			testutil.FailErr(t, "openTreeDB 2", err)
-			osRoot2, err := os.OpenRoot(root.Path)
-			testutil.FailErr(t, "openRoot 2", err)
-			w2 := newIndexWalk(s2, db2, osRoot2)
-			testutil.FailErr(t, "resume prepare", w2.prepare(t.Context(), false, nil))
-			for {
-				d := stepIndexDir(t, w2)
-				if d == "" {
-					break
-				}
-				if visitedBefore[d] > 0 {
-					t.Fatalf("K03[%d] mid-walk restart re-read finished dir %q", idx, d)
-				}
-			}
-			w2.discard()
-			_ = osRoot2.Close()
-			_ = db2.Close()
-			testutil.FailErr(t, "drain c2", c2.Drain(context.Background()))
-
+			cf03CheckRestartResumes(t, c, root, idx, rng)
 		case 2:
-			// Paging / navigation across a generation change never crosses generations.
-			nDirs := 3 + rng.IntN(4)
-			for d := range nDirs {
-				writeIndexFile(t, rootDir, fmt.Sprintf("mod_%02d/a.go", d), "v1")
-			}
-			_, err := c.Directories.ObserveDirectory(t.Context(), "p", root, ".", DirectoryRead{Priority: backgroundwork.PriorityInteractive})
-			testutil.FailErr(t, "observe root", err)
-			head, err := c.Directories.OpenNavigation(t.Context(), "p", root)
-			testutil.FailErr(t, "open nav", err)
-			genBefore := head.Generation
-			pin, err := head.Retain()
-			testutil.FailErr(t, "retain gen", err)
-			testutil.FailErr(t, "close head", head.Close())
-
-			// Mutate tree and publish a new generation.
-			writeIndexFile(t, rootDir, "mod_new/b.go", "v2")
-			c.InvalidateRoot(root.Path, "mod_new/b.go")
-			_, err = c.Directories.ObserveDirectory(t.Context(), "p", root, ".", DirectoryRead{Priority: backgroundwork.PriorityInteractive})
-			testutil.FailErr(t, "observe root v2", err)
-
-			// Pinned page read stays on genBefore and never sees mod_new.
-			pinned, err := pin.OpenNavigation(t.Context())
-			testutil.FailErr(t, "open pinned", err)
-			if pinned.Generation != genBefore {
-				t.Fatalf("K03[%d] pinned generation crossed from %d to %d", idx, genBefore, pinned.Generation)
-			}
-			if _, err := pinned.Entry(t.Context(), "mod_new"); err == nil {
-				t.Fatalf("K03[%d] pinned generation leaked newer entry mod_new", idx)
-			}
-			testutil.FailErr(t, "close pinned", pinned.Close())
-			pin.Release()
+			cf03CheckPagingKeepsGeneration(t, c, root, idx, rng)
 		}
 
 		testutil.FailErr(t, "drain k03", c.Drain(context.Background()))
@@ -707,6 +575,169 @@ func TestCF03_K03_GenerationsAndRestart(t *testing.T) {
 		Failed:        0,
 		DeclaredGaps:  map[string]int{},
 	})
+}
+
+// cf03CheckReadableDuringRefresh: Completed generation stays readable while refresh is held at broker barrier.
+// Decision 107 (K03-555): verify pinned gen1 reader never drifts AND join root + generation identity
+// for any fresh OpenIndex read during refresh (must be exact gen1 or exact newly published gen2, never partial).
+func cf03CheckReadableDuringRefresh(t *testing.T, c *Catalog, root Root, idx int, rng *rand.Rand) {
+	t.Helper()
+	nFiles := 2 + rng.IntN(20)
+	for i := range nFiles {
+		writeIndexFile(t, root.Path, fmt.Sprintf("src/f_%03d.go", i), "v1")
+	}
+	gen1 := waitIndex(t, c, root)
+	gen1Rev := gen1.Status.Revision
+	gen1Inst := gen1.Status.Instance
+	gen1Files := cf03AllIndexedPaths(t, gen1, FileScope{Audience: HumanAudience, IncludeHidden: true})
+	if len(gen1Files) != nFiles {
+		t.Fatalf("K03[%d] root=%s gen1(%d:%d) count=%d want %d", idx, root.ID, gen1Inst, gen1Rev, len(gen1Files), nFiles)
+	}
+	// Hold metadata lane so background refresh is blocked.
+	release, err := c.Trees.broker.Acquire(t.Context(), backgroundwork.Request{
+		Lane: root.Path, Volume: c.Trees.volumesBelow(root.Path).Of(root.Path), Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
+	})
+	testutil.FailErr(t, "hold refresh", err)
+	writeIndexFile(t, root.Path, "src/added_during_refresh.go", "v2")
+	c.InvalidateRoot(root.Path, "src/added_during_refresh.go")
+
+	// 1) Already-opened gen1 reader MUST remain pinned to gen1Files (zero drift).
+	pinnedFiles := cf03AllIndexedPaths(t, gen1, FileScope{Audience: HumanAudience, IncludeHidden: true})
+	if !slices.Equal(pinnedFiles, gen1Files) {
+		release()
+		t.Fatalf("K03[%d] root=%s pinned gen1(%d:%d) drifted: %d vs %d", idx, root.ID, gen1Inst, gen1Rev, len(pinnedFiles), len(gen1Files))
+	}
+
+	// 2) Fresh OpenIndex read must return a complete generation (either gen1 or newly published gen2 with rev != gen1Rev).
+	during, _, err := c.Trees.OpenIndex(t.Context(), "p", root, 0)
+	testutil.FailErr(t, "open during refresh", err)
+	if during == nil {
+		release()
+		t.Fatalf("K03[%d] root=%s completed generation became unreadable during refresh", idx, root.ID)
+	}
+	duringFiles := cf03AllIndexedPaths(t, during, FileScope{Audience: HumanAudience, IncludeHidden: true})
+	wantGen2 := append(slices.Clone(gen1Files), "src/added_during_refresh.go")
+	sort.Strings(wantGen2)
+	if during.Status.Revision == gen1Rev && during.Status.Instance == gen1Inst {
+		if !slices.Equal(duringFiles, gen1Files) {
+			release()
+			t.Fatalf("K03[%d] root=%s same gen(%d:%d) drifted mid-refresh: %d vs %d", idx, root.ID, gen1Inst, gen1Rev, len(duringFiles), len(gen1Files))
+		}
+	} else if !slices.Equal(duringFiles, wantGen2) {
+		release()
+		t.Fatalf("K03[%d] root=%s new gen(%d:%d) incomplete/corrupt: got=%d want=%d", idx, root.ID, during.Status.Instance, during.Status.Revision, len(duringFiles), len(wantGen2))
+	}
+	testutil.FailErr(t, "close during", during.Close())
+	testutil.FailErr(t, "close gen1", gen1.Close())
+	release()
+}
+
+// cf03CheckRestartResumes: Mid-walk restart resumes from persisted frontier without re-reading finished dirs by count.
+func cf03CheckRestartResumes(t *testing.T, c *Catalog, root Root, idx int, rng *rand.Rand) {
+	t.Helper()
+	dirCount := 3 + rng.IntN(4)
+	for d := range dirCount {
+		writeIndexFile(t, root.Path, fmt.Sprintf("d%02d/item.txt", d), "body")
+	}
+	s1, w1 := indexWalkFixture(t, c, root)
+	visitedBefore := map[string]int{}
+	// Visit "." and first child dir, then simulate process crash/restart.
+	for range 2 {
+		d := stepIndexDir(t, w1)
+		if d != "" {
+			visitedBefore[d]++
+		}
+	}
+	closeIndexWalkFixture(t, w1)
+	dbPath := s1.file
+	testutil.FailErr(t, "drain before restart", c.Drain(context.Background()))
+
+	// Restart: new Catalog pointing at same LYCAON_CONFIG_DIR / persisted SQLite frontier.
+	c2 := New()
+	s2, err := c2.Trees.indexStore(t.Context(), "p", root)
+	testutil.FailErr(t, "reopen store", err)
+	if s2.file != dbPath {
+		t.Fatalf("K03[%d] restarted store used different db path", idx)
+	}
+	release2, err := s2.writer.Write(t.Context(), s2.writable)
+	testutil.FailErr(t, "writer gate 2", err)
+	s2.mu.Lock()
+	err = loadStore(t.Context(), s2)
+	s2.mu.Unlock()
+	release2()
+	testutil.FailErr(t, "loadStore 2", err)
+	db2, err := openTreeDB(t.Context(), s2.file)
+	testutil.FailErr(t, "openTreeDB 2", err)
+	osRoot2, err := os.OpenRoot(root.Path)
+	testutil.FailErr(t, "openRoot 2", err)
+	w2 := newIndexWalk(s2, db2, osRoot2)
+	testutil.FailErr(t, "resume prepare", w2.prepare(t.Context(), false, nil))
+	visitedAfter := map[string]int{}
+	for {
+		d := stepIndexDir(t, w2)
+		if d == "" {
+			break
+		}
+		if visitedBefore[d] > 0 {
+			t.Fatalf("K03[%d] mid-walk restart re-read finished dir %q", idx, d)
+		}
+		visitedAfter[d]++
+	}
+	for d := range dirCount {
+		name := fmt.Sprintf("d%02d", d)
+		if visitedBefore[name] == 0 && visitedAfter[name] == 0 {
+			t.Fatalf("K03[%d] mid-walk restart lost remaining frontier dir %q (before=%v after=%v)", idx, name, visitedBefore, visitedAfter)
+		}
+	}
+	w2.discard()
+	_ = osRoot2.Close()
+	_ = db2.Close()
+	settled, _, err := c2.Trees.OpenIndex(t.Context(), "p", root, 0)
+	testutil.FailErr(t, "open settled index after restart", err)
+	if settled == nil {
+		t.Fatalf("K03[%d] restarted catalog left no readable index", idx)
+	}
+	gotFiles := cf03AllIndexedPaths(t, settled, FileScope{Audience: HumanAudience, IncludeHidden: true})
+	testutil.FailErr(t, "close settled index", settled.Close())
+	if len(gotFiles) != dirCount {
+		t.Fatalf("K03[%d] settled inventory after restart = %v (len=%d), want %d files", idx, gotFiles, len(gotFiles), dirCount)
+	}
+	testutil.FailErr(t, "drain c2", c2.Drain(context.Background()))
+}
+
+// cf03CheckPagingKeepsGeneration: Paging / navigation across a generation change never crosses generations.
+func cf03CheckPagingKeepsGeneration(t *testing.T, c *Catalog, root Root, idx int, rng *rand.Rand) {
+	t.Helper()
+	nDirs := 3 + rng.IntN(4)
+	for d := range nDirs {
+		writeIndexFile(t, root.Path, fmt.Sprintf("mod_%02d/a.go", d), "v1")
+	}
+	_, err := c.Directories.ObserveDirectory(t.Context(), "p", root, ".", DirectoryRead{Priority: backgroundwork.PriorityInteractive})
+	testutil.FailErr(t, "observe root", err)
+	head, err := c.Directories.OpenNavigation(t.Context(), "p", root)
+	testutil.FailErr(t, "open nav", err)
+	genBefore := head.Generation
+	pin, err := head.Retain()
+	testutil.FailErr(t, "retain gen", err)
+	testutil.FailErr(t, "close head", head.Close())
+
+	// Mutate tree and publish a new generation.
+	writeIndexFile(t, root.Path, "mod_new/b.go", "v2")
+	c.InvalidateRoot(root.Path, "mod_new/b.go")
+	_, err = c.Directories.ObserveDirectory(t.Context(), "p", root, ".", DirectoryRead{Priority: backgroundwork.PriorityInteractive})
+	testutil.FailErr(t, "observe root v2", err)
+
+	// Pinned page read stays on genBefore and never sees mod_new.
+	pinned, err := pin.OpenNavigation(t.Context())
+	testutil.FailErr(t, "open pinned", err)
+	if pinned.Generation != genBefore {
+		t.Fatalf("K03[%d] pinned generation crossed from %d to %d", idx, genBefore, pinned.Generation)
+	}
+	if _, err := pinned.Entry(t.Context(), "mod_new"); err == nil {
+		t.Fatalf("K03[%d] pinned generation leaked newer entry mod_new", idx)
+	}
+	testutil.FailErr(t, "close pinned", pinned.Close())
+	pin.Release()
 }
 
 // TestCF03_K04_TraversalSafetyAndNames runs 1,000 seeded in-process K04 instances covering:

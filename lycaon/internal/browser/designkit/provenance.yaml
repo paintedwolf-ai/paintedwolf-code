@@ -19,7 +19,7 @@ fonts:
     license_file: licenses/OFL-sourceserif4.txt
     source: https://cdn.jsdelivr.net/npm/@fontsource-variable/source-serif-4@5.2.5/files/source-serif-4-latin-wght-normal.woff2
     upstream: https://github.com/adobe-fonts/source-serif
-    copyright: Copyright 2014-2021 Adobe (http://www.adobe.com/)
+    copyright: Copyright 2014 The Source Serif 4 Project Authors
   - family: Source Sans 3
     file: fonts/SourceSans3.woff2
     license: OFL-1.1
@@ -40,7 +40,7 @@ fonts:
     license_file: licenses/OFL-fraunces.txt
     source: https://cdn.jsdelivr.net/npm/@fontsource-variable/fraunces@5.2.5/files/fraunces-latin-wght-normal.woff2
     upstream: https://github.com/undercasetype/Fraunces
-    copyright: Copyright 2019 The Fraunces Project Authors
+    copyright: Copyright 2018 The Fraunces Project Authors
   - family: Space Grotesk
     file: fonts/SpaceGrotesk.woff2
     license: OFL-1.1
