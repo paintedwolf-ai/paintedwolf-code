@@ -102,3 +102,59 @@ func TestRenameRemovalFailureTakesBackTargetOrReportsDiverged(t *testing.T) {
 		}
 	})
 }
+
+func TestCaseOnlyRenameRecoveryAndVerification(t *testing.T) {
+	root := t.TempDir()
+	body := []byte("hello\n")
+	sha := textfile.SHA256(body)
+	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(root, "README.md"), body, 0o600))
+	before := sourceledger.RestorableVersion{RootID: "r", Path: "readme.md", State: api.SourceVersionStateContent, SHA256: sha, Content: body}
+	after := sourceledger.RestorableVersion{RootID: "r", Path: "README.md", State: api.SourceVersionStateContent, SHA256: sha, Content: body}
+	file := File{RootPath: root, Expected: before, Target: after, Mode: 0o600}
+
+	// Verify exactEntryExists distinguishes case even on case-insensitive filesystems.
+	existsLower, err := exactEntryExists(root, "readme.md")
+	testutil.FailErr(t, "exactEntryExists lower", err)
+	existsUpper, err := exactEntryExists(root, "README.md")
+	testutil.FailErr(t, "exactEntryExists upper", err)
+	if existsLower || !existsUpper {
+		t.Fatalf("exactEntryExists(lower=%v, upper=%v), want (false, true)", existsLower, existsUpper)
+	}
+
+	// matchEffectResult and Operation.Verify must succeed when README.md is present and readme.md is absent.
+	if err := matchEffectResult(file, before, after); err != nil {
+		t.Fatalf("matchEffectResult after case-only rename = %v", err)
+	}
+	op := &Operation{Files: []File{file}}
+	if err := op.Verify(); err != nil {
+		t.Fatalf("Operation.Verify after case-only rename = %v", err)
+	}
+	pub, err := transition(file, after, before)
+	if err != nil {
+		t.Fatalf("reverse case-only transition = %v", err)
+	}
+	if pub == nil || !pub.Committed() {
+		t.Fatalf("reverse case-only transition publication = %v, want committed", pub)
+	}
+	existsLower, err = exactEntryExists(root, "readme.md")
+	testutil.FailErr(t, "exactEntryExists lower after reverse", err)
+	if !existsLower {
+		t.Fatal("expected readme.md after reverse case-only transition")
+	}
+
+	// renameCaseOnly must rename through os.Root, return PublicationDurable, and refuse escaped parent symlinks.
+	pub, err = renameCaseOnly(root, "readme.md", "README.md")
+	if err != nil || pub == nil || *pub != fseffect.PublicationDurable {
+		t.Fatalf("renameCaseOnly = (%v, %v), want (PublicationDurable, nil)", pub, err)
+	}
+	outside := t.TempDir()
+	testutil.FailErr(t, "seed outside", os.WriteFile(filepath.Join(outside, "File.txt"), body, 0o600))
+	testutil.FailErr(t, "symlink parent", os.Symlink(outside, filepath.Join(root, "linked")))
+	pub, err = renameCaseOnly(root, "linked/File.txt", "linked/file.txt")
+	if err == nil || pub == nil || *pub != fseffect.PublicationNotCommitted {
+		t.Fatalf("renameCaseOnly through symlinked parent = (%v, %v), want (PublicationNotCommitted, err)", pub, err)
+	}
+	if _, statErr := os.Lstat(filepath.Join(outside, "File.txt")); statErr != nil {
+		t.Fatalf("outside File.txt was unexpectedly modified: %v", statErr)
+	}
+}
