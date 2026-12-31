@@ -513,14 +513,24 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 		}
 	}()
 	jobs := r.Supervisor.Jobs(tc.Identity.SessionID, tc.Identity.ProjectID)
-	listeners := listenerInspection{sessionID: tc.Identity.SessionID, jobs: jobs, ports: r.Ports, review: tc.Execution.ProcessReview}
+	listeners := listenerInspection{sessionID: tc.Identity.SessionID, jobs: jobs, ports: r.Ports}
 	builtins := make(map[string]commandprogram.OperationDispatcher, len(sessionBuiltins)+32)
 	for name, bind := range sessionBuiltins {
 		builtins[name] = bind(jobs, run.commands[name], r.clock())
 	}
 	natives := make(map[string]NativeOperation, len(sessionNatives)+len(owners.Natives))
 	for name, bind := range sessionNatives {
-		natives[name] = bind(run, listeners, run.commands[name])
+		native := bind(run, listeners, run.commands[name])
+		// Bind catalog operations under the same identity as preflight so
+		// the reached stage keeps both the decision and its reviewed inputs.
+		tool, err := commandprogram.StageTool(name)
+		if err != nil {
+			return nil, nil, err
+		}
+		if native.Tool == "" && tool != "" {
+			native.Tool = r.Registry.ProgramStageTool(tool, name)
+		}
+		natives[name] = native
 	}
 	for name, native := range owners.Natives {
 		if _, taken := natives[name]; taken || builtins[name] != nil {

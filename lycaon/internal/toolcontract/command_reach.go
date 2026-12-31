@@ -15,11 +15,16 @@ const (
 	ReachCommandExternalExecSelector = "command_external_exec_selector"
 	ReachCommandNetworkEgress        = "command_network_egress"
 	ReachCommandDeniedPrefix         = "command_denied:"
+	ReachCommandTokenPrefix          = "command_token:"
 )
 
-// ReachCommandMarks returns every synthetic command effect-axis mark.
+// ReachCommandMarks returns every synthetic command effect-axis and token mark.
 func ReachCommandMarks() []string {
-	return []string{ReachCommandMutation, ReachCommandExternalExec, ReachCommandExternalExecSelector, ReachCommandNetworkEgress}
+	marks := []string{ReachCommandMutation, ReachCommandExternalExec, ReachCommandExternalExecSelector, ReachCommandNetworkEgress}
+	for _, token := range commandTokens {
+		marks = append(marks, ReachCommandTokenPrefix+string(token))
+	}
+	return marks
 }
 
 // ReachMarks returns the synthetic reach marks for a reader's command effects.
@@ -37,6 +42,9 @@ func ReachMarks(holdsCommand bool, effects CommandEffects) map[string]bool {
 	}
 	if effects.Allows(commandEffectBit(CommandNetworkEgress)) {
 		out[ReachCommandNetworkEgress] = true
+	}
+	for _, token := range effects.Tokens() {
+		out[ReachCommandTokenPrefix+string(token)] = true
 	}
 	return out
 }
@@ -186,7 +194,9 @@ func (t *CommandReach) admitForm(form string) {
 	}
 }
 
-func heldCommandEffects(held map[string]bool) CommandEffects {
+// HeldCommandEffects is the effect set a held set's marks stand for, the
+// inverse of ReachMarks.
+func HeldCommandEffects(held map[string]bool) CommandEffects {
 	if !held["command"] {
 		return 0
 	}
@@ -199,6 +209,11 @@ func heldCommandEffects(held map[string]bool) CommandEffects {
 	}
 	if held[ReachCommandNetworkEgress] {
 		effects |= commandEffectBit(CommandNetworkEgress)
+	}
+	for _, token := range commandTokens {
+		if held[ReachCommandTokenPrefix+string(token)] {
+			effects |= commandTokenBit(token)
+		}
 	}
 	return effects
 }
@@ -243,7 +258,7 @@ func (t *CommandReach) Reachable(name string, held map[string]bool) bool {
 			return false
 		}
 	}
-	allowed := heldCommandEffects(held)
+	allowed := HeldCommandEffects(held)
 	for _, form := range forms {
 		if tool := t.formTool[form]; tool != "" && !held[tool] {
 			continue

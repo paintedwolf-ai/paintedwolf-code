@@ -76,7 +76,6 @@ func buildNativeRegistry(deps buildDeps) (*tools.DefaultRegistry, *nativeToolSer
 	var commandTool *command.CommandTool
 	var verifyTool *native.VerifyTool
 	var commandOutputTool *command.CommandOutputTool
-	var commandStopTool *command.CommandStopTool
 	var pythonRunner *portablePythonRunner
 
 	if err := registerCommandOperations(reg, deps.nativeConfig); err != nil {
@@ -87,7 +86,7 @@ func buildNativeRegistry(deps buildDeps) (*tools.DefaultRegistry, *nativeToolSer
 	}
 
 	if deps.command != nil {
-		if err := registerCommandToolsWithPython(reg, deps.command, boundary, deps.portablePython, &commandTool, &verifyTool, &commandOutputTool, &commandStopTool, &pythonRunner); err != nil {
+		if err := registerCommandToolsWithPython(reg, deps.command, boundary, deps.portablePython, &commandTool, &verifyTool, &commandOutputTool, &pythonRunner); err != nil {
 			return nil, nil, err
 		}
 		for _, form := range formTools {
@@ -111,7 +110,7 @@ func buildNativeRegistry(deps buildDeps) (*tools.DefaultRegistry, *nativeToolSer
 	}
 	return reg, &nativeToolServices{
 		Mutations: &MutationServices{writeTool: write, restoreVersionTool: restoreVersion},
-		Commands: &CommandServices{commandTool: commandTool, verifyTool: verifyTool, commandOutputTool: commandOutputTool, commandStopTool: commandStopTool, pythonRunner: pythonRunner,
+		Commands: &CommandServices{commandTool: commandTool, verifyTool: verifyTool, commandOutputTool: commandOutputTool, pythonRunner: pythonRunner,
 			owners: programOwnerTools{boundary: boundary, summarize: summarizeTool, repo: surveyRepo, catalog: catalog, git: deps.git, privateGit: deps.privateGit, registry: reg,
 				operations: mutation.Operations{Write: write, Delete: deleteTool, Move: moveTool, Copy: copyTool, Mkdir: mkdirTool, Chmod: chmod,
 					Chown: chownTool, Times: &native.TimesTool{Boundary: boundary}, Extract: extractArchiveTool}}},

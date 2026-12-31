@@ -227,6 +227,9 @@ func offeredPrograms(t *testing.T, rule *oar.Rule) (programs []offeredProgram, u
 				gc := oar.NewGuardContext()
 				gc.Reach = reach
 				gc.ObservationData = guidance.ScenarioVars(entry, scenario)
+				if running, _ := gc.ObservationData["process_running"].(bool); running {
+					gc.Execution.ProcessRunning = true
+				}
 				resolved := oar.ResolveNextSteps(t.Context(), offer, gc)
 				testutil.FailErr(t, rule.ID+" example "+scenario.ID, resolved.Err)
 				for _, call := range resolved.Calls {

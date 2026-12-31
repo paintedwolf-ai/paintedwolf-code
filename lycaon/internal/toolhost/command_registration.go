@@ -577,24 +577,23 @@ func registerCommandToolsWithPython(
 	commandTool **command.CommandTool,
 	verifyTool **native.VerifyTool,
 	commandOutputTool **command.CommandOutputTool,
-	commandStopTool **command.CommandStopTool,
 	pythonRunner **portablePythonRunner,
 ) error {
-	service, err := hostprocess.New()
-	if err != nil {
-		return err
-	}
 	ft := command.NewCommandFailureTracker()
 	pyHandler := &portablePythonRunner{service: pythonSvc, boundary: boundary}
 	if pythonRunner != nil {
 		*pythonRunner = pyHandler
+	}
+	ports, err := hostprocess.New()
+	if err != nil {
+		return err
 	}
 	programs := &command.ProgramRuntime{
 		Registry:       reg,
 		Boundary:       boundary,
 		Supervisor:     &command.ProgramSupervisor{},
 		Evaluate:       commandprogram.Evaluate,
-		Ports:          service,
+		Ports:          ports,
 		FailureTracker: ft,
 		PortablePython: pyHandler,
 	}
@@ -602,7 +601,6 @@ func registerCommandToolsWithPython(
 	*commandTool = &command.CommandTool{Runner: runner, Boundary: boundary, FailureTracker: ft, Programs: programs}
 	*verifyTool = &native.VerifyTool{Programs: programs, Inputs: native.ExecutionRevisions{Boundary: boundary}}
 	*commandOutputTool = &command.CommandOutputTool{}
-	*commandStopTool = &command.CommandStopTool{}
 	if err := reg.Register("command", (*commandTool).Run); err != nil {
 		return err
 	}
@@ -612,8 +610,5 @@ func registerCommandToolsWithPython(
 	if err := reg.Register("verify", (*verifyTool).Run); err != nil {
 		return err
 	}
-	if err := reg.Register("command_output", (*commandOutputTool).Run); err != nil {
-		return err
-	}
-	return reg.Register("command_stop", (*commandStopTool).Run)
+	return reg.Register("command_output", (*commandOutputTool).Run)
 }

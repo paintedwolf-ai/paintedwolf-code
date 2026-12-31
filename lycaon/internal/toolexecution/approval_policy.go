@@ -244,6 +244,10 @@ func commandStreamFiles(args map[string]any) []string {
 // same confine request the executor's spawn path will apply.
 func proposedActionFromPolicy(eval platform.PolicyContext) hitl.ProposedAction {
 	confReq := normalizedPolicyConfineRequestFromParts(eval.ConfineRequest, eval.ProjectDir, eval.DirectIPRequested, eval.AuthorizedDirectIP)
+	var command string
+	if eval.NativeOperation != nil {
+		command = eval.NativeOperation.Command()
+	}
 	return hitl.ProposedAction{
 		Mutations: hitl.ActionMutations{
 			AgentPolicy: policyWriteTargets(confReq, eval.ProjectDir),
@@ -252,6 +256,7 @@ func proposedActionFromPolicy(eval platform.PolicyContext) hitl.ProposedAction {
 			NativeInputs:        eval.NativeInputs,
 			Tool:                eval.ToolName,
 			EntryTool:           eval.EntryTool,
+			NativeCommand:       command,
 			BoundStages:         toolcontract.CloneExecutionStages(eval.BoundStages),
 			Args:                eval.ToolArgs,
 			Files:               append(filesFromArgs(eval.ToolName, eval.ToolArgs, eval.PathArguments, eval.NativeOperation), policyWritePaths(confReq)...),

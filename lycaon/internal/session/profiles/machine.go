@@ -34,17 +34,10 @@ func (m *Service) compileMachine(ctx context.Context, sess *api.Session, profile
 	if err != nil {
 		return inject.Machine{}, err
 	}
-	projectDir, err := m.workspace.ActivePath(ctx, sess)
+	snapshot, reach, err := m.HostResources(ctx, sess, profileID)
 	if err != nil {
 		return inject.Machine{}, err
 	}
-	project := hostresources.ProjectContext{ID: sess.ProjectID, Dir: projectDir}
-	overlayRoots, err := m.workspace.SettingsRoots(ctx, sess)
-	if err != nil {
-		return inject.Machine{}, err
-	}
-	snapshot := m.hostResourceSnapshot(ctx, project, overlayRoots)
-	reach := m.hostResourceReach(ctx, sess, profileID, snapshot.Routes)
 	loaded, _ := m.effectiveSkillsForReach(ctx, sess.ProjectID, roots, reach, snapshot)
 	loaded = m.SkillSelector(ctx, sess).Select(loaded)
 	return inject.Machine{
@@ -53,6 +46,22 @@ func (m *Service) compileMachine(ctx context.Context, sess *api.Session, profile
 		Surface:    m.promptSurface(ctx, sess, loaded, snapshot, reach, m.MutationCapable(ctx, sess, profileID), observe),
 		ReadRoots:  SkillReadRoots(loaded),
 	}, nil
+}
+
+// HostResources is the host-resource snapshot of a session and what its
+// profile can do with it.
+func (m *Service) HostResources(ctx context.Context, sess *api.Session, profileID string) (hostresources.Snapshot, hostresources.Reach, error) {
+	projectDir, err := m.workspace.ActivePath(ctx, sess)
+	if err != nil {
+		return hostresources.Snapshot{}, hostresources.Reach{}, err
+	}
+	overlayRoots, err := m.workspace.SettingsRoots(ctx, sess)
+	if err != nil {
+		return hostresources.Snapshot{}, hostresources.Reach{}, err
+	}
+	project := hostresources.ProjectContext{ID: sess.ProjectID, Dir: projectDir}
+	snapshot := m.hostResourceSnapshot(ctx, project, overlayRoots)
+	return snapshot, m.hostResourceReach(ctx, sess, profileID, snapshot.Routes), nil
 }
 
 func (m *Service) hostResourceSnapshot(

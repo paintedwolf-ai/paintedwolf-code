@@ -209,7 +209,7 @@ func insertProgramChild(ctx context.Context, tx *sql.Tx, in toolcontract.Program
 	}
 	var classes []byte
 	if in.StartOwner != nil {
-		classes, err = json.Marshal(in.StartOwner.Effects().Classes())
+		classes, err = json.Marshal(in.StartOwner.Effects().Names())
 		if err != nil {
 			return err
 		}

@@ -1,6 +1,7 @@
 id: coordinator
 description: Coordinator that runs checks and previews worker results; it never lands, instructs, dispatches or edits
 command_effects: [read_only]
+command_tokens: [session-owned-process-control]
 tools:
   code_rewrite: true
   survey_repo: sticky
@@ -39,7 +40,6 @@ tools:
   fetch_url: sticky
   command: sticky
   command_output: true
-  command_stop: true
   held_result: true
   held_stop: true
   verify: sticky
