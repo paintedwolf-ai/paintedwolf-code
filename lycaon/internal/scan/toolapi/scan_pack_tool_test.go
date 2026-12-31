@@ -66,11 +66,15 @@ func TestScanPackToolReturnsEnqueueReceipt(t *testing.T) {
 	}, scanToolContext("sess-1", projectDir))
 	testutil.FailErr(t, "reg.Run failed", err)
 
-	var payload scantoolapi.ScanPackToolResult
-	if err := json.Unmarshal([]byte(out), &payload); err != nil {
-		testutil.FailErr(t, "unmarshal JSON document", err)
+	// Each reply is decoded on its own, so a missing field cannot borrow the previous reply's value.
+	decode := func(what string) scantoolapi.ScanPackToolResult {
+		t.Helper()
+		var payload scantoolapi.ScanPackToolResult
+		testutil.FailErr(t, "decode "+what, json.Unmarshal([]byte(out), &payload))
+		return payload
 	}
-	if payload.Status != api.CodeScanStatusPending {
+	payload := decode("scan_pack")
+	if payload.Status != api.CodeScanStatusPending || payload.WaitTimedOut {
 		t.Fatalf("status = %q body=%s want pending", payload.Status, out)
 	}
 	if len(payload.ScanIDs) != 3 {
@@ -84,7 +88,7 @@ func TestScanPackToolReturnsEnqueueReceipt(t *testing.T) {
 		"categories": []any{"all"}, "completion": "summary", "timeout_ms": 25,
 	}, scanToolContext("sess-1", projectDir))
 	testutil.FailErr(t, "timed scan_pack", err)
-	testutil.FailErr(t, "decode timed scan_pack", json.Unmarshal([]byte(out), &payload))
+	payload = decode("timed scan_pack")
 	if payload.Status != api.CodeScanStatusPending || !payload.WaitTimedOut {
 		t.Fatalf("timed receipt = %#v", payload)
 	}
@@ -93,8 +97,8 @@ func TestScanPackToolReturnsEnqueueReceipt(t *testing.T) {
 		"categories": []any{"all"}, "paths": []any{"main.go"},
 	}, scanToolContext("sess-1", projectDir))
 	testutil.FailErr(t, "path scan_pack", err)
-	testutil.FailErr(t, "decode path scan_pack", json.Unmarshal([]byte(out), &payload))
-	if len(payload.ScanIDs) == 0 {
+	payload = decode("path scan_pack")
+	if len(payload.ScanIDs) == 0 || payload.WaitTimedOut {
 		t.Fatalf("path receipt = %#v", payload)
 	}
 
@@ -102,7 +106,7 @@ func TestScanPackToolReturnsEnqueueReceipt(t *testing.T) {
 		"categories": []any{"all"}, "paths": []any{"main.go"}, "completion": "summary", "timeout_ms": float64(25),
 	}, scanToolContext("sess-1", projectDir))
 	testutil.FailErr(t, "timed path scan_pack", err)
-	testutil.FailErr(t, "decode timed path scan_pack", json.Unmarshal([]byte(out), &payload))
+	payload = decode("timed path scan_pack")
 	if payload.Status != api.CodeScanStatusPending || !payload.WaitTimedOut {
 		t.Fatalf("timed path receipt = %#v", payload)
 	}
