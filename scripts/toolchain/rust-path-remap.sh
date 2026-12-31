@@ -29,13 +29,17 @@ rust_path_remap() {
   for mapping in "${home}=/build-home" "${rustup%/}=/rustup" "${cargo%/}=/cargo" "${snapshots%/}=/source-snapshots" "${source_prefix}=/source"; do
     [[ "${mapping%%=*}" == /?* ]] || continue
     case "${separator}${flags}${separator}" in
-      *"${separator}--remap-path-prefix=${mapping}${separator}"*) continue ;;
+      *"${separator}--remap-path-prefix=${mapping}${separator}"*) ;;
+      *) flags="${flags:+${flags}${separator}}--remap-path-prefix=${mapping}" ;;
     esac
-    flags="${flags:+${flags}${separator}}--remap-path-prefix=${mapping}"
-    # CFLAGS splits on whitespace, so a mapping with spaces cannot be expressed there.
-    if [[ "${mapping}" != *[[:space:]]* && " ${CFLAGS:-} " != *" -ffile-prefix-map=${mapping} "* ]]; then
-      CFLAGS="${CFLAGS:-}${CFLAGS:+ }-ffile-prefix-map=${mapping}"
-      CXXFLAGS="${CXXFLAGS:-}${CXXFLAGS:+ }-ffile-prefix-map=${mapping}"
+    # CFLAGS and CXXFLAGS split on whitespace, so a mapping with spaces cannot be expressed there.
+    if [[ "${mapping}" != *[[:space:]]* ]]; then
+      if [[ " ${CFLAGS:-} " != *" -ffile-prefix-map=${mapping} "* ]]; then
+        CFLAGS="${CFLAGS:-}${CFLAGS:+ }-ffile-prefix-map=${mapping}"
+      fi
+      if [[ " ${CXXFLAGS:-} " != *" -ffile-prefix-map=${mapping} "* ]]; then
+        CXXFLAGS="${CXXFLAGS:-}${CXXFLAGS:+ }-ffile-prefix-map=${mapping}"
+      fi
     fi
   done
   export CARGO_ENCODED_RUSTFLAGS="${flags}" CFLAGS CXXFLAGS
