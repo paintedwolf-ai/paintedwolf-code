@@ -203,12 +203,12 @@ func (k *KickEngine) PeekPendingKickID(sessionID string) (string, bool) {
 	return item.kickID, ok && item.kickID != ""
 }
 
-// TakePendingKickIDUnless stages the next kick skip does not drop.
-func (k *KickEngine) TakePendingKickIDUnless(sessionID string, skip KickSkip) string {
+// TakePendingKickIDUnless stages the next kick that check finds due.
+func (k *KickEngine) TakePendingKickIDUnless(sessionID string, check KickCheck) string {
 	if k == nil {
 		return ""
 	}
-	return k.sessionKickQueue(sessionID).stage(skip, &k.nextLease)
+	return k.sessionKickQueue(sessionID).stage(check, &k.nextLease)
 }
 
 // PendingKickIDsUnless drops the kicks skip reports and lists the rest in

@@ -233,25 +233,54 @@ func (item kickQueueItem) observed() bool {
 // KickSkip reports queued guidance whose live obligation has cleared.
 type KickSkip func(kickID, subject string) bool
 
-func (q *sessionKickQueue) stage(skip KickSkip, leases *atomic.Uint64) string {
+// KickStanding is what a turn does with queued guidance.
+type KickStanding int
+
+const (
+	KickDue KickStanding = iota
+	// KickCleared guidance no longer applies and is dropped.
+	KickCleared
+	// KickUnread guidance stays queued for a later turn.
+	KickUnread
+)
+
+// KickCheck reads the standing of queued guidance.
+type KickCheck func(kickID, subject string) KickStanding
+
+func (q *sessionKickQueue) stage(check KickCheck, leases *atomic.Uint64) string {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	standing := func(item *kickQueueItem) KickStanding {
+		if item.observed() {
+			return KickCleared
+		}
+		if check == nil {
+			return KickDue
+		}
+		return check(item.kickID, item.subject)
+	}
+	var unread []kickQueueItem
 	if q.staged != nil {
-		if !q.staged.observed() && (skip == nil || !skip(q.staged.kickID, q.staged.subject)) {
+		switch standing(q.staged) {
+		case KickDue:
 			return q.staged.kickID
+		case KickUnread:
+			unread = append(unread, *q.staged)
 		}
 		q.staged = nil
 	}
-	for len(q.items) > 0 {
-		item := q.items[0]
-		q.items = q.items[1:]
-		if item.observed() || (skip != nil && skip(item.kickID, item.subject)) {
-			continue
+	for i, item := range q.items {
+		switch standing(&item) {
+		case KickDue:
+			q.items = append(unread, q.items[i+1:]...)
+			item.lease = leases.Add(1)
+			q.staged = &item
+			return item.kickID
+		case KickUnread:
+			unread = append(unread, item)
 		}
-		item.lease = leases.Add(1)
-		q.staged = &item
-		return item.kickID
 	}
+	q.items = unread
 	return ""
 }
 
