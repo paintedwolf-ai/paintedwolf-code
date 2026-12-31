@@ -1,6 +1,8 @@
 package parser
 
 import (
+	"sort"
+
 	"github.com/benhoyt/goawk/internal/ast"
 	"github.com/benhoyt/goawk/lexer"
 )
@@ -26,7 +28,14 @@ func (p *Program) Constructs() []Construct {
 		ast.WalkStmtList(v, stmts)
 	}
 	for _, action := range p.Actions {
-		ast.WalkExprList(v, action.Pattern)
+		for i, pat := range action.Pattern {
+			if i < len(action.PatternPos) {
+				v.at = action.PatternPos[i]
+			} else {
+				v.at = lexer.Position{}
+			}
+			ast.Walk(v, pat)
+		}
 		ast.WalkStmtList(v, action.Stmts)
 	}
 	for _, stmts := range p.End {
@@ -36,6 +45,12 @@ func (p *Program) Constructs() []Construct {
 		v.at = function.Pos
 		ast.WalkStmtList(v, function.Body)
 	}
+	sort.SliceStable(v.found, func(i, j int) bool {
+		if v.found[i].Line != v.found[j].Line {
+			return v.found[i].Line < v.found[j].Line
+		}
+		return v.found[i].Column < v.found[j].Column
+	})
 	return v.found
 }
 
