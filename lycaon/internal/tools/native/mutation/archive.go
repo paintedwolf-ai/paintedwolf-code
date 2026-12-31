@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -86,7 +87,7 @@ func (inv *invocation) readBound(operand string, maximum int64, limit string) ([
 }
 
 // publishCreated captures an output path and publishes created bytes there.
-func (inv *invocation) publishCreated(operand string, data []byte, noReplace bool) (bool, error) {
+func (inv *invocation) publishCreated(operand string, data []byte, sources []string, noReplace bool) (bool, error) {
 	bound, err := inv.bind(operand, true)
 	if err != nil {
 		return false, err
@@ -99,19 +100,33 @@ func (inv *invocation) publishCreated(operand string, data []byte, noReplace boo
 		inv.fail(operand, "already exists")
 		return false, nil
 	}
-	if _, err := inv.owners.publish(inv.ctx, inv.tc, target, data); err != nil {
+	_, err = inv.owners.publish(inv.ctx, inv.tc, target, data, evidence.FileChange{Kind: evidence.FileWritten, From: sources})
+	if err != nil {
 		return false, err
 	}
 	inv.effects++
 	return true, nil
 }
 
+// entrySources are the files an archive is created from.
+func entrySources(entries []sourceEntry) []string {
+	var sources []string
+	for _, entry := range entries {
+		if !entry.dir {
+			sources = append(sources, entry.source)
+		}
+	}
+	return sources
+}
+
 // sourceEntry is one file or directory an archive is created from.
 type sourceEntry struct {
 	name string
-	dir  bool
-	data []byte
-	mode os.FileMode
+	// source is the absolute path of a file.
+	source string
+	dir    bool
+	data   []byte
+	mode   os.FileMode
 }
 
 // collectRule selects what an archive is created from.
@@ -198,7 +213,7 @@ func (inv *invocation) collect(base string, operands []string, rule collectRule,
 		if err := budget.add(int64(len(data))); err != nil {
 			return err
 		}
-		out = append(out, sourceEntry{name: entryName, data: data, mode: info.Mode().Perm()})
+		out = append(out, sourceEntry{name: entryName, source: bound.Resolved.Abs, data: data, mode: info.Mode().Perm()})
 		return nil
 	}
 	for _, operand := range operands {

@@ -41,16 +41,18 @@ func (consumerClosedError) Is(target error) bool {
 // BytePipe carries exact producer bytes without a display projection or an
 // intermediate buffer. Writes return only after consumption or stream closure.
 type BytePipe struct {
-	identity      *consumerEndpointIdentity
-	stream        *pipeRendezvous
-	budget        *ByteBudget
-	done          chan struct{}
-	once          sync.Once
-	mu            sync.Mutex
-	digest        hash.Hash
-	completion    StreamCompletion
-	terminalError error
-	mapping       pipeMappings
+	identity        *consumerEndpointIdentity
+	stream          *pipeRendezvous
+	budget          *ByteBudget
+	done            chan struct{}
+	once            sync.Once
+	mu              sync.Mutex
+	digest          hash.Hash
+	completion      StreamCompletion
+	terminalError   error
+	mapping         pipeMappings
+	originsExternal bool
+	origins         []string
 }
 
 // pipeMappings holds the producer's source mappings in stream coordinates.
@@ -228,6 +230,46 @@ func (p *BytePipe) CloseConsumer() error {
 	return nil
 }
 
+// AddOrigins records external origin state carried by bytes written into this pipe.
+func (p *BytePipe) AddOrigins(held bool, urls []string) {
+	if !held && len(urls) == 0 {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.originsExternal = true
+	for _, u := range urls {
+		if u == "" {
+			continue
+		}
+		found := false
+		for _, existing := range p.origins {
+			if existing == u {
+				found = true
+				break
+			}
+		}
+		if !found {
+			p.origins = append(p.origins, u)
+		}
+	}
+}
+
+// Origins returns whether this pipe carries external content and any origin URLs.
+func (p *BytePipe) Origins() (bool, []string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.originsExternal && len(p.origins) == 0 {
+		return false, nil
+	}
+	var out []string
+	if len(p.origins) > 0 {
+		out = make([]string, len(p.origins))
+		copy(out, p.origins)
+	}
+	return true, out
+}
+
 // ConsumerClosed reports whether the downstream consumer closed this pipe.
 func (p *BytePipe) ConsumerClosed() bool {
 	p.mu.Lock()
@@ -265,6 +307,9 @@ func (c pipeConsumer) InputReady() bool {
 	return len(p.data) > 0 || p.closed
 }
 func (c pipeConsumer) Close() error { return c.pipe.CloseConsumer() }
+
+// Origins returns whether this pipe carries external content and any origin URLs.
+func (c pipeConsumer) Origins() (bool, []string) { return c.pipe.Origins() }
 
 // SettledSourceMappings implements MappedInput.
 func (c pipeConsumer) SettledSourceMappings(ctx context.Context) ([]toolcontract.StreamSourceMapping, error) {

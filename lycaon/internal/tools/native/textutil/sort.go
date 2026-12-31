@@ -206,19 +206,20 @@ func (s *sorter) newRun(size int64) (SpillRun, error) {
 	if limit := s.inv.limit("spill_bytes"); s.spilled+size > limit {
 		return nil, tools.CommandLimitExceeded("spill_bytes", limit, s.spilled+size)
 	}
-	release, err := s.inv.ports.Admission.ReserveSpill(s.inv.ctx, size)
-	if err != nil {
+	hold := s.inv.ports.Admission.NewSpillHold()
+	if err := hold.ReserveSpill(s.inv.ctx, size); err != nil {
+		hold.Close()
 		return nil, err
 	}
 	run, err := s.inv.ports.Spills.Create(s.inv.ctx)
 	if err != nil {
-		release()
+		hold.Close()
 		return nil, err
 	}
 	if s.held == nil {
 		s.held = map[SpillRun]spillReservation{}
 	}
-	s.held[run] = spillReservation{size: size, release: release}
+	s.held[run] = spillReservation{size: size, release: hold.Close}
 	s.spilled += size
 	return run, nil
 }

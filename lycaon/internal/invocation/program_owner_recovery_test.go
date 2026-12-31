@@ -57,9 +57,8 @@ func TestReviewedOwnerStartSurvivesCancellationAndColdRecovery(t *testing.T) {
 					t.Fatalf("interrupted parent count=%d", count)
 				}
 				quota := &inputCaptureQuota{}
-				recovered, err := invocation.NewProgramOutputRetention(t.Context(), recorder, blobstore.Store{Root: root}, f.session, quota)
+				recovered, err := invocation.NewProgramOutputRetention(t.Context(), recorder, blobstore.Store{Root: root}, f.session, "", quota)
 				testutil.FailErr(t, "admit recovered inputs", err)
-				testutil.FailErr(t, "restore durable input claims", recovered.Restore(t.Context()))
 				page, err := recorder.ReadProgramPage(t.Context(), f.session, f.program, "", 10)
 				testutil.FailErr(t, "inspect interrupted owner", err)
 				if page.Program.State != "interrupted" {
@@ -85,9 +84,6 @@ func TestReviewedOwnerStartSurvivesCancellationAndColdRecovery(t *testing.T) {
 				if len(receipts) != 1 || receipts[0].Failure == nil || receipts[0].Failure.Retryable {
 					t.Fatal("interrupted program became replayable")
 				}
-				_, err = f.database.ExecContext(t.Context(), `DELETE FROM invocation_programs WHERE id=?`, f.program)
-				testutil.FailErr(t, "release recovered references", err)
-				testutil.FailErr(t, "close recovered input lifetime", recovered.Close(t.Context()))
 				if quota.state != 0 || quota.disk != 0 || quota.memory != 0 {
 					t.Fatalf("recovery leaked resources: %+v", quota)
 				}

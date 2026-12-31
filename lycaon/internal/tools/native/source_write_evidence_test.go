@@ -116,7 +116,7 @@ func TestExclusiveMoveRefusesAnOccupantAtRecapture(t *testing.T) {
 	to.noReplace = true
 	testutil.FailErr(t, "seed source", os.WriteFile(from.Abs, []byte("source"), 0o600))
 	testutil.FailErr(t, "create competing file", os.WriteFile(to.Abs, []byte("keep"), 0o600))
-	err := renameAgentEntry(t.Context(), nativefixture.Context(dir), from, to, deleteTreeSummary{}, programDoorMemory(t))
+	_, err := renameAgentEntry(t.Context(), nativefixture.Context(dir), from, to, deleteTreeSummary{}, programDoorMemory(t))
 	if !errors.Is(err, fseffect.ErrDestinationExists) {
 		t.Fatalf("move error = %v", err)
 	}
@@ -174,7 +174,8 @@ func TestDeleteRecordsPreImageAndRenameRecordsTip(t *testing.T) {
 	from := filepath.Join(dir, "from.txt")
 	to := filepath.Join(dir, "to.txt")
 	testutil.FailErr(t, "seed rename", os.WriteFile(from, []byte("moved\n"), 0o644))
-	testutil.FailErr(t, "rename", renameAgentEntry(t.Context(), tctx, testMutationTarget(from), testMutationTarget(to), deleteTreeSummary{}, programDoorMemory(t)))
+	_, err = renameAgentEntry(t.Context(), tctx, testMutationTarget(from), testMutationTarget(to), deleteTreeSummary{}, programDoorMemory(t))
+	testutil.FailErr(t, "rename", err)
 	res, err := st.Walk.QueryWalk(t.Context(), "p1",
 		sourceledger.Baseline{Kind: sourceledger.BaselineSession, SessionID: "s1"},
 		10, 0, sourceledger.CommitLens{})
@@ -351,7 +352,7 @@ func TestRemovalKeepsTreeReplacedAfterInspection(t *testing.T) {
 			testutil.FailErr(t, "install replacement folder", os.Mkdir(dst, 0700))
 			testutil.FailErr(t, "install replacement child", os.WriteFile(filepath.Join(dst, "new"), []byte("replacement"), 0600))
 			if operation == "move" {
-				err = renameAgentEntry(ctx, tc, testMutationTarget(src), testMutationTarget(dst), summary, memory)
+				_, err = renameAgentEntry(ctx, tc, testMutationTarget(src), testMutationTarget(dst), summary, memory)
 			} else {
 				err = removeAgentTree(ctx, tc, testMutationTarget(dst), "selected", summary, memory)
 			}

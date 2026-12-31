@@ -3,19 +3,24 @@ id: SESSION_OUTPUT_UNAVAILABLE
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.path, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.output_released, paintedwolf.path, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SESSION_OUTPUT_UNAVAILABLE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
-message: Session output is unavailable in this chat
-what: 'This call has no session output folder, so {{ paintedwolf.path }} cannot resolve.'
-cause: The host did not provide this chat's output folder.
-why: Each chat reads its own output copies; this address cannot fall back to another folder.
-fix: Keep the existing result. Retry after the chat's output storage is available.
-instead: Keep the delivered result until output storage is available
+message: Session output is unavailable for this read
+what: '{% if paintedwolf.output_released %}The saved output at {{ paintedwolf.path }} was removed to make room for newer output.{% else %}This call has no session output folder, so {{ paintedwolf.path }} cannot resolve.{% endif %}'
+cause: '{% if paintedwolf.output_released %}Saved output has limited room, and the oldest is removed first.{% else %}The host did not provide this chat''s output folder.{% endif %}'
+why: '{% if paintedwolf.output_released %}A saved output file shows the exact bytes of a result; other content cannot stand in for it.{% else %}Each chat reads its own output copies; this address cannot fall back to another folder.{% endif %}'
+fix: '{% if paintedwolf.output_released %}Run the command again if you still need the result and a repeat is safe.{% else %}Keep the existing result. Retry after the chat''s output storage is available.{% endif %}'
+instead: Preserve earlier results
 x-paintedwolf-scenarios:
   - id: default
     vars:
+      path: '$output/program.stdout'
+      tool: read
+  - id: released
+    vars:
+      output_released: true
       path: '$output/program.stdout'
       tool: read
