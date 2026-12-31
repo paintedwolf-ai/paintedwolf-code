@@ -25,6 +25,13 @@ func TestLoadPostureRegistryBundled(t *testing.T) {
 	}
 }
 
+// loadPostureOverlaysOn reads the projects' posture files over base as a session does.
+func loadPostureOverlaysOn(base *PostureRegistry, projectDirs ...string) (*PostureRegistry, error) {
+	svc := &Service{}
+	svc.SetPostureRegistry(base)
+	return svc.loadPostureOverlays(projectDirs)
+}
+
 func TestMergePostureOverlay(t *testing.T) {
 	reg, err := LoadPostureRegistry()
 	testutil.FailErr(t, "LoadPostureRegistry failed", err)
@@ -41,7 +48,7 @@ postures:
 	if err := os.WriteFile(filepath.Join(overlayDir, "postures.yaml"), overlay, 0o644); err != nil {
 		testutil.FailErr(t, "write file", err)
 	}
-	merged, err := mergePostureOverlay(reg, dir)
+	merged, err := loadPostureOverlaysOn(reg, dir)
 	testutil.FailErr(t, "MergePostureOverlay failed", err)
 	spec, err := merged.Get(api.SessionPostureVet)
 	testutil.FailErr(t, "merged.Get failed", err)
@@ -67,7 +74,7 @@ func TestMergePostureOverlaysActiveRootRefinesPrimary(t *testing.T) {
 		testutil.FailErr(t, "write postures", os.WriteFile(filepath.Join(overlayDir, "postures.yaml"), []byte(row.body), 0o644))
 	}
 
-	merged, err := MergePostureOverlays(reg, []string{primary, active})
+	merged, err := loadPostureOverlaysOn(reg, primary, active)
 	testutil.FailErr(t, "merge posture overlays", err)
 	vet, err := merged.Get(api.SessionPostureVet)
 	testutil.FailErr(t, "get vet posture", err)
@@ -91,7 +98,7 @@ postures:
 `), 0o644); err != nil {
 		testutil.FailErr(t, "write posture overlay", err)
 	}
-	if _, err := mergePostureOverlay(reg, dir); err == nil {
+	if _, err := loadPostureOverlaysOn(reg, dir); err == nil {
 		t.Fatal("expected unknown overlay posture error")
 	}
 }

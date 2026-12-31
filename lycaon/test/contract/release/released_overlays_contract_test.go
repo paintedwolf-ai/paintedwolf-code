@@ -132,8 +132,9 @@ func overlayLoaders(moduleRoot string) map[string]overlayLoader {
 			if err != nil {
 				return err
 			}
-			_, err = profiles.MergePostureOverlays(base, []string{projectDir})
-			return err
+			svc := profiles.New(nil, nil, nil)
+			svc.SetPostureRegistry(base)
+			return svc.WarmPostureOverlay(projectDir)
 		},
 	}
 }
