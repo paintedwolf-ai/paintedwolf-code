@@ -50,14 +50,14 @@ func attachmentKey(path string) (string, error) {
 	if strings.TrimSpace(path) == "" {
 		return "", ErrInvalidPath
 	}
-	abs, err := filepath.Abs(path)
+	abs, err := absoluteSpelling(path)
 	if err != nil {
 		return "", err
 	}
-	if canonical := fspath.CanonicalPath(abs); canonical != "" {
+	if canonical, ok := fspath.CanonicalPathOrMissing(abs); ok {
 		return canonical, nil
 	}
-	return abs, nil
+	return filepath.Clean(abs), nil
 }
 
 // ProjectLister reads every registered project.
