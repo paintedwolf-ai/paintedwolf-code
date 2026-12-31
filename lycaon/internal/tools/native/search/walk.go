@@ -397,8 +397,18 @@ func (w *walker) filter(bound projectpaths.BoundPath) (sandbox.ReadFilter, error
 	if err != nil {
 		return nil, err
 	}
-	w.filters[root] = scope.Profile
-	return scope.Profile, nil
+	profile := scope.Profile
+	if leftOut := sandbox.LeftOutFilesFrom(w.inv.ctx); leftOut != nil {
+		base := profile
+		profile = func(rel string, isDir bool) bool {
+			if base != nil && !base(rel, isDir) {
+				return false
+			}
+			return !leftOut.Leave(filepath.Join(root, filepath.FromSlash(rel)))
+		}
+	}
+	w.filters[root] = profile
+	return profile, nil
 }
 
 // identity names a followed directory for cycle detection.
