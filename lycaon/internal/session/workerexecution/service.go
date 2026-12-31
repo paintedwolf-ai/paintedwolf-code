@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/session/workerharness"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/session/workerresults"
@@ -102,6 +103,8 @@ func (m *Service) WorkerRequestReader(ctx context.Context, parentID, childSessio
 	if m == nil || m.requestReader == nil {
 		return prompts.Reader{}, fmt.Errorf("worker request reader not configured")
 	}
+	// Previewing a child's request must not inherit the caller's active worker job.
+	ctx = workercontext.WithJob(ctx, "")
 	if id := strings.TrimSpace(childSessionID); id != "" {
 		return m.NextRequestReader(ctx, id, nil)
 	}
