@@ -201,6 +201,18 @@ func (m *Service) forceCancelDependents(ctx context.Context, projectID, rootID s
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		if overlay.Unreadable {
+			if m.overlayPromoter == nil {
+				return errors.New("worker results are not configured")
+			}
+			if err := m.overlayPromoter.DiscardUnreadable(ctx, overlay.SessionID, overlay.JobID); err != nil {
+				return &ForceStopError{Message: fmt.Sprintf("could not discard the changes of worker %s: %v", overlay.Worker, err), Err: err}
+			}
+			if hooks.OnOverlayDiscarded != nil {
+				hooks.OnOverlayDiscarded()
+			}
+			continue
+		}
 		sessionID := strings.TrimSpace(overlay.SessionID)
 		overlayID := strings.TrimSpace(overlay.OverlayID)
 		if sessionID == "" || overlayID == "" {

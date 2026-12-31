@@ -3,6 +3,8 @@ package jobstate
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"log/slog"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
@@ -19,6 +21,8 @@ type JobEventOutbox interface {
 }
 
 // EnqueueJobEventTx rereads the job and stages its event in the mutation transaction.
+// A dependent that cannot be read has its event left out, so that the change of
+// its healthy predecessor still commits.
 func (reader Reader) EnqueueJobEventTx(ctx context.Context, tx *sql.Tx, outbox JobEventOutbox, jobID string) error {
 	if outbox == nil || tx == nil {
 		return nil
@@ -31,7 +35,12 @@ func (reader Reader) EnqueueJobEventTx(ctx context.Context, tx *sql.Tx, outbox J
 		return err
 	}
 	for _, id := range dependents {
-		if err := reader.enqueueSingleJobEventTx(ctx, tx, outbox, id); err != nil {
+		err := reader.enqueueSingleJobEventTx(ctx, tx, outbox, id)
+		if errors.Is(err, db.ErrDamaged) {
+			slog.ErrorContext(ctx, "a dependent worker job cannot be read and its event is left out", "job_id", id, "predecessor_job_id", jobID, "error", err)
+			continue
+		}
+		if err != nil {
 			return err
 		}
 	}

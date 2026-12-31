@@ -10,22 +10,27 @@ import (
 
 const legacyCategoryWriteRoot ApprovalCategory = "write_root"
 
+// normalizeApprovalRule gives one approval rule its stored spelling, rewriting
+// legacy write_root rules with an absolute path to path rules.
+func normalizeApprovalRule(r ApprovalRule) ApprovalRule {
+	r.Category = ApprovalCategory(strings.TrimSpace(string(r.Category)))
+	r.Pattern = strings.TrimSpace(r.Pattern)
+	r.Effect = ApprovalEffect(strings.TrimSpace(string(r.Effect)))
+	if r.Category == legacyCategoryWriteRoot && filepath.IsAbs(r.Pattern) {
+		if canonical := pathgrant.Canonical(r.Pattern); canonical != "" {
+			r.Category = ApprovalCategoryPath
+			r.Pattern = canonical
+		}
+	}
+	return r
+}
+
+// normalizeApprovalConfig gives each entry its stored spelling. It keeps an
+// incomplete one, which validation then refuses by name.
 func normalizeApprovalConfig(cfg ApprovalConfig) ApprovalConfig {
 	out := make([]ApprovalRule, 0, len(cfg.Rules))
 	for _, r := range cfg.Rules {
-		r.Category = ApprovalCategory(strings.TrimSpace(string(r.Category)))
-		r.Pattern = strings.TrimSpace(r.Pattern)
-		r.Effect = ApprovalEffect(strings.TrimSpace(string(r.Effect)))
-		if r.Category == "" || r.Pattern == "" || r.Effect == "" {
-			continue
-		}
-		if r.Category == legacyCategoryWriteRoot && filepath.IsAbs(r.Pattern) {
-			if canonical := pathgrant.Canonical(r.Pattern); canonical != "" {
-				r.Category = ApprovalCategoryPath
-				r.Pattern = canonical
-			}
-		}
-		out = append(out, r)
+		out = append(out, normalizeApprovalRule(r))
 	}
 	cfg.Rules = out
 	grants := make([]ApprovalGrant, 0, len(cfg.Grants))
@@ -40,9 +45,6 @@ func normalizeApprovalConfig(cfg ApprovalConfig) ApprovalConfig {
 		grant.OwnerOperationID = strings.TrimSpace(grant.OwnerOperationID)
 		grant.GrantedByPersonID = strings.TrimSpace(grant.GrantedByPersonID)
 		grant = normalizePathGrant(grant)
-		if grant.ID == "" || grant.Category == "" || grant.Pattern == "" || grant.Scope == "" {
-			continue
-		}
 		grants = append(grants, grant)
 	}
 	cfg.Grants = grants

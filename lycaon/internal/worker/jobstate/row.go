@@ -13,7 +13,33 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// FromRow maps a generated worker_jobs row onto the wire type.
+// DamagedError is a job that was read but holds a value the host cannot use.
+// Task carries what is readable: enough to name the worker and to stop it, not
+// to decide anything about its result.
+type DamagedError struct {
+	Task *api.WorkerTask
+	Err  error
+}
+
+func (e *DamagedError) Error() string {
+	return fmt.Sprintf("worker job %s is damaged: %v", e.Task.ID, e.Err)
+}
+
+func (e *DamagedError) Unwrap() error { return e.Err }
+
+func (e *DamagedError) Is(target error) bool { return target == db.ErrDamaged }
+
+// ReadableTask gives the readable part of a damaged job, marked unreadable.
+// Every other read error stays one.
+func ReadableTask(task *api.WorkerTask, err error) (*api.WorkerTask, error) {
+	if damaged, ok := errors.AsType[*DamagedError](err); ok {
+		return damaged.Task, nil
+	}
+	return task, err
+}
+
+// FromRow maps a generated worker_jobs row onto the wire type. A job whose merge
+// status, dates or folder cannot be read is a DamagedError.
 func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJobs) (*api.WorkerTask, error) {
 	return reader.fromRow(ctx, database, r, false)
 }
@@ -61,15 +87,22 @@ func (reader Reader) fromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 	}
 	_ = db.UnmarshalJSON(r.FilesJson, &task.Files)
 	assignmentErr := readOutput(&task, r.ScopeJson, r.MergeStatus, r.ResultJson)
+	var damage []error
 	// An unknown phase cannot cross the wire or be omitted as if no overlay existed.
-	if assignmentErr != nil && (claiming || errors.Is(assignmentErr, errInvalidMerge)) {
+	if errors.Is(assignmentErr, errInvalidMerge) {
+		damage = append(damage, fmt.Errorf("%w: %w", ErrUnreadableAssignment, assignmentErr))
+		task.MergeStatus, task.MergeStatusUnreadable = "", true
+	}
+	if assignmentErr != nil && claiming {
 		return nil, fmt.Errorf("%w for job %s: %w", ErrUnreadableAssignment, r.ID, assignmentErr)
 	}
 	var failure api.WorkerFailure
 	if err := db.UnmarshalJSON(r.FailureJson, &failure); err == nil && r.FailureJson.Valid && r.FailureJson.String != "" && r.FailureJson.String != "null" {
 		task.Failure = &failure
 	}
-	if err := reader.resolveWorkerWorkspace(r, &task); err != nil {
+	if err := reader.resolveWorkerWorkspace(r, &task); errors.Is(err, db.ErrDamaged) {
+		damage = append(damage, err)
+	} else if err != nil {
 		return nil, err
 	}
 	if r.ToolLoopsUsed.Valid && r.ToolLoopsUsed.Int64 >= 0 {
@@ -78,7 +111,6 @@ func (reader Reader) fromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 	if r.ToolCallsUsed.Valid && r.ToolCallsUsed.Int64 >= 0 {
 		task.ToolCallsUsed = int(r.ToolCallsUsed.Int64)
 	}
-	var err error
 	if assignmentErr != nil {
 		task.Failure = ReviewFailure(task.Failure, task.Error, assignmentErr)
 		task.Error = task.Failure.Message
@@ -96,20 +128,18 @@ func (reader Reader) fromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 		Unreadable: assignmentErr != nil || roundUnreadable,
 	}).Kind
 	task.Label = workeridentity.DisplayLabel(task.WorkerName, task.AgentType, workeridentity.WorkspaceKey(task.ProjectID, task.WorkerRecordID, task.ID))
-	task.CreatedAt, err = db.ParseTime(r.CreatedAt)
-	if err != nil {
-		return nil, err
+	var dates [4]error
+	task.CreatedAt, dates[0] = db.ParseTime(r.CreatedAt)
+	task.StartedAt, dates[1] = db.TimePtrFromNull(r.StartedAt)
+	task.LeaseExpiresAt, dates[2] = db.TimePtrFromNull(r.LeaseExpiresAt)
+	task.CompletedAt, dates[3] = db.TimePtrFromNull(r.CompletedAt)
+	if err := errors.Join(append(damage, dates[:]...)...); err != nil {
+		task.WorkspaceKind = api.WorkerWorkspaceKindUnreadable
+		task.Failure = ReviewFailure(task.Failure, task.Error, err)
+		task.Error = task.Failure.Message
+		return nil, &DamagedError{Task: &task, Err: err}
 	}
-	task.StartedAt, err = db.TimePtrFromNull(r.StartedAt)
-	if err != nil {
-		return nil, err
-	}
-	task.LeaseExpiresAt, err = db.TimePtrFromNull(r.LeaseExpiresAt)
-	if err != nil {
-		return nil, err
-	}
-	task.CompletedAt, err = db.TimePtrFromNull(r.CompletedAt)
-	return &task, err
+	return &task, nil
 }
 
 func readOutput(task *api.WorkerTask, scope, merge, result sql.NullString) error {

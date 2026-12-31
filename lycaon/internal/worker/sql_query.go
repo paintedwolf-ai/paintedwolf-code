@@ -8,12 +8,14 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// List returns jobs for a project with optional status filter.
+// List returns jobs for a project with optional status filter. A damaged job
+// still has to be seen and stopped, so its readable part is listed, marked as unreadable.
 func (s *SQLStore) List(ctx context.Context, projectID string, statuses ...api.WorkerStatus) ([]api.WorkerTask, error) {
-	return s.list(ctx, workerListScope{projectID: projectID}, statuses...)
+	return s.list(ctx, workerListScope{projectID: projectID, damagedToo: true}, statuses...)
 }
 
 // ListBySession returns jobs for a project scoped to a coordinator session.
@@ -59,6 +61,7 @@ func (s *SQLStore) MarkOutcomeDelivered(ctx context.Context, jobID string) error
 type workerListScope struct {
 	projectID, sessionID, workflowRunID string
 	cancellationRequestedOnly           bool
+	damagedToo                          bool
 }
 
 func (s *SQLStore) list(ctx context.Context, scope workerListScope, statuses ...api.WorkerStatus) ([]api.WorkerTask, error) {
@@ -94,6 +97,9 @@ func (s *SQLStore) list(ctx context.Context, scope workerListScope, statuses ...
 			continue
 		}
 		task, err := s.jobs.FromRow(ctx, s.db, r)
+		if scope.damagedToo {
+			task, err = jobstate.ReadableTask(task, err)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -120,6 +126,15 @@ func (s *SQLStore) readTask(ctx context.Context, id string) (*api.WorkerTask, bo
 		return nil, false, err
 	}
 	return task, true, nil
+}
+
+// readTaskForStop reads a job that is to be stopped, a damaged one as far as it can be read.
+func readTaskForStop(ctx context.Context, tasks interface {
+	ReadTask(context.Context, string) (*api.WorkerTask, bool, error)
+}, jobID string) (*api.WorkerTask, bool, error) {
+	read, _, readErr := tasks.ReadTask(ctx, jobID)
+	task, err := jobstate.ReadableTask(read, readErr)
+	return task, task != nil, err
 }
 
 // GetLatestByChildSessionID returns the newest run for a child session.

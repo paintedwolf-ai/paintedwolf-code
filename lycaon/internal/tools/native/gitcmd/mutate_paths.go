@@ -151,16 +151,22 @@ func expandRestorePaths(ctx context.Context, p Prepared, dir, repoRoot string, r
 			}
 		}
 		if strings.TrimSpace(source) != "" {
-			for _, diffArgs := range [][]string{{"diff", "--name-only", source}, {"diff", "--cached", "--name-only", source}} {
-				var buf bytes.Buffer
-				args := append([]string{}, diffArgs...)
+			for _, side := range [][]string{nil, {"--cached"}} {
+				args := append([]string{"diff", "--name-only", "--no-renames", "-z"}, side...)
+				args = append(args, source, "--")
 				if rel != "." {
-					args = append(args, "--", rel)
+					args = append(args, ":(literal)"+rel)
 				}
-				if _, code, err := (git.CommandReader{}).ReadCommand(ctx, repoRoot, args, nil, &buf); err == nil && code == 0 {
-					for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
-						add(strings.TrimSpace(line))
-					}
+				var names bytes.Buffer
+				diagnostics, code, err := (git.CommandReader{}).ReadCommand(ctx, repoRoot, args, nil, &names)
+				if err != nil {
+					return nil, err
+				}
+				if code != 0 {
+					return nil, fmt.Errorf("compare with %s: %s", source, strings.TrimSpace(string(diagnostics)))
+				}
+				for name := range strings.SplitSeq(names.String(), "\x00") {
+					add(name)
 				}
 			}
 		}

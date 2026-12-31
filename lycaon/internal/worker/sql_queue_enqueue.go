@@ -193,7 +193,7 @@ func (q *SQLQueue) Cancel(ctx context.Context, jobID string, result *api.WorkerR
 
 // StopExecution retains the workspace until runtime has released it.
 func (q *SQLQueue) StopExecution(ctx context.Context, jobID string) error {
-	task, ok, err := q.reads.ReadTask(ctx, jobID)
+	task, ok, err := readTaskForStop(ctx, q.reads, jobID)
 	if err != nil {
 		return err
 	}
@@ -213,7 +213,7 @@ func (q *SQLQueue) StopExecution(ctx context.Context, jobID string) error {
 		return nil
 	}
 	// Re-read after fencing: a pending task may have been claimed meanwhile.
-	task, ok, err = q.reads.ReadTask(fenceCtx, jobID)
+	task, ok, err = readTaskForStop(fenceCtx, q.reads, jobID)
 	if err != nil {
 		return err
 	}
@@ -291,7 +291,7 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID, reason string, res
 
 func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID, reason string, result *api.WorkerResult) error {
 	// Read the workspace before the cancel clears it.
-	task, ok, err := q.store.readTask(ctx, jobID)
+	task, ok, err := readTaskForStop(ctx, q.reads, jobID)
 	if err != nil {
 		return err
 	}
@@ -352,7 +352,7 @@ func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID, reason string, r
 	}
 	q.clearCancelWriteLoss(jobID)
 	if !won {
-		current, found, err := q.store.readTask(ctx, jobID)
+		current, found, err := readTaskForStop(ctx, q.reads, jobID)
 		if err == nil && found {
 			copyCanceledResult(current, result)
 		}

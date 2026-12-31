@@ -103,6 +103,7 @@ func (s *stubMergeStore) CommitPromotion(context.Context, string, string, worker
 	s.commits++
 	return nil
 }
+func (s *stubMergeStore) DiscardUnreadable(context.Context, string) error { return nil }
 func (s *stubMergeStore) ReleaseDisposedBranch(context.Context, string, worker.WorkerWorkspaceManager) error {
 	return nil
 }

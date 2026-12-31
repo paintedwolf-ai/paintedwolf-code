@@ -95,6 +95,19 @@ func (p *PromotionStore) SetMergeStatuses(ctx context.Context, updates []MergeSt
 	return nil
 }
 
+// DiscardUnreadable gives up the changes of an ended job that cannot be read.
+func (p *PromotionStore) DiscardUnreadable(ctx context.Context, jobID string) error {
+	if p == nil || p.store == nil {
+		return fmt.Errorf("promotion store not configured")
+	}
+	if err := p.store.DiscardUnreadable(ctx, jobID); err != nil {
+		return err
+	}
+	p.changes.byID(ctx, jobID)
+	p.runnable.NotifyRunnable()
+	return nil
+}
+
 // LaterRounds reports the worker's later rounds carrying this job's changes.
 func (p *PromotionStore) LaterRounds(ctx context.Context, jobID string) ([]string, bool, error) {
 	if p == nil || p.store == nil {
