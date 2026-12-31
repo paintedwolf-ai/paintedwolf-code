@@ -6,6 +6,9 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/citationmd"
+	"github.com/lycaon/lycaon/internal/hostmarker"
 )
 
 func TestShortSessionID(t *testing.T) {
@@ -164,6 +167,30 @@ func TestRedactStringKeepsCitedLocations(t *testing.T) {
 	} {
 		if got := RedactString(text); got == text {
 			t.Errorf("%q passed as a location", text)
+		}
+	}
+}
+
+// Every location the host writes stays whole, whatever the file is called: what the
+// screen leaves alone is the form those functions write.
+func TestRedactStringKeepsWhatTheLocationWritersWrite(t *testing.T) {
+	for _, folder := range []string{"conf/", "a_b/c-d/"} {
+		for _, name := range []string{"password", "app_secrets.yml", "api_token.go", "__token__.py", "client-secret.json"} {
+			for _, lines := range [][2]int{{1, 1}, {7, 7}, {3, 14}, {120, 9999999}} {
+				path := folder + name
+				citation := citationmd.Citation{Path: path, Line: lines[0], EndLine: lines[1]}
+				record := citation
+				record.Handle = "read#3"
+				for _, written := range []string{
+					"[read#3 " + hostmarker.FormatEvidenceCoverage(path, lines[0], lines[1]) + "]",
+					"[" + citation.Token() + "]", "[" + record.Token() + "]",
+					citationmd.FileLink(path, lines[0], lines[1]), citationmd.FileLink(name, lines[0], lines[1]),
+				} {
+					if got := RedactString(written); got != written {
+						t.Errorf("%q became %q", written, got)
+					}
+				}
+			}
 		}
 	}
 }
