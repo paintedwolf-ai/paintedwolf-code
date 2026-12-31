@@ -111,7 +111,8 @@ export function Crossbar(props: CrossbarProps) {
   const [flowCommand, setFlowCommand] = createSignal<{ command: ContributionCommand; frameRevision: string | undefined } | null>(null);
   const [flowInitialAnswers, setFlowInitialAnswers] = createSignal<Record<string, unknown> | undefined>();
   const [flowAutoSubmit, setFlowAutoSubmit] = createSignal(false);
-  const [awaitingActivation, setAwaitingActivation] = createSignal(false);
+  // An Enter pressed before there was a row to choose, held for the search it was pressed for.
+  const [awaitingActivation, setAwaitingActivation] = createSignal<string | null>(null);
 
   /** The tab the query shows: a `>` or `#` prefix chooses Actions or Symbols. */
   const activeMode = () => effectiveCrossbarMode(query(), mode());
@@ -160,7 +161,7 @@ export function Crossbar(props: CrossbarProps) {
   let restoreFocusOnClose = true;
 
   const cancelAwaitingActivation = () => {
-    setAwaitingActivation(false);
+    setAwaitingActivation(null);
   };
 
   const resetActiveSelection = () => {
@@ -213,7 +214,7 @@ export function Crossbar(props: CrossbarProps) {
         setFlowCommand(null);
         setFlowInitialAnswers(undefined);
         setFlowAutoSubmit(false);
-        setAwaitingActivation(false);
+        setAwaitingActivation(null);
         setSearching(false);
         return;
       }
@@ -224,7 +225,7 @@ export function Crossbar(props: CrossbarProps) {
       setFlowCommand(null);
       setFlowInitialAnswers(undefined);
       setFlowAutoSubmit(false);
-      setAwaitingActivation(false);
+      setAwaitingActivation(null);
       resetActiveSelection();
       const { seed, initialMode, command, frameRevision } = untrack(() => {
         const frame = props.initialCommandId ? contributionFrame() : null;
@@ -531,12 +532,23 @@ export function Crossbar(props: CrossbarProps) {
     escalate();
   };
 
+  const activationSearch = (queryText: string, source: ContributionSearchSource | null) =>
+    JSON.stringify([
+      projectId(),
+      queryText,
+      source && [source.id, contributionFrame()?.frame_revision ?? ""],
+    ]);
+
   const activateActive = () => {
     const prefix = sourcePrefixForQuery(latestQuery);
     const source = prefix ? searchSources().find((item) => item.prefix === prefix) ?? null : null;
     if (source) {
       const result = sourceResults()[activeIndex()];
-      if (result && activateSourceResult(source, result)) return;
+      if (result) {
+        // A row left from another query or frame is refused, and Enter does not pass to its successor.
+        activateSourceResult(source, result);
+        return;
+      }
       const sourceQuery = sourceQueryText(latestQuery);
       if (
         !sourceResultsMatch(source.id, sourceQuery) &&
@@ -545,7 +557,7 @@ export function Crossbar(props: CrossbarProps) {
         getLycaonClient() &&
         sourceQuery.length >= source.min_query_length
       ) {
-        setAwaitingActivation(true);
+        setAwaitingActivation(activationSearch(latestQuery, source));
       }
       return;
     }
@@ -561,7 +573,7 @@ export function Crossbar(props: CrossbarProps) {
           row.kind === "recent");
       if (!localRow) {
         if (searchBusy() || !hitsResultsCurrent()) {
-          setAwaitingActivation(true);
+          setAwaitingActivation(activationSearch(latestQuery, null));
           return;
         }
       }
@@ -570,15 +582,20 @@ export function Crossbar(props: CrossbarProps) {
   };
 
   createEffect(
-    () =>
-      awaitingActivation() &&
-      (activeSource()
+    () => {
+      const awaited = awaitingActivation();
+      if (awaited === null) return "idle";
+      const source = activeSource();
+      if (awaited !== activationSearch(query(), source)) return "superseded";
+      const ready = source
         ? sourceResultsCurrent() && !sourcePending()
-        : !searchBusy() && hitsResultsCurrent()),
-    (ready) => {
-      if (!ready) return;
-      setAwaitingActivation(false);
-      untrack(activateActive, false);
+        : !searchBusy() && hitsResultsCurrent();
+      return ready ? "ready" : "waiting";
+    },
+    (state) => {
+      if (state === "idle" || state === "waiting") return;
+      setAwaitingActivation(null);
+      if (state === "ready") untrack(activateActive, false);
     },
   );
 
