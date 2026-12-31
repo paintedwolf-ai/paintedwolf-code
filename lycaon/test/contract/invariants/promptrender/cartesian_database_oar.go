@@ -25,12 +25,10 @@ import (
 	"github.com/lycaon/lycaon/test/contract/internal/oarproducers"
 )
 
-// A delayed observation may reach a narrower audience than the actor who
-// opened the database. The original source and target cannot confer a retry.
-func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cells []oarproducers.AuthCell, sum *CartesianSummary) error {
-	// A command schema may still be offered while its program authority is
-	// gone. The current view can be valid without authorizing even .tables.
-	denied := false
+// withRevokedDatabaseProgram adds the recipient whose command schema is still
+// offered while its program authority is gone. Its view can be valid without
+// authorizing even .tables.
+func withRevokedDatabaseProgram(cells []oarproducers.AuthCell) ([]oarproducers.AuthCell, error) {
 	for _, cell := range cells {
 		if !cell.IsBoundary || cell.Reach.Status("command") != toolreach.Callable || !cell.Reach.AcceptsField("command", "command") {
 			continue
@@ -40,12 +38,17 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 		cell.Auth.ProgramTable = nil
 		cell.Reach = cell.Reach.WithProgramTable(nil)
 		cell.Auth.Reach = cell.Reach
-		cells = append(cells[:len(cells):len(cells)], cell)
-		denied = true
-		break
+		return append(cells[:len(cells):len(cells)], cell), nil
 	}
-	if !denied {
-		return fmt.Errorf("database program revocation lacks a callable command control")
+	return nil, fmt.Errorf("database program revocation lacks a callable command control")
+}
+
+// A delayed observation may reach a narrower audience than the actor who
+// opened the database. The original source and target cannot confer a retry.
+func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cells []oarproducers.AuthCell, sum *CartesianSummary) error {
+	cells, err := withRevokedDatabaseProgram(cells)
+	if err != nil {
+		return err
 	}
 	queries, err := databaseRecommendations(s.Catalog)
 	if err != nil {

@@ -66,6 +66,10 @@ var cachedTaughtCalls = sync.OnceValues(func() (*CartesianSummary, error) {
 	if err != nil {
 		return nil, err
 	}
+	cells, err = withRevokedDatabaseProgram(cells)
+	if err != nil {
+		return nil, err
+	}
 	harness, err := oarproducers.NewHarness(s.Catalog, s.Schemas, s.Engine())
 	if err != nil {
 		return nil, err
