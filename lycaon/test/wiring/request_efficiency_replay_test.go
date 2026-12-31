@@ -404,6 +404,13 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 		}
 	}
 
+	// Phase 2+ exercises compaction under the smaller mock window; Phase 1 used a
+	// wide model window so same-scope cache-key parity does not depend on tool-list size.
+	testutil.FailErr(t, "switch session to mock window for compaction phase", h.Store.Sessions.UpdateSession(ownerCtx, sess.ID, func(s *wire.Session) {
+		s.Model = "mock"
+	}))
+	sess.Model = "mock"
+
 	// Phase 2: Seed long history with tool receipts/handles so continuation exceeds 1,800-token chunk threshold,
 	// run full compaction + local synthesis enrichment, then exercise generic chunk passes.
 	seedReplayLongHistory(t, h, ownerCtx, sess.ID, "seed", 64, func(msgs []wire.Message) {
