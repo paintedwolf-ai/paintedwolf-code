@@ -1,4 +1,5 @@
 """Contract tests for installed Portable Python evidence drivers."""
+from collections import Counter
 import contextlib
 import hashlib
 import importlib.util
@@ -89,7 +90,13 @@ def write_workbook(path, freeze="A2", repo_rows=None):
             "xl/worksheets/1.xml",
             sheet([["name", "language", "split", "license", "pinned_commit"]] + repo_rows),
         )
-        workbook.writestr("xl/worksheets/2.xml", sheet([["split", "count"], ["train", 13], ["holdout", 3]]))
+        # The layout that bench/fixtures/workbook.py writes: pairs, an empty row, then the totals.
+        pairs = Counter((split, language) for _, language, split, *_ in repo_rows)
+        totals = Counter(split for _, _, split, *_ in repo_rows)
+        workbook.writestr("xl/worksheets/2.xml", sheet([
+            ["split", "language", "count"], *([*pair, count] for pair, count in sorted(pairs.items())),
+            [], ["split", "count"], *(list(total) for total in sorted(totals.items())),
+        ]))
 
 
 class SimulatedProcess:
