@@ -196,37 +196,64 @@ describe("boot fallback styles", () => {
     return el;
   }
 
+  function resolvedBackground(el: Element): string {
+    const style = getComputedStyle(el);
+    const raw = (style.backgroundColor || style.background).trim();
+    const match = /^var\(\s*(--[\w-]+)\s*(?:,\s*(.+))?\)$/.exec(raw);
+    if (!match) return raw;
+    const custom =
+      style.getPropertyValue(match[1]!).trim() ||
+      getComputedStyle(document.documentElement).getPropertyValue(match[1]!).trim();
+    return custom || (match[2]?.trim() ?? "");
+  }
+
   it("prefers the memo's values over the stock literals when mounted with the boot stylesheet", () => {
     mountInlineBootStyles();
+    const fallback = document.createElement("div");
+    fallback.id = "den-boot-fallback";
+    document.body.appendChild(fallback);
+    const painted = [document.documentElement, document.body, fallback];
 
-    // Dark stamped appearance falls back to stock dark when no memo rule is injected.
-    document.documentElement.setAttribute("data-den-appearance", "dark");
-    expect(getComputedStyle(document.documentElement).backgroundColor).toMatch(/#191817|rgb\(25,\s*24,\s*23\)|var\(--den-background,\s*#191817\)/);
+    try {
+      // Dark stamped appearance falls back to stock dark when no memo rule is injected.
+      document.documentElement.setAttribute("data-den-appearance", "dark");
+      for (const el of painted) {
+        expect(resolvedBackground(el)).toMatch(/^(?:#191817|rgb\(25,\s*24,\s*23\))$/);
+      }
 
-    // Light stamped appearance falls back to stock light.
-    document.documentElement.setAttribute("data-den-appearance", "light");
-    expect(getComputedStyle(document.documentElement).backgroundColor).toMatch(/#ffffff|rgb\(255,\s*255,\s*255\)|var\(--den-background,\s*#ffffff\)/);
+      // Light stamped appearance falls back to stock light.
+      document.documentElement.setAttribute("data-den-appearance", "light");
+      for (const el of painted) {
+        expect(resolvedBackground(el)).toMatch(/^(?:#ffffff|rgb\(255,\s*255,\s*255\))$/);
+      }
 
-    // Replaying a memo stylesheet defines --den-background for the stamped scheme.
-    rememberBootPalette("dark", {
-      light: null,
-      dark: theme("acme/kit:nightshade", "dark", "#0b0b10"),
-    });
-    const { root, css } = runBootReplay({ store: memo(), prefersDark: true });
-    expect(root.getAttribute("data-den-appearance")).toBe("dark");
-    const replayStyle = document.createElement("style");
-    replayStyle.setAttribute("data-boot-test", "1");
-    replayStyle.textContent = css;
-    document.head.appendChild(replayStyle);
+      // Replaying a memo stylesheet defines --den-background for the stamped scheme
+      // and overrides the stock fallback across html, body, and the boot fallback overlay.
+      rememberBootPalette("dark", {
+        light: null,
+        dark: theme("acme/kit:nightshade", "dark", "#0b0b10"),
+      });
+      const { root, css } = runBootReplay({ store: memo(), prefersDark: true });
+      expect(root.getAttribute("data-den-appearance")).toBe("dark");
+      const replayStyle = document.createElement("style");
+      replayStyle.setAttribute("data-boot-test", "1");
+      replayStyle.textContent = css;
+      document.head.appendChild(replayStyle);
 
-    document.documentElement.setAttribute("data-den-appearance", "dark");
-    expect(getComputedStyle(document.documentElement).getPropertyValue("--den-background").trim()).toBe("#0b0b10");
-    expect(getComputedStyle(document.documentElement).backgroundColor).toMatch(
-      /#0b0b10|rgb\(11,\s*11,\s*16\)|var\(--den-background,\s*#191817\)/,
-    );
+      document.documentElement.setAttribute("data-den-appearance", "dark");
+      expect(getComputedStyle(document.documentElement).getPropertyValue("--den-background").trim()).toBe("#0b0b10");
+      for (const el of painted) {
+        expect(resolvedBackground(el)).toMatch(/^(?:#0b0b10|rgb\(11,\s*11,\s*16\))$/);
+      }
 
-    // The dark memo rule must not leak onto the light appearance.
-    document.documentElement.setAttribute("data-den-appearance", "light");
-    expect(getComputedStyle(document.documentElement).getPropertyValue("--den-background").trim()).toBe("");
+      // The dark memo rule must not leak onto the light appearance.
+      document.documentElement.setAttribute("data-den-appearance", "light");
+      expect(getComputedStyle(document.documentElement).getPropertyValue("--den-background").trim()).toBe("");
+      for (const el of painted) {
+        expect(resolvedBackground(el)).toMatch(/^(?:#ffffff|rgb\(255,\s*255,\s*255\))$/);
+      }
+    } finally {
+      fallback.remove();
+    }
   });
 });
