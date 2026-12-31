@@ -30,7 +30,7 @@ describe("local_port render matrix (I10)", () => {
         it(`renders ${dir.name} × ${set.name} × ${duration}`, () => {
           const targets: ApprovalTarget[] = set.ports.map((entry) => ({
             kind: "local_port",
-            label: entry.anyPort ? `Any local port · ${dir.label}` : `Port ${entry.port} · ${dir.label}`,
+            label: "fallback label",
             details: entry.anyPort
               ? { any_port: true, listen: dir.listen, connect: dir.connect }
               : { port: entry.port, listen: dir.listen, connect: dir.connect },
@@ -47,14 +47,21 @@ describe("local_port render matrix (I10)", () => {
     }
   }
 
-  it("refuses port 0 without any_port and falls back to target.label", () => {
-    expect(
-      formatLocalPortTarget({
-        kind: "local_port",
-        label: "invalid target",
-        details: { port: 0, listen: true },
-      }),
-    ).toBe("invalid target");
+  it("refuses invalid structured details and falls back to target.label", () => {
+    for (const details of [
+      { port: 0, listen: true },
+      { any_port: true, port: 8765, listen: true },
+      { port: 70000, connect: true },
+      { port: 8765, listen: false, connect: false },
+    ]) {
+      expect(
+        formatLocalPortTarget({
+          kind: "local_port",
+          label: "invalid target",
+          details,
+        }),
+      ).toBe("invalid target");
+    }
   });
 
   it("falls back to target.label when structured details are absent", () => {
