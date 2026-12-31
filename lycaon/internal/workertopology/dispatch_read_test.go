@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -44,6 +45,7 @@ func TestDispatchDoesNotDependOnALaterRead(t *testing.T) {
 		_, err := sqlDB.ExecContext(t.Context(), "ALTER TABLE worker_rounds RENAME TO unreadable_rounds")
 		testutil.FailErr(t, "make the rounds unreadable", err)
 	}}, services.Tasks)
+	rt.Coordination = admissiontest.Allow()
 	batch, units, err := rt.CreateBatch(t.Context(), orchestration.TopologyBatch{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: t.TempDir()},
 		[]orchestration.TopologyUnit{{WorkID: "scan", AgentType: "path-explorer", Prompt: "Scan paths"}})
 	testutil.FailErr(t, "create batch", err)
@@ -68,6 +70,7 @@ func TestAnAbsentUnitIsAKnownAnswer(t *testing.T) {
 	testdbseed.InsertSession(t, sqlDB, sessionID, testdbseed.DefaultProjectID)
 	services := worker.NewSQLServices(sqlDB, 8)
 	rt := workertopology.New(workerrecords.New(sqlDB), services.Queue, services.Tasks)
+	rt.Coordination = admissiontest.Allow()
 	batch, _, err := rt.CreateBatch(t.Context(), orchestration.TopologyBatch{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: t.TempDir()},
 		[]orchestration.TopologyUnit{{WorkID: "scan", AgentType: "path-explorer", Prompt: "Scan paths"}})
 	testutil.FailErr(t, "create batch", err)
@@ -108,6 +111,7 @@ func TestADispatchWithoutItsWorkflowStoresNothing(t *testing.T) {
 	run := &runReader{err: errors.New("run cannot be read")}
 	queue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: run, Tasks: run})
 	rt := workertopology.New(workerrecords.New(sqlDB), queue, services.Tasks)
+	rt.Coordination = admissiontest.Allow()
 	batch, units, err := rt.CreateBatch(t.Context(), orchestration.TopologyBatch{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: t.TempDir(), WorkflowRunID: runID},
 		[]orchestration.TopologyUnit{{WorkID: "scan", AgentType: "path-explorer", Prompt: "Scan paths", Phase: "triage"}})
 	testutil.FailErr(t, "create batch", err)
@@ -151,6 +155,7 @@ func TestAnEndedUnitIsWhatItsJobSays(t *testing.T) {
 			services := worker.NewSQLServices(sqlDB, 4)
 			jobs := &unreadableJobs{WorkerTasks: services.Tasks}
 			rt := workertopology.New(workerrecords.New(sqlDB), services.Queue, jobs)
+			rt.Coordination = admissiontest.Allow()
 			batch, units, err := rt.CreateBatch(t.Context(), orchestration.TopologyBatch{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: t.TempDir()},
 				[]orchestration.TopologyUnit{{WorkID: "scan", AgentType: "path-explorer", Prompt: "Scan paths"}})
 			testutil.FailErr(t, "create batch", err)
@@ -187,6 +192,7 @@ func TestAChangeOfAUnitIsMadeOnceOrRefused(t *testing.T) {
 	records := workerrecords.New(sqlDB)
 	services := worker.NewSQLServices(sqlDB, 8)
 	rt := workertopology.New(records, services.Queue, services.Tasks)
+	rt.Coordination = admissiontest.Allow()
 	batch, units, err := rt.CreateBatch(t.Context(), orchestration.TopologyBatch{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: t.TempDir()},
 		[]orchestration.TopologyUnit{{WorkID: "scan", AgentType: "path-explorer", Prompt: "Scan paths"}})
 	testutil.FailErr(t, "create batch", err)

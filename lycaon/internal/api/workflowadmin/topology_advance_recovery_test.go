@@ -198,6 +198,7 @@ func reconstructTopologyServicesForRestart(t *testing.T, prev *topologyAdvanceFi
 	queue, tasks := services.Queue, services.Tasks
 	queue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: wfMgr.Policy, Tasks: wfMgr.Fanout})
 	topoRuntime := workertopology.New(records, queue, tasks)
+	topoRuntime.Coordination = admissiontest.Allow()
 
 	rec.TopologyWorkers = topoRuntime
 	rec.dispatchAndSettle = func(dCtx context.Context, batchID, unitID string, result wire.WorkerResult) (*orchestration.TopologyUnit, error) {
