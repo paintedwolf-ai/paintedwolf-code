@@ -164,6 +164,27 @@ func TestSubcommandRulesFollowWhatTheInstalledGitRuns(t *testing.T) {
 	}
 }
 
+// A rule on a command holds when an installed program starts it.
+func TestToolRulesHoldForAProgramAnotherOneStarts(t *testing.T) {
+	for _, tc := range []struct {
+		rule   string
+		argv   []string
+		denied bool
+	}{
+		{"rg", []string{"/usr/bin/env", "-C", "sub", "A=b", "rg", "text"}, true},
+		{"env", []string{"env", "-C", "sub", "rg", "text"}, true},
+		{"git push", []string{"timeout", "-k", "1", "5", "env", "git", "-P", "push"}, true},
+		{"git push", []string{"bash", "-c", "cd sub && git push"}, true},
+		{"git push", []string{"env", "git", "status"}, false},
+		{"rg", []string{"env", "-C", "rg", "ls"}, false},
+		{"rg", []string{"cat", "rg"}, false},
+	} {
+		if denied := installedProgramDenied(t, tc.rule, tc.argv...); denied != tc.denied {
+			t.Errorf("a rule on %s for %q: denied %v, want %v", tc.rule, tc.argv, denied, tc.denied)
+		}
+	}
+}
+
 // A program that is no host command is not the host tool its name spells.
 func TestToolRulesLeaveOtherProgramsOfTheirName(t *testing.T) {
 	for _, tool := range []string{"task", "watch", "write", "fetch", "search"} {

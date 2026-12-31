@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/exec"
@@ -154,6 +155,19 @@ func WrapperValueFlags() (map[string][]string, error) {
 		out[name] = w.ValueFlags
 	}
 	return out, nil
+}
+
+var bundledCatalog = sync.OnceValues(loadCatalog)
+
+// StartedPrograms are the programs that stage's words have it start, as env,
+// timeout and a shell do; none for any other program.
+func StartedPrograms(stage exec.Stage) []exec.Stage {
+	cat, err := bundledCatalog()
+	if err != nil {
+		return nil
+	}
+	started, _ := unwrapStage(cat.wrappers[filepath.Base(stage.Name)], stage.Args)
+	return started
 }
 
 func validWrapperMode(mode string) bool {
