@@ -156,7 +156,7 @@ func EvaluateWorkerSummary(ctx context.Context, in WorkerSummaryEvalInput) (Work
 		audit.recordLineCorrections(corrected)
 	}
 	audit.recordFindingCitationVerdicts(citationEval)
-	audit.recordTypedCitationChannels(report)
+	audit.recordTypedCitationChannels(report, citationEval)
 	if citationEval.Code == "" {
 		audit.recordBindAdvisories(citationEval)
 		audit.recordSurveyAdvisories(citationEval)
