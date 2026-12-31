@@ -52,7 +52,7 @@ func runReleasedWait(t *testing.T, loop *LoopEngine, store *awaitstore.Store, se
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "RegisterWaitTool", RegisterWaitTool(reg, loop.Subscriptions, WaitToolDeps{
 		Store:       store,
-		WorkerKnown: func(context.Context, string, string) bool { return true },
+		WorkerKnown: func(context.Context, string, string) (bool, error) { return true, nil },
 	}))
 	out, err := reg.Run(t.Context(), "wait", args, tools.ToolContext{
 		Identity: tools.InvocationIdentity{
