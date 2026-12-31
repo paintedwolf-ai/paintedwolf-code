@@ -32,7 +32,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from linux_release.support_matrix import package_extensions
 import feed_signing  # noqa: E402
-from scripts.rehearsal_refusal import RefusalError, require_refusal  # noqa: E402
+from scripts.release_assembly.refusal import RefusalError, require_refusal  # noqa: E402
 from update_keys import ReleaseBinding, UpdaterFragment  # noqa: E402
 from release_assembly.disposable import disposable_key  # noqa: E402
 from release_assembly.artifact_limits import check as check_limits  # noqa: E402

@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from scripts.nix_cache import admission, rehearsal, rehearsal_transport
-from scripts.rehearsal_refusal import RefusalError
+from scripts.release_assembly.refusal import RefusalError
 
 
 OUTPUT = "/nix/store/" + "0" * 32 + "-application"

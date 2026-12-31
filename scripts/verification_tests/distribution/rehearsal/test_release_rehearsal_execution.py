@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 from release_assembly import artifact_limits as limits
 from release_assembly import rehearsal
-from scripts.rehearsal_refusal import RefusalError
+from scripts.release_assembly.refusal import RefusalError
 from updater_signature import rehearsal_signature, require_version, signed_version
 
 

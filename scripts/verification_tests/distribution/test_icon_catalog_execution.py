@@ -17,7 +17,7 @@ if os.environ["ICON_TEST_CATALOG"]:
 
 
 def run(action, tauri, **environment):
-    return subprocess.run([sys.executable, str(ROOT / "scripts/icon_catalog.py"), action, "--tauri-dir", str(tauri)],
+    return subprocess.run([sys.executable, str(ROOT / "scripts/macos-build-tools/icon_catalog.py"), action, "--tauri-dir", str(tauri)],
                           env={**os.environ, **environment}, capture_output=True, text=True)
 
 

@@ -10,7 +10,7 @@ import re
 import subprocess
 import urllib.parse
 
-from scripts.rehearsal_refusal import RefusalError
+from scripts.release_assembly.refusal import RefusalError
 
 from .adapter import nix, path_info
 from .admission import STORE_PATH, closure_projection, derivation_projection, validate_source_request

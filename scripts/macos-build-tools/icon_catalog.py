@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 CATALOG = "icons/Assets.car"
 RECORD = "icons/Assets.car.json"
 
@@ -32,7 +32,7 @@ def check(tauri):
         raise SystemExit(f"error: tauri.conf.json does not ship {CATALOG}")
     if json.loads((tauri / RECORD).read_text()) != digests(tauri):
         raise SystemExit(f"error: {CATALOG} was not compiled from the current icons/icon.icon; "
-                         "run python3 scripts/icon_catalog.py regenerate")
+                         "run python3 scripts/macos-build-tools/icon_catalog.py regenerate")
 
 
 def compile_catalog(composer, output):
