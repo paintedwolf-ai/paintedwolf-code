@@ -21,6 +21,10 @@ func (s *workspaceStore) query(ctx context.Context, p *admit.Plan, records *reco
 	if _, err := s.c.ExecContext(ctx, returning.Insert, inserted...); err != nil {
 		return nil, err
 	}
+	// What was allowed for the insert does not cover the lookups of Compile.
+	if err := sqlconn.Authorize(s.c, nil); err != nil {
+		return nil, err
+	}
 	text := returning.Read(records.StatementInserts())
 	tokens, _, err := sqlconn.Lex(s.c, text)
 	if err != nil {
