@@ -818,7 +818,8 @@ func testWorktreeChatFolderAttachedAfterLanding(t *testing.T) {
 		"scope":      map[string]any{"mode": "write", "base_overlay_id": handle},
 		"brief":      worktreeBrief("build on the landed result"),
 	})
-	testutil.FailErr(t, "build on the landed result", err)
+	// The refusal is that the result has landed, not that its folders differ.
+	requireWorktreeRejectCode(t, err, policycode.OverlayBaseNotPending)
 	_, err = f.instructWorker(t, "added-writer", 1, "call-added-continue", "continue")
 	testutil.FailErr(t, "continue with another folder attached", err)
 }
@@ -1675,7 +1676,7 @@ func testWorktreeChatCheckpointBelongsToItsFolders(t *testing.T) {
 		RepoID:       "r-test",
 		Toplevel:     f.repoDir,
 		WorktreePath: f.wtPath,
-		Branch:       "session/test-" + f.sess.ID,
+		Branch:       "session/" + f.sess.ID,
 		BaseBranch:   baseBranch,
 	}))
 	_, effChild, err := f.runTool(t, "task", "call-404-build-a", map[string]any{
@@ -1725,7 +1726,7 @@ func testWorktreeChatCheckpointBelongsToItsFolders(t *testing.T) {
 		RepoID:       "r-test",
 		Toplevel:     f.repoDir,
 		WorktreePath: f.wtPath,
-		Branch:       "session/test-" + f.sess.ID,
+		Branch:       "session/" + f.sess.ID,
 		BaseBranch:   baseBranch,
 	}))
 	_, _, legErrA := f.runTool(t, "task", "call-404-leg-a", map[string]any{
