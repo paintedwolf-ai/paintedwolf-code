@@ -35,11 +35,11 @@ WHERE reservation_state = 'pending'
   AND watch_id IN (
       SELECT watch.watch_id FROM watch_registrations watch
       WHERE watch.session_id = sqlc.arg(session_id) AND watch.derived_command_handle = sqlc.arg(handle)
-  )
-  AND NOT EXISTS (
-      SELECT 1 FROM owed_results owed
-      WHERE owed.session_id = sqlc.arg(session_id) AND owed.kind = 'process'
-        AND owed.source_id = sqlc.arg(handle) AND owed.closed_at IS NULL
+        AND NOT EXISTS (
+            SELECT 1 FROM owed_results owed
+            WHERE owed.session_id = watch.session_id AND owed.kind = 'process'
+              AND owed.source_id = watch.derived_command_handle AND owed.closed_at IS NULL
+        )
   );
 
 -- An answered or withdrawn question is no longer owed.
