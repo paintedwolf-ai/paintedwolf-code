@@ -217,13 +217,64 @@ var languageShapeMatrix = []languageShapes{
 	}},
 }
 
+// shapeExpectedText supplies expected match text for rows whose pattern
+// verifies structure without named capture bindings.
+var shapeExpectedText = map[string]string{
+	"javascript/method": "do(a)",
+	"rust/func":         "fn do_it",
+	"php/func":          "function doIt",
+	"kotlin/func":       "fun doIt",
+	"swift/func":        "func doIt",
+	"dart/method":       "void doIt",
+	"dockerfile/type":   "FROM alpine",
+	"hack/call":         "log($a)",
+	"ocaml/func":        "let run a = log a",
+	"ocaml/call":        "log a",
+	"scheme/func":       "(define (run a) (log a))",
+	"commonlisp/func":   "(defun run (a) (log a))",
+	"cairo/func":        "fn run(a: felt252)",
+	"circom/type":       "template Run()",
+	"move/func":         "public fun run(a: u64)",
+	"ql/type":           "class Engine extends Expr",
+	"promql/call":       "sum(rate(http_requests_total[5m]))",
+	"jsonnet/func":      "local run(a) = a + 1;",
+	"json/call":         `"name": "lycaon"`,
+	"yaml/call":         "name: lycaon",
+	"xml/type":          `<item id="1">hi</item>`,
+	"html/type":         "<span>hi</span>",
+	"vue/type":          "<div>{{ msg }}</div>",
+}
+
 func TestLanguageShapeMatrix(t *testing.T) {
+	seenExpected := map[string]bool{}
 	for _, lang := range languageShapeMatrix {
+		if len(lang.patterns) == 0 {
+			t.Fatalf("language %q has no shape patterns", lang.lang)
+		}
 		for _, p := range lang.patterns {
-			t.Run(lang.lang+"/"+p.shape, func(t *testing.T) {
+			key := lang.lang + "/" + p.shape
+			wantText := shapeExpectedText[key]
+			if wantText != "" {
+				seenExpected[key] = true
+			}
+			t.Run(key, func(t *testing.T) {
+				if len(p.bindings) == 0 && wantText == "" {
+					t.Fatalf("row %s must assert bindings or expected match text", key)
+				}
 				res := run(t, Request{LangName: lang.lang, Source: []byte(lang.src), Pattern: p.pattern})
 				if len(res.Matches) == 0 {
 					t.Fatalf("pattern %q found nothing in:\n%s", p.pattern, lang.src)
+				}
+				for idx, m := range res.Matches {
+					if m.StartByte < 0 || m.EndByte <= m.StartByte || m.EndByte > len(lang.src) {
+						t.Fatalf("pattern %q match[%d] invalid span [%d:%d] for len %d", p.pattern, idx, m.StartByte, m.EndByte, len(lang.src))
+					}
+					if m.Text == "" || m.Text != lang.src[m.StartByte:m.EndByte] {
+						t.Fatalf("pattern %q match[%d] text = %q, want source slice %q", p.pattern, idx, m.Text, lang.src[m.StartByte:m.EndByte])
+					}
+				}
+				if wantText != "" && !strings.Contains(res.Matches[0].Text, wantText) {
+					t.Fatalf("pattern %q match[0].Text = %q, want substring %q", p.pattern, res.Matches[0].Text, wantText)
 				}
 				for k, want := range p.bindings {
 					if got := res.Matches[0].Bindings[k]; got != want {
@@ -234,6 +285,11 @@ func TestLanguageShapeMatrix(t *testing.T) {
 			})
 		}
 	}
+	for key := range shapeExpectedText {
+		if !seenExpected[key] {
+			t.Errorf("shapeExpectedText key %q matched no row in languageShapeMatrix", key)
+		}
+	}
 }
 
 // supportedLanguages shares filekind's shipping language set.
@@ -242,6 +298,10 @@ var supportedLanguages = filekind.SupportedLanguages()
 func TestEverySupportedLanguageHasShapeCoverage(t *testing.T) {
 	covered := map[string]bool{}
 	for _, lang := range languageShapeMatrix {
+		if len(lang.patterns) == 0 {
+			t.Errorf("language %q is in languageShapeMatrix without any patterns", lang.lang)
+			continue
+		}
 		covered[lang.lang] = true
 	}
 	var missing []string
