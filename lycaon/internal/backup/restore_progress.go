@@ -140,7 +140,23 @@ func (r *pendingRestore) readProgress() error {
 }
 
 func (r *pendingRestore) verifyInstalledEntry(entry PendingFile) (bool, error) {
-	destination := filepath.Join(filepath.Dir(r.markerPath), filepath.FromSlash(r.marker.liveRelPath(entry.RelPath)))
+	root := filepath.Dir(r.markerPath)
+	rel := filepath.FromSlash(r.marker.liveRelPath(entry.RelPath))
+	// A file seen through a linked folder is not installed: applying replaces
+	// that link with an empty folder.
+	for parent := filepath.Dir(rel); parent != "."; parent = filepath.Dir(parent) {
+		info, err := os.Lstat(filepath.Join(root, parent))
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		if err != nil {
+			return false, fmt.Errorf("inspect folder of checkpointed file: %w", err)
+		}
+		if !info.IsDir() {
+			return false, nil
+		}
+	}
+	destination := filepath.Join(root, rel)
 	info, err := os.Lstat(destination)
 	if os.IsNotExist(err) {
 		return false, nil
