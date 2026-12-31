@@ -14,26 +14,36 @@ func TestFlushToStableStorageFallsBackOnlyWhenUnsupported(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
 		full          []error
+		fallback      []error
 		want          error
 		fullCalls     int
 		fallbackCalls int
 	}{
 		{name: "supported", full: []error{nil}, fullCalls: 1},
 		{name: "interrupted", full: []error{syscall.EINTR, nil}, fullCalls: 2},
-		{name: "unsupported", full: []error{syscall.ENOTSUP}, fullCalls: 1, fallbackCalls: 1},
+		{name: "unsupported", full: []error{syscall.ENOTSUP}, fallback: []error{nil}, fullCalls: 1, fallbackCalls: 1},
+		{name: "unsupported_fallback_interrupted", full: []error{syscall.ENOTSUP}, fallback: []error{syscall.EINTR, nil}, fullCalls: 1, fallbackCalls: 2},
+		{name: "unsupported_fallback_interrupted_then_error", full: []error{syscall.ENOTSUP}, fallback: []error{syscall.EINTR, syscall.EIO}, want: syscall.EIO, fullCalls: 1, fallbackCalls: 2},
+		{name: "unsupported_fallback_error", full: []error{syscall.ENOTSUP}, fallback: []error{syscall.EIO}, want: syscall.EIO, fullCalls: 1, fallbackCalls: 1},
 		{name: "failure", full: []error{syscall.EIO}, want: syscall.EIO, fullCalls: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fullCalls, fallbackCalls := 0, 0
-			err := flushToStableStorage(7, func(int) error {
+			err := flushToStableStorage(7, func(fd int) error {
+				if fd != 7 {
+					t.Fatalf("full fd = %d, want 7", fd)
+				}
 				fullCalls++
 				return tc.full[fullCalls-1]
-			}, func(int) error {
+			}, func(fd int) error {
+				if fd != 7 {
+					t.Fatalf("fallback fd = %d, want 7", fd)
+				}
 				fallbackCalls++
-				return nil
+				return tc.fallback[fallbackCalls-1]
 			})
 			if !errors.Is(err, tc.want) || fullCalls != tc.fullCalls || fallbackCalls != tc.fallbackCalls {
-				t.Fatalf("err=%v full=%d fallback=%d", err, fullCalls, fallbackCalls)
+				t.Fatalf("err=%v want=%v full=%d wantFull=%d fallback=%d wantFallback=%d", err, tc.want, fullCalls, tc.fullCalls, fallbackCalls, tc.fallbackCalls)
 			}
 		})
 	}
