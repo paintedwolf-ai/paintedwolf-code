@@ -6,7 +6,7 @@ metadata:
 
 # Orchestrate a large task
 
-**Entry check:** work with several concurrent or dependent worker outcomes, or one bounded assignment needing isolation, a worker capability, or extra context. Keep trivial work inline, and do it before dispatching: while workers run you read and direct, and edits wait for them or go to them.{% if not profile_has_task %}
+**Entry check:** the work divides into pieces for several workers. Finish small work of your own before dispatching: while workers run you read and direct, and edits wait for them or go to them.{% if not profile_has_task %}
 
 You are a worker: apply decomposition, dependency, and verification within your assignment and report work needing another role to the parent. Do not dispatch, invent results, or widen scope.{% endif %}
 
