@@ -179,8 +179,13 @@ func TestChildRunCompleteAndFailed(t *testing.T) {
 	if _, err := reg.Evaluate("child_run_complete", errCtx); !errors.Is(err, lookupErr) {
 		t.Fatalf("child_run_complete lookup error = %v, want %v", err, lookupErr)
 	}
-	if _, err := reg.Evaluate("!child_run_complete", errCtx); !errors.Is(err, lookupErr) {
-		t.Fatalf("!child_run_complete lookup error = %v, want %v", err, lookupErr)
+	evaluateExpression := func(expr string, ctx EvalContext) (bool, error) {
+		node, err := reg.ParseExpression(expr)
+		testutil.FailErr(t, "parse "+expr, err)
+		return reg.EvaluateExpression(node, ctx)
+	}
+	if _, err := evaluateExpression("not child_run_complete", errCtx); !errors.Is(err, lookupErr) {
+		t.Fatalf("not child_run_complete lookup error = %v, want %v", err, lookupErr)
 	}
 	// A decisive true OR alternative still resolves true when the failing lookup is paired with it.
 	orCtx := EvalContext{
@@ -190,7 +195,7 @@ func TestChildRunCompleteAndFailed(t *testing.T) {
 			"board":     map[string]any{"orient_ready": true},
 		},
 	}
-	ok, err = reg.Evaluate("child_run_complete || recon_or_board_ready", orCtx)
+	ok, err = evaluateExpression("child_run_complete or recon_or_board_ready", orCtx)
 	testutil.FailErr(t, "Evaluate decisive OR alternative", err)
 	if !ok {
 		t.Fatal("expected decisive true OR alternative to succeed despite child lookup error")

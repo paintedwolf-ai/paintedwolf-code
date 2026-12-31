@@ -171,19 +171,24 @@ func (v runVariables) sets(id, phase string) []map[string]any {
 		all[name] = true
 	}
 	names := slices.Sorted(maps.Keys(all))
-	sets := []map[string]any{{}, named.variables(func(string) bool { return true })}
+	sets := []map[string]any{{}}
+	add := func(keep func(string) bool) {
+		sets = append(sets, named.variables(keep, false), named.variables(keep, true))
+	}
+	add(func(string) bool { return true })
 	for _, name := range names {
-		sets = append(sets,
-			named.variables(func(other string) bool { return other == name }),
-			named.variables(func(other string) bool { return other != name }))
+		add(func(other string) bool { return other == name })
+		add(func(other string) bool { return other != name })
 	}
 	return sets
 }
 
-// variables builds a run's variables from the names kept. Buckets hold both
-// leaf values and one nested bucket level so multi-level lookups (such as
-// user_feedback[phase][field]) are exercised alongside top-level keys.
-func (v runVariables) variables(keep func(string) bool) map[string]any {
+// variables builds a run's variables from the names kept. A bucket holds every
+// other kept value, so a name is found wherever a condition looks for it.
+// Nested buckets hold buckets too, for lookups such as
+// user_feedback[phase][field]; they hide a value of the same name, such as
+// gates.human_approval, so each set is tried both ways.
+func (v runVariables) variables(keep func(string) bool, nested bool) map[string]any {
 	values := map[string]any{}
 	for name, value := range v.values {
 		if keep(name) {
@@ -192,7 +197,7 @@ func (v runVariables) variables(keep func(string) bool) map[string]any {
 	}
 	inner := maps.Clone(values)
 	for name := range v.buckets {
-		if keep(name) || len(values) == 1 {
+		if nested && (keep(name) || len(values) == 1) {
 			inner[name] = maps.Clone(values)
 		}
 	}
