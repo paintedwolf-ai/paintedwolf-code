@@ -453,10 +453,16 @@ func TestScreenedSecretsAreRedactedOnceAndMatchOutputCopy(t *testing.T) {
 	out := decodeProgramOutcome(t, raw)
 
 	exposure.Absent(t, out.Stdout, secret)
+	if !strings.Contains(out.Stdout, "before ") || !strings.Contains(out.Stdout, " after\n") {
+		t.Fatalf("delivered stdout lost surrounding output: %q", out.Stdout)
+	}
 	copyBytes, err := os.ReadFile(filepath.Join(f.OutputDir, out.ProgramID+".stdout"))
 	testutil.FailErr(t, "read scratch copy", err)
 	if string(copyBytes) != out.Stdout {
 		t.Fatalf("output copy %q != delivered stdout %q", string(copyBytes), out.Stdout)
+	}
+	if !strings.Contains(string(copyBytes), "before ") || !strings.Contains(string(copyBytes), " after\n") {
+		t.Fatalf("output copy lost surrounding output: %q", string(copyBytes))
 	}
 	if diff := secretCalls - emptyCalls; diff != 1 {
 		t.Fatalf("expected non-empty stdout to add exactly 1 ScreenStream call over empty stdout, got %d (empty=%d, secret=%d)", diff, emptyCalls, secretCalls)
