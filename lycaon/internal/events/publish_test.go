@@ -243,11 +243,48 @@ func TestPublisherPublishSessionOrdersConcurrentBuildsByCallNotFinish(t *testing
 	close(slow.release)
 	<-done
 
-	envelope := expectTopicAfterFlush(t, hub, ch, api.EventTopicSession)
-	var ev api.SessionEvent
-	testutil.FailErr(t, "unmarshal session event", json.Unmarshal(envelope.Data, &ev))
-	if ev.Status != api.SessionStatusIdle {
-		t.Fatalf("status = %q, want %q (stale busy build must not win)", ev.Status, api.SessionStatusIdle)
+	hub.FlushDebounced()
+	var (
+		drained    int
+		maxRev     uint64
+		maxStatus  api.SessionStatus
+		maxLastMsg string
+		idleRev    uint64
+		busyRev    uint64
+	)
+	for {
+		select {
+		case envelope := <-ch:
+			if envelope.Topic != api.EventTopicSession {
+				t.Fatalf("topic = %q, want %s", envelope.Topic, api.EventTopicSession)
+			}
+			var ev api.SessionEvent
+			testutil.FailErr(t, "unmarshal session event", json.Unmarshal(envelope.Data, &ev))
+			drained++
+			if ev.Status == api.SessionStatusIdle {
+				idleRev = envelope.EntityRevision
+			}
+			if ev.Status == api.SessionStatusBusy {
+				busyRev = envelope.EntityRevision
+			}
+			if envelope.EntityRevision >= maxRev {
+				maxRev = envelope.EntityRevision
+				maxStatus = ev.Status
+				maxLastMsg = ev.LastMessage
+			}
+		default:
+			goto doneDraining
+		}
+	}
+doneDraining:
+	if drained != 2 {
+		t.Fatalf("drained %d session envelopes, want 2 (idle edge followed by late busy edge)", drained)
+	}
+	if maxRev == 0 || maxStatus != api.SessionStatusIdle || maxLastMsg != "done" {
+		t.Fatalf("maximal-revision session state = status %q msg %q rev %d, want idle \"done\"", maxStatus, maxLastMsg, maxRev)
+	}
+	if idleRev <= busyRev {
+		t.Fatalf("idle revision %d must exceed stale busy revision %d", idleRev, busyRev)
 	}
 }
 
