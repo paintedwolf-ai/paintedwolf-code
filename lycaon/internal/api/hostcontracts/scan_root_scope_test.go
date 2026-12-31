@@ -1,6 +1,7 @@
 package hostcontracts
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -114,6 +116,7 @@ func TestFullScanDefaultCoversAllAttachedRootsAndExplicitScopesSecondary(t *test
 		store := scan.NewSQLStore(testdbfixture.Open(t, dbName))
 		coord := scantest.Coordinator(t, store, nil)
 		registry := contractfixture.MultiScannerRegistry{}
+		var attached []scan.RequiredRoot
 		srv, _, _ := contractfixture.NewSettingsTestServer(t, func(d *hostapi.Dependencies) {
 			gates := scancfg.DefaultGatesConfig()
 			d.Scans.ScanCoordinator = coord
@@ -121,12 +124,26 @@ func TestFullScanDefaultCoversAllAttachedRootsAndExplicitScopesSecondary(t *test
 			d.Scans.ScanCadence = scancadence.New(store, coord, registry, d.Core.Settings.SecurityScanners, gates, &scan.TriggerService{
 				Coordinator: coord, Registry: registry, Gates: gates, Settings: d.Core.Settings.SecurityScanners,
 			})
+			d.Scans.ScanCadence.RootIdentity = func(_ context.Context, projectID, path string) (scan.RequiredRoot, bool, error) {
+				i := slices.IndexFunc(attached, func(root scan.RequiredRoot) bool {
+					return root.ProjectID == projectID && root.CanonicalPath == path
+				})
+				if i < 0 {
+					return scan.RequiredRoot{}, false, nil
+				}
+				return attached[i], true, nil
+			}
 		})
 		var proj wire.Project
 		contractfixture.DecodeCreateProjectForTest(t, srv, primary, &proj)
 		change, err := srv.Sources.Workspace.ProjectRegistry.AttachRoot(t.Context(), proj.ID, project.AttachRootParams{Path: secondary})
 		testutil.FailErr(t, "attach secondary root", err)
 		contractfixture.DrainBackground(t, srv)
+		for _, root := range change.After.Roots {
+			path, err := scan.CanonicalPath(root.Path)
+			testutil.FailErr(t, "canonical root path", err)
+			attached = append(attached, scan.RequiredRoot{RootID: root.ID, Incarnation: root.Incarnation(), ProjectID: proj.ID, CanonicalPath: path})
+		}
 		return srv, store, proj, contractfixture.PrimaryRootPath(proj), change.Added.Path, change.Added.ID
 	}
 

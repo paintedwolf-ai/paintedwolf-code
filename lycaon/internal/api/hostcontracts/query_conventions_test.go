@@ -34,6 +34,8 @@ func (s stubBoardWorkflowRuns) ActiveBySession(_ context.Context, sessionID stri
 	return s.bySession[sessionID], nil
 }
 
+func (stubBoardWorkflowRuns) AttachRunUI(context.Context, *wire.WorkflowRun) error { return nil }
+
 func TestBoardRequiresProjectID(t *testing.T) {
 	sessionFixture := storetest.New(t)
 
@@ -64,6 +66,7 @@ func TestBoardRequiresProjectID(t *testing.T) {
 			Runs: stubBoardWorkflowRuns{bySession: map[string]*wire.WorkflowRun{
 				coord.ID: {ID: "wf-board-1", SessionID: coord.ID, Status: wire.WorkflowRunStatusRunning},
 			}},
+			Presentation: stubBoardWorkflowRuns{},
 		},
 	}
 	_, err = queue.Enqueue(t.Context(), wire.WorkerTask{

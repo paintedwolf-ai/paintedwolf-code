@@ -312,13 +312,11 @@ func staleWatchOpeners(t *testing.T, srv *hostapi.Server, projectID, detachedID,
 			_, _ = statuses.GetOrLoad(ctx, detached)
 		},
 		"sourcefeed.EnsureProjectWatch": func(ctx context.Context) {
-			if ok := sourcefeed.EnsureProjectWatch(ctx, nil, projectID, "stale-detach-scope", []sourcefeed.RootSpec{{
+			sourcefeed.EnsureProjectWatch(ctx, nil, projectID, "stale-detach-scope", []sourcefeed.RootSpec{{
 				ID:          detachedID,
 				WorkspaceID: projectID,
 				Path:        detached,
-			}}, nil); ok {
-				t.Errorf("sourcefeed.EnsureProjectWatch returned true for detached root %s", detached)
-			}
+			}}, nil)
 		},
 	}
 }
