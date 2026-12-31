@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -62,7 +63,12 @@ func (b *BranchService) retryOnFullDisk(write func() error) error {
 func (b *BranchService) settleCanceledRuntime(ctx context.Context, jobID string, publish func(), needsRetention func() bool) (*recovery.InterruptedWorkingRecord, error) {
 	task, ok, err := b.store.readTask(ctx, jobID)
 	if err != nil {
-		return nil, err
+		var damaged bool
+		task, damaged, err = jobstate.ReadableTask(task, err)
+		if err != nil {
+			return nil, err
+		}
+		ok = damaged && task != nil
 	}
 	if !ok || task.Status.IsTerminal() || strings.TrimSpace(task.WorkspaceRoot) == "" {
 		return nil, nil
