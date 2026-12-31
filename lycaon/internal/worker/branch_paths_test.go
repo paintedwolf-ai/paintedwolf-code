@@ -1,4 +1,4 @@
-package promotion
+package worker_test
 
 import (
 	"os"
