@@ -143,8 +143,18 @@ func TestSpendCeilingNoticeCoverage(t *testing.T) {
 			if !ok {
 				t.Fatal("spend notice did not render")
 			}
+			wantLowerBound := tc.unpriced > 0 || tc.unknown > 0
+			if !strings.Contains(copy.Message, "$5.12") || !strings.Contains(copy.Message, "$5.00") {
+				t.Fatalf("missing spend amounts: %s", copy.Message)
+			}
+			if strings.Contains(copy.Message, "at least") != wantLowerBound {
+				t.Fatalf("lower-bound wording mismatch (want=%v): %s", wantLowerBound, copy.Message)
+			}
+			if strings.Contains(copy.Message, "no price") != (tc.unpriced > 0) {
+				t.Fatalf("unpriced-tokens wording mismatch (want=%v): %s", tc.unpriced > 0, copy.Message)
+			}
 			if strings.Contains(copy.Message, "unreported") != (tc.unknown > 0) {
-				t.Fatalf("incorrect coverage: %s", copy.Message)
+				t.Fatalf("unreported-usage wording mismatch (want=%v): %s", tc.unknown > 0, copy.Message)
 			}
 		})
 	}
