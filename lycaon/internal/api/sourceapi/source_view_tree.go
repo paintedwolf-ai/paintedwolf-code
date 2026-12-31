@@ -36,7 +36,7 @@ func (s *Trees) newTreeView(scope pagedview.Scope, p *project.Project, request w
 	roots = append(roots, locations.roots...)
 	view.navigation.tree = sourcetree.New(ctx, scope, roots, sourcecatalog.Process(), func() { s.treeViewChanged(view) })
 	if request.Intent.IncludeWorkers && s.Views != nil && s.Views.Workspace != nil && s.Views.Workspace.WorkerWorkspaces != nil {
-		view.navigation.tree.SetWorkerWorkspaceResolver(&treeWorkerResolver{service: s.Views.Workspace.WorkerWorkspaces})
+		view.navigation.tree.SetWorkerWorkspaceResolver(treeWorkerResolver{service: s.Views.Workspace.WorkerWorkspaces})
 	}
 	if len(workers.tree) > 0 {
 		_, _ = view.navigation.tree.ReplaceWorkerWorkspaces(ctx, request.Intent.ChatID, workers.tree)

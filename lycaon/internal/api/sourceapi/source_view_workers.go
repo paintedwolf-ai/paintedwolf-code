@@ -80,10 +80,7 @@ type treeWorkerResolver struct {
 	service *workerworkspace.Service
 }
 
-func (r *treeWorkerResolver) ResolveLive(ctx context.Context, scope pagedview.Scope, chatID string, workspace sourcetree.WorkerWorkspace) (*sourcetree.MountedWorkerWorkspace, error) {
-	if r == nil || r.service == nil {
-		return nil, &workerworkspace.Fault{Kind: workerworkspace.FaultNotFound, Message: "worker workspace resolver not configured"}
-	}
+func (r treeWorkerResolver) ResolveLive(ctx context.Context, scope pagedview.Scope, chatID string, workspace sourcetree.WorkerWorkspace) (*sourcetree.MountedWorkerWorkspace, error) {
 	resolved, err := r.service.Resolve(ctx, people.Person{ID: scope.Person}, scope.Project, chatID, workspace.WorkspaceKey, workspace.Incarnation, workerworkspace.IntentLive)
 	if err != nil {
 		return nil, err

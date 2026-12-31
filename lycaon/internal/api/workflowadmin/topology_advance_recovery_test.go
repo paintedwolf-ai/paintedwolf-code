@@ -821,18 +821,18 @@ func TestCommittedAdvanceToNonPipelinePhaseWithFailingInvokeChildWakesAgentOnce(
 	runNonPipelineEntryFailureScenario(t, "invoke")
 }
 
-func TestAdvanceHeldRestartAfterRetriesExhaustedContinuesRun(t *testing.T) {
+func TestAdvanceHeldRestartContinuesRunWhoseWakeCannotBeRead(t *testing.T) {
 	f := newTopologyAdvanceFixture(t, "transient-advance-err")
 	ctx := t.Context()
 	wfMgr := f.handler.RunControl.Workflows
 	sess := f.sess
 	rec := f.rec
 
-	quiescent := make(chan struct{})
+	unread := make(chan struct{})
 	var (
-		mu            sync.Mutex
-		prompted      bool
-		quiescentOnce sync.Once
+		mu         sync.Mutex
+		prompted   bool
+		unreadOnce sync.Once
 	)
 	loopDeps := loopwake.LoopDeps{
 		GetSession: f.sessions.Sessions.Get,
@@ -850,16 +850,14 @@ func TestAdvanceHeldRestartAfterRetriesExhaustedContinuesRun(t *testing.T) {
 			Approvals:   noHumanApproval{},
 			Obligations: wfMgr.Obligations,
 		},
-		// Always fail ActiveRun lookup so every wake retry attempt is exhausted.
+		// The wake is held for as long as its run cannot be read.
 		HostWakeActionable: loopwake.BuildHostWakeActionable(loopwake.HostWakeActionableDeps{
 			GetMessages: f.sessions.Transcript.GetMessages,
 			ActiveRun: func(context.Context, string) (*wire.WorkflowRun, error) {
+				unreadOnce.Do(func() { close(unread) })
 				return nil, errors.New("persistent lookup failure")
 			},
 		}),
-		OnLoopQuiescent: func(context.Context, string) {
-			quiescentOnce.Do(func() { close(quiescent) })
-		},
 		RunPrompt: func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
 			mu.Lock()
 			prompted = true
@@ -879,9 +877,9 @@ func TestAdvanceHeldRestartAfterRetriesExhaustedContinuesRun(t *testing.T) {
 	f.handler.Topology.StartOrchestratedTopologyForRun(ctx, sess.ID, run)
 
 	select {
-	case <-quiescent:
+	case <-unread:
 	case <-time.After(10 * time.Second):
-		t.Fatal("timed out waiting for wake retry attempts to exhaust")
+		t.Fatal("timed out waiting for the wake to read its run")
 	}
 
 	mu.Lock()
@@ -891,9 +889,9 @@ func TestAdvanceHeldRestartAfterRetriesExhaustedContinuesRun(t *testing.T) {
 		t.Fatal("expected coordinator prompt to be skipped while ActiveRun lookup always failed")
 	}
 	heldRun, err := wfMgr.Store.Runs.Get(ctx, run.ID)
-	testutil.FailErr(t, "Get run after retry exhaustion", err)
+	testutil.FailErr(t, "Get run while its wake is held", err)
 	if heldRun.CurrentPhase != "hunt" || heldRun.Status != wire.WorkflowRunStatusRunning {
-		t.Fatalf("run after retry exhaustion = (%q, %q), want (hunt, running)", heldRun.CurrentPhase, heldRun.Status)
+		t.Fatalf("run while its wake is held = (%q, %q), want (hunt, running)", heldRun.CurrentPhase, heldRun.Status)
 	}
 
 	// Simulate restart: RecoverOpenRuns replays the recorded hunt
@@ -904,7 +902,7 @@ func TestAdvanceHeldRestartAfterRetriesExhaustedContinuesRun(t *testing.T) {
 		}
 		return workflow.WakeOutcomeHeld, nil
 	}
-	testutil.FailErr(t, "RecoverOpenRuns after retry exhaustion", wfMgr.Children.RecoverOpenRuns(ctx))
+	testutil.FailErr(t, "RecoverOpenRuns after the restart", wfMgr.Children.RecoverOpenRuns(ctx))
 	testutil.WaitFor(t, "restarted run advances through triage to expand", func() bool {
 		cur, getErr := wfMgr.Store.Runs.Get(ctx, run.ID)
 		return getErr == nil && cur != nil && cur.CurrentPhase == "expand"
