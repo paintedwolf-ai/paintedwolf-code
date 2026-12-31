@@ -3,6 +3,7 @@ import type { EditorView } from "@codemirror/view";
 import type { CommandInvokeContext } from "../../api/types.ts";
 import type { ShellEditorFacts } from "../../contributions/shell-facts.ts";
 import type { FileBuffer } from "../documents/files-buffer-state.ts";
+import { selectionLines } from "../../components/source/editor/selection-lines.ts";
 import { editorSymbolTarget } from "../editor/editor-symbol-target.ts";
 import { findingOverlappingRange } from "../editor/files-editor-findings.ts";
 
@@ -12,9 +13,7 @@ export function filesCommandContext(buffer: Pick<FileBuffer, "key" | "kind" | "r
   context: CommandInvokeContext;
 } {
   const selection = view.state.selection.main;
-  const startLine = view.state.doc.lineAt(selection.from).number;
-  // The exclusive selection end omits a line whose start is the endpoint.
-  const endLine = view.state.doc.lineAt(selection.empty ? selection.to : selection.to - 1).number;
+  const { first: startLine, last: endLine } = selectionLines(view.state.doc, selection);
   const target = editorSymbolTarget(view.state, { source: "caret" });
   const symbol = target.kind === "symbol" ? target.symbol : null;
   const findingId = findingOverlappingRange(buffer.key, startLine, endLine)?.fingerprints.primary ?? null;
