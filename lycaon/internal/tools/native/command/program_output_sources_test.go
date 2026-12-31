@@ -341,6 +341,7 @@ func TestCommitRecordDeliveryCreditsWhenOwnerAcknowledgesDespiteReceiptFailure(t
 	sum := sha256.Sum256([]byte(body))
 	pin := toolcontract.SourcePin{
 		SourceID:       "record:messages/m1",
+		Revision:       hex.EncodeToString(sum[:]),
 		Representation: toolcontract.UTF8SourceBytes,
 		SHA256:         hex.EncodeToString(sum[:]),
 		StartByte:      0,

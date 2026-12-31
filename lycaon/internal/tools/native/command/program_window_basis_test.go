@@ -287,7 +287,7 @@ func TestRetainScreenedOutputFailureReleasesQuotaAndClaim(t *testing.T) {
 		Projector: captureprojection.New(&secretmatch.Matcher{}, nil),
 	}
 	account := runtime.sessionResources("session")
-	account.limit = 1 << 20
+	account.limit = 4 << 20
 	memory, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 32 << 20, State: 64 << 20})
 	testutil.FailErr(t, "program memory", err)
 	run := &programRun{memory: memory}
