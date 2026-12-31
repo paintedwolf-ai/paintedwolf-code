@@ -75,7 +75,7 @@ func (s *SourceMutationService) PrepareEffects(ctx context.Context, memory sourc
 		for i, pending := range batch.pending {
 			records[i] = pending.row.Plan.AgentEffect.Record
 		}
-		if err := s.requireSettledPaths(ctx, "", batch.pending[0].row.ProjectID, records); err != nil {
+		if err := requireSettledPaths(ctx, s.Journal.db, "", batch.pending[0].row.ProjectID, records); err != nil {
 			return nil, err
 		}
 	}

@@ -41,7 +41,7 @@ func (s *SourceMutationService) PrepareEffect(ctx context.Context, effect source
 	if err != nil {
 		return nil, err
 	}
-	if err := s.requireSettledPaths(ctx, pending.row.ID, pending.row.ProjectID, pending.row.Plan.ledgerInputs(pending.row.ID)); err != nil {
+	if err := requireSettledPaths(ctx, s.Journal.db, pending.row.ID, pending.row.ProjectID, pending.row.Plan.ledgerInputs(pending.row.ID)); err != nil {
 		pending.release()
 		return nil, err
 	}
