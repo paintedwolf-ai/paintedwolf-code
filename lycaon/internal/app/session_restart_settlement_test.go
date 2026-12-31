@@ -164,4 +164,27 @@ func TestSaveAtAStartWaitsForTheMessagesBeforeIt(t *testing.T) {
 	if got.IsDraft || got.Promotion != nil {
 		t.Fatalf("the save did not go on: %#v", got.Promotion)
 	}
+	published, err := os.ReadFile(filepath.Join(destination, "idea.txt"))
+	testutil.FailErr(t, "read promoted draft file", err)
+	if string(published) != "idea" {
+		t.Fatalf("promoted idea.txt = %q, want %q", string(published), "idea")
+	}
+	var finishedBeforePromotion int
+	testutil.FailErr(t, "check submission ordering against promotion", host.DB.QueryRowContext(
+		t.Context(),
+		"SELECT COUNT(*) FROM prompt_submissions WHERE project_id = ? AND status = 'complete'",
+		projectID,
+	).Scan(&finishedBeforePromotion))
+	if finishedBeforePromotion != len(messages) {
+		t.Fatalf("completed submissions = %d, want %d", finishedBeforePromotion, len(messages))
+	}
+	var transcriptCount int
+	testutil.FailErr(t, "count settled chat messages", host.DB.QueryRowContext(
+		t.Context(),
+		"SELECT COUNT(*) FROM messages WHERE session_id IN (SELECT id FROM sessions WHERE project_id = ?)",
+		projectID,
+	).Scan(&transcriptCount))
+	if transcriptCount < len(messages) {
+		t.Fatalf("settled transcript messages = %d, want at least %d", transcriptCount, len(messages))
+	}
 }
