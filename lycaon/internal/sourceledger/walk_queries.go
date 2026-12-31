@@ -48,7 +48,7 @@ func (s *Walk) walkFileStates(
 		return nil, err
 	}
 	// A root outside the request's mapping reads trunk.
-	rows, err := s.sqlDB.QueryContext(ctx, `
+	rows, err := s.reads.QueryContext(ctx, `
 		WITH requested(file_id) AS (
 			SELECT CAST(value AS TEXT) FROM json_each(?)
 		), scoped_roots(root_id, branch_id) AS (
