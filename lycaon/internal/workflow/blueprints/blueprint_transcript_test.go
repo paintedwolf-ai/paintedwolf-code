@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -292,9 +293,11 @@ func TestRunSyncSelfHealsBlueprintCardAfterFailedRetargetUpdate(t *testing.T) {
 	stale.Blueprint = initialCard.Blueprint
 	_, err = sessStore.Transcript.UpdateMessage(ctx, run.SessionID, healed.ID, stale)
 	testutil.FailErr(t, "return the card to its old path", err)
+	ended := time.Now().UTC()
 	earlier := &api.WorkflowRun{
 		ID: "earlier-run", SessionID: run.SessionID, ProjectID: run.ProjectID, WorkflowID: run.WorkflowID,
 		WorkflowVersion: run.WorkflowVersion, Status: api.WorkflowRunStatusComplete, CurrentPhase: run.CurrentPhase,
+		Revision: 1, CreatedAt: ended, UpdatedAt: ended, CompletedAt: &ended,
 	}
 	testutil.FailErr(t, "create the earlier run", mgr.Store.State.CreateState(ctx, earlier, "", nil))
 	foreignMeta := *healed.Blueprint
