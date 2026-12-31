@@ -1192,7 +1192,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
       watch_id: "00000000-0000-4000-8000-000000000312",
       name: "Paused Beta",
       state: "paused",
-      state_reason: "source_unavailable",
+      state_reason: "consecutive_failures",
       revision: 2,
     });
     const disabledSW = makeStandingWatch({
