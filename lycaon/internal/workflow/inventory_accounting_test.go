@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -25,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/toolschema"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowreview "github.com/lycaon/lycaon/internal/workflow/review"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -255,7 +257,10 @@ func TestSubmitVerdictInventoryUnaccountedLookupFinds65thGroup(t *testing.T) {
 	if len(groups) != total {
 		t.Fatalf("inventory groups = %d, want %d", len(groups), total)
 	}
-	verdictReg := tools.NewDefaultRegistry()
+	schemas, err := toolschema.LoadSchemaDir(filepath.Join(configlayout.FindModuleRoot(), "config", "packs", "painted-wolf", "platform", "tools", "schemas"))
+	testutil.FailErr(t, "load shipped tool schemas", err)
+	verdictReg, err := tools.NewCatalogRegistry(schemas)
+	testutil.FailErr(t, "build catalog registry", err)
 	testutil.FailErr(t, "register verdict", workflowreview.RegisterSubmitVerdictTool(verdictReg, mgr.Verdicts))
 	_, submitErr := verdictReg.Run(t.Context(), "submit_verdict", map[string]any{
 		"verdict": map[string]any{"verdict": "SELECTED", "claims": []any{}, "set_asides": []any{}},
