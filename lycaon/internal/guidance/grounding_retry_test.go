@@ -1,6 +1,9 @@
 package guidance
 
 import (
+	"fmt"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
@@ -60,6 +63,9 @@ func TestGroundingOffenderKeyCitationsRequiredCodeOnly(t *testing.T) {
 	keyB := GroundingOffenderKey(policycode.InvestHandleNotObserved.String(), dataB)
 	if keyA == keyB {
 		t.Fatalf("retry key collided across ninth-offender change past display cap: %q", keyA)
+	}
+	if long := OffenderHintData(slices.Repeat([]string{strings.Repeat("x", 200)}, 200)); len(fmt.Sprint(long)) > 2*MaxOffenderSampleChars {
+		t.Fatalf("refusal data grows with the offender list: %d characters", len(fmt.Sprint(long)))
 	}
 }
 
