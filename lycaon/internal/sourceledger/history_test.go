@@ -538,8 +538,12 @@ func TestWorkerHistoryKeepsEachLandedName(t *testing.T) {
 	testutil.FailErr(t, "record worker changes", store.RecordBatch(ctx, batch))
 	got, err := store.Walk.JobPathFirstWriteOrder(ctx, "p1", "job")
 	testutil.FailErr(t, "read worker file order", err)
-	if !slices.Equal(got, paths) {
-		t.Errorf("worker order = %q, want %q", got, paths)
+	want := make([]JobPath, len(paths))
+	for i, path := range paths {
+		want[i] = JobPath{RootID: "r1", Path: path}
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("worker order = %#v, want %#v", got, want)
 	}
 	for _, path := range paths {
 		mustRecord(t, store, ctx, RecordInput{

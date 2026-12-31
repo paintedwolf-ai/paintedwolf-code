@@ -187,13 +187,18 @@ type PromoteRecorder interface {
 	BatchRecorder
 }
 
+// JobPath identifies a changed file within a root in worker first-write order.
+type JobPath struct {
+	RootID, Path string
+}
+
 // JobVersion identifies the worker revision from which a landing derives.
 type JobVersion struct {
 	FileID, VersionID string
 }
 
 type JobHistory interface {
-	JobPathFirstWriteOrder(context.Context, string, string) ([]string, error)
+	JobPathFirstWriteOrder(context.Context, string, string) ([]JobPath, error)
 	JobVersionForPath(context.Context, string, string, string, string) (JobVersion, bool, error)
 }
 
