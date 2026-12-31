@@ -146,7 +146,7 @@ func TestUnsavedPathPagesMatchScopeModel(t *testing.T) {
 					if branch == sourcebranch.Trunk {
 						var wantVisit, visited []string
 						for _, d := range documents {
-							if (!d.Dirty && !d.Diverged) || d.BranchID != branch || (root != "" && d.RootID != root) {
+							if (!d.holdsUnsavedText() && !d.Diverged) || d.BranchID != branch || (root != "" && d.RootID != root) {
 								continue
 							}
 							if path == "" || d.Path == path || descendants && strings.HasPrefix(d.Path, path+"/") {
