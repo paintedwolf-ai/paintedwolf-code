@@ -21,6 +21,9 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordcommits"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
@@ -28,6 +31,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/recordcommitstest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -836,6 +840,7 @@ func TestWholeCommandAnswerHoldsForFileChanges(t *testing.T) {
 		cards int
 	}{
 		"whole command":                {ask("command"), "cat a.txt; rm b.txt", 1},
+		"every tool":                   {ask("*"), "cat a*; rm b.txt", 1},
 		"whole command and change":     {ask("command", "rm"), "cat a.txt; rm b.txt", 2},
 		"whole command and later read": {ask("command", "cat"), "cat a*; rm b.txt", 2},
 		"changes in two directories":   {ask("rm"), `rm b.txt; D=sub; cd "$D"; rm b.txt`, 2},
@@ -854,6 +859,138 @@ func TestWholeCommandAnswerHoldsForFileChanges(t *testing.T) {
 			testutil.FailErr(t, "run "+tc.line, err)
 			if got := decodeOutcome(t, out); got.Status != 0 {
 				t.Fatalf("%s = %+v", tc.line, got)
+			}
+			if got := mgr.cardCount(); got != tc.cards {
+				t.Errorf("cards = %d, want %d: %s", got, tc.cards, cardTitles(mgr))
+			}
+		})
+	}
+}
+
+// A rule on a command's name holds whichever program of that name runs: the
+// host's own, or the installed one for a form the host's own does not support.
+func TestARuleOnACommandHoldsForItsInstalledProgram(t *testing.T) {
+	bin := t.TempDir()
+	for _, name := range []string{"rg", "git"} {
+		testutil.FailErr(t, "write the installed "+name, os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\necho installed\n"), 0o755))
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	for line, rule := range map[string]string{
+		"rg text a.txt":                          "rg",
+		"rg --not-a-version-1-option text a.txt": "rg",
+		"external -- rg text a.txt":              "rg",
+		"git -P commit -m text":                  "git commit",
+		"external -- git --git-dir=.git push":    "git push",
+	} {
+		for _, effect := range []settings.ApprovalEffect{settings.ApprovalEffectAsk, settings.ApprovalEffectDeny} {
+			t.Run(string(effect)+" "+line, func(t *testing.T) {
+				af, mgr := newPipelineApprovalFixtureWith(t, []settings.ApprovalRule{{Category: settings.ApprovalCategoryTool, Pattern: rule, Effect: effect}}, nil)
+				mgr.once = true
+				testutil.FailErr(t, "write a.txt", os.WriteFile(filepath.Join(af.Dir, "a.txt"), []byte("text\n"), 0o600))
+				out, err := af.Invoke(t, t.Context(), "command", map[string]any{"command": line}, func(ctx context.Context, args map[string]any, call tools.ToolContext) (string, error) {
+					return af.Runtime.Executor.Invoke(ctx, "command", args, call)
+				})
+				var got command.ProgramOutcome
+				if err == nil {
+					got = decodeOutcome(t, out)
+				}
+				if effect == settings.ApprovalEffectAsk {
+					if err != nil || got.Status != 0 || mgr.cardCount() != 1 {
+						t.Fatalf("%d cards, want 1: %+v, %v", mgr.cardCount(), got, err)
+					}
+					return
+				}
+				reject := toolrejection.AsToolReject(err)
+				denied := reject != nil && reject.Code == policycode.ApprovalRuleDenied ||
+					got.Refusal != nil && got.Refusal.Code == policycode.ApprovalRuleDenied.String()
+				if !denied || got.Stdout != "" {
+					t.Fatalf("ran under a deny: %+v, %v", got, err)
+				}
+			})
+		}
+	}
+}
+
+// taskRecords is a record service whose requests stand for the task tool.
+type taskRecords struct{ recordcommits.Service }
+
+func (taskRecords) Act(recordrelations.WriteRequest) (string, map[string]any, error) {
+	return "task", map[string]any{}, nil
+}
+
+// An answer about the whole command holds for the records its stages write. A
+// rule about the record's own tool asks for the write.
+func TestWholeCommandAnswerHoldsForRecordWrites(t *testing.T) {
+	for name, tc := range map[string]struct {
+		rules []string
+		cards int
+	}{
+		"whole command":           {[]string{"command"}, 1},
+		"every tool":              {[]string{"*"}, 1},
+		"write":                   {[]string{"task"}, 1},
+		"whole command and write": {[]string{"command", "task"}, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var rules []settings.ApprovalRule
+			for _, pattern := range tc.rules {
+				rules = append(rules, settings.ApprovalRule{Category: settings.ApprovalCategoryTool, Pattern: pattern, Effect: settings.ApprovalEffectAsk})
+			}
+			af, mgr := newPipelineApprovalFixtureWith(t, rules, []string{"task"})
+			mgr.once = true
+			boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{{
+				ID: "fixture", Tools: map[string]bool{"command": true, "read": true, "task": true}, CommandEffects: toolcontract.AllCommandEffects(),
+				RecordWriteOperations: recordcommitstest.Operations(),
+			}})
+			bench := recordcommitstest.New(t, af.Session)
+			bench.Serve = func(service string, base recordcommits.Service) recordcommits.Service {
+				if service == recordcommitstest.Findings {
+					return taskRecords{base}
+				}
+				return base
+			}
+			bench.Open()
+			af.Runtime.Executor.Records.SetWrites(toolexecution.RecordWrites{
+				Store: bench.Store, Relations: recordcommitstest.Relations(), Profiles: boundary,
+				Current: func(_ context.Context, call tools.ToolContext) (tools.ToolContext, error) { return call, nil },
+			})
+			inner := af.Runtime.Owners
+			af.Runtime.Owners = func(call tools.ToolContext, paths *projectpaths.ProgramPaths, mem *toolcontract.ProgramMemory, spill tooloutput.SpillAdmission) (command.ProgramOwners, error) {
+				owners, err := inner(call, paths, mem, spill)
+				if err != nil {
+					return owners, err
+				}
+				op := owners.Natives["cat"]
+				prepare := op.Prepare
+				op.Prepare = func(ctx context.Context, p *projectpaths.ProgramPaths, d commandprogram.Dispatch, req commandprogram.OperationRequest) (command.NativePrepared, error) {
+					prepared, err := prepare(ctx, p, d, req)
+					prepared.Invoke = func(ctx context.Context, _ tools.ToolContext, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
+						// The program's own context writes, as its database commands do.
+						writes := bench.Store.Begin(af.Session, call.Identity.ToolCallID, af.Session)
+						proposal, err := writes.Propose(ctx, "row", []recordrelations.WriteRequest{{
+							Relation: recordrelations.SharedFindings, Service: recordcommitstest.Findings, Operation: "shared_findings.insert", Op: recordrelations.RequestInsert,
+							Columns: []string{"summary"}, Values: map[string]any{"finding_id": "row", "summary": "row"}, ID: "row", Settles: recordrelations.SettleCommit,
+						}}, call.Host.RecordRequests.Admission())
+						if err == nil {
+							_, err = writes.Commit(ctx, proposal)
+						}
+						if err != nil {
+							t.Logf("write the row: %v", err)
+							return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
+						}
+						return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
+					}
+					return prepared, err
+				}
+				owners.Natives["cat"] = op
+				return owners, nil
+			}
+			testutil.FailErr(t, "write a.txt", os.WriteFile(filepath.Join(af.Dir, "a.txt"), []byte("text\n"), 0o600))
+			out, err := af.Invoke(t, t.Context(), "command", map[string]any{"command": "cat a.txt"}, func(ctx context.Context, args map[string]any, call tools.ToolContext) (string, error) {
+				return af.Runtime.Executor.Invoke(ctx, "command", args, call)
+			})
+			testutil.FailErr(t, "run the command", err)
+			if got := decodeOutcome(t, out); got.Status != 0 || len(bench.Effects(recordcommitstest.Findings, "row")) != 1 {
+				t.Fatalf("the row was not written: %+v", got)
 			}
 			if got := mgr.cardCount(); got != tc.cards {
 				t.Errorf("cards = %d, want %d: %s", got, tc.cards, cardTitles(mgr))

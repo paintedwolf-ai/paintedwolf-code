@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -300,10 +301,16 @@ func toolMatchRank(r ApprovalRule, action hitl.ProposedAction) int {
 	case matchGlob(pattern, tool):
 		rank = 1
 	}
-	if matchedToolName(pattern, hitl.ActionInvocation{Tool: action.Invocation.EntryTool}) == "" {
+	if matchedEntryName(pattern, action.Invocation) == "" {
 		rank += 3
 	}
 	return rank
+}
+
+// matchedEntryName is the name by which a rule covers the tool or the check
+// that ran a stage. It is empty for a rule about the stage alone.
+func matchedEntryName(pattern string, invocation hitl.ActionInvocation) string {
+	return matchedToolName(pattern, hitl.ActionInvocation{Tool: invocation.EntryTool, ActionEntry: hitl.ActionEntry{Check: invocation.Check}})
 }
 
 // EvaluateHostResourceSubjects resolves policy across resource IDs and families.
@@ -384,12 +391,17 @@ const checkRuleName = "verify"
 // the operation may have different effects.
 func matchedToolName(pattern string, invocation hitl.ActionInvocation) string {
 	pattern = strings.TrimSpace(pattern)
-	tool := strings.TrimSpace(invocation.Tool)
-	names, err := toolcontract.OperationNames(tool)
-	if err != nil {
-		names = []string{tool}
+	identities := append([]commandIdentity{{strings.TrimSpace(invocation.Tool), invocation.NativeCommand}}, installedIdentities(invocation)...)
+	var names, bound []string
+	for _, identity := range identities {
+		operations, err := toolcontract.OperationNames(identity.tool)
+		if err != nil {
+			operations = []string{identity.tool}
+		}
+		names = append(append(names, operations...), identity.command)
+		bound = append(bound, identity.tool, identity.command)
 	}
-	names = append(names, invocation.NativeCommand, invocation.EntryTool)
+	names = append(names, invocation.EntryTool)
 	if invocation.Check {
 		names = append(names, checkRuleName)
 	}
@@ -398,12 +410,35 @@ func matchedToolName(pattern string, invocation hitl.ActionInvocation) string {
 			return name
 		}
 	}
-	for _, name := range []string{tool, invocation.NativeCommand, invocation.EntryTool} {
+	for _, name := range append(bound, invocation.EntryTool) {
 		if name != "" && matchToolClass(pattern, name) {
 			return name
 		}
 	}
 	return ""
+}
+
+// commandIdentity is the tool a command runs as and the command's own name.
+type commandIdentity struct{ tool, command string }
+
+// installedIdentities are those of the host's own commands that the installed
+// programs of an external launch may run as. Any other program has none: its
+// name is not a host tool's, whatever it spells.
+func installedIdentities(invocation hitl.ActionInvocation) []commandIdentity {
+	if !toolcontract.IsExternalLaunchForm(invocation.NativeCommand) {
+		return nil
+	}
+	var identities []commandIdentity
+	for _, stage := range invocation.BoundStages {
+		for _, name := range commandprogram.InstalledCommands(stage.Argv) {
+			tool, err := commandprogram.StageTool(name)
+			if err != nil || tool == "" {
+				tool = name
+			}
+			identities = append(identities, commandIdentity{tool, name})
+		}
+	}
+	return identities
 }
 
 // ToolClassWrite is the approval-rule pattern naming every tool that writes a

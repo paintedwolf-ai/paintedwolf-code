@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"cmp"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -238,9 +239,11 @@ func askPolicyRuleFor(rules []ApprovalRule, action hitl.ProposedAction, actionLe
 	return ApprovalRule{}, "", false
 }
 
+// generalRuleSubject is what a rule asks about. A rule that covers the tool
+// that ran a stage asks about that tool, so one answer holds for its stages.
 func generalRuleSubject(rule ApprovalRule, action hitl.ProposedAction) string {
 	if rule.Category == ApprovalCategoryTool {
-		return matchedToolName(rule.Pattern, action.Invocation)
+		return cmp.Or(matchedEntryName(rule.Pattern, action.Invocation), matchedToolName(rule.Pattern, action.Invocation))
 	}
 	return action.Invocation.Tool
 }
