@@ -32,9 +32,8 @@ func TestRunnerMainOffCancelsPendingScans(t *testing.T) {
 	sqlDB := testdbfixture.Open(t, "store.db")
 	store := scanbase.NewSQLStore(sqlDB)
 	rec := api.CodeScan{
-		ScanSource: api.ScanSource{SourceSnapshotID: "snapshot-1"},
-		ID:         "scan-pending", CanonicalPath: t.TempDir(), Categories: []api.ScanCategory{api.ScanCategorySAST},
-		Status: api.CodeScanStatusPending, CreatedAt: time.Now().UTC(),
+		ID: "scan-pending", CanonicalPath: t.TempDir(), Categories: []api.ScanCategory{api.ScanCategorySAST},
+		Status: api.CodeScanStatusPending, CreatedAt: time.Now().UTC(), SourceSnapshotID: "snapshot-1",
 	}
 	testutil.FailErr(t, "Insert", store.Runs.Insert(t.Context(), rec, nil, ""))
 	runner := NewRunner(store, &scantest.MockRegistry{Scanner: &scantest.MockScanner{}}, scantest.DiscardIngester{}, scancfg.DefaultRunnerConfig(), nil)
@@ -99,9 +98,9 @@ func TestRunnerClaimsOnlyAvailableCapacity(t *testing.T) {
 	now := time.Now().UTC()
 	for i, id := range []string{"scan-1", "scan-2"} {
 		testutil.FailErr(t, "insert "+id, store.Runs.Insert(t.Context(), api.CodeScan{
-			ScanSource: api.ScanSource{SourceSnapshotID: snapshotIDs[i]},
-			ID:         id, CanonicalPath: projectDirs[i], Categories: []api.ScanCategory{api.ScanCategorySAST},
+			ID: id, CanonicalPath: projectDirs[i], Categories: []api.ScanCategory{api.ScanCategorySAST},
 			ScannerID: "cancel-probe", Status: api.CodeScanStatusPending, CreatedAt: now,
+			SourceSnapshotID: snapshotIDs[i],
 		}, nil, ""))
 	}
 	probe := &cancellationProbeScanner{started: make(chan struct{}), stopped: make(chan struct{})}
@@ -136,9 +135,9 @@ func TestRunnerMainOffCancelsRunningScannerContext(t *testing.T) {
 	snapshots := snapshottest.Open(t, store.DB(), t.TempDir())
 	projectDir := t.TempDir()
 	rec := api.CodeScan{
-		ScanSource: api.ScanSource{SourceSnapshotID: publishTestSnapshot(t, snapshots, projectDir)},
-		ID:         "scan-running", CanonicalPath: projectDir, Categories: []api.ScanCategory{api.ScanCategorySAST},
-		ScannerID: "cancel-probe", Status: api.CodeScanStatusRunning, CreatedAt: time.Now().UTC(), ClaimToken: "claim-scan-running",
+		ID: "scan-running", CanonicalPath: projectDir, Categories: []api.ScanCategory{api.ScanCategorySAST},
+		ScannerID: "cancel-probe", Status: api.CodeScanStatusRunning, CreatedAt: time.Now().UTC(),
+		SourceSnapshotID: publishTestSnapshot(t, snapshots, projectDir), ClaimToken: "claim-scan-running",
 	}
 	testutil.FailErr(t, "Insert", store.Runs.Insert(t.Context(), rec, nil, ""))
 	settingsStore, err := settings.NewSecurityScannersStoreAt(filepath.Join(t.TempDir(), "security.yaml"))
@@ -188,10 +187,9 @@ func TestRunnerInterruptedExecutionCommitsTerminalState(t *testing.T) {
 			snapshots := snapshottest.Open(t, store.DB(), t.TempDir())
 			projectDir := t.TempDir()
 			rec := api.CodeScan{
-				ScanSource: api.ScanSource{SourceSnapshotID: publishTestSnapshot(t, snapshots, projectDir)},
-				ID:         "interrupted-scan", CanonicalPath: projectDir, ScannerID: "cancel-probe",
+				ID: "interrupted-scan", CanonicalPath: projectDir, ScannerID: "cancel-probe",
 				Categories: []api.ScanCategory{api.ScanCategorySAST}, Status: api.CodeScanStatusPending,
-				CreatedAt: time.Now().UTC(),
+				CreatedAt: time.Now().UTC(), SourceSnapshotID: publishTestSnapshot(t, snapshots, projectDir),
 			}
 			testutil.FailErr(t, "insert scan", store.Runs.Insert(t.Context(), rec, nil, ""))
 			probe := &cancellationProbeScanner{started: make(chan struct{}), stopped: make(chan struct{}), returnSuccess: tc.success}

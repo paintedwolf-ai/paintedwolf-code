@@ -30,10 +30,10 @@ func TestWarmingScansAreListableButNotClaimable(t *testing.T) {
 	coord := scanbase.NewCoordinator(sqlStore, nil, snapshots)
 
 	rec := api.CodeScan{
-		ScanSource: api.ScanSource{SourceSnapshotID: api.SourceSnapshotWarming},
-		ID:         "11111111-1111-1111-1111-111111111111", CanonicalPath: canonical,
+		ID: "11111111-1111-1111-1111-111111111111", CanonicalPath: canonical,
 		Categories: []api.ScanCategory{api.ScanCategorySecurity}, ScannerID: "lycaon-sast",
-		Status: api.CodeScanStatusPending, CreatedAt: time.Now().UTC(), Trigger: api.ScanTriggerManual,
+		Status: api.CodeScanStatusPending, CreatedAt: time.Now().UTC(),
+		SourceSnapshotID: api.SourceSnapshotWarming, Trigger: api.ScanTriggerManual,
 	}
 	testutil.FailErr(t, "insert warming", sqlStore.Runs.Insert(t.Context(), rec, nil, ""))
 	if _, err := sqlStore.Runs.ClaimNext(t.Context()); !errors.Is(err, scanbase.ErrNoPendingScans) {
@@ -72,11 +72,10 @@ func TestWarmingPublishFailureHoldsThenFails(t *testing.T) {
 	snapshots := snapshottest.Open(t, database, blocked)
 	coord := scanbase.NewCoordinator(store, nil, snapshots)
 	rec := api.CodeScan{
-		ScanSource: api.ScanSource{SourceSnapshotID: api.SourceSnapshotWarming},
-		ID:         "22222222-2222-2222-2222-222222222222", CanonicalPath: root,
+		ID: "22222222-2222-2222-2222-222222222222", CanonicalPath: root,
 		Categories: []api.ScanCategory{api.ScanCategorySecurity}, Status: api.CodeScanStatusPending,
-		CreatedAt: time.Now().UTC(),
-		Trigger:   api.ScanTriggerManual,
+		CreatedAt: time.Now().UTC(), SourceSnapshotID: api.SourceSnapshotWarming,
+		Trigger: api.ScanTriggerManual,
 	}
 	testutil.FailErr(t, "insert warming", store.Runs.Insert(t.Context(), rec, nil, ""))
 	runner := NewRunner(store, &scantest.MockRegistry{Scanner: &scantest.MockScanner{}}, scantest.DiscardIngester{}, scancfg.DefaultRunnerConfig(), nil)
@@ -134,11 +133,10 @@ func TestWarmingPublishFailureFallsBackWhenSecondReadFails(t *testing.T) {
 	snapshots := snapshottest.Open(t, database, blocked)
 	coord := scanbase.NewCoordinator(store, nil, snapshots)
 	rec := api.CodeScan{
-		ScanSource: api.ScanSource{SourceSnapshotID: api.SourceSnapshotWarming},
-		ID:         "33333333-3333-3333-3333-333333333333", CanonicalPath: root,
+		ID: "33333333-3333-3333-3333-333333333333", CanonicalPath: root,
 		Categories: []api.ScanCategory{api.ScanCategorySecurity}, Status: api.CodeScanStatusPending,
-		CreatedAt: time.Now().UTC(),
-		Trigger:   api.ScanTriggerManual,
+		CreatedAt: time.Now().UTC(), SourceSnapshotID: api.SourceSnapshotWarming,
+		Trigger: api.ScanTriggerManual,
 	}
 	testutil.FailErr(t, "insert warming", store.Runs.Insert(t.Context(), rec, nil, ""))
 	runner := NewRunner(store, &scantest.MockRegistry{Scanner: &scantest.MockScanner{}}, scantest.DiscardIngester{}, scancfg.DefaultRunnerConfig(), nil)
