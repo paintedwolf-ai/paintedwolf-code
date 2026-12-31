@@ -68,4 +68,21 @@ func TestContinuationCaptureCancelAndUserStopPrecedence(t *testing.T) {
 	if state.UserStoppedTurn("sess") {
 		t.Fatal("UserStoppedTurn = true after new turn registered")
 	}
+	state.ClearUserStopped("sess")
+	if len(state.userStopped) != 0 || len(state.settlingContinuation) != 0 {
+		t.Fatalf("ClearUserStopped left map entries: stopped=%v settling=%v", state.userStopped, state.settlingContinuation)
+	}
+}
+
+func TestCancelByUserOnIdleDisposableSessionIDsDoesNotRetainMapKeys(t *testing.T) {
+	var state Lifetime
+	for _, id := range []string{"idle-1", "idle-2", "idle-3"} {
+		state.CancelByUser(id)
+		if state.UserStoppedTurn(id) {
+			t.Fatalf("idle session %q unexpectedly marked UserStoppedTurn", id)
+		}
+	}
+	if len(state.userStopped) != 0 || len(state.settlingContinuation) != 0 {
+		t.Fatalf("idle CancelByUser retained map entries: stopped=%v settling=%v", state.userStopped, state.settlingContinuation)
+	}
 }

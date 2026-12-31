@@ -21,16 +21,17 @@ type turnCancelEntry struct {
 
 // Lifetime manages prompt exclusion, cancellation, and the project runtime lease.
 type Lifetime struct {
-	scratch         *scratch.Folders
-	processes       interface{ HasRunning(string) bool }
-	Prompt          promptstate.MutexRegistry
-	Gate            *lifecycle.State
-	promptCancelMu  sync.Mutex
-	nextCancelID    uint64
-	promptCancel    map[string]turnCancelEntry
-	userStopped     map[string]bool
-	mutationGate    *project.MutationGate
-	projectLiveness *projectliveness.Tracker
+	scratch              *scratch.Folders
+	processes            interface{ HasRunning(string) bool }
+	Prompt               promptstate.MutexRegistry
+	Gate                 *lifecycle.State
+	promptCancelMu       sync.Mutex
+	nextCancelID         uint64
+	promptCancel         map[string]turnCancelEntry
+	userStopped          map[string]bool
+	settlingContinuation map[string]bool
+	mutationGate         *project.MutationGate
+	projectLiveness      *projectliveness.Tracker
 }
 
 func NewLifetime(gate *lifecycle.State) *Lifetime                       { return &Lifetime{Gate: gate} }
@@ -76,18 +77,34 @@ func (m *Lifetime) CancelByUser(sessionID string) {
 		return
 	}
 	m.promptCancelMu.Lock()
-	if m.userStopped == nil {
-		m.userStopped = make(map[string]bool)
-	}
-	m.userStopped[sessionID] = true
 	entry, ok := m.promptCancel[sessionID]
 	if ok {
 		delete(m.promptCancel, sessionID)
+	}
+	settling := m.settlingContinuation[sessionID]
+	if ok || settling {
+		if m.userStopped == nil {
+			m.userStopped = make(map[string]bool)
+		}
+		m.userStopped[sessionID] = true
+		delete(m.settlingContinuation, sessionID)
 	}
 	m.promptCancelMu.Unlock()
 	if ok && entry.cancel != nil {
 		entry.cancel(ErrUserCancelled)
 	}
+}
+
+// ClearUserStopped releases per-session stop and continuation-settlement state
+// once a turn has settled or been definitively retired.
+func (m *Lifetime) ClearUserStopped(sessionID string) {
+	if m == nil {
+		return
+	}
+	m.promptCancelMu.Lock()
+	delete(m.userStopped, sessionID)
+	delete(m.settlingContinuation, sessionID)
+	m.promptCancelMu.Unlock()
 }
 
 // UserStoppedTurn reports whether a person stop targeted sessionID after its
@@ -107,7 +124,22 @@ func (m *Lifetime) Cancel(sessionID string) { m.cancelWithCause(sessionID, conte
 // CancelForContinuation cancels the active turn on sessionID so a committed
 // workflow handoff can continue automatically once the turn settles.
 func (m *Lifetime) CancelForContinuation(sessionID string) {
-	m.cancelWithCause(sessionID, lifecycle.ErrHostContinuation)
+	if m == nil {
+		return
+	}
+	m.promptCancelMu.Lock()
+	entry, ok := m.promptCancel[sessionID]
+	if ok {
+		delete(m.promptCancel, sessionID)
+		if m.settlingContinuation == nil {
+			m.settlingContinuation = make(map[string]bool)
+		}
+		m.settlingContinuation[sessionID] = true
+	}
+	m.promptCancelMu.Unlock()
+	if ok && entry.cancel != nil {
+		entry.cancel(lifecycle.ErrHostContinuation)
+	}
 }
 
 // CaptureForContinuation captures the currently registered turn on sessionID
@@ -130,6 +162,10 @@ func (m *Lifetime) CaptureForContinuation(sessionID string) func() {
 		cur, curOK := m.promptCancel[sessionID]
 		if curOK && cur.id == targetID {
 			delete(m.promptCancel, sessionID)
+			if m.settlingContinuation == nil {
+				m.settlingContinuation = make(map[string]bool)
+			}
+			m.settlingContinuation[sessionID] = true
 		} else {
 			curOK = false
 		}
@@ -166,6 +202,9 @@ func (m *Lifetime) RegisterCancel(sessionID string, cancel context.CancelCauseFu
 	}
 	if m.userStopped != nil {
 		delete(m.userStopped, sessionID)
+	}
+	if m.settlingContinuation != nil {
+		delete(m.settlingContinuation, sessionID)
 	}
 	if prev, ok := m.promptCancel[sessionID]; ok && prev.cancel != nil {
 		prev.cancel(context.Canceled)

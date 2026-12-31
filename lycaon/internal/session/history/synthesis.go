@@ -92,8 +92,9 @@ func (e continuationEnrichment) run(ctx context.Context, token lifecycle.Turn, s
 		source.last.seq = max(source.last.seq, row.Seq)
 	}
 	calls := 0
+	promoted := false
 	var err error
-	defer func() { logSynthesisOutcome(ctx, info.ID, snapshot.Generation, source, calls, err) }()
+	defer func() { logSynthesisOutcome(ctx, info.ID, snapshot.Generation, source, calls, promoted, err) }()
 	chunkRevision, revErr := e.pending.nextRevision(ctx, e.compactions, info.ID)
 	if revErr != nil {
 		err = revErr
@@ -122,13 +123,18 @@ func (e continuationEnrichment) run(ctx context.Context, token lifecycle.Turn, s
 			if !e.gate.MayDrain(token) {
 				return synthesisStale
 			}
-			return e.publishWithRevision(publishCtx, info, snapshot, enriched, chunkRevision)
+			var pubErr error
+			promoted, pubErr = e.publishWithRevision(publishCtx, info, snapshot, enriched, chunkRevision)
+			return pubErr
 		})
 	})
 }
 
-func logSynthesisOutcome(ctx context.Context, id string, generation int, source synthesisSource, calls int, err error) {
-	outcome, reason := "published", ""
+func logSynthesisOutcome(ctx context.Context, id string, generation int, source synthesisSource, calls int, promoted bool, err error) {
+	outcome, reason := "staged", ""
+	if promoted {
+		outcome = "published"
+	}
 	var diagnostic error
 	var discard synthesisDiscard
 	switch {
@@ -164,25 +170,25 @@ func (e continuationEnrichment) checkSnapshot(ctx context.Context, info compacti
 	return err
 }
 
-func (e continuationEnrichment) publishWithRevision(ctx context.Context, info compaction.SessionInfo, snapshot store.CompactionView, enriched *messageview.Continuation, chunkRevision int64) error {
+func (e continuationEnrichment) publishWithRevision(ctx context.Context, info compaction.SessionInfo, snapshot store.CompactionView, enriched *messageview.Continuation, chunkRevision int64) (bool, error) {
 	if err := e.checkSnapshot(ctx, info, snapshot); err != nil {
-		return err
+		return false, err
 	}
 	view, ok, err := e.compactions.GetCompactionView(ctx, info.ID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !ok || view.Continuation == nil {
-		return synthesisNoContinuation
+		return false, synthesisNoContinuation
 	}
 	if view.Generation != snapshot.Generation {
-		return synthesisStale
+		return false, synthesisStale
 	}
 	if view.Continuation.ThroughOrd != enriched.ThroughOrd || !continuationAdvanced(view.Continuation, enriched) {
-		return synthesisNoAdvance
+		return false, synthesisNoAdvance
 	}
 	if err := fitSynthesisProjection(ctx, info, view, enriched); err != nil {
-		return err
+		return false, err
 	}
 	return e.pending.stage(ctx, e.compactions, !e.cutoffs.hasSession(info.ID), info, snapshot, view, chunkRevision)
 }

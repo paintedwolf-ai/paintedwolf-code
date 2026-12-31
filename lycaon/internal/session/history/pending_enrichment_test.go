@@ -1,8 +1,10 @@
 package history
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -91,7 +93,20 @@ func TestPendingEnrichmentDiscretionaryOnceAndOverlappingEpisodes(t *testing.T) 
 	enriched1 := messageview.CloneContinuation(view1.Continuation)
 	enriched1.SummaryThroughOrd = canonical[2].Ord
 	enriched1.Summary.Facts = []messageview.ContinuationSummaryItem{{Text: "episode 1 fact", StartOrd: canonical[0].Ord, EndOrd: canonical[2].Ord}}
-	testutil.FailErr(t, "publish first enrichment", publishTestSynthesis(ctx, svc, compaction.SessionInfo{ID: sess.ID}, *view1, enriched1))
+	promoted1, err := publishTestSynthesisOutcome(ctx, svc, compaction.SessionInfo{ID: sess.ID}, *view1, enriched1)
+	testutil.FailErr(t, "publish first enrichment", err)
+	if !promoted1 {
+		t.Fatal("first discretionary enrichment reported promoted=false, want true")
+	}
+
+	var logBuf bytes.Buffer
+	prevLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelInfo})))
+	t.Cleanup(func() { slog.SetDefault(prevLogger) })
+	logSynthesisOutcome(ctx, sess.ID, view1.Generation, synthesisSource{}, 1, promoted1, nil)
+	if !strings.Contains(logBuf.String(), "outcome=published") {
+		t.Fatalf("promoted enrichment logged %q, want outcome=published", logBuf.String())
+	}
 
 	after1, ok, err := sqlStore.Compaction.GetCompactionView(ctx, sess.ID)
 	testutil.FailErr(t, "get view after discretionary adoption", err)
@@ -104,7 +119,16 @@ func TestPendingEnrichmentDiscretionaryOnceAndOverlappingEpisodes(t *testing.T) 
 	enriched2 := messageview.CloneContinuation(after1.Continuation)
 	enriched2.SummaryThroughOrd = canonical[len(canonical)-1].Ord
 	enriched2.Summary.Facts = []messageview.ContinuationSummaryItem{enriched1.Summary.Facts[0], {Text: "episode 2 fact", StartOrd: canonical[3].Ord, EndOrd: enriched2.SummaryThroughOrd}}
-	testutil.FailErr(t, "stage second enrichment", publishTestSynthesis(ctx, svc, compaction.SessionInfo{ID: sess.ID}, *after1, enriched2))
+	promoted2, err := publishTestSynthesisOutcome(ctx, svc, compaction.SessionInfo{ID: sess.ID}, *after1, enriched2)
+	testutil.FailErr(t, "stage second enrichment", err)
+	if promoted2 {
+		t.Fatal("second enrichment reported promoted=true while held behind active prefix")
+	}
+	logBuf.Reset()
+	logSynthesisOutcome(ctx, sess.ID, after1.Generation, synthesisSource{}, 1, promoted2, nil)
+	if !strings.Contains(logBuf.String(), "outcome=staged") || strings.Contains(logBuf.String(), "outcome=published") {
+		t.Fatalf("staged-only enrichment logged %q, want outcome=staged", logBuf.String())
+	}
 
 	stillGen2, ok, err := sqlStore.Compaction.GetCompactionView(ctx, sess.ID)
 	testutil.FailErr(t, "get active view while second enrichment staged", err)
@@ -634,9 +658,14 @@ func TestConsistentSnapshotNecessaryCutPromotesPendingEnrichmentAndHoldsReserve(
 }
 
 func publishTestSynthesis(ctx context.Context, svc *Service, info compaction.SessionInfo, snapshot store.CompactionView, enriched *messageview.Continuation) error {
+	_, err := publishTestSynthesisOutcome(ctx, svc, info, snapshot, enriched)
+	return err
+}
+
+func publishTestSynthesisOutcome(ctx context.Context, svc *Service, info compaction.SessionInfo, snapshot store.CompactionView, enriched *messageview.Continuation) (bool, error) {
 	chunkRevision, err := svc.enrichment.nextRevision(ctx, svc.compactionStore, info.ID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	return svc.continuationEnricher().publishWithRevision(ctx, info, snapshot, enriched, chunkRevision)
 }
