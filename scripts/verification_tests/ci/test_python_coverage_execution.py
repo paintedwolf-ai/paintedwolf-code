@@ -584,10 +584,11 @@ class ToolTests(unittest.TestCase):
     def test_portable_python_witness_checks_missing_no_match_all_skipped_and_conditional_targets(self):
         module = "github.com/lycaon/lycaon"
         packages = {
-            f"{module}/internal/tools/native/literal": {"dir": "lycaon/internal/tools/native/literal", "deps": [], "tested": True},
-            f"{module}/internal/toolhost": {"dir": "lycaon/internal/toolhost", "deps": [], "tested": True},
-            f"{module}/test/contract/database": {"dir": "lycaon/test/contract/database", "deps": [f"{module}/internal/tools/native/literal"], "tested": True},
-            f"{module}/test/wiring/commands": {"dir": "lycaon/test/wiring/commands", "deps": [f"{module}/internal/toolhost"], "tested": True},
+            f"{module}/internal/tools/native/literal": {"imports": set(), "test_imports": set()},
+            f"{module}/internal/toolhost": {"imports": set(), "test_imports": set()},
+            f"{module}/test/contract/database": {
+                "imports": set(), "test_imports": {f"{module}/internal/tools/native/literal"}},
+            f"{module}/test/wiring/commands": {"imports": set(), "test_imports": {f"{module}/internal/toolhost"}},
         }
         # Conditional target native/literal alone triggers database witness.
         with patch.object(coverage_policy, "portable_python_witnesses", return_value={
