@@ -194,6 +194,9 @@ func (d *ProgramDispatcher) noteStatementStop(bound toolcontract.BoundOperation,
 		return cause
 	}
 	reject := toolrejection.AsToolReject(stop)
+	if reject == nil && code.IsZero() && !stderr.wrote {
+		writeUncodedFailure(stderr.w, bound.Command(), "", stop)
+	}
 	if reject == nil || code.IsZero() || reject.Code != code {
 		return cause
 	}
@@ -229,6 +232,8 @@ func (d *ProgramDispatcher) runProducer(ctx context.Context, request commandprog
 		var err error
 		streams, err = request.StreamPreparation.PrepareStreams(ctx)
 		if err != nil {
+			// The redirect that failed has already reported its reason.
+			stderr.wrote = true
 			d.run.finishOpTracker(ctx, tracker, outputStreamClass{}, false, outputStreamClass{}, false)
 			return ownerFailure(err), err
 		}
@@ -256,7 +261,8 @@ func (d *ProgramDispatcher) runProducer(ctx context.Context, request commandprog
 
 // reportRefusal uses the same typed rejection owner as final command feedback.
 func (d *ProgramDispatcher) reportRefusal(w io.Writer, report commandprogram.RefusalReport) {
-	if w == nil || report.Code.IsZero() {
+	if report.Code.IsZero() {
+		writeUncodedFailure(w, report.Operation, report.Operand, report.Cause)
 		return
 	}
 	reject := toolrejection.AsToolReject(report.Cause)

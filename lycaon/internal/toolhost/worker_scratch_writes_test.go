@@ -3,6 +3,8 @@
 package toolhost
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -71,5 +73,78 @@ func TestWorkerWritesScratchThroughEveryWriteForm(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A worker writes its own session's scratch files, never another session's.
+func TestWorkerCannotWriteAnotherSessionsScratch(t *testing.T) {
+	f, _ := newWorkerPathsFixture(t)
+	state, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve state folder", err)
+	t.Setenv("LYCAON_CONFIG_DIR", state)
+	f.scratch = enginepaths.SessionScratchUnder(state, f.Session)
+	other := enginepaths.SessionScratchUnder(state, "other-worker")
+	for _, dir := range []string{enginepaths.ProgramTempUnder(f.scratch), enginepaths.ProgramTempUnder(other)} {
+		testutil.FailErr(t, "create scratch", os.MkdirAll(dir, 0o700))
+	}
+	if got := f.stdout(t, `echo own > "$scratch/note" && cat "$scratch/note"`); got != "own\n" {
+		t.Fatalf("own scratch file = %q", got)
+	}
+	for _, target := range []string{
+		filepath.Join(other, "note"),
+		filepath.Join(enginepaths.ProgramTempUnder(other), "note"),
+		"$scratch/../" + filepath.Base(other) + "/note",
+	} {
+		for _, form := range []string{`echo taken > "%"`, `echo taken | tee "%"`, `cp "$scratch/note" "%"`} {
+			source := strings.ReplaceAll(form, "%", target)
+			out, err := f.Call(t, t.Context(), source)
+			testutil.FailErr(t, "run program", err)
+			if got := decodeProgramOutcome(t, out); got.Status == 0 || got.Stderr == "" {
+				t.Errorf("%s: status %d, stderr %q", source, got.Status, got.Stderr)
+			}
+		}
+	}
+	for _, path := range []string{filepath.Join(other, "note"), filepath.Join(enginepaths.ProgramTempUnder(other), "note")} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("%s was written: %v", path, err)
+		}
+	}
+}
+
+// failingWorkerCoord fails every write with an error that has no policy code.
+type failingWorkerCoord struct{ tools.WorkerWriteCoordinator }
+
+var errWorkerCoordFixture = errors.New("fixture coordination failed")
+
+func (failingWorkerCoord) BeforeWorkerWrite(context.Context, tools.ToolContext, tools.WorkerWriteTarget) error {
+	return errWorkerCoordFixture
+}
+
+func TestCommandsReportEveryUncodedWriteFailure(t *testing.T) {
+	f, _ := newWorkerPathsFixture(t)
+	configure := f.Configure
+	f.Configure = func(tc *tools.ToolContext) {
+		configure(tc)
+		tc.Source.WorkerCoord = failingWorkerCoord{tc.Source.WorkerCoord}
+	}
+	testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(f.api.Path, "plain"), []byte("play()\n"), 0o600))
+	for name, source := range map[string]string{
+		"redirect":       "echo 'play()' > game.js",
+		"append":         "echo 'play()' >> game.js",
+		"pipeline":       "cat plain | grep play > game.js && cat game.js",
+		"group redirect": "{ echo 'play()'; } > game.js",
+		"tee":            "echo 'play()' | tee game.js",
+		"copy":           "cp plain game.js",
+		"move":           "mv plain game.js",
+		"edit in place":  "sed -i '' 's/play/stop/' plain",
+	} {
+		t.Run(name, func(t *testing.T) {
+			out, err := f.Call(t, t.Context(), source)
+			testutil.FailErr(t, "run program", err)
+			got := decodeProgramOutcome(t, out)
+			if got.Status == 0 || strings.Count(got.Stderr, errWorkerCoordFixture.Error()) != 1 {
+				t.Fatalf("%s: status %d, stderr %q", source, got.Status, got.Stderr)
+			}
+		})
 	}
 }
