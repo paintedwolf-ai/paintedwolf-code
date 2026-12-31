@@ -65,10 +65,11 @@ func TestCancelledCommandDrainsEscapedOutputInline(t *testing.T) {
 		return readErr == nil && pid > 0
 	})
 	// On Linux the sandbox has its own PID namespace: the recorded number may belong to an
-	// unrelated host process, and the holder ends with the namespace instead of outliving it.
-	escapes := runtime.GOOS != "linux"
+	// unrelated host process, and the holder ends with the namespace. On macOS the holder is a
+	// host process, and settlement ends it by its launch mark.
+	hostPID := runtime.GOOS != "linux"
 	var holderInc osprocess.Incarnation
-	if escapes {
+	if hostPID {
 		var ok bool
 		if holderInc, ok = osprocess.IncarnationOf(pid); !ok {
 			t.Fatalf("detached holder pid %d unavailable before cancellation", pid)
@@ -88,9 +89,9 @@ func TestCancelledCommandDrainsEscapedOutputInline(t *testing.T) {
 	if elapsed, maxElapsed := time.Since(cancelAt), lycexec.PipelineWaitDelay+3*time.Second; elapsed > maxElapsed {
 		t.Fatalf("cancelled command settled in %v, want <= %v", elapsed, maxElapsed)
 	}
-	if escapes {
-		if got := osprocess.StateOf(holderInc); got != osprocess.StateRunning {
-			t.Fatalf("detached holder state at settlement = %v, want StateRunning", got)
+	if hostPID {
+		if got := osprocess.StateOf(holderInc); got != osprocess.StateExited {
+			t.Fatalf("detached holder state at settlement = %v, want StateExited", got)
 		}
 	}
 	if jobs := f.Background.ActiveJobs(f.Session); len(jobs) != 0 {
