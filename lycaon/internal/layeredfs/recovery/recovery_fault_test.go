@@ -490,6 +490,20 @@ func TestSettlementReleasesTheGitOfAnAbandonedView(t *testing.T) {
 	}
 }
 
+// An engine that did not record how files were kept left records that must still load.
+func TestAnInterruptedRecordWithoutLinkedOrUnkeptPathsLoads(t *testing.T) {
+	fx := newRecoveryFixture(t)
+	const record = `{"format_version":1,"id":"intr-worker-old-view-old","worker_id":"worker-old","view_id":"view-old",
+"quarantine_dir":"/kept","interrupted_phase":"release","interrupted_op":"cancel",
+"affected_paths":[{"root_id":"primary","rel":"app.go"}],"unknown_scope":false,"created_at":"2026-01-02T03:04:05Z"}`
+	writeFile(t, filepath.Join(fx.baseDir, "recovery", "interrupted", "intr-worker-old-view-old.json"), record)
+	records, err := fx.coord.ListInterruptedRecords("worker-old")
+	testutil.FailErr(t, "load the record", err)
+	if len(records) != 1 || len(records[0].AffectedPaths) != 1 || records[0].LinkedPaths != nil || records[0].UnkeptPaths != nil {
+		t.Fatalf("records %+v", records)
+	}
+}
+
 // An engine that exits in the same boot leaves working storage its next start resumes: the
 // worker's unsealed renames, deletions and edits come back and nothing is quarantined.
 func TestSameBootEngineExitResumesUnsealedWork(t *testing.T) {

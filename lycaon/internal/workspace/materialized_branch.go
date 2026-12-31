@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -583,29 +582,16 @@ func materializedChanges(ctx context.Context, stateRoot, branchRoot string, use 
 	return changed, true, nil
 }
 
-// changedFolderEntries lists what a changed folder adds to the changed paths, which leave out sockets
-// and pipes. The folder itself needs an entry only when none of its other children implies it.
-func changedFolderEntries(folder layeredfs.QualifiedPath, abs string, changed []layeredfs.QualifiedPath) ([]recovery.ChangedWorkingFile, error) {
-	children, err := os.ReadDir(abs)
+// holdsOnlySpecials reports a folder that no changed path below it implies. Sockets and pipes do not:
+// nothing of them is kept.
+func holdsOnlySpecials(folder string) (bool, error) {
+	children, err := os.ReadDir(folder)
 	if err != nil && !errors.Is(err, os.ErrPermission) {
-		return nil, err
+		return false, err
 	}
-	var special []recovery.ChangedWorkingFile
-	specials := 0
-	for _, child := range children {
-		if !layeredfs.KindFromMode(child.Type()).IsSpecial() {
-			continue
-		}
-		specials++
-		qp := layeredfs.QualifiedPath{RootID: folder.RootID, Rel: path.Join(folder.Rel, child.Name())}
-		if !slices.Contains(changed, qp) {
-			special = append(special, recovery.ChangedWorkingFile{Path: qp, Source: filepath.Join(abs, child.Name())})
-		}
-	}
-	if specials < len(children) {
-		return special, nil
-	}
-	return append([]recovery.ChangedWorkingFile{{Path: folder, Source: abs}}, special...), nil
+	return !slices.ContainsFunc(children, func(child os.DirEntry) bool {
+		return !layeredfs.KindFromMode(child.Type()).IsSpecial()
+	}), nil
 }
 
 func materializedChangedWorkingFiles(ctx context.Context, stateRoot, branchRoot string) (_ []recovery.ChangedWorkingFile, err error) {
@@ -618,7 +604,7 @@ func materializedChangedWorkingFiles(ctx context.Context, stateRoot, branchRoot 
 	}
 	defer view.close(ctx, &err)
 	reader := adapter.NewEagerCopyAdapter()
-	changed, _, err := reader.ChangedPaths(ctx, view.ViewID)
+	changed, stats, err := reader.ChangedPaths(ctx, view.ViewID)
 	if err != nil {
 		return nil, err
 	}
@@ -634,12 +620,11 @@ func materializedChangedWorkingFiles(ctx context.Context, stateRoot, branchRoot 
 			return nil, err
 		}
 		if info != nil && info.IsDir() {
-			entries, err := changedFolderEntries(qp, abs, changed)
-			if err != nil {
+			if bare, err := holdsOnlySpecials(abs); err != nil {
 				return nil, err
+			} else if !bare {
+				continue
 			}
-			out = append(out, entries...)
-			continue
 		}
 		if info == nil && reader.IsDirectoryBase(view.ViewID, qp) {
 			continue
@@ -649,6 +634,12 @@ func materializedChangedWorkingFiles(ctx context.Context, stateRoot, branchRoot 
 			file.Source = abs
 		}
 		out = append(out, file)
+	}
+	for _, qp := range stats.Specials {
+		// One that replaced a file is in the changed paths already, as a deletion.
+		if !slices.Contains(changed, qp) {
+			out = append(out, recovery.ChangedWorkingFile{Path: qp, Source: filepath.Join(workspaces[qp.RootID], filepath.FromSlash(qp.Rel))})
+		}
 	}
 	return out, nil
 }
