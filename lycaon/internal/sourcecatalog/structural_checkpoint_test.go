@@ -167,6 +167,10 @@ func TestStructuralCheckpointRejectsInvalidPageGraphs(t *testing.T) {
 	store := checkpointTestStore(t)
 	fingerprint := TreeRowFingerprint("a", "file", false, false, "")
 	leaf := pagedview.RangePage[TreeItem]{Items: []pagedview.RangeItem[TreeItem]{{Key: DirectoryOrder("a", false), Value: TreeItem{Path: "a"}, Weight: 1, Fingerprint: fingerprint, BaselineFingerprint: fingerprint}}}
+	validEncoded := checkpointGraphFixture(t, store, []pagedview.RangePage[TreeItem]{leaf}, 1)
+	validGen, err := readStructuralCheckpoint(t.Context(), bytes.NewReader(validEncoded), store)
+	testutil.FailErr(t, "valid baseline page graph must be accepted", err)
+	validGen.close()
 	for _, test := range []struct {
 		name  string
 		pages []pagedview.RangePage[TreeItem]
@@ -252,16 +256,16 @@ func TestStructuralCheckpointAtomicWriteAndDrain(t *testing.T) {
 	store.checkpoint.Schedule(t.Context(), store.checkpointStructure)
 	done, _ := store.checkpoint.Status()
 	if done != nil {
-		select {
-		case <-done:
-		case <-t.Context().Done():
-			t.Fatal("checkpoint did not settle")
-		}
+		testutil.AwaitClosed(t, "checkpoint did not settle", done)
 	}
 	_, err := store.checkpoint.Status()
 	testutil.FailErr(t, "asynchronous checkpoint", err)
 	loaded, err := loadStructuralCheckpoint(t.Context(), store, false)
 	testutil.FailErr(t, "load atomic checkpoint", err)
+	if loaded.complete != store.structure.complete {
+		loaded.close()
+		t.Fatalf("loaded complete=%v want %v", loaded.complete, store.structure.complete)
+	}
 	loaded.close()
 	store.checkpoint.Drain()
 	store.checkpoint.Schedule(t.Context(), store.checkpointStructure)
