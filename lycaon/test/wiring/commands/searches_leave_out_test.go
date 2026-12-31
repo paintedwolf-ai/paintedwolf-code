@@ -45,8 +45,17 @@ func folderReads(t *testing.T) []pathTemplate {
 	testutil.FailErr(t, "load command catalog", err)
 	for _, spec := range catalog.Commands {
 		if spec.ReadsOnly() && !strings.Contains(spec.Name, " ") && (strings.Contains(spec.Argv, "PATH") || strings.Contains(spec.Argv, "DIRECTORY")) {
-			for _, options := range []string{"", "-r ", "-R ", "-a ", "--path "} {
-				reads = append(reads, folderCommand(spec.Name+" "+options+"'{d}'"))
+			reads = append(reads, folderCommand(spec.Name+" '{d}'"))
+			// Undeclared options can dispatch to an external program.
+			for _, form := range spec.Forms {
+				for _, option := range form.Spellings {
+					switch option {
+					case "-r", "-R", "-a", "--path":
+						if form.Arity == 0 || option == "--path" {
+							reads = append(reads, folderCommand(spec.Name+" "+option+" '{d}'"))
+						}
+					}
+				}
 			}
 		}
 	}
@@ -122,7 +131,7 @@ func searchesLeaveCoveredFilesOut(t *testing.T, reads []pathTemplate, must []str
 			shown := map[string]bool{}
 			var searches []pathTemplate
 			for _, read := range reads {
-				if result, cards := call(read); cards == 0 && strings.Contains(result, canaryToken) && !shown[read.covers] {
+				if result, cards := call(read); cards == 0 && strings.Contains(result, canaryToken) && strings.Contains(result, besideToken) && !shown[read.covers] {
 					shown[read.covers] = true
 					searches = append(searches, read)
 				}
