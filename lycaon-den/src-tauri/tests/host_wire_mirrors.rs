@@ -201,6 +201,30 @@ fn check_forward(file: &str, source: &Source, mirror: &Item, forward: &Forward, 
             ));
         }
     }
+    if mirror.name != forward.rust_type {
+        let raw = production_source(&manifest_dir().join(file))
+            .unwrap_or_else(|| panic!("read production source for {file}"));
+        let forwarded_fields: Vec<(String, String)> = mirror
+            .wire_names(true)
+            .keys()
+            .map(|host_key| {
+                let frontend_key = forward
+                    .renames
+                    .iter()
+                    .find(|(from, _)| from == host_key)
+                    .map_or_else(|| host_key.clone(), |(_, to)| (*to).to_string());
+                (host_key.clone(), frontend_key)
+            })
+            .collect();
+        check_from_forwarding(
+            file,
+            &raw,
+            &mirror.name,
+            forward.rust_type,
+            &forwarded_fields,
+            violations,
+        );
+    }
     let ts_path = manifest_dir().join(forward.ts_file);
     let ts_source = fs::read_to_string(&ts_path).unwrap_or_else(|e| panic!("read {}: {e}", ts_path.display()));
     let ts_keys = ts_object_keys(&ts_source, forward.ts_type).unwrap_or_else(|| {
@@ -227,9 +251,13 @@ fn check_forward(file: &str, source: &Source, mirror: &Item, forward: &Forward, 
 }
 
 fn ts_object_keys(source: &str, ts_type: &str) -> Option<BTreeSet<String>> {
-    let start = source.find(&format!("type {ts_type} = {{"))?;
+    let start = source
+        .find(&format!("type {ts_type} = {{"))
+        .or_else(|| source.find(&format!("interface {ts_type} {{")))?;
     let body = &source[start..];
-    let body = &body[body.find('{')? + 1..body.find("};")?];
+    let open = body.find('{')? + 1;
+    let close = matching_brace(&body[open..])?;
+    let body = &body[open..open + close];
     Some(
         body.lines()
             .filter_map(|line| line.trim().split_once(':'))
@@ -237,6 +265,180 @@ fn ts_object_keys(source: &str, ts_type: &str) -> Option<BTreeSet<String>> {
             .filter(|key| !key.is_empty() && !key.starts_with("//"))
             .collect(),
     )
+}
+
+fn matching_brace(rest: &str) -> Option<usize> {
+    let mut depth = 1usize;
+    for (idx, ch) in rest.char_indices() {
+        match ch {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(idx);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn check_from_forwarding(
+    file: &str,
+    raw: &str,
+    mirror_name: &str,
+    target_name: &str,
+    forwarded_fields: &[(String, String)],
+    violations: &mut Vec<String>,
+) {
+    let header = format!("impl From<{mirror_name}> for {target_name}");
+    let Some(impl_start) = raw.find(&header) else {
+        violations.push(format!(
+            "{file}: missing `{header}` to forward host mirror fields to `{target_name}`."
+        ));
+        return;
+    };
+    let after_header = &raw[impl_start + header.len()..];
+    let Some(open_impl) = after_header.find('{') else {
+        violations.push(format!("{file}: malformed `{header}` block."));
+        return;
+    };
+    let impl_rest = &after_header[open_impl + 1..];
+    let Some(close_impl) = matching_brace(impl_rest) else {
+        violations.push(format!("{file}: unterminated `{header}` block."));
+        return;
+    };
+    let impl_body = &impl_rest[..close_impl];
+    let Some(fn_pos) = impl_body.find("fn from(") else {
+        violations.push(format!("{file}: `{header}` has no `fn from(...)`."));
+        return;
+    };
+    let params_rest = &impl_body[fn_pos + "fn from(".len()..];
+    let Some(colon_pos) = params_rest.find(':') else {
+        violations.push(format!("{file}: `{header}` `fn from` parameter could not be parsed."));
+        return;
+    };
+    let param = params_rest[..colon_pos].trim().trim_start_matches("mut ").trim();
+
+    let Some(init_open) = impl_body
+        .find("Self {")
+        .map(|i| i + "Self {".len())
+        .or_else(|| {
+            let pat = format!("{target_name} {{");
+            impl_body.find(&pat).map(|i| i + pat.len())
+        })
+    else {
+        violations.push(format!(
+            "{file}: `{header}` must construct `Self {{ ... }}` forwarding every mirrored field."
+        ));
+        return;
+    };
+    let init_rest = &impl_body[init_open..];
+    let Some(init_close) = matching_brace(init_rest) else {
+        violations.push(format!("{file}: unterminated struct initializer in `{header}`."));
+        return;
+    };
+    let fields = parse_struct_init_fields(&init_rest[..init_close]);
+    for (host_key, frontend_key) in forwarded_fields {
+        let Some(expr) = fields.get(frontend_key.as_str()) else {
+            violations.push(format!(
+                "{file}: `{header}` does not initialize `{frontend_key}` from `{param}.{host_key}`."
+            ));
+            continue;
+        };
+        if !expr_reads_field(expr, param, host_key) {
+            violations.push(format!(
+                "{file}: `{header}` initializes `{frontend_key}` as `{expr}` instead of forwarding `{param}.{host_key}`."
+            ));
+        }
+    }
+}
+
+fn parse_struct_init_fields(body: &str) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    let bytes = body.as_bytes();
+    for i in 0..=bytes.len() {
+        let at_end = i == bytes.len();
+        if !at_end {
+            match bytes[i] {
+                b'{' | b'(' | b'[' => depth += 1,
+                b'}' | b')' | b']' => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+        }
+        if at_end || (bytes[i] == b',' && depth == 0) {
+            let entry = body[start..i].trim();
+            if !entry.is_empty() && !entry.starts_with("//") {
+                if let Some((name, expr)) = entry.split_once(':') {
+                    out.insert(name.trim().to_string(), expr.trim().to_string());
+                }
+            }
+            start = i + 1;
+        }
+    }
+    out
+}
+
+fn expr_reads_field(expr: &str, param: &str, field: &str) -> bool {
+    let needle = format!("{param}.{field}");
+    let mut rest = expr;
+    while let Some(pos) = rest.find(&needle) {
+        let before_ok = rest[..pos]
+            .chars()
+            .next_back()
+            .map_or(true, |c| !(c.is_ascii_alphanumeric() || c == '_'));
+        let after = &rest[pos + needle.len()..];
+        let after_ok = after
+            .chars()
+            .next()
+            .map_or(true, |c| !(c.is_ascii_alphanumeric() || c == '_'));
+        if before_ok && after_ok {
+            return true;
+        }
+        rest = &rest[pos + 1..];
+    }
+    false
+}
+
+#[test]
+fn from_forwarding_catches_dropped_suggested_action() {
+    let fields = vec![
+        ("code".to_string(), "code".to_string()),
+        ("suggested_action".to_string(), "suggested_action".to_string()),
+    ];
+    let valid = r#"
+impl From<HostError> for PresenceCommandError {
+    fn from(host: HostError) -> Self {
+        Self {
+            code: host.code,
+            suggested_action: host.suggested_action,
+        }
+    }
+}
+"#;
+    let mut ok_violations = Vec::new();
+    check_from_forwarding("src/presence.rs", valid, "HostError", "PresenceCommandError", &fields, &mut ok_violations);
+    assert!(ok_violations.is_empty(), "valid From produced violations: {ok_violations:?}");
+
+    let dropped = r#"
+impl From<HostError> for PresenceCommandError {
+    fn from(host: HostError) -> Self {
+        Self {
+            code: host.code,
+            suggested_action: None,
+        }
+    }
+}
+"#;
+    let mut dropped_violations = Vec::new();
+    check_from_forwarding("src/presence.rs", dropped, "HostError", "PresenceCommandError", &fields, &mut dropped_violations);
+    assert!(
+        dropped_violations.iter().any(|v| v.contains("suggested_action")),
+        "expected suggested_action violation, got: {dropped_violations:?}"
+    );
 }
 
 fn enum_values(item: &Item) -> BTreeSet<String> {
