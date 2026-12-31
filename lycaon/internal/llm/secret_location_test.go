@@ -31,6 +31,10 @@ func TestSecretScreensKeepHostLocations(t *testing.T) {
 				sent, err := screen.Screen(t.Context(), ScreenDestination{ID: "provider"}, request)
 				testutil.FailErr(t, "screen request", err)
 				stored, _ := RedactMessageForStorage(t.Context(), matcher, api.Message{Role: api.MessageRoleAssistant, Content: tc.text})
+				// What the model was shown and may send back is kept as it stands.
+				if again, _ := RedactMessageForStorage(t.Context(), matcher, sent.Messages[0]); again.Content != stored.Content {
+					t.Errorf("%q is kept as %q, and sent back as %q", tc.text, stored.Content, again.Content)
+				}
 				for name, got := range map[string]string{"sent": sent.Messages[0].Content, "stored": stored.Content} {
 					if !strings.Contains(got, location) || (tc.secret != "" && strings.Contains(got, tc.secret)) {
 						t.Errorf("%s: %q became %q", name, tc.text, got)

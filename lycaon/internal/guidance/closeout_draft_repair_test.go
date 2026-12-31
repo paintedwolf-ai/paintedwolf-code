@@ -117,6 +117,17 @@ func TestCitationRepairDirectives(t *testing.T) {
 	}
 }
 
+// An answer sent back word for word is no changed conclusion, even when a path it
+// mentions has been observed since.
+func TestUnchangedAnswerStaysUnchangedAsEvidenceGrows(t *testing.T) {
+	const draft = "One [read#9:1], and [src/late.go] follows."
+	retained := retainedFor(draft, false, policycode.InvestHandleNotObserved.String())
+	later := citationmd.Options{KnownPath: func(name string) bool { return name == "src/late.go" }}
+	if read := ReadCloseoutReport(draft, retained, false, later); len(read.RepairDefects) != 0 {
+		t.Fatalf("defects = %+v", read.RepairDefects)
+	}
+}
+
 // AC-CLO-09: nothing in a refused repair touches the retained draft.
 func TestCitationRepairRefusalsAreAtomic(t *testing.T) {
 	const draft = "One [read#9:1], two [read#9:2], and [a link](https://example.test/old)."
