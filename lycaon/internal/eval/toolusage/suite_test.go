@@ -46,7 +46,7 @@ func TestSuiteLoadAndSelection(t *testing.T) {
 		t.Fatal("accepted nonexistent case")
 	}
 	path := filepath.Join(t.TempDir(), "bad.yaml")
-	validDoc := "id: valid\ncases:\n  - id: c1\n    prompt: inspect\n    project: .\n"
+	validDoc := "id: valid\ncases:\n  - id: c1\n    prompt: inspect\n    project: .\n    outcomes: [reports what it found]\n"
 	testutil.FailErr(t, "write valid suite", os.WriteFile(path, []byte(validDoc), 0o600))
 	if _, err := LoadSuite(path); err != nil {
 		t.Fatalf("valid single-case suite rejected: %v", err)
