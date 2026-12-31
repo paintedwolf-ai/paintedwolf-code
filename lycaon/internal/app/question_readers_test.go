@@ -110,9 +110,13 @@ func TestWorkerTaskRowsSayWhetherTheWorkerCarriesOn(t *testing.T) {
 			INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, status, result_json, prompt, brief, created_at)
 			VALUES (?, ?, 'coord-1', 'implementer', ?, ?, 'work', 'work', '2026-05-01T10:00:00Z')`, round.job, testdbseed.DefaultProjectID, round.status, round.result)
 		testutil.FailErr(t, "insert "+round.job, err)
+		var settled, cp any
+		if round.settled != "" {
+			settled, cp = round.settled, ""
+		}
 		_, err = store.ExecContext(ctx, `
-			INSERT INTO worker_rounds (worker_id, ordinal, job_id, execution_target, operation_id, created_at, settled_at, next_round)
-			VALUES ('worker', ?, ?, 'local', ?, '2026-05-01T10:00:00Z', ?, ?)`, i+1, round.job, round.job, round.settled, round.next)
+			INSERT INTO worker_rounds (worker_id, ordinal, job_id, execution_target, operation_id, created_at, settled_at, checkpoint_id, next_round)
+			VALUES ('worker', ?, ?, 'local', ?, '2026-05-01T10:00:00Z', ?, ?, ?)`, i+1, round.job, round.job, settled, cp, round.next)
 		testutil.FailErr(t, "insert round of "+round.job, err)
 	}
 

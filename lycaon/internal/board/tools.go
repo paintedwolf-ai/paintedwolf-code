@@ -75,7 +75,9 @@ func RegisterBoardTools(reg *tools.DefaultRegistry, deps ToolDeps) error {
 			packboard.EnrichSnapshotChangedSummaries(snap, deps.ChangedSummary)
 		}
 		if deps.OverlayMergePlan != nil {
-			packboard.EnrichSnapshotOverlay(ctx, sessionID, snap, nil, deps.OverlayMergePlan)
+			if err := packboard.EnrichSnapshotOverlay(ctx, sessionID, snap, nil, deps.OverlayMergePlan); err != nil {
+				return "", err
+			}
 		}
 		view := BuildBoardView(snap, sessionID, level, time.Now().UTC())
 		if packboard.ReservationsUnread(*snap) {
