@@ -165,7 +165,9 @@ func (reader Reader) fromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 		task.MergeStatus, task.MergeStatusUnreadable = "", true
 	}
 	var failure api.WorkerFailure
-	if err := db.UnmarshalJSON(r.FailureJson, &failure); err == nil && r.FailureJson.Valid && r.FailureJson.String != "" && r.FailureJson.String != "null" {
+	if err := db.UnmarshalJSON(r.FailureJson, &failure); err != nil {
+		damage = append(damage, fmt.Errorf("read the failure of job %s: %w", r.ID, err))
+	} else if r.FailureJson.Valid && r.FailureJson.String != "" && r.FailureJson.String != "null" {
 		task.Failure = &failure
 	}
 	if err := reader.resolveWorkerWorkspace(r, &task); err != nil {

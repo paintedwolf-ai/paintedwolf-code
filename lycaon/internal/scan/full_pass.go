@@ -715,7 +715,7 @@ func (s *FullPassStore) PassScans(ctx context.Context, passID string) ([]api.Cod
 	return out, err
 }
 
-func summaryScanFromRow(r db.CodeScans, passID string) api.CodeScan {
+func summaryScanFromRow(r db.CodeScans, passID string) (api.CodeScan, error) {
 	scan := api.CodeScan{
 		ID:                r.ID,
 		AssessmentID:      passID,
@@ -732,28 +732,26 @@ func summaryScanFromRow(r db.CodeScans, passID string) api.CodeScan {
 			Attempt:    int(r.Attempt),
 		},
 	}
-	if t, err := db.ParseTime(r.CreatedAt); err == nil {
-		scan.CreatedAt = t
+	var dates [3]error
+	scan.CreatedAt, dates[0] = db.ParseTime(r.CreatedAt)
+	scan.StartedAt, dates[1] = db.TimePtrFromNull(r.StartedAt)
+	scan.CompletedAt, dates[2] = db.TimePtrFromNull(r.CompletedAt)
+	if err := errors.Join(dates[:]...); err != nil {
+		return api.CodeScan{}, fmt.Errorf("read scan %s: %w", r.ID, err)
 	}
-	if r.StartedAt.Valid {
-		if t, err := db.ParseTime(r.StartedAt.String); err == nil {
-			scan.StartedAt = &t
-		}
-	}
-	if r.CompletedAt.Valid {
-		if t, err := db.ParseTime(r.CompletedAt.String); err == nil {
-			scan.CompletedAt = &t
-		}
-	}
-	return scan
+	return scan, nil
 }
 
-func summaryScansFromRows(passID string, rows []db.CodeScans) []api.CodeScan {
+func summaryScansFromRows(passID string, rows []db.CodeScans) ([]api.CodeScan, error) {
 	out := make([]api.CodeScan, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, summaryScanFromRow(row, passID))
+		scan, err := summaryScanFromRow(row, passID)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, scan)
 	}
-	return out
+	return out, nil
 }
 
 func hydratePassScanRows(ctx context.Context, qtx *db.Queries, passID string, rows []db.CodeScans, hydrateFindings bool) ([]api.CodeScan, error) {

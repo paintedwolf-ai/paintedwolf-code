@@ -249,7 +249,7 @@ func (s Source) listed(ctx context.Context, actor workerrecords.Actor, w workerr
 
 // unreadableRow keeps the place of a worker whose stored values are damaged.
 func unreadableRow(w workerrecords.Worker) Row {
-	view := workerstate.Derive(workerstate.Facts{Recovery: workerstate.RecordUnavailable})
+	view := workerstate.Recovering()
 	return Row{
 		WorkerID: w.ID, ChildSessionID: w.ChildSessionID, Name: w.Name, Agent: w.AgentType, ScopeMode: w.ScopeMode,
 		State: view.State, Reason: view.Reason, StateLabel: stateLabel(view.State, view.Reason),
