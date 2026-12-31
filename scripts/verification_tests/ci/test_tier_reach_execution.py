@@ -557,6 +557,7 @@ class TierReachTests(unittest.TestCase):
             func TestRestartsItself(t *testing.T) {
             	if report := os.Getenv(reportEnv); report != "" {
             		t.Run("report", func(t *testing.T) {})
+            		return
             	}
             	if _, cell := os.LookupEnv("EXAMPLE_CELL"); cell {
             		t.Run("cell", func(t *testing.T) {})
