@@ -115,6 +115,16 @@ func TestCitationSurfacesAgreeInvariant(t *testing.T) {
 		Body:       []string{"status_code: 1", "FAIL: unit_x"},
 	}})
 
+	numberedPart := func(handle string, start int) evidence.Record {
+		numbered := fmt.Sprintf("%d\tpart starts\n%d\tpart ends\n%d\t", start, start+1, start+2)
+		part, err := evidence.ConfirmNumberedWindow("src/parts.go", numbered, "resp-"+handle, "deliv-"+handle)
+		testutil.FailErr(t, "ConfirmNumberedWindow", err)
+		rec := part.Record()
+		rec.Handle = handle
+		return rec
+	}
+	partsLedger := evidence.AssembleLedger([]evidence.Record{numberedPart("read#1", 1), numberedPart("read#2", 121)})
+
 	type agreementCase struct {
 		name         string
 		ev           evidence.Ledger
@@ -175,6 +185,18 @@ func TestCitationSurfacesAgreeInvariant(t *testing.T) {
 			cite:         surfaceCitation{Handle: "read#99"},
 			wantGrounded: false,
 		},
+	}
+
+	// A path alone names a file: having observed any of it suffices, and nothing less.
+	for name, tc := range map[string]struct {
+		path string
+		want bool
+	}{
+		"path_read_in_parts":    {"src/parts.go", true},
+		"path_never_read":       {"src/never_read.go", false},
+		"folder_of_a_read_path": {"src", false},
+	} {
+		cases = append(cases, agreementCase{name: name, ev: partsLedger, cite: surfaceCitation{Path: tc.path}, wantGrounded: tc.want})
 	}
 
 	// Deterministic generated cases over varied paths, lines, and excerpts.

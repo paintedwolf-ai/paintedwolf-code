@@ -56,8 +56,15 @@ func ExcerptVerifiesRange(rec Record, path, excerpt string, start, end int) bool
 // UnionObserved reports whether the records together cover every line of the range
 // for path. Each contributes the lines it showed numbered; a gap between them fails.
 func UnionObserved(records []Record, path string, start, end int) bool {
+	run, ok := LongestObservedRun(records, path, start, end)
+	return ok && run.Start == start && run.End == end
+}
+
+// LongestObservedRun is the longest unbroken part of the range for path that the
+// records together showed numbered, the first one of several.
+func LongestObservedRun(records []Record, path string, start, end int) (LineRange, bool) {
 	if start <= 0 || end < start {
-		return false
+		return LineRange{}, false
 	}
 	var observed []LineRange
 	for _, rec := range records {
@@ -65,7 +72,14 @@ func UnionObserved(records []Record, path string, start, end int) bool {
 			observed = append(observed, observedLines(rec, path)...)
 		}
 	}
-	return LineRangesCover(observed, []LineRange{{Start: start, End: end}})
+	var longest LineRange
+	for _, run := range mergeLineRanges(observed) {
+		run.Start, run.End = max(run.Start, start), min(run.End, end)
+		if run.Start <= run.End && (longest.Start == 0 || run.End-run.Start > longest.End-longest.Start) {
+			longest = run
+		}
+	}
+	return longest, longest.Start > 0
 }
 
 // observedLines lists the lines a record observed for path.

@@ -28,7 +28,7 @@ Tool receipts, the delegation ledger, source verification, citation evaluation, 
 
 ## Verifiable citations
 
-A citation names enough structure to resolve one observation: a handle, a path with a line or excerpt, an observed URL, or a present artifact id. A bare path names a file, not a claim; a bare handle suffices for a listing, command result, or scan artifact.
+A citation names enough structure to resolve one observation: a handle, a path with a line or excerpt, an observed URL, or a present artifact id. A bare path names a file, not a claim: on every surface it resolves to the newest current observation of any part of that file, and an unread path to nothing. A bare handle suffices for a listing, command result, or scan artifact.
 
 Resolution yields one of five verdicts (`internal/evidence/resolve.go`). **Matched**: claim and observation agree directly. **Traced**: the reference reaches the observation without a quoted excerpt, or a coordinate falls in a delivered range whose numbers the reader counted. **Bound**: the exact resolver bounced the citation, but exactly one record satisfies every structured field, so the host adopts its handle. **Ambiguous**: several records fit. **Unverifiable**: none does. The first three are grounded. Binding saves repair on correct citations that miss an exact match; ambiguity stays a verdict because picking one record would manufacture provenance.
 
@@ -48,7 +48,7 @@ Notes and closeouts read as plain prose: presentation hides handles, job ids, an
 
 **Host attachment.** Missing citations never force another turn. The host keeps the answer and attaches a bounded set of recorded references, labelled **Host-added (observed)**. Unobserved references cannot enter that set, and an empty ledger never produces invented sources.
 
-**Citation repair.** When supplied references fail, the host pins the narrative, keeps valid citations, and asks only for corrected ones. A repair applies whole or not at all, and a changed narrative is refused. Choices come from the rejected citation's structured fields, never from guessing intent, and a missing handle never makes the host repeat an effect. When repair is exhausted, the host keeps the report with the references it can resolve; rejected references never become matched citations.
+**Citation repair.** When supplied references fail, the host pins the narrative, keeps valid citations, and asks only for corrected ones. A repair applies whole or not at all, and a changed narrative is refused; a reference is never narrative, however it is spelled. An offered replacement keeps the cited lines that were observed. Choices come from the rejected citation's structured fields, never from guessing intent, and a missing handle never makes the host repeat an effect. When repair is exhausted, the host keeps the report with the references it can resolve; rejected references never become matched citations.
 
 **Reading the report.** On a workflow's report phase, a closing top-level `json` fence is the report document, read strictly against its declared type with every misfit named by path. Report fields are conclusions, not references, so document repair has its own budget, and a document still refused is stored with its defects, never as accepted ([Workflows § Reports](workflows.md#reports)).
 

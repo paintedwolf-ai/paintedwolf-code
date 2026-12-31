@@ -44,7 +44,7 @@ func classifyCloseoutFinding(roots evidence.CitationRoots, finding WorkerFinding
 		return closeoutFindingOutcome{class: closeoutCitationUnverifiable, offender: formatFindingOffender(finding)}
 	}
 	if handle == "" && path != "" && line <= 0 && excerpt == "" {
-		return classifyBareCloseoutPath(roots, finding, ev, path)
+		return classifyBarePath(roots, finding, ev, path)
 	}
 	// Bare handles still require ledger membership.
 	if line <= 0 && excerpt == "" {
@@ -74,8 +74,18 @@ func classifyCloseoutFinding(roots evidence.CitationRoots, finding WorkerFinding
 	return outcome
 }
 
-func classifyBareCloseoutPath(roots evidence.CitationRoots, finding WorkerFindingInput, ev evidence.Ledger, path string) closeoutFindingOutcome {
+// classifyBarePath decides a citation that names a file and nothing in it. An
+// observation of the file's content stands behind it; a listing proves only that the
+// file exists.
+func classifyBarePath(roots evidence.CitationRoots, finding WorkerFindingInput, ev evidence.Ledger, path string) closeoutFindingOutcome {
+	res := evidence.Resolve(roots, evidence.Triple{Path: path}, ev, "")
+	rec, _ := evidence.ResolveHandle(ev, res.Handle)
 	switch {
+	case res.Verdict.Grounded() && !rec.Survey:
+		return closeoutFindingOutcome{class: closeoutCitationGrounded, resolution: res, resolved: true}
+	case res.Verdict.Grounded():
+		res.Handle = ""
+		return closeoutFindingOutcome{class: closeoutCitationSurvey, offender: path, resolution: res, resolved: true}
 	case citationResolvesToSurveyRecord(roots, finding, ev):
 		return closeoutFindingOutcome{class: closeoutCitationSurvey, offender: path}
 	case citationWasObserved(roots, finding, ev):

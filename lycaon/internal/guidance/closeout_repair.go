@@ -134,8 +134,8 @@ func citationTargetsUnavailableBody(ev evidence.Ledger, citation citationmd.Cita
 }
 
 // citationRepairOffer names a replacement the model can actually send for a refused
-// coordinate: the path form when the path's numbered records cover the lines, and
-// otherwise the bare handle of its newest record. A coordinate on a worker's record may
+// coordinate: the path form with the cited lines the path's numbered records showed,
+// and when they showed none of them the bare handle of its newest record. A coordinate on a worker's record may
 // have no other repair, since nothing lets the coordinator re-read for that worker.
 func citationRepairOffer(roots evidence.CitationRoots, ev evidence.Ledger, citation citationmd.Citation) map[string]any {
 	if citation.Line <= 0 && citation.Path == "" {
@@ -172,8 +172,8 @@ func citationRepairOffer(roots evidence.CitationRoots, ev evidence.Ledger, citat
 			newest = handles[i]
 		}
 	}
-	if citation.Line > 0 && evidence.UnionObserved(active, path, citation.Line, end) {
-		return map[string]any{"use": citationmd.Citation{Path: path, Line: citation.Line, EndLine: citation.EndLine}.Token()}
+	if run, ok := evidence.LongestObservedRun(active, path, citation.Line, end); ok {
+		return map[string]any{"use": citationmd.Citation{Path: path, Line: run.Start, EndLine: run.End}.Token()}
 	}
 	if newest == "" && known && cited.SupersededBy == "" && !cited.IsGate() && !cited.Survey && !ev.BodyUnavailable(citation.Handle) {
 		newest = citation.Handle
