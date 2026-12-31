@@ -4,6 +4,7 @@ import { dependenciesAccepted, updateDependencies } from "./document-causality.t
 import { documentChangeHighlights } from "./document-change-highlights.ts";
 import * as Y from "yjs";
 import { documentPresence } from "./document-presence.ts";
+import { DocumentPresenceDelivery } from "./document-presence-delivery.ts";
 import { documentAgentPresence } from "./document-agent-presence.ts";
 import { DocumentFormatQueue, type DocumentFormat } from "./document-format.ts";
 import { DocumentHistory } from "../history/document-history.ts";
@@ -11,13 +12,13 @@ import { documentReplacementChanges } from "./document-replacement-changes.ts";
 import { documentEditorBinding, documentDeltaChanges, documentSynchronization, synchronizeEditor } from "./document-editor-binding.ts";
 import { isolateHistory } from "@codemirror/commands";
 import type { EditorView } from "@codemirror/view";
-import { ChangeSet, EditorState, Transaction, type ChangeSpec, type EditorSelection, type Extension } from "@codemirror/state";
+import { ChangeSet, EditorState, Transaction, type ChangeSpec, type Extension } from "@codemirror/state";
 import { DocumentByteBudget } from "./document-size.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import { isApiErrorCodeDocumentUpdateRefusal } from "../../api/vocab-groups.generated.ts";
 import { BackendTransportError, isBackendUnreachableError } from "../../platform/connection/request-connectivity.ts";
-import type { EditorDocument, EditorDocumentEvent, EditorReplicaFrame, EditorPresenceRange, RetainedReplica } from "../../api/types.ts";
+import type { EditorDocument, EditorDocumentEvent, EditorReplicaFrame, RetainedReplica } from "../../api/types.ts";
 import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 import { clientIdentity } from "../../platform/connection/client-identity.ts";
 import {
@@ -28,8 +29,8 @@ import {
   CHECKPOINT_BYTES, CHECKPOINT_IDLE_MS, EPOCH_REFUSAL, HUMAN_COMMAND, LOCAL,
   MAX_PENDING_ENCODED_BYTES, RECOVERED_LOCAL, REMOTE, SEND_DELAY_MS,
   buildRefusalCommitPlan, clearReplicaTimers, decodeDocumentState, estimateReplicaBytes,
-  normalizeAcceptedDocument, refusalMessage, remainingRefusedRecordIds, retainedCheckpointIdentity,
-  selectForeignOutboxRemovals, selectRefusedPendingUpdates,
+  mergePendingUpdates, normalizeAcceptedDocument, refusalMessage, retainedCheckpointIdentity, retireForeignRefusals,
+  selectRefusedPendingUpdates,
   type DocumentAuthorContext, type ReplicaStatus, type UnreadableOutboxEntry,
 } from "./document-replica-helpers.ts";
 
@@ -82,11 +83,8 @@ export class DocumentReplica {
   private coveredSequence = 0;
   private readonly deliveryBoundaries = new Map<symbol, number>();
   private readonly observers = new Set<() => void>();
-  private heartbeat: ReturnType<typeof setInterval> | undefined;
-  private presenceTimer: ReturnType<typeof setTimeout> | undefined;
-  private presenceDelivery: Promise<void> | undefined;
-  private presenceAgain = false;
-  private selection: { ranges: EditorPresenceRange[]; main: number } = { ranges: [], main: 0 };
+  /** What other windows see of this window's selection. */
+  readonly presence: DocumentPresenceDelivery;
   private readonly retiredRecords = new Map<string, PendingDocumentUpdate>();
   private readonly refusedRecords = new Map<string, PendingDocumentUpdate>();
   private readonly reportedUnreadableRecords = new Set<string>();
@@ -112,6 +110,14 @@ export class DocumentReplica {
     this.confirmedSnapshot = this.accepted;
     this.outbox = outbox;
     this.formats = new DocumentFormatQueue(outbox);
+    this.presence = new DocumentPresenceDelivery({
+      client,
+      text: () => this.text,
+      address: () => ({ projectId: this.accepted.project_id, documentId: this.accepted.id, clientId: this.clientId, incarnation: this.incarnation }),
+      stopped: () => this.stopped,
+      closing: () => this.closure !== undefined,
+      synchronize: () => this.synchronize(),
+    });
   }
 
   async initialize(recovered?: OutboxRecord[], offline = false): Promise<void> {
@@ -181,7 +187,7 @@ export class DocumentReplica {
     }
     this.doc.on("update", this.onUpdate);
     this.ready = true;
-    this.heartbeat = setInterval(() => this.sendPresence(), 25_000);
+    this.presence.start();
     this.notify();
     if (offline) this.scheduleRecovery();
     else if (this.pendingCount > 0) this.scheduleDelivery();
@@ -205,54 +211,6 @@ export class DocumentReplica {
     if (!this.ready || this.stopped) return;
     this.changed(this);
     for (const observer of this.observers) observer();
-  }
-
-  publishPresence(selection: EditorSelection): void {
-    if (this.stopped) return;
-    const encode = (position: number) => encodeUpdate(Y.encodeRelativePosition(Y.createRelativePositionFromTypeIndex(this.text, position)));
-    const ranges = selection.ranges.length <= 256 ? selection.ranges : [selection.main];
-    this.selection = { ranges: ranges.map(range => ({ anchor: encode(range.anchor), head: encode(range.head) })),
-      main: ranges.length === selection.ranges.length ? selection.mainIndex : 0 };
-    if (this.presenceTimer) return;
-    this.presenceTimer = setTimeout(() => {
-      this.presenceTimer = undefined;
-      this.sendPresence();
-    }, 75);
-  }
-
-  clearPresence(): void {
-    clearTimeout(this.presenceTimer);
-    this.presenceTimer = undefined;
-    this.selection = { ranges: [], main: 0 };
-    this.sendPresence();
-  }
-
-  private sendPresence(): void {
-    if (this.closure || this.stopped) return;
-    this.presenceAgain = true;
-    if (this.presenceDelivery) return;
-    this.presenceDelivery = this.deliverPresence().finally(() => {
-      this.presenceDelivery = undefined;
-      if (this.presenceAgain) this.sendPresence();
-    });
-  }
-
-  private async deliverPresence(): Promise<void> {
-    while (this.presenceAgain && !this.closure && !this.stopped) {
-      this.presenceAgain = false;
-      const client = this.client();
-      if (!client) return;
-      const publish = () => client.publishEditorDocumentPresence(this.accepted.project_id, this.accepted.id,
-        { client_id: this.clientId, incarnation: this.incarnation, ...this.selection });
-      try { await publish(); }
-      catch (error) {
-        if (!(error instanceof LycaonApiError) || error.code !== API_ERROR_CODE.EDITOR_REPLICA_IDENTITY) continue;
-        try {
-          await this.synchronize();
-          if (!this.closure && !this.stopped) await publish();
-        } catch { /* The heartbeat retries after connectivity recovers. */ }
-      }
-    }
   }
 
   private persist(run: () => Promise<void>): Promise<void> {
@@ -373,22 +331,7 @@ export class DocumentReplica {
     }
     if (records.length < 2) return;
     records.reverse();
-    const latest = records[records.length - 1]!;
-    const mergedOperationIds = [...new Set(
-      records.flatMap((record) =>
-        record.mergedOperationIds?.length
-          ? [record.operationId, ...record.mergedOperationIds]
-          : [record.operationId],
-      ),
-    )];
-    const mergedEditCount = records.reduce((sum, record) => sum + (record.mergedEditCount ?? 1), 0);
-    const merged: PendingDocumentUpdate = {
-      ...latest,
-      operationId: crypto.randomUUID(),
-      mergedOperationIds,
-      mergedEditCount,
-      update: encodeUpdate(Y.mergeUpdates(records.map((record) => decodeUpdate(record.update)))),
-    };
+    const merged = mergePendingUpdates(records);
     this.records.set(merged.operationId, merged);
     this.unpreserved.set(merged.operationId, merged);
     for (const record of records) {
@@ -803,45 +746,9 @@ export class DocumentReplica {
     }
   }
 
-  private async retireForeignRefusals(): Promise<{ hasForeignRemovals: boolean; complete: boolean }> {
-    if (this.refusedRecords.size === 0) {
-      return { hasForeignRemovals: false, complete: true };
-    }
-    let hasForeignRemovals = false;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      const stored = await this.outbox.read(this.accepted.id);
-      const { removals: foreignRemovals, unreadable } = selectForeignOutboxRemovals(
-        stored,
-        this.clientId,
-        this.refusedRecords,
-        this.records,
-      );
-      this.reportUnreadableOnce(unreadable);
-      if (foreignRemovals.length === 0) {
-        this.refusedRecords.clear();
-        return { hasForeignRemovals, complete: true };
-      }
-      hasForeignRemovals = true;
-      const survivingCount = await this.outbox.retireUnchanged(this.accepted.id, foreignRemovals);
-      if (survivingCount === 0) {
-        this.refusedRecords.clear();
-        return { hasForeignRemovals, complete: true };
-      }
-      const after = await this.outbox.read(this.accepted.id);
-      const stillNeeded = remainingRefusedRecordIds(
-        after,
-        this.clientId,
-        this.refusedRecords,
-        this.records,
-      );
-      for (const opId of [...this.refusedRecords.keys()]) {
-        if (!stillNeeded.has(opId)) this.refusedRecords.delete(opId);
-      }
-      if (this.refusedRecords.size === 0) {
-        return { hasForeignRemovals, complete: true };
-      }
-    }
-    return { hasForeignRemovals, complete: false };
+  private retireForeignRefusals(): Promise<{ hasForeignRemovals: boolean; complete: boolean }> {
+    return retireForeignRefusals({ outbox: this.outbox, documentId: this.accepted.id, clientId: this.clientId,
+      refused: this.refusedRecords, pending: this.records, unreadable: (entries) => this.reportUnreadableOnce(entries) });
   }
 
   /**
@@ -1036,9 +943,9 @@ export class DocumentReplica {
     }
     this.stopped = true;
     clearReplicaTimers({
-      preservation: this.preservationTimer, send: this.timer, checkpoint: this.checkpointTimer,
-      presence: this.presenceTimer, recovery: this.recoveryTimer, heartbeat: this.heartbeat,
+      preservation: this.preservationTimer, send: this.timer, checkpoint: this.checkpointTimer, recovery: this.recoveryTimer,
     });
+    this.presence.stop();
     this.observers.clear();
     this.doc.off("update", this.onUpdate);
     const client = this.client();
@@ -1051,8 +958,8 @@ export class DocumentReplica {
       this.doc.destroy();
       this.confirmed.destroy();
     };
-    if (this.delivery || this.synchronization || this.presenceDelivery || this.recovery) {
-      await Promise.allSettled([this.delivery, this.synchronization, this.presenceDelivery, this.recovery]);
+    if (this.delivery || this.synchronization || this.presence.delivery || this.recovery) {
+      await Promise.allSettled([this.delivery, this.synchronization, this.presence.delivery, this.recovery]);
     }
     release();
     return true;
