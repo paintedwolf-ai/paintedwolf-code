@@ -1,4 +1,4 @@
-package app
+package watchqueries
 
 import (
 	"context"
@@ -26,15 +26,15 @@ const (
 
 var errWatchEventsClosed = errors.New("watch event subscription closed")
 
-// watchQueries runs the watched queries of all sessions: it carries committed
+// Queries runs the watched queries of all sessions: it carries committed
 // revisions and observed events to the query engine and steps it when a
 // deadline or a retry is due.
-type watchQueries struct {
+type Queries struct {
 	engine     *queryengine.Engine
 	store      *queryengine.SQLStore
-	evaluator  *appWatchQueryEvaluator
+	evaluator  *evaluator
 	arbiter    *queryengine.SQLDeliveryArbiter
-	recipients *watchRecipients
+	recipients *Recipients
 	hub        events.ReplayHub
 	wake       chan struct{}
 	sequence   int64
@@ -51,18 +51,18 @@ type watchQueries struct {
 
 // Committed notes a commit to a managed database. It never waits, because the
 // writer is still running.
-func (p *watchQueries) Committed(commit workspace.Commit) {
+func (p *Queries) Committed(commit workspace.Commit) {
 	p.mu.Lock()
 	if !slices.Contains(p.commits, commit) {
 		p.commits = append(p.commits, commit)
 	}
 	p.mu.Unlock()
-	p.signal()
+	p.Wake()
 }
 
 // Noticed notes a change to followed files. It never waits, because every
 // notice passes through its caller.
-func (p *watchQueries) Noticed(parts []observedStore) {
+func (p *Queries) Noticed(parts []observedStore) {
 	p.mu.Lock()
 	for _, part := range parts {
 		if !slices.Contains(p.noticed, part) {
@@ -70,10 +70,10 @@ func (p *watchQueries) Noticed(parts []observedStore) {
 		}
 	}
 	p.mu.Unlock()
-	p.signal()
+	p.Wake()
 }
 
-func (p *watchQueries) signalNoted() {
+func (p *Queries) signalNoted() {
 	p.mu.Lock()
 	commits, noticed := p.commits, p.noticed
 	p.commits, p.noticed = nil, nil
@@ -89,7 +89,8 @@ func (p *watchQueries) signalNoted() {
 	}
 }
 
-func (q *watchQueries) signal() {
+// Wake makes the runner look for work.
+func (q *Queries) Wake() {
 	select {
 	case q.wake <- struct{}{}:
 	default:
@@ -98,7 +99,7 @@ func (q *watchQueries) signal() {
 
 // Run steps the engine until ctx ends. A lost event subscription ends the run;
 // the next one counts every observed store as changed, since events were missed.
-func (q *watchQueries) Run(ctx context.Context) error {
+func (q *Queries) Run(ctx context.Context) error {
 	ctx, stop := context.WithCancel(ctx)
 	q.followed, q.drafts = map[string]func(){}, map[string]draftState{}
 	defer q.releaseProjects()
@@ -155,7 +156,7 @@ func (q *watchQueries) Run(ctx context.Context) error {
 	}
 }
 
-func (p *watchQueries) observe(stores []string, scopes []observedStore) {
+func (p *Queries) observe(stores []string, scopes []observedStore) {
 	p.sequence++
 	for _, store := range stores {
 		for _, part := range scopes {
@@ -167,7 +168,7 @@ func (p *watchQueries) observe(stores []string, scopes []observedStore) {
 
 // forgetDeleted drops what the engine holds for a deleted session. A missed
 // event leaves subscriptions that the store ends at their next write.
-func (q *watchQueries) forgetDeleted(event wire.EventEnvelope) {
+func (q *Queries) forgetDeleted(event wire.EventEnvelope) {
 	if event.Topic != wire.EventTopicSession {
 		return
 	}
@@ -179,12 +180,12 @@ func (q *watchQueries) forgetDeleted(event wire.EventEnvelope) {
 	q.arbiter.ForgetSession(session.ID)
 }
 
-func (q *watchQueries) step(ctx context.Context) {
+func (q *Queries) step(ctx context.Context) {
 	q.engine.StepDueDeadlines(ctx)
 	q.engine.StartEvaluations(ctx, &q.running)
 }
 
-func (q *watchQueries) drainAndStep(ctx context.Context) error {
+func (q *Queries) drainAndStep(ctx context.Context) error {
 	q.signalNoted()
 	for {
 		rows, err := q.store.DrainWakeWork(ctx, watchQueryWakeBatch)

@@ -91,6 +91,12 @@ var identityTables = []string{"sessions", "projects", "project_roots"}
 // is there before the turn, whose own table is declared.
 const openingMessages = "messages"
 
+func subscribableRelations() []recordrelations.Relation {
+	return slices.DeleteFunc(recordrelations.All(), func(relation recordrelations.Relation) bool {
+		return relation.Watch == nil || relation.Watch.UnwatchableReason != ""
+	})
+}
+
 // A watch wakes for the tables its relation declares, so a relation's reader
 // may read no other host table: a change there would leave the watch showing
 // rows that an ordinary query no longer returns.

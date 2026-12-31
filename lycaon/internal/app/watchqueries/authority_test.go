@@ -1,4 +1,4 @@
-package app
+package watchqueries
 
 import (
 	"context"
@@ -9,8 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/app/configuration"
-	"github.com/lycaon/lycaon/internal/app/deviceidentity"
 	"github.com/lycaon/lycaon/internal/app/execution"
 	"github.com/lycaon/lycaon/internal/app/persistence"
 	"github.com/lycaon/lycaon/internal/app/security"
@@ -21,7 +19,6 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
-	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/sqlshape"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -30,6 +27,14 @@ import (
 	"github.com/lycaon/lycaon/internal/watch/queryengine"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
+
+// owners are the parts of the application that a recipient's rights come from.
+type owners struct {
+	storage   persistence.Runtime
+	sessions  *appsessions.Runtime
+	execution execution.Runtime
+	security  *security.Runtime
+}
 
 // Authority is re-read at every disclosure: a narrowed grant changes the
 // fingerprint, a missing owner is an outage, and a deleted session is revoked.
@@ -72,15 +77,12 @@ func TestWatchRouteFollowsLiveAuthority(t *testing.T) {
 		return []sandbox.ToolProfile{liveProfile}
 	})
 
-	recipients := func(b *serveBuilder) *watchRecipients {
-		return newWatchRecipients(&b.storage, b.sessions, b.execution, b.security, nil)
+	recipients := func(b *owners) *Recipients {
+		return NewRecipients(&b.storage, b.sessions, b.execution, b.security, nil)
 	}
-	b := &serveBuilder{
-		startup:   startupBootstrap{ctx: ctx},
+	b := &owners{
 		sessions:  &appsessions.Runtime{},
 		storage:   persistence.Runtime{Database: store, Sessions: sessions, Projects: projects},
-		identity:  deviceidentity.Credentials{Token: "tok"},
-		settings:  configuration.Runtime{SessionLimits: settings.DefaultSessionLimits()},
 		security:  &security.Runtime{Matcher: nil},
 		execution: execution.Runtime{Host: &toolhost.Runtime{Boundary: boundary}},
 	}
@@ -134,7 +136,7 @@ func TestWatchRouteFollowsLiveAuthority(t *testing.T) {
 	if err != nil || live2.VisibilityFingerprint == live1.VisibilityFingerprint {
 		t.Fatalf("expected same-ID profile grant narrowing to change VisibilityFingerprint: err=%v", err)
 	}
-	eval := newAppWatchQueryEvaluator(appWatchEvaluatorConfig{
+	eval := newEvaluator(evaluatorConfig{
 		hostDB: store,
 		liveResolve: func(ctx context.Context, sub *queryengine.Subscription) (queryengine.RouteContext, error) {
 			return recipients(b).route(ctx, sub.Route)

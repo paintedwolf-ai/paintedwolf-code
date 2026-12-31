@@ -174,11 +174,11 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 		}
 	case MergeProgram:
 		o.Facts = o.Facts.Merge(child.Facts)
-		o.CommandStarted = o.CommandStarted || child.CommandStarted
+		o.Command.Started = o.Command.Started || child.Command.Started
 		o.ShownFires = append(o.ShownFires, child.ShownFires...)
 		child.ShownFires = nil
-		if child.CommandDeliveryReject != nil {
-			o.CommandDeliveryReject = child.CommandDeliveryReject
+		if child.Command.DeliveryReject != nil {
+			o.Command.DeliveryReject = child.Command.DeliveryReject
 		}
 	}
 }

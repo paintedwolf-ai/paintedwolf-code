@@ -1,4 +1,4 @@
-package app
+package watchqueries
 
 import (
 	"context"
@@ -84,7 +84,7 @@ func TestWatchedScansReachTheProjectsOfTheirFolder(t *testing.T) {
 		{ID: "both", Roots: []project.Root{shared, second, outside}},
 		{ID: "apart", Roots: []project.Root{apart, outside}},
 	}
-	pump := &watchQueries{projects: func(context.Context) ([]project.Project, error) { return projects, nil }}
+	pump := &Queries{projects: func(context.Context) ([]project.Project, error) { return projects, nil }}
 	for _, tc := range []struct {
 		row  db.WakeWorkRow
 		want []string

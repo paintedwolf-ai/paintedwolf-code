@@ -1,4 +1,4 @@
-package app
+package watchqueries
 
 import (
 	"context"
@@ -166,7 +166,7 @@ func holdsPath(dir, path string) bool {
 
 // scopes resolves an event's place. Failing to read the projects leaves the
 // place unknown.
-func (p *watchQueries) scopes(ctx context.Context, event wire.EventEnvelope) []observedStore {
+func (p *Queries) scopes(ctx context.Context, event wire.EventEnvelope) []observedStore {
 	place := placeOfEvent(event)
 	if place.project == "" || p.projects == nil {
 		return []observedStore{{}}
@@ -180,7 +180,7 @@ func (p *watchQueries) scopes(ctx context.Context, event wire.EventEnvelope) []o
 
 // byProject turns each row that names a folder into one for every project that
 // can see a change there. A folder whose projects are not known reaches all.
-func (p *watchQueries) byProject(ctx context.Context, rows []db.WakeWorkRow) []db.WakeWorkRow {
+func (p *Queries) byProject(ctx context.Context, rows []db.WakeWorkRow) []db.WakeWorkRow {
 	if p.projects == nil || !slices.ContainsFunc(rows, func(row db.WakeWorkRow) bool { return row.Folder != "" }) {
 		return rows
 	}
@@ -247,7 +247,7 @@ type draftState struct {
 
 // changesDraft reports whether an editor event can change which paths have an
 // unsaved draft. Typing in a draft changes nothing a relation shows.
-func (p *watchQueries) changesDraft(event wire.EventEnvelope) bool {
+func (p *Queries) changesDraft(event wire.EventEnvelope) bool {
 	var document wire.EditorDocumentEvent
 	if json.Unmarshal(event.Data, &document) != nil || document.ID == "" {
 		return true
@@ -267,7 +267,7 @@ func needsWatchedFiles(input sqlshape.RevisionInput) bool {
 // followProjects keeps the files of every project watched whose files or
 // repository a live subscription reads. An idle project is otherwise parked,
 // and its changes would reach nobody.
-func (p *watchQueries) followProjects(ctx context.Context) {
+func (p *Queries) followProjects(ctx context.Context) {
 	if p.follow == nil {
 		return
 	}
@@ -285,7 +285,7 @@ func (p *watchQueries) followProjects(ctx context.Context) {
 	}
 }
 
-func (p *watchQueries) releaseProjects() {
+func (p *Queries) releaseProjects() {
 	for id, release := range p.followed {
 		release()
 		delete(p.followed, id)

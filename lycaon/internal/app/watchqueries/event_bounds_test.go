@@ -1,4 +1,4 @@
-package app
+package watchqueries
 
 import (
 	"fmt"
@@ -42,7 +42,7 @@ func TestWithheldKindsNeitherHideNorInventALoss(t *testing.T) {
 		} {
 			t.Run(withheld+"/"+lost.name, func(t *testing.T) {
 				f := newWatchReadFixture(t, noReaders, everyRecordKind()...)
-				f.tools.Host.BindRecordReadersForReach = newQuestionReadersBinder(f.store)
+				f.tools.Host.BindRecordReadersForReach = bindQuestions(f.store)
 				ctx, session := t.Context(), f.route.SessionID
 				testdbseed.InsertWorkerJob(t, f.store, "job-1", "worker-1")
 				_, err := f.store.ExecContext(ctx, `UPDATE worker_jobs SET parent_session_id = ? WHERE id = 'job-1'`, session)

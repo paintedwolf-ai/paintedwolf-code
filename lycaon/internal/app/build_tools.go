@@ -121,11 +121,11 @@ func (b *serveBuilder) wireCoordinatorRuntime() error {
 	}); err != nil {
 		return fmt.Errorf("watch tools: %w", err)
 	}
-	watchQueryEngine := b.wireWatchQueries()
+	b.wireWatchQueries(watchStore)
 	if watchStore != nil && b.sessions.Manager.Stops != nil {
-		b.sessions.Manager.Stops.SetWatchStop(watchTreeStopAdapter{store: watchStore, queries: watchQueryEngine})
+		b.sessions.Manager.Stops.SetWatchStop(watchTreeStopAdapter{store: watchStore, queries: b.queryEngine()})
 	}
-	if err := b.wireWaitRecovery(subscriptions, waitStore, watchQueryEngine); err != nil {
+	if err := b.wireWaitRecovery(subscriptions, waitStore); err != nil {
 		return err
 	}
 	b.wireCacheRefresh()

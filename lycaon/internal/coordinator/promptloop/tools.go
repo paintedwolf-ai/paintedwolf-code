@@ -366,8 +366,8 @@ func (l *toolInvocations) executeToolCall(
 func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session, run completedToolRun) (result toolInvocation) {
 	ownerInvoked := run.toolCtx.Effects.Out != nil && run.toolCtx.Effects.Out.OwnerInvoked
 	captures := toolCapturesFrom(run.toolCtx.Effects.Out)
-	if out := run.toolCtx.Effects.Out; run.runErr == nil && out != nil && out.CommandDeliveryReject != nil {
-		reject := out.CommandDeliveryReject
+	if out := run.toolCtx.Effects.Out; run.runErr == nil && out != nil && out.Command.DeliveryReject != nil {
+		reject := out.Command.DeliveryReject
 		run.runErr = l.toolReject(reject.Code, reject.Data).WithCause(reject)
 	}
 	toolContent := run.output
@@ -466,7 +466,7 @@ func toolCapturesFrom(out *tools.ToolInvocationOut) toolCaptures {
 		ownerRef:                 out.OwnerRef, fileEdits: out.FileEdits, fileEditsOmitted: out.OmittedEdits.Count, visual: out.Visual,
 		externalAccess: out.ExternalAccess,
 		skill:          out.Skill, process: out.Process, verdict: out.Verdict,
-		commandProgram: out.CommandProgram, pythonReceiptID: out.PythonReceiptID, commandStarted: out.CommandStarted,
+		commandProgram: out.CommandProgram, pythonReceiptID: out.PythonReceiptID, commandStarted: out.Command.Started,
 		sourceDeliveries: append([]tools.SourceDeliveryTag(nil), out.SourceDeliveries...),
 		shownEnds:        slices.Concat(out.ShownEnds, tools.FireEnds(out.ShownFires)),
 		sourceRun:        out.SourceRun, dispatch: out.Dispatch, instruction: out.Instruction, completion: out.Completion,

@@ -1,20 +1,17 @@
-package app
+package watchqueries
 
 import (
 	"context"
 	"fmt"
 	"slices"
 	"sync"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/credentialstore"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/recordrelations"
-	"github.com/lycaon/lycaon/internal/session"
-	"github.com/lycaon/lycaon/internal/session/profiles"
-	sessionstore "github.com/lycaon/lycaon/internal/session/store"
-	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/sqlshape"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/watchcommand"
@@ -23,42 +20,27 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-func (b *serveBuilder) wireWatchQueries() *queryengine.Engine {
-	if b.storage.Database == nil {
-		return nil
-	}
-	var agents profiles.AgentProfileResolver
-	if b.agents.Registry != nil {
-		agents = b.agents.Registry
-	}
-	queries := newWatchQueries(b.storage.Database, b.storage.Directory, newWatchRecipients(&b.storage, b.sessions, b.execution, b.security, agents), b.watchStore())
-	b.watchStore().SetAmbientWakeGate(ambientWakeGate(b.sessions.Manager, b.server.Coordinator.CoordinatorLoop(), queries.arbiter.OwesTurn))
-	if b.execution.Host != nil && b.execution.Host.Commands != nil {
-		b.execution.Host.Commands.SetWatchBuiltins(queries.port)
-		b.execution.Host.Commands.SetProgramMaxSleep(programMaxSleep(b.settings.SessionLimits, b.sessions.Manager, b.storage.Sessions.Sessions))
-	}
-	if b.sessions.Manager.Coordinator.Owed != nil {
-		b.sessions.Manager.Coordinator.Owed.Unread = queries.arbiter.Waiting
-	}
-	if b.events != nil {
-		queries.hub = b.events.Hub
-	}
-	b.storage.SetWatchWakeHintHandler(func([]db.WakeHintEntry) { queries.signal() })
-	b.sessions.Manager.Workspace.OnDatabaseCommit(queries.Committed)
-	if b.storage.Projects != nil {
-		queries.projects = b.storage.Projects.List
-	}
-	queries.follow = b.followProjectFiles
-	b.watchQueries = queries
-	return queries.engine
+// Config names what the queries of all sessions work on.
+type Config struct {
+	Database     *db.Store
+	KeyDirectory string
+	Recipients   *Recipients
+	// Watches starts the turn of a fire, within its wake budget: once the fire is
+	// offered, when a wait that held it ends, and when its subscription starts to
+	// wake.
+	Watches *watch.Store
+	// Hub carries the events of stores that live in memory. Nil has none.
+	Hub      events.ReplayHub
+	Projects func(context.Context) ([]project.Project, error)
+	// Follow keeps a project's files watched until release.
+	Follow func(ctx context.Context, projectID string) (release func())
 }
 
-// newWatchQueries assembles the engine over one database. watches starts the
-// turn of a fire, within its wake budget: once the fire is offered, when a wait
-// that held it ends, and when its subscription starts to wake.
-func newWatchQueries(database *db.Store, keyDirectory string, recipients *watchRecipients, watches *watch.Store) *watchQueries {
+// New assembles the engine over one database.
+func New(cfg Config) *Queries {
 	clock := watch.RealClock{}
 	catalog := newWatchCatalog()
+	database, recipients, watches := cfg.Database, cfg.Recipients, cfg.Watches
 	retained := queryengine.NewSQLRetainedBodyStore(database, clock, recipients.screen)
 	store := queryengine.NewSQLStore(database, retained)
 	arbiter := queryengine.NewSQLDeliveryArbiter(database, retained, func(env queryengine.DeliveryEnvelope) { watches.OfferAmbientWake(env.RecipientSessionID) })
@@ -70,28 +52,37 @@ func newWatchQueries(database *db.Store, keyDirectory string, recipients *watchR
 		}
 		return recipients.route(ctx, sub.Route)
 	}
-	evaluator := newAppWatchQueryEvaluator(appWatchEvaluatorConfig{clock: clock, hostDB: database, catalog: catalog, open: recipients.open, liveResolve: liveRoute})
-	queries := &watchQueries{store: store, evaluator: evaluator, arbiter: arbiter, recipients: recipients, wake: make(chan struct{}, 1)}
-	evaluator.followed.changed = queries.Noticed
+	evaluated := newEvaluator(evaluatorConfig{clock: clock, hostDB: database, catalog: catalog, open: recipients.open, liveResolve: liveRoute})
+	queries := &Queries{
+		store: store, evaluator: evaluated, arbiter: arbiter, recipients: recipients, wake: make(chan struct{}, 1),
+		hub: cfg.Hub, projects: cfg.Projects, follow: cfg.Follow,
+	}
+	evaluated.followed.changed = queries.Noticed
 	queries.engine = queryengine.NewEngine(queryengine.Config{
-		OnScheduled:       queries.signal,
+		OnScheduled:       queries.Wake,
 		OnDeliverWake:     watches.OfferAmbientWake,
 		Clock:             clock,
 		Catalog:           catalog,
-		Evaluator:         evaluator,
-		KeyProvider:       &watchKeys{directory: keyDirectory},
+		Evaluator:         evaluated,
+		KeyProvider:       &watchKeys{directory: cfg.KeyDirectory},
 		Store:             store,
 		Arbiter:           arbiter,
 		LiveRouteResolver: liveRoute,
 	})
-	evaluator.OnObserved(func(part observedStore) {
+	evaluated.OnObserved(func(part observedStore) {
 		queries.engine.SignalAdvance(queryengine.AdvanceEvent{Kind: queryengine.AdvanceObserved, Store: queryengine.StoreKey{Root: part.root, Store: part.store}, ProjectID: part.project, SessionID: part.session})
 	})
 	return queries
 }
 
-// port is what the commands of one program may do with watched queries.
-func (q *watchQueries) port(tc tools.ToolContext) watchcommand.Port {
+// Engine evaluates the queries.
+func (q *Queries) Engine() *queryengine.Engine { return q.engine }
+
+// Arbiter holds the fires that wait to be told.
+func (q *Queries) Arbiter() *queryengine.SQLDeliveryArbiter { return q.arbiter }
+
+// Port is what the commands of one program may do with watched queries.
+func (q *Queries) Port(tc tools.ToolContext) watchcommand.Port {
 	base := routeFromToolContext(tc)
 	return &watchcommand.EnginePort{
 		Engine:  q.engine,
@@ -104,28 +95,6 @@ func (q *watchQueries) port(tc tools.ToolContext) watchcommand.Port {
 		Destination: "session_wake",
 		Shown:       tc.Effects.Out.AddShownFire,
 	}
-}
-
-// programMaxSleep reads how long a session's program may wait. A session that
-// cannot be read has the default limits.
-func programMaxSleep(defaults settings.SessionLimits, manager *session.Host, sessions sessionstore.SessionRepository) func(context.Context, string) time.Duration {
-	return func(ctx context.Context, sessionID string) time.Duration {
-		if sess, err := sessions.Get(ctx, sessionID); err == nil {
-			if limits, err := manager.Limits.Effective(ctx, sess); err == nil {
-				return limits.CoordinatorMaxSleep()
-			}
-		}
-		return defaults.CoordinatorMaxSleep()
-	}
-}
-
-// followProjectFiles keeps a project's files watched until release.
-func (b *serveBuilder) followProjectFiles(ctx context.Context, projectID string) (release func()) {
-	release = b.server.ProjectLiveness.ClaimWorkspace(projectID)
-	if b.server.Server != nil {
-		b.server.Server.Sources.Watch.ScheduleSourceWatch(ctx, projectID)
-	}
-	return release
 }
 
 const (

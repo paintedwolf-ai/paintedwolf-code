@@ -1,4 +1,4 @@
-package app
+package watchqueries
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/questionledgers"
+	"github.com/lycaon/lycaon/internal/questionrelations"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sqlshape"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -27,6 +28,23 @@ type watchEngineFixture struct {
 	fired  []queryengine.DeliveryEnvelope
 }
 
+// bindQuestions binds the question and time readers to one snapshot. No worker
+// works on by itself here, and nothing waits for a person.
+func bindQuestions(store *db.Store) func(*recordrelations.Reach, *recordrelations.Readers) {
+	guards := questionrelations.GuardFacts{
+		WorkerCycleIsIdle:   func(context.Context, *sql.Tx, string) (bool, error) { return true, nil },
+		ResultCarriesOn:     func(context.Context, *sql.Tx, []string) (map[string]bool, error) { return map[string]bool{}, nil },
+		HasPendingUserInput: func(context.Context, *sql.Tx, string) (bool, error) { return false, nil },
+	}
+	return func(reach *recordrelations.Reach, readers *recordrelations.Readers) {
+		questionrelations.BindReaders(readers, func(ctx context.Context, read func(questionrelations.ReaderContext) error) error {
+			return db.InReadSnapshot(ctx, store, func(tx *sql.Tx) error {
+				return read(questionrelations.ReaderContext{Tx: tx, Reach: *reach, Guards: guards, Clock: questionrelations.ClockFrom(ctx)})
+			})
+		})
+	}
+}
+
 func newWatchEngineFixture(t *testing.T) *watchEngineFixture {
 	t.Helper()
 	f := &watchEngineFixture{watchReadFixture: newWatchReadFixture(t, noReaders, everyRecordKind()...)}
@@ -34,7 +52,7 @@ func newWatchEngineFixture(t *testing.T) *watchEngineFixture {
 	for _, kind := range everyRecordKind() {
 		kinds[kind] = true
 	}
-	newQuestionReadersBinder(f.store)(&recordrelations.Reach{
+	bindQuestions(f.store)(&recordrelations.Reach{
 		Kinds: kinds, Topology: recordrelations.Topology{SessionID: f.route.SessionID, RootSessionID: f.route.SessionID},
 	}, f.tools.Host.RecordReaders)
 	f.engine = queryengine.NewEngine(queryengine.Config{

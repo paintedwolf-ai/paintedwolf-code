@@ -1,4 +1,4 @@
-package app
+package watchqueries
 
 import (
 	"context"
@@ -29,9 +29,9 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-// watchRecipients reads who the recipient of a watch is and what it may see now.
+// Recipients reads who the recipient of a watch is and what it may see now.
 // An authority that is nil is an outage: nothing is disclosed without it.
-type watchRecipients struct {
+type Recipients struct {
 	sessions sessionstore.SessionRepository
 	projects *project.SQLRegistry
 	agents   profiles.AgentProfileResolver
@@ -40,8 +40,8 @@ type watchRecipients struct {
 	manager  *session.Host
 }
 
-func newWatchRecipients(storage *persistence.Runtime, sessions *appsessions.Runtime, host execution.Runtime, screening *security.Runtime, agents profiles.AgentProfileResolver) *watchRecipients {
-	recipients := &watchRecipients{projects: storage.Projects, agents: agents}
+func NewRecipients(storage *persistence.Runtime, sessions *appsessions.Runtime, host execution.Runtime, screening *security.Runtime, agents profiles.AgentProfileResolver) *Recipients {
+	recipients := &Recipients{projects: storage.Projects, agents: agents}
 	if storage.Sessions != nil {
 		recipients.sessions = storage.Sessions.Sessions
 	}
@@ -58,7 +58,7 @@ func newWatchRecipients(storage *persistence.Runtime, sessions *appsessions.Runt
 }
 
 // screen redacts what a watch keeps. Without the authority nothing is kept.
-func (r *watchRecipients) screen(ctx context.Context, text string) (string, error) {
+func (r *Recipients) screen(ctx context.Context, text string) (string, error) {
 	if r.matcher == nil {
 		return "", queryengine.ErrScreeningUnavailable
 	}
@@ -69,7 +69,7 @@ func (r *watchRecipients) screen(ctx context.Context, text string) (string, erro
 // profile, workspace, project roots and record rules. An authority that cannot
 // be read is an outage, one that is gone is a revocation, and the stored
 // fingerprint is kept in neither case.
-func (r *watchRecipients) route(ctx context.Context, base queryengine.RouteContext) (queryengine.RouteContext, error) {
+func (r *Recipients) route(ctx context.Context, base queryengine.RouteContext) (queryengine.RouteContext, error) {
 	if base.SessionID == "" || base.OwnerID == "" {
 		return queryengine.RouteContext{}, queryengine.ErrAuthorityRevoked
 	}
@@ -154,7 +154,7 @@ func (r *watchRecipients) route(ctx context.Context, base queryengine.RouteConte
 
 // reach is the decision an ordinary read of the session gets: the profile,
 // including the pinned profile. Without its authority nothing is disclosed.
-func (r *watchRecipients) reach(ctx context.Context, sess *wire.Session, profileID string, route queryengine.RouteContext) (recordrelations.Reach, error) {
+func (r *Recipients) reach(ctx context.Context, sess *wire.Session, profileID string, route queryengine.RouteContext) (recordrelations.Reach, error) {
 	if r.boundary == nil {
 		return recordrelations.Reach{}, fmt.Errorf("%w: records authority unavailable", queryengine.ErrAuthorityOutage)
 	}
@@ -249,7 +249,7 @@ func routeFromToolContext(tc tools.ToolContext) queryengine.RouteContext {
 
 // open builds the recipient's ordinary tool context and read-only
 // broker, so record readers, reach and source views have one assembly.
-func (r *watchRecipients) open(ctx context.Context, route queryengine.RouteContext) (*watchSource, error) {
+func (r *Recipients) open(ctx context.Context, route queryengine.RouteContext) (*watchSource, error) {
 	if r.boundary == nil || r.manager == nil {
 		return nil, fmt.Errorf("%w: database owners unavailable", queryengine.ErrAuthorityOutage)
 	}
@@ -277,7 +277,7 @@ func (r *watchRecipients) open(ctx context.Context, route queryengine.RouteConte
 
 // session reads the recipient, separating a deleted session from a store
 // that cannot answer now.
-func (r *watchRecipients) session(ctx context.Context, sessionID string) (*wire.Session, error) {
+func (r *Recipients) session(ctx context.Context, sessionID string) (*wire.Session, error) {
 	if r.sessions == nil {
 		return nil, fmt.Errorf("%w: session store unavailable", queryengine.ErrAuthorityOutage)
 	}
@@ -291,14 +291,14 @@ func (r *watchRecipients) session(ctx context.Context, sessionID string) (*wire.
 	return sess, nil
 }
 
-func (r *watchRecipients) profile(sess *wire.Session, route queryengine.RouteContext) string {
+func (r *Recipients) profile(sess *wire.Session, route queryengine.RouteContext) string {
 	if sess.AgentType == "" && route.Role != "" {
 		return route.Role
 	}
 	return profiles.ResolveToolProfile(sess, r.agents, "")
 }
 
-func (r *watchRecipients) toolContext(ctx context.Context, sess *wire.Session, route queryengine.RouteContext, profile string) (tools.ToolContext, error) {
+func (r *Recipients) toolContext(ctx context.Context, sess *wire.Session, route queryengine.RouteContext, profile string) (tools.ToolContext, error) {
 	manager := r.manager
 	worker := route.OwnerID != sess.ID
 	if worker {

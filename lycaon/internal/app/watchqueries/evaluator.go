@@ -1,4 +1,4 @@
-package app
+package watchqueries
 
 import (
 	"cmp"
@@ -23,7 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/watch/queryengine"
 )
 
-type appWatchEvaluatorConfig struct {
+type evaluatorConfig struct {
 	clock       watch.Clock
 	hostDB      *db.Store
 	catalog     sqlshape.CatalogView
@@ -31,11 +31,11 @@ type appWatchEvaluatorConfig struct {
 	liveResolve func(ctx context.Context, sub *queryengine.Subscription) (queryengine.RouteContext, error)
 }
 
-// appWatchQueryEvaluator authorizes and evaluates watch statements through the
+// evaluator authorizes and evaluates watch statements through the
 // recipient's ordinary managed read path, and holds the revisions of stores
 // that live in memory.
-type appWatchQueryEvaluator struct {
-	appWatchEvaluatorConfig
+type evaluator struct {
+	evaluatorConfig
 	followed followedPaths
 
 	obsMu        sync.Mutex
@@ -43,18 +43,18 @@ type appWatchQueryEvaluator struct {
 	obsWake      func(observedStore)
 }
 
-var _ queryengine.SourceEvaluator = (*appWatchQueryEvaluator)(nil)
+var _ queryengine.SourceEvaluator = (*evaluator)(nil)
 
-func newAppWatchQueryEvaluator(cfg appWatchEvaluatorConfig) *appWatchQueryEvaluator {
-	return &appWatchQueryEvaluator{
-		appWatchEvaluatorConfig: cfg,
-		obsRevisions:            map[observedStore]int64{},
-		followed:                followedPaths{changed: func([]observedStore) {}, sets: map[string]*pathnotice.Set{}},
+func newEvaluator(cfg evaluatorConfig) *evaluator {
+	return &evaluator{
+		evaluatorConfig: cfg,
+		obsRevisions:    map[observedStore]int64{},
+		followed:        followedPaths{changed: func([]observedStore) {}, sets: map[string]*pathnotice.Set{}},
 	}
 }
 
 // OnObserved sets the callback for an observed store that advanced.
-func (e *appWatchQueryEvaluator) OnObserved(fn func(observedStore)) {
+func (e *evaluator) OnObserved(fn func(observedStore)) {
 	e.obsMu.Lock()
 	e.obsWake = fn
 	e.obsMu.Unlock()
@@ -62,7 +62,7 @@ func (e *appWatchQueryEvaluator) OnObserved(fn func(observedStore)) {
 
 // ObservedStoreAdvanced raises an in-memory store, or a part of it, to a
 // revision.
-func (e *appWatchQueryEvaluator) ObservedStoreAdvanced(part observedStore, revision int64) {
+func (e *evaluator) ObservedStoreAdvanced(part observedStore, revision int64) {
 	e.obsMu.Lock()
 	advanced := revision > e.obsRevisions[part]
 	if advanced {
@@ -76,7 +76,7 @@ func (e *appWatchQueryEvaluator) ObservedStoreAdvanced(part observedStore, revis
 }
 
 // openReader opens the recipient's databases for one statement.
-func (e *appWatchQueryEvaluator) openReader(ctx context.Context, route queryengine.RouteContext, req sqlshape.AnalyzeRequest) (*watchReader, error) {
+func (e *evaluator) openReader(ctx context.Context, route queryengine.RouteContext, req sqlshape.AnalyzeRequest) (*watchReader, error) {
 	source, err := e.open(ctx, route)
 	if err != nil {
 		return nil, err
@@ -85,7 +85,7 @@ func (e *appWatchQueryEvaluator) openReader(ctx context.Context, route queryengi
 }
 
 // Authorize compiles the statement on the recipient's managed connection.
-func (e *appWatchQueryEvaluator) Authorize(ctx context.Context, route queryengine.RouteContext, req sqlshape.AnalyzeRequest) (sqlshape.AuthorizerFacts, error) {
+func (e *evaluator) Authorize(ctx context.Context, route queryengine.RouteContext, req sqlshape.AnalyzeRequest) (sqlshape.AuthorizerFacts, error) {
 	if route.SessionID == "" || route.OwnerID == "" || route.VisibilityFingerprint == "" {
 		return sqlshape.AuthorizerFacts{}, queryengine.ErrAuthorityRevoked
 	}
@@ -227,7 +227,7 @@ func (r *watchReader) query(prepared *shell.Prepared, args ...any) (watchAnswer,
 // positions reads the revision of every input. tx is the registration
 // transaction, or nil to read the host store directly. reader holds the
 // databases whose saved tables the inputs name; it may be nil without any.
-func (e *appWatchQueryEvaluator) positions(ctx context.Context, reader *watchReader, route queryengine.RouteContext, inputs []sqlshape.RevisionInput) (queryengine.PositionVector, error) {
+func (e *evaluator) positions(ctx context.Context, reader *watchReader, route queryengine.RouteContext, inputs []sqlshape.RevisionInput) (queryengine.PositionVector, error) {
 	pos := queryengine.NewPositionVector()
 	for _, input := range inputs {
 		key := queryengine.KeyOf(input)
@@ -261,7 +261,7 @@ func observedPart(key queryengine.StoreKey, route queryengine.RouteContext) obse
 
 // observedRevision grows whenever a part of the store that this reader sees
 // advances.
-func (e *appWatchQueryEvaluator) observedRevision(reader observedStore) int64 {
+func (e *evaluator) observedRevision(reader observedStore) int64 {
 	e.obsMu.Lock()
 	defer e.obsMu.Unlock()
 	var revision int64
@@ -273,7 +273,7 @@ func (e *appWatchQueryEvaluator) observedRevision(reader observedStore) int64 {
 	return revision
 }
 
-func (e *appWatchQueryEvaluator) hostRevision(ctx context.Context, table string) (int64, error) {
+func (e *evaluator) hostRevision(ctx context.Context, table string) (int64, error) {
 	row := e.hostDB.QueryRowContext(ctx, `SELECT revision FROM watch_table_revisions WHERE table_name = ?1`, table)
 	var revision int64
 	if err := row.Scan(&revision); err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -292,7 +292,7 @@ type occurrenceSource struct {
 	open            *sqlshape.SinceOpenSpec
 }
 
-func (e *appWatchQueryEvaluator) occurrenceSource(analysis *sqlshape.Analysis, epoch string) (occurrenceSource, error) {
+func (e *evaluator) occurrenceSource(analysis *sqlshape.Analysis, epoch string) (occurrenceSource, error) {
 	if len(analysis.ReadRelations) == 0 {
 		return occurrenceSource{}, errors.New("occurrence statement reads no relation")
 	}
@@ -328,7 +328,7 @@ func (r *watchReader) occurrenceWatermark(source occurrenceSource, now time.Time
 // watchWatermark is an opened registration watermark. Only an occurrence
 // statement and saved tables need its managed reader.
 type watchWatermark struct {
-	evaluator *appWatchQueryEvaluator
+	evaluator *evaluator
 	route     queryengine.RouteContext
 	analysis  *sqlshape.Analysis
 	reader    *watchReader
@@ -336,7 +336,7 @@ type watchWatermark struct {
 }
 
 // OpenWatermark opens the managed connection an occurrence watermark reads.
-func (e *appWatchQueryEvaluator) OpenWatermark(ctx context.Context, route queryengine.RouteContext, req sqlshape.AnalyzeRequest, analysis *sqlshape.Analysis) (queryengine.WatermarkSource, error) {
+func (e *evaluator) OpenWatermark(ctx context.Context, route queryengine.RouteContext, req sqlshape.AnalyzeRequest, analysis *sqlshape.Analysis) (queryengine.WatermarkSource, error) {
 	mark := &watchWatermark{evaluator: e, route: route, analysis: analysis}
 	saved := slices.ContainsFunc(analysis.RevisionInputs, func(input sqlshape.RevisionInput) bool { return input.Store == sqlshape.UserDataStore })
 	if analysis.Mode != sqlshape.ModeOccurrence && !saved {
@@ -379,7 +379,7 @@ func (m *watchWatermark) Close() error {
 // Evaluate re-admits and runs a statement on the recipient's managed
 // connection. Revisions and occurrence bounds are read before the rows, so a
 // row written meanwhile is seen again rather than skipped.
-func (e *appWatchQueryEvaluator) Evaluate(ctx context.Context, route queryengine.RouteContext, sub *queryengine.Subscription) (_ queryengine.EvalSnapshot, err error) {
+func (e *evaluator) Evaluate(ctx context.Context, route queryengine.RouteContext, sub *queryengine.Subscription) (_ queryengine.EvalSnapshot, err error) {
 	if sub == nil || sub.Analysis == nil {
 		return queryengine.EvalSnapshot{}, &queryengine.EvalError{Code: queryengine.EvalErrSQLError, Message: "missing subscription analysis"}
 	}
@@ -468,7 +468,7 @@ func readCompleteBranches(ctx context.Context, source *watchSource, req sqlshape
 	return nil
 }
 
-func (e *appWatchQueryEvaluator) evaluate(ctx context.Context, reader *watchReader, clock *questionrelations.Clock, sub *queryengine.Subscription) (queryengine.EvalSnapshot, error) {
+func (e *evaluator) evaluate(ctx context.Context, reader *watchReader, clock *questionrelations.Clock, sub *queryengine.Subscription) (queryengine.EvalSnapshot, error) {
 	req := sub.Request
 	if sub.Analysis.EvaluatedSQL != "" {
 		req.SQL = sub.Analysis.EvaluatedSQL
@@ -600,7 +600,7 @@ func watchRows(columns []string, rows [][]any, occurrence occurrenceSource, untr
 // ValidateBasis reports whether a snapshot still describes the recipient's
 // current authority and databases, and whether what it read belongs together. An
 // advance during the read rejects a snapshot that does not stand by itself.
-func (e *appWatchQueryEvaluator) ValidateBasis(ctx context.Context, route queryengine.RouteContext, snap queryengine.EvalSnapshot) (bool, error) {
+func (e *evaluator) ValidateBasis(ctx context.Context, route queryengine.RouteContext, snap queryengine.EvalSnapshot) (bool, error) {
 	if snap.VisibilityFingerprint == "" || snap.VisibilityFingerprint != route.VisibilityFingerprint {
 		return false, nil
 	}

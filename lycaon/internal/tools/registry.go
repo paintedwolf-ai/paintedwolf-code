@@ -91,6 +91,14 @@ type Retrieval struct {
 	MCP    *evidence.MCPContent
 }
 
+// CommandOutcome says what a program that was evaluated did.
+type CommandOutcome struct {
+	// Started records whether any operation started.
+	Started bool
+	// DeliveryReject records a refused output delivery after evaluation.
+	DeliveryReject *toolrejection.ToolReject
+}
+
 // ToolInvocationOut collects host-side invocation outputs.
 type ToolInvocationOut struct {
 	// DisplaySubject names the resolved target before durable secret screening.
@@ -138,10 +146,8 @@ type ToolInvocationOut struct {
 	ProgramRefusal           *ProgramRefusalVisibility
 	programProgressPublished atomic.Bool
 	planItemCompleted        atomic.Bool
-	// CommandStarted records whether any operation started in the program.
-	CommandStarted bool
-	// CommandDeliveryReject records a refused output delivery after evaluation.
-	CommandDeliveryReject *toolrejection.ToolReject
+	// Command is what the evaluated program did beside its receipt.
+	Command CommandOutcome
 	// SourceDeliveries lists the source deliveries confirmed during the call.
 	SourceDeliveries []SourceDeliveryTag
 	// RecordDeliveries is what the call showed of the host's records.

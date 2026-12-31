@@ -1,4 +1,4 @@
-package app
+package watchqueries
 
 import (
 	"context"
@@ -50,7 +50,7 @@ type watchReadFixture struct {
 	tools     tools.ToolContext
 	root      string // operand of the project root's database
 	catalog   sqlshape.CatalogView
-	evaluator *appWatchQueryEvaluator
+	evaluator *evaluator
 	route     queryengine.RouteContext
 }
 
@@ -126,8 +126,8 @@ func boundaryReading(kinds ...recordrelations.Kind) *sandbox.Boundary {
 	}})
 }
 
-func (f *watchReadFixture) newEvaluator() *appWatchQueryEvaluator {
-	return newAppWatchQueryEvaluator(appWatchEvaluatorConfig{
+func (f *watchReadFixture) newEvaluator() *evaluator {
+	return newEvaluator(evaluatorConfig{
 		hostDB: f.store, catalog: f.catalog, clock: f.clock,
 		open: func(ctx context.Context, _ queryengine.RouteContext) (*watchSource, error) {
 			return newWatchSource(ctx, f.tools, f.boundary)
