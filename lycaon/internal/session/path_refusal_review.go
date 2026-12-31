@@ -43,6 +43,10 @@ func (b *WriteRootCheckpointBroker) ReviewPathRefusals(ctx context.Context, in c
 			releaseClaims()
 			return answered
 		}
+		reviews, asked, waiting := b.withoutOpenCards(ctx, reviews, asked)
+		if in.Await {
+			answered = append(answered, pendingReviews(waiting)...)
+		}
 		approvals := reviews.approvals()
 		req := approvals[0].Request
 		action := *req.ProposedAction
@@ -255,23 +259,41 @@ func (b *WriteRootCheckpointBroker) lockPathReviewPublish(reviews preparedPathRe
 	return release, nil
 }
 
+// withoutOpenCards drops the paths that an open card asks about already, except
+// a last one, whose card the review joins.
+func (b *WriteRootCheckpointBroker) withoutOpenCards(ctx context.Context, reviews preparedPathReviews, asked []confine.AccessReview) (preparedPathReviews, []confine.AccessReview, []confine.AccessReview) {
+	var open []confine.AccessReview
+	for i := 0; i < len(reviews) && len(reviews) > 1; {
+		if reviews[i].openCard(ctx, b.Checkpoints) == "" {
+			i++
+			continue
+		}
+		open = append(open, asked[i])
+		reviews, asked = slices.Delete(reviews, i, i+1), slices.Delete(asked, i, i+1)
+	}
+	return reviews, asked, open
+}
+
 // publishPathReview opens the card, joins the one already open for the same
 // path, returns the waitable end of an active unshareable ask, or requests a
 // retry when a decision arrived before the publish lock was acquired.
 func (b *WriteRootCheckpointBroker) publishPathReview(ctx context.Context, in command.PathRefusalReview, reviews preparedPathReviews, req hitl.CheckpointRequest) (checkpointID string, waitDone <-chan struct{}, retry bool, err error) {
-	// Single-path post-refusal reviews without single-use ("Allow once") scope
-	// share the exact scope, lifetime, and grant authority of a pre-execution ask
-	// for the same typed key (directory-creation reviews use AskKindCreateDirectory
-	// and stay separate from plain write reviews). Serialize publication per key
-	// so overlapping asks publish at most one card.
+	// Post-refusal reviews without single-use ("Allow once") scope share the
+	// exact scope, lifetime, and grant authority of a pre-execution ask for the
+	// same typed key (directory-creation reviews use AskKindCreateDirectory and
+	// stay separate from plain write reviews). Serialize publication per key so
+	// overlapping asks publish at most one card.
 	unlock, err := b.lockPathReviewPublish(reviews)
 	if err != nil {
 		return "", nil, false, err
 	}
 	defer unlock()
-	var singleReview *preparedPathReview
-	if len(reviews) == 1 && reviews[0].gate != nil && reviews[0].key.Valid() && reviews[0].key.SharesCard() && !planOffersSingleUse(req.ApprovalPlan) {
-		singleReview = &reviews[0]
+	shares := !planOffersSingleUse(req.ApprovalPlan)
+	if len(reviews) > 1 && slices.ContainsFunc(reviews, func(r preparedPathReview) bool { return r.openCard(ctx, b.Checkpoints) != "" }) {
+		return "", nil, true, nil
+	}
+	if len(reviews) == 1 && reviews[0].gate != nil && reviews[0].key.SharesCard() && shares {
+		singleReview := reviews[0]
 		begin, existing := beginSandboxAsk(ctx, singleReview.gate, b.Checkpoints, singleReview.invokingSessionID, singleReview.key, "")
 		switch begin {
 		case approvalstate.SandboxAskInvalidKey:
@@ -299,8 +321,10 @@ func (b *WriteRootCheckpointBroker) publishPathReview(ctx context.Context, in co
 	if err != nil || resp == nil || resp.CheckpointID == "" {
 		return "", nil, false, err
 	}
-	if singleReview != nil {
-		singleReview.gate.RegisterPending(singleReview.invokingSessionID, singleReview.key, resp.CheckpointID)
+	for _, r := range reviews {
+		if shares && r.gate != nil && r.key.SharesCard() {
+			r.gate.RegisterPending(r.invokingSessionID, r.key, resp.CheckpointID)
+		}
 	}
 	return resp.CheckpointID, nil, false, nil
 }

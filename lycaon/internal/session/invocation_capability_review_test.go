@@ -1309,6 +1309,37 @@ func TestCallsRefusedTheSamePathShareOneAnswer(t *testing.T) {
 	}
 }
 
+// A path is on one open card at a time, whether a call was refused it alone or
+// together with others.
+func TestRefusedPathsAreNotAskedOnASecondCard(t *testing.T) {
+	broker, cp, projectDir, outsideDir := newPendingCoalesceBroker(t)
+	review := func(callID string, names ...string) {
+		in := awaitedWriteReview(projectDir, "", callID)
+		refusal := in.Observation.Refusals.Refusals[0]
+		in.Await, in.Observation.Refusals.Refusals = false, nil
+		for _, name := range names {
+			refusal.Target = filepath.Join(outsideDir, name)
+			in.Observation.Refusals.Refusals = append(in.Observation.Refusals.Refusals, refusal)
+		}
+		broker.ReviewPathRefusals(t.Context(), in)
+	}
+	review("call-1", "one")
+	review("call-2", "one", "two", "three")
+	review("call-3", "two")
+	review("call-4", "three", "one")
+	if cp.count() != 2 {
+		t.Fatalf("three paths raised %d cards, want one for the first and one for the others", cp.count())
+	}
+	paths := []string{}
+	for _, subject := range cp.requests[1].ApprovalPlan.PathSubjects {
+		paths = append(paths, filepath.Base(subject.Path))
+	}
+	slices.Sort(paths)
+	if !slices.Equal(paths, []string{"three", "two"}) {
+		t.Errorf("the second card asks about %v", paths)
+	}
+}
+
 type declinedBeforeCheckpoints struct {
 	*controllablePendingCheckpoints
 }
