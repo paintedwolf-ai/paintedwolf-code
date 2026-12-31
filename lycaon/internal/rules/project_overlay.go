@@ -2,6 +2,7 @@ package rules
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -182,7 +183,7 @@ func (o *ProjectRulesOverlay) GetOverlays(rootPaths []string) (ProjectRules, err
 
 // Evaluate applies project overlay rules after bundled posture/manifest evaluation.
 // Project deny rules override bundled allow outcomes.
-func (o *ProjectRulesOverlay) Evaluate(reg *conditions.ConditionRegistry, eval EvalContext) (*RuleOutcome, error) {
+func (o *ProjectRulesOverlay) Evaluate(ctx context.Context, reg *conditions.ConditionRegistry, eval EvalContext) (*RuleOutcome, error) {
 	if o == nil {
 		return &RuleOutcome{Allowed: true}, nil
 	}
@@ -218,7 +219,7 @@ func (o *ProjectRulesOverlay) Evaluate(reg *conditions.ConditionRegistry, eval E
 		}
 		// A code the session's catalog does not declare is raised as an
 		// approval rule deny; the message, or the code itself, keeps it.
-		code, ok := o.codes.PolicyCode(eval.Ctx, eval.SessionID, def.Code)
+		code, ok := o.codes.PolicyCode(ctx, eval.SessionID, def.Code)
 		if !ok {
 			code = policycode.ApprovalRuleDenied
 		}

@@ -16,7 +16,7 @@ func TestOrderedRulesDenyDelegationInSpecPosture(t *testing.T) {
 	if err := RegisterRuleConditions(reg); err != nil {
 		testutil.FailErr(t, "RegisterRuleConditions failed", err)
 	}
-	outcome, err := evaluateOrderedRules(reg, cfg.Rules, EvalContext{EvalContext: conditions.EvalContext{SessionPosture: api.SessionPostureSpec, ToolName: "plan_from_blueprint"}})
+	outcome, err := evaluateOrderedRules(t.Context(), reg, cfg.Rules, EvalContext{EvalContext: conditions.EvalContext{SessionPosture: api.SessionPostureSpec, ToolName: "plan_from_blueprint"}})
 	testutil.FailErr(t, "engine.Evaluate failed", err)
 	if outcome.Allowed {
 		t.Fatal("expected plan_from_blueprint denied in plan mode")
