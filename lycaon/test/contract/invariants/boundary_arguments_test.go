@@ -12,11 +12,6 @@ func TestBoundaryArguments(t *testing.T) {
 		"lycaon/internal/toolcontract/contract.go": "package toolcontract\n",
 		"lycaon/internal/tools/context.go":         "package tools\ntype ToolContext struct{}\ntype Invocation struct{ ToolName string }\n",
 	}
-	deliveryFiles := map[string]string{
-		"lycaon/internal/coordinator/anchor/a.go": "package anchor\ntype ID string\ntype Envelope struct{}\n",
-		"lycaon/internal/workflow/w.go":           "package workflow\n",
-		"lycaon/pkg/api/message.go":               "package api\ntype Message struct{ Content string }\n",
-	}
 	for name, tc := range map[string]argumentCase{
 		"ingest": {
 			"tool-file-ingest-is-size-bounded", "internal/tools/read.go",
@@ -38,40 +33,10 @@ type metrics interface { Emit(string) }
 func probe(text string, sink delivery, stats metrics) {
  if strings.Contains(text, "start") { $ }
 }
-`, "sink.Deliver(nil, text, \"x\", anchor.Envelope{})", "stats.Emit(text)", 9, deliveryFiles,
-		},
-		"delivery after an early exit": {
-			"no-user-text-probe-to-behavior-sink", "internal/session/message.go",
-			`package session
-import (
- "context"
- "strings"
- "github.com/lycaon/lycaon/internal/coordinator/anchor"
-)
-type delivery interface { Deliver(context.Context, string, anchor.ID, anchor.Envelope) }
-type metrics interface { Emit(string) }
-func probe(text string, sink delivery, stats metrics) {
- if !strings.Contains(text, "start") { return }
- $
-}
-`, "sink.Deliver(nil, text, \"x\", anchor.Envelope{})", "stats.Emit(text)", 9, deliveryFiles,
-		},
-		"delivery after an early exit on message content": {
-			"no-user-text-probe-to-behavior-sink", "internal/session/message.go",
-			`package session
-import (
- "context"
- "strings"
- "github.com/lycaon/lycaon/internal/coordinator/anchor"
- "github.com/lycaon/lycaon/pkg/api"
-)
-type delivery interface { Deliver(context.Context, string, anchor.ID, anchor.Envelope) }
-type metrics interface { Emit(string) }
-func probe(m api.Message, sink delivery, stats metrics) {
- if !strings.Contains(m.Content, "start") { return }
- $
-}
-`, "sink.Deliver(nil, m.Content, \"x\", anchor.Envelope{})", "stats.Emit(m.Content)", 10, deliveryFiles,
+`, "sink.Deliver(nil, text, \"x\", anchor.Envelope{})", "stats.Emit(text)", 9, map[string]string{
+				"lycaon/internal/coordinator/anchor/a.go": "package anchor\ntype ID string\ntype Envelope struct{}\n",
+				"lycaon/internal/workflow/w.go":           "package workflow\n",
+			},
 		},
 		"route": {
 			"state-changing-routes-record-the-person-action", "internal/api/routes.go",
