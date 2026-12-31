@@ -1636,7 +1636,7 @@ export interface paths {
         };
         /**
          * Resolve the physical source workspace for a project and chat
-         * @description Identity and physical roots of the tree the Files surfaces enumerate, derived from the project's session-resolved root set. The root map is authoritative for both file reads and human path actions such as Copy path, Reveal, and Open in editor. The identity addresses a tree for listings, events, and watcher coverage; it is not a history identity, and nothing durable is keyed by it. Editor documents follow the logical file and need no workspace.
+         * @description Identity and physical roots of the tree the Files surfaces enumerate, derived from the project's session-resolved root set. The root map is authoritative for both file reads and human path actions such as Copy path, Reveal, and Open in editor. The identity addresses a tree for listings, events, and watcher coverage; it is not a history identity, and nothing durable is keyed by it. Editor documents follow the logical file and need no workspace. When a root's file watch is degraded, the read retries it, and a change in coverage is announced as a source_changed resync.
          */
         get: operations["getSourceWorkspace"];
         put?: never;
