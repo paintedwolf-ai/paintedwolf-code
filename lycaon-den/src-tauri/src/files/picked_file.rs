@@ -30,13 +30,13 @@ impl GrantMode {
 
 /// A chosen destination with what the person saw there, so that publishing
 /// replaces only the file they agreed to replace.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SaveTarget {
     path: PathBuf,
     found: Option<FileStamp>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct FileStamp {
     entry: (u64, u64),
     length: u64,
@@ -73,6 +73,12 @@ impl SaveTarget {
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Whether the person saw something at this name.
+    #[cfg(target_os = "linux")]
+    pub fn is_occupied(&self) -> bool {
+        self.found.is_some()
     }
 
     /// Moves a complete file to the chosen name. A file that appeared or
@@ -159,9 +165,13 @@ impl GrantTable {
 
 static GRANTS: LazyLock<Mutex<GrantTable>> = LazyLock::new(|| Mutex::new(GrantTable::new()));
 
-pub fn mint(path: &Path, mode: GrantMode) -> Result<String, String> {
-    let target =
-        SaveTarget::observe(path).map_err(|e| format!("Could not inspect the chosen file: {e}"))?;
+/// Looks at a path the picker returned, for a panel that does not say what the
+/// person saw there.
+pub fn observe_choice(path: &Path) -> Result<SaveTarget, String> {
+    SaveTarget::observe(path).map_err(|e| format!("Could not inspect the chosen file: {e}"))
+}
+
+pub fn mint(target: SaveTarget, mode: GrantMode) -> Result<String, String> {
     let mut table = GRANTS
         .lock()
         .map_err(|_| "file grant registry poisoned".to_string())?;
@@ -384,6 +394,10 @@ mod command_tests {
     use crate::test_support::TempDir;
     use std::fs;
 
+    fn mint_path(path: &Path, mode: GrantMode) -> Result<String, String> {
+        mint(observe_choice(path)?, mode)
+    }
+
     #[test]
     fn byte_commands_refuse_an_unminted_grant() {
         save_to_grant("forged-handle", b"content")
@@ -394,7 +408,7 @@ mod command_tests {
     fn a_write_grant_round_trips_and_does_not_replay() {
         let dir = TempDir::new("app-state-byte-commands");
         let target = dir.join("nested").join("export.bin");
-        let grant = mint(&target, GrantMode::Write).expect("mint write grant");
+        let grant = mint_path(&target, GrantMode::Write).expect("mint write grant");
 
         save_to_grant(&grant, b"payload").expect("save through grant");
         assert_eq!(fs::read(&target).expect("read back"), b"payload".to_vec());
@@ -410,18 +424,18 @@ mod command_tests {
         let target = dir.join("export.bin");
         let save = |grant: &str| save_to_grant(grant, b"export");
 
-        let grant = mint(&target, GrantMode::Write).expect("choose a new name");
+        let grant = mint_path(&target, GrantMode::Write).expect("choose a new name");
         fs::write(&target, b"another program").expect("file created after the choice");
         save(&grant).expect_err("a file nobody agreed to replace");
         assert_eq!(fs::read(&target).expect("kept"), b"another program");
 
-        let grant = mint(&target, GrantMode::Write).expect("choose the existing file");
+        let grant = mint_path(&target, GrantMode::Write).expect("choose the existing file");
         fs::write(&target, b"another program, edited").expect("edit after the choice");
         save(&grant).expect_err("a file that changed since the choice");
         assert_eq!(fs::read(&target).expect("kept"), b"another program, edited");
         assert_eq!(fs::read_dir(&dir).expect("directory").count(), 1);
 
-        let grant = mint(&target, GrantMode::Write).expect("choose again");
+        let grant = mint_path(&target, GrantMode::Write).expect("choose again");
         save(&grant).expect("replace the agreed file");
         assert_eq!(fs::read(&target).expect("replaced"), b"export");
     }
@@ -432,7 +446,7 @@ mod command_tests {
         let target = dir.join("readonly.bin");
         fs::write(&target, b"original").expect("seed file");
 
-        let grant = mint(&target, GrantMode::Read).expect("mint read grant");
+        let grant = mint_path(&target, GrantMode::Read).expect("mint read grant");
         save_to_grant(&grant, b"overwritten")
             .expect_err("a read pick may not be written through");
         assert_eq!(fs::read(&target).expect("unchanged"), b"original".to_vec());
@@ -447,11 +461,11 @@ mod command_tests {
         read_picked_file("forged-read-grant".into(), 1024)
             .expect_err("must refuse unminted grant");
 
-        let write_grant = mint(&target, GrantMode::Write).expect("mint write grant");
+        let write_grant = mint_path(&target, GrantMode::Write).expect("mint write grant");
         read_picked_file(write_grant, 1024)
             .expect_err("a write grant may not be redeemed for read");
 
-        let read_grant = mint(&target, GrantMode::Read).expect("mint read grant");
+        let read_grant = mint_path(&target, GrantMode::Read).expect("mint read grant");
         let got = read_picked_file(read_grant.clone(), 1024).expect("read through grant");
         assert_eq!(got.name, "brief.md");
         assert_eq!(got.bytes, b"hello portal attachment");
@@ -460,11 +474,11 @@ mod command_tests {
         read_picked_file(read_grant, 1024).expect_err("read grant is single-use");
 
         // Size limit enforced.
-        let small_grant = mint(&target, GrantMode::Read).expect("mint read grant");
+        let small_grant = mint_path(&target, GrantMode::Read).expect("mint read grant");
         read_picked_file(small_grant, 4).expect_err("must enforce max_bytes limit");
 
         // Directories refused even if somehow minted.
-        let dir_grant = mint(&dir, GrantMode::Read).expect("mint dir grant");
+        let dir_grant = mint_path(&dir, GrantMode::Read).expect("mint dir grant");
         read_picked_file(dir_grant, 1024).expect_err("must refuse non-regular file");
     }
 }
