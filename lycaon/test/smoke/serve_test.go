@@ -5,7 +5,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -66,27 +65,18 @@ func TestLycaonServeSmoke(t *testing.T) {
 	moduleRoot := smokeModuleRoot
 	bin := sharedServeBin
 
-	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
-	addr := ln.Addr().String()
-	ln.Close()
-
 	apiToken := "lycaon-smoke-test-token"
 	dir := t.TempDir()
 	dbPath := filepath.Join(t.TempDir(), "smoke.db")
 	proc := exec.CommandContext(t.Context(), bin, "serve", "--db", dbPath)
 	proc.Dir = moduleRoot
 	proc.Env = append(os.Environ(),
-		"LYCAON_ADDR="+addr,
 		"LYCAON_API_TOKEN="+apiToken,
 		"LYCAON_LLM_MOCK=1",
 	)
-	child := startSmokeProcess(t, proc)
+	child := startSmokeEngine(t, proc)
 
-	baseURL := "http://" + addr
-	child.waitForHealth(t, baseURL)
+	baseURL := child.waitForReady(t)
 
 	unauthReq, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, baseURL+"/v1/projects", nil)
 	unauth, err := http.DefaultClient.Do(unauthReq)
