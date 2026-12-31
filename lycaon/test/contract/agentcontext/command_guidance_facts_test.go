@@ -169,9 +169,10 @@ func TestCommandGuidanceFactsMatchExecutionSurface(t *testing.T) {
 			Offered:   offered,
 		})
 		contractcheck.FailErr(t, "new reader", err)
-		templates, facts := prompts.BuildCommandGuidanceSnapshot(reader, prompts.CommandGuidanceSnapshotInput{
+		templates, facts, err := prompts.BuildCommandGuidanceSnapshot(reader, prompts.CommandGuidanceSnapshotInput{
 			Posture: gate.PostureStrict,
 		})
+		contractcheck.FailErr(t, "build snapshot", err)
 		if slices.Contains(templates, "partials/command-surface.md") || slices.Contains(templates, "tools/schemas/command.yaml") {
 			t.Fatalf("no-folder snapshot must not render command guidance: %v", templates)
 		}

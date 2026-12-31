@@ -1,7 +1,9 @@
 package prompts_test
 
 import (
+	"maps"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/agentdef"
@@ -27,14 +29,19 @@ func TestCommandGuidanceSnapshotFollowsOfferedCommand(t *testing.T) {
 			Offered:   offered,
 		})
 		testutil.FailErr(t, "new reader", err)
-		return prompts.BuildCommandGuidanceSnapshot(reader, prompts.CommandGuidanceSnapshotInput{
+		templates, facts, err := prompts.BuildCommandGuidanceSnapshot(reader, prompts.CommandGuidanceSnapshotInput{
 			ProjectDir: "/workspace/app",
 			Posture:    gate.PostureStrict,
 		})
+		testutil.FailErr(t, "build snapshot", err)
+		return templates, facts
 	}
 	templates, facts := snapshot([]string{"command", "command_output", "wait", "request_tools"})
-	if !slices.Contains(templates, "tools/schemas/command.yaml") {
-		t.Fatalf("templates = %v, want the command schema", templates)
+	// The runner unit follows command and includes the grammar partial.
+	for _, want := range []string{"tools/schemas/command.yaml", "partials/temporary-storage.md", "partials/capability-request-grammar.md", "units/runner-operating-procedure.md"} {
+		if !slices.Contains(templates, want) {
+			t.Fatalf("templates = %v, want %s", templates, want)
+		}
 	}
 	for _, key := range prompts.CommandGuidanceFactKeys() {
 		if key == "workspace_roots" {
@@ -47,7 +54,10 @@ func TestCommandGuidanceSnapshotFollowsOfferedCommand(t *testing.T) {
 	if facts["profile_has_command"] != true {
 		t.Fatalf("profile_has_command = %#v with command offered", facts["profile_has_command"])
 	}
-	_, without := snapshot([]string{"wait", "request_tools"})
+	withoutTemplates, without := snapshot([]string{"wait", "request_tools"})
+	if slices.Contains(withoutTemplates, "units/runner-operating-procedure.md") {
+		t.Fatalf("templates = %v without command", withoutTemplates)
+	}
 	if without["profile_has_command"] != false {
 		t.Fatalf("profile_has_command = %#v without command", without["profile_has_command"])
 	}
@@ -81,10 +91,28 @@ func TestCommandGuidanceSnapshotConfinementFollowsAgentTemplate(t *testing.T) {
 		}
 	}
 	for agent, included := range want {
-		templates, _ := prompts.BuildCommandGuidanceSnapshot(reader, prompts.CommandGuidanceSnapshotInput{AgentType: agent})
+		templates, _, err := prompts.BuildCommandGuidanceSnapshot(reader, prompts.CommandGuidanceSnapshotInput{AgentType: agent})
+		testutil.FailErr(t, agent+" snapshot", err)
 		if got := slices.Contains(templates, partial); got != included {
 			t.Errorf("%s: snapshot lists %s = %v, template includes it = %v", agent, partial, got, included)
 		}
+	}
+
+	// A template that is gone is named instead of leaving a short list behind.
+	damaged := *eff
+	damaged.Revision += "-without-partial"
+	damaged.Loaded = maps.Clone(eff.Loaded)
+	id, _, ok := prompts.ResolveCatalogTemplateUnit(eff, partial)
+	if !ok {
+		t.Fatalf("%s is not in the stock catalog", partial)
+	}
+	delete(damaged.Loaded, id)
+	previous := extpacks.Active()
+	t.Cleanup(func() { extpacks.SetActive(previous) })
+	extpacks.SetActive(&damaged)
+	_, _, err = prompts.BuildCommandGuidanceSnapshot(reader, prompts.CommandGuidanceSnapshotInput{AgentType: "implementer"})
+	if err == nil || !strings.Contains(err.Error(), partial) {
+		t.Fatalf("snapshot with a missing template: err = %v, want %s named", err, partial)
 	}
 }
 
