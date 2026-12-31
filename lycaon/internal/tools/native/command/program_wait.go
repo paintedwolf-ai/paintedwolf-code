@@ -3,6 +3,7 @@ package command
 import (
 	"context"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -74,7 +75,8 @@ func subscribeBuiltin(watches watchcommand.Builtins) commandprogram.OperationDis
 }
 
 // waitForSessionJobs waits for the named jobs, or for the ones this call
-// started and has not waited for. With next it returns when the first ends.
+// started and has not waited for. With next it takes the first that ends,
+// or returns status 127 when there is no job.
 func waitForSessionJobs(ctx context.Context, jobs *SessionJobs, request commandprogram.OperationRequest, references []string, next bool) (toolcontract.ProducerResult, error) {
 	named := len(references) > 0
 	exact := jobs.UnjoinedFromCall(ctx)
@@ -98,8 +100,14 @@ func waitForSessionJobs(ctx context.Context, jobs *SessionJobs, request commandp
 		defer request.HoldBareWait(request.Argv[0], exact)()
 	}
 	statement := strings.Join(request.Argv.Values(), " ")
-	waitFor := func(ctx context.Context, handle string) (toolcontract.ProducerResult, error) {
-		result, err := jobs.Wait(ctx, handle, request.Wait, statement)
+	await := func(ctx context.Context, handle string) (jobEnd, error) {
+		return jobs.awaitEnd(ctx, handle, request.Wait, statement)
+	}
+	join := func(handle string, end jobEnd, err error) (toolcontract.ProducerResult, error) {
+		var result toolcontract.ProducerResult
+		if err == nil {
+			result, err = jobs.join(ctx, end)
+		}
 		if err == nil {
 			return readResult(result.Status), nil
 		}
@@ -114,11 +122,15 @@ func waitForSessionJobs(ctx context.Context, jobs *SessionJobs, request commandp
 		return ownerFailure(err), err
 	}
 	if next {
-		return waitForFirst(ctx, exact, waitFor)
+		if len(exact) == 0 {
+			return readResult(127), nil
+		}
+		return join(awaitFirst(ctx, exact, await))
 	}
 	last := readResult(0)
 	for _, handle := range exact {
-		result, err := waitFor(ctx, handle)
+		end, err := await(ctx, handle)
+		result, err := join(handle, end, err)
 		if err != nil {
 			return result, err
 		}
@@ -131,25 +143,29 @@ func waitForSessionJobs(ctx context.Context, jobs *SessionJobs, request commandp
 	return last, nil
 }
 
-// waitForFirst returns what the first job that ends returns, or status 127 when
-// there is no job.
-func waitForFirst(ctx context.Context, handles []string, waitFor func(context.Context, string) (toolcontract.ProducerResult, error)) (toolcontract.ProducerResult, error) {
-	if len(handles) == 0 {
-		return readResult(127), nil
-	}
+// awaitFirst returns the first of the jobs that ends. The others are as they
+// were, and none of them is waited for any more.
+func awaitFirst(ctx context.Context, handles []string, await func(context.Context, string) (jobEnd, error)) (string, jobEnd, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	type outcome struct {
-		result toolcontract.ProducerResult
+	type answer struct {
+		handle string
+		end    jobEnd
 		err    error
 	}
-	ended := make(chan outcome, len(handles))
+	first := make(chan answer, 1)
+	var waiting sync.WaitGroup
 	for _, handle := range handles {
-		go func() {
-			result, err := waitFor(ctx, handle)
-			ended <- outcome{result, err}
-		}()
+		waiting.Go(func() {
+			end, err := await(ctx, handle)
+			select {
+			case first <- answer{handle, end, err}:
+				cancel()
+			default:
+			}
+		})
 	}
-	first := <-ended
-	return first.result, first.err
+	waiting.Wait()
+	taken := <-first
+	return taken.handle, taken.end, taken.err
 }
