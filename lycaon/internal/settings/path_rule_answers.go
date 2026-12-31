@@ -35,9 +35,18 @@ func withRuledFiles(layers ApprovalRuleLayers, action hitl.ProposedAction) hitl.
 
 func ruledFile(file gate.RuleFile) string { return string(file.Mode) + ":" + file.Path }
 
-// unansweredRules drops the rules that a saved approval of the action answers.
-func (g *RuleApprovalGate) unansweredRules(rules []ApprovalRule, cfg ApprovalConfig, action hitl.ProposedAction, actionLeased bool) []ApprovalRule {
-	exact := g.ruledFilesLeased(cfg, action)
+// savedAnswers are the saved approvals that can answer the path rules of one
+// action.
+type savedAnswers struct {
+	gate   *RuleApprovalGate
+	cfg    ApprovalConfig
+	action hitl.ProposedAction
+}
+
+// unanswered drops the rules that a saved approval of the action answers.
+// actionLeased reports an approval of the action as such.
+func (a savedAnswers) unanswered(rules []ApprovalRule, actionLeased bool) []ApprovalRule {
+	exact := a.exactApproval()
 	return slices.DeleteFunc(slices.Clone(rules), func(rule ApprovalRule) bool {
 		switch {
 		case rule.Category == ApprovalCategoryHostResource:
@@ -45,40 +54,40 @@ func (g *RuleApprovalGate) unansweredRules(rules []ApprovalRule, cfg ApprovalCon
 		case rule.Category != ApprovalCategoryPath || rule.Effect != ApprovalEffectAsk:
 			return actionLeased
 		}
-		files := pathRuleFiles(rule, action)
+		files := pathRuleFiles(rule, a.action)
 		return len(files) > 0 && !slices.ContainsFunc(files, func(file gate.RuleFile) bool {
-			return !(exact && slices.Contains(action.Invocation.RuledFiles, ruledFile(file))) && !g.pathGrantAnswers(cfg, action, file)
+			return !(exact && slices.Contains(a.action.Invocation.RuledFiles, ruledFile(file))) && !a.pathApproval(file)
 		})
 	})
 }
 
-func (g *RuleApprovalGate) pathGrantAnswers(cfg ApprovalConfig, action hitl.ProposedAction, file gate.RuleFile) bool {
+func (a savedAnswers) pathApproval(file gate.RuleFile) bool {
 	target := &gate.FileTarget{Path: file.Path, Mode: file.Mode}
 	mode := sensitivepath.ModeRead
 	if file.Mode == gate.ModeWrite {
 		mode = sensitivepath.ModeWrite
 	}
-	_, target.Sensitive = g.sources.Locations.ClassifyResolved(file.Path, mode)
-	return grantedPathCoversTarget(g, cfg.Grants, action, target)
+	_, target.Sensitive = a.gate.sources.Locations.ClassifyResolved(file.Path, mode)
+	return grantedPathCoversTarget(a.gate, a.cfg.Grants, a.action, target)
 }
 
-// ruledFilesLeased reports an exact approval whose card named the same files
+// exactApproval reports an exact approval whose card named the same files
 // because of a path rule.
-func (g *RuleApprovalGate) ruledFilesLeased(cfg ApprovalConfig, action hitl.ProposedAction) bool {
-	if len(action.Invocation.RuledFiles) == 0 {
+func (a savedAnswers) exactApproval() bool {
+	if len(a.action.Invocation.RuledFiles) == 0 {
 		return false
 	}
-	key := hitl.ExactApprovalKey(action)
-	witness := hitl.BoundaryWitness(action.Execution.Contained)
+	key := hitl.ExactApprovalKey(a.action)
+	witness := hitl.BoundaryWitness(a.action.Execution.Contained)
 	holds := func(grant hitl.ApprovalGrant) bool {
-		return slices.Contains(grant.ExactActionSet, key) && grantMatchesAction(grant, action)
+		return slices.Contains(grant.ExactActionSet, key) && grantMatchesAction(grant, a.action)
 	}
-	if g.grants != nil && slices.ContainsFunc(g.grants.live(action.Scope.ChatSession()), func(grant hitl.ApprovalGrant) bool {
+	if grants := a.gate.grants; grants != nil && slices.ContainsFunc(grants.live(a.action.Scope.ChatSession()), func(grant hitl.ApprovalGrant) bool {
 		return hitl.WitnessEqual(grant.Witness, witness) && holds(grant)
 	}) {
 		return true
 	}
-	return slices.ContainsFunc(cfg.Grants, func(grant ApprovalGrant) bool {
+	return slices.ContainsFunc(a.cfg.Grants, func(grant ApprovalGrant) bool {
 		return durableWitnessMatches(grant, witness) && holds(grant.ToDomain())
 	})
 }

@@ -151,7 +151,7 @@ func (g *RuleApprovalGate) readHoldsKey(policy actionPolicy, rules []readRule, o
 		if review := action.Invocation.CurrentActionReview; review != nil {
 			reviewed = review.Shown.Files
 		}
-		if g.ruledFilesLeased(policy.config, action) {
+		if (savedAnswers{g, policy.config, action}).exactApproval() {
 			parts = append(parts, action.Invocation.RuledFiles)
 		}
 		parts = append(parts, approvalRuleMatches(held, ""), folders, action.Scope.Folders, g.ListGrants(action.Scope.ChatSession()), reviewed, opened)
