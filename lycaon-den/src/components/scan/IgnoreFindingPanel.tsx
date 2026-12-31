@@ -19,6 +19,8 @@ type Props = {
   path?: string;
   anchor: () => HTMLElement | undefined;
   pending: boolean;
+  /** The last failed write. Findings stored before it are no longer in `entries`. */
+  error?: string | null;
   onCommit: (entries: FindingIgnoreEntry[]) => void;
   onDismiss: () => void;
 };
@@ -139,6 +141,14 @@ export function IgnoreFindingPanel(props: Props) {
           <pre class="den-finding-ignore__preview" data-testid="ignore-preview">
             {ignoreYamlPreview(draft(), props.path)}
           </pre>
+        </Show>
+
+        <Show when={props.error}>
+          {(message) => (
+            <p class="den-ledger-note den-ledger-note--error" role="alert" data-testid="ignore-error">
+              {message()}
+            </p>
+          )}
         </Show>
 
         <div class="den-finding-ignore__actions">

@@ -216,24 +216,43 @@ export function createFindingLedger(options: LedgerOptions) {
     return rows.length > 0 && rows.every((entry) => selected().has(ledgerEntryKey(entry)));
   });
 
-  /** Refreshes queries after mutation. */
+  const deselectStored = (stored: readonly FindingIgnoreEntry[]) => {
+    const next = new Set(selected());
+    for (const entry of selectedEntries()) {
+      const written = stored.some((ignore) =>
+        ignore.fingerprint === entry.finding.fingerprints.primary && ignore.scanner === entry.scanner_id);
+      if (!written) continue;
+      const key = ledgerEntryKey(entry);
+      next.delete(key);
+      selectedByKey.delete(key);
+    }
+    setSelected(next);
+  };
+
+  /** Refreshes queries after a mutation, also a failed one: part of it may be stored. */
   const writeIgnores = async (write: (client: LycaonClient, projectId: string) => Promise<unknown>) => {
     const client = untrack(options.client);
     const projectId = untrack(options.projectId)?.trim();
     if (!client || !projectId) return false;
     setIgnorePending(true);
     setIgnoreError(null);
+    let failure: { cause: unknown } | undefined;
     try {
       await write(client, projectId);
-      await Promise.all([query.refresh(), ignores.refresh()]);
-      clearSelectionState();
-      return true;
-    } catch (err) {
-      setIgnoreError(String(err));
-      return false;
-    } finally {
-      setIgnorePending(false);
+    } catch (cause) {
+      failure = { cause };
     }
+    const refreshed = await Promise.allSettled([query.refresh(), ignores.refresh()]);
+    for (const result of refreshed) {
+      if (!failure && result.status === "rejected") failure = { cause: result.reason };
+    }
+    setIgnorePending(false);
+    if (failure) {
+      setIgnoreError(String(failure.cause));
+      return false;
+    }
+    clearSelectionState();
+    return true;
   };
 
   return {
@@ -340,8 +359,16 @@ export function createFindingLedger(options: LedgerOptions) {
     // A fingerprint scope writes one entry per finding.
     addIgnores: (write: FindingIgnoreEntry[]) =>
       writeIgnores(async (client, projectId) => {
-        for (const entry of write) {
-          await client.createProjectFindingIgnore(projectId, entry);
+        const stored: FindingIgnoreEntry[] = [];
+        try {
+          for (const entry of write) {
+            await client.createProjectFindingIgnore(projectId, entry);
+            stored.push(entry);
+          }
+        } catch (cause) {
+          // Stored findings leave the selection, so a retry writes only the rest.
+          deselectStored(stored);
+          throw cause;
         }
       }),
     removeIgnore: (entryId: string) =>

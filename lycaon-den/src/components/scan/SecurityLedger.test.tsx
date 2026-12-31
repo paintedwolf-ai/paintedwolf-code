@@ -417,6 +417,33 @@ describe("Security ledger", () => {
     );
   });
 
+  it("shows a partly failed ignore and keeps only the findings still to write", async () => {
+    client.queryProjectFindings.mockImplementation(async () =>
+      ledgerPage([entry({ rule: "rule-a" }), entry({ rule: "rule-b" })]));
+    client.createProjectFindingIgnore.mockImplementation(async (_projectId, written) => {
+      if (written.fingerprint === "fp-rule-b") throw new Error("ignore file is locked");
+      return { project_id: "proj-1", path: "/tmp/proj/.paintedwolf/ignores.yaml", rules: [] };
+    });
+    renderStage();
+    await screen.findByTestId("ledger-rows");
+    fireEvent.click(screen.getByTestId("ledger-select-all"));
+    fireEvent.click(await screen.findByTestId("ledger-selection-ignore"));
+    fireEvent.input(await screen.findByTestId("ignore-reason"), { target: { value: "reviewed" } });
+    await vi.waitFor(() => expect(screen.getByTestId("ignore-commit").hasAttribute("disabled")).toBe(false));
+    const reads = client.queryProjectFindings.mock.calls.length;
+    fireEvent.click(screen.getByTestId("ignore-commit"));
+
+    expect((await screen.findByTestId("ignore-error")).textContent).toContain("ignore file is locked");
+    // The stored half is on screen again only after a new read.
+    expect(client.queryProjectFindings.mock.calls.length).toBeGreaterThan(reads);
+    expect(screen.getByTestId("ledger-selection").textContent).toContain("1 selected");
+
+    client.createProjectFindingIgnore.mockClear();
+    fireEvent.click(screen.getByTestId("ignore-commit"));
+    await vi.waitFor(() => expect(client.createProjectFindingIgnore).toHaveBeenCalled());
+    expect(client.createProjectFindingIgnore.mock.calls.map(([, written]) => written.fingerprint)).toEqual(["fp-rule-b"]);
+  });
+
   // The catalog lists entries that match nothing.
   it("lists every decision the project holds, with what each one covers", async () => {
     renderStage();
