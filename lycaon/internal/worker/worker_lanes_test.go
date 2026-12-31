@@ -447,6 +447,7 @@ func (f laneRounds) release(t *testing.T, mode string, r1 *api.WorkerTask) {
 		if !won || err != nil {
 			t.Fatalf("settle %s: %v %v", task.ID, won, err)
 		}
+		testutil.FailErr(t, "deliver "+task.ID, q.MarkOutcomeDelivered(ctx, task.ID))
 	}
 	if mode == "inherited" {
 		writeThroughClaimedView(t, selector, r1, "first.txt", "previous\n")
@@ -491,6 +492,8 @@ func (f laneRounds) release(t *testing.T, mode string, r1 *api.WorkerTask) {
 		}
 		testutil.FailErr(t, "restore access", os.Remove(parent))
 		testutil.FailErr(t, "return folder", os.Rename(parent+".away", parent))
+		n, err = q.Branches.ReleaseDisposedBranches(ctx)
+		testutil.FailErr(t, "resume removal", err)
 	} else {
 		testutil.FailErr(t, "release holders", err)
 	}
@@ -502,10 +505,6 @@ func (f laneRounds) release(t *testing.T, mode string, r1 *api.WorkerTask) {
 		if held != want {
 			t.Errorf("%s held=%v want %v", task.ID, held, want)
 		}
-	}
-	if mode == "offline" {
-		n, err = q.Branches.ReleaseDisposedBranches(ctx)
-		testutil.FailErr(t, "resume removal", err)
 	}
 	wantRemoved := mode == "offline" || mode == "clean" || mode == "inherited"
 	if (n == 1) != wantRemoved {
@@ -525,6 +524,7 @@ func (f laneRounds) publish(t *testing.T, mode string, r1 *api.WorkerTask) {
 	if err != nil || !won {
 		t.Fatalf("complete r1: won=%v err=%v", won, err)
 	}
+	testutil.FailErr(t, "deliver r1", q.MarkOutcomeDelivered(t.Context(), r1.ID))
 	_, cp1, ok := workspace.BranchCheckpoint(r1.WorkspaceRoot)
 	if !ok || cp1 == "" {
 		t.Fatal("round 1 did not publish a checkpoint")

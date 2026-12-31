@@ -135,14 +135,15 @@ func (r Reader) LatestOpenChange(ctx context.Context, actor workerrecords.Actor,
 		}
 		d := dispByResult[round.ResultID]
 		// If the recorded disposition already settled the change, skip reading its job.
-		if workerstate.RoundChange(workerstate.RoundChangeFacts{HasCheckpoint: true, ChangeState: d.ChangeState}) != workerstate.ResultChangeOpen {
+		rc := workerstate.RoundChange(workerstate.RoundChangeFacts{HasCheckpoint: true, ChangeState: d.ChangeState})
+		if rc != workerstate.ResultChangeOpen && rc != workerstate.ResultChangeShelved {
 			continue
 		}
 		rf, err := r.resultFactsForRound(ctx, rounds, dispByResult, i, false)
 		if err != nil {
 			return workerrecords.Round{}, false, false, err
 		}
-		if rf.Change != workerstate.ResultChangeOpen {
+		if rf.Change != workerstate.ResultChangeOpen && rf.Change != workerstate.ResultChangeShelved {
 			continue
 		}
 		facts := workerstate.Facts{

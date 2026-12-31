@@ -427,6 +427,9 @@ func ToolRejectFromError(tool, worker, agent string, err error, handle ...string
 		if refusal.View.Reason != workerstate.ReasonNone {
 			data["reason"] = string(refusal.View.Reason)
 		}
+		if refusal.View.State == workerstate.Waiting {
+			data["worker_run_paused"] = refusal.View.Reason == workerstate.ReasonRunPaused
+		}
 		if refusal.View.State == workerstate.Recovering {
 			data["worker_workspace_unreadable"] = refusal.Recovery == workerstate.RecordUnavailable
 		}

@@ -406,12 +406,12 @@ func TestSerializedPromotionAndActiveExecutionRaces(t *testing.T) {
 	})
 	testutil.FailErr(t, "instruct r3", err)
 
-	_, _, err = e.invoke(t, "promote_overlay", "promote-while-working", map[string]any{"overlay_id": names2.Handle})
-	wantReject(t, err, "RESULT_CHANGES_NOT_ADMITTED")
+	// R3 is running/unsettled: rejecting or shelving R2 is refused while R3 is active
+	// (promoting a settled checkpoint while a later round runs is admitted).
 	_, _, err = e.invoke(t, "reject_overlay", "reject-while-working", map[string]any{"overlay_id": names2.Handle})
 	wantReject(t, err, "RESULT_CHANGES_NOT_ADMITTED")
-	_, err = e.merge.PromoteOverlay(t.Context(), "coord", job2.ID, api.PromoteOverlayInput{})
-	wantReject(t, err, policycode.OverlayPromoteNotPending.String())
+	_, _, err = e.invoke(t, ShelveOverlayTool, "shelve-while-working", map[string]any{"overlay_id": names2.Handle, "reason": "wait"})
+	wantReject(t, err, "RESULT_CHANGES_NOT_ADMITTED")
 	_, err = e.merge.RejectOverlay(t.Context(), "coord", job2.ID, "discard")
 	wantReject(t, err, policycode.OverlayRejectWorkerWorking.String())
 }
@@ -480,6 +480,7 @@ func TestRejectionResetAndConcurrentIdleInstructions(t *testing.T) {
 	if !won {
 		t.Fatal("job 3 completion lost claim")
 	}
+	testutil.FailErr(t, "deliver job 3", e.queue.MarkOutcomeDelivered(t.Context(), job3.ID))
 	names3, _, err := e.records.NamesByJob(t.Context(), job3.ID)
 	testutil.FailErr(t, "names job 3", err)
 
