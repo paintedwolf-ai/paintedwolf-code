@@ -186,7 +186,12 @@ func observedScopes(projectID string, roots []projectroot.RootRef, history []api
 			if !ok || location.ProjectID != projectID || !sourceref.Valid(location) {
 				continue
 			}
-			scope := agentpolicy.Scope{RootID: root.ID, RootPath: root.Path, Path: filepath.FromSlash(location.Path)}
+			// Guidance belongs to a folder, so many files of one folder are one scope.
+			folder := filepath.FromSlash(location.Path)
+			if location.EntryKind == api.NavigationEntryKindFile {
+				folder = filepath.Dir(folder)
+			}
+			scope := agentpolicy.Scope{RootID: root.ID, RootPath: root.Path, Path: folder}
 			if seen[scope] {
 				continue
 			}
