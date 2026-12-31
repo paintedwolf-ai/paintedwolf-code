@@ -97,16 +97,12 @@ func TestRepositoryMutationLeaseSpansLinkedWorktrees(t *testing.T) {
 	release()
 	released = true
 
-	select {
-	case got := <-acquired:
-		testutil.FailErr(t, "acquire linked worktree lease after release", got.err)
-		if got.release == nil {
-			t.Fatal("linked worktree lease returned nil release")
-		}
-		got.release()
-	case <-time.After(5 * time.Second):
-		t.Fatal("linked worktree did not acquire lease after primary released it")
+	got := testutil.Receive(t, "linked worktree acquires the lease after release", acquired)
+	testutil.FailErr(t, "acquire linked worktree lease after release", got.err)
+	if got.release == nil {
+		t.Fatal("linked worktree lease returned nil release")
 	}
+	got.release()
 }
 
 func runTestGit(t *testing.T, dir string, args ...string) {
