@@ -1,4 +1,4 @@
-import { flush } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MruEntry } from "../../chat/session/mru-switcher-model.ts";
@@ -375,6 +375,50 @@ describe("RecentChatSwitcher", () => {
       } finally {
         detachMenu();
       }
+    });
+
+    it("commits only when releasing a modifier that was held at open", () => {
+      const { handle, onCommit } = mount([entry("current"), entry("previous")]);
+      holdModifier();
+      flush(() => handle.step(1));
+      expect(handle.isOpen()).toBe(true);
+
+      // Releasing an unrelated modifier must not commit or close.
+      flush(() => fireEvent.keyUp(window, { key: "Meta" }));
+      expect(onCommit).not.toHaveBeenCalled();
+      expect(handle.isOpen()).toBe(true);
+
+      // Releasing the opening Control modifier commits.
+      releaseModifier();
+      expect(onCommit).toHaveBeenCalledOnce();
+      expect(onCommit.mock.calls[0]?.[0]?.sessionId).toBe("previous");
+      expect(handle.isOpen()).toBe(false);
+    });
+
+    it("closes and relinquishes gestures when entries become empty while open", () => {
+      const [entries, setEntries] = createSignal<MruEntry[]>([entry("current"), entry("previous")]);
+      let handle: RecentChatSwitcherHandle | undefined;
+      const onCommit = vi.fn();
+      render(() => (
+        <RecentChatSwitcher
+          ref={(h) => (handle = h)}
+          entries={entries()}
+          onCommit={onCommit}
+        />
+      ));
+
+      flush(() => handle!.step(1));
+      expect(handle!.isOpen()).toBe(true);
+
+      flush(() => setEntries([]));
+      expect(handle!.isOpen()).toBe(false);
+      expect(screen.queryByTestId("recent-switcher")).toBeNull();
+
+      // Enter is no longer intercepted once the invisible switcher closes.
+      const enter = new KeyboardEvent("keydown", { key: "Enter", cancelable: true });
+      window.dispatchEvent(enter);
+      expect(enter.defaultPrevented).toBe(false);
+      expect(onCommit).not.toHaveBeenCalled();
     });
   });
 });

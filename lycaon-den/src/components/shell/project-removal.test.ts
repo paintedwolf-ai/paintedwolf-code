@@ -506,3 +506,21 @@ it("explains wait when busy with empty dependents list and lets user cancel", as
   expect(confirmReq?.message).toContain("wait");
   expect(f.client.createProjectRemoval).toHaveBeenCalledTimes(1);
 });
+
+it("does not report the project as removed when managed files are pending on a retained project", async () => {
+  const f = setup();
+  f.client.createProjectRemoval.mockResolvedValueOnce({
+    ...result,
+    project_state: "retained",
+    cleanup_state: "retained",
+    managed_files_state: "pending",
+    reason: "Could not remove project record.",
+  });
+  await f.remove("p");
+  expect(f.retire).not.toHaveBeenCalled();
+  expect(f.notify).toHaveBeenCalledOnce();
+  const notice = f.notify.mock.calls[0]?.[0];
+  expect(notice?.severity).toBe("error");
+  expect(notice?.message).not.toContain("The project was removed");
+  expect(notice?.message).toContain("Could not remove project record.");
+});
