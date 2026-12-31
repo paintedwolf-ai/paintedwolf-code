@@ -2,7 +2,6 @@ package scope_test
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/scope"
-	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -58,10 +56,7 @@ func TestPromptRootRowsMarkActiveRootByIDForWorkerBranchPath(t *testing.T) {
 	sess.WorkspaceRootID = draftID
 	sess.WorkspacePath = filepath.Join(base, "worker-branches", "root-abc")
 
-	rows, count, activePath, omitted, err := svc.PromptRootRows(context.Background(), sess)
-	if err != nil {
-		t.Fatalf("PromptRootRows: %v", err)
-	}
+	rows, count, activePath, omitted := svc.PromptRootRows(context.Background(), sess)
 	if count != 2 || omitted != 0 {
 		t.Fatalf("count=%d omitted=%d", count, omitted)
 	}
@@ -81,10 +76,7 @@ func TestPromptRootRowsMarkActiveRootByIDForWorkerBranchPath(t *testing.T) {
 
 func TestPromptRootRowsEmptyWorkspaceRootIDFallsBackToPrimary(t *testing.T) {
 	svc, sess, _ := promptRootsService(t, 2)
-	rows, count, activePath, omitted, err := svc.PromptRootRows(context.Background(), sess)
-	if err != nil {
-		t.Fatalf("PromptRootRows: %v", err)
-	}
+	rows, count, activePath, omitted := svc.PromptRootRows(context.Background(), sess)
 	if count != 2 || omitted != 0 {
 		t.Fatalf("count=%d omitted=%d", count, omitted)
 	}
@@ -102,10 +94,7 @@ func TestPromptRootRowsCapsAndCountsOmitted(t *testing.T) {
 	refs := mustRootRefs(t, svc, sess)
 	sess.WorkspaceRootID = refs[1].ID
 
-	rows, count, _, omitted, err := svc.PromptRootRows(context.Background(), sess)
-	if err != nil {
-		t.Fatalf("PromptRootRows: %v", err)
-	}
+	rows, count, _, omitted := svc.PromptRootRows(context.Background(), sess)
 	if count != pongoplain.MaxCollectionItems+1 {
 		t.Fatalf("count=%d", count)
 	}
@@ -117,54 +106,6 @@ func TestPromptRootRowsCapsAndCountsOmitted(t *testing.T) {
 	}
 	if rows[1]["is_active"] != true {
 		t.Fatalf("active row not marked: %+v", rows[1])
-	}
-}
-
-type failingWorktreeStore struct {
-	binding *store.WorktreeBinding
-	err     error
-}
-
-func (f failingWorktreeStore) Get(context.Context, string) (*api.Session, error) {
-	return nil, nil
-}
-
-func (f failingWorktreeStore) GetWorktreeBinding(context.Context, string) (*store.WorktreeBinding, bool, error) {
-	if f.err != nil {
-		return nil, false, f.err
-	}
-	return f.binding, f.binding != nil, nil
-}
-
-func TestPromptRootRowsPropagatesWorktreeReadError(t *testing.T) {
-	ctx := t.Context()
-	reg := projecttest.NewRegistry(t)
-	dir := t.TempDir()
-	created, err := reg.Create(ctx, project.CreateParams{
-		Roots: []project.AttachRootParams{{Path: dir, Label: "app"}},
-	})
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
-	sess := &api.Session{ID: "sess-wt", ProjectID: created.ID}
-
-	bindErr := errors.New("worktree binding read failed")
-	svc := scope.New(failingWorktreeStore{err: bindErr})
-	svc.SetProjects(reg)
-	if _, _, _, _, err := svc.PromptRootRows(ctx, sess); !errors.Is(err, bindErr) {
-		t.Fatalf("PromptRootRows binding error = %v, want %v", err, bindErr)
-	}
-
-	staleSvc := scope.New(failingWorktreeStore{
-		binding: &store.WorktreeBinding{
-			Toplevel:     dir,
-			WorktreePath: filepath.Join(dir, "missing-worktree"),
-			Branch:       "missing-branch",
-		},
-	})
-	staleSvc.SetProjects(reg)
-	if _, _, _, _, err := staleSvc.PromptRootRows(ctx, sess); !errors.Is(err, scope.ErrWorktreeStale) {
-		t.Fatalf("PromptRootRows stale worktree error = %v, want %v", err, scope.ErrWorktreeStale)
 	}
 }
 

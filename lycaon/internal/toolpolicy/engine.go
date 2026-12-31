@@ -3,11 +3,10 @@ package toolpolicy
 import (
 	"context"
 	"errors"
-	"strings"
-	"sync"
-
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"strings"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -46,7 +45,7 @@ type EngineDeps struct {
 	RejectFormatter  *guidance.ToolRejectFormatter
 	BlockPlane       *toolfeedback.BlockPlane
 	PreInvoke        PreInvokeGuard
-	ProjectRootCount func(context.Context, *api.Session) (int, error)
+	ProjectRootCount func(context.Context, *api.Session) int
 	ProjectChat      func(context.Context, *api.Session) bool
 	OverlayRootPaths func(context.Context, *api.Session) []string
 	WorkspaceRoots   func(context.Context, *api.Session) ([]projectroot.RootRef, error)
@@ -80,16 +79,12 @@ func (e *engine) ListForPrompt(ctx context.Context, sess *api.Session, profileID
 		}
 		filter.ToolAccess = access
 	}
-	if roots, ok := ProjectRootCountFromContext(ctx); ok {
+	if roots, ok := coordinatorTurnFrameProjectRootCount(ctx); ok {
 		filter.ProjectRootCount = roots
 		filter.Rootless = roots == 0
 	} else if e.deps.ProjectRootCount != nil && sess != nil {
-		count, err := e.deps.ProjectRootCount(ctx, sess)
-		if err != nil {
-			return nil, err
-		}
-		filter.ProjectRootCount = count
-		filter.Rootless = count == 0
+		filter.ProjectRootCount = e.deps.ProjectRootCount(ctx, sess)
+		filter.Rootless = filter.ProjectRootCount == 0
 	}
 	if profileID != toolcontract.CoordinatorProfileID {
 		filter.OmitStandingDraft = true
@@ -101,14 +96,7 @@ func (e *engine) ListForPrompt(ctx context.Context, sess *api.Session, profileID
 	base := tools.ListToolsForProfile(ctx, e.deps.ToolLister, filter)
 	workerChild := sess.IsWorkerChild()
 	out := make([]tools.ToolMeta, 0, len(base))
-	var captureErr error
-	facts := sync.OnceValues(func() (policyFacts, error) {
-		f, err := capturePolicyFacts(ctx, e.deps, sess)
-		if err != nil {
-			captureErr = err
-		}
-		return f, err
-	})
+	facts := sync.OnceValues(func() (policyFacts, error) { return capturePolicyFacts(ctx, e.deps, sess) })
 	for _, meta := range base {
 		if sess != nil && sess.Mode == api.SessionModeAsk && !tools.AllowedInAsk(meta) {
 			continue
@@ -123,9 +111,6 @@ func (e *engine) ListForPrompt(ctx context.Context, sess *api.Session, profileID
 			continue
 		}
 		_, outcome, err := e.checkInvocation(ctx, sess, meta.Name, nil, facts)
-		if captureErr != nil {
-			return nil, captureErr
-		}
 		if err != nil || (outcome != nil && !outcome.Allowed) {
 			continue
 		}

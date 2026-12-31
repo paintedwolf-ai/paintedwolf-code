@@ -369,11 +369,7 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 	testutil.FailErr(t, "build coordinator frame", err)
 	profileID, err := coord.Profiles.PromptToolProfile(ownerCtx, reloadedSess)
 	testutil.FailErr(t, "resolve prompt tool profile", err)
-	machine, err := coord.Profiles.ProjectMachine(ownerCtx, reloadedSess, profileID)
-	if err != nil {
-		t.Fatalf("ProjectMachine: %v", err)
-	}
-	frame.Machine = machine
+	frame.Machine = coord.Profiles.ProjectMachine(ownerCtx, reloadedSess, profileID)
 	if coord.Assembly.ToolContext != nil {
 		frame.Machine.Surface.SessionScratchDir = coord.Assembly.ToolContext.ScratchDir(ownerCtx, reloadedSess)
 		frame.Machine.Surface.Fingerprint = frame.Machine.Surface.CacheFingerprint()

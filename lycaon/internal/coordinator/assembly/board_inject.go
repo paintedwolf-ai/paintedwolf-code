@@ -2,7 +2,6 @@ package assembly
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"strings"
 	"sync/atomic"
@@ -145,35 +144,32 @@ func (b *BoardEngine) PrependBoardIfChanged(
 	sess *api.Session,
 	reader prompts.Reader,
 	run api.CoordinatorRunContext,
-) (string, bool, error) {
+) (string, bool) {
 	if b == nil || sess == nil || b.builder == nil {
-		return "", false, nil
+		return "", false
 	}
 	if b.injects.Load() == nil && b.formatter == nil {
-		return "", false, nil
+		return "", false
+	}
+	if b.injects.Load() != nil && !reader.Valid() {
+		return "", false
 	}
 	if !surface.IsCoordinatorSession(sess) {
-		return "", false, nil
+		return "", false
 	}
 	projectID := strings.TrimSpace(sess.ProjectID)
 	workspacePath := strings.TrimSpace(sess.WorkspacePath)
 	if projectID == "" || workspacePath == "" {
-		return "", false, nil
-	}
-	if b.injects.Load() != nil && !reader.Valid() {
-		return "", false, errors.New("board inject requires a valid prompt reader")
+		return "", false
 	}
 	snap, err := b.builder.BuildBoardSnapshot(ctx, projectID, workspacePath, boardWorkerSessionID(sess), api.BoardDetailLevelCompact, nil)
-	if err != nil {
-		return "", false, err
-	}
-	if snap == nil {
-		return "", false, errors.New("board snapshot unavailable")
+	if err != nil || snap == nil {
+		return "", false
 	}
 	if b.promotePathOverlay != nil || b.overlayMergePlan != nil {
 		if err := packboard.EnrichSnapshotOverlay(ctx, boardWorkerSessionID(sess), snap, b.promotePathOverlay, b.overlayMergePlan); err != nil {
 			slog.WarnContext(ctx, "omit board injection because overlay merge plan read failed", "session_id", boardWorkerSessionID(sess), "error", err)
-			return "", false, err
+			return "", false
 		}
 	}
 	if b.activeReservations != nil {
@@ -189,7 +185,7 @@ func (b *BoardEngine) PrependBoardIfChanged(
 	st, _ := b.state.Load(sess.ID)
 	decision := decideBoardInject(st, orientationFP, pulseFP, run.RunID, phase)
 	if !decision.Inject {
-		return "", false, nil
+		return "", false
 	}
 	omitDelegation := false
 	if b.omitDelegation != nil {
@@ -201,7 +197,7 @@ func (b *BoardEngine) PrependBoardIfChanged(
 	}
 	block, ok := b.renderInjectBlock(ctx, reader, sess.ID, *snap, decision.Scope, omitDelegation, includeLegend, now)
 	if !ok || strings.TrimSpace(block) == "" {
-		return "", false, nil
+		return "", false
 	}
 	st.injectedOnce = true
 	st.lastOrientationFP = decision.OrientationFP
@@ -210,7 +206,7 @@ func (b *BoardEngine) PrependBoardIfChanged(
 	st.lastWorkflowPhase = phase
 	st.lastInjectKey = decision.cacheKey(run.RunID, phase)
 	b.state.Store(sess.ID, st)
-	return block, true, nil
+	return block, true
 }
 
 // WorkerBoard refreshes worker workspace orientation for each model request.
@@ -218,51 +214,45 @@ func (b *BoardEngine) WorkerBoard(
 	ctx context.Context,
 	sess *api.Session,
 	reader prompts.Reader,
-) (string, bool, error) {
+) (string, bool) {
 	if b == nil || sess == nil || b.builder == nil {
-		return "", false, nil
+		return "", false
 	}
 	if b.injects.Load() == nil && b.formatter == nil {
-		return "", false, nil
+		return "", false
+	}
+	if b.injects.Load() != nil && !reader.Valid() {
+		return "", false
 	}
 	if !sess.IsWorkerChild() {
-		return "", false, nil
+		return "", false
 	}
 	projectID := strings.TrimSpace(sess.ProjectID)
 	workspacePath := strings.TrimSpace(sess.WorkspacePath)
 	if projectID == "" || workspacePath == "" {
-		return "", false, nil
-	}
-	if b.injects.Load() != nil && !reader.Valid() {
-		return "", false, errors.New("worker board inject requires a valid prompt reader")
+		return "", false
 	}
 	var roots []projectroot.RootRef
 	if b.workerRoots != nil {
 		var err error
 		roots, err = b.workerRoots(ctx, sess)
-		if err != nil {
-			return "", false, err
-		}
-		if len(roots) == 0 {
-			return "", false, nil
+		if err != nil || len(roots) == 0 {
+			return "", false
 		}
 		active, err := projectroot.ActiveRoot(roots, sess.WorkspaceRootID)
 		if err != nil {
-			return "", false, err
+			return "", false
 		}
 		workspacePath = active.Path
 	}
 	snap, err := b.builder.BuildBoardSnapshot(ctx, projectID, workspacePath, boardWorkerSessionID(sess), api.BoardDetailLevelCompact, roots)
-	if err != nil {
-		return "", false, err
-	}
-	if snap == nil {
-		return "", false, errors.New("worker board snapshot unavailable")
+	if err != nil || snap == nil {
+		return "", false
 	}
 	if b.promotePathOverlay != nil || b.overlayMergePlan != nil {
 		if err := packboard.EnrichSnapshotOverlay(ctx, boardWorkerSessionID(sess), snap, b.promotePathOverlay, b.overlayMergePlan); err != nil {
 			slog.WarnContext(ctx, "omit board injection because overlay merge plan read failed", "session_id", boardWorkerSessionID(sess), "error", err)
-			return "", false, err
+			return "", false
 		}
 	}
 	if b.activeReservations != nil {
@@ -277,14 +267,14 @@ func (b *BoardEngine) WorkerBoard(
 	st, _ := b.state.Load(sess.ID)
 	block, ok := b.renderWorkerBoardBlock(ctx, reader, sess.ID, *snap, packboard.InjectScopeFull, true, false, now)
 	if !ok || strings.TrimSpace(block) == "" {
-		return "", false, nil
+		return "", false
 	}
 	st.injectedOnce = true
 	st.lastOrientationFP = orientationFP
 	st.lastPulseFP = pulseFP
 	st.lastInjectKey = orientationPulseCacheKey(orientationFP, pulseFP, "", "")
 	b.state.Store(sess.ID, st)
-	return block, true, nil
+	return block, true
 }
 
 func (b *BoardEngine) renderInjectBlock(

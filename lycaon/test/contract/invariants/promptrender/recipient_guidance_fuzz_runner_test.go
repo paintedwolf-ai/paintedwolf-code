@@ -666,7 +666,7 @@ func newMutableCoordFuzzEngine(bundle fuzzOverlayBundle, st hoststate.Coordinato
 			defer m.mu.Unlock()
 			return m.st.ImplementState
 		},
-		EffectivePromptSurface: func(context.Context, *api.Session) (prompts.AgentPromptSurface, error) {
+		EffectivePromptSurface: func(context.Context, *api.Session) prompts.AgentPromptSurface {
 			m.mu.Lock()
 			cur := m.st
 			m.mu.Unlock()
@@ -674,7 +674,7 @@ func newMutableCoordFuzzEngine(bundle fuzzOverlayBundle, st hoststate.Coordinato
 				Posture:               cur.ApprovalPosture,
 				CommandExternalHidden: cur.CommandExternalHidden,
 				SessionScratchDir:     cur.SessionScratchDir,
-			}, nil
+			}
 		},
 		CoordinatorFrame: dynamicCoordFrame{fn: func(sess *api.Session) api.CoordinatorRunContext {
 			m.mu.Lock()
@@ -687,15 +687,14 @@ func newMutableCoordFuzzEngine(bundle fuzzOverlayBundle, st hoststate.Coordinato
 			defer m.mu.Unlock()
 			return m.st.WebSearch
 		},
-		WorkspaceRoots: func(_ context.Context, sess *api.Session) ([]map[string]any, int, string, int, error) {
+		WorkspaceRoots: func(_ context.Context, sess *api.Session) ([]map[string]any, int, string, int) {
 			m.mu.Lock()
 			cur := m.st
 			m.mu.Unlock()
 			if sess == nil || cur.RootCount == 0 || strings.TrimSpace(sess.WorkspacePath) == "" {
-				return nil, 0, "", 0, nil
+				return nil, 0, "", 0
 			}
-			rows, count, active, omitted := ensureWorkspaceTopologyDirs(sess.WorkspacePath, cur.RootCount, cur.HasGit, cur.HasAnyGitRoot)
-			return rows, count, active, omitted, nil
+			return ensureWorkspaceTopologyDirs(sess.WorkspacePath, cur.RootCount, cur.HasGit, cur.HasAnyGitRoot)
 		},
 		CommandJobs: func(string) []bgprocess.JobSnapshot {
 			m.mu.Lock()

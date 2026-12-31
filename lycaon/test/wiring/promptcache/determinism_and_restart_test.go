@@ -114,7 +114,7 @@ func assemblyEngine(
 		loaded[name] = true
 	}
 
-	rootsLoader := func(_ context.Context, sess *api.Session) ([]map[string]any, int, string, int, error) {
+	rootsLoader := func(_ context.Context, sess *api.Session) ([]map[string]any, int, string, int) {
 		p := workspacePath
 		if sess != nil && strings.TrimSpace(sess.WorkspacePath) != "" {
 			p = sess.WorkspacePath
@@ -124,7 +124,7 @@ func assemblyEngine(
 			"path":       p,
 			"is_primary": true,
 			"is_active":  true,
-		}}, 1, p, 0, nil
+		}}, 1, p, 0
 	}
 
 	// Standing AGENTS.md index ensures the production standing prefix exceeds

@@ -106,20 +106,19 @@ func renderJobGuidanceForRep(t *testing.T, s *promptrender.Stock, rep jobWaitAut
 		ImplementSessionState: func(context.Context, *api.Session) surface.ImplementSessionState {
 			return cs.ImplementState
 		},
-		EffectivePromptSurface: func(context.Context, *api.Session) (prompts.AgentPromptSurface, error) {
+		EffectivePromptSurface: func(context.Context, *api.Session) prompts.AgentPromptSurface {
 			return prompts.AgentPromptSurface{
 				Posture:               cs.ApprovalPosture,
 				CommandExternalHidden: cs.CommandExternalHidden,
 				SessionScratchDir:     cs.SessionScratchDir,
-			}, nil
+			}
 		},
 		WebSearchEnabled: func() bool { return cs.WebSearch },
-		WorkspaceRoots: func(_ context.Context, s2 *api.Session) ([]map[string]any, int, string, int, error) {
+		WorkspaceRoots: func(_ context.Context, s2 *api.Session) ([]map[string]any, int, string, int) {
 			if s2 == nil || cs.RootCount == 0 || strings.TrimSpace(s2.WorkspacePath) == "" {
-				return nil, 0, "", 0, nil
+				return nil, 0, "", 0
 			}
-			rows, count, active, omitted := ensureWorkspaceTopologyDirs(s2.WorkspacePath, cs.RootCount, cs.HasGit, cs.HasAnyGitRoot)
-			return rows, count, active, omitted, nil
+			return ensureWorkspaceTopologyDirs(s2.WorkspacePath, cs.RootCount, cs.HasGit, cs.HasAnyGitRoot)
 		},
 		CommandJobs: func(string) []bgprocess.JobSnapshot { return slices.Clone(jobs) },
 	})

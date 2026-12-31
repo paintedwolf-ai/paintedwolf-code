@@ -18,7 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/orchestration"
-	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -57,9 +56,6 @@ func setupWorkerPromptFixture(t *testing.T) (*session.Host, *store.Repositories,
 	mgr.Profiles.SetAgentRegistry(agents)
 	wirePromptTestManager(t, mgr)
 	mgr.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
-	mgr.Promotion.SetLatestResults(func(context.Context, string) (map[string]overlayplan.LatestResult, error) {
-		return nil, nil
-	})
 	mgr.Coordinator.ConfigureBoard(&board.InjectBuilder{SnapshotBuilder: &board.SnapshotBuilder{
 		Repo: repotest.NewProvider(t),
 		Git:  git.NewManager(),
@@ -235,11 +231,7 @@ func TestWorkerPromptExposesApplicableSkillsWithoutBialy(t *testing.T) {
 	})
 	testutil.FailErr(t, "mgr.Workers.SpawnChild", err)
 	curated := map[string]bool{}
-	childMachine, err := mgr.Profiles.CompileMachine(ctx, child, orchestration.ProfileRepoResearcher)
-	if err != nil {
-		t.Fatalf("CompileMachine child: %v", err)
-	}
-	for _, sk := range childMachine.Surface.Skills {
+	for _, sk := range mgr.Profiles.CompileMachine(ctx, child, orchestration.ProfileRepoResearcher).Surface.Skills {
 		curated[sk.Name] = true
 	}
 	for _, name := range []string{"investigate-code-history", "trace-a-system-invariant"} {
@@ -268,11 +260,7 @@ func TestCoordinatorInvestigateIndexesAllSkills(t *testing.T) {
 	sess, err := store.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "mgr.Create", err)
 	listed := map[string]bool{}
-	coordMachine, err := mgr.Profiles.CompileMachine(ctx, sess, prompts.CoordinatorProfileID)
-	if err != nil {
-		t.Fatalf("CompileMachine coordinator: %v", err)
-	}
-	for _, sk := range coordMachine.Surface.Skills {
+	for _, sk := range mgr.Profiles.CompileMachine(ctx, sess, prompts.CoordinatorProfileID).Surface.Skills {
 		listed[sk.Name] = true
 	}
 	for _, name := range []string{

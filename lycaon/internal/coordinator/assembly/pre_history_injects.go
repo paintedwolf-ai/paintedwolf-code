@@ -3,6 +3,7 @@ package assembly
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"reflect"
 	"slices"
 	"strings"
@@ -36,18 +37,18 @@ func (e *turnContextAssembler) appendPreHistorySystemInjects(
 // before the prompt that opened the turn, where its window ends. Briefs are
 // fixed at turn open, so history stays append-only until the surface's tools
 // change, when the provider's cached prefix has already moved.
-func (e *turnContextAssembler) interleaveSourceBriefs(ctx context.Context, sess *api.Session, frame inject.CoordinatorTurnFrame, history []api.Message, turn *TurnAssemblyScratch, messages []api.Message) ([]api.Message, error) {
+func (e *turnContextAssembler) interleaveSourceBriefs(ctx context.Context, sess *api.Session, frame inject.CoordinatorTurnFrame, history []api.Message, turn *TurnAssemblyScratch, messages []api.Message) []api.Message {
 	if e == nil || e.surface == nil {
-		return messages, nil
+		return messages
 	}
 	reader, err := e.surface.turnReader(ctx, sess, frame, history, turn)
 	if err != nil {
-		return nil, err
+		return messages
 	}
 	sourceHistoryAddressable := e.surface.toolAddressable(ctx, sess, frame, history, turn, "source_history")
 	blocks := e.sourceBriefBlocks(ctx, sess, reader, sourceHistoryAddressable, turn)
 	if len(blocks) == 0 {
-		return messages, nil
+		return messages
 	}
 	out := make([]api.Message, 0, len(messages)+len(blocks))
 	for _, m := range messages {
@@ -60,7 +61,7 @@ func (e *turnContextAssembler) interleaveSourceBriefs(ctx context.Context, sess 
 		}
 		out = append(out, m)
 	}
-	return out, nil
+	return out
 }
 
 // interleaveViewContexts places a prompt's recorded view directly before it
@@ -135,11 +136,7 @@ func (e *turnContextAssembler) buildTailSystemInjects(
 	tail = append(tail, policies...)
 
 	if coordinator {
-		block, ok, err := e.prependTransitionInject(ctx, sess, frame, history, turn)
-		if err != nil {
-			return tail, closeoutObs, err
-		}
-		if ok {
+		if block, ok := e.prependTransitionInject(ctx, sess, frame, history, turn); ok {
 			tail = append(tail, api.Message{Role: api.MessageRoleSystem, Content: block})
 		}
 	}
@@ -156,15 +153,13 @@ func (e *turnContextAssembler) buildTailSystemInjects(
 			if coordinator {
 				surface = "coordinator"
 			}
-			reader, waitSchema, rErr := e.surface.commandJobsReader(ctx, sess, coordinator, frame, history, turn)
-			if rErr != nil {
-				return tail, closeoutObs, rErr
-			}
-			if block := inject.RenderCommandJobsBlock(ctx, deps.Injects, reader, waitSchema, sess.ID, jobs, held, time.Now().UTC(), surface); block != "" {
-				tail = append(tail, api.Message{
-					Role: api.MessageRoleSystem, Content: block,
-					Origin: api.MessageOriginHost, Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierTrusted,
-				})
+			if reader, waitSchema, rErr := e.surface.commandJobsReader(ctx, sess, coordinator, frame, history, turn); rErr == nil {
+				if block := inject.RenderCommandJobsBlock(ctx, deps.Injects, reader, waitSchema, sess.ID, jobs, held, time.Now().UTC(), surface); block != "" {
+					tail = append(tail, api.Message{
+						Role: api.MessageRoleSystem, Content: block,
+						Origin: api.MessageOriginHost, Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierTrusted,
+					})
+				}
 			}
 		}
 	}
@@ -192,9 +187,7 @@ func (e *turnContextAssembler) buildTailSystemInjects(
 			tail = append(tail, injectMsgs...)
 			closeoutObs = obs
 		}
-		if block, ok, err := e.turnStateInject(ctx, sess, frame, history, turn); err != nil {
-			return tail, closeoutObs, err
-		} else if ok {
+		if block, ok := e.turnStateInject(ctx, sess, frame, history, turn); ok {
 			tail = append(tail, api.Message{
 				ID: hostmarker.TurnStateBlockID, Role: api.MessageRoleSystem, Content: block,
 				Origin: api.MessageOriginHost, Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierTrusted,
@@ -211,9 +204,7 @@ func (e *turnContextAssembler) buildTailSystemInjects(
 	}
 
 	if sess.IsWorkerChild() && deps.Board != nil {
-		if block, ok, err := e.workerBoard(ctx, sess, frame, turn); err != nil {
-			return tail, closeoutObs, err
-		} else if ok {
+		if block, ok := e.workerBoard(ctx, sess, frame, turn); ok {
 			tail = append(tail, api.Message{Role: api.MessageRoleSystem, Content: block})
 		}
 	}
@@ -241,30 +232,16 @@ func (e *turnContextAssembler) prepareCoordinatorBoard(
 	}); ok {
 		ctx = scoped.WithRepositoryFacts(ctx)
 	}
-	resolveBoardReader := func(f *inject.CoordinatorTurnFrame) (prompts.Reader, error) {
+	resolveBoardReader := func(f *inject.CoordinatorTurnFrame) prompts.Reader {
 		if e.surface == nil {
-			return prompts.Reader{}, nil
+			return prompts.Reader{}
 		}
-		roster, err := e.surface.resolveTurnRoster(ctx, sess, *f, history, turn)
-		if err != nil {
-			return prompts.Reader{}, err
-		}
-		f.Roster = roster
-		r, err := e.surface.turnReader(ctx, sess, *f, history, turn)
-		if err != nil {
-			return prompts.Reader{}, err
-		}
+		f.Roster = e.surface.resolveTurnRoster(ctx, sess, *f, history, turn)
+		r, _ := e.surface.turnReader(ctx, sess, *f, history, turn)
 		return e.surface.withWorkspaceRoots(ctx, sess, r, turn)
 	}
 	run := frame.RunContext
-	boardReader, err := resolveBoardReader(&frame)
-	if err != nil {
-		return frame, "", err
-	}
-	block, changed, err := deps.Board.PrependBoardIfChanged(ctx, sess, boardReader, run)
-	if err != nil {
-		return frame, "", err
-	}
+	block, changed := deps.Board.PrependBoardIfChanged(ctx, sess, resolveBoardReader(&frame), run)
 	// The board marks each run and phase oriented once, so every inject it
 	// renders is recorded; a refresh onto another run or phase renders a new one.
 	for pass := 0; changed && deps.BoardOrientReady != nil; pass++ {
@@ -303,16 +280,7 @@ func (e *turnContextAssembler) prepareCoordinatorBoard(
 		}
 		run = frame.RunContext
 		var refreshedBlock string
-		refreshedReader, err := resolveBoardReader(&frame)
-		if err != nil {
-			deps.Board.InvalidateOrientation(sess.ID)
-			return frame, "", err
-		}
-		refreshedBlock, changed, err = deps.Board.PrependBoardIfChanged(ctx, sess, refreshedReader, run)
-		if err != nil {
-			deps.Board.InvalidateOrientation(sess.ID)
-			return frame, "", err
-		}
+		refreshedBlock, changed = deps.Board.PrependBoardIfChanged(ctx, sess, resolveBoardReader(&frame), run)
 		if changed {
 			block = refreshedBlock
 		}
@@ -322,17 +290,7 @@ func (e *turnContextAssembler) prepareCoordinatorBoard(
 		// A turn that moved surface renders the board for the surface it is on.
 		if turn.BoardSurfaceID != turn.SurfaceID {
 			deps.Board.InvalidateOrientation(sess.ID)
-			refreshedReader, err := resolveBoardReader(&frame)
-			if err != nil {
-				deps.Board.InvalidateOrientation(sess.ID)
-				return frame, "", err
-			}
-			refreshed, changed, err := deps.Board.PrependBoardIfChanged(ctx, sess, refreshedReader, frame.RunContext)
-			if err != nil {
-				deps.Board.InvalidateOrientation(sess.ID)
-				return frame, "", err
-			}
-			if changed {
+			if refreshed, changed := deps.Board.PrependBoardIfChanged(ctx, sess, resolveBoardReader(&frame), frame.RunContext); changed {
 				block = refreshed
 				if hash := deps.Board.BoardInjectHash(sess.ID); hash != "" && deps.BoardOrientReady != nil {
 					if err := deps.BoardOrientReady.RecordBoardOrientReady(ctx, sess.ID, hash); err != nil {
@@ -362,14 +320,14 @@ func (e *turnContextAssembler) turnStateInject(
 	frame inject.CoordinatorTurnFrame,
 	history []api.Message,
 	turn *TurnAssemblyScratch,
-) (string, bool, error) {
+) (string, bool) {
 	if e == nil || e.deps.Injects == nil || sess == nil || e.surface == nil {
-		return "", false, nil
+		return "", false
 	}
 	implState := e.surface.sessionState(ctx, sess)
 	reader, err := e.surface.turnReader(ctx, sess, frame, history, turn)
 	if err != nil {
-		return "", false, err
+		return "", false
 	}
 
 	in := inject.TurnStateInjectInput{
@@ -381,14 +339,14 @@ func (e *turnContextAssembler) turnStateInject(
 	if e.deps.Workers.Roster != nil {
 		workers, omitted, err := e.deps.Workers.Roster(ctx, sess.ID)
 		if err != nil {
-			return "", false, err
+			slog.WarnContext(ctx, "worker roster for turn state", "session_id", sess.ID, "error", err)
 		}
 		in.Workers, in.WorkersOmitted = workers, omitted
 	}
 
 	block, err := inject.RenderTurnStateBlock(ctx, e.deps.Injects, sess.ID, in)
 	if err != nil || strings.TrimSpace(block) == "" {
-		return "", false, err
+		return "", false
 	}
-	return block, true, nil
+	return block, true
 }

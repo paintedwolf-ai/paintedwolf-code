@@ -28,7 +28,7 @@ type Fixture struct {
 	View           func(ctx context.Context, sess *api.Session) *catalogview.View
 	Loaded         func(sessionID string) map[string]bool
 	WebSearch      func() bool
-	Roots          func(ctx context.Context, sess *api.Session) ([]map[string]any, int, string, int, error)
+	Roots          func(ctx context.Context, sess *api.Session) ([]map[string]any, int, string, int)
 	ImplementState func(ctx context.Context, sess *api.Session) surface.ImplementSessionState
 	CommandJobs    func(sessionID string) bool
 	HeldCalls      func(sessionID string) bool
@@ -62,11 +62,11 @@ func (f Fixture) TurnReader(ctx context.Context, sess *api.Session, history []ap
 	loop := promptloop.ContextDeps{
 		Policy: toolpolicy.NewEngine(toolpolicy.EngineDeps{
 			ToolLister:       lister{sess: sess, list: f.Lister},
-			ProjectRootCount: func(context.Context, *api.Session) (int, error) { return host.RootCount, nil },
+			ProjectRootCount: func(context.Context, *api.Session) int { return host.RootCount },
 		}),
 		ImplementSessionState: f.ImplementState,
 		LoadedTools:           f.Loaded,
-		ProjectRootCount:      func(context.Context, *api.Session) (int, error) { return host.RootCount, nil },
+		ProjectRootCount:      func(context.Context, *api.Session) int { return host.RootCount },
 		HostFacts:             func(context.Context, *api.Session) (prompts.HostFacts, error) { return host, nil },
 		LiveResources: func(_ context.Context, sessionID string) toolcontract.ResourcePresence {
 			var live toolcontract.ResourcePresence
@@ -104,11 +104,7 @@ func (f Fixture) hostFacts(ctx context.Context, sess *api.Session) (prompts.Host
 		host.WebSearch = f.WebSearch()
 	}
 	if f.Roots != nil {
-		var rootsErr error
-		_, host.RootCount, _, _, rootsErr = f.Roots(ctx, sess)
-		if rootsErr != nil {
-			return prompts.HostFacts{}, rootsErr
-		}
+		_, host.RootCount, _, _ = f.Roots(ctx, sess)
 	} else if strings.TrimSpace(sess.WorkspacePath) != "" {
 		host.RootCount = 1
 	}

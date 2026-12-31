@@ -142,24 +142,17 @@ func (m *Assembly) Build() assembly.AssemblyDeps {
 		EffectivePromptSurface: m.PromptSurface,
 	}
 }
-func (m *Assembly) PromptSurface(ctx context.Context, sess *api.Session) (prompts.AgentPromptSurface, error) {
+func (m *Assembly) PromptSurface(ctx context.Context, sess *api.Session) prompts.AgentPromptSurface {
 	if m == nil || sess == nil {
-		return prompts.AgentPromptSurface{}, nil
+		return prompts.AgentPromptSurface{}
 	}
-	profileID, err := m.Profiles.PromptToolProfile(ctx, sess)
-	if err != nil {
-		return prompts.AgentPromptSurface{}, err
-	}
-	machine, err := m.Profiles.CompileMachine(ctx, sess, profileID)
-	if err != nil {
-		return prompts.AgentPromptSurface{}, err
-	}
-	surface := machine.Surface
+	profileID, _ := m.Profiles.PromptToolProfile(ctx, sess)
+	surface := m.Profiles.CompileMachine(ctx, sess, profileID).Surface
 	if m.ToolContext != nil {
 		surface.SessionScratchDir = m.ToolContext.ScratchDir(ctx, sess)
 		surface.Fingerprint = surface.CacheFingerprint()
 	}
-	return surface, nil
+	return surface
 }
 
 func (m *Assembly) WebSearchEnabled() bool {

@@ -78,7 +78,7 @@ type WorkerPromptExecution interface {
 }
 
 type WorkerProjectRoots interface {
-	ProjectRoots(context.Context, string) ([]projectroot.RootRef, error)
+	ProjectRoots(context.Context, string) []projectroot.RootRef
 }
 
 // WorkerChildSessionBinder records the child session associated with a worker job.
@@ -272,11 +272,7 @@ func (e *LocalWorkerExecutor) workerFinalizeOpts(
 	opts.ProjectDir = strings.TrimSpace(projectDir)
 	opts.ActiveRootID = strings.TrimSpace(child.WorkspaceRootID)
 	if strings.TrimSpace(task.ProjectID) != "" && e.Workspace != nil {
-		roots, err := e.Workspace.ProjectRoots(ctx, task.ProjectID)
-		if err != nil {
-			return opts, err
-		}
-		opts.ProjectRoots = roots
+		opts.ProjectRoots = e.Workspace.ProjectRoots(ctx, task.ProjectID)
 	}
 	return opts, nil
 }

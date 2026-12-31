@@ -443,11 +443,7 @@ func (l *promptContext) refreshCoordinatorSurface(
 		}
 		st.coordinatorFrame.PostureRules = append([]string(nil), paths...)
 	}
-	rootCount, err := l.projectRootCount(ctx, sess)
-	if err != nil {
-		return err
-	}
-	st.coordinatorFrame.ProjectRootCount = rootCount
+	st.coordinatorFrame.ProjectRootCount = l.projectRootCount(ctx, sess)
 	if l.Deps.OverlayRootPaths != nil {
 		st.coordinatorFrame.OverlayRootPaths = append([]string(nil), l.Deps.OverlayRootPaths(ctx, sess)...)
 	}

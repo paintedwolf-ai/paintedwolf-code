@@ -2,7 +2,6 @@ package workercontext_test
 
 import (
 	"context"
-	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -364,21 +363,5 @@ func TestCompositeWorkerContextPlanReviewPlaybooksInReviewPhase(t *testing.T) {
 				t.Fatalf("%s in non-review phase research unexpectedly received checklist item %q; got %v", tc.agentType, tc.wantItem, researchChecklist)
 			}
 		})
-	}
-}
-
-func TestBuildWorkerPromptContextPropagatesLegToolListerError(t *testing.T) {
-	agents := orchestration.NewMemoryAgentRegistry()
-	testutil.FailErr(t, "load agents", orchestration.LoadRequiredAgentRegistry(t.Context(), agents))
-	listErr := errors.New("project root count unreadable")
-	builder := &workercontext.CompositeWorkerContext{
-		Tools: workercontext.LegToolListerFunc(func(context.Context, *api.Session, string) ([]string, error) {
-			return nil, listErr
-		}),
-		AgentsFor: func(*api.Session) profiles.AgentProfileResolver { return agents },
-	}
-	sess := &api.Session{ID: "child", ParentSessionID: "parent", AgentType: "implementer", WorkspacePath: t.TempDir()}
-	if _, err := builder.BuildWorkerPromptContext(t.Context(), sess.ID, sess); !errors.Is(err, listErr) {
-		t.Fatalf("BuildWorkerPromptContext err = %v, want %v", err, listErr)
 	}
 }
