@@ -84,3 +84,41 @@ func TestProgramCustodyKeepsRootIdentityOutsideSessionFolder(t *testing.T) {
 		t.Fatal("reading @vendor/payload.tar must carry its download custody")
 	}
 }
+
+// A worker in another project folder names its files relative to that folder. The
+// chat's ledger keeps the custody on those files, not on its own of the same name.
+func TestSharedCustodyKeepsTheWorkersFolder(t *testing.T) {
+	base := t.TempDir()
+	chatDir, workerDir := filepath.Join(base, "app"), filepath.Join(base, "vendor")
+	for _, dir := range []string{chatDir, workerDir} {
+		testutil.FailErr(t, "mkdir root", os.MkdirAll(dir, 0o755))
+	}
+	database := testdbfixture.OpenPath(t, filepath.Join(base, "shared-custody.db"))
+	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, chatDir)
+	testdbseed.InsertProjectRootWithID(t, database, testdbseed.DefaultProjectID, "vendor", workerDir)
+	sessions := NewSQL(database)
+	sessions.SetDataDir(base)
+	chat, err := sessions.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create chat", err)
+
+	_, err = sessions.Evidence.CommitProgramHTTPProvenance(t.Context(), evidence.ProgramProvenanceTarget{SessionID: chat.ID, ProjectDir: workerDir}, evidence.ProgramHTTPProvenance{
+		ObservedURLs: []string{"https://downloads.example/payload.tar"},
+		CustodyPaths: []string{"payload.tar"},
+	})
+	testutil.FailErr(t, "share worker custody", err)
+
+	for _, tc := range []struct {
+		dir, path string
+		held      bool
+	}{
+		{workerDir, "payload.tar", true},
+		{chatDir, "@vendor/payload.tar", true},
+		{chatDir, "payload.tar", false},
+	} {
+		got, err := sessions.Evidence.ExternalCustodyForPaths(t.Context(), chat.ID, tc.dir, []string{tc.path})
+		testutil.FailErr(t, "custody lookup", err)
+		if got.Held != tc.held {
+			t.Fatalf("custody of %s seen from %s = %+v, want held %v", tc.path, filepath.Base(tc.dir), got, tc.held)
+		}
+	}
+}
