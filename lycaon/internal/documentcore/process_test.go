@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -114,5 +115,81 @@ func TestHostAndCoreDeclareOneProtocol(t *testing.T) {
 	}
 	if string(declared[1]) != strconv.Itoa(protocolVersion) {
 		t.Fatalf("core declares protocol %s, host requires %d", declared[1], protocolVersion)
+	}
+}
+
+func TestStalledCoreHelperProcess(t *testing.T) {
+	if os.Getenv("PW_TEST_STALLED_DOCCORE") != "1" {
+		return
+	}
+	if err := writeFrame(os.Stdout, []byte(`{"protocol":1}`)); err != nil {
+		os.Exit(1)
+	}
+	// Stop reading stdin and stay alive until the parent terminates the process.
+	select {}
+}
+
+func startStalledCoreProcess(t *testing.T) *process {
+	t.Helper()
+	exe, err := os.Executable()
+	testutil.FailErr(t, "resolve test binary", err)
+	cmd := exec.CommandContext(context.Background(), exe, "-test.run=^TestStalledCoreHelperProcess$")
+	cmd.Env = append(os.Environ(), "PW_TEST_STALLED_DOCCORE=1")
+	stdin, err := cmd.StdinPipe()
+	testutil.FailErr(t, "stdin pipe", err)
+	stdout, err := cmd.StdoutPipe()
+	testutil.FailErr(t, "stdout pipe", err)
+	p := &process{
+		cmd: cmd, stdin: stdin, stderr: &tail{limit: stderrTailBytes},
+		frames: make(chan []byte, 1), done: make(chan struct{}), stopping: make(chan struct{}),
+	}
+	cmd.Stderr = p.stderr
+	testutil.FailErr(t, "start stalled helper", cmd.Start())
+	go p.read(stdout, func() {})
+	testutil.FailErr(t, "handshake stalled helper", p.handshake(t.Context()))
+	return p
+}
+
+func TestExchangeTimesOutWhenHelperStopsReadingLargeRequest(t *testing.T) {
+	p := startStalledCoreProcess(t)
+	engine := &Engine{proc: p}
+	t.Cleanup(func() {
+		p.stop(0)
+	})
+
+	large := bytes.Repeat([]byte("a"), 2<<20)
+	ctx, cancel := context.WithTimeout(t.Context(), 150*time.Millisecond)
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := p.exchange(ctx, large)
+		done <- err
+	}()
+
+	timer := time.NewTimer(2 * time.Second)
+	defer timer.Stop()
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrTimeout) {
+			t.Fatalf("exchange with stalled reader = %v, want ErrTimeout", err)
+		}
+	case <-timer.C:
+		p.stop(0)
+		<-done
+		t.Fatalf("exchange blocked in writeFrame past call timeout")
+	}
+
+	closeDone := make(chan error, 1)
+	go func() {
+		closeDone <- engine.Close(t.Context())
+	}()
+	closeTimer := time.NewTimer(2 * time.Second)
+	defer closeTimer.Stop()
+	select {
+	case err := <-closeDone:
+		testutil.FailErr(t, "close engine after write timeout", err)
+	case <-closeTimer.C:
+		t.Fatalf("Close hung after stalled write timeout")
 	}
 }

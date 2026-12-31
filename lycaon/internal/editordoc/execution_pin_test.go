@@ -94,6 +94,61 @@ func TestPinnedEditConflictsWhenTheFileChangedOutside(t *testing.T) {
 	}
 }
 
+func TestPinnedEditConflictsWhenExternalChangeWasObserved(t *testing.T) {
+	cases := map[string]func(t *testing.T, f agentFixture){
+		"external disk write observed": func(t *testing.T, f agentFixture) {
+			f.write(t, "a.txt", "one\ntwo\nthree\nexternal\n")
+			testutil.FailErr(t, "observe external write", f.service.ObserveExternal(t.Context(), f.project, []PathRef{{RootID: f.rootID, Path: "a.txt"}}))
+		},
+		"external delete observed": func(t *testing.T, f agentFixture) {
+			testutil.FailErr(t, "delete", os.Remove(filepath.Join(f.root, "a.txt")))
+			testutil.FailErr(t, "observe external delete", f.service.ObserveExternal(t.Context(), f.project, []PathRef{{RootID: f.rootID, Path: "a.txt"}}))
+		},
+	}
+	for name, move := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newAgentFixture(t, map[string]string{"a.txt": "one\ntwo\nthree\n"})
+			document := f.open(t, "a.txt")
+			captured, err := f.service.Pin(t.Context(), f.project.ID, document.ID, document.Revision)
+			testutil.FailErr(t, "pin revision", err)
+			edit := pinnedEdit(captured, "ONE\ntwo\nthree\n")
+			move(t, f)
+			for _, step := range []string{"preview", "apply"} {
+				var conflict *ExecutionConflict
+				if step == "preview" {
+					_, err = f.service.PreviewAgentEdits(t.Context(), []AgentEdit{edit})
+				} else {
+					_, err = f.service.ApplyAgentEdit(t.Context(), edit)
+				}
+				if !errors.As(err, &conflict) || conflict.Pinned != *edit.Pin || conflict.Path != "a.txt" {
+					t.Fatalf("%s after ObserveExternal: err=%v, want ExecutionConflict", step, err)
+				}
+			}
+		})
+	}
+
+	t.Run("save through document stays non-conflicting", func(t *testing.T) {
+		f := newAgentFixture(t, map[string]string{"a.txt": "one\ntwo\nthree\n"})
+		document := f.open(t, "a.txt")
+		captured, err := f.service.Pin(t.Context(), f.project.ID, document.ID, document.Revision)
+		testutil.FailErr(t, "pin revision", err)
+		edit := pinnedEdit(captured, "ONE\ntwo\nthree\n")
+		typed, err := f.service.ReplaceSnapshot(t.Context(), document.ID, f.project.ID, SnapshotReplacement{
+			DocumentCommand: DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: document.Revision},
+			Content:         "one\ntwo\nthree\nhuman\n",
+			EOL:             "lf",
+		})
+		testutil.FailErr(t, "type before save", err)
+		_, err = f.service.Save(t.Context(), f.project, document.ID, "window", uuid.NewString(), "", 0, typed.Revision)
+		testutil.FailErr(t, "save through document", err)
+		result, err := f.service.ApplyAgentEdit(t.Context(), edit)
+		testutil.FailErr(t, "apply pinned edit after document save", err)
+		if !result.Saved || f.disk(t, "a.txt") != "ONE\ntwo\nthree\nhuman\n" {
+			t.Fatalf("result=%+v disk=%q", result, f.disk(t, "a.txt"))
+		}
+	})
+}
+
 func TestPinnedEditRefusesReviewBehindItsCapture(t *testing.T) {
 	f := newAgentFixture(t, map[string]string{"a.txt": "base\n"})
 	document := f.typeDraft(t, f.open(t, "a.txt"), "typed\n")

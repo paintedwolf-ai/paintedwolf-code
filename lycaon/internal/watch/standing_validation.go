@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"math"
 	"path"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -313,9 +312,16 @@ func isValidHHMM(tm string) bool {
 	if len(tm) != 5 || tm[2] != ':' {
 		return false
 	}
-	hh, errH := strconv.Atoi(tm[:2])
-	mm, errM := strconv.Atoi(tm[3:])
-	return errH == nil && errM == nil && hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59
+	if !isASCIIDigit(tm[0]) || !isASCIIDigit(tm[1]) || !isASCIIDigit(tm[3]) || !isASCIIDigit(tm[4]) {
+		return false
+	}
+	hh := int(tm[0]-'0')*10 + int(tm[1]-'0')
+	mm := int(tm[3]-'0')*10 + int(tm[4]-'0')
+	return hh <= 23 && mm <= 59
+}
+
+func isASCIIDigit(b byte) bool {
+	return b >= '0' && b <= '9'
 }
 
 func insertStandingWatchTx(
