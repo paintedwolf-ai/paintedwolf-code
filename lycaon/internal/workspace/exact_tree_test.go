@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -82,13 +83,34 @@ func TestFlushTreeReachesEveryEntryAndLeavesItAsItIs(t *testing.T) {
 	if err := FlushTree(t.Context(), root); err == nil {
 		t.Fatal("an entry that could not be flushed went unsaid")
 	}
-	testutil.FailErr(t, "restore object mode", os.Chmod(object, 0o400))
+}
 
-	// Also verify directory sync failure propagates when a subdirectory cannot be opened for sync.
-	testutil.FailErr(t, "make subdirectory unreadable", os.Chmod(nested, 0))
-	t.Cleanup(func() { _ = os.Chmod(nested, 0o700) })
-	if err := FlushTree(t.Context(), root); err == nil {
-		t.Fatal("a directory that could not be flushed went unsaid")
+func TestFlushTreeStopsAtTheEntryTheDriveRefused(t *testing.T) {
+	root, err := os.OpenRoot(t.TempDir())
+	testutil.FailErr(t, "open tree", err)
+	defer func() { _ = root.Close() }()
+	testutil.FailErr(t, "create folders", root.MkdirAll(filepath.Join("outer", "inner"), 0o700))
+	testutil.FailErr(t, "write file", root.WriteFile(filepath.Join("outer", "inner", "file"), []byte("x"), 0o600))
+	order := []string{filepath.Join("outer", "inner", "file"), filepath.Join("outer", "inner"), "outer", "."}
+	errDrive := errors.New("drive refused")
+	for refused := range len(order) + 1 {
+		var flushed []string
+		flush := func(_ *os.Root, rel string) error {
+			flushed = append(flushed, rel)
+			if refused < len(order) && rel == order[refused] {
+				return errDrive
+			}
+			return nil
+		}
+		err := flushTree(t.Context(), root, flush, flush)
+		if want := order[:min(refused+1, len(order))]; !slices.Equal(flushed, want) {
+			t.Errorf("flushed %q, want %q", flushed, want)
+		}
+		if refused == len(order) {
+			testutil.FailErr(t, "flush without a refusal", err)
+		} else if !errors.Is(err, errDrive) {
+			t.Errorf("refused flush of %q went unsaid: %v", order[refused], err)
+		}
 	}
 }
 
