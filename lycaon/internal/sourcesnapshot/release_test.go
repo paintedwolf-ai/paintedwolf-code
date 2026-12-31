@@ -82,7 +82,7 @@ func TestReleaseRootsLeavesOtherRootsAlone(t *testing.T) {
 		t.Fatalf("heads after release = %d want 1", got)
 	}
 	var remainingSnapID string
-	testutil.FailErr(t, "query remaining snapshot", store.db.QueryRowContext(t.Context(), `SELECT snapshot_id FROM source_snapshots`).Scan(&remainingSnapID))
+	testutil.FailErr(t, "query remaining snapshot", store.db.QueryRowContext(t.Context(), `SELECT id FROM source_snapshots`).Scan(&remainingSnapID))
 	if remainingSnapID != keptSnap.ID || remainingSnapID == goneSnap.ID {
 		t.Fatalf("remaining snapshot_id = %q, want kept %q (not gone %q)", remainingSnapID, keptSnap.ID, goneSnap.ID)
 	}
@@ -92,8 +92,8 @@ func TestReleaseRootsLeavesOtherRootsAlone(t *testing.T) {
 		t.Fatalf("remaining head snapshot_id = %q, want kept %q", headSnapID, keptSnap.ID)
 	}
 	var keptFileCount, goneFileCount int
-	testutil.FailErr(t, "count keep.txt", store.db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM source_manifest_entries WHERE rel_path = 'keep.txt'`).Scan(&keptFileCount))
-	testutil.FailErr(t, "count drop.txt", store.db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM source_manifest_entries WHERE rel_path = 'drop.txt'`).Scan(&goneFileCount))
+	testutil.FailErr(t, "count keep.txt", store.db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM source_manifest_entries WHERE path = 'keep.txt'`).Scan(&keptFileCount))
+	testutil.FailErr(t, "count drop.txt", store.db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM source_manifest_entries WHERE path = 'drop.txt'`).Scan(&goneFileCount))
 	if keptFileCount != 1 || goneFileCount != 0 {
 		t.Fatalf("manifest entries after release: keep.txt=%d drop.txt=%d, want 1 and 0", keptFileCount, goneFileCount)
 	}

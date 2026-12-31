@@ -1140,8 +1140,8 @@ func TestCoveredOwedReadPropagatesReadMetaFailureAndNextQuerySucceeds(t *testing
 func TestEnumerateExcludesUnreadableFileStaleSymbols(t *testing.T) {
 	root := t.TempDir()
 	storeDir := t.TempDir()
-	testutil.FailErr(t, "write alpha.go", os.WriteFile(filepath.Join(root, "alpha.go"), []byte("DECL Alpha\n"), 0o644))
-	testutil.FailErr(t, "write beta.go", os.WriteFile(filepath.Join(root, "beta.go"), []byte("DECL Beta\n"), 0o644))
+	testutil.FailErr(t, "write alpha.go", os.WriteFile(filepath.Join(root, "alpha.go"), []byte("DECL function Alpha\n"), 0o644))
+	testutil.FailErr(t, "write beta.go", os.WriteFile(filepath.Join(root, "beta.go"), []byte("DECL function Beta\n"), 0o644))
 
 	var failBeta atomic.Bool
 	mgr := NewManager(Host{
@@ -1170,7 +1170,7 @@ func TestEnumerateExcludesUnreadableFileStaleSymbols(t *testing.T) {
 	}
 
 	// Modify beta.go so it is stale, then make it unreadable; its old Beta symbol must not be shown as current.
-	testutil.FailErr(t, "update beta.go", os.WriteFile(filepath.Join(root, "beta.go"), []byte("DECL BetaUpdated\n"), 0o644))
+	testutil.FailErr(t, "update beta.go", os.WriteFile(filepath.Join(root, "beta.go"), []byte("DECL function BetaUpdated\n"), 0o644))
 	failBeta.Store(true)
 	r2, err := mgr.Enumerate(t.Context(), "root-unreadable", q)
 	testutil.FailErr(t, "enumerate with unreadable beta.go", err)
@@ -1187,7 +1187,7 @@ func TestEnumerateExcludesUnreadableFileStaleSymbols(t *testing.T) {
 func TestEnumerateRescansWhenMaxFileBytesChanges(t *testing.T) {
 	root := t.TempDir()
 	storeDir := t.TempDir()
-	content := []byte("DECL LargeSym\n" + strings.Repeat("// padding\n", 10))
+	content := []byte("DECL function LargeSym\n" + strings.Repeat("// padding\n", 10))
 	testutil.FailErr(t, "write large.go", os.WriteFile(filepath.Join(root, "large.go"), content, 0o644))
 
 	mgr := NewManager(Host{
