@@ -633,8 +633,10 @@ describe("worktree and revision open targets", () => {
       loadRepos: async (c, pid) => (await c.listGitRepos(pid)).repos,
     });
     try {
-      // Inventory remains cold until navigation triggers the first load.
+      // Inventory remains cold until opening the ambiguous path triggers the first load.
       expect(worktreeInventoryView(PROJECT_ID, "", REPO_ID)).toBeUndefined();
+      expect(listGitRepos).not.toHaveBeenCalled();
+      expect(listGitWorktrees).not.toHaveBeenCalled();
 
       registerOpenSourceProjectLookup(() => ({ roots: ROOTS }));
       registerOpenFilesSurfaceSink((req) => {
@@ -675,8 +677,17 @@ describe("worktree and revision open targets", () => {
         />
       ));
 
+      expect(listGitRepos).not.toHaveBeenCalled();
+      expect(listGitWorktrees).not.toHaveBeenCalled();
+
       fireEvent.click(screen.getByRole("button", { name: "Open in Files" }));
       const chooser = await screen.findByTestId("navigation-chooser");
+      expect(listGitRepos).toHaveBeenCalledTimes(1);
+      expect(listGitRepos).toHaveBeenCalledWith(PROJECT_ID, undefined);
+      expect(listGitWorktrees).toHaveBeenCalledTimes(1);
+      expect(listGitWorktrees).toHaveBeenCalledWith(PROJECT_ID, REPO_ID, undefined);
+      expect(worktreeInventoryView(PROJECT_ID, "", REPO_ID)?.repo_id).toBe(REPO_ID);
+
       const workerChoice = [...chooser.querySelectorAll("button.den-context-menu__item")].find((btn) =>
         btn.textContent?.includes("feat/worker"),
       );
@@ -684,11 +695,9 @@ describe("worktree and revision open targets", () => {
       fireEvent.click(workerChoice);
 
       await waitFor(() => {
-        expect(worktreeInventoryView(PROJECT_ID, "", REPO_ID)?.repo_id).toBe(REPO_ID);
         expect(repoWorktreeChoice(appStore, PROJECT_ID, REPO_ID).shownWorktreeId).toBe(WORKER_WT);
       });
-      expect(listGitRepos).toHaveBeenCalledWith(PROJECT_ID);
-      expect(listGitWorktrees).toHaveBeenCalledWith(PROJECT_ID, REPO_ID, undefined);
+      expect(listGitWorktrees).toHaveBeenCalledTimes(1);
       expect(openedRequests).toContainEqual(
         expect.objectContaining({
           projectId: PROJECT_ID,
