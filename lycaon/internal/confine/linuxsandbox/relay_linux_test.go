@@ -201,7 +201,7 @@ func TestRelaunchErrorPreservesAndCallerClosesTemporaryMarker(t *testing.T) {
 
 func TestRelaunchRejectsMalformedPlan(t *testing.T) {
 	t.Parallel()
-	_, _, _, err := Relaunch("/nonexistent/lycaon-helper", nil, []byte("{not-json"), Network{Mode: NetworkDeny}, nil, nil, nil)
+	_, _, _, err := Relaunch("/nonexistent/lycaon-helper", nil, []byte("{not-json"), Network{Mode: NetworkDeny}, Channels{})
 	if err == nil {
 		t.Fatal("Relaunch accepted malformed plan JSON")
 	}
