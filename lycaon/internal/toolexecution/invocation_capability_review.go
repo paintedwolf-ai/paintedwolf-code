@@ -402,6 +402,9 @@ func (e *Executor) collectToolPolicyReviews(
 		// own evaluation has none. A stage whose words the run still decides is
 		// asked about when reached; here only a deny rule answers for it.
 		reachedAsks := false
+		// changes are the questions of the stages that change files. Each asks at
+		// its change; one whose words the run decides may change several times.
+		var changes []*hitl.ApprovalResult
 		evalPolicy := func(evalTool string, stage toolcontract.CommandSpecification, words, directory string, undecided bool, evalArgs map[string]any) error {
 			evalTC := prepTC
 			reached := stage.Name != ""
@@ -446,6 +449,15 @@ func (e *Executor) collectToolPolicyReviews(
 					return e.stageDenyRule(prepCtx, evalTool, profileID, evalArgs, evalTC, evalConfReq)
 				}
 			}
+			if capture.change != nil {
+				changes = append(changes, capture.change)
+				if undecided {
+					changes = append(changes, capture.change)
+				}
+			}
+			if !reached && len(out.reviews) == 0 && !reachedAsks && !answersChanges(capture.approval, changes) {
+				return nil
+			}
 			if undecided {
 				var review *hitl.PreparedApproval
 				if errors.As(policyErr, &review) {
@@ -486,7 +498,7 @@ func (e *Executor) collectToolPolicyReviews(
 				return err
 			}
 		}
-		if len(out.reviews) > 0 || reachedAsks {
+		if len(out.reviews) > 0 || reachedAsks || len(changes) > 1 {
 			if err := evalPolicy(tool, toolcontract.CommandSpecification{}, "", "", false, inspectArgs); err != nil {
 				return err
 			}

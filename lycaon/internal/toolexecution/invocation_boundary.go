@@ -327,7 +327,11 @@ func (e *Executor) applyPreInvokePolicy(
 	if needsGate && e.Approvals.approvalGate == nil || needsCheckpoint && e.Approvals.checkpointMgr == nil {
 		return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, &toolrejection.ToolReject{Code: policycode.SandboxApprovalUnavailable, BeforeEffect: true})
 	}
+	capture, _ := ctx.Value(preInvokeToolPolicyCaptureKey{}).(*toolPolicyCapture)
 	if changesFiles {
+		if capture != nil && decision.RequiresApproval {
+			capture.change = decision.Approval
+		}
 		if decision.Approval != nil {
 			tc.Files.PreparedFileAccess = append([]pathgrant.Path(nil), decision.Approval.FileAccess...)
 		} else if !boundaryApprovalSatisfied {
@@ -339,7 +343,6 @@ func (e *Executor) applyPreInvokePolicy(
 	if toolcontract.IsClass(tool, toolcontract.ClassProcessControl) {
 		return args, nil
 	}
-	capture, _ := ctx.Value(preInvokeToolPolicyCaptureKey{}).(*toolPolicyCapture)
 	if capture != nil && decision.RequiresApproval {
 		capture.approval = decision.Approval
 	}

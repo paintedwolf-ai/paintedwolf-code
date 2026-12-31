@@ -51,6 +51,25 @@ type toolPolicyCapture struct {
 	// command is the command line the stage belongs to.
 	command  string
 	approval *hitl.ApprovalResult
+	// change is what a stage that changes files will ask at its change.
+	change *hitl.ApprovalResult
+}
+
+// answersChanges reports whether one answer about the whole command, asked for
+// by the person's own rules alone, spares the questions of several changes.
+func answersChanges(whole *hitl.ApprovalResult, changes []*hitl.ApprovalResult) bool {
+	if whole == nil || whole.Decision == nil || slices.ContainsFunc(whole.Decision.Gates(), func(gate api.ApprovalGate) bool { return gate != api.GateUserRule }) {
+		return false
+	}
+	spared := 0
+	for _, change := range changes {
+		if len(change.MatchedRules) > 0 && !slices.ContainsFunc(change.MatchedRules, func(match hitl.ApprovalRuleMatch) bool {
+			return !slices.ContainsFunc(whole.MatchedRules, match.SameRule)
+		}) {
+			spared++
+		}
+	}
+	return spared > 1
 }
 
 // StartProgramIn records the directory the program of this call starts in, to
