@@ -166,10 +166,20 @@ func TestClarifyThenImplementTemplateOverridesPlanStub(t *testing.T) {
 	if !ok {
 		t.Fatal("missing clarify-then-implement-template")
 	}
-	if !strings.Contains(tpl.ManifestRaw, "id: research") {
-		t.Fatalf("template manifest = %s", tpl.ManifestRaw)
+	manifest, err := workflowdef.ParseManifestYAML([]byte(tpl.ManifestRaw))
+	testutil.FailErr(t, "parse template manifest", err)
+	research, ok := manifest.PhaseByID("research")
+	if !ok {
+		t.Fatalf("parsed template manifest missing research phase: %+v", manifest.PhaseDefs)
 	}
-	if !strings.Contains(tpl.ManifestRaw, "user_feedback_received:clarify") {
-		t.Fatal("template gate must reference clarify phase id")
+	hasClarifyGate := false
+	for _, g := range research.Gates {
+		if g == "user_feedback_received:clarify" {
+			hasClarifyGate = true
+			break
+		}
+	}
+	if !hasClarifyGate {
+		t.Fatalf("research phase gates = %v, want user_feedback_received:clarify", research.Gates)
 	}
 }

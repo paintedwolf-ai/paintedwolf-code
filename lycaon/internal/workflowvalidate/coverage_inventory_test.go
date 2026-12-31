@@ -232,10 +232,14 @@ phases:
 			Name: "progress_gated_needs_update_progress",
 			Code: workflowdiag.MustCode("surface_missing_update_progress"),
 			Probe: func(t *testing.T) {
-				// Emitter: checkSurfaceProgress. Predicate authority:
-				// progress.SurfaceMissingUpdateProgress / IsProgressGatedTool.
+				// Exercise the real checkSurfaceProgress producer against a
+				// catalog containing a surface with a progress-gated tool and
+				// no update_progress, plus confirm bundled surfaces stay clean.
 				if !progress.SurfaceMissingUpdateProgress([]string{"edit", "read"}) {
 					t.Fatal("predicate must flag gated tools without update_progress")
+				}
+				if progress.SurfaceMissingUpdateProgress([]string{"edit", "update_progress"}) {
+					t.Fatal("predicate must accept gated tools paired with update_progress")
 				}
 				diags, err := workflowvalidate.ValidateCatalog(t.Context(), workflowvalidate.CatalogValidateOptions{
 					ConfigRoot: configlayout.FindModuleRoot(),

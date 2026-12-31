@@ -444,6 +444,11 @@ func TestPolicySnapshotPlanProgressFollowsTheWorkflowIDAcrossVersions(t *testing
 		runs.Policy.Runs = &policyReadStore{RunsRepository: runs.Store.Runs, run: &at, vars: map[string]any{}}
 		state, err := runs.Policy.PolicySnapshot(t.Context(), sess.ID)
 		testutil.FailErr(t, "capture policy state for "+key, err)
+		wantMilestones, err := guidance.PlanMilestonesFor(manifest.ID)
+		testutil.FailErr(t, "PlanMilestonesFor "+manifest.ID, err)
+		if !reflect.DeepEqual(state.PlanMilestones, wantMilestones) {
+			t.Fatalf("%s PlanMilestones = %+v, want catalog %+v", key, state.PlanMilestones, wantMilestones)
+		}
 		if len(state.PlanMilestones) == 0 {
 			undeclared++
 			continue
