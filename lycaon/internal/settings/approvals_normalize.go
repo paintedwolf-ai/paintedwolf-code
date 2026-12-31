@@ -40,7 +40,9 @@ func normalizeApprovalConfig(cfg ApprovalConfig) ApprovalConfig {
 			grant.Pattern = ""
 		}
 		grant.ProjectID = strings.TrimSpace(grant.ProjectID)
-		grant.ProjectDir = strings.TrimSpace(grant.ProjectDir)
+		if strings.TrimSpace(grant.ProjectDir) == "" {
+			grant.ProjectDir = ""
+		}
 		grant.OwnerOperationID = strings.TrimSpace(grant.OwnerOperationID)
 		grant.GrantedByPersonID = strings.TrimSpace(grant.GrantedByPersonID)
 		grant = normalizePathGrant(grant)

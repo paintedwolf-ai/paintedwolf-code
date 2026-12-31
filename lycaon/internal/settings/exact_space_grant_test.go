@@ -194,3 +194,54 @@ func TestExactEdgeWhitespaceFileAndFolderGrants(t *testing.T) {
 		})
 	}
 }
+
+func TestTrailingSpaceProjectDirNormalizedGrantAndSurfaceGate(t *testing.T) {
+	base := pathgrant.Canonical(t.TempDir())
+	plainProj := filepath.Join(base, "p")
+	spaceProj := filepath.Join(base, "p ")
+	for _, d := range []string{plainProj, spaceProj} {
+		testutil.FailErr(t, "mkdir project", os.MkdirAll(d, 0o700))
+	}
+
+	// normalizeApprovalConfig preserves ProjectDir with trailing space so relative
+	// path grants resolve inside "/p " rather than "/p".
+	cfg := normalizeApprovalConfig(ApprovalConfig{
+		Grants: []ApprovalGrant{{
+			ID:         "grant-space-proj",
+			Scope:      hitl.ApprovalGrantScopeProject,
+			Category:   ApprovalCategoryPath,
+			Pattern:    "sub/file.txt",
+			ProjectID:  "proj-space",
+			ProjectDir: spaceProj,
+		}},
+	})
+	if len(cfg.Grants) != 1 || cfg.Grants[0].ProjectDir != spaceProj {
+		t.Fatalf("normalized grants = %+v, want ProjectDir=%q", cfg.Grants, spaceProj)
+	}
+	wantTarget := filepath.Join(spaceProj, "sub", "file.txt")
+	if cfg.Grants[0].Pattern != wantTarget || cfg.Grants[0].Path == nil || cfg.Grants[0].Path.Path != wantTarget {
+		t.Fatalf("relative pattern resolved against wrong project dir: %+v, want %q", cfg.Grants[0], wantTarget)
+	}
+
+	// ProjectSurfaceGate.PathApplies keeps trailing spaces in rootPath instead of
+	// trimming them onto a different project folder.
+	surfaces := newPathGate(t,
+		trustProjectAt("proj-plain", plainProj, false),
+		trustProjectAt("proj-space", spaceProj, true),
+	)
+	appliesSpace, err := surfaces.PathApplies(t.Context(), filepath.Join(spaceProj, "a.txt"))
+	testutil.FailErr(t, "PathApplies space project", err)
+	if !appliesSpace {
+		t.Fatalf("PathApplies(%q) = false, want true", spaceProj)
+	}
+	appliesSpaceDir, err := surfaces.PathApplies(t.Context(), spaceProj)
+	testutil.FailErr(t, "PathApplies space project root", err)
+	if !appliesSpaceDir {
+		t.Fatalf("PathApplies(%q) = false, want true", spaceProj)
+	}
+	appliesPlain, err := surfaces.PathApplies(t.Context(), plainProj)
+	testutil.FailErr(t, "PathApplies plain project root", err)
+	if appliesPlain {
+		t.Fatalf("PathApplies(%q) = true, want false", plainProj)
+	}
+}
