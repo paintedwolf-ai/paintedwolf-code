@@ -315,6 +315,17 @@ func (o *Owner) accept(ctx context.Context, projectID string, req wire.ProjectRe
 		if live, ok := o.live(projectID, req.OperationID); ok {
 			return acceptedRemoval{result: live}, nil
 		}
+		if !row.Settled {
+			// A finishing run saves its settled result before calling forget, so re-read
+			// once the operation is no longer live to avoid replaying stale unsettled state.
+			fresh, ok, err := o.Store.read(ctx, req.OperationID)
+			if err != nil {
+				return acceptedRemoval{}, err
+			}
+			if ok {
+				row = fresh
+			}
+		}
 		replay, err := o.replay(ctx, row)
 		return acceptedRemoval{result: replay}, err
 	}
