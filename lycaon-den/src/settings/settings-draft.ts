@@ -46,6 +46,9 @@ type ScopeDraft<T> = {
   held: boolean;
   /** A newer revision stored elsewhere under this text; only the person decides between them. */
   foreign: { baseline: string; revision: string } | undefined;
+  /** The stored value seen last, and the one a host reply has made obsolete since. */
+  seen: string;
+  obsolete: string | undefined;
   running: Promise<unknown> | undefined;
   readonly scheduler: CoalescedAsyncScheduler;
 };
@@ -80,6 +83,7 @@ export function createSettingsDraft<T>(options: Options<T>) {
       if (unchanged) draft.held = true;
       return;
     }
+    draft.obsolete = draft.seen;
     const baseline = JSON.stringify(outcome.value);
     if (outcome.status === "conflict" && !unchanged && outcome.revision !== undefined) {
       draft.foreign = { baseline, revision: outcome.revision };
@@ -149,6 +153,7 @@ export function createSettingsDraft<T>(options: Options<T>) {
   const receive = (stored: StoredSettings<T>) => {
     const key = settingsScopeKey(stored.scope);
     const baseline = JSON.stringify(stored.value);
+    const seen = JSON.stringify([baseline, stored.revision]);
     const draft = drafts.get(key);
     if (!draft) {
       const created: ScopeDraft<T> = {
@@ -160,6 +165,8 @@ export function createSettingsDraft<T>(options: Options<T>) {
         version: 0,
         held: false,
         foreign: undefined,
+        seen,
+        obsolete: undefined,
         running: undefined,
         scheduler: createCoalescedAsyncScheduler(() => saveWaiting(created), options.delayMs ?? 400),
       };
@@ -167,6 +174,10 @@ export function createSettingsDraft<T>(options: Options<T>) {
       publish();
       return;
     }
+    draft.seen = seen;
+    // The store can still hold what it held before the host answered the last save.
+    if (draft.obsolete === seen) return;
+    draft.obsolete = undefined;
     if (draft.baseline === baseline) {
       draft.revision = stored.revision;
       return;
