@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/inspector"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -61,6 +62,21 @@ func TestRejectionReachesLaterRoundsOfTheLane(t *testing.T) {
 	f.deliverWith(t, "job-1", "checkpoint-1")
 	f.deliverWith(t, "job-2", "checkpoint-2")
 	f.deliverWith(t, "job-3", "")
+	storeDir := filepath.Join(enginepaths.WorkerRecoveryRootUnder(testbaseline.DataDir(t, f.db)), "checkpoints")
+	cpStore, err := checkpoint.NewStore(storeDir)
+	testutil.FailErr(t, "open checkpoint store", err)
+	testutil.FailErr(t, "publish checkpoint-1", cpStore.PublishComposedManifest(t.Context(), checkpoint.Manifest{
+		FormatVersion: checkpoint.FormatVersion, CheckpointID: "checkpoint-1", WorkerID: f.workerID, ViewID: "lane.1",
+	}))
+	testutil.FailErr(t, "publish checkpoint-2", cpStore.PublishComposedManifest(t.Context(), checkpoint.Manifest{
+		FormatVersion: checkpoint.FormatVersion, CheckpointID: "checkpoint-2", WorkerID: f.workerID, ViewID: "lane.1",
+		ParentCheckpoints: []string{"checkpoint-1"},
+	}))
+	laneRoot := filepath.Join(testbaseline.DataDir(t, f.db), "worker-branches", "lane.1")
+	testutil.FailErr(t, "save lane job meta", workspace.SaveJobMeta(enginepaths.MetaDirForBranchRoot(laneRoot), workspace.JobMeta{
+		CheckpointStoreDir:        storeDir,
+		LastPublishedCheckpointID: "checkpoint-2",
+	}))
 
 	testutil.FailErr(t, "insert running round", f.queue.store.InsertTask(t.Context(), api.WorkerTask{
 		ID: "job-4", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child",
