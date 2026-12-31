@@ -942,10 +942,7 @@ func TestAdvanceHeldRestartAfterRetriesExhaustedContinuesRun(t *testing.T) {
 		return workflow.WakeOutcomeHeld, nil
 	}
 	testutil.FailErr(t, "RecoverOpenRuns after retry exhaustion", restartedMgr.Children.RecoverOpenRuns(ctx))
-	testutil.WaitFor(t, "restarted run advances through triage to expand", func() bool {
-		cur, getErr := restartedMgr.Store.Runs.Get(ctx, run.ID)
-		return getErr == nil && cur != nil && cur.CurrentPhase == "expand"
-	})
+	f.waitPastTriage(t, "restarted run advances through triage to expand", run.ID)
 	if got := rec.dispatched(); len(got) != 4 {
 		t.Fatalf("dispatched stages after restart = %d (%v), want 4 (hunt not repeated, triage once)", len(got), got)
 	}
