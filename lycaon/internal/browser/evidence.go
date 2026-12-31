@@ -144,6 +144,7 @@ func attachPageEvidence(
 	}
 	go page.EachEvent(
 		func(e *proto.RuntimeConsoleAPICalled) { ev.appendConsole(consoleLine(e)) },
+		func(e *proto.LogEntryAdded) { ev.appendBrowserEntry(e) },
 		func(e *proto.RuntimeExceptionThrown) { ev.appendError(e) },
 		func(e *proto.NetworkRequestWillBeSent) { ev.requestSent(e) },
 		func(e *proto.NetworkResponseReceived) { ev.responseReceived(e) },
@@ -152,6 +153,7 @@ func attachPageEvidence(
 	)()
 	_ = proto.NetworkEnable{}.Call(page)
 	_ = proto.RuntimeEnable{}.Call(page)
+	_ = proto.LogEnable{}.Call(page)
 	_ = proto.PageEnable{}.Call(page)
 	return ev
 }
@@ -169,6 +171,24 @@ func consoleLine(e *proto.RuntimeConsoleAPICalled) string {
 		}
 	}
 	return fmt.Sprintf("console.%s: %s", e.Type, strings.Join(args, " "))
+}
+
+// appendBrowserEntry records what the browser itself logs, such as a script the
+// page's security policy blocked. Failed requests are already network records.
+func (ev *pageEvidence) appendBrowserEntry(e *proto.LogEntryAdded) {
+	entry := e.Entry
+	if entry == nil || entry.Source == proto.LogLogEntrySourceNetwork {
+		return
+	}
+	line := fmt.Sprintf("%s.%s: %s", entry.Source, entry.Level, entry.Text)
+	if entry.URL != "" {
+		line += " (" + clipURL(entry.URL)
+		if entry.LineNumber != nil {
+			line += fmt.Sprintf(":%d", *entry.LineNumber+1)
+		}
+		line += ")"
+	}
+	ev.appendConsole(line)
 }
 
 // appendConsole screens a line before the byte limits apply; the newest lines are kept.
