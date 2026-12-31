@@ -187,6 +187,15 @@ describe("estimateView", () => {
     expect(estimateView(lowerBound({ estimated_nano_usd: 0, unknown_charged_calls: 1 })).phrase).toBe(
       "less than $0.01 in priced usage",
     );
+
+    // Lower bounds round down so $0.006 never reports "at least $0.01" and $1.259 never reports "at least $1.26".
+    const sixMills = estimateView(lowerBound({ estimated_nano_usd: 6_000_000, unknown_charged_calls: 1 }));
+    expect(sixMills.amount).toBe("<$0.01");
+    expect(sixMills.phrase).toBe("less than $0.01 in priced usage");
+
+    const oneTwentyFiveNine = estimateView(lowerBound({ estimated_nano_usd: 1_259_000_000, unknown_charged_calls: 1 }));
+    expect(oneTwentyFiveNine.amount).toBe("$1.25");
+    expect(oneTwentyFiveNine.phrase).toBe("at least $1.25");
   });
 
   it("has no amount when nothing is priced", () => {
