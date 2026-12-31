@@ -1779,4 +1779,66 @@ describe("selection identity across async rows", () => {
       resetSourceSymbolsCacheForTests();
     }
   });
+
+  it("opens full search when pressing Enter on the full-search row after a failed search", async () => {
+    const search = vi.fn()
+      .mockResolvedValueOnce({
+        hits: [
+          {
+            hit_id: "h-first",
+            hit_kind: "code",
+            source: "code",
+            project_id: "proj-1",
+            root_id: "r1",
+            path: "src/first.ts",
+            line: 1,
+            title: "first.ts",
+            context: "export const first = 1;",
+          },
+        ],
+      })
+      .mockRejectedValueOnce(new Error("search unavailable"));
+    vi.mocked(getLycaonClient).mockReturnValue(stubClient({ search }));
+
+    const onClose = vi.fn();
+    const onEscalate = vi.fn();
+    const onNavigateHit = vi.fn();
+
+    render(() => (
+      <Crossbar
+        open
+        originProjectId="proj-1"
+        contributionActions={{ phase: "ready", commands: [] }}
+        onClose={onClose}
+        onEscalate={onEscalate}
+        onNavigateHit={onNavigateHit}
+      />
+    ));
+
+    const input = screen.getByTestId("crossbar-input");
+    fireEvent.input(input, { target: { value: "first" } });
+    await waitFor(() => {
+      expect(screen.getAllByTestId("crossbar-hit").length).toBeGreaterThan(0);
+    });
+
+    fireEvent.input(input, { target: { value: "broken" } });
+    await waitFor(() => {
+      expect(search).toHaveBeenCalledTimes(2);
+      expect(screen.queryAllByTestId("crossbar-hit")).toHaveLength(0);
+    });
+
+    const escalateRow = screen.getByTestId("crossbar-escalate");
+    expect(escalateRow.classList.contains("den-crossbar__row--active")).toBe(true);
+
+    fireEvent.keyDown(input, { key: "Enter", code: "Enter" });
+    flush();
+
+    expect(onNavigateHit).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(onEscalate).toHaveBeenCalledWith({
+      query: "broken",
+      originProjectId: "proj-1",
+      mode: "everything",
+    });
+  });
 });

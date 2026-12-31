@@ -565,7 +565,7 @@ export function Crossbar(props: CrossbarProps) {
           setAwaitingActivation(true);
           return;
         }
-        if (hitsResultsFailed()) {
+        if (hitsResultsFailed() && row?.kind !== "escalate") {
           return;
         }
       }

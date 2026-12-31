@@ -146,9 +146,7 @@ export function createCrossbarRequests({ open, originProjectId, originSessionId,
     if (debounceTimer) clearTimeout(debounceTimer);
     searchGeneration++;
     setSearchErrorNote("");
-    const willRunServerSearch =
-      !activeSource() && shouldRunCrossbarServerSearch(q.trim(), mode(), hasLocalFileArm());
-    setSearching(willRunServerSearch);
+    setSearching(false);
     debounceTimer = setTimeout(() => void runSearch(q), SEARCH_DEBOUNCE_MS);
   };
 
