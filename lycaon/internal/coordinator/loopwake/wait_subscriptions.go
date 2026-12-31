@@ -281,12 +281,11 @@ func (l *WaitSubscriptions) resolveOwedWait(ctx context.Context, sessionID strin
 // retried here. With wholeSetOnly, one finished worker is no answer while
 // others still work.
 func (l *WaitSubscriptions) resolveSubscribedWait(ctx context.Context, sessionID string, delivered pendingLoopWake, wholeSetOnly bool) {
-	store := l.durableWaitStore()
-	if store == nil {
+	if l.durableWaitStore() == nil {
 		return
 	}
 	for range maxGenerationCommitAttempts {
-		lease, active, err := store.ForSession(ctx, sessionID)
+		lease, active, err := l.sessionWait(ctx, sessionID)
 		if err != nil {
 			l.Nudges.holdUnread(ctx, sessionID, delivered, err)
 			return
