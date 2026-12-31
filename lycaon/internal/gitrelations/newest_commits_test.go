@@ -170,3 +170,24 @@ func TestRefsReportsIncompleteWhenCheckedOutBranchMovesBetweenReads(t *testing.T
 		t.Fatalf("moved head join: status %d, coverage %+v, want incomplete with ReasonLedgerUnavailable", res.Status, res.Coverage)
 	}
 }
+
+func TestViewUnavailableReportsGapBeforeRepoAbsent(t *testing.T) {
+	nonRepo := t.TempDir()
+	reader := gitrelations.NewReader(gitrelations.Config{
+		RootID:          "r",
+		RootDir:         nonRepo,
+		ViewUnavailable: true,
+	})
+
+	commits, gaps, err := reader.Commits(t.Context(), recordrelations.Request{})
+	testutil.FailErr(t, "Commits with ViewUnavailable", err)
+	if len(commits) != 0 || len(gaps) != 1 || gaps[0].Reason != recordrelations.ReasonLedgerUnavailable || gaps[0].Subject != "r" {
+		t.Fatalf("Commits(ViewUnavailable on non-repo) = %v, gaps=%+v, want ReasonLedgerUnavailable gap", commits, gaps)
+	}
+
+	refs, gaps, err := reader.Refs(t.Context(), recordrelations.Request{})
+	testutil.FailErr(t, "Refs with ViewUnavailable", err)
+	if len(refs) != 0 || len(gaps) != 1 || gaps[0].Reason != recordrelations.ReasonLedgerUnavailable || gaps[0].Subject != "r" {
+		t.Fatalf("Refs(ViewUnavailable on non-repo) = %v, gaps=%+v, want ReasonLedgerUnavailable gap", refs, gaps)
+	}
+}
