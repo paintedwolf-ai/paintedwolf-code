@@ -35,7 +35,7 @@ type CommandServices struct {
 	owners            programOwnerTools
 	bgRegistry        *bgprocess.Registry
 	commandTool       *command.CommandTool
-	verifyTool        *native.VerifyTool
+	checkObserver     *native.CheckObserver
 	commandOutputTool *command.CommandOutputTool
 	pythonRunner      *portablePythonRunner
 	reviews           *toolexecution.Approvals
@@ -213,11 +213,11 @@ func (r *CommandServices) SetVerifyDeclaredCommand(resolve command.DeclaredVerif
 	if r == nil {
 		return
 	}
-	if r.verifyTool != nil {
-		r.verifyTool.DeclaredCommand = resolve
-	}
 	if r.commandTool != nil {
 		r.commandTool.DeclaredCommand = resolve
+	}
+	if programs := r.programs(); programs != nil {
+		programs.DeclaredCommand = resolve
 	}
 }
 
@@ -262,10 +262,8 @@ func (r *CommandServices) SetProgramServices(services ProgramServices) error {
 	programs.Recorder, programs.Blobs, programs.Projector = services.Recorder, services.Blobs, services.Projector
 	programs.Progress, programs.Sessions, programs.SourceRuns = services.Progress, services.Sessions, services.SourceRuns
 	programs.Supervisor.Interrupter = services.Recorder
-	if r.verifyTool != nil && services.Recorder != nil {
-		receipts := services.Recorder.VerificationReceipts()
-		r.verifyTool.ChildReceipt = receipts.ReadChild
-		r.verifyTool.MatchingChild = receipts.MatchingChild
+	if r.checkObserver != nil && services.Recorder != nil {
+		r.checkObserver.ChildReceipt = services.Recorder.VerificationReceipts().ReadChild
 	}
 	programs.ExternalHidden = services.ExternalHidden
 	programs.Clock = services.Clock
@@ -345,7 +343,6 @@ func (r *CommandServices) setProgramExecutor(executor *toolexecution.Executor) {
 			r.pythonRunner.mu.Unlock()
 		}
 		executor.SetProgramEntry("command", command.CaptureInvocation)
-		executor.SetProgramEntry("verify", nil)
 		for _, tool := range formTools {
 			executor.SetProgramEntry(tool.name, nil)
 		}
@@ -366,8 +363,8 @@ func (r *CommandServices) SetVerificationProgress(store progress.Store) {
 	if r == nil {
 		return
 	}
-	if r.verifyTool != nil {
-		r.verifyTool.Progress = store
+	if r.checkObserver != nil {
+		r.checkObserver.Progress = store
 	}
 	if programs := r.programs(); programs != nil {
 		programs.ProgressStore = store

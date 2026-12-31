@@ -4,7 +4,7 @@ description: >-
   through managed secret variables and references, including a secret a human supplies.
 slot: conduct
 order: 20
-attaches: [secret_generate, secret_list, secret_revoke, command, verify, ask_user]
+attaches: [secret_generate, secret_list, secret_revoke, command, ask_user]
 hosts: [coordinator, worker]
 ---
 ### Managed secrets

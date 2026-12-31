@@ -84,7 +84,7 @@ func TestRecoveryRecipesRequireUnrequestedSupportedCapabilities(t *testing.T) {
 func TestSocketRecoveryKeepsEndpointGuidanceAfterDeclaration(t *testing.T) {
 	hints, err := guidance.LoadHintConfigStock()
 	testutil.FailErr(t, "load recovery catalog", err)
-	for _, tool := range []string{"command", "verify", "read", "unknown_tool"} {
+	for _, tool := range []string{"command", "read", "unknown_tool"} {
 		for _, declared := range []bool{false, true} {
 			gc := NewGuardContext()
 			args := map[string]any{}

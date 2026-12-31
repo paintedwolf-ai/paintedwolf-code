@@ -14609,7 +14609,7 @@ export interface components {
             /** @description True when the owning chat was deleted. The capability stays active for people to reveal, replace, promote, or revoke; no agent can spend it, because no chat can see it. */
             chat_deleted?: boolean;
             name: string;
-            /** @description Shell variable name bound in `command` and `verify` programs for this secret. Absent for cookie and token jars. */
+            /** @description Shell variable name bound in `command` programs for this secret. Absent for cookie and token jars. */
             variable?: string;
             purpose?: string;
             scope: components["schemas"]["ManagedSecretScope"];

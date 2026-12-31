@@ -22,7 +22,6 @@ tools:
   handoff_release: true
   handoff_release_all: true
   source_history: sticky
-  verify: sticky
   complete_leg: sticky
   secret_generate: true
   secret_list: true

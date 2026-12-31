@@ -1,6 +1,6 @@
 manifest_version: 1
-id: fixture/implement-deferred-command-with-verify
-name: Implementer with deferred command and sticky verify
+id: fixture/implement-full-deferred-command
+name: Implementer with the stock tools and deferred command
 version: 1.0.0
 compatibility:
   extension_api: "^1.2.0"

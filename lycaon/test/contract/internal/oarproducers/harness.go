@@ -502,7 +502,7 @@ func (h *Harness) RunToolRejectedProducers(ctx context.Context, cells []AuthCell
 
 	// Negative witness across distinct tool selectors so every tool.rejected rule records #when == false.
 	negCell := cells[0]
-	negTools := map[string]bool{"recall": true, "command": true, "verify": true}
+	negTools := map[string]bool{"recall": true, "command": true}
 	for _, r := range h.Rules.All() {
 		if r != nil && r.Anchor == oar.AnchorToolRejected {
 			for _, t := range r.Tools() {

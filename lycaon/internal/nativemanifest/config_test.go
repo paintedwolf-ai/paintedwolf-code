@@ -118,7 +118,7 @@ func TestBundledProcessSpawningToolsValid(t *testing.T) {
 	}
 	got := cfg.ProcessSpawningTools()
 	want := map[string]bool{
-		"command": true, "verify": true, "terminal_open": true, "scan_pack": true,
+		"command": true, "terminal_open": true, "scan_pack": true,
 		"capture_page": true, "measure_page": true, "render_view": true, "page_open": true,
 	}
 	for _, tool := range got {
@@ -236,10 +236,9 @@ func TestToolPropertiesValidation(t *testing.T) {
 	}
 	valid := nativemanifest.Config{
 		Properties: nativemanifest.ToolProperties{
-			PaginatedArguments:   map[string][]string{"read": {"offset", "limit"}},
-			KeystrokeArg:         map[string]string{"terminal_send": "input"},
-			DisplayOnlyArgs:      map[string][]string{"python": {"purpose"}},
-			ProgramResultVersion: map[string]int{"verify": 2},
+			PaginatedArguments: map[string][]string{"read": {"offset", "limit"}},
+			KeystrokeArg:       map[string]string{"terminal_send": "input"},
+			DisplayOnlyArgs:    map[string][]string{"python": {"purpose"}},
 		},
 	}
 	if err := valid.ValidatePaginatedArguments(known); err != nil {
@@ -250,9 +249,6 @@ func TestToolPropertiesValidation(t *testing.T) {
 	}
 	if err := valid.ValidateDisplayOnlyArgs(known); err != nil {
 		t.Fatalf("valid display_only_args failed: %v", err)
-	}
-	if err := valid.ValidateProgramResultVersion(known); err != nil {
-		t.Fatalf("valid program_result_version failed: %v", err)
 	}
 
 	cases := []struct {
@@ -267,8 +263,6 @@ func TestToolPropertiesValidation(t *testing.T) {
 		{"keystroke unknown tool", (nativemanifest.Config{Properties: nativemanifest.ToolProperties{KeystrokeArg: map[string]string{"unknown": "input"}}}).ValidateKeystrokeArg(known), "unknown tool"},
 		{"keystroke empty arg", (nativemanifest.Config{Properties: nativemanifest.ToolProperties{KeystrokeArg: map[string]string{"terminal_send": " "}}}).ValidateKeystrokeArg(known), "empty argument name"},
 		{"display unknown tool", (nativemanifest.Config{Properties: nativemanifest.ToolProperties{DisplayOnlyArgs: map[string][]string{"unknown": {"purpose"}}}}).ValidateDisplayOnlyArgs(known), "unknown tool"},
-		{"version unknown tool", (nativemanifest.Config{Properties: nativemanifest.ToolProperties{ProgramResultVersion: map[string]int{"unknown": 2}}}).ValidateProgramResultVersion(known), "unknown tool"},
-		{"version non-positive", (nativemanifest.Config{Properties: nativemanifest.ToolProperties{ProgramResultVersion: map[string]int{"verify": 0}}}).ValidateProgramResultVersion(known), "must be positive"},
 	}
 	for _, tc := range cases {
 		if tc.err == nil || !strings.Contains(tc.err.Error(), tc.want) {

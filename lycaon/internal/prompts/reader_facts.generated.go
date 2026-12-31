@@ -96,7 +96,6 @@ var declaredReaderFactScalarNames = []string{
 	"token_session_owned_process_control",
 	"tool_check_scan_drilldown_tools",
 	"tool_check_survey_tools",
-	"tool_check_verify_tools",
 	"tool_check_write_tools",
 	"tool_profile",
 	"visual_review_cadence",
@@ -202,7 +201,6 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"token_session_owned_process_control": {Name: "token_session_owned_process_control", Type: "bool", States: "The executor admits command programs that stop the session's own jobs and processes."},
 	"tool_check_scan_drilldown_tools":     {Name: "tool_check_scan_drilldown_tools", Type: "[]string", States: "Offered scan drill-down tools."},
 	"tool_check_survey_tools":             {Name: "tool_check_survey_tools", Type: "[]string", States: "Offered repository survey tools."},
-	"tool_check_verify_tools":             {Name: "tool_check_verify_tools", Type: "[]string", States: "Offered verification tools."},
 	"tool_check_write_tools":              {Name: "tool_check_write_tools", Type: "[]string", States: "Offered workspace write tools."},
 	"tool_profile":                        {Name: "tool_profile", Type: "string", States: "Active tool profile identifier."},
 	"visual_review_cadence":               {Name: "visual_review_cadence", Type: "string", States: "Visual review cadence for this reader's offered capture and edit tools."},
@@ -339,7 +337,6 @@ var (
 	ReaderFactTokenSessionOwnedProcessControl = ReaderScalarKey[bool]{Name: "token_session_owned_process_control", Type: "bool"}
 	ReaderFactToolCheckScanDrilldownTools     = ReaderScalarKey[[]string]{Name: "tool_check_scan_drilldown_tools", Type: "[]string"}
 	ReaderFactToolCheckSurveyTools            = ReaderScalarKey[[]string]{Name: "tool_check_survey_tools", Type: "[]string"}
-	ReaderFactToolCheckVerifyTools            = ReaderScalarKey[[]string]{Name: "tool_check_verify_tools", Type: "[]string"}
 	ReaderFactToolCheckWriteTools             = ReaderScalarKey[[]string]{Name: "tool_check_write_tools", Type: "[]string"}
 	ReaderFactToolProfile                     = ReaderScalarKey[string]{Name: "tool_profile", Type: "string"}
 	ReaderFactVisualReviewCadence             = ReaderScalarKey[string]{Name: "visual_review_cadence", Type: "string"}

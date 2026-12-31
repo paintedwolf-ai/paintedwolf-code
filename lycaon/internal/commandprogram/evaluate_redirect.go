@@ -169,6 +169,9 @@ func preflight(list []commandsurface.Statement, ports EvaluationPorts, files Fra
 			}
 			switch c := s.Command.(type) {
 			case commandsurface.SimpleCommand:
+				if ports.Checks == nil && checkStatement(c) {
+					refuse(c.SyntaxLocation, "verify written out in the submitted command")
+				}
 				if len(c.Words) == 0 || files.Sources != nil {
 					return
 				}

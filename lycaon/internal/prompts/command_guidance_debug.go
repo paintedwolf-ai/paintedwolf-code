@@ -37,7 +37,6 @@ func CommandGuidanceFactKeys() []string {
 		"profile_has_python",
 		"profile_has_terminal_open",
 		"profile_has_terminal_send",
-		"profile_has_verify",
 		"profile_has_wait",
 		"profile_can_park_command",
 		"profile_mutation_capable",
@@ -103,7 +102,6 @@ func BuildCommandGuidanceSnapshot(reader Reader, in CommandGuidanceSnapshotInput
 	hasCommandOffered := slices.Contains(offered, "command")
 	hasCommandAny := hasCommandOffered || slices.Contains(deferred, "command")
 	cmdMutation, _ := vars["profile_command_mutation"].(bool)
-	hasVerify, _ := vars["profile_has_verify"].(bool)
 	hasTerminal, _ := vars["profile_has_terminal_open"].(bool)
 
 	var templates []string
@@ -119,13 +117,13 @@ func BuildCommandGuidanceSnapshot(reader Reader, in CommandGuidanceSnapshotInput
 	if agentTemplateIncludes(in.AgentType, sandboxConfinementPartial) {
 		templates = append(templates, sandboxConfinementPartial)
 	}
-	if isCoordinator && (cmdMutation || hasVerify || hasTerminal) {
+	if isCoordinator && (cmdMutation || hasTerminal) {
 		templates = append(templates, "units/coordinator-host-runner.md")
 	}
 	if (cmdMutation || hasTerminal) && (hasCommandOffered || hasTerminal) {
 		templates = append(templates, "units/secure-by-default-run.md")
 	}
-	if (cmdMutation || hasVerify || hasTerminal) && (hasCommandOffered || hasVerify || hasTerminal) {
+	if (cmdMutation || hasTerminal) && (hasCommandOffered || hasTerminal) {
 		templates = append(templates, "units/runner-operating-procedure.md", "partials/capability-request-grammar.md")
 	}
 	return templates, ExtractCommandGuidanceFacts(vars)

@@ -6303,7 +6303,7 @@ type ManagedSecret struct {
 	// True when the owning chat was deleted. The capability stays active for people to reveal, replace, promote, or revoke; no agent can spend it, because no chat can see it.
 	ChatDeleted bool   `json:"chat_deleted,omitempty"`
 	Name        string `json:"name"`
-	// Shell variable name bound in `command` and `verify` programs for this secret. Absent for cookie and token jars.
+	// Shell variable name bound in `command` programs for this secret. Absent for cookie and token jars.
 	Variable string `json:"variable,omitempty"`
 	Purpose  string `json:"purpose,omitempty"`
 	Scope    string `json:"scope"`

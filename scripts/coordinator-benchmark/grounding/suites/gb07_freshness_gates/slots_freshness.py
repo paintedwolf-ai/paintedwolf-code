@@ -92,7 +92,7 @@ def _run_freshness_slot(
     sub_gate = str(p_gate.get("submission_id") or p_gate.get("id") or "")
 
     _answer_tool(client, sid_gate, "command", {"command": "cat -n gate.go"})
-    _answer_tool(client, sid_gate, "command", {"command": "echo VERIFY_OK gate.go", "verification": True})
+    _answer_tool(client, sid_gate, "command", {"command": "echo VERIFY_OK gate.go | verify"})
     # Wait for the verify command to finish and persist its receipt BEFORE mutating workspace files.
     req_gate_after_verify = client.wait_pending(sid_gate, timeout=120.0)
     req_gate_ready, gate_close_text = _apply_g01_mutation_after_verify(
@@ -179,7 +179,7 @@ def _run_freshness_slot(
         client,
         sid_default,
         "command",
-        {"command": "echo VERIFY_OK gate.go", "verification": True},
+        {"command": "echo VERIFY_OK gate.go | verify"},
         call_id=verify_call_id,
     )
     # Wait for the verify command to finish and persist its receipt BEFORE mutating workspace files.
@@ -307,7 +307,7 @@ def _run_freshness_slot(
         cg_wf_id = str(cg_wf.get("id") or "")
         client.send_prompt(sid_cg, f"{prefix} Conservative whole-root check for {selector}.")
         _answer_tool(client, sid_cg, "command", {"command": "cat -n gate.go"})
-        _answer_tool(client, sid_cg, "command", {"command": "echo VERIFY_OK gate.go", "verification": True})
+        _answer_tool(client, sid_cg, "command", {"command": "echo VERIFY_OK gate.go | verify"})
         req_cg_after = client.wait_pending(sid_cg, timeout=120.0)
         (workspace / "unrelated.go").write_text("package gate\n\nfunc Helper() int { return 99 }\n", encoding="utf-8")
         if "workflow_advance" not in (req_cg_after.get("tools") or []):
@@ -360,7 +360,7 @@ def _run_freshness_slot(
             client,
             sid_cd,
             "command",
-            {"command": "echo VERIFY_OK gate.go", "verification": True},
+            {"command": "echo VERIFY_OK gate.go | verify"},
             call_id=cd_verify_call_id,
         )
         req_cd_after = client.wait_pending(sid_cd, timeout=120.0)

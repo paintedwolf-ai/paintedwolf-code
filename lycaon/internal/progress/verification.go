@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/textfile"
 	"reflect"
 	"slices"
 	"strconv"
@@ -160,7 +159,7 @@ func (o VerificationObjective) Validate() error {
 		return errors.New("unknown verification artifact kind")
 	}
 	p := o.Predicate
-	if len(o.Artifact.Identity) > 2048 || len(o.Artifact.Version) > 512 || len(p.Expected) > 2048 || len(p.Selector) > 2048 || len(p.ActionSelector) > 2048 {
+	if len(o.Artifact.Identity) > 2048 || len(o.Artifact.Version) > 512 || len(p.Expected) > 2048 || len(p.Selector) > 2048 || len(p.ActionSelector) > 2048 || len(p.Checker) > 2048 {
 		return errors.New("verification subject or assertion exceeds its limit")
 	}
 	predicate, ok := verificationPredicates[p.Kind]
@@ -304,9 +303,6 @@ func applyVerificationEdits(session string, m Mutation, opts ApplyOptions, edit 
 		row := &edit.rows[i]
 		if spec := declarations[row.ID]; spec != nil {
 			objective := VerificationObjective{SessionID: session, TurnID: opts.TurnID, ItemID: row.ID, Artifact: spec.Artifact, Predicate: spec.Predicate}
-			if objective.Predicate.Checker != "" {
-				objective.Predicate.Checker = textfile.StringSHA256(objective.Predicate.Checker)
-			}
 			if err := objective.Validate(); err != nil {
 				return err
 			}

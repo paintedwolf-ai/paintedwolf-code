@@ -44,7 +44,6 @@ var prunedCommandArgs = []string{
 	"snapshot_capture",
 	"socks_proxy",
 	"terminal_capture",
-	"verification",
 }
 
 func effectsOf(t *testing.T, classes ...toolcontract.CommandEffectClass) toolcontract.CommandEffects {

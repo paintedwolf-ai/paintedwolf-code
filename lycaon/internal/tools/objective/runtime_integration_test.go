@@ -54,14 +54,9 @@ func TestObjectiveDelayedAfterJobsBackgroundCompletion(t *testing.T) {
 	f.Runtime.ProgressStore = store
 	f.Runtime.SourceRuns = noopSourceRunRecorder{}
 
-	raw, err := f.Invoke(t, t.Context(), "command", map[string]any{
-		"command":      bgCmd,
-		"verification": true,
-		"objective_id": objID,
-	}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+	raw, err := f.Invoke(t, t.Context(), "command", map[string]any{"command": "verify " + objID}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 		tc.Turn.UserIntentID = "turn-bg"
 		tc.Source.Observations = ledger.Inventory
-		tc.Execution.VerificationCheck = true
 		return f.Runtime.Run(ctx, "command", args, tc)
 	})
 	testutil.FailErr(t, "launch & background bound command", err)
@@ -148,12 +143,12 @@ func TestObjectiveDelayedAfterJobsBackgroundCompletion(t *testing.T) {
 	}
 }
 
-func TestCommandAndVerifyExactBindingThroughProgramRuntime(t *testing.T) {
+func TestDirectAndPipedChecksBindThroughProgramRuntime(t *testing.T) {
 	// sleep 0 is a native ProgramRuntime operation that records a real child
 	// execution in invocation_program_executions on both macOS and AppArmor Linux.
 	const cmdSrc = "sleep 0"
 
-	f := programtest.New(t, programtest.Options{Tools: []string{"command", "verify"}})
+	f := programtest.New(t, programtest.Options{Tools: []string{"command"}})
 	store := progress.NewSQLStore(f.Database)
 	bindings := f.Recorder.VerificationBindings()
 	ledger := sourceledger.New(f.Database, t.TempDir(), sourceledger.Timing{})
@@ -164,10 +159,10 @@ func TestCommandAndVerifyExactBindingThroughProgramRuntime(t *testing.T) {
 	}
 	f.Runtime.ProgressStore = store
 
-	for i, toolName := range []string{"command", "verify"} {
-		t.Run(toolName, func(t *testing.T) {
-			turnID := "turn-" + toolName
-			asstID := "asst-" + toolName
+	for i, form := range []string{"direct", "piped"} {
+		t.Run(form, func(t *testing.T) {
+			turnID := "turn-" + form
+			asstID := "asst-" + form
 			now := time.Now().UTC().Format(time.RFC3339Nano)
 			ordBase := i*2 + 1
 			_, err := f.Database.ExecContext(t.Context(), `
@@ -185,7 +180,7 @@ func TestCommandAndVerifyExactBindingThroughProgramRuntime(t *testing.T) {
 			testutil.FailErr(t, "seed turn messages", err)
 
 			mut, err := progress.PrepareMutation(map[string]any{
-				"add": []any{map[string]any{"label": "Check via " + toolName}},
+				"add": []any{map[string]any{"label": "Check via " + form}},
 				"objective": map[string]any{
 					"artifact":  map[string]any{"kind": "source_tree", "identity": rootDigest, "version": rev},
 					"predicate": map[string]any{"kind": "exit_status", "checker": cmdSrc, "selector": "true", "expected": "0"},
@@ -196,22 +191,21 @@ func TestCommandAndVerifyExactBindingThroughProgramRuntime(t *testing.T) {
 			testutil.FailErr(t, "apply objective", err)
 			objID := added.AddedItemIDs[0]
 
-			args := map[string]any{"command": cmdSrc, "objective_id": objID}
-			if toolName == "command" {
-				args["verification"] = true
+			source := "verify " + objID
+			if form == "piped" {
+				source = cmdSrc + " | verify " + objID
 			}
-			_, err = f.Invoke(t, t.Context(), toolName, args, func(ctx context.Context, a map[string]any, tc tools.ToolContext) (string, error) {
+			_, err = f.Invoke(t, t.Context(), "command", map[string]any{"command": source}, func(ctx context.Context, a map[string]any, tc tools.ToolContext) (string, error) {
 				_, updErr := f.Database.ExecContext(ctx, `UPDATE invocation_receipts SET assistant_message_id = ? WHERE id = ?`, asstID, tc.Invocation.ID)
 				testutil.FailErr(t, "bind receipt assistant message", updErr)
 				tc.Turn.UserIntentID = turnID
 				tc.Source.Observations = ledger.Inventory
-				tc.Execution.VerificationCheck = true
-				return f.Runtime.Run(ctx, toolName, a, tc)
+				return f.Runtime.Run(ctx, "command", a, tc)
 			})
-			testutil.FailErr(t, "invoke "+toolName, err)
+			testutil.FailErr(t, "invoke "+form, err)
 
 			snap, err := store.Snapshot(t.Context(), f.Session)
-			testutil.FailErr(t, "snapshot after "+toolName, err)
+			testutil.FailErr(t, "snapshot after "+form, err)
 			var verified bool
 			for _, row := range snap.Rows {
 				if row.ID == objID && row.Verification != nil && row.Verification.Decision.Status == "verified" {
@@ -219,7 +213,7 @@ func TestCommandAndVerifyExactBindingThroughProgramRuntime(t *testing.T) {
 				}
 			}
 			if !verified {
-				t.Fatalf("expected progress objective %s to be verified via %s, got %+v", objID, toolName, snap.Rows)
+				t.Fatalf("expected progress objective %s to be verified via %s, got %+v", objID, form, snap.Rows)
 			}
 			settlements, err := bindings.ListVerificationSettlements(t.Context(), f.Session)
 			testutil.FailErr(t, "list settlements", err)
@@ -230,7 +224,7 @@ func TestCommandAndVerifyExactBindingThroughProgramRuntime(t *testing.T) {
 				}
 			}
 			if !found {
-				t.Fatalf("expected exact verified settlement for %s (%s), got %+v", toolName, objID, settlements)
+				t.Fatalf("expected exact verified settlement for %s (%s), got %+v", form, objID, settlements)
 			}
 		})
 	}

@@ -71,7 +71,7 @@ var caseEntries = map[string]caseEntry{
 	oar.AnchorReferencePublication:     {entryPublication, []string{RecipientCoordinator, RecipientUnscoped}, "python"},
 	oar.AnchorCredentialAssignment:     {entryCredential, []string{RecipientCoordinator, RecipientUnscoped}, "write"},
 	oar.AnchorSessionPreInvoke:         {entryBlock, []string{RecipientCoordinator, RecipientUnscoped}, "task"},
-	oar.AnchorCoordinatorPreInvoke:     {entryBlock, []string{RecipientCoordinator}, "verify"},
+	oar.AnchorCoordinatorPreInvoke:     {entryBlock, []string{RecipientCoordinator}, "command"},
 	oar.AnchorCoordinatorCloseoutCheck: {entryBlock, []string{RecipientCoordinator}, ""},
 	oar.AnchorCoordinatorMidTurnNote:   {entryBlock, []string{RecipientCoordinator}, ""},
 	oar.AnchorCoordinatorPostTurn:      {entryBlock, []string{RecipientCoordinator}, ""},
@@ -470,6 +470,7 @@ func (p *CaseProducer) Knobs(site, recipient string) []casegen.Knob {
 	case entryAfterTool:
 		knobs = append(knobs, confineKnobs(sources, p.sshCauses)...)
 		knobs = append(knobs,
+			casegen.Knob{Name: "check_unverifiable", Facts: []string{"paintedwolf.check_unverifiable"}, Values: []any{false, true}},
 			casegen.Knob{Name: "count", Facts: []string{"paintedwolf.repeat_count", casegen.AnyFact}, Values: []any{1, 4, 9}},
 			casegen.Knob{
 				Name: "worktree", Facts: []string{"paintedwolf.worktree_stale_paths", "paintedwolf.worktree_leftover_paths", "paintedwolf.worktree_conflict_paths"},
@@ -534,7 +535,7 @@ func (p *CaseProducer) toolKnob(rule *oar.Rule, fallback string, sources []strin
 	add(firstOf(rule.Tools())...)
 	add(firstOf(oarcore.ConjunctValues(rule.When, "tool"))...)
 	add(firstOf(rule.Operations())...)
-	add(fallback, "command", "recall", "task", "verify")
+	add(fallback, "command", "recall", "task")
 	add(rule.Tools()...)
 	add(literals("tool", sources...)...)
 	add(literals("paintedwolf.operation", sources...)...)
@@ -817,6 +818,7 @@ type occurrence struct {
 	pythonOutsideAttempts int32
 	pythonOutsideRoute    oar.PythonOutsideReadRoute
 	referenceStream       string
+	checkUnverifiable     bool
 	count                 int
 	content               string
 	harvested             bool
@@ -917,6 +919,8 @@ func (p *CaseProducer) occurrence(rule *oar.Rule, recipient string, knobs []case
 			o.pythonOutsideRoute = v.(oar.PythonOutsideReadRoute)
 		case name == "reference_stream":
 			o.referenceStream = v.(string)
+		case "check_unverifiable":
+			o.checkUnverifiable = v.(bool)
 		case name == "content":
 			o.content = v.(string)
 		case name == "harvested":
@@ -1067,6 +1071,9 @@ func (p *CaseProducer) deliver(ctx context.Context, entry caseEntry, o *occurren
 			return nil
 		}
 		facts := guidance.ToolResultFacts{Confine: o.confine, SystemRefusal: o.system}
+		if o.checkUnverifiable {
+			facts = facts.WithCode(policycode.VerifyUnverifiable)
+		}
 		if o.pythonOutsideAttempts > 0 {
 			facts = facts.WithPythonOutsidePaths(&guidance.PythonOutsidePaths{
 				Summary: &pythonruntime.OutsidePathSummary{

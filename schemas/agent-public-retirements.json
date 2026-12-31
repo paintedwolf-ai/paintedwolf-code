@@ -671,7 +671,13 @@
       "paintedwolf.max_pairs": {
         "content_contract": "paintedwolf.max_pairs",
         "version": 1
-      }
+      },
+      "paintedwolf.verify_declared": [
+        "paintedwolf.rejection_code"
+      ],
+      "paintedwolf.verify_has_command": [
+        "paintedwolf.rejection_code"
+      ]
     },
     "tools": {
       "chmod": [
@@ -784,6 +790,9 @@
         "version": 1
       },
       "wc": [
+        "command"
+      ],
+      "verify": [
         "command"
       ],
       "write": [

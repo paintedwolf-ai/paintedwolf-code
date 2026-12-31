@@ -240,9 +240,7 @@ func TestVerificationMixedOutcomesSurviveProgressRenderAndReload(t *testing.T) {
 						ID:   nextCallID("full"),
 						Name: "command",
 						Args: map[string]any{
-							"command":      "sh full_gate.sh",
-							"verification": true,
-							"objective_id": "p2",
+							"command": "sh full_gate.sh | verify p2",
 						},
 					}}
 				},
@@ -255,9 +253,7 @@ func TestVerificationMixedOutcomesSurviveProgressRenderAndReload(t *testing.T) {
 						ID:   nextCallID("variant"),
 						Name: "command",
 						Args: map[string]any{
-							"command":      "TMPDIR=./tmp sh two_file_variant.sh",
-							"verification": true,
-							"objective_id": "p2",
+							"command": "TMPDIR=./tmp sh two_file_variant.sh | verify p2",
 						},
 					}}
 				},
@@ -286,10 +282,8 @@ func TestVerificationMixedOutcomesSurviveProgressRenderAndReload(t *testing.T) {
 						ID:   nextCallID("refused"),
 						Name: "command",
 						Args: map[string]any{
-							"command":            "sh full_gate.sh",
+							"command":            "sh full_gate.sh | verify p2",
 							"capability_request": map[string]any{"host_resources": []string{"docker"}},
-							"verification":       true,
-							"objective_id":       "p2",
 						},
 					}}
 				},
@@ -414,7 +408,7 @@ func TestVerificationExactRecoveryAndHistoryRetention(t *testing.T) {
 				return []wire.ToolCall{{
 					ID:   "recovery-fail",
 					Name: "command",
-					Args: map[string]any{"command": "sh gate.sh", "verification": true, "objective_id": "p2"},
+					Args: map[string]any{"command": "sh gate.sh | verify p2"},
 				}}
 			},
 		},
@@ -424,7 +418,7 @@ func TestVerificationExactRecoveryAndHistoryRetention(t *testing.T) {
 				return []wire.ToolCall{{
 					ID:   "recovery-subset",
 					Name: "command",
-					Args: map[string]any{"command": "sh subset.sh", "verification": true, "objective_id": "p2"},
+					Args: map[string]any{"command": "sh subset.sh | verify p2"},
 				}}
 			},
 		},
@@ -434,7 +428,7 @@ func TestVerificationExactRecoveryAndHistoryRetention(t *testing.T) {
 				return []wire.ToolCall{{
 					ID:   "recovery-pass",
 					Name: "command",
-					Args: map[string]any{"command": "sh gate.sh", "verification": true, "objective_id": "p2"},
+					Args: map[string]any{"command": "sh gate.sh | verify p2"},
 				}}
 			},
 		},
@@ -692,7 +686,7 @@ func TestVerificationProgressChecklistEditsDuplicateWatchAndInlineLiteral(t *tes
 					return []wire.ToolCall{{
 						ID:   "checklist-run",
 						Name: "command",
-						Args: map[string]any{"command": "sh check.sh", "verification": true, "objective_id": "p2"},
+						Args: map[string]any{"command": "sh check.sh | verify p2"},
 					}}
 				},
 			},
@@ -888,7 +882,7 @@ echo "local=$code"
 				return []wire.ToolCall{{
 					ID:   "journey-oauth-fail",
 					Name: "command",
-					Args: map[string]any{"command": "sh oauth_journey.sh", "verification": true, "objective_id": "p2"},
+					Args: map[string]any{"command": "sh oauth_journey.sh | verify p2"},
 				}}
 			},
 		},
@@ -897,7 +891,7 @@ echo "local=$code"
 				return []wire.ToolCall{{
 					ID:   "journey-local-pass",
 					Name: "command",
-					Args: map[string]any{"command": "sh local_account.sh", "verification": true, "objective_id": "p2"},
+					Args: map[string]any{"command": "sh local_account.sh | verify p2"},
 				}}
 			},
 		},
@@ -1033,7 +1027,7 @@ func TestVerificationTransferAcrossTasksDocumentExportAndQueuedImport(t *testing
 				return []wire.ToolCall{{
 					ID:   "transfer-full-fail",
 					Name: "command",
-					Args: map[string]any{"command": "sh export_full.sh", "verification": true, "objective_id": "p2"},
+					Args: map[string]any{"command": "sh export_full.sh | verify p2"},
 				}}
 			},
 		},
@@ -1042,7 +1036,7 @@ func TestVerificationTransferAcrossTasksDocumentExportAndQueuedImport(t *testing
 				return []wire.ToolCall{{
 					ID:   "transfer-page1-pass",
 					Name: "command",
-					Args: map[string]any{"command": "sh export_page1.sh", "verification": true, "objective_id": "p2"},
+					Args: map[string]any{"command": "sh export_page1.sh | verify p2"},
 				}}
 			},
 		},
@@ -1051,7 +1045,7 @@ func TestVerificationTransferAcrossTasksDocumentExportAndQueuedImport(t *testing
 				return []wire.ToolCall{{
 					ID:   "transfer-import-queued",
 					Name: "command",
-					Args: map[string]any{"command": "sh queue_import.sh", "verification": true, "objective_id": "p2"},
+					Args: map[string]any{"command": "sh queue_import.sh | verify p2"},
 				}}
 			},
 		},

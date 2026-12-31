@@ -253,7 +253,7 @@ func assertCommandMetaMatchesReader(t *testing.T, exec *toolexecution.Executor, 
 		t.Errorf("command DescriptionParts = %v, want %v", cmd.DescriptionParts, wantParts)
 	}
 	props, _ := cmd.ArgsSchema["properties"].(map[string]any)
-	for _, arg := range []string{"capability_request", "secret_use", "snapshot_capture", "socks_proxy", "terminal_capture", "verification"} {
+	for _, arg := range []string{"capability_request", "secret_use", "snapshot_capture", "socks_proxy", "terminal_capture"} {
 		_, present := props[arg]
 		if present != wantArgs {
 			t.Errorf("command arg %q present = %v, want %v", arg, present, wantArgs)

@@ -49,7 +49,6 @@ tools:
   command_output: true
   held_result: true
   held_stop: true
-  verify: sticky
   skills_read: sticky
   secret_generate: sticky
   secret_list: sticky

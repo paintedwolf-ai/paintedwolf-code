@@ -27,7 +27,6 @@ tools:
   source_history: sticky
   command: sticky
   python: sticky
-  verify: sticky
   complete_leg: sticky
   skills_read: sticky
   secret_generate: true

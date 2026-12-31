@@ -43,7 +43,7 @@ func TestSandboxRecoveryRoutesDeclaredCapabilityFacts(t *testing.T) {
 		{"process control", policycode.SandboxTryProcessControl, "process_control", confine.SandboxRefusal{Operation: "signal", Target: "4121", Recovery: confine.RecoverProcessControl}},
 		{"host execution", policycode.SandboxTryHostExecution, "host_execution", confine.SandboxRefusal{Operation: "iokit-open", Target: "AppleUSBHostDevice", Recovery: confine.RecoverHostExecution}},
 	} {
-		for _, tool := range []string{"command", "verify"} {
+		for _, tool := range []string{"command"} {
 			for _, state := range []string{"running", "failed", "succeeded"} {
 				t.Run(fmt.Sprintf("%s/%s/%s", tc.name, tool, state), func(t *testing.T) {
 					obs := confine.Observation{Applied: true, Running: state == "running", Refusals: confine.SandboxRefusals{

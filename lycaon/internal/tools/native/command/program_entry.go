@@ -79,12 +79,15 @@ type ProgramRuntime struct {
 	// Clock times program waits; nil is the system clock.
 	Clock commandprogram.Clock
 	// Effects records the file edits a program makes after its call returns.
-	Effects        tools.ProgramEffectSink
-	PostTool       func(ctx context.Context, sess *api.Session, tool string, args map[string]any, output string, doomCount int, raised guidance.ToolResultFacts) string
-	PathRefusals   PathRefusalReviewer
-	SourceRuns     SourceRunRecorder
-	FailureTracker *CommandFailureTracker
-	DerivedWatches DerivedWatchRegistrar
+	Effects      tools.ProgramEffectSink
+	PostTool     func(ctx context.Context, sess *api.Session, tool string, args map[string]any, output string, doomCount int, raised guidance.ToolResultFacts) string
+	PathRefusals PathRefusalReviewer
+	// DeclaredCommand is the project's check, which verify runs by itself.
+	DeclaredCommand DeclaredVerifyCommand
+	CheckObserver   CheckObserver
+	SourceRuns      SourceRunRecorder
+	FailureTracker  *CommandFailureTracker
+	DerivedWatches  DerivedWatchRegistrar
 	// PortablePython executes managed pytest and markdown-it
 	// command forms inside the curated Portable Python WASI image.
 	PortablePython PythonRunner
@@ -219,7 +222,13 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 		}
 	}()
 
-	ctx, args, tc, requestedWriteRoots, pendingBinding, progressUpdate, err := admitProgramCall(ctx, r, tool, source, args, tc)
+	checks, err := r.bindProgramChecks(ctx, tool, source, snapshot.Plan.Statements, tc)
+	if err != nil {
+		return "", err
+	}
+	tc.Execution.VerificationCheck = tc.Execution.VerificationCheck || checks.runs()
+	pendingBinding := checks.objectiveBinding(ctx, tool, tc)
+	ctx, args, tc, requestedWriteRoots, progressUpdate, err := admitProgramCall(ctx, r, tool, pendingBinding, args, tc)
 	if err != nil {
 		return "", err
 	}
@@ -295,12 +304,13 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	run.isolateEvaluationEffects()
 	park := call.park
 	ports.Waits = park
+	ports.Checks = checks.stated
 	untilComplete, _ := args["until_complete"].(bool)
 	handedOff = true
 	return r.attend(callCtx, &programEvaluation{
 		ctx: ctx, run: run, call: call, park: park, untilComplete: untilComplete, plan: snapshot.Plan, ports: ports, dispatcher: dispatcher,
 		stdout: stdout, stderr: stderr, outputs: outputs, scope: scope,
-		paths: paths, verification: verification, objectiveBinding: pendingBinding, failureAttempt: failureAttempt, release: release, callTC: callTC,
+		paths: paths, verification: verification, objectiveBinding: pendingBinding, checks: checks, failureAttempt: failureAttempt, release: release, callTC: callTC,
 	})
 }
 
@@ -659,24 +669,21 @@ func parseProgram(ctx context.Context, memory *toolcontract.ProgramMemory, tool,
 func admitProgramCall(
 	ctx context.Context,
 	r *ProgramRuntime,
-	tool, source string,
+	tool string,
+	binding *invocation.ProgramObjectiveBinding,
 	args map[string]any,
 	tc tools.ToolContext,
-) (context.Context, map[string]any, tools.ToolContext, []string, *invocation.ProgramObjectiveBinding, *toolexecution.ProgramProgressUpdate, error) {
-	pendingBinding, err := objective.BindAdmission(ctx, r.ProgressStore, tc, tool, source, args)
-	if err != nil {
-		return ctx, args, tc, nil, nil, nil, err
-	}
+) (context.Context, map[string]any, tools.ToolContext, []string, *toolexecution.ProgramProgressUpdate, error) {
 	ctx, args, tc, requestedWriteRoots, err := prepareProgramCallCapabilities(ctx, r.Executor, tool, args, tc)
 	if err != nil {
 		settler := objective.Settler{Recorder: r.Recorder, ProgressStore: r.ProgressStore}
-		return ctx, args, tc, nil, nil, nil, settler.RecordToolReject(ctx, pendingBinding, source, tc, err)
+		return ctx, args, tc, nil, nil, settler.RecordToolReject(ctx, binding, tc, err)
 	}
 	progressUpdate, err := extractProgramProgressUpdate(tool, args)
 	if err != nil {
-		return ctx, args, tc, nil, nil, nil, err
+		return ctx, args, tc, nil, nil, err
 	}
-	return ctx, args, tc, requestedWriteRoots, pendingBinding, progressUpdate, nil
+	return ctx, args, tc, requestedWriteRoots, progressUpdate, nil
 }
 
 func assignObjectiveProgramID(binding *invocation.ProgramObjectiveBinding, programID string) {

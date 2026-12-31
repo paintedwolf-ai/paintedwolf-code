@@ -52,10 +52,7 @@ func (f *preparationFixture) Run(_ context.Context, name string, args map[string
 	if f.runErr != nil {
 		return "", f.runErr
 	}
-	if name == "verify" {
-		if args["command"] != "check" {
-			f.t.Fatalf("command=%v", args)
-		}
+	if name == "command" && args["command"] == "{ check\n} | verify" {
 		c.Effects.Out.SourceRun = &f.run
 	} else if name != "command" || args["command"] != `cat "material.txt"` {
 		f.t.Fatalf("unexpected invocation %s %v", name, args)
@@ -83,11 +80,11 @@ func (f *preparationFixture) Append(_ context.Context, id string, msgs ...api.Me
 	return nil
 }
 func (f *preparationFixture) RecordSourceRunEvidence(ctx context.Context, id string, s *api.Session, name string, r tools.SourceRunCapture) {
-	if id != s.ID || name != "verify" || workercontext.Job(ctx) != f.call.Identity.WorkerJobID {
+	if id != s.ID || name != "command" || workercontext.Job(ctx) != f.call.Identity.WorkerJobID {
 		f.t.Fatalf("verification association %s %+v %s", id, s, name)
 	}
 	if f.retain {
-		f.receipts = []workercompletion.WorkerInvocationReceipt{{ID: "receipt", CheckID: r.CheckID, IsCheck: r.IsCheck, Tool: "verify", Status: api.InvocationStatusCompleted, Verdict: string(r.Verdict), SourceRevision: r.SourceRevision, SourceRootDigest: r.SourceRootDigest}}
+		f.receipts = []workercompletion.WorkerInvocationReceipt{{ID: "receipt", CheckID: r.CheckID, IsCheck: r.IsCheck, Tool: "command", Status: api.InvocationStatusCompleted, Verdict: string(r.Verdict), SourceRevision: r.SourceRevision, SourceRootDigest: r.SourceRootDigest}}
 	}
 }
 func (f *preparationFixture) WorkerSourceRuns(context.Context, string) ([]workercompletion.WorkerInvocationReceipt, error) {
@@ -98,7 +95,7 @@ func (f *preparationFixture) WorkerRevision(context.Context, *api.WorkerTask) wo
 	return workercompletion.SourceRevision{Revision: "revision", RootDigest: "root"}
 }
 func (f *preparationFixture) service() *Service {
-	return New(f, f, f, f, f, f, f, f, func(_ context.Context, _ *api.WorkerTask, runs []workercompletion.WorkerInvocationReceipt, _ string, r workercompletion.SourceRevision) (workercompletion.WorkerCompletionProof, error) {
+	return New(f, f, f, f, f, f, f, f, func(ctx context.Context, _ *api.WorkerTask, runs []workercompletion.WorkerInvocationReceipt, _ string, r workercompletion.SourceRevision) (workercompletion.WorkerCompletionProof, error) {
 		if f.inspectErr != nil {
 			return workercompletion.WorkerCompletionProof{}, f.inspectErr
 		}
@@ -106,7 +103,7 @@ func (f *preparationFixture) service() *Service {
 		if !f.clean {
 			entries = []workercompletion.ChangedEntry{{Path: "material.txt", Kind: workercompletion.ChangedEntryKindFile}}
 		}
-		proof, err := workercompletion.BuildWorkerCompletionProofWithEntries(nil, entries, nil, r)
+		proof, err := workercompletion.BuildWorkerCompletionProofWithEntries(ctx, nil, entries, nil, r)
 		return proof.WithSourceRuns(runs), err
 	})
 }
@@ -151,8 +148,8 @@ func TestVerifyRequiresRetainedCurrentTerminalReceipt(t *testing.T) {
 			{"different outcome", func(f *preparationFixture) {
 				f.retain = false
 				f.receipts = []workercompletion.WorkerInvocationReceipt{
-					{CheckID: "check", Tool: "verify", IsCheck: true, Status: api.InvocationStatusCompleted, SourceRevision: "revision", SourceRootDigest: "root", Verdict: api.SourceVerdictFailed},
-					{CheckID: "other", Tool: "verify", IsCheck: true, Status: api.InvocationStatusCompleted, SourceRevision: "revision", SourceRootDigest: "root", Verdict: api.SourceVerdictPassed},
+					{CheckID: "check", Tool: "command", IsCheck: true, Status: api.InvocationStatusCompleted, SourceRevision: "revision", SourceRootDigest: "root", Verdict: api.SourceVerdictFailed},
+					{CheckID: "other", Tool: "command", IsCheck: true, Status: api.InvocationStatusCompleted, SourceRevision: "revision", SourceRootDigest: "root", Verdict: api.SourceVerdictPassed},
 				}
 			}, false},
 		} {
@@ -208,7 +205,7 @@ func TestVerifyOpensAndSettlesChildInvocationReceipt(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Verify with invocation recorder failed: %v", err)
 		}
-		if len(rec.started) != 1 || rec.started[0].SessionID != "child" || rec.started[0].ToolName != "verify" {
+		if len(rec.started) != 1 || rec.started[0].SessionID != "child" || rec.started[0].ToolName != "command" {
 			t.Fatalf("unexpected Begin calls: %+v", rec.started)
 		}
 		if f.call.Invocation.ID != "child-inv-1" || f.call.Invocation.SessionID != "child" {

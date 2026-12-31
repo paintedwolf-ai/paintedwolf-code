@@ -325,7 +325,6 @@ func TestConstrainCommandProfilesProjectsReadOnlyCommandSchema(t *testing.T) {
 		"snapshot_capture",
 		"socks_proxy",
 		"terminal_capture",
-		"verification",
 	} {
 		if _, present := props[pruned]; present {
 			t.Fatalf("Ask projected command schema still includes %q", pruned)
