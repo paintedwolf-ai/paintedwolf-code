@@ -105,10 +105,6 @@ func TestReadCurrentIntentRowTxPropagatesOpeningMessageQueryError(t *testing.T) 
 	testutil.FailErr(t, "create session", err)
 	testutil.FailErr(t, "append user message", st.Transcript.AppendMessages(t.Context(), sess.ID,
 		api.Message{ID: "msg-user-1", Role: api.MessageRoleUser, Content: "hello"}))
-	_, err = database.ExecContext(t.Context(),
-		`INSERT INTO session_source_turns (session_id, turn, opening_message_id, created_at) VALUES (?, 1, ?, '2026-01-01T00:00:00Z')`,
-		sess.ID, "msg-user-1")
-	testutil.FailErr(t, "insert source turn", err)
 
 	closed := testdbfixture.Open(t, "closed.db")
 	testutil.FailErr(t, "close db", closed.Close())

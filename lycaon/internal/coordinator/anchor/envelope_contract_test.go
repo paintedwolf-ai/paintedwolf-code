@@ -311,7 +311,7 @@ func TestPhaseAdvancedBranchControls(t *testing.T) {
 			name:    "held-without-phase",
 			session: "sess-held-generic",
 			env: anchor.Envelope{
-				AdvanceHeld: &anchor.PhaseEntryPrompt{RunID: "run-1", PhaseID: "hunt", EntryID: 4},
+				AdvanceHeld: &anchor.PhaseEntryPrompt{RunID: "run-1", EntryID: 4},
 				Vars: map[string]any{
 					"advance_held": true,
 				},

@@ -25,8 +25,8 @@ func TestGateStateWatcherLagInvariant(t *testing.T) {
 	sessions := storetest.New(t, testdbseed.DefaultProjectID)
 	sess, err := sessions.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
-	sess.ProjectID = testdbseed.DefaultProjectID
-	sess.WorkspacePath = t.TempDir()
+	sess, err = sessions.Sessions.Get(ctx, sess.ID)
+	testutil.FailErr(t, "read session with its stored workspace", err)
 
 	m := New(sessions.Sessions, sessions.Transcript, scope.New(sessions.Sessions), nil)
 	m.SetDataDir(t.TempDir())

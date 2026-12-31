@@ -52,13 +52,13 @@ func TestCompletionCueStatePersistsAcrossReadsAndResets(t *testing.T) {
 	// while a changed intent must reset and emit again.
 	tracker := completioncue.NewTracker(repos.CompletionCues)
 	tracker.RecordPlanItemCompleted(sess.ID, "run-1", "intent-1")
-	zeroPending := func(context.Context) (int, bool) { return 0, true }
+	onePending := func(context.Context) (int, bool) { return 1, true }
 	sameIntent := tracker.SelectForDecision(ctx, completioncue.SelectInput{
 		SessionID:        sess.ID,
 		WorkflowRunID:    "run-1",
 		IntentID:         "intent-1",
 		OrdinaryDecision: true,
-		PendingCount:     zeroPending,
+		PendingCount:     onePending,
 	})
 	if sameIntent.Code != "" {
 		t.Fatalf("expected persisted final-item delivery to suppress same intent, got %+v", sameIntent)
@@ -70,7 +70,7 @@ func TestCompletionCueStatePersistsAcrossReadsAndResets(t *testing.T) {
 		WorkflowRunID:    "run-1",
 		IntentID:         "intent-2",
 		OrdinaryDecision: true,
-		PendingCount:     zeroPending,
+		PendingCount:     onePending,
 	})
 	if nextIntent.Code == "" {
 		t.Fatalf("expected changed intent to reset persisted final-item delivery, got %+v", nextIntent)

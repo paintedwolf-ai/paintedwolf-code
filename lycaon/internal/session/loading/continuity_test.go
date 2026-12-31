@@ -116,6 +116,7 @@ func TestContinuationAcrossInvestigatePromoteParkPreservesRequestedReceipts(t *t
 
 	// Continuation on implement_park (closed floor, no discovery).
 	parkSurf, _ := svc.turnToolSets(t.Context(), sess, "coordinator", "implement_park", 1)
+	offered := svc.Ledger.OfferOrder(sess.ID, promSurf.Immediate)
 	svc.reconcileVisibility(t.Context(), sess, "u1", "implement_park", parkSurf, "")
 	if len(svc.Ledger.Active(sess.ID)) != 0 {
 		t.Fatalf("park must have no active deferred tools: %v", svc.Ledger.Active(sess.ID))
@@ -132,8 +133,8 @@ func TestContinuationAcrossInvestigatePromoteParkPreservesRequestedReceipts(t *t
 	// Restart from the park visibility receipt and return to implement_investigate.
 	var recorded turnload.Standing
 	testutil.FailErr(t, "decode park standing", json.Unmarshal([]byte(parkReceipt.Standing), &recorded))
-	if !slices.Equal(recorded.Offered, parkSurf.Immediate) {
-		t.Fatalf("park standing offered floor = %v, want %v", recorded.Offered, parkSurf.Immediate)
+	if len(offered) == 0 || !slices.Equal(recorded.Offered, offered) {
+		t.Fatalf("park standing offered = %v, want the order last offered %v", recorded.Offered, offered)
 	}
 	restarted := turnload.NewLedger()
 	restarted.Restore(sess.ID, recorded, nil)

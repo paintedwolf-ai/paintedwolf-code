@@ -78,6 +78,7 @@ func TestLatestDecisionIsTheSessionsNewestReceipt(t *testing.T) {
 		{SessionID: sessA.ID, Engine: "second"},
 		{SessionID: sessB.ID, Engine: "other-newest"},
 	} {
+		rec.Trigger = store.TurnLoadTriggerTurn
 		_, err := repos.Turns.PutTurnLoadReceipt(t.Context(), rec)
 		testutil.FailErr(t, "record decision "+rec.Engine, err)
 	}
