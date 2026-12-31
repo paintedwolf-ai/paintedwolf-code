@@ -34,12 +34,17 @@ func TestProjectRegistryLifecycleReachesOtherProjects(t *testing.T) {
 func TestEventAudienceLiveReplayParity(t *testing.T) {
 	for _, topic := range api.AllEventTopicValues() {
 		t.Run(string(topic), func(t *testing.T) {
+			tested := 0
 			for _, subject := range []string{"", "2a730f9c-2186-5a1a-b1e8-0b76afd4231b", "0d6a6bf3-f88d-5b05-bdf0-c91fbd057d57"} {
 				t.Run("subject="+subject, func(t *testing.T) {
 					key := PublishKey{Project: subject}
+					if topic == api.EventTopicSession {
+						key.EntityRevision = 1
+					}
 					if ValidatePublishScope(topic, key) != nil {
 						return
 					}
+					tested++
 					hub := NewMemoryHub()
 					boundary := hub.CurrentCursor()
 					live, stop, err := hub.Subscribe(t.Context(), Subscription{Project: "2a730f9c-2186-5a1a-b1e8-0b76afd4231b", Viewer: testutil.HostOwner()})
@@ -58,6 +63,9 @@ func TestEventAudienceLiveReplayParity(t *testing.T) {
 						t.Fatalf("audience: live=%d replay=%d want=%d", len(live), len(replay), want)
 					}
 				})
+			}
+			if tested == 0 {
+				t.Fatalf("topic %q skipped every subject", topic)
 			}
 		})
 	}
