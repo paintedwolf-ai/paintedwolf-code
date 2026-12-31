@@ -27,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -66,14 +67,14 @@ func TestRejectionReachesLaterRoundsOfTheLane(t *testing.T) {
 	cpStore, err := checkpoint.NewStore(storeDir)
 	testutil.FailErr(t, "open checkpoint store", err)
 	testutil.FailErr(t, "publish checkpoint-1", cpStore.PublishComposedManifest(t.Context(), checkpoint.Manifest{
-		FormatVersion: checkpoint.FormatVersion, CheckpointID: "checkpoint-1", WorkerID: f.workerID, ViewID: "lane.1",
-	}))
+		FormatVersion: checkpoint.FormatVersion, CheckpointID: "checkpoint-1", WorkerID: f.workerID,
+	}, nil))
 	testutil.FailErr(t, "publish checkpoint-2", cpStore.PublishComposedManifest(t.Context(), checkpoint.Manifest{
-		FormatVersion: checkpoint.FormatVersion, CheckpointID: "checkpoint-2", WorkerID: f.workerID, ViewID: "lane.1",
+		FormatVersion: checkpoint.FormatVersion, CheckpointID: "checkpoint-2", WorkerID: f.workerID,
 		ParentCheckpoints: []string{"checkpoint-1"},
-	}))
+	}, nil))
 	laneRoot := filepath.Join(testbaseline.DataDir(t, f.db), "worker-branches", "lane.1")
-	testutil.FailErr(t, "save lane job meta", workspace.SaveJobMeta(enginepaths.MetaDirForBranchRoot(laneRoot), workspace.JobMeta{
+	testutil.FailErr(t, "save lane job meta", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(laneRoot), workspace.JobMeta{
 		CheckpointStoreDir:        storeDir,
 		LastPublishedCheckpointID: "checkpoint-2",
 	}))
@@ -83,7 +84,7 @@ func TestRejectionReachesLaterRoundsOfTheLane(t *testing.T) {
 		AgentType: "repo-researcher", Status: api.WorkerStatusRunning, ExecutionTarget: api.ExecutionTargetLocal,
 		Prompt: "survey", Brief: "survey",
 	}))
-	_, err := f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-job-4"}, f.workerID, workerrecords.RoundSpec{JobID: "job-4", ExecutionTarget: "local"})
+	_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-job-4"}, f.workerID, workerrecords.RoundSpec{JobID: "job-4", ExecutionTarget: "local"})
 	testutil.FailErr(t, "admit running round", err)
 	_, err = merge.RejectOverlay(t.Context(), "coord", "job-1", "wrong approach")
 	wantReject(t, err, policycode.OverlayRejectWorkerWorking.String())
