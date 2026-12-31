@@ -78,6 +78,11 @@ func (o *OpenGrepScanner) Run(ctx context.Context, req scan.ScanRequest) (*scano
 	if projectDir == "" {
 		return nil, fmt.Errorf("project dir required")
 	}
+	// The scanner works in the physical folder and reports paths from there.
+	projectDir, err := filepath.EvalSymlinks(projectDir)
+	if err != nil {
+		return nil, fmt.Errorf("resolve project dir: %w", err)
+	}
 	targets := scan.EffectiveScanTargets(projectDir, req.Paths)
 	for _, target := range targets {
 		if err := scansourceview.AssertScanPathWithinProject(projectDir, target); err != nil {
@@ -186,7 +191,11 @@ func (o *OpenGrepScanner) runWithPolicy(
 	if err != nil {
 		return nil, err
 	}
-	projectionDir := filepath.Join(runFiles.dir(), "embedded")
+	runDir, err := filepath.EvalSymlinks(runFiles.dir())
+	if err != nil {
+		return nil, fmt.Errorf("resolve scan run directory: %w", err)
+	}
+	projectionDir := filepath.Join(runDir, "embedded")
 	origins, limitations, err := scansourceview.Materialize(ctx, projectDir, projectionDir, parsed.ScannedPaths)
 	if err != nil {
 		return nil, fmt.Errorf("embedded scripts: %w", err)
