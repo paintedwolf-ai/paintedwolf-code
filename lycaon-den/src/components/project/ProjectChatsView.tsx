@@ -110,7 +110,7 @@ export function ProjectChatsView(props: Props) {
   // Filters drop any cursors and selections belonging to the previous view.
   createEffect(() => filters().scope, () => {
     setPagination(undefined);
-    setSelected(new Set<string>());
+    clearSelection();
   }, { defer: true });
 
   const fetchArgs = () => {
@@ -177,6 +177,12 @@ export function ProjectChatsView(props: Props) {
   };
 
   const selectedSummaries = new Map<string, SessionSummary>();
+  /**
+   * The chats an action was asked for: loaded rows, or those remembered when they
+   * were selected on another page. Read once, before the first wait of the action.
+   */
+  const rowsFor = (ids: readonly string[]): SessionSummary[] =>
+    ids.flatMap((id) => rows().find((candidate) => candidate.id === id) ?? selectedSummaries.get(id) ?? []);
   const selectedCount = () => selected().size;
   const pageAllSelected = () =>
     rows().length > 0 && rows().every((r) => selected().has(r.id));
@@ -234,9 +240,8 @@ export function ProjectChatsView(props: Props) {
     apply: (row: SessionSummary) => Promise<boolean>,
   ) => {
     if (ids.length === 0) return;
-    for (const id of ids) {
-      const row = rows().find((candidate) => candidate.id === id) ?? selectedSummaries.get(id);
-      if (row && (await apply(row))) deselect(id);
+    for (const row of rowsFor(ids)) {
+      if (await apply(row)) deselect(row.id);
     }
     void refetch();
   };
@@ -255,7 +260,6 @@ export function ProjectChatsView(props: Props) {
   });
   createEffect(() => props.projectId, () => {
     deleteScope.invalidate();
-    selectedSummaries.clear();
   });
   onCleanup(() => deleteScope.invalidate());
 
@@ -264,16 +268,13 @@ export function ProjectChatsView(props: Props) {
     const token = deleteScope.capture();
     const targetProjectId = props.projectId;
     const isStale = () => !token.isCurrent();
-    let pendingIds = [...ids];
+    let pending = rowsFor(ids);
     try {
 
-    while (pendingIds.length > 0) {
-      const targets = pendingIds.map((id) => {
-        const row = rows().find((candidate) => candidate.id === id) ?? selectedSummaries.get(id);
-        return { sessionId: id, title: row ? rowTitle(row) : sessionTitle(undefined) };
-      });
+    while (pending.length > 0) {
+      const targets = pending.map((row) => ({ sessionId: row.id, title: rowTitle(row) }));
       const admission = await confirmChatDeleteWithAdmission({
-        count: pendingIds.length,
+        count: pending.length,
         projectId: targetProjectId,
         chats: targets,
         client: getLycaonClient(),
@@ -283,21 +284,19 @@ export function ProjectChatsView(props: Props) {
       if (!admission || isStale()) return;
 
       let retryFromIndex = -1;
-      for (let i = 0; i < pendingIds.length; i += 1) {
+      for (let i = 0; i < pending.length; i += 1) {
         if (isStale()) return;
-        const id = pendingIds[i];
-        if (!id) continue;
-        const row = rows().find((candidate) => candidate.id === id);
+        const row = pending[i];
         if (!row) continue;
         let backgroundChanged = false;
         const deleted = await props.onDeleteSession(row, {
-          admission: deleteSessionAdmissionFor(admission, id),
+          admission: deleteSessionAdmissionFor(admission, row.id),
           onBackgroundChanged: () => {
             backgroundChanged = true;
           },
         });
         if (deleted) {
-          deselect(id);
+          deselect(row.id);
           continue;
         }
         if (backgroundChanged) {
@@ -307,7 +306,7 @@ export function ProjectChatsView(props: Props) {
       }
       void refetch();
       if (retryFromIndex < 0) return;
-      pendingIds = pendingIds.slice(retryFromIndex);
+      pending = pending.slice(retryFromIndex);
     }
     } finally {
       token.finish();
