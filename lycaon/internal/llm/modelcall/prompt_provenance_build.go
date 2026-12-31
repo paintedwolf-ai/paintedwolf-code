@@ -164,9 +164,9 @@ func provenanceMessageDigest(m api.Message) ([sha256.Size]byte, int) {
 	payload := struct {
 		Role      api.MessageRole
 		Content   string
-		Calls     []api.ToolCall
+		Calls     []api.ToolCall `json:",omitempty"`
 		Result    *api.ToolResult
-		Artifacts []string
+		Artifacts []string `json:",omitempty"`
 		Reasoning *api.ModelReasoning
 	}{m.Role, m.Content, m.ToolCalls, m.ToolResult, m.ArtifactIDs, m.ModelReasoning}
 	raw, err := json.Marshal(payload)
