@@ -378,6 +378,11 @@ func discardAgentEntry(ctx context.Context, tctx tools.ToolContext, target mutat
 			return entryOutcome(fseffect.RemoveTreeGuarded(target.Location, mutation.RemovalIdentity))
 		})
 	}
+	if mutation.IsDir {
+		return applyPreparedAgentMutation(ctx, tctx, mutation, journal, func() (writeOutcome, error) {
+			return entryOutcome(removeEmptyFolderGuarded(target.Location, mutation.RemovalIdentity))
+		})
+	}
 	remove := fseffect.RemoveRequest{Kind: mutation.removalKind(), Location: target.Location}
 	if mutation.IsLink {
 		remove.LinkSHA256 = mutation.BeforeSHA256
@@ -401,6 +406,23 @@ func discardAgentEntry(ctx context.Context, tctx tools.ToolContext, target mutat
 	return applyPreparedAgentMutation(ctx, tctx, mutation, journal, func() (writeOutcome, error) {
 		return publicationOutcome(fseffect.Remove(remove))
 	})
+}
+
+// removeEmptyFolderGuarded removes an empty directory only if it still has the
+// reviewed identity and no children have appeared since inspection.
+func removeEmptyFolderGuarded(loc fseffect.Location, expected string) error {
+	info, err := os.Lstat(filepath.Join(loc.Root, loc.Rel))
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return syscall.ENOTDIR
+	}
+	return fseffect.TreeRemoval{
+		Entries: map[string]fseffect.TreeEntry{
+			".": {Rel: ".", Kind: "dir", Mode: info.Mode().Perm()},
+		},
+	}.Remove(loc, expected)
 }
 
 // ordinaryDirMode is what a directory gets, less the umask, when nobody names
