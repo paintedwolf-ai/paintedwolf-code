@@ -31,8 +31,6 @@ type promptSurfaceDeps struct {
 	WebSearchEnabled        func() bool
 	WorkspaceRoots          WorkspaceRootsLoader
 	ProjectDatabases        func(context.Context, string, string, []map[string]any) []map[string]any
-	CoordinatorProfile      func(context.Context, string) string
-	WorkflowArchive         func(context.Context, string) string
 	Workflows               WorkflowManifestSource
 }
 
@@ -92,23 +90,6 @@ func newAssemblyDomains(snapshot AssemblyDeps, cache *SessionPromptCache) (*prom
 		WorkspaceRoots:          snapshot.WorkspaceRoots,
 		ProjectDatabases:        snapshot.ProjectDatabases,
 		Workflows:               snapshot.Workflows,
-	}
-	if workflows := snapshot.Workflows; workflows != nil {
-		surfaceDeps.CoordinatorProfile = func(ctx context.Context, sessionID string) string {
-			manifest, err := workflows.ActiveManifest(ctx, sessionID)
-			if err != nil {
-				return ""
-			}
-			return manifest.CoordinatorProfile
-		}
-		// A retired run reads guidance from its sealed version.
-		surfaceDeps.WorkflowArchive = func(ctx context.Context, sessionID string) string {
-			manifest, err := workflows.ActiveManifest(ctx, sessionID)
-			if err != nil {
-				return ""
-			}
-			return manifest.Archive
-		}
 	}
 	prompt := &promptSurface{deps: surfaceDeps, cache: cache}
 	turn := &turnContextAssembler{surface: prompt, deps: turnContextDeps{

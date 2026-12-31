@@ -292,7 +292,7 @@ func registerServerHooks(b *serveBuilder, extensionJournal *extensionstate.SQLJo
 		if b.events.Publisher != nil {
 			b.events.Publisher.PublishPreflight(ctx, preflight.ProbeExtensionRecovery)
 		}
-		b.startup.logger.Warn("extension recovery kept modified file",
+		b.startup.logger.WarnContext(ctx, "extension recovery kept modified file",
 			"operation_id", notice.OperationID,
 			"scope", notice.Scope.Kind,
 			"project_id", notice.Scope.ProjectID,

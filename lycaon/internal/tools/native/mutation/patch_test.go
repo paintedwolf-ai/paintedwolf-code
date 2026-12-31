@@ -305,9 +305,9 @@ func TestPatchGoldenProgramsReadStdinFilesAndHeredocs(t *testing.T) {
 				Files map[string]json.RawMessage `json:"files"`
 			} `json:"setup"`
 			Expected struct {
-				Stdout  string `json:"stdout"`
-				Stderr  string `json:"stderr"`
-				Status  int    `json:"status"`
+				Stdout  string            `json:"stdout"`
+				Stderr  string            `json:"stderr"`
+				Status  int               `json:"status"`
 				Effects []json.RawMessage `json:"semantic_effects"`
 			} `json:"expected"`
 		} `json:"golden_programs"`

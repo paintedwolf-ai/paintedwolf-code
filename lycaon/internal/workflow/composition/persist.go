@@ -164,7 +164,7 @@ func (p *Persister) Persist(ctx context.Context, req PersistRequest) (*PersistRe
 	path := ProjectWorkflowOverlayPath(featureDir)
 	validatePublication := func() error {
 		if trigger := strings.TrimSpace(effective.Trigger); trigger != "" {
-			if collision := p.checkTriggerCollision(projectDir, workflowdef.ManifestKey(workflowID, version), trigger); collision != nil {
+			if collision := p.checkTriggerCollision(projectDir, workflowdef.ManifestKey(workflowID, version), featureDir, trigger); collision != nil {
 				return collision
 			}
 		}
@@ -395,12 +395,12 @@ func (p *Persister) validateRulesPaths(projectDir string, rules []string) []api.
 	return c.validateRulesPaths(projectDir, rules)
 }
 
-func (p *Persister) checkTriggerCollision(projectDir, excludeKey, trigger string) *ComposeValidationFailed {
+func (p *Persister) checkTriggerCollision(projectDir, excludeKey, excludeFeatureDir, trigger string) *ComposeValidationFailed {
 	trigger = strings.TrimSpace(trigger)
 	if trigger == "" {
 		return nil
 	}
-	bindings, err := p.collectTriggers(projectDir)
+	bindings, err := p.collectTriggers(projectDir, excludeFeatureDir)
 	if err != nil {
 		return &ComposeValidationFailed{Errors: []api.ComposeValidationError{{
 			Field: "trigger", Code: "trigger_scan_error", Message: err.Error(),
@@ -416,7 +416,7 @@ func (p *Persister) checkTriggerCollision(projectDir, excludeKey, trigger string
 	return nil
 }
 
-func (p *Persister) collectTriggers(projectDir string) (map[string]string, error) {
+func (p *Persister) collectTriggers(projectDir, excludeFeatureDir string) (map[string]string, error) {
 	out := map[string]string{}
 	bundledRaw, _, err := workflowdef.LoadPackManifestsForCatalog(nil)
 	if err != nil {
@@ -429,18 +429,29 @@ func (p *Persister) collectTriggers(projectDir string) (map[string]string, error
 	}
 	if strings.TrimSpace(projectDir) != "" {
 		overlayDir := filepath.Join(projectDir, settingsoverlay.DirName(), "workflows")
-		if info, statErr := os.Stat(overlayDir); statErr == nil && info.IsDir() {
-			overlayRaw, err := workflowdef.LoadManifestsRaw(overlayDir)
-			if err != nil {
-				return nil, err
-			}
-			for k, m := range overlayRaw {
+		entries, readErr := os.ReadDir(overlayDir)
+		if readErr == nil {
+			for _, ent := range entries {
+				if !ent.IsDir() || strings.HasPrefix(ent.Name(), "_") || ent.Name() == excludeFeatureDir {
+					continue
+				}
+				manifestPath := filepath.Join(overlayDir, ent.Name(), config.WorkflowManifestName)
+				if _, statErr := os.Stat(manifestPath); statErr != nil {
+					if os.IsNotExist(statErr) {
+						continue
+					}
+					return nil, statErr
+				}
+				m, loadErr := workflowdef.LoadManifestFromFile(manifestPath)
+				if loadErr != nil {
+					return nil, loadErr
+				}
 				if tr := strings.TrimSpace(m.Trigger); tr != "" {
-					out[tr] = k
+					out[tr] = workflowdef.ManifestKey(m.ID, m.Version)
 				}
 			}
-		} else if statErr != nil && !os.IsNotExist(statErr) {
-			return nil, statErr
+		} else if !os.IsNotExist(readErr) {
+			return nil, readErr
 		}
 	}
 	return out, nil

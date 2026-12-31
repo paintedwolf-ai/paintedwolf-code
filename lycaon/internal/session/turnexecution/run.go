@@ -24,7 +24,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session/spendguard"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/submissionstate"
-	"github.com/lycaon/lycaon/internal/session/transcript"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -37,12 +36,16 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 	if err := in.Validate(); err != nil {
 		return nil, err
 	}
-	ctx = m.Execution.Attach(ctx, id)
+	ctx, err := m.Execution.Attach(ctx, id)
+	if err != nil {
+		return nil, err
+	}
 	defer m.Execution.Cancel(id)
 	sess, err := m.sessionStore.Get(ctx, id)
 	if err != nil {
 		return nil, err
 	}
+	m.Execution.Know(sess)
 	releaseRuntime, err := m.Execution.BeginProject(ctx, sess)
 	if err != nil {
 		return nil, err
@@ -85,8 +88,8 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 	opened := false
 	defer func() {
 		// A stop that comes before the opening message leaves its text in the chat.
-		if !opened && errors.Is(context.Cause(ctx), sessionexecution.ErrUserCancelled) {
-			runErr = errors.Join(runErr, m.Transcript.PreserveAcceptedPrompt(context.WithoutCancel(ctx), id, in))
+		if !opened && in.SubmissionMessageID() != "" && errors.Is(context.Cause(ctx), sessionexecution.ErrUserCancelled) {
+			runErr = errors.Join(runErr, m.Transcript.KeepUserMessage(context.WithoutCancel(ctx), id, in))
 		}
 		resp, runErr = m.finishTurn(ctx, turnExecution, finalOutputID, resp, runErr, outcome)
 	}()
@@ -161,9 +164,10 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 	}()
 	finishPromptRegistered = true
 	if runnable != nil {
-		if err := transcript.KeepUserMessage(context.WithoutCancel(ctx), m.Transcript, id, in); err != nil {
+		if err := m.Transcript.KeepUserMessage(context.WithoutCancel(ctx), id, in); err != nil {
 			return nil, err
 		}
+		opened = true
 		return nil, runnable
 	}
 	openingMessageID, err := m.Instructions.Apply(ctx, id, in)
@@ -246,8 +250,8 @@ func (m *Service) routeUserRequest(ctx context.Context, id string, sess *api.Ses
 		return routedRequest{}, false, err
 	}
 	if handled {
-		if len(in.ContentParts) > 0 || len(in.ArtifactIDs) > 0 {
-			return routedRequest{response: workflowResp}, true, m.Transcript.PreserveAcceptedPrompt(context.WithoutCancel(ctx), id, in)
+		if in.SubmissionMessageID() != "" && (len(in.ContentParts) > 0 || len(in.ArtifactIDs) > 0) {
+			return routedRequest{response: workflowResp}, true, m.Transcript.KeepUserMessage(context.WithoutCancel(ctx), id, in)
 		}
 		return routedRequest{response: workflowResp}, true, nil
 	}
@@ -287,7 +291,7 @@ func (m *Service) refuseTurn(ctx context.Context, id string, sess *api.Session, 
 	if err != nil {
 		return errors.Join(refusal, err)
 	}
-	refusal = errors.Join(refusal, m.Transcript.PreserveAcceptedPrompt(ctx, id, in))
+	refusal = errors.Join(refusal, m.Transcript.KeepUserMessage(ctx, id, in))
 	return errors.Join(refusal, m.Turns.Finish(ctx, turn, "", nil, refusal))
 }
 
@@ -430,7 +434,8 @@ func (m *Service) holdUnread(ctx context.Context, sess *api.Session, runErr erro
 		Kind: api.MessageKindCloseoutBlocked, HostSignalID: blocked.Code,
 		Visibility: api.MessageVisibilityTranscript, Content: blocked.Notice, CreatedAt: time.Now().UTC(),
 	}
-	if err := m.Transcript.Append(ctx, sess.ID, notice); err != nil {
+	if err := m.Transcript.AppendPlain(ctx, sess.ID, notice); err != nil {
+		notice.ID = ""
 		slog.WarnContext(ctx, "write notice of held turn", "session_id", sess.ID, "error", err)
 	}
 	return &promptresult.Result{MessageID: notice.ID, Outcome: promptresult.OutcomeCloseoutBlocked, CloseoutBlocked: blocked}

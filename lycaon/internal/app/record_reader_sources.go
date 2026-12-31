@@ -632,7 +632,7 @@ func projectManifestPhases(run *api.WorkflowRun, manifest workflowdef.Manifest) 
 			Terminal:              def.Terminal,
 			NextPhase:             nextPhase,
 			HumanApproval:         def.HumanApproval != nil,
-			AdvancesAutomatically: workflowdef.PhaseHostPhaseAdvance(manifest, def.ID),
+			AdvancesAutomatically: workflowdef.EffectiveAdvancePolicy(manifest, def) == api.AdvanceWhenGateMetAuto,
 		})
 	}
 	return out

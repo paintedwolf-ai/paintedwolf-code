@@ -50,7 +50,7 @@ func (m *Service) ActivateInitial(ctx context.Context, run *api.WorkflowRun, man
 		}
 		return run, nil
 	}
-	if def, ok := manifest.PhaseByID(run.CurrentPhase); ok && !run.Status.IsTerminal() {
+	if !run.Status.IsTerminal() {
 		if m.Runs == nil {
 			return nil, fmt.Errorf("workflow run store unavailable for initial phase entry %s", run.ID)
 		}

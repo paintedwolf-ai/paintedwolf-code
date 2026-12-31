@@ -269,4 +269,19 @@ func TestAnUnreadFactHoldsOnlyAChatsTurn(t *testing.T) {
 			t.Fatalf("%s: notices %v, result %+v", name, notices, held)
 		}
 	}
+	_, err := st.DB().ExecContext(t.Context(), `CREATE TRIGGER reject_held_notice BEFORE INSERT ON messages
+		WHEN NEW.kind = 'closeout_blocked' BEGIN SELECT RAISE(ABORT, 'notice refused'); END`)
+	testutil.FailErr(t, "reject the hold notice", err)
+	sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create chat", err)
+	svc := &Service{
+		Settlement: turnsettlement.New(st.Sessions, lifecycle.New(st.Sessions), nil, nil, nil, nil),
+		Transcript: transcript.New(st.Sessions, st.Transcript, st.Turns, st.People, nil),
+	}
+	held := svc.holdUnread(t.Context(), sess, unread)
+	messages, err := st.Transcript.GetMessages(t.Context(), sess.ID)
+	testutil.FailErr(t, "read held transcript", err)
+	if !held.IsCloseoutBlocked() || held.MessageID != "" || len(messages) != 0 {
+		t.Fatalf("hold after failed notice = %+v, messages = %+v", held, messages)
+	}
 }

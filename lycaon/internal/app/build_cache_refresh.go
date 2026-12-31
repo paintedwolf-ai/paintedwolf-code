@@ -52,17 +52,13 @@ func newCacheRefreshHeadroomGuard(
 func (g *cacheRefreshHeadroomGuard) spendStateLocked(ctx context.Context, sessionID string) (cacherefresh.SpendSettings, int64, string) {
 	failClosed := cacherefresh.SpendSettings{EnforceCeiling: true, CeilingNanoUSD: 1}
 	trimmedSessionID := strings.TrimSpace(sessionID)
-	if trimmedSessionID == "" || g.limits == nil || g.tracker == nil {
+	if trimmedSessionID == "" || g.sessions == nil || g.limits == nil || g.tracker == nil {
 		return failClosed, 1, ""
 	}
-	var sess *wire.Session
-	if g.sessions != nil {
-		var err error
-		sess, err = g.sessions.Get(ctx, trimmedSessionID)
-		if err != nil || sess == nil {
-			// Missing session evidence fails closed so a configured ceiling is never bypassed.
-			return failClosed, 1, ""
-		}
+	sess, err := g.sessions.Get(ctx, trimmedSessionID)
+	if err != nil || sess == nil {
+		// Missing session evidence fails closed so a configured ceiling is never bypassed.
+		return failClosed, 1, ""
 	}
 	cfg := g.limits.Effective(ctx, sess)
 	if !cfg.SpendCeilingEnabled {
@@ -75,7 +71,7 @@ func (g *cacheRefreshHeadroomGuard) spendStateLocked(ctx context.Context, sessio
 	if err != nil || ceilingNano <= 0 {
 		return failClosed, 1, ""
 	}
-	rootID := g.resolveRootID(ctx, trimmedSessionID, sess)
+	rootID := tree.Root(sess)
 	if rootID == "" {
 		return failClosed, 1, ""
 	}
@@ -87,21 +83,6 @@ func (g *cacheRefreshHeadroomGuard) spendStateLocked(ctx context.Context, sessio
 		EnforceCeiling: true,
 		CeilingNanoUSD: ceilingNano,
 	}, summary.EstimatedNanoUsd, rootID
-}
-
-func (g *cacheRefreshHeadroomGuard) resolveRootID(ctx context.Context, sessionID string, sess *wire.Session) string {
-	if sess != nil {
-		if root := strings.TrimSpace(sess.RootSessionID); root != "" {
-			return root
-		}
-		if strings.TrimSpace(sess.ParentSessionID) == "" {
-			return sessionID
-		}
-	}
-	if g.sessions != nil {
-		return strings.TrimSpace(tree.RootID(ctx, g.sessions, sessionID))
-	}
-	return sessionID
 }
 
 func (g *cacheRefreshHeadroomGuard) SpendSettings(sessionID string) (cacherefresh.SpendSettings, int64) {

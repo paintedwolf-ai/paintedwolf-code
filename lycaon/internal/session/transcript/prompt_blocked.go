@@ -14,10 +14,9 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// PreserveAcceptedPrompt retains user input when execution stops before
-// appending a turn. It does not resolve feedback or advance workflow state.
-func (m *Service) PreserveAcceptedPrompt(ctx context.Context, sessionID string, in promptinput.Input) error {
-	if in.IsHostTurn() || (strings.TrimSpace(in.SubmissionID) == "" && len(in.SubmissionIDs) == 0) {
+// KeepUserMessage records a person's input without resolving feedback or advancing a workflow.
+func (m *Service) KeepUserMessage(ctx context.Context, sessionID string, in promptinput.Input) error {
+	if in.IsHostTurn() || (strings.TrimSpace(in.Text) == "" && len(in.ArtifactIDs) == 0 && len(in.ContentParts) == 0) {
 		return nil
 	}
 	return KeepUserMessage(ctx, m, sessionID, in)

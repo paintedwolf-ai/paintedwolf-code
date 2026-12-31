@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -150,13 +151,15 @@ func TestSavedDownloadsAreReviewedAtTheirFinalPath(t *testing.T) {
 				configtest.Overlay(t, map[config.Rel]string{config.SecurityApprovals: "rules:\n" + tc.rules})
 			}
 			root := fspath.CanonicalPath(t.TempDir())
-			html, actions := "<!doctype html>", []any{}
+			var html strings.Builder
+			html.WriteString("<!doctype html>")
+			actions := []any{}
 			for i, file := range tc.files {
 				id := fmt.Sprintf("download-%d", i)
-				html += fmt.Sprintf(`<a id="%s" download="%s" href="payload.txt">Download</a> `, id, file)
+				fmt.Fprintf(&html, "<a id=%q download=%q href=\"payload.txt\">Download</a> ", id, file)
 				actions = append(actions, map[string]any{"type": "click", "selector": "#" + id})
 			}
-			testutil.FailErr(t, "write page", os.WriteFile(filepath.Join(root, "index.html"), []byte(html), 0o600))
+			testutil.FailErr(t, "write page", os.WriteFile(filepath.Join(root, "index.html"), []byte(html.String()), 0o600))
 			testutil.FailErr(t, "write payload", os.WriteFile(filepath.Join(root, "payload.txt"), []byte("saved bytes"), 0o600))
 			dest, named := filepath.Join(root, "saved"), "saved"
 			testutil.FailErr(t, "create destination", os.Mkdir(dest, 0o750))

@@ -132,8 +132,6 @@ type promotePlans struct {
 	dropped []string
 	// bound holds the single validated preview (and stacked plan, if stacked) for checkpoint landings.
 	bound *boundCheckpointPlan
-	// authored are the resolutions whose content the caller supplied.
-	authored []AuthoredResolution
 }
 
 func (s *MergeService) preparePromoteOverlayPlans(

@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -40,7 +41,10 @@ func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string) (*or
 	actor := coordinatorActorForSession(batchCopy.SessionID)
 	roundOp := workerrecords.Op{ID: "topology:" + batchID + ":round:" + unitID}
 	if kind, raw, exists, err := r.Records.Operation(ctx, actor, roundOp.ID); err != nil {
-		return nil, err
+		if errors.Is(err, workerrecords.ErrOperationConflict) || errors.Is(err, workerrecords.ErrInvalidActor) {
+			return nil, err
+		}
+		return nil, runstate.NotWritten(err)
 	} else if exists {
 		if kind != "admit_round" {
 			return nil, workerrecords.ErrOperationConflict

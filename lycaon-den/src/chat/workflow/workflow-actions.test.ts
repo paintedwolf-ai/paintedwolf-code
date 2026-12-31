@@ -137,7 +137,7 @@ describe("refreshWorkflowState", () => {
     expect(store.state.transcriptWatermark).toBe(1);
   });
 
-  it("shows a run whose record cannot be read as waiting until the run comes again", () => {
+  it("shows a run whose record cannot be read as waiting until the run comes again", async () => {
     const store = createAppStore();
     store.actions.setCurrentSession({
       mode: "agent" as const, started: true, root_session_id: "s1",
@@ -147,7 +147,12 @@ describe("refreshWorkflowState", () => {
     store.actions.setWorkflowState("s1", store.state.sessionViewEpoch, {
       activeWorkflowRun: known, workflowRuns: [known], workflowCatalog: [], blueprints: [],
     });
+    const refreshing = refreshWorkflowState(store, stubClient({
+      getActiveWorkflowRun: async () => known,
+      listSessionWorkflowRuns: async () => ({ runs: [known] }),
+    }), "s1", "/project", [], { catalog: false, blueprints: false });
     store.actions.applyWorkflowRunEvent({ workflow_run_id: known.id, run_unread: true });
+    await refreshing;
     for (const run of [store.state.activeWorkflowRun, store.state.workflowRuns[0]]) {
       expect(run?.ui).toEqual({ current_phase_label: "Hunting bugs", waits_for_unread: "run" });
     }

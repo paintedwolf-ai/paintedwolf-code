@@ -210,9 +210,7 @@ func wireCoordinatorWatchDelivery(
 	}
 	if mgr.Submissions != nil && mgr.Submissions.Gate != nil {
 		gate := mgr.Submissions.Gate
-		watchStore.SetTreeStoppingFunc(func(sessionID string) bool {
-			return gate.InProgress(context.Background(), sessionID)
-		})
+		watchStore.SetTreeStoppingFunc(gate.InProgress)
 	}
 	if mgr.Stops != nil {
 		mgr.Stops.SetWatchStop(watchTreeStopAdapter{store: watchStore})

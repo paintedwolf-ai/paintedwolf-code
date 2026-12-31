@@ -42,6 +42,7 @@ func TestAStageOfAnUnreadRunIsNotRecorded(t *testing.T) {
 		stages, _ := vars["topology_stages"].(map[string]any)
 		return stages["hunt_edges"] != nil
 	}
+	workers := seedStageWorkers(t, mgr, run.ID, "hunt_edges")
 	reads := &unreadableVars{VarsReader: mgr.Store.Runs}
 	mgr.Phases.Vars = runstate.NewVariables(reads, mgr.Store.State, sessions.Sessions)
 	workers := seedStageWorkers(t, mgr, run.ID, "hunt_edges")

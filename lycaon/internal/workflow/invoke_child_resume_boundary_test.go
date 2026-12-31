@@ -19,14 +19,14 @@ func TestResumeParentAfterChildExitEmitsResumedBoundary(t *testing.T) {
 
 	parent := &api.WorkflowRun{
 		ID: "run-parent", SessionID: sess.ID, WorkflowID: "plan",
-		WorkflowVersion: "1.0.0", Status: api.WorkflowRunStatusPausedOnChild, CurrentPhase: "boot",
+		WorkflowVersion: "1.0.1", Status: api.WorkflowRunStatusPausedOnChild, CurrentPhase: "research",
 	}
 	testutil.FailErr(t, "create parent", runstatetest.Start(ctx, mgr.Store, parent, "", SetChildRunIDVar(nil, "run-child")))
 	parentID := parent.ID
 	child := &api.WorkflowRun{
 		ID: "run-child", SessionID: sess.ID, WorkflowID: "plan",
-		WorkflowVersion: "1.0.0", ParentRunID: &parentID,
-		Status: api.WorkflowRunStatusCanceled, CurrentPhase: "boot", CompletedAt: new(time.Now().UTC()),
+		WorkflowVersion: "1.0.1", ParentRunID: &parentID,
+		Status: api.WorkflowRunStatusCanceled, CurrentPhase: "research", CompletedAt: new(time.Now().UTC()),
 	}
 	testutil.FailErr(t, "create child", runstatetest.Start(ctx, mgr.Store, child, "", nil))
 

@@ -139,7 +139,10 @@ func (m *Variables) stampLocked(ctx context.Context, runID, projectDir string, m
 		}
 		dir := projectDir
 		if strings.TrimSpace(dir) == "" {
-			dir = m.projectDirForSession(ctx, run.SessionID)
+			dir, err = m.projectDirForSession(ctx, run.SessionID)
+			if err != nil {
+				return nil, false, err
+			}
 		}
 		err = m.writes.UpdateVars(ctx, run, dir, next)
 		if err == nil {
@@ -205,7 +208,10 @@ func (m *Variables) StampTopologyStages(ctx context.Context, runID string, outpu
 		if err != nil {
 			return nil, NotWritten(err)
 		}
-		dir := m.projectDirForSession(ctx, run.SessionID)
+		dir, err := m.projectDirForSession(ctx, run.SessionID)
+		if err != nil {
+			return nil, NotWritten(err)
+		}
 		err = m.writes.UpdateTopologyVars(ctx, run, dir, vars, outputs, workerIDs, designForkCriterion)
 		if err == nil {
 			return run, nil
@@ -219,15 +225,15 @@ func (m *Variables) StampTopologyStages(ctx context.Context, runID string, outpu
 }
 
 // projectDirForSession resolves the workspace path stamped beside the vars row.
-func (m *Variables) projectDirForSession(ctx context.Context, sessionID string) string {
+func (m *Variables) projectDirForSession(ctx context.Context, sessionID string) (string, error) {
 	if m == nil || m.sessions == nil {
-		return ""
+		return "", nil
 	}
 	sess, err := m.sessions.Get(ctx, strings.TrimSpace(sessionID))
 	if err != nil || sess == nil {
-		return ""
+		return "", err
 	}
-	return sess.WorkspacePath
+	return sess.WorkspacePath, nil
 }
 
 func (m *Variables) Forget(runID string) {

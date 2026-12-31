@@ -166,11 +166,9 @@ func PathAccessPlan(subjects []pathgrant.Subject, action ProposedAction, opts ..
 		}
 		if len(s.Create) > 0 {
 			if len(cfg.creations[s.Path]) == 0 {
-				entries, err := ApprovedCreationsForSubject(s)
-				if err != nil {
+				if _, err := ApprovedCreationsForSubject(s); err != nil {
 					return nil, err
 				}
-				WithPathCreations(s.Path, entries)(&cfg)
 			}
 			details["create"] = append([]string(nil), s.Create...)
 		}

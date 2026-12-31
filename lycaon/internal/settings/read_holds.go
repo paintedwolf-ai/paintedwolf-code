@@ -153,7 +153,10 @@ func (g *RuleApprovalGate) readHoldsKey(policy actionPolicy, rules []readRule, o
 		parts = append(parts, approvalRuleMatches(held, ""), folders, action.Scope.Folders, g.ListGrants(action.Scope.ChatSession()), reviewed, opened)
 	}
 	// Plain facts always encode.
-	raw, _ := json.Marshal(parts)
+	raw, err := json.Marshal(parts)
+	if err != nil {
+		return ""
+	}
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
 }

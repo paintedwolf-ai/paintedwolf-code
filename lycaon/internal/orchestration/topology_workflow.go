@@ -71,7 +71,6 @@ func workflowFieldsFromState(wf *workflowRunContext) (workflowID, workflowVersio
 	}
 	return strings.TrimSpace(wf.id), strings.TrimSpace(wf.version), strings.TrimSpace(wf.runID)
 }
-
 func settledWorkerIDs(units []*TopologyUnit) []string {
 	ids := make([]string, 0, len(units))
 	for _, u := range units {

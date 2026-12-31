@@ -159,7 +159,7 @@ func TestRecoveryTurnsWithTextReuseOriginalOpeningAndDecision(t *testing.T) {
 			}
 			sess := &api.Session{ID: "session"}
 			got, err := svc.Begin(t.Context(), sess, in, history, history, "implement", "coordinator", "recovery-msg")
-			testutil.FailErr(t, "resume opening", err)
+			testutil.FailErr(t, "resume turn", err)
 			if got != nil {
 				t.Fatalf("Begin(%s) returned new decision %+v instead of reusing saved decision", action, got.opening)
 			}
@@ -209,7 +209,7 @@ func TestRecoveryTurnsWithTextReuseOriginalOpeningAndDecision(t *testing.T) {
 		}
 		sess := &api.Session{ID: "session"}
 		got, err := svc.Begin(t.Context(), sess, in, history, history, "implement", "coordinator", "user-keep-going")
-		testutil.FailErr(t, "begin user opening", err)
+		testutil.FailErr(t, "start new turn", err)
 		if got == nil || got.opening.OpeningMessageID != "user-keep-going" || got.state.User != "Keep going" {
 			t.Fatalf("user Begin = %+v, want new decision for user-keep-going / \"Keep going\"", got)
 		}

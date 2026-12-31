@@ -72,7 +72,7 @@ type BoundPath struct {
 	reviewRead    func(...string) error
 	admitEntry    func(string) error
 	admitMutation func(string) (Resolved, error)
-	protectLink func(func(os.FileInfo) bool) error
+	protectLink   func(func(os.FileInfo) bool) error
 	// leftOut are the files a listing passes over.
 	leftOut sandbox.LeftOutFiles
 	// attached refuses once the bound root is removed or moved.

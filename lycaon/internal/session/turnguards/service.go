@@ -58,7 +58,6 @@ type WorkflowPolicy interface {
 	PolicySnapshot(context.Context, string) (toolpolicy.WorkflowSnapshot, error)
 	ActiveCloseoutGateState(ctx context.Context, sessionID string) (workflowfacts.WorkflowCloseoutGateState, error)
 	AssertSessionCompletion(context.Context, string) error
-	ActiveManifest(ctx context.Context, sessionID string) (workflowfacts.ActiveWorkflowManifest, error)
 	ReportPhase(ctx context.Context, sessionID string) (workflowfacts.ReportPhase, error)
 	PendingObligations(ctx context.Context, sessionID string) (workflowfacts.PendingObligations, error)
 	ActivePhaseHasReviewLoop(ctx context.Context, sessionID string) (bool, error)

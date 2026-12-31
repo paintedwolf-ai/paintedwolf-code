@@ -28,7 +28,11 @@ func commitAmbientWakeTx(ctx context.Context, s *Store, tx *sql.Tx, sessionID st
 	if err != nil {
 		return nil, err
 	}
-	if stopped.String != "" || isTreeStopping(s, sessionID) {
+	stopping, err := isTreeStopping(ctx, s, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if stopped.String != "" || stopping {
 		return nil, errWakeWithdrawn
 	}
 	armed, err := sessionWaitArmedTx(ctx, tx, sessionID)
