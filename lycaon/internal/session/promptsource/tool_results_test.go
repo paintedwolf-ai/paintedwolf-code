@@ -107,6 +107,10 @@ func TestToolResultsWithoutSessionOrRuntimePreserveProducerFacts(t *testing.T) {
 	}
 }
 
+type noTurnSurface struct{}
+
+func (noTurnSurface) PromptTurnSurfaceID(string) string { return "" }
+
 func TestParkedToolResultKeepsPostPolicyFactsWithoutCompletionEnrichment(t *testing.T) {
 	rs := oar.NewRuleSet([]*oar.Rule{{
 		SpecVersion: "1.0",
@@ -122,8 +126,12 @@ func TestParkedToolResultKeepsPostPolicyFactsWithoutCompletionEnrichment(t *test
 	pipeline := oar.NewGuardPipeline(rs, nil, oar.NewCounterStore())
 	pipeline.EnableAnchor(oar.AnchorToolPost)
 
+	policy := policyfacts.New(nil)
+	policy.SetSources(nil, nil, nil, policyfeedback.New(), nil)
+	policy.SetSurface(noTurnSurface{})
+	policy.SetPipeline(pipeline)
 	results := &ToolResults{
-		Policy:   &policyfacts.Service{Pipeline: pipeline},
+		Policy:   policy,
 		Enricher: &guidance.ToolOutputEnricher{},
 	}
 	facts := guidance.ToolResultFacts{}.WithCode(policycode.ToolOutputTruncated)
