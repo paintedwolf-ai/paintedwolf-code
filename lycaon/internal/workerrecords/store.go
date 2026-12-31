@@ -123,6 +123,7 @@ type Store struct {
 	Messages *Messages
 
 	handle     db.Handle
+	tx         *sql.Tx
 	q          *db.Queries
 	now        func() time.Time
 	frameCache *roundFrameCache
@@ -141,6 +142,21 @@ func New(handle db.Handle) *Store {
 	}
 }
 
+// Within returns the store bound to tx, so several operations and the caller's
+// own writes take effect together. The caller commits. The bound store carries
+// no Messages.
+func (s *Store) Within(tx *sql.Tx) *Store {
+	return &Store{handle: s.handle, tx: tx, q: s.q.WithTx(tx), now: s.now, frameCache: newRoundFrameCache(MaxCachedRoundFrames)}
+}
+
+// transact runs fn in the bound transaction, or in one of its own.
+func (s *Store) transact(ctx context.Context, fn func(q *db.Queries, tx *sql.Tx) error) error {
+	if s.tx != nil {
+		return fn(s.q, s.tx)
+	}
+	return db.InTx(ctx, s.handle, s.q, nil, fn)
+}
+
 func (s *Store) stamp() string { return timelayout.Format(s.now()) }
 
 func (a Actor) check() error {
@@ -153,6 +169,9 @@ func (a Actor) check() error {
 // run executes fn once per operation identity. A replay with the same kind
 // and request returns the stored receipt without running fn or the hook.
 func run[R any](ctx context.Context, s *Store, actor Actor, op Op, kind string, request any, fn func(q *db.Queries, tx *sql.Tx) (R, error)) (R, error) {
+	if s.tx != nil {
+		return runInTx(ctx, s.q, s.stamp(), actor, op, kind, request, s.tx, fn)
+	}
 	var zero R
 	tx, err := s.handle.BeginTx(ctx, nil)
 	if err != nil {
@@ -243,15 +262,28 @@ const (
 	sideWorker
 )
 
-func actorSide(w db.Workers, actor Actor) side {
-	switch {
-	case actor.SessionID == w.SessionID:
-		return sideCoordinator
-	case w.ChildSessionID.Valid && actor.SessionID == w.ChildSessionID.String:
-		return sideWorker
-	default:
-		return sideNone
+// recipient is the role that messages to this side are addressed to.
+func (s side) recipient() Role {
+	if s == sideCoordinator {
+		return RoleCoordinator
 	}
+	return RoleWorker
+}
+
+// actorSide requires the role to match the session it acts in; a mismatch has
+// no side. The host settles rounds in the coordinator's session.
+func actorSide(w db.Workers, actor Actor) side {
+	switch actor.Role {
+	case RoleCoordinator, RoleHost:
+		if actor.SessionID == w.SessionID {
+			return sideCoordinator
+		}
+	case RoleWorker:
+		if w.ChildSessionID.Valid && actor.SessionID == w.ChildSessionID.String {
+			return sideWorker
+		}
+	}
+	return sideNone
 }
 
 // loadWorker returns the worker when the actor may see it.
@@ -283,7 +315,8 @@ func coordinatorWorkerAnyState(ctx context.Context, q *db.Queries, actor Actor, 
 	return w, nil
 }
 
-// coordinatorWorker returns an open worker for its coordinator.
+// coordinatorWorker returns an open worker for its coordinator, or for the host
+// that settles its rounds.
 func coordinatorWorker(ctx context.Context, q *db.Queries, actor Actor, workerID string) (db.Workers, error) {
 	w, sd, err := loadWorker(ctx, q, actor, workerID)
 	if err != nil {
