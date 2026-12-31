@@ -1035,8 +1035,9 @@ func TestStoredPrerequisiteProof(t *testing.T) {
 			}
 			check := &BlockedPrerequisites{
 				List: db.New(q.store.db).WorkerPrerequisiteStates,
-				Notify: func(_ context.Context, _, _, _, reason string) {
+				Notify: func(_ context.Context, _, _, _, _, reason string) error {
 					t.Errorf("unexpected notice %s", reason)
+					return nil
 				},
 			}
 			check.Check(ctx)

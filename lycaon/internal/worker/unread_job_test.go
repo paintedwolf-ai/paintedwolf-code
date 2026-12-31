@@ -868,8 +868,9 @@ func TestDamagedProducerResultEmitsNoRejectionNotice(t *testing.T) {
 	var notices []string
 	checker := &BlockedPrerequisites{
 		List: queries.WorkerPrerequisiteStates,
-		Notify: func(_ context.Context, _, consumerID, producerID, reason string) {
+		Notify: func(_ context.Context, _, consumerID, producerID, _, reason string) error {
 			notices = append(notices, consumerID+":"+producerID+":"+reason)
+			return nil
 		},
 	}
 	entries := errorEntries(t, producerID)
