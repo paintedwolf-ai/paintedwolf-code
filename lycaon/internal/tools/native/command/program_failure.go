@@ -8,26 +8,13 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func beginProgramAttempt(ctx context.Context, ft *CommandFailureTracker, tc tools.ToolContext, args map[string]any, cwd string) (*commandFailureAttempt, *programVerificationSource, error) {
-	observeSource, reader := commandSourceReaders(ctx, tc, cwd)
+func beginProgramAttempt(ctx context.Context, ft *CommandFailureTracker, tc tools.ToolContext, args map[string]any, cwd string) (*commandFailureAttempt, error) {
+	observeSource := commandSourceReader(ctx, tc, commandFailureSourceRoot(tc, cwd))
 	attempt, reject := ft.begin(tc.Identity.SessionID, commandFailureApproachKey(CanonicalToolArgs(tc, args)), CanonicalCommandKey(tc, args), observeSource)
 	if reject != nil {
-		return nil, nil, reject
+		return nil, reject
 	}
-	if !tc.Execution.VerificationCheck {
-		return attempt, nil, nil
-	}
-	verification := &programVerificationSource{
-		identity:  reader(),
-		startSnap: captureVerificationStart(ctx, tc),
-		capture: func(ctx context.Context) commandSourceIdentity {
-			return captureVerificationSource(ctx, tc)
-		},
-		captureStartGen: func(ctx context.Context) tools.VerificationStartSnapshot {
-			return captureVerificationStart(ctx, tc)
-		},
-	}
-	return attempt, verification, nil
+	return attempt, nil
 }
 
 // A native comparison can complete with a nonzero status. Only the

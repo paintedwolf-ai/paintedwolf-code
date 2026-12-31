@@ -1,0 +1,22 @@
+spec_version: "1.0"
+id: VERIFY_RUN_RELATED
+kind: policy
+on: tool.post_invoke
+selector:
+  tools: [command]
+requires_facts: [paintedwolf.check_row]
+when: paintedwolf.check_row != ""
+effect: warn
+x-paintedwolf-category: informational
+x-paintedwolf-emit: guard:verify_run_related
+message: This command does not decide the progress row
+what: 'A check here that named {{ paintedwolf.check_row }} was not the one the row declares: it ran another command, or started with another folder, variables or input than the program.'
+cause: ''
+why: Its result stands for what it ran and is recorded as related to the row.
+fix: 'Run `verify {{ paintedwolf.check_row }}` as the whole command to decide the row.'
+instead: ''
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      tool: command
+      check_row: p1

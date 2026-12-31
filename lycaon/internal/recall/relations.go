@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/contentblob"
 	"github.com/lycaon/lycaon/internal/db"
@@ -32,7 +33,7 @@ func (s *Service) BindRelations(readers *recordrelations.Readers, caller Relatio
 	r := relationReader{db: s.db, dataDir: s.dataDir, caller: caller, work: &statementWork{}}
 	readers.Messages = r.messages
 	readers.MessageParts = r.messageParts
-	readers.Observations = recordrelations.CompleteReader(r.observations)
+	readers.Observations = r.observations
 	readers.ObservationLines = r.observationLines
 }
 
@@ -44,7 +45,11 @@ func (r relationReader) scope(rel recordrelations.Name, req recordrelations.Requ
 	case recordrelations.WidthAll:
 		return Scope{}
 	case recordrelations.WidthProject:
-		return Scope{ProjectID: r.caller.ProjectID}
+		if project := strings.TrimSpace(r.caller.ProjectID); project != "" {
+			return Scope{ProjectID: project}
+		}
+		// A session in no project has nothing wider than itself.
+		return Scope{Sessions: r.caller.Topology.OwnedSessions()}
 	case recordrelations.WidthSession:
 		return Scope{Sessions: []string{r.caller.Topology.SessionID}}
 	default:

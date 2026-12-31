@@ -641,6 +641,7 @@ var (
 	TuiNotDriven                                = Code{"TUI_NOT_DRIVEN", api.ToolResultUiVisibilityBenign}
 	UnknownRootLabel                            = Code{"UNKNOWN_ROOT_LABEL", api.ToolResultUiVisibilityBenign}
 	VerifyCommandUndeclared                     = Code{"VERIFY_COMMAND_UNDECLARED", api.ToolResultUiVisibilityBenign}
+	VerifyRunRelated                            = Code{"VERIFY_RUN_RELATED", api.ToolResultUiVisibilityBenign}
 	VerifyUnverifiable                          = Code{"VERIFY_UNVERIFIABLE", api.ToolResultUiVisibilityBenign}
 	VersionFileNotRetained                      = Code{"VERSION_FILE_NOT_RETAINED", api.ToolResultUiVisibilityBenign}
 	VetPostureDelegationForbidden               = Code{"VET_POSTURE_DELEGATION_FORBIDDEN", api.ToolResultUiVisibilityNormal}

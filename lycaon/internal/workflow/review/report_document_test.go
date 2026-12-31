@@ -2,6 +2,7 @@ package review
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -169,6 +170,25 @@ func TestCheckReportDocument_ListsEveryFailingRequirement(t *testing.T) {
 func TestCheckReportDocument_ValidDocumentStands(t *testing.T) {
 	if issue := firstIssue(validDocument(), documentFacts(t)); !issue.Code.IsZero() {
 		t.Fatalf("issue = %+v, want none", issue)
+	}
+}
+
+// A finding that repeats the answers its claim already holds says nothing new and
+// stands; the repair of a finding the review settled takes one round.
+func TestCheckReportDocument_SettledClaimNeedsOneRepair(t *testing.T) {
+	facts := documentFacts(t)
+	doc := validDocument()
+	doc.Findings[0].Answers = maps.Clone(facts.Claims[1].Answers)
+	if issue := firstIssue(doc, facts); !issue.Code.IsZero() {
+		t.Fatalf("the review's own answers were refused: %+v", issue)
+	}
+	doc.Findings = append(doc.Findings, guidance.CoordinatorFinding{ID: "held", Title: "Left open", Disposition: "unresolved"})
+	if issues := CheckReportDocument(doc, facts); len(issues) != 1 {
+		t.Fatalf("issues = %+v, want one for the settled claim", issues)
+	}
+	doc.Findings[len(doc.Findings)-1].Disposition = "held"
+	if issue := firstIssue(doc, facts); !issue.Code.IsZero() {
+		t.Fatalf("the settled claim's finding was refused: %+v", issue)
 	}
 }
 

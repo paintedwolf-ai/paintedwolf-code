@@ -107,6 +107,10 @@ type ProgramVerification struct {
 	Verdict     string `json:"verdict"`
 	ObjectiveID string `json:"objective_id,omitempty"`
 	Decision    string `json:"decision,omitempty"`
+	// RunDisposition is related when what ran was not the row's declared check.
+	RunDisposition string `json:"run_disposition,omitempty"`
+	// SourceChanged reports that files changed while the checks ran.
+	SourceChanged bool `json:"source_changed,omitempty"`
 }
 
 // ProgramExecutionOutcome identifies a child without repeating its output body.
@@ -174,6 +178,7 @@ func (f receiptFacts) reserveVerification(out *ProgramOutcome) {
 	}
 	out.Outcome = widest(api.AllVerificationObservedVerdictValues())
 	out.Verification = f.checks.verification(out.ProgramID, out.Outcome, api.VerificationDecision(widest(api.AllVerificationDecisionValues())))
+	out.Verification.SourceChanged = true
 }
 
 func widest[T ~string](values []T) string {

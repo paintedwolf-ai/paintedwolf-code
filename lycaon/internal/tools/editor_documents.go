@@ -53,8 +53,7 @@ type EditorUnsavedDocument struct {
 }
 
 type EditorLaunchSave struct {
-	Unsaved   []EditorUnsavedDocument
-	Published bool
+	Unsaved []EditorUnsavedDocument
 }
 
 // EditorDocumentText is what an open editor document presents for one

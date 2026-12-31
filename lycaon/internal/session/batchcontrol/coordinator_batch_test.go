@@ -90,13 +90,13 @@ func TestReconcileHonorsPendingOverlaysAndInFlightWorkers(t *testing.T) {
 	f.events = nil
 	f.state.PendingOverlayIDs = nil
 	f.state.WorkersInFlight = 1
-	f.workers = []workeroutcomes.WorkerReading{{Key: workeroutcomes.WorkerRoundKey{WorkerName: "fixer", JobID: "job"}, State: workerstate.Working}}
+	f.workers = []workeroutcomes.WorkerReading{{Key: workeroutcomes.WorkerRoundKey{WorkerName: "fixer", JobID: "job"}, State: api.WorkerStateWorking}}
 	s.Reconcile(t.Context(), "session")
 	if len(f.events) != 0 {
 		t.Fatalf("active worker advanced synthesis: %v", f.events)
 	}
 	f.state.WorkersInFlight = 0
-	f.workers[0].State = workerstate.Idle
+	f.workers[0].State = api.WorkerStateIdle
 	f.workers[0].Need = workeroutcomes.CoordinatorNeed{Standing: workerstate.StandingComplete}
 	s.Reconcile(t.Context(), "session")
 	if !reflect.DeepEqual(f.events, []batch.Event{batch.EventSynthesisReady}) || !reflect.DeepEqual(f.anchors, []anchor.ID{anchor.OverlayPromoteComplete}) {

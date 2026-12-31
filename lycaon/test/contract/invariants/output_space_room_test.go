@@ -84,7 +84,9 @@ func reserveWholeLimit(ctx context.Context, a tooloutput.SpillHold, k tooloutput
 			"lycaon/internal/tooloutput/room.go":            tooloutputSource,
 			"lycaon/internal/tools/native/textutil/sort.go": strings.ReplaceAll(sortSource, "ReserveSpill", "ReserveFreeSpill"),
 		}
-		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), invariantstest.Violates, 1)
+		res := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
+		invariantstest.Expect(t, res, invariantstest.Violates, 1)
+		invariantstest.ExpectSite(t, res.Violations, "lycaon/internal/tools/native/textutil/sort.go", 8, 14, invariants.ID{Call: "check", Finding: "violation", Key: "internal/tools/native/textutil/sort.go:(*ExternalSort).newRun"})
 	})
 
 	t.Run("renamed anchor fails", func(t *testing.T) {

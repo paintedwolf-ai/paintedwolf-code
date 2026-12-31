@@ -84,7 +84,7 @@ func (c *CoordinatorImpl) sourceVerify() sourcesnapshot.Verify {
 		return sourcesnapshot.VerifyStat
 	}
 	if c.Settings.Effective().SourceVerify == settings.SourceVerifyContent {
-		return sourcesnapshot.VerifyContent
+		return sourcesnapshot.VerifyReread
 	}
 	return sourcesnapshot.VerifyStat
 }

@@ -13,8 +13,8 @@ x-paintedwolf-emit: guard:coordinator
 x-paintedwolf-families: [host_block]
 message: Coordinator attempted a product source write on an orchestrate surface
 what: 'This did not run. While workers hold the changes, this session reads and directs.'
-cause: '{{ paintedwolf.workers_in_flight }} worker(s) running, {{ paintedwolf.results_pending }} result(s) not yet landed, rejected or shelved.'
-why: '{% if paintedwolf.direct_work_returns %}Two writers on the same work produce conflicts neither can see. You work directly again when no worker is running and no result is waiting.{% else %}Two writers on the same work produce conflicts neither can see. In this session workers make the changes.{% endif %}'
+cause: '{{ paintedwolf.workers_in_flight }} worker(s) running, {{ paintedwolf.results_pending }} result(s) not settled yet.'
+why: '{% if paintedwolf.direct_work_returns %}Two writers on the same work produce conflicts neither can see. You work directly again when no worker is running and no result holds changes to land.{% else %}Two writers on the same work produce conflicts neither can see. In this session workers make the changes.{% endif %}'
 fix: '{% if paintedwolf.next_steps %}{{ paintedwolf.next_steps }}{% if paintedwolf.direct_work_returns %} If it can wait, finish reviewing and landing results, then do it yourself.{% endif %}{% else %}Use the current schemas and workflow phase to find the authorized next step, or report that this surface cannot perform the edit.{% endif %}'
 instead: Keep directing.
 x-paintedwolf-scenarios:

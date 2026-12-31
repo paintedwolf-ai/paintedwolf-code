@@ -72,7 +72,7 @@ func assertNeedAgrees(t *testing.T, workerID string, reading workeroutcomes.Pare
 	t.Helper()
 	worker := reading.Workers[slices.IndexFunc(reading.Workers, func(w workeroutcomes.WorkerReading) bool { return w.Key.WorkerID == workerID })]
 
-	open := slices.Contains([]workerstate.State{workerstate.Working, workerstate.Asking, workerstate.Waiting}, worker.State)
+	open := slices.Contains([]api.WorkerState{api.WorkerStateWorking, api.WorkerStateAsking, api.WorkerStateWaiting}, worker.State)
 	if (worker.Need == workeroutcomes.CoordinatorNeed{}) != open {
 		t.Errorf("need = %+v, reading state = %s", worker.Need, worker.State)
 	}
