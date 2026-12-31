@@ -29,6 +29,7 @@ func TestListsFolders(t *testing.T) {
 		"shipped":                  {"", true},
 		"own prompt":               {overlay("agents/coordinator-core.md", "Be brief."), false},
 		"own prompt, listing":      {overlay("agents/coordinator-core.md", "{% for r in workspace_roots %}{{ r.variable }} {% endfor %}"), true},
+		"own prompt, one folder":   {overlay("agents/coordinator-core.md", "Work in {{ workspace_roots.0.variable }}."), true},
 		"own prompt, shipped part": {overlay("agents/coordinator-core.md", "Be brief.\n{% include \"partials/workspace-roots.md\" %}"), true},
 		"own part":                 {overlay("partials/workspace-roots.md", "Ask for the folders."), false},
 	} {
