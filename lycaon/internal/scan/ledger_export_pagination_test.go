@@ -255,7 +255,7 @@ func TestFindingLedgerExportUsesSingleFixedTimeAcrossMidnightUTC(t *testing.T) {
 	}
 
 	req := api.FindingLedgerQueryRequest{Sort: api.FindingLedgerSortState, Order: "desc"}
-	// Control: demonstrate, with a cursor that carries no day, that changing the date between page 1 and page 2 repeats fp-003/fp-004 and misses fp-001/fp-002.
+	// Control: without a day in the cursor, a date change between pages repeats fp-003/fp-004 and misses fp-001/fp-002.
 	filter1, err := newLedgerFilter(root, req)
 	testutil.FailErr(t, "filter1", err)
 	filter1.AsOfDate = now.Format(time.DateOnly)

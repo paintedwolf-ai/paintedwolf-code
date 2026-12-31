@@ -332,7 +332,7 @@ func runReentryPatternCase(t *testing.T, tc reentryPatternCase, timing string) {
 	assertVisit2WorkersDispatchedOnce(t, records, run.ID, tc.workersPerVisit, &mu, dispatchCount)
 }
 
-// assertReviewHoldsVisit2Result waits until the reentered run is in review, with the output and the wake of its second visit.
+// assertReviewHoldsVisit2Result waits for review and checks the output and wake of the second visit.
 func assertReviewHoldsVisit2Result(t *testing.T, wfMgr *workflow.RunManager, topoHook *hookRecordTopology, runID string, tc reentryPatternCase, timing string, reentered *atomic.Bool) {
 	t.Helper()
 	ctx := t.Context()

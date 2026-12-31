@@ -35,7 +35,7 @@ func (f fakeWaitJobs) Lookup(_ context.Context, id string) (*api.WorkerTask, boo
 	return &api.WorkerTask{ID: id, ParentSessionID: parent}, true
 }
 
-// A wait names a worker by its name in the coordinator session; a raw job id is a handle only for a job that runs no worker round.
+// A wait names a worker by its session name; a raw job id is a handle only for a job without a worker round.
 func TestWaitHandlesNameWorkersAndRoundlessJobs(t *testing.T) {
 	known := WaitWorkerKnown(
 		fakeWaitRecords{
