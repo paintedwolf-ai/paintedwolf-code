@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -27,7 +28,7 @@ func TestReleasedWorkerHistoryAndDecisions(t *testing.T) {
 		reg := tools.NewDefaultRegistry()
 		testutil.FailErr(t, "register worker tools", worker.RegisterWorkerTools(reg, worker.WorkerToolDeps{
 			Ops: ops, Queue: services.Queue, Tasks: services.Tasks, Plan: plantest.New(t, plantest.Deps(records)),
-			ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, brief wire.WorkerTaskCharter, task *wire.WorkerTask) (string, error) {
+			ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, brief wire.WorkerTaskCharter, task *wire.WorkerTask, _ *reviewcoverage.Binding) (string, error) {
 				if task != nil && task.Prompt != "" {
 					return task.Prompt, nil
 				}
