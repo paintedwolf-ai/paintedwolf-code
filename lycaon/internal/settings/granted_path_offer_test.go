@@ -275,22 +275,66 @@ func TestDayRungCountsFromApproval(t *testing.T) {
 			SessionID:  "chat-1",
 		},
 	}
-	_, offers := filesystemCard(t, action)
+	assertUncappedDayGrant := func(t *testing.T, label string, grant hitl.ApprovalGrant) {
+		t.Helper()
+		if grant.ExpiresAt != nil {
+			t.Fatalf("%s: uncapped day grant set absolute ExpiresAt = %v", label, grant.ExpiresAt)
+		}
+		if grant.TTLSeconds != hitl.DayRungTTLSeconds {
+			t.Fatalf("%s: TTLSeconds = %d, want %d", label, grant.TTLSeconds, hitl.DayRungTTLSeconds)
+		}
+		t1 := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
+		t2 := t1.Add(6 * time.Hour)
+		got1 := grant.ResolveExpiry(t1)
+		got2 := grant.ResolveExpiry(t2)
+		if got1 == nil || !got1.Equal(t1.Add(24*time.Hour)) {
+			t.Fatalf("%s: ResolveExpiry(%v) = %v, want %v", label, t1, got1, t1.Add(24*time.Hour))
+		}
+		if got2 == nil || !got2.Equal(t2.Add(24*time.Hour)) {
+			t.Fatalf("%s: ResolveExpiry(%v) = %v, want %v", label, t2, got2, t2.Add(24*time.Hour))
+		}
+		// Control: an earlier absolute ceiling still bounds the resolved expiry.
+		capped := grant
+		ceiling := t1.Add(2 * time.Hour)
+		capped.ExpiresAt = &ceiling
+		if gotCapped := capped.ResolveExpiry(t1); gotCapped == nil || !gotCapped.Equal(ceiling) {
+			t.Fatalf("%s: capped ResolveExpiry(%v) = %v, want earlier ceiling %v", label, t1, gotCapped, ceiling)
+		}
+	}
+
+	res, offers := filesystemCard(t, action)
+	foundOffer := false
 	for _, offer := range offers {
 		if offer.Rung != hitl.ApprovalRungDay {
 			continue
 		}
-		late := time.Now().Add(50 * time.Minute)
-		got := offer.Grant.ResolveExpiry(late)
-		if got == nil {
-			t.Fatal("day rung resolved to no expiry")
-		}
-		if remaining := got.Sub(late); remaining < 23*time.Hour || remaining > 25*time.Hour {
-			t.Fatalf("answering late granted %s, want about one day", remaining)
-		}
-		return
+		foundOffer = true
+		assertUncappedDayGrant(t, "GrantedPathOffers", offer.Grant)
 	}
-	t.Fatal("no day rung offered")
+	if !foundOffer {
+		t.Fatal("no day rung offered by GrantedPathOffers")
+	}
+
+	plan, err := hitl.PathAccessPlan(
+		[]pathgrant.Subject{{Path: pathgrant.Canonical("/etc/hosts"), Access: pathgrant.AccessWrite, Requested: "/etc/hosts"}},
+		action,
+		hitl.WithPathDecision(res.Decision),
+	)
+	testutil.FailErr(t, "hitl.PathAccessPlan", err)
+	foundPlanDay := false
+	for _, opt := range plan.Options {
+		if opt.Rung != hitl.ApprovalRungDay {
+			continue
+		}
+		foundPlanDay = true
+		if len(opt.Authority) == 0 || opt.Authority[0].Grant == nil {
+			t.Fatalf("PathAccessPlan day option missing grant authority: %+v", opt)
+		}
+		assertUncappedDayGrant(t, "PathAccessPlan", *opt.Authority[0].Grant)
+	}
+	if !foundPlanDay {
+		t.Fatal("no day rung offered by PathAccessPlan")
+	}
 }
 
 func TestPathLadderFacesTheTaskRung(t *testing.T) {
