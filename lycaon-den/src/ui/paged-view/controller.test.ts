@@ -9,8 +9,8 @@ function deferred<T>() {
 }
 
 describe("paged presentation lifetime", () => {
-  it("bounds retained detail after visiting distant ranges", async () => {
-    const view = new PagedViewController<number>(() => ({ rows: 200, bytes: 1000 }), { rows: 400, pages: 2 });
+  it.each([{ rows: 400 }, { pages: 2 }, { bytes: 2000 }])("bounds retained detail after visiting distant ranges by %o alone", async (limit) => {
+    const view = new PagedViewController<number>(() => ({ rows: 200, bytes: 1000 }), limit);
     for (let at = 0; at < 100; at++) await view.load(String(at), async () => at);
     expect(view.frames()).toEqual([98, 99]);
     expect(view.usage).toEqual({ rows: 400, bytes: 2000, pages: 2, pending: 0 });
