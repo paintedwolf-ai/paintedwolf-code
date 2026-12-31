@@ -266,7 +266,9 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 			return Binding{}, err
 		}
 	}
-	if replay && !req.Facts.LaneLost && latest.BaseResultID == prepBaseResultID && latest.StartLeftOut == req.Facts.StartLeftOut {
+	// The facts call a lane lost; a lane recorded since they were read is not.
+	lost := req.Facts.LaneLost && latest.BindingGeneration == req.Facts.Generation
+	if replay && !lost && latest.BaseResultID == prepBaseResultID && latest.StartLeftOut == req.Facts.StartLeftOut {
 		matched, priorRoots, err := LaneMatchesRoots(latest.PreparationRef, targetRoots)
 		if err != nil {
 			return Binding{}, workspaceMismatchForReadErr(latest.PreparationRef, targetRoots, err)

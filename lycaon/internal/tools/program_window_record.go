@@ -6,7 +6,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/hostmarker"
-	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
+	"github.com/lycaon/lycaon/internal/textfile"
 )
 
 // ProgramWindow is a source window a host operation returned in a program's output,
@@ -62,7 +62,7 @@ func RecordProgramWindow(ctx context.Context, window ProgramWindow) {
 // the complete text of doc. A window read from the file has its carriage
 // returns, which doc.Text leaves out.
 func MatchesWholeDocumentWindow(ctx context.Context, documents EditorDocuments, projectID string, doc EditorDocumentText, startLine, endLine int, body string) bool {
-	lines := toolkit.SplitLines(doc.Text)
+	lines := textfile.SplitLines(doc.Text)
 	if startLine != 1 || body == "" || endLine != len(lines) {
 		return false
 	}
@@ -73,5 +73,5 @@ func MatchesWholeDocumentWindow(ctx context.Context, documents EditorDocuments, 
 		return false
 	}
 	file, err := documents.DraftFile(ctx, projectID, doc.ID, doc.Revision)
-	return err == nil && body == hostmarker.FormatNumberedLines(toolkit.SplitLines(file.Content), 1)
+	return err == nil && body == hostmarker.FormatNumberedLines(textfile.SplitLines(file.Content), 1)
 }

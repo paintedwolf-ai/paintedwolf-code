@@ -638,7 +638,7 @@ func TestLaneAssignmentUsesTheRecordedStart(t *testing.T) {
 			if err != nil || a.BaseJobID != "" || !a.Write {
 				t.Fatalf("unstacked = %+v, %v", a, err)
 			}
-		} else if !errors.Is(err, ErrStackedBaseUnavailable) {
+		} else if !errors.Is(err, workerlane.ErrStackedBaseUnavailable) {
 			t.Fatalf("unknown base: %v", err)
 		}
 	}

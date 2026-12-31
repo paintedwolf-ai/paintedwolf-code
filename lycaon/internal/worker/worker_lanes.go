@@ -2,7 +2,6 @@ package worker
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -28,10 +27,6 @@ type WorkerLanes struct {
 	// lineage is set by the branch service the lanes are given to.
 	lineage func(ctx context.Context, projectID, sessionID string) (*resultlineage.Lineage, error)
 }
-
-// ErrStackedBaseUnavailable refuses a stacked worker whose base result
-// cannot be named or reconstructed.
-var ErrStackedBaseUnavailable = errors.New("stacked base result is unavailable")
 
 func (l *WorkerLanes) round(ctx context.Context, jobID string) (workerrecords.Round, bool, error) {
 	if l == nil || l.Records == nil || l.Lanes == nil {
@@ -177,7 +172,7 @@ func (l *WorkerLanes) assignment(ctx context.Context, actor workerrecords.Actor,
 		return a, err
 	}
 	if !ok || names.Handle == "" {
-		return a, fmt.Errorf("%w: %s has no settled result", ErrStackedBaseUnavailable, base.JobID)
+		return a, fmt.Errorf("%w: %s has no settled result", workerlane.ErrStackedBaseUnavailable, base.JobID)
 	}
 	a.BaseJobID = base.JobID
 	return a, nil

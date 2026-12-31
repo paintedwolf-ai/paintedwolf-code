@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -109,7 +110,7 @@ func resolveTaskBaseResultID(ctx context.Context, deps TaskToolDeps, task api.Wo
 		return "", err
 	}
 	if !ok || strings.TrimSpace(names.Handle) == "" {
-		return "", fmt.Errorf("%w: %s has no settled result", ErrStackedBaseUnavailable, baseJob)
+		return "", fmt.Errorf("%w: %s has no settled result", workerlane.ErrStackedBaseUnavailable, baseJob)
 	}
 	return names.Handle, nil
 }

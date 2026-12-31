@@ -57,11 +57,6 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, lineage *result
 		return Facts{}, err
 	}
 	f.LaneBaseResultID = prep.BaseResultID
-	if hasLane && s.workspaces != nil {
-		if err := s.workspaces.CheckFolder(ctx, prep.PreparationRef); err != nil {
-			return Facts{}, err
-		}
-	}
 	f.HasLane, f.Generation, f.StartLeftOut = hasLane, prep.BindingGeneration, prep.StartLeftOut
 	if hasLane {
 		if f.RecoveryRequired, err = state.Readiness(ctx, prep.PreparationRef); err != nil {

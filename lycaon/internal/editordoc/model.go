@@ -80,8 +80,8 @@ type DocumentReplica struct {
 	replicaCommit       *replicaCommit
 }
 
-// HoldsDraft reports whether the document carries text the file does not. A
-// query asks the same with db.UnsavedEditorText.
+// HoldsDraft reports whether the document has typed text or an agent edit that
+// waits for a save. The file may hold the same text.
 func (d *Document) HoldsDraft() bool { return d.Dirty || d.HeldAgentVersionID != "" }
 
 // holdsUnsavedText reports whether no file holds the document's text. In SQL it

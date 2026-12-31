@@ -54,6 +54,7 @@ func workerOutcomeReceipts() Part {
 		return DropReleased(ctx, tx, "source-manifests-and-command-records", workerDeliveryRetirement)
 	}}
 }
+
 // Revision5 composes the transformations to revision 5. Until a published
 // build holds revision 5, a schema change appends its part here.
 func Revision5() Step {
