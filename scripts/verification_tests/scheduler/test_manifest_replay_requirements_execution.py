@@ -57,6 +57,7 @@ class ManifestReplayRequirementsTests(support.BatchFixture):
         live = json.loads(SCRIPT.with_name("verification-plan.json").read_text())
         self.catalog["environment"] = live["environment"]
         self.catalog["go"]["test:digest"]["report_all_failures"] = True
+        self.catalog["resources"]["test:failed"] = live["resources"]["test:failed"]
         self.save_catalog()
 
         version = next(
