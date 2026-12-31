@@ -576,3 +576,69 @@ func TestReleasedRecordsWithoutALinkReadAsUnknown(t *testing.T) {
 		t.Errorf("released results = %v, want %v", got, want)
 	}
 }
+
+// An answer that leaves out what the reader may not see says so, and says the
+// same whatever it left out. One that lacks nothing for that reason does not.
+func TestAnswersSayWhatFoldersWithheld(t *testing.T) {
+	tr := newTranscript(t)
+	const open, closed = "folder-open", "folder-closed"
+	record := func(root, others string) string {
+		t.Helper()
+		_, handle := tr.deliver(t, coordinatorSession, "verify", "a line\n")
+		_, err := tr.db.ExecContext(t.Context(), `UPDATE evidence_records SET root_id = ?, marks_untrusted = 1, line_ranges = json_set(line_ranges, '$.path_roots', json(?)) WHERE handle = ?`, root, others, handle)
+		testutil.FailErr(t, "place "+handle, err)
+		return handle
+	}
+	seen := record(open, `{}`)
+	bind := func(roots ...string) *recordrelations.Readers {
+		visible := map[string]bool{}
+		for _, root := range roots {
+			visible[root] = true
+		}
+		return tr.bind(recordrelations.Topology{SessionID: coordinatorSession, VisibleRoots: visible})
+	}
+	read := func(readers *recordrelations.Readers, rel recordrelations.Name, equal map[string]any, columns ...string) (rows int, untrusted bool, gaps []recordrelations.CoverageEntry) {
+		t.Helper()
+		req := recordrelations.Request{Equal: equal, Columns: map[string]bool{}}
+		for _, column := range columns {
+			req.Columns[column] = true
+		}
+		got, gaps, err := readers.ReadRows(t.Context(), rel, req)
+		testutil.FailErr(t, "read "+string(rel), err)
+		return len(got), slices.ContainsFunc(got, func(row recordrelations.ReadRow) bool { return row.Untrusted }), gaps
+	}
+	withheld := func(rel recordrelations.Name) []recordrelations.CoverageEntry {
+		return []recordrelations.CoverageEntry{{Relation: rel, Reason: recordrelations.ReasonWithheld, Subject: string(rel), Count: 1}}
+	}
+	limited := bind(open)
+	if rows, untrusted, gaps := read(limited, recordrelations.Observations, nil, "handle_id", "snippet"); rows != 1 || !untrusted || len(gaps) != 0 {
+		t.Errorf("nothing hidden: %d rows, untrusted %v, gaps %v; want one untrusted row and no gap", rows, untrusted, gaps)
+	}
+	mixed := record(open, `{"other.txt":"`+closed+`"}`)
+	if rows, _, gaps := read(limited, recordrelations.Observations, nil, "handle_id"); rows != 2 || len(gaps) != 0 {
+		t.Errorf("a hidden body nobody asked for: %d rows, gaps %v; want two and no gap", rows, gaps)
+	}
+	if rows, _, gaps := read(limited, recordrelations.Observations, map[string]any{"handle_id": mixed}, "snippet"); rows != 1 || !slices.Equal(gaps, withheld(recordrelations.Observations)) {
+		t.Errorf("a hidden body: %d rows, gaps %v; want its row and one withheld gap", rows, gaps)
+	}
+	hidden := record(closed, `{}`)
+	for range 2 {
+		if rows, _, gaps := read(limited, recordrelations.Observations, nil, "handle_id"); rows != 2 || !slices.Equal(gaps, withheld(recordrelations.Observations)) {
+			t.Errorf("hidden results: %d rows, gaps %v; want two and one withheld gap", rows, gaps)
+		}
+		record(closed, `{}`)
+	}
+	for handle, lines := range map[string]int{seen: 1, mixed: 0, hidden: 0} {
+		want := withheld(recordrelations.ObservationLines)
+		if lines > 0 {
+			want = nil
+		}
+		if rows, _, gaps := read(limited, recordrelations.ObservationLines, map[string]any{"handle_id": handle}, "text"); rows != lines || !slices.Equal(gaps, want) {
+			t.Errorf("lines of %s: %d with gaps %v, want %d with %v", handle, rows, gaps, lines, want)
+		}
+	}
+	// Control: who sees both folders lacks nothing.
+	if rows, _, gaps := read(bind(open, closed), recordrelations.Observations, nil, "handle_id", "snippet"); rows != 5 || len(gaps) != 0 {
+		t.Errorf("both folders visible: %d rows, gaps %v; want five and no gap", rows, gaps)
+	}
+}

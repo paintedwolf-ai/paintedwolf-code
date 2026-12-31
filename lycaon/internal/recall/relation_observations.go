@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/evidence"
@@ -62,12 +63,11 @@ func (o observation) resolution() string {
 }
 
 // recorded reads the stored results in scope with the message that holds each.
-// Their recorded paths are cut down to what this caller sees, and a result that
-// names hidden folders only is left out.
-func (r relationReader) recorded(ctx context.Context, req recordrelations.Request, scope Scope) ([]observation, error) {
-	out, err := r.storedResults(ctx, req, scope)
-	if err != nil {
-		return nil, err
+// Their recorded paths are cut down to what this caller sees. A result that
+// names hidden folders only is left out, and hidden says that there was one.
+func (r relationReader) recorded(ctx context.Context, req recordrelations.Request, scope Scope) (out []observation, hidden bool, err error) {
+	if out, err = r.storedResults(ctx, req, scope); err != nil {
+		return nil, false, err
 	}
 	err = r.work.use(ctx, func(facts *statementFacts) error {
 		kept := out[:0]
@@ -77,6 +77,7 @@ func (r relationReader) recorded(ctx context.Context, req recordrelations.Reques
 				return err
 			}
 			if !seen {
+				hidden = true
 				continue
 			}
 			if err := facts.settle(ctx, r.db, &o); err != nil {
@@ -87,7 +88,13 @@ func (r relationReader) recorded(ctx context.Context, req recordrelations.Reques
 		out = kept
 		return nil
 	})
-	return out, err
+	return out, hidden, err
+}
+
+// withheld is the gap of an answer that lacks what this caller may not see. It
+// never says what or how much.
+func withheld(rel recordrelations.Name) recordrelations.Incomplete {
+	return recordrelations.Incomplete{Reason: recordrelations.ReasonWithheld, Subject: string(rel), Count: 1}
 }
 
 func (r relationReader) storedResults(ctx context.Context, req recordrelations.Request, scope Scope) ([]observation, error) {
@@ -152,10 +159,10 @@ func (r relationReader) readable(o observation) (lines []evidence.RecordedLine, 
 	return lines, complete, nil
 }
 
-func (r relationReader) observations(ctx context.Context, req recordrelations.Request) ([]recordrelations.ObservationsRow, error) {
-	recorded, err := r.recorded(ctx, req, r.scope(recordrelations.Observations, req))
+func (r relationReader) observations(ctx context.Context, req recordrelations.Request) ([]recordrelations.ObservationsRow, []recordrelations.Incomplete, error) {
+	recorded, hidden, err := r.recorded(ctx, req, r.scope(recordrelations.Observations, req))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	out := make([]recordrelations.ObservationsRow, 0, len(recorded))
 	for _, o := range recorded {
@@ -163,14 +170,18 @@ func (r relationReader) observations(ctx context.Context, req recordrelations.Re
 		if req.Reads("line_count", "complete", "snippet") {
 			lines, complete, err := r.readable(o)
 			if err != nil {
-				return nil, fmt.Errorf("read body of %s: %w", o.handle, err)
+				return nil, nil, fmt.Errorf("read body of %s: %w", o.handle, err)
 			}
 			row.LineCount, row.Complete = int64(len(lines)), flag(complete)
 			row.Snippet = optional(snippetOf(lines))
+			hidden = hidden || o.withheld
 		}
 		out = append(out, row)
 	}
-	return out, nil
+	if hidden {
+		return out, []recordrelations.Incomplete{withheld(recordrelations.Observations)}, nil
+	}
+	return out, nil, nil
 }
 
 // row states what is known without the body.
@@ -208,9 +219,16 @@ func snippetOf(lines []evidence.RecordedLine) string {
 }
 
 func (r relationReader) observationLines(ctx context.Context, req recordrelations.Request) ([]recordrelations.ObservationLinesRow, []recordrelations.Incomplete, error) {
-	found, err := r.recorded(ctx, req, r.scope(recordrelations.ObservationLines, req))
-	if err != nil || len(found) == 0 {
+	found, hidden, err := r.recorded(ctx, req, r.scope(recordrelations.ObservationLines, req))
+	if err != nil {
 		return nil, nil, err
+	}
+	var gaps []recordrelations.Incomplete
+	if hidden || slices.ContainsFunc(found, func(o observation) bool { return o.withheld }) {
+		gaps = append(gaps, withheld(recordrelations.ObservationLines))
+	}
+	if len(found) == 0 {
+		return nil, gaps, nil
 	}
 	// Each session numbers its own handles, so one handle can name a result in
 	// several of them.
@@ -222,8 +240,7 @@ func (r relationReader) observationLines(ctx context.Context, req recordrelation
 	if err != nil {
 		return nil, nil, fmt.Errorf("read body of %s: %w", o.handle, err)
 	}
-	var gaps []recordrelations.Incomplete
-	if !complete {
+	if !complete && !o.withheld {
 		gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonUnrecordedHistory, Subject: o.handle, Count: 1})
 	}
 	out := make([]recordrelations.ObservationLinesRow, len(lines))
