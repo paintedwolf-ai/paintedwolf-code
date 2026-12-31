@@ -401,10 +401,7 @@ func (c *CapturePool) Capture(ctx context.Context, req CaptureRequest) (CaptureR
 	defer finishDriving()
 	report, err := held.Act(ctx, req.Actions, onAction)
 	if err != nil {
-		return CaptureResult{
-			ActionLog: report.Results,
-			Downloads: held.downloads.finish(ctx),
-		}, err
+		return CaptureResult{Downloads: held.downloads.finish(ctx)}, err
 	}
 	out, err := held.Snapshot(ctx, SnapshotOpts{Selector: req.Selector, Caption: req.Caption})
 	if err != nil {
