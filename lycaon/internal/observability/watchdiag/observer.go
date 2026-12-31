@@ -2,6 +2,7 @@ package watchdiag
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -49,6 +50,11 @@ type dedupKey struct {
 	turnID       string
 }
 
+type deliveryReportKey struct {
+	sessionID    string
+	occurrenceID string
+}
+
 // Observer evaluates wait/watch observations asynchronously on a bounded queue
 // and maintains a bounded deduplicated local report. Submit and SubmitTask
 // never block callers and record drops explicitly.
@@ -71,6 +77,8 @@ type Observer struct {
 	wg               sync.WaitGroup
 	closeOnce        sync.Once
 	seen             map[dedupKey]int
+	seenDeliveries   map[deliveryReportKey]DeliveryFact
+	seenPublications map[deliveryReportKey]PublicationPhaseFact
 	reportMu         sync.RWMutex
 	report           []Finding
 	enqueued         atomic.Int64
@@ -109,18 +117,20 @@ func NewObserver(cfg Config) *Observer {
 	}
 	workerCtx, workerCancel := context.WithCancel(context.Background())
 	obs := &Observer{
-		enabled:        true,
-		capacity:       capacity,
-		reportCapacity: reportCap,
-		taskTimeout:    timeout,
-		closeGrace:     grace,
-		sink:           cfg.Sink,
-		now:            nowFn,
-		workerCtx:      workerCtx,
-		workerCancel:   workerCancel,
-		queue:          make(chan workItem, capacity),
-		seen:           make(map[dedupKey]int),
-		report:         make([]Finding, 0, min(reportCap, 16)),
+		enabled:          true,
+		capacity:         capacity,
+		reportCapacity:   reportCap,
+		taskTimeout:      timeout,
+		closeGrace:       grace,
+		sink:             cfg.Sink,
+		now:              nowFn,
+		workerCtx:        workerCtx,
+		workerCancel:     workerCancel,
+		queue:            make(chan workItem, capacity),
+		seen:             make(map[dedupKey]int),
+		seenDeliveries:   make(map[deliveryReportKey]DeliveryFact),
+		seenPublications: make(map[deliveryReportKey]PublicationPhaseFact),
+		report:           make([]Finding, 0, min(reportCap, 16)),
 	}
 	obs.wg.Add(1)
 	go obs.run()
@@ -231,10 +241,88 @@ func (o *Observer) run() {
 		} else if item.obs != nil {
 			obs = *item.obs
 		}
+		obs = o.correlateDeliveryAndPublication(obs)
 		for _, finding := range Evaluate(obs, o.now()) {
 			o.emitDedup(finding)
 		}
 	}
+}
+
+func (o *Observer) correlateDeliveryAndPublication(obs Observation) Observation {
+	if o.seenDeliveries == nil {
+		o.seenDeliveries = make(map[deliveryReportKey]DeliveryFact)
+	}
+	if o.seenPublications == nil {
+		o.seenPublications = make(map[deliveryReportKey]PublicationPhaseFact)
+	}
+
+	presentPubs := make(map[deliveryReportKey]bool, len(obs.PublicationPhases))
+	for _, pub := range obs.PublicationPhases {
+		if strings.TrimSpace(pub.Phase) != PhaseProcessReportPublished {
+			continue
+		}
+		key := deliveryReportKey{
+			sessionID:    strings.TrimSpace(firstNonEmpty(pub.SessionID, obs.SessionID)),
+			occurrenceID: strings.TrimSpace(pub.OccurrenceID),
+		}
+		if key.sessionID == "" || key.occurrenceID == "" {
+			continue
+		}
+		presentPubs[key] = true
+		if len(o.seenPublications) >= DefaultMaxDedupEntries {
+			clear(o.seenPublications)
+		}
+		o.seenPublications[key] = pub
+	}
+
+	presentDeliveries := make(map[deliveryReportKey]bool, len(obs.Deliveries))
+	for _, d := range obs.Deliveries {
+		if !d.Committed {
+			continue
+		}
+		key := deliveryReportKey{
+			sessionID:    strings.TrimSpace(firstNonEmpty(d.OwnerSessionID, d.RoutedSessionID, obs.SessionID)),
+			occurrenceID: strings.TrimSpace(d.OccurrenceID),
+		}
+		if key.sessionID == "" || key.occurrenceID == "" {
+			continue
+		}
+		presentDeliveries[key] = true
+		if len(o.seenDeliveries) >= DefaultMaxDedupEntries {
+			clear(o.seenDeliveries)
+		}
+		o.seenDeliveries[key] = d
+	}
+
+	var extraPubs []PublicationPhaseFact
+	for key := range presentDeliveries {
+		if presentPubs[key] {
+			continue
+		}
+		if pub, ok := o.seenPublications[key]; ok {
+			extraPubs = append(extraPubs, pub)
+			presentPubs[key] = true
+		}
+	}
+
+	var extraDeliveries []DeliveryFact
+	for key := range presentPubs {
+		if presentDeliveries[key] {
+			continue
+		}
+		if d, ok := o.seenDeliveries[key]; ok {
+			extraDeliveries = append(extraDeliveries, d)
+			presentDeliveries[key] = true
+		}
+	}
+
+	if len(extraPubs) > 0 {
+		obs.PublicationPhases = append(append([]PublicationPhaseFact(nil), obs.PublicationPhases...), extraPubs...)
+	}
+	if len(extraDeliveries) > 0 {
+		obs.Deliveries = append(append([]DeliveryFact(nil), obs.Deliveries...), extraDeliveries...)
+	}
+	return obs
 }
 
 func dispositionRank(d Disposition) int {
