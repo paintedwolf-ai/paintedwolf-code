@@ -57,6 +57,12 @@ func TestSourceDefinitionSupportedLanguageMatrix(t *testing.T) {
 			project := fixtureProject(t.TempDir())
 			name := definitionFixtureFilename(t, fixture.language)
 			contractcheck.FailErr(t, "write fixture", os.WriteFile(filepath.Join(string(project), name), []byte(fixture.source), 0o600))
+			symbols, err := projectsource.SourceSymbolsForContent(t.Context(), name, []byte(fixture.source))
+			contractcheck.FailErr(t, "project supported-language symbols", err)
+			outlineGot := make(map[string]struct{}, len(symbols))
+			for _, symbol := range symbols {
+				outlineGot[definitionLocationKey(symbol.Name, symbol.Line)] = struct{}{}
+			}
 			declared := projectsource.ReadSourceDeclarations(t.Context(), project, project.SourceRoots()[0].ID, name)
 			if declared.Problem != "" {
 				t.Fatalf("read supported-language declarations: %s", declared.Problem)
@@ -75,9 +81,16 @@ func TestSourceDefinitionSupportedLanguageMatrix(t *testing.T) {
 			}
 			for _, span := range spans {
 				key := definitionLocationKey(span.Name, span.StartRow+1)
-				if _, exists := got[key]; !exists {
+				if _, exists := outlineGot[key]; !exists {
 					t.Fatalf("editor navigation dropped %q at line %d (definition kind %q)",
 						span.Name, span.StartRow+1, span.Kind)
+				}
+				category, known := projectsource.SymbolKindOf(span.Kind)
+				if known && category != projectsource.SourceSymbolKindHeading {
+					if _, exists := got[key]; !exists {
+						t.Fatalf("declaration reading dropped %q at line %d (definition kind %q)",
+							span.Name, span.StartRow+1, span.Kind)
+					}
 				}
 			}
 		})

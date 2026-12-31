@@ -260,8 +260,12 @@ func TestDatabaseInventoryScanAttemptAccountingAndRetry(t *testing.T) {
 		}
 		ed := slices.Clone(docs.opened)
 		slices.Sort(ed)
-		if !slices.Equal(ed, []string{"pkg/dirty.py", "pkg/new.py"}) || !slices.Equal(tr.attempts[0].disk, []string{"current.py"}) {
-			t.Fatalf("stable captures editor=%v disk=%v", ed, tr.attempts[0].disk)
+		// Settled disk files are confirmed by observation without a second open;
+		// unsettled ones are read a second time during verifyPinned.
+		if !slices.Equal(ed, []string{"pkg/dirty.py", "pkg/new.py"}) ||
+			len(tr.attempts[0].disk) < 1 || len(tr.attempts[0].disk) > 2 ||
+			slices.ContainsFunc(tr.attempts[0].disk, func(name string) bool { return name != "current.py" }) {
+			t.Fatalf("stable captures editor=%v disk=%v wantDisk=1..2x[current.py]", ed, tr.attempts[0].disk)
 		}
 		// Reuse delivered pin: zero additional captures or attempts.
 		again, err := v.Files(ctx, graph.ReadsPath)
@@ -903,8 +907,14 @@ func TestDatabaseInventorySeesAdditionsAfterCatalogSnapshot(t *testing.T) {
 // a new one refuses a view that has listed the project without it.
 func TestLateReportsRefuseNothing(t *testing.T) {
 	statements := map[string]func(context.Context, *DatabaseView) error{
-		"a path":    func(ctx context.Context, v *DatabaseView) error { _, err := v.FilesAt(ctx, graph.ReadsPath, "a.go"); return err },
-		"a hidden":  func(ctx context.Context, v *DatabaseView) error { _, err := v.FilesAt(ctx, graph.ReadsPath, ".hidden.go"); return err },
+		"a path": func(ctx context.Context, v *DatabaseView) error {
+			_, err := v.FilesAt(ctx, graph.ReadsPath, "a.go")
+			return err
+		},
+		"a hidden": func(ctx context.Context, v *DatabaseView) error {
+			_, err := v.FilesAt(ctx, graph.ReadsPath, ".hidden.go")
+			return err
+		},
 		"a listing": func(ctx context.Context, v *DatabaseView) error { _, err := v.Files(ctx, graph.ReadsPath); return err },
 	}
 	for _, notify := range []bool{false, true} {

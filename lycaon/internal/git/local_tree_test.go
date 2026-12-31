@@ -38,6 +38,7 @@ func TestLocalTreeReadsOnlySelectedHistoricalFiles(t *testing.T) {
 			}
 			keep := func(name string, dir bool) bool { return name != "hidden.py" }
 			count := 0
+			var seenOID string
 			err = tree.Walk(t.Context(), 10, keep, func(name, blob string) error {
 				raw, err := tree.Blob(blob)
 				testutil.FailErr(t, "read "+name, err)
@@ -50,6 +51,7 @@ func TestLocalTreeReadsOnlySelectedHistoricalFiles(t *testing.T) {
 				if again, err := tree.Blob(blob); err != nil || string(again) != string(raw) {
 					t.Fatalf("read %s again: %q, %v", name, again, err)
 				}
+				seenOID = blob
 				count++
 				return nil
 			})

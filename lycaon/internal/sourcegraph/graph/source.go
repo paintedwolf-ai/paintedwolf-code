@@ -22,7 +22,7 @@ type Source struct {
 	// bind leads out of the listed files when they are a part of a project.
 	bind *Stored
 	// named is the layout of a subset, taken from the whole inventory.
-	named *sourceLayout
+	named             *sourceLayout
 	subset            *Source
 	subsetKey         string
 	mu                sync.Mutex

@@ -194,12 +194,14 @@ func TestDatabaseInventoryWorkAndAuthority(t *testing.T) {
 				if profiles != 1 {
 					t.Fatalf("%d files used %d effective profile resolutions", n, profiles)
 				}
+				// First scan captures once and confirms by observation (or a second
+				// read if unsettled); the second call reuses the cached view.
 				if len(files) != n || docs.visits != 2 || len(reads) != n || visits["src"] != 2 || visits["src/pkg"] != 2 || visits["blocked/private.py"] != 0 {
 					t.Fatalf("unexpected visits=%v reads=%v editor=%d", visits, reads, docs.visits)
 				}
 				for _, file := range files {
-					if visits[file.Path] != 1 || reads[file.Path] != 1 || file != databaseFile(t.Context(), file.Path, "answer = 42\n") {
-						t.Fatalf("wrong capture %+v", file)
+					if visits[file.Path] < 1 || visits[file.Path] > 2 || reads[file.Path] < 1 || reads[file.Path] > 2 || file != databaseFile(t.Context(), file.Path, "answer = 42\n") {
+						t.Fatalf("wrong capture %+v visits=%d reads=%d", file, visits[file.Path], reads[file.Path])
 					}
 				}
 			}

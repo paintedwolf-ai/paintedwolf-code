@@ -879,7 +879,7 @@ type parseErrorTestExtractor struct {
 	parseCalls *atomic.Int32
 }
 
-func (e *parseErrorTestExtractor) ParserVersion() string { return e.base.ParserVersion() }
+func (e *parseErrorTestExtractor) ParserVersion() string                         { return e.base.ParserVersion() }
 func (e *parseErrorTestExtractor) Provides(context.Context, string, []byte) bool { return true }
 
 func (e *parseErrorTestExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) DeclarationExtraction {

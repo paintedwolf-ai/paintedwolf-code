@@ -44,20 +44,20 @@ type DatabaseView struct {
 	// reads is the filter that the graph lists with.
 	reads graph.Reads
 	// stored holds the digests of the files that stored facts answered for.
-	stored        map[string]string
-	held          *heldText
-	loaded        bool
-	narrow        map[string]error
-	prefixes      map[string]prefixListing
-	markers       map[string]graph.PackageMarker
-	draftsAtPin   map[string]tools.EditorDocumentState
-	readingFacts  bool
-	pinned        pinnedRoot
-	history       *historyView
-	index         []graph.File
-	indexErr      error
-	ignored       *sourcescope.Scope
-	meta          *graph.SnapshotMeta
+	stored       map[string]string
+	held         *heldText
+	loaded       bool
+	narrow       map[string]error
+	prefixes     map[string]prefixListing
+	markers      map[string]graph.PackageMarker
+	draftsAtPin  map[string]tools.EditorDocumentState
+	readingFacts bool
+	pinned       pinnedRoot
+	history      *historyView
+	index        []graph.File
+	indexErr     error
+	ignored      *sourcescope.Scope
+	meta         *graph.SnapshotMeta
 }
 
 type prefixListing struct {

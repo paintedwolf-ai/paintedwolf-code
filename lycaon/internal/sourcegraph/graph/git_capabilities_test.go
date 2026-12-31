@@ -14,8 +14,8 @@ type gitCapTestView struct {
 	calls   atomic.Int32
 }
 
-func (v *gitCapTestView) Identity() Identity                    { return v.id }
-func (v *gitCapTestView) Validate(context.Context) error        { return nil }
+func (v *gitCapTestView) Identity() Identity                           { return v.id }
+func (v *gitCapTestView) Validate(context.Context) error               { return nil }
 func (v *gitCapTestView) Files(context.Context, Reads) ([]File, error) { return nil, nil }
 func (v *gitCapTestView) PythonPackageMarker(context.Context, string) (PackageMarker, error) {
 	return PackageMarkerAbsent, nil

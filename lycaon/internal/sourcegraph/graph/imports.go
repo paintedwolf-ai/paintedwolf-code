@@ -29,7 +29,7 @@ func newModuleBindings() moduleBindings {
 }
 
 type imported struct {
-	reach string
+	reach          string
 	node, nameNode int
 	invalid        bool
 	module         string

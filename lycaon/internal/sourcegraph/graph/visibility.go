@@ -53,7 +53,7 @@ type cratePlace struct {
 }
 
 func (a *analysis) crateOf(f File) cratePlace { return a.layout.crateOf(f) }
-func (s *Stored) crateOf(f File) cratePlace { return s.layout.crateOf(f) }
+func (s *Stored) crateOf(f File) cratePlace   { return s.layout.crateOf(f) }
 
 func (l sourceLayout) crateOf(f File) cratePlace {
 	root := strings.Join(l.crateRoot(f), "/")

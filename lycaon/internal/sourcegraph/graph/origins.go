@@ -25,7 +25,7 @@ const (
 // paramShape captures the declaring file's parameter facts needed for
 // cross-file arity, Swift external-label and C++ scalar-literal narrowing.
 type paramShape struct {
-	count   int
+	count int
 	// special is one plus the first variadic or separator position, or zero.
 	special int
 	labels  []string
@@ -54,7 +54,7 @@ type decl struct {
 // exports from, as it writes it. Without a module it is a declaration of its
 // own.
 type reexport struct {
-	reach string
+	reach        string
 	invalid      bool
 	module, name string
 }

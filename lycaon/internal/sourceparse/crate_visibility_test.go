@@ -8,7 +8,7 @@ import (
 func TestCrateVisibilityAcrossFiles(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		modifier string
+		modifier                string
 		inside, cousin, outside bool
 	}{
 		{"pub", true, true, true},
@@ -23,20 +23,20 @@ func TestCrateVisibilityAcrossFiles(t *testing.T) {
 			const inside = "use crate::a::b::defs::f;\nfn g() { f(); }\n"
 			const defs = "src/a/b/defs.rs"
 			w := workspace{
-				"Cargo.toml": "[package]\nname = \"shop\"\nversion = \"1.0.0\"\nedition = \"2021\"\n",
-				"src/lib.rs": "pub mod a;\n",
-				"src/a.rs": "pub mod b;\nmod cousin;\n",
-				"src/a/b.rs": "pub mod defs;\nmod user;\n",
-				defs: tc.modifier+" fn f() {}\n"+tc.modifier+" struct T;\n"+tc.modifier+" const N: u32 = 1;\n",
+				"Cargo.toml":      "[package]\nname = \"shop\"\nversion = \"1.0.0\"\nedition = \"2021\"\n",
+				"src/lib.rs":      "pub mod a;\n",
+				"src/a.rs":        "pub mod b;\nmod cousin;\n",
+				"src/a/b.rs":      "pub mod defs;\nmod user;\n",
+				defs:              tc.modifier + " fn f() {}\n" + tc.modifier + " struct T;\n" + tc.modifier + " const N: u32 = 1;\n",
 				"src/a/b/user.rs": inside,
 				"src/a/cousin.rs": inside,
-				"src/main.rs": "use shop::a::b::defs::f;\nfn main() { f(); }\n",
+				"src/main.rs":     "use shop::a::b::defs::f;\nfn main() { f(); }\n",
 			}
 			var want []string
 			for file, visible := range map[string]bool{"src/a/b/user.rs": tc.inside, "src/a/cousin.rs": tc.cousin, "src/main.rs": tc.outside} {
 				target := "import_binding"
 				if visible {
-					target = "function "+defs+":1"
+					target = "function " + defs + ":1"
 				}
 				want = append(want, file+":2 "+target)
 			}
