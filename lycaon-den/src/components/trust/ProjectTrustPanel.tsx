@@ -58,8 +58,10 @@ export function ProjectTrustPanel(props: Props) {
   let openingEpoch: number | null = null;
   let deferredLoad: boolean | null = null;
   let activeClient = untrack(() => props.client);
+  // A failed save stays reported until the next save; reloads own only load errors.
+  let saveFailed = false;
 
-  const load = async (captureReview = false, preserveError = false) => {
+  const load = async (captureReview = false) => {
     if (openingEpoch !== null) {
       deferredLoad = (deferredLoad ?? false) || captureReview;
       return;
@@ -71,7 +73,7 @@ export function ProjectTrustPanel(props: Props) {
     const mine = ++epoch;
     if (captureReview) openingEpoch = mine;
     setResolved(false);
-    if (!preserveError) setError(null);
+    if (!saveFailed) setError(null);
     try {
       if (captureReview) await openProjectTrust(activeClient, props.projectId);
       else await loadProjectTrust(activeClient, props.projectId);
@@ -80,13 +82,13 @@ export function ProjectTrustPanel(props: Props) {
     } catch (err) {
       if (mine !== epoch) return;
       setResolved(true);
-      if (!preserveError) setError(err instanceof Error ? err.message : TRUST_COPY.loadError);
+      if (!saveFailed) setError(err instanceof Error ? err.message : TRUST_COPY.loadError);
     } finally {
       if (openingEpoch === mine) {
         openingEpoch = null;
         const pending = deferredLoad;
         deferredLoad = null;
-        if (pending !== null && live()) void load(pending, preserveError);
+        if (pending !== null && live()) void load(pending);
       }
     }
   };
@@ -99,6 +101,7 @@ export function ProjectTrustPanel(props: Props) {
     sourceRefresh.cancel();
     setResolved(false);
     setSelectedId(null);
+    saveFailed = false;
     setError(null);
     markSaving(null);
     if (untrack(live)) void untrack(() => load(interactive()));
@@ -148,8 +151,8 @@ export function ProjectTrustPanel(props: Props) {
     if (savingSurface !== null) return;
     const mine = ++epoch;
     markSaving(id);
+    saveFailed = false;
     setError(null);
-    let saveFailed = false;
     try {
       await saveProjectTrust(activeClient, props.projectId, {
         enabled: { [id]: enabled },
@@ -165,7 +168,7 @@ export function ProjectTrustPanel(props: Props) {
         markSaving(null);
         const captureReview = deferredLoad;
         deferredLoad = null;
-        if (captureReview !== null && live()) void load(captureReview, saveFailed);
+        if (captureReview !== null && live()) void load(captureReview);
       }
     }
   };
