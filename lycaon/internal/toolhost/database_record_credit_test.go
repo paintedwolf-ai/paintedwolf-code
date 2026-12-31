@@ -420,27 +420,31 @@ func TestCitationUncreditedProvenanceAndExecutableRecovery(t *testing.T) {
 	readOnly, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
 	recBoundary := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{
 		{ID: "records_profile", Tools: map[string]bool{"command": true}, CommandEffects: readOnly},
+		{ID: "no_records_profile", Tools: map[string]bool{"command": true}, CommandEffects: readOnly, Records: []recordrelations.Kind{}},
 	})
 	recExec := toolexecution.NewExecutor(
 		toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(recBoundary), nil),
 		tools.NewDefaultRegistry(),
 		"records_profile",
 	)
-	realUnboundTable, err := recExec.Metadata.ProgramTable(t.Context(), platform.ToolFilter{ProfileID: "records_profile"})
+	recordsTable, err := recExec.Metadata.ProgramTable(t.Context(), platform.ToolFilter{ProfileID: "records_profile"})
 	testutil.FailErr(t, "ProgramTable records_profile", err)
+	withheldTable, err := recExec.Metadata.ProgramTable(t.Context(), platform.ToolFilter{ProfileID: "no_records_profile"})
+	testutil.FailErr(t, "ProgramTable no_records_profile", err)
 
-	authorizedReach := toolreach.Offered([]string{"command"}).WithProgramTable(
-		realUnboundTable.WithRecordRelations(func(string, string) bool { return true }),
-	)
+	authorizedReach := toolreach.Offered([]string{"command"}).WithProgramTable(recordsTable)
 	// Actual kind denial (RecordsReach denies SessionKind while sqlite3 remains offered).
 	kindDeniedReach := toolreach.Offered([]string{"command"}).WithProgramTable(
-		realUnboundTable.WithRecordRelations(func(rel, _ string) bool {
+		recordsTable.WithRecordRelations(func(rel, _ string) bool {
 			meta, ok := recordrelations.Lookup(rel)
 			return ok && meta.Kind != recordrelations.SessionKind
 		}),
 	)
-	// Real Metadata.ProgramTable with no records authority bound fails closed.
-	unboundReach := toolreach.Offered([]string{"command"}).WithProgramTable(realUnboundTable)
+	// The profile withholds every record kind while still offering sqlite3.
+	withheldReach := toolreach.Offered([]string{"command"}).WithProgramTable(withheldTable)
+	if !withheldReach.ProgramMode("sqlite3", "query") {
+		t.Fatal("no_records_profile must still offer sqlite3 queries")
+	}
 	unauthorizedReach := toolreach.Offered([]string{"read_file"})
 	bothRoots := map[string]bool{"root-a": true, "root-b": true}
 	onlyRootB := map[string]bool{"root-b": true}
@@ -481,12 +485,12 @@ func TestCitationUncreditedProvenanceAndExecutableRecovery(t *testing.T) {
 				t.Fatalf("kind-denied resolution=%+v ok=%v want empty DirectQuery", kindDenied, ok)
 			}
 
-			// Unavailable record authority (real Metadata.ProgramTable, sqlite3 still offered) fails closed.
-			unbound, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#1"}, func(rel, rootID string) bool {
-				return unboundReach.RecordRelation(rel, rootID, bothRoots)
+			// A profile without record access gets the reason but no direct query.
+			withheld, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#1"}, func(rel, rootID string) bool {
+				return withheldReach.RecordRelation(rel, rootID, bothRoots)
 			})
-			if !ok || unbound.Reason != tc.wantReason || unbound.DirectQuery != "" {
-				t.Fatalf("unbound resolution=%+v ok=%v want empty DirectQuery", unbound, ok)
+			if !ok || withheld.Reason != tc.wantReason || withheld.DirectQuery != "" {
+				t.Fatalf("withheld resolution=%+v ok=%v want empty DirectQuery", withheld, ok)
 			}
 
 			// Unauthorized recipient omits the direct query.

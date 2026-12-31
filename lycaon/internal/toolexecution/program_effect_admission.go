@@ -162,21 +162,22 @@ func (e *Metadata) ProgramTable(ctx context.Context, filter platform.ToolFilter)
 	return table, nil
 }
 
+// recordRelationAuthorizer asks the profile boundary only when a relation is
+// offered. The answer then matches what a query may read at that moment, and
+// building a frozen table does not look up the live profile again.
 func recordRelationAuthorizer(ctx context.Context, policy any, filter platform.ToolFilter) toolreach.RecordRelations {
 	source, ok := policy.(recordsPolicy)
 	if !ok {
 		return nil
 	}
 	sessionID := sandbox.SessionIDFromContext(ctx)
-	reach, ok := source.ProfileRecordsReach(ctx, sessionID, filter.ProfileID, recordrelations.Topology{
-		SessionID: sessionID,
-	})
-	if !ok {
-		return nil
-	}
 	return func(relation, rootID string) bool {
 		relation = strings.TrimSpace(relation)
 		if _, isRecord := recordrelations.Lookup(relation); !isRecord {
+			return false
+		}
+		reach, ok := source.ProfileRecordsReach(ctx, sessionID, filter.ProfileID, recordrelations.Topology{SessionID: sessionID})
+		if !ok {
 			return false
 		}
 		allowed, _ := reach.CanReadObject(relation, strings.TrimSpace(rootID) != "")
