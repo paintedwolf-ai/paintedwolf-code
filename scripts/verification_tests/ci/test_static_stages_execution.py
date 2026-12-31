@@ -68,7 +68,7 @@ class StaticStages(unittest.TestCase):
             policy.mkdir(parents=True)
             shutil.copy(ROOT / 'scripts/ci_policy/static-checks.sh', policy)
             (root / 'scripts/release-preflight.sh').write_text('exit 0\n')
-            (root / 'git').write_text('#!/bin/sh\nexit 1\n')
+            (root / 'git').write_text('#!/bin/sh\nif [ "$1" = grep ]; then exit 1; fi\nexit 0\n')
             (root / 'gofmt').write_text('#!/bin/sh\nexit 0\n')
             (root / 'python3').write_text(
                 '#!/bin/sh\nif [ "$1" = -m ] && [ "$2" = ci_policy.static_stages ]; then\n'
@@ -83,3 +83,35 @@ class StaticStages(unittest.TestCase):
                 result = subprocess.run(['bash', '-ec', step.run], cwd=root, env=env, text=True, capture_output=True)
                 self.assertEqual(result.returncode, verdict, result.stderr)
                 self.assertEqual((root / 'calls').read_text().splitlines(), ['called'])
+
+    def test_static_checks_distinguishes_tool_failure_from_nothing_found(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            policy = root / 'scripts/ci_policy'
+            policy.mkdir(parents=True)
+            shutil.copy(ROOT / 'scripts/ci_policy/static-checks.sh', policy)
+            (root / 'scripts/release-preflight.sh').write_text('exit 0\n')
+            (root / 'python3').write_text(
+                '#!/bin/sh\nif [ "$1" = -m ] && [ "$2" = ci_policy.static_stages ]; then\n'
+                '  echo called >> calls\nfi\nexit 0\n')
+            (root / 'python3').chmod(0o755)
+            cases = [
+                ('ls-files-error', '#!/bin/sh\nif [ "$1" = ls-files ]; then exit 2; fi\nif [ "$1" = grep ]; then exit 1; fi\nexit 0\n', '#!/bin/sh\nexit 0\n'),
+                ('gofmt-error', '#!/bin/sh\nif [ "$1" = ls-files ]; then echo lycaon/a.go; exit 0; fi\nif [ "$1" = grep ]; then exit 1; fi\nexit 0\n', '#!/bin/sh\nexit 2\n'),
+                ('gofmt-error-with-unformatted', '#!/bin/sh\nif [ "$1" = ls-files ]; then echo lycaon/a.go; exit 0; fi\nif [ "$1" = grep ]; then exit 1; fi\nexit 0\n', '#!/bin/sh\necho lycaon/other.go\nexit 2\n'),
+                ('grep-error', '#!/bin/sh\nif [ "$1" = grep ]; then exit 2; fi\nexit 0\n', '#!/bin/sh\nexit 0\n'),
+            ]
+            for name, git_script, gofmt_script in cases:
+                with self.subTest(case=name):
+                    (root / 'calls').write_text('')
+                    (root / 'git').write_text(git_script)
+                    (root / 'gofmt').write_text(gofmt_script)
+                    (root / 'git').chmod(0o755)
+                    (root / 'gofmt').chmod(0o755)
+                    env = {**os.environ, 'PATH': str(root) + os.pathsep + os.environ['PATH']}
+                    result = subprocess.run(['bash', 'scripts/ci_policy/static-checks.sh'], cwd=root, env=env, text=True, capture_output=True)
+                    self.assertNotEqual(result.returncode, 0, f'{name} should fail')
+                    self.assertEqual((root / 'calls').read_text().splitlines(), ['called'])
+                    if name == 'gofmt-error-with-unformatted':
+                        self.assertIn('lycaon/other.go', result.stderr)
+                        self.assertIn('gofmt failed', result.stderr)

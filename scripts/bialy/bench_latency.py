@@ -54,14 +54,15 @@ def main():
             engine.call(decide_request(state, qs))
             samples.append((time.perf_counter() - started) * 1000)
         samples.sort()
+        candidates = len(qs.get("tools", {}).get("options", {}))
         report = {
             "engine": engine.hello.get("engine"),
             "surface": args.surface,
-            "candidates": len(qs) - 1,
+            "candidates": candidates,
             "rounds": args.rounds,
             "p50_ms": round(statistics.median(samples)),
             "p95_ms": round(samples[min(len(samples) - 1, int(len(samples) * 0.95))]),
-            "per_candidate_ms": round(statistics.median(samples) / max(len(qs) - 1, 1), 2),
+            "per_candidate_ms": round(statistics.median(samples) / max(candidates, 1), 2),
             "deadline_ms": corpus.spec.get("deadline_ms"),
         }
     finally:

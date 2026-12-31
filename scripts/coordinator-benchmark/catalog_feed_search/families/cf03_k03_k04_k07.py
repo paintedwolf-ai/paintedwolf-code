@@ -142,6 +142,7 @@ def run_k03_sidecar(
 
                 revs = {rev1_id}
                 seen_paths = [str(m.get("path") or "") for m in (page1.get("matches") or []) if isinstance(m, dict)]
+                saw_409 = False
                 typed_409_code = ""
                 crossed_gen = False
                 missing_rev_on_page2 = False
@@ -151,6 +152,7 @@ def run_k03_sidecar(
                         nxt = driver.file_lookup(pid, "", root_id=rid, limit=4, cursor=cur)
                     except urllib.error.HTTPError as exc:
                         if exc.code == 409:
+                            saw_409 = True
                             err_body = parse_http_error_json(exc)
                             typed_409_code = str(err_body.get("code") or "")
                             break
@@ -173,7 +175,7 @@ def run_k03_sidecar(
                     cur = nc
 
                 has_dups = len(seen_paths) != len(set(seen_paths))
-                if typed_409_code and typed_409_code != "cursor_generation_expired":
+                if saw_409 and typed_409_code != "cursor_generation_expired":
                     res = CheckResult(Verdict.DEFECT, "catalog", reason=f"HTTP 409 returned unexpected code {typed_409_code!r}, want 'cursor_generation_expired'")
                 elif crossed_gen:
                     res = CheckResult(Verdict.DEFECT, "catalog", reason=f"pagination crossed generations without 409 rejection: {sorted(revs)}")
@@ -601,11 +603,45 @@ def _inspect_snapshot_db(config_dir: Path) -> dict[str, int]:
         conn.close()
 
 
-def _wait_root_snapshot(config_dir: Path, root_path: Path, *, min_count: int = 1, max_wait_s: float = 4.0) -> dict[str, object]:
-    """Poll store.db until at least min_count snapshots exist for root_path, or deadline expires."""
+def _snapshot_reflects_edit(
+    snap: dict[str, object],
+    *,
+    prev_snapshot_id: str | None = None,
+    prev_manifest_id: str | None = None,
+    prev_chunk_ids: set[str] | None = None,
+) -> bool:
+    if prev_snapshot_id is not None and snap.get("latest_snapshot_id") == prev_snapshot_id:
+        return False
+    if prev_manifest_id is not None or prev_chunk_ids is not None:
+        manifest_changed = prev_manifest_id is not None and snap.get("latest_manifest_id") != prev_manifest_id
+        chunks_changed = prev_chunk_ids is not None and set(snap.get("chunk_ids") or ()) != prev_chunk_ids  # type: ignore[arg-type]
+        if not (manifest_changed or chunks_changed):
+            return False
+    return True
+
+
+def _wait_root_snapshot(
+    config_dir: Path,
+    root_path: Path,
+    *,
+    min_count: int = 1,
+    prev_snapshot_id: str | None = None,
+    prev_manifest_id: str | None = None,
+    prev_chunk_ids: set[str] | None = None,
+    max_wait_s: float = 4.0,
+) -> dict[str, object]:
+    """Poll store.db until at least min_count snapshots exist (and reflect any required edit), or deadline expires."""
     deadline = time.monotonic() + max_wait_s
     snap = _inspect_root_snapshots(config_dir, root_path)
-    while int(snap["snapshot_count"]) < min_count and time.monotonic() < deadline:
+    while (
+        int(snap["snapshot_count"]) < min_count
+        or not _snapshot_reflects_edit(
+            snap,
+            prev_snapshot_id=prev_snapshot_id,
+            prev_manifest_id=prev_manifest_id,
+            prev_chunk_ids=prev_chunk_ids,
+        )
+    ) and time.monotonic() < deadline:
         time.sleep(0.05)
         snap = _inspect_root_snapshots(config_dir, root_path)
     return snap
@@ -649,6 +685,10 @@ def run_k07_sidecar(
                 continue
 
             snap1 = _wait_root_snapshot(config_dir, wdir, min_count=1, max_wait_s=3.0)
+            if not snap1.get("latest_snapshot_id"):
+                report.record_blocked("pre-edit snapshot missing before edit", extra={"instance": idx})
+                shutil.rmtree(wdir, ignore_errors=True)
+                continue
             chunks1 = set(snap1["chunk_ids"])  # type: ignore[arg-type]
 
             # Small edit and re-walk
@@ -662,14 +702,30 @@ def run_k07_sidecar(
                 shutil.rmtree(wdir, ignore_errors=True)
                 continue
 
-            snap2 = _wait_root_snapshot(config_dir, wdir, min_count=int(snap1["snapshot_count"]) + 1, max_wait_s=2.0)
+            snap2 = _wait_root_snapshot(
+                config_dir,
+                wdir,
+                min_count=int(snap1["snapshot_count"]) + 1,
+                prev_snapshot_id=str(snap1["latest_snapshot_id"] or ""),
+                prev_manifest_id=str(snap1["latest_manifest_id"] or ""),
+                prev_chunk_ids=chunks1,
+                max_wait_s=2.0,
+            )
             chunks2 = set(snap2["chunk_ids"])  # type: ignore[arg-type]
             dangling = int(snap2["dangling_chunks"])
+            edit_observed = _snapshot_reflects_edit(
+                snap2,
+                prev_snapshot_id=str(snap1["latest_snapshot_id"] or ""),
+                prev_manifest_id=str(snap1["latest_manifest_id"] or ""),
+                prev_chunk_ids=chunks1,
+            )
 
             if dangling > 0:
                 res = CheckResult(Verdict.DEFECT, "catalog", reason=f"dangling manifest chunk references for root {wdir}: {dangling}")
             elif int(snap2["snapshot_count"]) == 0:
                 res = CheckResult(Verdict.DEFECT, "catalog", reason=f"no root-pinned snapshot persisted in store.db for {wdir}")
+            elif not edit_observed:
+                res = CheckResult(Verdict.DEFECT, "catalog", reason=f"post-edit snapshot did not reflect edited state for {wdir}")
             else:
                 res = CheckResult(Verdict.PASS, "catalog")
             rec = {
@@ -728,13 +784,24 @@ def run_k07_sidecar(
                 snap_final = snap1
                 chunks_final = chunks1
                 if emode == "small_edit":
+                    if not snap1.get("latest_snapshot_id"):
+                        report.record_edge(ename, False, {"reason": "pre-edit snapshot missing before edit"}, blocked=True)
+                        continue
                     (edir / "src/main.go").write_text("package main // v2\n", encoding="utf-8")
                     try:
                         _ = driver.list_source_walk(pid, limit=50)
                     except urllib.error.HTTPError as exc:
                         report.record_edge(ename, False, {"http_error": exc.code, "body": parse_http_error_json(exc)})
                         continue
-                    snap_final = _wait_root_snapshot(config_dir, edir, min_count=int(snap1["snapshot_count"]) + 1, max_wait_s=2.0)
+                    snap_final = _wait_root_snapshot(
+                        config_dir,
+                        edir,
+                        min_count=int(snap1["snapshot_count"]) + 1,
+                        prev_snapshot_id=str(snap1["latest_snapshot_id"] or ""),
+                        prev_manifest_id=str(snap1["latest_manifest_id"] or ""),
+                        prev_chunk_ids=chunks1,
+                        max_wait_s=2.0,
+                    )
                     chunks_final = set(snap_final["chunk_ids"])  # type: ignore[arg-type]
 
                 boundaries: dict[str, dict[str, str]] = snap_final["boundaries"]  # type: ignore[assignment]
@@ -745,7 +812,13 @@ def run_k07_sidecar(
                 elif emode == "unreadable":
                     ok = has_snap and no_dangling and (boundaries.get("locked", {}).get("reason") == "unreadable")
                 elif emode == "small_edit":
-                    ok = has_snap and no_dangling and (len(chunks_final) >= 1)
+                    edit_observed = _snapshot_reflects_edit(
+                        snap_final,
+                        prev_snapshot_id=str(snap1["latest_snapshot_id"] or ""),
+                        prev_manifest_id=str(snap1["latest_manifest_id"] or ""),
+                        prev_chunk_ids=chunks1,
+                    )
+                    ok = has_snap and no_dangling and (len(chunks_final) >= 1) and edit_observed
                 else:
                     ok = has_snap and no_dangling and (len(chunks_final) >= 1)
 

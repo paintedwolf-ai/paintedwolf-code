@@ -16,12 +16,12 @@ from rendering import TEMPLATE, template_sha256
 import serving_check
 
 
-def write_fixture(path, template):
+def write_fixture(path, template, dtype=None):
     import gguf
     import numpy as np
     writer = gguf.GGUFWriter(path, "llama")
     writer.add_chat_template(template)
-    writer.add_tensor("fixture.weight", np.ones((4,4),dtype=np.float32))
+    writer.add_tensor("fixture.weight", np.ones((4,4),dtype=dtype or np.float32))
     writer.write_header_to_file()
     writer.write_kv_data_to_file()
     writer.write_tensors_to_file()
@@ -70,8 +70,9 @@ class Export(unittest.TestCase):
             self.calls.append("convert")
             write_fixture(Path(command[command.index("--outfile")+1]), self.template)
         else:
+            import numpy as np
             self.calls.append("quantize")
-            shutil.copyfile(command[1],command[2])
+            write_fixture(Path(command[2]), self.template, dtype=np.float16)
 
     def convert(self):
         with patch("gguf_export.checkout_identity",return_value="a"*40), patch("gguf_export.subprocess.run",side_effect=self.run_tool):
@@ -159,6 +160,79 @@ class Export(unittest.TestCase):
         with patch.dict(os.environ, {"FIXTURE_REFUSES_TO_LOAD": "1"}):
             with self.assertRaisesRegex(ValueError, "did not load the artifact"):
                 Server(self.args.server, "model", self.root/"server.log").__enter__()
+
+    def test_unchanged_quantizer_output_is_refused(self):
+        self.merged()
+        def noop_quantizer(command, **kwargs):
+            if "--outfile" in command:
+                write_fixture(Path(command[command.index("--outfile")+1]), self.template)
+            else:
+                shutil.copyfile(command[1], command[2])
+        with patch("gguf_export.checkout_identity", return_value="a"*40), \
+                patch("gguf_export.subprocess.run", side_effect=noop_quantizer):
+            with self.assertRaisesRegex(ValueError, "unquantized"):
+                convert(self.args)
+
+    def test_resumed_export_refuses_disagreeing_existing_behavior_json(self):
+        import export as merge_export
+        from common import digest
+        from unittest.mock import MagicMock
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            model_dir = root / "base"
+            run_dir = root / "run"
+            out_dir = root / "out"
+            staged = out_dir / ".stage-prev"
+            (model_dir).mkdir(parents=True)
+            (model_dir / "config.json").write_text("{}")
+            (run_dir / "adapter").mkdir(parents=True)
+            (run_dir / "adapter" / "a.bin").write_bytes(b"a")
+            (out_dir / "model").mkdir(parents=True)
+            (out_dir / "model" / "chat_template.jinja").write_text(self.template)
+            staged.mkdir(parents=True)
+            (staged / "behavior.json").write_text(json.dumps({"prompts": [{"name": "checked"}]}))
+            (staged / "parity.safetensors").write_bytes(b"stub")
+            (out_dir / "behavior.json").write_text(json.dumps({"prompts": [{"name": "stale"}]}))
+            run_inputs = {
+                "model": inventory(model_dir),
+                "rendering_profile": "default",
+                "template_sha256": template_sha256(self.template),
+            }
+            (run_dir / "inputs.json").write_text(json.dumps(run_inputs))
+            result = {
+                "inputs_sha256": digest(run_inputs),
+                "adapter": inventory(run_dir / "adapter"),
+            }
+            (run_dir / "result.json").write_text(json.dumps(result))
+            (out_dir / "inputs.json").write_text(json.dumps({
+                "training_sha256": digest(result),
+                "model": run_inputs["model"],
+                "adapter": result["adapter"],
+            }))
+            stage_files = inventory(staged)
+            stage_files.update({"model/" + key: value for key, value in inventory(out_dir / "model").items()})
+            (out_dir / "merged.json").write_text(json.dumps({
+                "directory": staged.name,
+                "files": stage_files,
+                "merge_logit_difference": 0.0,
+            }))
+            import types
+            fake_torch = MagicMock()
+            fake_torch.testing = types.SimpleNamespace(assert_close=lambda *a, **kw: None)
+            fake_torch.no_grad.return_value.__enter__.return_value = None
+            fake_torch.no_grad.return_value.__exit__.return_value = None
+            fake_transformers = MagicMock()
+            fake_safetensors = MagicMock()
+            fake_safetensors.load_file.return_value = {"logits": MagicMock(), "ids": MagicMock()}
+            with patch.dict(sys.modules, {
+                "torch": fake_torch,
+                "transformers": fake_transformers,
+                "peft": MagicMock(),
+                "safetensors.torch": fake_safetensors,
+            }):
+                with self.assertRaisesRegex(ValueError, "behavior.json"):
+                    merge_export.export(model_dir, run_dir, out_dir, resume=True)
 
 
 if __name__ == "__main__":

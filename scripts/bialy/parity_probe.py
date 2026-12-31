@@ -13,6 +13,7 @@ Usage: parity_probe.py --model ID --head FILE --examples FILE [--engine LAUNCHER
 """
 import argparse
 import json
+import math
 import os
 import subprocess
 import sys
@@ -64,6 +65,25 @@ def engine_probs(proc, corpus, ex):
     return json.loads(proc.stdout.readline())["answers"]["tools"]["probabilities"]
 
 
+def compare_probs(trainer_probs, engine_probs):
+    """Compare trainer and engine probability maps; require identical keys and finite values."""
+    trainer_keys = set(trainer_probs)
+    engine_keys = set(engine_probs)
+    if trainer_keys != engine_keys:
+        missing = sorted(trainer_keys - engine_keys)
+        extra = sorted(engine_keys - trainer_keys)
+        raise ValueError(f"answer key mismatch: missing={missing} extra={extra}")
+    worst = 0.0
+    for key, t_val in trainer_probs.items():
+        e_val = engine_probs[key]
+        if not (isinstance(t_val, (int, float)) and math.isfinite(t_val)):
+            raise ValueError(f"non-finite trainer probability for {key!r}: {t_val!r}")
+        if not (isinstance(e_val, (int, float)) and math.isfinite(e_val)):
+            raise ValueError(f"non-finite engine probability for {key!r}: {e_val!r}")
+        worst = max(worst, abs(e_val - t_val))
+    return worst
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", required=True)
@@ -112,9 +132,15 @@ def main():
         print("   trainer top", [(k, round(v, 3)) for k, v in top], "| truth p", [(t, round(pt.get(t, -1), 3)) for t in truth])
         if proc is not None:
             pe = engine_probs(proc, corpus, ex)
-            gap = max(abs(pe.get(k, 0.0) - v) for k, v in pt.items())
+            try:
+                gap = compare_probs(pt, pe)
+            except ValueError as exc:
+                print(f"parity: {exc}")
+                proc.stdin.close()
+                proc.wait()
+                return 1
             worst = max(worst, gap)
-            print("   engine  top", [(k, round(pe.get(k, 0.0), 3)) for k, _ in top], "| max |engine - trainer| %.4f" % gap)
+            print("   engine  top", [(k, round(pe[k], 3)) for k, _ in top], "| max |engine - trainer| %.4f" % gap)
     if proc is not None:
         proc.stdin.close()
         proc.wait()

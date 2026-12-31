@@ -370,6 +370,7 @@ def evaluate(model, loader, device, select):
     multi = {}
     family_loss = {}
     turn_rows, turn_options = [], []
+    turn_labeled = 0
     with torch.no_grad():
         for b in loader:
             logits = forward_head(model, b["h"].to(device), b["attention_mask"].to(device), b["marker_pos"].to(device),
@@ -383,8 +384,9 @@ def evaluate(model, loader, device, select):
             turn = torch.tensor([f in select for f in b["family"]], device=rows.device)
             turn_rows.append(rows[turn])
             turn_options.append(options[turn])
-            n += len(labels)
             single = labels >= 0
+            turn_labeled += int((turn & (single | (options > 0))).sum().item())
+            n += len(labels)
             if single.any():
                 pred = logits[single].argmax(-1)
                 hits = pred == labels[single]
@@ -418,6 +420,8 @@ def evaluate(model, loader, device, select):
         if tp + fp + fn:
             by_type[family] = {"precision": round(tp / max(tp + fp, 1), 3), "recall": round(tp / max(tp + fn, 1), 3),
                                "positives": tp + fn, "options": tp + fp + fn + m["tn"]}
+    if not turn_rows or turn_labeled == 0:
+        raise ValueError("validation set has no usable labels in selection families")
     rows = torch.cat(turn_rows)
     options = torch.cat(turn_options)
     return pooled_loss(rows, options).item() / max(len(rows), 1), correct / max(n, 1), by_type

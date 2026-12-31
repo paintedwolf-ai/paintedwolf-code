@@ -1,8 +1,10 @@
 """One host episode bundle, with every file and blob checked against its manifest."""
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
+import re
 
 from contracts import check
 
@@ -16,11 +18,35 @@ def _sha256(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
+_RFC3339_RE = re.compile(
+    r"^(?P<head>\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2})(?:\.(?P<frac>\d+))?(?P<tz>Z|[+-]\d{2}:\d{2})$"
+)
+
+
+@dataclass(frozen=True, order=True)
+class Instant:
+    """UTC timestamp retaining sub-microsecond nanosecond ordering."""
+
+    timestamp: datetime
+    submicro_nanos: int = 0
+
+    @property
+    def microsecond(self) -> int:
+        return self.timestamp.microsecond
+
+
 def instant(value):
-    """Go RFC 3339 timestamps carry up to nanoseconds; Python parses microseconds."""
-    head, _, rest = value.rstrip("Z").partition(".")
-    fraction = (rest + "000000")[:6] if rest else "000000"
-    return datetime.fromisoformat(head + "." + fraction + "+00:00")
+    """Parse an RFC 3339 timestamp with full nanosecond ordering."""
+    match = _RFC3339_RE.match(value)
+    if not match:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if parsed.tzinfo is not None:
+            parsed = parsed.astimezone(timezone.utc)
+        return Instant(parsed, 0)
+    frac = (match.group("frac") or "").ljust(9, "0")[:9]
+    tz = "+00:00" if match.group("tz") == "Z" else match.group("tz")
+    parsed = datetime.fromisoformat(f"{match.group('head')}.{frac[:6]}{tz}").astimezone(timezone.utc)
+    return Instant(parsed, int(frac[6:9]))
 
 
 class Bundle:
