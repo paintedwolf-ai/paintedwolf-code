@@ -200,7 +200,7 @@ func (r *ToolDiscovery) discoverOne(ctx context.Context, entry MCPProviderEntry)
 	}
 	list, err := sess.ListTools(providerCtx)
 	if err != nil {
-		r.Connections.evictDeadSession(scope, entry.ID, err)
+		r.Connections.evictDeadSession(scope, entry.ID, sess, err)
 		return providerDiscovery{entry: entry, stage: "list_tools", err: err}
 	}
 	return providerDiscovery{entry: entry, tools: list}
@@ -233,7 +233,7 @@ func (r *ToolDiscovery) buildToolDefinition(entry MCPProviderEntry, tool *sdkmcp
 			ToolCallID:    tctx.Identity.ToolCallID,
 		})
 		// Invocation scope selects the project overlay and confinement roots.
-		return r.Calls.CallTool(ctx, ScopeFromToolContext(tctx), providerIDCopy, toolNameCopy, cloneToolArgs(args))
+		return r.Calls.callTool(ctx, ScopeFromToolContext(tctx), providerIDCopy, toolNameCopy, cloneToolArgs(args), tctx.Effects.Out)
 	}
 	contract := toolcontract.External("mcp:" + providerID)
 	contract.SecretReferenceSurface = toolcontract.SecretSurfaceMCP

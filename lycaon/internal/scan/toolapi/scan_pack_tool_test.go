@@ -3,9 +3,10 @@ package toolapi_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"maps"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -24,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -56,7 +58,7 @@ func TestScanPackToolReturnsEnqueueReceipt(t *testing.T) {
 			Result:       &scanoutput.Result{FindingsCount: 0},
 		},
 	}}
-	if err := scantoolapi.RegisterScanTools(toolReg, coord, scantoolapi.ResultViews{Reads: store.Reads, FullPasses: store.FullPasses}, scannerReg, scancadence.New(store, coord, scannerReg, nil, scancfg.DefaultGatesConfig(), nil), nil, nil, nil); err != nil {
+	if err := scantoolapi.RegisterScanTools(toolReg, coord, scantoolapi.ResultViews{Reads: store.Reads, FullPasses: store.FullPasses, ResolveScope: attachedPackScope}, scannerReg, scancadence.New(store, coord, scannerReg, nil, scancfg.DefaultGatesConfig(), nil), nil, nil, nil); err != nil {
 		testutil.FailErr(t, "scan.RegisterScanTools failed", err)
 	}
 
@@ -74,9 +76,6 @@ func TestScanPackToolReturnsEnqueueReceipt(t *testing.T) {
 	}
 	if len(payload.ScanIDs) != 3 {
 		t.Fatalf("scan_ids = %v, want 3 engines", payload.ScanIDs)
-	}
-	if !strings.Contains(payload.Message, "scan_done condition") {
-		t.Fatalf("message = %q want scan_done condition hint", payload.Message)
 	}
 
 	out, err = toolReg.Run(context.Background(), "scan_pack", map[string]any{
@@ -154,6 +153,73 @@ func TestScanPackToolCanWaitForSummary(t *testing.T) {
 	}
 }
 
+// projectRegistry selects a scanner for projects that the device does not select.
+type projectRegistry struct {
+	fanOutMockRegistry
+	unread error
+	// last answers while the selection can't be read.
+	last bool
+}
+
+func (*projectRegistry) List(...api.ScanCategory) ([]scanbase.ScannerMeta, error) { return nil, nil }
+
+func (r *projectRegistry) SelectForProject(_ context.Context, _ string, categories ...api.ScanCategory) scanbase.Selection {
+	scanners, err := r.fanOutMockRegistry.List(categories...)
+	switch {
+	case err != nil:
+		return scanbase.UnreadSelection(nil, err)
+	case r.unread == nil:
+		return scanbase.ReadSelection(scanners)
+	case r.last:
+		return scanbase.UnreadSelection(scanners, r.unread)
+	default:
+		return scanbase.UnreadSelection(nil, r.unread)
+	}
+}
+
+func TestScanPackAsksTheProjectsSelection(t *testing.T) {
+	broken := errors.New("scanner settings can't be read")
+	for name, tc := range map[string]struct {
+		unread error
+		last   bool
+	}{"readable": {}, "unreadable": {unread: broken}, "unreadable with a last selection": {unread: broken, last: true}} {
+		t.Run(name, func(t *testing.T) {
+			projectDir := t.TempDir()
+			testutil.FailErr(t, "write fixture file", os.WriteFile(filepath.Join(projectDir, "main.go"), []byte("package main\n"), 0o600))
+			store := scanbase.NewSQLStore(testdbfixture.Open(t, "store.db"))
+			coord := newTestCoordinator(t, store, nil)
+			registry := &projectRegistry{unread: tc.unread, last: tc.last}
+			registry.scanners = []scanbase.CodeScanner{
+				&scantest.MockScanner{IDVal: "project-sast", CategoryList: []api.ScanCategory{api.ScanCategorySAST}},
+			}
+			toolReg := tools.NewDefaultRegistry()
+			testutil.FailErr(t, "RegisterScanTools", scantoolapi.RegisterScanTools(toolReg, coord, scantoolapi.ResultViews{Reads: store.Reads, FullPasses: store.FullPasses, ResolveScope: attachedPackScope}, registry, scancadence.New(store, coord, registry, nil, scancfg.DefaultGatesConfig(), nil), nil, nil, nil))
+			for form, extra := range map[string]map[string]any{"full pass": nil, "paths": {"paths": []any{"main.go"}}} {
+				args := map[string]any{"categories": []any{string(api.ScanCategorySAST)}}
+				maps.Copy(args, extra)
+				out, err := toolReg.Run(t.Context(), "scan_pack", args, scanToolContext("", projectDir))
+				if tc.unread != nil && !tc.last {
+					var reject *toolrejection.ToolReject
+					if !errors.As(err, &reject) || reject.Data["scan_selection_fault"] != tc.unread.Error() {
+						t.Errorf("%s: error = %v, want a rejection with the cause", form, err)
+					}
+					continue
+				}
+				testutil.FailErr(t, "scan_pack", err)
+				var receipt scantoolapi.ScanPackToolResult
+				testutil.FailErr(t, "decode receipt", json.Unmarshal([]byte(out), &receipt))
+				want := ""
+				if tc.unread != nil {
+					want = tc.unread.Error()
+				}
+				if receipt.SelectionUnread != want || len(receipt.PerScan) != 1 {
+					t.Errorf("%s: receipt = %+v, want one scanner and the cause %q", form, receipt, want)
+				}
+			}
+		})
+	}
+}
+
 func TestScanQueryAggregatesPackAcrossEnginesByPackage(t *testing.T) {
 	sqlDB := testdbfixture.Open(t, "store.db")
 
@@ -176,9 +242,9 @@ func TestScanQueryAggregatesPackAcrossEnginesByPackage(t *testing.T) {
 			Advisory: testfixture.AdvisoryWithPackage("CVE-2026-1234", "example/module", "1.2.3", "go"),
 		})
 		record := api.CodeScan{
-			ID: id, CanonicalPath: projectDir, Categories: []api.ScanCategory{api.ScanCategorySCA},
-			ScannerID: []string{"scanner-a", "scanner-b"}[index], Status: api.CodeScanStatusComplete,
-			SourceSnapshotID: "snapshot-1", Trigger: api.ScanTriggerScanPack,
+			ScanSource: api.ScanSource{SourceSnapshotID: "snapshot-1"},
+			ID:         id, CanonicalPath: projectDir, Categories: []api.ScanCategory{api.ScanCategorySCA},
+			ScannerID: []string{"scanner-a", "scanner-b"}[index], Status: api.CodeScanStatusComplete, Trigger: api.ScanTriggerScanPack,
 		}
 		testutil.FailErr(t, "insert pack member", store.Runs.Insert(t.Context(), record, []string{"go.mod"}, ""))
 		testutil.FailErr(t, "save pack ingest", store.Findings.SaveIngest(t.Context(), id, evidence.Record{
@@ -274,7 +340,7 @@ func TestScanPackPassBelongsToTheSessionsProject(t *testing.T) {
 	testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o600))
 	store := scanbase.NewSQLStore(sqlDB)
 	coord := newTestCoordinator(t, store, staticHead{sha: "abc"})
-	scanners := &fanOutMockRegistry{scanners: []scanbase.CodeScanner{&scantest.MockScanner{IDVal: "lycaon-sast"}}}
+	scanners := &fanOutMockRegistry{scanners: []scanbase.CodeScanner{&scantest.MockScanner{IDVal: "lycaon-sast", CategoryList: []api.ScanCategory{api.ScanCategorySAST}}}}
 	cadence := scancadence.New(store, coord, scanners, nil, scancfg.DefaultGatesConfig(), nil)
 	roots := map[string]string{"proj-a": "root-a", "proj-b": "root-b"}
 	cadence.RootVisible = func(context.Context, string, string) (bool, error) { return true, nil }
@@ -287,8 +353,14 @@ func TestScanPackPassBelongsToTheSessionsProject(t *testing.T) {
 		scantoolapi.ResultViews{Reads: store.Reads, FullPasses: store.FullPasses}, scanners, cadence, nil, nil, nil))
 	tctx := scanToolContext("sess-1", dir)
 	tctx.Identity.ProjectID = "proj-a"
-	_, err := reg.Run(t.Context(), "scan_pack", map[string]any{"categories": []any{"all"}}, tctx)
+	body, err := reg.Run(t.Context(), "scan_pack", map[string]any{"categories": []any{"sast", "secret"}}, tctx)
 	testutil.FailErr(t, "scan_pack", err)
+	var receipt scantoolapi.ScanPackToolResult
+	testutil.FailErr(t, "decode receipt", json.Unmarshal([]byte(body), &receipt))
+	if len(receipt.UncoveredRoots) != 1 || receipt.UncoveredRoots[0].RootID != "root-a" ||
+		len(receipt.UncoveredRoots[0].MissingCategories) != 1 || receipt.UncoveredRoots[0].MissingCategories[0] != api.ScanCategorySecret {
+		t.Fatalf("scan_pack lost category obligations: %+v", receipt)
+	}
 	for projectID, want := range map[string]int{"proj-a": 1, "proj-b": 0} {
 		passes, err := store.FullPasses.ListPassesWithScansForProject(t.Context(), projectID, scanbase.PassStatusOptions{})
 		testutil.FailErr(t, "passes of "+projectID, err)

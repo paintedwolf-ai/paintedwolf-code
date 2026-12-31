@@ -157,6 +157,7 @@ func (r *Runner) ingestScanResult(ctx context.Context, job *api.CodeScan, result
 		evidenceRoot = dir
 	}
 	rec, err := r.Ingester.Ingest(ctx, scanbase.ScanSourceRegistry, result, scanbase.IngestMeta{
+		WorkerSource:         job.WorkerSource,
 		ScanID:               job.ID,
 		ProjectDir:           job.CanonicalPath,
 		EvidenceRoot:         evidenceRoot,
@@ -178,6 +179,9 @@ func (r *Runner) ingestScanResult(ctx context.Context, job *api.CodeScan, result
 	if err := r.findings.SaveIngest(ctx, job.ID, rec); err != nil {
 		r.failWithCode(ctx, job, scanbase.FailureIngest, err)
 		return false
+	}
+	if job.WorkerSource != nil {
+		return true
 	}
 	if err := search.ProjectScanComplete(ctx, r.database, job.ID); err != nil {
 		r.failWithCode(ctx, job, scanbase.FailureIngest, err)

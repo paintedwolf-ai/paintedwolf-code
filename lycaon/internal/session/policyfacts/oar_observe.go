@@ -199,9 +199,19 @@ func observeSandboxRefusals(gc *oar.GuardContext, refusals confine.SandboxRefusa
 		case confine.RecoverOutboundPort:
 			gc.Refusals.RefusedConnectPorts = appendUnique(gc.Refusals.RefusedConnectPorts, refusal.Port())
 		case confine.RecoverLocalListen:
-			gc.Refusals.RefusedListenPorts = appendUnique(gc.Refusals.RefusedListenPorts, refusal.Port())
+			if port := refusal.Port(); port == "0" {
+				gc.Refusals.RefusedListenAnyPort = true
+			} else {
+				gc.Refusals.RefusedListenPorts = appendUnique(gc.Refusals.RefusedListenPorts, port)
+			}
 		case confine.RecoverProcessControl:
 			gc.Refusals.RefusedSignals = append(gc.Refusals.RefusedSignals, refusal.Display())
+		case confine.RecoverNestedSandbox:
+			proc := refusal.Process
+			if proc == "" {
+				proc = "process"
+			}
+			gc.Refusals.RefusedNestedSandboxProcesses = appendUnique(gc.Refusals.RefusedNestedSandboxProcesses, proc)
 		case confine.RecoverHostExecution:
 			gc.Refusals.UnsandboxedRefusals = append(gc.Refusals.UnsandboxedRefusals, refusal.Display())
 		case confine.RecoverWriteRoot, confine.RecoverReadPath, confine.RecoverNone:

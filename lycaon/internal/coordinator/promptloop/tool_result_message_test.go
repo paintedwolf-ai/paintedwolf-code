@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/datamark"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -31,6 +32,7 @@ func TestToolResultMessageRetainsProvenanceAfterMetadata(t *testing.T) {
 			}
 			call := api.ToolCall{ID: "call-1", Name: "fetch_url", Args: map[string]any{"url": "https://example.com"}}
 			message := loop.Tools.composeToolResultMessage(t.Context(), nil, "session-1", call, "assistant-1", origin, &run)
+			run.presentation(origin, call.Name).frame(&message)
 			if datamark.Framed(message.Content) != (origin == api.MessageOriginRetrieval) {
 				t.Fatalf("origin %s lost its provenance framing: %q", origin, message.Content)
 			}
@@ -87,7 +89,7 @@ func TestEvidenceCommitFailureStopsEnrichment(t *testing.T) {
 	loop := NewPromptLoop(PromptLoopDeps{
 		Tools: ToolsDeps{
 			PolicyCode: stockPolicyCode,
-			CommitEvidenceToolResult: func(context.Context, string, *api.Session, string, map[string]any, string, string) (string, string, error) {
+			CommitEvidenceToolResult: func(context.Context, string, *api.Session, string, map[string]any, string, string, evidence.DeliveryCheck) (string, string, error) {
 				return "", "", failure
 			},
 		},
@@ -95,7 +97,7 @@ func TestEvidenceCommitFailureStopsEnrichment(t *testing.T) {
 	message := api.Message{ID: "result", Content: "observed bytes"}
 	enriched := message
 	err := loop.Batch.enrichToolRow(t.Context(), "session", &api.Session{ID: "session"},
-		"read", map[string]any{"path": "data.json"}, &enriched, nil, true, "", &promptLoopTurnState{})
+		"read", map[string]any{"path": "data.json"}, &enriched, nil, true, toolPresentation{}, &promptLoopTurnState{})
 	if !errors.Is(err, failure) {
 		t.Fatalf("evidence failure = %v, want store failure", err)
 	}
@@ -242,13 +244,13 @@ func TestOwnerSeamTerminalRefusalKeepsInvokedIsolationRejection(t *testing.T) {
 
 func TestPortableProgramDoesNotScrapePrintedPathsIntoSourceEvidence(t *testing.T) {
 	calls := 0
-	loop := NewPromptLoop(PromptLoopDeps{Tools: ToolsDeps{PolicyCode: stockPolicyCode, CommitEvidenceToolResult: func(context.Context, string, *api.Session, string, map[string]any, string, string) (string, string, error) {
+	loop := NewPromptLoop(PromptLoopDeps{Tools: ToolsDeps{PolicyCode: stockPolicyCode, CommitEvidenceToolResult: func(context.Context, string, *api.Session, string, map[string]any, string, string, evidence.DeliveryCheck) (string, string, error) {
 		calls++
 		return "command#1", "scraped legacy body", nil
 	}}})
 	printed := "cat src/unseen.go\nsrc/unseen.go:42: claimed text"
 	portable := api.Message{Content: printed, ToolResult: &api.ToolResult{Content: printed, CommandProgram: &api.CommandProgramReceipt{ID: "program-receipt", ParentReceiptID: "actual-model-parent"}}}
-	err := loop.Batch.tagToolHandleOnCommit(t.Context(), "session", &api.Session{ID: "session"}, "command", map[string]any{"command": "external -- fixture-program"}, &portable, true)
+	err := loop.Batch.tagToolHandleOnCommit(t.Context(), "session", &api.Session{ID: "session"}, "command", map[string]any{"command": "external -- fixture-program"}, &portable, true, toolPresentation{}, nil)
 	if err != nil {
 		t.Fatalf("commit portable result: %v", err)
 	}
@@ -256,7 +258,7 @@ func TestPortableProgramDoesNotScrapePrintedPathsIntoSourceEvidence(t *testing.T
 		t.Fatal("portable external stdout populated legacy source evidence")
 	}
 	legacy := api.Message{Content: printed, ToolResult: &api.ToolResult{Content: printed}}
-	err = loop.Batch.tagToolHandleOnCommit(t.Context(), "session", &api.Session{ID: "session"}, "command", map[string]any{"command": "cat src/unseen.go"}, &legacy, true)
+	err = loop.Batch.tagToolHandleOnCommit(t.Context(), "session", &api.Session{ID: "session"}, "command", map[string]any{"command": "cat src/unseen.go"}, &legacy, true, toolPresentation{}, nil)
 	if err != nil {
 		t.Fatalf("preserve current restricted command: %v", err)
 	}
@@ -272,7 +274,7 @@ func TestPortableProgramDoesNotScrapePrintedPathsIntoSourceEvidence(t *testing.T
 			CommandProgram: &api.CommandProgramReceipt{ID: "program-receipt", ParentReceiptID: "actual-model-parent"},
 		},
 	}
-	err = loop.Batch.tagToolHandleOnCommit(t.Context(), "session", &api.Session{ID: "session"}, "command", map[string]any{"command": "cat main.go"}, &delivered, true)
+	err = loop.Batch.tagToolHandleOnCommit(t.Context(), "session", &api.Session{ID: "session"}, "command", map[string]any{"command": "cat main.go"}, &delivered, true, toolPresentation{}, nil)
 	if err != nil {
 		t.Fatalf("commit portable source delivery result: %v", err)
 	}

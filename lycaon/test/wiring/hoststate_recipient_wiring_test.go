@@ -99,8 +99,8 @@ func TestMultiRootGitFactsReachEachRecipient(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			primary, secondary := t.TempDir(), t.TempDir()
 			for _, dir := range []string{primary, secondary} {
-				if root, ok := gitrepo.Discover(dir); ok {
-					t.Fatalf("fixture root %s is already inside repository %s", dir, root.Root)
+				if gitrepo.MayHold(dir) {
+					t.Fatalf("fixture root %s is already inside a repository", dir)
 				}
 			}
 			if tc.primaryGit {

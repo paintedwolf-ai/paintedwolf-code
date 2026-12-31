@@ -420,12 +420,12 @@ func (f *dispatchedPassFixture) pointSeriesAt(t *testing.T, canonical, desiredPa
 func (f *dispatchedPassFixture) insertScan(t *testing.T, canonical, snapshotID string) error {
 	t.Helper()
 	return f.store.Runs.Insert(t.Context(), api.CodeScan{
-		CanonicalPath:    canonical,
-		ScannerID:        "lycaon-sast",
-		AssessmentID:     dispatchedPassID,
-		SourceSnapshotID: snapshotID,
-		TargetKind:       api.ScanTargetFull,
-		Status:           api.CodeScanStatusPending,
+		ScanSource:    api.ScanSource{SourceSnapshotID: snapshotID},
+		CanonicalPath: canonical,
+		ScannerID:     "lycaon-sast",
+		AssessmentID:  dispatchedPassID,
+		TargetKind:    api.ScanTargetFull,
+		Status:        api.CodeScanStatusPending,
 	}, nil, "")
 }
 

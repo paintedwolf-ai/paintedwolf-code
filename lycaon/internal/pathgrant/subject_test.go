@@ -317,6 +317,9 @@ func TestSubjectMaxCanonicalPathBytes(t *testing.T) {
 	for len(exactPath) < pathgrant.MaxCanonicalPathBytes {
 		rem := pathgrant.MaxCanonicalPathBytes - len(exactPath) - 1
 		segLen := min(rem, 100)
+		if rem-segLen == 1 {
+			segLen--
+		}
 		exactPath = filepath.Join(exactPath, strings.Repeat("a", segLen))
 	}
 	if len(exactPath) != pathgrant.MaxCanonicalPathBytes {
