@@ -66,6 +66,8 @@ type Metadata struct {
 	toolSchemas     *toolschema.Config
 	schemaSource    func(ctx context.Context, sessionID string) *toolschema.Config
 	listingProfile  func(context.Context, string) context.Context
+	// recordServes reports whether the host has bound a record write service.
+	recordServes func(service string) bool
 	// externalHidden withdraws the command schema's external selector copy.
 	externalHidden bool
 }

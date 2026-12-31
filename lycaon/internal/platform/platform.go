@@ -129,4 +129,7 @@ type ToolFilter struct {
 	// RecordTopology is the turn's session position, which decides the record
 	// relations it can have rows of.
 	RecordTopology recordrelations.Topology
+	// RecordWriteMode is the session mode for the turn's record writes, or empty
+	// for a turn that states none.
+	RecordWriteMode recordrelations.WriteMode
 }
