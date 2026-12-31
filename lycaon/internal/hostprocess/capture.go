@@ -4,11 +4,13 @@ import (
 	"cmp"
 	"context"
 	"maps"
+	"math"
 	"os"
 	"slices"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/lineage"
+	"github.com/lycaon/lycaon/internal/osprocess"
 )
 
 // CapturedProcess is a process with the session launch it descends from.
@@ -113,7 +115,7 @@ func (s *Service) attribute(ctx context.Context, session string, pids []int) (ob
 			continue
 		}
 		after, err := s.inspect(pid)
-		if err != nil || !sameProcess(before.Process, after) {
+		if err != nil || !before.matches(after.incarnation()) {
 			// The number changed hands around the walk, so its holder now is
 			// live and its descent unknown.
 			delete(seen.processes, pid)
@@ -133,9 +135,11 @@ func (s *Service) attribute(ctx context.Context, session string, pids []int) (ob
 // such as one started through sudo, and whose parents lead to the session. The
 // sandbox's own processes are such ones too, but known from their launch.
 func (s *Service) addHidden(seen *observed, session string, pids []int) {
-	helpers := map[int]uint64{}
+	helpers := map[osprocess.Incarnation]bool{}
 	for _, helper := range s.helpers(session) {
-		helpers[helper.PID] = uint64(max(helper.Started, 0))
+		if helper.Started > 0 {
+			helpers[osprocess.Incarnation{PID: helper.PID, Start: helper.Started}] = true
+		}
 	}
 	hidden := map[int]bool{}
 	isHidden := func(pid int) bool {
@@ -174,7 +178,7 @@ func (s *Service) addHidden(seen *observed, session string, pids []int) {
 		if process != nil && (process.Owned || process.Stats.State == "Z") || seen.undecided[pid] || pid == os.Getpid() {
 			continue
 		}
-		if started, ok := helpers[pid]; ok && process != nil && process.StartOrder == started {
+		if process != nil && helpers[process.incarnation()] {
 			continue
 		}
 		if !fromSession(pid) || !isHidden(pid) {
@@ -206,7 +210,7 @@ func (o observed) holders(table lineage.ListenerTable) []PortHolder {
 		known := false
 		for _, holder := range listener.Holders {
 			process := o.processes[holder.PID]
-			if process == nil || holder.Started < 0 || process.StartOrder != uint64(holder.Started) {
+			if process == nil || !process.matches(osprocess.Incarnation{PID: holder.PID, Start: holder.Started}) {
 				continue
 			}
 			known = true
@@ -230,6 +234,14 @@ func holderPID(h PortHolder) int {
 	return h.Process.PID
 }
 
-// sameProcess holds across an exec, which keeps the process and its descent but
-// changes its instance on macOS.
-func sameProcess(a, b Process) bool { return a.PID == b.PID && a.StartOrder == b.StartOrder }
+// An exec changes the program instance on macOS but keeps its descent.
+func (p Process) incarnation() osprocess.Incarnation {
+	if p.StartOrder > math.MaxInt64 {
+		return osprocess.Incarnation{}
+	}
+	return osprocess.Incarnation{PID: p.PID, Start: int64(p.StartOrder)}
+}
+
+func (p Process) matches(id osprocess.Incarnation) bool {
+	return id.PID > 0 && id.Start > 0 && p.incarnation() == id
+}

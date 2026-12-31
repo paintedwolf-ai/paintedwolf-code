@@ -52,7 +52,7 @@ func TestExecuteToolCallsInTurnHostDecoratedCycleTerminator(t *testing.T) {
 				},
 				Tools: ToolsDeps{
 					PolicyCode: stockPolicyCode,
-					EnrichToolOutput: func(_ context.Context, sess *api.Session, tool string, args map[string]any, output string, _ guidance.ToolResultFacts, completion *api.ToolCompletion, _ int) guidance.EnrichResult {
+					EnrichToolOutput: func(_ context.Context, sess *api.Session, tool string, args map[string]any, output string, _ guidance.ToolResultFacts, completion *api.ToolCompletion, _ int) (string, guidance.ToolResultFacts) {
 						if tt.tool == "wait" && (completion == nil || completion.State != "parked") {
 							t.Fatalf("enrichment lost parked completion: %+v", completion)
 						}
@@ -75,7 +75,7 @@ func TestExecuteToolCallsInTurnHostDecoratedCycleTerminator(t *testing.T) {
 								ChecklistHash:     "intake-1",
 							},
 						})
-						return enriched
+						return enriched.Body, enriched.Facts
 					},
 				},
 			})

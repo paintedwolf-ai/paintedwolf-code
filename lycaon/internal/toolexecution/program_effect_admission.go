@@ -171,13 +171,14 @@ func (e *Metadata) ProgramTable(ctx context.Context, filter platform.ToolFilter)
 type turnRecords struct{ reach recordrelations.Reach }
 
 func (e *Metadata) turnRecords(ctx context.Context, filter platform.ToolFilter) (turnRecords, error) {
+	sessionID := sandbox.SessionIDFromContext(ctx)
 	policy, ok := e.policy.(interface {
-		ProfileRecordsReach(context.Context, string, string, recordrelations.Topology) (recordrelations.Reach, bool)
+		PinnedRecordsReach(context.Context, string, string, recordrelations.Topology) (recordrelations.Reach, bool)
 	})
 	if !ok {
 		return turnRecords{}, fmt.Errorf("host records authority required")
 	}
-	reach, ok := policy.ProfileRecordsReach(ctx, sandbox.SessionIDFromContext(ctx), filter.ProfileID, filter.RecordTopology)
+	reach, ok := policy.PinnedRecordsReach(ctx, sessionID, filter.ProfileID, filter.RecordTopology)
 	if !ok {
 		reach = recordrelations.Reach{Kinds: map[recordrelations.Kind]bool{}}
 	}

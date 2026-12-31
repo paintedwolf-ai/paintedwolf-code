@@ -276,12 +276,14 @@ func formatSkillActivation(sk skills.Skill) string {
 	if source := sk.SourcePath(""); source != "" {
 		fmt.Fprintf(&b, "Skill file: %s\n", source)
 	}
-	if len(sk.Resources) == 0 {
+	if len(sk.Resources) == 0 && !sk.ResourcesIncomplete {
 		return b.String()
 	}
 	b.WriteString("Files: ")
 	b.WriteString(strings.Join(sk.Resources, ", "))
-	if sk.ResourcesOmitted > 0 {
+	if sk.ResourcesIncomplete {
+		b.WriteString(" …")
+	} else if sk.ResourcesOmitted > 0 {
 		fmt.Fprintf(&b, " (+%d more)", sk.ResourcesOmitted)
 	}
 	b.WriteByte('\n')

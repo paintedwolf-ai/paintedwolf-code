@@ -218,7 +218,7 @@ func TestLoopTruncatesLargeToolResult(t *testing.T) {
 			continue
 		}
 		foundToolResult = true
-		if !strings.Contains(msg.Content, "truncated") || len(msg.Content) > limits.MaxToolResultBytes {
+		if !strings.Contains(msg.Content, "Code: TOOL_OUTPUT_TRUNCATED") || len(msg.Content) > limits.MaxToolResultBytes || len(msg.Content) >= 2000 {
 			t.Fatalf("tool result not truncated within cap %d: len=%d content=%q", limits.MaxToolResultBytes, len(msg.Content), msg.Content)
 		}
 	}

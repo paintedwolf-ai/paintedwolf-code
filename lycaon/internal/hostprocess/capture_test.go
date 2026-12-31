@@ -116,7 +116,7 @@ func TestCaptureSaysWhoseProcessesAndSocketsAreMissing(t *testing.T) {
 	// below is a host where shell is the session's and starts the others.
 	const shell, elevated, below = fixturePID, fixturePID + 1, fixturePID + 2
 	started := func(more ...Process) map[int]Process {
-		running := map[int]Process{1: first, shell: {PID: shell, ParentPID: 1}}
+		running := map[int]Process{1: first, shell: {PID: shell, ParentPID: 1, StartOrder: 3}}
 		for _, process := range more {
 			running[process.PID] = process
 		}
@@ -163,6 +163,20 @@ func TestCaptureSaysWhoseProcessesAndSocketsAreMissing(t *testing.T) {
 				t.Fatalf("captured %+v, want %+v", found, tc.want)
 			}
 		})
+	}
+}
+
+func TestCaptureNeedsPositiveStartTimes(t *testing.T) {
+	for _, start := range []uint64{0, ^uint64(0)} {
+		host := &hostFixture{
+			running:  map[int]Process{fixturePID: {PID: fixturePID, StartOrder: start}},
+			launches: map[int]lineage.ID{fixturePID: "launch"},
+		}
+		got, err := host.service().Capture(t.Context(), "session")
+		testutil.FailErr(t, "capture", err)
+		if len(got.Processes) != 0 || got.OwnUnread != 1 {
+			t.Fatalf("start %d gave processes %+v, own unread %d", start, got.Processes, got.OwnUnread)
+		}
 	}
 }
 

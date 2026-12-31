@@ -33,7 +33,7 @@ func TestTranscriptRelationsAnswerThroughSQL(t *testing.T) {
 	st := store.NewSQL(sqlDB)
 	st.SetDataDir(dir)
 
-	handle, content, err := st.Evidence.CommitEvidenceToolOutput(ctx, "sess-coord", dir, "verify", map[string]any{"pattern": "s"}, evidence.ToolOutput{Body: "first\nsecond"}, "")
+	handle, content, err := st.Evidence.CommitEvidenceToolOutput(ctx, "sess-coord", dir, "verify", map[string]any{"pattern": "s"}, evidence.ToolOutput{Body: "first\nsecond"}, "", nil)
 	testutil.FailErr(t, "record result", err)
 	testutil.FailErr(t, "append result", st.Transcript.AppendMessages(ctx, "sess-coord", api.Message{
 		ID: uuid.NewString(), Role: api.MessageRoleTool, Origin: api.MessageOriginTool, Content: content, EvidenceHandles: []string{handle},
@@ -106,7 +106,7 @@ func TestResultsFollowTheFoldersOfTheirProject(t *testing.T) {
 		for _, folder := range folders {
 			paths = append(paths, "@"+folder+"/in-"+folder+".go")
 		}
-		handle, patched, err := st.Evidence.CommitEvidenceToolOutput(ctx, session, dir, "code_rewrite", map[string]any{"paths": paths}, evidence.ToolOutput{Body: "rewritten"}, "")
+		handle, patched, err := st.Evidence.CommitEvidenceToolOutput(ctx, session, dir, "code_rewrite", map[string]any{"paths": paths}, evidence.ToolOutput{Body: "rewritten"}, "", nil)
 		testutil.FailErr(t, "record result", err)
 		testutil.FailErr(t, "append result", st.Transcript.AppendMessages(ctx, session, api.Message{
 			ID: uuid.NewString(), Role: api.MessageRoleTool, Origin: api.MessageOriginTool, Content: patched, EvidenceHandles: []string{handle},

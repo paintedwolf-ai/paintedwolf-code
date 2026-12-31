@@ -13,7 +13,7 @@ func ListEvidenceSurvey(args map[string]any, content string) bool {
 	var wire struct {
 		View string `json:"view"`
 	}
-	if err := json.Unmarshal([]byte(strings.TrimSpace(content)), &wire); err != nil {
+	if err := json.Unmarshal([]byte(content), &wire); err != nil {
 		return ActiveBinding().IsSurveyKind("list")
 	}
 	return strings.TrimSpace(wire.View) != ""

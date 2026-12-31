@@ -9,6 +9,17 @@ func scalarIsCredentialFile(path string) bool {
 	return MatchPathGlobs(credentialFileGlobs, path) && !MatchPathGlobs(credentialTemplateGlobs, path)
 }
 
+func TestCredentialExamplesRequireExactSuffix(t *testing.T) {
+	for _, dir := range []string{"", "config/", "@web/"} {
+		for _, suffix := range []string{"", " ", "\t"} {
+			name := dir + ".env.example" + suffix
+			if IsCredentialFile(name) != (suffix != "") {
+				t.Errorf("unexpected credential classification for %q", name)
+			}
+		}
+	}
+}
+
 func TestCompiledCredentialClassifierMatchesScalarReference(t *testing.T) {
 	if got := staticRuleSetCompilations.Load(); got != 2 {
 		t.Fatalf("static rule-set compilations = %d, want 2 (positive + template)", got)

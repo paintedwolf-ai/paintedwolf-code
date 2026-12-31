@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/tools/native/textutil/sedscript"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // readFileFactory binds script operands to the same lazy capture and pin owner
@@ -21,7 +22,7 @@ func (r *sedRun) readFileFactory() (func(string) (sedscript.ReadFile, error), er
 		word := commandprogram.Field{Value: name, Span: r.word.Span}
 		reader, _, err := r.inv.capture(paths, word)
 		if err != nil {
-			if _, ok := ordinary(err); ok {
+			if _, ok := projectpaths.UtilityFailure(r.inv.ports.ToolContext.Effects.Out, name, err); ok {
 				return nil, nil
 			}
 			return nil, pathRejection(err, word)

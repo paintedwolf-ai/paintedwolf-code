@@ -163,7 +163,10 @@ func (e *ProcessAuthority) awaitExecutionCapability(ctx context.Context, action 
 		once.Coverage, once.ReaskWhen = hitl.CoverageRestOfThisCall, hitl.ReaskWhenCallRunsAgain
 	}
 	options := []hitl.ApprovalOption{once}
-	offers := e.Approvals.grantOffers(action, result)
+	offers, err := e.Approvals.grantOffers(action, result)
+	if err != nil {
+		return err
+	}
 	for _, offer := range offers {
 		options = append(options, hitl.GrantOption(offer))
 	}

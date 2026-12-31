@@ -67,7 +67,7 @@ func TestProgramCustodyKeepsRootIdentityOutsideSessionFolder(t *testing.T) {
 	read := func(token string) evidence.Record {
 		t.Helper()
 		body := `{"path":"` + token + `","content":"1|bytes\n","offset":1,"end_line":1}`
-		h, _, err := sessions.Evidence.CommitEvidenceToolOutput(t.Context(), sess.ID, session, "read", map[string]any{"path": token}, evidence.ToolOutput{Body: body}, "")
+		h, _, err := sessions.Evidence.CommitEvidenceToolOutput(t.Context(), sess.ID, session, "read", map[string]any{"path": token}, evidence.ToolOutput{Body: body}, "", nil)
 		testutil.FailErr(t, "read "+token, err)
 		ledger, err := sessions.Evidence.LoadLedger(t.Context(), sess.ID)
 		testutil.FailErr(t, "load ledger after read", err)

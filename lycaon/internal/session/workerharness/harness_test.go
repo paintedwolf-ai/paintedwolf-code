@@ -68,7 +68,7 @@ func (f *preparationFixture) ScreenSessionText(_ context.Context, sessionID, tex
 	}
 	return strings.ReplaceAll(text, "observed", "screened")
 }
-func (f *preparationFixture) CommitEvidenceToolOutput(_ context.Context, id, root, name string, args map[string]any, output evidence.ToolOutput, artifactID string) (string, string, error) {
+func (f *preparationFixture) CommitEvidenceToolOutput(_ context.Context, id, root, name string, args map[string]any, output evidence.ToolOutput, artifactID string, check evidence.DeliveryCheck) (string, string, error) {
 	content := output.Body
 	if id != "child" || root != "/isolated/worker" || name != "read" || args["path"] != "material.txt" || content != "screened material" || artifactID != "" {
 		f.t.Fatalf("unbound evidence: %s %s %s %v %s", id, root, name, args, content)

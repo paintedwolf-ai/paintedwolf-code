@@ -157,7 +157,7 @@ func TestDelayedProgramPublicationPreservesCustodyOrder(t *testing.T) {
 		}))
 	}
 	_, _, err = st.Evidence.CommitEvidenceToolOutput(ctx, child.ID, target.ProjectDir, "write",
-		map[string]any{"path": "replaced.txt"}, evidence.ToolOutput{Body: "wrote replaced.txt"}, "")
+		map[string]any{"path": "replaced.txt"}, evidence.ToolOutput{Body: "wrote replaced.txt"}, "", nil)
 	testutil.FailErr(t, "record child replacement ahead of delayed publications", err)
 	_, err = st.Evidence.CommitProgramHTTPProvenance(ctx, evidence.ProgramProvenanceTarget{SessionID: chat.ID, ProjectDir: target.ProjectDir},
 		evidence.ProgramHTTPProvenance{ClearedPaths: []string{"replaced.txt"}})

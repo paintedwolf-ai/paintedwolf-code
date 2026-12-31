@@ -84,7 +84,7 @@ func (m *Tools) Build() promptloop.ToolsDeps {
 	if m.SessionStore != nil {
 		deps.CommitProgramObservation = m.EvidenceStore.CommitProgramObservation
 	}
-	deps.CommitEvidenceToolResult = func(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, output evidence.ToolOutput, artifactID string) (string, string, error) {
+	deps.CommitEvidenceToolResult = func(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, output evidence.ToolOutput, artifactID string, check evidence.DeliveryCheck) (string, string, error) {
 		if m == nil || sess == nil {
 			return "", output.Body, nil
 		}
@@ -92,11 +92,8 @@ func (m *Tools) Build() promptloop.ToolsDeps {
 		if err != nil {
 			return "", output.Body, err
 		}
-		if artifactID != "" {
-			return m.EvidenceStore.CommitEvidenceToolOutput(ctx, sessionID, projectDir, toolName, args, output, artifactID)
-		}
-		handle, patched, err := m.EvidenceStore.CommitEvidenceToolOutput(ctx, sessionID, projectDir, toolName, args, output, "")
-		if err == nil && handle != "" {
+		handle, patched, err := m.EvidenceStore.CommitEvidenceToolOutput(ctx, sessionID, projectDir, toolName, args, output, artifactID, check)
+		if err == nil && handle != "" && artifactID == "" {
 			err = m.shareCustodyWithChat(ctx, sessionID, projectDir, toolName, args, output, evidence.Origin{SessionID: sessionID, Handle: handle})
 		}
 		return handle, patched, err

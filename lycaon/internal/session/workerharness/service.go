@@ -17,7 +17,7 @@ type Transcript interface {
 }
 
 type Evidence interface {
-	CommitEvidenceToolOutput(ctx context.Context, sessionID, projectDir, toolName string, args map[string]any, output evidence.ToolOutput, artifactID string) (string, string, error)
+	CommitEvidenceToolOutput(ctx context.Context, sessionID, projectDir, toolName string, args map[string]any, output evidence.ToolOutput, artifactID string, check evidence.DeliveryCheck) (string, string, error)
 }
 type Profiles interface {
 	PromptToolProfile(context.Context, *api.Session) (string, error)

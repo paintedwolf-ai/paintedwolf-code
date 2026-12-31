@@ -48,8 +48,7 @@ func agentPolicyRoots(extra []string) []string {
 	seen := map[string]bool{}
 	out := make([]string, 0, len(roots))
 	for _, root := range roots {
-		root = strings.TrimSpace(root)
-		if root == "" {
+		if strings.TrimSpace(root) == "" {
 			continue
 		}
 		canonical := fspath.CanonicalPath(root)
@@ -74,8 +73,7 @@ func AgentPolicyClassifier(roots ...string) func(path string) (protectedpath.Age
 	var mu sync.Mutex
 	var lastDir, lastCanonicalDir string
 	return func(path string) (protectedpath.AgentPolicyLocation, bool) {
-		path = strings.TrimSpace(path)
-		if path == "" || !filepath.IsAbs(path) {
+		if strings.TrimSpace(path) == "" || !filepath.IsAbs(path) {
 			return protectedpath.AgentPolicyLocation{}, false
 		}
 		var p string

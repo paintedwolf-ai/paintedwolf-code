@@ -26,7 +26,7 @@ func TestMergeReceiptsSurviveFileObservationAndStoreReload(t *testing.T) {
 	testutil.FailErr(t, "create session", err)
 	commit := func(tool, path, body string) string {
 		t.Helper()
-		handle, _, err := store.Evidence.CommitEvidenceToolOutput(ctx, sess.ID, dir, tool, map[string]any{"path": path}, evidence.ToolOutput{Body: body}, "")
+		handle, _, err := store.Evidence.CommitEvidenceToolOutput(ctx, sess.ID, dir, tool, map[string]any{"path": path}, evidence.ToolOutput{Body: body}, "", nil)
 		testutil.FailErr(t, "record observation", err)
 		if handle == "" {
 			t.Fatalf("%s did not produce evidence", tool)

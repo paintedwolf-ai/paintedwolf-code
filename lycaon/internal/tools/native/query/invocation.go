@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
-	"syscall"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -92,26 +90,6 @@ func (inv *invocation) fail(format string, args ...any) {
 	inv.status = 2
 }
 
-// ordinary classifies an input failure the utility reports and survives.
-func ordinary(err error) (string, bool) {
-	if reject := toolrejection.AsToolReject(err); reject != nil {
-		switch reject.Code {
-		case policycode.ReadPathNotFound:
-			return projectpaths.UtilityMessage(syscall.ENOENT), true
-		case policycode.ReadIsDirectory:
-			return projectpaths.UtilityMessage(syscall.EISDIR), true
-		}
-		return "", false
-	}
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return projectpaths.UtilityMessage(syscall.ENOENT), true
-	case errors.Is(err, fs.ErrPermission):
-		return projectpaths.UtilityMessage(syscall.EACCES), true
-	}
-	return "", false
-}
-
 // source is one captured file operand's text and its pin.
 type source struct {
 	label, abs, text string
@@ -165,7 +143,7 @@ func (inv *invocation) captureSource(operand commandprogram.Field) (*source, err
 	}
 	if err != nil {
 		err = projectpaths.PathOperationError(operand.Value, err)
-		if reason, ok := ordinary(err); ok {
+		if reason, ok := projectpaths.UtilityFailure(inv.tc.Effects.Out, operand.Value, err); ok {
 			return nil, &unreadable{operand: operand.Value, reason: reason}
 		}
 		return nil, err
