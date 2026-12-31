@@ -331,8 +331,7 @@ tool_classes:
     - wait
   # Changes part of a file and keeps the rest, so the file's earlier custody
   # stays.
-  partial_file_change:
-    - jq_edit
+  partial_file_change: []
   # Settles or inspects worker results, in the order the progress procedure
   # names them.
   worker_lifecycle:
@@ -430,6 +429,7 @@ display_only_args:
 # and no class member list or offer includes these tools.
 # Codegen: ./task codegen:native-tool-contracts
 retired_tool_classes:
+  jq_edit: [partial_file_change]
   replace_lines: [partial_file_change]
   edit: [partial_file_change]
   code_rewrite: [partial_file_change]

@@ -3,11 +3,11 @@ id: JQ_EDIT_LOSSY
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.admitted_mutation_forms, paintedwolf.command_loader_call, paintedwolf.format, paintedwolf.kind, paintedwolf.line, paintedwolf.mutation_forms_loadable_without_schema, paintedwolf.operation, paintedwolf.path, paintedwolf.rejection_code]
-when: paintedwolf.operation == "jq_edit" && paintedwolf.rejection_code == "JQ_EDIT_LOSSY"
+requires_facts: [paintedwolf.admitted_mutation_forms, paintedwolf.command_loader_call, paintedwolf.format, paintedwolf.kind, paintedwolf.line, paintedwolf.mutation_forms_loadable_without_schema, paintedwolf.path, paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "JQ_EDIT_LOSSY"
 effect: block
 x-paintedwolf-category: recoverable
-x-paintedwolf-emit: guard:jq_edit
+x-paintedwolf-emit: guard:jq
 message: the edited text could not state the result
 what: '{{ paintedwolf.path }} was not changed: its {{ paintedwolf.format }} text cannot state the result and leave everything else as it is ({{ paintedwolf.kind }}{% if paintedwolf.line %} at line {{ paintedwolf.line }}{% endif %}).'
 cause: 'An in-place edit changes only the text that differs and reads it back before writing. The two did not agree, for example because a key is stated twice, equal entries are written differently, or a comment, anchor or date would be lost.'
@@ -23,7 +23,7 @@ x-paintedwolf-scenarios:
       line: '3'
       path: Cargo.toml
       profile: implement
-      tool: jq_edit
+      tool: command
     expect_contains:
       - sed -i s/OLD/NEW/ FILE
   - id: read-only
@@ -34,6 +34,6 @@ x-paintedwolf-scenarios:
       line: '3'
       path: Cargo.toml
       profile: worker_readonly
-      tool: jq_edit
+      tool: command
     expect_contains:
       - read-only profile

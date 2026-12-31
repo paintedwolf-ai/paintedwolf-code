@@ -139,16 +139,14 @@ func TestOverlayRemediationRealCatalogAndSessionWiring(t *testing.T) {
 	eng := newOverlayPolicyService(ws, meta).Policy()
 	sess := &api.Session{ID: "s-overlay-wiring", WorkspacePath: primary, WorkspaceRootID: "r-primary"}
 
-	// Legitimate single- and multi-target repairs across schema-declared mutating tools.
+	// Legitimate single- and multi-target repairs by the write tool.
 	for _, name := range settingsoverlay.FormatGatedFiles() {
 		rel := settingsoverlay.Rel(name)
 		absPrimary := settingsoverlay.ProjectOverlayPath(primary, name)
 		absSecondary := settingsoverlay.ProjectOverlayPath(secondary, name)
-		for _, tool := range []string{toolcontract.ToolWrite, toolcontract.ToolJqEdit} {
-			for _, target := range []string{rel, "./" + rel, absPrimary, absSecondary} {
-				if err := eng.EvaluateInvoke(t.Context(), sess, tool, map[string]any{"path": target}); err != nil {
-					t.Fatalf("real wiring denied legitimate %s repair of %s: %v", tool, target, err)
-				}
+		for _, target := range []string{rel, "./" + rel, absPrimary, absSecondary} {
+			if err := eng.EvaluateInvoke(t.Context(), sess, toolcontract.ToolWrite, map[string]any{"path": target}); err != nil {
+				t.Fatalf("real wiring denied legitimate repair of %s: %v", target, err)
 			}
 		}
 	}
@@ -191,14 +189,13 @@ func TestOverlayRemediationRealCatalogAndSessionWiring(t *testing.T) {
 		tool string
 		args map[string]any
 	}{
-		{"jq_edit mixed dest", eng, sess, toolcontract.ToolJqEdit, map[string]any{"path": relIgnores, "dest": "src/main.go"}},
-		{"ungated overlay file", eng, sess, toolcontract.ToolEdit, map[string]any{"path": settingsoverlay.Rel(settingsoverlay.BasenameLimits)}},
+		{"ungated overlay file", eng, sess, toolcontract.ToolWrite, map[string]any{"path": settingsoverlay.Rel(settingsoverlay.BasenameLimits)}},
 		{"outside root overlay file", eng, sess, toolcontract.ToolWrite, map[string]any{"path": settingsoverlay.ProjectOverlayPath(outside, settingsoverlay.BasenameIgnores)}},
 		{"nested overlay file", eng, sess, toolcontract.ToolWrite, map[string]any{"path": "vendor/" + relIgnores}},
-		{"leaf symlink overlay file to workspace file", eng, sess, toolcontract.ToolEdit, map[string]any{"path": relFormat}},
-		{"direct write to leaf symlink destination", eng, sess, toolcontract.ToolEdit, map[string]any{"path": "src/unrelated.yaml"}},
-		{"parent symlink .paintedwolf dir", parentSymlinkEng, parentSymlinkSess, toolcontract.ToolEdit, map[string]any{"path": relFormat}},
-		{"direct write to parent symlink destination", parentSymlinkEng, parentSymlinkSess, toolcontract.ToolEdit, map[string]any{"path": "redirected/" + settingsoverlay.FormatFileName}},
+		{"leaf symlink overlay file to workspace file", eng, sess, toolcontract.ToolWrite, map[string]any{"path": relFormat}},
+		{"direct write to leaf symlink destination", eng, sess, toolcontract.ToolWrite, map[string]any{"path": "src/unrelated.yaml"}},
+		{"parent symlink .paintedwolf dir", parentSymlinkEng, parentSymlinkSess, toolcontract.ToolWrite, map[string]any{"path": relFormat}},
+		{"direct write to parent symlink destination", parentSymlinkEng, parentSymlinkSess, toolcontract.ToolWrite, map[string]any{"path": "redirected/" + settingsoverlay.FormatFileName}},
 		{"unregistered tool", eng, sess, "unregistered_mutator", map[string]any{"path": relIgnores}},
 	}
 	for _, tc := range deniedCases {
@@ -211,7 +208,7 @@ func TestOverlayRemediationRealCatalogAndSessionWiring(t *testing.T) {
 	// Replace leaf symlink with one escaping outside root and verify denial too.
 	testutil.FailErr(t, "remove inside leaf symlink", os.Remove(symlinkPath))
 	testutil.FailErr(t, "symlink format file outside", os.Symlink(outsideTarget, symlinkPath))
-	if err := eng.EvaluateInvoke(t.Context(), sess, toolcontract.ToolEdit, map[string]any{"path": relFormat}); !errors.Is(err, settingsoverlay.ErrFormatInvalid) {
+	if err := eng.EvaluateInvoke(t.Context(), sess, toolcontract.ToolWrite, map[string]any{"path": relFormat}); !errors.Is(err, settingsoverlay.ErrFormatInvalid) {
 		t.Fatalf("leaf symlink escaping outside root: got %v, want ErrFormatInvalid", err)
 	}
 
@@ -273,7 +270,7 @@ func TestOverlayRemediationRealCatalogAndSessionWiring(t *testing.T) {
 	for _, tc := range authorityCases {
 		t.Run(tc.name, func(t *testing.T) {
 			policy := newOverlayPolicyService(tc.ws, tc.meta).Policy()
-			if err := policy.EvaluateInvoke(t.Context(), sess, toolcontract.ToolEdit, map[string]any{"path": relIgnores}); !errors.Is(err, settingsoverlay.ErrFormatInvalid) {
+			if err := policy.EvaluateInvoke(t.Context(), sess, toolcontract.ToolWrite, map[string]any{"path": relIgnores}); !errors.Is(err, settingsoverlay.ErrFormatInvalid) {
 				t.Fatalf("%s: got %v, want ErrFormatInvalid", tc.name, err)
 			}
 		})

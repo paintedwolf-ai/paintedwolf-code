@@ -276,16 +276,6 @@ func TestNativeFileOperationsRefuseInvalidPaths(t *testing.T) {
 		return doc.Content, nil
 	}
 
-	editOp := func(p string) (string, error) {
-		res, err := writeTool.ApplyStructuredEdit(ctx, native.StructuredEditInput{
-			Operation: "edit",
-			Path:      p,
-		}, f.tctx, func(_ projectpaths.Resolved, src string, _ *tools.EditorDocumentText) (string, bool, error) {
-			return src + "edited\n", true, nil
-		})
-		return res.Path, err
-	}
-
 	mvSrcPath := filepath.Join(f.project, "mv-src.txt")
 	cpSrcPath := filepath.Join(f.project, "cp-src.txt")
 	mvDestPath := filepath.Join(f.project, "mv-dest.txt")
@@ -330,20 +320,6 @@ func TestNativeFileOperationsRefuseInvalidPaths(t *testing.T) {
 					return err
 				}
 				assertFileContent(t, "write_file["+scopeName+"]", filepath.Join(dir, "written.txt"), "ok\n")
-				return nil
-			},
-		},
-		{
-			name:     "edit_file",
-			badPaths: badReadPaths,
-			runBad:   editOp,
-			runOK: func(t *testing.T, scopeName, dir, prefix string) error {
-				target := filepath.Join(dir, "editable.txt")
-				testutil.FailErr(t, "seed editable", os.WriteFile(target, []byte("base\n"), 0o644))
-				if _, err := editOp(prefix + "editable.txt"); err != nil {
-					return err
-				}
-				assertFileContent(t, "edit_file["+scopeName+"]", target, "base\nedited\n")
 				return nil
 			},
 		},

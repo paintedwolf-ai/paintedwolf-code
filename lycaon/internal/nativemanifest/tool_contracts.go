@@ -243,7 +243,7 @@ func (c Config) ValidateToolClasses(known func(string) bool) error {
 		if !snakeCaseName(class) {
 			return fmt.Errorf("tool_classes: class name %q is not snake_case", class)
 		}
-		if len(c.ToolClasses[class]) == 0 {
+		if len(c.ToolClasses[class]) == 0 && !c.hasRetiredMember(class) {
 			return fmt.Errorf("tool_classes: class %s lists no tools", class)
 		}
 		if err := validateToolList("tool_classes."+class, c.ToolClasses[class], known); err != nil {
@@ -251,6 +251,15 @@ func (c Config) ValidateToolClasses(known func(string) bool) error {
 		}
 	}
 	return c.validateExecutionReceipts()
+}
+
+func (c Config) hasRetiredMember(class string) bool {
+	for _, classes := range c.RetiredToolClasses {
+		if slices.Contains(classes, class) {
+			return true
+		}
+	}
+	return false
 }
 
 // ValidateRetiredToolClasses requires each retired_tool_classes entry to name

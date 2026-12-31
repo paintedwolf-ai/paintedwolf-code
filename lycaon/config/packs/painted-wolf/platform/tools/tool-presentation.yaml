@@ -95,6 +95,14 @@ fallback_title_keys:
   - refs
 
 retired_tools:
+  jq_edit:
+    label: "Edit JSON"
+    running_label: "Updating document…"
+    kind: write
+    title_keys: [path, dest]
+    path_entry: file
+    activity: {headline: "editing files", salience: defining, role: mutation}
+    noun: path
   replace_lines:
     label: "Replace lines"
     running_label: "Editing lines…"
@@ -368,14 +376,6 @@ tools:
     path_entry: file
     activity: {headline: "searching codebase", salience: supporting, role: investigation}
     noun: query
-  jq_edit:
-    label: "Edit JSON"
-    running_label: "Updating document…"
-    kind: write
-    title_keys: [path, dest]
-    path_entry: file
-    activity: {headline: "editing files", salience: defining, role: mutation}
-    noun: path
   list_dir:
     label: "List folder"
     running_label: "Listing files…"

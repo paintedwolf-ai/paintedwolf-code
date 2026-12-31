@@ -788,18 +788,18 @@ func TestDeferredCommandMutatingFormClaims(t *testing.T) {
 		SessionMode: api.SessionModeAgent, Posture: api.SessionPostureBuild,
 	}
 
-	loadedProse := `Load ` + "`command`" + ` via ` + "`request_tools(need=\"command\")`" + ` before running ` + "`jq-edit --path FILE --query '.key = $value' --arg value '<reference>'`" + `.`
+	loadedProse := `Load ` + "`command`" + ` via ` + "`request_tools(need=\"command\")`" + ` before running ` + "`yq -i --arg value '<reference>' '.key = $value' FILE`" + `.`
 	if got := toolvocabtest.EvaluateClaimBlock(implCtx, toolvocabtest.ClaimBlock{
-		Label: "deferred-command-jq-edit", Subject: toolvocabtest.SubjectSelfNow(), Text: loadedProse,
+		Label: "deferred-command-in-place yq", Subject: toolvocabtest.SubjectSelfNow(), Text: loadedProse,
 	}); len(got) > 0 {
-		t.Fatalf("expected deferred mutating command jq-edit after request_tools to pass, got %+v", got)
+		t.Fatalf("expected deferred mutating command in-place yq after request_tools to pass, got %+v", got)
 	}
 
-	unloadedProse := `Use ` + "`jq-edit --path FILE --query '.key = $value' --arg value '<reference>'`" + ` in command.`
+	unloadedProse := `Use ` + "`yq -i --arg value '<reference>' '.key = $value' FILE`" + ` in command.`
 	if got := toolvocabtest.EvaluateClaimBlock(implCtx, toolvocabtest.ClaimBlock{
-		Label: "deferred-command-jq-edit-without-loader", Subject: toolvocabtest.SubjectSelfNow(), Text: unloadedProse,
+		Label: "deferred-command-in-place yq-without-loader", Subject: toolvocabtest.SubjectSelfNow(), Text: unloadedProse,
 	}); len(got) == 0 {
-		t.Fatalf("control failed: expected jq-edit without prior request_tools(need=\"command\") to fail")
+		t.Fatalf("control failed: expected in-place yq without prior request_tools(need=\"command\") to fail")
 	}
 
 	roAuth, err := toolvocabtest.ResolveWorkerAuthorityForSession(t.Context(), eff, api.SessionModeAgent, api.SessionPostureSpec, 1, true, true, true, false, "path-explorer")
@@ -827,9 +827,9 @@ func TestDeferredCommandMutatingFormClaims(t *testing.T) {
 		SessionMode: api.SessionModeAgent, Posture: api.SessionPostureSpec,
 	}
 	if got := toolvocabtest.EvaluateClaimBlock(roCtx, toolvocabtest.ClaimBlock{
-		Label: "deferred-readonly-jq-edit", Subject: toolvocabtest.SubjectSelfNow(), Text: loadedProse,
-	}); !hasViolationClaim(got, "jq-edit") {
-		t.Fatalf("control failed: expected readonly deferred command jq-edit to report unreachable jq-edit, got %+v", got)
+		Label: "deferred-readonly-in-place yq", Subject: toolvocabtest.SubjectSelfNow(), Text: loadedProse,
+	}); !hasViolationClaim(got, "yq") {
+		t.Fatalf("control failed: expected readonly deferred command in-place yq to report unreachable in-place yq, got %+v", got)
 	}
 }
 

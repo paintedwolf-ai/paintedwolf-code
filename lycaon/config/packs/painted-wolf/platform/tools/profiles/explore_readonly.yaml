@@ -34,7 +34,6 @@ tools:
   watch_control: true
 deny_tools:
   - write
-  - jq_edit
   - chmod
   - delete
   - chown

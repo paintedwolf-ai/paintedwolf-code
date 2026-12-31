@@ -120,9 +120,9 @@ func registerWriteAndArchiveFormRecoveryFacts(
 	oar.RegisterRecoveryProvider(gc, oar.KeyMutationFormsLoadableWithoutSchema, func(*oar.GuardContext) bool { return loaderOnly(sedMut) })
 
 	sedSecret := []string{"sed", "-i", "s/OLD/KEY=<reference>/", "FILE"}
-	jqSecret := []string{"jq-edit", "--path", "FILE", "--query", ".key = $value", "--arg", "value", "<reference>"}
+	yqSecret := []string{"yq", "-i", "--arg", "value", "<reference>", ".key = $value", "FILE"}
 	oar.RegisterRecoveryProvider(gc, oar.KeyAdmittedSecretConfigForms, func(*oar.GuardContext) []string { return admittedCalls(sedSecret) })
-	oar.RegisterRecoveryProvider(gc, oar.KeySecretJqEditCall, func(*oar.GuardContext) string { return admittedCall(jqSecret...) })
+	oar.RegisterRecoveryProvider(gc, oar.KeySecretYqEditCall, func(*oar.GuardContext) string { return admittedCall(yqSecret...) })
 	oar.RegisterRecoveryProvider(gc, oar.KeySecretExternalCommandAdmitted, func(*oar.GuardContext) bool {
 		return cmdFieldAdmitted && request.ProgramMode("external", "dispatch")
 	})
@@ -130,7 +130,7 @@ func registerWriteAndArchiveFormRecoveryFacts(
 		return cmdFieldAdmitted
 	})
 	oar.RegisterRecoveryProvider(gc, oar.KeySecretFormsLoadableWithoutSchema, func(*oar.GuardContext) bool {
-		return loaderOnly(sedSecret, jqSecret) || (cmdLoaderOnly && request.ProgramMode("external", "dispatch"))
+		return loaderOnly(sedSecret, yqSecret) || (cmdLoaderOnly && request.ProgramMode("external", "dispatch"))
 	})
 }
 
@@ -184,8 +184,8 @@ func registerSingleProgramReachFacts(
 	request toolreach.Request,
 ) {
 	callableAdmitted := cmdCallable && cmdFieldAdmitted
-	oar.RegisterRecoveryProvider(gc, oar.KeyCommandJqEditReachable, func(*oar.GuardContext) bool {
-		return cmdFieldAdmitted && request.ProgramInvocation(ctx, "jq-edit", "--path", "FILE", "--query", ".")
+	oar.RegisterRecoveryProvider(gc, oar.KeyCommandYqEditReachable, func(*oar.GuardContext) bool {
+		return cmdFieldAdmitted && request.ProgramInvocation(ctx, "yq", "-i", ".", "FILE")
 	})
 	oar.RegisterRecoveryProvider(gc, oar.KeyCommandGitConfigReachable, func(*oar.GuardContext) bool {
 		return callableAdmitted &&

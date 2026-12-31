@@ -344,7 +344,7 @@ func TestInvariant2_SymmetricValueFreeWireDiffAndSpanTableRestoration(t *testing
 // Slot-level resolution and batch operations.
 // File tools resolve only in declared secret_reference_args; non-target slots are not resolved.
 // Command surface resolves across all argument trees (command, env, stdin).
-// jq_edit vars map safely binds secrets via gojq variable binding.
+// A program binds secrets as variables, never as program text.
 func TestInvariant3_SlotLevelResolutionAndBatchOperations(t *testing.T) {
 	const secretRef = "{{paintedwolf-secret:55555555-5555-5555-5555-555555555555}}"
 

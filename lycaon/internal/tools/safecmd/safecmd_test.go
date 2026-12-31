@@ -19,12 +19,12 @@ import (
 )
 
 func TestRejectReturnsToolReject(t *testing.T) {
-	err := Reject(policycode.JqTimeout, map[string]any{"query": "."})
+	err := Reject(policycode.JqQueryInvalid, map[string]any{"query": "."})
 	var rej *toolrejection.ToolReject
 	if !errors.As(err, &rej) {
 		t.Fatalf("got %T, want *toolrejection.ToolReject", err)
 	}
-	if rej.Code != policycode.JqTimeout {
+	if rej.Code != policycode.JqQueryInvalid {
 		t.Fatalf("Code = %q", rej.Code)
 	}
 	if rej.Data["query"] != "." {

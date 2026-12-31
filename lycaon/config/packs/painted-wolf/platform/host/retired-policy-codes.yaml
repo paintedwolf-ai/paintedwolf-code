@@ -45,6 +45,9 @@ retired_codes:
   HELD_CALL_DUPLICATE_RUNNING: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
   HELD_CALL_NOT_FOUND: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
   HTTP_REQUEST_RESPONSE_PATH_DENIED: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.http_request_response_path_denied, version: 1}}
+  JQ_EDIT_STREAM_CAP: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
+  JQ_QUERY_ERROR: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
+  JQ_TIMEOUT: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
   MOVE_BULK_DENIED: {ui_visibility: benign, successors: [COMMAND_LIMIT_EXCEEDED]}
   PROGRESS_NESTED_LINE: {ui_visibility: benign, successors: [TOOL_ARGS_INVALID]}
   PROGRESS_TOO_MANY_LINES: {ui_visibility: benign, successors: [PROGRESS_TOO_MANY_ROWS]}

@@ -1,5 +1,5 @@
 // Package query implements jq and yq value queries and format-preserving
-// jq-edit writes. Edits publish at captured execution revisions.
+// in-place writes. Edits publish at captured execution revisions.
 package query
 
 import (
@@ -25,11 +25,11 @@ type PinRecorder interface {
 	AppendRevisionPin(ctx context.Context, executionID string, pin toolcontract.ExecutionRevision) error
 }
 
-// Owners holds the shared operations behind jq, yq and jq-edit.
+// Owners holds the shared operations behind jq and yq.
 type Owners struct {
 	Revisions native.ExecutionRevisions
 	Pins      PinRecorder
-	// Write is the shared write door jq-edit publishes through.
+	// Write is the shared write door in-place edits publish through.
 	Write *native.WriteTool
 	// Clock supplies elapsed-budget timestamps and timers; nil uses wall time.
 	Clock commandprogram.Clock
@@ -43,7 +43,7 @@ type Owners struct {
 
 type utility func(*invocation) error
 
-var utilities = map[string]utility{"jq": runJq, "yq": runYq, "jq-edit": runJqEdit}
+var utilities = map[string]utility{"jq": runJq, "yq": runYq}
 
 // NewOwners binds the frozen catalog's specifications and operation identities.
 func NewOwners(revisions native.ExecutionRevisions, pins PinRecorder, write *native.WriteTool) (*Owners, error) {
@@ -172,9 +172,6 @@ func (o *Owners) Prepare(ctx context.Context, program Program, request commandpr
 			review.PathTargets = []commandprogram.PathTarget{{Path: mwReq.Target, Write: true}}
 			return Prepared{Operation: o.ops[command], Mode: "-i", Argv: bound, Review: review, ManagedWrite: mwReq, owners: o, program: program, request: request, spec: spec, run: utilities[command]}, nil
 		}
-	}
-	if command == "jq-edit" {
-		review.PairSinks = map[string]string{"--arg": editVarsSlot}
 	}
 	operands, err := readOperands(ctx, bound, program.Paths)
 	if err != nil {

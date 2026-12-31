@@ -16,18 +16,13 @@ import (
 // Caps declares the shared resource bounds the envelope enforces.
 // Zero fields are unset (not enforced by the corresponding helper).
 type Caps struct {
-	InputBytes  int64
-	Timeout     time.Duration
-	ResultCount int
+	InputBytes int64
+	Timeout    time.Duration
 }
 
 // JQCaps returns jq envelope limits.
 func JQCaps() Caps {
-	return Caps{
-		InputBytes:  JQMaxInputBytes,
-		Timeout:     JQTimeout,
-		ResultCount: JQMaxResults,
-	}
+	return Caps{InputBytes: JQMaxInputBytes}
 }
 
 // MCPCaps returns MCP envelope limits.
@@ -41,9 +36,6 @@ func MCPCaps() Caps {
 // Tool-specific envelope limits.
 const (
 	JQMaxInputBytes   = 64 << 20
-	JQTimeout         = 5 * time.Second
-	JQMaxResults      = 2000
-	JQScanCap         = 20000
 	MCPTimeout        = 60 * time.Second
 	MCPMaxOutputBytes = 256 << 10
 	MCPZoomBytes      = 64 << 10

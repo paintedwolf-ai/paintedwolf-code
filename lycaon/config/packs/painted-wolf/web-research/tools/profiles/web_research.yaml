@@ -20,7 +20,6 @@ tools:
   wait: sticky
 deny_tools:
   - write
-  - jq_edit
   - grep
   - command
   - secret_*

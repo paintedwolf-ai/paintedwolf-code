@@ -444,7 +444,7 @@ func TestSourceLoadDoesNotRequireOrAuthorizeAnAgentRead(t *testing.T) {
 	resolved := projectpaths.Resolved{Root: tctx.Source.Roots[0], ScopeRel: "a.go", DisplayPath: "a.go"}
 	_, err := sourceview.LoadText(t.Context(), "write", sourceview.AccessMutate, tctx, resolved)
 	testutil.FailErr(t, "load without a prior read", err)
-	_, _, err = loadAgentSourceText(t.Context(), "write", tctx, resolved)
+	_, err = loadAgentSourceText(t.Context(), "write", tctx, resolved)
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) || reject.Code != policycode.EditorDocumentReadRequired {
 		t.Fatalf("load authorized an unseen full snapshot: %v", err)
