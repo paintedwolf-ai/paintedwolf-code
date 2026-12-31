@@ -193,24 +193,24 @@ func TestEditorDocumentInventoryMatchesPinnedRevisions(t *testing.T) {
 	})
 	testutil.FailErr(t, "seed revision N", err)
 	pinnedRev := doc.Revision
-	if _, err := adapter.ReadPinnedDocument(ctx, p.ID, doc.ID, pinnedRev); err != nil {
-		t.Fatalf("initial ReadPinnedDocument(rev %d): %v", pinnedRev, err)
-	}
+	_, err = adapter.DraftFile(ctx, p.ID, doc.ID, pinnedRev)
+	testutil.FailErr(t, "read the pinned revision", err)
 	textNext := "newer-live-revision-N+1\n"
 	docNext, err := service.ReplaceSnapshot(ctx, doc.ID, p.ID, editordoc.SnapshotReplacement{
 		DocumentCommand: editordoc.DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: pinnedRev},
 		Content:         textNext, EOL: "lf",
 	})
 	testutil.FailErr(t, "advance to revision N+1", err)
-	retained, err := adapter.ReadPinnedDocument(ctx, p.ID, doc.ID, pinnedRev)
-	testutil.FailErr(t, "ReadPinnedDocument older revision N", err)
+	pinned, err := adapter.DraftFile(ctx, p.ID, doc.ID, pinnedRev)
+	testutil.FailErr(t, "read an older pinned revision", err)
+	retained := pinned.Document
 	liveNext, open, err := adapter.OpenDocument(ctx, p.ID, p.SourceBranch, rootID, doc.Path)
 	testutil.FailErr(t, "OpenDocument live revision N+1", err)
 	if !open || liveNext.Revision != docNext.Revision || liveNext.Text != textNext {
 		t.Fatalf("live control = (%+v, open=%v), want rev=%d text=%q", liveNext, open, docNext.Revision, textNext)
 	}
 	if retained.ID != doc.ID || retained.Revision != pinnedRev || retained.Text != textN {
-		t.Fatalf("ReadPinnedDocument(rev %d) = %+v, want retained text %q at rev %d", pinnedRev, retained, textN, pinnedRev)
+		t.Fatalf("DraftFile(rev %d) = %+v, want retained text %q at rev %d", pinnedRev, retained, textN, pinnedRev)
 	}
 }
 
