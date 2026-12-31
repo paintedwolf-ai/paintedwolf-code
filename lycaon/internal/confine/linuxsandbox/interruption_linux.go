@@ -4,8 +4,10 @@ package linuxsandbox
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"strconv"
+	"sync"
 	"time"
 	"unsafe"
 
@@ -17,6 +19,45 @@ import (
 // calls can wait for something that never comes, a connect whose peer does not
 // answer and an open of a pipe whose other end nobody opens. As they would
 // unconfined, they still let their caller handle a signal.
+
+// beyondDescriptors is a descriptor number no process can have: the kernel lets
+// no limit on open files reach it.
+const beyondDescriptors = 1<<31 - 1
+
+// holdCaller makes sure that no signal but a fatal one ends the caller's wait
+// any more, before its call is performed. It reports false for a call that
+// already ended, which must not be performed.
+//
+// Any descriptor sent to the caller makes it wait anew, and by then only a fatal
+// signal ends the wait. This one the kernel refuses in the caller, with EBADF,
+// so nothing is installed. An open needs none: its descriptor does the same
+// before its answer, and one that failed can fail again.
+func holdCaller(target *targetProcess, n seccompNotif) bool {
+	if args, ok := pathArgsOf(uint32(n.Nr)); ok && args.op == callOpen {
+		return true
+	}
+	add := seccompNotifAddfd{ID: n.ID, Flags: unix.SECCOMP_ADDFD_FLAG_SETFD, SrcFD: uint32(target.listener), NewFD: beyondDescriptors}
+	_, _ = ioctlAddFD(target.listener, &add)
+	return target.valid()
+}
+
+// restartsAnsweredCalls reports whether the kernel may restart a call whose
+// answer arrives just as a signal wakes its caller. Linux 6.18 has the fix,
+// "seccomp: Fix a race with WAIT_KILLABLE_RECV if the tracer replies too fast".
+// Some older kernels have it too, but their version does not tell.
+var restartsAnsweredCalls = sync.OnceValue(func() bool {
+	var name unix.Utsname
+	return unix.Uname(&name) != nil || olderThan618(unix.ByteSliceToString(name.Release[:]))
+})
+
+// olderThan618 reads a kernel release; one it cannot read counts as older.
+func olderThan618(release string) bool {
+	var major, minor int
+	if _, err := fmt.Sscanf(release, "%d.%d", &major, &minor); err != nil {
+		return true
+	}
+	return major < 6 || major == 6 && minor < 18
+}
 
 // interruptionCheck is how long a connect waits before its caller's signals are
 // looked at, and how often after that.
