@@ -1,10 +1,12 @@
 package recovery
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -35,6 +37,7 @@ func (c *Coordinator) PreserveChangedWorkingFiles(workerID, viewID, diag string,
 	return preserveInQuarantine(c, InterruptedWorkingRecord{
 		WorkerID: workerID, ViewID: viewID, InterruptedPhase: PhaseRelease, Diagnostic: diag,
 	}, func(staging string) (salvagedWork, error) {
+		room := measureCopyRoom(staging)
 		work := salvagedWork{op: "cancel", paths: make([]layeredfs.QualifiedPath, 0, len(changed))}
 		for _, file := range changed {
 			rel := filepath.Join(file.Path.RootID, filepath.FromSlash(file.Path.Rel))
@@ -45,7 +48,7 @@ func (c *Coordinator) PreserveChangedWorkingFiles(workerID, viewID, diag string,
 			if file.Source == "" {
 				continue
 			}
-			written, err := retainEntry(c, file.Source, staging, filepath.Join(changedFilesDirName, rel))
+			written, err := retainEntry(c, &room, file.Source, staging, filepath.Join(changedFilesDirName, rel))
 			work.bytes += written
 			if err != nil {
 				return work, err
@@ -56,12 +59,12 @@ func (c *Coordinator) PreserveChangedWorkingFiles(workerID, viewID, diag string,
 }
 
 // PreserveWholeWorkingTree retains a canceled tree whose changes cannot be listed, so nothing
-// can say which paths matter. The record says the scope is unknown. Linking costs no file data
-// even though every entry is kept.
+// can say which paths matter. The record says the scope is unknown.
 func (c *Coordinator) PreserveWholeWorkingTree(workerID, viewID, diag, tree string) (*InterruptedWorkingRecord, error) {
 	return preserveInQuarantine(c, InterruptedWorkingRecord{
 		WorkerID: workerID, ViewID: viewID, InterruptedPhase: PhaseRelease, Diagnostic: diag,
 	}, func(staging string) (salvagedWork, error) {
+		room := measureCopyRoom(staging)
 		work := salvagedWork{op: "cancel", unknownScope: true}
 		err := filepath.WalkDir(tree, func(path string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
@@ -83,7 +86,7 @@ func (c *Coordinator) PreserveWholeWorkingTree(workerID, viewID, diag, tree stri
 				}
 				return os.MkdirAll(filepath.Join(staging, target), 0o700)
 			}
-			written, err := retainEntry(c, path, staging, target)
+			written, err := retainEntry(c, &room, path, staging, target)
 			work.bytes += written
 			return err
 		})
@@ -93,7 +96,7 @@ func (c *Coordinator) PreserveWholeWorkingTree(workerID, viewID, diag, tree stri
 
 // retainEntry keeps what a worker can have left at the path. A directory or special file has
 // no bytes of its own: a changed directory's children are entries themselves.
-func retainEntry(c *Coordinator, src, staging, rel string) (int64, error) {
+func retainEntry(c *Coordinator, room *copyRoom, src, staging, rel string) (int64, error) {
 	info, err := os.Lstat(src)
 	if err != nil {
 		return 0, err
@@ -110,15 +113,85 @@ func retainEntry(c *Coordinator, src, staging, rel string) (int64, error) {
 		_, err = fseffect.Link(fseffect.LinkRequest{Location: fseffect.Location{Root: staging, Rel: rel}, Target: link})
 		return 0, err
 	case info.Mode().IsRegular():
-		return retainRegularFile(c, src, staging, rel, info)
+		return retainRegularFile(c, room, src, staging, rel, info)
 	default:
 		return 0, nil
 	}
 }
 
-// retainRegularFile copies regular files into staging so the retained record of cancelled work
-// has its own inode and cannot change if the live working file is later mutated.
-func retainRegularFile(c *Coordinator, src, staging, rel string, info fs.FileInfo) (int64, error) {
+// copyRoom is what copies may still take from the volume. The last spaceReserveBytes stay free: the
+// record of this retention and the canceled job's own row are written after the files.
+type copyRoom struct {
+	left, block uint64
+	unknown     bool
+}
+
+func measureCopyRoom(dir string) copyRoom {
+	f, err := os.Open(dir)
+	if err != nil {
+		return copyRoom{unknown: true}
+	}
+	defer func() { _ = f.Close() }()
+	volume, err := fseffect.VolumeOf(f, dir)
+	if err != nil {
+		return copyRoom{unknown: true}
+	}
+	room := copyRoom{block: volume.BlockSize}
+	if free := volume.Available * volume.BlockSize; free > spaceReserveBytes {
+		room.left = free - spaceReserveBytes
+	}
+	return room
+}
+
+// take sets aside whole blocks for a file of size bytes and its entry.
+func (r *copyRoom) take(size int64) bool {
+	if r.unknown {
+		return true
+	}
+	need := uint64(max(size, 0)) + 2*r.block //nolint:gosec // A file size is never negative.
+	if need > r.left {
+		return false
+	}
+	r.left -= need
+	return true
+}
+
+// retainRegularFile copies, so a later write to the working file cannot change the retained record. A
+// full disk or an unreadable file must not stop a cancel. There the record links the file instead,
+// which needs neither room nor read permission but shares any later write in place.
+func retainRegularFile(c *Coordinator, room *copyRoom, src, staging, rel string, info fs.FileInfo) (int64, error) {
+	copyErr := error(syscall.ENOSPC)
+	if room.take(info.Size()) {
+		var written int64
+		written, copyErr = copyRetainedFile(c, src, staging, rel, info)
+		if copyErr == nil || !copyImpossible(copyErr) {
+			return written, copyErr
+		}
+		// What a failed copy wrote holds the name the link needs.
+		if err := os.Remove(filepath.Join(staging, rel)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return 0, errors.Join(copyErr, err)
+		}
+	}
+	if err := injectFault(c, PhaseRelease, "link_changed_file"); err != nil {
+		return 0, errors.Join(copyErr, err)
+	}
+	if err := fseffect.LinkIntoStaging(fseffect.PathLocation(src), fseffect.Location{Root: staging, Rel: rel}); err != nil {
+		return 0, errors.Join(copyErr, err)
+	}
+	return info.Size(), nil
+}
+
+// copyImpossible reports a full disk or a file that cannot be read.
+func copyImpossible(err error) bool {
+	for _, cause := range []error{syscall.ENOSPC, syscall.EDQUOT, fs.ErrPermission, syscall.EIO} {
+		if errors.Is(err, cause) {
+			return true
+		}
+	}
+	return false
+}
+
+func copyRetainedFile(c *Coordinator, src, staging, rel string, info fs.FileInfo) (int64, error) {
 	if err := injectFault(c, PhaseRelease, "copy_changed_file"); err != nil {
 		return 0, err
 	}

@@ -277,8 +277,8 @@ func TestCancelWithNoUsableBaseRetainsTheWholeTreeWithUnknownScope(t *testing.T)
 			}
 			kept, err := os.Lstat(filepath.Join(record.QuarantineDir, "tree", "keep.txt"))
 			testutil.FailErr(t, "stat retained keep", err)
-			if !os.SameFile(before, kept) {
-				t.Fatal("the whole tree is linked, not copied")
+			if os.SameFile(before, kept) {
+				t.Fatal("the retained tree shares a file the worker folder can still change")
 			}
 		})
 	}
@@ -324,7 +324,7 @@ func TestAnExpiredCallerDoesNotRetainTheWholeTree(t *testing.T) {
 func TestWholeTreeRetentionFailureKeepsTheTree(t *testing.T) {
 	f := newEngineFixture(t)
 	f.faults = func(_ recovery.TransitionPhase, at string) error {
-		if at == "link_changed_file" {
+		if at == "copy_changed_file" || at == "link_changed_file" {
 			return syscall.EIO
 		}
 		return nil
@@ -349,67 +349,62 @@ func TestCancelWithoutARecoveryCoordinatorStaysUnresolved(t *testing.T) {
 	assertRetentionBlocked(t, f, task, err)
 }
 
-// Linking needs no file data, so a volume with no room for the bytes cannot stop a cancel.
-func TestCancelNeverCopiesWhenLinkingWorks(t *testing.T) {
+// The canceled folder stays where it is, so the record keeps its own copy of the work: a later write
+// into the same file must not change what was interrupted.
+func TestCancelRetainsACopyLaterWritesCannotChange(t *testing.T) {
 	f := newEngineFixture(t)
-	f.faults = func(_ recovery.TransitionPhase, at string) error {
-		if at == "copy_changed_file" {
-			return syscall.ENOSPC
-		}
-		return nil
-	}
-	f.boot()
 	task := f.claimMaterializedWorker()
 	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "unpromoted edit\n")
 	testutil.FailErr(t, "chmod", os.Chmod(filepath.Join(task.WorkspaceRoot, "app.txt"), 0o751))
-	before, err := os.Lstat(filepath.Join(task.WorkspaceRoot, "app.txt"))
-	testutil.FailErr(t, "stat", err)
 
 	testutil.FailErr(t, "cancel", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
 
 	record := onlyRecord(t, f.engine, task.ID)
+	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "written after the cancel\n")
+	if got := retainedFile(t, record, "app.txt"); got != "unpromoted edit\n" {
+		t.Fatalf("the record changed with the folder: %q", got)
+	}
 	kept, err := os.Lstat(filepath.Join(record.QuarantineDir, "changed", fixtureRootID, "app.txt"))
 	testutil.FailErr(t, "stat retained", err)
-	if !os.SameFile(before, kept) || kept.Mode().Perm() != 0o751 {
-		t.Fatalf("retained %v, source %v", kept.Mode(), before.Mode())
+	if kept.Mode().Perm() != 0o751 {
+		t.Fatalf("mode not kept: %v", kept.Mode())
 	}
 }
 
-// Where a link cannot exist the bytes are copied with their mode, and a copy that does not fit
-// is an honest failure.
-func TestCancelCopiesWhenLinkingIsImpossible(t *testing.T) {
-	for name, cause := range map[string]error{"cross_device": syscall.EXDEV, "link_limit": syscall.EMLINK} {
+// A full disk or an unreadable file cannot stop a cancel while the volume can link. Where it cannot,
+// the cancel stays unresolved with the folder intact and a retry finishes it.
+func TestCancelLinksOnlyWhatCannotBeCopied(t *testing.T) {
+	for name, copyErr := range map[string]error{"disk_full": syscall.ENOSPC, "unreadable": syscall.EACCES} {
 		t.Run(name, func(t *testing.T) {
 			f := newEngineFixture(t)
-			copyFails := true
+			linkFails := true
 			f.faults = func(_ recovery.TransitionPhase, at string) error {
 				switch {
-				case at == "link_changed_file":
-					return cause
-				case at == "copy_changed_file" && copyFails:
-					return syscall.ENOSPC
+				case at == "copy_changed_file":
+					return copyErr
+				case at == "link_changed_file" && linkFails:
+					return syscall.EXDEV
 				}
 				return nil
 			}
 			f.boot()
 			task := f.claimMaterializedWorker()
 			writeTreeFile(t, task.WorkspaceRoot, "app.txt", "unpromoted edit\n")
-			testutil.FailErr(t, "chmod", os.Chmod(filepath.Join(task.WorkspaceRoot, "app.txt"), 0o751))
 			before, err := os.Lstat(filepath.Join(task.WorkspaceRoot, "app.txt"))
 			testutil.FailErr(t, "stat", err)
 
 			assertRetentionBlocked(t, f, task, f.engine.Queue.Cancel(t.Context(), task.ID, nil))
 
-			copyFails = false
-			testutil.FailErr(t, "retry", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
+			linkFails = false
+			testutil.FailErr(t, "cancel by link", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
 			record := onlyRecord(t, f.engine, task.ID)
 			if got := retainedFile(t, record, "app.txt"); got != "unpromoted edit\n" {
 				t.Fatalf("retained %q", got)
 			}
 			kept, err := os.Lstat(filepath.Join(record.QuarantineDir, "changed", fixtureRootID, "app.txt"))
 			testutil.FailErr(t, "stat retained", err)
-			if os.SameFile(before, kept) || kept.Mode().Perm() != 0o751 {
-				t.Fatalf("a copy with its mode expected: %v", kept.Mode())
+			if !os.SameFile(before, kept) {
+				t.Fatal("expected a link where no copy was possible")
 			}
 		})
 	}
