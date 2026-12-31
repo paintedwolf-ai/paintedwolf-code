@@ -21,7 +21,7 @@ const databaseCommand = "sqlite3"
 const maxGroupReads = 32
 
 // readGroupStatements reads what every execution of the group read. It returns
-// nil when an execution recorded nothing or there are too many to compare.
+// nil when an execution completed no statement or there are too many to compare.
 func readGroupStatements(ctx context.Context, tx *sql.Tx, program string, receipt api.CommandExecutionReceipt, g activityGroup) (out []api.CommandDatabaseStatement, err error) {
 	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT statements_json FROM invocation_program_executions WHERE program_id=? AND node_id=? AND operation_id=? AND scope_json=? LIMIT ?`,
 		program, receipt.NodeID, g.input.operation, g.input.scope, maxGroupReads+1)
@@ -40,7 +40,7 @@ func readGroupStatements(ctx context.Context, tx *sql.Tx, program string, receip
 			return nil, err
 		}
 		count++
-		if reads == nil || reads.Omitted > 0 || count > maxGroupReads {
+		if reads == nil || len(reads.Statements) == 0 || reads.Omitted > 0 || count > maxGroupReads {
 			known = false
 			continue
 		}
