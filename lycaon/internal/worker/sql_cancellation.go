@@ -81,7 +81,7 @@ func (s *SQLStore) CancelJob(ctx context.Context, id string, result *api.WorkerR
 	}); err != nil {
 		return false, err
 	}
-	// A damaged job has no event, and still has to stop.
+	// A damaged job or dependent has no event, and the stop still holds.
 	if err := s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, id); err != nil && !errors.Is(err, db.ErrDamaged) {
 		return false, err
 	}
