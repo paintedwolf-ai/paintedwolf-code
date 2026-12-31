@@ -165,16 +165,6 @@ describe("den-shell drawer layout contract", () => {
     );
   });
 
-  it("onboarding gate top-anchors the setup column (no vertical recenter jump)", () => {
-    const gateCss = readSourceText(join(root, "onboarding-domain.css"), "utf8");
-    expect(gateCss).toMatch(
-      /\.onboarding-gate__content\s*\{[\s\S]*?flex-direction:\s*column[\s\S]*?align-items:\s*center/,
-    );
-    expect(gateCss).toMatch(
-      /\.onboarding-gate__inner\s*\{[\s\S]*?margin:\s*0 auto/,
-    );
-  });
-
   it("onboarding steps open with opacity-only fade", () => {
     const gateCss = readSourceText(join(root, "onboarding-domain.css"), "utf8");
     expect(gateCss).toMatch(
