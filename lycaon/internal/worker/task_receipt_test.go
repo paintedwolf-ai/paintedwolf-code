@@ -74,10 +74,9 @@ func TestTaskToolReplaysReceiptAfterWorkflowMovedOn(t *testing.T) {
 	var a, b map[string]any
 	testutil.FailErr(t, "decode first", json.Unmarshal([]byte(first), &a))
 	testutil.FailErr(t, "decode replay", json.Unmarshal([]byte(replay), &b))
-	firstJobID, _ := a["job_id"].(string)
-	replayJobID, _ := b["job_id"].(string)
-	if firstJobID == "" || firstJobID != replayJobID || bound != 1 {
-		t.Fatalf("replay created work or lost job_id: %s; %s; bound=%d", first, replay, bound)
+	name, _ := a["worker"].(string)
+	if name == "" || b["worker"] != name || bound != 1 {
+		t.Fatalf("replay created work or lost the worker: %s; %s; bound=%d", first, replay, bound)
 	}
 	args["workflow_work_id"] = "leg-2"
 	if _, err = reg.Run(t.Context(), "task", args, tctx); err == nil {
