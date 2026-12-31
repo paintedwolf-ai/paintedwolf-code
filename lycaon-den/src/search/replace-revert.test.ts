@@ -4,19 +4,39 @@ import { LycaonApiError } from "../api/http.ts";
 import { revertReplaceBatch } from "./replace-revert.ts";
 
 function fixture(sha256 = "after") {
+  const comparisons: Record<string, { before: { availability: "available"; content: string; sha256: string }; after: { availability: "available"; content: string; sha256: string } }> = {
+    "effect-other": {
+      before: { availability: "available", content: "wrong-preimage", sha256: "before-other" },
+      after: { availability: "available", content: "replacement", sha256: "after" },
+    },
+    "effect-a": {
+      before: { availability: "available", content: "original", sha256: "before" },
+      after: { availability: "available", content: "replacement", sha256: "after" },
+    },
+  };
   const methods = {
     getProjectSource: vi.fn(async () => ({
       file_id: "file-a", content: "replacement", sha256, encoding: "utf-8",
       binary: false, over_limit: false,
     })),
     listProjectSourceVersions: vi.fn(async () => ({
-      versions: [{ batch_id: "batch", effect_id: "effect-a" }], next_cursor: undefined as string | undefined,
+      versions: [
+        { batch_id: "other-batch", effect_id: "effect-other" },
+        { batch_id: "batch", effect_id: "effect-a" },
+      ],
+      next_cursor: undefined as string | undefined,
     })),
-    getProjectSourceComparison: vi.fn(async () => ({
-      in_range: true,
-      before: { availability: "available", content: "original", sha256: "before" },
-      after: { availability: "available", content: "replacement", sha256: "after" },
-    })),
+    getProjectSourceComparison: vi.fn(async (_projectId: string, query: { effectId?: string }) => {
+      const match = query.effectId ? comparisons[query.effectId] : undefined;
+      if (!match) {
+        return {
+          in_range: false,
+          before: { availability: "unavailable", content: "", sha256: "" },
+          after: { availability: "unavailable", content: "", sha256: "" },
+        };
+      }
+      return { in_range: true, ...match };
+    }),
     replaceProjectSource: vi.fn(async () => ({ sha256: "before" })),
   };
   return { methods, client: stubClient(methods) };
@@ -29,6 +49,7 @@ describe("revertReplaceBatch", () => {
     const { client, methods } = fixture();
     const report = await revertReplaceBatch(client, "p", "batch", targets);
     expect(report.ok).toBe(1);
+    expect(methods.getProjectSourceComparison).toHaveBeenCalledExactlyOnceWith("p", { effectId: "effect-a" });
     expect(methods.replaceProjectSource).toHaveBeenCalledWith("p", expect.objectContaining({
       content: "original", base_sha256: "after", path: "a.txt", root_id: "r",
     }), undefined);
@@ -44,12 +65,36 @@ describe("revertReplaceBatch", () => {
 
   it("finds retained batch history across pages independent of presentation watermarks", async () => {
     const { client, methods } = fixture();
-    methods.listProjectSourceVersions.mockResolvedValueOnce({ versions: [], next_cursor: "retained-page-2" });
+    methods.listProjectSourceVersions.mockResolvedValueOnce({
+      versions: [{ batch_id: "other-batch", effect_id: "effect-other" }],
+      next_cursor: "retained-page-2",
+    });
     const report = await revertReplaceBatch(client, "p", "batch", targets);
     expect(report.ok).toBe(1);
     expect(methods.listProjectSourceVersions).toHaveBeenNthCalledWith(2, "p", { fileId: "file-a" }, {
       lane: "retained", limit: 100, cursor: "retained-page-2",
     });
+    expect(methods.getProjectSourceComparison).toHaveBeenCalledExactlyOnceWith("p", { effectId: "effect-a" });
+    expect(methods.replaceProjectSource).toHaveBeenCalledWith("p", expect.objectContaining({
+      content: "original", base_sha256: "after", path: "a.txt", root_id: "r",
+    }), undefined);
+  });
+
+  it("skips with history unavailable when the target batch is absent across all pages", async () => {
+    const { client, methods } = fixture();
+    methods.listProjectSourceVersions
+      .mockResolvedValueOnce({
+        versions: [{ batch_id: "other-batch", effect_id: "effect-other" }],
+        next_cursor: "retained-page-2",
+      })
+      .mockResolvedValueOnce({
+        versions: [{ batch_id: "another-batch", effect_id: "effect-other" }],
+        next_cursor: undefined,
+      });
+    const report = await revertReplaceBatch(client, "p", "batch", targets);
+    expect(report).toMatchObject({ ok: 0, skipped: [{ path: "a.txt", reason: "history unavailable" }] });
+    expect(methods.getProjectSourceComparison).not.toHaveBeenCalled();
+    expect(methods.replaceProjectSource).not.toHaveBeenCalled();
   });
 
   it("reports unavailable history and continues with other files", async () => {
