@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 import zipfile
+import zlib
 
 import yaml
 
@@ -180,7 +181,8 @@ class ReuseTests(ReceiptFixture):
             archive.writestr("receipt.json", json.dumps(record))
         return output.getvalue()
 
-    def find(self, source=None, rows=None, run=None, record=None, listed=None, run_id=None):
+    def find(self, source=None, rows=None, run=None, record=None, listed=None, run_id=None,
+             archives=None):
         source = source or self.second
 
         def api(path):
@@ -199,10 +201,23 @@ class ReuseTests(ReceiptFixture):
         with patch.object(preparation, "api", side_effect=api), \
                 patch.object(preparation, "pages", return_value=self.listed() if listed is None else listed):
             return preparation.find(REPOSITORY, source, self.plan, run_id=run_id,
-                                    fetch=lambda _: self.archive(self.record if record is None else record))
+                                    fetch=lambda artifact: (archives or {}).get(artifact) or self.archive(
+                                        self.record if record is None else record))
 
     def test_second_call_for_the_same_commit_and_tree_reuses_the_receipt(self):
         self.assertEqual(self.find(), self.record)
+
+    def test_a_damaged_newer_receipt_does_not_hide_the_intact_older_one(self):
+        output = io.BytesIO()
+        with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("receipt.json", json.dumps(self.record))
+        damaged = bytearray(output.getvalue())
+        # The compressed data follows the 30-byte local header and the file name. 0xFF is no valid block type.
+        damaged[30 + len("receipt.json")] = 0xFF
+        with self.assertRaises(zlib.error):
+            preparation.decode(bytes(damaged))
+        rows = [{**self.row, "id": 901}, self.row]
+        self.assertEqual(self.find(rows=rows, archives={901: bytes(damaged)}), self.record)
 
     def test_a_required_run_is_the_only_one_read(self):
         self.assertEqual(self.find(run_id=50), self.record)
