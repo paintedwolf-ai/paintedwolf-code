@@ -189,6 +189,7 @@ func assertAskManagedGitView(t *testing.T, bin string) {
 		tc.Source.ActiveRootID = "r1"
 		tc.Source.SourceWorkspaceKind = api.SourceWorkspaceKindWorker
 		tc.Identity.WorkerJobID = workerID
+		tc.Source.WorkerBranchID = workerID
 		tc.Source.WorkerBranchRoot = viewWorktree
 		tc.Source.BranchWorkspace = askWorkerBranch{}
 	}

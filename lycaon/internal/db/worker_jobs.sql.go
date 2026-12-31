@@ -10,6 +10,41 @@ import (
 	"database/sql"
 )
 
+const accountWorkerResultsFromSessionOrd = `-- name: AccountWorkerResultsFromSessionOrd :exec
+INSERT INTO worker_result_dispositions (result_id, worker_id, accounted_operation_id, accounted_at)
+SELECT r.result_id, r.worker_id, ?1, ?2
+FROM messages m
+JOIN worker_round_changes r ON r.job_id = json_extract(NULLIF(m.tool_result_json, ''), '$.dispatch.worker_id')
+JOIN worker_jobs j ON j.id = r.job_id AND j.parent_session_id = m.session_id
+LEFT JOIN worker_decisions d ON d.job_id = j.id
+WHERE m.session_id = ?3 AND m.ord >= ?4
+  AND r.settled_at IS NOT NULL AND r.result_id IS NOT NULL AND d.job_id IS NULL
+  AND NOT (r.file_result AND COALESCE(r.change_state, '') = '')
+ON CONFLICT (result_id) DO UPDATE SET
+    accounted_operation_id = excluded.accounted_operation_id,
+    accounted_at = excluded.accounted_at
+WHERE worker_result_dispositions.accounted_at IS NULL
+`
+
+type AccountWorkerResultsFromSessionOrdParams struct {
+	OperationID string         `json:"operation_id"`
+	AccountedAt sql.NullString `json:"accounted_at"`
+	SessionID   string         `json:"session_id"`
+	Ord         int64          `json:"ord"`
+}
+
+// A rewind that removes a round's dispatch also accounts for its result, so
+// nothing raises it again. An open decision or change still asks for an answer.
+func (q *Queries) AccountWorkerResultsFromSessionOrd(ctx context.Context, arg AccountWorkerResultsFromSessionOrdParams) error {
+	_, err := q.db.ExecContext(ctx, accountWorkerResultsFromSessionOrd,
+		arg.OperationID,
+		arg.AccountedAt,
+		arg.SessionID,
+		arg.Ord,
+	)
+	return err
+}
+
 const amendWorkerJobResult = `-- name: AmendWorkerJobResult :exec
 UPDATE worker_jobs SET result_json = ?
 WHERE id = ? AND status IN (
@@ -592,7 +627,8 @@ SELECT CAST(COALESCE(j.parent_session_id, '') AS TEXT) AS parent_session_id,
        CAST(COALESCE(j.child_session_id, '') AS TEXT) AS child_session_id,
        CAST(COALESCE(j.leg_id, '') AS TEXT) AS leg_id,
        CAST(COALESCE(j.delegation_id, '') AS TEXT) AS delegation_id,
-       CAST(COALESCE((SELECT r.ordinal FROM worker_rounds r WHERE r.job_id = j.id), 0) AS INTEGER) AS round
+       CAST(COALESCE((SELECT r.ordinal FROM worker_rounds r WHERE r.job_id = j.id), 0) AS INTEGER) AS round,
+       j.attempt
 FROM worker_jobs j
 WHERE j.id = ?
 `
@@ -603,6 +639,7 @@ type GetWorkerCompletionSubjectRow struct {
 	LegID           string `json:"leg_id"`
 	DelegationID    string `json:"delegation_id"`
 	Round           int64  `json:"round"`
+	Attempt         int64  `json:"attempt"`
 }
 
 func (q *Queries) GetWorkerCompletionSubject(ctx context.Context, id string) (GetWorkerCompletionSubjectRow, error) {
@@ -614,6 +651,7 @@ func (q *Queries) GetWorkerCompletionSubject(ctx context.Context, id string) (Ge
 		&i.LegID,
 		&i.DelegationID,
 		&i.Round,
+		&i.Attempt,
 	)
 	return i, err
 }

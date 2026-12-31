@@ -53,6 +53,10 @@ type evaluation struct {
 	waits       *executionWaits
 	limits      evaluationLimits
 	programName string
+	// position is the root command being run and directory the one the program
+	// started in; only the foreground writes them.
+	position  *resumePoint
+	directory string
 
 	mu           sync.Mutex
 	counters     map[string]int64

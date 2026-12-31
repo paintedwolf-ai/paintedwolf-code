@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/db"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -174,8 +173,8 @@ func TestHeldJobIsReportedOnlyWhileItWaitsForADecision(t *testing.T) {
 func TestSessionBridgeReleasesCycleOnlyAfterDeliveryAcknowledgement(t *testing.T) {
 	for _, status := range api.WorkerStatusTerminalValues() {
 		t.Run(string(status), func(t *testing.T) {
-			sessions := &proofCountSessions{shouldNudge: true}
-			bridge := &SessionOutcomeBridge{Workers: sessions, Loop: sessions, Results: sessions, State: sessions, Closure: sessions}
+			sessions := &proofCountSessions{}
+			bridge := &SessionOutcomeBridge{Workers: sessions, Results: sessions, Closure: sessions}
 			var err error
 			switch status {
 			case api.WorkerStatusComplete:
@@ -290,7 +289,6 @@ func (p *recordingCancellationProjection) Append(context.Context, string, worker
 type outcomeDeliveryProbe struct {
 	results  *workeroutcomes.Results
 	proofs   atomic.Int32
-	wakes    atomic.Int32
 	terminal atomic.Int32
 }
 
@@ -313,21 +311,6 @@ func (p *outcomeDeliveryProbe) RecordTerminalProof(context.Context, string, stri
 
 func (p *outcomeDeliveryProbe) Terminal(context.Context, string, string) {
 	p.terminal.Add(1)
-}
-
-func (p *outcomeDeliveryProbe) NudgeLegFinished(context.Context, string, time.Time, string, int, string, bool) {
-}
-
-func (p *outcomeDeliveryProbe) ShouldNudge(context.Context, string, string, string) bool {
-	return true
-}
-
-func (p *outcomeDeliveryProbe) AfterTerminal(context.Context, string, string, anchor.Envelope) {
-	p.wakes.Add(1)
-}
-
-func (p *outcomeDeliveryProbe) EnvelopeForTerminal(context.Context, string, string) anchor.Envelope {
-	return anchor.Envelope{}
 }
 
 func (p *outcomeDeliveryProbe) Arm(context.Context, string, string) {}
@@ -408,21 +391,19 @@ func TestDeliverOutcomeRetriesTransientTaskReadErrorOnce(t *testing.T) {
 			probe := &outcomeDeliveryProbe{results: results}
 			bridge := &SessionOutcomeBridge{
 				Workers: probe,
-				Loop:    probe,
 				Results: probe,
-				State:   probe,
 				Closure: probe,
 			}
 			delivery := NewOutcomeDelivery(q, q.reads, bridge)
 
-			// First attempt fails on task read: no card, no proof, no wake, outcome stays pending.
+			// First attempt fails on task read: no card, no proof, outcome stays pending.
 			err := delivery.deliver(ctx, task)
 			if !errors.Is(err, readErr) {
 				t.Fatalf("first deliverOutcome err = %v, want %v", err, readErr)
 			}
-			if summaries.cards.Load() != 0 || probe.proofs.Load() != 0 || probe.wakes.Load() != 0 {
-				t.Fatalf("failed read produced side effects: cards=%d proofs=%d wakes=%d",
-					summaries.cards.Load(), probe.proofs.Load(), probe.wakes.Load())
+			if summaries.cards.Load() != 0 || probe.proofs.Load() != 0 {
+				t.Fatalf("failed read produced side effects: cards=%d proofs=%d",
+					summaries.cards.Load(), probe.proofs.Load())
 			}
 			pending, err := q.reads.ListPendingOutcomes(ctx)
 			testutil.FailErr(t, "list pending after failed read", err)
@@ -430,17 +411,13 @@ func TestDeliverOutcomeRetriesTransientTaskReadErrorOnce(t *testing.T) {
 				t.Fatalf("pending outcomes after failed read = %+v, want [%s]", pending, task.ID)
 			}
 
-			// Second attempt succeeds: one card, one proof, expected wake count, and outcome acknowledged.
+			// Second attempt succeeds: one card, one proof, and outcome acknowledged.
 			if err := delivery.deliver(ctx, task); err != nil {
 				t.Fatalf("second deliverOutcome err = %v", err)
 			}
-			wantWakes := int32(1)
-			if status == api.WorkerStatusCanceled {
-				wantWakes = 0
-			}
-			if summaries.cards.Load() != 1 || probe.proofs.Load() != 1 || probe.wakes.Load() != wantWakes {
-				t.Fatalf("after recovery got cards=%d proofs=%d wakes=%d, want 1/1/%d",
-					summaries.cards.Load(), probe.proofs.Load(), probe.wakes.Load(), wantWakes)
+			if summaries.cards.Load() != 1 || probe.proofs.Load() != 1 {
+				t.Fatalf("after recovery got cards=%d proofs=%d, want 1/1",
+					summaries.cards.Load(), probe.proofs.Load())
 			}
 			pending, err = q.reads.ListPendingOutcomes(ctx)
 			testutil.FailErr(t, "list pending after recovery", err)
@@ -547,9 +524,7 @@ func TestDeliverOutcomeAbsentJobPreservesExistingBehavior(t *testing.T) {
 			probe := &outcomeDeliveryProbe{results: results}
 			bridge := &SessionOutcomeBridge{
 				Workers: probe,
-				Loop:    probe,
 				Results: probe,
-				State:   probe,
 				Closure: probe,
 			}
 
@@ -573,9 +548,9 @@ func TestDeliverOutcomeAbsentJobPreservesExistingBehavior(t *testing.T) {
 			if err != nil {
 				t.Fatalf("absent job bridge delivery err = %v, want nil", err)
 			}
-			if summaries.cards.Load() != 0 || probe.proofs.Load() != 0 || probe.wakes.Load() != 0 {
-				t.Fatalf("absent job produced side effects: cards=%d proofs=%d wakes=%d",
-					summaries.cards.Load(), probe.proofs.Load(), probe.wakes.Load())
+			if summaries.cards.Load() != 0 || probe.proofs.Load() != 0 {
+				t.Fatalf("absent job produced side effects: cards=%d proofs=%d",
+					summaries.cards.Load(), probe.proofs.Load())
 			}
 		})
 	}

@@ -1,7 +1,5 @@
 # Inform Binding. Anchor catalog is lifecycle SSOT.
 'on': process.refused
-selector:
-  surface: coordinator
 effect: inform
 render: coordinator-process-refused
 tier: builtin

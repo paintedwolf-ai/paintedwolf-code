@@ -250,17 +250,6 @@ func (q *Queries) CountRunningScans(ctx context.Context) (int64, error) {
 	return count, err
 }
 
-const countScanSessions = `-- name: CountScanSessions :one
-SELECT COUNT(*) FROM session_scan_bindings WHERE scan_id = ?
-`
-
-func (q *Queries) CountScanSessions(ctx context.Context, scanID string) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countScanSessions, scanID)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const deleteAssessmentScanBindings = `-- name: DeleteAssessmentScanBindings :exec
 DELETE FROM assessment_scan_bindings WHERE scan_id = ?
 `

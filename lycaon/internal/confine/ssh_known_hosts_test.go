@@ -187,3 +187,27 @@ func TestSSHRecoveryMergeStampAndMediatedKnownHostsFiles(t *testing.T) {
 		t.Fatalf("stamped SSHRecoveries/SucceededStages = %+v", stamped.Observation)
 	}
 }
+
+func TestGitTransportKeepsAttemptsWithoutBlamingAnAmbiguousEndpoint(t *testing.T) {
+	dial := GitTransportAttempt{Destination: "example.com:22", Stage: "dial", Outcome: GitTransportCauseDialFailed}
+	connected := GitTransportAttempt{Destination: dial.Destination, Stage: "dial", Outcome: GitTransportCauseEstablished}
+	denied := GitTransportAttempt{Destination: "other.example:22", Stage: "policy", Outcome: GitTransportCauseEndpointDenied}
+	for _, tc := range []struct {
+		attempts []GitTransportAttempt
+		status   int
+		cause    GitTransportCause
+		dest     string
+	}{
+		{[]GitTransportAttempt{dial, connected}, 0, GitTransportCauseEstablished, connected.Destination},
+		{[]GitTransportAttempt{dial, connected}, 128, GitTransportCauseUnknown, ""},
+		{[]GitTransportAttempt{connected, dial}, 128, GitTransportCauseUnknown, ""},
+		{[]GitTransportAttempt{denied, dial}, 128, GitTransportCauseUnknown, ""},
+		{[]GitTransportAttempt{dial, dial}, 128, GitTransportCauseDialFailed, dial.Destination},
+		{[]GitTransportAttempt{connected, connected}, 128, GitTransportCauseEstablished, ""},
+	} {
+		got := SummarizeGitTransport("exec", "git fetch", tc.status, tc.status != 0, "", "", "", "", 0, tc.attempts)
+		if got.Cause != tc.cause || got.Destination != tc.dest || len(got.Attempts) != len(tc.attempts) {
+			t.Errorf("summary %+v, want %q for %q", got, tc.cause, tc.dest)
+		}
+	}
+}

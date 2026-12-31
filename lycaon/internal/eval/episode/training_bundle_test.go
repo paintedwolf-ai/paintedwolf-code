@@ -37,7 +37,7 @@ func newBundleFixture(t *testing.T) bundleFixture {
 	testdbseed.InsertChildSession(t, database, "child", "root")
 	history := store.NewSQL(database)
 	history.SetDataDir(capture)
-	turn, err := history.Turns.BeginTurn(t.Context(), store.TurnStart{SessionID: "root", ProjectID: project, Origin: store.TurnOriginUser, InputJSON: "{}"})
+	turn, err := history.Turns.BeginTurn(t.Context(), store.TurnStart{SessionID: "root", ProjectID: project, Origin: store.TurnOriginUser, InputJSON: "{}", SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, history.DB(), "root", string(store.TurnOriginUser))}})
 	testutil.FailErr(t, "begin turn", err)
 	settled := map[string]string{}
 	for i, output := range []store.ModelOutput{

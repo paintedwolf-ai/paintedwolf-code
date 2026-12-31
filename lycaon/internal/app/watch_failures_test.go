@@ -10,7 +10,6 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator"
-	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/repochange"
@@ -147,10 +146,9 @@ func TestWhatIsHeldDoesNotGrowWithTheFailure(t *testing.T) {
 	}
 }
 
-// parentOfOneWorker is all that the bridge asks of a coordinator. It counts the wakes.
+// parentOfOneWorker is all that the bridge asks of a coordinator.
 type parentOfOneWorker struct {
-	task  workeroutcomes.SummaryInput
-	wakes int
+	task workeroutcomes.SummaryInput
 }
 
 func (p *parentOfOneWorker) TaskByID(context.Context, string) (workeroutcomes.SummaryInput, bool, error) {
@@ -166,70 +164,51 @@ func (*parentOfOneWorker) ProjectFailure(context.Context, workeroutcomes.Summary
 func (*parentOfOneWorker) RecordTerminalProof(context.Context, string, string, string) error {
 	return nil
 }
-func (*parentOfOneWorker) EnvelopeForTerminal(context.Context, string, string) anchor.Envelope {
-	return anchor.Envelope{}
-}
-func (*parentOfOneWorker) ShouldNudge(context.Context, string, string, string) bool { return true }
-func (*parentOfOneWorker) Arm(context.Context, string, string)                      {}
-func (*parentOfOneWorker) Terminal(context.Context, string, string)                 {}
-func (p *parentOfOneWorker) AfterTerminal(context.Context, string, string, anchor.Envelope) {
-	p.wakes++
-}
+func (*parentOfOneWorker) Arm(context.Context, string, string)      {}
+func (*parentOfOneWorker) Terminal(context.Context, string, string) {}
 
-// A worker's end reaches its coordinator once, by its watch or by a wake, whichever step of the store fails.
-func TestAWorkersEndIsToldOnceWhicheverStepFails(t *testing.T) {
-	for _, watched := range []bool{false, true} {
-		for _, fails := range []bool{false, true} {
-			t.Run(fmt.Sprintf("watched=%t/the worker fails=%t", watched, fails), func(t *testing.T) {
-				for nth := 0; ; nth++ {
-					var faults *testdbfixture.FailOnce
-					b, ws, owner, _ := newFailingWatchHost(t, func(database *db.Store) db.Handle {
-						faults = &testdbfixture.FailOnce{Handle: database}
-						return faults
-					})
-					var receipt watch.RegisterReceipt
-					if watched {
-						var err error
-						receipt, err = ws.Register(t.Context(), watch.RegisterRequest{
-							Owner: owner, Conditions: []awaitstore.Condition{{Kind: "next_worker_done", Handles: []string{failingJob}}},
-						})
-						testutil.FailErr(t, "register the watch", err)
-					}
-					parent := &parentOfOneWorker{task: workeroutcomes.SummaryInput{
-						JobID: failingJob, ParentSessionID: owner.SessionID, ChildSessionID: failingChild, ProjectID: owner.ProjectID,
-					}}
-					bridge := &worker.SessionOutcomeBridge{Workers: parent, Results: parent, State: parent, Closure: parent}
-					bindWorkerOutcomeWatches(b, bridge)
+// A worker's end matches the watch on it once, whichever step of the store fails.
+func TestAWorkersEndMatchesItsWatchOnceWhicheverStepFails(t *testing.T) {
+	for _, fails := range []bool{false, true} {
+		t.Run(fmt.Sprintf("the worker fails=%t", fails), func(t *testing.T) {
+			for nth := 0; ; nth++ {
+				var faults *testdbfixture.FailOnce
+				b, ws, owner, _ := newFailingWatchHost(t, func(database *db.Store) db.Handle {
+					faults = &testdbfixture.FailOnce{Handle: database}
+					return faults
+				})
+				receipt, err := ws.Register(t.Context(), watch.RegisterRequest{
+					Owner: owner, Conditions: []awaitstore.Condition{{Kind: "next_worker_done", Handles: []string{failingJob}}},
+				})
+				testutil.FailErr(t, "register the watch", err)
+				parent := &parentOfOneWorker{task: workeroutcomes.SummaryInput{
+					JobID: failingJob, ParentSessionID: owner.SessionID, ChildSessionID: failingChild, ProjectID: owner.ProjectID,
+				}}
+				bridge := &worker.SessionOutcomeBridge{Workers: parent, Results: parent, Closure: parent}
+				bindWorkerOutcomeWatches(b, bridge)
 
-					faults.ArmAny(nth)
-					deliver := func() error {
-						if fails {
-							return bridge.OnWorkerFailed(t.Context(), failingJob, errors.New("the worker failed"))
-						}
-						return bridge.OnWorkerComplete(t.Context(), failingJob, api.WorkerResult{Status: "complete"})
+				faults.ArmAny(nth)
+				deliver := func() error {
+					if fails {
+						return bridge.OnWorkerFailed(t.Context(), failingJob, errors.New("the worker failed"))
 					}
-					if deliver() != nil {
-						testutil.FailErr(t, "deliver the outcome again", deliver())
-					}
-					failed := faults.Fired()
-					faults.Disarm()
-					ws.AskAgain(t.Context())
-					told := parent.wakes
-					if watched {
-						view, err := ws.Inspect(t.Context(), owner, receipt.Handle)
-						testutil.FailErr(t, "inspect the watch", err)
-						if view.LatestMatch != nil {
-							told++
-						}
-					}
-					if told != 1 || watched && parent.wakes != 0 {
-						t.Errorf("with step %d failing the end was told %d times, %d by a wake", nth, told, parent.wakes)
-					}
-					if nth > 0 && !failed {
-						return
-					}
+					return bridge.OnWorkerComplete(t.Context(), failingJob, api.WorkerResult{Status: "complete"})
 				}
-			})
-		}
+				if deliver() != nil {
+					testutil.FailErr(t, "deliver the outcome again", deliver())
+				}
+				failed := faults.Fired()
+				faults.Disarm()
+				ws.AskAgain(t.Context())
+				view, err := ws.Inspect(t.Context(), owner, receipt.Handle)
+				testutil.FailErr(t, "inspect the watch", err)
+				if view.LatestMatch == nil || view.PendingMatches != 1 {
+					t.Errorf("with step %d failing the watch has %d matches", nth, view.PendingMatches)
+				}
+				if nth > 0 && !failed {
+					return
+				}
+			}
+		})
 	}
 }

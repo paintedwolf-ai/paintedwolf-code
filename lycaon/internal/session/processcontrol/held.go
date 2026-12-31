@@ -42,7 +42,7 @@ func (m *Service) recordHeldCall(ctx context.Context, sessionID, handle string) 
 		Report:       digest,
 	}
 	m.recordOrHold(ctx, sessionID, fact, func(ctx context.Context) error {
-		if _, err := m.recordReport(ctx, sessionID, fact, status.SettledAt, publishedAt, false); err != nil {
+		if err := m.recordReport(ctx, sessionID, 0, fact, status.SettledAt, publishedAt); err != nil {
 			return err
 		}
 		m.Held.MarkReported(sessionID, fact.Handle)
@@ -52,8 +52,10 @@ func (m *Service) recordHeldCall(ctx context.Context, sessionID, handle string) 
 
 // announceHeldCall tells the watches and waits on a held call that its report is stored.
 func (m *Service) announceHeldCall(ctx context.Context, sessionID, tool string, fact watch.ProcessCompletionFact, publishedAt time.Time, env anchor.Envelope) error {
-	if _, err := m.watches.RecordProcessCompletion(ctx, sessionID, fact); err != nil {
-		return err
+	if m.watches != nil {
+		if _, err := m.watches.RecordProcessDone(ctx, sessionID, fact); err != nil {
+			return err
+		}
 	}
 	observeProcessReportDelivery(sessionID, fact.Handle, fact.OccurrenceID, "held:"+fact.Handle, publishedAt)
 	awaitstore.EmitPhaseRecord(ctx, awaitstore.PhaseRecord{
@@ -64,7 +66,7 @@ func (m *Service) announceHeldCall(ctx context.Context, sessionID, tool string, 
 		Outcome:    string(fact.Outcome),
 		RecordedAt: publishedAt,
 	})
-	m.nudgeProcessWait(ctx, sessionID, fact.Handle, anchor.ProcessFinished, env)
+	m.nudgeProcessWait(ctx, sessionID, fact.Handle, env)
 	return nil
 }
 

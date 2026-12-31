@@ -311,7 +311,7 @@ func tellingPoller(q *SQLQueue) (*LocalWorkerPoller, *coordinatorView) {
 		Tasks: q.reads, Summaries: view, Proofs: view, WorkflowSource: view, Digests: workeroutcomes.NewDigests(),
 	})
 	return NewLocalWorkerPoller(q, q.reads, &countingStartExecutor{}, DefaultWorkersConfig(),
-		&SessionOutcomeBridge{Workers: sink, State: sink, Closure: sink, Results: results}), view
+		&SessionOutcomeBridge{Workers: sink, Closure: sink, Results: results}), view
 }
 
 // errorEntries counts the entries at error level that name id from now on.

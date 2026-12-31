@@ -33,6 +33,17 @@ func ProjectBranchDir(branchRoot, projectDir string) string {
 	return filepath.Join(strings.TrimSpace(branchRoot), ProjectKey(projectDir))
 }
 
+// BranchName identifies the folder shared by the jobs of one preparation.
+type BranchName string
+
+// BranchNameOf reads the branch identity from a recorded workspace address.
+func BranchNameOf(branchRoot string) BranchName {
+	if branchRoot = strings.TrimSpace(branchRoot); branchRoot == "" {
+		return ""
+	}
+	return BranchName(filepath.Base(filepath.Clean(branchRoot)))
+}
+
 // JobBranchDir returns the worker-branch root for a single write-worker job.
 func JobBranchDir(branchRoot, projectDir, jobID string) string {
 	return filepath.Join(ProjectBranchDir(branchRoot, projectDir), strings.TrimSpace(jobID))
