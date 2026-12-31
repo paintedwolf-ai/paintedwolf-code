@@ -96,9 +96,17 @@ func (tree *promotionTargets) observeTarget(qpath layeredfs.QualifiedPath) (Targ
 		if isAbsent(err) {
 			return TargetObservation{Path: qpath, target: qpath, Kind: layeredfs.EntryAbsent}, nil
 		}
+		if errors.Is(err, fs.ErrPermission) {
+			return hiddenTarget(qpath), nil
+		}
 		return TargetObservation{}, err
 	}
 	return observeEntry(root, qpath.Rel, info, qpath)
+}
+
+// hiddenTarget is the answer for a path in a folder that this user cannot enter.
+func hiddenTarget(qpath layeredfs.QualifiedPath) TargetObservation {
+	return TargetObservation{Path: qpath, target: qpath, Unreadable: true}
 }
 
 type entryReader interface {
