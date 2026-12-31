@@ -187,3 +187,20 @@ func TestDetectExtensionOutranksShebang(t *testing.T) {
 		t.Fatalf("grammar = %+v, want go", res.Grammar)
 	}
 }
+
+func TestGrammarForPathGitDotfiles(t *testing.T) {
+	for _, tc := range []struct {
+		path string
+		want string
+	}{
+		{".gitignore", "gitignore"},
+		{"sub/dir/.gitignore", "gitignore"},
+		{".gitattributes", "gitattributes"},
+		{"sub/dir/.gitattributes", "gitattributes"},
+	} {
+		entry := filekind.GrammarForPath(tc.path)
+		if entry == nil || entry.Name != tc.want {
+			t.Fatalf("GrammarForPath(%q) = %v, want %q", tc.path, entry, tc.want)
+		}
+	}
+}

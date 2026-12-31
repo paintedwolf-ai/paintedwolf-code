@@ -14,7 +14,7 @@ import (
 // analysisRules covers what the registered grammars do not: the regex and
 // line-format passes, and the declarations projected from a Result. Raise it
 // when one of them changes.
-const analysisRules = "3"
+const analysisRules = "4"
 
 // AnalysisVersion identifies everything that decides the analysis of given
 // source bytes: the rules here, the parser, and each registered grammar with
