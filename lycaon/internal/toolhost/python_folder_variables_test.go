@@ -244,9 +244,12 @@ func TestPythonRootScopeFollowsEachFrozenInvocation(t *testing.T) {
 	for _, tokens := range []sandbox.ScopeTokens{{Self: "a", Job: "*"}, {}, {Self: "..", Job: "b"}, {Self: "a", Job: "b"}, {Job: ".."}} {
 		ctx, err := b.WithToolProfileSnapshot(sandbox.WithScopeTokens(t.Context(), tokens), tc.ProfileID())
 		testutil.FailErr(t, "snapshot", err)
-		roots, _ := buildPythonRoots(ctx, b, tc, projectpaths.BuildPythonLayout(tc, true))
-		if len(roots) != 1 || roots[0].AdmitListLink == nil || roots[0].AdmitPath == nil {
+		roots, specs := buildPythonRoots(ctx, b, tc, projectpaths.BuildPythonLayout(tc, true))
+		if len(roots) != 1 || len(specs) != 1 || roots[0].AdmitListLink == nil || roots[0].AdmitPath == nil {
 			t.Fatalf("missing restricted Python root for tokens %+v", tokens)
+		}
+		if specs[0].Materialize != nil {
+			t.Fatalf("project root spec unexpectedly attached Materialize hook: %+v", specs[0])
 		}
 		for _, sub := range []string{"a", "b"} {
 			want := tokens.Self == sub || tokens.Job == sub
@@ -258,5 +261,23 @@ func TestPythonRootScopeFollowsEachFrozenInvocation(t *testing.T) {
 				t.Fatalf("tokens %+v path %s want %v, link=%v open=%v list=%v", tokens, file, want, entry, open, list)
 			}
 		}
+	}
+
+	// Retained output directory specs must attach the Materialize hook.
+	outDir := t.TempDir()
+	tcOut := tc
+	tcOut.Host.SessionOutputDir = outDir
+	_, outSpecs := buildPythonRoots(t.Context(), b, tcOut, projectpaths.BuildPythonLayout(tcOut, true))
+	var sawOutputSpec bool
+	for _, spec := range outSpecs {
+		if spec.ID == "output" || spec.Label == "output" || spec.Materialize != nil {
+			sawOutputSpec = true
+			if spec.Materialize == nil {
+				t.Fatalf("output root spec %+v missing Materialize hook", spec)
+			}
+		}
+	}
+	if !sawOutputSpec {
+		t.Fatalf("expected retained output root spec with Materialize hook in %+v", outSpecs)
 	}
 }
