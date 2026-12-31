@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -20,6 +21,7 @@ func TestWorkerMemoryLimitStopsRunawayAllocation(t *testing.T) {
 			fmt.Fprintf(os.Stderr, "applyWorkerMemoryLimit: %v\n", err)
 			os.Exit(2)
 		}
+		fmt.Fprintln(os.Stderr, "DOCEXT_LIMIT_INSTALLED")
 		buf := make([]byte, 512<<20)
 		for i := 0; i < len(buf); i += 4096 {
 			buf[i] = 1
@@ -28,8 +30,12 @@ func TestWorkerMemoryLimitStopsRunawayAllocation(t *testing.T) {
 	}
 	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestWorkerMemoryLimitStopsRunawayAllocation$")
 	cmd.Env = append(os.Environ(), "DOCEXT_MEMORY_LIMIT_HELPER=1")
-	if err := cmd.Run(); err == nil {
-		t.Fatal("a worker past its memory limit kept allocating")
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("a worker past its memory limit kept allocating\n%s", string(out))
+	}
+	if !strings.Contains(string(out), "DOCEXT_LIMIT_INSTALLED") {
+		t.Fatalf("worker failed before installing memory limit: %v\n%s", err, string(out))
 	}
 }
 

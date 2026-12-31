@@ -583,11 +583,13 @@ func TestCompactOversizedPreservesBoundedReadPagesInSession(t *testing.T) {
 
 	readPage := fmt.Sprintf(`{"mode":"content","path":"game.py","content":%q,"total_lines":454,"truncated":true,"receipt":{"tool":"read"}}`,
 		strings.Repeat("1|line of python code here\n", 400))
+	oversizedOutput := strings.Repeat("build log line with verbose compiler output and diagnostics\n", 1500)
 	if err := store.Transcript.AppendMessages(ctx, sess.ID,
 		api.Message{ID: "u1", Role: api.MessageRoleUser, Content: "run the game"},
 		api.Message{ID: "a1", Role: api.MessageRoleAssistant, Content: "Let me read the sources."},
 		api.Message{ID: "t1", Role: api.MessageRoleTool, Content: readPage},
 		api.Message{ID: "t2", Role: api.MessageRoleTool, Content: readPage},
+		api.Message{ID: "t3", Role: api.MessageRoleTool, Content: oversizedOutput},
 	); err != nil {
 		testutil.FailErr(t, "store.AppendMessages failed", err)
 	}
@@ -599,7 +601,15 @@ func TestCompactOversizedPreservesBoundedReadPagesInSession(t *testing.T) {
 
 	view := appliedView(t, mgr, store, sess.ID)
 	seen := make([]string, 0, 2)
+	compactedControl := false
 	for _, m := range view {
+		if m.ID == "t3" {
+			if m.CompactedChunk == nil {
+				t.Fatalf("positive-control oversized tool output t3 was not compacted")
+			}
+			compactedControl = true
+			continue
+		}
 		if m.ID != "t1" && m.ID != "t2" {
 			continue
 		}
@@ -610,6 +620,9 @@ func TestCompactOversizedPreservesBoundedReadPagesInSession(t *testing.T) {
 		if m.Content != readPage {
 			t.Fatalf("bounded read %s content mutated", m.ID)
 		}
+	}
+	if !compactedControl {
+		t.Fatal("positive-control oversized tool output t3 missing from applied view")
 	}
 	if len(seen) != 2 || seen[0] != "t1" || seen[1] != "t2" {
 		t.Fatalf("retained bounded read pages = %v, want [t1 t2]", seen)
