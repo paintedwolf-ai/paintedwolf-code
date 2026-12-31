@@ -15,6 +15,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/session/store/checkpointrefs"
 	"github.com/lycaon/lycaon/internal/sourceblob"
@@ -327,11 +328,12 @@ func (s *Store) persistTruncatedMarker(sessionID, anchorMessageID string) {
 	if !ok {
 		return
 	}
-	if err := os.MkdirAll(filepath.Dir(path), checkpointDirPerm); err != nil {
-		slog.Warn("create checkpoint truncated marker dir", "session_id", sessionID, "anchor_message_id", anchorMessageID, "err", err)
-		return
-	}
-	if err := os.WriteFile(path, []byte("1\n"), 0o600); err != nil {
+	if _, err := fseffect.Replace(fseffect.ReplaceRequest{
+		Location: fseffect.PathLocation(path),
+		Source:   strings.NewReader("1\n"),
+		Mode:     0o600,
+		DirMode:  checkpointDirPerm,
+	}); err != nil {
 		slog.Warn("write checkpoint truncated marker", "session_id", sessionID, "anchor_message_id", anchorMessageID, "err", err)
 	}
 }
