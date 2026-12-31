@@ -1,6 +1,7 @@
 import type { DenAppStateV1 } from "../../../shared/app-state-types.ts";
 import type {
   Message,
+  MessageContentPart,
   BlueprintSummary,
   QueueDraft,
   Session,
@@ -63,6 +64,18 @@ function parseSession(value: unknown): Session | null {
 
 const VALID_MESSAGE_ROLES = new Set<string>(Object.values(MESSAGE_ROLE));
 
+const OPTIONAL_PART_TEXT = [
+  "source", "media_type", "attachment_kind", "artifact_id", "blob_id", "path", "root_id",
+  "reference_kind", "hit_kind", "source_ref", "source_session_id",
+] as const satisfies readonly (keyof MessageContentPart)[];
+
+/** The transcript trims these fields while drawing, so one of another type would stop the whole chat. */
+function isPersistedMessagePart(value: unknown): value is MessageContentPart {
+  return isRecord(value) &&
+    typeof value.content === "string" &&
+    OPTIONAL_PART_TEXT.every((field) => value[field] === undefined || typeof value[field] === "string");
+}
+
 function isPersistedMessageRow(value: unknown): value is Message {
   if (!isRecord(value)) return false;
   if (typeof value.id !== "string" || !value.id.trim()) return false;
@@ -86,8 +99,8 @@ function isPersistedMessageRow(value: unknown): value is Message {
       return false;
     }
   }
-  if ("parts" in value && value.parts !== undefined) {
-    if (!Array.isArray(value.parts) || !value.parts.every(isRecord)) return false;
+  if (value.content_parts !== undefined) {
+    if (!Array.isArray(value.content_parts) || !value.content_parts.every(isPersistedMessagePart)) return false;
   }
   return true;
 }
