@@ -732,6 +732,7 @@ class NegativeCaseAndRehearsalGuardTests(unittest.TestCase):
             ):
                 with self.assertRaises(repository_installation.PackageManagerRefusal) as ctx:
                     repository_installation.apt(work / "apt-root", "https://example.invalid/deb", None, catalog, "pkg", "0.0.1")
+            self.assertEqual(ctx.exception.reason, "signature_refused")
             self.assertIn("NO_PUBKEY", ctx.exception.detail)
             self.assertIn("NO_PUBKEY", str(ctx.exception))
 
@@ -752,8 +753,31 @@ class NegativeCaseAndRehearsalGuardTests(unittest.TestCase):
             ):
                 with self.assertRaises(repository_installation.PackageManagerRefusal) as ctx:
                     repository_installation.dnf(work / "dnf-root", "https://example.invalid/mirrorlist", None, catalog, "pkg", "0.0.1")
+            self.assertEqual(ctx.exception.reason, "signature_refused")
             self.assertIn("Bad GPG signature", ctx.exception.detail)
             self.assertIn("Bad GPG signature", str(ctx.exception))
+
+        with self.subTest(case="rehearsal_refusal_requires_typed_reason"):
+            from scripts.rehearsal_refusal import RefusalError, require_refusal
+
+            detail = require_refusal(
+                lambda: (_ for _ in ()).throw(RefusalError("signature_refused", "bad sig")),
+                label="typed",
+                expected="signature_refused",
+            )
+            self.assertEqual(detail, "bad sig")
+            with self.assertRaises(ValueError):
+                require_refusal(
+                    lambda: (_ for _ in ()).throw(ValueError("signature_refused in untyped message")),
+                    label="untyped",
+                    expected="signature_refused",
+                )
+            with self.assertRaises(RefusalError):
+                require_refusal(
+                    lambda: (_ for _ in ()).throw(RefusalError("other_reason", "different")),
+                    label="wrong reason",
+                    expected="signature_refused",
+                )
 
     def test_repository_remote_refuses_receipt_without_required_cases_and_generations(self):
         complete_receipt = {

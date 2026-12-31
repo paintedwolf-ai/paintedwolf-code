@@ -501,9 +501,11 @@ digest_release_lock
                     if p1.poll() is not None and p2.poll() is not None:
                         break
                 self.assertTrue(holder_ready.exists(), "first waiter never acquired lock")
-                # Let the second waiter settle before releasing the first holder.
+                # Let the second waiter settle and verify contention (both waiters still alive while lock held).
                 probe = subprocess.Popen(["bash", "-c", "sleep 0.15"])
                 probe.wait()
+                self.assertIsNone(p1.poll(), "first waiter exited before release_holder")
+                self.assertIsNone(p2.poll(), "second waiter exited instead of contending for held lock")
                 lines_while_held = overlap_log.read_text().splitlines()
                 self.assertEqual(
                     len(lines_while_held),
@@ -549,6 +551,8 @@ touch "{holder_done}"
             self.assertTrue(holder_done.exists())
             child_pid = int(child_pid_file.read_text().strip())
             try:
+                # Verify the detached background child actually survived before and after second lock acquire.
+                os.kill(child_pid, 0)
                 second = f"""
 set -euo pipefail
 source "{SCRIPTS / 'digest-run-lock.sh'}"
@@ -561,6 +565,7 @@ digest_release_lock
                     0,
                     f"second process must acquire lock immediately after digest_release_lock: {res2.stderr}",
                 )
+                os.kill(child_pid, 0)
             finally:
                 with contextlib.suppress(ProcessLookupError):
                     os.kill(child_pid, 9)
@@ -607,6 +612,7 @@ exit 0
                 res_ref = subprocess.run(["bash", "-c", after_refused], capture_output=True, text=True)
                 self.assertEqual(res_ref.returncode, 0, res_ref.stderr)
                 self.assertIn("stderr-after-refused rc=1", res_ref.stderr)
+                self.assertIsNone(holder_proc.poll(), "lock holder exited before refused acquire finished")
 
 
 class UpgradeRehearseAndPrepareTests(unittest.TestCase):
@@ -670,6 +676,8 @@ fi
 echo "ENGINE_STILL_RUNNING=0"
 """)
             result = subprocess.run(["bash", str(harness)], capture_output=True, text=True)
+            self.assertTrue(pid_file.exists(), f"fake engine never booted before semantics check: {result.stdout + result.stderr}")
+            self.assertRegex(result.stdout, r"BOOT_RC=[1-9]\d*", result.stdout + result.stderr)
             self.assertNotIn("ENGINE_STILL_RUNNING=1", result.stdout, result.stdout + result.stderr)
             self.assertIn("ENGINE_STILL_RUNNING=0", result.stdout, result.stdout + result.stderr)
 
@@ -716,6 +724,11 @@ echo '{"app_version": "9.9.9", "schema_identity": {"revision": 99, "shape": "sha
                     text=True,
                 )
                 self.assertNotEqual(first.returncode, 0, "expected ledger write failure")
+                self.assertRegex(
+                    first.stderr.lower(),
+                    r"permission denied|read-only|released-baselines|cannot create",
+                    f"failed before ledger write stage: {first.stderr}",
+                )
             finally:
                 ledger_dir.chmod(0o755)
 
@@ -951,8 +964,18 @@ PATH="{fake_bin}:$PATH"
 {fn_text}
 assert_static "{target}"
 """
+            # Positive control: static binary (readelf exits 0 with no dynamic section) passes.
+            fake_readelf.write_text("#!/usr/bin/env bash\necho 'There is no dynamic section in this file.'\nexit 0\n")
+            fake_readelf.chmod(0o755)
+            ok = subprocess.run(["bash", "-c", harness], capture_output=True, text=True)
+            self.assertEqual(ok.returncode, 0, f"static binary should pass assert_static: {ok.stdout + ok.stderr}")
+
+            # Failure stage: non-zero readelf exit must fail assert_static.
+            fake_readelf.write_text("#!/usr/bin/env bash\necho 'readelf: Not an ELF file' >&2\nexit 1\n")
+            fake_readelf.chmod(0o755)
             result = subprocess.run(["bash", "-c", harness], capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0, "assert_static must fail when readelf exits non-zero")
+            self.assertIn("Not an ELF file", result.stderr)
 
     def test_coverage_check_does_not_round_up_below_minimum(self):
         # 6196 covered out of 10000 statements = 61.96% (< 62%), which `go tool cover -func` rounds to 62.0%.
@@ -965,6 +988,14 @@ assert_static "{target}"
             shutil.copy(SCRIPTS / "coverage-check.sh", repo / "scripts" / "coverage-check.sh")
             shutil.copy(SCRIPTS / "coverage_policy.py", repo / "scripts" / "coverage_policy.py")
             shutil.copy(SCRIPTS / "coverage-policy.json", repo / "scripts" / "coverage-policy.json")
+            (repo / "scripts" / "verification_lifecycle").mkdir(parents=True)
+            (repo / "scripts" / "verification_lifecycle" / "snib_coverage.py").write_text(
+                "import shutil, sys\n"
+                "args = sys.argv[1:]\n"
+                "base = args[args.index('--baseline') + 1]\n"
+                "out = args[args.index('--output') + 1]\n"
+                "shutil.copyfile(base, out)\n"
+            )
             (repo / "scripts" / "test-execution.py").write_text("import sys; sys.exit(0)\n")
             (repo / "scripts" / "coverage-packages.sh").write_text("#!/usr/bin/env bash\nexit 0\n")
             (repo / "scripts" / "go-test-digest.sh").write_text(
@@ -976,10 +1007,10 @@ for arg in "$@"; do
     -coverprofile=*) profile="${arg#-coverprofile=}" ;;
   esac
 done
-cat > "$profile" <<'PROF'
+cat > "$profile" <<PROF
 mode: set
-github.com/lycaon/lycaon/internal/a/a.go:1.1,2.1 6196 1
-github.com/lycaon/lycaon/internal/a/a.go:3.1,4.1 3804 0
+github.com/lycaon/lycaon/internal/a/a.go:1.1,2.1 ${COVERED_STMTS:-6196} 1
+github.com/lycaon/lycaon/internal/a/a.go:3.1,4.1 ${UNCOVERED_STMTS:-3804} 0
 PROF
 """
             )
@@ -996,6 +1027,17 @@ echo 'total:\t\t\t\t(statements)\t\t62.0%'
                 "PATH": f"{repo / 'bin'}:{os.environ.get('PATH', '')}",
                 "COVERAGE_MIN": "62",
             }
+            # Positive control: exact 62.00% meets the 62% floor.
+            ok_env = {**env, "COVERED_STMTS": "6200", "UNCOVERED_STMTS": "3800"}
+            ok = subprocess.run(
+                ["bash", str(repo / "scripts" / "coverage-check.sh")],
+                env=ok_env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(ok.returncode, 0, f"62.00% coverage must pass a 62% floor: {ok.stdout + ok.stderr}")
+
+            # 61.96% must fail specifically at the coverage floor check, not an earlier script stage.
             result = subprocess.run(
                 ["bash", str(repo / "scripts" / "coverage-check.sh")],
                 env=env,
@@ -1003,6 +1045,7 @@ echo 'total:\t\t\t\t(statements)\t\t62.0%'
                 text=True,
             )
             self.assertNotEqual(result.returncode, 0, "61.96% coverage must fail a 62% floor")
+            self.assertIn("61.96", result.stdout + result.stderr)
 
     def test_release_preflight_validates_recovery_signing_generation(self):
         with tempfile.TemporaryDirectory() as tmp:

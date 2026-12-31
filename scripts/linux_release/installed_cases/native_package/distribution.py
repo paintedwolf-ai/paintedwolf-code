@@ -24,7 +24,8 @@ from ...openpgp import ephemeral, keyring, run as gpg_run, selection
 from ...pacman_publication import configuration as pacman_configuration, publish as publish_pacman
 from ...pacman_repository import assemble as assemble_pacman
 from ...pacman_validation import admit as admit_pacman
-from ...repository_installation import apt as install_apt, dnf as install_dnf, restore_owner, serve
+from ...repository_installation import PackageManagerRefusal, apt as install_apt, dnf as install_dnf, restore_owner, serve
+from scripts.rehearsal_refusal import require_refusal
 from ...repository_remote import install as install_pacman
 from ...repository_setup import build as build_setup
 from ...repository_setup_admission import admit_setup
@@ -65,9 +66,9 @@ SIGNATURE_REFUSAL_TOKENS = (
     "key is not installed", "invalid or corrupted", "could not be verified", "untrusted",
 )
 TAMPER_REFUSAL_TOKENS = (
-    "hash sum mismatch", "checksum", "digest", "corrupted", "invalid", "signature",
-    "bad signature", "does not match", "size mismatch", "file has unexpected size",
-    "unexpected size", "failed to verify",
+    "hash sum mismatch", "checksum", "digest", "corrupted",
+    "does not match", "size mismatch", "file has unexpected size",
+    "unexpected size", "bad payload", "failed to verify",
 )
 UNAVAILABLE_REFUSAL_TOKENS = (
     "failed to fetch", "could not connect", "connection refused", "cannot download",
@@ -314,11 +315,20 @@ def _case_signature_and_tamper_refusal(family: str, work: Path) -> dict:
         if _installed_payload(valid_root) != "0.0.1":
             raise CaseFailed("authentic signed repository did not install 0.0.1 payload")
         # Real package manager must refuse the repository under a wrong key.
-        wrong_key_pkgmgr = _require_pkgmgr_refusal(
-            lambda: _install(family, work / "wrong-key-root", uri, certificate, wrong, "0.0.1", package),
-            SIGNATURE_REFUSAL_TOKENS,
-            "wrong-key package-manager install",
-        )
+        if family in {"deb", "rpm"}:
+            detail = require_refusal(
+                lambda: _install(family, work / "wrong-key-root", uri, certificate, wrong, "0.0.1", package),
+                label="wrong-key package-manager install",
+                expected="signature_refused",
+                caught=(PackageManagerRefusal,),
+            )
+            wrong_key_pkgmgr = {"matched_refusal": True, "reason": "signature_refused", "detail": detail}
+        else:
+            wrong_key_pkgmgr = _require_pkgmgr_refusal(
+                lambda: _install(family, work / "wrong-key-root", uri, certificate, wrong, "0.0.1", package),
+                SIGNATURE_REFUSAL_TOKENS,
+                "wrong-key package-manager install",
+            )
         # Real package manager must refuse a tampered served package object.
         served_pkg = _served_package_path(family, store, pub["generation"], arch, pkg_rel)
         if not served_pkg.is_file():
