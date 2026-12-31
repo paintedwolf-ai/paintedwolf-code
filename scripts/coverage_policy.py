@@ -164,36 +164,35 @@ def exempt_packages(go_dir=None, module=None, *, exempt_file=None, packages=None
 
 def read_go_coverprofile(path):
     """Read a Go coverprofile strictly: reject malformed/incomplete rows and non-normalized paths."""
-    profile_path = Path(path)
-    lines = profile_path.read_text(encoding="utf-8").splitlines()
-    if not lines or not lines[0].startswith("mode:"):
-        raise ValueError("coverage profile is missing its mode header")
     blocks = {}
-    for lineno, raw in enumerate(lines[1:], start=2):
-        line = raw.strip()
-        if not line:
-            continue
-        parts = line.split()
-        if len(parts) != 3:
-            raise ValueError(f"incomplete coverage profile row at line {lineno}: {raw!r}")
-        loc, stmts_raw, count_raw = parts
-        if ":" not in loc:
-            raise ValueError(f"malformed coverage location at line {lineno}: {loc!r}")
-        file_part, span_part = loc.rsplit(":", 1)
-        if (not file_part or "\\" in file_part or file_part.startswith("/") or file_part.endswith("/")
-                or "//" in file_part or any(seg in ("", ".", "..") for seg in file_part.split("/"))):
-            raise ValueError(f"non-normalized coverage path at line {lineno}: {file_part!r}")
-        if not re.fullmatch(r"\d+\.\d+,\d+\.\d+", span_part):
-            raise ValueError(f"malformed coverage span at line {lineno}: {span_part!r}")
-        try:
-            stmts = int(stmts_raw)
-            count = int(count_raw)
-        except ValueError as exc:
-            raise ValueError(f"non-integer statement/count at line {lineno}: {raw!r}") from exc
-        if stmts < 0 or count < 0:
-            raise ValueError(f"negative statement/count at line {lineno}: {raw!r}")
-        key = (loc, stmts)
-        blocks[key] = blocks.get(key, 0) + count
+    with Path(path).open(encoding="utf-8") as stream:
+        if not next(stream, "").startswith("mode:"):
+            raise ValueError("coverage profile is missing its mode header")
+        for lineno, raw in enumerate(stream, start=2):
+            line = raw.strip()
+            if not line:
+                continue
+            parts = line.split()
+            if len(parts) != 3:
+                raise ValueError(f"incomplete coverage profile row at line {lineno}: {line!r}")
+            loc, stmts_raw, count_raw = parts
+            if ":" not in loc:
+                raise ValueError(f"malformed coverage location at line {lineno}: {loc!r}")
+            file_part, span_part = loc.rsplit(":", 1)
+            if (not file_part or "\\" in file_part or file_part.startswith("/") or file_part.endswith("/")
+                    or "//" in file_part or any(seg in ("", ".", "..") for seg in file_part.split("/"))):
+                raise ValueError(f"non-normalized coverage path at line {lineno}: {file_part!r}")
+            if not re.fullmatch(r"\d+\.\d+,\d+\.\d+", span_part):
+                raise ValueError(f"malformed coverage span at line {lineno}: {span_part!r}")
+            try:
+                stmts = int(stmts_raw)
+                count = int(count_raw)
+            except ValueError as exc:
+                raise ValueError(f"non-integer statement/count at line {lineno}: {line!r}") from exc
+            if stmts < 0 or count < 0:
+                raise ValueError(f"negative statement/count at line {lineno}: {line!r}")
+            key = (loc, stmts)
+            blocks[key] = blocks.get(key, 0) + count
     if not blocks:
         raise ValueError("coverage profile contains no statement rows")
     return blocks
