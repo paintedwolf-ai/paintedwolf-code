@@ -12,6 +12,7 @@ const (
 	ReasonSettling               IncompleteReason = "settling"
 	ReasonUnrecordedHistory      IncompleteReason = "unrecorded_history"
 	ReasonShallowHistory         IncompleteReason = "shallow_history"
+	ReasonFileUnreadable         IncompleteReason = "file_unreadable"
 	ReasonLedgerUnavailable      IncompleteReason = "ledger_unavailable"
 	ReasonInventoryRevisionMoved IncompleteReason = "inventory_revision_moved"
 	ReasonBudget                 IncompleteReason = "budget"
@@ -37,6 +38,7 @@ var incompleteReasons = []IncompleteReason{
 	ReasonUnrecordedHistory,
 	ReasonShallowHistory,
 	ReasonLedgerUnavailable,
+	ReasonFileUnreadable,
 	ReasonInventoryRevisionMoved,
 	ReasonBudget,
 	ReasonWithheld,
@@ -45,6 +47,12 @@ var incompleteReasons = []IncompleteReason{
 	ReasonNotCompleted,
 	ReasonNotStarted,
 	ReasonWithheldKind,
+}
+
+// Passes reports whether the gap closes by itself, so that a later read can be
+// complete although no record changed.
+func (r IncompleteReason) Passes() bool {
+	return r == ReasonFileUnreadable || r == ReasonSettling || r == ReasonLedgerUnavailable || r == ReasonInventoryRevisionMoved
 }
 
 // Allows reports whether a relation with completeness rule c may report reason r.
@@ -58,7 +66,7 @@ func (c Completeness) Allows(r IncompleteReason) bool {
 	case RetainedBody:
 		return r == ReasonSettling || r == ReasonUnrecordedHistory || r == ReasonWithheld || r == ReasonNotRetained || r == ReasonUnreadable || r == ReasonNotCompleted || r == ReasonNotStarted
 	case LedgerWindow:
-		return r == ReasonSettling || r == ReasonUnrecordedHistory || r == ReasonLedgerUnavailable || r == ReasonWithheld || r == ReasonNotRetained
+		return r == ReasonFileUnreadable || r == ReasonSettling || r == ReasonUnrecordedHistory || r == ReasonLedgerUnavailable || r == ReasonWithheld || r == ReasonNotRetained
 	case GitHistory:
 		return r == ReasonShallowHistory || r == ReasonLedgerUnavailable
 	case InventoryRevision:

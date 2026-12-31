@@ -188,6 +188,20 @@ func LookupVisibilityBasisTx(ctx context.Context, tx *sql.Tx, sessionID, ledgerE
 	return visEpoch, visEpoch != "", nil
 }
 
+// VisibleBoundsTx returns the first number that a view still holds and the last
+// one it gave. The first is one past the last when the view holds no event.
+func VisibleBoundsTx(ctx context.Context, tx *sql.Tx, visibleEpoch string) (oldest, latest int64, err error) {
+	err = tx.QueryRowContext(ctx, `
+		SELECT COALESCE((SELECT MIN(seq) FROM event_log_visible_seq WHERE visible_epoch = v.visible_epoch), v.next_seq), v.next_seq - 1
+		FROM event_log_visibility_epochs v WHERE v.visible_epoch = ?`,
+		visibleEpoch,
+	).Scan(&oldest, &latest)
+	if err != nil {
+		return 0, 0, fmt.Errorf("read event bounds: %w", err)
+	}
+	return oldest, latest, nil
+}
+
 // AppendEventTx records one event in tx and numbers it in the views of every
 // session that may see it. Recording the same event again changes nothing, not
 // even its audience.

@@ -226,6 +226,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		return fmt.Errorf("blueprint worker plan tools: %w", err)
 	}
 	workerOps := &workerops.Service{
+		Coordination:     b.workerRuntime.Topology.Coordination,
 		Reader:           b.boards.WorkerReader(),
 		Agents:           prompts.AgentMutationCapable,
 		Accounted:        b.boards.ReleaseAccounted,
@@ -233,6 +234,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	}
 	taskDeps := taskToolDeps(b)
 	taskDeps.Reviews = workerOps
+	taskDeps.Coordination = workerOps.Coordination
 	b.sessions.Manager.Coordinator.Guards.SetTaskIdentityResolver(taskDeps.IdentityResolver())
 	b.sessions.Manager.Coordinator.Guards.SetAskInstructionCheck(workerOps.CheckAskInstruction)
 	if b.workflows != nil && b.workflows.Manager != nil {

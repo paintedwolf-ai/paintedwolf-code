@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"syscall"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -198,13 +199,14 @@ func checkoutFolder(path string) (os.FileInfo, error) {
 }
 
 type databaseViews struct {
-	workers  DatabaseWorkers
-	boundary *sandbox.Boundary
-	mu       sync.Mutex
-	views    map[string]databaseView
-	closed   bool
-	blocked  map[string]struct{} // chats whose database folder removal or name release is still open
-	unread   sync.Map            // chats whose saved database name has not been read since the engine started
+	committed atomic.Pointer[func(workspace.Commit)]
+	workers   DatabaseWorkers
+	boundary  *sandbox.Boundary
+	mu        sync.Mutex
+	views     map[string]databaseView
+	closed    bool
+	blocked   map[string]struct{} // chats whose database folder removal or name release is still open
+	unread    sync.Map            // chats whose saved database name has not been read since the engine started
 }
 
 type databaseClaims struct {
@@ -236,6 +238,10 @@ func (v *databaseViews) restore(ctx context.Context, r *project.SQLRegistry, pro
 	v.unread.Delete(name)
 	return nil
 }
+
+// OnDatabaseCommit sets the function told of each commit to a managed
+// database. It must not wait for a database.
+func (m *Service) OnDatabaseCommit(fn func(workspace.Commit)) { m.databaseViews.committed.Store(&fn) }
 
 type databaseView struct {
 	session   string
@@ -316,6 +322,11 @@ func (v *databaseViews) get(session, name, dir string, folders *scratch.Folders)
 		delete(v.views, name)
 	}
 	d := workspace.NewDirectory(dir, func() error { return folders.CreateDatabase(name) })
+	d.OnCommit(func(commit workspace.Commit) {
+		if fn := v.committed.Load(); fn != nil {
+			(*fn)(commit)
+		}
+	})
 	v.views[name] = databaseView{session: session, directory: d}
 	return d
 }

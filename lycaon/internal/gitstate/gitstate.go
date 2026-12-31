@@ -288,5 +288,5 @@ const StatusRenameLimit = "status.renameLimit=" + RenameLimit
 // StatusArgs keeps change discovery and review independent of repository
 // display preferences for renames, submodules and untracked files.
 func StatusArgs() []string {
-	return []string{"status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none", "--find-renames"}
+	return []string{"--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none", "--find-renames"}
 }

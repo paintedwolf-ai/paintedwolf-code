@@ -77,6 +77,8 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 		task = claimed
 	}
 	tctx.Source.ReadOnly = tctx.Source.ReadOnly || !task.EffectiveScope().IsWrite()
+	open := !task.Status.IsTerminal()
+	tctx.Host.CoordinationOpen = func(context.Context) (bool, error) { return open, nil }
 	tctx.Identity.WorkerJobID = task.ID
 	tctx.Identity.WorkerRecordID = strings.TrimSpace(task.WorkerRecordID)
 	tctx.Identity.WorkerLegID = strings.TrimSpace(task.LegID)

@@ -52,6 +52,16 @@ func (cs *CopyState) RecordRead(relation string) {
 	cs.nonPersistable[string(rel.Name)] = true
 }
 
+// HasNonPersistable reports whether this invocation read a protected relation.
+func (cs *CopyState) HasNonPersistable() bool {
+	if cs == nil {
+		return true
+	}
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	return len(cs.nonPersistable) != 0
+}
+
 // MarkUntrusted latches untrusted output marking for this invocation.
 func (cs *CopyState) MarkUntrusted() {
 	if cs == nil {

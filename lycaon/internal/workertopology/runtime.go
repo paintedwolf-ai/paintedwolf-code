@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"strings"
 	"sync"
 
@@ -18,9 +19,10 @@ import (
 
 // Runtime binds topology units to worker records and the queue.
 type Runtime struct {
-	Records *workerrecords.Store
-	Queue   worker.WorkerQueue
-	Tasks   worker.WorkerTasks
+	Coordination *workeradmission.Coordination
+	Records      *workerrecords.Store
+	Queue        worker.WorkerQueue
+	Tasks        worker.WorkerTasks
 
 	mu            sync.Mutex
 	batches       map[string]*orchestration.TopologyBatch

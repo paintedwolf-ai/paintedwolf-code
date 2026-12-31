@@ -84,6 +84,7 @@
       "$!",
       "jobs",
       "wait",
+      "subscribe",
       "kill",
       "bounded globstar"
     ],
@@ -1211,6 +1212,7 @@
     "source",
     "stat",
     "strings",
+    "subscribe",
     "summarize",
     "tac",
     "tail",

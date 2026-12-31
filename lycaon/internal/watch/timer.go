@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/hostzone"
 	"sort"
 	"strconv"
 	"strings"
@@ -68,11 +69,7 @@ func nextIntervalOccurrences(anchor, after time.Time, step time.Duration, count 
 }
 
 func loadConditionLocation(tz string) (*time.Location, error) {
-	tz = strings.TrimSpace(tz)
-	if tz == "" || strings.EqualFold(tz, "Local") {
-		return time.UTC, nil
-	}
-	return time.LoadLocation(tz)
+	return time.LoadLocation(hostzone.Resolve(tz))
 }
 
 func resolveTimerAtInstant(raw string, loc *time.Location) (time.Time, error) {

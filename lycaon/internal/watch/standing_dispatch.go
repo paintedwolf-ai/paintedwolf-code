@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/hostzone"
 	"slices"
 	"strings"
 	"time"
@@ -693,7 +694,7 @@ func lookupProjectDefaults(ctx context.Context, e *StandingEngine, roots []strin
 	if fn := e.callbacks().ProjectDefaults; fn != nil {
 		return fn(ctx, roots)
 	}
-	return "", "", "UTC"
+	return "", "", hostzone.Resolve("")
 }
 
 func emitStandingNotice(ctx context.Context, e *StandingEngine, projectID, watchID, watchName, code, reason string, clear bool) {

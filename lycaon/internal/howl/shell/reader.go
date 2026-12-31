@@ -89,7 +89,7 @@ func (r *Reader) Rollback() (err error) {
 	if r.s.store.autocommit() {
 		return r.s.store.leases["main"].Validate(r.ctx)
 	}
-	return r.s.statement(r.ctx, "ROLLBACK", []string{"ROLLBACK"})
+	return r.s.statement(r.ctx, "ROLLBACK", []string{"ROLLBACK"}, nil)
 }
 
 func (p Parameters) bind(plan *admit.Plan) ([]any, map[string]any, error) {
@@ -165,8 +165,16 @@ func (r *Reader) Execute(text string, params Parameters) (*Cursor, error) {
 	if r.s == nil || r.active != nil {
 		return nil, fail(Admission, "reader unavailable")
 	}
+	text, toks, err := r.statementText(text)
+	if err != nil {
+		return nil, err
+	}
+	return r.execute(text, toks, nil, params)
+}
+
+func (r *Reader) statementText(text string) (string, []string, error) {
 	if len(text) > sqlconn.MaxSQL {
-		return nil, fail(BudgetExceeded, "oversized SQL")
+		return "", nil, fail(BudgetExceeded, "oversized SQL")
 	}
 	// SQLite stops at the first terminator. Permit trailing SQLite space
 	// from multiline inputs without relaxing the single-statement check.
@@ -174,12 +182,16 @@ func (r *Reader) Execute(text string, params Parameters) (*Cursor, error) {
 	text = strings.TrimRight(text, " \t\n\f\r")
 	toks, _, err := sqlconn.Lex(r.s.store.c, text)
 	if err != nil || len(toks) == 0 {
-		return nil, fail(Syntax, "invalid SQL")
+		return "", nil, fail(Syntax, "invalid SQL")
 	}
 	switch admit.Fold(toks[0]) {
 	case ".", ";":
-		return nil, fail(Unsupported, "unsupported reader operation")
+		return "", nil, fail(Unsupported, "unsupported reader operation")
 	}
+	return text, toks, nil
+}
+
+func (r *Reader) execute(text string, toks []string, plan *admit.Plan, params Parameters) (*Cursor, error) {
 	cur := &Cursor{reader: r, broker: r.s.store.in.Broker, roots: []string{r.s.store.leases["main"].RootID}, ready: make(chan struct{}), next: make(chan struct{}), row: make(chan []any), stop: make(chan struct{}), done: make(chan struct{})}
 	r.active = cur
 	go func() {
@@ -188,7 +200,7 @@ func (r *Reader) Execute(text string, params Parameters) (*Cursor, error) {
 		s.reader = cur
 		s.params = params
 		defer func() { s.reader = nil; s.params = Parameters{}; s.bindings = nil; s.arguments = nil }()
-		cur.err = s.statement(r.ctx, text, toks)
+		cur.err = s.statement(r.ctx, text, toks, plan)
 		report(r.ctx, &cur.err)
 	}()
 	select {

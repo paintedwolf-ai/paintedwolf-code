@@ -102,7 +102,7 @@ func runOpenedSession(ctx context.Context, in Invocation, s *session, opts Optio
 
 var errQuit = errors.New("end of SQLite input")
 
-func (s *session) statement(ctx context.Context, text string, toks []string) error {
+func (s *session) statement(ctx context.Context, text string, toks []string, prepared *admit.Plan) error {
 	if len(toks) == 0 || len(toks) == 1 && toks[0] == ";" {
 		return nil
 	}
@@ -114,6 +114,9 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		return err
 	}
 	err := sqlconn.Meter(ctx, s.store.c, func(ctx context.Context) error {
+		if prepared != nil {
+			return s.executePlan(ctx, prepared)
+		}
 		switch admit.Fold(toks[0]) {
 		case "attach", "detach":
 			req, err := s.admitAttach(toks)
