@@ -123,10 +123,10 @@ class PlanningTests(unittest.TestCase):
                                          "  test:part:\n    internal: true\n  den:unqueued:\n    cmds: [true]\n")
             with self.assertRaisesRegex(ValueError, "what these targets hold: test:new$"):
                 planning.catalog()
-        self.assertEqual(planning.undeclared_targets(live), [])
+        self.assertEqual(planning.undeclared_targets(live, planning.TASKFILE.read_text()), [])
 
     def test_every_target_a_person_can_name_is_read_from_the_taskfile(self):
-        self.assertEqual(planning.taskfile_targets(),
+        self.assertEqual(planning.taskfile_targets(planning.TASKFILE.read_text()),
                          {name for name, task in workflows.taskfile().items()
                           if not (isinstance(task, dict) and task.get("internal"))})
 
