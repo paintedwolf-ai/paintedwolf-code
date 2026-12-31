@@ -56,7 +56,8 @@ func TestPatternBriefingWorkBoundIncludesDiscovery(t *testing.T) {
 			}
 			args := SummarizeRequest{Path: ".", Pattern: "Needle"}
 			var result SummarizeResponse
-			var totalFilesRead, totalBytesRead, totalMetadataRows int
+			var totalFilesRead, totalMetadataRows int
+			var totalBytesRead int64
 			for page := 0; page < size; page++ {
 				observed = summarize.Result{}
 				beforeCount := observedCount
