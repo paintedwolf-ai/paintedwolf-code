@@ -221,7 +221,7 @@ func (f *engineFixture) newLaneWorker() *laneWorker {
 // useRecords gives the engine the records that say whose workspace a round runs in.
 func (w *laneWorker) useRecords(records *workerrecords.Store) *worker.WorkerLanes {
 	lanes := &worker.WorkerLanes{
-		Lanes: workerlane.New(w.engine.Workspace, records), Records: records, State: workerlane.NewM14State(w.engine.Tasks),
+		Lanes: workerlane.New(w.engine.Workspace, records), Records: records, State: workerlane.NewM14State(w.engine.Tasks), Checkpoints: w.engine.Recovery,
 	}
 	w.engine.Queue.Branches.SetWorkerLanes(lanes)
 	return lanes
