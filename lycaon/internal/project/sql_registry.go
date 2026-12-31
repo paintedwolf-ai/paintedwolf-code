@@ -228,14 +228,7 @@ func (r *SQLRegistry) Get(ctx context.Context, id string) (*Project, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	p, err := r.loadProject(ctx, r.queries, id)
-	if err != nil {
-		return nil, err
-	}
-	if p.LeftoverDraft, err = r.inspectLeftoverDraft(ctx, p); err != nil {
-		return nil, err
-	}
-	return p, nil
+	return r.loadProject(ctx, r.queries, id)
 }
 
 func (r *SQLRegistry) GetForRemoval(ctx context.Context, id string) (*Project, error) {
