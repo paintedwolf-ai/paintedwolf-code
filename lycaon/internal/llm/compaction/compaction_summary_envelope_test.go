@@ -18,11 +18,13 @@ const validSummaryBody = `{"facts":["container exited 127","cargo is host-instal
 // A fenced object still parses: providers that cannot constrain decoding often
 // fence their JSON.
 func TestParseCompactionSummaryAcceptsFencedObject(t *testing.T) {
+	backtickBody := strings.Replace(validSummaryBody, "container", "container ```", 1)
 	for name, raw := range map[string]string{
-		"bare":            validSummaryBody,
-		"json fence":      "```json\n" + validSummaryBody + "\n```",
-		"bare fence":      "```\n" + validSummaryBody + "\n```",
-		"trailing spaces": "  \n" + validSummaryBody + "\n\n",
+		"bare":                     validSummaryBody,
+		"json fence":               "```json\n" + validSummaryBody + "\n```",
+		"bare fence":               "```\n" + validSummaryBody + "\n```",
+		"trailing spaces":          "  \n" + validSummaryBody + "\n\n",
+		"fenced literal backticks": "```json\n" + backtickBody + "\n```",
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, err := parseCompactionSummary(raw)
@@ -31,6 +33,9 @@ func TestParseCompactionSummaryAcceptsFencedObject(t *testing.T) {
 			}
 			if len(got.Facts) != 3 {
 				t.Fatalf("facts = %v", got.Facts)
+			}
+			if name == "fenced literal backticks" && got.Facts[0].Text != "container ``` exited 127" {
+				t.Fatalf("first fact = %q, want literal triple backticks preserved", got.Facts[0].Text)
 			}
 		})
 	}
