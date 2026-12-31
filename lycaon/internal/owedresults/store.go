@@ -263,6 +263,9 @@ func CloseShownTx(ctx context.Context, tx *sql.Tx, sessionID, messageID string, 
 	return err
 }
 
+// ErrUnread reports that every owed result there is to show could not be read.
+var ErrUnread = errors.New("owed results could not be read")
+
 // ErrSourceGone reports that the source of an owed result no longer exists, as
 // opposed to one that could not be read.
 var ErrSourceGone = errors.New("the source of an owed result no longer exists")

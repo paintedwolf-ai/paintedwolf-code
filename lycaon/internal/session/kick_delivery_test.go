@@ -361,7 +361,7 @@ func TestNextTurnShowsEveryEndedCommandInOneMessage(t *testing.T) {
 				}
 			}
 			if compose == aborted {
-				t.Fatalf("the interrupted turn's own guidance was kept: %t", compose)
+				t.Fatalf("the interrupted turn's own guidance was kept: %t; the request read:\n%+v", compose, rec.LastRequest().Messages)
 			}
 			if len(reports) != 1 {
 				t.Fatalf("ended commands reported in %d messages: %q", len(reports), reports)
