@@ -305,9 +305,11 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	)
 
 	// Witness for toolrejection.AsToolReject(*hitl.CreationError) -> SYSTEM_PATH_UNAVAILABLE.
-	blockerFile := filepath.Join(t.TempDir(), "not-a-dir")
-	testutil.FailErr(t, "write non-directory parent", os.WriteFile(blockerFile, []byte("x"), 0o600))
-	uncreatableTarget := filepath.Join(blockerFile, "child.txt")
+	lockedParent := filepath.Join(t.TempDir(), "locked-create")
+	testutil.FailErr(t, "mkdir locked-create", os.Mkdir(lockedParent, 0o755))
+	t.Cleanup(func() { _ = os.Chmod(lockedParent, 0o755) })
+	testutil.FailErr(t, "chmod locked-create 0555", os.Chmod(lockedParent, 0o555))
+	uncreatableTarget := filepath.Join(lockedParent, "child.txt")
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 	testutil.FailErr(t, "open approval store", err)
 	testutil.FailErr(t, "set balanced posture", store.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureBalanced}))
