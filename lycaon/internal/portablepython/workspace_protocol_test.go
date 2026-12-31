@@ -265,8 +265,9 @@ func TestWorkspaceExchangeBounds(t *testing.T) {
 	if got := reply(connect); got.Error != "" || got.Connection == "" || s.usage.Bytes == 0 || p.responses == 0 {
 		t.Fatalf("connect = %+v usage %+v", got, s.usage)
 	}
-	// Escaping makes each ampersand six bytes, so two names pass one reply.
-	wide := `{"action":"execute","connection":"` + s.connectionID + `","sql":"SELECT *, * FROM (SELECT 1 AS [` + strings.Repeat("&", 100000) + `])"}`
+	// Escaping makes each ampersand six bytes, so a statement within its own
+	// limit names columns that pass one reply.
+	wide := `{"action":"execute","connection":"` + s.connectionID + `","sql":"SELECT *, *, *, *, * FROM (SELECT 1 AS [` + strings.Repeat("&", 40000) + `])"}`
 	if got := reply([]byte(wide)); got.Error != pythoncatalog.DatabaseReplyLimit(workspaceResponse, false) || s.reader != nil {
 		t.Fatalf("over one reply = %.200q usage %+v", got.Error, s.usage)
 	}
