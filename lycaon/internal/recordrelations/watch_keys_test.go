@@ -11,16 +11,16 @@ import (
 func TestWatchKeysIdentifySiblingRows(t *testing.T) {
 	siblings := map[Name][]row{
 		"worker_rounds": {
-			WorkerRoundsRow{WorkerId: "w", Round: 1, Seq: 1},
-			WorkerRoundsRow{WorkerId: "w", Round: 1, Seq: 2},
-			WorkerRoundsRow{WorkerId: "w", Round: 2},
-			WorkerRoundsRow{WorkerId: "w", Round: 3},
-			WorkerRoundsRow{WorkerId: "other", Round: 1, Seq: 1},
+			WorkerRoundsRow{WorkerId: "w", Round: new(int64(1)), Seq: new(int64(1))},
+			WorkerRoundsRow{WorkerId: "w", Round: new(int64(1)), Seq: new(int64(2))},
+			WorkerRoundsRow{WorkerId: "w", Round: new(int64(2))},
+			WorkerRoundsRow{WorkerId: "w", Round: new(int64(3))},
+			WorkerRoundsRow{WorkerId: "other", Round: new(int64(1)), Seq: new(int64(1))},
 		},
 		"git_refs":           {GitRefsRow{Name: "1"}, GitRefsRow{Name: "2"}},
 		"git_status":         {GitStatusRow{Path: "1"}, GitStatusRow{Path: "2"}},
 		"observed_files":     {ObservedFilesRow{Path: "1"}, ObservedFilesRow{Path: "2"}},
-		"source_changes":     {SourceChangesRow{Epoch: "1", Seq: 1}, SourceChangesRow{Epoch: "2", Seq: 1}, SourceChangesRow{Epoch: "1", Seq: 2}},
+		"source_changes":     {SourceChangesRow{Epoch: "1", Seq: new(int64(1))}, SourceChangesRow{Epoch: "2", Seq: new(int64(1))}, SourceChangesRow{Epoch: "1", Seq: new(int64(2))}},
 		"workers":            {WorkersRow{WorkerId: "1"}, WorkersRow{WorkerId: "2"}},
 		"shared_findings":    {SharedFindingsRow{FindingId: "1"}, SharedFindingsRow{FindingId: "2"}},
 		"review_runs":        {ReviewRunsRow{RunId: "1"}, ReviewRunsRow{RunId: "2"}},
