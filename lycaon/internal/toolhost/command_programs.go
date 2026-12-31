@@ -26,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/gitcmd"
 	"github.com/lycaon/lycaon/internal/tools/native/hostenv"
 	"github.com/lycaon/lycaon/internal/tools/native/literal"
+	"github.com/lycaon/lycaon/internal/tools/native/managedwrite"
 	"github.com/lycaon/lycaon/internal/tools/native/mutation"
 	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
 	"github.com/lycaon/lycaon/internal/tools/native/query"
@@ -196,7 +197,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 		// Every sqlite3 of one command shares it: what one read, none may save.
 		owners.Natives[database] = databaseOperation(t.boundary, t.catalog, memory, paths, shell.NewCopyState(), records)
 		for _, name := range pathsText {
-			owners.Natives[name] = command.NativeOperation{Tool: name, SelectMode: func(ctx context.Context, argv commandprogram.Fields) (string, bool) {
+			owners.Natives[name] = command.NativeOperation{Tool: name, WritesReference: managedwrite.WritesReference, SelectMode: func(ctx context.Context, argv commandprogram.Fields) (string, bool) {
 				return textOwners.SelectMode(ctx, memory, argv)
 			}, Prepare: func(ctx context.Context, frame *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
 				request.Invocation.Scope.Directory = frame.Cwd().DisplayPath
@@ -260,7 +261,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 		}
 		for _, name := range queries {
 			tool, _ := queryOwners.Operation(name)
-			owners.Natives[name] = command.NativeOperation{Tool: tool, SelectMode: func(_ context.Context, argv commandprogram.Fields) (string, bool) {
+			owners.Natives[name] = command.NativeOperation{Tool: tool, WritesReference: managedwrite.WritesReference, SelectMode: func(_ context.Context, argv commandprogram.Fields) (string, bool) {
 				return queryOwners.SelectMode(argv)
 			}, Prepare: func(ctx context.Context, frame *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
 				prepared, err := queryOwners.Prepare(ctx, query.Program{Paths: frame}, request)
