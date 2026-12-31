@@ -753,12 +753,7 @@ components:
       - person
       - host
     WorkerMessageReadState:
-      type: string
-      description: Whether a message's complete body reached its recipient's model.
-      enum:
-      - read
-      - unread
-      - blocked
+      $ref: worker-message-read-state.generated.yaml#/components/schemas/WorkerMessageReadState
     WorkerMessageBlockReason:
       type: string
       description: Why a message could not be shown whole to its recipient.
@@ -767,11 +762,7 @@ components:
     WorkerReplyState:
       $ref: worker-reply-state.generated.yaml#/components/schemas/WorkerReplyState
     WorkerRoundStartedBy:
-      type: string
-      enum:
-      - dispatch
-      - instruction
-      - continuation
+      $ref: worker-round-started-by.generated.yaml#/components/schemas/WorkerRoundStartedBy
     WorkerRoundNextRefused:
       $ref: worker-round-next-refused.generated.yaml#/components/schemas/WorkerRoundNextRefused
     WorkerResultProvenance:

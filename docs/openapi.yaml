@@ -44520,6 +44520,7 @@ components:
             $ref: '#/components/schemas/WorkerTask'
     WorkerRoundStartedBy:
       type: string
+      description: What caused a worker round to start.
       enum:
         - dispatch
         - instruction
