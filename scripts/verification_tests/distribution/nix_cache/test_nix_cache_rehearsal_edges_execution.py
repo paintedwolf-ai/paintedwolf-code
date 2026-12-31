@@ -181,6 +181,11 @@ class NixCacheRehearsalEdges(unittest.TestCase):
             admission.derivation_projection(derivation_doc, closure, request)
         self.assertEqual(sys_err.exception.reason, "derivation-system-mismatch")
 
+        # A document without the output's derivation says nothing about its system.
+        with self.assertRaises(RefusalError) as missing_err:
+            admission.derivation_projection({"version": 4, "derivations": {}}, closure, request)
+        self.assertEqual(missing_err.exception.reason, "derivation-missing")
+
 
 if __name__ == "__main__":
     unittest.main()
