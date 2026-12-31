@@ -221,7 +221,11 @@ func (a realEditorAdapterRefusal) SaveForAgentLaunch(ctx context.Context, projec
 	saved, err := a.service.SaveForAgentLaunch(ctx, projectID, branch, editordoc.AgentCall{
 		SessionID: call.SessionID, Turn: call.Turn, ToolCallID: call.ToolCallID, ToolName: call.ToolName,
 	}, include)
-	return tools.EditorLaunchSave{Published: saved.Published}, err
+	launch := tools.EditorLaunchSave{}
+	for _, document := range saved.Unsaved {
+		launch.Unsaved = append(launch.Unsaved, tools.EditorUnsavedDocument{RootID: document.RootID, Path: document.Path, Cause: string(document.Cause)})
+	}
+	return launch, err
 }
 func (a realEditorAdapterRefusal) DirtyDocuments(context.Context, string, sourcebranch.ID) ([]tools.EditorDocumentPath, error) {
 	return nil, nil
