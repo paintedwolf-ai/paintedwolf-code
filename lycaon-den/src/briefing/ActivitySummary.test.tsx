@@ -135,6 +135,20 @@ describe("ActivitySummary", () => {
   });
 
 
+  it("offers the whole text without a resize observer", () => {
+    vi.stubGlobal("ResizeObserver", undefined);
+    vi.spyOn(window, "getComputedStyle").mockReturnValue({
+      getPropertyValue: () => "3", lineHeight: "20px",
+    } as unknown as CSSStyleDeclaration);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return { height: this.closest('[data-section="outcome"]') ? 100 : 20 } as DOMRect;
+    });
+    const view = render(() => <ActivitySummary state={{ kind: "ready", purpose: generated("Reads source."), change: generated("A long outcome."), recordId: "no-observer" }} running={false} onRetry={() => {}} />);
+    expect(view.queryByRole("button", { name: "Show all intent" })).toBeNull();
+    expect(view.getByRole("button", { name: "Show all outcome" })).toBeTruthy();
+    view.unmount();
+  });
+
   it("measures summary text only after it arrives", () => {
     const observe = vi.fn();
     const disconnect = vi.fn();
