@@ -102,9 +102,12 @@ func checkRestrictedPromotion(t *testing.T, mode os.FileMode, dirty, commit bool
 		(*f.changes)[0].Document.Draft != want || contributionCount(t, f, before.ID) != count+1 {
 		t.Fatalf("landed document = %+v, changes = %+v", stored, *f.changes)
 	}
-	if result.TextBefore.DocumentID != before.ID || result.TextBefore.Epoch != before.Epoch ||
-		result.TextAfter.DocumentID != stored.ID || result.TextAfter.Epoch != stored.Epoch {
-		t.Fatalf("staged text identity mismatch: before=%+v after=%+v", result.TextBefore, result.TextAfter)
+	// Store.Get leaves the epoch out; the saved replica holds it.
+	head, err := f.store.replicaHead(ctx, stored.ID)
+	testutil.FailErr(t, "read saved replica", err)
+	if result.TextBefore.DocumentID != before.ID || result.TextBefore.Epoch != head.Epoch ||
+		result.TextAfter.DocumentID != stored.ID || result.TextAfter.Epoch != head.Epoch {
+		t.Fatalf("staged text identity mismatch: before=%+v after=%+v, saved epoch %d", result.TextBefore, result.TextAfter, head.Epoch)
 	}
 	if gotBeforeLen := contiguousSpanLength(t, result.TextBefore.Spans); gotBeforeLen != uint32(len(before.Draft)) {
 		t.Fatalf("TextBefore spans cover %d chars, want %d (%q)", gotBeforeLen, len(before.Draft), before.Draft)
