@@ -446,6 +446,7 @@ func TestGoRootAndSubfolderMalformedSibling(t *testing.T) {
 				tc.prefix + "good.go":        "package p\nfunc F() int { return 1 }\nfunc g() int { return F() }\n",
 				tc.prefix + "good_test.go":   "package p\nfunc h() int { return F() }\n",
 				tc.prefix + "broken_test.go": "package p\nfunc F(\n",
+				"use/main.go":                "package use\nimport p \"sub\"\nfunc run() int { return p.F() }\n",
 			})
 			if got := anyStatus(t, c, fmt.Sprintf("SELECT count(*) FROM calls WHERE path='%sgood.go'", tc.prefix)); got != "1\n" {
 				t.Errorf("%s production calls beside a malformed test file = %q, want 1", tc.name, got)
@@ -455,6 +456,15 @@ func TestGoRootAndSubfolderMalformedSibling(t *testing.T) {
 			}
 			if got := anyStatus(t, c, fmt.Sprintf("SELECT path, reason FROM diagnostics WHERE relation='calls' AND path LIKE '%sgood%%'", tc.prefix)); got != tc.prefix+"good_test.go|incomplete_package\n" {
 				t.Errorf("%s call gaps beside a malformed test file = %q", tc.name, got)
+			}
+			if tc.prefix == "" {
+				return // Without a module file no other package can import the root.
+			}
+			if got := anyStatus(t, c, "SELECT COALESCE(target_path, ''), resolution FROM imports WHERE path='use/main.go'"); got != "sub/good.go|resolved\n" {
+				t.Errorf("import beside a malformed test file = %q, want sub/good.go|resolved", got)
+			}
+			if got := anyStatus(t, c, "SELECT count(*) FROM calls WHERE path='use/main.go'"); got != "1\n" {
+				t.Errorf("imported calls beside a malformed test file = %q, want 1", got)
 			}
 		})
 	}
