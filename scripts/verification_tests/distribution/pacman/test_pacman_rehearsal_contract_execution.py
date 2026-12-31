@@ -19,6 +19,7 @@ from scripts.linux_release import (
     repository_remote,
     repository_remote as pacman_installation,
 )
+from scripts.linux_release.native_package_records import PACMAN_FIXTURE_CASES
 from scripts.linux_release.r2_objects import ImmutableObjectConflict
 from scripts.linux_release.repository_remote import PacmanCommandFailure
 from scripts.release_storage import s3 as release_s3
@@ -139,7 +140,7 @@ class PacmanRehearsalContractTests(unittest.TestCase):
             "format_version": 1,
             "rehearsal": True,
             "application_qualified": False,
-            "cases": ["signed-database"],
+            "cases": [*PACMAN_FIXTURE_CASES],
             "generations": [{"version": "0.0.1"}],
         }).encode()
 
