@@ -166,7 +166,7 @@ func TestPythonYqOptionsMeanTheSameInPlace(t *testing.T) {
 			{"-y", "--slurpfile", "v", "values.json"}, {"-y", "--rawfile", "v", "values.json"}, {"-n", "-y"},
 		}},
 		"a.json": {"{\"b\": 3.10, \"a\": [\"x\", \"é\"]}\n", [][]string{
-			{"-c"}, {"-S"}, {"--tab"}, {"-a", "-c"}, {"-s", "-c"}, {"-s"}, {"-c", "-r"}, {"-c", "--indent", "3"}, {"-y"}, {"-Y"}, {"-n", "-c"},
+			{"-c"}, {"-S"}, {"--tab"}, {"-a", "-c"}, {"-s", "-c"}, {"-s"}, {"-c", "-r"}, {"-c", "--indent", "3"}, {"-n", "-c"},
 		}},
 	} {
 		for _, options := range of.options {
@@ -243,6 +243,13 @@ func TestPythonYqInPlaceKeepsTheFormat(t *testing.T) {
 	// One document does not become several.
 	h.write("a.json", files["a.json"])
 	h.exec("", "yq", "-i", "-c", ".a, .b", "a.json").refused(t, "two results", "JQ_EDIT_RESULT_COUNT")
+	// YAML is no sound content of a .json file, so its syntax check refuses it.
+	for _, option := range []string{"-y", "-Y"} {
+		h.exec("", "yq", "-i", option, ".", "a.json").refused(t, option+" a.json", "MUTATION_BROKE_PARSE")
+	}
+	if got := h.disk("a.json"); got != files["a.json"] {
+		t.Errorf("a refused edit left a.json as %q", got)
+	}
 	// -y converts a file whose values are all it holds.
 	h.write("plain.toml", "b = 0x1F\n[t]\na = \"x\"\n")
 	h.exec("", "yq", "-i", "-y", ".", "plain.toml").expect(t, "-y on TOML", "", 0)
