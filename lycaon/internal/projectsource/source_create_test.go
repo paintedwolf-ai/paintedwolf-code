@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/desktoptrash"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -263,6 +264,17 @@ func TestCreateRecoveryActsOnlyOnItsOwnEntry(t *testing.T) {
 		status  SourceMutationStatus
 		present bool
 	}{
+		{"folder of another writer", func(t *testing.T, _ *SourceMutationService, row *sourceMutationRow, path string) {
+			// The stop falls between the recorded publication and the rename.
+			entry := filepath.Join(row.Plan.StageAbs, "entry")
+			testutil.FailErr(t, "drop staged file", os.Remove(entry))
+			testutil.FailErr(t, "stage folder", os.Mkdir(entry, 0o755))
+			identity, err := fspath.EntryIdentity(entry)
+			testutil.FailErr(t, "identify staged folder", err)
+			row.Plan.EntryKind, row.Plan.EffectStarted = SourceEntryFolder, true
+			row.Plan.DestinationIdentity, row.Plan.PublicationMode = identity, uint32(os.ModeDir|0o755)
+			testutil.FailErr(t, "create their folder", os.Mkdir(path, 0o700))
+		}, SourceMutationFailed, true},
 		{"equal file of another writer", func(t *testing.T, _ *SourceMutationService, row *sourceMutationRow, path string) {
 			row.Plan.EffectStarted = true
 			testutil.FailErr(t, "write equal file", os.WriteFile(path, nil, 0o600))
@@ -295,6 +307,11 @@ func TestCreateRecoveryActsOnlyOnItsOwnEntry(t *testing.T) {
 			testutil.FailErr(t, "load settled create", err)
 			if _, err := os.Lstat(path); row.Status != tc.status || (err == nil) != tc.present {
 				t.Fatalf("status = %s (%v), want %s; entry present = %v, want %v", row.Status, row.Error, tc.status, err == nil, tc.present)
+			}
+			entries, err := os.ReadDir(root)
+			testutil.FailErr(t, "list root", err)
+			if len(entries) > 1 || (len(entries) == 1 && entries[0].Name() != "output") {
+				t.Fatalf("recovery left temporary entries: %v", entries)
 			}
 			history, err := restarted.History.State(t.Context(), p.ID)
 			testutil.FailErr(t, "read history", err)

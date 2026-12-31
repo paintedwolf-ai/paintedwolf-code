@@ -62,7 +62,7 @@ func (s *SourceMutationService) recoverOne(ctx context.Context, row *sourceMutat
 		return s.recoverAgentEffect(ctx, current)
 	}
 	if err := restoreSourcePublicationMode(&current.Plan); err != nil {
-		current.Status, current.Error = SourceMutationFailed, err.Error()
+		current.Status, current.Error = SourceMutationFailed, s.finishSourcePreparationFailure(ctx, current, err).Error()
 		return s.Journal.update(ctx, current)
 	}
 	if current.Status == SourceMutationPrepared && current.Plan.CrossVolume && current.Plan.HoldStarted && sourceMutationPathExists(current.Plan.HoldAbs) {
