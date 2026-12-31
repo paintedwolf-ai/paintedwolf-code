@@ -63,7 +63,7 @@ func needsQualifiers(t *testing.T, catalog sqlshape.CatalogView, relation record
 // A deterministic statement is admitted exactly when every relation it names
 // can be watched, and it then watches the inputs of each, wherever they stand.
 func TestAdmissionWatchesEveryRelationOfTheStatement(t *testing.T) {
-	f := newWatchReadFixture(t, oneRowReaders(false, nil), recordrelations.Kinds()...)
+	f := newWatchReadFixture(t, oneRowReaders(false, nil), everyRecordKind()...)
 	first := map[string]recordrelations.Relation{}
 	for _, relation := range subscribableRelations() {
 		if _, ok := first[f.operand(relation)]; !ok && !needsQualifiers(t, f.catalog, relation) {

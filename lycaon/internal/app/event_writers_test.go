@@ -394,7 +394,7 @@ func TestReplacedScanEndsForTheSessionThatAskedForIt(t *testing.T) {
 	asked, replacement := replaceScan(t, scans)
 	ended, err := scans.Runs.FinalizePendingFailure(ctx, replacement.ID, "SOURCE_UNAVAILABLE", "source unavailable")
 	testutil.FailErr(t, "end replacement", err)
-	if !ended {
+	if !ended.Won {
 		t.Fatal("replacement did not end")
 	}
 

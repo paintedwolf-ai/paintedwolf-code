@@ -18,14 +18,14 @@ import (
 // a loss, and a lost event is still found.
 func TestWithheldKindsNeitherHideNorInventALoss(t *testing.T) {
 	const examinedScans, scans = 2, 4
-	withoutWorkers := slices.DeleteFunc(recordrelations.Kinds(), func(kind recordrelations.Kind) bool {
+	withoutWorkers := slices.DeleteFunc(everyRecordKind(), func(kind recordrelations.Kind) bool {
 		return kind == recordrelations.CoordinationKind
 	})
 	for withheld, atStart := range map[string]struct{ first, then []recordrelations.Kind }{
-		"never":          {recordrelations.Kinds(), recordrelations.Kinds()},
+		"never":          {everyRecordKind(), everyRecordKind()},
 		"from the start": {withoutWorkers, withoutWorkers},
-		"meanwhile":      {recordrelations.Kinds(), withoutWorkers},
-		"at first":       {withoutWorkers, recordrelations.Kinds()},
+		"meanwhile":      {everyRecordKind(), withoutWorkers},
+		"at first":       {withoutWorkers, everyRecordKind()},
 	} {
 		for _, lost := range []struct {
 			name string
@@ -41,7 +41,7 @@ func TestWithheldKindsNeitherHideNorInventALoss(t *testing.T) {
 			{"all are gone before the look", examinedScans, scans},
 		} {
 			t.Run(withheld+"/"+lost.name, func(t *testing.T) {
-				f := newEventsFixture(t, noReaders)
+				f := newWatchReadFixture(t, noReaders, everyRecordKind()...)
 				f.tools.Host.BindRecordReadersForReach = newQuestionReadersBinder(f.store)
 				ctx, session := t.Context(), f.route.SessionID
 				testdbseed.InsertWorkerJob(t, f.store, "job-1", "worker-1")
