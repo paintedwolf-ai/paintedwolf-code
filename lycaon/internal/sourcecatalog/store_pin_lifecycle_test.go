@@ -144,8 +144,8 @@ func testTreeStoresOverLimitEvictsOnRelease(t *testing.T) {
 
 	rootA := setupSeededRoot(t, "a.txt")
 	rootB := setupSeededRoot(t, "b.txt")
-	settleIndexRoot(t, c, "pA", rootA)
 
+	// Nothing has read A, so no background work keeps it open besides the pin.
 	sA, releaseA, err := c.Trees.acquireIndexStore(t.Context(), "pA", rootA)
 	testutil.FailErr(t, "acquire index A", err)
 
@@ -172,6 +172,51 @@ func testTreeStoresOverLimitEvictsOnRelease(t *testing.T) {
 	sA.mu.Unlock()
 	if residentAfterRelease != 1 || !retiredA {
 		t.Fatalf("after releasing over-limit A: resident=%d retiredA=%t, want (1, true)", residentAfterRelease, retiredA)
+	}
+}
+
+// A store that background work or an overlay kept past the limit goes when that
+// ends, without another open.
+func TestTreeStoreOverLimitGoesWhenItsWorkEnds(t *testing.T) {
+	for name, use := range map[string]func(t *testing.T, s *indexStore) (end func()){
+		"checkpoint": func(t *testing.T, s *indexStore) func() {
+			held := make(chan struct{})
+			s.checkpoint.Schedule(t.Context(), func(context.Context) (bool, error) {
+				<-held
+				return false, nil
+			})
+			return func() { close(held) }
+		},
+		"overlay": func(t *testing.T, s *indexStore) func() {
+			overlay, err := newTreeOverlay(t.Context(), s)
+			testutil.FailErr(t, "open overlay", err)
+			return overlay.Close
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := New()
+			c.Trees.treeDir = t.TempDir()
+			c.Trees.limit = 1
+			t.Cleanup(func() { _ = c.Drain(context.Background()) })
+			rootA, rootB := setupSeededRoot(t, "a.txt"), setupSeededRoot(t, "b.txt")
+			sA, releaseA, err := c.Trees.acquireIndexStore(t.Context(), "pA", rootA)
+			testutil.FailErr(t, "acquire index A", err)
+			end := use(t, sA)
+			_, releaseB, err := c.Trees.acquireIndexStore(t.Context(), "pB", rootB)
+			testutil.FailErr(t, "acquire index B", err)
+			defer releaseB()
+			releaseA()
+			retired := func() bool {
+				sA.mu.Lock()
+				defer sA.mu.Unlock()
+				return sA.retired
+			}
+			if retired() {
+				t.Fatal("store A was retired in use")
+			}
+			end()
+			testutil.WaitFor(t, "store A retired", retired)
+		})
 	}
 }
 

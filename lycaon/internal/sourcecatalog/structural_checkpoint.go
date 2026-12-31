@@ -22,7 +22,9 @@ const structuralCheckpointInterval = 5 * time.Minute
 
 // Checkpoint scheduling owns its admission and cancellation independently of publication.
 type structuralCheckpoint struct {
-	mu             sync.Mutex
+	mu sync.Mutex
+	// ended runs after a run that was not drained.
+	ended          func()
 	cancel         context.CancelFunc
 	done           chan struct{}
 	pending        bool
@@ -70,8 +72,7 @@ func (s *structuralCheckpoint) run(ctx context.Context, write func(context.Conte
 	for {
 		s.mu.Lock()
 		if ctx.Err() != nil || !s.pending {
-			s.finishLocked()
-			s.mu.Unlock()
+			s.finish()
 			return
 		}
 		next := s.nextWrite
@@ -81,8 +82,7 @@ func (s *structuralCheckpoint) run(ctx context.Context, write func(context.Conte
 		case <-ctx.Done():
 			timer.Stop()
 			s.mu.Lock()
-			s.finishLocked()
-			s.mu.Unlock()
+			s.finish()
 			return
 		case <-timer.C:
 		case <-s.urgent:
@@ -101,10 +101,16 @@ func (s *structuralCheckpoint) run(ctx context.Context, write func(context.Conte
 	}
 }
 
-func (s *structuralCheckpoint) finishLocked() {
+// finish ends the run and unlocks s.
+func (s *structuralCheckpoint) finish() {
 	s.cancel()
 	close(s.done)
 	s.done, s.cancel = nil, nil
+	drained := s.drained
+	s.mu.Unlock()
+	if !drained && s.ended != nil {
+		s.ended()
+	}
 }
 
 // checkpointStructure writes the head when it is complete. An incomplete head
