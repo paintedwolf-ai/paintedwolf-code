@@ -143,9 +143,12 @@ func TestLiveFeedStreamDrillResume(t *testing.T) {
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
 	m = next.(*Model)
 
-	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("f")}) // f → live feed
+	_, enterCmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("f")}) // f → live feed
 	if m.level != levelLive || !m.follow {
 		t.Fatalf("f should open the live feed, got level=%v follow=%v", m.level, m.follow)
+	}
+	if enterCmd == nil {
+		t.Fatal("entering live feed must schedule a tick command")
 	}
 	if !strings.Contains(m.View(), "Live") {
 		t.Errorf("live header missing\n%s", m.View())
@@ -153,7 +156,10 @@ func TestLiveFeedStreamDrillResume(t *testing.T) {
 
 	// First appended record after attaching must stream immediately (read), without re-emitting pre-attach backlog (go).
 	appendLine(`{"session_id":"c","agent_type":"coordinator","iteration":2,"messages":[{"id":"u1","role":"user","content":"go"},{"id":"a1","role":"assistant","tool_calls":[{"name":"read","id":"r1"}]},{"id":"t1","role":"tool","content":"x"}]}`)
-	m.livePoll()
+	_, tickCmd := m.Update(tickMsg{})
+	if tickCmd == nil {
+		t.Fatal("tickMsg while following must reschedule the next tick")
+	}
 	if !strings.Contains(viewText(m), "read") {
 		t.Errorf("live feed should stream the first post-attach tool call (read)\n%s", viewText(m))
 	}
@@ -162,7 +168,10 @@ func TestLiveFeedStreamDrillResume(t *testing.T) {
 	}
 	// Next record adds a second tool call → also streams and becomes selectable for drill.
 	appendLine(`{"session_id":"c","agent_type":"coordinator","iteration":3,"messages":[{"id":"u1","role":"user","content":"go"},{"id":"a1","role":"assistant","tool_calls":[{"name":"read","id":"r1"}]},{"id":"t1","role":"tool","content":"x"},{"id":"a2","role":"assistant","tool_calls":[{"name":"grep","id":"g1"}]},{"id":"t2","role":"tool","content":"[grep#1] {\"matches\":[1,2]}"}]}`)
-	m.livePoll()
+	_, tickCmd = m.Update(tickMsg{})
+	if tickCmd == nil {
+		t.Fatal("second tickMsg while following must keep rescheduling ticks")
+	}
 	if !strings.Contains(viewText(m), "grep") {
 		t.Errorf("live feed should stream the new tool call\n%s", viewText(m))
 	}
@@ -194,6 +203,9 @@ func TestLiveFeedStreamDrillResume(t *testing.T) {
 	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("f")}) // f → stop
 	if m.follow || m.level == levelLive {
 		t.Errorf("f should exit the live feed, got level=%v follow=%v", m.level, m.follow)
+	}
+	if _, stoppedCmd := m.Update(tickMsg{}); stoppedCmd != nil {
+		t.Fatal("tickMsg after leaving live feed must not schedule another tick")
 	}
 }
 
@@ -847,5 +859,52 @@ func TestLiveCaptureSwitchClearsPriorCaptureEventsAndShowsNewFromStart(t *testin
 	}
 	if !sawPrompt || !sawReply {
 		t.Fatalf("new capture pre-switch events missing after switch: sawPrompt=%v sawReply=%v events=%+v", sawPrompt, sawReply, m.liveEvents)
+	}
+}
+
+func TestLiveWaitingReadsFirstCaptureFromStart(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	debug := filepath.Join(home, ".config", "paintedwolf", "debug")
+
+	m, err := New(logview.DefaultConfig(), "")
+	testutil.FailErr(t, "new model", err)
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
+	m = next.(*Model)
+
+	// Enter live mode while no capture exists yet.
+	_, enterCmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("f")})
+	if m.level != levelLive || !m.follow || m.liveDir != "" || enterCmd == nil {
+		t.Fatalf("waiting live state = level=%v follow=%v liveDir=%q cmd=%v", m.level, m.follow, m.liveDir, enterCmd != nil)
+	}
+
+	// Create the first capture with a newline-complete prompt and reply before the next tick.
+	dir1 := filepath.Join(debug, "sessions", "20260622T203500Z")
+	testutil.FailErr(t, "mkdir dir1", os.MkdirAll(dir1, 0o755))
+	testutil.FailErr(t, "write dir1 sessions", os.WriteFile(filepath.Join(dir1, "sessions.jsonl"),
+		[]byte(`{"session_id":"first-c","agent_type":"coordinator","task":"First live task"}`+"\n"), 0o600))
+	testutil.FailErr(t, "write dir1 llm", os.WriteFile(filepath.Join(dir1, "llm-requests.jsonl"),
+		[]byte(`{"session_id":"first-c","agent_type":"coordinator","iteration":1,"messages":[{"id":"u1","role":"user","content":"initial prompt"},{"id":"a1","role":"assistant","content":"initial reply"}]}`+"\n"), 0o600))
+	testutil.FailErr(t, "symlink dir1", os.Symlink(dir1, filepath.Join(debug, "latest")))
+
+	_, tickCmd := m.Update(tickMsg{})
+	if tickCmd == nil {
+		t.Fatal("tickMsg while waiting for first capture must keep rescheduling")
+	}
+	if m.liveDir != dir1 {
+		t.Fatalf("liveDir = %q, want %q", m.liveDir, dir1)
+	}
+	var sawPrompt, sawReply bool
+	for _, ev := range m.liveEvents {
+		if strings.Contains(ev.Summary, "initial prompt") {
+			sawPrompt = true
+		}
+		if strings.Contains(ev.Summary, "initial reply") {
+			sawReply = true
+		}
+	}
+	if !sawPrompt || !sawReply {
+		t.Fatalf("first capture created after entering live mode missed initial lines: sawPrompt=%v sawReply=%v events=%+v", sawPrompt, sawReply, m.liveEvents)
 	}
 }
