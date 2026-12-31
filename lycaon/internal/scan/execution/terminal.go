@@ -166,12 +166,22 @@ func (r *Runner) hostDataDir(ctx context.Context, job *api.CodeScan) string {
 	return project.PathKeyedHostDataDir(r.DataDir, job.CanonicalPath)
 }
 
+func (r *Runner) workerSource(ctx context.Context, job *api.CodeScan) (*scanbase.WorkerSource, error) {
+	if r == nil || r.reads == nil || job == nil {
+		return nil, nil
+	}
+	return r.reads.WorkerSource(ctx, job.ID)
+}
+
 func (r *Runner) notifyTerminal(ctx context.Context, job *api.CodeScan) {
-	if r == nil || r.OnTerminal == nil || job == nil || job.WorkerSource != nil {
+	if r == nil || r.OnTerminal == nil || job == nil {
 		return
 	}
 	callbackCtx, cancel := terminalCallbackContext(ctx)
 	defer cancel()
+	if worker, err := r.workerSource(callbackCtx, job); err != nil || worker != nil {
+		return
+	}
 	r.OnTerminal(callbackCtx, *job)
 }
 

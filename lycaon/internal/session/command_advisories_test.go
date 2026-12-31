@@ -36,7 +36,7 @@ func TestACOP01WriteLegGitWarningAnnotatesTheCommand(t *testing.T) {
 			t.Fatalf("offered=%v, warning:\n%s", offered, out)
 		}
 	}
-	if plain, _ := mgr.ToolPolicy.AfterTool(context.Background(), sess, "command", map[string]any{"command": "git status"}, output, 1, guidance.ToolResultFacts{}); plain != output {
+	if plain := mgr.ToolPolicy.AfterToolMessage(context.Background(), sess, "command", map[string]any{"command": "git status"}, output, 1, guidance.ToolResultFacts{}); plain != output {
 		t.Fatalf("a call with no miss was annotated: %q", plain)
 	}
 }
@@ -97,15 +97,17 @@ func TestLostVersionWarnsAfterAFailedProgram(t *testing.T) {
 
 func TestAnUnfinishedStashSaysHowToBringBackALostEntry(t *testing.T) {
 	mgr := newPostToolGuidanceManager(t)
-	sess := &api.Session{ID: "sess-stash-unfinished"}
-	const output, restore = `{"status":1}`, "external -- git stash store 1f7a7a472abf3dd9643fd615f6da379c4acb3e3a"
-	raised := guidance.ToolResultFacts{}.WithFeedback(policycode.GitStashUnfinished, map[string]any{
-		"git_stash_unfinished": true, "git_stash_drop": true, "git_stash_restore": []string{restore},
-	}, nil)
-	out, facts := mgr.ToolPolicy.AfterTool(t.Context(), sess, "command", map[string]any{"command": "git stash drop"}, output, 1, raised)
-	out += facts.HostNote
-	if !facts.HasCode(policycode.GitStashUnfinished) || !strings.Contains(out, restore) {
-		t.Fatalf("facts = %+v, out = %q", facts, out)
+	for _, unobserved := range []bool{false, true} {
+		sess := &api.Session{ID: "sess-stash-unfinished"}
+		const output, restore = `{"status":1}`, "external -- git stash store 1f7a7a472abf3dd9643fd615f6da379c4acb3e3a"
+		raised := guidance.ToolResultFacts{}.WithFeedback(policycode.GitStashUnfinished, map[string]any{
+			"git_stash_unfinished": true, "git_stash_drop": true, "git_stash_unobserved": unobserved, "git_stash_restore": []string{restore},
+		}, nil)
+		out, facts := mgr.ToolPolicy.AfterTool(t.Context(), sess, "command", map[string]any{"command": "git stash drop"}, output, 1, raised)
+		out += facts.HostNote
+		if !facts.HasCode(policycode.GitStashUnfinished) || !strings.Contains(out, restore) {
+			t.Fatalf("facts = %+v, out = %q", facts, out)
+		}
 	}
 }
 

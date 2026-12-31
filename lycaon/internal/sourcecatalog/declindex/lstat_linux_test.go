@@ -64,10 +64,7 @@ func TestLinuxRootLstat(t *testing.T) {
 		}
 	}
 
-	// Exported LstatInRoot and fallback walk must enforce the same no-parent-symlink guarantee.
-	if _, e := LstatInRoot(root, "parentlink/f"); !errors.Is(e, syscall.ELOOP) {
-		t.Errorf("LstatInRoot(parentlink/f): got %v, want ELOOP", e)
-	}
+	// Fallback walk must enforce the same no-parent-symlink guarantee.
 	o.fallback.Store(true)
 	fb, e := lstatInRoot(root, o, "sub/f")
 	testutil.FailErr(t, "fallback snapshot", e)
@@ -83,8 +80,8 @@ func TestLinuxRootLstat(t *testing.T) {
 	if _, e := lstatInRoot(root, o, "."); e != nil {
 		t.Errorf("lstatInRoot(.): got %v", e)
 	}
-	if _, e := LstatInRoot(nil, "sub/f"); !errors.Is(e, os.ErrInvalid) {
-		t.Errorf("LstatInRoot(nil): got %v, want ErrInvalid", e)
+	if _, e := lstatInRootWalk(nil, "sub/f"); !errors.Is(e, os.ErrInvalid) {
+		t.Errorf("lstatInRootWalk(nil): got %v, want ErrInvalid", e)
 	}
 	if sameRootFile(nil, fb) {
 		t.Error("sameRootFile(nil, fb) = true, want false")

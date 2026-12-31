@@ -2,6 +2,7 @@ package worktrees
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -377,9 +378,17 @@ func (inv *Inventory) matchAttachedRepository(ctx context.Context, projectID, co
 		return RepoSpec{}, false, err
 	}
 	commonCanon := canonicalPath(commonDir)
+	var unknown error
 	for _, root := range roots {
-		repo, ok := gitrepo.Discover(root.Path)
-		if !ok || repo.Root == "" || repo.RegistryDir == "" {
+		repo, err := gitrepo.Discover(root.Path)
+		if errors.Is(err, gitrepo.ErrNotRepository) {
+			continue
+		}
+		if err != nil {
+			unknown = err
+			continue
+		}
+		if repo.Root == "" || repo.RegistryDir == "" {
 			continue
 		}
 		if canonicalPath(repo.RegistryDir) != commonCanon {
@@ -391,7 +400,7 @@ func (inv *Inventory) matchAttachedRepository(ctx context.Context, projectID, co
 			return RepoSpec{ProjectID: projectID, RepoID: repoID, Toplevel: toplevel}, true, nil
 		}
 	}
-	return RepoSpec{}, false, nil
+	return RepoSpec{}, false, unknown
 }
 
 func (inv *Inventory) recordWitness(key repoKey, c Checkout) {

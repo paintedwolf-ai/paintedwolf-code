@@ -3,7 +3,6 @@ package orchestration_test
 import (
 	"context"
 	"errors"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
@@ -271,7 +270,7 @@ func TestOrchestratorMarkStageOnPipelineComplete(t *testing.T) {
 }
 
 func TestOrchestratorPauseRespectsAssertRunnable(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	rec := &recordingWorkers{order: make([]string, 0, 8)}
 	spy := &spyWorkflowRuns{}
 	orch, wfMgr, _, _, sqlDB, dir := newWorkflowOrchestrator(t, rec, spy)
@@ -313,11 +312,17 @@ func TestOrchestratorPauseRespectsAssertRunnable(t *testing.T) {
 			"workflow_version": "1.1.1",
 		},
 	})
-	if err == nil {
-		t.Fatal("expected paused workflow to block dispatch")
+	nr, ok := runstate.IsNotRunnable(err)
+	if !ok {
+		t.Fatalf("err = %v, want NotRunnableError", err)
 	}
-	if !strings.Contains(err.Error(), "paused") {
-		t.Fatalf("err = %v", err)
+	if nr.Status != api.WorkflowRunStatusPaused {
+		t.Fatalf("NotRunnableError.Status = %q, want %q", nr.Status, api.WorkflowRunStatusPaused)
+	}
+	paused, err := wfMgr.Store.Runs.Get(ctx, wfRun.ID)
+	testutil.FailErr(t, "read paused workflow", err)
+	if paused.Status != api.WorkflowRunStatusPaused {
+		t.Fatalf("workflow status = %q, want %q", paused.Status, api.WorkflowRunStatusPaused)
 	}
 }
 

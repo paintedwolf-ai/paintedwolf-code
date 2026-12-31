@@ -3,10 +3,11 @@ package summarize
 
 import (
 	"fmt"
-	"github.com/lycaon/lycaon/internal/tokenest"
 	"strings"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/tokenest"
+	"github.com/lycaon/lycaon/internal/tsparse"
 )
 
 // Caps is the summarize.yaml shape.
@@ -19,11 +20,11 @@ type Caps struct {
 
 // GatherCaps bounds how much material a single call pulls in.
 type GatherCaps struct {
-	FileReadBytes     int `yaml:"file_read_bytes"`
+	FileReadBytes     int `yaml:"-"`
 	MetadataNodes     int `yaml:"metadata_nodes"`
 	IndexWaitMs       int `yaml:"index_wait_ms"`
 	MaxBytes          int `yaml:"max_bytes"`
-	FileChunkBytes    int `yaml:"file_chunk_bytes"`
+	FileChunkBytes    int `yaml:"-"`
 	PatternPageFiles  int `yaml:"pattern_page_files"`
 	MaxFilesRead      int `yaml:"max_files_read"`
 	MaxListDepth      int `yaml:"max_list_depth"`
@@ -111,7 +112,7 @@ func LoadCaps() (Caps, error) {
 // normalize enforces positive bounds.
 func (c *Caps) normalize() {
 	if c.Gather.FileReadBytes <= 0 {
-		c.Gather.FileReadBytes = 1 << 20
+		c.Gather.FileReadBytes = tsparse.MaxAnalysisBytes
 	}
 	if c.Gather.MetadataNodes <= 0 {
 		c.Gather.MetadataNodes = 512
@@ -138,7 +139,7 @@ func (c *Caps) normalize() {
 		c.Gather.MaxBytes = 1
 	}
 	if c.Gather.FileChunkBytes <= 0 {
-		c.Gather.FileChunkBytes = 1 << 20
+		c.Gather.FileChunkBytes = tsparse.MaxAnalysisBytes
 	}
 	if c.Gather.PatternPageFiles <= 0 {
 		c.Gather.PatternPageFiles = 1

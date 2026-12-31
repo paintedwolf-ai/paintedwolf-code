@@ -8924,7 +8924,7 @@ type SearchIssue struct {
 	Limit    int               `json:"limit,omitempty"`
 	// Affected-item count for reasons that carry one (files_skipped, catalog_warming, catalog_incomplete, catalog_bounded, index_warming, symbol_budget, and result_limit from the symbol leg)
 	Count int `json:"count,omitempty"`
-	// Underlying failure for executor_error
+	// Underlying failure for executor_error; for files_skipped, up to 20 of the skipped files with what is wrong with each
 	Message string `json:"message,omitempty"`
 }
 
@@ -10351,7 +10351,7 @@ type SourceContributor struct {
 	WorkerID   string `json:"worker_id,omitempty"`
 }
 
-// SourceDefinitionCandidate One AST-confirmed declaration. Mentions never appear here.
+// SourceDefinitionCandidate One declaration. Mentions never appear here.
 type SourceDefinitionCandidate struct {
 	RootID string `json:"root_id"`
 	// Root-relative path of the declaring file
@@ -10363,23 +10363,26 @@ type SourceDefinitionCandidate struct {
 	Snippet string `json:"snippet"`
 }
 
-// SourceDefinitionRequest Resolve declarations for one identifier under the active root. Den
-// sends the word under the caret; the host narrows whole-word search
-// hits to AST-confirmed declarations. Empty symbol is a client no-op.
+// SourceDefinitionRequest The name at a place in a file. Its unsaved text counts when the file is
+// open. Without a line the answer is every declaration with
+// that name.
 type SourceDefinitionRequest struct {
-	// Walk dependency, build and nested checkout directories on demand for this request. Omitted means false.
+	// Also look for declarations with this name in dependency, build and nested checkout directories. Omitted means false.
 	IncludeDependencies bool `json:"include_dependencies,omitempty"`
-	// Pin resolution to one attached root (active root)
+	// Attached root of the file (active root)
 	RootID string `json:"root_id,omitempty"`
-	// Root-relative path of the buffer that issued the request
+	// Root-relative path of the file that holds the name
 	Path string `json:"path"`
-	// Identifier under the caret (client word grab)
+	// The name as the file spells it
 	Symbol string `json:"symbol"`
-	// 1-based caret line (ranking origin; optional)
+	// 1-based line of the name
 	Line int `json:"line,omitempty"`
+	// 1-based column of the name's first character, in UTF-16 units. Omitted takes the first occurrence on the line.
+	Column int `json:"column,omitempty"`
 }
 
-// SourceDefinitionResponse Ranked declaration candidates for go-to-definition. Zero candidates
+// SourceDefinitionResponse The declarations the name refers to. When the source does not decide
+// that, every declaration with the name, nearest first. Zero candidates
 // is a successful answer. truncated is true when caps, incomplete discovery,
 // read failures, or unavailable roots prevent an exhaustive lookup.
 type SourceDefinitionResponse struct {
@@ -13572,7 +13575,9 @@ type WorkflowEvent struct {
 	// applies the run from the stream rather than a refetch that races the
 	// `message` rows naming it. Absent on events that are not a run
 	// transition (persisted manifest, gate pending).
-	Run               *WorkflowRun          `json:"run,omitempty"`
+	Run *WorkflowRun `json:"run,omitempty"`
+	// The record of `workflow_run_id` cannot be read, so the event carries no run. What a client knows of the run is its last known state; an event with the run follows once it can be read.
+	RunUnread         bool                  `json:"run_unread,omitempty"`
 	PreviousPhase     string                `json:"previous_phase,omitempty"`
 	Phase             string                `json:"phase,omitempty"`
 	Status            string                `json:"status,omitempty"`
@@ -13767,7 +13772,9 @@ type WorkflowRunUi struct {
 	// Host-authorized document download after the workflow stored its enabled report and reached a terminal state: an accepted report completes the run, and one the host did not accept fails it with `REPORT_NOT_ACCEPTED`.
 	ReportAvailable bool `json:"report_available,omitempty"`
 	// The current phase is the workflow's last. A run rests here with status still "running" until the next advance finds no target, so a client that paints activity from the phase label must stop when this is true.
-	PhaseTerminal   bool             `json:"phase_terminal,omitempty"`
+	PhaseTerminal bool `json:"phase_terminal,omitempty"`
+	// The run waits because this part of its data cannot be read: its own state or its workers. Absent once a read works again. The run can be canceled meanwhile.
+	WaitsForUnread  string           `json:"waits_for_unread,omitempty"`
 	PlanRevisionAt  *time.Time       `json:"plan_revision_at,omitempty"`
 	PendingFeedback *PendingFeedback `json:"pending_feedback,omitempty"`
 	// Human-actor choice leaves on the current phase (manifest order). Coordinator-only edges are omitted. armed reflects optional when: readiness.

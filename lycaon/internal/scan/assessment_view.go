@@ -185,7 +185,14 @@ func deltaAssessmentComplete(required []string, scans []api.CodeScan) bool {
 // BuildAssessmentSummary aggregates member facts without reinterpreting their
 // typed run or coverage outcomes.
 func BuildAssessmentSummary(assessmentID string, scans []api.CodeScan) *api.BoardScanSummary {
-	if strings.TrimSpace(assessmentID) == "" || len(scans) == 0 {
+	if strings.TrimSpace(assessmentID) == "" {
+		return nil
+	}
+	return buildScanSummary(assessmentID, scans)
+}
+
+func buildScanSummary(assessmentID string, scans []api.CodeScan) *api.BoardScanSummary {
+	if len(scans) == 0 {
 		return nil
 	}
 	out := &api.BoardScanSummary{
@@ -214,7 +221,7 @@ func BuildAssessmentSummary(assessmentID string, scans []api.CodeScan) *api.Boar
 			out.StartedAt = &started
 		}
 		out.LongRunning = out.LongRunning || scan.LongRunning
-		if scan.FindingSetID != "" {
+		if len(scan.Findings) > 0 {
 			out.FindingsCount += len(scan.Findings)
 		} else {
 			out.FindingsCount += scan.FindingsCount
@@ -225,8 +232,8 @@ func BuildAssessmentSummary(assessmentID string, scans []api.CodeScan) *api.Boar
 			categorySet[category] = struct{}{}
 		}
 		statuses[scan.Status] = true
-		if out.Error == "" && scan.Error != "" {
-			out.Error = scan.Error
+		if out.Error == "" {
+			out.Error = strings.TrimSpace(scan.Error)
 		}
 		if scan.CoverageStatus == "" {
 			coverageMissing = true
@@ -244,11 +251,34 @@ func BuildAssessmentSummary(assessmentID string, scans []api.CodeScan) *api.Boar
 		out.Categories = append(out.Categories, category)
 	}
 	sort.Slice(out.Categories, func(i, j int) bool { return out.Categories[i] < out.Categories[j] })
-	out.FindingsByLevel = scanfindings.CountFindingsByLevel(findings)
-	out.FindingsByKind = CountFindingsByKind(findings)
-	out.UnmappedCount = CountUnmappedSAST(findings)
-	out.WarningSummary = SummarizeWarnings(warnings)
-	out.TopLocations = TopLocationsFromFindings(findings, boardTopLocationsStoreCap)
+	if len(findings) > 0 {
+		out.FindingsByLevel = scanfindings.CountFindingsByLevel(findings)
+		out.FindingsByKind = CountFindingsByKind(findings)
+		out.UnmappedCount = CountUnmappedSAST(findings)
+		out.TopLocations = TopLocationsFromFindings(findings, boardTopLocationsStoreCap)
+	} else if len(scans) == 1 {
+		rollup := BuildBoardRollup(&scans[0])
+		if rollup.HeadShort != "" {
+			out.HeadShort = rollup.HeadShort
+		}
+		if len(rollup.FindingsByLevel) > 0 {
+			out.FindingsByLevel = rollup.FindingsByLevel
+		}
+		if len(rollup.FindingsByKind) > 0 {
+			out.FindingsByKind = rollup.FindingsByKind
+		}
+		if rollup.UnmappedSAST > 0 {
+			out.UnmappedCount = rollup.UnmappedSAST
+		}
+		if len(rollup.TopLocations) > 0 {
+			out.TopLocations = rollup.TopLocations
+		}
+	}
+	if len(warnings) > 0 {
+		out.WarningSummary = SummarizeWarnings(warnings)
+	} else if len(scans) == 1 {
+		out.WarningSummary = scans[0].WarningSummary
+	}
 	return out
 }
 

@@ -82,6 +82,21 @@ func (r Resolver) ForRun(ctx context.Context, run *api.WorkflowRun) (workflowdef
 	return manifest, err
 }
 
+// Unusable checks the same condition at request admission and at the
+// revision we are about to end. Only ambient runs give way for a missing phase.
+func (r Resolver) Unusable(ctx context.Context, run *api.WorkflowRun) bool {
+	manifest, err := r.ForRun(ctx, run)
+	if err != nil {
+		return runstate.StoredDefinitionUnusable(err)
+	}
+	if !runstate.IsAmbientRun(run) {
+		return false
+	}
+	_, err = manifest.CurrentPhase(run)
+	var missing *workflowdef.PhaseMissingError
+	return errors.As(err, &missing)
+}
+
 func (r Resolver) ProjectDirForRun(ctx context.Context, run *api.WorkflowRun) string {
 	if run == nil {
 		return ""

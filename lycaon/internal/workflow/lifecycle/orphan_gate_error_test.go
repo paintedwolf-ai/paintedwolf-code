@@ -79,7 +79,7 @@ func TestReconcileOrphanedRunsProtectsOnLateGateReadErrorsAndControls(t *testing
 				WorkflowID:      "plan",
 				WorkflowVersion: "1.0.1",
 				Status:          api.WorkflowRunStatusRunning,
-				CurrentPhase:    "intake",
+				CurrentPhase:    "research",
 				Revision:        1,
 				CreatedAt:       old,
 				UpdatedAt:       old,

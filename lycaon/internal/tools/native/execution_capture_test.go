@@ -2,7 +2,6 @@ package native
 
 import (
 	"context"
-	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -28,7 +27,7 @@ func TestCaptureBufferAppendEnforcesLimitAndNonpositiveCap(t *testing.T) {
 	}
 }
 
-func TestReadOpenedWithMarksWriteDuringReadUnstable(t *testing.T) {
+func TestCaptureDoesNotReuseObservationAfterWrite(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "a.go")
@@ -45,29 +44,15 @@ func TestReadOpenedWithMarksWriteDuringReadUnstable(t *testing.T) {
 	file, err := os.Open(path)
 	testutil.FailErr(t, "open", err)
 
-	var got fspath.DiskReadProof
-	var observed bool
-	ctx := fspath.WithDiskReadObserver(t.Context(), func(proof fspath.DiskReadProof) {
-		got = proof
-		observed = true
-	})
-
-	data, release, err := revisions.readOpenedWith(ctx, tc, resolved, file, 1<<20, func(r io.Reader) ([]byte, func(), error) {
-		// Modify the open file on disk between obsBefore and obsAfter.
-		if writeErr := os.WriteFile(path, []byte("package p\nfunc A() {} // changed during read\n"), 0o600); writeErr != nil {
-			return nil, nil, writeErr
-		}
-		return revisions.readWholeInput(ctx, r, 1<<20, resolved.DisplayPath)
-	})
-	testutil.FailErr(t, "readOpenedWith", err)
+	floor := fspath.FileChangeFloor(file)
+	info, err := revisions.admitOpenedStat(t.Context(), tc, resolved, file)
+	testutil.FailErr(t, "admit", err)
+	proof := inventoryProof{floor: floor, seen: fspath.ObserveFile(info)}
+	testutil.FailErr(t, "replace content", os.WriteFile(path, []byte("package p\nfunc Changed() {}\n"), 0o600))
+	data, release, err := revisions.readAdmittedBytes(t.Context(), resolved, file, info, 1<<20, &proof)
+	testutil.FailErr(t, "read", err)
 	defer release()
-	if len(data) == 0 {
-		t.Fatal("expected non-empty bytes")
-	}
-	if !observed {
-		t.Fatal("expected DiskReadProof observer to be called")
-	}
-	if got.Stable || got.Settled {
-		t.Fatalf("expected unstable/unsettled proof after write during read, got %+v", got)
+	if len(data) == 0 || proof.seen.Known {
+		t.Fatalf("read %d bytes with observation %+v after a write", len(data), proof.seen)
 	}
 }

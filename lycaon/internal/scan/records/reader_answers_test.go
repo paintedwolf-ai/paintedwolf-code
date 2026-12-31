@@ -24,9 +24,8 @@ const answerRoot = "/repo/a"
 
 func answerScan(id, passID, scanner string, findings ...api.SecurityFinding) api.CodeScan {
 	return api.CodeScan{
-		ScanSource: api.ScanSource{SourceSnapshotID: "snap"},
-		ID:         id, AssessmentID: passID, CanonicalPath: answerRoot, ScannerID: scanner,
-		Status: api.CodeScanStatusComplete, CoverageStatus: api.ScanCoverageComplete,
+		ID: id, AssessmentID: passID, CanonicalPath: answerRoot, ScannerID: scanner,
+		Status: api.CodeScanStatusComplete, CoverageStatus: api.ScanCoverageComplete, SourceSnapshotID: "snap",
 		FindingsCount: len(findings), FindingsByLevel: scanfindings.CountFindingsByLevel(findings), Findings: findings,
 		CreatedAt: time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC),
 	}
@@ -336,13 +335,15 @@ func TestScanTotalsForPassWithoutFrozenRootStaysIncomplete(t *testing.T) {
 
 	finding := findingstest.Finding("r.high", api.FindingLevelHigh, "high finding", "a.go", 1)
 	testutil.FailErr(t, "insert scan", store.Runs.Insert(ctx, api.CodeScan{
-		ScanSource:           api.ScanSource{SourceSnapshotID: "snap-1", SourceCaptureQuality: "exact", SourceAdmissionMode: "scope"},
 		ID:                   "scan-unrooted",
 		CanonicalPath:        rootDir,
 		Categories:           []api.ScanCategory{api.ScanCategorySAST},
 		ScannerID:            "opengrep",
 		AssessmentID:         "pass-unrooted",
 		TargetKind:           api.ScanTargetFull,
+		SourceSnapshotID:     "snap-1",
+		SourceCaptureQuality: "exact",
+		SourceAdmissionMode:  "scope",
 		FingerprintScheme:    api.ScanFingerprintScheme,
 		ExecutionFingerprint: "exec-1",
 		Status:               api.CodeScanStatusPending,

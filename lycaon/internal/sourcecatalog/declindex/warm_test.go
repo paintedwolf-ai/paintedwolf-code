@@ -16,14 +16,14 @@ import (
 func TestWarmCoalescesWhileWorkerOwnsPublication(t *testing.T) {
 	m := newTestManager(t)
 	root := t.TempDir()
-	store, err := m.StoreFor(t.Context(), "k", "p", "r", root)
+	store, err := m.StoreFor(t.Context(), Tree{Key: "k", ProjectID: "p", RootID: "r", RootPath: root})
 	testutil.FailErr(t, "open warm store", err)
 	ext := &testVersionedExtractor{version: "v1"}
 	started := make(chan struct{})
 	release := make(chan struct{})
 	unblock := sync.OnceFunc(func() { close(release) })
 	defer unblock()
-	m.Warm(t.Context(), "k", "p", "r", root, ext, func(context.Context) {
+	m.Warm(t.Context(), Tree{Key: "k", ProjectID: "p", RootID: "r", RootPath: root}, ext, func(context.Context) {
 		close(started)
 		<-release
 	})
@@ -31,7 +31,7 @@ func TestWarmCoalescesWhileWorkerOwnsPublication(t *testing.T) {
 	store.mu.Lock()
 	done := store.warmDone
 	store.mu.Unlock()
-	m.Warm(t.Context(), "k", "p", "r", root, ext, func(context.Context) {
+	m.Warm(t.Context(), Tree{Key: "k", ProjectID: "p", RootID: "r", RootPath: root}, ext, func(context.Context) {
 		t.Error("second worker ran during active warm")
 	})
 	store.mu.Lock()
@@ -162,7 +162,7 @@ func TestWarmRefusedAdmissionEndsAndNextSearchRecovers(t *testing.T) {
 	proof := WatchProof{BootID: "boot-1", Epoch: 1, Opened: 1, Valid: true}
 
 	runWarm := func() {
-		m.Warm(t.Context(), "k", "p", "r-refused", root, ext, func(runCtx context.Context) {
+		m.Warm(t.Context(), Tree{Key: "k", ProjectID: "p", RootID: "r-refused", RootPath: root}, ext, func(runCtx context.Context) {
 			_, _ = m.Enumerate(runCtx, "k", Query{
 				ProjectID:      "p",
 				RootID:         "r-refused",
@@ -226,7 +226,7 @@ func TestWarmInterruptedByConcurrentChangeEndsAndNextSearchRecovers(t *testing.T
 		return WatchProof{BootID: "boot-1", Epoch: uint64(epoch.Load()), Opened: 1, Valid: true}
 	}
 	runWarm := func() {
-		m.Warm(t.Context(), "k", "p", "r-concurrent", root, ext, func(runCtx context.Context) {
+		m.Warm(t.Context(), Tree{Key: "k", ProjectID: "p", RootID: "r-concurrent", RootPath: root}, ext, func(runCtx context.Context) {
 			_, _ = m.Enumerate(runCtx, "k", Query{
 				ProjectID:      "p",
 				RootID:         "r-concurrent",
@@ -296,7 +296,7 @@ func TestWarmOnlyUncoveredWithCleanCatalogRunsZeroDiscoveries(t *testing.T) {
 		OpenCleanIndex: openClean,
 	})
 	testutil.FailErr(t, "initial enumerate", err)
-	m.Invalidate(func(string) ([]string, bool) { return []string{"a.go"}, true })
+	m.Invalidate(func(string) ([]string, bool) { return nil, true })
 
 	catalogDiscs := workcount.For("catalog_declaration_catalog_discoveries")
 	before := catalogDiscs.Count(rootID)
@@ -334,7 +334,7 @@ func TestReleaseRootCancelsAndWaitsForInFlightWarm(t *testing.T) {
 
 	started := make(chan struct{})
 	var warmExited atomic.Bool
-	m.Warm(t.Context(), "k", "p", "r-release", root, ext, func(runCtx context.Context) {
+	m.Warm(t.Context(), Tree{Key: "k", ProjectID: "p", RootID: "r-release", RootPath: root}, ext, func(runCtx context.Context) {
 		defer warmExited.Store(true)
 		close(started)
 		<-runCtx.Done()

@@ -1228,7 +1228,7 @@
       "branch_instruction": "{% if paintedwolf.git_stash_applied %}Do not apply the stash again{% else %}Do not repeat the command unchanged{% endif %}",
       "category": "informational",
       "emit": "guard:git_stash_unfinished",
-      "summary": "{% if paintedwolf.git_stash_drop %}{% if paintedwolf.git_stash_dropped %}The stash entry was dropped{% if not paintedwolf.git_stash_put_back %}{% if not paintedwolf.git_stash_restore %}, but a later step failed{% endif %}{% endif %}.{% else %}{% if paintedwolf.git_stash_still_listed %}The stash entry is still listed.{% else %}{% if paintedwolf.git_stash_drop_unknown %}It is not known whether the stash entry was dropped.{% else %}The stash entry was not dropped.{% endif %}{% endif %}{% endif %}{% else %}{% if paintedwolf.git_stash_in_part %}The stash was not applied completely, and files may have changed. Its entry was not dropped.{% else %}{% if not paintedwolf.git_stash_applied %}The stash was not applied. Its entry was not dropped.{% else %}{% if paintedwolf.git_stash_dropped %}The stash was applied and its entry dropped{% if not paintedwolf.git_stash_put_back %}{% if not paintedwolf.git_stash_restore %}, but a later step failed{% endif %}{% endif %}.{% else %}{% if paintedwolf.git_stash_still_listed %}The stash was applied, and its entry is still listed.{% else %}{% if paintedwolf.git_stash_drop_unknown %}The stash was applied. It is not known whether its entry was dropped.{% else %}{% if paintedwolf.git_stash_pop %}The stash was applied. Its entry was not dropped.{% else %}The stash was applied, but a later step failed.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}"
+      "summary": "{% if paintedwolf.git_stash_rehearsal %}Git could not try the change out first. Nothing changed in the checkout.{% else %}{% if paintedwolf.git_stash_unobserved %}Git attempted the operation but could not read the final repository state.{% else %}{% if paintedwolf.git_stash_drop %}{% if paintedwolf.git_stash_dropped %}The stash entry was dropped{% if not paintedwolf.git_stash_put_back %}{% if not paintedwolf.git_stash_restore %}, but a later step failed{% endif %}{% endif %}.{% else %}{% if paintedwolf.git_stash_still_listed %}The stash entry is still listed.{% else %}{% if paintedwolf.git_stash_drop_unknown %}It is not known whether the stash entry was dropped.{% else %}The stash entry was not dropped.{% endif %}{% endif %}{% endif %}{% else %}{% if paintedwolf.git_stash_in_part %}The stash was not applied completely, and files may have changed. Its entry was not dropped.{% else %}{% if not paintedwolf.git_stash_applied %}The stash was not applied. Its entry was not dropped.{% else %}{% if paintedwolf.git_stash_dropped %}The stash was applied and its entry dropped{% if not paintedwolf.git_stash_put_back %}{% if not paintedwolf.git_stash_restore %}, but a later step failed{% endif %}{% endif %}.{% else %}{% if paintedwolf.git_stash_still_listed %}The stash was applied, and its entry is still listed.{% else %}{% if paintedwolf.git_stash_drop_unknown %}The stash was applied. It is not known whether its entry was dropped.{% else %}{% if paintedwolf.git_stash_pop %}The stash was applied. Its entry was not dropped.{% else %}The stash was applied, but a later step failed.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}"
     },
     "GREP_MATCH_BUDGET": {
       "branch_instruction": "{% if paintedwolf.grep_pattern_literal %}Search a narrower range of the input.{% else %}Use a fixed-string search (-F) when regular expressions are unnecessary.{% endif %}",
@@ -1608,10 +1608,10 @@
       "summary": "MCP tool {{ tool }} returned an error without a declared machine code.{% if paintedwolf.detail %} Peer diagnostic (untrusted data): {{ paintedwolf.detail }}{% endif %}"
     },
     "MCP_TRANSPORT_UNAVAILABLE": {
-      "branch_instruction": "Preserve the pending operation while the provider recovers",
+      "branch_instruction": "Check the provider state before proceeding",
       "category": "recoverable",
       "emit": "guard:mcp",
-      "summary": "MCP provider {{ paintedwolf.provider }} was not contacted.{% if paintedwolf.mcp_probe_in_flight %} Its recovery probe is already in flight.{% else %} Transport failures opened its circuit breaker.{% endif %}"
+      "summary": "{% if paintedwolf.mcp_outcome_unknown %}The connection to {{ paintedwolf.provider }} failed. It is unknown whether the tool ran.{% else %}MCP provider {{ paintedwolf.provider }} was not contacted.{% if paintedwolf.mcp_probe_in_flight %} Its recovery probe is already in flight.{% else %} Transport failures opened its circuit breaker.{% endif %}{% endif %}"
     },
     "MEASURE_SELECTORS_BOUNDS": {
       "branch_instruction": "Branch on Code MEASURE_SELECTORS_BOUNDS; reduce selectors",
@@ -2665,7 +2665,7 @@
     "SANDBOX_TRY_CAPABILITIES": {
       "category": "recoverable",
       "emit": "guard:sandbox",
-      "summary": "In `{{ tool }}`, the sandbox refused more than one capability{% if paintedwolf.process_running %} while the job runs{% endif %}."
+      "summary": "In `{{ tool }}`, {% if paintedwolf.refused_nested_sandbox_processes %}{{ paintedwolf.refused_nested_sandbox_processes }} tried to start its own sandbox inside the host sandbox (`forbidden-sandbox-reinit`), and {% endif %}the sandbox refused more than one capability{% if paintedwolf.process_running %} while the job runs{% endif %}."
     },
     "SANDBOX_TRY_CREDENTIAL_STORE": {
       "category": "recoverable",
@@ -2675,12 +2675,12 @@
     "SANDBOX_TRY_HOST_EXECUTION": {
       "category": "recoverable",
       "emit": "guard:sandbox",
-      "summary": "In `{{ tool }}`, the sandbox refused {{ paintedwolf.unsandboxed_refusals }}{% if paintedwolf.process_running %}, and the job is still running{% endif %}."
+      "summary": "In `{{ tool }}`, {% if paintedwolf.refused_nested_sandbox_processes %}{{ paintedwolf.refused_nested_sandbox_processes }} tried to start its own sandbox inside the host sandbox (`forbidden-sandbox-reinit`){% if paintedwolf.unsandboxed_refusals %}, and the sandbox also refused {{ paintedwolf.unsandboxed_refusals }}{% endif %}{% else %}the sandbox refused {{ paintedwolf.unsandboxed_refusals }}{% endif %}{% if paintedwolf.process_running %}, and the job is still running{% endif %}."
     },
     "SANDBOX_TRY_LOCAL_NETWORK": {
       "category": "recoverable",
       "emit": "guard:sandbox",
-      "summary": "In `{{ tool }}`, the sandbox withheld{% if paintedwolf.refused_listen_ports %} a listener on port {{ paintedwolf.refused_listen_ports }}{% if paintedwolf.refused_connect_ports %} and{% endif %}{% endif %}{% if paintedwolf.refused_connect_ports %} a direct connection to port {{ paintedwolf.refused_connect_ports }}{% endif %}."
+      "summary": "In `{{ tool }}`, the sandbox withheld{% if paintedwolf.refused_listen_ports %}{% if paintedwolf.refused_listen_any_port %} listeners on port {{ paintedwolf.refused_listen_ports }} and on any free port{% else %} a listener on port {{ paintedwolf.refused_listen_ports }}{% endif %}{% else %}{% if paintedwolf.refused_listen_any_port %} a listener on any free port{% endif %}{% endif %}{% if paintedwolf.refused_connect_ports %}{% if paintedwolf.refused_listen_ports %} and{% else %}{% if paintedwolf.refused_listen_any_port %} and{% endif %}{% endif %} a direct connection to port {{ paintedwolf.refused_connect_ports }}{% endif %}."
     },
     "SANDBOX_TRY_LOOPBACK_CONNECT": {
       "category": "recoverable",
@@ -3396,6 +3396,16 @@
       "category": "recoverable",
       "emit": "guard:coordinator_synthesis",
       "summary": "Synthesis cited {{ paintedwolf.offender_count }} URL(s) absent from the coordinator and worker evidence available to this report."
+    },
+    "SYSTEM_PATH_REFUSED": {
+      "category": "recoverable",
+      "emit": "guard:system_path_refused",
+      "summary": "The operating system refused an operation on `{{ paintedwolf.path }}`."
+    },
+    "SYSTEM_PATH_UNAVAILABLE": {
+      "category": "recoverable",
+      "emit": "guard:sandbox_approval",
+      "summary": "{% if paintedwolf.creation_required %}No access was granted to create an entry in `{{ paintedwolf.path }}`.{% else %}The operating system refused access to `{{ paintedwolf.path }}` during wildcard expansion.{% endif %}"
     },
     "TASK_REVIEW_FRESH_WORKSPACE_REQUIRED": {
       "branch_instruction": "Start a new reviewer worker with the registered work identity; retain earlier reviews as evidence.",

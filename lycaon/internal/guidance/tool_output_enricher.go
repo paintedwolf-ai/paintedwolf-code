@@ -78,7 +78,7 @@ func (e *ToolOutputEnricher) ForgetSession(sessionID string) {
 }
 
 func (e *ToolOutputEnricher) Enrich(ctx context.Context, in EnrichInput) EnrichResult {
-	if strings.TrimSpace(in.Output) == "" || in.Session == nil {
+	if in.Session == nil || (strings.TrimSpace(in.Output) == "" && in.Facts.Redaction == nil && in.Facts.QueryYear == "") {
 		return EnrichResult{Body: in.Output, Facts: in.Facts}
 	}
 
