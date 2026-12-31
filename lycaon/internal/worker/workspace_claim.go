@@ -137,7 +137,7 @@ func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.Wor
 		if len(resolved) == 0 {
 			return fmt.Errorf("%w: chat %q has no resolved workspace roots", ErrWorkerBranchClaimFailed, task.ParentSessionID)
 		}
-		roots = resolved
+		roots = projectroot.WithPrimary(resolved, task.WorkspaceRootID)
 	}
 	if len(roots) == 0 {
 		return ErrWorkerBranchClaimFailed

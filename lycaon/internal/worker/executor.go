@@ -425,7 +425,7 @@ func ApplyEnqueueDefaults(task *api.WorkerTask, scope project.ProjectScope, cfg 
 		task.WorkspacePath = scope.WorkspacePath
 	}
 	if len(task.WorkspaceRoots) == 0 && len(scope.Roots) > 0 {
-		roots, err := workerWorkspaceRoots(scope.Roots)
+		roots, err := workerWorkspaceRoots(projectroot.WithPrimary(scope.Roots, task.WorkspaceRootID))
 		if err != nil {
 			return fmt.Errorf("workspace roots: %w", err)
 		}

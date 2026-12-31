@@ -195,11 +195,16 @@ func (p PromoteRoots) writePrimaryBytesAt(task *api.WorkerTask, rootID, scopeRel
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(id.Primary), 0o750); err != nil {
-		return err
-	}
 	primaryRoot, err := p.primaryRootAt(task, id)
 	if err != nil {
+		return err
+	}
+	parent, err := filepath.Rel(primaryRoot, filepath.Dir(id.Primary))
+	if err != nil {
+		return err
+	}
+	// Folders are made inside the project folder only; one that is gone stays gone.
+	if _, err := fseffect.MkdirAll(fseffect.Location{Root: primaryRoot, Rel: parent}, 0o750); err != nil {
 		return err
 	}
 	if err := syncPromoteDirectoryTree(primaryRoot, filepath.Dir(id.Primary)); err != nil {
