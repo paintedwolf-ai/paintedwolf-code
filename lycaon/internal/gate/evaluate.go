@@ -927,13 +927,13 @@ func userRule(f Facts) (bool, []Fact, string) {
 	var cited []Fact
 	for _, rule := range f.UserRule.all() {
 		cited = append(cited,
-			fact("rule.pattern", rule.Pattern, "approval_rules"),
-			fact("rule.category", rule.Category, "approval_rules"),
+			fact("rule.pattern", rule.Pattern, SourceApprovalRules),
+			fact("rule.category", rule.Category, SourceApprovalRules),
 		)
 		if rule.Subject != "" {
-			cited = append(cited, fact("rule.matched", rule.Subject, "approval_rules"))
+			cited = append(cited, fact("rule.matched", rule.Subject, SourceApprovalRules))
 		}
-		cited = append(cited, ruleFileFacts(rule.Files, "approval_rules")...)
+		cited = append(cited, ruleFileFacts(rule.Files, SourceApprovalRules)...)
 		cited = append(cited, ruleFileFacts(rule.Changes, SourceActionFiles)...)
 	}
 	return true, cited, ""

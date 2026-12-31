@@ -456,7 +456,8 @@ func (s ShownFile) isFolderOver(file ShownFile) bool {
 // covers reports whether a file still is what was shown. For an action that only
 // reads, that is the place, whatever it holds by now.
 func (s ShownFile) covers(file ShownFile, onlyReads bool) bool {
-	if s.isFolderOver(file) {
+	inFolder := s.isFolderOver(file)
+	if inFolder {
 		s.Path, s.Revision = file.Path, file.Revision
 	}
 	if onlyReads {
@@ -473,7 +474,8 @@ func (s ShownFile) covers(file ShownFile, onlyReads bool) bool {
 	case s.Result != "":
 		return false
 	case s.Change == FileContent || s.Change == FileNamed:
-		return file.Change == FileContent || file.Change == FileMetadata || file.Change == FileStaging
+		return file.Change == FileContent || file.Change == FileMetadata || file.Change == FileStaging ||
+			!inFolder && (file.Change == FileRemoval || file.Change == FileMove)
 	}
 	return false
 }
@@ -545,7 +547,10 @@ func (review *CurrentActionReview) coversReasons(result *ApprovalResult) bool {
 		return false
 	}
 	for _, fact := range decision.Cited {
-		if fact.Source == gate.SourceActionFiles {
+		// A path rule asks once about a file of a command, whether the command
+		// reads or changes it; coversFiles compares what happens to the file.
+		if fact.Source == gate.SourceActionFiles ||
+			fact.Source == gate.SourceApprovalRules && (fact.Key == gate.FactKeyFilePath || fact.Key == gate.FactKeyFileMode) {
 			continue
 		}
 		if fact.IsExecutionBoundary() || !slices.Contains(review.Cited, fact) {

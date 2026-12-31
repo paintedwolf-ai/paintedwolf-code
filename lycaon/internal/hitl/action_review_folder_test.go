@@ -1,6 +1,7 @@
 package hitl
 
 import (
+	"cmp"
 	"os"
 	"path/filepath"
 	"testing"
@@ -53,6 +54,54 @@ func TestAShownFolderAnswersForWhatItShowed(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// The yes to a command whose words name a file holds for what the command does to
+// that file under the same path rule, as long as the file is the one that was
+// shown. A loss the card did not state, another rule and a new link ask again.
+func TestACommandsAnswerHoldsForTheFileItNames(t *testing.T) {
+	decision := func(mode gate.Mode, pattern string) *gate.Decision {
+		return &gate.Decision{Primary: api.GateUserRule, Cited: []gate.Fact{
+			{Key: "rule.pattern", Value: pattern, Source: gate.SourceApprovalRules},
+			{Key: gate.FactKeyFileMode, Value: string(mode), Source: gate.SourceApprovalRules},
+		}}
+	}
+	for name, tc := range map[string]struct {
+		target  NativePathTarget
+		pattern string
+		changed bool
+		covered bool
+	}{
+		"content":             {target: NativePathTarget{Change: FileContent, Result: "new"}, covered: true},
+		"removal":             {target: NativePathTarget{Change: FileRemoval}, covered: true},
+		"move":                {target: NativePathTarget{Change: FileMove}, covered: true},
+		"link":                {target: NativePathTarget{Change: FileLink}},
+		"loss without a copy": {target: NativePathTarget{Change: FileRemoval, RecoveryLoss: true}},
+		"changed since":       {target: NativePathTarget{Change: FileRemoval}, changed: true},
+		"another rule":        {target: NativePathTarget{Change: FileRemoval}, pattern: "other/**"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "file")
+			testutil.FailErr(t, "write file", os.WriteFile(file, []byte("old"), 0o600))
+			card := reviewAction(NativePathTarget{Path: file})
+			shown := ShowAction(card)
+			named := shown.Files[0]
+			named.Change = FileNamed
+			shown.Files = append(shown.Files, named)
+			if tc.changed {
+				testutil.FailErr(t, "change file", os.WriteFile(file, []byte("another"), 0o600))
+			}
+			tc.target.Path, tc.target.Write = file, true
+			step := reviewAction(tc.target)
+			step.Invocation.CurrentActionReview = &CurrentActionReview{
+				SessionID: "session", ActionID: "action", ActionKey: ActionKeyForCurrentReview(step), Cited: decision(gate.ModeRead, "rule/**").Cited, Shown: shown,
+			}
+			got := CurrentActionReviewCovers(step, &ApprovalResult{Decision: decision(gate.ModeWrite, cmp.Or(tc.pattern, "rule/**")), Shown: ShowAction(step)})
+			if got != tc.covered {
+				t.Errorf("covered = %v, want %v", got, tc.covered)
+			}
+		})
 	}
 }
 
