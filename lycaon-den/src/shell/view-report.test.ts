@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createRoot, createSignal } from "solid-js";
+import { createRoot, createSignal, flush } from "solid-js";
 import type { ReplaceProjectViewRequest } from "../api/types.ts";
 import { stubClient } from "../test/client-fixture.ts";
 import { composeViews, offerViewFacet, setStageShown, startViewReporter, VIEW_RENEW_MS, type ViewFacet } from "./view-report.ts";
@@ -142,7 +142,7 @@ describe("startViewReporter", () => {
     await vi.advanceTimersByTimeAsync(200);
     expect(calls).toHaveLength(1);
 
-    setFacet({ folder: { root_id: "r", path: "src/b" } });
+    flush(() => setFacet({ folder: { root_id: "r", path: "src/b" } }));
     await vi.advanceTimersByTimeAsync(200);
     expect(calls).toHaveLength(2);
     expect(calls[1]?.[1].folder).toEqual({ root_id: "r", path: "src/b" });
@@ -153,17 +153,18 @@ describe("startViewReporter", () => {
 
     // An unrelated project change must not resend the newer report as if it were forgotten.
     const disposeOther = createRoot((dispose) => { offerViewFacet(() => "other", () => ({ folder: { root_id: "r2", path: "docs" } })); return dispose; });
+    flush();
     await vi.advanceTimersByTimeAsync(200);
     expect(calls.filter(([id]) => id === "p")).toHaveLength(2);
 
     // Withdrawing still fires because the newer report remains tracked.
-    dispose();
+    flush(() => dispose());
     await vi.advanceTimersByTimeAsync(200);
     const pCalls = calls.filter(([id]) => id === "p");
     expect(pCalls).toHaveLength(3);
     expect(pCalls[2]?.[1].folder).toBeNull();
 
-    disposeOther();
+    flush(() => disposeOther());
     stop();
   });
 
@@ -189,13 +190,13 @@ describe("startViewReporter", () => {
     expect(calls).toHaveLength(1);
 
     // Withdraw begins and stays in flight.
-    setFacet(null);
+    flush(() => setFacet(null));
     await vi.advanceTimersByTimeAsync(200);
     expect(calls).toHaveLength(2);
     expect(calls[1]?.[1].folder).toBeNull();
 
     // A newer report supersedes the in-flight withdraw and succeeds.
-    setFacet({ folder: { root_id: "r", path: "src/b" } });
+    flush(() => setFacet({ folder: { root_id: "r", path: "src/b" } }));
     await vi.advanceTimersByTimeAsync(200);
     expect(calls).toHaveLength(3);
     expect(calls[2]?.[1].folder).toEqual({ root_id: "r", path: "src/b" });
@@ -205,17 +206,18 @@ describe("startViewReporter", () => {
     await Promise.resolve();
 
     const disposeOther = createRoot((dispose) => { offerViewFacet(() => "other", () => ({ folder: { root_id: "r2", path: "docs" } })); return dispose; });
+    flush();
     await vi.advanceTimersByTimeAsync(200);
     expect(calls.filter(([id]) => id === "p")).toHaveLength(3);
 
     // Later closing the surface still withdraws the newer report.
-    dispose();
+    flush(() => dispose());
     await vi.advanceTimersByTimeAsync(200);
     const pCalls = calls.filter(([id]) => id === "p");
     expect(pCalls).toHaveLength(4);
     expect(pCalls[3]?.[1].folder).toBeNull();
 
-    disposeOther();
+    flush(() => disposeOther());
     stop();
   });
 
@@ -246,7 +248,7 @@ describe("startViewReporter", () => {
     expect(calls).toHaveLength(1);
 
     // Report B replaces A and stays in flight.
-    setFacet({ folder: { root_id: "r", path: "src/b" } });
+    flush(() => setFacet({ folder: { root_id: "r", path: "src/b" } }));
     await vi.advanceTimersByTimeAsync(200);
     expect(calls).toHaveLength(2);
 
@@ -257,7 +259,7 @@ describe("startViewReporter", () => {
     await Promise.resolve();
 
     // Closing the view must still send a withdrawal because the host holds A.
-    dispose();
+    flush(() => dispose());
     await vi.advanceTimersByTimeAsync(200);
     expect(calls).toHaveLength(3);
     expect(calls[2]?.[0]).toBe("p");

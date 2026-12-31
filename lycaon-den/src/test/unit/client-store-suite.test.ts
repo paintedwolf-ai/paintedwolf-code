@@ -54,12 +54,12 @@ describe("client + store suite", () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(
-        new Response(JSON.stringify([{ id: "scan", enabled: false }]), {
+        new Response(JSON.stringify({ providers: [{ id: "scan", enabled: false }] }), {
           status: 200,
         }),
       )
       .mockResolvedValueOnce(
-        new Response(JSON.stringify([{ provider_id: "scan", ok: true }]), {
+        new Response(JSON.stringify({ providers: [{ provider_id: "scan", ok: true }] }), {
           status: 200,
         }),
       );

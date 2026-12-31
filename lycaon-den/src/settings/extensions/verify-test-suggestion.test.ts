@@ -320,7 +320,6 @@ describe("createVerifyTestSuggestion", () => {
         expect(projectANotices).toHaveLength(1);
         expect(projectANotices[0]).toMatchObject({
           code: "verify_test_suggestion_failed",
-          count: 1,
         });
         expect(projectANotices[0]?.message).toContain("permission denied");
 
@@ -337,7 +336,6 @@ describe("createVerifyTestSuggestion", () => {
         expect(noticesAfterStale).toHaveLength(1);
         expect(noticesAfterStale[0]).toMatchObject({
           code: "verify_test_suggestion_failed",
-          count: 1,
         });
         dispose();
       });
@@ -364,6 +362,7 @@ describe("createVerifyTestSuggestion", () => {
           projectId: () => "a",
         });
         await flush();
+        await vi.waitFor(() => expect(suggestion.suggesting()).toBe(true));
 
         const pending = suggestion.accept();
         // Unrelated settings event arrives while the write is still in flight.

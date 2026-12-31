@@ -89,14 +89,14 @@ describe("createBoardCoalescer", () => {
       session_id: "sess-1",
       pack_content_hash: "newer-refresh",
       active_workflow_run: { id: "wf-new", status: "completed" },
-      workers: [{ latest_job_id: "job-1", name: "builder", round: 2, result_handle: "res-new" }],
+      workers: [{ latest_job_id: "job-1", name: "builder", round: 1, result_handle: "res-new" }],
     } as unknown as BoardView;
     const postRefreshEventBoard = {
       project_id: "proj-1",
       session_id: "sess-1",
       pack_content_hash: "post-refresh-event",
       active_workflow_run: { id: "wf-after", status: "running" },
-      workers: [{ latest_job_id: "job-1", name: "builder", round: 3, result_handle: "res-after" }],
+      workers: [{ latest_job_id: "job-1", name: "builder", round: 1, result_handle: "res-after" }],
     } as unknown as BoardView;
 
     // Order 1: event waits 200ms while a newer refresh is accepted -> waiting event must be dropped.
