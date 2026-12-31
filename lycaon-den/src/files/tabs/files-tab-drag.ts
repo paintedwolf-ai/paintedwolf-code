@@ -1,4 +1,4 @@
-import { createEffect, createSignal, getOwner, onCleanup } from "solid-js";
+import { createEffect, createSignal, getOwner, onCleanup, untrack } from "solid-js";
 import { cancelPointerChatAttachmentDrag, finishPointerChatAttachmentDrag, updatePointerChatAttachmentDrag } from "../../chat/composer/chat-attachment-drag.ts";
 import { clearFileTabDropTarget, commitFileTabTransfer, listenFileTabWindowDrag, returnFileTabTransfer, updateFileTabDropTarget, type FileTabWindowDrag, type FileTabWindowDragEvent, type ItemWindowDropPosition } from "../../platform/windows/item-windows.ts";
 import { createFilesTabTransfers } from "./files-tab-transfer.ts";
@@ -170,6 +170,12 @@ export function createFilesTabDrag({ projectId, state, filesRoots, tabsElement, 
     const pickedUp = pickUpTab(key);
     let dragging = false;
     let pulledOff = false;
+    // The release commits the place the last move found, before the drawn marker catches up.
+    let dropTarget: { key: FileBufferKey; after: boolean } | null = null;
+    const aimDrop = (target: typeof dropTarget) => {
+      dropTarget = target;
+      setDropAt(target);
+    };
     type NativePull = {
       mode: "active" | "finish" | "cancel";
       label: string | null;
@@ -313,7 +319,7 @@ export function createFilesTabDrag({ projectId, state, filesRoots, tabsElement, 
         pulledOff = false;
         if (nativePull) cancelNativePull(nativePull);
         setPullOffPreview(null);
-        setDropAt(null);
+        aimDrop(null);
         return;
       }
       const stripRect = scrollerElement()?.getBoundingClientRect();
@@ -342,11 +348,11 @@ export function createFilesTabDrag({ projectId, state, filesRoots, tabsElement, 
             y: ev.clientY,
           });
         }
-        setDropAt(null);
+        aimDrop(null);
       } else {
         if (nativePull) cancelNativePull(nativePull);
         setPullOffPreview(null);
-        setDropAt(dropTargetFromPoint(ev.clientX));
+        aimDrop(dropTargetFromPoint(ev.clientX));
       }
     };
     const finish = (commit: boolean, ev?: PointerEvent) => {
@@ -372,9 +378,9 @@ export function createFilesTabDrag({ projectId, state, filesRoots, tabsElement, 
       };
       window.addEventListener("click", squash, { capture: true, once: true });
       setTimeout(() => window.removeEventListener("click", squash, true), 0);
-      const target = dropAt();
+      const target = dropTarget;
       setDragKey(null);
-      setDropAt(null);
+      aimDrop(null);
       setPullOffPreview(null);
       const buffer = state().byKey[key];
       const claimedByChat =
@@ -414,7 +420,7 @@ export function createFilesTabDrag({ projectId, state, filesRoots, tabsElement, 
       if (from < to) to -= 1;
       moveFilesBuffer(projectId(), key, to);
     };
-    const cleanup = () => finish(false);
+    const cleanup = () => untrack(() => finish(false), false);
     const up = (ev: PointerEvent) => finish(true, ev);
     const cancel = () => finish(false);
     const onKey = (ke: KeyboardEvent) => {
