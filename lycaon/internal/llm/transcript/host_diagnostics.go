@@ -101,9 +101,13 @@ func projectDiagnosticFields(source map[string]any, limit, depth int) map[string
 }
 
 func projectDiagnosticList(out map[string]any, key string, rows []any, limit, depth int) map[string]any {
+	omittedKey := key + "_omitted"
+	if _, exists := out[omittedKey]; exists {
+		omittedKey = key + "_projected_omitted"
+	}
 	kept := []any{}
 	candidate := maps.Clone(out)
-	candidate[key], candidate[key+"_omitted"] = kept, len(rows)
+	candidate[key], candidate[omittedKey] = kept, len(rows)
 	if !diagnosticFits(candidate, limit) {
 		return out
 	}
@@ -121,7 +125,7 @@ func projectDiagnosticList(out map[string]any, key string, rows []any, limit, de
 		}
 		kept = append(kept, row)
 		candidate = maps.Clone(out)
-		candidate[key], candidate[key+"_omitted"] = kept, len(rows)-len(kept)
+		candidate[key], candidate[omittedKey] = kept, len(rows)-len(kept)
 		if !diagnosticFits(candidate, limit) {
 			break
 		}

@@ -2,6 +2,8 @@ package pricing
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -33,7 +35,8 @@ type cacheRate struct {
 
 func cachePath(dir, id string) string {
 	safe := stringsSafeFile(id)
-	return filepath.Join(dir, safe+".json")
+	sum := sha256.Sum256([]byte(id))
+	return filepath.Join(dir, safe+"-"+hex.EncodeToString(sum[:6])+".json")
 }
 
 func stringsSafeFile(id string) string {
@@ -99,7 +102,7 @@ func readDiskCache(dir, id string) (RateTable, bool, error) {
 	if err := json.Unmarshal(raw, &dc); err != nil {
 		return RateTable{}, false, fmt.Errorf("pricing: corrupt cache for %s: %w", id, err)
 	}
-	if dc.Format != diskCacheFormat {
+	if dc.Format != diskCacheFormat || dc.SourceID != id {
 		return RateTable{}, false, nil
 	}
 	table := RateTable{

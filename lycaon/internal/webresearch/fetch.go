@@ -97,7 +97,7 @@ func CanonicalFetchURL(rawURL string) string {
 // segmentRewrite replaces a path marker after its required separator.
 func segmentRewrite(rawHost, sep, view, raw string) func(*url.URL) string {
 	return func(u *url.URL) string {
-		segs := strings.Split(strings.Trim(u.Path, "/"), "/")
+		segs := strings.Split(strings.Trim(u.EscapedPath(), "/"), "/")
 		idx := -1
 		for i, s := range segs {
 			if s != view {
@@ -135,7 +135,7 @@ func segmentRewrite(rawHost, sep, view, raw string) func(*url.URL) string {
 // appendSuffix adds a missing suffix to paths with enough segments.
 func appendSuffix(suffix string, minSegs int) func(*url.URL) string {
 	return func(u *url.URL) string {
-		p := strings.Trim(u.Path, "/")
+		p := strings.Trim(u.EscapedPath(), "/")
 		if p == "" {
 			return ""
 		}
