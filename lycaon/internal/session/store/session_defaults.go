@@ -20,7 +20,8 @@ func ChildSessionPosture(parent api.SessionPosture, agentType string) api.Sessio
 
 // NewChild is the worker session a spawn of agentType under parent creates,
 // before the store gives it an ID, a status and times. Creation and every
-// projection of a worker that does not exist yet build it here.
+// projection of a worker that does not exist yet build it here. It has no model:
+// a worker takes one from the agent pool when it is spawned, not from its parent.
 func NewChild(parent *api.Session, agentType string) *api.Session {
 	return &api.Session{
 		ProjectID:       parent.ProjectID,

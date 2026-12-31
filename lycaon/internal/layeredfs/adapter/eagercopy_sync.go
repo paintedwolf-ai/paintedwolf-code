@@ -83,7 +83,8 @@ func (s *statCapture) startFrom(changes []layeredfs.ChangeEntry) error {
 	s.current = make(map[layeredfs.QualifiedPath]statRecord, len(s.manifest))
 	s.synced = make(map[layeredfs.QualifiedPath]layeredfs.BaseCapture, len(changes))
 	s.refreshed = make(map[layeredfs.QualifiedPath]struct{})
-	// over holds what lies over the project. Without a disk stat such a record is always looked at.
+	// over holds what lies over the project. Without a disk stat such a record is always looked at,
+	// and contents and attributes are then compared with the full base.
 	over := make(map[layeredfs.QualifiedPath]statRecord)
 	put := func(qp layeredfs.QualifiedPath, held layeredfs.BaseCapture) {
 		over[qp] = statRecord{
