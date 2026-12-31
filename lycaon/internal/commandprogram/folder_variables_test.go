@@ -136,6 +136,9 @@ func TestResolvedProgramsExpandToTheSameFields(t *testing.T) {
 					variables := map[string]string{"folder": folder}
 					resolved, changed := commandsurface.ResolveFolderVariables(t.Context(), program, variables)
 					if !changed {
+						if resolved != program {
+							t.Errorf("%q with %q reported unchanged but returned %q", program, folder, resolved)
+						}
 						continue
 					}
 					if want, got := run(t, program, variables), run(t, resolved, variables); !reflect.DeepEqual(got, want) {

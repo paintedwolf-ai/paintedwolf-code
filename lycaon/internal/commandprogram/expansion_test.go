@@ -95,6 +95,16 @@ func TestTildeWithoutHomeStaysLiteral(t *testing.T) {
 	}
 }
 
+func TestReservedFolderGlobStaysLiteralInMemoryFixture(t *testing.T) {
+	memory := testMemory(t)
+	files := memoryFiles{"": namedEntries("a", 2)}
+	expander, _ := fixtureExpander(t, files, memory)
+	got := fieldValues(t, expander, testScope(t, memory, nil), parsedWords(t, `: $RESERVED_DIR/*`)[1:])
+	if !reflect.DeepEqual(got, []string{"/*"}) {
+		t.Fatalf("unset reserved folder glob = %q, want [\"/*\"]", got)
+	}
+}
+
 func TestExpandScalarAndPatternKeepOneValue(t *testing.T) {
 	memory := testMemory(t)
 	scope := testScope(t, memory, []string{"V=a  b", "STAR=*"}, "p", "q")

@@ -62,6 +62,16 @@ func (l *dispatchLog) argv() []string {
 	return out
 }
 
+func (l *dispatchLog) rawArgv() [][]string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := make([][]string, len(l.calls))
+	for i, c := range l.calls {
+		out[i] = append([]string(nil), c.argv...)
+	}
+	return out
+}
+
 func (l *dispatchLog) find(t *testing.T, operation string) dispatchCall {
 	t.Helper()
 	l.mu.Lock()

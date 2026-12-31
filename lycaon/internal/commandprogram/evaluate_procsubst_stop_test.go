@@ -148,6 +148,7 @@ func TestProcessSubstitutionStopAndCloseOrders(t *testing.T) {
 				}
 				buf := make([]byte, 6)
 				_, _ = io.ReadFull(rc, buf)
+				<-holding
 				close(reading)
 				<-ctx.Done()
 				_ = rc.Close()
