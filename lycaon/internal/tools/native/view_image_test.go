@@ -373,13 +373,19 @@ func TestViewImageHandleScreensUnperceivedArtifacts(t *testing.T) {
 			return secretmatch.Resolution{Decision: secretmatch.SendUnchanged}, nil
 		}),
 	}))
-	for _, id := range []string{perceived, unperceived} {
+	viewHandle := func(id string) {
+		t.Helper()
 		tctx := nativefixture.Context(t.TempDir())
 		tctx.Effects.Out = &tools.ToolInvocationOut{}
 		_, err := reg.Run(context.Background(), page.ViewImageToolName, map[string]any{"handle": id}, tctx)
 		testutil.FailErr(t, "view artifact", err)
 	}
+	viewHandle(perceived)
+	if ocr.calls != 0 || asks != 0 {
+		t.Fatalf("after perceived artifact: ocr calls = %d, asks = %d; want 0, 0", ocr.calls, asks)
+	}
+	viewHandle(unperceived)
 	if ocr.calls != 1 || asks != 1 {
-		t.Fatalf("ocr calls = %d, asks = %d; want one screen for the unperceived artifact", ocr.calls, asks)
+		t.Fatalf("after unperceived artifact: ocr calls = %d, asks = %d; want 1, 1", ocr.calls, asks)
 	}
 }
