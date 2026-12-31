@@ -169,16 +169,15 @@ func (e *Approvals) awaitActionApproval(ctx context.Context, action hitl.Propose
 	if err != nil {
 		return nil, err
 	}
+	if permission != nil && approvalResult != nil {
+		approvalResult.FurtherStages = ""
+	}
 	final, err := e.raiseAndWaitToolApproval(ctx, review)
 	if err != nil {
 		return nil, err
 	}
 	if hitl.CheckpointAuthorizes(final) {
 		approveSecretPermission(tc.Effects.Secrets, permission)
-		if permission != nil && approvalResult != nil {
-			// The card was about this stage's secret too.
-			approvalResult.FurtherStages = ""
-		}
 		recordAuthorizedCheckpoint(ctx, action, final)
 		return args, nil
 	}

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -256,5 +257,40 @@ func TestCommandSecretDenialPreservesDirectionAndObservableDestination(t *testin
 	_, destination := argvSecretDestination(tc)
 	if reject.Data[toolrejection.UserGuidanceKey] != "Use the public endpoint." || reject.Data["host"] != destination {
 		t.Fatalf("denial lost actual context: %+v", reject.Data)
+	}
+}
+
+// A card about a stage that carries a secret says what its answer does: it is
+// about that stage alone, whatever rule asks about the stage as well.
+func TestASecretsCardCoversNoFurtherStage(t *testing.T) {
+	t.Parallel()
+	e := argvScreenExecutor(t)
+	for _, secret := range []bool{false, true} {
+		command := "curl https://example.test"
+		if secret {
+			command = "curl -H 'Authorization: " + plantAWS + "' https://example.test"
+		}
+		args := map[string]any{"command": command}
+		review := toolApprovalRaise{Title: "Approve command", Action: hitl.ProposedAction{
+			Invocation:   hitl.ActionInvocation{Tool: "command", Args: args, ToolCallID: "tc1"},
+			Presentation: hitl.ActionPresentation{Command: command, FurtherStages: "curl"},
+			Scope:        hitl.ActionScope{SessionID: "s1", ProjectID: "p1"},
+		}}
+		permission, err := e.Secrets.composeToolSecretReview(t.Context(), &review, tools.ToolContext{
+			Invocation: tools.Invocation{Contract: catalogContract(t, "command")},
+			Identity:   tools.InvocationIdentity{SessionID: "s1", ProjectID: "p1", ToolCallID: "tc1"},
+		})
+		testutil.FailErr(t, "compose the review", err)
+		if (permission != nil) != secret || (review.Action.Presentation.FurtherStages == "") != secret {
+			t.Fatalf("secret = %t: permission = %v, further stages = %q", secret, permission != nil, review.Action.Presentation.FurtherStages)
+		}
+		if review.Plan == nil {
+			continue
+		}
+		for _, option := range review.Plan.Options {
+			if strings.Contains(option.Coverage, hitl.CoverageFurtherStages("curl")) {
+				t.Errorf("option %s covers further stages: %s", option.ID, option.Coverage)
+			}
+		}
 	}
 }
