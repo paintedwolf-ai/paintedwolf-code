@@ -98,7 +98,7 @@ describe("revertReplaceBatch", () => {
     expect(methods.getProjectSourceComparison).toHaveBeenCalledExactlyOnceWith("p", { effectId: "effect-a" });
     expect(methods.replaceProjectSource).toHaveBeenCalledWith("p", expect.objectContaining({
       content: "original", base_sha256: "after", path: "a.txt", root_id: "r",
-    }), undefined);
+    }), undefined, { checkoutTarget: "project" });
   });
 
   it("skips with history unavailable when the target batch is absent across all pages", async () => {
