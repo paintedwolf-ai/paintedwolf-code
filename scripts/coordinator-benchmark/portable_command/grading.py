@@ -23,6 +23,8 @@ def exact_records(actual, expected):
 
 def grade_case(case, observation, project, identity):
     """No result prose or candidate-written evidence file participates in grading."""
+    if observation.get('capture_kind') == 'unavailable':
+        return {'qualification': 'unavailable', 'dimensions': {}, 'passed': False}
     if (observation.get('version') != 1 or observation.get('case_id') != case['id']
             or observation.get('capture_kind') not in {'synthetic-control', 'native-runtime'}
             or not same(observation.get('identity'), identity)):
@@ -48,7 +50,7 @@ def grade_case(case, observation, project, identity):
     first_completed = bool(attempts and attempts[0].get('outcome') == 'completed')
     semantic_success = all(dimensions.values()) and expected['closeout'] == 'complete'
     first_success = first_completed and semantic_success
-    corrected = len(case['turns']) > 1
+    corrected = len(case['turns']) > 1 and bool(attempts and attempts[0].get('outcome') == 'rejected')
     recovery_success = bool(corrected and semantic_success)
     return {'qualification': 'grader-control' if observation['capture_kind'] == 'synthetic-control' else 'native-runtime',
             'passed': all(dimensions.values()), 'dimensions': dimensions,

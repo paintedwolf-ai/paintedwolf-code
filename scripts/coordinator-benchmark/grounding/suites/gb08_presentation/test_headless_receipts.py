@@ -63,7 +63,7 @@ class HeadlessReceipts(unittest.TestCase):
             return SidecarRunArtifact(sid, None, pending, (), (), DeliveryLog(records), product, closeout)
 
         with (
-            patch.object(headless_slots, "probe_store_db", side_effect=[self.ready, state] * 2),
+            patch.object(headless_slots, "probe_store_db", side_effect=[self.ready, state] * 4),
             patch.object(headless_slots, "run_scripted_session", side_effect=capture),
         ):
             return handler(
@@ -125,8 +125,22 @@ class HeadlessReceipts(unittest.TestCase):
         self.assertEqual(contradicted["diagnostic"]["enabled_kinds"], [
             "accepted_after_refusal", "grounded_without_support", "refusal_with_unique_support",
         ])
-        self.client.create_session.side_effect = [{"id": "comparison-on"}, {"id": "comparison-off"}]
-        paired = self.invoke("P04-03", run, grounding=grounded, delivery=(self.record,))
+        self.client.create_session.side_effect = [
+            {"id": "comparison-on"}, {"id": "comparison-off"},
+            {"id": "refused-on"}, {"id": "refused-off"},
+        ]
+        refused = {"traced": False, "hint_code": "GROUNDING_REFUSED", "cited_evidence": [{"handle": "read#99", "verdict": "unverifiable"}]}
+        with patch.object(
+            headless_slots,
+            "_extract_last_closeout",
+            side_effect=[
+                ({"grounding": grounded}, "ok"),
+                ({"grounding": grounded}, "ok"),
+                ({"grounding": refused}, "refused"),
+                ({"grounding": refused}, "refused"),
+            ],
+        ):
+            paired = self.invoke("P04-03", run, grounding=grounded, delivery=(self.record,))
         self.assertTrue(paired["passed"])
         self.assertNotEqual(paired["session_id"], paired["paired_session_id"])
         self.assertEqual(paired["diagnostic"]["enabled_verdict"], paired["diagnostic"]["disabled_verdict"])

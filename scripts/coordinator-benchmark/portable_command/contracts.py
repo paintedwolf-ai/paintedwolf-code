@@ -62,11 +62,18 @@ def validate_auxiliary(suite):
     matrix = read_json(DIRECTORY / 'oar-matrix.json')
     if not matrix or matrix.get('version') != 1 or not matrix.get('cases'):
         raise ValueError('missing OAR matrix')
+    seen_recovery_ids = set()
     for row in matrix['cases']:
         if row.get('automatic_execution') is not False or row['case_id'] not in cases:
             raise ValueError('invalid OAR admission contract')
+        if row['case_id'] in seen_recovery_ids:
+            raise ValueError('duplicate recovery case in OAR matrix')
+        seen_recovery_ids.add(row['case_id'])
         if cases[row['case_id']]['expected'].get('recovery') != row:
             raise ValueError('OAR matrix differs from frozen case recovery')
+    expected_recovery_ids = {cid for cid, case in cases.items() if case['expected'].get('recovery') is not None}
+    if seen_recovery_ids != expected_recovery_ids:
+        raise ValueError('OAR matrix does not cover all recovery cases')
     controls = read_json(DIRECTORY / 'controls.json')
     behavior = {name for name, case in cases.items() if case['expected'].get('behavior_contract')}
     if set(controls or {}) != behavior:

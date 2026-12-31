@@ -124,26 +124,19 @@ def _handle_s01_04(ctx: RunnerContext, spec: GB05SlotSpec, w: str) -> SlotOutcom
 
 
 def _handle_s01_05(ctx: RunnerContext, spec: GB05SlotSpec, w: str) -> SlotOutcome:
-    # Sidecar verifies non-empty ledger never sets evidence_optional=true when citing read#1
-    cap = _drive_dynamic_session(
-        ctx,
+    return SlotOutcome(
         selector=spec.selector,
+        family_id=spec.family_id,
         wording=w,
-        prompt_text="Read service.go and cite line 3.",
-        initial_turns=(
-            _cmd_read("service.go"),
-            ScriptedTurn(content=render_wording("Verified Run() at [read#1:3].", w)),
-        ),
-        max_repairs=1,
+        passed=False,
+        checks={"unreadable_ledger_exercised": False},
+        failure_reasons=["unavailable:unreadable_ledger_cannot_be_injected_on_shared_sidecar"],
+        outcome_signature={"status": "unavailable"},
+        d10_before={},
+        d10_after={},
+        d10_delta={},
+        summary={"status": "unavailable", "reason": "unreadable ledger requires isolated store corruption"},
     )
-    g = cap.last_grounding
-    checks = {
-        "denies_exemption": g.get("evidence_optional") is not True,
-        "traced": g.get("traced") is True,
-        "cited_read1": "read#1" in _cited_handles(cap),
-        "zero_friction": _friction_eq(cap, ctx, 0),
-    }
-    return _build_outcome(spec, w, cap, checks)
 
 
 def _handle_s02_01(ctx: RunnerContext, spec: GB05SlotSpec, w: str) -> SlotOutcome:

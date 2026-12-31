@@ -118,14 +118,24 @@ def summarize_slots(plan, attempts):
             except ValueError:
                 state = 'unqualified'
         trials.append({'episode': episode, 'outcome': state, 'record': record})
-    known_cost = sum(t['record']['cost_usd'] for t in trials if t['record']
-                     and type(t['record'].get('cost_usd')) in (int, float)
-                     and math.isfinite(t['record']['cost_usd']) and t['record']['cost_usd'] >= 0)
-    cost_within_authorization = known_cost <= plan['maximum_cost_usd']
+    priced_trials = [
+        t for t in trials
+        if t['record']
+        and type(t['record'].get('cost_usd')) in (int, float)
+        and math.isfinite(t['record']['cost_usd'])
+        and t['record']['cost_usd'] >= 0
+    ]
+    known_cost = sum(t['record']['cost_usd'] for t in priced_trials)
+    if not priced_trials:
+        cost_within_authorization = None
+    elif len(priced_trials) < len(trials):
+        cost_within_authorization = False if known_cost > plan['maximum_cost_usd'] else None
+    else:
+        cost_within_authorization = known_cost <= plan['maximum_cost_usd']
     return {'planned': len(trials), 'trials': trials, 'known_cost_usd': known_cost,
             'cost_within_authorization': cost_within_authorization,
             'qualified': all(t['outcome'] in GRADE_BY_PASS.values() for t in trials),
-            'accepted': cost_within_authorization and all(t['outcome'] == 'passed' for t in trials)}
+            'accepted': cost_within_authorization is True and all(t['outcome'] == 'passed' for t in trials)}
 
 
 def require_measurement(record, plan, episode):

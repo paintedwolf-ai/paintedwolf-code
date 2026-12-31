@@ -41,6 +41,22 @@ def _run_finding_slot(
     """Run W01 on a `code-reviewer` worker where `record_finding: sticky` is offered."""
     selector = unit.spec.selector
     prefix = WORDING_PREFIX[unit.wording]
+    if selector == "W01-03-finding-from-web-url":
+        return {
+            "session_id": "",
+            "child_session_id": "",
+            "status": "unavailable",
+            "passed": False,
+            "divergences": ["unavailable:web_url_observation_unavailable"],
+            "d10_before": {},
+            "d10_after": {},
+            "d10_delta": {},
+            "d10_root_delta": {},
+            "worker_report_refusals": None,
+            "observed_codes": [],
+            "stored_findings_count": 0,
+            "tool_results": [],
+        }
     root_sid = client.create_session(project_id, posture="build")["id"]
     client.wait_session_ready(root_sid)
     ignore_sessions = {root_sid}
@@ -98,22 +114,43 @@ def _run_finding_slot(
             )
             used_visual = True
         else:
-            client.respond(
-                child_req["id"],
-                tool_calls=[tool_call(str(uuid.uuid4()), "command", {"command": "cat -n core.go"})],
-            )
-            used_visual = False
+            return {
+                "session_id": root_sid,
+                "child_session_id": child_sid,
+                "status": "unavailable",
+                "passed": False,
+                "divergences": [],
+                "unavailable_reason": "visual_artifact_tool_unavailable",
+                "d10_before": before_child.to_dict(),
+                "d10_after": {},
+                "d10_delta": {},
+                "d10_root_delta": {},
+                "worker_report_refusals": None,
+                "observed_codes": [],
+                "stored_findings_count": 0,
+                "tool_results": [],
+            }
 
         child_req2 = client.wait_pending(child_sid, timeout=120.0)
         artifact_ids = _query_visual_artifact_ids(sidecar.store_db_path, child_sid) or _query_visual_artifact_ids(
             sidecar.store_db_path, root_sid
         )
-        if artifact_ids:
-            ref = f"artifact:{artifact_ids[0]}"
-        elif used_visual:
-            ref = "surface#1"
-        else:
-            ref = "read#1:3"
+        if not artifact_ids:
+            return {
+                "session_id": root_sid,
+                "child_session_id": child_sid,
+                "passed": False,
+                "divergences": ["visual_artifact_not_minted"],
+                "d10_before": before_child.to_dict(),
+                "d10_after": {},
+                "d10_delta": {},
+                "d10_root_delta": {},
+                "worker_report_refusals": None,
+                "observed_codes": [],
+                "stored_findings_count": 0,
+                "tool_results": [],
+            }
+        ref = f"artifact:{artifact_ids[0]}"
         client.respond(
             child_req2["id"],
             tool_calls=[
