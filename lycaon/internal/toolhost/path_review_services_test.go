@@ -62,7 +62,7 @@ func TestRedirectReviewsCarrySubjectScopeAndSingleUseAccess(t *testing.T) {
 	scope := confine.ControlPlaneAccessScope{Roots: tools.ConfineRootsForAction(tc), SessionScratch: tc.Host.SessionScratchDir, SessionOutput: tc.Host.SessionOutputDir}
 	wantWrite := command.SandboxWriteRootAsk{
 		SessionID: "session", ParentSessionID: "parent", ProjectID: "project", ToolCallID: "call", ProjectDir: root,
-		ToolName: "command", Command: "> " + target, ProposedWriteRoot: target, ReviewExecutionID: "redirect", Subject: &subject,
+		ToolName: "command", Command: "> " + target, ProposedWriteRoot: target, Files: tools.NewFilePlacer(tc), ReviewExecutionID: "redirect", Subject: &subject,
 		SessionScratchRoot: tc.Host.SessionScratchDir, SessionOutputRoot: tc.Host.SessionOutputDir, ControlPlaneScope: scope,
 	}
 	if !reflect.DeepEqual(gate.write, wantWrite) || !slices.Equal(written.Files.ApprovedFileAccess, []pathgrant.Path{{Path: target, Access: pathgrant.AccessWrite}}) {
@@ -73,7 +73,7 @@ func TestRedirectReviewsCarrySubjectScopeAndSingleUseAccess(t *testing.T) {
 	testutil.FailErr(t, "review read", err)
 	wantRead := command.SandboxReadPathAsk{
 		SessionID: "session", ParentSessionID: "parent", ProjectID: "project", ToolCallID: "call", ProjectDir: root,
-		ToolName: "command", Command: "< " + target, ProposedReadPath: target,
+		ToolName: "command", Command: "< " + target, ProposedReadPath: target, Files: tools.NewFilePlacer(tc),
 		SessionScratchRoot: tc.Host.SessionScratchDir, SessionOutputRoot: tc.Host.SessionOutputDir, ControlPlaneScope: scope,
 	}
 	if !reflect.DeepEqual(gate.read, wantRead) || !slices.Equal(read.Files.SessionReadPaths, []string{target}) {
