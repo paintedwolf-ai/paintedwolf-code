@@ -36,6 +36,7 @@ if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
 from capture_storage import config_directory, ledger_path
+from git_fixture import fixture_git
 from vocab_catalog import worker_unsuccessful
 from wea.evidence_records import RewindRequest
 from wea.checker import check_evidence, record_family_verdict
@@ -191,11 +192,6 @@ def _http_call(app: Any, path: str, body: dict[str, Any] | None = None, *, metho
         return int(exc.code), parsed
     except Exception as exc:
         return 599, {"error": str(exc)}
-
-
-def _git(cwd: pathlib.Path, *args: str) -> str:
-    proc = subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True, check=True)
-    return proc.stdout.strip()
 
 
 def _create_fixture_repo(slot_dir: pathlib.Path, files: dict[str, bytes]) -> pathlib.Path:
@@ -514,7 +510,7 @@ def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
 
     if branch == "worktree":
         wt_dir = slot_dir / "wt-branch"
-        _git(proj, "worktree", "add", "-q", "-b", f"tb06-{slot.slot_id.lower()}", str(wt_dir))
+        fixture_git(proj, "worktree", "add", "-q", "-b", f"tb06-{slot.slot_id.lower()}", str(wt_dir))
         session_id, project_id, root_id = _open_session(app, wt_dir)
         active_root = wt_dir
         active_root_id = root_id
@@ -1026,13 +1022,13 @@ def _drive_e05_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
 
     proj = _create_fixture_repo(slot_dir, seed)
     if var == "git_produced_version_restore":
-        original_branch = _git(proj, "branch", "--show-current")
-        _git(proj, "checkout", "-qb", "tb06-retained")
+        original_branch = fixture_git(proj, "branch", "--show-current")
+        fixture_git(proj, "checkout", "-qb", "tb06-retained")
         (proj / "notes.txt").write_bytes(v1_text)
-        _git(proj, "add", "notes.txt")
-        _git(proj, "commit", "-qm", "Retain alternate notes")
-        git_commit = _git(proj, "rev-parse", "HEAD")
-        _git(proj, "checkout", "-q", original_branch)
+        fixture_git(proj, "add", "notes.txt")
+        fixture_git(proj, "commit", "-qm", "Retain alternate notes")
+        git_commit = fixture_git(proj, "rev-parse", "HEAD")
+        fixture_git(proj, "checkout", "-q", original_branch)
     session_id, project_id, root_id = _open_session(app, proj)
     failures: list[str] = []
     typed_result: dict[str, Any] = {"variant": var, "project_id": project_id, "root_id": root_id}
@@ -1057,7 +1053,7 @@ def _drive_e05_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
             _, git_result, _ = _send_tool_call(app, session_id, "command", {"command": "git checkout tb06-retained"})
             _complete_progress(app, session_id, label)
             _finish_turn_text(app, session_id)
-            checked_commit = _git(proj, "rev-parse", "HEAD")
+            checked_commit = fixture_git(proj, "rev-parse", "HEAD")
             checkout_sha = sha256_bytes((proj / "notes.txt").read_bytes())
             typed_result.update({"git_outcome": git_result.get("outcome"), "git_commit": git_commit,
                                  "observed_git_commit": checked_commit, "checkout_sha256": checkout_sha})
@@ -1788,7 +1784,7 @@ def _drive_e09_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
     db_path = ledger_path(app.directory)
     proj = _create_fixture_repo(slot_dir, {"shared.txt": b"trunk-orig\n"})
     wt_dir = slot_dir / "checkout-2"
-    _git(proj, "worktree", "add", "-q", "-b", f"tb06-e09-{slot.slot_id.lower()}", str(wt_dir))
+    fixture_git(proj, "worktree", "add", "-q", "-b", f"tb06-e09-{slot.slot_id.lower()}", str(wt_dir))
 
     session_id, project_id, root_id = _open_session(app, proj)
     st_att, att_resp = _http_call(
