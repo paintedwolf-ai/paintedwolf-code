@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/report"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowpresentation "github.com/lycaon/lycaon/internal/workflow/presentation"
@@ -66,6 +67,7 @@ func (s *Reports) BuildRunReportInput(ctx context.Context, runID string) (report
 	}
 	sess, _ := s.SessionStore.Get(ctx, run.SessionID)
 
+	projectName, roots := s.reportProject(ctx, run.ProjectID)
 	name := strings.TrimSpace(manifest.Name)
 	if name == "" {
 		name = strings.TrimSpace(manifest.ID)
@@ -100,7 +102,7 @@ func (s *Reports) BuildRunReportInput(ctx context.Context, runID string) (report
 			Title:       name,
 			Headline:    reportHeadline(completion),
 			RunID:       run.ID,
-			Project:     s.reportProjectLabel(ctx, run.ProjectID),
+			Project:     projectName,
 			StartedAt:   reportStartedAt(run),
 			CompletedAt: completedAt,
 			Workflow:    &report.ReportWorkflow{ID: strings.TrimSpace(run.WorkflowID), Version: strings.TrimSpace(run.WorkflowVersion)},
@@ -139,7 +141,7 @@ func (s *Reports) BuildRunReportInput(ctx context.Context, runID string) (report
 			return report.ReportInput{}, false, err
 		}
 	}
-	rows, rules, scanSummary, headSHA := summarizeScans(scans)
+	rows, rules, scanSummary, headSHA := summarizeScans(scans, roots)
 	input.ScanRows = rows
 	input.ScanRules = rules
 	input.Scan = scanSummary
@@ -250,19 +252,21 @@ func (s *Reports) reportManifest(ctx context.Context, run *wire.WorkflowRun) (wo
 	return m, available, err
 }
 
-func (s *Reports) reportProjectLabel(ctx context.Context, projectID string) string {
+// reportProject returns the project's name, or its id where it has none or
+// cannot be read, and its folders.
+func (s *Reports) reportProject(ctx context.Context, projectID string) (string, []project.Root) {
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
-		return projectID
+		return projectID, nil
 	}
 	p, err := s.Projects.Get(ctx, projectID)
 	if err != nil || p == nil {
-		return projectID
+		return projectID, nil
 	}
 	if name := strings.TrimSpace(p.Name); name != "" {
-		return name
+		return name, p.Roots
 	}
-	return projectID
+	return projectID, p.Roots
 }
 
 func reportStartedAt(run *wire.WorkflowRun) string {
