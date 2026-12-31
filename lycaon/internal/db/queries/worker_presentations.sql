@@ -66,3 +66,20 @@ JOIN worker_jobs j ON j.id = r.worker_job_id
 LEFT JOIN worker_attempts a ON a.id = r.worker_attempt_id AND a.worker_job_id = j.id
 LEFT JOIN worker_result_presentations p ON p.result_id = r.id
 WHERE r.worker_job_id = sqlc.arg(job_id) AND j.parent_session_id = sqlc.arg(parent_session_id);
+
+-- A rewound message showed nothing: its result is owed again. A result whose
+-- worker was dispatched in the removed range stays settled with that work.
+-- name: DeleteWorkerPresentationsFromSessionOrd :exec
+DELETE FROM worker_result_presentations
+WHERE result_id IN (
+    SELECT p.result_id
+    FROM worker_jobs j
+    JOIN worker_results r ON r.worker_job_id = j.id
+    JOIN worker_result_presentations p ON p.result_id = r.id
+    JOIN messages m ON m.session_id = j.parent_session_id
+    WHERE j.parent_session_id = sqlc.arg(parent_session_id) AND m.ord >= sqlc.arg(ord)
+    GROUP BY p.result_id
+    HAVING MAX(m.id = p.notice_id
+            OR (p.lease_id != '' AND m.worker_job_id = j.id AND m.worker_summary_json != '')) = 1
+       AND COALESCE(MAX(json_extract(NULLIF(m.tool_result_json, ''), '$.dispatch.worker_id') = j.id), 0) = 0
+);
