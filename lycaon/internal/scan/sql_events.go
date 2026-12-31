@@ -31,10 +31,11 @@ func (s *transactions) emitScanTx(ctx context.Context, tx *sql.Tx, id string) er
 		return err
 	}
 	scan := codeScanFromRow(row)
-	if err := hydrateScanFacts(ctx, qtx, scan); err != nil {
+	worker, err := hydrateScanFacts(ctx, qtx, scan)
+	if err != nil {
 		return err
 	}
-	if scan.WorkerSource != nil {
+	if worker != nil {
 		return publishScanSummary(ctx, qtx, scan)
 	}
 	if err := refreshAssessmentRollups(ctx, qtx, s.series, id); err != nil {

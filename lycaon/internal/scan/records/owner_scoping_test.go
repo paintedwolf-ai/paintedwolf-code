@@ -89,15 +89,15 @@ func seedCompletedScan(t *testing.T, ctx context.Context, sqlStore *scanbase.SQL
 	t.Helper()
 	scanID := "scan-" + fp
 	rec := api.CodeScan{
-		ScanSource:    api.ScanSource{SourceSnapshotID: "snap-" + fp, SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope)},
-		ID:            scanID,
-		AssessmentID:  "assess-" + fp,
-		CanonicalPath: canonicalPath,
-		ScannerID:     scannerID,
-		Categories:    []api.ScanCategory{api.ScanCategorySAST, api.ScanCategorySecurity},
-		Status:        api.CodeScanStatusPending,
-		Trigger:       api.ScanTriggerManual,
-		TargetKind:    api.ScanTargetFull,
+		ID:               scanID,
+		AssessmentID:     "assess-" + fp,
+		CanonicalPath:    canonicalPath,
+		SourceSnapshotID: "snap-" + fp,
+		ScannerID:        scannerID,
+		Categories:       []api.ScanCategory{api.ScanCategorySAST, api.ScanCategorySecurity},
+		Status:           api.CodeScanStatusPending,
+		Trigger:          api.ScanTriggerManual,
+		TargetKind:       api.ScanTargetFull,
 		ExecutionManifest: &api.ScanExecutionManifest{
 			SchemaVersion:         "v1",
 			ScannerID:             scannerID,
@@ -109,6 +109,8 @@ func seedCompletedScan(t *testing.T, ctx context.Context, sqlStore *scanbase.SQL
 		},
 		ExecutionFingerprint: strings.Repeat("b", 64),
 		FingerprintScheme:    api.ScanFingerprintScheme,
+		SourceCaptureQuality: "exact",
+		SourceAdmissionMode:  string(sourcesnapshot.AdmissionScope),
 		CreatedAt:            time.Now().UTC(),
 	}
 	testutil.FailErr(t, "insert "+fp, sqlStore.Runs.Insert(ctx, rec, nil, ""))
@@ -750,15 +752,15 @@ func TestScanRunsStartedAtIsNullUntilStarted(t *testing.T) {
 	testutil.FailErr(t, "set started_at", err)
 	pendingID := "scan-pending-unstarted"
 	testutil.FailErr(t, "insert pending scan", sqlStore.Runs.Insert(ctx, api.CodeScan{
-		ScanSource:    api.ScanSource{SourceSnapshotID: "snap-pending", SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope)},
-		ID:            pendingID,
-		AssessmentID:  "assess-pending",
-		CanonicalPath: "/repo/started",
-		ScannerID:     "opengrep",
-		Categories:    []api.ScanCategory{api.ScanCategorySAST},
-		Status:        api.CodeScanStatusPending,
-		Trigger:       api.ScanTriggerManual,
-		TargetKind:    api.ScanTargetFull,
+		ID:               pendingID,
+		AssessmentID:     "assess-pending",
+		CanonicalPath:    "/repo/started",
+		SourceSnapshotID: "snap-pending",
+		ScannerID:        "opengrep",
+		Categories:       []api.ScanCategory{api.ScanCategorySAST},
+		Status:           api.CodeScanStatusPending,
+		Trigger:          api.ScanTriggerManual,
+		TargetKind:       api.ScanTargetFull,
 		ExecutionManifest: &api.ScanExecutionManifest{
 			SchemaVersion:         "v1",
 			ScannerID:             "opengrep",
@@ -770,6 +772,8 @@ func TestScanRunsStartedAtIsNullUntilStarted(t *testing.T) {
 		},
 		ExecutionFingerprint: strings.Repeat("c", 64),
 		FingerprintScheme:    api.ScanFingerprintScheme,
+		SourceCaptureQuality: "exact",
+		SourceAdmissionMode:  string(sourcesnapshot.AdmissionScope),
 		CreatedAt:            t0,
 	}, nil, ""))
 
@@ -873,15 +877,15 @@ func TestScanGroupsMixedDismissedDispositionsReportsMixed(t *testing.T) {
 			t0 := time.Date(2026, 12, 22, 4, 0, 0, 0, time.UTC)
 			scanID := "scan-disp-" + tc.findings[0].Fingerprints.Primary
 			testutil.FailErr(t, "insert scan", sqlStore.Runs.Insert(ctx, api.CodeScan{
-				ScanSource:    api.ScanSource{SourceSnapshotID: "snap-disp", SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope)},
-				ID:            scanID,
-				AssessmentID:  "assess-disp",
-				CanonicalPath: "/repo/disp",
-				ScannerID:     "opengrep",
-				Categories:    []api.ScanCategory{api.ScanCategorySAST},
-				Status:        api.CodeScanStatusPending,
-				Trigger:       api.ScanTriggerManual,
-				TargetKind:    api.ScanTargetFull,
+				ID:               scanID,
+				AssessmentID:     "assess-disp",
+				CanonicalPath:    "/repo/disp",
+				SourceSnapshotID: "snap-disp",
+				ScannerID:        "opengrep",
+				Categories:       []api.ScanCategory{api.ScanCategorySAST},
+				Status:           api.CodeScanStatusPending,
+				Trigger:          api.ScanTriggerManual,
+				TargetKind:       api.ScanTargetFull,
 				ExecutionManifest: &api.ScanExecutionManifest{
 					SchemaVersion:         "v1",
 					ScannerID:             "opengrep",
@@ -893,6 +897,8 @@ func TestScanGroupsMixedDismissedDispositionsReportsMixed(t *testing.T) {
 				},
 				ExecutionFingerprint: strings.Repeat("d", 64),
 				FingerprintScheme:    api.ScanFingerprintScheme,
+				SourceCaptureQuality: "exact",
+				SourceAdmissionMode:  string(sourcesnapshot.AdmissionScope),
 				CreatedAt:            t0,
 			}, nil, ""))
 			claimed, err := sqlStore.Runs.ClaimNext(ctx)

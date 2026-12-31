@@ -121,10 +121,10 @@ func TestWorkflowNoNewGateCoversEveryFrozenFolder(t *testing.T) {
 			}
 			if tc.introduceIn != "" {
 				sc := &api.CodeScan{
-					ScanSource:    api.ScanSource{SourceSnapshotID: targetSnapID},
-					ID:            targetScanID,
-					CanonicalPath: targetPath,
-					ScannerID:     "sast",
+					ID:               targetScanID,
+					CanonicalPath:    targetPath,
+					ScannerID:        "sast",
+					SourceSnapshotID: targetSnapID,
 				}
 				finding := findingstest.Finding("rule-high", api.FindingLevelHigh, "introduced high", "a.go", 10)
 				testutil.FailErr(t, "record introduced finding", store.Findings.RecordFindingEvents(ctx, sc, []api.SecurityFinding{finding}, nil, runStarted.Add(time.Second)))

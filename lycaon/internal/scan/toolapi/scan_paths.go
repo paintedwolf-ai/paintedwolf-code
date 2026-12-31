@@ -17,7 +17,7 @@ type scanFolder struct {
 	root      projectroot.RootRef
 	paths     []string
 	scanners  []scanbase.ScannerMeta
-	worker    *api.ScanWorkerSource
+	worker    *scanbase.WorkerSource
 	authority AuthorizedFolder
 }
 
