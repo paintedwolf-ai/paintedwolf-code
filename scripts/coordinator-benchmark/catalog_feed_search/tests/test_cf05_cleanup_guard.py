@@ -28,6 +28,7 @@ class _StubState:
         self.status_polls = 0
         self.attach_calls = 0
         self.requests: list[tuple[str, str]] = []
+        self.confirmed_digest = ""
 
 
 def _start_stub_server(mode: str) -> tuple[ThreadingHTTPServer, _StubState, str]:
@@ -58,6 +59,7 @@ def _start_stub_server(mode: str) -> tuple[ThreadingHTTPServer, _StubState, str]
                 if state.mode == "post_405":
                     self._send_json(405, {"error": "method_not_allowed"})
                     return
+                state.confirmed_digest = body.get("dependents_digest", "")
                 self._send_json(202, {"operation_id": op_id, "project_state": "removing"})
                 return
             self._send_json(404, {"error": "not_found"})
@@ -72,6 +74,10 @@ def _start_stub_server(mode: str) -> tuple[ThreadingHTTPServer, _StubState, str]
                     return
                 if state.mode == "never_completes":
                     self._send_json(200, {"operation_id": op_id, "project_state": "removing"})
+                    return
+                if state.mode == "open_document" and state.confirmed_digest != "digest-1":
+                    self._send_json(200, {"operation_id": op_id, "project_state": "retained",
+                                          "failure_code": "root_busy", "dependents_digest": "digest-1"})
                     return
                 if state.status_polls == 1:
                     self._send_json(200, {"operation_id": op_id, "project_state": "removing"})
@@ -146,6 +152,16 @@ class TestCF05CleanupGuard(unittest.TestCase):
             with self.assertRaises(ProjectCleanupError):
                 client.ensure_clean()
             self.assertEqual(state.attach_calls, 0)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_project_with_an_open_document_is_removed_after_the_refusal(self) -> None:
+        srv, _, url = _start_stub_server("open_document")
+        try:
+            client = CF05SidecarClient(url, "tok")
+            self.assertEqual(client.delete_project("proj-1")["cleanup_status"], "deleted_verified_404")
+            client.ensure_clean()
         finally:
             srv.shutdown()
             srv.server_close()

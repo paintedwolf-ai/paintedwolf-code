@@ -375,38 +375,12 @@ class CF05SidecarClient:
         Never treats a 404 on the removal status endpoint as deleted. On any cleanup failure,
         marks `self.contaminated` so no subsequent case or family can reuse this sidecar client.
         """
-        op_id = str(uuid.uuid4())
-        req = urllib.request.Request(
-            f"{self.base_url}/v1/projects/{project_id}/removals",
-            data=json.dumps({"operation_id": op_id, "force": True}).encode("utf-8"),
-            headers={
-                "Authorization": f"Bearer {self.token}",
-                "Content-Type": "application/json",
-            },
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=timeout_s) as resp:
-                status = resp.status
-        except urllib.error.HTTPError as err:
-            if err.code == 404:
-                # Idempotent already-absent path: explicitly prove project absence via separate GET 404.
-                self._require_project_absent_404(project_id, context="already-absent POST 404")
-                return {"cleanup_status": "already_absent_verified_404", "project_id": project_id}
-            msg = f"project removal POST returned HTTP {err.code} for {project_id}"
-            self.contaminated = msg
-            raise ProjectCleanupError(msg) from err
-        except Exception as err:
-            msg = f"project removal POST failed for {project_id}: {err}"
-            self.contaminated = msg
-            raise ProjectCleanupError(msg) from err
-
-        if status != 202:
-            msg = f"project removal POST returned HTTP {status}, expected 202 for {project_id}"
-            self.contaminated = msg
-            raise ProjectCleanupError(msg)
-
         deadline = time.monotonic() + timeout_s
+        op_id = str(uuid.uuid4())
+        if not self._post_removal(project_id, {"operation_id": op_id, "force": True}, timeout_s=timeout_s):
+            return {"cleanup_status": "already_absent_verified_404", "project_id": project_id}
+
+        confirmed: set[str] = set()
         deleted_body: dict[str, object] | None = None
         while time.monotonic() < deadline:
             st_req = urllib.request.Request(
@@ -439,7 +413,17 @@ class CF05SidecarClient:
             if pstate == "deleted":
                 deleted_body = body
                 break
-            if pstate == "failed":
+            digest = str(body.get("dependents_digest") or "")
+            if body.get("failure_code") == "root_busy" and digest and digest not in confirmed:
+                # The host lists open documents and running work once; the repeat confirms that list.
+                confirmed.add(digest)
+                op_id = str(uuid.uuid4())
+                if not self._post_removal(
+                    project_id, {"operation_id": op_id, "force": True, "dependents_digest": digest}, timeout_s=timeout_s,
+                ):
+                    return {"cleanup_status": "already_absent_verified_404", "project_id": project_id}
+                continue
+            if pstate == "failed" or body.get("failure_code"):
                 msg = f"project removal failed for {project_id}: {body}"
                 self.contaminated = msg
                 raise ProjectCleanupError(msg)
@@ -457,6 +441,39 @@ class CF05SidecarClient:
             "operation_id": op_id,
             "cleanup_state": deleted_body.get("cleanup_state"),
         }
+
+    def _post_removal(self, project_id: str, body: dict[str, object], *, timeout_s: float) -> bool:
+        """Start a removal; False means the project was already gone, proven by a separate GET 404."""
+        req = urllib.request.Request(
+            f"{self.base_url}/v1/projects/{project_id}/removals",
+            data=json.dumps(body).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {self.token}",
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+                status = resp.status
+        except urllib.error.HTTPError as err:
+            if err.code == 404:
+                # Idempotent already-absent path: explicitly prove project absence via separate GET 404.
+                self._require_project_absent_404(project_id, context="already-absent POST 404")
+                return False
+            msg = f"project removal POST returned HTTP {err.code} for {project_id}"
+            self.contaminated = msg
+            raise ProjectCleanupError(msg) from err
+        except Exception as err:
+            msg = f"project removal POST failed for {project_id}: {err}"
+            self.contaminated = msg
+            raise ProjectCleanupError(msg) from err
+
+        if status != 202:
+            msg = f"project removal POST returned HTTP {status}, expected 202 for {project_id}"
+            self.contaminated = msg
+            raise ProjectCleanupError(msg)
+        return True
 
     def _require_project_absent_404(self, project_id: str, *, context: str) -> None:
         g_req = urllib.request.Request(
