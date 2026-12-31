@@ -143,7 +143,6 @@ var generatedDTOs = map[string]any{
 	"CommandActivity":                       api.CommandActivity{},
 	"CommandActivitySpan":                   api.CommandActivitySpan{},
 	"CommandActivityStep":                   api.CommandActivityStep{},
-	"CommandCreditedRange":                  api.CommandCreditedRange{},
 	"CommandDatabaseReads":                  api.CommandDatabaseReads{},
 	"CommandDatabaseStatement":              api.CommandDatabaseStatement{},
 	"CommandExecutionOutput":                api.CommandExecutionOutput{},

@@ -8745,23 +8745,6 @@ export interface components {
          * @enum {string}
          */
         CommandActivityPhase: "inspect" | "execute" | "mutate";
-        /** @description One source or record that a delivered stream range was credited to. */
-        CommandCreditedRange: {
-            /** Format: uuid */
-            id: string;
-            output_ref: string;
-            /**
-             * Format: int64
-             * @description First byte of the range in the retained stream.
-             */
-            start_byte: number;
-            /** Format: int64 */
-            end_byte: number;
-            /** @description Identity of the source, or record:RELATION/IDENTITY for a record. */
-            source_id: string;
-            /** @description Acknowledgement by the source's owner. */
-            evidence_ref: string;
-        };
         DraftVersion: {
             version_index: number;
             body: string;
@@ -35513,7 +35496,6 @@ export type CommandProgressReceiptState = components["schemas"]["CommandProgress
 export type CommandExecutionState = components["schemas"]["CommandExecutionState"];
 export type CommandActivityState = components["schemas"]["CommandActivityState"];
 export type CommandActivityPhase = components["schemas"]["CommandActivityPhase"];
-export type CommandCreditedRange = components["schemas"]["CommandCreditedRange"];
 export type DraftVersion = components["schemas"]["DraftVersion"];
 export type DraftVersionsResponse = components["schemas"]["DraftVersionsResponse"];
 export type PromptRequest = components["schemas"]["PromptRequest"];

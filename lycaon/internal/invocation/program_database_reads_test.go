@@ -154,8 +154,10 @@ func creditedSources(t *testing.T, f programReceiptFixture, scopes []invocation.
 		page := readReceipt(t, f, scopes, offset, limit)
 		for _, row := range page.Rows {
 			var record struct {
-				Type     string                    `json:"type"`
-				Credited wire.CommandCreditedRange `json:"credited"`
+				Type     string `json:"type"`
+				Credited struct {
+					SourceID string `json:"source_id"`
+				} `json:"credited"`
 			}
 			testutil.FailErr(t, "decode record", json.Unmarshal([]byte(row.Text), &record))
 			if record.Type == "credited" {

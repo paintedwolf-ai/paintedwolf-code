@@ -129,9 +129,20 @@ type receiptNodeRow struct {
 }
 
 type receiptCreditedRow struct {
-	Type      string                   `json:"type"`
-	ProgramID string                   `json:"program_id"`
-	Credited  api.CommandCreditedRange `json:"credited"`
+	Type      string               `json:"type"`
+	ProgramID string               `json:"program_id"`
+	Credited  receiptCreditedRange `json:"credited"`
+}
+
+// receiptCreditedRange is the source or record a delivered stream range was
+// credited to. A record's SourceID is record:RELATION/IDENTITY.
+type receiptCreditedRange struct {
+	ID          string `json:"id"`
+	OutputRef   string `json:"output_ref"`
+	StartByte   int64  `json:"start_byte"`
+	EndByte     int64  `json:"end_byte"`
+	SourceID    string `json:"source_id"`
+	EvidenceRef string `json:"evidence_ref"`
 }
 
 // ReadReceiptDocument reads rows [offset, offset+limit) of the JSON Lines
@@ -357,7 +368,7 @@ func (p receiptPart) creditedLines(ctx context.Context, tx *sql.Tx, from, to int
 	defer func() { _ = rows.Close() }()
 	lines := make([]string, 0, to-from)
 	for rows.Next() {
-		var credited api.CommandCreditedRange
+		var credited receiptCreditedRange
 		var encoded string
 		if err := rows.Scan(&credited.ID, &credited.OutputRef, &credited.StartByte, &credited.EndByte, &credited.EvidenceRef, &encoded); err != nil {
 			return nil, err
