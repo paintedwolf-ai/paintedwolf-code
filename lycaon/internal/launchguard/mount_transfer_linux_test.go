@@ -45,12 +45,22 @@ func TestMountTransferPreservesOpaqueNamesAndDescriptorCustody(t *testing.T) {
 	if !bytes.Equal(read, content) {
 		t.Fatalf("received bytes %q", read)
 	}
+	for _, valid := range []mountTransfer{
+		{kind: mountTransferAdd, sequence: 1, id: 1, path: "/a"},
+		{kind: mountTransferRemove, sequence: 1, id: 1, path: "/a"},
+		{kind: mountTransferReady, sequence: 1},
+	} {
+		testutil.FailErr(t, "validate well-formed transfer", valid.validate())
+	}
+	// Each message differs from a valid one in a single field.
 	for _, invalid := range []mountTransfer{
-		{kind: mountTransferAdd, id: 1, path: "relative"},
-		{kind: mountTransferAdd, id: 1, path: "/a/../b"},
-		{kind: mountTransferAdd, id: 0, path: "/a"},
-		{kind: mountTransferRemove, id: 1, path: "/a\x00b"},
-		{kind: mountTransferReady, id: 1}, {kind: 99},
+		{kind: mountTransferAdd, id: 1, path: "/a"},
+		{kind: mountTransferAdd, sequence: 1, id: 1, path: "relative"},
+		{kind: mountTransferAdd, sequence: 1, id: 1, path: "/a/../b"},
+		{kind: mountTransferAdd, sequence: 1, path: "/a"},
+		{kind: mountTransferRemove, sequence: 1, id: 1, path: "/a\x00b"},
+		{kind: mountTransferReady, sequence: 1, id: 1},
+		{kind: 99, sequence: 1},
 	} {
 		if invalid.validate() == nil {
 			t.Fatalf("accepted invalid transfer %+v", invalid)

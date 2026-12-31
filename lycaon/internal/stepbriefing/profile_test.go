@@ -117,8 +117,11 @@ func TestStepRefusals(t *testing.T) {
 	ledger := fakeLedger{
 		effects: map[string]sourceledger.Effect{"e1": agentEffect("e1")},
 		windows: map[string]sourceledger.CommandWindow{"w": {ID: "w", ProjectID: "p", State: wire.SourceCommandWindowRunning}},
+		groups:  map[string][]sourceledger.Effect{"w": {{ID: "e-w", RootID: "r", FileID: "f-w", Path: "a.go", AfterVersionID: "v-w", CommandWindowID: "w"}}},
 	}
 	profile := New(ledger, fakeCause{})
+	command := wire.SourceStepBriefingTarget{Kind: "command", TargetKey: "command:w", ScopeFingerprint: fingerprint("command:w", "e-w"),
+		Scope: wire.SourceStepBriefingScope{Kind: wire.SourceStepBriefingScopeKindCommand, RootIds: []string{"r"}}}
 	cases := map[string]struct {
 		target wire.SourceStepBriefingTarget
 		want   error
@@ -126,13 +129,18 @@ func TestStepRefusals(t *testing.T) {
 		"unknown kind":    {wire.SourceStepBriefingTarget{Kind: "other", TargetKey: "k"}, briefing.ErrInvalidTarget},
 		"outside of one":  {wire.SourceStepBriefingTarget{Kind: "outside", TargetKey: "k", EffectIds: []string{"a"}}, briefing.ErrInvalidTarget},
 		"changed scope":   {wire.SourceStepBriefingTarget{Kind: "effect", TargetKey: "e1", ScopeFingerprint: "stale"}, briefing.ErrTargetUnavailable},
-		"running command": {wire.SourceStepBriefingTarget{Kind: "command", TargetKey: "command:w"}, briefing.ErrTargetUnavailable},
+		"running command": {command, briefing.ErrTargetUnavailable},
 		"unknown effect":  {wire.SourceStepBriefingTarget{Kind: "effect", TargetKey: "missing"}, briefing.ErrTargetUnavailable},
 	}
 	for name, c := range cases {
 		if _, err := profile.Resolve(t.Context(), target(c.target)); !errors.Is(err, c.want) {
 			t.Fatalf("%s: %v", name, err)
 		}
+	}
+	// The same command step resolves as soon as the command has ended.
+	ledger.windows["w"] = sourceledger.CommandWindow{ID: "w", ProjectID: "p", State: wire.SourceCommandWindowEnded}
+	if _, err := profile.Resolve(t.Context(), target(command)); err != nil {
+		t.Fatalf("ended command: %v", err)
 	}
 }
 

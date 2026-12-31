@@ -160,9 +160,7 @@ func TestProtectedLaunchUpgradePreservesVaultIdentityCustody(t *testing.T) {
 
 	// Session A still holds its shared lifetime lock on generation A and its
 	// relaunched engine child inside A's namespace keeps vault custody.
-	if err := sudoFixture(t, "lock-free", f.dir, fixtureHash+"="+digestA); err == nil {
-		t.Fatal("generation A lock was free while session A still ran")
-	}
+	testutil.FailErr(t, "generation A lock held while session A still ran", sudoFixture(t, "lock-held", f.dir, fixtureHash+"="+digestA))
 	recheckedA := launchA.vaultRequest(t, socketPath, testVaultRequest{
 		Op:      "read",
 		Account: account,
@@ -178,9 +176,7 @@ func TestProtectedLaunchUpgradePreservesVaultIdentityCustody(t *testing.T) {
 	if selectionB.Generation.ManifestSHA256 != digestB || selectionB.Generation.GenerationRoot != filepath.Join(f.dir, "generations", digestB) {
 		t.Fatalf("session B generation = %+v, want digest %s", selectionB.Generation, digestB)
 	}
-	if err := sudoFixture(t, "lock-free", f.dir, fixtureHash+"="+digestB); err == nil {
-		t.Fatal("generation B lock was free while session B still ran")
-	}
+	testutil.FailErr(t, "generation B lock held while session B still ran", sudoFixture(t, "lock-held", f.dir, fixtureHash+"="+digestB))
 	fromB := launchB.vaultRequest(t, socketPath, testVaultRequest{
 		Op:      "read",
 		Account: account,
@@ -200,9 +196,7 @@ func TestProtectedLaunchUpgradePreservesVaultIdentityCustody(t *testing.T) {
 		t.Fatalf("wait session A: %v; bootstrap stderr: %s", err, launchA.stderr.String())
 	}
 	testutil.FailErr(t, "generation A lock released after session A exit", sudoFixture(t, "lock-free", f.dir, fixtureHash+"="+digestA))
-	if err := sudoFixture(t, "lock-free", f.dir, fixtureHash+"="+digestB); err == nil {
-		t.Fatal("generation B lock was free while session B still ran after session A exited")
-	}
+	testutil.FailErr(t, "generation B lock held while session B still ran after session A exited", sudoFixture(t, "lock-held", f.dir, fixtureHash+"="+digestB))
 }
 
 func TestProtectedEntryLocksOSThreadAndSealsEveryThreadUnderContention(t *testing.T) {

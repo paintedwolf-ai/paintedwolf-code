@@ -509,19 +509,28 @@ func TestValidateRejectsMismatchedGrantSubject(t *testing.T) {
 		name    string
 		subject hitl.ApprovalSubject
 		deltas  []hitl.ApprovalAuthorityDelta
+		want    string // empty accepts the plan
 	}{
 		{
+			name:    "socket grant on socket_set",
+			subject: hitl.ApprovalSubject{Kind: hitl.ApprovalSubjectSocketSet, Title: "Socket", Targets: []hitl.ApprovalTarget{{Kind: "socket", Label: "/run/a.sock"}}},
+			deltas:  []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &validSocket}},
+		},
+		{
 			name:    "port grant smuggled onto socket_set",
+			want:    "local_port grant does not match socket_set subject",
 			subject: hitl.ApprovalSubject{Kind: hitl.ApprovalSubjectSocketSet, Title: "Socket", Targets: []hitl.ApprovalTarget{{Kind: "socket", Label: "/run/a.sock"}}},
 			deltas:  []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &validSocket}, {Kind: hitl.AuthorityGrant, Grant: &validPort}},
 		},
 		{
 			name:    "socket grant on action subject",
+			want:    "socket grant does not match action subject",
 			subject: hitl.ApprovalSubject{Kind: hitl.ApprovalSubjectAction, Title: "Action", Targets: []hitl.ApprovalTarget{{Kind: "action", Label: "cmd"}}},
 			deltas:  []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &validSocket}},
 		},
 		{
 			name:    "read path grant on path_access without subjects",
+			want:    "path_access plan requires at least one path subject",
 			subject: hitl.ApprovalSubject{Kind: hitl.ApprovalSubjectPathAccess, Title: "Write", Targets: []hitl.ApprovalTarget{{Kind: "write_root", Label: "/tmp/a"}}},
 			deltas:  []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &readPath}},
 		},
@@ -533,8 +542,11 @@ func TestValidateRejectsMismatchedGrantSubject(t *testing.T) {
 				Title: hitl.TitleAllowForThisChat, Coverage: "c", ExpiresWhen: hitl.ExpiresWhenChatDeleted, ReaskWhen: "r",
 				DecisionAction: hitl.ApprovalOptionApprove, Authority: tc.deltas,
 			}
-			if _, err := hitl.NewApprovalPlan(action, hitl.ApprovalStagePreSpawn, tc.subject, presentation, reasons, []hitl.ApprovalOption{opt}, hitl.FaceContext{}); err == nil {
-				t.Fatalf("%s: expected validation error for mismatched grant subject", tc.name)
+			_, err := hitl.NewApprovalPlan(action, hitl.ApprovalStagePreSpawn, tc.subject, presentation, reasons, []hitl.ApprovalOption{opt}, hitl.FaceContext{})
+			if tc.want == "" {
+				testutil.FailErr(t, "build matching plan", err)
+			} else if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("plan = %v, want refusal %q", err, tc.want)
 			}
 		})
 	}

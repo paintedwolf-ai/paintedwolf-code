@@ -28,7 +28,7 @@ func TestPrepareStartChecksAuthorityAndReachedExecutables(t *testing.T) {
 		cancel bool
 		ready  bool
 	}{
-		{name: "cancelled", cancel: true},
+		{name: "cancelled", stages: []exec.Stage{{Name: "./stage-tool"}}, refuse: context.Canceled, cancel: true},
 		{name: "no stages"},
 		{name: "authority changed", refuse: authorityChanged, stages: []exec.Stage{{Name: "./stage-tool"}}},
 		{name: "missing pipeline stage", stages: []exec.Stage{{Name: "./stage-tool"}, {Name: "./missing"}}},
@@ -42,7 +42,7 @@ func TestPrepareStartChecksAuthorityAndReachedExecutables(t *testing.T) {
 			if tc.cancel {
 				cancel()
 			}
-			var called bool
+			var called, checked bool
 			want := SourceIdentity{Revision: "revision", RootDigest: "root"}
 			req := Request{
 				ProjectDir: dir, Stages: tc.stages, Launch: exec.HostLaunch("fixture"),
@@ -55,7 +55,16 @@ func TestPrepareStartChecksAuthorityAndReachedExecutables(t *testing.T) {
 			if errors.Is(tc.refuse, authorityChanged) {
 				req.Launch.CurrentAuthority = func(context.Context) error { return authorityChanged }
 			}
+			if tc.cancel {
+				req.Launch.CurrentAuthority = func(context.Context) error {
+					checked = true
+					return nil
+				}
+			}
 			got, err := req.PrepareStart(ctx)
+			if checked {
+				t.Fatal("authority checked for a cancelled start")
+			}
 			if tc.ready {
 				if !called || !reflect.DeepEqual(got, want) || err != nil {
 					t.Fatalf("preparation called=%v, source=%+v, err=%v", called, got, err)
