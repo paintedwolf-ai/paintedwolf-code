@@ -358,7 +358,6 @@ func (c *Cursor) consume(ctx context.Context, rows *sql.Rows, deps proof) error 
 				c.reader.s.store.tracing = nil
 				return nil
 			case c.row <- cursorRow{values: values}:
-				c.reader.s.output.delivered.rows++
 				delivered = true
 			}
 		}
@@ -416,7 +415,6 @@ func (c *Cursor) consume(ctx context.Context, rows *sql.Rows, deps proof) error 
 			c.reader.s.store.tracing = nil
 			return nil
 		case c.row <- cursorRow{values: values, last: !hasMore}:
-			c.reader.s.output.delivered.rows++
 		}
 		if !hasMore {
 			return c.Guard(func() error { return nil })

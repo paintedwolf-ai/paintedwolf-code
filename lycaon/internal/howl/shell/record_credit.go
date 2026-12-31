@@ -210,7 +210,7 @@ func evidenceRelationsRead(p *admit.Plan, shape admit.SelectShape, servedBy func
 			continue
 		}
 		for _, db := range servedBy(name) {
-			if count, _ := ref.CountForSchema(db, true); count > 0 {
+			if count, _ := ref.CountForSchema(db, p.Unqualified(name) == db); count > 0 {
 				add(name, db)
 			}
 		}
