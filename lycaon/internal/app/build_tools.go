@@ -337,6 +337,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 func taskToolDeps(b *serveBuilder) worker.TaskToolDeps {
 	return worker.TaskToolDeps{
 		Queue:         b.workerRuntime.Queue,
+		Tasks:         b.workerRuntime.Tasks,
 		Agents:        b.agents.Registry,
 		Workers:       b.worker.cfg,
 		Workflow:      b.workflows.Manager.Fanout,

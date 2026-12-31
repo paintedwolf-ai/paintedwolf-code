@@ -26,6 +26,9 @@ type TargetObservation struct {
 	DirectorySHA256 string                  `json:"directory_sha256,omitempty"`
 	DirEmpty        bool                    `json:"dir_empty,omitempty"`
 	ExactName       bool                    `json:"exact_name,omitempty"`
+	// Unreadable is an entry whose permissions shut this user out, so its content is not known. A
+	// path in a folder like that has no kind either.
+	Unreadable bool `json:"unreadable,omitempty"`
 
 	// target is the place Path named when it was observed.
 	target layeredfs.QualifiedPath

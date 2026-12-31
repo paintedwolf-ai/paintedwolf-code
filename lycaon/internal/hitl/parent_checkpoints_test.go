@@ -79,6 +79,19 @@ func TestPendingCheckpointScopeAgeAndIsolation(t *testing.T) {
 	if len(rows) != 2 || rows[0].ID != "cp-child" || rows[1].ID != "cp-parent" {
 		t.Fatalf("scope leaked or duplicated checkpoints: %+v", rows)
 	}
+	for _, tc := range []struct {
+		session string
+		kind    api.CheckpointKind
+		want    bool
+	}{
+		{"parent", api.CheckpointKindContentApply, true},
+		{"parent", api.CheckpointKindToolApproval, false},
+		{"absent", api.CheckpointKindContentApply, false},
+	} {
+		if got, err := store.HasPending(t.Context(), tc.session, tc.kind); err != nil || got != tc.want {
+			t.Errorf("pending %s in %s = %t, %v; want %t", tc.kind, tc.session, got, err, tc.want)
+		}
+	}
 	ages, err := store.OldestPendingBySession(t.Context())
 	testutil.FailErr(t, "read scope ages", err)
 	if !ages["parent"].Equal(oldest.Add(time.Minute)) {
@@ -86,6 +99,9 @@ func TestPendingCheckpointScopeAgeAndIsolation(t *testing.T) {
 	}
 	_, err = database.ExecContext(t.Context(), `UPDATE checkpoints SET status = 'canceled' WHERE id = 'cp-child'`)
 	testutil.FailErr(t, "cancel oldest checkpoint", err)
+	if got, err := store.HasPending(t.Context(), "child", api.CheckpointKindContentApply); err != nil || got {
+		t.Errorf("pending after cancellation = %t, %v", got, err)
+	}
 	ages, err = store.OldestPendingBySession(t.Context())
 	testutil.FailErr(t, "read remaining scope ages", err)
 	if !ages["parent"].Equal(oldest.Add(2 * time.Minute)) {

@@ -119,8 +119,9 @@ const statement = "$"
 			"session-delete-has-one-write-path", file,
 			`package db
 func DeleteSessionTreeOnly() {}
+// DELETE FROM sessions WHERE id = ? also removes child chats.
 func probe() string { return "$ FROM sessions WHERE id = ?" }
-`, "DELETE", "SELECT id", 3, map[string]string{
+`, "DELETE", "SELECT id", 4, map[string]string{
 				"lycaon/internal/db/schema.sql": "CREATE TABLE sessions(id INTEGER);\n",
 				"lycaon/pkg/api/a.go":           "package api\n",
 			},

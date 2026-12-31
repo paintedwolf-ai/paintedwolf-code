@@ -113,7 +113,7 @@ func (d Deps) appendRoundHistory(out []recordrelations.WorkerRoundsRow, w worker
 		row := base
 		row.Round = int64Ptr(r.Ordinal)
 		row.Settled = int64Ptr(boolInt64(r.SettledAt != ""))
-		row.StartedBy = strPtr(string(r.StartedBy))
+		row.StartedBy = strPtr(r.StartedBy)
 		row.NextRefused = strPtr(r.NextRefused)
 		if r.NextRound != 0 {
 			row.NextRound = int64Ptr(r.NextRound)
@@ -140,7 +140,7 @@ func (d Deps) appendRoundHistory(out []recordrelations.WorkerRoundsRow, w worker
 
 func (d Deps) messageRow(row recordrelations.WorkerRoundsRow, m workerrecords.Message, state workerrecords.MessageState) recordrelations.WorkerRoundsRow {
 	row.Unread = int64Ptr(boolInt64(d.unreadBy(m, state)))
-	row.ReadState = strPtr(string(state.Read))
+	row.ReadState = strPtr(state.Read)
 	row.ReadAt = strPtr(state.ReadAt)
 	if state.OpenedRound != 0 && state.OpenedRound != m.RoundOrdinal {
 		row.OpenedRound = int64Ptr(state.OpenedRound)
