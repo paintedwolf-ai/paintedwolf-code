@@ -17,6 +17,7 @@ func TestParseSubmitVerdictArgsUsesDeclaredTypes(t *testing.T) {
 		},
 		"cited_evidence": []any{
 			map[string]any{"path": "go.mod", "line": float64(1), "excerpt": "module x"},
+			map[string]any{"handle": "command#1", "excerpt": "exit status 0"},
 		},
 		"cited_urls": []any{" https://example.com/advisory "},
 	})
@@ -30,7 +31,7 @@ func TestParseSubmitVerdictArgsUsesDeclaredTypes(t *testing.T) {
 	if verdict["dismissed"] != `[{"issue":"x"}]` {
 		t.Fatalf("dismissed = %q", verdict["dismissed"])
 	}
-	if len(cited) != 1 || cited[0].Path != "go.mod" || cited[0].Line != 1 {
+	if len(cited) != 2 || cited[0].Path != "go.mod" || cited[0].Line != 1 || cited[1].Handle != "command#1" {
 		t.Fatalf("cited = %+v", cited)
 	}
 	if len(citedURLs) != 1 || citedURLs[0] != "https://example.com/advisory" {
@@ -60,7 +61,7 @@ func TestParseSubmitVerdictArgsUsesDeclaredTypes(t *testing.T) {
 		"URL without host": {
 			"verdict": map[string]any{"verdict": "X"}, "cited_urls": []any{"https://"},
 		},
-		"handle with path fields": {
+		"line without a path": {
 			"verdict":        map[string]any{"verdict": "X"},
 			"cited_evidence": []any{map[string]any{"handle": "reviewer:read#1", "line": float64(4)}},
 		},

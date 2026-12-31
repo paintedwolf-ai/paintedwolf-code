@@ -178,7 +178,7 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 	if err := s.records.Bind("main", main.RecordReaders); err != nil {
 		return nil, err
 	}
-	s.records.BindReach("main", main.Reach)
+	s.records.BindReach("main", main.Reach, main.Records)
 	writableRecords := s.store.in.Records.bind(s.records, main, readonly)
 	ro := readonly || main.ReadOnly
 	if main.Reach != nil && main.Reach.CommandScope == recordrelations.CommandScopeRecords {

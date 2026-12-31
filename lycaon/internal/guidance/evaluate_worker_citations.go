@@ -168,14 +168,17 @@ func resolveWorkerFindingCitations(
 		line := finding.Line
 		excerpt := strings.TrimSpace(finding.Excerpt)
 		if handle == "" && path != "" && line <= 0 && excerpt == "" {
-			// Survey-grade citations are advisory.
-			if citationResolvesToSurveyRecord(roots, finding, ev) {
+			outcome := classifyBarePath(roots, finding, ev, path)
+			switch outcome.class {
+			case closeoutCitationGrounded:
+				resolved[i] = outcome.resolution
+			case closeoutCitationSurvey:
 				addOffender(&surveyAdvisories, surveySeen, path)
 				resolved[i] = evidence.Resolution{Path: path, Verdict: evidence.VerdictTraced}
-				continue
+			default:
+				addOffender(&unverifiable, seen, path)
+				resolved[i] = evidence.Resolution{Path: path, Verdict: evidence.VerdictUnverifiable}
 			}
-			addOffender(&unverifiable, seen, path)
-			resolved[i] = evidence.Resolution{Path: path, Verdict: evidence.VerdictUnverifiable}
 			continue
 		}
 		// Bare handles still require ledger membership.

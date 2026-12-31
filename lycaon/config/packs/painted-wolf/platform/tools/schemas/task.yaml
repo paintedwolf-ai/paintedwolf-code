@@ -1,6 +1,6 @@
 description: >-
-  Start parallel workers and return immediately (use inline execution for localized work). Returns a
-  worker name for follow-ups. Private write views land by promotion; coordinator handles Git writes
+  Start a worker that can run beside others and return immediately. Returns a worker name for
+  follow-ups. Private write views land by promotion; coordinator handles Git writes
   and publishing.
 path_arguments: []
 schema:

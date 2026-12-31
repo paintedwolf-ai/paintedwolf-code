@@ -4,8 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"maps"
+	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 )
 
@@ -94,10 +97,91 @@ func searchOrder(ctx context.Context, c *sql.Conn) (out []string, err error) {
 	return out, rows.Err()
 }
 
-// statementNames is what a statement's own text says about the names in it.
-// SQLite names no database for a view or a WITH table whose columns are not read.
+// judgeUnplaced judges the reads for which SQLite named no database, because no
+// column is read. It does not say which object it found, so every object that
+// the name can mean must be allowed.
+func (a Policy) judgeUnplaced(ctx context.Context, c *sql.Conn, p *Plan, own statementNames, reads []Action) error {
+	texts, err := temporaryBodies(ctx, c)
+	if err != nil {
+		return err
+	}
+	texts = append(texts, own)
+	for _, read := range reads {
+		for _, db := range a.meanings(Fold(read.X), texts) {
+			read.Database = db
+			if refusal := a.judge(p, read); refusal != nil {
+				return refusal
+			}
+		}
+	}
+	return nil
+}
+
+// temporaryBodies returns the names in each TEMP view and trigger. A statement
+// can read through them, and they do not see its WITH tables. SQLite always
+// names the database for what a saved view or trigger reads.
+func temporaryBodies(ctx context.Context, c *sql.Conn) ([]statementNames, error) {
+	bodies, err := temporarySQL(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]statementNames, 0, len(bodies)+1)
+	for _, body := range bodies {
+		tokens, _, err := sqlconn.Lex(c, body)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, namesIn(tokens))
+	}
+	return out, nil
+}
+
+func temporarySQL(ctx context.Context, c *sql.Conn) (out []string, err error) {
+	// Only a table or an index has a root page.
+	rows, err := c.QueryContext(ctx, "SELECT sql FROM temp.sqlite_schema WHERE ifnull(rootpage, 0) = 0")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, rows.Close()) }()
+	for rows.Next() {
+		var body string
+		if err := rows.Scan(&body); err != nil {
+			return nil, err
+		}
+		out = append(out, body)
+	}
+	return out, rows.Err()
+}
+
+// meanings returns the databases in which the texts can mean name, "" where
+// it is not known. A WITH table is in none.
+func (a Policy) meanings(name string, texts []statementNames) []string {
+	found, used := map[string]bool{}, false
+	for _, text := range texts {
+		for before := range text.after[name] {
+			switch {
+			case before == "":
+				used = true
+				if !text.with[name] {
+					found[a.places[name]] = true
+				}
+			case a.Schemas[before]:
+				used = true
+				found[before] = true
+			}
+		}
+	}
+	if !used {
+		return []string{a.places[name]}
+	}
+	return slices.Sorted(maps.Keys(found))
+}
+
+// statementNames is what the text of a statement, view or trigger says about the
+// names in it.
 type statementNames struct {
-	// with holds the tables of a WITH clause that covers the whole statement.
+	// with holds the tables of a WITH clause that covers the whole text. There a
+	// bare name of one always means it: SQLite refuses one that reads itself.
 	with map[string]bool
 	// after holds what stands before the dot of a name, "" for a bare name.
 	after map[string]map[string]bool
@@ -121,27 +205,8 @@ func namesIn(tokens []string) statementNames {
 	return n
 }
 
-// own reports a table of the statement's WITH clause, which reads nothing itself.
-func (n statementNames) own(name string) bool {
-	return n.with[name] && len(n.after[name]) == 1 && n.after[name][""]
-}
-
-// database returns the one database the statement names for name, or "" where
-// it also uses the name without one or with several.
-func (n statementNames) database(name string, schemas map[string]bool) string {
-	if len(n.after[name]) != 1 {
-		return ""
-	}
-	for db := range n.after[name] {
-		if schemas[db] {
-			return db
-		}
-	}
-	return ""
-}
-
 // withTables returns the tables of a WITH clause that starts the statement, or
-// the query of EXPLAIN or CREATE ... AS. No other table can have their names.
+// the query of EXPLAIN or CREATE ... AS.
 func withTables(tokens []string) map[string]bool {
 	at := func(i int) string {
 		if i < 0 || i >= len(tokens) {

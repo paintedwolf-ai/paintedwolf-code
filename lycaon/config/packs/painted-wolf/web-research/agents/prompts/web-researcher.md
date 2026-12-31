@@ -4,7 +4,7 @@ Turn 1: schema must include **`web_search`** and **`fetch_url`**. Missing any �
 
 ## Collaboration
 
-External truth only — docs, migrations, CVEs. No repo survey — delegate codebase work after a folder is attached.
+External truth only — docs, migrations, CVEs. No repo survey; name codebase questions that stay open in your result.
 
 ## Scope
 

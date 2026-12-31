@@ -126,11 +126,11 @@ func recordFindingCitationSurface() citationSurface {
 			if !ok {
 				return surfaceVerdict{Applicable: false}
 			}
-			eval := guidance.EvaluateFindingSummary(roots.ProjectDir, "Observed finding.", ref, ev)
+			eval := guidance.EvaluateFindingSummary(roots, "Observed finding.", ref, ev)
 			return surfaceVerdict{Applicable: true, Grounded: eval.Grounded && eval.Code.IsZero(), Code: eval.Code.String()}
 		},
 		EvalRawInput: func(roots evidence.CitationRoots, ev evidence.Ledger, raw string) rawClaimOutcome {
-			eval := guidance.EvaluateFindingSummary(roots.ProjectDir, "Observed finding.", raw, ev)
+			eval := guidance.EvaluateFindingSummary(roots, "Observed finding.", raw, ev)
 			if !eval.Code.IsZero() {
 				return rawClaimOutcome{RefusalCode: eval.Code.String()}
 			}

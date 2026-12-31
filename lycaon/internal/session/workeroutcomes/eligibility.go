@@ -11,7 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/promptresult"
-	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ReportEligibilityBlockReason classifies why a proposed final report cannot
@@ -325,7 +325,7 @@ func hasUnaccountedOutcomeJobs(outcomes []WorkerOutcomeFact) bool {
 
 func hasLatestPartialOutcome(outcomes []WorkerOutcomeFact) bool {
 	for _, o := range outcomes {
-		if o.State == workerstate.Failed || outcomeLeftWorkOpen(o.OutcomeStatus) {
+		if o.State == api.WorkerStateFailed || outcomeLeftWorkOpen(o.OutcomeStatus) {
 			return true
 		}
 	}

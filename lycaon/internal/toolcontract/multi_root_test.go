@@ -38,7 +38,6 @@ func TestMultiRootOfClassifiesEachKind(t *testing.T) {
 		"grep":          toolcontract.MultiRootDiscovery,
 		"summarize":     toolcontract.MultiRootDiscovery,
 		"command":       toolcontract.MultiRootCommand,
-		"verify":        toolcontract.MultiRootCommand,
 		"terminal_open": toolcontract.MultiRootCommand,
 		"terminal_send": toolcontract.MultiRootNone,
 		"web_search":    toolcontract.MultiRootNone,
