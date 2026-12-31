@@ -20,8 +20,9 @@ func TestExpiredScanClaimBecomesExplicitFailure(t *testing.T) {
 	store := NewSQLStore(sqlDB)
 	store.SetEventOutbox(eventoutbox.New(sqlDB, nil))
 	testutil.FailErr(t, "insert", store.Runs.Insert(t.Context(), api.CodeScan{
-		ID: "scan-1", CanonicalPath: projectDir, Categories: []api.ScanCategory{api.ScanCategorySAST},
-		Status: api.CodeScanStatusPending, SourceSnapshotID: "snapshot-1",
+		ScanSource: api.ScanSource{SourceSnapshotID: "snapshot-1"},
+		ID:         "scan-1", CanonicalPath: projectDir, Categories: []api.ScanCategory{api.ScanCategorySAST},
+		Status: api.CodeScanStatusPending,
 	}, nil, ""))
 	claimed, err := store.Runs.ClaimNext(t.Context())
 	testutil.FailErr(t, "claim", err)
@@ -51,8 +52,9 @@ func TestScanCompletionRequiresCurrentClaim(t *testing.T) {
 	sqlDB := testdbfixture.Open(t, "store.DB()")
 	store := NewSQLStore(sqlDB)
 	testutil.FailErr(t, "insert scan", store.Runs.Insert(t.Context(), api.CodeScan{
-		ID: "scan-1", CanonicalPath: t.TempDir(), Categories: []api.ScanCategory{api.ScanCategorySAST},
-		Status: api.CodeScanStatusPending, SourceSnapshotID: "snapshot-1",
+		ScanSource: api.ScanSource{SourceSnapshotID: "snapshot-1"},
+		ID:         "scan-1", CanonicalPath: t.TempDir(), Categories: []api.ScanCategory{api.ScanCategorySAST},
+		Status: api.CodeScanStatusPending,
 	}, nil, ""))
 	if _, err := store.Runs.MarkComplete(t.Context(), &api.CodeScan{ID: "scan-1"}, &scanoutput.Result{}); err == nil {
 		t.Fatal("empty claim token was accepted")

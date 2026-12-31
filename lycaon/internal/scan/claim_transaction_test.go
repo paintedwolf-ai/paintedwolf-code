@@ -23,12 +23,11 @@ func TestClaimNextDoesNotDependOnReadPoolVisibility(t *testing.T) {
 	database := testdbfixture.Open(t, "store.DB()")
 	store := NewSQLStore(blindReadHandle{Handle: database})
 	testutil.FailErr(t, "insert scan", store.Runs.Insert(t.Context(), api.CodeScan{
-		ID:                   "scan-1",
-		CanonicalPath:        t.TempDir(),
-		Categories:           []api.ScanCategory{api.ScanCategorySAST},
-		Status:               api.CodeScanStatusPending,
-		SourceSnapshotID:     "snapshot-1",
-		SourceCaptureQuality: "exact", SourceAdmissionMode: "scope",
+		ScanSource:    api.ScanSource{SourceSnapshotID: "snapshot-1", SourceCaptureQuality: "exact", SourceAdmissionMode: "scope"},
+		ID:            "scan-1",
+		CanonicalPath: t.TempDir(),
+		Categories:    []api.ScanCategory{api.ScanCategorySAST},
+		Status:        api.CodeScanStatusPending,
 	}, nil, ""))
 
 	claimed, err := store.Runs.ClaimNext(t.Context())

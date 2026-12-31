@@ -1632,6 +1632,7 @@ type ScanRunFacts struct {
 	CoverageStatus        string `json:"coverage_status"`
 	FailureCode           string `json:"failure_code"`
 	FindingSetID          string `json:"finding_set_id"`
+	WorkerSourceJson      string `json:"worker_source_json"`
 }
 
 type ScanSecretIdentities struct {

@@ -97,8 +97,14 @@ func TestAbsorbedGrantOffersCarryNoTimeRung(t *testing.T) {
 	action.Resources.HostResources = []string{"camera"}
 	result := &hitl.ApprovalResult{Decision: askDecision(api.GateUserRule), HostResourceApproval: true}
 
-	offered := approvals.GrantOffers(action, result)
-	absorbed := approvals.AbsorbedGrantOffers(action, result)
+	offered, offerErr := approvals.GrantOffers(action, result)
+	if offerErr != nil {
+		t.Fatalf("build approval offers: %v", offerErr)
+	}
+	absorbed, offerErr := approvals.AbsorbedGrantOffers(action, result)
+	if offerErr != nil {
+		t.Fatalf("build approval offers: %v", offerErr)
+	}
 	if len(absorbed) == 0 {
 		t.Fatal("the absorbed ladder is empty — the rungs below would pass vacuously")
 	}

@@ -351,7 +351,7 @@ func TestWriteRootAndReadPathBrokerResults(t *testing.T) {
 		t.Fatalf("resInRoots = %+v, want authorized", resInRoots)
 	}
 
-	outsideRoot := "/opt/paintedwolf-broker-test-nonexistent/outside"
+	outsideRoot := filepath.Join(brokerOutsideDirectory(t), "outside")
 	resAuto, err := broker.Authorize(ctx, command.SandboxWriteRootAsk{
 		SessionID: "sess", ProjectDir: projectDir, ProposedWriteRoot: outsideRoot,
 	})

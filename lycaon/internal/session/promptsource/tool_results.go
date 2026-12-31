@@ -118,5 +118,5 @@ func (m *ToolResults) EnrichTool(
 		m.Guidance.Emit(ctx, sess.ID, anchor.GateBlocked, anchor.Envelope{})
 		_ = m.Runtime.CoordinatorLoop().Nudges.Nudge(ctx, sess.ID, anchor.PhaseAdvanced, anchor.GateBlocked, "", anchor.Envelope{})
 	}
-	return enriched.Output, merged
+	return enriched.Body, merged
 }

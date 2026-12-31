@@ -115,8 +115,12 @@ func BuildSubject(req SubjectRequest) (Subject, error) {
 		}
 	}
 
-	raw := strings.TrimSpace(req.Path)
+	raw := req.Path
 	canonical := Canonical(raw)
+	// Darwin can refuse the original spelling before any component is resolved.
+	if canonical == "" && len(absoluteSpelling(raw)) > MaxCanonicalPathBytes {
+		return Subject{}, &SubjectError{Code: ErrCodePathTooLong, Path: raw}
+	}
 	if canonical == "" {
 		return Subject{}, &SubjectError{
 			Code:   ErrCodeNotAbsolute,

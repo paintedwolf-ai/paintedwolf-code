@@ -32,7 +32,8 @@ func TestScanGatesRequireSourceSnapshotIdentity(t *testing.T) {
 			} {
 				for _, id := range []string{"", "snapshot-1"} {
 					ledger.complete[scanKey("sess-1", id, categories)] = &api.CodeScan{
-						ID: "scan", Status: api.CodeScanStatusComplete, SourceSnapshotID: id,
+						ScanSource: api.ScanSource{SourceSnapshotID: id},
+						ID:         "scan", Status: api.CodeScanStatusComplete,
 					}
 				}
 			}

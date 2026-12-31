@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/pagecursor"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -81,7 +82,9 @@ func TestCostReadsCompactTotalsAcrossReceiptCorrections(t *testing.T) {
 	if count != 1 {
 		t.Fatalf("%d totals for identical attribution", count)
 	}
-	summary, err := tracker.Summary(t.Context(), api.CostScopeSession, "s", "")
+	ctx, scope := db.WithReadScope(t.Context())
+	defer scope.Close()
+	summary, err := tracker.Summary(ctx, api.CostScopeSession, "s", "")
 	testutil.FailErr(t, "summary without receipt payload decoding", err)
 	if summary.TokenTotals.Prompt != 100000 || summary.TokenTotals.Completion != 20000 || summary.EstimatedNanoUsd != 10_000_000 {
 		t.Fatalf("summary = %+v", summary)
@@ -90,6 +93,14 @@ func TestCostReadsCompactTotalsAcrossReceiptCorrections(t *testing.T) {
 	testutil.FailErr(t, "correct receipt to unknown", err)
 	_, err = database.ExecContext(t.Context(), `DELETE FROM llm_calls WHERE id='call-00002'`)
 	testutil.FailErr(t, "remove receipt", err)
+	pinned, err := tracker.ProjectReport(ctx, "p", ReportQuery{})
+	testutil.FailErr(t, "report in the original statement", err)
+	repeated, err := tracker.Summary(ctx, api.CostScopeSession, "s", "")
+	testutil.FailErr(t, "read session after its report", err)
+	if pinned.Summary.TokenTotals.Prompt != summary.TokenTotals.Prompt || repeated.TokenTotals.Prompt != summary.TokenTotals.Prompt {
+		t.Fatalf("statement mixed receipt versions: before=%+v report=%+v after=%+v", summary, pinned.Summary, repeated)
+	}
+	scope.Close()
 	after, err := tracker.ProjectReport(t.Context(), "p", ReportQuery{})
 	testutil.FailErr(t, "read corrected report", err)
 	if after.Summary.TokenTotals.Prompt != 99980 || after.Summary.UnknownChargedCalls != 1 || after.Sessions[0].Cost.UnknownCalls != 1 {

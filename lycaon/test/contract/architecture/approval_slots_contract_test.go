@@ -36,12 +36,16 @@ func TestEveryGateOffersTheFixedSlots(t *testing.T) {
 		}
 		decision := &gate.Decision{Primary: g, Posture: gate.PostureBalanced}
 		var offers []hitl.ApprovalGrantOffer
+		var offerErr error
 		switch {
 		case g == api.GateAgentPolicyChange:
 			policyAction := action
 			policyAction.Invocation.Tool = "write"
 			policyAction.Mutations.AgentPolicy = []hitl.AgentPolicyTarget{{Path: "/tmp/proj/AGENTS.md", Surface: "agents_md"}}
-			offers = approvals.GrantOffers(policyAction, &hitl.ApprovalResult{Decision: decision})
+			offers, offerErr = approvals.GrantOffers(policyAction, &hitl.ApprovalResult{Decision: decision})
+			if offerErr != nil {
+				t.Fatalf("build approval offers: %v", offerErr)
+			}
 		case gate.IsFilesystem(g):
 			pathAction := hitl.ProposedAction{
 				Invocation: hitl.ActionInvocation{
@@ -54,11 +58,17 @@ func TestEveryGateOffersTheFixedSlots(t *testing.T) {
 					ProjectDir: "/tmp/proj",
 				},
 			}
-			offers = settings.GrantedPathOffers(pathAction, gate.FileTarget{
+			offers, offerErr = settings.GrantedPathOffers(pathAction, gate.FileTarget{
 				Path: "/tmp/other/a.txt", Mode: gate.ModeWrite, OutsideRoots: true,
 			}, decision, nil)
+			if offerErr != nil {
+				t.Fatalf("build approval offers: %v", offerErr)
+			}
 		default:
-			offers = approvals.GrantOffers(action, &hitl.ApprovalResult{Decision: decision})
+			offers, offerErr = approvals.GrantOffers(action, &hitl.ApprovalResult{Decision: decision})
+			if offerErr != nil {
+				t.Fatalf("build approval offers: %v", offerErr)
+			}
 		}
 		if len(offers) == 0 {
 			t.Errorf("%s: no ladder at all", g)
@@ -108,7 +118,10 @@ func TestNoProjectKeepsTheDurableSlotDisabled(t *testing.T) {
 			SessionID: "sess-noproj",
 		},
 	}
-	offers := approvals.GrantOffers(action, &hitl.ApprovalResult{Decision: &gate.Decision{Primary: api.GateUserRule}})
+	offers, offerErr := approvals.GrantOffers(action, &hitl.ApprovalResult{Decision: &gate.Decision{Primary: api.GateUserRule}})
+	if offerErr != nil {
+		t.Fatalf("build approval offers: %v", offerErr)
+	}
 	found := false
 	for _, offer := range offers {
 		if offer.Rung == hitl.ApprovalRungProject || offer.Rung == hitl.ApprovalRungDevice {

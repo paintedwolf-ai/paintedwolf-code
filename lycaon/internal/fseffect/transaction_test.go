@@ -137,7 +137,7 @@ func TestReplaceCommitsAndVerifiesThroughHeldParent(t *testing.T) {
 		},
 	})
 	testutil.FailErr(t, "Replace", err)
-	if result.Bytes != int64(len("complete\n")) || result.Publication != fseffect.PublicationVerified {
+	if result.Bytes != int64(len("complete\n")) || result.Publication != fseffect.PublicationDurable || !result.Verified {
 		t.Fatalf("Replace bytes = %d", result.Bytes)
 	}
 	got, err := os.ReadFile(filepath.Join(root, "nested", "file.txt"))
@@ -535,8 +535,8 @@ func TestCreateExclusivePublishesWholeOrReturnsExist(t *testing.T) {
 		DirMode:  0o755,
 	})
 	testutil.FailErr(t, "CreateExclusive first write", err)
-	if res.Publication != fseffect.PublicationVerified {
-		t.Fatalf("Publication = %v, want PublicationVerified", res.Publication)
+	if res.Publication != fseffect.PublicationDurable || !res.Verified {
+		t.Fatalf("Publication = %v, want durable and verified", res.Publication)
 	}
 	got, err := os.ReadFile(filepath.Join(root, "leases", "lease-checkpoint-000001.json"))
 	testutil.FailErr(t, "read created file", err)

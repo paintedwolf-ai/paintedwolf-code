@@ -191,37 +191,38 @@ func TestPlanAwaitingApprovalFollowsThePhaseDeclaration(t *testing.T) {
 }
 
 func TestPlanSectionParsingRequiresWholeHeadingsAndNonEmptyBodies(t *testing.T) {
-	if got := conditions.PlanSectionContent("### Goal\nnot an h2\n", "## Goal"); got != "" {
+	goal := conditions.PlanSection{Heading: "## Goal"}
+	if got := goal.Content("### Goal\nnot an h2\n"); got != "" {
 		t.Fatalf("H3 heading matched H2 Goal: %q", got)
 	}
-	if got := conditions.PlanSectionContent("## Goalpost\nnot goal\n", "## Goal"); got != "" {
+	if got := goal.Content("## Goalpost\nnot goal\n"); got != "" {
 		t.Fatalf("prefix heading matched Goal: %q", got)
 	}
-	if !conditions.PlanSectionMissing("## Goal\n## Assumptions\nfilled\n", "## Goal") {
+	if !goal.Missing("## Goal\n## Assumptions\nfilled\n") {
 		t.Fatal("empty ## Goal followed immediately by ## Assumptions must be missing")
 	}
-	if conditions.PlanSectionMissing("## Scope\nbounded change\n", "## Plan implementation scope", "## Scope") {
+	if conditions.PlanScope.Missing("## Scope\nbounded change\n") {
 		t.Fatal("accepted alias ## Scope with body must satisfy section")
 	}
-	if !conditions.PlanSectionMissing("### Goal\nbody\n## Goalpost\nbody\n", "## Goal") {
+	if !goal.Missing("### Goal\nbody\n## Goalpost\nbody\n") {
 		t.Fatal("neither ### Goal nor ## Goalpost may satisfy ## Goal")
 	}
 
 	// Indented code comments (4+ spaces or leading tab) must stay inside the section body.
 	indentedBody := "## Goal\n    # run the tests\n\t## tabbed comment\n## Assumptions\nnext\n"
-	if got := conditions.PlanSectionContent(indentedBody, "## Goal"); got != "# run the tests\n\t## tabbed comment" {
+	if got := goal.Content(indentedBody); got != "# run the tests\n\t## tabbed comment" {
 		t.Fatalf("indented comment broke section body: got %q", got)
 	}
-	if conditions.PlanSectionMissing(indentedBody, "## Goal") {
+	if goal.Missing(indentedBody) {
 		t.Fatal("section starting with indented code comment must not be missing")
 	}
 
 	// Headings inside fenced code blocks (backticks or tildes) must be ignored.
 	fencedBody := "## Goal\n```sh\n# comment\n## Fake heading\n```\nstill goal\n## Assumptions\n~~~sh\n## Goal\n~~~\n"
-	if got := conditions.PlanSectionContent(fencedBody, "## Goal"); got != "```sh\n# comment\n## Fake heading\n```\nstill goal" {
+	if got := goal.Content(fencedBody); got != "```sh\n# comment\n## Fake heading\n```\nstill goal" {
 		t.Fatalf("fenced comment broke section body: got %q", got)
 	}
-	if got := conditions.PlanSectionContent(fencedBody, "## Fake heading"); got != "" {
+	if got := (conditions.PlanSection{Heading: "## Fake heading"}).Content(fencedBody); got != "" {
 		t.Fatalf("heading inside fenced code block matched: %q", got)
 	}
 }

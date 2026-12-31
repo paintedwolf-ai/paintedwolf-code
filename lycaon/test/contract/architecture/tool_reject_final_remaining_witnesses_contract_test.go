@@ -36,15 +36,15 @@ func (g batch7StubApprovalGate) Evaluate(
 func (g batch7StubApprovalGate) GrantOffers(
 	hitl.ProposedAction,
 	*hitl.ApprovalResult,
-) []hitl.ApprovalGrantOffer {
-	return nil
+) ([]hitl.ApprovalGrantOffer, error) {
+	return nil, nil
 }
 
 func (g batch7StubApprovalGate) AbsorbedGrantOffers(
 	hitl.ProposedAction,
 	*hitl.ApprovalResult,
-) []hitl.ApprovalGrantOffer {
-	return nil
+) ([]hitl.ApprovalGrantOffer, error) {
+	return nil, nil
 }
 
 func (g batch7StubApprovalGate) AskQuietLive(string, string) (hitl.AskQuiet, bool) {
