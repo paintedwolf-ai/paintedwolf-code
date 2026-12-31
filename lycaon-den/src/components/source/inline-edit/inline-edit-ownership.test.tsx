@@ -519,12 +519,15 @@ describe("inline edit and rename ownership and cancellation", () => {
 
     // Stale success also cannot close a replacement panel
     const afterOkDeferred = deferred<{ content: string; sha256: string; encoding: string }>();
+    const readBeta = vi.fn()
+      .mockResolvedValueOnce({ content: "before\n", sha256: "b1", encoding: "utf-8" })
+      .mockReturnValueOnce(afterOkDeferred.promise);
+    const reviewBeta = vi.fn();
     const staleOkRun = submitInlineEditPanel({
       ...makeCtx("src/beta.ts", viewB),
+      onHunkReview: reviewBeta,
       client: stubClient({
-        getProjectSource: vi.fn()
-          .mockResolvedValueOnce({ content: "before\n", sha256: "b1", encoding: "utf-8" })
-          .mockReturnValueOnce(afterOkDeferred.promise),
+        getProjectSource: readBeta,
         listSessionMessages: vi.fn()
           .mockResolvedValueOnce({ messages: [{ id: "m0", ord: 1, role: "user", parts: [] }] })
           .mockResolvedValueOnce({ messages: [{ id: "m1", ord: 2, role: "user", parts: [] }] }),
@@ -532,7 +535,9 @@ describe("inline edit and rename ownership and cancellation", () => {
         getSession: vi.fn(async () => ({ id: "sess-1", status: "idle" })),
       }),
     }, "edit B");
-    await waitFor(() => expect(inlineEditRunning()).toBe(true));
+    // The action has ended and only its result is still being read.
+    await waitFor(() => expect(readBeta).toHaveBeenCalledTimes(2));
+    expect(inlineEditRunning()).toBe(true);
     expect(flush(() => tryConsumeEscapeLadder())).toBe(true);
 
     // Open replacement panel C
@@ -548,6 +553,7 @@ describe("inline edit and rename ownership and cancellation", () => {
     afterOkDeferred.resolve({ content: "after\n", sha256: "b2", encoding: "utf-8" });
     await staleOkRun;
     flush();
+    expect(reviewBeta).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ before: "before\n", after: "after\n" }));
     // Replacement panel C remains open!
     expect(inlineEditOpen()?.path).toBe("src/gamma.ts");
 
