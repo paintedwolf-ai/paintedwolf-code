@@ -195,7 +195,8 @@ func (c *Coordinator) RecoverWorkerRuntime(ctx context.Context, workerID string)
 		report.Disposition = RuntimeSettled
 		return report
 	}
-	if report.HadRuntime {
+	// A view recovery abandoned before the worker had it says nothing about the worker's own changes.
+	if slices.ContainsFunc(idents, func(ident MountIdentityRecord) bool { return ident.ViewID == j.ViewID }) {
 		if err := noteUnreleasedRuntime(c, &j); err != nil {
 			report.Disposition, report.Reason, report.Err = RuntimeUnresolved, ReasonSalvageFailed, err
 			return report

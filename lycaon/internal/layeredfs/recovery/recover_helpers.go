@@ -187,13 +187,13 @@ func prepareRecoveredView(
 }
 
 // releaseUnownedRecoveredView tears down a freshly prepared view that recovery could not finish
-// recording. A mounted view that cannot be released keeps its identity, or gets one now if it had
-// none, so startup or deletion settles it.
+// recording. A view whose release fails at any step keeps its identity, or gets one now if it had
+// none, so startup or deletion settles the rest.
 func releaseUnownedRecoveredView(ctx context.Context, c *Coordinator, adp adapter.Adapter, workerID string, view *adapter.PreparedView) error {
 	ident, recorded, loadErr := c.LoadMountIdentity(workerID, view.ViewID)
-	receipt, err := releaseAndForgetView(context.WithoutCancel(ctx), c, CancelReleaseRequest{WorkerID: workerID, Adapter: adp},
+	_, err := releaseAndForgetView(context.WithoutCancel(ctx), c, CancelReleaseRequest{WorkerID: workerID, Adapter: adp},
 		view.ViewID, view.BackingDir, recorded, ident)
-	if !receipt.Settled && !recorded && loadErr == nil && adp.Facts().PreparationKind != adapter.PreparationMaterialized {
+	if err != nil && !recorded && loadErr == nil {
 		err = errors.Join(err, recordPreparedViewIdentity(c, workerID, adp, view))
 	}
 	return errors.Join(loadErr, err)
