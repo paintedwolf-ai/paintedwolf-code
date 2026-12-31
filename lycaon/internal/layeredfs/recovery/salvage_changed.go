@@ -67,10 +67,11 @@ func changedFilePlace(path layeredfs.QualifiedPath) (string, error) {
 	if path.RootID == "" {
 		return filepath.Join(wholeTreeDirName, rel), nil
 	}
-	if !filepath.IsLocal(path.RootID) || path.RootID == "." || path.RootID != filepath.Base(path.RootID) {
+	root := filepath.FromSlash(path.RootID)
+	if !filepath.IsLocal(root) || root == "." || root != filepath.Base(root) {
 		return "", fmt.Errorf("%w: invalid project root %q", ErrCorruptRecoveryMetadata, path.RootID)
 	}
-	return filepath.Join(changedFilesDirName, path.RootID, rel), nil
+	return filepath.Join(changedFilesDirName, root, rel), nil
 }
 
 // PreserveWholeWorkingTree retains a tree whose changes cannot be listed, so nothing

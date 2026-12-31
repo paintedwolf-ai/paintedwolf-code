@@ -327,14 +327,6 @@ func (in waitMatchInput) matchesProcess(set map[WaitTrigger]struct{}, subject st
 	return ok && handleMatches(in.ProcessHandles, subject)
 }
 
-func (in waitMatchInput) matchesNextWorker(set map[WaitTrigger]struct{}, handle string) bool {
-	if len(in.Conditions) > 0 {
-		return conditionsMatchHandle(in.Conditions, WaitTriggerNextWorkerDone, handle)
-	}
-	_, ok := set[WaitTriggerNextWorkerDone]
-	return ok && handleMatches(in.WorkerHandles, handle)
-}
-
 func conditionsMatchHandle(conditions []awaitstore.Condition, trigger WaitTrigger, completed string) bool {
 	for _, c := range conditions {
 		if WaitTrigger(c.Kind) == trigger && handleMatches(c.Handles, completed) {
