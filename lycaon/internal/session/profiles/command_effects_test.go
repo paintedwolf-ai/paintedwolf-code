@@ -2,10 +2,13 @@ package profiles
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/hostctx"
@@ -287,34 +290,49 @@ func TestUncreatedWorkerProfilesMatchTheCreatedWorker(t *testing.T) {
 	for _, p := range shipped {
 		allowed, readOnly, closed = append(allowed, p.CommandEffects), append(readOnly, p.CommandEffects&read), append(closed, 0)
 	}
-	for mode, want := range map[api.SessionMode][]toolcontract.CommandEffects{
-		api.SessionModeAgent: allowed,
-		api.SessionModeAsk:   readOnly,
+	for _, tc := range []struct {
+		mode    api.SessionMode
+		posture api.SessionPosture
+		agent   string
+		want    []toolcontract.CommandEffects
+	}{
+		{api.SessionModeAgent, api.SessionPostureBuild, "implementer", allowed},
+		{api.SessionModeAsk, api.SessionPostureBuild, "implementer", readOnly},
+		// An implementer works in build posture whatever its chat's posture is.
+		{api.SessionModeAgent, api.SessionPostureVet, "implementer", allowed},
+		{api.SessionModeAsk, api.SessionPostureVet, "implementer", readOnly},
+		{api.SessionModeAgent, api.SessionPostureVet, "path-explorer", readOnly},
 	} {
-		root, err := mem.Sessions.Create(t.Context(), api.CreateSessionRequest{Mode: &mode, Posture: api.SessionPostureBuild}, "proj-1")
+		name := fmt.Sprintf("%s for %s %s chat", tc.agent, tc.mode, tc.posture)
+		root, err := mem.Sessions.Create(t.Context(), api.CreateSessionRequest{Mode: &tc.mode, Posture: tc.posture}, "proj-1")
 		testutil.FailErr(t, "create root", err)
-		worker, err := mem.Sessions.CreateChild(t.Context(), root, api.SpawnChildRequest{AgentType: "implementer"})
+		worker, err := mem.Sessions.CreateChild(t.Context(), root, api.SpawnChildRequest{AgentType: tc.agent})
 		testutil.FailErr(t, "create worker", err)
-		uncreated := *worker
-		uncreated.ID = ""
+		uncreated := store.NewChild(root, tc.agent)
+		unstored := *worker
+		unstored.ID, unstored.Status = "", ""
+		unstored.CreatedAt, unstored.ActivityAt, unstored.UpdatedAt = time.Time{}, time.Time{}, time.Time{}
+		if !reflect.DeepEqual(*uncreated, unstored) {
+			t.Errorf("%s: uncreated worker = %+v, created one = %+v", name, *uncreated, unstored)
+		}
 		otherMode := api.SessionModeAsk
-		if mode == api.SessionModeAsk {
+		if tc.mode == api.SessionModeAsk {
 			otherMode = api.SessionModeAgent
 		}
-		for name, ctx := range map[string]context.Context{
+		for round, ctx := range map[string]context.Context{
 			"no round":     t.Context(),
 			"parent round": hostctx.WithRoundMode(t.Context(), root.ID, otherMode),
 		} {
-			if got := effects(ctx, worker); !slices.Equal(got, want) {
-				t.Errorf("%s chat, %s: created worker effects = %v, want %v", mode, name, got, want)
+			if got := effects(ctx, worker); !slices.Equal(got, tc.want) {
+				t.Errorf("%s, %s: created worker effects = %v, want %v", name, round, got, tc.want)
 			}
-			if got := effects(ctx, &uncreated); !slices.Equal(got, want) {
-				t.Errorf("%s chat, %s: uncreated worker effects = %v, want %v", mode, name, got, want)
+			if got := effects(ctx, uncreated); !slices.Equal(got, tc.want) {
+				t.Errorf("%s, %s: uncreated worker effects = %v, want %v", name, round, got, tc.want)
 			}
 		}
 		uncreated.ParentSessionID = "unknown"
-		if got := effects(t.Context(), &uncreated); !slices.Equal(got, closed) {
-			t.Errorf("%s chat: worker of an unknown parent keeps %v, want no command effects", mode, got)
+		if got := effects(t.Context(), uncreated); !slices.Equal(got, closed) {
+			t.Errorf("%s: worker of an unknown parent keeps %v, want no command effects", name, got)
 		}
 	}
 }
