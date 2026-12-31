@@ -40,6 +40,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/watchcommand"
 	"github.com/lycaon/lycaon/internal/tools/objective"
 	"github.com/lycaon/lycaon/internal/tools/recordaccess"
 )
@@ -85,6 +86,10 @@ type ProgramRuntime struct {
 	SourceRuns     SourceRunRecorder
 	FailureTracker *CommandFailureTracker
 	DerivedWatches DerivedWatchRegistrar
+	// WatchBuiltins binds the watched questions of a call for `wait` and `subscribe`.
+	WatchBuiltins func(tools.ToolContext) watchcommand.Port
+	// MaxSleep returns how long a session lets a command wait; zero sets no limit.
+	MaxSleep func(ctx context.Context, sessionID string) time.Duration
 	// PortablePython executes managed pytest and markdown-it
 	// command forms inside the curated Portable Python WASI image.
 	PortablePython PythonRunner
@@ -514,14 +519,24 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 		}
 	}()
 	jobs := r.Supervisor.Jobs(tc.Identity.SessionID, tc.Identity.ProjectID)
-	listeners := listenerInspection{sessionID: tc.Identity.SessionID, jobs: jobs, ports: r.Ports}
+	ports := sessionPorts{
+		jobs: jobs, clock: r.clock(),
+		listeners: listenerInspection{sessionID: tc.Identity.SessionID, jobs: jobs, ports: r.Ports},
+		watches:   watchcommand.Builtins{Databases: watchcommand.ProgramDatabases(paths), Untrusted: MarkUntrustedOutput},
+	}
+	if r.WatchBuiltins != nil {
+		ports.watches.Port = r.WatchBuiltins(tc)
+	}
+	if r.MaxSleep != nil {
+		ports.maxSleep = func(ctx context.Context) time.Duration { return r.MaxSleep(ctx, tc.Identity.SessionID) }
+	}
 	builtins := make(map[string]commandprogram.OperationDispatcher, len(sessionBuiltins)+32)
 	for name, bind := range sessionBuiltins {
-		builtins[name] = bind(jobs, run.commands[name], r.clock())
+		builtins[name] = bind(ports, run.commands[name])
 	}
 	natives := make(map[string]NativeOperation, len(sessionNatives)+len(owners.Natives))
 	for name, bind := range sessionNatives {
-		native := bind(run, listeners, run.commands[name])
+		native := bind(run, ports, run.commands[name])
 		// Bind catalog operations under the same identity as preflight so
 		// the reached stage keeps both the decision and its reviewed inputs.
 		tool, err := commandprogram.StageTool(name)
