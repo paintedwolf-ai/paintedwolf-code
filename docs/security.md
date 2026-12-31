@@ -42,7 +42,7 @@ A **resolved fact** is what the operating system returns: the address a name res
 
 Each spelling question has one authority: paths in [`internal/fspath`](../lycaon/internal/fspath), basenames in [`internal/fsname`](../lycaon/internal/fsname), loopback hosts in [`internal/egress`](../lycaon/internal/egress). Contract scans fail a second implementation.
 
-Path scopes and approval rules use [pathglob](../lycaon/pkg/pathglob). Spaces at either end of a file name count. A rule for `a` does not cover `a `. Settings readers remove padding from authored patterns before matching. A pattern derived from a file name keeps the exact spelling.
+Path scopes and approval rules use [pathglob](../lycaon/pkg/pathglob). A file name counts exactly as the file system spells it, and a derived rule keeps that spelling.
 
 ## Isolation is an approval tripwire
 
@@ -128,7 +128,7 @@ Plain HTTP is mediated per request; CONNECT and SOCKS tunnels are decided by hos
 
 ### Denials are legible
 
-Sandbox refusals come from launch errors, broker markers and kernel reports. macOS uses tagged deny rules and attributes untagged sandbox initialization refusals by process lineage. Linux reports refused socket calls and protected-name changes through seccomp. Other Linux filesystem refusals have no readable stream, so Linux actions report `sandbox_refusal_witness: incomplete`. An empty list never proves that nothing was refused.
+Refusals are attributed from structured observations, never command prose. Each names the capability that would admit it; where an operating system cannot stream every refusal, the action marks its witness incomplete. An empty list never proves that nothing was refused.
 
 Native operations report operating system refusals separately. File permissions and system protection are named only when errno, file flags or mount flags establish the cause. Otherwise the cause stays unknown. Before offering to create a missing path, the host checks the parent with the effective rights of the running process. An approval cannot override the operating system.
 
