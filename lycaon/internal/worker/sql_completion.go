@@ -3,7 +3,9 @@ package worker
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -421,6 +423,62 @@ func (s *SQLStore) saveWorkspaceChangesTx(ctx context.Context, tx *sql.Tx, works
 			return err
 		}
 		if err := s.emitJobTx(ctx, tx, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ReconcileWorkspaceChangeReports clears ChangesInWorkspace on any terminal job
+// whose workspace folder was removed during reconciliation, marking its changes
+// as moved to the recovery folder.
+func (b *BranchService) ReconcileWorkspaceChangeReports(ctx context.Context) error {
+	rows, err := b.store.queries.ListWorkerJobsForBranchRetention(ctx)
+	if err != nil {
+		return err
+	}
+	seen := make(map[string]struct{})
+	for _, row := range rows {
+		if !api.WorkerStatus(row.Status).IsTerminal() || !row.WorkspaceRelpath.Valid || row.WorkspaceRelpath.String == "" {
+			continue
+		}
+		name := filepath.Base(filepath.Clean(row.WorkspaceRelpath.String))
+		if _, ok := seen[name]; ok {
+			continue
+		}
+		seen[name] = struct{}{}
+		task, ok := b.store.getTask(ctx, row.ID)
+		if !ok || task == nil || task.WorkspaceRoot == "" {
+			continue
+		}
+		if _, statErr := os.Lstat(task.WorkspaceRoot); !errors.Is(statErr, os.ErrNotExist) {
+			continue
+		}
+		tx, err := b.store.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		q := b.store.queries.WithTx(tx)
+		jobs, err := q.ListWorkerJobsWithChangesInWorkspace(ctx, name)
+		if err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+		for _, id := range jobs {
+			if _, err := amendResultTx(ctx, q, id, func(result *api.WorkerResult) bool {
+				result.ChangeReport.ChangesInWorkspace = ""
+				result.ChangeReport.ChangesInRecoveryFolder = true
+				return true
+			}); err != nil {
+				_ = tx.Rollback()
+				return err
+			}
+			if err := b.store.emitJobTx(ctx, tx, id); err != nil {
+				_ = tx.Rollback()
+				return err
+			}
+		}
+		if err := tx.Commit(); err != nil {
 			return err
 		}
 	}

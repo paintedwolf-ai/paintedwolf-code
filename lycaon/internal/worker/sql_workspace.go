@@ -77,7 +77,7 @@ func (s *SQLStore) SetWorkerWorkspace(ctx context.Context, jobID, root, baseline
 		// A captured baseline already names the exact bytes at binding.
 		start.Valid = true
 	}
-	return s.casInTx(ctx, jobID, func(q *db.Queries) (int64, error) {
+	won, err := s.casInTx(ctx, jobID, func(q *db.Queries) (int64, error) {
 		if err := q.BindWorkerRoundStart(ctx, db.BindWorkerRoundStartParams{JobID: jobID, StartCheckpointID: start}); err != nil {
 			return 0, err
 		}
@@ -87,6 +87,17 @@ func (s *SQLStore) SetWorkerWorkspace(ctx context.Context, jobID, root, baseline
 			ID:                  jobID,
 		})
 	})
+	if err == nil && won && start.Valid && start.String != "" {
+		tx, txErr := s.db.BeginTx(ctx, nil)
+		if txErr == nil {
+			if saveErr := s.saveWorkspaceChangesTx(ctx, tx, root); saveErr == nil {
+				_ = tx.Commit()
+			} else {
+				_ = tx.Rollback()
+			}
+		}
+	}
+	return won, err
 }
 
 // PendingOverlay is a completed job whose overlay awaits promotion.

@@ -435,10 +435,18 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 					}
 					kept.changes.observed = true
 				}
-			} else if paths, ok := q.Branches.recoveredWorkPaths(task.ID); ok {
-				kept.inRecoveryFolder = true
-				kept.changes.Paths = paths
-				kept.changes.observed = true
+			} else if !retained {
+				if paths, ok := q.Branches.recoveredWorkPaths(task.ID); ok {
+					kept.inRecoveryFolder = true
+					kept.changes.Paths = paths
+					kept.changes.observed = true
+				} else {
+					kept.held = q.Branches.keepWorkspace(ctx, task)
+					if inspect {
+						// Mandatory retention can run without surveying this round.
+						kept.changes.Err = errors.New("worker runtime settled without inspecting the round")
+					}
+				}
 			} else {
 				kept.held = q.Branches.keepWorkspace(ctx, task)
 				if inspect {
