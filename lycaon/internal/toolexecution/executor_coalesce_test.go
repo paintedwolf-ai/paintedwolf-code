@@ -31,6 +31,7 @@ type coalesceHITL struct {
 	mu           sync.Mutex
 	requests     int
 	checkpointID string
+	mintedIDs    []string
 	approved     atomic.Bool
 	joinedPatch  atomic.Int32
 	req          chan struct{}
@@ -40,14 +41,16 @@ func (m *coalesceHITL) RequestCheckpoint(_ context.Context, _ hitl.CheckpointReq
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.requests++
+	id := fmt.Sprintf("chk-coalesce-%d", m.requests)
 	if m.checkpointID == "" {
-		m.checkpointID = "chk-coalesce-1"
+		m.checkpointID = id
 	}
+	m.mintedIDs = append(m.mintedIDs, id)
 	select {
 	case m.req <- struct{}{}:
 	default:
 	}
-	return &hitl.CheckpointResponse{CheckpointID: m.checkpointID, Status: api.CheckpointStatusPending}, nil
+	return &hitl.CheckpointResponse{CheckpointID: id, Status: api.CheckpointStatusPending}, nil
 }
 
 func (m *coalesceHITL) PollCheckpoint(_ context.Context, checkpointID string) (*hitl.CheckpointResponse, error) {
@@ -266,18 +269,23 @@ func TestExecutorCoalesceDifferentArgsMintTwo(t *testing.T) {
 			Agent: "implement"},
 	}
 
-	done := make(chan struct{}, 2)
+	type invokeResult struct {
+		call string
+		out  string
+		err  error
+	}
+	done := make(chan invokeResult, 2)
 	go func() {
 		tc := tcBase
 		tc.Identity.ToolCallID = "tc-1"
-		_, _ = exec.Invoke(ctx, "write", map[string]any{"path": "a.txt", "content": "x"}, tc)
-		done <- struct{}{}
+		out, err := exec.Invoke(ctx, "write", map[string]any{"path": "a.txt", "content": "x"}, tc)
+		done <- invokeResult{call: "tc-1", out: out, err: err}
 	}()
 	go func() {
 		tc := tcBase
 		tc.Identity.ToolCallID = "tc-2"
-		_, _ = exec.Invoke(ctx, "write", map[string]any{"path": "b.txt", "content": "x"}, tc)
-		done <- struct{}{}
+		out, err := exec.Invoke(ctx, "write", map[string]any{"path": "b.txt", "content": "x"}, tc)
+		done <- invokeResult{call: "tc-2", out: out, err: err}
 	}()
 
 	for i := 0; i < 2; i++ {
@@ -289,13 +297,24 @@ func TestExecutorCoalesceDifferentArgsMintTwo(t *testing.T) {
 	}
 	mgr.mu.Lock()
 	reqs := mgr.requests
+	ids := append([]string(nil), mgr.mintedIDs...)
 	mgr.mu.Unlock()
 	if reqs != 2 {
 		t.Fatalf("RequestCheckpoint calls = %d want 2", reqs)
 	}
+	if len(ids) != 2 || ids[0] == "" || ids[1] == "" || ids[0] == ids[1] {
+		t.Fatalf("minted checkpoint IDs = %v, want 2 distinct non-empty IDs", ids)
+	}
 	mgr.approve()
-	<-done
-	<-done
+	for i := 0; i < 2; i++ {
+		res := <-done
+		if res.err != nil {
+			t.Fatalf("Invoke(%s) failed after approval: %v", res.call, res.err)
+		}
+		if res.out != "ok" {
+			t.Fatalf("Invoke(%s) output = %q, want %q", res.call, res.out, "ok")
+		}
+	}
 }
 
 func TestExecutorCoalesceAbortMintAllowsRetry(t *testing.T) {
