@@ -32,6 +32,7 @@ func (l *LoopEngine) releaseSession(ctx context.Context, sessionID string, stopp
 	defer finish()
 	if _, err := l.Subscriptions.interruptParkedProgram(ctx, sessionID, false); err != nil {
 		slog.WarnContext(ctx, "parked program interrupt failed during session release", "session_id", sessionID, "error", err)
+		l.Subscriptions.parkedPrograms.Delete(sessionID)
 	}
 	cause := "session deletion"
 	if stopped {

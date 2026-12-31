@@ -405,6 +405,9 @@ func (l *Waits) StopSleepTimers() {
 	l.sleep.mu.Lock()
 	l.sleep.stopTimers()
 	l.sleep.mu.Unlock()
+	if l.Nudges != nil {
+		l.Nudges.stopRetryTimers()
+	}
 }
 func (l *Waits) rearmSleepAfterSkip(ctx context.Context, sessionID string) {
 	if l == nil {

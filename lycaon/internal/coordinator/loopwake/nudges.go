@@ -37,6 +37,7 @@ type Nudges struct {
 
 	retryBaseDelay       time.Duration
 	maxReadRetryAttempts int
+	retriesStopped       atomic.Bool
 	nudgeSeq             atomic.Uint64
 	Admission            *Admission
 	Turns                *HostTurns
@@ -189,6 +190,14 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 	pending.ticket = ticket
 	defer finishClaim()
 	wake, inform, legID, completingJobID, env := pending.wake, pending.inform, pending.legID, pending.completingJobID, pending.env
+	if pending.retryParkedSettle {
+		if err := l.Subscriptions.retryParkedProgramSettle(ctx, sessionID, pending.leaseID); err != nil {
+			l.deferForReadRetry(ctx, sessionID, pending, err)
+			return
+		}
+		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonTurnSettled, "", pending.leaseID)
+		return
+	}
 	if l.Waits.isExplicitlyStopped(sessionID) {
 		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonUserStopped, "", "")
 		return
@@ -213,14 +222,6 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 		}
 		loopLogSleep(sessionID, "timer_fire", pending.timerReason, pending.timerUntil)
 		_ = l.Nudge(ctx, sessionID, anchor.WaitTimerFired, anchor.WaitTimerFired, "", anchor.Envelope{})
-		return
-	}
-	if pending.retryParkedSettle {
-		if err := l.Subscriptions.retryParkedProgramSettle(ctx, sessionID, pending.leaseID); err != nil {
-			l.deferForReadRetry(ctx, sessionID, pending, err)
-			return
-		}
-		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonTurnSettled, "", pending.leaseID)
 		return
 	}
 	if owed, err := l.Subscriptions.checkWorkerCompletion(ctx, sessionID, wake, completingJobID); err != nil {

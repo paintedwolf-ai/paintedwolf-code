@@ -32,7 +32,36 @@ type completionRetryState struct {
 }
 
 func (l *Nudges) deferForReadRetry(ctx context.Context, sessionID string, d pendingLoopWake, causeErr error) {
-	l.scheduleReadRetry(ctx, sessionID, &d, causeErr, l.loopDeps().OnReadRecoveryExhausted)
+	l.scheduleReadRetryWithBudget(ctx, sessionID, &d, causeErr, l.loopDeps().OnReadRecoveryExhausted, true)
+}
+
+func (l *Nudges) deferForPromoteWait(ctx context.Context, sessionID string, d pendingLoopWake) {
+	l.scheduleReadRetryWithBudget(ctx, sessionID, &d, nil, nil, false)
+}
+
+func (l *Nudges) stopRetryTimers() {
+	if l == nil {
+		return
+	}
+	l.retriesStopped.Store(true)
+	l.pendingQueues.Range(func(_, value any) bool {
+		q, ok := value.(*sessionNudgeQueue)
+		if !ok || q == nil {
+			return true
+		}
+		st := &q.retry
+		st.mu.Lock()
+		st.stopped = true
+		st.armed = false
+		st.recheck = false
+		if st.timer != nil {
+			st.timer.Stop()
+			st.timer = nil
+		}
+		st.pending = nil
+		st.mu.Unlock()
+		return true
+	})
 }
 
 type readRetryResult uint8
@@ -50,8 +79,12 @@ func (l *Nudges) RetrySettlementCheck(ctx context.Context, sessionID string, cau
 
 // Settlement handles synchronous exhaustion under its own lock.
 func (l *Nudges) scheduleReadRetry(ctx context.Context, sessionID string, wake *pendingLoopWake, causeErr error, onExhausted func(context.Context, string, error)) readRetryResult {
+	return l.scheduleReadRetryWithBudget(ctx, sessionID, wake, causeErr, onExhausted, true)
+}
+
+func (l *Nudges) scheduleReadRetryWithBudget(ctx context.Context, sessionID string, wake *pendingLoopWake, causeErr error, onExhausted func(context.Context, string, error), consumeAttempt bool) readRetryResult {
 	sessionID = strings.TrimSpace(sessionID)
-	if l == nil || sessionID == "" {
+	if l == nil || sessionID == "" || l.retriesStopped.Load() {
 		return readRetryDiscarded
 	}
 	var d pendingLoopWake
@@ -95,7 +128,7 @@ func (l *Nudges) scheduleReadRetry(ctx context.Context, sessionID string, wake *
 		}
 		d.retryEpisode = st.episode
 	}
-	if !st.armed && st.attempt >= maxAttempts {
+	if consumeAttempt && !st.armed && st.attempt >= maxAttempts {
 		st.exhaustedEpisode = st.episode
 		lastErr := st.lastErr
 		attempts := st.attempt
@@ -145,7 +178,9 @@ func (l *Nudges) scheduleReadRetry(ctx context.Context, sessionID string, wake *
 			delay = maxReadRetryDelay
 		}
 	}
-	st.attempt++
+	if consumeAttempt {
+		st.attempt++
+	}
 	st.armed = true
 	st.timer = time.AfterFunc(delay, func() {
 		l.deliverReadRetries(retryCtx, sessionID, st)
