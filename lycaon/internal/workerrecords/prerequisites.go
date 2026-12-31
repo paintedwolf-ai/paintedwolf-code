@@ -137,7 +137,7 @@ func (s *Store) ResultUnchanged(ctx context.Context, jobID string) (bool, error)
 
 // FolderSource describes where a recorded job's workspace folders can be read:
 // its recorded workspace_roots_json (for jobs created with folder recording),
-// plus its branch folder path on disk for older jobs without a recorded list.
+// plus the branch folder of its round on disk for older jobs without a recorded list.
 type FolderSource struct {
 	JobID          string
 	ResultID       string
@@ -146,6 +146,16 @@ type FolderSource struct {
 	DataDir        string
 	PreparationRef string
 }
+
+// roundPreparationRef selects the workspace that round r ran in: the last one
+// prepared before it settled. It is empty once that folder is released.
+const roundPreparationRef = `COALESCE((
+		           SELECT p.preparation_ref
+		           FROM worker_workspace_preparations p
+		           WHERE p.worker_id = r.worker_id AND p.created_at <= COALESCE(r.settled_at, p.created_at)
+		           ORDER BY p.generation DESC
+		           LIMIT 1
+		       ), '')`
 
 // CheckpointFolderSource returns the folder source of the job that produced
 // checkpointID, or ok=false when no round recorded that checkpoint.
@@ -160,13 +170,7 @@ func (s *Store) CheckpointFolderSource(ctx context.Context, checkpointID string)
 		       COALESCE(res.id, ''),
 		       COALESCE(j.workspace_roots_json, ''),
 		       COALESCE(j.workspace_relpath, ''),
-		       COALESCE((
-		           SELECT p.preparation_ref
-		           FROM worker_workspace_preparations p
-		           WHERE p.worker_id = r.worker_id
-		           ORDER BY p.binding_generation DESC
-		           LIMIT 1
-		       ), '')
+		       `+roundPreparationRef+`
 		FROM worker_rounds r
 		LEFT JOIN worker_jobs j ON j.id = r.job_id
 		LEFT JOIN worker_results res ON res.worker_job_id = r.job_id
@@ -197,13 +201,7 @@ func (s *Store) JobFolderSource(ctx context.Context, jobID string) (FolderSource
 		       COALESCE(res.id, ''),
 		       COALESCE(j.workspace_roots_json, ''),
 		       COALESCE(j.workspace_relpath, ''),
-		       COALESCE((
-		           SELECT p.preparation_ref
-		           FROM worker_workspace_preparations p
-		           WHERE p.worker_id = r.worker_id
-		           ORDER BY p.binding_generation DESC
-		           LIMIT 1
-		       ), '')
+		       `+roundPreparationRef+`
 		FROM worker_jobs j
 		LEFT JOIN worker_rounds r ON r.job_id = j.id
 		LEFT JOIN worker_results res ON res.worker_job_id = j.id

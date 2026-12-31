@@ -453,3 +453,31 @@ func TestBaseStatesCarriedThroughSecondWriteRoundSameAndOtherFolder(t *testing.T
 		})
 	}
 }
+
+// A round recorded without its folders ran in the lane it was given, not in
+// one that a later round of its worker got for another folder.
+func TestAnOlderRoundIsJudgedByItsOwnLane(t *testing.T) {
+	f := newRoundFixture(t)
+	first, _, err := f.records.LatestPreparation(t.Context(), f.actor, f.workerID)
+	testutil.FailErr(t, "read lane", err)
+	folderA := []projectroot.RootRef{{ID: "r1", Label: "repo", Path: t.TempDir(), IsPrimary: true}}
+	folderB := []projectroot.RootRef{{ID: "r1", Label: "repo", Path: t.TempDir(), IsPrimary: true}}
+	testbaseline.RecordBranch(t, "r1", folderA[0].Path, first.PreparationRef)
+
+	f.round(t, "job-2", "", "")
+	second := t.TempDir()
+	testbaseline.RecordBranch(t, "r1", folderB[0].Path, second)
+	_, err = f.records.RecordPreparation(t.Context(), f.actor, workerrecords.Op{ID: "lane-2"}, f.workerID, workerrecords.Preparation{PreparationRef: second, BindingGeneration: first.BindingGeneration + 1})
+	testutil.FailErr(t, "record the second lane", err)
+
+	testutil.FailErr(t, "first round in its folder", f.lanes.CheckResultWorkspace(t.Context(), "job-1", "result-1", folderA))
+	testutil.FailErr(t, "second round in its folder", f.lanes.CheckResultWorkspace(t.Context(), "job-2", "", folderB))
+	if err := f.lanes.CheckResultWorkspace(t.Context(), "job-1", "result-1", folderB); !errors.Is(err, workerlane.ErrWorkspaceMismatch) {
+		t.Fatalf("the first round in the second's folder = %v, want a mismatch", err)
+	}
+	source, _, err := f.records.CheckpointFolderSource(t.Context(), "cp-job-1")
+	testutil.FailErr(t, "read the checkpoint's folders", err)
+	if source.PreparationRef != first.PreparationRef {
+		t.Fatalf("checkpoint's lane = %q, want %q", source.PreparationRef, first.PreparationRef)
+	}
+}
