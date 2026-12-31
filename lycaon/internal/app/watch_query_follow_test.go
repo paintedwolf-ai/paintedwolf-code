@@ -28,7 +28,7 @@ func TestPreviewsReturnFollowedPathsWithoutASweep(t *testing.T) {
 	defer followed.release(func(string) bool { return false })
 	begin := func(id string) (context.Context, func(error)) {
 		return followed.begin(t.Context(), &queryengine.Subscription{
-			WatchID: id,
+			WatchID:  id,
 			Analysis: &sqlshape.Analysis{RevisionInputs: []sqlshape.RevisionInput{{Store: namedFilesStore}}},
 		})
 	}

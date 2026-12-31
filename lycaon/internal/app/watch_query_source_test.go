@@ -728,10 +728,10 @@ func TestAWakeReadsOnlyNewEvents(t *testing.T) {
 
 func TestWatchKeySeparatesRoundMessagesAndRejectsDuplicateRows(t *testing.T) {
 	rows := []recordrelations.WorkerRoundsRow{
-		{WorkerId: "w", Round: 1, Seq: 1},
-		{WorkerId: "w", Round: 1, Seq: 2},
-		{WorkerId: "w", Round: 2},
-		{WorkerId: "w", Round: 3},
+		{WorkerId: "w", Round: new(int64(1)), Seq: new(int64(1))},
+		{WorkerId: "w", Round: new(int64(1)), Seq: new(int64(2))},
+		{WorkerId: "w", Round: new(int64(2))},
+		{WorkerId: "w", Round: new(int64(3))},
 	}
 	f := newWatchReadFixture(t, func(rowIdentity) *recordrelations.Readers {
 		return &recordrelations.Readers{WorkerRounds: func(context.Context, recordrelations.Request) ([]recordrelations.WorkerRoundsRow, []recordrelations.Incomplete, error) {
@@ -750,7 +750,7 @@ func TestWatchKeySeparatesRoundMessagesAndRejectsDuplicateRows(t *testing.T) {
 	if !view.Admitted || view.KeyCount != len(rows) {
 		t.Fatalf("worker history preview %+v", view)
 	}
-	rows = append(rows, recordrelations.WorkerRoundsRow{WorkerId: "w", Round: 1, Seq: 2, Settled: 1})
+	rows = append(rows, recordrelations.WorkerRoundsRow{WorkerId: "w", Round: new(int64(1)), Seq: new(int64(2)), Settled: 1})
 	view, err = engine.Preview(t.Context(), f.route, req)
 	testutil.FailErr(t, "preview duplicate worker message", err)
 	_, refusal, err := engine.Register(t.Context(), queryengine.RegisterInput{Request: req, Route: f.route, WatchID: "rounds", Handle: "w_rounds"})

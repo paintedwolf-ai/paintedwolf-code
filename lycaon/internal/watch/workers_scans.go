@@ -31,8 +31,8 @@ type WorkerWatchStateSnapshot struct {
 type OpenWorkerDecisionFact struct {
 	WorkerHandle string
 	JobID        string
-	AskedAt string
-	Request api.WorkerDecisionRequest
+	AskedAt      string
+	Request      api.WorkerDecisionRequest
 }
 
 func (d OpenWorkerDecisionFact) occurrenceID() string {

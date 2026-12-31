@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -61,7 +62,9 @@ func (f *watchEngineFixture) stepTo(ctx context.Context, at time.Time) {
 			return
 		}
 		f.engine.StepDueDeadlines(ctx)
-		f.engine.StepScheduler(ctx)
+		var running sync.WaitGroup
+		f.engine.StartEvaluations(ctx, &running)
+		running.Wait()
 	}
 }
 
@@ -207,7 +210,7 @@ func TestWatchFromOpenOccurrencesSkipsSettledOnes(t *testing.T) {
 			}
 		}
 		for settled, transition := range map[string]questionledgers.DecisionTransition{"d-0": questionledgers.DecisionAnswered, "d-2": questionledgers.DecisionCleared, "d-3": questionledgers.DecisionAnswered} {
-			if err := questionledgers.RecordDecisionTransitionTx(t.Context(), tx, settled, transition, `{}`, f.clock.now); err != nil {
+			if err := questionledgers.RecordDecisionTransitionTx(t.Context(), tx, settled, transition, f.clock.now); err != nil {
 				return err
 			}
 		}
