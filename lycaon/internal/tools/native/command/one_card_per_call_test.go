@@ -882,6 +882,7 @@ func TestARuleOnACommandHoldsForItsInstalledProgram(t *testing.T) {
 		"git -P commit -m text":                             "git commit",
 		"external -- git --git-dir=.git push":               "git push",
 		"env rg --not-a-version-1-option text a.txt":        "rg",
+		"external -- env rg text a.txt":                     "rg",
 		"timeout 60 rg --not-a-version-1-option text a.txt": "rg",
 		"nohup git -P commit -m text":                       "git commit",
 	} {
