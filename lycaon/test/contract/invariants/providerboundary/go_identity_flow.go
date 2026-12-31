@@ -36,7 +36,7 @@ func buildIdentityFlow(module string, units []funcUnit) *identityFlow {
 			detectPassthroughParam(u.pkg.Info, u.decl, u.obj, flow)
 		}
 	}
-	for range 4 {
+	for {
 		changed := false
 		for _, u := range units {
 			tainted, _ := collectFuncState(u.pkg, u.decl, u.obj, flow)
@@ -95,19 +95,16 @@ func (f *identityFlow) addReturn(fn *types.Func, src string) bool {
 	if fn == nil || src == "" || f.returnSources[fn] != "" {
 		return false
 	}
-	if _, isPassthrough := f.passthroughParam[fn]; isPassthrough {
-		return false
-	}
 	f.returnSources[fn] = src
+	// Once a non-passthrough return path yields a provider identity, any call
+	// site can receive that identity regardless of the argument passed in.
+	delete(f.passthroughParam, fn)
 	return true
 }
 
-// detectPassthroughParam records functions that return one of their own string
-// parameters (such as formatting or default-fallback helpers) so taint flows
-// context-sensitively per call site instead of leaking across unrelated callers.
-func detectPassthroughParam(info *types.Info, fn *ast.FuncDecl, obj *types.Func, flow *identityFlow) {
-	if fn.Type == nil || fn.Type.Params == nil || fn.Body == nil {
-		return
+func stringParamIndices(info *types.Info, fn *ast.FuncDecl) map[types.Object]int {
+	if fn == nil || fn.Type == nil || fn.Type.Params == nil {
+		return nil
 	}
 	paramIndexByObj := map[types.Object]int{}
 	idx := 0
@@ -123,6 +120,17 @@ func detectPassthroughParam(info *types.Info, fn *ast.FuncDecl, obj *types.Func,
 			idx++
 		}
 	}
+	return paramIndexByObj
+}
+
+// detectPassthroughParam records functions that return one of their own string
+// parameters (such as formatting or default-fallback helpers) so taint flows
+// context-sensitively per call site instead of leaking across unrelated callers.
+func detectPassthroughParam(info *types.Info, fn *ast.FuncDecl, obj *types.Func, flow *identityFlow) {
+	if fn.Body == nil {
+		return
+	}
+	paramIndexByObj := stringParamIndices(info, fn)
 	if len(paramIndexByObj) == 0 {
 		return
 	}
@@ -162,6 +170,7 @@ func returnedParamIndex(info *types.Info, expr ast.Expr, params map[types.Object
 
 func propagateUnitFlow(u funcUnit, tainted map[types.Object]string, flow *identityFlow) bool {
 	changed := false
+	paramIndexByObj := stringParamIndices(u.pkg.Info, u.decl)
 	ast.Inspect(u.decl.Body, func(n ast.Node) bool {
 		switch node := n.(type) {
 		case *ast.CallExpr:
@@ -191,6 +200,11 @@ func propagateUnitFlow(u funcUnit, tainted map[types.Object]string, flow *identi
 			}
 		case *ast.ReturnStmt:
 			if u.obj != nil && len(node.Results) > 0 {
+				if pIdx, isPassthrough := flow.passthroughParam[u.obj]; isPassthrough {
+					if retIdx, ok := returnedParamIndex(u.pkg.Info, node.Results[0], paramIndexByObj); ok && retIdx == pIdx {
+						return true
+					}
+				}
 				if src, ok := identityExprLabel(u.pkg, node.Results[0], tainted, flow); ok {
 					if flow.addReturn(u.obj, src) {
 						changed = true
@@ -239,7 +253,7 @@ func collectFuncState(pkg *invariants.TypedPackage, fn *ast.FuncDecl, fnObj *typ
 			}
 		}
 	}
-	for range 3 {
+	for {
 		changed := false
 		ast.Inspect(fn.Body, func(n ast.Node) bool {
 			switch stmt := n.(type) {

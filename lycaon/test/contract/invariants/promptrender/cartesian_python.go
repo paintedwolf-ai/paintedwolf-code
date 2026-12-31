@@ -48,6 +48,7 @@ func runPythonRoutingMatrix(cells []oarproducers.AuthCell, sum *CartesianSummary
 		command toolreach.Status
 	}
 	stock := map[stockCell]bool{}
+	checkedFloor := map[string]bool{}
 	roles := map[string]bool{}
 	modes := map[api.SessionMode]bool{}
 	routed := map[string]bool{}
@@ -58,6 +59,13 @@ func runPythonRoutingMatrix(cells []oarproducers.AuthCell, sum *CartesianSummary
 		if cell.IsBoundary || cell.OverlayID != "stock" {
 			continue
 		}
+		// Check Python schema floor per distinct authority digest so two
+		// profiles sharing (role, mode, posture, status) never hide a missing
+		// module in one of them.
+		if !checkedFloor[cell.Auth.Digest] {
+			checkedFloor[cell.Auth.Digest] = true
+			checkPythonFloor(cell.Label, cell.Auth, sum)
+		}
 		rec := recipient{role: cell.Role, mode: cell.Mode, posture: cell.Posture}
 		key := stockCell{recipient: rec, python: cell.Reach.Status("python"), command: cell.Reach.Status("command")}
 		if stock[key] {
@@ -67,7 +75,6 @@ func runPythonRoutingMatrix(cells []oarproducers.AuthCell, sum *CartesianSummary
 		roles[cell.Role] = true
 		modes[cell.Mode] = true
 		sum.markCase("Python stock routing: " + cell.Label)
-		checkPythonFloor(cell.Label, cell.Auth, sum)
 		for _, name := range []string{"python", "python3", "./.venv/bin/python"} {
 			if _, native, err := commandprogram.ResolveCommand(commandprogram.Fields{{Value: name}}); err != nil || native {
 				sum.PythonRoutingViolations = append(sum.PythonRoutingViolations, fmt.Sprintf("%s: %s did not resolve as an installed program: %v", cell.Label, name, err))

@@ -140,6 +140,7 @@ type SkillSurfaceAudit struct {
 	DiscoveryChecks                int
 	PreloadProcedureChecks         int
 	PreloadPointerChecks           int
+	ToolEventChecks                int
 	WarmColdNarrowingChecks        int
 	Violations                     []string
 }
@@ -372,6 +373,9 @@ func auditStockSkillSurfacesUncached(ctx context.Context, stock *Stock, cache *h
 
 	if err := verifyWarmColdSkillSchemaNarrowing(stock, loaded, &audit); err != nil {
 		return audit, err
+	}
+	if audit.PreloadProcedureChecks > 0 && audit.ToolEventChecks == 0 {
+		audit.Violations = append(audit.Violations, "skill injection audit never exercised tool-event lifecycle steps")
 	}
 	return audit, nil
 }

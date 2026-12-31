@@ -138,6 +138,9 @@ func TestTaskScopeWriteRequiredNextStepsSpecificity(t *testing.T) {
 				"agent_type": "implementer",
 			})
 			got := oar.ResolveNextSteps(t.Context(), rule, gc)
+			if got.Err != nil {
+				t.Fatalf("ResolveNextSteps(%s) unexpected error: %v", tc.name, got.Err)
+			}
 			t.Logf("PAIRED_OUTPUT[%s]: %q", tc.name, got.Text)
 
 			var calls []string
@@ -181,4 +184,22 @@ func TestTaskScopeWriteRequiredNextStepsSpecificity(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("failing_condition_reports_error", func(t *testing.T) {
+		t.Parallel()
+		badRule := *rule
+		badRule.NextSteps = &oar.NextSteps{
+			Steps: []oar.NextStep{{
+				When: "invalid ===",
+				Tool: "task",
+				Say:  "Use {{ call }}.",
+			}},
+		}
+		gc := oar.NewGuardContext()
+		gc.Reach = toolreach.Offered([]string{"task"})
+		got := oar.ResolveNextSteps(t.Context(), &badRule, gc)
+		if got.Err == nil {
+			t.Fatalf("expected error from invalid step condition, got nil (text=%q)", got.Text)
+		}
+	})
 }
