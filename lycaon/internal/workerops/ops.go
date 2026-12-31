@@ -24,8 +24,9 @@ type Refusal struct {
 	// AgentChange is set when an agent or scope change was refused.
 	AgentChange workerstate.AgentChange
 	// ChangedResult is the handle of the newest result whose changes are
-	// open, else of the newest changed result; WorkflowWorkID is a planned
-	// leg's work identity. Recovery steps are built from them.
+	// open, else of the newest changed result unless the worker is closed;
+	// WorkflowWorkID is a planned leg's work identity. Recovery steps are
+	// built from them.
 	ChangedResult, WorkflowWorkID string
 	// ResultScoped is true when the refusal came from per-result admission,
 	// in which case ResultOps holds the operations admitted on that result
@@ -49,13 +50,15 @@ func resultRefusal(snap Snapshot, resultID string, rf workerstate.ResultFacts, o
 
 func refusal(snap Snapshot, op workerstate.Operation) *Refusal {
 	r := &Refusal{Worker: snap.Worker.Name, Op: op, View: snap.View, WorkflowWorkID: snap.Worker.WorkflowWorkID, Recovery: snap.Facts.Recovery}
+	// Work on a closed worker goes on in a new one, which can build only on open changes.
+	closed := snap.View.State == workerstate.Closed
 	for i := len(snap.Rounds) - 1; i >= 0; i-- {
 		round := snap.Rounds[i]
 		change := snap.RoundChange(round)
 		if round.ResultID == "" || change == workerstate.ResultChangeNone {
 			continue
 		}
-		if r.ChangedResult == "" {
+		if r.ChangedResult == "" && !closed {
 			r.ChangedResult = round.ResultID
 		}
 		if change == workerstate.ResultChangeOpen {
@@ -63,8 +66,8 @@ func refusal(snap Snapshot, op workerstate.Operation) *Refusal {
 			break
 		}
 	}
-	if r.ChangedResult == "" && snap.LatestChangedSettled != nil && snap.LatestChangedSettled.ResultID != "" {
-		r.ChangedResult = snap.LatestChangedSettled.ResultID
+	if last := snap.LatestChangedSettled; r.ChangedResult == "" && last != nil && (!closed || snap.RoundChange(*last) == workerstate.ResultChangeOpen) {
+		r.ChangedResult = last.ResultID
 	}
 	return r
 }

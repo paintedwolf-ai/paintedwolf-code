@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -25,9 +26,6 @@ func (r TaskIdentityResolver) stackedBase(ctx context.Context, sessionID, handle
 	if errors.Is(err, workerrecords.ErrResultNotFound) {
 		return nil, &toolrejection.ToolReject{Code: policycode.ResultHandleUnknown, Data: map[string]any{"tool": "task", "overlay_id": handle}}
 	}
-	if errors.Is(err, workerrecords.ErrWorkerClosed) {
-		return nil, nil
-	}
 	if err != nil {
 		return nil, err
 	}
@@ -35,7 +33,7 @@ func (r TaskIdentityResolver) stackedBase(ctx context.Context, sessionID, handle
 	if err != nil || !found {
 		return nil, err
 	}
-	if job == nil || job.ID == "" || job.ID != ref.JobID {
+	if job == nil || job.ID == "" || job.ID != ref.JobID || ref.ResultID != handle || job.ResultHandle != handle {
 		return nil, fmt.Errorf("inconsistent worker result owner")
 	}
 	return job, nil
@@ -66,7 +64,7 @@ func (id TaskIdentity) JobScope(parentSessionID string) (api.TaskScope, *toolrej
 		data["reason"] = "wrong_parent_session"
 	case !job.EffectiveScope().IsWrite():
 		data["reason"] = "base_is_read_scope"
-	case job.MergeStatus.IsInFlight():
+	case workerstate.CanBuildOn(job):
 		scope.BaseOverlayID = job.ID
 		return scope, nil
 	default:
@@ -77,7 +75,9 @@ func (id TaskIdentity) JobScope(parentSessionID string) (api.TaskScope, *toolrej
 			data["merge_status"], data["reason"] = "running", "base_still_running"
 		case job.MergeStatus == api.WorkerMergeStatusMerged:
 			data["reason"] = "already_promoted"
-		case job.MergeStatus.IsUnlanded():
+		case job.ResultDisposition == api.WorkerResultShelved:
+			data["merge_status"], data["reason"] = "shelved", "base_closed"
+		case job.MergeStatus.IsRefused(), job.MergeStatus == api.WorkerMergeStatusAborted:
 			data["reason"] = "base_closed"
 		}
 	}

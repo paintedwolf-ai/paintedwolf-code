@@ -87,16 +87,17 @@ func TestCatalogStackedBaseUsesValidatedState(t *testing.T) {
 	deps := workeradmission.WorkerCycleGuardDeps{Workers: workertest.NewQueue(t, 8, sess.ProjectID, sess.ID)}
 	unreadable := errors.New("unreadable")
 	for _, tc := range []struct {
-		name      string
-		status    api.WorkerMergeStatus
-		session   string
-		mode      api.TaskScopeMode
-		missing   bool
-		agent     string
-		resultErr error
-		jobErr    error
-		code      policycode.Code
-		reason    string
+		name        string
+		status      api.WorkerMergeStatus
+		disposition api.WorkerResultDisposition
+		session     string
+		mode        api.TaskScopeMode
+		missing     bool
+		agent       string
+		resultErr   error
+		jobErr      error
+		code        policycode.Code
+		reason      string
 	}{
 		{name: "profile rejected before base", agent: "path-explorer", missing: true, code: policycode.TaskScopeProfileReadOnly},
 		{name: "pending", status: api.WorkerMergeStatusPending},
@@ -104,12 +105,12 @@ func TestCatalogStackedBaseUsesValidatedState(t *testing.T) {
 		{name: "rebasing", status: api.WorkerMergeStatusRebasing},
 		{name: "missing job", missing: true, code: policycode.OverlayBaseMissing},
 		{name: "unknown result", resultErr: workerrecords.ErrResultNotFound, code: policycode.ResultHandleUnknown},
-		{name: "closed", resultErr: workerrecords.ErrWorkerClosed, code: policycode.OverlayBaseMissing},
 		{name: "other session", session: "other", code: policycode.OverlayBaseMissing, reason: "wrong_parent_session"},
 		{name: "read", mode: api.TaskScopeModeRead, code: policycode.OverlayBaseMissing, reason: "base_is_read_scope"},
 		{name: "running", code: policycode.OverlayBaseNotPending, reason: "base_still_running"},
 		{name: "unknown state", status: "unknown", code: policycode.OverlayBaseNotPending},
 		{name: "merged", status: api.WorkerMergeStatusMerged, code: policycode.OverlayBaseNotPending, reason: "already_promoted"},
+		{name: "shelved", status: api.WorkerMergeStatusPending, disposition: api.WorkerResultShelved, code: policycode.OverlayBaseNotPending, reason: "base_closed"},
 		{name: "rejected", status: api.WorkerMergeStatusRejected, code: policycode.OverlayBaseNotPending, reason: "base_closed"},
 		{name: "orphaned", status: api.WorkerMergeStatusOrphaned, code: policycode.OverlayBaseNotPending, reason: "base_closed"},
 		{name: "aborted", status: api.WorkerMergeStatusAborted, code: policycode.OverlayBaseNotPending, reason: "base_closed"},
@@ -132,7 +133,7 @@ func TestCatalogStackedBaseUsesValidatedState(t *testing.T) {
 						return nil, false, tc.jobErr
 					}
 					return &api.WorkerTask{
-						ID: job, ParentSessionID: cmp.Or(tc.session, "parent"), MergeStatus: tc.status,
+						ID: job, ResultHandle: "result", ResultDisposition: cmp.Or(tc.disposition, api.WorkerResultOpen), ParentSessionID: cmp.Or(tc.session, "parent"), MergeStatus: tc.status,
 						Scope: &api.TaskScope{Mode: cmp.Or(tc.mode, api.TaskScopeModeWrite)},
 					}, true, nil
 				},
