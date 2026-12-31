@@ -143,21 +143,22 @@ func TestObservedScopesDeduplicatesBeforeLimitAndReportsOverflow(t *testing.T) {
 		{ID: "request", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Authority: api.ContentAuthorityUser, Content: "Work across folders"},
 		observedPolicyMessage(sess.ProjectID, root.ID, "older/file.go"),
 	}
-	for range maxObservedScopes {
-		history = append(history, observedPolicyMessage(sess.ProjectID, root.ID, "repeated/file.go"))
+	// More files of one folder than the limit are still one scope.
+	for i := range maxObservedScopes + 1 {
+		history = append(history, observedPolicyMessage(sess.ProjectID, root.ID, fmt.Sprintf("repeated/file-%d.go", i)))
 	}
 
 	delivery, err := m.ResolveCurrent(t.Context(), sess, history)
 	testutil.FailErr(t, "resolve deduplicated observed scopes", err)
 	if delivery.Status == StatusScopeLimit {
-		t.Fatalf("64 repeats + 1 older read hit scope limit: status=%s", delivery.Status)
+		t.Fatalf("files of two folders hit the scope limit: status=%s", delivery.Status)
 	}
 	joined := ""
 	for _, msg := range delivery.Messages {
 		joined += msg.Content + "\n"
 	}
 	if !strings.Contains(joined, "Older folder instructions") {
-		t.Fatalf("64 repeated reads hid older folder instructions:\n%s", joined)
+		t.Fatalf("many files of one folder hid the older folder's instructions:\n%s", joined)
 	}
 	if !strings.Contains(joined, "Repeated folder instructions") {
 		t.Fatalf("missing repeated folder instructions:\n%s", joined)
