@@ -159,7 +159,9 @@ func TestCommandProgramLoopKeepsInput(t *testing.T) {
 	})
 
 	t.Run("external program exits promptly while producer is silent", func(t *testing.T) {
-		s := p.program(t, `(while [ ! -f producer.go ]; do sleep 0.02; done) | { sh -c 'exit 0'; printf 'immediate\n'; printf 'ok' > reader_done.txt; }`, "")
+		// The host publishes a stage's own redirect when the whole pipeline ends,
+		// so an external program writes the marker.
+		s := p.program(t, `(while [ ! -f producer.go ]; do sleep 0.02; done) | { sh -c 'exit 0'; printf 'immediate\n'; sh -c 'printf ok > reader_done.txt'; }`, "")
 		done := make(chan error, 1)
 		go func() { done <- s.prompt(t.Context()) }()
 		readerDonePath := filepath.Join(s.dir, "reader_done.txt")
