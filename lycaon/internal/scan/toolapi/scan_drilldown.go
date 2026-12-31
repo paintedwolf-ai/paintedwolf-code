@@ -83,8 +83,8 @@ func (v ResultViews) runScanList(ctx context.Context, args map[string]any, tctx 
 					sc = *fullRec
 				}
 				narrowed, _, _ := scope.NarrowScan(sc, folder)
-				if summary := scanbase.ApplyScanView(&narrowed, "summary"); summary != nil {
-					narrowed = *summary
+				if compact := scanbase.ProjectListScan(&narrowed); compact != nil {
+					narrowed = *compact
 				}
 				visible = append(visible, narrowed)
 				if len(visible) >= want {

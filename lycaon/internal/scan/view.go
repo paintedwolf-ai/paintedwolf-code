@@ -40,3 +40,15 @@ func ApplyScanView(scan *api.CodeScan, view string) *api.CodeScan {
 		return &out
 	}
 }
+
+// ProjectListScan returns the compact detail-free projection used by scan list responses.
+func ProjectListScan(scan *api.CodeScan) *api.CodeScan {
+	summary := ApplyScanView(scan, "summary")
+	if summary == nil {
+		return nil
+	}
+	summary.Guidance = nil
+	summary.TargetPaths = nil
+	summary.DeletedPaths = nil
+	return summary
+}
