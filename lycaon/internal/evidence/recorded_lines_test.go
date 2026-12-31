@@ -47,7 +47,7 @@ func TestRecordedLinesKeepTheirPlace(t *testing.T) {
 		"no window":              {programRecord(t, "command", "a", ""), []string{"1 stdout a"}, false},
 		"check":                  {programRecord(t, "verify", "ok", "", window("stdout", 1, true)), []string{"1 stdout ok"}, true},
 		"over the cap":           {overCap, nil, false},
-		"program without output": {BuildProgramHTTPRecord(roots, ProgramHTTPProvenance{ProgramID: "program-1", ObservedURLs: []string{"https://example.com/a"}}), nil, false},
+		"program without output": {BuildProgramProvenanceRecordsForSession(roots, "s1", ProgramHTTPProvenance{ProgramID: "program-1", ObservedURLs: []string{"https://example.com/a"}})[0], nil, false},
 		"another tool":           {Record{SourceTool: "read", Body: []string{"a\nb\n"}}, []string{"1  a", "2  b"}, true},
 		"a body in parts":        {Record{SourceTool: "read", Body: []string{"a\n", "", "b", ""}}, []string{"1  a", "2  ", "3  b", "4  "}, true},
 	} {
