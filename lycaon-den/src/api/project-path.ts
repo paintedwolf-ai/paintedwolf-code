@@ -54,11 +54,19 @@ export type ResolveProjectFileResult =
 export function projectMatchesDir(
   project: Project,
   projectDir: string,
+  platform: TauriPlatform | null = tauriPlatform(),
 ): boolean {
-  const normalized = projectDir.replace(/\/$/, "");
-  return project.roots.some(
-    (r) => r.path.replace(/\/$/, "") === normalized,
-  );
+  if (!projectDir.trim()) return false;
+  const normalized = normalizePathForJail(projectDir, platform);
+  if (!normalized) return false;
+  const windows = platform === TAURI_PLATFORM.WINDOWS;
+  const same = (a: string, b: string) =>
+    windows ? a.toLowerCase() === b.toLowerCase() : a === b;
+  return project.roots.some((r) => {
+    if (!r.path?.trim()) return false;
+    const rootNormalized = normalizePathForJail(r.path, platform);
+    return Boolean(rootNormalized) && same(rootNormalized, normalized);
+  });
 }
 
 export function normalizeRepoRelativePath(relPath: string): string {
