@@ -230,4 +230,39 @@ describe("CostSourcesPanel", () => {
     await waitFor(() => expect(toggle.checked).toBe(false));
     expect(store.state.pricing?.cost_tracking_enabled).toBe(false);
   });
+
+  it("clears an earlier superseded failure when the latest save succeeds", async () => {
+    let rejectFirst!: (reason?: unknown) => void;
+    let resolveSecond!: (value: SettingsPricingResponse) => void;
+    const client = mockClient({
+      updatePricingSettings: vi
+        .fn()
+        .mockImplementationOnce(
+          () =>
+            new Promise<SettingsPricingResponse>((_resolve, reject) => {
+              rejectFirst = reject;
+            }),
+        )
+        .mockImplementationOnce(
+          (body: SettingsPricing) =>
+            new Promise<SettingsPricingResponse>((resolve) => {
+              resolveSecond = () => resolve(echo(body));
+            }),
+        ),
+    });
+    const { getByTestId, store } = renderPanel(trackingOn, client);
+
+    fireEvent.click(getByTestId("cost-source-select-litellm"));
+    fireEvent.click(getByTestId("cost-source-select-models-dev"));
+
+    await waitFor(() => expect(rejectFirst).toBeDefined());
+    rejectFirst(new Error("earlier save failed"));
+    await waitFor(() => expect(resolveSecond).toBeDefined());
+    resolveSecond(trackingOn);
+
+    await waitFor(() => expect(client.updatePricingSettings).toHaveBeenCalledTimes(2));
+    await Promise.resolve();
+    expect(store.state.error).toBeUndefined();
+    expect(store.state.pricing?.sources.find((s) => s.enabled)?.id).toBe("models-dev");
+  });
 });

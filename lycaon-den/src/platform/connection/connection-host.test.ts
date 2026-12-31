@@ -41,3 +41,34 @@ it("binds and retires the current client before reactive observers settle", () =
   expect(host.connection).toBeNull();
   expect(() => host.assertCurrent(host.generation, client)).toThrow("Backend connection changed.");
 });
+
+it("keeps a late handshake after clear from clearing a newer connection's handshake state", async () => {
+  const host = new ConnectionHost();
+  const firstClient = host.bind({ baseUrl: "http://127.0.0.1:8787", apiToken: "a" });
+  let resolveFirst!: (value: Awaited<ReturnType<LycaonClient["getHost"]>>) => void;
+  firstClient.getHost = () =>
+    new Promise((resolve) => {
+      resolveFirst = resolve;
+    });
+  const firstGeneration = host.generation;
+  const firstHandshake = host.handshake(firstClient, firstGeneration);
+
+  host.clear();
+  const secondClient = host.bind({ baseUrl: "http://127.0.0.1:8788", apiToken: "b" });
+  secondClient.getHost = () => new Promise(() => {});
+  const secondGeneration = host.generation;
+  void host.handshake(secondClient, secondGeneration);
+  expect(host.handshakeInFlight).toBe(true);
+
+  resolveFirst({
+    host_id: "h1",
+    boot_id: "b1",
+    host_public_key: "pk-1",
+    product_version: "1.0.0",
+    contract_version: "1",
+    caller: { id: "owner-1", role: "owner" },
+    capabilities: [],
+  });
+  await expect(firstHandshake).rejects.toThrow("Backend connection changed.");
+  expect(host.handshakeInFlight).toBe(true);
+});

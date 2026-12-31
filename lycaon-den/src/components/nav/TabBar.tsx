@@ -21,6 +21,7 @@ import { chromeProps } from "../../styling/ui-chrome.ts";
 import { type FirstTimeTipId } from "../../first-time-tips/first-time-tips-catalog.ts";
 import { requestFirstTimeTip } from "../../first-time-tips/first-time-tips-service.ts";
 import { prefersReducedMotion } from "../../platform/interaction/reduced-motion.ts";
+import { LatestOperation } from "../../shared/latest-operation.ts";
 
 import { Scrollport } from "../primitives/Scrollport.tsx";
 
@@ -136,8 +137,10 @@ export function TabBar(props: TabBarProps) {
   let fadeListener: { panel: Element; onEnd: (e: Event) => void } | undefined;
   let contentRo: ResizeObserver | undefined;
   let contentResizeFrame: number | undefined;
+  const transitionOp = new LatestOperation();
 
   const clearPending = () => {
+    transitionOp.invalidate();
     if (pendingTimer) clearTimeout(pendingTimer);
     pendingTimer = undefined;
     if (fadeListener) {
@@ -356,6 +359,7 @@ export function TabBar(props: TabBarProps) {
 
   const runTransition = () => {
     clearPending();
+    const token = transitionOp.begin();
     const tab = open();
     const cur = mounted();
 
@@ -367,6 +371,7 @@ export function TabBar(props: TabBarProps) {
       const from = clipEl ? snapClipHeight(clipEl) : 0;
       animateHeight(from, 0, "0px");
       pendingTimer = setTimeout(() => {
+        if (!token.finish()) return;
         pendingTimer = undefined;
         setMounted(null);
       }, TAB_PANEL_TRANSITION_MS);
@@ -378,7 +383,7 @@ export function TabBar(props: TabBarProps) {
       setMounted(tab);
       setContentVisible(true);
       measureAfterLayout(() => {
-        if (!clipEl) return;
+        if (!token.finish() || !clipEl) return;
         const expanded = !(props.retracted ?? false);
         const to = panelTargetHeight(expanded);
         animateHeight(0, to, expanded ? "auto" : "0px");
@@ -388,6 +393,7 @@ export function TabBar(props: TabBarProps) {
     }
 
     if (cur === tab) {
+      token.finish();
       setContentVisible(true);
       if (props.retracted ?? false) stopExpandedContentWatch();
       else bindExpandedContentWatch();
@@ -398,12 +404,12 @@ export function TabBar(props: TabBarProps) {
     setContentVisible(false);
     const panel = clipEl?.querySelector(".tabs__panel");
     afterContentFadeOut(panel, () => {
-      if (!clipEl) return;
+      if (!token.isCurrent() || !clipEl) return;
       const from = freezeClipHeight(clipEl);
       setMounted(tab);
       setContentVisible(true);
       measureAfterLayout(() => {
-        if (!clipEl) return;
+        if (!token.finish() || !clipEl) return;
         const expanded = !(props.retracted ?? false);
         const to = panelTargetHeight(expanded);
         animateHeight(from, to, expanded ? "auto" : "0px");

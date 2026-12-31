@@ -7,7 +7,7 @@ import type { SourceEncoding } from "../../api/types.ts";
 import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 import { discardEditorDocument, editorReplica, publishEditorDocumentDraft } from "./editor-document.ts";
 import { recordInventoryOpen } from "../tree/file-inventory.ts";
-import { LatestOperation } from "./files-buffer-request-tracking.ts";
+import { LatestOperation } from "../../shared/latest-operation.ts";
 import { flushFilesDraftSyncFor } from "./files-draft-sync.ts";
 import { filesBufferText, type FileBuffer } from "./files-buffer-state.ts";
 import { activeProjectWorktreeIds } from "../source/files-checkout-scope.ts";
@@ -29,13 +29,12 @@ export function createFileDocumentCommands({ projectId, client, sourceSessionId,
   const [changingEditorState, setChangingEditorState] = createSignal(false);
   const editorStateChanges = new LatestOperation();
   const beginEditorStateChange = () => {
-    const generation = editorStateChanges.begin();
+    const token = editorStateChanges.begin();
     setChangingEditorState(true);
     return {
-      isCurrent: () => editorStateChanges.isCurrent(generation),
+      isCurrent: () => token.isCurrent(),
       finish: () => {
-        if (!editorStateChanges.isCurrent(generation)) return;
-        editorStateChanges.finish(generation);
+        if (!token.finish()) return;
         setChangingEditorState(false);
       },
     };
