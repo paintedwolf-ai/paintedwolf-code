@@ -32,12 +32,13 @@ burn = { version = "0.22.0", default-features = false, features = ["std", "vulka
 
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
 mlx-rs = { version = "0.34", optional = true }
+mlx-sys = { version = "0.7", optional = true, default-features = false }
 
 [features]
 default = []
 # Accelerated runtimes; scripts/decide-features.sh picks per host.
 # MLX on Apple silicon.
-mlx = ["dep:mlx-rs"]
+mlx = ["dep:mlx-rs", "dep:mlx-sys"]
 # Any Vulkan GPU, through Burn.
 vulkan = ["dep:burn"]
 

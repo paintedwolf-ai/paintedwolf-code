@@ -72,7 +72,13 @@ fn mlx_peak_memory_remains_above_active_after_transient_is_freed() {
                 "active memory {during_active} did not reflect transient allocation above {before_active}"
             );
         }
-        mlx_rs::memory::clear_cache().unwrap();
+        let resident_only = Limits {
+            resident: before_active + transient_bytes - 1,
+            peak: usize::MAX,
+        };
+        resident_only
+            .finish()
+            .expect("Limits::finish must not count a freed transient as resident");
         let after_active = mlx_rs::memory::active_memory().unwrap();
         let after_cache = mlx_rs::memory::cache_memory().unwrap();
         let after_peak = mlx_rs::memory::peak_memory().unwrap();
