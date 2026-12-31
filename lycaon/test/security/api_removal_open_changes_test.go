@@ -128,8 +128,9 @@ func newOpenChangeWorld(t *testing.T, h *wiring.Harness, base string, c openChan
 	testutil.FailErr(t, "enqueue", err)
 	database := h.Store.DB()
 	jobs := worker.NewSQLStore(database)
-	bound, err := jobs.SetWorkerWorkspace(t.Context(), w.job, filepath.Join(testbaseline.DataDir(t, database), "worker-branches", w.job),
-		testbaseline.Durable(t, "root", database, w.job, dir))
+	branch := filepath.Join(testbaseline.DataDir(t, database), "worker-branches", w.job)
+	testbaseline.RecordBranch(t, w.project.Roots[0].ID, dir, branch)
+	bound, err := jobs.SetWorkerWorkspace(t.Context(), w.job, branch, testbaseline.Durable(t, w.project.Roots[0].ID, database, w.job, dir))
 	if err != nil || !bound {
 		t.Fatalf("bind the worker's workspace = %v, %v", bound, err)
 	}
@@ -181,8 +182,8 @@ func (w *openChangeWorld) writeInterruptedMerge(dir string) {
 		ID:  "job-" + hex.EncodeToString([]byte(w.job)),
 	})
 	testutil.FailErr(w.t, "begin the merge", err)
-	testutil.FailErr(w.t, "write the merge", txn.ApplyChanges(w.t.Context(), map[string]string{"folder": dir}, []checkpoint.PlannedChange{{
-		Path:   layeredfs.QualifiedPath{RootID: "folder", Rel: "note.txt"},
+	testutil.FailErr(w.t, "write the merge", txn.ApplyChanges(w.t.Context(), map[string]string{w.project.Roots[0].ID: dir}, []checkpoint.PlannedChange{{
+		Path:   layeredfs.QualifiedPath{RootID: w.project.Roots[0].ID, Rel: "note.txt"},
 		Action: checkpoint.ActionWriteRegular, Mode: 0o600, MergedBytes: []byte(noteMerged),
 	}}, nil))
 }

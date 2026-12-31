@@ -455,16 +455,14 @@ func TestUpgradeFailedStackedJobHasResultAndClearsQuestionAndReceiptOn102Store(t
 	testutil.FailErr(t, "count bad decisions", reader.QueryRowContext(t.Context(),
 		`SELECT COUNT(*) FROM worker_decisions WHERE job_id = 'job-388-missing-base'`).Scan(&badDecisions))
 	testutil.FailErr(t, "count bad deliveries", reader.QueryRowContext(t.Context(),
-		`SELECT COUNT(*) FROM worker_results WHERE worker_job_id = 'job-388-missing-base' AND delivered_at IS NOT NULL`).Scan(&badDeliveries))
+		`SELECT COUNT(*) FROM worker_current_outcomes WHERE worker_job_id = 'job-388-missing-base' AND delivered_at IS NOT NULL`).Scan(&badDeliveries))
 	if badDecisions != 0 || badDeliveries != 0 {
 		t.Fatalf("bad job after upgrade: decisions=%d deliveries=%d, want 0 and 0", badDecisions, badDeliveries)
 	}
 	// Undelivered terminal outcomes include the failed job.
 	var undelivered int
 	testutil.FailErr(t, "count undelivered bad job", reader.QueryRowContext(t.Context(),
-		`SELECT COUNT(*) FROM worker_jobs j
-		 LEFT JOIN worker_outcome_deliveries d ON d.worker_job_id = j.id
-		 WHERE j.id = 'job-388-missing-base' AND j.status IN ('complete', 'failed', 'canceled') AND d.worker_job_id IS NULL`).Scan(&undelivered))
+		`SELECT COUNT(*) FROM worker_current_outcomes WHERE worker_job_id = 'job-388-missing-base' AND outcome_kind = 'result' AND delivered_at IS NULL`).Scan(&undelivered))
 	if undelivered != 1 {
 		t.Fatalf("bad job undelivered count = %d, want 1", undelivered)
 	}
@@ -477,7 +475,7 @@ func TestUpgradeFailedStackedJobHasResultAndClearsQuestionAndReceiptOn102Store(t
 	testutil.FailErr(t, "count good decisions", reader.QueryRowContext(t.Context(),
 		`SELECT COUNT(*) FROM worker_decisions WHERE job_id = 'job-388-good-base'`).Scan(&goodDecisions))
 	testutil.FailErr(t, "count good deliveries", reader.QueryRowContext(t.Context(),
-		`SELECT COUNT(*) FROM worker_outcome_deliveries WHERE worker_job_id = 'job-388-good-base'`).Scan(&goodDeliveries))
+		`SELECT COUNT(*) FROM worker_current_outcomes WHERE worker_job_id = 'job-388-good-base' AND outcome_kind = 'decision' AND delivered_at IS NOT NULL`).Scan(&goodDeliveries))
 	if goodStatus != "held" || goodDecisions != 1 || goodDeliveries != 1 {
 		t.Fatalf("good job after upgrade = (status=%q, decisions=%d, deliveries=%d), want (held, 1, 1)", goodStatus, goodDecisions, goodDeliveries)
 	}

@@ -148,7 +148,7 @@ func TestARemovalKeepsCommandsOutOfItsFolder(t *testing.T) {
 	})
 	start := func(dir string) error {
 		_, err := bg.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
-			SessionID: "chat", ProjectID: created.ID, Cwd: dir, CommandLine: "watch",
+			SessionID: "chat", ProjectID: created.ID, Cwd: dir, Folder: bgprocess.Folder{Dir: dir}, CommandLine: "watch",
 			Run: func(ctx context.Context, _, _ io.Writer) (bgprocess.ProgramJobResult, error) {
 				<-ctx.Done()
 				return bgprocess.ProgramJobResult{}, ctx.Err()
