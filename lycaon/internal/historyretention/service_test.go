@@ -130,8 +130,27 @@ func TestAttachmentUsageMeasuresCompressedFiles(t *testing.T) {
 }
 
 func TestReviewedReceiptPruningContinuesOnlyOriginalOwners(t *testing.T) {
+	readTombstones := func(t *testing.T, s *Service) map[string]struct{} {
+		t.Helper()
+		rows, err := s.Database.QueryContext(t.Context(), `SELECT owner_id FROM history_pruned_bodies WHERE class='receipt_detail'`)
+		testutil.FailErr(t, "query receipt tombstones", err)
+		defer func() { _ = rows.Close() }()
+		out := map[string]struct{}{}
+		for rows.Next() {
+			var ownerID string
+			testutil.FailErr(t, "scan tombstone owner_id", rows.Scan(&ownerID))
+			out[ownerID] = struct{}{}
+		}
+		testutil.FailErr(t, "iterate tombstones", rows.Err())
+		return out
+	}
+
 	s := newTestService(t)
 	seedReceipts(t, s, 300)
+	original := make(map[string]struct{}, 300)
+	for i := 0; i < 300; i++ {
+		original[fmt.Sprintf("receipt-%04d", i)] = struct{}{}
+	}
 	request := agedReceiptRequest()
 	preview, err := s.Preview(t.Context(), request, "")
 	testutil.FailErr(t, "preview receipt policy", err)
@@ -140,23 +159,73 @@ func TestReviewedReceiptPruningContinuesOnlyOriginalOwners(t *testing.T) {
 	}
 	request.PreviewToken = preview.Token
 	var removed int64
+	seen := map[string]struct{}{}
+	batches := 0
 	for {
 		result, err := s.Prune(t.Context(), request, "")
 		testutil.FailErr(t, "prune reviewed receipts", err)
+		batches++
 		removed += result.RemovedCount
+		current := readTombstones(t, s)
+		if int64(len(current)) != removed {
+			t.Fatalf("batch %d tombstones = %d, want cumulative removed %d", batches, len(current), removed)
+		}
+		added := 0
+		for id := range current {
+			if _, ok := original[id]; !ok {
+				t.Fatalf("batch %d pruned unreviewed owner %q", batches, id)
+			}
+			if _, already := seen[id]; !already {
+				seen[id] = struct{}{}
+				added++
+			}
+		}
+		if int64(added) != result.RemovedCount {
+			t.Fatalf("batch %d added %d new tombstones, want %d", batches, added, result.RemovedCount)
+		}
 		if result.Complete {
 			break
 		}
 		request.PreviewToken = result.PreviewToken
 	}
-	if removed != 300 {
-		t.Fatalf("removed %d receipts, want300", removed)
+	if removed != 300 || len(seen) != 300 || batches < 2 {
+		t.Fatalf("removed=%d unique=%d batches=%d, want 300 across multiple batches", removed, len(seen), batches)
 	}
-	var tombstones, tokens, cost int64
-	testutil.FailErr(t, "count receipt tombstones", s.Database.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM history_pruned_bodies WHERE class='receipt_detail'`).Scan(&tombstones))
+	var tokens, cost int64
 	testutil.FailErr(t, "read retained spend", s.Database.QueryRowContext(t.Context(), `SELECT SUM(prompt_tokens),SUM(estimated_nano_usd) FROM llm_call_rollups`).Scan(&tokens, &cost))
-	if tombstones != 300 || tokens != 2100 || cost != 30000 {
-		t.Fatalf("lost receipt identity or totals: %d %d %d", tombstones, tokens, cost)
+	if tokens != 2100 || cost != 30000 {
+		t.Fatalf("lost receipt totals: tokens=%d cost=%d", tokens, cost)
+	}
+
+	// Inserting a new eligible receipt after a continuation token is issued
+	// must reject the continuation with ErrPreviewChanged and remove nothing more.
+	drifted := newTestService(t)
+	seedReceipts(t, drifted, 300)
+	driftReq := agedReceiptRequest()
+	driftPreview, err := drifted.Preview(t.Context(), driftReq, "")
+	testutil.FailErr(t, "preview drifted receipt policy", err)
+	driftReq.PreviewToken = driftPreview.Token
+	firstBatch, err := drifted.Prune(t.Context(), driftReq, "")
+	testutil.FailErr(t, "prune first batch", err)
+	if firstBatch.Complete || firstBatch.PreviewToken == "" || firstBatch.RemovedCount != previewBatch {
+		t.Fatalf("unexpected first batch: %+v", firstBatch)
+	}
+	afterFirst := readTombstones(t, drifted)
+	const lateReceiptID = "receipt-late-after-continuation"
+	_, err = drifted.Database.ExecContext(t.Context(),
+		`INSERT INTO llm_calls(id,project_id,session_id,status,started_at,completed_at,prompt_tokens,estimated_nano_usd) VALUES(?,?,?,'reported',?,?,7,100)`,
+		lateReceiptID, testdbseed.DefaultProjectID, "session", "2020-01-01T00:00:00Z", "2020-01-01T00:00:00Z")
+	testutil.FailErr(t, "insert late receipt after continuation", err)
+	driftReq.PreviewToken = firstBatch.PreviewToken
+	if _, err := drifted.Prune(t.Context(), driftReq, ""); !errors.Is(err, ErrPreviewChanged) {
+		t.Fatalf("continuation after new receipt error = %v, want ErrPreviewChanged", err)
+	}
+	afterRefusal := readTombstones(t, drifted)
+	if len(afterRefusal) != len(afterFirst) {
+		t.Fatalf("refused continuation wrote extra tombstones: before=%d after=%d", len(afterFirst), len(afterRefusal))
+	}
+	if _, prunedLate := afterRefusal[lateReceiptID]; prunedLate {
+		t.Fatalf("late unreviewed receipt %q was pruned", lateReceiptID)
 	}
 }
 
