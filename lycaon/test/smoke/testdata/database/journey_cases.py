@@ -35,10 +35,12 @@ class DenFeed:
         self.project_id = project_id
         self.lock = Lock()
         self.events = []
+        self.end = None
         self.thread = Thread(target=self.read, daemon=True)
         self.thread.start()
 
     def read(self):
+        end = "the host closed the stream"
         try:
             for raw in self.stream:
                 if not raw.startswith(b"data:"):
@@ -48,8 +50,16 @@ class DenFeed:
                     continue
                 with self.lock:
                     self.events.append(envelope)
-        except (OSError, ValueError):
-            return
+        except Exception as error:  # Whatever stops the reader ends every wait on it.
+            end = repr(error)
+        finally:
+            with self.lock:
+                self.end = end
+
+    def ended(self):
+        """Why no further event can arrive, or None while the stream is open."""
+        with self.lock:
+            return self.end
 
     def projects(self):
         """Distinct consecutive promotion states Den would render."""
@@ -84,12 +94,18 @@ class DenFeed:
         self.stream.close()
 
 
-def await_state(observe, ready, detail):
-    """Poll an observation until the host settles. The harness owns the deadline."""
+def await_state(observe, ready, detail, ended=lambda: None):
+    """Poll an observation until the host settles. The harness owns the deadline.
+
+    ended tells why the observation can no longer change. It is read first, so
+    an event that arrived before the end still counts.
+    """
     while True:
+        end = ended()
         value = observe()
         if ready(value):
             return value
+        require(end is None, f"{detail} never arrived, {end}: {value}")
         time.sleep(.1)
 
 
@@ -190,7 +206,7 @@ def promoted_under_write(script, client, den, session, url, root_id, moved, draf
                 "committed roots")
         require(draft.is_dir() and (moved / "origin.go").is_file(), "commit left no installed folder")
         draft_root, promoted_root = ((root_id, "Draft"),), ((root_id, "Promoted"),)
-        rendered = await_state(den.projects, lambda states: any(state[2] for state in states), "Den promotion states")
+        rendered = await_state(den.projects, lambda states: any(state[2] for state in states), "Den promotion states", den.ended)
         require(rendered == [(True, "queued", None, draft_root), (True, "staged", None, draft_root),
                                    (True, "installed", None, draft_root), (False, "committed", None, promoted_root),
                                    (False, "committed", "cleanup_failed", promoted_root)], f"Den promotion states {rendered}")
