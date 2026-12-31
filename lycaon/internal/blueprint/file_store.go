@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -236,7 +237,21 @@ func (s *FileStore) Rename(ctx context.Context, projectID, from, to string) erro
 	} else if !os.IsNotExist(err) {
 		return err
 	}
-	if err := fseffect.RenameNoReplace(root, filepath.FromSlash(from), filepath.FromSlash(to)); err != nil {
+	fromRel, toRel := filepath.FromSlash(from), filepath.FromSlash(to)
+	identity, err := fspath.EntryIdentity(filepath.Join(root, fromRel))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return ErrNotFound
+		}
+		return err
+	}
+	if err := fseffect.RenameGuarded(root, fromRel, toRel, identity); err != nil {
+		var published *fseffect.PublicationError
+		if errors.As(err, &published) && published.Publication.Committed() {
+			// The new name may not survive a power loss, so the file takes its old
+			// name again and the rename is refused as a whole.
+			return errors.Join(err, fseffect.RenameGuarded(root, toRel, fromRel, identity))
+		}
 		if errors.Is(err, os.ErrExist) {
 			return ErrPathTaken
 		}
