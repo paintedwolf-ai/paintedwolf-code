@@ -5,13 +5,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/hostzone"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/hostzone"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 

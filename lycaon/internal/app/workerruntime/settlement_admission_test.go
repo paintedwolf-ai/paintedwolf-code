@@ -3,7 +3,6 @@ package workerruntime
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"testing"
 	"time"
 
@@ -13,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/spendguard"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/submissions"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"

@@ -3,7 +3,6 @@ package workertopology_test
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"reflect"
 	"sync"
 	"testing"
@@ -11,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"

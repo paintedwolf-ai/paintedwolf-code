@@ -3,12 +3,12 @@ package workerops_test
 import (
 	"context"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"

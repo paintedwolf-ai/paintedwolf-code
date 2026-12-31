@@ -3,21 +3,20 @@ package app
 import (
 	"context"
 	"database/sql"
-	"github.com/lycaon/lycaon/internal/hostzone"
-
-	"github.com/google/uuid"
-
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"strings"
 	"sync"
 
+	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/hostzone"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"

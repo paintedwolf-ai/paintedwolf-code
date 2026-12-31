@@ -1,9 +1,10 @@
 package sqlshape
 
 import (
-	"github.com/lycaon/lycaon/internal/hostzone"
 	"strings"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/hostzone"
 )
 
 // checkWhereClockUsage validates clock column comparisons (including OR branches)

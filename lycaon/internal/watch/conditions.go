@@ -2,12 +2,9 @@ package watch
 
 import (
 	"fmt"
-	"github.com/lycaon/lycaon/internal/hostzone"
 	"net"
 	"net/url"
-
 	"path"
-
 	"sort"
 	"strconv"
 	"strings"
@@ -17,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/hostzone"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"

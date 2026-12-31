@@ -4,8 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/recordrelations"
 	"math"
+
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"modernc.org/sqlite/vtab"
 )
 

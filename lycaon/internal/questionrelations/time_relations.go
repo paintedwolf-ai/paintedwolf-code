@@ -2,11 +2,11 @@ package questionrelations
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/hostzone"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/hostzone"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/watch"
 )

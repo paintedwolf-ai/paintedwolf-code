@@ -6,7 +6,6 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/descriptors"
 	"io"
 	"reflect"
 	"strings"
@@ -14,6 +13,7 @@ import (
 	"sync/atomic"
 	"unicode"
 
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/workcount"
 	"modernc.org/sqlite"
 )
