@@ -26,7 +26,7 @@ func (s *stubCatalog) DeliveryEffects(dest string) []DeliveryEffect {
 func testCatalog() *stubCatalog {
 	return &stubCatalog{
 		effects: map[string][]DeliveryEffect{
-			"session": {{Relation: "messages"}, {Relation: "events", Kind: "notice"}},
+			"session": {{Relation: "messages"}},
 		},
 		rels: map[string]RelationSpec{
 			"tasks": {
@@ -436,6 +436,25 @@ func TestALimitOverFullSQLNeedsATotalOrder(t *testing.T) {
 	}
 }
 
+// Two joined tables may have a column of the same name.
+func TestALimitOverAJoinIsOrderedByTheColumnsThatItShows(t *testing.T) {
+	for statement, total := range map[string]bool{
+		"SELECT f.id, p.id %s ORDER BY f.id LIMIT 5":              false,
+		"SELECT f.id, p.id %s ORDER BY f.id, p.id LIMIT 5":        true,
+		"SELECT f.id, p.ended_at %s ORDER BY p.id LIMIT 5":        false,
+		"SELECT f.id AS a, p.id AS b %s ORDER BY a, p.id LIMIT 5": true,
+	} {
+		_, ref := Analyze(
+			AnalyzeRequest{SQL: fmt.Sprintf(statement, "FROM scan_findings f JOIN process_details p ON p.ended_at = f.state"), Mode: ModeChange, On: []Transition{TransitionAdded}},
+			testCatalog(),
+			AuthorizerFacts{Compiled: true, Reads: []AuthorizerRead{{Schema: "main", Relation: "scan_findings", Column: "id"}, {Schema: "main", Relation: "process_details", Column: "id"}}},
+		)
+		if (ref == nil) != total || ref != nil && ref.Reason != RefusalUnstableOrder {
+			t.Errorf("%s gives %+v, want total=%t", statement, ref, total)
+		}
+	}
+}
+
 // The ORDER BY that ends a compound orders all of its rows, not those of the last
 // SELECT.
 func TestTheLimitOfACompoundNeedsATotalOrder(t *testing.T) {
@@ -481,6 +500,53 @@ func TestFullSQLRefusesResultsThatDependOnTheRowOrder(t *testing.T) {
 	}
 }
 
+// In a join, and in a group, each row must be told apart by columns of its own table.
+func TestAResultMayNotDependOnWhichRowIsReadFirst(t *testing.T) {
+	const pair = " FROM scan_findings f JOIN process_details p ON p.ended_at = f.state"
+	const same = " FROM scan_findings f JOIN process_details p ON p.id = f.id"
+	for statement, refused := range map[string]bool{
+		"SELECT group_concat(p.ended_at ORDER BY f.id)" + pair:                                                          true,
+		"SELECT group_concat(p.ended_at ORDER BY f.id, p.id)" + pair:                                                    false,
+		"SELECT group_concat(p.ended_at ORDER BY f.id)" + same:                                                          false,
+		"SELECT group_concat(a.state ORDER BY a.id) FROM scan_findings a JOIN scan_findings b ON a.state = b.state":     true,
+		"SELECT first_value(p.ended_at) OVER (ORDER BY f.id)" + pair:                                                    true,
+		"SELECT first_value(p.ended_at) OVER (ORDER BY f.id, p.id)" + pair:                                              false,
+		"SELECT first_value(p.ended_at) OVER (ORDER BY f.id)" + same + " AND f.severity <> 'low'":                       false,
+		"SELECT first_value(f.state) OVER (ORDER BY f.id) FROM scan_findings f, process_details p":                      true,
+		"SELECT row_number() OVER (ORDER BY id * 0) FROM scan_findings":                                                 true,
+		"SELECT row_number() OVER (ORDER BY id COLLATE NOCASE) FROM scan_findings":                                      true,
+		"SELECT row_number() OVER (ORDER BY id DESC NULLS LAST ROWS 2 PRECEDING) FROM scan_findings":                    false,
+		"SELECT row_number() OVER (ORDER BY id), (SELECT 1 FROM process_details) FROM scan_findings":                    false,
+		"SELECT (SELECT 1 FROM scan_findings), row_number() OVER (ORDER BY p.id)" + pair:                                true,
+		"WITH f AS (SELECT a.id FROM scan_findings a, scan_findings b) SELECT row_number() OVER (ORDER BY f.id) FROM f": true,
+
+		"SELECT *, count(*) FROM scan_findings":                                                                  true,
+		"SELECT *, count(*) FROM scan_findings GROUP BY id":                                                      false,
+		"SELECT f.*, count(*)" + pair + " GROUP BY p.id":                                                         true,
+		"SELECT lower(state), count(*) FROM scan_findings":                                                       true,
+		"SELECT lower(state), count(*) FROM scan_findings GROUP BY state":                                        false,
+		"SELECT lower(state) AS s, count(*) FROM scan_findings GROUP BY s ORDER BY s":                            false,
+		"SELECT p.id, count(*)" + pair + " GROUP BY f.id":                                                        true,
+		"SELECT f.id, f.state, count(*)" + pair + " GROUP BY f.id":                                               false,
+		"SELECT severity FROM scan_findings GROUP BY state":                                                      true,
+		"SELECT state, count(*) FROM scan_findings GROUP BY state HAVING severity = 'high'":                      true,
+		"SELECT state, count(*) AS n FROM scan_findings GROUP BY state HAVING n > 2 ORDER BY n":                  false,
+		"SELECT state, count(*) FROM scan_findings GROUP BY state ORDER BY severity":                             true,
+		"SELECT id, max(line_no, 3) FROM scan_findings":                                                          false,
+		"SELECT count(*) FROM scan_findings f HAVING EXISTS (SELECT 1 FROM process_details p WHERE p.id = 'a')":  false,
+		"SELECT count(*) FROM scan_findings f HAVING EXISTS (SELECT 1 FROM process_details p WHERE p.id = f.id)": true,
+	} {
+		facts := AuthorizerFacts{Compiled: true, Reads: []AuthorizerRead{{Schema: "main", Relation: "scan_findings", Column: "id"}}}
+		if strings.Contains(statement, "process_details") {
+			facts.Reads = append(facts.Reads, AuthorizerRead{Schema: "main", Relation: "process_details", Column: "id"})
+		}
+		_, ref := Analyze(AnalyzeRequest{SQL: statement, Mode: ModeSatisfied}, testCatalog(), facts)
+		if (ref != nil) != refused || ref != nil && ref.Reason != RefusalOrderSensitive {
+			t.Errorf("%s gives %+v, want refused=%t", statement, ref, refused)
+		}
+	}
+}
+
 // A row found among some of the records is told only when the rest cannot take it
 // away again.
 func TestRowsHoldOnlyWhenMoreRecordsCannotTakeThemAway(t *testing.T) {
@@ -502,6 +568,7 @@ func TestRowsHoldOnlyWhenMoreRecordsCannotTakeThemAway(t *testing.T) {
 		found + " WHERE (" + exists + ") = 0":                                       false,
 		found + " ORDER BY id LIMIT 1":                                              false,
 		found + " LIMIT 1 OFFSET 1":                                                 false,
+		found + " LIMIT NOT " + exists:                                              false,
 		"SELECT count(*) FROM scan_findings":                                        false,
 		"SELECT state FROM scan_findings GROUP BY state":                            false,
 		"SELECT 1 FROM scan_findings HAVING count(*) < 3":                           false,
@@ -556,23 +623,23 @@ func (*feedbackCatalog) DeliveryEffects(string) []DeliveryEffect {
 func TestChangeKeyIdentifiesEveryTableOccurrence(t *testing.T) {
 	for _, tc := range []struct {
 		statement string
-		proven    bool
+		reason    RefusalReason
 	}{
-		{"SELECT a.id FROM scan_findings a JOIN scan_findings b ON a.state = b.state", false},
-		{"SELECT a.id FROM scan_findings a JOIN scan_findings b ON a.id = b.id", true},
-		{"SELECT b.id FROM scan_findings a LEFT JOIN scan_findings b ON a.id = b.id", false},
-		{"SELECT a.id FROM scan_findings a LEFT JOIN scan_findings b ON a.id = b.id", true},
-		{"SELECT c.id FROM scan_findings a JOIN scan_findings b ON a.id = b.id JOIN scan_findings c ON c.id = b.id", true},
-		{"SELECT a.id FROM scan_findings a JOIN scan_findings b ON a.state = b.state GROUP BY b.id", false},
-		{"SELECT a.id FROM scan_findings a JOIN scan_findings b ON a.state = b.state GROUP BY a.id", true},
+		{"SELECT a.id FROM scan_findings a JOIN scan_findings b ON a.state = b.state", RefusalTransitionKey},
+		{"SELECT a.id FROM scan_findings a JOIN scan_findings b ON a.id = b.id", ""},
+		{"SELECT b.id FROM scan_findings a LEFT JOIN scan_findings b ON a.id = b.id", RefusalTransitionKey},
+		{"SELECT a.id FROM scan_findings a LEFT JOIN scan_findings b ON a.id = b.id", ""},
+		{"SELECT c.id FROM scan_findings a JOIN scan_findings b ON a.id = b.id JOIN scan_findings c ON c.id = b.id", ""},
+		{"SELECT a.id FROM scan_findings a JOIN scan_findings b ON a.state = b.state GROUP BY b.id", RefusalOrderSensitive},
+		{"SELECT a.id FROM scan_findings a JOIN scan_findings b ON a.state = b.state GROUP BY a.id", ""},
 	} {
 		req := AnalyzeRequest{SQL: tc.statement, Mode: ModeChange, Keys: []string{"id"}, On: []Transition{TransitionUpdated}}
 		_, refusal := Analyze(req, testCatalog(), AuthorizerFacts{Compiled: true, Reads: []AuthorizerRead{
 			{Schema: "main", Relation: "scan_findings", Column: "id"},
 			{Schema: "main", Relation: "scan_findings", Column: "state"},
 		}})
-		if (refusal == nil) != tc.proven || refusal != nil && refusal.Reason != RefusalTransitionKey {
-			t.Errorf("%s: refused with %v, want key proven %t", tc.statement, refusal, tc.proven)
+		if refusal == nil && tc.reason != "" || refusal != nil && refusal.Reason != tc.reason {
+			t.Errorf("%s: refused with %v, want %q", tc.statement, refusal, tc.reason)
 		}
 	}
 }
@@ -591,6 +658,11 @@ func TestAWatchThatDependsOnTheTimeIsRefusedWhereverItReadsIt(t *testing.T) {
 		"a clock column in the order":          {"SELECT id FROM process_details ORDER BY quiet_ms / 1000", RefusalTimeShape},
 		"a snapshot column in the order":       {"SELECT path FROM calls ORDER BY site_id", RefusalSnapshotScopedID},
 		"a time function in a nested order":    {"SELECT id FROM scan_findings WHERE EXISTS (SELECT 1 FROM calls ORDER BY datetime('now'))", RefusalClockDependent},
+		"a time function in the limit":         {"SELECT id FROM scan_findings LIMIT unixepoch('now') > 0", RefusalClockDependent},
+		"a time function in the offset":        {"SELECT id FROM scan_findings LIMIT 5 OFFSET unixepoch('now') > 0", RefusalClockDependent},
+		"a time function in a nested limit":    {"SELECT id FROM scan_findings WHERE EXISTS (SELECT 1 FROM calls LIMIT unixepoch('now') > 0)", RefusalClockDependent},
+		"a time function in a union's limit":   {"SELECT id FROM scan_findings UNION SELECT path FROM calls LIMIT unixepoch('now') > 0", RefusalClockDependent},
+		"a negated text beside a clock column": {"SELECT id FROM process_details WHERE quiet_ms < -'5000'", RefusalTimeShape},
 		"a join and an order without the time": {fmt.Sprintf(joined, "p.id = f.id") + " ORDER BY f.state", ""},
 	} {
 		facts := AuthorizerFacts{Compiled: true}

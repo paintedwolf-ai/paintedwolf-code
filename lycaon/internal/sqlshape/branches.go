@@ -21,7 +21,8 @@ type compoundPart struct {
 }
 
 // SplitCompound splits a statement at its top-level UNIONs. It reports false for
-// one SELECT, and for INTERSECT and EXCEPT, which need all of their branches.
+// one SELECT, and where the rows of some branches are not all in the whole answer:
+// for INTERSECT and EXCEPT, and for a LIMIT that the other branches may use up.
 func SplitCompound(sql string) (Compound, bool) {
 	tokens, err := Lex(sql)
 	if err != nil {
@@ -56,6 +57,13 @@ func SplitCompound(sql string) (Compound, bool) {
 		if tok.Raw == ";" || keyword(tok, "ORDER", "LIMIT") {
 			end = tok.Pos
 			out.after = part(end, len(sql))
+			if limit := slices.IndexFunc(top[i:], func(t Token) bool { return keyword(t, "LIMIT") }); limit >= 0 {
+				from := slices.Index(tokens, top[i+limit])
+				cut, err := (&parser{tokens: tokens[from:]}).parseRowOrder()
+				if err != nil || !cutHolds(keyword(tok, "ORDER"), cut.Limit, cut.Offset) {
+					return Compound{}, false
+				}
+			}
 			break
 		}
 		if !keyword(tok, "UNION") {

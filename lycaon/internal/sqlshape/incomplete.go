@@ -7,7 +7,7 @@ import "slices"
 // only through a sum over them, an order cut short, an outer join, an EXCEPT, or a
 // condition that no record matches.
 func rowsHold(ast *QueryAST) bool {
-	if ast.HasOffset || ast.HasLimit && len(ast.OrderBy) > 0 || slices.Contains(ast.Operators, "EXCEPT") {
+	if !cutHolds(len(ast.OrderBy) > 0, ast.Limit, ast.Offset) || slices.Contains(ast.Operators, "EXCEPT") {
 		return false
 	}
 	for _, br := range ast.Branches {
@@ -18,8 +18,14 @@ func rowsHold(ast *QueryAST) bool {
 	return true
 }
 
+// cutHolds reports whether a row that LIMIT and OFFSET let through is still in the
+// answer when there are more rows. Without an order, LIMIT may choose any of them.
+func cutHolds(ordered bool, limit, offset Expr) bool {
+	return offset == nil && (limit == nil || !ordered && readsOneRow(limit))
+}
+
 func branchRowsHold(br *SelectBranch) bool {
-	if len(br.GroupBy) > 0 || br.Having != nil || br.HasOffset || br.HasLimit && len(br.OrderBy) > 0 {
+	if len(br.GroupBy) > 0 || br.Having != nil || !cutHolds(len(br.OrderBy) > 0, br.Limit, br.Offset) {
 		return false
 	}
 	for _, join := range br.Joins {
@@ -44,7 +50,7 @@ func conditionHolds(e Expr) bool {
 			return conditionHolds(n.Left) && conditionHolds(n.Right)
 		}
 	case ExistsExpr:
-		return !n.Not && n.Query != nil && branchRowsHold(n.Query)
+		return !n.Not && branchRowsHold(n.Query)
 	}
 	return readsOneRow(e)
 }
@@ -58,7 +64,7 @@ func readsOneRow(e Expr) bool {
 		case ExistsExpr:
 			alone = false
 		case FuncCallExpr:
-			if spec, ok := LookupFunction(n.Name); !ok || spec.Aggregate {
+			if _, ok := LookupFunction(n.Name); !ok || n.aggregates() {
 				alone = false
 			}
 		}
