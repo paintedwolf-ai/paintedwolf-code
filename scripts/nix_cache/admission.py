@@ -124,6 +124,8 @@ def derivation_projection(value: dict, closure: dict, request: dict) -> dict:
         if not isinstance(path, str) or not path:
             raise ValueError("Nix closure entry lacks a derivation path")
         row = derivations.get(Path(path).name)
+        if row is None:
+            raise RefusalError("derivation-missing", "Nix derivation document omits the selected output's derivation")
         if not isinstance(row, dict) or type(row.get("version")) is not int or row.get("version") != 4 or row.get("system") != request["system"]:
             raise RefusalError("derivation-system-mismatch", "Nix output derivation differs from the selected system or supported schema")
         outputs = row.get("outputs")
