@@ -133,6 +133,47 @@ type branchLayeredView struct {
 	workerID  string
 	viewID    string
 	losses    releaseLosses
+	// released proves the release to a retry of what comes after it.
+	released adapter.ReleaseReceipt
+}
+
+// release settles the view's recorded writers and gives the view up once. A retry gets the same receipt.
+func (v *branchLayeredView) release(ctx context.Context) (adapter.ReleaseReceipt, error) {
+	if v.released.Settled {
+		return v.released, nil
+	}
+	// A materialized view has no recorded writers to settle first.
+	if v.engine != nil {
+		if err := v.services.recovery.SettleRecordedWriters(ctx, v.workerID, v.viewID); err != nil {
+			return adapter.ReleaseReceipt{}, err
+		}
+	}
+	receipt, err := v.services.coordinator.ReleaseWorkerView(ctx, v.viewID, v.services.retention)
+	if len(v.losses) == 0 {
+		v.losses.record(receipt)
+	}
+	if err == nil {
+		v.released = receipt
+	}
+	return receipt, err
+}
+
+// branchViewReleaser releases the live view of a branch whose preparation failed after its claim.
+type branchViewReleaser struct{ branchRoot string }
+
+func (r branchViewReleaser) Release(ctx context.Context, viewID string) (adapter.ReleaseReceipt, error) {
+	branchClaimsMu.RLock()
+	view := branchClaimStates[filepath.Clean(r.branchRoot)].layered
+	branchClaimsMu.RUnlock()
+	if view == nil || view.viewID != viewID {
+		return adapter.ReleaseReceipt{}, fmt.Errorf("branch %s does not hold view %q", r.branchRoot, viewID)
+	}
+	consumer.UnregisterEngine(view.engine)
+	receipt, err := view.release(ctx)
+	if err != nil {
+		consumer.RestoreEngine(view.engine, r.branchRoot)
+	}
+	return receipt, err
 }
 
 // bindViewConsumer creates the view's one consumer Engine and its checkpoint publisher. The Engine
@@ -204,14 +245,9 @@ func settleBranchLayeredView(ctx context.Context, branchRoot string, view *branc
 		return settleMaterializedBranchView(ctx, view)
 	}
 	consumer.UnregisterEngine(view.engine)
-	err := view.services.recovery.SettleRecordedWriters(ctx, view.workerID, view.viewID)
+	receipt, err := view.release(ctx)
 	if err == nil {
-		var receipt adapter.ReleaseReceipt
-		receipt, err = view.services.coordinator.ReleaseWorkerView(ctx, view.viewID, view.services.retention)
-		view.losses.record(receipt)
-	}
-	if err == nil {
-		err = view.services.recovery.ForgetReleasedView(view.workerID, view.viewID)
+		err = view.services.recovery.ForgetReleasedView(view.workerID, receipt)
 	}
 	if len(view.losses) != 0 {
 		*losses = append(*losses, view.losses...)

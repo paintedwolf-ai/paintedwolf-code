@@ -154,7 +154,7 @@ func finishRecovery(
 		if view.Resumed != nil {
 			return nil, cause
 		}
-		return nil, errors.Join(cause, releaseUnownedRecoveredView(ctx, c, req.Adapter, req.WorkerID, view))
+		return nil, errors.Join(cause, releaseUnownedView(ctx, c, req.Adapter, req.WorkerID, view))
 	}
 	if err := c.SaveWorkerJournal(j); err != nil {
 		return releaseUnowned(err)

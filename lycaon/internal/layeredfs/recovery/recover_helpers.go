@@ -181,22 +181,9 @@ func prepareRecoveredView(
 		return nil, err
 	}
 	if err := finishRecoveredView(ctx, c, adp, prepReq, view, fill); err != nil {
-		return nil, errors.Join(err, releaseUnownedRecoveredView(ctx, c, adp, workerID, view))
+		return nil, errors.Join(err, releaseUnownedView(ctx, c, adp, workerID, view))
 	}
 	return view, nil
-}
-
-// releaseUnownedRecoveredView tears down a freshly prepared view that recovery could not finish
-// recording. A view whose release fails at any step keeps its identity, or gets one now if it had
-// none, so startup or deletion settles the rest.
-func releaseUnownedRecoveredView(ctx context.Context, c *Coordinator, adp adapter.Adapter, workerID string, view *adapter.PreparedView) error {
-	ident, recorded, loadErr := c.LoadMountIdentity(workerID, view.ViewID)
-	_, err := releaseAndForgetView(context.WithoutCancel(ctx), c, CancelReleaseRequest{WorkerID: workerID, Adapter: adp},
-		view.ViewID, view.BackingDir, recorded, ident)
-	if err != nil && !recorded && loadErr == nil {
-		err = errors.Join(err, recordPreparedViewIdentity(c, workerID, adp, view))
-	}
-	return errors.Join(loadErr, err)
 }
 
 func finishRecoveredView(ctx context.Context, c *Coordinator, adp adapter.Adapter, req adapter.PrepareRequest, view *adapter.PreparedView, fill func(*adapter.PreparedView) error) error {
@@ -218,11 +205,11 @@ func finishRecoveredView(ctx context.Context, c *Coordinator, adp adapter.Adapte
 	if adp.Facts().PreparationKind == adapter.PreparationMaterialized {
 		return nil
 	}
-	return recordPreparedViewIdentity(c, req.WorkerID, adp, view)
+	return recordPreparedViewIdentity(c, req.WorkerID, view)
 }
 
 // recordPreparedViewIdentity fails rather than expose a view recovery could not later settle.
-func recordPreparedViewIdentity(c *Coordinator, workerID string, adp adapter.Adapter, view *adapter.PreparedView) error {
+func recordPreparedViewIdentity(c *Coordinator, workerID string, view *adapter.PreparedView) error {
 	var mountPaths []string
 	for _, r := range view.Roots {
 		mountPaths = append(mountPaths, r.WorkspacePath)
@@ -234,8 +221,8 @@ func recordPreparedViewIdentity(c *Coordinator, workerID string, adp adapter.Ada
 	if err := c.RecordMountIdentity(MountIdentityRecord{
 		ViewID:         view.ViewID,
 		WorkerID:       workerID,
-		AdapterID:      adp.ID(),
-		Mounted:        adp.Facts().PreparationKind == adapter.PreparationMounted,
+		AdapterID:      view.AdapterID,
+		Mounted:        view.Facts.PreparationKind == adapter.PreparationMounted,
 		Connections:    connections,
 		MountPaths:     mountPaths,
 		RuntimeViewDir: view.RuntimeViewDir,

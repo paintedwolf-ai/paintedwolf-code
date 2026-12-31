@@ -72,6 +72,7 @@ func TestStackedWorkerParentContinuationEvictionAndBothPromotionOrders(t *testin
 		ParentCheckpointID: "cp-parent-A",
 		AdapterID:          fx.mountedAdp.ID(),
 		Prepare:            prepareStackedOver(fx.mountedAdp, fx.prepareRequest("view-child"), "worker-child", fx.gitMgr),
+		Releaser:           fx.mountedAdp,
 	})
 	if err != nil {
 		t.Fatalf("PrepareStackedWorkerView: %v", err)
@@ -387,6 +388,7 @@ func TestPrepareStackedWorkerViewReleasesOnlyOwnGitLeaseWhenAcquireClaimFails(t 
 		ParentCheckpointID: "cp-parent-lease",
 		AdapterID:          fx.mountedAdp.ID(),
 		Prepare:            prepareStackedOver(fx.mountedAdp, fx.prepareRequest("view-failing-child"), "failing-child", fx.gitMgr),
+		Releaser:           fx.mountedAdp,
 	})
 	if err == nil {
 		t.Fatal("expected PrepareStackedWorkerView to fail when AcquireClaim cannot write")
@@ -397,6 +399,108 @@ func TestPrepareStackedWorkerViewReleasesOnlyOwnGitLeaseWhenAcquireClaimFails(t 
 	}
 	if _, statErr := os.Stat(filepath.Join(fx.gitMgr.Store().RootDir(), "leases", otherLease+".json")); statErr != nil {
 		t.Fatalf("unrelated child lease %s was disturbed: %v", otherLease, statErr)
+	}
+}
+
+// publishParentWithBrokenHead publishes a parent whose Git objects a child retains but whose HEAD Git
+// refuses, so a child fails after its view was prepared.
+func publishParentWithBrokenHead(t *testing.T, fx *recoveryFixture, checkpointID string) {
+	t.Helper()
+	req := fx.prepareRequest("view-" + checkpointID)
+	req.WorkerID, req.GitInterceptor = "worker-parent", fx.gitMgr
+	view, err := fx.mountedAdp.Prepare(t.Context(), req)
+	testutil.FailErr(t, "prepare parent view", err)
+	t.Cleanup(func() { _, _ = fx.mountedAdp.Release(context.Background(), view.ViewID) })
+	_, err = view.Core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "app.go"}, []byte("package main // parent\n"), 0o644)
+	testutil.FailErr(t, "write app.go", err)
+	commitOnBranch(t, privategit.NewGitExecutor(fx.gitMgr, view.ViewID), "feat-parent", "app.go")
+	state, err := fx.gitMgr.CaptureCheckpointGitState(t.Context(), view.ViewID, checkpointID)
+	testutil.FailErr(t, "capture parent Git", err)
+	pub, err := checkpoint.NewPublisher(checkpoint.PublisherConfig{
+		Core: view.Core, Store: fx.cpStore, WorkerID: "worker-parent", TaskID: "task", ProjectID: "project", SourceGeneration: "gen-1",
+		SelectedRoots: []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: fx.trunkDir, IsPrimary: true}},
+	})
+	testutil.FailErr(t, "publisher", err)
+	_, err = pub.Publish(t.Context(), checkpoint.PublishRequest{CheckpointID: checkpointID, PrivateGit: checkpoint.PrivateGitSnapshot{
+		HeadRef: "refs/heads/invalid..branch", RetainedObjects: state.Artifact.ReachableOIDs,
+	}})
+	testutil.FailErr(t, "publish parent", err)
+}
+
+func holdsParents(t *testing.T, coord *recovery.Coordinator, workerID string) bool {
+	t.Helper()
+	claims, err := coord.ListClaims()
+	testutil.FailErr(t, "list claims", err)
+	return slices.ContainsFunc(claims, func(claim recovery.RetentionClaim) bool {
+		return claim.Kind == recovery.ClaimStackedChild && claim.WorkerID == workerID
+	})
+}
+
+// A child view that could not be released still reads its parents, so their claim and Git lease stay
+// until a later settlement released the view and the child's result is given up.
+func TestAnAbandonedStackedViewKeepsItsParentsUntilItIsSettled(t *testing.T) {
+	for _, stays := range []string{"view", "Git"} {
+		t.Run(stays, func(t *testing.T) {
+			fx := newRecoveryFixture(t)
+			publishParentWithBrokenHead(t, fx, "cp-parent")
+			before := fx.gitMgr.Store().ActiveLeases()
+			leases := filepath.Join(fx.gitMgr.Store().RootDir(), "leases")
+			t.Cleanup(func() { _ = os.Chmod(leases, 0o700) })
+			var releaser recovery.ViewReleaser = &blocksGitLeasesOnRelease{Adapter: fx.mountedAdp, leases: leases}
+			if stays == "view" {
+				releaser = &releaseTrackingAdapter{Adapter: fx.mountedAdp, releaseErr: errors.New("mount in use")}
+			}
+			const child, childView = "worker-child", "view-child"
+			if _, err := fx.coord.PrepareStackedWorkerView(t.Context(), recovery.StackedViewRequest{
+				ChildWorkerID: child, ChildViewID: childView, TaskID: "task", ProjectID: "project",
+				ParentCheckpointID: "cp-parent", AdapterID: fx.mountedAdp.ID(), Releaser: releaser,
+				Prepare: prepareStackedOver(fx.mountedAdp, fx.prepareRequest(childView), child, fx.gitMgr),
+			}); err == nil {
+				t.Fatal("a child whose Git could not be restored was prepared")
+			}
+			if !holdsParents(t, fx.coord, child) {
+				t.Fatal("the parents of a view that was not released are no longer claimed")
+			}
+
+			testutil.FailErr(t, "restore leases", os.Chmod(leases, 0o700))
+			if stays == "view" {
+				_, err := fx.mountedAdp.Release(t.Context(), childView)
+				testutil.FailErr(t, "disconnect the view that stayed", err)
+			}
+			if report := fx.coord.RecoverWorkerRuntime(t.Context(), child); !report.HadRuntime || !report.Deletable() {
+				t.Fatalf("settlement did not find the view: %+v", report)
+			}
+			if got := fx.gitMgr.Store().ActiveLeases(); got != before+1 {
+				t.Fatalf("%d Git leases after settlement, want the parents' lease over %d", got, before)
+			}
+			proof, err := fx.coord.ProveWorkerRelease(t.Context(), child, nil)
+			testutil.FailErr(t, "prove the release", err)
+			testutil.FailErr(t, "give up the child", fx.coord.ReleaseWorkerResult(proof))
+			if got := fx.gitMgr.Store().ActiveLeases(); got != before || holdsParents(t, fx.coord, child) {
+				t.Fatalf("%d Git leases after the child is gone, want %d without a claim on its parents", got, before)
+			}
+		})
+	}
+}
+
+// Prepare can fail after its own rollback left the view behind.
+func TestAFailedStackedPreparationKeepsTheParentsOfAViewLeftBehind(t *testing.T) {
+	fx := newRecoveryFixture(t)
+	publishParentWithBrokenHead(t, fx, "cp-parent")
+	const child, childView = "worker-child", "view-child"
+	if _, err := fx.coord.PrepareStackedWorkerView(t.Context(), recovery.StackedViewRequest{
+		ChildWorkerID: child, ChildViewID: childView, TaskID: "task", ProjectID: "project",
+		ParentCheckpointID: "cp-parent", AdapterID: fx.mountedAdp.ID(), Releaser: fx.mountedAdp,
+		Prepare: func(context.Context, recovery.StackedParents) (*adapter.PreparedView, error) {
+			return nil, errors.Join(errors.New("mount in use"), fx.coord.AcquireClaim(recovery.RetentionClaim{
+				ClaimID: "claim-unsettled-" + childView, Kind: recovery.ClaimUnresolvedSettlement, WorkerID: child, ViewID: childView,
+			}))
+		},
+	}); err == nil {
+		t.Fatal("a failed preparation succeeded")
+	}
+	if !holdsParents(t, fx.coord, child) {
+		t.Fatal("the parents of a view left behind are no longer claimed")
 	}
 }
 

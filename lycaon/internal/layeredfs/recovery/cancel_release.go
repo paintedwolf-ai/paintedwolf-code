@@ -10,12 +10,17 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 )
 
+// ViewReleaser releases a prepared view and proves it with the receipt. An adapter releases its own views.
+type ViewReleaser interface {
+	Release(ctx context.Context, viewID string) (adapter.ReleaseReceipt, error)
+}
+
 // CancelReleaseRequest specifies parameters for worker cancellation and view release.
 type CancelReleaseRequest struct {
 	WorkerID        string
 	ViewID          string
 	View            *adapter.PreparedView
-	Adapter         adapter.Adapter
+	Adapter         ViewReleaser
 	Publisher       *checkpoint.Publisher
 	CaptureOnCancel bool
 	CheckpointID    string
@@ -199,17 +204,44 @@ func releaseAndForgetView(
 	if err != nil {
 		return receipt, err
 	}
+	return receipt, forgetReleasedView(c, req.WorkerID, viewID, claims...)
+}
+
+// forgetReleasedView gives up what a released view still held, its records last.
+func forgetReleasedView(c *Coordinator, workerID, viewID string, claims ...string) error {
 	if c.cfg.GitManager != nil {
 		if err := c.cfg.GitManager.ReleaseView(viewID); err != nil {
-			return receipt, err
+			return err
 		}
 	}
 	for _, claim := range claims {
 		if err := c.ReleaseClaim(claim); err != nil {
-			return receipt, err
+			return err
 		}
 	}
-	return receipt, forgetSettledView(c, req.WorkerID, viewID)
+	return forgetSettledView(c, workerID, viewID)
+}
+
+// ForgetReleasedView finishes the release of a view that its owner released outside the coordinator.
+// Without the receipt of a settled release it keeps everything the view still needs.
+func (c *Coordinator) ForgetReleasedView(workerID string, released adapter.ReleaseReceipt) error {
+	if !released.Settled || released.ViewID == "" {
+		return fmt.Errorf("%w: worker %s has no settled release of view %q", ErrUnresolvedSettlement, workerID, released.ViewID)
+	}
+	return forgetReleasedView(c, workerID, released.ViewID)
+}
+
+// releaseUnownedView tears down a freshly prepared view that no worker got. A view whose release
+// fails at any step keeps its claims and its identity, or gets an identity now if it had none, so
+// startup or deletion settles the rest.
+func releaseUnownedView(ctx context.Context, c *Coordinator, releaser ViewReleaser, workerID string, view *adapter.PreparedView, claims ...string) error {
+	ident, recorded, loadErr := c.LoadMountIdentity(workerID, view.ViewID)
+	_, err := releaseAndForgetView(context.WithoutCancel(ctx), c, CancelReleaseRequest{WorkerID: workerID, Adapter: releaser},
+		view.ViewID, view.BackingDir, recorded, ident, claims...)
+	if err != nil && !recorded && loadErr == nil {
+		err = errors.Join(err, recordPreparedViewIdentity(c, workerID, view))
+	}
+	return errors.Join(loadErr, err)
 }
 
 // settleMountAndAdapterRelease releases a view this process serves through its adapter. A view

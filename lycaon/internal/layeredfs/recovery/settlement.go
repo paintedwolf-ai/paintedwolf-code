@@ -235,8 +235,3 @@ func (c *Coordinator) SettleRecordedWriters(ctx context.Context, workerID, viewI
 	_, err = settleRecordedProcesses(ctx, c, ident)
 	return err
 }
-
-// ForgetReleasedView drops the records of a view whose adapter already released it.
-func (c *Coordinator) ForgetReleasedView(workerID, viewID string) error {
-	return forgetSettledView(c, workerID, viewID)
-}

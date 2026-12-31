@@ -6,13 +6,16 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/claim"
 	"github.com/lycaon/lycaon/internal/layeredfs/consumer"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
@@ -157,6 +160,57 @@ func TestDestroyReportsLostWritesWhileCompletingRelease(t *testing.T) {
 	if !errors.As(err, &loss) || loss.ViewID != binding.View.ViewID || loss.AdapterID != mount.ID() || len(loss.Details) != 1 ||
 		errors.As(err, &blocked) || errors.Is(err, claim.ErrSettlementUnresolved) {
 		t.Fatalf("destroy = %v, want a reported write loss after settlement", err)
+	}
+}
+
+// Fixture evidence: the unmount step of the fixture adapter fails, not a kernel unmount.
+func TestAStackedWorkerThatCouldNotBeCreatedKeepsItsParentsWhileItsViewStays(t *testing.T) {
+	failing := false
+	manager, _ := fixtureMountedManager(t, func(context.Context, string, string) error {
+		if failing {
+			return errors.New("still mounted")
+		}
+		return nil
+	})
+	roots := singleRoot(t)
+	gittest.InitCommit(t, roots[0].Path, "initial")
+	parent, _, err := manager.CreateWorkerBranch(t.Context(), roots, "primary", "job-parent")
+	testutil.FailErr(t, "create parent", err)
+	coord, err := manager.CheckpointCoordinator()
+	testutil.FailErr(t, "recovery coordinator", err)
+	publisher, err := checkpoint.NewPublisher(checkpoint.PublisherConfig{
+		Core: parent.View.Core, Store: coord.CheckpointStore(), WorkerID: "job-parent", TaskID: "job-parent", ProjectID: "project", SourceGeneration: "1",
+		SelectedRoots: []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: roots[0].Path, IsPrimary: true}},
+	})
+	testutil.FailErr(t, "publisher", err)
+	// Git refuses this HEAD after the child's view is live.
+	_, err = publisher.Publish(t.Context(), checkpoint.PublishRequest{
+		CheckpointID: "cp-parent", PrivateGit: checkpoint.PrivateGitSnapshot{HeadRef: "refs/heads/invalid..branch"},
+	})
+	testutil.FailErr(t, "publish parent", err)
+	holdsParents := func() bool {
+		claims, err := coord.ListClaims()
+		testutil.FailErr(t, "list claims", err)
+		return slices.ContainsFunc(claims, func(claim recovery.RetentionClaim) bool {
+			return claim.Kind == recovery.ClaimStackedChild && claim.WorkerID == "job-child"
+		})
+	}
+
+	failing = true
+	if _, _, err := manager.CreateStackedWorkerBranch(t.Context(), roots, "primary", "job-child", "cp-parent"); !errors.Is(err, claim.ErrSettlementUnresolved) {
+		t.Fatalf("create child = %v, want unresolved settlement", err)
+	}
+	if !holdsParents() {
+		t.Fatal("the parents of a view that is still mounted are no longer claimed")
+	}
+
+	failing = false
+	testutil.FailErr(t, "discard the child", manager.DiscardUnboundBranch(t.Context(), roots, "primary", "job-child", func(context.Context) error { return nil }))
+	if holdsParents() {
+		t.Fatal("a discarded child still claims its parents")
+	}
+	if _, kept, err := coord.LoadMountIdentity("job-child", "job-child"); err != nil || kept {
+		t.Fatalf("a released view kept its identity: kept=%t err=%v", kept, err)
 	}
 }
 
