@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
@@ -119,15 +120,28 @@ func TestRecordedSettlementKeepsAdmissionMetadataAfterCancellation(t *testing.T)
 	}
 }
 
-// substitutionRefuser fails to record substitutions.
+// substitutionRefuser fails to record the selected substitution occurrence.
 type substitutionRefuser struct {
 	*unitRecorder
-	err error
+	err      error
+	rejectAt int
+	mu       sync.Mutex
+	seen     int
 }
 
 func (r *substitutionRefuser) BeginExecution(_ context.Context, _ toolcontract.OperationInvocation, command string) error {
 	if command == "$()" {
-		return r.err
+		r.mu.Lock()
+		r.seen++
+		target := r.rejectAt
+		if target <= 0 {
+			target = 1
+		}
+		hit := r.seen == target
+		r.mu.Unlock()
+		if hit {
+			return r.err
+		}
 	}
 	return nil
 }
@@ -148,10 +162,18 @@ func TestUnrecordedSubstitutionEndsTheProgram(t *testing.T) {
 			f := newEvalFixture(t)
 			unrecorded := errors.New("not recorded")
 			program := strings.ReplaceAll(form, "@", "$(echo a)") + " || rm one; rm two"
-			f.ports.Executions = &substitutionRefuser{unitRecorder: newUnitRecorder(program), err: unrecorded}
+			rejectAt := 1
+			if strings.Contains(form, "$(") && !strings.Contains(form, "$((") {
+				rejectAt = 2
+			}
+			refuser := &substitutionRefuser{unitRecorder: newUnitRecorder(program), err: unrecorded, rejectAt: rejectAt}
+			f.ports.Executions = refuser
 			_, err := f.run(t, t.Context(), program)
 			if !errors.Is(err, unrecorded) {
 				t.Errorf("the program ended with %v, want the recording error", err)
+			}
+			if refuser.seen < rejectAt {
+				t.Errorf("saw %d substitutions, want at least %d", refuser.seen, rejectAt)
 			}
 			if calls := f.log.argv(); len(calls) != 0 {
 				t.Errorf("it went on to run %q", calls)

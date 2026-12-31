@@ -2,6 +2,7 @@ package commandprogram
 
 import (
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -196,9 +197,9 @@ func TestExpansionLimitsApplyAcrossWordsAndProgram(t *testing.T) {
 		if err != nil || out.Stop != nil || out.Status != 0 {
 			t.Fatalf("out = %+v, err = %v", out, err)
 		}
-		calls := f.log.argv()
-		if len(calls) != 1 || calls[0] != "echo" {
-			t.Fatalf("echo argv = %q, want [echo] with zero arguments", calls)
+		calls := f.log.rawArgv()
+		if !reflect.DeepEqual(calls, [][]string{{"echo"}}) {
+			t.Fatalf("echo raw argv = %q, want [[echo]] with zero arguments", calls)
 		}
 	})
 }

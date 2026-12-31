@@ -184,4 +184,4 @@ func fieldValues(t *testing.T, expander *WordExpander, scope ExpansionScope, wor
 	return values
 }
 
-func (memoryFiles) ReservedFolder(string) bool { return false }
+func (memoryFiles) ReservedFolder(name string) bool { return strings.HasPrefix(name, "RESERVED_") }
