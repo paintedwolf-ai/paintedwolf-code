@@ -1,7 +1,10 @@
 """Behavior tests for invariant evidence reconciliation across binaries, shards, and failure modes."""
 
 import json
+import os
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -201,8 +204,6 @@ class InvariantEvidenceReconcileTests(unittest.TestCase):
         self.assertEqual(report["overall_fixture_evidence"], "missing")
 
     def test_explicit_only_changed_file_mapping_and_working_tree_status_in_real_git_repo(self):
-        import subprocess
-
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp) / "repo"
             repo.mkdir()
@@ -278,6 +279,83 @@ class InvariantEvidenceReconcileTests(unittest.TestCase):
             unavail_md = invariant_evidence.render_markdown(unavail_report)
             self.assertIn("` (unknown)", unavail_md)
             self.assertIn("Changed Code Mapping: unavailable (git diff failed)", unavail_md)
+
+
+class InvariantEvidenceCommandTests(unittest.TestCase):
+    """The commands that the workflow and `./task report:invariants` run, in a repository of their own."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="invariant-evidence-")
+        self.addCleanup(temp.cleanup)
+        self.temp = Path(temp.name)
+        self.repo = self.temp / "repo"
+        self.script = self.repo / "scripts" / "verification_lifecycle" / "invariant_evidence.py"
+        self.script.parent.mkdir(parents=True)
+        shutil.copyfile(invariant_evidence.__file__, self.script)
+        self.git("init", "-q")
+        self.base = self.commit("base")
+        (self.repo / "changed.go").write_text("package p\n", encoding="utf-8")
+
+    def git(self, *arguments):
+        return subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", *arguments],
+                              cwd=self.repo, check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(self, message):
+        self.git("add", "--all")
+        self.git("commit", "-q", "-m", message)
+        return self.git("rev-parse", "HEAD")
+
+    def command(self, *arguments, **env):
+        return subprocess.run([sys.executable, str(self.script), *map(str, arguments)], cwd=self.temp,
+                              env={**os.environ, **env}, capture_output=True, text=True)
+
+    def test_the_workflow_report_lands_in_its_files_and_in_the_step_summary(self):
+        head = self.commit("change")
+        evidence = self.temp / "evidence" / "linux"
+        evidence.mkdir(parents=True)
+        for suite in ("invariants", "promptrender"):
+            (evidence / f"{suite}.json").write_text(json.dumps(_suite_payload(suite, revision=head, enrolled=True)))
+        summary = self.temp / "summary.md"
+        summary.write_text("earlier step\n")
+        out = self.temp / "report"
+        run = self.command("reconcile", "--evidence-dir", evidence.parent, "--output-json", out / "evidence.json",
+                           "--output-md", out / "evidence.md", "--revision", head, "--selection", "fast",
+                           "--change-base", self.base, "--step-summary", GITHUB_STEP_SUMMARY=str(summary))
+        self.assertEqual(run.returncode, 0, run.stderr)
+        report = json.loads((out / "evidence.json").read_text())
+        self.assertEqual((report["revision"], report["selection"], report["overall_status"]), (head, "fast", "verified"))
+        self.assertEqual([item["path"] for item in report["changed_files"]], ["changed.go"])
+        self.assertEqual(summary.read_text(), "earlier step\n" + (out / "evidence.md").read_text() + "\n")
+
+    def test_the_local_report_records_its_own_run_and_keeps_a_failing_exit_status(self):
+        payloads = self.temp / "payloads"
+        payloads.mkdir()
+        task = self.repo / "task"
+        task.write_text(f"""#!{sys.executable}
+import json, os, pathlib, sys
+assert sys.argv[1:] == ["test:contract", "--", "./test/contract/invariants", "./test/contract/invariants/promptrender"]
+for source in pathlib.Path({str(payloads)!r}).glob("*.json"):
+    record = json.loads(source.read_text())
+    record["revision"] = os.environ["PW_INVARIANT_EVIDENCE_REVISION"]
+    record["selection"] = os.environ["PW_INVARIANT_EVIDENCE_SELECTION"]
+    pathlib.Path(os.environ["PW_INVARIANT_EVIDENCE_DIR"], source.name).write_text(json.dumps(record))
+sys.exit(int(os.environ["FIXTURE_EXIT"]))
+""")
+        task.chmod(0o755)
+        head = self.commit("change")
+        out = self.temp / "report"
+        for code, outcome, status in ((0, "passed", "verified"), (3, "violated", "failed")):
+            with self.subTest(status=status):
+                (payloads / "invariants.json").write_text(json.dumps(
+                    _suite_payload("invariants", outcome=outcome, exit_code=code)))
+                (payloads / "promptrender.json").write_text(json.dumps(_suite_payload("promptrender")))
+                run = self.command("collect-local", "--output-dir", out, "--change-base", self.base, FIXTURE_EXIT=str(code))
+                self.assertEqual(run.returncode, code, run.stderr)
+                report = json.loads((out / "invariant-evidence.json").read_text())
+                self.assertEqual((report["revision"], report["overall_status"]), (head, status))
+                self.assertEqual(report["working_tree_status"], "clean")
+                self.assertEqual([item["path"] for item in report["changed_files"]], ["changed.go", "task"])
+                self.assertIn((out / "invariant-evidence.md").read_text(), run.stdout)
 
 
 if __name__ == "__main__":
