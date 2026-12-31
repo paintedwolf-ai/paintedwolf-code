@@ -25,15 +25,20 @@ func TestTurnRunsWithUnreadableDatabases(t *testing.T) {
 	testutil.FailErr(t, "remove the empty database folder", os.RemoveAll(folder))
 	testutil.FailErr(t, "put a file in its place", os.WriteFile(folder, nil, 0o600))
 
-	projected := func() prompts.DatabaseCandidate {
+	projectedRow := func() map[string]any {
 		t.Helper()
 		roots, err := manager.Workspace.Roots(t.Context(), sess)
 		testutil.FailErr(t, "session folders", err)
 		rows, _ := prompts.WorkspaceRootRows(roots, "")
 		rows = manager.Workspace.ProjectDatabases(t.Context(), run.session, prompts.CoordinatorProfileID, rows)
-		candidate, ok := rows[0]["database_candidate"].(prompts.DatabaseCandidate)
+		return rows[0]
+	}
+	projected := func() prompts.DatabaseCandidate {
+		t.Helper()
+		row := projectedRow()
+		candidate, ok := row["database_candidate"].(prompts.DatabaseCandidate)
 		if !ok {
-			t.Fatalf("folder says nothing about its database: %+v", rows[0])
+			t.Fatalf("folder says nothing about its database: %+v", row)
 		}
 		return candidate
 	}
@@ -49,9 +54,12 @@ func TestTurnRunsWithUnreadableDatabases(t *testing.T) {
 		return func(req modelcall.CompletionRequest) string { *into = req; return "" }
 	}
 
-	unread := projected()
-	if unread.Unread != prompts.DatabaseReadFailed || unread.Operand != "" {
-		t.Fatalf("unread databases projected as %+v", unread)
+	unreadRow := projectedRow()
+	if unread, _ := unreadRow["databases_unread"].(bool); !unread {
+		t.Fatalf("unread databases not marked unread: %+v", unreadRow)
+	}
+	if _, ok := unreadRow["database_candidate"]; ok {
+		t.Fatalf("unread databases must not project a candidate: %+v", unreadRow)
 	}
 	query := `sqlite3 -readonly "$db/records.db" "SELECT count(*) > 0 FROM messages"`
 	results := recordsTurn(t, run,

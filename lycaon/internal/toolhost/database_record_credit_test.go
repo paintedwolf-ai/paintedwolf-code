@@ -101,12 +101,12 @@ func TestRecordDeliveryCreditAndCitationGrounding(t *testing.T) {
 		SourceChanges: func(context.Context, recordrelations.Request) ([]recordrelations.SourceChangesRow, []recordrelations.Incomplete, error) {
 			rootID := "r1"
 			return []recordrelations.SourceChangesRow{
-				{Epoch: "epoch-1", Seq: 7, RootId: &rootID, Path: "src/a.go", Actor: "coordinator", EffectKind: "edit", Timestamp: "2026-12-20T00:00:00Z"},
+				{Epoch: "epoch-1", Seq: 7, RootId: &rootID, Path: "src/a.go", Actor: "coordinator", EffectKind: "write", Timestamp: "2026-12-20T00:00:00Z"},
 			}, nil, nil
 		},
 		ScanFindings: func(context.Context, recordrelations.Request) ([]recordrelations.ScanFindingsRow, []recordrelations.Incomplete, error) {
 			return []recordrelations.ScanFindingsRow{
-				{ScanId: "scan-1", Fingerprint: "fp-1", Scanner: "gosec", Kind: "static", RuleId: "G101", Severity: "high", State: "open", Summary: "hardcoded check"},
+				{ScanId: "scan-1", Fingerprint: "fp-1", Scanner: "gosec", Kind: "sast", RuleId: "G101", Severity: "high", State: "open", Summary: "hardcoded check"},
 			}, nil, nil
 		},
 	}
@@ -638,12 +638,12 @@ func evidenceReaders(session, rootID string) *recordrelations.Readers {
 		ObservationLines:  oneRow(recordrelations.ObservationLinesRow{HandleId: "h1", SessionId: session, LineNo: 1, Text: "line"}),
 		Output:            oneRow(recordrelations.OutputRow{Seq: 1, Epoch: "run-1", TaskId: "t1", EndOffset: 4, Text: "line"}),
 		ProcessDetails:    oneRow(recordrelations.ProcessDetailsRow{Id: "t1", Incarnation: "run-1", Mode: "background", Command: "make", ExitCode: &exit, StartedAt: "2026-12-20T00:00:00Z"}),
-		Secrets:           oneRow(recordrelations.SecretsRow{Reference: "s1", Name: "token", Scope: "chat", Origin: "user", State: "active", CreatedAt: "2026-12-20T00:00:00Z"}),
+		Secrets:           oneRow(recordrelations.SecretsRow{Reference: "s1", Name: "token", Scope: "chat", Origin: "settings_entered", State: "active", CreatedAt: "2026-12-20T00:00:00Z"}),
 		ScanComparison:    oneRow(recordrelations.ScanComparisonRow{RootId: rootID, ChangeKind: "new", Fingerprint: "f1", Severity: high, RuleId: "R1", BaselineScanId: "scan-0"}),
-		ScanFindings:      oneRow(recordrelations.ScanFindingsRow{ScanId: "scan-1", Fingerprint: "f1", Scanner: opengrep, Kind: "static", RuleId: "R1", Severity: high, State: open, RootId: &rootID, Summary: "summary"}),
+		ScanFindings:      oneRow(recordrelations.ScanFindingsRow{ScanId: "scan-1", Fingerprint: "f1", Scanner: opengrep, Kind: "sast", RuleId: "R1", Severity: high, State: open, RootId: &rootID, Summary: "summary"}),
 		ScanTotals:        oneRow(recordrelations.ScanTotalsRow{RootId: rootID, Severity: &high, State: &open, Scanner: &opengrep, FindingCount: 1}),
 		ScanTotalsForPass: oneRow(recordrelations.ScanTotalsForPassRow{RootId: rootID, ScanId: "scan-1", Severity: &high, State: &open, Scanner: &opengrep, FindingCount: 1}),
-		SourceChanges:     oneRow(recordrelations.SourceChangesRow{Epoch: "e-" + rootID, Seq: 1, RootId: &rootID, Path: "a.go", Actor: "coordinator", EffectKind: "edit", ChangeClass: "edit", Timestamp: "2026-12-20T00:00:00Z"}),
+		SourceChanges:     oneRow(recordrelations.SourceChangesRow{Epoch: "e-" + rootID, Seq: 1, RootId: &rootID, Path: "a.go", Actor: "coordinator", EffectKind: "write", ChangeClass: "edit", Timestamp: "2026-12-20T00:00:00Z"}),
 		SourceDiff:        oneRow(recordrelations.SourceDiffRow{Hunk: 1, Op: "+", Text: "line"}),
 		SourceLines:       oneRow(recordrelations.SourceLinesRow{RootId: rootID, Path: "a.go", StartLine: 1, EndLine: 2, Actor: "coordinator"}),
 	}
@@ -660,7 +660,7 @@ func TestOfferedRecordQueriesOpenTheDatabaseThatServed(t *testing.T) {
 		recordrelations.SourceDiff:        `('a.go', 'v1', 'v2')`,
 		recordrelations.ObservationLines:  ` WHERE handle_id = 'h1'`,
 	}
-	f, _, _, _ := recordsFixture(t, []string{"one", "two"})
+	f, _, _, _ := recordsFixture(t, []string{"one", "two"}, "secret_generate")
 	serveRecords(t, f, evidenceReaders(f.Session, ""), func(rootID string) *recordrelations.Readers { return evidenceReaders(f.Session, rootID) })
 
 	resolve := func(t *testing.T, handle string) (query, root string) {
