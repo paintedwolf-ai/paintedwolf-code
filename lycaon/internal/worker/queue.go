@@ -75,7 +75,7 @@ type WorkerTasks interface {
 	ListSessionPage(ctx context.Context, query SessionPageQuery) (SessionPage, error)
 	ListBySession(ctx context.Context, projectID, sessionID string, status ...api.WorkerStatus) ([]api.WorkerTask, error)
 	ListByWorkflowRunID(ctx context.Context, runID string, status ...api.WorkerStatus) ([]api.WorkerTask, error)
-	ListCancellationRequestsByRunID(ctx context.Context, runID string) ([]api.WorkerTask, error)
+	ListToStop(ctx context.Context, scope StopScope) ([]api.WorkerTask, error)
 	Get(jobID string) (*api.WorkerTask, bool)
 	ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error)
 	// AttemptsSpent counts the attempts that weigh against the job's budget. One
