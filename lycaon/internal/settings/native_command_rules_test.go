@@ -46,8 +46,9 @@ func TestNativeCommandRulesFollowReachedArgv(t *testing.T) {
 	}
 }
 
-// A tool rule naming a program entry judges every native child that entry reaches.
-func TestToolRulesJudgeTheProgramEntry(t *testing.T) {
+// A rule saved for the verify tool judges the commands of a check, and no other
+// command of the same program.
+func TestRulesForVerifyJudgeTheCommandsOfACheck(t *testing.T) {
 	for _, effect := range []settings.ApprovalEffect{settings.ApprovalEffectAsk, settings.ApprovalEffectDeny} {
 		t.Run(string(effect), func(t *testing.T) {
 			stageBundledApprovals(t, []settings.ApprovalRule{{
@@ -57,19 +58,19 @@ func TestToolRulesJudgeTheProgramEntry(t *testing.T) {
 			testutil.FailErr(t, "create approval store", err)
 			approval := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
 			child := hitl.ProposedAction{Invocation: hitl.ActionInvocation{
-				Tool: "go", EntryTool: "verify",
+				Tool: "go", EntryTool: "command", Check: true,
 				BoundStages: []toolcontract.ExecutionStage{{Argv: []string{"go", "mod", "init", "example.com/x"}}},
 			}}
 			result, err := approval.Evaluate(t.Context(), child)
-			testutil.FailErr(t, "evaluate entry child", err)
+			testutil.FailErr(t, "evaluate check command", err)
 			if result.Denied != (effect == settings.ApprovalEffectDeny) || !result.Denied && !result.Required() {
-				t.Fatalf("entry %s rule was missed: %+v", effect, result)
+				t.Fatalf("verify %s rule was missed: %+v", effect, result)
 			}
-			child.Invocation.EntryTool = "command"
+			child.Invocation.Check = false
 			result, err = approval.Evaluate(t.Context(), child)
-			testutil.FailErr(t, "evaluate other entry", err)
+			testutil.FailErr(t, "evaluate other command", err)
 			if result.Denied || len(result.MatchedRules) != 0 {
-				t.Fatalf("a verify rule judged a command child: %+v", result)
+				t.Fatalf("a verify rule judged a command outside the check: %+v", result)
 			}
 		})
 	}

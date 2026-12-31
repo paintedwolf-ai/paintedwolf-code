@@ -43,7 +43,7 @@ func (c *programChecks) readSources(tc tools.ToolContext) *checkSources {
 	if !tc.Execution.VerificationCheck {
 		return nil
 	}
-	sources := &checkSources{tc: tc}
+	sources := &checkSources{tc: tc, stated: c.stated}
 	if c.runs() {
 		c.stated.Reading = sources.read
 	}
@@ -52,10 +52,11 @@ func (c *programChecks) readSources(tc tools.ToolContext) *checkSources {
 
 // readProgram reads the source around a program that is a check itself.
 func (c *programChecks) readProgram(ctx context.Context, sources *checkSources) (ended func(context.Context)) {
-	if c.runs() {
+	if sources == nil || c.runs() {
 		return func(context.Context) {}
 	}
-	return sources.read(ctx)
+	sources.program = sources.read(ctx)
+	return sources.program.End
 }
 
 // runs reports that a check judges commands this program runs.

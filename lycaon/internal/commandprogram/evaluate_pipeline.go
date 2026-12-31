@@ -154,15 +154,18 @@ func (f *frame) judgeStages(ctx context.Context, stages []commandsurface.Stateme
 		enclosing = nil
 	}
 	upstream := upstreamStages{}
-	if checks := f.e.ports.Checks; checks.judging(f.parent.SourceUnitID, stages) {
-		upstream.directory = f.state.directory
+	checks := f.e.ports.Checks
+	judged := checks.judged(f.parent.SourceUnitID, stages)
+	if judged > 0 {
+		upstream.judged, upstream.directory = true, f.state.directory
 		upstream.moved, upstream.altered = f.started()
-		upstream.read = checks.read(ctx)
+		upstream.reading = checks.read(ctx)
 	}
 	ended, scopes := make([]chan struct{}, len(frames)), make([]*checkScope, len(frames))
 	for i, stage := range frames {
 		ended[i], scopes[i] = make(chan struct{}), &checkScope{parent: enclosing}
 		stage.check, stage.failureHandled = scopes[i], false
+		stage.judged = stage.judged || i < judged
 		if i > 0 {
 			before := upstream
 			before.pipes, before.results, before.scopes, before.ended = pipes[:i], results[:i], scopes[:i], ended[:i]

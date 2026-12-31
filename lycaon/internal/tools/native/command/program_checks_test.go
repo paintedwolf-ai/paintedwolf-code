@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -93,10 +94,10 @@ func TestOnlyTheDeclaredCommandIsACheckWithoutVerify(t *testing.T) {
 
 func TestCheckWithoutASubjectStartsNothing(t *testing.T) {
 	for source, code := range map[string]policycode.Code{
-		"printf before; verify":        policycode.VerifyCommandUndeclared,
-		"printf before; verify p1":     policycode.ToolArgsInvalid,
-		"printf before; verify p1 p2":  policycode.CommandOperandInvalid,
-		"check() { a | verify; }; all": policycode.CommandSyntaxUnsupported,
+		"printf before; verify":       policycode.VerifyCommandUndeclared,
+		"printf before; verify p1":    policycode.ToolArgsInvalid,
+		"printf before; verify p1 p2": policycode.CommandOperandInvalid,
+		"verify; a | verify | verify": policycode.CommandSyntaxUnsupported,
 	} {
 		f := newCheckFixture(t, "")
 		f.Runtime.ProgressStore = f.ProgressStore()
@@ -125,6 +126,60 @@ func TestRefusedCheckIsUnverifiable(t *testing.T) {
 	}
 }
 
+// A check obeys the rule for the commands it runs. In Ask mode a reading check
+// has its verdict, and one that starts a program is refused.
+func TestCheckInAskModeRunsWhatAskModeRuns(t *testing.T) {
+	for source, verdict := range map[string]string{
+		"printf ok | verify":     api.SourceVerdictPassed,
+		"/bin/echo ok | verify":  api.SourceVerdictUnverifiable,
+		"verify":                 api.SourceVerdictUnverifiable,
+		"printf ok | verify; ls": api.SourceVerdictPassed,
+	} {
+		f := newCheckFixture(t, "/bin/echo declared")
+		f.Configure = func(tc *tools.ToolContext) {
+			tc.Source.AskMode = true
+			tc.Effects.Out = f.out
+		}
+		if result := f.check(t, source); result.Outcome != verdict {
+			t.Errorf("%s = %+v", source, result)
+		}
+	}
+}
+
+// A rule a person saved for the verify tool still decides what a check runs,
+// and nothing else the program does.
+func TestSavedRulesForVerifyDecideChecks(t *testing.T) {
+	for source, denied := range map[string]bool{
+		"printf ok":               false,
+		"printf ok | cat":         false,
+		"printf ok | verify":      true,
+		"printf ok | verify | wc": true,
+		"verify":                  true,
+	} {
+		f, _ := newPipelineApprovalFixtureWith(t, []settings.ApprovalRule{{
+			Category: settings.ApprovalCategoryTool, Pattern: "verify", Effect: settings.ApprovalEffectDeny,
+		}}, nil)
+		f.Runtime.DeclaredCommand = func(string) string { return "printf declared" }
+		raw, err := f.Invoke(t, t.Context(), "command", map[string]any{"command": source}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+			return f.Runtime.Executor.Invoke(ctx, "command", args, tc)
+		})
+		var result command.ProgramOutcome
+		code := ""
+		if reject := toolrejection.AsToolReject(err); reject != nil {
+			code = reject.Code.String()
+		} else {
+			testutil.FailErr(t, "run "+source, err)
+			testutil.FailErr(t, "decode "+source, json.Unmarshal([]byte(raw), &result))
+			if result.Refusal != nil {
+				code = result.Refusal.Code
+			}
+		}
+		if (code == policycode.ApprovalRuleDenied.String()) != denied || !denied && code != "" {
+			t.Errorf("%s ended with %q, want denied %v", source, code, denied)
+		}
+	}
+}
+
 func TestCheckWithRunningJobsHasNoVerdictYet(t *testing.T) {
 	f := newCheckFixture(t, "")
 	if result := f.check(t, "sleep 5 & printf ok | verify"); result.Outcome != "" || f.out.SourceRun != nil {
@@ -137,7 +192,9 @@ func TestParkedCheckRecordsItsSettledVerdict(t *testing.T) {
 	f := newParkFixture(t, program)
 	runs := &recordedRuns{}
 	f.Runtime.SourceRuns = runs
-	raw, err := f.Call(t, t.Context(), "sleep 120 | verify")
+	f.Runtime.DeclaredCommand = func(string) string { return "sleep 120" }
+	raw, err := f.Invoke(t, t.Context(), "command", map[string]any{"command": "sleep 120"},
+		(&command.CommandTool{Programs: f.Runtime, Runner: hostcmd.NewRunner(), DeclaredCommand: f.Runtime.DeclaredCommand}).Run)
 	testutil.FailErr(t, "park check", err)
 	recorded := <-f.parking.parked
 	if f.out.SourceRun != nil {
@@ -336,15 +393,17 @@ func TestOnlyTheDeclaredCheckDecidesItsRow(t *testing.T) {
 }
 
 // A record names one command, one folder and one verdict, so checks that ran in
-// different folders are recorded as the program that ran them all.
-func TestChecksInDifferentFoldersAreRecordedAsTheirWholeProgram(t *testing.T) {
+// different folders or loop rounds are recorded as the program that ran them all.
+func TestChecksThatDifferAreRecordedAsTheirWholeProgram(t *testing.T) {
 	const declared = "test -d sub"
 	for _, tc := range []struct{ source, command, cwd, verdict string }{
 		{declared + " | verify; verify", declared, ".", api.SourceVerdictPassed},
 		{"cd sub; " + declared + " | verify", declared, "sub", api.SourceVerdictFailed},
 		{"cd sub; " + declared + " | verify; cd ..; verify", "", ".", api.SourceVerdictFailed},
 		{"verify; cd sub; " + declared + " | verify", "", ".", api.SourceVerdictFailed},
+		{"cd sub; X=1; " + declared + " | verify", "", ".", api.SourceVerdictFailed},
 		{"cd sub; printf ok | verify; cd ..; printf ok | verify", "", ".", api.SourceVerdictPassed},
+		{"for d in sub no sub; do test -d $d | verify; done", "", ".", api.SourceVerdictFailed},
 	} {
 		f := newCheckFixture(t, declared)
 		testutil.FailErr(t, "make folder", os.Mkdir(filepath.Join(f.Dir, "sub"), 0o755))

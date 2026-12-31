@@ -30,6 +30,9 @@ type Check struct {
 	// Piped checks judge the pipeline stages before them, which upstream spans.
 	Piped    bool
 	upstream toolcontract.SourceSpan
+	// quoted reports a place inside backquotes, where the source may spell the
+	// checked commands with further backslashes.
+	quoted bool
 	// Text is the checked command text. The host sets it for a check that
 	// reads no pipe and runs a command of its own.
 	Text string
@@ -54,7 +57,8 @@ type CheckObservation struct {
 type CheckVerdict struct {
 	// Text is the checked command text, one line for each different check.
 	Text string
-	// Directory is where the checks ran.
+	// Directory is where the checks ran, or where the program started when only
+	// the whole program says what ran.
 	Directory string
 	Status    int
 	Verdict   string
@@ -66,12 +70,36 @@ type CheckVerdict struct {
 // Checks holds the verify commands of one submitted program and their results.
 type Checks struct {
 	// Reading opens the host's reading of the source for one check, before
-	// anything it judges starts. What it returns ends the reading.
-	Reading func(context.Context) (ended func(context.Context))
+	// anything it judges starts.
+	Reading func(context.Context) SourceReading
 
 	list []*Check
 	mu   sync.Mutex
 	runs []*CheckRun
+}
+
+// SourceReading is the host's reading of the source around one check.
+type SourceReading interface {
+	End(ctx context.Context)
+}
+
+// checkRound is one evaluation of a while or until condition, with the round
+// of the condition it stands in.
+type checkRound struct {
+	loop   *commandsurface.WhileLoop
+	parent *checkRound
+}
+
+// replaces reports that r asks again what earlier asked.
+func (r *checkRound) replaces(earlier *checkRound) bool {
+	for ; r != nil; r = r.parent {
+		for e := earlier; e != nil; e = e.parent {
+			if e.loop == r.loop && e != r {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // CheckRun is one run of a check. Its check's text says what ran only when it
@@ -84,11 +112,15 @@ type CheckRun struct {
 	// Moved reports another folder than the program started in.
 	Moved bool
 	// Altered reports other variables, functions, limits or input than the
-	// program started with.
+	// program started with, or a text that stands in backquotes.
 	Altered bool
 	Status  int
 	// Output is what the check's Output opened for this run.
-	Output           io.Writer
+	Output io.Writer
+	// Reading is what the program's Checks opened for this run.
+	Reading          SourceReading
+	origin           string
+	round            *checkRound
 	settled, stopped bool
 }
 
@@ -124,31 +156,50 @@ func (c *Checks) at(unit string, node commandsurface.NodeID) *Check {
 	return nil
 }
 
-// judging reports that a piped check judges leading stages of this pipeline.
-func (c *Checks) judging(unit string, stages []commandsurface.Statement) bool {
+// judged counts the leading stages of this pipeline that a piped check judges.
+func (c *Checks) judged(unit string, stages []commandsurface.Statement) int {
 	if c == nil || unit != submittedUnit {
-		return false
+		return 0
 	}
-	return slices.ContainsFunc(c.list, func(check *Check) bool {
-		return check.Piped && slices.ContainsFunc(stages[:len(stages)-1], func(last commandsurface.Statement) bool {
-			return check.upstream == joinSpans(stages[0].Span, last.Span)
-		})
-	})
+	for i, last := range stages[:len(stages)-1] {
+		if slices.ContainsFunc(c.list, func(check *Check) bool {
+			return check.Piped && check.upstream == joinSpans(stages[0].Span, last.Span)
+		}) {
+			return i + 1
+		}
+	}
+	return 0
 }
 
-func (c *Checks) read(ctx context.Context) func(context.Context) {
+// judges reports that a piped check of the submitted source judges what stands
+// at span.
+func (c *Checks) judges(span toolcontract.SourceSpan) bool {
+	return slices.ContainsFunc(c.All(), func(check *Check) bool { return check.Piped && spanHolds(check.upstream, span) })
+}
+
+func (c *Checks) read(ctx context.Context) SourceReading {
 	if c.Reading == nil {
-		return func(context.Context) {}
+		return nil
 	}
 	return c.Reading(ctx)
 }
 
+func endReading(ctx context.Context, reading SourceReading) {
+	if reading != nil {
+		reading.End(ctx)
+	}
+}
+
+// begin starts a run. The condition of a while or until loop asks again and
+// again, and only its last answer counts, so a run there replaces what earlier
+// rounds of the same condition found.
 func (c *Checks) begin(run CheckRun) *CheckRun {
 	if open := run.Check.Output; open != nil {
 		run.Output = open()
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.runs = slices.DeleteFunc(c.runs, func(earlier *CheckRun) bool { return run.round.replaces(earlier.round) })
 	c.runs = append(c.runs, &run)
 	return &run
 }
@@ -159,7 +210,7 @@ func (c *Checks) settle(run *CheckRun, status int, stopped bool) {
 	c.mu.Unlock()
 }
 
-// Ran lists the checks' runs in the order they began.
+// Ran lists the checks' runs that count, in the order they began.
 func (c *Checks) Ran() []CheckRun {
 	if c == nil {
 		return nil
@@ -179,12 +230,14 @@ func (c *Checks) Verdict() CheckVerdict {
 	ran := c.Ran()
 	out := CheckVerdict{Verdict: FoldVerdicts(ran)}
 	var texts []string
+	var origin string
 	for i, run := range ran {
 		if !slices.Contains(texts, run.Check.Text) {
 			texts = append(texts, run.Check.Text)
 		}
 		out.Whole = out.Whole || run.Altered || i > 0 && run.Directory != out.Directory
 		out.Directory = run.Directory
+		origin = run.origin
 		if run.Verdict() == out.Verdict {
 			out.Status = run.Status
 		}
@@ -195,6 +248,9 @@ func (c *Checks) Verdict() CheckVerdict {
 				texts = append(texts, check.Text)
 			}
 		}
+	}
+	if out.Whole {
+		out.Directory = origin
 	}
 	out.Text = strings.Join(texts, "\n")
 	return out
@@ -218,11 +274,12 @@ func FoldVerdicts(runs []CheckRun) string {
 const submittedUnit = "submitted"
 
 // checkPlace is a part of the source that decides what a verify inside it
-// reads: the stages before it, or nothing.
+// reads: the stages before it, or nothing. A function's body reads whatever
+// its caller pipes in, which the source does not state.
 type checkPlace struct {
 	span     toolcontract.SourceSpan
 	upstream toolcontract.SourceSpan
-	refusal  string
+	quoted   bool
 }
 
 func spanHolds(outer, inner toolcontract.SourceSpan) bool {
@@ -240,7 +297,6 @@ func ReadChecks(source string, statements []commandsurface.Statement) (*Checks, 
 			refusal = &commandsurface.SyntaxDiagnostic{Code: policycode.CommandSyntaxUnsupported, Span: span, Expected: expected}
 		}
 	}
-	const outside = "verify outside functions, loops, traps and backquotes"
 	commandsurface.WalkPlan(statements, commandsurface.PlanVisitor{
 		Statement: func(s commandsurface.Statement) {
 			switch c := s.Command.(type) {
@@ -253,13 +309,7 @@ func ReadChecks(source string, statements []commandsurface.Statement) (*Checks, 
 					places = append(places, checkPlace{span: stage.Span, upstream: joinSpans(stages[0].Span, stages[i].Span)})
 				}
 			case commandsurface.FunctionDeclaration:
-				places = append(places, checkPlace{span: c.Span, refusal: outside})
-			case commandsurface.TrapCommand:
-				places = append(places, checkPlace{span: c.Span, refusal: outside})
-			case commandsurface.ForLoop:
-				places = append(places, checkPlace{span: c.Span, refusal: outside})
-			case commandsurface.WhileLoop:
-				places = append(places, checkPlace{span: c.Span, refusal: outside})
+				places = append(places, checkPlace{span: c.Span})
 			case commandsurface.SimpleCommand:
 				if checkStatement(c) {
 					found = append(found, s)
@@ -268,11 +318,7 @@ func ReadChecks(source string, statements []commandsurface.Statement) (*Checks, 
 		},
 		Part: func(node commandsurface.WordNode, _ commandsurface.Place) {
 			if part, ok := node.(commandsurface.SubstitutionPart); ok {
-				place := checkPlace{span: part.Span}
-				if part.Backquotes {
-					place.refusal = outside
-				}
-				places = append(places, place)
+				places = append(places, checkPlace{span: part.Span, quoted: part.Backquotes})
 			}
 		},
 	})
@@ -289,11 +335,13 @@ func ReadChecks(source string, statements []commandsurface.Statement) (*Checks, 
 			continue
 		}
 		for _, place := range places {
-			if place.refusal != "" && spanHolds(place.span, s.Span) {
-				refuse(s.Span, place.refusal)
-			}
+			check.quoted = check.quoted || place.quoted && spanHolds(place.span, s.Span)
 		}
 		if place := innermost(places, s.Span); place != nil && place.upstream != (toolcontract.SourceSpan{}) {
+			// Every part of a trap's text that needs unquoting has the same span.
+			if place.upstream == place.span {
+				refuse(s.Span, "COMMAND | verify in a trap in plain single quotes")
+			}
 			check.Piped, check.upstream = true, place.upstream
 			if up := place.upstream; up.StartByte >= 0 && up.StartByte <= up.EndByte && up.EndByte <= len(source) {
 				check.Text = source[up.StartByte:up.EndByte]
