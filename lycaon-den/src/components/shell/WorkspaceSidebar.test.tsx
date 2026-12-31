@@ -78,7 +78,7 @@ describe("workspace sidebar composition", () => {
     expect(projectLifecycle.cancelActiveProjectPromotion).toHaveBeenCalledOnce();
     seams.nav.onOpenAllChats(); seams.nav.onOpenLauncher(); seams.nav.onOpenStage("files");
     expect(calls.showStage).toHaveBeenCalledWith("chats");
-    expect(calls.showStage).toHaveBeenCalledWith("files");
+    expect(calls.goToContextStage).toHaveBeenCalledWith("files");
     expect(calls.setLauncherOpen).toHaveBeenCalledWith(true);
     expect(seams.nav.isStageAvailable("files")).toBe(true); expect(seams.nav.isStageActive("files")).toBe(true);
     seams.nav.onOpenInNewWindow?.("files"); seams.nav.onFocusProjectView?.("peer"); seams.nav.onCloseProjectView?.("peer");
