@@ -271,7 +271,8 @@ func TestCheckpointGrantOfferCreatesProjectLease(t *testing.T) {
 	decision := &gate.Decision{Primary: wire.GateUserRule, Cited: []gate.Fact{{
 		Gate: wire.GateUserRule, Key: "rule.pattern", Value: "api.example.test", Source: "test_fixture",
 	}}}
-	offers := approvals.GrantOffers(action, &hitl.ApprovalResult{Decision: decision})
+	offers, offerErr := approvals.GrantOffers(action, &hitl.ApprovalResult{Decision: decision})
+	testutil.FailErr(t, "build approval offers", offerErr)
 	var selected hitl.ApprovalGrantOffer
 	for _, offer := range offers {
 		if offer.Scope == hitl.ApprovalGrantScopeProject {
@@ -382,7 +383,8 @@ func TestWriteRootPlanInstallsOneDeviceGrantAndProjectsItsAuthority(t *testing.T
 			gate.ProducerFilePath | gate.ProducerLease | gate.ProducerRule,
 		UserRule: &gate.UserRule{Category: "write_root", Pattern: proposed, Subject: proposed},
 	}, gate.PostureLight)
-	offers := approvals.GrantOffers(action, &hitl.ApprovalResult{Decision: writeDecision})
+	offers, offerErr := approvals.GrantOffers(action, &hitl.ApprovalResult{Decision: writeDecision})
+	testutil.FailErr(t, "build approval offers", offerErr)
 	var selected hitl.ApprovalGrantOffer
 	for _, offer := range offers {
 		if offer.Scope == hitl.ApprovalGrantScopeDevice {
@@ -563,7 +565,8 @@ func TestGrandchildCheckpointListedOnRootAndResolvedViaChildSession(t *testing.T
 	decision := &gate.Decision{Primary: wire.GateUserRule, Cited: []gate.Fact{{
 		Gate: wire.GateUserRule, Key: "rule.pattern", Value: "api.example.test", Source: "test_fixture",
 	}}}
-	offers := approvals.GrantOffers(action, &hitl.ApprovalResult{Decision: decision})
+	offers, offerErr := approvals.GrantOffers(action, &hitl.ApprovalResult{Decision: decision})
+	testutil.FailErr(t, "build approval offers", offerErr)
 	if len(offers) == 0 {
 		t.Fatal("the approval gate offered no reusable choices")
 	}

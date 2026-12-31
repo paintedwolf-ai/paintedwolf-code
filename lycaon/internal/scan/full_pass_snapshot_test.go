@@ -140,7 +140,6 @@ func TestFullPassAndEvaluatePassStateDoNotRaceWithConcurrentScanBind(t *testing.
 	bindActiveScan := func(passID, scanID string) {
 		sc := authorityScan(scanID, passID, dir, "snap-"+scanID, "lycaon-sast", api.ScanTargetFull, nil)
 		testutil.FailErr(t, "insert active scan "+scanID, writerStore.Runs.Insert(ctx, sc, nil, ""))
-		testutil.FailErr(t, "bind pass scan "+scanID, writerStore.FullPasses.BindFullPassScan(ctx, passID, scanID))
 		testutil.FailErr(t, "mark pass started "+passID, writerStore.FullPasses.MarkFullPassStarted(ctx, passID, t0.Add(time.Second)))
 		testutil.FailErr(t, "clear series desire "+passID, writerStore.Series.UpsertSeries(ctx, SeriesRow{
 			CanonicalPath: dir,

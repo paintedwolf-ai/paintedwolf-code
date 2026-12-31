@@ -2,6 +2,7 @@ package git
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -73,8 +74,13 @@ func prepareOperation(ctx context.Context, repo gitrepo.Repo, plan operationPlan
 		return nil, err
 	}
 	if err = p.rehearse(gitstate.Rehearse(ctx), repo); err != nil {
-		p.close()
-		return nil, err
+		var precondition *OperationError
+		if errors.As(err, &precondition) {
+			p.close()
+			return nil, err
+		}
+		p.result.Status, p.result.ExitCode = OperationFailed, -1
+		return p, err
 	}
 	if err = p.validate(ctx, repo); err != nil {
 		p.close()
@@ -334,8 +340,6 @@ func (p *preparedOperation) rehearseResult(effect gitstate.Effect, repo gitrepo.
 	p.expectedState = after
 	p.result.ExitCode = code
 	p.result.Diagnostics = string(out)
-	p.result.After = p.result.Before // A failed rehearsal has no live effect.
-	p.result.AfterObserved = true
 	p.result.Status = operationStatus(before, after, code, runErr)
 	if runErr != nil {
 		return runErr

@@ -19,6 +19,7 @@ type WebHit struct {
 	// Empty Date means the source supplied no publication or modification date.
 	Date     string `json:"date,omitempty"`
 	Provider string `json:"provider"`
+	thin     bool
 }
 
 // SkippedProvider records a provider that did not run.

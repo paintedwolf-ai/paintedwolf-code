@@ -27,8 +27,9 @@ const ScanSourceRegistry ScanSource = "registry"
 
 // IngestMeta carries context for evidence ingestion.
 type IngestMeta struct {
-	ScanID     string
-	ProjectDir string
+	WorkerSource *api.ScanWorkerSource
+	ScanID       string
+	ProjectDir   string
 	// EvidenceRoot is the host data dir for JSONL (~/.config/paintedwolf/projects/...).
 	EvidenceRoot         string
 	OverlayRootPaths     []string
@@ -198,6 +199,9 @@ func (i *IngesterImpl) Ingest(ctx context.Context, source ScanSource, result *sc
 		artifacts, "", "", meta.HeadSHA, 0, time.Now().UTC(),
 	)
 
+	if meta.WorkerSource != nil {
+		return rec, nil
+	}
 	if i.Inspector != nil && meta.DelegationID != "" {
 		taskID := meta.TaskID
 		if taskID == "" {

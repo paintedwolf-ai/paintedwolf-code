@@ -30,8 +30,8 @@ func ResolveOptionalObject(ctx context.Context, dir, selector string) (string, e
 func objectFromFiles(dir, selector string) (oid string, known bool, err error) {
 	oid, commitOnly := strings.CutSuffix(selector, "^{commit}")
 	if !validObjectID(oid) {
-		repo, ok := gitrepo.Discover(dir)
-		if !ok || repo.CommonDir == "" {
+		repo, _ := gitrepo.Discover(dir)
+		if repo.CommonDir == "" {
 			return "", false, nil
 		}
 		if oid != "HEAD" && !FullReference(oid) {
@@ -95,9 +95,13 @@ func gitFailure(ctx context.Context, action string, out []byte, code int) error 
 // refuseLinks returns an error if a reference that the selector can name is a
 // link. Git would follow it out of the repository.
 func refuseLinks(dir, selector string) error {
-	repo, ok := gitrepo.Discover(dir)
-	if !ok {
+	repo, err := gitrepo.Discover(dir)
+	if errors.Is(err, gitrepo.ErrNotRepository) {
+		// Git can also resolve selectors in a bare repository.
 		return nil
+	}
+	if err != nil {
+		return err
 	}
 	for _, ref := range referencePlaces(selectorName(selector)) {
 		var err error
@@ -220,7 +224,7 @@ func objectReadable(ctx context.Context, dir, object string) (bool, error) {
 // is an error. Git gives that error for a name below a loose branch too, so the
 // files are asked first.
 func referenceExists(ctx context.Context, dir, ref string) (bool, error) {
-	if repo, ok := gitrepo.Discover(dir); ok && strings.HasPrefix(ref, "refs/") {
+	if repo, err := gitrepo.Discover(dir); err == nil && strings.HasPrefix(ref, "refs/") {
 		if oid, known := referenceFromFiles(repo, ref); known {
 			return oid != "", nil
 		}

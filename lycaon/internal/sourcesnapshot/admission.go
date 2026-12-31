@@ -111,7 +111,7 @@ func joinRel(base, rel string) string {
 }
 
 func cleanRelDir(rel string) string {
-	rel = strings.Trim(strings.TrimSpace(filepath.ToSlash(rel)), "/")
+	rel = strings.Trim(filepath.ToSlash(rel), "/")
 	if rel == "" {
 		return "."
 	}
