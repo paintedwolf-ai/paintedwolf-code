@@ -218,6 +218,8 @@ func TestVerificationMixedOutcomesSurviveProgressRenderAndReload(t *testing.T) {
 	CleanupBundledRuntime(t, filepath.Join(stateDir, "config"))
 	projDir := t.TempDir()
 
+	// The counter is no source: a check that changes its own source decides nothing.
+	testutil.FailErr(t, "ignore the counter", os.WriteFile(filepath.Join(projDir, ".ignore"), []byte("full_gate.count\n"), 0o644))
 	fullGateCounter := filepath.Join(projDir, "full_gate.count")
 	writeFixtureScript(t, projDir, "full_gate.sh", fmt.Sprintf("#!/bin/sh\necho ran >> %q\necho 'lane-a FAIL'\necho 'lane-b FAIL'\nexit 255\n", fullGateCounter))
 	writeFixtureScript(t, projDir, "two_file_variant.sh", "#!/bin/sh\nmkdir -p ./tmp\necho 'existing-image=ok tmpdir=./tmp files=a_test.go,b_test.go passed=6'\nexit 0\n")
@@ -402,6 +404,8 @@ func TestVerificationExactRecoveryAndHistoryRetention(t *testing.T) {
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
 	projDir := t.TempDir()
 	testutil.FailErr(t, "seed app.txt", os.WriteFile(filepath.Join(projDir, "app.txt"), []byte("v1\n"), 0o644))
+	// The flag is no source, so the later pass is on the source the objective names.
+	testutil.FailErr(t, "ignore the flag", os.WriteFile(filepath.Join(projDir, ".ignore"), []byte("pass.flag\n"), 0o644))
 	flagFile := filepath.Join(projDir, "pass.flag")
 	writeFixtureScript(t, projDir, "gate.sh", fmt.Sprintf("#!/bin/sh\nif [ -f %q ]; then echo 'full pass'; exit 0; fi\necho 'full fail'; exit 1\n", flagFile))
 	writeFixtureScript(t, projDir, "subset.sh", "#!/bin/sh\necho 'subset pass'; exit 0\n")
