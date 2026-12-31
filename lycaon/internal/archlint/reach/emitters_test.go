@@ -109,6 +109,8 @@ func TestLoadEmittersTracksHostBindingHintCodes(t *testing.T) {
 	write("packs/platform/host/bindings/template.yaml", "'on': anchor.fired\neffect: inform\nrender: coordinator-tpl\n")
 	write("facts.yaml", "host_facts:\n  - name: paintedwolf.f\n")
 	write("anchors.yaml", "anchors:\n  - id: anchor.fired\n  - id: anchor.unfired\n")
+	write("mod/go.mod", "module example.com/bindings\n\ngo 1.24\n")
+	write("mod/cmd/app/main.go", "package main\n\nfunc main() { println(\"anchor.fired\") }\n")
 
 	emitters, err := reach.LoadEmitters(dir, reach.EmitterSpec{
 		Registry: "registry.json",
@@ -117,8 +119,33 @@ func TestLoadEmittersTracksHostBindingHintCodes(t *testing.T) {
 		Anchors:  "anchors.yaml",
 	})
 	testutil.FailErr(t, "load emitters with host bindings", err)
-	if emitters == nil {
-		t.Fatal("expected non-nil emitters")
+
+	got, err := reach.Run(reach.Config{
+		Dir:      filepath.Join(dir, "mod"),
+		Patterns: []string{"./cmd/..."},
+		GOOS:     []string{"linux"},
+		Report:   regexp.MustCompile(`^example\.com/bindings/`),
+		Product:  []string{"./cmd/app"},
+		Emitters: emitters,
+	})
+	testutil.FailErr(t, "reach.Run failed", err)
+
+	var unemitted, unfired []string
+	for _, f := range got {
+		switch f.Kind {
+		case reach.KindUnemittedCode:
+			unemitted = append(unemitted, f.Key)
+		case reach.KindUnfiredAnchor:
+			unfired = append(unfired, f.Key)
+		}
+	}
+	sort.Strings(unemitted)
+	sort.Strings(unfired)
+	if len(unemitted) != 1 || unemitted[0] != "UNFIRED_HINT" {
+		t.Fatalf("unemitted codes = %q, want [UNFIRED_HINT] (all findings: %v)", unemitted, got)
+	}
+	if len(unfired) != 1 || unfired[0] != "anchor.unfired" {
+		t.Fatalf("unfired anchors = %q, want [anchor.unfired] (all findings: %v)", unfired, got)
 	}
 }
 
