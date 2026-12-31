@@ -95,6 +95,16 @@ func (e Evidence) Columns() []string {
 	return out
 }
 
+// ReadColumns declares the columns whose complete delivery is their
+// recipient's read of the row's message. It grounds no citation.
+type ReadColumns struct {
+	Identity []string `yaml:"identity"`
+	Content  []string `yaml:"content"`
+}
+
+// Declared reports whether the relation records reads.
+func (r ReadColumns) Declared() bool { return len(r.Content) > 0 }
+
 // Source names where a host-built example takes a required value from.
 type Source struct {
 	Relation Name   `yaml:"relation"`
@@ -176,6 +186,7 @@ type Entry struct {
 	RequiresTool string       `yaml:"requires_tool,omitempty"`
 	WorkerRows   WorkerRows   `yaml:"worker_rows,omitempty"`
 	Evidence     Evidence     `yaml:"evidence"`
+	ReadColumns  ReadColumns  `yaml:"read_columns,omitempty"`
 	Untrusted    []string     `yaml:"untrusted"`
 	Persistable  *bool        `yaml:"persistable"`
 	Completeness Completeness `yaml:"completeness"`
@@ -188,6 +199,8 @@ type Entry struct {
 	// Reader is none for a relation that no current tool reads. Every entry
 	// states either fields or reader none.
 	Reader Reader `yaml:"reader,omitempty"`
+	// Write declares how a relation may be written. Nil means read-only.
+	Write *WriteSpec `yaml:"write,omitempty"`
 }
 
 // Catalog is the authored relation catalog.
@@ -291,6 +304,12 @@ func (e Entry) validate() error {
 	case e.Evidence.Kind != NoEvidence && (len(e.Evidence.Identity) == 0 || len(e.Evidence.Content) == 0):
 		return errors.New("evidence needs identity and content columns")
 	}
+	if (len(e.ReadColumns.Identity) > 0) != (len(e.ReadColumns.Content) > 0) {
+		return errors.New("read_columns needs identity and content columns")
+	}
+	if e.ReadColumns.Declared() && e.Evidence.Kind != NoEvidence {
+		return errors.New("a relation declares evidence or read_columns, not both")
+	}
 	for _, r := range e.pins() {
 		if r.Column == "" || r.From.Relation == "" || r.From.Column == "" || r.From.Order == "" {
 			return errors.New("a pinned column needs a value source with an order")
@@ -314,6 +333,9 @@ func (e Entry) validate() error {
 			return fmt.Errorf("field %q is accounted twice", f.Field)
 		}
 		seen[f.Field] = true
+	}
+	if err := e.Write.validate(); err != nil {
+		return err
 	}
 	return nil
 }

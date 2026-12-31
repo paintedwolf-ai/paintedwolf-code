@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/command/outputwindow"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
@@ -272,7 +273,7 @@ func commitWindows(t *testing.T, ws []tools.ProgramWindow, openDocs map[string]t
 		parentReceipt: "resp-1",
 		windows:       windows,
 	}
-	commitProgramWindows(ctx, rt.SourceObserver, run, "prog-1", "output:program:prog-1:stdout", []deliveredOutputPart{{data: []byte(delivered)}})
+	commitProgramWindows(ctx, rt.SourceObserver, run, "prog-1", "output:program:prog-1:stdout", []outputwindow.Part{{Data: []byte(delivered)}})
 	return docs, obs
 }
 
