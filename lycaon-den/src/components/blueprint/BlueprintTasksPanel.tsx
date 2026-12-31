@@ -64,7 +64,7 @@ export function BlueprintTasksPanel(props: Props) {
                 <h4 class="den-blueprint-tasks__heading" data-testid="blueprint-tasks-heading">
                   {heading()}
                 </h4>
-                <ul class="den-blueprint-tasks__list" data-testid="blueprint-tasks-list">
+                <ul class="m-0 p-0 list-none flex flex-col gap-den-2" data-testid="blueprint-tasks-list">
                   <For each={[...(props.tasks ?? [])]}>
                     {(task) => (
                       <li
@@ -72,7 +72,7 @@ export function BlueprintTasksPanel(props: Props) {
                         data-testid={`blueprint-task-${task.id}`}
                         data-task-default={task.default ? "true" : "false"}
                       >
-                        <div class="den-blueprint-tasks__row">
+                        <div class="flex items-baseline gap-den-2 min-w-0">
                           <code class="den-blueprint-tasks__id">
                             {revealInvisibleBlueprintChars(task.id)}
                           </code>
