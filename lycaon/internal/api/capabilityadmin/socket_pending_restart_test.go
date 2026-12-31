@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/authzcontext"
@@ -43,7 +44,11 @@ func TestUnixSocketPendingRestartWithdrawsStaleCardAndFreshApprovalExecutes(t *t
 	path := filepath.Join(root, "service")
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	testutil.FailErr(t, "restart listener", err)
-	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })}
+	var listenerHits atomic.Int32
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		listenerHits.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	})}
 	go func() { _ = server.Serve(listener) }()
 	defer server.Close()
 	database := testdbfixture.Open(t, "restart.db")
@@ -123,6 +128,9 @@ func TestUnixSocketPendingRestartWithdrawsStaleCardAndFreshApprovalExecutes(t *t
 	_, err = registry.Run(operation, "http_request", action.Invocation.Args, tc)
 	scope.Close()
 	testutil.FailErr(t, "execute fresh approved native request", err)
+	if got := listenerHits.Load(); got != 1 {
+		t.Fatalf("unix socket listener received %d requests, want 1", got)
+	}
 	if lease, err := freshGrant.Binding.Acquire(); !errors.Is(err, socketref.ErrUnbound) {
 		if lease != nil {
 			lease.Close()
