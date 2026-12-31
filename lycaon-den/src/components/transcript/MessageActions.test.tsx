@@ -243,25 +243,44 @@ describe("MessageActions", () => {
 
 describe("SessionRecoverDialog", () => {
   it("names the action it is about to take", () => {
+    const validPreview = { plan_digest: "reviewed", files: [], issues: [], truncated_message_count: 2 };
+    const onEditConfirm = vi.fn();
+    const onRewindConfirm = vi.fn();
+
     const { unmount } = render(() => (
       <SessionRecoverDialog
         target={{ operationId: "operation-1", action: "edit", messageId: "u1", text: "x" }}
-        onConfirm={() => {}}
+        preview={validPreview}
+        onConfirm={onEditConfirm}
         onCancel={() => {}}
       />
     ));
-    // Both Edit and Rewind put the ask back in the composer.
-    expect(screen.getByTestId("session-recover-dialog").textContent).toContain("composer");
+    const editDialog = screen.getByRole("dialog", { name: "Edit this ask?" });
+    expect(editDialog.textContent).toContain("composer");
+    const editConfirm = screen.getByRole("button", { name: "Edit" });
+    expect(editConfirm).toBe(screen.getByTestId("session-recover-confirm"));
+    expect(screen.queryByRole("button", { name: "Rewind" })).toBeNull();
+    fireEvent.click(editConfirm);
+    expect(onEditConfirm).toHaveBeenCalledOnce();
+    expect(onRewindConfirm).not.toHaveBeenCalled();
     unmount();
 
     render(() => (
       <SessionRecoverDialog
-        target={{ operationId: "operation-1", action: "rewind", messageId: "u1", text: "x" }}
-        onConfirm={() => {}}
+        target={{ operationId: "operation-2", action: "rewind", messageId: "u1", text: "x" }}
+        preview={validPreview}
+        onConfirm={onRewindConfirm}
         onCancel={() => {}}
       />
     ));
-    expect(screen.getByTestId("session-recover-dialog").textContent).toContain("composer");
+    const rewindDialog = screen.getByRole("dialog", { name: "Rewind from here?" });
+    expect(rewindDialog.textContent).toContain("composer");
+    const rewindConfirm = screen.getByRole("button", { name: "Rewind" });
+    expect(rewindConfirm).toBe(screen.getByTestId("session-recover-confirm"));
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+    fireEvent.click(rewindConfirm);
+    expect(onRewindConfirm).toHaveBeenCalledOnce();
+    expect(onEditConfirm).toHaveBeenCalledOnce();
   });
 
   it("blocks confirmation while a turn is live", () => {
