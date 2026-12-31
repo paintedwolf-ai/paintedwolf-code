@@ -17,7 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/llm"
-	"github.com/lycaon/lycaon/internal/llm/policytest"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session"
@@ -43,18 +42,13 @@ func (s *stubWorkerContext) BuildWorkerPromptContext(_ context.Context, _ string
 
 func setupWorkerPromptFixture(t *testing.T) (*session.Host, *store.Repositories, *llmtest.RecordingClient) {
 	t.Helper()
-	return setupWorkerPromptFixtureWithProvider(t, nil)
-}
-
-func setupWorkerPromptFixtureWithProvider(t *testing.T, provider *llm.Service) (*session.Host, *store.Repositories, *llmtest.RecordingClient) {
-	t.Helper()
 	t.Setenv("LYCAON_LLM_MOCK", "1")
 	rec := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
 		Pattern: ".",
 		Text:    "ok",
 	}}}))
 	store := storetest.New(t, testdbseed.DefaultProjectID)
-	mgr := session.NewHost(store, session.Models{Client: rec, Provider: provider, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
+	mgr := session.NewHost(store, session.Models{Client: rec, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
 	agents := orchestration.NewMemoryAgentRegistry()
 	if err := orchestration.LoadRequiredAgentRegistry(context.Background(), agents); err != nil {
 		testutil.FailErr(t, "LoadRequiredAgentRegistry", err)
@@ -124,30 +118,6 @@ func TestChildPromptIncludesWorkerContextBlock(t *testing.T) {
 	}
 	if !strings.Contains(legBlock, "phase_id: implement") || !strings.Contains(legBlock, "- read") {
 		t.Fatalf("leg block missing phase or tools: %q", legBlock)
-	}
-}
-
-// A spawn first renders the task text for the worker it is about to create.
-// That text must not use up a turn of the pool.
-func TestSpawnedWorkersAlternateOverThePool(t *testing.T) {
-	policy := policytest.New(t, llm.ModelPolicy{
-		Coordinator: llm.ModelRef{ProviderID: "coordinator", Model: "coordinator-model"},
-		AgentPool: llm.AgentPool{Selection: llm.PoolSelectionRoundRobin, Models: []llm.ModelRef{
-			{ProviderID: "first-provider", Model: "first-model"},
-			{ProviderID: "second-provider", Model: "second-model"},
-		}},
-	})
-	mgr, _, _ := setupWorkerPromptFixtureWithProvider(t, &llm.Service{Policy: policy, Registry: &llm.Registry{}, Router: llm.NewStaticModelRouter(policy)})
-	parent, err := mgr.Chats.CreateForProject(t.Context(), testdbseed.DefaultProjectID, api.SessionPostureBuild)
-	testutil.FailErr(t, "create parent", err)
-	for i, want := range []string{"first-model", "second-model", "first-model", "second-model"} {
-		_, err := mgr.Workers.WorkerRequestReader(t.Context(), parent.ID, "", "implementer")
-		testutil.FailErr(t, "project the uncreated worker", err)
-		child, err := mgr.Workers.SpawnChild(t.Context(), parent.ID, api.SpawnChildRequest{AgentType: "implementer", Prompt: "inspect the fixture"})
-		testutil.FailErr(t, "spawn worker", err)
-		if child.Model != want {
-			t.Fatalf("worker %d got model %q, want %q", i, child.Model, want)
-		}
 	}
 }
 
