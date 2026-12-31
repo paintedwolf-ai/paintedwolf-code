@@ -176,7 +176,7 @@ func appendUnfollowedChild(tctx tools.ToolContext, writeRoot string, parent Reso
 	scopeRel := cleanRel
 	display := QualifyAbs(tctx, parent.Root, abs)
 	if strings.TrimSpace(tctx.Source.WorkerBranchRoot) != "" {
-		display = workerBranchDisplayPath(tctx, scopeRel)
+		display = projectroot.BranchDisplayPath(tctx.Source.Roots, tctx.Source.ActiveRootID, scopeRel)
 	}
 	child := parent
 	child.Abs, child.DisplayPath, child.ScopeRel = abs, display, scopeRel

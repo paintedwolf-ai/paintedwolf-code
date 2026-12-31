@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
 	"github.com/lycaon/lycaon/internal/session/checkpointcontrol"
+	"github.com/lycaon/lycaon/internal/session/projectcontrol"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -563,7 +564,7 @@ func TestReassignAfterRemovingLastRootLeavesOutsideFolderCommandRunning(t *testi
 
 	deps, err := mgr.ProjectControl.RootDependents(ctx, p.ID, rootA.ID)
 	testutil.FailErr(t, "RootDependents", err)
-	if len(deps.BackgroundProcesses) != 1 || deps.BackgroundProcesses[0].Handle != handleUnderRoot {
+	if len(deps.BackgroundProcesses) != 1 || deps.BackgroundProcesses[0].ProjectBackgroundProcess.ProcessID != handleUnderRoot {
 		t.Fatalf("RootDependents = %+v, want only %s", deps.BackgroundProcesses, handleUnderRoot)
 	}
 
@@ -667,7 +668,7 @@ func TestRootDetachIdleAndArchivedChatsInventoryAndStopBackgroundCommands(t *tes
 		t.Fatalf("expected 2 background processes in RootDependents, got %+v", dependents.BackgroundProcesses)
 	}
 
-	_, err = mgr.ProjectControl.ForceCancelForRootDetach(ctx, p.ID, rootA.ID, dependents, func([]string) error { return nil })
+	_, err = mgr.ProjectControl.ForceCancelForRootDetach(ctx, p.ID, rootA.ID, dependents, projectcontrol.ForceCancelHooks{})
 	testutil.FailErr(t, "ForceCancelForRootDetach", err)
 
 	for _, item := range []struct {

@@ -7555,11 +7555,14 @@ type ProjectRemovalReason struct {
 
 // ProjectRemovalRequest
 type ProjectRemovalRequest struct {
-	OperationID      string   `json:"operation_id"`
+	OperationID string `json:"operation_id"`
+	// Folder to remove from the project. Without this field, the whole project is deleted; an empty or null one is refused. A folder removal takes no extensions.
+	RootID           string   `json:"root_id,omitempty"`
 	AssessmentToken  string   `json:"assessment_token"`
 	RemoveExtensions []string `json:"remove_extensions"`
-	Force            bool     `json:"force"`
-	// Canonical digest of reviewed in-flight dependents from a prior root_busy result; required when force=true and dependents are present.
+	// Ends the work that still uses the folder or project, then removes it. Otherwise that work keeps it, with the failure code root_busy. A forced removal also keeps it when some of the work does not end.
+	Force bool `json:"force"`
+	// Canonical digest of the dependents that an earlier root_busy result named to the caller. Required when force is true and dependents are present. The host ends no work when the live dependents differ.
 	DependentsDigest string `json:"dependents_digest,omitempty"`
 }
 
@@ -7575,27 +7578,38 @@ func (v ProjectRemovalRequest) MarshalJSON() ([]byte, error) {
 
 // ProjectRemovalResult
 type ProjectRemovalResult struct {
-	Progress          *ProjectRemovalProgress   `json:"progress,omitempty"`
-	Assessment        *ProjectRemovalAssessment `json:"assessment,omitempty"`
-	OperationID       string                    `json:"operation_id"`
-	ProjectID         string                    `json:"project_id"`
-	ProjectState      string                    `json:"project_state"`
-	CleanupState      string                    `json:"cleanup_state"`
-	ManagedFilesState ManagedFilesState         `json:"managed_files_state,omitempty"`
-	Extensions        []string                  `json:"extensions"`
-	Reason            string                    `json:"reason"`
-	FailureCode       string                    `json:"failure_code"`
-	Documents         int                       `json:"documents"`
-	Sessions          int                       `json:"sessions"`
-	Workers           int                       `json:"workers"`
-	Overlays          int                       `json:"overlays"`
+	Progress    *ProjectRemovalProgress   `json:"progress,omitempty"`
+	Assessment  *ProjectRemovalAssessment `json:"assessment,omitempty"`
+	OperationID string                    `json:"operation_id"`
+	ProjectID   string                    `json:"project_id"`
+	// Folder that this operation removes. Absent when it deletes the project.
+	RootID       string `json:"root_id,omitempty"`
+	ProjectState string `json:"project_state"`
+	// Whether the project still has the folder. Present with root_id.
+	RootState         string            `json:"root_state,omitempty"`
+	CleanupState      string            `json:"cleanup_state"`
+	ManagedFilesState ManagedFilesState `json:"managed_files_state,omitempty"`
+	Extensions        []string          `json:"extensions"`
+	Reason            string            `json:"reason"`
+	FailureCode       string            `json:"failure_code"`
+	Documents         int               `json:"documents"`
+	Sessions          int               `json:"sessions"`
+	Workers           int               `json:"workers"`
+	// Changes of workers that were neither merged nor rejected, however the worker ended.
+	Overlays int `json:"overlays"`
+	// How many of the overlays come from a worker that failed.
+	FailedOverlays int `json:"failed_overlays,omitempty"`
+	// How many of the overlays come from a worker that was stopped.
+	CanceledOverlays int `json:"canceled_overlays,omitempty"`
+	// Files that an interrupted merge left changed and that cannot be restored, named by their folder. The removal leaves them as they are.
+	MergedFiles []string `json:"merged_files,omitempty"`
 	// Paths or identifiers of open or unsaved documents that blocked an unforced removal.
 	DocumentPaths []string `json:"document_paths,omitempty"`
 	// Titles or identifiers of active or preparing chats that blocked an unforced removal.
 	SessionTitles []string `json:"session_titles,omitempty"`
-	// Running background commands in this project that blocked an unforced removal.
+	// Running background commands that kept the folder or project.
 	BackgroundProcesses []ProjectBackgroundProcess `json:"background_processes,omitempty"`
-	// Canonical digest of the enumerated in-flight dependents when failure_code is root_busy.
+	// Canonical digest of the dependents when failure_code is root_busy.
 	DependentsDigest string `json:"dependents_digest,omitempty"`
 }
 

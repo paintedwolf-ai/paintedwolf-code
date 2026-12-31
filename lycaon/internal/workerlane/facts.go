@@ -215,7 +215,7 @@ func (s *Service) loadBaseState(ctx context.Context, actor workerrecords.Actor, 
 		f.BaseUnknownReason = err.Error()
 		return nil
 	}
-	baseChanges, err := s.changeStates(ctx, actor, ref.WorkerID)
+	baseChanges, _, err := s.changeStates(ctx, actor, ref.WorkerID)
 	if err != nil {
 		return err
 	}

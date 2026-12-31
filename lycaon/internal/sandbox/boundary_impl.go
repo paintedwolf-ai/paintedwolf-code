@@ -130,13 +130,13 @@ func (b *Boundary) AssertNamedWriteScope(ctx context.Context, projectDir, relPat
 	if err := b.AssertPathAllowed(ctx, projectDir, relPath, PathOpWrite); err != nil {
 		return err
 	}
-	return b.AssertNamedWriteGlobs(relPath, scopeName)
+	return b.AssertNamedWriteGlobs(ctx, relPath, scopeName)
 }
 
 // AssertNamedWriteGlobs enforces a named path scope's globs alone, for a path
 // whose parent containment the caller already verified without following the
 // final component.
-func (b *Boundary) AssertNamedWriteGlobs(relPath, scopeName string) error {
+func (b *Boundary) AssertNamedWriteGlobs(ctx context.Context, relPath, scopeName string) error {
 	if strings.ContainsRune(relPath, 0) {
 		return fmt.Errorf("path contains NUL byte")
 	}
