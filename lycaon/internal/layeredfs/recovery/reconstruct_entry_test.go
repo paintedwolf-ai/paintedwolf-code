@@ -65,6 +65,11 @@ func TestRecordedCheckpointRebuildsTheSameInEveryView(t *testing.T) {
 		testutil.FailErr(t, "worker links dir", err)
 	}
 
+	note := func(t *testing.T, core *layeredfs.Core, rel string) {
+		t.Helper()
+		testutil.FailErr(t, "worker sets attribute on "+rel, core.SetXattr(primary(rel), "user.note", []byte("noted"), true))
+	}
+
 	cases := []struct {
 		name    string
 		project func(t *testing.T, trunk, target string)
@@ -141,6 +146,54 @@ func TestRecordedCheckpointRebuildsTheSameInEveryView(t *testing.T) {
 			},
 			want: map[string]string{
 				"dir": "folder 0500", "dir/new.txt": "file 0644 new\n", "dir/stay.txt": "file 0644 stay\n", "run.sh": "file 0775 run\n",
+			},
+		},
+		{
+			name: "folder replaced by file", project: folderWithFiles,
+			work: func(t *testing.T, core *layeredfs.Core, _ string) {
+				remove(t, core, "dir/old.txt", false)
+				remove(t, core, "dir/stay.txt", false)
+				remove(t, core, "dir", true)
+				write(t, core, "dir", "file\n")
+			},
+			want: map[string]string{"dir": "file 0644 file\n", "dir/old.txt": "absent"},
+		},
+		{
+			name: "work inside folders the project keeps read-only",
+			project: func(t *testing.T, trunk, target string) {
+				folderWithFiles(t, trunk, target)
+				writeFile(t, filepath.Join(trunk, "gone", "a.txt"), "a\n")
+				for _, dir := range []string{"dir", "gone"} {
+					path := filepath.Join(trunk, dir)
+					testutil.FailErr(t, "make project folder read-only", os.Chmod(path, 0o500))
+					t.Cleanup(func() { _ = os.Chmod(path, 0o700) })
+				}
+			},
+			work: func(t *testing.T, core *layeredfs.Core, _ string) {
+				chmod(t, core, "dir", 0o755)
+				remove(t, core, "dir/old.txt", false)
+				write(t, core, "dir/new.txt", "new\n")
+				chmod(t, core, "dir", 0o500)
+				chmod(t, core, "gone", 0o755)
+				remove(t, core, "gone/a.txt", false)
+				remove(t, core, "gone", true)
+			},
+			want: map[string]string{
+				"dir": "folder 0500", "dir/old.txt": "absent", "dir/new.txt": "file 0644 new\n", "dir/stay.txt": "file 0644 stay\n", "gone": "absent",
+			},
+		},
+		{
+			name: "extended attributes", project: folderWithFiles,
+			work: func(t *testing.T, core *layeredfs.Core, _ string) {
+				write(t, core, "dir/new.txt", "new\n")
+				for _, rel := range []string{"dir", "dir/old.txt", "dir/new.txt"} {
+					note(t, core, rel)
+				}
+				chmod(t, core, "dir/new.txt", 0o444)
+				chmod(t, core, "dir", 0o500)
+			},
+			want: map[string]string{
+				"dir": "folder 0500 (noted)", "dir/old.txt": "file 0644 (noted) old\n", "dir/new.txt": "file 0444 (noted) new\n",
 			},
 		},
 	}
@@ -229,19 +282,14 @@ func (fx *recoveryFixture) rebuilds(manifest checkpoint.Manifest) map[string]fun
 			testutil.FailErr(t, "prepare", err)
 			return rebuiltView{core: view.Core, tree: view.PrimaryWorkPath}, fx.coord.ApplyCheckpointToView(t.Context(), view, manifest)
 		},
-		"parent chain on plain copy": func(t *testing.T) (rebuiltView, error) {
-			view, err := prepare(t, adapter.NewEagerCopyAdapter(), "view-plain", nil)
-			testutil.FailErr(t, "prepare", err)
-			return rebuiltView{tree: view.PrimaryWorkPath}, fx.coord.OverlayParentChainOnMaterializedView(view, []checkpoint.Manifest{manifest})
-		},
 		"stacked copied view": func(t *testing.T) (rebuiltView, error) {
-			layers, manifests, err := fx.coord.OpenCheckpointChainLayers(t.Context(), []string{manifest.CheckpointID})
+			layers, _, err := fx.coord.OpenCheckpointChainLayers(t.Context(), []string{manifest.CheckpointID})
 			testutil.FailErr(t, "open parent", err)
 			view, err := prepare(t, adapter.NewEagerCopyAdapter(), "view-stacked", layers)
 			if err != nil {
 				return rebuiltView{}, err
 			}
-			return rebuiltView{tree: view.PrimaryWorkPath}, fx.coord.OverlayParentChainOnMaterializedView(view, manifests)
+			return rebuiltView{tree: view.PrimaryWorkPath}, nil
 		},
 	}
 }
@@ -268,15 +316,19 @@ func coreEntry(t *testing.T, core *layeredfs.Core, rel string) string {
 		return "absent"
 	}
 	testutil.FailErr(t, "stat "+rel, err)
+	noted := ""
+	if value, err := core.GetXattr(qp, "user.note", true); err == nil {
+		noted = " (" + string(value) + ")"
+	}
 	switch attr.Kind {
 	case layeredfs.EntryDirectory:
-		return fmt.Sprintf("folder %04o", attr.Mode.Perm())
+		return fmt.Sprintf("folder %04o%s", attr.Mode.Perm(), noted)
 	case layeredfs.EntrySymlink:
 		return "link " + attr.LinkTarget
 	default:
 		body, err := core.ReadFile(qp)
 		testutil.FailErr(t, "read "+rel, err)
-		return fmt.Sprintf("file %04o %s", attr.Mode.Perm(), body)
+		return fmt.Sprintf("file %04o%s %s", attr.Mode.Perm(), noted, body)
 	}
 }
 
@@ -287,9 +339,15 @@ func diskEntry(t *testing.T, path string) string {
 		return "absent"
 	}
 	testutil.FailErr(t, "stat "+path, err)
+	attributes, err := layeredfs.LowerXattrs(filepath.Dir(path), filepath.Base(path))
+	testutil.FailErr(t, "read attributes of "+path, err)
+	noted := ""
+	if value, ok := attributes["user.note"]; ok {
+		noted = " (" + string(value) + ")"
+	}
 	switch {
 	case info.IsDir():
-		return fmt.Sprintf("folder %04o", info.Mode().Perm())
+		return fmt.Sprintf("folder %04o%s", info.Mode().Perm(), noted)
 	case info.Mode()&fs.ModeSymlink != 0:
 		target, err := os.Readlink(path)
 		testutil.FailErr(t, "read link "+path, err)
@@ -297,6 +355,6 @@ func diskEntry(t *testing.T, path string) string {
 	default:
 		body, err := os.ReadFile(path)
 		testutil.FailErr(t, "read "+path, err)
-		return fmt.Sprintf("file %04o %s", info.Mode().Perm(), body)
+		return fmt.Sprintf("file %04o%s %s", info.Mode().Perm(), noted, body)
 	}
 }

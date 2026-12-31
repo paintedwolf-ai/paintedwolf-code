@@ -5,12 +5,13 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
-	"syscall"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
@@ -214,108 +215,47 @@ func parentEntriesForRoot(pl layeredfs.ParentLayer, rootID string) (map[string]l
 	return out, nil
 }
 
+// overlayParentLayersOnRoots writes a parent chain, given newest first, into the copied trees.
 func overlayParentLayersOnRoots(roots []PreparedRoot, parents []layeredfs.ParentLayer) error {
-	for i := len(parents) - 1; i >= 0; i-- {
-		pl := parents[i]
-		for _, r := range roots {
-			entries, err := parentEntriesForRoot(pl, r.RootID)
-			if err != nil {
+	if len(parents) == 0 {
+		return nil
+	}
+	for _, r := range roots {
+		w := NewTreeWriter(r.WorkspacePath)
+		for _, pl := range slices.Backward(parents) {
+			if err := overlayParentLayer(w, r.RootID, pl); err != nil {
 				return err
 			}
-			rels := make([]string, 0, len(entries))
-			for rel, pe := range entries {
-				if !pe.Synthetic {
-					rels = append(rels, rel)
-				}
-			}
-			sort.Strings(rels)
-			for _, rel := range rels {
-				link, err := LinkAbove(r.WorkspacePath, rel)
-				if err != nil {
-					return err
-				}
-				if link != "" {
-					// The parent's own entry for the link already settles what is below it.
-					if own, ok := entries[link]; ok && !own.Synthetic && entries[rel].Kind == layeredfs.EntryAbsent {
-						continue
-					}
-					return fmt.Errorf("apply parent entry %s: %s is a symlink", rel, link)
-				}
-				if err := applyParentEntryToWorkspace(pl, layeredfs.QualifiedPath{RootID: r.RootID, Rel: rel}, filepath.Join(r.WorkspacePath, filepath.FromSlash(rel)), entries[rel]); err != nil {
-					return err
-				}
-			}
+		}
+		if err := w.Finish(); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-// LinkAbove returns the outermost folder above rel that is a symlink in the tree at root, or "".
-// Writing or removing rel would then reach into the link's target, which can lie outside the tree.
-func LinkAbove(root, rel string) (string, error) {
-	for i, r := range rel {
-		if r != '/' {
-			continue
-		}
-		info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(rel[:i])))
-		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
-			return "", nil
-		}
-		if err != nil {
-			return "", err
-		}
-		if info.Mode()&fs.ModeSymlink != 0 {
-			return rel[:i], nil
-		}
-	}
-	return "", nil
-}
-
-func applyParentEntryToWorkspace(pl layeredfs.ParentLayer, qp layeredfs.QualifiedPath, dstPath string, pe layeredfs.ParentEntry) error {
-	if pe.Kind == layeredfs.EntryAbsent {
-		return os.RemoveAll(dstPath)
-	}
-	if info, err := os.Lstat(dstPath); err == nil && info.IsDir() != (pe.Kind == layeredfs.EntryDirectory) {
-		if err := os.RemoveAll(dstPath); err != nil {
-			return err
-		}
-	}
-	if err := os.MkdirAll(filepath.Dir(dstPath), 0o755); err != nil {
+func overlayParentLayer(w *TreeWriter, rootID string, pl layeredfs.ParentLayer) error {
+	entries, err := parentEntriesForRoot(pl, rootID)
+	if err != nil {
 		return err
 	}
-	switch pe.Kind {
-	case layeredfs.EntryDirectory:
-		return os.MkdirAll(dstPath, pe.Mode.Perm()|0o700)
-	case layeredfs.EntrySymlink:
-		_ = os.RemoveAll(dstPath)
-		return os.Symlink(pe.LinkTarget, dstPath)
-	case layeredfs.EntryRegular:
-		rc, err := pl.OpenContent(qp)
+	maps.DeleteFunc(entries, func(_ string, pe layeredfs.ParentEntry) bool { return pe.Synthetic })
+	w.Begin(func(rel string) bool { _, ok := entries[rel]; return ok })
+	rels := slices.SortedFunc(maps.Keys(entries), func(a, b string) int {
+		return CompareRebuildOrder(a, entries[a].Kind == layeredfs.EntryAbsent, b, entries[b].Kind == layeredfs.EntryAbsent)
+	})
+	for _, rel := range rels {
+		err := w.Apply(rel, entries[rel], func() ([]byte, error) {
+			rc, err := pl.OpenContent(layeredfs.QualifiedPath{RootID: rootID, Rel: rel})
+			if err != nil {
+				return nil, err
+			}
+			defer func() { _ = rc.Close() }()
+			return io.ReadAll(rc)
+		})
 		if err != nil {
-			return err
+			return fmt.Errorf("apply parent entry %s: %w", rel, err)
 		}
-		defer func() { _ = rc.Close() }()
-		raw, err := io.ReadAll(rc)
-		if err != nil {
-			return err
-		}
-		mode := pe.Mode.Perm()
-		if mode == 0 {
-			mode = 0o644
-		}
-		_ = os.RemoveAll(dstPath)
-		if err := os.WriteFile(dstPath, raw, mode); err != nil {
-			return err
-		}
-	default:
-	}
-	if len(pe.Xattrs) > 0 {
-		if err := writePathXattrs(dstPath, pe.Xattrs); err != nil {
-			return err
-		}
-	}
-	if pe.Kind != layeredfs.EntrySymlink && !pe.ModTime.IsZero() {
-		_ = os.Chtimes(dstPath, pe.ModTime, pe.ModTime)
 	}
 	return nil
 }

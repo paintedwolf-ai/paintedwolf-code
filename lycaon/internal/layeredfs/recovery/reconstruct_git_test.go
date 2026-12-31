@@ -801,7 +801,7 @@ func TestApplyCheckpointToViewReplacesTrunkSymlinksWithoutMutatingTargets(t *tes
 	}
 }
 
-func TestOverlayParentChainOnMaterializedViewSortsEntriesAndPreservesHardLinks(t *testing.T) {
+func TestStackedCopySortsParentEntriesAndPreservesHardLinks(t *testing.T) {
 	fx := newRecoveryFixture(t)
 	ctx := t.Context()
 
@@ -814,19 +814,6 @@ func TestOverlayParentChainOnMaterializedViewSortsEntriesAndPreservesHardLinks(t
 	sharedBody := []byte("shared-hardlink-content\n")
 	sharedSHA, _, err := fx.cpStore.WriteBlobBytes(sharedBody)
 	testutil.FailErr(t, "store sharedBody", err)
-
-	eagerAdp := adapter.NewEagerCopyAdapter()
-	view, err := eagerAdp.Prepare(ctx, adapter.PrepareRequest{
-		ViewID:     "view-overlay-sort-hardlinks",
-		WorkerID:   "worker-overlay-sort-hardlinks",
-		BackingDir: filepath.Join(fx.baseDir, "backing-overlay-sort-hardlinks"),
-		RuntimeDir: filepath.Join(fx.baseDir, "runtime"),
-		Grants: []adapter.RootGrant{
-			{RootID: "primary", Label: "primary", SourcePath: fx.trunkDir, IsPrimary: true},
-		},
-	})
-	testutil.FailErr(t, "prepare copied view", err)
-	defer func() { _, _ = eagerAdp.Release(context.Background(), view.ViewID) }()
 
 	// Deliberately place the new file before the deletion of its parent dir
 	// so unsorted replay would wipe swap/new.txt.
@@ -870,7 +857,22 @@ func TestOverlayParentChainOnMaterializedViewSortsEntriesAndPreservesHardLinks(t
 		},
 	}
 
-	testutil.FailErr(t, "OverlayParentChainOnMaterializedView", fx.coord.OverlayParentChainOnMaterializedView(view, []checkpoint.Manifest{parentManifest}))
+	parent, err := checkpoint.NewCheckpointParentLayer(fx.cpStore, parentManifest)
+	testutil.FailErr(t, "open parent layer", err)
+
+	eagerAdp := adapter.NewEagerCopyAdapter()
+	view, err := eagerAdp.Prepare(ctx, adapter.PrepareRequest{
+		ViewID:       "view-overlay-sort-hardlinks",
+		WorkerID:     "worker-overlay-sort-hardlinks",
+		BackingDir:   filepath.Join(fx.baseDir, "backing-overlay-sort-hardlinks"),
+		RuntimeDir:   filepath.Join(fx.baseDir, "runtime"),
+		ParentLayers: []layeredfs.ParentLayer{parent},
+		Grants: []adapter.RootGrant{
+			{RootID: "primary", Label: "primary", SourcePath: fx.trunkDir, IsPrimary: true},
+		},
+	})
+	testutil.FailErr(t, "prepare copied view", err)
+	defer func() { _, _ = eagerAdp.Release(context.Background(), view.ViewID) }()
 
 	matRoot := view.Roots[0].WorkspacePath
 	if _, err := os.Lstat(filepath.Join(matRoot, "swap", "old.txt")); !errors.Is(err, fs.ErrNotExist) {
@@ -887,7 +889,7 @@ func TestOverlayParentChainOnMaterializedViewSortsEntriesAndPreservesHardLinks(t
 	infoTwo, err := os.Lstat(filepath.Join(matRoot, "links", "two.txt"))
 	testutil.FailErr(t, "lstat links/two.txt", err)
 	if !os.SameFile(infoOne, infoTwo) {
-		t.Fatal("links/one.txt and links/two.txt are not hard-linked after parent chain overlay")
+		t.Fatal("links/one.txt and links/two.txt are not hard-linked in a stacked copy")
 	}
 }
 
@@ -957,14 +959,6 @@ func TestMaterializedRestoreRejectsSymlinkParentDir(t *testing.T) {
 	}
 	if got, readErr := os.ReadFile(filepath.Join(outsideDir, "keep.txt")); readErr != nil || string(got) != keepContent {
 		t.Fatalf("outsideDir/keep.txt after refused delete = %q (err=%v), want %q", string(got), readErr, keepContent)
-	}
-
-	err = fx.coord.OverlayParentChainOnMaterializedView(view, []checkpoint.Manifest{writeManifest})
-	if err == nil || !strings.Contains(err.Error(), "dirlink") {
-		t.Fatalf("OverlayParentChainOnMaterializedView write through symlink parent = %v, want error naming dirlink", err)
-	}
-	if _, statErr := os.Lstat(filepath.Join(outsideDir, "sub")); !errors.Is(statErr, fs.ErrNotExist) {
-		t.Fatalf("outsideDir/sub created during parent overlay through symlink parent: %v", statErr)
 	}
 }
 

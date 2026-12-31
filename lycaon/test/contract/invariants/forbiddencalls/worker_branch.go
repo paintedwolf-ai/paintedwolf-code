@@ -78,7 +78,6 @@ var workerBranchReferences = []invariants.Invariant{{
 		{Call: "check", Finding: "violation", Key: "internal/layeredfs/recovery/recover_helpers.go:reconstructViewFromManifest:ApplyCheckpointToView", Reason: "fills the newly prepared view"},
 		{Call: "check", Finding: "violation", Key: "internal/layeredfs/recovery/reconstruct.go:(*Coordinator).ApplyCheckpointToView:applyCheckpointToView", Reason: "reconstructs the checkpoint"},
 		{Call: "check", Finding: "violation", Key: "internal/layeredfs/recovery/reconstruct.go:applyCheckpointToView:applySingleEntryToView", Reason: "writes entries in reconstruction order"},
-		{Call: "check", Finding: "violation", Key: "internal/layeredfs/recovery/stacked.go:(*Coordinator).OverlayParentChainOnMaterializedView:applySingleEntryToView", Reason: "writes the retained parent chain into a new child's copied tree"},
 		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_release.go:removeReleasedTree:removeVerifiedTree", Reason: "matches the release proof or verifies the remaining files"},
 		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_create.go:(*Manager).createBranchSkeleton:removeReleasedTree", Reason: "checks a previous folder before replacing it"},
 		{Call: "check", Finding: "violation", Key: "internal/workspace/evict.go:(*Binding).discardFailedCopy:removeReleasedTree", Reason: "checks a failed rebuild before cleanup"},

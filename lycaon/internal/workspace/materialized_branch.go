@@ -130,11 +130,6 @@ func (m *Manager) prepareMaterializedWorkspaceView(ctx context.Context, binding 
 		}
 		return nil, nil, err
 	}
-	if len(parents.Manifests) > 0 {
-		if err := services.recovery.OverlayParentChainOnMaterializedView(cv.Prepared, parents.Manifests); err != nil {
-			return nil, nil, errors.Join(err, rollBackClaim(ctx, services, binding.ID, binding.ID))
-		}
-	}
 	if err := adapter.BindCopiedGit(ctx, services.privateGit, cv.Prepared, binding.ID, binding.Root); err != nil {
 		return nil, nil, errors.Join(err, rollBackClaim(ctx, services, binding.ID, binding.ID))
 	}
