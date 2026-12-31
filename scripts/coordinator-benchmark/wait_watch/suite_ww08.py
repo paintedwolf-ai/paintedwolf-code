@@ -813,22 +813,29 @@ def run_slot_c31_guidance_parity(
             except ValueError:
                 parsed_receipt = None
             if isinstance(parsed_receipt, dict):
-                receipt_handle = str(parsed_receipt.get("handle") or "").strip()
-                conds = parsed_receipt.get("conditions")
+                wait_cond = parsed_receipt.get("wait_condition")
+                wc_handles: list[str] = []
+                if isinstance(wait_cond, dict):
+                    raw_handles = wait_cond.get("handles")
+                    if isinstance(raw_handles, list):
+                        wc_handles.extend(str(h).strip() for h in raw_handles if str(h or "").strip())
+                    if str(wait_cond.get("handle") or "").strip():
+                        wc_handles.append(str(wait_cond["handle"]).strip())
+                top_handle = str(parsed_receipt.get("handle") or "").strip()
+                has_handle = bool(top_handle or wc_handles)
                 has_watch_match = (
-                    parsed_receipt.get("kind") == "watch_match"
+                    (isinstance(wait_cond, dict) and wait_cond.get("kind") == "watch_match")
+                    or parsed_receipt.get("kind") == "watch_match"
                     or (
-                        isinstance(conds, list)
+                        isinstance(parsed_receipt.get("conditions"), list)
                         and any(
-                            isinstance(c, dict)
-                            and (c.get("kind") == "watch_match" or bool(str(c.get("handle") or "").strip()))
-                            for c in conds
+                            isinstance(c, dict) and c.get("kind") == "watch_match"
+                            for c in parsed_receipt["conditions"]
                         )
                     )
-                    or "watch_match" in watch_receipt_text
                 )
                 state = str(parsed_receipt.get("state") or "").strip().lower()
-                watch_receipt_ok = bool(receipt_handle) and has_watch_match and state != "terminal"
+                watch_receipt_ok = has_handle and has_watch_match and state != "terminal"
             else:
                 handle_match = re.search(r'"handle"\s*:\s*"([^"]+)"', watch_receipt_text)
                 watch_receipt_ok = bool(handle_match and handle_match.group(1).strip()) and "watch_match" in watch_receipt_text

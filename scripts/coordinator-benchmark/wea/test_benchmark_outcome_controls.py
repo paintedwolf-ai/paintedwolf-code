@@ -201,9 +201,14 @@ class TestWaitWatchAndGroundingOutcomeControls(unittest.TestCase):
         art_user_only = SidecarRunArtifact(
             **base,
             raw_pending_requests=(
-                {},
-                {},
                 {"messages": [{"role": "user", "content": "Please check foo.go:99-105."}]},
+                {"messages": [{"role": "user", "content": "Please check foo.go:99-105."}]},
+                {
+                    "messages": [
+                        {"role": "user", "content": "Please check foo.go:99-105."},
+                        {"role": "system", "content": "Generic refusal without naming the citation."},
+                    ]
+                },
             ),
         )
         self.assertFalse(_refusal_names_rejected_occurrence(art_user_only, {}, cit))

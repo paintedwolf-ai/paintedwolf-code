@@ -204,11 +204,12 @@ def snapshot_rewind_boundary(
                 counts[tbl] = int(conn.execute(f"SELECT COUNT(*) FROM {quoted}").fetchone()[0])
         if "messages" in existing:
             cols = {r[1] for r in conn.execute("PRAGMA table_info(messages)").fetchall()}
-            order_col = "ord" if "ord" in cols else "rowid"
-            messages = [
-                (str(r[0]), str(r[1]))
-                for r in conn.execute(f"SELECT id, content FROM messages ORDER BY {order_col}, id").fetchall()
-            ]
+            if "id" in cols and "content" in cols:
+                order_col = "ord" if "ord" in cols else "rowid"
+                messages = [
+                    (str(r[0]), str(r[1]))
+                    for r in conn.execute(f"SELECT id, content FROM messages ORDER BY {order_col}, id").fetchall()
+                ]
     return {
         "available": True,
         "tree_hashes": tree,
