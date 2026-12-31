@@ -113,4 +113,7 @@ func TestReplacePreviewJoinsColdBuild(t *testing.T) {
 			t.Fatalf("result = %+v, want the cold root joined until readable", result)
 		}
 	}
+	if result.State != ReplacePreviewReady || len(result.Files) != 1 || result.Files[0].Path != "a.txt" || len(result.Files[0].Hunks) == 0 {
+		t.Fatalf("result = %+v, want ready preview with a.txt hunks", result)
+	}
 }
