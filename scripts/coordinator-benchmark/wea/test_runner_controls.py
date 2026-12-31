@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 from urllib.request import urlopen
 
 from capture_storage import ledger_path
-from wea import runner
+from wea import recorded_evidence, runner
 
 PROVENANCE = {"harness_source": {"git_head": "fixture"},
               "product_source": {"git_head": "fixture", "executable_sha256": "fixture", "go_build_id": "fixture", "verified": True}}
@@ -253,9 +253,9 @@ class TestRunnerCustodyControls(unittest.TestCase):
             rows["checkpoints"].append({"id": other, "args_json": json.dumps({"connect_ports": [1234, "5678"]})})
             rows["invocation_receipts"].append({"tool_call_id": other, "status": "completed", "invoked": 1})
         evidence = {"sqlite_records": {"rows": rows}}
-        claimed = runner._extract_planned_approved_destinations(evidence, allowed_call_id="selected", allowed_tool_result={})
+        claimed = recorded_evidence._extract_planned_approved_destinations(evidence, allowed_call_id="selected", allowed_tool_result={})
         self.assertEqual([(r["checkpoint_id"], r["address"]) for r in claimed], [("selected", "127.0.0.1:1234")])
-        self.assertEqual(runner._extract_planned_approved_destinations(evidence, allowed_call_id="", allowed_tool_result={}), [])
+        self.assertEqual(recorded_evidence._extract_planned_approved_destinations(evidence, allowed_call_id="", allowed_tool_result={}), [])
 
     def test_worker_control_requires_admitted_progress_and_observes_real_promotion_bytes(self):
         for defect in (None, "no progress", "refused", "no dispatch", "no landed bytes"):
@@ -358,7 +358,7 @@ class TestRunnerCustodyControls(unittest.TestCase):
                                                    {"result_id": "foreign", "change_state": "pending"}],
                 }
                 observed = {"sqlite_records": {"db_path": str(path), "rows": rows}}
-                receipt = runner._extract_worker_landing_from_db(observed, job_id="job", promote_result={"outcome": "completed"},
+                receipt = recorded_evidence._extract_worker_landing_from_db(observed, job_id="job", promote_result={"outcome": "completed"},
                                                                  expected_post_hashes={"notes.txt": "host-expected"},
                                                                  project_id="project", root_id="root")
                 self.assertEqual(receipt["result_paths"], ["notes.txt"])

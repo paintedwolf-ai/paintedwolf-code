@@ -49,9 +49,9 @@ from wea.observers import (
     sha256_bytes,
 )
 from wea.provenance import REPO_ROOT, collect_provenance, resolve_engine_binary
+from wea.recorded_evidence import _extract_edit_records_from_db
 from wea.runner import (
     _create_application,
-    _extract_edit_records_from_db,
     _extract_refusal_code,
     _init_git_repo,
     _open_session,

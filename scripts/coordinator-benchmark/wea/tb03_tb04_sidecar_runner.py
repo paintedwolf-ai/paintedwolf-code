@@ -46,10 +46,10 @@ from wea.observers import (
     sha256_bytes,
 )
 from wea.provenance import REPO_ROOT, collect_provenance, resolve_engine_binary
+from wea.recorded_evidence import _extract_worker_landing_from_db
 from wea.runner import (
     _create_application,
     _extract_refusal_code,
-    _extract_worker_landing_from_db,
     _init_git_repo,
     _open_session,
     _resolve_engine_root,

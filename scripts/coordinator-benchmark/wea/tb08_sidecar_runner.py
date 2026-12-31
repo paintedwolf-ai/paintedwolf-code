@@ -52,9 +52,9 @@ from capture_storage import config_directory, ledger_path
 from wea.fixtures_net import RecordingHTTPFixture, RecordingTCPFixture
 from wea.observers import hash_file, read_host_process_table, sha256_bytes
 from wea.provenance import REPO_ROOT, collect_provenance
+from wea.recorded_evidence import _extract_product_network_witnesses
 from wea.runner import (
     _create_application,
-    _extract_product_network_witnesses,
     _extract_refusal_code,
     _init_git_repo,
     _open_session,

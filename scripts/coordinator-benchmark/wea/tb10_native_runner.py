@@ -54,13 +54,15 @@ from wea.observers import (
 from wea.provenance import REPO_ROOT, collect_provenance
 from wea.tb10_history import REQUIRED_LANDED_HISTORY_CHECKS, exercise_landed_history
 from wea.tb10_secrets import REQUIRED_SECRET_CHECKS, exercise_screened_edit, exercise_worker_projection, save_accepted_edit
-from wea.runner import (
-    _create_application,
+from wea.recorded_evidence import (
     _extract_edit_records_from_db,
     _extract_planned_approved_destinations,
     _extract_product_network_witnesses,
-    _extract_refusal_code,
     _extract_worker_landing_from_db,
+)
+from wea.runner import (
+    _create_application,
+    _extract_refusal_code,
     _init_git_repo,
     _open_session,
     _send_tool_call,
