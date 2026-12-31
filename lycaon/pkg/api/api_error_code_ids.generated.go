@@ -10,6 +10,9 @@ const (
 	// ApiErrorCodeApprovalCapacityExceeded Approval authority exceeds the bounded
 	// decision capacity.
 	ApiErrorCodeApprovalCapacityExceeded ApiErrorCode = "approval_capacity_exceeded"
+	// ApiErrorCodeApprovalSetupFailed Approved filesystem setup could not be
+	// applied; nothing was allowed or run and the checkpoint remains pending.
+	ApiErrorCodeApprovalSetupFailed ApiErrorCode = "approval_setup_failed"
 	// ApiErrorCodeSourceViewNotFound The host does not retain this source view,
 	// presentation, or interest handle for the caller (never issued, expired,
 	// released, evicted, or issued before a restart); reopen it with the same
@@ -727,7 +730,7 @@ const (
 	// ApiErrorCodeScanNotFound scan id not found
 	ApiErrorCodeScanNotFound ApiErrorCode = "scan_not_found"
 	// ApiErrorCodeNoScannerAvailable no selected scanner can run a full pass for
-	// the project
+	// the project, or the selection can't be read
 	ApiErrorCodeNoScannerAvailable ApiErrorCode = "no_scanner_available"
 	// ApiErrorCodeInvalidEntry scanner catalog entry failed shape validation
 	ApiErrorCodeInvalidEntry ApiErrorCode = "invalid_entry"
@@ -858,6 +861,9 @@ const (
 	// ApiErrorCodeWorkflowVersionUnavailable the run's pinned workflow version is
 	// no longer in the catalog, live or sealed
 	ApiErrorCodeWorkflowVersionUnavailable ApiErrorCode = "workflow_version_unavailable"
+	// ApiErrorCodeWorkflowPhaseMissing the run is in a phase its workflow does not
+	// have
+	ApiErrorCodeWorkflowPhaseMissing ApiErrorCode = "workflow_phase_missing"
 	// ApiErrorCodeWorkflowRunNotFound workflow run id not found
 	ApiErrorCodeWorkflowRunNotFound ApiErrorCode = "workflow_run_not_found"
 	// ApiErrorCodeReportNotFound workflow run report PDF unavailable (not
@@ -1070,6 +1076,7 @@ const (
 
 var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeApprovalCapacityExceeded,
+	ApiErrorCodeApprovalSetupFailed,
 	ApiErrorCodeSourceViewNotFound,
 	ApiErrorCodeSourceViewRevisionChanged,
 	ApiErrorCodeSourceViewCapacity,
@@ -1373,6 +1380,7 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeWorkflowNotFound,
 	ApiErrorCodeWorkflowNotRunnable,
 	ApiErrorCodeWorkflowVersionUnavailable,
+	ApiErrorCodeWorkflowPhaseMissing,
 	ApiErrorCodeWorkflowRunNotFound,
 	ApiErrorCodeReportNotFound,
 	ApiErrorCodeManagedSecretRevoked,
@@ -2187,6 +2195,7 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeWorkflowReplacementTargetRequired,
 		ApiErrorCodeWorkflowNotRunnable,
 		ApiErrorCodeWorkflowVersionUnavailable,
+		ApiErrorCodeWorkflowPhaseMissing,
 		ApiErrorCodeManagedSecretRevoked,
 		ApiErrorCodeManagedSecretAgentUseExpired,
 		ApiErrorCodePresenceNotRequired,
@@ -2234,6 +2243,7 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeSourceRawNotImage:
 		return 415
 	case ApiErrorCodeApprovalCapacityExceeded,
+		ApiErrorCodeApprovalSetupFailed,
 		ApiErrorCodeRewindAnchorIneligible,
 		ApiErrorCodeRewindModeUnsupported,
 		ApiErrorCodeFeedbackResponseRequired,

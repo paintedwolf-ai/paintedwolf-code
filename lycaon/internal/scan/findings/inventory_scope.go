@@ -53,7 +53,6 @@ type InventoryScope struct {
 }
 
 func (s InventoryScope) PathReadable(rel string) bool {
-	rel = strings.TrimSpace(rel)
 	return rel == "" || s.Readable == nil || s.Readable(rel)
 }
 

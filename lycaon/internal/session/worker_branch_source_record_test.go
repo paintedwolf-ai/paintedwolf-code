@@ -262,7 +262,7 @@ func assertWorkerRoutingStable(t *testing.T, router *llm.StaticModelRouter, load
 }
 
 type pendingOutcomeQueue struct {
-	stubWorkerCycleLister
+	jobLister
 	pending []api.WorkerTask
 }
 

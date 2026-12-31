@@ -34,6 +34,8 @@ const (
 	SourceChanged  ErrorKind = "source_changed"
 	Interrupted    ErrorKind = "interrupted"
 	BudgetExceeded ErrorKind = "budget_exceeded"
+	// Filling is a project read whose facts are still being gathered.
+	Filling ErrorKind = "filling"
 	// AlreadyPublished is an operation that already has a receipt.
 	AlreadyPublished ErrorKind = "already_published"
 	// RecordsReadOnly is a write to a record relation or into the records
@@ -77,6 +79,7 @@ var allErrorKindValues = []ErrorKind{
 	SourceChanged,
 	Interrupted,
 	BudgetExceeded,
+	Filling,
 	AlreadyPublished,
 	RecordsReadOnly,
 	RecordsFilterRequired,
@@ -145,7 +148,7 @@ func ErrorKindStateUnverifiedValues() []ErrorKind {
 // known.
 func (v ErrorKind) IsStopped() bool {
 	switch v {
-	case ReadOnly, Unsupported, Syntax, UnknownObject, AttachRefused, Admission, Execution, UncommittedTransaction, Busy, SourceChanged, Interrupted, BudgetExceeded, RecordsHeld:
+	case ReadOnly, Unsupported, Syntax, UnknownObject, AttachRefused, Admission, Execution, UncommittedTransaction, Busy, SourceChanged, Interrupted, BudgetExceeded, RecordsHeld, Filling:
 		return true
 	}
 	return false
@@ -153,14 +156,14 @@ func (v ErrorKind) IsStopped() bool {
 
 // ErrorKindStoppedValues returns the stopped group in vocab order.
 func ErrorKindStoppedValues() []ErrorKind {
-	return []ErrorKind{ReadOnly, Unsupported, Syntax, UnknownObject, AttachRefused, Admission, Execution, UncommittedTransaction, Busy, SourceChanged, Interrupted, BudgetExceeded, RecordsHeld}
+	return []ErrorKind{ReadOnly, Unsupported, Syntax, UnknownObject, AttachRefused, Admission, Execution, UncommittedTransaction, Busy, SourceChanged, Interrupted, BudgetExceeded, RecordsHeld, Filling}
 }
 
 // IsUndecided reports whether the value is in the undecided group: The host
 // could not read or reach what the answer needs, so nothing was decided.
 func (v ErrorKind) IsUndecided() bool {
 	switch v {
-	case Recovery, Unreadable, Busy, SourceChanged, Interrupted, BudgetExceeded:
+	case Recovery, Unreadable, Busy, SourceChanged, Interrupted, BudgetExceeded, Filling:
 		return true
 	}
 	return false
@@ -168,5 +171,5 @@ func (v ErrorKind) IsUndecided() bool {
 
 // ErrorKindUndecidedValues returns the undecided group in vocab order.
 func ErrorKindUndecidedValues() []ErrorKind {
-	return []ErrorKind{Recovery, Unreadable, Busy, SourceChanged, Interrupted, BudgetExceeded}
+	return []ErrorKind{Recovery, Unreadable, Busy, SourceChanged, Interrupted, BudgetExceeded, Filling}
 }

@@ -2,6 +2,7 @@ package promptattach
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -31,5 +32,13 @@ func TestSubjectBindingNoticeEmptySources(t *testing.T) {
 	got := SubjectBindingNotice(nil)
 	if !strings.Contains(got, "user attachment(s)") || strings.Contains(got, ": .") {
 		t.Fatalf("empty notice = %q", got)
+	}
+}
+
+func TestDistinctSubjectNamesSurviveDeduplication(t *testing.T) {
+	names := []string{" notes", "notes", "notes ", "./@root/a\\b", "./@root/a/b"}
+	input := append(slices.Clone(names), " ", "notes", " notes", "notes ")
+	if got := uniqueDisplayNames(input); !slices.Equal(got, names) {
+		t.Fatalf("subjects %q, want %q", got, names)
 	}
 }

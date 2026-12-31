@@ -17,6 +17,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -40,6 +41,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerroster"
 	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -141,10 +143,6 @@ func (l overlayPendingSessionLister) ListPendingOverlayPromote(_ context.Context
 		}
 	}
 	return out, nil
-}
-
-func (l overlayPendingSessionLister) ListLiveOverlaysForSession(ctx context.Context, sessionID string) ([]api.WorkerTask, error) {
-	return l.ListPendingOverlayPromote(ctx, sessionID)
 }
 
 // =============================================================================
@@ -367,21 +365,25 @@ func overlayNewDispositionHarness(t *testing.T, initialFiles map[string][]byte) 
 	records := workerrecords.New(f.sqlDB)
 	decisions := sessiondecisions.NewSQL(f.sqlDB)
 	ops := &workerops.Service{
-		Reader:     workerops.Reader{Records: records, Jobs: f.svcs.Queue.reads, Decisions: decisions},
-		Agents:     prompts.AgentMutationCapable,
+		Reader:           workerops.Reader{Records: records, Jobs: f.svcs.Queue.reads, Decisions: decisions},
+		Agents:           prompts.AgentMutationCapable,
 		ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
 	}
 	f.merge.Names = records
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "RegisterWorkerTools", RegisterWorkerTools(reg, WorkerToolDeps{
-		Ops: ops, Queue: f.svcs.Queue, Tasks: f.svcs.Queue.reads, Plan: plantest.New(t, plantest.Deps(records)),
+		Ops: ops, Queue: f.svcs.Queue, Tasks: f.svcs.Queue.reads, Plan: plantest.New(t, plantest.Deps(records)), ComposePrompt: testComposePrompt,
 	}))
 	testutil.FailErr(t, "RegisterOverlayTools", RegisterOverlayTools(reg, OverlayToolDeps{
 		Merge: f.merge, Results: ops,
 	}))
+	mgr := workspace.NewManager(filepath.Join(f.dataDir, "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+	f.svcs.Queue.Branches.SetWorkerWorkspaceManager(mgr)
+	coord, err := mgr.CheckpointCoordinator()
+	testutil.FailErr(t, "open checkpoint coordinator", err)
 	return &overlayDispositionHarness{
 		overlaySQLFixture: f,
-		checkpoints:       openRecoveryCheckpointStore(t, f.svcs.Queue.Branches),
+		checkpoints:       coord.CheckpointStore(),
 		rootID:            rootID,
 		records:           records,
 		decisions:         decisions,
@@ -447,10 +449,10 @@ func (h *overlayDispositionHarness) createWorkerAndRound(
 
 	if scopeMode == string(api.TaskScopeModeWrite) && len(branchEdits) > 0 {
 		testutil.FailErr(t, "publish result", h.checkpoints.PublishComposedManifest(ctx, checkpoint.Manifest{
-			CheckpointID: "chk-" + jobID, WorkerID: jobID, TaskID: jobID, ProjectID: testdbseed.DefaultProjectID,
+			CheckpointID: "chk-" + jobID, FormatVersion: checkpoint.FormatVersion, WorkerID: jobID, TaskID: jobID, ProjectID: testdbseed.DefaultProjectID,
 		}, nil))
 		comp, err := h.svcs.Queue.store.CompleteJob(
-			ctx, jobID, api.WorkerResult{Status: "complete", Summary: "done " + jobID},
+			ctx, deliveryPending, jobID, api.WorkerResult{Status: "complete", Summary: "done " + jobID},
 			claimed.ClaimToken, api.WorkerMergeStatusPending, "", "chk-"+jobID, "",
 		)
 		testutil.FailErr(t, "CompleteJob "+jobID, err)
@@ -736,13 +738,20 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 		}
 		handleToJob := map[string]string{"r-plan-1": "overlay-plan-1", "r-plan-2": "overlay-plan-2"}
 		latest := map[string]overlayplan.LatestResult{
-			"overlay-plan-1": {Worker: "w-one", Handle: "r-plan-1"},
-			"overlay-plan-2": {Worker: "w-two", Handle: "r-plan-2"},
+			"overlay-plan-1": {Worker: "w-one", Handle: "r-plan-1", CanPromote: true},
+			"overlay-plan-2": {Worker: "w-two", Handle: "r-plan-2", CanPromote: true},
 		}
-		plan := overlayplan.Build(f.parent, []api.WorkerTask{*t1, *t2}, func(_, jobID string) (overlayplan.PreviewSnapshot, bool) {
-			snap, ok := previews[jobID]
-			return snap, ok
-		}, latest)
+		plan, err := overlayplan.Build(f.parent, []api.WorkerTask{*t1, *t2}, overlayplan.Inputs{
+			Latest: latest,
+			ResultFiles: func(task api.WorkerTask) (overlayplan.ResultFiles, error) {
+				return f.merge.ResultFiles(ctx, &task)
+			},
+			Preview: func(_, jobID string) (overlayplan.PreviewSnapshot, bool) {
+				snap, ok := previews[jobID]
+				return snap, ok
+			},
+		})
+		testutil.FailErr(t, "build overlay plan", err)
 		if plan.PendingCount != 2 || len(plan.PromoteSequence) != 2 {
 			t.Fatalf("disjoint overlay_merge_plan = %+v, want 2 pending in promote_sequence", plan)
 		}
@@ -807,13 +816,20 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 		}
 		handleToJob := map[string]string{"r-ov-1": "overlay-ov-1", "r-ov-2": "overlay-ov-2"}
 		latest := map[string]overlayplan.LatestResult{
-			"overlay-ov-1": {Worker: "w-ov-1", Handle: "r-ov-1"},
-			"overlay-ov-2": {Worker: "w-ov-2", Handle: "r-ov-2"},
+			"overlay-ov-1": {Worker: "w-ov-1", Handle: "r-ov-1", CanPromote: true},
+			"overlay-ov-2": {Worker: "w-ov-2", Handle: "r-ov-2", CanPromote: true},
 		}
-		plan := overlayplan.Build(f.parent, []api.WorkerTask{*t1, *t2}, func(_, jobID string) (overlayplan.PreviewSnapshot, bool) {
-			snap, ok := previews[jobID]
-			return snap, ok
-		}, latest)
+		plan, err := overlayplan.Build(f.parent, []api.WorkerTask{*t1, *t2}, overlayplan.Inputs{
+			Latest: latest,
+			ResultFiles: func(task api.WorkerTask) (overlayplan.ResultFiles, error) {
+				return f.merge.ResultFiles(ctx, &task)
+			},
+			Preview: func(_, jobID string) (overlayplan.PreviewSnapshot, bool) {
+				snap, ok := previews[jobID]
+				return snap, ok
+			},
+		})
+		testutil.FailErr(t, "build overlay plan", err)
 		if plan.PendingCount != 2 || len(plan.PromoteSequence) != 2 {
 			t.Fatalf("overlapping overlay_merge_plan = %+v, want 2 pending in promote_sequence", plan)
 		}
@@ -940,12 +956,15 @@ func TestSupersededPhaseWorkerKeepsChangesDecidable(t *testing.T) {
 					t.Fatal("SetWorkerWorkspace returned false")
 				}
 				overlayWriteFiles(t, branch, map[string][]byte{"main.go": []byte(editedMain)})
+				testutil.FailErr(t, "publish result", h.checkpoints.PublishComposedManifest(ctx, checkpoint.Manifest{
+					CheckpointID: "chk-" + jobID, FormatVersion: checkpoint.FormatVersion, WorkerID: jobID, TaskID: jobID, ProjectID: testdbseed.DefaultProjectID,
+				}, nil))
 				claimed.WorkspaceRoot = branch
 				claimed.WorkspaceBaselinePath = baseline
 
 				settleWithChanges := func() {
 					comp, err := h.svcs.Queue.store.CompleteJob(
-						ctx, jobID, api.WorkerResult{Status: "complete", Summary: "edited main.go"},
+						ctx, deliveryPending, jobID, api.WorkerResult{Status: "complete", Summary: "edited main.go"},
 						claimed.ClaimToken, api.WorkerMergeStatusPending, "", "chk-"+jobID, "",
 					)
 					testutil.FailErr(t, "CompleteJob", err)

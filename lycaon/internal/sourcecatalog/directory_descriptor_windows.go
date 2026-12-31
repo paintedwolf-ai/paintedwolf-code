@@ -66,3 +66,8 @@ func directoryStampOf(info os.FileInfo) DirectoryStamp {
 	}
 	return stamp
 }
+
+func fileStampOf(info os.FileInfo) declindex.FileStamp {
+	stamp := directoryStampOf(info)
+	return declindex.FileStamp{Modified: stamp.Modified, Changed: stamp.Changed}
+}

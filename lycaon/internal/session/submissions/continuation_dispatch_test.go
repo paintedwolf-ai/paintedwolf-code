@@ -24,7 +24,7 @@ func TestPromptWorkerContinuationUsesHostSignal(t *testing.T) {
 	var seen []promptinput.Input
 	svc := New(st.Sessions, st.Submissions, st.People, queue.New(), lifecycle.New(st.Sessions),
 		nil, nil, nil, &submissionstate.Service{}, &promptstate.MutexRegistry{},
-		func(_ context.Context, _ string, in promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
+		func(_ context.Context, _ lifecycle.Turn, _ string, in promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
 			defer lock.Unlock()
 			seen = append(seen, in)
 			return &promptresult.Result{MessageID: "m1"}, nil

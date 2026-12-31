@@ -389,7 +389,10 @@ func (m *Asks) Guard(sessionID string) *sync.Mutex {
 	guard, _ := m.guards.LoadOrStore(sessionID, &sync.Mutex{})
 	return guard.(*sync.Mutex)
 }
-func (m *Asks) ForgetSession(sessionID string) { m.guards.Delete(sessionID) }
+func (m *Asks) ForgetSession(sessionID string) {
+	m.guards.Delete(sessionID)
+	m.Cards.answered.forget(sessionID)
+}
 func (m *Asks) treeRoot(ctx context.Context, sessionID string) string {
 	sessionID = strings.TrimSpace(sessionID)
 	if m.RootSessionID != nil {

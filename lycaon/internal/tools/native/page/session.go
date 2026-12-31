@@ -187,7 +187,7 @@ func OpenHandler(pool *browser.Pool, pages *pagesession.Registry, bg *bgprocess.
 			}
 		}
 		payload, _ := literaljson.Marshal(OpenResult{SourceArtifact: artifact,
-			ID: entry.ID, DocumentVersion: loader, FinalURL: entry.TargetURL, RoutesActive: len(in.Routes),
+			ID: entry.ID, DocumentVersion: loader, FinalURL: entry.Held.CurrentURL(), RoutesActive: len(in.Routes),
 			LivePages: pages.List(tctx.Identity.SessionID), MaxPages: pages.MaxPages(),
 		})
 		return string(payload), nil

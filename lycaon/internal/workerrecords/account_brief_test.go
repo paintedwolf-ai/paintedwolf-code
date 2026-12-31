@@ -38,17 +38,17 @@ func TestAccountJobsTxSetBriefAndOperationLookup(t *testing.T) {
 		t.Fatalf("charter = %+v, stored %+v, want %+v", updated.Charter, stored.Charter, charter)
 	}
 
-	_, _, ok, err := f.store.Operation(t.Context(), f.coord, "never-used")
+	_, _, ok, err := f.store.Operation(t.Context(), f.coord, workerrecords.Op{ID: "never-used"})
 	testutil.FailErr(t, "missing operation", err)
 	if ok {
 		t.Fatal("unexpected receipt for unused operation")
 	}
-	kind, raw, ok, err := f.store.Operation(t.Context(), f.coord, "brief-1")
+	kind, raw, ok, err := f.store.Operation(t.Context(), f.coord, workerrecords.Op{ID: "brief-1"})
 	testutil.FailErr(t, "lookup operation", err)
 	if !ok || kind != "set_charter" || len(raw) == 0 {
 		t.Fatalf("operation lookup = (%q, %s, %v)", kind, string(raw), ok)
 	}
-	_, _, _, err = f.store.Operation(t.Context(), f.other, "brief-1")
+	_, _, _, err = f.store.Operation(t.Context(), f.other, workerrecords.Op{ID: "brief-1"})
 	wantErr(t, "foreign session operation lookup", err, workerrecords.ErrOperationConflict)
 }
 

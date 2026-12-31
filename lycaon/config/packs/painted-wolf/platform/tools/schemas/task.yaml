@@ -115,7 +115,7 @@ schema:
             attachments. They change no access, verification or promotion.
         base_overlay_id:
           type: string
-          description: "Start from this unlanded write result."
+          description: "Write scope only. Start from this unlanded write result. For read scope use review_of."
   anyOf:
     - required: [brief]
     - required: [workflow_work_id]

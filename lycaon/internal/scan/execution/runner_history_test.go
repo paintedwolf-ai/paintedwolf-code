@@ -13,7 +13,7 @@ import (
 )
 
 func (r *Runner) recordFindingHistory(ctx context.Context, job *api.CodeScan) {
-	r.recordFindingHistoryWithBase(ctx, job, nil)
+	r.recordFindingHistoryWithBase(ctx, job, nil, nil)
 }
 
 func TestRunnerRecordsFirstObservationEvenWhenBaseContainsFinding(t *testing.T) {

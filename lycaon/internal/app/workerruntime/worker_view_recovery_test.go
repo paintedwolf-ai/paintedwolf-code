@@ -174,6 +174,9 @@ func TestFailedPromotionKeepsCheckpointForRepairAcrossRestart(t *testing.T) {
 				if !slices.ContainsFunc(claims, func(c recovery.RetentionClaim) bool { return c.Kind == recovery.ClaimPromotion }) {
 					t.Fatalf("promotion claim gone after failure: %+v", claims)
 				}
+				if _, landed, err := checkpointStore(f).LoadPromotionRecord("tx-cp-A"); err != nil || landed {
+					t.Fatalf("failed promotion recorded a landing: landed=%v err=%v", landed, err)
+				}
 				raw, err := os.ReadFile(filepath.Join(f.project, "app.txt"))
 				testutil.FailErr(t, "read target", err)
 				if string(raw) != "trunk\n" {
@@ -187,6 +190,10 @@ func TestFailedPromotionKeepsCheckpointForRepairAcrossRestart(t *testing.T) {
 				testutil.FailErr(t, "retry promotion", err)
 				testutil.FailErr(t, "commit retry", retry.Commit())
 				testutil.FailErr(t, "settle retry", engine.Recovery.SettleStackedPromotion("cp-A"))
+				rec, landed, err := checkpointStore(f).LoadPromotionRecord("tx-cp-A")
+				if err != nil || !landed || rec.State != checkpoint.PromotionStateApplied {
+					t.Fatalf("retry did not land: record=%+v landed=%v err=%v", rec, landed, err)
+				}
 				raw, err = os.ReadFile(filepath.Join(f.project, "app.txt"))
 				testutil.FailErr(t, "read landed target", err)
 				if string(raw) != "checkpoint-A\n" {
@@ -266,7 +273,7 @@ func TestRestartWithUnresolvedConnectionRetainsDataAndRetries(t *testing.T) {
 	if claims := unresolvedClaims(t, engine, task.ID); len(claims) != 1 {
 		t.Fatalf("unresolved custody claims %+v", claims)
 	}
-	if !workspace.BranchTreePresent(task.WorkspaceRoot) {
+	if present, readErr := workspace.BranchTreePresent(task.WorkspaceRoot); readErr != nil || !present {
 		t.Fatal("an unresolved branch must not be marked for rebuild")
 	}
 	fenced, ok := engine.Tasks.Get(task.ID)

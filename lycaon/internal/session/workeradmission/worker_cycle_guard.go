@@ -15,10 +15,8 @@ import (
 
 // WorkerCycleGuardDeps wires in-flight worker checks for coordinator task().
 type WorkerCycleGuardDeps struct {
-	Workers         workeroutcomes.CycleLedger
-	MaxWorkers      func(ctx context.Context, sessionID string) int
-	MaxReadWorkers  func(ctx context.Context, sessionID string) int
-	MaxWriteWorkers func(ctx context.Context, sessionID string) int
+	Workers workeroutcomes.CycleLedger
+	Limits  func(ctx context.Context, sessionID string) (workflowfacts.ParallelTaskLimits, error)
 	// PendingObligations names the phase work that has to settle before dispatch.
 	PendingObligations func(ctx context.Context, sessionID string) (workflowfacts.PendingObligations, error)
 	// RepoKnownEmpty reports whether the session workspace is empty.
@@ -57,7 +55,10 @@ func ObserveTaskDispatch(
 		}
 	}
 	agentType, scope := identity.AgentType, identity.Scope
-	caps := parallelTaskCaps(ctx, deps, sess)
+	caps, err := parallelTaskCaps(ctx, deps, sess)
+	if err != nil {
+		return err
+	}
 	publishTaskScopeFacts(gc, scope, caps, agentType)
 	gc.Workers.ProfileMutationCapable = identity.MutationCapable
 	publishRepoEmptyReadOnlyFacts(ctx, deps, sess, agentType, gc)
@@ -69,9 +70,7 @@ func ObserveTaskDispatch(
 		observeCoordinatorTaskScope(gc, policycode.RepoEmptyReadOnlyWorker.String(), scope, nil, caps, agentType, "")
 		return nil
 	}
-	if rejection, vErr := ValidateStackedBase(ctx, deps.Workers, sess.ID, sess.WorkspacePath, scope); vErr != nil {
-		return vErr
-	} else if rejection.Code != "" {
+	if _, rejection := identity.JobScope(sess.ID); rejection != nil {
 		data := map[string]any{
 			"scope_mode":  string(scope.Normalized().Mode),
 			"scope_paths": scope.Normalized().Paths,
@@ -82,11 +81,11 @@ func ObserveTaskDispatch(
 		for k, v := range rejection.Data {
 			data[k] = v
 		}
-		publishOverlayBaseFacts(gc, scope, rejection.Code)
-		gc.PutRejectData(rejection.Code, data)
+		publishOverlayBaseFacts(gc, rejection.Code)
+		gc.PutRejectData(rejection.Code.String(), data)
 		return nil
 	}
-	publishOverlayBaseFacts(gc, scope, "")
+	publishOverlayBaseFacts(gc, policycode.Code{})
 	reading, err := workeroutcomes.ReadParent(ctx, workeroutcomes.ReadParentRequest{
 		ProjectID:            sess.ProjectID,
 		CoordinatorSessionID: sess.ID,
@@ -149,20 +148,10 @@ func publishTaskScopeFacts(gc *oar.GuardContext, scope api.TaskScope, caps Paral
 	gc.Workers.BaseOverlayID = strings.TrimSpace(n.BaseOverlayID)
 }
 
-func publishOverlayBaseFacts(gc *oar.GuardContext, scope api.TaskScope, code string) {
+func publishOverlayBaseFacts(gc *oar.GuardContext, code policycode.Code) {
 	gc.Workers.BaseOverlayChecked = true
-	gc.Workers.BaseOverlayID = strings.TrimSpace(scope.Normalized().BaseOverlayID)
-	switch code {
-	case "":
-		gc.Workers.BaseOverlayResolves = gc.Workers.BaseOverlayID != ""
-		gc.Workers.BaseOverlayPending = gc.Workers.BaseOverlayID != ""
-	case policycode.OverlayBaseMissing.String():
-		gc.Workers.BaseOverlayResolves = false
-		gc.Workers.BaseOverlayPending = false
-	case policycode.OverlayBaseNotPending.String():
-		gc.Workers.BaseOverlayResolves = true
-		gc.Workers.BaseOverlayPending = false
-	}
+	gc.Workers.BaseOverlayResolves = gc.Workers.BaseOverlayID != "" && code != policycode.OverlayBaseMissing
+	gc.Workers.BaseOverlayPending = gc.Workers.BaseOverlayID != "" && code.IsZero()
 }
 
 // observeCoordinatorTaskScope publishes one task rejection.
@@ -203,18 +192,13 @@ func observeCoordinatorTaskScope(
 	gc.PutRejectData(code, data)
 }
 
-func parallelTaskCaps(ctx context.Context, deps WorkerCycleGuardDeps, sess *api.Session) ParallelTaskCaps {
-	maxTotal := 0
-	maxRead := 0
-	maxWrite := 0
-	if deps.MaxWorkers != nil && sess != nil {
-		maxTotal = deps.MaxWorkers(ctx, sess.ID)
+func parallelTaskCaps(ctx context.Context, deps WorkerCycleGuardDeps, sess *api.Session) (ParallelTaskCaps, error) {
+	var limits workflowfacts.ParallelTaskLimits
+	if deps.Limits != nil && sess != nil {
+		var err error
+		if limits, err = deps.Limits(ctx, sess.ID); err != nil {
+			return ParallelTaskCaps{}, err
+		}
 	}
-	if deps.MaxReadWorkers != nil && sess != nil {
-		maxRead = deps.MaxReadWorkers(ctx, sess.ID)
-	}
-	if deps.MaxWriteWorkers != nil && sess != nil {
-		maxWrite = deps.MaxWriteWorkers(ctx, sess.ID)
-	}
-	return ResolveParallelTaskCaps(maxTotal, maxRead, maxWrite)
+	return ResolveParallelTaskCaps(limits.Total, limits.Read, limits.Write), nil
 }

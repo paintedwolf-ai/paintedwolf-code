@@ -3,6 +3,7 @@
 package textutil
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -202,7 +203,11 @@ func TestSortMergePreservesEndpointAndIndependentCloseFailure(t *testing.T) {
 				reader.failure = errors.New("spill reader close failed")
 			}
 			before := inv.ports.Memory.InUse()
-			err = (&sorter{inv: inv}).mergeRuns([]SpillRun{mergeCloseRun{reader: reader}}, func(record []byte) error { _, failure := output.Write(record); return failure })
+			merge := NewExternalSort(t.Context(), SortResources{Memory: inv.ports.Memory, Limit: inv.limit}, SortValues[[]byte]{
+				Compare: func(a, b []byte) (int, error) { return bytes.Compare(a, b), nil },
+				Decode:  func(record []byte) ([]byte, error) { return record, nil },
+			})
+			err = merge.mergeRuns([]SpillRun{mergeCloseRun{reader: reader}}, func(record, _ []byte) error { _, failure := output.Write(record); return failure })
 			if !errors.Is(err, commandprogram.ErrConsumerClosed) || (failedClose && !errors.Is(err, reader.failure)) || reader.closes != 1 || inv.ports.Memory.InUse() != before {
 				t.Fatalf("cause=%v closes=%d memory=%+v", err, reader.closes, inv.ports.Memory.InUse())
 			}
@@ -216,5 +221,59 @@ func TestSortMergePreservesEndpointAndIndependentCloseFailure(t *testing.T) {
 				t.Fatalf("close failed=%t result=%+v", failedClose, result)
 			}
 		})
+	}
+}
+
+func TestExternalSortAccountsScratchAndClearsChunks(t *testing.T) {
+	t.Parallel()
+	mem, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 4096, State: 4096})
+	testutil.FailErr(t, "program memory", err)
+	spills := &Spills{}
+	defer func() { _ = spills.Close() }()
+
+	// Refuses cleanly when working memory is already at its limit before Add.
+	releaseAll, err := mem.Reserve(t.Context(), 4096)
+	testutil.FailErr(t, "fill memory", err)
+	atLimit := NewExternalSort(t.Context(), SortResources{
+		Memory: mem,
+		Limit:  func(string) int64 { return 4096 },
+	}, SortValues[string]{
+		Compare: func(a, b string) (int, error) { return strings.Compare(a, b), nil },
+		Size:    func(s string) int64 { return int64(len(s)) },
+	})
+	if err := atLimit.Add("alpha"); err == nil {
+		t.Fatal("Add succeeded with zero free working memory")
+	}
+	atLimit.Close()
+	releaseAll()
+	if mem.InUse().Working != 0 {
+		t.Fatalf("leaked working memory after refused Add: %d", mem.InUse().Working)
+	}
+
+	// Chunks of decreasing size clear their slices and return all accounted bytes.
+	sorter := NewExternalSort(t.Context(), SortResources{
+		Memory: mem,
+		Limit:  func(string) int64 { return 2048 },
+	}, SortValues[string]{
+		Compare: func(a, b string) (int, error) { return strings.Compare(a, b), nil },
+		Size:    func(s string) int64 { return int64(len(s)) },
+	})
+	for _, s := range []string{"delta", "charlie", "bravo", "alpha"} {
+		testutil.FailErr(t, "add", sorter.Add(s))
+	}
+	if mem.InUse().Working <= 0 {
+		t.Fatalf("expected positive working memory accounting for chunk+scratch, got %d", mem.InUse().Working)
+	}
+	var got []string
+	testutil.FailErr(t, "visit", sorter.Visit(func(v string) error {
+		got = append(got, v)
+		return nil
+	}))
+	if !slices.Equal(got, []string{"alpha", "bravo", "charlie", "delta"}) {
+		t.Fatalf("sorted = %v, want [alpha bravo charlie delta]", got)
+	}
+	sorter.Close()
+	if len(sorter.chunk) != 0 || cap(sorter.chunk) != 0 || mem.InUse().Working != 0 {
+		t.Fatalf("Close left chunk len=%d cap=%d inUse=%d", len(sorter.chunk), cap(sorter.chunk), mem.InUse().Working)
 	}
 }

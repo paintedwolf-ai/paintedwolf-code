@@ -8961,7 +8961,7 @@ type SearchIssue struct {
 	Limit    int               `json:"limit,omitempty"`
 	// Affected-item count for reasons that carry one (files_skipped, catalog_warming, catalog_incomplete, catalog_bounded, index_warming, symbol_budget, and result_limit from the symbol leg)
 	Count int `json:"count,omitempty"`
-	// Underlying failure for executor_error
+	// Underlying failure for executor_error; for files_skipped, up to 20 of the skipped files with what is wrong with each
 	Message string `json:"message,omitempty"`
 }
 
@@ -9358,11 +9358,13 @@ type SecurityFullPass struct {
 	AssessmentID string    `json:"assessment_id"`
 	RequestedAt  time.Time `json:"requested_at"`
 	// When the members were dispatched together; absent while any member waits.
-	StartedAt      *time.Time               `json:"started_at,omitempty"`
-	CompletedAt    *time.Time               `json:"completed_at,omitempty"`
-	CoverageStatus ScanCoverageStatus       `json:"coverage_status,omitempty"`
-	Trigger        ScanTrigger              `json:"trigger,omitempty"`
-	Members        []SecurityFullPassMember `json:"members"`
+	StartedAt      *time.Time         `json:"started_at,omitempty"`
+	CompletedAt    *time.Time         `json:"completed_at,omitempty"`
+	CoverageStatus ScanCoverageStatus `json:"coverage_status,omitempty"`
+	Trigger        ScanTrigger        `json:"trigger,omitempty"`
+	// Set when this folder's scanner selection could not be read at pass admission, so the pass ran with the scanners selected before.
+	SelectionUnread string                   `json:"selection_unread_reason,omitempty"`
+	Members         []SecurityFullPassMember `json:"members"`
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.
@@ -9384,12 +9386,14 @@ type SecurityFullPassMember struct {
 
 // SecurityOverview What the Security stage states above its findings: what change is measured against, whether a full pass exists, and what is running now.
 type SecurityOverview struct {
-	ProjectID               string                 `json:"project_id"`
-	Enabled                 bool                   `json:"enabled"`
-	Coverage                ScanCoverageStatus     `json:"coverage_status,omitempty"`
-	Baseline                *SecurityBaseline      `json:"baseline,omitempty"`
-	LastFull                *SecurityFullPass      `json:"last_full,omitempty"`
-	Running                 *SecurityFullPass      `json:"running,omitempty"`
+	ProjectID string             `json:"project_id"`
+	Enabled   bool               `json:"enabled"`
+	Coverage  ScanCoverageStatus `json:"coverage_status,omitempty"`
+	Baseline  *SecurityBaseline  `json:"baseline,omitempty"`
+	LastFull  *SecurityFullPass  `json:"last_full,omitempty"`
+	Running   *SecurityFullPass  `json:"running,omitempty"`
+	// Set while the project's scanner selection can't be read, with the file and its fault. scanners then holds the last selection that was read, which goes on; none are added or retired.
+	SelectionUnread         string                 `json:"selection_unread_reason,omitempty"`
 	Scanners                []SecurityScannerState `json:"scanners"`
 	IntroducedSinceBaseline int                    `json:"introduced_since_baseline"`
 	FixedSinceBaseline      int                    `json:"fixed_since_baseline"`
@@ -10384,7 +10388,7 @@ type SourceContributor struct {
 	WorkerID   string `json:"worker_id,omitempty"`
 }
 
-// SourceDefinitionCandidate One AST-confirmed declaration. Mentions never appear here.
+// SourceDefinitionCandidate One declaration. Mentions never appear here.
 type SourceDefinitionCandidate struct {
 	RootID string `json:"root_id"`
 	// Root-relative path of the declaring file
@@ -10396,23 +10400,26 @@ type SourceDefinitionCandidate struct {
 	Snippet string `json:"snippet"`
 }
 
-// SourceDefinitionRequest Resolve declarations for one identifier under the active root. Den
-// sends the word under the caret; the host narrows whole-word search
-// hits to AST-confirmed declarations. Empty symbol is a client no-op.
+// SourceDefinitionRequest The name at a place in a file. Its unsaved text counts when the file is
+// open. Without a line the answer is every declaration with
+// that name.
 type SourceDefinitionRequest struct {
-	// Walk dependency, build and nested checkout directories on demand for this request. Omitted means false.
+	// Also look for declarations with this name in dependency, build and nested checkout directories. Omitted means false.
 	IncludeDependencies bool `json:"include_dependencies,omitempty"`
-	// Pin resolution to one attached root (active root)
+	// Attached root of the file (active root)
 	RootID string `json:"root_id,omitempty"`
-	// Root-relative path of the buffer that issued the request
+	// Root-relative path of the file that holds the name
 	Path string `json:"path"`
-	// Identifier under the caret (client word grab)
+	// The name as the file spells it
 	Symbol string `json:"symbol"`
-	// 1-based caret line (ranking origin; optional)
+	// 1-based line of the name
 	Line int `json:"line,omitempty"`
+	// 1-based column of the name's first character, in UTF-16 units. Omitted takes the first occurrence on the line.
+	Column int `json:"column,omitempty"`
 }
 
-// SourceDefinitionResponse Ranked declaration candidates for go-to-definition. Zero candidates
+// SourceDefinitionResponse The declarations the name refers to. When the source does not decide
+// that, every declaration with the name, nearest first. Zero candidates
 // is a successful answer. truncated is true when caps, incomplete discovery,
 // read failures, or unavailable roots prevent an exhaustive lookup.
 type SourceDefinitionResponse struct {
@@ -11985,18 +11992,18 @@ type SyncEditorDocumentRequest struct {
 
 // TaskScope Job metadata describing one worker dispatch. Paths are optional focus
 // guidance and never an access, mutation, or promotion boundary.
-// BaseOverlayID, when set, declares this dispatch as a stacked overlay
-// based on another pending write overlay rather than primary. Stacked
-// overlays rebase when their parent is promoted, and are orphaned when
-// their parent is rejected.
+// A stacked overlay starts from another worker's pending changes.
+// It rebases when its parent lands and becomes orphaned when its
+// parent is rejected.
 type TaskScope struct {
 	Mode TaskScopeMode `json:"mode,omitempty"`
 	// Optional repo-relative focus globs
 	Paths []string `json:"paths,omitempty"`
-	// Optional. Names the parent write overlay this dispatch stacks on.
-	// Empty means "based on primary." Must be a non-terminal overlay
-	// (pending, applying, rebasing) on the same parent session, else
-	// spawn rejects with OVERLAY_BASE_MISSING or OVERLAY_BASE_NOT_PENDING.
+	// On a stored task, the job ID of the parent write overlay.
+	// An empty value selects the primary workspace. To stack a new task,
+	// pass the parent round's result_handle in the task tool's scope.
+	// The result must belong to this session and its merge must still
+	// be in flight.
 	BaseOverlayID string `json:"base_overlay_id,omitempty"`
 }
 
@@ -12207,10 +12214,15 @@ type ToolResult struct {
 	// Text changes the call made, one per file, from the text before its first write to the text after its last, in the order the files were first written.
 	FileEdits []FileEditSnapshot `json:"file_edits,omitempty"`
 	// Further text changes the call made that file_edits does not hold because the result reached its bound. Source history holds them.
-	FileEditsOmitted   int                     `json:"file_edits_omitted,omitempty"`
-	OverlayPromotion   *OverlayPromotion       `json:"overlay_promotion,omitempty"`
-	Visual             *VisualArtifact         `json:"visual,omitempty"`
+	FileEditsOmitted int               `json:"file_edits_omitted,omitempty"`
+	OverlayPromotion *OverlayPromotion `json:"overlay_promotion,omitempty"`
+	Visual           *VisualArtifact   `json:"visual,omitempty"`
+	// The newest decision on the call.
 	CheckpointDecision *CheckpointDecisionMeta `json:"checkpoint_decision,omitempty"`
+	// True when checkpoint_decision came after the decision the result was recorded with, or after a result recorded without one. The model reads every further decision in its own person_decision message.
+	FurtherDecision bool `json:"further_decision,omitempty"`
+	// With further_decision, the decision the result was recorded with.
+	RecordedDecision *CheckpointDecisionMeta `json:"recorded_decision,omitempty"`
 	// Bounded exceptional external-access detail for this tool result when the host recorded mediated endpoints, local-socket authority, direct IP, or detection citations on the action.
 	ExternalAccess *ExternalAccess `json:"external_access,omitempty"`
 	// Resolved skill behind a skills_read activation. The host stamps every field from the same catalog entry the activation envelope was rendered from, so the skill chicklet never parses that envelope's prose.
@@ -13641,7 +13653,9 @@ type WorkflowEvent struct {
 	// applies the run from the stream rather than a refetch that races the
 	// `message` rows naming it. Absent on events that are not a run
 	// transition (persisted manifest, gate pending).
-	Run               *WorkflowRun          `json:"run,omitempty"`
+	Run *WorkflowRun `json:"run,omitempty"`
+	// The record of `workflow_run_id` cannot be read, so the event carries no run. What a client knows of the run is its last known state; an event with the run follows once it can be read.
+	RunUnread         bool                  `json:"run_unread,omitempty"`
 	PreviousPhase     string                `json:"previous_phase,omitempty"`
 	Phase             string                `json:"phase,omitempty"`
 	Status            string                `json:"status,omitempty"`
@@ -13836,7 +13850,9 @@ type WorkflowRunUi struct {
 	// Host-authorized document download after the workflow stored its enabled report and reached a terminal state: an accepted report completes the run, and one the host did not accept fails it with `REPORT_NOT_ACCEPTED`.
 	ReportAvailable bool `json:"report_available,omitempty"`
 	// The current phase is the workflow's last. A run rests here with status still "running" until the next advance finds no target, so a client that paints activity from the phase label must stop when this is true.
-	PhaseTerminal   bool             `json:"phase_terminal,omitempty"`
+	PhaseTerminal bool `json:"phase_terminal,omitempty"`
+	// The run waits because this part of its data cannot be read: its own state or its workers. Absent once a read works again. The run can be canceled meanwhile.
+	WaitsForUnread  string           `json:"waits_for_unread,omitempty"`
 	PlanRevisionAt  *time.Time       `json:"plan_revision_at,omitempty"`
 	PendingFeedback *PendingFeedback `json:"pending_feedback,omitempty"`
 	// Human-actor choice leaves on the current phase (manifest order). Coordinator-only edges are omitted. armed reflects optional when: readiness.

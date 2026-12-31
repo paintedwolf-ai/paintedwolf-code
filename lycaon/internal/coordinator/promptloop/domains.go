@@ -136,8 +136,8 @@ type ToolsDeps struct {
 	CompactToolWire             func(ctx context.Context, sess *api.Session, toolName, content string, opts compaction.CompactToolWireOpts) (string, *api.CompactedChunkMeta)
 	HeldCalls                   HeldCallRunner
 	HeldCallBudget              time.Duration
-	CommitProgramObservation    func(ctx context.Context, sessionID, tool string, receipt *api.CommandProgramReceipt, content string) (string, error)
-	CommitEvidenceToolResult    func(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, content, artifactID string) (handle string, patchedContent string, err error)
+	CommitProgramObservation    func(ctx context.Context, sessionID, tool string, receipt *api.CommandProgramReceipt, content string, check evidence.DeliveryCheck) (string, error)
+	CommitEvidenceToolResult    func(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, content, artifactID string, check evidence.DeliveryCheck) (handle string, patchedContent string, err error)
 	RecordSourceRunEvidence     func(ctx context.Context, sessionID string, sess *api.Session, toolName string, run tools.SourceRunCapture)
 	// PolicyCode resolves a code carried by identifier against the policy rows
 	// of the session's catalog, including pack and project rows. Required.
@@ -220,8 +220,8 @@ type NudgesDeps struct {
 }
 
 type ControlDeps struct {
-	HumanApprovalAwaiting       func(ctx context.Context, sessionID string) bool
-	HostObligationHeld          func(ctx context.Context, sessionID string) bool
+	HumanApprovalAwaiting       func(ctx context.Context, sessionID string) (bool, error)
+	HostObligationHeld          func(ctx context.Context, sessionID string) (bool, error)
 	ParkBlockedLiveCommands     func(ctx context.Context, sessionID string) bool
 	AssertRunnable              func(ctx context.Context, sessionID string) error
 	WorkerGracefulCancelPending func(ctx context.Context, sess *api.Session) (reason string, pending bool, err error)
@@ -229,6 +229,9 @@ type ControlDeps struct {
 }
 
 type InboxDeps struct {
+	// TakeDecisions delivers what a person answered or decided about a call
+	// whose result is already recorded.
+	TakeDecisions      func(ctx context.Context, sessionID string) ([]api.Message, error)
 	TakePolicyFeedback func(context.Context, string) ([]api.Message, error)
 	TakeUserSend       func(ctx context.Context, sessionID string) ([]api.Message, error)
 	TakePhaseGuidance  func(ctx context.Context, sessionID string) ([]api.Message, error)

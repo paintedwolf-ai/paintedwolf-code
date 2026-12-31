@@ -1619,39 +1619,6 @@ func (q *Queries) IsSettlementAdmittedRoundJob(ctx context.Context, jobID string
 	return column_1, err
 }
 
-const listOpenWorkerLaneRefs = `-- name: ListOpenWorkerLaneRefs :many
-SELECT p.preparation_ref
-FROM worker_workspace_preparations p
-JOIN workers w ON w.id = p.worker_id
-WHERE w.closed_at IS NULL
-  AND p.preparation_ref != ''
-  AND p.generation = (SELECT MAX(q.generation) FROM worker_workspace_preparations q WHERE q.worker_id = p.worker_id)
-`
-
-// The current lane of every open worker.
-func (q *Queries) ListOpenWorkerLaneRefs(ctx context.Context) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listOpenWorkerLaneRefs)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var preparation_ref string
-		if err := rows.Scan(&preparation_ref); err != nil {
-			return nil, err
-		}
-		items = append(items, preparation_ref)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listOutstandingWorkerMessages = `-- name: ListOutstandingWorkerMessages :many
 SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.round_ordinal,
        m.body, m.artifact_ref, m.needs_reply, m.operation_id, m.created_at
@@ -3078,7 +3045,23 @@ func (q *Queries) SetWorkerTextCopied(ctx context.Context, arg SetWorkerTextCopi
 const settleWorkerRoundByJob = `-- name: SettleWorkerRoundByJob :execrows
 UPDATE worker_rounds
 SET settled_at = ?1,
-    checkpoint_id = CAST(?2 AS TEXT),
+    checkpoint_id = CASE
+        WHEN CAST(?2 AS TEXT) = '' AND EXISTS (
+            SELECT 1 FROM worker_jobs j
+            WHERE j.id = worker_rounds.job_id AND COALESCE(j.workspace_baseline_id, '') != ''
+        ) THEN NULL
+        ELSE CAST(?2 AS TEXT)
+    END,
+    legacy_folder_holders = CASE
+        WHEN CAST(?2 AS TEXT) = '' AND EXISTS (
+            SELECT 1 FROM worker_jobs j
+            WHERE j.id = worker_rounds.job_id AND COALESCE(j.workspace_baseline_id, '') != ''
+        ) THEN (
+            SELECT COUNT(*) FROM worker_jobs other
+            WHERE other.workspace_relpath = NULLIF((SELECT workspace_relpath FROM worker_jobs WHERE id = worker_rounds.job_id), '')
+        )
+        ELSE NULL
+    END,
     next_round = ?3,
     next_refused = ?4
 WHERE job_id = ?5 AND settled_at IS NULL

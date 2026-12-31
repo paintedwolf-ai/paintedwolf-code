@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -24,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
@@ -46,8 +48,8 @@ func newBoundedDatabaseView(t *testing.T, root string, stateLimit int64) (*Datab
 	mem, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 64 << 20, State: stateLimit})
 	testutil.FailErr(t, "program memory", err)
 	revisions := native.ExecutionRevisions{Boundary: boundary, Memory: mem}
-	capture, closeReads := revisions.InventorySources(tc, tc.Source.Roots[0].ID)
-	t.Cleanup(closeReads)
+	reads := revisions.InventorySources(tc, tc.Source.Roots[0].ID, graph.MaxFileBytes, graph.MaxHeaderBytes)
+	t.Cleanup(reads.Close)
 	v := &DatabaseView{
 		Root:          tc.Source.Roots[0],
 		Tools:         tc,
@@ -55,7 +57,7 @@ func newBoundedDatabaseView(t *testing.T, root string, stateLimit int64) (*Datab
 		IdentityValue: graph.Identity{RootID: frame.Entries()[0].Key, SnapshotID: "head", Label: "root", Visibility: scope.Key},
 		Boundary:      boundary,
 		Memory:        mem,
-		Capture:       capture,
+		Capture:       reads.Capture,
 	}
 	cache := graph.NewCacheWithBudget(projectpaths.DatabaseBudget{Memory: mem})
 	src := graph.NewSourceWithBudget(cache, v, sourceparse.New(), projectpaths.DatabaseBudget{Memory: mem})
@@ -73,7 +75,7 @@ func newBoundedDatabaseView(t *testing.T, root string, stateLimit int64) (*Datab
 func TestDatabaseViewLargeListingAndDefinitionsExceedingProgramMemory(t *testing.T) {
 	root := t.TempDir()
 	gittest.Init(t, root)
-	const fileCount = 40
+	const fileCount = 170
 	padding := strings.Repeat("// padding line for source size exceeding state memory budget\n", 384)
 	for i := range fileCount {
 		name := fmt.Sprintf("f%02d.go", i)
@@ -82,8 +84,10 @@ func TestDatabaseViewLargeListingAndDefinitionsExceedingProgramMemory(t *testing
 	}
 	gittest.CommitAll(t, root, "seed")
 
-	// 40 files * ~24 KiB = ~960 KiB of source text, >3.7x the 256 KiB state budget.
-	v, src, _, _ := newBoundedDatabaseView(t, root, 256<<10)
+	// 170 files * ~24 KiB = ~4.1 MiB of source text, >3x the 1.25 MiB state budget
+	// (git.LocalTreeCacheBytes + 256 KiB).
+	const stateLimit = git.LocalTreeCacheBytes + (256 << 10)
+	v, src, _, _ := newBoundedDatabaseView(t, root, stateLimit)
 	ctx := t.Context()
 
 	snap, err := src.Load(ctx, []string{"files", "definitions"})
@@ -107,9 +111,9 @@ func TestDatabaseViewLargeListingAndDefinitionsExceedingProgramMemory(t *testing
 	}
 
 	// Historical view over the committed tree obeys the same identity-only rule.
-	base, err := v.Base(ctx)
+	base, err := v.Base(ctx, graph.ReadsPath)
 	testutil.FailErr(t, "open base view", err)
-	baseFiles, err := base.Files(ctx)
+	baseFiles, err := base.Files(ctx, graph.ReadsPath)
 	testutil.FailErr(t, "list base files", err)
 	if len(baseFiles) != fileCount {
 		t.Fatalf("base files count = %d, want %d", len(baseFiles), fileCount)
@@ -138,24 +142,21 @@ func TestDatabaseViewVerifyPinnedMemoryLimitReportsLimitNotChange(t *testing.T) 
 			hold()
 		}
 	})
-	v.Capture = func(ctx context.Context, abs string) (string, func(), error) {
+	v.Capture = func(ctx context.Context, abs string) (sourceview.InventoryCapture, error) {
 		n := calls.Add(1)
 		if n == 1 {
-			// Leave the first capture unsettled so verifyPinned exercises the re-read path.
-			outer := fspath.DiskReadObserverFromContext(ctx)
-			ctx = fspath.WithDiskReadObserver(ctx, func(p fspath.DiskReadProof) {
-				if outer != nil {
-					p.Settled = false
-					outer(p)
-				}
-			})
-			return origCapture(ctx, abs)
+			captured, err := origCapture(ctx, abs)
+			captured.Seen = fspath.FileObservation{}
+			return captured, err
 		}
 		if n == 2 {
-			// Fill remaining state memory right before verifyPinned re-reads a.go.
-			free, err := mem.ReserveProgramState(ctx, stateLimit-2048)
+			// Fill remaining state memory right before verifyPinned re-reads a.go,
+			// and grow the file slightly so even dropping the earlier held text
+			// cannot make the second capture fit.
+			testutil.FailErr(t, "grow a.go", os.WriteFile(abs, []byte(body+strings.Repeat("// grow\n", 512)), 0600))
+			free, err := mem.ReserveProgramState(ctx, stateLimit-int64(len(body))-1024)
 			if err != nil {
-				return "", nil, err
+				return sourceview.InventoryCapture{}, err
 			}
 			hold = free
 		}
@@ -203,7 +204,7 @@ func TestDatabaseViewFileChangedBetweenListingAndReadRevokesWithoutDeliveringNew
 	v, src, _, _ := newBoundedDatabaseView(t, root, 64<<20)
 	ctx := t.Context()
 
-	files, err := v.Files(ctx)
+	files, err := v.Files(ctx, graph.ReadsPath)
 	testutil.FailErr(t, "initial list", err)
 	if len(files) != 1 || files[0].Path != "a.go" {
 		t.Fatalf("initial files = %+v, want [a.go]", files)
@@ -239,21 +240,15 @@ func TestDatabaseViewPlainReadErrorReportsUnreadableNotChange(t *testing.T) {
 			v, src, frame, mem := newBoundedDatabaseView(t, root, 64<<20)
 			origCapture := v.Capture
 			var calls atomic.Int32
-			v.Capture = func(ctx context.Context, abs string) (string, func(), error) {
+			v.Capture = func(ctx context.Context, abs string) (sourceview.InventoryCapture, error) {
 				n := calls.Add(1)
 				if n == 1 {
-					// Leave the first capture unsettled so verifyPinned exercises the re-read path.
-					outer := fspath.DiskReadObserverFromContext(ctx)
-					ctx = fspath.WithDiskReadObserver(ctx, func(p fspath.DiskReadProof) {
-						if outer != nil {
-							p.Settled = false
-							outer(p)
-						}
-					})
-					return origCapture(ctx, abs)
+					captured, err := origCapture(ctx, abs)
+					captured.Seen = fspath.FileObservation{}
+					return captured, err
 				}
 				if n == 2 {
-					return "", nil, tc.ioErr
+					return sourceview.InventoryCapture{}, tc.ioErr
 				}
 				return origCapture(ctx, abs)
 			}
@@ -393,8 +388,8 @@ func TestDatabaseViewProjectOverLimitReturnsIncompleteAndSingleFolderStaysComple
 	retainedMem, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 64 << 20, State: 64 << 20})
 	testutil.FailErr(t, "retained memory", err)
 	revisions := native.ExecutionRevisions{Boundary: boundary, Memory: mem}
-	capture, closeReads := revisions.InventorySources(tc, tc.Source.Roots[0].ID)
-	t.Cleanup(closeReads)
+	reads := revisions.InventorySources(tc, tc.Source.Roots[0].ID, graph.MaxFileBytes, graph.MaxHeaderBytes)
+	t.Cleanup(reads.Close)
 	v := &DatabaseView{
 		Root:          tc.Source.Roots[0],
 		Tools:         tc,
@@ -402,7 +397,8 @@ func TestDatabaseViewProjectOverLimitReturnsIncompleteAndSingleFolderStaysComple
 		IdentityValue: graph.Identity{RootID: frame.Entries()[0].Key, SnapshotID: "head", Label: "root", Visibility: scope.Key},
 		Boundary:      boundary,
 		Memory:        mem,
-		Capture:       capture,
+		Capture:       reads.Capture,
+		Head:          reads.Head,
 	}
 	cache := graph.NewCacheWithBudget(projectpaths.DatabaseBudget{Memory: retainedMem})
 	src := graph.NewSourceWithBudget(cache, v, sourceparse.New(), projectpaths.DatabaseBudget{Memory: mem})

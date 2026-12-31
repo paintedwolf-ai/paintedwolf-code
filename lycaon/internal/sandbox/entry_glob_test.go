@@ -22,6 +22,8 @@ func TestEntryGlobDiscoveryGrammar(t *testing.T) {
 		{"[!a]*.go", "beta.go", true},
 		{`\{name\}.go`, "{name}.go", true},
 		{"[{]name[}].go", "{name}.go", true},
+		{" *.go ", "a.go", true},
+		{" *.go ", "a.go ", false},
 		{"", "any/path", true},
 	} {
 		t.Run(tc.pattern+"/"+tc.path, func(t *testing.T) {

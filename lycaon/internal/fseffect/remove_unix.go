@@ -30,7 +30,7 @@ func Remove(req RemoveRequest) error {
 		if err := unix.Unlinkat(parent.fd, parent.name, unix.AT_REMOVEDIR); err != nil {
 			return err
 		}
-		return fsyncFD(parent.fd)
+		return WithOutcome(Made, syncParentFD(parent.fd))
 	default:
 		return removeRegularConditionally(parent, req)
 	}
@@ -121,14 +121,14 @@ func removeAtQuarantine(parent *openedParent, quarantine string, verify func(*op
 	stagedParent.name = quarantine
 	if err := verify(&stagedParent); err != nil {
 		if restoreErr := restoreStagedEntry(parentFD, quarantine, parent.name); restoreErr != nil {
-			return errors.Join(err, restoreErr)
+			return WithOutcome(PerhapsMade, errors.Join(err, restoreErr))
 		}
 		return err
 	}
 	if err := unix.Unlinkat(parentFD, quarantine, 0); err != nil {
-		return fmt.Errorf("commit removal: %w", err)
+		return WithOutcome(PerhapsMade, fmt.Errorf("commit removal: %w", err))
 	}
-	return fsyncFD(parentFD)
+	return WithOutcome(Made, syncParentFD(parentFD))
 }
 
 func restoreStagedEntry(parentFD int, quarantine, name string) error {
@@ -141,7 +141,7 @@ func restoreStagedEntry(parentFD int, quarantine, name string) error {
 		if restoreErr := renameNoReplace(parentFD, quarantine, parentFD, name); restoreErr != nil {
 			return fmt.Errorf("preserve refused removal at %q: %w", quarantine, restoreErr)
 		}
-		return fsyncFD(parentFD)
+		return syncParentFD(parentFD)
 	}
 	// A hard-link restore cannot replace a concurrent writer's entry.
 	if restoreErr := unix.Linkat(parentFD, quarantine, parentFD, name, 0); restoreErr != nil {
@@ -150,7 +150,7 @@ func restoreStagedEntry(parentFD int, quarantine, name string) error {
 	if unlinkErr := unix.Unlinkat(parentFD, quarantine, 0); unlinkErr != nil {
 		return fmt.Errorf("finish refused removal restore: %w", unlinkErr)
 	}
-	return fsyncFD(parentFD)
+	return syncParentFD(parentFD)
 }
 
 func unusedRemoveName(parent *openedParent) (string, error) {

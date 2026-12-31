@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/worker/workertest"
@@ -64,7 +65,7 @@ func TestMissingRecordedLaneCannotRestoreAnOlderJob(t *testing.T) {
 	previous := workertest.NewBranch(t, database)
 	writeBranchMeta(t, previous, project, true)
 	workertest.BindBranch(t, database, id, previous)
-	branches := &heldPreparation{countingBranches: &countingBranches{inner: q.Branches}}
+	branches := &heldPreparation{countingBranches: &countingBranches{Branches: q.Branches}}
 	reg := branchgen.New()
 	svc := workerworkspace.New(workerworkspace.Dependencies{
 		Database: database, Sessions: repos.Sessions, Tasks: tasks, Branches: branches, Projects: projects, Incarnations: reg,
@@ -147,9 +148,10 @@ func TestMissingRecordedLaneCannotRestoreAnOlderJob(t *testing.T) {
 	refreshed := record("refresh", b.Root, 20)
 	file := filepath.Join(b.Root, "edit.txt")
 	testutil.FailErr(t, "edit", os.WriteFile(file, []byte("refresh"), 0o600))
-	_, err = workspace.PublishBranchCheckpoint(t.Context(), b.Root)
+	_, err = workspace.PublishBranchCheckpoint(t.Context(), db.DataDir(database), b.Root)
 	testutil.FailErr(t, "publish checkpoint", err)
-	testutil.FailErr(t, "evict", mgr.EvictWorkerBranch(t.Context(), b.Root))
+	testbaseline.StageCopyEviction(t, mgr, b.Root)
+	testutil.FailErr(t, "evict", mgr.EvictWorkerBranch(t.Context(), b.Root, nil))
 	cleared := listedWorkspace(t, svc, sess, first.WorkspaceKey)
 	if cleared.Preparation != refreshed || cleared.State != workerworkspace.StateCleared || cleared.BindingJobID != "" || cleared.WorkspaceKey != first.WorkspaceKey {
 		t.Fatalf("cleared lane = %+v", cleared)

@@ -2,6 +2,7 @@ package workeroutcomes
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"sort"
 	"strings"
@@ -178,7 +179,13 @@ func readJob(ctx context.Context, req ReadParentRequest, jobID string) (*api.Wor
 		return nil, nil
 	}
 	job, _, err := req.Ledger.ReadTask(ctx, jobID)
-	return job, err
+	if err != nil {
+		return nil, err
+	}
+	if job != nil && job.WorkspaceKind == api.WorkerWorkspaceKindUnreadable {
+		return nil, fmt.Errorf("%w: job %s has unreadable stored assignment or result", ErrResultStandingUnknown, jobID)
+	}
+	return job, nil
 }
 
 // reportHoldingJobs lists a worker's unaccounted results that a final report
@@ -258,7 +265,7 @@ func deriveRoundFacts(
 func applyRoundJobStatus(ctx context.Context, req ReadParentRequest, task *api.WorkerTask, round *workerstate.Round) error {
 	switch task.Status {
 	case api.WorkerStatusHeld:
-		round.Held = !round.DecisionPending
+		round.Hold(workerstate.HoldReason(task.HoldReason))
 	case api.WorkerStatusPending:
 		waiting, err := jobPrerequisitePending(ctx, req, *task)
 		if err != nil {

@@ -37,9 +37,19 @@ func (r *Runner) execute(ctx context.Context, job *api.CodeScan) {
 		r.failWithCode(ctx, job, scanbase.FailurePathsUnavailable, err)
 		return
 	}
-	contract, err := scanbase.SelectedScannerContract(ctx, r.Registry, job.CanonicalPath, job.ScannerID, job.Categories...)
+	worker, err := r.workerSource(ctx, job)
 	if err != nil {
-		r.failWithCode(ctx, job, scanbase.FailureDefinitionChanged, err)
+		r.fail(ctx, job, err)
+		return
+	}
+	contract, err := scanbase.SelectedScannerContract(ctx, r.Registry, scanbase.PolicyRoot(job.CanonicalPath, worker), job.ScannerID, job.Categories...)
+	if err != nil {
+		code := scanbase.FailureDefinitionChanged
+		var unread *scancatalog.UnreadSelectionError
+		if errors.As(err, &unread) {
+			code = scanbase.FailureSelectionUnread
+		}
+		r.failWithCode(ctx, job, code, err)
 		return
 	}
 	_, currentFingerprint, err := scancatalog.ExecutionManifest(contract)
@@ -106,13 +116,16 @@ func (r *Runner) execute(ctx context.Context, job *api.CodeScan) {
 	r.reconcileSoftRuntime(ctx, job, policy, startedAt)
 	if ctx.Err() != nil || errors.Is(scanCtx.Err(), context.Canceled) {
 		reason := "scan interrupted"
+		code := scanbase.FailureInterrupted
 		if preempted := r.preemptionReason(job.ID); preempted != "" {
 			reason = preempted
+			code = "SCAN_CANCELED"
 		}
 		if r.Settings != nil && !r.Settings.Effective().Enabled {
 			reason = scannersDisabledReason
+			code = "SCAN_CANCELED"
 		}
-		r.cancel(ctx, job, reason)
+		r.cancelWithCode(ctx, job, code, reason)
 		return
 	}
 	if errors.Is(scanCtx.Err(), context.DeadlineExceeded) {
@@ -132,12 +145,12 @@ func (r *Runner) execute(ctx context.Context, job *api.CodeScan) {
 		return
 	}
 	scanoutput.NormalizeResultPaths(result, source.ProjectDir)
-	if engineRan {
+	if engineRan && worker == nil {
 		r.cacheCurrentFindings(scanCtx, job, contract, result)
 	}
 	coverage := scanoutput.CoverageForResult(result, job.SourceCaptureQuality, job.SourceAdmissionMode)
 	baseDelta := r.compareWithBase(scanCtx, job, contract, result)
-	if !r.ingestScanResult(ctx, job, result, contract) {
+	if !r.ingestScanResult(ctx, job, worker, result, contract) {
 		return
 	}
 	ingested, err := r.reads.Get(ctx, job.ID)
@@ -169,8 +182,8 @@ func (r *Runner) execute(ctx context.Context, job *api.CodeScan) {
 		}
 		updated = job
 	}
-	r.recordFindingHistoryWithBase(ctx, updated, baseDelta)
-	r.notifyTerminal(ctx, updated)
+	r.recordFindingHistoryWithBase(ctx, updated, worker, baseDelta)
+	r.notifyTerminalForWorker(ctx, updated, worker)
 }
 
 func runtimePolicyAPI(policy scancatalog.RuntimePolicy) *api.ScanRuntimePolicy {

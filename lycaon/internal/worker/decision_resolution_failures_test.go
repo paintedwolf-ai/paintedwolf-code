@@ -33,11 +33,9 @@ func decisionFailureFixture(t *testing.T) (*db.Store, *SQLDecisionResolver, api.
 	}
 	decision, _, err := decisions.Get(t.Context(), "child")
 	testutil.FailErr(t, "read normalized decision", err)
-	testutil.FailErr(t, "record delivered outcome", db.New(database).MarkWorkerOutcomeDelivered(t.Context(), db.MarkWorkerOutcomeDeliveredParams{
-		WorkerJobID: "job", DeliveredAt: time.Now().UTC().Format(time.RFC3339Nano),
-	}))
-	messages := sessionstore.NewSQL(database)
 	queue := NewSQLServices(database, 1).Queue
+	testutil.FailErr(t, "record delivered outcome", queue.MarkOutcomeDelivered(t.Context(), "job"))
+	messages := sessionstore.NewSQL(database)
 	outbox := eventoutbox.New(database, nil)
 	messages.SetEventOutbox(outbox, &events.Publisher{})
 	queue.SetEventOutbox(outbox)

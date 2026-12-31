@@ -211,7 +211,7 @@ func promptDumpReader(sess *api.Session, profile surface.TurnProfile, rootCount 
 	}
 	var hasGit bool
 	if sess.WorkspacePath != "" {
-		_, hasGit = gitrepo.Discover(sess.WorkspacePath)
+		hasGit = gitrepo.MayHold(sess.WorkspacePath)
 	}
 	return prompts.NewReader(prompts.HostFacts{
 		SessionMode:    string(api.SessionModeAgent),

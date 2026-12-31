@@ -407,7 +407,7 @@ func TestInstructObservationContractEnforcesFailClosedAndPreservesDurableState(t
 	if len(f.enqueued) != enqueuedBefore {
 		t.Fatalf("zero-value rejection enqueued a job (%d vs %d)", len(f.enqueued), enqueuedBefore)
 	}
-	if _, _, ok, opErr := f.records.Operation(ctx, f.coord, "rej-zero-direct"); opErr != nil || ok {
+	if _, _, ok, opErr := f.records.Operation(ctx, f.coord, workerrecords.Op{ID: "rej-zero-direct"}); opErr != nil || ok {
 		t.Fatalf("zero-value rejection recorded operation receipt (ok=%v, err=%v)", ok, opErr)
 	}
 
@@ -445,7 +445,7 @@ func TestInstructObservationContractEnforcesFailClosedAndPreservesDurableState(t
 			if len(rounds) != 1 {
 				t.Fatalf("%s: rejected instruction changed rounds count to %d, want 1", tc.name, len(rounds))
 			}
-			if _, _, ok, opErr := f.records.Operation(ctx, f.coord, tc.opID); opErr != nil || ok {
+			if _, _, ok, opErr := f.records.Operation(ctx, f.coord, workerrecords.Op{ID: tc.opID}); opErr != nil || ok {
 				t.Fatalf("%s: rejected instruction recorded operation receipt (ok=%v, err=%v)", tc.name, ok, opErr)
 			}
 		})

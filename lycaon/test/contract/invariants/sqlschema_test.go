@@ -179,7 +179,7 @@ func TestUndecidedOverlaysUseTheView(t *testing.T) {
 			result := invariants.Evaluate(invariantstest.Fixture(t, tc.files), rule)
 			invariantstest.Expect(t, result, tc.want, 1)
 			if tc.want == invariantstest.Violates {
-				invariantstest.ExpectSite(t, result.Violations, tc.site.File, tc.site.Line, tc.site.Key)
+				invariantstest.ExpectSite(t, result.Violations, tc.site.File, tc.site.Line, result.Violations[0].Column, invariants.ID{Call: "check", Finding: "violation", Key: tc.site.Key})
 			}
 		})
 	}

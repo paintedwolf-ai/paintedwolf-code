@@ -65,8 +65,8 @@ func (s *softStopSequenceLLM) Stream(ctx context.Context, req modelcall.Completi
 
 type softStopToolPolicy struct{}
 
-func (softStopToolPolicy) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
-	return []tools.ToolMeta{{Name: "read"}, {Name: "task"}}
+func (softStopToolPolicy) ListForPrompt(context.Context, *api.Session, string) ([]tools.ToolMeta, error) {
+	return []tools.ToolMeta{{Name: "read"}, {Name: "task"}}, nil
 }
 
 func (softStopToolPolicy) EvaluateInvoke(context.Context, *api.Session, string, map[string]any) error {

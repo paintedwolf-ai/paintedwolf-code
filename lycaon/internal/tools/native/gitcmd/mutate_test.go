@@ -371,6 +371,7 @@ func TestMutationOperationsSettleDeclaredAndUndeclaredStatuses(t *testing.T) {
 		status        git.OperationStatus
 		stash         git.StashResult
 		afterObserved bool
+		changed       []git.ChangedFile
 		diag          string
 		exitCode      int
 		wantErr       bool
@@ -394,6 +395,10 @@ func TestMutationOperationsSettleDeclaredAndUndeclaredStatuses(t *testing.T) {
 		{
 			name: "failed_without_change", status: git.OperationFailed, afterObserved: true, diag: "stash failed", exitCode: 2,
 			wantStatus: 2, wantEffect: toolcontract.EffectNone, wantStderr: "stash failed",
+		},
+		{
+			name: "failed_after_changing_files", status: git.OperationFailed, afterObserved: true, exitCode: 1, changed: []git.ChangedFile{{Path: "a.txt"}},
+			wantStatus: 1, wantEffect: toolcontract.EffectUnknown,
 		},
 		{
 			name: "failed_without_post_state", status: git.OperationFailed, diag: "stash failed", exitCode: 2,
@@ -444,6 +449,7 @@ func TestMutationOperationsSettleDeclaredAndUndeclaredStatuses(t *testing.T) {
 						AfterObserved: tc.afterObserved,
 						ExitCode:      tc.exitCode,
 						Diagnostics:   tc.diag,
+						Changed:       tc.changed,
 						Stash:         tc.stash,
 					}, nil
 				},
@@ -493,6 +499,39 @@ func TestStashPopDropsOnlyTheEntryItApplied(t *testing.T) {
 	left := strings.Fields(h.git("reflog", "show", "--format=%H", "refs/stash"))
 	if !slices.Equal(left, []string{stashed}) {
 		t.Fatalf("stash entries = %v, want only %s of the other checkout, not %s", left, stashed, popped)
+	}
+}
+
+func TestStashFeedbackRespectsTheOperationBoundary(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		result git.OperationResult
+		want   string
+	}{
+		{"failed rehearsal", git.OperationResult{Status: git.OperationFailed, RehearsalFailed: true}, "rehearsal"},
+		{"failed observation", git.OperationResult{Status: git.OperationFailed, Attempted: true, Stash: git.StashResult{Step: git.StashPartlyApplied}}, "unobserved"},
+		{"live conflict", git.OperationResult{Status: git.OperationConflicts, Attempted: true, AfterObserved: true, Stash: git.StashResult{Step: git.StashPartlyApplied}}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t)
+			h.owners.Git = stubOperateBackend{
+				Backend: h.owners.Git,
+				fn: func(context.Context, string, git.OperationRequest) (git.OperationResult, error) {
+					if tc.want != "" {
+						return tc.result, errors.New("repository read failed")
+					}
+					return tc.result, nil
+				},
+			}
+			h.tc.Effects.Out = &tools.ToolInvocationOut{}
+			pop := h.exec("git", "stash", "pop")
+			told := h.tc.Effects.Out.Facts.FeedbackFor(policycode.GitStashUnfinished).Details
+			if pop.result.Status == 0 || told["git_stash_rehearsal"] != (tc.want == "rehearsal") || told["git_stash_unobserved"] != (tc.want == "unobserved") {
+				t.Fatalf("stash pop returned %+v with feedback %+v", pop.result, told)
+			}
+		})
 	}
 }
 

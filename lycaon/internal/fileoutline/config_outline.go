@@ -1,6 +1,7 @@
 package fileoutline
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"io"
@@ -162,7 +163,7 @@ func walkYAMLKeys(text string, visit func(parent, key string, line int) bool) er
 }
 
 // appendConfigSymbols adds qualified config keys even when they share a line
-// with an existing bare key (mergeSymbols would drop them by line).
+// with an existing bare key.
 func appendConfigSymbols(primary, extra []Symbol) []Symbol {
 	type place struct {
 		name string
@@ -179,7 +180,9 @@ func appendConfigSymbols(primary, extra []Symbol) []Symbol {
 			out = append(out, s)
 		}
 	}
-	sortSymbols(out)
+	slices.SortFunc(out, func(a, b Symbol) int {
+		return cmp.Or(cmp.Compare(a.Line, b.Line), cmp.Compare(a.Name, b.Name))
+	})
 	return out
 }
 

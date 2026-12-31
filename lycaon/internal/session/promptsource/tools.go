@@ -84,7 +84,7 @@ func (m *Tools) Build() promptloop.ToolsDeps {
 	if m.SessionStore != nil {
 		deps.CommitProgramObservation = m.EvidenceStore.CommitProgramObservation
 	}
-	deps.CommitEvidenceToolResult = func(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, content, artifactID string) (string, string, error) {
+	deps.CommitEvidenceToolResult = func(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, content, artifactID string, check evidence.DeliveryCheck) (string, string, error) {
 		if m == nil || sess == nil {
 			return "", content, nil
 		}
@@ -92,11 +92,8 @@ func (m *Tools) Build() promptloop.ToolsDeps {
 		if err != nil {
 			return "", content, err
 		}
-		if artifactID != "" {
-			return m.EvidenceStore.CommitVisualEvidenceToolResult(ctx, sessionID, projectDir, toolName, args, content, artifactID)
-		}
-		handle, patched, err := m.EvidenceStore.CommitEvidenceToolResult(ctx, sessionID, projectDir, toolName, args, content)
-		if err == nil && handle != "" {
+		handle, patched, err := m.EvidenceStore.CommitDeliveredToolResult(ctx, sessionID, projectDir, toolName, args, content, artifactID, check)
+		if err == nil && handle != "" && artifactID == "" {
 			err = m.shareCustodyWithChat(ctx, sessionID, projectDir, toolName, args, content)
 		}
 		return handle, patched, err
@@ -136,13 +133,14 @@ func (m *Tools) shareCustodyWithChat(ctx context.Context, sessionID, projectDir,
 		return nil
 	}
 	rec := evidence.BuildEvidenceRecord(projectDir, toolName, args, content)
-	paths := evidence.IndexedPathsForRecord(rec)
-	if !rec.Custody.External || len(paths) == 0 {
+	urls := evidence.ObservedURLsForRecord(rec)
+	if !rec.Custody.External || len(urls) == 0 {
 		return nil
 	}
-	_, err := m.EvidenceStore.CommitProgramHTTPProvenance(ctx, evidence.ProgramProvenanceTarget{SessionID: chatID, ProjectDir: projectDir}, evidence.ProgramHTTPProvenance{
-		ObservedURLs: evidence.ObservedURLsForRecord(rec),
-		CustodyPaths: paths,
-	})
+	var origins []evidence.FileOrigin
+	for _, path := range evidence.IndexedPathsForRecord(rec) {
+		origins = append(origins, evidence.FileOrigin{Path: path, URLs: urls})
+	}
+	_, err := m.EvidenceStore.CommitProgramHTTPProvenance(ctx, evidence.ProgramProvenanceTarget{SessionID: chatID, ProjectDir: projectDir}, evidence.ProgramHTTPProvenance{Origins: origins})
 	return err
 }

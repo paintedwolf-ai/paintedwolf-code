@@ -39,7 +39,7 @@ func ExchangeGuarded(root, first, second, firstIdentity, secondIdentity string) 
 			return err
 		}
 	}
-	return exchangeParents(from, to, fsyncFD)
+	return exchangeParents(from, to, syncParentFD)
 }
 
 // Keep both directory flushes observable even if the first one fails.

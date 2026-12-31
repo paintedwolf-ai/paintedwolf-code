@@ -3,7 +3,6 @@ package toolpolicy
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
@@ -23,7 +22,7 @@ import (
 
 // Engine answers whether a tool may appear in the LLM schema and whether it may run.
 type Engine interface {
-	ListForPrompt(ctx context.Context, sess *api.Session, profileID string) []tools.ToolMeta
+	ListForPrompt(ctx context.Context, sess *api.Session, profileID string) ([]tools.ToolMeta, error)
 	EvaluateInvoke(ctx context.Context, sess *api.Session, toolName string, args map[string]any) error
 }
 
@@ -42,7 +41,7 @@ type EngineDeps struct {
 	Rules            RuleEvaluator
 	Workflows        WorkflowSource
 	Postures         func(context.Context, *api.Session) (PostureRegistry, error)
-	ToolAccess       func(context.Context, *api.Session) sandbox.ToolAccess
+	ToolAccess       func(context.Context, *api.Session) (sandbox.ToolAccess, error)
 	RejectFormatter  *guidance.ToolRejectFormatter
 	BlockPlane       *toolfeedback.BlockPlane
 	PreInvoke        PreInvokeGuard
@@ -61,9 +60,9 @@ func NewEngine(deps EngineDeps) Engine {
 	return &engine{deps: deps}
 }
 
-func (e *engine) ListForPrompt(ctx context.Context, sess *api.Session, profileID string) []tools.ToolMeta {
+func (e *engine) ListForPrompt(ctx context.Context, sess *api.Session, profileID string) ([]tools.ToolMeta, error) {
 	if e == nil || e.deps.ToolLister == nil {
-		return nil
+		return nil, nil
 	}
 	if sess != nil && strings.TrimSpace(sess.ID) != "" {
 		ctx = sandbox.WithSessionID(ctx, sess.ID)
@@ -74,7 +73,11 @@ func (e *engine) ListForPrompt(ctx context.Context, sess *api.Session, profileID
 	}
 	filter := platform.ToolFilter{ProfileID: profileID, SurfaceID: coordinatorSurfaceFromContext(ctx), PythonSession: toolcontract.SessionPythonSource(sess, pythonSource)}
 	if e.deps.ToolAccess != nil {
-		filter.ToolAccess = e.deps.ToolAccess(ctx, sess)
+		access, err := e.deps.ToolAccess(ctx, sess)
+		if err != nil {
+			return nil, err
+		}
+		filter.ToolAccess = access
 	}
 	if roots, ok := coordinatorTurnFrameProjectRootCount(ctx); ok {
 		filter.ProjectRootCount = roots
@@ -113,7 +116,7 @@ func (e *engine) ListForPrompt(ctx context.Context, sess *api.Session, profileID
 		}
 		out = append(out, meta)
 	}
-	return out
+	return out, nil
 }
 
 func (e *engine) EvaluateInvoke(ctx context.Context, sess *api.Session, toolName string, args map[string]any) error {
@@ -166,7 +169,7 @@ func refusalProfile(ctx context.Context, sess *api.Session) string {
 
 // Host workflow requirements are intrinsic refusals; OAR owns their selected copy.
 func (e *engine) rejectRuleOutcome(ctx context.Context, sess *api.Session, tool string, args map[string]any, eval rules.EvalContext, outcome rules.RuleOutcome) error {
-	tr := &toolrejection.ToolReject{Code: rejectCodeFor(outcome), FailureClass: api.FailureClassPolicyRejection, Data: map[string]any{
+	tr := &toolrejection.ToolReject{Code: outcome.Code, FailureClass: api.FailureClassPolicyRejection, Data: map[string]any{
 		"tool":                    tool,
 		"reason":                  outcome.Message,
 		"min_required":            outcome.MinRequired,
@@ -183,24 +186,15 @@ func (e *engine) rejectRuleOutcome(ctx context.Context, sess *api.Session, tool 
 		err = toolrejection.RenderReject(tr, nil)
 	}
 	refusal, ok := guidance.RefusalFromError(err)
-	if !ok || strings.TrimSpace(outcome.PhaseRequired) == "" || e.deps.RejectFormatter == nil || refusal.Copy == nil {
+	if !ok || outcome.PhaseRequiredName == "" || e.deps.RejectFormatter == nil || refusal.Copy == nil {
 		return err
 	}
-	block, renderErr := e.deps.RejectFormatter.FormatBlock(ctx, sess.ID, tool, rejectOutcomeView(outcome), eval.PlanProgress, refusal.Copy)
+	block, renderErr := e.deps.RejectFormatter.FormatBlock(ctx, sess.ID, tool, outcome, eval.PlanProgress, refusal.Copy)
 	if renderErr != nil {
 		return err
 	}
 	refusal.Body = block
 	return refusal
-}
-
-// rejectCodeFor is the code this refusal raises: the explicit reject code when
-// the rule declared one, else the rule's own code.
-func rejectCodeFor(outcome rules.RuleOutcome) policycode.Code {
-	if code := outcome.RejectCode; !code.IsZero() {
-		return code
-	}
-	return outcome.Code
 }
 
 func (e *engine) evaluatePreInvoke(ctx context.Context, sess *api.Session, toolName string, args map[string]any) error {
@@ -209,13 +203,3 @@ func (e *engine) evaluatePreInvoke(ctx context.Context, sess *api.Session, toolN
 	}
 	return e.deps.PreInvoke(ctx, sess, toolName, args)
 }
-
-type rejectOutcomeView rules.RuleOutcome
-
-func (v rejectOutcomeView) GetRejectCode() string    { return strings.TrimSpace(v.RejectCode.String()) }
-func (v rejectOutcomeView) GetPhaseRequired() string { return strings.TrimSpace(v.PhaseRequired) }
-func (v rejectOutcomeView) GetPhaseRequiredName() string {
-	return strings.TrimSpace(v.PhaseRequiredName)
-}
-func (v rejectOutcomeView) GetMinRequired() string { return strings.TrimSpace(v.MinRequired) }
-func (v rejectOutcomeView) GetMaxPlaybook() string { return strings.TrimSpace(v.MaxPlaybook) }

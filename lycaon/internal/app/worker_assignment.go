@@ -85,8 +85,15 @@ func composeWorkerTaskAssignment(
 		if err != nil {
 			return "", err
 		}
-		in.CoverageAssignment = review
-		if def, ok := manifest.PhaseByID(run.CurrentPhase); ok && def.ReviewLoop != nil && def.ReviewLoop.IncludeScanInventory && (in.CoverageAssignment == nil || in.CoverageAssignment.QuestionID == "") {
+		in.CoverageAssignment, err = wf.Manager.Assignments.TaskCoverageAssignment(ctx, task)
+		if err != nil {
+			return "", err
+		}
+		def, err := manifest.CurrentPhase(run)
+		if err != nil {
+			return "", err
+		}
+		if def.ReviewLoop != nil && def.ReviewLoop.IncludeScanInventory && (in.CoverageAssignment == nil || in.CoverageAssignment.QuestionID == "") {
 			inventory, err := scan.WorkflowAdvisoryInventory(ctx, scanningRT.Store.Reads, run.ID)
 			if err != nil {
 				return "", err

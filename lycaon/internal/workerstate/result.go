@@ -107,3 +107,9 @@ func DeriveResult(w Facts, r ResultFacts) []Operation {
 	}
 	return ops
 }
+
+// CanBuildOn decides whether a settled job can be named as the base of a new
+// worker. Closing its worker leaves the result available until disposition.
+func CanBuildOn(job *api.WorkerTask) bool {
+	return job.EffectiveScope().IsWrite() && job.MergeStatus.IsInFlight() && job.ResultDisposition == api.WorkerResultOpen
+}

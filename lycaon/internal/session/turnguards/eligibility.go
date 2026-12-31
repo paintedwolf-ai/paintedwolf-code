@@ -88,14 +88,14 @@ func (m *Service) evaluateFinishEligibility(
 				Detail:    "turnguards state reader is not configured",
 			},
 		}
-	} else if sr.ParentErr != nil {
-		unknownErr, ok := workeroutcomes.IsReadUnknown(sr.ParentErr)
+	} else if implState.WorkersUnread != nil {
+		unknownErr, ok := workeroutcomes.IsReadUnknown(implState.WorkersUnread)
 		if !ok {
 			unknownErr = &workeroutcomes.ReadUnknownError{
 				Kind:      workeroutcomes.ReadUnknownReadFailed,
 				ProjectID: sess.ProjectID,
 				SessionID: sess.ID,
-				Err:       sr.ParentErr,
+				Err:       implState.WorkersUnread,
 			}
 		}
 		inputs = workeroutcomes.EligibilityInputs{
@@ -143,7 +143,7 @@ func (m *Service) evaluateFinishEligibility(
 		AskMode:                   sess.Mode == api.SessionModeAsk,
 		PendingUserInput:          implState.PendingUserInput,
 		ReportPhaseActive:         reportPhase.Declared && !reportPhase.Ahead,
-		ReportPhaseReadFailed:     reportPhaseErr != nil,
+		ReportPhaseUnread:         reportPhaseErr,
 		BlockedVerificationRowIDs: blockedVerificationRowIDs,
 		SourceVerifyBlocked:       sourceEval.HasSourceBlocker(),
 		SourceVerifyBlockerKey:    sourceEval.BlockerKey,

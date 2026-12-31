@@ -48,7 +48,7 @@ func TestNudgesClassifiesActualSpendCeilingAndRetainsRunway(t *testing.T) {
 	testutil.FailErr(t, "create spend session", err)
 	costs := &nudgeSpendCosts{t: t, session: session.ID, nanoUSD: 900_000_000}
 	deps := (&Nudges{
-		Spend:  spendguard.New(sessionStore.Sessions, nudgeSpendLimits{}, costs),
+		Spend:  spendguard.New(nudgeSpendLimits{}, costs),
 		Nudges: &turnnudges.Service{},
 	}).Build()
 	check, err := deps.CheckSpendCeiling(t.Context(), session.ID, session)
@@ -96,11 +96,6 @@ func (s stubCycleLedger) ReadTask(_ context.Context, id string) (*api.WorkerTask
 func (s stubCycleLedger) Get(id string) (*api.WorkerTask, bool) {
 	task, ok := s.tasks[id]
 	return task, ok
-}
-
-func (s stubCycleLedger) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
-	task, ok := s.Get(id)
-	return task, ok, nil
 }
 
 type stubRoundUsage struct {

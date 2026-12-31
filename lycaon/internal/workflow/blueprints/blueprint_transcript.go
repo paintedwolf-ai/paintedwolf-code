@@ -161,7 +161,9 @@ func (m *Service) SyncTranscriptForRun(ctx context.Context, active *api.Workflow
 		if err != nil {
 			return err
 		}
-		phase, _ = manifest.PhaseByID(active.CurrentPhase)
+		if phase, err = manifest.CurrentPhase(active); err != nil {
+			return err
+		}
 	}
 	awaiting, err := m.Approvals.AwaitsHumanApproval(ctx, active, vars)
 	if err != nil {

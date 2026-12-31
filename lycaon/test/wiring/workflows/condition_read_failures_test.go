@@ -123,7 +123,7 @@ func (p conditionProbe) refuses(t *testing.T, eval rules.EvalContext, holds bool
 	testutil.FailErr(t, "create project rules", os.MkdirAll(dir, 0o755))
 	testutil.FailErr(t, "write project rule", os.WriteFile(filepath.Join(dir, path), fmt.Appendf(nil, "rules:\n  - when: %q\n    code: PROBE\n", when), 0o600))
 	eval.OverlayRootPaths = []string{root}
-	project, err := p.h.Workflows.ProjectRules.Evaluate(p.h.Workflows.Conditions, eval)
+	project, err := p.h.Workflows.ProjectRules.Evaluate(t.Context(), p.h.Workflows.Conditions, eval)
 	refused["project rule"] = err != nil || !project.Allowed
 	return refused
 }

@@ -184,9 +184,11 @@ func (m *Service) DeliverPending(ctx context.Context, sessionID string) error {
 		itemRenderCtx := renderCtx
 		isWorkerFinished := anchor.SameInform(kickID, anchor.WorkerTaskFinished)
 		actionGroup := ""
+		workerID := ""
 		var notice *api.WorkerResultRef
 		if isWorkerFinished {
 			subject := strings.TrimSpace(kicks.StagedSubject(sessionID))
+			workerID = subject
 			var subjectObserved workeroutcomes.CompletionObservation
 			if subject != "" && subject == observedSubject {
 				subjectObserved = observed
@@ -211,12 +213,12 @@ func (m *Service) DeliverPending(ctx context.Context, sessionID string) error {
 		if !ok {
 			continue
 		}
-		if isWorkerFinished && actionGroup != "" {
-			seenWorkerActionGroups[actionGroup] = true
-		}
-		msg, err := m.appendHostKickMessage(ctx, sessionID, kickID, rendered.Text, notice, rendered.Parts...)
+		msg, err := m.appendHostKickMessage(ctx, sessionID, kickID, rendered.Text, workerID, notice, rendered.Parts...)
 		if err != nil {
 			return err
+		}
+		if msg.ID != "" && actionGroup != "" {
+			seenWorkerActionGroups[actionGroup] = true
 		}
 		subject := kicks.AckPendingNudge(sessionID, lease)
 		if m.onKickAdmitted != nil && msg.ID != "" {
@@ -245,7 +247,7 @@ func workerFinishedActionGroup(observed workeroutcomes.CompletionObservation) st
 
 func (m *Service) appendHostKickMessage(
 	ctx context.Context,
-	sessionID, kickID, nudge string, notice *api.WorkerResultRef,
+	sessionID, kickID, nudge, workerID string, notice *api.WorkerResultRef,
 	parts ...api.MessageContentPart,
 ) (api.Message, error) {
 	nudge = strings.TrimSpace(nudge)
@@ -260,8 +262,8 @@ func (m *Service) appendHostKickMessage(
 	} else if kickID != "" {
 		kind = api.MessageKindCoordinatorGuidance
 	}
-	workerID := ""
-	if notice != nil {
+	workerID = strings.TrimSpace(workerID)
+	if workerID == "" && notice != nil {
 		workerID = strings.TrimSpace(notice.JobID)
 	}
 	kickMsg := api.Message{
@@ -317,7 +319,7 @@ func (m *Service) TakePhase(ctx context.Context, sessionID string) ([]api.Messag
 	if !ok {
 		return nil, nil
 	}
-	msg, err := m.appendHostKickMessage(ctx, sessionID, kickID, text, nil)
+	msg, err := m.appendHostKickMessage(ctx, sessionID, kickID, text, "", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -470,9 +472,11 @@ func (m *Service) GateObligations(ctx context.Context, sessionID string, frame i
 	}
 	fb := m.gateFeedback
 	if m.workflows != nil && m.workflows.Policy != nil {
-		if manifest, ok := m.workflows.Policy.ActiveManifest(ctx, sessionID); ok {
-			fb = fb.WithWorkflowArchive(manifest.Archive)
+		manifest, err := m.workflows.Policy.ActiveManifest(ctx, sessionID)
+		if err != nil {
+			return nil, err
 		}
+		fb = fb.WithWorkflowArchive(manifest.Archive)
 	}
 	runCtx := frame.RunContext
 	leaves := unsatisfiedFrameGateLeaves(frame)
