@@ -252,6 +252,29 @@ func readParentSysVForeignFixture(r io.Reader, ppid int) (darwinSysVForeignFixtu
 	return fx, true
 }
 
+func TestReadParentSysVForeignFixtureRequiresExactParentAndNonNegativeIDs(t *testing.T) {
+	if _, ok := readParentSysVForeignFixture(nil, 100); ok {
+		t.Fatal("nil reader accepted")
+	}
+	if _, ok := readParentSysVForeignFixture(strings.NewReader(`{"parent_pid":100,"shm_id":1,"sem_id":2}`), 0); ok {
+		t.Fatal("non-positive ppid accepted")
+	}
+	for name, body := range map[string]string{
+		"wrong_parent": `{"parent_pid":99,"shm_id":1,"sem_id":2}`,
+		"negative_shm": `{"parent_pid":100,"shm_id":-1,"sem_id":2}`,
+		"negative_sem": `{"parent_pid":100,"shm_id":1,"sem_id":-1}`,
+		"malformed":    `{bad`,
+	} {
+		if _, ok := readParentSysVForeignFixture(strings.NewReader(body), 100); ok {
+			t.Errorf("%s accepted invalid fixture %s", name, body)
+		}
+	}
+	fx, ok := readParentSysVForeignFixture(strings.NewReader(`{"parent_pid":100,"shm_id":7,"sem_id":9}`), 100)
+	if !ok || fx.ParentPID != 100 || fx.ShmID != 7 || fx.SemID != 9 {
+		t.Fatalf("valid fixture rejected: fx=%+v ok=%v", fx, ok)
+	}
+}
+
 func TestDarwinSysVForeignProbeProcess(t *testing.T) {
 	if os.Getenv(sysvForeignStdinEnv) != "1" {
 		return

@@ -3,6 +3,7 @@ package confine
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -607,21 +608,20 @@ func TestCoalesceSameHostWaiters(t *testing.T) {
 		<-release
 		return true
 	}
-	done := make(chan bool, 2)
-	go func() { done <- decideHTTPConnect(b, context.Background(), "tok", "shared.example") }()
-	// Wait until first parks.
-	for {
-		b.mu.Lock()
-		key := egressVerdictKey(b.tokens["tok"], "tok", egressproxy.Endpoint{
-			Host: "shared.example", Transport: egressproxy.TransportHTTPConnect, Port: 443,
-		}, nil)
-		_, parked := b.waiters[key]
-		b.mu.Unlock()
-		if parked || asked.Load() > 0 {
-			break
+	// parked reports whether one question is open with this many requests waiting behind it.
+	parked := func(behind int) func() bool {
+		return func() bool {
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			waiting := slices.Collect(maps.Values(b.waiters))
+			return len(waiting) == 1 && len(waiting[0]) == behind
 		}
 	}
+	done := make(chan bool, 2)
 	go func() { done <- decideHTTPConnect(b, context.Background(), "tok", "shared.example") }()
+	testutil.WaitFor(t, "first request asks", parked(0))
+	go func() { done <- decideHTTPConnect(b, context.Background(), "tok", "shared.example") }()
+	testutil.WaitFor(t, "second request waits behind the first", parked(1))
 	close(release)
 	a1 := <-done
 	a2 := <-done

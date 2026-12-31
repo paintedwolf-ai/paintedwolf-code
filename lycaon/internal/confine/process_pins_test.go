@@ -241,7 +241,44 @@ func TestLaunchInputAndHandoffValidationRefusals(t *testing.T) {
 		t.Fatal("invalid endpoint resolved for owned loopback")
 	}
 	ep := egressproxy.Endpoint{Host: "127.0.0.1", Port: 8080}
+	// Unregistered token is a safe no-op.
 	egressBroker.reportLoopbackOwnershipRefusal(t.Context(), "test-lineage-refusal", ep)
+	if got, _ := egressBroker.DrainTokenObservations("test-lineage-refusal"); len(got) != 0 {
+		t.Fatalf("unregistered token recorded observations: %+v", got)
+	}
+
+	// Registered isolated token retains its prior allowed observation alongside
+	// repeated attributed refusals.
+	const tok = "test-lineage-refusal-registered"
+	egressBroker.mu.Lock()
+	egressBroker.tokens[tok] = EgressCommand{SessionID: "sess-refusal", ToolCallID: "tc-refusal"}
+	egressBroker.mu.Unlock()
+	t.Cleanup(func() {
+		egressBroker.mu.Lock()
+		delete(egressBroker.tokens, tok)
+		delete(egressBroker.observed, tok)
+		delete(egressBroker.omitted, tok)
+		egressBroker.mu.Unlock()
+	})
+	egressBroker.observeEndpoint(tok, ep, true, nil)
+	egressBroker.reportLoopbackOwnershipRefusal(t.Context(), tok, ep)
+	egressBroker.reportLoopbackOwnershipRefusal(t.Context(), tok, ep)
+	obs, omitted := egressBroker.DrainTokenObservations(tok)
+	if omitted != 0 || len(obs) != 2 {
+		t.Fatalf("registered token observations = %+v (omitted=%d), want 2 distinct entries", obs, omitted)
+	}
+	var sawAllowed, sawRefused bool
+	for _, entry := range obs {
+		if entry.Allowed && entry.Attempts == 1 {
+			sawAllowed = true
+		}
+		if !entry.Allowed && entry.Attempts == 2 && entry.Outcome == "authority_refused" {
+			sawRefused = true
+		}
+	}
+	if !sawAllowed || !sawRefused {
+		t.Fatalf("registered token observations missing allowed or attributed refusal: %+v", obs)
+	}
 }
 
 type recordedDelivery struct{ outcome string }
