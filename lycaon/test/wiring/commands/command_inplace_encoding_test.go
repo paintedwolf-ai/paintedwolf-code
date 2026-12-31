@@ -44,27 +44,33 @@ func editsInPlace(t *testing.T) []string {
 }
 
 // An in-place edit keeps the file's encoding, byte order mark and line
-// endings, whichever program makes it.
+// endings, whichever program makes it. Every program edits a scratch file; yq
+// also edits a project file, whose open document takes its result as text.
 func TestInPlaceEditsKeepTheFileEncoding(t *testing.T) {
 	const text = "name: old\nnote: Grüße 😀\nratio: 3.10\n"
-	want := map[string][]byte{}
-	seed := map[string][]byte{}
+	seed, edited := map[string][]byte{}, map[string]string{}
 	var program []string
-	for _, name := range editsInPlace(t) {
-		if len(inPlaceEdits[name]) == 0 {
-			t.Errorf("no in-place edit for %s", name)
-		}
-		for dialect, edit := range inPlaceEdits[name] {
-			for _, encoding := range []string{textfile.UTF8, textfile.UTF8BOM, textfile.UTF16LEBOM, textfile.UTF16BEBOM} {
-				for _, eol := range []string{"lf", "crlf"} {
-					content := text
-					if eol == "crlf" {
-						content = strings.ReplaceAll(text, "\n", "\r\n")
+	for _, encoding := range []string{textfile.UTF8, textfile.UTF8BOM, textfile.UTF16LEBOM, textfile.UTF16BEBOM} {
+		for _, eol := range []string{"\n", "\r\n"} {
+			content := strings.ReplaceAll(text, "\n", eol)
+			id := fmt.Sprintf("%s-%d", encoding, len(eol))
+			want := id + "-want.yaml"
+			seed[id+".yaml"] = testutil.EncodeTextFixture(t, content, encoding)
+			seed[want] = testutil.EncodeTextFixture(t, strings.Replace(content, "old", "new", 1), encoding)
+			for _, name := range editsInPlace(t) {
+				if len(inPlaceEdits[name]) == 0 {
+					t.Errorf("no in-place edit for %s", name)
+				}
+				for dialect, edit := range inPlaceEdits[name] {
+					copied := fmt.Sprintf("%s-%d-%s.yaml", name, dialect, id)
+					program = append(program,
+						fmt.Sprintf(`cp %s.yaml "$TMPDIR/%s"`, id, copied),
+						fmt.Sprintf(`%s "$TMPDIR/%s"`, edit, copied),
+						fmt.Sprintf(`cmp %s "$TMPDIR/%s" || exit 1`, want, copied))
+					if name == "yq" {
+						seed[copied], edited[copied] = seed[id+".yaml"], want
+						program = append(program, edit+" "+copied)
 					}
-					file := fmt.Sprintf("%s-%d-%s-%s.yaml", name, dialect, encoding, eol)
-					seed[file] = testutil.EncodeTextFixture(t, content, encoding)
-					want[file] = testutil.EncodeTextFixture(t, strings.Replace(content, "old", "new", 1), encoding)
-					program = append(program, edit+" "+file)
 				}
 			}
 		}
@@ -77,11 +83,11 @@ func TestInPlaceEditsKeepTheFileEncoding(t *testing.T) {
 	if outcome := s.outcome(t, "program-1"); outcome.Status != 0 {
 		t.Errorf("in-place edits = %+v", outcome)
 	}
-	for file, raw := range want {
+	for file, want := range edited {
 		got, err := os.ReadFile(filepath.Join(s.dir, file))
 		testutil.FailErr(t, "read "+file, err)
-		if !bytes.Equal(got, raw) {
-			t.Errorf("%s holds %q, want %q", file, got, raw)
+		if !bytes.Equal(got, seed[want]) {
+			t.Errorf("%s holds %q, want %q", file, got, seed[want])
 		}
 	}
 }
