@@ -4,7 +4,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -14,8 +13,6 @@ import (
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 )
-
-var pythonError = regexp.MustCompile(`"error":"(\w+)"`)
 
 type pythonExceptionScan struct {
 	raiseOrWarnCount int
@@ -123,8 +120,6 @@ func TestDatabasePythonExceptionsTakeTheirTextFromThePack(t *testing.T) {
 	root := filepath.Join(contractcheck.RepoRoot(t), "lycaon", "internal")
 	module, err := os.ReadFile(filepath.Join(root, "pythonruntime", "sqlite_workspace.py"))
 	contractcheck.FailErr(t, "read the module", err)
-	session, err := os.ReadFile(filepath.Join(root, "portablepython", "workspace_session.go"))
-	contractcheck.FailErr(t, "read the host side", err)
 	data, err := config.Read(config.WorkspacePythonText)
 	contractcheck.FailErr(t, "read the pack text", err)
 	var words map[string]string
@@ -134,15 +129,10 @@ func TestDatabasePythonExceptionsTakeTheirTextFromThePack(t *testing.T) {
 	for _, inline := range scan.inlineTexts {
 		t.Errorf("exception carries its own text: %s", inline)
 	}
-	used := maps.Clone(scan.wordKeys)
-	// The host names the entry when it answers with an error and no code.
-	for _, match := range pythonError.FindAllStringSubmatch(string(session), -1) {
-		used[match[1]] = true
-	}
-	if scan.raiseOrWarnCount == 0 || len(used) == 0 {
+	if scan.raiseOrWarnCount == 0 || len(scan.wordKeys) == 0 {
 		t.Fatal("the module raises nothing")
 	}
-	if named, written := slices.Sorted(maps.Keys(used)), slices.Sorted(maps.Keys(words)); !slices.Equal(named, written) {
+	if named, written := slices.Sorted(maps.Keys(scan.wordKeys)), slices.Sorted(maps.Keys(words)); !slices.Equal(named, written) {
 		t.Fatalf("the module names %v\nthe pack explains %v", named, written)
 	}
 }
