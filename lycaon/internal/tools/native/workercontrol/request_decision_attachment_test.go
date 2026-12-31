@@ -34,7 +34,7 @@ func (s StubVisualStore) Resolve(_ context.Context, rootSessionID, artifactID st
 		return visual.Absent(visual.AbsenceForeign)
 	}
 	if mime, ok := s.Items[artifactID]; ok {
-		return visual.Present(api.VisualArtifact{ID: artifactID, Mime: mime}, nil)
+		return visual.Present(api.VisualArtifact{ID: artifactID, Mime: mime}, []byte("image"))
 	}
 	return visual.Absent(visual.AbsenceUnknown)
 }
