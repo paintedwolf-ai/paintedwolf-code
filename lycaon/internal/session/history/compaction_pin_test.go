@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -27,9 +28,7 @@ func TestCompactionSessionInfoUsesOriginalCurrentRequestForRelevance(t *testing.
 	}
 
 	info, err := mgr.sessionInfo(context.Background(), sess, originals)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "mgr.sessionInfo failed", err)
 	resolvedLimits, lookupErr := mgr.Limits.Effective(t.Context(), sess)
 	if lookupErr != nil {
 		t.Fatal(lookupErr)
@@ -48,8 +47,6 @@ func TestCompactionSessionInfoUsesOriginalCurrentRequestForRelevance(t *testing.
 func requireHistoryBudget(t *testing.T, svc *Service, sess *api.Session) compaction.CompactionConfig {
 	t.Helper()
 	cfg, err := svc.compactionConfig(t.Context(), sess)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "svc.compactionConfig failed", err)
 	return cfg
 }

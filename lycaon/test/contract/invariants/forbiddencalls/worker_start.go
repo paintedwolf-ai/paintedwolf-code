@@ -17,12 +17,13 @@ var workerJobStartExceptions = map[string]string{
 
 var workerJobStart = []invariants.Invariant{{
 	Name:  "worker-jobs-start-through-one-door",
-	Claim: "Production code inserts a worker job together with its round. A start goes through workerrecords.Store.StartWorkerRound inside SQLQueue.EnqueueWithTx, and settlement admits the next round in the transaction that settles the last one.",
+	Claim: "Production code inserts a worker job together with its round. A start goes through workerrecords.Store.StartWorkerRound inside SQLQueue.EnqueueWithTx or WorkerStarts.StartTx, and settlement admits the next round in the transaction that settles the last one.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/workerrecords", "Store.StartWorkerRound"),
 		invariants.Func("internal/workerrecords", "Store.AdmitRound"),
 		invariants.Func("internal/workerrecords", "Store.AdmitRoundTx"),
 		invariants.Func("internal/worker", "SQLQueue.EnqueueWithTx"),
+		invariants.Func("internal/worker", "WorkerStarts.StartTx"),
 		invariants.Func("internal/worker", "insertTask"),
 		invariants.Func("internal/worker", "SQLStore.admitContinuationRoundTx"),
 	},
@@ -38,12 +39,19 @@ func checkWorkerJobStart(r *invariants.Run) {
 	)
 
 	// 1. Raw SQLite job inserts stay inside worker.insertTask, and insertTask stays
-	// inside the fixture insert, the start and the settlement continuation.
+	// inside the fixture insert, InsertTaskTx and the settlement continuation.
+	// InsertTaskTx joins only the transactions that also add the round.
 	checkWorkerStartRefs(r, invariants.Identity{Pkg: dbPkg, Recv: "Queries", Name: "InsertWorkerJob"}, map[string][]string{
 		workerPkg: {"insertTask"},
 	})
 	checkWorkerStartRefs(r, invariants.Identity{Pkg: workerPkg, Name: "insertTask"}, map[string][]string{
-		workerPkg: {"SQLStore.InsertTask", "SQLQueue.EnqueueWithTx", "SQLStore.admitContinuationRoundTx"},
+		workerPkg: {"SQLStore.InsertTask", "SQLQueue.InsertTaskTx", "SQLStore.admitContinuationRoundTx"},
+	})
+	checkWorkerStartRefs(r, invariants.Identity{Pkg: workerPkg, Recv: "SQLQueue", Name: "InsertTaskTx"}, map[string][]string{
+		workerPkg: {"SQLQueue.EnqueueWithTx"},
+	})
+	checkWorkerStartRefs(r, invariants.Identity{Pkg: workerPkg, Recv: "WorkerQueue", Name: "InsertTaskTx"}, map[string][]string{
+		workerPkg: {"WorkerStarts.StartTx"},
 	})
 
 	// 2. Direct store inserts stay inside SQLQueue.EnqueueWithProjectID (used by fixtures/tests).
@@ -65,10 +73,10 @@ func checkWorkerJobStart(r *invariants.Run) {
 		workerPkg: {"SQLStore.admitContinuationRoundTx"},
 	})
 
-	// 5. Transactional EnqueueWithTx is reached only by the three production starts
-	// (task, instruct_worker, and topology dispatch) and SQLQueue.EnqueueWithProjectID.
+	// 5. Transactional EnqueueWithTx is reached only by a worker's next round, topology
+	// dispatch and SQLQueue.EnqueueWithProjectID.
 	allowedTxCallers := map[string][]string{
-		workerPkg:   {"SQLQueue.EnqueueWithProjectID", "startAtomicTask", "roundEnqueuer"},
+		workerPkg:   {"SQLQueue.EnqueueWithProjectID", "roundEnqueuer"},
 		topologyPkg: {"Runtime.DispatchUnit"},
 	}
 	checkWorkerStartRefs(r, invariants.Identity{Pkg: workerPkg, Recv: "WorkerQueue", Name: "EnqueueWithTx"}, allowedTxCallers)
@@ -87,7 +95,7 @@ func checkWorkerStartRefs(r *invariants.Run, target invariants.Identity, allowed
 				seen++
 				return
 			}
-			r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "%s must go through workerrecords.Store.StartWorkerRound inside EnqueueWithTx, or the settlement that admits the next round", ref.Object)
+			r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "%s must go through workerrecords.Store.StartWorkerRound inside EnqueueWithTx or StartTx, or the settlement that admits the next round", ref.Object)
 		}, target)
 	}
 	if len(allowed) > 0 {

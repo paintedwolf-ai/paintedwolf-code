@@ -857,7 +857,7 @@ func TestDeliveredProgramReceiptFitsTheOutputBudget(t *testing.T) {
 			for n := range tc.changed {
 				f.record(t, fmt.Sprintf("pkg-%03d/escaped \"name\"\\%03d.go", n, n))
 			}
-			facts := receiptFacts{verified: tc.verified}
+			facts := receiptFacts{verified: tc.verified, checks: &programChecks{}}
 			if tc.refusal {
 				facts.refusal = &ProgramRefusal{Code: "COMMAND_REFUSED", Feedback: strings.Repeat(escaped, 40)}
 			}

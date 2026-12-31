@@ -6,16 +6,11 @@ import (
 	"errors"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-// Errors a program returns when it has no single settled verification child.
-var (
-	ErrVerificationChildNotFound  = errors.New("declared checker did not execute")
-	ErrVerificationChildAmbiguous = errors.New("checker ran more than once; attach the intended execution")
-	ErrVerificationChildNoStatus  = errors.New("child has no process status")
-)
+// ErrVerificationChildNoStatus reports an execution that ended without a status.
+var ErrVerificationChildNoStatus = errors.New("child has no process status")
 
 // VerificationReceipts reads scoped execution evidence for checks.
 type VerificationReceipts struct {
@@ -62,41 +57,4 @@ func (v VerificationReceipts) ReadChild(ctx context.Context, session, intent, ex
 	result.Status = int(status.Int64)
 	result.Inputs, err = v.recorder.RevisionPins(ctx, session, execution)
 	return result, err
-}
-
-// MatchingChild compares exact byte spans of actually invoked
-// children of one source unit against the checker declared before launch.
-// Other source units, repeated matches and rendered command labels are never
-// attribution proof.
-func (v VerificationReceipts) MatchingChild(ctx context.Context, session, program, unitID, source, checker string) (string, error) {
-	rows, err := v.recorder.database.QueryContext(ctx, `SELECT e.id,n.start_byte,n.end_byte FROM invocation_program_executions e
- JOIN invocation_programs p ON p.id=e.program_id JOIN invocation_receipts r ON r.id=p.parent_receipt_id
- JOIN invocation_program_nodes n ON n.program_id=e.program_id AND n.node_id=e.node_id AND n.source_unit_id=?
- JOIN invocation_program_sources s ON s.program_id=n.program_id AND s.source_unit_id=n.source_unit_id
- WHERE e.program_id=? AND r.session_id=? AND s.sha256=? AND e.owner_invoked=1 AND e.id<>p.root_execution_id`, unitID, program, session, textfile.StringSHA256(source))
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = rows.Close() }()
-	match := ""
-	for rows.Next() {
-		var id string
-		var start, end int
-		if err := rows.Scan(&id, &start, &end); err != nil {
-			return "", err
-		}
-		if start >= 0 && end >= start && end <= len(source) && source[start:end] == checker {
-			if match != "" {
-				return "", ErrVerificationChildAmbiguous
-			}
-			match = id
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return "", err
-	}
-	if match == "" {
-		return "", ErrVerificationChildNotFound
-	}
-	return match, nil
 }

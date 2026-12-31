@@ -6,7 +6,6 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
-	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -36,7 +35,7 @@ func idleParentReading(context.Context, *api.Session) (workeroutcomes.ParentRead
 func busyParentReading(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
 	return workeroutcomes.ParentReading{Known: true, Workers: []workeroutcomes.WorkerReading{{
 		Key:   workeroutcomes.WorkerRoundKey{WorkerID: "w-busy", WorkerName: "busy", JobID: "job-busy"},
-		State: workerstate.Working,
+		State: api.WorkerStateWorking,
 	}}}, nil
 }
 

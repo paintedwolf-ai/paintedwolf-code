@@ -298,3 +298,55 @@ func TestGitRestoreFolderLinkInChatAndWorkerAndCoordinatorScope(t *testing.T) {
 		t.Fatal("coordinator restore succeeded for path outside its write-glob list; expected refusal")
 	}
 }
+
+// A tracked folder can be replaced by a link to .git after the index was
+// written. Restoring it replaces the link and leaves the metadata alone.
+func TestGitRestoreThroughLinkLeavesRepositoryMetadata(t *testing.T) {
+	dir := t.TempDir()
+	gittest.Init(t, dir)
+	gittest.Run(t, dir, "config", "user.name", "Test")
+	gittest.Run(t, dir, "config", "user.email", "test@example.com")
+	folder := filepath.Join(dir, "docs")
+	testutil.FailErr(t, "create folder", os.Mkdir(folder, 0o755))
+	for _, name := range []string{"config", "HEAD"} {
+		testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(folder, name), []byte("tracked\n"), 0o600))
+		gittest.Run(t, dir, "add", "--", "docs/"+name)
+		gittest.Run(t, dir, "commit", "-m", name)
+	}
+	metadata := map[string]string{}
+	for _, name := range []string{"config", "HEAD"} {
+		raw, err := os.ReadFile(filepath.Join(dir, ".git", name))
+		testutil.FailErr(t, "read metadata", err)
+		metadata[name] = string(raw)
+	}
+	testutil.FailErr(t, "remove folder", os.RemoveAll(folder))
+	testutil.FailErr(t, "link folder to metadata", os.Symlink(".git", folder))
+
+	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{
+		{ID: "all", Tools: map[string]bool{"git_restore": true}, WriteGlobs: []string{"**"}},
+	})
+	tc := tools.ToolContext{
+		Source: tools.InvocationSource{
+			Roots:        []projectroot.RootRef{{ID: "primary", Label: "primary", Path: dir, IsPrimary: true}},
+			ActiveRootID: "primary",
+		},
+		Identity: tools.InvocationIdentity{Agent: "all"},
+		Files:    tools.InvocationFiles{FileChangeReview: func(context.Context, []tools.FileChange) error { return nil }},
+	}
+	// The first commit has docs/config only: one file is written, one removed.
+	_, restoreErr := GitMutations{Git: git.NewManager(), Boundary: boundary}.Restore(t.Context(), tc,
+		git.GitRestoreOpts{Paths: []string{"docs"}, Source: "HEAD~1", Worktree: true})
+	for name, want := range metadata {
+		got, err := os.ReadFile(filepath.Join(dir, ".git", name))
+		if err != nil || string(got) != want {
+			t.Errorf(".git/%s changed: %q, %v", name, got, err)
+		}
+	}
+	testutil.FailErr(t, "restore linked folder", restoreErr)
+	info, err := os.Lstat(folder)
+	testutil.FailErr(t, "stat restored folder", err)
+	restored, err := os.ReadFile(filepath.Join(folder, "config"))
+	if err != nil || !info.IsDir() || string(restored) != "tracked\n" {
+		t.Fatalf("docs is %s, docs/config %q, %v", info.Mode(), restored, err)
+	}
+}

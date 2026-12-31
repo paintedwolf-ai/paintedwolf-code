@@ -48,7 +48,6 @@ var readerFactConstraints = map[string]map[string]string{
 	RecipientWorker: {
 		"can_ask_user_secret":        srcAskUser,
 		"can_spawn_implementer":      srcSpawnRoster,
-		"can_spawn_web_research":     srcSpawnRoster,
 		"can_spawn_workers":          srcSpawnRoster,
 		"card_may_dispatch":          srcCoordinatorOnlyFacts,
 		"card_may_edit":              srcCoordinatorOnlyFacts,

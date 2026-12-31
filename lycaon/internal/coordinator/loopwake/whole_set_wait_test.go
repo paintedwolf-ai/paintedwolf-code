@@ -190,7 +190,7 @@ func (h *wholeSetHarness) callWait(args map[string]any) (WaitToolResult, error) 
 func parkedWorkerReading(parentID, name, jobID string) workeroutcomes.WorkerReading {
 	return workeroutcomes.WorkerReading{
 		Key:       workeroutcomes.WorkerRoundKey{ProjectID: testdbseed.DefaultProjectID, CoordinatorSessionID: parentID, WorkerID: "w-" + name, WorkerName: name, Ordinal: 1, JobID: jobID},
-		State:     workerstate.Working,
+		State:     api.WorkerStateWorking,
 		Reason:    workerstate.ReasonParked,
 		JobStatus: api.WorkerStatusWaiting,
 		Parked:    true,
@@ -200,7 +200,7 @@ func parkedWorkerReading(parentID, name, jobID string) workeroutcomes.WorkerRead
 func idleWorkerReading(parentID, name, jobID, outcome string) workeroutcomes.WorkerReading {
 	return workeroutcomes.WorkerReading{
 		Key:           workeroutcomes.WorkerRoundKey{ProjectID: testdbseed.DefaultProjectID, CoordinatorSessionID: parentID, WorkerID: "w-" + name, WorkerName: name, Ordinal: 1, JobID: jobID},
-		State:         workerstate.Idle,
+		State:         api.WorkerStateIdle,
 		JobStatus:     api.WorkerStatusComplete,
 		OutcomeStatus: outcome,
 		Accounted:     true,
@@ -238,7 +238,7 @@ func TestImmediateWaitAllWorkersIdleTruthfulCases(t *testing.T) {
 				parkedWorkerReading(h.sessionID, "rev-parked", "job-parked"),
 				{
 					Key:             workeroutcomes.WorkerRoundKey{ProjectID: h.projectID, CoordinatorSessionID: h.sessionID, WorkerID: "w-ask", WorkerName: "rev-ask", Ordinal: 1, JobID: "job-ask"},
-					State:           workerstate.Asking,
+					State:           api.WorkerStateAsking,
 					DecisionPending: true,
 				},
 			},
@@ -268,7 +268,7 @@ func TestImmediateWaitAllWorkersIdleTruthfulCases(t *testing.T) {
 			Workers: []workeroutcomes.WorkerReading{
 				{
 					Key:   workeroutcomes.WorkerRoundKey{ProjectID: h.projectID, CoordinatorSessionID: h.sessionID, WorkerID: "w-dep", WorkerName: "consumer-1", Ordinal: 1, JobID: "job-dep"},
-					State: workerstate.Waiting,
+					State: api.WorkerStateWaiting,
 					Prerequisite: workeroutcomes.PrerequisiteState{
 						Held:              true,
 						HasActiveProducer: false,
@@ -766,7 +766,7 @@ func TestWatchSelectionAndAllWorkersIdleAgreement(t *testing.T) {
 		Workers: []workeroutcomes.WorkerReading{
 			{
 				Key:             workeroutcomes.WorkerRoundKey{ProjectID: h.projectID, CoordinatorSessionID: h.sessionID, WorkerID: "w-ask", WorkerName: "rev-ask", Ordinal: 1, JobID: "job-ask"},
-				State:           workerstate.Asking,
+				State:           api.WorkerStateAsking,
 				DecisionPending: true,
 			},
 		},

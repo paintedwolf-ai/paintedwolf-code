@@ -1045,7 +1045,7 @@ relations:
     evidence: { kind: none }
     untrusted: []
     persistable: true
-    completeness: delivery_only
+    completeness: retained_body
     reader: none
   scan_latest_attempt:
     database: root

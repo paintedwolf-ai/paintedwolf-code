@@ -3,6 +3,8 @@ package workerstate
 import (
 	"slices"
 	"testing"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestDeriveStatesAndAdmittedOperations(t *testing.T) {
@@ -11,33 +13,33 @@ func TestDeriveStatesAndAdmittedOperations(t *testing.T) {
 	cases := []struct {
 		name   string
 		facts  Facts
-		state  State
+		state  api.WorkerState
 		reason Reason
 		ops    []Operation
 	}{
-		{"closed", Facts{Closed: true, Latest: running}, Closed, ReasonWithdrawn, []Operation{OpHistory}},
-		{"unusable session", Facts{Closed: true, SessionUnusable: true}, Closed, ReasonSessionUnusable, []Operation{OpHistory}},
-		{"recovering", Facts{Recovery: RecoveryNeeded, Latest: running}, Recovering, ReasonRecovery, []Operation{OpRecover, OpHistory}},
-		{"planned", Facts{Planned: true, Role: RolePlanned}, Planned, ReasonNone, []Operation{OpStart, OpWithdraw, OpHistory}},
-		{"waiting", Facts{Latest: &Round{Held: true}}, Waiting, ReasonPrerequisite, []Operation{OpWithdraw, OpHistory}},
-		{"held by a pause", Facts{Latest: &Round{RunPaused: true}}, Waiting, ReasonRunPaused, []Operation{OpWithdraw, OpHistory}},
-		{"asking", Facts{Latest: &Round{DecisionPending: true}}, Asking, ReasonNone, []Operation{OpAnswer, OpCancel, OpHistory}},
-		{"working", Facts{Latest: running}, Working, ReasonNone, []Operation{OpInstruct, OpCancel, OpHistory}},
-		{"queued", Facts{Latest: &Round{Queued: true}}, Working, ReasonQueued, []Operation{OpInstruct, OpCancel, OpHistory}},
-		{"parked", Facts{Latest: &Round{Parked: true}}, Working, ReasonParked, []Operation{OpInstruct, OpCancel, OpHistory}},
-		{"approval wait", Facts{Latest: &Round{Parked: true, ApprovalWait: true}}, Working, ReasonApprovalWait, []Operation{OpInstruct, OpCancel, OpHistory}},
-		{"delivered unaccounted", Facts{Latest: reported, UnaccountedComplete: true}, Delivered, ReasonUnaccounted,
+		{"closed", Facts{Closed: true, Latest: running}, api.WorkerStateClosed, ReasonWithdrawn, []Operation{OpHistory}},
+		{"unusable session", Facts{Closed: true, SessionUnusable: true}, api.WorkerStateClosed, ReasonSessionUnusable, []Operation{OpHistory}},
+		{"recovering", Facts{Recovery: RecoveryNeeded, Latest: running}, api.WorkerStateRecovering, ReasonRecovery, []Operation{OpRecover, OpHistory}},
+		{"planned", Facts{Planned: true, Role: RolePlanned}, api.WorkerStatePlanned, ReasonNone, []Operation{OpStart, OpWithdraw, OpHistory}},
+		{"waiting", Facts{Latest: &Round{Held: true}}, api.WorkerStateWaiting, ReasonPrerequisite, []Operation{OpWithdraw, OpHistory}},
+		{"held by a pause", Facts{Latest: &Round{RunPaused: true}}, api.WorkerStateWaiting, ReasonRunPaused, []Operation{OpWithdraw, OpHistory}},
+		{"asking", Facts{Latest: &Round{DecisionPending: true}}, api.WorkerStateAsking, ReasonNone, []Operation{OpAnswer, OpCancel, OpHistory}},
+		{"working", Facts{Latest: running}, api.WorkerStateWorking, ReasonNone, []Operation{OpInstruct, OpCancel, OpHistory}},
+		{"queued", Facts{Latest: &Round{Queued: true}}, api.WorkerStateWorking, ReasonQueued, []Operation{OpInstruct, OpCancel, OpHistory}},
+		{"parked", Facts{Latest: &Round{Parked: true}}, api.WorkerStateWorking, ReasonParked, []Operation{OpInstruct, OpCancel, OpHistory}},
+		{"approval wait", Facts{Latest: &Round{Parked: true, ApprovalWait: true}}, api.WorkerStateWorking, ReasonApprovalWait, []Operation{OpInstruct, OpCancel, OpHistory}},
+		{"delivered unaccounted", Facts{Latest: reported, UnaccountedComplete: true}, api.WorkerStateDelivered, ReasonUnaccounted,
 			[]Operation{OpInstruct, OpReview, OpAccount, OpHistory}},
-		{"delivered with changes", Facts{Latest: reported, OpenChanges: true}, Delivered, ReasonChangesOpen,
+		{"delivered with changes", Facts{Latest: reported, OpenChanges: true}, api.WorkerStateDelivered, ReasonChangesOpen,
 			[]Operation{OpInstruct, OpPreview, OpPromote, OpReject, OpShelve, OpReview, OpHistory}},
-		{"idle", Facts{Latest: reported}, Idle, ReasonNone, []Operation{OpInstruct, OpHistory}},
-		{"idle with shelved changes", Facts{Latest: reported, ShelvedChanges: true}, Idle, ReasonNone,
+		{"idle", Facts{Latest: reported}, api.WorkerStateIdle, ReasonNone, []Operation{OpInstruct, OpHistory}},
+		{"idle with shelved changes", Facts{Latest: reported, ShelvedChanges: true}, api.WorkerStateIdle, ReasonNone,
 			[]Operation{OpInstruct, OpPreview, OpPromote, OpReject, OpHistory}},
-		{"failed keeping changes", Facts{Latest: &Round{Settled: true}, OpenChanges: true}, Failed, ReasonNoReport,
+		{"failed keeping changes", Facts{Latest: &Round{Settled: true}, OpenChanges: true}, api.WorkerStateFailed, ReasonNoReport,
 			[]Operation{OpInstruct, OpPreview, OpPromote, OpReject, OpShelve, OpHistory}},
-		{"failed unaccounted", Facts{Latest: &Round{Settled: true, Unaccounted: true}}, Failed, ReasonNoReport,
+		{"failed unaccounted", Facts{Latest: &Round{Settled: true, Unaccounted: true}}, api.WorkerStateFailed, ReasonNoReport,
 			[]Operation{OpInstruct, OpAccount, OpHistory}},
-		{"failed without changes", Facts{Latest: &Round{Settled: true}}, Failed, ReasonNoReport, []Operation{OpInstruct, OpHistory}},
+		{"failed without changes", Facts{Latest: &Round{Settled: true}}, api.WorkerStateFailed, ReasonNoReport, []Operation{OpInstruct, OpHistory}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -53,7 +55,7 @@ func TestDeriveStatesAndAdmittedOperations(t *testing.T) {
 // lasts until the next round is admitted.
 func TestFailedOutranksEarlierResults(t *testing.T) {
 	v := Derive(Facts{Latest: &Round{Settled: true}, UnaccountedComplete: true})
-	if v.State != Failed || v.Admits(OpAccount) {
+	if v.State != api.WorkerStateFailed || v.Admits(OpAccount) {
 		t.Fatalf("view = %+v", v)
 	}
 }

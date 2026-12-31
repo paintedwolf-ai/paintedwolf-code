@@ -137,6 +137,9 @@ type EvaluationRefusal struct {
 	// Command, Option and Form name a refused native form: the command, the
 	// refused word and the command's supported form.
 	Command, Option, Form string
+	// PipeStarted reports that commands before the refused one in its pipeline
+	// may have run.
+	PipeStarted bool
 }
 
 func (e *EvaluationRefusal) Error() string {

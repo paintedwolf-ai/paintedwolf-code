@@ -1604,7 +1604,7 @@ func TestSettlementInterleavingsPreserveWorkingStateAndBlockDependents(t *testin
 						Queued:  job.Status == api.WorkerStatusPending,
 					},
 				})
-				if view.State != workerstate.Working {
+				if view.State != api.WorkerStateWorking {
 					t.Fatalf("%s: coordinator observed state=%s (reason=%s), want working", at, view.State, view.Reason)
 				}
 			}

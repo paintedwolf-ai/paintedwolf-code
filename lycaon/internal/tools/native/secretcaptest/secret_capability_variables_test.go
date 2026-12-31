@@ -34,7 +34,7 @@ func TestSecretUsageForTurnMatrix(t *testing.T) {
 	var full tools.ToolContext
 	full.Turn.TurnOfferedToolNames = []string{"command", "terminal_open", "edit"}
 	gotFull := native.SecretUsageForTurn(full, "API_KEY")
-	for _, want := range []string{`command and verify`, `"$API_KEY"`, `terminal_open`, `"API_KEY": "<reference>"`, `argument tools`} {
+	for _, want := range []string{`In command`, `"$API_KEY"`, `terminal_open`, `"API_KEY": "<reference>"`, `argument tools`} {
 		if !strings.Contains(gotFull, want) {
 			t.Fatalf("full reach missing %q in %q", want, gotFull)
 		}

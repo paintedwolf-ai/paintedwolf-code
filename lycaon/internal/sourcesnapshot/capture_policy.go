@@ -34,7 +34,7 @@ func (req Request) initialRead(ctx context.Context, s *Store, root Root) (Reques
 	if req.Unwatched {
 		reason := SurveyIncompleteWatcher
 		switch req.Verify {
-		case VerifyContent:
+		case VerifyContent, VerifyReread:
 			reason = SurveyExplicitVerifyContent
 		case VerifyContentOnLag:
 			req.Verify = VerifyContent
@@ -49,19 +49,20 @@ func (req Request) initialRead(ctx context.Context, s *Store, root Root) (Reques
 		// The watcher cannot prove causal filesystem order: do not rely
 		// on a timed quiet wait or incremental deltas. Verify admitted
 		// content directly and require a confirming survey (including
-		// for explicit VerifyContent requests), and never promote a
+		// for requests that name a content mode), and never promote a
 		// trusted delta baseline.
 		rootReq := req
-		rootReq.Verify = VerifyContent
 		reason := SurveyIncompleteWatcher
-		if req.Verify == VerifyContent {
+		if req.Verify.checksContent() {
 			reason = SurveyExplicitVerifyContent
+		} else {
+			rootReq.Verify = VerifyContent
 		}
 		return rootReq, deltaPlan{upTo: s.deltas.sequence(), reason: reason}, false, true
 	default:
 		unsettled = true
 	}
-	if req.Verify == VerifyContent {
+	if req.Verify.checksContent() {
 		return req, deltaPlan{upTo: s.deltas.sequence(), reason: SurveyExplicitVerifyContent}, unsettled, false
 	}
 	return req, s.deltas.begin(root.Path, s.scopeFor(ctx, req, root).Identity()), unsettled, false

@@ -6,7 +6,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
-	"github.com/lycaon/lycaon/internal/prompts"
 	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolsurface"
@@ -97,15 +96,6 @@ func investigateHardBlockActive(
 	history []api.Message,
 	state ImplementSessionState,
 ) bool {
-	return investigateHardBlockActiveWithOpts(runCtx, history, state, false)
-}
-
-func investigateHardBlockActiveWithOpts(
-	runCtx api.CoordinatorRunContext,
-	history []api.Message,
-	state ImplementSessionState,
-	ignoreWorkerFinished bool,
-) bool {
 	if runCtx.HasComposeDraft {
 		return true
 	}
@@ -131,42 +121,8 @@ func investigateHardBlockActiveWithOpts(
 	if batchPhaseBlocksInvestigateSurface(state.BatchPhase) {
 		return true
 	}
-	if !ignoreWorkerFinished && WorkerTaskFinishedTurn(history) && workerTaskFinishedBlocksInvestigate(runCtx, history, state) {
-		return true
-	}
-	if HostLoopWakeTurn(history) && !idleLoopWakeAllowsInvestigate(history, state.FinishedWorkerJobs) {
-		return true
-	}
-	return false
-}
-
-func workerTaskFinishedBlocksInvestigate(
-	runCtx api.CoordinatorRunContext,
-	history []api.Message,
-	state ImplementSessionState,
-) bool {
-	if mode := normalizeWorkflowDeclaredMode(workflowDeclaredExecutionMode(runCtx)); mode == surfacecatalog.ExecutionModeOrchestrate || mode == surfacecatalog.ExecutionModeWrapup {
-		return true
-	}
-	if len(state.PendingOverlayIDs) > 0 {
-		return true
-	}
-	if batchPhaseBlocksInvestigateSurface(state.BatchPhase) {
-		return true
-	}
-	job, _ := finishedWorkerSince(history, 0, state.FinishedWorkerJobs)
-	capable, ok := prompts.AgentMutationCapable(job.AgentType)
-	return ok && capable
-}
-
-// idleLoopWakeAllowsInvestigate rejects wakes after terminal worker completion.
-func idleLoopWakeAllowsInvestigate(history []api.Message, finished []FinishedWorkerJob) bool {
-	since := api.UserIntentBoundary(history)
-	if since == 0 {
-		return false
-	}
-	_, stopped := finishedWorkerSince(history, since, finished)
-	return !stopped
+	// A loop wake continues a person's request; without one it opens no work.
+	return HostLoopWakeTurn(history) && api.UserIntentBoundary(history) == 0
 }
 
 func batchPhaseBlocksInvestigateSurface(phase string) bool {

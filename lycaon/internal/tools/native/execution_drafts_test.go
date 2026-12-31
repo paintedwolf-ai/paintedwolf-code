@@ -118,7 +118,7 @@ func TestCaptureDestinationPinsTheRevisionItOpened(t *testing.T) {
 	docs := &destinationDocuments{fakeEditorDocuments: &fakeEditorDocuments{
 		docs: map[string]*tools.EditorDocumentText{"r1/out.txt": doc},
 	}}
-	drafts := tools.NewProgramDrafts("command", nil)
+	drafts := tools.NewProgramDrafts("command")
 	ctx, release := tools.WithDraftPins(tools.WithProgramDrafts(t.Context(), drafts))
 	t.Cleanup(release)
 	revisions := ExecutionRevisions{Boundary: nativefixture.Boundary(t)}

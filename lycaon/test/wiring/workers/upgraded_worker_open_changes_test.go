@@ -210,7 +210,7 @@ func TestUpgradedPendingWriteChangesCanBeDecidedAndStartDependents(t *testing.T)
 		testutil.FailErr(t, label+" Worker", err)
 		snap, err := ops.Reader.Read(ctx, coord, w)
 		testutil.FailErr(t, label+" Reader.Read", err)
-		if !snap.Facts.OpenChanges || snap.View.State != workerstate.Delivered {
+		if !snap.Facts.OpenChanges || snap.View.State != api.WorkerStateDelivered {
 			t.Fatalf("%s: Read facts.OpenChanges=%t view=%+v, want delivered with OpenChanges=true", label, snap.Facts.OpenChanges, snap.View)
 		}
 		if lc, ok := snap.LatestChanged(); !ok || lc.ResultID != resultID {
@@ -218,7 +218,7 @@ func TestUpgradedPendingWriteChangesCanBeDecidedAndStartDependents(t *testing.T)
 		}
 		bounded, err := ops.Reader.ReadBounded(ctx, coord, w, 0)
 		testutil.FailErr(t, label+" Reader.ReadBounded", err)
-		if !bounded.Facts.OpenChanges || bounded.View.State != workerstate.Delivered {
+		if !bounded.Facts.OpenChanges || bounded.View.State != api.WorkerStateDelivered {
 			t.Fatalf("%s: ReadBounded facts.OpenChanges=%t view=%+v, want delivered", label, bounded.Facts.OpenChanges, bounded.View)
 		}
 		admitted, err := ops.Reader.ResultOps(ctx, snap, resultID)

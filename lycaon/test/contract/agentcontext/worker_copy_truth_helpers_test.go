@@ -111,13 +111,13 @@ func rosterMapForCell(cell workerStateMatrixCell, workerName, handle, workspace 
 		"about":           "verify auth boundary",
 		"read":            []string{"internal/auth/token.go"},
 	}
-	if cell.view.State == workerstate.Asking {
+	if cell.view.State == api.WorkerStateAsking {
 		row["question"] = "Which audience claim applies?"
 	}
 	if cell.facts.Latest != nil && cell.facts.Latest.Parked {
 		row["parked_reason"] = "process_done"
 	}
-	if handle != "" && (cell.facts.OpenChanges || cell.facts.ShelvedChanges || cell.facts.UnaccountedComplete || cell.view.State == workerstate.Failed) {
+	if handle != "" && (cell.facts.OpenChanges || cell.facts.ShelvedChanges || cell.facts.UnaccountedComplete || cell.view.State == api.WorkerStateFailed) {
 		disp := "accounted"
 		switch {
 		case cell.facts.OpenChanges:

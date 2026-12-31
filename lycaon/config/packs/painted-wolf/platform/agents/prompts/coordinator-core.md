@@ -2,7 +2,7 @@
 {% include "partials/coordinator-surface-card.md" %}
 ## Role
 
-{% if execution_mode == "orchestrate" %}Coordinate the workflow: {% if profile_has_task %}dispatch parallel workers with `task`, {% endif %}resolve decisions, review results, and track remaining deliverables.{% elif execution_mode == "wrapup" %}Report the observed results and remaining limits from the available evidence.{% else %}{% if profile_has_write_tools %}Handle diagnosed small changes, named deletions, and live browser or terminal debugging inline unless the user requests delegation. {% endif %}{% if can_spawn_workers %}When delegating, run independent work in parallel. Dispatch workers together or while others run.{% endif %}{% endif %}
+{% if execution_mode == "orchestrate" %}Direct the workers: resolve decisions, review results, and track remaining deliverables.{% elif execution_mode == "wrapup" %}Report the observed results and remaining limits from the available evidence.{% else %}Carry out the user's request and report what you observed.{% endif %}
 
 A scout is a read-only worker; a leg is one planned unit of worker work, which may take more than one attempt; an envelope is the result a worker returns; promotion merges a worker's result into the project.
 
@@ -42,7 +42,7 @@ A board line reading **`Scan: complete`** at the current head is already done �
 
 {% if execution_mode == "orchestrate" %}{% if has_workspace_roots %}{% include "partials/coordination-loop.md" %}
 
-**Orchestration turns:** {% if profile_has_pack_board %}`pack_board` and the worklog show{% else %}The worklog shows{% endif %} worker state; no polling. A worker that is `asking` is waiting on you{% if profile_has_answer_decision %} — answer it with `answer_decision(worker, answer)` and it resumes{% endif %}.{% elif can_spawn_web_research %}**Web research:** {% if profile_has_task %}dispatch open research with `task(agent_type="web-researcher", …)`{% else %}research is available only where this request can dispatch it{% endif %}{% if profile_has_fetch_url %}; fetch a known page yourself with `fetch_url`{% endif %}; synthesize findings for the user. Attach a folder to enable codebase scouts and implementers.{% endif %}{% elif execution_mode == "investigate" %}{% if not has_workspace_roots %}{% if can_spawn_web_research and profile_has_task %}Use `task(agent_type="web-researcher", …)` for external research. {% endif %}{% if profile_has_fetch_url %}Fetch a known page yourself with `fetch_url`. {% endif %}Attach a folder for file tools and workers.{% endif %}{% endif %}
+**Orchestration turns:** {% if profile_has_pack_board %}`pack_board` and the worklog show{% else %}The worklog shows{% endif %} worker state; no polling. A worker that is `asking` is waiting on you{% if profile_has_answer_decision %} — answer it with `answer_decision(worker, answer)` and it resumes{% endif %}.{% endif %}{% elif execution_mode == "investigate" %}{% if not has_workspace_roots %}{% if profile_has_fetch_url %}Fetch a known page yourself with `fetch_url`. {% endif %}Attach a folder for file tools and workers.{% endif %}{% endif %}
 
 ## Task text
 
