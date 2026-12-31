@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
 	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -549,6 +550,7 @@ func TestChildOwnBlueprintClearsPendingPathForNextStart(t *testing.T) {
 	bpMgr := blueprint.NewManager(blueprint.NewFileStore(func(context.Context, string) (string, error) { return f.dir, nil }))
 	f.mgr.Blueprints.Getter = bpMgr
 	f.mgr.Blueprints.Creator = blueprint.WorkflowBlueprintCreator{Manager: bpMgr}
+	f.mgr.Blueprints.Scaffold.Store = workflowpersistence.NewSessionScaffoldSQLStore(f.db)
 
 	seed, err := bpMgr.Create(ctx, testdbseed.DefaultProjectID, "Pending Child Plan", "", "child-own", "# Pending Child Plan\n")
 	testutil.FailErr(t, "create pending blueprint seed", err)

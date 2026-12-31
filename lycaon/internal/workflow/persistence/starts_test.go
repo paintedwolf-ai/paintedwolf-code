@@ -26,6 +26,12 @@ func TestActivateStartRollsBackCancellationWhenInsertFails(t *testing.T) {
 		Status: api.WorkflowRunStatusRunning, CurrentPhase: "work",
 	}
 	testutil.FailErr(t, "CreateState", store.State.CreateState(ctx, active, "", nil))
+	countOutbox := func() (n int) {
+		testutil.FailErr(t, "count outbox events", sqlDB.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM event_outbox WHERE session_id = ?`, active.SessionID).Scan(&n))
+		return n
+	}
+	announced := countOutbox()
 	replacement := &api.WorkflowRun{
 		ID: active.ID, SessionID: active.SessionID, WorkflowID: "second", WorkflowVersion: "1.0.0",
 		Status: api.WorkflowRunStatusRunning, CurrentPhase: "work",
@@ -39,9 +45,8 @@ func TestActivateStartRollsBackCancellationWhenInsertFails(t *testing.T) {
 	if got.Status != api.WorkflowRunStatusRunning || got.Revision != active.Revision {
 		t.Fatalf("failed replacement changed active run: %+v", got)
 	}
-	var outboxCount, cmdCount int
-	testutil.FailErr(t, "count outbox events", sqlDB.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM event_outbox WHERE session_id = ?`, active.SessionID).Scan(&outboxCount))
+	outboxCount := countOutbox() - announced
+	var cmdCount int
 	testutil.FailErr(t, "count workflow commands", sqlDB.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM workflow_commands WHERE operation_id = ?`, "start-operation").Scan(&cmdCount))
 	if outboxCount != 0 || cmdCount != 0 {
