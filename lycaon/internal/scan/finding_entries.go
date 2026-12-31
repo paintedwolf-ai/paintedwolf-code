@@ -62,10 +62,7 @@ func publishScanSummary(ctx context.Context, q *db.Queries, scan *api.CodeScan) 
 	if err != nil {
 		return err
 	}
-	list := *summary
-	list.Guidance = nil
-	list.TargetPaths = nil
-	list.DeletedPaths = nil
+	list := *ProjectListScan(summary)
 	listRaw, err := literaljson.Marshal(list)
 	if err != nil {
 		return err

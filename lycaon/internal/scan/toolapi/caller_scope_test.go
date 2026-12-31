@@ -240,6 +240,58 @@ func TestScopedScanListQueryPackAndCompareViews(t *testing.T) {
 		}
 	}
 
+	// Verify scoped scan_list stays compact even when a readable finding carries matching guidance and target paths.
+	testutil.FailErr(t, "insert compact scan", sqlStore.Runs.Insert(ctx, api.CodeScan{
+		ID:            "scan-scope-compact",
+		AssessmentID:  "a-compact",
+		CanonicalPath: canonA,
+		ScannerID:     "opengrep",
+		Categories:    []api.ScanCategory{api.ScanCategorySAST},
+		Status:        api.CodeScanStatusComplete,
+		TargetKind:    api.ScanTargetPaths,
+		TargetPaths:   []string{"pkg/a.go"},
+		DeletedPaths:  []string{"pkg/old.go"},
+		FindingsCount: 2,
+		CreatedAt:     t0.Add(3 * time.Second),
+	}, nil, ""))
+	testutil.FailErr(t, "save compact ingest", sqlStore.Findings.SaveIngest(ctx, "scan-scope-compact", evidence.Record{
+		GateVerdict: string(evidence.GateVerdictPassed),
+		Artifacts: map[string]any{
+			"findings":        []api.SecurityFinding{vis, hid},
+			"findings_count":  2,
+			"findings_stored": 2,
+			"findings_merged": 0,
+			"guidance": []api.ScanGuidanceSummary{
+				{Code: "SCAN_VIS", RuleID: "r.vis", Message: "readable guidance that must not bloat scan_list"},
+				{Code: "SCAN_HID", RuleID: "r.hid", Message: "hidden guidance that must never appear"},
+			},
+		},
+	}))
+	compactOut, err := views.runScanList(ctx, map[string]any{"limit": 10}, tctx, coord)
+	testutil.FailErr(t, "runScanList compact", err)
+	if strings.Contains(compactOut, "readable guidance that must not bloat scan_list") || strings.Contains(compactOut, "hidden guidance that must never appear") {
+		t.Fatalf("scoped scan_list leaked guidance detail: %s", compactOut)
+	}
+	var compactResp ListScansResponse
+	testutil.FailErr(t, "unmarshal compact scan_list", json.Unmarshal([]byte(compactOut), &compactResp))
+	var compactScan *api.CodeScan
+	for i := range compactResp.Scans {
+		if compactResp.Scans[i].ID == "scan-scope-compact" {
+			compactScan = &compactResp.Scans[i]
+			break
+		}
+	}
+	if compactScan == nil {
+		t.Fatalf("scoped scan_list omitted scan-scope-compact: %+v", compactResp.Scans)
+	}
+	if compactScan.FindingsCount != 1 {
+		t.Fatalf("scan-scope-compact FindingsCount = %d, want 1", compactScan.FindingsCount)
+	}
+	if len(compactScan.Guidance) != 0 || len(compactScan.TargetPaths) != 0 || len(compactScan.DeletedPaths) != 0 || len(compactScan.Findings) != 0 || compactScan.Result != nil {
+		t.Fatalf("scoped scan_list did not project compact fields: guidance=%d target_paths=%v deleted_paths=%v findings=%d result=%v",
+			len(compactScan.Guidance), compactScan.TargetPaths, compactScan.DeletedPaths, len(compactScan.Findings), compactScan.Result != nil)
+	}
+
 	// scan_query coverage view
 	covOut, err := views.runScanQuery(ctx, map[string]any{"scan_ids": []string{"scan-scope-0002"}, "view": "coverage"}, tctx, coord, nil)
 	testutil.FailErr(t, "runScanQuery coverage", err)
