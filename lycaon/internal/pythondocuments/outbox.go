@@ -288,11 +288,11 @@ func (a *OverlayAdapter) SnapshotMutations() []StagedFileMutation {
 			baseRev, _ = a.pins.pinnedBase(*m.replaces.host)
 		case m.entry != nil && m.entry.host != nil && (m.op != pythonruntime.WorkspaceMove || m.op == opSetTimes):
 			baseRev, _ = a.pins.pinnedBase(*m.entry.host)
-		case m.stagingMove:
-			baseRev = absentDocumentRevision(m.target)
 		default:
+			// Nothing stands there when its turn comes, also when the pin still
+			// holds what an earlier step moves away.
 			var ok bool
-			if baseRev, ok = a.pins.pinnedBase(m.target); !ok {
+			if baseRev, ok = a.pins.pinnedBase(m.target); !ok || !baseRev.Absent {
 				baseRev = absentDocumentRevision(m.target)
 			}
 		}
@@ -335,55 +335,68 @@ func (a *OverlayAdapter) SnapshotMutations() []StagedFileMutation {
 }
 
 // Preflight refuses the changes when a file they are based on has changed.
+// Nothing has been moved yet, so it looks at each file where the program found it.
 func (a *OverlayAdapter) Preflight(ctx context.Context) error {
 	if a.store == nil {
 		return nil
 	}
-	mutations := a.SnapshotMutations()
+	a.mu.Lock()
+	mutations := a.collectSurvivingMutationsLocked()
+	a.mu.Unlock()
+	checked := make(map[CanonicalKey]bool, len(mutations))
 	changed := make(map[CanonicalKey]bool, len(mutations))
+	check := func(target pythonruntime.CanonicalTarget, base DocumentRevision, held bool) error {
+		key := a.pins.keyOf(target)
+		if checked[key] {
+			return nil
+		}
+		checked[key] = true
+		return checkTargetRevision(ctx, a.store, target, base, held)
+	}
 	for _, m := range mutations {
-		key := a.pins.keyOf(m.Target)
-		ancestorChanged := false
-		for cur := parentTarget(m.Target); cur.RelPath != ""; cur = parentTarget(cur) {
-			if changed[a.pins.keyOf(cur)] {
-				ancestorChanged = true
-				break
+		for _, e := range []*planEntry{m.entry, m.replaces} {
+			if e == nil || e.host == nil {
+				continue
+			}
+			base, pinned := a.pins.pinnedBase(*e.host)
+			if !pinned {
+				return &RevisionConflictError{Conflict: pythonruntime.RevisionConflict{
+					Target:           *e.host,
+					ExpectedRevision: "unpinned",
+					ActualRevision:   "unpinned",
+				}}
+			}
+			// Only a step that changes nothing but times depends on the held times.
+			if err := check(*e.host, base, m.op == opSetTimes); err != nil {
+				return err
 			}
 		}
-		if _, pinned := a.pins.Get(m.Target); pinned {
-			if !changed[key] {
-				// Only a step that changes nothing but times depends on the held times.
-				held := m.Operation == opSetTimes
-				if err := checkTargetRevision(ctx, a.store, m.Target, m.BaseRevision, held); err != nil {
-					return err
-				}
+		arrives := m.op != pythonruntime.WorkspaceDelete && m.op != opSetTimes && m.replaces == nil
+		base, pinned := a.pins.pinnedBase(m.target)
+		if arrives && (pinned || !changed[a.pins.keyOf(m.target)] && !a.insideChanged(m.target, changed)) {
+			if !pinned {
+				base = absentDocumentRevision(m.target)
 			}
-		} else if !changed[key] && !ancestorChanged {
-			return &RevisionConflictError{Conflict: pythonruntime.RevisionConflict{
-				Target:           m.Target,
-				ExpectedRevision: "unpinned",
-				ActualRevision:   "unpinned",
-			}}
+			if err := check(m.target, base, false); err != nil {
+				return err
+			}
 		}
-		changed[key] = true
-		if m.Source != nil {
-			srcKey := a.pins.keyOf(*m.Source)
-			if !changed[srcKey] {
-				if _, pinned := a.pins.Get(*m.Source); !pinned || m.SourceBaseRevision == nil {
-					return &RevisionConflictError{Conflict: pythonruntime.RevisionConflict{
-						Target:           *m.Source,
-						ExpectedRevision: "unpinned",
-						ActualRevision:   "unpinned",
-					}}
-				}
-				if err := checkTargetRevision(ctx, a.store, *m.Source, *m.SourceBaseRevision, false); err != nil {
-					return err
-				}
-			}
-			changed[srcKey] = true
+		changed[a.pins.keyOf(m.target)] = true
+		if m.source != nil {
+			changed[a.pins.keyOf(*m.source)] = true
 		}
 	}
 	return nil
+}
+
+// insideChanged reports whether an earlier step changed a folder around target.
+func (a *OverlayAdapter) insideChanged(target pythonruntime.CanonicalTarget, changed map[CanonicalKey]bool) bool {
+	for dir := parentTarget(target); dir.RelPath != ""; dir = parentTarget(dir) {
+		if changed[a.pins.keyOf(dir)] {
+			return true
+		}
+	}
+	return false
 }
 
 // RecordPreflightConflict records a preflight revision conflict in the
