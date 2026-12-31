@@ -32,7 +32,7 @@ export function createMountedGuard(): () => boolean {
  * on screen. Inside SettingsStagePanel, follows the stage lifetime; in
  * standalone panel mounts without a stage, falls back to the panel lifetime.
  */
-export function useSettingsErrorVisible(panelMounted?: () => boolean): () => boolean {
+function useSettingsErrorVisible(panelMounted?: () => boolean): () => boolean {
   if (!getOwner()) {
     if (panelMounted) return panelMounted;
     throw new Error("useSettingsErrorVisible must be called inside a reactive owner");
@@ -47,7 +47,7 @@ function isAbortError(err: unknown): boolean {
   return (err as { name?: unknown }).name === "AbortError";
 }
 
-export function settingsWriteNoticeCode(
+function settingsWriteNoticeCode(
   setting: string,
   kind: "failed" | "unconfirmed" | "refresh" = "failed",
 ): string {
@@ -60,13 +60,13 @@ export function settingsWriteNoticeCode(
   return `${prefix}:${setting}`;
 }
 
-export function formatSettingsWriteError(err: unknown, fallback?: string): string {
+function formatSettingsWriteError(err: unknown, fallback?: string): string {
   if (err instanceof Error && err.message.trim()) return err.message;
   if (typeof err === "string" && err.trim()) return err;
   return fallback ?? String(err);
 }
 
-export type SettingsWritePhase = "write" | "unconfirmed" | "reload";
+type SettingsWritePhase = "write" | "unconfirmed" | "reload";
 
 export type SettingsInlineReporter = (
   message: string,
@@ -94,7 +94,7 @@ export interface SettingsWriteContext<C = unknown> {
   formatError?: (err: unknown) => string;
 }
 
-export interface SettingsWriteAttempt<C = unknown> {
+interface SettingsWriteAttempt<C = unknown> {
   /** Connection/client captured when the write started. */
   readonly client: C;
   /** Project/scope captured when the write started. */
@@ -151,7 +151,7 @@ type SettingsWriteRunBase<T, C = unknown> = {
   onFinally?: (attempt: SettingsWriteAttempt<C>) => void;
 };
 
-export type SettingsWriteRun<
+type SettingsWriteRun<
   T,
   C = unknown,
   RequireInline extends boolean = true,
@@ -380,23 +380,4 @@ export function createSettingsWriter<C = unknown>(
   }
 
   return { isMounted: mounted, run };
-}
-
-/**
- * Convenience helper for one-off settings writes outside a shared writer.
- * Requires an explicit `isMounted` guard or an active reactive owner.
- */
-export function runSettingsWrite<T, C = unknown>(
-  ctx: SettingsWriteContext<C> & { showInline: SettingsInlineReporter },
-  spec: SettingsWriteRun<T, C, false>,
-): Promise<T | undefined>;
-export function runSettingsWrite<T, C = unknown>(
-  ctx: SettingsWriteContext<C> & { showInline?: undefined },
-  spec: SettingsWriteRun<T, C, true>,
-): Promise<T | undefined>;
-export function runSettingsWrite<T, C = unknown>(
-  ctx: SettingsWriteContext<C>,
-  spec: SettingsWriteRun<T, C, false>,
-): Promise<T | undefined> {
-  return createSettingsWriter(ctx as SettingsWriteContext<C> & { showInline: SettingsInlineReporter }).run(spec);
 }

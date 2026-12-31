@@ -1,4 +1,4 @@
-import { publishProjectFolders } from "../source/project-checkout-test-fixture.ts";
+import { publishProjectFolders } from "../../test/project-checkout-fixture.ts";
 import { createRoot, flush } from "solid-js";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { LycaonApiError } from "../../api/http.ts";

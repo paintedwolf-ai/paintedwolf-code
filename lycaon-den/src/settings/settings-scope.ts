@@ -38,7 +38,7 @@ export function resolveGlobalSettingsScope(): ResolvedSettingsScope {
   return { scope: "global" };
 }
 
-export function resolveProjectSettingsScopeById(
+function resolveProjectSettingsScopeById(
   projectId: string | undefined,
   projects: readonly Project[],
 ): ResolvedSettingsScope {

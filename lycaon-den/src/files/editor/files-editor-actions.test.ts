@@ -32,7 +32,7 @@ vi.mock("../../components/source/editor/codemirror-theme.ts", async (importOrigi
 import { createFilesEditorActions } from "./files-editor-actions.ts";
 import { filesContextMenuItems, type FilesContextMenuActions } from "../commands/project-files-context-menu.ts";
 import { clearOutsideRoot, recordOutsideRoot } from "../source/outside-namespace.ts";
-import { publishProjectFolders } from "../source/project-checkout-test-fixture.ts";
+import { publishProjectFolders } from "../../test/project-checkout-fixture.ts";
 import { seedStockFrame } from "../../contributions/stock-frame-test.ts";
 import { resetContributionStoreForTest } from "../../contributions/contribution-store.ts";
 import { invokeCommand, resetDispatcherForTests } from "../../shortcuts/dispatcher.ts";

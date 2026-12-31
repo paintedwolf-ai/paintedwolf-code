@@ -9,7 +9,7 @@ import { applyFilesBufferDraft, applyFilesBufferLoad } from "../documents/projec
 import { filesBufferText, projectFilesState, suspendFilesBufferContent } from "../documents/files-buffer-state.ts";
 import { closeFilesBuffer, openFilesBuffer, resetProjectFilesForTests, type FilesBufferRelease } from "../documents/project-files-buffer-lifecycle.ts";
 import { scheduleFilesDraftSync } from "../documents/files-draft-sync.ts";
-import { publishProjectFolders } from "../source/project-checkout-test-fixture.ts";
+import { publishProjectFolders } from "../../test/project-checkout-fixture.ts";
 import { required } from "../../test/at.ts";
 
 const shell = vi.hoisted(() => {

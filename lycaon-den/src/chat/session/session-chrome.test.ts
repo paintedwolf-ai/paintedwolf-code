@@ -7,7 +7,7 @@ import { bindAppConnection } from "../../platform/connection/app-connection.ts";
 import { connectionServicesFixture } from "../../test/connection-services-fixture.ts";
 import {
   applySessionBootstrapAuxiliaryChrome,
-  installSessionBootstrapChrome,
+  applySessionBootstrapWithReplay,
   ensureSessionChrome,
   resetSessionChromeHydrationForTests,
   SESSION_CHROME_HYDRATION_CAP,
@@ -185,7 +185,7 @@ describe("ensureSessionChrome", () => {
         },
       ],
     };
-    installSessionBootstrapChrome(store, bootstrap, bootstrap.session);
+    await applySessionBootstrapWithReplay(store, bootstrap, { resumeEvents: false, hydrate: async () => {} });
     applySessionBootstrapAuxiliaryChrome(store, bootstrap, bootstrap.session);
     const getSessionProgress = vi.fn();
 
@@ -259,7 +259,7 @@ describe("ensureSessionChrome", () => {
       });
 
       expect(() => {
-        installSessionBootstrapChrome(store, bootstrap, bootstrap.session);
+        await applySessionBootstrapWithReplay(store, bootstrap, { resumeEvents: false, hydrate: async () => {} });
         applySessionBootstrapAuxiliaryChrome(store, bootstrap, bootstrap.session);
       }).not.toThrow();
       expect(store.state.currentSession?.id).toBe("session-aux-err");

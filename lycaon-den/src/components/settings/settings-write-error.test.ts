@@ -6,7 +6,6 @@ import { createNoticeStore, registerNoticePublisher } from "../../notices/notice
 import {
   createMountedGuard,
   createSettingsWriter,
-  useSettingsErrorVisible,
 } from "./settings-write-error.ts";
 
 describe("createSettingsWriter", () => {
@@ -19,7 +18,6 @@ describe("createSettingsWriter", () => {
 
   it("throws when a mount guard is created outside a reactive owner", () => {
     expect(() => createMountedGuard()).toThrow();
-    expect(() => useSettingsErrorVisible()).toThrow();
   });
 
   it("shows inline and emits no app notice when the surface is visible", async () => {

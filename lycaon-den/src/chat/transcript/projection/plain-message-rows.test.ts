@@ -3,10 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Message } from "../../../api/types.ts";
 import { contiguousWindowRows } from "../layout/transcript-window.ts";
 import { createAppStore } from "../../../store/app-state.ts";
-import {
-  presentedTranscriptMessages,
-  transcriptMessageSnapshot,
-} from "./plain-message-rows.ts";
+import { presentedTranscriptMessages } from "./plain-message-rows.ts";
 
 function message(id: string, ord: number): Message {
   return {
@@ -31,7 +28,7 @@ describe("transcript message snapshots", () => {
     flush();
     const observed = vi.fn<(rows: Message[]) => void>();
     const dispose = createRoot((dispose) => {
-      createEffect(() => transcriptMessageSnapshot(store), observed);
+      createEffect(() => presentedTranscriptMessages(store), observed);
       return dispose;
     });
     try {

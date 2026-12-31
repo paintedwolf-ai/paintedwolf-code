@@ -12,7 +12,7 @@ import { resetComposerAttachmentsForTests } from "../chat/composer/composer-atta
 import { resetPromptRecallForTests } from "../chat/composer/prompt-recall.ts";
 import { resetComposerDocumentStoreForTests } from "../chat/composer/composer-document-store.ts";
 import { resetComposerAttachmentSinkForTests } from "../chat/composer/add-to-chat.ts";
-import { resetUnfinishedRewindsForTests } from "../chat/recovery/session-recovery.ts";
+import { resetUnfinishedRewinds } from "./unfinished-rewind-fixture.ts";
 import { resetDispatcherForTests } from "../shortcuts/dispatcher.ts";
 import { setLycaonClientForTest } from "../platform/connection/app-connection.ts";
 import type { AttachmentUploadResponse } from "../api/types.ts";
@@ -72,7 +72,7 @@ beforeEach(() => {
   resetComposerAttachmentSinkForTests();
   resetComposerDocumentStoreForTests();
   resetPromptRecallForTests();
-  resetUnfinishedRewindsForTests();
+  resetUnfinishedRewinds();
   resetDispatcherForTests();
 });
 
@@ -84,8 +84,7 @@ async function teardownComposerViewFixture(): Promise<void> {
   resetComposerAttachmentsForTests();
   resetComposerAttachmentSinkForTests();
   resetPromptRecallForTests();
-  resetUnfinishedRewindsForTests();
-  resetAppStateSnapshotForTests();
+  resetUnfinishedRewinds();
   resetDispatcherForTests();
 }
 

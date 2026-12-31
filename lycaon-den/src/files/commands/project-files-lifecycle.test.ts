@@ -1,4 +1,4 @@
-import { publishProjectFolders } from "../source/project-checkout-test-fixture.ts";
+import { publishProjectFolders } from "../../test/project-checkout-fixture.ts";
 import { filesBufferText } from "../documents/files-buffer-state.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LycaonApiError } from "../../api/http.ts";

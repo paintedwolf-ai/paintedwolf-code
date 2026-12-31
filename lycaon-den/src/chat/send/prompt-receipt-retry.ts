@@ -20,7 +20,7 @@ export class PromptReceiptMismatchError extends Error {
 }
 
 /** True when the host may have admitted the prompt without delivering a matching receipt. */
-export function isUncertainPromptReceiptError(error: unknown): boolean {
+function isUncertainPromptReceiptError(error: unknown): boolean {
   return error instanceof BackendTransportError || error instanceof PromptReceiptMismatchError;
 }
 

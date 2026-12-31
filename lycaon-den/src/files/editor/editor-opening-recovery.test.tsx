@@ -7,7 +7,7 @@ import { createSignal } from "solid-js";
 import { render, waitFor } from "@solidjs/testing-library";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DocumentFixture } from "../../test/document-fixture.ts";
-import { adoptDocumentProjectFolder } from "../source/project-checkout-test-fixture.ts";
+import { adoptDocumentProjectFolder } from "../../test/project-checkout-fixture.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import { BackendTransportError } from "../../platform/connection/request-connectivity.ts";

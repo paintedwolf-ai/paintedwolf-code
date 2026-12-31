@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { publishProjectFolders } from "../source/project-checkout-test-fixture.ts";
+import { publishProjectFolders } from "../../test/project-checkout-fixture.ts";
 import { required } from "../../test/at.ts";
 import "../../test/document-outbox-fixture.ts";
 import { filesBufferText } from "../documents/files-buffer-state.ts";

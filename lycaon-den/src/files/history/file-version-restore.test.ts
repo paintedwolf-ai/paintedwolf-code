@@ -13,7 +13,7 @@ import {
   versionRestoreOffered,
 } from "./file-version-restore.ts";
 import { clearOutsideRoot, recordOutsideRoot } from "../source/outside-namespace.ts";
-import { publishLinkedFolder } from "../source/project-checkout-test-fixture.ts";
+import { publishLinkedFolder } from "../../test/project-checkout-fixture.ts";
 import { applyFileUndo } from "../commands/file-mutations.ts";
 import {
   loadedBuffer,

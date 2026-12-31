@@ -131,7 +131,7 @@ type ActionableNotice = {
 };
 
 /** Returns all in-app actions for catalog-declared destinations on a notice. */
-export function noticeActions(notice: ActionableNotice): readonly NoticeActionButton[] {
+function noticeActions(notice: ActionableNotice): readonly NoticeActionButton[] {
   if (!notice.actions || notice.actions.length === 0) {
     return [];
   }

@@ -16,7 +16,7 @@ export type DenButtonVariant = keyof typeof BUTTON_VARIANT_CLASS;
 
 export const PRIMARY_COMPACT_BUTTON_CLASS = "btn-primary-compact";
 
-export const BUTTON_MERGE_CLASSES: readonly string[] = [
+const BUTTON_MERGE_CLASSES: readonly string[] = [
   ...Object.values(BUTTON_VARIANT_CLASS),
   PRIMARY_COMPACT_BUTTON_CLASS,
 ];

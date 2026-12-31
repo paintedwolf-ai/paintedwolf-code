@@ -1,4 +1,4 @@
-import { publishProjectFolders } from "../source/project-checkout-test-fixture.ts";
+import { publishProjectFolders } from "../../test/project-checkout-fixture.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { resetProjectFilesForTests } from "../documents/project-files-buffer-lifecycle.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

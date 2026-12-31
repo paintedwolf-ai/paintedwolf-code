@@ -1,6 +1,6 @@
 import { createRoot, flush } from "solid-js";
 import { render } from "@solidjs/testing-library";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { NATIVE_UI_HANDLER_IDS } from "../contributions/native-ui-handlers.generated.ts";
 import { createTranscriptKeyboard } from "../chat/transcript/presentation/transcript-keyboard.ts";
 import { registerShellCommands } from "../components/shell/shell-commands.ts";
@@ -8,10 +8,20 @@ import { registerShellDismissCommand } from "../components/shell/shell-dismiss-c
 import { bindFilesCommands } from "../files/commands/files-command-bindings.ts";
 import { HelpMenuHost } from "../help/HelpMenuHost.tsx";
 import { SEARCH_MODE_JUMP_COMMANDS } from "../search/crossbar-modes.ts";
-import {
-  registeredCommandHandlerIds,
-  resetDispatcherForTests,
-} from "./dispatcher.ts";
+import { resetDispatcherForTests } from "./dispatcher.ts";
+
+const registered = vi.hoisted(() => new Set<string>());
+
+vi.mock("./dispatcher.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./dispatcher.ts")>();
+  return {
+    ...actual,
+    registerCommandHandler: (...args: Parameters<typeof actual.registerCommandHandler>) => {
+      registered.add(args[0]);
+      return actual.registerCommandHandler(...args);
+    },
+  };
+});
 
 // Handlers owned by component-local surfaces or keyboard matchers rather than top-level binders.
 const COMPONENT_SCOPED_HANDLER_IDS: readonly string[] = [
@@ -89,7 +99,6 @@ describe("native UI handler inventory coverage", () => {
       });
       flush();
 
-      const registered = new Set(registeredCommandHandlerIds());
       const expectedAll = new Set(NATIVE_UI_HANDLER_IDS);
       const componentScoped = new Set(COMPONENT_SCOPED_HANDLER_IDS);
 

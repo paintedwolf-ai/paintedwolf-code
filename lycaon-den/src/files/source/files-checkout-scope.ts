@@ -103,7 +103,7 @@ export function isDisplayedRootCheckout(projectId: string, buffer: BufferAddress
 }
 
 /** A path read carries the whole displayed workspace, but only the tab's checkout is required on retry. */
-export function bufferReadScope(projectId: string, buffer: BufferAddress) {
+function bufferReadScope(projectId: string, buffer: BufferAddress) {
   if (buffer.checkoutUnavailable) throw new Error("The file’s checkout is no longer available.");
   const displayed = isDisplayedRootCheckout(projectId, buffer);
   const checkoutId = singleCheckoutWorktreeId(resolveBufferWriteTarget(projectId, buffer)?.worktreeId) ?? undefined;
@@ -181,7 +181,7 @@ export function bufferCheckoutWorktreeId(
 }
 
 /** Resolves the explicit checkout write target for a displayed tree root, or null when unknown. */
-export function resolveRootWriteTarget(
+function resolveRootWriteTarget(
   projectId: string,
   rootId: string,
   displayedRootPath?: string,

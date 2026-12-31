@@ -324,10 +324,6 @@ function modelPoliciesEqual(a: ModelPolicy, b: ModelPolicy): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-export function cloneModelPolicy(policy: ModelPolicy): ModelPolicy {
-  return JSON.parse(JSON.stringify(policy)) as ModelPolicy;
-}
-
 export function policyHasModelAssignments(policy: ModelPolicy): boolean {
   const refs = [
     policy.coordinator,

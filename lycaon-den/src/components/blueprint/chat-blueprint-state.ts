@@ -83,16 +83,16 @@ export type ChatBlueprintStateDeps = {
   exitWorkflow: (reason?: string) => void;
 };
 
-export const BLUEPRINT_TASKS_UNSAVED_MESSAGE =
+const BLUEPRINT_TASKS_UNSAVED_MESSAGE =
   "Tasks do not match your unsaved edits. Save before approving.";
 
-export const BLUEPRINT_TASKS_STALE_MESSAGE =
+const BLUEPRINT_TASKS_STALE_MESSAGE =
   "Tasks do not match the current blueprint text. Reload before approving.";
 
-export const BLUEPRINT_TASKS_MISSING_MESSAGE =
+const BLUEPRINT_TASKS_MISSING_MESSAGE =
   "Blueprint tasks are unavailable from the server. Reload before approving.";
 
-export type BlueprintApprovalDecision =
+type BlueprintApprovalDecision =
   | { allowed: true }
   | {
       allowed: false;

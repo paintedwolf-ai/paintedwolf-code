@@ -276,7 +276,7 @@ export default [
   },
   {
     name: "settings-writes-use-shared-helper",
-    message: "Start settings writes through createSettingsWriter or runSettingsWrite instead of hand-rolling mount/visibility guards.",
+    message: "Start settings writes through createSettingsWriter instead of hand-rolling mount/visibility guards.",
     files: ["src/components/settings/**/*.{ts,tsx}"],
     ignores: [
       "src/components/settings/settings-write-error.ts",
@@ -285,7 +285,7 @@ export default [
     imports: [
       {
         from: "src/components/settings/settings-write-error.ts",
-        names: ["createMountedGuard", "useSettingsErrorVisible"],
+        names: ["createMountedGuard"],
       },
     ],
     seed: {
@@ -295,7 +295,7 @@ export default [
   },
   {
     name: "settings-client-writes-go-through-writer",
-    message: "Run settings client writes inside createSettingsWriter / runSettingsWrite (`write:` callback) so connection, project, reload, and unmount outcomes are handled consistently.",
+    message: "Run settings client writes inside createSettingsWriter (`write:` callback) so connection, project, reload, and unmount outcomes are handled consistently.",
     files: ["src/components/settings/**/*.{ts,tsx}"],
     ignores: ["src/components/settings/settings-write-error.ts"],
     syntax: [

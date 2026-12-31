@@ -5,7 +5,7 @@ import { flush } from "solid-js";
 import { afterEach, expect, it, vi } from "vitest";
 import { LycaonApiError, type CheckoutWriteTarget } from "../../../api/http.ts";
 import { resetProjectFilesForTests } from "../../../files/documents/project-files-buffer-lifecycle.ts";
-import { publishLinkedFolder, publishProjectFolders } from "../../../files/source/project-checkout-test-fixture.ts";
+import { publishLinkedFolder, publishProjectFolders } from "../../../test/project-checkout-fixture.ts";
 import { stubClient } from "../../../test/client-fixture.ts";
 import { HunkReviewPanel, type HunkReviewTarget } from "./HunkReviewPanel.tsx";
 import { runEditorAction } from "./editor-action-client.ts";

@@ -4,7 +4,7 @@ import type { AppStore } from "../../../store/app-state-model.ts";
 import { contiguousWindowRows } from "../layout/transcript-window.ts";
 
 /** Array replacements and in-place window patches both invalidate the published rows. */
-export function transcriptMessageSnapshot(appStore: AppStore): Message[] {
+function transcriptMessageSnapshot(appStore: AppStore): Message[] {
   const { state } = appStore;
   void state.transcript.revision;
   return snapshot(state.messages);

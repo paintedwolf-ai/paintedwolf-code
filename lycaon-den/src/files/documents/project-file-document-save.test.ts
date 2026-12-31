@@ -9,7 +9,7 @@ import * as Y from "yjs";
 import type { EditorDocument, ReplaceEditorDocumentRequest, SaveEditorDocumentRequest } from "../../api/types.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import { DocumentFixture } from "../../test/document-fixture.ts";
-import { adoptDocumentProjectFolder } from "../source/project-checkout-test-fixture.ts";
+import { adoptDocumentProjectFolder } from "../../test/project-checkout-fixture.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { editorReplica, resetEditorDocumentsForTests, resolveEditorDocument, subscribeEditorDocuments } from "./editor-document.ts";
 import { connectFilesEditorDocuments } from "./files-document-opening.ts";

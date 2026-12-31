@@ -146,7 +146,7 @@ export function hasRetryableRewindWork(
 }
 
 /** Committed rewind receipts stay replayable on the host for 24 hours. */
-export const REWIND_HOST_RETENTION_MS = 24 * 60 * 60 * 1000;
+const REWIND_HOST_RETENTION_MS = 24 * 60 * 60 * 1000;
 
 /** Message shown when an unfinished rewind is older than 24h or has an invalid/future timestamp. */
 export const EXPIRED_REWIND_MESSAGE =
@@ -457,11 +457,6 @@ export function reconcileUnfinishedRewindsFromSnapshot(now = Date.now()): void {
   }
 
   if (changed) setUnfinishedTick((n) => n + 1);
-}
-
-export function resetUnfinishedRewindsForTests(): void {
-  unfinishedBySession.clear();
-  setUnfinishedTick((n) => n + 1);
 }
 
 /** Safe user-facing summary of an incomplete post-commit restoration. */

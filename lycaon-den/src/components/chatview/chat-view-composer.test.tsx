@@ -9,7 +9,6 @@ import { setLycaonClientForTest } from "../../platform/connection/app-connection
 import { stubClient } from "../../test/client-fixture.ts";
 import { createChatViewComposer } from "./chat-view-composer.tsx";
 import {
-  resetUnfinishedRewindsForTests,
   setUnfinishedRewind,
   unfinishedRewindForSession,
 } from "../../chat/recovery/session-recovery.ts";
@@ -18,12 +17,13 @@ import {
   resetComposerDraftsForTests,
   setComposerDraft,
 } from "../../chat/composer/composer-drafts.ts";
+import { resetUnfinishedRewinds } from "../../test/unfinished-rewind-fixture.ts";
 import type { ComposerSendResult } from "./Composer.tsx";
 import type { ChatViewProps } from "./chat-view-props.ts";
 
 afterEach(() => {
   setLycaonClientForTest(null);
-  resetUnfinishedRewindsForTests();
+  resetUnfinishedRewinds();
   resetComposerDraftsForTests();
 });
 

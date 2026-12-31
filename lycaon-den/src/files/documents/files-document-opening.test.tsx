@@ -7,7 +7,7 @@ import { render, waitFor } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LycaonApiError } from "../../api/http.ts";
 import { DocumentFixture } from "../../test/document-fixture.ts";
-import { adoptDocumentProjectFolder } from "../source/project-checkout-test-fixture.ts";
+import { adoptDocumentProjectFolder } from "../../test/project-checkout-fixture.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { receiveOpenedEditorDocument, editorReplica, evictEditorDocument, resetEditorDocumentsForTests, resolveEditorDocument } from "./editor-document.ts";
 import { createFilesEditorSynchronization } from "../editor/files-editor-synchronization.ts";
