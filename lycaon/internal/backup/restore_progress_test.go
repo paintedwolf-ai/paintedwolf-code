@@ -70,7 +70,7 @@ func TestRestoreReplaysUncheckpointedDurableFiles(t *testing.T) {
 
 func TestRestoreCompletesWithUnusableProgress(t *testing.T) {
 	t.Parallel()
-	for _, damage := range []string{"cursor", "destination", "directory", "destination-directory", "destination-loop"} {
+	for _, damage := range []string{"cursor", "destination", "directory", "destination-directory", "destination-loop", "folder-link"} {
 		t.Run(damage, func(t *testing.T) { t.Parallel(); testRestoreReplayPrefix(t, restoreProgressFiles+1, damage) })
 	}
 }
@@ -112,6 +112,10 @@ func testRestoreReplayPrefix(t *testing.T, prefix int, damage string) {
 		} else {
 			testutil.FailErr(t, "replace destination with symlink loop", os.Symlink(filepath.Base(destination), destination))
 		}
+	case "folder-link":
+		moved := filepath.Join(t.TempDir(), "drafts")
+		testutil.FailErr(t, "move restored folder", os.Rename(filepath.Join(root, "drafts"), moved))
+		testutil.FailErr(t, "link restored folder", os.Symlink(moved, filepath.Join(root, "drafts")))
 	case "destination":
 		testutil.FailErr(t, "change checkpointed destination", os.WriteFile(filepath.Join(root, restore.marker.Files[0].RelPath), []byte("wrong"), 0600))
 	}
