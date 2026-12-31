@@ -11,6 +11,16 @@ import (
 // StaticInputFiles returns the statically known paths read by input redirects
 // and source commands in a command program.
 func StaticInputFiles(ctx context.Context, source string) []string {
+	return staticInputFiles(ctx, source, false)
+}
+
+// CompoundStaticInputFiles returns the statically known paths read by input
+// redirects on non-simple statements and by source commands.
+func CompoundStaticInputFiles(ctx context.Context, source string) []string {
+	return staticInputFiles(ctx, source, true)
+}
+
+func staticInputFiles(ctx context.Context, source string, compoundOnly bool) []string {
 	if strings.TrimSpace(source) == "" {
 		return nil
 	}
@@ -38,14 +48,7 @@ func StaticInputFiles(ctx context.Context, source string) []string {
 			files = append(files, path)
 		}
 	}
-	WalkPlan(parsed.plan.Statements, PlanVisitor{
-		Redirect: func(r ProgramRedirect) {
-			if r.Operator == "<" {
-				if text, ok := StaticWordText(r.Target); ok {
-					add(text)
-				}
-			}
-		},
+	visitor := PlanVisitor{
 		Command: func(cmd CommandNode) {
 			simple, ok := cmd.(SimpleCommand)
 			if !ok || len(simple.Words) < 2 {
@@ -59,7 +62,30 @@ func StaticInputFiles(ctx context.Context, source string) []string {
 				add(text)
 			}
 		},
-	})
+	}
+	if compoundOnly {
+		visitor.Statement = func(s Statement) {
+			if _, simple := s.Command.(SimpleCommand); simple {
+				return
+			}
+			for _, r := range s.Redirects {
+				if r.Operator == "<" {
+					if text, ok := StaticWordText(r.Target); ok {
+						add(text)
+					}
+				}
+			}
+		}
+	} else {
+		visitor.Redirect = func(r ProgramRedirect) {
+			if r.Operator == "<" {
+				if text, ok := StaticWordText(r.Target); ok {
+					add(text)
+				}
+			}
+		}
+	}
+	WalkPlan(parsed.plan.Statements, visitor)
 	return files
 }
 

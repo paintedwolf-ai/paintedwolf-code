@@ -138,7 +138,7 @@ func (e *Boundary) decideRedirect(ctx context.Context, tc *tools.ToolContext, ex
 			action.Invocation.OnlyReads = !use.MaySend
 		}
 		confReq := e.actionConfineRequest(ctx, *tc)
-		tc.RecordCurrentActionReview(args, confReq, action, part.shownTo(tool, *tc))
+		tc.RecordCurrentActionReview(args, confReq, action, part.shownToRedirect(tool, *tc))
 		if review := tc.CurrentActionReview(args, confReq); review != nil {
 			review.ActionID = executionID
 			action.Invocation.CurrentActionReview = review
