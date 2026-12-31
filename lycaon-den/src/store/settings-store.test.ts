@@ -7,6 +7,7 @@ import {
 } from "../settings/settings-invalidation.ts";
 import { emptyProjects } from "../test/projects-fixture.ts";
 import { stubClient } from "../test/client-fixture.ts";
+import { wireProject } from "../api/mocks/project-fixture.ts";
 import { createLycaonClient } from "../api/client-impl.ts";
 import { loadSettingsPanel, refreshSettingsSlices } from "../settings/settings-actions.ts";
 import type {
@@ -68,6 +69,7 @@ describe("scoped settings projections", () => {
     const client = stubClient({
       listProviders: vi.fn(async () => ({ providers: [], model_rule_warnings: [] })),
       listProviderKinds: vi.fn(async () => ({ kinds: [] })),
+      listModelRuleWarnings: vi.fn(async () => []),
       getModelPolicySettings: vi.fn(async () => policy),
     });
     await loadSettingsPanel(store, client, [], "providers", "/tmp/missing", { alwaysProjectScope: true });
@@ -75,7 +77,7 @@ describe("scoped settings projections", () => {
     expect(store.panelError(client, "providers")).toBeTruthy();
 
     // Retrying with a resolvable project scope clears the error and loads the panel.
-    await loadSettingsPanel(store, client, [], "providers", "/tmp/missing", {
+    await loadSettingsPanel(store, client, [wireProject("/tmp/missing", "proj-1")], "providers", "/tmp/missing", {
       alwaysProjectScope: true,
       projectId: "proj-1",
       bypassSharedRead: true,
