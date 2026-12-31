@@ -30,16 +30,11 @@ func IsOverlayPromoteConflictProtected(content string, codes []string) bool {
 	return slices.Contains(codes, OverlayPromoteSpillCode) || inspectOverlayPromoteToolContent(content).protected
 }
 
-// TrimOverlayPromoteChunk shrinks oversized overlay promote tool output without
-// LLM summarization — keeps result_handle, status counts, omitted counts,
-// not_clean, spill_path, trimmed conflict_digest, and guidance banners.
-func TrimOverlayPromoteChunk(content string) (string, bool) {
-	return TrimOverlayPromoteChunkToBudget(content, 0)
-}
-
-// TrimOverlayPromoteChunkToBudget shrinks an overlay promote payload to fit
-// within targetTokens by dropping whole entries and updating their omitted
-// counts so the resulting JSON always stays valid.
+// TrimOverlayPromoteChunkToBudget shrinks oversized overlay promote tool output
+// without LLM summarization. It keeps result_handle, status counts, omitted
+// counts, not_clean, spill_path, trimmed conflict_digest, and guidance banners,
+// and then drops whole entries, counting them as omitted, until the JSON fits
+// targetTokens. A target of zero drops no entries.
 func TrimOverlayPromoteChunkToBudget(content string, targetTokens int) (string, bool) {
 	inspection := inspectOverlayPromoteToolContent(content)
 	if !inspection.protected || !inspection.validPayload {
