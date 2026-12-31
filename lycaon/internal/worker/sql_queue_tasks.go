@@ -19,6 +19,11 @@ type TaskReads struct {
 	branches *BranchService
 }
 
+// NewTaskReads returns a read-only view of worker tasks backed by database.
+func NewTaskReads(database db.Handle) *TaskReads {
+	return &TaskReads{store: NewSQLStore(database)}
+}
+
 // GetLatestByChildSessionID returns the newest run for a child session.
 func (r *TaskReads) GetLatestByChildSessionID(ctx context.Context, childSessionID string) (*api.WorkerTask, bool) {
 	if r == nil || r.store == nil {

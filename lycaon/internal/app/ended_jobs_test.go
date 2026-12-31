@@ -22,12 +22,12 @@ func endRound(t *testing.T, jobs *worker.SQLStore, claimed *api.WorkerTask, stat
 	switch status {
 	case api.WorkerStatusComplete:
 		var done worker.JobCompletion
-		done, err = jobs.CompleteJob(ctx, claimed.ID, api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)}, claimed.ClaimToken, "", false, "", "", "")
+		done, err = jobs.CompleteJob(ctx, worker.DeliveryPending, claimed.ID, api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)}, claimed.ClaimToken, "", "", "", "")
 		ended = done.Committed
 	case api.WorkerStatusFailed:
-		ended, err = jobs.FailJob(ctx, claimed, "boom", nil, nil, "", "")
+		ended, _, err = jobs.FailJob(ctx, claimed, "boom", nil, worker.KeptChanges{}, "")
 	case api.WorkerStatusCanceled:
-		ended, err = jobs.CancelJob(ctx, claimed.ID, nil, "")
+		ended, err = jobs.CancelJob(ctx, claimed.ID, nil, worker.KeptChanges{})
 	default:
 		t.Fatalf("no transition ends a job as %s", status)
 	}

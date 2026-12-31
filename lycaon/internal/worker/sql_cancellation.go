@@ -16,12 +16,12 @@ import (
 
 // CancelJob finalizes a job as canceled (CAS on non-terminal status). A
 // non-empty checkpoint keeps the stopped round's changes pending.
-func (s *SQLStore) CancelJob(ctx context.Context, id string, result *api.WorkerResult, kept keptChanges) (bool, error) {
+func (s *SQLStore) CancelJob(ctx context.Context, id string, result *api.WorkerResult, kept KeptChanges) (bool, error) {
 	won, _, err := s.cancelJob(ctx, id, result, kept)
 	return won, err
 }
 
-func (s *SQLStore) cancelJob(ctx context.Context, id string, result *api.WorkerResult, kept keptChanges) (bool, settlementOutcome, error) {
+func (s *SQLStore) cancelJob(ctx context.Context, id string, result *api.WorkerResult, kept KeptChanges) (bool, settlementOutcome, error) {
 	if result == nil {
 		result = &api.WorkerResult{Status: "canceled"}
 	}

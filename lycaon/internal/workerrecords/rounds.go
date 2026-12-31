@@ -183,6 +183,9 @@ type RoundSpec struct {
 	// Accounts is the result this round answers; admission accounts for it
 	// when nothing has yet.
 	Accounts string `json:"-"`
+	// Copied means that the assignment holds text that its coordinator copied.
+	// The worker keeps that for its later rounds.
+	Copied bool `json:"copied,omitempty"`
 }
 
 // RoundReceipt names an admitted round and, when admission wrote a starting
@@ -316,6 +319,11 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 	charterJSON, err := applyRoundProfileChange(ctx, q, w, spec, now)
 	if err != nil {
 		return RoundReceipt{}, err
+	}
+	if spec.Copied {
+		if _, err := q.SetWorkerTextCopied(ctx, db.SetWorkerTextCopiedParams{UpdatedAt: now, ID: w.ID}); err != nil {
+			return RoundReceipt{}, err
+		}
 	}
 	firstSeq, lastSeq := spec.InstructionFirstSeq, spec.InstructionLastSeq
 	var seq int64

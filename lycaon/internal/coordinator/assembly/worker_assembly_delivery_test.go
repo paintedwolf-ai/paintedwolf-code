@@ -61,6 +61,7 @@ func TestWorkerLegInjectRecordsDeliveredSiblingNotes(t *testing.T) {
 		t.Fatalf("BuildCompletionMessages: %v", err)
 	}
 
+	var lastMsgs []api.Message
 	for _, reset := range []bool{false, true} {
 		if reset {
 			eng.BeginPromptTurn(sess.ID, "")
@@ -69,6 +70,7 @@ func TestWorkerLegInjectRecordsDeliveredSiblingNotes(t *testing.T) {
 		if err != nil {
 			t.Fatalf("rebuild request: %v", err)
 		}
+		lastMsgs = messages
 		found := false
 		for _, message := range messages {
 			for _, part := range message.ContentParts {
@@ -88,7 +90,7 @@ func TestWorkerLegInjectRecordsDeliveredSiblingNotes(t *testing.T) {
 	if spy.called {
 		t.Fatal("assembly must not acknowledge delivery before a response")
 	}
-	if err := eng.CommitTurnContext(context.Background(), sess.ID, "response-1"); err != nil {
+	if err := eng.CommitTurnContext(context.Background(), sess.ID, "response-1", lastMsgs); err != nil {
 		t.Fatalf("commit worker context: %v", err)
 	}
 	if !spy.called {
@@ -215,7 +217,7 @@ func TestWorkerMessagesFailedRenderReplaysOnNextGoodResponse(t *testing.T) {
 		t.Fatal("BuildCompletionMessages succeeded despite failed worker-messages header render")
 	}
 	// Even if a good response commits the turn, the unshown page must not be committed.
-	if err := eng.CommitTurnContext(t.Context(), sess.ID, "resp-1"); err != nil {
+	if err := eng.CommitTurnContext(t.Context(), sess.ID, "resp-1", nil); err != nil {
 		t.Fatalf("CommitTurnContext after failed render: %v", err)
 	}
 	if len(spy.committed) != 0 {
@@ -245,7 +247,7 @@ func TestWorkerMessagesFailedRenderReplaysOnNextGoodResponse(t *testing.T) {
 	if !found {
 		t.Fatal("retry request did not deliver the previously unshown worker message")
 	}
-	if err := eng.CommitTurnContext(t.Context(), sess.ID, "resp-2"); err != nil {
+	if err := eng.CommitTurnContext(t.Context(), sess.ID, "resp-2", msgs); err != nil {
 		t.Fatalf("CommitTurnContext on retry: %v", err)
 	}
 	if len(spy.committed) != 1 || len(spy.committed[0]) != 1 || spy.committed[0][0].WorkerID != "w-1" || spy.committed[0][0].Seq != 1 {

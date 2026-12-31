@@ -5,11 +5,13 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/worker/taskbrief"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -458,12 +460,23 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 		copyCanceledResult(task, result)
 		return nil
 	}
-	var kept keptChanges
+	var kept KeptChanges
 	save := func() error {
 		inspected := false
-		err := q.Branches.settleCanceledRuntime(ctx, jobID, func() {
+		retained, err := q.Branches.settleCanceledRuntime(ctx, jobID, func() {
 			kept = q.Branches.keepChanges(ctx, task, false)
 			inspected = true
+		}, func() bool {
+			if kept.checkpointID != "" || kept.held {
+				return false
+			}
+			if !inspected {
+				return true
+			}
+			if kept.unsaved == nil {
+				return false
+			}
+			return !q.Branches.keepWorkspace(ctx, task)
 		})
 		if err == nil && !inspected && task.WorkspaceRoot != "" {
 			inspect, kindErr := needsRoundInspection(task)
@@ -471,10 +484,42 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 				kept = holdUnreadableRound(kindErr)
 				return nil
 			}
-			kept.held = q.Branches.keepWorkspace(ctx, task)
-			if inspect {
-				// Mandatory retention can run without surveying this round.
-				kept.changes.Err = errors.New("worker runtime settled without inspecting the round")
+			if _, cpID, ok := workspace.BranchCheckpoint(task.WorkspaceRoot); ok && cpID != "" {
+				kept.checkpointID = cpID
+				if _, manifest, present, openErr := session.OpenTaskCheckpointStore(ctx, task, cpID); openErr == nil && present {
+					for _, entry := range manifest.Entries {
+						if entry.Path.Rel != "" {
+							kept.changes.Paths = append(kept.changes.Paths, entry.Path.Rel)
+						}
+					}
+					kept.changes.observed = true
+				}
+			} else if !retained {
+				if paths, ok := q.Branches.recoveredWorkPaths(task.ID); ok {
+					kept.inRecoveryFolder = true
+					kept.changes.Paths = paths
+					kept.changes.observed = true
+				} else {
+					kept.held = q.Branches.keepWorkspace(ctx, task)
+					if inspect {
+						// Mandatory retention can run without surveying this round.
+						kept.changes.Err = errors.New("worker runtime settled without inspecting the round")
+					}
+				}
+			} else {
+				kept.held = q.Branches.keepWorkspace(ctx, task)
+				if inspect {
+					// Mandatory retention can run without surveying this round.
+					kept.changes.Err = errors.New("worker runtime settled without inspecting the round")
+				}
+			}
+		}
+		if err == nil && kept.checkpointID == "" && task.WorkspaceRoot != "" {
+			if retained {
+				kept.inRecoveryFolder = true
+			} else if kept.unsaved != nil && q.Branches.keepWorkspace(ctx, task) {
+				kept.held = true
+				kept.inWorkspace = filepath.Base(filepath.Clean(task.WorkspaceRoot))
 			}
 		}
 		return err

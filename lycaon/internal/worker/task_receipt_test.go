@@ -128,10 +128,10 @@ func TestTaskForARunThatJustEndedLeavesNothing(t *testing.T) {
 			testutil.FailErr(t, "end the run", err)
 		}}
 	}, worker.TaskToolDeps{
-		BindWorkflowTask: func(_ context.Context, _ tools.ToolContext, id string, task *api.WorkerTask) error {
+		Workflow: bindWorkflow(func(_ context.Context, _ tools.ToolContext, id string, task *api.WorkerTask) error {
 			task.WorkflowRunID, task.WorkflowPhase, task.WorkflowWorkID = "run", "execute", id
 			return nil
-		},
+		}),
 	})
 	tctx := toolContext("parent-1", dir)
 	tctx.Identity.ToolCallID = "call"

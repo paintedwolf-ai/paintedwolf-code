@@ -335,12 +335,13 @@ func TestCancelDuringDecisionHold(t *testing.T) {
 	testutil.FailErr(t, "bind child", q.SetChildSessionID(t.Context(), jobID, "rounds-child-decision"))
 
 	decisions := sessiondecisions.NewSQL(database)
-	testutil.FailErr(t, "put decision", decisions.Put(t.Context(), api.WorkerDecisionRequest{
+	_, putErr := decisions.Put(t.Context(), api.WorkerDecisionRequest{
 		ChildSessionID: "rounds-child-decision",
 		WorkerID:       jobID,
 		Question:       "Choose architecture option",
 		Options:        []string{"A", "B"},
-	}))
+	})
+	testutil.FailErr(t, "put decision", putErr)
 
 	won, err := q.Complete(t.Context(), claimed, api.WorkerResult{
 		Status:  string(api.WorkerSummaryStatusNeedsDecision),

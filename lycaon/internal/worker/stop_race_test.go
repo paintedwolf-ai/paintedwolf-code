@@ -19,8 +19,8 @@ import (
 
 func TestWorkerEnqueueRejectedBySessionStopAdmission(t *testing.T) {
 	queue := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
-	queue.SetSessionAdmission(func(context.Context, string, func() error) error {
-		return lifecycle.ErrStopping
+	queue.SetSessionAdmission(func(context.Context, string) (func(), error) {
+		return nil, lifecycle.ErrStopping
 	})
 	_, err := queue.Enqueue(t.Context(), api.WorkerTask{AgentType: "implementer",
 		Prompt:          "fixture",
@@ -179,7 +179,7 @@ func TestStopRemovesTheWorkersQuestion(t *testing.T) {
 	testutil.FailErr(t, "ask", q.UpsertWorkerDecision(t.Context(), db.UpsertWorkerDecisionParams{
 		ChildSessionID: "child", JobID: "job-1", DecisionJson: `{"question":"which parser?"}`, CreatedAt: "2026-11-14T00:00:00Z", ID: "dec-1",
 	}))
-	won, err := f.queue.store.CancelJob(t.Context(), "job-1", nil, keptChanges{})
+	won, err := f.queue.store.CancelJob(t.Context(), "job-1", nil, KeptChanges{})
 	if err != nil || !won {
 		t.Fatalf("cancel: won=%v err=%v", won, err)
 	}
@@ -264,7 +264,7 @@ func TestARoundWaitsUntilItsChatIsKnown(t *testing.T) {
 	queue := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
 	chats := &unreadChats{err: errors.New("chat unavailable")}
 	gate := lifecycle.New(chats)
-	queue.SetSessionAdmission(gate.WithSessionTreeAdmission)
+	queue.SetSessionAdmission(gate.AdmitSessionTree)
 	task := api.WorkerTask{
 		AgentType: "implementer", Prompt: "fixture", Brief: "fixture",
 		ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,

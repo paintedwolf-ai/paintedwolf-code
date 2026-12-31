@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -1362,10 +1364,10 @@ func TestWorkflowWorkerReplacementRefusedOrBrokenLeavesExactBeforeOrAfter(t *tes
 		Reviews:       f.ops,
 		Plan:          plan,
 		ComposePrompt: testComposePrompt,
-		BindWorkflowTask: func(_ context.Context, _ tools.ToolContext, workID string, task *api.WorkerTask) error {
+		Workflow: testBindWorkflow(func(_ context.Context, _ tools.ToolContext, workID string, task *api.WorkerTask) error {
 			task.WorkflowRunID, task.WorkflowPhase, task.WorkflowWorkID = "run-replace", "implement", workID
 			return nil
-		},
+		}),
 	}))
 	callWF := func(callID, name string) error {
 		tctx := tools.ToolContext{
@@ -1474,10 +1476,10 @@ func TestPlannedWorkerStartRefusedOrBrokenLeavesCharterAndStateExact(t *testing.
 		Reviews:       f.ops,
 		Plan:          plan,
 		ComposePrompt: testComposePrompt,
-		BindWorkflowTask: func(_ context.Context, _ tools.ToolContext, workID string, task *api.WorkerTask) error {
+		Workflow: testBindWorkflow(func(_ context.Context, _ tools.ToolContext, workID string, task *api.WorkerTask) error {
 			task.WorkflowRunID, task.WorkflowPhase, task.WorkflowWorkID = "run-planned", "implement", workID
 			return nil
-		},
+		}),
 	}))
 	callPlanned := func(callID, goal string) error {
 		tctx := tools.ToolContext{
@@ -1626,4 +1628,14 @@ func TestInstructWorkerStartBrokenOffLeavesExactBeforeOrAfter(t *testing.T) {
 	if !ok || j2.Status != api.WorkerStatusPending {
 		t.Fatalf("round 2 job after restart = %+v (ok=%v), want pending", j2, ok)
 	}
+}
+
+type testBindWorkflow func(context.Context, tools.ToolContext, string, *api.WorkerTask) error
+
+func (b testBindWorkflow) BindWorkflowTask(ctx context.Context, tctx tools.ToolContext, workID string, task *api.WorkerTask) (*reviewcoverage.Reservation, error) {
+	return nil, b(ctx, tctx, workID, task)
+}
+
+func (testBindWorkflow) RecordReviewTx(context.Context, *sql.Tx, reviewcoverage.Reservation) error {
+	return errors.New("a task that reviews nothing recorded a review")
 }

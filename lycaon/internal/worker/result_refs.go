@@ -111,7 +111,7 @@ func (s *MergeService) nameOverlaps(ctx context.Context, out *api.WorkerMergeRes
 	if s == nil || out == nil {
 		return
 	}
-	s.resolveOverlaps(ctx, out).nameOverlaps(out)
+	resolveOverlayOverlapHandles(ctx, s.Names, out).nameOverlaps(out)
 }
 
 func (handles resultHandles) nameOverlaps(out *api.WorkerMergeResult) {

@@ -123,6 +123,7 @@ type Store struct {
 	Messages *Messages
 
 	handle     db.Handle
+	tx         *sql.Tx
 	q          *db.Queries
 	now        func() time.Time
 	frameCache *roundFrameCache
@@ -139,6 +140,19 @@ func New(handle db.Handle) *Store {
 		now:        now,
 		frameCache: newRoundFrameCache(MaxCachedRoundFrames),
 	}
+}
+
+// Within returns a view of the store that writes inside tx.
+func (s *Store) Within(tx *sql.Tx) *Store {
+	return &Store{handle: s.handle, tx: tx, q: s.q.WithTx(tx), now: s.now, frameCache: newRoundFrameCache(MaxCachedRoundFrames)}
+}
+
+// transact runs fn in the bound transaction, or in one of its own.
+func (s *Store) transact(ctx context.Context, fn func(q *db.Queries, tx *sql.Tx) error) error {
+	if s.tx != nil {
+		return fn(s.q, s.tx)
+	}
+	return db.InTx(ctx, s.handle, s.q, nil, fn)
 }
 
 func (s *Store) stamp() string { return timelayout.Format(s.now()) }
@@ -242,6 +256,13 @@ const (
 	sideCoordinator
 	sideWorker
 )
+
+func (s side) recipient() Role {
+	if s == sideCoordinator {
+		return RoleCoordinator
+	}
+	return RoleWorker
+}
 
 func actorSide(w db.Workers, actor Actor) side {
 	switch {

@@ -127,3 +127,19 @@ func reviewReject(handle string, err error) error {
 	}
 	return err
 }
+
+func accountReplayedReview(ctx context.Context, deps TaskToolDeps, tctx tools.ToolContext, jobID string) error {
+	round, ok, err := deps.WorkerRecords.RoundByJob(ctx, jobID)
+	if err != nil || !ok {
+		return err
+	}
+	subject, reviewer, err := round.Subject()
+	if err != nil {
+		return err
+	}
+	if !reviewer || deps.Reviews == nil {
+		return nil
+	}
+	deps.Reviews.NoteReviewAccounted(tctx.Identity.SessionID, subject.JobID)
+	return nil
+}

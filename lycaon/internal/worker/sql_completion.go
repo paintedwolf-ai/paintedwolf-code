@@ -27,17 +27,18 @@ type JobCompletion struct {
 	NextRefused api.WorkerRoundNextRefused
 }
 
-type resultDelivery bool
+type ResultDelivery bool
 
 const (
-	deliveryPending  resultDelivery = false
-	deliveryIncluded resultDelivery = true
+	DeliveryPending  ResultDelivery = false
+	deliveryPending  ResultDelivery = false
+	deliveryIncluded ResultDelivery = true
 )
 
 // CompleteJob commits a job's result. A job that runs a worker round settles
 // that round in the same transaction, linking the checkpoint its changes
 // published; a job suspended on a decision leaves its round open.
-func (s *SQLStore) CompleteJob(ctx context.Context, delivery resultDelivery, id string, result api.WorkerResult, claimToken string, mergeStatus api.WorkerMergeStatus, overlayPath, checkpointID, criteriaOutcomesJSON string) (JobCompletion, error) {
+func (s *SQLStore) CompleteJob(ctx context.Context, delivery ResultDelivery, id string, result api.WorkerResult, claimToken string, mergeStatus api.WorkerMergeStatus, overlayPath, checkpointID, criteriaOutcomesJSON string) (JobCompletion, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return JobCompletion{}, err
@@ -194,7 +195,7 @@ func (s *SQLStore) CompleteJob(ctx context.Context, delivery resultDelivery, id 
 
 // FailJob atomically fails the active claim. A non-empty checkpoint is
 // the checkpoint the round's branch published; its changes stay pending.
-func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg string, failure *api.WorkerFailure, kept keptChanges, criteriaOutcomesJSON string) (bool, settlementOutcome, error) {
+func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg string, failure *api.WorkerFailure, kept KeptChanges, criteriaOutcomesJSON string) (bool, settlementOutcome, error) {
 	if claimed == nil || strings.TrimSpace(claimed.ID) == "" || strings.TrimSpace(claimed.ClaimToken) == "" {
 		return false, settlementOutcome{}, fmt.Errorf("claimed worker task required")
 	}

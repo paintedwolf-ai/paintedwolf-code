@@ -107,8 +107,8 @@ func runEveryTransition(t *testing.T, store *db.Store) {
 	_, err = store.ExecContext(ctx, `INSERT INTO worker_baselines (id, job_id, created_at) VALUES (?, 'job-ready', ?)`,
 		overlay, time.Now().UTC().Format(time.RFC3339Nano))
 	testutil.FailErr(t, "seed overlay", err)
-	done, err := jobs.CompleteJob(ctx, claimed.ID, api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)},
-		claimed.ClaimToken, api.WorkerMergeStatusPending, false, overlay+".db", "checkpoint-1", "")
+	done, err := jobs.CompleteJob(ctx, worker.DeliveryPending, claimed.ID, api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)},
+		claimed.ClaimToken, api.WorkerMergeStatusPending, overlay+".db", "checkpoint-1", "")
 	testutil.FailErr(t, "complete job", err)
 	if !done.Committed || done.Suspended {
 		t.Fatalf("completion = %+v, want committed", done)
@@ -127,13 +127,13 @@ func runEveryTransition(t *testing.T, store *db.Store) {
 	// Rounds end in each other way a round can.
 	startRound(t, store, api.WorkerTask{ID: "job-partial"}, nil)
 	claimed = claimRound(t, jobs)
-	_, err = jobs.CompleteJob(ctx, claimed.ID, api.WorkerResult{Status: string(api.WorkerSummaryStatusPartial)}, claimed.ClaimToken, "", false, "", "", "")
+	_, err = jobs.CompleteJob(ctx, worker.DeliveryPending, claimed.ID, api.WorkerResult{Status: string(api.WorkerSummaryStatusPartial)}, claimed.ClaimToken, "", "", "", "")
 	testutil.FailErr(t, "complete part of a job", err)
 	failed := startRound(t, store, api.WorkerTask{ID: "job-failed"}, nil)
-	_, err = jobs.FailJob(ctx, claimRound(t, jobs), "boom", nil, nil, "", "")
+	_, _, err = jobs.FailJob(ctx, claimRound(t, jobs), "boom", nil, worker.KeptChanges{}, "")
 	testutil.FailErr(t, "fail job", err)
 	startRound(t, store, api.WorkerTask{ID: "job-canceled"}, nil)
-	_, err = jobs.CancelJob(ctx, "job-canceled", nil, "", nil)
+	_, err = jobs.CancelJob(ctx, "job-canceled", nil, worker.KeptChanges{})
 	testutil.FailErr(t, "cancel job", err)
 
 	// A workflow's reviewer works on that result and asks its coordinator to
@@ -378,10 +378,10 @@ func TestStoppedRoundsWithKeptChangesOpenAReadablePromotion(t *testing.T) {
 	store := openHostRecordsTestDB(t)
 	jobs := worker.NewSQLStore(store)
 	startRound(t, store, api.WorkerTask{ID: "job-failed"}, nil)
-	failed, err := jobs.FailJob(ctx, claimRound(t, jobs), "boom", nil, nil, "kept-failed", "")
+	failed, _, err := jobs.FailJob(ctx, claimRound(t, jobs), "boom", nil, worker.KeptCheckpoint("kept-failed"), "")
 	testutil.FailErr(t, "fail job", err)
 	startRound(t, store, api.WorkerTask{ID: "job-canceled"}, nil)
-	canceled, err := jobs.CancelJob(ctx, "job-canceled", nil, "kept-canceled", nil)
+	canceled, err := jobs.CancelJob(ctx, "job-canceled", nil, worker.KeptCheckpoint("kept-canceled"))
 	testutil.FailErr(t, "cancel job", err)
 	if !failed || !canceled {
 		t.Fatalf("failed = %v, canceled = %v, want both committed", failed, canceled)

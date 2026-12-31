@@ -42,3 +42,5 @@ func (c namedChat) NameFor(_ context.Context, session string) (string, bool, err
 func (c namedChat) SessionFor(_ context.Context, name string) (string, bool, error) {
 	return c.session, name == c.name, nil
 }
+
+func (n namedChat) WorkAreas(context.Context, string) ([]scratch.WorkArea, error) { return nil, nil }

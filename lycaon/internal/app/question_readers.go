@@ -34,21 +34,17 @@ func newQuestionReadersBinder(database db.Handle) func(*recordrelations.Reach, *
 	}
 	return func(reach *recordrelations.Reach, readers *recordrelations.Readers) {
 		questionrelations.BindReaders(readers, func(ctx context.Context) (questionrelations.ReaderContext, error) {
-			tx, owned, err := db.PinReadSnapshot(ctx, database)
+			view, err := db.OpenReadSnapshot(ctx, database)
 			if err != nil {
 				return questionrelations.ReaderContext{}, err
 			}
-			var release func()
-			if owned {
-				release = func() { _ = tx.Rollback() }
-			}
 			return questionrelations.ReaderContext{
-				Tx:          tx,
+				Tx:          view.Tx,
 				Reach:       *reach,
 				Guards:      guards,
 				Now:         func() time.Time { return recordrelations.StatementTime(ctx) },
 				DefaultZone: zone,
-				Release:     release,
+				Release:     func() { _ = view.Release() },
 			}, nil
 		})
 	}

@@ -155,7 +155,7 @@ func (f *workerToolsFixture) claimRound(t *testing.T, jobID string) *api.WorkerT
 func TestEndedRoundsKeepTheirChanges(t *testing.T) {
 	f := newWorkerToolsFixture(t)
 	claimed := f.claimRound(t, "job-1")
-	won, _, err := f.queue.store.FailJob(t.Context(), claimed, "limit", nil, keptChanges{checkpointID: "checkpoint-1"}, "")
+	won, _, err := f.queue.store.FailJob(t.Context(), claimed, "limit", nil, KeptChanges{checkpointID: "checkpoint-1"}, "")
 	if err != nil || !won {
 		t.Fatalf("fail: won=%v err=%v", won, err)
 	}
@@ -169,7 +169,7 @@ func TestEndedRoundsKeepTheirChanges(t *testing.T) {
 	testutil.FailErr(t, "deliver job-1 outcome", f.queue.MarkOutcomeDelivered(t.Context(), "job-1"))
 
 	f.claimRound(t, "job-2")
-	won, err = f.queue.store.CancelJob(t.Context(), "job-2", nil, keptChanges{checkpointID: "checkpoint-2"})
+	won, err = f.queue.store.CancelJob(t.Context(), "job-2", nil, KeptChanges{checkpointID: "checkpoint-2"})
 	if err != nil || !won {
 		t.Fatalf("cancel: won=%v err=%v", won, err)
 	}
@@ -184,7 +184,7 @@ func TestEndedRoundsKeepTheirChanges(t *testing.T) {
 	}
 
 	claimed = f.claimRound(t, "job-3")
-	won, _, err = f.queue.store.FailJob(t.Context(), claimed, "error", nil, keptChanges{}, "")
+	won, _, err = f.queue.store.FailJob(t.Context(), claimed, "error", nil, KeptChanges{}, "")
 	if err != nil || !won {
 		t.Fatalf("fail without changes: won=%v err=%v", won, err)
 	}

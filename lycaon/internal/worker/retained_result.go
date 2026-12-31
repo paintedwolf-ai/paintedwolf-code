@@ -18,7 +18,7 @@ type UnsavedChangesError struct {
 
 func (e *UnsavedChangesError) Error() string { return "worker changes not saved" }
 
-func (k *keptChanges) describe(renderer ExecuteFailureRenderer, folder string) {
+func (k *KeptChanges) describe(renderer ExecuteFailureRenderer, folder string) {
 	if k.unsaved == nil || renderer == nil {
 		return
 	}
@@ -49,7 +49,7 @@ func (c RoundChanges) report(previous *api.WorkerChangeReport, saved bool) *api.
 	return &report
 }
 
-func (k keptChanges) applyStorageLocations(report *api.WorkerChangeReport) *api.WorkerChangeReport {
+func (k KeptChanges) applyStorageLocations(report *api.WorkerChangeReport) *api.WorkerChangeReport {
 	if !k.inRecoveryFolder && k.inWorkspace == "" {
 		return report
 	}
@@ -65,13 +65,13 @@ func (k keptChanges) applyStorageLocations(report *api.WorkerChangeReport) *api.
 	return report
 }
 
-func (k keptChanges) addRecoveryNotice(result *api.WorkerResult) {
+func (k KeptChanges) addRecoveryNotice(result *api.WorkerResult) {
 	if notice := k.recoveryNotice(); notice != "" {
 		result.Summary = strings.TrimSpace(result.Summary + "\n\n" + notice)
 	}
 }
 
-func (k keptChanges) recoveryNotice() string {
+func (k KeptChanges) recoveryNotice() string {
 	if k.notice == nil {
 		return ""
 	}

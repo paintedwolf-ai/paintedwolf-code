@@ -32,7 +32,7 @@ func (q *SQLQueue) CompleteDelivered(ctx context.Context, claimed *api.WorkerTas
 	})
 }
 
-func (q *SQLQueue) completeAdmitted(ctx context.Context, claimed *api.WorkerTask, result api.WorkerResult, delivery resultDelivery) (bool, error) {
+func (q *SQLQueue) completeAdmitted(ctx context.Context, claimed *api.WorkerTask, result api.WorkerResult, delivery ResultDelivery) (bool, error) {
 	if claimed == nil || strings.TrimSpace(claimed.ID) == "" || strings.TrimSpace(claimed.ClaimToken) == "" {
 		return false, fmt.Errorf("claimed worker task required")
 	}
@@ -113,7 +113,7 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 	if err != nil {
 		return false, err
 	}
-	kept := keptChanges{changes: RoundChanges{Err: runErr}, unsaved: runErr}
+	kept := KeptChanges{changes: RoundChanges{Err: runErr}, unsaved: runErr}
 	_, missing := errors.AsType[*workspace.MissingRepositoryError](runErr)
 	if !missing {
 		kept = q.Branches.keepChanges(ctx, task, true)

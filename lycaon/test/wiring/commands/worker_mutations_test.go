@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -43,35 +44,35 @@ func TestWorkerStopWhileAnInstructionIsWaiting(t *testing.T) {
 			coord := workerrecords.Actor{SessionID: s.session, Role: workerrecords.RoleCoordinator, PrincipalID: s.session}
 			w, err := records.Resolve(ctx, coord, "one")
 			testutil.FailErr(t, "resolve worker", err)
-			id, err := records.RequestStop(ctx, coord, w.ID, workerrecords.StopReason{Text: "first"})
+			id, err := records.RequestStop(ctx, coord, workerrecords.Op{ID: "first-stop-" + w.ID}, w.ID, "first")
 			testutil.FailErr(t, "first stop", err)
 			if id != job.ID {
 				t.Fatalf("first stop reached %q, want %q", id, job.ID)
 			}
-			first, err := records.Worker(ctx, coord, w.ID)
+			first, err := workerrecords.ReadJobStop(ctx, db.New(s.h.DB), job.ID)
 			testutil.FailErr(t, "read first stop", err)
 			sent, err := records.AppendMessage(ctx, coord, workerrecords.Op{ID: "continue-" + w.ID}, w.ID, workerrecords.MessageSpec{Body: "Read the next note."})
 			testutil.FailErr(t, "instruct after first stop", err)
-			if sent.Seq <= first.StopRequestedSeq {
+			if sent.Seq <= first.MessageSeq {
 				t.Fatal("instruction did not follow the first stop")
 			}
 			program := `sqlite3 "$db/records.db" "UPDATE workers SET ` + tc.assignment + ` WHERE name = 'one'"`
 			p.models.use(s.session, programModelCall("repeat", map[string]any{"command": program}))
 			testutil.FailErr(t, "update the running worker", s.prompt(ctx))
 			result := s.toolTextOf(t, "repeat")
-			got, err := records.Worker(ctx, coord, w.ID)
+			got, err := workerrecords.ReadJobStop(ctx, db.New(s.h.DB), job.ID)
 			testutil.FailErr(t, "read stop after update", err)
 			seq := sent.Seq
 			if tc.refusal != "" {
-				seq = first.StopRequestedSeq
+				seq = first.MessageSeq
 				if !strings.Contains(result, tc.refusal) {
 					t.Errorf("missing refusal %s: %s", tc.refusal, result)
 				}
 			}
-			if got.StopRequestedSeq != seq || got.StopReason != tc.wantReason {
-				t.Errorf("stop = %d %q, want %d %q: %s", got.StopRequestedSeq, got.StopReason, seq, tc.wantReason, result)
+			if got.MessageSeq != seq || got.Reason != tc.wantReason {
+				t.Errorf("stop = %d %q, want %d %q: %s", got.MessageSeq, got.Reason, seq, tc.wantReason, result)
 			}
-			_, err = q.RequestCancellation(ctx, job.ID)
+			_, err = q.RequestCancellation(ctx, job.ID, workerrecords.NewStop(workerrecords.StopByCoordinator, got.Reason))
 			testutil.FailErr(t, "fence first job", err)
 			testutil.FailErr(t, "settle first job", q.FinishCanceled(ctx, job.ID, &wire.WorkerResult{
 				Status: string(wire.WorkerStatusCanceled), Provenance: wire.WorkerResultProvenanceStopped,

@@ -488,6 +488,8 @@ func (r *continuationTrackingRunner) PromptWorkerContinuation(ctx context.Contex
 
 type stubSettlementRounds map[string]api.WorkerRoundStartedBy
 
+func (stubSettlementRounds) TextCopied(context.Context, string) (bool, error) { return false, nil }
+
 func (m stubSettlementRounds) SettlementRoundStartedBy(_ context.Context, jobID string) (api.WorkerRoundStartedBy, bool, error) {
 	sb, ok := m[jobID]
 	return sb, ok, nil
@@ -828,7 +830,7 @@ func TestSettlementDrainsOverflowBacklogInBoundedRounds(t *testing.T) {
 			seen[inst.Seq] = true
 			refs = append(refs, workerrecords.MessageRef{WorkerID: f.worker.WorkerID, Seq: inst.Seq})
 		}
-		_, err = f.records.Messages.RecordReads(t.Context(), f.child, refs, workerrecords.ReadSourcePresented, "resp-"+jobID)
+		_, err = f.records.Messages.RecordOutcomes(t.Context(), f.child, workerrecords.MessageOutcomes{Presented: refs}, "resp-"+jobID)
 		testutil.FailErr(t, "record reads "+jobID, err)
 
 		comp, err = f.q.store.CompleteJob(t.Context(), deliveryPending, jobID, deliveredResult("complete"), tok, "", "", "", "")
@@ -1217,7 +1219,7 @@ func TestResultsAheadIgnoresFailedCanceledAndHostWrittenResults(t *testing.T) {
 		ID:    "job-fail-1",
 		Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
 	}, nil)
-	won, _, err := f.q.store.FailJob(t.Context(), claimed1, "boom", nil, keptChanges{}, "")
+	won, _, err := f.q.store.FailJob(t.Context(), claimed1, "boom", nil, KeptChanges{}, "")
 	testutil.FailErr(t, "fail round 1", err)
 	if !won {
 		t.Fatalf("expected FailJob to win")
@@ -1283,7 +1285,7 @@ func TestResultsAheadIgnoresFailedCanceledAndHostWrittenResults(t *testing.T) {
 	for _, inst := range frame.Instructions {
 		refs = append(refs, workerrecords.MessageRef{WorkerID: f.worker.WorkerID, Seq: inst.Seq})
 	}
-	_, err = f.records.Messages.RecordReads(t.Context(), f.child, refs, workerrecords.ReadSourcePresented, "resp-round-4")
+	_, err = f.records.Messages.RecordOutcomes(t.Context(), f.child, workerrecords.MessageOutcomes{Presented: refs}, "resp-round-4")
 	testutil.FailErr(t, "record round 4 opening reads", err)
 	claimed4, err := f.q.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "claim round 4", err)

@@ -69,7 +69,7 @@ func TestStoppedRoundPreservesKeptChangesAcrossRestartAndUnreadableStop(t *testi
 			_, err = q.store.db.ExecContext(ctx, `ALTER TABLE hidden_worker_stops RENAME TO worker_stops`)
 			testutil.FailErr(t, "restore worker_stops", err)
 
-			won, err := q.store.CancelJob(ctx, jobID, &api.WorkerResult{Status: "canceled"}, keptChanges{checkpointID: tc.checkpointID})
+			won, err := q.store.CancelJob(ctx, jobID, &api.WorkerResult{Status: "canceled"}, KeptChanges{checkpointID: tc.checkpointID})
 			testutil.FailErr(t, "CancelJob", err)
 			if !won {
 				t.Fatal("CancelJob did not win CAS")
