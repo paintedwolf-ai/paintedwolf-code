@@ -72,37 +72,45 @@ func importBinds(t *testing.T, m grammar.ImportForm) bool {
 	requireWellFormed(t, files)
 	r := files.inspect(t, graph.NewCacheWithBudget(nil), New())
 	// A grammar may record more than one definition row for a name.
-	defined, callers, named := map[any]bool{}, map[any]bool{}, map[any]bool{}
+	defined, callerG, callerH := map[any]bool{}, map[any]bool{}, map[any]bool{}
 	for _, row := range r.Tables["definitions"] {
 		switch {
 		case row[1] == m.Member && row[4] == m.Provider:
 			defined[row[0]] = true
-		case (row[1] == "g" || row[1] == "h") && row[4] == m.Caller:
-			callers[row[0]] = true
-			named[row[1]] = true
+		case row[1] == "g" && row[4] == m.Caller:
+			callerG[row[0]] = true
+		case row[1] == "h" && row[4] == m.Caller:
+			callerH[row[0]] = true
 		}
 	}
-	var resolved []any
+	var resolvedG, resolvedH []any
 	for _, row := range r.Tables["calls"] {
-		if callers[row[6]] {
-			resolved = append(resolved, row[7])
+		if callerG[row[6]] {
+			resolvedG = append(resolvedG, row[7])
+		}
+		if callerH[row[6]] {
+			resolvedH = append(resolvedH, row[7])
 		}
 	}
-	unresolved := 0
+	unresolvedG, unresolvedH := 0, 0
 	for _, row := range r.Tables["unresolved_calls"] {
-		if callers[row[1]] {
-			unresolved++
+		if callerG[row[1]] {
+			unresolvedG++
+		}
+		if callerH[row[1]] {
+			unresolvedH++
 		}
 	}
 	switch {
-	case len(defined) == 0 || len(named) != 2:
-		t.Errorf("%s/%s: %s defined as %v, callers %v", m.Lang, m.Form, m.Member, defined, callers)
-	case len(resolved) == 1 && defined[resolved[0]] && unresolved == 1:
+	case len(defined) == 0 || len(callerG) == 0 || len(callerH) == 0:
+		t.Errorf("%s/%s: %s defined as %v, g=%v h=%v", m.Lang, m.Form, m.Member, defined, callerG, callerH)
+	case len(resolvedG) == 1 && defined[resolvedG[0]] && unresolvedG == 0 && len(resolvedH) == 0 && unresolvedH == 1:
 		return true
-	case len(resolved) == 0 && unresolved == 2:
+	case len(resolvedG) == 0 && unresolvedG == 1 && len(resolvedH) == 0 && unresolvedH == 1:
 		return false
 	default:
-		t.Errorf("%s/%s: calls resolved to %v (%s is %v), %d unresolved", m.Lang, m.Form, resolved, m.Member, defined, unresolved)
+		t.Errorf("%s/%s: g resolved=%v unresolved=%d, h resolved=%v unresolved=%d (%s is %v)",
+			m.Lang, m.Form, resolvedG, unresolvedG, resolvedH, unresolvedH, m.Member, defined)
 	}
 	return false
 }

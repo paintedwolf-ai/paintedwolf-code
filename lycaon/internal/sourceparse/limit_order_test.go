@@ -202,7 +202,10 @@ func TestRelationsIndependentOfEarlierStatements(t *testing.T) {
 					probe := openSession(t, w)
 					full := probe.run(1<<40, query)
 					probe.close()
-					if full.kind != "" || len(full.rows) == 0 {
+					if full.kind != "" {
+						t.Fatalf("%s failed unbounded probe: %+v", query, full)
+					}
+					if len(full.rows) == 0 {
 						continue // this sample publishes no rows here
 					}
 					analyzed := files
