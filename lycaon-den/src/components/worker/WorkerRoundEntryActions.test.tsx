@@ -223,6 +223,13 @@ describe("History round entry actions", () => {
     expect(addToChatSpy.mock.calls.map(([file]) => file.rootId)).toEqual(["root-2", "root-1"]);
   });
 
+  it("offers no file actions for a changed path of a folder that was removed", async () => {
+    const changed = round(1, { result_disposition: "landed", result: { summary: "", change_report: { changed_paths: ["src/config.ts"] } } });
+    renderDrawer(liveWorker(changed, { workspace_root_id: "root-removed" }), history([changed]));
+    const path = await screen.findByTestId("worker-changed-path");
+    expect(within(path).queryAllByRole("button")).toEqual([]);
+  });
+
   it("offers the reviewed checkpoint per round with distinct live vs historical job IDs and settles in one mount", async () => {
     let time = 0;
     const timers = new Map<number, { at: number; run: () => void }>();
