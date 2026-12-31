@@ -268,6 +268,16 @@ func TestWatchConditionOfferMatchesRegistrationAcrossProfiles(t *testing.T) {
 					if slices.Contains(toolNames(offered), "watch") {
 						t.Error("watch offered to profile without watch permission")
 					}
+					invocation := tools.ToolContext{
+						Identity: tools.InvocationIdentity{Agent: profile.ID, ProjectID: testdbseed.DefaultProjectID, SessionID: profile.ID + ":" + access.name + ":denied"},
+						Source:   tools.InvocationSource{Roots: access.roots},
+						Local:    tools.InvocationLocal{LoopbackConnectGranted: true, LoopbackConnectPorts: []uint16{8080}},
+					}
+					testdbseed.InsertSession(t, database, invocation.Identity.SessionID, testdbseed.DefaultProjectID)
+					args := map[string]any{"conditions": []any{watchConditionExample(vocabulary[0])}}
+					if _, err := registration.Handler(ctx, args, invocation); err == nil {
+						t.Errorf("watch dispatch accepted for denied profile %s (%s)", profile.ID, access.name)
+					}
 					return
 				}
 				kinds, _ := extractWatchSchemaFacts(t, offered)

@@ -55,9 +55,14 @@ func TestWorkerReportSubmissionPreservesOperationalFailure(t *testing.T) {
 	if receipt != nil || !errors.Is(err, failure) || toolrejection.AsToolReject(err) != nil {
 		t.Fatalf("operational failure lost: %+v %v", receipt, err)
 	}
-	receipt, err = workercompletion.AcceptWorkerReport(t.Context(), "", input)
-	if receipt != nil || err == nil {
-		t.Fatalf("accepted unidentified report: %+v %v", receipt, err)
+	validInput := workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
+		AgentType:      "security-reviewer",
+		ChildSessionID: t.Name(),
+		Report:         workercompletion.WorkerCompletionReport{LegStatus: "partial", Brief: "Observed result"},
+	})
+	receipt, err = workercompletion.AcceptWorkerReport(t.Context(), "", validInput)
+	if receipt != nil || err == nil || errors.Is(err, failure) {
+		t.Fatalf("missing job alone must prevent acceptance without operational error: receipt=%+v err=%v", receipt, err)
 	}
 }
 
