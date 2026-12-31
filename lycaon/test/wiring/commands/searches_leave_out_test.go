@@ -66,7 +66,7 @@ var mustShow = []string{
 	"ls -R '{d}'", "tree '{d}'", "du -a '{d}'", "find '{d}' -type f", "grep -r canary '{d}'", "grep -rl canary .", "rg canary '{d}'", "rg --files '{d}'",
 	"diff -r '{d}' sub", "cp -r '{d}' copy; ls -R copy; rm -r copy", "tar -cf all.tar '{d}'; tar -tf all.tar; rm all.tar",
 	"zip -q -r all.zip '{d}'; unzip -l all.zip; rm all.zip", "ls -R '{d}' | sort",
-	"git status --untracked-files=all", "git diff", "git diff --stat HEAD", "git diff HEAD -- ':(top)data'",
+	"git status --untracked-files=all", "git diff", "git diff --stat HEAD", "git diff --cached", "git diff --cached --stat", "git diff HEAD -- ':(top)data'",
 	"git log -p", "git log --name-only", "git log -p -- 'data/*.go'", "git show HEAD", "git show --stat HEAD", "git show HEAD^{tree} HEAD:data HEAD",
 	"git show HEAD:data", "git cat-file -p HEAD:data", "git stash show", "git ls-files", "git ls-files -s '{d}'", "git ls-tree -r HEAD", "git ls-tree -r HEAD:data",
 	"git grep canary", "git grep canary HEAD", "git grep canary HEAD:data", "git grep canary -- 'data'",
@@ -85,13 +85,6 @@ func folderCommands(programs ...string) []pathTemplate {
 		out = append(out, folderCommand(program))
 	}
 	return out
-}
-
-func TestPythonFromAboveLeavesCoveredFilesOut(t *testing.T) {
-	searchesLeaveCoveredFilesOut(t, nil, folderCommands(
-		`python3 -c "import os; print([(f, open(os.path.join(d, f)).read()) for d, _, fs in os.walk('{d}') for f in fs])"`,
-		`python3 -c "import glob; print(glob.glob('{d}/**/*.go', recursive=True))"`,
-	))
 }
 
 // searchesLeaveCoveredFilesOut makes every read twice, before a rule covers the
@@ -120,6 +113,8 @@ func searchesLeaveCoveredFilesOut(t *testing.T, reads []pathTemplate, must []pat
 			gittest.CommitAll(t, project.project, "both")
 			change("stashed")
 			gittest.Run(t, project.project, "stash", "push", "-q")
+			change("staged")
+			gittest.Run(t, project.project, "add", "data")
 			change("third")
 			config := &llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: "run the program", FollowUpText: "Done."}}}
 			s := host.withClientIn(t, []string{project.project}, project.project, llm.NewMockProvider(config), wire.CreateSessionRequest{}, "")
@@ -185,12 +180,14 @@ func pythonTemplate(code string) pathTemplate {
 	return pathTemplate{covers: code, tool: "python", args: map[string]any{"code": code}}
 }
 
-// A walk of the python tool passes over covered files as a search does.
+// A walk of the bundled Python passes over covered files as a search does,
+// whether the python tool or a command starts it.
 func TestPortablePythonFromAboveLeavesCoveredFilesOut(t *testing.T) {
 	requirePythonRuntime(t, newProgramHost(t).h.Commands.PortablePython())
 	searchesLeaveCoveredFilesOut(t, nil, []pathTemplate{
 		pythonTemplate(`import os; print([(f, open(os.path.join(d, f)).read()) for d, _, fs in os.walk('{d}') for f in fs])`),
 		pythonTemplate(`import glob; print(glob.glob('{d}/**/*.go', recursive=True))`),
+		folderCommand("cat > test_walk.py <<'EOF'\nimport os\ndef test_walk():\n    print([(f, open(os.path.join(d, f)).read()) for d, _, fs in os.walk('{d}') for f in fs])\nEOF\npytest -q -s test_walk.py"),
 	})
 }
 
