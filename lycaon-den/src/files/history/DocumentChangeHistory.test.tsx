@@ -46,7 +46,10 @@ describe("recent edits presentation", () => {
     const read = deferred<EditorDocumentChanges>();
     const client = stubClient({ listEditorDocumentChanges: () => read.promise });
     render(() => <DocumentChangeHistory client={client} projectId="project" documentId="document" onApplied={() => {}} rows={[]} renderRow={() => null} />);
-    await vi.advanceTimersByTimeAsync(PRESENTATION_LOADING_GRACE_MS);
+    await vi.advanceTimersByTimeAsync(PRESENTATION_LOADING_GRACE_MS - 1);
+    expect(screen.queryByRole("status")).toBeNull();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(screen.getByRole("status").textContent).toContain("Loading edits");
     read.resolve(page());
     await vi.advanceTimersByTimeAsync(0);
     expect(screen.getByTestId("document-change-author").textContent).toBe("From First edit · turn 1");
