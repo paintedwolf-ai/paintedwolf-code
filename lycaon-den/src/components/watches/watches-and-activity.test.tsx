@@ -859,7 +859,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
       output: JSON.stringify({ handle: "watch-2" }),
     };
     const descriptor: ActionDescriptor = {
-      label: "Watch", status: "completed", ran: { noun: "watch", text: "Every 90 minutes" }, row: [], facts: [], links: [],
+      label: "Watch", status: "done", ran: { noun: "target", text: "Every 90 minutes" }, row: [], facts: [], links: [],
     };
     render(() => <ActionCard part={part} action={descriptor} sessionId={SESS_ID} projectId={PROJ_ID} client={client} />);
     fireEvent.click(screen.getByRole("button"));

@@ -51,7 +51,7 @@ describe("thinking section opt-in", () => {
     const [saved, setSaved] = createSignal<ModelPolicy>({
       ...policy, thinking_overrides: [{ ...ref, mode: "fixed", budget_tokens: 4096 }],
     });
-    const change = vi.fn(async (_overrides: ThinkingOverride[]) => { throw new Error("Could not save"); });
+    const change = vi.fn(async (_overrides: ThinkingOverride[]): Promise<void> => { throw new Error("Could not save"); });
     render(() => <ThinkingOverridesPanel policy={saved()} providers={[provider]} onChange={change} />);
     const row = within(screen.getByTestId("thinking-override-row"));
     const override = row.getByRole("checkbox") as HTMLInputElement;
