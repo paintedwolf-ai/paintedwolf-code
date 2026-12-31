@@ -12,16 +12,37 @@ import (
 
 // readRelations derives the card and citation candidates from the same
 // bound tables. A saved namesake is never a host record.
-func readRelations(p *admit.Plan, servedBy func(string) []string, read *api.CommandDatabaseStatement) []evidenceRead {
+func readRelations(p *admit.Plan, shape admit.SelectShape, servedBy func(string) []string, read *api.CommandDatabaseStatement) []evidenceRead {
 	var relations []evidenceRead
+	nonRecordRead := map[string]bool{}
 	for obj := range p.Reads {
 		db := admit.Fold(obj.DB)
 		rel, ok := recordrelations.Lookup(obj.Name)
 		if !ok || !slices.Contains(servedBy(obj.Name), db) {
 			read.OtherTables = true
+			if obj.DB != "" {
+				nonRecordRead[admit.Fold(obj.Name)] = true
+			}
 			continue
 		}
 		relations = addEvidenceRead(relations, rel, db)
+	}
+	// Column-free virtual-table aggregates such as SELECT count(*) FROM messages
+	// do not fire SQLite AuthRead per column; fall back to FROM-clause table
+	// references a schema serves when not shadowed by a non-record read.
+	for name, ref := range shape.Tables {
+		if nonRecordRead[name] {
+			continue
+		}
+		rel, ok := recordrelations.Lookup(name)
+		if !ok {
+			continue
+		}
+		for _, db := range servedBy(name) {
+			if n, _ := ref.CountForSchema(db, p.Unqualified(name) == db); n > 0 {
+				relations = addEvidenceRead(relations, rel, db)
+			}
+		}
 	}
 	slices.SortFunc(relations, func(a, b evidenceRead) int {
 		return strings.Compare(string(a.relation.Name), string(b.relation.Name))
@@ -80,8 +101,8 @@ func planTally(rel recordrelations.Relation, columns map[string]int) *recordTall
 	return &recordTally{sum: sum, level: level, whole: whole, counts: map[string]int64{}}
 }
 
-// count adds one delivered row to the statement's total, when it has one.
-func (c *rowCreditPlan) count(values []any) {
+// tallyRow adds one delivered row to the statement's total, when it has one.
+func (c *rowCreditPlan) tallyRow(values []any) {
 	if c == nil || c.tally == nil {
 		return
 	}
