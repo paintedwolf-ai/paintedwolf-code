@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -71,20 +72,24 @@ func TestUserDecisionAPIBlocksCasualChatAdvance(t *testing.T) {
 
 	acceptPromptHTTP(t, srv, sess.ID, "yes please")
 	waitTranscriptContainsHTTP(t, srv, sess.ID, "yes please")
-	// The chat's turn writes to the run; commands name the revision it leaves.
-	waitSessionIdle(t, h, sess.ID)
+	// The chat's turn also writes to the run, so a command may name a revision
+	// that has just moved. A client reads the run again and repeats it.
+	command := func(path string, fields map[string]any) *httptest.ResponseRecorder {
+		var w *httptest.ResponseRecorder
+		testutil.WaitFor(t, path+" names the current revision", func() bool {
+			req := AuthedRequest(t, http.MethodPost, "/v1/workflow-runs/"+run.ID+path, workflowCommandBody(t, srv, run.ID, fields))
+			w = httptest.NewRecorder()
+			srv.ServeHTTP(w, req)
+			return !strings.Contains(w.Body.String(), string(wire.ApiErrorCodeWorkflowRevisionConflict))
+		})
+		return w
+	}
 
-	req := AuthedRequest(t, http.MethodPost, "/v1/workflow-runs/"+run.ID+"/advance", workflowCommandBody(t, srv, run.ID, nil))
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	if w.Code != http.StatusConflict {
+	if w := command("/advance", nil); w.Code != http.StatusConflict {
 		t.Fatalf("advance after chat status = %d body = %s", w.Code, w.Body.String())
 	}
 
-	req = AuthedRequest(t, http.MethodPost, "/v1/workflow-runs/"+run.ID+"/decisions/confirm", workflowCommandBody(t, srv, run.ID, map[string]any{"choice": "yes"}))
-	req.Header.Set("Content-Type", "application/json")
-	w = httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
+	w := command("/decisions/confirm", map[string]any{"choice": "yes"})
 	if w.Code != http.StatusOK {
 		t.Fatalf("decision resolve status = %d body = %s", w.Code, w.Body.String())
 	}
