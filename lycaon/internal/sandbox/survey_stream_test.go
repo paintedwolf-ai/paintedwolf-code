@@ -13,17 +13,51 @@ import (
 
 func TestStreamingSurveyVisitsEveryBatchAndHonorsCancellation(t *testing.T) {
 	root := t.TempDir()
+	wantFiles := make(map[string]bool, 1025)
 	for i := range 1025 {
-		testutil.FailErr(t, "seed wide directory", os.WriteFile(filepath.Join(root, fmt.Sprintf("entry-%05d", i)), nil, 0600))
+		name := fmt.Sprintf("entry-%05d", i)
+		wantFiles[name] = true
+		testutil.FailErr(t, "seed wide directory", os.WriteFile(filepath.Join(root, name), nil, 0600))
 	}
-	count := 0
-	testutil.FailErr(t, "stream wide directory", SurveyWalk(t.Context(), root, SurveyOptions{Stream: true}, func(SurveyEntry) (SurveyAction, error) { count++; return SurveyContinue, nil }))
-	if count != 1025 {
-		t.Fatalf("stream stopped at a batch boundary: %d", count)
+	testutil.FailErr(t, "seed hidden entry", os.WriteFile(filepath.Join(root, ".hidden-entry"), nil, 0600))
+	outside := t.TempDir()
+	testutil.FailErr(t, "seed linked child", os.WriteFile(filepath.Join(outside, "linked-child"), nil, 0600))
+	testutil.FailErr(t, "seed directory symlink", os.Symlink(outside, filepath.Join(root, "linked-dir")))
+
+	type entryKind struct {
+		isDir     bool
+		isSymlink bool
 	}
+	seen := make(map[string]entryKind, 1026)
+	testutil.FailErr(t, "stream wide directory", SurveyWalk(t.Context(), root, SurveyOptions{Stream: true}, func(entry SurveyEntry) (SurveyAction, error) {
+		if _, dup := seen[entry.Rel]; dup {
+			t.Fatalf("duplicate streamed entry: %q", entry.Rel)
+		}
+		seen[entry.Rel] = entryKind{isDir: entry.IsDir, isSymlink: entry.IsSymlink}
+		return SurveyContinue, nil
+	}))
+	if len(seen) != len(wantFiles)+1 {
+		t.Fatalf("streamed %d distinct entries, want %d", len(seen), len(wantFiles)+1)
+	}
+	for name := range wantFiles {
+		kind, ok := seen[name]
+		if !ok || kind.isDir || kind.isSymlink {
+			t.Fatalf("regular entry %q: present=%v kind=%+v", name, ok, kind)
+		}
+	}
+	if linkKind, ok := seen["linked-dir"]; !ok || linkKind.isDir || !linkKind.isSymlink {
+		t.Fatalf("symlink entry linked-dir: present=%v kind=%+v", ok, linkKind)
+	}
+	if _, ok := seen[".hidden-entry"]; ok {
+		t.Fatal("hidden entry was visited despite IncludeHidden=false")
+	}
+	if _, ok := seen["linked-dir/linked-child"]; ok {
+		t.Fatal("streaming survey descended through directory symlink")
+	}
+
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	count = 0
+	count := 0
 	err := SurveyWalk(ctx, root, SurveyOptions{Stream: true}, func(SurveyEntry) (SurveyAction, error) { count++; cancel(); return SurveyContinue, nil })
 	if !errors.Is(err, context.Canceled) || count != 1 {
 		t.Fatalf("cancellation count=%d error=%v", count, err)
