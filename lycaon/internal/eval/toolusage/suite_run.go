@@ -204,7 +204,7 @@ func validateSuiteOptions(opts SuiteOptions) error {
 
 func runSuiteCase(ctx context.Context, client *liveClient, opts SuiteOptions, spec SuiteCase, project string, run int, progress func(CaseReport) error) (result CaseReport) {
 	start := time.Now()
-	result = CaseReport{WorkflowID: spec.WorkflowID, ID: spec.ID, Run: run, ProjectDir: project, Status: "running", Outcomes: spec.Outcomes, Diagnostics: spec.Diagnostics}
+	result = CaseReport{WorkflowID: spec.WorkflowID, WorkflowVersion: spec.WorkflowVersion, ID: spec.ID, Run: run, ProjectDir: project, Status: "running", Outcomes: spec.Outcomes, Diagnostics: spec.Diagnostics}
 	defer func() { result.DurationMS = time.Since(start).Milliseconds() }()
 	candidateStarted := false
 	fail := func(err error) CaseReport { return failedSuiteCase(result, err, candidateStarted) }
