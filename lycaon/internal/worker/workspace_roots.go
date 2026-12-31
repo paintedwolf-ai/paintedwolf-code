@@ -96,14 +96,20 @@ func (s *MergeService) validatePromoteTargets(
 		case errors.Is(err, projectroot.ErrInvalidRootSet):
 			status, reason = "not a directory", ""
 		}
-		return s.reject(ctx, policycode.OverlayPromoteTargetUnavailable, map[string]any{
+		data := map[string]any{
 			"job_id":      overlayID,
 			"path":        root.Path,
 			"root_label":  workerlane.RootLabel(root),
 			"root_status": status,
 			"reason":      reason,
 			"folder_kind": s.landingFolderKind(ctx, task, root),
-		})
+		}
+		if current, _, err := s.currentFolders(ctx, task); err == nil {
+			if equal, recorded, now := workerlane.SameRootSet([]projectroot.RootRef{root}, current); !equal && recorded.ID != "" {
+				data["requested_path"] = now.Path
+			}
+		}
+		return s.reject(ctx, policycode.OverlayPromoteTargetUnavailable, data)
 	}
 	current, known, err := s.currentFolders(ctx, task)
 	if err != nil {
@@ -155,7 +161,7 @@ func (s *MergeService) landingFolderKind(ctx context.Context, task *api.WorkerTa
 		slog.WarnContext(ctx, "read the project of a result", "job_id", task.ID, "err", err)
 		return ""
 	}
-	if own, _, _ := workerlane.SameRootSet([]projectroot.RootRef{root}, project.RootRefsFrom(p)); own {
+	if _, other, _ := workerlane.SameRootSet([]projectroot.RootRef{root}, project.RootRefsFrom(p)); root.ID != "" && other.ID == "" {
 		return projectFolder
 	}
 	chat := strings.TrimSpace(task.ParentSessionID)

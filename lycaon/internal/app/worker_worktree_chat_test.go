@@ -735,8 +735,8 @@ func testWorktreeChatResultOutlivesWorktree(t *testing.T) {
 	for _, tool := range []string{"preview_overlay", "promote_overlay"} {
 		_, _, err := f.runTool(t, tool, "call-outlive-"+tool, map[string]any{"overlay_id": handle})
 		rej := requireWorktreeRejectCode(t, err, policycode.OverlayPromoteTargetUnavailable)
-		if rej.Data["path"] != place || rej.Data["root_status"] != "missing" || rej.Data["folder_kind"] != "chat_worktree" {
-			t.Errorf("%s: refusal = %+v, want the missing worktree %s", tool, rej.Data, place)
+		if rej.Data["path"] != place || rej.Data["root_status"] != "missing" || rej.Data["folder_kind"] != "chat_worktree" || rej.Data["requested_path"] != f.repoDir {
+			t.Errorf("%s: refusal = %+v, want the missing worktree %s and the chat's folder", tool, rej.Data, place)
 		}
 	}
 	if fileExists(place) || fileExists(filepath.Join(f.repoDir, "outlive.txt")) {
