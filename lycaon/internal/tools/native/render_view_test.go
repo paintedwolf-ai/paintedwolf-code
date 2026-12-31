@@ -2,7 +2,10 @@ package native
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -220,5 +223,63 @@ func TestRenderViewToolFailedPatchKeepsRevision(t *testing.T) {
 	h, ok := store.Get(sessionID, "card")
 	if !ok || h.Markup != original || h.Revision != 1 {
 		t.Fatalf("failed render changed the handle: %+v", h)
+	}
+}
+
+// The Step 1 markup example in visual-inspection-workflow.md must specify mime
+// and carry the stroke-width target that Step 3's surgical patch updates.
+func TestVisualInspectionWorkflowExampleRendersAndPatches(t *testing.T) {
+	docPath := filepath.Join("..", "..", "..", "config", "packs", "painted-wolf", "browser", "skills", "craft-icons-and-chrome", "references", "visual-inspection-workflow.md")
+	raw, err := os.ReadFile(docPath)
+	testutil.FailErr(t, "read visual-inspection-workflow.md", err)
+	var blocks []map[string]any
+	rest := string(raw)
+	for {
+		idx := strings.Index(rest, "```json\n")
+		if idx < 0 {
+			break
+		}
+		rest = rest[idx+len("```json\n"):]
+		end := strings.Index(rest, "\n```")
+		if end < 0 {
+			break
+		}
+		var obj map[string]any
+		testutil.FailErr(t, "decode json example block", json.Unmarshal([]byte(rest[:end]), &obj))
+		blocks = append(blocks, obj)
+		rest = rest[end+4:]
+	}
+	var step1, step3 map[string]any
+	for _, b := range blocks {
+		if _, ok := b["markup"]; ok {
+			step1 = b
+		}
+		if _, ok := b["old_string"]; ok {
+			step3 = b
+		}
+	}
+	if step1 == nil || step3 == nil {
+		t.Fatalf("missing Step 1 (%v) or Step 3 (%v) JSON example", step1 != nil, step3 != nil)
+	}
+	mime, _ := step1["mime"].(string)
+	if mime != "html" && mime != "svg" {
+		t.Fatalf("Step 1 example missing valid mime (got %q)", mime)
+	}
+	handle, _ := step1["handle"].(string)
+	markup, _ := step1["markup"].(string)
+	store := renderhandle.NewStore()
+	_, err = store.Put("sess-doc", &renderhandle.RenderHandle{ID: handle, Markup: markup, Mime: mime, Bytes: []byte("png")}, 0)
+	testutil.FailErr(t, "store Step 1 handle", err)
+
+	patchHandle, _ := step3["handle"].(string)
+	oldStr, _ := step3["old_string"].(string)
+	newStr, _ := step3["new_string"].(string)
+	replaceAll, _ := step3["replace_all"].(bool)
+	patched, err := store.Patch("sess-doc", patchHandle, oldStr, newStr, replaceAll)
+	if err != nil {
+		t.Fatalf("Step 3 patch against Step 1 example failed: %v", err)
+	}
+	if !strings.Contains(patched.Markup, newStr) {
+		t.Fatalf("patched markup missing %q", newStr)
 	}
 }

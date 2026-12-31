@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os/exec"
 	"strings"
 	"sync"
@@ -82,10 +83,32 @@ type request struct {
 	Candidates []string                   `json:"candidates,omitempty"`
 }
 
+type scoreList []float64
+
+func (s *scoreList) UnmarshalJSON(data []byte) error {
+	var raw []*float64
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if raw == nil {
+		*s = nil
+		return nil
+	}
+	out := make([]float64, len(raw))
+	for i, entry := range raw {
+		if entry == nil || math.IsNaN(*entry) || math.IsInf(*entry, 0) {
+			return fmt.Errorf("score[%d] must be a finite number", i)
+		}
+		out[i] = *entry
+	}
+	*s = out
+	return nil
+}
+
 type response struct {
 	ID             int64                    `json:"id"`
 	Answers        decide.Answers           `json:"answers,omitempty"`
-	Scores         []float64                `json:"scores,omitempty"`
+	Scores         scoreList                `json:"scores,omitempty"`
 	Engine         *decide.Engine           `json:"engine,omitempty"`
 	Error          string                   `json:"error,omitempty"`
 	PhysicalDevice inference.PhysicalDevice `json:"physical_device"`

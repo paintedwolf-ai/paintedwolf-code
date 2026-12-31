@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { EditorSelection, EditorState } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
 import { createSignal, flush } from "solid-js";
 import { render, cleanup } from "@solidjs/testing-library";
 import { afterEach, expect, it, vi } from "vitest";
@@ -20,7 +22,10 @@ vi.mock("../review/review-pane.ts", async original => ({ ...await original<typeo
   requestScopePicker: vi.fn(), toggleComparison: vi.fn(), toggleDeletedLines: vi.fn(), cycleSidebarScope: vi.fn() }));
 vi.mock("../../settings/editor/editor-prefs.ts", async original => ({ ...await original<typeof import("../../settings/editor/editor-prefs.ts")>(),
   saveEditorLineNumbers: vi.fn().mockResolvedValue(undefined), saveEditorTabMovesFocus: vi.fn().mockResolvedValue(undefined) }));
-afterEach(() => { cleanup(); resetDispatcherForTests(); resetProjectFilesForTests(); resetEditorPrefsForTests(); vi.clearAllMocks(); });
+let mockEditorView: EditorView | undefined;
+vi.mock("../editor/files-editor-host.ts", async original => ({ ...await original<typeof import("../editor/files-editor-host.ts")>(),
+  getFilesEditorView: () => mockEditorView }));
+afterEach(() => { mockEditorView?.destroy(); mockEditorView = undefined; cleanup(); resetDispatcherForTests(); resetProjectFilesForTests(); resetEditorPrefsForTests(); vi.clearAllMocks(); });
 
 function fixture() {
   const f = filesControllerFixture("command-routing"); const key = f.open();
@@ -149,4 +154,26 @@ it("moves between Off, Wrap and Pretty, and leaves Pretty for the stored Wrap ch
   expect(after("editor.togglePretty")).toBe("pretty");
   expect(after("editor.lineLayoutOff")).toBe("off");
   expect(after("editor.lineLayoutOff")).toBe("off");
+});
+
+it("runs selection commands in read-only buffers while blocking mutating commands", () => {
+  fixture();
+  const makeView = (readOnly: boolean) => new EditorView({
+    state: EditorState.create({
+      doc: "alpha beta alpha",
+      selection: EditorSelection.single(0, 5),
+      extensions: [EditorState.allowMultipleSelections.of(true), EditorState.readOnly.of(readOnly)],
+    }),
+  });
+
+  mockEditorView = makeView(true);
+  expect(invokeCommand("editor.selectNextOccurrence")).toBe("ran");
+  expect(mockEditorView.state.selection.ranges.map((r) => [r.from, r.to])).toEqual([[0, 5], [11, 16]]);
+  expect(invokeCommand("editor.toUpperCase")).toBe("ran");
+  expect(mockEditorView.state.doc.toString()).toBe("alpha beta alpha");
+  mockEditorView.destroy();
+
+  mockEditorView = makeView(false);
+  expect(invokeCommand("editor.toUpperCase")).toBe("ran");
+  expect(mockEditorView.state.doc.toString()).toBe("ALPHA beta alpha");
 });
