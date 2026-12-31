@@ -119,13 +119,9 @@ fn source_status(app: &AppHandle, status: Status, restarted: bool) {
         eprintln!("desktop settings status emit: {error}");
     }
 }
-fn apply(app: &AppHandle, frame: Frame) {
-    source_status(app, frame.status, frame.sequence == 1);
-    if frame.status != Status::Ready {
-        return;
-    }
+fn snapshot_from_settings(settings: Vec<Setting>) -> SettingsSnapshot {
     let mut snapshot = SettingsSnapshot::new();
-    for setting in frame.settings {
+    for setting in settings {
         let (namespace, key) = setting.identity();
         let value = match setting {
             Setting::Contrast(value) => SettingValue::U32(value),
@@ -143,6 +139,15 @@ fn apply(app: &AppHandle, frame: Frame) {
             .or_default()
             .insert(key.into(), value);
     }
+    snapshot
+}
+
+fn apply(app: &AppHandle, frame: Frame) {
+    source_status(app, frame.status, frame.sequence == 1);
+    if frame.status != Status::Ready {
+        return;
+    }
+    let snapshot = snapshot_from_settings(frame.settings);
     let emissions = state().settings.replace_snapshot(snapshot);
     emit(app, emissions);
 }
@@ -202,5 +207,27 @@ mod tests {
         assert!(!other_finished.load(Ordering::Acquire));
         other.shutdown();
         assert!(other_finished.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn ready_frame_snapshot_replaces_omitted_fields() {
+        let mut settings = DesktopSettingsState::new();
+        settings.replace_snapshot(snapshot_from_settings(vec![
+            Setting::TextScale(1.5),
+            Setting::HighContrast(true),
+            Setting::Accent([0.2, 0.5, 0.9]),
+            Setting::ButtonLayout("appmenu:close".into()),
+        ]));
+        assert_eq!(settings.text_size_payload().text_scale, 1.5);
+        assert!(settings.appearance_payload().increase_contrast);
+        assert!(settings.appearance_payload().accent.is_some());
+
+        let emissions = settings.replace_snapshot(snapshot_from_settings(Vec::new()));
+        assert_eq!(emissions.len(), 3);
+        assert_eq!(settings.text_size_payload().category, "default");
+        assert_eq!(settings.text_size_payload().text_scale, 1.0);
+        assert!(!settings.appearance_payload().increase_contrast);
+        assert_eq!(settings.appearance_payload().accent, None);
+        assert_eq!(settings.decoration_layout(), DecorationLayout::default_layout());
     }
 }
