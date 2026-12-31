@@ -232,7 +232,7 @@ describe("WorklogPanel", () => {
       { label: "loaded empty", value: loaded({ findings: [], revision: 0 }), expectEmpty: true, expectRow: false, expectError: false },
       { label: "loaded populated", value: prior, expectEmpty: false, expectRow: true, expectError: false },
       { label: "failed without data", value: loadFailed<typeof findings>("network down"), expectEmpty: false, expectRow: false, expectError: true },
-      { label: "failed with retained rows", value: loadFailed("refresh failed", prior), expectEmpty: false, expectRow: true, expectError: false },
+      { label: "failed with retained rows", value: loadFailed("refresh failed", prior), expectEmpty: false, expectRow: true, expectError: true },
     ];
     for (const tc of states) {
       const { unmount } = renderInChatStage(() => (
@@ -241,7 +241,7 @@ describe("WorklogPanel", () => {
       const findingsSection = document.querySelector(`[data-section="findings"]`) as HTMLElement;
       expect(Boolean(screen.queryByTestId("worklog-findings-empty")), tc.label).toBe(tc.expectEmpty);
       expect(findingsSection.textContent?.includes("Score class lives in score.py") ?? false, tc.label).toBe(tc.expectRow);
-      expect(/Couldn.t load findings/i.test(findingsSection.textContent ?? ""), tc.label).toBe(tc.expectError);
+      expect(Boolean(screen.queryByTestId("worklog-findings-load-error")), tc.label).toBe(tc.expectError);
       unmount();
     }
   });

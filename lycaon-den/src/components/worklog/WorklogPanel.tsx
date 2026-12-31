@@ -165,12 +165,15 @@ export function WorklogPanel(props: WorklogPanelProps) {
               No worker findings yet.
             </p>
           </Show>
-          <Show when={findingsError() !== undefined && findings().length === 0}>
+          <Show when={findingsError() !== undefined}>
             <p
               class="den-worker-transcript-empty den-worker-transcript-empty--inline"
               data-testid="worklog-findings-load-error"
+              role="status"
             >
-              Couldn’t load findings. They’ll refresh with the next update.
+              {findings().length > 0
+                ? "Couldn’t refresh findings. Showing the last loaded findings until the next update."
+                : "Couldn’t load findings. They’ll refresh with the next update."}
             </p>
           </Show>
           <Show when={findings().length > 0}>
