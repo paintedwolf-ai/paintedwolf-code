@@ -452,4 +452,37 @@ describe("preview-store", () => {
     expect(getLivePreviewsForSession("child")).toHaveLength(0);
     expect(getLatestPreviewForHolder("parent", "child")).toBeUndefined();
   });
+
+  it("re-asserts held preview watches when snapshots refresh after reconnect or transient failure", async () => {
+    resetLivePreviewStoreForTests();
+    let failFirst = true;
+    const watchPreview = vi.fn(async (_sid: string, req: { watching: boolean; page_id: string }) => {
+      if (failFirst) {
+        failFirst = false;
+        throw new Error("transient disconnect");
+      }
+      return req;
+    });
+    const listSessionPreviews = vi.fn(async () => [
+      {
+        session_id: "sess",
+        page_id: "page-held",
+        assistant_message_id: "assistant-1",
+        tool_call_id: "call-1",
+        title: "Held pane",
+      },
+    ]);
+    const release = acquirePreviewWatch({ watchPreview }, "sess", "page-held");
+    try {
+      await vi.waitFor(() => expect(watchPreview).toHaveBeenCalledTimes(1));
+      await refreshLivePreviewSnapshots({ listSessionPreviews }, "sess");
+      await vi.waitFor(() => expect(watchPreview).toHaveBeenCalledTimes(2));
+      expect(watchPreview).toHaveBeenLastCalledWith("sess", {
+        watching: true,
+        page_id: "page-held",
+      });
+    } finally {
+      release();
+    }
+  });
 });

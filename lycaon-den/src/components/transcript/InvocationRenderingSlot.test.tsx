@@ -1,6 +1,6 @@
 import { stubClient } from "../../test/client-fixture.ts";
 import { render, screen, waitFor } from "@solidjs/testing-library";
-import { flush } from "solid-js";
+import { createSignal, flush, Show } from "solid-js";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { LycaonClient } from "../../api/client.ts";
 import { resetInvocationRecordingStoreForTests } from "../../chat/visual/invocation-recording-store.ts";
@@ -270,5 +270,63 @@ describe("InvocationRenderingSlot", () => {
 
     expect(screen.queryByTestId("live-preview-pane")).toBeNull();
     expect(screen.queryByTestId("invocation-rendering-slot")).toBeNull();
+  });
+
+  it("keeps the preview watched across mirrored slots until the last mirror unmounts", async () => {
+    const client = clientWithArtifacts();
+    applyPreviewEvent({
+      op: "frame",
+      session_id: "sess",
+      page_id: "page-mirror",
+      assistant_message_id: "assistant-m",
+      tool_call_id: "call-m",
+      seq: 1,
+      jpeg_b64: "mirror-frame",
+    });
+
+    const [showFirst, setShowFirst] = createSignal(true);
+    const [showSecond, setShowSecond] = createSignal(true);
+    render(() => (
+      <>
+        <Show when={showFirst()}>
+          <InvocationRenderingSlot
+            client={client}
+            sessionId="sess"
+            assistantMessageId="assistant-m"
+            toolCallId="call-m"
+          />
+        </Show>
+        <Show when={showSecond()}>
+          <InvocationRenderingSlot
+            client={client}
+            sessionId="sess"
+            assistantMessageId="assistant-m"
+            toolCallId="call-m"
+          />
+        </Show>
+      </>
+    ));
+
+    expect(screen.getAllByTestId("live-preview-pane")).toHaveLength(2);
+    await waitFor(() =>
+      expect(client.watchPreview).toHaveBeenCalledExactlyOnceWith("sess", {
+        watching: true,
+        page_id: "page-mirror",
+      }),
+    );
+
+    setShowFirst(false);
+    flush();
+    expect(screen.getAllByTestId("live-preview-pane")).toHaveLength(1);
+    expect(client.watchPreview).toHaveBeenCalledTimes(1);
+
+    setShowSecond(false);
+    flush();
+    await waitFor(() =>
+      expect(client.watchPreview).toHaveBeenLastCalledWith("sess", {
+        watching: false,
+        page_id: "page-mirror",
+      }),
+    );
   });
 });

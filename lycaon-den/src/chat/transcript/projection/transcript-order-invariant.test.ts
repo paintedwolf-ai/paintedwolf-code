@@ -122,6 +122,11 @@ describe("transcript ord-order invariant", () => {
   it("transcript projector draws placed rows in production order", () => {
     const items = createTranscriptDisplayProjector()(fixtureMessages, undefined, { verboseMode: true })[0]!;
     expectOrderedByOrd(items, fixtureMessages);
+    const drawnKinds = new Set(items.map((item) => item.kind));
+    expect(drawnKinds.has("user")).toBe(true);
+    expect(drawnKinds.has("assistant")).toBe(true);
+    expect(drawnKinds.has("activity_group")).toBe(true);
+    expect(drawnKinds.has("workflow_boundary")).toBe(true);
   });
 
   it("sortTranscriptItemsByOrd is idempotent and arrival-invariant", () => {

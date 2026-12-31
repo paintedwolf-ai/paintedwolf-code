@@ -317,8 +317,21 @@ export async function refreshLivePreviewSnapshots(
     const attachments = await client.listSessionPreviews(sid);
     if (!token.isCurrent()) return;
     for (const attachment of attachments) applyPreviewAttachment(attachment);
+    resyncPreviewWatches(sid);
   } finally {
     token.finish();
+  }
+}
+
+function resyncPreviewWatches(sessionId: string): void {
+  const prefix = `${sessionId}\u0000`;
+  for (const [map, watchClient] of activeWatchMaps) {
+    for (const [key, state] of map) {
+      if (!key.startsWith(prefix) || state.holds.size === 0) continue;
+      state.synced = undefined;
+      state.version += 1;
+      reconcilePreviewWatch(watchClient, map, key, sessionId, key.slice(prefix.length));
+    }
   }
 }
 
