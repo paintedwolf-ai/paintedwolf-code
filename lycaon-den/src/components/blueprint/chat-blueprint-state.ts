@@ -229,24 +229,35 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
       sessionId: string;
       projectId: string;
       projectDir: string;
+      reviewInstance: number;
       blueprintPath?: string;
       refreshBlueprint?: boolean;
     },
-  ): Promise<never> => {
+  ): Promise<void> => {
     if (err instanceof LycaonApiError && isApiErrorCodeStaleReview(err.code)) {
-      if (deps.sessionId() === context.sessionId && projectId() === context.projectId) {
-        if (context.refreshBlueprint && context.blueprintPath) {
-          // Block another approval before the workflow refresh can yield.
-          fetchBlueprint(context.blueprintPath, context.projectId);
-          if (awaitingApproval()) setRevisionChangedAtReview(true);
-        }
-        await refreshWorkflowState(
-          deps.appStore,
-          deps.clientOrThrow(),
-          context.sessionId,
-          context.projectDir,
-          deps.projects,
-        ).catch(() => undefined);
+      const sameReview =
+        reviewInstance === context.reviewInstance &&
+        deps.sessionId() === context.sessionId &&
+        projectId() === context.projectId;
+      if (!sameReview) return;
+      if (context.refreshBlueprint && context.blueprintPath) {
+        // Block another approval before the workflow refresh can yield.
+        fetchBlueprint(context.blueprintPath, context.projectId);
+        if (awaitingApproval()) setRevisionChangedAtReview(true);
+      }
+      await refreshWorkflowState(
+        deps.appStore,
+        deps.clientOrThrow(),
+        context.sessionId,
+        context.projectDir,
+        deps.projects,
+      ).catch(() => undefined);
+      if (
+        reviewInstance !== context.reviewInstance ||
+        deps.sessionId() !== context.sessionId ||
+        projectId() !== context.projectId
+      ) {
+        return;
       }
       throw new Error(copy);
     }
@@ -798,10 +809,12 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
             sessionId: clickedSessionId,
             projectId: clickedProjectId,
             projectDir: clickedProjectDir,
+            reviewInstance: clickedReviewInstance,
             blueprintPath: clickedPath,
             refreshBlueprint: true,
           },
         );
+        return;
       }
       if (
         reviewInstance === clickedReviewInstance &&
@@ -873,8 +886,10 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
             sessionId: clickedSessionId,
             projectId: clickedProjectId,
             projectDir: clickedProjectDir,
+            reviewInstance: clickedReviewInstance,
           },
         );
+        return;
       }
       if (
         reviewInstance === clickedReviewInstance &&

@@ -134,13 +134,27 @@ export function TabBar(props: TabBarProps) {
   let dockEl: HTMLDivElement | undefined;
   let dockAnim: Animation | undefined;
   let pendingTimer: ReturnType<typeof setTimeout> | undefined;
+  let pendingLayoutOuterFrame: number | undefined;
+  let pendingLayoutInnerFrame: number | undefined;
   let fadeListener: { panel: Element; onEnd: (e: Event) => void } | undefined;
   let contentRo: ResizeObserver | undefined;
   let contentResizeFrame: number | undefined;
   const transitionOp = new LatestOperation();
 
+  const cancelPendingLayout = () => {
+    if (pendingLayoutOuterFrame !== undefined) {
+      cancelAnimationFrame(pendingLayoutOuterFrame);
+      pendingLayoutOuterFrame = undefined;
+    }
+    if (pendingLayoutInnerFrame !== undefined) {
+      cancelAnimationFrame(pendingLayoutInnerFrame);
+      pendingLayoutInnerFrame = undefined;
+    }
+  };
+
   const clearPending = () => {
     transitionOp.invalidate();
+    cancelPendingLayout();
     if (pendingTimer) clearTimeout(pendingTimer);
     pendingTimer = undefined;
     if (fadeListener) {
@@ -150,7 +164,14 @@ export function TabBar(props: TabBarProps) {
   };
 
   const measureAfterLayout = (fn: () => void) => {
-    requestAnimationFrame(() => requestAnimationFrame(fn));
+    cancelPendingLayout();
+    pendingLayoutOuterFrame = requestAnimationFrame(() => {
+      pendingLayoutOuterFrame = undefined;
+      pendingLayoutInnerFrame = requestAnimationFrame(() => {
+        pendingLayoutInnerFrame = undefined;
+        fn();
+      });
+    });
   };
 
   const readClipRenderedHeight = (clip: HTMLDivElement): number =>
