@@ -264,14 +264,23 @@ func TestBeforeFinishPrioritizesOpenProgressAndStopsOnExhaustion(t *testing.T) {
 			{ID: "p3", State: progress.ProgressStatePending, Label: "Newly added item"},
 		},
 	}.WithDocumentVersion(3)
+	for i := 0; i < synthesisDelayMaxPerPrompt; i++ {
+		reject, blocked = svc.BeforeFinish(
+			t.Context(), sess, history, "Updated checklist summary.", guidance.CloseoutDraft{}, "implement_routing", true, nil, true,
+		)
+		if !blocked || reject == nil || reject.Code() != policycode.ProgressOpenBeforeCloseout || errors.Is(reject, guidance.ErrCloseoutStopped) {
+			t.Fatalf("substantive checklist change attempt %d: got blocked=%v reject=%v, want normal corrective %s", i+1, blocked, reject, policycode.ProgressOpenBeforeCloseout)
+		}
+	}
+	// Exhausting unchanged p3 must stop continuation before the next user intent.
 	reject, blocked = svc.BeforeFinish(
 		t.Context(), sess, history, "Updated checklist summary.", guidance.CloseoutDraft{}, "implement_routing", true, nil, true,
 	)
-	if !blocked || reject == nil || reject.Code() != policycode.ProgressOpenBeforeCloseout || errors.Is(reject, guidance.ErrCloseoutStopped) {
-		t.Fatalf("substantive checklist change: got blocked=%v reject=%v, want normal corrective %s", blocked, reject, policycode.ProgressOpenBeforeCloseout)
+	if !blocked || reject == nil || reject.Code() != policycode.ProgressOpenBeforeCloseout || !errors.Is(reject, guidance.ErrCloseoutStopped) {
+		t.Fatalf("exhausted p3: got blocked=%v reject=%v, want ErrCloseoutStopped", blocked, reject)
 	}
 
-	// A new user intent resets the cycle allowance.
+	// A new user intent resets the exhausted cycle allowance.
 	closeoutSvc.BeginPrompt(t.Context(), sess, promptinput.Input{TurnKind: turnkind.User, Text: "next user prompt"})
 	reject, blocked = svc.BeforeFinish(
 		t.Context(), sess, history, "Next turn summary.", guidance.CloseoutDraft{}, "implement_routing", true, nil, true,

@@ -529,6 +529,13 @@ func TestCheckReportEligibility_SourceVerifyBlockerAndPhaseGuard(t *testing.T) {
 		emptySnap := progress.Snapshot{}.WithDocumentVersion(1)
 		verifyGate := workflowfacts.WorkflowCloseoutGateState{Gated: true, Phase: "implement", OpenLeaves: []string{"evidence_passed:verify"}}
 		svc, sess, verif, store := newSvc(t, emptySnap, true, nil, verifyGate, true)
+		svc.SetWorkflow(&WorkflowDomains{
+			Policy: stubReportPhasePolicy{
+				state:         workflowfacts.ReportPhase{Phase: "implement", Declared: true, Ahead: true},
+				closeoutGate:  verifyGate,
+				completionErr: &workflowfacts.IncompleteCloseoutError{State: verifyGate},
+			},
+		})
 		appendFailure(t, verif, store, sess)
 
 		disp := svc.CheckReportEligibility(t.Context(), sess, history, "implement_investigate", nil)
@@ -542,17 +549,49 @@ func TestCheckReportEligibility_SourceVerifyBlockerAndPhaseGuard(t *testing.T) {
 			t.Fatalf("ordinary barrier must refuse blocked report: %v", err)
 		}
 		if err := svc.AssertCompletion(t.Context(), sess, promptresult.CompletionBarrierBlockedReport); err != nil {
-			t.Fatalf("blocked-report barrier with only verify leaf must succeed: %v", err)
+			t.Fatalf("blocked-report barrier with typed verify-only incomplete gate must succeed: %v", err)
+		}
+
+		// Adding a non-verify leaf to the final typed incomplete gate while keeping
+		// the earlier closeoutGate identical must be refused.
+		extraGate := workflowfacts.WorkflowCloseoutGateState{
+			Gated:      true,
+			Phase:      "implement",
+			OpenLeaves: []string{"evidence_passed:verify", "approval:human"},
+		}
+		svc.SetWorkflow(&WorkflowDomains{
+			Policy: stubReportPhasePolicy{
+				state:         workflowfacts.ReportPhase{Phase: "implement", Declared: true, Ahead: true},
+				closeoutGate:  verifyGate,
+				completionErr: &workflowfacts.IncompleteCloseoutError{State: extraGate},
+			},
+		})
+		if err := svc.AssertCompletion(t.Context(), sess, promptresult.CompletionBarrierBlockedReport); err == nil {
+			t.Fatal("blocked-report barrier must refuse typed incomplete gate with non-verify leaf")
 		}
 	})
 
 	t.Run("unavailable execution with zero progress rows yields blocked_report", func(t *testing.T) {
 		emptySnap := progress.Snapshot{}.WithDocumentVersion(1)
-		svc, sess, _, _ := newSvc(t, emptySnap, true, nil, workflowfacts.WorkflowCloseoutGateState{}, false)
+		verifyGate := workflowfacts.WorkflowCloseoutGateState{Gated: true, Phase: "implement", OpenLeaves: []string{"evidence_passed:verify"}}
+		svc, sess, _, _ := newSvc(t, emptySnap, true, nil, verifyGate, false)
+		svc.SetWorkflow(&WorkflowDomains{
+			Policy: stubReportPhasePolicy{
+				state:         workflowfacts.ReportPhase{Phase: "implement"},
+				closeoutGate:  verifyGate,
+				completionErr: &workflowfacts.IncompleteCloseoutError{State: verifyGate},
+			},
+		})
 		noExecCtx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"read"}))
 		disp := svc.CheckReportEligibility(noExecCtx, sess, history, "implement_investigate", nil)
-		if disp == nil || disp.Status != promptresult.EligibilityStatusBlockedReport || disp.AllowsOrdinaryCompletion() {
+		if disp == nil || disp.Status != promptresult.EligibilityStatusBlockedReport || disp.AllowsOrdinaryCompletion() || !disp.AllowsBlockedReport() {
 			t.Fatalf("unavailable execution must yield blocked_report, got %+v", disp)
+		}
+		if reject, blocked := svc.BeforeFinish(noExecCtx, sess, history, "Execution tool unavailable.", guidance.ParseCloseoutDraft("Execution tool unavailable.", citationmd.Options{}), "implement_investigate", true, nil, true); blocked || reject != nil {
+			t.Fatalf("BeforeFinish must allow blocked report for unavailable execution: blocked=%v reject=%v", blocked, reject)
+		}
+		if err := svc.AssertCompletion(noExecCtx, sess, promptresult.CompletionBarrierBlockedReport); err != nil {
+			t.Fatalf("blocked-report barrier with verify-only gate must succeed when execution is unavailable: %v", err)
 		}
 	})
 
