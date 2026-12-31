@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -55,18 +56,23 @@ func TestReadTaskUsesReviewOfForPendingChanges(t *testing.T) {
 	f.drain()
 	f.wantPrimary("source.txt", "original\n")
 	child := f.worker("reader").Worker.ChildSessionID
+	if out := f.readOutcome(child, read.ID); out.Status != 0 || out.Stdout != "pending\n" {
+		t.Fatalf("review read %+v, want the pending text", out)
+	}
+}
+
+// readOutcome returns what one command call of a worker's chat settled with.
+func (f *workerFlow) readOutcome(child, callID string) command.ProgramOutcome {
+	f.t.Helper()
 	messages, err := f.h.Sessions.Manager.Runner.Transcript.GetMessages(f.ctx, child)
-	testutil.FailErr(t, "read reviewer transcript", err)
+	testutil.FailErr(f.t, "read worker transcript", err)
 	for _, msg := range messages {
-		if result := msg.ToolResult; result != nil && result.ToolCallID == read.ID {
-			out := f.h.SettledCommandOutcome(t, child, result.Content)
-			if out.Status != 0 || out.Stdout != "pending\n" {
-				t.Fatalf("review read %+v, want the pending text", out)
-			}
-			return
+		if result := msg.ToolResult; result != nil && result.ToolCallID == callID {
+			return f.h.SettledCommandOutcome(f.t, child, result.Content)
 		}
 	}
-	t.Fatal("reviewer did not read the file")
+	f.t.Fatalf("worker chat %s has no result of call %s", child, callID)
+	return command.ProgramOutcome{}
 }
 
 func TestTaskStacksOnTheNamedResult(t *testing.T) {
@@ -106,6 +112,41 @@ func TestTaskStacksOnTheNamedResult(t *testing.T) {
 	}
 	f.run("promote_overlay", map[string]any{"overlay_id": second.ResultID})
 	f.wantPrimary("copy.txt", "pending\n")
+}
+
+// Each round keeps its own result, so a worker can start from one that its
+// producer has since built on.
+func TestTaskStacksOnTheRoundThatDeliveredTheResult(t *testing.T) {
+	f, first := pendingSource(t, "stacked-earlier-round")
+	f.scripts.Push("implementer", writes("source.txt", "corrected\n"), delivers("complete", "Corrected source."))
+	f.run("instruct_worker", map[string]any{"worker": "producer", "instructions": "Correct the source."})
+	f.drain()
+	second := f.result("producer", 2)
+	f.account("Corrected the source.")
+	if first.ResultID == second.ResultID || first.JobID == second.JobID {
+		t.Fatalf("rounds share a result: first %+v, second %+v", first, second)
+	}
+	for name, start := range map[string]struct {
+		round workerrecords.Round
+		want  string
+	}{"earlier": {first, "pending\n"}, "newest": {second, "corrected\n"}} {
+		args := wiring.TaskToolArgs("implementer", "Copy the source.", name+".txt")
+		args["name"] = name
+		args["scope"].(map[string]any)["base_overlay_id"] = start.round.ResultID
+		_, blocked, err := f.h.Sessions.Manager.Coordinator.Guards.BeforeTool(f.ctx, f.sess, nil, "task", args)
+		if err != nil || blocked {
+			t.Fatalf("%s result refused: blocked %v, %v", name, blocked, err)
+		}
+		read := reads("source.txt")
+		f.scripts.Push("implementer", read, delivers("complete", "Read source."))
+		f.run("task", args)
+		f.drain()
+		f.account("Read the source.")
+		child := f.worker(name).Worker.ChildSessionID
+		if out := f.readOutcome(child, read.ID); out.Status != 0 || out.Stdout != start.want {
+			t.Fatalf("worker on the %s result read %+v, want %q", name, out, start.want)
+		}
+	}
 }
 
 func TestWorkerRowStacksOnTheNamedResult(t *testing.T) {
