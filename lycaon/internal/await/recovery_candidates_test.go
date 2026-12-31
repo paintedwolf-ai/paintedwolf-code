@@ -61,8 +61,8 @@ func TestRecoveryCandidatesCoverEveryWorkerStatus(t *testing.T) {
 						"worker-"+job, job, "admit-"+job, deliveredAt, deliveredAt)
 					testutil.FailErr(t, "insert worker round", err)
 					_, err = database.ExecContext(t.Context(),
-						`INSERT INTO worker_result_dispositions (result_id, worker_id, accounted_at) VALUES (?, ?, ?)`,
-						"res-"+job, "worker-"+job, deliveredAt)
+						`INSERT INTO worker_result_dispositions (result_id, worker_id, accounted_operation_id, accounted_at) VALUES (?, ?, ?, ?)`,
+						"res-"+job, "worker-"+job, "account-"+job, deliveredAt)
 					testutil.FailErr(t, "account for the worker result", err)
 				}
 			}
