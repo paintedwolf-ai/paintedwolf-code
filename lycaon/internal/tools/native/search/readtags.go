@@ -531,24 +531,23 @@ func loadProjectTags(inv *invocation, opts readtagsOptions, ledger *rtMemoryLedg
 		return nil, err
 	}
 
-	admits, admitsDir, admitsCacheKey, err := resolveReadtagsAdmits(inv, root.Path)
+	admits, admitsDir, _, err := resolveReadtagsAdmits(inv, root.Path)
 	if err != nil {
 		return nil, err
 	}
 
 	query := sourcecatalog.DeclarationQuery{
-		ProjectID:      inv.tc.Identity.ProjectID,
-		Root:           root,
-		Scope:          sourcecatalog.FileScope{IncludeHidden: true},
-		SubtreePrefix:  subtree,
-		Drafts:         drafts,
-		Extractor:      projectsource.DefaultDeclarationExtractor(),
+		ProjectID:     inv.tc.Identity.ProjectID,
+		Root:          root,
+		Scope:         sourcecatalog.FileScope{IncludeHidden: true},
+		SubtreePrefix: subtree,
+		Drafts:        drafts,
+		Extractor:     projectsource.DefaultDeclarationExtractor(),
 		Admits:        admits,
 		AdmitsDir:     admitsDir,
 		Limit:         0,
 		RowBudget:     ledger.reserveHeld,
 	}
-	_ = admitsCacheKey
 
 	// Push down exact/prefix lookup safely to the ordered declaration index.
 	// declindex uses a Unicode-lowercased fold_key, which is a sound candidate
@@ -568,13 +567,10 @@ func loadProjectTags(inv *invocation, opts readtagsOptions, ledger *rtMemoryLedg
 		}
 	}
 
-	var trees *sourcecatalog.TreeStores
-	if inv.owners.Catalog != nil && inv.owners.Catalog.Trees != nil {
-		trees = inv.owners.Catalog.Trees
-	} else {
-		cat := sourcecatalog.New()
-		trees = cat.Trees
+	if inv.owners.Catalog == nil || inv.owners.Catalog.Trees == nil {
+		return nil, errors.New("readtags: source catalog unavailable")
 	}
+	trees := inv.owners.Catalog.Trees
 
 	res, err := trees.EnumerateDeclarations(inv.ctx, query)
 	if err != nil {

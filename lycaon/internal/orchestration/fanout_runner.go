@@ -72,7 +72,7 @@ func (o *OrchestratorImpl) runFanOut(ctx context.Context, req RunRequest, wf *wo
 		return nil, err
 	}
 
-	settled, err := o.settleUnits(ctx, batchID, unitIDs)
+	settled, err := o.settleUnits(ctx, state.workflowRunID, batchID, unitIDs)
 	if err != nil {
 		return nil, err
 	}

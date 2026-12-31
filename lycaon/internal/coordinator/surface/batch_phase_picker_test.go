@@ -1,10 +1,10 @@
-package surface
+package surface_test
 
 import (
-	"github.com/lycaon/lycaon/internal/toolcontract"
-
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -14,7 +14,7 @@ func TestSelectSurfaceBatchPhasePreDispatchAllowsInvestigate(t *testing.T) {
 		&api.Session{Posture: api.SessionPostureBuild},
 		nil,
 		"fix the auth bug",
-		ImplementSessionState{BatchPhase: "pre_dispatch"},
+		surface.ImplementSessionState{BatchPhase: "pre_dispatch"},
 	)
 	if profile.SurfaceID != toolcontract.SurfaceImplementInvestigate {
 		t.Fatalf("surface = %q want investigate in pre_dispatch", profile.SurfaceID)
@@ -26,8 +26,8 @@ func TestSelectSurfaceBatchPhaseDispatchBlocksInvestigateOnHostTurn(t *testing.T
 		api.CoordinatorRunContext{WorkflowID: "implement", CurrentPhase: "work"},
 		&api.Session{Posture: api.SessionPostureBuild},
 		nil,
-		HostLoopWakeSentinel,
-		ImplementSessionState{BatchPhase: "dispatch"},
+		surface.HostLoopWakeSentinel,
+		surface.ImplementSessionState{BatchPhase: "dispatch"},
 	)
 	if profile.SurfaceID != toolcontract.SurfaceImplementInvestigate {
 		t.Fatalf("surface = %q want investigate on host turn without batch readiness", profile.SurfaceID)
@@ -40,7 +40,7 @@ func TestSelectSurfaceVisibleUserTurnReopensInvestigateDuringBatchResidue(t *tes
 		&api.Session{Posture: api.SessionPostureBuild},
 		nil,
 		"fix the auth bug",
-		ImplementSessionState{BatchPhase: "dispatch"},
+		surface.ImplementSessionState{BatchPhase: "dispatch"},
 	)
 	if profile.SurfaceID != toolcontract.SurfaceImplementInvestigate {
 		t.Fatalf("visible user turn surface = %q want investigate despite dispatch residue", profile.SurfaceID)
@@ -55,7 +55,7 @@ func TestSelectSurfaceBatchPhaseSynthesizeUsesOrchestrate(t *testing.T) {
 		api.CoordinatorRunContext{WorkflowID: "implement", CurrentPhase: "work"},
 		&api.Session{Posture: api.SessionPostureBuild},
 		history,
-		HostLoopWakeSentinel,
+		surface.HostLoopWakeSentinel,
 		state,
 	)
 	if profile.SurfaceID != "implement_synthesis" {
@@ -68,14 +68,14 @@ func TestSelectSurfaceBatchPhaseIntegrateUsesOverlayPromote(t *testing.T) {
 		api.CoordinatorRunContext{WorkflowID: "implement", CurrentPhase: "work"},
 		&api.Session{Posture: api.SessionPostureBuild},
 		nil,
-		HostLoopWakeSentinel,
-		ImplementSessionState{
+		surface.HostLoopWakeSentinel,
+		surface.ImplementSessionState{
 			BatchPhase:        "integrate",
 			PendingOverlayIDs: []string{"job-1"},
 		},
 	)
-	if profile.SurfaceID != SurfaceImplementOverlayPromote {
-		t.Fatalf("surface = %q want %q", profile.SurfaceID, SurfaceImplementOverlayPromote)
+	if profile.SurfaceID != surface.SurfaceImplementOverlayPromote {
+		t.Fatalf("surface = %q want %q", profile.SurfaceID, surface.SurfaceImplementOverlayPromote)
 	}
 }
 
@@ -84,8 +84,8 @@ func TestSelectSurfaceBatchPhaseClosedBlocksInvestigateOnLoopWake(t *testing.T) 
 		api.CoordinatorRunContext{WorkflowID: "implement", CurrentPhase: "work"},
 		&api.Session{Posture: api.SessionPostureBuild},
 		nil,
-		HostLoopWakeSentinel,
-		ImplementSessionState{BatchPhase: "closed"},
+		surface.HostLoopWakeSentinel,
+		surface.ImplementSessionState{BatchPhase: "closed"},
 	)
 	if profile.SurfaceID != toolcontract.SurfaceImplementInvestigate {
 		t.Fatalf("closed batch loop wake surface = %q want investigate without batch readiness", profile.SurfaceID)

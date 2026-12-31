@@ -72,9 +72,15 @@ func (s CallerScope) FolderForPath(canonicalPath string) (AuthorizedFolder, bool
 // AuthorizeScan reports whether rec is readable by this invocation and returns
 // its matched AuthorizedFolder. An explicit foreign scan ID cannot confer access.
 func (s CallerScope) AuthorizeScan(ctx context.Context, passes *scanbase.FullPassStore, rec *api.CodeScan) (AuthorizedFolder, bool, error) {
-	if rec != nil && rec.WorkerSource != nil {
-		folder, ok := s.workerFolder(rec.WorkerSource)
-		return folder, ok, nil
+	if rec != nil && passes != nil {
+		worker, err := passes.WorkerSource(ctx, rec.ID)
+		if err != nil {
+			return AuthorizedFolder{}, false, err
+		}
+		if worker != nil {
+			folder, ok := s.workerFolder(worker)
+			return folder, ok, nil
+		}
 	}
 	if !s.Enforced {
 		return AuthorizedFolder{}, rec != nil, nil

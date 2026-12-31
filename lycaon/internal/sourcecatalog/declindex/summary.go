@@ -94,7 +94,7 @@ func (m *Manager) QueryWarmWithSummary(
 		return WarmDeclarationPrefixResult{}, false, nil
 	}
 	parserVersion := extractor.ParserVersion()
-	store, err := m.StoreFor(ctx, key, req.ProjectID, req.RootID, req.RootPath)
+	store, err := m.StoreFor(ctx, Tree{Key: key, ProjectID: req.ProjectID, RootID: req.RootID, RootPath: req.RootPath, Within: req.Within})
 	if err != nil {
 		return WarmDeclarationPrefixResult{}, false, err
 	}
@@ -152,7 +152,7 @@ func (m *Manager) QueryWarmWithSummary(
 		scopeMask:      req.Scope.Mask(),
 		admitsCacheKey: req.AdmitsCacheKey,
 	}
-	summary, err := loadOrComputeWarmSummaryTx(ctx, tx, store, cacheKey, req, m.pathAllowed)
+	summary, err := loadOrComputeWarmSummaryTx(ctx, tx, store, cacheKey, m.admission(req))
 	if err != nil {
 		return WarmDeclarationPrefixResult{}, false, err
 	}
@@ -166,7 +166,7 @@ func (m *Manager) QueryWarmWithSummary(
 	allAdmitReq.Admits = nil
 	allAdmitReq.AdmitsDir = nil
 	allAdmitReq.Boundary = Boundary{}
-	rows, _, _, err := queryPersisted(ctx, tx, allAdmitReq, nil, ".", func(string, Scope) bool { return true })
+	rows, _, _, err := queryPersisted(ctx, tx, allAdmitReq, func(string) bool { return true })
 	if err != nil {
 		return WarmDeclarationPrefixResult{}, false, err
 	}
@@ -197,15 +197,14 @@ func loadOrComputeWarmSummaryTx(
 	tx *sql.Tx,
 	store *Store,
 	cacheKey declWarmSummaryKey,
-	req Query,
-	pathAllowed func(string, Scope) bool,
+	admit *admission,
 ) (declWarmSummaryCache, error) {
 	if cacheKey.admitsCacheKey != "" {
 		if cached, hit := store.lookupWarmSummary(cacheKey); hit {
 			return cached, nil
 		}
 	}
-	admittedOK, err := verifyDeclFilesAdmittedTx(ctx, tx, req, pathAllowed)
+	admittedOK, err := verifyDeclFilesAdmittedTx(ctx, tx, admit)
 	if err != nil {
 		return declWarmSummaryCache{}, err
 	}
@@ -233,9 +232,9 @@ func loadOrComputeWarmSummaryTx(
 	return summary, nil
 }
 
-func verifyDeclFilesAdmittedTx(ctx context.Context, tx *sql.Tx, req Query, pathAllowed func(string, Scope) bool) (bool, error) {
+func verifyDeclFilesAdmittedTx(ctx context.Context, tx *sql.Tx, admit *admission) (bool, error) {
 	var issueCount int64
-	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM decl_files WHERE state IN ('error', 'oversized')").Scan(&issueCount); err != nil {
+	if err := tx.QueryRowContext(ctx, withIssueStates.Replace("SELECT COUNT(*) FROM decl_files WHERE state IN ({issue_states})")).Scan(&issueCount); err != nil {
 		return false, err
 	}
 	if issueCount > 0 {
@@ -251,7 +250,7 @@ func verifyDeclFilesAdmittedTx(ctx context.Context, tx *sql.Tx, req Query, pathA
 		if err := rows.Scan(&p); err != nil {
 			return false, err
 		}
-		if !callerAdmitsFile(p, req.Scope, req.Boundary.Path, req.Admits, req.AdmitsDir, pathAllowed) {
+		if !admit.file(p) {
 			return false, nil
 		}
 	}

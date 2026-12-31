@@ -43,12 +43,7 @@ func (h *HostAuthority) CheckCurrentAuthority(ctx context.Context) error {
 		return err
 	}
 	if reject := tools.ValidateRootsCurrent(h.cfg.ToolContext); reject != nil {
-		return &RefusalError{
-			Code:   policycode.FzfHistoryRefused,
-			Effect: "history",
-			Reason: "root_detached",
-			Detail: reject.Error(),
-		}
+		return reject
 	}
 	return nil
 }

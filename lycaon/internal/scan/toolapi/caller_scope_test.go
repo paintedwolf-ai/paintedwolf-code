@@ -141,8 +141,8 @@ func TestScopedScanListQueryPackAndCompareViews(t *testing.T) {
 	seedScan := func(id, assessID, scanner string, findings []api.SecurityFinding, warnings []api.ScanWarning, at time.Time) {
 		t.Helper()
 		rec := api.CodeScan{
-			ScanSource: api.ScanSource{SourceSnapshotID: "snap-shared", SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope)},
-			ID:         id, AssessmentID: assessID, CanonicalPath: canonA, ScannerID: scanner,
+			ID: id, AssessmentID: assessID, CanonicalPath: canonA,
+			SourceSnapshotID: "snap-shared", ScannerID: scanner,
 			Categories: []api.ScanCategory{api.ScanCategorySAST},
 			Status:     api.CodeScanStatusPending, Trigger: api.ScanTriggerManual,
 			TargetKind: api.ScanTargetFull,
@@ -152,6 +152,7 @@ func TestScopedScanListQueryPackAndCompareViews(t *testing.T) {
 				FingerprintScheme: api.ScanFingerprintScheme,
 			},
 			ExecutionFingerprint: strings.Repeat("b", 64), FingerprintScheme: api.ScanFingerprintScheme,
+			SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope),
 			CreatedAt: at,
 		}
 		testutil.FailErr(t, "insert "+id, sqlStore.Runs.Insert(ctx, rec, nil, ""))
@@ -295,8 +296,8 @@ func seedPruneSnapshotPass(t *testing.T, ctx context.Context, rawDB db.Handle, s
 		},
 	}
 	rec := api.CodeScan{
-		ScanSource: api.ScanSource{SourceSnapshotID: "snap-prune", SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope)},
-		ID:         "scan-prune-snap", AssessmentID: "assess-prune-snap", CanonicalPath: canonA, ScannerID: "opengrep",
+		ID: "scan-prune-snap", AssessmentID: "assess-prune-snap", CanonicalPath: canonA,
+		SourceSnapshotID: "snap-prune", ScannerID: "opengrep",
 		Categories: []api.ScanCategory{api.ScanCategorySAST},
 		Status:     api.CodeScanStatusPending, Trigger: api.ScanTriggerManual,
 		TargetKind: api.ScanTargetFull,
@@ -306,6 +307,7 @@ func seedPruneSnapshotPass(t *testing.T, ctx context.Context, rawDB db.Handle, s
 			FingerprintScheme: api.ScanFingerprintScheme,
 		},
 		ExecutionFingerprint: strings.Repeat("b", 64), FingerprintScheme: api.ScanFingerprintScheme,
+		SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope),
 		CreatedAt: t0,
 	}
 	testutil.FailErr(t, "insert scan", sqlStore.Runs.Insert(ctx, rec, nil, ""))
@@ -510,18 +512,16 @@ func TestFullPassReceiptMixedPrunedAndOverlappingScannersAndMissingPass(t *testi
 			{
 				CanonicalPath: canonA, ScannerID: "osv", Phase: api.FullPassMemberStarted,
 				Scan: &api.CodeScan{
-					ScanSource: api.ScanSource{SourceSnapshotID: "snap-m"},
-					ID:         "scan-osv", CanonicalPath: canonA, ScannerID: "osv", Status: api.CodeScanStatusComplete,
-					CoverageStatus: api.ScanCoverageComplete,
-					FindingsCount:  1, FindingsStored: new(1), Findings: []api.SecurityFinding{sharedFinding},
+					ID: "scan-osv", CanonicalPath: canonA, ScannerID: "osv", Status: api.CodeScanStatusComplete,
+					CoverageStatus: api.ScanCoverageComplete, SourceSnapshotID: "snap-m",
+					FindingsCount: 1, FindingsStored: new(1), Findings: []api.SecurityFinding{sharedFinding},
 				},
 			},
 			{
 				CanonicalPath: canonA, ScannerID: "trivy", Phase: api.FullPassMemberStarted,
 				Scan: &api.CodeScan{
-					ScanSource: api.ScanSource{SourceSnapshotID: "snap-m"},
-					ID:         "scan-trivy", CanonicalPath: canonA, ScannerID: "trivy", Status: api.CodeScanStatusComplete,
-					CoverageStatus: api.ScanCoverageComplete,
+					ID: "scan-trivy", CanonicalPath: canonA, ScannerID: "trivy", Status: api.CodeScanStatusComplete,
+					CoverageStatus: api.ScanCoverageComplete, SourceSnapshotID: "snap-m",
 					DetailPrunedAt: "2026-04-02T23:05:00Z", FindingsCount: 1, FindingsStored: new(1),
 				},
 			},
@@ -619,8 +619,8 @@ func TestScanSummaryPassIDAndScanIDsParityOnMixedPrunedPass(t *testing.T) {
 		{"scan-mixed-trivy", "trivy", true},
 	} {
 		rec := api.CodeScan{
-			ScanSource: api.ScanSource{SourceSnapshotID: "snap-m", SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope)},
-			ID:         m.id, AssessmentID: "pass-mixed-sql", CanonicalPath: canonA, ScannerID: m.scanner,
+			ID: m.id, AssessmentID: "pass-mixed-sql", CanonicalPath: canonA,
+			SourceSnapshotID: "snap-m", ScannerID: m.scanner,
 			Categories: []api.ScanCategory{api.ScanCategorySAST},
 			Status:     api.CodeScanStatusPending, Trigger: api.ScanTriggerManual,
 			TargetKind: api.ScanTargetFull,
@@ -630,6 +630,7 @@ func TestScanSummaryPassIDAndScanIDsParityOnMixedPrunedPass(t *testing.T) {
 				FingerprintScheme: api.ScanFingerprintScheme,
 			},
 			ExecutionFingerprint: strings.Repeat("b", 64), FingerprintScheme: api.ScanFingerprintScheme,
+			SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope),
 			CreatedAt: t0,
 		}
 		testutil.FailErr(t, "Insert "+m.id, sqlStore.Runs.Insert(ctx, rec, nil, ""))

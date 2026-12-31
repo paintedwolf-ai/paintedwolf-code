@@ -18,8 +18,6 @@ type rateLimitState struct {
 	source   *rate.Limiter
 	editor   *rate.Limiter
 	presence *rate.Limiter
-	// now is the admission clock; tests replace it to control refill.
-	now func() time.Time
 }
 
 func newLimiter(perMinute int) *rate.Limiter {
@@ -41,7 +39,6 @@ func newRateLimitState() *rateLimitState {
 		source:   newLimiter(envInt("LYCAON_RATE_SOURCE_PER_MIN", 1200)),
 		editor:   newLimiter(envInt("LYCAON_RATE_EDITOR_PER_MIN", 1200)),
 		presence: newLimiter(envInt("LYCAON_RATE_PRESENCE_PER_MIN", 600)),
-		now:      time.Now,
 	}
 }
 
@@ -64,7 +61,7 @@ func (s *Server) rateLimitOperation(operation generatedOperation, next http.Hand
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !limiter.AllowN(s.rateLimits.now(), 1) {
+		if !limiter.Allow() {
 			s.writeRateLimited(w, limiter, operation.ID+" rate limit exceeded")
 			return
 		}
@@ -100,7 +97,7 @@ func (s *Server) operationLimiter(operation generatedOperation) *rate.Limiter {
 }
 
 func (s *Server) writeRateLimited(w http.ResponseWriter, limiter *rate.Limiter, debugMessage string) {
-	now := s.rateLimits.now()
+	now := time.Now()
 	reservation := limiter.ReserveN(now, 1)
 	delay := reservation.DelayFrom(now)
 	reservation.CancelAt(now)

@@ -287,14 +287,18 @@ func TestRestartInFirstVisitReusesCompletedStage(t *testing.T) {
 	})
 	testutil.FailErr(t, "start rework-flow", err)
 
-	// Pause right after prep advances to build so build does not run in orch1.
+	// Simulate shutdown once the pause is durable. A pause alone waits for resume.
+	first, shutdown := context.WithCancel(ctx)
+	defer shutdown()
 	f.wfMgr.Phases.PhaseEnterHook = func(enterCtx context.Context, rc *workflowphases.RunContext, phase workflowdef.PhaseDef) error {
 		if rc != nil && phase.ID == "build" {
-			_, _ = f.wfMgr.Controls.Pause(enterCtx, rc.RunID, "pause before build")
+			_, err := f.wfMgr.Controls.Pause(enterCtx, rc.RunID, "pause before build")
+			shutdown()
+			return err
 		}
 		return nil
 	}
-	_, _ = orch1.Run(ctx, f.runRequest(run))
+	_, _ = orch1.Run(first, f.runRequest(run))
 	if d := f.dispatched(); !slices.Equal(d, []string{"prep"}) {
 		t.Fatalf("before restart dispatches = %v, want [prep]", d)
 	}

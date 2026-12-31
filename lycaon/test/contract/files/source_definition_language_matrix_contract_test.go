@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/filekind"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/tsparse/tsparsetest"
@@ -24,6 +26,15 @@ import (
 type definitionLanguageFixture struct {
 	language string
 	source   string
+}
+
+// fixtureProject is a project with one root at this path.
+type fixtureProject string
+
+func (fixtureProject) SourceID() string    { return "project" }
+func (fixtureProject) WorkspaceID() string { return "workspace" }
+func (p fixtureProject) SourceRoots() []projectroot.RootRef {
+	return []projectroot.RootRef{{ID: "root", Path: string(p)}}
 }
 
 func loadSupportedLanguageFixtures(t *testing.T) []definitionLanguageFixture {
@@ -80,20 +91,43 @@ func TestSourceDefinitionSupportedLanguageMatrix(t *testing.T) {
 			if !ok || len(spans) == 0 {
 				t.Fatalf("shared definition spans are empty for supported language %q", fixture.language)
 			}
-			symbols, err := projectsource.SourceSymbolsForContent(t.Context(),
-				definitionFixtureFilename(t, fixture.language),
-				[]byte(fixture.source),
-			)
+			project := fixtureProject(t.TempDir())
+			name := definitionFixtureFilename(t, fixture.language)
+			contractcheck.FailErr(t, "write fixture", os.WriteFile(filepath.Join(string(project), name), []byte(fixture.source), 0o600))
+			symbols, err := projectsource.SourceSymbolsForContent(t.Context(), name, []byte(fixture.source))
 			contractcheck.FailErr(t, "project supported-language symbols", err)
-			got := make(map[string]struct{}, len(symbols))
+			outlineGot := make(map[string]struct{}, len(symbols))
 			for _, symbol := range symbols {
+				outlineGot[definitionLocationKey(symbol.Name, symbol.Line)] = struct{}{}
+			}
+			declared := projectsource.ReadSourceDeclarations(t.Context(), project, project.SourceRoots()[0].ID, name)
+			if declared.Problem != "" {
+				t.Fatalf("read supported-language declarations: %s", declared.Problem)
+			}
+			got := make(map[string]struct{}, len(declared.Symbols))
+			for _, symbol := range declared.Symbols {
 				got[definitionLocationKey(symbol.Name, symbol.Line)] = struct{}{}
+			}
+			// Under a name that says nothing, only a first line can make it code.
+			stated := grammars.DetectLanguageByShebang(strings.SplitN(fixture.source, "\n", 2)[0]) != nil
+			contractcheck.FailErr(t, "write unnamed", os.WriteFile(filepath.Join(string(project), "notes"), []byte(fixture.source), 0o600))
+			live := projectsource.ReadSourceDeclarations(t.Context(), project, project.SourceRoots()[0].ID, "notes")
+			indexed := projectsource.DefaultDeclarationExtractor().ExtractDeclarations(t.Context(), "notes", []byte(fixture.source))
+			if !stated && (len(live.Symbols) > 0 || live.Problem != "" || indexed.Supported) {
+				t.Errorf("a file that does not say its language is read as code: %+v and %+v", live.Symbols, indexed)
 			}
 			for _, span := range spans {
 				key := definitionLocationKey(span.Name, span.StartRow+1)
-				if _, exists := got[key]; !exists {
+				if _, exists := outlineGot[key]; !exists {
 					t.Fatalf("editor navigation dropped %q at line %d (definition kind %q)",
 						span.Name, span.StartRow+1, span.Kind)
+				}
+				category, known := projectsource.SymbolKindOf(span.Kind)
+				if known && category != projectsource.SourceSymbolKindHeading {
+					if _, exists := got[key]; !exists {
+						t.Fatalf("declaration reading dropped %q at line %d (definition kind %q)",
+							span.Name, span.StartRow+1, span.Kind)
+					}
 				}
 			}
 		})

@@ -11,6 +11,8 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
@@ -49,20 +51,14 @@ func (h *HostAuthority) bindHistory(ctx context.Context, path string, write bool
 		return projectpaths.BoundPath{}, &RefusalError{Code: policycode.FzfHistoryRefused, Effect: "history", Reason: "no_path_owner"}
 	}
 	if write && h.cfg.ToolContext.Source.ReadOnly {
-		return projectpaths.BoundPath{}, &RefusalError{
-			Code:   policycode.FzfHistoryRefused,
-			Effect: "history",
-			Reason: "history_write_read_only",
-			Detail: "history write refused in read-only session",
+		return projectpaths.BoundPath{}, &toolrejection.ToolReject{
+			Code: policycode.ReadOnlyWriteDenied,
+			Data: map[string]any{"path": strings.TrimSpace(path)},
 		}
 	}
 	bound, err := h.cfg.Paths.Bind(ctx, path, write)
 	if err != nil {
-		reason := "history_read_refused"
-		if write {
-			reason = "history_write_refused"
-		}
-		return projectpaths.BoundPath{}, &RefusalError{Code: policycode.FzfHistoryRefused, Effect: "history", Reason: reason, Detail: err.Error()}
+		return projectpaths.BoundPath{}, projectpaths.WithPathRejection(err, toolcontract.SourceSpan{})
 	}
 	if protectedpath.IsCredentialFile(bound.Resolved.ScopeRel) {
 		return projectpaths.BoundPath{}, &RefusalError{Code: policycode.FzfHistoryRefused, Effect: "history", Reason: "credential_path_refused"}

@@ -15,8 +15,9 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"golang.org/x/sys/unix"
 )
 
@@ -27,7 +28,7 @@ func newCachedCommandView(t *testing.T, root string, digests *workspace.DigestCa
 	v, _, _ := scopedSource(t, root, tc)
 	v.Digests = digests
 	baseCapture := v.Capture
-	v.Capture = func(ctx context.Context, path string) (string, func(), error) {
+	v.Capture = func(ctx context.Context, path string) (sourceview.InventoryCapture, error) {
 		*opened = append(*opened, filepath.Base(path))
 		return baseCapture(ctx, path)
 	}
@@ -41,7 +42,7 @@ func settleDigestCache(t *testing.T, root string, digests *workspace.DigestCache
 	testutil.WaitFor(t, "files settle for digest cache", func() bool {
 		var opened []string
 		v := newCachedCommandView(t, root, digests, &opened)
-		got, err := v.Files(t.Context())
+		got, err := v.Files(t.Context(), graph.ReadsPath)
 		testutil.FailErr(t, "Files", err)
 		files = got
 		for _, name := range names {
@@ -90,7 +91,7 @@ func TestDatabaseViewDigestCacheSkipsOpensWhenUnchangedAndRereadsEveryChange(t *
 
 		var opened []string
 		v2 := newCachedCommandView(t, root, digests, &opened)
-		second, err := v2.Files(t.Context())
+		second, err := v2.Files(t.Context(), graph.ReadsPath)
 		testutil.FailErr(t, "second Files", err)
 		if len(opened) != 0 {
 			t.Fatalf("second command opened %v for hashing, want 0", opened)
@@ -117,7 +118,7 @@ func TestDatabaseViewDigestCacheSkipsOpensWhenUnchangedAndRereadsEveryChange(t *
 
 		var opened []string
 		view := newCachedCommandView(t, root, digests, &opened)
-		files, err := view.Files(t.Context())
+		files, err := view.Files(t.Context(), graph.ReadsPath)
 		testutil.FailErr(t, "Files after same-size/mtime edit", err)
 		if len(opened) == 0 {
 			t.Fatal("expected file to be reread after same-size/mtime edit")
@@ -143,7 +144,7 @@ func TestDatabaseViewDigestCacheSkipsOpensWhenUnchangedAndRereadsEveryChange(t *
 
 		var opened []string
 		view := newCachedCommandView(t, root, digests, &opened)
-		files, err := view.Files(t.Context())
+		files, err := view.Files(t.Context(), graph.ReadsPath)
 		testutil.FailErr(t, "Files after replace", err)
 		if len(opened) == 0 {
 			t.Fatal("expected replaced file to be reread")
@@ -172,7 +173,7 @@ func TestDatabaseViewDigestCacheSkipsOpensWhenUnchangedAndRereadsEveryChange(t *
 
 		var opened []string
 		view := newCachedCommandView(t, root, digests, &opened)
-		files, err := view.Files(t.Context())
+		files, err := view.Files(t.Context(), graph.ReadsPath)
 		testutil.FailErr(t, "Files after swap", err)
 		if len(opened) < 2 {
 			t.Fatalf("opened = %v, want both swapped files reread", opened)
@@ -197,18 +198,12 @@ func TestDatabaseViewDigestCacheSkipsOpensWhenUnchangedAndRereadsEveryChange(t *
 		defer v1View.Close()
 		v1View.Digests = digests
 		baseCapture := v1View.Capture
-		v1View.Capture = func(ctx context.Context, path string) (string, func(), error) {
-			outer := fspath.DiskReadObserverFromContext(ctx)
-			innerCtx := fspath.WithDiskReadObserver(ctx, func(p fspath.DiskReadProof) {
-				if outer != nil {
-					p.Stable = false
-					p.Settled = false
-					outer(p)
-				}
-			})
-			return baseCapture(innerCtx, path)
+		v1View.Capture = func(ctx context.Context, path string) (sourceview.InventoryCapture, error) {
+			captured, err := baseCapture(ctx, path)
+			captured.Seen = fspath.FileObservation{}
+			return captured, err
 		}
-		_, err := v1View.Files(t.Context())
+		_, err := v1View.Files(t.Context(), graph.ReadsPath)
 		testutil.FailErr(t, "Files with unstable proof", err)
 		if _, ok := digests.Get("r1", target); ok {
 			t.Fatal("expected unstable read not to be kept in DigestCache")
@@ -216,7 +211,7 @@ func TestDatabaseViewDigestCacheSkipsOpensWhenUnchangedAndRereadsEveryChange(t *
 
 		var opened []string
 		v2View := newCachedCommandView(t, root, digests, &opened)
-		_, err = v2View.Files(t.Context())
+		_, err = v2View.Files(t.Context(), graph.ReadsPath)
 		testutil.FailErr(t, "second Files", err)
 		if len(opened) == 0 {
 			t.Fatal("expected next command to reread file whose earlier read was unstable")
@@ -246,7 +241,7 @@ func TestDatabaseViewDigestCacheSkipsOpensWhenUnchangedAndRereadsEveryChange(t *
 
 		var opened2 []string
 		v2 := newCachedCommandView(t, root, digests, &opened2)
-		files2, err := v2.Files(t.Context())
+		files2, err := v2.Files(t.Context(), graph.ReadsPath)
 		testutil.FailErr(t, "second Files after mmap write", err)
 		if len(opened2) == 0 {
 			t.Fatal("expected file written through mapping to be reread")
@@ -274,7 +269,7 @@ func TestDatabaseViewDigestCacheSkipsOpensWhenUnchangedAndRereadsEveryChange(t *
 
 		var opened1 []string
 		v1 := newCachedCommandView(t, root, digests, &opened1)
-		files1, err := v1.Files(t.Context())
+		files1, err := v1.Files(t.Context(), graph.ReadsPath)
 		testutil.FailErr(t, "first Files under mmap", err)
 		want1 := "package p\nfunc X() {}\n"
 		if got := digestByPath(files1)["a.go"]; got != textfile.StringSHA256(want1) {
@@ -286,7 +281,7 @@ func TestDatabaseViewDigestCacheSkipsOpensWhenUnchangedAndRereadsEveryChange(t *
 
 		var opened2 []string
 		v2 := newCachedCommandView(t, root, digests, &opened2)
-		files2, err := v2.Files(t.Context())
+		files2, err := v2.Files(t.Context(), graph.ReadsPath)
 		testutil.FailErr(t, "second Files after earlier mmap write", err)
 		if len(opened2) == 0 {
 			t.Fatal("expected file written through earlier mapping to be reread")
@@ -318,13 +313,7 @@ func TestDatabaseViewDigestCacheSkipsOpensWhenUnchangedAndRereadsEveryChange(t *
 
 		var opened []string
 		v := newCachedCommandView(t, root, digests, &opened)
-		// Wrap capture so the read also reports Settled=false (non-settling filesystem).
-		baseCapture := v.Capture
-		v.Capture = func(ctx context.Context, path string) (string, func(), error) {
-			// Replace observer with one that forces Settled=false.
-			return baseCapture(fspath.WithDiskReadObserver(ctx, func(fspath.DiskReadProof) {}), path)
-		}
-		_, err = v.Files(t.Context())
+		_, err = v.Files(t.Context(), graph.ReadsPath)
 		testutil.FailErr(t, "Files on unsettled fs", err)
 		if len(opened) == 0 {
 			t.Fatal("expected file on non-settling filesystem to be reread")

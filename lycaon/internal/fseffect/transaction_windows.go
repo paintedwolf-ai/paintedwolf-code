@@ -439,10 +439,6 @@ func verifyWindowsTarget(target windowsTarget, want Result, buffer []byte) error
 		return fmt.Errorf("%w: open destination: %v", ErrPostcondition, err)
 	}
 	defer func() { _ = f.Close() }()
-	info, statErr := f.Stat()
-	if statErr != nil || !info.Mode().IsRegular() {
-		return fmt.Errorf("%w: destination is not a regular file", ErrPostcondition)
-	}
 	hasher := sha256.New()
 	n, err := io.CopyBuffer(hasher, struct{ io.Reader }{f}, buffer)
 	if err != nil || n != want.Bytes || hex.EncodeToString(hasher.Sum(nil)) != want.SHA256 {

@@ -686,3 +686,48 @@ func TestIndexedPipelineSSOTWithNthTransformParity(t *testing.T) {
 		},
 	})
 }
+
+func TestReadtagsFzfPartialFileMatchesWithFastPathOnAndOff(t *testing.T) {
+	t.Parallel()
+	observed := &pipePlanRecorder{}
+	envOn, catOn := newIndexedPipelineEnv(t, true, observed)
+	envOff, _ := newIndexedPipelineEnv(t, false, nil)
+
+	seed := func(dir string) {
+		testutil.FailErr(t, "write good.go", os.WriteFile(filepath.Join(dir, "good.go"), []byte("package p\n\nfunc GoodClean() {}\n"), 0o600))
+		testutil.FailErr(t, "write broken.go", os.WriteFile(filepath.Join(dir, "broken.go"), []byte("package p\n\nfunc GoodPartial() {}\nfunc (\n"), 0o600))
+	}
+	seed(envOn.Dir)
+	seed(envOff.Dir)
+	warmCatalogForEnv(t, catOn, envOn)
+
+	// Warm the declaration store so QueryWarmDeclarationsWithSummary is active.
+	_, err := envOn.Call(t, t.Context(), `readtags --project-tags -l`)
+	testutil.FailErr(t, "warm declarations", err)
+
+	cmd := `readtags --project-tags -l | fzf --nth 1 -f '^Good'`
+	onRaw, err := envOn.Call(t, t.Context(), cmd)
+	testutil.FailErr(t, "fast-path on call", err)
+	offRaw, err := envOff.Call(t, t.Context(), cmd)
+	testutil.FailErr(t, "fast-path off call", err)
+
+	resOn := decodePipeOutcome(t, onRaw)
+	resOff := decodePipeOutcome(t, offRaw)
+	if resOn.Status != resOff.Status || resOn.Stdout != resOff.Stdout || resOn.Stderr != resOff.Stderr {
+		t.Fatalf("partial-file parity mismatch:\n  on:  status=%d stdout=%q stderr=%q\n  off: status=%d stdout=%q stderr=%q",
+			resOn.Status, resOn.Stdout, resOn.Stderr, resOff.Status, resOff.Stdout, resOff.Stderr)
+	}
+	if !strings.Contains(resOn.Stderr, "broken.go") {
+		t.Fatalf("expected stderr to report partial file broken.go, got %q", resOn.Stderr)
+	}
+	if len(resOn.NonzeroExecutions) != len(resOff.NonzeroExecutions) {
+		t.Fatalf("readtags nonzero execution count mismatch: on=%d off=%d", len(resOn.NonzeroExecutions), len(resOff.NonzeroExecutions))
+	}
+	for i := range resOn.NonzeroExecutions {
+		if resOn.NonzeroExecutions[i].StatusCode == nil || resOff.NonzeroExecutions[i].StatusCode == nil ||
+			*resOn.NonzeroExecutions[i].StatusCode != *resOff.NonzeroExecutions[i].StatusCode {
+			t.Fatalf("readtags execution[%d] status mismatch: on=%v off=%v",
+				i, resOn.NonzeroExecutions[i].StatusCode, resOff.NonzeroExecutions[i].StatusCode)
+		}
+	}
+}

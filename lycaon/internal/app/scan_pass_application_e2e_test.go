@@ -144,6 +144,10 @@ func (f *scanPassApp) requestPasses(t *testing.T, store *db.Store) {
 	}
 	for _, run := range runs {
 		testdbseed.InsertWorkflowRun(t, store, run.ID, run.SessionID, run.ProjectID)
+		// Use the installed ambient build workflow so PromptToolProfile can resolve
+		// each session's policy instead of hitting a nonexistent test-workflow row.
+		_, err = store.ExecContext(t.Context(), `UPDATE workflow_runs SET workflow_id = 'implement', workflow_version = '1.0.0', current_phase = 'work' WHERE id = ?`, run.ID)
+		testutil.FailErr(t, "bind installed workflow "+run.ID, err)
 	}
 	for _, run := range runs {
 		testutil.FailErr(t, "OnPhaseEnter "+run.ID, f.obligation.OnPhaseEnter(t.Context(), run, 1, f.dirShared, fullPassParams()))

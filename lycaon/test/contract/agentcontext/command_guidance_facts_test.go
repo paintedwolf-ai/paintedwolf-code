@@ -139,10 +139,10 @@ func TestCommandGuidanceFactsMatchExecutionSurface(t *testing.T) {
 			for key, want := range map[string]bool{
 				"can_command_file_search":  len(tc.roots) > 0,
 				"can_command_project_tags": false, // sqlite3 reaches the definitions table
-				"profile_command_mutation":   !tc.readOnly,
-				"command_external_hidden":    tc.externalHidden,
-				"command_external_shown":     !tc.externalHidden,
-				"reviews_confined_writes":    tc.posture == gate.PostureStrict,
+				"profile_command_mutation": !tc.readOnly,
+				"command_external_hidden":  tc.externalHidden,
+				"command_external_shown":   !tc.externalHidden,
+				"reviews_confined_writes":  tc.posture == gate.PostureStrict,
 			} {
 				if got, ok := facts[key].(bool); !ok || got != want {
 					t.Errorf("%s = %#v, want %v", key, facts[key], want)
