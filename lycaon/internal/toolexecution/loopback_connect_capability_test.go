@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/egressgate"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -75,11 +76,11 @@ func TestReachedHTTPPortReviewKeepsCallerAndLimitsAuthority(t *testing.T) {
 		cardCommand string
 		owned       bool
 	}{
-		{name: "entry tool", invocation: tools.Invocation{EntryTool: "command", ToolName: "python"},
+		{name: "entry tool", invocation: tools.Invocation{ActionEntry: hitl.ActionEntry{EntryTool: "command"}, ToolName: "python"},
 			cardTool: "command", cardCommand: "Python HTTP request", owned: true},
 		{name: "direct tool", invocation: tools.Invocation{ToolName: "command"},
 			cardTool: "command", cardCommand: "Python HTTP request"},
-		{name: "reached tool", invocation: tools.Invocation{EntryTool: "command", ToolName: "command"},
+		{name: "reached tool", invocation: tools.Invocation{ActionEntry: hitl.ActionEntry{EntryTool: "command"}, ToolName: "command"},
 			attribution: confine.EgressCommand{SessionID: "session", ToolName: "python", CommandLine: "python -c ..."},
 			cardTool:    "python", cardCommand: "python -c ..."},
 	} {

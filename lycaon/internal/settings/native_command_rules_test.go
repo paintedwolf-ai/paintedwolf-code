@@ -58,7 +58,7 @@ func TestRulesForVerifyJudgeTheCommandsOfACheck(t *testing.T) {
 			testutil.FailErr(t, "create approval store", err)
 			approval := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
 			child := hitl.ProposedAction{Invocation: hitl.ActionInvocation{
-				Tool: "go", EntryTool: "command", Check: true,
+				Tool: "go", ActionEntry: hitl.ActionEntry{EntryTool: "command", Check: true},
 				BoundStages: []toolcontract.ExecutionStage{{Argv: []string{"go", "mod", "init", "example.com/x"}}},
 			}}
 			result, err := approval.Evaluate(t.Context(), child)
@@ -115,7 +115,7 @@ func TestNativeRuleSpecificityFollowsTheBoundForm(t *testing.T) {
 			approval := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
 			for _, form := range []string{"kill", "pkill"} {
 				action := hitl.ProposedAction{Invocation: hitl.ActionInvocation{
-					Tool: "process_signal", NativeCommand: form, EntryTool: "command",
+					Tool: "process_signal", NativeCommand: form, ActionEntry: hitl.ActionEntry{EntryTool: "command"},
 				}}
 				result, err := approval.Evaluate(t.Context(), action)
 				testutil.FailErr(t, "evaluate process rule", err)

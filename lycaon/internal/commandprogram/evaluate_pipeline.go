@@ -143,8 +143,8 @@ func (f *frame) pipeline(ctx context.Context, s commandsurface.Statement, c comm
 
 // judgeStages gives each stage of a program with checks its own record of
 // unhandled failures and the stages before it, and reads the source for a check
-// that judges them. The channels it returns close as
-// the stages end; it returns nil for a program without checks.
+// that judges them. The channels it returns close as the stages end; it returns
+// nil for a program without checks.
 func (f *frame) judgeStages(ctx context.Context, stages []commandsurface.Statement, frames []*frame, pipes []*BytePipe, results []stageResult) []chan struct{} {
 	if len(f.e.ports.Checks.All()) == 0 {
 		return nil
