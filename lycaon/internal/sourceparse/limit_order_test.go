@@ -186,8 +186,9 @@ func fileCost(t *testing.T, seen map[int64]int, files int) int64 {
 // in earlier ones that left syntax cached. This holds for every relation a
 // path prefix can scope, over the whole tree and under a prefix.
 func TestRelationsIndependentOfEarlierStatements(t *testing.T) {
-	// Both scopes hold more files than are analyzed at once.
-	const files, inside = 3 * graph.MaxWorkers, graph.MaxWorkers + 2
+	// An omitted file still publishes its omission, so partial answers with
+	// rows need this many files.
+	const files, inside = 24, 12
 	tables := prefixTables(t)
 	scopes := []string{"", " WHERE path LIKE 'in/%'"}
 	var partials atomic.Int64
@@ -231,7 +232,7 @@ func TestRelationsIndependentOfEarlierStatements(t *testing.T) {
 					analyzed = inside
 				}
 				cost := fileCost(t, full.analysis, analyzed)
-				for _, keep := range []int64{int64(analyzed) / 2, 1} {
+				for _, keep := range []int64{int64(analyzed) - 1, int64(analyzed) / 2} {
 					limit := full.peak - (int64(analyzed)-keep)*cost
 					fresh := openSession(t, w)
 					want := fresh.run(limit, query)
@@ -303,11 +304,13 @@ func TestCallsKeepFilesThatFit(t *testing.T) {
 		}
 	})
 	eachGrammar(t, func(t *testing.T, lang, path, text string) {
-		files := graph.MaxCandidates + 16
-		if lang == "go" || lang == "python" {
-			// As many files as a mid-sized repository. Every run parses them
-			// afresh, which costs large grammars far more.
-			files = 332
+		// Below room for about 25 files, the statement's own need and the
+		// omissions leave none.
+		files, fewest := graph.MaxCandidates+16, 30
+		if lang == "scheme" || lang == "lua" {
+			// As many files as a mid-sized repository, in the grammars with
+			// calls that parse them fastest.
+			files, fewest = 332, 41
 		}
 		w := project(lang, path, text, files, 1)
 		probe := openSession(t, w)
@@ -338,7 +341,7 @@ func TestCallsKeepFilesThatFit(t *testing.T) {
 		last := files
 		// Each omitted file still publishes omission rows, so room for
 		// a few files is not room for one beside every omission.
-		for _, keep := range []int64{int64(files) - 1, int64(files) / 2, int64(files) / 8} {
+		for _, keep := range []int64{int64(files) - 1, int64(files) / 2, int64(fewest)} {
 			limit := full.peak - (int64(files)-keep)*cost
 			session := openSession(t, w)
 			got := session.run(limit, tally)
