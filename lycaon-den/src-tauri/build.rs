@@ -30,16 +30,28 @@ fn build_toplevel_drag() {
         .cargo_metadata(false)
         .probe("wayland-client")
         .expect("wayland-client development files");
-    let mut build = cc::Build::new();
-    build.file(SOURCE).warnings(true).extra_warnings(true).warnings_into_errors(true);
-    if std::env::var("PROFILE").as_deref() == Ok("debug") {
-        build.define("PW_TOPLEVEL_DRAG_TESTS", None);
+    let out_dir = std::env::var("OUT_DIR").expect("OUT_DIR");
+    for (lib_name, with_tests) in [
+        ("pw_toplevel_drag", false),
+        ("pw_toplevel_drag_test", true),
+    ] {
+        let mut build = cc::Build::new();
+        build
+            .file(SOURCE)
+            .warnings(true)
+            .extra_warnings(true)
+            .warnings_into_errors(true)
+            .cargo_metadata(false);
+        if with_tests {
+            build.define("PW_TOPLEVEL_DRAG_TESTS", None);
+        }
+        for path in &wayland.include_paths {
+            build.include(path);
+        }
+        build.compile(lib_name);
     }
-    for path in &wayland.include_paths {
-        build.include(path);
-    }
-    build.compile("pw_toplevel_drag");
-    // After the archive, so the linker keeps the library it needs.
+    println!("cargo:rustc-link-search=native={out_dir}");
+    // After the archive search path, so the linker keeps the library it needs.
     pkg_config::Config::new()
         .probe("wayland-client")
         .expect("wayland-client development files");

@@ -28,7 +28,7 @@ import { CONTEXT_NAV_CATALOG, CONTEXT_NAV_ITEM_ID, FOCUS_REGION_ID, type Context
 type Dependencies = Pick<ShellScope,
   "activeProjectId" | "activeChat" | "readyChat" | "appStore" | "nav" | "setNav" | "showProjects" | "stageAvailable"
   | "splitLive" | "isPeerWindow" | "reportError" | "helpOpen" | "setHelpOpen" | "launcherOpen" | "setLauncherOpen"
-  | "recentSwitcher" | "peerViewSwitcher">
+  | "recentSwitcher">
   & Pick<ShellNavigation, "openSettings">
   & Pick<SessionNavigation, "newProject" | "resumeSession" | "sidebarRowAsRecent" | "startNewChat" | "goHome">
   & Pick<ShellSearchState,

@@ -23,12 +23,6 @@
   transition: none;
 }
 
-/* Hide edge fades until the initial layout settles. */
-.den-chat-stream-wrap[data-fade-quiet] .den-chat-stream-edge {
-  opacity: 0;
-  transition: none;
-}
-
 .den-chat-stream-edge {
   position: absolute;
   left: 0;
@@ -57,6 +51,14 @@
 
 .den-chat-stream-wrap[data-fade-bottom] .den-chat-stream-edge--bottom {
   opacity: 1;
+}
+
+/* Hide edge fades until the initial layout settles. */
+.den-chat-stream-wrap[data-fade-quiet] .den-chat-stream-edge,
+.den-chat-stream-wrap[data-fade-quiet] .den-chat-stream-edge--top,
+.den-chat-stream-wrap[data-fade-quiet] .den-chat-stream-edge--bottom {
+  opacity: 0;
+  transition: none;
 }
 
 @keyframes notice-in {

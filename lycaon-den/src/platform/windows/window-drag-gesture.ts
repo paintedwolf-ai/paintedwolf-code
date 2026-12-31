@@ -3,9 +3,11 @@ import { usesCustomWindowChrome } from "../runtime.ts";
 /** Starts a window drag once a primary press moves past click distance. */
 export function dragWindowOnMove(e: PointerEvent, onDrag: () => void) {
   if (e.button !== 0 || !usesCustomWindowChrome()) return;
+  const pointerId = e.pointerId;
   const startX = e.clientX;
   const startY = e.clientY;
   const onMove = (ev: PointerEvent) => {
+    if (ev.pointerId !== pointerId) return;
     if (Math.abs(ev.clientX - startX) + Math.abs(ev.clientY - startY) < 6) {
       return;
     }
@@ -15,12 +17,16 @@ export function dragWindowOnMove(e: PointerEvent, onDrag: () => void) {
       getCurrentWindow().startDragging(),
     );
   };
+  const onEnd = (ev: PointerEvent) => {
+    if (ev.pointerId !== pointerId) return;
+    teardown();
+  };
   const teardown = () => {
     window.removeEventListener("pointermove", onMove);
-    window.removeEventListener("pointerup", teardown);
-    window.removeEventListener("pointercancel", teardown);
+    window.removeEventListener("pointerup", onEnd);
+    window.removeEventListener("pointercancel", onEnd);
   };
   window.addEventListener("pointermove", onMove);
-  window.addEventListener("pointerup", teardown);
-  window.addEventListener("pointercancel", teardown);
+  window.addEventListener("pointerup", onEnd);
+  window.addEventListener("pointercancel", onEnd);
 }

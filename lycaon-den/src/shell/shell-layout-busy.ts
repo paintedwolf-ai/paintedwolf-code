@@ -103,6 +103,12 @@ export async function runShellLayoutTransaction<T>(
 /** When the quiet window currently expires; each event moves it, not the timer. */
 let sustainDeadline = 0;
 
+function monotonicNow(): number {
+  return typeof performance !== "undefined" && typeof performance.now === "function"
+    ? performance.now()
+    : Date.now();
+}
+
 /** Extends busy state until a continuous resize becomes quiet. */
 export function sustainShellLayoutBusy(): void {
   if (!sustaining) {
@@ -110,11 +116,10 @@ export function sustainShellLayoutBusy(): void {
     beginShellLayoutBusy();
   }
   // Continuous resize updates the deadline instead of re-arming the timer.
-  sustainDeadline = Date.now() + SUSTAIN_QUIET_MS;
+  sustainDeadline = monotonicNow() + SUSTAIN_QUIET_MS;
   if (sustainTimer !== undefined) return;
   const settleWhenQuiet = () => {
-    // Cap remaining delay against backward clock adjustments.
-    const remaining = Math.min(sustainDeadline - Date.now(), SUSTAIN_QUIET_MS);
+    const remaining = Math.min(sustainDeadline - monotonicNow(), SUSTAIN_QUIET_MS);
     if (remaining > 0) {
       sustainTimer = setTimeout(settleWhenQuiet, remaining);
       return;

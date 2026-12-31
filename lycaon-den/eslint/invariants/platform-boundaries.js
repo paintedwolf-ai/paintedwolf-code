@@ -81,12 +81,12 @@ export default [
       { from: "src/shortcuts/dispatcher.ts", names: ["claimOverlayScope"] },
     ],
     seed: {
-      file: "src/components/shell/PeerViewSwitcher.tsx",
+      file: "src/components/shell/RecentChatSwitcher.tsx",
       code: `import { activateFocusTrap } from "../../platform/interaction/focus-trap.ts"; export { activateFocusTrap };`,
     },
     cases: [
       {
-        file: "src/components/shell/PeerViewSwitcher.tsx",
+        file: "src/components/shell/RecentChatSwitcher.tsx",
         code: `import { activateFocusTrap } from "../../platform/interaction/focus-trap"; export { activateFocusTrap };`,
         errors: 1,
       },

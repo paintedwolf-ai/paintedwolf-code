@@ -157,3 +157,46 @@ it("handles visibility jumps with a shared elapsed subscriber and preserves mixe
   setVisibility("visible");
   expect(minute()).toBe(later);
 });
+
+it("re-arms the minute timer on visible restore so ticks align to the minute boundary", () => {
+  vi.useFakeTimers();
+  const start = Date.parse("2026-12-01T12:00:10Z");
+  vi.setSystemTime(start);
+  const minute = observeClock("minute");
+  expect(minute()).toBe(start);
+
+  // Jump wall time while hidden to :45 of a later minute; old timer still has 50_050ms left.
+  const restored = Date.parse("2026-12-01T12:02:45Z");
+  vi.setSystemTime(restored);
+  setVisibility("hidden");
+  setVisibility("visible");
+  expect(minute()).toBe(restored);
+
+  // Re-armed timer must fire 15_050ms later at 12:03:00.050Z rather than 50_050ms later.
+  vi.advanceTimersByTime(15_050);
+  flush();
+  expect(minute()).toBe(restored + 15_050);
+});
+
+it("does not publish an extra minute tick in the same minute when transitioning from second to minute cadence", () => {
+  vi.useFakeTimers();
+  const start = Date.parse("2026-12-01T12:00:10Z");
+  vi.setSystemTime(start);
+  const minute = observeClock("minute");
+  const second = observeClock("second");
+
+  vi.advanceTimersByTime(15_000);
+  flush();
+  expect(second()).toBe(start + 15_000);
+  expect(minute()).toBe(start);
+
+  // Drop the second subscriber inside the same minute (12:00:25Z).
+  disposeAll.pop()!();
+  flush();
+  expect(minute()).toBe(start);
+
+  // Next publication happens at the next minute boundary (12:01:00.050Z).
+  vi.advanceTimersByTime(35_050);
+  flush();
+  expect(minute()).toBe(start + 50_050);
+});
