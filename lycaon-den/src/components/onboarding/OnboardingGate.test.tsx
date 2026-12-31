@@ -150,6 +150,7 @@ afterEach(() => {
   customChrome = true;
   firstRunComplete = false;
   modelStepComplete = false;
+  postponePrompt.mockClear();
   completeModelStep.mockClear();
   completeFirstRunSetup.mockClear();
   resetDispatcherForTests();

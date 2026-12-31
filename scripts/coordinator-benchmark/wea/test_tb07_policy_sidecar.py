@@ -51,6 +51,14 @@ class PolicyApplication:
 
 
 class TestTB07PolicySidecar(unittest.TestCase):
+    def test_empty_or_unknown_family_selection_is_refused_before_writing_receipts(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            out = pathlib.Path(directory) / "receipts"
+            for selection, message in ((",", "at least one TB07 family"), ("A99", "A99"), ("A01,A99", "A99")):
+                with self.subTest(selection=selection), self.assertRaisesRegex(ValueError, message):
+                    runner.main(["--out-dir", str(out), "--families", selection])
+                self.assertFalse(out.exists())
+
     def test_warm_batch_reports_only_the_typed_http_failure(self) -> None:
         body = io.BytesIO(json.dumps({
             "code": "invalid_request",

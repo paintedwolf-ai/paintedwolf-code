@@ -43,7 +43,7 @@ func TestWorkflowScenarioUsesExplicitStartAndTreeSettlement(t *testing.T) {
 			result := CaseReport{SessionID: "root", WorkflowID: "release"}
 			spec := SuiteCase{WorkflowID: "release", WorkflowVersion: "1.0.0", CorpusTask: CorpusTask{Prompt: "Process R17"}}
 			testutil.FailErr(t, "run explicit workflow", client.runWorkflowScenario(t.Context(), &result, spec, func(CaseReport) error { return nil }))
-			if !started || result.WorkflowRunID != "flow" {
+			if !started || result.WorkflowRunID != "flow" || result.WorkflowVersion != "1.0.0" {
 				t.Fatalf("workflow admission: %+v", result)
 			}
 			testutil.FailErr(t, "retain workflow settlement", settleCapturedWorkflow(client.settlementDirectory, &result))
@@ -55,14 +55,15 @@ func TestWorkflowScenarioUsesExplicitStartAndTreeSettlement(t *testing.T) {
 }
 
 func TestWorkflowObservationRejectsForeignRunAndContradictorySettlement(t *testing.T) {
-	result := CaseReport{SessionID: "root", WorkflowID: "release", WorkflowRunID: "flow"}
+	result := CaseReport{SessionID: "root", WorkflowID: "release", WorkflowVersion: "1.0.0", WorkflowRunID: "flow"}
 	observation := sessionobservation.WorkflowExecutionObservation{
-		Run:       api.WorkflowRun{ID: "flow", WorkflowID: "release", SessionID: "root"},
+		Run:       api.WorkflowRun{ID: "flow", WorkflowID: "release", WorkflowVersion: "1.0.0", SessionID: "root"},
 		Execution: sessionobservation.ExecutionObservation{SessionID: "root", Settled: true},
 	}
 	testutil.FailErr(t, "validate workflow observation", validateWorkflowObservation(observation, result))
 	for _, mutate := range []func(*sessionobservation.WorkflowExecutionObservation){
 		func(o *sessionobservation.WorkflowExecutionObservation) { o.Run.ID = "foreign" },
+		func(o *sessionobservation.WorkflowExecutionObservation) { o.Run.WorkflowVersion = "2.0.0" },
 		func(o *sessionobservation.WorkflowExecutionObservation) { o.Run.SessionID = "foreign" },
 		func(o *sessionobservation.WorkflowExecutionObservation) {
 			o.Execution.Blockers = []sessionobservation.ExecutionBlocker{{Kind: "continuation"}}

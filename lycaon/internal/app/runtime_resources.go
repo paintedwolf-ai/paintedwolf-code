@@ -3,6 +3,12 @@ package app
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"net"
+	"net/http"
+	"sync"
+	"time"
+
 	"github.com/lycaon/lycaon/internal/clisocket"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/fileoutline"
@@ -10,13 +16,14 @@ import (
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/resourcelifecycle"
-	"net"
-	"net/http"
-	"time"
 )
 
 type runtimeResources struct {
 	lifecycle *resourcelifecycle.Registry
+	// closeCtx closes a resource whose registration failed, even after startup is canceled.
+	closeCtx context.Context
+	mu       sync.Mutex
+	trackErr error
 
 	cliSocket     *clisocket.Server
 	httpServer    *http.Server
@@ -25,8 +32,8 @@ type runtimeResources struct {
 	db            *db.Store
 }
 
-func newRuntimeResources() *runtimeResources {
-	resources := &runtimeResources{lifecycle: resourcelifecycle.New()}
+func newRuntimeResources(ctx context.Context) *runtimeResources {
+	resources := &runtimeResources{lifecycle: resourcelifecycle.New(), closeCtx: context.WithoutCancel(ctx)}
 	releaseWatchers := repochange.AcquireWatcherLifetime()
 	resources.Track("source-watchers", 85, releaseWatchers)
 	resources.Track("debug-captures", 150, func(context.Context) error { observability.CloseDebugCaptures(); return nil })
@@ -34,33 +41,64 @@ func newRuntimeResources() *runtimeResources {
 }
 
 func (r *runtimeResources) Track(name string, order int, cleanup func(context.Context) error) {
+	r.track(name, order, cleanup)
+}
+
+func (r *runtimeResources) track(name string, order int, cleanup func(context.Context) error) bool {
 	if r == nil || r.lifecycle == nil || cleanup == nil {
-		return
+		return false
 	}
-	_ = r.lifecycle.Track(resourcelifecycle.DeviceScope(), name, order, func(ctx context.Context, _ resourcelifecycle.Scope) error {
+	if err := r.lifecycle.Track(resourcelifecycle.DeviceScope(), name, order, func(ctx context.Context, _ resourcelifecycle.Scope) error {
 		return cleanup(ctx)
-	})
+	}); err != nil {
+		slog.Error("register runtime resource cleanup failed", "resource", name, "error", err)
+		if closeErr := cleanup(r.closeCtx); closeErr != nil {
+			slog.Error("close unregistered runtime resource failed", "resource", name, "error", closeErr)
+			err = errors.Join(err, closeErr)
+		}
+		r.mu.Lock()
+		r.trackErr = errors.Join(r.trackErr, err)
+		r.mu.Unlock()
+		return false
+	}
+	return true
+}
+
+func (r *runtimeResources) Err() error {
+	if r == nil {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.trackErr
 }
 
 func (r *runtimeResources) setMCP(registry *mcp.Runtime) {
+	if r == nil || registry == nil {
+		return
+	}
+	if !r.track("mcp", 110, func(ctx context.Context) error { return registry.Close(ctx) }) {
+		return
+	}
 	r.mcpRegistry = registry
-	r.Track("mcp", 110, func(ctx context.Context) error { return registry.Close(ctx) })
 }
 
-func (r *runtimeResources) setCLISocket(server *clisocket.Server) {
+func (r *runtimeResources) setCLISocket(server *clisocket.Server) bool {
 	if r == nil || server == nil {
-		return
+		return false
+	}
+	if !r.track("cli-socket", 10, func(context.Context) error { return server.Close() }) {
+		return false
 	}
 	r.cliSocket = server
-	r.Track("cli-socket", 10, func(context.Context) error { return server.Close() })
+	return true
 }
 
-func (r *runtimeResources) setHTTPServer(server *http.Server) {
+func (r *runtimeResources) setHTTPServer(server *http.Server) bool {
 	if r == nil || server == nil {
-		return
+		return false
 	}
-	r.httpServer = server
-	r.Track("http-server", 20, func(ctx context.Context) error {
+	if !r.track("http-server", 20, func(ctx context.Context) error {
 		shutdownCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
 		err := server.Shutdown(shutdownCtx)
@@ -68,15 +106,18 @@ func (r *runtimeResources) setHTTPServer(server *http.Server) {
 			return nil
 		}
 		return err
-	})
+	}) {
+		return false
+	}
+	r.httpServer = server
+	return true
 }
 
 func (r *runtimeResources) setProfileServer(server *http.Server, listener net.Listener) {
 	if r == nil || server == nil || listener == nil {
 		return
 	}
-	r.profileServer = server
-	r.Track("profile-server", 15, func(ctx context.Context) error {
+	if !r.track("profile-server", 15, func(ctx context.Context) error {
 		shutdownCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
 		err := server.Shutdown(shutdownCtx)
@@ -84,15 +125,20 @@ func (r *runtimeResources) setProfileServer(server *http.Server, listener net.Li
 			return nil
 		}
 		return err
-	})
+	}) {
+		return
+	}
+	r.profileServer = server
 }
 
 func (r *runtimeResources) SetDB(database *db.Store) {
 	if r == nil || database == nil {
 		return
 	}
+	if !r.track("database", 130, database.Shutdown) {
+		return
+	}
 	r.db = database
-	r.Track("database", 130, database.Shutdown)
 }
 
 func (r *runtimeResources) Close(ctx context.Context) error {

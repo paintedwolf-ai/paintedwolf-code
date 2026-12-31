@@ -1,12 +1,12 @@
 package bindings_test
 
 import (
+	"math"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/mcp/bindings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
-	"gopkg.in/yaml.v3"
 )
 
 func TestLoadEqualsOnNonBoolFails(t *testing.T) {
@@ -81,22 +81,16 @@ func TestApplySchemaFail(t *testing.T) {
 }
 
 func TestLoadInvalidSchema(t *testing.T) {
-	raw := []byte(`id: bad_schema
+	// Valid YAML map whose schema value fails JSON Schema compilation (properties must be an object).
+	broken := []byte(`id: bad_schema
 provider_id: s
 tool_name: t
 schema:
-  type: not-a-real-type
+  type: object
+  properties: "not-an-object"
 fields: []
 `)
-	// jsonschema may accept unknown type strings depending on draft; force broken schema.
-	var doc map[string]any
-	if err := yaml.Unmarshal(raw, &doc); err != nil {
-		testutil.FailErr(t, "unmarshal YAML document", err)
-	}
-	doc["schema"] = true // not an object schema document
-	broken, err := yaml.Marshal(doc)
-	testutil.FailErr(t, "marshal", err)
-	_, err = bindings.LoadBytes("bad_schema", broken)
+	_, err := bindings.LoadBytes("bad_schema", broken)
 	if err == nil {
 		t.Fatal("expected schema compile error")
 	}
@@ -137,6 +131,10 @@ fields:
 		{name: "whole number above 2^53", body: `{"n":9007199254740993}`, want: int64(9007199254740993)},
 		{name: "whole decimal 3.0", body: `{"n":3.0}`, want: int64(3)},
 		{name: "scientific whole 1e3", body: `{"n":1e3}`, want: int64(1000)},
+		{name: "negative whole", body: `{"n":-12}`, want: int64(-12)},
+		{name: "lowest whole number", body: `{"n":-9223372036854775808}`, want: math.MinInt64},
+		{name: "zeros a negative exponent removes", body: `{"n":1200e-2}`, want: int64(12)},
+		{name: "zero with a huge exponent", body: `{"n":0.0e99999999999999999999}`, want: int64(0)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			matched, fields, err := bindings.Apply(list, "p", "t", tc.body)
@@ -162,13 +160,15 @@ fields:
 	})
 
 	t.Run("whole number outside int64 range is rejected", func(t *testing.T) {
-		matched, fields, err := bindings.Apply(list, "p", "t", `{"n":9223372036854775808}`)
-		testutil.FailErr(t, "Apply", err)
-		if !matched {
-			t.Fatal("expected schema match for number")
-		}
-		if _, exists := fields["count"]; exists {
-			t.Fatalf("out-of-range integer must not coerce to int, got %v", fields["count"])
+		for _, body := range []string{`{"n":9223372036854775808}`, `{"n":1e30}`, `{"n":12e-1}`} {
+			matched, fields, err := bindings.Apply(list, "p", "t", body)
+			testutil.FailErr(t, "Apply", err)
+			if !matched {
+				t.Fatalf("%s: expected schema match for number", body)
+			}
+			if _, exists := fields["count"]; exists {
+				t.Fatalf("%s must not coerce to int, got %v", body, fields["count"])
+			}
 		}
 	})
 

@@ -133,12 +133,13 @@ func TestSecurityOverviewInvalidatesCoverageAfterScannerChanges(t *testing.T) {
 }
 
 func TestOverviewCoverageRequiresEverySelectedExecution(t *testing.T) {
+	const rootA = "/proj/root-a"
 	for _, historical := range []api.ScanCoverageStatus{api.ScanCoverageComplete, api.ScanCoverageBounded, api.ScanCoveragePartial, api.ScanCoverageUnavailable} {
-		for _, drift := range []string{"none", "missing", "changed", "unknown", "unavailable"} {
+		for _, drift := range []string{"none", "missing", "changed", "unknown", "unavailable", "other_root"} {
 			t.Run(string(historical)+"/"+drift, func(t *testing.T) {
 				last := &scanbase.FullPass{Members: []scanbase.FullPassMember{
-					{ScannerID: "a", Phase: api.FullPassMemberStarted, Scan: &api.CodeScan{Status: api.CodeScanStatusComplete, CoverageStatus: historical, ExecutionFingerprint: "a-v1"}},
-					{ScannerID: "b", Phase: api.FullPassMemberStarted, Scan: &api.CodeScan{Status: api.CodeScanStatusComplete, CoverageStatus: historical, ExecutionFingerprint: "b-v1"}},
+					{ScannerID: "a", CanonicalPath: rootA, Phase: api.FullPassMemberStarted, Scan: &api.CodeScan{Status: api.CodeScanStatusComplete, CoverageStatus: historical, ExecutionFingerprint: "a-v1"}},
+					{ScannerID: "b", CanonicalPath: rootA, Phase: api.FullPassMemberStarted, Scan: &api.CodeScan{Status: api.CodeScanStatusComplete, CoverageStatus: historical, ExecutionFingerprint: "b-v1"}},
 				}}
 				scanners := []api.SecurityScannerState{{ID: "b", Available: true}, {ID: "a", Available: true}}
 				executions := map[string]string{"a": "a-v1", "b": "b-v1"}
@@ -151,12 +152,14 @@ func TestOverviewCoverageRequiresEverySelectedExecution(t *testing.T) {
 					delete(executions, "b")
 				case "unavailable":
 					scanners[0].Available = false
+				case "other_root":
+					last.Members[1].CanonicalPath = "/proj/root-b"
 				}
 				want := historical
 				if drift != "none" && historical != api.ScanCoverageUnavailable {
 					want = api.ScanCoveragePartial
 				}
-				if got := overviewCoverage("", last, scanners, executions); got != want {
+				if got := overviewCoverage(rootA, last, scanners, executions); got != want {
 					t.Fatalf("current coverage = %s, want %s", got, want)
 				}
 				if last.Coverage() != historical {

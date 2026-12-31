@@ -241,6 +241,9 @@ func (s *Store) captureOneFile(ctx context.Context, roots []projectroot.RootRef,
 	if err != nil {
 		return captureItem{err: fmt.Errorf("capture baseline %s: %w", display, err)}
 	}
+	if captured.Size != f.Size || captured.Mode != f.Mode || captured.ModifiedNS != f.MtimeNano {
+		return captureItem{err: fmt.Errorf("capture baseline %s: %w", display, sourceblob.ErrFileChanged)}
+	}
 	f.SHA256 = captured.SHA256
 	f.Opaque = false
 	return captureItem{
@@ -249,7 +252,7 @@ func (s *Store) captureOneFile(ctx context.Context, roots []projectroot.RootRef,
 		display:  display,
 		file:     f,
 		blob:     &captured,
-		size:     info.Size(),
+		size:     captured.Size,
 	}
 }
 

@@ -71,7 +71,10 @@ func (l *turnCloseout) observeCloseoutReport(ctx context.Context, sess *api.Sess
 		return observation, nil
 	}
 	if len(verdict.UnobservedHandles) > 0 || verdict.CitationUnverifiable {
-		offenders := verdict.Offenders
+		offenders := verdict.RejectedHandles
+		if len(offenders) == 0 {
+			offenders = verdict.Offenders
+		}
 		if len(offenders) == 0 {
 			offenders = verdict.UnobservedHandles
 		}

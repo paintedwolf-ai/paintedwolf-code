@@ -323,6 +323,32 @@ func TestUnprovenExplicitVerifyContentAndUnwatchedDirectReads(t *testing.T) {
 				t.Fatalf("unwatched Ensure(%s) surveys = %d, want >= 2 (direct + confirming)", verify, got)
 			}
 		}
+
+		// Seed a quiet watched head, then run an explicit Unwatched capture after
+		// writing a new file; the watched head must remain unchanged.
+		watchedRoot := t.TempDir()
+		coverControlledRoots(t, watchedRoot)
+		writeSource(t, watchedRoot, "watched.go", "package watched\n")
+		watchedReq := Request{Roots: []Root{{Path: watchedRoot}}}
+		watchedSnap, err := store.Ensure(t.Context(), watchedReq)
+		testutil.FailErr(t, "seed watched head", err)
+		headBefore, err := store.queries.GetSourceSnapshotHeadID(t.Context(), rootsKey(watchedReq.Roots))
+		testutil.FailErr(t, "head before unwatched", err)
+		if headBefore != watchedSnap.ID {
+			t.Fatalf("head before = %s, want %s", headBefore, watchedSnap.ID)
+		}
+
+		writeSource(t, watchedRoot, "unwatched_only.go", "package extra\n")
+		unwatchedSnap, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: watchedRoot}}, Unwatched: true})
+		testutil.FailErr(t, "explicit unwatched capture", err)
+		if _, ok, err := store.Lookup(t.Context(), unwatchedSnap.ID, watchedRoot, "unwatched_only.go"); err != nil || !ok {
+			t.Fatalf("unwatched capture missing new file: ok=%v err=%v", ok, err)
+		}
+		headAfter, err := store.queries.GetSourceSnapshotHeadID(t.Context(), rootsKey(watchedReq.Roots))
+		testutil.FailErr(t, "head after unwatched", err)
+		if headAfter != watchedSnap.ID {
+			t.Fatalf("unwatched capture overwrote watched head: got %s, want %s", headAfter, watchedSnap.ID)
+		}
 	})
 }
 

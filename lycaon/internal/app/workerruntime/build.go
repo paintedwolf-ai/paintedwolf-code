@@ -45,6 +45,7 @@ type Dependencies struct {
 	StartOrchestratedTopology func(ctx context.Context, sessionID string, run *wire.WorkflowRun) error
 	Progress                  func() progress.Store
 	TrackResource             func(name string, priority int, fn func(context.Context) error)
+	Retry                     func(ctx context.Context, key string, fn func(context.Context) error)
 }
 
 // BuildWorkers constructs workers, executors, cancellations, and links workflow hooks.

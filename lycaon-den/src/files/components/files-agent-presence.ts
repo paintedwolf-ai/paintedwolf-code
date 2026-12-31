@@ -15,6 +15,7 @@ import {
   type AgentFileState,
 } from "./agent-presence.ts";
 import { agentPresenceFor } from "./agent-presence-store.ts";
+import { workspaceRootCheckout } from "../source/files-checkout-scope.ts";
 
 /** The file's highest-priority activity and its chat. */
 export type FilesAgentChip = {
@@ -122,7 +123,7 @@ export function agentNameStyle(chat: AgentChat): Record<string, string> {
 export function createFilesAgentPresence(options: {
   projectId: () => string;
   openSessionId: () => string | undefined;
-}): (rootId: string, path: string) => FilesAgentPresence | null {
+}): (rootId: string, path: string, branchId?: string) => FilesAgentPresence | null {
   const [shownChips, setShownChips] = createSignal<ReadonlyMap<string, FilesAgentChip>>(new Map());
   const [shownNames, setShownNames] = createSignal<ReadonlyMap<string, FilesAgentName>>(new Map());
   const chips = new Linger<ChipFact>(
@@ -158,8 +159,9 @@ export function createFilesAgentPresence(options: {
     chips.update(chipFacts(files));
     names.update(nameFacts(files));
   });
-  return (rootId, path) => {
-    const key = agentFileKey(rootId, path);
+  return (rootId, path, branchId) => {
+    const resolvedBranch = branchId ?? workspaceRootCheckout(options.projectId(), rootId)?.branchId ?? "";
+    const key = agentFileKey(rootId, path, resolvedBranch);
     const chip = shownChips().get(key) ?? null;
     const name = shownNames().get(key) ?? null;
     if (!chip && !name) return null;

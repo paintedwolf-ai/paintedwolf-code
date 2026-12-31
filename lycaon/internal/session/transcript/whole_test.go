@@ -89,7 +89,9 @@ func TestReadWholeTranscriptCarriesOversizedBodies(t *testing.T) {
 	if got := page.Messages[1].ToolResult; got.ContentRef == nil || got.Content != "" {
 		t.Fatalf("page result = %d bytes, reference %v", len(got.Content), got.ContentRef)
 	}
+	visited := 0
 	err = svc.ReadWholeTranscript(ctx, sess.ID, func(page api.SessionTranscriptPage) error {
+		visited += len(page.Messages)
 		call, result := page.Messages[0].ToolCalls[0], page.Messages[1].ToolResult
 		if call.ArgsRef != nil || call.Args["path"] != args["path"] || result.ToolArgsRef != nil || result.ToolArgs["path"] != args["path"] {
 			t.Fatal("whole transcript references tool arguments")
@@ -100,4 +102,7 @@ func TestReadWholeTranscriptCarriesOversizedBodies(t *testing.T) {
 		return nil
 	})
 	testutil.FailErr(t, "read whole transcript", err)
+	if visited != 2 {
+		t.Fatalf("visited %d oversized rows, want 2", visited)
+	}
 }

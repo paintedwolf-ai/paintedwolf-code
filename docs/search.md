@@ -68,7 +68,7 @@ Until the index covers a root, and for a query that asks for hidden or dependenc
 
 ## Search utilities in programs
 
-`grep`, `rg`, `find`, and `tree` in a [command program](tools.md) run in-process over the root-bound source catalog and need no host binary on `PATH`. The compiled [portable command language catalog](../lycaon/config/packs/painted-wolf/platform/tools/command-language-v1/) and `internal/tools/native/search` own the exact supported search commands and flags. `rg --files -0` emits NUL-delimited paths when filenames may hold a newline.
+`grep`, `rg`, `find`, and `tree` in a [command program](tools.md) run in-process over the root-bound source catalog and need no host binary on `PATH`. The compiled [portable command language catalog](../lycaon/config/packs/painted-wolf/platform/tools/command-language-v1/) and `internal/tools/native/search` own the exact supported search commands and flags.
 
 ## Federation and the store projection
 

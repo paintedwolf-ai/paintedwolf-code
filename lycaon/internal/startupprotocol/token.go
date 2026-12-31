@@ -18,13 +18,13 @@ const APITokenStdinEnv = "LYCAON_API_TOKEN_STDIN"
 // ReadAPITokenFrame reads one length-prefixed token: a big-endian uint32
 // length, then the token's printable non-space ASCII bytes.
 func ReadAPITokenFrame(r io.Reader) (string, error) {
-	maxBytes := uint32(shellcontract.Values.APITokenMaxBytes)
+	maxBytes := shellcontract.Values.APITokenMaxBytes
 	var size [4]byte
 	if _, err := io.ReadFull(r, size[:]); err != nil {
 		return "", fmt.Errorf("read api token length: %w", err)
 	}
 	n := binary.BigEndian.Uint32(size[:])
-	if n == 0 || n > maxBytes {
+	if n == 0 || int64(n) > int64(maxBytes) {
 		return "", fmt.Errorf("api token length must be between 1 and %d bytes", maxBytes)
 	}
 	token := make([]byte, n)

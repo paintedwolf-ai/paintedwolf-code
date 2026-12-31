@@ -62,13 +62,21 @@ func TestImplementBuildLoopClosure(t *testing.T) {
 	}
 	frame, err := (&workflowruntime.CoordinatorFrames{Runs: mgr.Store.Runs, Resolver: &mgr.Resolver, Snapshots: mgr.Snapshots, Policy: mgr.Policy, Obligations: mgr.Obligations}).BuildCoordinatorTurnFrame(ctx, sess.ID, sess)
 	testutil.FailErr(t, "BuildCoordinatorTurnFrame", err)
+	checkedWorkGate := false
 	for _, phase := range frame.Runtime.Phases {
-		if phase.ID != "work" || len(phase.Gates) != 1 {
+		if phase.ID != "work" {
 			continue
+		}
+		if len(phase.Gates) != 1 {
+			t.Fatalf("work phase gates = %d, want 1", len(phase.Gates))
 		}
 		if !phase.Gates[0].Dormant {
 			t.Fatalf("idle worker-cycle gate must be dormant: %+v", phase.Gates[0])
 		}
+		checkedWorkGate = true
+	}
+	if !checkedWorkGate {
+		t.Fatalf("frame missing work phase with dormant worker-cycle gate: %+v", frame.Runtime.Phases)
 	}
 	if len(frame.RunContext.FailedLeaves) != 0 {
 		t.Fatalf("idle worker cycle projected as failed gate: %+v", frame.RunContext.FailedLeaves)

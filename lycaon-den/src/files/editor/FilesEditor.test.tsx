@@ -46,7 +46,11 @@ import {
   flush,
 } from "solid-js";
 
+import { EditorState } from "@codemirror/state";
 import { FilesEditor } from "./FilesEditor.tsx";
+import { createEditorFormatActions } from "./editor-format-actions.ts";
+import { seedStockFrame } from "../../contributions/stock-frame-test.ts";
+import { resetContributionStoreForTest } from "../../contributions/contribution-store.ts";
 
 import { applyFilesBufferDraft, applyFilesBufferEditorDocument, applyFilesBufferLoad, discardFilesBufferDraft, markFilesBufferLoading } from "../documents/project-files-buffer-io.ts";
 import { openFilesBuffer } from "../documents/project-files-buffer-lifecycle.ts";
@@ -129,11 +133,52 @@ describe("FilesEditor", () => {
   it("keeps routine synchronization silent and exposes blocked editing", () => {
     const loaded = loadedBuffer();
     const [buffer, setBuffer] = createSignal<FileBuffer>({ ...loaded, editorSynchronization: "preserving" });
-    render(() => <FilesEditor {...editorProps(buffer())} />);
+    render(() => <FilesEditor {...editorProps(loaded)} buffer={buffer()} editable={!buffer().editorEditingBlock} />);
     expect(screen.queryByTestId("files-editor-synchronization")).toBeNull();
     setBuffer({ ...loaded, editorSynchronization: "pending" });
     expect(screen.queryByTestId("files-editor-synchronization")).toBeNull();
-    setBuffer({ ...loaded, editorSynchronization: "error", editorEditingBlock: "storage" });
+    setBuffer({ ...loaded, editorOpening: undefined, editorSynchronization: "error", editorEditingBlock: "storage" });
+    flush();
+    expect(screen.getByTestId("files-editor-mode").getAttribute("data-editor-identity")).toBe("editing-paused");
+    setBuffer({ ...loaded, editorOpening: undefined, editorSynchronization: "accepted", editorEditingBlock: undefined });
+    flush();
+    expect(document.querySelector(".den-files-editor__status")?.getAttribute("data-editor-identity")).toBe("editing");
+  });
+
+  it("converts indentation through the format menu using the shown tab width", () => {
+    seedStockFrame();
+    try {
+      const buf = loadedBuffer({ path: "indent.ts", content: "\tconst x = 1;\n" });
+      const host = document.createElement("div");
+      document.body.appendChild(host);
+      const view = new EditorView({
+        state: EditorState.create({ doc: "\tconst x = 1;\n" }),
+        parent: host,
+      });
+      try {
+        const actions = createEditorFormatActions({
+          projectId: () => PROJECT,
+          buffer: () => ({ ...buf, indentOverride: { style: "tabs", width: 4, tabWidth: 8 } }),
+          currentView: () => view,
+          editable: () => true,
+          indentChipEl: () => undefined,
+          eolChipEl: () => undefined,
+          setIndentMenu: vi.fn(),
+          setEolMenu: vi.fn(),
+        });
+        const items = actions.indentMenuItems();
+        items.find((item) => item.testId === "files-indent-convert-spaces")?.onSelect?.();
+        expect(view.state.doc.toString()).toBe("        const x = 1;\n");
+        items.find((item) => item.testId === "files-indent-convert-tabs")?.onSelect?.();
+        // Eight columns are two levels of four.
+        expect(view.state.doc.toString()).toBe("\t\tconst x = 1;\n");
+      } finally {
+        view.destroy();
+        host.remove();
+      }
+    } finally {
+      resetContributionStoreForTest();
+    }
   });
 
   it("can start the same markdown editor in preview mode", async () => {

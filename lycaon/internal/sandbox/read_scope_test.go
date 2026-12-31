@@ -19,7 +19,7 @@ func TestCompileReadFilterFreezesEffectiveProfile(t *testing.T) {
 			return nil
 		}
 		return []ToolProfile{{
-			ID: "implement", Tools: map[string]bool{"read": true}, ReadGlobs: []string{"src/**"},
+			ID: "implement", Tools: map[string]bool{"read": true}, ReadGlobs: []string{"src/**", `pages/\[id\]/*.tsx`},
 		}}
 	})
 	ctx := WithSessionID(context.Background(), "session-1")
@@ -36,6 +36,9 @@ func TestCompileReadFilterFreezesEffectiveProfile(t *testing.T) {
 	}
 	if !filter("src", true) {
 		t.Fatal("compiled filter pruned a directory that contains in-scope descendants")
+	}
+	if !filter("pages/[id]", true) || !filter("pages/[id]/view.tsx", false) {
+		t.Fatal("compiled filter pruned a directory named by an escaped pattern")
 	}
 	if filter("docs", true) {
 		t.Fatal("compiled filter allowed an unrelated directory")

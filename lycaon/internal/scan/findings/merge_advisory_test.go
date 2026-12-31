@@ -105,3 +105,40 @@ func TestMergeByAdvisoryLeavesSoloRowsUntouched(t *testing.T) {
 		t.Fatalf("solo row changed: %#v", merged[0])
 	}
 }
+
+func TestMergeByAdvisoryKeepsHintCodeAndPrimaryFileTogether(t *testing.T) {
+	t.Run("non_winner_hint_moves_with_its_file", func(t *testing.T) {
+		winner := scaRow("a-scanner", "dir1/deps.txt", api.FindingLevelHigh, "osv.cvss", "CVE-2024-1111")
+		other := scaRow("b-scanner", "dir2/deps.txt", api.FindingLevelHigh, "osv.cvss", "CVE-2024-1111")
+		other = scanfindings.SetHintCode(other, "HINT_DIR2")
+
+		merged := scanfindings.MergeByAdvisory([]api.SecurityFinding{winner, other})
+		if len(merged) != 1 {
+			t.Fatalf("merged = %d, want 1", len(merged))
+		}
+		gotHint := merged[0].Properties.Lycaon.HintCode
+		gotURI := scanfindings.PrimaryURI(merged[0])
+		if gotHint == "HINT_DIR2" && gotURI != "dir2/deps.txt" {
+			t.Fatalf("mismatched hint/file: hint=%q uri=%q, want hint and primary uri from the same report", gotHint, gotURI)
+		}
+	})
+
+	t.Run("lockfile_override_does_not_keep_other_files_hint", func(t *testing.T) {
+		winner := scaRow("a-scanner", "manifest.json", api.FindingLevelHigh, "osv.cvss", "CVE-2024-2222")
+		winner = scanfindings.SetHintCode(winner, "HINT_MANIFEST")
+		lockfile := scaRow("b-scanner", "package-lock.json", api.FindingLevelHigh, "osv.cvss", "CVE-2024-2222")
+
+		merged := scanfindings.MergeByAdvisory([]api.SecurityFinding{winner, lockfile})
+		if len(merged) != 1 {
+			t.Fatalf("merged = %d, want 1", len(merged))
+		}
+		gotHint := merged[0].Properties.Lycaon.HintCode
+		gotURI := scanfindings.PrimaryURI(merged[0])
+		if gotURI != "package-lock.json" {
+			t.Fatalf("primary uri = %q, want package-lock.json", gotURI)
+		}
+		if gotHint == "HINT_MANIFEST" {
+			t.Fatalf("lockfile primary uri %q kept hint %q from manifest.json", gotURI, gotHint)
+		}
+	})
+}

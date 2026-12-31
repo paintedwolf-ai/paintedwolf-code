@@ -18,6 +18,10 @@ func admitAuthorityLifecycle(ctx context.Context, projection NativeAuthorityProj
 	if err != nil {
 		return err
 	}
+	return admitAuthorityLifecycleWith(ctx, memory, projection, display)
+}
+
+func admitAuthorityLifecycleWith(ctx context.Context, memory *toolcontract.ProgramMemory, projection NativeAuthorityProjection, display []ApprovalOption) error {
 	// The measured SQL read coexists with the restored authority.
 	releaseRead, err := memory.ReserveProgramState(ctx, 2048+int64(len(projection.Canonical())))
 	if err != nil {

@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"syscall"
 	"testing"
 
@@ -99,6 +101,10 @@ func TestDirectoryMutationCookieVerifierInvalidationAndO1HandleLookup(t *testing
 		if nst != nfs.NFSStatusOk {
 			t.Fatalf("create %s: %v", name, nst)
 		}
+		payload := []byte(fmt.Sprintf("file-%03d", i))
+		if wst, _, _, _ := cli.write(fh, 0, payload, nfsserver.FileSync); wst != nfs.NFSStatusOk {
+			t.Fatalf("write %s: %v", name, wst)
+		}
 		handles = append(handles, fh)
 	}
 
@@ -162,10 +168,147 @@ func TestDirectoryMutationCookieVerifierInvalidationAndO1HandleLookup(t *testing
 		t.Fatalf("fresh READDIRPLUS failed: %v", st)
 	}
 	for i, fh := range handles {
-		if st, data, _ := cli.read(fh, 0, 64); st != nfs.NFSStatusOk {
-			t.Fatalf("READ through handle %d: %v %q", i, st, data)
+		want := fmt.Sprintf("file-%03d", i)
+		if st, data, _ := cli.read(fh, 0, 64); st != nfs.NFSStatusOk || string(data) != want {
+			t.Fatalf("READ through handle %d: st=%v data=%q want=%q", i, st, data, want)
 		}
 	}
+}
+
+func TestUncheckedCreateTruncateClearsPendingUnstableWrites(t *testing.T) {
+	t.Parallel()
+	env := newTestEnv(t, nil)
+	capCfg := env.createViewAndExport(t, "view-create-trunc", true)
+	cli := dialRPC(t, env.Server.Addr(), env.UID, env.GID)
+	_, rootFH := cli.mount(capCfg.ExportPath)
+
+	nst, fh := cli.create(rootFH, "trunc.txt", 0o644, 0, [8]byte{})
+	if nst != nfs.NFSStatusOk {
+		t.Fatalf("initial CREATE: %v", nst)
+	}
+	if st, _, comm, _ := cli.write(fh, 0, []byte("stale-unstable-bytes"), nfsserver.Unstable); st != nfs.NFSStatusOk || comm != nfsserver.Unstable {
+		t.Fatalf("UNSTABLE write: st=%v comm=%v", st, comm)
+	}
+
+	// Unchecked CREATE on the same name with sattr3 size=0 must flush/clear pending unstable
+	// writes before truncating so a subsequent COMMIT cannot resurrect the old bytes.
+	var args bytes.Buffer
+	putBytes(&args, rootFH)
+	putStr(&args, "trunc.txt")
+	putU32(&args, 0) // UNCHECKED
+	putU32(&args, 1) // a mode follows
+	putU32(&args, 0o644)
+	putU32(&args, 0) // no owner
+	putU32(&args, 0) // no group
+	putU32(&args, 1) // a size follows
+	putU64(&args, 0) // the size
+	putU32(&args, 0) // access time unchanged
+	putU32(&args, 0) // modification time unchanged
+	_, r := cli.call(100003, 3, uint32(nfs.NFSProcedureCreate), args.Bytes())
+	if st := nfs.NFSStatus(getU32(t, r)); st != nfs.NFSStatusOk {
+		t.Fatalf("unchecked CREATE with size=0: %v", st)
+	}
+
+	if st, _ := cli.commit(fh, 0, 0); st != nfs.NFSStatusOk {
+		t.Fatalf("COMMIT after unchecked CREATE truncate: %v", st)
+	}
+	if st, data, _ := cli.read(fh, 0, 64); st != nfs.NFSStatusOk || len(data) != 0 {
+		t.Fatalf("READ after CREATE(size=0)+COMMIT: st=%v data=%q, want empty", st, data)
+	}
+}
+
+func TestUncheckedCreateTruncateCoversHardLinkAndPropagatesFlushError(t *testing.T) {
+	t.Parallel()
+	createSizeZero := func(cli *rpcClient, dirFH []byte, name string) nfs.NFSStatus {
+		var args bytes.Buffer
+		putBytes(&args, dirFH)
+		putStr(&args, name)
+		putU32(&args, 0) // UNCHECKED
+		putU32(&args, 1) // a mode follows
+		putU32(&args, 0o644)
+		putU32(&args, 0) // no owner
+		putU32(&args, 0) // no group
+		putU32(&args, 1) // a size follows
+		putU64(&args, 0) // the size
+		putU32(&args, 0) // access time unchanged
+		putU32(&args, 0) // modification time unchanged
+		_, r := cli.call(100003, 3, uint32(nfs.NFSProcedureCreate), args.Bytes())
+		return nfs.NFSStatus(getU32(t, r))
+	}
+
+	t.Run("hard_link_shares_node_unstable_writes", func(t *testing.T) {
+		t.Parallel()
+		env := newTestEnv(t, nil)
+		capCfg := env.createViewAndExport(t, "view-create-hardlink", true)
+		cli := dialRPC(t, env.Server.Addr(), env.UID, env.GID)
+		_, rootFH := cli.mount(capCfg.ExportPath)
+
+		nst, fhA := cli.create(rootFH, "a.txt", 0o644, 0, [8]byte{})
+		if nst != nfs.NFSStatusOk {
+			t.Fatalf("CREATE a.txt: %v", nst)
+		}
+		// Create second hard link b.txt -> a.txt without looking up b.txt by handle first.
+		var linkArgs bytes.Buffer
+		putBytes(&linkArgs, fhA)
+		putBytes(&linkArgs, rootFH)
+		putStr(&linkArgs, "b.txt")
+		_, lr := cli.call(100003, 3, uint32(nfs.NFSProcedureLink), linkArgs.Bytes())
+		if st := nfs.NFSStatus(getU32(t, lr)); st != nfs.NFSStatusOk {
+			t.Fatalf("LINK b.txt: %v", st)
+		}
+
+		if st, _, comm, _ := cli.write(fhA, 0, []byte("stale-via-link-a"), nfsserver.Unstable); st != nfs.NFSStatusOk || comm != nfsserver.Unstable {
+			t.Fatalf("UNSTABLE write a.txt: st=%v comm=%v", st, comm)
+		}
+		if st := createSizeZero(cli, rootFH, "b.txt"); st != nfs.NFSStatusOk {
+			t.Fatalf("unchecked CREATE(size=0) on b.txt: %v", st)
+		}
+		if st, _ := cli.commit(fhA, 0, 0); st != nfs.NFSStatusOk {
+			t.Fatalf("COMMIT on a.txt: %v", st)
+		}
+		if st, data, _ := cli.read(fhA, 0, 64); st != nfs.NFSStatusOk || len(data) != 0 {
+			t.Fatalf("READ a.txt after CREATE(size=0) on hard link b.txt + COMMIT: st=%v data=%q, want empty", st, data)
+		}
+	})
+
+	t.Run("failed_flush_during_create_refuses_truncate", func(t *testing.T) {
+		t.Parallel()
+		var failSync atomic.Bool
+		env := newTestEnv(t, &nfsserver.FaultInjector{
+			OnSync: func(_ nfsserver.ViewID, _ layeredfs.QualifiedPath) error {
+				if failSync.Load() {
+					return syscall.EIO
+				}
+				return nil
+			},
+		})
+		capCfg := env.createViewAndExport(t, "view-create-flush-fail", true)
+		cli := dialRPC(t, env.Server.Addr(), env.UID, env.GID)
+		_, rootFH := cli.mount(capCfg.ExportPath)
+
+		nst, fh := cli.create(rootFH, "fail.txt", 0o644, 0, [8]byte{})
+		if nst != nfs.NFSStatusOk {
+			t.Fatalf("CREATE fail.txt: %v", nst)
+		}
+		if st, _, comm, _ := cli.write(fh, 0, []byte("pending-bytes"), nfsserver.Unstable); st != nfs.NFSStatusOk || comm != nfsserver.Unstable {
+			t.Fatalf("UNSTABLE write: st=%v comm=%v", st, comm)
+		}
+		failSync.Store(true)
+		if st := createSizeZero(cli, rootFH, "fail.txt"); st != nfs.NFSStatusIO {
+			t.Fatalf("CREATE(size=0) with failing flush = %v, want NFSStatusIO", st)
+		}
+		failSync.Store(false)
+		// Pending bytes must remain intact until a retry succeeds.
+		if st, data, _ := cli.read(fh, 0, 64); st != nfs.NFSStatusOk || string(data) != "pending-bytes" {
+			t.Fatalf("READ after failed CREATE(size=0): st=%v data=%q, want %q", st, data, "pending-bytes")
+		}
+		if st := createSizeZero(cli, rootFH, "fail.txt"); st != nfs.NFSStatusOk {
+			t.Fatalf("retry CREATE(size=0): %v", st)
+		}
+		if st, data, _ := cli.read(fh, 0, 64); st != nfs.NFSStatusOk || len(data) != 0 {
+			t.Fatalf("READ after retry CREATE(size=0): st=%v data=%q, want empty", st, data)
+		}
+	})
 }
 
 func TestWriteStabilityFaultInjectionVerifierRotationAndCheckpointBarrier(t *testing.T) {
@@ -395,5 +538,60 @@ func TestOnlyACompleteSidecarWithATargetLeavesTheView(t *testing.T) {
 	}
 	if _, err := env.Core.ReadFile(layeredfs.QualifiedPath{RootID: nfsserver.ProjectRoot, Rel: "._README.md"}); err != nil {
 		t.Fatalf("a sidecar from the trunk left the view: %v", err)
+	}
+}
+
+func TestFlushViewSavesOtherFilesWhenOneFails(t *testing.T) {
+	var failedRel string
+	injected := errors.New("sync failed")
+	fault := &nfsserver.FaultInjector{
+		OnSync: func(_ nfsserver.ViewID, qpath layeredfs.QualifiedPath) error {
+			if failedRel == "" {
+				failedRel = qpath.Rel
+				return injected
+			}
+			return nil
+		},
+	}
+	env := newTestEnv(t, fault)
+	capCfg := env.createViewAndExport(t, "view-partial-flush", true)
+	cli := dialRPC(t, env.Server.Addr(), env.UID, env.GID)
+	_, rootFH := cli.mount(capCfg.ExportPath)
+
+	files := []struct {
+		name string
+		body string
+	}{
+		{"file1.txt", "saved-one"},
+		{"file2.txt", "saved-two"},
+		{"file3.txt", "saved-three"},
+	}
+	for _, f := range files {
+		_, fh := cli.create(rootFH, f.name, 0o644, 0, [8]byte{})
+		st, n, comm, _ := cli.write(fh, 0, []byte(f.body), nfsserver.Unstable)
+		if st != nfs.NFSStatusOk || n != uint32(len(f.body)) || comm != nfsserver.Unstable {
+			t.Fatalf("UNSTABLE write %s: st=%v n=%d comm=%v", f.name, st, n, comm)
+		}
+	}
+
+	err := env.Server.FlushForCheckpoint(t.Context(), "view-partial-flush")
+	if !errors.Is(err, injected) {
+		t.Fatalf("FlushForCheckpoint err = %v, want injected flush error", err)
+	}
+	if failedRel == "" {
+		t.Fatal("expected OnSync to fail one file")
+	}
+
+	for _, f := range files {
+		if f.name == failedRel {
+			continue
+		}
+		got, rErr := env.Core.ReadFile(layeredfs.QualifiedPath{RootID: nfsserver.ProjectRoot, Rel: f.name})
+		if rErr != nil {
+			t.Fatalf("read %s after partial flush: %v", f.name, rErr)
+		}
+		if string(got) != f.body {
+			t.Fatalf("%s content = %q, want %q", f.name, string(got), f.body)
+		}
 	}
 }

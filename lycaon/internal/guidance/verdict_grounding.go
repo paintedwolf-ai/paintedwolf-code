@@ -24,13 +24,14 @@ type ReviewerEvidence struct {
 // Code is empty when the verdict grounds; there is no host-authored fallback —
 // an adjudication the host cannot trace is rejected, never rewritten.
 type VerdictGroundingEval struct {
-	Grounding        *api.CitationGrounding
-	Code             policycode.Code
-	UngroundedCount  int
-	UngroundedSample []string
-	UncitedReviewers []string
-	ObservedHandles  []string
-	Uncredited       evidence.ResolvedUncreditedCitation
+	Grounding         *api.CitationGrounding
+	Code              policycode.Code
+	UngroundedCount   int
+	UngroundedSample  []string
+	UngroundedHandles []string
+	UncitedReviewers  []string
+	ObservedHandles   []string
+	Uncredited        evidence.ResolvedUncreditedCitation
 }
 
 // EvaluateVerdictGrounding validates a terminal verdict's citations against the
@@ -66,6 +67,9 @@ func EvaluateVerdictGrounding(
 			out.UngroundedCount++
 			if len(out.UngroundedSample) < verdictSampleCap {
 				out.UngroundedSample = append(out.UngroundedSample, FormatResolutionOffender(res, finding))
+			}
+			if finding.Evidence != "" && len(out.UngroundedHandles) < verdictSampleCap {
+				out.UngroundedHandles = append(out.UngroundedHandles, finding.Evidence)
 			}
 			continue
 		}

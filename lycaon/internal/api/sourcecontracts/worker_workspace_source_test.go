@@ -317,26 +317,26 @@ func TestWorkerSourceErrorRowsAndReadOnlyMutations(t *testing.T) {
 			path   string
 			body   any
 		}{
-			{"PUT /source query", http.MethodPut, "/v1/projects/" + p.ID + "/source?workspace_key=" + workspaceKey, wire.PutProjectSourceRequest{
+			{"PUT /source query", http.MethodPut, "/v1/projects/" + p.ID + "/source?workspace_key=" + workspaceKey + "&checkout_target=project", wire.PutProjectSourceRequest{
 				OperationID: opID, Path: "a.txt", RootID: rootID, Content: "x", Encoding: wire.SourceEncodingUTF8, BaseSHA256: "abc",
 			}},
-			{"PUT /source body", http.MethodPut, "/v1/projects/" + p.ID + "/source", map[string]any{
+			{"PUT /source body", http.MethodPut, "/v1/projects/" + p.ID + "/source?checkout_target=project", map[string]any{
 				"operation_id": opID, "path": "a.txt", "root_id": rootID, "workspace_key": workspaceKey, "content": "x", "encoding": wire.SourceEncodingUTF8, "base_sha256": "abc",
 			}},
-			{"POST /source create", http.MethodPost, "/v1/projects/" + p.ID + "/source", wire.CreateProjectSourceEntryRequest{
+			{"POST /source create", http.MethodPost, "/v1/projects/" + p.ID + "/source?checkout_target=project", wire.CreateProjectSourceEntryRequest{
 				OperationID: opID, Path: "new.txt", Kind: "file", RootID: rootID, WorkspaceKey: workspaceKey,
 			}},
-			{"POST /source/editable", http.MethodPost, "/v1/projects/" + p.ID + "/source/editable", wire.MakeProjectSourceEditableRequest{
+			{"POST /source/editable", http.MethodPost, "/v1/projects/" + p.ID + "/source/editable?checkout_target=project", wire.MakeProjectSourceEditableRequest{
 				Path: "a.txt", RootID: rootID, WorkspaceKey: workspaceKey, BaseSHA256: "abc",
 			}},
-			{"POST /source/rename", http.MethodPost, "/v1/projects/" + p.ID + "/source/rename", wire.RenameProjectSourceRequest{
+			{"POST /source/rename", http.MethodPost, "/v1/projects/" + p.ID + "/source/rename?checkout_target=project", wire.RenameProjectSourceRequest{
 				OperationID: opID, RootID: rootID, WorkspaceKey: workspaceKey, From: "a.txt", To: "b.txt",
 			}},
-			{"POST /source/copy", http.MethodPost, "/v1/projects/" + p.ID + "/source/copy", wire.CopyProjectSourceRequest{
+			{"POST /source/copy", http.MethodPost, "/v1/projects/" + p.ID + "/source/copy?checkout_target=project", wire.CopyProjectSourceRequest{
 				OperationID: opID, RootID: rootID, WorkspaceKey: workspaceKey, From: "a.txt", To: "c.txt",
 			}},
-			{"DELETE /source", http.MethodDelete, "/v1/projects/" + p.ID + "/source?path=a.txt&operation_id=" + opID + "&workspace_key=" + workspaceKey, nil},
-			{"POST /editor-documents", http.MethodPost, "/v1/projects/" + p.ID + "/editor-documents", wire.OpenEditorDocumentRequest{
+			{"DELETE /source", http.MethodDelete, "/v1/projects/" + p.ID + "/source?path=a.txt&operation_id=" + opID + "&workspace_key=" + workspaceKey + "&checkout_target=project", nil},
+			{"POST /editor-documents", http.MethodPost, "/v1/projects/" + p.ID + "/editor-documents?checkout_target=project", wire.OpenEditorDocumentRequest{
 				ClientID: "client-1", RootID: rootID, Path: "a.txt", WorkspaceKey: workspaceKey,
 			}},
 		}

@@ -10,10 +10,12 @@ from .document_schema import require
 
 def native(rows, selected, _ledger):
     from scripts.linux_release.repository_withdrawal import CHANNELS
-    channels = {row["channel"] for row in selected["channels"]}
+    selected_bad = {row["channel"]: row["bad"] for row in selected["channels"]}
+    channels = set(selected_bad)
     expected = {(family, channel, architecture) for family, channel, architecture in CHANNELS if channel in channels}
     require(isinstance(rows, list) and len(rows) == len(expected) and
-            {(row["family"], row["channel"], row["architecture"]) for row in rows} == expected,
+            {(row["family"], row["channel"], row["architecture"]) for row in rows} == expected and
+            all(row.get("bad") == selected_bad[row["channel"]] for row in rows),
             "native preparation differs from selected channels or omits a package family")
     return [{key: row[key] for key in ("action", "family", "channel", "architecture")} for row in rows]
 
@@ -42,16 +44,22 @@ def nix(receipt, selected, _ledger):
 
 
 def distribution(receipt, selected, _ledger):
-    channels = {row["channel"] for row in selected["channels"]}
+    selected_channels = {row["channel"]: row for row in selected["channels"]}
+    channels = set(selected_channels)
     bad_versions = set(selected["bad_versions"])
+    channel_rows = receipt["channels"]
     mirrors = receipt["mirrors"]
     require(set(receipt["bad_versions"]) == bad_versions and
-            {row["channel"] for row in receipt["channels"]} == channels and
+            isinstance(channel_rows, list) and len(channel_rows) == len(channels) and
+            {row["channel"] for row in channel_rows} == channels and
+            all(row.get("bad") == selected_channels[row["channel"]]["bad"] and
+                row.get("last_good") == selected_channels[row["channel"]]["last_good"]
+                for row in channel_rows) and
             isinstance(mirrors, list) and len(mirrors) == len(bad_versions) and
             {row["version"] for row in mirrors} == bad_versions,
             "package, mirror, and website preparation differs from selected plan")
     actions = [{"effect": effect, "channel": row["channel"], "action": row[key]}
-               for row in receipt["channels"] for effect, key in (("tap", "tap_action"), ("website", "website_action"))]
+               for row in channel_rows for effect, key in (("tap", "tap_action"), ("website", "website_action"))]
     return actions + [{"effect": "mirror", "version": row["version"], "action": row["action"]} for row in mirrors]
 
 

@@ -68,7 +68,8 @@ func (e *Engine) checkpointDelta(checkpointID string, allowedRoots map[string]bo
 	if e.ckptStore == nil {
 		return changeDelta{}, ErrCheckpointNotConfigured
 	}
-	m, err := e.ckptStore.LoadManifest(checkpointID)
+	// Naming the changes reads no file. Whoever reads one verifies it then.
+	m, err := e.ckptStore.ReadManifest(checkpointID)
 	if err != nil {
 		return changeDelta{}, err
 	}

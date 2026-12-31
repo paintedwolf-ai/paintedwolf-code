@@ -117,6 +117,7 @@ func TestConformanceSweepChecksPageIdentitiesAtEqualCount(t *testing.T) {
 		{"second page substitutes a different row", true, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			sweep := newWidgetSweep(t, widgetFaults{wrongPageRow: tc.swap})
 			sweep.walkPages(t.Context())
 			success := sweep.outcomes.succeeded["listWidgets"]
@@ -142,6 +143,7 @@ func TestConformanceSweepRequiresReplayAfterPrerequisiteSuccess(t *testing.T) {
 		{"only prerequisite succeeds", true, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			sweep := newWidgetSweep(t, widgetFaults{conflictAfterPrereq: tc.conflict})
 			if _, err := sweep.prerequisite(t.Context(), op, successInputs{params: map[string]string{"id": fixtureWidgetID}}); err != nil {
 				t.Fatalf("prerequisite renameWidget failed: %v", err)
@@ -251,5 +253,17 @@ func widgetHostIDs() conformanceHostIDs {
 	return conformanceHostIDs{
 		project: func(_ context.Context, id string) (bool, error) { return id == fixtureWidgetID, nil },
 		session: func(_ context.Context, id string) (bool, error) { return id == fixturePartID, nil },
+	}
+}
+
+func TestConformanceSweepRequiresCompletedRead(t *testing.T) {
+	t.Parallel()
+	sweep := newWidgetSweep(t, widgetFaults{widgetPending: true})
+	sweep.runAll(t.Context())
+	if invalid := sweep.findings.list(ruleResponsesConform); len(invalid) != 0 {
+		t.Fatalf("invalid pending response: %v", invalid)
+	}
+	if missing := sweep.findings.list(ruleOperationsSucceed); sweep.outcomes.succeeded["getWidget"] || len(missing) != 1 {
+		t.Fatalf("unfinished widget read credited as complete: successes=%v missing=%v", sweep.outcomes.succeeded, missing)
 	}
 }

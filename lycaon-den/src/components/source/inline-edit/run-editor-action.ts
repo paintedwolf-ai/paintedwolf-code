@@ -4,6 +4,7 @@ import { EditorView } from "@codemirror/view";
 import type { LycaonClient } from "../../../api/client.ts";
 import { addToChat } from "../../../chat/composer/add-to-chat.ts";
 import { pathFileChipLabel } from "../../../chat/composer/path-file-ref.ts";
+import { UNKNOWN_CHECKOUT_WRITE_ERROR } from "../../../files/source/files-checkout-scope.ts";
 import { fileDisplayName } from "../../../files/components/project-files-model.ts";
 import { editorSelectionRange } from "../../../files/editor/files-selection-to-chat.ts";
 import { editorDocumentRevisionFor } from "../../../files/documents/editor-document.ts";
@@ -60,8 +61,7 @@ export type EditorActionContext = {
   sessionId: string;
   rootId: string;
   worktreeId?: string | readonly string[];
-  isOutside?: boolean;
-  fileId?: string;
+  checkoutTarget?: "project";
   path: string;
   bufferKey: string;
   documentId?: string | null;
@@ -108,8 +108,6 @@ export async function resolveScopeForView(
     sessionId: args.sessionId,
     rootId: args.rootId,
     worktreeId: args.worktreeId,
-    isOutside: args.isOutside,
-    fileId: args.fileId,
     path: args.path,
     sha256: args.contentSha256,
     signal: args.abortSignal,
@@ -438,10 +436,17 @@ async function executeEditorAction(
     ctx.onError("This editor action is no longer available.");
     return;
   }
+  const checkout = ctx.worktreeId !== undefined
+    ? { worktreeId: ctx.worktreeId }
+    : ctx.checkoutTarget ? { checkoutTarget: ctx.checkoutTarget } : undefined;
+  if (!checkout) {
+    ctx.onError(UNKNOWN_CHECKOUT_WRITE_ERROR);
+    return;
+  }
   const beforeRead = await ctx.client.getProjectSource(ctx.projectId, ctx.path, {
     rootId: ctx.rootId,
     sessionId: ctx.sessionId,
-    ...(ctx.worktreeId !== undefined ? { worktreeId: ctx.worktreeId } : {}),
+    ...checkout,
   });
   throwIfAborted(ctx.abortSignal);
   const before = beforeRead.content ?? "";
@@ -463,6 +468,7 @@ async function executeEditorAction(
     signal: ctx.abortSignal,
     onDispatched: args.onDispatched,
     context: {
+      checkout,
       root_id: ctx.rootId,
       path: ctx.path,
       start_line: args.scope.startLine,
@@ -516,7 +522,7 @@ async function executeEditorAction(
   const afterRead = await ctx.client.getProjectSource(ctx.projectId, ctx.path, {
     rootId: ctx.rootId,
     sessionId: ctx.sessionId,
-    ...(ctx.worktreeId !== undefined ? { worktreeId: ctx.worktreeId } : {}),
+    ...checkout,
   });
   throwIfAborted(ctx.abortSignal);
   const after = afterRead.content ?? "";
@@ -530,7 +536,7 @@ async function executeEditorAction(
     projectId: ctx.projectId,
     sessionId: ctx.sessionId,
     rootId: ctx.rootId,
-    worktreeId: ctx.worktreeId,
+    checkout,
     path: ctx.path,
     before,
     after,

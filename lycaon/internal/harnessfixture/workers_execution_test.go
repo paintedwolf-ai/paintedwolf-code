@@ -161,3 +161,99 @@ func TestOutcomeHistoryRetainsTheDecisionTransition(t *testing.T) {
 		t.Fatalf("lost decision history: %+v", history)
 	}
 }
+
+func TestAnsweredOptionTiesAnswerToPendingQuestion(t *testing.T) {
+	h := newScriptedHarness(t, map[string]string{"app.py": "baseline"})
+	controller := h.workers()
+	deliveryA := Delivery{Files: map[string]string{"app.py": "alpha"}, Verify: "checks"}
+	deliveryB := Delivery{Files: map[string]string{"app.py": "beta"}, Verify: "checks"}
+	setup := Setup{Dispatches: []DispatchScript{{
+		Label: "TwoQuestions", Mode: "write", Paths: []string{"app.py"},
+		Stages: []WorkerStage{
+			{
+				Kind: StageNeedsDecision, Question: "First choice?", Options: []string{"alpha", "beta"},
+				Outcomes: map[string]Delivery{"alpha": deliveryA, "beta": deliveryB},
+			},
+			{
+				Kind: StageNeedsDecision, Question: "Second choice?", Options: []string{"alpha", "beta"},
+				Outcomes: map[string]Delivery{"alpha": deliveryA, "beta": deliveryB},
+			},
+		},
+	}}}
+	testutil.FailErr(t, "install", controller.Install(h.parent.ID, setup, Evidence{}))
+
+	job1 := h.dispatch("", api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"app.py"}}, nil)
+	res1, err := controller.Execute(t.Context(), *job1, worker.WorkerRunContext{ProjectDir: h.root})
+	testutil.FailErr(t, "stage 1 ask", err)
+	bound, _ := h.tasks.Get(job1.ID)
+	job1.ChildSessionID = bound.ChildSessionID
+	_, err = h.queue.Complete(t.Context(), job1, res1)
+	testutil.FailErr(t, "hold stage 1", err)
+
+	// Answer Q1 with "alpha" and complete Q1's delivery.
+	testutil.FailErr(t, "answer Q1", h.sessions.Transcript.AppendMessages(t.Context(), bound.ChildSessionID,
+		worker.DecisionAnswerMessage(api.WorkerDecisionRequest{Question: "First choice?", Options: []string{"alpha", "beta"}}, "alpha", worker.DecisionResolvedByCoordinator)))
+	res1Done, err := controller.Execute(t.Context(), *job1, worker.WorkerRunContext{ProjectDir: h.root})
+	testutil.FailErr(t, "stage 1 deliver", err)
+	if res1Done.Status != string(api.WorkerSummaryStatusComplete) || h.outcome(job1.ID).Option != "alpha" {
+		t.Fatalf("stage 1 delivery = %+v outcome=%+v", res1Done, h.outcome(job1.ID))
+	}
+
+	// Stage 2 asks Q2; Q1's earlier "alpha" answer must not satisfy Q2.
+	job2 := h.dispatch(bound.ChildSessionID, api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"app.py"}}, nil)
+	res2, err := controller.Execute(t.Context(), *job2, worker.WorkerRunContext{ProjectDir: h.root})
+	testutil.FailErr(t, "stage 2 ask", err)
+	if res2.Status != string(api.WorkerSummaryStatusNeedsDecision) {
+		t.Fatalf("stage 2 status = %q, want needs_decision", res2.Status)
+	}
+	// Replaying job2 before Q2 is answered must keep needs_decision, not deliver Q1's answer.
+	replay2, err := controller.Execute(t.Context(), *job2, worker.WorkerRunContext{ProjectDir: h.root})
+	testutil.FailErr(t, "stage 2 replay unanswered", err)
+	if replay2.Status != string(api.WorkerSummaryStatusNeedsDecision) {
+		t.Fatalf("unanswered stage 2 replay = %+v, want needs_decision", replay2)
+	}
+
+	// Answering Q2 with "beta" delivers Q2's chosen option.
+	testutil.FailErr(t, "answer Q2", h.sessions.Transcript.AppendMessages(t.Context(), bound.ChildSessionID,
+		worker.DecisionAnswerMessage(api.WorkerDecisionRequest{Question: "Second choice?", Options: []string{"alpha", "beta"}}, "beta", worker.DecisionResolvedByCoordinator)))
+	res2Done, err := controller.Execute(t.Context(), *job2, worker.WorkerRunContext{ProjectDir: h.root})
+	testutil.FailErr(t, "stage 2 deliver", err)
+	if res2Done.Status != string(api.WorkerSummaryStatusComplete) || h.outcome(job2.ID).Option != "beta" {
+		t.Fatalf("stage 2 delivery = %+v outcome=%+v", res2Done, h.outcome(job2.ID))
+	}
+}
+
+func TestExcerptLineUsesObservedLinesNotDisk(t *testing.T) {
+	h := newScriptedHarness(t, map[string]string{"app.py": "disk line 1\ndisk line 2\n"})
+	controller := h.workers()
+	controller.read = func(context.Context, *api.Session, *api.WorkerTask, string) (string, string, error) {
+		return "read#1", "[read#1]\n{\"stdout\":\"observed line 1\\nobserved line 2\\n\",\"exit_code\":0}", nil
+	}
+	setup := Setup{Dispatches: []DispatchScript{{
+		Label: "ReadObserved", Mode: "read", Paths: []string{"app.py"},
+		Stages: []WorkerStage{{Kind: StageComplete, Findings: []Finding{{Path: "app.py", Line: 2, Note: "seen"}}}},
+	}}}
+	testutil.FailErr(t, "install", controller.Install(h.parent.ID, setup, Evidence{}))
+	job := h.dispatch("", api.TaskScope{Mode: api.TaskScopeModeRead, Paths: []string{"app.py"}}, nil)
+	res, err := controller.Execute(t.Context(), *job, worker.WorkerRunContext{ProjectDir: h.root})
+	testutil.FailErr(t, "execute read", err)
+	if res.CompletionReport == nil || len(res.CompletionReport.Findings) != 1 || res.CompletionReport.Findings[0].Excerpt != "observed line 2" {
+		t.Fatalf("read findings = %+v, want observed line 2", res.CompletionReport)
+	}
+	// Requesting a line beyond the observed content must fail even though disk has 2 lines.
+	if _, err := excerptLine("app.py", 2, "[read#1]\n{\"stdout\":\"only line 1\\n\"}"); err == nil {
+		t.Fatal("excerptLine quoted a line beyond observed content")
+	}
+}
+
+func TestFailedStageRefusesExtraOptionsAndOutcomes(t *testing.T) {
+	delivery := Delivery{Files: map[string]string{"app.py": "x"}, Verify: "checks"}
+	for _, stage := range []WorkerStage{
+		{Kind: StageFailed, Code: "E", Options: []string{"a"}},
+		{Kind: StageFailed, Code: "E", Outcomes: map[string]Delivery{"a": delivery}},
+	} {
+		if err := (WorkerScript{Stages: []WorkerStage{stage}}).Validate(); err == nil {
+			t.Fatalf("failed stage with extra fields accepted: %+v", stage)
+		}
+	}
+}

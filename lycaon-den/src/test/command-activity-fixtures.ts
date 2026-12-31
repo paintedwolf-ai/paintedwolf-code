@@ -25,7 +25,7 @@ export function activityTool(id: string, tool: string, fields: Partial<ToolPartV
 }
 
 export function outputRead(id: string, status: ToolPartView["status"] = "completed") {
-  return activityTool(id, "command_output", { status, args: { process_id: "job" } });
+  return activityTool(id, "command_output", { status, args: { handle: "job" } });
 }
 
 export function activityDecision(key: string): Extract<ActivitySpanEntry, { kind: "turn_load" }> {

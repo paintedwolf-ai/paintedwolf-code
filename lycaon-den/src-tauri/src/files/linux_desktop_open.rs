@@ -157,12 +157,33 @@ mod tests {
     }
     #[test]
     fn only_unanswered_file_manager_interfaces_allow_an_alternative() {
-        for name in UNAVAILABLE_ERRORS { assert!(unanswered(&remote(name)), "{name}"); }
-        for name in ["org.freedesktop.DBus.Error.AccessDenied", "org.freedesktop.DBus.Error.Failed",
-                     "org.freedesktop.portal.Error.NotAllowed"] {
+        for name in [
+            "org.freedesktop.DBus.Error.ServiceUnknown",
+            "org.freedesktop.DBus.Error.NameHasNoOwner",
+            "org.freedesktop.DBus.Error.UnknownObject",
+            "org.freedesktop.DBus.Error.UnknownInterface",
+            "org.freedesktop.DBus.Error.UnknownMethod",
+            "org.freedesktop.DBus.Error.NoReply",
+            "org.freedesktop.DBus.Error.Timeout",
+            "org.freedesktop.DBus.Error.TimedOut",
+        ] {
+            assert!(unanswered(&remote(name)), "{name}");
+        }
+        assert!(unanswered(&glib::Error::new(
+            gio::IOErrorEnum::TimedOut,
+            "local call timeout"
+        )));
+        for name in [
+            "org.freedesktop.DBus.Error.AccessDenied",
+            "org.freedesktop.DBus.Error.Failed",
+            "org.freedesktop.portal.Error.NotAllowed",
+        ] {
             assert!(!unanswered(&remote(name)), "{name}");
         }
-        assert!(!unanswered(&glib::Error::new(gio::IOErrorEnum::PermissionDenied, "fixture")));
+        assert!(!unanswered(&glib::Error::new(
+            gio::IOErrorEnum::PermissionDenied,
+            "fixture"
+        )));
     }
     #[test]
     fn reveal_falls_back_to_the_containing_folder_for_files_and_folders() {

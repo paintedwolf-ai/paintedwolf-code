@@ -88,6 +88,22 @@ describe("e2e sanitized Git fixture helper", () => {
     expect(callerAfter.committed).toEqual(callerBefore.committed);
     expect(callerAfter.status).toBe("");
     expect(callerAfter.indexBytes.equals(callerBefore.indexBytes)).toBe(true);
+
+    // Also resist GIT_INDEX_FILE inherited directly via process.env with no explicit env override.
+    const inheritedTarget = makeTempDir("pw-git-target-inherited-");
+    writeFileSync(path.join(inheritedTarget, "inherited.txt"), "inherited content\n");
+    const previousIndex = process.env.GIT_INDEX_FILE;
+    process.env.GIT_INDEX_FILE = path.join(caller, ".git", "index");
+    try {
+      runFixtureGit(inheritedTarget, ["init", "--quiet", "-b", "main"]);
+      runFixtureGit(inheritedTarget, ["add", "inherited.txt"]);
+      runFixtureGit(inheritedTarget, ["commit", "--quiet", "-m", "Seed inherited"]);
+    } finally {
+      if (previousIndex === undefined) delete process.env.GIT_INDEX_FILE;
+      else process.env.GIT_INDEX_FILE = previousIndex;
+    }
+    expect(lines(runFixtureGit(inheritedTarget, ["ls-files"]))).toEqual(["inherited.txt"]);
+    expect(snapshotRepo(caller).indexBytes.equals(callerBefore.indexBytes)).toBe(true);
   });
 
   it("ignores inherited Git routing variables pointing at a disposable decoy repo", () => {

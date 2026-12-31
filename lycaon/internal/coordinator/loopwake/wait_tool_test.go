@@ -6,6 +6,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -85,33 +86,57 @@ func TestRegisterWaitToolParksWithHostCompletion(t *testing.T) {
 }
 
 func TestWaitParksEveryPublishedAgentRole(t *testing.T) {
-	profiles := []string{"coordinator", "implement", "editor_file", "explore_readonly", "worker_readonly", "plan_review_readonly", "plan_write_only", "web_research"}
-	allowed := make(map[string]map[string]bool, len(profiles))
-	for _, profile := range profiles {
-		allowed[profile] = map[string]bool{"port_ready": true}
+	loaded, err := sandbox.LoadToolProfiles()
+	if err != nil {
+		t.Fatalf("LoadToolProfiles: %v", err)
+	}
+	allowed := make(map[string]map[string]bool)
+	var waitProfiles []sandbox.ToolProfile
+	for _, prof := range loaded {
+		if len(prof.WaitConditions) == 0 {
+			continue
+		}
+		waitProfiles = append(waitProfiles, prof)
+		conds := make(map[string]bool, len(prof.WaitConditions))
+		for _, kind := range prof.WaitConditions {
+			conds[kind] = true
+		}
+		allowed[prof.ID] = conds
+	}
+	if len(waitProfiles) == 0 {
+		t.Fatal("LoadToolProfiles returned no profiles with wait_conditions")
 	}
 	registry := tools.NewDefaultRegistry()
 	loop := NewLoopEngine()
-	t.Cleanup(func() { loop.ForgetSession(context.Background(), "s1") })
 	loop.SetDeps(busyWaitLoopDeps())
 	if err := RegisterWaitTool(registry, loop.Subscriptions, WaitToolDeps{ProfileConditions: allowed, WorkerKnown: func(context.Context, string, string) bool { return true }}); err != nil {
 		t.Fatalf("RegisterWaitTool: %v", err)
 	}
-	for i, profile := range profiles {
-		sessionID := profile + "-session"
+	for i, prof := range waitProfiles {
+		sessionID := prof.ID + "-session"
 		t.Cleanup(func() { loop.ForgetSession(context.Background(), sessionID) })
+		port := 19000 + i
+		var cond map[string]any
+		switch {
+		case allowed[prof.ID]["port_ready"]:
+			cond = map[string]any{"kind": "port_ready", "host": "localhost", "port": port}
+		case allowed[prof.ID]["http_ready"]:
+			cond = map[string]any{"kind": "http_ready", "url": "http://127.0.0.1:19999/health"}
+		default:
+			cond = map[string]any{"kind": prof.WaitConditions[0]}
+		}
 		outcome := &tools.ToolInvocationOut{}
 		_, err := registry.Run(t.Context(), "wait", map[string]any{
 			"timeout_ms": 1_000,
-			"conditions": []any{map[string]any{"kind": "port_ready", "host": "localhost", "port": 19000 + i}},
-		}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sessionID, Agent: profile},
+			"conditions": []any{cond},
+		}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sessionID, Agent: prof.ID},
 			Effects: tools.InvocationEffects{Out: outcome},
-			Local:   tools.InvocationLocal{LoopbackConnectGranted: true, LoopbackConnectPorts: []uint16{uint16(19000 + i)}}})
+			Local:   tools.InvocationLocal{LoopbackConnectGranted: true, LoopbackConnectPorts: []uint16{uint16(port)}}})
 		if err != nil {
-			t.Fatalf("profile %s wait: %v", profile, err)
+			t.Fatalf("profile %s wait (%v): %v", prof.ID, cond, err)
 		}
 		if !ParkedCompletionEndsCycle(outcome.Completion) || !loop.Waits.IsSleeping(sessionID) {
-			t.Fatalf("profile %s did not park", profile)
+			t.Fatalf("profile %s did not park", prof.ID)
 		}
 		loop.Waits.InterruptSleep(t.Context(), sessionID)
 	}
@@ -160,7 +185,7 @@ func TestWaitResumeRearmsInterruptedSleep(t *testing.T) {
 	loop.SetDeps(busyWaitLoopDeps())
 	interrupted := time.Now().UTC().Add(7 * time.Minute)
 	loop.Waits.EnterSleep(context.Background(), "s1", interrupted, "waiting for workers", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost, SleepHoldExplicitWait)
-	loop.Waits.breakSleep(t.Context(), "s1", "worker_task_finished", true)
+	loop.Waits.BreakSleep(t.Context(), "s1", "worker_task_finished", true)
 
 	reg := tools.NewDefaultRegistry()
 	if err := RegisterWaitTool(reg, loop.Subscriptions, WaitToolDeps{WorkerKnown: func(context.Context, string, string) bool { return true }}); err != nil {
@@ -273,12 +298,12 @@ func TestBreakSleepStashesDeadlineOnlyForNudge(t *testing.T) {
 	t.Cleanup(func() { loop.ForgetSession(context.Background(), "s1") })
 	deadline := time.Now().UTC().Add(4 * time.Minute)
 	loop.Waits.EnterSleep(context.Background(), "s1", deadline, "host cycle complete", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost, SleepHoldExplicitWait)
-	loop.Waits.breakSleep(t.Context(), "s1", "user_prompt", false)
+	loop.Waits.BreakSleep(t.Context(), "s1", "user_prompt", false)
 	if !interruptedUntilForTest(loop.Waits, "s1").IsZero() {
 		t.Fatal("user prompt must not stash a deadline")
 	}
 	loop.Waits.EnterSleep(context.Background(), "s1", deadline, "host cycle complete", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost, SleepHoldExplicitWait)
-	loop.Waits.breakSleep(t.Context(), "s1", "worker_task_finished", true)
+	loop.Waits.BreakSleep(t.Context(), "s1", "worker_task_finished", true)
 	if got := interruptedUntilForTest(loop.Waits, "s1"); !got.Equal(deadline) {
 		t.Fatalf("stashed deadline = %v want %v", got, deadline)
 	}

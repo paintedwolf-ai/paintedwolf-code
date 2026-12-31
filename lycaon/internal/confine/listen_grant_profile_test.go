@@ -41,6 +41,7 @@ func TestListenGrantProfileRules(t *testing.T) {
 		`(allow network-bind (local ip "localhost:8000"))`,
 		`(allow network-inbound (local ip "localhost:8000"))`,
 		`(allow network-bind (local ip "localhost:9000"))`,
+		`(allow network-inbound (local ip "localhost:9000"))`,
 	} {
 		if !strings.Contains(pn, want) {
 			t.Fatalf("narrowed profile missing %q:\n%s", want, pn)

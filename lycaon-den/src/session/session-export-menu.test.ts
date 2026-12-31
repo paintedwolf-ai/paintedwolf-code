@@ -34,6 +34,10 @@ describe("sessionExportOverflowItems", () => {
       "session-export-md",
       "session-export-json",
     ]);
+    expect(items.map((i) => i.label)).toEqual([
+      "Export as Markdown",
+      "Export as JSON",
+    ]);
     expect(items.every((i) => i.disabled == null)).toBe(true);
     items[0]!.onSelect!();
     items[1]!.onSelect!();

@@ -150,6 +150,79 @@ func TestParseConfidenceTieVsUniqueAndCancellation(t *testing.T) {
 	if betweenRes.Tier != TierRegexDegraded || betweenRes.Grammar != nil {
 		t.Fatalf("between-candidate canceled Detect promoted partial winner: tier=%d grammar=%+v", betweenRes.Tier, betweenRes.Grammar)
 	}
+
+	// Verify candidate 0 actually scored above floor before cancellation, so
+	// the between-candidate cancellation above is proving post-score discard.
+	if conf, ok := parseConfidenceScore(t.Context(), cands[0], shared); !ok || conf < ParseConfidenceFloor {
+		t.Fatalf("candidate %q did not score above floor: ok=%v conf=%v", cands[0], ok, conf)
+	}
+	if betweenCtx.Err() == nil {
+		t.Fatalf("between-candidate context was never canceled (doneHits=%d)", betweenCtx.doneHits.Load())
+	}
+}
+
+// typedScript returns lines of plain script, with typed of them spread between
+// that only TypeScript reads.
+func typedScript(typed, total int) []byte {
+	var b strings.Builder
+	for i := range total {
+		if i%(total/typed) == 0 {
+			fmt.Fprintf(&b, "let t%d: number = %d;\n", i, i)
+		} else {
+			fmt.Fprintf(&b, "function f%d() { return %d; }\n", i, i)
+		}
+	}
+	return []byte(b.String())
+}
+
+func TestParseConfidenceTwoCandidatesClearWinnerVsCloseTie(t *testing.T) {
+	// JavaScript reads all but the typed lines, so both languages stay above the
+	// floor and only the distance between them decides.
+	for _, tc := range []struct {
+		name         string
+		typed, total int
+		want         string
+	}{
+		{"clear winner", 5, 100, "typescript"},
+		{"winner by less than the tie distance", 1, 100, ""},
+	} {
+		sample := typedScript(tc.typed, tc.total)
+		for _, name := range []string{"javascript", "typescript"} {
+			if conf, ok := parseConfidenceScore(t.Context(), name, sample); !ok || conf < ParseConfidenceFloor {
+				t.Fatalf("%s: %s scores %v (%v), want it above the floor", tc.name, name, conf, ok)
+			}
+		}
+		res := Detect(t.Context(), DetectReq{Filename: "notes.qqq", HeadSample: sample, Mode: DepthDeep})
+		got := ""
+		if res.Grammar != nil {
+			got = res.Grammar.Name
+		}
+		if got != tc.want {
+			t.Fatalf("%s: Detect = (tier=%d grammar=%q), want %q", tc.name, res.Tier, got, tc.want)
+		}
+	}
+
+	// Close result: two candidates both score >= ParseConfidenceFloor within
+	// parseConfidenceTieE -> must decline to TierRegexDegraded.
+	closeSample := []byte("function add(a, b) { return a + b; }\nconst total = add(1, 2);\n")
+	cands := nominateParseCandidates(closeSample)
+	aboveFloor := 0
+	for _, name := range cands {
+		if conf, ok := parseConfidenceScore(t.Context(), name, closeSample); ok && conf >= ParseConfidenceFloor {
+			aboveFloor++
+		}
+	}
+	if aboveFloor < 2 {
+		t.Fatalf("expected >= 2 candidates above floor for close-tie fixture, got %d (%v)", aboveFloor, cands)
+	}
+	tieRes := Detect(t.Context(), DetectReq{
+		Filename:   "notes.qqq",
+		HeadSample: closeSample,
+		Mode:       DepthDeep,
+	})
+	if tieRes.Tier != TierRegexDegraded || tieRes.Grammar != nil {
+		t.Fatalf("close-tie Detect = (tier=%d grammar=%+v), want TierRegexDegraded/nil", tieRes.Tier, tieRes.Grammar)
+	}
 }
 
 type cancelOnNthDoneContext struct {

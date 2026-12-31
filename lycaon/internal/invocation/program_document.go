@@ -167,7 +167,9 @@ func loadReceiptDocument(ctx context.Context, tx *sql.Tx, sessionID string, scop
 		if part.program.State.IsActive() {
 			document.settled = false
 		}
-		writeReceiptRevision(digest, part)
+		if err := writeReceiptRevision(digest, part); err != nil {
+			return document, err
+		}
 		document.parts = append(document.parts, part)
 	}
 	document.revision = hex.EncodeToString(digest.Sum(nil))
@@ -208,21 +210,29 @@ func loadReceiptPart(ctx context.Context, tx *sql.Tx, sessionID string, scope Re
 
 // writeReceiptRevision covers every recorded fact a row can show. Trace events
 // advance with each child, output, delivery and settlement; the other fields
-// cover the writes that change rows without charging the trace.
-func writeReceiptRevision(digest hash.Hash, part receiptPart) {
+// cover the writes that change rows without charging the trace, including the
+// rendered activity header for activity-scoped documents.
+func writeReceiptRevision(digest hash.Hash, part receiptPart) error {
 	program := part.program
-	status, settled := "", ""
+	status, settled, activity := "", "", ""
 	if program.StatusCode != nil {
 		status = strconv.Itoa(*program.StatusCode)
 	}
 	if program.SettledAt != nil {
 		settled = program.SettledAt.UTC().Format(time.RFC3339Nano)
 	}
+	if part.activity != nil {
+		var err error
+		if activity, err = receiptLine(part.activity); err != nil {
+			return err
+		}
+	}
 	for _, field := range []string{part.scope.String(), string(program.State), status, program.StopCode, program.DetailRef, settled,
-		strconv.FormatInt(program.ActivityRevision, 10), string(program.ProgressState), program.ProgressRef, strconv.Itoa(part.reached)} {
+		strconv.FormatInt(program.ActivityRevision, 10), string(program.ProgressState), program.ProgressRef, strconv.Itoa(part.reached), activity} {
 		_, _ = digest.Write([]byte(field))
 		_, _ = digest.Write([]byte{0})
 	}
+	return nil
 }
 
 // read renders rows [from, to), hydrating only the executions and nodes inside it.

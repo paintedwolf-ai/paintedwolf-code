@@ -38,7 +38,7 @@ func TestOpenEditorDocumentResolvesAHeldOutsideFile(t *testing.T) {
 	outside := project.Outside.ID
 	open := func(request wire.OpenEditorDocumentRequest) *httptest.ResponseRecorder {
 		request.ClientID = "window"
-		return f.serve(t, http.MethodPost, f.projectPath(""), request)
+		return f.serve(t, http.MethodPost, f.projectPath("?checkout_target=project"), request)
 	}
 	expectCode(t, "unheld outside path", open(wire.OpenEditorDocumentRequest{RootID: outside, Path: rel}), wire.ApiErrorCodeSourcePathDenied)
 	expectCode(t, "unknown file identity", open(wire.OpenEditorDocumentRequest{FileID: uuid.NewString()}), wire.ApiErrorCodeEditorDocumentNotFound)
@@ -97,7 +97,7 @@ func TestOpenEditorDocumentPassesBaseAttachedRootsToOnDocumentOpened(t *testing.
 
 	// 201 path opening an outside-read projection must still invoke OnDocumentOpened
 	// with the base registry project's attached roots (not the outside projection).
-	doc := decodeStatus[wire.EditorDocument](t, "open outside file", f.serve(t, http.MethodPost, f.projectPath(""), wire.OpenEditorDocumentRequest{
+	doc := decodeStatus[wire.EditorDocument](t, "open outside file", f.serve(t, http.MethodPost, f.projectPath("?checkout_target=project"), wire.OpenEditorDocumentRequest{
 		FileID: file.FileID, ClientID: "window",
 	}), http.StatusCreated)
 	if doc.RootID != outside {
@@ -156,7 +156,7 @@ func TestOpenEditorDocumentOutsideErrorContracts(t *testing.T) {
 	outside := proj.Outside.ID
 	open := func(req wire.OpenEditorDocumentRequest) *httptest.ResponseRecorder {
 		req.ClientID = "window"
-		return f.serve(t, http.MethodPost, f.projectPath(""), req)
+		return f.serve(t, http.MethodPost, f.projectPath("?checkout_target=project"), req)
 	}
 
 	// 1. Legacy/unregistered {root_id: outside, path} without file_id returns structured 403.

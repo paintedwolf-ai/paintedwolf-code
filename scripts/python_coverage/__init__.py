@@ -9,6 +9,8 @@ when its path ends with that source's repository path.
 """
 
 from contextlib import contextmanager
+import fnmatch
+import json
 import os
 from pathlib import Path
 import shutil
@@ -20,16 +22,33 @@ from coverage_policy import is_test_code
 from toolchain import python_tools
 
 REQUIREMENTS = Path(__file__).resolve().with_name("requirements.txt")
-STARTUP = """import os, sys
+STARTUP = """import atexit, hashlib, json, os, sys
 _pw_prev_cov_start = os.environ.get("COVERAGE_PROCESS_START")
 os.environ["COVERAGE_PROCESS_START"] = {rc!r}
 # A parent's coverage.py hands an exec'd child its own configuration this way; this hook decides.
 os.environ.pop("COVERAGE_PROCESS_CONFIG", None)
 try:
     import coverage
-    if coverage.process_startup() is not None:
+    _pw_cov = coverage.process_startup()
+    if _pw_cov is not None:
         # The gate refuses a run in which no measured process recorded that coverage started.
         open(os.path.join({data!r}, "started.%d" % os.getpid()), "a").close()
+        def _pw_record_digests(_cov=_pw_cov, _data={data!r}):
+            try:
+                digests = {{}}
+                for _path in _cov.get_data().measured_files():
+                    try:
+                        with open(_path, "rb") as _fh:
+                            digests[_path] = hashlib.sha256(_fh.read()).hexdigest()
+                    except OSError:
+                        continue
+                if digests:
+                    _out = os.path.join(_data, "digests.%d.json" % os.getpid())
+                    with open(_out, "w", encoding="utf-8") as _fh:
+                        json.dump(digests, _fh)
+            except Exception:
+                pass
+        atexit.register(_pw_record_digests)
 except Exception:
     pass
 finally:
@@ -40,16 +59,130 @@ finally:
     del _pw_prev_cov_start
 """
 
+_PINNED_READER = r"""
+import hashlib, json, os, sys
+from pathlib import Path
+from coverage import CoverageData
+from coverage.exceptions import CoverageException, DataError
+from coverage.parser import PythonParser
+
+root = Path(sys.argv[1])
+data = Path(sys.argv[2])
+files = json.loads(sys.argv[3])
+
+expected_hashes = {}
+for path in files:
+    try:
+        expected_hashes[path] = hashlib.sha256((root / path).read_bytes()).hexdigest()
+    except OSError:
+        expected_hashes[path] = None
+
+recorded_hashes = {}
+for digest_file in sorted(data.glob("digests.*.json")):
+    try:
+        doc = json.loads(digest_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        continue
+    if isinstance(doc, dict):
+        for measured, digest in doc.items():
+            if isinstance(measured, str) and isinstance(digest, str):
+                recorded_hashes.setdefault(measured, set()).add(digest)
+                recorded_hashes.setdefault(measured.replace(os.sep, "/"), set()).add(digest)
+
+executed = {path: set() for path in files}
+for cov_file in sorted(data.glob(".coverage.*")):
+    recorded = CoverageData(str(cov_file))
+    try:
+        recorded.read()
+    except DataError:
+        continue
+    for measured in recorded.measured_files():
+        normalized = measured.replace(os.sep, "/")
+        for path in files:
+            if not normalized.endswith("/" + path):
+                continue
+            expected = expected_hashes.get(path)
+            if expected is None:
+                continue
+            actual = None
+            try:
+                actual = hashlib.sha256(Path(measured).read_bytes()).hexdigest()
+            except OSError:
+                pass
+            if actual is not None:
+                if actual != expected:
+                    continue
+            else:
+                if expected not in recorded_hashes.get(measured, ()) and expected not in recorded_hashes.get(normalized, ()):
+                    continue
+            executed[path].update(recorded.lines(measured) or ())
+
+out = {}
+for path in files:
+    try:
+        parser = PythonParser(filename=str(root / path), exclude=None)
+        parser.parse_source()
+        statements = sorted(parser.statements)
+        ran = sorted(parser.translate_lines(executed[path]) & parser.statements)
+        line_map = {}
+        for line in range(1, parser.text.count("\n") + 2):
+            mapped = sorted(parser.translate_lines({line}) & parser.statements)
+            if mapped:
+                line_map[str(line)] = mapped
+        out[path] = {"statements": statements, "executed": ran, "line_map": line_map}
+    except CoverageException as error:
+        out[path] = {"error": str(error)}
+
+print(json.dumps(out))
+"""
+
 
 def sources(root, paths):
     """Changed handwritten scripts Python, without test code."""
     out = []
     for path in paths:
         source = Path(path)
-        if (source.parts[0] == "scripts" and source.suffix == ".py" and not is_test_code(source)
+        if (source.parts and source.parts[0] == "scripts" and source.suffix == ".py" and not is_test_code(source)
                 and (Path(root) / source).is_file()):
             out.append(path)
     return out
+
+
+def _suite_matches_test(path: Path, suite: dict) -> bool:
+    start = Path(suite["start"].rstrip("/"))
+    return path.is_relative_to(start) and fnmatch.fnmatch(path.name, suite["pattern"])
+
+
+def suites_for_tests(root, paths, suites):
+    """Declared suites that discover any changed Python test file under scripts/."""
+    root = Path(root)
+    selected = {}
+    for raw in paths:
+        rel = Path(raw)
+        if (not rel.parts or rel.parts[0] != "scripts" or rel.suffix != ".py"
+                or not is_test_code(rel) or not (root / rel).is_file()):
+            continue
+        for name, suite in sorted(suites.items()):
+            if _suite_matches_test(rel, suite):
+                selected[name] = suite
+    return selected
+
+
+def orphan_test_files(root, suites):
+    """Return sorted scripts/**/test_*.py files not discovered by any declared suite."""
+    root = Path(root)
+    scripts_dir = root / "scripts"
+    if not scripts_dir.is_dir():
+        return []
+    skip_dirs = {"__pycache__", ".venv", "venv", "node_modules", ".git"}
+    orphans = []
+    for candidate in sorted(scripts_dir.rglob("test_*.py")):
+        rel = candidate.relative_to(root)
+        if any(part in skip_dirs for part in rel.parts):
+            continue
+        if not any(_suite_matches_test(rel, suite) for suite in suites.values()):
+            orphans.append(rel.as_posix())
+    return orphans
 
 
 def requirement_files(root, suites):
@@ -96,38 +229,18 @@ def environment(work, tools, files, *, base_python=None, data=None):
 class Measurement:
     """Statements of one source and which of them any measured process executed."""
 
-    def __init__(self, parser, executed):
-        self.parser = parser
-        self.statements = parser.statements
-        self.executed = parser.translate_lines(executed) & self.statements
+    def __init__(self, statements, executed, line_map):
+        self.statements = set(statements)
+        self.executed = set(executed) & self.statements
+        self._line_map = {int(line): set(mapped) for line, mapped in line_map.items()}
 
     def changed(self, lines):
         """(changed lines, covered) for each statement a changed line belongs to."""
         grouped = {}
         for line in lines:
-            for statement in self.parser.translate_lines({line}) & self.statements:
+            for statement in self._line_map.get(line, set()) & self.statements:
                 grouped.setdefault(statement, set()).add(line)
         return [(grouped[statement], statement in self.executed) for statement in sorted(grouped)]
-
-
-def executed_lines(data, files):
-    """Lines each changed source ran in any measured process, wherever that process found its copy."""
-    # Reading data files leaves a measured gate process alone; a second Coverage object would stop it saving.
-    from coverage import CoverageData
-    from coverage.exceptions import DataError
-    executed = {path: set() for path in files}
-    for file in sorted(data.glob(".coverage.*")):
-        recorded = CoverageData(str(file))
-        try:
-            recorded.read()
-        except DataError:
-            continue  # A process killed while saving leaves a partial file.
-        for measured in recorded.measured_files():
-            normalized = measured.replace(os.sep, "/")
-            for path in files:
-                if normalized.endswith("/" + path):
-                    executed[path].update(recorded.lines(measured) or ())
-    return executed
 
 
 def suite_command(python, root, name, suite):
@@ -173,15 +286,40 @@ def run(root, suites):
     return failed
 
 
-def measure(root, files, suites, work, *, suite_env=None):
+def read_measurements(root, data, files, work, reader_tools):
+    """Read coverage data and parse statements inside the pinned coverage virtual environment."""
+    reader_python, _ = python_tools.suite_environment(work / "reader-python", [reader_tools])
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    proc = subprocess.run(
+        [str(reader_python), "-I", "-c", _PINNED_READER, str(root), str(data), json.dumps(list(files))],
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    if proc.returncode != 0:
+        err = RuntimeError(f"pinned coverage reader failed ({proc.returncode}): {proc.stderr.strip()}")
+        return {path: err for path in files}
+    payload = json.loads(proc.stdout)
+    out = {}
+    for path in files:
+        entry = payload.get(path)
+        if not isinstance(entry, dict) or "error" in entry:
+            out[path] = RuntimeError(entry["error"] if isinstance(entry, dict) and "error" in entry else "missing measurement")
+        else:
+            out[path] = Measurement(entry["statements"], entry["executed"], entry["line_map"])
+    return out
+
+
+def measure(root, files, suites, work, *, suite_env=None, extra_suites=None):
     """{path: Measurement, or the error that kept it from being read} under every suite whose tree holds a changed
-    source; None when a suite fails."""
+    source (plus any extra_suites for changed test files); None when a suite fails."""
     root = Path(root)
-    selected = []
+    selected_map = dict(extra_suites or {})
     for name, suite in sorted(suites.items()):
         start = suite["start"].rstrip("/")
         if any(path.startswith(start + "/") for path in files):
-            selected.append((name, suite))
+            selected_map[name] = suite
+    selected = sorted(selected_map.items())
     reader_tools = python_tools.provision(REQUIREMENTS)
     shutil.rmtree(work, ignore_errors=True)
     data = work / "data"
@@ -207,18 +345,4 @@ def measure(root, files, suites, work, *, suite_env=None):
     if not any(data.glob("started.*")):
         missing = RuntimeError("coverage.py did not start in any measured suite process")
         return {path: missing for path in files}
-    if str(reader_tools) not in sys.path:
-        sys.path.append(str(reader_tools))
-    from coverage.exceptions import CoverageException
-    from coverage.parser import PythonParser
-    executed = executed_lines(data, files)
-    out = {}
-    for path in files:
-        try:
-            # No exclusions: changed code has no pragma that opts it out of measurement.
-            parser = PythonParser(filename=str(root / path), exclude=None)
-            parser.parse_source()
-            out[path] = Measurement(parser, executed[path])
-        except CoverageException as error:
-            out[path] = error
-    return out
+    return read_measurements(root, data, files, work, reader_tools)

@@ -645,7 +645,8 @@ def run_slot_c31_ceilings(
             and "Watch observations (receipt " in message["content"]
         )
         checks["both_timer_observations_rendered"] = all(
-            f"- {handle} [timer/" in observations for _, handle in burst_watches
+            bool(re.search(rf"- (?:\[[^\]]+\] )?{re.escape(handle)} \[timer/", observations))
+            for _, handle in burst_watches
         )
         captures["active_8_watches_burst"] = _measure_pending_payload(burst_req)
         _write_json(slot_dir / "pending-8-watches-burst.json", burst_req)
@@ -796,13 +797,49 @@ def run_slot_c31_guidance_parity(
         post_tools = set(post_watch_req.get("tools") or ())
         post_schemas = {t["name"]: t for t in (post_watch_req.get("tool_schemas") or ()) if isinstance(t, dict) and t.get("name")}
 
-        # Inspect the tool result message inside post_watch_req for truthful watch_match receipt.
+        # Inspect the tool result message for w_call_id inside post_watch_req for a pending watch_match with a non-empty handle.
         watch_receipt_text = ""
         for msg in reversed(post_watch_req.get("messages") or ()):
             if msg.get("role") == "tool" and isinstance(msg.get("content"), str):
-                watch_receipt_text = msg["content"]
-                break
-        checks["watch_receipt_has_watch_match_condition"] = "watch_match" in watch_receipt_text and "handle" in watch_receipt_text
+                call_id = msg.get("tool_call_id") or msg.get("call_id") or ""
+                if call_id == w_call_id or (not watch_receipt_text and not call_id):
+                    watch_receipt_text = msg["content"]
+                    if call_id == w_call_id:
+                        break
+        watch_receipt_ok = False
+        if watch_receipt_text:
+            try:
+                parsed_receipt = json.loads(watch_receipt_text)
+            except ValueError:
+                parsed_receipt = None
+            if isinstance(parsed_receipt, dict):
+                wait_cond = parsed_receipt.get("wait_condition")
+                wc_handles: list[str] = []
+                if isinstance(wait_cond, dict):
+                    raw_handles = wait_cond.get("handles")
+                    if isinstance(raw_handles, list):
+                        wc_handles.extend(str(h).strip() for h in raw_handles if str(h or "").strip())
+                    if str(wait_cond.get("handle") or "").strip():
+                        wc_handles.append(str(wait_cond["handle"]).strip())
+                top_handle = str(parsed_receipt.get("handle") or "").strip()
+                has_handle = bool(top_handle or wc_handles)
+                has_watch_match = (
+                    (isinstance(wait_cond, dict) and wait_cond.get("kind") == "watch_match")
+                    or parsed_receipt.get("kind") == "watch_match"
+                    or (
+                        isinstance(parsed_receipt.get("conditions"), list)
+                        and any(
+                            isinstance(c, dict) and c.get("kind") == "watch_match"
+                            for c in parsed_receipt["conditions"]
+                        )
+                    )
+                )
+                state = str(parsed_receipt.get("state") or "").strip().lower()
+                watch_receipt_ok = has_handle and has_watch_match and state != "terminal"
+            else:
+                handle_match = re.search(r'"handle"\s*:\s*"([^"]+)"', watch_receipt_text)
+                watch_receipt_ok = bool(handle_match and handle_match.group(1).strip()) and "watch_match" in watch_receipt_text
+        checks["watch_receipt_has_watch_match_condition"] = watch_receipt_ok
         checks["watch_receipt_not_falsely_completed"] = '"state":"terminal"' not in watch_receipt_text.replace(" ", "")
         checks["guidance_permitted_next_calls_parity"] = (
             "wait" in post_tools

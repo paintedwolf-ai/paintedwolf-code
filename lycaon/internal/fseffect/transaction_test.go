@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -18,7 +19,7 @@ func TestRemoveRequiresASelectedKind(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "entry")
 	testutil.FailErr(t, "seed file", os.WriteFile(path, []byte("kept"), 0o600))
 	for _, kind := range []fseffect.RemovalKind{0, 255} {
-		if err := fseffect.Remove(fseffect.RemoveRequest{Location: fseffect.PathLocation(path), Kind: kind}); err == nil {
+		if pub, err := fseffect.Remove(fseffect.RemoveRequest{Location: fseffect.PathLocation(path), Kind: kind}); err == nil || pub != fseffect.PublicationNotCommitted {
 			t.Fatalf("accepted removal kind %d", kind)
 		}
 		got, err := os.ReadFile(path)
@@ -33,7 +34,10 @@ func TestRemovePreservesMissingPathIdentity(t *testing.T) {
 	for _, rel := range []string{"missing.txt", "missing/missing.txt", "missing/nested/missing.txt"} {
 		t.Run(rel, func(t *testing.T) {
 			root := t.TempDir()
-			err := fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveFile, Location: fseffect.PathLocation(filepath.Join(root, rel))})
+			pub, err := fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveFile, Location: fseffect.PathLocation(filepath.Join(root, rel))})
+			if pub != fseffect.PublicationNotCommitted {
+				t.Fatalf("failed remove publication = %v, want not committed", pub)
+			}
 			if !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("remove error = %v, want missing-path identity", err)
 			}
@@ -66,7 +70,7 @@ func TestConditionalRemoveDeletesVerifiedFile(t *testing.T) {
 	root := t.TempDir()
 	target := filepath.Join(root, "document.txt")
 	testutil.FailErr(t, "seed target", os.WriteFile(target, []byte("expected"), 0o600))
-	err := fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveFile,
+	pub, err := fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveFile,
 		Location: fseffect.Location{Root: root, Rel: "document.txt"},
 		BeforeCommit: func(target fseffect.Target) error {
 			f, err := target.Open()
@@ -83,6 +87,9 @@ func TestConditionalRemoveDeletesVerifiedFile(t *testing.T) {
 		},
 	})
 	testutil.FailErr(t, "conditional remove", err)
+	if !pub.Committed() {
+		t.Fatalf("conditional remove publication = %v, want committed", pub)
+	}
 	if _, err := os.Stat(target); !os.IsNotExist(err) {
 		t.Fatalf("removed target still exists: %v", err)
 	}
@@ -93,15 +100,19 @@ func TestConditionalRemoveNeverDeletesConcurrentReplacement(t *testing.T) {
 	target := filepath.Join(root, "document.txt")
 	testutil.FailErr(t, "seed target", os.WriteFile(target, []byte("original"), 0o600))
 	sentinel := errors.New("changed")
-	err := fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveFile,
+	pub, err := fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveFile,
 		Location: fseffect.Location{Root: root, Rel: "document.txt"},
 		BeforeCommit: func(fseffect.Target) error {
 			testutil.FailErr(t, "write replacement", os.WriteFile(target, []byte("replacement"), 0o600))
 			return sentinel
 		},
 	})
-	if !errors.Is(err, sentinel) {
-		t.Fatalf("Remove error = %v, want changed", err)
+	wantPub := fseffect.PublicationUnknown
+	if runtime.GOOS == "windows" {
+		wantPub = fseffect.PublicationNotCommitted
+	}
+	if !errors.Is(err, sentinel) || pub != wantPub {
+		t.Fatalf("Remove = (%v, %v), want (%v, changed)", pub, err, wantPub)
 	}
 	got, readErr := os.ReadFile(target)
 	testutil.FailErr(t, "read replacement", readErr)
@@ -115,9 +126,9 @@ func TestRemoveRefusesSymlinkedParent(t *testing.T) {
 	outside := t.TempDir()
 	testutil.FailErr(t, "seed outside", os.WriteFile(filepath.Join(outside, "keep.txt"), []byte("keep"), 0o600))
 	testutil.FailErr(t, "symlink parent", os.Symlink(outside, filepath.Join(root, "link")))
-	err := fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveFile, Location: fseffect.Location{Root: root, Rel: "link/keep.txt"}})
-	if !errors.Is(err, fseffect.ErrSymlink) {
-		t.Fatalf("Remove error = %v, want ErrSymlink", err)
+	pub, err := fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveFile, Location: fseffect.Location{Root: root, Rel: "link/keep.txt"}})
+	if !errors.Is(err, fseffect.ErrSymlink) || pub != fseffect.PublicationNotCommitted {
+		t.Fatalf("Remove = (%v, %v), want (not committed, ErrSymlink)", pub, err)
 	}
 	if _, err := os.Stat(filepath.Join(outside, "keep.txt")); err != nil {
 		t.Fatalf("outside target changed: %v", err)
@@ -364,16 +375,17 @@ func TestReplaceRefusesFailedPrecommitWithoutChangingDestination(t *testing.T) {
 
 func TestReplaceSerializesConcurrentReplacementsOfSameTarget(t *testing.T) {
 	root := t.TempDir()
+	target := filepath.Join(root, "shared.txt")
 	loc := fseffect.Location{Root: root, Rel: "shared.txt"}
-	testutil.FailErr(t, "seed target", os.WriteFile(filepath.Join(root, "shared.txt"), []byte("base"), 0o600))
+	testutil.FailErr(t, "seed target", os.WriteFile(target, []byte("base"), 0o600))
 
 	var active int32
+	var commits int32
 	entered := make(chan struct{})
 	release := make(chan struct{})
 
-	aDone := make(chan struct{})
+	aErr := make(chan error, 1)
 	go func() {
-		defer close(aDone)
 		_, err := fseffect.Replace(fseffect.ReplaceRequest{
 			Location: loc, Mode: 0o600,
 			Source: bytes.NewReader([]byte("from-A")),
@@ -381,21 +393,21 @@ func TestReplaceSerializesConcurrentReplacementsOfSameTarget(t *testing.T) {
 				if !atomic.CompareAndSwapInt32(&active, 0, 1) {
 					t.Error("writer A entered its critical section concurrently with another writer")
 				}
+				atomic.AddInt32(&commits, 1)
 				close(entered)
 				<-release
 				atomic.StoreInt32(&active, 0)
 				return nil
 			},
 		})
-		testutil.FailErr(t, "writer A replace", err)
+		aErr <- err
 	}()
 
 	<-entered // Writer A holds the target lock.
 
 	bStaged := make(chan struct{})
-	bDone := make(chan struct{})
+	bErr := make(chan error, 1)
 	go func() {
-		defer close(bDone)
 		_, err := fseffect.Replace(fseffect.ReplaceRequest{
 			Location: loc, Mode: 0o600,
 			Source: bytes.NewReader([]byte("from-B")),
@@ -407,24 +419,32 @@ func TestReplaceSerializesConcurrentReplacementsOfSameTarget(t *testing.T) {
 				if !atomic.CompareAndSwapInt32(&active, 0, 1) {
 					t.Error("writer B entered its critical section while writer A still held the target")
 				}
+				atomic.AddInt32(&commits, 1)
 				atomic.StoreInt32(&active, 0)
 				return nil
 			},
 		})
-		testutil.FailErr(t, "writer B replace", err)
+		bErr <- err
 	}()
 
 	<-bStaged
-	runtime.Gosched()
 	select {
-	case <-bDone:
-		t.Fatal("writer B completed its Replace before writer A released the target")
-	default:
+	case err := <-bErr:
+		t.Fatalf("writer B completed its Replace before writer A released the target: err=%v", err)
+	case <-time.After(20 * time.Millisecond):
 	}
 
 	close(release)
-	<-aDone
-	<-bDone
+	testutil.FailErr(t, "writer A replace", <-aErr)
+	testutil.FailErr(t, "writer B replace", <-bErr)
+	if got := atomic.LoadInt32(&commits); got != 2 {
+		t.Fatalf("commit count = %d, want 2", got)
+	}
+	got, err := os.ReadFile(target)
+	testutil.FailErr(t, "read final target", err)
+	if string(got) != "from-B" {
+		t.Fatalf("final target = %q, want %q", got, "from-B")
+	}
 }
 
 func TestUpdateModeSerializesWithReplacement(t *testing.T) {

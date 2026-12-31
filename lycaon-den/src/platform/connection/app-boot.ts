@@ -38,6 +38,7 @@ import {
 } from "../../chat/session/session-switch.ts";
 import { prepareProjectScope } from "../../chat/session/prepare-project.ts";
 import {
+  applySessionChatSnapshot,
   cacheSessionChatFromStore,
   dropSessionChatCache,
   restoreCachedSessionChat,
@@ -171,9 +172,9 @@ function applyPersistedBootScope(stores: AppBootStores): boolean {
     return false;
   }
 
-  stores.appStore.actions.restoreSessionChatSnapshot(
-    toSessionChatSnapshot(persisted),
-  );
+  if (!applySessionChatSnapshot(stores.appStore, toSessionChatSnapshot(persisted))) {
+    return false;
+  }
   stores.shell.beginStageSwitch({ projectId, kind: "cross-project" });
   stores.shell.commitStageScope({
     projectId,

@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
 	"github.com/lycaon/lycaon/internal/tools/native/terminal"
 	"github.com/lycaon/lycaon/internal/workspace"
 )
@@ -63,7 +64,7 @@ func TestTerminalOpenCwdSubdir(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("unix openpty")
 	}
-	bg := newTestBackgroundRegistry(t)
+	bg := nativefixture.BackgroundRegistry(t)
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register", RegisterTerminalSessionTools(reg, bg))
 
@@ -89,7 +90,7 @@ func TestTerminalOpenCwdAtLabelRoot(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("unix openpty")
 	}
-	bg := newTestBackgroundRegistry(t)
+	bg := nativefixture.BackgroundRegistry(t)
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register", RegisterTerminalSessionTools(reg, bg))
 
@@ -118,7 +119,7 @@ func TestTerminalOpenCwdWorkerBranchResolvesArgUnderBranch(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("unix openpty")
 	}
-	bg := newTestBackgroundRegistry(t)
+	bg := nativefixture.BackgroundRegistry(t)
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register", RegisterTerminalSessionTools(reg, bg))
 
@@ -154,7 +155,7 @@ func TestTerminalOpenCwdEmptyDefaultsToActiveRoot(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("unix openpty")
 	}
-	bg := newTestBackgroundRegistry(t)
+	bg := nativefixture.BackgroundRegistry(t)
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register", RegisterTerminalSessionTools(reg, bg))
 
@@ -173,7 +174,7 @@ func TestTerminalOpenCwdEmptyDefaultsToActiveRoot(t *testing.T) {
 }
 
 func TestTerminalOpenCwdOutOfScope(t *testing.T) {
-	bg := newTestBackgroundRegistry(t)
+	bg := nativefixture.BackgroundRegistry(t)
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register", RegisterTerminalSessionTools(reg, bg))
 
@@ -195,7 +196,7 @@ func TestTerminalOpenCwdOutOfScope(t *testing.T) {
 }
 
 func TestTerminalOpenCwdNotDirectory(t *testing.T) {
-	bg := newTestBackgroundRegistry(t)
+	bg := nativefixture.BackgroundRegistry(t)
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register", RegisterTerminalSessionTools(reg, bg))
 

@@ -278,6 +278,13 @@ func TestDirectSSHRecoveryMatrixWithoutPrivateKeyGrants(t *testing.T) {
 		promptApprovingRecommended(t, sess, "run the program")
 
 		raw := rawToolResult(t, p.h, sess.session, "program-1")
+		out := sess.outcome(t, "program-1")
+		if out.Status == 0 {
+			t.Fatalf("pre-auth transport refusal unexpectedly succeeded:\n%s", raw)
+		}
+		if !strings.Contains(raw, fmt.Sprintf("127.0.0.1 port %d", sshFixture.port)) && !strings.Contains(raw, "loopback_connect") {
+			t.Fatalf("pre-auth transport refusal did not report loopback transport failure:\n%s", raw)
+		}
 		for _, forbidden := range []string{"`capability_request.socket_paths`", "`capability_request.read_path`", privKey} {
 			if strings.Contains(raw, forbidden) {
 				t.Fatalf("pre-auth transport refusal speculated %q in:\n%s", forbidden, raw)

@@ -2,6 +2,7 @@ package security
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -40,7 +41,8 @@ func TestSessionQueueMutateOpenAPI(t *testing.T) {
 	}
 	AssertResponseMatchesOpenAPI(t, w, http.MethodPatch, "/v1/sessions/{id}/queue", map[string]string{"id": sess.ID})
 	var mutated struct {
-		Hold bool `json:"hold"`
+		Hold     bool `json:"hold"`
+		Revision int  `json:"revision"`
 	}
 	testutil.FailErr(t, "decode mutated queue state", json.Unmarshal(w.Body.Bytes(), &mutated))
 	if !mutated.Hold {
@@ -52,11 +54,44 @@ func TestSessionQueueMutateOpenAPI(t *testing.T) {
 		t.Fatalf("GET queue status = %d body = %s", getW.Code, getW.Body.String())
 	}
 	var fresh struct {
-		Hold bool `json:"hold"`
+		Hold     bool `json:"hold"`
+		Revision int  `json:"revision"`
 	}
 	testutil.FailErr(t, "decode fresh queue state", json.Unmarshal(getW.Body.Bytes(), &fresh))
 	if !fresh.Hold {
 		t.Fatalf("fresh GET queue hold = %t, want true", fresh.Hold)
+	}
+
+	// Release hold with current revision and verify both PATCH response and fresh GET reflect hold=false.
+	releaseReq := AuthedRequest(t, http.MethodPatch, "/v1/sessions/"+sess.ID+"/queue",
+		strings.NewReader(fmt.Sprintf(`{"op":"hold","hold":false,"expected_revision":%d}`, fresh.Revision)))
+	releaseReq.Header.Set("Content-Type", "application/json")
+	releaseW := httptest.NewRecorder()
+	h.Server.ServeHTTP(releaseW, releaseReq)
+	if releaseW.Code != http.StatusOK {
+		t.Fatalf("release PATCH status = %d body = %s", releaseW.Code, releaseW.Body.String())
+	}
+	AssertResponseMatchesOpenAPI(t, releaseW, http.MethodPatch, "/v1/sessions/{id}/queue", map[string]string{"id": sess.ID})
+	mutated = struct {
+		Hold     bool `json:"hold"`
+		Revision int  `json:"revision"`
+	}{}
+	testutil.FailErr(t, "decode released queue state", json.Unmarshal(releaseW.Body.Bytes(), &mutated))
+	if mutated.Hold {
+		t.Fatalf("release PATCH response hold = %t, want false", mutated.Hold)
+	}
+	afterReleaseW := httptest.NewRecorder()
+	h.Server.ServeHTTP(afterReleaseW, AuthedRequest(t, http.MethodGet, "/v1/sessions/"+sess.ID+"/queue", nil))
+	if afterReleaseW.Code != http.StatusOK {
+		t.Fatalf("GET queue after release status = %d body = %s", afterReleaseW.Code, afterReleaseW.Body.String())
+	}
+	fresh = struct {
+		Hold     bool `json:"hold"`
+		Revision int  `json:"revision"`
+	}{}
+	testutil.FailErr(t, "decode fresh queue state after release", json.Unmarshal(afterReleaseW.Body.Bytes(), &fresh))
+	if fresh.Hold {
+		t.Fatalf("fresh GET queue after release hold = %t, want false", fresh.Hold)
 	}
 }
 

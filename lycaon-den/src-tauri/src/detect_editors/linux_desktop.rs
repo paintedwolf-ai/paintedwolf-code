@@ -184,10 +184,10 @@ mod tests {
         let user = root.path().join("user");
         let system = root.path().join("system");
         write_entry(&system, "code.desktop", "[Desktop Entry]\nType=Application\nName=Code\nExec=/usr/share/code/code --unity-launch %F\n");
-        write_entry(&system, "dev.zed.Zed.desktop", "[Desktop Entry]\nType=Application\nExec=zed %U\nTryExec=zed\n");
+        write_entry(&system, "dev.zed.Zed.desktop", "[Desktop Entry]\nType=Application\nExec=flatpak run dev.zed.Zed %U\nTryExec=zed\n");
         write_entry(&user, "code.desktop", "[Desktop Entry]\nType=Application\nExec=flatpak run com.visualstudio.code @@u %U @@\n");
-        write_entry(&user, "hidden.desktop", "[Desktop Entry]\nType=Application\nHidden=true\nExec=hidden\n");
-        write_entry(&user, "link.desktop", "[Desktop Entry]\nType=Link\nURL=https://example.com\nExec=ignored\n");
+        write_entry(&user, "hidden.desktop", "[Desktop Entry]\nType=Application\nHidden=true\nExec=flatpak run hidden\n");
+        write_entry(&user, "link.desktop", "[Desktop Entry]\nType=Link\nURL=https://example.com\nExec=flatpak run link\n");
         let dirs = vec![user.clone(), system.clone()];
         let runnable = |program: &str| matches!(program, "flatpak" | "/usr/share/code/code");
         let entry = find_entry(&["code.desktop"], &dirs, &runnable).unwrap();
@@ -195,6 +195,7 @@ mod tests {
         assert_eq!(entry.command.program, "flatpak");
         assert_eq!(entry.command.flatpak_app().unwrap(), Some("com.visualstudio.code".into()));
         assert!(find_entry(&["dev.zed.Zed.desktop"], &dirs, &runnable).is_none(), "TryExec names a missing program");
+        assert!(find_entry(&["dev.zed.Zed.desktop"], &dirs, &|_| true).is_some(), "only its TryExec refused the entry");
         assert!(find_entry(&["hidden.desktop"], &dirs, &runnable).is_none());
         assert!(find_entry(&["link.desktop"], &dirs, &runnable).is_none());
         assert!(find_entry(&["missing.desktop"], &dirs, &runnable).is_none());

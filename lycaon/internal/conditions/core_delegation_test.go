@@ -79,6 +79,15 @@ func TestCoreSpawnGuards(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("disallowed_agent = %v err=%v", ok, err)
 	}
+	for _, name := range []string{"doom_loop_exceeded", "grounding_blocked"} {
+		ok, err := reg.Evaluate(name, ec)
+		if err != nil || ok {
+			t.Fatalf("%s = %v err=%v, want false with nil error", name, ok, err)
+		}
+	}
+	if _, err := reg.Evaluate("unregistered_spawn_guard", ec); err == nil {
+		t.Fatal("unregistered predicate must return an error")
+	}
 }
 
 func TestCoreHostGuards(t *testing.T) {

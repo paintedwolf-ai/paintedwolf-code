@@ -472,6 +472,24 @@ func TestBoundReportFilesModified_ExactOmittedAndCeiling(t *testing.T) {
 	if len(keptHuge) != 0 || omittedHuge != 1 {
 		t.Fatalf("huge path: kept=%v omitted=%d, want empty and 1", keptHuge, omittedHuge)
 	}
+
+	// Rendered envelope reflects the bounded changed paths and omits overflow paths.
+	rendered := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
+		JobID: "job-bound", ChildSessionID: "child-bound", AgentType: "implementer", State: "complete",
+		Summary: "Bounded paths",
+		Proof: workercompletion.WorkerCompletionProof{
+			ChangedPaths: kept,
+			Changed:      &api.ChangedPathSummary{Files: len(kept) + omitted, Sample: kept},
+		},
+	})
+	for _, p := range kept {
+		if !strings.Contains(rendered, p) {
+			t.Fatalf("rendered envelope missing bounded path %q", p)
+		}
+	}
+	if strings.Contains(rendered, huge) {
+		t.Fatalf("rendered envelope included dropped oversized path")
+	}
 }
 
 func TestSummarizeChangedEntries_ScopeMatchingAgreesWithPathglobCovers(t *testing.T) {

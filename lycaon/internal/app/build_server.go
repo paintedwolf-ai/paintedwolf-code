@@ -298,7 +298,7 @@ func registerServerHooks(b *serveBuilder, extensionJournal *extensionstate.SQLJo
 		if b.events.Publisher != nil {
 			b.events.Publisher.PublishPreflight(ctx, preflight.ProbeExtensionRecovery)
 		}
-		b.startup.logger.Warn("extension recovery kept modified file",
+		b.startup.logger.WarnContext(ctx, "extension recovery kept modified file",
 			"operation_id", notice.OperationID,
 			"scope", notice.Scope.Kind,
 			"project_id", notice.Scope.ProjectID,
@@ -371,7 +371,7 @@ func wireSourceEditing(b *serveBuilder, deps *api.Dependencies) error {
 		return err
 	}
 	b.events.Agents.SetAnchors(presenceAnchors{service: editorDocuments})
-	drafts := presenceDrafts{projects: b.storage.Projects, documents: editorDocuments}
+	drafts := presenceDrafts{projects: b.storage.Projects, documents: editorDocuments, binding: b.sessions.Manager.Workspace.SessionBinding}
 	if b.workerRuntime != nil && b.workerRuntime.Tasks != nil {
 		drafts.readTask = b.workerRuntime.Tasks.ReadTask
 	}
@@ -413,13 +413,7 @@ func wireSourceEditing(b *serveBuilder, deps *api.Dependencies) error {
 				}
 				return findings.SessionNamesPath(ctx, b.boards.Findings, sessionID, path)
 			},
-			DocumentRevision: func(ctx context.Context, projectID, rootID, path string) (int64, bool, error) {
-				p, err := b.storage.Projects.Get(ctx, projectID)
-				if err != nil || p == nil {
-					return 0, false, err
-				}
-				return editorDocuments.CurrentRevision(ctx, p, rootID, path)
-			},
+			DocumentRevision: editorDocuments.CurrentRevision,
 		},
 	}
 	return nil

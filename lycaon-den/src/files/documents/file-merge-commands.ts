@@ -20,6 +20,7 @@ export function createFileMergeCommands({ projectId, client, sourceSessionId, st
   );
   const [mergeNote, setMergeNote] = createSignal<string | null>(null);
   const [mergeApplying, setMergeApplying] = createSignal(false);
+  let applying = false;
   const readDiskVersion = (c: NonNullable<ReturnType<typeof client>>, buf: FileBuffer) => {
     const worktreeId = !buf.workspaceKey
       ? bufferCheckoutWorktreeId(projectId(), buf, activeProjectWorktreeIds(projectId()))
@@ -66,6 +67,7 @@ export function createFileMergeCommands({ projectId, client, sourceSessionId, st
     baseSha256: string;
     documentRevision: number;
   }) => {
+    if (applying || mergeApplying()) return;
     const c = client();
     const key = payload.bufferKey;
     const buf = state().byKey[key];
@@ -73,6 +75,7 @@ export function createFileMergeCommands({ projectId, client, sourceSessionId, st
       setSaveError("The file moved or closed before the merge was applied.");
       return;
     }
+    applying = true;
     flushFilesDraftSyncFor(projectId(), key);
     const eol = buf.eol;
     const editRevision = buf.editRevision;
@@ -95,29 +98,36 @@ export function createFileMergeCommands({ projectId, client, sourceSessionId, st
       dropFilesEditorHandlers(projectId(), key);
     } catch (err: unknown) {
       if (isSourceWriteConflict(err)) {
-        if (buf.jobId && !buf.workspaceKey) throw new Error(WORKER_WORKSPACE_UNAVAILABLE);
-        const res = await readDiskVersion(c, buf);
-        const { text } = normalizeEolForEditor(res.content);
-        const replica = editorReplica(buf.documentId);
-        await replica?.synchronize();
-        const current = replica?.accepted;
-        if (!current || !replica) throw new Error("The editor document is unavailable.");
-        const documentMoved = current.revision !== payload.documentRevision;
-        setMergeModel({
-          bufferKey: key,
-          mine: documentMoved ? replica.acceptedText : payload.content,
-          theirs: documentMoved ? payload.content : text,
-          comparison: documentMoved ? "retained" : "disk",
-          theirsSha256: res.sha256?.trim() || "",
-          documentRevision: current.revision,
-        });
-        setMergeNote(documentMoved
-          ? "The document changed again. Review current edits against your retained merge."
-          : "Disk changed again. Review the updated merge.");
+        try {
+          if (buf.jobId && !buf.workspaceKey) throw new Error(WORKER_WORKSPACE_UNAVAILABLE);
+          const res = await readDiskVersion(c, buf);
+          const { text } = normalizeEolForEditor(res.content);
+          const replica = editorReplica(buf.documentId);
+          await replica?.synchronize();
+          const current = replica?.accepted;
+          if (!current || !replica) throw new Error("The editor document is unavailable.");
+          const documentMoved = current.revision !== payload.documentRevision;
+          setMergeModel({
+            bufferKey: key,
+            mine: documentMoved ? replica.acceptedText : payload.content,
+            theirs: documentMoved ? payload.content : text,
+            comparison: documentMoved ? "retained" : "disk",
+            theirsSha256: res.sha256?.trim() || "",
+            documentRevision: current.revision,
+          });
+          setMergeNote(documentMoved
+            ? "The document changed again. Review current edits against your retained merge."
+            : "Disk changed again. Review the updated merge.");
+        } catch (reloadErr: unknown) {
+          const message = sourceSaveErrorMessage(reloadErr);
+          setMergeNote(message);
+          setSaveError(message);
+        }
       } else {
         setSaveError(sourceSaveErrorMessage(err));
       }
     } finally {
+      applying = false;
       setMergeApplying(false);
     }
   };

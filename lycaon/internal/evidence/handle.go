@@ -1,6 +1,8 @@
 package evidence
 
 import (
+	"maps"
+	"slices"
 	"strings"
 )
 
@@ -220,16 +222,11 @@ func cloneRecord(rec Record) Record {
 		}
 	}
 	if rec.paths.owners != nil {
-		out.paths.owners = make(map[string]string, len(rec.paths.owners))
-		for path, rootID := range rec.paths.owners {
-			out.paths.owners[path] = rootID
+		out.paths.owners = make(map[string][]string, len(rec.paths.owners))
+		for path, rootIDs := range rec.paths.owners {
+			out.paths.owners[path] = slices.Clone(rootIDs)
 		}
 	}
-	if rec.paths.display != nil {
-		out.paths.display = make(map[string]string, len(rec.paths.display))
-		for path, display := range rec.paths.display {
-			out.paths.display[path] = display
-		}
-	}
+	out.paths.display = maps.Clone(rec.paths.display)
 	return out
 }

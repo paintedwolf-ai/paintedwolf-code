@@ -31,7 +31,16 @@ func Serve(flush Flush) {
 // serve answers one request read from in and returns the helper's exit status.
 func serve(pauseFile string, in io.Reader, out, errOut io.Writer, flush Flush) int {
 	if pauseFile != "" {
-		_ = os.WriteFile(pauseFile, fmt.Appendf(nil, "%d\n", os.Getpid()), 0o600)
+		tmp := pauseFile + ".tmp"
+		if err := os.WriteFile(tmp, fmt.Appendf(nil, "%d\n", os.Getpid()), 0o600); err != nil {
+			_, _ = fmt.Fprintln(errOut, err.Error())
+			return 1
+		}
+		if err := os.Rename(tmp, pauseFile); err != nil {
+			_ = os.Remove(tmp)
+			_, _ = fmt.Fprintln(errOut, err.Error())
+			return 1
+		}
 		for {
 			if _, err := os.Stat(pauseFile); errors.Is(err, os.ErrNotExist) {
 				break

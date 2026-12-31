@@ -40,7 +40,10 @@ func TestPathPrefixAnalyzesOnlyMatchingFiles(t *testing.T) {
 			for _, table := range tables {
 				// OR keeps the predicate in SQLite, so the whole tree is analyzed.
 				full := run(1<<40, "SELECT * FROM "+table+" WHERE path LIKE 'in/%' OR 0;")
-				if full.kind != "" || len(full.rows) == 0 {
+				if full.kind != "" {
+					t.Fatalf("%s: unscoped query failed: %+v", table, full)
+				}
+				if len(full.rows) == 0 {
 					continue // this sample publishes no rows here
 				}
 				// SQLite LIKE folds ASCII case, so the scope must too.
@@ -64,7 +67,7 @@ func TestPathPrefixAnalyzesOnlyMatchingFiles(t *testing.T) {
 		})
 	}
 	t.Logf("grammars scoped per relation: %v", checked)
-	for _, table := range []string{"calls", "definitions", "nodes"} {
+	for _, table := range tables {
 		if checked[table] == 0 {
 			t.Errorf("no grammar published %s rows", table)
 		}

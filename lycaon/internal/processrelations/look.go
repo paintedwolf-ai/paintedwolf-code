@@ -23,7 +23,10 @@ type look struct {
 	confinements   []bgprocess.TaskConfinement
 	confinementErr error
 	// output is the number of the last output the statement reads.
-	output uint64
+	output    uint64
+	forgotten map[string]uint64
+	// running holds one entry per command known to the statement.
+	running map[string]bool
 }
 
 // source shares one look among the relations of a statement.
@@ -59,7 +62,11 @@ func (s *source) look(ctx context.Context) (look, error) {
 	}
 	// What a command writes, reaches or is refused is whole before its end can be
 	// seen, so these follow the ends.
-	seen.output = s.Jobs.Output.LastNumber(s.SessionID)
+	seen.output, seen.forgotten = s.Jobs.Output.Position(s.SessionID)
+	seen.running = make(map[string]bool, len(seen.tasks))
+	for _, task := range seen.tasks {
+		seen.running[task.ID] = task.State == processruns.TaskRunning
+	}
 	seen.confinements, seen.confinementErr = s.Jobs.Output.Confinements(ctx, s.SessionID)
 	// A running command's number is that of the rows read here.
 	for i := range seen.details {

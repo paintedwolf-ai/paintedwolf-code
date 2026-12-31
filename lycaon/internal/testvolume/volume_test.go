@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -35,17 +36,38 @@ func TestVolumeKeepsItsContentsAcrossEjectAndRemount(t *testing.T) {
 	}
 }
 
+func sameDevice(t *testing.T, a, b string) bool {
+	t.Helper()
+	statOf := func(path string) *syscall.Stat_t {
+		info, err := os.Stat(path)
+		testutil.FailErr(t, "stat "+path, err)
+		st, ok := info.Sys().(*syscall.Stat_t)
+		if !ok {
+			t.Fatalf("stat %s returned %T, want *syscall.Stat_t", path, info.Sys())
+		}
+		return st
+	}
+	return statOf(a).Dev == statOf(b).Dev
+}
+
 func TestNoCloneVolumeIsASeparateFilesystem(t *testing.T) {
 	volume, ran := New(t, NoClone)
 	if ran {
 		return
 	}
-	mounted, err := os.Stat(volume.Root)
-	testutil.FailErr(t, "stat volume", err)
-	parent, err := os.Stat(filepath.Dir(volume.Root))
-	testutil.FailErr(t, "stat parent", err)
-	if os.SameFile(mounted, parent) {
-		t.Fatal("volume is its parent")
+	parentPath := filepath.Dir(volume.Root)
+	siblingPath := filepath.Join(parentPath, "same-device-sibling")
+	testutil.FailErr(t, "create sibling directory", os.Mkdir(siblingPath, 0o750))
+	childPath := volume.Dir(t, "child")
+
+	if !sameDevice(t, siblingPath, parentPath) {
+		t.Fatalf("ordinary sibling %q does not share device with parent %q", siblingPath, parentPath)
+	}
+	if sameDevice(t, volume.Root, parentPath) || sameDevice(t, volume.Root, siblingPath) {
+		t.Fatalf("volume root %q shares a filesystem device with its parent/sibling", volume.Root)
+	}
+	if !sameDevice(t, childPath, volume.Root) {
+		t.Fatalf("volume child %q does not share device with mounted root %q", childPath, volume.Root)
 	}
 }
 

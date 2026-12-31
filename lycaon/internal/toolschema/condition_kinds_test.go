@@ -72,6 +72,7 @@ func TestConditionPropertiesStayOutsideModelArguments(t *testing.T) {
 }
 
 func TestConditionKindDeclarationsRefuseIncoherentEntries(t *testing.T) {
+	pairs := 0
 	for name, data := range conditionKindUnits(t) {
 		entry, err := toolschema.ParseEntry(name, data)
 		if err != nil {
@@ -83,13 +84,24 @@ func TestConditionKindDeclarationsRefuseIncoherentEntries(t *testing.T) {
 				"unknown property":                             func(d map[string]any) { d["undeclared_property"] = true },
 				"undeclared argument":                          func(d map[string]any) { d["arguments"] = append(asStrings(d["arguments"]), "undeclared_argument") },
 				"kind as an argument":                          func(d map[string]any) { d["arguments"] = append(asStrings(d["arguments"]), "kind") },
-				"one_shot and _with":                           func(d map[string]any) { d["one_shot"] = true; d["one_shot_with"] = "x" },
 				"one_shot_with absent":                         func(d map[string]any) { d["one_shot_with"] = "undeclared_argument" },
 				"scheduled without standing":                   func(d map[string]any) { d["scheduled"] = true; d["standing"] = false },
 				"worker_decision without coordinator_snapshot": func(d map[string]any) { d["worker_decision"] = true; d["coordinator_snapshot"] = false },
 			}
 			if !arguments["root"] || !contains(decl.Arguments, "root") {
 				refusals["source_backed without root"] = func(d map[string]any) { d["source_backed"] = true }
+			}
+			if len(decl.Arguments) != 0 {
+				// one_shot_with naming a declared argument is coherent until one_shot joins it.
+				with := func(d map[string]any) { delete(d, "one_shot"); d["one_shot_with"] = decl.Arguments[0] }
+				if _, err := toolschema.ParseEntry(name, mutateDeclaration(t, data, kind, with)); err != nil {
+					t.Errorf("%s/%s: one_shot_with a declared argument was refused: %v", name, kind, err)
+				}
+				both := func(d map[string]any) { with(d); d["one_shot"] = true }
+				if _, err := toolschema.ParseEntry(name, mutateDeclaration(t, data, kind, both)); err == nil || !strings.Contains(err.Error(), "declares both one_shot and one_shot_with") {
+					t.Errorf("%s/%s: one_shot beside one_shot_with = %v, want refusal of the pair", name, kind, err)
+				}
+				pairs++
 			}
 			for label, edit := range refusals {
 				if _, err := toolschema.ParseEntry(name, mutateDeclaration(t, data, kind, edit)); err == nil {
@@ -101,6 +113,9 @@ func TestConditionKindDeclarationsRefuseIncoherentEntries(t *testing.T) {
 		if _, err := toolschema.ParseEntry(name, unenumerated); err == nil || !strings.Contains(err.Error(), "undeclared_kind") {
 			t.Errorf("%s: a kind outside the enum was accepted (err %v)", name, err)
 		}
+	}
+	if pairs == 0 {
+		t.Fatal("no shipped kind declares an argument to pair with one_shot")
 	}
 }
 

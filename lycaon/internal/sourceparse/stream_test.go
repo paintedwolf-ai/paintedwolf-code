@@ -68,6 +68,9 @@ func TestCallDemandParityAcrossOrder(t *testing.T) {
 		} {
 			got := c.query(t, sql, status)
 			count := strings.Count(got, "app.g\n")
+			if rows := strings.Count(got, "\n"); rows != strings.Count(sql, "SELECT ") {
+				t.Fatalf("partial=%t %q yielded %d rows, want one for each query: %q", partial, sql, rows, got)
+			}
 			if count != strings.Count(sql, "SELECT caller")+strings.Count(sql, "SELECT c.caller") || c.parses.Load() != uint64(len(w)) {
 				t.Fatalf("partial=%t %q yielded %q stats=%+v", partial, sql, got, c.cache.Stats())
 			}

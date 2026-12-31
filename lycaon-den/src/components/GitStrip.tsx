@@ -231,7 +231,6 @@ export function GitStrip(props: Props) {
     const sessionId = props.sessionId;
     const chosenRepoId = selectedRepoId();
     const chosenWorktreeId = worktreeChoice()?.shownWorktreeId;
-    const chosenWorktreeEpoch = worktreeEpoch();
     const repoId = status()?.repo_id;
     const worktreeId = status()?.worktree_id;
     const headSha = status()?.head_sha;
@@ -247,7 +246,6 @@ export function GitStrip(props: Props) {
         props.sessionId === sessionId &&
         selectedRepoId() === chosenRepoId &&
         worktreeChoice()?.shownWorktreeId === chosenWorktreeId &&
-        worktreeEpoch() === chosenWorktreeEpoch &&
         status()?.repo_id === repoId &&
         status()?.worktree_id === worktreeId &&
         status()?.head_sha === headSha

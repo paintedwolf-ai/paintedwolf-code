@@ -2,10 +2,12 @@ package survey
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -102,8 +104,20 @@ func TestSourceHistoryACDF19CredentialTextRecordsItsDeliveryOnEveryPath(t *testi
 			tctx.Effects.CredentialFiles = recorder
 			out, err := h.tool.Run(t.Context(), args, tctx)
 			testutil.FailErr(t, "source_history", err)
-			if out == "" || len(recorder.reads) != len(c.want) {
+			if len(recorder.reads) != len(c.want) {
 				t.Fatalf("delivered %+v, want %d reads", recorder.reads, len(c.want))
+			}
+			var answer struct {
+				Content string `json:"content"`
+				Diff    string `json:"diff"`
+			}
+			testutil.FailErr(t, "decode answer", json.Unmarshal([]byte(out), &answer))
+			if len(c.want) == 1 {
+				if !strings.Contains(answer.Content, strings.TrimSpace(newToken)) {
+					t.Fatalf("version answer = %s, want the recorded text", out)
+				}
+			} else {
+				expectSingleChange(t, answer.Diff, strings.TrimSpace(oldToken), strings.TrimSpace(newToken))
 			}
 			for i, read := range recorder.reads {
 				if read.Content != c.want[i] || read.Path != ".env" || read.RootID != "r1" || read.Container != ".env" {
@@ -111,8 +125,8 @@ func TestSourceHistoryACDF19CredentialTextRecordsItsDeliveryOnEveryPath(t *testi
 				}
 			}
 			recorder.err = errors.New("evidence store down")
-			if withheld, err := h.tool.Run(t.Context(), args, tctx); err == nil {
-				t.Fatalf("result = %q, want the text withheld", withheld)
+			if withheld, err := h.tool.Run(t.Context(), args, tctx); !errors.Is(err, recorder.err) || withheld != "" {
+				t.Fatalf("result = %q, %v, want the text withheld for the failed record", withheld, err)
 			}
 		})
 	}
@@ -139,8 +153,13 @@ func TestSourceHistoryACDF19AnswerWithNoTextRecordsNothing(t *testing.T) {
 			worker := h.workerWith(&fakeTree{path: compared})
 			recorder := &deliveredRecorder{}
 			worker.Effects.CredentialFiles = recorder
-			_, err := h.tool.Run(t.Context(), map[string]any{"path": ".env", "mode": "diff"}, worker)
+			out, err := h.tool.Run(t.Context(), map[string]any{"path": ".env", "mode": "diff"}, worker)
 			testutil.FailErr(t, "diff", err)
+			var answer diffResult
+			testutil.FailErr(t, "decode answer", json.Unmarshal([]byte(out), &answer))
+			if answer.Diff != "" || answer.Note == "" {
+				t.Fatalf("answer = %s, want a note in place of the text", out)
+			}
 			if len(recorder.reads) != 0 {
 				t.Fatalf("delivered %+v for an answer with no text", recorder.reads)
 			}

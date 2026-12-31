@@ -10,6 +10,7 @@ import tempfile
 import types
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from image_assets import (
     STANDALONE_MARKER,
@@ -172,6 +173,17 @@ class TestImageAssetsFpdfPatch(unittest.TestCase):
             self.assertIn("self.use_mmap = bool(use_mmap and mmap is not None)", book.read_text(encoding="utf-8"))
             self.assertTrue(ical.read_text(encoding="utf-8").startswith("import dateutil.tz as _pw_dateutil_tz"))
 
+            # Execute patched jwks_client and xlrd.book with ssl and mmap absent.
+            with patch.dict(sys.modules, {"ssl": None, "mmap": None}):
+                ns_jwks: dict = {}
+                exec(compile(jwks.read_text(encoding="utf-8"), str(jwks), "exec"), ns_jwks)
+                self.assertIs(ns_jwks["SSLContext"], object)
+                ns_book: dict = {}
+                exec(compile(book.read_text(encoding="utf-8"), str(book), "exec"), ns_book)
+                b = ns_book["Book"]()
+                b.open(use_mmap=True)
+                self.assertFalse(b.use_mmap)
+
     def test_resolve_builder_layout_enforces_standalone_marker_and_module_origin(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td).resolve()
@@ -255,12 +267,32 @@ class TestThirdPartyNoticesSourceControls(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             rel = write_third_party_notices(Path(td), dists, [], locked=dists, interpreter=interp)
             text = (Path(td) / rel).read_text(encoding="utf-8")
-        self.assertIn("- CPython 3.99.1 (PSF-2.0)", text)
-        self.assertIn("- WASI-SDK 99.0 / wasi-libc", text)
-        self.assertIn("- zlib 9.1.0 ", text)
-        self.assertIn("- libxml2 9.4.0 & libxslt 9.5.0 ", text)
-        self.assertIn("- Pillow 9.6.0 built-in PIL._imaging", text)
-        self.assertIn("- pandas 9.10.0 built-in WASI", text)
+
+        header = "Interpreter & Built-in WASI Native Components:"
+        footer = "Bundled Python Distributions:"
+        self.assertIn(header, text)
+        self.assertIn(footer, text)
+        section = text.split(header, 1)[1].split(footer, 1)[0]
+        bullets = [line for line in section.splitlines() if line.startswith("- ")]
+
+        expected_prefixes = (
+            "- CPython 3.99.1 (PSF-2.0)",
+            "- WASI-SDK 99.0 / wasi-libc",
+            "- zlib 9.1.0 ",
+            "- bzip2 9.2.0 ",
+            "- SQLite3 9.3.0 ",
+            "- libjpeg (IJG) 9z ",
+            "- libxml2 9.4.0 & libxslt 9.5.0 ",
+            "- Pillow 9.6.0 built-in PIL._imaging",
+            "- lxml 9.7.0 built-in lxml.etree",
+            "- regex 9.8.0 built-in regex._regex",
+            "- NumPy 9.9.0 built-in WASI",
+            "- pandas 9.10.0 built-in WASI",
+        )
+        self.assertEqual(len(bullets), len(expected_prefixes))
+        for prefix in expected_prefixes:
+            matches = [line for line in bullets if line.startswith(prefix)]
+            self.assertEqual(len(matches), 1, f"expected exactly one notice line starting with {prefix!r}, got {matches!r}")
 
     def test_missing_duplicated_and_wrong_version_source_controls_fail_closed(self) -> None:
         interp = self._synthetic_interpreter()

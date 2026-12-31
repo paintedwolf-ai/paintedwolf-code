@@ -15,7 +15,7 @@ from .app import InstalledApp
 from .desktop_ui import DesktopUI, interactive_window
 from ..installed_input.focus import EntryFocus
 from ..installed_input.protocol import EDITOR_TEXT, NativeInput
-from .records import CaseFailed, CaseUnavailable, retain
+from .records import CaseFailed, CaseUnavailable, require_complete_capture, retain
 from ..campaign.runtime import PROCESS_STREAMS
 from .process import run
 from .workspace_trash import TRASH_CASE, execute_same_and_cross_volume_trash
@@ -402,11 +402,14 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
         error.observations = {**app.observations, **observations, **getattr(error, 'observations', {})}
         error.streams = {**app.streams(), **streams, **getattr(error, 'streams', {})}
         raise
-    if app.observations.get('exit_code') is None or app.observations.get('capture_complete') is not True:
-        raise CaseFailed('owned editor application did not stop cleanly after the installed review')
+    app_streams = require_complete_capture(
+        app,
+        'owned editor application did not stop cleanly after the installed review',
+        require_exit_code=True,
+    )
     observations['fixture_root'] = str(path.parent)
     path.unlink()
     path.parent.rmdir()
     observations['owned_fixture_removed'] = True
     observations.pop('remaining_requirements')
-    return retain(binding, capability, case, root, 'passed', observations, {**app.streams(), **streams})
+    return retain(binding, capability, case, root, 'passed', observations, {**app_streams, **streams})

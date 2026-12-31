@@ -44,6 +44,13 @@ describe("chat content Files pane", () => {
     expectPaneChrome(view.container, "chat");
     expect(view.container.querySelector(".den-files-editor__status-language")?.textContent).toBe(languageLabelForDetectedLanguage("jsonl", ""));
     expect(view.queryByTestId("chat-process-pretty-snapshot")).toBeNull();
+
+    // Load a second page beyond the first 64 rows on demand.
+    fireEvent.click(assertNamedControl(view.getByTestId("files-readonly-goto"), "button"));
+    flush();
+    expect(submitGotoLine("70")).toBe(true);
+    await waitFor(() => expect(get.mock.calls.some((call) => (call[2]?.offset ?? 0) >= 64)).toBe(true));
+    await waitFor(() => expect(view.container.querySelector(".cm-content")?.textContent).toContain('"row":69'));
   });
 
   it("marks a receipt of a running program as a snapshot that refreshes to settled updated rows", async () => {

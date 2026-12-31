@@ -88,7 +88,11 @@ func TestCountCopyBranchesLocatesBindingsAgainstGuard(t *testing.T) {
 		{"{% if load %}{{ load }}, then {% endif %}{{ call }}", "call", CopyBranches{Either: 1}},
 		{"{% if not load %}{{ call }}{% else %}{{ load }} and {{ call }}{% endif %}", "call", CopyBranches{WhenSet: 1, WhenEmpty: 1}},
 		{"{{ load }}{% if other %}{% if load %}{{ load }}{% endif %}{% endif %}", "load", CopyBranches{WhenSet: 1, Either: 1}},
-		{"{% if load %}{% if not load %}{{ load }}{% endif %}{% endif %}", "load", CopyBranches{WhenSet: 1}},
+		{"{% if load %}{% if not load %}{{ load }}{% endif %}{% endif %}", "load", CopyBranches{}},
+		{"{% if not load %}{% if load %}{{ call }}{% else %}{{ call }}{% endif %}{% endif %}", "call", CopyBranches{WhenEmpty: 1}},
+		{"{% if other %}{% if not other %}{{ call }}{% endif %}{% endif %}", "call", CopyBranches{}},
+		{"{% if load %}{% if load %}{{ load }}{% endif %}{% endif %}", "load", CopyBranches{WhenSet: 1}},
+		{"{% if other %}x{% endif %}{% if not other %}{{ call }}{% endif %}", "call", CopyBranches{Either: 1}},
 	}
 	for _, tc := range cases {
 		got, err := CountCopyBranches(tc.source, "load")

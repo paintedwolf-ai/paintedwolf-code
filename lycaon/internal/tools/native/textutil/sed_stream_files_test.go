@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 func TestSedScriptFilesAndBackupDoNotGatherWholeInputs(t *testing.T) {
@@ -12,13 +13,30 @@ func TestSedScriptFilesAndBackupDoNotGatherWholeInputs(t *testing.T) {
 	h.owners.Revisions.Memory = h.memory
 	h.owners.limits["whole_file_bytes"] = 8
 	h.seed("extra", "first\x00\xff\nsecond\nthird\n")
-	h.run("sed -n 'r extra'", "trigger\n").expectOutput(t, "raw script file", "first\x00\xff\nsecond\nthird\n", 0)
+	reached := h.run("sed -n 'r extra'", "trigger\n")
+	reached.expectOutput(t, "raw script file", "first\x00\xff\nsecond\nthird\n", 0)
+	if len(h.pins.executions[reached.execution]) != 1 || h.pins.executions[reached.execution][0].Path != "extra" {
+		t.Fatalf("reached script file pins %+v, want extra", h.pins.executions[reached.execution])
+	}
 	h.run("sed -n 'R extra'", "one\ntwo\nthree\n").expectOutput(t, "record script file", "first\x00\xff\nsecond\nthird\n", 0)
-	// A missing or unselected file is neither opened nor captured.
-	before := len(h.pins.executions)
-	h.run("sed -n 'Q;r missing'", "trigger\n").expectOutput(t, "unreached file", "", 0)
-	if len(h.pins.executions) != before {
-		t.Fatal("unreached script file gained a revision pin")
+	// An unreached r file — whether existing or outside the workspace — is
+	// neither accessed nor pinned until reached.
+	unreached := h.run("sed -n 'Q;r extra'", "trigger\n")
+	unreached.expectOutput(t, "unreached existing file", "", 0)
+	if len(h.pins.executions[unreached.execution]) != 0 {
+		t.Fatalf("unreached existing script file gained revision pins %+v", h.pins.executions[unreached.execution])
+	}
+	unreachedOutside := h.run("sed -n 'Q;r ../outside'", "trigger\n")
+	unreachedOutside.expectOutput(t, "unreached outside file", "", 0)
+	if len(h.pins.executions[unreachedOutside.execution]) != 0 {
+		t.Fatalf("unreached outside script file gained revision pins %+v", h.pins.executions[unreachedOutside.execution])
+	}
+	reachedOutside := h.run("sed -n 'r ../outside'", "trigger\n")
+	if reachedOutside.err == nil || reachedOutside.result.Terminal != toolcontract.ProducerRefused {
+		t.Fatalf("reached outside script file was not refused: result=%+v err=%v", reachedOutside.result, reachedOutside.err)
+	}
+	if len(h.pins.executions[reachedOutside.execution]) != 0 {
+		t.Fatalf("refused outside script file gained revision pins %+v", h.pins.executions[reachedOutside.execution])
 	}
 	h.seed("original", "aaaaaaaaaaaaaaaa\nbbbbbbbbbbbbbbbb\n")
 	h.run("sed -i.bak 's/a/A/g' original", "").expectOutput(t, "streamed original backup", "", 0)

@@ -624,7 +624,7 @@ func marshalStoreLeaseRecord(rec *leaseRecord) ([]byte, error) {
 		packs = append(packs, p)
 	}
 	sort.Strings(packs)
-	return json.Marshal(persistedLeaseRecord{
+	payload, err := json.Marshal(persistedLeaseRecord{
 		FormatVersion: 1,
 		ID:            rec.id,
 		Kind:          rec.kind,
@@ -632,6 +632,13 @@ func marshalStoreLeaseRecord(rec *leaseRecord) ([]byte, error) {
 		OIDs:          oids,
 		Packs:         packs,
 	})
+	if err != nil {
+		return nil, err
+	}
+	if len(payload) > maxPersistedLeaseRecordBytes {
+		return nil, fmt.Errorf("%w: lease record %s exceeds %d bytes (%d)", ErrCorruptObjectStore, rec.id, maxPersistedLeaseRecordBytes, len(payload))
+	}
+	return payload, nil
 }
 
 // sweepAbandonedLeaseStagingAtStartup removes leftover fseffect staging temp

@@ -108,7 +108,7 @@ func checkCopyRestore(t *testing.T, project string, placed, clone bool) {
 			t.Fatalf("capture without %s: %v", part.Name(), err)
 		}
 	}
-	testutil.FailErr(t, "disconnect original", m.SettleBranchRuntime(ctx, b.Root, nil))
+	testutil.FailErr(t, "disconnect original", m.SettleBranchRuntime(ctx, b.Root, nil).Report())
 	restored := t.TempDir()
 	_, err = backup.Stage(ctx, backup.StageOpts{ConfigDir: restored, ArchivePath: archive, SchemaVersion: db.SchemaVersion})
 	testutil.FailErr(t, "stage", err)
@@ -141,92 +141,7 @@ func workerCopyChanges(t *testing.T, state, root string) []workspacebaseline.Cha
 }
 
 func TestCopiedWorkerSurvivesBackupRestoreAndSecondBackup(t *testing.T) {
-	runCase := func(t *testing.T, name string, seedProject func(t *testing.T, project string), editWorker func(t *testing.T, root string), wantCount int, verifyRestored func(t *testing.T, tree string)) {
-		t.Run(name, func(t *testing.T) {
-			ctx := t.Context()
-			project := t.TempDir()
-			seedProject(t, project)
-
-			database := testdbfixture.Open(t, "store.db")
-			state := testbaseline.DataDir(t, database)
-			testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, project)
-			t.Cleanup(func() {
-				_, err := workerplacement.Purge(context.WithoutCancel(ctx), state)
-				testutil.FailErr(t, "remove placement", err)
-			})
-
-			branches := enginepaths.WorkerBranchesRootUnder(state)
-			fs := workspace.Filesystem{CloneFile: func(string, string) (bool, error) { return false, nil }}
-			m := workspace.NewManager(branches, platform.NewSelector(platform.Config{}), fs)
-			b, err := m.CreateWorkerWorkspace(ctx, project, "job")
-			testutil.FailErr(t, "prepare copied worker", err)
-			rel, ok, err := workerplacement.LogicalFromPhysical(state, b.Root)
-			if !ok || err != nil {
-				t.Fatalf("resolve worker %s: %v", b.Root, err)
-			}
-			_, err = database.ExecContext(ctx, `INSERT INTO worker_jobs(id,project_id,agent_type,prompt,brief,workspace_relpath,created_at)
-				VALUES('job',?,'implementer','work','work',?,'2026-01-01T00:00:00Z')`, testdbseed.DefaultProjectID, rel)
-			testutil.FailErr(t, "bind worker", err)
-
-			editWorker(t, b.Root)
-			roots, err := workspace.BranchRootRefs(b.Root)
-			testutil.FailErr(t, "read roots", err)
-			want, supported, err := workspace.BranchTreeChanges(ctx, state, b.Root, roots)
-			if err != nil || !supported || len(want) != wantCount {
-				t.Fatalf("initial changes = %v (supported=%t err=%v), want %d changes", want, supported, err, wantCount)
-			}
-			slices.SortFunc(want, func(a, b workspacebaseline.Change) int { return strings.Compare(a.Path, b.Path) })
-
-			opts := backup.CreateOpts{ConfigDir: state, DBPath: filepath.Join(state, "store.db"), SQLDB: database, AppVersion: "test", SchemaUserVersion: db.SchemaVersion}
-			testutil.FailErr(t, "validate live references", backup.ValidateLiveReferences(ctx, database, state))
-			archive1 := filepath.Join(t.TempDir(), "first.zip")
-			_, err = backup.Create(ctx, opts, archive1)
-			testutil.FailErr(t, "first backup", err)
-
-			testutil.FailErr(t, "disconnect original", m.SettleBranchRuntime(ctx, b.Root, nil))
-			restored := t.TempDir()
-			_, err = backup.Stage(ctx, backup.StageOpts{ConfigDir: restored, ArchivePath: archive1, SchemaVersion: db.SchemaVersion})
-			testutil.FailErr(t, "stage first backup", err)
-			testutil.FailErr(t, "apply first backup", backup.ApplyPending(ctx, restored))
-
-			tree := filepath.Join(restored, filepath.FromSlash(rel))
-			assertWorkerChanges(t, restored, tree, want)
-			if verifyRestored != nil {
-				verifyRestored(t, tree)
-			}
-
-			// Back up the restored state a second time to verify every required copy
-			// directory (including an empty pristine folder) survived restore.
-			restoredDBPath := filepath.Join(restored, "store.db")
-			restoredDB := testdbfixture.OpenPath(t, restoredDBPath)
-			opts2 := backup.CreateOpts{ConfigDir: restored, DBPath: restoredDBPath, SQLDB: restoredDB, AppVersion: "test", SchemaUserVersion: db.SchemaVersion}
-			archive2 := filepath.Join(t.TempDir(), "second.zip")
-			_, err = backup.Create(ctx, opts2, archive2)
-			testutil.FailErr(t, "second backup after restore", err)
-
-			// Exercise pre-upgrade copy and recovery restore on the restored state.
-			plan, err := db.PlanUpgrade(ctx, restoredDB)
-			testutil.FailErr(t, "plan upgrade", err)
-			testutil.FailErr(t, "capture upgrade recovery", backup.CaptureUpgradeRecovery(ctx, opts2, plan, "1.0.1"))
-			_, err = backup.StageLatestUpgradeRecovery(ctx, backup.StageOpts{ConfigDir: restored, DBPath: restoredDBPath, SQLDB: restoredDB, SchemaVersion: db.SchemaVersion})
-			testutil.FailErr(t, "stage upgrade recovery", err)
-			testutil.FailErr(t, "close restored db", restoredDB.Close())
-			testutil.FailErr(t, "apply upgrade recovery", backup.ApplyPending(ctx, restored))
-			assertWorkerChanges(t, restored, tree, want)
-			if verifyRestored != nil {
-				verifyRestored(t, tree)
-			}
-
-			// Removing the unsealed worker tree from the retained list must be refused.
-			stripped := stripRetainedBranchTrees(t, archive1)
-			_, err = backup.Stage(ctx, backup.StageOpts{ConfigDir: t.TempDir(), ArchivePath: stripped, SchemaVersion: db.SchemaVersion})
-			if !errors.Is(err, backup.ErrInvalid) {
-				t.Fatalf("Stage without retained branch tree err = %v, want ErrInvalid", err)
-			}
-		})
-	}
-
-	runCase(t, "relative_parent_symlink",
+	runWorkerCopyCase(t, "relative_parent_symlink",
 		func(t *testing.T, project string) {
 			testutil.FailErr(t, "write target", os.WriteFile(filepath.Join(project, "a.txt"), []byte("base\n"), 0o644))
 			testutil.FailErr(t, "mkdir sub", os.MkdirAll(filepath.Join(project, "sub"), 0o755))
@@ -248,10 +163,17 @@ func TestCopiedWorkerSurvivesBackupRestoreAndSecondBackup(t *testing.T) {
 					t.Errorf("%s symlink target = %q, want ../a.txt", label, target)
 				}
 			}
+			for name, wantBody := range map[string]string{"a.txt": "changed\n", "added.txt": "new\n"} {
+				got, err := os.ReadFile(filepath.Join(tree, name))
+				testutil.FailErr(t, "read restored "+name, err)
+				if string(got) != wantBody {
+					t.Errorf("restored %s = %q, want %q", name, got, wantBody)
+				}
+			}
 		},
 	)
 
-	runCase(t, "empty_project",
+	runWorkerCopyCase(t, "empty_project",
 		func(t *testing.T, _ string) {},
 		func(t *testing.T, root string) {
 			testutil.FailErr(t, "add file in empty project", os.WriteFile(filepath.Join(root, "first.txt"), []byte("created\n"), 0o644))
@@ -263,10 +185,15 @@ func TestCopiedWorkerSurvivesBackupRestoreAndSecondBackup(t *testing.T) {
 			if !info.IsDir() {
 				t.Fatalf("restored pristine is not a directory")
 			}
+			got, err := os.ReadFile(filepath.Join(tree, "first.txt"))
+			testutil.FailErr(t, "read restored first.txt", err)
+			if string(got) != "created\n" {
+				t.Errorf("restored first.txt = %q, want %q", got, "created\n")
+			}
 		},
 	)
 
-	runCase(t, "empty_project_unedited",
+	runWorkerCopyCase(t, "empty_project_unedited",
 		func(t *testing.T, _ string) {},
 		func(t *testing.T, _ string) {},
 		0,
@@ -284,7 +211,7 @@ func TestCopiedWorkerSurvivesBackupRestoreAndSecondBackup(t *testing.T) {
 		},
 	)
 
-	runCase(t, "all_files_deleted",
+	runWorkerCopyCase(t, "all_files_deleted",
 		func(t *testing.T, project string) {
 			testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(project, "only.txt"), []byte("gone\n"), 0o644))
 		},
@@ -300,6 +227,105 @@ func TestCopiedWorkerSurvivesBackupRestoreAndSecondBackup(t *testing.T) {
 			}
 		},
 	)
+}
+
+// runWorkerCopyCase backs up a copied worker, restores it, backs the result up again and
+// restores that from upgrade recovery; the worker keeps its changes each time.
+func runWorkerCopyCase(t *testing.T, name string, seedProject func(t *testing.T, project string), editWorker func(t *testing.T, root string), wantCount int, verifyRestored func(t *testing.T, tree string)) {
+	t.Run(name, func(t *testing.T) {
+		ctx := t.Context()
+		project := t.TempDir()
+		seedProject(t, project)
+
+		database := testdbfixture.Open(t, "store.db")
+		state := testbaseline.DataDir(t, database)
+		testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, project)
+		t.Cleanup(func() {
+			_, err := workerplacement.Purge(context.WithoutCancel(ctx), state)
+			testutil.FailErr(t, "remove placement", err)
+		})
+
+		branches := enginepaths.WorkerBranchesRootUnder(state)
+		fs := workspace.Filesystem{CloneFile: func(string, string) (bool, error) { return false, nil }}
+		m := workspace.NewManager(branches, platform.NewSelector(platform.Config{}), fs)
+		b, err := m.CreateWorkerWorkspace(ctx, project, "job")
+		testutil.FailErr(t, "prepare copied worker", err)
+		rel, ok, err := workerplacement.LogicalFromPhysical(state, b.Root)
+		if !ok || err != nil {
+			t.Fatalf("resolve worker %s: %v", b.Root, err)
+		}
+		_, err = database.ExecContext(ctx, `INSERT INTO worker_jobs(id,project_id,agent_type,prompt,brief,workspace_relpath,created_at)
+			VALUES('job',?,'implementer','work','work',?,'2026-01-01T00:00:00Z')`, testdbseed.DefaultProjectID, rel)
+		testutil.FailErr(t, "bind worker", err)
+
+		editWorker(t, b.Root)
+		roots, err := workspace.BranchRootRefs(b.Root)
+		testutil.FailErr(t, "read roots", err)
+		want, supported, err := workspace.BranchTreeChanges(ctx, state, b.Root, roots)
+		if err != nil || !supported || len(want) != wantCount {
+			t.Fatalf("initial changes = %v (supported=%t err=%v), want %d changes", want, supported, err, wantCount)
+		}
+		slices.SortFunc(want, func(a, b workspacebaseline.Change) int { return strings.Compare(a.Path, b.Path) })
+
+		opts := backup.CreateOpts{ConfigDir: state, DBPath: filepath.Join(state, "store.db"), SQLDB: database, AppVersion: "test", SchemaUserVersion: db.SchemaVersion}
+		testutil.FailErr(t, "validate live references", backup.ValidateLiveReferences(ctx, database, state))
+		archive1 := filepath.Join(t.TempDir(), "first.zip")
+		_, err = backup.Create(ctx, opts, archive1)
+		testutil.FailErr(t, "first backup", err)
+
+		testutil.FailErr(t, "disconnect original", m.SettleBranchRuntime(ctx, b.Root, nil).Report())
+		restored := t.TempDir()
+		_, err = backup.Stage(ctx, backup.StageOpts{ConfigDir: restored, ArchivePath: archive1, SchemaVersion: db.SchemaVersion})
+		testutil.FailErr(t, "stage first backup", err)
+		testutil.FailErr(t, "apply first backup", backup.ApplyPending(ctx, restored))
+
+		tree := filepath.Join(restored, filepath.FromSlash(rel))
+		assertWorkerChanges(t, restored, tree, want)
+		if verifyRestored != nil {
+			verifyRestored(t, tree)
+		}
+
+		// Back up the restored state a second time to verify every required copy
+		// directory (including an empty pristine folder) survived restore.
+		restoredDBPath := filepath.Join(restored, "store.db")
+		restoredDB := testdbfixture.OpenPath(t, restoredDBPath)
+		opts2 := backup.CreateOpts{ConfigDir: restored, DBPath: restoredDBPath, SQLDB: restoredDB, AppVersion: "test", SchemaUserVersion: db.SchemaVersion}
+		archive2 := filepath.Join(t.TempDir(), "second.zip")
+		_, err = backup.Create(ctx, opts2, archive2)
+		testutil.FailErr(t, "second backup after restore", err)
+
+		// Exercise pre-upgrade copy and recovery restore on the restored state.
+		plan, err := db.PlanUpgrade(ctx, restoredDB)
+		testutil.FailErr(t, "plan upgrade", err)
+		testutil.FailErr(t, "capture upgrade recovery", backup.CaptureUpgradeRecovery(ctx, opts2, plan, "1.0.1"))
+		// Mutate the live tree after capture so restore must put back the saved bytes.
+		strayPath := filepath.Join(tree, "post-capture-stray.txt")
+		testutil.FailErr(t, "write stray file", os.WriteFile(strayPath, []byte("stray\n"), 0o644))
+		for _, relFile := range []string{"a.txt", "added.txt", "first.txt"} {
+			p := filepath.Join(tree, relFile)
+			if _, statErr := os.Lstat(p); statErr == nil {
+				testutil.FailErr(t, "corrupt "+relFile, os.WriteFile(p, []byte("corrupted\n"), 0o644))
+			}
+		}
+		_, err = backup.StageLatestUpgradeRecovery(ctx, backup.StageOpts{ConfigDir: restored, DBPath: restoredDBPath, SQLDB: restoredDB, SchemaVersion: db.SchemaVersion})
+		testutil.FailErr(t, "stage upgrade recovery", err)
+		testutil.FailErr(t, "close restored db", restoredDB.Close())
+		testutil.FailErr(t, "apply upgrade recovery", backup.ApplyPending(ctx, restored))
+		if _, statErr := os.Lstat(strayPath); !os.IsNotExist(statErr) {
+			t.Fatalf("post-capture stray file survived recovery restore: %v", statErr)
+		}
+		assertWorkerChanges(t, restored, tree, want)
+		if verifyRestored != nil {
+			verifyRestored(t, tree)
+		}
+
+		// Removing the unsealed worker tree from the retained list must be refused.
+		stripped := stripRetainedBranchTrees(t, archive1)
+		_, err = backup.Stage(ctx, backup.StageOpts{ConfigDir: t.TempDir(), ArchivePath: stripped, SchemaVersion: db.SchemaVersion})
+		if !errors.Is(err, backup.ErrInvalid) {
+			t.Fatalf("Stage without retained branch tree err = %v, want ErrInvalid", err)
+		}
+	})
 }
 
 func assertWorkerChanges(t *testing.T, state, tree string, want []workspacebaseline.Change) {

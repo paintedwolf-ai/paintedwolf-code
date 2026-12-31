@@ -36,12 +36,13 @@ func ReadCopyChanges(ctx context.Context, req ReopenRequest, roots []PreparedRoo
 	}
 	defer func() { err = errors.Join(err, os.RemoveAll(tmp)) }()
 	state, err := NewEagerCopyAdapter().reopenCopy(ReopenRequest{
-		ViewID: "inspection", RuntimeDir: tmp, ParentLayers: req.ParentLayers,
+		ViewID: "inspection", RuntimeDir: tmp, StatManifestPath: req.StatManifestPath, ParentLayers: req.ParentLayers,
 	}, header, records)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { err = errors.Join(err, state.view.Core.ReleaseView()) }()
+	state.capture.readOnly = true
 	if err := state.capture.capture(ctx, state.view); err != nil {
 		return nil, err
 	}

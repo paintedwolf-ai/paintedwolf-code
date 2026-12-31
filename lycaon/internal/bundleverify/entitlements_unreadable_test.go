@@ -23,6 +23,7 @@ func TestCheckEntitlementsReportsUnreadableDisplayAndKeepsNoHardenedRuntimeQuiet
 	machOs := []MachOFacts{{Path: binPath}}
 
 	t.Run("display error reports entitlement unreadable", func(t *testing.T) {
+		t.Parallel()
 		runner := stubRunner{
 			run: func(_ context.Context, _ string, _ ...string) ([]byte, []byte, error) {
 				return nil, nil, errors.New("codesign display failed")
@@ -35,6 +36,7 @@ func TestCheckEntitlementsReportsUnreadableDisplayAndKeepsNoHardenedRuntimeQuiet
 	})
 
 	t.Run("unparseable display flags reports entitlement unreadable", func(t *testing.T) {
+		t.Parallel()
 		runner := stubRunner{
 			run: func(_ context.Context, _ string, _ ...string) ([]byte, []byte, error) {
 				return nil, []byte("Executable=" + binPath + "\nIdentifier=test\n"), nil
@@ -47,6 +49,7 @@ func TestCheckEntitlementsReportsUnreadableDisplayAndKeepsNoHardenedRuntimeQuiet
 	})
 
 	t.Run("readable signature without hardened runtime produces no entitlement finding", func(t *testing.T) {
+		t.Parallel()
 		runner := stubRunner{
 			run: func(_ context.Context, _ string, _ ...string) ([]byte, []byte, error) {
 				return nil, []byte("Executable=" + binPath + "\nCodeDirectory v=20400 size=100 flags=0x0(none)\n"), nil

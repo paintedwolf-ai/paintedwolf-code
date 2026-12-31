@@ -2,6 +2,8 @@ package prompts_test
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -106,8 +108,43 @@ func TestInjectRenderer_RenderWorkerLegStub(t *testing.T) {
 func TestInjectRenderer_MissingTemplateFailClosed(t *testing.T) {
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
 	renderer := prompts.NewInjectRenderer(engine)
+
+	// Render rejects non-structural refs at the allowlist gate before reaching RenderInject.
 	_, err := renderer.Render(context.Background(), "missing-inject", nil)
+	if err == nil || !strings.Contains(err.Error(), "not an allowlisted structural fragment") {
+		t.Fatalf("Render(missing-inject) err = %v, want structural allowlist rejection", err)
+	}
+
+	// RenderWithReader reaches FileTemplateEngine.RenderInject and fails closed when the template is absent.
+	reader, err := prompts.DeclaredReader(nil, prompts.CoordinatorProfileID)
+	testutil.FailErr(t, "DeclaredReader coordinator", err)
+	const ref = "custom-missing-inject"
+	_, err = renderer.RenderWithReader(context.Background(), reader, ref, nil)
 	if err == nil {
-		t.Fatal("expected error for missing template")
+		t.Fatalf("RenderWithReader(%q) succeeded, want missing template error", ref)
+	}
+	if strings.Contains(err.Error(), "not an allowlisted structural fragment") {
+		t.Fatalf("RenderWithReader(%q) failed at structural allowlist instead of RenderInject: %v", ref, err)
+	}
+	if !strings.Contains(err.Error(), "inject/"+ref+".md") {
+		t.Fatalf("RenderWithReader(%q) err = %v, want missing template path inject/%s.md", ref, err, ref)
+	}
+
+	// Staging the exact same ref in an overlay lets RenderWithReader succeed through RenderInject.
+	overlayDir := t.TempDir()
+	injectDir := filepath.Join(overlayDir, "inject")
+	testutil.FailErr(t, "mkdir inject overlay", os.MkdirAll(injectDir, 0o755))
+	testutil.FailErr(t, "write inject overlay", os.WriteFile(
+		filepath.Join(injectDir, ref+".md"),
+		[]byte("custom inject {{ label }}"),
+		0o600,
+	))
+	overlayRenderer := prompts.NewInjectRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{
+		ProjectActive: overlayDir,
+	}))
+	out, err := overlayRenderer.RenderWithReader(context.Background(), reader, ref, map[string]any{"label": "rendered"})
+	testutil.FailErr(t, "RenderWithReader staged overlay", err)
+	if strings.TrimSpace(out) != "custom inject rendered" {
+		t.Fatalf("overlay RenderWithReader(%q) = %q, want %q", ref, out, "custom inject rendered")
 	}
 }

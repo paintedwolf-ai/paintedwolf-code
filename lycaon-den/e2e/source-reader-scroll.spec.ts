@@ -10,7 +10,7 @@ async function saveRetainedFixture(request: APIRequestContext, source: string,
   expect(response.ok(), await response.text()).toBe(true);
   const before = await response.json() as ProjectSourceReadResponse;
   if (!before.sha256) throw new Error("Retained fixture source has no content SHA.");
-  const saved = await request.put(source, { headers: options.headers, data: {
+  const saved = await request.put(source, { headers: options.headers, params: { checkout_target: "project" }, data: {
     ...options.params, operation_id: crypto.randomUUID(), content,
     encoding: "utf-8", base_sha256: before.sha256,
   } satisfies PutProjectSourceRequest });

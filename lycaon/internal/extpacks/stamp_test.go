@@ -113,3 +113,43 @@ func TestActiveRefresherReleasePreservesReplacement(t *testing.T) {
 		t.Fatal("released refresher was invoked")
 	}
 }
+
+func TestDeviceDesiredStampDetectsEqualLengthContentChangeWithPreservedMtime(t *testing.T) {
+	t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
+	path, err := DeviceDesiredPath()
+	testutil.FailErr(t, "device path", err)
+	testutil.FailErr(t, "mkdir", os.MkdirAll(filepath.Dir(path), 0o755))
+
+	initial := []byte("format: 1\ndisabled: [guidance/alpha-one]\n")
+	replacement := []byte("format: 1\ndisabled: [guidance/bravo-two]\n")
+	if len(initial) != len(replacement) {
+		t.Fatalf("fixture lengths differ: %d vs %d", len(initial), len(replacement))
+	}
+	testutil.FailErr(t, "write initial", os.WriteFile(path, initial, 0o600))
+	_, err = ApplyCatalog(t.Context(), nil, nil)
+	testutil.FailErr(t, "apply", err)
+
+	fi, err := os.Stat(path)
+	testutil.FailErr(t, "stat initial", err)
+	modTime := fi.ModTime()
+	stampBefore := DeviceDesiredStamp()
+
+	// Identical rewrite must keep the same stamp and not mark the catalog stale.
+	testutil.FailErr(t, "identical rewrite", os.WriteFile(path, initial, 0o600))
+	if got := DeviceDesiredStamp(); got != stampBefore {
+		t.Fatalf("identical rewrite changed stamp: %q -> %q", stampBefore, got)
+	}
+	if ActiveIsStale() {
+		t.Fatal("identical rewrite marked active catalog stale")
+	}
+
+	// Equal-length different content with preserved mtime must change the stamp and mark stale.
+	testutil.FailErr(t, "different rewrite", os.WriteFile(path, replacement, 0o600))
+	testutil.FailErr(t, "preserve mtime", os.Chtimes(path, modTime, modTime))
+	if got := DeviceDesiredStamp(); got == stampBefore {
+		t.Fatalf("equal-length content change with preserved mtime kept stamp %q", got)
+	}
+	if !ActiveIsStale() {
+		t.Fatal("equal-length content change with preserved mtime did not mark active catalog stale")
+	}
+}

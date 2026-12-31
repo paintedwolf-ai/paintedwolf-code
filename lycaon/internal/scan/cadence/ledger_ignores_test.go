@@ -2,6 +2,7 @@ package cadence
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/projectignore"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 
@@ -129,6 +131,49 @@ func TestLedgerAppliesAnIgnoreFileEditedOutsideTheHost(t *testing.T) {
 	testutil.FailErr(t, "read ledger", err)
 	if page.Entries[0].State != api.FindingLedgerIgnored {
 		t.Fatalf("state after a hand edit = %q, want ignored", page.Entries[0].State)
+	}
+}
+
+// beforeTxDatabase runs a step of another writer just before a transaction opens.
+type beforeTxDatabase struct {
+	db.Handle
+	before func()
+}
+
+func (d *beforeTxDatabase) BeginTx(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, error) {
+	if step := d.before; step != nil {
+		d.before = nil
+		step()
+	}
+	return d.Handle.BeginTx(ctx, opts)
+}
+
+func TestIgnoreAppliesToAFindingRecordedDuringTheSync(t *testing.T) {
+	root := ledgerRoot(t)
+	store := ledgerFixture(t, root, "sast", "execution-1")
+	early := findingstest.Finding("rule-early", api.FindingLevelHigh, "early", "a.go", 1)
+	late := findingstest.Finding("rule-late", api.FindingLevelHigh, "late", "a.go", 2)
+	scan := ledgerScan(t, store, "scan-1", root, "sast", api.ScanTargetPaths, api.ScanCoverageComplete, early, late)
+	scan.ExecutionFingerprint = "execution-1"
+	record := func(finding api.SecurityFinding) {
+		testutil.FailErr(t, "record "+finding.RuleID, store.Findings.RecordFindingEvents(
+			t.Context(), &scan, []api.SecurityFinding{finding}, nil, time.Now().UTC()))
+	}
+	record(early)
+	path := projectignore.Path(root)
+	testutil.FailErr(t, "mark ignore overlay format", settingsoverlay.EnsureCurrentFormat(root))
+	testutil.FailErr(t, "overlay dir", os.MkdirAll(filepath.Dir(path), 0o755))
+	testutil.FailErr(t, "write ignore file", os.WriteFile(path, []byte(
+		"version: 1\nfindings:\n  - kind: sast\n    reason: accepted\n"), 0o644))
+
+	ignores := scanbase.NewSQLStore(&beforeTxDatabase{Handle: store.DB(), before: func() { record(late) }}).Ignores
+	for range 2 {
+		_, err := ignores.SyncIgnores(t.Context(), root, []string{root})
+		testutil.FailErr(t, "sync ignores", err)
+	}
+	states := ledgerStates(t, store, root)
+	if states["rule-early"] != api.FindingLedgerIgnored || states["rule-late"] != api.FindingLedgerIgnored {
+		t.Fatalf("states = %v, want both findings ignored", states)
 	}
 }
 

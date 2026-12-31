@@ -8,22 +8,15 @@ import (
 	"testing"
 
 	"github.com/fsnotify/fsevents"
-	"github.com/lycaon/lycaon/internal/coordinator/anchor"
-	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/invocation"
-	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
-	anchortestsetup "github.com/lycaon/lycaon/internal/testsetup/anchor"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// A check that passes on unchanged source ends the reminder about its earlier
-// failure, also when macOS reports an old change between the two runs.
-func TestLateReportDoesNotKeepAPassedCheckReminder(t *testing.T) {
-	anchortestsetup.Install()
-	t.Cleanup(func() { anchor.SetDefaultRegistry(nil) })
+// Check results belong to a source revision. A late macOS report of a change
+// from before the watch must not age them; a report of a new change must.
+func TestLateReportKeepsTheSourceRevision(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "resolve root", err)
 	source := filepath.Join(root, "main.go")
@@ -31,27 +24,18 @@ func TestLateReportDoesNotKeepAPassedCheckReminder(t *testing.T) {
 	repochangetest.Settle(t, root)
 	repochangetest.Watch(t, root)
 
-	check := func(call, verdict string) api.Message {
-		revision, rootDigest := invocation.SourceRevisionForRoot(root)
-		return api.Message{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{
-			Tool: "verify", ToolCallID: call, AssistantMessageID: "batch-" + call,
-			ToolArgs: map[string]any{"command": "project-check", "cwd": "."},
-			Invocation: &api.InvocationReceipt{
-				ID: "receipt-" + call, Tool: "verify", ToolCallID: call, ArgsDigest: "digest-" + call,
-				Status: api.InvocationStatusCompleted, Invoked: true,
-				SourceVerdict: verdict, SourceRevision: revision, SourceRootDigest: rootDigest,
-			},
-		}}
-	}
-	reminder := func(history ...api.Message) string {
-		return inject.RenderExecutionStateMessage(t.Context(), promptstest.InjectRenderer(t), "session", history, "project-check").Content
-	}
-	failed := check("failed", api.SourceVerdictFailed)
-	if reminder(failed) == "" {
-		t.Fatal("the failed check left no reminder")
+	checked, _ := invocation.SourceRevisionForRoot(root)
+	if checked == "" {
+		t.Fatal("the watched root has no source revision")
 	}
 	repochange.DeliverNativeForTest(t, root, fsevents.Event{Path: source, Flags: fsevents.ItemIsFile | fsevents.ItemCreated})
-	if reminder(failed, check("passed", api.SourceVerdictPassed)) != "" {
-		t.Fatal("the reminder stayed after the check passed")
+	if got, _ := invocation.SourceRevisionForRoot(root); got != checked {
+		t.Fatalf("revision after a late report = %q, want %q", got, checked)
+	}
+
+	testutil.FailErr(t, "change source", os.WriteFile(source, []byte("package main\n\nfunc main() {}\n"), 0o600))
+	repochange.DeliverNativeForTest(t, root, fsevents.Event{Path: source, Flags: fsevents.ItemIsFile | fsevents.ItemModified})
+	if got, _ := invocation.SourceRevisionForRoot(root); got == checked {
+		t.Fatal("a report of a new change kept the source revision")
 	}
 }

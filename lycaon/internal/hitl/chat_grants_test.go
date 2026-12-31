@@ -172,9 +172,14 @@ func TestDayRungKeepsItsDeadlineAcrossRestart(t *testing.T) {
 	})
 	testutil.FailErr(t, "RequestCheckpoint", err)
 	mgr.Authority.SetApprovalAuthorityInstaller(noopApprovalInstaller{})
-	approvedAt := time.Now()
 	_, err = mgr.Authority.ResolveApprovalOption(ctx, sessionID, resp.CheckpointID, "day")
 	testutil.FailErr(t, "ResolveApprovalOption", err)
+
+	// Simulate 6 hours having elapsed before restart so TTL rebasing is exercised.
+	const wantRemaining = 18 * time.Hour
+	shiftedExpiry := time.Now().UTC().Add(wantRemaining).Format(time.RFC3339Nano)
+	_, err = sqlDB.ExecContext(ctx, `UPDATE chat_grants SET expires_at = ? WHERE id = ?`, shiftedExpiry, day.ID)
+	testutil.FailErr(t, "shift chat grant expiry", err)
 
 	restarted := &recordingInstaller{}
 	mgr.Authority.SetApprovalAuthorityInstaller(restarted)
@@ -184,8 +189,19 @@ func TestDayRungKeepsItsDeadlineAcrossRestart(t *testing.T) {
 	}
 	restored := restarted.installed[0].Authority[0].Grant
 	remaining := time.Duration(restored.TTLSeconds) * time.Second
-	if remaining <= 0 || remaining > time.Until(approvedAt.Add(hitl.DayRungTTLSeconds*time.Second))+2*time.Second {
-		t.Fatalf("restored day grant has %s left, want the remainder of its original day", remaining)
+	if remaining < wantRemaining-30*time.Second || remaining > wantRemaining+30*time.Second {
+		t.Fatalf("restored day grant has %s left, want ~%s after 6h elapsed", remaining, wantRemaining)
+	}
+
+	// Once the deadline passes, restart must not restore the grant.
+	pastExpiry := time.Now().UTC().Add(-time.Minute).Format(time.RFC3339Nano)
+	_, err = sqlDB.ExecContext(ctx, `UPDATE chat_grants SET expires_at = ? WHERE id = ?`, pastExpiry, day.ID)
+	testutil.FailErr(t, "expire chat grant", err)
+	expired := &recordingInstaller{}
+	mgr.Authority.SetApprovalAuthorityInstaller(expired)
+	testutil.FailErr(t, "RestoreChatGrants after expiry", mgr.Authority.RestoreChatGrants(ctx))
+	if len(expired.installed) != 0 {
+		t.Fatalf("expired day grant was restored: %+v", expired.installed)
 	}
 }
 

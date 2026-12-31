@@ -56,7 +56,7 @@ func (o *output) literal(in *input, p []byte, offset int64) error {
 	}
 	if o.mappings == nil || in.pin == nil {
 		if o.mappings != nil && in.stdin {
-			o.projection.Copied(offset, outStart, int64(written))
+			o.projection.CopiedLine(offset, outStart, int64(written), o.printedLine)
 		}
 		o.printedLine = 0
 		return writeErr

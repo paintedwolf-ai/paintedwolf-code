@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"testing"
 
 	"github.com/google/uuid"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -80,7 +81,12 @@ func (c *corpusRecorder) corpus(events []wire.EventEnvelope) openapi.HostCorpus 
 	}
 	seen := map[string]bool{}
 	for i, env := range events {
-		variant := string(env.Topic) + " " + strings.Join(slices.Sorted(maps.Keys(jsonShape(env.Data))), ",")
+		shape := jsonShape(env.Data)
+		parts := make([]string, 0, len(shape))
+		for _, path := range slices.Sorted(maps.Keys(shape)) {
+			parts = append(parts, path+"="+shape[path])
+		}
+		variant := string(env.Topic) + " " + strings.Join(parts, ",")
 		boundary := i == start || i == end
 		folded := env.Topic == wire.EventTopicMessage && env.Scope.SessionID == first.session && i > start && i <= end
 		if boundary || folded || !seen[variant] {
@@ -191,7 +197,7 @@ func exchangeShapes(c openapi.HostCorpus) map[string]map[string]string {
 		if out[key] == nil {
 			out[key] = map[string]string{}
 		}
-		maps.Copy(out[key], jsonShape(ex.Body))
+		mergeShape(out[key], jsonShape(ex.Body))
 	}
 	return out
 }
@@ -204,9 +210,32 @@ func eventShapes(envelopes []wire.EventEnvelope) map[string]map[string]string {
 		if out[key] == nil {
 			out[key] = map[string]string{}
 		}
-		maps.Copy(out[key], jsonShape(env.Data))
+		mergeShape(out[key], jsonShape(env.Data))
 	}
 	return out
+}
+
+func mergeShape(dst, src map[string]string) {
+	for path, entry := range src {
+		for _, kind := range strings.Split(entry, "|") {
+			if kind == "" {
+				continue
+			}
+			addKind(dst, path, kind)
+		}
+	}
+}
+
+func addKind(shape map[string]string, path, kind string) {
+	var kinds []string
+	if shape[path] != "" {
+		kinds = strings.Split(shape[path], "|")
+	}
+	if !slices.Contains(kinds, kind) {
+		kinds = append(kinds, kind)
+		sort.Strings(kinds)
+	}
+	shape[path] = strings.Join(kinds, "|")
 }
 
 // jsonShape maps every JSON path in raw to the kinds of value found there.
@@ -249,15 +278,7 @@ func addShape(shape map[string]string, path string, value any) {
 	case bool:
 		kind = "boolean"
 	}
-	kinds := strings.Split(shape[path], "|")
-	if shape[path] == "" {
-		kinds = nil
-	}
-	if !slices.Contains(kinds, kind) {
-		kinds = append(kinds, kind)
-		sort.Strings(kinds)
-	}
-	shape[path] = strings.Join(kinds, "|")
+	addKind(shape, path, kind)
 }
 
 // firstShapeDifference names the first path both recordings carry whose
@@ -283,4 +304,61 @@ func valueKinds(entry string) []string {
 		}
 	}
 	return kinds
+}
+
+func TestCorpusShapeDiffPreservesNonnullKindsAcrossVariants(t *testing.T) {
+	t.Parallel()
+	makeCorpus := func(exchangeBodies []string, eventPayloads []string) openapi.HostCorpus {
+		var c openapi.HostCorpus
+		for _, body := range exchangeBodies {
+			c.Exchanges = append(c.Exchanges, openapi.CorpusExchange{
+				Operation: "getSessionBootstrap",
+				Status:    200,
+				Body:      json.RawMessage(body),
+			})
+		}
+		for _, data := range eventPayloads {
+			c.Events = append(c.Events, wire.EventEnvelope{
+				Topic: wire.EventTopicProject,
+				Data:  json.RawMessage(data),
+			})
+		}
+		return c
+	}
+
+	// Nonnull kind followed by null (and reversed order) must keep the nonnull kind
+	// and detect incompatible nonnull kind changes on both exchanges and events.
+	for _, tc := range []struct {
+		name      string
+		committed openapi.HostCorpus
+		observed  openapi.HostCorpus
+		wantDiffs int
+	}{
+		{
+			name:      "nonnull then null detects kind change",
+			committed: makeCorpus([]string{`{"x":"abc"}`, `{"x":null}`}, []string{`{"x":"abc"}`, `{"x":null}`}),
+			observed:  makeCorpus([]string{`{"x":42}`, `{"x":null}`}, []string{`{"x":42}`, `{"x":null}`}),
+			wantDiffs: 2,
+		},
+		{
+			name:      "null then nonnull detects kind change",
+			committed: makeCorpus([]string{`{"x":null}`, `{"x":"abc"}`}, []string{`{"x":null}`, `{"x":"abc"}`}),
+			observed:  makeCorpus([]string{`{"x":null}`, `{"x":42}`}, []string{`{"x":null}`, `{"x":42}`}),
+			wantDiffs: 2,
+		},
+		{
+			name:      "reversed order with same nonnull kind and optional omission has no diff",
+			committed: makeCorpus([]string{`{"x":"abc","opt":"v"}`, `{"x":null}`}, []string{`{"x":"abc","opt":"v"}`, `{"x":null}`}),
+			observed:  makeCorpus([]string{`{"x":null}`, `{"x":"def"}`}, []string{`{"x":null}`, `{"x":"def"}`}),
+			wantDiffs: 0,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			diffs := corpusShapeDiff(tc.committed, tc.observed)
+			if len(diffs) != tc.wantDiffs {
+				t.Fatalf("corpusShapeDiff() = %+v, want %d diffs", diffs, tc.wantDiffs)
+			}
+		})
+	}
 }

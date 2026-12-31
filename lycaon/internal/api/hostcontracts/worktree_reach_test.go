@@ -61,7 +61,7 @@ func TestWorktreeReach_realProductWorkflow(t *testing.T) {
 		BaseSHA256:  source.SHA256,
 	})
 	testutil.FailErr(t, "marshal source write", err)
-	req = contractfixture.NewAuthedRequest(http.MethodPut, "/v1/projects/"+projectID+"/source?session_id="+sess.ID, bytes.NewReader(writeBody))
+	req = contractfixture.NewAuthedRequest(http.MethodPut, "/v1/projects/"+projectID+"/source?session_id="+sess.ID+"&worktree_id="+binding.WorktreeID, bytes.NewReader(writeBody))
 	req.Header.Set("Content-Type", "application/json")
 	w = httptest.NewRecorder()
 	srv.ServeHTTP(w, req)

@@ -166,10 +166,19 @@ func TestClarifyThenImplementTemplateOverridesPlanStub(t *testing.T) {
 	if !ok {
 		t.Fatal("missing clarify-then-implement-template")
 	}
-	if !strings.Contains(tpl.ManifestRaw, "id: research") {
-		t.Fatalf("template manifest = %s", tpl.ManifestRaw)
+	const question = "REST or GraphQL?"
+	expanded, err := tpl.Expand(map[string]any{"workflow_id": "clarify-first", "question": question})
+	testutil.FailErr(t, "expand template", err)
+	manifest, err := workflowdef.ParseManifestYAML(expanded)
+	testutil.FailErr(t, "parse expanded manifest", err)
+	if research, ok := manifest.PhaseByID("research"); !ok || research.Next != "clarify" {
+		t.Fatalf("research phase = %+v (ok=%v), want it to lead to clarify", research, ok)
 	}
-	if !strings.Contains(tpl.ManifestRaw, "user_feedback_received:clarify") {
-		t.Fatal("template gate must reference clarify phase id")
+	clarify, ok := manifest.PhaseByID("clarify")
+	if !ok || clarify.CompleteWhen != "user_feedback_received:clarify" || clarify.Next != "build" {
+		t.Fatalf("clarify phase = %+v (ok=%v), want it to wait for the answer before build", clarify, ok)
+	}
+	if ask := clarify.OnEnter.RequestUserFeedback; ask == nil || ask.Prompt != question {
+		t.Fatalf("clarify asks %+v, want %q", ask, question)
 	}
 }

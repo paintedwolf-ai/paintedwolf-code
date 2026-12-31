@@ -125,5 +125,8 @@ func (m *Journal) Finish(
 	); err != nil {
 		return fmt.Errorf("%w: %w", store.ErrSettlementPending, err)
 	}
+	if m.lifetime != nil {
+		m.lifetime.ClearUserStopped(execution.Turn.SessionID)
+	}
 	return nil
 }

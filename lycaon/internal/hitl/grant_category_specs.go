@@ -187,10 +187,3 @@ func ApprovalGrantCategorySpecFor(category ApprovalGrantCategory) (ApprovalGrant
 	spec, ok := approvalGrantCategoryIndex[category]
 	return spec, ok
 }
-
-// AllApprovalGrantCategorySpecs returns a copy of every declared category spec.
-func AllApprovalGrantCategorySpecs() []ApprovalGrantCategorySpec {
-	out := make([]ApprovalGrantCategorySpec, len(approvalGrantCategoryRegistry))
-	copy(out, approvalGrantCategoryRegistry)
-	return out
-}

@@ -19,6 +19,7 @@ export async function applySessionTranscriptSnapshot(
   projectDir: string,
   transcript: SessionTranscriptPage,
   projects: readonly Project[],
+  shouldApply?: () => boolean,
 ): Promise<void> {
   const epoch = appStore.state.sessionViewEpoch;
   const workflowEpoch = appStore.state.workflowEventEpoch;
@@ -44,6 +45,7 @@ export async function applySessionTranscriptSnapshot(
   );
   if (
     !isSameBackend() ||
+    (shouldApply && !shouldApply()) ||
     appStore.state.currentSession?.id?.trim() !== sessionId.trim() ||
     appStore.state.sessionViewEpoch !== epoch
   ) {

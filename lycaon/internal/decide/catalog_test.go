@@ -98,6 +98,7 @@ func TestParseCatalogRejectsNonFiniteWeightAndDurationOverflow(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			if _, err := ParseCatalog([]byte(tc.yaml)); err == nil {
 				t.Fatalf("%s accepted without error", tc.name)
 			}

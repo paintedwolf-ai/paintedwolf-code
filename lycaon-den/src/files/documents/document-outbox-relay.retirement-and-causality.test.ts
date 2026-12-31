@@ -158,6 +158,10 @@ describe("document outbox relay ownership and retirement", () => {
     expect(retireSpy).toHaveBeenCalledTimes(1);
     expect((await outbox.read(host.wire.id)).length).toBeGreaterThanOrEqual(2);
 
+    // Immediate retry with the same client respects backoff and does not re-attempt yet.
+    await relayDocumentOutbox(host.wire.project_id, failingClient, () => false, outbox, () => false);
+    expect(retireSpy).toHaveBeenCalledTimes(1);
+
     // After backoff expires (using a new client instance to bypass backoff cleanly), retry runs:
     const retryClient = stubClient({
       createEditorDocumentSnapshot: vi.fn(async () => {

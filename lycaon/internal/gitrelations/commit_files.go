@@ -20,6 +20,9 @@ func (r *Reader) CommitFiles(ctx context.Context, req recordrelations.Request) (
 	if !r.matchesRootFilter(req) {
 		return nil, nil, nil
 	}
+	if r.cfg.ViewUnavailable {
+		return nil, []recordrelations.Incomplete{r.gap(recordrelations.ReasonLedgerUnavailable)}, nil
+	}
 	state, repo, subPrefix := r.discover()
 	if state == gitstate.RepoAbsent {
 		return nil, nil, nil
@@ -344,7 +347,10 @@ func parseNumstatZ(raw []byte) (map[string]numstatEntry, bool) {
 		if len(parts) < 3 {
 			return nil, true
 		}
-		entry := parseNumstatCounts(parts[0], parts[1])
+		entry, ok := parseNumstatCounts(parts[0], parts[1])
+		if !ok {
+			return nil, true
+		}
 		if parts[2] == "" {
 			if i+2 >= len(tokens) {
 				return nil, true
@@ -360,14 +366,14 @@ func parseNumstatZ(raw []byte) (map[string]numstatEntry, bool) {
 	return out, false
 }
 
-func parseNumstatCounts(addedStr, deletedStr string) numstatEntry {
+func parseNumstatCounts(addedStr, deletedStr string) (numstatEntry, bool) {
 	if addedStr == "-" || deletedStr == "-" {
-		return numstatEntry{binary: true}
+		return numstatEntry{binary: true}, true
 	}
 	added, errA := strconv.ParseInt(addedStr, 10, 64)
 	deleted, errD := strconv.ParseInt(deletedStr, 10, 64)
-	if errA != nil || errD != nil {
-		return numstatEntry{binary: true}
+	if errA != nil || errD != nil || added < 0 || deleted < 0 {
+		return numstatEntry{}, false
 	}
-	return numstatEntry{added: added, deleted: deleted}
+	return numstatEntry{added: added, deleted: deleted}, true
 }

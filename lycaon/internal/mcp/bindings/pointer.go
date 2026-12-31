@@ -89,21 +89,11 @@ func rawAsString(raw any) (string, bool) {
 }
 
 func rawAsInt(raw any) (int64, bool) {
-	switch v := raw.(type) {
-	case float64:
-		if v != float64(int64(v)) {
-			return 0, false
-		}
-		return int64(v), true
-	case int:
-		return int64(v), true
-	case int64:
-		return v, true
-	case json.Number:
-		return parseJSONWholeInt64(v.String())
-	default:
+	n, ok := raw.(json.Number)
+	if !ok {
 		return 0, false
 	}
+	return parseJSONWholeInt64(n.String())
 }
 
 func parseJSONWholeInt64(raw string) (int64, bool) {
