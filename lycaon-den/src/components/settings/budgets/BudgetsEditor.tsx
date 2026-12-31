@@ -48,13 +48,14 @@ export function BudgetsEditor(props: Props) {
     save: async () => {
       const body = draftState.beginSave();
       props.settingsStore.actions.setError(undefined);
+      const answer = props.settingsStore.capture();
       await writer.run({
         setting: "Spend limits",
         write: ({ client: c }) => c.updateLimitsSettings(body),
         onSuccess: (updated) => {
           // Acknowledging alone would briefly render the stale host value.
           draftState.acknowledge(body);
-          props.settingsStore.actions.setLimits(updated);
+          answer.setLimits(updated);
         },
         onFinally: () => {
           draftState.finishSave();

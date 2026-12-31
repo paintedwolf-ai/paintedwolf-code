@@ -12,10 +12,11 @@ import { storedSettingsScope } from "./settings-scope.ts";
 
 type Command = { command: string };
 
-const stored = (projectId: string, command: string, revision = `${command}-rev`): StoredSettings<Command> => ({
+const stored = (projectId: string, command: string, revision = `${command}-rev`, read = 0): StoredSettings<Command> => ({
   scope: storedSettingsScope(projectId),
   value: { command },
   revision,
+  read,
 });
 
 function draftFixture(
@@ -256,6 +257,18 @@ describe("settings drafts", () => {
     expect(f.saves).toHaveLength(2);
   });
 
+  it("takes a value read anew after a save even when it equals the one from before the save", async () => {
+    const f = draftFixture(stored("a", "A"));
+    f.type("B");
+    await vi.advanceTimersByTimeAsync(400);
+    // The answer of a replaced connection never reaches the store, which still holds A.
+    await f.saves[0]!.reply({ status: "saved", value: { command: "B" }, revision: "B-rev" });
+    f.host(stored("a", "A"));
+    expect(f.text()).toBe("B");
+    f.host(stored("a", "A", "A-rev", 1));
+    expect(f.text()).toBe("A");
+  });
+
   it("withdraws the choice when the host returns to the value the text was made on", async () => {
     const f = draftFixture(stored("a", "A"));
     f.type("mine");
@@ -281,7 +294,7 @@ describe("settings drafts", () => {
       onTestFinished(dispose);
       return createSettingsDraft<ModelPolicy>({
         scope: () => scope,
-        stored: () => ({ scope, value: policy("c1", "l1") }),
+        stored: () => ({ scope, value: policy("c1", "l1"), read: 0 }),
         changed: hasAssignmentChanges,
         rebase: rebaseAssignments,
         save: ({ value, baseline }) => new Promise((resolve) => {

@@ -108,6 +108,7 @@ export function ModelsEditor(props: Props) {
     let failure: unknown;
     const onScreen = () => writer.isMounted() && draftState.isActive(scope);
     if (onScreen()) props.settingsStore.actions.setError(undefined);
+    const answer = props.settingsStore.capture();
     const updated = await writer.run({
       setting: settingNameForScope("Model policy", scope, props.projects.state.projects),
       write: ({ client }) => client.updateModelPolicySettings(patch, scope.projectId),
@@ -115,7 +116,7 @@ export function ModelsEditor(props: Props) {
       isCancelled: () => shownByCaller && onScreen(),
       onSuccess: (policy) => {
         if (draftState.isActive(scope) || storeHolds(scope)) {
-          props.settingsStore.actions.setModelPolicy(policy, scope.projectId);
+          answer.setModelPolicy(policy, scope.projectId);
         }
       },
       onError: (error) => { failure = error; },
@@ -129,7 +130,7 @@ export function ModelsEditor(props: Props) {
     stored: () => {
       const scope = projectScope();
       const policy = storedPolicy();
-      return scope && policy ? { scope, value: policy } : undefined;
+      return scope && policy ? { scope, value: policy, read: props.settingsStore.state.reads?.modelPolicy ?? 0 } : undefined;
     },
     changed: hasAssignmentChanges,
     rebase: rebaseAssignments,

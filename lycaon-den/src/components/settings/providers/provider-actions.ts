@@ -482,7 +482,8 @@ export function createProviderActions(options: ProviderActionsOptions) {
             const refreshed = list.providers.find((p) => p.id === provider.id);
             if (refreshed) {
               catalogVersion += 1;
-              settingsStore().actions.setProviders({
+              // One row is no read of the list, so it does not outdate another row's refresh.
+              settingsStore().capture().setProviders({
                 providers: providers().map((p) => (p.id === refreshed.id ? refreshed : p)),
               });
             }
@@ -508,11 +509,12 @@ export function createProviderActions(options: ProviderActionsOptions) {
       testMessage: undefined,
       refreshFailure: undefined,
     });
+    const answer = settingsStore().capture();
     try {
       const updated = await startClient.refreshProviderModels(provider.id);
       if (validationVersions.get(provider.id) !== version || !sameClient(client(), startClient)) return;
       catalogVersion += 1;
-      settingsStore().actions.setProviders({
+      answer.setProviders({
         providers: providers().map((p) => (p.id === updated.id ? updated : p)),
       });
       patchCard(provider.id, {

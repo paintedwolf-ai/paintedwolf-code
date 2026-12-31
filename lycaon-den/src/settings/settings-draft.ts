@@ -7,6 +7,8 @@ export type StoredSettings<T> = {
   scope: ResolvedSettingsScope;
   value: T;
   revision?: string;
+  /** Counts the host reads of this setting, so an equal value read anew is known as new. */
+  read: number;
 };
 
 export type SettingsSaveRequest<T> = {
@@ -42,6 +44,9 @@ type Options<T> = {
 /** A host value as compared and stored: its JSON and the revision it came with. */
 type Snapshot = { readonly json: string; readonly revision: string | undefined };
 
+/** A snapshot as the store holds it. */
+type StoredSnapshot = Snapshot & { readonly read: number };
+
 type ScopeDraft<T> = {
   readonly scope: ResolvedSettingsScope;
   readonly key: string;
@@ -55,9 +60,9 @@ type ScopeDraft<T> = {
   /** A newer revision stored elsewhere under this text; only the person decides between them. */
   foreign: Snapshot | undefined;
   /** The stored value that arrived last. While a save runs it only waits here. */
-  latest: Snapshot;
-  /** What was stored when the last answered save started; the answer is newer. */
-  obsolete: Snapshot | undefined;
+  latest: StoredSnapshot;
+  /** What was stored when the last answered save started; the answer is newer until the host is read again. */
+  obsolete: StoredSnapshot | undefined;
   running: Promise<unknown> | undefined;
   readonly scheduler: CoalescedAsyncScheduler;
 };
@@ -78,6 +83,8 @@ export function createSettingsDraft<T>(options: Options<T>) {
   const parse = (json: string) => JSON.parse(json) as T;
   const sameSnapshot = (a: Snapshot | undefined, b: Snapshot) =>
     a?.json === b.json && a.revision === b.revision;
+  const sameStored = (a: StoredSnapshot | undefined, b: StoredSnapshot) =>
+    a?.read === b.read && sameSnapshot(a, b);
   const edited = (draft: ScopeDraft<T>) => JSON.stringify(draft.value) !== draft.base.json;
   const needsSave = (draft: ScopeDraft<T>) =>
     !draft.held && !draft.foreign && edited(draft) &&
@@ -168,7 +175,7 @@ export function createSettingsDraft<T>(options: Options<T>) {
     const finish = (outcome?: SettingsSaveOutcome<T>) => {
       draft.running = undefined;
       if (outcome) settle(draft, sent, outcome);
-      if (!sameSnapshot(storedAtStart, draft.latest)) {
+      if (!sameStored(storedAtStart, draft.latest)) {
         draft.obsolete = undefined;
         advance(draft, draft.latest);
       } else if (outcome && outcome.status !== "failed") {
@@ -199,7 +206,7 @@ export function createSettingsDraft<T>(options: Options<T>) {
 
   const receive = (stored: StoredSettings<T>) => {
     const key = settingsScopeKey(stored.scope);
-    const next: Snapshot = { json: JSON.stringify(stored.value), revision: stored.revision };
+    const next: StoredSnapshot = { json: JSON.stringify(stored.value), revision: stored.revision, read: stored.read };
     const draft = drafts.get(key);
     if (!draft) {
       const created: ScopeDraft<T> = {
@@ -222,7 +229,7 @@ export function createSettingsDraft<T>(options: Options<T>) {
     draft.latest = next;
     if (draft.running) return;
     // The store can still hold what it held before the host answered the last save.
-    if (sameSnapshot(draft.obsolete, next)) return;
+    if (sameStored(draft.obsolete, next)) return;
     draft.obsolete = undefined;
     if (!advance(draft, next)) return;
     publish();

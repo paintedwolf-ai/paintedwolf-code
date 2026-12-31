@@ -72,12 +72,13 @@ export function ApprovalsPanel(props: Props) {
   const applyPatch = async (patch: UpdateApprovalsSettingsRequest) => {
     setBusy(true);
     props.settingsStore.actions.setError(undefined);
+    const answer = props.settingsStore.capture();
     await writer.run({
       setting: "Approvals policy",
       write: ({ client: c, projectId }) =>
         c.updateApprovalsSettings(patch, typeof projectId === "string" ? projectId : undefined),
       onSuccess: (updated) => {
-        props.settingsStore.actions.setApprovals(updated);
+        answer.setApprovals(updated);
       },
       onFinally: () => {
         setBusy(false);
