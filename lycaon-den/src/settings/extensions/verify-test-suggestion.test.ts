@@ -318,7 +318,10 @@ describe("createVerifyTestSuggestion", () => {
         await expect(suggestion.accept()).rejects.toThrow("permission denied");
         const projectANotices = noticeStore.index().get(noticeScopeKey(projectScope("a"))) ?? [];
         expect(projectANotices).toHaveLength(1);
-        expect(projectANotices[0]?.code).toBe("verify_test_suggestion_failed");
+        expect(projectANotices[0]).toMatchObject({
+          code: "verify_test_suggestion_failed",
+          count: 1,
+        });
         expect(projectANotices[0]?.message).toContain("permission denied");
 
         // Switch from "a" to "b" while a write for "a" is in flight; when "a" rejects,
@@ -330,7 +333,12 @@ describe("createVerifyTestSuggestion", () => {
         await expect(pendingStale).rejects.toThrow("stale failure");
 
         expect(noticeStore.index().get(noticeScopeKey(projectScope("b"))) ?? []).toHaveLength(0);
-        expect(noticeStore.index().get(noticeScopeKey(projectScope("a"))) ?? []).toHaveLength(1);
+        const noticesAfterStale = noticeStore.index().get(noticeScopeKey(projectScope("a"))) ?? [];
+        expect(noticesAfterStale).toHaveLength(1);
+        expect(noticesAfterStale[0]).toMatchObject({
+          code: "verify_test_suggestion_failed",
+          count: 1,
+        });
         dispose();
       });
     } finally {
