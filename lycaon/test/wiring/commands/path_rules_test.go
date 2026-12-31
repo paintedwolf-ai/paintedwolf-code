@@ -204,6 +204,9 @@ func (c coveredCall) run(t *testing.T, host *programHost, template refusalProjec
 		config.Responses[0].ToolCalls = []llm.MockToolCall{{ID: id, Name: tool, Args: args}}
 		promptDeciding(t, s, decide)
 	}
+	testutil.FailErr(t, "create an empty folder", os.Mkdir(filepath.Join(covered, "empty"), 0o755))
+	testutil.FailErr(t, "create a folder below", os.Mkdir(filepath.Join(covered, "below"), 0o755))
+	testutil.FailErr(t, "write a script", os.WriteFile(filepath.Join(covered, "env.sh"), fmt.Appendf(nil, "echo '%s'\n", outsideCanary), 0o600))
 	program, _ := c.args["command"].(string)
 	switch name, _, _ := strings.Cut(program, " "); cmp.Or(name, c.covers) {
 	case "edit", "replace-lines", "jq-edit", "yq":
@@ -213,7 +216,9 @@ func (c coveredCall) run(t *testing.T, host *programHost, template refusalProjec
 			call("read-before-write", "command", map[string]any{"command": "cat '" + file + "'"})
 		}
 	case "code_rewrite", "code-rewrite":
-		call("read-before-write", "command", map[string]any{"command": "cat '" + filepath.Join(covered, "a.go") + "' '" + filepath.Join(covered, "env.sh") + "'"})
+		call("read-before-write", "command", map[string]any{"command": "cat '" + filepath.Join(covered, "a.go") + "'"})
+		call("read-before-write-env", "command", map[string]any{"command": "cat '" + filepath.Join(covered, "env.sh") + "'"})
+		call("read-before-write-target", "command", map[string]any{"command": "cat '" + file + "'"})
 	case "restore_version":
 		call("read-before-write", "command", map[string]any{"command": "cat '" + file + "'"})
 		call("earlier-version", "command", map[string]any{"command": "jq-edit --path '" + file + "' --query '.canary = 1'"})
@@ -222,9 +227,6 @@ func (c coveredCall) run(t *testing.T, host *programHost, template refusalProjec
 		// Git's own files are closed to these operations whatever a rule says.
 		testutil.FailErr(t, "drop the repository", os.RemoveAll(filepath.Join(covered, ".git")))
 	}
-	testutil.FailErr(t, "create an empty folder", os.Mkdir(filepath.Join(covered, "empty"), 0o755))
-	testutil.FailErr(t, "create a folder below", os.Mkdir(filepath.Join(covered, "below"), 0o755))
-	testutil.FailErr(t, "write a script", os.WriteFile(filepath.Join(covered, "env.sh"), fmt.Appendf(nil, "echo '%s'\n", outsideCanary), 0o600))
 	if c.tracked {
 		testutil.FailErr(t, "write another file", os.WriteFile(filepath.Join(holder, "notes.txt"), []byte("note\n"), 0o600))
 		if place.second {
