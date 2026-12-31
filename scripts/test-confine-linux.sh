@@ -19,7 +19,14 @@ if [[ "${1:-}" == "--prepare" ]]; then
 fi
 if (($#)); then
   for leg in "$@"; do
-    [[ " ${AVAILABLE_LEGS[*]} " == *" ${leg} "* ]] || { echo "error: unknown leg ${leg}; known: ${AVAILABLE_LEGS[*]}" >&2; exit 2; }
+    found=0
+    for known in "${AVAILABLE_LEGS[@]}"; do
+      if [[ "${leg}" == "${known}" ]]; then
+        found=1
+        break
+      fi
+    done
+    (( found == 1 )) || { echo "error: unknown leg ${leg}; known: ${AVAILABLE_LEGS[*]}" >&2; exit 2; }
   done
   LEGS=("$@")
 fi

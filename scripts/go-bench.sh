@@ -68,4 +68,7 @@ LYCAON_LLM_MOCK=1 go test -run '^$' -bench . -benchmem -count "${COUNT}" -timeou
 
 ARGS=(--input "${RAW}" --output "${OUTPUT}")
 if [[ -n "${BASELINE}" ]]; then ARGS+=(--baseline "${BASELINE}"); fi
+for package in "${PACKAGES[@]}"; do
+  ARGS+=(--package "${package}")
+done
 python3 "${ROOT}/scripts/go-bench-report.py" "${ARGS[@]}"

@@ -150,21 +150,27 @@ boot_engine() {
     curl -s --max-time 10 -w ' http=%{http_code} seconds=%{time_total}\n' "${base}/health" >&2 || echo "health probe exit $?" >&2
     ps -o pid=,pcpu=,rss=,etime= -p "${pid}" >&2 || true
     cat "${log}" >&2 || true
-    upgrade_stop_owned_child || return 1
+    upgrade_stop_owned_child || return 86
     return 1
   fi
 
+  local step_rc=0
   if [[ -n "${fixture}" ]]; then
     python3 "${ROOT}/scripts/upgrade-corpus-semantics.py" "${reader}" --base "${base}" \
-      --token-file "${config_dir}/api.token" --fixture "${fixture}" --config-dir "${config_dir}" || return 1
+      --token-file "${config_dir}/api.token" --fixture "${fixture}" --config-dir "${config_dir}" || step_rc=1
   fi
-  if [[ -n "${archive}" ]]; then
-    curl -fsS --max-time 120 -X POST -H "Authorization: Bearer ${token}" \
+  if (( step_rc == 0 )) && [[ -n "${archive}" ]]; then
+    if ! curl -fsS --max-time 120 -X POST -H "Authorization: Bearer ${token}" \
       -H 'Content-Type: application/zip' --data-binary "@${archive}" \
-      "${base}/v1/backup/restore" >"${output}.restore.json" || return 1
-    jq -e '.restart_required == true' "${output}.restore.json" >/dev/null || return 1
+      "${base}/v1/backup/restore" >"${output}.restore.json" || \
+      ! jq -e '.restart_required == true' "${output}.restore.json" >/dev/null; then
+      step_rc=1
+    fi
   fi
-  upgrade_stop_owned_child || return 1
+  upgrade_stop_owned_child || return 86
+  if (( step_rc != 0 )); then
+    return "${step_rc}"
+  fi
   if [[ -n "${fixture}" ]]; then
     "${engine}" diagnostics upgrade-fixture-verify "${config_dir}" "${fixture}/MANIFEST.json" || return 1
   fi
@@ -204,8 +210,9 @@ rehearse() {
   prior_engine="$(fetch_prior_engine "${tag}" "${tmp}")" || return 1
 
   echo "→ booting prior release ${tag}" >&2
-  local prior_health prior_schema=""
-  if BOOT_HOME="${home}" boot_engine "${prior_engine}" "${config_dir}" "${tmp}/prior.log" "${tmp}/prior-health.json" verify-published "${fixture}"; then
+  local prior_health prior_schema="" boot_rc=0
+  BOOT_HOME="${home}" boot_engine "${prior_engine}" "${config_dir}" "${tmp}/prior.log" "${tmp}/prior-health.json" verify-published "${fixture}" || boot_rc=$?
+  if (( boot_rc == 0 )); then
     prior_health="$(cat "${tmp}/prior-health.json")"
     if ! upgrade_store_serving "$(jq -r '.status // empty' <<<"${prior_health}")" ||
        ! jq -e --arg version "${tag#v}" '.version == $version' <<<"${prior_health}" >/dev/null; then
@@ -214,6 +221,9 @@ rehearse() {
     fi
     prior_schema="$(jq -r '.schema_version // empty' <<<"${prior_health}")"
     echo "  prior schema_version=${prior_schema}" >&2
+  elif (( boot_rc == 86 )); then
+    echo "error: prior release ${tag} could not be stopped; aborting upgrade rehearsal" >&2
+    return 1
   elif prior_withdrawn "${tag#v}"; then
     # A withdrawn release may be withdrawn because it cannot boot; its
     # installations still upgrade, so HEAD must still upgrade its fixture.

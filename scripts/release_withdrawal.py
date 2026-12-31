@@ -72,6 +72,8 @@ def website_receipt(channel):
     if len(raw) > 16384:
         raise ValueError("website receipt exceeds its bound")
     receipt = json.loads(raw)
+    if not isinstance(receipt, dict):
+        raise ValueError("website release receipt must be a JSON object")
     expected = {"channel": channel, **{key: receipt.get(key) for key in ("version", "manifest_sha256", "withdrawn_version")}}
     if receipt.get("schema_version") == 2:
         expected["distribution_sha256"] = receipt.get("distribution_sha256")

@@ -29,6 +29,10 @@ EVICTING = ".evicting"
 ENTRY_NAME = re.compile(r"[0-9a-f]{64}-[ad]\Z")
 # Work directories of the go command and its linker.
 GO_TEMP_PREFIXES = ("go-build", "go-link-")
+GO_BUILD_DIR_NAME = re.compile(r"go-build[0-9]+\Z")
+GO_LINK_DIR_NAME = re.compile(r"go-link-[0-9]+\Z")
+GO_BUILD_ACTION_NAME = re.compile(r"b[0-9]{3,}\Z")
+GO_LINK_OBJECT_NAME = re.compile(r"(?:go\.o|[0-9]{6}\.o|a\.out|ld\.out|.*\.(?:o|syso|a|out))\Z")
 # Go removes its work directory when a command exits, and no build goes this long without adding to it.
 ABANDONED_TEMP_SECONDS = 24 * 3600
 TEMP_SCAN_INTERVAL = 3600
@@ -197,14 +201,37 @@ def measurement(root, size, budget):
 
 
 def last_touched(path):
-    """Newest of a directory and its children: Go adds a child per build action, so a live build stays fresh."""
+    """Newest of a directory and every descendant at any depth: a live build stays fresh."""
     newest = path.lstat().st_mtime
-    for child in path.iterdir():
-        try:
-            newest = max(newest, child.lstat().st_mtime)
-        except FileNotFoundError:
-            continue
+    for directory, dirnames, filenames in os.walk(path, followlinks=False):
+        for name in (*dirnames, *filenames):
+            try:
+                newest = max(newest, os.lstat(os.path.join(directory, name)).st_mtime)
+            except FileNotFoundError:
+                continue
     return newest
+
+
+def is_go_work_dir(path):
+    """Identify only directories whose name and contents match Go's go-build or go-link work layout."""
+    name = path.name
+    try:
+        children = list(path.iterdir())
+    except OSError:
+        return False
+    if not children:
+        return False
+    if GO_BUILD_DIR_NAME.fullmatch(name):
+        return any(
+            (child.is_dir() and not child.is_symlink() and (GO_BUILD_ACTION_NAME.fullmatch(child.name) or child.name == "exe"))
+            for child in children
+        )
+    if GO_LINK_DIR_NAME.fullmatch(name):
+        return any(
+            (child.is_file() and not child.is_symlink() and GO_LINK_OBJECT_NAME.fullmatch(child.name))
+            for child in children
+        )
+    return False
 
 
 def tree_size(path):
@@ -224,7 +251,7 @@ def sweep_go_temp(root, *, now=None):
     Scheduled operations keep theirs in leased run directories, so this covers only the host temp directory.
     """
     now = time.time() if now is None else now
-    removed, reclaimed, failures = 0, 0, []
+    removed, reclaimed, failures, skipped = 0, 0, [], []
     entries = sorted(root.iterdir()) if root.is_dir() else []
     for path in entries:
         if not path.name.startswith(GO_TEMP_PREFIXES):
@@ -232,6 +259,9 @@ def sweep_go_temp(root, *, now=None):
         try:
             info = path.lstat()
             if not stat.S_ISDIR(info.st_mode) or (hasattr(os, "getuid") and info.st_uid != os.getuid()):
+                continue
+            if not is_go_work_dir(path):
+                skipped.append(str(path))
                 continue
             if last_touched(path) >= now - ABANDONED_TEMP_SECONDS:
                 continue
@@ -244,13 +274,16 @@ def sweep_go_temp(root, *, now=None):
             continue
         removed += 1
         reclaimed += size
-    return {"temp": str(root), "removed_directories": removed, "reclaimed_bytes": reclaimed, "failures": failures}
+    return {"temp": str(root), "removed_directories": removed, "reclaimed_bytes": reclaimed,
+            "failures": failures, "skipped": skipped}
 
 
 def report_temp(result):
     if result["removed_directories"]:
         print(f"go temp: removed {result['removed_directories']} abandoned work directories "
               f"({result['reclaimed_bytes'] / GIB:.2f} GiB) from {result['temp']}", file=sys.stderr, flush=True)
+    for skipped in result.get("skipped", ()):
+        print(f"go temp: skipping unrecognized {skipped}", file=sys.stderr, flush=True)
     for failure in result["failures"]:
         print(f"go temp: keeping {failure}", file=sys.stderr, flush=True)
 

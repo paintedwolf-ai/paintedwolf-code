@@ -133,7 +133,7 @@ fi
 
 # assert_static fails when a Linux executable asks for a program interpreter.
 assert_static() {
-  local bin="$1"
+  local bin="$1" headers
   if [[ "${HOST_KIND}" != "linux" ]]; then
     return 0
   fi
@@ -141,7 +141,11 @@ assert_static() {
     echo "error: readelf required to verify that ${bin} is statically linked" >&2
     exit 1
   fi
-  if readelf -l "${bin}" | grep -q 'INTERP\|Requesting program interpreter'; then
+  if ! headers="$(readelf -l "${bin}")"; then
+    echo "error: readelf failed to inspect ${bin}" >&2
+    exit 1
+  fi
+  if printf '%s\n' "${headers}" | grep -q 'INTERP\|Requesting program interpreter'; then
     echo "error: ${bin} is dynamically linked; the Linux engine must be static" >&2
     exit 1
   fi

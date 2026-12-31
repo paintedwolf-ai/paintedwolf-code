@@ -26,13 +26,13 @@ def parse(arguments):
     index = 0
     while index < len(arguments):
         name, separator, value = arguments[index].partition("=")
-        if name == "--force":
+        if arguments[index] == "--force":
             force = True
         elif name == "--reason":
             if not separator:
                 index += 1
                 value = arguments[index] if index < len(arguments) else ""
-            if not value or value.startswith("-"):
+            if not value or not value.strip() or value.startswith("-"):
                 raise ValueError(f"--reason requires text. {USAGE}")
             reason = value
         elif name.startswith("-"):
