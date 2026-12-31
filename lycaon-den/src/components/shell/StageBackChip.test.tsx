@@ -71,11 +71,22 @@ describe("StageBackChip", () => {
     render(() => <StageBackChip back={{ label: "Back to chat", onBack }} />);
     const button = screen.getByTestId("stage-back");
     pressAndMove(button, 30);
-    fireEvent.click(button);
+    fireEvent.click(button, { detail: 1 });
     await vi.waitFor(() => {
       expect(startDragging).toHaveBeenCalledTimes(1);
     });
     expect(onBack).not.toHaveBeenCalled();
+  });
+
+  it("keeps keyboard activation after a drag without a trailing click", () => {
+    const onBack = vi.fn();
+    render(() => <StageBackChip back={{ label: "Back to chat", onBack }} />);
+    const button = screen.getByTestId("stage-back");
+    pressAndMove(button, 30);
+    fireEvent.click(button, { detail: 0 });
+    expect(onBack).toHaveBeenCalledOnce();
+    fireEvent.click(button, { detail: 1 });
+    expect(onBack).toHaveBeenCalledTimes(2);
   });
 
   it("tears down the drag listener on pointercancel before movement", async () => {
