@@ -772,6 +772,7 @@ anchors:
         instructions_omitted: { type: int }
         workspace: { type: string }
         prior_change: { type: string }
+        start_rejected: { type: bool }
         earlier_results: { type: "string[]" }
         results_ahead: { type: int, required: true }
         unhandled_results: { type: int, required: true }

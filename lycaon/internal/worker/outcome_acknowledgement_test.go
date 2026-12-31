@@ -520,7 +520,8 @@ func TestDeliverPendingOutcomesSkipsQuestionAnsweredMidBatch(t *testing.T) {
 	}
 	var deliveries int
 	testutil.FailErr(t, "count deliveries of the resumed task",
-		q.store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM worker_outcome_deliveries WHERE worker_job_id = ?`, decisionID).Scan(&deliveries))
+		q.store.db.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM worker_results WHERE worker_job_id = ?1 AND COALESCE(delivered_at, '') != '')
+			+ (SELECT COUNT(*) FROM worker_decisions WHERE job_id = ?1 AND COALESCE(delivered_at, '') != '')`, decisionID).Scan(&deliveries))
 	if deliveries != 0 {
 		t.Fatal("the resumed task was marked as delivered")
 	}
