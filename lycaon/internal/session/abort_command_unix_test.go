@@ -138,7 +138,7 @@ func waitForJobPID(t *testing.T, sessionID, path string, turnDone <-chan command
 		}
 		return false
 	})
-	if members, err := lineage.SessionMembers(sessionID); err == nil && len(members) > 0 {
+	if members, err := lineage.SessionLaunches(sessionID); err == nil && len(members) > 0 {
 		if _, ok := members[pid]; !ok {
 			for member := range members {
 				if member > pid {
