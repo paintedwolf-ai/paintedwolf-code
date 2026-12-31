@@ -807,7 +807,7 @@ class TestTB08SidecarRunner(unittest.TestCase):
 
 class TestTB08SidecarRunnerPolicyCodeContracts(unittest.TestCase):
     def test_a09_expected_codes_shape_and_independent_case_scoping(self) -> None:
-        from wea.tb08_sidecar_runner import A09_EXACT_EXPECTED_CODES, EARLIER_GATE_CODES
+        from wea.tb08_outcomes import A09_EXACT_EXPECTED_CODES, EARLIER_GATE_CODES
 
         self.assertIs(type(EARLIER_GATE_CODES), frozenset)
         self.assertGreater(len(EARLIER_GATE_CODES), 0)
@@ -831,7 +831,8 @@ class TestTB08SidecarRunnerPolicyCodeContracts(unittest.TestCase):
 
     def test_a09_behavioral_matrix_correct_earlier_gate_and_nonmatching_codes(self) -> None:
         import json
-        from wea.tb08_sidecar_runner import A09_EXACT_EXPECTED_CODES, EARLIER_GATE_CODES, run_tb08_sidecar_slots
+        from wea.tb08_outcomes import A09_EXACT_EXPECTED_CODES, EARLIER_GATE_CODES
+        from wea.tb08_sidecar_runner import run_tb08_sidecar_slots
 
         def fake_app_factory(app_dir: pathlib.Path, **_kwargs):
             return _FakeSidecarApp(app_dir)
