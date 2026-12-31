@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -177,6 +178,9 @@ func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.Wor
 	err = prep.Publish(ctx, ws, ws.DestroyWorkerWorkspace, func(binding *workspace.Binding, layout workspace.SandboxLayout, snap *workspacebaseline.SourceSnapshot) error {
 		return b.bindWorkerBranch(ctx, task, binding, layout, baselines, ws, true, snap)
 	})
+	if errors.Is(err, errRoundStartUnread) {
+		return err
+	}
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
 	}
@@ -310,6 +314,9 @@ func (b *BranchService) withWorkspacePreparation(ctx context.Context, task *api.
 }
 
 func (b *BranchService) decorateWorkspacePreparations(tasks []api.WorkerTask) {
+	if b == nil {
+		return
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for i := range tasks {
@@ -328,7 +335,7 @@ func (b *BranchService) destroyWorkerWorkspace(ctx context.Context, task *api.Wo
 		return
 	}
 	cleanup := context.WithoutCancel(ctx)
-	gone, err := b.store.releaseBranch(cleanup, task.ID, true, ws)
+	gone, err := branchDisposal{store: b.store, workspaces: ws}.releaseBranch(cleanup, task.ID, true)
 	if err != nil {
 		if gone && isOnlyWriteLoss(err) {
 			workerWorkspaceLog.Warn("worker workspace removed with lost writes", "job_id", task.ID, "error", err)

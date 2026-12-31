@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
@@ -27,6 +28,17 @@ func beginPromoteTransactionWith(dataDir, jobID string, plans []promoteMutation,
 	effects.Dir, effects.ID = promoteTransactionDir(dataDir, jobID), promoteTransactionID(jobID)
 	if err := os.MkdirAll(filepath.Dir(effects.Dir), 0o700); err != nil {
 		return nil, fmt.Errorf("create promote transaction directory: %w", err)
+	}
+	if _, err := promotionEntry(filepath.Dir(effects.Dir), os.ModeDir); err != nil {
+		return nil, err
+	}
+	if _, err := promotionEntry(effects.Dir, os.ModeDir); err != nil {
+		return nil, err
+	}
+	if found, err := promotionEntry(shippedPromoteJournalPath(dataDir, jobID), 0); err != nil {
+		return nil, err
+	} else if found {
+		return nil, fmt.Errorf("%w: %s", checkpoint.ErrTransactionUnfinished, effects.ID)
 	}
 	txn, err := checkpoint.BeginTransaction(effects)
 	if err != nil {
@@ -83,7 +95,9 @@ func promoteChanges(promote PromoteRoots, task *api.WorkerTask, plans []promoteM
 		}
 		roots[path.RootID] = rootDir
 		change := checkpoint.PlannedChange{Path: path, Action: checkpoint.ActionDelete}
-		if plan.targetExists {
+		if plan.live.createsDirectory() {
+			change.Action, change.Mode = checkpoint.ActionMkdir, plan.live.workerEntry.perm
+		} else if plan.targetExists {
 			change.Action, change.MergedBytes = checkpoint.ActionWriteRegular, plan.target
 			if change.MergedBytes == nil {
 				change.MergedBytes = []byte{}
@@ -171,6 +185,29 @@ func verifyPromoteOriginal(promote PromoteRoots, task *api.WorkerTask, plan prom
 	return nil
 }
 
+func (in promoteFinishInput) verifyLanding(ctx context.Context, roots []projectroot.RootRef) error {
+	if !slices.Equal(roots, in.roots) {
+		return checkpoint.ErrStalePreviewTargetChanged
+	}
+	id, err := promotionCheckpointID(ctx, in.task, nil)
+	if err != nil {
+		return err
+	}
+	if id != in.checkpointID {
+		return checkpoint.ErrStalePreviewCheckpointChanged
+	}
+	var preview *checkpoint.PromotionPreview
+	if in.bound != nil {
+		preview = in.bound.preview
+	}
+	if id == "" {
+		if err := verifyPromoteWorker(ctx, PromoteRootsForTask(in.task, roots), in.task, in.plans); err != nil {
+			return err
+		}
+	}
+	return checkpoint.FinishLanding(ctx, in.tx.txn, preview)
+}
+
 // verifyPromoteWorker re-checks the worker side of every live path right before settlement.
 func verifyPromoteWorker(ctx context.Context, promote PromoteRoots, task *api.WorkerTask, plans []promoteMutation) error {
 	for _, plan := range plans {
@@ -178,6 +215,12 @@ func verifyPromoteWorker(ctx context.Context, promote PromoteRoots, task *api.Wo
 			return err
 		}
 		if plan.live == nil {
+			continue
+		}
+		if plan.noop {
+			if err := verifyPromoteOriginal(promote, task, plan); err != nil {
+				return err
+			}
 			continue
 		}
 		identity, err := promote.locateIdentity(task, plan.path)
@@ -209,18 +252,15 @@ func (tx *promoteTransaction) rollback(ctx context.Context) error { return tx.tx
 
 func (tx *promoteTransaction) close() error { return tx.txn.Commit() }
 
-// recoverPromoteTransaction settles what a crash left for this job: a journal the shipped build wrote,
-// and the current transaction. Each restores the original target.
 func recoverPromoteTransaction(ctx context.Context, dataDir, jobID string, promote PromoteRoots, task *api.WorkerTask) (bool, error) {
 	shipped, err := recoverShippedPromoteJournal(dataDir, jobID, promote, task)
-	if err != nil {
+	if err != nil || shipped {
 		return shipped, err
 	}
-	found, err := checkpoint.RecoverTransaction(ctx, checkpoint.TransactionConfig{
+	return checkpoint.RecoverTransaction(ctx, checkpoint.TransactionConfig{
 		Dir:                   promoteTransactionDir(dataDir, jobID),
 		AuthorizedRootGitDirs: authorizedPromoteGitDirs(task, promote.Roots),
 	})
-	return shipped || found, err
 }
 
 // inspectPromoteTransaction reports, for both kinds of journal, what a crash

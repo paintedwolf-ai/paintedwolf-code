@@ -12,8 +12,8 @@ type failingApprovals struct {
 	err error
 }
 
-func (f failingApprovals) ListPending(context.Context, string, *api.CheckpointKind) ([]api.CheckpointEvent, error) {
-	return nil, f.err
+func (f failingApprovals) HasPending(context.Context, string, api.CheckpointKind) (bool, error) {
+	return false, f.err
 }
 
 func TestNewReaderApprovalWaitPropagatesLookupError(t *testing.T) {

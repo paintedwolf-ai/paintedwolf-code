@@ -298,14 +298,6 @@ func TestAgentScoutAndResearcherFollowDeclarations(t *testing.T) {
 	}
 }
 
-func TestToolProfileCapabilityVarsImplementVerify(t *testing.T) {
-	vars := loadProfileCapabilityVars(t, "implement")
-	verifyTools, _ := vars["tool_check_verify_tools"].([]string)
-	if !reflect.DeepEqual(verifyTools, []string{"command", "verify"}) {
-		t.Fatalf("implement verify tools = %v want command+verify", verifyTools)
-	}
-}
-
 func TestToolProfileCapabilityVarsWebResearch(t *testing.T) {
 	vars := loadProfileCapabilityVars(t, "web_research")
 	if vars["profile_has_command"] != false {

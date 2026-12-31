@@ -255,7 +255,9 @@ func TestWorkerToolRejections(t *testing.T) {
 	_, err = f.run(t, InstructWorkerTool, "call-5", map[string]any{"worker": "surveyor", "instructions": "keep going"})
 	testutil.FailErr(t, "start round", err)
 	job := latestJob(t, f.db)
-	testutil.FailErr(t, "put decision", f.decisions.Put(t.Context(), api.WorkerDecisionRequest{ChildSessionID: "child", WorkerID: job, Question: "which?"}))
+	if _, putErr := f.decisions.Put(t.Context(), api.WorkerDecisionRequest{ChildSessionID: "child", WorkerID: job, Question: "which?"}); putErr != nil {
+		testutil.FailErr(t, "put decision", putErr)
+	}
 	_, err = f.run(t, InstructWorkerTool, "call-6", map[string]any{"worker": "surveyor", "instructions": "also this"})
 	wantReject(t, err, "INSTRUCT_WORKER_ASKING")
 	// The card's next step answers the question it names.
@@ -264,7 +266,7 @@ func TestWorkerToolRejections(t *testing.T) {
 		t.Fatalf("refusal data = %v, want the worker and no job", reject.Data)
 	}
 	// Oversized instruction to a working worker is refused with WORKER_MESSAGE_TOO_LARGE and stores nothing.
-	testutil.FailErr(t, "clear decision", f.decisions.Clear(t.Context(), "child"))
+	testutil.FailErr(t, "end decision", db.New(f.db).DeleteWorkerDecisionByJob(t.Context(), job))
 	_, err = f.run(t, InstructWorkerTool, "call-7", map[string]any{
 		"worker":       "surveyor",
 		"instructions": strings.Repeat("x", workerrecords.MaxMessageBodyBytes+1),
@@ -417,14 +419,14 @@ func TestShelvedChangesLeavePendingPromotion(t *testing.T) {
 		t.Fatalf("settle job-1 touched %d rounds", n)
 	}
 
-	pending, err := f.queue.reads.ListPendingOverlayPromote(t.Context(), "coord")
+	pending, err := f.queue.reads.OpenResults(t.Context(), testdbseed.DefaultProjectID, "coord", "")
 	testutil.FailErr(t, "pending before", err)
 	if len(pending) != 1 {
 		t.Fatalf("pending before shelving = %d", len(pending))
 	}
 	_, err = f.run(t, ShelveOverlayTool, "call-1", map[string]any{"overlay_id": "result-job-1", "reason": "waits for the API freeze"})
 	testutil.FailErr(t, "shelve", err)
-	pending, err = f.queue.reads.ListPendingOverlayPromote(t.Context(), "coord")
+	pending, err = f.queue.reads.OpenResults(t.Context(), testdbseed.DefaultProjectID, "coord", "")
 	testutil.FailErr(t, "pending after", err)
 	if len(pending) != 0 {
 		t.Fatalf("shelved changes still pending: %+v", pending)
@@ -536,7 +538,7 @@ func TestTaskStartsANamedWorker(t *testing.T) {
 // offered no options; a worker that is not asking has nothing to answer.
 func TestAnswerDecisionByWorkerName(t *testing.T) {
 	f := newWorkerToolsFixture(t)
-	resolver := &answerStubResolver{decisions: f.decisions}
+	resolver := &answerStubResolver{}
 	answers := &AnswerDecisionService{Queue: f.queue, Tasks: f.queue.reads, Decisions: f.decisions, Resolver: resolver, Shown: &shownOnce{taken: map[string]bool{}, hidden: map[string]bool{}}}
 	testutil.FailErr(t, "register", RegisterAnswerDecisionTool(f.reg, AnswerDecisionToolDeps{Answer: answers, Workers: f.ops}))
 	f.deliver(t, "job-1")
@@ -546,7 +548,9 @@ func TestAnswerDecisionByWorkerName(t *testing.T) {
 	_, err = f.run(t, InstructWorkerTool, "call-1", map[string]any{"worker": "surveyor", "instructions": "check the encoder"})
 	testutil.FailErr(t, "instruct", err)
 	job := latestJob(t, f.db)
-	testutil.FailErr(t, "ask", f.decisions.Put(t.Context(), api.WorkerDecisionRequest{ChildSessionID: "child", WorkerID: job, Question: "Which encoding does the caller expect?"}))
+	if _, putErr := f.decisions.Put(t.Context(), api.WorkerDecisionRequest{ChildSessionID: "child", WorkerID: job, Question: "Which encoding does the caller expect?"}); putErr != nil {
+		testutil.FailErr(t, "ask", putErr)
+	}
 	out, err := f.run(t, "answer_decision", "call-2", map[string]any{"worker": "surveyor", "answer": "UTF-8 without a byte-order mark"})
 	testutil.FailErr(t, "answer", err)
 	if !strings.Contains(out, `"worker":"surveyor"`) || len(resolver.appended) != 1 || !strings.Contains(resolver.appended[0].Content, "UTF-8 without a byte-order mark") {
@@ -709,7 +713,7 @@ func TestTaskStartsAReviewerOnASealedResult(t *testing.T) {
 	f.ops.Accounted = func(_ string, jobs []string) { accounted = append(accounted, jobs...) }
 	testutil.FailErr(t, "register task", RegisterTaskTool(f.reg, TaskToolDeps{
 		Lanes: f.lanes,
-		Queue: f.queue, Agents: orchestrationtest.Registry(t), Workers: DefaultWorkersConfig(),
+		Queue: f.queue, Tasks: f.queue.reads, Agents: orchestrationtest.Registry(t), Workers: DefaultWorkersConfig(),
 		WorkerRecords: f.records, Reviews: f.ops, Plan: plantest.New(t, plantest.Deps(f.records)), ComposePrompt: testComposePrompt,
 	}))
 	review := func(call, handle string, extra map[string]any) error {

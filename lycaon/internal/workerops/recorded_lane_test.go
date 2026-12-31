@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -54,7 +55,7 @@ func TestRecordedLaneAfterRestart(t *testing.T) {
 	if len(rows) != 1 || rows[0].State != api.WorkerStateRecovering || rows[0].Reason != api.WorkerStateReasonRecoveryRequired || rows[0].WorkspaceState != api.WorkerRosterWorkspaceStateRecovering {
 		t.Errorf("board after damage = %+v, want recovery required", rows)
 	}
-	lanes := workerlane.New(workspace.NewManager(t.TempDir(), workspace.HostSelector(), workspace.Filesystem{}), f.records)
+	lanes := workerlane.New(workspace.NewManager(filepath.Dir(root), platform.NewSelector(platform.Config{}), workspace.Filesystem{}), f.records)
 	facts, err := lanes.FactsFor(t.Context(), workerlane.NewM14State(f.jobs), nil, nil, f.coord, f.workerID, workerlane.Assignment{Write: true})
 	if err == nil && workerlane.Select(facts).Hold != workerlane.HoldRecovery {
 		t.Errorf("damaged lane was not held: %+v", facts)

@@ -88,7 +88,7 @@ A next round the host does not start is recorded on the settled round with its r
 
 ### Worker scope coordination
 
-Path reservations bind to a worker across rounds until its changes resolve. They make intended scope visible; promotion stays authoritative for conflicts.
+Path reservations name a file by its folder and exact path, and bind to a worker across rounds until its changes resolve. They make intended scope visible; promotion stays authoritative for conflicts.
 
 ### Worker workspace, refresh, and dispositions
 
@@ -142,7 +142,7 @@ Painted Wolf Code separates holds that require a person, waits that the host own
 
 ## Worker result boundary
 
-A worker returns one bounded result, never its transcript. The host commits the result and terminal job head in one transaction, publishes the job event, projects the result onto the parent's round-starting tool row, then acknowledges delivery and admits the wake. The last two steps are idempotent: if interrupted, startup resumes delivery from the committed result, and the worker is neither rerun nor marked failed. Details: [Worker result contract](worker-result-contract.md).
+A worker returns one bounded result, never its transcript. The host commits the result and terminal job head in one transaction, publishes the job event, projects the result onto the parent's round-starting tool row, then acknowledges delivery and admits the wake. The last two steps are idempotent: if interrupted, startup resumes delivery from the committed result, and the worker is neither rerun nor marked failed. Details: [Worker result contract](worker-result-contract.md). Agents can [inspect the state of workers and scans](session.md#tasks-events-and-requirements).
 
 ## Synthesis
 

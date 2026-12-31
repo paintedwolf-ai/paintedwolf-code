@@ -44,12 +44,13 @@ func (e *NotAvailableError) Error() string {
 
 // Topology carries the actor's session position, lineage, sandbox, root
 // visibility and review assignment. Reach derives solely from these facts and
-// never from tool names.
+// never from tool names. JobID is the worker's running round.
 type Topology struct {
 	SessionID           string
 	RootSessionID       string
 	LegID               string
 	WorkerID            string
+	JobID               string
 	SandboxID           string
 	IsWorker            bool
 	VisibleRoots        map[string]bool
@@ -169,7 +170,7 @@ func (r Reach) CanReadObject(name string, isRootDB bool) (bool, *NotAvailableErr
 	if !isRecord {
 		return r.CanReadSaved(name, isRootDB)
 	}
-	allowed := r.AllowedKind(rel.Kind)
+	allowed := slices.ContainsFunc(rel.Kinds(), r.AllowedKind)
 	if r.CommandScope == CommandScopeRecords && isRootDB {
 		allowed = allowed && r.AllowedRootOwner(rel.Owner)
 	}

@@ -86,7 +86,7 @@ var projectRoots = []invariants.Invariant{{
 	Exempt: []invariants.Exemption{
 		{Key: "internal/worker/task_worker.go:resolveTaskBaseResultID", Reason: "Start-request reader translating caller base_overlay_id into worker_dependencies"},
 		{Key: "internal/worker/task_worker.go:bindReviewSubject", Reason: "Start-request validation rejecting base_overlay_id on review workers"},
-		{Key: "internal/worker/task_worker.go:resolveTaskAddresses", Reason: "Start-request address resolution of caller base_overlay_id handle"},
+		{Key: "internal/worker/task_worker.go:checkTaskBaseFolders", Reason: "Start-request check of the folders behind base_overlay_id"},
 		{Key: "internal/worker/session_page.go:validatePrerequisites", Reason: "Start-request validation rejecting after_workers alongside base_overlay_id"},
 	},
 	Check: func(r *invariants.Run) {

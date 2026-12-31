@@ -12,6 +12,9 @@ import (
 //go:embed move_unfinished_saves.sql
 var moveUnfinishedSavesSQL string
 
+//go:embed unfinished_save_at.sql
+var unfinishedSaveAtSQL string
+
 // EditorPlace addresses a file or folder that open documents may belong to.
 type EditorPlace struct {
 	ProjectID, BranchID, RootID, Path string
@@ -95,6 +98,14 @@ func MoveEditorDocuments(ctx context.Context, q *Queries, move EditorDocumentMov
 		out = append(out, moved)
 	}
 	return out, nil
+}
+
+// UnfinishedSaveAt reports a save that is about to write, or has written, the
+// file at a place and is not recorded yet.
+func UnfinishedSaveAt(ctx context.Context, database DBTX, place EditorPlace) (bool, error) {
+	var unfinished bool
+	err := database.QueryRowContext(ctx, unfinishedSaveAtSQL, place.ProjectID, place.BranchID, place.RootID, place.Path).Scan(&unfinished)
+	return unfinished, err
 }
 
 // UnsavedTextAt names the open documents with unsaved text at or below a path,

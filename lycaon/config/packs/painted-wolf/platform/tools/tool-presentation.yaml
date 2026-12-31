@@ -59,8 +59,9 @@
 #   pair | command_pipeline | recall | wait | page_act.
 #
 # retired_tools declares presentation entries for retired tools in
-# schemas/agent-public-retirements.json that have no successor tool. Retired
-# tools with a successor tool resolve automatically to their first successor.
+# schemas/agent-public-retirements.json. A tool without a successor needs one.
+# An entry wins over the successor, so stored calls keep the card they had;
+# without an entry a call is presented as its first successor.
 
 # First matching condition wins, independently of subscription order. Watch
 # matches identify live activity but do not title stored tool cards.
@@ -623,16 +624,6 @@ tools:
     title_fallback: "Update progress"
     visibility: coordinator_internal
     activity: {headline: "coordinating", salience: incidental, role: coordination}
-  verify:
-    label: "Run checks"
-    kind: command
-    title_keys: [command]
-    running_label: "Running tests…"
-    visibility: long_running
-    program_activity: plain
-    title_format: command_pipeline
-    activity: {headline: "checking work", salience: defining, role: automated_test}
-    noun: command
   view_image:
     label: "View image"
     title_keys: [path]

@@ -27,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/secretspan"
+	"github.com/lycaon/lycaon/internal/session/promotionstate"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -268,7 +269,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	}); err != nil {
 		return fmt.Errorf("worker tools: %w", err)
 	}
-	b.execution.Host.Boundary.SetMergeReconcileAllowlister(b.sessions.Manager.Promotion)
+	b.execution.Host.Boundary.SetMergeReconcileAllowlister(promotionstate.ConflictWrites{Previews: b.sessions.Manager.Promotion, ReadTask: b.workerRuntime.Tasks.ReadTask})
 	workerMergeSvc := &worker.MergeService{
 		Lanes: lanes, Queue: b.workerRuntime.Tasks, Branches: b.workerRuntime.Queue.Branches, Store: b.workerRuntime.Promotions, Workspace: b.workerRuntime.Workspace,
 		Reject: b.execution.Rejections, Names: b.boards.WorkerRecords, Sessions: b.workerRuntime.Tasks,
@@ -297,7 +298,6 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		},
 	}
 	b.workerRuntime.Merge = workerMergeSvc
-	b.sessions.Manager.Promotion.SetResultFiles(workerMergeSvc.ResultFiles)
 	if err := b.registerRecovery(bootrecovery.Entry{
 		// Reconcile database and worktree state under the lease after graph wiring.
 		Name: "worker-merge-applies", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
@@ -346,6 +346,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 func taskToolDeps(b *serveBuilder) worker.TaskToolDeps {
 	return worker.TaskToolDeps{
 		Queue:         b.workerRuntime.Queue,
+		Tasks:         b.workerRuntime.Tasks,
 		Agents:        b.agents.Registry,
 		Workers:       b.worker.cfg,
 		Workflow:      b.workflows.Manager.Fanout,

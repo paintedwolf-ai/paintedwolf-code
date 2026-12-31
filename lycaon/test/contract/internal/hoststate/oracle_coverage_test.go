@@ -241,8 +241,8 @@ func verifyAuthorityProjections(t *testing.T, stock hoststate.PackOverlay) {
 	})
 	contractcheck.FailErr(t, "FreezeTurnAuthority implement_routing", err)
 	cmdProps, _ := roAuth.Schemas["command"]["properties"].(map[string]any)
-	if _, hasVerif := cmdProps["verification"]; hasVerif {
-		t.Fatal("read-only command schema retained verification property")
+	if _, held := cmdProps["capability_request"]; held {
+		t.Fatal("read-only command schema retained capability_request")
 	}
 }
 
@@ -485,14 +485,14 @@ func TestProjectedSchemaToolsParityAcrossNarrowingAndPartialAvailability(t *test
 			Loaded:            map[string]bool{"terminal_send": true, "page_open": true}, HasAnyGitRoot: true,
 		})
 		contractcheck.FailErr(t, "FreezeWorkerAuthority spec implementer", err)
-		for _, mustOffer := range []string{"command", "terminal_open", "terminal_send", "verify", "page_open", "wait"} {
+		for _, mustOffer := range []string{"command", "terminal_open", "terminal_send", "page_open", "wait"} {
 			if !slices.Contains(specAuth.Offered, mustOffer) {
 				t.Fatalf("expected %q to remain offered in partial-availability state; offered=%v", mustOffer, specAuth.Offered)
 			}
 		}
 		facts := specAuth.Reader.Facts()
-		wantHostAndSocks := []string{"terminal_open", "verify"}
-		wantSecretUse := []string{"terminal_open", "terminal_send", "verify"}
+		wantHostAndSocks := []string{"terminal_open"}
+		wantSecretUse := []string{"terminal_open", "terminal_send"}
 		if got, _ := facts["runner_host_resources_tools"].([]string); !slices.Equal(got, wantHostAndSocks) {
 			t.Fatalf("runner_host_resources_tools = %v, want %v (command pruned, page_open/wait lack host_resources)", got, wantHostAndSocks)
 		}
@@ -506,7 +506,7 @@ func TestProjectedSchemaToolsParityAcrossNarrowingAndPartialAvailability(t *test
 			t.Fatalf("runner_capability_request_tools = %v, want %v", got, wantHostAndSocks)
 		}
 
-		// command accepts host_resources only; verify accepts socks_proxy only.
+		// command accepts host_resources only; terminal_open accepts socks_proxy only.
 		customProjected := map[string]map[string]any{
 			"command": {
 				"type": "object",
@@ -519,7 +519,7 @@ func TestProjectedSchemaToolsParityAcrossNarrowingAndPartialAvailability(t *test
 					},
 				},
 			},
-			"verify": {
+			"terminal_open": {
 				"type": "object",
 				"properties": map[string]any{
 					"socks_proxy": map[string]any{"type": "boolean"},
@@ -529,15 +529,15 @@ func TestProjectedSchemaToolsParityAcrossNarrowingAndPartialAvailability(t *test
 		asymReader, err := prompts.NewReader(prompts.HostFacts{
 			Profiles: []sandbox.ToolProfile{{
 				ID:             "asym_runners",
-				Tools:          map[string]bool{"command": true, "verify": true},
+				Tools:          map[string]bool{"command": true, "terminal_open": true},
 				CommandEffects: toolcontract.AllCommandEffects(),
 			}},
 			Schemas:   stock.Schemas,
 			RootCount: 1,
 		}, prompts.TurnProjection{
 			ProfileID:        "asym_runners",
-			Plan:             toolsurface.Compile([]string{"command", "verify"}, nil),
-			Offered:          []string{"command", "verify"},
+			Plan:             toolsurface.Compile([]string{"command", "terminal_open"}, nil),
+			Offered:          []string{"command", "terminal_open"},
 			ProjectedSchemas: customProjected,
 		})
 		contractcheck.FailErr(t, "asymReader", err)
@@ -545,8 +545,8 @@ func TestProjectedSchemaToolsParityAcrossNarrowingAndPartialAvailability(t *test
 		if got, _ := af["runner_host_resources_tools"].([]string); !slices.Equal(got, []string{"command"}) {
 			t.Fatalf("asym runner_host_resources_tools = %v, want [command]", got)
 		}
-		if got, _ := af["runner_socks_proxy_tools"].([]string); !slices.Equal(got, []string{"verify"}) {
-			t.Fatalf("asym runner_socks_proxy_tools = %v, want [verify]", got)
+		if got, _ := af["runner_socks_proxy_tools"].([]string); !slices.Equal(got, []string{"terminal_open"}) {
+			t.Fatalf("asym runner_socks_proxy_tools = %v, want [terminal_open]", got)
 		}
 	})
 

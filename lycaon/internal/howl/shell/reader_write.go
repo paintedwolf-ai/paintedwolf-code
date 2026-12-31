@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
@@ -56,8 +57,8 @@ func (r *Reader) UncommittedWrites() int {
 func (r *Reader) Begin(mode string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.s == nil || r.active != nil {
-		return fail(Admission, "reader unavailable")
+	if err := r.available(); err != nil {
+		return err
 	}
 	return r.beginLocked(mode)
 }
@@ -67,11 +68,11 @@ func (r *Reader) Begin(mode string) error {
 func (r *Reader) BeginImplicitMode(text, mode string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.s == nil || r.active != nil {
-		return fail(Admission, "reader unavailable")
+	if err := r.available(); err != nil {
+		return err
 	}
 	if len(text) > sqlconn.MaxSQL {
-		return fail(BudgetExceeded, "oversized SQL")
+		return reached(hardening.BoundStatement, sqlconn.MaxSQL)
 	}
 	if _, err := beginClause(mode); err != nil {
 		return err
@@ -126,11 +127,11 @@ func (r *Reader) OpenMany(text string) (*ManyStmt, error) {
 }
 
 func (r *Reader) openManyLocked(text string) (*ManyStmt, error) {
-	if r.s == nil || r.active != nil {
-		return nil, fail(Admission, "reader unavailable")
+	if err := r.available(); err != nil {
+		return nil, err
 	}
 	if len(text) > sqlconn.MaxSQL {
-		return nil, fail(BudgetExceeded, "oversized SQL")
+		return nil, reached(hardening.BoundStatement, sqlconn.MaxSQL)
 	}
 	text = strings.TrimRight(text, " \t\n\f\r")
 	toks, _, err := sqlconn.Lex(r.s.store.c, text)
@@ -149,7 +150,7 @@ func (r *Reader) openManyLocked(text string) (*ManyStmt, error) {
 	s := r.s
 	s.statements++
 	if s.statements > MaxStatements {
-		return nil, fail(BudgetExceeded, "statement count exceeded")
+		return nil, reached(hardening.BoundStatements, MaxStatements)
 	}
 	if err := s.store.leases["main"].Validate(r.ctx); err != nil {
 		return nil, &diagnostic{err}
@@ -177,7 +178,10 @@ func (m *ManyStmt) Step(params Parameters) (int64, error) {
 	r := m.owner
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.s == nil || r.active != nil || m.plan == nil {
+	if err := r.available(); err != nil {
+		return 0, err
+	}
+	if m.plan == nil {
 		return 0, fail(Admission, "reader unavailable")
 	}
 	if err := r.s.store.leases["main"].Validate(r.ctx); err != nil {
@@ -207,7 +211,7 @@ func (r *Reader) stepManyLocked(ctx context.Context, p *admit.Plan, params Param
 		return err
 	}
 	s.arguments, s.bindings = args, named
-	if _, _, err := s.executeBound(ctx, p); err != nil {
+	if _, _, err := s.executeBound(ctx, p, nil); err != nil {
 		return err
 	}
 	*changes = s.connected.changes

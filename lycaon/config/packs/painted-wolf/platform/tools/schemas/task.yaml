@@ -111,7 +111,7 @@ schema:
             promotion.
         base_overlay_id:
           type: string
-          description: "Unlanded write result to start from."
+          description: "Unlanded write result to start from. Write scope only; for read scope use review_of."
   anyOf:
     - required: [brief]
     - required: [workflow_work_id]

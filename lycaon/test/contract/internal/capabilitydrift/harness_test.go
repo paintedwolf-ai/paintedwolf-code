@@ -299,6 +299,10 @@ func (decliningCheckpoints) ListPendingForParent(context.Context, string, *api.C
 	return nil, nil
 }
 
+func (decliningCheckpoints) HasPending(context.Context, string, api.CheckpointKind) (bool, error) {
+	return false, nil
+}
+
 func (decliningCheckpoints) ListPending(context.Context, string, *api.CheckpointKind) ([]api.CheckpointEvent, error) {
 	return nil, nil
 }

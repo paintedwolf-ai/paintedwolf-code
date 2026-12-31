@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -220,6 +221,7 @@ func (e *Executor) ReviewProgramCallCapabilities(
 	if request != nil {
 		tc.Execution.ProcessControl, tc.Execution.CredentialStore, tc.Execution.HostExecution = request.ProcessControl, request.CredentialStore, request.HostExecution
 	}
+	ctx, _ = withCallApprovals(ctx, tc)
 	ctx, err = reviewPreInvokeApprovals(e, ctx, tool, profileID, args, inspectArgs, tc, request, true)
 	if err != nil {
 		return ctx, nil, tc, err
@@ -292,23 +294,17 @@ func (e *Executor) applyPreInvokePolicy(
 		return args, nil
 	}
 	ctx = withReviewedNativeControlPlaneReads(ctx, *tc)
-	// The call's one card carried every tool-policy reason decided before the
-	// run. A reached stage may run under a different identity than the one
-	// decided, so its review records all of them; coverage still requires each
-	// reason the stage cites to have been on that card.
-	if approvedByTool, ok := ctx.Value(preInvokeToolPolicyApprovedKey{}).(map[string]preInvokeToolPolicyApproved); ok {
-		var final *hitl.CheckpointResponse
+	// A card approves what it showed: the command as a whole, and each stage
+	// whose words were known then.
+	call, _ := ctx.Value(callApprovalsKey{}).(*callApprovals)
+	reachedAction := reachedActionKey(e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq))
+	if approvals, final := call.covering(*tc, reachedAction); len(approvals) > 0 {
 		fileAccess := slices.Clone(tc.Files.ApprovedFileAccess)
-		for _, key := range slices.Sorted(maps.Keys(approvedByTool)) {
-			preApproved := approvedByTool[key]
-			if !hitl.CheckpointAuthorizes(preApproved.final) || preApproved.approval == nil {
-				continue
-			}
-			fileAccess = append(fileAccess, preApproved.approval.FileAccess...)
+		for _, approval := range approvals {
+			fileAccess = append(fileAccess, approval.FileAccess...)
 			tc.Files.ApprovedFileAccess = fileAccess
 			priorEval := e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
-			tc.RecordCurrentActionReview(args, confReq, proposedActionFromPolicy(priorEval), preApproved.approval)
-			final = preApproved.final
+			tc.RecordCurrentActionReview(args, confReq, proposedActionFromPolicy(priorEval), approval)
 		}
 		if final != nil {
 			priorEval := e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
@@ -318,6 +314,10 @@ func (e *Executor) applyPreInvokePolicy(
 	act := &policyAct{tool: tool, profileID: profileID, args: args, tc: tc, confine: confReq, boundaryApprovalSatisfied: boundaryApprovalSatisfied}
 	if err := e.Boundary.judge(ctx, act); err != nil {
 		return nil, err
+	}
+	// A stop whose programs have all ended does nothing, so it asks nothing.
+	if lines, stop := commandprogram.StopTargetLines(args); stop && len(lines) == 0 {
+		return args, nil
 	}
 	decision := act.decision
 	changesFiles := tc.Invocation.Contract.Supports(toolcontract.CapabilityFileChange)
@@ -338,18 +338,29 @@ func (e *Executor) applyPreInvokePolicy(
 	if toolcontract.IsClass(tool, toolcontract.ClassProcessControl) {
 		return args, nil
 	}
-	if decision.RequiresApproval {
-		recordAuthorityRequirement(ctx, tool, hitl.GrantKey(proposedActionFromPolicy(act.eval)).String(), "")
-		if slot, ok := ctx.Value(preInvokeToolPolicyCaptureKey{}).(**hitl.ApprovalResult); ok && slot != nil {
-			*slot = decision.Approval
-		}
+	capture, _ := ctx.Value(preInvokeToolPolicyCaptureKey{}).(*toolPolicyCapture)
+	if capture != nil && decision.RequiresApproval {
+		capture.approval = decision.Approval
 	}
+	recorded := false
 	err := e.Boundary.reviewUntilSettled(ctx, []*policyAct{act}, func(ctx context.Context, _ []*policyAct) error {
-		runArgs, err := e.Approvals.awaitApproval(ctx, tool, act.args, tc, act.decision.Approval, confReq)
+		approval := act.decision.Approval
+		if capture == nil && approval != nil {
+			approval.FurtherStages = call.furtherStages(*tc, act.args, approval)
+		}
+		if call.coversFurther(approval) {
+			return nil
+		}
+		if !recorded {
+			recordAuthorityRequirement(ctx, tool, hitl.GrantKey(proposedActionFromPolicy(act.eval)).String(), "")
+			recorded = true
+		}
+		runArgs, err := e.Approvals.awaitApproval(ctx, tool, act.args, tc, approval, confReq)
 		if err != nil {
 			return err
 		}
 		act.args = runArgs
+		call.addReached(reachedAction, approval)
 		return nil
 	})
 	if err != nil {
@@ -358,9 +369,22 @@ func (e *Executor) applyPreInvokePolicy(
 	return act.args, nil
 }
 
+// reachedActionKey is the exact action of a program's stage in its directory.
+func reachedActionKey(eval platform.PolicyContext) string {
+	if eval.NativeOperation == nil {
+		return ""
+	}
+	key := hitl.ActionKeyForCurrentReview(proposedActionFromPolicy(eval))
+	if key == "" {
+		return ""
+	}
+	return "action\x00" + key + "\x00" + eval.NativeOperation.Invocation().Scope.Directory
+}
+
 // policyAct is one act that the policy judges: a tool call, or a record write
 // that stands for one. Its context keeps what a person has reviewed.
 type policyAct struct {
+	recordOperation           string
 	tool, profileID           string
 	args                      map[string]any
 	tc                        *tools.ToolContext
@@ -394,6 +418,7 @@ func (b *Boundary) judge(ctx context.Context, act *policyAct) error {
 		act.tc.Source = act.source()
 	}
 	act.eval = b.preInvokePolicyContext(act.tool, act.profileID, act.args, *act.tc, act.confine)
+	act.eval.RecordWriteOperation = act.recordOperation
 	if act.settled != nil && *act.settled == hitl.ActionKeyForCurrentReview(proposedActionFromPolicy(act.eval)) {
 		return nil
 	}

@@ -419,6 +419,13 @@ ORDER BY created_at, id;
 -- name: SetWorkerJobChildSession :exec
 UPDATE worker_jobs SET child_session_id = ? WHERE id = ?;
 
+-- name: JobHasUnboundChat :one
+SELECT EXISTS (
+    SELECT 1 FROM worker_jobs j
+    JOIN sessions s ON s.id = sqlc.arg(chat_id) AND s.parent_session_id = j.parent_session_id
+    WHERE j.id = sqlc.arg(job_id) AND j.child_session_id IS NULL
+);
+
 -- SetWorkerJobWorkspace binds one sandbox and its matching baseline.
 -- A losing claim returns zero rows.
 -- name: SetWorkerJobWorkspace :execrows
@@ -813,6 +820,7 @@ ORDER BY dependency.worker_job_id;
 -- its latest result that changed anything was rejected/orphaned, or when its
 -- latest round settled complete/open and its latest changed result is shelved.
 SELECT DISTINCT consumer.id AS consumer_id, dependency.prerequisite_id AS producer_job_id,
+    upstream.id AS blocking_job_id,
     CAST(CASE
         WHEN origin.job_id IS NOT NULL AND producer.closed_at IS NOT NULL THEN 'closed'
         WHEN origin.job_id IS NULL AND (

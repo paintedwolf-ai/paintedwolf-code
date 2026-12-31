@@ -55,7 +55,7 @@ func TestNeedsDecisionRoundTrip(t *testing.T) {
 	if _, err := h.ToolRegistry.Run(ctx, "request_decision", map[string]any{
 		"question": "Use the existing parser or write a new one?",
 		"options":  []any{"reuse internal/parse", "write a new parser"},
-	}, WiringToolContext(child.ID, dir, jobID)); err != nil {
+	}, WiringWorkerToolContext(child, dir, jobID)); err != nil {
 		testutil.FailErr(t, "request_decision", err)
 	}
 

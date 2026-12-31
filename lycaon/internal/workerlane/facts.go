@@ -52,7 +52,7 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, lineage *result
 		}
 		f.SubjectCheckpoint = h.CheckpointID
 	}
-	prep, hasLane, err := s.current(ctx, actor, workerID, nil)
+	prep, hasLane, err := s.current(ctx, actor, workerID)
 	if err != nil {
 		return Facts{}, err
 	}
@@ -66,7 +66,13 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, lineage *result
 		if err != nil {
 			return Facts{}, err
 		}
-		f.LaneLost = origin.Lost
+		switch origin {
+		case workspace.BranchPresent:
+		case workspace.BranchRecoverable, workspace.BranchLost:
+			f.LaneLost = true
+		default:
+			return Facts{}, fmt.Errorf("unknown worker folder state %d", origin)
+		}
 	}
 	rounds, err := s.records.Rounds(ctx, actor, workerID)
 	if err != nil {
@@ -97,7 +103,7 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, lineage *result
 	}
 	last := -1
 	for i := len(rounds) - 1; i >= 0; i-- {
-		if rounds[i].SettledAt != "" && rounds[i].ResultID != "" && rounds[i].CheckpointID != "" {
+		if rounds[i].SettledAt != "" && rounds[i].ResultID != "" && rounds[i].FileResult {
 			last = i
 			break
 		}
@@ -105,10 +111,10 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, lineage *result
 	if last < 0 {
 		return f, nil
 	}
-	f.LastResultID, f.UndoneAt = rounds[last].ResultID, undoneAt
+	f.LastResultID = rounds[last].ResultID
 	for i := last; i >= 0; i-- {
 		r := rounds[i]
-		if r.CheckpointID == "" {
+		if !r.FileResult {
 			continue
 		}
 		if i != last {
@@ -151,7 +157,7 @@ func (f *Facts) readBase(ctx context.Context, lineage *resultlineage.Lineage, ch
 func (f *Facts) readLane(ctx context.Context, state LaneState, lineage *resultlineage.Lineage, root, workerID, baseJobID string, rounds []workerrecords.Round, beforeUndo bool) error {
 	holds, err := state.Holds(ctx, root, func(checkpointID string) bool {
 		return slices.ContainsFunc(rounds, func(r workerrecords.Round) bool {
-			return r.SettledAt != "" && r.CheckpointID == checkpointID
+			return r.SettledAt != "" && r.SealedCheckpoint() == checkpointID
 		})
 	})
 	if err != nil {
@@ -184,6 +190,10 @@ func (s *Service) changeStates(ctx context.Context, actor workerrecords.Actor, w
 	undoneAt := ""
 	out := make(map[string]string, len(dispositions))
 	for _, d := range dispositions {
+		state := ChangeState(d.ChangeState)
+		if !state.IsSettled() && !state.IsUnsettled() {
+			return nil, "", fmt.Errorf("unknown change disposition %q for result %s", state, d.ResultID)
+		}
 		out[d.ResultID] = d.ChangeState
 		undoneAt = max(undoneAt, d.UndoneAt)
 	}

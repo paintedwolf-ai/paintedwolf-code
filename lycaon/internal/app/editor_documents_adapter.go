@@ -36,6 +36,15 @@ func (a editorDocumentsAdapter) OpenDocument(ctx context.Context, projectID stri
 	return file.Document, err == nil, err
 }
 
+func (a editorDocumentsAdapter) UnsavedDocument(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string) (tools.EditorDocumentText, bool, error) {
+	d, ok, err := a.service.UnsavedText(ctx, projectID, branch, rootID, path)
+	if err != nil || !ok {
+		return tools.EditorDocumentText{}, false, err
+	}
+	file, err := a.DraftFile(ctx, projectID, d.ID, 0)
+	return file.Document, err == nil, err
+}
+
 func (a editorDocumentsAdapter) VisitUnsavedDocuments(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string, descendants bool, visit func(tools.EditorDocumentState) error) error {
 	return a.service.VisitUnsavedDocuments(ctx, projectID, branch, rootID, path, descendants, func(d editordoc.DocumentPathState) error {
 		return visit(tools.EditorDocumentState{

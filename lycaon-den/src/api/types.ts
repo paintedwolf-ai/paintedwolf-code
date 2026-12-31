@@ -6376,7 +6376,6 @@ export interface components {
             workers_next_cursor?: string;
             workers_has_more?: boolean;
             workers_omitted?: number;
-            promote_paths?: components["schemas"]["WorkerPromoteJobPathStatus"][];
             overlay_merge_plan?: components["schemas"]["OverlayMergePlan"];
             active_workflow_run?: components["schemas"]["WorkflowRun"];
             forensic_workers?: components["schemas"]["BoardForensicWorkers"];
@@ -6456,7 +6455,7 @@ export interface components {
             read_omitted?: number;
             changed_paths?: string[];
             changed_omitted?: number;
-            /** @description Repo-relative paths the worker's live round holds with handoff_reserve. */
+            /** @description Repo-relative paths held in path_reservations by the worker's live round. */
             reservations?: string[];
         };
         /** @description Project orientation summary — languages detected by content via enry, listed in dominant-bytes order. */
@@ -11206,15 +11205,6 @@ export interface components {
          */
         WorkerPromotePathOutcome: "clean" | "conflict" | "applied" | "dropped";
         /**
-         * @description How a clean overlay path relates to pending sibling overlays on shared
-         *     files. independent — 3-way clean; sibling order does not change outcome.
-         *     sequential — promote one at a time and re-preview when changes overlap or advice is incomplete.
-         *     clean_if_first — clean now but conflicts if listed siblings land first.
-         *     clean_after — not clean now; becomes clean after listed siblings promote.
-         * @enum {string}
-         */
-        WorkerPromoteOrderKind: "independent" | "sequential" | "clean_if_first" | "clean_after";
-        /**
          * @description Language-agnostic conflict classification on preview_overlay /
          *     promote_overlay path_status and conflict_digest. line_shift — high
          *     hunk_count from offset drift after siblings landed. overlapping_edit —
@@ -11263,7 +11253,7 @@ export interface components {
             base_delta?: string;
             summary?: string[];
             hunks?: components["schemas"]["WorkerMergeHunk"][];
-            overlap_worker_ids?: string[];
+            overlap_overlay_ids?: string[];
             conflict_tier?: components["schemas"]["WorkerPromoteConflictTier"];
         };
         WorkerPromoteConflictDigest: {
@@ -11297,14 +11287,8 @@ export interface components {
             clean_paths?: string[];
             applied?: string[];
             path_status?: components["schemas"]["WorkerPromotePathStatus"][];
-            /** @description Present when ordering advice is incomplete. Promote sequentially. */
-            siblings_unread?: components["schemas"]["WorkerSiblingsUnread"];
+            unknown_overlap?: components["schemas"]["WorkerUnknownOverlap"];
             overlap_overlay_ids?: string[];
-            promote_order?: components["schemas"]["WorkerPromoteOrderKind"];
-            /** @description Handles of results that must land before these changes are clean. */
-            promote_after?: string[];
-            /** @description Handles of results these changes must land before. */
-            blocked_by?: string[];
             /** @description Handles of the same worker's earlier results that landed with this one. */
             carried_results?: string[];
             conflict_digest?: components["schemas"]["WorkerPromoteConflictDigest"][];
@@ -11332,18 +11316,9 @@ export interface components {
             status: components["schemas"]["WorkerPromotePathOutcome"];
             reason?: string;
             hunk_count?: number;
-            promote_order?: components["schemas"]["WorkerPromoteOrderKind"];
-            /** @description Handles of results that must land before this path is clean. */
-            promote_after?: string[];
-            /** @description Handles of results this path must land before. */
-            blocked_by?: string[];
-            promote_order_note?: string;
+            /** @description Handles of pending results that also change this path or a containing or contained entry. */
+            overlap_overlay_ids?: string[];
             conflict_tier?: components["schemas"]["WorkerPromoteConflictTier"];
-        };
-        WorkerPromoteJobPathStatus: {
-            /** Format: uuid */
-            worker_id: string;
-            paths?: components["schemas"]["WorkerPromotePathStatus"][];
         };
         WorkerTask: {
             dependencies?: components["schemas"]["WorkerDependency"][];
@@ -11407,9 +11382,8 @@ export interface components {
             /** @description Lifecycle of this write overlay; every transition is an explicit event */
             merge_status?: components["schemas"]["WorkerMergeStatus"];
             /**
-             * @description Stable identifier for this write overlay; other dispatches may stack
-             *     on it by setting scope.base_overlay_id to this value. Empty for read
-             *     scopes.
+             * @description Job ID of this write overlay. Empty for read scopes. To stack a
+             *     task on this round, use its result_handle as scope.base_overlay_id.
              */
             overlay_id?: string;
             /** @description Completed tool rounds this worker run; omitted when zero and the job never started */
@@ -12471,6 +12445,26 @@ export interface components {
          * @enum {string}
          */
         ActivityStatus: "active" | "done";
+        /** @enum {string} */
+        SourceWindowCoverage: "complete" | "partial" | "not_observed";
+        /** @enum {string} */
+        SourceWindowGapReason: "unconfined" | "baseline_incomplete" | "canceled" | "io_error" | "settlement_failed" | "time_budget" | "shared_temp";
+        /** @enum {string} */
+        SourceWindowBoundaryReason: "scope" | "directory_cap" | "subtree_cap" | "walk_budget" | "unreadable";
+        /** @description One folder a partial observation did not enter. */
+        SourceWindowBoundary: {
+            /** @description Slash-separated, relative to the covered folder; "." is the folder itself. */
+            path: string;
+            reason: components["schemas"]["SourceWindowBoundaryReason"];
+        };
+        CommandFolderCoverage: {
+            /** @description The covered folder's host path. A slash alone with unconfined coverage denotes all folders outside the project. */
+            folder: string;
+            coverage: components["schemas"]["SourceWindowCoverage"];
+            reason?: components["schemas"]["SourceWindowGapReason"];
+            boundaries?: components["schemas"]["SourceWindowBoundary"][];
+            omitted_boundaries?: number;
+        };
         CommandActivityStep: {
             /** Format: uuid */
             id: string;
@@ -12518,26 +12512,6 @@ export interface components {
         HostSecretRedactionMeta: {
             spans: components["schemas"]["RedactedSpan"][];
         };
-        /** @enum {string} */
-        SourceWindowCoverage: "complete" | "partial" | "not_observed";
-        /** @enum {string} */
-        SourceWindowGapReason: "unconfined" | "baseline_incomplete" | "canceled" | "io_error" | "settlement_failed" | "time_budget" | "shared_temp";
-        /** @enum {string} */
-        SourceWindowBoundaryReason: "scope" | "directory_cap" | "subtree_cap" | "walk_budget" | "unreadable";
-        /** @description One folder a partial observation did not enter. */
-        SourceWindowBoundary: {
-            /** @description Slash-separated, relative to the covered folder; "." is the folder itself. */
-            path: string;
-            reason: components["schemas"]["SourceWindowBoundaryReason"];
-        };
-        CommandFolderCoverage: {
-            /** @description The covered folder's host path. A slash alone with unconfined coverage denotes all folders outside the project. */
-            folder: string;
-            coverage: components["schemas"]["SourceWindowCoverage"];
-            reason?: components["schemas"]["SourceWindowGapReason"];
-            boundaries?: components["schemas"]["SourceWindowBoundary"][];
-            omitted_boundaries?: number;
-        };
         ChatContentRow: {
             index: number;
             offset: number;
@@ -12580,6 +12554,8 @@ export interface components {
             /** @description Executions reporting failure, refusal or interruption, independent of the enclosing outcome. */
             failed_count?: number;
             waiting_count?: number;
+            /** @description What one complete read of records found. Absent when the read was partial or repeated. */
+            found?: components["schemas"]["ActionFact"];
             uncertain_effects?: number;
             completed_effects?: number;
             steps?: components["schemas"]["CommandActivityStep"][];
@@ -13862,20 +13838,20 @@ export interface components {
         /**
          * @description Job metadata describing one worker dispatch. Paths are optional focus
          *     guidance and never an access, mutation, or promotion boundary.
-         *     BaseOverlayID, when set, declares this dispatch as a stacked overlay
-         *     based on another pending write overlay rather than primary. Stacked
-         *     overlays rebase when their parent is promoted, and are orphaned when
-         *     their parent is rejected.
+         *     A stacked overlay starts from another worker's pending changes.
+         *     It rebases when its parent lands and becomes orphaned when its
+         *     parent is rejected.
          */
         TaskScope: {
             mode?: components["schemas"]["TaskScopeMode"];
             /** @description Optional repo-relative focus globs */
             paths?: string[];
             /**
-             * @description Optional. Names the parent write overlay this dispatch stacks on.
-             *     Empty means "based on primary." Must be a non-terminal overlay
-             *     (pending, applying, rebasing) on the same parent session, else
-             *     spawn rejects with OVERLAY_BASE_MISSING or OVERLAY_BASE_NOT_PENDING.
+             * @description On a stored task, the job ID of the parent write overlay.
+             *     An empty value selects the primary workspace. To stack a new task,
+             *     pass the parent round's result_handle in the task tool's scope.
+             *     The result must belong to this session and its merge must still
+             *     be in flight.
              */
             base_overlay_id?: string;
         };
@@ -14358,6 +14334,44 @@ export interface components {
             error_class?: string;
             attempts?: components["schemas"]["CommandExecutionTransportAttempt"][];
         };
+        CommandRelationGap: {
+            relation: string;
+            reason: string;
+            /**
+             * Format: int64
+             * @description How much is missing; absent when the source does not know.
+             */
+            count?: number;
+        };
+        CommandDatabaseStatement: {
+            index: number;
+            /** @description Host record relations the statement read, in name order. */
+            relations?: string[];
+            /** @description The statement also read a table that is not a record relation. */
+            other_tables?: boolean;
+            /** @description The rows are not the rows of one relation read once, as in an aggregate, a DISTINCT, a compound query or a join. */
+            reshaped?: boolean;
+            /** @description The query has a LIMIT on the rows it delivers. */
+            limited?: boolean;
+            /** @description Relations that can be cited but whose rows earned no credit here. */
+            uncredited?: components["schemas"]["CommandRelationGap"][];
+            /** @description Evidence the statement could not read. Its rows are then not all there are. */
+            missing?: components["schemas"]["CommandRelationGap"][];
+            /** @description The output limit left out rows. */
+            output_cut?: boolean;
+            /** @description Rows delivered. */
+            rows: number;
+            /** @description Sums of a counting relation by its level. Absent unless every row counts its whole scope. */
+            totals?: {
+                [key: string]: number;
+            };
+        };
+        /** @description What each completed statement of a sqlite3 execution read. Absent when it was not recorded; empty when no statement completed. */
+        CommandDatabaseReads: {
+            statements: components["schemas"]["CommandDatabaseStatement"][];
+            /** @description Later statements left out at the receipt's size ceiling. */
+            omitted?: number;
+        };
         /** @description Host dynamic execution. It has no assistant message or model tool-call identity. */
         CommandExecutionReceipt: {
             /** Format: uuid */
@@ -14411,6 +14425,7 @@ export interface components {
             outputs?: components["schemas"]["CommandExecutionOutput"][];
             revision_conflict?: components["schemas"]["CommandRevisionConflict"];
             transport?: components["schemas"]["CommandExecutionTransport"];
+            database_reads?: components["schemas"]["CommandDatabaseReads"];
         };
         /**
          * @description Whether a command program came to a statement, including one it was then refused.
@@ -14444,7 +14459,7 @@ export interface components {
         };
         CommandReceiptRow: {
             index: number;
-            /** @description One JSON record without its line break. type is program, execution or node. A program record holds program, progress when recorded, activity for an activity scope, execution_count and node_count. An execution record holds program_id, activity_id for an activity scope, and execution. A node record holds program_id and node. */
+            /** @description One JSON record without its line break. type is program, execution, node or credited. A program record holds program, progress when recorded, activity for an activity scope, execution_count, node_count and credited_count. An execution record holds program_id, activity_id for an activity scope, and execution. A node record holds program_id and node. A credited record holds program_id and one credited range. */
             text: string;
         };
         CommandReceiptDocumentPage: {
@@ -14668,7 +14683,7 @@ export interface components {
             /** @description True when the owning chat was deleted. The capability stays active for people to reveal, replace, promote, or revoke; no agent can spend it, because no chat can see it. */
             chat_deleted?: boolean;
             name: string;
-            /** @description Shell variable name bound in `command` and `verify` programs for this secret. Absent for cookie and token jars. */
+            /** @description Shell variable name bound in `command` programs for this secret. Absent for cookie and token jars. */
             variable?: string;
             purpose?: string;
             scope: components["schemas"]["ManagedSecretScope"];
@@ -17792,7 +17807,10 @@ export interface components {
             next_cursor?: string;
             workers: components["schemas"]["WorkerTask"][];
         };
-        /** @enum {string} */
+        /**
+         * @description What caused a worker round to start.
+         * @enum {string}
+         */
         WorkerRoundStartedBy: "dispatch" | "instruction" | "continuation";
         /**
          * @description Lifecycle state of a message's reply request.
@@ -17830,24 +17848,12 @@ export interface components {
             worker: string;
             agent_type?: string;
             changed_paths?: string[];
-            clean_paths?: string[];
-            conflict_paths?: string[];
-            promote_order?: components["schemas"]["WorkerPromoteOrderKind"];
-            /** @description Handles of results that must land before this one is clean. */
-            promote_after?: string[];
-            /** @description Handles of results this one must land before. */
-            blocked_by?: string[];
-            preview_stale?: boolean;
-            /** @description True when this result's changed files could not be read; overlaps with it are unknown and it is omitted from promote_sequence. */
-            files_unread?: boolean;
         };
         OverlayMergePlan: {
-            pending_count: number;
-            /** @description Result handles in landing order. */
-            promote_sequence?: string[];
+            /** @description Reason the pending results are unavailable. No counts or paths accompany it. */
+            unreadable?: string;
+            pending_count?: number;
             shared_paths?: components["schemas"]["OverlayMergeSharedPath"][];
-            /** @description True when one or more entries have unread files, so overlaps with them are unknown. */
-            overlaps_unknown?: boolean;
             entries?: components["schemas"]["OverlayMergePlanEntry"][];
         };
         /** @description Same-token input-price comparison, including cache-write premiums. May be negative; excludes unpriced cache tokens and is not a prediction of future savings. */
@@ -20655,14 +20661,15 @@ export interface components {
                 why?: string;
             }[];
         };
-        /** @description Pending results whose changes or handles could not be read for ordering. */
-        WorkerSiblingsUnread: {
-            /** @description Known result handles with incomplete information. */
-            results?: string[];
-            /** @description Number left unnamed, including results whose handles could not be read. */
-            omitted?: number;
-            /** @description True when the pending list itself was unavailable. No count is given. */
+        /** @description Pending results whose changes or handles could not be determined. */
+        WorkerUnknownOverlap: {
+            /** @description The pending results could not be listed. No count is available. */
             list_unread?: boolean;
+            workers?: string[];
+            /** @description Worker names in the full result that were left out of this summary. */
+            workers_omitted?: number;
+            /** @description Results without an available name or handle. */
+            unnamed_count?: number;
         };
     };
     responses: {
@@ -21415,7 +21422,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Worker workspace volume unavailable or transient acquisition failure */
+            /** @description Worker workspace volume is not connected (worker_workspace_volume_unavailable), the workspace is busy or temporarily unreadable (source_unavailable), or required process confinement is unavailable on this host (confinement_unavailable) */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -35821,7 +35828,6 @@ export type WorkerStateReason = components["schemas"]["WorkerStateReason"];
 export type WorkerResultDisposition = components["schemas"]["WorkerResultDisposition"];
 export type WorkerMergeStatus = components["schemas"]["WorkerMergeStatus"];
 export type WorkerPromotePathOutcome = components["schemas"]["WorkerPromotePathOutcome"];
-export type WorkerPromoteOrderKind = components["schemas"]["WorkerPromoteOrderKind"];
 export type WorkerPromoteConflictTier = components["schemas"]["WorkerPromoteConflictTier"];
 export type WorkerPromoteResolutionAction = components["schemas"]["WorkerPromoteResolutionAction"];
 export type WorkerPromoteHunkResolution = components["schemas"]["WorkerPromoteHunkResolution"];
@@ -35834,7 +35840,6 @@ export type OverlayRebaseOutcome = components["schemas"]["OverlayRebaseOutcome"]
 export type WorkerMergeResult = components["schemas"]["WorkerMergeResult"];
 export type WorkerSourceEvidence = components["schemas"]["WorkerSourceEvidence"];
 export type WorkerPromotePathStatus = components["schemas"]["WorkerPromotePathStatus"];
-export type WorkerPromoteJobPathStatus = components["schemas"]["WorkerPromoteJobPathStatus"];
 export type WorkerTask = components["schemas"]["WorkerTask"];
 export type WorkerMessageSenderRole = components["schemas"]["WorkerMessageSenderRole"];
 export type WorkerHistoryRound = components["schemas"]["WorkerHistoryRound"];
@@ -35921,17 +35926,17 @@ export type UpdateSessionRequest = components["schemas"]["UpdateSessionRequest"]
 export type NoticeCode = components["schemas"]["NoticeCode"];
 export type ActivityKind = components["schemas"]["ActivityKind"];
 export type ActivityStatus = components["schemas"]["ActivityStatus"];
+export type SourceWindowCoverage = components["schemas"]["SourceWindowCoverage"];
+export type SourceWindowGapReason = components["schemas"]["SourceWindowGapReason"];
+export type SourceWindowBoundaryReason = components["schemas"]["SourceWindowBoundaryReason"];
+export type SourceWindowBoundary = components["schemas"]["SourceWindowBoundary"];
+export type CommandFolderCoverage = components["schemas"]["CommandFolderCoverage"];
 export type CommandActivityStep = components["schemas"]["CommandActivityStep"];
 export type CommandActivitySpan = components["schemas"]["CommandActivitySpan"];
 export type RedactionKind = components["schemas"]["RedactionKind"];
 export type RedactionSource = components["schemas"]["RedactionSource"];
 export type RedactedSpan = components["schemas"]["RedactedSpan"];
 export type HostSecretRedactionMeta = components["schemas"]["HostSecretRedactionMeta"];
-export type SourceWindowCoverage = components["schemas"]["SourceWindowCoverage"];
-export type SourceWindowGapReason = components["schemas"]["SourceWindowGapReason"];
-export type SourceWindowBoundaryReason = components["schemas"]["SourceWindowBoundaryReason"];
-export type SourceWindowBoundary = components["schemas"]["SourceWindowBoundary"];
-export type CommandFolderCoverage = components["schemas"]["CommandFolderCoverage"];
 export type ChatContentRow = components["schemas"]["ChatContentRow"];
 export type ChatContentReference = components["schemas"]["ChatContentReference"];
 export type CommandActivity = components["schemas"]["CommandActivity"];
@@ -36117,6 +36122,9 @@ export type CommandExecutionOutput = components["schemas"]["CommandExecutionOutp
 export type CommandRevisionConflict = components["schemas"]["CommandRevisionConflict"];
 export type CommandExecutionTransportAttempt = components["schemas"]["CommandExecutionTransportAttempt"];
 export type CommandExecutionTransport = components["schemas"]["CommandExecutionTransport"];
+export type CommandRelationGap = components["schemas"]["CommandRelationGap"];
+export type CommandDatabaseStatement = components["schemas"]["CommandDatabaseStatement"];
+export type CommandDatabaseReads = components["schemas"]["CommandDatabaseReads"];
 export type CommandExecutionReceipt = components["schemas"]["CommandExecutionReceipt"];
 export type InvocationProgramNodeState = components["schemas"]["InvocationProgramNodeState"];
 export type CommandProgramNode = components["schemas"]["CommandProgramNode"];
@@ -36710,4 +36718,4 @@ export type EventEnvelopeWatchUpdated = components["schemas"]["EventEnvelopeWatc
 export type EventEnvelopeWatchRunUpdated = components["schemas"]["EventEnvelopeWatchRunUpdated"];
 export type SummarizeCoverage = components["schemas"]["SummarizeCoverage"];
 export type SummarizePack = components["schemas"]["SummarizePack"];
-export type WorkerSiblingsUnread = components["schemas"]["WorkerSiblingsUnread"];
+export type WorkerUnknownOverlap = components["schemas"]["WorkerUnknownOverlap"];

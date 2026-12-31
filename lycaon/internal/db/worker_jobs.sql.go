@@ -1038,6 +1038,26 @@ func (q *Queries) InsertWorkerResult(ctx context.Context, arg InsertWorkerResult
 	return err
 }
 
+const jobHasUnboundChat = `-- name: JobHasUnboundChat :one
+SELECT EXISTS (
+    SELECT 1 FROM worker_jobs j
+    JOIN sessions s ON s.id = ?1 AND s.parent_session_id = j.parent_session_id
+    WHERE j.id = ?2 AND j.child_session_id IS NULL
+)
+`
+
+type JobHasUnboundChatParams struct {
+	ChatID string `json:"chat_id"`
+	JobID  string `json:"job_id"`
+}
+
+func (q *Queries) JobHasUnboundChat(ctx context.Context, arg JobHasUnboundChatParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, jobHasUnboundChat, arg.ChatID, arg.JobID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const latestAcceptedWorkerReport = `-- name: LatestAcceptedWorkerReport :one
 SELECT CAST(json_extract(m.tool_result_json,'$.worker_report') AS TEXT) AS acceptance, m.ts AS accepted_at
 FROM messages m JOIN worker_jobs w ON m.session_id = w.child_session_id AND m.worker_job_id = w.id
@@ -1062,6 +1082,7 @@ func (q *Queries) LatestAcceptedWorkerReport(ctx context.Context, jobID string) 
 
 const listBlockedWorkerPrerequisites = `-- name: ListBlockedWorkerPrerequisites :many
 SELECT DISTINCT consumer.id AS consumer_id, dependency.prerequisite_id AS producer_job_id,
+    upstream.id AS blocking_job_id,
     CAST(CASE
         WHEN origin.job_id IS NOT NULL AND producer.closed_at IS NOT NULL THEN 'closed'
         WHEN origin.job_id IS NULL AND (
@@ -1163,6 +1184,7 @@ ORDER BY consumer.id
 type ListBlockedWorkerPrerequisitesRow struct {
 	ConsumerID    string `json:"consumer_id"`
 	ProducerJobID string `json:"producer_job_id"`
+	BlockingJobID string `json:"blocking_job_id"`
 	Reason        string `json:"reason"`
 }
 
@@ -1180,7 +1202,12 @@ func (q *Queries) ListBlockedWorkerPrerequisites(ctx context.Context) ([]ListBlo
 	var items []ListBlockedWorkerPrerequisitesRow
 	for rows.Next() {
 		var i ListBlockedWorkerPrerequisitesRow
-		if err := rows.Scan(&i.ConsumerID, &i.ProducerJobID, &i.Reason); err != nil {
+		if err := rows.Scan(
+			&i.ConsumerID,
+			&i.ProducerJobID,
+			&i.BlockingJobID,
+			&i.Reason,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

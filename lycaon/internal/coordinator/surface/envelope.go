@@ -67,8 +67,6 @@ func SurfaceAdmitsProductWrites(surfaceID string) bool {
 type ImplementSessionState struct {
 	// PendingOverlayIDs lists write-worker jobs awaiting integration.
 	PendingOverlayIDs []string
-	// PendingOverlayPaths lists observed changes in pending overlays.
-	PendingOverlayPaths []string
 	// WorkersUnread is why the worker facts are not known; they are then no
 	// evidence of an idle coordinator.
 	WorkersUnread error

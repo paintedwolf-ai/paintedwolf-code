@@ -171,14 +171,11 @@ func TestEffectiveScopeTokensAcrossBoundaries(t *testing.T) {
 	}
 }
 
-type reconcileWrites struct {
-	file  string
-	calls int
-}
+type reconcileWrites struct{ calls int }
 
-func (r *reconcileWrites) Allowed(sessionID, path string) bool {
+func (r *reconcileWrites) Allowed(_ context.Context, sessionID, _, path string) (bool, error) {
 	r.calls++
-	return sessionID == "session" && path == r.file
+	return sessionID == "session" && path == "merge/file.go", nil
 }
 
 func TestCoordinatorScopeRequiresIndependentTurnPin(t *testing.T) {
@@ -197,7 +194,7 @@ func TestCoordinatorScopeRequiresIndependentTurnPin(t *testing.T) {
 		{"narrow pin", ScopeTokens{Self: "alice"}, "work/**", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := &reconcileWrites{file: filepath.Join(root, "merge/file.go")}
+			r := &reconcileWrites{}
 			b.SetMergeReconcileAllowlister(r)
 			ctx := WithScopeTokens(WithSessionID(t.Context(), "session"), tc.tokens)
 			patterns, restricted := b.WriteScopeForProfile(ctx, profile.ID)

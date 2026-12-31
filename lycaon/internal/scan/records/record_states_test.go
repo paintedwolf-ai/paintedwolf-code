@@ -609,12 +609,16 @@ func TestEveryScanRelationAnswersInEveryState(t *testing.T) {
 		return "SELECT status FROM scan_accounting('', '" + run.Revision + "')"
 	}
 	table := map[recordrelations.Name]map[string]recordtest.Answer{}
-	for _, relation := range []recordrelations.Name{recordrelations.ScanFindings, recordrelations.ScanGroups, recordrelations.ScanCoverage} {
+	for _, relation := range []recordrelations.Name{recordrelations.ScanFindings, recordrelations.ScanGroups, recordrelations.ScanCoverage, recordrelations.FindingRequirements} {
 		sql := "SELECT scan_id FROM " + string(relation)
+		visibleRows := 1
+		if relation == recordrelations.FindingRequirements {
+			visibleRows = 0 // The visible finding names no package.
+		}
 		table[relation] = map[string]recordtest.Answer{
 			nothing: {SQL: sql, Lacks: unscanned}, waiting: {SQL: sql, Lacks: settling}, never: {SQL: sql, Lacks: noResult},
 			running: {SQL: sql, Lacks: settling}, failed: {SQL: sql, Lacks: noResult}, canceled: {SQL: sql, Lacks: noResult},
-			pruned: {SQL: sql, Lacks: gone}, hidden: {SQL: sql, Rows: 1, Lacks: withheld},
+			pruned: {SQL: sql, Lacks: gone}, hidden: {SQL: sql, Rows: visibleRows, Lacks: withheld},
 		}
 	}
 	const (
@@ -677,6 +681,15 @@ func TestEveryScanRelationAnswersInEveryState(t *testing.T) {
 		running: {SQL: status, Rows: 1, First: "running|1", Lacks: settling}, failed: {SQL: status, Rows: 1, First: "settled|1", Lacks: noResult},
 		canceled: {SQL: status, Rows: 1, First: "settled|1", Lacks: noResult}, pruned: {SQL: status, Rows: 1, First: "settled|1", Lacks: gone},
 		hidden: {SQL: status, Rows: 1, First: "settled|0", Lacks: withheld},
+	}
+	// These are the scans that the session asked for. Their count is NULL until
+	// a scan completes, and again when its findings are no longer kept.
+	const details = "SELECT id, finding_count IS NULL FROM scan_details"
+	table[recordrelations.ScanDetails] = map[string]recordtest.Answer{
+		nothing: {SQL: details}, waiting: {SQL: details}, never: {SQL: details},
+		running: {SQL: details, Rows: 1, First: "scan-1|1"}, failed: {SQL: details, Rows: 1, First: "scan-1|1"},
+		canceled: {SQL: details, Rows: 1, First: "scan-1|1"}, pruned: {SQL: details, Rows: 1, First: "scan-1|1", Lacks: gone},
+		hidden: {SQL: details, Rows: 1, First: "scan-1|0", Lacks: withheld},
 	}
 	recordtest.CheckEveryState(t, []string{"scans"}, []string{nothing, waiting, never, running, failed, canceled, pruned, hidden}, table, readers)
 }

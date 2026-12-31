@@ -3,14 +3,15 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/enginepaths"
 	"log/slog"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/timelayout"
@@ -52,7 +53,15 @@ func (s *sqlSessions) CreateReserved(ctx context.Context, id string, req api.Cre
 	return createSession(ctx, s.core, sessionCreation{ID: parsed.String(), OwnerPersonID: owner.ID, Status: status, Commit: commit}, req, projectID)
 }
 
-// CreateChild stores a child session.
+var workerChatNamespace = uuid.MustParse("8f0d6a52-6c1b-4f0e-9a57-51e2b7c4d9a3")
+
+// WorkerChatID derives a worker chat's identity from the job that asks for it.
+func WorkerChatID(jobID string) string {
+	return uuid.NewSHA1(workerChatNamespace, []byte(jobID)).String()
+}
+
+// CreateChild stores a child session. A job has one chat: asking again for the same job returns the
+// chat that an interrupted start left.
 func (s *sqlSessions) CreateChild(ctx context.Context, parent *api.Session, req api.SpawnChildRequest) (*api.Session, error) {
 	if parent == nil {
 		return nil, fmt.Errorf("parent session required")
@@ -60,6 +69,17 @@ func (s *sqlSessions) CreateChild(ctx context.Context, parent *api.Session, req 
 	child := NewChild(parent, req.AgentType)
 	if child.AgentType == "" {
 		return nil, fmt.Errorf("agent_type is required")
+	}
+	childID, jobID := uuid.NewString(), strings.TrimSpace(req.WorkerJobID)
+	if jobID != "" {
+		childID = WorkerChatID(jobID)
+		existing, err := s.Get(ctx, childID)
+		if err == nil && existing.ParentSessionID != child.ParentSessionID {
+			return nil, fmt.Errorf("the chat of worker job %s belongs to another session", jobID)
+		}
+		if !errors.Is(err, ErrSessionNotFound) {
+			return existing, err
+		}
 	}
 	childReq := api.CreateSessionRequest{
 		ProjectID:       child.ProjectID,
@@ -73,11 +93,11 @@ func (s *sqlSessions) CreateChild(ctx context.Context, parent *api.Session, req 
 		initialMessages = append(initialMessages, api.Message{
 			ID: uuid.NewString(), Role: api.MessageRoleUser, Content: req.Prompt,
 			Kind:     api.MessageKindWorkerAssignment,
-			WorkerID: strings.TrimSpace(req.WorkerJobID), CreatedAt: time.Now().UTC(),
+			WorkerID: jobID, CreatedAt: time.Now().UTC(),
 		})
 	}
 	return createSession(ctx, s.core, sessionCreation{
-		ID: uuid.NewString(), OwnerPersonID: child.OwnerPersonID, ParentID: child.ParentSessionID, AgentType: child.AgentType,
+		ID: childID, OwnerPersonID: child.OwnerPersonID, ParentID: child.ParentSessionID, AgentType: child.AgentType,
 		Status: api.SessionStatusIdle, InitialMessages: initialMessages,
 	}, childReq, child.ProjectID)
 }

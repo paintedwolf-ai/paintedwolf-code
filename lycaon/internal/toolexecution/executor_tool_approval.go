@@ -360,7 +360,7 @@ func (e *Approvals) SetApprovalExplainer(explainer ApprovalExplainer) {
 	}
 }
 
-// SetStoppedJobsResolver wires the job detail a stop's approval card shows.
+// SetStoppedJobsResolver wires the jobs a stop names before it runs.
 func (e *Approvals) SetStoppedJobsResolver(resolver StoppedJobsResolver) {
 	if e != nil {
 		e.stoppedJobs = resolver

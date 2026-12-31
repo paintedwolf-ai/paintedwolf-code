@@ -43,8 +43,7 @@ func (s *MergeService) reclaimOrphanedApply(ctx context.Context, task *api.Worke
 	if !ok {
 		return false, nil
 	}
-	promote := PromoteRootsForTask(task, s.taskRootRefs(ctx, task))
-	if _, err := recoverPromoteTransaction(ctx, s.hostDataDirFor(task), jobID, promote, task); err != nil {
+	if err := s.recoverLanding(ctx, task, jobID); err != nil {
 		return true, fmt.Errorf("%w: %w", checkpoint.ErrTransactionUnfinished, err)
 	}
 	cleanupCtx, cancel := promoteCleanupContext(ctx)
@@ -130,7 +129,7 @@ func settleCommittedPromotes(ctx context.Context, jobs MergeQueue, dataDir strin
 	}
 	for _, dir := range dirs {
 		// Most projects have never promoted; do not leave a lock file in each of them.
-		if _, err := os.Lstat(filepath.Join(dir, promoteTransactionsDirName)); err != nil {
+		if exists, err := promotionEntry(filepath.Join(dir, promoteTransactionsDirName), os.ModeDir); err != nil || !exists {
 			continue
 		}
 		lock, err := acquirePromoteFileLock(ctx, dir)
@@ -158,7 +157,7 @@ func settleCommittedPromotesIn(ctx context.Context, jobs MergeQueue, dir string)
 		switch {
 		case entry.IsDir() && strings.HasSuffix(name, promoteTransactionSuffix):
 			err = settleTransactionIfCommitted(jobs, dir, path)
-		case !entry.IsDir() && strings.HasSuffix(name, shippedPromoteJournal) && !strings.HasPrefix(name, "."):
+		case entry.Type().IsRegular() && strings.HasSuffix(name, shippedPromoteJournal) && !strings.HasPrefix(name, "."):
 			err = settleShippedJournalIfCommitted(jobs, dir, path)
 		}
 		if err != nil {

@@ -142,7 +142,10 @@ func (s *WorkerStarts) Prepare(ctx context.Context, req StartRequest) (PreparedS
 	}
 	brief, after, files, name := identity.Charter, identity.AfterWorkers, identity.Files, identity.Name
 	home := project.ScopeFromToolContext(tctx.Identity.ProjectID, tctx.Source.ActiveRootID, tctx.Source.Roots, tctx.ActiveRootPath())
-	scope := identity.Scope
+	scope, reject := identity.JobScope(tctx.Identity.SessionID)
+	if reject != nil {
+		return PreparedStart{}, reject
+	}
 	planned, after, files, err := applyPlannedWorkerTask(ctx, s.deps, tctx, home.ProjectID, identity.WorkflowWorkID, name, &scope, files, after)
 	if err != nil {
 		return PreparedStart{}, err
@@ -151,10 +154,13 @@ func (s *WorkerStarts) Prepare(ctx context.Context, req StartRequest) (PreparedS
 	if err != nil {
 		return PreparedStart{}, err
 	}
-	if after, err = resolveTaskAddresses(ctx, s.deps, tctx, after, &scope); err != nil {
+	if after, err = resolveTaskPrerequisites(ctx, s.deps, tctx, after); err != nil {
 		return PreparedStart{}, err
 	}
 	if err := s.checkWorkspace(identity.AgentType, home); err != nil {
+		return PreparedStart{}, err
+	}
+	if err := checkTaskBaseFolders(ctx, s.deps, tctx, scope); err != nil {
 		return PreparedStart{}, err
 	}
 	call := strings.TrimSpace(tctx.Identity.ToolCallID)

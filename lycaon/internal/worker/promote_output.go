@@ -6,13 +6,14 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
-	"github.com/lycaon/lycaon/internal/idset"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -37,14 +38,14 @@ type promoteOutputOpts struct {
 
 func projectConflictForOutput(c PromoteConflict, detail string) api.WorkerMergeConflict {
 	out := api.WorkerMergeConflict{
-		Path:             c.Path,
-		Reason:           c.Reason,
-		Summary:          append([]string(nil), c.Summary...),
-		Hunks:            append([]api.WorkerMergeHunk(nil), c.Hunks...),
-		OverlapWorkerIDs: append([]string(nil), c.OverlapJobIDs...),
-		BranchDelta:      BranchDelta(c.Primary, c.Branch),
-		BaseDelta:        c.baseDelta(),
-		ConflictTier:     ClassifyConflictTier(c),
+		Path:              c.Path,
+		Reason:            c.Reason,
+		Summary:           append([]string(nil), c.Summary...),
+		Hunks:             append([]api.WorkerMergeHunk(nil), c.Hunks...),
+		OverlapOverlayIDs: append([]string(nil), c.OverlapOverlayIDs...),
+		BranchDelta:       BranchDelta(c.Primary, c.Branch),
+		BaseDelta:         c.baseDelta(),
+		ConflictTier:      ClassifyConflictTier(c),
 	}
 	if normalizePromoteDetail(detail) == PromoteDetailFull {
 		out.Base = truncateMergeText(c.Base)
@@ -69,35 +70,34 @@ func buildPathStatus(assessment PromoteAssessment, applied []string, dropped []s
 			droppedSet[p] = struct{}{}
 		}
 	}
-	orders := pathOrderByPath(assessment.PathOrders)
 	byPath := map[string]api.WorkerPromotePathStatus{}
 	for _, p := range assessment.CleanPaths {
 		if _, ok := droppedSet[p]; ok {
-			byPath[p] = applyPathOrderToStatus(api.WorkerPromotePathStatus{Path: p, Status: api.WorkerPromotePathOutcomeDropped}, orders[p])
+			byPath[p] = api.WorkerPromotePathStatus{Path: p, Status: api.WorkerPromotePathOutcomeDropped}
 			continue
 		}
 		if _, ok := appliedSet[p]; ok {
-			byPath[p] = applyPathOrderToStatus(api.WorkerPromotePathStatus{Path: p, Status: api.WorkerPromotePathOutcomeApplied}, orders[p])
+			byPath[p] = api.WorkerPromotePathStatus{Path: p, Status: api.WorkerPromotePathOutcomeApplied}
 			continue
 		}
-		byPath[p] = applyPathOrderToStatus(api.WorkerPromotePathStatus{Path: p, Status: api.WorkerPromotePathOutcomeClean}, orders[p])
+		byPath[p] = api.WorkerPromotePathStatus{Path: p, Status: api.WorkerPromotePathOutcomeClean}
 	}
 	// path_status includes unchanged, applied, dropped, and conflicting paths.
 	for _, c := range assessment.Conflicts {
 		if _, ok := droppedSet[c.Path]; ok {
-			byPath[c.Path] = applyPathOrderToStatus(api.WorkerPromotePathStatus{Path: c.Path, Status: api.WorkerPromotePathOutcomeDropped}, orders[c.Path])
+			byPath[c.Path] = api.WorkerPromotePathStatus{Path: c.Path, Status: api.WorkerPromotePathOutcomeDropped}
 			continue
 		}
 		if _, ok := appliedSet[c.Path]; ok {
-			byPath[c.Path] = applyPathOrderToStatus(api.WorkerPromotePathStatus{Path: c.Path, Status: api.WorkerPromotePathOutcomeApplied}, orders[c.Path])
+			byPath[c.Path] = api.WorkerPromotePathStatus{Path: c.Path, Status: api.WorkerPromotePathOutcomeApplied}
 			continue
 		}
-		byPath[c.Path] = applyPathOrderToStatus(api.WorkerPromotePathStatus{
+		byPath[c.Path] = api.WorkerPromotePathStatus{
 			Path:         c.Path,
 			Status:       api.WorkerPromotePathOutcomeConflict,
 			HunkCount:    len(c.Hunks),
 			ConflictTier: ClassifyConflictTier(c),
-		}, orders[c.Path])
+		}
 	}
 	for p := range appliedSet {
 		if _, ok := byPath[p]; !ok {
@@ -111,34 +111,11 @@ func buildPathStatus(assessment PromoteAssessment, applied []string, dropped []s
 	}
 	out := make([]api.WorkerPromotePathStatus, 0, len(byPath))
 	for _, row := range byPath {
+		row.OverlapOverlayIDs = assessment.overlaps[row.Path]
 		out = append(out, row)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	return out
-}
-
-func unionOverlapJobIDs(conflicts []PromoteConflict) []string {
-	seen := map[string]struct{}{}
-	var out []string
-	for _, c := range conflicts {
-		for _, id := range c.OverlapJobIDs {
-			id = strings.TrimSpace(id)
-			if id == "" {
-				continue
-			}
-			if _, ok := seen[id]; ok {
-				continue
-			}
-			seen[id] = struct{}{}
-			out = append(out, id)
-		}
-	}
-	sort.Strings(out)
-	return out
-}
-
-func allOverlapJobIDs(assessment PromoteAssessment) []string {
-	return idset.UnionSorted(unionOverlapJobIDs(assessment.Conflicts), assessment.OverlapJobIDs)
 }
 
 // RejectOverlay closes an overlay for its chat and orphans its stacked children.
@@ -190,7 +167,7 @@ func (s *MergeService) GiveUpOverlay(ctx context.Context, overlayID, reason stri
 			return api.OverlayRejectOutcome{MergedFiles: merged}, err
 		}
 		out.MergedFiles = merged
-		if err := removePromoteRecords(s.hostDataDirFor(task), task.ID); err != nil {
+		if err := s.removeLandingRecord(ctx, task); err != nil {
 			slog.WarnContext(ctx, "merge journal of a given up change kept", "job_id", task.ID, "err", err)
 		}
 		return out, nil
@@ -202,13 +179,12 @@ func (s *MergeService) GiveUpOverlay(ctx context.Context, overlayID, reason stri
 // of the merge can still be read.
 func endInterruptedMerge(s *MergeService, ctx context.Context, task *api.WorkerTask) (restored bool, left []string, err error) {
 	roots := s.taskRootRefs(ctx, task)
-	promote, dir := PromoteRootsForTask(task, roots), s.hostDataDirFor(task)
-	if _, err := recoverPromoteTransaction(ctx, dir, task.ID, promote, task); err != nil {
+	if err := s.recoverLanding(ctx, task, task.ID); err != nil {
 		if ctx.Err() != nil {
 			return false, nil, context.Cause(ctx)
 		}
 		slog.WarnContext(ctx, "interrupted merge cannot be rolled back; its files stay as they are", "job_id", task.ID, "err", err)
-		return false, projectroot.DisplayMergedFiles(roots, inspectPromoteTransaction(dir, task.ID, promote, task).Changed), nil
+		return false, projectroot.DisplayMergedFiles(roots, s.inspectLanding(ctx, task, roots).Changed), nil
 	}
 	return true, nil, nil
 }
@@ -237,7 +213,7 @@ func (s *MergeService) LeftByInterruptedMerge(ctx context.Context, overlayID str
 		return nil, err
 	}
 	roots := s.taskRootRefs(ctx, task)
-	remains := inspectPromoteTransaction(s.hostDataDirFor(task), task.ID, PromoteRootsForTask(task, roots), task)
+	remains := s.inspectLanding(ctx, task, roots)
 	if remains.Blocked == nil {
 		return nil, nil
 	}
@@ -268,7 +244,7 @@ func withLockedOverlay(s *MergeService, ctx context.Context, overlayID string, a
 	if !ok || task == nil {
 		return notFound()
 	}
-	lock, err := acquirePromoteFileLock(ctx, s.hostDataDirFor(task))
+	lock, err := s.lockPromotion(ctx, task)
 	if err != nil {
 		return api.OverlayRejectOutcome{}, fmt.Errorf("acquire promote lock: %w", err)
 	}
@@ -332,11 +308,13 @@ func closeOverlay(s *MergeService, ctx context.Context, task *api.WorkerTask, re
 	defer cancel()
 	for _, update := range updates {
 		s.reviews.replace(update.JobID, nil, nil)
+		if s.Reconcile != nil {
+			s.Reconcile.SetMergeReconcilePaths(sessionID, update.JobID, nil)
+		}
 		if s.Coord != nil {
 			_ = s.Coord.ReleaseReservations(postCtx, sessionID, update.JobID)
 		}
 	}
-	s.clearReconcilePaths(sessionID)
 	for _, update := range updates {
 		if err := s.teardownBranch(context.WithoutCancel(ctx), update.JobID); err != nil {
 			out.CleanupPending = true
@@ -429,4 +407,67 @@ func (s *MergeService) assessChildRebase(ctx context.Context, chat ChatResults, 
 		return PromoteAssessment{}, err
 	}
 	return s.assessMerge(ctx, chat, &child, paths, "", nil)
+}
+
+// JobNamer names the worker and result a job belongs to.
+type JobNamer interface {
+	NamesByJob(ctx context.Context, jobID string) (workerrecords.JobNames, bool, error)
+}
+
+// withResultRef replaces the refusal's job with its worker and result handle,
+// the names a coordinator addresses them by.
+func withResultRef(ctx context.Context, refs JobNamer, data map[string]any) map[string]any {
+	if data == nil {
+		return nil
+	}
+	jobID, _ := data["job_id"].(string)
+	delete(data, "job_id")
+	if refs == nil || strings.TrimSpace(jobID) == "" {
+		return data
+	}
+	ref, ok, err := refs.NamesByJob(ctx, jobID)
+	if err != nil {
+		slog.WarnContext(ctx, "name the worker of a refused job", "job_id", jobID, "error", err)
+		return data
+	}
+	if !ok {
+		return data
+	}
+	data["worker"] = ref.Worker
+	if ref.Handle != "" {
+		data["overlay_id"] = ref.Handle
+	}
+	return data
+}
+
+// overlayHandles maps jobs to their result handles; a job without a settled
+// worker result has none and is left out.
+func overlayHandles(ctx context.Context, refs JobNamer, jobIDs []string) []string {
+	if refs == nil {
+		return nil
+	}
+	var out []string
+	for _, id := range jobIDs {
+		names, ok, err := refs.NamesByJob(ctx, id)
+		if err != nil {
+			slog.WarnContext(ctx, "name an overlapping job", "job_id", id, "error", err)
+			continue
+		}
+		if ok && names.Handle != "" {
+			out = append(out, names.Handle)
+		}
+	}
+	return out
+}
+
+func nameRebasedChildren(s *MergeService, ctx context.Context, out *api.WorkerMergeResult) {
+	if s == nil || out == nil {
+		return
+	}
+	out.Rebased = slices.Clone(out.Rebased)
+	for i := range out.Rebased {
+		if handles := overlayHandles(ctx, s.Names, []string{out.Rebased[i].OverlayID}); len(handles) == 1 {
+			out.Rebased[i].OverlayID = handles[0]
+		}
+	}
 }

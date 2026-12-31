@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -41,19 +42,19 @@ func checkMessageSize(m Message, workerName string) error {
 
 // Message is one stored message.
 type Message struct {
-	ID            string     `json:"id"`
-	WorkerID      string     `json:"worker_id"`
-	Seq           int64      `json:"seq"`
-	SenderRole    Role       `json:"sender_role"`
-	SenderID      string     `json:"sender_id"`
-	RecipientRole Role       `json:"recipient_role"`
-	RoundOrdinal  int64      `json:"round_ordinal,omitempty"`
-	Body          string     `json:"body,omitempty"`
-	ArtifactRef   string     `json:"artifact_ref,omitempty"`
-	ReplyTo       []int64    `json:"reply_to,omitempty"`
-	NeedsReply    bool       `json:"needs_reply"`
-	ReplyState    ReplyState `json:"reply_state,omitempty"`
-	CreatedAt     string     `json:"created_at"`
+	ID            string               `json:"id"`
+	WorkerID      string               `json:"worker_id"`
+	Seq           int64                `json:"seq"`
+	SenderRole    Role                 `json:"sender_role"`
+	SenderID      string               `json:"sender_id"`
+	RecipientRole Role                 `json:"recipient_role"`
+	RoundOrdinal  int64                `json:"round_ordinal,omitempty"`
+	Body          string               `json:"body,omitempty"`
+	ArtifactRef   string               `json:"artifact_ref,omitempty"`
+	ReplyTo       []int64              `json:"reply_to,omitempty"`
+	NeedsReply    bool                 `json:"needs_reply"`
+	ReplyState    api.WorkerReplyState `json:"reply_state,omitempty"`
+	CreatedAt     string               `json:"created_at"`
 }
 
 func messageFromRow(m db.WorkerMessages) Message {
@@ -104,7 +105,7 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 		return MessageReceipt{}, err
 	}
 	spec.ReplyTo = replyTargets
-	return run(ctx, s, actor, op, "append_message", []any{workerID, spec}, func(q *db.Queries, _ *sql.Tx) (MessageReceipt, error) {
+	return run(ctx, s, actor, op, "append_message", []any{workerID, spec}, func(q *db.Queries, tx *sql.Tx) (MessageReceipt, error) {
 		w, sd, err := loadWorker(ctx, q, actor, workerID)
 		if err != nil {
 			return MessageReceipt{}, err
@@ -134,6 +135,15 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 			return MessageReceipt{}, err
 		case sd == sideCoordinator:
 			return MessageReceipt{}, ErrNoRunningRound
+		default:
+			// The worker still speaks after its round settled, about that round.
+			r, err = q.GetLatestWorkerRound(ctx, w.ID)
+			if db.IsNoRows(err) {
+				return MessageReceipt{}, ErrNoRunningRound
+			}
+			if err != nil {
+				return MessageReceipt{}, err
+			}
 		}
 		if sd == sideWorker {
 			recipient = RoleCoordinator
@@ -167,6 +177,14 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 			ID: id, WorkerID: w.ID, Seq: seq, SenderRole: string(actor.Role), SenderID: actor.PrincipalID,
 			RecipientRole: string(recipient), RoundOrdinal: round, Body: spec.Body, ArtifactRef: spec.ArtifactRef,
 			NeedsReply: needs, OperationID: op.ID, CreatedAt: now,
+		}); err != nil {
+			return MessageReceipt{}, err
+		}
+		if err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+			Kind:           "message",
+			TaskID:         r.JobID,
+			Round:          r.Ordinal,
+			SourceRecordID: id,
 		}); err != nil {
 			return MessageReceipt{}, err
 		}

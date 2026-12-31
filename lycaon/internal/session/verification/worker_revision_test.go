@@ -72,7 +72,7 @@ func TestSettledChecksRequireReadableRecordsAndComparableChecks(t *testing.T) {
 		}
 	}
 	unavailable("ordinary command", false)
-	result.ToolArgs = map[string]any{"verification": true}
+	result.ToolArgs = map[string]any{"command": "true | verify"}
 	reads.jobErr = errors.New("job transcript offline")
 	unavailable("transcript error", true)
 	reads.jobErr = nil

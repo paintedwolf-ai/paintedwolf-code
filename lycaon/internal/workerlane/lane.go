@@ -154,11 +154,11 @@ func (s *Service) Admit(ctx context.Context, req Request) (Binding, error) {
 			}
 			targetRoots = subjectRoots
 		}
-		current, ok, err := s.current(ctx, req.Actor, req.WorkerID, nil)
+		current, ok, err := s.current(ctx, req.Actor, req.WorkerID)
 		if err != nil {
 			return Binding{}, err
 		}
-		if ok {
+		if ok && !req.Facts.lost(current) {
 			matched, _, err := LaneMatchesRoots(current.PreparationRef, targetRoots)
 			if err != nil {
 				return Binding{}, workspaceMismatchForReadErr(current.PreparationRef, targetRoots, err)
@@ -171,11 +171,11 @@ func (s *Service) Admit(ctx context.Context, req Request) (Binding, error) {
 		req.Facts.LastResultID = ""
 		return s.switchLane(ctx, req, sel)
 	case ActionKeep:
-		current, ok, err := s.current(ctx, req.Actor, req.WorkerID, nil)
+		current, ok, err := s.current(ctx, req.Actor, req.WorkerID)
 		if err != nil {
 			return Binding{}, err
 		}
-		if !ok {
+		if !ok || req.Facts.lost(current) {
 			return Binding{}, ErrNotPrepared
 		}
 		matched, laneRoots, err := LaneMatchesRoots(current.PreparationRef, req.Roots)
@@ -237,20 +237,13 @@ func (s *Service) isClosed(ctx context.Context, actor workerrecords.Actor, worke
 // preparation succeeds. The prior record keeps its address until
 // reconciliation verifies release, even across a crash after publication.
 func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (Binding, error) {
-	source := req.Facts.LastResultID
-	latest, replayed, err := s.current(ctx, req.Actor, req.WorkerID, &replay{source: source, since: req.Facts.UndoneAt})
+	latest, ok, err := s.current(ctx, req.Actor, req.WorkerID)
 	if err != nil {
 		return Binding{}, err
 	}
 	prepBaseResultID := ""
 	if sel.FromCheckpoint != "" && req.Facts.HasUnlandedBase() {
 		prepBaseResultID = req.Facts.BaseResultID
-	}
-	if latest.BindingGeneration > req.Facts.Generation && !replayed {
-		latest, replayed, err = s.current(ctx, req.Actor, req.WorkerID, nil)
-		if err != nil {
-			return Binding{}, err
-		}
 	}
 	targetRoots := req.Roots
 	targetActiveRootID := req.ActiveRootID
@@ -266,9 +259,8 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 			return Binding{}, err
 		}
 	}
-	// The facts call a lane lost; a lane recorded since they were read is not.
-	lost := req.Facts.LaneLost && latest.BindingGeneration == req.Facts.Generation
-	if replayed && !lost && latest.BaseResultID == prepBaseResultID && latest.StartLeftOut == req.Facts.StartLeftOut {
+	if ok && latest.BindingGeneration != req.Facts.Generation {
+		// Another switch won. Its lane serves when it is for the same folders.
 		matched, priorRoots, err := LaneMatchesRoots(latest.PreparationRef, targetRoots)
 		if err != nil {
 			return Binding{}, workspaceMismatchForReadErr(latest.PreparationRef, targetRoots, err)
@@ -302,7 +294,7 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 			return errors.Join(ErrClosed, discard(context.WithoutCancel(ctx), binding))
 		}
 		_, err := s.records.RecordPreparation(ctx, req.Actor, req.Op, req.WorkerID, workerrecords.Preparation{
-			SourceResultID: source, BaseResultID: prepBaseResultID, PreparationRef: root, BindingGeneration: generation,
+			SourceResultID: req.Facts.LastResultID, BaseResultID: prepBaseResultID, PreparationRef: root, BindingGeneration: generation,
 			StartLeftOut: req.Facts.StartLeftOut,
 		})
 		return err
@@ -313,19 +305,22 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 	return Binding{Root: root, Generation: generation, Action: sel.Action}, nil
 }
 
-// replay names the switch a recorded preparation already made: one for the
-// source result, no older than since.
-type replay struct{ source, since string }
+// lost reports a lane whose tree the facts found gone. A lane recorded since
+// they were read is not.
+func (f Facts) lost(lane workerrecords.PreparationRecord) bool {
+	return f.LaneLost && lane.BindingGeneration == f.Generation
+}
 
 // current checks the folder before handing out a recorded preparation.
-// A switch only needs the previous generation unless it replays a commit.
-func (s *Service) current(ctx context.Context, actor workerrecords.Actor, workerID string, replayOf *replay) (workerrecords.PreparationRecord, bool, error) {
+// Replace only the generation we observed. When another switch won,
+// validate its folder before handing it out, even when both lack a result.
+func (s *Service) current(ctx context.Context, actor workerrecords.Actor, workerID string) (workerrecords.PreparationRecord, bool, error) {
 	prep, ok, err := s.records.LatestPreparation(ctx, actor, workerID)
 	if err != nil || !ok {
 		return workerrecords.PreparationRecord{}, false, err
 	}
-	if replayOf != nil && (replayOf.source == "" || prep.SourceResultID != replayOf.source || prep.CreatedAt < replayOf.since) {
-		return workerrecords.PreparationRecord{BindingGeneration: prep.BindingGeneration}, false, nil
+	if prep.PreparationRef == "" {
+		return workerrecords.PreparationRecord{}, false, fmt.Errorf("worker %s has an empty folder record", workerID)
 	}
 	if err := s.workspaces.CheckFolder(ctx, prep.PreparationRef); err != nil {
 		return workerrecords.PreparationRecord{}, false, err
@@ -348,7 +343,7 @@ func (s *Service) CheckNextRoundWorkspace(
 	if len(requested) == 0 {
 		return nil
 	}
-	current, ok, err := s.current(ctx, actor, workerID, nil)
+	current, ok, err := s.current(ctx, actor, workerID)
 	if err != nil || !ok || strings.TrimSpace(current.PreparationRef) == "" {
 		return err
 	}

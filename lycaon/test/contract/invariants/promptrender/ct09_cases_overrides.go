@@ -73,7 +73,7 @@ func overrideCases() []hoststate.CustomizationCase {
 	for _, field := range []string{"local-listen", "loopback-connect", "local-services"} {
 		pack := "fixture/schemas-without-" + field
 		own := map[string]string{}
-		for _, tool := range []string{"command", "verify", "terminal_open"} {
+		for _, tool := range []string{"command", "terminal_open"} {
 			own["tools/schemas/"+tool] = pack
 		}
 		cases = append(cases, hoststate.CustomizationCase{

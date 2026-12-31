@@ -151,16 +151,16 @@ func ParseHTTPReadyCondition(obj map[string]any) (awaitstore.Condition, error) {
 		}
 	}
 	if portRaw, ok := obj["port"]; ok {
-		portVal := intValue(portRaw, 0)
-		if portVal <= 0 || portVal > 65535 {
+		portVal, valid := awaitstore.ConditionInteger(portRaw)
+		if !valid || portVal <= 0 || portVal > 65535 {
 			return awaitstore.Condition{}, fmt.Errorf("http_ready port must be within 1..65535")
 		}
 		if declaredPort := declared.Port(); declaredPort != "" {
-			if declaredPort != strconv.Itoa(portVal) {
+			if declaredPort != strconv.FormatInt(portVal, 10) {
 				return awaitstore.Condition{}, fmt.Errorf("http_ready port %d conflicts with url port %s", portVal, declaredPort)
 			}
 		} else {
-			declared.Host = net.JoinHostPort(declared.Hostname(), strconv.Itoa(portVal))
+			declared.Host = net.JoinHostPort(declared.Hostname(), strconv.FormatInt(portVal, 10))
 			rawURL = declared.String()
 		}
 	}
@@ -176,8 +176,8 @@ func ParseHTTPReadyCondition(obj map[string]any) (awaitstore.Condition, error) {
 	if method != "GET" && method != "HEAD" {
 		return awaitstore.Condition{}, fmt.Errorf("http_ready method must be GET or HEAD")
 	}
-	minimum := intValue(obj["status_min"], 200)
-	maximum := intValue(obj["status_max"], 399)
+	minimum := statusBound(obj, "status_min", 200)
+	maximum := statusBound(obj, "status_max", 399)
 	if minimum < 100 || maximum > 599 || minimum > maximum {
 		return awaitstore.Condition{}, fmt.Errorf("http_ready status range must be within 100..599")
 	}
@@ -194,24 +194,23 @@ func ParsePortReadyCondition(obj map[string]any) (awaitstore.Condition, error) {
 	if ip := net.ParseIP(host); ip == nil && strings.ContainsAny(host, "\x00\r\n\t:/") {
 		return awaitstore.Condition{}, fmt.Errorf("port_ready host must be a hostname or IP without a port")
 	}
-	port := intValue(obj["port"], 0)
-	if port < 1 || port > 65535 {
+	port, valid := awaitstore.ConditionInteger(obj["port"])
+	if !valid || port < 1 || port > 65535 {
 		return awaitstore.Condition{}, fmt.Errorf("port_ready requires a port from 1 to 65535")
 	}
 	return awaitstore.Condition{Kind: string(WaitTriggerPortReady), Host: host, Port: uint16(port)}, nil
 }
 
-func intValue(raw any, fallback int) int {
-	switch value := raw.(type) {
-	case int:
-		return value
-	case int64:
-		return int(value)
-	case float64:
-		return int(value)
-	default:
+func statusBound(obj map[string]any, field string, fallback int) int {
+	raw, present := obj[field]
+	if !present {
 		return fallback
 	}
+	n, valid := awaitstore.ConditionInteger(raw)
+	if !valid || n < 100 || n > 599 {
+		return 0
+	}
+	return int(n)
 }
 
 func conditionsFromTriggers(triggers []WaitTrigger, processHandles, workerHandles []string) []awaitstore.Condition {

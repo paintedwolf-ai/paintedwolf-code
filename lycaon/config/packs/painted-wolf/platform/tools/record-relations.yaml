@@ -27,18 +27,26 @@
 #               column a host-built example takes a value from (newest by order)
 # disambiguates columns a reader asks for only when the required values name more
 #               than one record; the example pins them too
+# presentation  tool: the tool-presentation.yaml entry whose action card a read of
+#               the relation has. noun: what a complete read counts; without it
+#               the card states no number. total: count by columns, not rows.
+#               A relation without one reads as a command.
 # fields        fields of the reader's typed result that are not a same-named
 #               column of the relation their declaring type becomes rows of
 #               (a sibling relation's column does not count), keyed by Go type
 #               and JSON name: mapped to a column of this relation (the
 #               fields below it are still accounted), or dropped with the reason
 #               derived | echo | paging | prose | receipt | related | unhomed
+# outcome_notices
+#               what a caller is told of an outcome that did not give it the record alone
 # reader        none: no current tool reads the relation
 # write         optional write block declaring owner rules, admitted forms,
 #               column authority (agent | host) and optional shape, settle point
 #               (commit | invocation_end), qualified Go service function and
 #               effect class (host_state | workspace | egress | credential)
 # Every entry states either fields or reader.
+
+outcome_notices_unknown: "row outcomes could not be read; inspect your rows before relying on them"
 
 relations:
   git_commits:
@@ -95,6 +103,7 @@ relations:
     untrusted: [body]
     persistable: false
     completeness: retained_body
+    presentation: { tool: recall }
     subject: messages
     fields:
       - { field: recall.Result.history, column: message_id }
@@ -128,6 +137,7 @@ relations:
     untrusted: [body]
     persistable: false
     completeness: retained_body
+    presentation: { tool: recall }
     subject: messages
     fields:
       - { field: recall.HistoryEntry.handles, column: handle_id }
@@ -139,6 +149,7 @@ relations:
     untrusted: [snippet]
     persistable: false
     completeness: delivery_only
+    presentation: { tool: recall, noun: results }
     subject: messages
     fields:
       - { field: recall.Result.hits, column: handle_id }
@@ -159,6 +170,7 @@ relations:
     untrusted: [text]
     persistable: false
     completeness: retained_body
+    presentation: { tool: recall }
     subject: messages
     requires:
       - { column: handle_id, from: { relation: observations, column: handle_id, order: created_at } }
@@ -265,6 +277,7 @@ relations:
     untrusted: []
     persistable: true
     completeness: ledger_window
+    presentation: { tool: source_history }
     fields:
       - { field: survey.sourceHistoryResponse.mode, drop: echo }
       - { field: survey.sourceHistoryResponse.recorded, drop: derived }
@@ -316,6 +329,7 @@ relations:
     untrusted: []
     persistable: true
     completeness: ledger_window
+    presentation: { tool: source_history }
     fields:
       - { field: survey.sourceHistoryResponse.effects, column: seq }
       - { field: survey.sourceHistoryResponse.version_id, column: version_id }
@@ -337,6 +351,7 @@ relations:
     untrusted: []
     persistable: true
     completeness: ledger_window
+    presentation: { tool: source_history }
     fields:
       - { field: survey.sourceHistoryResponse.intervals, column: start_line }
   source_diff:
@@ -347,6 +362,7 @@ relations:
     untrusted: []
     persistable: true
     completeness: ledger_window
+    presentation: { tool: source_history }
     requires:
       - { column: path, from: { relation: source_changes, column: path, order: seq } }
       - { column: base_version_id, from: { relation: source_changes, column: parent_version_id, order: seq } }
@@ -363,6 +379,7 @@ relations:
     untrusted: [about, parked_reason, brief, scope, files, shared_context, stop_reason]
     persistable: false
     completeness: retained_body
+    presentation: { tool: worker_history }
     subject: workers
     fields:
       - { field: worker.workerHistoryResult.worker, column: name }
@@ -452,6 +469,7 @@ relations:
     untrusted: [text]
     persistable: false
     completeness: delivery_only
+    presentation: { tool: worker_history }
     subject: workers
     fields:
       - { field: worker.workerHistoryMessage.from, column: from_actor }
@@ -486,6 +504,36 @@ relations:
     completeness: retained_body
     subject: workers
     reader: none
+    write:
+      job_column: task_id
+      outcome_notices:
+        blocked: "held by another worker; not reserved"
+        reserved_normalized: "stored under normalized path"
+        overlap_reserved: "reserved for you; another worker has changed this file in its own copy"
+      columns:
+        path: agent
+        root_id: host
+        task_id: host
+        leg_label: host
+      operations:
+        - id: path_reservations.reserve
+          owner:
+            - role: worker_leg
+          forms: [insert]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/call.(*ReservationRows).Apply
+          effect: host_state
+          stable_key: [path, task_id]
+          released_tools: [handoff_reserve]
+        - id: path_reservations.release
+          owner:
+            - role: worker_leg
+          forms: [delete]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/call.(*ReservationRows).Apply
+          effect: host_state
+          stable_key: [path, task_id]
+          released_tools: [handoff_release, handoff_release_all]
   overlay_paths:
     database: records
     kind: coordination
@@ -592,6 +640,7 @@ relations:
     untrusted: [error]
     persistable: true
     completeness: retained_body
+    presentation: { tool: scan_list }
     fields:
       - { field: toolapi.ListScansResponse.scans, column: scan_id }
       - { field: toolapi.ListScansResponse.count, drop: derived }
@@ -628,9 +677,10 @@ relations:
     kind: root
     owner: scans
     evidence: { kind: scan, identity: [scan_id, fingerprint], content: [rule_id, summary] }
-    untrusted: [summary]
+    untrusted: [summary, ecosystem, package_name, package_version]
     persistable: true
     completeness: retained_body
+    presentation: { tool: scan_query }
     fields:
       - { field: api.ScanQueryResponse.findings, column: fingerprint }
       - { field: api.ScanQueryResponse.guidance, drop: prose }
@@ -672,7 +722,7 @@ relations:
       - { field: api.AdvisoryRef.cve_ids, drop: derived }
       - { field: api.AdvisoryRef.ghsa_ids, drop: derived }
       - { field: api.AdvisoryRef.aliases, drop: derived }
-      - { field: api.AdvisoryRef.package, drop: derived }
+      - { field: api.AdvisoryRef.package, column: package_name }
       - { field: api.AdvisoryRef.severity_source, drop: derived }
       - { field: api.AdvisoryRef.cvss, drop: derived }
       - { field: api.AdvisoryRef.fixed_versions, drop: derived }
@@ -680,6 +730,15 @@ relations:
       - { field: api.SecurityFindingHistory.introduced_at, column: introduced_at }
       - { field: api.SecurityFindingHistory.introduced_snapshot_id, column: scan_revision }
       - { field: api.SecurityFindingHistory.introduced_scan_id, column: introduced_scan_id }
+  finding_requirements:
+    database: root
+    kind: root
+    owner: scans
+    evidence: { kind: none }
+    untrusted: [requirement, version]
+    persistable: true
+    completeness: retained_body
+    reader: none
   scan_groups:
     database: root
     kind: root
@@ -688,6 +747,7 @@ relations:
     untrusted: [message]
     persistable: true
     completeness: retained_body
+    presentation: { tool: scan_query }
     fields:
       - { field: toolapi.ScanGroupsQueryResult.page_contract, drop: paging }
       - { field: toolapi.ScanGroupsQueryResult.scan_ids, column: scan_id }
@@ -711,6 +771,7 @@ relations:
     untrusted: [detail]
     persistable: true
     completeness: retained_body
+    presentation: { tool: scan_query }
     fields:
       - { field: toolapi.ScanCoverageQueryResult.scan_ids, column: scan_id }
       - { field: toolapi.ScanCoverageQueryResult.scope, drop: derived }
@@ -731,6 +792,7 @@ relations:
     untrusted: []
     persistable: true
     completeness: retained_body
+    presentation: { tool: scan_summary, noun: findings, total: { sum: finding_count, level: severity, whole: scope_complete } }
     requires:
       - { column: scan_id, from: { relation: scan_runs, column: scan_id, order: created_at } }
     fields:
@@ -758,6 +820,7 @@ relations:
     untrusted: []
     persistable: true
     completeness: retained_body
+    presentation: { tool: scan_summary }
     requires:
       - { column: pass_id, from: { relation: scan_runs, column: pass_id, order: created_at } }
     fields:
@@ -782,6 +845,7 @@ relations:
     untrusted: []
     persistable: true
     completeness: retained_body
+    presentation: { tool: scan_compare }
     requires:
       - { column: new_scan_id, from: { relation: scan_runs, column: scan_id, order: created_at } }
     fields:
@@ -972,6 +1036,7 @@ relations:
     untrusted: [summary]
     persistable: false
     completeness: retained_body
+    presentation: { tool: workflow_catalog_summaries }
     subject: workflows
     fields:
       - { field: workflow.workflowCatalogSummariesResult.bundled_workflows, column: id }
@@ -1021,6 +1086,7 @@ relations:
     untrusted: [purpose, chat_title]
     persistable: false
     completeness: delivery_only
+    presentation: { tool: secret_list, noun: secrets }
     subject: secret names
     fields:
       - { field: native.secretListResult.items, column: reference }
@@ -1077,7 +1143,7 @@ relations:
     evidence: { kind: none }
     untrusted: []
     persistable: false
-    completeness: delivery_only
+    completeness: retained_body
     subject: scans
     reader: none
   decision_details:

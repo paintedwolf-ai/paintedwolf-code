@@ -2,7 +2,6 @@ package sandbox
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -10,8 +9,8 @@ import (
 
 type reconcilePaths map[string]map[string]bool
 
-func (r reconcilePaths) Allowed(sessionID, file string) bool {
-	return r[sessionID][file]
+func (r reconcilePaths) Allowed(_ context.Context, sessionID, _, relPath string) (bool, error) {
+	return r[sessionID][relPath], nil
 }
 
 // A conflict path outside a profile's write scope is writable exactly when
@@ -27,7 +26,7 @@ func TestMergeReconcileWritesFollowProfileDeclaration(t *testing.T) {
 			profile.MergeReconcileWrites = declared
 			b := NewBoundary(Config{}, []ToolProfile{profile})
 			dir := t.TempDir()
-			b.SetMergeReconcileAllowlister(reconcilePaths{"s1": {filepath.Join(dir, conflict): true}})
+			b.SetMergeReconcileAllowlister(reconcilePaths{"s1": {conflict: true}})
 			ctx := WithSessionID(context.Background(), "s1")
 			err := b.AssertWriteScope(ctx, dir, conflict, profile.ID)
 			if declared && err != nil {

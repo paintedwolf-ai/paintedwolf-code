@@ -1,6 +1,7 @@
 package command
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -218,32 +219,19 @@ func (s *ProgramSupervisor) RunProgram(ctx context.Context, root toolcontract.Op
 	return result, err
 }
 
-// NamedJobs returns the command lines of the session's running jobs that words
-// name.
-func (s *ProgramSupervisor) NamedJobs(sessionID string, words []string) []string {
-	s.mu.Lock()
-	jobs := s.sessions[sessionID]
-	registry := s.Background
-	s.mu.Unlock()
-	if jobs == nil {
-		jobs = &SessionJobs{Registry: registry, Supervisor: s, SessionID: sessionID}
-	}
-	var lines []string
+// HeldJobs returns the running jobs words name by handle, or nil when any word
+// is not one. Every other reference can name another program by the time its
+// command is reached.
+func (s *ProgramSupervisor) HeldJobs(sessionID string, words []string) []commandprogram.StopTarget {
+	var targets []commandprogram.StopTarget
 	for _, word := range words {
-		handle, err := jobs.Resolve(word)
-		if err != nil {
+		if _, running := s.Background.State(sessionID, word); !running {
 			return nil
 		}
-		if _, running := registry.State(sessionID, handle); !running {
-			return nil
-		}
-		line, err := registry.CommandLine(sessionID, handle)
-		if err != nil || line == "" {
-			return nil
-		}
-		lines = append(lines, line)
+		line, _ := s.Background.CommandLine(sessionID, word)
+		targets = append(targets, commandprogram.StopTarget{Handle: word, CommandLine: cmp.Or(line, word)})
 	}
-	return lines
+	return targets
 }
 
 // continueAs records the handle a running program continues under.

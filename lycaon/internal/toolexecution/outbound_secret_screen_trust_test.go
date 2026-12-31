@@ -181,6 +181,10 @@ func (m *guardrailsHITL) ListPendingForParent(context.Context, string, *api.Chec
 	return nil, nil
 }
 
+func (m *guardrailsHITL) HasPending(context.Context, string, api.CheckpointKind) (bool, error) {
+	return false, nil
+}
+
 func (m *guardrailsHITL) ListPending(context.Context, string, *api.CheckpointKind) ([]api.CheckpointEvent, error) {
 	return nil, nil
 }

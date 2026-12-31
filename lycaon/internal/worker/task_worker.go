@@ -79,6 +79,25 @@ func resolveTaskBaseResultID(ctx context.Context, deps TaskToolDeps, task api.Wo
 	return names.Handle, nil
 }
 
+// checkTaskBaseFolders refuses to build on a result from other folders than
+// the chat now uses.
+func checkTaskBaseFolders(ctx context.Context, deps TaskToolDeps, tctx tools.ToolContext, scope api.TaskScope) error {
+	if len(tctx.Source.Roots) == 0 {
+		return nil
+	}
+	handle, err := resolveTaskBaseResultID(ctx, deps, api.WorkerTask{Scope: &scope})
+	if err != nil || handle == "" {
+		return err
+	}
+	if deps.Lanes == nil || deps.Lanes.Lanes == nil {
+		return errors.New("worker lanes unavailable")
+	}
+	if err := deps.Lanes.Lanes.CheckResultWorkspace(ctx, strings.TrimSpace(scope.BaseOverlayID), handle, tctx.Source.Roots); err != nil {
+		return ToolRejectFromError("task", "", "", err, handle)
+	}
+	return nil
+}
+
 // bindReviewSubject resolves the sealed result the task addresses.
 func bindReviewSubject(ctx context.Context, deps TaskToolDeps, tctx tools.ToolContext, handle string) (*workerrecords.ReviewSubject, error) {
 	if handle == "" {
@@ -91,11 +110,8 @@ func bindReviewSubject(ctx context.Context, deps TaskToolDeps, tctx tools.ToolCo
 	return &subject, nil
 }
 
-// resolveTaskAddresses turns the worker names in after_workers into the jobs
-// of those workers' latest rounds, and a result handle in base_overlay_id
-// into its job. A prerequisite follows its producer's later rounds on its
-// own, so the latest round is where it starts.
-func resolveTaskAddresses(ctx context.Context, deps TaskToolDeps, tctx tools.ToolContext, after []string, scope *api.TaskScope) ([]string, error) {
+// A prerequisite follows its producer from its latest round onwards.
+func resolveTaskPrerequisites(ctx context.Context, deps TaskToolDeps, tctx tools.ToolContext, after []string) ([]string, error) {
 	actor := coordinatorActor(tctx)
 	jobs := make([]string, 0, len(after))
 	for _, name := range after {
@@ -114,25 +130,6 @@ func resolveTaskAddresses(ctx context.Context, deps TaskToolDeps, tctx tools.Too
 			return nil, &toolrejection.ToolReject{Code: policycode.WorkerNameUnknown, Data: map[string]any{"tool": "task", "worker": name}}
 		}
 		jobs = append(jobs, rounds[len(rounds)-1].JobID)
-	}
-	if scope != nil && strings.TrimSpace(scope.BaseOverlayID) != "" {
-		handle := strings.TrimSpace(scope.BaseOverlayID)
-		ref, err := deps.WorkerRecords.Result(ctx, actor, handle)
-		if errors.Is(err, workerrecords.ErrResultNotFound) {
-			return nil, &toolrejection.ToolReject{Code: policycode.ResultHandleUnknown, Data: map[string]any{"tool": "task", "overlay_id": handle}}
-		}
-		if err != nil {
-			return nil, err
-		}
-		if len(tctx.Source.Roots) > 0 {
-			if deps.Lanes == nil || deps.Lanes.Lanes == nil {
-				return nil, fmt.Errorf("worker lanes unavailable")
-			}
-			if err := deps.Lanes.Lanes.CheckResultWorkspace(ctx, ref.JobID, ref.ResultID, tctx.Source.Roots); err != nil {
-				return nil, ToolRejectFromError("task", "", "", err, handle)
-			}
-		}
-		scope.BaseOverlayID = ref.JobID
 	}
 	return jobs, nil
 }
