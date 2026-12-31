@@ -3,6 +3,7 @@ package sourcecatalog
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -178,8 +179,8 @@ func testTreeStoresOverLimitEvictsOnRelease(t *testing.T) {
 // A store that background work or an overlay kept past the limit goes when that
 // ends, without another open.
 func TestTreeStoreOverLimitGoesWhenItsWorkEnds(t *testing.T) {
-	for name, use := range map[string]func(t *testing.T, s *indexStore) (end func()){
-		"checkpoint": func(t *testing.T, s *indexStore) func() {
+	for name, use := range map[string]func(t *testing.T, c *Catalog, s *indexStore) (end func()){
+		"checkpoint": func(t *testing.T, _ *Catalog, s *indexStore) func() {
 			held := make(chan struct{})
 			s.checkpoint.Schedule(t.Context(), func(context.Context) (bool, error) {
 				<-held
@@ -187,7 +188,26 @@ func TestTreeStoreOverLimitGoesWhenItsWorkEnds(t *testing.T) {
 			})
 			return func() { close(held) }
 		},
-		"overlay": func(t *testing.T, s *indexStore) func() {
+		"literal preparation": func(t *testing.T, c *Catalog, s *indexStore) func() {
+			// The read below publishes the index, whose checkpoint would keep it open too.
+			s.checkpoint.Drain()
+			settleIndexRoot(t, c, s.projectID, s.root)
+			reader, _, err := c.Trees.OpenIndex(t.Context(), s.projectID, s.root, 5*time.Second)
+			testutil.FailErr(t, "open index reader", err)
+			started, held := make(chan struct{}), make(chan struct{})
+			query := LiteralQuery{IncludeKey: "test", Open: func(entry Entry) (io.ReadCloser, error) {
+				close(started)
+				<-held
+				return literalTestOpener(s.root.Path)(entry)
+			}}
+			if !c.Literals.prepareIndexLiterals(t.Context(), reader, query) {
+				t.Fatal("no literal preparation started")
+			}
+			testutil.FailErr(t, "close index reader", reader.Close())
+			<-started
+			return func() { close(held) }
+		},
+		"overlay": func(t *testing.T, _ *Catalog, s *indexStore) func() {
 			overlay, err := newTreeOverlay(t.Context(), s)
 			testutil.FailErr(t, "open overlay", err)
 			return overlay.Close
@@ -201,7 +221,7 @@ func TestTreeStoreOverLimitGoesWhenItsWorkEnds(t *testing.T) {
 			rootA, rootB := setupSeededRoot(t, "a.txt"), setupSeededRoot(t, "b.txt")
 			sA, releaseA, err := c.Trees.acquireIndexStore(t.Context(), "pA", rootA)
 			testutil.FailErr(t, "acquire index A", err)
-			end := use(t, sA)
+			end := use(t, c, sA)
 			_, releaseB, err := c.Trees.acquireIndexStore(t.Context(), "pB", rootB)
 			testutil.FailErr(t, "acquire index B", err)
 			defer releaseB()
