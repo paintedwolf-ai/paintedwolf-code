@@ -315,13 +315,13 @@ func extractInsertColumns(tokens []string, table string) ([]string, bool) {
 
 // checkRecordTargetDDL refuses ALTER TABLE and DROP TABLE on a record relation.
 // It reports a protected schema when some relations are writable.
-func (a Policy) checkRecordTargetDDL(tokens []string) (*Refusal, error) {
+func (a Policy) checkRecordTargetDDL(tokens []string) *Refusal {
 	code, target, ok := a.recordTarget(tokens)
 	if !ok {
-		return nil, nil
+		return nil
 	}
 	if len(a.WritableRecords) > 0 {
-		return schemaProtected(code, target, ""), nil
+		return schemaProtected(code, target, "")
 	}
-	return &Refusal{Code: code, Records: true, Target: target}, nil
+	return &Refusal{Code: code, Records: true, Target: target}
 }

@@ -7056,8 +7056,7 @@ FROM (
 -- the host. An event lives as long as a session that may read it.
 CREATE TABLE IF NOT EXISTS event_log_state (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-    epoch TEXT NOT NULL CHECK (epoch != ''),
-    updated_at TEXT NOT NULL
+    epoch TEXT NOT NULL CHECK (epoch != '')
 ) STRICT, WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS event_log (
