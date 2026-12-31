@@ -365,6 +365,11 @@ func satisfyWorkerCycleAndAdvance(t *testing.T, h *Harness, ctx context.Context,
 		if claimed == nil {
 			t.Fatalf("fanout worker %d/%d is not claimable", i+1, len(legs))
 		}
+		// A running worker works in its child session, which its result names.
+		child, err := h.Store.Sessions.CreateChild(ctx, sess, api.SpawnChildRequest{AgentType: claimed.AgentType, Prompt: claimed.Prompt})
+		testutil.FailErr(t, "create fanout worker session", err)
+		testutil.FailErr(t, "link fanout worker session", h.Workers.Queue.SetChildSessionID(ctx, claimed.ID, child.ID))
+		claimed.ChildSessionID = child.ID
 		report := &api.WorkerCompletionReport{LegStatus: "complete"}
 		if claimed.WorkflowRunID != "" {
 			assignment, err := h.Workflows.Manager.Assignments.TaskCoverageAssignment(ctx, claimed)

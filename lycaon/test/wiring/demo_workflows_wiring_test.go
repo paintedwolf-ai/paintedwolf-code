@@ -115,8 +115,8 @@ func TestReconPackFanOutWorkflowEndToEnd(t *testing.T) {
 
 	run := startWorkflowRunAt(t, h, ctx, sess, "recon-pack", "plan")
 	reconLegs := []runstate.FanoutPlanLeg{
-		{AgentType: "path-explorer", Subject: "Packages", Prompt: "List top-level packages"},
-		{AgentType: "path-explorer", Subject: "Test entrypoints", Prompt: "Find test entrypoints"},
+		{AgentType: "path-explorer", Subject: "Packages", Prompt: "List top-level packages", DoneWhen: []string{"Name every top-level package"}},
+		{AgentType: "path-explorer", Subject: "Test entrypoints", Prompt: "Find test entrypoints", DoneWhen: []string{"Name every test entrypoint"}},
 	}
 	satisfyFanoutPlannedAndAdvance(t, h, ctx, sess, run.ID, dir, reconLegs, "", "execute")
 	satisfyWorkerCycleAndAdvance(t, h, ctx, sess, run.ID, dir, reconLegs, "execute", "reconcile")
