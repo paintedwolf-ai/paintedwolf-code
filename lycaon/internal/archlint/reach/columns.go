@@ -34,7 +34,7 @@ var (
 	assignedName   = regexp.MustCompile(`^\s*(?:["` + "`" + `]?\w+["` + "`" + `]?|\([^()]*\))\s*=`)
 	assignmentsEnd = regexp.MustCompile(`(?i)^(?:where|returning|from)\b`)
 	wordOrParen    = regexp.MustCompile(`\w+|[()]`)
-	wholeRow       = regexp.MustCompile(`(?i)\bselect\s+(?:distinct\s+|all\s+)?\*|\.\s*\*|,\s*\*`)
+	wholeRow       = regexp.MustCompile(`(?i)\b(?:select\s+(?:distinct\s+|all\s+)?|returning\s+)\*|\.\s*\*|,\s*\*`)
 )
 
 // blank replaces each match with spaces, so offsets and lines stay.
