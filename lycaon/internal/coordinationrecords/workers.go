@@ -10,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerroster"
-	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -87,7 +86,7 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 			about = strings.TrimSpace(rec.Charter.Goal)
 		}
 		var attentionRank *int64
-		if rank, ok := workerroster.AttentionRank(workerstate.State(strings.TrimSpace(string(bw.State)))); ok {
+		if rank, ok := workerroster.AttentionRank(bw.State); ok {
 			attentionRank = int64Ptr(int64(rank))
 		}
 		row := recordrelations.WorkersRow{

@@ -161,6 +161,25 @@ func (q *Queries) GetCheckpoint(ctx context.Context, id string) (GetCheckpointRo
 	return i, err
 }
 
+const hasPendingCheckpoint = `-- name: HasPendingCheckpoint :one
+SELECT EXISTS (
+    SELECT 1 FROM checkpoints
+    WHERE session_id = ?1 AND kind = ?2 AND status = 'pending'
+)
+`
+
+type HasPendingCheckpointParams struct {
+	SessionID string `json:"session_id"`
+	Kind      string `json:"kind"`
+}
+
+func (q *Queries) HasPendingCheckpoint(ctx context.Context, arg HasPendingCheckpointParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, hasPendingCheckpoint, arg.SessionID, arg.Kind)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const insertCheckpoint = `-- name: InsertCheckpoint :exec
 
 INSERT INTO checkpoints (
