@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -970,5 +971,34 @@ func TestWakeAdmissionPredicate_ClearPendingDuringBlockedRead1NeverEnrollsRetry(
 				t.Fatalf("unexpected exhaustion against successor = %d, want 0", got)
 			}
 		})
+	}
+}
+
+// A wake whose turn did not open for a failed read opens it once the read
+// works, and spends its place in the budget once.
+func TestAWakeKeepsItsTurnUntilTheWorkflowIsRead(t *testing.T) {
+	h := newWholeSetHarness(t, "sess-unread-workflow")
+	h.loop.Nudges.retryBaseDelay = time.Millisecond
+	deps := h.loop.Turns.loopDeps()
+	opened := make(chan struct{}, 1)
+	var asked atomic.Int32
+	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
+		if asked.Add(1) < 3 {
+			return nil, &noticeerr.UnreadError{Fact: "workflow run", Cause: errors.New("store cannot be read")}
+		}
+		opened <- struct{}{}
+		return &promptresult.Result{}, nil
+	}
+	h.loop.Turns.setDeps(deps)
+	_ = h.loop.Nudges.Nudge(t.Context(), h.sessionID, anchor.LoopWake, anchor.LoopWake, "", anchor.Envelope{})
+	select {
+	case <-opened:
+	case <-t.Context().Done():
+	}
+	waitForRetryQuiescent(t, t.Context(), h)
+	spent := 0
+	h.loop.Admission.budget.Range(func(_, count any) bool { spent += count.(int); return true })
+	if asked.Load() != 3 || spent != 1 {
+		t.Fatalf("turn asked for %d times, budget spent %d times", asked.Load(), spent)
 	}
 }

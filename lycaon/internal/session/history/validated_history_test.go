@@ -3,6 +3,7 @@ package history
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -17,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/observability"
+	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -1683,7 +1685,7 @@ func TestBoundedCanonicalDisjointOmissionGapsAroundRetainedIntent(t *testing.T) 
 			{ID: "tail-20", Ord: 20, Role: api.MessageRoleAssistant, Content: "tail start"},
 			{ID: "tail-21", Ord: 21, Role: api.MessageRoleAssistant, Content: "tail end"},
 		}
-		notices, err := tailOmissionNotices(ctx, svc.recallAvailable, sess, 0, 20, retained)
+		notices, err := tailOmissionNotices(ctx, svc.recallAvailable, sess, store.HistorySnapshot{Earlier: []store.MessageSpan{{First: 1, Last: 19}}}, 0, 20, retained)
 		testutil.FailErr(t, "build disjoint tail omission notices", err)
 		if len(notices) != 2 {
 			t.Fatalf("expected 2 disjoint omission notices ([2..4] and [6..19]), got %d", len(notices))
@@ -1709,7 +1711,7 @@ func TestBoundedCanonicalDisjointOmissionGapsAroundRetainedIntent(t *testing.T) 
 
 		// Reconcile through restoreRequestOmissions (request_intent.go) and verify both
 		// disjoint notices remain exact, distinct, and strictly exclude retained ord 1 and 5.
-		reconciled, err := restoreRequestOmissions(ctx, nil, assembled, assembled, true)
+		reconciled, err := restoreRequestOmissions(ctx, requestOmission{}, assembled, assembled, true)
 		testutil.FailErr(t, "reconcile disjoint notices", err)
 		if len(reconciled) != 6 ||
 			reconciled[0].ID != "opener-1" ||
@@ -1902,7 +1904,7 @@ func TestOrdinaryRowsWithNoticeIDsAreNeverTreatedAsHostCoverageNotices(t *testin
 	}
 
 	rows := []api.Message{spoofUser, spoofTool}
-	reconciled, err := restoreRequestOmissions(ctx, nil, rows, rows, true)
+	reconciled, err := restoreRequestOmissions(ctx, requestOmission{}, rows, rows, true)
 	testutil.FailErr(t, "restoreRequestOmissions on spoofed IDs", err)
 	if len(reconciled) != 2 ||
 		reconciled[0].Role != api.MessageRoleUser || reconciled[0].Content != spoofUser.Content ||
@@ -2066,4 +2068,93 @@ func (c *continuityTracker) priorSnapshot(sessionID string) (PriorHistorySnapsho
 		return PriorHistorySnapshot{}, false
 	}
 	return st.prior, true
+}
+
+func TestOmissionsExcludeRewoundMessagesAcrossCuts(t *testing.T) {
+	ctx := recallReachCtx(t)
+	cfg := compaction.DefaultCompactionConfig()
+	svc, st := newCompactionManager(t, cfg)
+	svc.recallAvailable = func(context.Context, *api.Session) bool { return true }
+	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	appendTurns := func(start int) []api.Message {
+		t.Helper()
+		var rows []api.Message
+		for i := start; i < start+4; i += 2 {
+			rows = append(rows,
+				api.Message{ID: fmt.Sprintf("q%d", i), Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "ask"},
+				api.Message{ID: fmt.Sprintf("a%d", i+1), Role: api.MessageRoleAssistant, Content: "answer"})
+		}
+		return appendAndReload(t, st, sess.ID, rows...)
+	}
+	appendTurns(1)
+	storetest.Rewind(t, st.Rewind, sess.ID, "q3")
+	all := appendTurns(5)
+	check := func(stage string, rows []api.Message, want []modelcall.HistoryOmissionInterval) {
+		t.Helper()
+		reader := recall.NewService(st.DB(), t.TempDir())
+		var got []modelcall.HistoryOmissionInterval
+		seen := map[string]bool{}
+		for _, row := range rows {
+			from, through, ok := coverageNoticeInterval(row)
+			if !ok {
+				continue
+			}
+			if seen[row.ID] {
+				t.Fatalf("%s duplicated notice %s", stage, row.ID)
+			}
+			seen[row.ID] = true
+			got = append(got, modelcall.HistoryOmissionInterval{From: from, Through: through})
+			_, raw, _ := strings.Cut(row.Content, "recall(history=")
+			var query recall.HistoryRequest
+			testutil.FailErr(t, "decode recovery call", json.NewDecoder(strings.NewReader(raw)).Decode(&query))
+			req := recall.Request{Caller: recall.Caller{SessionID: sess.ID, ProjectID: sess.ProjectID}, History: &query, Limit: 1}
+			var ids, expected []string
+			for _, stored := range all {
+				if stored.Ord >= from && stored.Ord <= through {
+					expected = append(expected, stored.ID)
+				}
+			}
+			for pages := 0; ; pages++ {
+				if pages >= len(all) {
+					t.Fatal("recall did not finish")
+				}
+				res, err := reader.Answer(ctx, req)
+				testutil.FailErr(t, "recover omitted rows", err)
+				for _, entry := range res.History.Entries {
+					ids = append(ids, entry.MessageID)
+				}
+				if res.NextRequest == nil {
+					break
+				}
+				req.History = &res.NextRequest.History
+			}
+			if !slices.Equal(ids, expected) {
+				t.Errorf("%s %d–%d recalled %v, want %v", stage, from, through, ids, expected)
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s omitted %v, want %v", stage, got, want)
+		}
+	}
+	want := []modelcall.HistoryOmissionInterval{{From: 1, Through: 2}, {From: 5, Through: 6}}
+	snap, err := st.Compaction.ReadHistorySnapshot(ctx, sess.ID, 2)
+	testutil.FailErr(t, "read bounded snapshot", err)
+	rows, _, _, err := projectCanonicalTail(ctx, &svc.cutoffs, svc.cutoffKey(ctx, sess, cfg, nil), svc.recallAvailable, sess, snap, cfg)
+	testutil.FailErr(t, "project truncated chat", err)
+	check("tail", rows, want)
+	fitted, err := restoreRequestOmissions(ctx, requestOmission{}, all, all[4:], true)
+	testutil.FailErr(t, "restore fitted omissions", err)
+	check("fit", fitted, want)
+	first, err := restoreRequestOmissions(ctx, requestOmission{}, all, all[2:], true)
+	testutil.FailErr(t, "cut the first exchange", err)
+	check("first cut", first, want[:1])
+	retained := append([]api.Message{first[0]}, all[4:]...)
+	second, err := restoreRequestOmissions(ctx, requestOmission{}, first, retained, true)
+	testutil.FailErr(t, "keep the first notice across a second cut", err)
+	check("retained notice", second, want)
+	next, err := restoreRequestOmissions(ctx, requestOmission{}, fitted, fitted[len(fitted)-1:], true)
+	testutil.FailErr(t, "cut the previous fit", err)
+	want[1].Through = 7
+	check("further cut", next, want)
 }

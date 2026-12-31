@@ -130,7 +130,7 @@ func readFullPassWithHydration(ctx context.Context, q *db.Queries, seriesStore *
 			if _, err := hydrateStoredScan(ctx, q, scan, true); err != nil {
 				return FullPass{}, err
 			}
-		} else if err := hydrateScanFacts(ctx, q, scan); err != nil {
+		} else if _, err := hydrateScanFacts(ctx, q, scan); err != nil {
 			return FullPass{}, err
 		}
 		// A reused execution is projected in the pass that requested this read.

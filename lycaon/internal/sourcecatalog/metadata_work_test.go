@@ -2,6 +2,7 @@ package sourcecatalog
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -138,5 +140,43 @@ func TestUnreachableFoldersLeaveOthersTheirPlaces(t *testing.T) {
 	}
 	if paths := indexedPaths(t, waitIndex(t, catalog, reachable), FileScope{}); len(paths) != 1 {
 		t.Fatalf("index of the reachable folder = %v", paths)
+	}
+}
+
+// A waiting search must be admitted before a background declaration scan
+// finishes, not after it.
+func TestBackgroundDeclarationScanGivesWayBetweenChunks(t *testing.T) {
+	resources := []backgroundwork.Resource{backgroundwork.ResourceMetadata, backgroundwork.ResourceCPU}
+	cat := newTestDeclCatalog(t)
+	cat.Trees.broker = backgroundwork.New(map[backgroundwork.Resource]backgroundwork.Limits{
+		backgroundwork.ResourceMetadata: {Total: 1, PerLane: 1}, backgroundwork.ResourceCPU: {Total: 1},
+	})
+	root := Root{ID: "r1", Path: t.TempDir()}
+	const files = 40
+	for i := range files {
+		writeDeclFile(t, root.Path, fmt.Sprintf("f%02d.go", i), "DECL function Name\n")
+	}
+	parse := &stubDeclExtractor{version: "test-v1"}
+	ext := &stubDeclExtractor{version: parse.version}
+	admittedAfter := make(chan int64, 1)
+	var first sync.Once
+	ext.extract = func(ctx context.Context, path string, data []byte) declindex.DeclarationExtraction {
+		first.Do(func() {
+			work := ctx.Value(metadataWorkKey{}).(*metadataWork)
+			release := work.release
+			work.release = func() {
+				release()
+				search, err := cat.Trees.broker.Acquire(context.WithoutCancel(ctx), backgroundwork.Request{Lane: root.Path, Resources: resources})
+				if err == nil {
+					search()
+				}
+				admittedAfter <- parse.calls.Load()
+			}
+		})
+		return parse.ExtractDeclarations(ctx, path, data)
+	}
+	cat.Trees.WarmDeclarations(t.Context(), "p1", root, FileScope{}, ext)
+	if parsed := testutil.Receive(t, "the search is admitted", admittedAfter); parsed == 0 || parsed >= files {
+		t.Fatalf("search admitted after %d of %d files", parsed, files)
 	}
 }

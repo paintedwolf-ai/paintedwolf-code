@@ -20,6 +20,8 @@ const sandboxConfinementPartial = "partials/sandbox-confinement.md"
 // command schema and prompt guidance templates.
 func CommandGuidanceFactKeys() []string {
 	return []string{
+		"can_command_file_search",
+		"can_command_project_tags",
 		"command_external_hidden",
 		"command_external_shown",
 		"command_on_floor",

@@ -65,16 +65,16 @@ func checkWarmSummaryMatchesColdUnderBudget(t *testing.T) {
 	if full.kind != "" || full.status != 0 || full.incomplete || !slices.Equal(full.rows, want) {
 		t.Fatalf("unbounded baseline failed: %+v", full)
 	}
-	if sharedCache.Stats().ModuleMisses == 0 {
-		t.Fatalf("expected module summary path for %d files, stats=%+v", files, sharedCache.Stats())
+	if sharedCache.Stats().Misses == 0 {
+		t.Fatalf("expected cache misses for %d files, stats=%+v", files, sharedCache.Stats())
 	}
 
 	need := full.peak
 	coldBelow := runWithin(t, w, need-1, sql)
-	hitsBefore := sharedCache.Stats().ModuleHits
+	hitsBefore := sharedCache.Stats().Hits
 	warmBelow := runWithCache(t, sharedCache, p, w, need-1, sql)
-	if sharedCache.Stats().ModuleHits == hitsBefore {
-		t.Fatalf("expected warm summary cache hits at need-1, stats=%+v", sharedCache.Stats())
+	if sharedCache.Stats().Hits == hitsBefore {
+		t.Fatalf("expected warm cache hits at need-1, stats=%+v", sharedCache.Stats())
 	}
 	if warmBelow.status != coldBelow.status || warmBelow.incomplete != coldBelow.incomplete || warmBelow.kind != coldBelow.kind || !slices.Equal(warmBelow.rows, coldBelow.rows) {
 		t.Fatalf("limit %d (need-1) differed between cold and warm:\ncold=%+v\nwarm=%+v", need-1, coldBelow, warmBelow)
@@ -84,10 +84,10 @@ func checkWarmSummaryMatchesColdUnderBudget(t *testing.T) {
 	}
 
 	coldExact := runWithin(t, w, need, sql)
-	hitsBefore = sharedCache.Stats().ModuleHits
+	hitsBefore = sharedCache.Stats().Hits
 	warmExact := runWithCache(t, sharedCache, p, w, need, sql)
-	if sharedCache.Stats().ModuleHits == hitsBefore {
-		t.Fatalf("expected warm summary cache hits at exact need, stats=%+v", sharedCache.Stats())
+	if sharedCache.Stats().Hits == hitsBefore {
+		t.Fatalf("expected warm cache hits at exact need, stats=%+v", sharedCache.Stats())
 	}
 	if coldExact.status != 0 || coldExact.incomplete || coldExact.kind != "" || !slices.Equal(coldExact.rows, want) {
 		t.Fatalf("cold at exact need %d failed: %+v", need, coldExact)

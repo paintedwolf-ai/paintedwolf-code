@@ -81,14 +81,15 @@ type CommandSpecification struct {
 	SessionDatabases bool `json:"session_databases,omitempty"`
 	// ModeSelector names a host grammar that selects among Effects; absent,
 	// each mode's declared When conditions select it.
-	ModeSelector   string          `json:"mode_selector,omitempty"`
+	ModeSelector string `json:"mode_selector,omitempty"`
+	// UnresolvedMode names the declared effect mode an invocation takes while
+	// its host selector cannot settle it; absent, such an invocation is refused.
+	UnresolvedMode string          `json:"unresolved_mode,omitempty"`
 	OperationModes []OperationMode `json:"operation_modes,omitempty"`
 	// ReadsWorktree marks a form that reads the disk-backed worktree unless
 	// its selected operation mode declares otherwise.
 	ReadsWorktree *bool         `json:"reads_worktree,omitempty"`
 	Child         *ChildCommand `json:"child,omitempty"`
-	// Custody declares how a completed run moves file custody.
-	Custody string `json:"custody,omitempty"`
 	// PathFrame marks a command that runs on the frame's directory state.
 	PathFrame string `json:"path_frame,omitempty"`
 	// OptionGrammar names a host option grammar replacing the catalog default.
@@ -96,6 +97,9 @@ type CommandSpecification struct {
 	// ExplicitEnvironment marks an owner that receives only the environment
 	// entries a request names beyond the base environment.
 	ExplicitEnvironment bool `json:"explicit_environment,omitempty"`
+	// Expressions declares the expression language some option values are
+	// written in.
+	Expressions *ExpressionLanguage `json:"expressions,omitempty"`
 	// CapabilityGroups names the capabilities this command is one of the
 	// required forms of.
 	CapabilityGroups []string `json:"capability_groups,omitempty"`
@@ -208,8 +212,13 @@ func (c CommandSpecification) Help() string {
 	out.WriteString(c.Name + "\n" + c.Argv + "\n")
 	for _, form := range c.Forms {
 		out.WriteString(strings.Join(form.Spellings, " | "))
-		if form.Arity != 0 {
+		switch {
+		case form.Arity > 0:
 			out.WriteString(" " + form.ValueRole)
+		case form.Arity == -1:
+			out.WriteString(" [" + form.ValueRole + "]")
+		case form.Arity == -2:
+			out.WriteString(" " + form.ValueRole + "...")
 		}
 		out.WriteByte('\n')
 	}
@@ -347,6 +356,7 @@ func cloneCommandSpecification(c CommandSpecification) CommandSpecification {
 	c.ReadsWorktree = clonePointer(c.ReadsWorktree)
 	c.PlatformCapabilities = cloneStringSlice(c.PlatformCapabilities)
 	c.CapabilityGroups = cloneStringSlice(c.CapabilityGroups)
+	c.Expressions = c.Expressions.clone()
 	if c.Activity != nil {
 		c.Activity = append([]nativemanifest.ActivityEntry(nil), c.Activity...)
 	}

@@ -13,9 +13,11 @@ const (
 	BrokerRelay = "__broker-relay"
 	// CreatePerformer starts the Linux sandbox's performer.
 	CreatePerformer = "--create-performer"
+	// Fzf runs the bundled fzf on the process's own terminal and streams.
+	Fzf = "__fzf"
 )
 
-var entries = []string{CommandSupervisor, ConfineExec, BrokerRelay, CreatePerformer}
+var entries = []string{CommandSupervisor, ConfineExec, BrokerRelay, CreatePerformer, Fzf}
 
 // Entry reports whether args start a helper process.
 func Entry(args []string) bool {

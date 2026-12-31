@@ -27,7 +27,7 @@ func TestBundledRulesResolveViaRegistry(t *testing.T) {
 				t.Errorf("pack rule %q: %v", rule.ID, err)
 			}
 		}
-		_, err := evaluateOrderedRules(reg, cfg.Rules, delegate)
+		_, err := evaluateOrderedRules(t.Context(), reg, cfg.Rules, delegate)
 		testutil.FailErr(t, "evaluate bundled rule file", err)
 	}
 }
@@ -39,7 +39,7 @@ func TestSpecRulesDenyDelegationViaRegistryEngine(t *testing.T) {
 	if err := RegisterRuleConditions(reg); err != nil {
 		testutil.FailErr(t, "RegisterRuleConditions failed", err)
 	}
-	out, err := evaluateOrderedRules(reg, cfg.Rules, EvalContext{EvalContext: conditions.EvalContext{SessionPosture: api.SessionPostureSpec, ToolName: "plan_from_blueprint"}})
+	out, err := evaluateOrderedRules(t.Context(), reg, cfg.Rules, EvalContext{EvalContext: conditions.EvalContext{SessionPosture: api.SessionPostureSpec, ToolName: "plan_from_blueprint"}})
 	testutil.FailErr(t, "engine.Evaluate failed", err)
 	if out.Allowed {
 		t.Fatal("expected deny")
