@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
@@ -98,6 +99,15 @@ func TestCheckWithoutASubjectStartsNothing(t *testing.T) {
 		if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != code || len(f.Programs(t)) != 0 {
 			t.Errorf("%s: programs=%v error=%v", source, f.Programs(t), err)
 		}
+	}
+}
+
+func TestCheckWithoutASubjectWhereChecksMayNotRun(t *testing.T) {
+	f := newCheckFixture(t, "")
+	ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"}).WithPrograms(func(name string) bool { return name != "verify" }))
+	_, err := f.Call(t, ctx, "verify")
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.CommandEffectNotAllowed || len(f.Programs(t)) != 0 {
+		t.Fatalf("programs=%v error=%v", f.Programs(t), err)
 	}
 }
 

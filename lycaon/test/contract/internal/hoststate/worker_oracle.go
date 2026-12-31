@@ -183,9 +183,14 @@ func WorkerHostFacts(state WorkerState, profiles []sandbox.ToolProfile, schemas 
 		roots = append(roots, projectroot.RootRef{ID: fmt.Sprintf("r%d", i), Label: "secondary", Variable: "secondary", Path: path})
 		repos[path] = state.SecondaryRootGit
 	}
+	services, err := recordServices()
+	if err != nil {
+		return prompts.HostFacts{}, err
+	}
 	obs := readerfacts.Observation{
 		Session:               workerFixtureSession(state),
 		RecordsDatabase:       recordsOperand,
+		RecordServices:        services,
 		FolderDatabase:        state.RootCount > 0,
 		PythonServices:        state.PythonHost.Services,
 		PythonSource:          state.PythonHost.Source,

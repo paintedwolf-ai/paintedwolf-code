@@ -24,9 +24,9 @@ func TestVerificationFailureDoesNotDowngradeDeliveredWork(t *testing.T) {
 
 func TestVerificationTerminalJoinReplacesLaunchWithoutDuplication(t *testing.T) {
 	proof := workercompletion.WorkerCompletionProof{InvocationReceipts: []workercompletion.WorkerInvocationReceipt{
-		{ID: "launch", CheckID: "call", Tool: "verify", Status: api.InvocationStatusCompleted},
+		{ID: "launch", CheckID: "call", Tool: "command", IsCheck: true, Status: api.InvocationStatusCompleted},
 	}}
-	terminal := workercompletion.WorkerInvocationReceipt{ID: "terminal", CheckID: "call", Tool: "verify", Status: api.InvocationStatusCompleted, Verdict: "passed", SourceRevision: "launch-content"}
+	terminal := workercompletion.WorkerInvocationReceipt{ID: "terminal", CheckID: "call", Tool: "command", IsCheck: true, Status: api.InvocationStatusCompleted, Verdict: "passed", SourceRevision: "launch-content"}
 	proof = proof.WithSourceRuns([]workercompletion.WorkerInvocationReceipt{terminal, terminal})
 	if len(proof.InvocationReceipts) != 1 || proof.InvocationReceipts[0].Verdict != "passed" || proof.InvocationReceipts[0].SourceRevision != "launch-content" {
 		t.Fatalf("terminal projection=%+v", proof.InvocationReceipts)
@@ -36,8 +36,8 @@ func TestVerificationTerminalJoinReplacesLaunchWithoutDuplication(t *testing.T) 
 func TestVerificationLatestFailureRemainsVisible(t *testing.T) {
 	proof := workercompletion.WorkerCompletionProof{ChangedPaths: []string{"material"}, Changed: &api.ChangedPathSummary{Files: 1, Sample: []string{"material"}}, SourceRevision: "content", SourceRootDigest: "root",
 		InvocationReceipts: []workercompletion.WorkerInvocationReceipt{
-			{ID: "old", Tool: "verify", Command: "check  all", Status: api.InvocationStatusCompleted, Verdict: "passed", SourceRevision: "content", SourceRootDigest: "root"},
-			{ID: "latest", Tool: "verify", Command: "check all", Status: api.InvocationStatusCompleted, Verdict: "failed", SourceRevision: "content", SourceRootDigest: "root"},
+			{ID: "old", Tool: "command", IsCheck: true, Command: "check  all", Status: api.InvocationStatusCompleted, Verdict: "passed", SourceRevision: "content", SourceRootDigest: "root"},
+			{ID: "latest", Tool: "command", IsCheck: true, Command: "check all", Status: api.InvocationStatusCompleted, Verdict: "failed", SourceRevision: "content", SourceRootDigest: "root"},
 		},
 	}
 	status, _, _ := workercompletion.SourceEvidenceView(proof)
@@ -65,7 +65,7 @@ func TestVerificationOrdinaryCommandIsNotCheckEvidence(t *testing.T) {
 func TestWorkerCheckOrderAcrossTranscriptAndLedger(t *testing.T) {
 	check := func(id, command, verdict string) workercompletion.WorkerInvocationReceipt {
 		r := workercompletion.WorkerInvocationReceipt{
-			ID: id, CheckID: id, WorkerJobID: "job", Tool: "verify", Command: command, Cwd: ".",
+			ID: id, CheckID: id, WorkerJobID: "job", Tool: "command", IsCheck: true, Command: command, Cwd: ".",
 			Status: api.InvocationStatusCompleted, Verdict: verdict,
 		}
 		if verdict == api.SourceVerdictPassed {
@@ -91,10 +91,10 @@ func TestWorkerCheckOrderAcrossTranscriptAndLedger(t *testing.T) {
 		{"later ledger", attempts{mixed}, attempts{mixed, pass}, workercompletion.EvidenceStatusSatisfied},
 		{"transcript retry", attempts{mixed, pass}, attempts{mixed}, workercompletion.EvidenceStatusSatisfied},
 		{"distinct receipt and call id retry", attempts{
-			{ID: "rec-1", CheckID: "chk-1", WorkerJobID: "job", Tool: "verify", Command: "check", Cwd: ".", Status: api.InvocationStatusCompleted, Verdict: api.SourceVerdictUnverifiable},
-			{ID: "one", CheckID: "chk-2", WorkerJobID: "job", Tool: "verify", Command: "check", Cwd: ".", Status: api.InvocationStatusCompleted, Verdict: api.SourceVerdictPassed, SourceRevision: "rev", SourceRootDigest: "root"},
+			{ID: "rec-1", CheckID: "chk-1", WorkerJobID: "job", Tool: "command", IsCheck: true, Command: "check", Cwd: ".", Status: api.InvocationStatusCompleted, Verdict: api.SourceVerdictUnverifiable},
+			{ID: "one", CheckID: "chk-2", WorkerJobID: "job", Tool: "command", IsCheck: true, Command: "check", Cwd: ".", Status: api.InvocationStatusCompleted, Verdict: api.SourceVerdictPassed, SourceRevision: "rev", SourceRootDigest: "root"},
 		}, attempts{
-			{ID: "rec-1", CheckID: "chk-1", WorkerJobID: "job", Tool: "verify", Command: "check", Cwd: ".", Status: api.InvocationStatusCompleted, Verdict: api.SourceVerdictUnverifiable},
+			{ID: "rec-1", CheckID: "chk-1", WorkerJobID: "job", Tool: "command", IsCheck: true, Command: "check", Cwd: ".", Status: api.InvocationStatusCompleted, Verdict: api.SourceVerdictUnverifiable},
 		}, workercompletion.EvidenceStatusSatisfied},
 		{"disagreeing order", attempts{pass, mixed}, attempts{mixed, pass}, workercompletion.EvidenceStatusUnmet},
 	} {
