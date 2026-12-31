@@ -277,17 +277,16 @@ type RelationSpec struct {
 	Columns          []string
 }
 
-// DeliveryEffect identifies a relation (and optional kind) written by a delivery.
+// DeliveryEffect identifies a relation written by a delivery.
 type DeliveryEffect struct {
 	Relation string
-	Kind     string
 }
 
 // CatalogView supplies catalog facts to the analyzer without coupling sqlshape
 // to storage or relation-reader implementations.
 type CatalogView interface {
 	LookupRelation(schema, name string) (RelationSpec, bool)
-	// DeliveryEffects returns the relations/kinds written by deliveries to destination.
+	// DeliveryEffects returns the relations written by deliveries to destination.
 	DeliveryEffects(destination string) []DeliveryEffect
 }
 
@@ -434,9 +433,7 @@ type Analysis struct {
 	Transitions      []Transition
 	// RowsHold says that each row found in a part of the records is also a row of
 	// the whole answer, so it may be told although others could not be read.
-	RowsHold         bool
-	OrderByColumns   []string
-	ProjectedColumns []string
-	Generated        string
-	GeneratedZone    string
+	RowsHold      bool
+	Generated     string
+	GeneratedZone string
 }

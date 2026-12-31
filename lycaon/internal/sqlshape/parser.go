@@ -9,9 +9,14 @@ import (
 type QueryAST struct {
 	Branches  []*SelectBranch
 	Operators []string // "UNION ALL", "UNION", "INTERSECT", "EXCEPT"
-	OrderBy   []OrderItem
-	HasLimit  bool
-	HasOffset bool
+	RowOrder
+}
+
+// RowOrder is the ORDER BY and LIMIT that end a statement or a subquery.
+type RowOrder struct {
+	OrderBy []OrderItem
+	Limit   Expr
+	Offset  Expr
 }
 
 // SelectBranch is one SELECT core in a query.
@@ -25,9 +30,7 @@ type SelectBranch struct {
 	Where       Expr
 	GroupBy     []ColumnRef
 	Having      Expr
-	OrderBy     []OrderItem
-	HasLimit    bool
-	HasOffset   bool
+	RowOrder
 }
 
 // SelectItem is one projected expression in SELECT.
@@ -156,6 +159,8 @@ func (FuncCallExpr) exprNode() {}
 type parser struct {
 	tokens []Token
 	pos    int
+	// anyJoin accepts every ON condition.
+	anyJoin bool
 }
 
 // ParseStrict parses tokens under the strict allowlisted grammar.
@@ -236,9 +241,9 @@ func (p *parser) parseQuery() (*QueryAST, error) {
 	if err != nil {
 		return nil, err
 	}
-	ast.OrderBy, ast.HasLimit, ast.HasOffset = order.by, order.limit, order.offset
+	ast.RowOrder = order
 	if len(ast.Branches) == 1 {
-		first.setRowOrder(order)
+		first.RowOrder = order
 	}
 	return ast, nil
 }
@@ -268,20 +273,8 @@ func (p *parser) parseSelectBranch() (*SelectBranch, error) {
 	}
 	// FROM
 	if p.matchKW("FROM") {
-		tbl, err := p.parseTableRef()
-		if err != nil {
+		if err := p.parseSources(b); err != nil {
 			return nil, err
-		}
-		b.From = &tbl
-		for {
-			join, ok, err := p.parseJoin()
-			if err != nil {
-				return nil, err
-			}
-			if !ok {
-				break
-			}
-			b.Joins = append(b.Joins, join)
 		}
 	}
 	// WHERE
@@ -323,35 +316,43 @@ func (p *parser) parseSelectBranch() (*SelectBranch, error) {
 	return b, nil
 }
 
-// rowOrder is the ORDER BY and LIMIT that end a statement.
-type rowOrder struct {
-	by            []OrderItem
-	limit, offset bool
+// parseSources reads what stands after FROM.
+func (p *parser) parseSources(b *SelectBranch) error {
+	tbl, err := p.parseTableRef()
+	if err != nil {
+		return err
+	}
+	b.From = &tbl
+	for {
+		join, ok, err := p.parseJoin()
+		if err != nil || !ok {
+			return err
+		}
+		b.Joins = append(b.Joins, join)
+	}
 }
 
-func (b *SelectBranch) setRowOrder(order rowOrder) {
-	b.OrderBy, b.HasLimit, b.HasOffset = order.by, order.limit, order.offset
-}
-
-func (p *parser) parseRowOrder() (order rowOrder, err error) {
+func (p *parser) parseRowOrder() (order RowOrder, err error) {
 	if p.matchKW("ORDER") {
 		if !p.matchKW("BY") {
 			return order, fmt.Errorf("expected BY after ORDER")
 		}
-		if order.by, err = p.parseOrderList(); err != nil {
+		if order.OrderBy, err = p.parseOrderList(); err != nil {
 			return order, err
 		}
 	}
 	if !p.matchKW("LIMIT") {
 		return order, nil
 	}
-	order.limit = true
-	if _, err := p.parseExpr(); err != nil {
+	if order.Limit, err = p.parseExpr(); err != nil {
 		return order, err
 	}
-	if p.matchKW("OFFSET") || p.matchPunct(",") {
-		order.offset = true
-		_, err = p.parseExpr()
+	if p.matchPunct(",") {
+		// The first of two numbers is how many rows to skip.
+		order.Offset = order.Limit
+		order.Limit, err = p.parseExpr()
+	} else if p.matchKW("OFFSET") {
+		order.Offset, err = p.parseExpr()
 	}
 	return order, err
 }
@@ -441,7 +442,7 @@ func (p *parser) parseJoin() (JoinClause, bool, error) {
 	if err != nil {
 		return JoinClause{}, false, err
 	}
-	if !isColumnEqualityConjunction(onExpr) {
+	if !p.anyJoin && !isColumnEqualityConjunction(onExpr) {
 		return JoinClause{}, false, fmt.Errorf("JOIN ON in strict grammar must be a conjunction of column equalities")
 	}
 	return JoinClause{Kind: kind, Table: tbl, On: onExpr}, true, nil
@@ -546,7 +547,7 @@ func (p *parser) parseExists(not bool) (Expr, error) {
 	if err != nil {
 		return nil, err
 	}
-	sub.setRowOrder(order)
+	sub.RowOrder = order
 	if !p.matchPunct(")") {
 		return nil, fmt.Errorf("expected ')' after EXISTS subquery")
 	}
@@ -693,7 +694,9 @@ func (p *parser) parseUnary() (Expr, error) {
 					return LiteralExpr{Value: RealParam(-lit.Value.Float64)}, nil
 				}
 			}
-			return lit, nil
+			if op == "+" {
+				return lit, nil
+			}
 		}
 		return UnaryExpr{Op: op, Expr: inner}, nil
 	}
@@ -828,7 +831,7 @@ func isClauseKeyword(upper string) bool {
 	switch upper {
 	case "FROM", "WHERE", "GROUP", "HAVING", "ORDER", "LIMIT", "OFFSET",
 		"UNION", "INTERSECT", "EXCEPT", "JOIN", "INNER", "LEFT", "RIGHT",
-		"FULL", "CROSS", "ON", "USING", "AND", "OR", "AS", "SET", "VALUES":
+		"FULL", "CROSS", "ON", "USING", "AND", "OR", "AS", "SET", "VALUES", "WINDOW":
 		return true
 	default:
 		return false

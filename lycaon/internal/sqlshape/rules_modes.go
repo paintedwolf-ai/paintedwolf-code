@@ -1,7 +1,6 @@
 package sqlshape
 
 import (
-	"maps"
 	"slices"
 	"strings"
 )
@@ -20,17 +19,12 @@ func checkAST(req AnalyzeRequest, ast *QueryAST, specs map[string]RelationSpec, 
 		checkSelectBranch(req, br, nil, specs, auth, out, rc)
 	}
 
-	if len(ast.Branches) > 0 {
-		out.ProjectedColumns = projectedNames(ast.Branches[0])
-	}
-
 	out.RowsHold = rowsHold(ast)
-	for _, oi := range ast.OrderBy {
-		if col, ok := oi.Expr.(ColumnRef); ok {
-			out.OrderByColumns = append(out.OrderByColumns, strings.ToLower(col.Column))
-		}
-		if len(ast.Branches) > 0 {
-			checkTimelessExpr(oi.Expr, branchAliases(ast.Branches[0]), specs, rc)
+	if len(ast.Branches) > 1 {
+		aliases := branchAliases(ast.Branches[0])
+		for _, e := range ast.exprs() {
+			checkTimelessExpr(e, aliases, specs, rc)
+			checkNestedBranches(req, e, nil, specs, auth, out, rc)
 		}
 	}
 
@@ -48,23 +42,23 @@ func checkSelectBranch(req AnalyzeRequest, br *SelectBranch, outerAliases map[st
 	checkBranchQuestionKinds(req, br, aliases, specs, auth, out, rc)
 	checkBranchCalendar(req, br, aliases, specs, out, rc)
 
-	// Recursively analyze every nested EXISTS subquery with outer + inner scope.
-	visitNested := func(e Expr) {
-		walkExprShallowExists(e, func(sub *SelectBranch) {
-			checkSelectBranch(req, sub, aliases, specs, auth, out, rc)
-		})
+	checkRowChoice(br, aliases, specs, rc)
+
+	for _, e := range branchExprs(br) {
+		checkNestedBranches(req, e, aliases, specs, auth, out, rc)
 	}
-	for _, item := range br.Columns {
-		visitNested(item.Expr)
-	}
-	for _, j := range br.Joins {
-		visitNested(j.On)
-	}
-	visitNested(br.Where)
-	visitNested(br.Having)
-	for _, oi := range br.OrderBy {
-		visitNested(oi.Expr)
-	}
+}
+
+// checkNestedBranches analyzes every EXISTS subquery of an expression with the
+// tables around it and its own.
+func checkNestedBranches(req AnalyzeRequest, e Expr, aliases map[string]string, specs map[string]RelationSpec, auth AuthorizerFacts, out *Analysis, rc *refusalCollector) {
+	walk(e, func(node Expr) bool {
+		sub, ok := node.(ExistsExpr)
+		if ok {
+			checkSelectBranch(req, sub.Query, aliases, specs, auth, out, rc)
+		}
+		return !ok
+	})
 }
 
 func mergeAliases(outer, inner map[string]string) map[string]string {
@@ -78,48 +72,13 @@ func mergeAliases(outer, inner map[string]string) map[string]string {
 	return m
 }
 
-func walkExprShallowExists(e Expr, onExists func(*SelectBranch)) {
-	if e == nil {
-		return
-	}
-	switch n := e.(type) {
-	case ExistsExpr:
-		if n.Query != nil {
-			onExists(n.Query)
-		}
-	case UnaryExpr:
-		walkExprShallowExists(n.Expr, onExists)
-	case BinaryExpr:
-		walkExprShallowExists(n.Left, onExists)
-		walkExprShallowExists(n.Right, onExists)
-	case IsNullExpr:
-		walkExprShallowExists(n.Expr, onExists)
-	case InListExpr:
-		walkExprShallowExists(n.Expr, onExists)
-		for _, item := range n.List {
-			walkExprShallowExists(item, onExists)
-		}
-	case BetweenExpr:
-		walkExprShallowExists(n.Expr, onExists)
-		walkExprShallowExists(n.Low, onExists)
-		walkExprShallowExists(n.High, onExists)
-	case FuncCallExpr:
-		for _, arg := range n.Args {
-			walkExprShallowExists(arg, onExists)
-		}
-		for _, oi := range n.OrderBy {
-			walkExprShallowExists(oi.Expr, onExists)
-		}
-	}
-}
-
 func checkOccurrenceAST(req AnalyzeRequest, ast *QueryAST, specs map[string]RelationSpec, out *Analysis, rc *refusalCollector) {
 	if len(ast.Branches) != 1 {
 		rc.add(Refusal{Reason: RefusalOccurrenceShape})
 		return
 	}
 	br := ast.Branches[0]
-	if br.From == nil || len(br.Joins) > 0 || br.Distinct || len(br.GroupBy) > 0 || br.Having != nil || len(br.OrderBy) > 0 || br.HasLimit || br.HasOffset || ast.HasLimit || ast.HasOffset || len(ast.OrderBy) > 0 {
+	if br.From == nil || len(br.Joins) > 0 || br.Distinct || len(br.GroupBy) > 0 || br.Having != nil || len(br.OrderBy) > 0 || br.Limit != nil {
 		rc.add(Refusal{Reason: RefusalOccurrenceShape})
 		return
 	}
@@ -161,7 +120,6 @@ func checkOccurrenceAST(req AnalyzeRequest, ast *QueryAST, specs map[string]Rela
 }
 
 func checkBranchExpressions(req AnalyzeRequest, br *SelectBranch, aliases map[string]string, specs map[string]RelationSpec, out *Analysis, rc *refusalCollector) {
-	hasAggregate := false
 	for _, item := range br.Columns {
 		if item.Star {
 			checkStarClock(req, item.TableStar, aliases, specs, rc)
@@ -173,10 +131,7 @@ func checkBranchExpressions(req AnalyzeRequest, br *SelectBranch, aliases map[st
 			case ClockKeywordExpr:
 				rc.add(Refusal{Reason: RefusalClockDependent})
 			case FuncCallExpr:
-				if fspec, ok := LookupFunction(n.Name); ok && fspec.Aggregate {
-					hasAggregate = true
-				}
-				checkFuncCallExpr(n, aliases, specs, rc)
+				checkFuncCallExpr(n, rc)
 			case ColumnRef:
 				checkSnapshotScopedRef(n, aliases, specs, rc)
 				if isClockColumnRef(n, aliases, specs) && req.Mode != ModeSatisfied {
@@ -184,20 +139,6 @@ func checkBranchExpressions(req AnalyzeRequest, br *SelectBranch, aliases map[st
 				}
 			}
 		})
-	}
-	if hasAggregate {
-		groupSet := map[string]bool{}
-		for _, g := range br.GroupBy {
-			groupSet[strings.ToLower(g.Column)] = true
-		}
-		for _, item := range br.Columns {
-			if item.Star {
-				continue
-			}
-			if col, ok := item.Expr.(ColumnRef); ok && !groupSet[strings.ToLower(col.Column)] {
-				rc.add(Refusal{Reason: RefusalOrderSensitive, Column: col.Column})
-			}
-		}
 	}
 	for _, j := range br.Joins {
 		checkTimelessExpr(j.On, aliases, specs, rc)
@@ -215,15 +156,15 @@ func checkBranchExpressions(req AnalyzeRequest, br *SelectBranch, aliases map[st
 			case ClockKeywordExpr:
 				rc.add(Refusal{Reason: RefusalClockDependent})
 			case FuncCallExpr:
-				checkFuncCallExpr(n, aliases, specs, rc)
+				checkFuncCallExpr(n, rc)
 			case ColumnRef:
 				checkSnapshotScopedRef(n, aliases, specs, rc)
 			}
 		})
 	}
 	checkTimelessExpr(br.Having, aliases, specs, rc)
-	for _, item := range br.OrderBy {
-		checkTimelessExpr(item.Expr, aliases, specs, rc)
+	for _, e := range br.exprs() {
+		checkTimelessExpr(e, aliases, specs, rc)
 	}
 }
 
@@ -235,7 +176,7 @@ func checkTimelessExpr(expr Expr, aliases map[string]string, specs map[string]Re
 		case ClockKeywordExpr:
 			rc.add(Refusal{Reason: RefusalClockDependent})
 		case FuncCallExpr:
-			checkFuncCallExpr(n, aliases, specs, rc)
+			checkFuncCallExpr(n, rc)
 		case ColumnRef:
 			checkSnapshotScopedRef(n, aliases, specs, rc)
 			if isClockColumnRef(n, aliases, specs) {
@@ -245,7 +186,7 @@ func checkTimelessExpr(expr Expr, aliases map[string]string, specs map[string]Re
 	})
 }
 
-func checkFuncCallExpr(fn FuncCallExpr, aliases map[string]string, specs map[string]RelationSpec, rc *refusalCollector) {
+func checkFuncCallExpr(fn FuncCallExpr, rc *refusalCollector) {
 	fspec, ok := LookupFunction(fn.Name)
 	if !ok {
 		rc.add(Refusal{Reason: RefusalUndeclaredFunction, Function: fn.Name})
@@ -254,21 +195,10 @@ func checkFuncCallExpr(fn FuncCallExpr, aliases map[string]string, specs map[str
 	switch fspec.Class {
 	case FuncNondeterministic:
 		rc.add(Refusal{Reason: RefusalNondeterministic, Function: fn.Name})
-		return
 	case FuncClockDependent:
 		rc.add(Refusal{Reason: RefusalClockDependent, Function: fn.Name})
-		return
 	case FuncTemporal:
 		checkTemporalFunc(fn, rc)
-		return
-	}
-	if fspec.OrderSensitive {
-		if fspec.OrderInsensitiveIfInt && len(fn.Args) == 1 && isProvenIntegerExpr(fn.Args[0], aliases, specs) {
-			return
-		}
-		if !orderByCoversUniqueKey(fn.OrderBy, aliases, specs) {
-			rc.add(Refusal{Reason: RefusalOrderSensitive, Function: fn.Name})
-		}
 	}
 }
 
@@ -287,19 +217,6 @@ func isProvenIntegerExpr(e Expr, aliases map[string]string, specs map[string]Rel
 	default:
 		return false
 	}
-}
-
-func orderByCoversUniqueKey(orderBy []OrderItem, aliases map[string]string, specs map[string]RelationSpec) bool {
-	if len(orderBy) == 0 {
-		return false
-	}
-	orderedCols := map[string]bool{}
-	for _, oi := range orderBy {
-		if col, ok := oi.Expr.(ColumnRef); ok {
-			orderedCols[strings.ToLower(col.Column)] = true
-		}
-	}
-	return namesKeyOfEach(slices.Collect(maps.Values(aliases)), orderedCols, specs)
 }
 
 func checkBranchQuestionKinds(req AnalyzeRequest, br *SelectBranch, aliases map[string]string, specs map[string]RelationSpec, auth AuthorizerFacts, out *Analysis, rc *refusalCollector) {
@@ -405,28 +322,9 @@ func checkChangeMode(req AnalyzeRequest, ast *QueryAST, specs map[string]Relatio
 			out.KeyDisclosure = disclosure
 		}
 	}
-	if ast.HasLimit {
-		if !orderIsTotal(out.OrderByColumns, out.ProjectedColumns, out.KeyColumns) {
-			rc.add(Refusal{Reason: RefusalUnstableOrder})
-		}
+	if ast.Limit != nil && !orderIsTotal(ast, out.KeyColumns, specs) {
+		rc.add(Refusal{Reason: RefusalUnstableOrder})
 	}
-}
-
-func orderIsTotal(orderCols, projectedCols, keyCols []string) bool {
-	if len(orderCols) == 0 {
-		return false
-	}
-	orderSet := map[string]bool{}
-	for _, c := range orderCols {
-		orderSet[c] = true
-	}
-	if len(keyCols) > 0 && allColsInSet(keyCols, orderSet) {
-		return true
-	}
-	if len(projectedCols) == 0 {
-		return false
-	}
-	return allColsInSet(projectedCols, orderSet)
 }
 
 func branchTables(br *SelectBranch) []TableRef {
@@ -644,50 +542,68 @@ func collectReferencedColumns(e Expr, alias, rel string, aliases map[string]stri
 	return cols
 }
 
-func walkExpr(e Expr, fn func(Expr)) {
-	if e == nil {
+// walk visits an expression and what it contains, and leaves out the inside of a
+// node for which visit returns false.
+func walk(e Expr, visit func(Expr) bool) {
+	if e == nil || !visit(e) {
 		return
 	}
-	fn(e)
 	switch n := e.(type) {
 	case UnaryExpr:
-		walkExpr(n.Expr, fn)
+		walk(n.Expr, visit)
 	case BinaryExpr:
-		walkExpr(n.Left, fn)
-		walkExpr(n.Right, fn)
+		walk(n.Left, visit)
+		walk(n.Right, visit)
 	case IsNullExpr:
-		walkExpr(n.Expr, fn)
+		walk(n.Expr, visit)
 	case InListExpr:
-		walkExpr(n.Expr, fn)
+		walk(n.Expr, visit)
 		for _, item := range n.List {
-			walkExpr(item, fn)
+			walk(item, visit)
 		}
 	case BetweenExpr:
-		walkExpr(n.Expr, fn)
-		walkExpr(n.Low, fn)
-		walkExpr(n.High, fn)
+		walk(n.Expr, visit)
+		walk(n.Low, visit)
+		walk(n.High, visit)
 	case FuncCallExpr:
 		for _, arg := range n.Args {
-			walkExpr(arg, fn)
+			walk(arg, visit)
 		}
 		for _, oi := range n.OrderBy {
-			walkExpr(oi.Expr, fn)
+			walk(oi.Expr, visit)
 		}
 	case ExistsExpr:
-		if n.Query != nil {
-			for _, item := range n.Query.Columns {
-				walkExpr(item.Expr, fn)
-			}
-			for _, j := range n.Query.Joins {
-				walkExpr(j.On, fn)
-			}
-			walkExpr(n.Query.Where, fn)
-			walkExpr(n.Query.Having, fn)
-			for _, oi := range n.Query.OrderBy {
-				walkExpr(oi.Expr, fn)
-			}
+		for _, inner := range branchExprs(n.Query) {
+			walk(inner, visit)
 		}
 	}
+}
+
+func walkExpr(e Expr, fn func(Expr)) {
+	walk(e, func(node Expr) bool {
+		fn(node)
+		return true
+	})
+}
+
+// branchExprs lists every expression of one SELECT, except its GROUP BY columns.
+func branchExprs(br *SelectBranch) []Expr {
+	var out []Expr
+	for _, item := range br.Columns {
+		out = append(out, item.Expr)
+	}
+	for _, j := range br.Joins {
+		out = append(out, j.On)
+	}
+	return append(append(out, br.Where, br.Having), br.exprs()...)
+}
+
+func (o RowOrder) exprs() []Expr {
+	var out []Expr
+	for _, item := range o.OrderBy {
+		out = append(out, item.Expr)
+	}
+	return append(out, o.Limit, o.Offset)
 }
 
 func branchHasSubqueryOrAggregate(br *SelectBranch) bool {
@@ -698,9 +614,7 @@ func branchHasSubqueryOrAggregate(br *SelectBranch) bool {
 			case ExistsExpr:
 				found = true
 			case FuncCallExpr:
-				if fspec, ok := LookupFunction(n.Name); ok && fspec.Aggregate {
-					found = true
-				}
+				found = found || n.aggregates()
 			}
 		})
 	}
@@ -721,25 +635,6 @@ func projectionHasStar(br *SelectBranch) bool {
 	return false
 }
 
-// projectedNames lists the names of the result's columns, or nothing when one of
-// them is not known here.
-func projectedNames(br *SelectBranch) []string {
-	var names []string
-	for _, item := range br.Columns {
-		if item.Star {
-			return nil
-		}
-		if item.Alias != "" {
-			names = append(names, strings.ToLower(item.Alias))
-		} else if col, ok := item.Expr.(ColumnRef); ok {
-			names = append(names, strings.ToLower(col.Column))
-		} else {
-			return nil
-		}
-	}
-	return names
-}
-
 // projectsColumn reports whether the result shows column under its own name.
 func projectsColumn(br *SelectBranch, column string) bool {
 	return slices.ContainsFunc(br.Columns, func(item SelectItem) bool {
@@ -749,15 +644,6 @@ func projectsColumn(br *SelectBranch, column string) bool {
 		col, ok := item.Expr.(ColumnRef)
 		return ok && strings.EqualFold(col.Column, column) && (item.Alias == "" || strings.EqualFold(item.Alias, column))
 	})
-}
-
-func allColsInSet(cols []string, set map[string]bool) bool {
-	for _, c := range cols {
-		if !set[strings.ToLower(c)] {
-			return false
-		}
-	}
-	return len(cols) > 0
 }
 
 func checkStarClock(req AnalyzeRequest, table string, aliases map[string]string, specs map[string]RelationSpec, rc *refusalCollector) {

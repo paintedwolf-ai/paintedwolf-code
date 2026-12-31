@@ -41,7 +41,7 @@ func TestACompoundWithoutSomeBranchesReturnsTheRowsOfTheOthers(t *testing.T) {
 		"SELECT n FROM a WHERE n < ? UNION ALL SELECT n FROM b WHERE n < ? UNION ALL SELECT n FROM c WHERE n > ? ORDER BY n DESC",
 		"SELECT n FROM a WHERE n < ? UNION SELECT n FROM b WHERE n < ? UNION ALL SELECT n FROM c WHERE n > ? ORDER BY n",
 		"SELECT n FROM a WHERE n < ? UNION ALL SELECT n FROM b WHERE n < ? UNION SELECT n FROM c WHERE n > ? ORDER BY n;",
-		"WITH small(n) AS (SELECT n FROM a WHERE n < ?) SELECT n FROM small UNION ALL SELECT n FROM (SELECT n FROM b UNION SELECT n FROM b) WHERE n < ? UNION ALL SELECT n FROM c WHERE n > ? ORDER BY 1 LIMIT 3",
+		"WITH small(n) AS (SELECT n FROM a WHERE n < ?) SELECT n FROM small UNION ALL SELECT n FROM (SELECT n FROM b UNION SELECT n FROM b) WHERE n < ? UNION ALL SELECT n FROM c WHERE n > ? LIMIT 3",
 		"SELECT n FROM a WHERE n < ?1 UNION ALL SELECT n FROM b WHERE n > ?3 UNION ALL SELECT n FROM c WHERE n < ?2 AND n < ?1 ORDER BY n",
 		"SELECT n FROM a WHERE n < ?2 UNION ALL SELECT n FROM b WHERE n > ? UNION ALL SELECT n FROM c WHERE n < ?1 ORDER BY n",
 	} {
@@ -72,7 +72,12 @@ func TestACompoundWithoutSomeBranchesReturnsTheRowsOfTheOthers(t *testing.T) {
 			testutil.FailErr(t, "roll back", tx.Rollback())
 		}
 	}
-	for _, statement := range []string{"SELECT 1", "SELECT 1 INTERSECT SELECT 2", "SELECT * FROM (SELECT 1 UNION SELECT 2)"} {
+	for _, statement := range []string{
+		"SELECT 1", "SELECT 1 INTERSECT SELECT 2", "SELECT * FROM (SELECT 1 UNION SELECT 2)",
+		// The other branches can take these rows out of the answer.
+		"SELECT n FROM a UNION SELECT n FROM b ORDER BY n LIMIT 1", "SELECT n FROM a UNION ALL SELECT n FROM b LIMIT 1 OFFSET 1", "SELECT n FROM a UNION ALL SELECT n FROM b LIMIT 1, 1",
+		"SELECT n FROM a UNION ALL SELECT n FROM b LIMIT (SELECT count(*) = 0 FROM c)", "SELECT n FROM a UNION ALL SELECT n FROM b LIMIT NOT EXISTS (SELECT 1 FROM c)",
+	} {
 		if _, ok := SplitCompound(statement); ok {
 			t.Errorf("%s was split", statement)
 		}

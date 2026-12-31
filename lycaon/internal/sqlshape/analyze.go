@@ -150,7 +150,7 @@ func Analyze(req AnalyzeRequest, catalog CatalogView, auth AuthorizerFacts) (*An
 
 	// Static direct feedback check against destination delivery_effects.
 	if catalog != nil && req.Destination != "" {
-		checkDeliveryEffects(req.Destination, readOrder, readRelNames, auth.Saved, analysis.FixedKinds, catalog, &rc)
+		checkDeliveryEffects(req.Destination, readOrder, readRelNames, auth.Saved, catalog, &rc)
 	}
 
 	if rc.best != nil {
@@ -337,7 +337,7 @@ func tokensHaveClockKeyword(tokens []Token) bool {
 	return false
 }
 
-func checkDeliveryEffects(dest string, readOrder []string, readRelNames map[string]string, saved []SavedObject, fixedKinds map[string][]string, catalog CatalogView, rc *refusalCollector) {
+func checkDeliveryEffects(dest string, readOrder []string, readRelNames map[string]string, saved []SavedObject, catalog CatalogView, rc *refusalCollector) {
 	effects := catalog.DeliveryEffects(dest)
 	if len(effects) == 0 {
 		return
@@ -347,18 +347,9 @@ func checkDeliveryEffects(dest string, readOrder []string, readRelNames map[stri
 			continue
 		}
 		for _, eff := range effects {
-			if !strings.EqualFold(eff.Relation, readRelNames[rel]) {
-				continue
-			}
-			if eff.Kind == "" {
+			if strings.EqualFold(eff.Relation, readRelNames[rel]) {
 				rc.add(Refusal{Reason: RefusalFeedsOwnDelivery, Relation: rel})
 				return
-			}
-			for _, k := range fixedKinds[rel] {
-				if strings.EqualFold(k, eff.Kind) {
-					rc.add(Refusal{Reason: RefusalFeedsOwnDelivery, Relation: rel, Kind: k})
-					return
-				}
 			}
 		}
 	}
