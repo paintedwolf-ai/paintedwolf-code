@@ -140,7 +140,7 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 					calls, _ := cell.Reach.Sequence(ctx, toolreach.Call{Tool: tool})
 					for _, call := range calls {
 						if !slices.ContainsFunc(obs.NextCalls, func(next toolreach.Call) bool { return next.Tool == call.Tool }) {
-							return fmt.Errorf("%s: the refusal does not lead to %s", label, call.Tool)
+							return fmt.Errorf("%s: the refusal does not lead to %s: %+v", label, call.Tool, obs)
 						}
 					}
 					want += len(calls)
