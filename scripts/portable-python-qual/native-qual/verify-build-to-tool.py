@@ -433,21 +433,23 @@ def main():
                     cid = ck.get("id")
                     st = ck.get("status")
                     if cid and st in CHECKPOINT_PENDING_STATUSES and cid not in approved_ids:
-                        payload = {"kind": ck.get("kind", "tool_approval"), "action": "approve"}
-                        opts = (ck.get("plan") or {}).get("options") or ck.get("options") or []
+                        kind = ck.get("kind", "tool_approval")
+                        payload = {"kind": kind, "action": "approve"}
+                        tool_approval = ck.get("tool_approval") if isinstance(ck.get("tool_approval"), dict) else {}
+                        plan = tool_approval.get("plan") if isinstance(tool_approval.get("plan"), dict) else {}
+                        opts = plan.get("options") if isinstance(plan.get("options"), list) else []
                         for opt in opts:
                             if (
                                 isinstance(opt, dict)
-                                and (opt.get("decision_action") == "approve" or opt.get("action") == "approve")
+                                and opt.get("decision_action") == "approve"
                                 and opt.get("id")
                             ):
                                 payload["option_id"] = opt["id"]
                                 break
-                        try:
-                            client.req("POST", f"/v1/sessions/{sess_id}/checkpoints/{cid}", payload)
-                            approved_ids.add(cid)
-                        except Exception:
-                            pass
+                        if kind == "tool_approval" and not payload.get("option_id"):
+                            raise RuntimeError(f"pending tool_approval checkpoint {cid} has no approve option_id")
+                        client.req("POST", f"/v1/sessions/{sess_id}/checkpoints/{cid}", payload)
+                        approved_ids.add(cid)
 
                 # The workbook workflow can remain active after Python settles.
                 if tool_result_file.is_file() and not pending:
