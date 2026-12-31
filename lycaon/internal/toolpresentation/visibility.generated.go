@@ -190,7 +190,6 @@ var activityHeadlines = map[string]string{
 	"code_rewrite":                   "editing files",
 	"command":                        "running commands",
 	"command_output":                 "running commands",
-	"command_stop":                   "running commands",
 	"complete_leg":                   "delegating work",
 	"copy":                           "managing files",
 	"delete":                         "managing files",
