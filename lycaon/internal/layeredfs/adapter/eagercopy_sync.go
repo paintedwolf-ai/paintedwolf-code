@@ -47,26 +47,10 @@ type statCapture struct {
 	stats    CaptureStats
 	// hiddenDirs remembers for which folders a parent checkpoint has something else, or nothing.
 	hiddenDirs map[layeredfs.QualifiedPath]bool
-	// opensUnreadable allows a readLease. An inspection leaves the tree's modes alone.
-	opensUnreadable bool
-	reading         *readLease
-}
-
-// lendReads starts a readLease on one root. The returned function ends it.
-func (s *statCapture) lendReads(workDir string) (func() error, error) {
-	if !s.opensUnreadable {
-		return func() error { return nil }, nil
-	}
-	root, err := os.OpenRoot(workDir)
-	if err != nil {
-		return nil, err
-	}
-	s.reading = &readLease{root: root}
-	return func() error {
-		lease := s.reading
-		s.reading = nil
-		return lease.close()
-	}, nil
+	// readOnly keeps an inspection from lending reads. lentModes is where a lease records them.
+	readOnly  bool
+	lentModes string
+	reading   *readLease
 }
 
 func newStatCapture(takenNS int64, records []statRecord, roots []PreparedRoot, parents []layeredfs.ParentLayer, backingDir string) (*statCapture, error) {
@@ -226,7 +210,7 @@ func (s *statCapture) walkRoot(ctx context.Context, rootID, workDir string) ([]s
 			return nil
 		}
 		if info.IsDir() {
-			if err := s.reading.open(qp.Rel, info); err != nil {
+			if err := s.reading.open(qp, info); err != nil {
 				return err
 			}
 		}
@@ -270,7 +254,12 @@ func (s *statCapture) noteVisit(visits *[]statVisit, qp layeredfs.QualifiedPath,
 
 // capture reconciles what a worker did in a materialized tree into Core: only entries whose stat
 // differs are looked at, and only those read. A byte copy captures the same way as a clone.
-func (s *statCapture) capture(ctx context.Context, view *PreparedView) error {
+func (s *statCapture) capture(ctx context.Context, view *PreparedView) (err error) {
+	endReads, err := s.lendReads(view.Roots)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, endReads()) }()
 	s.stats = CaptureStats{}
 	before := s.meter.read.Load()
 	defer func() { s.stats.ContentBytesRead = s.meter.read.Load() - before }()
@@ -283,12 +272,7 @@ func (s *statCapture) capture(ctx context.Context, view *PreparedView) error {
 	return nil
 }
 
-func (s *statCapture) captureRoot(ctx context.Context, core *layeredfs.Core, r PreparedRoot, startedNS int64) (err error) {
-	endReads, err := s.lendReads(r.WorkspacePath)
-	if err != nil {
-		return err
-	}
-	defer func() { err = errors.Join(err, endReads()) }()
+func (s *statCapture) captureRoot(ctx context.Context, core *layeredfs.Core, r PreparedRoot, startedNS int64) error {
 	visits, gone, err := s.walkRoot(ctx, r.RootID, r.WorkspacePath)
 	if err != nil {
 		return err
@@ -303,7 +287,7 @@ func (s *statCapture) captureRoot(ctx context.Context, core *layeredfs.Core, r P
 			return err
 		}
 		// Every state is taken by now, so a file's other name cannot show the mode lent here.
-		if err := s.reading.open(v.qp.Rel, v.info); err != nil {
+		if err := s.reading.open(v.qp, v.info); err != nil {
 			return err
 		}
 		if err := s.applyVisit(ctx, core, v, startedNS); err != nil {
@@ -451,11 +435,15 @@ func (s *statCapture) holdBaseBytes(ctx context.Context, pristinePath string) (s
 
 // changedEntries lists what differs from the exact base right now, without touching Core. Unchanged
 // stats answer for themselves here too.
-func (s *statCapture) changedEntries(ctx context.Context, roots []PreparedRoot) ([]layeredfs.PathChange, error) {
+func (s *statCapture) changedEntries(ctx context.Context, roots []PreparedRoot) (out []layeredfs.PathChange, err error) {
+	endReads, err := s.lendReads(roots)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, endReads()) }()
 	s.stats = CaptureStats{}
 	before := s.meter.read.Load()
 	defer func() { s.stats.ContentBytesRead = s.meter.read.Load() - before }()
-	var out []layeredfs.PathChange
 	for _, r := range roots {
 		changed, err := s.changedInRoot(ctx, r)
 		if err != nil {
@@ -479,12 +467,8 @@ func (s *statCapture) changedEntries(ctx context.Context, roots []PreparedRoot) 
 	return slices.Compact(out), nil
 }
 
-func (s *statCapture) changedInRoot(ctx context.Context, r PreparedRoot) (out []layeredfs.PathChange, err error) {
-	endReads, err := s.lendReads(r.WorkspacePath)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { err = errors.Join(err, endReads()) }()
+func (s *statCapture) changedInRoot(ctx context.Context, r PreparedRoot) ([]layeredfs.PathChange, error) {
+	var out []layeredfs.PathChange
 	visits, gone, err := s.walkRoot(ctx, r.RootID, r.WorkspacePath)
 	if err != nil {
 		return nil, err
@@ -509,7 +493,7 @@ func (s *statCapture) changedInRoot(ctx context.Context, r PreparedRoot) (out []
 		}
 	}
 	for _, v := range visits {
-		if err := s.reading.open(v.qp.Rel, v.info); err != nil {
+		if err := s.reading.open(v.qp, v.info); err != nil {
 			return nil, err
 		}
 		differs, err := s.differsFromBase(ctx, v)
