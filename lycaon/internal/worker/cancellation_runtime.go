@@ -2,11 +2,13 @@ package worker
 
 import (
 	"context"
+	"database/sql"
+	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/enginepaths"
-	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -26,7 +28,7 @@ type WorkerRuntimeSettler interface {
 
 // CanceledWorkRetainer keeps a canceled worker's unpromoted bytes before its tree is deleted.
 type CanceledWorkRetainer interface {
-	RetainCanceledWork(ctx context.Context, jobID, root, baselinePath string, primary projectroot.RootRef) error
+	RetainCanceledWork(ctx context.Context, jobID, root, baselinePath string, primary projectroot.RootRef) (*recovery.InterruptedWorkingRecord, error)
 }
 
 // RecoveredWorkReader reports paths already preserved in the recovery folder for a job.
@@ -57,63 +59,138 @@ func (b *BranchService) retryOnFullDisk(write func() error) error {
 // failure the job stays cancel-requested, so maintenance retries it and its data stays put.
 // needsRetention reports whether the canceled round still has unpublished work that must be
 // copied into the recovery folder before the tree can be released.
-func (b *BranchService) settleCanceledRuntime(ctx context.Context, jobID string, publish func(), needsRetention func() bool) (retained bool, err error) {
+func (b *BranchService) settleCanceledRuntime(ctx context.Context, jobID string, publish func(), needsRetention func() bool) (*recovery.InterruptedWorkingRecord, error) {
 	task, ok, err := b.store.readTask(ctx, jobID)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	if !ok || task.Status.IsTerminal() || strings.TrimSpace(task.WorkspaceRoot) == "" {
-		return false, nil
+		return nil, nil
 	}
 	b.mu.Lock()
 	ws := b.workerWorkspace
 	b.mu.Unlock()
 	if settler, ok := ws.(WorkerRuntimeSettler); ok {
 		if err := settler.SettleBranchRuntime(ctx, task.WorkspaceRoot, publish); err != nil {
-			return false, err
+			return nil, err
 		}
 	} else {
 		publish()
 	}
 	if err := workspace.RefuseMountedBranch(task.WorkspaceRoot); err != nil {
-		return false, err
+		return nil, err
 	}
 	if needsRetention != nil && !needsRetention() {
-		return false, nil
+		return nil, nil
 	}
 	if retainer, ok := ws.(CanceledWorkRetainer); ok {
 		primary := projectroot.RootRef{ID: task.WorkspaceRootID, Path: task.WorkspacePath, IsPrimary: true}
-		if err := retainer.RetainCanceledWork(ctx, jobID, task.WorkspaceRoot, task.WorkspaceBaselinePath, primary); err != nil {
-			return false, err
-		}
-		// Mounted views settled at startup are skipped by RetainCanceledWork;
-		// only report retained=true when a materialized tree was retained now.
-		if meta, mErr := workspace.LoadJobMeta(enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot)); mErr == nil && meta.PreparationKind == adapter.PreparationMounted {
-			return false, nil
-		}
-		return true, nil
+		return retainer.RetainCanceledWork(ctx, jobID, task.WorkspaceRoot, task.WorkspaceBaselinePath, primary)
 	}
-	return false, nil
+	return nil, nil
 }
 
-// retainUnpublishedWork copies unpublished changes from a failed round into the
+// retainUnpublishedWork copies unpublished changes from an ended round into the
 // recovery folder when checkpoint publication could not hold them.
-func (b *BranchService) retainUnpublishedWork(ctx context.Context, task *api.WorkerTask) (bool, error) {
+func (b *BranchService) retainUnpublishedWork(ctx context.Context, task *api.WorkerTask) (*recovery.InterruptedWorkingRecord, error) {
 	if task == nil || strings.TrimSpace(task.WorkspaceRoot) == "" {
-		return false, nil
+		return nil, nil
 	}
 	b.mu.Lock()
 	ws := b.workerWorkspace
 	b.mu.Unlock()
 	retainer, ok := ws.(CanceledWorkRetainer)
 	if !ok {
-		return false, nil
+		return nil, nil
 	}
 	primary := projectroot.RootRef{ID: task.WorkspaceRootID, Path: task.WorkspacePath, IsPrimary: true}
-	if err := retainer.RetainCanceledWork(ctx, task.ID, task.WorkspaceRoot, task.WorkspaceBaselinePath, primary); err != nil {
-		return false, err
+	return retainer.RetainCanceledWork(ctx, task.ID, task.WorkspaceRoot, task.WorkspaceBaselinePath, primary)
+}
+
+// retainUnpublishedEnd records where unpublished changes of a failed or stopped
+// round live. If the worker still holds its workspace, the folder stays and is
+// named; otherwise unpublished bytes are copied to the recovery folder and only
+// an actual recovery record marks ChangesInRecoveryFolder.
+func (b *BranchService) retainUnpublishedEnd(ctx context.Context, task *api.WorkerTask, kept *keptChanges, retained *recovery.InterruptedWorkingRecord, alreadySettled bool) error {
+	if kept.checkpointID != "" || task == nil || strings.TrimSpace(task.WorkspaceRoot) == "" {
+		return nil
 	}
-	return true, nil
+	if retained != nil {
+		kept.inRecoveryFolder = true
+		if kept.changes.Err == nil {
+			applyRecoveryRecord(kept, retained)
+		}
+		return nil
+	}
+	if kept.unsaved == nil || kept.inRecoveryFolder {
+		return nil
+	}
+	if b.keepWorkspace(ctx, task) {
+		kept.held = true
+		kept.inWorkspace = filepath.Base(filepath.Clean(task.WorkspaceRoot))
+		return nil
+	}
+	if alreadySettled {
+		return nil
+	}
+	rec, err := b.retainUnpublishedWork(ctx, task)
+	if err != nil {
+		return err
+	}
+	if rec != nil {
+		applyRecoveryRecord(kept, rec)
+	}
+	return nil
+}
+
+// settleFailedMountedRuntime unmounts a failed mounted round after FailJob has
+// committed and, only if settling actually wrote a recovery record, amends the
+// committed result to name the recovery folder.
+func (b *BranchService) settleFailedMountedRuntime(ctx context.Context, task *api.WorkerTask) error {
+	if task == nil || strings.TrimSpace(task.WorkspaceRoot) == "" {
+		return nil
+	}
+	b.mu.Lock()
+	ws := b.workerWorkspace
+	b.mu.Unlock()
+	settler, ok := ws.(WorkerRuntimeSettler)
+	if !ok {
+		return nil
+	}
+	if err := settler.SettleBranchRuntime(ctx, task.WorkspaceRoot, nil); err != nil {
+		return err
+	}
+	paths, ok := b.recoveredWorkPaths(task.ID)
+	if !ok {
+		return nil
+	}
+	return b.store.inTx(ctx, func(q *db.Queries, tx *sql.Tx) error {
+		amended, err := amendResultTx(ctx, q, task.ID, func(result *api.WorkerResult) bool {
+			if result.ChangeReport == nil {
+				result.ChangeReport = &api.WorkerChangeReport{}
+			}
+			result.ChangeReport.ChangesInRecoveryFolder = true
+			for _, p := range paths {
+				if p != "" && !slices.Contains(result.ChangeReport.ChangedPaths, p) {
+					result.ChangeReport.ChangedPaths = append(result.ChangeReport.ChangedPaths, p)
+				}
+			}
+			return true
+		})
+		if err != nil || !amended {
+			return err
+		}
+		return b.store.emitJobTx(ctx, tx, task.ID)
+	})
+}
+
+func applyRecoveryRecord(kept *keptChanges, rec *recovery.InterruptedWorkingRecord) {
+	kept.inRecoveryFolder = true
+	for _, p := range rec.AffectedPaths {
+		if p.Rel != "" && !slices.Contains(kept.changes.Paths, p.Rel) {
+			kept.changes.Paths = append(kept.changes.Paths, p.Rel)
+		}
+	}
 }
 
 func (b *BranchService) recoveredWorkPaths(jobID string) ([]string, bool) {

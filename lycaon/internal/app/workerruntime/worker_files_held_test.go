@@ -527,9 +527,13 @@ func (c *contestedWorkspaces) DestroyWorkerWorkspace(ctx context.Context, bindin
 // Landing or rejecting a result and evicting its workspace start from opposite ends. The first has given
 // its read of the workspace back when the removal begins, and the second gives up while the removal lasts.
 func TestLandingAndEvictionDoNotWaitForEachOther(t *testing.T) {
-	for _, decide := range []byte{'L', 'R'} {
-		t.Run(string(decide), func(t *testing.T) {
-			w := newKeptWorker(t, workspaceKind{name: "mounted, one per job", mounted: true, ownWorkspace: true})
+	for _, kind := range []workspaceKind{
+		{name: "copied, one per job", ownWorkspace: true},
+		{name: "mounted, one per job", mounted: true, ownWorkspace: true},
+	} {
+		for _, decide := range []byte{'L', 'R'} {
+			t.Run(kind.name+"/"+string(decide), func(t *testing.T) {
+				w := newKeptWorker(t, kind)
 			w.step('W')
 			contested := 0
 			w.merge.Workspace = &contestedWorkspaces{Manager: w.engine.Workspace,
@@ -551,9 +555,18 @@ func TestLandingAndEvictionDoNotWaitForEachOther(t *testing.T) {
 			}
 			task, _ := w.engine.Tasks.Get(w.results[0])
 			w.step(decide)
-			if _, err := os.Lstat(task.WorkspaceRoot); contested != 2 || !errors.Is(err, fs.ErrNotExist) {
-				t.Fatalf("asked %d times, and the workspace: %v", contested, err)
+			_, statErr := os.Lstat(task.WorkspaceRoot)
+			if contested != 2 {
+				t.Fatalf("asked %d times, want 2 (workspace err: %v)", contested, statErr)
 			}
-		})
+			if kind.mounted {
+				if !errors.Is(statErr, fs.ErrNotExist) {
+					t.Fatalf("mounted workspace remained after %c: %v", decide, statErr)
+				}
+			} else if statErr != nil {
+				t.Fatalf("published copy vanished after %c: %v", decide, statErr)
+			}
+			})
+		}
 	}
 }

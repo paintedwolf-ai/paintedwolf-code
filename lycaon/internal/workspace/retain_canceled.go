@@ -24,9 +24,9 @@ var errNoRecoveryCoordinator = errors.New("no recovery coordinator to retain wor
 // that may never return must not stop the cancel. A failure to retain leaves the tree in place
 // and reports the worker unresolved. primary is the task's root, which qualifies changed paths
 // when the branch recorded no layout.
-func (m *Manager) RetainCanceledWork(ctx context.Context, jobID, root, baselinePath string, primary projectroot.RootRef) error {
+func (m *Manager) RetainCanceledWork(ctx context.Context, jobID, root, baselinePath string, primary projectroot.RootRef) (*recovery.InterruptedWorkingRecord, error) {
 	if _, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) {
-		return nil
+		return nil, nil
 	}
 	viewID := jobID
 	primary.IsPrimary = true
@@ -35,21 +35,21 @@ func (m *Manager) RetainCanceledWork(ctx context.Context, jobID, root, baselineP
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 	case err != nil:
-		return unresolvedRetention(jobID, viewID, root, err)
+		return nil, unresolvedRetention(jobID, viewID, root, err)
 	case meta.folderState() == folderMounted || meta.folderState() == folderSettled && meta.PreparationKind == adapter.PreparationMounted:
-		return nil
+		return nil, nil
 	default:
 		if strings.TrimSpace(meta.ViewID) != "" {
 			viewID = meta.ViewID
 		}
 		layout, err := layoutFromJobMeta(meta)
 		if err != nil {
-			return unresolvedRetention(jobID, viewID, root, err)
+			return nil, unresolvedRetention(jobID, viewID, root, err)
 		}
 		roots = layout.Roots
 	}
 	if m.recovery == nil {
-		return unresolvedRetention(jobID, viewID, root, errNoRecoveryCoordinator)
+		return nil, unresolvedRetention(jobID, viewID, root, errNoRecoveryCoordinator)
 	}
 	coord := m.recovery
 	manifest, err := adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(root))
@@ -61,21 +61,22 @@ func (m *Manager) RetainCanceledWork(ctx context.Context, jobID, root, baselineP
 			changed, err = changedWorkingFiles(ctx, root, baselinePath, roots)
 		}
 	}
+	var rec *recovery.InterruptedWorkingRecord
 	switch {
 	case err == nil:
-		_, err = coord.PreserveChangedWorkingFiles(recovery.WorkspaceID(BranchName(root)), recovery.RoundID(jobID), viewID, "changed paths of a canceled worker", changed)
+		rec, err = coord.PreserveChangedWorkingFiles(recovery.WorkspaceID(BranchName(root)), recovery.RoundID(jobID), viewID, "changed paths of a canceled worker", changed)
 	case ctx.Err() != nil:
 		// The caller gave up; this says nothing about the baseline.
 	default:
-		_, err = coord.PreserveWholeWorkingTree(recovery.WorkspaceID(BranchName(root)), recovery.RoundID(jobID), viewID, fmt.Sprintf("changes of a canceled worker could not be listed: %v", err), root)
+		rec, err = coord.PreserveWholeWorkingTree(recovery.WorkspaceID(BranchName(root)), recovery.RoundID(jobID), viewID, fmt.Sprintf("changes of a canceled worker could not be listed: %v", err), root)
 	}
 	if err != nil {
-		return unresolvedRetention(jobID, viewID, root, err)
+		return nil, unresolvedRetention(jobID, viewID, root, err)
 	}
 	if coord.HasSpaceReserve() && meta.folderState() == folderMaterialized && manifest {
 		m.offerMaterializedBranch(filepath.Clean(root), jobID, meta)
 	}
-	return nil
+	return rec, nil
 }
 
 // ReleaseSpaceReserve frees the room set aside for finishing a cancel on a full volume.

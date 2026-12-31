@@ -3,15 +3,15 @@ package worker
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -429,56 +429,32 @@ func (s *SQLStore) saveWorkspaceChangesTx(ctx context.Context, tx *sql.Tx, works
 	return nil
 }
 
-// ReconcileWorkspaceChangeReports clears ChangesInWorkspace on any terminal job
-// whose workspace folder was removed during reconciliation, marking its changes
-// as moved to the recovery folder.
-func (b *BranchService) ReconcileWorkspaceChangeReports(ctx context.Context) error {
-	rows, err := b.store.queries.ListWorkerJobsForBranchRetention(ctx)
+// amendRemovedWorkspaceChangesTx updates results that named workspaceRoot when
+// that folder is removed, recording the recovery folder only when rec holds
+// preserved bytes.
+func (s *SQLStore) amendRemovedWorkspaceChangesTx(ctx context.Context, tx *sql.Tx, workspaceRoot string, rec *recovery.InterruptedWorkingRecord) error {
+	name := filepath.Base(filepath.Clean(workspaceRoot))
+	q := s.queries.WithTx(tx)
+	jobs, err := q.ListWorkerJobsWithChangesInWorkspace(ctx, name)
 	if err != nil {
-		return err
+		return fmt.Errorf("find results with changes in workspace %s: %w", name, err)
 	}
-	seen := make(map[string]struct{})
-	for _, row := range rows {
-		if !api.WorkerStatus(row.Status).IsTerminal() || !row.WorkspaceRelpath.Valid || row.WorkspaceRelpath.String == "" {
-			continue
-		}
-		name := filepath.Base(filepath.Clean(row.WorkspaceRelpath.String))
-		if _, ok := seen[name]; ok {
-			continue
-		}
-		seen[name] = struct{}{}
-		task, ok := b.store.getTask(ctx, row.ID)
-		if !ok || task == nil || task.WorkspaceRoot == "" {
-			continue
-		}
-		if _, statErr := os.Lstat(task.WorkspaceRoot); !errors.Is(statErr, os.ErrNotExist) {
-			continue
-		}
-		tx, err := b.store.db.BeginTx(ctx, nil)
-		if err != nil {
-			return err
-		}
-		q := b.store.queries.WithTx(tx)
-		jobs, err := q.ListWorkerJobsWithChangesInWorkspace(ctx, name)
-		if err != nil {
-			_ = tx.Rollback()
-			return err
-		}
-		for _, id := range jobs {
-			if _, err := amendResultTx(ctx, q, id, func(result *api.WorkerResult) bool {
-				result.ChangeReport.ChangesInWorkspace = ""
+	for _, id := range jobs {
+		if _, err := amendResultTx(ctx, q, id, func(result *api.WorkerResult) bool {
+			result.ChangeReport.ChangesInWorkspace = ""
+			if rec != nil {
 				result.ChangeReport.ChangesInRecoveryFolder = true
-				return true
-			}); err != nil {
-				_ = tx.Rollback()
-				return err
+				for _, p := range rec.AffectedPaths {
+					if p.Rel != "" && !slices.Contains(result.ChangeReport.ChangedPaths, p.Rel) {
+						result.ChangeReport.ChangedPaths = append(result.ChangeReport.ChangedPaths, p.Rel)
+					}
+				}
 			}
-			if err := b.store.emitJobTx(ctx, tx, id); err != nil {
-				_ = tx.Rollback()
-				return err
-			}
+			return true
+		}); err != nil {
+			return err
 		}
-		if err := tx.Commit(); err != nil {
+		if err := s.emitJobTx(ctx, tx, id); err != nil {
 			return err
 		}
 	}
