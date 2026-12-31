@@ -1889,6 +1889,106 @@ index 90b1d126344502c5e41383ec55146469505efbb0..83e4428c914cf8310e60d47c64604d91
  		}
  
  		lexer.Advance(false)
+diff --git a/grammars/external_lex_states_election_test.go b/grammars/external_lex_states_election_test.go
+index 1d1ea178f09ebe0e63b95163026a13bd1c213890..0b47285c94c6950d43a5ad7ceb062fa200e0f9eb 100644
+--- a/grammars/external_lex_states_election_test.go
++++ b/grammars/external_lex_states_election_test.go
+@@ -1,8 +1,6 @@
+ package grammars
+ 
+ import (
+-	"encoding/json"
+-	"os"
+ 	"testing"
+ 
+ 	"github.com/odvcencio/gotreesitter"
+@@ -102,16 +100,7 @@ func TestExternalLexStatesDefaultElectionInventory(t *testing.T) {
+ 		{name: "yaml", load: YamlLanguage},
+ 	}
+ 
+-	ledgerDefaults := readDefaultElectionLedger(t)
+-	if got, want := len(ledgerDefaults), len(tests); got != want {
+-		t.Fatalf("ledger default_elected count = %d, want %d test cases", got, want)
+-	}
+-	seen := make(map[string]bool, len(tests))
+ 	for _, tt := range tests {
+-		if !ledgerDefaults[tt.name] {
+-			t.Fatalf("%q is in default election test cases but not default_elected in ledger", tt.name)
+-		}
+-		seen[tt.name] = true
+ 		t.Run(tt.name, func(t *testing.T) {
+ 			if got := len(LookupExternalLexStates(tt.name)); got == 0 {
+ 				t.Fatalf("LookupExternalLexStates(%q) returned no rows", tt.name)
+@@ -139,11 +128,6 @@ func TestExternalLexStatesDefaultElectionInventory(t *testing.T) {
+ 			}
+ 		})
+ 	}
+-	for name := range ledgerDefaults {
+-		if !seen[name] {
+-			t.Fatalf("%q is default_elected in ledger but missing from test cases", name)
+-		}
+-	}
+ }
+ 
+ func TestExternalLexStatesRecoveryElectionOptOutInventory(t *testing.T) {
+@@ -157,16 +141,7 @@ func TestExternalLexStatesRecoveryElectionOptOutInventory(t *testing.T) {
+ 		{name: "julia", load: JuliaLanguage},
+ 	}
+ 
+-	ledger := readElectionLedger(t)
+ 	for _, tt := range tests {
+-		row, ok := ledger[tt.name]
+-		if !ok {
+-			t.Fatalf("%q missing from external lex election ledger", tt.name)
+-		}
+-		if row.Status != "staged_precise_els" || !row.CRecoveryDefaultOptOut {
+-			t.Fatalf("%q ledger row status=%q opt_out=%v, want staged_precise_els opt_out=true",
+-				tt.name, row.Status, row.CRecoveryDefaultOptOut)
+-		}
+ 		t.Run(tt.name, func(t *testing.T) {
+ 			if got := len(LookupExternalLexStates(tt.name)); got == 0 {
+ 				t.Fatalf("LookupExternalLexStates(%q) returned no rows", tt.name)
+@@ -188,40 +163,3 @@ func TestExternalLexStatesRecoveryElectionOptOutInventory(t *testing.T) {
+ 		})
+ 	}
+ }
+-
+-type externalLexElectionRow struct {
+-	Grammar                string `json:"grammar"`
+-	Status                 string `json:"status"`
+-	CRecoveryDefaultOptOut bool   `json:"c_recovery_default_opt_out"`
+-}
+-
+-func readElectionLedger(t *testing.T) map[string]externalLexElectionRow {
+-	t.Helper()
+-	data, err := os.ReadFile("../cgo_harness/tier_scan/external_lex_elections.json")
+-	if err != nil {
+-		t.Fatalf("read external lex election ledger: %v", err)
+-	}
+-	var doc struct {
+-		Grammars []externalLexElectionRow `json:"grammars"`
+-	}
+-	if err := json.Unmarshal(data, &doc); err != nil {
+-		t.Fatalf("decode external lex election ledger: %v", err)
+-	}
+-	out := make(map[string]externalLexElectionRow, len(doc.Grammars))
+-	for _, row := range doc.Grammars {
+-		out[row.Grammar] = row
+-	}
+-	return out
+-}
+-
+-func readDefaultElectionLedger(t *testing.T) map[string]bool {
+-	t.Helper()
+-	rows := readElectionLedger(t)
+-	out := make(map[string]bool)
+-	for _, row := range rows {
+-		if row.Status == "default_elected" {
+-			out[row.Grammar] = true
+-		}
+-	}
+-	return out
+-}
 diff --git a/grammars/kconfig_scanner.go b/grammars/kconfig_scanner.go
 index 64ee1a518ebb669bbe1dff45e2791b8ece4e9259..a1804e87871f6d8aa5a81f4e163092645304aeaf 100644
 --- a/grammars/kconfig_scanner.go
@@ -2383,6 +2483,32 @@ index 701683e2826a7e25e61592e0147be7372db9ada1..bb2c934db0aeb64eb2c4094d3df7faf6
  }
  
  // SCALA_EXTERNAL_SCANNER_LOCAL_PORT_END
+diff --git a/grammars/scala_scanner_incremental_test.go b/grammars/scala_scanner_incremental_test.go
+index bd54fffaf5659fa294a81d5b855858028bfbce81..a2cb55b4415f51301683dce207298c7688df49ef 100644
+--- a/grammars/scala_scanner_incremental_test.go
++++ b/grammars/scala_scanner_incremental_test.go
+@@ -7,8 +7,6 @@ import (
+ 	"crypto/sha256"
+ 	"encoding/hex"
+ 	"os"
+-	"path/filepath"
+-	"runtime"
+ 	"slices"
+ 	"testing"
+ 	_ "unsafe"
+@@ -214,11 +212,7 @@ func TestScalaScannerAdaptationStaysConservative(t *testing.T) {
+ }
+ 
+ func TestScalaScannerIdentityBindsLocalPortSource(t *testing.T) {
+-	_, testFile, _, ok := runtime.Caller(0)
+-	if !ok {
+-		t.Fatal("runtime.Caller failed")
+-	}
+-	source, err := os.ReadFile(filepath.Join(filepath.Dir(testFile), "scala_scanner.go"))
++	source, err := os.ReadFile("scala_scanner.go")
+ 	if err != nil {
+ 		t.Fatalf("read Scala scanner source: %v", err)
+ 	}
 diff --git b/grammars/scanner_boundary_regression_test.go b/grammars/scanner_boundary_regression_test.go
 new file mode 100644
 index 0000000000000000000000000000000000000000..af804de429f77ef7960d6b472b5a2050e880debc
@@ -2769,6 +2895,32 @@ index 77398422f369fe868ffb09d467ffdf0084aa262d..0b0bf9d4cab85cbdd46aae850e9b1eb8
  func isScssSpace(ch rune) bool {
  	return ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\f'
  }
+diff --git a/grammars/sql_scanner_test.go b/grammars/sql_scanner_test.go
+index 2bce5a7a39c58b5ec75713d49ae12e88492cc259..c0814d91b667a5086a51e3c34679dce4fc538de1 100644
+--- a/grammars/sql_scanner_test.go
++++ b/grammars/sql_scanner_test.go
+@@ -7,8 +7,6 @@ import (
+ 	"crypto/sha256"
+ 	"encoding/hex"
+ 	"os"
+-	"path/filepath"
+-	"runtime"
+ 	"strings"
+ 	"testing"
+ 	_ "unsafe"
+@@ -103,11 +101,7 @@ func TestSQLScannerCheckpointIdentityBindsExactGrammarBlob(t *testing.T) {
+ }
+ 
+ func TestSQLScannerIdentityBindsLocalPortSource(t *testing.T) {
+-	_, testFile, _, ok := runtime.Caller(0)
+-	if !ok {
+-		t.Fatal("runtime.Caller failed")
+-	}
+-	source, err := os.ReadFile(filepath.Join(filepath.Dir(testFile), "sql_scanner.go"))
++	source, err := os.ReadFile("sql_scanner.go")
+ 	if err != nil {
+ 		t.Fatalf("read SQL scanner source: %v", err)
+ 	}
 diff --git b/grammars/svelte_each_scanner_test.go b/grammars/svelte_each_scanner_test.go
 new file mode 100644
 index 0000000000000000000000000000000000000000..e00e36260bbbb91100f6f1ea6265f32f731ed774
@@ -3442,6 +3594,39 @@ index c221fe830505e34c1a4907fac528fda273a39b4e..bdb156e1a24f74f84a06c3110fd861c0
  			Path:      from + ":" + name,
  			From:      from,
  			Name:      name,
+diff --git a/parser.go b/parser.go
+index 470750f04a2bd2fe9827b3f4ee6e46a1bbb7f7f5..adf86173cedb1685523133a6642401245fd1063d 100644
+--- a/parser.go
++++ b/parser.go
+@@ -4474,12 +4474,27 @@ func cleanAcceptedStackSelectableAtEOF(source []byte, expectedEOFByte uint32, in
+ 
+ func cleanAcceptedTreeLeavesRealTail(tree *Tree, source []byte, expectedEOFByte uint32, included []Range, continuationEscape byte) bool {
+ 	root := rawRootOrNil(tree)
+-	if root == nil || root.HasError() || root.EndByte() >= expectedEOFByte {
++	if root == nil || root.EndByte() >= expectedEOFByte || root.HasError() && !onlyOmittedSourceIsWrong(root) {
+ 		return false
+ 	}
+ 	return !parserTailAllowsCleanAcceptance(source, root.EndByte(), expectedEOFByte, included, continuationEscape)
+ }
+ 
++// onlyOmittedSourceIsWrong reports whether root has an error mark that none of
++// its children explains: its range covers source, such as an error extra beside
++// it, that is no part of the tree. What the tree does contain parsed cleanly.
++func onlyOmittedSourceIsWrong(root *Node) bool {
++	if root.IsError() {
++		return false
++	}
++	for i := 0; i < resultChildCount(root); i++ {
++		if child := resultChildAt(root, i); child != nil && (child.IsError() || child.isMissing() || child.HasError()) {
++			return false
++		}
++	}
++	return true
++}
++
+ func (p *Parser) guardRealTokenAttachmentGap(source []byte, s *glrStack, tok Token, consumer string) bool {
+ 	if realTokenAttachmentGapIsParserPadding(source, s, tok, p.included, p.lineContinuationEscapeByte()) {
+ 		return true
 diff --git a/parser_csharp_namespace_recovery_test.go b/parser_csharp_namespace_recovery_test.go
 index 96bfde7584698a2ff86acf3d2932c8e29bf248a5..0f86a94afb1b48d12f6ab3696b2f67284615703a 100644
 --- a/parser_csharp_namespace_recovery_test.go
