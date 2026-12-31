@@ -61,6 +61,7 @@ type waitSubscription struct {
 
 type waitRequest struct {
 	waitSubscription
+	probePorts     []uint16
 	Resume         bool
 	TimeoutMS      int
 	Reason         string
@@ -199,7 +200,7 @@ func RegisterWaitTool(reg *tools.DefaultRegistry, loop *WaitSubscriptions, deps 
 			lease, err = loop.park(ctx, tctx, parkRequest{
 				operation: "wait", reason: reason, until: until, untilComplete: request.UntilComplete,
 				conditions: conditions, triggers: triggers, processHandles: processHandles, workerHandles: request.WorkerHandles,
-				generationGuard: genGuard,
+				generationGuard: genGuard, probePorts: request.probePorts,
 			})
 			if errors.Is(err, awaitstore.ErrGenerationMismatch) {
 				if attempt+1 == maxGenerationCommitAttempts {
@@ -270,7 +271,8 @@ func prepareWaitRequest(ctx context.Context, loop *WaitSubscriptions, deps WaitT
 	if err := screenWaitURLs(ctx, deps, tctx, request.Conditions); err != nil {
 		return waitRequest{}, err
 	}
-	if err := validateConditionAuthority(request.Conditions, tctx); err != nil {
+	request.probePorts, err = validatedProbePorts(request.Conditions, tctx)
+	if err != nil {
 		return waitRequest{}, err
 	}
 	if request.UntilComplete {

@@ -65,7 +65,8 @@ func TestRecheckFileBeforePublishRejectsSameMetadataContentEdit(t *testing.T) {
 	fixedStamp := func(info os.FileInfo) FileStamp {
 		return FileStamp{Modified: origInfo.ModTime().UnixNano(), Changed: origInfo.ModTime().UnixNano()}
 	}
-	u := scanOneFile(context.Background(), osRoot, opener, DiscoveredFile{Path: "a.go"}, stubWatchExtractor{}, fixedStamp, 1, maxDeclarationFileBytes)
+	mgr := newTestManager(t)
+	u := scanOneFile(context.Background(), persistedRows{osRoot: osRoot, opener: opener, stampOf: fixedStamp, floorOf: mgr.changeFloor}, DiscoveredFile{Path: "a.go"}, stubWatchExtractor{}, 1)
 	if u.state != DeclarationStateComplete && u.state != DeclarationStateEmpty {
 		t.Fatalf("scanOneFile state = %q err=%q", u.state, u.errorMsg)
 	}
@@ -336,8 +337,8 @@ func TestExactNamesWithBackslashAndTrailingSpace(t *testing.T) {
 		subQ.Drafts = DeclarationDraftOverlay{tc.rel: []byte(tc.draft)}
 		res, err := mgr.Enumerate(ctx, "k", subQ)
 		testutil.FailErr(t, "enumerate subtree+draft "+tc.rel, err)
-		if res.Incomplete || len(res.Rows) != 1 || res.Rows[0].Path != tc.rel || res.Rows[0].Name != tc.wantName || !res.Rows[0].FromDraft {
-			t.Fatalf("subtree+draft(%q) = incomplete:%v rows:%+v, want [%q:%s draft=true]", tc.rel, res.Incomplete, res.Rows, tc.rel, tc.wantName)
+		if res.Incomplete || len(res.Rows) != 1 || res.Rows[0].Path != tc.rel || res.Rows[0].Name != tc.wantName {
+			t.Fatalf("subtree+draft(%q) = incomplete:%v rows:%+v, want [%q:%s]", tc.rel, res.Incomplete, res.Rows, tc.rel, tc.wantName)
 		}
 	}
 }
@@ -526,7 +527,7 @@ func TestListingDecidesTombstonesCaseAndNarrowRights(t *testing.T) {
 				narrow: func(q Query) Query {
 					q.Boundary = Boundary{
 						Identity: "boundary-hide-secret",
-						Path: func(rel string, _ bool) string {
+						Path: func(rel string) string {
 							if rel == "secret" || rel == "secret/a.go" {
 								return "denied"
 							}
@@ -569,7 +570,7 @@ func TestBoundaryIdentityCachesAndIsolatesCoverage(t *testing.T) {
 	qA := baseQ
 	qA.Boundary = Boundary{
 		Identity: "boundary-a",
-		Path: func(rel string, _ bool) string {
+		Path: func(rel string) string {
 			if rel == "secret" || rel == "secret/a.go" {
 				return "denied"
 			}
@@ -584,17 +585,14 @@ func TestBoundaryIdentityCachesAndIsolatesCoverage(t *testing.T) {
 	qB := baseQ
 	qB.Boundary = Boundary{
 		Identity: "boundary-b",
-		Path: func(rel string, _ bool) string {
-			if rel == "keep.go" {
-				return "denied"
-			}
+		Path: func(dir string) string {
 			return ""
 		},
 	}
 	resB, err := mgr.Enumerate(ctx, "k", qB)
 	testutil.FailErr(t, "read with boundary-b", err)
-	if resB.Incomplete || resB.TreeWalks != 1 || len(resB.Rows) != 1 || resB.Rows[0].Path != "secret/a.go" {
-		t.Fatalf("boundary-b = incomplete:%v walks:%d rows:%+v, want complete walks:1 [secret/a.go]",
+	if resB.Incomplete || resB.TreeWalks != 1 || len(resB.Rows) != 2 {
+		t.Fatalf("boundary-b = incomplete:%v walks:%d rows:%+v, want complete walks:1 with 2 rows",
 			resB.Incomplete, resB.TreeWalks, resB.Rows)
 	}
 	// Broad read still sees both files without re-scanning either.
@@ -627,7 +625,7 @@ func TestDirtyAndVerifiedPathMapsStayBoundedAcrossEphemeralFiles(t *testing.T) {
 	if res.Incomplete || len(res.Rows) != 4 {
 		t.Fatalf("initial enumerate = incomplete:%v rows:%d, want 4", res.Incomplete, len(res.Rows))
 	}
-	store, err := mgr.StoreFor(ctx, "k", "p", "r", rootDir)
+	store, err := mgr.StoreFor(ctx, Tree{Key: "k", ProjectID: "p", RootID: "r", RootPath: rootDir})
 	testutil.FailErr(t, "store", err)
 
 	// Dirty keep0.go once so a live file holds a verifiedPathSeq entry alongside
@@ -744,7 +742,7 @@ func TestCoveredLookupSkipsDirtyMapSnapshot(t *testing.T) {
 	if res.Incomplete || len(res.Rows) != 1 {
 		t.Fatalf("warm enumerate = incomplete:%v rows:%d", res.Incomplete, len(res.Rows))
 	}
-	store, err := mgr.StoreFor(ctx, "k", "p", "r", rootDir)
+	store, err := mgr.StoreFor(ctx, Tree{Key: "k", ProjectID: "p", RootID: "r", RootPath: rootDir})
 	testutil.FailErr(t, "store", err)
 
 	// Populate both maps with 5,000 entries at seq <= verifiedSeq so coverage

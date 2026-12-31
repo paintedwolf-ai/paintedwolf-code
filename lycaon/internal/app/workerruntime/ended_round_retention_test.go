@@ -494,10 +494,10 @@ func TestAFailedRoundReportsChangesWhenItsRecordCannotBeRead(t *testing.T) {
 	task := f.claimMaterializedWorker()
 	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "unpromoted edit\n")
 	f.giveParentSession(task)
-	published, err := workspace.PublishBranchCheckpoint(t.Context(), task.WorkspaceRoot)
+	published, err := workspace.PublishBranchCheckpoint(t.Context(), f.stateRoot, task.WorkspaceRoot)
 	testutil.FailErr(t, "publish an attempt nothing recorded", err)
 	testutil.FailErr(t, "lose the workspace", os.RemoveAll(task.WorkspaceRoot))
-	record := filepath.Join(enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot), "state.json")
+	record := filepath.Join(enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot), enginepaths.WorkerRecord.Name())
 	testutil.FailErr(t, "close the record", os.Chmod(record, 0))
 	if _, err := os.ReadFile(record); !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("the closed record can be read: %v", err)

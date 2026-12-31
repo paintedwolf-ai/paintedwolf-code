@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -37,9 +38,14 @@ func newObservedChain(t *testing.T) *observedChain {
 
 func (c *observedChain) enqueue(t *testing.T, jobID string, status api.WorkerStatus) {
 	t.Helper()
+	var holdReason string
+	if status == api.WorkerStatusHeld {
+		holdReason = string(workerstate.HeldByPause)
+	}
 	_, err := c.queue.Enqueue(t.Context(), api.WorkerTask{
-		Status: status,
-		ID:     jobID, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child",
+		Status:     status,
+		HoldReason: holdReason,
+		ID:         jobID, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child",
 		AgentType: "repo-researcher", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
 		Prompt: "work", Brief: "initial brief", ExecutionTarget: api.ExecutionTargetLocal,
 	})
@@ -49,7 +55,12 @@ func (c *observedChain) enqueue(t *testing.T, jobID string, status api.WorkerSta
 // admit starts a round outside the service, as another instruction would.
 func (c *observedChain) admit(t *testing.T, jobID string) {
 	t.Helper()
-	c.enqueue(t, jobID, api.WorkerStatusPending)
+	c.admitStatus(t, jobID, api.WorkerStatusPending)
+}
+
+func (c *observedChain) admitStatus(t *testing.T, jobID string, status api.WorkerStatus) {
+	t.Helper()
+	c.enqueue(t, jobID, status)
 	_, err := c.records.AdmitRound(t.Context(), c.coord, workerrecords.Op{ID: "admit-" + jobID}, c.worker, workerrecords.RoundSpec{
 		JobID: jobID, StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: "start " + jobID,
 	})

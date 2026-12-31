@@ -265,14 +265,13 @@ func TestUnreadOrderingEvidenceClearsToolCacheAndPlan(t *testing.T) {
 			f.merge.Names = namer{"sibling": {Handle: "a"}, "unavailable": {Handle: "missing"}}
 			cache := promotionstate.New()
 			f.merge.Reconcile = cache
-			latest := map[string]overlayplan.LatestResult{"chosen": {Handle: "z"}, id: {Handle: "a"}}
-			sequence := []string{"a", "z"}
+			latest := map[string]overlayplan.LatestResult{"chosen": {Handle: "z", CanPromote: true}, id: {Handle: "a", CanPromote: true}}
+			sequence := []string{"z"}
 			if id == "sibling" {
 				f.seedPendingWorker(t, "unavailable", []string{"other"}, map[string][]byte{"other": []byte("new\n")}, nil)
 				missing := readBoundWorker(t, f.svcs.Queue.reads, "unavailable")
 				testutil.FailErr(t, "disconnect worker capture", os.Remove(missing.WorkspaceOverlayPath))
-				latest["unavailable"] = overlayplan.LatestResult{Handle: "missing"}
-				sequence = []string{"a", "missing", "z"}
+				latest["unavailable"] = overlayplan.LatestResult{Handle: "missing", CanPromote: true}
 			}
 			out, err := f.merge.PreviewForSession(ctx, f.parent, "chosen", "summary", nil)
 			testutil.FailErr(t, "preview with partial evidence", err)
@@ -298,13 +297,20 @@ func TestUnreadOrderingEvidenceClearsToolCacheAndPlan(t *testing.T) {
 			}
 			tasks, err := f.svcs.Tasks.ListPendingOverlayPromote(ctx, f.parent)
 			testutil.FailErr(t, "read pending tasks", err)
-			plan := overlayplan.Build(f.parent, tasks, func(sessionID, jobID string) (overlayplan.PreviewSnapshot, bool) {
-				order, after, blocked, clean, conflicts, ok := cache.OverlayPreviewSnapshot(sessionID, jobID)
-				if jobID == "chosen" {
-					check("cache", order, after, blocked)
-				}
-				return overlayplan.PreviewSnapshot{PromoteOrder: order, PromoteAfter: after, BlockedBy: blocked, CleanPaths: clean, ConflictPaths: conflicts}, ok
-			}, latest)
+			plan, err := overlayplan.Build(f.parent, tasks, overlayplan.Inputs{
+				Latest: latest,
+				ResultFiles: func(task api.WorkerTask) (overlayplan.ResultFiles, error) {
+					return f.merge.ResultFiles(ctx, &task)
+				},
+				Preview: func(sessionID, jobID string) (overlayplan.PreviewSnapshot, bool) {
+					order, after, blocked, clean, conflicts, ok := cache.OverlayPreviewSnapshot(sessionID, jobID)
+					if jobID == "chosen" {
+						check("cache", order, after, blocked)
+					}
+					return overlayplan.PreviewSnapshot{PromoteOrder: order, PromoteAfter: after, BlockedBy: blocked, CleanPaths: clean, ConflictPaths: conflicts}, ok
+				},
+			})
+			testutil.FailErr(t, "build overlay plan", err)
 			if len(plan.Entries) != len(latest) || !slices.Equal(plan.PromoteSequence, sequence) {
 				t.Fatalf("unexpected plan %+v", plan)
 			}

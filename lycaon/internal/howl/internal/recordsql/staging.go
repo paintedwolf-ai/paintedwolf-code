@@ -324,10 +324,6 @@ func (t *table) checkRequired(rel recordrelations.Relation, op recordrelations.W
 	return nil
 }
 
-<<<<<<< current
-// The shell checks named protected columns. Here we check the values of
-// named columns on insert and changed columns on update.
-=======
 // checkValues enforces what the columns an agent writes may hold: whole numbers
 // in an integer column, and one of the declared values in a closed one.
 func (t *table) checkValues(rel recordrelations.Relation, cols []string, values map[string]any) error {
@@ -347,7 +343,6 @@ func (t *table) checkValues(rel recordrelations.Relation, cols []string, values 
 }
 
 // checkCopy applies the saved-copy rule to the columns a statement names.
->>>>>>> source
 func (t *table) checkCopy(cols []string, values map[string]any) error {
 	if t.m.staging.copyCheck == nil || len(cols) == 0 {
 		return nil

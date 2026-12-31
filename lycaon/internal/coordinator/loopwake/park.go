@@ -23,6 +23,7 @@ const (
 
 // parkRequest is one call parking its turn on the session's wait lease.
 type parkRequest struct {
+	probePorts      []uint16
 	operation       string
 	reason          string
 	until           time.Time
@@ -46,7 +47,7 @@ func (l *WaitSubscriptions) park(ctx context.Context, tctx tools.ToolContext, re
 			SessionID: sessionID, RootSessionID: rootSessionID(tctx), ProjectID: tctx.Identity.ProjectID,
 			ProjectDir: tctx.ActiveRootPath(), ToolCallID: tctx.Identity.ToolCallID, WorkerJobID: tctx.Identity.WorkerJobID,
 			ProfileID: tctx.Identity.Agent, Deadline: request.until, UntilComplete: request.untilComplete, Conditions: request.conditions,
-			LoopbackPorts: append([]uint16(nil), tctx.Local.LoopbackConnectPorts...), Reason: request.reason,
+			LoopbackPorts: request.probePorts, Reason: request.reason,
 		}
 		err := l.endings.arm(sessionID, func() (armed bool, err error) {
 			if request.generationGuard != nil {
@@ -415,20 +416,7 @@ func (l *WaitSubscriptions) interruptParkedProgram(ctx context.Context, sessionI
 	return held
 }
 
-// resolveLease settles a lease on the condition that ended it and starts its
-// delivery: a coordinator resume turn, or the worker queue's own wake.
-func (l *WaitSubscriptions) resolveLease(ctx context.Context, store *awaitstore.Store, lease awaitstore.Lease, winner awaitstore.Condition) (bool, error) {
-	if store == nil || strings.TrimSpace(lease.ID) == "" {
-		return false, nil
-	}
-	won, err := store.SettleLease(ctx, lease.ID, "resolved", winner)
-	if err != nil || !won {
-		return won, err
-	}
-	l.resumeResolvedLease(ctx, lease, winner)
-	return true, nil
-}
-
+// resumeResolvedLease starts delivery once the store has recorded the winner.
 func (l *WaitSubscriptions) resumeResolvedLease(ctx context.Context, lease awaitstore.Lease, winner awaitstore.Condition) {
 	l.settleRefreshLease(lease)
 	coordinator := strings.TrimSpace(lease.WorkerJobID) == ""

@@ -38,17 +38,17 @@ func TestTruncateToolResultForSessionClampAppendsRegisteredCode(t *testing.T) {
 		},
 	})
 	got := loop.Tools.truncateToolResultForSession(t.Context(), "find", toolResultStorageProjection{content: string(payload)}, string(payload), 8192, 0, &api.Session{ID: "s1"})
-	if !strings.Contains(got.content, "Code: TOOL_SURVEY_BYTE_CLAMPED") {
-		t.Fatalf("expected registered clamp banner, got %q", got.content)
+	if !strings.Contains((got.content + got.facts.HostNote), "Code: TOOL_SURVEY_BYTE_CLAMPED") {
+		t.Fatalf("expected registered clamp banner, got %q", (got.content + got.facts.HostNote))
 	}
 	if !got.facts.HasCode(policycode.ToolSurveyByteClamped) {
 		t.Fatalf("clamp must raise its code as a fact, got %v", got.facts.Codes)
 	}
-	if strings.Contains(got.content, "from offset ;") {
-		t.Fatalf("clamp banner must render offset vars, got %q", got.content)
+	if strings.Contains((got.content + got.facts.HostNote), "from offset ;") {
+		t.Fatalf("clamp banner must render offset vars, got %q", (got.content + got.facts.HostNote))
 	}
-	if strings.Contains(got.content, "...[truncated]") {
-		t.Fatalf("clamp path must preserve valid JSON without spill suffix: %q", got.content)
+	if strings.Contains((got.content + got.facts.HostNote), "...[truncated]") {
+		t.Fatalf("clamp path must preserve valid JSON without spill suffix: %q", (got.content + got.facts.HostNote))
 	}
 }
 
@@ -72,16 +72,16 @@ func TestTruncateToolResultForSessionOverlaySpillsUnderProject(t *testing.T) {
 			ID:        "s1",
 			ProjectID: "proj-spill",
 		})
-		if !strings.Contains(got.content, "Code: OVERLAY_PROMOTE_SPILL") {
-			t.Fatalf("expected overlay spill banner, got tail=%q", got.content[len(got.content)-120:])
+		if !strings.Contains((got.content + got.facts.HostNote), "Code: OVERLAY_PROMOTE_SPILL") {
+			t.Fatalf("expected overlay spill banner, got tail=%q", (got.content + got.facts.HostNote)[len((got.content + got.facts.HostNote))-120:])
 		}
 		spillRel := tooloutput.ToolOutputSpillRelPath(payload)
 		if addresses[spillRel] {
 			t.Fatalf("duplicate transcript spill address %q", spillRel)
 		}
 		addresses[spillRel] = true
-		if !strings.Contains(got.content, spillRel) {
-			t.Fatalf("expected spill hint naming %s, got tail=%q", spillRel, got.content[len(got.content)-200:])
+		if !strings.Contains((got.content + got.facts.HostNote), spillRel) {
+			t.Fatalf("expected spill hint naming %s, got tail=%q", spillRel, (got.content + got.facts.HostNote)[len((got.content + got.facts.HostNote))-200:])
 		}
 		raw, err := os.ReadFile(filepath.Join(host, filepath.FromSlash(spillRel)))
 		testutil.FailErr(t, "read spill "+job, err)
@@ -116,18 +116,18 @@ func TestTruncateToolResultForSessionGenericSpillsInHostData(t *testing.T) {
 		ID:        "s1",
 		ProjectID: "proj-spill",
 	})
-	if !strings.Contains(got.content, "Code: TOOL_OUTPUT_TRUNCATED") {
-		t.Fatalf("expected truncation banner, got tail=%q", got.content[max(0, len(got.content)-200):])
+	if !strings.Contains((got.content + got.facts.HostNote), "Code: TOOL_OUTPUT_TRUNCATED") {
+		t.Fatalf("expected truncation banner, got tail=%q", (got.content + got.facts.HostNote)[max(0, len((got.content + got.facts.HostNote))-200):])
 	}
 	// Spill hints expose only host-data-relative paths.
-	if !strings.Contains(got.content, tooloutput.ToolOutputSpillDir+"/") || !strings.Contains(got.content, "sed -n") {
-		t.Fatalf("expected spill read hint, got tail=%q", got.content[max(0, len(got.content)-200):])
+	if !strings.Contains((got.content + got.facts.HostNote), tooloutput.ToolOutputSpillDir+"/") || !strings.Contains((got.content + got.facts.HostNote), "sed -n") {
+		t.Fatalf("expected spill read hint, got tail=%q", (got.content + got.facts.HostNote)[max(0, len((got.content + got.facts.HostNote))-200):])
 	}
-	if strings.Contains(got.content, ".config/paintedwolf") {
-		t.Fatalf("banner must advertise only a relative spill path, got %q", got.content)
+	if strings.Contains((got.content + got.facts.HostNote), ".config/paintedwolf") {
+		t.Fatalf("banner must advertise only a relative spill path, got %q", (got.content + got.facts.HostNote))
 	}
-	if strings.Contains(got.content, dataDir) || strings.Contains(got.content, "projects/proj-spill") {
-		t.Fatalf("banner must advertise relative wire path only, got %q", got.content)
+	if strings.Contains((got.content + got.facts.HostNote), dataDir) || strings.Contains((got.content + got.facts.HostNote), "projects/proj-spill") {
+		t.Fatalf("banner must advertise relative wire path only, got %q", (got.content + got.facts.HostNote))
 	}
 	host := project.HostDataDir(dataDir, "proj-spill")
 	matches, _ := filepath.Glob(filepath.Join(host, filepath.FromSlash(tooloutput.ToolOutputSpillDir), "*.txt"))
@@ -163,35 +163,19 @@ func TestSpillRecoveryUsesRetainedByteBudget(t *testing.T) {
 	}
 }
 
-func TestFitTruncatedToolOutputWithBannerTinyLimitsPreserveIndicator(t *testing.T) {
-	preview := strings.Repeat("狼", 200)
+func TestSpillRefusesWhenNoBodyFitsBesideTheNotice(t *testing.T) {
 	const code = "TOOL_OUTPUT_TRUNCATED"
-	const hint = "Full output spilled to tool-output/abc.txt; read with sed -n '1,50p' tool-output/abc.txt."
+	preview := strings.Repeat("狼", 200)
 	facts := compactSpillFacts{spillPath: "tool-output/abc.txt", commandReachable: true}
-
-	for _, tc := range []struct {
-		name     string
-		maxBytes int
-		wantSub  string
-	}{
-		{"full_banner_plus_body", 512, "Code: TOOL_OUTPUT_TRUNCATED"},
-		{"compact_with_code", 40, "[truncated] Code: TOOL_OUTPUT_TRUNCATED"},
-		{"code_only_tight", 28, "Code: TOOL_OUTPUT_TRUNCATED"},
-		{"marker_only_very_tiny", 16, "[truncated]"},
-		{"sub_marker_tiny", 5, "[trun"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got, banner := fitTruncatedToolOutputWithBanner(preview, preview, code, hint, facts, tc.maxBytes)
-			if banner == "" || !strings.HasSuffix(got, banner) {
-				t.Fatalf("reported banner %q does not end content %q", banner, got)
+	for _, limit := range []int{5, 16, 28, 40, 512} {
+		body, note := fitTruncatedToolOutputWithBanner(preview, preview, code, "Full output spilled to tool-output/abc.txt.", facts, limit)
+		if limit < 512 {
+			if body != "" || note != "" {
+				t.Fatalf("limit %d delivered partial output %q with %q", limit, body, note)
 			}
-			if len(got) > tc.maxBytes {
-				t.Fatalf("len=%d exceeds maxBytes=%d: %q", len(got), tc.maxBytes, got)
-			}
-			if !strings.Contains(got, tc.wantSub) {
-				t.Fatalf("expected %q in %q", tc.wantSub, got)
-			}
-		})
+		} else if body == "" || !strings.Contains(note, code) || len(body)+len(note) > limit {
+			t.Fatalf("limit %d failed to preserve both parts", limit)
+		}
 	}
 }
 
@@ -230,18 +214,18 @@ func TestCompactSpillBannerUsesStructuredReachabilityAndResolvesStoredPayload(t 
 			ID:        "s-nocmd",
 			ProjectID: "proj-nocmd",
 		})
-		if len(got.content) > 512 {
-			t.Fatalf("len=%d exceeds 512 cap", len(got.content))
+		if len((got.content + got.facts.HostNote)) > 512 {
+			t.Fatalf("len=%d exceeds 512 cap", len((got.content + got.facts.HostNote)))
 		}
-		if strings.Contains(got.content, "SECRET_RAW") || !strings.Contains(got.content, "[REDACTED]") {
-			t.Fatalf("must preserve screened projection without raw secret: %q", got.content)
+		if strings.Contains((got.content + got.facts.HostNote), "SECRET_RAW") || !strings.Contains((got.content + got.facts.HostNote), "[REDACTED]") {
+			t.Fatalf("must preserve screened projection without raw secret: %q", (got.content + got.facts.HostNote))
 		}
-		if strings.Contains(got.content, "sed -n") {
-			t.Fatalf("command-unavailable case must not invent sed command: %q", got.content)
+		if strings.Contains((got.content + got.facts.HostNote), "sed -n") {
+			t.Fatalf("command-unavailable case must not invent sed command: %q", (got.content + got.facts.HostNote))
 		}
-		rel := extractRel(got.content)
+		rel := extractRel((got.content + got.facts.HostNote))
 		if rel == "" {
-			t.Fatalf("missing host-relative spill locator: %q", got.content)
+			t.Fatalf("missing host-relative spill locator: %q", (got.content + got.facts.HostNote))
 		}
 		diskRaw, err := os.ReadFile(tooloutput.DiskPath(project.HostDataDir(dataDir, "proj-nocmd"), rel))
 		testutil.FailErr(t, "read spilled file via recovered locator", err)
@@ -264,19 +248,19 @@ func TestCompactSpillBannerUsesStructuredReachabilityAndResolvesStoredPayload(t 
 			ID:        "s-capped",
 			ProjectID: "proj-capped",
 		})
-		if len(got.content) > 512 {
-			t.Fatalf("len=%d exceeds 512 cap: %q", len(got.content), got.content)
+		if len((got.content + got.facts.HostNote)) > 512 {
+			t.Fatalf("len=%d exceeds 512 cap: %q", len((got.content + got.facts.HostNote)), (got.content + got.facts.HostNote))
 		}
-		if !strings.Contains(got.content, "Code: TOOL_OUTPUT_SPILL_CAPPED") {
-			t.Fatalf("expected TOOL_OUTPUT_SPILL_CAPPED code: %q", got.content)
+		if !strings.Contains((got.content + got.facts.HostNote), "Code: TOOL_OUTPUT_SPILL_CAPPED") {
+			t.Fatalf("expected TOOL_OUTPUT_SPILL_CAPPED code: %q", (got.content + got.facts.HostNote))
 		}
-		rel := extractRel(got.content)
+		rel := extractRel((got.content + got.facts.HostNote))
 		if rel == "" {
-			t.Fatalf("missing host-relative spill locator: %q", got.content)
+			t.Fatalf("missing host-relative spill locator: %q", (got.content + got.facts.HostNote))
 		}
 		wantCmd := "sed -n '1,50p' " + rel
-		if !strings.Contains(got.content, wantCmd) {
-			t.Fatalf("expected complete command with file operand %q in %q", wantCmd, got.content)
+		if !strings.Contains((got.content + got.facts.HostNote), wantCmd) {
+			t.Fatalf("expected complete command with file operand %q in %q", wantCmd, (got.content + got.facts.HostNote))
 		}
 		diskRaw, err := os.ReadFile(tooloutput.DiskPath(project.HostDataDir(dataDir, "proj-capped"), rel))
 		testutil.FailErr(t, "read capped spill via recovered locator", err)
@@ -317,14 +301,13 @@ func TestTruncateToolResultForSessionStructuredJSONNeverByteCut(t *testing.T) {
 	if gotCompact.reject != nil {
 		t.Fatalf("unexpected reject at 520-byte cap: %+v", gotCompact.reject)
 	}
-	if len(gotCompact.content) > 520 {
-		t.Fatalf("len=%d exceeds 520 cap: %q", len(gotCompact.content), gotCompact.content)
+	if len(gotCompact.content+gotCompact.facts.HostNote) > 520 {
+		t.Fatalf("len=%d exceeds 520 cap: %q", len(gotCompact.content+gotCompact.facts.HostNote), gotCompact.content)
 	}
-	if !strings.Contains(gotCompact.content, "Code: TOOL_OUTPUT_TRUNCATED") {
+	if !strings.Contains(gotCompact.facts.HostNote, "Code: TOOL_OUTPUT_TRUNCATED") {
 		t.Fatalf("missing TOOL_OUTPUT_TRUNCATED banner: %q", gotCompact.content)
 	}
-	sep := strings.LastIndex(gotCompact.content, "\n\n")
-	if sep <= 0 || !tooloutput.IsStructuredToolJSON(gotCompact.content[:sep]) {
+	if !tooloutput.IsStructuredToolJSON(gotCompact.content) {
 		t.Fatalf("expected valid structured JSON before banner, got %q", gotCompact.content)
 	}
 }

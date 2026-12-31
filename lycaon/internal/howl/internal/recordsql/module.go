@@ -631,29 +631,9 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-<<<<<<< current
 	req, err := t.request(idxStr, vals)
 	if err != nil {
 		return err
-=======
-	cols := t.rel.object.Columns
-	req := recordrelations.Request{Equal: map[string]any{}}
-	if idxStr != "" {
-		for i, field := range strings.Split(idxStr, ",") {
-			col, err := strconv.Atoi(field)
-			if err == nil && col == rowidColumn && i < len(vals) {
-				rowid, _ := vals[i].(int64)
-				if c.showInserted(rowid) {
-					return nil
-				}
-				continue
-			}
-			if err != nil || col < 0 || col >= len(cols) || i >= len(vals) {
-				return errors.New("invalid record filter")
-			}
-			req.Equal[cols[col].Name] = vals[i]
-		}
->>>>>>> source
 	}
 	// Table-valued arguments are text; optional (non-required) arguments also
 	// accept NULL (for example scan_comparison(new_scan_id, NULL) to select the
@@ -750,7 +730,6 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 	return nil
 }
 
-<<<<<<< current
 // request decodes a plan and its arguments.
 func (t *table) request(encoded string, vals []vtab.Value) (recordrelations.Request, error) {
 	cols := t.rel.object.Columns
@@ -813,7 +792,8 @@ func (t *table) request(encoded string, vals []vtab.Value) (recordrelations.Requ
 		req.First.By = append(req.First.By, recordrelations.Order{Column: cols[by.Column].Name, Desc: by.Desc})
 	}
 	return req, nil
-=======
+}
+
 // showInserted makes the row that this transaction inserted under rowid the only
 // one. Looking it up reads no saved row.
 func (c *cursor) showInserted(rowid int64) bool {
@@ -835,7 +815,6 @@ func (c *cursor) showInserted(rowid int64) bool {
 	c.rows, c.rowIDs = []recordrelations.ReadRow{{Values: values}}, []int64{rowid}
 	c.offset, c.args, c.untrustedEligible = 0, nil, false
 	return true
->>>>>>> source
 }
 
 func (t *table) hasUntrustedRead() bool {

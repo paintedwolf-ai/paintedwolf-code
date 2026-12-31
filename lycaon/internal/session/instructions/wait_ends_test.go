@@ -51,10 +51,14 @@ func TestWaitEndsPersistEachWaitOnceAcrossMidDeliveryFailure(t *testing.T) {
 	service := instructions.New(repos.Sessions, repos.Transcript, messages, nil,
 		func(context.Context, string) error { return nil })
 
-	queued := []string{"wait-1 ended", "wait-2 ended", "wait-3 ended"}
-	service.SetWaitEnds(func(ctx context.Context, _ string, deliver func(context.Context, string) error) error {
+	queued := []struct{ id, text string }{
+		{uuid.NewString(), "wait-1 ended"},
+		{uuid.NewString(), "wait-2 ended"},
+		{uuid.NewString(), "wait-3 ended"},
+	}
+	service.SetWaitEnds(func(_ context.Context, _ string, show func(messageID, text string) error) error {
 		for len(queued) > 0 {
-			if err := deliver(ctx, queued[0]); err != nil {
+			if err := show(queued[0].id, queued[0].text); err != nil {
 				return err
 			}
 			queued = queued[1:]
@@ -66,7 +70,7 @@ func TestWaitEndsPersistEachWaitOnceAcrossMidDeliveryFailure(t *testing.T) {
 	if _, err := service.Apply(ctx, "session", in); !errors.Is(err, appendErr) {
 		t.Fatalf("first Apply error = %v, want %v", err, appendErr)
 	}
-	if !slices.Equal(queued, []string{"wait-2 ended", "wait-3 ended"}) {
+	if len(queued) != 2 || queued[0].text != "wait-2 ended" || queued[1].text != "wait-3 ended" {
 		t.Fatalf("queued waits after failure on second = %v, want [wait-2 ended wait-3 ended]", queued)
 	}
 

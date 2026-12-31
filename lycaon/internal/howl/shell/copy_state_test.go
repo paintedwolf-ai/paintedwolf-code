@@ -277,7 +277,6 @@ func TestACopyIsRefusedAcrossConnections(t *testing.T) {
 	testutil.FailErr(t, "close cursor", cur.Close())
 	testutil.FailErr(t, "close reader", conn.Close())
 
-<<<<<<< current
 	if _, _, err := runSQL(t, broker, cs, "insert", "root.db", "INSERT INTO notes VALUES ('fetched')"); Kind(err) != RecordsCopyRefused {
 		t.Fatalf("insert after the read: kind=%q err=%v, want %q", Kind(err), err, RecordsCopyRefused)
 	}
@@ -302,116 +301,6 @@ func TestARefusedCopyDiscardsTheOpenTransaction(t *testing.T) {
 	} {
 		if _, _, err := runSQL(t, broker, cs, "refused", "root.db", sql); Kind(err) != RecordsCopyRefused {
 			t.Fatalf("%s: kind=%q err=%v, want %q", sql, Kind(err), err, RecordsCopyRefused)
-=======
-// writableColumns are the agent's columns of every writable record relation.
-func writableColumns(t *testing.T, visit func(relation, column string, spec recordrelations.WriteColumnSpec)) {
-	t.Helper()
-	visited := 0
-	for _, rel := range recordrelations.All() {
-		if rel.Write == nil {
-			continue
-		}
-		for column, spec := range rel.Write.Columns {
-			if spec.Authority == recordrelations.ColumnAgent {
-				visit(string(rel.Name), column, spec)
-				visited++
-			}
-		}
-	}
-	if visited == 0 {
-		t.Fatal("the catalog has no writable column")
-	}
-}
-
-// contentFree are values of a column that cannot carry text, if it has any.
-func contentFree(spec recordrelations.WriteColumnSpec) []any {
-	switch {
-	case spec.References != nil:
-		return []any{"row-key"}
-	case spec.Shape == recordrelations.ShapeInteger:
-		return []any{int64(1)}
-	}
-	out := make([]any, len(spec.Values))
-	for i, v := range spec.Values {
-		out[i] = v
-	}
-	return out
-}
-
-func checkAfterRead(req HostRequest) error {
-	cs := NewCopyState()
-	cs.RecordRead("messages")
-	return cs.CheckHostRequest(req, nil)
-}
-
-// startAfterRead starts a statement that writes column, before it has values.
-func startAfterRead(relation, column string) error {
-	cs := NewCopyState()
-	cs.RecordRead("messages")
-	return cs.checkRequest(&admit.Plan{RequestWriteCols: map[admit.Object]map[string]bool{
-		{DB: "main", Name: relation}: {column: true},
-	}}, nil)
-}
-
-// After a protected read a row may still take what cannot carry the text read,
-// and nothing else. A statement starts unless its column keeps any text.
-func TestWritesAfterAProtectedReadCarryNoText(t *testing.T) {
-	writableColumns(t, func(relation, column string, spec recordrelations.WriteColumnSpec) {
-		request := func(v any) HostRequest {
-			return HostRequest{Table: relation, Columns: []string{column}, Payload: map[string]any{column: v}}
-		}
-		started := startAfterRead(relation, column)
-		if spec.KeepsText() != (Kind(started) == RecordsCopyRefused) || !spec.KeepsText() && started != nil {
-			t.Errorf("a statement that writes %s.%s: %v", relation, column, started)
-		}
-		for _, v := range contentFree(spec) {
-			if err := checkAfterRead(request(v)); err != nil {
-				t.Errorf("%s.%s = %v: %v", relation, column, v, err)
-			}
-		}
-		if spec.References != nil {
-			return
-		}
-		err := checkAfterRead(request("text that was read"))
-		refused, ok := RecordsCopy(err)
-		if Kind(err) != RecordsCopyRefused || !ok || refused.Target != relation || !slices.Contains(refused.Relations, "messages") {
-			t.Errorf("%s.%s took text: %v", relation, column, err)
-		}
-	})
-	for _, unknown := range []HostRequest{
-		{Table: "plan", Columns: []string{"unknown_col"}, Payload: map[string]any{"unknown_col": int64(1)}},
-		{Table: "unknown_table", Columns: []string{"task_id"}, Payload: map[string]any{"task_id": "row-key"}},
-	} {
-		if err := checkAfterRead(unknown); Kind(err) != RecordsCopyRefused {
-			t.Errorf("%s.%v: %v", unknown.Table, unknown.Columns, err)
-		}
-	}
-}
-
-// Text read from protected rows may be written only where the same owner keeps
-// the session's own rows.
-func TestProtectedTextStaysWithItsOwner(t *testing.T) {
-	kept := 0
-	writableColumns(t, func(relation, column string, spec recordrelations.WriteColumnSpec) {
-		target, _ := recordrelations.Lookup(relation)
-		if !spec.KeepsText() {
-			return
-		}
-		for _, source := range recordrelations.All() {
-			if source.Persistable {
-				continue
-			}
-			cs := NewCopyState()
-			cs.RecordRead(string(source.Name))
-			err := cs.CheckHostRequest(HostRequest{Table: relation, Columns: []string{column}, Payload: map[string]any{column: "text that was read"}}, nil)
-			stays := target.Write.OwnRows && source.Write != nil && source.Write.OwnRows && source.Owner == target.Owner
-			if stays {
-				kept++
-			}
-			if stays != (err == nil) {
-				t.Errorf("%s into %s.%s: %v", source.Name, relation, column, err)
-			}
->>>>>>> source
 		}
 	})
 	if kept == 0 {
@@ -595,7 +484,6 @@ func TestSavedCopyPersistabilityCatalogInvariant(t *testing.T) {
 	}
 }
 
-<<<<<<< current
 func TestFindingsAreCopiesAndContentFreeWritesAllowed(t *testing.T) {
 	minted := func(table, col, id string) bool {
 		return id == "minted-task-1" || id == "minted-plan-1"
@@ -632,15 +520,6 @@ func TestFindingsAreCopiesAndContentFreeWritesAllowed(t *testing.T) {
 			req := HostRequest{Table: spec.Table, Columns: []string{spec.Column}, Payload: map[string]any{spec.Column: "protected-text"}}
 			if err := cs.CheckHostRequest(req, minted, nil); Kind(err) != RecordsCopyRefused {
 				t.Errorf("%s.%s (protected): err=%v, want RecordsCopyRefused", spec.Table, spec.Column, err)
-=======
-		// Independent host-owned text-bearing write check (shared_findings).
-		cs := NewCopyState()
-		cs.RecordRead(name)
-		hostErr := cs.CheckHostRequest(HostRequest{Table: "shared_findings", Columns: []string{"summary", "body", "ref"}, Payload: map[string]any{"summary": "s", "body": "b", "ref": "r"}}, nil)
-		if !rel.Persistable {
-			if Kind(hostErr) != RecordsCopyRefused {
-				t.Errorf("%s (persistable=false) shared_findings write: kind=%q err=%v, want %q", name, Kind(hostErr), hostErr, RecordsCopyRefused)
->>>>>>> source
 			}
 		case CopyDomainClosedEnum:
 			for _, allowed := range spec.Allowed {
@@ -708,11 +587,6 @@ func TestFindingsAreCopiesAndContentFreeWritesAllowed(t *testing.T) {
 	}
 }
 
-<<<<<<< current
-=======
-// TestHostRequestIdentityAndFreezing verifies 1-to-1 SQLite ASCII fold
-// identity, and rejection of duplicate folded keys and Unicode lookalikes.
->>>>>>> source
 func TestHostRequestIdentityAndFreezing(t *testing.T) {
 	// 1. A payload names a column once, whatever its case.
 	writableColumns(t, func(relation, column string, spec recordrelations.WriteColumnSpec) {

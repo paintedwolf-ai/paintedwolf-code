@@ -12,8 +12,7 @@ import (
 // ToolWire spills oversized payloads before storage or publication.
 // Failed or unavailable compaction leaves the complete observation intact.
 func (m *Service) ToolWire(ctx context.Context, sess *api.Session, toolName, content string, opts compaction.CompactToolWireOpts) (string, *api.CompactedChunkMeta) {
-	content = strings.TrimSpace(content)
-	if content == "" || m == nil || sess == nil || m.Compactor == nil {
+	if strings.TrimSpace(content) == "" || m == nil || sess == nil || m.Compactor == nil {
 		return content, nil
 	}
 	projectDir, _ := m.Workspace.ActivePath(ctx, sess)

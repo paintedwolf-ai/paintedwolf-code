@@ -13,9 +13,13 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/questionledgers"
+	"github.com/lycaon/lycaon/internal/questionrelations"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -255,7 +259,7 @@ func TestStoppedWorkerStaysStopped(t *testing.T) {
 func TestStopBetweenQueueingAndAdmissionBeginsNoRound(t *testing.T) {
 	for name, stop := range map[string]func(*settlementFixture) error{
 		"requested": func(f *settlementFixture) error {
-			_, err := f.q.RequestCancellation(t.Context(), "job-1", askedByPerson())
+			_, err := f.q.RequestCancellation(t.Context(), "job-1", workerrecords.NewStop(workerrecords.StopByPerson, ""))
 			return err
 		},
 		"settled": func(f *settlementFixture) error { return f.q.Cancel(t.Context(), "job-1", nil) },
@@ -265,7 +269,7 @@ func TestStopBetweenQueueingAndAdmissionBeginsNoRound(t *testing.T) {
 			enqueue := func(jobID string) {
 				_, err := f.q.Enqueue(t.Context(), api.WorkerTask{
 					ID: jobID, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: f.coord.SessionID, ChildSessionID: f.child.SessionID,
-					AgentType: "repo-researcher", Prompt: "work", Brief: "Inspect parser", Status: api.WorkerStatusHeld,
+					AgentType: "repo-researcher", Prompt: "work", Brief: "Inspect parser", Status: api.WorkerStatusHeld, HoldReason: string(workerstate.HeldByPause),
 					ExecutionTarget: api.ExecutionTargetLocal, Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
 				})
 				testutil.FailErr(t, "enqueue "+jobID, err)
@@ -586,7 +590,7 @@ func (f *settlementFixture) claimContinuation(t *testing.T) (*api.WorkerTask, *a
 	claimedA := f.seedAndClaim(t, api.WorkerTask{
 		ID: "job-a", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
 	}, nil)
-	compA, err := f.q.store.CompleteJob(t.Context(), claimedA.ID, partialDeliveredResult("part 1"), claimedA.ClaimToken, "", false, "", "", "")
+	compA, err := f.q.store.CompleteJob(t.Context(), deliveryPending, claimedA.ID, partialDeliveredResult("part 1"), claimedA.ClaimToken, "", "", "", "")
 	testutil.FailErr(t, "complete job-a", err)
 	if !compA.Committed || compA.NextJobID == "" || compA.NextRound != 2 {
 		t.Fatalf("job-a completion = %+v, want continuation round 2", compA)
@@ -602,11 +606,11 @@ func (f *settlementFixture) claimContinuation(t *testing.T) (*api.WorkerTask, *a
 
 func (f *settlementFixture) openUnrelatedRound(t *testing.T, claimedB *api.WorkerTask) {
 	t.Helper()
-	compB, err := f.q.store.CompleteJob(t.Context(), claimedB.ID, api.WorkerResult{
+	compB, err := f.q.store.CompleteJob(t.Context(), deliveryPending, claimedB.ID, api.WorkerResult{
 		Status:           string(api.WorkerSummaryStatusComplete),
 		Provenance:       api.WorkerResultProvenanceCompleteLeg,
 		CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusComplete, Brief: "done"},
-	}, claimedB.ClaimToken, "", false, "", "", "")
+	}, claimedB.ClaimToken, "", "", "", "")
 	testutil.FailErr(t, "complete job-b", err)
 	if !compB.Committed || compB.NextRound != 0 {
 		t.Fatalf("job-b completion = %+v, want terminal round with no successor", compB)
@@ -639,7 +643,7 @@ func TestLateStopEndsAtSettlementGap(t *testing.T) {
 		t.Run(timing, func(t *testing.T) {
 			f := newSettlementFixture(t, 4)
 			first, next := f.claimContinuation(t)
-			stop := askedByPerson()
+			stop := workerrecords.NewStop(workerrecords.StopByPerson, "")
 			if timing == "before stop" {
 				f.openUnrelatedRound(t, next)
 			} else {
@@ -701,7 +705,7 @@ func TestLateStopReportsMissingContinuation(t *testing.T) {
 	f := newSettlementFixture(t, 4)
 	first, next := f.claimContinuation(t)
 	svc := CancelService{Queue: f.q, Tasks: missingJob{WorkerTasks: f.q.reads, id: next.ID}}
-	_, err := svc.cancelImmediate(t.Context(), first, "coord", askedByPerson())
+	_, err := svc.cancelImmediate(t.Context(), first, "coord", workerrecords.NewStop(workerrecords.StopByPerson, ""))
 	roundsAssertRejectCode(t, err, policycode.WorkerCancelNotFound.String())
 }
 
@@ -727,5 +731,44 @@ func TestSettledRoundsEventsPrecedeTheNextRound(t *testing.T) {
 	next, nextSettled := marks(NextRoundJobID("job-1"))
 	if settled <= started || next < settled || nextSettled != 0 {
 		t.Fatalf("round 1 spans events %d to %d and round 2 starts at %d (end %d); want round 2 to start open, at or after round 1's end", started, settled, next, nextSettled)
+	}
+}
+
+func TestStoppedRoundsWithKeptChangesOpenAReadablePromotion(t *testing.T) {
+	for _, status := range []api.WorkerStatus{api.WorkerStatusFailed, api.WorkerStatusCanceled} {
+		t.Run(string(status), func(t *testing.T) {
+			ctx := t.Context()
+			f := newSettlementFixture(t, 1)
+			claimed := f.seedAndClaim(t, api.WorkerTask{ID: "job", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}, nil)
+			kept := keptChanges{checkpointID: "kept"}
+			var won bool
+			var err error
+			if status == api.WorkerStatusFailed {
+				won, _, err = f.q.store.FailJob(ctx, claimed, "boom", nil, kept, "")
+			} else {
+				won, err = f.q.store.CancelJob(ctx, claimed.ID, nil, kept)
+			}
+			if err != nil || !won {
+				t.Fatalf("settle round = %v, %v", won, err)
+			}
+			tx, err := f.db.BeginTx(ctx, nil)
+			testutil.FailErr(t, "read promotion", err)
+			defer func() { _ = tx.Rollback() }()
+			rc := questionrelations.ReaderContext{Tx: tx, Reach: recordrelations.Reach{
+				Topology: recordrelations.Topology{SessionID: f.coord.SessionID},
+				Kinds:    map[recordrelations.Kind]bool{recordrelations.CoordinationKind: true},
+			}}
+			events, _, err := questionrelations.ReadEvents(ctx, rc, recordrelations.Request{Equal: map[string]any{"kind": "promotion_opened"}})
+			testutil.FailErr(t, "read promotions opened", err)
+			if len(events) != 1 || events[0].RequirementId == nil {
+				t.Fatalf("promotions opened = %+v, want one for the stopped round", events)
+			}
+			id := *events[0].RequirementId
+			reqs, _, err := questionrelations.ReadRequirements(ctx, rc, recordrelations.Request{Equal: map[string]any{"id": id}})
+			testutil.FailErr(t, "read requirement", err)
+			if len(reqs) != 1 || reqs[0].State != string(questionledgers.ReqOpen) {
+				t.Fatalf("requirement %s = %+v, want open", id, reqs)
+			}
+		})
 	}
 }

@@ -2,11 +2,8 @@ package coordinationrecords
 
 import (
 	"context"
-<<<<<<< current
 	"errors"
-=======
 	"math"
->>>>>>> source
 	"sort"
 
 	"github.com/lycaon/lycaon/internal/findings"
@@ -16,15 +13,7 @@ import (
 func (d Deps) readSharedFindings(ctx context.Context, req recordrelations.Request) ([]recordrelations.SharedFindingsRow, []recordrelations.Incomplete, error) {
 	rootSession := d.effectiveRootSession()
 	if rootSession == "" {
-<<<<<<< current
 		return nil, nil, nil
-=======
-		return nil, nil
-	}
-	items, err := d.Findings.List(ctx, rootSession, math.MaxInt)
-	if err != nil {
-		return nil, err
->>>>>>> source
 	}
 	filterSeq, hasSeq := req.Equal["seq"].(int64)
 	filterID, hasID := req.Equal["finding_id"].(string)

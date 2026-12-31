@@ -632,7 +632,7 @@ func specPostureCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, er
 			if knobValue[int](knobs, set, "bound") == 1 {
 				eval.BlueprintPath = settingsoverlay.DirName() + "/blueprints/ship-it.md"
 			}
-			out, err := phased[knobValue[int](knobs, set, "rule")].Deny(eval)
+			out, err := phased[knobValue[int](knobs, set, "rule")].Deny(ctx, eval)
 			if err != nil {
 				return guidanceRender{}, err
 			}

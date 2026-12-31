@@ -168,7 +168,6 @@ func TestScanReadSnapshotNeverMixesRunningAndComplete(t *testing.T) {
 				ID: passID, CanonicalPath: canonicalPath, Scanners: []string{"opengrep"},
 				Trigger: api.ScanTriggerManual, RequestedAt: t0, RequiredRoots: reqRoots, StartOrder: 1,
 			}))
-			testutil.FailErr(t, "bind scan", sqlStore.FullPasses.BindFullPassScan(ctx, passID, scanID))
 
 			var once sync.Once
 			var hookFired atomic.Bool

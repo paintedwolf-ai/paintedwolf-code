@@ -486,7 +486,7 @@ func TestPromptRecoveryConservesInterleavedConversation(t *testing.T) {
 	}
 }
 
-func TestFilterPromptHistoryDropsConsumedPolicyFeedbackAndKeepsTrailing(t *testing.T) {
+func TestSummaryLeavesOutConsumedPolicyFeedbackAndKeepsTrailing(t *testing.T) {
 	feedback := func(id string) Message {
 		return Message{
 			ID: id, Role: MessageRoleUser, Origin: MessageOriginHost, Authority: ContentAuthoritySystem,
@@ -500,19 +500,19 @@ func TestFilterPromptHistoryDropsConsumedPolicyFeedbackAndKeepsTrailing(t *testi
 		{ID: "t1", Role: MessageRoleTool, ToolResult: &ToolResult{ToolCallID: "c1", Tool: "command"}, Content: "ok"},
 		feedback("pf-consumed"),
 	}
-	// Before the next assistant turn runs, the trailing policy_feedback row stays in the prompt.
-	beforeNextAssistant := FilterPromptHistory(in)
+	// Before the next assistant turn runs, the trailing policy_feedback row is kept.
+	beforeNextAssistant := FilterSummaryHistory(in)
 	if len(beforeNextAssistant) != 4 || beforeNextAssistant[3].ID != "pf-consumed" {
 		t.Fatalf("before next assistant = %+v, want trailing pf-consumed retained", beforeNextAssistant)
 	}
-	// Once a subsequent assistant turn responds, the earlier policy_feedback row is consumed and dropped,
+	// Once a subsequent assistant turn responds, the earlier policy_feedback row is left out,
 	// while a newly emitted trailing policy_feedback row stays active for the next step.
 	in = append(in,
 		Message{ID: "a2", Role: MessageRoleAssistant, ToolCalls: []ToolCall{{ID: "c2", Name: "command"}}},
 		Message{ID: "t2", Role: MessageRoleTool, ToolResult: &ToolResult{ToolCallID: "c2", Tool: "command"}, Content: "ok2"},
 		feedback("pf-trailing"),
 	)
-	afterNextAssistant := FilterPromptHistory(in)
+	afterNextAssistant := FilterSummaryHistory(in)
 	want := []string{"u1", "a1", "t1", "a2", "t2", "pf-trailing"}
 	if len(afterNextAssistant) != len(want) {
 		t.Fatalf("len = %d want %d: %+v", len(afterNextAssistant), len(want), afterNextAssistant)
@@ -532,7 +532,7 @@ func TestFilterPromptHistoryDropsConsumedPolicyFeedbackAndKeepsTrailing(t *testi
 		projectedCloseoutFeedback,
 		Message{ID: "u2", Role: MessageRoleUser, Origin: MessageOriginUser, Content: "now play a demo game"},
 	)
-	afterNewUserTurn := FilterPromptHistory(nextTurn)
+	afterNewUserTurn := FilterSummaryHistory(nextTurn)
 	wantNextTurn := []string{"u1", "a1", "t1", "a2", "t2", "u2"}
 	if len(afterNewUserTurn) != len(wantNextTurn) {
 		t.Fatalf("after new user turn len = %d want %d: %+v", len(afterNewUserTurn), len(wantNextTurn), afterNewUserTurn)
@@ -556,7 +556,7 @@ func TestFilterPromptHistoryDropsConsumedPolicyFeedbackAndKeepsTrailing(t *testi
 		postTurnNudge,
 		{ID: "u2", Role: MessageRoleUser, Origin: MessageOriginUser, Content: "next question"},
 	}
-	forTurn2 := FilterPromptHistory(withPostTurn)
+	forTurn2 := FilterSummaryHistory(withPostTurn)
 	wantTurn2 := []string{"u1", "a1", "pf-post-turn", "u2"}
 	if len(forTurn2) != len(wantTurn2) {
 		t.Fatalf("turn 2 len = %d want %d: %+v", len(forTurn2), len(wantTurn2), forTurn2)
@@ -571,7 +571,7 @@ func TestFilterPromptHistoryDropsConsumedPolicyFeedbackAndKeepsTrailing(t *testi
 		Message{ID: "a2-tool", Role: MessageRoleAssistant, ToolCalls: []ToolCall{{ID: "call_1", Name: "command"}}},
 		Message{ID: "t2", Role: MessageRoleTool, ToolResult: &ToolResult{ToolCallID: "call_1", Tool: "command"}, Content: "ok"},
 	)
-	forTurn2FinalCall := FilterPromptHistory(withTurn2Tool)
+	forTurn2FinalCall := FilterSummaryHistory(withTurn2Tool)
 	wantTurn2FinalCall := []string{"u1", "a1", "pf-post-turn", "u2", "a2-tool", "t2"}
 	if len(forTurn2FinalCall) != len(wantTurn2FinalCall) {
 		t.Fatalf("turn 2 post-tool len = %d want %d: %+v", len(forTurn2FinalCall), len(wantTurn2FinalCall), forTurn2FinalCall)
@@ -581,7 +581,7 @@ func TestFilterPromptHistoryDropsConsumedPolicyFeedbackAndKeepsTrailing(t *testi
 			t.Fatalf("turn 2 post-tool position %d = %s want %s", i, forTurn2FinalCall[i].ID, id)
 		}
 	}
-	forTurn3 := FilterPromptHistory(append(withTurn2Tool,
+	forTurn3 := FilterSummaryHistory(append(withTurn2Tool,
 		Message{ID: "a2", Role: MessageRoleAssistant, Content: "answered"},
 		Message{ID: "u3", Role: MessageRoleUser, Origin: MessageOriginUser, Content: "follow-up"},
 	))

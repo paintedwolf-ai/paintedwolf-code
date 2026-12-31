@@ -27,5 +27,6 @@ components:
         - worker_assignment
         - worker_continuation
         - worker_decision_answer
+        - person_decision
         - closeout_blocked
         - prompt_not_restored

@@ -110,36 +110,13 @@ In-memory state is a durable projection (rebuilt from its source), a rebuildable
 
 ## Tasks, events and requirements
 
-An agent reads its session's work as tables of `records.db`: `tasks` for what runs or ran, `events` for what happened, `requirements` for what is still open. `lycaon/internal/questionrelations` computes the rows from the stores that hold the facts, all in one read transaction, so the rows of one statement agree with each other. Every column is listed in the [generated schema](../lycaon/internal/howl/schema/README.md).
+A worker round or scan appears in `tasks` in `records.db`. Its state describes what it is doing. Only a finished task has an outcome. A worker's `carries_on` tells the coordinator whether the worker continues on its own. See the [schema](../lycaon/internal/howl/schema/README.md) for columns.
 
-**A task** is a worker's round or a scan. Its `state` is `queued`, `running`, `waiting` or `done`; `sub_state` keeps the host's own word for it. Only a done task has an `outcome`:
+The host records each event in the transaction that makes it true. The `events` table numbers only events the reader can see. Compare `seq`, `started_seq` and `settled_seq` within one `epoch`. An earlier task can have unknown bounds.
 
-| Outcome | The task |
-|---|---|
-| `succeeded` | reached what it was asked for; its changes may still await promotion |
-| `partial` | ended without finishing, or was held or undecided at its end |
-| `failed` | failed or ran out of time |
-| `canceled` | was stopped |
-| `superseded` | was replaced by another one |
-| `lost`, `not_run` | ended unobserved, or was skipped; no worker or scan ends this way |
+The `requirements` table describes what still needs to happen. For example, a promotion stays open until the changes have actually been applied, and ending a job voids its open question. The [coordinator's wake rules](coordination.md) also govern `workers_idle`.
 
-`carries_on` says whether the worker works on by itself, so nobody needs to act on the result yet.
-
-**An event** is written in the transaction of the change it reports. When a worker goes quiet, uses much of its budget or cannot start, the event is the only record of that, and the coordinator is told only once it is stored. `seq` counts the events a reader may see, from 1 and without gaps. The count belongs to an `epoch`: a session whose rights differ has another epoch with a count of its own, so a `seq` means something only together with its `epoch`. `started_seq` and `settled_seq` place a task in the same count. They are empty for a task that ended before the host kept events.
-
-**A requirement** is one thing that has to be true, computed when it is read:
-
-| State | Meaning |
-|---|---|
-| `open` | not true yet; `reason` says what it waits for |
-| `met` | true now |
-| `void` | no longer asked, such as a question whose worker has ended or changes that were rejected |
-| `blocked` | cannot become true without somebody's decision |
-| `unknown` | the host cannot tell, for example while a worker needs recovery |
-
-`workers_idle` applies the rule that wakes the [coordinator](coordination.md). A promotion stays `open` while the changes are being applied (`promoting`), because that can still fail. With the reason `conflict`, the changes overlap with others that landed first, and the host does nothing more until the coordinator has the worker rework them in another round. When a job ends in any way, its open question becomes `void` in the same transaction.
-
-Rows about workers and rows about scans need different permissions. The person is asked about each kind the table can hold before anything is read. If one kind is denied, the other rows are returned and `coverage` names the missing kind with the reason `withheld_kind`. A stored record the host cannot decode is named there as `unreadable_record`, and the other rows stay complete.
+[Record access](host-records.md) depends on the tool profile and the reader's place in the session. A table can include both worker and scan rows. If the profile permits only one kind, `coverage` reports the other as `withheld_kind`. A stored row the host cannot decode can leave an `unreadable` gap.
 
 ## Machine truth
 

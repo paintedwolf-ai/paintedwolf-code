@@ -62,16 +62,21 @@ func commandDescendants(root int) []descendant {
 }
 
 // pidfds keep a disappearing descendant's PID from naming an unrelated replacement.
-func signalCommandDescendants(root int, sig unix.Signal) int {
+func signalCommandDescendants(root int, sig unix.Signal, asked map[int]uint64) int {
 	children := commandDescendants(root)
 	for _, child := range children {
+		if start, ok := asked[child.pid]; sig == unix.SIGTERM && ok && start == child.start {
+			continue
+		}
 		fd, err := unix.PidfdOpen(child.pid, 0)
 		if err != nil {
 			continue
 		}
 		// Confirm the snapshot incarnation before signalling through the stable descriptor.
 		if _, start, ok := procStat(child.pid); ok && start == child.start && descendantOf(child.pid, root) {
-			_ = unix.PidfdSendSignal(fd, sig, nil, 0)
+			if unix.PidfdSendSignal(fd, sig, nil, 0) == nil && sig == unix.SIGTERM {
+				asked[child.pid] = start
+			}
 		}
 		_ = unix.Close(fd)
 	}
@@ -116,8 +121,8 @@ type supervision struct {
 	reap  func()
 }
 
-// settle terminates the tree once the primary finishes or the engine asks,
-// escalating to SIGKILL on request, on engine loss, or after the grace period.
+// settle terminates the tree once the primary finishes, the engine asks, or the
+// engine disappears, escalating to SIGKILL on hard stop or after the grace period.
 func (s supervision) settle() error {
 	var result error
 	hard, settled := false, false
@@ -128,16 +133,18 @@ func (s supervision) settle() error {
 	case sig := <-s.events:
 		hard = sig == syscall.SIGUSR2
 	case <-gone:
-		hard, gone = true, nil
+		gone = nil
 	}
 	// Wait owns only the primary child; adopted children are reaped after it settles.
 	deadline := time.Now().Add(s.grace)
+	// A later scan may find new children while earlier ones are cleaning up.
+	asked := make(map[int]uint64)
 	for {
 		sig := unix.SIGTERM
 		if hard || time.Now().After(deadline) {
 			sig = unix.SIGKILL
 		}
-		remaining := signalCommandDescendants(s.root, sig)
+		remaining := signalCommandDescendants(s.root, sig, asked)
 		if !settled {
 			select {
 			case result = <-s.finished:
@@ -155,7 +162,7 @@ func (s supervision) settle() error {
 		case sig := <-s.events:
 			hard = hard || sig == syscall.SIGUSR2
 		case <-gone:
-			hard, gone = true, nil
+			gone = nil
 		case <-time.After(10 * time.Millisecond):
 		}
 	}

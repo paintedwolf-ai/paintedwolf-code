@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/project"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
@@ -55,6 +56,7 @@ func TestHarnessPreservesWorkerRuntimeCancellation(t *testing.T) {
 
 type scriptedHarness struct {
 	t         *testing.T
+	database  *db.Store
 	root      string
 	projects  *project.SQLRegistry
 	attached  *project.Project
@@ -77,7 +79,7 @@ func newScriptedHarness(t *testing.T, files map[string]string) *scriptedHarness 
 	t.Setenv(configdir.EnvDev, "1")
 	t.Setenv(configdir.EnvHarness, "1")
 	database := testdbfixture.Open(t, "scripted.db")
-	h := &scriptedHarness{t: t, root: t.TempDir(), data: t.TempDir(), fallback: &countingFallback{}}
+	h := &scriptedHarness{t: t, database: database, root: t.TempDir(), data: t.TempDir(), fallback: &countingFallback{}}
 	for name, body := range files {
 		testutil.FailErr(t, "write baseline", os.WriteFile(filepath.Join(h.root, name), []byte(body), 0o600))
 	}

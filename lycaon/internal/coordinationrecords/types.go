@@ -10,11 +10,8 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/findings"
-<<<<<<< current
 	"github.com/lycaon/lycaon/internal/layeredfs"
-=======
 	"github.com/lycaon/lycaon/internal/planrows"
->>>>>>> source
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/secretcap"

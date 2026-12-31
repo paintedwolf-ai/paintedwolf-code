@@ -6,11 +6,7 @@ selector:
   x-paintedwolf-tools:
     - {class: program_execution}
     - {class: python_execution}
-<<<<<<< current
-requires_facts: [paintedwolf.change_after_stop, paintedwolf.change_by_schema_object, paintedwolf.change_conflict_clause, paintedwolf.change_form_refused, paintedwolf.change_in_ask_mode, paintedwolf.change_in_background, paintedwolf.change_not_permitted, paintedwolf.change_row_unknown, paintedwolf.change_value_refused, paintedwolf.database_accepts, paintedwolf.database_commits, paintedwolf.database_line, paintedwolf.database_trigger, paintedwolf.next_steps, paintedwolf.plan_reason, paintedwolf.plan_row_id, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.database_relation, paintedwolf.rejection_code]
-=======
 requires_facts: [paintedwolf.change_after_stop, paintedwolf.change_by_schema_object, paintedwolf.change_conflict_clause, paintedwolf.change_form_refused, paintedwolf.change_from_old_rows, paintedwolf.change_in_ask_mode, paintedwolf.change_in_background, paintedwolf.change_not_permitted, paintedwolf.change_on_report_turn, paintedwolf.change_pending_after_optional, paintedwolf.change_row_unknown, paintedwolf.change_too_many_items, paintedwolf.change_value_refused, paintedwolf.change_without_open_item, paintedwolf.change_without_workflow, paintedwolf.database_accepts, paintedwolf.database_commits, paintedwolf.database_relation, paintedwolf.database_statement, paintedwolf.database_trigger, paintedwolf.max_chars, paintedwolf.max_rows, paintedwolf.next_steps, paintedwolf.plan_reason, paintedwolf.plan_row_id, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.rejection_code]
->>>>>>> source
 when: paintedwolf.rejection_code == "COMMAND_PLAN_INVALID"
 effect: block
 x-paintedwolf-category: recoverable

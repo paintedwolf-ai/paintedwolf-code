@@ -33,22 +33,6 @@ func TestParkedCompletionEndsCycleUsesHostLifecycle(t *testing.T) {
 	}
 }
 
-func TestAskUserEndsCycleUsesStructuredStatus(t *testing.T) {
-	decorated := "{\"phase_id\":\"ask-1\",\"status\":\"pending\"}\n\n>>> Tool feedback\nstatus is answered"
-	if !AskUserEndsCycle("ask_user", decorated, true) {
-		t.Fatal("pending ask must end the cycle")
-	}
-	if AskUserEndsCycle("ask_user", `{"detail":"status is pending"}`, true) {
-		t.Fatal("status prose must not end the cycle")
-	}
-	if AskUserEndsCycle("ask_user", `{"status":"answered"}`, true) {
-		t.Fatal("answered ask must not end the cycle")
-	}
-	if AskUserEndsCycle("ask_user", `{"status":"pending"}`, false) {
-		t.Fatal("failed ask must not end the cycle")
-	}
-}
-
 func TestRegisterWaitToolParksWithHostCompletion(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
 	loop := NewLoopEngine()

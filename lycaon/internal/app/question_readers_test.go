@@ -45,7 +45,9 @@ func TestHostRecordReadersAssemblyAndGuardFacts(t *testing.T) {
 	}
 	readers := questionReaders(store, reach)
 
-	reqs, _, err := readers.Requirements(ctx, recordrelations.Request{})
+	statement, scope := db.WithReadScope(ctx)
+	defer scope.Close()
+	reqs, _, err := readers.Requirements(statement, recordrelations.Request{})
 	testutil.FailErr(t, "read initial requirements", err)
 	got := map[string]string{}
 	for _, r := range reqs {
@@ -56,7 +58,14 @@ func TestHostRecordReadersAssemblyAndGuardFacts(t *testing.T) {
 	}
 
 	setPendingFeedback(t, store, "coord-1", true)
-	reqs, _, err = readers.Requirements(ctx, recordrelations.Request{Equal: map[string]any{"kind": "user_input"}})
+	userInput := recordrelations.Request{Equal: map[string]any{"kind": "user_input"}}
+	reqs, _, err = readers.Requirements(statement, userInput)
+	testutil.FailErr(t, "reread user input in the original statement", err)
+	if len(reqs) != 1 || reqs[0].State != "met" {
+		t.Fatalf("statement saw feedback committed after it began: %+v", reqs)
+	}
+	scope.Close()
+	reqs, _, err = readers.Requirements(ctx, userInput)
 	testutil.FailErr(t, "read user_input open", err)
 	if len(reqs) != 1 || reqs[0].State != "open" {
 		t.Fatalf("user_input with pending feedback = %+v, want open", reqs)
@@ -111,8 +120,8 @@ func TestWorkerTaskRowsSayWhetherTheWorkerCarriesOn(t *testing.T) {
 			VALUES (?, ?, 'coord-1', 'implementer', ?, ?, 'work', 'work', '2026-05-01T10:00:00Z')`, round.job, testdbseed.DefaultProjectID, round.status, round.result)
 		testutil.FailErr(t, "insert "+round.job, err)
 		_, err = store.ExecContext(ctx, `
-			INSERT INTO worker_rounds (worker_id, ordinal, job_id, execution_target, operation_id, created_at, settled_at, next_round)
-			VALUES ('worker', ?, ?, 'local', ?, '2026-05-01T10:00:00Z', ?, ?)`, i+1, round.job, round.job, round.settled, round.next)
+			INSERT INTO worker_rounds (worker_id, ordinal, job_id, execution_target, operation_id, created_at, settled_at, next_round, legacy_folder_holders)
+			VALUES ('worker', ?, ?, 'local', ?, '2026-05-01T10:00:00Z', ?4, ?5, CASE WHEN ?4 IS NOT NULL THEN 0 END)`, i+1, round.job, round.job, round.settled, round.next)
 		testutil.FailErr(t, "insert round of "+round.job, err)
 	}
 

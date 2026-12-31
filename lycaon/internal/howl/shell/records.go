@@ -26,11 +26,9 @@ type RecordRequestHost struct {
 	Relations []recordrelations.Relation
 	// IDMinter allocates IDs for host-owned ID columns. It never reuses one.
 	IDMinter func(ctx context.Context, relation, column string) (any, error)
-<<<<<<< current
 	// Admission decides one commit. A transaction that also changes a root keeps
 	// its writer lease while a person answers. A typed refusal refuses the commit.
 	Admission func() recordcommits.Admission
-=======
 	// Admit judges a commit's requests and gives their preparers, before the
 	// approval and again after any wait.
 	Admit recordcommits.Admission
@@ -41,7 +39,6 @@ type RecordRequestHost struct {
 	Approve func(context.Context, []recordrelations.WriteRequest) (string, error)
 	// Applied is told of each commit that changed records.
 	Applied func(recordcommits.Record)
->>>>>>> source
 }
 
 // AdmitsWrites reports whether the session's mode and the kind of call allow

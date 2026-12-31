@@ -10,9 +10,12 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/worker/taskbrief"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -44,7 +47,9 @@ func (q *SQLQueue) EnqueueWithTx(
 	write func(ctx context.Context, prepared api.WorkerTask, hooks TxJobHooks) (string, error),
 ) (api.WorkerTask, error) {
 	var stored api.WorkerTask
+	admitted := false
 	err := q.WithTaskAdmission(ctx, task, func() error {
+		admitted = true
 		current, ok, err := q.idempotentTask(ctx, task)
 		if err != nil {
 			return err
@@ -91,6 +96,9 @@ func (q *SQLQueue) EnqueueWithTx(
 		q.NotifyRunnable()
 		return nil
 	})
+	if !admitted && errors.Is(err, tree.ErrChatRead) && !errors.Is(err, sessionstore.ErrSessionNotFound) {
+		return stored, runstate.NotWritten(err)
+	}
 	return stored, err
 }
 
@@ -153,14 +161,14 @@ func (q *SQLQueue) checkAdmission(ctx context.Context, task *api.WorkerTask) err
 			return fmt.Errorf("worker queue: workflow run checker required for workflow-bound task %s", task.WorkflowRunID)
 		}
 		if err := q.workflowRuns.Runs.AssertRunnable(ctx, task.WorkflowRunID); err != nil {
-			return err
+			return runstate.NotWritten(err)
 		}
 		if task.WorkflowPhase != "" {
 			if q.workflowRuns.Tasks == nil {
 				return fmt.Errorf("worker queue: workflow task admission required for phase-bound task %s", task.WorkflowPhase)
 			}
 			if err := q.workflowRuns.Tasks.AssertWorkerTask(ctx, task); err != nil {
-				return err
+				return runstate.NotWritten(err)
 			}
 		}
 	}

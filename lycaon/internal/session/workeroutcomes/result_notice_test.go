@@ -34,17 +34,13 @@ func (s *stubDecisions) GetByJob(_ context.Context, jobID string) (api.WorkerDec
 	return req, ok, nil
 }
 
-type finishedTask struct{ task *api.WorkerTask }
-
-func (f finishedTask) Get(id string) (*api.WorkerTask, bool) { return f.task, id == f.task.ID }
-
 // EnvelopeForTerminal carries job identity, completion time, and digest ref,
 // without freezing worker_result at completion time.
 func TestTerminalEnvelopeCarriesIdentityNotFrozenResultNotice(t *testing.T) {
 	digests := workeroutcomes.NewDigests()
 	digests.Put("job-1", "digest-body")
 	finished := time.Date(2026, 12, 22, 14, 0, 0, 0, time.UTC)
-	results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Digests: digests, Tasks: finishedTask{&api.WorkerTask{ID: "job-1", CompletedAt: &finished}}})
+	results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Digests: digests, Tasks: &fakeCycleLedger{tasks: map[string]*api.WorkerTask{"job-1": {ID: "job-1", CompletedAt: &finished}}}})
 	called := false
 	results.SetResultNotices(func(_ context.Context, jobID string) (*anchor.FinishedWorker, int, error) {
 		called = true

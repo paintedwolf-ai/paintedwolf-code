@@ -292,7 +292,6 @@ func TestAuthorizeWriteStrictTargetPolicyAndInFlightPreservation(t *testing.T) {
 	}
 }
 
-<<<<<<< current
 func TestWriteOperationHostDefaultsValidation(t *testing.T) {
 	t.Parallel()
 	cols := map[string]WriteColumnSpec{
@@ -327,7 +326,9 @@ func TestWriteOperationHostDefaultsValidation(t *testing.T) {
 				t.Fatalf("expected validation error for %s", name)
 			}
 		})
-=======
+	}
+}
+
 // An insert whose key the host gives says when that key is known.
 func TestAnInsertSaysWhenItsHostKeyIsKnown(t *testing.T) {
 	t.Parallel()
@@ -377,6 +378,5 @@ func TestADiscriminatorNamesValuesOfItsColumn(t *testing.T) {
 		if (err == nil) != (tc.want != nil) || err == nil && !slices.Equal(spec.Operations[0].Discriminator.Values, tc.want) {
 			t.Errorf("own values %v: %v, %v", tc.own, spec.Operations[0].Discriminator.Values, err)
 		}
->>>>>>> source
 	}
 }

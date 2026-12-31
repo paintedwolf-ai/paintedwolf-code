@@ -106,6 +106,11 @@ func TestCadenceConfigFaultMarksSeriesUnavailableWithoutRequeueingAndClearsOnEng
 	}
 
 	cadence.Tick(ctx)
+	sastScans := scansForScanner(t, store, canonical, "lycaon-sast")
+	if len(sastScans) != 1 || !slices.Equal(sastScans[0].TargetPaths, []string{"changed.go"}) {
+		t.Fatalf("lycaon-sast recovery scans = %+v, want one scan for changed.go", sastScans)
+	}
+	completeCadenceScans(t, cadence, store)
 	sastRow, err = store.Series.GetSeries(ctx, canonical, "lycaon-sast")
 	testutil.FailErr(t, "GetSeries lycaon-sast after recovery tick", err)
 	if sastRow.Unavailable() || sastRow.LastCoveredSnapshotID == "" {
@@ -241,13 +246,14 @@ func TestCadenceTransientFailureAppliesBoundedExponentialBackoffAndResetsOnSucce
 		}
 	}
 
-	// Next tick succeeds for all 3 scanners and resets ConsecutiveFailures to 0.
+	// Next tick enqueues all 3 scanners; completing them resets ConsecutiveFailures to 0.
 	cadence.Tick(ctx)
 	scans, err := store.Reads.ListByCanonicalPath(ctx, canonical)
 	testutil.FailErr(t, "ListByCanonicalPath after recovery", err)
 	if len(scans) != 3 {
 		t.Fatalf("scans after transient recovery = %d, want 3", len(scans))
 	}
+	completeCadenceScans(t, cadence, store)
 	series, err := store.Series.ListSeriesForPath(ctx, canonical)
 	testutil.FailErr(t, "ListSeriesForPath after recovery", err)
 	for _, row := range series {

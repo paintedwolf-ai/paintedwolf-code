@@ -27,7 +27,8 @@ func TestTaskExecutionPermissionCoversDifferentCommandsAndRevokes(t *testing.T) 
 		},
 	}
 	decision := &gate.Decision{Posture: gate.PostureBalanced, Primary: api.GateUnobservedChannel, ReasonKey: "unobserved_channel:host_execution", Cited: []gate.Fact{{Gate: api.GateUnobservedChannel, Key: "boundary.execution", Value: "host_execution", Source: "host"}}}
-	offers := approvals.GrantOffers(action, &hitl.ApprovalResult{Decision: decision})
+	offers, offerErr := approvals.GrantOffers(action, &hitl.ApprovalResult{Decision: decision})
+	testutil.FailErr(t, "build approval offers", offerErr)
 	if len(offers) != 3 {
 		t.Fatalf("expected existing day/task/disabled project ladder: %+v", offers)
 	}

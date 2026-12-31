@@ -18,7 +18,22 @@ func ProjectScannersPath(projectDir string) string {
 }
 
 func loadOptionalScannerConfig(path string) (*ScannerConfig, error) {
+	return readScannerFile(path).decode()
+}
+
+type scannerFile struct {
+	path string
+	data []byte
+	err  error
+}
+
+func readScannerFile(path string) scannerFile {
 	data, err := os.ReadFile(path)
+	return scannerFile{path: path, data: data, err: err}
+}
+
+func (f scannerFile) decode() (*ScannerConfig, error) {
+	path, data, err := f.path, f.data, f.err
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil

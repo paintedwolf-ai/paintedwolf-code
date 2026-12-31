@@ -186,8 +186,8 @@ func TestSpecToolFeedbackCompletionBannerShape(t *testing.T) {
 			if !got.Facts.HasCode(sc.wantCode) {
 				t.Fatalf("raised codes do not include %q: %+v", sc.wantCode, got.Facts)
 			}
-			if parsed := contractcheck.HostRejectCode(got.Output); parsed != sc.wantCode.String() {
-				t.Fatalf("emitted code = %q want %q:\n%s", parsed, sc.wantCode, got.Output)
+			if parsed := contractcheck.HostRejectCode(got.Facts.HostNote); parsed != sc.wantCode.String() {
+				t.Fatalf("emitted code = %q want %q:\n%s", parsed, sc.wantCode, got.Facts.HostNote)
 			}
 		})
 	}

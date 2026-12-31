@@ -266,18 +266,14 @@ type WriteOperation struct {
 	Ask           AskRule             `yaml:"ask,omitempty"`
 	StableKey     []string            `yaml:"stable_key,omitempty"`
 	IDColumn      string              `yaml:"id_column,omitempty"`
-<<<<<<< current
-	Defaults      map[string]any      `yaml:"defaults,omitempty"`
+	// KeyAtCommit marks an insert whose row may turn out to be an existing one, so
+	// its host key is known, and RETURNING gives it, only once it has applied.
+	KeyAtCommit bool           `yaml:"key_at_commit,omitempty"`
+	Defaults      map[string]any      `yaml:\"defaults,omitempty\"`
 	// HostDefaults names NOT NULL agent columns that the service defaults when
 	// omitted on insert. Omitted columns arrive as nil so the service alone owns
 	// their defaults; an explicit NULL is still refused.
 	HostDefaults []string `yaml:"host_defaults,omitempty"`
-=======
-	// KeyAtCommit marks an insert whose row may turn out to be an existing one, so
-	// its host key is known, and RETURNING gives it, only once it has applied.
-	KeyAtCommit bool           `yaml:"key_at_commit,omitempty"`
-	Defaults    map[string]any `yaml:"defaults,omitempty"`
->>>>>>> source
 	// PermanentRows and ImmutableRows say why the operation has no delete and
 	// no update form.
 	PermanentRows      bool `yaml:"permanent_rows,omitempty"`

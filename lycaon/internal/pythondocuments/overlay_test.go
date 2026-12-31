@@ -463,3 +463,43 @@ func TestBytesDeliveredToGuestSemanticsAndParentOperationID(t *testing.T) {
 		t.Fatalf("publication record missing ParentOperationID: %+v", pubs)
 	}
 }
+
+func TestOverlayReadWitnessSkipsTruncatingReadWriteOpen(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	store := NewMemoryDocumentStore()
+	store.SetSaved("root-main", "", "wplus.txt", []byte("prior-bytes"), 0o644)
+	store.SetSaved("root-main", "", "rplus.txt", []byte("prior-bytes"), 0o644)
+	ev := NewEvidenceLog()
+	adapter := NewOverlayAdapter(OverlayConfig{
+		ExecutionID: "exec-wplus",
+		Store:       store,
+		Roots:       []RootSpec{{ID: "root-main", Label: "main", Default: true}},
+		Evidence:    ev,
+	})
+
+	wf, errno := adapter.Open(ctx, pythonruntime.OpenRequest{
+		Path:  "wplus.txt",
+		Flags: pythonruntime.OpenRead | pythonruntime.OpenWrite | pythonruntime.OpenCreate | pythonruntime.OpenTruncate,
+	})
+	if errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("open w+: %s", errno)
+	}
+	_ = wf.Close()
+	if reads := ev.Reads(); len(reads) != 0 {
+		t.Fatalf("w+ recorded %d DocumentReadRecords, want 0", len(reads))
+	}
+
+	rf, errno := adapter.Open(ctx, pythonruntime.OpenRequest{
+		Path:  "rplus.txt",
+		Flags: pythonruntime.OpenRead | pythonruntime.OpenWrite,
+	})
+	if errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("open r+: %s", errno)
+	}
+	_ = rf.Close()
+	if reads := ev.Reads(); len(reads) != 1 || reads[0].Target.RelPath != "rplus.txt" {
+		t.Fatalf("r+ reads = %+v, want 1 read for rplus.txt", reads)
+	}
+}

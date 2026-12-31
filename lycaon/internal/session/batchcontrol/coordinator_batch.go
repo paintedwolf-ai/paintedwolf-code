@@ -60,7 +60,7 @@ func (m *Service) Reconcile(ctx context.Context, sessionID string) {
 	}
 	reading := m.state.ForSessionWithReading(ctx, sess)
 	state := reading.State
-	if state.WorkerReadUnknown || !reading.Parent.WholeSetWait("").Satisfied {
+	if state.WorkersUnread != nil || state.WorkflowUnread != nil || !reading.Parent.WholeSetWait("").Satisfied {
 		return
 	}
 	seq := m.Sequence(state)
@@ -75,7 +75,7 @@ func (m *Service) Reconcile(ctx context.Context, sessionID string) {
 	var progressSnapshot progress.Snapshot
 	if m.progress != nil {
 		var snapErr error
-		progressSnapshot, snapErr = m.progress.Snapshot(ctx, sessiontree.RootID(ctx, m.sessionStore, sess.ID))
+		progressSnapshot, snapErr = m.progress.Snapshot(ctx, sessiontree.Root(sess))
 		if snapErr != nil {
 			return
 		}
@@ -116,7 +116,7 @@ func (m *Service) DisarmTerminal(ctx context.Context, sessionID string) {
 		return
 	}
 	state := m.state.ForSessionWithReading(ctx, sess).State
-	if state.WorkerReadUnknown {
+	if state.WorkersUnread != nil {
 		return
 	}
 	switch state.BatchPhase {

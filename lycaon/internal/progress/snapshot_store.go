@@ -105,21 +105,8 @@ func (s *SQLStore) reading(ctx context.Context, read func(db.DBTX) error) error 
 	if err != nil {
 		return err
 	}
-<<<<<<< current
-	key := normalizeKey(sessionID)
-	if s.database == nil {
-		return querySnapshot(ctx, s.queries, key)
-	}
-	tx, err := db.BeginReadSnapshot(ctx, s.database)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	return querySnapshot(ctx, s.queries.WithTx(tx), key)
-=======
 	defer func() { _ = tx.Rollback() }()
 	return read(tx)
->>>>>>> source
 }
 
 func nextSnapshotTime(previous string) time.Time {

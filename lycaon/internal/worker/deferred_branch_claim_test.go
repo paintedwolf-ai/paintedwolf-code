@@ -340,7 +340,7 @@ func TestTaskEnqueueOutputWorkspaceKindMatrix(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			raw, err := taskEnqueueOutput(tools.ToolContext{}, scope, tc.task, "worker-1")
+			raw, err := taskEnqueueOutput(tools.ToolContext{}, scope, tc.task, "worker-1", api.ResultWorkerState{})
 			testutil.FailErr(t, "taskEnqueueOutput", err)
 			var receipt map[string]any
 			testutil.FailErr(t, "unmarshal receipt", json.Unmarshal([]byte(raw), &receipt))

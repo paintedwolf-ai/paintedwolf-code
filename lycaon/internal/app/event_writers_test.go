@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"maps"
 	"reflect"
 	"slices"
@@ -41,6 +42,7 @@ func startRound(t *testing.T, store *db.Store, task api.WorkerTask, reviews json
 	task.AgentType, task.LegID = "implementer", "leg-"+task.ID
 	task.Prompt, task.Brief = "Finish "+task.ID, "Finish "+task.ID
 	task.ExecutionTarget = api.ExecutionTargetLocal
+	task.Scope = &api.TaskScope{Mode: api.TaskScopeModeWrite}
 	testdbseed.InsertChildSession(t, store, task.ChildSessionID, "coord-1")
 	testutil.FailErr(t, "insert "+task.ID, worker.NewSQLStore(store).InsertTask(t.Context(), task))
 	records := workerrecords.New(store)
@@ -109,8 +111,8 @@ func runEveryTransition(t *testing.T, store *db.Store) {
 	_, err = store.ExecContext(ctx, `INSERT INTO worker_baselines (id, job_id, created_at) VALUES (?, 'job-ready', ?)`,
 		overlay, time.Now().UTC().Format(time.RFC3339Nano))
 	testutil.FailErr(t, "seed overlay", err)
-	done, err := jobs.CompleteJob(ctx, claimed.ID, api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)},
-		claimed.ClaimToken, api.WorkerMergeStatusPending, false, overlay+".db", "checkpoint-1", "")
+	done, err := jobs.CompleteJob(ctx, false, claimed.ID, api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)},
+		claimed.ClaimToken, api.WorkerMergeStatusPending, overlay+".db", "checkpoint-1", "")
 	testutil.FailErr(t, "complete job", err)
 	if !done.Committed || done.Suspended {
 		t.Fatalf("completion = %+v, want committed", done)
@@ -129,13 +131,14 @@ func runEveryTransition(t *testing.T, store *db.Store) {
 	// Rounds end in each other way a round can.
 	startRound(t, store, api.WorkerTask{ID: "job-partial"}, nil)
 	claimed = claimRound(t, jobs)
-	_, err = jobs.CompleteJob(ctx, claimed.ID, api.WorkerResult{Status: string(api.WorkerSummaryStatusPartial)}, claimed.ClaimToken, "", false, "", "", "")
+	_, err = jobs.CompleteJob(ctx, false, claimed.ID, api.WorkerResult{Status: string(api.WorkerSummaryStatusPartial)}, claimed.ClaimToken, "", "", "", "")
 	testutil.FailErr(t, "complete part of a job", err)
 	failed := startRound(t, store, api.WorkerTask{ID: "job-failed"}, nil)
-	_, err = jobs.FailJob(ctx, claimRound(t, jobs), "boom", nil, nil, "", "")
+	queue := worker.NewSQLServices(store, 0).Queue
+	_, err = queue.Fail(ctx, claimRound(t, jobs), errors.New("boom"))
 	testutil.FailErr(t, "fail job", err)
 	startRound(t, store, api.WorkerTask{ID: "job-canceled"}, nil)
-	_, err = jobs.CancelJob(ctx, "job-canceled", nil, "", nil)
+	err = queue.FinishCanceled(ctx, "job-canceled", nil)
 	testutil.FailErr(t, "cancel job", err)
 
 	// A workflow's reviewer works on that result and asks its coordinator to
@@ -171,7 +174,7 @@ func runEveryTransition(t *testing.T, store *db.Store) {
 			}
 			return out, err
 		},
-		Jobs:   roundTasks{"job-waits": {ID: "job-waits", ParentSessionID: "coord-1", Status: api.WorkerStatusPending}},
+		Jobs:   worker.NewTaskReads(store),
 		Notify: workers.PrerequisiteBlocked,
 	}
 	blocked.Check(ctx)

@@ -88,9 +88,34 @@ type OperationResult struct {
 	After         RepositoryState `json:"after"`
 	AfterObserved bool            `json:"after_observed"`
 	Paths         []string        `json:"reviewed_paths"`
-	Diagnostics   string          `json:"diagnostics,omitempty"`
+	// Changed are the reviewed work-tree files that differ from before, even when
+	// the operation failed.
+	Changed     []ChangedFile `json:"-"`
+	Diagnostics string        `json:"diagnostics,omitempty"`
 	// Stash is what a stash operation did once it was attempted.
-	Stash StashResult `json:"-"`
+	Stash           StashResult `json:"-"`
+	RehearsalFailed bool        `json:"-"`
+}
+
+// Observation distinguishes an unsuccessful rehearsal from an attempt
+// whose outcome could not be read in the working tree.
+func (r OperationResult) Observation() string {
+	switch {
+	case r.RehearsalFailed:
+		return "rehearsal"
+	case r.Attempted && !r.AfterObserved:
+		return "unobserved"
+	default:
+		return ""
+	}
+}
+
+// ChangedFile is a work-tree file after an operation. Reviewed says that it holds
+// exactly the content the operation was reviewed with, and Removed that there is
+// no file.
+type ChangedFile struct {
+	Path              string
+	Reviewed, Removed bool
 }
 
 // Effect reports what is known about whether this operation changed repository state.
@@ -123,6 +148,9 @@ func (r OperationResult) Effect() toolcontract.EffectCertainty {
 	}
 	if effect, known := r.stashEffect(); known {
 		return effect
+	}
+	if len(r.Changed) > 0 {
+		return toolcontract.EffectUnknown
 	}
 	return toolcontract.EffectNone
 }
@@ -167,28 +195,34 @@ func operationRefusal(reason string, paths ...string) error {
 // Operate releases the lease for review, then revalidates before applying the effect.
 func (m *Manager) Operate(ctx context.Context, root string, req OperationRequest) (OperationResult, error) {
 	result := OperationResult{Paths: []string{}}
-	repo, ok := gitrepo.Discover(root)
-	if !ok {
-		return result, ErrNotRepository
+	repo, err := gitrepo.Discover(root)
+	if err != nil {
+		return result, err
 	}
 	if repo.Root != gitrepo.CanonicalDir(root) {
 		return result, operationRefusal("repository_root_required")
 	}
 	prepared, err := prepareLeasedOperation(ctx, repo, req)
-	if err != nil {
+	if prepared == nil {
 		return result, err
 	}
 	defer prepared.close()
-	result = prepared.result
-	if result.Status == OperationFailed {
-		return result, nil
+	if err != nil || prepared.result.Status == OperationFailed {
+		prepared.result.RehearsalFailed = true
+		return prepared.result, err
+	}
+	// The rehearsal describes the proposed change. Only a live observation
+	// can report a completed operation or conflicts in this checkout.
+	result = OperationResult{
+		Available: prepared.result.Available, Before: prepared.result.Before, Paths: prepared.result.Paths,
+		Status: OperationFailed, ExitCode: -1,
 	}
 	if req.Review != nil {
 		if err := req.Review(ctx, prepared.files); err != nil {
 			return result, err
 		}
 	}
-	return prepared.apply(ctx, repo)
+	return prepared.apply(ctx, repo, result)
 }
 
 func prepareLeasedOperation(ctx context.Context, repo gitrepo.Repo, req OperationRequest) (*preparedOperation, error) {
@@ -221,8 +255,7 @@ func prepareLeasedOperation(ctx context.Context, repo gitrepo.Repo, req Operatio
 	return prepareOperation(ctx, repo, plan)
 }
 
-func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo) (OperationResult, error) {
-	result := p.result
+func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo, result OperationResult) (OperationResult, error) {
 	release, err := gitlease.Repository(ctx, repo.Root)
 	if err != nil {
 		return result, err
@@ -258,6 +291,8 @@ func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo) (Opera
 	if runErr != nil {
 		result.Diagnostics = runErr.Error() + "\n" + result.Diagnostics
 	}
+	var filesErr error
+	result.Changed, filesErr = observeFiles(repo.Root, p.files)
 	result.AfterObserved = false
 	result.After, err = readRepositoryState(effect, repo.Root)
 	notifyRepoChange(effect, repo.Root, repochange.HeadMoved)
@@ -271,9 +306,12 @@ func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo) (Opera
 			result.Status = OperationFailed
 			result.Diagnostics += "\nGit state differs from the reviewed result."
 		}
-		if err := p.verifyFiles(effect, repo.Root); err != nil {
+		if filesErr == nil {
+			filesErr = p.verifyIndex(effect, repo.Root)
+		}
+		if filesErr != nil {
 			result.Status = OperationFailed
-			result.Diagnostics += "\n" + err.Error()
+			result.Diagnostics += "\n" + filesErr.Error()
 		}
 	}
 	if p.request.EndBisect && result.Status.Succeeded() {
@@ -325,7 +363,10 @@ func hasNewOrChangedConflict(before, after RepositoryState) bool {
 
 func readRepositoryMetadata(ctx context.Context, dir string) (RepositoryState, error) {
 	state := RepositoryState{Conflicts: []string{}}
-	repo, _ := gitrepo.Discover(dir)
+	repo, err := gitrepo.Discover(dir)
+	if err != nil {
+		return state, err
+	}
 	branch, head, err := headFromFiles(repo)
 	state.Branch = branch
 	head, known := fromFiles(head, err)

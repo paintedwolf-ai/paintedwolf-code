@@ -79,7 +79,8 @@ func reachJobState(t *testing.T, database *db.Store, status api.WorkerStatus, de
 		err = services.Queue.Cancel(t.Context(), id, &result)
 	default:
 		_, err = database.ExecContext(t.Context(),
-			`UPDATE worker_jobs SET status = ?, result_json = json_object('status', ?) WHERE id = ?`, status, declared, id)
+			`UPDATE worker_jobs SET status = ?1, hold_reason = CASE WHEN ?1 = 'held' THEN 'decision' ELSE '' END,
+			 result_json = json_object('status', ?2) WHERE id = ?3`, status, declared, id)
 		testutil.FailErr(t, "store pair", err)
 		return id, false
 	}

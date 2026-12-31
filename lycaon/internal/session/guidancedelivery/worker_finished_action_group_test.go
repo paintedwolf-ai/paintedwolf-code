@@ -130,11 +130,11 @@ func TestObsoleteWorkerNoticeDoesNotSuppressNextGroupInstruction(t *testing.T) {
 				Digests:   workeroutcomes.NewDigests(),
 				Decisions: &mutableDecisions{},
 			})
-			results.SetResultNotices(func(_ context.Context, jobID string) (map[string]any, int, error) {
-				return map[string]any{
-					"worker":        jobID,
-					"disposition":   "none",
-					"result_handle": "res-" + jobID,
+			results.SetResultNotices(func(_ context.Context, jobID string) (*anchor.FinishedWorker, int, error) {
+				return &anchor.FinishedWorker{
+					Worker:       jobID,
+					Disposition:  "none",
+					ResultHandle: "res-" + jobID,
 				}, 1, nil
 			})
 

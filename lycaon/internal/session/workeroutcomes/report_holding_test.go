@@ -98,7 +98,7 @@ func (f *lifecycleFixture) assertReport(t *testing.T, reading workeroutcomes.Par
 	decision := workeroutcomes.EvaluateReportEligibility(workeroutcomes.ReportEligibilityRequest{
 		Inputs: reading.EligibilityInputs(1, "run-1", "intent-1"), SurfaceMayFinish: true,
 	})
-	if decision.BlockReason != wantReason || decision.Eligible != (wantReason == workeroutcomes.EligibilityBlockNone) {
+	if decision.BlockReason != wantReason || decision.Eligible != (wantReason == "") {
 		t.Errorf("report decision = eligible %v, reason %q, want reason %q", decision.Eligible, decision.BlockReason, wantReason)
 	}
 }
@@ -124,7 +124,7 @@ func TestFinalReportWaitsForTheResultThatEndsAChain(t *testing.T) {
 					w, jobs := f.runChain(t, chain{rounds: []chainRound{part, ending}, account: account, closed: closed})
 					reading := f.read(t)
 					if account {
-						f.assertReport(t, reading, workeroutcomes.EligibilityBlockNone, nil)
+						f.assertReport(t, reading, "", nil)
 					} else {
 						f.assertReport(t, reading, workeroutcomes.EligibilityBlockUnaccountedResults, jobs[1:])
 					}

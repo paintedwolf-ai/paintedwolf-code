@@ -1,8 +1,6 @@
 # Coordination
 
-Coordination lets one session use parallel workers without shared scratch, racing writes or a history spread over several transcripts.
-
-A worker is a durable named collaborator whose rounds each settle an immutable result. The coordinator sees its work as ordinary transcript rows and a bounded summary; the person follows it, and any workers it starts, in the **Workers** tab. The record of what a worker changed is complete; what is shown of it is bounded and counted.
+Workers run in separate sessions and private workspaces. Each round settles one immutable result. The coordinator receives transcript rows and a bounded summary. The **Workers** tab shows the worker and its descendants. The host records all changes and counts any it omits from the display.
 
 **See also:** [Worker result contract](worker-result-contract.md) · [Architecture](architecture.md) · [Session](session.md) · [Tools](tools.md) · [Grounding](grounding.md)
 
@@ -148,7 +146,7 @@ Painted Wolf Code separates holds that require a person, waits that the host own
 
 ## Worker result boundary
 
-A worker returns one bounded result, never its transcript. The host commits the result and terminal job head in one transaction, publishes the job event, projects the result onto the parent's round-starting tool row, then acknowledges delivery and admits the wake. The last two steps are idempotent: if interrupted, startup resumes delivery from the committed result, and the worker is neither rerun nor marked failed. Details: [Worker result contract](worker-result-contract.md). How an agent reads the state of its workers and scans: [Tasks, events and requirements](session.md#tasks-events-and-requirements).
+A worker returns one bounded result, never its transcript. The host commits the result and terminal job head in one transaction, publishes the job event, projects the result onto the parent's round-starting tool row, then acknowledges delivery and admits the wake. The last two steps are idempotent: if interrupted, startup resumes delivery from the committed result, and the worker is neither rerun nor marked failed. Details: [Worker result contract](worker-result-contract.md). Agents can [inspect the state of workers and scans](session.md#tasks-events-and-requirements).
 
 ## Synthesis
 

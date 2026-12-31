@@ -38,27 +38,20 @@ import (
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // faultWorkspaces wraps workspace.Manager with deterministic gate and failure hooks.
 type faultWorkspaces struct {
-	inner     *workspace.Manager
+	*workspace.Manager
 	mu        sync.Mutex
 	enterGate chan struct{}
 	exitGate  chan struct{}
 	failErr   error
 	calls     atomic.Int64
 	evicted   []string
-}
-
-func (w *faultWorkspaces) CheckFolder(ctx context.Context, root string) error {
-	return w.inner.CheckFolder(ctx, root)
-}
-
-func (w *faultWorkspaces) DiscardUnboundBranch(ctx context.Context, roots []projectroot.RootRef, activeID, jobID string, confirm func(context.Context) error) error {
-	return w.inner.DiscardUnboundBranch(ctx, roots, activeID, jobID, confirm)
 }
 
 func (w *faultWorkspaces) CreateWorkerBranch(ctx context.Context, roots []projectroot.RootRef, activeRootID, viewID string) (*workspace.Binding, workspace.SandboxLayout, error) {
@@ -76,7 +69,7 @@ func (w *faultWorkspaces) CreateWorkerBranch(ctx context.Context, roots []projec
 	if fail != nil {
 		return nil, workspace.SandboxLayout{}, fail
 	}
-	return w.inner.CreateWorkerBranch(ctx, roots, activeRootID, viewID)
+	return w.Manager.CreateWorkerBranch(ctx, roots, activeRootID, viewID)
 }
 
 func (w *faultWorkspaces) CreateStackedWorkerBranch(ctx context.Context, roots []projectroot.RootRef, activeRootID, viewID, parentCheckpointID string) (*workspace.Binding, workspace.SandboxLayout, error) {
@@ -87,24 +80,20 @@ func (w *faultWorkspaces) CreateStackedWorkerBranch(ctx context.Context, roots [
 	if fail != nil {
 		return nil, workspace.SandboxLayout{}, fail
 	}
-	return w.inner.CreateStackedWorkerBranch(ctx, roots, activeRootID, viewID, parentCheckpointID)
+	return w.Manager.CreateStackedWorkerBranch(ctx, roots, activeRootID, viewID, parentCheckpointID)
 }
 
 func (w *faultWorkspaces) DestroyWorkerWorkspace(ctx context.Context, binding *workspace.Binding) error {
 	w.mu.Lock()
 	w.evicted = append(w.evicted, binding.Root)
 	w.mu.Unlock()
-	return w.inner.DestroyWorkerWorkspace(ctx, binding)
+	return w.Manager.DestroyWorkerWorkspace(ctx, binding)
 }
 
 type mutableLaneState struct {
-	inner   workerlane.LaneState
+	workerlane.LaneState
 	mu      sync.Mutex
 	recover bool
-}
-
-func (s *mutableLaneState) PromotionUnsettled(ctx context.Context, jobID string) (bool, error) {
-	return s.inner.PromotionUnsettled(ctx, jobID)
 }
 
 func (s *mutableLaneState) Readiness(ctx context.Context, root string) (bool, error) {
@@ -114,7 +103,7 @@ func (s *mutableLaneState) Readiness(ctx context.Context, root string) (bool, er
 	if held {
 		return true, nil
 	}
-	return s.inner.Readiness(ctx, root)
+	return s.LaneState.Readiness(ctx, root)
 }
 
 type raceQualificationEnv struct {
@@ -154,14 +143,15 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 	ledger := sourceledger.New(sqlDB, filepath.Join(dataDir, "source-content"), sourceledger.Timing{})
 	queue.Branches.SetBaselineStore(ledger.Baselines)
 
-	mgr := workspace.NewManager(filepath.Join(dataDir, "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
-	rec, err := mgr.CheckpointCoordinator()
-	testutil.FailErr(t, "open checkpoint coordinator", err)
-	mgr.WithRecovery(rec)
+	branchesDir := filepath.Join(dataDir, "worker-branches")
+	privateGit, err := workspace.OpenPrivateGit(branchesDir)
+	testutil.FailErr(t, "open private git", err)
+	rec := openEngineRecovery(t, dataDir, privateGit)
+	mgr := workspace.NewManager(branchesDir, platform.NewSelector(platform.Config{}), workspace.Filesystem{}).WithPrivateGit(privateGit).WithRecovery(rec)
 	queue.Branches.SetWorkerWorkspaceManager(mgr)
-	fw := &faultWorkspaces{inner: mgr}
+	fw := &faultWorkspaces{Manager: mgr}
 	records := workerrecords.New(sqlDB)
-	ls := &mutableLaneState{inner: workerlane.NewM14State(queue.reads)}
+	ls := &mutableLaneState{LaneState: workerlane.NewM14State(queue.reads)}
 	lanes := &WorkerLanes{Lanes: workerlane.New(fw, records), Records: records, State: ls, Checkpoints: rec}
 	queue.Branches.SetWorkerLanes(lanes)
 
@@ -169,12 +159,16 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 	ops := &workerops.Service{
 		Reader: workerops.Reader{
 			Records: records, Jobs: queue.reads, Decisions: decisions,
-			Readiness: func(ctx context.Context, actor workerrecords.Actor, workerID string) (bool, error) {
+			Readiness: func(ctx context.Context, actor workerrecords.Actor, workerID string) (workerstate.RecoveryCause, error) {
 				prep, ok, err := records.LatestPreparation(ctx, actor, workerID)
 				if err != nil || !ok {
-					return false, err
+					return workerstate.NoRecovery, err
 				}
-				return ls.Readiness(ctx, prep.PreparationRef)
+				recovery, err := ls.Readiness(ctx, prep.PreparationRef)
+				if recovery {
+					return workerstate.RecoveryNeeded, err
+				}
+				return workerstate.NoRecovery, err
 			},
 		},
 		Agents:     prompts.AgentMutationCapable,
@@ -212,9 +206,9 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 	agents := orchestrationtest.Registry(t)
 	plan := plantest.New(t, plantest.Deps(records))
 	testutil.FailErr(t, "register task", RegisterTaskTool(reg, TaskToolDeps{
-		Queue: queue, Agents: agents, Workers: DefaultWorkersConfig(), WorkerRecords: records, Reviews: ops, Plan: plan,
+		Queue: queue, Agents: agents, Workers: DefaultWorkersConfig(), WorkerRecords: records, Reviews: ops, Plan: plan, ComposePrompt: testComposePrompt,
 	}))
-	testutil.FailErr(t, "register worker tools", RegisterWorkerTools(reg, WorkerToolDeps{Ops: ops, Queue: queue, Tasks: queue.reads, Workers: DefaultWorkersConfig(), Plan: plan}))
+	testutil.FailErr(t, "register worker tools", RegisterWorkerTools(reg, WorkerToolDeps{Ops: ops, Queue: queue, Tasks: queue.reads, Workers: DefaultWorkersConfig(), Plan: plan, ComposePrompt: testComposePrompt}))
 	testutil.FailErr(t, "register overlay tools", RegisterOverlayTools(reg, OverlayToolDeps{Merge: merge, Results: ops}))
 	testutil.FailErr(t, "register answer tool", RegisterAnswerDecisionTool(reg, AnswerDecisionToolDeps{Answer: answer, Workers: ops}))
 	testutil.FailErr(t, "register cancel tool", RegisterWorkerCancelTool(reg, CancelToolDeps{Cancel: cancel, Workers: ops}))
@@ -326,6 +320,7 @@ func TestSerializedPromotionAndActiveExecutionRaces(t *testing.T) {
 	if !won {
 		t.Fatal("job 1 completion lost claim")
 	}
+	testutil.FailErr(t, "deliver job 1", e.queue.MarkOutcomeDelivered(t.Context(), job1.ID))
 	names1, ok, err := e.records.NamesByJob(t.Context(), job1.ID)
 	testutil.FailErr(t, "names job 1", err)
 	if !ok || names1.Handle == "" {
@@ -403,6 +398,7 @@ func TestSerializedPromotionAndActiveExecutionRaces(t *testing.T) {
 	if !won {
 		t.Fatal("job 2 completion lost claim")
 	}
+	testutil.FailErr(t, "deliver job 2", e.queue.MarkOutcomeDelivered(t.Context(), job2.ID))
 	names2, _, err := e.records.NamesByJob(t.Context(), job2.ID)
 	testutil.FailErr(t, "names job 2", err)
 
@@ -411,12 +407,12 @@ func TestSerializedPromotionAndActiveExecutionRaces(t *testing.T) {
 	})
 	testutil.FailErr(t, "instruct r3", err)
 
-	_, _, err = e.invoke(t, "promote_overlay", "promote-while-working", map[string]any{"overlay_id": names2.Handle})
-	wantReject(t, err, "RESULT_CHANGES_NOT_ADMITTED")
+	// R3 is running/unsettled: rejecting or shelving R2 is refused while R3 is active
+	// (promoting a settled checkpoint while a later round runs is admitted).
 	_, _, err = e.invoke(t, "reject_overlay", "reject-while-working", map[string]any{"overlay_id": names2.Handle})
 	wantReject(t, err, "RESULT_CHANGES_NOT_ADMITTED")
-	_, err = e.merge.PromoteOverlay(t.Context(), "coord", job2.ID, api.PromoteOverlayInput{})
-	wantReject(t, err, policycode.OverlayPromoteNotPending.String())
+	_, _, err = e.invoke(t, ShelveOverlayTool, "shelve-while-working", map[string]any{"overlay_id": names2.Handle, "reason": "wait"})
+	wantReject(t, err, "RESULT_CHANGES_NOT_ADMITTED")
 	_, err = e.merge.RejectOverlay(t.Context(), "coord", job2.ID, "discard")
 	wantReject(t, err, policycode.OverlayRejectWorkerWorking.String())
 }
@@ -443,6 +439,7 @@ func TestRejectionResetAndConcurrentIdleInstructions(t *testing.T) {
 	if !won {
 		t.Fatal("job 1 completion lost claim")
 	}
+	testutil.FailErr(t, "deliver job 1", e.queue.MarkOutcomeDelivered(t.Context(), job1.ID))
 	names1, _, err := e.records.NamesByJob(t.Context(), job1.ID)
 	testutil.FailErr(t, "names job 1", err)
 	_, _, err = e.invoke(t, "promote_overlay", "promote-r1", map[string]any{"overlay_id": names1.Handle})
@@ -465,6 +462,7 @@ func TestRejectionResetAndConcurrentIdleInstructions(t *testing.T) {
 	if !won {
 		t.Fatal("job 2 completion lost claim")
 	}
+	testutil.FailErr(t, "deliver job 2", e.queue.MarkOutcomeDelivered(t.Context(), job2.ID))
 
 	_, effects3, err := e.invoke(t, InstructWorkerTool, "instruct-r3", map[string]any{
 		"worker": "fixer", "instructions": "also add extra.go",
@@ -483,6 +481,7 @@ func TestRejectionResetAndConcurrentIdleInstructions(t *testing.T) {
 	if !won {
 		t.Fatal("job 3 completion lost claim")
 	}
+	testutil.FailErr(t, "deliver job 3", e.queue.MarkOutcomeDelivered(t.Context(), job3.ID))
 	names3, _, err := e.records.NamesByJob(t.Context(), job3.ID)
 	testutil.FailErr(t, "names job 3", err)
 
@@ -572,6 +571,7 @@ func TestPromotionRefreshFailureHoldAndClosedWorkerCallback(t *testing.T) {
 	if !won {
 		t.Fatal("complete lost claim")
 	}
+	testutil.FailErr(t, "deliver job 1", e.queue.MarkOutcomeDelivered(t.Context(), job1.ID))
 
 	// Inject workspace preparation failure during promote_overlay's idle refresh:
 	// promotion still commits landed files, surfaces Error, and next round retries preparation only.
@@ -640,7 +640,7 @@ func TestPromotionRefreshFailureHoldAndClosedWorkerCallback(t *testing.T) {
 	testutil.FailErr(t, "latest prep before", err)
 	_, refreshed, err := e.lanes.Lanes.RefreshIdle(t.Context(), workerlane.Request{
 		Actor: e.coord, Op: workerrecords.Op{ID: "late-prep"}, WorkerID: w.ID,
-		Facts: workerlane.Facts{Write: true, HasLane: true, LastChange: workerlane.ChangeLanded},
+		Facts: workerlane.Facts{Write: true, HasLane: true, LaneLanded: true},
 		Roots: e.roots, ActiveRootID: "root-id",
 	})
 	if err != nil || refreshed {
@@ -648,7 +648,7 @@ func TestPromotionRefreshFailureHoldAndClosedWorkerCallback(t *testing.T) {
 	}
 	_, admitErr := e.lanes.Lanes.Admit(t.Context(), workerlane.Request{
 		Actor: e.coord, Op: workerrecords.Op{ID: "late-admit"}, WorkerID: w.ID,
-		Facts: workerlane.Facts{Write: true, HasLane: true, LastChange: workerlane.ChangeLanded},
+		Facts: workerlane.Facts{Write: true, HasLane: true, LaneLanded: true},
 		Roots: e.roots, ActiveRootID: "root-id",
 	})
 	if !errors.Is(admitErr, workerlane.ErrClosed) {
@@ -776,7 +776,7 @@ func TestPreviewOverlayAdmitsPendingNoCheckpointAndRunningSuccessor(t *testing.T
 	t.Run("settled_pending_without_checkpoint", func(t *testing.T) {
 		e := newRaceQualificationEnv(t)
 		e.queue.Branches.SetWorkerLanes(nil)
-		e.queue.Branches.SetWorkerWorkspaceManager(earlierFormatBranches{e.workspaces.inner})
+		e.queue.Branches.SetWorkerWorkspaceManager(earlierFormatBranches{e.workspaces.Manager})
 		e.insertChildSession(t, "child-mat", "implementer")
 		_, eff, err := e.invoke(t, "task", "start-mat", map[string]any{
 			"name": "mat", "agent_type": "implementer", "scope": map[string]any{"mode": "write"},

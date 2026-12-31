@@ -41,7 +41,6 @@ func insertsWorkers(agent, scope string, names ...string) string {
 func (p *programHost) startsWorkers(t *testing.T, program string, request wire.CreateSessionRequest, rules string) *commandProgramSession {
 	t.Helper()
 	s := p.withClient(t, programModel(map[string]any{"command": program}), request, rules)
-<<<<<<< current
 	s.orientCoordinator(t, request)
 	return s
 }
@@ -49,9 +48,6 @@ func (p *programHost) startsWorkers(t *testing.T, program string, request wire.C
 func (s *commandProgramSession) orientCoordinator(t *testing.T, request wire.CreateSessionRequest) {
 	t.Helper()
 	testutil.FailErr(t, "set agent type", s.h.Sessions.Manager.Chats.SetAgentType(t.Context(), s.session, orchestration.ProfileCoordinator))
-=======
-	s.coordinates(t)
->>>>>>> source
 	// An Ask session has no workflow to hold a plan or an orientation.
 	if request.Mode == nil {
 		s.h.SeedProgress(t, t.Context(), s.session)
@@ -416,7 +412,6 @@ func (s *commandProgramSession) toolTextOf(t *testing.T, callID string) string {
 	return ""
 }
 
-<<<<<<< current
 func TestWorkerFocusApproval(t *testing.T) {
 	p := newProgramHost(t)
 	for _, route := range []string{"task", "row"} {
@@ -527,7 +522,8 @@ func TestWorkerFocusApproval(t *testing.T) {
 			})
 		}
 	}
-=======
+}
+
 // A command that has read records may still stop a worker or change how far it
 // runs ahead: neither value can carry what was read.
 func TestACommandReadsRecordsAndThenStopsAWorker(t *testing.T) {
@@ -566,5 +562,4 @@ for sql in (%q, %q):
 `, reads, bounds, stops)))
 		stopped(t, s, results[0].Content)
 	})
->>>>>>> source
 }

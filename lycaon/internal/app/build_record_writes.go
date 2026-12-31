@@ -1,25 +1,18 @@
 package app
 
 import (
-<<<<<<< current
-	"errors"
-	"maps"
 
-	"github.com/lycaon/lycaon/internal/catalogview"
-	"github.com/lycaon/lycaon/internal/recordcommits"
-	"github.com/lycaon/lycaon/internal/recordrelations"
-	"github.com/lycaon/lycaon/internal/toolcontract"
-=======
 	"context"
 	"errors"
-
+	"github.com/lycaon/lycaon/internal/catalogview"
 	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/planrows"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/progressclosure"
->>>>>>> source
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"maps"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -75,7 +68,6 @@ func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows) error {
 	return nil
 }
 
-<<<<<<< current
 // validateWorkerRowTask uses the session's task schema before policy reads
 // the arguments. The row alone may also set the worker's results bound.
 func validateWorkerRowTask(view *catalogview.View, args map[string]any) error {
@@ -97,7 +89,8 @@ func validateWorkerRowTask(view *catalogview.View, args map[string]any) error {
 		return reject
 	}
 	return nil
-=======
+}
+
 func planRowPreparer(tc tools.ToolContext) recordcommits.Preparer {
 	return planrows.Preparer{TurnID: tc.Turn.UserIntentID, ReportTurn: progress.OnReportTurn(tc.Turn.TurnSurfaceID)}
 }
@@ -114,5 +107,4 @@ func (b *serveBuilder) findingRowPreparer(tc tools.ToolContext) recordcommits.Pr
 			return err
 		},
 	}
->>>>>>> source
 }

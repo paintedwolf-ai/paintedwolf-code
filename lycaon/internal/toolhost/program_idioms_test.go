@@ -123,6 +123,13 @@ func TestComposedProgramIdiomsHaveExactBytesAndStatuses(t *testing.T) {
 	}
 }
 
+func TestCommandArrayAssignmentsSurviveTheHostEntry(t *testing.T) {
+	out := callComposedProgram(t, newComposedProgramFixture(t), `arr=(alpha "beta gamma" delta); arr[1]="BETA GAMMA"; echo "${arr[0]}:${arr[1]}:${#arr[@]}"`)
+	if out.State != "completed" || out.Status != 0 || out.Stdout != "alpha:BETA GAMMA:3\n" {
+		t.Fatalf("array assignment outcome = %+v", out)
+	}
+}
+
 func TestComposedProgramArrayOverflowRendersTypedRefusal(t *testing.T) {
 	f := newComposedProgramFixture(t)
 	outcome := callComposedProgram(t, f, `printf 'before\n'; a[9223372036854775807]=last; a+=(more); printf 'unreached\n'`)

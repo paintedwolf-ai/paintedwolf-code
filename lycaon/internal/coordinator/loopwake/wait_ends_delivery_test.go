@@ -1,7 +1,6 @@
 package loopwake
 
 import (
-	"context"
 	"errors"
 	"slices"
 	"testing"
@@ -13,19 +12,19 @@ import (
 func TestDeliverEndedWaitsRetainsUnsavedWaitsOnFailureWithoutDuplicatingFirst(t *testing.T) {
 	deliveries := &WaitDeliveries{}
 	sessionID := "session-wait-ends"
-	deliveries.rememberEndedWait(sessionID, awaitstore.Condition{Handle: "w1", Report: "first wait"})
-	deliveries.rememberEndedWait(sessionID, awaitstore.Condition{Handle: "w2", Report: "second wait"})
-	deliveries.rememberEndedWait(sessionID, awaitstore.Condition{Handle: "w3", Report: "third wait"})
+	deliveries.rememberEndedWait(sessionID, EndedWait{MessageID: "w1", Condition: awaitstore.Condition{Handle: "w1", Report: "first wait"}})
+	deliveries.rememberEndedWait(sessionID, EndedWait{MessageID: "w2", Condition: awaitstore.Condition{Handle: "w2", Report: "second wait"}})
+	deliveries.rememberEndedWait(sessionID, EndedWait{MessageID: "w3", Condition: awaitstore.Condition{Handle: "w3", Report: "third wait"}})
 
 	saveErr := errors.New("transcript append failed")
 	var saved []string
 	failSecond := true
-	err := deliveries.DeliverEndedWaits(t.Context(), sessionID, func(_ context.Context, ended awaitstore.Condition) error {
-		if failSecond && ended.Handle == "w2" {
+	err := deliveries.DeliverEndedWaits(t.Context(), sessionID, func(ended EndedWait) error {
+		if failSecond && ended.Condition.Handle == "w2" {
 			failSecond = false
 			return saveErr
 		}
-		saved = append(saved, ended.Handle)
+		saved = append(saved, ended.Condition.Handle)
 		return nil
 	})
 	if !errors.Is(err, saveErr) {
@@ -35,28 +34,29 @@ func TestDeliverEndedWaitsRetainsUnsavedWaitsOnFailureWithoutDuplicatingFirst(t 
 		t.Fatalf("saved after failure on second wait = %v, want [w1]", saved)
 	}
 
-	testutil.FailErr(t, "retry remaining ended waits", deliveries.DeliverEndedWaits(t.Context(), sessionID, func(_ context.Context, ended awaitstore.Condition) error {
-		saved = append(saved, ended.Handle)
+	testutil.FailErr(t, "retry remaining ended waits", deliveries.DeliverEndedWaits(t.Context(), sessionID, func(ended EndedWait) error {
+		saved = append(saved, ended.Condition.Handle)
 		return nil
 	}))
 	if !slices.Equal(saved, []string{"w1", "w2", "w3"}) {
 		t.Fatalf("saved after retry = %v, want [w1 w2 w3]", saved)
 	}
-	if remaining := deliveries.TakeEndedWaits(t.Context(), sessionID); len(remaining) != 0 {
-		t.Fatalf("remaining ended waits after full delivery = %v, want empty", remaining)
-	}
+	testutil.FailErr(t, "check drained waits", deliveries.DeliverEndedWaits(t.Context(), sessionID, func(ended EndedWait) error {
+		t.Fatalf("redelivered wait %s", ended.MessageID)
+		return nil
+	}))
 }
 
 func TestDeliverEndedWaitsDistinguishesIdenticalContentEntries(t *testing.T) {
 	deliveries := &WaitDeliveries{}
 	sessionID := "session-equal-waits"
 	identical := awaitstore.Condition{Kind: "process_exit", Handle: "proc-1", Report: "exited 0"}
-	deliveries.rememberEndedWait(sessionID, identical)
-	deliveries.rememberEndedWait(sessionID, identical)
+	deliveries.rememberEndedWait(sessionID, EndedWait{MessageID: "first", Condition: identical})
+	deliveries.rememberEndedWait(sessionID, EndedWait{MessageID: "second", Condition: identical})
 
 	saveErr := errors.New("transient save error on second identical wait")
 	delivered := 0
-	err := deliveries.DeliverEndedWaits(t.Context(), sessionID, func(_ context.Context, _ awaitstore.Condition) error {
+	err := deliveries.DeliverEndedWaits(t.Context(), sessionID, func(_ EndedWait) error {
 		delivered++
 		if delivered == 2 {
 			return saveErr
@@ -73,14 +73,15 @@ func TestDeliverEndedWaitsDistinguishesIdenticalContentEntries(t *testing.T) {
 	// Only the first identical entry was removed; the second remains queued and
 	// delivers cleanly on retry without duplicating the first.
 	retryDelivered := 0
-	testutil.FailErr(t, "retry second identical wait", deliveries.DeliverEndedWaits(t.Context(), sessionID, func(_ context.Context, _ awaitstore.Condition) error {
+	testutil.FailErr(t, "retry second identical wait", deliveries.DeliverEndedWaits(t.Context(), sessionID, func(_ EndedWait) error {
 		retryDelivered++
 		return nil
 	}))
 	if retryDelivered != 1 {
 		t.Fatalf("retry delivered count = %d, want 1", retryDelivered)
 	}
-	if remaining := deliveries.TakeEndedWaits(t.Context(), sessionID); len(remaining) != 0 {
-		t.Fatalf("remaining ended waits after retry = %v, want empty", remaining)
-	}
+	testutil.FailErr(t, "check drained waits", deliveries.DeliverEndedWaits(t.Context(), sessionID, func(ended EndedWait) error {
+		t.Fatalf("redelivered wait %s", ended.MessageID)
+		return nil
+	}))
 }

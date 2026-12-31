@@ -14,8 +14,7 @@ func TestCompletenessRulesValidateClosedReasons(t *testing.T) {
 		InventoryRevision: {ReasonInventoryRevisionMoved, ReasonSettling, ReasonWithheld, ReasonNotRetained, ReasonNotCompleted, ReasonNotStarted, ReasonBudget},
 	}
 	for _, rule := range completenessRules {
-		// Any read can run out of budget or meet a record that it cannot decode.
-		allowed := map[IncompleteReason]bool{ReasonBudget: true}
+		allowed := map[IncompleteReason]bool{}
 		for _, r := range want[rule] {
 			allowed[r] = true
 		}
@@ -26,6 +25,21 @@ func TestCompletenessRulesValidateClosedReasons(t *testing.T) {
 		}
 		if rule.Allows("invented_reason") {
 			t.Errorf("control failed: %s allowed unknown reason", rule)
+		}
+	}
+
+	// A mixed relation can report gaps by kind in addition to every gap its
+	// underlying reader could report before filtering.
+	for _, rel := range All() {
+		for _, reason := range want[rel.Completeness] {
+			gaps, err := validateIncomplete(rel, []Incomplete{{Reason: reason, Count: 1}})
+			if err != nil || len(gaps) != 1 || gaps[0].Reason != reason {
+				t.Errorf("%s lost its %s gap: %v, %v", rel.Name, reason, gaps, err)
+			}
+		}
+		_, err := validateIncomplete(rel, []Incomplete{{Reason: ReasonWithheldKind, Count: 1}})
+		if (err == nil) != (len(rel.Kinds()) > 1) {
+			t.Errorf("%s kinds %v: withheld kind returned %v", rel.Name, rel.Kinds(), err)
 		}
 	}
 
