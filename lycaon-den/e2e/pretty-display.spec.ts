@@ -683,3 +683,31 @@ modelIndependentWebE2e("lays out wide Python tool output in ChatContentPage with
   await expect(reader.locator(".den-files-editor__status-language")).toContainText("Python");
   await expect.poll(() => reader.locator(".pw-pretty-break").count()).toBeGreaterThan(0);
 });
+
+modelIndependentWebE2e("loads the default interface and mono fonts", async ({ page, request }) => {
+  await openProjectFilesFixture(page, request, {
+    prefix: "default-fonts",
+    name: "Default fonts",
+    seed: (root) => writeFileSync(path.join(root, "readme.txt"), "ok\n"),
+  });
+  const loaded = await page.evaluate(async () => {
+    await document.fonts.ready;
+    const style = getComputedStyle(document.documentElement);
+    const firstFamily = (stack: string) =>
+      stack.split(",")[0]?.trim().replace(/^["']|["']$/g, "") ?? "";
+    const ui = firstFamily(style.getPropertyValue("--den-font-ui"));
+    const mono = firstFamily(style.getPropertyValue("--den-font-mono"));
+    const uiFaces = ui ? await document.fonts.load(`16px "${ui}"`) : [];
+    const monoFaces = mono ? await document.fonts.load(`16px "${mono}"`) : [];
+    return {
+      ui,
+      mono,
+      uiLoaded: uiFaces.filter((face) => face.status === "loaded").length,
+      monoLoaded: monoFaces.filter((face) => face.status === "loaded").length,
+    };
+  });
+  expect(loaded.ui).not.toBe("");
+  expect(loaded.mono).not.toBe("");
+  expect(loaded.uiLoaded, `default UI font ${loaded.ui}`).toBeGreaterThan(0);
+  expect(loaded.monoLoaded, `default mono font ${loaded.mono}`).toBeGreaterThan(0);
+});
