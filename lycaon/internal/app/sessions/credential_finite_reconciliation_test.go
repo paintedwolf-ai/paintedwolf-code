@@ -709,6 +709,22 @@ func TestCredentialRootIdentityRevalidationAndConcurrentRootAddition(t *testing.
 		if !sawB {
 			t.Fatal("Await returned without harvesting newly added root B")
 		}
+
+		// Reverse membership check: detaching root B while root A remains stable
+		// must make Current report false until Await reconciles the removal.
+		_, err = files.db.ExecContext(t.Context(), `DELETE FROM project_roots WHERE id = 'r2'`)
+		testutil.FailErr(t, "detach root B", err)
+		curAfterDetach, err := files.Current(t.Context(), "proj-1")
+		testutil.FailErr(t, "current after detaching root B", err)
+		if curAfterDetach {
+			t.Fatal("Current returned true after admitted root B was detached from database")
+		}
+		testutil.FailErr(t, "await after detaching root B", awaitCredentials(t.Context(), files))
+		curSettled, err := files.Current(t.Context(), "proj-1")
+		testutil.FailErr(t, "current after reconciling root B detach", err)
+		if !curSettled {
+			t.Fatal("Current returned false after Await reconciled root B detach")
+		}
 	})
 
 	t.Run("first-admission-symlink-blocked-without-observing-target-then-admits-real-dir", func(t *testing.T) {

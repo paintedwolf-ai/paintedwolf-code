@@ -2072,3 +2072,30 @@ func TestOrphanRecoverySparesOwedDeliveryAndHostObligation(t *testing.T) {
 		}
 	})
 }
+
+func TestAppWiringHonorsHostTurnBlockerInRecovery(t *testing.T) {
+	h, _, sess, _ := setupClaimedRevisionFlow(t, "host-turn-blocker-wiring")
+	ctx := h.OwnerCtx(t, t.Context())
+
+	if h.Workflows.Manager.Children.HostTurnBlocked == nil {
+		t.Fatal("app wiring did not connect Children.HostTurnBlocked")
+	}
+	blocked, err := h.Workflows.Manager.Children.HostTurnBlocked(ctx, sess.ID)
+	testutil.FailErr(t, "HostTurnBlocked before failure", err)
+	if blocked {
+		t.Fatal("expected HostTurnBlocked=false before turn failure")
+	}
+
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	_, err = h.App.DB.ExecContext(ctx, `
+		INSERT INTO turns (id, session_id, project_id, origin, status, input_json, created_at, updated_at, progressed_at)
+		VALUES ('turn-failed-blocker', ?, ?, 'user', 'failed', '{}', ?, ?, ?)`,
+		sess.ID, sess.ProjectID, now, now, now)
+	testutil.FailErr(t, "seed failed turn blocker", err)
+
+	blocked, err = h.Workflows.Manager.Children.HostTurnBlocked(ctx, sess.ID)
+	testutil.FailErr(t, "HostTurnBlocked after failed turn", err)
+	if !blocked {
+		t.Fatal("app-wired Children.HostTurnBlocked did not report failed turn blocker")
+	}
+}
