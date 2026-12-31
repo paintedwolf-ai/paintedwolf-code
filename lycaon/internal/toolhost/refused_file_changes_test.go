@@ -197,6 +197,9 @@ func (a realEditorAdapterRefusal) ApplyAgentEdit(ctx context.Context, projectID 
 func (a realEditorAdapterRefusal) ApplyAgentEdits(context.Context, string, []tools.EditorDocumentEdit) ([]tools.EditorDocumentApplied, error) {
 	return nil, nil
 }
+func (a realEditorAdapterRefusal) DocumentRevisions(ctx context.Context, projectID string) (map[string]int64, error) {
+	return a.service.DocumentRevisions(ctx, projectID)
+}
 func (a realEditorAdapterRefusal) VisitUnsavedDocuments(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string, recursive bool, fn func(tools.EditorDocumentState) error) error {
 	return a.service.VisitUnsavedDocuments(ctx, projectID, branch, rootID, path, recursive, func(d editordoc.DocumentPathState) error {
 		return fn(tools.EditorDocumentState{
