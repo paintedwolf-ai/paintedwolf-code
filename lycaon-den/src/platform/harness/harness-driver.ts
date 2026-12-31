@@ -458,6 +458,29 @@ export function installHarnessDriver(): void {
         if (btn.getAttribute("aria-label") === "Send answer") return "ask-answer";
         return "prompt";
       };
+      const sendBeforeEdit = liveByTestid("composer-send");
+      if (sendBeforeEdit) {
+        const actionBeforeEdit = composerSendAction(sendBeforeEdit);
+        if (actionBeforeEdit !== "prompt") {
+          return {
+            ok: false,
+            phase: "preflight",
+            submitted: false,
+            composerAction: actionBeforeEdit,
+            error: `composer send is bound to ${actionBeforeEdit}`,
+            state: readState(),
+          };
+        }
+      } else if (liveByTestid("composer-approval-redirect")) {
+        return {
+          ok: false,
+          phase: "preflight",
+          submitted: false,
+          composerAction: "approval-reject",
+          error: "composer send is bound to approval-reject",
+          state: readState(),
+        };
+      }
       setNativeValue(composer, normalizedText);
       const sendReady = await waitUntil(
         () => {
@@ -533,14 +556,22 @@ export function installHarnessDriver(): void {
       }
       const { submissions } = capturePromptSubmissions(() => send.click());
       if (submissions.length === 0) {
-        return { ok: false, error: "prompt submission was not started", state: readState() };
+        return { ok: false, phase: "submission", submitted: false, error: "prompt submission was not started", state: readState() };
       }
       if (submissions.length > 1) {
-        return { ok: false, error: "ambiguous prompt submission", state: readState() };
+        return { ok: false, phase: "submission", submitted: true, uncertain: true, error: "ambiguous prompt submission", state: readState() };
       }
       const submission = submissions[0]!;
       if (submission.sessionId !== sessionId) {
-        return { ok: false, error: "prompt submission targeted another session", state: readState() };
+        return {
+          ok: false,
+          phase: "submission",
+          submitted: true,
+          uncertain: true,
+          operationId: submission.operationId,
+          error: "prompt submission targeted another session",
+          state: readState(),
+        };
       }
       const deadline = Date.now() + 5_000;
       const settledResult = await awaitBounded(submission.outcome, deadline);
@@ -581,6 +612,9 @@ export function installHarnessDriver(): void {
       if (settled.kind !== "accepted") {
         return {
           ok: false,
+          phase: "submission",
+          submitted: true,
+          uncertain: true,
           operationId: submission.operationId,
           error: settled.reason || "prompt submission was rejected",
           state: readState(),
@@ -593,6 +627,9 @@ export function installHarnessDriver(): void {
       ) {
         return {
           ok: false,
+          phase: "submission",
+          submitted: true,
+          uncertain: true,
           operationId: submission.operationId,
           error: "prompt submission identity mismatch",
           state: readState(),
