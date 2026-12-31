@@ -141,7 +141,7 @@ func fixtures() []fixture {
 	mcpSilent.Leased = true
 
 	ruleFires := baseFacts(StagePreSpawn)
-	ruleFires.UserRule = &UserRule{Category: "command", Pattern: "git push*", Subject: "git push --tags"}
+	ruleFires.UserRules = []UserRule{{Category: "command", Pattern: "git push*", Subject: "git push --tags"}}
 	ruleSilent := ruleFires
 	ruleSilent.Leased = true
 
