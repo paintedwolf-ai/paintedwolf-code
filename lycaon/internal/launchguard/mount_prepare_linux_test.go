@@ -156,5 +156,8 @@ func checkInitialMountPreparation(directory, uidText, gidText string) error {
 	if err := checkAttachmentRollbackOwnership(directory); err != nil {
 		return err
 	}
+	if err := checkInaccessibleChildBelowClosedParent(directory, generation, frame, origin); err != nil {
+		return err
+	}
 	return checkAdministrativePruning()
 }
