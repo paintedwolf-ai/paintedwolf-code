@@ -15,12 +15,15 @@ afterEach(() => {
 
 describe("search history storage resilience", () => {
   it("does not throw when localStorage is full on write", () => {
-    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    const setItem = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
       throw new DOMException("QuotaExceededError", "QuotaExceededError");
     });
 
     expect(() => recordRecentQuery("kind:code alpha", "proj-1")).not.toThrow();
     expect(() => recordRecentAction("search.open")).not.toThrow();
+    expect(setItem).toHaveBeenCalledTimes(2);
+    expect(listRecentQueries()).toEqual([]);
+    expect(listRecentActionIds()).toEqual([]);
   });
 
   it("drops invalid recent entries when reading from storage", () => {
