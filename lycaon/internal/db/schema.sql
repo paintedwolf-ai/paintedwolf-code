@@ -5806,7 +5806,7 @@ CREATE TABLE worker_rounds (
     -- Why a next round called for at settlement was not admitted; '' when none was refused.
     next_refused TEXT NOT NULL DEFAULT '' CHECK (next_refused IN ('',
         -- codegen:WorkerRoundNextRefused:start
-        'spend_limit', 'workflow_stopped', 'approval_withdrawn', 'results_waiting', 'result_unsealed', 'write_overlap'
+        'spend_limit', 'workflow_stopped', 'approval_withdrawn', 'results_waiting', 'result_unsealed', 'write_overlap', 'instructions_unreadable'
         -- codegen:WorkerRoundNextRefused:end
     )),
     PRIMARY KEY (worker_id, ordinal),

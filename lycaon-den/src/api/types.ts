@@ -13658,7 +13658,7 @@ export interface components {
          * @description Why a next round called for at settlement was not admitted.
          * @enum {string}
          */
-        WorkerRoundNextRefused: "spend_limit" | "workflow_stopped" | "approval_withdrawn" | "results_waiting" | "result_unsealed" | "write_overlap";
+        WorkerRoundNextRefused: "spend_limit" | "workflow_stopped" | "approval_withdrawn" | "results_waiting" | "result_unsealed" | "write_overlap" | "instructions_unreadable";
         /** @enum {string} */
         NavigationStatus: "pending" | "resolved" | "ambiguous" | "missing" | "unavailable";
         /**

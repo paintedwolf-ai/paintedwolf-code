@@ -3942,7 +3942,8 @@
         "approval_withdrawn",
         "results_waiting",
         "result_unsealed",
-        "write_overlap"
+        "write_overlap",
+        "instructions_unreadable"
       ]
     },
     "WorkerState": {

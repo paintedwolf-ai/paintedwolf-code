@@ -2952,13 +2952,6 @@ type WorkerJobs struct {
 	IsolatedWorkspace   int64          `json:"isolated_workspace"`
 }
 
-type WorkerKeptWorkspaces struct {
-	ID               string         `json:"id"`
-	WorkspaceRelpath sql.NullString `json:"workspace_relpath"`
-	Ordinal          sql.NullInt64  `json:"ordinal"`
-	WorkerID         sql.NullString `json:"worker_id"`
-}
-
 type WorkerMessageBlocks struct {
 	WorkerID        string `json:"worker_id"`
 	Seq             int64  `json:"seq"`

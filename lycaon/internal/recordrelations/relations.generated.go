@@ -1569,7 +1569,7 @@ func (r WorkerRoundsRow) validate() error {
 	if r.ReplyState != nil && !slices.Contains([]string{"waiting", "answered", "ended"}, string(*r.ReplyState)) {
 		return fmt.Errorf("record relation worker_rounds.reply_state: unlisted value %q", string(*r.ReplyState))
 	}
-	if r.NextRefused != nil && !slices.Contains([]string{"spend_limit", "workflow_stopped", "approval_withdrawn", "results_waiting", "result_unsealed", "write_overlap"}, string(*r.NextRefused)) {
+	if r.NextRefused != nil && !slices.Contains([]string{"spend_limit", "workflow_stopped", "approval_withdrawn", "results_waiting", "result_unsealed", "write_overlap", "instructions_unreadable"}, string(*r.NextRefused)) {
 		return fmt.Errorf("record relation worker_rounds.next_refused: unlisted value %q", string(*r.NextRefused))
 	}
 	return nil

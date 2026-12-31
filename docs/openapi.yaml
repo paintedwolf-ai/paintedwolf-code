@@ -35451,6 +35451,7 @@ components:
         - results_waiting
         - result_unsealed
         - write_overlap
+        - instructions_unreadable
     NavigationStatus:
       type: string
       enum:

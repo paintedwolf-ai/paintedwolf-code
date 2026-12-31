@@ -561,34 +561,14 @@ func (q *Queries) GetLatestSettledWorkerResultRound(ctx context.Context, workerI
 
 const getLatestWorkerRound = `-- name: GetLatestWorkerRound :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
-       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, start_checkpoint_id, legacy_folder_holders, brief,
+       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, start_checkpoint_id, preparation_generation, legacy_folder_holders, brief,
        started_by, next_round, next_refused
 FROM worker_rounds WHERE worker_id = ? ORDER BY ordinal DESC LIMIT 1
 `
 
-type GetLatestWorkerRoundRow struct {
-	WorkerID            string         `json:"worker_id"`
-	Ordinal             int64          `json:"ordinal"`
-	JobID               string         `json:"job_id"`
-	InstructionFirstSeq sql.NullInt64  `json:"instruction_first_seq"`
-	InstructionLastSeq  sql.NullInt64  `json:"instruction_last_seq"`
-	ExecutionTarget     string         `json:"execution_target"`
-	ReviewSubjectJson   string         `json:"review_subject_json"`
-	OperationID         string         `json:"operation_id"`
-	CreatedAt           string         `json:"created_at"`
-	SettledAt           sql.NullString `json:"settled_at"`
-	CheckpointID        sql.NullString `json:"checkpoint_id"`
-	StartCheckpointID   sql.NullString `json:"start_checkpoint_id"`
-	LegacyFolderHolders sql.NullInt64  `json:"legacy_folder_holders"`
-	Brief               string         `json:"brief"`
-	StartedBy           string         `json:"started_by"`
-	NextRound           sql.NullInt64  `json:"next_round"`
-	NextRefused         string         `json:"next_refused"`
-}
-
-func (q *Queries) GetLatestWorkerRound(ctx context.Context, workerID string) (GetLatestWorkerRoundRow, error) {
+func (q *Queries) GetLatestWorkerRound(ctx context.Context, workerID string) (WorkerRounds, error) {
 	row := q.db.QueryRowContext(ctx, getLatestWorkerRound, workerID)
-	var i GetLatestWorkerRoundRow
+	var i WorkerRounds
 	err := row.Scan(
 		&i.WorkerID,
 		&i.Ordinal,
@@ -602,6 +582,7 @@ func (q *Queries) GetLatestWorkerRound(ctx context.Context, workerID string) (Ge
 		&i.SettledAt,
 		&i.CheckpointID,
 		&i.StartCheckpointID,
+		&i.PreparationGeneration,
 		&i.LegacyFolderHolders,
 		&i.Brief,
 		&i.StartedBy,
@@ -3032,24 +3013,6 @@ func (q *Queries) ResolveHistoryWorkerID(ctx context.Context, arg ResolveHistory
 	var id string
 	err := row.Scan(&id)
 	return id, err
-}
-
-const setSettledWorkerRoundCheckpoint = `-- name: SetSettledWorkerRoundCheckpoint :execrows
-UPDATE worker_rounds SET checkpoint_id = CAST(?1 AS TEXT)
-WHERE job_id = ?2 AND settled_at IS NOT NULL AND checkpoint_id = ''
-`
-
-type SetSettledWorkerRoundCheckpointParams struct {
-	CheckpointID string `json:"checkpoint_id"`
-	JobID        string `json:"job_id"`
-}
-
-func (q *Queries) SetSettledWorkerRoundCheckpoint(ctx context.Context, arg SetSettledWorkerRoundCheckpointParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, setSettledWorkerRoundCheckpoint, arg.CheckpointID, arg.JobID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
 }
 
 const setWorkerResultChangeState = `-- name: SetWorkerResultChangeState :execrows
