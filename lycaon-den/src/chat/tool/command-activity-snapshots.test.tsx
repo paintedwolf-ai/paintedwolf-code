@@ -137,7 +137,7 @@ it("refreshes on revision or client change, retries after failure, and evicts be
   return <span>{s(failEntry.part)?.activities === undefined ? "err" : "ok"}</span>;
  });
  await waitFor(() => expect(vi.mocked(firstClient.getCommandProgramReceipt)).toHaveBeenCalledTimes(1));
- expect(failView.container.textContent).toBe("err");
+ await waitFor(() => expect(failView.container.textContent).toBe("err"));
  failView.unmount();
 
  const retryView = render(() => {

@@ -345,11 +345,15 @@ describe("ChatView composer", () => {
       status: "pending",
       tool_approval: toolApprovalFixture({ tool: "request_tools", title: "Approve request_tools", command: "mkdir" }),
     }]);
-    await sendDraft(composer(), "Keep this guidance on failure");
-    expect(resolveCheckpoint).toHaveBeenCalledWith(SESSION, "cp-fail", expect.objectContaining({
-      action: "reject",
-      guidance: "Keep this guidance on failure",
-    }));
+    typeDraft(composer(), "Keep this guidance on failure");
+    pressComposerKey(composer(), { key: "Enter", code: "Enter" });
+    await waitFor(() =>
+      expect(resolveCheckpoint).toHaveBeenCalledWith(SESSION, "cp-fail", expect.objectContaining({
+        action: "reject",
+        guidance: "Keep this guidance on failure",
+      })),
+    );
+    await Promise.resolve();
     expect(onSend).not.toHaveBeenCalled();
     expect(composer().value).toBe("Keep this guidance on failure");
   });

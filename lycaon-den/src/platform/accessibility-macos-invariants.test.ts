@@ -76,8 +76,9 @@ describe("macOS a11y root + rem type scale", () => {
 
 function cssRuleBodiesFor(css: string, selector: RegExp): string[] {
   const bodies: string[] = [];
+  const stripped = css.replace(/\/\*[\s\S]*?\*\//g, "");
   const blockRe = /([^{}]+)\{([^{}]*)\}/g;
-  for (const match of css.matchAll(blockRe)) {
+  for (const match of stripped.matchAll(blockRe)) {
     const sel = match[1]?.trim() ?? "";
     const body = match[2] ?? "";
     if (selector.test(sel)) bodies.push(body);
@@ -87,7 +88,7 @@ function cssRuleBodiesFor(css: string, selector: RegExp): string[] {
 
 describe("macOS a11y transcript + live regions", () => {
   it("keeps transcript prose selectable (not user-select:none)", () => {
-    const bubbles = read("global-components.css");
+    const bubbles = read("styling/chrome/transcript.css");
     const md = read("markdown.css");
     const citations = read("citation-utilities.css");
     const expectSelectable = (css: string, sel: RegExp) => {
@@ -112,10 +113,10 @@ describe("macOS a11y modal handling", () => {
       join(denSrc, dir),
       (p) => p.endsWith(".tsx") && !p.includes(".test."),
     ))
-      .filter((p) => readRepo(p).includes('class="den-dialog-backdrop'))
+      .filter((p) => /class="den-dialog-backdrop(?=["\s])/.test(readRepo(p)))
       .filter((p) => {
         const body = readRepo(p);
-        const backdropCount = (body.match(/class="den-dialog-backdrop/g) ?? []).length;
+        const backdropCount = (body.match(/class="den-dialog-backdrop(?=["\s])/g) ?? []).length;
         const modalCount = (body.match(/aria-modal="true"/g) ?? []).length;
         const trapCount = (body.match(/create(?:Modal|OverlayScope)FocusTrap\(/g) ?? []).length;
         return modalCount < backdropCount || trapCount < backdropCount;

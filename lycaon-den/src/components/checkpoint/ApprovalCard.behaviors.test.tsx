@@ -623,7 +623,7 @@ describe("held release", () => {
     ));
     const notice = view.getByTestId("approval-held-release");
     expect(notice.textContent).toContain("Deploy key");
-    expect(notice.textContent).toContain("Local file: .env");
+    expect(notice.textContent).toContain("Anything that can read this project's files can read it.");
     const primary = view.getByTestId("approval-approve-primary") as HTMLButtonElement;
     expect(primary.disabled).toBe(true);
     fireEvent.click(primary);
