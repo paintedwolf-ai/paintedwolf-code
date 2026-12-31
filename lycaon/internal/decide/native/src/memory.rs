@@ -37,6 +37,9 @@ impl Limits {
     pub(crate) fn finish(self) -> Result<()> {
         #[cfg(feature = "mlx")]
         {
+            if self.peak != 0 {
+                crate::mlx::release_finished_work()?;
+            }
             self.finish_with(
                 mlx_rs::memory::peak_memory,
                 mlx_rs::memory::active_memory,
