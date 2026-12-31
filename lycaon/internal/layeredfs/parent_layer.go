@@ -146,17 +146,15 @@ func LookupParents(layers []ParentLayer, qpath QualifiedPath) (ParentEntry, Pare
 		if err != nil {
 			return ParentEntry{}, nil, false, err
 		}
-		if ok && entry.Synthetic {
-			if impliedBy == nil {
-				implied, impliedBy = entry, layer
-			}
-			continue
+		if entry.Synthetic && impliedBy == nil {
+			implied, impliedBy = entry, layer
 		}
-		if !ok {
-			if ok, err = closesFolder(layer, above); err != nil {
+		if !ok || entry.Synthetic {
+			closed, err := closesFolder(layer, above)
+			if err != nil {
 				return ParentEntry{}, nil, false, err
 			}
-			if !ok {
+			if !closed {
 				continue
 			}
 			entry = ParentEntry{Kind: EntryAbsent}
