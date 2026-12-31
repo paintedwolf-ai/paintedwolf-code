@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -235,6 +236,27 @@ func startImmediateExitCoreProcess(t *testing.T, mode string) *process {
 	return p
 }
 
+type closeSignaledStdin struct {
+	writeNum int
+	onBody   func()
+	closed   chan struct{}
+	once     sync.Once
+}
+
+func (s *closeSignaledStdin) Write(p []byte) (int, error) {
+	s.writeNum++
+	if s.writeNum == 2 {
+		s.onBody()
+		<-s.closed
+	}
+	return len(p), nil
+}
+
+func (s *closeSignaledStdin) Close() error {
+	s.once.Do(func() { close(s.closed) })
+	return nil
+}
+
 func TestExchangeReceivesFinalAnswerBeforeImmediateExit(t *testing.T) {
 	t.Run("answer then exit delivers frame", func(t *testing.T) {
 		p := startImmediateExitCoreProcess(t, "answer_then_exit")
@@ -245,11 +267,48 @@ func TestExchangeReceivesFinalAnswerBeforeImmediateExit(t *testing.T) {
 			t.Fatalf("resp = %q, want {\"ok\":true}", resp)
 		}
 	})
+	t.Run("done racing with write drains buffered answer", func(t *testing.T) {
+		var p *process
+		stdin := &closeSignaledStdin{
+			closed: make(chan struct{}),
+			onBody: func() {
+				p.frames <- []byte(`{"ok":true}`)
+				close(p.done)
+			},
+		}
+		p = &process{
+			stdin:    stdin,
+			frames:   make(chan []byte, 1),
+			done:     make(chan struct{}),
+			stopping: make(chan struct{}),
+			exitErr:  ErrExited,
+		}
+		resp, err := p.exchange(t.Context(), []byte(`{"op":"ping"}`))
+		testutil.FailErr(t, "exchange when done closes during write", err)
+		if string(resp) != `{"ok":true}` {
+			t.Fatalf("resp = %q, want {\"ok\":true}", resp)
+		}
+	})
+	t.Run("receive drains buffered answer after done closes", func(t *testing.T) {
+		for i := range 64 {
+			p := &process{
+				frames:  make(chan []byte, 1),
+				done:    make(chan struct{}),
+				exitErr: ErrExited,
+			}
+			p.frames <- []byte(`{"ok":true}`)
+			close(p.done)
+			resp, err := p.receive(t.Context())
+			if err != nil || string(resp) != `{"ok":true}` {
+				t.Fatalf("iter %d: receive after done = (%q, %v), want ({\"ok\":true}, nil)", i, resp, err)
+			}
+		}
+	})
 	t.Run("exit without answer returns error", func(t *testing.T) {
 		p := startImmediateExitCoreProcess(t, "exit_without_answer")
 		t.Cleanup(func() { p.stop(0) })
-		if resp, err := p.exchange(t.Context(), []byte(`{"op":"ping"}`)); err == nil {
-			t.Fatalf("exchange with exit without answer succeeded with %q, want error", resp)
+		if resp, err := p.exchange(t.Context(), []byte(`{"op":"ping"}`)); !errors.Is(err, ErrExited) {
+			t.Fatalf("exchange with exit without answer = (%q, %v), want ErrExited", resp, err)
 		}
 	})
 }
