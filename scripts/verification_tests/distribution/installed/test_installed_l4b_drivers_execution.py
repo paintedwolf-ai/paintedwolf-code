@@ -93,12 +93,21 @@ class InstalledL4bDriversTests(unittest.TestCase):
             with self.assertRaisesRegex(CaseFailed, 'separate'):
                 browser_capture.capture_result(both_saved, dest, digest, len(payload))
 
+    @staticmethod
+    def _valid_png(size: tuple[int, int]) -> bytes:
+        import struct
+        import zlib
+        width, height = size
+        def chunk(tag: bytes, data: bytes) -> bytes:
+            return struct.pack('!I', len(data)) + tag + data + struct.pack('!I', zlib.crc32(tag + data) & 0xffffffff)
+        ihdr = struct.pack('!IIBBBBB', width, height, 8, 2, 0, 0, 0)
+        raw = b'\x00' * (height * (1 + width * 3))
+        return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', ihdr) + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b'')
+
     def _drive_capture_and_download(self, save, stray=False, extra=False):
         """Run capture_and_download against a fake desktop that saves like the product."""
         import hashlib
-        import struct
-        expected_png = (b'\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR'
-                        + struct.pack('!II', *browser_capture.RASTER_SIZE) + bytes(9))
+        expected_png = self._valid_png(browser_capture.RASTER_SIZE)
         provider = SimpleNamespace(images=[expected_png])
         provider_cm = MagicMock()
         provider_cm.__enter__.return_value = provider
@@ -108,6 +117,7 @@ class InstalledL4bDriversTests(unittest.TestCase):
         class FakeTurn:
             def __init__(self, app_, provider_, project, *, vision):
                 self.app, self.project, self.observations = app_, Path(project), {'vision': vision}
+                self.session_id = '00000000-0000-4000-8000-000000000001'
 
             def __enter__(self):
                 return self
@@ -138,6 +148,7 @@ class InstalledL4bDriversTests(unittest.TestCase):
                 patch.object(browser_capture, 'InstalledApp', return_value=app), \
                 patch.object(browser_capture, 'interactive_window', return_value={'id': 1}), \
                 patch.object(browser_capture, 'GuiToolTurn', FakeTurn), \
+                patch.object(browser_capture, 'fixture_call_ids', side_effect=[{'denied'}, {'chosen'}]), \
                 patch.object(browser_capture, 'scan_roots', side_effect=lambda project: [str(project)]):
             result = browser_capture.capture_and_download({'artifact': 'deb'})
         calls = gui.call_args.args[0]
@@ -235,9 +246,10 @@ class InstalledL4bDriversTests(unittest.TestCase):
     def test_installed_browser_capture_requires_emitted_raster_at_the_expected_size(self):
         import struct
         png_header = b'\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR'
-        small = png_header + struct.pack('!II', 16, 16) + bytes(9)
-        expected = png_header + struct.pack('!II', *browser_capture.RASTER_SIZE) + bytes(9)
-        provider = SimpleNamespace(images=[small])
+        header_only = png_header + struct.pack('!II', *browser_capture.RASTER_SIZE) + bytes(9)
+        small = self._valid_png((16, 16))
+        expected = self._valid_png(browser_capture.RASTER_SIZE)
+        provider = SimpleNamespace(images=[small, header_only])
         turn = MagicMock()
         with patch.object(browser_capture.time, 'monotonic', side_effect=[0, 1, 11]), \
                 patch.object(browser_capture.time, 'sleep'):

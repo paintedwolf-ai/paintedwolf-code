@@ -41,7 +41,7 @@ def first_credential_turn(app, provider):
         turn = credential_turn(app, provider, provider_id)
         return {'provider_label': label, 'provider_id': provider_id, 'model_selection': selection,
                 'engine_pid': app.observations['engine_identity']['pid'], 'turn': turn}
-    except Exception:
+    except BaseException:
         remove_provider_via_ui(app, label)
         raise
 

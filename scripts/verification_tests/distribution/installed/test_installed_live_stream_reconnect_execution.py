@@ -97,6 +97,7 @@ class LiveStreamReconnectTests(unittest.TestCase):
                 provider.first_flushed.set()
                 provider.second_flushed.set()
                 with patch.object(reconnect, 'DesktopUI'), patch.object(reconnect, 'current_project'), \
+                        patch.object(reconnect, 'wait_visible_markers', return_value={'first_marker_count': 1, 'second_marker_count': 1, 'ordered': True}), \
                         patch.object(reconnect, 'wait_closed_stream', return_value={'duration_us': 1000}) as span, patch.object(reconnect, 'GuiToolTurn') as adapter, \
                         patch.object(reconnect, 'sessions_for_project', return_value=[{'id': 's', 'status': status}]):
                     adapter.return_value.open_project.return_value = other

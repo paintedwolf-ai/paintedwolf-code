@@ -96,9 +96,9 @@ def restart_and_reconnect_protected_gui(binding: dict) -> tuple[str, dict, dict]
                         project_id = turn.observations['project_id']
                         session_id = turn.session_id
                         settled_idle, _ = profile_observer.wait_session_idle(app1, project_id, session_id)
-                    streams1 = app1.streams()
             finally:
                 app1.stop()
+            streams1 = app1.streams()
 
         turn_ok = (len(results) == 1 and results[0].get('tool') == 'command'
                    and results[0].get('outcome') == 'completed' and bool(results[0].get('message_id'))
@@ -120,9 +120,9 @@ def restart_and_reconnect_protected_gui(binding: dict) -> tuple[str, dict, dict]
                 session_retained = any(row.get('id') == session_id for row in restored_sessions)
                 transcript_retained = (session_retained and turn_ok
                                        and invocations(app2, session_id, ['command']) == results)
-                streams2 = app2.streams()
         finally:
             app2.stop()
+        streams2 = app2.streams()
 
     process_restarted = (
         h1.get('status') == 200 and h2.get('status') == 200

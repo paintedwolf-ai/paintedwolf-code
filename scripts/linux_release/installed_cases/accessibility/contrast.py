@@ -195,10 +195,14 @@ def measure_surface_contrast(
             "contrast_ratio": ratio,
             "wcag_aa_pass": ratio >= required,
         })
-    if not measured:
+    unmeasured_count = len(text_samples) - len(measured)
+    aa_fail_count = sum(1 for m in measured if not m["wcag_aa_pass"])
+    if unmeasured_count > 0 and aa_fail_count == 0:
         refusal = CaseUnavailable("contrast-background-measurement-unavailable")
         refusal.observations = {
             "text_sample_count": len(text_samples),
+            "measured_count": len(measured),
+            "unmeasured_count": unmeasured_count,
             "screenshot_captured": frame is not None,
             **diag,
         }
@@ -207,12 +211,13 @@ def measure_surface_contrast(
     return {
         "text_sample_count": len(text_samples),
         "measured_count": len(measured),
+        "unmeasured_count": unmeasured_count,
         "background_sources": sorted(sources),
         "min_contrast": min(ratios),
         "median_contrast": round(statistics.median(ratios), 2),
         "max_contrast": max(ratios),
         "aa_pass_count": sum(1 for m in measured if m["wcag_aa_pass"]),
-        "aa_fail_count": sum(1 for m in measured if not m["wcag_aa_pass"]),
+        "aa_fail_count": aa_fail_count,
         "samples": measured[:8],
     }
 
@@ -259,6 +264,7 @@ def _run_contrast_phase(binding: dict, session: dict, recoveries: list[dict]) ->
     from ..desktop_a11y_media import wait_for_portal_boolean
 
     original_hc = a11y._gsettings_get(session, "org.gnome.desktop.a11y.interface", "high-contrast")
+    primary_error: BaseException | None = None
     try:
         _set_high_contrast(session, binding, "false", recoveries)
         portal_default = wait_for_portal_boolean(
@@ -288,11 +294,36 @@ def _run_contrast_phase(binding: dict, session: dict, recoveries: list[dict]) ->
                     high_contrast = measure_surface_contrast(ui, app_hc.observations.get("session", session))
         finally:
             app_hc.stop()
+    except BaseException as error:
+        primary_error = error
+        raise
     finally:
+        restore_failure: dict | None = None
         try:
             _set_high_contrast(session, binding, original_hc, recoveries)
-        except CaseUnavailable:
-            pass
+            restored_hc = a11y._gsettings_get(session, "org.gnome.desktop.a11y.interface", "high-contrast")
+            if restored_hc != original_hc:
+                restore_failure = {
+                    "setting": "high-contrast",
+                    "expected": original_hc,
+                    "observed": restored_hc,
+                }
+        except CaseUnavailable as error:
+            restore_failure = {
+                "setting": "high-contrast",
+                "expected": original_hc,
+                "error": str(error),
+            }
+        if restore_failure is not None:
+            if primary_error is not None:
+                primary_error.observations = {
+                    **getattr(primary_error, "observations", {}),
+                    "contrast_restore_failed": restore_failure,
+                }
+            else:
+                failure = CaseFailed("contrast-setting-restore-failed")
+                failure.observations = {"contrast_restore_failed": restore_failure}
+                raise failure
 
     if default_contrast["aa_fail_count"] or high_contrast["aa_fail_count"]:
         reason = "default-contrast-wcag-threshold-not-met" if default_contrast["aa_fail_count"] else "high-contrast-wcag-threshold-not-met"

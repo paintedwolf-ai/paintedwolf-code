@@ -67,16 +67,22 @@ def observe(variant: dict, selected_snapshot: dict, observations: dict, binding:
             raise ValueError('actual installed package snapshot differs from the independently selected plan')
     if variant['display']['xwayland'] == 'disabled' or variant['display']['clipboard_manager'] == 'absent':
         raise CaseUnavailable('actual-xwayland-and-clipboard-absence-observer-required')
-    session = observations['session']
-    if session.get('Desktop', '').casefold() in support()['desktops']['Plasma']['session_ids']:
-        from .plasma import observe as plasma_monitors
-        monitors = plasma_monitors(session)
-    else:
-        monitors = gnome_monitors(session)
+    monitors = observe_monitors(observations['session'])
     if monitors['scales_percent'] != sorted(variant['scales_percent']):
         raise ValueError('actual logical monitor scales differ from the selected qualification variant')
     return ObservedVariant(format_version=1, variant=variant, snapshot=selected_snapshot,
                            monitors=monitors, factory=factory)
+
+
+def is_plasma_session(session: dict) -> bool:
+    return session.get('Desktop', '').casefold() in support()['desktops']['Plasma']['session_ids']
+
+
+def observe_monitors(session: dict) -> dict:
+    if is_plasma_session(session):
+        from .plasma import observe as plasma_monitors
+        return plasma_monitors(session)
+    return gnome_monitors(session)
 
 
 def gnome_monitors(session: dict) -> dict:

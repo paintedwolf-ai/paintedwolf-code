@@ -6,7 +6,7 @@ import os
 from ..installed_cases.products import require_owned_guest
 from ..installed_cases.records import CaseUnavailable
 from .environment import query
-from .variants import gnome_monitors
+from .variants import gnome_monitors, is_plasma_session, observe_monitors
 
 
 def configuration(state: dict, percentages: list[int]) -> list[str]:
@@ -50,6 +50,11 @@ def configuration(state: dict, percentages: list[int]) -> list[str]:
 
 def prepare(binding: dict, session: dict, percentages: list[int]) -> dict:
     require_owned_guest(binding)
+    if is_plasma_session(session):
+        before = observe_monitors(session)
+        if before['scales_percent'] == sorted(percentages):
+            return {'changed': False, 'before': before, 'after': before}
+        raise CaseUnavailable('plasma-monitor-reconfiguration-unavailable')
     before = gnome_monitors(session)
     if before['scales_percent'] == sorted(percentages):
         return {'changed': False, 'before': before, 'after': before}
