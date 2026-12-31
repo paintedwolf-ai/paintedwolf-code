@@ -10,7 +10,7 @@ import { TRANSCRIPT_ITEM_KIND_META, isTranscriptItemKind, type TranscriptItemKin
 import { ledgerStateIsAbsent } from "../lib/ledger-display.ts";
 import { liveScanWantsListRefresh, scansWantLiveRefresh } from "../lib/scan-display.ts";
 import { SEARCH_HIT_KIND_META, normalizeSearchHitKind } from "../search/search-result-types.ts";
-import { DEVICE_TO_MIRROR_SECTION, isProjectSettingsMirrorSection } from "../settings/security/project-settings-overlay-copy.ts";
+import { DEVICE_TO_MIRROR_SECTION, MIRROR_TO_DEVICE_SECTION, isProjectSettingsMirrorSection } from "../settings/security/project-settings-overlay-copy.ts";
 import { isStandingWatchAlertPaused } from "../watches/watches-store.ts";
 import { canArmCatalogWorkflow } from "../workflow/workflows-drawer-model.ts";
 
@@ -34,19 +34,32 @@ describe("generated vocabulary groupings", () => {
   });
 
   it("aligns Den consumer predicates with declared vocabulary properties", () => {
-    for (const state of Object.keys(vocab.PROGRESS_STATE_GROUPS)) {
-      expect(isTerminalProgressStep(state)).toBe(vocab.isProgressStateTerminal(state));
+    for (const [state, groups] of Object.entries(vocab.PROGRESS_STATE_GROUPS)) {
+      const wantTerminal = (groups as readonly string[]).includes("terminal");
+      expect(vocab.isProgressStateTerminal(state)).toBe(wantTerminal);
+      expect(isTerminalProgressStep(state)).toBe(wantTerminal);
     }
-    for (const status of Object.keys(vocab.WORKER_STATUS_GROUPS) as (keyof typeof vocab.WORKER_STATUS_GROUPS)[]) {
-      expect(isWorkerTaskActive(status)).toBe(vocab.isWorkerStatusExecuting(status));
-      expect(canCancelWorker({ status } as WorkerTask)).toBe(!vocab.isWorkerStatusTerminal(status));
+    for (const [status, groups] of Object.entries(vocab.WORKER_STATUS_GROUPS)) {
+      const wantExecuting = (groups as readonly string[]).includes("executing");
+      const wantTerminal = (groups as readonly string[]).includes("terminal");
+      expect(vocab.isWorkerStatusExecuting(status)).toBe(wantExecuting);
+      expect(vocab.isWorkerStatusTerminal(status)).toBe(wantTerminal);
+      expect(isWorkerTaskActive(status as keyof typeof vocab.WORKER_STATUS_GROUPS)).toBe(wantExecuting);
+      expect(canCancelWorker({ status } as WorkerTask)).toBe(!wantTerminal);
     }
+    expect(vocab.isWorkerStatusExecuting("running")).toBe(true);
+    expect(vocab.isWorkerStatusExecuting("completed")).toBe(false);
+    expect(vocab.isWorkerStatusExecuting("__unknown_status__")).toBe(false);
     expect(canCancelWorker({ status: "__unknown_status__" } as unknown as WorkerTask)).toBe(false);
-    for (const state of Object.keys(vocab.FINDING_LEDGER_STATE_GROUPS) as (keyof typeof vocab.FINDING_LEDGER_STATE_GROUPS)[]) {
-      expect(ledgerStateIsAbsent(state)).toBe(vocab.isFindingLedgerStateAbsent(state));
+    for (const [state, groups] of Object.entries(vocab.FINDING_LEDGER_STATE_GROUPS)) {
+      const wantAbsent = (groups as readonly string[]).includes("absent");
+      expect(vocab.isFindingLedgerStateAbsent(state)).toBe(wantAbsent);
+      expect(ledgerStateIsAbsent(state as keyof typeof vocab.FINDING_LEDGER_STATE_GROUPS)).toBe(wantAbsent);
     }
-    for (const status of Object.keys(vocab.WORKFLOW_RUN_STATUS_GROUPS) as (keyof typeof vocab.WORKFLOW_RUN_STATUS_GROUPS)[]) {
-      expect(canArmCatalogWorkflow({ status } as WorkflowRun)).toBe(vocab.isWorkflowRunStatusTerminal(status));
+    for (const [status, groups] of Object.entries(vocab.WORKFLOW_RUN_STATUS_GROUPS)) {
+      const wantTerminal = (groups as readonly string[]).includes("terminal");
+      expect(vocab.isWorkflowRunStatusTerminal(status)).toBe(wantTerminal);
+      expect(canArmCatalogWorkflow({ status } as WorkflowRun)).toBe(wantTerminal);
     }
 
     for (const status of Object.keys(vocab.CHECKPOINT_STATUS_GROUPS) as (keyof typeof vocab.CHECKPOINT_STATUS_GROUPS)[]) {
@@ -88,10 +101,18 @@ describe("generated vocabulary groupings", () => {
       expect(liveScanWantsListRefresh(false, false, status)).toBe(true);
     }
 
-    for (const section of Object.values(DEVICE_TO_MIRROR_SECTION)) {
-      expect(isProjectSettingsMirrorSection(section)).toBe(true);
+    expect(DEVICE_TO_MIRROR_SECTION).toEqual({
+      providers: "providers",
+      approvals: "approvals",
+      mcp: "mcp",
+      scanners: "scanners",
+    });
+    for (const [deviceSection, mirrorSection] of Object.entries(DEVICE_TO_MIRROR_SECTION)) {
+      expect(isProjectSettingsMirrorSection(mirrorSection)).toBe(true);
+      expect(MIRROR_TO_DEVICE_SECTION[mirrorSection]).toBe(deviceSection);
     }
     expect(isProjectSettingsMirrorSection("__unknown_section__")).toBe(false);
+    expect(isProjectSettingsMirrorSection("constructor")).toBe(false);
 
     expect(isStandingWatchAlertPaused({ state: "paused", state_reason: "consecutive_failures" })).toBe(true);
     expect(isStandingWatchAlertPaused({ state: "paused", state_reason: "target_unavailable" })).toBe(true);
