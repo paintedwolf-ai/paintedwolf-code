@@ -1224,22 +1224,22 @@ func TestEvidenceLedgerStore_CustodySeqWorkBoundAndDurabilitySemantics(t *testin
 	}
 }
 
-// Paths owned by a root other than the record's primary root survive the v=1
-// payload, so a multi-root record keeps each path's folder after reload.
+// The folders a path was seen in survive the v=1 payload, so a multi-root record
+// keeps them after reload.
 func TestStoredLineRangesPayloadRoundTripsPathRoots(t *testing.T) {
 	rec := evidence.Record{Kind: "read", Path: "a.txt", RootID: "root-a"}
 	evidence.ApplyRecordAux(&rec, evidence.RecordAux{
 		PathsTouched: []string{"a.txt", "b.txt"},
-		PathRoots:    map[string]string{"b.txt": "root-b"},
+		PathRoots:    map[string][]string{"b.txt": {"root-a", "root-b"}},
 	})
 	raw, err := evidenceLineRanges(rec).encode()
 	testutil.FailErr(t, "marshal rooted record", err)
-	if !strings.Contains(raw, `"v":1`) || !strings.Contains(raw, `"path_roots":{"b.txt":"root-b"}`) {
+	if !strings.Contains(raw, `"v":1`) || !strings.Contains(raw, `"path_roots":{"b.txt":["root-a","root-b"]}`) {
 		t.Fatalf("rooted record payload = %s, want v=1 with path_roots", raw)
 	}
 	var decoded evidence.Record
 	testutil.FailErr(t, "unmarshal rooted record", unmarshalEvidenceLineRanges(raw, &decoded))
-	if got := evidence.CloneRecordForStore(decoded).PathRoots; len(got) != 1 || got["b.txt"] != "root-b" {
-		t.Fatalf("decoded path roots = %v, want b.txt -> root-b", got)
+	if got := evidence.CloneRecordForStore(decoded).PathRoots; len(got) != 1 || !slices.Equal(got["b.txt"], []string{"root-a", "root-b"}) {
+		t.Fatalf("decoded path roots = %v, want b.txt in root-a and root-b", got)
 	}
 }
