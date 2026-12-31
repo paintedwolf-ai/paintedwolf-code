@@ -66,6 +66,20 @@ func TestCloneNeverReplacesAnExistingDestination(t *testing.T) {
 			if !os.SameFile(before, after) {
 				t.Fatal("existing destination replaced")
 			}
+			switch kind {
+			case "file":
+				got, readErr := os.ReadFile(destination)
+				testutil.FailErr(t, "read retained destination", readErr)
+				if string(got) != "previous" {
+					t.Fatalf("destination bytes = %q, want %q", got, "previous")
+				}
+			case "symlink":
+				target, readErr := os.Readlink(destination)
+				testutil.FailErr(t, "read retained symlink", readErr)
+				if target != source {
+					t.Fatalf("destination symlink target = %q, want %q", target, source)
+				}
+			}
 		})
 	}
 }
