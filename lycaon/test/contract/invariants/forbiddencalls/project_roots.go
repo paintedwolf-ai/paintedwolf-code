@@ -49,9 +49,9 @@ var projectRoots = []invariants.Invariant{{
 		invariants.Func("internal/project", "SubstituteWorktreeRoots"),
 	},
 	Exempt: []invariants.Exemption{
-		{Call: "check", Finding: "violation", Key: "internal/worker/workspace_roots.go:TaskRootRefs", Reason: "a job outside a chat without recorded folders runs in those of its project"},
-		{Call: "check", Finding: "violation", Key: "internal/worker/chat_folders.go:ChatFolders.describe", Reason: "tells whether a refused folder is one of the project's own"},
-		{Call: "check", Finding: "violation", Key: "internal/worker/chat_folders.go:ChatFolders.current", Reason: "compares the recorded folders of a job outside a chat with where they are now"},
+		{Call: "check", Finding: "violation", Key: "internal/worker/workspace_roots.go:TaskRootRefs:RootRefsFrom", Reason: "a job outside a chat without recorded folders runs in those of its project"},
+		{Call: "check", Finding: "violation", Key: "internal/worker/chat_folders.go:ChatFolders.describe:RootRefsFrom", Reason: "tells whether a refused folder is one of the project's own"},
+		{Call: "check", Finding: "violation", Key: "internal/worker/chat_folders.go:ChatFolders.current:RootRefsFrom", Reason: "compares the recorded folders of a job outside a chat with where they are now"},
 	},
 	Check: func(r *invariants.Run) {
 		forbidden := map[string]bool{
@@ -66,10 +66,7 @@ var projectRoots = []invariants.Invariant{{
 				if !ok || !forbidden[sel.Sel.Name] {
 					return
 				}
-				id := invariants.ID{Call: "check", Finding: "violation", Key: f.Site(call.Pos())}
-				if sel.Sel.Name == "RootRefsFrom" && r.Exempt(id) {
-					return
-				}
+				id := invariants.ID{Call: "check", Finding: "violation", Key: f.Site(call.Pos()) + ":" + sel.Sel.Name}
 				r.ReportAt(call.Pos(), id, "calls %s inside internal/worker; read the job's recorded roots via TaskRootRefs", sel.Sel.Name)
 			})
 		}
