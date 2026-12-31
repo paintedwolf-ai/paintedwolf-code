@@ -90,6 +90,31 @@ describe("watch writes", () => {
       run_spend_limit_nano_usd: spend.maximum, min_gap_minutes: gap.maximum, daily_run_cap: cap.maximum,
     });
     expect(normalize({ dailyRunCap: String(cap.minimum) })).toMatchObject({ daily_run_cap: cap.minimum });
+
+    // Editing another field on an existing watch with a sub-cent limit keeps the stored amount.
+    const subCentNano = 105_000_000;
+    const editSeed = {
+      mode: "edit" as const,
+      name: "Sub-cent watch",
+      prompt: "Check logs",
+      conditions: [{ kind: "timer" as const, every_minutes: 30 }],
+      gate: null,
+      minGapMinutes: 15,
+      runSpendLimitNanoUsd: subCentNano,
+      dailyRunCap: 8,
+      timeZone: "UTC",
+      targetKind: "new_chat" as const,
+      targetSessionId: "",
+      workflowId: "default",
+      modelId: "",
+      allowUnpriced: false,
+      changedFields: new Set<string>(),
+    };
+    const editDraft = { ...draftFromSeed(editSeed), name: "Renamed sub-cent watch" };
+    expect(normalizeDraft(editDraft, folders, ["default"], true, Date.now(), editSeed)).toMatchObject({
+      name: "Renamed sub-cent watch",
+      run_spend_limit_nano_usd: subCentNano,
+    });
   });
 
   it("resolves unique labels without guessing detached folders or accepting escape paths", () => {
