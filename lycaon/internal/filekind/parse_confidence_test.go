@@ -161,17 +161,45 @@ func TestParseConfidenceTieVsUniqueAndCancellation(t *testing.T) {
 	}
 }
 
+// typedScript returns lines of plain script, with typed of them spread between
+// that only TypeScript reads.
+func typedScript(typed, total int) []byte {
+	var b strings.Builder
+	for i := range total {
+		if i%(total/typed) == 0 {
+			fmt.Fprintf(&b, "let t%d: number = %d;\n", i, i)
+		} else {
+			fmt.Fprintf(&b, "function f%d() { return %d; }\n", i, i)
+		}
+	}
+	return []byte(b.String())
+}
+
 func TestParseConfidenceTwoCandidatesClearWinnerVsCloseTie(t *testing.T) {
-	// Clear winner: Go-specific syntax (package + func + :=) beats any secondary
-	// candidate by at least parseConfidenceTieE.
-	clearGo := []byte("package main\n\nfunc run() int {\n\tx := 1\n\treturn x\n}\n")
-	winRes := Detect(t.Context(), DetectReq{
-		Filename:   "notes.qqq",
-		HeadSample: clearGo,
-		Mode:       DepthDeep,
-	})
-	if winRes.Tier != TierParseConfidence || winRes.Grammar == nil || winRes.Grammar.Name != "go" {
-		t.Fatalf("clear winner Detect = (tier=%d grammar=%+v), want TierParseConfidence/go", winRes.Tier, winRes.Grammar)
+	// JavaScript reads all but the typed lines, so both languages stay above the
+	// floor and only the distance between them decides.
+	for _, tc := range []struct {
+		name         string
+		typed, total int
+		want         string
+	}{
+		{"clear winner", 5, 100, "typescript"},
+		{"winner by less than the tie distance", 1, 100, ""},
+	} {
+		sample := typedScript(tc.typed, tc.total)
+		for _, name := range []string{"javascript", "typescript"} {
+			if conf, ok := parseConfidenceScore(t.Context(), name, sample); !ok || conf < ParseConfidenceFloor {
+				t.Fatalf("%s: %s scores %v (%v), want it above the floor", tc.name, name, conf, ok)
+			}
+		}
+		res := Detect(t.Context(), DetectReq{Filename: "notes.qqq", HeadSample: sample, Mode: DepthDeep})
+		got := ""
+		if res.Grammar != nil {
+			got = res.Grammar.Name
+		}
+		if got != tc.want {
+			t.Fatalf("%s: Detect = (tier=%d grammar=%q), want %q", tc.name, res.Tier, got, tc.want)
+		}
 	}
 
 	// Close result: two candidates both score >= ParseConfidenceFloor within
