@@ -62,6 +62,33 @@ func TestReturningReadsTheRowsTheInsertMade(t *testing.T) {
 	}
 }
 
+// A row is found by its rowid whether it was saved before or is new in this
+// transaction, also when the statement asks for one row.
+func TestARowIsFoundByItsRowid(t *testing.T) {
+	h := newRecordsHost(t)
+	const insert = "INSERT INTO shared_findings(summary, body) VALUES "
+	_, _, err := h.run("seed", recordcommitstest.Relations(), recordsPath, insert+"('one', 'b'), ('two', 'b')")
+	testutil.FailErr(t, "seed", err)
+	conn := h.session(t, "op", h.requests(recordcommitstest.Relations()).Begin("call"))
+	defer func() { testutil.FailErr(t, "close", conn.Close()) }()
+	for _, sql := range []string{"BEGIN", insert + "('three', 'b'), ('four', 'b')", "UPDATE shared_findings SET body = 'c' WHERE summary = 'four'"} {
+		_, err := executeAll(conn, sql)
+		testutil.FailErr(t, sql, err)
+	}
+	rows, err := executeAll(conn, "SELECT rowid, summary, body FROM shared_findings")
+	testutil.FailErr(t, "read all", err)
+	if len(rows) != 4 {
+		t.Fatalf("rows = %v, want four", rows)
+	}
+	for _, row := range rows {
+		got, err := executeAll(conn, "SELECT rowid, summary, body FROM shared_findings WHERE rowid = ? LIMIT 1", row[0])
+		testutil.FailErr(t, "read one", err)
+		if fmt.Sprint(got) != fmt.Sprint([][]any{row}) {
+			t.Errorf("rowid %v found %v, want %v", row[0], got, row)
+		}
+	}
+}
+
 // productInsert is one insert that the product's catalog declares.
 type productInsert struct {
 	relation recordrelations.Relation
