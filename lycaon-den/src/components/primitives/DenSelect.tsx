@@ -243,9 +243,36 @@ export function DenSelect(props: Props) {
     }
   };
 
-  createEffect(open, (isOpen) => {
-    if (isOpen) queueMicrotask(focusActive);
-  }, { schedule: true });
+  let lastOpened = false;
+  let lastActive: {
+    value: string;
+    index: number;
+    options: readonly DenSelectOption[];
+  } | null = null;
+  createEffect(
+    () => ({ isOpen: open(), list: options(), index: active() }),
+    ({ isOpen, list, index }) => {
+      if (!isOpen) {
+        lastOpened = false;
+        lastActive = null;
+        return;
+      }
+      const value = index >= 0 ? list[index]?.value ?? null : null;
+      const justOpened = !lastOpened;
+      const movedByOptions =
+        lastActive !== null &&
+        value !== null &&
+        lastActive.options !== list &&
+        lastActive.value === value &&
+        lastActive.index !== index;
+      lastOpened = true;
+      lastActive = value !== null ? { value, index, options: list } : null;
+      if (justOpened || movedByOptions) {
+        queueMicrotask(focusActive);
+      }
+    },
+    { schedule: true },
+  );
 
   onCleanup(() => {
     if (typeaheadTimer) clearTimeout(typeaheadTimer);

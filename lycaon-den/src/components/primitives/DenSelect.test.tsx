@@ -401,6 +401,99 @@ describe("DenSelect", () => {
     expect(onValueChange).toHaveBeenCalledExactlyOnceWith("beta");
   });
 
+  it("scrolls the retained active option back into view after a live reorder moves it offscreen", async () => {
+    const [options, setOptions] = createSignal([
+      { value: "alpha", label: "Alpha" },
+      { value: "beta", label: "Beta" },
+      { value: "gamma", label: "Gamma" },
+      { value: "delta", label: "Delta" },
+    ]);
+
+    render(() => (
+      <DenSelect
+        data-testid="preset"
+        aria-label="Preset"
+        options={options()}
+        value="alpha"
+      />
+    ));
+
+    fireEvent.click(screen.getByTestId("preset"));
+    flush();
+    const listbox = screen.getByRole("listbox");
+    const viewport = listbox.querySelector<HTMLElement>(".den-scrollport__viewport")!;
+    viewport.scrollTop = 0;
+    viewport.getBoundingClientRect = () =>
+      ({ top: 0, bottom: 80, left: 0, right: 200, width: 200, height: 80, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+    await waitFor(() => expect(document.activeElement).toBe(listbox));
+
+    fireEvent.keyDown(listbox, { key: "ArrowDown" });
+    flush();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(viewport.scrollTop).toBe(0);
+    expect(
+      document
+        .getElementById(listbox.getAttribute("aria-activedescendant") ?? "")
+        ?.getAttribute("data-value"),
+    ).toBe("beta");
+
+    setOptions([
+      { value: "alpha", label: "Alpha" },
+      { value: "gamma", label: "Gamma" },
+      { value: "delta", label: "Delta" },
+      { value: "beta", label: "Beta" },
+    ]);
+    flush();
+
+    const movedBeta = viewport.querySelector<HTMLElement>('[data-option-index="3"]')!;
+    expect(movedBeta.getAttribute("data-value")).toBe("beta");
+    movedBeta.getBoundingClientRect = () =>
+      ({ top: 120, bottom: 160, left: 0, right: 200, width: 200, height: 40, x: 0, y: 120, toJSON: () => ({}) }) as DOMRect;
+
+    await waitFor(() => expect(viewport.scrollTop).toBe(80));
+  });
+
+  it("does not scroll when pointer moves onto a partly visible option", async () => {
+    render(() => (
+      <DenSelect
+        data-testid="preset"
+        aria-label="Preset"
+        options={[
+          { value: "alpha", label: "Alpha" },
+          { value: "beta", label: "Beta" },
+          { value: "gamma", label: "Gamma" },
+        ]}
+        value="alpha"
+      />
+    ));
+
+    fireEvent.click(screen.getByTestId("preset"));
+    flush();
+    const listbox = screen.getByRole("listbox");
+    const viewport = listbox.querySelector<HTMLElement>(".den-scrollport__viewport")!;
+    viewport.scrollTop = 0;
+    viewport.getBoundingClientRect = () =>
+      ({ top: 0, bottom: 80, left: 0, right: 200, width: 200, height: 80, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+    await waitFor(() => expect(document.activeElement).toBe(listbox));
+
+    const partlyHidden = viewport.querySelector<HTMLElement>('[data-option-index="2"]')!;
+    partlyHidden.getBoundingClientRect = () =>
+      ({ top: 60, bottom: 110, left: 0, right: 200, width: 200, height: 50, x: 0, y: 60, toJSON: () => ({}) }) as DOMRect;
+
+    fireEvent.pointerMove(partlyHidden);
+    flush();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(
+      document
+        .getElementById(listbox.getAttribute("aria-activedescendant") ?? "")
+        ?.getAttribute("data-value"),
+    ).toBe("gamma");
+    expect(viewport.scrollTop).toBe(0);
+  });
+
   it("reconciles active descendant when options shrink or the highlighted option becomes disabled", async () => {
     const [options, setOptions] = createSignal<
       Array<{ value: string; label: string; disabled?: boolean }>

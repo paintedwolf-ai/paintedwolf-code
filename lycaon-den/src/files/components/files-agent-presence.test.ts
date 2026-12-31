@@ -108,6 +108,71 @@ describe("files agent presence", () => {
     view.dispose();
   });
 
+  it("lingers only the whole read when a concurrent wait ends with it", () => {
+    const sequential = mount();
+    publish("p1", { intents: [waiting], reads: [read] });
+    publish("p1", { reads: [read] });
+    publish("p1", {});
+    const sequentialPast = sequential.file()!;
+    expect(sequentialPast.chip).toBeNull();
+    expect(sequentialPast.name?.phase).toBe("past");
+    expect(sequentialPast.labels).toEqual(["Fix login: read this turn"]);
+    sequential.dispose();
+
+    resetAgentPresenceForTests();
+    const concurrent = mount();
+    publish("p1", { intents: [waiting], reads: [read] });
+    expect(concurrent.file()?.chip?.state).toBe("waiting");
+
+    publish("p1", {});
+    const concurrentPast = concurrent.file()!;
+    expect(concurrentPast.chip).toBeNull();
+    expect(concurrentPast.name?.phase).toBe("past");
+    expect(concurrentPast.name?.labels).toEqual(sequentialPast.name?.labels);
+    expect(concurrentPast.labels).toEqual(sequentialPast.labels);
+    concurrent.dispose();
+  });
+
+  it("drops a waiting chat highlight when another chat's read lingers past it", () => {
+    const view = mount();
+    applyAgentPresenceEvent({
+      project_id: "p1",
+      session_id: "s1",
+      revision: ++revision,
+      presence: { session_id: "s1", title: "Waiter", turn: 1, activities: [], reads: [], intents: [waiting], worker_drafts: [] },
+    });
+    applyAgentPresenceEvent({
+      project_id: "p1",
+      session_id: "s2",
+      revision: ++revision,
+      presence: { session_id: "s2", title: "Reader", turn: 1, activities: [], reads: [read], intents: [], worker_drafts: [] },
+    });
+    flush();
+    expect(view.file()?.chip?.state).toBe("waiting");
+    expect(view.file()?.name?.chat.title).toBe("Waiter");
+
+    applyAgentPresenceEvent({
+      project_id: "p1",
+      session_id: "s1",
+      revision: ++revision,
+      presence: { session_id: "s1", title: "Waiter", turn: 1, activities: [], reads: [], intents: [], worker_drafts: [] },
+    });
+    applyAgentPresenceEvent({
+      project_id: "p1",
+      session_id: "s2",
+      revision: ++revision,
+      presence: { session_id: "s2", title: "Reader", turn: 1, activities: [], reads: [], intents: [], worker_drafts: [] },
+    });
+    flush();
+
+    const past = view.file()!;
+    expect(past.chip).toBeNull();
+    expect(past.name?.phase).toBe("past");
+    expect(past.name?.chat.title).toBe("Reader");
+    expect(past.labels).toEqual(["Reader: read this turn"]);
+    view.dispose();
+  });
+
   it("drops lingering activity at once when a person turns file names off", () => {
     const view = mount();
     publish("p1", { activities: [editing] });
