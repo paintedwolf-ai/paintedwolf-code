@@ -135,7 +135,10 @@ func TestExportSessionAuthz_jsonlHead(t *testing.T) {
 	sealer := &authzcontext.Sealer{Store: ledgerStore}
 	sess := &api.Session{ID: "sess-export", ProjectID: "p1", AgentType: "implementer", Posture: api.SessionPostureBuild}
 	if err := sealer.Seal(context.Background(), sess, "implement", ""); err != nil {
-		testutil.FailErr(t, "seal", err)
+		testutil.FailErr(t, "seal first context", err)
+	}
+	if err := sealer.Seal(context.Background(), sess, "explore", ""); err != nil {
+		testutil.FailErr(t, "seal second context", err)
 	}
 	ledger := &authzcontext.Ledger{Store: ledgerStore}
 	ledger.AppendRecord(context.Background(), authzcontext.RecordInput{
@@ -145,24 +148,92 @@ func TestExportSessionAuthz_jsonlHead(t *testing.T) {
 		ResolvedBy: authzcontext.ResolvedBySystemDeny,
 		Detail:     authzcontext.DetailInput{Tool: "command"},
 	})
+	ledger.AppendRecord(context.Background(), authzcontext.RecordInput{
+		SessionID:  "sess-export",
+		Action:     authzcontext.EventActionToolDenied,
+		Outcome:    authzcontext.EventOutcomeDenied,
+		ResolvedBy: authzcontext.ResolvedBySystemDeny,
+		Detail:     authzcontext.DetailInput{Tool: "edit"},
+	})
+
+	storedContexts, err := ledgerStore.ListContexts(context.Background(), "sess-export")
+	testutil.FailErr(t, "list stored contexts", err)
+	if len(storedContexts) != 2 {
+		t.Fatalf("stored contexts = %d, want 2", len(storedContexts))
+	}
+	storedEvents, err := ledgerStore.ListEvents(context.Background(), "sess-export")
+	testutil.FailErr(t, "list stored events", err)
+	if len(storedEvents) != 2 {
+		t.Fatalf("stored events = %d, want 2", len(storedEvents))
+	}
 
 	var buf bytes.Buffer
 	if err := authzcontext.ExportSessionAuthz(context.Background(), &buf, ledgerStore, "sess-export"); err != nil {
 		testutil.FailErr(t, "export", err)
 	}
 	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
-	if len(lines) != 3 {
-		t.Fatalf("lines = %d want context+event+head", len(lines))
+	if len(lines) != 5 {
+		t.Fatalf("lines = %d, want 2 contexts + 2 events + 1 head", len(lines))
 	}
-	var head map[string]any
-	if err := json.Unmarshal([]byte(lines[2]), &head); err != nil {
-		testutil.FailErr(t, "head json", err)
+
+	type exportedContextRow struct {
+		Kind       string `json:"kind"`
+		SessionID  string `json:"session_id"`
+		ContextSeq int    `json:"context_seq"`
+		RowHash    string `json:"row_hash"`
 	}
-	if head["kind"] != "head" {
-		t.Fatalf("last line kind = %v", head["kind"])
+	type exportedEventRow struct {
+		Kind      string `json:"kind"`
+		SessionID string `json:"session_id"`
+		EventSeq  int    `json:"event_seq"`
+		RowHash   string `json:"row_hash"`
 	}
-	if head["context_head_hash"] == "" || head["event_head_hash"] == "" {
-		t.Fatalf("head hashes missing: %+v", head)
+	type exportedHeadRow struct {
+		Kind            string `json:"kind"`
+		SessionID       string `json:"session_id"`
+		ContextHeadHash string `json:"context_head_hash"`
+		EventHeadHash   string `json:"event_head_hash"`
+		ContextSeq      int    `json:"context_seq"`
+		EventSeq        int    `json:"event_seq"`
+	}
+
+	var exportedContexts []exportedContextRow
+	for i := range 2 {
+		var row exportedContextRow
+		testutil.FailErr(t, "decode context line", json.Unmarshal([]byte(lines[i]), &row))
+		if row.Kind != "context" || row.SessionID != "sess-export" || row.ContextSeq != storedContexts[i].ContextSeq || row.RowHash == "" || row.RowHash != storedContexts[i].RowHash {
+			t.Fatalf("exported context[%d] = %+v, want seq=%d hash=%q", i, row, storedContexts[i].ContextSeq, storedContexts[i].RowHash)
+		}
+		exportedContexts = append(exportedContexts, row)
+	}
+	var exportedEvents []exportedEventRow
+	for i := range 2 {
+		var row exportedEventRow
+		testutil.FailErr(t, "decode event line", json.Unmarshal([]byte(lines[2+i]), &row))
+		if row.Kind != "event" || row.SessionID != "sess-export" || row.EventSeq != storedEvents[i].EventSeq || row.RowHash == "" || row.RowHash != storedEvents[i].RowHash {
+			t.Fatalf("exported event[%d] = %+v, want seq=%d hash=%q", i, row, storedEvents[i].EventSeq, storedEvents[i].RowHash)
+		}
+		exportedEvents = append(exportedEvents, row)
+	}
+
+	var head exportedHeadRow
+	testutil.FailErr(t, "decode head line", json.Unmarshal([]byte(lines[4]), &head))
+	lastCtx := exportedContexts[len(exportedContexts)-1]
+	lastEvt := exportedEvents[len(exportedEvents)-1]
+	if head.Kind != "head" || head.SessionID != "sess-export" {
+		t.Fatalf("unexpected head identity: %+v", head)
+	}
+	if head.ContextHeadHash == "" || head.ContextHeadHash != lastCtx.RowHash || head.ContextHeadHash != storedContexts[1].RowHash {
+		t.Fatalf("context_head_hash = %q, want %q", head.ContextHeadHash, storedContexts[1].RowHash)
+	}
+	if head.EventHeadHash == "" || head.EventHeadHash != lastEvt.RowHash || head.EventHeadHash != storedEvents[1].RowHash {
+		t.Fatalf("event_head_hash = %q, want %q", head.EventHeadHash, storedEvents[1].RowHash)
+	}
+	if head.ContextSeq != lastCtx.ContextSeq || head.ContextSeq != storedContexts[1].ContextSeq || head.ContextSeq != 2 {
+		t.Fatalf("context_seq = %d, want 2", head.ContextSeq)
+	}
+	if head.EventSeq != lastEvt.EventSeq || head.EventSeq != storedEvents[1].EventSeq || head.EventSeq != 2 {
+		t.Fatalf("event_seq = %d, want 2", head.EventSeq)
 	}
 }
 
