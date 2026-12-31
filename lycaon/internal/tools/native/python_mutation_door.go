@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -212,8 +213,8 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 	to := d.mutationTargetFor(root, req.Target.RelPath)
 	sameFile := false
 	caseOnlySameFile := false
-	srcInfo, srcErr := os.Lstat(from.Path)
-	dstInfo, dstErr := os.Lstat(to.Path)
+	srcInfo, srcErr := os.Lstat(from.Abs)
+	dstInfo, dstErr := os.Lstat(to.Abs)
 	if srcErr == nil && dstErr == nil && os.SameFile(srcInfo, dstInfo) {
 		sameFile = true
 	}
