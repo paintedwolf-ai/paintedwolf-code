@@ -350,7 +350,7 @@ func truncatedMarkerPathAt(stateRoot, projectDir, sessionID, anchorMessageID str
 	if !ok {
 		return "", false
 	}
-	root := filepath.Join(enginepaths.SessionCheckpointsRootUnder(stateRoot), enginepaths.ProjectKey(projectDir))
+	root := enginepaths.ProjectCheckpointDir(enginepaths.SessionCheckpointsRootUnder(stateRoot), projectDir)
 	return filepath.Join(root, checkpointAnchorsDirName, sess, anchor, truncatedMarkerFile), true
 }
 
