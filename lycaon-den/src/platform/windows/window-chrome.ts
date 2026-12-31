@@ -198,19 +198,19 @@ export async function setupWindowChrome(): Promise<void> {
   }
 
   // Follow focus independently from theme, subscribing before the initial read.
+  let focusEventSeen = false;
   try {
-    let focusEventSeen = false;
     await win.onFocusChanged(({ payload }) => {
       focusEventSeen = true;
       setWindowFocused(payload);
     });
-    try {
-      const focused = await win.isFocused();
-      if (!focusEventSeen) setWindowFocused(focused);
-    } catch {
-      if (!focusEventSeen) setWindowFocused(true);
-    }
   } catch (err) {
-    console.debug("[window-chrome] focus setup failed", err);
+    console.debug("[window-chrome] focus subscription failed", err);
+  }
+  try {
+    const focused = await win.isFocused();
+    if (!focusEventSeen) setWindowFocused(focused);
+  } catch {
+    if (!focusEventSeen) setWindowFocused(true);
   }
 }
