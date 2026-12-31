@@ -10,6 +10,7 @@ import (
 	"syscall"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/errornode"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -47,9 +48,13 @@ func writeShellRefusal(w io.Writer, command, subject, code string, policyCopy ma
 
 // writeUncodedFailure reports a failure that has no policy code. Whoever ended
 // ctx reports that, and a consumer that has read enough is no failure. A wait
-// that ran out inside a running program is one.
+// that ran out inside a running program is one. A command told to be quiet
+// about its failure stays quiet.
 func writeUncodedFailure(ctx context.Context, w io.Writer, command, subject string, cause error) {
 	if w == nil || cause == nil || ctx.Err() != nil || errors.Is(cause, commandprogram.ErrConsumerClosed) {
+		return
+	}
+	if errornode.Direct[*commandprogram.QuietFailure](cause) != nil {
 		return
 	}
 	reason := strings.Join(strings.Fields(cause.Error()), " ")
