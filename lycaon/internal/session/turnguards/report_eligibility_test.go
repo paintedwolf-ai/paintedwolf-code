@@ -618,3 +618,28 @@ func TestCheckReportEligibility_SourceVerifyBlockerAndPhaseGuard(t *testing.T) {
 		}
 	})
 }
+
+// Whoever is refused a blocked report learns which work holds it back.
+func TestRefusedBlockedReportNamesTheWorkThatHoldsIt(t *testing.T) {
+	key := workeroutcomes.WorkerRoundKey{WorkerID: "w1", Ordinal: 1, JobID: "j1"}
+	seen := map[string]string{}
+	for name, reading := range map[string]workeroutcomes.ParentReading{
+		"undecided changes":   {PendingOverlayJobs: []string{"j1"}},
+		"a worker's question": {Workers: []workeroutcomes.WorkerReading{{Key: key, State: workerstate.Asking}}},
+		"a running worker":    {Workers: []workeroutcomes.WorkerReading{{Key: key, State: workerstate.Working}}},
+		"an unread result":    {Workers: []workeroutcomes.WorkerReading{{Key: key, State: workerstate.Delivered, Unaccounted: true}}},
+	} {
+		reading.Known, reading.Generation = true, 1
+		svc, sess, _ := newEligibilityTestService(t, stubParentState{reading: reading}, progress.Snapshot{}.WithDocumentVersion(1))
+		err := svc.AssertCompletion(t.Context(), sess, promptresult.CompletionBarrierBlockedReport)
+		var refusal *guidance.Refusal
+		if !errors.Is(err, guidance.ErrCloseoutStopped) || !errors.As(err, &refusal) {
+			t.Fatalf("%s: AssertCompletion = %v, want a refusal", name, err)
+		}
+		message := refusal.Copy["message"]
+		if other, taken := seen[message]; message == "" || taken {
+			t.Fatalf("%s is refused with %q, the same as %s", name, message, other)
+		}
+		seen[message] = name
+	}
+}

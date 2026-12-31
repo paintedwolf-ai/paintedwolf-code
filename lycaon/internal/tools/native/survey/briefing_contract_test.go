@@ -3,9 +3,11 @@ package survey
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/summarize"
@@ -125,5 +127,29 @@ func TestBriefingRetainsLateDefinitionAcrossReadStrategies(t *testing.T) {
 				t.Fatalf("late definition missing: %s", raw)
 			}
 		})
+	}
+}
+
+// A line longer than the read buffer reaches the outline whole, in valid text and
+// within the chunk size, also when a character lies on a boundary.
+func TestSummaryChunksKeepCharactersOfAVeryLongLineWhole(t *testing.T) {
+	dir := t.TempDir()
+	content := "x" + strings.Repeat("\u00e9\u6f22", 40_000) + "\nlast line\n"
+	writeFile(t, dir, "long.txt", content)
+	g := testSummarizeGatherer(t, dir, summarize.DefaultCaps())
+	const chunkBytes = 1000
+	var got strings.Builder
+	last := 0
+	err := g.sources.scanSummaryChunks(t.Context(), filepath.Join(dir, "long.txt"), chunkBytes, func(line int, chunk []byte) error {
+		if len(chunk) > chunkBytes || !utf8.Valid(chunk) {
+			return fmt.Errorf("chunk of %d bytes, valid text %t", len(chunk), utf8.Valid(chunk))
+		}
+		last = line
+		_, err := got.Write(chunk)
+		return err
+	})
+	testutil.FailErr(t, "scan the long line", err)
+	if got.String() != content || last > 2 {
+		t.Fatalf("chunks hold %d of %d bytes and end at line %d", got.Len(), len(content), last)
 	}
 }

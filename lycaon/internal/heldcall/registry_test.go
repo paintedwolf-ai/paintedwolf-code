@@ -445,3 +445,57 @@ func TestTwoSlowCallsCompetingForLastBackgroundSlotNeverExceedCap(t *testing.T) 
 		t.Fatalf("second competing call outcome = %+v, want inline settled", second.outcome)
 	}
 }
+
+// A call that finds every background place taken waits in the foreground. It
+// moves to the background when a place frees, and ends when its turn is canceled.
+func TestCallWaitingForABackgroundPlace(t *testing.T) {
+	for name, freed := range map[string]bool{"a place frees": true, "the turn is canceled": false} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				registry := New(nil, nil)
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				release := make(chan struct{})
+				waiting := make(chan Outcome, 1)
+				// The waiting call starts first and runs out of its budget last.
+				go func() {
+					out, err := registry.Run(ctx, spec("grep", "waiting", time.Minute), blocked(release))
+					if err != nil {
+						t.Errorf("waiting call: %v", err)
+					}
+					waiting <- out
+				}()
+				synctest.Wait()
+				var held []string
+				for i := range MaxRunningPerSession {
+					out, err := registry.Run(t.Context(), spec("find", string(rune('a'+i)), time.Second), blocked(release))
+					testutil.FailErr(t, "fill a background place", err)
+					held = append(held, out.Handle)
+				}
+				time.Sleep(2 * time.Minute)
+				synctest.Wait()
+				select {
+				case out := <-waiting:
+					t.Fatalf("the call returned %+v while every place was taken", out)
+				default:
+				}
+
+				if freed {
+					_, err := registry.Stop("s", held[0])
+					testutil.FailErr(t, "stop a held call", err)
+				} else {
+					cancel()
+				}
+				out := <-waiting
+				if freed && (out.Handle == "" || !registry.HasRunningHandles("s", []string{out.Handle})) {
+					t.Fatalf("outcome = %+v, want a running background call", out)
+				}
+				if !freed && (out.Settled == nil || out.Settled.Content != "canceled") {
+					t.Fatalf("outcome = %+v, want the canceled result", out)
+				}
+				close(release)
+				synctest.Wait()
+			})
+		})
+	}
+}
