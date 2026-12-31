@@ -179,6 +179,15 @@ func (p *parkedProgram) LeaseID() string {
 	return p.leaseID
 }
 
+// parkedLeaseID names the wait of the session's parked program, if one is parked.
+func (l *WaitSubscriptions) parkedLeaseID(sessionID string) string {
+	value, ok := l.parkedPrograms.Load(strings.TrimSpace(sessionID))
+	if !ok {
+		return ""
+	}
+	return value.(*parkedProgram).LeaseID()
+}
+
 // parkAnswer is what an event did to a parked program's wait.
 type parkAnswer uint8
 

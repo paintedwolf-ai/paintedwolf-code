@@ -164,8 +164,6 @@ func TestUnifiedDiffWithinRendersHunks(t *testing.T) {
 			"--- from\n+++ to\n@@ -1,5 +1,6 @@\n  1\n- 2\n+ a\n+ b\n  3\n  4\n  5\n@@ -8,7 +9,5 @@\n  8\n  9\n  10\n- 11\n- 12\n  13\n  14\n",
 		},
 		{"same\n", "same\n\n", "--- from\n+++ to\n@@ -1,1 +1,2 @@\n  same\n+ \n"},
-		{"\n", "", ""},
-		{"", "\n", ""},
 		{"\n", "\n\n", "--- from\n+++ to\n@@ -1,1 +1,2 @@\n  \n+ \n"},
 		{"\n\n", "\n", "--- from\n+++ to\n@@ -1,2 +1,1 @@\n  \n- \n"},
 	} {

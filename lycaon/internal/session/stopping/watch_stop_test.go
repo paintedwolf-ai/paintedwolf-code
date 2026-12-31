@@ -202,8 +202,7 @@ func TestStopSessionTreeMarksIdleWhenOtherWatchSettleFailsAndSettlesLater(t *tes
 
 	_, err = db.ExecContext(ctx, `DROP TRIGGER fail_settle_run_other`)
 	testutil.FailErr(t, "drop fail_settle_run_other trigger", err)
-	clock.Advance(2 * time.Second)
-	testutil.FailErr(t, "AdvanceDue settle retry", ws.AdvanceDue(ctx))
+	ws.AskAgain(ctx)
 
 	var runStatus string
 	err = db.QueryRowContext(ctx, `SELECT status FROM watch_runs WHERE run_id = 'run-other'`).Scan(&runStatus)

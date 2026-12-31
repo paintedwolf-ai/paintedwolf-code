@@ -14,7 +14,7 @@ import (
 
 // Boot recovery reads every parent whose worker is unsettled or whose settled
 // outcome is undelivered, for every job status, and skips a parent whose only
-// worker settled and was delivered.
+// worker settled, was delivered and was accounted for.
 func TestRecoveryCandidatesCoverEveryWorkerStatus(t *testing.T) {
 	database := testdbfixture.Open(t, "await_recovery_candidates.db")
 	store := &await.Store{DB: database}
@@ -49,6 +49,22 @@ func TestRecoveryCandidatesCoverEveryWorkerStatus(t *testing.T) {
 					`INSERT INTO worker_results (id, worker_job_id, status, created_at, delivered_at) VALUES (?, ?, ?, '2026-05-01T12:00:30Z', ?)`,
 					"res-"+job, job, string(status), deliveredAt)
 				testutil.FailErr(t, "insert worker result", err)
+				if delivered {
+					_, err = database.ExecContext(t.Context(), `INSERT INTO workers
+						(id, project_id, session_id, name, agent_type, scope_mode, operation_id, created_at, updated_at)
+						VALUES (?, ?, ?, 'worker', 'implementer', 'write', ?, ?, ?)`,
+						"worker-"+job, testdbseed.DefaultProjectID, parent, "create-"+job, deliveredAt, deliveredAt)
+					testutil.FailErr(t, "insert worker", err)
+					_, err = database.ExecContext(t.Context(), `INSERT INTO worker_rounds
+						(worker_id, ordinal, job_id, execution_target, operation_id, created_at, settled_at, checkpoint_id)
+						VALUES (?, 1, ?, 'local', ?, ?, ?, '')`,
+						"worker-"+job, job, "admit-"+job, deliveredAt, deliveredAt)
+					testutil.FailErr(t, "insert worker round", err)
+					_, err = database.ExecContext(t.Context(),
+						`INSERT INTO worker_result_dispositions (result_id, worker_id, accounted_at) VALUES (?, ?, ?)`,
+						"res-"+job, "worker-"+job, deliveredAt)
+					testutil.FailErr(t, "account for the worker result", err)
+				}
 			}
 			cases = append(cases, candidate{parent: parent, want: !status.IsTerminal() || !delivered})
 		}

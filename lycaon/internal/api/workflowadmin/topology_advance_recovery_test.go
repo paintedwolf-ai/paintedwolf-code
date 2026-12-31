@@ -874,18 +874,18 @@ func TestCommittedAdvanceToNonPipelinePhaseWithFailingInvokeChildWakesAgentOnce(
 	runNonPipelineEntryFailureScenario(t, "invoke")
 }
 
-func TestAdvanceHeldRestartContinuesRunWhoseWakeCannotBeRead(t *testing.T) {
+func TestAdvanceHeldRestartWithUnreadWakeContinuesRun(t *testing.T) {
 	f := newTopologyAdvanceFixture(t, "transient-advance-err")
 	ctx := t.Context()
 	wfMgr := f.handler.RunControl.Workflows
 	sess := f.sess
 	rec := f.rec
 
-	unread := make(chan struct{})
+	asked := make(chan struct{})
 	var (
-		mu         sync.Mutex
-		prompted   bool
-		unreadOnce sync.Once
+		mu        sync.Mutex
+		prompted  bool
+		askedOnce sync.Once
 	)
 	loopDeps := loopwake.LoopDeps{
 		GetSession: f.sessions.Sessions.Get,
@@ -903,11 +903,11 @@ func TestAdvanceHeldRestartContinuesRunWhoseWakeCannotBeRead(t *testing.T) {
 			Approvals:   noHumanApproval{},
 			Obligations: wfMgr.Obligations,
 		},
-		// The wake is held for as long as its run cannot be read.
+		// The run can never be read, so the wake stays held.
 		HostWakeActionable: loopwake.BuildHostWakeActionable(loopwake.HostWakeActionableDeps{
 			GetMessages: f.sessions.Transcript.GetMessages,
 			ActiveRun: func(context.Context, string) (*wire.WorkflowRun, error) {
-				unreadOnce.Do(func() { close(unread) })
+				askedOnce.Do(func() { close(asked) })
 				return nil, errors.New("persistent lookup failure")
 			},
 		}),
@@ -930,9 +930,9 @@ func TestAdvanceHeldRestartContinuesRunWhoseWakeCannotBeRead(t *testing.T) {
 	f.handler.Topology.StartOrchestratedTopologyForRun(ctx, sess.ID, run)
 
 	select {
-	case <-unread:
+	case <-asked:
 	case <-time.After(10 * time.Second):
-		t.Fatal("timed out waiting for the wake to read its run")
+		t.Fatal("the held advance did not ask for the active run")
 	}
 
 	mu.Lock()
@@ -942,9 +942,9 @@ func TestAdvanceHeldRestartContinuesRunWhoseWakeCannotBeRead(t *testing.T) {
 		t.Fatal("expected coordinator prompt to be skipped while ActiveRun lookup always failed")
 	}
 	heldRun, err := wfMgr.Store.Runs.Get(ctx, run.ID)
-	testutil.FailErr(t, "Get run while its wake is held", err)
+	testutil.FailErr(t, "Get run while its wake is unread", err)
 	if heldRun.CurrentPhase != "hunt" || heldRun.Status != wire.WorkflowRunStatusRunning {
-		t.Fatalf("run while its wake is held = (%q, %q), want (hunt, running)", heldRun.CurrentPhase, heldRun.Status)
+		t.Fatalf("run with an unread wake = (%q, %q), want (hunt, running)", heldRun.CurrentPhase, heldRun.Status)
 	}
 
 	// Simulate a real restart: construct fresh workflow manager and topology handler over the same SQLite DB.
@@ -955,7 +955,7 @@ func TestAdvanceHeldRestartContinuesRunWhoseWakeCannotBeRead(t *testing.T) {
 		}
 		return workflow.WakeOutcomeHeld, nil
 	}
-	testutil.FailErr(t, "RecoverOpenRuns after the restart", restartedMgr.Children.RecoverOpenRuns(ctx))
+	testutil.FailErr(t, "RecoverOpenRuns with an unread wake", restartedMgr.Children.RecoverOpenRuns(ctx))
 	f.waitPastTriage(t, "restarted run advances through triage to expand", run.ID)
 	if got := rec.dispatched(); len(got) != 4 {
 		t.Fatalf("dispatched stages after restart = %d (%v), want 4 (hunt not repeated, triage once)", len(got), got)
