@@ -460,7 +460,13 @@ function stepInputType(step: ContributionInteractionStep): ContributionInputFiel
 }
 
 function predicateHolds(step: ContributionInteractionStep, answers: Record<string, unknown>): boolean {
-  return !step.if || Object.is(answers[step.if.step], step.if.is);
+  if (!step.if) return true;
+  const answer = answers[step.if.step];
+  const expected = step.if.is;
+  if (Array.isArray(answer) && Array.isArray(expected)) {
+    return answer.length === expected.length && answer.every((value, index) => value === expected[index]);
+  }
+  return Object.is(answer, expected);
 }
 
 function choiceInputKey(step: ContributionInteractionStep, answers: Record<string, unknown>): string {
