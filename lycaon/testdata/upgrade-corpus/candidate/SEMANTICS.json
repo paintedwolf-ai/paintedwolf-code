@@ -1,13 +1,13 @@
 {
   "artifact": {
-    "id": "575b76ae-326e-4602-a50c-6df26f258e4d",
+    "id": "cd11201f-29ca-4e3d-9409-f737d2566e2f",
     "mime": "image/png",
     "sha256": "cd08723e6cfd3f359d7994f4e64d439e7f75ec22080e760be1bb993b40fbe900"
   },
   "grant": {
     "category": "host",
     "expires_at": "2099-01-01T00:00:00Z",
-    "granted_at": "2026-12-31T17:58:21.69941982Z",
+    "granted_at": "2026-12-31T18:26:13.636755289Z",
     "id": "grant_vZryNRplPGGrAtV-Z93HbKuK3SxTPEYb3EnTg_rEkU0",
     "pattern": "*.example.com",
     "scope": "device"
@@ -15,46 +15,46 @@
   "messages": [
     {
       "content": "",
-      "id": "0bd6d8ac-dc8f-48e8-b7bb-5b61f90c4ca6",
-      "role": "assistant"
-    },
-    {
-      "content": "Corpus seed turn complete.",
-      "id": "48a24d6e-90fa-45b7-853b-8368b9aedfb4",
-      "role": "assistant"
-    },
-    {
-      "content": "[read#1 README.md:1]\n[command#1]\n{\"program_id\":\"a716c5a2-4336-4c02-8662-735c9a7c4420\",\"detail_ref\":\"output:program-source:a716c5a2-4336-4c02-8662-735c9a7c4420\",\"state\":\"completed\",\"status\":0,\"stdout\":\"# corpus seed\\n\",\"stderr\":\"\",\"stdout_ref\":\"output:program:a716c5a2-4336-4c02-8662-735c9a7c4420:stdout\",\"outputs\":[{\"stream\":\"stdout\",\"ref\":\"output:program:a716c5a2-4336-4c02-8662-735c9a7c4420:stdout\",\"output_path\":\"$output/a716c5a2-4336-4c02-8662-735c9a7c4420.stdout\",\"total_bytes\":14,\"total_lines\":1,\"complete\":true,\"truncated\":false,\"head_end_byte\":0,\"head_end_line\":0,\"tail_start_byte\":0,\"tail_start_line\":0,\"omitted_bytes\":0,\"omitted_lines\":0,\"inline_budget_bytes\":32768}],\"executed_children\":1,\"completed_effects\":0,\"uncertain_effects\":0,\"replay_available\":false}",
-      "id": "6a8d0f40-3902-4762-928d-8f5367b8081f",
-      "role": "tool"
-    },
-    {
-      "content": "corpus seed",
-      "id": "a300bad7-ab80-4310-8d2b-b280d3f5ce32",
-      "role": "user"
-    },
-    {
-      "content": "",
-      "id": "c56e0d0e-5c68-5f76-950b-43512687c3eb",
+      "id": "0836f61e-325b-5b4e-a6e4-c413325f5b17",
       "role": "system"
     },
     {
       "content": ">>> Tool feedback\nThe report has no citations although recorded tool observations are available.\n\n\nCause: The report cited none of the tool evidence observed this turn.\n\nWhy: Observed sample: README.md\nFix: The host preserves the report and attaches a bounded sample of observed paths, handles, or URLs when available, without requesting another model turn.\nNext: The preserved report remains untraced and marked host_assembled. Attached observations do not establish that they support its claims.\nCode: INVEST_CITATIONS_REQUIRED",
-      "id": "f0a589a8-b9a8-400e-874c-f63de04b2b33",
+      "id": "25f7285b-444a-4fb7-a51e-46ea207d12a4",
+      "role": "user"
+    },
+    {
+      "content": "[read#1 README.md:1]\n[command#1]\n{\"program_id\":\"97d8d0a9-3fb9-43b1-bff7-0799956634d7\",\"detail_ref\":\"output:program-source:97d8d0a9-3fb9-43b1-bff7-0799956634d7\",\"state\":\"completed\",\"status\":0,\"stdout\":\"# corpus seed\\n\",\"stderr\":\"\",\"stdout_ref\":\"output:program:97d8d0a9-3fb9-43b1-bff7-0799956634d7:stdout\",\"outputs\":[{\"stream\":\"stdout\",\"ref\":\"output:program:97d8d0a9-3fb9-43b1-bff7-0799956634d7:stdout\",\"output_path\":\"$output/97d8d0a9-3fb9-43b1-bff7-0799956634d7.stdout\",\"total_bytes\":14,\"total_lines\":1,\"complete\":true,\"truncated\":false,\"head_end_byte\":0,\"head_end_line\":0,\"tail_start_byte\":0,\"tail_start_line\":0,\"omitted_bytes\":0,\"omitted_lines\":0,\"inline_budget_bytes\":32768}],\"executed_children\":1,\"completed_effects\":0,\"uncertain_effects\":0,\"replay_available\":false}",
+      "id": "ac796f81-a18e-410c-a782-117cfcee8168",
+      "role": "tool"
+    },
+    {
+      "content": "",
+      "id": "b808fcd2-9f82-4ca8-8310-2a2392c2eb78",
+      "role": "assistant"
+    },
+    {
+      "content": "Corpus seed turn complete.",
+      "id": "be9b7038-140d-4c6d-9aac-a68bd3ffebe5",
+      "role": "assistant"
+    },
+    {
+      "content": "corpus seed",
+      "id": "d380b8ca-0f7a-4ea4-bc71-cc933349b146",
       "role": "user"
     }
   ],
-  "project_id": "90ebd311-f0f5-49f2-b550-fa684c63a88b",
+  "project_id": "db1b66f1-9bcf-431a-abf5-752083b29e52",
   "trust_read": {
     "review": {
       "changes": [
         {
           "after": "# Retained configuration change.\nformat: 1\ndisabled: []\n",
           "before": "format: 1\ndisabled: []\n",
-          "id": "83273f07-24ba-546a-8f73-a3235f00d412",
+          "id": "836c3e0d-b8b5-5284-b147-f36ea592deb1",
           "kind": "modified",
           "path": ".paintedwolf/extensions.yaml",
-          "root_id": "e7543b0b-0dc4-4946-8ea9-14deb5732ca5",
+          "root_id": "19bf815d-34f8-4b54-a4e7-fb4e2f69c985",
           "root_label": "seed-project",
           "surface_ids": [
             "extension_config",
@@ -62,8 +62,8 @@
           ]
         }
       ],
-      "id": "acfb5ae8-a7b6-55c8-af7e-1e508a3863fe",
-      "project_id": "90ebd311-f0f5-49f2-b550-fa684c63a88b"
+      "id": "7f9283a7-cd78-5c85-91a5-76c92a7007f3",
+      "project_id": "db1b66f1-9bcf-431a-abf5-752083b29e52"
     },
     "surfaces": {
       "agents_md": true,
