@@ -921,6 +921,7 @@ func TestWholeCommandAnswerHoldsForRecordWrites(t *testing.T) {
 		cards int
 	}{
 		"whole command":           {[]string{"command"}, 1},
+		"every tool":              {[]string{"*"}, 1},
 		"write":                   {[]string{"task"}, 1},
 		"whole command and write": {[]string{"command", "task"}, 2},
 	} {
