@@ -270,7 +270,7 @@ func (s *MergeService) commitCompletedPromotion(ctx context.Context, in promoteF
 	err := s.Store.CommitPromotion(commitCtx, in.jobID, in.claim.token, commit)
 	cancel()
 	if err != nil {
-		err = s.confirmPromotion(ctx, in, commit, err)
+		err = confirmPromotion(ctx, s.Queue, s.Store, in, commit, err)
 	}
 	if err != nil {
 		return fmt.Errorf("commit merged overlay: %w", err)

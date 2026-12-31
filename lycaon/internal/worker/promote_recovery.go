@@ -62,8 +62,8 @@ var errPromotionUnconfirmed = errors.New("whether the landing was committed is n
 
 // confirmPromotion asks the job row about a commit that returned cause: an error after the commit
 // does not undo it. It returns nil for a committed landing.
-func (s *MergeService) confirmPromotion(ctx context.Context, in promoteFinishInput, commit PromotionCommit, cause error) error {
-	task, ok := s.Queue.Get(in.jobID)
+func confirmPromotion(ctx context.Context, jobs MergeQueue, store MergeStore, in promoteFinishInput, commit PromotionCommit, cause error) error {
+	task, ok := jobs.Get(in.jobID)
 	if !ok || task == nil {
 		return errors.Join(errPromotionUnconfirmed, cause)
 	}
@@ -74,7 +74,7 @@ func (s *MergeService) confirmPromotion(ctx context.Context, in promoteFinishInp
 	// Committing a merged job again changes nothing and tells those who wait for it.
 	commitCtx, cancel := promoteCleanupContext(ctx)
 	defer cancel()
-	if err := s.Store.CommitPromotion(commitCtx, in.jobID, in.claim.token, commit); err != nil {
+	if err := store.CommitPromotion(commitCtx, in.jobID, in.claim.token, commit); err != nil {
 		slog.WarnContext(ctx, "committed landing not announced", "job_id", in.jobID, "err", err)
 	}
 	return nil
