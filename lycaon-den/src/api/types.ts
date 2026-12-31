@@ -21361,7 +21361,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Worker workspace volume unavailable or transient acquisition failure */
+            /** @description Worker workspace volume is not connected (worker_workspace_volume_unavailable), the workspace is busy or temporarily unreadable (source_unavailable), or required process confinement is unavailable on this host (confinement_unavailable) */
             503: {
                 headers: {
                     [name: string]: unknown;
