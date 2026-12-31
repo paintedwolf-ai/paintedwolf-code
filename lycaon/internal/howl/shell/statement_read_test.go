@@ -40,7 +40,7 @@ func TestStatementReadsNameTheirOwnRelations(t *testing.T) {
 		{"plain read", "SELECT message_id, body FROM messages", []api.CommandDatabaseStatement{credited}},
 		{"two statements", "SELECT message_id, body FROM messages; SELECT handle_id FROM observations", []api.CommandDatabaseStatement{credited, {Relations: []string{"observations"}, Rows: 2}}},
 		{"aggregate", "SELECT count(*) FROM observations", []api.CommandDatabaseStatement{{Relations: []string{"observations"}, Reshaped: true, Rows: 1}}},
-		{"join of two relations", "SELECT o.handle_id, l.line_no FROM observations o JOIN observation_lines l ON l.handle_id = o.handle_id", []api.CommandDatabaseStatement{{Relations: []string{"observation_lines", "observations"}, Uncredited: []api.CommandRelationGap{{Relation: "observation_lines", Reason: UncreditedNotIdentified}}, Rows: 1}}},
+		{"join of two relations", "SELECT o.handle_id, l.line_no FROM observations o JOIN observation_lines l ON l.handle_id = o.handle_id", []api.CommandDatabaseStatement{{Relations: []string{"observation_lines", "observations"}, Uncredited: []api.CommandRelationGap{{Relation: "observation_lines", Reason: UncreditedTransformed}}, Rows: 1}}},
 		{"other table", "CREATE TEMP TABLE mine(id TEXT); INSERT INTO mine VALUES('m1'); SELECT m.message_id, m.body FROM messages m JOIN mine ON mine.id = m.message_id", nil},
 		{"no table", "SELECT 1", []api.CommandDatabaseStatement{{Rows: 1}}},
 	} {
@@ -95,10 +95,10 @@ func TestStatementReadsKeepPartialness(t *testing.T) {
 	messages := readers.Messages
 	readers.Messages = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.MessagesRow, []recordrelations.Incomplete, error) {
 		rows, _, err := messages(ctx, req)
-		return rows, []recordrelations.Incomplete{{Reason: recordrelations.ReasonShallowHistory, Subject: "older", Count: 3}}, err
+		return rows, []recordrelations.Incomplete{{Reason: recordrelations.ReasonNotRetained, Subject: "older", Count: 3}}, err
 	}
 	got := statementReads(t, readers, recordsPath, "SELECT message_id, body FROM messages; SELECT handle_id FROM observations")
-	if want := []api.CommandRelationGap{{Relation: "messages", Reason: string(recordrelations.ReasonShallowHistory), Count: 3}}; !reflect.DeepEqual(got[0].Missing, want) {
+	if want := []api.CommandRelationGap{{Relation: "messages", Reason: string(recordrelations.ReasonNotRetained), Count: 3}}; !reflect.DeepEqual(got[0].Missing, want) {
 		t.Fatalf("missing = %+v, want %+v", got[0].Missing, want)
 	}
 	if len(got) == 2 && toolcontract.PartialRead(got[1]) {
