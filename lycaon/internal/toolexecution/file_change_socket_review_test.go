@@ -98,6 +98,16 @@ func TestFileChangeReviewKeepsTheCallsSocketApprovals(t *testing.T) {
 				}},
 			})
 			testutil.FailErr(t, "save the answer", err)
+			var requested, covered []string
+			for _, path := range paths {
+				requested = append(requested, path.(string))
+			}
+			if ended := tc.expires != nil && tc.expires.Before(time.Now()); !ended && tc.chat == "chat" {
+				covered = requested[:1]
+			}
+			if got := e.Capabilities.ApprovedSockets("chat", "project", requested); !slices.Equal(got, covered) {
+				t.Fatalf("the saved approval covers %v, want %v", got, covered)
+			}
 
 			call := tools.ToolContext{
 				Invocation: tools.Invocation{Contract: contract},
