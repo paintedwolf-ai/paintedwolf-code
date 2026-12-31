@@ -181,7 +181,7 @@ func TestThePythonWriteCheckIsOnlyForNewContentOfTheProject(t *testing.T) {
 		"remove":                    {`os.remove('broken.go')`, false, map[string]string{"broken.go": ""}},
 		"scratch":                   {`open(os.environ['scratch'] + '/new.go', 'w').write(` + "'''" + brokenGo + "'''" + `)`, false, map[string]string{"@scratch/new.go": brokenGo}},
 		"move and mend":             {`os.rename('broken.go', 'moved.go'); open('moved.go', 'w').write(` + "'''" + mendedGo + "'''" + `)`, false, map[string]string{"moved.go": mendedGo, "broken.go": ""}},
-		"move and mend in part":     {`os.rename('worse.py', 'moved.py'); open('moved.py', 'w').write(` + " + brokenPy + " + `)`, false, map[string]string{"moved.py": brokenPy, "worse.py": ""}},
+		"move and mend in part":     {`os.rename('worse.py', 'moved.py'); open('moved.py', 'w').write(` + "'''" + brokenPy + "'''" + `)`, false, map[string]string{"moved.py": brokenPy, "worse.py": ""}},
 		"move and break":            {`os.rename('sound.go', 'moved.go'); open('moved.go', 'w').write(` + "'''" + brokenGo + "'''" + `)`, true, map[string]string{"moved.go": "", "sound.go": soundGo}},
 		"break, then mend":          {`open('sound.go', 'w').write('package'); open('sound.go', 'w').write(` + "'''" + mendedGo + "'''" + `)`, false, map[string]string{"sound.go": mendedGo}},
 		"break, then fail":          {`open('sound.go', 'w').write('package'); raise SystemExit(3)`, false, map[string]string{"sound.go": soundGo}},
