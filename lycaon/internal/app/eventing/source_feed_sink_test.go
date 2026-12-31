@@ -265,8 +265,9 @@ func TestBatchedRenamesPreserveDistinctSourceRootsThroughOutbox(t *testing.T) {
 			enqueue(evRoot3)
 			enqueue(evRoot3Updated)
 
-			_, err = outbox.DrainOnce(t.Context())
-			testutil.FailErr(t, "DrainOnce", err)
+			outbox.Start(t.Context())
+			testutil.FailErr(t, "outbox.Wait", outbox.Wait(t.Context()))
+			testutil.FailErr(t, "outbox.Close", outbox.Close())
 			hub.FlushDebounced()
 			unsubscribe()
 

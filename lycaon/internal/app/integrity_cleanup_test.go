@@ -154,10 +154,10 @@ func TestHistoryRetentionWaitsForPendingIntegrityAuditAndAllowsForegroundWrites(
 
 	// Completing the audit must release history-retention to run garbage collection.
 	testutil.FailErr(t, "complete integrity audit", db.AuditIntegrity(t.Context(), store))
-	testutil.AwaitClosed(t, artifacts.done, "history-retention garbage collection after audit release")
+	testutil.AwaitClosed(t, "history-retention garbage collection after audit release", artifacts.done)
 
 	cancel()
-	err = testutil.Receive(t, runnerDone, "history-retention runner stop")
+	err = testutil.Receive(t, "history-retention runner stop", runnerDone)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("history-retention runner exit = %v, want context.Canceled", err)
 	}

@@ -1,6 +1,7 @@
 package boards
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"os"

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/api/workflowadmin"
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/coordinator"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
@@ -165,7 +166,7 @@ func newTopologyAdvanceFixture(t *testing.T, rawErrText string) *topologyAdvance
 	return &topologyAdvanceFixture{routesFixture: f, sess: sess, rec: rec}
 }
 
-func reconstructTopologyServicesForRestart(t *testing.T, prev *topologyAdvanceFixture, rec *recordingTopologyWorkers) (*workflow.Manager, *workflowadmin.Topology) {
+func reconstructTopologyServicesForRestart(t *testing.T, prev *topologyAdvanceFixture, rec *recordingTopologyWorkers) (*workflow.RunManager, *workflowadmin.Topology) {
 	t.Helper()
 	ctx := t.Context()
 	fresh := reconstructRoutesFixtureOnSameDB(t, prev.routesFixture)
