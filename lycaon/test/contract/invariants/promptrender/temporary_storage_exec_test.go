@@ -45,8 +45,8 @@ func TestTemporaryStorageClaimsExecute(t *testing.T) {
 	ctx := t.Context()
 	stock, err := LoadStock(ctx)
 	contractcheck.FailErr(t, "LoadStock failed", err)
-	sum, err := RunCartesianMatrix(ctx, stock)
-	contractcheck.FailErr(t, "RunCartesianMatrix failed", err)
+	sum, err := cachedTaughtCalls()
+	contractcheck.FailErr(t, "collect taught calls", err)
 	claims := slices.SortedFunc(maps.Keys(sum.TemporaryStorageClaims), func(a, b TemporaryStorageClaim) int {
 		return strings.Compare(claimKey(a), claimKey(b))
 	})
