@@ -21,7 +21,6 @@ import (
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/fileedit"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -85,12 +84,6 @@ type SourceRunCapture struct {
 	VerificationStart VerificationStartSnapshot
 }
 
-// Retrieval identifies the source and visible protocol fields of an external result.
-type Retrieval struct {
-	Source string
-	MCP    *evidence.MCPContent
-}
-
 // ToolInvocationOut collects host-side invocation outputs.
 type ToolInvocationOut struct {
 	// DisplaySubject names the resolved target before durable secret screening.
@@ -151,7 +144,8 @@ type ToolInvocationOut struct {
 	CardFacts []api.ActionFact
 	// SourceRun is nil until a command or verify run exits.
 	SourceRun *SourceRunCapture
-	Retrieval Retrieval
+	// RetrievedFrom is the final retrieval host after redirects.
+	RetrievedFrom string
 	// SourceReads is the project text the handler returned, before session output limits.
 	SourceReads []agentpresence.Read
 }
