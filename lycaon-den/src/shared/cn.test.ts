@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { cn } from "./cn.ts";
+import { BUTTON_MERGE_CLASSES } from "./tw-merge.ts";
 
 describe("cn", () => {
   it("joins truthy parts with spaces", () => {
@@ -45,5 +46,17 @@ describe("cn", () => {
     expect(cn("den-select w-full", "max-w-xs")).toBe("den-select w-full max-w-xs");
     expect(cn("btn-link", "btn-icon")).toBe("btn-icon");
     expect(cn("btn-icon", "btn-link")).toBe("btn-link");
+  });
+
+  it("conflict-merges every declared button class in BUTTON_MERGE_CLASSES in both orders", () => {
+    expect(BUTTON_MERGE_CLASSES.length).toBeGreaterThanOrEqual(8);
+    for (let i = 0; i < BUTTON_MERGE_CLASSES.length; i++) {
+      for (let j = i + 1; j < BUTTON_MERGE_CLASSES.length; j++) {
+        const a = BUTTON_MERGE_CLASSES[i]!;
+        const b = BUTTON_MERGE_CLASSES[j]!;
+        expect(cn(a, b)).toBe(b);
+        expect(cn(b, a)).toBe(a);
+      }
+    }
   });
 });
