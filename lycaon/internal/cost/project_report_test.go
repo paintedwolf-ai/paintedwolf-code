@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/pagecursor"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -52,6 +53,16 @@ func TestProjectReportPagesGlobalSortAndLiteralSearch(t *testing.T) {
 	}
 	if len(seen) != 125 {
 		t.Fatalf("visited %d chats", len(seen))
+	}
+	// A report inside a caller's read scope leaves the snapshot open for the next read.
+	scoped, scope := db.WithReadScope(t.Context())
+	defer scope.Close()
+	for range 2 {
+		page, err := tracker.ProjectReport(scoped, "p", ReportQuery{Limit: 1, Sort: "cost"})
+		testutil.FailErr(t, "report in a shared read scope", err)
+		if page.Total != 125 {
+			t.Fatalf("report in a shared read scope counts %d chats, want 125", page.Total)
+		}
 	}
 	tokens, err := tracker.ProjectReport(t.Context(), "p", ReportQuery{Limit: 1, Sort: "tokens"})
 	testutil.FailErr(t, "sort by tokens", err)

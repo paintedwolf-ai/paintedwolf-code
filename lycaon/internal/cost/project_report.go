@@ -88,7 +88,7 @@ func (t *SQLTracker) ProjectReport(ctx context.Context, projectID string, query 
 		summary.Scope, summary.SessionID = api.CostScopeSession, id
 		report.Sessions[i].Cost = summary
 	}
-	return report, tx.Commit()
+	return report, nil
 }
 
 func readReportPage(ctx context.Context, tx *sql.Tx, projectID string, query ReportQuery, expression string, cursor reportCursor, scope string) (api.ProjectCostReport, error) {
