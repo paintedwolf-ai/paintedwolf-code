@@ -246,10 +246,12 @@ func TestEditorDeletePendingAndUnappliedStateGuard(t *testing.T) {
 			var releaseOnce sync.Once
 			unblock := func() { releaseOnce.Do(func() { close(release) }) }
 			t.Cleanup(unblock)
-			srv.Sources.Mutations.SourceMutations.Effects.SetTrashMover(func(ctx context.Context, path string) (desktoptrash.Receipt, error) {
+			trashDir := t.TempDir()
+			srv.Sources.Mutations.SourceMutations.Effects.SetTrashMover(func(_ context.Context, path string) (desktoptrash.Receipt, error) {
 				close(started)
 				<-release
-				return desktoptrash.MoveTo(ctx, path, desktoptrash.SystemTrash())
+				trashed := filepath.Join(trashDir, filepath.Base(path))
+				return desktoptrash.Receipt{Path: trashed}, os.Rename(path, trashed)
 			})
 			delID := uuid.NewString()
 			settledBeforeStart := make(chan error, 1)

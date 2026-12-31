@@ -260,10 +260,11 @@ func TestReadVerifyDetectDocsDedup(t *testing.T) {
 }
 
 func TestVerifyStoreProposalCache(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	s, err := NewVerifyStore()
+	stateDir := t.TempDir()
+	path, detectPath := filepath.Join(stateDir, "verify.yaml"), filepath.Join(stateDir, "verify-detect.json")
+	s, err := NewVerifyStoreAt(path, detectPath)
 	if err != nil {
-		t.Fatalf("NewVerifyStore: %v", err)
+		t.Fatalf("NewVerifyStoreAt: %v", err)
 	}
 	const dir = "/tmp/project-a"
 
@@ -277,9 +278,9 @@ func TestVerifyStoreProposalCache(t *testing.T) {
 	}
 
 	// Reloads from disk on a fresh store (survives sidecar restart).
-	fresh, err := NewVerifyStore()
+	fresh, err := NewVerifyStoreAt(path, detectPath)
 	if err != nil {
-		t.Fatalf("reload NewVerifyStore: %v", err)
+		t.Fatalf("reload NewVerifyStoreAt: %v", err)
 	}
 	if cand, ok := fresh.ProposalFor(dir); !ok || cand.Command != "./task check" {
 		t.Fatalf("reloaded proposal = (%+v,%v) want ./task check", cand, ok)
@@ -298,10 +299,11 @@ func TestVerifyStoreProposalCache(t *testing.T) {
 }
 
 func TestVerifyStoreDismissProposal(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	s, err := NewVerifyStore()
+	stateDir := t.TempDir()
+	path, detectPath := filepath.Join(stateDir, "verify.yaml"), filepath.Join(stateDir, "verify-detect.json")
+	s, err := NewVerifyStoreAt(path, detectPath)
 	if err != nil {
-		t.Fatalf("NewVerifyStore: %v", err)
+		t.Fatalf("NewVerifyStoreAt: %v", err)
 	}
 	const dir = "/tmp/project-dismiss"
 	s.SetProposal(dir, VerifyDetectCandidate{Command: "./task check", Source: "README.md"})
@@ -317,9 +319,9 @@ func TestVerifyStoreDismissProposal(t *testing.T) {
 	}
 
 	// Sticky across a sidecar restart.
-	fresh, err := NewVerifyStore()
+	fresh, err := NewVerifyStoreAt(path, detectPath)
 	if err != nil {
-		t.Fatalf("reload NewVerifyStore: %v", err)
+		t.Fatalf("reload NewVerifyStoreAt: %v", err)
 	}
 	if cand, ok := fresh.ProposalFor(dir); !ok || !cand.Dismissed {
 		t.Fatalf("reloaded dismiss = (%+v,%v) want dismissed", cand, ok)

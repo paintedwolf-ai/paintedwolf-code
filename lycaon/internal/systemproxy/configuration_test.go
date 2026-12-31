@@ -168,8 +168,11 @@ func writeKIO(t *testing.T, body string) func(string) (string, bool) {
 	t.Helper()
 	dir := t.TempDir()
 	testutil.FailErr(t, "write kioslaverc", os.WriteFile(filepath.Join(dir, "kioslaverc"), []byte(body), 0o600))
+	system := t.TempDir()
 	return func(key string) (string, bool) {
 		switch key {
+		case "XDG_CONFIG_DIRS":
+			return system, true
 		case "XDG_CONFIG_HOME":
 			return dir, true
 		case "CORP_HTTPS_PROXY":
@@ -241,7 +244,8 @@ func TestKDEScriptAndDiscoveryAreUnsupported(t *testing.T) {
 }
 
 func TestKDEAbsenceAndMalformedFiles(t *testing.T) {
-	if _, ok, err := readKIOConfiguration(func(string) (string, bool) { return "", false }); ok || err != nil {
+	system := t.TempDir()
+	if _, ok, err := readKIOConfiguration(func(key string) (string, bool) { return system, key == "XDG_CONFIG_DIRS" }); ok || err != nil {
 		t.Fatalf("no home = %v, %v", ok, err)
 	}
 	if _, ok, err := readKIOConfiguration(writeKIO(t, "[General]\nx=1\n")); ok || err != nil {

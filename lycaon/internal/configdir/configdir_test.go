@@ -10,9 +10,26 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
+// devChannelDirName is the directory name with the development channel
+// requested: a release build has no such channel.
+func devChannelDirName() string {
+	if configdir.IsDevelopmentBuild() {
+		return configdir.DirNameDev
+	}
+	return configdir.DirNameProd
+}
+
+// overriddenRoot is the root with an override set. A release build ignores it,
+// except the performance build.
+func overriddenRoot(home, override string) string {
+	if configdir.IsDevelopmentBuild() || configdir.IsPerformanceBuild() {
+		return override
+	}
+	return filepath.Join(home, ".config", configdir.DirNameProd)
+}
+
 func TestChannelDirNameProdByDefault(t *testing.T) {
-	t.Setenv(configdir.EnvDev, "")
-	t.Setenv(configdir.EnvConfigDir, "")
+	testutil.IsolateHome(t)
 	if got := configdir.ChannelDirName(); got != configdir.DirNameProd {
 		t.Fatalf("ChannelDirName() = %q want %q", got, configdir.DirNameProd)
 	}
@@ -22,12 +39,13 @@ func TestChannelDirNameProdByDefault(t *testing.T) {
 }
 
 func TestChannelDirNameDev(t *testing.T) {
+	testutil.IsolateHome(t)
 	t.Setenv(configdir.EnvDev, "1")
-	t.Setenv(configdir.EnvConfigDir, "")
-	if got := configdir.ChannelDirName(); got != configdir.DirNameDev {
-		t.Fatalf("ChannelDirName() = %q want %q", got, configdir.DirNameDev)
+	want := devChannelDirName()
+	if got := configdir.ChannelDirName(); got != want {
+		t.Fatalf("ChannelDirName() = %q want %q", got, want)
 	}
-	if got := configdir.Label(); got != "~/.config/"+configdir.DirNameDev {
+	if got := configdir.Label(); got != "~/.config/"+want {
 		t.Fatalf("Label() = %q", got)
 	}
 }
@@ -35,8 +53,8 @@ func TestChannelDirNameDev(t *testing.T) {
 func TestHarnessChannelRequiresDevelopmentAndExplicitHarness(t *testing.T) {
 	t.Setenv(configdir.EnvDev, "1")
 	t.Setenv(configdir.EnvHarness, "1")
-	if !configdir.IsHarnessChannel() {
-		t.Fatal("explicit development harness was not enabled")
+	if got, want := configdir.IsHarnessChannel(), configdir.IsDevelopmentBuild(); got != want {
+		t.Fatalf("IsHarnessChannel() with both flags = %v, want %v on this build", got, want)
 	}
 	t.Setenv(configdir.EnvHarness, "")
 	if configdir.IsHarnessChannel() {
@@ -45,16 +63,16 @@ func TestHarnessChannelRequiresDevelopmentAndExplicitHarness(t *testing.T) {
 }
 
 func TestUserConfigDirOverride(t *testing.T) {
-	override := t.TempDir()
+	home, override := testutil.IsolateHome(t), t.TempDir()
 	t.Setenv(configdir.EnvConfigDir, override)
-	t.Setenv(configdir.EnvDev, "1")
 	got, err := configdir.UserConfigDir()
 	testutil.FailErr(t, "UserConfigDir", err)
-	if got != override {
-		t.Fatalf("UserConfigDir() = %q want override %q", got, override)
+	if want := overriddenRoot(home, override); got != want {
+		t.Fatalf("UserConfigDir() = %q want %q", got, want)
 	}
 	// Channel label is independent of the override path.
-	if got := configdir.Label(); got != "~/.config/"+configdir.DirNameDev {
+	t.Setenv(configdir.EnvDev, "1")
+	if got := configdir.Label(); got != "~/.config/"+devChannelDirName() {
 		t.Fatalf("Label() with override = %q", got)
 	}
 }
@@ -62,12 +80,13 @@ func TestUserConfigDirOverride(t *testing.T) {
 func TestRootDoesNotCreateOrRestrictStorage(t *testing.T) {
 	for _, exists := range []bool{false, true} {
 		t.Run(map[bool]string{false: "missing", true: "existing"}[exists], func(t *testing.T) {
-			root := filepath.Join(t.TempDir(), "state")
+			home, override := testutil.IsolateHome(t), filepath.Join(t.TempDir(), "state")
+			t.Setenv(configdir.EnvConfigDir, override)
+			root := overriddenRoot(home, override)
 			if exists {
-				testutil.FailErr(t, "create root", os.Mkdir(root, 0o755))
+				testutil.FailErr(t, "create root", os.MkdirAll(root, 0o755))
 				testutil.FailErr(t, "set root mode", os.Chmod(root, 0o755))
 			}
-			t.Setenv(configdir.EnvConfigDir, root)
 			got, err := configdir.Root()
 			testutil.FailErr(t, "Root", err)
 			if got != root {
@@ -97,12 +116,9 @@ func TestRootDoesNotCreateOrRestrictStorage(t *testing.T) {
 // Host storage resolves under ~/.config/<channel> on every channel: never a
 // dotted directory in home, and never XDG_CONFIG_HOME.
 func TestRootTracksSelectedChannelAndHome(t *testing.T) {
-	t.Setenv(configdir.EnvConfigDir, "")
 	for _, dev := range []string{"", "1"} {
+		home := testutil.IsolateHome(t)
 		t.Setenv(configdir.EnvDev, dev)
-		home := t.TempDir()
-		t.Setenv("HOME", home)
-		t.Setenv("USERPROFILE", home)
 		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 		want := filepath.Join(home, ".config", configdir.ChannelDirName())
 		root, err := configdir.Root()
@@ -127,11 +143,7 @@ func TestRootTracksSelectedChannelAndHome(t *testing.T) {
 }
 
 func TestUserConfigDirUsesSelectedHome(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	t.Setenv(configdir.EnvConfigDir, "")
-	t.Setenv(configdir.EnvDev, "")
+	home := testutil.IsolateHome(t)
 	got, err := configdir.UserConfigDir()
 	testutil.FailErr(t, "UserConfigDir", err)
 	want := filepath.Join(home, ".config", configdir.DirNameProd)
@@ -150,15 +162,16 @@ func TestUserConfigDirTightensAnExistingOverrideRoot(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX mode bits are not the access control on Windows")
 	}
-	override := t.TempDir()
-	testutil.FailErr(t, "loosen override dir", os.Chmod(override, 0o755))
+	home, override := testutil.IsolateHome(t), t.TempDir()
 	t.Setenv(configdir.EnvConfigDir, override)
-	t.Setenv(configdir.EnvDev, "1")
+	root := overriddenRoot(home, override)
+	testutil.FailErr(t, "create root", os.MkdirAll(root, 0o755))
+	testutil.FailErr(t, "loosen root", os.Chmod(root, 0o755))
 
 	got, err := configdir.UserConfigDir()
 	testutil.FailErr(t, "UserConfigDir", err)
-	if got != override {
-		t.Fatalf("UserConfigDir() = %q want %q", got, override)
+	if got != root {
+		t.Fatalf("UserConfigDir() = %q want %q", got, root)
 	}
 	assertOwnerOnly(t, got)
 }
