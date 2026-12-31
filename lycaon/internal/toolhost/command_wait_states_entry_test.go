@@ -48,7 +48,9 @@ func (p *waitStatePark) Promote(context.Context, func() (tools.PromotedProgram, 
 func (p *waitStatePark) LeaseID() string                                   { return "fixture-wait" }
 func (p *waitStatePark) KeepResume(context.Context, json.RawMessage) error { return nil }
 
-func (p *waitStatePark) Settle(_ context.Context, result string, _ error) { p.settled <- result }
+func (p *waitStatePark) Settle(_ context.Context, result string, _ []api.ShownEnd, _ error) {
+	p.settled <- result
+}
 
 type observedProgramWaits struct {
 	port   commandprogram.ProgramWaits

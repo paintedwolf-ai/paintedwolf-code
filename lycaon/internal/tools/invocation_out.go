@@ -140,7 +140,7 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 	for _, pin := range child.RecordDeliveries.Emitted {
 		o.addEmittedRecordPin(pin)
 	}
-	for _, end := range child.RecordDeliveries.Ends {
+	for _, end := range child.ShownEnds {
 		o.addShownEnd(end)
 	}
 	if child.Listener != nil {
@@ -179,7 +179,9 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 	}
 }
 
-// TakeCommitted drains the effects recorded so far into a new value.
+// TakeCommitted drains the effects recorded so far into a new value. It leaves
+// the shown ends, which belong to the result that shows them: a program that
+// leaves its call has not returned one yet.
 func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	taken := &ToolInvocationOut{}
 	if o == nil {
@@ -258,9 +260,16 @@ func (o *ToolInvocationOut) AddShownEnd(end api.ShownEnd) {
 }
 
 func (o *ToolInvocationOut) addShownEnd(end api.ShownEnd) {
-	if end.SourceID != "" && !slices.Contains(o.RecordDeliveries.Ends, end) {
-		o.RecordDeliveries.Ends = append(o.RecordDeliveries.Ends, end)
+	if end.SourceID != "" && !slices.Contains(o.ShownEnds, end) {
+		o.ShownEnds = append(o.ShownEnds, end)
 	}
+}
+
+// TakeShownEnds drains the shown ends for the result that shows them.
+func (o *ToolInvocationOut) TakeShownEnds() []api.ShownEnd {
+	var taken []api.ShownEnd
+	o.WithLock(func(o *ToolInvocationOut) { taken, o.ShownEnds = o.ShownEnds, nil })
+	return taken
 }
 
 // AddUncreditedRecordRead records one uncredited evidence-relation read reason,

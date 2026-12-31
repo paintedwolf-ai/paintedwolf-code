@@ -54,7 +54,7 @@ func TestARecordsReadShowsTheEndsItDelivers(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			runRecordsCommand(t, f, tc.script)
 			var ids []string
-			for _, end := range out.RecordDeliveries.Ends {
+			for _, end := range out.ShownEnds {
 				ids = append(ids, end.SourceID)
 			}
 			got := slices.Sorted(slices.Values(ids))

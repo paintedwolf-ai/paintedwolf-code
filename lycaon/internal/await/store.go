@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ErrGenerationMismatch reports that the parent session's durable worker
@@ -110,6 +111,8 @@ type Condition struct {
 	// Report is the host's account of a settled wake: how a job or a parked
 	// program ended, or what the kernel refused a job while it runs.
 	Report string `json:"report,omitempty"`
+	// Shown names the finished work whose end a parked program's Report shows.
+	Shown []api.ShownEnd `json:"shown,omitempty"`
 }
 
 type Lease struct {
