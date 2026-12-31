@@ -179,6 +179,9 @@ describe("application testing and title stability", () => {
     const dnsPrefixItem = tool(part("h-dns", "http_request", "https://127.example.org/health", {
       args: { url: "https://127.example.org/health" },
     }));
+    const networkNameItem = tool(part("h-mdns", "http_request", "http://printer.local/status", {
+      args: { url: "http://printer.local/status" },
+    }));
 
     // Local loopback targets specialize away from the authored external endpoint headline.
     const localHostCand = activityCandidate(localHostItem as ActivityItem);
@@ -196,6 +199,8 @@ describe("application testing and title stability", () => {
     expect(externalCand.headline).toBe(authored.headline);
     expect(dnsPrefixCand.role).toBe(authored.role);
     expect(dnsPrefixCand.headline).toBe(authored.headline);
+    // A .local name is another computer on the network, not this one.
+    expect(activityCandidate(networkNameItem as ActivityItem).headline).toBe(authored.headline);
     expect(spanOf([externalItem]).label).toBe(authored.headline);
     expect(spanOf([dnsPrefixItem]).label).toBe(authored.headline);
 
