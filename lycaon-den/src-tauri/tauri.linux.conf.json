@@ -27,7 +27,7 @@
       "../../VERSION": null
     },
     "category": "DeveloperTool",
-    "publisher": "Painted Wolf release <release-bot@users.noreply.github.com>",
+    "publisher": "Painted Wolf release <info@paintedwolf.ai>",
     "homepage": "https://paintedwolf.ai",
     "license": "Apache-2.0",
     "shortDescription": "Desktop coding assistant with a local security engine",

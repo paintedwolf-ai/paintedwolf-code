@@ -623,8 +623,8 @@ class FindingsValidationAndFilingTests(GitFixtureMixin, unittest.TestCase):
         tip = findings._fetch_branch(self.repo, "origin", findings.DEFAULT_BRANCH)
         author = _git(self.repo, "show", "-s", "--format=%an <%ae>", tip).strip()
         committer = _git(self.repo, "show", "-s", "--format=%cn <%ce>", tip).strip()
-        self.assertEqual(author, "Painted Wolf CI <ci@paintedwolf.local>")
-        self.assertEqual(committer, "Painted Wolf CI <ci@paintedwolf.local>")
+        self.assertEqual(author, "github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>")
+        self.assertEqual(committer, "github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>")
 
         # 2. No-op path: re-filing leaves tip and caller config untouched.
         self.assertEqual(
