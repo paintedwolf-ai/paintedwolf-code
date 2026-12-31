@@ -209,6 +209,11 @@ func TestExternalMutationDoorDoesNotCreateProjectSource(t *testing.T) {
 	testutil.FailErr(t, "external write", applyAgentFile(
 		t.Context(), tctx, testMutationTarget(external), []byte("host data\n"), nil, "",
 	))
+	gotExternal, err := os.ReadFile(external)
+	testutil.FailErr(t, "read external write", err)
+	if string(gotExternal) != "host data\n" {
+		t.Fatalf("external bytes = %q, want %q", gotExternal, "host data\n")
+	}
 	res, err := st.Walk.QueryWalk(t.Context(), "p1",
 		sourceledger.Baseline{Kind: sourceledger.BaselineSession, SessionID: "s1"},
 		10, 0, sourceledger.CommitLens{})
@@ -229,8 +234,10 @@ func TestAgentMutationReturnsLedgerFailureAfterLandedWrite(t *testing.T) {
 	if !errors.Is(err, errSourceLedgerFixture) {
 		t.Fatalf("error = %v, want ledger failure", err)
 	}
-	if _, statErr := os.Stat(path); statErr != nil {
-		testutil.FailErr(t, "landed write missing", statErr)
+	got, readErr := os.ReadFile(path)
+	testutil.FailErr(t, "read landed write", readErr)
+	if string(got) != "landed\n" {
+		t.Fatalf("landed bytes = %q, want %q", got, "landed\n")
 	}
 }
 
