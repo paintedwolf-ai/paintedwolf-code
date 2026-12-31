@@ -125,7 +125,7 @@ func (s *MergeService) preparePromoteOverlayPlans(
 		}
 		return promotePlans{}, nil, out, err
 	}
-	left, err := s.conflictsAfterResolutions(ctx, work, plans)
+	left, err := conflictsAfterResolutions(work, plans)
 	if err != nil {
 		return promotePlans{}, nil, api.WorkerMergeResult{}, err
 	}
