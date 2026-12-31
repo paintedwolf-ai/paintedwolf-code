@@ -13,11 +13,17 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/bytebound"
+	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/promptattach"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/visual"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
+
+type standalonePromptSessions struct {
+	requestscope.Sessions
+	testutil.StandaloneChats
+}
 
 type failingVisualStore struct{ visual.Store }
 
@@ -30,7 +36,7 @@ func TestIngestPromptImagesReturnsFailingArtifactID(t *testing.T) {
 		operationID = "operation-1"
 		group       = "attached"
 	)
-	srv := &Handler{Submission: &Submission{Caps: promptattach.Active(), SessionQueries: testutil.StandaloneChats{}, VisualStore: failingVisualStore{}}}
+	srv := &Handler{Submission: &Submission{Caps: promptattach.Active(), SessionQueries: standalonePromptSessions{}, VisualStore: failingVisualStore{}}}
 	ids, err := srv.Submission.ingestPromptImages(t.Context(), "session-1", operationID, group, []promptattach.InlineImage{{
 		Mime:  "image/png",
 		Bytes: visual.TestPNG1x1Bytes(),
