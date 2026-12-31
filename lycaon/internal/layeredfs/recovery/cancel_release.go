@@ -100,7 +100,10 @@ func cancelAndRelease(ctx context.Context, c *Coordinator, req CancelReleaseRequ
 			return nil, err
 		}
 	}
-	if err := errors.Join(c.ReleaseClaim("claim-view-"+viewID), forgetSettledView(c, req.WorkerID, viewID)); err != nil {
+	if err := c.ReleaseClaim("claim-view-" + viewID); err != nil {
+		return result, err
+	}
+	if err := forgetSettledView(c, req.WorkerID, viewID); err != nil {
 		return result, err
 	}
 
