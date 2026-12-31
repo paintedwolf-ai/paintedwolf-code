@@ -88,7 +88,7 @@ func TestDisplayMergedFilesNamesTheChangedLinkAndItsTargetSeparately(t *testing.
 		roots []RootRef
 		want  []string
 	}{
-		{roots, []string{"two/note ", "one/link", filepath.ToSlash(paths[2])}},
+		{roots, []string{"@two/note ", "link", filepath.ToSlash(paths[2])}},
 		{roots[:1], []string{"nested/note ", "link", filepath.ToSlash(paths[2])}},
 	} {
 		if got := DisplayMergedFiles(tc.roots, paths); !slices.Equal(got, tc.want) {

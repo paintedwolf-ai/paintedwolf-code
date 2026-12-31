@@ -23,13 +23,7 @@ func UnionPaths(groups ...[]string) []string {
 func DisplayMergedFiles(roots []RootRef, paths []string) []string {
 	out := make([]string, 0, len(paths))
 	for _, path := range paths {
-		if root, rel, err := rootForAbsolute(roots, path); filepath.IsAbs(path) && err == nil {
-			path = rel
-			if len(roots) > 1 {
-				path = filepath.Join(root.Label, rel)
-			}
-		}
-		out = append(out, filepath.ToSlash(path))
+		out = append(out, filepath.ToSlash(DisplayAbsolute(roots, "", path)))
 	}
 	return out
 }
