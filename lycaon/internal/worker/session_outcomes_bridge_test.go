@@ -39,11 +39,11 @@ func (*outcomeCountRecorder) OnWorkerFailed(context.Context, string, error) erro
 
 type noTaskSessions struct{ *proofCountSessions }
 
-func (*noTaskSessions) ReadTask(context.Context, string) (workeroutcomes.SummaryInput, bool, error) {
+func (*noTaskSessions) TaskByID(context.Context, string) (workeroutcomes.SummaryInput, bool, error) {
 	return workeroutcomes.SummaryInput{}, false, nil
 }
 
-func (s *proofCountSessions) ReadTask(context.Context, string) (workeroutcomes.SummaryInput, bool, error) {
+func (s *proofCountSessions) TaskByID(context.Context, string) (workeroutcomes.SummaryInput, bool, error) {
 	return workeroutcomes.SummaryInput{
 		ParentSessionID: "parent-1",
 		LegID:           "",
@@ -63,7 +63,8 @@ func (s *proofCountSessions) Terminal(context.Context, string, string) {
 	s.terminalCalls.Add(1)
 }
 
-func (s *proofCountSessions) NudgeLegFinished(context.Context, string, time.Time, string) {}
+func (s *proofCountSessions) NudgeLegFinished(context.Context, string, time.Time, string, int, string, bool) {
+}
 
 func (s *proofCountSessions) ShouldNudge(context.Context, string, string, string) bool {
 	return s.shouldNudge
@@ -266,7 +267,7 @@ type legSessions struct {
 	legID string
 }
 
-func (s *legSessions) ReadTask(context.Context, string) (workeroutcomes.SummaryInput, bool, error) {
+func (s *legSessions) TaskByID(context.Context, string) (workeroutcomes.SummaryInput, bool, error) {
 	return workeroutcomes.SummaryInput{
 		ParentSessionID: "parent-1",
 		LegID:           s.legID,

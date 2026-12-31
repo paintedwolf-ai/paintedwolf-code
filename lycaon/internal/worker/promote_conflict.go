@@ -32,7 +32,6 @@ type PromoteConflict struct {
 	Summary       []string `json:"summary,omitempty"`
 	// baseUnknown means Base is empty because no base is known.
 	baseUnknown bool
-	comparable  bool
 }
 
 // baseDelta is what the worker changed since the base, or nothing when no base
@@ -76,6 +75,7 @@ type PromoteAssessment struct {
 	PathOrders        []PromotePathOrder `json:"-"`
 	checkpointID      string
 	checkpointPreview *checkpoint.PromotionPreview
+	bound             *boundCheckpointPlan
 	primary           map[string]promotePrimarySnapshot
 	live              map[string]*liveLanding
 }

@@ -220,6 +220,7 @@ func (m *Results) TaskByID(ctx context.Context, jobID string) (SummaryInput, boo
 		out.NextRound = task.Result.NextRound
 		out.NextRefused = task.Result.NextRefused
 		out.Provenance = task.Result.Provenance
+		out.ChangeReport = task.Result.ChangeReport
 	}
 	if task.Status == api.WorkerStatusFailed && task.Result != nil && task.Result.CompletionReport != nil {
 		out.Report = workercompletion.ReportFromWire(task.Result.CompletionReport)
@@ -247,6 +248,9 @@ func (m *Results) ProjectResult(ctx context.Context, task SummaryInput, result a
 	task.HintCode = result.HintCode
 	task.PolicyFeedback = result.PolicyFeedback
 	task.ReportEvaluated = result.ReportEvaluated
+	if result.ChangeReport != nil {
+		task.ChangeReport = result.ChangeReport
+	}
 	grounding := api.CitationGrounding{}
 	if result.Grounding != nil {
 		grounding = *result.Grounding

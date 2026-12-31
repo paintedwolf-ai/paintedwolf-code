@@ -619,18 +619,18 @@ func TestStackedLandingEffectivePlanAndDroppedPaths(t *testing.T) {
 		assertFileHolds(t, filepath.Join(f.source, "b.txt"), "project b\n")
 		assertFileHolds(t, filepath.Join(f.source, "c.txt"), "child c\n")
 
-		// A later explicit landing of the parent itself is a fresh request and lands b.txt.
-		parentOut, err := svc.PromoteOverlay(t.Context(), "", parent.ID, api.PromoteOverlayInput{
+		// Landing child carried and settled parent, so parent cannot be landed a second time.
+		if got, ok := f.queue.reads.Get(parent.ID); !ok || got.MergeStatus != api.WorkerMergeStatusMerged {
+			t.Fatalf("parent after carried landing = %+v, want merged", got)
+		}
+		_, err = svc.PromoteOverlay(t.Context(), "", parent.ID, api.PromoteOverlayInput{
 			Resolutions: []api.WorkerPromoteResolution{{
 				Path:   "b.txt",
 				Action: api.WorkerPromoteResolutionActionKeepTheirs,
 			}},
 		})
-		testutil.FailErr(t, "explicitly promote parent after child", err)
-		if parentOut.Status != api.WorkerMergeStatusMerged {
-			t.Fatalf("parent status = %q, want merged", parentOut.Status)
-		}
-		assertFileHolds(t, filepath.Join(f.source, "b.txt"), "parent b\n")
+		overlayRequireRejectCode(t, err, policycode.OverlayPromoteNotPending.String())
+		assertFileHolds(t, filepath.Join(f.source, "b.txt"), "project b\n")
 	})
 
 	t.Run("parent_drops_b_and_writes_a_then_a_undone_on_trunk_reloaded_child_reapplies_only_a", func(t *testing.T) {
@@ -825,23 +825,22 @@ func TestStackedLandingRollbackAndExplicitParentOverride(t *testing.T) {
 		testutil.FailErr(t, "promote child1 dropping b.txt", err)
 		assertFileHolds(t, filepath.Join(f.source, "b.txt"), "base b\n")
 
-		// Explicitly land parent itself applying b.txt.
-		parentOut, err := svc.PromoteOverlay(t.Context(), "", parent.ID, api.PromoteOverlayInput{})
-		testutil.FailErr(t, "explicitly promote parent", err)
-		if parentOut.Status != api.WorkerMergeStatusMerged {
-			t.Fatalf("parent status = %q, want merged", parentOut.Status)
+		// Landing child1 carried and settled parent, so parent cannot be landed again.
+		if got, ok := f.queue.reads.Get(parent.ID); !ok || got.MergeStatus != api.WorkerMergeStatusMerged {
+			t.Fatalf("parent after child1 landing = %+v, want merged", got)
 		}
-		assertFileHolds(t, filepath.Join(f.source, "b.txt"), "parent b\n")
+		_, err = svc.PromoteOverlay(t.Context(), "", parent.ID, api.PromoteOverlayInput{})
+		overlayRequireRejectCode(t, err, policycode.OverlayPromoteNotPending.String())
+		assertFileHolds(t, filepath.Join(f.source, "b.txt"), "base b\n")
 
-		// Now undo b.txt on disk; reload from disk and promote child2: b.txt must be re-applied.
-		testutil.FailErr(t, "undo b.txt", os.WriteFile(filepath.Join(f.source, "b.txt"), []byte("base b\n"), 0o644))
+		// Reload from disk and promote child2: dropped b.txt stays dropped while c2.txt lands.
 		reloaded := newMergeServiceForFixture(t, f)
 		out2, err := reloaded.PromoteOverlay(t.Context(), "", child2.ID, api.PromoteOverlayInput{})
-		testutil.FailErr(t, "promote child2 after explicit parent landing and undo", err)
+		testutil.FailErr(t, "promote child2 after child1 settled parent", err)
 		if out2.Status != api.WorkerMergeStatusMerged {
 			t.Fatalf("child2 status = %q, want merged", out2.Status)
 		}
-		assertFileHolds(t, filepath.Join(f.source, "b.txt"), "parent b\n")
+		assertFileHolds(t, filepath.Join(f.source, "b.txt"), "base b\n")
 		assertFileHolds(t, filepath.Join(f.source, "c2.txt"), "child2\n")
 	})
 }

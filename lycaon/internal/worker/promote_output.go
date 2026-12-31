@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -213,36 +214,40 @@ func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, 
 			return api.OverlayRejectOutcome{}, fmt.Errorf("persist rejected overlay tree: %w", err)
 		}
 	}
+	postCtx, cancel := promoteCleanupContext(ctx)
+	defer cancel()
 	for _, update := range updates {
 		s.reviews.replace(update.JobID, nil, nil)
-	}
-	s.clearReconcilePaths(sessionID)
-	if err := s.teardownBranch(ctx, task, rejected.CheckpointID); err != nil {
-		slog.WarnContext(ctx, "rejected overlay cleanup deferred", "overlay_id", overlayID, "err", err)
-	} else if s.Store != nil {
-		cleanupCtx, cancel := promoteCleanupContext(ctx)
-		err := s.Store.ClearWorkerWorkspace(cleanupCtx, overlayID)
-		cancel()
-		if err != nil {
-			slog.WarnContext(ctx, "rejected overlay metadata cleanup deferred", "overlay_id", overlayID, "err", err)
+		if s.Coord != nil {
+			_ = s.Coord.ReleaseReservations(postCtx, sessionID, update.JobID)
 		}
 	}
-	if s.Coord != nil {
-		_ = s.Coord.ReleaseReservations(ctx, sessionID, overlayID)
-		for _, childID := range out.Orphaned {
-			_ = s.Coord.ReleaseReservations(ctx, sessionID, childID)
+	s.clearReconcilePaths(sessionID)
+	for _, update := range updates {
+		if err := s.teardownBranch(context.WithoutCancel(ctx), update.JobID); err != nil {
+			out.CleanupPending = true
 		}
 	}
 	sort.Strings(out.Orphaned)
 	if s.Accounted != nil {
-		s.Accounted(sessionID, []string{overlayID})
+		var accounted []string
+		for _, update := range updates {
+			if update.Status == api.WorkerMergeStatusRejected {
+				accounted = append(accounted, update.JobID)
+			}
+		}
+		if len(accounted) > 0 {
+			s.Accounted(sessionID, accounted)
+		}
 	}
 	return out, nil
 }
 
 // assessChildRebases re-reads every open result that carries one of the landed
-// jobs, as it stands once they are in the project.
-func (s *MergeService) assessChildRebases(ctx context.Context, chat ChatResults, landed []string) ([]api.OverlayRebaseOutcome, []MergeStatusUpdate, error) {
+// jobs, as it stands once they are in the project. heldBranchRoot, when non-empty,
+// is the lane root already held by the active promotion so later rounds on the
+// same lane do not re-acquire the same branch address lock.
+func (s *MergeService) assessChildRebases(ctx context.Context, chat ChatResults, landed []string, heldBranchRoot string) ([]api.OverlayRebaseOutcome, []MergeStatusUpdate, error) {
 	carriers, unread := chat.CarriedBy(landed...)
 	if len(unread) > 0 {
 		slog.WarnContext(ctx, "results not checked against a landing have no readable lineage", "job_ids", unread)
@@ -257,9 +262,11 @@ func (s *MergeService) assessChildRebases(ctx context.Context, chat ChatResults,
 			// It could not land whatever the comparison said.
 			continue
 		}
-		if task, ok := s.Queue.Get(carrier.JobID); ok && task != nil {
-			children = append(children, *task)
+		task, ok := s.Queue.Get(carrier.JobID)
+		if !ok || task == nil {
+			return nil, nil, fmt.Errorf("read carrying result %s before rebase", carrier.JobID)
 		}
+		children = append(children, *task)
 	}
 	var outs []api.OverlayRebaseOutcome
 	var updates []MergeStatusUpdate
@@ -267,9 +274,9 @@ func (s *MergeService) assessChildRebases(ctx context.Context, chat ChatResults,
 		outcome := api.OverlayRebaseOutcome{
 			OverlayID: child.ID,
 		}
-		assessment, aerr := s.assessChildRebase(ctx, after, child)
+		assessment, aerr := s.assessChildRebase(ctx, after, child, heldBranchRoot)
 		if aerr != nil {
-			return nil, nil, aerr
+			return nil, nil, fmt.Errorf("rebase carrying result %s: %w", child.ID, aerr)
 		}
 		if len(assessment.Conflicts) > 0 {
 			outcome.Status = api.WorkerMergeStatusRebasing
@@ -288,13 +295,21 @@ func (s *MergeService) assessChildRebases(ctx context.Context, chat ChatResults,
 }
 
 // assessChildRebase re-reads one carrying result against the moved project,
-// holding its branch for the read.
-func (s *MergeService) assessChildRebase(ctx context.Context, chat ChatResults, child api.WorkerTask) (PromoteAssessment, error) {
-	lease, err := s.holdBranch(ctx, child.ID)
-	if err != nil {
-		return PromoteAssessment{}, err
+// holding its branch for the read unless the promotion already holds it.
+func (s *MergeService) assessChildRebase(ctx context.Context, chat ChatResults, child api.WorkerTask, heldBranchRoot string) (PromoteAssessment, error) {
+	alreadyHeld := heldBranchRoot != "" && child.WorkspaceRoot != "" &&
+		filepath.Clean(child.WorkspaceRoot) == filepath.Clean(heldBranchRoot)
+	if alreadyHeld {
+		if err := s.publishHeldOverlayCapture(ctx, chat, &child); err != nil {
+			return PromoteAssessment{}, err
+		}
+	} else {
+		lease, err := s.holdBranch(ctx, chat, &child)
+		if err != nil {
+			return PromoteAssessment{}, err
+		}
+		defer lease.Release()
 	}
-	defer lease.Release()
 	paths, err := s.jobPromotePaths(ctx, chat, &child, "")
 	if err != nil {
 		return PromoteAssessment{}, err

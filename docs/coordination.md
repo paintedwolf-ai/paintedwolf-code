@@ -1,8 +1,6 @@
 # Coordination
 
-Coordination lets one session use parallel workers without shared scratch, racing writes or a history spread over several transcripts.
-
-A worker is a durable named collaborator whose rounds each settle an immutable result. The coordinator sees its work as ordinary transcript rows and a bounded summary; the person follows it, and any workers it starts, in the **Workers** tab. The record of what a worker changed is complete; what is shown of it is bounded and counted.
+Workers run in separate sessions and private workspaces. Each round settles one immutable result. The coordinator receives transcript rows and a bounded summary. The **Workers** tab shows the worker and its descendants. The host records all changes and counts any it omits from the display.
 
 **See also:** [Worker result contract](worker-result-contract.md) · [Architecture](architecture.md) · [Session](session.md) · [Tools](tools.md) · [Grounding](grounding.md)
 

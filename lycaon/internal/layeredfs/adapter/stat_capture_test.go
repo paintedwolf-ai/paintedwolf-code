@@ -376,7 +376,7 @@ func TestCapturedPathsRecheckedAfterWalk(t *testing.T) {
 			if !ok {
 				t.Fatal("missing prepared view")
 			}
-			_, _, err := state.capture.walkRoot(ctx, root.RootID, root.WorkspacePath)
+			_, _, _, err := state.capture.walkRoot(ctx, root.RootID, root.WorkspacePath)
 			testutil.FailErr(t, "walk", err)
 			switch scenario {
 			case "removed":

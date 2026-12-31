@@ -31,7 +31,7 @@ func TestStoppedRoundPreservesKeptChangesAcrossRestartAndUnreadableStop(t *testi
 			name:           "running_without_changes",
 			initialStatus:  api.WorkerStatusRunning,
 			checkpointID:   "",
-			wantMergeState: "",
+			wantMergeState: api.WorkerMergeStatusAborted,
 		},
 		{
 			name:           "held_for_decision_with_kept_changes",
@@ -48,7 +48,7 @@ func TestStoppedRoundPreservesKeptChangesAcrossRestartAndUnreadableStop(t *testi
 			const jobID = "job-4139"
 			_, err := q.store.db.ExecContext(ctx, `
 				INSERT INTO worker_jobs(id, project_id, parent_session_id, agent_type, status, hold_reason, scope_json, workspace_relpath, prompt, brief, created_at)
-				VALUES (?, ?, 'parent-4139', 'implementer', ?, ?, '{"mode":"write"}', 'lane-4139', 'work', 'work', '2026-05-01T12:00:00Z')`,
+				VALUES (?, ?, 'parent-4139', 'implementer', ?, ?, '{"mode":"write"}', 'worker-branches/lane-4139', 'work', 'work', '2026-05-01T12:00:00Z')`,
 				jobID, testdbseed.DefaultProjectID, string(tc.initialStatus),
 				func() string {
 					if tc.initialStatus == api.WorkerStatusHeld {

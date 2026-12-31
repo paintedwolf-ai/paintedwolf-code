@@ -51,6 +51,9 @@ type ApplyRequest struct {
 	Preview       *PromotionPreview
 	ImportGitRefs bool
 	FaultInjector func(stage ApplyFaultStage) error
+	// IndexDrops joins ancestor references to a new landing. A replay never
+	// derives fresh references from a different plan.
+	IndexDrops func(*PromotionJournalRecord) error
 }
 
 // ApplyCheckpoint revalidates the preview's target observations and applies its file and ref effects.
@@ -106,8 +109,11 @@ func (txn *Transaction) applyCheckpoint(ctx context.Context, pr *Promoter, req A
 	txn.journal.Checkpoint = &journalCheckpoint{StoreDir: storeDir, ID: m.CheckpointID, WorkerID: m.WorkerID}
 	refStatus := EffectSkipped
 	if req.ImportGitRefs && m.PrivateGit.HasRefs() {
+		if err := pr.cfg.Store.bindPriorRefs(&m, txn.journal.Roots, pr.cfg.PrimaryRoot); err != nil {
+			return nil, err
+		}
 		refStatus = EffectCompleted
-		if txn.journal.Refs, err = txn.prepareRefs(m, pr.cfg.TargetRoots, pr.cfg.PrimaryRoot); err != nil {
+		if txn.journal.Refs, err = txn.prepareRefs(ctx, m, pr.cfg.TargetRoots, pr.cfg.PrimaryRoot); err != nil {
 			return nil, err
 		}
 	}
@@ -154,6 +160,11 @@ func (txn *Transaction) applyCheckpoint(ctx context.Context, pr *Promoter, req A
 	if refStatus == EffectCompleted {
 		rec.ImportedRefs, err = ImportAndValidateCheckpointGitRefs(ctx, GitObjectSources{StoreDir: pr.cfg.Store.RootDir(), Retained: pr.cfg.RetainedGitObjects, resolveGitDirs: txn.verifyRecordedRootGitDirs}, m.CheckpointID, m.WorkerID, m.PrivateGit, pr.cfg.TargetRoots, pr.cfg.PrimaryRoot, txn.cfg.AuthorizedGitDirs...)
 		if err != nil {
+			return nil, err
+		}
+	}
+	if req.IndexDrops != nil && len(rec.DroppedPaths) != 0 {
+		if err := req.IndexDrops(&rec); err != nil {
 			return nil, err
 		}
 	}

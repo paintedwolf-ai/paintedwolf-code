@@ -51,14 +51,8 @@ func (p *Publisher) captureAndStageManifest(
 	}
 
 	parentCheckpoints := append([]string(nil), p.cfg.ParentCheckpoints...)
-	if req.ParentCheckpointID != "" {
-		rebased, extraBlobs, rErr := p.rebaseEntriesAgainstParent(req.ParentCheckpointID, entries, true)
-		if rErr != nil {
-			return Manifest{}, nil, rErr
-		}
-		entries = rebased
-		blobRefs = append(blobRefs, extraBlobs...)
-		parentCheckpoints = []string{req.ParentCheckpointID}
+	if len(req.ParentCheckpoints) > 0 {
+		parentCheckpoints = append([]string(nil), req.ParentCheckpoints...)
 	}
 
 	if err := inject(FaultAfterBlobWrite); err != nil {
@@ -254,8 +248,8 @@ func mergeBatchRequests(p *Publisher, batch []*pendingPublish) PublishRequest {
 			}
 			first.CandidateBases[k] = v
 		}
-		if r.ParentCheckpointID != "" && first.ParentCheckpointID == "" {
-			first.ParentCheckpointID = r.ParentCheckpointID
+		if len(r.ParentCheckpoints) > 0 && len(first.ParentCheckpoints) == 0 {
+			first.ParentCheckpoints = append([]string(nil), r.ParentCheckpoints...)
 		}
 		if r.CommitRetention != nil && first.CommitRetention == nil {
 			first.CommitRetention = r.CommitRetention

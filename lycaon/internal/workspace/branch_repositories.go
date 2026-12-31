@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
@@ -51,4 +52,38 @@ func repositoryEvidence(ctx context.Context, stateRoot, root string, roots []pro
 		}
 	}
 	return states, nil
+}
+
+func (view *branchLayeredView) refsChanged(ctx context.Context, root string, evidence BranchEvidence) (bool, error) {
+	mgr := view.services.privateGit
+	if mgr == nil {
+		return false, nil
+	}
+	var prior checkpoint.PrivateGitSnapshot
+	if evidence.StartCheckpointID != "" {
+		meta, err := ReadBranchMeta(evidence.StateRoot, root)
+		if err != nil {
+			return false, err
+		}
+		_, start, err := meta.OpenPublication(evidence.StateRoot, evidence.StartCheckpointID)
+		if err != nil {
+			return false, err
+		}
+		prior = start.PrivateGit
+	}
+	for _, id := range append([]string{view.viewID}, mgr.SecondaryViews(view.viewID)...) {
+		head, refs := prior.HeadRef, prior.Refs
+		if id != view.viewID {
+			secondary := prior.Roots[strings.TrimPrefix(id, view.viewID+"-")]
+			head, refs = secondary.HeadRef, secondary.Refs
+		}
+		var base *privategit.RepositoryState
+		if head != "" || len(refs) > 0 {
+			base = &privategit.RepositoryState{Head: head, Refs: refs}
+		}
+		if changed, err := mgr.RefsChanged(ctx, id, base); err != nil || changed {
+			return changed, err
+		}
+	}
+	return false, nil
 }

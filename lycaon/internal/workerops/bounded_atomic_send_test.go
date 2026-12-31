@@ -43,8 +43,8 @@ func TestInstructOversizedBodyRefusedAndStoresNothing(t *testing.T) {
 	if !errors.Is(err, workerrecords.ErrMessageTooLarge) {
 		t.Fatalf("stopped worker oversized err = %v, want ErrMessageTooLarge", err)
 	}
-	if len(f.released) != 0 {
-		t.Fatalf("oversized instruct released a job: %+v", f.released)
+	if job := f.jobs["job-2"]; job != nil {
+		t.Fatalf("oversized instruction created a job: %+v", job)
 	}
 	rounds, err := f.records.Rounds(t.Context(), f.coord, f.workerID)
 	testutil.FailErr(t, "rounds", err)

@@ -201,7 +201,7 @@ func TestDamagedScopeJobCanBeStopped(t *testing.T) {
 					t.Fatalf("job status after stop = %q, want %q", gotStatus, api.WorkerStatusCanceled)
 				}
 				var settledAt string
-				err = f.h.Store.DB().QueryRowContext(f.ctx, `SELECT COALESCE(settled_at, '') FROM worker_rounds WHERE worker_job_id = ?`, jobID).Scan(&settledAt)
+				err = f.h.Store.DB().QueryRowContext(f.ctx, `SELECT COALESCE(settled_at, '') FROM worker_rounds WHERE job_id = ?`, jobID).Scan(&settledAt)
 				testutil.FailErr(t, "read settled_at", err)
 				if settledAt == "" {
 					t.Fatalf("worker round for %s still unsettled after stop", jobID)
@@ -271,7 +271,8 @@ func (f *workerFlow) bringRoundTo(jobID, chat string, status api.WorkerStatus) {
 	switch status {
 	case api.WorkerStatusPending:
 	case api.WorkerStatusHeld:
-		testutil.FailErr(f.t, "hold the job", queue.Hold(f.ctx, jobID))
+		_, err := f.h.Store.DB().ExecContext(f.ctx, "UPDATE worker_jobs SET status = 'held', hold_reason = 'pause' WHERE id = ? AND status = 'pending'", jobID)
+		testutil.FailErr(f.t, "hold the job", err)
 	case api.WorkerStatusRunning, api.WorkerStatusWaiting:
 		task, err := queue.ClaimNext(f.ctx, worker.ClaimRequest{ProjectID: f.sess.ProjectID, ExecutionTarget: api.ExecutionTargetLocal, ClaimedBy: "damaged-chat-test"})
 		testutil.FailErr(f.t, "claim the job", err)

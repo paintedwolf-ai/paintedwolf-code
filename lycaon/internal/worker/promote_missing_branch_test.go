@@ -39,7 +39,7 @@ func TestAssessPromotePaths3WayMissingBranchDoesNotZeroPrimary(t *testing.T) {
 	}
 
 	testbaseline.RecordBranch(t, "root", primary, branchRoot)
-	got, err := worker.AssessPromotePaths3Way(context.Background(), nil, "sess-1", task, []string{"main.go"})
+	got, err := worker.AssessPromotePaths3Way(context.Background(), nil, worker.ChatResults{SessionID: "sess-1"}, task, []string{"main.go"})
 	if err == nil || len(got.CleanPaths)+len(got.MergeResults)+len(got.DeletedPaths) != 0 {
 		t.Fatalf("missing folder yielded assessment %+v, err=%v", got, err)
 	}
@@ -71,7 +71,7 @@ func TestAssessPromotePaths3WayMissingBranchFailsWhenPrimaryMoved(t *testing.T) 
 		WorkspaceBaselinePath: raw,
 	}
 
-	got, err := worker.AssessPromotePaths3Way(context.Background(), nil, "sess", task, []string{"a.go"})
+	got, err := worker.AssessPromotePaths3Way(context.Background(), nil, worker.ChatResults{SessionID: "sess"}, task, []string{"a.go"})
 	if err == nil || len(got.CleanPaths)+len(got.MergeResults)+len(got.DeletedPaths) != 0 {
 		t.Fatalf("missing folder yielded assessment %+v, err=%v", got, err)
 	}

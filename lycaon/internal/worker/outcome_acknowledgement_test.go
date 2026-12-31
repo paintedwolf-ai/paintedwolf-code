@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -86,11 +87,11 @@ type acknowledgementQueue struct {
 	ackError error
 }
 
-func (q *acknowledgementQueue) MarkOutcomeDelivered(ctx context.Context, id string) error {
+func (q *acknowledgementQueue) MarkOutcomeDeliveredFor(ctx context.Context, id string, kind OutcomeKind, outcomeID string) (bool, error) {
 	if q.ackError != nil {
-		return q.ackError
+		return false, q.ackError
 	}
-	return q.SQLQueue.MarkOutcomeDelivered(ctx, id)
+	return q.SQLQueue.MarkOutcomeDeliveredFor(ctx, id, kind, outcomeID)
 }
 
 type acknowledgementRecorder struct {
@@ -154,7 +155,14 @@ func TestHeldJobIsReportedOnlyWhileItWaitsForADecision(t *testing.T) {
 			ID: "job", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "parent", AgentType: "implementer", Prompt: "work", Brief: "work",
 			ExecutionTarget: api.ExecutionTargetLocal, Status: api.WorkerStatusHeld, HoldReason: string(reason), Result: &api.WorkerResult{Status: string(api.WorkerSummaryStatusNeedsDecision)},
 		}
+		testdbseed.InsertSession(t, queue.store.db, "child", testdbseed.DefaultProjectID)
+		task.ChildSessionID = "child"
 		testutil.FailErr(t, "insert held job", queue.store.InsertTask(t.Context(), task))
+		if reason == workerstate.HeldForDecision {
+			testutil.FailErr(t, "ask", queue.store.queries.UpsertWorkerDecision(t.Context(), db.UpsertWorkerDecisionParams{
+				ChildSessionID: "child", JobID: task.ID, DecisionJson: `{"question":"Continue?"}`, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), ID: "question",
+			}))
+		}
 		testutil.FailErr(t, "deliver", poller.Outcomes.deliver(t.Context(), task))
 		if len(recorder.results) != want {
 			t.Errorf("held for %s: reported %d times, want %d", reason, len(recorder.results), want)
@@ -247,20 +255,16 @@ func TestPendingCompletionDeliversOnceUnderTheDeclaredRule(t *testing.T) {
 }
 
 type flakyTaskReadStore struct {
-	queue     *SQLQueue
+	*TaskReads
 	failReads atomic.Int32
 	readErr   error
-}
-
-func (s *flakyTaskReadStore) Get(jobID string) (*api.WorkerTask, bool) {
-	return s.queue.reads.Get(jobID)
 }
 
 func (s *flakyTaskReadStore) ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error) {
 	if s.failReads.Add(-1) >= 0 {
 		return nil, false, s.readErr
 	}
-	return s.queue.reads.ReadTask(ctx, jobID)
+	return s.TaskReads.ReadTask(ctx, jobID)
 }
 
 type recordingSummaryProjection struct {
@@ -289,8 +293,8 @@ type outcomeDeliveryProbe struct {
 	terminal atomic.Int32
 }
 
-func (p *outcomeDeliveryProbe) ReadTask(ctx context.Context, jobID string) (workeroutcomes.SummaryInput, bool, error) {
-	return p.results.ReadTask(ctx, jobID)
+func (p *outcomeDeliveryProbe) TaskByID(ctx context.Context, jobID string) (workeroutcomes.SummaryInput, bool, error) {
+	return p.results.TaskByID(ctx, jobID)
 }
 
 func (p *outcomeDeliveryProbe) ProjectResult(ctx context.Context, in workeroutcomes.SummaryInput, result api.WorkerResult) (string, error) {
@@ -310,7 +314,8 @@ func (p *outcomeDeliveryProbe) Terminal(context.Context, string, string) {
 	p.terminal.Add(1)
 }
 
-func (p *outcomeDeliveryProbe) NudgeLegFinished(context.Context, string, time.Time, string) {}
+func (p *outcomeDeliveryProbe) NudgeLegFinished(context.Context, string, time.Time, string, int, string, bool) {
+}
 
 func (p *outcomeDeliveryProbe) ShouldNudge(context.Context, string, string, string) bool {
 	return true
@@ -389,7 +394,7 @@ func TestDeliverOutcomeRetriesTransientTaskReadErrorOnce(t *testing.T) {
 			task := seedTerminalWorkerTask(t, q, status)
 
 			readErr := errors.New("transient sqlite busy")
-			flaky := &flakyTaskReadStore{queue: q, readErr: readErr}
+			flaky := &flakyTaskReadStore{TaskReads: q.reads, readErr: readErr}
 			flaky.failReads.Store(1)
 
 			summaries := &recordingSummaryProjection{}
@@ -407,10 +412,10 @@ func TestDeliverOutcomeRetriesTransientTaskReadErrorOnce(t *testing.T) {
 				State:   probe,
 				Closure: probe,
 			}
-			poller := &LocalWorkerPoller{Queue: q, Tasks: q.reads, Outcomes: bridge}
+			delivery := NewOutcomeDelivery(q, q.reads, bridge)
 
 			// First attempt fails on task read: no card, no proof, no wake, outcome stays pending.
-			err := poller.deliverOutcome(ctx, task)
+			err := delivery.deliver(ctx, task)
 			if !errors.Is(err, readErr) {
 				t.Fatalf("first deliverOutcome err = %v, want %v", err, readErr)
 			}
@@ -425,7 +430,7 @@ func TestDeliverOutcomeRetriesTransientTaskReadErrorOnce(t *testing.T) {
 			}
 
 			// Second attempt succeeds: one card, one proof, expected wake count, and outcome acknowledged.
-			if err := poller.deliverOutcome(ctx, task); err != nil {
+			if err := delivery.deliver(ctx, task); err != nil {
 				t.Fatalf("second deliverOutcome err = %v", err)
 			}
 			wantWakes := int32(1)

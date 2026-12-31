@@ -204,10 +204,6 @@ func (s overlapSessionLister) ListPendingOverlayPromote(context.Context, string)
 	return append([]api.WorkerTask(nil), s.tasks...), nil
 }
 
-func (s overlapSessionLister) ListLiveOverlaysForSession(context.Context, string) ([]api.WorkerTask, error) {
-	return s.ListPendingOverlayPromote(context.Background(), "")
-}
-
 func TestAssessPromotePaths3WaySiblingOverlapOnCleanPath(t *testing.T) {
 	primary := t.TempDir()
 	branchA := filepath.Join(primary, settingsoverlay.DirName(), "overlays", "job-a")

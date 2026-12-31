@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
@@ -44,7 +45,32 @@ func (r *TaskReads) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, 
 }
 
 func (r *TaskReads) GetPendingOutcome(ctx context.Context, jobID string) (PendingOutcome, bool, error) {
-	return r.store.GetPendingOutcome(ctx, jobID)
+	// The outcome identity and the projected task must describe the same instant.
+	var pending PendingOutcome
+	err := db.InReadSnapshot(ctx, r.store.db, func(tx *sql.Tx) error {
+		q := r.store.queries.WithTx(tx)
+		row, err := q.GetPendingWorkerOutcome(ctx, jobID)
+		if db.IsNoRows(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !row.OutcomeID.Valid || strings.TrimSpace(row.OutcomeID.String) == "" {
+			return fmt.Errorf("%w: worker job %s missing %s outcome row", db.ErrDamaged, jobID, row.OutcomeKind)
+		}
+		job, err := q.GetWorkerJob(ctx, jobID)
+		if err != nil {
+			return err
+		}
+		task, err := r.store.jobs.FromRow(ctx, tx, job)
+		if err != nil {
+			return err
+		}
+		pending = PendingOutcome{Task: *task, Kind: OutcomeKind(row.OutcomeKind), ID: row.OutcomeID.String}
+		return nil
+	})
+	return pending, err == nil && pending.ID != "", err
 }
 
 // ListBySession returns tasks for a project scoped to a coordinator session.
@@ -92,16 +118,6 @@ func (r *TaskReads) ListPendingOverlayPromote(ctx context.Context, sessionID str
 	return out, nil
 }
 
-// ListLiveOverlaysForSession returns actionable write overlays, including
-// undecided changes left by failed or stopped rounds.
-func (r *TaskReads) ListLiveOverlaysForSession(ctx context.Context, sessionID string) ([]api.WorkerTask, error) {
-	tasks, err := r.ListBySession(ctx, "", sessionID)
-	if err != nil {
-		return nil, err
-	}
-	return filterLiveOverlays(tasks), nil
-}
-
 // Get returns a task within a bounded lookup for callers without a context.
 func (r *TaskReads) Get(jobID string) (*api.WorkerTask, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), sqlQueueGetTimeout)
@@ -114,7 +130,11 @@ func (r *TaskReads) Get(jobID string) (*api.WorkerTask, bool) {
 func (r *TaskReads) ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, sqlQueueGetTimeout)
 	defer cancel()
-	return r.store.readTask(ctx, jobID)
+	task, ok, err := r.store.readTask(ctx, jobID)
+	if err == nil && ok && task != nil && r.branches != nil {
+		r.branches.decorateTask(task)
+	}
+	return task, ok, err
 }
 
 func (r *TaskReads) AttemptsSpent(ctx context.Context, jobID string) (int, bool, error) {

@@ -454,7 +454,7 @@ func TestHasDivergenceDetectsRefAndCommitChanges(t *testing.T) {
 	}
 
 	// Uninitialized view has no divergence.
-	diverged, err := mgr.HasDivergence(ctx, "view-div")
+	diverged, err := mgr.RefsChanged(ctx, "view-div", nil)
 	testutil.FailErr(t, "uninitialized HasDivergence", err)
 	if diverged {
 		t.Fatal("uninitialized view reported divergence")
@@ -463,7 +463,7 @@ func TestHasDivergenceDetectsRefAndCommitChanges(t *testing.T) {
 	// Initialize private repo without changing HEAD or refs.
 	_, err = core.ReadFile(qp(".git/HEAD"))
 	testutil.FailErr(t, "initialize private git", err)
-	diverged, err = mgr.HasDivergence(ctx, "view-div")
+	diverged, err = mgr.RefsChanged(ctx, "view-div", nil)
 	testutil.FailErr(t, "clean HasDivergence", err)
 	if diverged {
 		t.Fatal("clean initialized repo reported divergence")
@@ -472,21 +472,17 @@ func TestHasDivergenceDetectsRefAndCommitChanges(t *testing.T) {
 	// Adding a new branch ref without moving HEAD counts as divergence.
 	privGitDir, err := readyPrivateGitDir(mgr, "view-div", ".")
 	testutil.FailErr(t, "readyPrivateGitDir", err)
-	_, headOID, _, err := resolveHeadState(privGitDir)
-	testutil.FailErr(t, "resolveHeadState", err)
+	headOID := strings.TrimSpace(gittest.Run(t, srcDir, "rev-parse", "HEAD"))
 	refPath := filepath.Join(privGitDir, "refs", "heads", "extra-branch")
 	testutil.FailErr(t, "write branch ref", os.WriteFile(refPath, []byte(headOID+"\n"), 0o644))
 
-	diverged, err = mgr.HasDivergence(ctx, "view-div")
+	diverged, err = mgr.RefsChanged(ctx, "view-div", nil)
 	testutil.FailErr(t, "branch ref HasDivergence", err)
 	if !diverged {
 		t.Fatal("new branch ref did not report divergence")
 	}
 }
 
-// Decision 067 fault 2: matrix over view kind (mounted, materialized), engine
-// restart or not (checking before opening .git and after), and round actions
-// (nothing, commit, branch, tag, stash, file), with "nothing" as control.
 func TestHasDivergenceMatrixAcrossViewKindsRestartsAndActions(t *testing.T) {
 	t.Parallel()
 	type actionSpec struct {
@@ -575,7 +571,8 @@ func TestHasDivergenceMatrixAcrossViewKindsRestartsAndActions(t *testing.T) {
 						})
 						testutil.FailErr(t, "AdoptMaterializedView", err)
 						gitDir = filepath.Join(worktree, ".git")
-						installed = mgr.MaterializedReposOf(viewID)
+						installed, err = mgr.MaterializedReposOf(viewID)
+						testutil.FailErr(t, "read installed repositories", err)
 					}
 
 					act.apply(t, worktree, gitDir)
@@ -595,7 +592,7 @@ func TestHasDivergenceMatrixAcrossViewKindsRestartsAndActions(t *testing.T) {
 						}
 					}
 
-					got, err := checkMgr.HasDivergence(ctx, viewID)
+					got, err := checkMgr.RefsChanged(ctx, viewID, nil)
 					testutil.FailErr(t, "HasDivergence", err)
 					if got != act.wantDiverged {
 						t.Fatalf("HasDivergence(%s) = %v, want %v", name, got, act.wantDiverged)
@@ -604,7 +601,7 @@ func TestHasDivergenceMatrixAcrossViewKindsRestartsAndActions(t *testing.T) {
 						// Also verify after opening .git on the restarted mounted view.
 						_, err = readyPrivateGitDir(checkMgr, viewID, ".")
 						testutil.FailErr(t, "readyPrivateGitDir after restart", err)
-						gotAfterOpen, err := checkMgr.HasDivergence(ctx, viewID)
+						gotAfterOpen, err := checkMgr.RefsChanged(ctx, viewID, nil)
 						testutil.FailErr(t, "HasDivergence after open", err)
 						if gotAfterOpen != act.wantDiverged {
 							t.Fatalf("HasDivergence(%s after open) = %v, want %v", name, gotAfterOpen, act.wantDiverged)
@@ -645,7 +642,7 @@ func TestHasDivergenceLegacyRecordWithoutInitialRefs(t *testing.T) {
 	// Restart with legacy record: unchanged round must report false.
 	restarted := newTestManager(t, backingDir)
 	_ = newMountedViewWithManager(t, restarted, viewID, srcDir)
-	got, err := restarted.HasDivergence(ctx, viewID)
+	got, err := restarted.RefsChanged(ctx, viewID, nil)
 	testutil.FailErr(t, "legacy unchanged HasDivergence", err)
 	if got {
 		t.Fatal("legacy record without initial_refs falsely reported unchanged round as diverged")
@@ -656,7 +653,7 @@ func TestHasDivergenceLegacyRecordWithoutInitialRefs(t *testing.T) {
 	testutil.FailErr(t, "readyPrivateGitDir legacy", err)
 	wt := t.TempDir()
 	gittest.Run(t, wt, "--git-dir="+gitDir, "--work-tree="+wt, "commit", "--allow-empty", "-m", "legacy commit")
-	got, err = restarted.HasDivergence(ctx, viewID)
+	got, err = restarted.RefsChanged(ctx, viewID, nil)
 	testutil.FailErr(t, "legacy commit HasDivergence", err)
 	if !got {
 		t.Fatal("legacy record failed to detect commit")
@@ -682,7 +679,7 @@ func TestHasDivergenceAfterCommitLandedAndRefreshed(t *testing.T) {
 	testutil.FailErr(t, "readyPrivateGitDir round 1", err)
 	wt1 := t.TempDir()
 	gittest.Run(t, wt1, "--git-dir="+gitDir1, "--work-tree="+wt1, "commit", "--allow-empty", "-m", "round 1 commit")
-	got1, err := mgr.HasDivergence(ctx, "view-round-1")
+	got1, err := mgr.RefsChanged(ctx, "view-round-1", nil)
 	testutil.FailErr(t, "round 1 HasDivergence", err)
 	if !got1 {
 		t.Fatal("round 1 commit did not report divergence")
@@ -694,14 +691,14 @@ func TestHasDivergenceAfterCommitLandedAndRefreshed(t *testing.T) {
 	core2 := newMountedViewWithManager(t, mgr, "view-round-2", srcDir)
 	_, err = core2.ReadFile(layeredfs.QualifiedPath{RootID: "primary", Rel: ".git/HEAD"})
 	testutil.FailErr(t, "init refreshed round 2", err)
-	got2, err := mgr.HasDivergence(ctx, "view-round-2")
+	got2, err := mgr.RefsChanged(ctx, "view-round-2", nil)
 	testutil.FailErr(t, "refreshed round 2 HasDivergence", err)
 	if got2 {
 		t.Fatal("unchanged round in refreshed workspace after landing falsely reported divergence")
 	}
 }
 
-// Decision 073: When a stacked child's parent has not landed and the destination
+// When a stacked child's parent has not landed and the destination
 // trunk cannot be read, ExportCheckpointObjects must not fall back to InitialRefs
 // (which includes the unlanded parent commit) and omit the parent's commits.
 func TestExportCheckpointObjectsIncludesParentCommitsWhenTrunkUnreadable(t *testing.T) {
@@ -722,10 +719,11 @@ func TestExportCheckpointObjectsIncludesParentCommitsWhenTrunkUnreadable(t *test
 	gitDir, err := readyPrivateGitDir(mgr, viewID, ".")
 	testutil.FailErr(t, "readyPrivateGitDir", err)
 	wt := t.TempDir()
-	// Simulate an unlanded parent commit applied to the child before RecordInitialState.
+	// The child inherits a commit that the project has never held.
 	gittest.Run(t, wt, "--git-dir="+gitDir, "--work-tree="+wt, "commit", "--allow-empty", "-m", "unlanded parent commit")
 	parentOID := strings.TrimSpace(gittest.Run(t, wt, "--git-dir="+gitDir, "rev-parse", "HEAD"))
-	testutil.FailErr(t, "RecordInitialState after parent", mgr.RecordInitialState(ctx, viewID))
+	parent, err := mgr.CaptureCheckpointGitState(ctx, viewID, "cp-stacked-parent")
+	testutil.FailErr(t, "capture parent", err)
 
 	// Child makes its own commit on top of the unlanded parent commit.
 	gittest.Run(t, wt, "--git-dir="+gitDir, "--work-tree="+wt, "commit", "--allow-empty", "-m", "child commit")
@@ -733,23 +731,36 @@ func TestExportCheckpointObjectsIncludesParentCommitsWhenTrunkUnreadable(t *test
 
 	cp, err := mgr.CaptureCheckpointGitState(ctx, viewID, "cp-stacked-child")
 	testutil.FailErr(t, "CaptureCheckpointGitState", err)
+	cp.InitialRefs = parent.Refs
 
-	// Make the destination trunk repository unreadable so exportBoundary cannot query it.
+	tree := strings.TrimSpace(gittest.Run(t, srcDir, "rev-parse", "HEAD^{tree}"))
+	checkExport := func(t *testing.T) {
+		t.Helper()
+		exportDir := t.TempDir()
+		testutil.FailErr(t, "ExportCheckpointObjects", mgr.ExportCheckpointObjects(ctx, viewID, cp, exportDir))
+
+		idxMatches, err := filepath.Glob(filepath.Join(exportDir, "pack", "*.idx"))
+		testutil.FailErr(t, "glob exported pack idx", err)
+		if len(idxMatches) == 0 {
+			t.Fatalf("expected exported pack index in %s", filepath.Join(exportDir, "pack"))
+		}
+		packListing := gittest.Run(t, exportDir, "verify-pack", "-v", idxMatches[0])
+		if !strings.Contains(packListing, childOID) {
+			t.Fatalf("exported pack missing child commit %s:\n%s", childOID, packListing)
+		}
+		if !strings.Contains(packListing, parentOID) {
+			t.Fatalf("exported pack omitted unlanded parent commit %s:\n%s", parentOID, packListing)
+		}
+		if !strings.Contains(packListing, tree) {
+			t.Fatalf("exported pack omitted missing base tree %s", tree)
+		}
+	}
+	testutil.FailErr(t, "remove reachable tree", os.Remove(filepath.Join(srcDir, ".git", "objects", tree[:2], tree[2:])))
+	t.Run("missing tree", checkExport)
 	testutil.FailErr(t, "remove trunk .git", os.RemoveAll(filepath.Join(srcDir, ".git")))
-
-	exportDir := t.TempDir()
-	testutil.FailErr(t, "ExportCheckpointObjects", mgr.ExportCheckpointObjects(ctx, viewID, cp, exportDir))
-
-	idxMatches, err := filepath.Glob(filepath.Join(exportDir, "pack", "*.idx"))
-	testutil.FailErr(t, "glob exported pack idx", err)
-	if len(idxMatches) == 0 {
-		t.Fatalf("expected exported pack index in %s", filepath.Join(exportDir, "pack"))
-	}
-	packListing := gittest.Run(t, exportDir, "verify-pack", "-v", idxMatches[0])
-	if !strings.Contains(packListing, childOID) {
-		t.Fatalf("exported pack missing child commit %s:\n%s", childOID, packListing)
-	}
-	if !strings.Contains(packListing, parentOID) {
-		t.Fatalf("exported pack omitted unlanded parent commit %s when trunk was unreadable:\n%s", parentOID, packListing)
-	}
+	t.Run("unreadable", checkExport)
+	gittest.Init(t, srcDir)
+	t.Run("empty", checkExport)
+	testutil.FailErr(t, "write dangling ref", os.WriteFile(filepath.Join(srcDir, ".git", "refs", "heads", "missing"), []byte(parentOID+"\n"), 0o644))
+	t.Run("missing object", checkExport)
 }

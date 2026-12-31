@@ -48,9 +48,10 @@ type BranchEntry struct {
 }
 
 type BranchChanges struct {
-	Entries  []BranchEntry
-	Roots    []projectroot.RootRef
-	verified verifiedTree
+	Entries     []BranchEntry
+	Roots       []projectroot.RootRef
+	RefsChanged bool
+	verified    verifiedTree
 }
 
 func (changes BranchChanges) Paths() []string {
@@ -147,6 +148,12 @@ func InspectBranch(ctx context.Context, root string, use BranchUse, evidence Bra
 		branchClaimsMu.RUnlock()
 		if view == nil {
 			return BranchChanges{}, fmt.Errorf("branch %s has no checkpoint publisher", root)
+		}
+		if len(changes.Entries) == 0 {
+			changes.RefsChanged, err = view.refsChanged(ctx, root, evidence)
+			if err != nil {
+				return BranchChanges{}, err
+			}
 		}
 	}
 	if use == ReleaseEmptyBranch {

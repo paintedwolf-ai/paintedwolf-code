@@ -214,7 +214,8 @@ func assertPublishedCopyKept(t *testing.T, mgr *Manager, binding *Binding) {
 	if err := mgr.DestroyWorkerWorkspace(t.Context(), binding); !errors.Is(err, errPublishedCopy) {
 		t.Fatalf("release published copy: %v", err)
 	}
-	if _, after, ok := BranchCheckpoint(binding.Root); !ok || after != before || !BranchTreePresent(binding.Root) {
+	_, after, ok := BranchCheckpoint(binding.Root)
+	if present, readErr := BranchTreePresent(binding.Root); readErr != nil || !ok || after != before || !present {
 		t.Fatalf("lost copy or checkpoint %q after release: %q", before, after)
 	}
 }

@@ -386,6 +386,17 @@ func TestInstructReplaysItsFirstReceipt(t *testing.T) {
 	if replayed != queued || queued.JobID != "job-2" {
 		t.Fatalf("queued = %+v, replayed = %+v", queued, replayed)
 	}
+	for id, body := range map[string]string{"instruct": "look again", "queue": "and the caller"} {
+		for _, changed := range []workerops.Instruction{
+			{Worker: "surveyor", Instructions: "different"},
+			{Worker: "surveyor", Instructions: body, Goal: "another goal"},
+			{Worker: "surveyor", Instructions: body, AgentType: "implementer"},
+		} {
+			if _, err := f.instruct(t, id, changed, f.enqueue("unused")); !errors.Is(err, workerrecords.ErrOperationConflict) {
+				t.Fatalf("changed %s replay %+v: %v", id, changed, err)
+			}
+		}
+	}
 	// The first call may have stopped before it asked.
 	if f.passes != 2 {
 		t.Fatalf("passes = %d", f.passes)
@@ -637,7 +648,7 @@ func TestReadBoundedParityAndHistoryPagedBounds(t *testing.T) {
 	if p1.Before == 0 || len(p1.Messages) == 0 {
 		t.Fatalf("expected more message pages: len=%d before=%d", len(p1.Messages), p1.Before)
 	}
-	unread, err := f.records.OpenPageBounded(t.Context(), f.coord, f.workerID, 0, 5, workerrecords.MaxHistoryPageBytes)
+	unread, err := f.records.Messages.ListOutstanding(t.Context(), f.coord, f.workerID, workerrecords.OutstandingOptions{Limit: 5, MaxBytes: workerrecords.MaxHistoryPageBytes})
 	testutil.FailErr(t, "unread after history", err)
 	if len(unread.Messages) != 5 {
 		t.Fatalf("unread messages cleared by HistoryPaged: got %d", len(unread.Messages))

@@ -77,6 +77,13 @@ func (h resultHandles) named(ids []string) []string {
 }
 
 func (s *MergeService) resolveOverlaps(ctx context.Context, out *api.WorkerMergeResult) resultHandles {
+	if s.Names == nil {
+		if len(out.UnreadSiblingJobIDs) > 0 && out.SiblingsUnread == nil {
+			unread := idset.UnionSorted(nil, out.UnreadSiblingJobIDs)
+			out.SiblingsUnread = &api.WorkerSiblingsUnread{Omitted: len(unread)}
+		}
+		return nil
+	}
 	var children []string
 	for _, child := range out.Rebased {
 		children = append(children, child.OverlayID)
@@ -84,11 +91,9 @@ func (s *MergeService) resolveOverlaps(ctx context.Context, out *api.WorkerMerge
 	ids := idset.UnionSorted(out.OverlapJobIDs, out.UnreadSiblingJobIDs, children)
 	handles := make(resultHandles, len(ids))
 	for _, id := range ids {
-		if s.Names != nil {
-			names, ok, err := s.Names.NamesByJob(ctx, id)
-			if err == nil && ok {
-				handles[id] = names.Handle
-			}
+		names, ok, err := s.Names.NamesByJob(ctx, id)
+		if err == nil && ok {
+			handles[id] = names.Handle
 		}
 		if handles[id] == "" {
 			out.UnreadSiblingJobIDs = append(out.UnreadSiblingJobIDs, id)
@@ -102,14 +107,10 @@ func (s *MergeService) resolveOverlaps(ctx context.Context, out *api.WorkerMerge
 	return handles
 }
 
-func (s *MergeService) nameOverlaps(ctx context.Context, out *api.WorkerMergeResult) {
-	if s == nil || out == nil {
+func (handles resultHandles) nameOverlaps(out *api.WorkerMergeResult) {
+	if handles == nil {
 		return
 	}
-	s.resolveOverlaps(ctx, out).nameOverlaps(out)
-}
-
-func (handles resultHandles) nameOverlaps(out *api.WorkerMergeResult) {
 	out.OverlapOverlayIDs = handles.named(out.OverlapJobIDs)
 	out.PromoteAfter = handles.named(out.PromoteAfter)
 	out.BlockedBy = handles.named(out.BlockedBy)

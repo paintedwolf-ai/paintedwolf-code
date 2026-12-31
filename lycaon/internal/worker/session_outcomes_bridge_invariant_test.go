@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/session/progressclosure"
@@ -36,7 +37,7 @@ type invariantMockSessions struct {
 	terminalCallsCount atomic.Int32
 }
 
-func (m *invariantMockSessions) ReadTask(context.Context, string) (workeroutcomes.SummaryInput, bool, error) {
+func (m *invariantMockSessions) TaskByID(context.Context, string) (workeroutcomes.SummaryInput, bool, error) {
 	return m.task, m.taskFound, nil
 }
 
@@ -79,7 +80,8 @@ func (m *invariantMockSessions) AfterTerminal(_ context.Context, _, _ string, en
 	m.nudgeCalled = true
 }
 
-func (m *invariantMockSessions) NudgeLegFinished(context.Context, string, interface{}, string) {}
+func (m *invariantMockSessions) NudgeLegFinished(context.Context, string, time.Time, string, int, string, bool) {
+}
 
 func TestSessionOutcomeBridge_InvariantProjectResultError(t *testing.T) {
 	ctx := context.Background()

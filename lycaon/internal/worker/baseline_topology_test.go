@@ -139,6 +139,7 @@ func TestSealedRoundCanLandAfterAnUnchangedRoundOnTheSameBranch(t *testing.T) {
 		if won, err := f.queue.Complete(ctx, task, api.WorkerResult{Status: "complete"}); !won || err != nil {
 			t.Fatalf("complete %s: won=%v err=%v", id, won, err)
 		}
+		testutil.FailErr(t, "deliver "+id, f.queue.MarkOutcomeDelivered(ctx, id))
 		assertFileHolds(t, filepath.Join(branch, "main.go"), edit)
 		got, ok, err := f.queue.reads.ReadTask(ctx, id)
 		if err != nil || !ok || (got.MergeStatus == api.WorkerMergeStatusPending) != (id == "first") {
@@ -309,7 +310,12 @@ func checkWorkerSave(t *testing.T, f *layeredWorkerFixture, task *api.WorkerTask
 		if done.WorkspaceOverlayPath == "" {
 			t.Fatal("missing sealed overlay")
 		}
-		_, err = publishCapture(ctx, done, survey.Roots, f.queue.store.getTask, f.manager)
+		parent, err := f.queue.Branches.stackedParentCheckpoint(ctx, done, survey.Roots, f.manager)
+		testutil.FailErr(t, "resolve stacked parent", err)
+		_, err = f.manager.PublishSealedOverlayCheckpoint(ctx, workspace.SealedOverlay{
+			JobID: done.ID, ProjectID: done.ProjectID, BaselinePath: done.WorkspaceBaselinePath,
+			OverlayPath: done.WorkspaceOverlayPath, Roots: survey.Roots, ParentCheckpointID: parent,
+		})
 		testutil.FailErr(t, "publish sealed overlay", err)
 	}
 	_, manifest, published, err := session.OpenTaskCheckpointStore(ctx, done, "")

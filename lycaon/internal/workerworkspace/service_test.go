@@ -21,7 +21,6 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -37,16 +36,12 @@ import (
 )
 
 type countingBranches struct {
-	inner     worker.WorkerBranches
+	workerworkspace.Branches
 	calls     atomic.Int32
 	gate      chan struct{}
 	entered   chan struct{}
 	enterOnce sync.Once
 	exited    atomic.Bool
-}
-
-func (c *countingBranches) Lineage(ctx context.Context, projectID, sessionID string) (*resultlineage.Lineage, error) {
-	return c.inner.Lineage(ctx, projectID, sessionID)
 }
 
 func (c *countingBranches) EnsureWorkerBranch(ctx context.Context, jobID string) (*wire.WorkerTask, *worker.BranchLease, worker.BranchEnsureReport, error) {
@@ -62,7 +57,7 @@ func (c *countingBranches) EnsureWorkerBranch(ctx context.Context, jobID string)
 			return nil, nil, worker.BranchEnsureReport{}, ctx.Err()
 		}
 	}
-	return c.inner.EnsureWorkerBranch(ctx, jobID)
+	return c.Branches.EnsureWorkerBranch(ctx, jobID)
 }
 
 func newTestEnv(t *testing.T) (db.Handle, *store.Repositories, project.Registry, *worker.SQLQueue, *worker.TaskReads, *project.Project, string, *wire.Session) {
@@ -256,7 +251,7 @@ func TestRestoreSingleFlightNoOpAndCancellation(t *testing.T) {
 	testbaseline.StageCopyEviction(t, mgr, b.Root)
 	testutil.FailErr(t, "evict before concurrent restore", mgr.EvictWorkerBranch(t.Context(), b.Root, nil))
 
-	counter1 := &countingBranches{inner: q.Branches, gate: make(chan struct{}), entered: make(chan struct{})}
+	counter1 := &countingBranches{Branches: q.Branches, gate: make(chan struct{}), entered: make(chan struct{})}
 	svc1 := workerworkspace.New(workerworkspace.Dependencies{
 		Database: database, Sessions: repos.Sessions, Tasks: tasks, Branches: counter1, Projects: projects, Incarnations: reg,
 	})
@@ -330,7 +325,7 @@ func TestRestoreSingleFlightNoOpAndCancellation(t *testing.T) {
 	testbaseline.StageCopyEviction(t, mgr, bCancel.Root)
 	testutil.FailErr(t, "evict before cancel test", mgr.EvictWorkerBranch(t.Context(), bCancel.Root, nil))
 
-	counter2 := &countingBranches{inner: q.Branches, gate: make(chan struct{}), entered: make(chan struct{})}
+	counter2 := &countingBranches{Branches: q.Branches, gate: make(chan struct{}), entered: make(chan struct{})}
 	svc2 := workerworkspace.New(workerworkspace.Dependencies{
 		Database: database, Sessions: repos.Sessions, Tasks: tasks, Branches: counter2, Projects: projects, Incarnations: reg,
 	})
@@ -597,9 +592,9 @@ func (c *countingQueue) List(ctx context.Context, projectID string, statuses ...
 	return c.WorkerTasks.List(ctx, projectID, statuses...)
 }
 
-func (c *countingQueue) Get(id string) (*wire.WorkerTask, bool) {
+func (c *countingQueue) ReadTask(ctx context.Context, id string) (*wire.WorkerTask, bool, error) {
 	c.getCalls.Add(1)
-	return c.WorkerTasks.Get(id)
+	return c.WorkerTasks.ReadTask(ctx, id)
 }
 
 func TestMembershipFailsClosedOnPerson(t *testing.T) {
@@ -821,7 +816,7 @@ func TestFamilyReadScansOnlyFamilyJobsV2(t *testing.T) {
 		t.Fatalf("project-wide workers.List called %d times, want 0", got)
 	}
 	if got := cq.getCalls.Load(); got != 3 {
-		t.Fatalf("workers.Get called %d times, want 3 (only family jobs)", got)
+		t.Fatalf("workers.ReadTask called %d times, want 3 (only family jobs)", got)
 	}
 	stats := svc.Stats()
 	if stats.FamilyLookups != 1 || stats.FamilyJobsRead != 3 {
@@ -880,7 +875,7 @@ func TestRestoreCloseCancelsFlightAndLeavesNoLease(t *testing.T) {
 	bgCtx, bgCancel := context.WithCancel(t.Context())
 	defer bgCancel()
 	bg := &testBackgroundRunner{ctx: bgCtx}
-	counter := &countingBranches{inner: q.Branches, gate: make(chan struct{}), entered: make(chan struct{})}
+	counter := &countingBranches{Branches: q.Branches, gate: make(chan struct{}), entered: make(chan struct{})}
 	svc := workerworkspace.New(workerworkspace.Dependencies{
 		Database: database, Sessions: repos.Sessions, Tasks: tasks, Branches: counter,
 		Projects: projects, Incarnations: reg, Background: bg,
@@ -975,7 +970,7 @@ func TestDescriptorAndResolveForJobRequireOwnFolderKind(t *testing.T) {
 	testutil.FailErr(t, "admit r1", err)
 	_, err = db.New(database).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(now), JobID: writeJobID})
 	testutil.FailErr(t, "settle r1", err)
-	_, err = records.StartRound(t.Context(), coord, workerrecords.Op{ID: "r2"}, w.WorkerID, workerrecords.RoundStart{JobID: readJobID, ExecutionTarget: "local", Instruction: "read"})
+	_, err = records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "r2"}, w.WorkerID, workerrecords.RoundSpec{JobID: readJobID, ExecutionTarget: "local", Instruction: "read"})
 	testutil.FailErr(t, "start r2", err)
 
 	svc := workerworkspace.New(workerworkspace.Dependencies{

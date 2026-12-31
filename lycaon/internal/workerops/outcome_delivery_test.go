@@ -67,6 +67,7 @@ func (l *deliveryLog) count(outcome string) int {
 // roundEnding ends a round the poller did not run. before brings job-1 to the
 // point where the returned step ends it.
 type roundEnding struct {
+	held    bool
 	before  func(*testing.T, *observedChain, sessiondecisions.Store) func()
 	outcome string
 }
@@ -78,10 +79,10 @@ func roundEndings() map[string]roundEnding {
 		testutil.FailErr(t, "stop the round", err)
 	}
 	return map[string]roundEnding{
-		"stopped before it ran": {func(t *testing.T, c *observedChain, _ sessiondecisions.Store) func() {
+		"stopped before it ran": {true, func(t *testing.T, c *observedChain, _ sessiondecisions.Store) func() {
 			return func() { stop(t, c) }
 		}, "job-1 canceled"},
-		"stopped while it waited for an answer": {func(t *testing.T, c *observedChain, decisions sessiondecisions.Store) func() {
+		"stopped while it waited for an answer": {false, func(t *testing.T, c *observedChain, decisions sessiondecisions.Store) func() {
 			claimed := c.claim(t)
 			_, err := decisions.Put(t.Context(), api.WorkerDecisionRequest{
 				ChildSessionID: "child", WorkerID: claimed.ID, Question: "Which file?", Options: []string{"A", "B"},
@@ -90,7 +91,7 @@ func roundEndings() map[string]roundEnding {
 			c.complete(t, claimed, api.CompletionLegStatusPartial)
 			return func() { stop(t, c) }
 		}, "job-1 canceled"},
-		"failed after its claim": {func(t *testing.T, c *observedChain, _ sessiondecisions.Store) func() {
+		"failed after its claim": {false, func(t *testing.T, c *observedChain, _ sessiondecisions.Store) func() {
 			claimed := c.claim(t)
 			return func() {
 				won, err := c.queue.Fail(t.Context(), claimed, errors.New("claim refused"))
@@ -108,7 +109,11 @@ func (e roundEnding) start(t *testing.T) (*observedChain, func()) {
 	t.Helper()
 	database, services, records, svc, coord, child, workerID := newOrderedFixture(t)
 	c := &observedChain{queue: services.Queue, tasks: services.Tasks, records: records, svc: svc, coord: coord, child: child, worker: workerID}
-	c.admit(t, "job-1")
+	if e.held {
+		c.admitStatus(t, "job-1", api.WorkerStatusHeld)
+	} else {
+		c.admit(t, "job-1")
+	}
 	return c, e.before(t, c, sessiondecisions.NewSQL(database))
 }
 

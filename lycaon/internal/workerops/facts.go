@@ -113,9 +113,6 @@ func (s Snapshot) LatestChanged() (workerrecords.Round, bool) {
 // reading their jobs, and scanning stops as soon as the latest open change is
 // found.
 func (r Reader) LatestOpenChange(ctx context.Context, actor workerrecords.Actor, w workerrecords.Worker) (workerrecords.Round, bool, bool, error) {
-	if w.ClosedAt != "" {
-		return workerrecords.Round{}, false, false, nil
-	}
 	rounds, err := r.Records.Rounds(ctx, actor, w.ID)
 	if err != nil {
 		return workerrecords.Round{}, false, false, err
@@ -138,14 +135,15 @@ func (r Reader) LatestOpenChange(ctx context.Context, actor workerrecords.Actor,
 		}
 		d := dispByResult[round.ResultID]
 		// If the recorded disposition already settled the change, skip reading its job.
-		if workerstate.RoundChange(workerstate.RoundChangeFacts{HasCheckpoint: true, ChangeState: d.ChangeState}) != workerstate.ResultChangeOpen {
+		rc := workerstate.RoundChange(workerstate.RoundChangeFacts{HasCheckpoint: true, ChangeState: d.ChangeState})
+		if rc != workerstate.ResultChangeOpen && rc != workerstate.ResultChangeShelved {
 			continue
 		}
 		rf, err := r.resultFactsForRound(ctx, rounds, dispByResult, i, false)
 		if err != nil {
 			return workerrecords.Round{}, false, false, err
 		}
-		if rf.Change != workerstate.ResultChangeOpen {
+		if rf.Change != workerstate.ResultChangeOpen && rf.Change != workerstate.ResultChangeShelved {
 			continue
 		}
 		facts := workerstate.Facts{
@@ -181,9 +179,10 @@ func (r Reader) Read(ctx context.Context, actor workerrecords.Actor, w workerrec
 	for _, d := range dispositions {
 		snap.Dispositions[d.ResultID] = d
 	}
+	sessionUnusable := w.ClosedReason == workerrecords.CloseChatDeleted || (len(rounds) > 0 && w.ChildSessionID == "")
 	f := workerstate.Facts{
-		Closed:          w.ClosedAt != "",
-		SessionUnusable: w.ClosedReason == workerrecords.CloseChatDeleted,
+		Closed:          w.ClosedAt != "" || sessionUnusable,
+		SessionUnusable: sessionUnusable,
 		Planned:         w.LegID != "" && len(rounds) == 0,
 		Role:            workerstate.RoleUnbound,
 	}
@@ -300,9 +299,10 @@ func (r Reader) ReadBounded(ctx context.Context, actor workerrecords.Actor, w wo
 			return Snapshot{}, err
 		}
 	}
+	sessionUnusable := w.ClosedReason == workerrecords.CloseChatDeleted || (summary.HasRounds && w.ChildSessionID == "")
 	f := workerstate.Facts{
-		Closed:          w.ClosedAt != "",
-		SessionUnusable: w.ClosedReason == workerrecords.CloseChatDeleted,
+		Closed:          w.ClosedAt != "" || sessionUnusable,
+		SessionUnusable: sessionUnusable,
 		Planned:         w.LegID != "" && !summary.HasRounds,
 		Role:            workerstate.RoleUnbound,
 		OpenChanges:     summary.HasOpenChanges,
@@ -577,6 +577,18 @@ func (r Reader) resultFactsForRound(
 		inFlight, err := r.landingUnsettled(ctx, round.JobID)
 		if err != nil {
 			return workerstate.ResultFacts{}, err
+		}
+		for _, earlier := range rounds[:idx] {
+			if inFlight {
+				break
+			}
+			earlierJob, ok, err := r.readJob(ctx, earlier.JobID)
+			if err != nil {
+				return workerstate.ResultFacts{}, err
+			}
+			if ok && (earlierJob.MergeStatus == api.WorkerMergeStatusApplying || earlierJob.MergeStatus == api.WorkerMergeStatusRebasing) {
+				inFlight = true
+			}
 		}
 		rf.PromotionInFlight = inFlight
 	}

@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -255,7 +256,7 @@ func TestStoppedWorkerStaysStopped(t *testing.T) {
 func TestStopBetweenQueueingAndAdmissionBeginsNoRound(t *testing.T) {
 	for name, stop := range map[string]func(*settlementFixture) error{
 		"requested": func(f *settlementFixture) error {
-			_, err := f.q.RequestCancellation(t.Context(), "job-1", askedByPerson())
+			_, err := f.q.RequestCancellation(t.Context(), "job-1", workerrecords.NewStop(workerrecords.StopByPerson, ""))
 			return err
 		},
 		"settled": func(f *settlementFixture) error { return f.q.Cancel(t.Context(), "job-1", nil) },
@@ -265,7 +266,7 @@ func TestStopBetweenQueueingAndAdmissionBeginsNoRound(t *testing.T) {
 			enqueue := func(jobID string) {
 				_, err := f.q.Enqueue(t.Context(), api.WorkerTask{
 					ID: jobID, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: f.coord.SessionID, ChildSessionID: f.child.SessionID,
-					AgentType: "repo-researcher", Prompt: "work", Brief: "Inspect parser", Status: api.WorkerStatusHeld,
+					AgentType: "repo-researcher", Prompt: "work", Brief: "Inspect parser", Status: api.WorkerStatusHeld, HoldReason: string(workerstate.HeldByPause),
 					ExecutionTarget: api.ExecutionTargetLocal, Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
 				})
 				testutil.FailErr(t, "enqueue "+jobID, err)
@@ -586,7 +587,7 @@ func (f *settlementFixture) claimContinuation(t *testing.T) (*api.WorkerTask, *a
 	claimedA := f.seedAndClaim(t, api.WorkerTask{
 		ID: "job-a", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
 	}, nil)
-	compA, err := f.q.store.CompleteJob(t.Context(), claimedA.ID, partialDeliveredResult("part 1"), claimedA.ClaimToken, "", false, "", "", "")
+	compA, err := f.q.store.CompleteJob(t.Context(), deliveryPending, claimedA.ID, partialDeliveredResult("part 1"), claimedA.ClaimToken, "", "", "", "")
 	testutil.FailErr(t, "complete job-a", err)
 	if !compA.Committed || compA.NextJobID == "" || compA.NextRound != 2 {
 		t.Fatalf("job-a completion = %+v, want continuation round 2", compA)
@@ -602,11 +603,11 @@ func (f *settlementFixture) claimContinuation(t *testing.T) (*api.WorkerTask, *a
 
 func (f *settlementFixture) openUnrelatedRound(t *testing.T, claimedB *api.WorkerTask) {
 	t.Helper()
-	compB, err := f.q.store.CompleteJob(t.Context(), claimedB.ID, api.WorkerResult{
+	compB, err := f.q.store.CompleteJob(t.Context(), deliveryPending, claimedB.ID, api.WorkerResult{
 		Status:           string(api.WorkerSummaryStatusComplete),
 		Provenance:       api.WorkerResultProvenanceCompleteLeg,
 		CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusComplete, Brief: "done"},
-	}, claimedB.ClaimToken, "", false, "", "", "")
+	}, claimedB.ClaimToken, "", "", "", "")
 	testutil.FailErr(t, "complete job-b", err)
 	if !compB.Committed || compB.NextRound != 0 {
 		t.Fatalf("job-b completion = %+v, want terminal round with no successor", compB)
@@ -639,7 +640,7 @@ func TestLateStopEndsAtSettlementGap(t *testing.T) {
 		t.Run(timing, func(t *testing.T) {
 			f := newSettlementFixture(t, 4)
 			first, next := f.claimContinuation(t)
-			stop := askedByPerson()
+			stop := workerrecords.NewStop(workerrecords.StopByPerson, "")
 			if timing == "before stop" {
 				f.openUnrelatedRound(t, next)
 			} else {
@@ -701,7 +702,7 @@ func TestLateStopReportsMissingContinuation(t *testing.T) {
 	f := newSettlementFixture(t, 4)
 	first, next := f.claimContinuation(t)
 	svc := CancelService{Queue: f.q, Tasks: missingJob{WorkerTasks: f.q.reads, id: next.ID}}
-	_, err := svc.cancelImmediate(t.Context(), first, "coord", askedByPerson())
+	_, err := svc.cancelImmediate(t.Context(), first, "coord", workerrecords.NewStop(workerrecords.StopByPerson, ""))
 	roundsAssertRejectCode(t, err, policycode.WorkerCancelNotFound.String())
 }
 

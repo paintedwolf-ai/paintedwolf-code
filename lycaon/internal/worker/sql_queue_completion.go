@@ -20,11 +20,19 @@ import (
 // Complete commits the result only while the claim remains current.
 func (q *SQLQueue) Complete(ctx context.Context, claimed *api.WorkerTask, result api.WorkerResult) (bool, error) {
 	return admitWorkerTransition(ctx, q, claimed, func() (bool, error) {
-		return q.completeAdmitted(ctx, claimed, result)
+		return q.completeAdmitted(ctx, claimed, result, deliveryPending)
 	})
 }
 
-func (q *SQLQueue) completeAdmitted(ctx context.Context, claimed *api.WorkerTask, result api.WorkerResult) (bool, error) {
+// CompleteDelivered settles a result supplied in the initial prompt. It must
+// never be visible to the poller as an outstanding notification.
+func (q *SQLQueue) CompleteDelivered(ctx context.Context, claimed *api.WorkerTask, result api.WorkerResult) (bool, error) {
+	return admitWorkerTransition(ctx, q, claimed, func() (bool, error) {
+		return q.completeAdmitted(ctx, claimed, result, deliveryIncluded)
+	})
+}
+
+func (q *SQLQueue) completeAdmitted(ctx context.Context, claimed *api.WorkerTask, result api.WorkerResult, delivery resultDelivery) (bool, error) {
 	if claimed == nil || strings.TrimSpace(claimed.ID) == "" || strings.TrimSpace(claimed.ClaimToken) == "" {
 		return false, fmt.Errorf("claimed worker task required")
 	}
@@ -44,7 +52,7 @@ func (q *SQLQueue) completeAdmitted(ctx context.Context, claimed *api.WorkerTask
 	}
 	jobID := claimed.ID
 	criteriaJSON := q.evaluateRoundCriteria(ctx, task, prepared.changes, jobComplete, result.Summary, result.ChangeReport)
-	completion, err := q.store.CompleteJob(ctx, jobID, result, claimed.ClaimToken, mergeStatus, overlayPath, checkpointID, criteriaJSON)
+	completion, err := q.store.CompleteJob(ctx, delivery, jobID, result, claimed.ClaimToken, mergeStatus, overlayPath, checkpointID, criteriaJSON)
 	if err != nil || !completion.Committed || completion.Suspended {
 		q.Branches.discardOverlay(ctx, overlayPath)
 	}
@@ -350,25 +358,40 @@ func notifyRoundSettled(ctx context.Context, q *SQLQueue, task *api.WorkerTask) 
 	}
 }
 
-// MarkOutcomeDelivered records that a settled round's outcome reached its
-// coordinator.
+// MarkOutcomeDelivered records the current outcome for a fixture.
 func (q *SQLQueue) MarkOutcomeDelivered(ctx context.Context, jobID string) error {
-	if err := q.store.MarkOutcomeDelivered(ctx, jobID); err != nil {
+	pending, ok, err := q.reads.GetPendingOutcome(ctx, jobID)
+	if err != nil || !ok {
 		return err
 	}
-	q.NotifyRunnable()
-	return nil
+	_, err = q.MarkOutcomeDeliveredFor(ctx, jobID, pending.Kind, pending.ID)
+	return err
 }
 
-// MarkOutcomeDeliveredFor records that one specific outcome reached its
-// coordinator, returning false if the outcome was already delivered or replaced.
+// MarkOutcomeDeliveredFor acknowledges one specific outcome row if it is still
+// the undelivered outcome for jobID. Zero rows affected returns (false, nil).
 func (q *SQLQueue) MarkOutcomeDeliveredFor(ctx context.Context, jobID string, kind OutcomeKind, outcomeID string) (bool, error) {
-	marked, err := q.store.MarkOutcomeDeliveredFor(ctx, jobID, kind, outcomeID)
-	if err != nil {
-		return false, err
+	now := sql.NullString{String: timelayout.Format(time.Now().UTC()), Valid: true}
+	var n int64
+	var err error
+	switch kind {
+	case OutcomeKindResult:
+		n, err = q.store.queries.MarkWorkerResultDelivered(ctx, db.MarkWorkerResultDeliveredParams{
+			WorkerJobID: jobID,
+			OutcomeID:   outcomeID,
+			DeliveredAt: now,
+		})
+	case OutcomeKindDecision:
+		n, err = q.store.queries.MarkWorkerDecisionDelivered(ctx, db.MarkWorkerDecisionDeliveredParams{
+			WorkerJobID: jobID,
+			OutcomeID:   outcomeID,
+			DeliveredAt: now,
+		})
+	default:
+		return false, fmt.Errorf("mark outcome delivered for %s: unknown outcome kind %q", jobID, kind)
 	}
-	if marked {
+	if err == nil && n > 0 {
 		q.NotifyRunnable()
 	}
-	return marked, nil
+	return n > 0, err
 }

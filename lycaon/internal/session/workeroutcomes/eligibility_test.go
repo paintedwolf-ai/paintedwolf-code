@@ -6,10 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/promptresult"
-	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -244,25 +242,30 @@ func TestEvaluateReportEligibility_SubstantiveKeyIgnoresLabelRewrite(t *testing.
 }
 
 func TestBatchFacts_LatestEffectiveOutcomeSupersedesEarlierPartial(t *testing.T) {
-	t.Parallel()
-	// Worker child-w1 returns partial in round 1, then complete in round 2.
-	partialMeta := batchWorkerSummary("j1", api.WorkerSummaryStatusPartial, workercompletion.WorkerCompletionReport{LegStatus: "partial"})
-	partialMeta.ChildSessionID = "child-w1"
-	completeMeta := batchWorkerSummary("j2", api.WorkerSummaryStatusComplete, workercompletion.WorkerCompletionReport{LegStatus: "complete"})
-	completeMeta.ChildSessionID = "child-w1"
+	f := newLifecycleFixture(t)
+	read := api.TaskScope{Mode: api.TaskScopeModeRead}
+	w := f.createWorker(t, "first", "child-first", "path-explorer", "read", "")
+	job := f.enqueueAndAdmit(t, w, "first-job", api.WorkerStatusRunning, read, "", nil)
+	f.settleJob(t, w, 1, job, api.WorkerStatusComplete, "partial", "", "", true)
+	check := func(repair bool) {
+		t.Helper()
+		reading := f.read(t)
+		if !reading.Known || workeroutcomes.OpenRepair(reading, false) != repair ||
+			workeroutcomes.BatchReadyForSynthesis(idleBatchReadyState(), reading, allTerminalProgress(), false, false) == repair {
+			t.Fatalf("want open repair %t for workers %+v", repair, reading.Workers)
+		}
+	}
+	check(true)
 
-	history := []api.Message{
-		{Role: api.MessageRoleUser, Content: "verify all cards"},
-		{Role: api.MessageRoleAssistant, WorkerSummary: partialMeta},
-		{Role: api.MessageRoleAssistant, WorkerSummary: completeMeta},
-	}
-	state := surface.ImplementSessionState{WorkersInFlight: 0, PendingOverlayIDs: []string{}}
-	if workeroutcomes.OpenRepairSinceUserIntent(history, false) {
-		t.Fatal("earlier partial superseded by later complete round for same worker must not poison OpenRepairSinceUserIntent")
-	}
-	if !workeroutcomes.BatchReadyForSynthesis(state, history, allTerminalProgress(), false, false) {
-		t.Fatal("earlier partial superseded by later complete round must not poison BatchReadyForSynthesis")
-	}
+	// Another worker's completion leaves the original assignment open.
+	other := f.createWorker(t, "other", "child-other", "path-explorer", "read", "")
+	next := f.enqueueAndAdmit(t, other, "other-job", api.WorkerStatusRunning, read, "", nil)
+	f.settleJob(t, other, 1, next, api.WorkerStatusComplete, "complete", "", "", true)
+	check(true)
+
+	next = f.enqueueAndAdmit(t, w, "first-next", api.WorkerStatusRunning, read, "", nil)
+	f.settleJob(t, w, 2, next, api.WorkerStatusComplete, "complete", "", "", true)
+	check(false)
 }
 
 func TestEvaluateReportEligibility_OutOfRangeProgressVersionFailsClosed(t *testing.T) {
@@ -312,84 +315,15 @@ func TestEvaluateReportEligibility_ZeroInputsFailClosed(t *testing.T) {
 	}
 }
 
-func TestBatchFacts_AssignmentIdentityAggregation(t *testing.T) {
-	t.Parallel()
-
-	t.Run("unidentified_outcomes_stay_distinct", func(t *testing.T) {
-		t.Parallel()
-		partialMeta := batchWorkerSummary("", api.WorkerSummaryStatusPartial, workercompletion.WorkerCompletionReport{LegStatus: "partial"})
-		partialMeta.ChildSessionID = ""
-		completeMeta := batchWorkerSummary("", api.WorkerSummaryStatusComplete, workercompletion.WorkerCompletionReport{LegStatus: "complete"})
-		completeMeta.ChildSessionID = ""
-		history := []api.Message{
-			{Role: api.MessageRoleUser, Content: "verify all cards"},
-			{Role: api.MessageRoleAssistant, WorkerSummary: partialMeta},
-			{Role: api.MessageRoleAssistant, WorkerSummary: completeMeta},
+func TestMalformedWorkerSummarySuppliesNoCompletionEvidence(t *testing.T) {
+	for _, status := range []api.WorkerSummaryStatus{api.WorkerSummaryStatusPartial, api.WorkerSummaryStatusComplete} {
+		history := []api.Message{{Role: api.MessageRoleAssistant, WorkerSummary: &api.WorkerSummaryMeta{
+			ChildSessionID: "child", Status: status, Envelope: "not-a-valid-envelope",
+		}}}
+		if got := workeroutcomes.TerminalWorkerEnvelopesSince(history, 0); len(got) != 0 {
+			t.Fatalf("malformed %s evidence: %+v", status, got)
 		}
-		if !workeroutcomes.OpenRepairSinceUserIntent(history, false) {
-			t.Fatal("distinct unidentified partial and complete summaries must not collapse onto the same key")
-		}
-	})
-
-	t.Run("worker_only_identity_supersedes_and_separates", func(t *testing.T) {
-		t.Parallel()
-		p1 := batchWorkerSummary("job-a", api.WorkerSummaryStatusPartial, workercompletion.WorkerCompletionReport{LegStatus: "partial"})
-		p1.ChildSessionID = ""
-		c1 := batchWorkerSummary("job-a", api.WorkerSummaryStatusComplete, workercompletion.WorkerCompletionReport{LegStatus: "complete"})
-		c1.ChildSessionID = ""
-		history := []api.Message{
-			{Role: api.MessageRoleUser, Content: "verify all cards"},
-			{Role: api.MessageRoleAssistant, WorkerSummary: p1},
-			{Role: api.MessageRoleAssistant, WorkerSummary: c1},
-		}
-		if workeroutcomes.OpenRepairSinceUserIntent(history, false) {
-			t.Fatal("later complete with same worker-only ID must supersede earlier partial")
-		}
-		cOther := batchWorkerSummary("job-b", api.WorkerSummaryStatusComplete, workercompletion.WorkerCompletionReport{LegStatus: "complete"})
-		cOther.ChildSessionID = ""
-		historyDistinct := []api.Message{
-			{Role: api.MessageRoleUser, Content: "verify all cards"},
-			{Role: api.MessageRoleAssistant, WorkerSummary: p1},
-			{Role: api.MessageRoleAssistant, WorkerSummary: cOther},
-		}
-		if !workeroutcomes.OpenRepairSinceUserIntent(historyDistinct, false) {
-			t.Fatal("distinct worker-only IDs must not supersede each other")
-		}
-	})
-
-	t.Run("malformed_envelope_uses_summary_identity_and_status", func(t *testing.T) {
-		t.Parallel()
-		malformedPartial := &api.WorkerSummaryMeta{
-			WorkerID:       "job-m1",
-			ChildSessionID: "child-m",
-			Status:         api.WorkerSummaryStatusPartial,
-			Envelope:       "not-a-valid-envelope",
-		}
-		malformedComplete := &api.WorkerSummaryMeta{
-			WorkerID:       "job-m2",
-			ChildSessionID: "child-m",
-			Status:         api.WorkerSummaryStatusComplete,
-			Envelope:       "not-a-valid-envelope",
-		}
-		historyPartial := []api.Message{
-			{Role: api.MessageRoleUser, Content: "verify all cards"},
-			{Role: api.MessageRoleAssistant, WorkerSummary: malformedPartial},
-		}
-		if !workeroutcomes.OpenRepairSinceUserIntent(historyPartial, false) {
-			t.Fatal("malformed envelope with partial status must still report open repair")
-		}
-		if workeroutcomes.OpenWorkerEnvelopeSince(historyPartial, 1) {
-			t.Fatal("malformed envelope must not be treated as an open resumable envelope")
-		}
-		historySuperseded := []api.Message{
-			{Role: api.MessageRoleUser, Content: "verify all cards"},
-			{Role: api.MessageRoleAssistant, WorkerSummary: malformedPartial},
-			{Role: api.MessageRoleAssistant, WorkerSummary: malformedComplete},
-		}
-		if workeroutcomes.OpenRepairSinceUserIntent(historySuperseded, false) {
-			t.Fatal("later complete summary with same child ID must supersede earlier malformed partial")
-		}
-	})
+	}
 }
 
 func TestSourceVerifyBlockerKeyStaysInternalAcrossSerializationAndStaleCheck(t *testing.T) {

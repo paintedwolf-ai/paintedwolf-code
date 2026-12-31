@@ -40,7 +40,7 @@ func (c RoundChanges) report(previous *api.WorkerChangeReport, saved bool) *api.
 	if previous != nil {
 		report = *previous
 	}
-	report.WorkspaceDirty = c.Err != nil || (!saved && len(c.Paths) != 0)
+	report.WorkspaceDirty = c.Err != nil || (!saved && (len(c.Paths) != 0 || c.gitOnly))
 	report.ChangedPaths = slices.Clone(c.Paths)
 	report.Changed = c.changed
 	report.DiffStat = nil

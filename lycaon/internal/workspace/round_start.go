@@ -35,10 +35,20 @@ type BranchOrigin struct {
 // ReadBranchOrigin reads a branch's origin from its record.
 func ReadBranchOrigin(branchRoot string) (BranchOrigin, error) {
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(filepath.Clean(branchRoot)))
+	if errors.Is(err, os.ErrNotExist) {
+		present, presentErr := BranchTreePresent(branchRoot)
+		if presentErr != nil {
+			return BranchOrigin{}, presentErr
+		}
+		return BranchOrigin{Lost: !present}, nil
+	}
 	if err != nil {
 		return BranchOrigin{}, fmt.Errorf("read branch origin: %w", err)
 	}
-	present := BranchTreePresent(branchRoot)
+	present, err := BranchTreePresent(branchRoot)
+	if err != nil {
+		return BranchOrigin{}, err
+	}
 	return BranchOrigin{
 		Chain: slices.Clone(meta.ParentCheckpointIDs),
 		Lost:  meta.LastPublishedCheckpointID == "" && !present,
@@ -127,10 +137,10 @@ func RoundStart(ctx context.Context, stateRoot, root string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if len(changes.Entries) == 0 {
+	if len(changes.Entries) == 0 && !changes.RefsChanged {
 		return id, nil
 	}
-	id, err = PublishBranchCheckpoint(ctx, stateRoot, root)
+	id, err = PublishBranchCheckpoint(ctx, stateRoot, root, func(string) bool { return true })
 	if err == nil && id == "" {
 		err = fmt.Errorf("no publication for inherited changes in %s", root)
 	}

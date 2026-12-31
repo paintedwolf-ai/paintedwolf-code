@@ -127,11 +127,11 @@ func TestWorkerWorkspaceHelpersAndDescriptorMapping(t *testing.T) {
 
 	// treeWorkerResolver nil guard
 	var nilResolver *treeWorkerResolver
-	if _, err := nilResolver.ResolveLive(t.Context(), "k1", ""); err == nil {
+	if _, err := nilResolver.ResolveLive(t.Context(), pagedview.Scope{}, "", sourcetree.WorkerWorkspace{WorkspaceKey: "k1"}); err == nil {
 		t.Fatal("expected error from nil treeWorkerResolver")
 	}
 	var fault *workerworkspace.Fault
-	_, err := (&treeWorkerResolver{}).ResolveLive(t.Context(), "k1", "")
+	_, err := (&treeWorkerResolver{}).ResolveLive(t.Context(), pagedview.Scope{}, "", sourcetree.WorkerWorkspace{WorkspaceKey: "k1"})
 	if !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultNotFound {
 		t.Fatalf("ResolveLive(empty) err = %v, want FaultNotFound", err)
 	}
@@ -184,7 +184,7 @@ func TestChatWorkerWorkspacesGuardsAndSelectTreeChat(t *testing.T) {
 		{WorkspaceKey: key1, BindingJobID: "job-1", State: wire.WorkerWorkspaceStateReady, Incarnation: "inc-1"},
 	}
 	view.mu.Unlock()
-	_, err = view.navigation.tree.ReplaceWorkerWorkspaces(t.Context(), []sourcetree.WorkerWorkspace{
+	_, err = view.navigation.tree.ReplaceWorkerWorkspaces(t.Context(), "", []sourcetree.WorkerWorkspace{
 		{WorkspaceKey: key1, BindingJobID: "job-1", Label: "alpha", State: workerworkspace.StateReady, Incarnation: "inc-1"},
 	})
 	testutil.FailErr(t, "seed worker on tree", err)
@@ -237,7 +237,7 @@ type testStaticWorkerResolver struct {
 	resolves    atomic.Int64
 }
 
-func (r *testStaticWorkerResolver) ResolveLive(_ context.Context, _, _ string) (*sourcetree.MountedWorkerWorkspace, error) {
+func (r *testStaticWorkerResolver) ResolveLive(_ context.Context, _ pagedview.Scope, _ string, _ sourcetree.WorkerWorkspace) (*sourcetree.MountedWorkerWorkspace, error) {
 	r.resolves.Add(1)
 	return &sourcetree.MountedWorkerWorkspace{
 		BranchRoot:  r.branchRoot,

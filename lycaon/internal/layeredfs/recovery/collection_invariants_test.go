@@ -140,7 +140,7 @@ func TestCollectionLeavesExactlyWhatIsReferenced(t *testing.T) {
 			_, err := fx.coord.CollectGarbage(t.Context())
 			testutil.FailErr(t, "collect", err)
 
-			store, records := fx.cpStore.RootDir(), filepath.Join(fx.baseDir, "recovery")
+			store := fx.cpStore.RootDir()
 			for what, listed := range map[string][]string{
 				"checkpoint folders": storedNames(t, filepath.Join(store, "checkpoints"), ""),
 				"retention records":  storedNames(t, filepath.Join(store, "retention"), ".json"),
@@ -269,7 +269,7 @@ func reopenRecoveryStores(t *testing.T, fx *recoveryFixture, boot string) (*chec
 	return cpStore, gitMgr, coord, err
 }
 
-func assertDiskAndInventoryMatch(t *testing.T, cpStore *checkpoint.Store, coord *recovery.Coordinator, recordsDir string, wantCheckpoints map[string]bool) {
+func assertDiskAndInventoryMatch(t *testing.T, cpStore *checkpoint.Store, coord *recovery.Coordinator, wantCheckpoints map[string]bool) {
 	t.Helper()
 	want := sortedKeys(wantCheckpoints)
 	storeDir := cpStore.RootDir()
@@ -284,7 +284,6 @@ func assertDiskAndInventoryMatch(t *testing.T, cpStore *checkpoint.Store, coord 
 	for what, listed := range map[string][]string{
 		"checkpoint folders": storedNames(t, filepath.Join(storeDir, "checkpoints"), ""),
 		"retention records":  storedNames(t, filepath.Join(storeDir, "retention"), ".json"),
-		"landing receipts":   storedNames(t, filepath.Join(recordsDir, "landings"), ".json"),
 		"inventory entries":  sortedKeys(invIDs),
 	} {
 		if !slices.Equal(listed, want) {
@@ -352,7 +351,6 @@ func TestCollectionRemovalRefusedAtEachStep(t *testing.T) {
 			testutil.FailErr(t, "release "+name, releaseWorker(t, fx.coord, name))
 		}
 		storeDir := fx.cpStore.RootDir()
-		recordsDir := filepath.Join(fx.baseDir, "recovery")
 		lockedDir := filepath.Join(storeDir, "checkpoints", "cp-second")
 		testutil.FailErr(t, "chmod cp-second read-only", os.Chmod(lockedDir, 0o500))
 		t.Cleanup(func() { _ = os.Chmod(lockedDir, 0o700) })
@@ -366,16 +364,16 @@ func TestCollectionRemovalRefusedAtEachStep(t *testing.T) {
 		}
 		// cp-second could not be removed, so cp-second and its parent cp-first stay whole alongside cp-apart.
 		kept := map[string]bool{"cp-first": true, "cp-second": true, "cp-apart": true}
-		assertDiskAndInventoryMatch(t, fx.cpStore, fx.coord, recordsDir, kept)
+		assertDiskAndInventoryMatch(t, fx.cpStore, fx.coord, kept)
 
 		testutil.FailErr(t, "restore cp-second permissions", os.Chmod(lockedDir, 0o700))
 		cpStore2, _, coord2, err := reopenRecoveryStores(t, fx, "boot-2")
 		testutil.FailErr(t, "reopen stores", err)
-		assertDiskAndInventoryMatch(t, cpStore2, coord2, recordsDir, kept)
+		assertDiskAndInventoryMatch(t, cpStore2, coord2, kept)
 
 		_, err = coord2.CollectGarbage(t.Context())
 		testutil.FailErr(t, "collect after restoring permissions", err)
-		assertDiskAndInventoryMatch(t, cpStore2, coord2, recordsDir, map[string]bool{"cp-apart": true})
+		assertDiskAndInventoryMatch(t, cpStore2, coord2, map[string]bool{"cp-apart": true})
 	})
 
 	t.Run("blob", func(t *testing.T) {
@@ -386,7 +384,6 @@ func TestCollectionRemovalRefusedAtEachStep(t *testing.T) {
 		}
 		testutil.FailErr(t, "release apart", releaseWorker(t, fx.coord, "apart"))
 		blobsDir := filepath.Join(fx.cpStore.RootDir(), "blobs")
-		recordsDir := filepath.Join(fx.baseDir, "recovery")
 		testutil.FailErr(t, "chmod blobs read-only", os.Chmod(blobsDir, 0o500))
 		t.Cleanup(func() { _ = os.Chmod(blobsDir, 0o700) })
 
@@ -394,41 +391,40 @@ func TestCollectionRemovalRefusedAtEachStep(t *testing.T) {
 			t.Fatalf("CollectGarbage err = nil, want blob removal refusal error")
 		}
 		kept := map[string]bool{"cp-first": true, "cp-second": true, "cp-third": true}
-		assertDiskAndInventoryMatch(t, fx.cpStore, fx.coord, recordsDir, kept)
+		assertDiskAndInventoryMatch(t, fx.cpStore, fx.coord, kept)
 
 		testutil.FailErr(t, "restore blobs permissions", os.Chmod(blobsDir, 0o700))
 		cpStore2, _, coord2, err := reopenRecoveryStores(t, fx, "boot-2")
 		testutil.FailErr(t, "reopen stores", err)
 		_, err = coord2.CollectGarbage(t.Context())
 		testutil.FailErr(t, "collect after restoring blobs permissions", err)
-		assertDiskAndInventoryMatch(t, cpStore2, coord2, recordsDir, kept)
+		assertDiskAndInventoryMatch(t, cpStore2, coord2, kept)
 	})
 
-	t.Run("landing_receipt", func(t *testing.T) {
+	t.Run("retention_record", func(t *testing.T) {
 		t.Parallel()
 		fx := newRecoveryFixture(t)
 		for _, w := range collectedWorkers() {
 			publishCollectedWorker(t, fx, w)
 		}
 		testutil.FailErr(t, "release apart", releaseWorker(t, fx.coord, "apart"))
-		recordsDir := filepath.Join(fx.baseDir, "recovery")
-		landingsDir := filepath.Join(recordsDir, "landings")
-		testutil.FailErr(t, "chmod landings read-only", os.Chmod(landingsDir, 0o500))
-		t.Cleanup(func() { _ = os.Chmod(landingsDir, 0o700) })
+		retentionDir := filepath.Join(fx.cpStore.RootDir(), "retention")
+		testutil.FailErr(t, "chmod retention read-only", os.Chmod(retentionDir, 0o500))
+		t.Cleanup(func() { _ = os.Chmod(retentionDir, 0o700) })
 
 		if _, err := fx.coord.CollectGarbage(t.Context()); err == nil {
-			t.Fatalf("CollectGarbage err = nil, want landing receipt removal refusal error")
+			t.Fatalf("CollectGarbage err = nil, want retention record removal refusal error")
 		}
-		if _, err := os.Stat(filepath.Join(landingsDir, "cp-apart.json")); err != nil {
-			t.Fatalf("expected cp-apart landing receipt to remain after refusal: %v", err)
+		if _, err := os.Stat(filepath.Join(retentionDir, "cp-apart.json")); err != nil {
+			t.Fatalf("expected cp-apart retention record to remain after refusal: %v", err)
 		}
 
-		testutil.FailErr(t, "restore landings permissions", os.Chmod(landingsDir, 0o700))
+		testutil.FailErr(t, "restore retention permissions", os.Chmod(retentionDir, 0o700))
 		cpStore2, _, coord2, err := reopenRecoveryStores(t, fx, "boot-2")
 		testutil.FailErr(t, "reopen stores", err)
 		_, err = coord2.CollectGarbage(t.Context())
-		testutil.FailErr(t, "collect after restoring landings permissions", err)
-		assertDiskAndInventoryMatch(t, cpStore2, coord2, recordsDir, map[string]bool{"cp-first": true, "cp-second": true, "cp-third": true})
+		testutil.FailErr(t, "collect after restoring retention permissions", err)
+		assertDiskAndInventoryMatch(t, cpStore2, coord2, map[string]bool{"cp-first": true, "cp-second": true, "cp-third": true})
 	})
 
 	t.Run("git_lease_release", func(t *testing.T) {
@@ -456,7 +452,7 @@ func TestCollectionRemovalRefusedAtEachStep(t *testing.T) {
 		testutil.FailErr(t, "reopen stores", err)
 		_, err = coord2.CollectGarbage(t.Context())
 		testutil.FailErr(t, "collect after restore", err)
-		assertDiskAndInventoryMatch(t, cpStore2, coord2, filepath.Join(fx.baseDir, "recovery"), map[string]bool{})
+		assertDiskAndInventoryMatch(t, cpStore2, coord2, map[string]bool{})
 		if got := gitMgr2.Store().ActiveLeases(); got != 0 {
 			t.Errorf("ActiveLeases = %d, want 0", got)
 		}
@@ -529,7 +525,7 @@ func testBackingFolderRefusalKeepsGitCheckpoint(t *testing.T) {
 	testutil.FailErr(t, "release after restore", releaseWorker(t, coord2, "w-git-backing"))
 	_, err = coord2.CollectGarbage(ctx)
 	testutil.FailErr(t, "collect after restore", err)
-	assertDiskAndInventoryMatch(t, cpStore2, coord2, filepath.Join(fx.baseDir, "recovery"), map[string]bool{})
+	assertDiskAndInventoryMatch(t, cpStore2, coord2, map[string]bool{})
 	if got := gitMgr2.Store().ActiveLeases(); got != 0 {
 		t.Errorf("ActiveLeases = %d, want 0", got)
 	}
@@ -566,7 +562,7 @@ func testCheckpointMoveRefusalKeepsGitCheckpoint(t *testing.T) {
 	testutil.FailErr(t, "restore checkpoints permissions", os.Chmod(checkpointsDir, 0o700))
 	_, err = coord2.CollectGarbage(ctx)
 	testutil.FailErr(t, "collect after restore", err)
-	assertDiskAndInventoryMatch(t, cpStore2, coord2, filepath.Join(fx.baseDir, "recovery"), map[string]bool{})
+	assertDiskAndInventoryMatch(t, cpStore2, coord2, map[string]bool{})
 	if got := gitMgr2.Store().ActiveLeases(); got != 0 {
 		t.Errorf("ActiveLeases = %d, want 0", got)
 	}
@@ -633,7 +629,7 @@ func TestCheckpointGitLeaseSingleAndReconciledOnReopen(t *testing.T) {
 		if got := fx.gitMgr.Store().Metrics().RetainedObjects; got != 0 {
 			t.Errorf("RetainedObjects after collect = %d, want 0", got)
 		}
-		assertDiskAndInventoryMatch(t, fx.cpStore, fx.coord, filepath.Join(fx.baseDir, "recovery"), map[string]bool{})
+		assertDiskAndInventoryMatch(t, fx.cpStore, fx.coord, map[string]bool{})
 	})
 
 	t.Run("stop_between_capture_and_claim_reconciled_on_reopen", func(t *testing.T) {
@@ -660,7 +656,7 @@ func TestCheckpointGitLeaseSingleAndReconciledOnReopen(t *testing.T) {
 		if got := gitMgr2.Store().Metrics().RetainedObjects; got != 0 {
 			t.Errorf("RetainedObjects after collect = %d, want 0", got)
 		}
-		assertDiskAndInventoryMatch(t, cpStore2, coord2, filepath.Join(fx.baseDir, "recovery"), map[string]bool{})
+		assertDiskAndInventoryMatch(t, cpStore2, coord2, map[string]bool{})
 	})
 
 	t.Run("preexisting_leaked_lease_cleared_while_live_kept", func(t *testing.T) {
@@ -681,7 +677,7 @@ func TestCheckpointGitLeaseSingleAndReconciledOnReopen(t *testing.T) {
 		if !slices.Equal(leases, []string{cpGit.Artifact.LeaseID}) {
 			t.Fatalf("leases after reopen = %v, want only live lease [%s] (leaked %s and duplicate lease-checkpoint-000099 removed)", leases, cpGit.Artifact.LeaseID, leakedID)
 		}
-		assertDiskAndInventoryMatch(t, cpStore2, coord2, filepath.Join(fx.baseDir, "recovery"), map[string]bool{"cp-live": true})
+		assertDiskAndInventoryMatch(t, cpStore2, coord2, map[string]bool{"cp-live": true})
 	})
 
 	t.Run("empty_git_capture_creates_no_lease", func(t *testing.T) {
@@ -1050,7 +1046,7 @@ func TestRemoveCheckpointStopsAfterEachStepAndNextCleanupFinishes(t *testing.T) 
 					t.Errorf("%s still present after next cleanup: err=%v", gone, sErr)
 				}
 			}
-			assertDiskAndInventoryMatch(t, fx.cpStore, fx.coord, filepath.Join(fx.baseDir, "recovery"), map[string]bool{})
+			assertDiskAndInventoryMatch(t, fx.cpStore, fx.coord, map[string]bool{})
 		})
 	}
 }

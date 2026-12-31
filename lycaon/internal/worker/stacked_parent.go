@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -49,6 +50,16 @@ func (b *BranchService) stackedParentCheckpoint(ctx context.Context, task *api.W
 		point, _, err := lineage.BuildOn(baseID)
 		return point, err
 	}
+	published, err := publishCapture(ctx, base, roots, result, publisher)
+	if err != nil {
+		return "", err
+	}
+	point, _, err := lineage.RestartPoint(published)
+	return point, err
+}
+
+func publishCapture(ctx context.Context, base *api.WorkerTask, roots []projectroot.RootRef, result resultlineage.Result, publisher sealedOverlayPublisher) (string, error) {
+	baseID := base.ID
 	overlay := strings.TrimSpace(base.WorkspaceOverlayPath)
 	if overlay == "" {
 		return "", fmt.Errorf("base overlay %q has no published result to stack on", baseID)
@@ -66,10 +77,5 @@ func (b *BranchService) stackedParentCheckpoint(ctx context.Context, task *api.W
 		// The base's result is its delta over what it started from, so that link joins the chain.
 		sealed.ParentCheckpointID = result.StartsFrom[0]
 	}
-	published, err := publisher.PublishSealedOverlayCheckpoint(ctx, sealed)
-	if err != nil {
-		return "", err
-	}
-	point, _, err := lineage.RestartPoint(published)
-	return point, err
+	return publisher.PublishSealedOverlayCheckpoint(ctx, sealed)
 }

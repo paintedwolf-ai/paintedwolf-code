@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -395,6 +396,8 @@ func ToolRejectFromError(tool, worker, agent string, err error, handle ...string
 	var refusal *workerops.Refusal
 	var stale *workerops.StaleRoundError
 	switch {
+	case errors.Is(err, workerops.ErrRoundCanceled):
+		return roundCanceledReject(tool, worker)
 	case errors.As(err, &stale):
 		return &toolrejection.ToolReject{
 			Code: policycode.InstructWorkerStaleRound, BeforeEffect: true,
@@ -424,6 +427,12 @@ func ToolRejectFromError(tool, worker, agent string, err error, handle ...string
 		if refusal.View.Reason != workerstate.ReasonNone {
 			data["reason"] = string(refusal.View.Reason)
 		}
+		if refusal.View.State == workerstate.Waiting {
+			data["worker_run_paused"] = refusal.View.Reason == workerstate.ReasonRunPaused
+		}
+		if refusal.View.State == workerstate.Recovering {
+			data["worker_workspace_unreadable"] = refusal.Recovery == workerstate.RecordUnavailable
+		}
 		switch refusal.Op {
 		case workerstate.OpCancel:
 			return &toolrejection.ToolReject{Code: policycode.WorkerCancelNotRunning, Data: data}
@@ -440,7 +449,7 @@ func ToolRejectFromError(tool, worker, agent string, err error, handle ...string
 			return &toolrejection.ToolReject{Code: code, Data: data}
 		}
 	}
-	return err
+	return runstate.RefuseToolCall(tool, err)
 }
 
 func admittedOps(ops []workerstate.Operation) []string {
@@ -456,4 +465,8 @@ func firstOf(s []string) string {
 		return ""
 	}
 	return s[0]
+}
+
+func roundCanceledReject(tool, worker string) *toolrejection.ToolReject {
+	return &toolrejection.ToolReject{Code: policycode.WorkerRoundCanceled, Data: map[string]any{"tool": tool, "worker": worker}}
 }

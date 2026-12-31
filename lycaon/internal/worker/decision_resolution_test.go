@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/internal/events"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
@@ -15,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -112,11 +110,7 @@ func TestSQLDecisionResolverRequeuesSameWorkerWithBranchContinuity(t *testing.T)
 	outbox := eventoutbox.New(database, nil)
 	messages.SetEventOutbox(outbox, &events.Publisher{})
 	queue.SetEventOutbox(outbox)
-	testutil.FailErr(t, "ack decision checkpoint", db.New(database).MarkWorkerOutcomeDelivered(
-		t.Context(), db.MarkWorkerOutcomeDeliveredParams{
-			WorkerJobID: "job-1", DeliveredAt: timelayout.Format(time.Now().UTC()),
-		},
-	))
+	testutil.FailErr(t, "ack decision checkpoint", queue.MarkOutcomeDelivered(t.Context(), "job-1"))
 
 	err = NewSQLDecisionResolver(messages, queue).Resolve(t.Context(), decision, api.Message{
 		Role: api.MessageRoleUser, Content: "Decision: A",

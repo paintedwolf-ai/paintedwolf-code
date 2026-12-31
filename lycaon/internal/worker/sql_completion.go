@@ -25,10 +25,17 @@ type JobCompletion struct {
 	NextRefused api.WorkerRoundNextRefused
 }
 
+type resultDelivery bool
+
+const (
+	deliveryPending  resultDelivery = false
+	deliveryIncluded resultDelivery = true
+)
+
 // CompleteJob commits a job's result. A job that runs a worker round settles
 // that round in the same transaction, linking the checkpoint its changes
 // published; a job suspended on a decision leaves its round open.
-func (s *SQLStore) CompleteJob(ctx context.Context, id string, result api.WorkerResult, claimToken string, mergeStatus api.WorkerMergeStatus, overlayPath, checkpointID, criteriaOutcomesJSON string) (JobCompletion, error) {
+func (s *SQLStore) CompleteJob(ctx context.Context, delivery resultDelivery, id string, result api.WorkerResult, claimToken string, mergeStatus api.WorkerMergeStatus, overlayPath, checkpointID, criteriaOutcomesJSON string) (JobCompletion, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return JobCompletion{}, err
@@ -117,6 +124,17 @@ func (s *SQLStore) CompleteJob(ctx context.Context, id string, result api.Worker
 			Error: "", FailureJson: sql.NullString{}, CreatedAt: completedAt, ClaimToken: claimToken,
 		}); err != nil {
 			return JobCompletion{}, err
+		}
+		if delivery == deliveryIncluded {
+			n, err := q.MarkWorkerResultDelivered(ctx, db.MarkWorkerResultDeliveredParams{
+				WorkerJobID: id, OutcomeID: resultID, DeliveredAt: db.NullString(completedAt),
+			})
+			if err != nil {
+				return JobCompletion{}, err
+			}
+			if n != 1 {
+				return JobCompletion{}, fmt.Errorf("worker %s could not acknowledge the included result", id)
+			}
 		}
 		if criteriaOutcomesJSON != "" && criteriaOutcomesJSON != "[]" {
 			if _, err := q.RecordWorkerResultCriteriaOutcomes(ctx, db.RecordWorkerResultCriteriaOutcomesParams{
@@ -394,60 +412,58 @@ func (s *SQLStore) ParkJob(ctx context.Context, claimed *api.WorkerTask) (bool, 
 
 // amendResult rewrites the recorded result of an ended job. amend returns false to leave it as it is.
 func (s *SQLStore) amendResult(ctx context.Context, id string, amend func(*api.WorkerResult) bool) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if err := s.amendResultTx(ctx, tx, id, amend); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	s.notify()
-	return nil
+	return s.inTx(ctx, func(q *db.Queries, tx *sql.Tx) error {
+		changed, err := amendResultTx(ctx, q, id, amend)
+		if err != nil || !changed {
+			return err
+		}
+		return s.emitJobTx(ctx, tx, id)
+	})
 }
 
-func (s *SQLStore) amendResultTx(ctx context.Context, tx *sql.Tx, id string, amend func(*api.WorkerResult) bool) error {
-	q := s.queries.WithTx(tx)
+// Keep the job and its recorded result identical within the caller's transaction.
+func amendResultTx(ctx context.Context, q *db.Queries, id string, amend func(*api.WorkerResult) bool) (bool, error) {
 	job, err := q.GetWorkerJob(ctx, id)
 	if err != nil {
-		return err
+		return false, err
 	}
 	var result api.WorkerResult
 	if err := db.UnmarshalJSON(job.ResultJson, &result); err != nil {
-		return fmt.Errorf("read the result of worker %s: %w", id, err)
+		return false, fmt.Errorf("read the result of worker %s: %w", id, err)
 	}
 	if !amend(&result) {
-		return nil
+		return false, nil
 	}
 	resultJSON, err := db.MarshalJSON(result)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := q.AmendWorkerJobResult(ctx, db.AmendWorkerJobResultParams{ResultJson: resultJSON, ID: id}); err != nil {
-		return err
+		return false, err
 	}
 	if err := q.AmendWorkerResult(ctx, db.AmendWorkerResultParams{ResultJson: resultJSON, WorkerJobID: id}); err != nil {
-		return err
+		return false, err
 	}
-	return s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, id)
+	return true, nil
 }
 
 // saveWorkspaceChangesTx ends what earlier results say about changes that only a workspace holds, now that
 // a round of it is recorded with a checkpoint, which holds everything in there.
 func (s *SQLStore) saveWorkspaceChangesTx(ctx context.Context, tx *sql.Tx, workspaceRoot string) error {
 	name := filepath.Base(filepath.Clean(workspaceRoot))
-	jobs, err := s.queries.WithTx(tx).ListWorkerJobsWithChangesInWorkspace(ctx, name)
+	q := s.queries.WithTx(tx)
+	jobs, err := q.ListWorkerJobsWithChangesInWorkspace(ctx, name)
 	if err != nil {
 		return fmt.Errorf("find results with changes in workspace %s: %w", name, err)
 	}
 	for _, id := range jobs {
-		if err := s.amendResultTx(ctx, tx, id, func(result *api.WorkerResult) bool {
+		if _, err := amendResultTx(ctx, q, id, func(result *api.WorkerResult) bool {
 			result.ChangeReport.ChangesInWorkspace = ""
 			return true
 		}); err != nil {
+			return err
+		}
+		if err := s.emitJobTx(ctx, tx, id); err != nil {
 			return err
 		}
 	}

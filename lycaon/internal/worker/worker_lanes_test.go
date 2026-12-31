@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -93,12 +94,13 @@ func TestWorkerRoundsShareTheirLaneThroughTheClaimPath(t *testing.T) {
 	if err != nil || !won {
 		t.Fatalf("fail round 1: won=%v err=%v", won, err)
 	}
+	testutil.FailErr(t, "deliver round 1", q.MarkOutcomeDelivered(t.Context(), first.ID))
 	if _, err := os.Stat(filepath.Join(first.WorkspaceRoot, "notes.txt")); err != nil {
 		t.Fatalf("a failed round destroyed its worker's lane: %v", err)
 	}
 
 	enqueue("job-2")
-	_, err = records.StartRound(t.Context(), coord, workerrecords.Op{ID: "start-2"}, w.WorkerID, workerrecords.RoundStart{JobID: "job-2", ExecutionTarget: "local", Instruction: "finish the fix"})
+	_, err = records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "start-2"}, w.WorkerID, workerrecords.RoundSpec{JobID: "job-2", ExecutionTarget: "local", Instruction: "finish the fix"})
 	testutil.FailErr(t, "start round 2", err)
 	unbound, found, err := records.RoundByJob(t.Context(), "job-2")
 	if err != nil || !found {
@@ -427,6 +429,7 @@ func (f laneRounds) complete(t *testing.T, task *api.WorkerTask) {
 	if err != nil || !ok || got.Status != api.WorkerStatusComplete {
 		t.Fatalf("poller completion for %s: %+v, %v", task.ID, got, err)
 	}
+	testutil.FailErr(t, "deliver "+task.ID, q.MarkOutcomeDelivered(t.Context(), task.ID))
 }
 
 func (f laneRounds) release(t *testing.T, mode string, r1 *api.WorkerTask) {
@@ -444,13 +447,14 @@ func (f laneRounds) release(t *testing.T, mode string, r1 *api.WorkerTask) {
 		if !won || err != nil {
 			t.Fatalf("settle %s: %v %v", task.ID, won, err)
 		}
+		testutil.FailErr(t, "deliver "+task.ID, q.MarkOutcomeDelivered(ctx, task.ID))
 	}
 	if mode == "inherited" {
 		writeThroughClaimedView(t, selector, r1, "first.txt", "previous\n")
 	}
 	finish(r1, mode == "failed-first")
 	r2 := f.claim(t, "job-r2", func() {
-		_, err := records.StartRound(ctx, coord, workerrecords.Op{ID: "start-r2"}, f.workerID, workerrecords.RoundStart{
+		_, err := records.AdmitRound(ctx, coord, workerrecords.Op{ID: "start-r2"}, f.workerID, workerrecords.RoundSpec{
 			JobID: "job-r2", ExecutionTarget: "local", Instruction: "round 2",
 		})
 		testutil.FailErr(t, "start clean round", err)
@@ -488,6 +492,8 @@ func (f laneRounds) release(t *testing.T, mode string, r1 *api.WorkerTask) {
 		}
 		testutil.FailErr(t, "restore access", os.Remove(parent))
 		testutil.FailErr(t, "return folder", os.Rename(parent+".away", parent))
+		n, err = q.Branches.ReleaseDisposedBranches(ctx)
+		testutil.FailErr(t, "resume removal", err)
 	} else {
 		testutil.FailErr(t, "release holders", err)
 	}
@@ -499,10 +505,6 @@ func (f laneRounds) release(t *testing.T, mode string, r1 *api.WorkerTask) {
 		if held != want {
 			t.Errorf("%s held=%v want %v", task.ID, held, want)
 		}
-	}
-	if mode == "offline" {
-		n, err = q.Branches.ReleaseDisposedBranches(ctx)
-		testutil.FailErr(t, "resume removal", err)
 	}
 	wantRemoved := mode == "offline" || mode == "clean" || mode == "inherited"
 	if (n == 1) != wantRemoved {
@@ -522,6 +524,7 @@ func (f laneRounds) publish(t *testing.T, mode string, r1 *api.WorkerTask) {
 	if err != nil || !won {
 		t.Fatalf("complete r1: won=%v err=%v", won, err)
 	}
+	testutil.FailErr(t, "deliver r1", q.MarkOutcomeDelivered(t.Context(), r1.ID))
 	_, cp1, ok := workspace.BranchCheckpoint(r1.WorkspaceRoot)
 	if !ok || cp1 == "" {
 		t.Fatal("round 1 did not publish a checkpoint")
@@ -555,7 +558,7 @@ func (f laneRounds) publish(t *testing.T, mode string, r1 *api.WorkerTask) {
 	}
 	testutil.FailErr(t, "surviving edit", os.WriteFile(filepath.Join(r1.WorkspaceRoot, "before.txt"), []byte("before binding\n"), 0o644))
 	r2 := f.claim(t, "job-r2", func() {
-		_, err := records.StartRound(t.Context(), coord, workerrecords.Op{ID: "start-r2"}, f.workerID, workerrecords.RoundStart{
+		_, err := records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "start-r2"}, f.workerID, workerrecords.RoundSpec{
 			JobID: "job-r2", ExecutionTarget: "local", Instruction: "round 2",
 		})
 		testutil.FailErr(t, "start r2", err)
@@ -578,6 +581,7 @@ func (f laneRounds) publish(t *testing.T, mode string, r1 *api.WorkerTask) {
 	if err != nil || !won {
 		t.Fatalf("complete r2: won=%v err=%v", won, err)
 	}
+	testutil.FailErr(t, "deliver r2", q.MarkOutcomeDelivered(t.Context(), r2.ID))
 	_, cp2, ok := workspace.BranchCheckpoint(r2.WorkspaceRoot)
 	if !ok || cp2 == "" || cp2 == cp1 {
 		t.Fatalf("round 2 checkpoint = %q (cp1=%q, ok=%v)", cp2, cp1, ok)
@@ -601,7 +605,7 @@ func (f laneRounds) publish(t *testing.T, mode string, r1 *api.WorkerTask) {
 	_, err = svc.RejectOverlay(t.Context(), "coord", r1.ID, "start afresh")
 	testutil.FailErr(t, "reject both rounds", err)
 	r3 := f.claim(t, "job-r3", func() {
-		_, err := records.StartRound(t.Context(), coord, workerrecords.Op{ID: "start-r3"}, f.workerID, workerrecords.RoundStart{
+		_, err := records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "start-r3"}, f.workerID, workerrecords.RoundSpec{
 			JobID: "job-r3", ExecutionTarget: "local", Instruction: "round 3",
 		})
 		testutil.FailErr(t, "start r3", err)
@@ -753,7 +757,7 @@ func (f laneRounds) readTwice(t *testing.T, r1 *api.WorkerTask, name, head strin
 	}
 	f.complete(t, first)
 	next := f.claimAs(t, name+"-read-2", child, agent, scope, func() {
-		_, err := records.StartRound(ctx, coord, workerrecords.Op{ID: name + "-again"}, reader.WorkerID, workerrecords.RoundStart{
+		_, err := records.AdmitRound(ctx, coord, workerrecords.Op{ID: name + "-again"}, reader.WorkerID, workerrecords.RoundSpec{
 			JobID: name + "-read-2", ExecutionTarget: "local", ReviewSubject: subject, Instruction: "review again",
 		})
 		testutil.FailErr(t, "continue review", err)
@@ -866,7 +870,7 @@ func (f laneRounds) reviewSequences(t *testing.T, writer *api.WorkerTask) {
 		name := fmt.Sprintf("publication-%d", i)
 		if i > 0 {
 			writer = f.claim(t, name, func() {
-				_, err := f.records.StartRound(ctx, f.coord, workerrecords.Op{ID: name}, f.workerID, workerrecords.RoundStart{
+				_, err := f.records.AdmitRound(ctx, f.coord, workerrecords.Op{ID: name}, f.workerID, workerrecords.RoundSpec{
 					JobID: name, ExecutionTarget: "local", Instruction: name,
 				})
 				testutil.FailErr(t, "start publication", err)
@@ -1030,7 +1034,7 @@ func TestStoppingDamagedWriteJobPreservesLaneFolderAndNextRoundContinues(t *test
 			initial := map[string][]byte{
 				"main.go": []byte("package main\nfunc a() {}\n"),
 			}
-			f := newRetainedLaneFixture(t, initial, false)
+			f := newRetainedLaneFixture(t, initial)
 			r1 := f.startRound(t, "job-r1", true)
 			laneRoot := r1.WorkspaceRoot
 			wantContent := "package main\nfunc a() {}\n"
@@ -1075,7 +1079,7 @@ func TestDeletedChatKeepsUndecidedChangesAfterRestart(t *testing.T) {
 				ctx := t.Context()
 				const origBody = "package main\nfunc a() {}\n"
 				const editedBody = "package main\nfunc a() { /* kept */ }\n"
-				f := newRetainedLaneFixture(t, map[string][]byte{"main.go": []byte(origBody)}, false)
+				f := newRetainedLaneFixture(t, map[string][]byte{"main.go": []byte(origBody)})
 
 				r1 := f.startRound(t, "job-r1", true)
 				testutil.FailErr(t, "edit main.go", os.WriteFile(filepath.Join(r1.WorkspaceRoot, "main.go"), []byte(editedBody), 0o644))
@@ -1133,4 +1137,121 @@ func TestDeletedChatKeepsUndecidedChangesAfterRestart(t *testing.T) {
 			})
 		}
 	}
+}
+
+type retainedLaneFixture struct {
+	source     string
+	roots      []projectroot.RootRef
+	db         *db.Store
+	queue      *SQLQueue
+	promotions *PromotionStore
+	manager    *workspace.Manager
+	records    *workerrecords.Store
+	lanes      *WorkerLanes
+	merge      *MergeService
+	coord      workerrecords.Actor
+	workerID   string
+	dataDir    string
+}
+
+func newRetainedLaneFixture(t *testing.T, initialFiles map[string][]byte) *retainedLaneFixture {
+	t.Helper()
+	source, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "eval source", err)
+	for rel, data := range initialFiles {
+		full := filepath.Join(source, filepath.FromSlash(rel))
+		testutil.FailErr(t, "mkdir "+rel, os.MkdirAll(filepath.Dir(full), 0o755))
+		testutil.FailErr(t, "seed "+rel, os.WriteFile(full, data, 0o644))
+	}
+	sqlDB := testdbfixture.Open(t, "retained-lane.db")
+	testdbseed.InsertProjectRootWithID(t, sqlDB, testdbseed.DefaultProjectID, "root-id", source)
+	roots := []projectroot.RootRef{{ID: "root-id", Label: "primary", Path: source, IsPrimary: true}}
+
+	testdbseed.InsertSession(t, sqlDB, "coord", testdbseed.DefaultProjectID)
+	now := timelayout.Format(time.Now().UTC())
+	_, err = sqlDB.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
+		VALUES ('child', ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'coord', 'implementer', ?, ?, ?, 'coord', NULL)`, testdbseed.DefaultProjectID, now, now, now)
+	testutil.FailErr(t, "insert child session", err)
+
+	services := NewSQLServices(sqlDB, 4)
+	q := services.Queue
+	dataDir := testbaseline.DataDir(t, sqlDB)
+	q.Branches.SetBaselineStore(sourceledger.New(sqlDB, filepath.Join(dataDir, "source-content"), sourceledger.Timing{}).Baselines)
+	manager := workspace.NewManager(filepath.Join(dataDir, "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+	q.Branches.SetWorkerWorkspaceManager(manager)
+	records := workerrecords.New(sqlDB)
+	lanes := &WorkerLanes{Lanes: workerlane.New(manager, records), Records: records, State: workerlane.NewM14State(q.reads)}
+	q.Branches.SetWorkerLanes(lanes)
+
+	session.SetRoundCheckpoints(records.RoundByJob)
+	t.Cleanup(func() { session.SetRoundCheckpoints(nil) })
+
+	coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
+	w, err := records.CreateWorker(t.Context(), coord, workerrecords.Op{ID: "create-worker"}, workerrecords.WorkerSpec{
+		Name: "fixer", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "child",
+	})
+	testutil.FailErr(t, "create worker", err)
+
+	merge := &MergeService{
+		Queue: services.Tasks, Branches: q.Branches, Store: services.Promotions,
+		Sessions: services.Tasks, DataDir: dataDir, Workspace: manager, Lanes: lanes,
+	}
+	return &retainedLaneFixture{
+		source: source, roots: roots, db: sqlDB, queue: q,
+		promotions: services.Promotions, manager: manager, records: records,
+		lanes: lanes, merge: merge, coord: coord, workerID: w.WorkerID, dataDir: dataDir,
+	}
+}
+
+func (f *retainedLaneFixture) startRound(t *testing.T, jobID string, first bool) *api.WorkerTask {
+	t.Helper()
+	_, err := f.queue.Enqueue(t.Context(), api.WorkerTask{
+		ID: jobID, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child",
+		WorkspacePath: f.source, WorkspaceRootID: "root-id", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite},
+		AgentType: "implementer", Prompt: "round " + jobID, Brief: "round " + jobID,
+	})
+	testutil.FailErr(t, "enqueue "+jobID, err)
+	if first {
+		_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-" + jobID}, f.workerID, workerrecords.RoundSpec{JobID: jobID, ExecutionTarget: "local"})
+	} else {
+		_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "start-" + jobID}, f.workerID, workerrecords.RoundSpec{JobID: jobID, ExecutionTarget: "local", Instruction: "next " + jobID})
+	}
+	testutil.FailErr(t, "admit/start "+jobID, err)
+	claimed, err := f.queue.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+	testutil.FailErr(t, "claim "+jobID, err)
+	if claimed == nil || claimed.ID != jobID {
+		t.Fatalf("claimed %+v, want %s", claimed, jobID)
+	}
+	branch, err := f.queue.Branches.ClaimWorkerBranch(t.Context(), jobID)
+	testutil.FailErr(t, "claim branch "+jobID, err)
+	branch.ClaimToken = claimed.ClaimToken
+	return branch
+}
+
+func (f *retainedLaneFixture) completeRound(t *testing.T, task *api.WorkerTask) *api.WorkerTask {
+	t.Helper()
+	won, err := f.queue.Complete(t.Context(), task, api.WorkerResult{Status: "complete"})
+	if err != nil || !won {
+		t.Fatalf("complete %s: won=%v err=%v", task.ID, won, err)
+	}
+	// The worker's next round starts once the coordinator has this outcome.
+	testutil.FailErr(t, "deliver outcome "+task.ID, f.queue.MarkOutcomeDelivered(t.Context(), task.ID))
+	done, ok := f.queue.reads.Get(task.ID)
+	if !ok || done == nil {
+		t.Fatalf("completed task %s missing", task.ID)
+	}
+	return done
+}
+
+func (f *retainedLaneFixture) restartEngine(t *testing.T) {
+	t.Helper()
+	nextMgr := workspace.NewManager(filepath.Join(f.dataDir, "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+	_, err := nextMgr.RecoverWorkerViews(t.Context())
+	testutil.FailErr(t, "recover worker views after restart", err)
+	f.manager = nextMgr
+	f.queue.Branches.SetWorkerWorkspaceManager(nextMgr)
+	f.lanes = &WorkerLanes{Lanes: workerlane.New(nextMgr, f.records), Records: f.records, State: workerlane.NewM14State(f.queue.reads)}
+	f.queue.Branches.SetWorkerLanes(f.lanes)
+	f.merge.Workspace = nextMgr
+	f.merge.Lanes = f.lanes
 }
