@@ -1,7 +1,7 @@
 import { reportSurfaceFailure } from "../../notices/surface-failure.ts";
 import { recoverPickRefusal } from "../../components/git/git-worktree-inspection.ts";
 import type { ProjectFilesViewProps } from "../components/project-files-view-props.ts";
-import { chatLocation, chatLocationsStatus, locationRowPath, treeAddress } from "../source/chat-locations.ts";
+import { chatLocation, chatLocationsStatus, outsideFileRow, treeAddress } from "../source/chat-locations.ts";
 import { isOutsideRoot, OUTSIDE_ROOT_LABEL, outsideRootId } from "../source/outside-namespace.ts";
 import { createFileContextActions, createFilePathIntents } from "../commands/file-context-actions.ts";
 import { createFilesSelection } from "../tree/files-selection.ts";
@@ -286,17 +286,13 @@ export function createFilesTreeInteraction(options: TreeInteraction) {
     const projectId = props.projectId;
     const current = ++openRevision;
     const aimRevision = state().aimRevision;
-    const address = selection.rootId === outsideRootId(projectId)
-      ? treeAddress(projectId, selection.rootId, selection.rootId, selection.path)
-      : undefined;
-    const location = chatLocation(projectId, selection.locationId ?? address?.rootId ?? "");
-    const row = location && locationRowPath(location, selection.path);
+    const row = outsideFileRow(projectId, outsideRootId(projectId), selection);
     const c = client();
-    if (!c || !location || !row || selection.fileId || selection.deleted) {
+    if (!c || !row || selection.fileId || selection.deleted) {
       publishOpenedFile(selection, intent);
       return;
     }
-    void c.openChatLocationFile(projectId, location.id, { path: row }).then(opened => {
+    void c.openChatLocationFile(projectId, row.locationId, { path: row.path }).then(opened => {
       if (disposed || current !== openRevision || state().aimRevision !== aimRevision || props.projectId !== projectId) return;
       publishOpenedFile({ rootId: opened.root_id, rootLabel: OUTSIDE_ROOT_LABEL, path: opened.path, fileId: opened.file_id }, intent);
     }).catch(error => {

@@ -5,6 +5,8 @@ import { projectFilesState } from "../../files/documents/files-buffer-state.ts";
 import { openFilesBuffer, resetProjectFilesForTests } from "../../files/documents/project-files-buffer-lifecycle.ts";
 import { adoptFilesWorkspaceRoots } from "../../files/source/adopt-files-workspace-roots.ts";
 import * as runtime from "../../platform/runtime.ts";
+import { openSourceInFilesStage } from "../../files/components/project-files-open.ts";
+import { recordOutsideRoot } from "../../files/source/outside-namespace.ts";
 import { createShellPeerWindows } from "./shell-peer-windows.ts";
 
 const openItemWindow = vi.hoisted(() => vi.fn(async () => undefined));
@@ -21,7 +23,7 @@ function mount(itemSubject: Dependencies["itemSubject"], initiallyRegistered = t
   const [registered, setRegistered] = createSignal(initiallyRegistered);
   const shell = { state: { activeProjectId: "project" }, beginStageSwitch: vi.fn() };
   const openStage = vi.fn();
-  const project = (id: string) => ({ id, name: "Garden", roots: [{ id: "root", path: "/repo", label: "repo" }] });
+  const project = (id: string) => ({ id, name: "Garden", roots: [{ id: "root", path: "/repo", label: "repo" }], outside_root_id: "outside" });
   const peers = createRoot((dispose) => {
     onTestFinished(dispose);
     return createShellPeerWindows({
@@ -131,6 +133,29 @@ describe("shell peer windows", () => {
         branchId: "worktree:wt-linked", worktreeId: "wt-linked",
       }));
     });
+  });
+
+  it("opens a file outside the project by its ID and restores it in its own window", async () => {
+    resetProjectFilesForTests();
+    const desktop = vi.spyOn(runtime, "isTauriRuntime").mockReturnValue(true);
+    onTestFinished(() => { desktop.mockRestore(); resetProjectFilesForTests(); });
+    recordOutsideRoot("project", "outside");
+    const file = { rootId: "outside", path: "home/me/notes.md", fileId: "outside-file" };
+    const key = openFilesBuffer("project", { ...file, rootLabel: "Outside", intent: "permanent" });
+    const { peers } = mount(null, true, "files");
+    await peers.openFileInNewWindow(key);
+    await peers.openFocusedSubjectInNewWindow();
+    await peers.openFileWindow({ ...file, title: "notes.md" });
+    expect(openItemWindow).toHaveBeenCalledTimes(3);
+    for (const call of [1, 2, 3]) {
+      expect(openItemWindow).toHaveBeenNthCalledWith(call, expect.objectContaining({ kind: "file", projectId: "project", ...file }));
+    }
+    await expect(peers.openFileWindow({ rootId: "outside", path: file.path, title: "notes.md" })).rejects.toThrow();
+
+    mount({ kind: "file", projectId: "project", ...file } as Dependencies["itemSubject"]);
+    await vi.waitFor(() => expect(openSourceInFilesStage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      request: expect.objectContaining(file),
+    })));
   });
 
   it("refuses worker buffers and preserves main checkout branchId in peer file subjects", async () => {

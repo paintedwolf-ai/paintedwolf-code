@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@solidjs/testing-library";
 import { ProjectFilesView } from "./ProjectFilesView.tsx";
 import { createAppStore } from "../../store/app-state.ts";
+import { recordOutsideRoot } from "../source/outside-namespace.ts";
 import { closeFilesBuffer, resetProjectFilesForTests } from "../documents/project-files-buffer-lifecycle.ts";
 import { filesBufferText, projectFilesState } from "../documents/files-buffer-state.ts";
 import { fileBufferKey } from "./project-files-model.ts";
@@ -506,5 +507,14 @@ describe("ProjectFilesView stage chrome", () => {
     for (const listener of fileTabDragListeners) listener({ ...delivery, dragLabel: "token-4", rootId: "missing-root" });
     await waitFor(() => expect(fileTabTransfer.giveBack).toHaveBeenCalledWith("token-4"));
     expect(fileTabTransfer.commit).not.toHaveBeenCalledWith("token-4");
+
+    // A file outside the project belongs to no project folder and opens by its ID.
+    recordOutsideRoot(PROJECT, "outside");
+    const outside = { ...delivery, rootId: "outside", path: "home/me/notes.md", title: "notes.md" };
+    for (const listener of fileTabDragListeners) listener({ ...outside, dragLabel: "token-5", fileId: "outside-file" });
+    await waitFor(() => expect(fileTabTransfer.commit).toHaveBeenCalledWith("token-5"));
+    expect(Object.values(projectFilesState(PROJECT).byKey)).toContainEqual(expect.objectContaining({ rootId: "outside", fileId: "outside-file" }));
+    for (const listener of fileTabDragListeners) listener({ ...outside, dragLabel: "token-6" });
+    await waitFor(() => expect(fileTabTransfer.giveBack).toHaveBeenCalledWith("token-6"));
   });
 });

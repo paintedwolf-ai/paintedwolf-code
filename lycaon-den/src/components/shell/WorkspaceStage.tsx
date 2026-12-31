@@ -215,8 +215,8 @@ export function WorkspaceStage(props: Props) {
             : undefined,
         onOpenFileInNewWindow:
           stage === CONTEXT_NAV_ITEM_ID.FILES && projectId && isTauriRuntime()
-            ? (rootId, path, title) =>
-                openFileWindow({ rootId, path, title })
+            ? (rootId, path, title, fileId) =>
+                openFileWindow({ rootId, path, title, fileId })
             : undefined,
         fileTabWindowDrag:
           stage === CONTEXT_NAV_ITEM_ID.FILES && projectId && isTauriRuntime()

@@ -133,3 +133,16 @@ export function treeAddress(projectId: string, outsideRootId: string | undefined
   }
   return undefined;
 }
+
+/** The location row the host opens for an outside file, or undefined when no shown location covers it. */
+export function outsideFileRow(
+  projectId: string,
+  outsideRootId: string | undefined,
+  file: { rootId: string; path: string; locationId?: string },
+): { locationId: string; path: string } | undefined {
+  const locationId = file.locationId ??
+    (file.rootId === outsideRootId ? treeAddress(projectId, outsideRootId, file.rootId, file.path)?.rootId : undefined);
+  const location = locationId === undefined ? undefined : chatLocation(projectId, locationId);
+  const path = location && locationRowPath(location, file.path);
+  return location && path ? { locationId: location.id, path } : undefined;
+}

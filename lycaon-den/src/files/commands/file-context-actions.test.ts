@@ -20,7 +20,7 @@ import { stubClient } from "../../test/client-fixture.ts";
 import { copyToClipboard } from "../../utils/clipboard.ts";
 import { ensureProject, projectFilesState, setFilesStore } from "../documents/files-buffer-state.ts";
 import { openFilesBuffer } from "../documents/project-files-buffer-lifecycle.ts";
-import { chatLocationsEpoch } from "../source/chat-locations.ts";
+import { chatLocationsEpoch, recordChatLocations } from "../source/chat-locations.ts";
 import { recordOutsideRoot } from "../source/outside-namespace.ts";
 import { clearWorkerWorkspacesForTests, recordWorkerWorkspaces } from "../source/worker-workspaces.ts";
 import { createFileContextActions, createFilePathIntents } from "./file-context-actions.ts";
@@ -47,7 +47,7 @@ const location: SourceChatLocation = {
   id: "loc", root_id: "outside", session_id: "chat", kind: "folder", label: "notes",
   anchor: "home/me/notes", path: "/home/me/notes", available: true, hidden: false,
 };
-function actionsFor(project: string, client: () => LycaonClient | null) {
+function actionsFor(project: string, client: () => LycaonClient | null, openFileInNewWindow?: (rootId: string, path: string, title: string, fileId?: string) => void) {
   const projectId = () => project;
   const activeBuffer = () => null;
   const paths = createFilePathIntents({
@@ -60,7 +60,7 @@ function actionsFor(project: string, client: () => LycaonClient | null) {
     setMoveError: vi.fn(), setMoveSource: vi.fn(), duplicateEntry: vi.fn(), setTrashConfirm: vi.fn(),
     setRenaming: vi.fn(), collapseTreeAll: () => undefined, expandTreeAll: () => undefined,
     requestCloseTab: vi.fn(), requestCloseFamily: vi.fn(), openFilesList: vi.fn(),
-    onOpenInNewWindow: () => undefined, onOpenFileInNewWindow: () => undefined,
+    onOpenInNewWindow: () => undefined, onOpenFileInNewWindow: () => openFileInNewWindow,
     openFile: vi.fn(), runFileRevert: vi.fn(async () => undefined), revealInTree: vi.fn(),
     treeReveal: { action: vi.fn() }, editorContextActions: vi.fn(), setCtxMenu: vi.fn(),
   }).ctxActions();
@@ -147,6 +147,28 @@ it("preserves an outside file's host address and unavailable state when opening 
     absolutePath: location.path + "/notes.txt", projectId: project, projectRoots: ["/home/me/project"], entryKind: "file",
     unavailable: "This file is not present on disk.",
   });
+});
+
+it("opens a file outside the project in a new window by the ID the host gives it", async () => {
+  const project = "outside-window-project";
+  recordOutsideRoot(project, location.root_id);
+  recordChatLocations(project, [location]);
+  const path = location.anchor + "/today.txt";
+  const openChatLocationFile = vi.fn().mockResolvedValue({ root_id: location.root_id, path, file_id: "outside-file" });
+  const openWindow = vi.fn();
+  const actions = actionsFor(project, () => stubClient({ openChatLocationFile }), openWindow);
+  const open = (rootId: string, rowPath: string, outsideLocation?: string) => {
+    const items = filesContextMenuItems({
+      surface: "tree-row", rootId, path: rowPath, name: "today.txt", isDir: false, isRoot: false, outsideLocation,
+    }, actions) ?? [];
+    required(required(items.find(item => item.testId === "files-ctx-open-window")).onSelect)();
+  };
+  open(location.root_id, path, location.id);
+  await vi.waitFor(() => expect(openWindow).toHaveBeenLastCalledWith(location.root_id, path, "today.txt", "outside-file"));
+  expect(openChatLocationFile).toHaveBeenCalledExactlyOnceWith(project, location.id, { path: "today.txt" });
+  open("attached", "today.txt");
+  await vi.waitFor(() => expect(openWindow).toHaveBeenLastCalledWith("attached", "today.txt", "today.txt", undefined));
+  expect(openChatLocationFile).toHaveBeenCalledOnce();
 });
 
 it("stages a repo PPTX document and reference without submitting, surfaces failures, and ignores chooser cancel", async () => {
