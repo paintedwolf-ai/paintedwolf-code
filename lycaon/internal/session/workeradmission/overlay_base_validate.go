@@ -75,7 +75,7 @@ func (id TaskIdentity) JobScope(parentSessionID string) (api.TaskScope, *toolrej
 			data["merge_status"], data["reason"] = "running", "base_still_running"
 		case job.MergeStatus == api.WorkerMergeStatusMerged:
 			data["reason"] = "already_promoted"
-		case job.MergeStatus.IsUnlanded(), job.ResultDisposition == api.WorkerResultShelved:
+		case job.MergeStatus.IsRefused(), job.ResultDisposition == api.WorkerResultShelved:
 			data["reason"] = "base_closed"
 		}
 	}

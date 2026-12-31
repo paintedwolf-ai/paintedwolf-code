@@ -121,17 +121,17 @@ func bindScanContextsTx(ctx context.Context, qtx *db.Queries, tx *sql.Tx, scanID
 			return false, err
 		}
 		changed = rows > 0
-		passBound, err := bindFullPassRequestersTx(ctx, qtx, assessmentID, scanID, at)
+		passBound, err := bindFullPassRequestersTx(ctx, qtx, tx, assessmentID, scanID, at)
 		if err != nil {
 			return false, err
 		}
 		changed = changed || passBound
 	}
-	bound, err := bindScanRecipientsTx(ctx, qtx, scanID, workflowRunID, sessionID, createdAt)
+	bound, err := bindScanRecipientsTx(ctx, qtx, tx, scanID, workflowRunID, sessionID, createdAt)
 	return changed || bound, err
 }
 
-func bindScanRecipientsTx(ctx context.Context, qtx *db.Queries, scanID, workflowRunID, sessionID, createdAt string) (bool, error) {
+func bindScanRecipientsTx(ctx context.Context, qtx *db.Queries, tx *sql.Tx, scanID, workflowRunID, sessionID, createdAt string) (bool, error) {
 	changed := false
 	if workflowRunID = strings.TrimSpace(workflowRunID); workflowRunID != "" {
 		rows, err := qtx.BindScanWorkflowRun(ctx, db.BindScanWorkflowRunParams{
@@ -183,7 +183,7 @@ func joinScanTaskTx(ctx context.Context, tx *sql.Tx, scanID, sessionID string) e
 	return err
 }
 
-func bindFullPassRequestersTx(ctx context.Context, qtx *db.Queries, passID, scanID string, at time.Time) (bool, error) {
+func bindFullPassRequestersTx(ctx context.Context, qtx *db.Queries, tx *sql.Tx, passID, scanID string, at time.Time) (bool, error) {
 	sessions, err := qtx.ListFullPassSessions(ctx, passID)
 	if err != nil {
 		return false, err
@@ -195,14 +195,14 @@ func bindFullPassRequestersTx(ctx context.Context, qtx *db.Queries, passID, scan
 	createdAt := timelayout.Format(at)
 	changed := false
 	for _, sessionID := range sessions {
-		bound, err := bindScanRecipientsTx(ctx, qtx, scanID, "", sessionID, createdAt)
+		bound, err := bindScanRecipientsTx(ctx, qtx, tx, scanID, "", sessionID, createdAt)
 		if err != nil {
 			return false, err
 		}
 		changed = changed || bound
 	}
 	for _, workflowRunID := range workflowRuns {
-		bound, err := bindScanRecipientsTx(ctx, qtx, scanID, workflowRunID, "", createdAt)
+		bound, err := bindScanRecipientsTx(ctx, qtx, tx, scanID, workflowRunID, "", createdAt)
 		if err != nil {
 			return false, err
 		}

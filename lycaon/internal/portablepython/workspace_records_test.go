@@ -564,7 +564,7 @@ func TestWorkspaceRecordsWarningAtEnd(t *testing.T) {
 		p := &deviceProbe{budget: 64 << 20, entered: make(chan struct{})}
 		s := newWorkspaceSession(t.Context(), shallowRecordsDatabase(p), pythonruntime.NewStopLatch(nil), p)
 		d := &workspaceDevice{session: s}
-		t.Cleanup(func() { _ = d.close() })
+		t.Cleanup(func() { _ = d.close(context.Background()) })
 		_, _, err := s.handle(workspaceRequestFrame{Action: "connect", Root: "@db/root.db"})
 		testutil.FailErr(t, "connect", err)
 		const sql = "SELECT 'first' UNION ALL SELECT sha FROM git_commits WHERE sha = 'missing'"
