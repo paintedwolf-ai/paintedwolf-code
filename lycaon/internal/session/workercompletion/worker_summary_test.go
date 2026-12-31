@@ -868,18 +868,15 @@ func TestWorkerSummaryScopesUncreditedRecordReasonAndReach(t *testing.T) {
 func TestEvaluateWorkerSummaryURLCitationPartitionAgreesWithValidatedEvidence(t *testing.T) {
 	const observedURL = "https://docs.example.test/observed"
 	const missingURL = "https://docs.example.test/missing"
-	fetched := "Fetched " + observedURL + "\nstatus=200"
+	fetched := `{"url":"` + observedURL + `","content":"ok"}`
 	childMsgs := []api.Message{
 		{
-			ID:      "m1",
-			Role:    api.MessageRoleTool,
-			Content: fetched,
-			ToolResult: &api.ToolResult{
-				Tool:    "web_fetch",
-				Content: fetched,
-				Outcome: api.ToolResultOutcomeCompleted,
+			Role: api.MessageRoleAssistant,
+			ToolCalls: []api.ToolCall{
+				{ID: "tc1", Name: "fetch_url", Args: map[string]any{"url": observedURL}},
 			},
 		},
+		{Role: api.MessageRoleTool, Content: fetched, ToolResult: &api.ToolResult{Content: fetched, Outcome: api.ToolResultOutcomeCompleted}},
 	}
 
 	findURLChecks := func(checks []api.CitationGroundingCheck) (passed []api.CitationGroundingCheck, failed []api.CitationGroundingCheck) {

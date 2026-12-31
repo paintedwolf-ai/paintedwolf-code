@@ -75,7 +75,7 @@ func TestFormatWorkerCompletionEnvelopeStateSummaries(t *testing.T) {
 	for state, want := range map[string]string{
 		"partial": "finished with remaining work",
 		"held":    "is held",
-		"failed":  "failed.",
+		"failed":  "implementer failed",
 	} {
 		out := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
 			JobID: "job-3", ChildSessionID: "child-3", AgentType: "implementer", State: state,
