@@ -188,7 +188,8 @@ func TestFaultInjectionAllSevenPhasesAndQuarantine(t *testing.T) {
 		t.Fatalf("expected ErrIncompleteCheckpoint for half-written manifest, got %v", err)
 	}
 
-	// Independently interrupt and recover each phase so every phase's salvage path is exercised.
+	// Independently interrupt and recover each phase so every phase's salvage path is exercised. Each
+	// interruption ends in a reboot: within one boot an interrupted edit is resumed, not salvaged.
 	phases := []recovery.TransitionPhase{
 		recovery.PhasePreparation,
 		recovery.PhaseActiveMutation,
@@ -202,6 +203,7 @@ func TestFaultInjectionAllSevenPhasesAndQuarantine(t *testing.T) {
 		if err := fx.coord.RecordTransition(workerID, view1.ViewID, ph, recovery.StateBegin, "cp-A", "op-"+string(ph), []layeredfs.QualifiedPath{qpApp}, unknown); err != nil {
 			t.Fatalf("record begin %s: %v", ph, err)
 		}
+		fx.coord = fx.coordinatorOnBoot(fmt.Sprintf("boot-%d", i+2))
 		newViewID := fmt.Sprintf("view-recovered-%d", i+1)
 		recRes, err := fx.coord.RecoverWorkerView(ctx, recovery.RecoverRequest{
 			WorkerID:           workerID,

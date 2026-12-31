@@ -376,9 +376,8 @@ func TestPrepareStackedWorkerViewReleasesOnlyOwnGitLeaseWhenAcquireClaimFails(t 
 	defer func() { _ = fx.gitMgr.Store().ReleaseLease(otherLease) }()
 	leasesBefore := fx.gitMgr.Store().ActiveLeases()
 
-	// Make AcquireClaim fail by blocking writes to the claims directory.
-	claimsDir := filepath.Join(fx.baseDir, "recovery", "claims")
-	testutil.FailErr(t, "mkdir claims dir", os.MkdirAll(claimsDir, 0o700))
+	// Make AcquireClaim fail by blocking writes to the directory that holds the claims.
+	claimsDir := filepath.Join(fx.baseDir, "recovery", "retention")
 	testutil.FailErr(t, "chmod claims dir 0500", os.Chmod(claimsDir, 0o500))
 	t.Cleanup(func() { _ = os.Chmod(claimsDir, 0o700) })
 
