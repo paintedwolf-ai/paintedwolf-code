@@ -39,6 +39,7 @@ FRONTEND_FILES = {
     "CHANGELOG.md",
     ".bun-version",
     ".node-version",
+    "docs/openapi.yaml",
     "lycaon/internal/guidance/testdata/live-link-oracle.json",
 }
 # Den's own suites outside its source: the browser journeys and their fixtures.

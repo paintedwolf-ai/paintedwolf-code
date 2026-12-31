@@ -64,8 +64,8 @@ def _require_recorded_tools(replay_env: dict[str, str], tool_keys: tuple[str, ..
         if not tool_path:
             continue
         if os.path.isabs(tool_path) or os.sep in tool_path or (os.altsep and os.altsep in tool_path):
-            if not os.path.exists(tool_path):
-                raise ValueError(f"recorded tool {key} is no longer available: {tool_path}")
+            if not (os.path.isfile(tool_path) and os.access(tool_path, os.X_OK)):
+                raise ValueError(f"recorded tool {key} is not executable: {tool_path}")
         elif shutil.which(tool_path, path=replay_env.get("PATH")) is None:
             raise ValueError(f"recorded tool {key} is no longer available: {tool_path}")
 

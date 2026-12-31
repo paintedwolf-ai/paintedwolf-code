@@ -65,15 +65,18 @@ class GoSourceImpactTests(unittest.TestCase):
         go = {name for name, lane in fast_lanes.items() if "always" in lane["changes"]}
         den = live(runs="den:typecheck")
         scripts = live(area="scripts")
-        for paths in (["lycaon-den/src/components/card.tsx"], ["docs/openapi/paths.yaml"], ["CHANGELOG.md"],
+        for paths in (["lycaon-den/src/components/card.tsx"], ["docs/openapi/paths.yaml"], ["docs/openapi.yaml"], ["CHANGELOG.md"],
                       [".bun-version"], ["lycaon/internal/a/a.go", "lycaon-den/package.json"],
                       ["lycaon/config/packs/painted-wolf/platform/host/providers.yaml"],
                       ["schemas/fixtures/secret-variable-names.json"],
+                      ["docs/openapi.yaml"],
                       ["lycaon/internal/guidance/testdata/live-link-oracle.json"]):
             with self.subTest(paths=paths):
                 self.assertEqual(fast(paths, impact.broad_scope(paths)[0]), go | {den})
+        self.assertNotIn(den, go, "Den lane must stay conditional and not belong to always lanes")
         self.assertEqual(fast(["lycaon/internal/a/a.go"]), go)
         self.assertEqual(fast(["lycaon/internal/guidance/testdata/unrelated.json"]), go)
+        self.assertNotIn(den, fast(["lycaon/internal/a/a.go"]))
         for path in ("scripts/ci_policy/health.py", ".github/workflows/ci.yml", "packaging/linux/pkg", "task", "Taskfile.yml"):
             with self.subTest(path=path):
                 self.assertEqual(fast([path], full=True), go | {scripts})
