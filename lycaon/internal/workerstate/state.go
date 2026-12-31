@@ -149,7 +149,7 @@ func Derive(f Facts) View {
 			case r.DecisionPending:
 				v.State = Asking
 				v.Ops = []Operation{OpAnswer, OpCancel, OpHistory}
-			case r.Held:
+			case r.Held, r.RunPaused:
 			case r.Queued:
 				v.Ops = []Operation{OpCancel, OpHistory}
 			default:

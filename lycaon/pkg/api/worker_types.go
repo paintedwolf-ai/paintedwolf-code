@@ -385,11 +385,13 @@ type WorkerTask struct {
 	// KeptWorkspace is the folder that still holds a failed or stopped round's changes.
 	KeptWorkspace string `json:"kept_workspace,omitempty"`
 
-	MergeStatus           WorkerMergeStatus `json:"merge_status,omitempty"`
-	Result                *WorkerResult     `json:"result,omitempty"`
-	Failure               *WorkerFailure    `json:"failure,omitempty"`
-	Error                 string            `json:"error,omitempty"`
-	WorkspaceBaselinePath string            `json:"-"`
+	MergeStatus WorkerMergeStatus `json:"merge_status,omitempty"`
+	// MergeStatusUnreadable is set when a stored merge status is not a known one. MergeStatus is then empty.
+	MergeStatusUnreadable bool           `json:"-"`
+	Result                *WorkerResult  `json:"result,omitempty"`
+	Failure               *WorkerFailure `json:"failure,omitempty"`
+	Error                 string         `json:"error,omitempty"`
+	WorkspaceBaselinePath string         `json:"-"`
 	// OverlayID identifies a write overlay and its stacked children.
 	OverlayID     string `json:"overlay_id,omitempty"`
 	ToolLoopsUsed int    `json:"tool_loops_used,omitempty"`

@@ -200,13 +200,6 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 	})
 }
 
-// HasUnreadInstruction reports whether the round a job runs holds an
-// instruction its worker has not been shown.
-func (s *Store) HasUnreadInstruction(ctx context.Context, jobID string) (bool, error) {
-	unread, err := s.q.HasUnreadRoundInstruction(ctx, strings.TrimSpace(jobID))
-	return unread != 0, err
-}
-
 // MessageLabel is what stands before a delivered message: the worker's name if the recipient has several,
 // its number, every message it answers, and whether it wants an answer.
 func MessageLabel(workerName string, seq int64, replyTo []int64, needsReply bool) string {
