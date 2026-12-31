@@ -344,7 +344,10 @@ func TestEngineRestartWhilePausedThenResumeContinuesPipeline(t *testing.T) {
 		t.Fatalf("status after resume = %q, want running", resumed.Status)
 	}
 
-	f.waitPastTriage(t, "triage completes after restart and resume", run.ID)
+	testutil.WaitFor(t, "triage completes after restart and resume", func() bool {
+		cur, getErr := wfMgr.Store.Runs.Get(ctx, run.ID)
+		return getErr == nil && cur != nil && cur.CurrentPhase == "expand"
+	})
 
 	if got := rec.dispatched(); len(got) != 4 {
 		t.Fatalf("dispatched stages after restart and resume = %d (%v), want 4", len(got), got)
