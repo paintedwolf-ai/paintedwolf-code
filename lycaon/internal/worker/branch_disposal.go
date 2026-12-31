@@ -143,8 +143,19 @@ func (s *SQLStore) releaseFolder(ctx context.Context, manager WorkerWorkspaceMan
 					retainedRec = rec
 				}
 			}
-			recoveredForRelease = true
-			amendRemovedWorkspace = closedWorkspace
+			if holders > 1 || inRecovery || retainedRec != nil {
+				recoveredForRelease = true
+				amendRemovedWorkspace = closedWorkspace
+			} else if reader, ok := manager.(RecoveredWorkReader); ok {
+				if _, ok := reader.RecoveredWorkPaths(row.ID); ok {
+					recoveredForRelease = true
+					amendRemovedWorkspace = closedWorkspace
+				} else {
+					return false, workspace.ErrBranchRetained
+				}
+			} else {
+				return false, workspace.ErrBranchRetained
+			}
 		} else {
 			if row.MergeStatus.String == "" {
 				// A review reads its sealed subject (no write survey). An isolated
@@ -195,6 +206,15 @@ func (s *SQLStore) releaseFolder(ctx context.Context, manager WorkerWorkspaceMan
 						return false, rErr
 					}
 					retainedRec = rec
+				}
+				hasRecovery := retainedRec != nil
+				if !hasRecovery {
+					if reader, ok := manager.(RecoveredWorkReader); ok {
+						_, hasRecovery = reader.RecoveredWorkPaths(ownerTask.ID)
+					}
+				}
+				if !hasRecovery {
+					return false, workspace.ErrBranchRetained
 				}
 				task = ownerTask
 				recoveredForRelease = true
