@@ -686,6 +686,65 @@ describe("createChatBlueprintState", () => {
     dispose();
   });
 
+  it.each([
+    { name: "reports a stale approval after the review was closed and opened again", replaced: false },
+    { name: "leaves another run alone when the approval of the run before it is refused", replaced: true },
+  ])("$name", async ({ replaced }) => {
+    const errors: unknown[] = [];
+    const [run, setRun] = createSignal<WorkflowRun>(planRun);
+    let refuse!: (reason: unknown) => void;
+    const setWorkflowState = vi.fn();
+    const blueprint = {
+      id: "bp-1", path: BLUEPRINT_PATH, title: "Plan", content: "# Plan A\n", display_content: "# Plan A\n",
+      tasks: [{ id: "plan-1", title: "Worker leg", files: ["**/*"], default: true }],
+      status: "draft" as const, updated_at: "2025-01-01T00:00:00Z",
+    };
+    const client = stubClient({
+      listBlueprints: listBlueprintAtPath(),
+      getBlueprint: vi.fn(async () => blueprint),
+      approveBlueprint: vi.fn(() => new Promise<never>((_resolve, reject) => { refuse = reject; })),
+      getActiveWorkflowRun: vi.fn(async () => run()),
+      listSessionWorkflowRuns: vi.fn(async () => ({ runs: [run()] })),
+      listWorkflows: vi.fn(async () => planCatalog),
+    });
+    mocks.client = client;
+    const settled = vi.fn();
+    const { state, dispose } = createBlueprintState({
+      appStore: {
+        state: {
+          messages: [], workflowRuns: [], sessionViewEpoch: 1, workflowEventEpoch: 1,
+          workflowCatalog: planCatalog, blueprints: [], currentSession: { id: "sess-1", project_id: "project-1" },
+        },
+        actions: { reportError: vi.fn(), setWorkflowState, setWorkflowCatalog: vi.fn() },
+      } as unknown as AppStore,
+      catalogRun: run,
+      clientOrThrow: () => client,
+      withWorkflow: (fn) => void fn().catch((err) => errors.push(err)).finally(settled),
+    });
+    try {
+      await vi.waitFor(() => expect(state.blueprintContentFor(BLUEPRINT_PATH)).toBe("# Plan A\n"));
+      flush(() => state.openReview());
+      state.approve(BLUEPRINT_PATH, { reviewedContent: "# Plan A\n" });
+      await vi.waitFor(() => expect(client.approveBlueprint).toHaveBeenCalledOnce());
+      if (replaced) {
+        flush(() => setRun({ ...planRun, id: "run-2" }));
+      } else {
+        flush(() => state.closeReview());
+        flush(() => state.openReview());
+      }
+
+      refuse(new LycaonApiError("workflow run revision mismatch", 409, "workflow_revision_conflict"));
+      await vi.waitFor(() => expect(settled).toHaveBeenCalledOnce());
+      flush();
+
+      expect(errors).toHaveLength(replaced ? 0 : 1);
+      expect(setWorkflowState).toHaveBeenCalledTimes(replaced ? 0 : 1);
+      expect(state.blueprintChangedWarning()).toBe(!replaced);
+    } finally {
+      dispose();
+    }
+  });
+
   it("refreshes workflow state and keeps review open on choice-transition stale-review conflict", async () => {
     const errors: unknown[] = [];
     const refreshedRun = {

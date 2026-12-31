@@ -229,17 +229,18 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
       sessionId: string;
       projectId: string;
       projectDir: string;
-      reviewInstance: number;
+      runId: string;
       blueprintPath?: string;
       refreshBlueprint?: boolean;
     },
   ): Promise<void> => {
     if (err instanceof LycaonApiError && isApiErrorCodeStaleReview(err.code)) {
-      const sameReview =
-        reviewInstance === context.reviewInstance &&
+      // Closing or reopening the review keeps its run, and the person must still learn of the refusal.
+      const sameRun = () =>
+        deps.catalogRun()?.id === context.runId &&
         deps.sessionId() === context.sessionId &&
         projectId() === context.projectId;
-      if (!sameReview) return;
+      if (!sameRun()) return;
       if (context.refreshBlueprint && context.blueprintPath) {
         // Block another approval before the workflow refresh can yield.
         fetchBlueprint(context.blueprintPath, context.projectId);
@@ -252,13 +253,7 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
         context.projectDir,
         deps.projects,
       ).catch(() => undefined);
-      if (
-        reviewInstance !== context.reviewInstance ||
-        deps.sessionId() !== context.sessionId ||
-        projectId() !== context.projectId
-      ) {
-        return;
-      }
+      if (!sameRun()) return;
       throw new Error(copy);
     }
     throw err;
@@ -695,7 +690,14 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
     if (result.status === "clean") {
       return { ok: true, savedContent: null };
     }
-    setError(result.message);
+    // The error belongs to the document it was saved for, not to a review opened since.
+    if (
+      projectId() === targetProjectId &&
+      deps.sessionId() === targetSessionId &&
+      documentBufferKey() === targetKey
+    ) {
+      setError(result.message);
+    }
     return { ok: false, savedContent: null };
   };
 
@@ -809,7 +811,7 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
             sessionId: clickedSessionId,
             projectId: clickedProjectId,
             projectDir: clickedProjectDir,
-            reviewInstance: clickedReviewInstance,
+            runId: clickedRunId,
             blueprintPath: clickedPath,
             refreshBlueprint: true,
           },
@@ -886,7 +888,7 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
             sessionId: clickedSessionId,
             projectId: clickedProjectId,
             projectDir: clickedProjectDir,
-            reviewInstance: clickedReviewInstance,
+            runId: clickedRunId,
           },
         );
         return;
