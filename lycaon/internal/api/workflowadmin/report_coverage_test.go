@@ -116,7 +116,7 @@ func TestReportBudgetsGroupsInsteadOfOccurrences(t *testing.T) {
 		findings = append(findings, scanfindings.BuildSecurityFinding(scanfindings.FindingBuildOpts{DriverID: "one", RuleID: "noisy", Level: wire.FindingLevelHigh, Locations: []wire.SecurityFindingLocation{{URI: "src/a"}}}))
 	}
 	findings = append(findings, scanfindings.BuildSecurityFinding(scanfindings.FindingBuildOpts{DriverID: "two", RuleID: "important", Level: wire.FindingLevelUnknown, Locations: []wire.SecurityFindingLocation{{URI: "deps.lock"}}}))
-	rows, rules, summary, _ := summarizeScans([]wire.CodeScan{{ID: "scan", Findings: findings, FindingsCount: 1001}, {ID: "failed", ScannerID: "other", Status: wire.CodeScanStatusFailed}})
+	rows, rules, summary, _ := summarizeScans([]wire.CodeScan{{ID: "scan", Findings: findings, FindingsCount: 1001}, {ID: "failed", ScannerID: "other", Status: wire.CodeScanStatusFailed}}, nil)
 	if len(rules) != 2 || len(rows) != 2 || summary.Represented != 1001 || len(summary.Executions) != 2 {
 		t.Fatalf("rows %d; rules %#v; summary %#v", len(rows), rules, summary)
 	}

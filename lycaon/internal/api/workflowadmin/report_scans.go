@@ -1,9 +1,11 @@
 package workflowadmin
 
 import (
-	"path/filepath"
+	"maps"
+	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/report"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
@@ -23,8 +25,8 @@ const (
 
 // summarizeScans folds a scan set into the scan section: the rows it lists,
 // the rules they reference, and the arithmetic accounting for every row the
-// scanners reported.
-func summarizeScans(scans []wire.CodeScan) ([]report.ReportScanRow, []report.ReportScanRule, *report.ReportScan, string) {
+// scanners reported. roots are the project's folders, which name the scanned ones.
+func summarizeScans(scans []wire.CodeScan, roots []project.Root) ([]report.ReportScanRow, []report.ReportScanRule, *report.ReportScan, string) {
 	if len(scans) == 0 {
 		return nil, nil, nil, ""
 	}
@@ -45,6 +47,7 @@ func summarizeScans(scans []wire.CodeScan) ([]report.ReportScanRow, []report.Rep
 		}
 	}
 	findings := scanfindings.InventoryFindings(scans)
+	names := scannedFolderNames(findings, roots)
 	groups := scanfindings.GroupFindings(findings, 10)
 	summary.Groups = len(groups)
 	var rows []report.ReportScanRow
@@ -56,11 +59,7 @@ func summarizeScans(scans []wire.CodeScan) ([]report.ReportScanRow, []report.Rep
 		if len(rules) >= maxListedScanGroups {
 			break
 		}
-		folder := ""
-		if len(findings) > 1 {
-			folder = filepath.Base(g.Folder)
-		}
-		rule := report.ReportScanRule{ID: g.RuleID, GroupID: g.ID, Scanner: g.Scanner, Folder: folder, Description: ruleDescription(g.Message), Occurrences: g.Count, LocationCount: g.LocationCount}
+		rule := report.ReportScanRule{ID: g.RuleID, GroupID: g.ID, Scanner: g.Scanner, Folder: names[g.Folder], Description: ruleDescription(g.Message), Occurrences: g.Count, LocationCount: g.LocationCount}
 		rule.Details = reportAdvisoryDetails(g.Advisory)
 		if g.Advisory != nil && g.Advisory.Package != nil {
 			p := g.Advisory.Package
@@ -79,6 +78,46 @@ func summarizeScans(scans []wire.CodeScan) ([]report.ReportScanRow, []report.Rep
 	summary.ListedGroups = len(rules)
 	summary.Total = max(summary.Total, summary.Stored)
 	return rows, rules, summary, headSHA
+}
+
+// scannedFolderNames names each folder when the scans cover more than one: by
+// its label in the project, or, when it is no longer attached, by the shortest
+// end of its path that no other scanned folder has.
+func scannedFolderNames(folders []scanfindings.FolderFindings, roots []project.Root) map[string]string {
+	if len(folders) < 2 {
+		return nil
+	}
+	names := make(map[string]string, len(folders))
+	for _, root := range roots {
+		if root.Kind != project.RootKindOutside && root.Label != "" {
+			names[root.Path] = root.Label
+		}
+	}
+	labels := maps.Clone(names)
+	for _, f := range folders {
+		if labels[f.Folder] == "" {
+			names[f.Folder] = shortestDistinctEnd(f.Folder, folders, labels)
+		}
+	}
+	return names
+}
+
+func shortestDistinctEnd(folder string, folders []scanfindings.FolderFindings, labels map[string]string) string {
+	for i := strings.LastIndex(folder, "/"); i > 0; i = strings.LastIndex(folder[:i], "/") {
+		end := folder[i+1:]
+		if !slices.ContainsFunc(folders, func(other scanfindings.FolderFindings) bool {
+			if other.Folder == folder {
+				return false
+			}
+			if label := labels[other.Folder]; label != "" {
+				return label == end
+			}
+			return strings.HasSuffix(other.Folder, "/"+end)
+		}) {
+			return end
+		}
+	}
+	return folder
 }
 
 // ruleDescription folds a scanner's message onto one line and keeps its first
