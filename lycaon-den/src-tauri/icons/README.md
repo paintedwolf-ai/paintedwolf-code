@@ -36,7 +36,7 @@ the hosted macOS runners. Recompile it with Xcode 26 whenever `icon.icon`
 changes:
 
 ```bash
-python3 scripts/icon_catalog.py regenerate
+python3 scripts/macos-build-tools/icon_catalog.py regenerate
 ```
 
 It passes the arguments the Tauri bundler passes and records the digests of the

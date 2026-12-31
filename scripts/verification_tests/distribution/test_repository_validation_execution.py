@@ -759,7 +759,7 @@ class NegativeCaseAndRehearsalGuardTests(unittest.TestCase):
             self.assertIn("Bad GPG signature", str(ctx.exception))
 
         with self.subTest(case="rehearsal_refusal_requires_typed_reason"):
-            from scripts.rehearsal_refusal import RefusalError, require_refusal
+            from scripts.release_assembly.refusal import RefusalError, require_refusal
 
             detail = require_refusal(
                 lambda: (_ for _ in ()).throw(RefusalError("signature_refused", "bad sig")),

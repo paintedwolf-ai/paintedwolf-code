@@ -9,7 +9,7 @@ import re
 import stat
 
 from scripts.linux_release.support_matrix import nix_systems
-from scripts.rehearsal_refusal import RefusalError
+from scripts.release_assembly.refusal import RefusalError
 from scripts.release_semver import parse
 
 from . import records

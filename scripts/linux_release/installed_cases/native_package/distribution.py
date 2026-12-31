@@ -25,7 +25,7 @@ from ...pacman_publication import configuration as pacman_configuration, publish
 from ...pacman_repository import assemble as assemble_pacman
 from ...pacman_validation import admit as admit_pacman
 from ...repository_installation import PackageManagerRefusal, apt as install_apt, dnf as install_dnf, restore_owner, serve
-from scripts.rehearsal_refusal import require_refusal
+from scripts.release_assembly.refusal import require_refusal
 from ...repository_remote import install as install_pacman
 from ...repository_setup import build as build_setup
 from ...repository_setup_admission import admit_setup
