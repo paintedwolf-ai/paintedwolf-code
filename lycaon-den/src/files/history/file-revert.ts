@@ -266,7 +266,6 @@ export async function rejectHunkInFile(
   }
   let encoding = target.encoding;
   let baseSha = target.baseSha256?.trim() || "";
-  let disk = target.after;
   if (!encoding || !baseSha) {
     try {
       const live = await client.getProjectSource(projectId, target.path, {
@@ -274,17 +273,19 @@ export async function rejectHunkInFile(
         sessionId: target.sessionId,
         ...target.checkout,
       });
+      const liveSha = live.sha256?.trim() || "";
+      if (!live.encoding || !liveSha) {
+        return { ok: false, conflict: false, error: "File is no longer editable." };
+      }
+      // The hunk's lines are counted in the reviewed text, so only that text may be rewritten.
+      if (baseSha ? liveSha !== baseSha : live.content !== target.after) return { ok: false, conflict: true };
       encoding = live.encoding;
-      baseSha = live.sha256?.trim() || "";
-      disk = live.content ?? disk;
+      baseSha = liveSha;
     } catch (err) {
       return fileMutationError(err, "Could not read the file.");
     }
   }
-  if (!encoding || !baseSha) {
-    return { ok: false, conflict: false, error: "File is no longer editable." };
-  }
-  const next = applyHunkReject(disk, target.before, target.hunk);
+  const next = applyHunkReject(target.after, target.before, target.hunk);
   if (next === "" && target.beforeAbsent) {
     return applyFileUndo(
       client,
@@ -302,7 +303,7 @@ export async function rejectHunkInFile(
           kind: "create",
           rootId: target.rootId,
           path: target.path,
-          content: disk,
+          content: target.after,
           encoding,
           checkout: target.checkout,
         },
@@ -323,6 +324,6 @@ export async function rejectHunkInFile(
       checkout: target.checkout,
     },
     target.sessionId,
-    { undoContent: disk, label: `Rejected hunk in ${name}` },
+    { undoContent: target.after, label: `Rejected hunk in ${name}` },
   );
 }

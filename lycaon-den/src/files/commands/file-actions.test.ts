@@ -56,6 +56,32 @@ describe("file actions", () => {
   beforeEach(() => publishProjectFolders("p1", "r1", "r"));
   afterEach(resetProjectFilesForTests);
 
+  it.each([
+    { name: "a known version", baseSha256: "sha-reviewed", live: { content: "newer\n", sha256: "sha-newer" }, written: false },
+    { name: "no known version", baseSha256: undefined, live: { content: "newer\n", sha256: "sha-newer" }, written: false },
+    { name: "an unchanged file", baseSha256: undefined, live: { content: "after\n", sha256: "sha-reviewed" }, written: true },
+  ])("rejects a hunk only in the reviewed text ($name)", async ({ baseSha256, live, written }) => {
+    const replaceProjectSource = vi.fn().mockResolvedValue({ sha256: "next" });
+    const client = stubClient({
+      getProjectSource: vi.fn().mockResolvedValue({ ...live, encoding: "utf-8" }),
+      replaceProjectSource,
+    });
+    const result = await rejectHunkInFile(client, "p1", {
+      rootId: "r1", path: "a.ts", before: "before\n", after: "after\n", baseSha256,
+      hunk: { kind: "change", beforeStart: 0, beforeEnd: 1, afterStart: 0, afterEnd: 1 },
+      checkout: { checkoutTarget: "project" },
+    });
+    if (written) {
+      expect(result.ok).toBe(true);
+      expect(replaceProjectSource).toHaveBeenCalledExactlyOnceWith(
+        "p1", expect.objectContaining({ content: "before\n", base_sha256: "sha-reviewed" }), undefined, { checkoutTarget: "project" },
+      );
+    } else {
+      expect(result).toEqual({ ok: false, conflict: true });
+      expect(replaceProjectSource).not.toHaveBeenCalled();
+    }
+  });
+
   it("maps 409 to conflict without blind retry", async () => {
     const client = stubClient({
       replaceProjectSource: vi.fn().mockRejectedValue(
