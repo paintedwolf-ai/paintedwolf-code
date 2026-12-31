@@ -56,87 +56,6 @@ func (f *ScanPackFinding) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-func rootNameForRequiredRoot(root scanbase.RequiredRoot) string {
-	if name := strings.TrimSpace(root.RootID); name != "" {
-		return name
-	}
-	return strings.TrimSpace(root.CanonicalPath)
-}
-
-func passRootIDMap(roots []scanbase.RequiredRoot) map[string]string {
-	out := make(map[string]string, len(roots))
-	for _, root := range roots {
-		if path := strings.TrimSpace(root.CanonicalPath); path != "" {
-			out[path] = rootNameForRequiredRoot(root)
-		}
-	}
-	return out
-}
-
-func rootIDForPath(rootIDs map[string]string, canonicalPath string) string {
-	path := strings.TrimSpace(canonicalPath)
-	if id := strings.TrimSpace(rootIDs[path]); id != "" {
-		return id
-	}
-	return path
-}
-
-func resolvePackRootIDs(ctx context.Context, passes *scanbase.FullPassStore, records []*api.CodeScan) (map[string]string, error) {
-	rootIDs := make(map[string]string, len(records))
-	if passes == nil {
-		return rootIDs, nil
-	}
-	checkedPass := make(map[string]bool)
-	loadPass := func(passID string) error {
-		passID = strings.TrimSpace(passID)
-		if passID == "" || checkedPass[passID] {
-			return nil
-		}
-		checkedPass[passID] = true
-		roots, ok, err := passes.RequiredRootsForPass(ctx, passID)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return nil
-		}
-		for _, r := range roots {
-			if path := strings.TrimSpace(r.CanonicalPath); path != "" {
-				if _, exists := rootIDs[path]; !exists {
-					rootIDs[path] = rootNameForRequiredRoot(r)
-				}
-			}
-		}
-		return nil
-	}
-	for _, rec := range records {
-		if rec == nil {
-			continue
-		}
-		if _, exists := rootIDs[strings.TrimSpace(rec.CanonicalPath)]; exists {
-			continue
-		}
-		if rec.AssessmentID != "" {
-			if err := loadPass(rec.AssessmentID); err != nil {
-				return nil, err
-			}
-		}
-		if _, exists := rootIDs[strings.TrimSpace(rec.CanonicalPath)]; exists {
-			continue
-		}
-		ids, err := passes.PassIDsForScan(ctx, rec.ID)
-		if err != nil {
-			return nil, err
-		}
-		for _, id := range ids {
-			if err := loadPass(id); err != nil {
-				return nil, err
-			}
-		}
-	}
-	return rootIDs, nil
-}
-
 type folderMergedFindings struct {
 	RootID   string
 	Findings []api.SecurityFinding
@@ -146,7 +65,7 @@ type folderMergedFindings struct {
 // aggregateScanPackByRoot merges findings and guidance per folder. Within each
 // folder every scan must share one source snapshot and path scope; findings and
 // guidance from different folders are never merged together.
-func aggregateScanPackByRoot(ctx context.Context, store *scanbase.ReadStore, records []*api.CodeScan, rootIDs map[string]string, preloadedPaths ...map[string][]string) ([]folderMergedFindings, error) {
+func aggregateScanPackByRoot(ctx context.Context, store *scanbase.ReadStore, records []*api.CodeScan, rootIDs scanbase.FolderRootIDs, preloadedPaths ...map[string][]string) ([]folderMergedFindings, error) {
 	if (store == nil && len(preloadedPaths) == 0) || len(records) == 0 {
 		return nil, nil
 	}
@@ -198,7 +117,7 @@ func aggregateScanPackByRoot(ctx context.Context, store *scanbase.ReadStore, rec
 			folderGuidance = append(folderGuidance, record.Guidance...)
 		}
 		out = append(out, folderMergedFindings{
-			RootID:   rootIDForPath(rootIDs, path),
+			RootID:   rootIDs.For(path),
 			Findings: scanfindings.MergeByAdvisory(folderFindings),
 			Guidance: dedupePackGuidance(folderGuidance),
 		})

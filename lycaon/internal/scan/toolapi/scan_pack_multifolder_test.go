@@ -411,7 +411,7 @@ func TestScanPackPropagatesRootIDResolutionErrors(t *testing.T) {
 
 		seedTwoFolderPass(t, store, "pass-closed", dirA, dirB, "scan-closed-a", "scan-closed-b", nil, nil, false)
 		// Remove the pass row so RequiredRootsForPass returns ok=false, forcing
-		// resolvePackRootIDs to call PassIDsForScan, then drop assessment_scan_bindings
+		// ScanFolderRootIDs to call PassIDsForScan, then drop assessment_scan_bindings
 		// so PassIDsForScan returns a SQL error.
 		_, err = store.DB().ExecContext(ctx, `DELETE FROM security_full_passes WHERE id = ?`, "pass-closed")
 		testutil.FailErr(t, "delete full pass", err)

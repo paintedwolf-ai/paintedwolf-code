@@ -2,6 +2,7 @@ package workflowadmin
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -136,5 +137,23 @@ func TestSummarizeScans_NoSharedDescriptionWhenMessagesDiffer(t *testing.T) {
 	}
 	if rules[0].Scanner != "osv" {
 		t.Fatalf("rule scanner = %q, want the scan's scanner when the finding names none", rules[0].Scanner)
+	}
+}
+
+// One finding in two folders is listed once per folder, with the folder named.
+func TestSummarizeScans_NamesTheFolderOfEachRule(t *testing.T) {
+	finding := wire.SecurityFinding{RuleID: "rule", Level: wire.FindingLevelHigh,
+		Locations: []wire.SecurityFindingLocation{{URI: "main.go", StartLine: 1}}}
+	_, rules, _, _ := summarizeScans([]wire.CodeScan{
+		{ScannerID: "opengrep", CanonicalPath: "/work/api", Findings: []wire.SecurityFinding{finding}},
+		{ScannerID: "opengrep", CanonicalPath: "/work/web", Findings: []wire.SecurityFinding{finding}},
+	})
+	if len(rules) != 2 {
+		t.Fatalf("rules = %+v, want one per folder", rules)
+	}
+	folders := []string{rules[0].Folder, rules[1].Folder}
+	slices.Sort(folders)
+	if !slices.Equal(folders, []string{"api", "web"}) {
+		t.Fatalf("folders = %v, want api and web", folders)
 	}
 }

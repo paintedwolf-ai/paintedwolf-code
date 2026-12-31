@@ -576,6 +576,7 @@ relations:
       - { field: toolapi.ScanGroupsQueryResult.truncated, drop: paging }
       - { field: toolapi.ScanGroupsQueryResult.details_unavailable, drop: derived }
       - { field: findings.FindingGroup.id, column: group_id }
+      - { field: findings.FindingGroup.root_id, drop: related }
       - { field: findings.FindingGroup.count, column: finding_count }
       - { field: findings.FindingGroup.advisory, column: advisory_id }
       - { field: findings.FindingGroup.locations, drop: related }

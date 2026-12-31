@@ -1,6 +1,7 @@
 package workflowadmin
 
 import (
+	"path/filepath"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/report"
@@ -29,7 +30,6 @@ func summarizeScans(scans []wire.CodeScan) ([]report.ReportScanRow, []report.Rep
 	}
 	summary := &report.ReportScan{ByLevel: map[string]int{}}
 	var headSHA string
-	var findings []wire.SecurityFinding
 	for _, cs := range scans {
 		if headSHA == "" {
 			headSHA = strings.TrimSpace(cs.HeadSHA)
@@ -43,13 +43,8 @@ func summarizeScans(scans []wire.CodeScan) ([]report.ReportScanRow, []report.Rep
 		for level, count := range cs.FindingsByLevel {
 			summary.ByLevel[level] += count
 		}
-		for _, f := range cs.Findings {
-			if f.Tool.DriverID == "" {
-				f.Tool.DriverID = findingScanner(f, cs)
-			}
-			findings = append(findings, f)
-		}
 	}
+	findings := scanfindings.InventoryFindings(scans)
 	groups := scanfindings.GroupFindings(findings, 10)
 	summary.Groups = len(groups)
 	var rows []report.ReportScanRow
@@ -62,6 +57,9 @@ func summarizeScans(scans []wire.CodeScan) ([]report.ReportScanRow, []report.Rep
 			break
 		}
 		rule := report.ReportScanRule{ID: g.RuleID, GroupID: g.ID, Scanner: g.Scanner, Description: ruleDescription(g.Message), Occurrences: g.Count, LocationCount: g.LocationCount}
+		if len(findings) > 1 {
+			rule.Folder = filepath.Base(g.Folder)
+		}
 		rule.Details = reportAdvisoryDetails(g.Advisory)
 		if g.Advisory != nil && g.Advisory.Package != nil {
 			p := g.Advisory.Package
@@ -99,18 +97,6 @@ func ruleDescription(msg string) string {
 		}
 	}
 	return strings.TrimRight(string(runes[:cut]), " ,;:") + runeclamp.Marker
-}
-
-// findingScanner names the scanner a finding came from: its own tool stamp,
-// else the scan's scanner id.
-func findingScanner(f wire.SecurityFinding, cs wire.CodeScan) string {
-	if id := strings.TrimSpace(f.Tool.DriverID); id != "" {
-		return id
-	}
-	if name := strings.TrimSpace(f.Tool.Name); name != "" {
-		return name
-	}
-	return strings.TrimSpace(cs.ScannerID)
 }
 
 // appendScanner names what produced a scan's findings: its scanner id when one

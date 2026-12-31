@@ -327,17 +327,27 @@ type ScanGroupsQueryResult struct {
 	DetailsUnavailable bool                        `json:"details_unavailable,omitempty"`
 }
 
-func (v ResultViews) fixedFindingsForScans(ctx context.Context, scope CallerScope, records []*api.CodeScan, folders []AuthorizedFolder, req scanbase.QueryRequest) ([]ScanPackFinding, error) {
-	if req.FixedSince == nil || v.Reads == nil {
-		return nil, nil
-	}
-	rootIDs, err := resolvePackRootIDs(ctx, v.FullPasses, records)
+// folderRootIDs names the folders of records. The caller's own folders carry
+// their root ID; a pass names the rest.
+func (v ResultViews) folderRootIDs(ctx context.Context, records []*api.CodeScan, folders []AuthorizedFolder) (scanbase.FolderRootIDs, error) {
+	ids, err := scanbase.ScanFolderRootIDs(ctx, v.FullPasses, records)
 	if err != nil {
 		return nil, err
 	}
+	for i, folder := range folders {
+		if id := strings.TrimSpace(folder.RootID); id != "" && i < len(records) && records[i] != nil {
+			ids[strings.TrimSpace(records[i].CanonicalPath)] = id
+		}
+	}
+	return ids, nil
+}
+
+func (v ResultViews) fixedFindingsForScans(ctx context.Context, scope CallerScope, records []*api.CodeScan, folders []AuthorizedFolder, rootIDs scanbase.FolderRootIDs, req scanbase.QueryRequest) ([]ScanPackFinding, error) {
+	if req.FixedSince == nil || v.Reads == nil {
+		return nil, nil
+	}
 	var order []string
 	byFolder := make(map[string][]api.SecurityFinding)
-	folderRootID := make(map[string]string)
 	for i, rec := range records {
 		if rec == nil {
 			continue
@@ -359,18 +369,13 @@ func (v ResultViews) fixedFindingsForScans(ctx context.Context, scope CallerScop
 		canon := strings.TrimSpace(rec.CanonicalPath)
 		if _, seen := byFolder[canon]; !seen {
 			order = append(order, canon)
-			rid := rootIDForPath(rootIDs, canon)
-			if rid == canon && strings.TrimSpace(folder.RootID) != "" {
-				rid = strings.TrimSpace(folder.RootID)
-			}
-			folderRootID[canon] = rid
 		}
 		byFolder[canon] = append(byFolder[canon], fixed...)
 	}
 	var out []ScanPackFinding
 	for _, canon := range order {
 		merged := scanbase.FilterFindings(scanfindings.MergeByAdvisory(byFolder[canon]), req)
-		rid := folderRootID[canon]
+		rid := rootIDs.For(canon)
 		for _, f := range merged {
 			out = append(out, ScanPackFinding{SecurityFinding: f, RootID: rid})
 		}
@@ -378,7 +383,10 @@ func (v ResultViews) fixedFindingsForScans(ctx context.Context, scope CallerScop
 	return out, nil
 }
 
-func filterGroupFindingsByIntroducedSince(raw []api.SecurityFinding, since *time.Time) []api.SecurityFinding {
+// filterGroupFindingsByIntroducedSince keeps the findings of groups that first
+// appeared in this folder since the cutoff.
+func filterGroupFindingsByIntroducedSince(folder scanfindings.FolderFindings, since *time.Time) []api.SecurityFinding {
+	raw := folder.Findings
 	if since == nil || len(raw) == 0 {
 		return raw
 	}
@@ -388,14 +396,14 @@ func filterGroupFindingsByIntroducedSince(raw []api.SecurityFinding, since *time
 		if merged.History == nil || merged.History.IntroducedAt.IsZero() {
 			continue
 		}
-		id := scanfindings.FindingGroupID(merged)
+		id := scanfindings.FindingGroupID(folder.Folder, merged)
 		if prev, ok := earliestByGroup[id]; !ok || merged.History.IntroducedAt.Before(prev) {
 			earliestByGroup[id] = merged.History.IntroducedAt
 		}
 	}
 	kept := make([]api.SecurityFinding, 0, len(raw))
 	for _, f := range raw {
-		introducedAt, ok := earliestByGroup[scanfindings.FindingGroupID(f)]
+		introducedAt, ok := earliestByGroup[scanfindings.FindingGroupID(folder.Folder, f)]
 		if !ok && f.History != nil {
 			introducedAt = f.History.IntroducedAt
 			ok = !introducedAt.IsZero()
@@ -445,12 +453,18 @@ func (v ResultViews) queryFindingGroups(ctx context.Context, coord scanbase.Scan
 		records = append(records, rec)
 		folders = append(folders, folder)
 	}
-	fixedAll, err := v.fixedFindingsForScans(ctx, scope, records, folders, req)
+	rootIDs, err := v.folderRootIDs(ctx, records, folders)
 	if err != nil {
 		return "", err
 	}
-	rawFindings := scanfindings.InventoryFindings(scans)
-	findings := scanbase.FilterFindings(filterGroupFindingsByIntroducedSince(rawFindings, req.IntroducedSince), req)
+	fixedAll, err := v.fixedFindingsForScans(ctx, scope, records, folders, rootIDs, req)
+	if err != nil {
+		return "", err
+	}
+	findings := scanfindings.InventoryFindings(scans)
+	for i, folder := range findings {
+		findings[i].Findings = scanbase.FilterFindings(filterGroupFindingsByIntroducedSince(folder, req.IntroducedSince), req)
+	}
 	revision, err := scanfindings.InventoryRevision(scans)
 	if err != nil {
 		return "", err
@@ -466,6 +480,10 @@ func (v ResultViews) queryFindingGroups(ctx context.Context, coord scanbase.Scan
 	}
 	limit = min(limit, 100)
 	end := min(offset+limit, len(groups))
+	for i := range groups[offset:end] {
+		g := &groups[offset+i]
+		g.RootID = rootIDs.For(g.Folder)
+	}
 	var next *int
 	if end < len(groups) {
 		next = &end
@@ -522,7 +540,7 @@ func (v ResultViews) queryScanPack(ctx context.Context, scope CallerScope, scanI
 		}
 		anyDetailsUnavailable = anyDetailsUnavailable || counts.Unchecked
 	}
-	rootIDs, err := resolvePackRootIDs(ctx, v.FullPasses, records)
+	rootIDs, err := v.folderRootIDs(ctx, records, authorizedFolders)
 	if err != nil {
 		return nil, err
 	}
@@ -544,7 +562,7 @@ func (v ResultViews) queryScanPack(ctx context.Context, scope CallerScope, scanI
 	if err != nil {
 		return nil, err
 	}
-	fixedAll, err := v.fixedFindingsForScans(ctx, scope, records, authorizedFolders, req)
+	fixedAll, err := v.fixedFindingsForScans(ctx, scope, records, authorizedFolders, rootIDs, req)
 	if err != nil {
 		return nil, err
 	}

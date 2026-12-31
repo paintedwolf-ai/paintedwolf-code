@@ -39,7 +39,7 @@ func TestScanAccountCountsTheRunsInventory(t *testing.T) {
 		t.Fatalf("checks = %+v, want the scans unused", a.checks)
 	}
 
-	claims[0].ScanGroupIDs = []string{scanfindings.FindingGroupID(finding)}
+	claims[0].ScanGroupIDs = []string{scanfindings.FindingGroupID("", finding)}
 	completion := &wire.CompletionReportMeta{SetAsides: []wire.CompletionReportSetAside{
 		{Scanner: "one", Paths: []string{"**/*_test.go"}, Reason: "test fixtures"},
 	}}
@@ -225,7 +225,7 @@ func TestScanAccountCountsDistinctPathsAndSetAsides(t *testing.T) {
 		scans = append(scans, wire.CodeScan{ID: id, ScannerID: id, Status: wire.CodeScanStatusComplete, CoverageStatus: wire.ScanCoveragePartial, Warnings: []wire.ScanWarning{{Kind: wire.ScanWarningSourceMoved, File: "fixture.go"}}})
 	}
 	scans[0].Findings = []wire.SecurityFinding{finding}
-	id := scanfindings.FindingGroupID(finding)
+	id := scanfindings.FindingGroupID("", finding)
 	var account runAccount
 	account.scanAccount(scans, nil, nil, []scanfindings.SetAside{{GroupIDs: []string{id}, Reason: "fixture"}, {GroupIDs: []string{id}, Reason: "reviewed fixture"}})
 	if len(account.gaps) != 1 || account.gaps[0].Detail != 1 || account.gaps[0].Count != 3 {
