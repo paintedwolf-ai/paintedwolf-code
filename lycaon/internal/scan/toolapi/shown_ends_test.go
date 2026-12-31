@@ -84,8 +84,9 @@ func TestEveryScanToolNamesTheEndsItShows(t *testing.T) {
 	}
 	for _, ended := range []bool{false, true} {
 		if ended {
-			finish(scan)
+			// The catalog has the scans of the pack's scanner claimed last.
 			finish(later)
+			finish(scan)
 		}
 		for _, tool := range reg.List() {
 			call, known := calls[tool.Name]
