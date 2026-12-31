@@ -80,7 +80,7 @@ func TestQuestionsJoinTheSameRead(t *testing.T) {
 	_, _, err := seed.LoadQuestion(t.Context(), []string{"imports"}, relation.Question{})
 	testutil.FailErr(t, "first import", err)
 	writeSurveyFixtureFile(t, root, "second.py", []byte("import bisect\n"))
-	req, facts := first.factQuery()
+	req, facts := first.facts.query(first)
 	held := heldExtractor{req.Extractor, make(chan struct{}), make(chan struct{})}
 	resume := sync.OnceFunc(func() { close(held.resume) })
 	defer resume()
