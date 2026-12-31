@@ -241,6 +241,40 @@ describe("native app menu projection and publication", () => {
     error.mockRestore();
   });
 
+  it("forgets the previously cached menu after a later push fails or is rejected so re-requesting the old menu re-pushes it", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      // First push of specA succeeds.
+      await publishCurrentMenu();
+      expect(invoke).toHaveBeenCalledTimes(1);
+
+      // Next push of specB fails -> cached specA must be forgotten.
+      buildAppMenuSpec.mockReturnValue(specB);
+      invoke.mockRejectedValueOnce(new Error("menu update failed"));
+      await publishCurrentMenu();
+      expect(invoke).toHaveBeenCalledTimes(2);
+
+      // Asking for specA again must re-push rather than skipping as unchanged.
+      buildAppMenuSpec.mockReturnValue(specA);
+      await publishCurrentMenu();
+      expect(invoke).toHaveBeenCalledTimes(3);
+      expect(invoke).toHaveBeenLastCalledWith("set_app_menu", { sections: specA });
+
+      // Same when the host returns false (focus moved during request).
+      buildAppMenuSpec.mockReturnValue(specB);
+      invoke.mockResolvedValueOnce(false);
+      await publishCurrentMenu();
+      expect(invoke).toHaveBeenCalledTimes(4);
+
+      buildAppMenuSpec.mockReturnValue(specA);
+      await publishCurrentMenu();
+      expect(invoke).toHaveBeenCalledTimes(5);
+      expect(invoke).toHaveBeenLastCalledWith("set_app_menu", { sections: specA });
+    } finally {
+      error.mockRestore();
+    }
+  });
+
   it("drains a projection queued behind a failed push without a third publish or early settlement", async () => {
     let rejectFirst!: (reason: Error) => void;
     let resolveSecond!: (applied: boolean) => void;

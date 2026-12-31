@@ -140,8 +140,11 @@ async function drainAppMenu(): Promise<void> {
         if (applied) {
           lastPushed = next.serialized;
           appliedSections = next.sections;
+        } else {
+          lastPushed = null;
         }
       } catch (err) {
+        lastPushed = null;
         console.error("[app-menu] set failed — menu bar is the host default", err);
       }
     }
