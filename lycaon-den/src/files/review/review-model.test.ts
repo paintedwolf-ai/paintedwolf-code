@@ -383,9 +383,50 @@ describe("buildReviewRows", () => {
   });
 
   it("carries a landing's line counts onto its file, never a Git row", () => {
-    const rows = buildReviewRows(files, [], new Map([[reviewRowKey("r1", "src/a.ts"), { added: 54, removed: 18 }]]));
+    const withGit = buildReviewFileRows([
+      {
+        file_id: "file-fixture-a",
+        root_id: "r1",
+        path: "src/a.ts",
+        changed_since_presented: true,
+        unpresented_agent_effects: 1,
+        tip: { state: "content", sha256: "tip" },
+        head_match: "unknown",
+        effects: [row()],
+      },
+      {
+        file_id: "file-fixture-b",
+        root_id: "r1",
+        path: "src/b.ts",
+        changed_since_presented: false,
+        unpresented_agent_effects: 0,
+        tip: { state: "content", sha256: "tip" },
+        head_match: "unknown",
+        effects: [row({ id: "c2", path: "src/b.ts" })],
+      },
+      {
+        file_id: "file-fixture-c",
+        root_id: "r1",
+        path: "src/c.ts",
+        changed_since_presented: true,
+        unpresented_agent_effects: 1,
+        tip: { state: "content", sha256: "tip" },
+        head_match: "unknown",
+        commit: { head: "abc", status: " M", op: "write", availability: "available", history_truncated: false },
+        effects: [row({ id: "c3", path: "src/c.ts" })],
+      },
+    ]);
+    const rows = buildReviewRows(
+      withGit,
+      [],
+      new Map([
+        [reviewRowKey("r1", "src/a.ts"), { added: 54, removed: 18 }],
+        [reviewRowKey("r1", "src/c.ts"), { added: 12, removed: 4 }],
+      ]),
+    );
     expect(rows.find((r) => r.path === "src/a.ts")).toMatchObject({ added: 54, removed: 18 });
     expect(rows.find((r) => r.path === "src/b.ts")).toMatchObject({ added: null, removed: null });
+    expect(rows.find((r) => r.path === "src/c.ts")).toMatchObject({ added: null, removed: null });
   });
 });
 
