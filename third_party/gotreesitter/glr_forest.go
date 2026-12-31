@@ -4290,28 +4290,30 @@ func releaseForestReducer(fr *forestReducer) {
 	if fr == nil {
 		return
 	}
+	// Every reduction truncates these slices, so entries of the released parse
+	// also lie between length and capacity.
 	if cap(fr.path) > forestReducerMaxRetainedElements {
 		fr.path = nil
 	} else {
-		clear(fr.path)
+		clear(fr.path[:cap(fr.path)])
 		fr.path = fr.path[:0]
 	}
 	if cap(fr.rev) > forestReducerMaxRetainedElements {
 		fr.rev = nil
 	} else {
-		clear(fr.rev)
+		clear(fr.rev[:cap(fr.rev)])
 		fr.rev = fr.rev[:0]
 	}
 	if cap(fr.emitChildren) > forestReducerMaxRetainedElements {
 		fr.emitChildren = nil
 	} else {
-		clear(fr.emitChildren)
+		clear(fr.emitChildren[:cap(fr.emitChildren)])
 		fr.emitChildren = fr.emitChildren[:0]
 	}
 	if cap(fr.emits) > forestReducerMaxRetainedElements {
 		fr.emits = nil
 	} else {
-		clear(fr.emits)
+		clear(fr.emits[:cap(fr.emits)])
 		fr.emits = fr.emits[:0]
 	}
 	fr.capped = false
