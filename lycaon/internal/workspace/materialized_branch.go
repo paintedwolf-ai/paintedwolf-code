@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -580,6 +582,31 @@ func materializedChanges(ctx context.Context, stateRoot, branchRoot string, use 
 	return changed, true, nil
 }
 
+// changedFolderEntries lists what a changed folder adds to the changed paths, which leave out sockets
+// and pipes. The folder itself needs an entry only when none of its other children implies it.
+func changedFolderEntries(folder layeredfs.QualifiedPath, abs string, changed []layeredfs.QualifiedPath) ([]recovery.ChangedWorkingFile, error) {
+	children, err := os.ReadDir(abs)
+	if err != nil && !errors.Is(err, os.ErrPermission) {
+		return nil, err
+	}
+	var special []recovery.ChangedWorkingFile
+	specials := 0
+	for _, child := range children {
+		if !layeredfs.KindFromMode(child.Type()).IsSpecial() {
+			continue
+		}
+		specials++
+		qp := layeredfs.QualifiedPath{RootID: folder.RootID, Rel: path.Join(folder.Rel, child.Name())}
+		if !slices.Contains(changed, qp) {
+			special = append(special, recovery.ChangedWorkingFile{Path: qp, Source: filepath.Join(abs, child.Name())})
+		}
+	}
+	if specials < len(children) {
+		return special, nil
+	}
+	return append([]recovery.ChangedWorkingFile{{Path: folder, Source: abs}}, special...), nil
+}
+
 func materializedChangedWorkingFiles(ctx context.Context, stateRoot, branchRoot string) (_ []recovery.ChangedWorkingFile, err error) {
 	view, ok, err := materializedViewOf(ctx, stateRoot, branchRoot, nil)
 	if err != nil {
@@ -605,15 +632,13 @@ func materializedChangedWorkingFiles(ctx context.Context, stateRoot, branchRoot 
 		if err != nil {
 			return nil, err
 		}
-		// The changed children of a directory are entries themselves; only an empty one needs its own.
 		if info != nil && info.IsDir() {
-			children, err := os.ReadDir(abs)
-			if err != nil && !errors.Is(err, os.ErrPermission) {
+			entries, err := changedFolderEntries(qp, abs, changed)
+			if err != nil {
 				return nil, err
 			}
-			if len(children) > 0 {
-				continue
-			}
+			out = append(out, entries...)
+			continue
 		}
 		if info == nil && reader.IsDirectoryBase(view.ViewID, qp) {
 			continue

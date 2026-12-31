@@ -100,6 +100,8 @@ func TestCancelKeepsTheMaterializedBranchAndItsInterruptedFiles(t *testing.T) {
 	testutil.FailErr(t, "link esc", os.Symlink(outside, filepath.Join(root, "esc")))
 	testutil.FailErr(t, "link", os.Symlink("app.txt", filepath.Join(root, "link")))
 	testutil.FailErr(t, "empty folder", os.Mkdir(filepath.Join(root, "empty"), 0o755))
+	testutil.FailErr(t, "folder of pipes", os.Mkdir(filepath.Join(root, "pipes"), 0o755))
+	testutil.FailErr(t, "make pipe in a new folder", syscall.Mkfifo(filepath.Join(root, "pipes", "only"), 0o600))
 	testutil.FailErr(t, "drop pipe", os.Remove(filepath.Join(root, "pipe")))
 	testutil.FailErr(t, "make pipe", syscall.Mkfifo(filepath.Join(root, "pipe"), 0o600))
 
@@ -132,18 +134,20 @@ func TestCancelKeepsTheMaterializedBranchAndItsInterruptedFiles(t *testing.T) {
 	if target, err := os.Readlink(filepath.Join(record.QuarantineDir, "changed", fixtureRootID, "esc")); err != nil || target != outside {
 		t.Fatalf("a link is retained as a link, not followed: %q err=%v", target, err)
 	}
-	if info, err := os.Lstat(filepath.Join(record.QuarantineDir, "changed", fixtureRootID, "empty")); err != nil || !info.IsDir() {
-		t.Fatalf("the empty folder was not kept: %v err=%v", info, err)
+	for _, folder := range []string{"empty", "pipes"} {
+		if info, err := os.Lstat(filepath.Join(record.QuarantineDir, "changed", fixtureRootID, folder)); err != nil || !info.IsDir() {
+			t.Fatalf("the folder %s was not kept: %v err=%v", folder, info, err)
+		}
 	}
-	// Only the unreadable file could not be copied, and only the pipe is missing without being deleted.
+	// Only the unreadable file could not be copied, and only the pipes are missing without being deleted.
 	if want := []layeredfs.QualifiedPath{{RootID: fixtureRootID, Rel: "unreadable.txt"}}; !slices.Equal(record.LinkedPaths, want) {
 		t.Fatalf("linked paths %+v, want %+v", record.LinkedPaths, want)
 	}
 	retainedAbsent(t, record, "pipe")
-	if want := []layeredfs.QualifiedPath{{RootID: fixtureRootID, Rel: "pipe"}}; !slices.Equal(record.UnkeptPaths, want) {
+	if want := []layeredfs.QualifiedPath{{RootID: fixtureRootID, Rel: "pipe"}, {RootID: fixtureRootID, Rel: "pipes/only"}}; !slices.Equal(record.UnkeptPaths, want) {
 		t.Fatalf("unkept paths %+v, want %+v", record.UnkeptPaths, want)
 	}
-	for _, rel := range []string{"app.txt", "gone.txt", "dir/inner.txt", "esc/inner.txt", "new/deep/file.txt", "link", "empty", "pipe"} {
+	for _, rel := range []string{"app.txt", "gone.txt", "dir/inner.txt", "esc/inner.txt", "new/deep/file.txt", "link", "empty", "pipe", "pipes", "pipes/only"} {
 		if !slices.Contains(record.AffectedPaths, layeredfs.QualifiedPath{RootID: fixtureRootID, Rel: rel}) {
 			t.Fatalf("%s missing from affected paths %+v", rel, record.AffectedPaths)
 		}
