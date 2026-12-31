@@ -43,16 +43,16 @@ type Verification interface {
 type SourceProof func(context.Context, *api.WorkerTask, []workercompletion.WorkerInvocationReceipt, string, workercompletion.SourceRevision) (workercompletion.WorkerCompletionProof, error)
 
 type Service struct {
-	transcript Transcript
-	evidenceStore   Evidence
-	invocations     invocation.Recorder
-	Profiles        Profiles
-	Context         Context
-	Workspaces      Workspaces
-	Workspace       Workspace
-	tools           Tools
-	Verification    Verification
-	proof           SourceProof
+	transcript    Transcript
+	evidenceStore Evidence
+	invocations   invocation.Recorder
+	Profiles      Profiles
+	Context       Context
+	Workspaces    Workspaces
+	Workspace     Workspace
+	tools         Tools
+	Verification  Verification
+	proof         SourceProof
 }
 
 func New(transcript Transcript, evidenceStore Evidence, profiles Profiles, context Context, workspaces Workspaces, workspace Workspace, tools Tools, verification Verification, proof SourceProof) *Service {

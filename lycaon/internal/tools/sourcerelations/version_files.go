@@ -144,10 +144,9 @@ func MaterializeVersionFile(
 		return "", VersionMeta{}, &toolrejection.ToolReject{
 			Code: policycode.CommandRecordsNotAvailable,
 			Data: map[string]any{
-				"path":                      display,
-				"records_kind":              string(recordrelations.RootKind),
-				"records_reader":            auth.Reach.ReaderRole(),
-
+				"path":           display,
+				"records_kind":   string(recordrelations.RootKind),
+				"records_reader": auth.Reach.ReaderRole(),
 			},
 		}
 	}

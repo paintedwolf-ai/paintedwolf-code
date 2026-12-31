@@ -217,8 +217,8 @@ func TestCachedVersionStillNeedsCurrentAuthority(t *testing.T) {
 		name      string
 		authority sourcerelations.VersionAuthority
 		// hidden refusals look like a missing file; the rest name the refusal.
-		hidden         bool
-		code           policycode.Code
+		hidden bool
+		code   policycode.Code
 	}{
 		{name: "no evaluator", authority: sourcerelations.ResolveVersionAuthority(t.Context(), nil, f.tctx)},
 		{name: "unresolved profile", authority: resolve(staticBoundary{})},

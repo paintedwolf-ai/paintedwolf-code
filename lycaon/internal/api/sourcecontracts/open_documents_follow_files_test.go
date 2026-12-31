@@ -59,6 +59,7 @@ func newMovedDocuments(t *testing.T) *movedDocuments {
 		f.editors.SetSourceMutations(f.mutations)
 		d.Source.EditorDocuments = f.editors
 	})
+	t.Cleanup(func() { testutil.FailErr(t, "close documents", f.editors.Close(context.Background())) })
 	roots := make([]project.AttachRootParams, 2)
 	for i, label := range []string{"one", "two"} {
 		dir, err := filepath.EvalSymlinks(t.TempDir())
