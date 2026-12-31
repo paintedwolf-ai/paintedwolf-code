@@ -45,7 +45,7 @@ func TestAShownFolderAnswersForWhatItShowed(t *testing.T) {
 							step.Invocation.CurrentActionReview = review
 							got := CurrentActionReviewCovers(step, &ApprovalResult{Decision: fileDecision(), MatchedRules: rules, Shown: ShowAction(step)})
 							reads := change == FileRead && !folder.write
-							creates := change == FileContent && folder.write && !exists
+							creates := (change == FileContent || change == FileMetadata) && folder.write && !exists
 							if want := rules == nil && place == "in the folder" && (reads || creates); got != want {
 								t.Errorf("exists = %v, rules = %v: covered = %v, want %v", exists, rules, got, want)
 							}

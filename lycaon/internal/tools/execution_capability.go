@@ -160,6 +160,10 @@ func (tc *ToolContext) RecordCurrentActionReview(
 		detections = append(detections, detection)
 	}
 	matchedRules := uniqueCompactSlice(nil, result.MatchedRules)
+	var commandRules []hitl.ApprovalRuleMatch
+	if result.WholeCommand {
+		commandRules = matchedRules
+	}
 	shown := result.Shown
 	if !slices.Contains(result.Decision.Gates(), api.GateAgentPolicyChange) {
 		shown.AgentPolicy = nil
@@ -174,6 +178,7 @@ func (tc *ToolContext) RecordCurrentActionReview(
 			existing.review.ReasonSegments = uniqueCompactSlice(existing.review.ReasonSegments, segments)
 			existing.review.Detections = uniqueCompactSlice(existing.review.Detections, detections)
 			existing.review.MatchedRules = uniqueCompactSlice(existing.review.MatchedRules, matchedRules)
+			existing.review.CommandRules = uniqueCompactSlice(existing.review.CommandRules, commandRules)
 			existing.review.Shown.AgentPolicy = uniqueCompactSlice(existing.review.Shown.AgentPolicy, shown.AgentPolicy)
 			existing.review.Shown.Files = uniqueCompactSlice(existing.review.Shown.Files, shown.Files)
 			existing.mu.Unlock()
@@ -188,7 +193,7 @@ func (tc *ToolContext) RecordCurrentActionReview(
 			SessionID: tc.Identity.SessionID, ToolCallID: tc.Identity.ToolCallID,
 			InvocationID: tc.Invocation.ID, ActionID: effectAction, ActionKey: actionKey,
 			Cited: cited, ReasonSegments: segments, Detections: detections,
-			MatchedRules: matchedRules, Shown: hitl.ShownAction{Files: slices.Clone(shown.Files), AgentPolicy: slices.Clone(shown.AgentPolicy)},
+			MatchedRules: matchedRules, CommandRules: slices.Clone(commandRules), Shown: hitl.ShownAction{Files: slices.Clone(shown.Files), AgentPolicy: slices.Clone(shown.AgentPolicy)},
 		},
 	}
 }
@@ -228,6 +233,7 @@ func (tc ToolContext) CurrentActionReview(args map[string]any, req confine.Reque
 	out.ReasonSegments = append([]string(nil), r.review.ReasonSegments...)
 	out.Detections = append([]hitl.DetectionMatch(nil), r.review.Detections...)
 	out.MatchedRules = append([]hitl.ApprovalRuleMatch(nil), r.review.MatchedRules...)
+	out.CommandRules = slices.Clone(r.review.CommandRules)
 	out.Shown = hitl.ShownAction{Files: slices.Clone(r.review.Shown.Files), AgentPolicy: slices.Clone(r.review.Shown.AgentPolicy)}
 	return &out
 }

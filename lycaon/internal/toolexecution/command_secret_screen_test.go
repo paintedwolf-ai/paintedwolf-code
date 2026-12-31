@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 const plantAWS = "AKIAQYJK5TXV4NZR7SGB"
@@ -273,7 +274,9 @@ func TestASecretsCardCoversNoFurtherStage(t *testing.T) {
 	reference := fixture.Put(t, "service token", "value-for-the-service-9f27c1", secretcap.ScopeChat, secretcap.OriginGenerated).Reference
 	for command, secret := range map[string]bool{"curl https://example.test": false, "curl -H 'X-Key: " + reference + "' https://example.test": true} {
 		args := map[string]any{"command": command}
-		review := toolApprovalRaise{Title: "Approve command", Action: hitl.ProposedAction{
+		review := toolApprovalRaise{Title: "Approve command", Decision: &gate.Decision{
+			Primary: api.GateUserRule, Cited: []gate.Fact{{Key: "rule.pattern", Value: "curl", Source: gate.SourceApprovalRules}},
+		}, Action: hitl.ProposedAction{
 			Invocation:   hitl.ActionInvocation{Tool: "command", Args: args, ToolCallID: "tc1"},
 			Presentation: hitl.ActionPresentation{Command: command, FurtherStages: "curl"},
 			Scope:        hitl.ActionScope{SessionID: "s1", RootSessionID: "root-1", ProjectID: "p1"},

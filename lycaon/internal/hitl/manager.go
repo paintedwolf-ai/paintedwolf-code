@@ -527,6 +527,8 @@ type CurrentActionReview struct {
 	ReasonSegments []string
 	Detections     []DetectionMatch
 	MatchedRules   []ApprovalRuleMatch
+	// CommandRules are the rules answered for the command as a whole.
+	CommandRules []ApprovalRuleMatch
 	// Shown is what the approvals of this invocation showed, never what a later
 	// step turned out to do.
 	Shown ShownAction
@@ -554,7 +556,7 @@ func CurrentActionReviewCovers(action ProposedAction, result *ApprovalResult) bo
 	if actionKey == "" || review.ActionKey != actionKey {
 		return false
 	}
-	return review.coversReasons(result) && review.coversFiles(result, action.Invocation.OnlyReads)
+	return review.coversReasons(result) && (review.coversCommand(result) || review.coversFiles(result, action.Invocation.OnlyReads))
 }
 
 func (review *CurrentActionReview) coversReasons(result *ApprovalResult) bool {
@@ -601,6 +603,16 @@ func (review *CurrentActionReview) coversReasons(result *ApprovalResult) bool {
 		}
 	}
 	return true
+}
+
+// coversCommand reports whether only rules answered for the whole command ask.
+// Such a rule concerns no file, so its answer holds for each one a stage changes.
+func (review *CurrentActionReview) coversCommand(result *ApprovalResult) bool {
+	return len(result.MatchedRules) > 0 &&
+		!slices.ContainsFunc(result.Decision.Gates(), func(gate api.ApprovalGate) bool { return gate != api.GateUserRule }) &&
+		!slices.ContainsFunc(result.MatchedRules, func(match ApprovalRuleMatch) bool {
+			return match.Category == string(ApprovalGrantCategoryPath) || !slices.Contains(review.CommandRules, match)
+		})
 }
 
 // sameRule ignores the correlation id, which only groups related alerts.

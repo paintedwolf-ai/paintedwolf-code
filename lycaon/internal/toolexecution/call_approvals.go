@@ -257,6 +257,7 @@ func wholeCallReasons(approval *hitl.ApprovalResult) *hitl.ApprovalResult {
 	shared := *approval
 	shared.Detections = nil
 	shared.Shown.Files = nil
+	shared.WholeCommand = true
 	return &shared
 }
 

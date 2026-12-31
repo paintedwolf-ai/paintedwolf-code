@@ -72,6 +72,9 @@ type ApprovalResult struct {
 	// FurtherStages names the program whose further stages in this call the
 	// answer covers, where the same rules ask about them.
 	FurtherStages string
+	// WholeCommand marks an answer about a command as a whole, which holds for
+	// what each of its stages does.
+	WholeCommand bool
 }
 
 // Required reports whether a human must answer before this action proceeds.
