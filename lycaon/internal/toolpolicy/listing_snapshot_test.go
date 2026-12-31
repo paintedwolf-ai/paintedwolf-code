@@ -8,7 +8,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/rules"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -43,7 +45,7 @@ func TestListingCapturesFactsOnceAndInvocationReadsAgain(t *testing.T) {
 		}),
 	})
 	sess := &api.Session{ID: "session"}
-	if listed := eng.ListForPrompt(t.Context(), sess, "coordinator"); len(listed) != 2 {
+	if listed, err := eng.ListForPrompt(t.Context(), sess, "coordinator"); err != nil || len(listed) != 2 {
 		t.Fatalf("listed tools=%v", listed)
 	}
 	want := []string{"guard:read", "capture", "rules:read", "guard:write", "rules:write"}
@@ -63,7 +65,8 @@ func TestListingCapturesFactsOnceAndInvocationReadsAgain(t *testing.T) {
 	if captures != 2 || last.Phase != "changed" || last.ToolName != "write" || last.ToolArgs["path"] != "current" {
 		t.Fatalf("stale invocation facts: captures=%d eval=%+v", captures, last)
 	}
-	eng.ListForPrompt(t.Context(), sess, "coordinator")
+	_, err := eng.ListForPrompt(t.Context(), sess, "coordinator")
+	testutil.FailErr(t, "list tools", err)
 	if captures != 3 {
 		t.Fatalf("second listing reused capture: %d", captures)
 	}
@@ -89,7 +92,8 @@ func TestListingIsolatesMutableFactsBetweenTools(t *testing.T) {
 			return nil, nil
 		}),
 	})
-	eng.ListForPrompt(t.Context(), &api.Session{ID: "session"}, "coordinator")
+	_, err := eng.ListForPrompt(t.Context(), &api.Session{ID: "session"}, "coordinator")
+	testutil.FailErr(t, "list tools", err)
 	if seen != 2 {
 		t.Fatalf("evaluated=%d", seen)
 	}
@@ -103,7 +107,7 @@ func TestListingDoesNotCaptureForBypassedOrRejectedTools(t *testing.T) {
 		PreInvoke:  func(context.Context, *api.Session, string, map[string]any) error { return errors.New("guard rejected") },
 		Rules:      staticRuleEvaluator{},
 	})
-	if listed := eng.ListForPrompt(t.Context(), &api.Session{ID: "session"}, "coordinator"); len(listed) != 2 || captures != 0 {
+	if listed, err := eng.ListForPrompt(t.Context(), &api.Session{ID: "session"}, "coordinator"); err != nil || len(listed) != 2 || captures != 0 {
 		t.Fatalf("listed=%v captures=%d", listed, captures)
 	}
 }
@@ -116,7 +120,7 @@ func TestWorkflowCaptureFailureDoesNotBecomeAbsentState(t *testing.T) {
 			Rules:      staticRuleEvaluator{},
 		})
 		sess := &api.Session{ID: "session"}
-		if listed := eng.ListForPrompt(t.Context(), sess, "coordinator"); len(listed) != 0 {
+		if listed, err := eng.ListForPrompt(t.Context(), sess, "coordinator"); err != nil || len(listed) != 0 {
 			t.Fatalf("failed capture listed=%v", listed)
 		}
 		if err := eng.EvaluateInvoke(t.Context(), sess, "read", nil); !errors.Is(err, captureErr) {
@@ -136,7 +140,7 @@ func TestListingDetachesSourceBeforeLaterPreInvoke(t *testing.T) {
 	eng := NewEngine(EngineDeps{
 		ToolLister:       listInvoker{metas: []tools.ToolMeta{{Name: "read"}, {Name: "write"}}},
 		Workflows:        func(context.Context, string) (WorkflowSnapshot, error) { return source, nil },
-		OverlayRootPaths: func(context.Context, *api.Session) []string { return roots },
+		OverlayRootPaths: func(context.Context, *api.Session) ([]string, error) { return roots, nil },
 		PreInvoke: func(_ context.Context, _ *api.Session, tool string, _ map[string]any) error {
 			if tool == "write" {
 				source.AllowedAgents[0] = "changed"
@@ -162,7 +166,8 @@ func TestListingDetachesSourceBeforeLaterPreInvoke(t *testing.T) {
 		}),
 	})
 	sess := &api.Session{ID: "session"}
-	eng.ListForPrompt(t.Context(), sess, "coordinator")
+	_, err := eng.ListForPrompt(t.Context(), sess, "coordinator")
+	testutil.FailErr(t, "list tools", err)
 	if err := eng.EvaluateInvoke(t.Context(), sess, "read", nil); err != nil {
 		t.Fatalf("invoke current facts: %v", err)
 	}
@@ -190,11 +195,25 @@ func TestListingAndInvocationHonorBoundFrame(t *testing.T) {
 	})
 	ctx := WithCoordinatorTurnFrame(t.Context(), frame)
 	sess := &api.Session{ID: "session"}
-	eng.ListForPrompt(ctx, sess, "coordinator")
+	_, err := eng.ListForPrompt(ctx, sess, "coordinator")
+	testutil.FailErr(t, "list tools", err)
 	if err := eng.EvaluateInvoke(ctx, sess, "read", map[string]any{"path": "x"}); err != nil {
 		t.Fatalf("bound invocation: %v", err)
 	}
 	if seen != 3 {
 		t.Fatalf("evaluations=%d", seen)
+	}
+}
+
+// Tool access decides which tools a request offers, so a request without it is
+// not listed with the profile's tools.
+func TestListingFailsWithoutToolAccess(t *testing.T) {
+	unread := errors.New("store cannot be read")
+	eng := NewEngine(EngineDeps{
+		ToolLister: listInvoker{metas: []tools.ToolMeta{{Name: "read"}}},
+		ToolAccess: func(context.Context, *api.Session) (sandbox.ToolAccess, error) { return "", unread },
+	})
+	if listed, err := eng.ListForPrompt(t.Context(), &api.Session{ID: "session"}, "coordinator"); !errors.Is(err, unread) || listed != nil {
+		t.Fatalf("listed %v, %v", listed, err)
 	}
 }

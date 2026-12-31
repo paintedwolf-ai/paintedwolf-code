@@ -48,7 +48,7 @@ func (l *toolInvocations) tryRejectNoToolTurn(
 	workersIdle := true
 	if l.Context.Deps.ImplementSessionState != nil {
 		state := l.Context.Deps.ImplementSessionState(ctx, sess)
-		workersIdle = !state.WorkerReadUnknown && state.WorkersInFlight == 0
+		workersIdle = state.WorkersUnread == nil && state.WorkersInFlight == 0
 	}
 	if invokeAllowed || (st != nil && st.output.recoveryAdmitted) {
 		reject = outputRejection
@@ -234,7 +234,7 @@ func (l *toolInvocations) rejectToolOccurrence(ctx context.Context, sess *api.Se
 	}
 	if code.String() == policycode.ToolOwnerFailed.String() {
 		tr.FailureClass = api.FailureClassOwnerError
-		tr.Data["reason"] = "tool definition unavailable"
+		tr.Data["reason"] = "tool_definition_unavailable"
 	}
 	err := l.Deps.BlockPlane.RejectObservation(ctx, tc.Name, toolCtx.Identity.Agent, tc.Args, tr)
 	if err == nil {

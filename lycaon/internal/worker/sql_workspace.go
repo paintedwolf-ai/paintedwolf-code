@@ -61,11 +61,9 @@ func (s *SQLStore) SetWorkerWorkspace(ctx context.Context, jobID, root, baseline
 			if err != nil {
 				return false, err
 			}
-			id, err := workspace.RoundStart(ctx, stateRoot, root)
-			if err != nil {
-				return false, err
+			if id, err := workspace.RoundStart(ctx, stateRoot, root); err == nil {
+				start = sql.NullString{String: id, Valid: true}
 			}
-			start = sql.NullString{String: id, Valid: true}
 		} else if !db.IsNoRows(err) {
 			return false, err
 		}
@@ -73,16 +71,34 @@ func (s *SQLStore) SetWorkerWorkspace(ctx context.Context, jobID, root, baseline
 		// A captured baseline already names the exact bytes at binding.
 		start.Valid = true
 	}
-	return s.casInTx(ctx, jobID, func(q *db.Queries) (int64, error) {
+	var won bool
+	err = s.inTx(ctx, func(q *db.Queries, tx *sql.Tx) error {
 		if err := q.BindWorkerRoundStart(ctx, db.BindWorkerRoundStartParams{JobID: jobID, StartCheckpointID: start}); err != nil {
-			return 0, err
+			return err
 		}
-		return q.SetWorkerJobWorkspace(ctx, db.SetWorkerJobWorkspaceParams{
+		rows, err := q.SetWorkerJobWorkspace(ctx, db.SetWorkerJobWorkspaceParams{
 			WorkspaceRelpath:    db.NullString(relpath),
 			WorkspaceBaselineID: db.NullString(baselineID),
 			ID:                  jobID,
 		})
+		if err != nil {
+			return err
+		}
+		if rows == 0 {
+			return nil
+		}
+		won = true
+		if start.Valid && start.String != "" {
+			if err := s.saveWorkspaceChangesTx(ctx, tx, root); err != nil {
+				return err
+			}
+		}
+		return s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, jobID)
 	})
+	if err == nil && won {
+		s.notify()
+	}
+	return won, err
 }
 
 // PendingOverlay is a completed job whose overlay awaits promotion.

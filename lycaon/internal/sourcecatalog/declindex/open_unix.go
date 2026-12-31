@@ -32,9 +32,16 @@ func (o *rootFileOpener) initRootFD() {
 		_ = dirFile.Close()
 	}
 
-	// Fallback for execute-only roots where O_RDONLY on "." is denied: open
-	// with O_SEARCH (Darwin) or O_PATH (Linux) and verify os.SameFile identity
-	// against osRoot.Stat(".") before trusting the descriptor.
+	o.initRootSearchFD()
+}
+
+// initRootSearchFD opens the root directory with O_SEARCH (Darwin) or O_PATH
+// (Linux) for execute-only roots where O_RDONLY on "." is denied, verifying
+// os.SameFile identity against osRoot.Stat(".") before trusting the descriptor.
+func (o *rootFileOpener) initRootSearchFD() {
+	if o == nil || o.osRoot == nil {
+		return
+	}
 	var (
 		fd  int
 		err error

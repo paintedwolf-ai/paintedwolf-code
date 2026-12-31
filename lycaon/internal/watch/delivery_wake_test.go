@@ -74,9 +74,11 @@ func TestCollectCoordinatorAndWorkerAssemblyResourcePresenceAndFailedRender(t *t
 	var presenceDuringRender bool
 	eng := &assembly.AssemblyEngine{}
 	eng.SetDeps(assembly.AssemblyDeps{
-		Prompts:    pe,
-		Injects:    inj,
-		Limits:     func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Prompts: pe,
+		Injects: inj,
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		Deliveries: assembly.Deliveries{Watches: adapter},
 		AgentsMD: assembly.AgentsMD{Policies: func(ctx context.Context, sess *api.Session, _ []api.Message) (assembly.AgentsMDPolicyDelivery, error) {
 			var hErr error

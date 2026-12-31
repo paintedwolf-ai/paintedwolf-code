@@ -19,7 +19,7 @@ var profileRows = []profileRow{
 	{
 		ID:       "implement",
 		Grants:   []string{"restore_version", "source_history", "command", "scan_list", "scan_summary", "scan_query", "scan_pack", "scan_compare"},
-		Eager:    []string{"command", "command_output", "command_stop", "verify", "complete_leg", "request_tools", "skills_read", "terminal_open", "terminal_close", "source_history"},
+		Eager:    []string{"command", "command_output", "verify", "complete_leg", "request_tools", "skills_read", "terminal_open", "terminal_close", "source_history"},
 		Deferred: []string{"page_open", "page_act", "page_close", "capture_page", "scan_pack", "secret_generate", "secret_list", "secret_revoke", "handoff_reserve"},
 		Denied:   []string{"edit", "replace_lines", "jq_edit", "delegate_start", "state_set", "write", "read", "grep", "find", "list_dir", "jq", "http_request"},
 		Effects:  []toolcontract.CommandEffectClass{toolcontract.CommandReadOnly, toolcontract.CommandMutation, toolcontract.CommandExternalExec, toolcontract.CommandNetworkEgress},
@@ -87,10 +87,23 @@ func TestToolProfilePermissions(t *testing.T) {
 					t.Errorf("%s must be denied", tool)
 				}
 			}
+			if p.ToolAllowed("command_stop") {
+				t.Error("retired stop offered directly")
+			}
+			control, err := toolcontract.NewCommandTokens(toolcontract.TokenSessionProcessControl)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p.CommandEffects.Allows(control) != p.ToolAllowed("command") {
+				t.Errorf("job control does not match command access for %s", row.ID)
+			}
 			if row.Effects != nil {
 				want, err := toolcontract.NewCommandEffects(row.Effects...)
 				if err != nil {
 					t.Fatalf("build expected command effects: %v", err)
+				}
+				if p.ToolAllowed("command") {
+					want |= control
 				}
 				if p.CommandEffects != want {
 					t.Errorf("command effects %v, want %v", p.CommandEffects.Classes(), want.Classes())

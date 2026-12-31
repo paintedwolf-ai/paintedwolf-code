@@ -42,8 +42,15 @@ func (m *Service) forceCompact(ctx context.Context, sessionID string) (compactio
 	if err != nil {
 		return compaction.CompactionReport{}, err
 	}
+	ctx, err = m.Workspace.WithOverlays(ctx, sess)
+	if err != nil {
+		return compaction.CompactionReport{}, err
+	}
 	reader := compactionReader{transcript: m.transcriptStore, compaction: m.compactionStore}
-	cfg := m.compactionConfig(ctx, sess)
+	cfg, err := m.compactionConfig(ctx, sess)
+	if err != nil {
+		return compaction.CompactionReport{}, err
+	}
 	originals, coveredThroughOrd, coveredThroughID, sourceSeq, _, err := reader.loadPage(ctx, sess, cfg, true)
 	if err != nil {
 		return compaction.CompactionReport{}, err
@@ -58,9 +65,12 @@ func (m *Service) forceCompact(ctx context.Context, sessionID string) (compactio
 	if len(originals) == 0 {
 		return compaction.CompactionReport{CompactionGeneration: sess.CompactionGeneration}, nil
 	}
-	base := api.DropDerivedMidTurnNotes(api.FilterPromptHistory(promptassembly.MarkContextPins(sess, originals, min(8192, max(256, cfg.HardCeilingTokens/5)))))
+	base := api.FilterSummaryHistory(promptassembly.MarkContextPins(sess, originals, min(8192, max(256, cfg.HardCeilingTokens/5))))
 	ctxMsgs := compaction.ContextMessagesFromAPI(base)
-	info := m.sessionInfo(ctx, sess, originals)
+	info, err := m.sessionInfo(ctx, sess, originals)
+	if err != nil {
+		return compaction.CompactionReport{}, err
+	}
 	if priorOK {
 		info.PriorContinuation = effectivePriorContinuation(priorView, priorPending)
 	}
@@ -85,7 +95,7 @@ func (m *Service) forceCompact(ctx context.Context, sessionID string) (compactio
 	}
 	if !report.SessionCompacted && report.ChunksCompacted == 0 {
 		if synth != nil {
-			m.scheduleProjectionSynthesis(ctx, synth, info, originals, ctxMsgs, report, store.CompactionView{Generation: sess.CompactionGeneration,
+			m.reductionSynthesis().scheduleProjection(ctx, synth, info, originals, ctxMsgs, report, store.CompactionView{Generation: sess.CompactionGeneration,
 				CoveredThroughOrd: coveredThroughOrd, CoveredThroughID: coveredThroughID, SourceSeq: sourceSeq}, attempt)
 		}
 		return report, nil
@@ -95,7 +105,7 @@ func (m *Service) forceCompact(ctx context.Context, sessionID string) (compactio
 	}
 	report.CompactionGeneration = sess.CompactionGeneration + 1
 	if synth != nil {
-		m.scheduleProjectionSynthesis(ctx, synth, info, originals, compact, report, store.CompactionView{Generation: report.CompactionGeneration, Continuation: report.Continuation,
+		m.reductionSynthesis().scheduleProjection(ctx, synth, info, originals, compact, report, store.CompactionView{Generation: report.CompactionGeneration, Continuation: report.Continuation,
 			CoveredThroughOrd: coveredThroughOrd, CoveredThroughID: coveredThroughID, SourceSeq: sourceSeq}, attempt)
 	}
 	return report, nil

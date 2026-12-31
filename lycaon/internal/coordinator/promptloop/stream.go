@@ -27,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourceref"
 	"github.com/lycaon/lycaon/internal/tokenest"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/trainingcapture"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -50,6 +51,9 @@ func (l *modelTurn) runAssistantStreamTurn(
 	modelIteration := nextModelIteration(st)
 	messageID := uuid.NewString()
 	if st != nil && coordinatorDraftSlotEligible(sess, profileID) {
+		if err := l.Nudges.releaseOvertakenDraft(ctx, sessionID, st, history); err != nil {
+			return api.Message{}, nil, err
+		}
 		messageID = st.ensureCoordinatorDraftSlot()
 	}
 	outputID := uuid.NewString()
@@ -402,7 +406,10 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 		if !overflowRecovered {
 			if tooSmall, ok := failure.AsProviderContextTooSmall(err); ok && tooSmall != nil {
 				finishPreparing()
-				history = l.recoverFromContextOverflow(ctx, sess, sessionID, history, st, "", tooSmall.ProviderID, tooSmall.Model, 0, tooSmall)
+				history, err = l.recoverFromContextOverflow(ctx, sess, sessionID, history, st, "", tooSmall.ProviderID, tooSmall.Model, 0, tooSmall)
+				if err != nil {
+					return nil, nil, err
+				}
 				return l.completeStreamWithOverflowRetry(
 					ctx, sess, sessionID, history, profileID, iterIndex, maxIter, hostTurn, st, onProgress, true,
 				)
@@ -413,7 +420,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, nil, context.Cause(ctx)
 	}
-	l.bindTurnRequest(ctx, sessionID, profileID, st, turn)
+	l.bindTurnRequest(sessionID, st, turn)
 	req, surfaceID, transcriptEstimate := turn.Req, turn.SurfaceID, turn.TranscriptEstimate
 	// One id joins usage and completion records.
 	req.Debug.CallID = llmCallID
@@ -461,6 +468,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 		return nil, nil, context.Cause(gateCtx)
 	}
 	initialProvider, initialModel := callProvider, callModel
+	st.markCarried(history)
 	collected, collectErr := l.collectPromptStream(ctx, sess, client, req, onProgress, llmCallID, callProvider, callModel)
 	gateMon.Stop()
 	if !dispatched.Load() && gateCtx.Err() != nil {
@@ -474,8 +482,11 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 		terminalErr = collectErr
 		if !overflowRecovered {
 			if tooSmall, ok := failure.AsProviderContextTooSmall(collectErr); ok && tooSmall != nil {
+				history, err = l.recoverFromContextOverflow(ctx, sess, sessionID, history, st, surfaceID, callProvider, callModel, transcriptEstimate, tooSmall)
+				if err != nil {
+					return nil, nil, err
+				}
 				suppressCallFailed = true
-				history = l.recoverFromContextOverflow(ctx, sess, sessionID, history, st, surfaceID, callProvider, callModel, transcriptEstimate, tooSmall)
 				return l.completeStreamWithOverflowRetry(
 					ctx, sess, sessionID, history, profileID, iterIndex, maxIter, hostTurn, st, onProgress, true,
 				)
@@ -772,7 +783,10 @@ func (l *modelTurn) collectPromptStream(
 	// The turn budget starts at send; pending approval time is excluded.
 	var budget *llm.CallBudget
 	if l.Context.Deps.Limits != nil {
-		lim := l.Context.Deps.Limits(ctx, sess)
+		lim, err := l.Context.Deps.Limits(ctx, sess)
+		if err != nil {
+			return result, err
+		}
 		budget = llm.NewCallBudget(lim.LLMTurnTimeout())
 		streamCtx = llm.WithCallBudget(ctx, budget)
 		stall = lim.LLMStreamStallTimeout()
@@ -832,20 +846,25 @@ func turnTimeoutCause(streamCtx context.Context, budget *llm.CallBudget) error {
 	return nil
 }
 
-func (l *modelTurn) bindTurnRequest(ctx context.Context, sessionID, profileID string, st *promptLoopTurnState, turn coordinatorTurnRequest) {
+func (l *modelTurn) bindTurnRequest(sessionID string, st *promptLoopTurnState, turn coordinatorTurnRequest) {
 	if st == nil {
 		return
 	}
 	// Assembly can refine the preliminary surface before dispatch.
 	l.Context.pinTurnSurface(st, sessionID, turn.SurfaceID)
-	st.turnPrograms = nil
+	st.turnPrograms = turn.Programs
 	st.turnToolPlan = turn.ToolPlan
 	st.turnWorkerRoster = turn.WorkerRoster
-	if resolve := l.Tools.Deps.ProgramReach; resolve != nil {
-		reachCtx := ctx
-		if strings.TrimSpace(sessionID) != "" {
-			reachCtx = sandbox.WithSessionID(ctx, sessionID)
-		}
-		st.turnPrograms = resolve(reachCtx, profileID, turn.SurfaceID)
+}
+
+// programReach freezes the native programs one request admits, before its
+// history is fitted: a notice in that history may name a program.
+func (l *modelTurn) programReach(ctx context.Context, sessionID, profileID, surfaceID string) *toolreach.ProgramTable {
+	if l.Tools == nil || l.Tools.Deps.ProgramReach == nil {
+		return nil
 	}
+	if strings.TrimSpace(sessionID) != "" {
+		ctx = sandbox.WithSessionID(ctx, sessionID)
+	}
+	return l.Tools.Deps.ProgramReach(ctx, profileID, surfaceID)
 }

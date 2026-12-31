@@ -231,8 +231,8 @@ func (m *Service) rescreenStoredMessage(ctx context.Context, sessionID string, m
 	}
 	// Seq advances so a client holding the earlier row accepts the rewrite; ord
 	// and ts are creation-time.
-	screened.Seq = msg.Seq + 1
-	if _, err := m.transcriptStore.ReplaceScreenedMessage(ctx, sessionID, msg.ID, screened); err != nil {
+	stored, err := m.transcriptStore.ReplaceScreenedMessage(ctx, sessionID, msg.ID, screened)
+	if err != nil {
 		return false, err
 	}
 	if err := m.transcriptStore.StampMessageScreenGeneration(ctx, sessionID, msg.ID, generation); err != nil {
@@ -240,6 +240,6 @@ func (m *Service) rescreenStoredMessage(ctx context.Context, sessionID string, m
 	}
 	// Observers render from the row, so a silent rewrite would leave a value on
 	// screen that the store no longer holds.
-	m.PublishPatch(ctx, sessionID, screened)
+	m.PublishPatch(ctx, sessionID, stored)
 	return true, nil
 }

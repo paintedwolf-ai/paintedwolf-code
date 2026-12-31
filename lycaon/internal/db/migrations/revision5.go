@@ -62,9 +62,9 @@ func Revision5() Step {
 		RecoveryFormat(), ProgressVerification(), SecretVariables(), PythonReceipts(), FolderVariables(), SessionDeleteReclamations(),
 		WatchMatchReceipt(), CheckpointFamilyScopes(), PathGrantRecord(), LocalPortGrant(), CapabilityGrantStore(), AuthorityKinds(), WorkerRoundBrief(), SessionEntrySlots(), NoteCarrier(),
 		DeclaredVocabularyLists(), DraftStepVisibility(), WorkerChangeSummary(), ScanFindingLedgerView(), JournalDiscriminators(),
-		VerificationBindings(), MidTurnNoteRepairs(), WorkerRoundSettlement(), WorkerStoppingAndBounds(), WorkerParentGenerations(), PendingCompactionEnrichment(), sqlPart(workerPresentationsSQL, recoveryStorageWriteBytes),
+		VerificationBindings(), MidTurnNoteRepairs(), WorkerRoundSettlement(), WorkerStoppingAndBounds(), WorkerParentGenerations(), PendingCompactionEnrichment(), CheckpointDecisionStamps(), sqlPart(workerPresentationsSQL, recoveryStorageWriteBytes),
 		PromotionRecoveryState(), WorkerReplyRequests(), WorkerAssignmentState(), ScanPassRequiredRoots(), SourceHistoryEpoch(), ProcessRuns(), WorkerHoldReasons(), WorkerIsolatedWorkspace(), WorkflowPausedChildID(),
-		sqlPart(workerRoundChangesSQL, 0), sqlPart(turnContinuationHandoffSQL, 0), sqlPart(fullPassWorkflowEntrySQL, 0), sqlPart(undecidedWorkerOverlaysSQL, recoveryStorageWriteBytes), workerOutcomeReceipts(), sqlPart(scanWorkerSourceSQL, 0))
+		sqlPart(workerRoundChangesSQL, 0), sqlPart(turnContinuationHandoffSQL, 0), sqlPart(fullPassWorkflowEntrySQL, 0), sqlPart(undecidedWorkerOverlaysSQL, recoveryStorageWriteBytes), workerOutcomeReceipts(), sqlPart(scanWorkerSourceSQL, 0), DocumentEntries())
 }
 
 func composeStep(step Step, parts ...Part) Step {

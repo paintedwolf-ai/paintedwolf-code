@@ -40,7 +40,7 @@ func TestSourceChangesLoadNoText(t *testing.T) {
 	visitedFiles := 0
 	cfg := sourcerelations.RootConfig{
 		ProjectID: "p1", SessionID: "s1", Root: tctx.Source.Roots[0], AllRoots: tctx.Source.Roots,
-		Branch: sourcebranch.Trunk, History: tctx.Source.History,
+		Branch: sourcebranch.Trunk, OutputDir: t.TempDir(), History: tctx.Source.History,
 		Readable: func(context.Context) (func(string) bool, error) {
 			return func(string) bool {
 				visitedFiles++

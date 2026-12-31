@@ -7,7 +7,61 @@ package db
 
 import (
 	"context"
+	"database/sql"
 )
+
+const abandonProgramPublication = `-- name: AbandonProgramPublication :execrows
+UPDATE invocation_program_publications
+SET state = 'abandoned'
+WHERE program_id = ?1 AND session_id = ?2 AND state = 'preparing'
+`
+
+type AbandonProgramPublicationParams struct {
+	ProgramID string `json:"program_id"`
+	SessionID string `json:"session_id"`
+}
+
+func (q *Queries) AbandonProgramPublication(ctx context.Context, arg AbandonProgramPublicationParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, abandonProgramPublication, arg.ProgramID, arg.SessionID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const appendProgramPublicationFallback = `-- name: AppendProgramPublicationFallback :exec
+INSERT INTO invocation_program_publication_fallbacks (write_id, program_id, portion_index, session_id, chat_session_id, fallback_json, fallback_digest)
+VALUES (
+    ?1,
+    ?2,
+    COALESCE((SELECT MAX(portion_index) + 1 FROM invocation_program_publication_fallbacks WHERE write_id = ?1), 0),
+    ?3,
+    ?4,
+    ?5,
+    ?6
+)
+`
+
+type AppendProgramPublicationFallbackParams struct {
+	WriteID        string         `json:"write_id"`
+	ProgramID      sql.NullString `json:"program_id"`
+	SessionID      string         `json:"session_id"`
+	ChatSessionID  string         `json:"chat_session_id"`
+	FallbackJson   string         `json:"fallback_json"`
+	FallbackDigest string         `json:"fallback_digest"`
+}
+
+func (q *Queries) AppendProgramPublicationFallback(ctx context.Context, arg AppendProgramPublicationFallbackParams) error {
+	_, err := q.db.ExecContext(ctx, appendProgramPublicationFallback,
+		arg.WriteID,
+		arg.ProgramID,
+		arg.SessionID,
+		arg.ChatSessionID,
+		arg.FallbackJson,
+		arg.FallbackDigest,
+	)
+	return err
+}
 
 const beginProgramPublication = `-- name: BeginProgramPublication :execrows
 INSERT INTO invocation_program_publications (program_id, session_id)
@@ -52,6 +106,26 @@ func (q *Queries) CommitProgramPublication(ctx context.Context, arg CommitProgra
 	return result.RowsAffected()
 }
 
+const deleteProgramPublicationFallback = `-- name: DeleteProgramPublicationFallback :exec
+DELETE FROM invocation_program_publication_fallbacks
+WHERE write_id = ?1
+`
+
+func (q *Queries) DeleteProgramPublicationFallback(ctx context.Context, writeID string) error {
+	_, err := q.db.ExecContext(ctx, deleteProgramPublicationFallback, writeID)
+	return err
+}
+
+const deleteProgramPublicationPages = `-- name: DeleteProgramPublicationPages :exec
+DELETE FROM invocation_program_publication_pages
+WHERE program_id = ?1
+`
+
+func (q *Queries) DeleteProgramPublicationPages(ctx context.Context, programID string) error {
+	_, err := q.db.ExecContext(ctx, deleteProgramPublicationPages, programID)
+	return err
+}
+
 const getProgramPublication = `-- name: GetProgramPublication :one
 SELECT state, intent_json, intent_digest, primary_custody_start, shared_custody_start
 FROM invocation_program_publications
@@ -84,37 +158,69 @@ func (q *Queries) GetProgramPublication(ctx context.Context, arg GetProgramPubli
 	return i, err
 }
 
-const listRecoverableProgramPublications = `-- name: ListRecoverableProgramPublications :many
-SELECT session_id, program_id
-FROM invocation_program_publications
-WHERE state IN (
-    -- codegen:ProgramPublicationState.written:start
-    'staged', 'committed'
-    -- codegen:ProgramPublicationState.written:end
-) AND materialized = 0 AND program_id > ?1
-ORDER BY program_id LIMIT ?2
+const hasPendingFileWrites = `-- name: HasPendingFileWrites :one
+SELECT EXISTS (
+    SELECT 1 FROM invocation_program_publication_fallbacks
+    WHERE (session_id = ?1 OR chat_session_id = ?1)
+      AND write_id != ?2
+)
 `
 
-type ListRecoverableProgramPublicationsParams struct {
-	AfterProgramID string `json:"after_program_id"`
-	PageSize       int64  `json:"page_size"`
+type HasPendingFileWritesParams struct {
+	SessionID    string `json:"session_id"`
+	ExcludeWrite string `json:"exclude_write"`
 }
 
-type ListRecoverableProgramPublicationsRow struct {
-	SessionID string `json:"session_id"`
+func (q *Queries) HasPendingFileWrites(ctx context.Context, arg HasPendingFileWritesParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, hasPendingFileWrites, arg.SessionID, arg.ExcludeWrite)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const insertProgramPublicationPage = `-- name: InsertProgramPublicationPage :exec
+INSERT INTO invocation_program_publication_pages (program_id, page_index, page_json)
+VALUES (?1, ?2, ?3)
+`
+
+type InsertProgramPublicationPageParams struct {
 	ProgramID string `json:"program_id"`
+	PageIndex int64  `json:"page_index"`
+	PageJson  string `json:"page_json"`
 }
 
-func (q *Queries) ListRecoverableProgramPublications(ctx context.Context, arg ListRecoverableProgramPublicationsParams) ([]ListRecoverableProgramPublicationsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listRecoverableProgramPublications, arg.AfterProgramID, arg.PageSize)
+func (q *Queries) InsertProgramPublicationPage(ctx context.Context, arg InsertProgramPublicationPageParams) error {
+	_, err := q.db.ExecContext(ctx, insertProgramPublicationPage, arg.ProgramID, arg.PageIndex, arg.PageJson)
+	return err
+}
+
+const listInterruptedDirectWrites = `-- name: ListInterruptedDirectWrites :many
+SELECT DISTINCT write_id, session_id
+FROM invocation_program_publication_fallbacks
+WHERE program_id IS NULL AND write_id > ?1
+ORDER BY write_id LIMIT ?2
+`
+
+type ListInterruptedDirectWritesParams struct {
+	AfterID   string `json:"after_id"`
+	BatchSize int64  `json:"batch_size"`
+}
+
+type ListInterruptedDirectWritesRow struct {
+	WriteID   string `json:"write_id"`
+	SessionID string `json:"session_id"`
+}
+
+func (q *Queries) ListInterruptedDirectWrites(ctx context.Context, arg ListInterruptedDirectWritesParams) ([]ListInterruptedDirectWritesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listInterruptedDirectWrites, arg.AfterID, arg.BatchSize)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListRecoverableProgramPublicationsRow
+	var items []ListInterruptedDirectWritesRow
 	for rows.Next() {
-		var i ListRecoverableProgramPublicationsRow
-		if err := rows.Scan(&i.SessionID, &i.ProgramID); err != nil {
+		var i ListInterruptedDirectWritesRow
+		if err := rows.Scan(&i.WriteID, &i.SessionID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -128,10 +234,251 @@ func (q *Queries) ListRecoverableProgramPublications(ctx context.Context, arg Li
 	return items, nil
 }
 
+const listPendingCustodyPublications = `-- name: ListPendingCustodyPublications :many
+SELECT program_id, intent_json, intent_digest
+FROM invocation_program_publications
+WHERE state = 'staged' AND (session_id = ?1 OR chat_session_id = ?1)
+  AND program_id != ?2
+`
+
+type ListPendingCustodyPublicationsParams struct {
+	SessionID    string `json:"session_id"`
+	ExcludeWrite string `json:"exclude_write"`
+}
+
+type ListPendingCustodyPublicationsRow struct {
+	ProgramID    string `json:"program_id"`
+	IntentJson   string `json:"intent_json"`
+	IntentDigest string `json:"intent_digest"`
+}
+
+func (q *Queries) ListPendingCustodyPublications(ctx context.Context, arg ListPendingCustodyPublicationsParams) ([]ListPendingCustodyPublicationsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listPendingCustodyPublications, arg.SessionID, arg.ExcludeWrite)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPendingCustodyPublicationsRow
+	for rows.Next() {
+		var i ListPendingCustodyPublicationsRow
+		if err := rows.Scan(&i.ProgramID, &i.IntentJson, &i.IntentDigest); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPendingFileWrites = `-- name: ListPendingFileWrites :many
+SELECT write_id, session_id, fallback_json, fallback_digest
+FROM invocation_program_publication_fallbacks
+WHERE (session_id = ?1 OR chat_session_id = ?1)
+  AND write_id != ?2
+ORDER BY write_id, portion_index
+`
+
+type ListPendingFileWritesParams struct {
+	SessionID    string `json:"session_id"`
+	ExcludeWrite string `json:"exclude_write"`
+}
+
+type ListPendingFileWritesRow struct {
+	WriteID        string `json:"write_id"`
+	SessionID      string `json:"session_id"`
+	FallbackJson   string `json:"fallback_json"`
+	FallbackDigest string `json:"fallback_digest"`
+}
+
+func (q *Queries) ListPendingFileWrites(ctx context.Context, arg ListPendingFileWritesParams) ([]ListPendingFileWritesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listPendingFileWrites, arg.SessionID, arg.ExcludeWrite)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPendingFileWritesRow
+	for rows.Next() {
+		var i ListPendingFileWritesRow
+		if err := rows.Scan(
+			&i.WriteID,
+			&i.SessionID,
+			&i.FallbackJson,
+			&i.FallbackDigest,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProgramPublicationFallbacks = `-- name: ListProgramPublicationFallbacks :many
+SELECT portion_index, fallback_json, fallback_digest
+FROM invocation_program_publication_fallbacks
+WHERE write_id = ?1 AND session_id = ?2
+ORDER BY portion_index
+`
+
+type ListProgramPublicationFallbacksParams struct {
+	WriteID   string `json:"write_id"`
+	SessionID string `json:"session_id"`
+}
+
+type ListProgramPublicationFallbacksRow struct {
+	PortionIndex   int64  `json:"portion_index"`
+	FallbackJson   string `json:"fallback_json"`
+	FallbackDigest string `json:"fallback_digest"`
+}
+
+func (q *Queries) ListProgramPublicationFallbacks(ctx context.Context, arg ListProgramPublicationFallbacksParams) ([]ListProgramPublicationFallbacksRow, error) {
+	rows, err := q.db.QueryContext(ctx, listProgramPublicationFallbacks, arg.WriteID, arg.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListProgramPublicationFallbacksRow
+	for rows.Next() {
+		var i ListProgramPublicationFallbacksRow
+		if err := rows.Scan(&i.PortionIndex, &i.FallbackJson, &i.FallbackDigest); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProgramPublicationPages = `-- name: ListProgramPublicationPages :many
+SELECT page_index, page_json
+FROM invocation_program_publication_pages
+WHERE program_id = ?1
+ORDER BY page_index
+`
+
+type ListProgramPublicationPagesRow struct {
+	PageIndex int64  `json:"page_index"`
+	PageJson  string `json:"page_json"`
+}
+
+func (q *Queries) ListProgramPublicationPages(ctx context.Context, programID string) ([]ListProgramPublicationPagesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listProgramPublicationPages, programID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListProgramPublicationPagesRow
+	for rows.Next() {
+		var i ListProgramPublicationPagesRow
+		if err := rows.Scan(&i.PageIndex, &i.PageJson); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRecoverableProgramPublications = `-- name: ListRecoverableProgramPublications :many
+SELECT p.session_id, p.program_id, p.state
+FROM invocation_program_publications p
+JOIN invocation_programs pr ON pr.id = p.program_id
+WHERE (
+    p.state IN (
+        -- codegen:ProgramPublicationState.written:start
+        'staged', 'committed'
+        -- codegen:ProgramPublicationState.written:end
+    )
+    OR (p.state = 'preparing' AND (
+        pr.state != 'running'
+        OR EXISTS (
+            SELECT 1 FROM invocation_program_publication_fallbacks f WHERE f.program_id = p.program_id
+        )
+    ))
+) AND p.materialized = 0 AND p.damaged_error = '' AND p.program_id > ?1
+ORDER BY p.program_id LIMIT ?2
+`
+
+type ListRecoverableProgramPublicationsParams struct {
+	AfterProgramID string `json:"after_program_id"`
+	PageSize       int64  `json:"page_size"`
+}
+
+type ListRecoverableProgramPublicationsRow struct {
+	SessionID string `json:"session_id"`
+	ProgramID string `json:"program_id"`
+	State     string `json:"state"`
+}
+
+func (q *Queries) ListRecoverableProgramPublications(ctx context.Context, arg ListRecoverableProgramPublicationsParams) ([]ListRecoverableProgramPublicationsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listRecoverableProgramPublications, arg.AfterProgramID, arg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRecoverableProgramPublicationsRow
+	for rows.Next() {
+		var i ListRecoverableProgramPublicationsRow
+		if err := rows.Scan(&i.SessionID, &i.ProgramID, &i.State); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const markProgramPublicationDamaged = `-- name: MarkProgramPublicationDamaged :execrows
+UPDATE invocation_program_publications
+SET damaged_error = ?1
+WHERE program_id = ?2 AND session_id = ?3
+    AND state = 'committed' AND materialized = 0
+`
+
+type MarkProgramPublicationDamagedParams struct {
+	DamagedError string `json:"damaged_error"`
+	ProgramID    string `json:"program_id"`
+	SessionID    string `json:"session_id"`
+}
+
+func (q *Queries) MarkProgramPublicationDamaged(ctx context.Context, arg MarkProgramPublicationDamagedParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, markProgramPublicationDamaged, arg.DamagedError, arg.ProgramID, arg.SessionID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const markProgramPublicationMaterialized = `-- name: MarkProgramPublicationMaterialized :execrows
 UPDATE invocation_program_publications
 SET materialized = 1
-WHERE program_id = ?1 AND session_id = ?2 AND state = 'committed'
+WHERE program_id = ?1 AND session_id = ?2
+    AND state = 'committed' AND damaged_error = ''
 `
 
 type MarkProgramPublicationMaterializedParams struct {

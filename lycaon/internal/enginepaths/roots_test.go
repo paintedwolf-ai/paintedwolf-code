@@ -33,7 +33,7 @@ func TestSessionCheckpointDirLayout(t *testing.T) {
 		t.Fatalf("checkpoint root = %q", root)
 	}
 	project := ProjectCheckpointDir(root, "/Users/me/repo")
-	if want := filepath.Join(root, ProjectKey("/Users/me/repo")); project != want {
+	if want := filepath.Join(root, SavedRootKey("/Users/me/repo")); project != want {
 		t.Fatalf("project checkpoint dir = %q want %q", project, want)
 	}
 	// Checkpoint manifests restore paths relative to their source root.

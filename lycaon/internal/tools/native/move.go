@@ -7,12 +7,15 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // MoveTool moves files through the reviewed write capabilities.
@@ -79,6 +82,9 @@ func (t *MoveTool) Move(ctx context.Context, in MoveInput, tctx tools.ToolContex
 			}
 		}
 		if crossRoot && !canRenameOutsideFile(tctx, srcResolved.Abs, dstResolved.Abs) {
+			if err := checkCopiedMove(ctx, tctx, srcResolved, dstResolved); err != nil {
+				return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, err)
+			}
 			// The copy operation stages and reviews the destination before publication.
 			// Remove the source only after that publication succeeds.
 			copyOperation, err := (&CopyTool{Boundary: t.Boundary}).Begin(CopyInput{
@@ -100,7 +106,7 @@ func (t *MoveTool) Move(ctx context.Context, in MoveInput, tctx tools.ToolContex
 				continue
 			}
 			if _, err := (&DeleteTool{Boundary: t.Boundary}).Delete(ctx, DeleteInput{
-				Memory: in.Memory, Paths: []string{pair.From}, Recursive: in.Directories,
+				Memory: in.Memory, Paths: []string{pair.From}, Recursive: in.Directories, movedTo: dstResolved.Abs,
 			}, tctx); err != nil {
 				result.DestinationCopied = append(result.DestinationCopied, FilePair{From: fromSlash, To: toSlash})
 				return result, fmt.Errorf("move %s -> %s after copy: %w", pair.From, pair.To, err)
@@ -111,12 +117,12 @@ func (t *MoveTool) Move(ctx context.Context, in MoveInput, tctx tools.ToolContex
 		var summary deleteTreeSummary
 		srcInfo, err := os.Lstat(srcResolved.Abs)
 		if err != nil {
-			return result, err
+			return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, err)
 		}
 		if srcInfo.IsDir() {
 			dstInfo, statErr := os.Lstat(dstResolved.Abs)
 			if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
-				return result, statErr
+				return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, statErr)
 			}
 			if statErr == nil && dstInfo.IsDir() {
 				summary, err = inspectDeleteTree(ctx, t.Boundary, tctx, dstResolved, prof, in.Memory, false)
@@ -129,13 +135,33 @@ func (t *MoveTool) Move(ctx context.Context, in MoveInput, tctx tools.ToolContex
 		if in.NoClobber {
 			destination.noReplace = true
 		}
-		if err := renameAgentEntry(ctx, tctx, resolvedMutationTarget(srcResolved), destination, summary, in.Memory); err != nil {
+		if err := moveAgentEntry(ctx, tctx, resolvedMutationTarget(srcResolved), destination, srcInfo.IsDir(), summary, in.Memory); err != nil {
 			return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, err)
 		}
 		result.Moved = append(result.Moved, FilePair{From: fromSlash, To: toSlash})
 		afterSuccessfulMutationLocations(ctx, tctx, resolvedMutationLocation(srcResolved), resolvedMutationLocation(dstResolved))
 	}
 	return result, nil
+}
+
+// moveAgentEntry renames a file or folder, and reports what became of it.
+func moveAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to mutationTarget, folder bool, summary deleteTreeSummary, memory *toolcontract.ProgramMemory) error {
+	change := evidence.FileChange{Kind: evidence.FileMoved, Path: to.Abs, From: []string{from.Abs}, Folder: folder}
+	recordOrigins, err := evidence.BeginFileChanges(ctx, change)
+	if err != nil {
+		return err
+	}
+	done, err := renameAgentEntry(ctx, tctx, from, to, summary, memory)
+	switch {
+	case done.moved == fseffect.Made:
+		recordOrigins(change)
+	case done.moved == fseffect.PerhapsMade:
+		change.Kind = evidence.FileJoined
+		recordOrigins(change)
+	case done.displaced == fseffect.Made:
+		recordOrigins(evidence.FileChange{Kind: evidence.FileRemoved, Path: to.Abs, Folder: folder})
+	}
+	return err
 }
 
 // moveSource resolves a file source, or with directories a directory entry
@@ -158,6 +184,18 @@ func (t *MoveTool) moveSource(ctx context.Context, tctx tools.ToolContext, from 
 		return entry, nil
 	}
 	return resolved, nil
+}
+
+// checkCopiedMove refuses a move that copies before it could overwrite unsaved text.
+func checkCopiedMove(ctx context.Context, tc tools.ToolContext, from, to projectpaths.Resolved) error {
+	if tc.Source.SourceMutations == nil {
+		return nil
+	}
+	record, _, recorded := agentCommitInputs(tc, agentMutation{Op: api.SourceChangeOpRename, AbsPath: to.Abs, FromAbsPath: from.Abs})
+	if !recorded {
+		return nil
+	}
+	return tc.Source.SourceMutations.CheckMove(ctx, record, to.Root.Path)
 }
 
 // Only a rename on one physical history branch can keep the original file ID.

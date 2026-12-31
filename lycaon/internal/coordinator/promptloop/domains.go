@@ -48,12 +48,11 @@ type WorkerToolAffordances struct {
 }
 
 type ContextDeps struct {
-	Limits                func(context.Context, *api.Session) settings.SessionLimits
+	Limits                func(context.Context, *api.Session) (settings.SessionLimits, error)
 	Tools                 tools.ToolRegistry
-	RootSessionID         func(ctx context.Context, sessionID string) string
 	ResolveEffectiveMode  func(ctx context.Context, sessionID string) (store.RootAuthority, error)
 	ActivateAgentWorkflow func(ctx context.Context, sessionID string) error
-	RefreshRoundMachine   func(context.Context, *api.Session, string) inject.Machine
+	RefreshRoundMachine   func(context.Context, *api.Session, string) (inject.Machine, error)
 	Policy                toolpolicy.Engine
 	BuildMessages         func(ctx context.Context, sess *api.Session, history []api.Message, frame *inject.CoordinatorTurnFrame) ([]api.Message, error)
 	ImplementSessionState func(ctx context.Context, sess *api.Session) surface.ImplementSessionState
@@ -71,9 +70,10 @@ type ContextDeps struct {
 	// WorkerAffordances derives transient worker-control tools and observed
 	// worker round ordinals from the coordinator session's current workers.
 	WorkerAffordances func(ctx context.Context, sess *api.Session, history []api.Message) WorkerToolAffordances
-	ProjectRootCount  func(ctx context.Context, sess *api.Session) int
-	// HostFacts resolves the session facts every request Reader derives from.
-	HostFacts func(ctx context.Context, sess *api.Session) (prompts.HostFacts, error)
+	ProjectRootCount  func(ctx context.Context, sess *api.Session) (int, error)
+	// HostFacts resolves the session facts every request Reader derives from,
+	// for a reader under profileID.
+	HostFacts func(ctx context.Context, sess *api.Session, profileID string) (prompts.HostFacts, error)
 
 	CompletionCues       *completioncue.Tracker
 	CompletionCueRules   func(context.Context, string) *oar.RuleSet
@@ -97,7 +97,7 @@ type ContextSurfaceDeps struct {
 	WebSearchEnabled                func() bool
 	CoordinatorFrame                inject.CoordinatorTurnFrameSource
 	CoordinatorPostureRules         func(ctx context.Context, sess *api.Session) ([]string, error)
-	OverlayRootPaths                func(ctx context.Context, sess *api.Session) []string
+	OverlayRootPaths                func(ctx context.Context, sess *api.Session) ([]string, error)
 	MCPAlwaysLoad                   func(context.Context, *api.Session) map[string]bool
 	SetPromptTurnSurface            func(sessionID, surfaceID string)
 	ToolObserved                    func(ctx context.Context, sess *api.Session, toolCtx tools.ToolContext, tool string)
@@ -112,7 +112,7 @@ type ModelDeps struct {
 	LLM                              modelcall.LLMClient
 	LLMService                       *llm.Service
 	Cost                             cost.CostTracker
-	CompactionConfig                 func(ctx context.Context, sess *api.Session) compaction.CompactionConfig
+	CompactionConfig                 func(ctx context.Context, sess *api.Session) (compaction.CompactionConfig, error)
 	RecordCompactionTokenObservation func(sessionID, providerID, model string, reportedPromptTokens, transcriptEstimate int)
 	CompactAfterContextOverflow      func(ctx context.Context, sess *api.Session, history []api.Message, reportedWindow int) ([]api.Message, error)
 	SessionAreasFor                  func(ctx context.Context, sessionID string) projectroot.SessionAreas
@@ -137,7 +137,7 @@ type ToolsDeps struct {
 	HeldCalls                   HeldCallRunner
 	HeldCallBudget              time.Duration
 	CommitProgramObservation    func(ctx context.Context, sessionID, tool string, receipt *api.CommandProgramReceipt, content string, check evidence.DeliveryCheck) (string, error)
-	CommitEvidenceToolResult    func(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, content, artifactID string, check evidence.DeliveryCheck) (handle string, patchedContent string, err error)
+	CommitEvidenceToolResult    func(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, output evidence.ToolOutput, artifactID string, check evidence.DeliveryCheck) (handle string, patchedContent string, err error)
 	RecordSourceRunEvidence     func(ctx context.Context, sessionID string, sess *api.Session, toolName string, run tools.SourceRunCapture)
 	// PolicyCode resolves a code carried by identifier against the policy rows
 	// of the session's catalog, including pack and project rows. Required.
@@ -173,7 +173,7 @@ type CloseoutTrackingDeps struct {
 	RenderRepairKick                    func(ctx context.Context, reader prompts.Reader, kickID string, data map[string]any) (string, error)
 	RenderHostKick                      func(ctx context.Context, reader prompts.Reader, kickID string, data map[string]any) (string, error)
 	BeginCloseoutIntent                 func(ctx context.Context, sessionID string)
-	RecordGroundingFriction             func(ctx context.Context, sessionID string) guidance.GroundingFriction
+	RecordGroundingFriction             func(ctx context.Context, sessionID string) (guidance.GroundingFriction, error)
 	NoteCloseoutGroundingReject         func(ctx context.Context, sessionID, code, offenderKey string, draft guidance.CloseoutDraft, unread []jsonshape.Issue) (attempt int, prevKey string)
 	ResumeCloseoutWork                  func(ctx context.Context, sessionID string)
 	ClearCloseoutStall                  func(ctx context.Context, sessionID string)
@@ -219,8 +219,8 @@ type NudgesDeps struct {
 }
 
 type ControlDeps struct {
-	HumanApprovalAwaiting       func(ctx context.Context, sessionID string) bool
-	HostObligationHeld          func(ctx context.Context, sessionID string) bool
+	HumanApprovalAwaiting       func(ctx context.Context, sessionID string) (bool, error)
+	HostObligationHeld          func(ctx context.Context, sessionID string) (bool, error)
 	ParkBlockedLiveCommands     func(ctx context.Context, sessionID string) bool
 	AssertRunnable              func(ctx context.Context, sessionID string) error
 	WorkerGracefulCancelPending func(ctx context.Context, sess *api.Session) (reason string, pending bool, err error)
@@ -228,6 +228,9 @@ type ControlDeps struct {
 }
 
 type InboxDeps struct {
+	// TakeDecisions delivers what a person answered or decided about a call
+	// whose result is already recorded.
+	TakeDecisions      func(ctx context.Context, sessionID string) ([]api.Message, error)
 	TakePolicyFeedback func(context.Context, string) ([]api.Message, error)
 	TakeUserSend       func(ctx context.Context, sessionID string) ([]api.Message, error)
 	TakePhaseGuidance  func(ctx context.Context, sessionID string) ([]api.Message, error)

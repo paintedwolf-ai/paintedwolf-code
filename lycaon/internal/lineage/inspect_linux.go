@@ -228,6 +228,15 @@ func inspectLoopbackPeer(p procFS, selfPID int, local, remote netip.AddrPort, ha
 	return overallBestPID, overallBestHandle, true
 }
 
+// openDescriptors reports the host's refusal to list a process's descriptors.
+func openDescriptors(pid int) error {
+	dir, err := os.Open(filepath.Join(hostProc.root, strconv.Itoa(pid), "fd"))
+	if err != nil {
+		return err
+	}
+	return dir.Close()
+}
+
 // forEachFD visits a process's descriptors. A process the host may not
 // inspect, or one that exits mid-walk, contributes nothing.
 func (p procFS) forEachFD(pid int, visit func(fd, target string)) {

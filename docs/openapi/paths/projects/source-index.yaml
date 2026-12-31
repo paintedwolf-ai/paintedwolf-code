@@ -7,12 +7,12 @@ paths:
       x-person-action: none
       summary: Resolve declarations for an identifier
       description: |
-        Narrows whole-word search hits in the active root to files that
-        declare the exact identifier (AST confirmation). Mentions that are
-        not declarations never appear as candidates. One candidate jumps;
-        several are ranked for a picker; zero is a successful empty list so
-        the client can open prefilled search. Caps set truncated. Languages
-        without a grammar return an empty list with 200 — never an error.
+        Answers with the declaration that the name at a place refers to, by the
+        scopes, imports and types of its language. When the source does not
+        decide it, the candidates are the declarations with exactly that name,
+        nearest first. One candidate jumps; several are for a picker; zero is a
+        successful empty list. Caps set truncated. Languages without a grammar
+        return an empty list with 200 — never an error.
       parameters:
       - $ref: ../../components/parameters.yaml#/components/parameters/ProjectId
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceSessionIdQuery

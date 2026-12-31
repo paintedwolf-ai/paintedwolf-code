@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
@@ -258,8 +259,8 @@ func TestReproducedSourcePostTurnEndToEnd(t *testing.T) {
 		if len(reqs) != 5 {
 			t.Fatalf("LLM requests after turn 3 = %d, want 5", len(reqs))
 		}
-		if turn3Delivered := extractPolicyFeedbackByCode(t, reqs[4].Messages, reproducedSourceRuleID); len(turn3Delivered) != 0 {
-			t.Fatalf("turn 3 request nudges = %d, want 0 (retired after turn 2 final answer)", len(turn3Delivered))
+		if turn3Delivered := extractPolicyFeedbackByCode(t, reqs[4].Messages, reproducedSourceRuleID); len(turn3Delivered) != 1 {
+			t.Fatalf("turn 3 request nudges = %d, want the one that turn 2 carried", len(turn3Delivered))
 		}
 	})
 
@@ -276,7 +277,7 @@ func TestReproducedSourcePostTurnEndToEnd(t *testing.T) {
 		})
 		testutil.FailErr(t, "spawn worker session", err)
 
-		_, _, err = fix.store.Evidence.CommitEvidenceToolResult(t.Context(), workerSess.ID, fix.rootDir, "read", map[string]any{"path": "service.go"}, source40)
+		_, _, err = fix.store.Evidence.CommitEvidenceToolOutput(t.Context(), workerSess.ID, fix.rootDir, "read", map[string]any{"path": "service.go"}, evidence.ToolOutput{Body: source40}, "", nil)
 		testutil.FailErr(t, "commit worker read evidence", err)
 
 		reject, blocked := fix.mgr.Coordinator.Guards.AfterTurn(t.Context(), workerSess, pastedAnswer, true)

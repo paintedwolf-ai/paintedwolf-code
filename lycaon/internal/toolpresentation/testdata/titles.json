@@ -12,7 +12,14 @@
     "args": {
       "handle": "id"
     },
-    "title": "Command process"
+    "title": ""
+  },
+  {
+    "tool": "command",
+    "args": {
+      "command": "kill job-1"
+    },
+    "title": "kill job-1"
   },
   {
     "tool": "terminal_send",

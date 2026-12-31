@@ -1,0 +1,11 @@
+# GitRefKind: ref kind of rows in the git_refs record relation.
+name: GitRefKind
+go_package: lycaon/internal/gitrelations
+go_untyped: true
+go_const_prefix: RefKind
+description: Kind of Git reference projected in the git_refs record relation.
+values:
+  - id: head
+  - id: branch
+  - id: remote
+  - id: tag

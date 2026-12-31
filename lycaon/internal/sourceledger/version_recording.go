@@ -57,7 +57,11 @@ func (s *Store) insertVersion(ctx context.Context, q *db.Queries, spec versionSp
 		if spec.Size > sourceblob.MaxRevisionContentBytes {
 			captureReason = "content_too_large"
 		}
-		if s.contentWithheld(ctx, spec.ProjectID, spec.RootID, spec.Path) {
+		withheld, err := s.contentWithheld(ctx, spec.ProjectID, spec.RootID, spec.Path)
+		if err != nil {
+			return "", err
+		}
+		if withheld {
 			break
 		}
 		if spec.Object != nil {

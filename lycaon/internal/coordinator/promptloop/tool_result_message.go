@@ -7,7 +7,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/policycode"
+	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
@@ -32,10 +34,11 @@ import (
 type toolPresentation struct {
 	note   string
 	source string
+	mcp    *evidence.MCPContent
 }
 
 func (run toolInvocation) presentation(origin api.MessageOrigin, tool string) toolPresentation {
-	view := toolPresentation{note: run.facts.HostNote}
+	view := toolPresentation{note: run.facts.HostNote, mcp: run.captures.mcpEvidence}
 	if origin.IsExternallyAuthored() {
 		view.source = retrievalSourceLabel(tool, run.captures.retrievedFrom)
 	}
@@ -73,15 +76,11 @@ func (l *toolInvocations) composeToolResultMessage(
 		result.ToolCallID = call.ID
 		result.AssistantMessageID = strings.TrimSpace(assistantMessageID)
 		result.ToolArgs = call.Args
-		rootSessionID := ""
-		if l.Context.Deps.RootSessionID != nil {
-			rootSessionID = l.Context.Deps.RootSessionID(ctx, sessionID)
-		}
 		projectID := ""
 		if sess != nil {
 			projectID = sess.ProjectID
 		}
-		run.content = applyToolResultSidecars(ctx, l.Deps.VisualStore, l.Deps.DesignateProjectCover, projectID, rootSessionID, sessionID, call.Name, run.content, result, run.captures)
+		run.content = applyToolResultSidecars(ctx, l.Deps.VisualStore, l.Deps.DesignateProjectCover, projectID, sessiontree.Root(sess), sessionID, call.Name, run.content, result, run.captures)
 	}
 	content := run.content
 	if result != nil {

@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
@@ -43,6 +44,21 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 		if errors.As(err, &limit) {
 			data["database_limit_seconds"] = int64(limit.Time / time.Second)
 			data["database_limit_instructions"] = limit.Instructions
+		}
+		var large *relation.TooLarge
+		if errors.As(err, &large) {
+			data["database_calls_needed"] = large.Calls
+			data["database_calls_limit"] = large.Limit
+			if large.Within != "" {
+				data["database_narrower_path"] = large.Within
+			}
+		}
+	}
+	if reason == shell.Filling {
+		var filling *relation.Filling
+		if errors.As(err, &filling) {
+			data["database_files_read"] = filling.Read
+			data["database_files_total"] = filling.Total
 		}
 	}
 	code := policycode.CommandDatabaseStateUnverified
@@ -84,6 +100,12 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 			if denied.Scope != "" {
 				data["records_scope"] = denied.Scope
 			}
+			switch denied.Reason {
+			case recordrelations.OnlyCoordinatorRows:
+				data["records_only_coordinator"] = true
+			case recordrelations.OnlyReviewerRows:
+				data["records_only_reviewer"] = true
+			}
 		}
 		code = policycode.CommandRecordsNotAvailable
 	case shell.RecordsCopyRefused:
@@ -105,11 +127,16 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 			// Other tools raise the same codes, so the text asks who did.
 			data["database_query"] = true
 		}
+	case shell.BudgetExceeded:
+		if limit, ok := errors.AsType[*recordrelations.WorkLimitError](err); ok && len(limit.NarrowBy) > 0 {
+			data["database_limit_relation"] = string(limit.Relation)
+			data["database_limit_filters"] = limit.NarrowBy
+		}
 	case shell.ReadOnly, shell.Unsupported, shell.Syntax, shell.UnknownObject,
 		shell.AttachRefused, shell.Recovery, shell.Stale, shell.Admission,
 		shell.Execution, shell.UncommittedTransaction, shell.Uncertain, shell.Unreadable,
-		shell.Busy, shell.SourceChanged, shell.Interrupted, shell.BudgetExceeded,
-		shell.AlreadyPublished:
+		shell.Busy, shell.SourceChanged, shell.Interrupted,
+		shell.Filling, shell.AlreadyPublished:
 		// Handled by CommandDatabaseStopped or CommandDatabaseStateUnverified above.
 	}
 	return &toolrejection.ToolReject{Code: code, Data: data, NoFallback: true}

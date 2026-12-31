@@ -326,7 +326,7 @@ var workerViews = []invariants.Invariant{{
 						}
 						if named, ok := pkg.Info.TypeOf(lit).(*types.Named); ok && named.Obj() != nil && named.Obj().Pkg() != nil &&
 							named.Obj().Pkg().Path() == factPkg && named.Obj().Name() == "ResultFacts" {
-							r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Rel+":"+fn.Name.Name}, "constructs workerstate.ResultFacts outside workerops.Reader.resultFactsForRound")
+							r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Rel + ":" + fn.Name.Name}, "constructs workerstate.ResultFacts outside workerops.Reader.resultFactsForRound")
 						}
 						return true
 					})
@@ -366,7 +366,7 @@ var workerViews = []invariants.Invariant{{
 						}
 						if named, ok := pkg.Info.TypeOf(lit).(*types.Named); ok && named.Obj() != nil && named.Obj().Pkg() != nil &&
 							named.Obj().Pkg().Path() == filesPkg && named.Obj().Name() == "ResultFiles" {
-							r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Rel+":"+fn.Name.Name}, "constructs overlayplan.ResultFiles outside worker.MergeService.ResultFiles")
+							r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Rel + ":" + fn.Name.Name}, "constructs overlayplan.ResultFiles outside worker.MergeService.ResultFiles")
 						}
 						return true
 					})

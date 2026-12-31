@@ -14,6 +14,7 @@ import (
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -30,19 +31,23 @@ func (m *Service) BuildSourceContext(ctx context.Context, sess *api.Session, pro
 	if err := m.profiles.CheckProjectCatalog(ctx, sess); err != nil {
 		return tools.ToolContext{}, err
 	}
+	access, err := m.profiles.ResolveToolAccess(ctx, sess)
+	if err != nil {
+		return tools.ToolContext{}, err
+	}
 	tctx := tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: "",
 		SessionID: "",
 		Agent:     profileID}, Source: tools.InvocationSource{ActiveRootID: "",
-		SourceWorkspaceKind: api.SourceWorkspaceKindProject}, Turn: tools.InvocationTurn{ToolAccess: m.profiles.ResolveToolAccess(ctx, sess)},
+		SourceWorkspaceKind: api.SourceWorkspaceKindProject}, Turn: tools.InvocationTurn{ToolAccess: access},
 	}
 	if sess != nil {
 		tctx.Identity.SessionID = sess.ID
 		tctx.Identity.ParentSessionID = sess.ParentSessionID
-		if m != nil && (m.sessionStore != nil && m.transcriptStore != nil) {
-			tctx.Identity.RootSessionID = sessiontree.RootID(ctx, m.sessionStore, sess.ID)
-		}
-		if tctx.Identity.RootSessionID == "" {
-			tctx.Identity.RootSessionID = sess.ID
+		if sess.ID != "" || sess.IsWorkerChild() {
+			tctx.Identity.RootSessionID, err = sessiontree.RequireRoot(sess)
+			if err != nil {
+				return tools.ToolContext{}, err
+			}
 		}
 		tctx.Identity.ProjectID = sess.ProjectID
 		tctx.Source.ActiveRootID = sess.WorkspaceRootID
@@ -109,8 +114,16 @@ func (m *Service) BuildSourceContext(ctx context.Context, sess *api.Session, pro
 }
 func (m *Service) bindExecutionContext(ctx context.Context, sess *api.Session, profileID string, machine inject.Machine, tctx tools.ToolContext) (tools.ToolContext, error) {
 	if m != nil {
-		tctx.Host.MaxToolSpillBytes = m.limits.Effective(ctx, sess).MaxToolSpillBytes
-		tctx.Host.ModelContextWindow = m.limits.Compaction(ctx, sess).ModelContextWindow
+		limits, err := m.limits.Effective(ctx, sess)
+		if err != nil {
+			return tools.ToolContext{}, err
+		}
+		tctx.Host.MaxToolSpillBytes = limits.MaxToolSpillBytes
+		cfg, err := m.limits.Compaction(ctx, sess)
+		if err != nil {
+			return tools.ToolContext{}, err
+		}
+		tctx.Host.ModelContextWindow = cfg.ModelContextWindow
 		tctx.Source.MutationRecorder = m.captures
 		tctx.Source.SourceLedger = m.SourceLedger
 		tctx.Source.OutsideReads = m.outsideReads
@@ -170,7 +183,7 @@ func (m *Service) recordBinding(sess *api.Session) func(context.Context, *tools.
 }
 
 // bindWorkerSubtree populates authoritative descendant worker and child session
-// identities for non-worker sessions from the worker ledger.
+// identities for non-worker sessions from the worker records.
 func (m *Service) bindWorkerSubtree(ctx context.Context, sess *api.Session, tctx *tools.ToolContext) error {
 	if m == nil || m.workers == nil || sess == nil || sess.IsWorkerChild() || strings.TrimSpace(sess.ID) == "" {
 		return nil
@@ -181,19 +194,16 @@ func (m *Service) bindWorkerSubtree(ctx context.Context, sess *api.Session, tctx
 	for len(queue) > 0 {
 		parentID := queue[0]
 		queue = queue[1:]
-		tasks, err := m.workers.ListBySession(ctx, sess.ProjectID, parentID)
+		workers, err := m.workers.Workers(ctx, workerrecords.Actor{SessionID: parentID, Role: workerrecords.RoleCoordinator, PrincipalID: parentID})
 		if err != nil {
 			return err
 		}
-		for _, task := range tasks {
-			wid := strings.TrimSpace(task.WorkerRecordID)
-			csid := strings.TrimSpace(task.ChildSessionID)
-			if wid != "" {
-				if children == nil {
-					children = map[string]string{}
-				}
-				children[wid] = csid
+		for _, worker := range workers {
+			if children == nil {
+				children = map[string]string{}
 			}
+			csid := worker.ChildSessionID
+			children[worker.ID] = csid
 			if csid != "" && !visited[csid] {
 				visited[csid] = true
 				queue = append(queue, csid)

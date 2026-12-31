@@ -7,7 +7,6 @@ import (
 	"maps"
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -16,85 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
-
-// sessionOutputResources is session output-lifetime accounting: retained
-// state and codec memory beside a spill quota from the catalog.
-type sessionOutputResources struct {
-	*toolcontract.ProgramMemory
-	mu           sync.Mutex
-	spill, limit int64
-}
-
-func (s *sessionOutputResources) ReserveProgramState(ctx context.Context, n int64) (func(), error) {
-	release, err := s.ProgramMemory.ReserveProgramState(ctx, n)
-	var limit *toolcontract.ProgramMemoryLimitError
-	if errors.As(err, &limit) {
-		return nil, &toolcontract.ProgramMemoryLimitError{LimitID: toolcontract.MemoryAccountLimitID(toolcontract.MemoryAccountSessionState), Maximum: limit.Maximum, Observed: limit.Observed}
-	}
-	return release, err
-}
-
-func (s *sessionOutputResources) ReserveSpill(ctx context.Context, n int64) (func(), error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if n < 0 || n > s.limit-s.spill {
-		return nil, &toolcontract.ProgramMemoryLimitError{LimitID: toolcontract.MemoryAccountLimitID(toolcontract.MemoryAccountSessionSpill), Maximum: s.limit, Observed: s.spill + n}
-	}
-	s.spill += n
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			s.mu.Lock()
-			s.spill -= n
-			s.mu.Unlock()
-		})
-	}, nil
-}
-
-// sessionResources is one session's output-lifetime account; sessions never
-// share a quota, so one session's retained output cannot starve another.
-func (r *ProgramRuntime) sessionResources(sessionID string) *sessionOutputResources {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.sessionResourcesLocked(sessionID)
-}
-
-func (r *ProgramRuntime) sessionResourcesLocked(sessionID string) *sessionOutputResources {
-	if resources, ok := r.resources[sessionID]; ok {
-		return resources
-	}
-	if r.resources == nil {
-		r.resources = map[string]*sessionOutputResources{}
-	}
-	resources := newSessionOutputResources()
-	r.resources[sessionID] = resources
-	return resources
-}
-
-// newSessionOutputResources sizes a session's output account from the
-// catalog's session memory limits. A catalog without them admits nothing.
-func newSessionOutputResources() *sessionOutputResources {
-	resources := &sessionOutputResources{}
-	limits, err := toolcontract.CatalogProgramMemoryLimits()
-	catalog, catalogErr := toolcontract.ReadOnlyLanguageV1()
-	if err != nil || catalogErr != nil {
-		return resources
-	}
-	accounts := toolcontract.MemoryAccountLimits(catalog.Language.Limits)
-	spill, state := accounts[toolcontract.MemoryAccountSessionSpill], accounts[toolcontract.MemoryAccountSessionState]
-	resources.limit = spill.Maximum
-	// A spill read's decoder scratch, its screening window and one program's
-	// working storage can be held at once by the session's output lifetime.
-	limits.Working *= 3
-	// Durable output handles outlive one program, so they charge the session
-	// state account rather than the settled program's.
-	limits.State = state.Maximum
-	resources.ProgramMemory, _ = toolcontract.NewProgramMemory(limits)
-	return resources
-}
 
 // Session commands need live jobs or program state to run. The same tables
 // supply their names at startup and bind their implementations at entry.
@@ -175,7 +95,7 @@ func (f jobBuiltin) Invoke(ctx context.Context, request commandprogram.Operation
 	return f(ctx, request, streams)
 }
 
-type hostedBody func(context.Context, commandprogram.Streams) (toolcontract.ProducerResult, error)
+type hostedBody func(context.Context, tools.ToolContext, commandprogram.Streams) (toolcontract.ProducerResult, error)
 
 // preparedHostBuiltin binds inputs before the host records an owner start.
 func preparedHostBuiltin(spec toolcontract.CommandSpecification, prepare func(commandprogram.OperationRequest, commandprogram.BoundArgv) (hostedBody, error)) NativeOperation {
@@ -188,9 +108,7 @@ func preparedHostBuiltin(spec toolcontract.CommandSpecification, prepare func(co
 		if err != nil {
 			return NativePrepared{}, err
 		}
-		return NativePrepared{Review: bound.Review(spec.Name), Invoke: func(ctx context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-			return body(ctx, streams)
-		}}, nil
+		return NativePrepared{Review: bound.Review(spec.Name), Invoke: body}, nil
 	}}
 }
 
@@ -229,11 +147,15 @@ func listJobsBuiltin(jobs *SessionJobs, spec toolcontract.CommandSpecification) 
 		showCmd := len(bound.Options("-l")) > 0
 		var out strings.Builder
 		for _, job := range statuses {
-			if showCmd && job.CommandLine != "" {
-				fmt.Fprintf(&out, "[%d] %d running %s\n", jobs.Number(job.Handle), jobs.publicID(job.Handle), job.CommandLine)
+			if job.Number > 0 && job.PublicID > 0 {
+				fmt.Fprintf(&out, "[%d] %d running", job.Number, job.PublicID)
 			} else {
-				fmt.Fprintf(&out, "[%d] %d running\n", jobs.Number(job.Handle), jobs.publicID(job.Handle))
+				fmt.Fprintf(&out, "%s running", job.Handle)
 			}
+			if showCmd && job.CommandLine != "" {
+				fmt.Fprintf(&out, " %s", job.CommandLine)
+			}
+			out.WriteByte('\n')
 		}
 		if _, err := fmt.Fprint(nonNilWriter(streams.Output), out.String()); err != nil {
 			return readFailure(err), err
@@ -246,20 +168,16 @@ func waitBuiltin(jobs *SessionJobs) commandprogram.OperationDispatcher {
 	return jobBuiltin(func(ctx context.Context, request commandprogram.OperationRequest, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
 		handles := request.Argv.Values()[1:]
 		named := len(handles) > 0
-		if !named {
-			var err error
-			handles, err = jobs.Unwaited(ctx)
-			if err != nil {
-				return ownerFailure(err), err
+		exact := jobs.UnjoinedFromCall(ctx)
+		if named {
+			exact = make([]string, len(handles))
+			for i, reference := range handles {
+				handle, err := jobs.Resolve(reference)
+				if err != nil {
+					return ownerFailure(err), err
+				}
+				exact[i] = handle
 			}
-		}
-		exact := make([]string, len(handles))
-		for i, reference := range handles {
-			handle, err := jobs.Resolve(reference)
-			if err != nil {
-				return ownerFailure(err), err
-			}
-			exact[i] = handle
 		}
 		last := readResult(0)
 		for _, handle := range exact {
@@ -298,7 +216,7 @@ func killOperation(jobs *SessionJobs, spec toolcontract.CommandSpecification) Na
 		if _, _, ok := jobSignal(signal); !ok {
 			return nil, refuseSignal(spec.Name, spec.Argv, signal)
 		}
-		return func(ctx context.Context, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
+		return func(ctx context.Context, _ tools.ToolContext, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
 			for _, handle := range targets {
 				if err := jobs.Signal(ctx, handle, signal); err != nil {
 					if reject := toolrejection.AsToolReject(err); reject != nil && reject.Data != nil {

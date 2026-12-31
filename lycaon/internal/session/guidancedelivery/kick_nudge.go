@@ -406,7 +406,10 @@ func (m *Service) closureState(ctx context.Context, sessionID string) (open int,
 	if m == nil || m.progress == nil {
 		return 0, false
 	}
-	root := sessiontree.RootID(ctx, m.sessionStore, sessionID)
+	root, err := sessiontree.RootOf(ctx, m.sessionStore, sessionID)
+	if err != nil {
+		return 0, false
+	}
 	if _, armed = m.closure.Baseline(root); !armed {
 		return 0, false
 	}
@@ -472,9 +475,11 @@ func (m *Service) GateObligations(ctx context.Context, sessionID string, frame i
 	}
 	fb := m.gateFeedback
 	if m.workflows != nil && m.workflows.Policy != nil {
-		if manifest, ok := m.workflows.Policy.ActiveManifest(ctx, sessionID); ok {
-			fb = fb.WithWorkflowArchive(manifest.Archive)
+		manifest, err := m.workflows.Policy.ActiveManifest(ctx, sessionID)
+		if err != nil {
+			return nil, err
 		}
+		fb = fb.WithWorkflowArchive(manifest.Archive)
 	}
 	runCtx := frame.RunContext
 	leaves := unsatisfiedFrameGateLeaves(frame)

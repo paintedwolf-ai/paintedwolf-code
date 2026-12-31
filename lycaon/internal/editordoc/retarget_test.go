@@ -1,7 +1,6 @@
 package editordoc
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -82,29 +81,25 @@ func TestFolderRetargetHandlesNonASCIIAndEdgeSpacesInImmediateAndRecoveredPaths(
 				ids[rel] = doc.ID
 			}
 
-			opID := uuid.NewString()
-			intentID, err := service.PrepareRetarget(t.Context(), p, projectsource.SourceRenamePlan{
-				OperationID: opID, RootID: rootID, From: tc.fromDir, To: tc.toDir,
-			})
-			testutil.FailErr(t, "prepare retarget", err)
-
-			mutations := projectsource.NewSourceMutationService(sqlDB, nil)
-			_, err = mutations.Rename(t.Context(), opID, p, projectsource.SourceRenameRequest{
+			mutations := projectsource.NewSourceMutationService(sqlDB, ledger)
+			if tc.recovered {
+				_, err := sqlDB.ExecContext(t.Context(), `CREATE TRIGGER stop_move BEFORE UPDATE OF path ON editor_documents BEGIN SELECT RAISE(ABORT,'stopped'); END`)
+				testutil.FailErr(t, "stop document updates", err)
+			}
+			_, err := mutations.Rename(t.Context(), uuid.NewString(), p, projectsource.SourceRenameRequest{
 				RootID: rootID, From: tc.fromDir, To: tc.toDir,
 			})
-			testutil.FailErr(t, "rename directory", err)
-
-			var reader *Service
 			if tc.recovered {
-				ledger2 := sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})
-				recovered := New(NewStore(sqlDB), ledger2, ledger2.History, fixedRoots{p: p}, documentcore.New)
-				closeServiceAtCleanup(t, recovered)
-				testutil.FailErr(t, "recover retarget", recovered.Recover(t.Context()))
-				reader = recovered
-			} else {
-				testutil.FailErr(t, "reconcile retarget", service.ReconcileRetarget(t.Context(), intentID))
-				reader = service
+				if err == nil {
+					t.Fatal("rename succeeded while document updates were blocked")
+				}
+				_, err = os.Stat(filepath.Join(root, tc.toDir, "menu.txt"))
+				testutil.FailErr(t, "file moved before interruption", err)
+				_, err = sqlDB.ExecContext(t.Context(), `DROP TRIGGER stop_move`)
+				testutil.FailErr(t, "allow document updates", err)
+				err = projectsource.NewSourceMutationService(sqlDB, ledger).Recover(t.Context())
 			}
+			testutil.FailErr(t, "finish rename", err)
 
 			want := map[string]string{
 				inside:     tc.toDir + "/menu.txt",
@@ -112,7 +107,7 @@ func TestFolderRetargetHandlesNonASCIIAndEdgeSpacesInImmediateAndRecoveredPaths(
 				tc.sibling: tc.sibling,
 			}
 			for orig, wantPath := range want {
-				doc, err := reader.store.Get(context.Background(), ids[orig])
+				doc, err := service.store.Get(t.Context(), ids[orig])
 				testutil.FailErr(t, "get retargeted doc", err)
 				if doc.Path != wantPath {
 					t.Fatalf("doc %q path = %q, want %q", orig, doc.Path, wantPath)

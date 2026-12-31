@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/readerfacts"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -217,7 +218,7 @@ func NarrowProfilesForPosture(
 	}
 	out := slices.Clone(profiles)
 	for i := range out {
-		out[i].CommandEffects &= allowed
+		out[i].CommandEffects = out[i].CommandEffects.RestrictClasses(allowed)
 	}
 	return out, nil
 }
@@ -544,6 +545,7 @@ func FreezeTurnAuthorityWithResources(
 			ProfileID:        prompts.CoordinatorProfileID,
 			SurfaceID:        resolvedSurfaceID,
 			ProjectRootCount: state.RootCount,
+			RecordsDatabase:  recordsOperand,
 		}
 		progReach, rErr := bundle.programReach(ctx, filter)
 		if rErr != nil {
@@ -630,8 +632,8 @@ func buildCoordinatorTurnInputs(
 
 	policy := toolpolicy.NewEngine(toolpolicy.EngineDeps{
 		ToolLister:       bundle.exec.Metadata,
-		ProjectRootCount: func(context.Context, *api.Session) int { return state.RootCount },
-		ProjectChat:      func(context.Context, *api.Session) bool { return state.ProjectChat },
+		ProjectRootCount: func(context.Context, *api.Session) (int, error) { return state.RootCount, nil },
+		ProjectChat:      func(context.Context, *api.Session) (bool, error) { return state.ProjectChat, nil },
 	})
 	deps := promptloop.ContextDeps{
 		Tools:  bundle.reg,
@@ -641,7 +643,7 @@ func buildCoordinatorTurnInputs(
 		},
 		LoadedTools:      func(string) map[string]bool { return maps.Clone(state.Loaded) },
 		LiveResources:    func(context.Context, string) toolcontract.ResourcePresence { return resources },
-		ProjectRootCount: func(context.Context, *api.Session) int { return state.RootCount },
+		ProjectRootCount: func(context.Context, *api.Session) (int, error) { return state.RootCount, nil },
 		ContextSurfaceDeps: promptloop.ContextSurfaceDeps{
 			WebSearchEnabled: func() bool { return state.WebSearch },
 		},
@@ -707,6 +709,10 @@ func toolMetaNames(metas []tools.ToolMeta) []string {
 	return out
 }
 
+// recordsOperand is how a turn without a renamed namespace addresses the
+// session records.
+var recordsOperand = recordrelations.QuotedOperand(recordrelations.DefaultNamespace, recordrelations.RecordsName)
+
 // CoordinatorHostFacts derives state's host facts through the production
 // derivation from the observation the generated state describes.
 func CoordinatorHostFacts(state CoordinatorState, profiles []sandbox.ToolProfile, schemas *toolschema.Config) (prompts.HostFacts, error) {
@@ -717,6 +723,8 @@ func CoordinatorHostFacts(state CoordinatorState, profiles []sandbox.ToolProfile
 	}
 	host, err := readerfacts.Derive(readerfacts.Observation{
 		Session:               sess,
+		RecordsDatabase:       recordsOperand,
+		FolderDatabase:        state.RootCount > 0,
 		PythonServices:        state.PythonHost.Services,
 		PythonSource:          state.PythonHost.Source,
 		Profiles:              profiles,
@@ -725,9 +733,10 @@ func CoordinatorHostFacts(state CoordinatorState, profiles []sandbox.ToolProfile
 		WebSearch:             state.WebSearch,
 		ApprovalPosture:       state.ApprovalPosture,
 		CommandExternalHidden: state.CommandExternalHidden,
-		SessionScratchDir:     state.SessionScratchDir,
-		AllowedAgents:         state.RunContext.AllowedAgents,
-		IsRepo:                rootRepoProbe(roots),
+
+		SessionScratchDir: state.SessionScratchDir,
+		AllowedAgents:     state.RunContext.AllowedAgents,
+		IsRepo:            rootRepoProbe(roots),
 	})
 	if err != nil {
 		return prompts.HostFacts{}, err

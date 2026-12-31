@@ -23,8 +23,8 @@ import (
 )
 
 const rewordedContinuationTemplate = `{% if level == "references" %}{% if omitted_through_ord %}Gap {{ omitted_from_ord }}..{{ omitted_through_ord }} unsummarized.{% elif through_ord %}Covered <= {{ through_ord }}.{% else %}Prior context omitted.{% endif %}
-{% if can_recall_history and through_ord %}Page ` + "`" + `recall(history={"after_ord":0,"through_ord":{{ through_ord }}})` + "`" + `{% else %}Re-read live sources.{% endif %}{% else %}Summary through {{ through_ord }}
-{% for s in compacted_sources %}{% for h in s.handles %}{{ h }}{% if can_recall_query %} -> ` + "`" + `recall(query="handle:{{ h }}")` + "`" + `{% endif %}{% endfor %}{% endfor %}{% if can_recall_history %} · ` + "`" + `recall(history={"after_ord":0,"through_ord":{{ through_ord }}})` + "`" + `{% endif %}{% endif %}`
+{% if session_records and through_ord %}Page ` + "`" + `sqlite3 -readonly {{ session_records }} "SELECT ord FROM messages WHERE ord <= {{ through_ord }}"` + "`" + `{% else %}Re-read live sources.{% endif %}{% else %}Summary through {{ through_ord }}
+{% for s in compacted_sources %}{% for h in s.handles %}{{ h }}{% endfor %}{% endfor %}{% endif %}`
 
 // Keep callers serial until cleanup restores process-wide guidance.
 func installRewordedContinuationRenderer(t *testing.T) {
@@ -84,7 +84,7 @@ func TestRestoredRequestNamesOmittedHistory(t *testing.T) {
 	if len(restored.Messages) != 3 || restored.Messages[0].ID != opener.ID || restored.Messages[1].ID != historyCoverageNoticeID || restored.Messages[2].ID != latest.ID {
 		t.Fatalf("restored history = %+v", restored.Messages)
 	}
-	want, err := omissionNoticeForRecall(t.Context(), false, historyCoverageNoticeID, 3, 3)
+	want, err := omissionNotice(t.Context(), historyCoverageNoticeID, 3, 3)
 	testutil.FailErr(t, "render missing interval", err)
 	if restored.Messages[1].Content != want.Content {
 		t.Fatal("omission did not identify missing history")
@@ -127,7 +127,7 @@ func TestFitRequestRewordedOmissionNoticeNarrowsRecipientWithoutEnglishParsing(t
 	svc, sqlStore, sess := newTurnSession(t, cfg)
 	svc.SetCompactor(nil)
 	installRewordedContinuationRenderer(t)
-	svc.recallAvailable = func(context.Context, *api.Session) bool { return true }
+	svc.recordsReadable = func(context.Context, *api.Session) bool { return true }
 	canonical := seedTurn(t, sqlStore, sess.ID, 300, "recorded observation")
 
 	cont := &messageview.Continuation{
@@ -153,7 +153,7 @@ func TestFitRequestRewordedOmissionNoticeNarrowsRecipientWithoutEnglishParsing(t
 		Messages:          []api.Message{summaryMsg},
 	}))
 
-	broadCtx := recallReachCtx(t)
+	broadCtx := recordsReachCtx(t)
 	loaded, err := svc.Load(broadCtx, sess)
 	testutil.FailErr(t, "load under broad context", err)
 	noticeIdx := indexOfID(loaded, historyCoverageNoticeID)
@@ -172,45 +172,26 @@ func TestFitRequestRewordedOmissionNoticeNarrowsRecipientWithoutEnglishParsing(t
 		t.Fatalf("HostSignalID = %q, want %q", loaded[noticeIdx].HostSignalID, wantSignal)
 	}
 	wantGap := fmt.Sprintf("Gap 41..%d unsummarized.", wantThrough)
-	if !strings.Contains(loaded[noticeIdx].Content, wantGap) || !strings.Contains(loaded[noticeIdx].Content, "recall(history=") {
-		t.Fatalf("broad loaded notice did not render reworded gap + recall(history=...):\n%s", loaded[noticeIdx].Content)
+	if !strings.Contains(loaded[noticeIdx].Content, wantGap) || !strings.Contains(loaded[noticeIdx].Content, recordQuery) {
+		t.Fatalf("broad loaded notice did not render its gap and query:\n%s", loaded[noticeIdx].Content)
 	}
 
 	budgets := catalogRequestBudgets{modelcall.NewCatalog("fixture", []modelinfo.Entry{{ID: sess.Model, ContextLength: 196608}})}
 	standing := api.Message{ID: "standing", Role: api.MessageRoleSystem, ContextPinned: true, Content: "Standing"}
 
-	noRecallReq := modelcall.CompletionRequest{
+	withoutCommand := modelcall.CompletionRequest{
 		Model:    sess.Model,
 		Messages: append([]api.Message{standing}, loaded...),
 		Tools:    []tools.ToolMeta{{Name: "read", ArgsSchema: map[string]any{"type": "object", "properties": map[string]any{"path": map[string]any{"type": "string"}}}}},
 	}
-	fittedNoRecall, err := svc.FitRequest(broadCtx, sess, loaded, noRecallReq, budgets, nil)
-	testutil.FailErr(t, "FitRequest for no-recall recipient", err)
-	gotNotice := fittedNoRecall.Messages[indexOfID(fittedNoRecall.Messages, historyCoverageNoticeID)].Content
+	fittedWithoutCommand, err := svc.FitRequest(broadCtx, sess, loaded, withoutCommand, budgets, nil)
+	testutil.FailErr(t, "FitRequest for a reader without command", err)
+	gotNotice := fittedWithoutCommand.Messages[indexOfID(fittedWithoutCommand.Messages, historyCoverageNoticeID)].Content
 	if !strings.Contains(gotNotice, wantGap) {
-		t.Fatalf("reworded notice lost exact interval for no-recall recipient:\n%s", gotNotice)
+		t.Fatalf("reworded notice lost exact interval for a reader without command:\n%s", gotNotice)
 	}
-	if joined := joinMessageContents(fittedNoRecall.Messages); strings.Contains(joined, "recall(") {
-		t.Fatalf("broader recipient recall call leaked into no-recall request:\n%s", joined)
-	}
-
-	queryOnlyReq := modelcall.CompletionRequest{
-		Model:    sess.Model,
-		Messages: append([]api.Message{standing}, loaded...),
-		Tools: []tools.ToolMeta{{
-			Name:       "recall",
-			ArgsSchema: map[string]any{"type": "object", "properties": map[string]any{"query": map[string]any{"type": "string"}}},
-		}},
-	}
-	fittedQueryOnly, err := svc.FitRequest(broadCtx, sess, loaded, queryOnlyReq, budgets, nil)
-	testutil.FailErr(t, "FitRequest for query-only recipient", err)
-	gotQueryNotice := fittedQueryOnly.Messages[indexOfID(fittedQueryOnly.Messages, historyCoverageNoticeID)].Content
-	if !strings.Contains(gotQueryNotice, wantGap) || strings.Contains(gotQueryNotice, "recall(history=") {
-		t.Fatalf("query-only notice lost exact interval or leaked recall(history=...):\n%s", gotQueryNotice)
-	}
-	joinedQuery := joinMessageContents(fittedQueryOnly.Messages)
-	if !strings.Contains(joinedQuery, `recall(query="handle:read#2")`) || strings.Contains(joinedQuery, "recall(history=") {
-		t.Fatalf("query-only request did not deliver query-only recall guidance:\n%s", joinedQuery)
+	if joined := joinMessageContents(fittedWithoutCommand.Messages); strings.Contains(joined, "sqlite3") || strings.Contains(joined, "recall(") {
+		t.Fatalf("the turn's records query leaked into a request without command:\n%s", joined)
 	}
 }
 
@@ -218,14 +199,17 @@ func TestFitRequestRecoversOmissionIntervalFromCoordinatesAndFallsBackSafely(t *
 	budgets := catalogRequestBudgets{modelcall.NewCatalog("fixture", []modelinfo.Entry{{ID: "large", ContextLength: 196608}})}
 
 	t.Run("recovers interval from structured history coordinates when HostSignalID is unset", func(t *testing.T) {
-		assertCoordinateOmissionRecovery(t, budgets)
+		assertCoordinateOmissionRecovery(t, budgets, false)
+	})
+	t.Run("rewound middle", func(t *testing.T) {
+		assertCoordinateOmissionRecovery(t, budgets, true)
 	})
 	t.Run("unrecoverable interval renders safe factual coverage without stale callable guidance", func(t *testing.T) {
 		assertUnrecoverableOmissionFallback(t, budgets)
 	})
 }
 
-func assertCoordinateOmissionRecovery(t *testing.T, budgets RequestBudgets) {
+func assertCoordinateOmissionRecovery(t *testing.T, budgets RequestBudgets, sparse bool) {
 	t.Helper()
 	installRewordedContinuationRenderer(t)
 	repos := storetest.New(t, testdbseed.DefaultProjectID)
@@ -235,6 +219,12 @@ func assertCoordinateOmissionRecovery(t *testing.T, budgets RequestBudgets) {
 	rows := []api.Message{{ID: "opener", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Implement feature"}}
 	for i := 2; i <= 14; i++ {
 		rows = append(rows, api.Message{ID: fmt.Sprintf("m-%d", i), Role: api.MessageRoleAssistant, Content: fmt.Sprintf("obs %d", i)})
+	}
+	if sparse {
+		rows[6].Role, rows[6].Origin = api.MessageRoleUser, api.MessageOriginUser
+		testutil.FailErr(t, "append before rewind", repos.Transcript.AppendMessages(t.Context(), sess.ID, rows[:10]...))
+		storetest.Rewind(t, repos.Rewind, sess.ID, rows[6].ID)
+		rows = rows[10:]
 	}
 	testutil.FailErr(t, "append rows", repos.Transcript.AppendMessages(t.Context(), sess.ID, rows...))
 	canonical, err := repos.Transcript.GetMessages(t.Context(), sess.ID)
@@ -270,12 +260,12 @@ func assertCoordinateOmissionRecovery(t *testing.T, budgets RequestBudgets) {
 		}},
 		Content: "Authority header\n\nCustom wording without ordinals.\nPage `recall(history={\"after_ord\":0,\"through_ord\":12})`",
 	}
-	assembled := []api.Message{staleNotice, canonical[0], canonical[12], canonical[13]}
+	assembled := []api.Message{staleNotice, canonical[0], canonical[len(canonical)-2], canonical[len(canonical)-1]}
 	svc := &Service{
 		sessionStore:    repos.Sessions,
 		transcriptStore: repos.Transcript,
 		compactionStore: repos.Compaction,
-		recallAvailable: func(context.Context, *api.Session) bool { return true },
+		recordsReadable: func(context.Context, *api.Session) bool { return true },
 	}
 	req := modelcall.CompletionRequest{
 		Model:    "large",
@@ -284,9 +274,29 @@ func assertCoordinateOmissionRecovery(t *testing.T, budgets RequestBudgets) {
 	}
 	fitted, err := svc.FitRequest(t.Context(), sess, assembled, req, budgets, nil)
 	testutil.FailErr(t, "FitRequest coordinate recovery", err)
-	gotRow := fitted.Messages[indexOfID(fitted.Messages, historyCoverageNoticeID)]
-	if !strings.HasPrefix(gotRow.Content, "Authority header\n\n") || !strings.Contains(gotRow.Content, "5..12") || strings.Contains(gotRow.Content, "recall(") {
-		t.Fatalf("structured coordinate recovery failed: %q", gotRow.Content)
+	want := []modelcall.HistoryOmissionInterval{{From: 5, Through: 12}}
+	if sparse {
+		want = []modelcall.HistoryOmissionInterval{{From: 5, Through: 6}, {From: 11, Through: 12}}
+	}
+	got := snapshotCoverageNotices(fitted.Messages)
+	if len(got) != len(want) {
+		t.Fatalf("coverage %v, want %v", got, want)
+	}
+	for i, notice := range got {
+		if notice.From != want[i].From || notice.Through != want[i].Through {
+			t.Errorf("coverage %v, want %v", got, want)
+		}
+	}
+	headers := 0
+	for _, row := range fitted.Messages {
+		for _, part := range row.ContentParts {
+			if part.Source == api.ContentSourceAuthorityNotice {
+				headers++
+			}
+		}
+	}
+	if headers != 1 {
+		t.Fatalf("got %d authority notices", headers)
 	}
 }
 
@@ -306,11 +316,11 @@ func assertUnrecoverableOmissionFallback(t *testing.T, budgets RequestBudgets) {
 		staleNotice,
 		{ID: "a-unnumbered", Role: api.MessageRoleAssistant, Content: "Working"},
 	}
-	svc := &Service{recallAvailable: func(context.Context, *api.Session) bool { return true }}
+	svc := &Service{recordsReadable: func(context.Context, *api.Session) bool { return true }}
 	req := modelcall.CompletionRequest{
 		Model:    "large",
 		Messages: unnumbered,
-		Tools:    []tools.ToolMeta{recallToolMeta(t)},
+		Tools:    []tools.ToolMeta{commandToolMeta(t)},
 	}
 	fitted, err := svc.FitRequest(t.Context(), &api.Session{ID: "s", Model: "large"}, unnumbered, req, budgets, nil)
 	testutil.FailErr(t, "FitRequest unrecoverable fallback", err)
@@ -318,14 +328,14 @@ func assertUnrecoverableOmissionFallback(t *testing.T, budgets RequestBudgets) {
 	if !strings.Contains(gotNotice, "[host:earlier history omitted; no summary covers it]") {
 		t.Fatalf("fallback notice missing factual coverage message:\n%s", gotNotice)
 	}
-	if strings.Contains(gotNotice, "recall(") || strings.Contains(gotNotice, "through_ord") {
-		t.Fatalf("unrecoverable fallback replayed stale or invalid recall guidance:\n%s", gotNotice)
+	if strings.Contains(gotNotice, "sqlite3") || strings.Contains(gotNotice, "recall(") || strings.Contains(gotNotice, "through_ord") {
+		t.Fatalf("unrecoverable fallback replayed stale or invalid guidance:\n%s", gotNotice)
 	}
 
-	withCoveredView, err := restoreRequestOmissions(t.Context(), &store.CompactionView{CoveredThroughOrd: 15}, unnumbered, unnumbered, false)
+	withCoveredView, err := restoreRequestOmissions(t.Context(), requestOmission{view: &store.CompactionView{CoveredThroughOrd: 15}}, unnumbered, unnumbered)
 	testutil.FailErr(t, "fallback with covered view watermark", err)
 	coveredNotice := withCoveredView[indexOfID(withCoveredView, historyCoverageNoticeID)].Content
-	if !strings.Contains(coveredNotice, "[host:compacted history through ordinal 15]") || strings.Contains(coveredNotice, "recall(") {
-		t.Fatalf("covered-view fallback lost factual watermark or leaked recall: %q", coveredNotice)
+	if !strings.Contains(coveredNotice, "[host:compacted history through ordinal 15]") || strings.Contains(coveredNotice, "sqlite3") || strings.Contains(coveredNotice, "recall(") {
+		t.Fatalf("covered-view fallback lost factual watermark or leaked a query: %q", coveredNotice)
 	}
 }

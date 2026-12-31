@@ -6,7 +6,7 @@ selector:
   x-paintedwolf-tools:
     - {class: program_execution}
     - {class: python_execution}
-requires_facts: [paintedwolf.database_commits, paintedwolf.database_discovery, paintedwolf.database_line, paintedwolf.database_lost_attachments, paintedwolf.database_lost_functions, paintedwolf.database_lost_parameters, paintedwolf.database_lost_rows, paintedwolf.database_lost_temporary, paintedwolf.database_relation, paintedwolf.database_resume, paintedwolf.database_resume_line, paintedwolf.database_resume_repeat, paintedwolf.database_resume_saved, paintedwolf.database_resume_text, paintedwolf.database_text, paintedwolf.next_steps, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.records_kind, paintedwolf.records_reader, paintedwolf.records_scope, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.database_commits, paintedwolf.database_discovery, paintedwolf.database_line, paintedwolf.database_lost_attachments, paintedwolf.database_lost_functions, paintedwolf.database_lost_parameters, paintedwolf.database_lost_rows, paintedwolf.database_lost_temporary, paintedwolf.database_relation, paintedwolf.database_resume, paintedwolf.database_resume_line, paintedwolf.database_resume_repeat, paintedwolf.database_resume_saved, paintedwolf.database_resume_text, paintedwolf.database_text, paintedwolf.next_steps, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.records_kind, paintedwolf.records_only_coordinator, paintedwolf.records_only_reviewer, paintedwolf.records_reader, paintedwolf.records_scope, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COMMAND_RECORDS_NOT_AVAILABLE"
 effect: block
 x-paintedwolf-category: recoverable
@@ -15,7 +15,7 @@ message: Requested host records are not available in this session
 what: >-
   {% if paintedwolf.database_line %}The statement at line {{ paintedwolf.database_line }}{% if paintedwolf.database_text %}, {{ paintedwolf.database_text }},{% endif %}{% else %}The statement{% endif %} requested {% if paintedwolf.records_scope %}scope {{ paintedwolf.records_scope }} on {% endif %}{% if paintedwolf.database_relation %}{{ paintedwolf.database_relation }}{% else %}host records{% endif %}{% if paintedwolf.records_kind %} ({{ paintedwolf.records_kind }} records){% endif %} and did not run.
 cause: >-
-  The tool profile or the reader's place in the session withholds these records.
+  {% if paintedwolf.records_only_coordinator %}Only the coordinator has rows in this relation. A worker has none.{% else %}{% if paintedwolf.records_only_reviewer %}Only the coordinator and a worker with a review assignment have rows in this relation.{% else %}Your profile or session scope excludes these records.{% endif %}{% endif %}
 why: >-
   This statement did not run.{% if paintedwolf.database_commits %} Confirmed database commits in this invocation: {{ paintedwolf.database_commits }}.{% endif %}{% if paintedwolf.program_effects_final %}{% if paintedwolf.program_completed_effects %} Completed program effects remain.{% endif %}{% if paintedwolf.program_uncertain_effects %} Uncertain program effects may remain.{% endif %}{% else %} Earlier program effects may remain.{% endif %}
 fix: >-
@@ -91,6 +91,30 @@ x-paintedwolf-scenarios:
       database_discovery: '"$db/records.db"'
       records_kind: session
       records_scope: project
+      records_reader: coordinator
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: worker-without-rows
+    vars:
+      tool: command
+      database_statement: 1
+      database_relation: workflows
+      database_discovery: '"$db/records.db"'
+      records_kind: coordination
+      records_only_coordinator: true
+      records_reader: coordinator
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: worker-without-review-assignment
+    vars:
+      tool: command
+      database_statement: 1
+      database_relation: review_subjects
+      database_discovery: '"$db/records.db"'
+      records_kind: review
+      records_only_reviewer: true
       records_reader: coordinator
       program_effects_final: true
       program_completed_effects: 0

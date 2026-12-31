@@ -230,18 +230,15 @@ func checkInstalledRetainedStdout(t *testing.T, rt execution.Runtime, svc *porta
 	if !bigResp.StdoutTruncated || bigResp.RetainedStdoutArtifactID == "" {
 		t.Fatalf("expected truncated stdout with retained artifact ID, got %+v", bigResp)
 	}
-	art, err := svc.RetainedStore().Get(context.Background(), pythonevidence.ViewerScope{
+	data, err := svc.ReadRetainedOutputForSession(t.Context(), pythonevidence.ViewerScope{
 		Role:      pythonevidence.RoleCoordinator,
 		SessionID: "sess-installed-1",
 		Actor:     "implement",
 		View:      "workspace",
 	}, bigResp.RetainedStdoutArtifactID)
-	testutil.FailErr(t, "load disk-backed retained stdout artifact", err)
-	if art.StreamRef == nil || art.StreamRef.Blob.ID == "" {
-		t.Fatalf("expected real disk-backed StreamRef with Blob.ID, got %+v", art.StreamRef)
-	}
-	if len(art.Data) < 80000 {
-		t.Fatalf("retained blob bytes = %d, want >= 80000", len(art.Data))
+	testutil.FailErr(t, "read retained output through service", err)
+	if string(data) != strings.Repeat("B", 80000)+"\n" {
+		t.Fatalf("unexpected retained stdout, got %d bytes", len(data))
 	}
 }
 

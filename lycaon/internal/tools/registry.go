@@ -7,7 +7,6 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/lycaon/lycaon/internal/hostprocess"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/toolreach"
 
@@ -21,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/fileedit"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -84,6 +84,12 @@ type SourceRunCapture struct {
 	VerificationStart VerificationStartSnapshot
 }
 
+// Retrieval identifies the source and visible protocol fields of an external result.
+type Retrieval struct {
+	Source string
+	MCP    *evidence.MCPContent
+}
+
 // ToolInvocationOut collects host-side invocation outputs.
 type ToolInvocationOut struct {
 	// DisplaySubject names the resolved target before durable secret screening.
@@ -144,8 +150,7 @@ type ToolInvocationOut struct {
 	CardFacts []api.ActionFact
 	// SourceRun is nil until a command or verify run exits.
 	SourceRun *SourceRunCapture
-	// RetrievedFrom is the final retrieval host after redirects.
-	RetrievedFrom string
+	Retrieval Retrieval
 	// SourceReads is the project text the handler returned, before session output limits.
 	SourceReads []agentpresence.Read
 }
@@ -251,8 +256,9 @@ type UncreditedRecordRead struct {
 	EvidenceKind string
 	Reason       string
 	RecordID     string
-	DirectQuery  string
-	RootID       string
+	// Database is the quoted command word of the database that served it.
+	Database string
+	RootID   string
 }
 
 // RecordSink classifies the immediate stdout destination of a sqlite3 stage.
@@ -296,10 +302,11 @@ type EmittedRecordPin struct {
 	Relation     string
 	EvidenceKind string
 	RecordID     string
-	DirectQuery  string
-	RootID       string
-	Sink         RecordSink
-	Pipe         any
+	// Database is the quoted command word of the database that served it.
+	Database string
+	RootID   string
+	Sink     RecordSink
+	Pipe     any
 }
 
 // InvocationSource carries the source workspace and mutation services.
@@ -467,6 +474,9 @@ type InvocationHost struct {
 	ActionWorkspace   confine.ActionWorkspace `json:"-"`
 	// SessionOutputDir contains host-published session output, never a command write root.
 	SessionOutputDir string
+	// OutputReleased reports whether a missing file of SessionOutputDir made room
+	// for newer output.
+	OutputReleased func(ctx context.Context, rel string) (bool, error) `json:"-"`
 	// MaxToolSpillBytes shares the retention bound with recovery reads.
 	MaxToolSpillBytes int
 	// ModelContextWindow is the active model's context window in tokens.
@@ -541,12 +551,17 @@ type InvocationDirect struct {
 // InvocationExecution carries process authority.
 type InvocationExecution struct {
 	// VerificationCheck is host-resolved check intent for command execution.
-	VerificationCheck   bool
-	ProcessReview       ProcessReviewer
-	ProcessControl      bool
-	CredentialStore     bool
-	HostExecution       bool
-	executionPermit     *executionPermit
+	VerificationCheck bool
+	ProcessReview     ProcessReviewer
+	ProcessControl    bool
+	CredentialStore   bool
+	HostExecution     bool
+	executionPermit   *executionPermit
+	// observesHost carries a call's approved process control to its steps as
+	// sight of the host's processes, never as authority to signal.
+	observesHost bool
+	// HostListing is what a person allowed the call to list while it runs.
+	HostListing         *HostListing
 	currentActionReview *currentActionReview
 }
 
@@ -576,7 +591,7 @@ type InvocationEffects struct {
 	// ReportTerminalStop delivers a host stop alongside the owner's settled result.
 	ReportTerminalStop func(*toolrejection.ToolReject)
 	// CheckMutationProgress admits a reached project file creation or edit.
-	// Command programs install this at their native write boundary.
+	// Command programs install it; ReviewFileChanges calls it.
 	CheckMutationProgress func(context.Context, string, string) error
 	// ReportProgress publishes host-measured work on this invocation's activity.
 	ReportProgress func(api.ToolProgress)
@@ -798,7 +813,7 @@ type ToolRegistry interface {
 	List() []ToolMeta
 }
 
-type ProcessReviewer func(context.Context, string, []hostprocess.Process) error
+type ProcessReviewer func(context.Context) error
 
 // SetDisplaySubject retains the readable target for durable screening and presentation.
 func (c ToolContext) SetDisplaySubject(subject string) {

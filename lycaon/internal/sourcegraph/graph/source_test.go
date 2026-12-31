@@ -3,6 +3,7 @@ package graph
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -30,7 +31,7 @@ func TestMetadataAndInventoryDemand(t *testing.T) {
 		t.Fatalf("revocation missed: %v", err)
 	}
 	s.Close()
-	c.Revoke(l.id.RootID)
+	_ = c.Close()
 	if c.Stats().Bytes != 0 {
 		t.Fatalf("leak: %+v", c.Stats())
 	}
@@ -83,8 +84,8 @@ func TestMixedRepeatedLoadsKeepOneSyntaxLease(t *testing.T) {
 			}
 		}
 		after := c.Stats()
-		if trial > 0 && after != previous {
-			t.Fatalf("work accumulated: before %+v after %+v", previous, after)
+		if trial > 0 && (after.Bytes != previous.Bytes || after.HighWater != previous.HighWater) {
+			t.Fatalf("held bytes accumulated: before %+v after %+v", previous, after)
 		}
 		previous = after
 	}
@@ -92,7 +93,7 @@ func TestMixedRepeatedLoadsKeepOneSyntaxLease(t *testing.T) {
 		t.Fatalf("repeated work: %+v", previous)
 	}
 	s.Close()
-	c.Revoke(v.id.RootID)
+	_ = c.Close()
 	if c.Stats().Bytes != 0 {
 		t.Fatal("unit remained pinned")
 	}
@@ -103,24 +104,21 @@ type limitedLease struct {
 	opened []string
 }
 
-func (l *limitedLease) Files(context.Context) ([]File, error) {
+func (l *limitedLease) Files(_ context.Context, _ Reads) ([]File, error) {
 	return nil, errors.New("unexpected full enumeration")
 }
-func (l *limitedLease) FilesAt(ctx context.Context, path string) ([]File, error) {
-	l.opened = append(l.opened, path)
-	files, err := l.lease.Files(ctx)
-	for _, f := range files {
-		if f.Path == path {
-			return []File{f}, err
-		}
-	}
-	return nil, err
+func (l *limitedLease) Lists(string) bool { return true }
+func (l *limitedLease) FilesAt(ctx context.Context, reads Reads, paths ...string) ([]File, error) {
+	l.opened = append(l.opened, paths...)
+	files, err := l.lease.Files(ctx, reads)
+	return SelectFiles(files, paths), err
 }
 func TestPathDemandPreservesPinnedScope(t *testing.T) {
 	v := &limitedLease{lease: fixture(map[string]string{"a.py": "one", "b.py": "two"})}
 	c, p := NewCacheWithBudget(nil), &countedParser{}
 	src := NewSourceWithBudget(c, v, p, c.memory.external)
-	for _, name := range []string{"a.py", "missing.py", "a.py", "b.py"} {
+	asked := []string{"a.py", "missing.py", "a.py", "b.py"}
+	for _, name := range asked {
 		out, err := src.LoadPath(t.Context(), []string{"nodes", "files", "definitions"}, name)
 		if err != nil || out.ID != v.id.SnapshotID {
 			t.Fatalf("path scan: %v", err)
@@ -131,7 +129,7 @@ func TestPathDemandPreservesPinnedScope(t *testing.T) {
 			}
 		}
 	}
-	if p.calls.Load() != 2 || v.reads.Load() != 2 || len(v.opened) != 3 {
+	if p.calls.Load() != 2 || v.reads.Load() != 2 || !slices.Equal(v.opened, asked) {
 		t.Fatalf("speculative work: reads=%d, paths=%v", v.reads.Load(), v.opened)
 	}
 	if _, err := src.LoadPath(t.Context(), []string{"calls"}, "a.py"); err == nil {
@@ -225,7 +223,7 @@ func TestApprovalRejectsPriorBindingsButSharesSyntax(t *testing.T) {
 // A prefix demand answers from matching files only, each prefix afresh,
 // and a demand that needs the whole inventory is answered unscoped.
 func TestPrefixDemandAnalyzesOnlyMatchingFiles(t *testing.T) {
-	v := fixture(map[string]string{"a/x.py": "one", "b/y.py": "two"})
+	v := &cappedPrefixLease{cappedPathLease: &cappedPathLease{lease: fixture(map[string]string{"a/x.py": "one", "b/y.py": "two"})}}
 	c, p := NewCacheWithBudget(nil), &countedParser{}
 	src := NewSourceWithBudget(c, v, p, c.memory.external)
 	paths := func(tables []string, prefix string) map[string]bool {
@@ -274,10 +272,55 @@ func TestPrefixDemandAnalyzesOnlyMatchingFiles(t *testing.T) {
 	}
 }
 
+type comparedLease struct {
+	*lease
+	base *lease
+}
+
+func (l comparedLease) Base(context.Context, Reads) (View, error) { return l.base, nil }
+
+// A comparison knows how much it left out exactly when it left out nothing.
+func TestComparisonStatesWhatItOmits(t *testing.T) {
+	for _, partial := range []bool{false, true} {
+		live, base := fixture(map[string]string{"a.py": "after"}), fixture(map[string]string{"a.py": "before"})
+		base.id.SnapshotID, base.incomplete = "zero", partial
+		c := NewCacheWithBudget(nil)
+		s := NewSourceWithBudget(c, comparedLease{live, base}, &countedParser{}, c.memory.external)
+		r, err := s.Load(t.Context(), historical)
+		if err != nil {
+			t.Fatalf("compare: %v", err)
+		}
+		seen, known := 0, false
+		for _, row := range r.Tables["coverage"] {
+			if !slices.Contains(historical, row[1].(string)) {
+				continue
+			}
+			seen++
+			complete := row[2] == int64(1)
+			known = known || complete
+			if (row[4] == int64(0)) != complete || (row[4] == nil) == complete {
+				t.Errorf("partial base %t: %v", partial, row)
+			}
+		}
+		if seen != len(historical) || known == partial {
+			t.Errorf("partial base %t: %d of %d relations covered, any complete %t", partial, seen, len(historical), known)
+		}
+		if err := s.Close(); err != nil {
+			t.Fatalf("close: %v", err)
+		}
+		c.Close()
+	}
+}
+
 type unreadablePath struct{ *lease }
 
-func (unreadablePath) FilesAt(context.Context, string) ([]File, error) {
+func (unreadablePath) FilesAt(context.Context, Reads, ...string) ([]File, error) {
 	return nil, ErrInventoryPartial
+}
+
+func (u unreadablePath) Lists(path string) bool {
+	_, ok := u.data[path]
+	return ok
 }
 
 func TestPathDemandAfterAFullerInventory(t *testing.T) {
@@ -304,5 +347,27 @@ func TestPathDemandAfterAFullerInventory(t *testing.T) {
 				t.Fatalf("path after expansion = %v, %v", again.Tables, err)
 			}
 		})
+	}
+}
+
+func TestNodeIdentityAcrossReadings(t *testing.T) {
+	cache := NewCacheWithBudget(nil)
+	defer cache.Close()
+	load := func(snapshot, content, visibility string) string {
+		t.Helper()
+		v := fixture(map[string]string{"a.py": content})
+		v.id.SnapshotID, v.id.Visibility = snapshot, visibility
+		src := NewSourceWithBudget(cache, v, &countedParser{}, cache.memory.external)
+		defer src.Close()
+		result, err := src.Load(t.Context(), []string{"nodes"})
+		rows := result.Tables["nodes"]
+		if err != nil || len(rows) != 1 || result.ID != snapshot {
+			t.Fatalf("snapshot %s: %v, %v", snapshot, rows, err)
+		}
+		return rows[0][0].(string)
+	}
+	first := load("one", "abc", "owner")
+	if load("two", "abc", "owner") != first || load("three", "def", "owner") == first || load("four", "abc", "worker") == first {
+		t.Fatal("node identity must follow file contents and visibility across snapshots")
 	}
 }

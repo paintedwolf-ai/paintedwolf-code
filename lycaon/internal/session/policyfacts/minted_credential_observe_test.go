@@ -69,7 +69,7 @@ func TestMintedCredentialObservationTracksReloads(t *testing.T) {
 
 type mintWorkspace struct{}
 
-func (mintWorkspace) SettingsPath(context.Context, *api.Session) string { return "" }
+func (mintWorkspace) SettingsPath(context.Context, *api.Session) (string, error) { return "", nil }
 func (mintWorkspace) Roots(context.Context, *api.Session) ([]projectroot.RootRef, error) {
 	return nil, nil
 }

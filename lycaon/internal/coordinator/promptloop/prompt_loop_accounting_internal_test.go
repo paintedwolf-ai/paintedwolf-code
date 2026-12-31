@@ -122,13 +122,8 @@ func TestRecordUsagePublishesRootScopedRollupForWorkerTurns(t *testing.T) {
 		Projection: ProjectionDeps{
 			Events: &events.Publisher{Hub: hub},
 		},
-		Context: ContextDeps{
-			RootSessionID: func(context.Context, string) string {
-				return "root-1"
-			},
-		},
 	})
-	worker := &api.Session{ID: "w1", ProjectID: projectID, ParentSessionID: "root-1"}
+	worker := &api.Session{ID: "w1", ProjectID: projectID, ParentSessionID: "root-1", RootSessionID: "root-1"}
 
 	subCtx, cancel := context.WithCancel(context.Background())
 	defer cancel()

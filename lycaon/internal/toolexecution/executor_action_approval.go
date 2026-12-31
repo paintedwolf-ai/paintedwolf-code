@@ -98,11 +98,28 @@ func (e *Approvals) awaitApproval(
 		}
 		tcPtr.Host.BoundPython = &boundInv
 	}
-	if tool == toolcontract.ToolCommandStop && e.backgroundCommand != nil {
-		handle, _ := args["handle"].(string)
-		action.Presentation.Command = e.backgroundCommand(tc.Identity.SessionID, handle)
+	if op := tc.Invocation.NativeOperation; op != nil {
+		action.Invocation.NativeCommand = op.Command()
+		if e.stoppedJobs != nil && op.Command() == "kill" {
+			action.Presentation.Jobs = e.stoppedJobs(tc.Identity.SessionID, stopOperands(args))
+		}
 	}
 	return e.awaitActionApproval(ctx, action, args, tc, approvalResult)
+}
+
+// The binder supplies the same reviewed operands at preflight and execution.
+// A signal option or another stage's arguments do not name a stop target.
+func stopOperands(args map[string]any) []string {
+	operands, _ := args["operands"].([]any)
+	words := make([]string, 0, len(operands))
+	for _, operand := range operands {
+		word, ok := operand.(string)
+		if !ok || word == "" {
+			return nil
+		}
+		words = append(words, word)
+	}
+	return words
 }
 
 func (e *Approvals) awaitActionApproval(ctx context.Context, action hitl.ProposedAction, args map[string]any, tc tools.ToolContext, approvalResult *hitl.ApprovalResult) (map[string]any, error) {

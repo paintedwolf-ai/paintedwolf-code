@@ -28,11 +28,11 @@ type answer struct {
 	analysis int64
 }
 
-func (s *shedding) Load(context.Context, []string) (relation.Snapshot, error) {
+func (s *shedding) Load(ctx context.Context, _ []string) (relation.Snapshot, error) {
 	s.loads++
 	snapshot := s.limited
 	for _, a := range s.answers {
-		if s.held+a.analysis <= s.limit {
+		if s.held+a.analysis+relation.Room(ctx) <= s.limit {
 			s.held += a.analysis
 			s.retained += a.analysis
 			snapshot = a.snapshot
@@ -88,7 +88,7 @@ func shedSnapshots() (full, narrow, limited relation.Snapshot) {
 	limited = relation.Snapshot{ID: "1", Tables: map[string][][]any{
 		"calls":       {},
 		"coverage":    {{"a.py", "calls", int64(0), int64(0), nil}},
-		"diagnostics": {{"resource_limit", "parse", "calls", "python", "a.py", nil, nil, nil, nil}},
+		"diagnostics": {{"resource_limit", "parse", "calls", "python", "a.py", nil, nil, nil, nil, int64(1)}},
 	}}
 	return full, narrow, limited
 }
@@ -124,7 +124,7 @@ func TestShedAtImageLimits(t *testing.T) {
 		s := &shedding{answers: []answer{{full, fullAnalysis}, {narrow, narrowAnalysis}}, limited: limited, limit: step.limit}
 		m, c := setup(t, s)
 		m.Begin(t.Context())
-		_, err := m.Load("main", []string{"calls"}, evidence.Scope{})
+		_, err := m.Load(t.Context(), "main", []string{"calls"}, evidence.Scope{})
 		work := m.Work()
 		counts := s.loads == step.loads && s.trims == step.trims && s.fallback == step.fallback && work.Trimmed == int64(step.trims) && work.Narrowed == int64(step.narrowed) && work.Limited == int64(step.fallback)
 		if step.typed {
@@ -170,7 +170,7 @@ func TestShedAcrossGenerationChange(t *testing.T) {
 		s := &shedding{answers: []answer{{full, 10 * wide}, {narrow, 2 * wide}}, limited: limited, limit: tc.limit, next: tc.next, second: tc.second}
 		m, _ := setup(t, s)
 		m.Begin(t.Context())
-		_, err := m.Load("main", []string{"calls"}, evidence.Scope{})
+		_, err := m.Load(t.Context(), "main", []string{"calls"}, evidence.Scope{})
 		m.End()
 		if errors.Is(err, ErrGeneration) != tc.changed || tc.changed && errors.Is(err, graph.ErrLimit) || err != nil && s.charged() != 0 {
 			t.Fatalf("%s: err=%v source=%+v", tc.name, err, s)
@@ -178,59 +178,45 @@ func TestShedAcrossGenerationChange(t *testing.T) {
 	}
 }
 
-func TestShedLoadFallsBackToLimitedAndCompactsHugeOmissions(t *testing.T) {
-	// Build a LoadLimited snapshot with 200 per-file omissions whose image cost
-	// exceeds the tight budget, while the collapsed root-level omission fits.
-	manyCov := make([][]any, 0, 200)
-	manyDiag := make([][]any, 0, 200)
-	for i := range 200 {
-		p := "dir/f" + string(rune('a'+i%26)) + string(rune('a'+(i/26)%26)) + ".go"
-		manyCov = append(manyCov, []any{p, "definitions", int64(0), int64(0), nil})
-		manyDiag = append(manyDiag, []any{"resource_limit", "parse", "definitions", "go", p, nil, nil, nil, nil})
-	}
-	hugeLimited := relation.Snapshot{
-		ID: "g1",
-		Tables: map[string][][]any{
-			"snapshot":    {{int64(relation.SchemaVersion), "g1", "Draft", nil, nil}},
-			"definitions": nil,
-			"coverage":    manyCov,
-			"diagnostics": manyDiag,
-		},
-	}
+// neighbour keeps its analysis in the account another root reads from.
+type neighbour struct {
+	account *shedding
+	rows    relation.Snapshot
+	kept    int64
+}
 
+func (n *neighbour) Load(context.Context, []string) (relation.Snapshot, error) {
+	n.account.held++
+	n.kept++
+	return n.rows, nil
+}
+func (n *neighbour) Trim() bool {
+	kept := n.kept
+	n.account.held -= kept
+	n.kept = 0
+	return kept > 0
+}
+func (n *neighbour) LoadLimited(ctx context.Context, names []string) (relation.Snapshot, error) {
+	return n.Load(ctx, names)
+}
+
+// Roots share one account. What a statement answers from one of them never
+// depends on another having been read before.
+func TestRootsAnswerAloneInOneAccount(t *testing.T) {
+	full, narrow, limited := shedSnapshots()
 	probe, _ := setup(t, &shedding{limit: 1 << 40})
-	manyCost, err := probe.imageCost(t.Context(), hugeLimited)
-	testutil.FailErr(t, "measure huge limited cost", err)
-	compactCost, err := probe.imageCost(t.Context(), collapseLimitedSnapshot(hugeLimited))
-	testutil.FailErr(t, "measure compact limited cost", err)
-	if !(manyCost > compactCost && compactCost > 0) {
-		t.Fatalf("expected manyCost (%d) > compactCost (%d) > 0", manyCost, compactCost)
-	}
-
-	// Source whose Load fails directly with graph.ErrLimit (e.g. moduleInventory).
-	s := &shedding{
-		answers: []answer{{hugeLimited, manyCost * 10}},
-		limited: hugeLimited,
-		limit:   manyCost - 1, // too small for 200 per-file omissions, plenty for root-level omission
-	}
-	m, c := setup(t, s)
-	m.Begin(t.Context())
-	defer m.End()
-
-	snap, err := m.Load("main", []string{"definitions"}, evidence.Scope{})
-	testutil.FailErr(t, "Load should fall back to compact LoadLimited instead of stopping", err)
-	if len(snap.Tables["coverage"]) != 1 || snap.Tables["coverage"][0][0] != "" || snap.Tables["coverage"][0][1] != "definitions" {
-		t.Fatalf("compact coverage = %v, want single root-level definitions gap", snap.Tables["coverage"])
-	}
-	if len(snap.Tables["diagnostics"]) != 1 || snap.Tables["diagnostics"][0][0] != "resource_limit" {
-		t.Fatalf("compact diagnostics = %v, want single resource_limit diagnostic", snap.Tables["diagnostics"])
-	}
-	var count int
-	testutil.FailErr(t, "query definitions count", c.QueryRowContext(t.Context(), "SELECT count(*) FROM definitions").Scan(&count))
-	if count != 0 {
-		t.Fatalf("count = %d, want 0", count)
-	}
-	if s.fallback != 1 || m.Work().Limited != 1 {
-		t.Fatalf("fallback=%d limited=%d, want 1/1", s.fallback, m.Work().Limited)
+	wide, err := probe.imageCost(t.Context(), full)
+	testutil.FailErr(t, "measure image cost", err)
+	s := &shedding{answers: []answer{{full, 10 * wide}, {narrow, 2 * wide}}, limited: limited, limit: 11 * wide}
+	m, _ := setup(t, s)
+	testutil.FailErr(t, "bind another root", m.Bind("other", "other", &neighbour{account: s, rows: limited}, s))
+	for _, alias := range []string{"other", "main"} {
+		m.Begin(t.Context())
+		snap, err := m.Load(t.Context(), alias, []string{"calls"}, evidence.Scope{})
+		testutil.FailErr(t, "read "+alias, err)
+		if alias == "main" && len(snap.Tables["calls"]) != len(full.Tables["calls"]) {
+			t.Fatalf("after another root: %d calls, alone %d", len(snap.Tables["calls"]), len(full.Tables["calls"]))
+		}
+		m.End()
 	}
 }

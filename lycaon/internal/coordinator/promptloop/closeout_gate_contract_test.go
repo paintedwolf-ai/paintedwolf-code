@@ -89,9 +89,9 @@ func newCloseoutContract(t *testing.T) *closeoutContract {
 			AssembleLedgerCloseout: func(_ context.Context, _, _ string, forcedBy []string, draft guidance.CloseoutDraft, retries int) (guidance.CoordinatorCompletionReport, *api.CitationGrounding) {
 				return c.assemble(forcedBy, draft, retries)
 			}, CloseoutTrackingDeps: CloseoutTrackingDeps{OnGroundedSynthesisAccepted: func(context.Context, *api.Session, string) { c.accepted++ },
-				RecordGroundingFriction: func(context.Context, string) guidance.GroundingFriction {
+				RecordGroundingFriction: func(context.Context, string) (guidance.GroundingFriction, error) {
 					c.friction++
-					return guidance.GroundingFriction{Remaining: 5}
+					return guidance.GroundingFriction{Remaining: 5}, nil
 				},
 				NoteCloseoutGroundingReject: func(_ context.Context, _, code, _ string, _ guidance.CloseoutDraft, _ []jsonshape.Issue) (int, string) {
 					c.noted = append(c.noted, code)
@@ -624,6 +624,7 @@ func TestCloseoutReportUsesOnePolicyOccurrence(t *testing.T) {
 				},
 				Projection: ProjectionDeps{
 					AppendDraftVersion: func(context.Context, string, string, string, string) (int, error) { return 1, nil },
+					AppendMessages:     func(context.Context, string, ...api.Message) error { return nil },
 				},
 			})
 			st := &promptLoopTurnState{draftSlotID: "draft", draftSlotAppended: true, turnBatchState: turnBatchState{turnTools: []string{"command"}}}

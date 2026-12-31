@@ -10,9 +10,15 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/session"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/worker/taskbrief"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -44,7 +50,9 @@ func (q *SQLQueue) EnqueueWithTx(
 	write func(ctx context.Context, prepared api.WorkerTask, hooks TxJobHooks) (string, error),
 ) (api.WorkerTask, error) {
 	var stored api.WorkerTask
+	admitted := false
 	err := q.WithTaskAdmission(ctx, task, func() error {
+		admitted = true
 		current, ok, err := q.idempotentTask(ctx, task)
 		if err != nil {
 			return err
@@ -91,6 +99,9 @@ func (q *SQLQueue) EnqueueWithTx(
 		q.NotifyRunnable()
 		return nil
 	})
+	if !admitted && errors.Is(err, tree.ErrChatRead) && !errors.Is(err, sessionstore.ErrSessionNotFound) {
+		return stored, runstate.NotWritten(err)
+	}
 	return stored, err
 }
 
@@ -139,14 +150,14 @@ func (q *SQLQueue) PrepareEnqueue(ctx context.Context, projectID string, task *a
 			return fmt.Errorf("worker queue: workflow run checker required for workflow-bound task %s", task.WorkflowRunID)
 		}
 		if err := q.workflowRuns.Runs.AssertRunnable(ctx, task.WorkflowRunID); err != nil {
-			return err
+			return runstate.NotWritten(err)
 		}
 		if task.WorkflowPhase != "" {
 			if q.workflowRuns.Tasks == nil {
 				return fmt.Errorf("worker queue: workflow task admission required for phase-bound task %s", task.WorkflowPhase)
 			}
 			if err := q.workflowRuns.Tasks.AssertWorkerTask(ctx, task); err != nil {
-				return err
+				return runstate.NotWritten(err)
 			}
 		}
 	}
@@ -394,9 +405,20 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 	var kept keptChanges
 	save := func() error {
 		inspected := false
-		err := q.Branches.settleCanceledRuntime(ctx, jobID, func() {
+		retainedRec, err := q.Branches.settleCanceledRuntime(ctx, jobID, func() {
 			kept = q.Branches.keepChanges(ctx, task, false)
 			inspected = true
+		}, func() bool {
+			if kept.checkpointID != "" || kept.held {
+				return false
+			}
+			if !inspected {
+				return true
+			}
+			if kept.unsaved == nil {
+				return false
+			}
+			return !q.Branches.keepWorkspace(ctx, task)
 		})
 		if err == nil && !inspected && task.WorkspaceRoot != "" {
 			inspect, kindErr := needsRoundInspection(task)
@@ -404,11 +426,28 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 				kept = holdUnreadableRound(kindErr)
 				return nil
 			}
-			kept.held = q.Branches.keepWorkspace(ctx, task)
-			if inspect {
-				// Mandatory retention can run without surveying this round.
-				kept.changes.Err = errors.New("worker runtime settled without inspecting the round")
+			if published := q.uninspectedRoundCheckpoint(ctx, task, &kept); !published {
+				if retainedRec != nil {
+					kept.inRecoveryFolder = true
+					if inspect {
+						// Mandatory retention ran without surveying this round.
+						kept.changes.Err = errors.New("worker runtime settled without inspecting the round")
+					}
+				} else if paths, ok := q.Branches.recoveredWorkPaths(task.ID); ok {
+					kept.inRecoveryFolder = true
+					kept.changes.Paths = paths
+					kept.changes.observed = true
+				} else {
+					kept.held = q.Branches.keepWorkspace(ctx, task)
+					if inspect {
+						// Mandatory retention can run without surveying this round.
+						kept.changes.Err = errors.New("worker runtime settled without inspecting the round")
+					}
+				}
 			}
+		}
+		if err == nil {
+			err = q.Branches.retainUnpublishedEnd(ctx, task, &kept, retainedRec, true)
 		}
 		return err
 	}
@@ -436,7 +475,7 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 	} else {
 		stopped = hostCancellationResult(ctx, *task, reason, deps)
 	}
-	stopped.ChangeReport = kept.changes.report(stopped.ChangeReport, kept.checkpointID != "")
+	stopped.ChangeReport = kept.applyStorageLocations(kept.changes.report(stopped.ChangeReport, kept.checkpointID != ""))
 	if stopped.Summary == "" && stopped.ChangeReport != nil {
 		stopped.Summary = cancellationSummary(*task, reason, *stopped.ChangeReport)
 	}
@@ -470,4 +509,86 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 	}
 	q.outcomes.raise()
 	return nil
+}
+
+// uninspectedRoundCheckpoint adopts a folder's latest checkpoint only when this
+// round published it (it differs from the round's recorded start). Paths are
+// the difference from that start, and a checkpoint read failure is reported in
+// kept.changes.Err rather than as an empty change list.
+func (q *SQLQueue) uninspectedRoundCheckpoint(ctx context.Context, task *api.WorkerTask, kept *keptChanges) bool {
+	_, cpID, ok := workspace.BranchCheckpoint(task.WorkspaceRoot)
+	if !ok || cpID == "" {
+		return false
+	}
+	round, found, err := workerrecords.New(q.store.db).RoundByJob(ctx, task.ID)
+	if err != nil {
+		kept.changes.Err = err
+		return true
+	}
+	startID := ""
+	if found {
+		var startErr error
+		startID, startErr = round.LiveStart()
+		if startErr != nil {
+			// Start is unknown; cannot prove this round published cpID.
+			return false
+		}
+		startID = strings.TrimSpace(startID)
+	}
+	if cpID == startID {
+		return false
+	}
+	kept.checkpointID = cpID
+	store, manifest, present, openErr := session.OpenTaskCheckpointStore(ctx, task, cpID)
+	if openErr != nil {
+		kept.changes.Err = openErr
+		return true
+	}
+	if !present {
+		kept.changes.Err = fmt.Errorf("missing checkpoint %s", cpID)
+		return true
+	}
+	if startID != "" {
+		startManifest, startErr := store.LoadManifest(startID)
+		if startErr != nil {
+			kept.changes.Err = startErr
+			return true
+		}
+		delta, diffErr := startManifest.Differences(manifestChangeEntries(manifest.Entries))
+		if diffErr != nil {
+			kept.changes.Err = diffErr
+			return true
+		}
+		for _, ch := range delta {
+			if ch.Path.Rel != "" {
+				kept.changes.Paths = append(kept.changes.Paths, ch.Path.Rel)
+			}
+		}
+		kept.changes.observed = true
+		return true
+	}
+	for _, entry := range manifest.Entries {
+		if entry.Path.Rel != "" {
+			kept.changes.Paths = append(kept.changes.Paths, entry.Path.Rel)
+		}
+	}
+	kept.changes.observed = true
+	return true
+}
+
+func manifestChangeEntries(entries []checkpoint.ManifestEntry) []layeredfs.ChangeEntry {
+	out := make([]layeredfs.ChangeEntry, len(entries))
+	for i, e := range entries {
+		out[i] = layeredfs.ChangeEntry{
+			Path:              e.Path,
+			Kind:              e.Kind,
+			Deleted:           e.Deleted,
+			DirectoryReplaced: e.DirectoryReplaced,
+			ContentChanged:    e.ContentChanged,
+			MetadataChanged:   e.MetadataChanged,
+			Final:             e.Final,
+			Base:              e.Base,
+		}
+	}
+	return out
 }

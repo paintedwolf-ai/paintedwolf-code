@@ -144,6 +144,15 @@ type WatchCoverage struct {
 	Opened Epoch
 }
 
+// Continuity identifies the continuous watch stream observed by c.
+func (c WatchCoverage) Continuity() uint64 { return c.Incarnation }
+
+// SameContinuity reports whether c and other belong to the same uninterrupted
+// watch stream.
+func (c WatchCoverage) SameContinuity(other WatchCoverage) bool {
+	return c.Incarnation != 0 && c.Incarnation == other.Incarnation && c.Overflows == other.Overflows && !c.Faulted && !other.Faulted
+}
+
 // Coverage reports one root's watch registration state.
 func Coverage(root string) WatchCoverage { return processWatchers().Coverage(root) }
 

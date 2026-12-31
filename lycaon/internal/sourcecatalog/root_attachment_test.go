@@ -137,7 +137,7 @@ func TestRootReleaseJoinsIndexBeforeRetiringDeclarations(t *testing.T) {
 
 	manager := trees.declManager()
 	started, stopped := make(chan struct{}), make(chan struct{})
-	manager.Warm(t.Context(), rootKey("p", root), "p", root.ID, root.Path, nil, func(ctx context.Context) {
+	manager.Warm(t.Context(), declarationTree("p", root), nil, func(ctx context.Context) {
 		close(started)
 		<-ctx.Done()
 		close(stopped)

@@ -82,7 +82,7 @@ func TestCompletionCuePlacedInDynamicSectionBeforeBoard(t *testing.T) {
 		Session:   h.sess,
 		History:   intentHistory("u-order-1", "Complete cards"),
 		ProfileID: "coordinator",
-		ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID}},
+		ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID, RootSessionID: h.sess.ID}},
 	})
 	testutil.FailErr(t, "loop.Run", err)
 
@@ -161,7 +161,6 @@ func TestCompletionCueP1TransitionWithSixAcknowledgementsVsSixAcknowledgementsAl
 		h := newCompletionCueHarness(t, true, steps)
 		_ = h.reg.Register("update_progress", reporting.ProgressHandler(
 			h.progress,
-			func(_ context.Context, id string) string { return id },
 			stubTxReconciler{},
 		))
 		_, err := h.loop.Run(ctx, promptloop.PromptRunInput{
@@ -169,7 +168,7 @@ func TestCompletionCueP1TransitionWithSixAcknowledgementsVsSixAcknowledgementsAl
 			Session:   h.sess,
 			History:   intentHistory("u-ack-1", "Review 6 workers"),
 			ProfileID: "coordinator",
-			ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID}},
+			ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID, RootSessionID: h.sess.ID}},
 		})
 		testutil.FailErr(t, "loop.Run", err)
 		got := cueCodesInRequests(h.llm.requests)
@@ -189,7 +188,6 @@ func TestCompletionCueP1TransitionWithSixAcknowledgementsVsSixAcknowledgementsAl
 		h := newCompletionCueHarness(t, true, steps)
 		_ = h.reg.Register("update_progress", reporting.ProgressHandler(
 			h.progress,
-			func(_ context.Context, id string) string { return id },
 			stubTxReconciler{},
 		))
 		_, err := h.loop.Run(ctx, promptloop.PromptRunInput{
@@ -197,7 +195,7 @@ func TestCompletionCueP1TransitionWithSixAcknowledgementsVsSixAcknowledgementsAl
 			Session:   h.sess,
 			History:   intentHistory("u-ack-2", "Review 6 workers"),
 			ProfileID: "coordinator",
-			ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID}},
+			ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID, RootSessionID: h.sess.ID}},
 		})
 		testutil.FailErr(t, "loop.Run", err)
 		for i, code := range cueCodesInRequests(h.llm.requests) {
@@ -251,7 +249,7 @@ func TestCompletionCueSuppressedByStructuredRemedyWithoutMarkingDelivered(t *tes
 			Session:   h.sess,
 			History:   intentHistory("u-sup-1", "Complete four items"),
 			ProfileID: "coordinator",
-			ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID}},
+			ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID, RootSessionID: h.sess.ID}},
 		})
 		testutil.FailErr(t, "loop.Run", err)
 		got := cueCodesInRequests(h.llm.requests)
@@ -284,7 +282,7 @@ func TestCompletionCueSuppressedByStructuredRemedyWithoutMarkingDelivered(t *tes
 			Session:   h.sess,
 			History:   intentHistory("u-cite-1", "Repair citations"),
 			ProfileID: "coordinator",
-			ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID}},
+			ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID, RootSessionID: h.sess.ID}},
 		})
 		testutil.FailErr(t, "loop.Run", err)
 		for i, code := range cueCodesInRequests(h.llm.requests) {
@@ -313,7 +311,7 @@ func TestCompletionCueNonActionablePathsEmitNoCue(t *testing.T) {
 			Session:   h.sess,
 			History:   intentHistory("u-child-1", "Child task"),
 			ProfileID: "coordinator",
-			ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID}},
+			ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID, RootSessionID: h.sess.ID}},
 		})
 		testutil.FailErr(t, "loop.Run", err)
 		for i, code := range cueCodesInRequests(h.llm.requests) {
@@ -338,7 +336,7 @@ func TestCompletionCueNonActionablePathsEmitNoCue(t *testing.T) {
 			Session:   h.sess,
 			History:   intentHistory("u-force-1", "Force closeout"),
 			ProfileID: "coordinator",
-			ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID}},
+			ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID, RootSessionID: h.sess.ID}},
 		})
 		testutil.FailErr(t, "loop.Run", err)
 		if len(h.llm.requests) != 3 {

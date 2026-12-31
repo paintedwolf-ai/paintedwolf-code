@@ -200,6 +200,7 @@ components:
         - editor_root_detached
         - source_presentation_effect_changed
         - source_already_exists
+        - source_has_unsaved_text
         - source_cross_root
         - source_not_empty
         - source_inventory_pending
@@ -311,6 +312,7 @@ components:
         - workflow_not_found
         - workflow_not_runnable
         - workflow_version_unavailable
+        - workflow_phase_missing
         - workflow_run_not_found
         - report_not_found
         - managed_secret_revoked

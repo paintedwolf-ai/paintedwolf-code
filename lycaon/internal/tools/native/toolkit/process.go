@@ -2,8 +2,8 @@ package toolkit
 
 import "github.com/lycaon/lycaon/pkg/api"
 
-// ProcessStopResult is the command_stop and held_stop result. Tools address a
-// process by the handle they returned, so the result names it handle.
+// ProcessStopResult is the held_stop result. Tools address a process by the
+// handle they returned, so the result names it handle.
 type ProcessStopResult struct {
 	Handle string `json:"handle"`
 	// StopRequested acknowledges the request; it does not assert exit.

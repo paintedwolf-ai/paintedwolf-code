@@ -41,9 +41,9 @@ func (m *Runs) ComputeRunUI(ctx context.Context, run *api.WorkflowRun) (*api.Wor
 	summary := manifest.Summary()
 	ui.Definition = &summary
 	ui.Request = manifest.Request.Summary()
-	phase, ok := manifest.PhaseForRun(run, run.CurrentPhase)
-	if !ok {
-		return nil, fmt.Errorf("workflow %q has no current phase %q", run.WorkflowID, run.CurrentPhase)
+	phase, err := manifest.CurrentPhase(run)
+	if err != nil {
+		return nil, err
 	}
 	ui.CurrentPhaseLabel = strings.TrimSpace(phase.ActivityLabel)
 	if ui.CurrentPhaseLabel == "" {
@@ -51,6 +51,7 @@ func (m *Runs) ComputeRunUI(ctx context.Context, run *api.WorkflowRun) (*api.Wor
 	}
 	// A terminal phase can remain running until the next advance.
 	ui.PhaseTerminal = phase.Terminal
+	ui.WaitsForUnread = string(m.UnreadWaits.Of(run.ID))
 	var vars map[string]any
 	if v, err := m.Reader.GetScaffoldVars(ctx, run.ID); err == nil {
 		vars = v
@@ -137,8 +138,11 @@ func (m *Runs) topologyLegsUI(ctx context.Context, run *api.WorkflowRun, manifes
 }
 
 func (m *Runs) attachChoiceTransitionsFromManifest(ctx context.Context, run *api.WorkflowRun, ui *api.WorkflowRunUi, manifest workflowdef.Manifest) error {
-	def, ok := manifest.PhaseByID(run.CurrentPhase)
-	if !ok || len(def.Transitions) == 0 {
+	def, err := manifest.CurrentPhase(run)
+	if err != nil {
+		return err
+	}
+	if len(def.Transitions) == 0 {
 		return nil
 	}
 	for _, edge := range def.Transitions {
@@ -236,4 +240,5 @@ type Runs struct {
 	Obligations     ObligationStatus
 	Choices         ChoiceTransitions
 	Approvals       HumanApprovals
+	UnreadWaits     *runstate.UnreadWaits
 }

@@ -96,6 +96,7 @@ type Handler struct {
 }
 
 type Analysis struct {
+	EditorDocuments *editordoc.Service
 	ProjectRegistry project.Registry
 	SessionQueries  requestscope.Sessions
 	Workspace       *Workspace
@@ -281,14 +282,14 @@ func New(responses *httpio.Responder, background *taskgroup.Group, operations Op
 	hub := deps.Events
 	deps.FileOperations.Observe(func(request fileops.Request) { publishSourceRequest(hub, request) })
 	// Editor publications share source path reservations.
-	deps.EditorDocuments.SetSourcePaths(deps.SourceMutations.Paths)
+	deps.EditorDocuments.SetSourceMutations(deps.SourceMutations)
 
 	editor := editoradmin.New(responses, background, editoradmin.Dependencies{EditorClients: deps.EditorClients, EditorDocuments: deps.EditorDocuments, ProjectViews: deps.ProjectViews, Events: deps.Events, ManagedSecrets: deps.ManagedSecrets, MutationGate: deps.MutationGate, ProjectRegistry: deps.ProjectRegistry, SecretSpans: deps.SecretSpans, SessionStore: deps.SessionStore.Sessions, SourceLedger: deps.SourceLedger})
 	sourceViews := &sourceViewService{}
 	sourceReaders := sourcecomparison.NewCache(nil)
 	warmupPolls := newWarmupClock()
 	h := Handler{Editor: editor}
-	h.Analysis = &Analysis{ProjectRegistry: deps.ProjectRegistry, SessionQueries: deps.SessionStore.Sessions, responses: responses, sourceIndexes: projectsource.NewSourceIndexCache(sourcecatalog.Process()), warmupPolls: warmupPolls}
+	h.Analysis = &Analysis{EditorDocuments: deps.EditorDocuments, ProjectRegistry: deps.ProjectRegistry, SessionQueries: deps.SessionStore.Sessions, responses: responses, sourceIndexes: projectsource.NewSourceIndexCache(sourcecatalog.Process()), warmupPolls: warmupPolls}
 	h.ComparisonViews = &ComparisonViews{ManagedSecrets: deps.ManagedSecrets, SecretSpans: deps.SecretSpans, background: background, sourceReaders: sourceReaders, sourceViews: sourceViews}
 	h.Comparisons = &Comparisons{EditorDocuments: deps.EditorDocuments, Git: deps.Git, ManagedSecrets: deps.ManagedSecrets, ProjectRegistry: deps.ProjectRegistry, SecretSpans: deps.SecretSpans, SessionQueries: deps.SessionStore.Sessions, TranscriptQueries: deps.SessionStore.Transcript, SourceLedger: deps.SourceLedger, responses: responses, sourceReaders: sourceReaders}
 	h.History = &History{AttachmentStore: deps.AttachmentStore, ProjectRegistry: deps.ProjectRegistry, SessionQueries: deps.SessionStore.Sessions, TranscriptQueries: deps.SessionStore.Transcript, AttachmentBlobs: deps.SessionStore.Attachments, SourceLedger: deps.SourceLedger, VisualStore: deps.VisualStore, Tasks: deps.Tasks, Briefings: deps.Briefings.Host, responses: responses}

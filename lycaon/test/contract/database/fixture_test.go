@@ -139,16 +139,6 @@ func callComposedProgram(t *testing.T, f *databaseFixture, source string) comman
 	testutil.FailErr(t, "decode program outcome", json.Unmarshal([]byte(raw), &outcome))
 	return outcome
 }
-
-func databaseCacheBudget(t *testing.T) relation.Budget {
-	t.Helper()
-	limits, err := toolcontract.CatalogProgramMemoryLimits()
-	testutil.FailErr(t, "catalog program memory limits", err)
-	mem, err := toolcontract.NewProgramMemory(limits)
-	testutil.FailErr(t, "program memory", err)
-	return projectpaths.DatabaseBudget{Memory: mem}
-}
-
 func recordsFixture(t *testing.T, labels []string) (*databaseFixture, string, *workspace.Frame, *atomic.Int32) {
 	t.Helper()
 	f := newComposedProgramFixture(t)
@@ -179,6 +169,15 @@ func recordsFixture(t *testing.T, labels []string) (*databaseFixture, string, *w
 		tc.Source.RecordViewProcess = func(int) error { launches.Add(1); return nil }
 	}
 	return f, private, frame, &launches
+}
+
+func databaseCacheBudget(t *testing.T) relation.Budget {
+	t.Helper()
+	limits, err := toolcontract.CatalogProgramMemoryLimits()
+	testutil.FailErr(t, "catalog program memory limits", err)
+	mem, err := toolcontract.NewProgramMemory(limits)
+	testutil.FailErr(t, "program memory", err)
+	return projectpaths.DatabaseBudget{Memory: mem}
 }
 
 func expectedGuestRefusal(err error) string {

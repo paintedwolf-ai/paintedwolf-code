@@ -238,13 +238,7 @@ func (l *turnCloseout) commitValidatedCloseoutReport(
 			break
 		}
 	}
-	history, err = l.Nudges.retireToolFreeDraftRecovery(ctx, sessionID, history, committed.ID)
-	if err != nil {
-		return out, err
-	}
-	if err := l.Nudges.closeCoordinatorDraftSlot(ctx, sessionID, st, committed.ID); err != nil {
-		return out, err
-	}
+	st.closeCoordinatorDraftSlot(committed.ID)
 	l.completeCloseout(ctx, sessionID, st)
 	if committed.Grounding != nil && committed.Grounding.Traced {
 		l.maybeNotifyGroundedSynthesisAccepted(ctx, sess, sessionID, surfaceID, workersIdleForSynthesis(l.Context, ctx, sess))
@@ -295,7 +289,6 @@ func (l *turnCloseout) rejectCloseoutGrounding(
 	// The repair turn offers the closed turn's tools unless that was the final
 	// turn, so repair copy may name them.
 	renderDecision.Data["resume_work_allowed"] = !st.proseFinish && len(st.offeredToolNames) > 0
-	renderDecision.Data["can_recall"] = st.requestReach().Status("recall") == toolreach.Callable
 	decision = &renderDecision
 	nudge, err := guard.FormatCloseoutGroundingReject(
 		ctx,
@@ -314,7 +307,9 @@ func (l *turnCloseout) rejectCloseoutGrounding(
 	if err != nil {
 		return out, err
 	}
-	history, err = l.Nudges.appendHostNudge(ctx, sessionID, history, HostNudge{Content: nudge, SignalID: string(budget.kick)}, "", st)
+	history, err = l.Nudges.appendHostNudge(ctx, sessionID, history, HostNudge{
+		DraftID: closeoutDraftSlotID(st, assistantMessageID), Content: nudge, SignalID: string(budget.kick),
+	}, api.MessageKindCoordinatorGuidance, st)
 	if err != nil {
 		return out, err
 	}

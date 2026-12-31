@@ -50,6 +50,12 @@
       "lint:vuln",
       "licenses:notices"
     ],
+    "check:workspace": [
+      "check"
+    ],
+    "check-fast:workspace": [
+      "check-fast"
+    ],
     "check:tests": [
       "test:full",
       "den:typecheck",
@@ -75,6 +81,7 @@
       "codegen:tool-command-equivalence:check",
       "codegen:toolchain-catalog:check",
       "codegen:vocabulary-catalog:check",
+      "codegen:workspace-schema:check",
       "codegen:guidance-registry:check",
       "oar:vendor:check",
       "scan:rules:vendor:check",
@@ -153,6 +160,7 @@
       "options": [],
       "packages": [
         "./internal/llm/providers/nativegen",
+        "./internal/osrefusal",
         "./internal/sourcecatalog/declindex"
       ]
     },
@@ -536,6 +544,9 @@
     ],
     "codegen:vocabulary-catalog:check": [
       "codegen:vocabulary-catalog:check"
+    ],
+    "codegen:workspace-schema:check": [
+      "codegen:workspace-schema:check"
     ],
     "codegen:tool-presentation:check": [
       "codegen:tool-presentation:check"
@@ -1022,6 +1033,10 @@
       "locks": [],
       "workers": "shared"
     },
+    "codegen:workspace-schema:check": {
+      "locks": [],
+      "workers": "shared"
+    },
     "codegen:tool-presentation:check": {
       "locks": [],
       "workers": "shared"
@@ -1368,6 +1383,230 @@
       "shared_locks": [
         "go"
       ]
+    },
+    "den:harness": {
+      "locks": [
+        "dev-engine"
+      ],
+      "workers": "shared"
+    },
+    "den:harness:canary": {
+      "locks": [
+        "harness",
+        "frontend"
+      ],
+      "workers": "shared"
+    },
+    "e2e:den": {
+      "locks": [
+        "harness",
+        "frontend"
+      ],
+      "workers": "shared"
+    },
+    "e2e:den:desktop": {
+      "locks": [
+        "dev-engine",
+        "generation-runtime",
+        "rust",
+        "harness",
+        "frontend"
+      ],
+      "workers": "shared"
+    },
+    "e2e:cleanup": {
+      "locks": [
+        "harness",
+        "frontend"
+      ],
+      "workers": 1
+    },
+    "den:lint:fix": {
+      "locks": [
+        "frontend"
+      ],
+      "workers": 1
+    },
+    "den:test:coverage": {
+      "locks": [
+        "frontend"
+      ],
+      "workers": "shared"
+    },
+    "den:coverage-check": {
+      "locks": [
+        "frontend"
+      ],
+      "workers": "shared"
+    },
+    "den:stage-engine": {
+      "locks": [
+        "dev-engine",
+        "generation-runtime",
+        "rust"
+      ],
+      "workers": "shared"
+    },
+    "den:bundle": {
+      "locks": [
+        "dev-engine",
+        "generation-runtime",
+        "rust",
+        "frontend"
+      ],
+      "workers": "shared"
+    },
+    "bundle:verify": {
+      "locks": [],
+      "workers": 1
+    },
+    "bundle:smoke": {
+      "locks": [
+        "desktop-app"
+      ],
+      "workers": 1
+    },
+    "upgrade:rehearse": {
+      "locks": [
+        "dev-engine",
+        "generation-runtime",
+        "rust",
+        "desktop-app"
+      ],
+      "workers": "shared"
+    },
+    "upgrade:corpus:prepare": {
+      "locks": [
+        "dev-engine",
+        "generation-runtime",
+        "rust"
+      ],
+      "workers": "shared"
+    },
+    "release:preflight": {
+      "locks": [
+        "dev-engine",
+        "generation-runtime",
+        "rust"
+      ],
+      "workers": "shared"
+    },
+    "eval:tool-usage": {
+      "locks": [
+        "dev-engine",
+        "generation-runtime",
+        "rust"
+      ],
+      "workers": "shared"
+    },
+    "test:scanners": {
+      "locks": [
+        "go",
+        "scanners"
+      ],
+      "shared_locks": [
+        "go"
+      ],
+      "workers": "shared"
+    },
+    "test:failed": {
+      "locks": [
+        "go",
+        "scanners"
+      ],
+      "shared_locks": [
+        "go"
+      ],
+      "workers": "shared"
+    },
+    "test:live-scanners": {
+      "locks": [
+        "go"
+      ],
+      "shared_locks": [
+        "go"
+      ],
+      "workers": "shared"
+    },
+    "test:fuzz": {
+      "locks": [
+        "go"
+      ],
+      "shared_locks": [
+        "go"
+      ],
+      "workers": "shared"
+    },
+    "check:coverage": {
+      "locks": [
+        "go"
+      ],
+      "shared_locks": [
+        "go"
+      ],
+      "workers": "shared"
+    },
+    "check:coverage:packages": {
+      "locks": [
+        "go"
+      ],
+      "shared_locks": [
+        "go"
+      ],
+      "workers": "shared"
+    },
+    "check:digest": {
+      "locks": [
+        "go",
+        "scanners",
+        "lint",
+        "harness",
+        "frontend"
+      ],
+      "shared_locks": [
+        "go"
+      ],
+      "workers": "shared"
+    },
+    "test:fail-messages": {
+      "locks": [],
+      "workers": 1
+    },
+    "lint:vuln:fresh": {
+      "locks": [
+        "go"
+      ],
+      "workers": "shared"
+    },
+    "lint:vuln:vendor": {
+      "locks": [],
+      "workers": 1
+    },
+    "perf:bench": {
+      "locks": [
+        "*"
+      ],
+      "workers": "all"
+    },
+    "perf:sidecar": {
+      "locks": [
+        "*"
+      ],
+      "workers": "all"
+    },
+    "perf:soak": {
+      "locks": [
+        "*"
+      ],
+      "workers": "all"
+    },
+    "perf:debug:tail": {
+      "locks": [],
+      "workers": 1
+    },
+    "perf:debug:clear": {
+      "locks": [],
+      "workers": 1
     }
   },
   "environment": {
@@ -2025,7 +2264,8 @@
       "changes": [
         "updater-native",
         "nativegen-macos",
-        "declindex-macos"
+        "declindex-macos",
+        "osrefusal-macos"
       ]
     }
   },
@@ -2040,6 +2280,16 @@
         "schemas/agent-public-retirements.json",
         "lycaon/internal/vocabulary/denied_terms.yaml",
         "lycaon/internal/vocabulary/denied_terms.generated.go"
+      ]
+    },
+    "codegen:workspace-schema:check": {
+      "run": [
+        "codegen:workspace-schema:check"
+      ],
+      "generators": ["./cmd/codegen-workspace-schema"],
+      "inputs": [
+        "docs/openapi/vocab/UnresolvedCallReason.yaml",
+        "lycaon/internal/howl/schema/*"
       ]
     },
     "codegen:toolchain-catalog:check": {
@@ -2378,6 +2628,11 @@
       },
       "command-scale": {
         "lane_arguments": true
+      },
+      "osrefusal-macos": {
+        "paths": [
+          "lycaon/internal/osrefusal/*"
+        ]
       },
       "declindex-macos": {
         "paths": [

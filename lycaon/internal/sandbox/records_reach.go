@@ -22,6 +22,23 @@ func (b *Boundary) ProfileRecordsReach(
 	return ProfileReach(live, frozen, topology), true
 }
 
+// PinnedRecordsReach returns records reach from the snapshot already pinned on
+// ctx; it describes what a turn is shown and grants nothing.
+func (b *Boundary) PinnedRecordsReach(
+	ctx context.Context,
+	session, profile string,
+	topology recordrelations.Topology,
+) (recordrelations.Reach, bool) {
+	if b == nil {
+		return recordrelations.Reach{}, false
+	}
+	snap, pinned := toolProfileSnapshotFromContext(ctx)
+	if !pinned || snap.boundary != b || snap.profile.ID != profile || snap.missing || snap.session != session {
+		return recordrelations.Reach{}, false
+	}
+	return ProfileReach(snap.profile, &snap.profile, topology), true
+}
+
 // ProfileReach narrows the live profile by the frozen one.
 func ProfileReach(
 	live ToolProfile,
@@ -62,12 +79,28 @@ func ProfileReach(
 
 	return recordrelations.Reach{
 		Kinds:            kinds,
+		Withheld:         relationsWithoutTool(live, frozen),
 		CommandScope:     scope,
 		RootRelations:    rootRelations,
 		CommandExecution: cmdExec,
 		LoopbackProbe:    len(kinds) > 0 && loopbackProbe,
 		Topology:         topology,
 	}
+}
+
+// relationsWithoutTool lists the relations whose required tool the live or the
+// frozen profile does not allow.
+func relationsWithoutTool(live ToolProfile, frozen *ToolProfile) map[recordrelations.Name]bool {
+	out := map[recordrelations.Name]bool{}
+	for _, rel := range recordrelations.All() {
+		if rel.RequiresTool == "" {
+			continue
+		}
+		if !live.ToolAllowed(rel.RequiresTool) || frozen != nil && !frozen.ToolAllowed(rel.RequiresTool) {
+			out[rel.Name] = true
+		}
+	}
+	return out
 }
 
 // ProfileRecordKinds returns the effective record kinds allowed by p.

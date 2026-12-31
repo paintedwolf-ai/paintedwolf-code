@@ -175,6 +175,7 @@ func TestCancelWithNoChangesRetainsNothing(t *testing.T) {
 // The overlay budget limits what review can seal. It must never make a cancel lose work or stick.
 func TestCancelRetainsChangesPastTheOverlayBudget(t *testing.T) {
 	f := newEngineFixture(t)
+	f.losePublications()
 	task := f.claimMaterializedWorker()
 	const files = 10_001
 	for i := range files {
@@ -221,7 +222,7 @@ func TestFailedRetentionKeepsTheTreeAndReportsUnresolvedThroughEveryCancelPath(t
 				}
 				return nil
 			}
-			f.boot()
+			f.losePublications()
 			task := f.claimMaterializedWorker()
 			writeTreeFile(t, task.WorkspaceRoot, "app.txt", "unpromoted edit\n")
 			const runID = "run-under-stop"
@@ -317,7 +318,7 @@ func TestAnExpiredCallerDoesNotRetainTheWholeTree(t *testing.T) {
 	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "unpromoted edit\n")
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	err := f.engine.Workspace.RetainCanceledWork(ctx, task.ID, task.WorkspaceRoot, task.WorkspaceBaselinePath, projectroot.RootRef{ID: task.WorkspaceRootID, Path: task.WorkspacePath})
+	_, err := f.engine.Workspace.RetainCanceledWork(ctx, task.ID, task.WorkspaceRoot, task.WorkspaceBaselinePath, projectroot.RootRef{ID: task.WorkspaceRootID, Path: task.WorkspacePath})
 	assertRetentionBlocked(t, f, task, err)
 }
 
@@ -342,6 +343,7 @@ func TestCancelWithoutARecoveryCoordinatorStaysUnresolved(t *testing.T) {
 	f := newEngineFixture(t)
 	task := f.claimMaterializedWorker()
 	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "unpromoted edit\n")
+	blockPublication(t, task.WorkspaceRoot)
 	unrecorded := workspace.NewManager(f.engine.BranchRoot, platform.NewSelector(platform.Config{}), workspace.Filesystem{})
 	f.engine.Queue.Branches.SetWorkerWorkspaceManager(unrecorded)
 
@@ -352,7 +354,10 @@ func TestCancelWithoutARecoveryCoordinatorStaysUnresolved(t *testing.T) {
 // Linking needs no file data, so a volume with no room for the bytes cannot stop a cancel.
 func TestCancelNeverCopiesWhenLinkingWorks(t *testing.T) {
 	f := newEngineFixture(t)
-	f.faults = func(_ recovery.TransitionPhase, at string) error {
+	f.faults = func(phase recovery.TransitionPhase, at string) error {
+		if phase == recovery.PhasePublication {
+			return errors.New("the checkpoint cannot be published")
+		}
 		if at == "copy_changed_file" {
 			return syscall.ENOSPC
 		}
@@ -382,8 +387,10 @@ func TestCancelCopiesWhenLinkingIsImpossible(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newEngineFixture(t)
 			copyFails := true
-			f.faults = func(_ recovery.TransitionPhase, at string) error {
+			f.faults = func(phase recovery.TransitionPhase, at string) error {
 				switch {
+				case phase == recovery.PhasePublication:
+					return errors.New("the checkpoint cannot be published")
 				case at == "link_changed_file":
 					return cause
 				case at == "copy_changed_file" && copyFails:
@@ -421,7 +428,8 @@ func TestRetentionRetriesAcrossARestartWithoutDuplicating(t *testing.T) {
 	f := newEngineFixture(t)
 	task := f.claimMaterializedWorker()
 	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "unpromoted edit\n")
-	testutil.FailErr(t, "retain", f.engine.Workspace.RetainCanceledWork(t.Context(), task.ID, task.WorkspaceRoot, task.WorkspaceBaselinePath, projectroot.RootRef{ID: task.WorkspaceRootID, Path: task.WorkspacePath}))
+	_, err := f.engine.Workspace.RetainCanceledWork(t.Context(), task.ID, task.WorkspaceRoot, task.WorkspaceBaselinePath, projectroot.RootRef{ID: task.WorkspaceRootID, Path: task.WorkspacePath})
+	testutil.FailErr(t, "retain", err)
 
 	engine := f.boot()
 	testutil.FailErr(t, "cancel on the next engine", engine.Queue.Cancel(t.Context(), task.ID, nil))

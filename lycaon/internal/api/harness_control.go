@@ -317,7 +317,7 @@ func (s *HarnessControl) handleHarnessReviewLoopVerdict(w http.ResponseWriter, r
 	})
 }
 
-// handleHarnessAskUserLastResponse peeks the answered ask_user tool row.
+// handleHarnessAskUserLastResponse distinguishes waiting answers from recorded decisions.
 func (s *HarnessControl) handleHarnessAskUserLastResponse(w http.ResponseWriter, r *http.Request) {
 	sessionID := strings.TrimSpace(r.URL.Query().Get("session_id"))
 	if sessionID == "" {
@@ -329,22 +329,32 @@ func (s *HarnessControl) handleHarnessAskUserLastResponse(w http.ResponseWriter,
 		s.responses.InternalError(w, r, err)
 		return
 	}
+	recorded := len(msgs)
+	if s.Workflow != nil && s.Workflow.Asks != nil {
+		waiting, err := s.Workflow.Asks.UndeliveredAnswers(r.Context(), sessionID)
+		if err != nil {
+			s.responses.InternalError(w, r, err)
+			return
+		}
+		msgs = append(msgs, waiting...)
+	}
 	for i := len(msgs) - 1; i >= 0; i-- {
 		msg := msgs[i]
-		if msg.Role != wire.MessageRoleTool || msg.ToolResult == nil {
-			continue
-		}
-		if strings.TrimSpace(msg.ToolResult.Tool) != "ask_user" {
+		if msg.Kind != wire.MessageKindPersonDecision {
 			continue
 		}
 		var body workflowinputs.AskUserAnswerBody
-		if err := json.Unmarshal([]byte(msg.ToolResult.Content), &body); err != nil || body.Status != "answered" {
+		if err := json.Unmarshal([]byte(msg.Content), &body); err != nil || body.Status != "answered" {
 			continue
+		}
+		source := "person_decision"
+		if i >= recorded {
+			source = "waiting"
 		}
 		httpio.WriteJSON(w, http.StatusOK, map[string]any{
 			"ok":            true,
 			"present":       true,
-			"source":        "tool_result",
+			"source":        source,
 			"phase_id":      body.PhaseID,
 			"response":      body.Response,
 			"choices":       body.Choices,
@@ -374,7 +384,11 @@ func (s *HarnessControl) handleHarnessVisualFixture(w http.ResponseWriter, r *ht
 		s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "session_id is required")
 		return
 	}
-	root := sessiontree.RootID(r.Context(), s.sessionStore, sessionID)
+	root, err := sessiontree.RootOf(r.Context(), s.sessionStore, sessionID)
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
 	caption := strings.TrimSpace(req.Caption)
 	if caption == "" {
 		caption = "harness fixture"

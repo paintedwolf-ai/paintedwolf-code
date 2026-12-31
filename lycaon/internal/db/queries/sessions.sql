@@ -395,6 +395,18 @@ WHERE session_id = sqlc.arg(session_id) AND tool_result_call_id = sqlc.arg(tool_
 ORDER BY ord
 LIMIT 1;
 
+-- name: SessionHoldsToolCall :one
+SELECT CAST(EXISTS (
+    SELECT 1 FROM messages result
+    WHERE result.session_id = sqlc.arg(session_id) AND result.tool_result_call_id = sqlc.arg(tool_call_id)
+) OR EXISTS (
+    SELECT 1 FROM messages assistant, json_each(assistant.tool_calls_json) call
+    WHERE assistant.session_id = sqlc.arg(session_id)
+      AND assistant.role = 'assistant'
+      AND assistant.tool_calls_json <> ''
+      AND json_extract(call.value, '$.id') = sqlc.arg(tool_call_id)
+) AS INTEGER) AS held;
+
 -- name: UpsertCompactionView :exec
 INSERT INTO compaction_views (session_id, generation, view_json, covered_through_ord, covered_through_message_id, source_seq, tokens_before, tokens_after, created_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -690,10 +702,11 @@ WHERE status IN (
     -- codegen:PromptSubmissionStatus.pending:end
 ) AND origin != 'user';
 
--- name: ListQueuedUserPromptSubmissionIDs :many
-SELECT id FROM prompt_submissions
-WHERE status = 'queued' AND origin = 'user'
-ORDER BY session_id, admission_seq;
+-- name: ListQueuedUserPrompts :many
+SELECT p.id, p.session_id, s.root_session_id FROM prompt_submissions p
+JOIN sessions s ON s.id = p.session_id
+WHERE p.status = 'queued' AND p.origin = 'user'
+ORDER BY p.session_id, p.admission_seq;
 
 -- name: PrepareRewindOperation :execrows
 INSERT INTO rewind_operations(
@@ -850,3 +863,17 @@ SELECT EXISTS(
         )
       )
 ) AS active;
+
+-- A rewind leaves gaps in immutable ordinals. Read only the indexed ordinals
+-- preceding the bounded tail and return one row per surviving run.
+-- name: ListEarlierMessageSpans :many
+WITH numbered AS (
+    SELECT ord, ord - ROW_NUMBER() OVER (ORDER BY ord) AS run_id
+    FROM messages
+    WHERE session_id = sqlc.arg(session_id) AND ord > 0 AND ord < sqlc.arg(before_ord)
+)
+SELECT CAST(MIN(ord) AS INTEGER) AS first_ord,
+       CAST(MAX(ord) AS INTEGER) AS last_ord
+FROM numbered
+GROUP BY run_id
+ORDER BY first_ord;

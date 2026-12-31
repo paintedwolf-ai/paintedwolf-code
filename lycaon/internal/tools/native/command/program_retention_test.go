@@ -38,17 +38,11 @@ func TestProgramSessionDisposalDrainsAndRefusesRetainedAdmission(t *testing.T) {
 	testutil.FailErr(t, "register actual held job", err)
 	handle, err = jobs.Resolve(handle)
 	testutil.FailErr(t, "resolve held job public identity", err)
-	// A new foreground keeps active jobs, while completed prior-program payloads
-	// and signals follow the same pruning boundary as their handle order.
-	jobs.mu.Lock()
-	jobs.results = map[string]jobOutcome{"old": {}, handle: {}}
-	jobs.signals = map[string]int{"old": 143, handle: 130}
-	jobs.order = append([]string{"old"}, jobs.order...)
-	jobs.mu.Unlock()
+	// Opening another program retains a live job and its shell number.
 	_, err = jobs.BeginProgram(ctx, ProgramJobOrigin{Tool: "command", ToolCallID: "call", RootSessionID: jobs.SessionID})
 	testutil.FailErr(t, "prune prior program outcomes", err)
-	if len(jobs.results) != 1 || len(jobs.signals) != 1 || len(jobs.order) != 1 || jobs.order[0] != handle {
-		t.Fatalf("pruning discarded active job or retained old payloads: %+v", jobs)
+	if current, err := jobs.Resolve("%1"); err != nil || current != handle {
+		t.Fatalf("active job lost on admission: %q, %v", current, err)
 	}
 	settled := make(chan bool, 1)
 	supervisor.AfterJobs("program", func(stopped bool) { settled <- stopped })
@@ -113,8 +107,8 @@ func TestProgramRetainsFinishedRawHandleUntilRegistryEviction(t *testing.T) {
 	testutil.FailErr(t, "begin foreground after job exit", err)
 	result, err := jobs.Wait(ctx, first, nil, "wait")
 	testutil.FailErr(t, "wait completed raw handle across programs", err)
-	if result.Status != 23 || len(jobs.order) != 0 {
-		t.Fatalf("raw-handle result=%+v live order=%v", result, jobs.order)
+	if _, err := jobs.Resolve("%1"); result.Status != 23 || err == nil {
+		t.Fatalf("raw-handle result=%+v number lookup=%v", result, err)
 	}
 	second := start("second", 42)
 	_, err = jobs.BeginProgram(ctx, ProgramJobOrigin{Tool: "command", ToolCallID: "call", RootSessionID: jobs.SessionID})
@@ -124,8 +118,8 @@ func TestProgramRetainsFinishedRawHandleUntilRegistryEviction(t *testing.T) {
 	}
 	result, err = jobs.Wait(ctx, second, nil, "wait")
 	testutil.FailErr(t, "wait newest retained raw handle", err)
-	if result.Status != 42 || len(jobs.results) != 1 {
-		t.Fatalf("bounded retained results=%v latest=%+v", jobs.results, result)
+	if result.Status != 42 || len(jobs.started) != 1 {
+		t.Fatalf("bounded retained results=%v latest=%+v", jobs.started, result)
 	}
 }
 

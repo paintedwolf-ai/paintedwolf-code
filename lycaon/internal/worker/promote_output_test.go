@@ -148,17 +148,17 @@ func TestPreviewForSessionFullIncludesBodies(t *testing.T) {
 }
 
 type rejectReleaseFixture struct {
-	database      *db.Store
-	store         *worker.SQLStore
-	records       *workerrecords.Store
-	closure       *progressclosure.Service
-	merge         *worker.MergeService
-	coord         workerrecords.Actor
-	workerID      string
-	cpStore       *checkpoint.Store
-	cpStoreDir    string
-	lastByWorker  map[string]string
-	cpByJob       map[string]string
+	database     *db.Store
+	store        *worker.SQLStore
+	records      *workerrecords.Store
+	closure      *progressclosure.Service
+	merge        *worker.MergeService
+	coord        workerrecords.Actor
+	workerID     string
+	cpStore      *checkpoint.Store
+	cpStoreDir   string
+	lastByWorker map[string]string
+	cpByJob      map[string]string
 }
 
 func newRejectReleaseFixture(t *testing.T) *rejectReleaseFixture {

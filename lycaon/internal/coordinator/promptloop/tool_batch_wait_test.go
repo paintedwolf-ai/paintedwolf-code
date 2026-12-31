@@ -205,12 +205,12 @@ func newMidTurnHarness(t *testing.T, surfaceID string) *midTurnHarness {
 			EvaluateMidTurnNote: func(_ context.Context, _ *api.Session, gc *oar.GuardContext) error {
 				h.notices = append(h.notices, gc.Rejection.RejectObservation)
 				return nil
-			}, CloseoutTrackingDeps: CloseoutTrackingDeps{RecordGroundingFriction: func(context.Context, string) guidance.GroundingFriction {
+			}, CloseoutTrackingDeps: CloseoutTrackingDeps{RecordGroundingFriction: func(context.Context, string) (guidance.GroundingFriction, error) {
 				h.friction++
 				if h.budget != nil {
 					return h.budget.RecordGroundingFriction(context.Background(), h.sess.ID)
 				}
-				return guidance.GroundingFriction{Remaining: 3}
+				return guidance.GroundingFriction{Remaining: 3}, nil
 			},
 
 				RenderHostKick: func(_ context.Context, _ prompts.Reader, id string, data map[string]any) (string, error) {
@@ -234,13 +234,13 @@ func newMidTurnHarness(t *testing.T, surfaceID string) *midTurnHarness {
 				return "", false, nil
 			},
 			// A successful call mints what the real ledger would, once it ran.
-			CommitEvidenceToolResult: func(_ context.Context, _ string, _ *api.Session, tool string, _ map[string]any, content, _ string, _ evidence.DeliveryCheck) (string, string, error) {
+			CommitEvidenceToolResult: func(_ context.Context, _ string, _ *api.Session, tool string, _ map[string]any, output evidence.ToolOutput, _ string, _ evidence.DeliveryCheck) (string, string, error) {
 				if tool != "task" {
-					return "", content, nil
+					return "", output.Body, nil
 				}
 				handle := "task#1"
-				h.ledger.records = append(h.ledger.records, evidence.Record{Handle: handle, Kind: "task", Shape: evidence.ShapeStructuredEvent, Body: []string{content}})
-				return handle, content, nil
+				h.ledger.records = append(h.ledger.records, evidence.Record{Handle: handle, Kind: "task", Shape: evidence.ShapeStructuredEvent, Body: []string{output.Body}})
+				return handle, output.Body, nil
 			},
 		},
 	})
@@ -272,7 +272,7 @@ func midTurnState(t *testing.T, surfaceID string) *promptLoopTurnState {
 	plans, err := surface.CompileToolPlans(1)
 	testutil.FailErr(t, "compile tool plans", err)
 	st.turnToolPlan = plans[surfaceID]
-	host, err := testHostFacts(t.Context(), &api.Session{})
+	host, err := testHostFacts(t.Context(), &api.Session{}, prompts.CoordinatorProfileID)
 	testutil.FailErr(t, "host facts", err)
 	st.reader, err = prompts.NewReader(host, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID, SurfaceID: surfaceID, Plan: st.turnToolPlan, Offered: st.turnToolPlan.ImmediateNames(),
@@ -746,7 +746,8 @@ func TestMidTurnTextAgainstTheCloseoutRepairBudget(t *testing.T) {
 				t.Fatalf("charged %d, want %d", h.friction, tc.charged)
 			}
 			// The closeout's own first rejection sees whatever the note audit left.
-			got := h.budget.RecordGroundingFriction(context.Background(), h.sess.ID).Remaining
+			friction, _ := h.budget.RecordGroundingFriction(context.Background(), h.sess.ID)
+			got := friction.Remaining
 			if want := limits.DefaultGroundingRejectsPerCycle - tc.charged - 1; got != want {
 				t.Fatalf("closeout budget remaining = %d, want %d", got, want)
 			}

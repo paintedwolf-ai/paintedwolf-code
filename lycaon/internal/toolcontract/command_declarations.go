@@ -63,8 +63,9 @@ func conditionsHold(when []ModeCondition, f ModeFacts) bool {
 // Host mode selectors are grammars the host parses itself; the catalog
 // names which one a command uses.
 const (
-	ModeSelectorSedScript    = "sed-script"
-	ModeSelectorCurlTransfer = "curl-transfer"
+	ModeSelectorSedScript     = "sed-script"
+	ModeSelectorCurlTransfer  = "curl-transfer"
+	ModeSelectorFzfInvocation = "fzf-invocation"
 )
 
 // EffectAlternative declares the read-only form offered when a mutating mode
@@ -104,19 +105,18 @@ type ChildCommand struct {
 
 // Child command sources.
 const (
-	ChildFromOperands         = "operands"
-	ChildAfterAssignments     = "after_assignments"
-	ChildFromSubcommand       = "subcommand"
-	ChildFromOptionValues     = "option_values"
-	FileCustodyRemove         = "remove"
-	FileCustodyCopy           = "copy"
-	FileCustodyMove           = "move"
-	PathFrameReviewed         = "reviewed"
-	PathFrameDirect           = "direct"
-	OptionGrammarLeadingFlags = "leading-flags"
-	OptionGrammarOperandsOnly = "operands-only"
-	OptionGrammarFlagClusters = "flag-clusters"
-	OptionGrammarInterpreter  = "interpreter"
+	ChildFromOperands           = "operands"
+	ChildAfterAssignments       = "after_assignments"
+	ChildFromSubcommand         = "subcommand"
+	ChildFromOptionValues       = "option_values"
+	PathFrameReviewed           = "reviewed"
+	PathFrameDirect             = "direct"
+	OptionGrammarLeadingFlags   = "leading-flags"
+	OptionGrammarOperandsOnly   = "operands-only"
+	OptionGrammarFlagClusters   = "flag-clusters"
+	OptionGrammarInterpreter    = "interpreter"
+	OptionGrammarDashTerminated = "dash-terminated"
+	OptionGrammarFzf            = "fzf"
 )
 
 // ValueRole declares how the host treats an option value of a role.
@@ -315,12 +315,17 @@ func (c CommandSpecification) validateDeclarations() error {
 			if defaults != 1 {
 				return fmt.Errorf("command %q declares %d unconditional modes among %d; want exactly one", c.Name, defaults, len(c.Effects))
 			}
-		case ModeSelectorSedScript, ModeSelectorCurlTransfer:
+		case ModeSelectorSedScript, ModeSelectorCurlTransfer, ModeSelectorFzfInvocation:
 		default:
 			return fmt.Errorf("command %q declares unknown mode selector %q", c.Name, c.ModeSelector)
 		}
 	} else if c.ModeSelector != "" || (len(c.Effects) == 1 && len(c.Effects[0].When) > 0) {
 		return fmt.Errorf("command %q declares mode selection with a single mode", c.Name)
+	}
+	if c.UnresolvedMode != "" {
+		if _, ok := c.Effect(c.UnresolvedMode); !ok || c.ModeSelector == "" {
+			return fmt.Errorf("command %q unresolved mode %q is not an effect mode its host selector may leave open", c.Name, c.UnresolvedMode)
+		}
 	}
 	var whens [][]ModeCondition
 	for _, effect := range c.Effects {
@@ -386,13 +391,15 @@ func (c CommandSpecification) validateDeclarations() error {
 			}
 		}
 	}
-	if !slices.Contains([]string{"", FileCustodyRemove, FileCustodyCopy, FileCustodyMove}, c.Custody) ||
-		!slices.Contains([]string{"", PathFrameReviewed, PathFrameDirect}, c.PathFrame) ||
-		!slices.Contains([]string{"", OptionGrammarLeadingFlags, OptionGrammarOperandsOnly, OptionGrammarFlagClusters, OptionGrammarInterpreter}, c.OptionGrammar) {
-		return fmt.Errorf("command %q declares an unknown custody, path frame or option grammar", c.Name)
+	if !slices.Contains([]string{"", PathFrameReviewed, PathFrameDirect}, c.PathFrame) ||
+		!slices.Contains([]string{"", OptionGrammarLeadingFlags, OptionGrammarOperandsOnly, OptionGrammarFlagClusters, OptionGrammarInterpreter, OptionGrammarDashTerminated, OptionGrammarFzf}, c.OptionGrammar) {
+		return fmt.Errorf("command %q declares an unknown path frame or option grammar", c.Name)
+	}
+	if err := c.Expressions.validate(keys); err != nil {
+		return fmt.Errorf("command %q: %w", c.Name, err)
 	}
 	for _, group := range c.CapabilityGroups {
-		if !slices.Contains([]string{CapabilityGitRead, CapabilityGitCommit, CapabilityGitBisect}, group) {
+		if !slices.Contains([]string{CapabilityGitRead, CapabilityGitCommit, CapabilityGitBisect, CapabilityFileSearch, CapabilityProjectTags}, group) {
 			return fmt.Errorf("command %q declares unknown capability group %q", c.Name, group)
 		}
 	}
@@ -402,9 +409,11 @@ func (c CommandSpecification) validateDeclarations() error {
 // Capability groups whose every command form must be reachable for the
 // capability to be offered.
 const (
-	CapabilityGitRead   = "git-read"
-	CapabilityGitCommit = "git-commit"
-	CapabilityGitBisect = "git-bisect"
+	CapabilityGitRead     = "git-read"
+	CapabilityGitCommit   = "git-commit"
+	CapabilityGitBisect   = "git-bisect"
+	CapabilityFileSearch  = "file-search"
+	CapabilityProjectTags = "project-tags"
 )
 
 // CapabilityGroupCommands returns the commands the catalog declares in group,

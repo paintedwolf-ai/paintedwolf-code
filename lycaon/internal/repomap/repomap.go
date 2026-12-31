@@ -160,7 +160,9 @@ type taggerCache struct {
 var defaultTaggerCache = &taggerCache{}
 
 type tagParseResult struct {
-	facts    TreeFacts
+	facts TreeFacts
+	// regions are the scripts of a page. The facts are without them.
+	regions  []EmbeddedRegion
 	tree     *gotreesitter.Tree
 	noTagger bool
 	failure  *tsparse.Failure
@@ -170,7 +172,7 @@ func (c *taggerCache) tag(ctx context.Context, entry grammars.LangEntry, src []b
 	return c.tagWithOptions(ctx, entry, src, false)
 }
 
-func (c *taggerCache) tagWithOptions(ctx context.Context, entry grammars.LangEntry, src []byte, retainTree bool) (result tagParseResult) {
+func (c *taggerCache) tagWithOptions(ctx context.Context, entry grammars.LangEntry, src []byte, keepTree bool) (result tagParseResult) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			result = tagParseResult{failure: analysisPanic(entry.Name, len(src), recovered)}
@@ -180,7 +182,7 @@ func (c *taggerCache) tagWithOptions(ctx context.Context, entry grammars.LangEnt
 		return tagParseResult{failure: failure}
 	}
 	if entry.Name == "markdown" {
-		parsed := markdownTags(src)
+		parsed := markdownTags(ctx, src)
 		if failure := tsparse.CancellationFailure(ctx, entry.Name, len(src)); failure != nil {
 			return tagParseResult{failure: failure}
 		}
@@ -193,36 +195,35 @@ func (c *taggerCache) tagWithOptions(ctx context.Context, entry grammars.LangEnt
 	if slot.noTagger {
 		return tagParseResult{noTagger: true}
 	}
-	if group, _ := ctx.Value(analysisKey{}).(*analysisScope); !retainTree && group != nil {
-		var facts TreeFacts
-		err := group.borrow(ctx, entry, src, slot, func(_ *gotreesitter.Tree, f TreeFacts) error { facts = f; return nil })
-		if err == nil {
-			return tagParseResult{facts: facts}
+	if !keepTree {
+		var (
+			facts   TreeFacts
+			regions []EmbeddedRegion
+		)
+		err := BorrowFacts(ctx, entry, src, func(tree *gotreesitter.Tree, f TreeFacts) error {
+			facts = f
+			regions = EmbeddedRegions(ctx, entry.Name, tree, src)
+			return nil
+		})
+		if err != nil {
+			return tagParseResult{failure: parseFailure(err, entry.Name, len(src))}
 		}
 		if failure := tsparse.CancellationFailure(ctx, entry.Name, len(src)); failure != nil {
 			return tagParseResult{failure: failure}
 		}
-		return tagParseResult{failure: parseFailure(err, entry.Name, len(src))}
+		return tagParseResult{facts: facts, regions: regions}
 	}
-	tree, err := tsparse.Parse(ctx, slot.language, src, tsparse.Analysis)
+	read, facts, err := readFacts(ctx, entry, src)
 	if err != nil {
+		read.Release()
 		return tagParseResult{failure: parseFailure(err, entry.Name, len(src))}
 	}
-	// Until successful transfer, this frame owns the parse even on panic.
-	defer func() {
-		if result.tree == nil {
-			tree.Release()
-		}
-	}()
-	facts, failure := slot.extract(ctx, entry.Name, tree)
-	if failure != nil {
+	if failure := tsparse.CancellationFailure(ctx, entry.Name, len(src)); failure != nil {
+		read.Release()
 		return tagParseResult{failure: failure}
 	}
-	result.facts = facts
-	if retainTree {
-		result.tree = tree
-	}
-	return result
+	regions := EmbeddedRegions(ctx, entry.Name, read.Tree, src)
+	return tagParseResult{facts: facts, regions: regions, tree: read.Tree}
 }
 
 // PrepareGrammar loads a language grammar and compiles its tags query once per
@@ -232,6 +233,25 @@ func PrepareGrammar(entry grammars.LangEntry) {
 		return
 	}
 	_ = defaultTaggerCache.slot(entry)
+}
+
+// DefinitionKinds returns the kinds of definition that entry's query can
+// report, none for a grammar without a query.
+func DefinitionKinds(entry grammars.LangEntry) ([]string, error) {
+	slot := defaultTaggerCache.slot(entry)
+	if slot.err != nil {
+		return nil, slot.err
+	}
+	if slot.noTagger {
+		return nil, nil
+	}
+	var kinds []string
+	for _, capture := range slot.query.CaptureNames() {
+		if kind, ok := strings.CutPrefix(capture, "definition."); ok {
+			kinds = append(kinds, kind)
+		}
+	}
+	return kinds, nil
 }
 
 func (c *taggerCache) slot(entry grammars.LangEntry) *taggerSlot {
@@ -401,5 +421,5 @@ func parseFailure(err error, name string, size int) *tsparse.Failure {
 		owned.Language, owned.SourceBytes = name, size
 		return &owned
 	}
-	return &tsparse.Failure{Reason: "parser_error", Language: name, SourceBytes: size, Cause: err, Detail: err.Error()}
+	return &tsparse.Failure{Reason: tsparse.ReasonParserError, Language: name, SourceBytes: size, Cause: err, Detail: err.Error()}
 }

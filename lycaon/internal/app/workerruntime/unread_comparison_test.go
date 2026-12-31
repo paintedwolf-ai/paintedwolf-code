@@ -75,7 +75,7 @@ func TestARoundEndsAndItsFilesStayHeldWhateverCannotBeRead(t *testing.T) {
 					w := newKeptWorker(t, workspaceKind{name: "copied"})
 					if tc.copies != nil {
 						w.faults = func(_ recovery.TransitionPhase, at string) error {
-							if at == "copy_changed_file" {
+							if at == "link_changed_file" || at == "copy_changed_file" {
 								return tc.copies
 							}
 							return nil

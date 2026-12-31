@@ -1,0 +1,10 @@
+# ScanComparisonChangeKind: bucket kind of rows in the scan_comparison record relation.
+name: ScanComparisonChangeKind
+go_package: lycaon/internal/scan/records
+go_untyped: true
+go_const_prefix: ComparisonChange
+description: Whether a finding in scan_comparison is new, resolved, or persisted.
+values:
+  - id: new
+  - id: resolved
+  - id: persisted

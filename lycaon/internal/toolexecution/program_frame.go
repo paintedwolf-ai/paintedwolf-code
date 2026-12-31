@@ -264,6 +264,7 @@ func freshProgramOwnerContext(name string, contract toolcontract.Contract, execu
 		contract.Supports(toolcontract.CapabilityCredentialStore)) {
 		tc.InheritExecutionApproval(parent, executionID)
 	}
+	tc.InheritHostObservation(parent)
 	if len(parent.Files.ControlPlanePermits) > 0 {
 		tc.Files.ControlPlanePermits = append([]*confine.ControlPlanePermit(nil), parent.Files.ControlPlanePermits...)
 	}

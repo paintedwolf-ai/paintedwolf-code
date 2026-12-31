@@ -57,7 +57,7 @@ func declarationSearchIn(scope []search.Node, include, exclude []string, include
 	return func(ctx context.Context, query projectsource.DeclarationSearchQuery) ([]projectsource.DeclarationSearchHit, projectsource.DeclarationCoverage, error) {
 		hitCap := query.HitCap
 		if hitCap <= 0 {
-			hitCap = projectsource.DefinitionSearchHitCap
+			hitCap = projectsource.DeclarationSearchHitCap
 		}
 		flags := search.MatchFlags{Include: include, Exclude: exclude}
 		switch query.Match {

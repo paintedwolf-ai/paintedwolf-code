@@ -241,6 +241,7 @@ export const API_ERROR_CODE_GROUPS = {
   editor_root_detached: [],
   source_presentation_effect_changed: ["source_presentation_history_stale", "source_presentation_stale"],
   source_already_exists: ["file_changed"],
+  source_has_unsaved_text: ["file_changed"],
   source_cross_root: [],
   source_not_empty: ["file_changed"],
   source_inventory_pending: [],
@@ -352,6 +353,7 @@ export const API_ERROR_CODE_GROUPS = {
   workflow_not_found: [],
   workflow_not_runnable: [],
   workflow_version_unavailable: [],
+  workflow_phase_missing: [],
   workflow_run_not_found: [],
   report_not_found: [],
   managed_secret_revoked: [],
@@ -1368,6 +1370,7 @@ export const MESSAGE_KIND_GROUPS = {
   worker_assignment: [],
   worker_continuation: [],
   worker_decision_answer: [],
+  person_decision: [],
   closeout_blocked: ["structured_host_remedy"],
   prompt_not_restored: [],
 } as const satisfies Record<MessageKind, readonly MessageKindGroup[]>;

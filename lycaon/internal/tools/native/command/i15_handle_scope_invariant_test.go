@@ -4,7 +4,6 @@ package command_test
 
 import (
 	"encoding/json"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
@@ -60,7 +59,6 @@ func TestI15_HandleScopeIsolationAndUnrelatedJobUsability(t *testing.T) {
 	}
 
 	outTool := &command.CommandOutputTool{Registry: sharedReg}
-	stopTool := &command.CommandStopTool{Registry: sharedReg}
 	tcA := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: fA.Session}}
 	tcB := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: fB.Session}}
 
@@ -83,18 +81,14 @@ func TestI15_HandleScopeIsolationAndUnrelatedJobUsability(t *testing.T) {
 	} else if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != policycode.BackgroundHandleNotFound {
 		t.Fatalf("cross-session output refusal = %v, want BACKGROUND_HANDLE_NOT_FOUND", err)
 	}
-	if _, err := stopTool.Run(ctx, map[string]any{"handle": hA1}, tcB); err == nil {
-		t.Fatal("session B stopped session A handle")
-	} else if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != policycode.BackgroundHandleNotFound {
-		t.Fatalf("cross-session stop refusal = %v, want BACKGROUND_HANDLE_NOT_FOUND", err)
+	raw, err := fB.Call(t, ctx, "kill "+hA1)
+	testutil.FailErr(t, "run cross-session kill", err)
+	if out := decodeOutcome(t, raw); out.Refusal == nil || out.Refusal.Code != policycode.BackgroundHandleNotFound.String() {
+		t.Fatalf("cross-session stop refusal = %+v, want BACKGROUND_HANDLE_NOT_FOUND", out)
 	}
 
 	// Stop hA1 in its own session; verify unrelated hA2 and session B's hB1 remain usable.
-	stopRaw, err := stopTool.Run(ctx, map[string]any{"handle": hA1}, tcA)
-	testutil.FailErr(t, "stop own handle A1", err)
-	if !strings.Contains(stopRaw, hA1) {
-		t.Fatalf("stop output missing handle %q: %s", hA1, stopRaw)
-	}
+	killJob(t, fA, hA1)
 	_, stopped, err := sharedReg.Lifecycle.Wait(ctx, fA.Session, hA1)
 	testutil.FailErr(t, "wait stopped A1", err)
 	if !stopped {
@@ -121,12 +115,10 @@ func TestI15_HandleScopeIsolationAndUnrelatedJobUsability(t *testing.T) {
 	}
 
 	// Cleanly stop remaining jobs and verify empty-session missing-handle code.
-	_, err = stopTool.Run(ctx, map[string]any{"handle": hA2}, tcA)
-	testutil.FailErr(t, "stop A2", err)
+	killJob(t, fA, hA2)
 	_, _, err = sharedReg.Lifecycle.Wait(ctx, fA.Session, hA2)
 	testutil.FailErr(t, "wait A2", err)
-	_, err = stopTool.Run(ctx, map[string]any{"handle": hB1}, tcB)
-	testutil.FailErr(t, "stop B1", err)
+	killJob(t, fB, hB1)
 	_, _, err = sharedReg.Lifecycle.Wait(ctx, fB.Session, hB1)
 	testutil.FailErr(t, "wait B1", err)
 

@@ -137,6 +137,7 @@ func (w *testDynamicBranchWorkspace) ValidateMeta(_ context.Context) error {
 }
 
 func (w *testDynamicBranchWorkspace) EnsureParents(context.Context, string) error { return nil }
+func (*testDynamicBranchWorkspace) Watch(func()) func()                           { return func() {} }
 
 func TestPythonApprovalPauseRevalidationWorkerBranchAndAttachmentChange(t *testing.T) {
 	svc := newRealPortablePythonService(t)
