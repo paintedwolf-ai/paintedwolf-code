@@ -28,8 +28,11 @@ describe("HomeView existing-code doors", () => {
     const onCloneRepo = vi.fn();
     const { getByTestId } = renderHome({ onOpenFolder, onCloneRepo });
     fireEvent.click(getByTestId("home-open-folder"));
-    fireEvent.click(getByTestId("home-clone-repo"));
     expect(onOpenFolder).toHaveBeenCalledTimes(1);
+    expect(onCloneRepo).not.toHaveBeenCalled();
+
+    fireEvent.click(getByTestId("home-clone-repo"));
     expect(onCloneRepo).toHaveBeenCalledTimes(1);
+    expect(onOpenFolder).toHaveBeenCalledTimes(1);
   });
 });
