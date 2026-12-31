@@ -57,6 +57,7 @@ func (st *promptLoopTurnState) clearCallObservations() {
 	}
 	st.coordinatorFrame.ObservedWorkerResults = nil
 	st.coordinatorFrame.WorkerNotices = nil
+	st.coordinatorFrame.WorkerSummaries = nil
 	st.coordinatorFrame.BatchWakeCount = 0
 	st.coordinatorFrame.WorkerClaims = nil
 	st.coordinatorFrame.CloseoutObservations = nil
@@ -68,6 +69,7 @@ func (st *promptLoopTurnState) observeDeliveredMessages(ctx context.Context, mes
 		return
 	}
 	st.coordinatorFrame.WorkerNotices = workercompletion.CurrentWorkerNotices(messages)
+	st.coordinatorFrame.WorkerSummaries = workercompletion.CurrentWorkerSummaries(messages)
 	if st.observePrompt != nil && actionoutcome.CurrentLeaseID(ctx) != "" {
 		st.coordinatorFrame.ObservedWorkerResults = workercompletion.CompleteActionableResults(messages)
 	}

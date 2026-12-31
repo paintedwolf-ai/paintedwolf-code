@@ -106,6 +106,19 @@ func TestWorkerPresentationOwnership(t *testing.T) {
 				shown.WorkerResults = []api.WorkerResultRef{historical, foreign, own, omitted, own, late}
 				shown.WorkerClaims = await.BatchClaims{claim(foreign): {}, claim(own): {}, claim(stale): {}}
 				shown.ResumeLease = lease
+				// The request also showed late, which finished after the wait's claims were taken.
+				for _, row := range []struct{ job, handle string }{
+					{own.JobID, own.ResultID}, {late.JobID, late.ResultID}, {late.JobID, late.ResultID},
+					{foreign.JobID, foreign.ResultID}, {own.JobID, omitted.ResultID}, {omitted.JobID, ""},
+				} {
+					testutil.FailErr(t, "store worker summary", st.Transcript.AppendMessages(ctx, session, api.Message{
+						ID: uuid.NewString(), Role: api.MessageRoleTool, Content: "result",
+						WorkerSummary: &api.WorkerSummaryMeta{WorkerID: row.job, ResultHandle: row.handle, AgentType: "researcher", Status: api.WorkerSummaryStatusComplete},
+					}))
+				}
+				history, err := st.Transcript.GetMessages(ctx, session)
+				testutil.FailErr(t, "read sent request", err)
+				shown.WorkerSummaries = workercompletion.CurrentWorkerSummaries(history)
 			} else {
 				next := stageWorkerPresentationNotice(t, st, session, own, nil)
 				history, err := st.Transcript.GetMessages(ctx, session)
@@ -133,7 +146,13 @@ func TestWorkerPresentationOwnership(t *testing.T) {
 			check(omitted, 2, false)
 			check(foreign, 0, false)
 			check(historical, 2, false)
-			check(late, 2, false)
+			check(late, 2, batch)
+			if batch {
+				stageWorkerPresentationNotice(t, st, session, late, ErrWorkerNoticeObsolete)
+				unseen := shown
+				unseen.WorkerSummaries = nil
+				settle(unseen, errPresentationConflict)
+			}
 			if !batch && len(committed.WorkerResults) != 0 {
 				t.Fatal("own notice acquired batch credit")
 			}
@@ -159,6 +178,7 @@ func TestWorkerPresentationOwnership(t *testing.T) {
 			exec("DELETE FROM worker_attempts WHERE worker_job_id=?", own.JobID)
 			exec("DELETE FROM wait_leases WHERE id=?", lease)
 			exec("DELETE FROM messages WHERE session_id=? AND kind=?", session, string(api.MessageKindHostKick))
+			exec("DELETE FROM messages WHERE session_id=? AND worker_summary_json != ''", session)
 			check(own, 0, true)
 			if len(settle(committed, nil).WorkerResults) != 0 {
 				t.Fatal("pruned route retired a new ticket")

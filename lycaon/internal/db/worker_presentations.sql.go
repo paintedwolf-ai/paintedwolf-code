@@ -182,6 +182,33 @@ func (q *Queries) ReadWorkerResumeWinner(ctx context.Context, arg ReadWorkerResu
 	return winner_json, err
 }
 
+const readWorkerSummaryMessage = `-- name: ReadWorkerSummaryMessage :one
+SELECT CAST(COALESCE(json_extract(m.worker_summary_json, '$.result_handle'), '') AS TEXT) AS result_id,
+       CAST(COALESCE(json_extract(m.worker_summary_json, '$.worker_id'), '') AS TEXT) AS job_id
+FROM messages m
+WHERE m.session_id = ?1
+  AND m.id = ?2
+  AND m.worker_summary_json IS NOT NULL
+  AND m.worker_summary_json != ''
+`
+
+type ReadWorkerSummaryMessageParams struct {
+	SessionID string `json:"session_id"`
+	MessageID string `json:"message_id"`
+}
+
+type ReadWorkerSummaryMessageRow struct {
+	ResultID string `json:"result_id"`
+	JobID    string `json:"job_id"`
+}
+
+func (q *Queries) ReadWorkerSummaryMessage(ctx context.Context, arg ReadWorkerSummaryMessageParams) (ReadWorkerSummaryMessageRow, error) {
+	row := q.db.QueryRowContext(ctx, readWorkerSummaryMessage, arg.SessionID, arg.MessageID)
+	var i ReadWorkerSummaryMessageRow
+	err := row.Scan(&i.ResultID, &i.JobID)
+	return i, err
+}
+
 const recordWorkerResultNotice = `-- name: RecordWorkerResultNotice :execrows
 INSERT INTO worker_result_notices(message_id, result_id)
 SELECT m.id, r.id
