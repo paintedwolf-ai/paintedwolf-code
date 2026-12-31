@@ -57,7 +57,8 @@ func (s *SQLStore) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, e
 			PageLimit:        int64(limit),
 		})
 		if err != nil {
-			return out, errors.Join(unread, err)
+			// The unread jobs explain only themselves, not the pages that follow.
+			return out, errors.Join(append(unread.Unwrap(), err)...)
 		}
 		for _, row := range page {
 			task, found, err := s.readTask(ctx, row.ID)

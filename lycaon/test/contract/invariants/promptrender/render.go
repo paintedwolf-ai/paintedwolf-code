@@ -42,11 +42,25 @@ type Stock struct {
 
 // Engine renders the stock templates under the checkout's site overlay.
 func (s *Stock) Engine() *prompts.FileTemplateEngine {
-	return prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{
+	return templateEngine(s.Site, s.Catalog)
+}
+
+// templateEngine renders catalog under site. Without overlay files the engine
+// is a snapshot, whose revision lets renders reuse a compiled template instead
+// of compiling it for every render.
+func templateEngine(site string, catalog *extpacks.EffectiveCatalog) *prompts.FileTemplateEngine {
+	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{
 		ModuleRoot: configlayout.FindModuleRoot(),
-		Site:       s.Site,
-		Catalog:    s.Catalog,
+		Site:       site,
+		Catalog:    catalog,
 	})
+	if hasSiteOverlayFiles(site) {
+		return engine
+	}
+	if snapshot, err := engine.Snapshot(); err == nil {
+		return snapshot
+	}
+	return engine
 }
 
 // LoadStock resolves the stock catalog with no device choices.
