@@ -50,7 +50,7 @@ def json_file(path, value):
     path.write_text(json.dumps(value) + "\n", encoding="utf-8")
 
 
-def write_workbook(path, freeze="A2", repo_rows=None):
+def write_workbook(path, freeze="A2", repo_rows=None, pair_counts=None):
     ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
     rel_ns = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 
@@ -59,12 +59,12 @@ def write_workbook(path, freeze="A2", repo_rows=None):
 
     def sheet(rows):
         rendered = []
-        for row in rows:
+        for number, row in enumerate(rows, 1):
             cells = "".join(
-                '<c t="s"><v>0</v></c>' if value == "name" else
-                f'<c t="inlineStr"><is><t>{escape(value)}</t></is></c>' if isinstance(value, str) else
-                f"<c><v>{value}</v></c>"
-                for value in row
+                f'<c r="{column}{number}" t="s"><v>0</v></c>' if value == "name" else
+                f'<c r="{column}{number}" t="inlineStr"><is><t>{escape(value)}</t></is></c>' if isinstance(value, str) else
+                f'<c r="{column}{number}"><v>{value}</v></c>'
+                for column, value in zip("ABCDE", row)
             )
             rendered.append(f"<row>{cells}</row>")
         return (f'<worksheet xmlns="{ns}"><sheetViews><sheetView><pane topLeftCell="{freeze}" ySplit="1"/>'
@@ -91,7 +91,7 @@ def write_workbook(path, freeze="A2", repo_rows=None):
             sheet([["name", "language", "split", "license", "pinned_commit"]] + repo_rows),
         )
         # The layout that bench/fixtures/workbook.py writes: pairs, an empty row, then the totals.
-        pairs = Counter((split, language) for _, language, split, *_ in repo_rows)
+        pairs = pair_counts or Counter((split, language) for _, language, split, *_ in repo_rows)
         totals = Counter(split for _, _, split, *_ in repo_rows)
         workbook.writestr("xl/worksheets/2.xml", sheet([
             ["split", "language", "count"], *([*pair, count] for pair, count in sorted(pairs.items())),
@@ -485,6 +485,14 @@ class InstalledQualificationTest(unittest.TestCase):
             xlsx = Path(tmp) / "fake-repos.xlsx"
             write_workbook(xlsx, repo_rows=bad_rows)
             with self.assertRaisesRegex(AssertionError, "do not match repos.yaml"):
+                driver.verify_workbook_independent(xlsx)
+
+    def test_workbook_verifier_rejects_wrong_counts_by_split_and_language(self):
+        driver = load_driver("verify-build-to-tool")
+        with tempfile.TemporaryDirectory() as tmp:
+            xlsx = Path(tmp) / "miscounted.xlsx"
+            write_workbook(xlsx, pair_counts={("train", "go"): 16})
+            with self.assertRaisesRegex(AssertionError, "unexpected split/language counts"):
                 driver.verify_workbook_independent(xlsx)
 
     def test_den_ui_activity_predicate_rejects_prompt_only_and_accepts_finished_activity(self):
