@@ -323,12 +323,22 @@ func TestRollbackKeepsConnectionRecordWhenExternalMountFailsToDetach(t *testing.
 }
 
 func TestRollbackKeepsRuntimeDirWhenLastRootAttachesAndFailsToDetach(t *testing.T) {
+	for _, parent := range []string{"real", "link"} {
+		t.Run(parent, func(t *testing.T) { assertRollbackKeepsAttachedLastRoot(t, parent) })
+	}
+}
+
+// parent is how the request names the folder of both roots: directly, or through a symbolic link
+// the kernel's mount table does not show.
+func assertRollbackKeepsAttachedLastRoot(t *testing.T, parent string) {
+	t.Helper()
 	tmp := t.TempDir()
 	trunk1, trunk2 := filepath.Join(tmp, "trunk1"), filepath.Join(tmp, "trunk2")
-	ext1, ext2 := filepath.Join(tmp, "ext-first"), filepath.Join(tmp, "ext-second")
+	ext1, ext2 := filepath.Join(tmp, "real", "ext-first"), filepath.Join(tmp, "real", "ext-second")
 	for _, d := range []string{trunk1, trunk2, ext1, ext2} {
 		testutil.FailErr(t, "mkdir "+d, os.MkdirAll(d, 0o755))
 	}
+	testutil.FailErr(t, "link the mount folder", os.Symlink(filepath.Join(tmp, "real"), filepath.Join(tmp, "link")))
 	python, err := exec.LookPath("python3")
 	testutil.FailErr(t, "find python3", err)
 	fusermount, err := exec.LookPath("fusermount3")
@@ -366,7 +376,9 @@ os.execv("` + fusermount + `", ["` + fusermount + `", *args])
 			{RootID: "first", Label: "first", SourcePath: trunk1, IsPrimary: true},
 			{RootID: "second", Label: "second", SourcePath: trunk2},
 		},
-		TargetRootDirs: map[string]string{"first": ext1, "second": ext2},
+		TargetRootDirs: map[string]string{
+			"first": filepath.Join(tmp, parent, "ext-first"), "second": filepath.Join(tmp, parent, "ext-second"),
+		},
 	})
 	var adpErr *adapter.AdapterError
 	if !errors.As(err, &adpErr) || adpErr.ReasonCode != adapter.ReasonFUSEMountDenied {
