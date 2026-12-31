@@ -20,6 +20,8 @@ func (j unreadJobs) ReadTask(context.Context, string) (*api.WorkerTask, bool, er
 	return nil, false, j.err
 }
 
+func (unreadJobs) ParentGeneration(context.Context, string) (int64, error) { return 0, nil }
+
 // Every answer about a finished job reports a job that could not be read, and
 // only that: a job that is not there is an answer of its own.
 func TestAnUnreadableJobIsNotAnAbsentOne(t *testing.T) {

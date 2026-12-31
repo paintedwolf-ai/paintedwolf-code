@@ -238,7 +238,8 @@ func (r *ProcessLifecycle) killProcess(proc *Process, reason TerminationReason) 
 }
 
 // DisposeAwaitedSession stops and removes unpromoted awaited commands for a
-// released turn while leaving background jobs running.
+// released turn while leaving background jobs running. Like every stop of
+// several jobs, it returns what their stops could not end.
 func (r *ProcessLifecycle) DisposeAwaitedSession(ctx context.Context, sessionID string, reason TerminationReason) error {
 	return r.settleTurnProcesses(ctx, sessionID, reason, false)
 }
@@ -260,30 +261,29 @@ func (r *ProcessLifecycle) settleTurnProcesses(ctx context.Context, sessionID st
 	}
 	sessionID = strings.TrimSpace(sessionID)
 	r.jobs.mu.Lock()
-	var processes []*Process
-	var discard []string
+	var stopping, discard []*Process
 	for _, proc := range r.jobs.sessions[sessionID] {
 		if proc.silent {
 			proc.discarded = true
-			discard = append(discard, proc.Handle)
+			discard = append(discard, proc)
 		} else if !stopPromoted || (proc.mode != JobModeAwaited && !proc.continued) {
 			continue
 		}
-		processes = append(processes, proc)
-	}
-	r.jobs.mu.Unlock()
-	for _, proc := range processes {
-		r.killProcess(proc, reason)
-	}
-	for _, proc := range processes {
-		if err := r.awaitSettled(ctx, proc); err != nil {
-			return err
+		if !proc.settledLocked() {
+			stopping = append(stopping, proc)
 		}
 	}
-	for _, handle := range discard {
-		r.jobs.remove(sessionID, handle)
+	r.jobs.mu.Unlock()
+	left := r.stopAll(ctx, stopping, reason)
+	for _, proc := range discard {
+		r.jobs.mu.Lock()
+		settled := proc.settledLocked()
+		r.jobs.mu.Unlock()
+		if settled { // otherwise the wait was given up, and the next one finds it
+			r.jobs.remove(sessionID, proc.Handle)
+		}
 	}
-	return nil
+	return left
 }
 
 // ProgramsLeft reports whether the stop of any job of a session was incomplete. It

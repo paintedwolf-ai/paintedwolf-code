@@ -27,7 +27,9 @@ func TestARecordsReadShowsTheEndsItDelivers(t *testing.T) {
 		},
 	})
 	var out *tools.ToolInvocationOut
+	configure := f.Configure
 	f.Configure = func(tc *tools.ToolContext) {
+		configure(tc)
 		out = &tools.ToolInvocationOut{}
 		tc.Effects.Out = out
 	}

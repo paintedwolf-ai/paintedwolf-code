@@ -84,7 +84,7 @@ func (p *refusalPolicy) AfterToolMessage(ctx context.Context, sess *api.Session,
 	return out + result.HostNote
 }
 
-func assertJobControls(t *testing.T, facts guidance.ToolResultFacts, read, stop bool) {
+func assertJobControls(t *testing.T, handle string, facts guidance.ToolResultFacts, read, stop bool) {
 	t.Helper()
 	var reads, stops bool
 	for _, item := range facts.Feedback {
@@ -93,12 +93,12 @@ func assertJobControls(t *testing.T, facts guidance.ToolResultFacts, read, stop 
 			switch {
 			case call.Tool == "command_output":
 				reads = true
-				if call.Partial || call.Args["handle"] != "command-1" || call.Args["cursor"] != 0 {
+				if call.Partial || call.Args["handle"] != handle || call.Args["cursor"] != 0 {
 					t.Errorf("invalid read: %+v", call)
 				}
 			case call.Program == "kill":
 				stops = true
-				if call.Partial || call.Args["command"] != toolreach.ProgramCall("kill", "command-1").Args["command"] {
+				if call.Partial || call.Args["command"] != toolreach.ProgramCall("kill", handle).Args["command"] {
 					t.Errorf("invalid stop: %+v", call)
 				}
 			}
@@ -217,7 +217,7 @@ func testHandleCommandRefusalWakesWithDigest(t *testing.T, offered []string) {
 		}
 		digest := env.CommandRefusal(ctx)
 		assertRefusalDigest(t, handle, digest)
-		assertJobControls(t, policy.result, tools.ToolOffered(ctx, "command_output"), tools.ToolOffered(ctx, "command"))
+		assertJobControls(t, handle, policy.result, tools.ToolOffered(ctx, "command_output"), tools.ToolOffered(ctx, "command"))
 		unshown := fmt.Sprintf("unshown_refusals=%d", len(refusalObservation().Refusals.Refusals))
 		if !strings.Contains(digest, "state=running") || !strings.Contains(digest, unshown) {
 			t.Fatalf("refusal lost running state: %s", digest)
@@ -301,7 +301,7 @@ func TestMixedPathRecoveryKeepsTerminalPathsOutsideRequestedGrants(t *testing.T)
 				if strings.Count(text, "/host/control") != 1 {
 					t.Errorf("terminal path repeated in recovery copy: %s", text)
 				}
-				assertJobControls(t, facts, running && offered&1 != 0, running && offered&2 != 0)
+				assertJobControls(t, "command-1", facts, running && offered&1 != 0, running && offered&2 != 0)
 			}
 		}
 	}
@@ -816,6 +816,7 @@ func TestQueuedRefusalClearedBeforeDeliveryIsToldAtCommandEnd(t *testing.T) {
 
 	var offers, completed atomic.Int32
 	bg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{
+		Runs: mgr.Processes.Runs,
 		Refused: func(rctx context.Context, notice bgprocess.RefusalNotice) {
 			mgr.Processes.HandleCommandRefusal(rctx, notice)
 			offers.Add(1)
