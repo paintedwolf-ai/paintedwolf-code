@@ -371,6 +371,10 @@ func TestRemovalKeepsTreeReplacedAfterInspection(t *testing.T) {
 	}
 }
 
+func renameAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to mutationTarget, summary deleteTreeSummary, memory *toolcontract.ProgramMemory) (entryRename, error) {
+	return renameAgentEntryWithDrafts(ctx, tctx, from, to, summary, memory, ExecutionRevisions{}, projectpaths.Resolved{}, projectpaths.Resolved{}, false)
+}
+
 func inspectedTree(t *testing.T, path string) deleteTreeSummary {
 	t.Helper()
 	id, err := selectedFolder(path)
