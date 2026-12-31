@@ -133,6 +133,40 @@ func wireRecordsSQLiteFixture(t *testing.T, readers *recordrelations.Readers) *p
 	return f
 }
 
+// The other tests here replace the sqlite3 operation to feed it fixture rows. This one
+// keeps the real operation, so the credit it records itself is what is checked.
+func TestRealSQLiteCommandRecordsItsOwnCredit(t *testing.T) {
+	f, _, _, _ := recordsFixture(t, nil)
+	evidence.ClearUncreditedRecords(f.Session)
+	t.Cleanup(func() { evidence.ClearUncreditedRecords(f.Session) })
+	configure := f.Configure
+	f.Configure = func(tc *tools.ToolContext) {
+		configure(tc)
+		tc.Host.RecordReaders = &recordrelations.Readers{
+			Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, []recordrelations.Incomplete, error) {
+				return []recordrelations.MessagesRow{
+					{MessageId: "m1", Ord: 1, Role: "assistant", CreatedAt: "2026-12-20T00:00:00Z", SourceSeq: 1, Body: "first line"},
+				}, nil, nil
+			},
+		}
+	}
+
+	_, delivered := runRecordsCommand(t, f, `sqlite3 -readonly "$db/records.db" "SELECT message_id, body FROM messages"`)
+	if len(delivered) != 1 || delivered[0].SourceDelivery == nil || delivered[0].SourceDelivery.Source.SourceID != "record:messages/m1" {
+		t.Fatalf("delivered records = %+v, want record:messages/m1", delivered)
+	}
+
+	out, delivered := runRecordsCommand(t, f, `sqlite3 -readonly "$db/records.db" "SELECT count(*) FROM messages"`)
+	if len(delivered) != 0 {
+		t.Fatalf("a count delivered %+v", delivered)
+	}
+	evidence.BindUncreditedCommandHandle(f.Session, out.ProgramID, "command#1")
+	got, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#1"}, func(string, string) bool { return true })
+	if !ok || got.Reason != "aggregated" || got.Relation != "messages" {
+		t.Fatalf("uncredited read = %+v ok=%v, want an aggregated read of messages", got, ok)
+	}
+}
+
 func runRecordsCommand(t *testing.T, f *programtest.Fixture, script string) (command.ProgramOutcome, []evidence.Record) {
 	t.Helper()
 	before := len(f.Delivered())
