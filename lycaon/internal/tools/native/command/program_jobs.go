@@ -210,7 +210,7 @@ func (j *SessionJobs) start(ctx context.Context, commandLine string, rest *jobRe
 			ctx, cancel := context.WithCancelCause(jobCtx)
 			defer cancel(nil)
 			ctx = context.WithValue(ctx, jobProcessKey{}, tracker)
-			// The launching command's result does not show what its job waits for.
+			// A job whose end this one waits for stays owed until a result names it.
 			ctx = tools.WithResult(ctx, &tools.ToolInvocationOut{})
 			ctx = programstages.WithTracker(ctx, stages)
 			stopAfter := context.AfterFunc(stopCtx, func() { cancel(context.Cause(stopCtx)) })
