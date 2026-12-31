@@ -12,7 +12,35 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
+
+func assertCatRoundTrip(t *testing.T, stdin io.Writer, stdout *bufio.Reader, payload string) {
+	t.Helper()
+	if _, err := io.WriteString(stdin, payload+"\n"); err != nil {
+		t.Fatalf("write round-trip payload: %v", err)
+	}
+	type result struct {
+		line string
+		err  error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		line, err := stdout.ReadString('\n')
+		ch <- result{line: line, err: err}
+	}()
+	select {
+	case res := <-ch:
+		if res.err != nil {
+			t.Fatalf("read round-trip reply: %v", res.err)
+		}
+		if strings.TrimSpace(res.line) != payload {
+			t.Fatalf("round-trip reply = %q, want %q", res.line, payload)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for cat round-trip reply after refused signal")
+	}
+}
 
 func TestIncarnationAliveRequiresMatchingStart(t *testing.T) {
 	self, ok := IncarnationOf(os.Getpid())
@@ -44,6 +72,10 @@ func TestSignalVerifiesIncarnationBeforeDelivery(t *testing.T) {
 		t.Fatalf("stdin pipe: %v", err)
 	}
 	defer func() { _ = stdin.Close() }()
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatalf("stdout pipe: %v", err)
+	}
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start cat: %v", err)
 	}
@@ -69,6 +101,7 @@ func TestSignalVerifiesIncarnationBeforeDelivery(t *testing.T) {
 			t.Fatalf("Signal(%+v) = %v, want ESRCH", invalid, err)
 		}
 	}
+	assertCatRoundTrip(t, stdin, bufio.NewReader(stdout), "signal-still-alive")
 	if !inc.Alive() {
 		t.Fatal("mismatched Signal killed live target")
 	}
@@ -94,6 +127,10 @@ func TestSignalGroupRequiresLiveVerifiedLeader(t *testing.T) {
 		t.Fatalf("stdin pipe: %v", err)
 	}
 	defer func() { _ = stdin.Close() }()
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatalf("stdout pipe: %v", err)
+	}
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start group leader: %v", err)
 	}
@@ -113,6 +150,7 @@ func TestSignalGroupRequiresLiveVerifiedLeader(t *testing.T) {
 	if err := SignalGroup(mismatched, syscall.SIGKILL); !errors.Is(err, syscall.ESRCH) {
 		t.Fatalf("SignalGroup(%+v) = %v, want ESRCH", mismatched, err)
 	}
+	assertCatRoundTrip(t, stdin, bufio.NewReader(stdout), "group-still-alive")
 	if !leader.Alive() {
 		t.Fatal("mismatched SignalGroup killed live leader")
 	}
@@ -173,13 +211,16 @@ func TestRefusedSignalIsNeverDelivered(t *testing.T) {
 		t.Fatalf("SignalGroup(mismatched, SIGUSR1) = %v, want ESRCH", err)
 	}
 	_ = stdin.Close()
-	if err := cmd.Wait(); err != nil {
-		t.Fatalf("target exited abnormally after refused signals: %v", err)
-	}
 	for scanner.Scan() {
 		if strings.Contains(scanner.Text(), "SIGNALED") {
 			t.Fatalf("refused signal was delivered to target: %q", scanner.Text())
 		}
+	}
+	if err := scanner.Err(); err != nil {
+		t.Fatalf("scan refused-signal stdout: %v", err)
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("target exited abnormally after refused signals: %v", err)
 	}
 
 	// Positive control: verified Signal delivers SIGUSR1.
@@ -194,6 +235,9 @@ func TestRefusedSignalIsNeverDelivered(t *testing.T) {
 			sawSignaled = true
 		}
 	}
+	if err := scannerPos.Err(); err != nil {
+		t.Fatalf("scan positive-control stdout: %v", err)
+	}
 	_ = cmdPos.Wait()
 	if !sawSignaled {
 		t.Fatal("verified Signal did not deliver SIGUSR1 to target")
@@ -201,12 +245,13 @@ func TestRefusedSignalIsNeverDelivered(t *testing.T) {
 }
 
 func TestSignalGroupReachesEveryMember(t *testing.T) {
-	// Leader spawns a child in the same process group; both trap SIGUSR1 and report delivery.
-	// Leader waits on child before exiting so neither member lingers as an unreaped zombie.
+	// Leader spawns a child in the same process group; both install SIGUSR1 traps
+	// and announce readiness before any signal is sent.
 	script := `exec 3<&0
-sh -c 'trap "echo MEMBER_SIGNALED; exit 0" USR1; echo "MEMBER_READY $$"; read _ <&3; exit 0' &
+sh -c 'trap "echo MEMBER_SIGNALED; exit 0" USR1; echo "MEMBER_READY $$"; read line <&3; echo "MEMBER_ACK $line"; read _ <&3; exit 0' &
 child=$!
 trap 'echo LEADER_SIGNALED; wait "$child"; exit 0' USR1
+echo "LEADER_READY"
 wait "$child"`
 	cmd := exec.Command("sh", "-c", script)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
@@ -223,7 +268,7 @@ wait "$child"`
 		t.Fatalf("start group leader: %v", err)
 	}
 	var member Incarnation
-	defer func() {
+	killGroup := func() {
 		if cmd.ProcessState == nil {
 			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 			_ = cmd.Wait()
@@ -231,21 +276,71 @@ wait "$child"`
 		if member.PID > 0 && member.Alive() {
 			_ = Signal(member, syscall.SIGKILL)
 		}
+	}
+	defer killGroup()
+
+	type lineMsg struct {
+		line string
+		err  error
+	}
+	lines := make(chan lineMsg, 16)
+	go func() {
+		reader := bufio.NewReader(stdout)
+		for {
+			line, rErr := reader.ReadString('\n')
+			if line != "" {
+				lines <- lineMsg{line: line}
+			}
+			if rErr != nil {
+				if !errors.Is(rErr, io.EOF) {
+					lines <- lineMsg{err: rErr}
+				}
+				close(lines)
+				return
+			}
+		}
 	}()
 
-	reader := bufio.NewReader(stdout)
-	line, err := reader.ReadString('\n')
-	if err != nil {
-		t.Fatalf("read member readiness: %v", err)
+	nextLine := func(label string) string {
+		t.Helper()
+		select {
+		case msg, ok := <-lines:
+			if !ok {
+				t.Fatalf("%s: stdout closed early", label)
+			}
+			if msg.err != nil {
+				t.Fatalf("%s: %v", label, msg.err)
+			}
+			return strings.TrimSpace(msg.line)
+		case <-time.After(5 * time.Second):
+			killGroup()
+			t.Fatalf("%s: timed out waiting for group output", label)
+			return ""
+		}
 	}
-	fields := strings.Fields(line)
-	if len(fields) != 2 || fields[0] != "MEMBER_READY" {
-		t.Fatalf("unexpected readiness line %q", line)
+
+	var memberPID int
+	leaderReady := false
+	for !leaderReady || memberPID == 0 {
+		line := nextLine("read readiness")
+		switch {
+		case line == "LEADER_READY":
+			leaderReady = true
+		case strings.HasPrefix(line, "MEMBER_READY "):
+			fields := strings.Fields(line)
+			if len(fields) != 2 {
+				t.Fatalf("unexpected readiness line %q", line)
+			}
+			pid, parseErr := strconv.Atoi(fields[1])
+			if parseErr != nil || pid <= 0 {
+				t.Fatalf("invalid member pid %q: %v", line, parseErr)
+			}
+			memberPID = pid
+		default:
+			t.Fatalf("unexpected line before readiness: %q", line)
+		}
 	}
-	memberPID, err := strconv.Atoi(fields[1])
-	if err != nil || memberPID <= 0 {
-		t.Fatalf("invalid member pid %q: %v", line, err)
-	}
+
 	leader, ok := IncarnationOf(cmd.Process.Pid)
 	if !ok || !leader.Alive() {
 		t.Fatalf("leader incarnation unavailable or dead: %+v", leader)
@@ -255,9 +350,16 @@ wait "$child"`
 		t.Fatalf("member incarnation %d unavailable or dead: %+v", memberPID, member)
 	}
 
-	// Mismatched group signal must be refused and leave every member alive.
+	// Mismatched group signal must be refused; prove with a round-trip ack that
+	// neither leader nor member was signaled.
 	if err := SignalGroup(Incarnation{PID: leader.PID, Start: leader.Start + 1}, syscall.SIGUSR1); !errors.Is(err, syscall.ESRCH) {
 		t.Fatalf("mismatched SignalGroup = %v, want ESRCH", err)
+	}
+	if _, err := io.WriteString(stdin, "PING\n"); err != nil {
+		t.Fatalf("write refusal ack ping: %v", err)
+	}
+	if ack := nextLine("read refusal ack"); ack != "MEMBER_ACK PING" {
+		t.Fatalf("after refused SignalGroup got %q, want MEMBER_ACK PING", ack)
 	}
 	if !leader.Alive() || !member.Alive() {
 		t.Fatalf("mismatched SignalGroup harmed group: leaderAlive=%v memberAlive=%v", leader.Alive(), member.Alive())
@@ -266,14 +368,29 @@ wait "$child"`
 	if err := SignalGroup(leader, syscall.SIGUSR1); err != nil {
 		t.Fatalf("SignalGroup(%+v, SIGUSR1): %v", leader, err)
 	}
-	rest, err := io.ReadAll(reader)
-	if err != nil {
-		t.Fatalf("read group output: %v", err)
+
+	var drained []string
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case msg, ok := <-lines:
+			if !ok {
+				goto doneReading
+			}
+			if msg.err != nil {
+				t.Fatalf("read group output: %v", msg.err)
+			}
+			drained = append(drained, strings.TrimSpace(msg.line))
+		case <-deadline:
+			killGroup()
+			t.Fatalf("timed out waiting for group members to exit after SignalGroup (output=%v)", drained)
+		}
 	}
+doneReading:
 	if err := cmd.Wait(); err != nil {
-		t.Fatalf("group leader exited abnormally: %v (output=%q)", err, string(rest))
+		t.Fatalf("group leader exited abnormally: %v (output=%v)", err, drained)
 	}
-	output := string(rest)
+	output := strings.Join(drained, "\n")
 	if !strings.Contains(output, "LEADER_SIGNALED") || !strings.Contains(output, "MEMBER_SIGNALED") {
 		t.Fatalf("group signal did not reach every member: output=%q", output)
 	}
