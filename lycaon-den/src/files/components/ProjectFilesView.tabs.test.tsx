@@ -15,9 +15,25 @@ import { readSourceText } from "../../test/stylesheet-source.ts";
 
 const { fileTabDragListeners } = filesViewTestFakes();
 
+/** Holds animation frames until the test runs them. Fake timers would also take the interval jsdom runs its own frames on, for the rest of the file. */
+function holdFrames() {
+  const held = new Map<number, FrameRequestCallback>();
+  let handle = 0;
+  vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+    held.set(++handle, callback);
+    return handle;
+  });
+  vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => void held.delete(id));
+  return async () => {
+    for (const [id, callback] of [...held]) if (held.delete(id)) callback(performance.now());
+    await Promise.resolve();
+    flush();
+  };
+}
+
 describe("ProjectFilesView stage chrome", () => {
   beforeEach(resetProjectFilesViewTest);
-  afterEach(() => vi.useRealTimers());
+  afterEach(() => vi.restoreAllMocks());
 
   it("measures and publishes the tab drop target once after layout settles", async () => {
     const appStore = createAppStore();
@@ -60,17 +76,18 @@ describe("ProjectFilesView stage chrome", () => {
     updateTarget.mockClear();
 
     resetShellLayoutBusyForTests();
+    const nextFrame = holdFrames();
     beginShellLayoutBusy();
-    vi.useFakeTimers();
     window.dispatchEvent(new Event("resize"));
-    // Flush queued rAF/timers while layout is still busy to prove no measurement runs.
-    await vi.advanceTimersByTimeAsync(60);
-    vi.useRealTimers();
-    expect(getRect).not.toHaveBeenCalled();
+    await nextFrame();
+    await nextFrame();
     expect(updateTarget).not.toHaveBeenCalled();
 
     endShellLayoutBusy();
-    await waitFor(() => expect(updateTarget).toHaveBeenCalledTimes(1));
+    await nextFrame();
+    expect(updateTarget).not.toHaveBeenCalled();
+    await nextFrame();
+    expect(updateTarget).toHaveBeenCalledTimes(1);
     expect(getRect).toHaveBeenCalled();
 
     window.dispatchEvent(new Event("resize"));
