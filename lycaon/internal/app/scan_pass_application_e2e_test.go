@@ -27,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -78,14 +79,33 @@ func newScanPassApp(t *testing.T, shared repochange.SettleStatus) *scanPassApp {
 	}}
 	f.cadence.Registry = registry
 	f.obligation.Triggers.Registry = registry
-	f.obligation.Params = func(context.Context, string, string, string) (map[string]any, error) {
-		return fullPassParams(), nil
-	}
+	registerScanPassManifest(app)
 
 	f.createProjects(t, shared)
 	f.requestPasses(t, store)
 	f.finishProjectOneScans(t, shared)
 	return f
+}
+
+func registerScanPassManifest(app *ServeApp) {
+	manifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
+		ID:       "test-workflow",
+		Version:  "1.0.0",
+		Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{
+				ID: "verify",
+				OnEnter: workflowdef.PhaseOnEnter{Obligations: []workflowdef.ObligationDef{{
+					Kind: scanbase.WorkflowObligationKind, Params: fullPassParams(),
+				}}},
+				Next: "done",
+			},
+			{ID: "done", Terminal: true},
+		},
+	})
+	app.Workflows.Manager.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{
+		"test-workflow@1.0.0": manifest,
+	})
 }
 
 func fullPassParams() map[string]any {
@@ -145,6 +165,14 @@ func (f *scanPassApp) requestPasses(t *testing.T, store *db.Store) {
 	}
 	for _, run := range runs {
 		testdbseed.InsertWorkflowRun(t, store, run.ID, run.SessionID, run.ProjectID)
+		_, err := store.ExecContext(t.Context(), `UPDATE workflow_runs SET current_phase = 'verify' WHERE id = ?`, run.ID)
+		testutil.FailErr(t, "set verify phase "+run.ID, err)
+		run.CurrentPhase = "verify"
+		run.Revision = 1
+		vars := runstate.StampPhaseWake(nil, runstate.PhaseWakeRecord{
+			EntryID: 1, Kind: runstate.PhaseWakeEntry, Phase: "verify",
+		})
+		testutil.FailErr(t, "stamp entry 1 "+run.ID, f.app.Workflows.Store.State.UpdateVars(t.Context(), run, f.dirShared, vars))
 	}
 	for _, run := range runs {
 		testutil.FailErr(t, "OnPhaseEnter "+run.ID, f.obligation.OnPhaseEnter(t.Context(), run, 1, f.dirShared, fullPassParams()))
@@ -254,9 +282,7 @@ func TestBuildWiresWorkflowRunEntryIDIntoScanObligation(t *testing.T) {
 	}}
 	cadence.Registry = registry
 	obligation.Triggers.Registry = registry
-	obligation.Params = func(context.Context, string, string, string) (map[string]any, error) {
-		return fullPassParams(), nil
-	}
+	registerScanPassManifest(app)
 
 	dir := t.TempDir()
 	testutil.FailErr(t, "seed source", os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o644))

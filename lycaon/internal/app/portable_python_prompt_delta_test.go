@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"gopkg.in/yaml.v3"
 )
@@ -56,6 +57,21 @@ func (c *capturingLLMClient) firstCoordinatorRequest() (modelcall.CompletionRequ
 		}
 	}
 	return modelcall.CompletionRequest{}, false
+}
+
+func (c *capturingLLMClient) lastCoordinatorRequest() (modelcall.CompletionRequest, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for i := len(c.reqs) - 1; i >= 0; i-- {
+		if len(c.reqs[i].Tools) > 0 {
+			return c.reqs[i], true
+		}
+	}
+	return modelcall.CompletionRequest{}, false
+}
+
+func requestOffersTool(req modelcall.CompletionRequest, name string) bool {
+	return slices.ContainsFunc(req.Tools, func(t tools.ToolMeta) bool { return t.Name == name })
 }
 
 // Stock coordinator wording when the managed Python request and secure ask are both available.
@@ -124,7 +140,18 @@ func TestPortablePythonMatchedModelRequestDelta(t *testing.T) {
 			}
 			capClient := &capturingLLMClient{
 				inner: llm.NewMockProvider(&llm.MockConfig{
-					Responses: []llm.MockResponseEntry{{Pattern: ".*", Text: "Ready."}},
+					Responses: []llm.MockResponseEntry{
+						{Pattern: "Summarize repository layout\\.", Text: "Ready."},
+						{
+							Pattern: "Load python tool\\.",
+							ToolCalls: []llm.MockToolCall{{
+								ID:   "call-request-python",
+								Name: "request_tools",
+								Args: map[string]any{"need": "python"},
+							}},
+							FollowUpText: "Loaded.",
+						},
+					},
 				}),
 			}
 			cfg.TestLLMClient = capClient
@@ -161,6 +188,20 @@ func TestPortablePythonMatchedModelRequestDelta(t *testing.T) {
 				wantDescription += " " + clause
 			}
 			metrics = computePromptMetrics(t, variant, req, wantDescription, hasManagedRequests)
+
+			if variant == "loadable" || variant == "absent" {
+				_, err = appInst.Sessions.Manager.Submissions.Prompt(t.Context(), sess.ID, "Load python tool.")
+				testutil.FailErr(t, "submit request_tools prompt "+variant, err)
+				afterReq, ok := capClient.lastCoordinatorRequest()
+				if !ok {
+					t.Fatalf("%s: no follow-up coordinator CompletionRequest captured after request_tools", variant)
+				}
+				gotPython := requestOffersTool(afterReq, "python")
+				wantPython := variant == "loadable"
+				if gotPython != wantPython {
+					t.Fatalf("%s: after request_tools(need=\"python\"), python offered = %v, want %v", variant, gotPython, wantPython)
+				}
+			}
 		})
 		return metrics
 	}

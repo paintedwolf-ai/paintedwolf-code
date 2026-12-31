@@ -251,17 +251,20 @@ func TestRunnerDeltaNoticeMatchesFindingsByIdentityNotCounts(t *testing.T) {
 				t.Fatalf("mixed notice missing %q:\n%s", want, got)
 			}
 		}
-		if strings.Index(got, "rule-z") > strings.Index(got, "Newly recorded (1):") {
-			t.Fatalf("rule-z must appear under Introduced by recent edits, got:\n%s", got)
-		}
-		if strings.Index(got, "rule-x") < strings.Index(got, "Newly recorded (1):") {
-			t.Fatalf("rule-x must appear under Newly recorded, got:\n%s", got)
-		}
-		if strings.Index(got, "rule-f1") > strings.Index(got, "No longer reported (1):") {
-			t.Fatalf("rule-f1 must appear under Fixed by recent edits, got:\n%s", got)
-		}
-		if strings.Index(got, "rule-f2") < strings.Index(got, "No longer reported (1):") {
-			t.Fatalf("rule-f2 must appear under No longer reported, got:\n%s", got)
+		idxIntroduced := strings.Index(got, "Introduced by recent edits (1):")
+		idxZ := strings.Index(got, "rule-z")
+		idxNewly := strings.Index(got, "Newly recorded (1):")
+		idxX := strings.Index(got, "rule-x")
+		idxFixed := strings.Index(got, "Fixed by recent edits (1):")
+		idxF1 := strings.Index(got, "rule-f1")
+		idxCleared := strings.Index(got, "No longer reported (1):")
+		idxF2 := strings.Index(got, "rule-f2")
+		if !(idxIntroduced < idxZ && idxZ < idxNewly &&
+			idxNewly < idxX && idxX < idxFixed &&
+			idxFixed < idxF1 && idxF1 < idxCleared &&
+			idxCleared < idxF2) {
+			t.Fatalf("mixed notice sections/findings out of order (intro=%d z=%d newly=%d x=%d fixed=%d f1=%d cleared=%d f2=%d):\n%s",
+				idxIntroduced, idxZ, idxNewly, idxX, idxFixed, idxF1, idxCleared, idxF2, got)
 		}
 	})
 }
