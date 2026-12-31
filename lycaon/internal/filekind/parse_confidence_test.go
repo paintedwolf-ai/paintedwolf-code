@@ -161,6 +161,42 @@ func TestParseConfidenceTieVsUniqueAndCancellation(t *testing.T) {
 	}
 }
 
+func TestParseConfidenceTwoCandidatesClearWinnerVsCloseTie(t *testing.T) {
+	// Clear winner: Go-specific syntax (package + func + :=) beats any secondary
+	// candidate by at least parseConfidenceTieE.
+	clearGo := []byte("package main\n\nfunc run() int {\n\tx := 1\n\treturn x\n}\n")
+	winRes := Detect(t.Context(), DetectReq{
+		Filename:   "notes.qqq",
+		HeadSample: clearGo,
+		Mode:       DepthDeep,
+	})
+	if winRes.Tier != TierParseConfidence || winRes.Grammar == nil || winRes.Grammar.Name != "go" {
+		t.Fatalf("clear winner Detect = (tier=%d grammar=%+v), want TierParseConfidence/go", winRes.Tier, winRes.Grammar)
+	}
+
+	// Close result: two candidates both score >= ParseConfidenceFloor within
+	// parseConfidenceTieE -> must decline to TierRegexDegraded.
+	closeSample := []byte("function add(a, b) { return a + b; }\nconst total = add(1, 2);\n")
+	cands := nominateParseCandidates(closeSample)
+	aboveFloor := 0
+	for _, name := range cands {
+		if conf, ok := parseConfidenceScore(t.Context(), name, closeSample); ok && conf >= ParseConfidenceFloor {
+			aboveFloor++
+		}
+	}
+	if aboveFloor < 2 {
+		t.Fatalf("expected >= 2 candidates above floor for close-tie fixture, got %d (%v)", aboveFloor, cands)
+	}
+	tieRes := Detect(t.Context(), DetectReq{
+		Filename:   "notes.qqq",
+		HeadSample: closeSample,
+		Mode:       DepthDeep,
+	})
+	if tieRes.Tier != TierRegexDegraded || tieRes.Grammar != nil {
+		t.Fatalf("close-tie Detect = (tier=%d grammar=%+v), want TierRegexDegraded/nil", tieRes.Tier, tieRes.Grammar)
+	}
+}
+
 type cancelOnNthDoneContext struct {
 	context.Context
 	cancel   context.CancelFunc
