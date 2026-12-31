@@ -474,7 +474,6 @@ func collectToolPolicyReviews(
 	sockets, direct := authority.sockets, authority.direct
 	socketPrepared, directPrepared, executionPrepared := authority.socketPrepared, authority.directPrepared, authority.executionPrepared
 	var resolvedOps []commandprogram.ResolvedNativeOperation
-	var compoundInputs []string
 	line := commandsurface.PrimaryCommandLine(inspectArgs, nil)
 	if tc.Invocation.Contract.Owner == "processes" && line != "" && tc.Invocation.NativeOperation == nil && e.Approvals.approvalGate != nil {
 		res, resolveErr := commandprogram.ResolveNativeOperations(ctx, line)
@@ -482,9 +481,8 @@ func collectToolPolicyReviews(
 			return resolveErr
 		}
 		resolvedOps = res.Operations
-		compoundInputs = commandsurface.CompoundStaticInputFiles(ctx, line)
 	}
-	if len(out.reviews) > 0 || len(resolvedOps) > 0 || len(compoundInputs) > 0 {
+	if len(out.reviews) > 0 || len(resolvedOps) > 0 {
 		if directPrepared {
 			prepTC.Direct.DirectIPAuthorized = true
 		}
@@ -513,17 +511,12 @@ func collectToolPolicyReviews(
 			evalTC := prepTC
 			reached := stage.Name != ""
 			unbound := false
-			if reached || evalTool != tool {
-				// A reached stage or compound redirect carries the entry that
-				// reached it, without the entry's execution facts.
+			if reached {
+				// A reached stage carries the entry that reached it and runs bound
+				// to its own operation, without the entry's execution facts.
 				evalTC.Invocation.PathArguments = e.Metadata.registry.ApprovalPathArguments(evalTool, nil)
-				if evalTool == toolcontract.ToolRead && len(evalTC.Invocation.PathArguments) == 0 {
-					evalTC.Invocation.PathArguments = []string{"path"}
-				}
 				evalTC.Invocation.EntryTool = tool
 				evalTC.Execution = tools.InvocationExecution{}
-			}
-			if reached {
 				boundOp := e.bindPreflightStageOperation(evalTool, stage, evalTC)
 				unbound = boundOp == nil
 				if def, ok := e.definitionFor(evalTool); ok {
@@ -535,12 +528,6 @@ func collectToolPolicyReviews(
 				}
 				if boundOp != nil {
 					evalTC.Invocation.NativeOperation = boundOp
-				}
-			} else if evalTool != tool {
-				if def, ok := e.definitionFor(evalTool); ok {
-					evalTC.Invocation.Contract = def.Contract
-				} else if contract, ok := toolcontract.Lookup(evalTool); ok {
-					evalTC.Invocation.Contract = contract
 				}
 			}
 			evalConfReq := e.Boundary.actionConfineRequest(prepCtx, evalTC)
@@ -600,11 +587,6 @@ func collectToolPolicyReviews(
 			}
 			evaluatedLowered[opKey] = true
 			if err := evalPolicy(stageTool, op.Spec, review.Arguments(), namedFiles(op, prepTC), nodes[opKey]...); err != nil {
-				return err
-			}
-		}
-		for _, input := range compoundInputs {
-			if err := evalPolicy(toolcontract.ToolRead, toolcontract.CommandSpecification{}, map[string]any{"path": input}, nil); err != nil {
 				return err
 			}
 		}

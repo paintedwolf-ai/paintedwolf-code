@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"cmp"
 	"context"
 	"os"
 	"path/filepath"
@@ -166,7 +167,7 @@ func (g *RuleApprovalGate) declaredFileTargets(action hitl.ProposedAction) []*ga
 			target.OnlyHolds = m.Below
 		}
 		// Credential files ask on write inside roots too; overlays cannot remove the class.
-		if mode == gate.ModeWrite && protectedpath.IsCredentialFile(path) {
+		if mode == gate.ModeWrite && changesCredentials(action, declared, i, roots, link) {
 			target.ProtectedSubject = true
 		}
 		// Protected writes and key material remain reviewable inside roots.
@@ -183,6 +184,25 @@ func (g *RuleApprovalGate) declaredFileTargets(action hitl.ProposedAction) []*ga
 		}
 	}
 	return targets
+}
+
+// changesCredentials reports a change of a credential file, by the name the
+// action gives or by where that name leads inside a root, or the removal or move
+// of a whole credential folder.
+func changesCredentials(action hitl.ProposedAction, declared []hitl.NativePathTarget, i int, roots []string, link string) bool {
+	place := cmp.Or(link, storedPath(action, declared, i))
+	names := []string{declared[i].Path}
+	for _, root := range roots {
+		if rel, err := filepath.Rel(fspath.CanonicalPath(root), place); err == nil && filepath.IsLocal(rel) {
+			names = append(names, rel)
+		}
+	}
+	if slices.ContainsFunc(names, protectedpath.IsCredentialFile) {
+		return true
+	}
+	change := declared[i].Change
+	return (change == hitl.FileRemoval || change == hitl.FileMove) && link == "" &&
+		isFolder(action.Scope.ProjectDir, declared[i].Path) && slices.ContainsFunc(names, protectedpath.IsCredentialFolder)
 }
 
 // changedLink is the physical path of the link that the i-th change removes,
