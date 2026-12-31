@@ -65,10 +65,11 @@ var projectRoots = []invariants.Invariant{{
 				if !ok || !forbidden[sel.Sel.Name] {
 					return
 				}
-				if sel.Sel.Name == "RootRefsFrom" && r.Exempt(f.Site(call.Pos())) {
+				id := invariants.ID{Call: "check", Finding: "violation", Key: f.Site(call.Pos())}
+				if sel.Sel.Name == "RootRefsFrom" && r.Exempt(id) {
 					return
 				}
-				r.ReportAt(call.Pos(), f.Site(call.Pos()), "calls %s inside internal/worker; read the job's recorded roots via TaskRootRefs", sel.Sel.Name)
+				r.ReportAt(call.Pos(), id, "calls %s inside internal/worker; read the job's recorded roots via TaskRootRefs", sel.Sel.Name)
 			})
 		}
 	},
@@ -93,10 +94,11 @@ var projectRoots = []invariants.Invariant{{
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 				sel, ok := n.(*ast.SelectorExpr)
 				if ok && sel.Sel.Name == "BaseOverlayID" {
-					if r.Exempt(f.Site(sel.Pos())) {
+					id := invariants.ID{Call: "check", Finding: "violation", Key: f.Site(sel.Pos())}
+					if r.Exempt(id) {
 						return true
 					}
-					r.ReportAt(sel.Pos(), f.Site(sel.Pos()), "reads BaseOverlayID outside start-request validation; read the recorded base from worker_dependencies")
+					r.ReportAt(sel.Pos(), id, "reads BaseOverlayID outside start-request validation; read the recorded base from worker_dependencies")
 				}
 				return true
 			})

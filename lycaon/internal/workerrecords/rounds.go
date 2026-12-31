@@ -402,7 +402,7 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 	return receipt, nil
 }
 
-func jobEnded(job db.WorkerJobs) bool {
+func jobEnded(job db.GetWorkerJobRow) bool {
 	switch api.WorkerStatus(job.Status) {
 	case api.WorkerStatusComplete, api.WorkerStatusFailed, api.WorkerStatusCanceled:
 		return true
