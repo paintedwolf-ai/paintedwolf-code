@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -525,6 +526,31 @@ func completedWorkerResult(t *testing.T, source string, work func(branch string)
 		Queue: queue.reads, Branches: queue.Branches, Store: services.Promotions, DataDir: dataDir,
 		SourceLedger: ledger, SourceHistory: ledger.Walk, Projects: projects,
 	}, id, database
+}
+
+func TestWorkerPromoteRoundTripsSelfIdentifyingEncodings(t *testing.T) {
+	for _, encoding := range testutil.SelfIdentifyingTextEncodings() {
+		t.Run(encoding, func(t *testing.T) {
+			source := t.TempDir()
+			before := testutil.EncodeTextFixture(t, "before 世界\n", encoding)
+			after := testutil.EncodeTextFixture(t, "after 世界\n", encoding)
+			testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(source, "notes.txt"), before, 0o600))
+			service, id, _ := completedWorkerResult(t, source, func(branch string) {
+				testutil.FailErr(t, "worker edit", os.WriteFile(filepath.Join(branch, "notes.txt"), after, 0o600))
+			})
+
+			result, err := service.PromoteOverlay(t.Context(), "parent", id, api.PromoteOverlayInput{})
+			testutil.FailErr(t, "promote", err)
+			if result.Status != api.WorkerMergeStatusMerged {
+				t.Fatalf("promotion = %+v", result)
+			}
+			got, err := os.ReadFile(filepath.Join(source, "notes.txt"))
+			testutil.FailErr(t, "read promoted bytes", err)
+			if !bytes.Equal(got, after) {
+				t.Fatalf("promoted bytes=%x want=%x", got, after)
+			}
+		})
+	}
 }
 
 // The project replaces a folder with a link to another while a worker edits a file in both. Neither

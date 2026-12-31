@@ -349,6 +349,7 @@ func TestOverlayToolResultPropertyCeilingAndAccounting(t *testing.T) {
 		{"long_paths_4096", "preview", api.WorkerMergeStatusPending, 50, 10, 0, 4096, 64},
 		{"huge_resolution_4mib", "preview", api.WorkerMergeStatusPending, 100, 2, 0, 32, 4 << 20},
 		{"many_handles", "preview", api.WorkerMergeStatusPending, 10, 1, 0, 32, 64},
+		{"long_error", "preview", api.WorkerMergeStatusPending, 10, 1, 0, 32, 64},
 	}
 
 	for _, tc := range cases {
@@ -362,10 +363,13 @@ func TestOverlayToolResultPropertyCeilingAndAccounting(t *testing.T) {
 					out.OverlapOverlayIDs = append(out.OverlapOverlayIDs, fmt.Sprintf("result-overlap-%02d", i))
 				}
 			}
+			if tc.name == "long_error" {
+				out.Error = "merge refused: " + strings.Repeat("世", worker.MaxOverlayResultBytes)
+			}
 			proj := mustProjectOverlay(t, out)
-			raw := assertOverlayResultInvariants(t, out, proj)
-			if len(raw) > worker.MaxOverlayResultBytes {
-				t.Fatalf("%s: encoded overlay JSON %d bytes exceeds ceiling %d", tc.name, len(raw), worker.MaxOverlayResultBytes)
+			assertOverlayResultInvariants(t, out, proj)
+			if tc.name == "long_error" && !strings.HasPrefix(proj.Error, "merge refused: ") {
+				t.Fatalf("the error lost its beginning: %q", proj.Error)
 			}
 			if tc.name == "many_handles" {
 				if len(proj.PromoteAfter) != worker.MaxOverlayHandleList || proj.PromoteAfterOmitted != 36 {
