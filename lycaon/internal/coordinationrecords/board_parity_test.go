@@ -76,21 +76,34 @@ type noBudget struct{}
 
 func (noBudget) Reserve(context.Context, string, int64) (func(), error) { return func() {}, nil }
 
-// Reference roster model helpers (matching workerroster.Source.rows order:
-// attention_rank ASC, updated_at DESC, name ASC).
-func refSortWorkersAttention(rows []recordrelations.WorkersRow) []recordrelations.WorkersRow {
-	out := slices.Clone(rows)
+// Independent roster priority order (matching workerroster.Source.rows:
+// attention priority ASC, updated_at DESC, name ASC). Computed directly from
+// raw BoardWorker fixtures rather than readers.Workers output.
+var rosterStatePriority = map[api.WorkerState]int{
+	api.WorkerStateAsking:     0,
+	api.WorkerStateRecovering: 1,
+	api.WorkerStateFailed:     2,
+	api.WorkerStateDelivered:  3,
+	api.WorkerStateClosed:     4,
+	api.WorkerStateWorking:    5,
+	api.WorkerStateWaiting:    6,
+	api.WorkerStatePlanned:    7,
+	api.WorkerStateIdle:       8,
+}
+
+func refSortWorkersAttention(workers []api.BoardWorker) []api.BoardWorker {
+	out := slices.Clone(workers)
 	sort.Slice(out, func(i, j int) bool {
-		ai, aj := out[i].AttentionRank, out[j].AttentionRank
-		if (ai == nil) != (aj == nil) {
-			return ai != nil
+		pi, oki := rosterStatePriority[out[i].State]
+		pj, okj := rosterStatePriority[out[j].State]
+		if oki != okj {
+			return oki
 		}
-		if ai != nil && *ai != *aj {
-			return *ai < *aj
+		if oki && pi != pj {
+			return pi < pj
 		}
-		ui, uj := derefStr(out[i].UpdatedAt), derefStr(out[j].UpdatedAt)
-		if ui != uj {
-			return ui > uj
+		if out[i].UpdatedAt != out[j].UpdatedAt {
+			return out[i].UpdatedAt > out[j].UpdatedAt
 		}
 		return out[i].Name < out[j].Name
 	})
@@ -283,23 +296,34 @@ func TestEachWorkerOnceSQLKeysetAndAttentionOrder(t *testing.T) {
 		}
 	}
 
-	// 2. Actual SQL attention query matches the board's real roster order
-	// (no nulls-last workaround; listed closed workers rank before working ones).
+	// 2. Actual SQL attention query matches the independent roster order
+	// (including equal UpdatedAt tie-breaking by Name ASC, and listed closed
+	// workers ranking before working ones).
+	src.workers[0].UpdatedAt = "2026-12-22T00:59:00Z"
+	src.workers[9].UpdatedAt = "2026-12-22T00:59:00Z"
+	src.workers[0].Name = "worker-zeta"
+	src.workers[9].Name = "worker-alpha"
 	sqlAttention := queryIDs(
 		"SELECT worker_id FROM workers ORDER BY attention_rank, updated_at DESC, name LIMIT 30",
 		shell.Parameters{},
 	)
-	rawRows, _, err := readers.Workers(t.Context(), recordrelations.Request{})
-	if err != nil {
-		t.Fatalf("read workers for oracle: %v", err)
-	}
-	refOrdered := refSortWorkersAttention(rawRows)[:30]
+	refOrdered := refSortWorkersAttention(src.workers)[:30]
 	for i, want := range refOrdered {
-		if sqlAttention[i] != want.WorkerId {
-			t.Fatalf("SQL attention[%d]=%q, oracle=%q", i, sqlAttention[i], want.WorkerId)
+		if sqlAttention[i] != want.WorkerID {
+			t.Fatalf("SQL attention[%d]=%q, independent roster=%q", i, sqlAttention[i], want.WorkerID)
 		}
 	}
+	if sqlAttention[0] != src.workers[9].WorkerID || sqlAttention[1] != src.workers[0].WorkerID {
+		t.Fatalf("equal-timestamp tie-break got [%q, %q], want [%q (%s), %q (%s)]",
+			sqlAttention[0], sqlAttention[1],
+			src.workers[9].WorkerID, src.workers[9].Name,
+			src.workers[0].WorkerID, src.workers[0].Name)
+	}
 	// Listed closed workers must rank ahead of working workers (matching workerroster.priority).
+	rawRows, _, err := readers.Workers(t.Context(), recordrelations.Request{})
+	if err != nil {
+		t.Fatalf("read workers for rank check: %v", err)
+	}
 	var closedRank, workingRank *int64
 	for _, r := range rawRows {
 		if r.State == string(api.WorkerStateClosed) && closedRank == nil {
@@ -494,13 +518,6 @@ type testOverlayGapSource struct {
 
 func (s testOverlayGapSource) OverlayPaths(_ context.Context, _, _, _ string) ([]OverlayPathEntry, []recordrelations.Incomplete, error) {
 	return s.entries, nil, nil
-}
-
-func derefStr(p *string) string {
-	if p == nil {
-		return ""
-	}
-	return *p
 }
 
 func TestRecordReadersReportGapsAndUseNullForUnknownFields(t *testing.T) {
