@@ -60,9 +60,10 @@ class ArchPackageTests(unittest.TestCase):
                         patch("linux_release.arch.build_in_substrate", side_effect=build_fixture_substrate) as substrate_mock:
                     candidate = build(root, tree, "x86_64", output, container=container)
                 validate.assert_called_once()
+                self.assertTrue(any("verify-tree" in c.args[0] for c in run_mock.call_args_list), run_mock.call_args_list)
                 if container:
                     substrate_mock.assert_called_once()
-                    run_mock.assert_not_called()
+                    self.assertFalse(any(c.args[0][0] == "makepkg" for c in run_mock.call_args_list), run_mock.call_args_list)
                 else:
                     substrate_mock.assert_not_called()
                     self.assertTrue(any(c.args[0] == ["makepkg", "--nodeps", "--noconfirm"] for c in run_mock.call_args_list))

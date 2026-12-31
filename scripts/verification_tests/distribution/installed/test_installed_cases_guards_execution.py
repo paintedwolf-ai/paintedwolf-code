@@ -598,10 +598,14 @@ class EvidenceAndRestoreGuardTests(unittest.TestCase):
             }]}
             (leaf / 'campaign.json').write_text(json.dumps(campaign))
             (leaf / 'environment-facts.json').write_text('{}')
-            (leaf / 'variant.json').write_text('{}')
+            (leaf / 'variant.json').write_text(json.dumps({'variant': {'id': vspec['id']}}))
             # Target-level execution.json request file (no capability/case fields).
-            (leaf / 'execution.json').write_text(json.dumps({'format_version': 1, 'execution_nonce': '0' * 32}))
-            (output_dir / target_id / 'execution-request.json').write_text(json.dumps({'format_version': 1}))
+            (leaf / 'execution.json').write_text(json.dumps({
+                'format_version': 1, 'execution_nonce': '0' * 32, 'variant_id': vspec['id'],
+            }))
+            (output_dir / target_id / 'execution-request.json').write_text(json.dumps({
+                'format_version': 1, 'variant_id': vspec['id'],
+            }))
             return leaf
 
         # Complete passing target through guests.execute with REAL admit is accepted.
