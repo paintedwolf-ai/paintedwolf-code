@@ -494,7 +494,7 @@ func TestDeliverPendingOutcomesSkipsQuestionAnsweredMidBatch(t *testing.T) {
 	recorder.onFirst = func() {
 		// Answer the held decision mid-batch so the second task resumes to pending.
 		_, err := q.store.db.ExecContext(ctx,
-			`UPDATE worker_jobs SET status = ?, hold_reason = '', outcome_delivered_at = NULL WHERE id = ?`,
+			`UPDATE worker_jobs SET status = ?, hold_reason = '' WHERE id = ?`,
 			string(api.WorkerStatusPending), decisionID)
 		testutil.FailErr(t, "resume answered decision job mid-batch", err)
 	}
@@ -504,11 +504,11 @@ func TestDeliverPendingOutcomesSkipsQuestionAnsweredMidBatch(t *testing.T) {
 	if len(recorder.completed) != 1 || recorder.completed[0] != first.ID {
 		t.Fatalf("delivered outcomes = %v, want only [%s] (answered question must not deliver)", recorder.completed, first.ID)
 	}
-	var deliveredAt sql.NullString
-	testutil.FailErr(t, "read resumed task outcome_delivered_at",
-		q.store.db.QueryRowContext(ctx, `SELECT outcome_delivered_at FROM worker_jobs WHERE id = ?`, decisionID).Scan(&deliveredAt))
-	if deliveredAt.Valid {
-		t.Fatalf("resumed task was erroneously marked outcome_delivered_at=%q", deliveredAt.String)
+	var deliveries int
+	testutil.FailErr(t, "count deliveries of the resumed task",
+		q.store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM worker_outcome_deliveries WHERE worker_job_id = ?`, decisionID).Scan(&deliveries))
+	if deliveries != 0 {
+		t.Fatal("the resumed task was marked as delivered")
 	}
 }
 
