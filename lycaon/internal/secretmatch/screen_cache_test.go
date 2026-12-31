@@ -158,11 +158,16 @@ func TestCanceledScreenIsNotCached(t *testing.T) {
 	m := loadBundled(t)
 	body := bodyWith("aws_key = " + plantAWS)
 	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
+	defer cancel()
+	m.catalogScan = func(ctx context.Context, s string) []Match {
+		cancel()
+		return m.runCatalog(ctx, s)
+	}
 	m.screenRaw(ctx, body)
 	if got := len(m.screenCache.entries); got != 0 {
 		t.Errorf("cache holds %d entr(ies) from a canceled screen, want 0", got)
 	}
+	m.catalogScan = nil
 	// Positive control: a completed catalog scan populates the cache.
 	if hits := m.screenRaw(context.Background(), body); len(hits) == 0 {
 		t.Fatal("completed screen missed planted AWS key")
