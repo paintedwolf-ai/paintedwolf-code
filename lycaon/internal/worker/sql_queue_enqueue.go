@@ -497,6 +497,7 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 		return err
 	}
 	// Direct cancellation projects the result the caller holds. The poller reads the committed row.
+	stopped.NextRound, stopped.NextRefused = int(next.nextRound), next.nextRefused
 	if result != nil {
 		*result = stopped
 	}

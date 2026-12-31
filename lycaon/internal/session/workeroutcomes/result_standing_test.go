@@ -78,6 +78,7 @@ func TestEveryFinishedResultHasOneStanding(t *testing.T) {
 		case asks:
 		case job.Result.NextRound > 0:
 			want = workeroutcomes.StandingContinues
+		case job.Result.NextRefused != "":
 		case stopped:
 			want = workeroutcomes.StandingStopped
 		case job.Status == api.WorkerStatusComplete && !endedByHost && reportsComplete && deliversWork:
