@@ -12,7 +12,7 @@ use tauri::{Emitter, Manager};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Notify;
 
-use crate::files::picked_file::{self, GrantMode};
+use crate::files::picked_file::{self, GrantMode, SaveTarget};
 use crate::sidecar::SidecarState;
 
 fn archive_limit() -> u64 {
@@ -210,7 +210,7 @@ async fn transfer(
     grant: String,
     restore: bool,
 ) -> Result<serde_json::Value, String> {
-    let path = picked_file::redeem(
+    let target = picked_file::redeem(
         &grant,
         if restore {
             GrantMode::Read
@@ -231,9 +231,9 @@ async fn transfer(
         if restore { "/restore" } else { "" }
     );
     if restore {
-        upload(window, op, &client, &url, &info.api_token, &path).await
+        upload(window, op, &client, &url, &info.api_token, target.path()).await
     } else {
-        download(window, op, &client, &url, &info.api_token, &path).await
+        download(window, op, &client, &url, &info.api_token, &target).await
     }
 }
 
@@ -339,7 +339,7 @@ async fn download(
     client: &reqwest::Client,
     url: &str,
     token: &str,
-    path: &Path,
+    target: &SaveTarget,
 ) -> Result<serde_json::Value, String> {
     progress(window, op, "preparing", 0, None);
     let config = crate::config_dir::host_config_dir()?;
@@ -347,7 +347,7 @@ async fn download(
         client,
         url,
         token,
-        path,
+        target,
         &config,
         tokio::time::Instant::now() + BACKUP_DOWNLOAD_TIMEOUT,
         crate::http_transport::retry::RetryPolicy::default(),
@@ -392,7 +392,7 @@ async fn download_archive_with_policy(
     client: &reqwest::Client,
     url: &str,
     token: &str,
-    path: &Path,
+    target: &SaveTarget,
     config: &Path,
     deadline: tokio::time::Instant,
     policy: crate::http_transport::retry::RetryPolicy,
@@ -438,7 +438,7 @@ async fn download_archive_with_policy(
                         AttemptError::permanent(message)
                     });
                 }
-                receive_archive_attempt(response, path, config, |phase, bytes, total| {
+                receive_archive_attempt(response, target, config, |phase, bytes, total| {
                     let mut report = report
                         .lock()
                         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -462,11 +462,11 @@ async fn download_archive_with_policy(
 #[cfg_attr(not(test), allow(dead_code))]
 async fn receive_archive(
     response: reqwest::Response,
-    path: &Path,
+    target: &SaveTarget,
     config: &Path,
     mut report: impl FnMut(&'static str, u64, Option<u64>),
 ) -> Result<serde_json::Value, ReceiveArchiveError> {
-    receive_archive_attempt(response, path, config, |phase, bytes, total| {
+    receive_archive_attempt(response, target, config, |phase, bytes, total| {
         report(phase, bytes, total);
         true
     })
@@ -476,7 +476,7 @@ async fn receive_archive(
 
 async fn receive_archive_attempt(
     mut response: reqwest::Response,
-    path: &Path,
+    target: &SaveTarget,
     config: &Path,
     mut report: impl FnMut(&'static str, u64, Option<u64>) -> bool,
 ) -> Result<serde_json::Value, crate::http_transport::retry::AttemptError<ReceiveArchiveError>> {
@@ -496,7 +496,8 @@ async fn receive_archive_attempt(
         .ok_or_else(|| AttemptError::permanent(ReceiveArchiveError::MissingDigest))?
         .to_ascii_lowercase();
     let mut digest = Sha256::new();
-    let parent = path
+    let parent = target
+        .path()
         .parent()
         .ok_or_else(|| AttemptError::permanent(ReceiveArchiveError::InvalidDestination))?;
     let (temporary, opened) =
@@ -552,7 +553,8 @@ async fn receive_archive_attempt(
             "Backup download cancelled".into(),
         )));
     }
-    crate::atomic_file::replace(temporary.path(), path, true)
+    target
+        .publish(temporary.path())
         .map_err(|e| AttemptError::permanent(ReceiveArchiveError::Message(e.to_string())))?;
     Ok(serde_json::json!({"saved": true}))
 }
