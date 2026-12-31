@@ -178,6 +178,13 @@ func (p *preparedObservation) commit(ctx context.Context, tx *sql.Tx, scope Muta
 	if scope != nil && p.movedTo != nil && scope.Pending(p.movedTo.BranchID, p.movedTo.RootID, p.movedTo.Path) {
 		return false, nil
 	}
+	if p.movedTo != nil {
+		// The save writes the file again at the place it left, so the document stays.
+		saving, err := db.UnfinishedSaveAt(ctx, tx, db.EditorPlace{ProjectID: p.projectID, BranchID: p.head.BranchID, RootID: p.head.RootID, Path: p.head.Path})
+		if err != nil || saving {
+			return false, err
+		}
+	}
 	current, err := db.New(tx).GetSourceBranchHeadByFile(ctx, db.GetSourceBranchHeadByFileParams{ProjectID: p.projectID, BranchID: p.head.BranchID, FileID: p.head.FileID})
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil

@@ -17,16 +17,15 @@ var _ = hoststate.AddCustomizationCases(deadBranchCases()...)
 
 func deadBranchCases() []hoststate.CustomizationCase {
 	return []hoststate.CustomizationCase{
-		// Previews worker results and restores files, with read-only command,
-		// no verify and no dispatch: the worker-finished kick's inspect arm
+		// Previews worker results and restores files, with read-only command
+		// and no dispatch: the worker-finished kick's inspect arm
 		// with worker_history, a surface card that may only edit, and a
 		// rootless orchestrate turn without task.
 		ownCoordinatorProfile("coordinator-without-landing", pendingOverlaySeed(), investigateAllLoadedSeed(), rootlessOrchestrateSeed()),
-		// Previews and runs checks without worker_history, restores or
-		// dispatch: the inspect arm without worker_history, and a card that
-		// may only run.
+		// Previews without worker_history, restores or dispatch: the inspect
+		// arm without worker_history.
 		ownCoordinatorProfile("coordinator-preview-only", pendingOverlaySeed()),
-		// Restores files and dispatches without verify or mutating command: a
+		// Restores files and dispatches without a mutating command: a
 		// surface card that may edit and dispatch without running commands.
 		ownCoordinatorProfile("coordinator-edit-and-dispatch", investigateAllLoadedSeed()),
 		// Holds scan_pack without scan_summary on a vet surface: witnesses
@@ -70,15 +69,9 @@ func deadBranchCases() []hoststate.CustomizationCase {
 			Workers:      []hoststate.WorkerSeed{overrideWorkerSeed(hoststate.WorkerLoadingStickyOnly, false)},
 		},
 		{
-			ID: "own-implement-checks-only", Packs: []string{deadBranchFixture("packs", "implement-checks-only")},
-			Own:          map[string]string{"tools/profiles/implement": "fixture/implement-checks-only"},
-			WorkerAgents: []string{"implementer"},
-			Workers:      []hoststate.WorkerSeed{overrideWorkerSeed(hoststate.WorkerLoadingStickyOnly, false)},
-		},
-		{
 			ID: "own-schemas-without-write-root", Packs: []string{deadBranchFixture("packs", "schemas-without-write-root")},
 			Own: map[string]string{
-				"tools/schemas/command": "fixture/schemas-without-write-root", "tools/schemas/verify": "fixture/schemas-without-write-root",
+				"tools/schemas/command":       "fixture/schemas-without-write-root",
 				"tools/schemas/terminal_open": "fixture/schemas-without-write-root",
 			},
 			Coordinator: func() ([]hoststate.CustomizationSeed, error) {

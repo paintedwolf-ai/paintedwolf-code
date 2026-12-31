@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -578,9 +580,11 @@ func TestInstructWorkerStateGatedRefusals(t *testing.T) {
 			JobID: "job-ask", ExecutionTarget: "local",
 		})
 		testutil.FailErr(t, "admit ask round", err)
-		testutil.FailErr(t, "put decision", f.decisions.Put(t.Context(), api.WorkerDecisionRequest{
+		if _, putErr := f.decisions.Put(t.Context(), api.WorkerDecisionRequest{
 			ChildSessionID: "child-ask", WorkerID: "job-ask", Question: "Choose option?",
-		}))
+		}); putErr != nil {
+			testutil.FailErr(t, "put decision", putErr)
+		}
 		_, _, err = f.runTool(t, InstructWorkerTool, "ref-asking", map[string]any{"worker": "asking-w", "instructions": "go"}, false)
 		roundsAssertRejectCode(t, err, "INSTRUCT_WORKER_ASKING")
 	})
@@ -688,12 +692,14 @@ func TestDecisionRequestHoldAnswerAndStaleRefusal(t *testing.T) {
 	roundsAssertRejectCode(t, err, policycode.DecisionNotFound.String())
 
 	claimed := roundsClaimNext(t, f.queue)
-	testutil.FailErr(t, "put decision", f.decisions.Put(t.Context(), api.WorkerDecisionRequest{
+	if _, putErr := f.decisions.Put(t.Context(), api.WorkerDecisionRequest{
 		ChildSessionID: "rounds-child",
 		WorkerID:       jobID,
 		Question:       "Use JSON or CBOR?",
 		Options:        []string{"JSON", "CBOR"},
-	}))
+	}); putErr != nil {
+		testutil.FailErr(t, "put decision", putErr)
+	}
 	savedDecision, pending, err := f.decisions.Get(t.Context(), "rounds-child")
 	testutil.FailErr(t, "read saved decision", err)
 	if !pending {
@@ -754,9 +760,14 @@ func TestDecisionRequestHoldAnswerAndStaleRefusal(t *testing.T) {
 		t.Fatalf("stale resolution err = %v, want errDecisionMissing", err)
 	}
 	// If a stale decision row exists for an already-terminal job, Resolve distinguishes job state from a changed question.
-	testutil.FailErr(t, "put stale decision on terminal job", f.decisions.Put(t.Context(), api.WorkerDecisionRequest{
-		ChildSessionID: "rounds-child", WorkerID: jobID, Question: "Use JSON or CBOR?", Options: []string{"JSON", "CBOR"},
-	}))
+	stalePayload, err := json.Marshal(api.WorkerDecisionRequest{
+		DecisionID: "stale-decision", ChildSessionID: "rounds-child", WorkerID: jobID, Question: "Use JSON or CBOR?", Options: []string{"JSON", "CBOR"},
+	})
+	testutil.FailErr(t, "marshal stale decision", err)
+	_, err = f.db.ExecContext(t.Context(), `INSERT INTO worker_decisions
+		(child_session_id, job_id, decision_json, created_at, id)
+		VALUES ('rounds-child', ?, ?, '2026-05-01T12:00:00Z', 'stale-decision')`, jobID, string(stalePayload))
+	testutil.FailErr(t, "seed stale decision on terminal job", err)
 	staleRec, _, err := f.decisions.Get(t.Context(), "rounds-child")
 	testutil.FailErr(t, "get stale decision", err)
 	err = resolver.Resolve(t.Context(), staleRec, api.Message{Role: api.MessageRoleUser, Content: "CBOR"})
@@ -799,9 +810,11 @@ func TestSiblingIsolationWhenOneAsksOrCancels(t *testing.T) {
 	}
 
 	// Asker raises a decision and suspends into held.
-	testutil.FailErr(t, "asker decision", f.decisions.Put(t.Context(), api.WorkerDecisionRequest{
+	if _, putErr := f.decisions.Put(t.Context(), api.WorkerDecisionRequest{
 		ChildSessionID: "child-asker", WorkerID: askerClaim.ID, Question: "Which API?",
-	}))
+	}); putErr != nil {
+		testutil.FailErr(t, "asker decision", putErr)
+	}
 	won, err := f.queue.Complete(t.Context(), askerClaim, api.WorkerResult{Status: string(api.WorkerSummaryStatusNeedsDecision), Summary: "asking"})
 	testutil.FailErr(t, "suspend asker", err)
 	if !won {
@@ -1370,10 +1383,10 @@ func TestWorkflowWorkerReplacementRefusedOrBrokenLeavesExactBeforeOrAfter(t *tes
 		Reviews:       f.ops,
 		Plan:          plan,
 		ComposePrompt: testComposePrompt,
-		BindWorkflowTask: func(_ context.Context, _ tools.ToolContext, workID string, task *api.WorkerTask) error {
+		Workflow: testBindWorkflow(func(_ context.Context, _ tools.ToolContext, workID string, task *api.WorkerTask) error {
 			task.WorkflowRunID, task.WorkflowPhase, task.WorkflowWorkID = "run-replace", "implement", workID
 			return nil
-		},
+		}),
 	}))
 	callWF := func(callID, name string) error {
 		tctx := tools.ToolContext{
@@ -1482,10 +1495,10 @@ func TestPlannedWorkerStartRefusedOrBrokenLeavesCharterAndStateExact(t *testing.
 		Reviews:       f.ops,
 		Plan:          plan,
 		ComposePrompt: testComposePrompt,
-		BindWorkflowTask: func(_ context.Context, _ tools.ToolContext, workID string, task *api.WorkerTask) error {
+		Workflow: testBindWorkflow(func(_ context.Context, _ tools.ToolContext, workID string, task *api.WorkerTask) error {
 			task.WorkflowRunID, task.WorkflowPhase, task.WorkflowWorkID = "run-planned", "implement", workID
 			return nil
-		},
+		}),
 	}))
 	callPlanned := func(callID, goal string) error {
 		tctx := tools.ToolContext{
@@ -1634,4 +1647,14 @@ func TestInstructWorkerStartBrokenOffLeavesExactBeforeOrAfter(t *testing.T) {
 	if !ok || j2.Status != api.WorkerStatusPending {
 		t.Fatalf("round 2 job after restart = %+v (ok=%v), want pending", j2, ok)
 	}
+}
+
+type testBindWorkflow func(context.Context, tools.ToolContext, string, *api.WorkerTask) error
+
+func (b testBindWorkflow) BindWorkflowTask(ctx context.Context, tctx tools.ToolContext, workID string, task *api.WorkerTask) (*reviewcoverage.Reservation, error) {
+	return nil, b(ctx, tctx, workID, task)
+}
+
+func (testBindWorkflow) RecordReviewTx(context.Context, *sql.Tx, reviewcoverage.Reservation) error {
+	return errors.New("a task that reviews nothing recorded a review")
 }

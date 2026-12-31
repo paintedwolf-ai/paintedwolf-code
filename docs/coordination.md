@@ -66,7 +66,7 @@ Host wakes and worker completions belong to the existing batch. A partial worker
 
 ## Worker model and rounds
 
-`task` creates a worker with a role, a session-unique name, a brief and a read or write scope. It may wait on named sibling workers, stack onto a pending write result, or start a read-only reviewer bound to one exact result.
+`task` creates a worker with a role, a session-unique name, a brief and a read or write scope. It may wait on named sibling workers, stack onto a pending write result, or start a read-only reviewer bound to one exact result. A row in `workers` does [the same](host-records.md#workers-and-messages).
 
 Each round is one job on the worker's child session and workspace; every claim appends a fenced attempt. Transient failures retry within a bounded policy, and an attempt that ended in a wait or in a question to the coordinator does not count; other failures settle the round at once. A report the host accepted ends the model's work: whatever stops the job after that, later attempts only settle it. An idle worker keeps its conversation and workspace, so follow-on work goes back to the worker that knows the area.
 
@@ -88,7 +88,7 @@ A next round the host does not start is recorded on the settled round with its r
 
 ### Worker scope coordination
 
-Path reservations bind to a worker across rounds until its changes resolve. They make intended scope visible; promotion stays authoritative for conflicts.
+Path reservations name a file by its folder and exact path, and bind to a worker across rounds until its changes resolve. They make intended scope visible; promotion stays authoritative for conflicts.
 
 ### Worker workspace, refresh, and dispositions
 
@@ -142,7 +142,7 @@ Painted Wolf Code separates holds that require a person, waits that the host own
 
 ## Worker result boundary
 
-A worker returns one bounded result, never its transcript. The host commits the result and terminal job head in one transaction, publishes the job event, projects the result onto the parent's round-starting tool row, then acknowledges delivery and admits the wake. The last two steps are idempotent: if interrupted, startup resumes delivery from the committed result, and the worker is neither rerun nor marked failed. Details: [Worker result contract](worker-result-contract.md).
+A worker returns one bounded result, never its transcript. The host commits the result and terminal job head in one transaction, publishes the job event, projects the result onto the parent's round-starting tool row, then acknowledges delivery and admits the wake. The last two steps are idempotent: if interrupted, startup resumes delivery from the committed result, and the worker is neither rerun nor marked failed. Details: [Worker result contract](worker-result-contract.md). Agents can [inspect the state of workers and scans](session.md#tasks-events-and-requirements).
 
 ## Synthesis
 

@@ -21,7 +21,7 @@ func TestBuildWorkerCompletionProofIncludesReceiptsAndDigest(t *testing.T) {
 		},
 		{Role: api.MessageRoleTool, Content: receiptOut},
 	}
-	proof := workercompletion.BuildWorkerCompletionProof(msgs, workercompletion.SourceRevision{})
+	proof := workercompletion.BuildWorkerCompletionProof(t.Context(), msgs, workercompletion.SourceRevision{})
 	if proof.ReceiptCount != 1 || len(proof.SurveyTools) != 1 {
 		t.Fatalf("proof = %+v", proof)
 	}
@@ -62,7 +62,7 @@ func TestCollectPresentableVisualArtifactIDsSkipsLiveRecording(t *testing.T) {
 	if len(ids) != 2 || ids[0] != "still-1" || ids[1] != "render-1" {
 		t.Fatalf("ids = %#v", ids)
 	}
-	proof := workercompletion.BuildWorkerCompletionProof(msgs, workercompletion.SourceRevision{})
+	proof := workercompletion.BuildWorkerCompletionProof(t.Context(), msgs, workercompletion.SourceRevision{})
 	if len(proof.VisualArtifactIDs) != 2 {
 		t.Fatalf("proof.VisualArtifactIDs = %#v", proof.VisualArtifactIDs)
 	}
@@ -84,7 +84,7 @@ func TestBuildWorkerCompletionProofReadsStatedCommandVerdict(t *testing.T) {
 			},
 		},
 	}}
-	proof := workercompletion.BuildWorkerCompletionProof(msgs, workercompletion.SourceRevision{})
+	proof := workercompletion.BuildWorkerCompletionProof(t.Context(), msgs, workercompletion.SourceRevision{})
 	if len(proof.InvocationReceipts) != 1 || proof.InvocationReceipts[0].Verdict != api.SourceVerdictPassed {
 		t.Fatalf("command verdict = %+v", proof.InvocationReceipts)
 	}
@@ -98,7 +98,7 @@ func TestBuildWorkerCompletionProofChangedPathsRequireBaseline(t *testing.T) {
 		},
 		{Role: api.MessageRoleTool, Content: `{"ok":true}`},
 	}
-	proof := workercompletion.BuildWorkerCompletionProof(msgs, workercompletion.SourceRevision{})
+	proof := workercompletion.BuildWorkerCompletionProof(t.Context(), msgs, workercompletion.SourceRevision{})
 	if len(proof.ChangedPaths) != 0 {
 		t.Fatalf("ChangedPaths = %v, want none without leg-start baseline", proof.ChangedPaths)
 	}
@@ -126,7 +126,7 @@ func TestCompletionProofKeepsRecordedNames(t *testing.T) {
 			for _, path := range tc.paths {
 				entries = append(entries, workercompletion.ChangedEntry{Path: path, Kind: workercompletion.ChangedEntryKindFile})
 			}
-			proof, err := workercompletion.BuildWorkerCompletionProofWithEntries(nil, entries, []string{"z.go"}, workercompletion.SourceRevision{})
+			proof, err := workercompletion.BuildWorkerCompletionProofWithEntries(t.Context(), nil, entries, []string{"z.go"}, workercompletion.SourceRevision{})
 			testutil.FailErr(t, "build completion proof", err)
 			if !proof.WorkspaceDirty || !slices.Equal(proof.ChangedPaths, tc.paths) {
 				t.Fatalf("dirty = %v, changed paths = %q, want %q", proof.WorkspaceDirty, proof.ChangedPaths, tc.paths)
@@ -196,7 +196,7 @@ func TestBuildWorkerCompletionProofMatchesMutationResultsByCallID(t *testing.T) 
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			proof := workercompletion.BuildWorkerCompletionProof(tc.msgs, workercompletion.SourceRevision{})
+			proof := workercompletion.BuildWorkerCompletionProof(t.Context(), tc.msgs, workercompletion.SourceRevision{})
 			if len(proof.MutationTools) != len(tc.want) {
 				t.Fatalf("MutationTools = %v, want %v", proof.MutationTools, tc.want)
 			}

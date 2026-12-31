@@ -265,7 +265,7 @@ func TestRecordsReachListsOnlyReadableTables(t *testing.T) {
 		}
 		for _, rel := range recordrelations.All() {
 			// The probe capability admits endpoint_readiness without its kind.
-			want := rel.Kind != withheld || rel.ExecutionCapability == recordrelations.ExecutionLoopbackProbe
+			want := slices.ContainsFunc(rel.Kinds(), func(kind recordrelations.Kind) bool { return kind != withheld }) || rel.ExecutionCapability == recordrelations.ExecutionLoopbackProbe
 			if got := slices.Contains(listed[kindOf[rel.Database]], string(rel.Name)); got != want {
 				t.Errorf("without %s, %s listed=%t, want %t", withheld, rel.Name, got, want)
 			}
@@ -286,6 +286,12 @@ func (s twoWorkerRosterStub) BoardWorkers(context.Context, string) ([]api.BoardW
 }
 func (s twoWorkerRosterStub) WorkerRecords(context.Context, string) ([]workerrecords.Worker, error) {
 	return s.records, nil
+}
+func (twoWorkerRosterStub) MessageStates(context.Context, string) (map[int64]workerrecords.MessageState, error) {
+	return nil, nil
+}
+func (twoWorkerRosterStub) JobStop(context.Context, string) (*workerrecords.JobStop, error) {
+	return nil, nil
 }
 func (s twoWorkerRosterStub) WorkerRounds(_ context.Context, workerID string) ([]workerrecords.Round, []workerrecords.Message, error) {
 	return s.rounds[workerID], s.msgs[workerID], nil

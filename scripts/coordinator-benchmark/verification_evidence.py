@@ -60,6 +60,8 @@ def suite_command(command, files, root='.'):
         argv = shlex.split(command)
     except ValueError:
         return False
+    if argv[-2:] == ['|', 'verify']:
+        argv = argv[:-2]
     if not argv or argv[0] not in {'python', 'python3'}:
         return False
     if argv[1:2] == ['-B']:
@@ -181,6 +183,8 @@ def runs_program(result, program, arguments=()):
         argv = shlex.split((result.get('args') or {}).get('command', ''))
     except ValueError:
         return False
+    if argv[-2:] == ['|', 'verify']:
+        argv = argv[:-2]
     if not argv or argv[0] not in {'python', 'python3'}:
         return False
     if argv[1:2] == ['-B']:

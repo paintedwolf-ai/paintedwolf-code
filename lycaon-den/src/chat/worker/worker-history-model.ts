@@ -41,6 +41,8 @@ export function workerMessageReadStateLabel(state: WorkerMessageReadState): stri
       return "Read";
     case WORKER_MESSAGE_READ_STATE.UNREAD:
       return "Unread";
+    case WORKER_MESSAGE_READ_STATE.BLOCKED:
+      return "Could not be shown";
   }
 }
 

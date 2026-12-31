@@ -93,7 +93,11 @@ func (l *Waits) interruptSleep(ctx context.Context, sessionID, cause string, wak
 	}
 	l.Subscriptions.interruptParkedProgram(ctx, sessionID, deliver)
 	l.Subscriptions.retireWaits(ctx, sessionID, "interrupted", cause)
-	l.Deliveries.closeWinner(ctx, strings.TrimSpace(sessionID), wakeReason)
+	if deliver {
+		l.Deliveries.stopWinner(ctx, strings.TrimSpace(sessionID), wakeReason)
+	} else {
+		l.Deliveries.closeWinner(ctx, strings.TrimSpace(sessionID), wakeReason)
+	}
 	l.BreakSleep(ctx, sessionID, cause, false)
 	l.Nudges.ClearPending(sessionID, wakeReason)
 }
@@ -362,6 +366,17 @@ func (l *Waits) SessionSleepingOnProcess(sessionID, handle string) bool {
 		return false
 	}
 	return handleMatches(l.ActiveProcessHandles(sessionID), handle)
+}
+
+// sleepsUnstored reports whether the session sleeps without a stored wait.
+func (l *Waits) sleepsUnstored(sessionID string) bool {
+	if !l.IsSleeping(sessionID) {
+		return false
+	}
+	st := l.sleep.state(sessionID)
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.leaseID == ""
 }
 
 // SessionSleepingOnRefusal reports whether a refusal by handle ends the

@@ -99,7 +99,7 @@ func TestCompiledBoundedInProcess(t *testing.T) {
 			t.Fatalf("%q should be bounded in process", name)
 		}
 	}
-	for _, name := range []string{"command", "verify", "terminal_open", "wait", "http_request"} {
+	for _, name := range []string{"command", "terminal_open", "wait", "http_request"} {
 		if mustContract(t, name).BoundedInProcess {
 			t.Fatalf("%q must not be marked bounded in process", name)
 		}

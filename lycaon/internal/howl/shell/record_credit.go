@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/pkg/api"
 	"modernc.org/sqlite"
 )
 
@@ -37,6 +38,45 @@ type sourceMappingRecorder interface {
 	RecordSourceMapping(toolcontract.StreamSourceMapping) error
 }
 
+// rowPlans holds what one statement's rows carry. Evidence and message reads
+// are planned apart, so a join of both costs neither its credit.
+type rowPlans struct {
+	credit rowCreditPlan
+	reads  rowCreditPlan
+}
+
+// planRows also records in statement, when there is one, what p reads.
+func planRows(p *admit.Plan, cols []sqlite.ColumnInfo, servedBy func(name string) []string, statement *api.CommandDatabaseStatement) rowPlans {
+	if p == nil || p.Explain != 0 {
+		return rowPlans{}
+	}
+	shape := admit.ClassifySelect(p)
+	relations := readRelations(p, shape, servedBy, statement)
+	return rowPlans{
+		credit: planRowCredit(p, shape, relations, cols, servedBy, evidenceColumns),
+		reads:  planRowCredit(p, shape, relations, cols, servedBy, readColumns),
+	}
+}
+
+func (r *rowPlans) active() bool {
+	return r != nil && (r.credit.active() || r.reads.active())
+}
+
+// rowColumns selects the catalog columns a plan needs from a relation; no
+// content columns means the relation takes no part in it.
+type rowColumns func(recordrelations.Relation) (identity, content []string)
+
+func evidenceColumns(rel recordrelations.Relation) (identity, content []string) {
+	if rel.Evidence.Kind == "" || rel.Evidence.Kind == "none" {
+		return nil, nil
+	}
+	return rel.Evidence.Identity, rel.Evidence.Content
+}
+
+func readColumns(rel recordrelations.Relation) (identity, content []string) {
+	return rel.ReadColumns.Identity, rel.ReadColumns.Content
+}
+
 type rowCreditPlan struct {
 	relation          recordrelations.Relation
 	servedBy          string
@@ -45,6 +85,7 @@ type rowCreditPlan struct {
 	uncredited        []UncreditedRecordRead
 	notedNullIdentity bool
 	notedTransformed  bool
+	tally             *recordTally
 }
 
 type dbTableKey struct {
@@ -52,16 +93,18 @@ type dbTableKey struct {
 	table string
 }
 
-// planRowCredit decides which delivered columns identify and carry one record.
+// planRowCredit decides which delivered columns identify and carry one record
+// of a relation that columns selects.
 // servedBy names the schemas whose table of that name is a bound relation, so a
 // table the statement's author made under a relation's name never earns credit.
-func planRowCredit(p *admit.Plan, cols []sqlite.ColumnInfo, servedBy func(name string) []string) rowCreditPlan {
-	if p == nil {
-		return rowCreditPlan{}
+func planRowCredit(p *admit.Plan, shape admit.SelectShape, relations []evidenceRead, cols []sqlite.ColumnInfo, servedBy func(name string) []string, columns rowColumns) rowCreditPlan {
+	var read []evidenceRead
+	for _, item := range relations {
+		if _, content := columns(item.relation); len(content) != 0 {
+			read = append(read, item)
+		}
 	}
-	shape := admit.ClassifySelect(p)
-	readEvidence := evidenceRelationsRead(p, shape, servedBy)
-	if len(readEvidence) == 0 {
+	if len(read) == 0 {
 		return rowCreditPlan{}
 	}
 
@@ -70,7 +113,7 @@ func planRowCredit(p *admit.Plan, cols []sqlite.ColumnInfo, servedBy func(name s
 		if shape.Aggregated {
 			reason = UncreditedAggregated
 		}
-		return uncreditedPlan(readEvidence, reason)
+		return uncreditedPlan(read, reason)
 	}
 
 	// Map unmodified source columns by (serving schema, folded table) -> folded origin column -> index.
@@ -98,8 +141,8 @@ func planRowCredit(p *admit.Plan, cols []sqlite.ColumnInfo, servedBy func(name s
 		contentCols []int
 	}
 	var candidates []candidate
-	for _, read := range readEvidence {
-		rel := read.relation
+	for _, served := range read {
+		rel := served.relation
 		tableKey := schema.Fold(string(rel.Name))
 		for _, db := range servedBy(tableKey) {
 			byCol := unmodified[dbTableKey{db: db, table: tableKey}]
@@ -107,7 +150,8 @@ func planRowCredit(p *admit.Plan, cols []sqlite.ColumnInfo, servedBy func(name s
 				continue
 			}
 			var contentIdx []int
-			for _, contentCol := range rel.Evidence.Content {
+			_, content := columns(rel)
+			for _, contentCol := range content {
 				if idx, ok := byCol[schema.Fold(contentCol)]; ok {
 					contentIdx = append(contentIdx, idx)
 				}
@@ -119,7 +163,7 @@ func planRowCredit(p *admit.Plan, cols []sqlite.ColumnInfo, servedBy func(name s
 	}
 
 	if len(candidates) == 0 {
-		return uncreditedPlan(readEvidence, UncreditedTransformed)
+		return uncreditedPlan(read, UncreditedTransformed)
 	}
 	if len(candidates) > 1 {
 		var reads []evidenceRead
@@ -145,11 +189,12 @@ func planRowCredit(p *admit.Plan, cols []sqlite.ColumnInfo, servedBy func(name s
 	}
 
 	byCol := unmodified[dbTableKey{db: cand.db, table: tableKey}]
-	if len(rel.Evidence.Identity) == 0 {
+	identity, _ := columns(rel)
+	if len(identity) == 0 {
 		return unidentified()
 	}
-	idCols := make([]int, len(rel.Evidence.Identity))
-	for i, idCol := range rel.Evidence.Identity {
+	idCols := make([]int, len(identity))
+	for i, idCol := range identity {
 		idx, ok := byCol[schema.Fold(idCol)]
 		if !ok {
 			return unidentified()
@@ -162,10 +207,11 @@ func planRowCredit(p *admit.Plan, cols []sqlite.ColumnInfo, servedBy func(name s
 		servedBy:     cand.db,
 		identityCols: idCols,
 		contentCols:  cand.contentCols,
+		tally:        planTally(rel, byCol),
 	}
 }
 
-// evidenceRead is an evidence relation a statement read and the schema that
+// evidenceRead is a relation a statement read and the schema that
 // served it, or no schema when several did.
 type evidenceRead struct {
 	relation recordrelations.Relation
@@ -182,43 +228,6 @@ func addEvidenceRead(reads []evidenceRead, rel recordrelations.Relation, db stri
 		}
 	}
 	return append(reads, evidenceRead{relation: rel, servedBy: db})
-}
-
-func evidenceRelationsRead(p *admit.Plan, shape admit.SelectShape, servedBy func(name string) []string) []evidenceRead {
-	var out []evidenceRead
-	add := func(name, db string) {
-		rel, ok := recordrelations.Lookup(name)
-		if !ok || rel.Evidence.Kind == "" || rel.Evidence.Kind == "none" {
-			return
-		}
-		out = addEvidenceRead(out, rel, db)
-	}
-	nonRecordRead := map[string]bool{}
-	for obj := range p.Reads {
-		db := schema.Fold(obj.DB)
-		if slices.Contains(servedBy(obj.Name), db) {
-			add(obj.Name, db)
-		} else if obj.DB != "" {
-			nonRecordRead[schema.Fold(obj.Name)] = true
-		}
-	}
-	// Column-free virtual-table aggregates such as SELECT count(*) FROM messages
-	// do not fire SQLite AuthRead per column; fall back to FROM-clause table
-	// references a schema serves when not shadowed by a non-record read.
-	for name, ref := range shape.Tables {
-		if nonRecordRead[name] {
-			continue
-		}
-		for _, db := range servedBy(name) {
-			if count, _ := ref.CountForSchema(db, p.Unqualified(name) == db); count > 0 {
-				add(name, db)
-			}
-		}
-	}
-	slices.SortFunc(out, func(a, b evidenceRead) int {
-		return strings.Compare(string(a.relation.Name), string(b.relation.Name))
-	})
-	return out
 }
 
 func newUncreditedRead(rel recordrelations.Relation, servedBy, reason string) UncreditedRecordRead {

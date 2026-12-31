@@ -1,0 +1,9 @@
+# WorkerReplyState: lifecycle state of the reply a worker message asks for.
+# Also the reply_state column of the worker_rounds relation.
+name: WorkerReplyState
+description: Lifecycle state of a message's reply request.
+go_const_prefix: WorkerReplyState
+values:
+  - id: waiting
+  - id: answered
+  - id: ended

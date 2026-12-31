@@ -22,7 +22,6 @@ func TestSurfaceCardTracksRoster(t *testing.T) {
 		{[]string{"command"}, false, false, false, false},
 		{[]string{"command"}, true, true, true, false},
 		{[]string{"restore_version"}, false, true, false, false},
-		{[]string{"verify"}, false, false, true, false},
 		{[]string{"task"}, false, false, false, true},
 		{[]string{"restore_version", "task"}, true, true, false, true},
 		{[]string{"command", "task"}, true, true, true, true},
