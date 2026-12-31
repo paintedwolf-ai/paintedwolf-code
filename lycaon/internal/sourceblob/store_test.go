@@ -21,6 +21,20 @@ func TestPutRejectsMismatchedHash(t *testing.T) {
 	}
 }
 
+func TestResolveRejectsParentAndUnsafePaths(t *testing.T) {
+	store := New(t.TempDir())
+	for _, bad := range []string{"..", "../outside", ".", "", "/abs/path"} {
+		if _, err := store.resolve(bad); err == nil {
+			t.Fatalf("resolve(%q) succeeded, want error", bad)
+		}
+	}
+	got, err := store.resolve("ab/cd")
+	testutil.FailErr(t, "resolve valid relative path", err)
+	if got != filepath.Join(store.Root(), "ab", "cd") {
+		t.Fatalf("resolve(ab/cd) = %q", got)
+	}
+}
+
 func TestMaintenanceYieldsToReferencesWithoutQueueingBehindThem(t *testing.T) {
 	store := New(t.TempDir())
 	releaseReference := store.AcquireReferenceLease()
