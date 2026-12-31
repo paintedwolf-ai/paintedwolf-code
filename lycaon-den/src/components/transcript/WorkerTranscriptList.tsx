@@ -8,6 +8,8 @@ import {
   useTranscriptViewport,
 } from "../../chat/stream/transcript-viewport.tsx";
 import { TOOL_CONTENT_REVEAL_EVENT } from "../../chat/tool/tool-part-find.ts";
+import { findController } from "../../find/find-controller.ts";
+import type { VirtualListMatch } from "../../find/virtual-list-find.ts";
 import type { TranscriptSeam } from "../../chat/transcript/layout/transcript-spacing.ts";
 import {
   createTranscriptDisclosureStore,
@@ -74,6 +76,36 @@ function WorkerTranscriptListScope(props: WorkerTranscriptListProps) {
   const viewport = useTranscriptViewport();
   const disclosures = viewport?.disclosures ?? createTranscriptDisclosureStore();
   const [revealKey, setRevealKey] = createSignal<((key: string) => void) | undefined>();
+  const [pendingFindReveal, setPendingFindReveal] = createSignal<{
+    key: string;
+    kind: DisplayTranscriptItem["kind"];
+    match: VirtualListMatch;
+  } | null>(null);
+  createEffect(
+    () => [findController.isOpen(), findController.query()] as const,
+    () => setPendingFindReveal(null),
+  );
+  const dispatchFindReveal = (
+    key: string,
+    kind: DisplayTranscriptItem["kind"],
+    match: VirtualListMatch,
+  ): boolean => {
+    if (!match.toolCallId) return true;
+    const row = document.querySelector<HTMLElement>(
+      `[data-worker-item-key="${CSS.escape(key)}"]`,
+    );
+    const tool =
+      kind === "activity_group"
+        ? row?.querySelector<HTMLElement>(".den-activity-span")
+        : row?.querySelector<HTMLElement>(
+            `[data-tool-call-id="${CSS.escape(match.toolCallId)}"]`,
+          );
+    if (!tool) return false;
+    tool.dispatchEvent(
+      new CustomEvent(TOOL_CONTENT_REVEAL_EVENT, { detail: match }),
+    );
+    return true;
+  };
   createEffect(
     () => props.sessionId?.trim() ?? "",
     () => {
@@ -138,19 +170,11 @@ function WorkerTranscriptListScope(props: WorkerTranscriptListProps) {
             }
             onFindReveal={(item, match) => {
               if (!match.toolCallId) return;
-              const row = document.querySelector<HTMLElement>(
-                `[data-worker-item-key="${CSS.escape(item.key)}"]`,
-              );
-              const tool =
-                item.kind === "activity_group"
-                  ? row?.querySelector<HTMLElement>(".den-activity-span")
-                  : row?.querySelector<HTMLElement>(
-                      `[data-tool-call-id="${CSS.escape(match.toolCallId)}"]`,
-                    );
-              if (!tool) return;
-              tool.dispatchEvent(
-                new CustomEvent(TOOL_CONTENT_REVEAL_EVENT, { detail: match }),
-              );
+              if (dispatchFindReveal(item.key, item.kind, match)) {
+                setPendingFindReveal(null);
+              } else {
+                setPendingFindReveal({ key: item.key, kind: item.kind, match });
+              }
             }}
           >
             {(item) => (
@@ -159,6 +183,20 @@ function WorkerTranscriptListScope(props: WorkerTranscriptListProps) {
                 class="den-seam"
                 data-worker-item-key={item().key}
                 data-seam={props.seamForItem(item().key)}
+                ref={() => {
+                  const key = item().key;
+                  if (pendingFindReveal()?.key !== key) return;
+                  queueMicrotask(() => {
+                    const pending = pendingFindReveal();
+                    if (
+                      pending &&
+                      pending.key === key &&
+                      dispatchFindReveal(pending.key, pending.kind, pending.match)
+                    ) {
+                      setPendingFindReveal(null);
+                    }
+                  });
+                }}
               >
                 <TranscriptItemRow {...props} item={item} />
               </div>
