@@ -27,6 +27,10 @@ type AgentToolArgView struct {
 type AgentSkillView struct {
 	Name        string
 	Description string
+	// UserProvided and Metadata decide, with the turn's reader, whether a skill
+	// from outside the bundled catalog is listed.
+	UserProvided bool
+	Metadata     map[string]string
 }
 
 // AgentHostResourceView is one prompt row. Paths and destinations stay host-side.
@@ -88,8 +92,10 @@ func AgentPromptSurfaceTemplateVars(surface AgentPromptSurface) map[string]any {
 	skills := make([]map[string]any, len(surface.Skills))
 	for i, skill := range surface.Skills {
 		skills[i] = map[string]any{
-			"name":        skill.Name,
-			"description": skill.Description,
+			"name":          skill.Name,
+			"description":   skill.Description,
+			"user_provided": skill.UserProvided,
+			"metadata":      skill.Metadata,
 		}
 	}
 	return map[string]any{

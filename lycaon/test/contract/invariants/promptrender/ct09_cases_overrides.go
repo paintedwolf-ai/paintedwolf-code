@@ -61,6 +61,13 @@ func overrideCases() []hoststate.CustomizationCase {
 			Workers:      []hoststate.WorkerSeed{overrideWorkerSeed(hoststate.WorkerLoadingStickyOnly, false)},
 		},
 	)
+	// A device pack's own coordinator profile leaves the report turn neither the
+	// records nor recall.
+	cases = append(cases, hoststate.CustomizationCase{
+		ID: "own-coordinator-without-history", Packs: []string{overrideFixture("packs", "coordinator-without-history")},
+		Own:         map[string]string{"tools/profiles/coordinator": "fixture/coordinator-without-history"},
+		Coordinator: func() ([]hoststate.CustomizationSeed, error) { return synthesisSeeds()[:1], nil },
+	})
 	// A device pack wins the process tool schemas without one or both local
 	// service fields, so each field's guards flip with the other held.
 	for _, field := range []string{"local-listen", "loopback-connect", "local-services"} {

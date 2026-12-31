@@ -133,6 +133,8 @@ func TestUnifiedDiffWithinNeedsNoSearchWhenOneSideOnlyGrew(t *testing.T) {
 func TestUnifiedDiffWithinRendersHunks(t *testing.T) {
 	for _, c := range []struct{ from, to, want string }{
 		{"", "", ""},
+		{"", "\n", "--- from\n+++ to\n@@ -1,0 +1,1 @@\n+ \n"},
+		{"\n", "", "--- from\n+++ to\n@@ -1,1 +1,0 @@\n- \n"},
 		{"", "a\nb\n", "--- from\n+++ to\n@@ -1,0 +1,2 @@\n+ a\n+ b\n"},
 		{"a\nb\n", "", "--- from\n+++ to\n@@ -1,2 +1,0 @@\n- a\n- b\n"},
 		{"a\nb\n", "a\nb\n", ""},

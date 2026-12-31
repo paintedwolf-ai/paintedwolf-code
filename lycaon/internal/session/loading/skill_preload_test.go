@@ -252,7 +252,7 @@ func TestTurnDecisionHoldsEnginePriorityAcrossBothCalls(t *testing.T) {
 }
 
 // testHostFacts is a one-root session with the shipped profiles.
-func testHostFacts(context.Context, *api.Session) (prompts.HostFacts, error) {
+func testHostFacts(context.Context, *api.Session, string) (prompts.HostFacts, error) {
 	profiles, err := sandbox.LoadToolProfiles()
 	if err != nil {
 		return prompts.HostFacts{}, err

@@ -128,7 +128,7 @@ func TestObservedCitationsUsesRecordedPairsNotCartesianProduct(t *testing.T) {
 		SourceTool:      "grep",
 		Path:            "a.go",
 		LineRanges:      []LineRange{{Start: 2, End: 2}, {Start: 7, End: 7}},
-		recordPathIndex: recordPathIndex{pathsTouched: []string{"a.go", "b.go"}},
+		paths: recordPaths{touched: []string{"a.go", "b.go"}},
 		Fidelity:        FidelityStructured,
 	}
 	rec.addGrepLine("a.go", 2, "match in a")

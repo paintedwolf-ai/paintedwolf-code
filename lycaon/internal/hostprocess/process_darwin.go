@@ -4,6 +4,7 @@ package hostprocess
 
 /*
 #include <libproc.h>
+#include <mach/mach_time.h>
 #include <errno.h>
 #include <signal.h>
 #include <string.h>
@@ -36,8 +37,10 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math/bits"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -60,6 +63,17 @@ func listPIDs() ([]int, error) {
 		out[i] = int(pids[i])
 	}
 	return out, nil
+}
+
+// parentOf reads the parent of another user's process, which the kernel tells
+// about a process it does not describe further.
+func parentOf(pid int) (int, bool) {
+	var info C.struct_proc_bsdshortinfo
+	size := C.int(C.sizeof_struct_proc_bsdshortinfo)
+	if C.proc_pidinfo(C.int(pid), C.PROC_PIDT_SHORTBSDINFO, 0, unsafe.Pointer(&info), size) != size {
+		return 0, false
+	}
+	return int(info.pbsi_ppid), true
 }
 
 func inspect(pid int) (Process, error) {
@@ -91,16 +105,33 @@ func inspect(pid int) (Process, error) {
 	}
 	var task C.struct_proc_taskinfo
 	if C.proc_pidinfo(C.int(pid), C.PROC_PIDTASKINFO, 0, unsafe.Pointer(&task), C.int(C.sizeof_struct_proc_taskinfo)) == C.int(C.sizeof_struct_proc_taskinfo) {
-		stats.Available = true
 		stats.VirtualBytes = uint64(task.pti_virtual_size)
 		stats.ResidentBytes = uint64(task.pti_resident_size)
-		stats.CPUTime = time.Duration(uint64(task.pti_total_user) + uint64(task.pti_total_system))
+		stats.CPUTime, stats.Available = machDuration(uint64(task.pti_total_user) + uint64(task.pti_total_system))
 	}
 	return Process{PID: pid, ParentPID: int(info.pbi_ppid), UID: uint32(info.pbi_uid),
 		Name: C.GoString(&info.pbi_comm[0]), Executable: C.GoString(&path[0]),
 		StartOrder: uint64(info.pbi_start_tvsec)*1_000_000 + uint64(info.pbi_start_tvusec),
 		Instance:   fmt.Sprintf("%d:%d", uint64(before.unique_id), uint32(before.version)), Stats: stats}, nil
 }
+
+// machDuration converts the kernel's mach time units, which are nanoseconds on
+// Intel and longer on Apple silicon. It reports false without a time base.
+func machDuration(units uint64) (time.Duration, bool) {
+	base := machTimebase()
+	if base.denom == 0 {
+		return 0, false
+	}
+	whole, rest := bits.Mul64(units, uint64(base.numer))
+	quotient, _ := bits.Div64(whole%uint64(base.denom), rest, uint64(base.denom))
+	return time.Duration(quotient), true //nolint:gosec // A process's CPU time in nanoseconds fits.
+}
+
+var machTimebase = sync.OnceValue(func() C.mach_timebase_info_data_t {
+	var base C.mach_timebase_info_data_t
+	C.mach_timebase_info(&base)
+	return base
+})
 
 func darwinProcessState(code uint32) string {
 	switch code {
@@ -115,11 +146,6 @@ func darwinProcessState(code uint32) string {
 	default:
 		return "I"
 	}
-}
-
-func PhysicalMemoryBytes() uint64 {
-	n, _ := unix.SysctlUint64("hw.memsize")
-	return n
 }
 
 func nativeSignal(kind signalKind) (C.int, bool) {

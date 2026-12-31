@@ -747,9 +747,9 @@ func TestEvidenceMatchesDeliveredToolBody(t *testing.T) {
 			}
 			msg := loop.Tools.composeToolResultMessage(ctx, sess, sess.ID, call, "answer", api.MessageOriginTool, &run)
 			var saved string
-			loop.Batch.Tools.Deps.CommitEvidenceToolResult = func(_ context.Context, _ string, _ *api.Session, _ string, _ map[string]any, body, _ string, _ evidence.DeliveryCheck) (string, string, error) {
-				saved = body
-				return "read#1", body, nil
+			loop.Batch.Tools.Deps.CommitEvidenceToolResult = func(_ context.Context, _ string, _ *api.Session, _ string, _ map[string]any, output evidence.ToolOutput, _ string, _ evidence.DeliveryCheck) (string, string, error) {
+				saved = output.Body
+				return "read#1", output.Body, nil
 			}
 			testutil.FailErr(t, "commit", loop.Batch.enrichToolRow(ctx, sess.ID, sess, call.Name, call.Args, &msg, nil, true, run.presentation(msg.Origin, call.Name), &promptLoopTurnState{limits: settings.SessionLimits{MaxToolResultBytes: limit}}))
 			prefix := "[read#1]\n" + saved
@@ -804,7 +804,8 @@ func TestEvidencePublicationChecksStampedAndTransientWire(t *testing.T) {
 			transient := &raw
 			published := false
 			st := &promptLoopTurnState{limits: settings.SessionLimits{MaxToolResultBytes: limit}}
-			loop.Batch.Tools.Deps.CommitEvidenceToolResult = func(_ context.Context, _ string, _ *api.Session, _ string, _ map[string]any, body, _ string, check evidence.DeliveryCheck) (string, string, error) {
+			loop.Batch.Tools.Deps.CommitEvidenceToolResult = func(_ context.Context, _ string, _ *api.Session, _ string, _ map[string]any, output evidence.ToolOutput, _ string, check evidence.DeliveryCheck) (string, string, error) {
+				body := output.Body
 				if mode == "stamped" {
 					body += strings.Repeat("a", limit)
 				}

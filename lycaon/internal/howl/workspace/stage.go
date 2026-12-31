@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fileclone"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"modernc.org/sqlite"
 	lib "modernc.org/sqlite/lib"
 )
@@ -288,6 +289,14 @@ func (st *Stage) Lease(ctx context.Context) (*shell.Lease, error) {
 			return nil
 		})
 	}
+	var reach *recordrelations.Reach
+	if b.reach != nil {
+		var err error
+		reach, err = b.reach(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
 	var lease *shell.Lease
 	err := b.frame.Guard(ctx, []string{key}, func() error {
 		source, hold, err := b.acquire(ctx, key, st.entry.root.ID)
@@ -302,7 +311,7 @@ func (st *Stage) Lease(ctx context.Context) (*shell.Lease, error) {
 		}
 		lease = &shell.Lease{
 			RootID: key, Path: st.path, Source: source, New: fresh,
-			Reach:         b.reach,
+			Reach:         reach,
 			RecordReaders: b.recordReaders(st.entry),
 			Initialized: func(context.Context) error {
 				st.mu.Lock()

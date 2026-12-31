@@ -121,9 +121,10 @@ func compiledTables() map[Name]Table {
 }
 
 func compiledVocabulary() Vocabulary {
-	v := Vocabulary{Owners: map[string]bool{}, EvidenceKinds: map[string]bool{}}
+	v := Vocabulary{Owners: map[string]bool{}, Tools: map[string]bool{}, EvidenceKinds: map[string]bool{}}
 	for _, r := range compiled {
 		v.Owners[r.Owner] = true
+		v.Tools[r.RequiresTool] = true
 		v.EvidenceKinds[r.Evidence.Kind] = true
 	}
 	return v
@@ -172,6 +173,14 @@ func TestCatalogDDLAndGenerationClose(t *testing.T) {
 		delete(vocab.Owners, r.Owner)
 		if _, err := Close(catalog, compiledTables(), vocab); err == nil {
 			t.Errorf("closed %s with an unknown owner", r.Name)
+		}
+		if r.RequiresTool == "" {
+			continue
+		}
+		vocab = compiledVocabulary()
+		delete(vocab.Tools, r.RequiresTool)
+		if _, err := Close(catalog, compiledTables(), vocab); err == nil {
+			t.Errorf("closed %s with an unknown required tool", r.Name)
 		}
 	}
 	tables := compiledTables()
@@ -222,5 +231,24 @@ func TestStatementScopeOnCloseAndNilGuards(t *testing.T) {
 	scope.OnClose(func() { order = append(order, 3) })
 	if !slices.Equal(order, []int{2, 1, 3}) {
 		t.Fatalf("OnClose execution order = %v, want [2 1 3]", order)
+	}
+}
+
+func TestGrantsRowValidatesStateOnRead(t *testing.T) {
+	valid := &Readers{
+		Grants: func(context.Context, Request) ([]GrantsRow, []Incomplete, error) {
+			return []GrantsRow{{Name: "network", State: "granted"}}, nil, nil
+		},
+	}
+	if _, _, err := valid.ReadRows(t.Context(), Grants, Request{}); err != nil {
+		t.Fatalf("valid grant state rejected: %v", err)
+	}
+	invalid := &Readers{
+		Grants: func(context.Context, Request) ([]GrantsRow, []Incomplete, error) {
+			return []GrantsRow{{Name: "network", State: "not-a-state"}}, nil, nil
+		},
+	}
+	if _, _, err := invalid.ReadRows(t.Context(), Grants, Request{}); err == nil {
+		t.Fatal("unlisted grant state was accepted")
 	}
 }

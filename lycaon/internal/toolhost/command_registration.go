@@ -173,6 +173,7 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 	}
 	recordDirectPythonPlaces(tc.Effects.Out, resp)
 	recordPythonOutsidePaths(tc.Effects.Out, resp, pythonUsableFolderVars(layout))
+	recordUnlistedValues(tc.Effects.Out, resp.UnlistedValues)
 	terminalReject := pythonTerminalRejectionForTurn(resp, tc, boundary)
 	stopCode := ""
 	if terminalReject != nil {
@@ -287,6 +288,7 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 	}
 	recordCommandPythonPlaces(cmdReq.ToolCtx.Effects.Out, resp)
 	recordPythonOutsidePaths(cmdReq.ToolCtx.Effects.Out, resp, pythonUsableFolderVars(layout))
+	recordUnlistedValues(cmdReq.ToolCtx.Effects.Out, resp.UnlistedValues)
 	out := command.PythonExecutionResponse{
 		ExitCode:  resp.ExitCode,
 		Stdout:    resp.Stdout,
@@ -580,10 +582,6 @@ func registerCommandToolsWithPython(
 	commandStopTool **command.CommandStopTool,
 	pythonRunner **portablePythonRunner,
 ) error {
-	service, err := hostprocess.New()
-	if err != nil {
-		return err
-	}
 	ft := command.NewCommandFailureTracker()
 	pyHandler := &portablePythonRunner{service: pythonSvc, boundary: boundary}
 	if pythonRunner != nil {
@@ -594,7 +592,7 @@ func registerCommandToolsWithPython(
 		Boundary:       boundary,
 		Supervisor:     &command.ProgramSupervisor{},
 		Evaluate:       commandprogram.Evaluate,
-		Ports:          service,
+		Ports:          hostprocess.New(),
 		FailureTracker: ft,
 		PortablePython: pyHandler,
 	}

@@ -15,7 +15,7 @@ import (
 // ScopedInventory is the part of a run's scanner inventory one reader sees.
 type ScopedInventory struct {
 	Scans []api.CodeScan
-	// Revision names this part; PreviewAccounting accepts it for the same scope.
+	// Revision names this part; PreviewAccounting compares it for the same scope.
 	Revision string
 	// Withheld reports that findings of the root were dropped for this reader.
 	Withheld bool
@@ -25,9 +25,12 @@ type ScopedInventory struct {
 type InventoryPreview struct {
 	ScopedInventory
 	WorkflowRevision int64
-	ScopeComplete    bool
-	IsSubtotal       bool
-	Groups           []InventoryAccountRow
+	// RevisionMoved reports that the reader asked about an earlier inventory
+	// than the one accounted for here.
+	RevisionMoved bool
+	ScopeComplete bool
+	IsSubtotal    bool
+	Groups        []InventoryAccountRow
 }
 
 func scopeInventory(inventory workflowreview.RunInventory, scope scanfindings.InventoryScope) (ScopedInventory, error) {
@@ -55,7 +58,7 @@ func (m *InventoryAccounting) RunInventory(ctx context.Context, sessionID string
 }
 
 // PreviewAccounting computes the read-only accounting of the part of the
-// session's active run that scope sees. It records nothing.
+// session's active run that scope sees, as it stands now. It records nothing.
 func (m *InventoryAccounting) PreviewAccounting(ctx context.Context, sessionID string, scope scanfindings.InventoryScope, selector scanfindings.SetAside, expectedRevision string) (InventoryPreview, error) {
 	notInWorkflow := &toolrejection.ToolReject{
 		Code: policycode.ScanAccountingNotInWorkflow,
@@ -95,12 +98,6 @@ func (m *InventoryAccounting) PreviewAccounting(ctx context.Context, sessionID s
 	if err != nil {
 		return InventoryPreview{}, err
 	}
-	if expectedRevision != "" && expectedRevision != scoped.Revision {
-		return InventoryPreview{}, &toolrejection.ToolReject{
-			Code: policycode.ScanInventoryStale,
-			Data: map[string]any{"inventory_revision": scoped.Revision},
-		}
-	}
 	verdicts, err := workflowpresentation.ReviewVerdicts(ctx, m.Verdicts, run, manifest)
 	if err != nil {
 		return InventoryPreview{}, err
@@ -119,6 +116,7 @@ func (m *InventoryAccounting) PreviewAccounting(ctx context.Context, sessionID s
 	out := InventoryPreview{
 		ScopedInventory:  scoped,
 		WorkflowRevision: run.Revision,
+		RevisionMoved:    expectedRevision != "" && expectedRevision != scoped.Revision,
 		ScopeComplete:    !scoped.Withheld && (len(scoped.Scans) > 0 || len(inventory.Scans) == 0),
 		Groups:           accountRows(scanfindings.InventoryGroups(scanfindings.InventoryFindings(scoped.Scans)), account, candidate, selector),
 	}

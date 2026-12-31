@@ -14,7 +14,9 @@ type ProgramTable struct {
 	programs            Programs
 	modes               ProgramModes
 	recordRelations     RecordRelations
+	databaseCommands    DatabaseCommands
 	redirectPublication bool
+	recordsDatabase     string
 }
 
 // NewProgramTable builds a frozen program and effect-mode table from admitted maps.
@@ -47,6 +49,17 @@ func (t *ProgramTable) RedirectPublication() bool {
 	return t != nil && t.redirectPublication
 }
 
+// WithRecordsDatabase returns a copy of t whose turn addresses the session
+// records by this quoted command word.
+func (t *ProgramTable) WithRecordsDatabase(operand string) *ProgramTable {
+	if t == nil {
+		return nil
+	}
+	cp := *t
+	cp.recordsDatabase = operand
+	return &cp
+}
+
 // WithRecordRelations returns a copy of t with per-relation record read
 // authority attached (used by narrowed readers and relation-reach policies).
 func (t *ProgramTable) WithRecordRelations(relations RecordRelations) *ProgramTable {
@@ -64,6 +77,16 @@ func (t *ProgramTable) RecordRelations() RecordRelations {
 		return nil
 	}
 	return t.recordRelations
+}
+
+// WithDatabaseCommands returns a copy of t that answers whole database commands.
+func (t *ProgramTable) WithDatabaseCommands(commands DatabaseCommands) *ProgramTable {
+	if t == nil {
+		return nil
+	}
+	cp := *t
+	cp.databaseCommands = commands
+	return &cp
 }
 
 // TableFromPrograms wraps a program predicate without assuming mutating modes.
@@ -153,8 +176,12 @@ func (r Request) ProgramInvocation(ctx context.Context, words ...string) bool {
 	if !ok {
 		return false
 	}
-	return r.ProgramMode(bound.Command, bound.Mode) ||
-		(bound.ReadOnlyMode != "" && r.ProgramMode(bound.Command, bound.ReadOnlyMode))
+	if !r.ProgramMode(bound.Command, bound.Mode) &&
+		(bound.ReadOnlyMode == "" || !r.ProgramMode(bound.Command, bound.ReadOnlyMode)) {
+		return false
+	}
+	// The program may run while the records its statement reads are withheld.
+	return bound.Command != "sqlite3" || r.databaseCommands != nil && r.databaseCommands(ctx, words)
 }
 
 func probeWords(call Call) []string {

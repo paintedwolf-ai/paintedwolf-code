@@ -182,6 +182,17 @@ func (c Capability) Name() string {
 	return ""
 }
 
+// RequestField returns the capability_request key that asks for a single
+// capability bit, or empty where none does.
+func (c Capability) RequestField() string {
+	for _, entry := range capabilityRequestFieldIndex {
+		if entry.Capability == c {
+			return entry.Field
+		}
+	}
+	return ""
+}
+
 // CapabilityRequestFields returns the structured capability_request keys.
 func CapabilityRequestFields() []string {
 	fields := make([]string, 0, len(capabilityRequestFieldIndex))

@@ -12,6 +12,8 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recall"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolsurface"
@@ -209,8 +211,9 @@ func renderReachBoundGuidance(
 		ref  string
 		data map[string]any
 	}{
-		{"compaction/command-exchange-reference", map[string]any{"command": "git status", "exit_code": 0, "after_ord": 1, "through_ord": 4}},
-		{"compaction/tool-result-reference", map[string]any{"tool": "command", "evidence_handles": evHandles, "after_ord": 2, "through_ord": 5}},
+		{"compaction/command-exchange-reference", map[string]any{"command": "git status", "exit_code": 0, "message_id": "m-1"}},
+		{"compaction/tool-result-reference", map[string]any{"tool": "command", "evidence_handles": evHandles, "outcome": "completed", "message_id": "m-2"}},
+		{"compaction/context-trimmed", nil},
 		{"compaction/continuation-record", map[string]any{
 			"level": "references", "omitted_from_ord": 1, "omitted_through_ord": 10, "through_ord": 12, "summary_through_ord": 8,
 			"compacted_sources": []map[string]any{
@@ -253,6 +256,12 @@ func renderReachBoundGuidance(
 		{"utility/command-output-omitted", map[string]any{"complete": true, "total_lines": "400", "total_bytes": "16 KB", "saved_path": "@output/cmd.out", "quoted_saved_path": "@output/cmd.out", "next_start": 101, "next_end": 200}},
 		{"utility/command-output-omitted", map[string]any{"complete": false, "total_lines": "400", "total_bytes": "16 KB", "saved_path": "@output/cmd.out", "quoted_saved_path": "@output/cmd.out", "next_start": 101, "next_end": 200}},
 	}
+	for _, answer := range openSearchAnswers() {
+		cases = append(cases, struct {
+			ref  string
+			data map[string]any
+		}{"recall/search-answer", answer.OpenFacts()})
+	}
 	for i, tc := range cases {
 		out, err := gr.RenderWithReach(ctx, auth.Reach, tc.ref, tc.data)
 		if err != nil {
@@ -265,6 +274,25 @@ func renderReachBoundGuidance(
 		}
 	}
 	return nil
+}
+
+// openSearchAnswers are the answers a recall search can give: every resolution
+// with rows cut off and with records removed, except where one rules out the other.
+func openSearchAnswers() []recall.Result {
+	hits := []recall.Hit{{Handle: "read#1"}}
+	out := []recall.Result{{Resolution: recall.ResolutionExecutorDegraded}}
+	for _, truncated := range []bool{false, true} {
+		out = append(out,
+			recall.Result{Resolution: recall.ResolutionRecordDeleted, Truncated: truncated, Removed: 1},
+			recall.Result{Resolution: recall.ResolutionScopeEmpty, Truncated: truncated},
+			recall.Result{Resolution: recall.ResolutionNoMatchInScope, Truncated: truncated})
+		for _, removed := range []int{0, 2} {
+			out = append(out,
+				recall.Result{Resolution: recall.ResolutionMatched, Hits: hits, Truncated: truncated, Removed: removed},
+				recall.Result{Resolution: recall.ResolutionExecutorDegraded, Hits: hits, Truncated: truncated, Removed: removed})
+		}
+	}
+	return out
 }
 
 // closedEditorPromptVars mirrors editorPromptVars in
@@ -397,6 +425,10 @@ func renderStructuralGuidanceVariants(
 	zeroAuth hoststate.TurnAuthority,
 	sum *CartesianSummary,
 ) error {
+	var recordGaps []map[string]any
+	for _, reason := range recordrelations.IncompleteReasons() {
+		recordGaps = append(recordGaps, map[string]any{"relation": "git_commits", "reason": string(reason)})
+	}
 	cases := []struct {
 		ref  string
 		data map[string]any
@@ -410,6 +442,8 @@ func renderStructuralGuidanceVariants(
 		{"enrich/overlay-ready-advisory", map[string]any{"choice": "shared_target"}},
 		{"enrich/overlay-ready-advisory", map[string]any{"choice": "reconciled"}},
 		{"enrich/overlay-ready-advisory", map[string]any{"choice": "overlapping"}},
+		{"enrich/sqlite3-incomplete", map[string]any{"incomplete_evidence": true, "truncated_output": false, "unresolved_calls": int64(0), "coverage_table": "coverage", "gaps": recordGaps}},
+		{"enrich/sqlite3-incomplete", map[string]any{"incomplete_evidence": true, "truncated_output": false, "unresolved_calls": int64(0), "coverage_table": "", "gaps": recordGaps[:1]}},
 		{"reject/_reject", map[string]any{"effect": string(oarcore.EffectWarn), "code": "W1", "what": "Warn", "cause": "Cause", "why": "Why", "fix": "Adjust.", "instead": "Stop.", "execution": map[string]any{"not_started": true}}},
 		{"reject/_reject", map[string]any{"effect": string(oarcore.EffectBlock), "code": "B1", "what": "Same", "cause": "Same", "why": "Same", "fix": "", "instead": "", "execution": map[string]any{"active": true}}},
 		{"reject/_reject", map[string]any{"effect": string(oarcore.EffectBlock), "code": "B2", "what": "What", "execution": map[string]any{"observed": true}}},

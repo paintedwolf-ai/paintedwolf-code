@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
 const maxWorkspaceConnections = 16
@@ -69,6 +70,7 @@ type workspaceSession struct {
 	// all of them, so each must stay authorized until settlement.
 	used            map[string]bool
 	discardedWrites int
+	unlisted        []shell.UnlistedValue
 }
 
 // newWorkspaceSession answers a run's requests from d. A view it cannot serve
@@ -144,6 +146,7 @@ func (s *workspaceSession) closeConnection(id string) error {
 	delete(s.connections, id)
 	s.discardedWrites += conn.reader.UncommittedWrites()
 	err := conn.reader.Close()
+	s.unlisted = append(s.unlisted, conn.reader.UnlistedValues()...)
 	s.settle(err)
 	conn.clearCursor()
 	if conn.many != nil {
@@ -285,6 +288,7 @@ func (s *workspaceSession) noteIncomplete(reply *workspaceReply, conn *workspace
 		return
 	}
 	reply.Incomplete = true
+	reply.IncompleteReasons = recordrelations.DistinctReasons(c.Coverage())
 	if conn.partial != c {
 		conn.partial = c
 		s.usage.Partial++

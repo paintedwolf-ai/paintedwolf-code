@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/policycode"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -33,10 +34,11 @@ import (
 type toolPresentation struct {
 	note   string
 	source string
+	mcp    *evidence.MCPContent
 }
 
 func (run toolInvocation) presentation(origin api.MessageOrigin, tool string) toolPresentation {
-	view := toolPresentation{note: run.facts.HostNote}
+	view := toolPresentation{note: run.facts.HostNote, mcp: run.captures.mcpEvidence}
 	if origin.IsExternallyAuthored() {
 		view.source = retrievalSourceLabel(tool, run.captures.retrievedFrom)
 	}

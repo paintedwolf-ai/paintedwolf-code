@@ -15,11 +15,14 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/history"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 	"reflect"
@@ -204,6 +207,29 @@ func TestBuildTurnRequestBoundsOptionalToolsWithoutMutatingDurableState(t *testi
 				t.Fatalf("tools=%v durable=%v", namesOf(turn.Req.Tools), tc.durable)
 			}
 		})
+	}
+}
+
+// The history of a request is fitted for the programs its turn admits, under
+// the session they were resolved for.
+func TestRequestHistoryIsFittedWithTheTurnsPrograms(t *testing.T) {
+	f := newBudgetTestFixture(budgetTestCase{durable: map[string]bool{"verify": true}, wantProcText: "verify procedure"})
+	programs := promptstest.DatabasePrograms(recordrelations.Reach{}, map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
+	var resolvedFor string
+	f.loop.Tools.Deps.ProgramReach = func(ctx context.Context, _, _ string) *toolreach.ProgramTable {
+		resolvedFor = sandbox.SessionIDFromContext(ctx)
+		return programs
+	}
+	var fitted toolreach.Request
+	f.loop.Model.Deps.FitRequest = func(ctx context.Context, _ *api.Session, _ []api.Message, req modelcall.CompletionRequest) (modelcall.CompletionRequest, error) {
+		fitted = toolreach.FromContext(ctx)
+		return req, nil
+	}
+	st := &promptLoopTurnState{}
+	_, err := f.loop.Model.buildTurnRequest(t.Context(), f.sess, f.sess.ID, f.history, prompts.CoordinatorProfileID, 0, 20, false, st)
+	testutil.FailErr(t, "buildTurnRequest", err)
+	if got := fitted.RecordsDatabase(recordrelations.Messages); got == "" || resolvedFor != f.sess.ID {
+		t.Fatalf("history fitted with records at %q, programs resolved for %q", got, resolvedFor)
 	}
 }
 

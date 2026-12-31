@@ -5,8 +5,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tokenest"
-	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -255,7 +255,7 @@ func classifyChunk(m ContextMessage) ChunkKind {
 	case api.MessageRoleTool:
 		return ChunkKindToolResult
 	case api.MessageRoleUser:
-		lines := toolkit.CountLines(m.Content)
+		lines := textfile.CountLines(m.Content)
 		if lines > 50 {
 			return ChunkKindUserPaste
 		}

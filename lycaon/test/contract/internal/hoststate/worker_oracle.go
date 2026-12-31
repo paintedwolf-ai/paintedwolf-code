@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/readerfacts"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
@@ -91,7 +92,8 @@ func FreezeWorkerAuthority(ctx context.Context, state WorkerState) (TurnAuthorit
 			return TurnAuthority{}, fmt.Errorf("worker ProjectTurnTools: %w", pErr)
 		}
 		offeredMetas, plan := turn.Metas, turn.Plan
-		filter := platform.ToolFilter{ProfileID: state.ToolProfile, ProjectRootCount: state.RootCount}
+		filter := platform.ToolFilter{ProfileID: state.ToolProfile, ProjectRootCount: state.RootCount, RecordsDatabase: recordsOperand,
+			RecordTopology: recordrelations.Topology{IsWorker: true}}
 		progReach, rErr := bundle.programReach(ctx, filter)
 		if rErr != nil {
 			return TurnAuthority{}, fmt.Errorf("worker Metadata.ProgramReach: %w", rErr)
@@ -183,6 +185,8 @@ func WorkerHostFacts(state WorkerState, profiles []sandbox.ToolProfile, schemas 
 	}
 	obs := readerfacts.Observation{
 		Session:               workerFixtureSession(state),
+		RecordsDatabase:       recordsOperand,
+		FolderDatabase:        state.RootCount > 0,
 		PythonServices:        state.PythonHost.Services,
 		PythonSource:          state.PythonHost.Source,
 		Profiles:              profiles,
@@ -191,6 +195,7 @@ func WorkerHostFacts(state WorkerState, profiles []sandbox.ToolProfile, schemas 
 		WebSearch:             state.WebSearch,
 		ApprovalPosture:       state.ApprovalPosture,
 		CommandExternalHidden: state.CommandExternalHidden,
+
 		SessionScratchDir:     state.SessionScratchDir,
 		IsRepo:                func(path string) bool { return repos[path] },
 	}
@@ -249,6 +254,7 @@ func WorkerReaderForSession(ctx context.Context, sessionState CoordinatorState, 
 		WebSearch:             sessionState.WebSearch,
 		Vision:                sessionState.Vision,
 		CommandExternalHidden: sessionState.CommandExternalHidden,
+
 		ApprovalPosture:       sessionState.ApprovalPosture,
 		MutationCapable:       mutCapable,
 		HasGit:                sessionState.HasGit,

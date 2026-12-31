@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -14,10 +15,10 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostmarker"
-	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -210,7 +211,9 @@ var readerWords = strings.NewReplacer("FILE", "notes.txt", "PATH", "notes.txt", 
 func offeredPrograms(t *testing.T, rule *oar.Rule) (programs []offeredProgram, unfilled []string) {
 	t.Helper()
 	entry := guidance.HintEntry{Tools: rule.Tools()}
-	reach := toolreach.Offered([]string{toolreach.ProgramTool}).WithPrograms(func(string) bool { return true })
+	reach := toolreach.Offered([]string{toolreach.ProgramTool}).WithProgramTable(
+		toolreach.TableFromPrograms(func(string) bool { return true }).WithDatabaseCommands(func(context.Context, []string) bool { return true }),
+	)
 	seen := map[string]bool{}
 	var walk func(steps []oar.NextStep)
 	walk = func(steps []oar.NextStep) {
@@ -255,7 +258,7 @@ func nameExampleFolder(t *testing.T, s *replaySession, examples map[string]any) 
 	name := strings.TrimSuffix(path.Base(strings.Trim(database, `"`)), ".db")
 	if folder, _, cited := citedExample(examples); cited {
 		name = folder
-	} else if database == "" || name+".db" == workspace.RecordsName {
+	} else if database == "" || name+".db" == recordrelations.RecordsName {
 		return
 	}
 	_, err := s.h.DB.ExecContext(t.Context(), "UPDATE project_roots SET label = ?, variable = ? WHERE project_id = ?", name, project.AllocateRootVariable(name, nil, nil), s.project)
@@ -288,7 +291,7 @@ func seedExamples(t *testing.T, s *replaySession, examples map[string]any) {
 	database, _ := examples["database_discovery"].(string)
 	relation, _ := examples["database_relation"].(string)
 	// A record relation is the host's own and exists in every database.
-	if _, records := examples["records_example"]; database != "" && relation != "" && !records {
+	if _, isRecord := recordrelations.Lookup(relation); database != "" && relation != "" && !isRecord {
 		runToSuccess(t, s, "sqlite3 "+database+" 'CREATE TABLE "+relation+"(body TEXT)'")
 	}
 }

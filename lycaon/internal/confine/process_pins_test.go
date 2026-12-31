@@ -10,12 +10,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"testing"
 
 	"golang.org/x/sys/unix"
 
 	"github.com/lycaon/lycaon/internal/egressproxy"
+	"github.com/lycaon/lycaon/internal/lineage"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -265,6 +267,11 @@ func TestHelperReportDecidesTheLaunch(t *testing.T) {
 	}
 	noExec := func(err error) bool { return errors.Is(err, syscall.ENOEXEC) }
 	unreadable := func(err error) bool { return err != nil && !hidden(err) && !noExec(err) }
+	line, err := lineage.Open("command:call_1", "helper-session")
+	testutil.FailErr(t, "open lineage", err)
+	t.Cleanup(func() { _ = line.Close() })
+	helpers := launchHelpersRecord([]int{os.Getpid(), os.Getppid()})
+	started := func(err error) bool { return err == nil }
 	for name, test := range map[string]struct {
 		report   []byte
 		want     func(error) bool
@@ -277,13 +284,17 @@ func TestHelperReportDecidesTheLaunch(t *testing.T) {
 		"refusal without its reason":       {execFailed[:2], unreadable, "not prepared"},
 		"program refused at the start":     {append([]byte{launchReady}, execFailed...), noExec, ""},
 		"unknown report at the start":      {[]byte{launchReady, 9}, unreadable, "unconfirmed"},
-		"program started":                  {[]byte{launchReady}, func(err error) bool { return err == nil }, "committed"},
+		"program started":                  {[]byte{launchReady}, started, "committed"},
+		"sandboxed program started":        {append(slices.Clone(helpers), launchReady), started, "committed"},
+		"helpers without a program":        {helpers, unreadable, "not prepared"},
+		"helpers cut short":                {helpers[:4], unreadable, "not prepared"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root, entry := launchFixtureEntry(t)
 			inputs, err := CaptureProcessInputs(t.Context(), entry, NativeLaunchPaths(root), pinFixtureLimits())
 			testutil.FailErr(t, "capture the launch", err)
 			defer inputs.Close()
+			inputs.AttributeTo(Confinement{lineage: line})
 			cmd := exec.Command("true")
 			cleanup, err := BindProcessInputs(t.Context(), cmd, inputs, entry, "true", nil, nil, func(context.Context) error { return nil })
 			testutil.FailErr(t, "bind the launch", err)
@@ -309,6 +320,14 @@ func TestHelperReportDecidesTheLaunch(t *testing.T) {
 				t.Errorf("delivery %q, want %q", delivery.outcome, test.delivery)
 			}
 		})
+	}
+	for _, pid := range []int{os.Getpid(), os.Getppid()} {
+		if !slices.ContainsFunc(lineage.SessionHelpers("helper-session"), func(p lineage.ProcessIdentity) bool { return p.PID == pid }) {
+			t.Errorf("the launch did not keep helper %d", pid)
+		}
+	}
+	if other := lineage.SessionHelpers("another-session"); len(other) != 0 {
+		t.Errorf("another session has the helpers %+v", other)
 	}
 }
 

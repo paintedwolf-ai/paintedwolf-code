@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/call"
 	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/repoinfo"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/visual"
@@ -27,6 +28,7 @@ type Runtime struct {
 	Findings       *findings.SQLStore
 	WorkerRecords  *workerrecords.Store
 	Progress       *progress.SQLStore
+	Recall         *recall.Service
 	Visual         visual.Store
 	Calls          *call.SQLManager
 	Grounding      *toolhost.GroundingService
