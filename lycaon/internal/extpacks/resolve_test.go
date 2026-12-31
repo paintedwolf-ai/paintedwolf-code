@@ -202,10 +202,19 @@ func TestResolveRequiresUnmetPackContributesNothing(t *testing.T) {
 	platform := mustStockPack(t, "painted-wolf/platform")
 	eff := Resolve(t.Context(), ResolveInput{
 		Packs:   []PackContent{platform, pc},
-		Desired: desiredWithExtensionPacks("test/scan-hard"),
+		Desired: desiredWithExtensionPacks("test/needs-missing"),
 	})
 	if eff.HasLoaded("policy/NEEDS_X") {
 		t.Fatal("unmet requires must contribute nothing")
+	}
+	foundUnmet := false
+	for _, d := range eff.Diagnostics {
+		if d.Code == DiagRequiresUnmet && d.PackID == "test/needs-missing" {
+			foundUnmet = true
+		}
+	}
+	if !foundUnmet {
+		t.Fatalf("expected %s diagnostic for test/needs-missing: %+v", DiagRequiresUnmet, eff.Diagnostics)
 	}
 }
 
