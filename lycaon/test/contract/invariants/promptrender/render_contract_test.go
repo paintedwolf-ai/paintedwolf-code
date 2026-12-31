@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/skills"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/internal/toolvocab"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
@@ -141,7 +142,20 @@ func (r *renderSuite) checkPythonRouting(t *testing.T) {
 // policyfeedback.RenderResult for INVEST citation refusals so applicable
 // coordinator cells yield the named block and structured recovery calls.
 func (r *renderSuite) checkCitationRefusalRecovery(t *testing.T) {
-	ctx := t.Context()
+	t.Cleanup(hoststate.HoldAuthorityMemos())
+	states, err := hoststate.CoordinatorStates(t.Context())
+	requireRender(t, err)
+	idx := slices.IndexFunc(states, func(st hoststate.CoordinatorState) bool {
+		return !st.Excluded && st.Overlay.ID == "stock" && st.SessionMode == api.SessionModeAgent &&
+			st.Posture == api.SessionPostureBuild && st.TurnProfile.SurfaceID == "implement_investigate"
+	})
+	if idx < 0 {
+		t.Fatal("no stock Agent coordinator state on implement_investigate")
+	}
+	auth, err := hoststate.FreezeTurnAuthority(t.Context(), states[idx])
+	requireRender(t, err)
+	// Recovery calls are chosen from the tools the turn's request offers.
+	ctx := toolreach.WithRequest(t.Context(), auth.Reach)
 	h, err := oarproducers.NewHarness(r.stock.Catalog, r.stock.Schemas, r.stock.Engine())
 	requireRender(t, err)
 	sess := &api.Session{
