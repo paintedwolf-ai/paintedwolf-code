@@ -197,7 +197,7 @@ func loadOrComputeWarmSummaryTx(
 	tx *sql.Tx,
 	store *Store,
 	cacheKey declWarmSummaryKey,
-	admit *admission,
+	admit admission,
 ) (declWarmSummaryCache, error) {
 	if cacheKey.admitsCacheKey != "" {
 		if cached, hit := store.lookupWarmSummary(cacheKey); hit {
@@ -232,7 +232,7 @@ func loadOrComputeWarmSummaryTx(
 	return summary, nil
 }
 
-func verifyDeclFilesAdmittedTx(ctx context.Context, tx *sql.Tx, admit *admission) (bool, error) {
+func verifyDeclFilesAdmittedTx(ctx context.Context, tx *sql.Tx, admit admission) (bool, error) {
 	var issueCount int64
 	if err := tx.QueryRowContext(ctx, withIssueStates.Replace("SELECT COUNT(*) FROM decl_files WHERE state IN ({issue_states})")).Scan(&issueCount); err != nil {
 		return false, err
