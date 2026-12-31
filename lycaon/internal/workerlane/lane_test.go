@@ -327,12 +327,14 @@ func TestRejectedBaseAfterResetRefreshesAcrossThreeRoundsAndRetry(t *testing.T) 
 	insertJob := func(jobID string) {
 		t.Helper()
 		_, err := sqlDB.ExecContext(ctx, `INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, status, prompt, brief, created_at)
-			VALUES (?, ?, 'coord', 'implementer', 'complete', 'p', 'b', '2026-01-01T00:00:00Z')`, jobID, testdbseed.DefaultProjectID)
+			VALUES (?, ?, 'coord', 'implementer', 'running', 'p', 'b', '2026-01-01T00:00:00Z')`, jobID, testdbseed.DefaultProjectID)
 		testutil.FailErr(t, "insert job "+jobID, err)
 	}
 	settleResult := func(jobID, resID, cpID string) {
 		t.Helper()
-		_, err := sqlDB.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', '2026-01-01T00:01:00Z')`, resID, jobID)
+		_, err := sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete' WHERE id = ?`, jobID)
+		testutil.FailErr(t, "complete job "+jobID, err)
+		_, err = sqlDB.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', '2026-01-01T00:01:00Z')`, resID, jobID)
 		testutil.FailErr(t, "insert result "+resID, err)
 		_, err = sqlDB.ExecContext(ctx, `UPDATE worker_rounds SET settled_at = '2026-01-01T00:01:00Z', checkpoint_id = ? WHERE job_id = ?`, cpID, jobID)
 		testutil.FailErr(t, "settle round "+jobID, err)
