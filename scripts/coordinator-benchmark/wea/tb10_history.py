@@ -97,7 +97,7 @@ def exercise_landed_history(app, project, session_id, project_id, root_id, varia
         return facts
 
     if variant == "X02-v2-restore-pre-landing-version":
-        outcome, _ = _http_call(app, f"{source}/versions/{baseline['version_id']}/restore", source_restore_request(
+        outcome, _ = _http_call(app, f"{source}/versions/{baseline['version_id']}/restore?checkout_target=project", source_restore_request(
             operation_id=str(uuid4()), file_id=baseline["file_id"], root_id=root_id, path=TARGET,
             base={"state": "content", "sha256": landed_sha},
         ), method="POST")
@@ -111,7 +111,7 @@ def exercise_landed_history(app, project, session_id, project_id, root_id, varia
         checks["rewind_previews_landed_file"] = before == 200 and bool(plan) and any(
             item.get("root_id") == root_id and item.get("path") == TARGET for item in preview.get("files", []))
         if variant == "X02-v3-rewind-blocker-later-contrib":
-            write, _ = _http_call(app, source, source_write_request(
+            write, _ = _http_call(app, f"{source}?checkout_target=project", source_write_request(
                 operation_id=str(uuid4()), root_id=root_id, path=TARGET, content=LATER, encoding="utf-8",
                 base_sha256=landed_sha,
             ), method="PUT")
