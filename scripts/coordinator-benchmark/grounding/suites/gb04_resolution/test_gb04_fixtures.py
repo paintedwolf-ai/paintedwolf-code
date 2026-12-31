@@ -490,19 +490,19 @@ class TestGB04RunnersSerializationAndSharding(unittest.TestCase):
             with mock.patch.object(
                 gb04_runner,
                 "run_gb04_sidecar",
-                return_value={"shard_slot_count": 2, "total_divergences": 0, "dry_run": False},
+                return_value={"observed_slot_count": 2, "total_divergences": 0, "dry_run": False},
             ):
                 self.assertEqual(gb04_runner.main(argv), 0)
             with mock.patch.object(
                 gb04_runner,
                 "run_gb04_sidecar",
-                return_value={"shard_slot_count": 2, "total_divergences": 1, "dry_run": False},
+                return_value={"observed_slot_count": 2, "total_divergences": 1, "dry_run": False},
             ):
                 self.assertEqual(gb04_runner.main(argv), 1)
             with mock.patch.object(
                 gb04_runner,
                 "run_gb04_sidecar",
-                return_value={"shard_slot_count": 0, "total_divergences": 0, "dry_run": False},
+                return_value={"observed_slot_count": 0, "total_divergences": 0, "dry_run": False},
             ):
                 self.assertEqual(gb04_runner.main(argv), 1)
 
