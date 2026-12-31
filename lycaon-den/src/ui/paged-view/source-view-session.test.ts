@@ -468,19 +468,36 @@ it("cancels a readiness waiter while the shared view is still being created", as
   } finally { release(state()); await session.close(); }
 });
 
-it("replaces an expired view on source_workspace_mismatch during refresh and does not retry in tight loops", async () => {
+it("replaces an expired view on source_workspace_mismatch during refresh and carries latest accepted disclosure without tight loops", async () => {
+  const acceptedDisclosure = {
+    address: { root_id: "root", path: "src" },
+    open: true,
+    recursive: false,
+  };
   let creates = 0;
-  let _getCalls = 0;
+  let mismatchGets = 0;
+  let mismatch = false;
+  const createBodies: Array<{ operation_id?: string; intent?: SourceTreeView["intent"] }> = [];
   const client = createSourceViewsClient(async <T>(_path: string, init?: RequestInit): Promise<T> => {
     if (init?.method === "POST") {
       creates++;
-      return { ...state(), id: `view-${creates}` } as T;
+      const body = JSON.parse(String(init.body ?? "{}")) as {
+        operation_id?: string;
+        intent?: SourceTreeView["intent"];
+      };
+      createBodies.push(body);
+      return { ...state(), id: `view-${creates}`, intent: body.intent ?? {} } as T;
     }
-    _getCalls++;
-    if (creates === 1) {
+    if (init?.method === "DELETE") return undefined as T;
+    if (mismatch && creates === 1) {
+      mismatchGets++;
       throw new LycaonApiError("Workspace mismatch", 409, "source_workspace_mismatch");
     }
-    return { ...state(), id: `view-${creates}` } as T;
+    return {
+      ...state(),
+      id: `view-${creates}`,
+      intent: createBodies[creates - 1]?.intent ?? {},
+    } as T;
   });
   const session = new SourceViewSession(
     client,
@@ -488,15 +505,30 @@ it("replaces an expired view on source_workspace_mismatch during refresh and doe
     { kind: "tree", client_id: "window:main", operation_id: "create", workspace_id: "workspace", intent: {} },
     frame => ({ rows: frame.rows.length, bytes: 256 }),
   );
-  const detach = session.attach();
   try {
-    const refreshed = await session.refresh();
-    expect(creates).toBe(2);
-    expect(refreshed.id).toBe("view-2");
-    expect(session.state()?.id).toBe("view-2");
-    expect(session.error()).toBeUndefined();
+    await session.open();
+    await session.mutate(async previous => ({
+      ...previous,
+      intent_revision: "intent-2",
+      intent: { disclosures: [acceptedDisclosure] },
+    }));
+    mismatch = true;
+    const detach = session.attach();
+    try {
+      const refreshed = await session.refresh();
+      expect(creates).toBe(2);
+      expect(mismatchGets).toBe(1);
+      expect(createBodies[0]?.intent).toEqual({});
+      expect(createBodies[1]?.intent).toEqual({ disclosures: [acceptedDisclosure] });
+      expect(createBodies[1]?.operation_id).not.toBe(createBodies[0]?.operation_id);
+      expect(refreshed.id).toBe("view-2");
+      expect(session.state()?.id).toBe("view-2");
+      expect(session.state()?.intent).toEqual({ disclosures: [acceptedDisclosure] });
+      expect(session.error()).toBeUndefined();
+    } finally {
+      detach();
+    }
   } finally {
-    detach();
     await session.close();
   }
 });
@@ -505,25 +537,63 @@ it("replaces an expired view on source_workspace_mismatch during refresh and doe
 const treeRequest = (sessionId?: string) => ({ kind: "tree" as const, client_id: "window:main", operation_id: "create", workspace_id: "workspace",
   ...(sessionId ? { session_id: sessionId } : {}), intent: {} });
 
-it("reopens an expired view with the same intent and never reads not_found as expiry", async () => {
+it("reopens an expired view with the latest accepted disclosure and never reads not_found as expiry", async () => {
+  const acceptedDisclosure = {
+    address: { root_id: "root", path: "lib" },
+    open: true,
+    recursive: false,
+  };
   let creates = 0;
-  let expired = true;
+  let expired = false;
+  const createBodies: Array<{ operation_id?: string; intent?: SourceTreeView["intent"] }> = [];
   const client = createSourceViewsClient(async <T>(path: string, init?: RequestInit): Promise<T> => {
     if (path.endsWith("/apply")) throw new LycaonApiError("File edit not found.", 404, "not_found");
-    if (init?.method === "POST") { creates++; return { ...state(), id: `view-${creates}` } as T; }
-    if (expired && creates === 1) { expired = false; throw new LycaonApiError("Expired", 404, "source_view_not_found"); }
-    return { ...state(), id: `view-${creates}` } as T;
+    if (init?.method === "POST") {
+      creates++;
+      const body = JSON.parse(String(init.body ?? "{}")) as {
+        operation_id?: string;
+        intent?: SourceTreeView["intent"];
+      };
+      createBodies.push(body);
+      return { ...state(), id: `view-${creates}`, intent: body.intent ?? {} } as T;
+    }
+    if (init?.method === "DELETE") return undefined as T;
+    if (expired && creates === 1) {
+      expired = false;
+      throw new LycaonApiError("Expired", 404, "source_view_not_found");
+    }
+    return {
+      ...state(),
+      id: `view-${creates}`,
+      intent: createBodies[creates - 1]?.intent ?? {},
+    } as T;
   });
   const session = new SourceViewSession(client, "project", treeRequest(), frame => ({ rows: frame.rows.length, bytes: 256 }));
-  const detach = session.attach();
   try {
-    await vi.waitFor(() => expect(session.state()?.id).toBe("view-2"));
-    expect(session.error()).toBeUndefined();
-    const failed = await session.mutate(async previous => client.applySourceViewIntent("project", previous.id,
-      { kind: "tree", operation_id: "reveal", expected_intent_revision: previous.intent_revision, command: { kind: "reveal", address: { root_id: "r", path: "gone.ts" } } })).catch(error => error);
-    expect(failed).toMatchObject({ code: "not_found" });
-    expect(creates).toBe(2);
-  } finally { detach(); await session.close(); }
+    await session.open();
+    await session.mutate(async previous => ({
+      ...previous,
+      intent_revision: "intent-2",
+      intent: { disclosures: [acceptedDisclosure] },
+    }));
+    expired = true;
+    const detach = session.attach();
+    try {
+      await vi.waitFor(() => expect(session.state()?.id).toBe("view-2"));
+      expect(createBodies[0]?.intent).toEqual({});
+      expect(createBodies[1]?.intent).toEqual({ disclosures: [acceptedDisclosure] });
+      expect(createBodies[1]?.operation_id).not.toBe(createBodies[0]?.operation_id);
+      expect(session.error()).toBeUndefined();
+      const failed = await session.mutate(async previous => client.applySourceViewIntent("project", previous.id,
+        { kind: "tree", operation_id: "reveal", expected_intent_revision: previous.intent_revision, command: { kind: "reveal", address: { root_id: "r", path: "gone.ts" } } })).catch(error => error);
+      expect(failed).toMatchObject({ code: "not_found" });
+      expect(creates).toBe(2);
+    } finally {
+      detach();
+    }
+  } finally {
+    await session.close();
+  }
 });
 
 it("ends with its chat: session_not_found closes the view as superseded work, not a failure", async () => {
