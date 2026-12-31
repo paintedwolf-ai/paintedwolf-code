@@ -581,7 +581,8 @@ func TestCloneCommandActivityProgramSharesNothing(t *testing.T) {
 	exitCode := 7
 	httpStatus := 201
 	port := 8080
-	decidedAt := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	wantDecidedAt := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	decidedAt := wantDecidedAt
 
 	orig := &api.CommandProgramReceipt{
 		ID: "prog-1",
@@ -629,7 +630,7 @@ func TestCloneCommandActivityProgramSharesNothing(t *testing.T) {
 	*orig.Activities[0].Action.Facts[0].ExitCode = 99
 	*orig.Activities[0].Action.Facts[0].HTTPStatus = 500
 	*orig.Activities[0].Action.Facts[0].Port = 9999
-	*orig.Activities[0].Action.Facts[0].DecidedAt = decidedAt.Add(time.Hour)
+	*orig.Activities[0].Action.Facts[0].DecidedAt = wantDecidedAt.Add(time.Hour)
 	orig.Activities[0].Action.Facts[0].Items[0] = "mutated"
 	orig.Activities[0].Action.Facts[0].Sequence[0] = "mutated"
 	orig.Activities[0].Action.Facts[0].Hosts[0] = "mutated"
@@ -648,8 +649,8 @@ func TestCloneCommandActivityProgramSharesNothing(t *testing.T) {
 	if fact.Port == nil || *fact.Port != 8080 {
 		t.Fatalf("cloned Port = %v, want 8080", fact.Port)
 	}
-	if fact.DecidedAt == nil || !fact.DecidedAt.Equal(decidedAt) {
-		t.Fatalf("cloned DecidedAt = %v, want %v", fact.DecidedAt, decidedAt)
+	if fact.DecidedAt == nil || !fact.DecidedAt.Equal(wantDecidedAt) {
+		t.Fatalf("cloned DecidedAt = %v, want %v", fact.DecidedAt, wantDecidedAt)
 	}
 	if fact.Items[0] != "a" || fact.Sequence[0] != "s1" || fact.Hosts[0] != "example.com" || fact.SourceWindows[0] != "win-1" || fact.SourceCoverage[0].Folder != "/repo" {
 		t.Fatalf("cloned fact slices mutated: %+v", fact)

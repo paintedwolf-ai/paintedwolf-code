@@ -222,7 +222,7 @@ var languageShapeMatrix = []languageShapes{
 var shapeExpectedText = map[string]string{
 	"javascript/method": "do(a)",
 	"rust/func":         "fn do_it",
-	"php/func":          "function doIt",
+	"php/func":          "function run($a)",
 	"kotlin/func":       "fun doIt",
 	"swift/func":        "func doIt",
 	"dart/method":       "void doIt",

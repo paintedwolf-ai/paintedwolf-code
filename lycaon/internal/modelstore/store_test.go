@@ -72,7 +72,8 @@ func TestDigestMismatchLeavesNothing(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if !d.IsDir() {
+		// The provisioning lock is permanent and holds no artifact data.
+		if !d.IsDir() && path != filepath.Join(s.root, "provision.lock") {
 			leftover = append(leftover, path)
 		}
 		return nil

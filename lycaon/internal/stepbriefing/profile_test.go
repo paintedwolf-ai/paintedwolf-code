@@ -92,10 +92,10 @@ func TestEffectStepAsksPurposeAndChange(t *testing.T) {
 	if strings.Contains(diffText, "content unavailable") {
 		t.Fatalf("change section fell back to unavailable diff: %q", diffText)
 	}
-	if !strings.Contains(diffText, "+func Refresh() {}") || strings.Contains(diffText, "-func Refresh() {}") {
+	if !strings.Contains(diffText, "+ func Refresh() {}") || strings.Contains(diffText, "- func Refresh() {}") {
 		t.Fatalf("change diff missing expected addition direction:\n%s", diffText)
 	}
-	if !strings.Contains(change.Prompt.User, "+func Refresh() {}") || strings.Contains(change.Prompt.User, "-func Refresh() {}") {
+	if !strings.Contains(change.Prompt.User, "+ func Refresh() {}") || strings.Contains(change.Prompt.User, "- func Refresh() {}") {
 		t.Fatalf("change prompt missing expected addition direction:\n%s", change.Prompt.User)
 	}
 	if request.Sections[2].Text != "Changed 1 file" {
