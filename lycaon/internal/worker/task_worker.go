@@ -157,7 +157,7 @@ func buildTaskRoundSpec(task api.WorkerTask, subject *workerrecords.ReviewSubjec
 	if target == "" {
 		target = string(api.ExecutionTargetLocal)
 	}
-	spec := workerrecords.RoundSpec{JobID: task.ID, ExecutionTarget: target, BaseResultID: baseResultID}
+	spec := workerrecords.RoundSpec{JobID: task.ID, ExecutionTarget: target}
 	if subject != nil {
 		var err error
 		if spec.ReviewSubject, err = json.Marshal(subject); err != nil {

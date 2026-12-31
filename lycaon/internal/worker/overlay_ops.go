@@ -21,7 +21,6 @@ func (s *MergeService) PromoteOverlay(ctx context.Context, sessionID, overlayID 
 	ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
 	out, err := s.promoteOverlay(ctx, sessionID, overlayID, in)
 	err = s.refuseUnreadableResult(ctx, overlayID, err)
-	s.nameOverlaps(ctx, &out)
 	return out, translateCheckpointError(ctx, s, overlayID, err)
 }
 
@@ -577,7 +576,7 @@ func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overla
 			carried = append(carried, result.JobID)
 		}
 	}
-	work := promoteWork{
+	work = promoteWork{
 		sessionID: sessionID, overlayID: overlayID, chat: chat, carried: carried,
 		task: task, roots: roots, checkpointID: checkpointID, bound: bound, review: review, shownFiles: shownFiles, entries: entries, paths: workercompletion.EntryPaths(entries), lease: lease,
 	}

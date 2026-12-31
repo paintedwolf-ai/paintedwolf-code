@@ -53,8 +53,8 @@ func preparePromoteResolutions(ctx context.Context, work promoteWork, paths []st
 		}
 		store = s
 		manifest := m
-		if work.effectiveManifest != nil {
-			manifest = *work.effectiveManifest
+		if work.bound != nil {
+			manifest = work.bound.effectiveManifest()
 		}
 		entries = make(map[string]checkpoint.ManifestEntry, len(manifest.Entries))
 		for _, entry := range manifest.Entries {
