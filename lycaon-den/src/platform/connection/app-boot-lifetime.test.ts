@@ -228,6 +228,10 @@ it("starts from saved offline state when an AbortError occurs while the boot att
       recents: services.recents,
       shell: services.shell,
     }, binding.signal);
+    await vi.waitFor(() => {
+      expect(discoverBackend).toHaveBeenCalledTimes(1);
+      expect(services.projects.state.loaded).toBe(true);
+    });
     expect(services.projects.byId("abort-saved-p1")?.name).toBe("Abort Saved");
   } finally {
     vi.mocked(getAppStateSnapshot).mockReturnValue({ version: 1, recents: [] } as never);
