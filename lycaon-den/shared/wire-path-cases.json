@@ -4,5 +4,8 @@
   ["@types/index.d.ts", "./@types/index.d.ts"],
   ["@scope/pkg/a.ts", "./@scope/pkg/a.ts"],
   ["./@foo", "./@foo"],
+  ["$id/index.tsx", "./$id/index.tsx"],
+  ["${id}", "./${id}"],
+  ["$id.tsx", "$id.tsx"],
   ["dir/@nested/file.ts", "dir/@nested/file.ts"]
 ]

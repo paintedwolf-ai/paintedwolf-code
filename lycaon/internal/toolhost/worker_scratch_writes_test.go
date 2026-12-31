@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/call"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -34,6 +35,7 @@ func newWorkerPathsFixture(t *testing.T) (*pathsFixture, *call.SQLManager) {
 	workers := workerworkspace.New(nil, nil, nil)
 	t.Cleanup(workers.Close)
 	workers.SetCalls(calls)
+	f.roots = []projectroot.RootRef{f.api}
 	f.Configure = func(tc *tools.ToolContext) {
 		tc.Identity.WorkerJobID, tc.Identity.HandoffSessionID, tc.Identity.HandoffAgentID = "job", "parent", "job"
 		tc.Source.SourceWorkspaceKind, tc.Source.WorkerCoord = api.SourceWorkspaceKindWorker, workers
