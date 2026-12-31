@@ -74,30 +74,9 @@ func (r *Runner) markCompleteWithAuthority(ctx context.Context, job *api.CodeSca
 	return r.runs.FinalizeCompleteJSON(ctx, job, raw, findings, warnings, coverage)
 }
 
-// failTerminal records a terminal failure without retry.
+// failTerminal records that the scan's source could not be read.
 func (r *Runner) failTerminal(ctx context.Context, job *api.CodeScan, cause error) {
-	if r == nil || job == nil || cause == nil {
-		return
-	}
-	if ctx.Err() != nil {
-		if r.Settings != nil && !r.Settings.Effective().Enabled {
-			r.cancel(ctx, job, scannersDisabledReason)
-			return
-		}
-		r.cancelWithCode(ctx, job, scanbase.FailureInterrupted, "scan interrupted")
-		return
-	}
-	ctx, stop := terminalCallbackContext(ctx)
-	defer stop()
-	won, err := r.runs.FinalizeFailure(ctx, job, api.CodeScanStatusFailed, scanbase.FailureSourceUnavailable, cause.Error())
-	if err != nil || !won {
-		return
-	}
-	job.Status = api.CodeScanStatusFailed
-	job.Error = cause.Error()
-	job.FailureCode = scanbase.FailureSourceUnavailable
-	job.CoverageStatus = api.ScanCoverageUnavailable
-	r.notifyTerminal(ctx, job)
+	r.failWithCode(ctx, job, scanbase.FailureSourceUnavailable, cause)
 }
 
 func (r *Runner) fail(ctx context.Context, job *api.CodeScan, cause error) {
@@ -127,6 +106,7 @@ func (r *Runner) failWithCode(ctx context.Context, job *api.CodeScan, code strin
 		// Another terminal writer settled the scan.
 		return
 	}
+	slog.WarnContext(ctx, "scan failed", "scan_id", job.ID, "scanner_id", job.ScannerID, "code", code, "error", cause)
 	job.Status = api.CodeScanStatusFailed
 	job.Error = cause.Error()
 	job.FailureCode = code
@@ -139,9 +119,14 @@ func (r *Runner) timeout(ctx context.Context, job *api.CodeScan, policy scancata
 	defer stop()
 	message := fmt.Sprintf("scanner exceeded hard runtime limit of %s", time.Duration(policy.HardLimitSec)*time.Second)
 	won, err := r.runs.FinalizeFailure(ctx, job, api.CodeScanStatusTimedOut, scanbase.FailureTimeout, message)
-	if err != nil || !won {
+	if err != nil {
+		slog.ErrorContext(ctx, "record scan timeout", "scan_id", job.ID, "error", err)
 		return
 	}
+	if !won {
+		return
+	}
+	slog.WarnContext(ctx, "scan failed", "scan_id", job.ID, "scanner_id", job.ScannerID, "code", scanbase.FailureTimeout, "error", message)
 	job.Status = api.CodeScanStatusTimedOut
 	job.Error = message
 	job.FailureCode = scanbase.FailureTimeout
