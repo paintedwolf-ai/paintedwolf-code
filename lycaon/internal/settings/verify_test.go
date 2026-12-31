@@ -181,6 +181,34 @@ func TestDetectVerifyCommandLLM(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("passes AGENTS.md to summarizer and grounds commands from it", func(t *testing.T) {
+		agentsDir := t.TempDir()
+		seedDoc(t, agentsDir, "AGENTS.md", "## Verification\nRun `./task test:digest` before handoff.\n")
+		rec := &recordingVerifySummarizer{reply: `{"command":"./task test:digest","source":"AGENTS.md"}`}
+		cand, outcome := DetectVerifyCommandLLM(context.Background(), rec, []string{agentsDir})
+		if rec.calls != 1 {
+			t.Fatalf("summarizer calls = %d, want 1", rec.calls)
+		}
+		if !strings.Contains(rec.userPrompt, "AGENTS.md") || !strings.Contains(rec.userPrompt, "./task test:digest") {
+			t.Fatalf("summarizer input missed AGENTS.md content: %q", rec.userPrompt)
+		}
+		if outcome != VerifyDetectFound || cand.Command != "./task test:digest" || cand.Source != "AGENTS.md" {
+			t.Fatalf("DetectVerifyCommandLLM = (%+v,%v) want ./task test:digest from AGENTS.md", cand, outcome)
+		}
+	})
+}
+
+type recordingVerifySummarizer struct {
+	calls      int
+	userPrompt string
+	reply      string
+}
+
+func (r *recordingVerifySummarizer) Summarize(_ context.Context, _, userPrompt string, _ int) (string, error) {
+	r.calls++
+	r.userPrompt = userPrompt
+	return r.reply, nil
 }
 
 func TestReadVerifyDetectDocsDedup(t *testing.T) {
