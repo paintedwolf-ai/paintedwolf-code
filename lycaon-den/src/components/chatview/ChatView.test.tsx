@@ -5,6 +5,7 @@ import { createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { pressComposerKey, sendDraft, typeDraft } from "../../test/composer-view-fixture.tsx";
 import { ChatView } from "./ChatView.tsx";
+import { transcriptViewportForSession } from "../../chat/stream/transcript-viewport.tsx";
 import { ChatTabChromeProvider } from "../../chat/composer/chat-tab-chrome.tsx";
 import { chatTabRailBindings, chatTabRailSessionId } from "../../chat/composer/chat-tab-rail-bindings.ts";
 import { CHAT_ATTACHMENT_DRAG_TYPE } from "../../chat/composer/chat-attachment-drag.ts";
@@ -380,6 +381,49 @@ describe("ChatView composer", () => {
     await waitFor(() => expect(resolveCheckpoint).toHaveBeenCalled());
     setPending([]);
     await waitFor(() => expect(document.activeElement).toBe(composer()));
+  });
+
+  it.each(["approval", "question"] as const)("follows the chat after answering a pending %s unless the reader moved meanwhile", async (kind) => {
+    const settle: Array<() => void> = [];
+    const answer = vi.fn(() => new Promise<never>((resolve) => { settle.push(resolve as () => void); }));
+    const { appStore, composer, setWorkflows } = mountChat({
+      client: kind === "approval" ? { resolveCheckpoint: answer } : { resolveWorkflowFeedback: answer },
+    });
+    seedTranscript(appStore);
+    const viewport = transcriptViewportForSession(SESSION)!;
+    const ask = (round: number) => {
+      if (kind === "question") {
+        setWorkflows({ active: workflowRun({ phase_id: `ask-${round}`, prompt: "Which branch?", response_type: "text" }) });
+        return screen.findByTestId("workflow-feedback-prompt");
+      }
+      appStore.actions.setPendingCheckpoints(SESSION, appStore.state.sessionViewEpoch, appStore.state.checkpointEventEpoch, [{
+        checkpointId: `cp-${round}`, sessionId: SESSION, kind: "tool_approval", status: "pending",
+        tool_approval: toolApprovalFixture({ tool: "request_tools", title: "Approve request_tools", command: "mkdir" }),
+      }]);
+      return screen.findByTestId("approval-no");
+    };
+    const send = async (text: string, round: number) => {
+      typeDraft(composer(), text);
+      pressComposerKey(composer(), { key: "Enter", code: "Enter" });
+      await waitFor(() => expect(answer).toHaveBeenCalledTimes(round));
+    };
+
+    await ask(1);
+    viewport.stopFollowing();
+    flush();
+    await send("first answer", 1);
+    settle[0]!();
+    await waitFor(() => expect(viewport.following()).toBe(true));
+    await waitFor(() => expect(composer().value).toBe(""));
+
+    await ask(2);
+    await send("second answer", 2);
+    // The reader leaves for an earlier place while the answer is on its way.
+    viewport.stopFollowing();
+    flush();
+    settle[1]!();
+    await waitFor(() => expect(composer().value).toBe(""));
+    expect(viewport.following()).toBe(false);
   });
 
   it("answers a pending workflow question from the composer", async () => {

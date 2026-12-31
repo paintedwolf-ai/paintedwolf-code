@@ -54,6 +54,8 @@ type Props = {
   ) => void;
   minimized?: boolean;
   onMinimizedChange?: (next: boolean) => void;
+  /** An answer is on its way to the host. */
+  onSubmitStart?: () => void;
   onResolved?: () => void;
   onAnsweredElsewhere?: (message: string) => void;
 };
@@ -282,6 +284,7 @@ export function AskUserDock(props: Props) {
     const optimistic = composeFeedbackSubmitAnswer(rt, submittedText, submittedChoices);
     const stampedId = stampOptimisticAnswer(optimistic, "user");
     submittingNow = true;
+    props.onSubmitStart?.();
     setSubmitting(true);
     setError(null);
     const submitAtRevision = (revision: number) => {
@@ -329,6 +332,7 @@ export function AskUserDock(props: Props) {
     }
     const startRunId = props.runId;
     submittingNow = true;
+    props.onSubmitStart?.();
     setSubmitting(true);
     setError(null);
     try {

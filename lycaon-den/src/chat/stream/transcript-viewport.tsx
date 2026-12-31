@@ -113,6 +113,7 @@ export function createTranscriptViewportController(opts: {
   let activeSessionId = "";
   let retiredSessionId: string | null = null;
   let sessionGeneration = 0;
+  let readerMoves = 0;
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   let savePendingAfterMotion = false;
   let glideGeneration = 0;
@@ -271,7 +272,11 @@ export function createTranscriptViewportController(opts: {
         // Session changes invalidate pending loads.
         if (generation !== sessionGeneration) return;
         restoreLoading = false;
-        if (pendingRestore !== wanted) return;
+        if (pendingRestore !== wanted) {
+          // The chat was opened again during this load; its newer place still needs one.
+          applyPendingRestore();
+          return;
+        }
         if (loadFailed) return;
         if (view.offsetForPosition(wanted) !== null) {
           applyPendingRestore();
@@ -429,6 +434,7 @@ export function createTranscriptViewportController(opts: {
             if (presentsLiveTail()) followLatest();
           },
           onReaderInput: (direction) => {
+            readerMoves += 1;
             if (direction) paging.readerInput(direction);
             if (disclosureMotion) disclosureMotion.userScrolledAway = true;
             clearDisclosureMotion();
@@ -602,6 +608,16 @@ export function createTranscriptViewportController(opts: {
     resumeFollowing: () => {
       followLatest();
       if (stream && !gliding) commitStreamTail(stream, "jump");
+    },
+    followWhenSettled: () => {
+      const generation = sessionGeneration;
+      const sequence = navigation.revealSequence();
+      const moves = readerMoves;
+      const followed = following();
+      return () => {
+        const readerMoved = sequence !== navigation.revealSequence() || moves !== readerMoves || (followed && !following());
+        if (generation === sessionGeneration && !readerMoved) controller.resumeFollowing();
+      };
     },
     jumpToTail: (smooth = true) => {
       // The active tail pin settles layout changes before paint.
