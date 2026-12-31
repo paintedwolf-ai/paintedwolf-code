@@ -245,7 +245,7 @@ func TestPythonYqInPlaceKeepsTheFormat(t *testing.T) {
 	h.exec("", "yq", "-i", "-c", ".a, .b", "a.json").refused(t, "two results", "JQ_EDIT_RESULT_COUNT")
 	// YAML is no sound content of a .json file, so its syntax check refuses it.
 	for _, option := range []string{"-y", "-Y"} {
-		h.exec("", "yq", "-i", option, ".", "a.json").refused(t, option+" a.json", "MUTATION_BROKE_PARSE")
+		h.exec("", "yq", "-i", option, "[., 1]", "a.json").refused(t, option+" a.json", "MUTATION_BROKE_PARSE")
 	}
 	if got := h.disk("a.json"); got != files["a.json"] {
 		t.Errorf("a refused edit left a.json as %q", got)
