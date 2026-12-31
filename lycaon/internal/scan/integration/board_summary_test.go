@@ -26,8 +26,8 @@ func TestTopLocationsOrderStable(t *testing.T) {
 
 func TestZeroFindingsBoardRollupStillHasHead(t *testing.T) {
 	rollup := scan.BuildBoardRollup(&api.CodeScan{
-		HeadSHA: "abcdef0123456789",
-		Status:  api.CodeScanStatusComplete,
+		ScanSource: api.ScanSource{HeadSHA: "abcdef0123456789"},
+		Status:     api.CodeScanStatusComplete,
 	})
 	if rollup.HeadShort != "abcdef01" {
 		t.Fatalf("head_short = %q", rollup.HeadShort)

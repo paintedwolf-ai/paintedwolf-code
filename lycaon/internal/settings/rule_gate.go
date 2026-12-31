@@ -443,10 +443,11 @@ func controlPlaneDenyResult(ctx context.Context, action hitl.ProposedAction) *hi
 		return nil
 	}
 	for _, target := range action.FileTargets() {
-		path, pathWrite := strings.TrimSpace(target.Path), target.Write
-		if !filepath.IsAbs(path) {
+		f, pathWrite := target.Path, target.Write
+		if strings.TrimSpace(f) == "" || !filepath.IsAbs(f) {
 			continue
 		}
+		path := f
 		access := pathgrant.AccessRead
 		if pathWrite {
 			access = pathgrant.AccessWrite

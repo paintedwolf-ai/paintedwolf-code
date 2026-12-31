@@ -477,7 +477,11 @@ func (p *skillCaseProducer) Run(ctx context.Context, site, recipient, id string,
 	if err := tracker.RegisterTemplate("skills/"+name+"/SKILL.md", sk.Body, pongoplain.Isolated); err != nil {
 		return nil, err
 	}
-	for _, rel := range sk.MarkdownResources() {
+	refs, walkErr := sk.MarkdownResources()
+	if walkErr != nil {
+		return nil, walkErr
+	}
+	for _, rel := range refs {
 		raw, err := sk.ReadResource(rel)
 		if err != nil {
 			return nil, err

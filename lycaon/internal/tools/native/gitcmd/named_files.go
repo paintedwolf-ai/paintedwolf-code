@@ -46,8 +46,8 @@ func namedFiles(argv commandprogram.BoundArgv, parsed *command, directory string
 	var files []string
 	for _, operand := range before {
 		if named, ok := revisionPath(operand); ok {
-			if root := gitrepo.FindRoot(directory); root != "" && named != "" {
-				files = append(files, revisionFile(directory, root, named))
+			if repo, err := gitrepo.Discover(directory); err == nil && repo.Root != "" && named != "" {
+				files = append(files, revisionFile(directory, repo.Root, named))
 			}
 			continue
 		}

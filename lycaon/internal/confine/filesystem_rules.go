@@ -350,7 +350,10 @@ func (r FilesystemRules) Verdict(access FilesystemAccess, path string) FloorVerd
 }
 
 func (r FilesystemRules) verdict(access FilesystemAccess, path, operation string) FloorVerdict {
-	path = fspath.CanonicalPath(strings.TrimSpace(path))
+	if strings.TrimSpace(path) == "" {
+		return FloorVerdict{Allowed: true}
+	}
+	path = fspath.CanonicalPath(path)
 	if path == "" || !filepath.IsAbs(path) {
 		return FloorVerdict{Allowed: true}
 	}

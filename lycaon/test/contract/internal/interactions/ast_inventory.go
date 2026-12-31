@@ -138,8 +138,14 @@ func DiscoverCatalogInstructionsWithGraph(
 			nil, sel, nil, map[string]bool{},
 			addSite,
 		)
-		for _, rel := range sk.MarkdownResources() {
-			if resBytes, rErr := sk.ReadResource(rel); rErr == nil {
+		refs, walkErr := sk.MarkdownResources()
+		if walkErr != nil {
+			return nil, walkErr
+		}
+		for _, rel := range refs {
+			if resBytes, rErr := sk.ReadResource(rel); rErr != nil {
+				return nil, rErr
+			} else {
 				cid := "skills/" + sk.Name + "/" + rel
 				walkTemplateContribution(
 					eff, names, vocab, reachFacts,

@@ -331,8 +331,7 @@ func pathGrantCoversAction(grant hitl.ApprovalGrant, action hitl.ProposedAction)
 }
 
 func resolveGrantPath(path, root string) string {
-	path = strings.TrimSpace(path)
-	if path == "" {
+	if strings.TrimSpace(path) == "" {
 		return ""
 	}
 	if !filepath.IsAbs(path) && !strings.HasPrefix(path, "~/") && path != "~" && root != "" {
