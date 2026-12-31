@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // RoundCheck describes how Instruct validates the worker's current round
