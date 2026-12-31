@@ -587,9 +587,9 @@ func TestNoOpGitAddRecordsOnlyActuallyStagedPaths(t *testing.T) {
 	h := newHarness(t)
 
 	// Adding an unchanged tracked file is a no-op and must not record it in sessionStaged.
-	noop := h.exec("git", "add", "a.txt")
+	noop := h.exec("git", "add", "sub/b.txt")
 	if noop.err != nil || noop.result.Status != 0 {
-		t.Fatalf("git add unchanged a.txt: status=%d err=%v stderr=%q", noop.result.Status, noop.err, noop.stderr)
+		t.Fatalf("git add unchanged sub/b.txt: status=%d err=%v stderr=%q", noop.result.Status, noop.err, noop.stderr)
 	}
 	if got := sessionStaged(h.owners, h.tc.ChatSessionID(), h.root); len(got) != 0 {
 		t.Fatalf("no-op git add on unchanged file recorded %v, want empty", got)

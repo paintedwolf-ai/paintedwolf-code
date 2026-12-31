@@ -519,6 +519,15 @@ func TestSSHAgentReachesGitOnlyThroughItsCapabilityEndpoint(t *testing.T) {
 	grant, err := confine.ResolveSocketRequest(agent)
 	testutil.FailErr(t, "resolve agent socket grant", err)
 	h.tc.Socket.SocketGrants = []confine.SocketGrant{grant}
+	// The person allows this one host.
+	confine.SetEgressPosture(confine.PostureAsk)
+	t.Cleanup(func() {
+		confine.SetEgressPosture(confine.PostureObserve)
+		confine.SetEgressResolver(nil)
+	})
+	confine.SetEgressResolver(func(_ context.Context, _ confine.EgressCommand, ep egressproxy.Endpoint, _ *confine.EgressDetectionCitation) bool {
+		return ep.Host == "ssh.example.test"
+	})
 
 	fetch := h.exec("git", "fetch", "origin")
 	testutil.FailErr(t, "ssh fetch origin", fetch.err)

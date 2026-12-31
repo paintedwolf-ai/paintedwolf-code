@@ -59,7 +59,7 @@ type checkNested struct {
 
 func (c *checkNested) RunNested(_ context.Context, req commandprogram.OperationRequest, argv commandprogram.Fields, _ map[string]string, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
 	c.calls++
-	if req.OperationID != "git" || req.Nested != c {
+	if req.OperationID != "git bisect run" || req.Nested != c {
 		return toolcontract.ProducerResult{}, fmt.Errorf("unexpected nested request: op=%q nested_match=%v", req.OperationID, req.Nested == c)
 	}
 	root := c.wantRoot
