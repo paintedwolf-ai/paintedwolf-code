@@ -573,7 +573,7 @@ func testObligationAdmissionCancelSerializesWithGuard(t *testing.T) {
 	// and synchronize until Cancel has actually entered Controls before releasing.
 	cancelReached := make(chan struct{})
 	origCtrlRuns := wfMgr.Controls.Runs
-	wfMgr.Controls.Runs = &notifyGetRunsRepo{RunsRepository: origCtrlRuns, entered: cancelReached}
+	wfMgr.Controls.Runs = &notifyGetRunReader{RunReader: origCtrlRuns, entered: cancelReached}
 	defer func() { wfMgr.Controls.Runs = origCtrlRuns }()
 
 	cancelDone := make(chan error, 1)
@@ -1224,6 +1224,17 @@ func testTransientGetScaffoldVarsErrorOnResumedEntry(t *testing.T) {
 	if len(passes) != 1 {
 		t.Fatalf("passes after retry = %d, want 1", len(passes))
 	}
+}
+
+type notifyGetRunReader struct {
+	workflowlifecycle.RunReader
+	once    sync.Once
+	entered chan struct{}
+}
+
+func (r *notifyGetRunReader) Get(ctx context.Context, runID string) (*wire.WorkflowRun, error) {
+	r.once.Do(func() { close(r.entered) })
+	return r.RunReader.Get(ctx, runID)
 }
 
 type notifyGetRunsRepo struct {

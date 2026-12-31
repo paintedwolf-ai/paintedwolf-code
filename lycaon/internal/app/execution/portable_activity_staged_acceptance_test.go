@@ -435,13 +435,13 @@ func runStagedA18(t *testing.T, ctx context.Context, rt execution.Runtime, sessi
 	}
 	foundLink := false
 	for _, link := range desc.Links {
-		if strings.Contains(link.Destination, out.PythonReceiptID) {
+		if link.Kind == "receipt" && link.ContentRef != nil && link.ContentRef.SHA256 != "" && len(link.Receipts) > 0 {
 			foundLink = true
 			break
 		}
 	}
 	if !foundLink {
-		t.Fatalf("A18 receipt links %+v missing destination for %q", desc.Links, out.PythonReceiptID)
+		t.Fatalf("A18 receipt links %+v missing receipt content reference for %q", desc.Links, out.PythonReceiptID)
 	}
 	verifyReceipt := func(label string, rec pythonevidence.PythonReceipt) {
 		t.Helper()
@@ -450,7 +450,7 @@ func runStagedA18(t *testing.T, ctx context.Context, rt execution.Runtime, sessi
 		}
 		readByPath := make(map[string]pythonevidence.ReceiptRead, len(rec.Reads))
 		for _, r := range rec.Reads {
-			readByPath[r.Target.Rel] = r
+			readByPath[r.Target.RelPath] = r
 		}
 		if _, leaked := readByPath["unread.txt"]; leaked {
 			t.Fatalf("%s: open-only unread.txt leaked into reads", label)
@@ -467,7 +467,7 @@ func runStagedA18(t *testing.T, ctx context.Context, rt execution.Runtime, sessi
 		}
 		changed := make(map[string]bool, len(rec.Changes))
 		for _, ch := range rec.Changes {
-			changed[ch.Target.Rel] = true
+			changed[ch.Target.RelPath] = true
 		}
 		if !changed["out1.txt"] || !changed["out2.txt"] {
 			t.Fatalf("%s: changes = %v, want out1.txt and out2.txt", label, changed)

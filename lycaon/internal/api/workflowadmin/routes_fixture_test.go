@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/api/sessionadmin"
 	"github.com/lycaon/lycaon/internal/api/workflowadmin"
 	"github.com/lycaon/lycaon/internal/blueprint"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/project"
@@ -35,6 +36,7 @@ import (
 // routesFixture mounts the workflow handlers over durable stores sharing one
 // disposable database.
 type routesFixture struct {
+	db         *db.Store
 	router     chi.Router
 	server     *hostapi.Server
 	handler    workflowadmin.Handler
@@ -71,14 +73,14 @@ func newRoutesFixture(t *testing.T, orchestrator orchestration.Orchestrator) *ro
 	})
 	h := server.Admin.Workflow
 	return &routesFixture{
-		router: workflowRouter(h), server: server, handler: h, lifecycle: server.Admin.SessionAdmin.Lifecycle, sessions: sessions, runs: deps.Workflow.WorkflowRuns,
+		db: sqlDB, router: workflowRouter(h), server: server, handler: h, lifecycle: server.Admin.SessionAdmin.Lifecycle, sessions: sessions, runs: deps.Workflow.WorkflowRuns,
 		blueprints: deps.Workflow.Blueprints, project: p, workDir: workDir,
 	}
 }
 
 func reconstructRoutesFixtureOnSameDB(t *testing.T, prev *routesFixture) *routesFixture {
 	t.Helper()
-	sqlDB := prev.sessions.DB()
+	sqlDB := prev.db
 	sessions := store.NewSQL(sqlDB)
 	projects := project.NewSQLRegistry(sqlDB)
 	deps := apitest.Dependencies(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{Store: sessions, Projects: projects}})
@@ -96,7 +98,7 @@ func reconstructRoutesFixtureOnSameDB(t *testing.T, prev *routesFixture) *routes
 	})
 	h := server.Admin.Workflow
 	return &routesFixture{
-		router: workflowRouter(h), server: server, handler: h, lifecycle: server.Admin.SessionAdmin.Lifecycle, sessions: sessions, runs: deps.Workflow.WorkflowRuns,
+		db: sqlDB, router: workflowRouter(h), server: server, handler: h, lifecycle: server.Admin.SessionAdmin.Lifecycle, sessions: sessions, runs: deps.Workflow.WorkflowRuns,
 		blueprints: deps.Workflow.Blueprints, project: prev.project, workDir: prev.workDir,
 	}
 }
