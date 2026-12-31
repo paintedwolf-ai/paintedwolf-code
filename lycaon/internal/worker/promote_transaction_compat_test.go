@@ -225,12 +225,11 @@ func TestReleasedResultPromotion(t *testing.T) {
 				if len(preview.Paths) != 1 || preview.Paths[0] != "answer.txt" {
 					t.Fatalf("preview %+v", preview)
 				}
-				unreadJobs := []string{"shared"}
-				if job == "waiting" {
-					unreadJobs = append(unreadJobs, "captured")
-				}
 				var wantUnread []string
-				for _, id := range unreadJobs {
+				for _, id := range []string{"captured", "shared", "waiting"} {
+					if id == job {
+						continue
+					}
 					names, ok, err := records.NamesByJob(ctx, id)
 					if err != nil || !ok || names.Worker == "" {
 						t.Fatalf("missing worker for %s: %+v %v", id, names, err)
