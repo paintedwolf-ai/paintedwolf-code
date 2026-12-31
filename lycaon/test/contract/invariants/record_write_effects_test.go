@@ -18,6 +18,7 @@ func TestRecordWriteServiceEffectClassConfinement(t *testing.T) {
 		body   string
 		effect recordrelations.EffectClass
 		want   invariantstest.Outcome
+		routes int // ways to reach the fault, when more than one
 	}{
 		"host_state_clean": {
 			body:   "package fx\n\nfunc Apply() error { return nil }\n",
@@ -113,6 +114,7 @@ func TestRecordWriteServiceEffectClassConfinement(t *testing.T) {
 			body:   "package fx\n\nimport \"os\"\n\ntype hooks struct { insert func() error }\nfunc open(write bool) hooks { record := func() error { return nil }; if write { record = func() error { return os.WriteFile(\"x\", nil, 0o600) } }; return hooks{insert: func() error { return record() }} }\nfunc Apply() error { return open(true).insert() }\n",
 			effect: recordrelations.EffectHostState,
 			want:   invariantstest.Violates,
+			routes: 3,
 		},
 		"host_state_rejects_a_parameter_captured_by_a_field_literal": {
 			body:   "package fx\n\ntype hooks struct { insert func() error }\nfunc open(record func() error) hooks { if record == nil { record = func() error { return nil } }; return hooks{insert: func() error { return record() }} }\nfunc Apply() error { return open(nil).insert() }\n",
@@ -157,7 +159,7 @@ func TestRecordWriteServiceEffectClassConfinement(t *testing.T) {
 			}
 			wantCount := 0
 			if tc.want == invariantstest.Violates {
-				wantCount = 1
+				wantCount = max(1, tc.routes)
 			}
 			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), tc.want, wantCount)
 		})
