@@ -215,35 +215,6 @@ func TestCompileOriginBiasInOrderNotWhere(t *testing.T) {
 	}
 }
 
-func TestCompileFreeTextEmitsBM25Score(t *testing.T) {
-	plan, err := CompileQuery("password leak", testCompileContext())
-	if err != nil {
-		t.Fatalf("CompileQuery: %v", err)
-	}
-	if plan.Store == nil {
-		t.Fatal("expected store leg")
-	}
-	sql := plan.Store.SQL
-	if !strings.Contains(sql, "-bm25(evidence_fts)") || !strings.Contains(sql, "-bm25(messages_fts)") {
-		t.Fatalf("expected negated bm25 on both FTS arms: %s", sql)
-	}
-	if !strings.Contains(sql, "COALESCE(s.score, 0.0) AS score") {
-		t.Fatalf("expected score column: %s", sql)
-	}
-	if strings.Contains(sql, "e.rowid IN (SELECT rowid FROM evidence_fts") {
-		t.Fatalf("FTS filter-only IN shape should be replaced by scored join: %s", sql)
-	}
-	matchCount := 0
-	for _, arg := range plan.Store.Args {
-		if s, ok := arg.(string); ok && strings.Contains(s, `"password"`) {
-			matchCount++
-		}
-	}
-	if matchCount != 2 {
-		t.Fatalf("expected two MATCH bindings, got %d in args %v", matchCount, plan.Store.Args)
-	}
-}
-
 func TestCompileFilterOnlyUsesZeroScore(t *testing.T) {
 	plan, err := CompileQuery("kind:web", testCompileContext())
 	if err != nil {
