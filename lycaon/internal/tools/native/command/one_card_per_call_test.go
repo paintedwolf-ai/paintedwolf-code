@@ -875,10 +875,12 @@ func TestARuleOnACommandHoldsForItsInstalledProgram(t *testing.T) {
 		testutil.FailErr(t, "write the installed "+name, os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\necho installed\n"), 0o755))
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	for _, line := range []string{
-		"rg text a.txt",
-		"rg --not-a-version-1-option text a.txt",
-		"external -- rg text a.txt",
+	for line, rule := range map[string]string{
+		"rg text a.txt":                          "rg",
+		"rg --not-a-version-1-option text a.txt": "rg",
+		"external -- rg text a.txt":              "rg",
+		"git -P commit -m text":                  "git commit",
+		"external -- git --git-dir=.git push":    "git push",
 	} {
 		for _, effect := range []settings.ApprovalEffect{settings.ApprovalEffectAsk, settings.ApprovalEffectDeny} {
 			t.Run(string(effect)+" "+line, func(t *testing.T) {
