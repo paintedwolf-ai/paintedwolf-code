@@ -816,6 +816,7 @@ func TestQueuedRefusalClearedBeforeDeliveryIsToldAtCommandEnd(t *testing.T) {
 
 	var offers, completed atomic.Int32
 	bg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{
+		Runs: mgr.Processes.Runs,
 		Refused: func(rctx context.Context, notice bgprocess.RefusalNotice) {
 			mgr.Processes.HandleCommandRefusal(rctx, notice)
 			offers.Add(1)

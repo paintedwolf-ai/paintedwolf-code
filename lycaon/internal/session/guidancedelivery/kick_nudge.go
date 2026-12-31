@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
+	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/scaffoldvars"
@@ -114,38 +115,55 @@ func (m *Service) EmitEager(ctx context.Context, sessionID string, id anchor.ID,
 
 // DeliverPending records, for the turn being opened, every result the session
 // is owed but those shows names, then every queued kick, oldest first. A turn
-// opened for one fact so also sees the facts that waited before it.
+// opened for one fact so also sees the facts that waited before it. A result
+// that cannot be read stays owed; if nothing else was recorded, it is returned
+// as owedresults.ErrUnread.
 func (m *Service) DeliverPending(ctx context.Context, sessionID string, shows map[owedresults.Kind][]string) error {
-	if err := m.deliverOwed(ctx, sessionID, shows); err != nil {
+	told, unread, err := m.deliverOwed(ctx, sessionID, shows)
+	if err != nil {
 		return err
 	}
+	kicked, err := m.deliverKicks(ctx, sessionID)
+	if err != nil || unread == nil {
+		return err
+	}
+	if !told && !kicked {
+		return &noticeerr.UnreadError{Fact: "owed results", Cause: errors.Join(owedresults.ErrUnread, unread)}
+	}
+	slog.WarnContext(ctx, "a turn opens without results that cannot be read", "session_id", sessionID, "error", unread)
+	return nil
+}
+
+// deliverKicks records the queued kicks and reports whether there was one.
+func (m *Service) deliverKicks(ctx context.Context, sessionID string) (kicked bool, err error) {
 	kicks := m.kicks
 	cleared := m.cleared(ctx, sessionID)
 	renderCtx, ok, err := m.renderContext(ctx, sessionID)
 	if err != nil {
-		return fmt.Errorf("build coordinator kick render context: %w", err)
+		return kicked, fmt.Errorf("build coordinator kick render context: %w", err)
 	}
 	if !ok {
-		return nil
+		return kicked, nil
 	}
 	for range kick.MaxQueuedGuidance + 1 {
 		kickID := kicks.TakePendingKickIDUnless(sessionID, cleared)
 		if kickID == "" {
-			return nil
+			return kicked, nil
 		}
 		rendered, lease, ok, err := kicks.RenderPendingNudgeParts(ctx, sessionID, renderCtx)
 		if err != nil {
-			return fmt.Errorf("render pending coordinator kick: %w", err)
+			return kicked, fmt.Errorf("render pending coordinator kick: %w", err)
 		}
 		if !ok {
 			continue
 		}
 		if _, err := m.appendHostKickMessage(ctx, sessionID, kickID, rendered.Text, rendered.Parts...); err != nil {
-			return err
+			return kicked, err
 		}
 		kicks.AckPendingNudge(sessionID, lease)
+		kicked = true
 	}
-	return nil
+	return kicked, nil
 }
 
 func (m *Service) appendHostKickMessage(ctx context.Context, sessionID, kickID, nudge string, parts ...api.MessageContentPart) (api.Message, error) {

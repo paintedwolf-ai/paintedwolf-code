@@ -191,18 +191,19 @@ var errRowsChanged = errors.New("an owed result closed before it was shown")
 
 // deliverOwed records a message for every result the session is owed and closes
 // the rows in the same transaction, except those the opening's own text shows.
-func (m *Service) deliverOwed(ctx context.Context, sessionID string, shows map[owedresults.Kind][]string) error {
+// told reports that it recorded one, and unread what kept others from it.
+func (m *Service) deliverOwed(ctx context.Context, sessionID string, shows map[owedresults.Kind][]string) (told bool, unread, err error) {
 	for {
 		rows, err := m.OwedStandings(ctx, sessionID)
 		if err != nil {
-			return err
+			return false, nil, err
 		}
 		readable, unread := make([]OwedRow, 0, len(rows)), error(nil)
 		for _, row := range withoutSources(rows, shows) {
 			switch row.StandingState.Kind {
 			case workeroutcomes.StandingGone:
 				if err := m.CloseGone(ctx, sessionID, row.Occurrence); err != nil {
-					return err
+					return false, nil, err
 				}
 			case workeroutcomes.StandingUnreadable:
 				unread = errors.Join(unread, row.StandingState.Err)
@@ -211,46 +212,45 @@ func (m *Service) deliverOwed(ctx context.Context, sessionID string, shows map[o
 			}
 		}
 		if len(readable) == 0 {
-			return unread
+			return false, unread, nil
 		}
 		live, ok, err := m.renderContext(ctx, sessionID)
 		if err != nil {
-			return fmt.Errorf("build owed result render context: %w", err)
+			return false, nil, fmt.Errorf("build owed result render context: %w", err)
 		}
 		if !ok {
-			return unread
+			return false, unread, nil
 		}
 		// A closed row is no longer listed, so each pass has fewer rows left than
 		// the one before.
-		if err := m.appendOwed(ctx, sessionID, owedEntries(readable), live); !errors.Is(err, errRowsChanged) {
-			return errors.Join(unread, err)
+		told, more, err := m.appendOwed(ctx, sessionID, owedEntries(readable), live)
+		if !errors.Is(err, errRowsChanged) {
+			return told, errors.Join(unread, more), err
 		}
 	}
 }
 
 // appendOwed records the messages of the entries. A result that could not be
-// read stays owed and is reported once the others are recorded.
-func (m *Service) appendOwed(ctx context.Context, sessionID string, entries []OwedEntry, live kick.CoordinatorKickRenderContext) error {
+// read stays owed and is returned as unread.
+func (m *Service) appendOwed(ctx context.Context, sessionID string, entries []OwedEntry, live kick.CoordinatorKickRenderContext) (told bool, unread, err error) {
 	limit := 0
 	if m.messageLimit != nil {
-		var err error
 		if limit, err = m.messageLimit(ctx, sessionID); err != nil {
-			return fmt.Errorf("read message limit: %w", err)
+			return false, nil, fmt.Errorf("read message limit: %w", err)
 		}
 	}
 	msgs := make([]api.Message, 0, len(entries))
 	described := make([]OwedEntry, 0, len(entries))
 	var shown []func()
-	var unread error
 	asked := map[string]bool{}
 	for _, entry := range entries {
 		notice, err := m.presenters[entry.Kind](ctx, sessionID, entry)
 		if errors.Is(err, owedresults.ErrSourceGone) {
 			if err := m.CloseGone(ctx, sessionID, entry.Occurrence); err != nil {
-				return err
+				return false, nil, err
 			}
 			// The entry may cover rows whose sources are still there.
-			return errRowsChanged
+			return false, nil, errRowsChanged
 		}
 		if err != nil {
 			unread = errors.Join(unread, fmt.Errorf("describe owed %s %s: %w", entry.Kind, entry.SourceID, err))
@@ -258,7 +258,7 @@ func (m *Service) appendOwed(ctx context.Context, sessionID string, entries []Ow
 		}
 		for _, gone := range notice.Gone {
 			if err := m.CloseGone(ctx, sessionID, gone); err != nil {
-				return err
+				return false, nil, err
 			}
 		}
 		unread = errors.Join(unread, notice.Unread)
@@ -278,7 +278,7 @@ func (m *Service) appendOwed(ctx context.Context, sessionID string, entries []Ow
 			continue
 		}
 		if err != nil {
-			return fmt.Errorf("render owed %s %s: %w", entry.Kind, entry.SourceID, err)
+			return false, nil, fmt.Errorf("render owed %s %s: %w", entry.Kind, entry.SourceID, err)
 		}
 		if shows != nil {
 			entry.Covers = shows
@@ -289,9 +289,9 @@ func (m *Service) appendOwed(ctx context.Context, sessionID string, entries []Ow
 		}
 	}
 	if len(described) == 0 {
-		return unread
+		return false, unread, nil
 	}
-	err := m.transcript.AppendWith(ctx, sessionID, func(tx *sql.Tx) error {
+	err = m.transcript.AppendWith(ctx, sessionID, func(tx *sql.Tx) error {
 		for i, entry := range described {
 			closed, err := owedresults.CloseTx(ctx, tx, sessionID, owedresults.ClosedByOpening, msgs[i].ID, entry.Covers)
 			if err != nil {
@@ -304,12 +304,12 @@ func (m *Service) appendOwed(ctx context.Context, sessionID string, entries []Ow
 		return nil
 	}, msgs...)
 	if err != nil {
-		return err
+		return false, nil, err
 	}
 	for _, done := range shown {
 		done()
 	}
-	return unread
+	return true, unread, nil
 }
 
 // errCannotShorten reports a notice of several rows that stays too long.
