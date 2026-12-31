@@ -216,11 +216,12 @@ func TestFullPassAndEvaluatePassStateDoNotRaceWithConcurrentScanBind(t *testing.
 }
 
 func TestLoadScanPathsWithPropagatesQueryError(t *testing.T) {
-	closed := testdbfixture.Open(t, "closed-paths.db")
-	testutil.FailErr(t, "close db", closed.Close())
+	store := testdbfixture.Open(t, "scan-paths.db")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
 
-	paths, err := loadScanPathsWith(t.Context(), db.New(closed), "scan-1")
-	if !errors.Is(err, sql.ErrConnDone) || paths != nil {
-		t.Fatalf("loadScanPathsWith = (%v, %v), want (nil, sql.ErrConnDone)", paths, err)
+	paths, err := loadScanPathsWith(ctx, db.New(store), "scan-1")
+	if !errors.Is(err, context.Canceled) || paths != nil {
+		t.Fatalf("loadScanPathsWith = (%v, %v), want (nil, context.Canceled)", paths, err)
 	}
 }
