@@ -19,6 +19,19 @@ func (f concurrentSpillAdmission) ReserveSpill(ctx context.Context, n int64) (fu
 	return f(ctx, n)
 }
 
+// admitRetained admits the staging reservation and hands the next one, for the
+// published body, to retained.
+func admitRetained(retained func() (func(), error)) concurrentSpillAdmission {
+	staged := false
+	return func(context.Context, int64) (func(), error) {
+		if !staged {
+			staged = true
+			return func() {}, nil
+		}
+		return retained()
+	}
+}
+
 type concurrentNoopMemory struct{}
 
 func (concurrentNoopMemory) Reserve(context.Context, int64) (func(), error) { return func() {}, nil }
@@ -68,7 +81,7 @@ func TestRetainScreenedStreamFailedAdmissionPreservesConcurrentIdenticalSpill(t 
 					PreviewBytes:  64,
 					RetainedState: concurrentNoopMemory{},
 					WorkingMemory: concurrentNoopMemory{},
-					Admission: concurrentSpillAdmission(func(context.Context, int64) (func(), error) {
+					Admission: admitRetained(func() (func(), error) {
 						close(bStaged)
 						<-aDone
 						return func() {}, nil
@@ -83,7 +96,7 @@ func TestRetainScreenedStreamFailedAdmissionPreservesConcurrentIdenticalSpill(t 
 			if tc.failPreview {
 				retainedState = &concurrentFailingState{failAt: 3}
 			}
-			admission := concurrentSpillAdmission(func(context.Context, int64) (func(), error) {
+			admission := admitRetained(func() (func(), error) {
 				if tc.failSpillReserve {
 					return nil, errors.New("spill quota exhausted")
 				}
