@@ -363,7 +363,7 @@ func StartCaptureFromView(viewID string) error {
 	if err := st.checkAdmission("start_capture"); err != nil {
 		return err
 	}
-	changes, err := st.view.Core.EnumerateChanges(false)
+	changes, err := st.view.Core.EnumerateChanges(true)
 	if err != nil {
 		return err
 	}
