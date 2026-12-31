@@ -101,8 +101,8 @@ func RecordDecisionOpenedTx(ctx context.Context, tx *sql.Tx, in DecisionOpenInpu
 	return decisionID, nil
 }
 
-// RecordDecisionTransitionTx appends an answered or cleared transition for an
-// existing decision in worker_decision_log inside tx.
+// RecordDecisionTransitionTx records how an existing decision ended, answered
+// or cleared. A decision ends once: one that has ended keeps its first end.
 func RecordDecisionTransitionTx(ctx context.Context, tx *sql.Tx, decisionID string, transition DecisionTransition, at time.Time) error {
 	if tx == nil {
 		return errors.New("questionledgers: transaction required")
@@ -132,8 +132,11 @@ func RecordDecisionTransitionTx(ctx context.Context, tx *sql.Tx, decisionID stri
 		INSERT INTO worker_decision_log (
 			decision_id, transition, parent_session_id, child_session_id, job_id,
 			created_at
-		) VALUES (?, ?, ?, ?, ?, ?)
-		ON CONFLICT(decision_id, transition) DO NOTHING`,
+		)
+		SELECT ?1, ?2, ?3, ?4, ?5, ?6
+		WHERE NOT EXISTS (
+			SELECT 1 FROM worker_decision_log
+			WHERE decision_id = ?1 AND transition != 'opened')`,
 		decisionID, string(transition), parentID, childID, jobID,
 		timelayout.Format(ts),
 	); err != nil {

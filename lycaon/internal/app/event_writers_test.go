@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/watchkind"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerprogress"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -158,7 +159,7 @@ func runEveryTransition(t *testing.T, store *db.Store) {
 			rows, err := queries.ListBlockedWorkerPrerequisites(ctx)
 			var out []worker.BlockedPrerequisite
 			for _, r := range rows {
-				out = append(out, worker.BlockedPrerequisite{ConsumerJobID: r.ConsumerID, ProducerJobID: r.ProducerJobID, Reason: r.Reason})
+				out = append(out, worker.BlockedPrerequisite{ConsumerJobID: r.ConsumerID, ProducerJobID: r.ProducerJobID, BlockingJobID: r.BlockingJobID, Reason: r.Reason})
 			}
 			return out, err
 		},
@@ -381,11 +382,30 @@ func TestUnrecordedNoticeIsNotTold(t *testing.T) {
 	if err := workers.RoundNotice(t.Context(), "coord-1", kick.WorkerRoundNoticeFacts{JobID: "job-unknown", Kind: kick.RoundNoticeQuiet}); err == nil {
 		t.Error("an unrecorded round notice reported success")
 	}
-	if err := workers.PrerequisiteBlocked(t.Context(), "coord-1", "job-unknown", "job-other", "failed"); err == nil {
+	if err := workers.PrerequisiteBlocked(t.Context(), "coord-1", "job-unknown", "job-other", "job-other", "failed"); err == nil {
 		t.Error("an unrecorded blocked prerequisite reported success")
 	}
 	if told != 0 {
 		t.Fatalf("coordinator was told %d unrecorded notices", told)
+	}
+}
+
+// A block that is recorded already is not told again after a restart, and one
+// that a later round of the same producer causes is.
+func TestABlockedPrerequisiteIsToldOncePerBlockingRound(t *testing.T) {
+	store := openHostRecordsTestDB(t)
+	startRound(t, store, api.WorkerTask{ID: "job-waits"}, nil)
+	var told []string
+	for _, blockingJobID := range []string{"round-1", "round-1", "round-2"} {
+		restarted := recordingWorkers(store)
+		restarted.OnWatchRunning = func(context.Context, string, string, watchkind.WorkerEvent, string, string, string) {
+			told = append(told, blockingJobID)
+		}
+		testutil.FailErr(t, "raise the block of "+blockingJobID,
+			restarted.PrerequisiteBlocked(t.Context(), "coord-1", "job-waits", "round-1", blockingJobID, "rejected"))
+	}
+	if !slices.Equal(told, []string{"round-1", "round-2"}) {
+		t.Fatalf("blocks told = %v, want each once", told)
 	}
 }
 

@@ -56,15 +56,15 @@ func TestWorkerRoundNoticeAndMessageNeedsReplyWakeWaitingCoordinator(t *testing.
 	var nilWorkers *Workers
 	testutil.FailErr(t, "raise notice", nilWorkers.RoundNotice(t.Context(), "parent-nil", kick.WorkerRoundNoticeFacts{JobID: "job-1"}))
 	nilWorkers.MessageNeedsReply(t.Context(), "parent-nil", "job-1")
-	testutil.FailErr(t, "raise notice", nilWorkers.PrerequisiteBlocked(t.Context(), "parent-nil", "job-c", "job-p", "failed"))
+	testutil.FailErr(t, "raise notice", nilWorkers.PrerequisiteBlocked(t.Context(), "parent-nil", "job-c", "job-p", "job-p", "failed"))
 
 	loop.Waits.EnterSleep(t.Context(), "parent-empty-job", deadline, "waiting", triggers, nil, loopwake.SleepMoverHost, loopwake.SleepHoldExplicitWait)
 	testutil.FailErr(t, "raise notice", workers.RoundNotice(t.Context(), "", kick.WorkerRoundNoticeFacts{JobID: "job-1"}))
 	testutil.FailErr(t, "raise notice", workers.RoundNotice(t.Context(), "parent-empty-job", kick.WorkerRoundNoticeFacts{}))
 	workers.MessageNeedsReply(t.Context(), "", "job-1")
 	workers.MessageNeedsReply(t.Context(), "parent-empty-job", "   ")
-	testutil.FailErr(t, "raise notice", workers.PrerequisiteBlocked(t.Context(), "", "job-c", "job-p", "failed"))
-	testutil.FailErr(t, "raise notice", workers.PrerequisiteBlocked(t.Context(), "parent-empty-job", "   ", "job-p", "failed"))
+	testutil.FailErr(t, "raise notice", workers.PrerequisiteBlocked(t.Context(), "", "job-c", "job-p", "job-p", "failed"))
+	testutil.FailErr(t, "raise notice", workers.PrerequisiteBlocked(t.Context(), "parent-empty-job", "   ", "job-p", "job-p", "failed"))
 	if !loop.Waits.IsSleeping("parent-empty-job") {
 		t.Fatal("empty job id woke a sleeping coordinator")
 	}
@@ -87,7 +87,7 @@ func TestWorkerRoundNoticeAndMessageNeedsReplyWakeWaitingCoordinator(t *testing.
 	}
 
 	loop.Waits.EnterSleep(t.Context(), "parent-blocked", deadline, "waiting", triggers, nil, loopwake.SleepMoverHost, loopwake.SleepHoldExplicitWait)
-	testutil.FailErr(t, "raise notice", workers.PrerequisiteBlocked(t.Context(), "parent-blocked", "job-c", "job-p", "failed"))
+	testutil.FailErr(t, "raise notice", workers.PrerequisiteBlocked(t.Context(), "parent-blocked", "job-c", "job-p", "job-p", "failed"))
 	if loop.Waits.IsSleeping("parent-blocked") {
 		t.Fatal("prerequisite blocked did not wake coordinator")
 	}
