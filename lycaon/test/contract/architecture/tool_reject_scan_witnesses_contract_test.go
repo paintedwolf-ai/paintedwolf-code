@@ -2,6 +2,7 @@ package contract
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -11,14 +12,16 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scancadence "github.com/lycaon/lycaon/internal/scan/cadence"
+	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
+	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	"github.com/lycaon/lycaon/internal/scan/scantest"
 	scantoolapi "github.com/lycaon/lycaon/internal/scan/toolapi"
-	"github.com/lycaon/lycaon/internal/testutil/snapshottest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/snapshottest"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -30,27 +33,42 @@ type witnessScanRegistry struct {
 	scanners []scanbase.CodeScanner
 }
 
-func (r witnessScanRegistry) List() ([]scanbase.ScannerMeta, error) {
+func (r *witnessScanRegistry) Register(scanbase.CodeScanner) error { return nil }
+
+func (r *witnessScanRegistry) List(categories ...api.ScanCategory) ([]scanbase.ScannerMeta, error) {
 	out := make([]scanbase.ScannerMeta, 0, len(r.scanners))
-	for _, s := range r.scanners {
-		out = append(out, scanbase.ScannerMeta{
-			ID: s.ID(), DisplayName: s.DisplayName(), Categories: s.Categories(),
-			Available: true, Enabled: true,
-		})
+	for _, sc := range r.scanners {
+		entry := scancatalog.ScannerEntry{
+			ID: sc.ID(), Driver: "mock", Engine: "mock",
+			ScopeKind: string(scancatalog.ScopeCustom), Categories: []string{string(api.ScanCategorySecurity)},
+		}
+		out = append(out, scanbase.ScannerMeta{ID: sc.ID(), Categories: sc.Categories(), Contract: entry.Contract()})
 	}
 	return out, nil
 }
 
-func (r witnessScanRegistry) Get(id string) (scanbase.CodeScanner, bool) {
-	for _, s := range r.scanners {
-		if s.ID() == id {
-			return s, true
+func (r *witnessScanRegistry) Get(id string) (scanbase.CodeScanner, error) {
+	for _, sc := range r.scanners {
+		if sc.ID() == id {
+			return sc, nil
 		}
 	}
-	return nil, false
+	return nil, fmt.Errorf("scanner %q not found", id)
 }
 
-func (r witnessScanRegistry) SelectForProject(_ context.Context, _ string, categories ...api.ScanCategory) scanbase.Selection {
+func (r *witnessScanRegistry) RunBest(ctx context.Context, categories []api.ScanCategory, req scanbase.ScanRequest) (*scanoutput.Result, error) {
+	candidates, err := r.List(categories...)
+	if err != nil || len(candidates) == 0 {
+		return nil, fmt.Errorf("no scanner")
+	}
+	sc, err := r.Get(candidates[0].ID)
+	if err != nil {
+		return nil, err
+	}
+	return sc.Run(ctx, req)
+}
+
+func (r *witnessScanRegistry) SelectForProject(_ context.Context, _ string, categories ...api.ScanCategory) scanbase.Selection {
 	meta, _ := r.List()
 	return scanbase.ReadSelection(meta).ForCategories(categories)
 }
@@ -64,7 +82,7 @@ func collectScanPathAuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	testdbseed.InsertSession(t, db, "sess", testdbseed.DefaultProjectID)
 	store := scanbase.NewSQLStore(db)
 	coord := scanbase.NewCoordinator(store, nil, snapshottest.Open(t, store.DB(), t.TempDir()))
-	scanners := witnessScanRegistry{scanners: []scanbase.CodeScanner{
+	scanners := &witnessScanRegistry{scanners: []scanbase.CodeScanner{
 		&scantest.MockScanner{IDVal: "sast", CategoryList: []api.ScanCategory{api.ScanCategorySAST}},
 	}}
 	coord.Registry = scanners
@@ -80,11 +98,10 @@ func collectScanPathAuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	contractcheck.FailErr(t, "register unscoped scan tools", scantoolapi.RegisterScanTools(regUnscoped, coord, viewsUnscoped, scanners, full, nil, nil, nil))
 	projectRoots := []projectroot.RootRef{{ID: "r1", Label: "primary", Path: root, IsPrimary: true}}
 	tc := tools.ToolContext{
-		Identity: tools.ToolIdentity{SessionID: "sess", ProjectID: testdbseed.DefaultProjectID},
-		Source: tools.ToolSource{
-			WorkspacePath: root,
-			ActiveRootID:  "r1",
-			Roots:         projectRoots,
+		Identity: tools.InvocationIdentity{SessionID: "sess", ProjectID: testdbseed.DefaultProjectID},
+		Source: tools.InvocationSource{
+			ActiveRootID: "r1",
+			Roots:        projectRoots,
 		},
 	}
 	_, err = regUnscoped.Run(ctx, "scan_pack", map[string]any{"paths": []any{"source.go"}}, tc)
