@@ -271,13 +271,14 @@ func generationGuard(sessionID string, in waitMatchInput, winner awaitstore.Cond
 // it. What cannot be read is asked for again with the open rows.
 func (l *WaitSubscriptions) resolveOwedWait(ctx context.Context, sessionID string, result OwedResult) {
 	pending := pendingLoopWake{asksOwed: true, dedupKey: wakeDedupKey{owner: sessionID, owed: true}}
-	l.resolveSubscribedWait(ctx, sessionID, pending.aimedAt(result))
+	l.resolveSubscribedWait(ctx, sessionID, pending.aimedAt(result), false)
 }
 
 // resolveSubscribedWait ends the wait that a finished result answers. A
 // canceled worker raises no wake of its own, so what cannot be read here is
-// retried here.
-func (l *WaitSubscriptions) resolveSubscribedWait(ctx context.Context, sessionID string, delivered pendingLoopWake) {
+// retried here. With wholeSetOnly, one finished worker is no answer while
+// others still work.
+func (l *WaitSubscriptions) resolveSubscribedWait(ctx context.Context, sessionID string, delivered pendingLoopWake, wholeSetOnly bool) {
 	store := l.durableWaitStore()
 	if store == nil {
 		return
@@ -300,7 +301,7 @@ func (l *WaitSubscriptions) resolveSubscribedWait(ctx context.Context, sessionID
 			l.Nudges.holdUnread(ctx, sessionID, delivered, in.unread)
 			return
 		}
-		if !matched {
+		if !matched || wholeSetOnly && !in.CycleIdle {
 			return
 		}
 		if winner.Outcome == "" {

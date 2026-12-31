@@ -24,7 +24,6 @@ type observedWakeEvent struct {
 	Anchor  anchor.ID
 	Reason  string
 	Subject string
-	ScanID  string
 }
 
 type wakeRecorder struct {
@@ -80,15 +79,16 @@ func attachRecorder(deps *LoopDeps) *wakeRecorder {
 	}
 	deps.RunWaitResume = func(_ context.Context, _ string, delivery WaitDelivery) (*promptresult.Result, error) {
 		rec.record(observedWakeEvent{Channel: "wait_resume", Reason: delivery.Condition.Kind})
-		return nil, nil
+		return nil, delivery.Admitted()
 	}
 	deps.QueueInform = func(_ context.Context, _ string, inform anchor.ID, env anchor.Envelope) {
-		rec.record(observedWakeEvent{Channel: "inform", Anchor: inform, Reason: string(inform), Subject: env.Subject, ScanID: env.ScanID})
+		rec.record(observedWakeEvent{Channel: "inform", Anchor: inform, Reason: string(inform), Subject: env.Subject})
 	}
 	return rec
 }
 
-// assertExactWake fails unless rec saw one wake, and that one is wantAnchor.
+// assertExactWake fails unless rec saw one wake, and that one is wantAnchor. A
+// resumed wait counts under the kind of condition that ended it.
 func assertExactWake(t *testing.T, name string, rec *wakeRecorder, wantAnchor anchor.ID) {
 	t.Helper()
 	evs := rec.snapshot()
@@ -212,7 +212,9 @@ func TestReleasedWaitTimeoutRacingCompletion(t *testing.T) {
 	if loop.Waits.IsSleeping("s05") {
 		t.Fatal("expected s05 sleep to end on worker completion")
 	}
+	loop.Turns.WaitForAsyncTurns(ctx)
 	assertExactWake(t, "timeout_racing_completion", rec, anchor.WorkerTaskFinished)
+	owed.assertShown(t, "job-race")
 }
 
 // Budget request: feedback/budget wake resolves parked wait once.
@@ -269,7 +271,9 @@ func TestReleasedWaitOverlayPriority(t *testing.T) {
 	if loop.Waits.IsSleeping("s07") {
 		t.Fatal("expected s07 sleep to end with overlay_promote_pending priority")
 	}
+	loop.Turns.WaitForAsyncTurns(ctx)
 	assertExactWake(t, "overlay_priority", rec, anchor.WorkerTaskFinished)
+	owed.assertShown(t, "job-overlay")
 }
 
 // Zero handles: wait with no conditions uses default timer/worker subscription.
@@ -332,10 +336,9 @@ func TestReleasedWaitTwoScansOneFinishes(t *testing.T) {
 	if loop.Waits.IsSleeping("s10") {
 		t.Fatal("expected s10 to wake on first finishing scan")
 	}
+	loop.Turns.WaitForAsyncTurns(ctx)
 	assertExactWake(t, "two_scans_one_finishes", rec, anchor.ScanFinished)
-	if rec.snapshot()[0].ScanID != "scan-1" {
-		t.Fatalf("woke scan_id = %q, want scan-1", rec.snapshot()[0].ScanID)
-	}
+	owed.assertShown(t, "scan-1")
 }
 
 // Dispatched workers idle with every result accounted: all_workers_idle satisfies immediately.
@@ -377,7 +380,9 @@ func TestReleasedWaitWorkerReusedSecondJob(t *testing.T) {
 	if loop.Waits.IsSleeping("s12") {
 		t.Fatal("expected s12 to wake when reused worker-alpha finished job-2")
 	}
+	loop.Turns.WaitForAsyncTurns(ctx)
 	assertExactWake(t, "worker_reused_second_job", rec, anchor.WorkerTaskFinished)
+	owed.assertShown(t, "job-2-of-worker-alpha")
 }
 
 // A refusal while the process keeps running: released evaluator wakes on ProcessRefused.
@@ -441,5 +446,7 @@ func TestReleasedWaitLeaseRecoveredAcrossRestart(t *testing.T) {
 	if loop2.Waits.IsSleeping("s14") {
 		t.Fatal("expected recovered s14 sleep to end on worker completion")
 	}
-	assertExactWake(t, "lease_recovered_across_restart", rec2, anchor.WorkerTaskFinished)
+	loop2.Turns.WaitForAsyncTurns(ctx)
+	assertExactWake(t, "lease_recovered_across_restart", rec2, anchor.ID(WaitTriggerNextWorkerDone))
+	owed.assertShown(t, "job-after-restart")
 }

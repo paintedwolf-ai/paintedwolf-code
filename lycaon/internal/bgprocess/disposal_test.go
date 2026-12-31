@@ -386,7 +386,7 @@ func TestWithDefaultCloseTimeoutBoundsOnlyUnboundedContexts(t *testing.T) {
 func TestASettledSilentJobGoesWhateverItsCallerDoes(t *testing.T) {
 	for _, settled := range []bool{true, false} {
 		registry := NewRegistry(DefaultConfig(), Hooks{})
-		proc := &Process{Handle: "job", SessionID: "chat", silent: true, mode: JobModeAwaited}
+		proc := &Process{Handle: "job", SessionID: "chat", silent: true, mode: JobModeAwaited, buffer: registry.Output.newBuffer("chat")}
 		proc.done = make(chan struct{})
 		if settled {
 			close(proc.done)

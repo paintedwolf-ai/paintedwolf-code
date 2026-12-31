@@ -296,12 +296,13 @@ func (m *Service) deleteStoredTree(ctx context.Context, id string, deleteSet []s
 }
 
 // StopPrograms ends every program that the session's commands started, and returns
-// exec.ErrStopIncomplete if one may be left.
+// exec.ErrStopIncomplete if one may be left. The chat keeps its place in the
+// numbered output until it is deleted from the store.
 func (m *Service) StopPrograms(ctx context.Context, id string) error {
 	if m == nil || m.processes == nil {
 		return nil
 	}
-	return m.processes.Lifecycle.DisposeSession(ctx, id, bgprocess.TerminationReasonFromContext(ctx, bgprocess.TerminationChatDeleted))
+	return m.processes.Lifecycle.DrainSession(ctx, id, bgprocess.TerminationReasonFromContext(ctx, bgprocess.TerminationChatDeleted))
 }
 
 // disposeDeleted ends the runtime of a session that is being deleted. A program that
