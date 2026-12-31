@@ -136,7 +136,7 @@ func TestRubyHeredocUnicodeDelimiterTerminates(t *testing.T) {
 }
 
 func TestScalaKeywordPrefixBeforeIdentifierPreservesAutoSemicolon(t *testing.T) {
-	src := []byte("object M {\n  val a = 1\n  else_value\n}\n")
+	src := []byte("object M {\n  def f(c: Boolean) = {\n    if (c) 1\n    else_value\n  }\n}\n")
 	lang := ScalaLanguage()
 	tree, err := gotreesitter.NewParser(lang).Parse(src)
 	if err != nil {
@@ -145,6 +145,22 @@ func TestScalaKeywordPrefixBeforeIdentifierPreservesAutoSemicolon(t *testing.T) 
 	root := tree.RootNode()
 	if root == nil || root.HasError() {
 		t.Fatalf("unexpected parse error:\n%s", root.SExpr(lang))
+	}
+	// Without the semicolon both lines join into "1 else_value".
+	var parent string
+	var walk func(*gotreesitter.Node)
+	walk = func(n *gotreesitter.Node) {
+		for i := 0; i < n.ChildCount(); i++ {
+			child := n.Child(i)
+			if child.ChildCount() == 0 && child.Text(src) == "else_value" {
+				parent = n.Type(lang)
+			}
+			walk(child)
+		}
+	}
+	walk(root)
+	if parent != "block" {
+		t.Fatalf("else_value belongs to %q, want its own statement in the block:\n%s", parent, root.SExpr(lang))
 	}
 }
 
@@ -157,6 +173,7 @@ func TestScssSelectorLookaheadIgnoresCommentsAndQuotedBraces(t *testing.T) {
 	}{
 		{"comment_semicolon_in_selector", "a:hover/*;*/ { color: red; }\n"},
 		{"quoted_brace_in_property", "a { content: \"{\"; color: red; }\n"},
+		{"url_in_property", "a { background: url(https://x.test/a.png); }\nb { color: red; }\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tree, err := parser.Parse([]byte(tc.src))
@@ -166,6 +183,10 @@ func TestScssSelectorLookaheadIgnoresCommentsAndQuotedBraces(t *testing.T) {
 			root := tree.RootNode()
 			if root == nil || root.HasError() {
 				t.Fatalf("unexpected parse error for %s:\n%s", tc.name, root.SExpr(lang))
+			}
+			isSelector := strings.Contains(root.SExpr(lang), "pseudo_class_selector")
+			if wantSelector := strings.Contains(tc.src, ":hover"); isSelector != wantSelector {
+				t.Fatalf("read as a pseudo-class selector = %v, want %v:\n%s", isSelector, wantSelector, root.SExpr(lang))
 			}
 		})
 	}
