@@ -355,6 +355,7 @@ describe("coordinate tab handoff", () => {
 
   it("keeps the tab open when pull-off has no openInNewWindow callback", async () => {
     const f = fixture();
+    applyFilesBufferDraft(PROJECT, f.key, "latest draft");
     const strip = document.createElement("div");
     strip.getBoundingClientRect = () => new DOMRect(0, 0, 200, 30);
     const tab = document.createElement("div");
