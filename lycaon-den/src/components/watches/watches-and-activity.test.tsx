@@ -205,6 +205,11 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     return { form: screen.getByTestId("standing-watch-editor"), saved };
   }
 
+  it("estimates the daily limit of an unchanged spend with a fraction of a cent", () => {
+    editWatch(makeStandingWatch({ run_spend_limit_nano_usd: 125_000_000, daily_run_cap: 8 }), stubClient({}));
+    expect(screen.getByTestId("standing-watch-ceiling").textContent).toBe("Estimated limit $1 a day");
+  });
+
   it("keeps invalid drafts editable and submits only reviewed changes after a host refusal", async () => {
     const existing = makeStandingWatch({ revision: 13, model_id: "", conditions: [{ kind: "timer", every_minutes: 60 }] });
     const updated = { ...existing, daily_run_cap: 3, run_spend_limit_nano_usd: 100_000_000, revision: 14 };
