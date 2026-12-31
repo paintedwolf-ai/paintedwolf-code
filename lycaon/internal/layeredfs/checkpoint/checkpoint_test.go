@@ -405,6 +405,45 @@ func TestPublishRefusesExpiredBarrier(t *testing.T) {
 	}
 }
 
+// A worker with many changes writes on while their copies are flushed, however slow the disk is. The
+// checkpoint holds what the view held before.
+func TestPublishLetsTheWorkerWriteWhileItFlushes(t *testing.T) {
+	t.Parallel()
+	core, err := layeredfs.New(layeredfs.Config{
+		ViewID:     "v-flush",
+		BackingDir: filepath.Join(t.TempDir(), "backing"),
+		Roots:      []layeredfs.RootSpec{{ID: "primary", TrunkPath: t.TempDir(), IsPrimary: true}},
+	})
+	testutil.FailErr(t, "layeredfs.New", err)
+	defer func() { _ = core.ReleaseView() }()
+	path := layeredfs.QualifiedPath{RootID: "primary", Rel: "a.txt"}
+	_, err = core.WriteFile(path, []byte("captured"), 0o644)
+	testutil.FailErr(t, "write", err)
+	store, err := NewStore(filepath.Join(t.TempDir(), "store"))
+	testutil.FailErr(t, "NewStore", err)
+	pub, err := NewPublisher(PublisherConfig{
+		Core: core, Store: store, WorkerID: "w", TaskID: "t", ProjectID: "p", SourceGeneration: "gen-1",
+	})
+	testutil.FailErr(t, "NewPublisher", err)
+
+	res, err := pub.Publish(t.Context(), PublishRequest{
+		CheckpointID: "chk",
+		FaultInjector: func(stage FaultStage) error {
+			if stage != FaultBeforeManifestSync {
+				return nil
+			}
+			_, err := core.WriteFile(path, []byte("written meanwhile"), 0o644)
+			return err
+		},
+	})
+	testutil.FailErr(t, "publish", err)
+	got, err := store.ReadEntryContent(res.Manifest.CheckpointID, path)
+	testutil.FailErr(t, "read checkpoint", err)
+	if string(got) != "captured" {
+		t.Fatalf("checkpoint holds %q", got)
+	}
+}
+
 func TestPublishDoesNotCoalesceDistinctIdentityOrDigest(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
