@@ -132,7 +132,7 @@ export function providerEndpointIsLoopback(url: string | undefined): boolean {
       host === "localhost" ||
       host === "::1" ||
       host === "[::1]" ||
-      host.startsWith("127.")
+      /^127(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/.test(host)
     );
   } catch {
     return false;

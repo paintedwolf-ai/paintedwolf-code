@@ -216,6 +216,20 @@ describe("application testing and title stability", () => {
     expect(detectCompositeHeadline([dnsPrefixCand, verifyCand])).toBeNull();
     expect(spanOf([externalItem, verifyItem]).label).toBe(verifyHeadline);
     expect(spanOf([dnsPrefixItem, verifyItem]).label).toBe(verifyHeadline);
+
+    // Non-special scheme 127/8 stays local while same-scheme DNS and external targets stay external.
+    const nonSpecialLocalItem = tool(part("h-grpc-local", "http_request", "grpc://127.0.0.2:50051/health", {
+      args: { url: "grpc://127.0.0.2:50051/health" },
+    }));
+    const nonSpecialDnsItem = tool(part("h-grpc-dns", "http_request", "grpc://127.example.org:50051/health", {
+      args: { url: "grpc://127.example.org:50051/health" },
+    }));
+    const nonSpecialExternalItem = tool(part("h-grpc-ext", "http_request", "grpc://api.example.org:50051/health", {
+      args: { url: "grpc://api.example.org:50051/health" },
+    }));
+    expect(activityCandidate(nonSpecialLocalItem as ActivityItem).headline).toBe(localHostCand.headline);
+    expect(activityCandidate(nonSpecialDnsItem as ActivityItem).headline).toBe(authored.headline);
+    expect(activityCandidate(nonSpecialExternalItem as ActivityItem).headline).toBe(authored.headline);
   });
 
   it("synthesizes 'testing the application' for composite testing clusters", () => {
