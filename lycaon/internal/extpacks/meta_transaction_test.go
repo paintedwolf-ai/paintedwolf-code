@@ -1,6 +1,7 @@
 package extpacks
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -110,8 +111,14 @@ func TestMetaRootTransactionSecondRollbackPreservesRestoredSuite(t *testing.T) {
 	t.Run("publish-marker-failure-then-rollback", func(t *testing.T) {
 		transaction, target, _, _ := prepareMetaTransactionFixture(t, true)
 		markerPath := filepath.Join(transaction.Directory, metaTransactionMarker)
-		testutil.FailErr(t, "remove initial marker", os.Remove(markerPath))
-		testutil.FailErr(t, "replace marker with directory to fail writeMarker", os.Mkdir(markerPath, 0o700))
+		origSync := syncMetaTransactionDir
+		syncMetaTransactionDir = func(dir string) error {
+			// Replace marker with directory right before writeMarker runs inside publish.
+			_ = os.Remove(markerPath)
+			_ = os.Mkdir(markerPath, 0o700)
+			return origSync(dir)
+		}
+		t.Cleanup(func() { syncMetaTransactionDir = origSync })
 
 		if err := transaction.publish(t.Context()); err == nil {
 			t.Fatal("expected publish to fail when marker path is a directory")
@@ -122,6 +129,127 @@ func TestMetaRootTransactionSecondRollbackPreservesRestoredSuite(t *testing.T) {
 		testutil.FailErr(t, "read restored meta after failed publish + rollback", err)
 		if string(data) != "previous\n" {
 			t.Fatalf("restored meta = %q, want previous\\n", data)
+		}
+	})
+
+	t.Run("failed-dir-removal-then-second-rollback-preserves-restored-suite", func(t *testing.T) {
+		transaction, target, _, _ := prepareMetaTransactionFixture(t, true)
+		origSync := syncMetaTransactionDir
+		origRemove := removeMetaTransactionDir
+		t.Cleanup(func() {
+			syncMetaTransactionDir = origSync
+			removeMetaTransactionDir = origRemove
+		})
+
+		syncCalls := 0
+		syncMetaTransactionDir = func(dir string) error {
+			syncCalls++
+			if syncCalls == 1 {
+				return errors.New("injected folder sync failure")
+			}
+			return origSync(dir)
+		}
+		removeCalls := 0
+		removeMetaTransactionDir = func(path string) error {
+			removeCalls++
+			if removeCalls == 1 {
+				return errors.New("injected transaction dir removal failure")
+			}
+			return origRemove(path)
+		}
+
+		if err := transaction.publish(t.Context()); err == nil {
+			t.Fatal("expected publish to fail on injected folder sync error")
+		}
+		// Transaction folder still exists after the failed cleanup, while both
+		// staged and backup are gone and Target holds the restored earlier version.
+		if _, err := os.Stat(transaction.Directory); err != nil {
+			t.Fatalf("expected transaction directory to remain after first failed removal: %v", err)
+		}
+		if _, err := os.Stat(transaction.Staged); !os.IsNotExist(err) {
+			t.Fatalf("expected staged copy gone, got %v", err)
+		}
+		if _, err := os.Stat(transaction.Backup); !os.IsNotExist(err) {
+			t.Fatalf("expected backup copy gone, got %v", err)
+		}
+
+		testutil.FailErr(t, "second rollback", transaction.rollback(t.Context()))
+		data, err := os.ReadFile(filepath.Join(target, MetaPackFileName))
+		testutil.FailErr(t, "read restored meta after second rollback", err)
+		if string(data) != "previous\n" {
+			t.Fatalf("restored meta = %q, want previous\\n", data)
+		}
+		if _, err := os.Stat(transaction.Directory); !os.IsNotExist(err) {
+			t.Fatalf("transaction directory survives second rollback: %v", err)
+		}
+	})
+
+	t.Run("failed-dir-removal-then-recover-preserves-restored-suite", func(t *testing.T) {
+		transaction, target, _, _ := prepareMetaTransactionFixture(t, true)
+		origSync := syncMetaTransactionDir
+		origRemove := removeMetaTransactionDir
+		t.Cleanup(func() {
+			syncMetaTransactionDir = origSync
+			removeMetaTransactionDir = origRemove
+		})
+
+		syncCalls := 0
+		syncMetaTransactionDir = func(dir string) error {
+			syncCalls++
+			if syncCalls == 1 {
+				return errors.New("injected folder sync failure")
+			}
+			return origSync(dir)
+		}
+		removeCalls := 0
+		removeMetaTransactionDir = func(path string) error {
+			removeCalls++
+			if removeCalls == 1 {
+				return errors.New("injected transaction dir removal failure")
+			}
+			return origRemove(path)
+		}
+
+		if err := transaction.publish(t.Context()); err == nil {
+			t.Fatal("expected publish to fail on injected folder sync error")
+		}
+		if _, err := os.Stat(transaction.Directory); err != nil {
+			t.Fatalf("expected transaction directory to remain on disk before recovery: %v", err)
+		}
+
+		// Simulate restart: RecoverMetaPackTransactions reads the marker from disk
+		// and finishes cleanup without removing the restored target.
+		testutil.FailErr(t, "recover transactions after restore", RecoverMetaPackTransactions(t.Context()))
+		data, err := os.ReadFile(filepath.Join(target, MetaPackFileName))
+		testutil.FailErr(t, "read restored meta after recovery", err)
+		if string(data) != "previous\n" {
+			t.Fatalf("restored meta = %q, want previous\\n", data)
+		}
+		if _, err := os.Stat(transaction.Directory); !os.IsNotExist(err) {
+			t.Fatalf("transaction directory survives recovery: %v", err)
+		}
+	})
+
+	t.Run("first-install-failed-publish-removes-target", func(t *testing.T) {
+		transaction, target, _, _ := prepareMetaTransactionFixture(t, false)
+		origSync := syncMetaTransactionDir
+		t.Cleanup(func() { syncMetaTransactionDir = origSync })
+
+		syncCalls := 0
+		syncMetaTransactionDir = func(dir string) error {
+			syncCalls++
+			if syncCalls == 1 {
+				return errors.New("injected folder sync failure")
+			}
+			return origSync(dir)
+		}
+
+		if err := transaction.publish(t.Context()); err == nil {
+			t.Fatal("expected publish to fail on injected folder sync error")
+		}
+		testutil.FailErr(t, "follow-up rollback", transaction.rollback(t.Context()))
+		if _, err := os.Stat(target); !os.IsNotExist(err) {
+			t.Fatalf("failed first installation left target behind: %v", err)
 		}
 	})
 }
