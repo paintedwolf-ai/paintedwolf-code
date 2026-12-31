@@ -137,10 +137,10 @@ func (a *OverlayAdapter) materializeHostSubtreeLocked(ctx context.Context, dirTa
 		childKey := a.mounts.canonicalKey(childTarget)
 		if existing, ok := a.overlay[childKey]; ok {
 			if existing.kind == nodeDir && existing.host != nil && !existing.materialized {
-				existing.materialized = true
 				if subErr := a.materializeHostSubtreeLocked(ctx, childTarget); subErr != pythonruntime.ErrnoSuccess {
 					return subErr
 				}
+				existing.materialized = true
 			}
 			continue
 		}
@@ -151,19 +151,22 @@ func (a *OverlayAdapter) materializeHostSubtreeLocked(ctx context.Context, dirTa
 			kind = nodeSymlink
 		}
 		hostCopy := childTarget
-		a.overlay[childKey] = &overlayNode{
+		child := &overlayNode{
 			kind:           kind,
 			target:         childTarget,
 			mode:           ent.Mode,
 			modTime:        a.now().UTC(),
 			lazyHostTarget: &hostCopy,
 			host:           &hostCopy,
-			materialized:   kind == nodeDir,
 		}
+		a.overlay[childKey] = child
 		if kind == nodeDir {
+			// A folder that cannot be read stays unmaterialized, so later
+			// operations ask the host again instead of finding it empty.
 			if subErr := a.materializeHostSubtreeLocked(ctx, childTarget); subErr != pythonruntime.ErrnoSuccess {
 				return subErr
 			}
+			child.materialized = true
 		}
 	}
 	return pythonruntime.ErrnoSuccess
@@ -172,8 +175,11 @@ func (a *OverlayAdapter) materializeHostSubtreeLocked(ctx context.Context, dirTa
 // replaceableLocked reports whether a rename may put an entry of kind at target.
 func (a *OverlayAdapter) replaceableLocked(ctx context.Context, kind nodeKind, target pythonruntime.CanonicalTarget) pythonruntime.Errno {
 	info, errno := a.statTargetLocked(ctx, target)
-	if errno != pythonruntime.ErrnoSuccess {
+	if errno == pythonruntime.ErrnoENOENT {
 		return pythonruntime.ErrnoSuccess
+	}
+	if errno != pythonruntime.ErrnoSuccess {
+		return errno
 	}
 	switch {
 	case !info.IsDir && kind == nodeDir:

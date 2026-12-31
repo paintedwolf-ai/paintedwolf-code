@@ -4,6 +4,8 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,13 +13,24 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
-type failingListDirStore struct {
+// refusingStore refuses to describe one path and to list one folder.
+type refusingStore struct {
 	DocumentStore
-	listErrno pythonruntime.Errno
+	stat, list string
 }
 
-func (s *failingListDirStore) ListDir(_ context.Context, _ pythonruntime.CanonicalTarget) ([]pythonruntime.DirEntry, pythonruntime.Errno) {
-	return nil, s.listErrno
+func (s *refusingStore) StatDocument(ctx context.Context, target pythonruntime.CanonicalTarget) (DocumentSnapshot, pythonruntime.Errno) {
+	if s.stat != "" && cleanRelPath(target.RelPath) == s.stat {
+		return DocumentSnapshot{Target: target}, pythonruntime.ErrnoEACCES
+	}
+	return s.DocumentStore.StatDocument(ctx, target)
+}
+
+func (s *refusingStore) ListDir(ctx context.Context, target pythonruntime.CanonicalTarget) ([]pythonruntime.DirEntry, pythonruntime.Errno) {
+	if s.list != "" && cleanRelPath(target.RelPath) == s.list {
+		return nil, pythonruntime.ErrnoEACCES
+	}
+	return s.DocumentStore.ListDir(ctx, target)
 }
 
 type dirAwareMutationDoor struct {
@@ -205,12 +218,97 @@ func TestOverlayReadDirCaseFoldingPreservesSpellingAndBlocksRmdir(t *testing.T) 
 	}
 }
 
+// caselessStore finds the stored path under any case, as such a disk does.
+type caselessStore struct {
+	DocumentStore
+	stored []string
+}
+
+func (s *caselessStore) onDisk(target pythonruntime.CanonicalTarget) pythonruntime.CanonicalTarget {
+	for _, rel := range s.stored {
+		if strings.EqualFold(rel, target.RelPath) {
+			target.RelPath = rel
+		}
+	}
+	return target
+}
+
+func (s *caselessStore) ReadDocument(ctx context.Context, target pythonruntime.CanonicalTarget) (DocumentSnapshot, pythonruntime.Errno) {
+	snap, errno := s.DocumentStore.ReadDocument(ctx, s.onDisk(target))
+	snap.Target = target
+	return snap, errno
+}
+
+func (s *caselessStore) StatDocument(ctx context.Context, target pythonruntime.CanonicalTarget) (DocumentSnapshot, pythonruntime.Errno) {
+	snap, errno := s.DocumentStore.StatDocument(ctx, s.onDisk(target))
+	snap.Target = target
+	return snap, errno
+}
+
+func (s *caselessStore) ListDir(ctx context.Context, target pythonruntime.CanonicalTarget) ([]pythonruntime.DirEntry, pythonruntime.Errno) {
+	return s.DocumentStore.ListDir(ctx, s.onDisk(target))
+}
+
+// On a disk without case, a listing holds a stored file once and as the disk
+// spells it, until the program renames or removes it.
+func TestOverlayReadDirMergesOtherSpellingsOfAStoredFile(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	base := NewMemoryDocumentStore()
+	base.SetDir("ws", "", "Docs", 0o755)
+	base.SetSaved("ws", "", "Docs/Report.md", []byte("stored"), 0o644)
+	adapter := NewOverlayAdapter(OverlayConfig{
+		ExecutionID: "exec-other-spelling",
+		Store:       &caselessStore{DocumentStore: base, stored: []string{"Docs", "Docs/Report.md"}},
+		Roots: []RootSpec{{
+			ID: "ws", Label: "ws", GuestPath: "/ws", Default: true,
+			Folding: layeredfs.NameFolding{Case: true, Unicode: true},
+		}},
+	})
+	listed := func() []string {
+		t.Helper()
+		entries, errno := adapter.ReadDir(ctx, "/ws/docs")
+		if errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("ReadDir: %v", errno)
+		}
+		var names []string
+		for _, entry := range entries {
+			names = append(names, entry.Name)
+		}
+		return names
+	}
+
+	f, errno := adapter.Open(ctx, pythonruntime.OpenRequest{
+		Path:  "/ws/docs/report.md",
+		Flags: pythonruntime.OpenWrite | pythonruntime.OpenTruncate,
+	})
+	if errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Open under another spelling: %v", errno)
+	}
+	_ = f.Close()
+	if got := listed(); !slices.Equal(got, []string{"Report.md"}) {
+		t.Fatalf("after a write: %q, want Report.md once", got)
+	}
+	if errno := adapter.Rename(ctx, "/ws/Docs/Report.md", "/ws/Docs/REPORT.md"); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Rename to another case: %v", errno)
+	}
+	if got := listed(); !slices.Equal(got, []string{"REPORT.md"}) {
+		t.Fatalf("after a rename: %q, want REPORT.md once", got)
+	}
+	if errno := adapter.Unlink(ctx, "/ws/DOCS/report.MD"); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Unlink under another spelling: %v", errno)
+	}
+	if got := listed(); len(got) != 0 {
+		t.Fatalf("after a removal: %q, want nothing", got)
+	}
+}
+
 func TestOverlayReadDirAndRmdirPropagateHostListDirError(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	base := NewMemoryDocumentStore()
 	base.SetDir("ws", "", "locked", 0o755)
-	store := &failingListDirStore{DocumentStore: base, listErrno: pythonruntime.ErrnoEACCES}
+	store := &refusingStore{DocumentStore: base, list: "locked"}
 	adapter := NewOverlayAdapter(OverlayConfig{
 		ExecutionID: "exec-listdir-err",
 		Store:       store,
@@ -222,6 +320,59 @@ func TestOverlayReadDirAndRmdirPropagateHostListDirError(t *testing.T) {
 	}
 	if rmErrno := adapter.Rmdir(ctx, "/ws/locked"); rmErrno != pythonruntime.ErrnoEACCES {
 		t.Fatalf("Rmdir /ws/locked = %v, want EACCES", rmErrno)
+	}
+}
+
+// A path that the host refuses to describe is not a free one.
+func TestOverlayMkdirAndRenameRefuseATargetTheHostDoesNotDescribe(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	base := NewMemoryDocumentStore()
+	base.SetSaved("ws", "", "source.txt", []byte("source"), 0o644)
+	base.SetSaved("ws", "", "refused", []byte("kept"), 0o644)
+	adapter := NewOverlayAdapter(OverlayConfig{
+		ExecutionID: "exec-refused-target",
+		Store:       &refusingStore{DocumentStore: base, stat: "refused"},
+		Roots:       []RootSpec{{ID: "ws", Label: "ws", GuestPath: "/ws", Default: true}},
+	})
+
+	if errno := adapter.Mkdir(ctx, "/ws/refused", 0o755); errno != pythonruntime.ErrnoEACCES {
+		t.Fatalf("Mkdir over a refused path = %v, want EACCES", errno)
+	}
+	if errno := adapter.Rename(ctx, "/ws/source.txt", "/ws/refused"); errno != pythonruntime.ErrnoEACCES {
+		t.Fatalf("Rename onto a refused path = %v, want EACCES", errno)
+	}
+	if _, errno := adapter.Stat(ctx, "/ws/source.txt"); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Stat of the source after the refused rename = %v, want success", errno)
+	}
+}
+
+// A folder rename that stops at an unreadable subfolder leaves it unreadable,
+// not empty.
+func TestOverlayFailedFolderRenameKeepsTheUnreadableSubfolder(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	base := NewMemoryDocumentStore()
+	base.SetDir("ws", "", "old", 0o755)
+	base.SetDir("ws", "", "old/sub", 0o755)
+	base.SetSaved("ws", "", "old/sub/kept.txt", []byte("kept"), 0o644)
+	adapter := NewOverlayAdapter(OverlayConfig{
+		ExecutionID: "exec-refused-subfolder",
+		Store:       &refusingStore{DocumentStore: base, list: "old/sub"},
+		Roots:       []RootSpec{{ID: "ws", Label: "ws", GuestPath: "/ws", Default: true}},
+	})
+
+	if errno := adapter.Rename(ctx, "/ws/old", "/ws/new"); errno != pythonruntime.ErrnoEACCES {
+		t.Fatalf("Rename = %v, want EACCES", errno)
+	}
+	if entries, errno := adapter.ReadDir(ctx, "/ws/old/sub"); errno != pythonruntime.ErrnoEACCES {
+		t.Fatalf("ReadDir after the failed rename = %+v (%v), want EACCES", entries, errno)
+	}
+	if errno := adapter.Rmdir(ctx, "/ws/old/sub"); errno != pythonruntime.ErrnoEACCES {
+		t.Fatalf("Rmdir after the failed rename = %v, want EACCES", errno)
+	}
+	if _, errno := adapter.Stat(ctx, "/ws/old/sub/kept.txt"); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Stat of the file in the unreadable folder = %v, want success", errno)
 	}
 }
 

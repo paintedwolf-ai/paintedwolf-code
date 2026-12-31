@@ -472,6 +472,10 @@ func (a *OverlayAdapter) readDirLocked(ctx context.Context, target pythonruntime
 			delete(merged, mk)
 			continue
 		}
+		// Opening a file under another spelling does not rename it.
+		if onHost, ok := merged[mk]; ok && n.host != nil && n.host.RelPath == n.target.RelPath {
+			realName = onHost.Name
+		}
 		merged[mk] = pythonruntime.DirEntry{
 			Name:      realName,
 			IsDir:     n.kind == nodeDir,
@@ -503,8 +507,12 @@ func (a *OverlayAdapter) Mkdir(ctx context.Context, rawPath string, perm fs.File
 	if a.mounts.isTargetReadOnly(target) {
 		return pythonruntime.ErrnoEROFS
 	}
-	if _, stErrno := a.statTargetLocked(ctx, target); stErrno == pythonruntime.ErrnoSuccess {
+	switch _, stErrno := a.statTargetLocked(ctx, target); stErrno {
+	case pythonruntime.ErrnoSuccess:
 		return pythonruntime.ErrnoEEXIST
+	case pythonruntime.ErrnoENOENT:
+	default:
+		return stErrno
 	}
 	if parentErrno := a.ensureParentDirLocked(ctx, target); parentErrno != pythonruntime.ErrnoSuccess {
 		return parentErrno
