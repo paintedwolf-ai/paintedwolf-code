@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/scan/bundled"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
@@ -77,11 +78,6 @@ func (o *OpenGrepScanner) Run(ctx context.Context, req scan.ScanRequest) (*scano
 	projectDir := strings.TrimSpace(req.ProjectDir)
 	if projectDir == "" {
 		return nil, fmt.Errorf("project dir required")
-	}
-	// The scanner works in the physical folder and reports paths from there.
-	projectDir, err := filepath.EvalSymlinks(projectDir)
-	if err != nil {
-		return nil, fmt.Errorf("resolve project dir: %w", err)
 	}
 	targets := scan.EffectiveScanTargets(projectDir, req.Paths)
 	for _, target := range targets {
@@ -191,11 +187,7 @@ func (o *OpenGrepScanner) runWithPolicy(
 	if err != nil {
 		return nil, err
 	}
-	runDir, err := filepath.EvalSymlinks(runFiles.dir())
-	if err != nil {
-		return nil, fmt.Errorf("resolve scan run directory: %w", err)
-	}
-	projectionDir := filepath.Join(runDir, "embedded")
+	projectionDir := filepath.Join(fspath.CanonicalPath(runFiles.dir()), "embedded")
 	origins, limitations, err := scansourceview.Materialize(ctx, projectDir, projectionDir, parsed.ScannedPaths)
 	if err != nil {
 		return nil, fmt.Errorf("embedded scripts: %w", err)
