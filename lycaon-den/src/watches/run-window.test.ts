@@ -108,7 +108,7 @@ it("repairs a missing event from the current project client without waiting for 
   expect(fetchWindow).toHaveBeenCalledTimes(2);
 });
 
-it("selects the newest outstanding run as active_run and expires ended runs independently", async () => {
+it("selects the host's highest-ranked outstanding run as active_run and expires ended runs independently", async () => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-12-01T12:00:00Z"));
   const client = createLycaonClient({ baseUrl: "http://127.0.0.1:8787", apiToken: "test" });
@@ -120,6 +120,10 @@ it("selects the newest outstanding run as active_run and expires ended runs inde
     run_id: "00000000-0000-4000-8000-000000000202",
     scheduled_at: "2026-12-01T11:00:00Z",
   });
+  const newerWaiting = row(5, "waiting_for_owner", {
+    run_id: "00000000-0000-4000-8000-000000000205",
+    scheduled_at: "2026-12-01T10:15:00Z",
+  });
   const endedEarly = row(3, "completed", {
     run_id: "00000000-0000-4000-8000-000000000203",
     scheduled_at: "2026-12-01T08:00:00Z",
@@ -130,12 +134,12 @@ it("selects the newest outstanding run as active_run and expires ended runs inde
     scheduled_at: "2026-12-01T10:30:00Z",
     ended_at: "2026-12-01T11:30:00Z",
   });
-  vi.stubGlobal("fetch", vi.fn(async () => response(4, [endedLate, olderWaiting, endedEarly, newerPending], watch)));
+  vi.stubGlobal("fetch", vi.fn(async () => response(5, [endedLate, olderWaiting, endedEarly, newerPending, newerWaiting], watch)));
   await refreshProjectWatches(client, pid);
 
   const view = () => projectWatchesFor(pid);
-  // Host selects the newest outstanding run by scheduled_at, not status rank.
-  expect(view().standingById.get(wid)?.active_run?.run_id).toBe(newerPending.run_id);
+  // A run waiting for its owner outranks a newer pending one; among equals the newest leads.
+  expect(view().standingById.get(wid)?.active_run?.run_id).toBe(newerWaiting.run_id);
   expect(view().recentlyEndedRuns.map((r) => r.run_id)).toEqual([endedLate.run_id, endedEarly.run_id]);
 
   // First ended run expires at 2026-12-02T09:00:00Z while the second stays visible.
