@@ -192,7 +192,7 @@ func (b reservationBroker) Open(ctx context.Context, operand string, readonly bo
 	return lease, nil
 }
 
-// Python writes settled through workspaceDevice.close preserve their outcome
+// Python writes settled through workspaceDevice.end preserve their outcome
 // notices in recordcommits.Store.CallOutcomeNotices so tool-result feedback
 // renders blocked and normalized paths once without touching stdout.
 func TestPythonWorkspaceDeviceCollectsOutcomeNotices(t *testing.T) {
@@ -214,7 +214,7 @@ func TestPythonWorkspaceDeviceCollectsOutcomeNotices(t *testing.T) {
 	s := newWorkspaceSession(context.Background(), Databases{
 		Namespace: "db", Order: []string{workspace.RecordsName},
 		Roots:  map[string]string{workspace.RecordsName: filepath.Join(r.public, workspace.RecordsName)},
-		Broker: reservationBroker{Broker: r.broker, ops: opIDs}, Budget: p, Validate: func(ctx context.Context) error { return ctx.Err() }, Refusal: testRefusal,
+		Broker: reservationBroker{Broker: r.broker, ops: opIDs}, Budget: p, Validate: func(ctx context.Context, _ ...string) error { return ctx.Err() }, Refusal: testRefusal,
 		OperationID: "py-reserve", ToolCallID: "call-py-reserve",
 		RecordRequests: &shell.RecordRequestHost{
 			Store: r.bench.Store, SessionID: "s", Principal: "worker",
@@ -227,7 +227,7 @@ func TestPythonWorkspaceDeviceCollectsOutcomeNotices(t *testing.T) {
 		t.Fatal("no Python database session")
 	}
 	dev := &workspaceDevice{session: s}
-	defer func() { _ = dev.close(context.Background()) }()
+	defer func() { _ = dev.end(context.Background()) }()
 	reply, _, err := s.handle(workspaceRequestFrame{Action: "connect", Root: "$db/" + workspace.RecordsName})
 	testutil.FailErr(t, "connect", err)
 	for _, sqlText := range []string{
@@ -243,7 +243,7 @@ func TestPythonWorkspaceDeviceCollectsOutcomeNotices(t *testing.T) {
 	}
 	_, _, err = s.handle(workspaceRequestFrame{Action: "close", Connection: reply.Connection})
 	testutil.FailErr(t, "close conn", err)
-	testutil.FailErr(t, "close device", dev.close(context.Background()))
+	testutil.FailErr(t, "close device", dev.end(context.Background()))
 
 	if gotRes.State != recordcommits.OutcomeNoticesPresent {
 		t.Fatalf("CallOutcomeNotices state = %v, want OutcomeNoticesPresent", gotRes.State)
