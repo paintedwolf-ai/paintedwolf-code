@@ -26,6 +26,9 @@ var projectScopedPaths = map[string]bool{
 	"/v1/events":  false,
 }
 
+// namedSearches lists operations that search although neither their operation ID nor path says so.
+var namedSearches = map[string]bool{"getProjectCostReport": true}
+
 func routeQueries(r *invariants.Run) []wirespec.RouteQuery {
 	routes, err := spec(r).RouteQueries()
 	must(r, "decode query parameters", err)
@@ -65,7 +68,7 @@ func searchEndpointsTakeQ(r *invariants.Run) {
 	searches := 0
 	for _, route := range routeQueries(r) {
 		site := routeSite(r, route.Path, strings.ToLower(route.Method))
-		if route.Method == "GET" && (strings.HasPrefix(strings.ToLower(route.OperationID), "search") || strings.HasSuffix(route.Path, "/search")) {
+		if route.Method == "GET" && (strings.HasPrefix(strings.ToLower(route.OperationID), "search") || strings.HasSuffix(route.Path, "/search") || namedSearches[route.OperationID]) {
 			searches++
 			if !slices.Contains(route.QueryParams, "q") {
 				r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "%s must take its search text as q, got %v", route.OperationID, route.QueryParams)

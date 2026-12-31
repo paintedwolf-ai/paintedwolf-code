@@ -19,6 +19,7 @@ func TestRouteInputs(t *testing.T) {
 	const searches = "paths:\n" +
 		"  /chat: {get: {operationId: searchChatContent, parameters: &q [{in: query, name: q}]}}\n" +
 		"  /added: {get: {operationId: searchAdded, parameters: "
+	const report = "  /cost-report: {get: {operationId: getProjectCostReport, parameters: "
 	checkInputs(t, specsync.Family, []inputPair{
 		{
 			name: "routes-match-the-server-both-ways",
@@ -60,8 +61,8 @@ func TestRouteInputs(t *testing.T) {
 		},
 		{
 			name: "search-endpoints-take-q", input: spec,
-			valid: searches + "*q}}\n", invalid: searches + "[]}}\n",
-			sites: []invariants.Finding{{File: spec, Line: 3, Key: "GET /added"}},
+			valid: searches + "*q}}\n" + report + "*q}}\n", invalid: searches + "[]}}\n" + report + "[]}}\n",
+			sites: []invariants.Finding{{File: spec, Line: 3, Key: "GET /added"}, {File: spec, Line: 4, Key: "GET /cost-report"}},
 		},
 	})
 }
