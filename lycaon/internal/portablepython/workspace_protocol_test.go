@@ -348,7 +348,7 @@ func TestWorkspaceNamesTheStatementLimit(t *testing.T) {
 				if out.Error != c.want {
 					t.Fatalf("guest reads %q, want %q", out.Error, c.want)
 				}
-				testutil.FailErr(t, "close", d.end())
+				testutil.FailErr(t, "close", d.end(t.Context()))
 			})
 		})
 	}

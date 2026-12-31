@@ -38,7 +38,7 @@ func (w *settledWorkspace) Settle(ctx context.Context, clean bool) (*pythonrunti
 	var failed error
 	if w.device != nil {
 		defer w.device.session.cancel()
-		if failed = w.device.end(); !clean {
+		if failed = w.device.end(ctx); !clean {
 			failed = nil
 		}
 	}

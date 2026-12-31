@@ -1,0 +1,149 @@
+package invariants_test
+
+import (
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/test/contract/invariants"
+	"github.com/lycaon/lycaon/test/contract/invariants/forbiddencalls"
+	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
+)
+
+func TestRecordWriteServiceEffectClassConfinement(t *testing.T) {
+	t.Parallel()
+	const mod = "github.com/lycaon/lycaon"
+	svcPath := mod + "/internal/fx.Apply"
+
+	cases := map[string]struct {
+		body   string
+		effect recordrelations.EffectClass
+		want   invariantstest.Outcome
+	}{
+		"host_state_clean": {
+			body:   "package fx\n\nfunc Apply() error { return nil }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Passes,
+		},
+		"host_state_permits_pure_http_helper": {
+			body:   "package fx\n\nimport \"net/http\"\n\nfunc Apply() error { _ = http.StatusText(200); return nil }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Passes,
+		},
+		"host_state_reaches_workspace_via_direct_helper": {
+			body:   "package fx\n\nimport \"os\"\n\nfunc Apply() error { return helper() }\nfunc helper() error { return os.WriteFile(\"x\", nil, 0o600) }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Violates,
+		},
+		"host_state_reaches_workspace_via_callback": {
+			body:   "package fx\n\nimport \"os\"\n\nfunc run(fn func() error) error { return fn() }\nfunc writer() error { return os.WriteFile(\"x\", nil, 0o600) }\nfunc Apply() error { return run(writer) }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Violates,
+		},
+		"host_state_reaches_workspace_via_struct_field_callback": {
+			body:   "package fx\n\nimport \"os\"\n\ntype svc struct { hook func() error }\nfunc writer() error { return os.WriteFile(\"x\", nil, 0o600) }\nfunc newSvc() svc { return svc{hook: writer} }\nfunc Apply() error { s := newSvc(); return s.hook() }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Violates,
+		},
+		"host_state_rejects_unproved_callback_dispatch": {
+			body:   "package fx\n\nfunc Apply(cb func() error) error { return cb() }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Violates,
+		},
+		"host_state_rejects_unproved_function_field_dispatch": {
+			body:   "package fx\n\ntype svc struct { hook func() error }\nfunc Apply(s svc) error { return s.hook() }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Violates,
+		},
+		"host_state_reaches_process_launch": {
+			body:   "package fx\n\nimport \"os/exec\"\n\nfunc Apply() error { _ = exec.Command(\"true\"); return nil }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Violates,
+		},
+		"host_state_reaches_process_cmd_run": {
+			body:   "package fx\n\nimport \"os/exec\"\n\nfunc Apply(c *exec.Cmd) error { return c.Run() }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Violates,
+		},
+		"host_state_rejects_unproved_external_package": {
+			body:   "package fx\n\nimport \"os/signal\"\n\nfunc Apply() error { signal.Reset(); return nil }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Violates,
+		},
+		"host_state_reaches_egress_via_interface_dispatch": {
+			body:   "package fx\n\nimport \"net/http\"\n\ntype poster interface { Post() error }\ntype livePoster struct{}\nfunc (livePoster) Post() error { _, err := http.Get(\"https://example.com\"); return err }\nfunc dispatch(p poster) error { return p.Post() }\nfunc Apply() error { return dispatch(livePoster{}) }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Violates,
+		},
+		"host_state_rejects_unproved_interface_dispatch": {
+			body:   "package fx\n\ntype opaque interface { Act() error }\nfunc Apply(o opaque) error { return o.Act() }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Violates,
+		},
+		"host_state_permits_reading_a_file": {
+			body:   "package fx\n\nimport \"os\"\n\nfunc Apply() error { _, err := os.Stat(\"x\"); return err }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Passes,
+		},
+		"host_state_follows_a_callback_captured_by_a_literal": {
+			body:   "package fx\n\nfunc tx(fn func() error) error { return fn() }\nfunc run(fn func() error) error { return tx(func() error { return fn() }) }\nfunc Apply() error { return run(func() error { return nil }) }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Passes,
+		},
+		"host_state_reaches_workspace_via_captured_callback_of_a_later_call": {
+			body:   "package fx\n\nimport \"os\"\n\nfunc tx(fn func() error) error { return fn() }\nfunc run(fn func() error) error { return tx(func() error { return fn() }) }\nfunc clean() error { return nil }\nfunc writer() error { return os.WriteFile(\"x\", nil, 0o600) }\nfunc Apply() error { if err := run(clean); err != nil { return err }; return run(writer) }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Violates,
+		},
+		"host_state_follows_a_copied_function_field": {
+			body:   "package fx\n\ntype svc struct { now func() int }\nfunc open() svc { now := func() int { return 1 }; return svc{now: now} }\nfunc (s svc) bound() svc { return svc{now: s.now} }\nfunc Apply() error { _ = open().bound().now(); return nil }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Passes,
+		},
+		"host_state_reaches_workspace_via_copied_function_field": {
+			body:   "package fx\n\nimport \"os\"\n\ntype source struct { write func() error }\ntype svc struct { write func() error }\nfunc writer() error { return os.WriteFile(\"x\", nil, 0o600) }\nfunc open() source { return source{write: writer} }\nfunc Apply() error { s := svc{write: open().write}; return s.write() }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Violates,
+		},
+		"host_state_permits_absent_callback_and_context_cancel": {
+			body:   "package fx\n\nimport \"context\"\n\nfunc run(done func()) { if done != nil { done() } }\nfunc Apply() error { _, cancel := context.WithCancel(context.Background()); defer cancel(); run(nil); return nil }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Passes,
+		},
+		"workspace_allows_write": {
+			body:   "package fx\n\nimport \"os\"\n\nfunc Apply() error { return os.WriteFile(\"x\", nil, 0o600) }\n",
+			effect: recordrelations.EffectWorkspace,
+			want:   invariantstest.Passes,
+		},
+		"workspace_reaches_egress_client_do": {
+			body:   "package fx\n\nimport \"net/http\"\n\nfunc Apply() error { var c http.Client; req, _ := http.NewRequest(\"GET\", \"https://example.com\", nil); _, err := c.Do(req); return err }\n",
+			effect: recordrelations.EffectWorkspace,
+			want:   invariantstest.Violates,
+		},
+		"missing_service_symbol": {
+			body:   "package fx\n\nfunc Other() error { return nil }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Violates,
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			files := map[string]string{
+				"lycaon/internal/fx/fx.go": tc.body,
+			}
+			rule := invariants.Invariant{
+				Name:    "fixture-record-write-effect",
+				Anchors: []invariants.Anchor{invariants.Package("internal/fx")},
+				Check: func(r *invariants.Run) {
+					forbiddencalls.CheckServiceEffectClass(r, r.Types(), "fixture_rel", svcPath, tc.effect)
+				},
+			}
+			wantCount := 0
+			if tc.want == invariantstest.Violates {
+				wantCount = 1
+			}
+			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), tc.want, wantCount)
+		})
+	}
+}

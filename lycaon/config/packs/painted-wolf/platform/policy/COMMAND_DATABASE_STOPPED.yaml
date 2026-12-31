@@ -23,7 +23,7 @@ fix: >-
 instead: ''
 x-paintedwolf-reasons:
   fact: paintedwolf.database_reason
-  values: [read_only, unsupported, syntax, unknown_object, attach_refused, admission, execution, uncommitted_transaction, busy, source_changed, interrupted, budget_exceeded, filling] # codegen:DatabaseErrorKind.stopped
+  values: [read_only, unsupported, syntax, unknown_object, attach_refused, admission, execution, uncommitted_transaction, busy, source_changed, interrupted, budget_exceeded, filling, records_held] # codegen:DatabaseErrorKind.stopped
   words:
     read_only:
       cause: The invocation was read-only and could not save changes.
@@ -49,6 +49,9 @@ x-paintedwolf-reasons:
     uncommitted_transaction:
       cause: The input ended with an open transaction. SQLite rolled back its unsaved changes.
       fix: End the transaction with `COMMIT` to save its changes or `ROLLBACK` to discard them.
+    records_held:
+      cause: An earlier change to the session's records has yet to settle.
+      fix: Check which changes took effect before sending any more.
     busy:
       cause: Another operation was using the database.
       fix: "{% if not paintedwolf.database_commits %}Run it again when that operation finishes.{% endif %}"
@@ -65,6 +68,14 @@ x-paintedwolf-reasons:
       cause: "The project read reached {{ paintedwolf.database_files_read }} of {{ paintedwolf.database_files_total }} files."
       fix: Narrow the statement by path or name, or try again. The files already read are kept.
 x-paintedwolf-scenarios:
+  - id: records-held
+    vars:
+      tool: command
+      database_reason: records_held
+      database_line: 1
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
   - id: attach-refused
     vars:
       tool: command
