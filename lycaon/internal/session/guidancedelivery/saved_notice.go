@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/session/store"
 )
 
@@ -37,7 +38,10 @@ func (m *Service) SaveNotice(ctx context.Context, sessionID, messageID string, i
 	if err != nil {
 		return fmt.Errorf("read what the chat is shown: %w", err)
 	}
-	rendered, err := m.anchors.Render(ctx, sessionID, id, vars, reader)
+	if !reader.Valid() {
+		return fmt.Errorf("notice for %s has no reader", sessionID)
+	}
+	rendered, err := m.anchors.Render(ctx, sessionID, id, anchor.Envelope{Vars: vars}, kick.CoordinatorKickRenderContext{Reader: reader})
 	if err != nil {
 		return err
 	}

@@ -15004,7 +15004,7 @@ export interface components {
             session_titles?: string[];
             /** @description Workers with an ended job that cannot be read in full, so that its changes can only be given up. The jobs are counted in overlays. */
             unreadable_workers?: string[];
-            /** @description Running background commands in this project that blocked an unforced removal. */
+            /** @description Running background commands that kept the folder or project. */
             background_processes?: components["schemas"]["ProjectBackgroundProcess"][];
             /** @description Canonical digest of the dependents when failure_code is root_busy. */
             dependents_digest?: string;

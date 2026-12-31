@@ -7650,7 +7650,7 @@ type ProjectRemovalResult struct {
 	SessionTitles []string `json:"session_titles,omitempty"`
 	// Workers with an ended job that cannot be read in full, so that its changes can only be given up. The jobs are counted in overlays.
 	UnreadableWorkers []string `json:"unreadable_workers,omitempty"`
-	// Running background commands in this project that blocked an unforced removal.
+	// Running background commands that kept the folder or project.
 	BackgroundProcesses []ProjectBackgroundProcess `json:"background_processes,omitempty"`
 	// Canonical digest of the dependents when failure_code is root_busy.
 	DependentsDigest string `json:"dependents_digest,omitempty"`
