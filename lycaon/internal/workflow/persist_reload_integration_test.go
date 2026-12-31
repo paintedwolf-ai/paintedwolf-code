@@ -130,7 +130,7 @@ phases:
 		t.Fatal("expected project scope before second list")
 	}
 	// Modify the persisted project workflow on disk and verify a second ListResolved reflects it.
-	diskPath := filepath.Join(projectDir, ".lycaon", "workflows", "hotfix", "workflow.yaml")
+	diskPath := filepath.Join(projectDir, workflowcomposition.ProjectWorkflowOverlayPath("hotfix"))
 	rawDisk, err := os.ReadFile(diskPath)
 	testutil.FailErr(t, "read persisted hotfix", err)
 	var onDisk map[string]any
