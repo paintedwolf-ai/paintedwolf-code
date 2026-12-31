@@ -166,6 +166,57 @@ describe("ContributionCommandFlow", () => {
     expect(invokeProjectCommand).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { selected: ["a", "b"], needsReason: true },
+    { selected: ["b", "a"], needsReason: false },
+    { selected: ["a"], needsReason: false },
+  ])("collects conditional answers for an exact ordered selection of $selected", async ({ selected, needsReason }) => {
+    const command: ContributionCommand = {
+      ...inputCommand(),
+      invocation: "session",
+      input: [],
+      result_treatment: "discard",
+      interaction: {
+        steps: [
+          {
+            id: "teams", title: "Teams", kind: "choice", multiple: true, required: true,
+            values: [{ id: "a", label: "Alpha" }, { id: "b", label: "Beta" }],
+          },
+          { id: "reason", title: "Reason", kind: "string", required: true, if: { step: "teams", is: ["a", "b"] } },
+        ],
+      },
+    };
+    seedContributionFrameForTest(frame(command));
+    const invokeSessionCommand = vi.fn(async () => ({ status: "completed" as const, frame_revision: "frame-1" }));
+    render(() => <ContributionCommandFlow
+      command={command}
+      deps={{ client: stubClient({ invokeSessionCommand }), projectId: "p1", sessionId: "s1" }}
+      onBack={vi.fn()} onClose={vi.fn()}
+    />);
+    const advance = () => {
+      fireEvent.click(assertNamedControl(screen.getByTestId("contribution-command-step-primary"), "button"));
+      flush();
+    };
+    for (const id of selected) {
+      fireEvent.click(screen.getByRole("checkbox", { name: id === "a" ? "Alpha" : "Beta" }));
+      flush();
+    }
+    advance();
+    if (needsReason) {
+      expect(invokeSessionCommand).not.toHaveBeenCalled();
+      const reason = screen.getByRole("textbox");
+      advance();
+      expect(invokeSessionCommand).not.toHaveBeenCalled();
+      fireEvent.input(reason, { target: { value: "Joint review" } });
+      flush();
+      advance();
+    }
+    await waitFor(() => expect(invokeSessionCommand).toHaveBeenCalledOnce());
+    expect(invokeSessionCommand).toHaveBeenCalledWith("s1", command.id, expect.objectContaining({
+      args: needsReason ? { teams: selected, reason: "Joint review" } : { teams: selected },
+    }));
+  });
+
   it("loads a dynamic picker explicitly, preserves it on Back, and requires confirmation", async () => {
     const command: ContributionCommand = {
       ...inputCommand(),
