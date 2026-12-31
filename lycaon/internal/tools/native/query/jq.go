@@ -58,8 +58,7 @@ type jqDialect struct {
 	edit *jqEdit
 }
 
-// jqEdit is an in-place run: the documents its file holds, when the results
-// change them where they stand, and every result.
+// jqEdit is an in-place run: the documents its file holds and every result.
 type jqEdit struct {
 	documents []any
 	results   []nativejq.Output
@@ -102,6 +101,10 @@ func runJqProgram(inv *invocation, dialect jqDialect) error {
 	layout.pythonYAML = dialect.pythonYAML
 	if err != nil {
 		return err
+	}
+	if dialect.edit != nil {
+		// A file holds the values, not their text.
+		layout.raw = false
 	}
 	stream := &inputs{inv: inv, operands: args.files, raw: inv.flag("-R"), yaml: dialect.yamlInput || inv.flag("--yaml-input"), limit: safecmd.JQCaps().InputBytes, captured: dialect.captured}
 	if dialect.edit != nil {
@@ -491,6 +494,9 @@ func (e *emitter) emit(v any) error {
 		return tools.CommandLimitExceeded("query_outputs", e.maxOutputs, e.count)
 	}
 	e.produced, e.last = true, v
+	if e.layout.yaml && e.layout.sortKeys {
+		v = nativejq.SortKeys(v)
+	}
 	if e.edit != nil {
 		e.edit.results = append(e.edit.results, nativejq.Output{Value: v, Input: e.stream.yamlDoc - 1})
 	}

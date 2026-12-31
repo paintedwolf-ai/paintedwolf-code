@@ -19,6 +19,8 @@ type EditRequest struct {
 	Text   string
 	// Variables are the program's named values.
 	Variables []Variable
+	// Quote spells the texts that have to stay recognizable in the file, or is nil.
+	Quote func(text string) (string, error)
 }
 
 // Output is one result of a jq program and the document it came from, or a
@@ -35,6 +37,7 @@ func Edit(ctx context.Context, req EditRequest) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	doc.Recognizable(req.Quote)
 	program, err := CompileProgram(req.Query, ProgramOptions{Variables: req.Variables})
 	if err != nil {
 		return "", safecmd.Reject(policycode.JqQueryInvalid, map[string]any{
@@ -84,6 +87,16 @@ func (d *Document) Apply(query string, inputs []any, outputs []Output) (string, 
 		}
 	}
 	return d.Edit(query, source, results, d.plainValues)
+}
+
+// Admit refuses outputs that Apply would refuse for their number, when the
+// caller prints them as the whole document instead.
+func (d *Document) Admit(query string, outputs []Output) error {
+	inputs := make([]int, len(outputs))
+	for i, out := range outputs {
+		inputs[i] = out.Input
+	}
+	return d.admitResults(query, inputs)
 }
 
 func traced(source *docedit.Value, input any, r Output) (docedit.Result, error) {

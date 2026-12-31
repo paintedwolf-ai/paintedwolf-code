@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native/docedit"
@@ -285,4 +286,43 @@ func TestScalarAssignmentAgreesWithItsCheck(t *testing.T) {
 	wantReject(t, checkErr, "JQ_EDIT_RESULT_COUNT")
 	_, _, err = stream.AssignScalar([]ScalarPathStep{key("a")}, "new", nil)
 	wantReject(t, err, "JQ_EDIT_RESULT_COUNT")
+}
+
+// Members that a table gets as its first own lines stand below one header.
+func TestEditTOMLOpensAnImpliedTableOnce(t *testing.T) {
+	for _, tc := range []struct{ src, query, want string }{
+		{"[a.sub]\nz = 3\n", ".a.x = 1 | .a.y = 2 | .a.w = 4", "[a]\nx = 1\ny = 2\nw = 4\n\n[a.sub]\nz = 3\n"},
+		{"[a.b.c]\nz = 3\n", ".a.x = 1 | .a.y = 2 | .a.b.x = 1 | .a.b.y = 2", ""},
+		{"[a]\nz = 3\n", ".x = 1 | .y = 2", "x = 1\ny = 2\n\n[a]\nz = 3\n"},
+	} {
+		got := mustEdit(t, "a.toml", tc.src, tc.query)
+		if tc.want != "" && got != tc.want || !strings.HasSuffix(got, tc.src) {
+			t.Errorf("%s gave:\n%s\nwant:\n%s", tc.query, got, tc.want)
+		}
+	}
+}
+
+// A text that has to be found in the file again is written in the one spelling
+// its readers know, also as a part of a longer text; a key cannot be.
+func TestEditSpellsRecognizableTextsOneWay(t *testing.T) {
+	const secret = "first line\nsecond\x1b line"
+	quote := func(text string) (string, error) {
+		if !strings.Contains(text, secret) {
+			return "", nil
+		}
+		quoted, _ := secretmatch.QuotedLine(text)
+		return quoted, nil
+	}
+	for path, src := range map[string]string{"a.json": "{\"a\": \"x\"}\n", "a.yaml": "a: |-\n  x\n  y\n", "a.toml": "a = \"x\"\n"} {
+		request := EditRequest{Path: path, Text: src, Quote: quote, Variables: []Variable{{Name: "v", Value: secret}}}
+		request.Query = `.a = "Bearer \($v)!" | .list = [$v] | .other = "p\nq"`
+		got, err := Edit(t.Context(), request)
+		testutil.FailErr(t, "edit "+path, err)
+		if strings.Count(got, `first line\nsecond\u001b line`) != 2 {
+			t.Errorf("%s = %q", path, got)
+		}
+		request.Query = `.[$v] = 1`
+		_, err = Edit(t.Context(), request)
+		wantReject(t, err, "JQ_EDIT_LOSSY")
+	}
 }

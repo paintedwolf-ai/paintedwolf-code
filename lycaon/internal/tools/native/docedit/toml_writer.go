@@ -14,7 +14,10 @@ var (
 )
 
 // tomlWriter writes new TOML keys, values and tables.
-type tomlWriter struct{ newline string }
+type tomlWriter struct {
+	newline string
+	quote   Quoter
+}
 
 func tomlKey(k string) string {
 	if tomlBareKey.MatchString(k) {
@@ -78,12 +81,12 @@ func (w tomlWriter) scalar(v *Value) (string, error) {
 	case Number:
 		return tomlNumberText(v.Text)
 	case String:
-		return tomlString(v.Text), nil
+		return w.quote.spell(v.Text, tomlString(v.Text))
 	case Time:
 		if tomlTime.MatchString(v.Text) {
 			return v.Text, nil
 		}
-		return tomlString(v.Text), nil
+		return w.quote.spell(v.Text, tomlString(v.Text))
 	case Null:
 		return "", &Unrepresentable{Detail: "TOML has no null value"}
 	default:

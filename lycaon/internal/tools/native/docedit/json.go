@@ -144,6 +144,7 @@ type jsonWriter struct {
 	newline string
 	unit    string
 	compact bool
+	quote   Quoter
 }
 
 func newJSONWriter(s source, places []*place) *jsonWriter {
@@ -179,6 +180,10 @@ func newJSONWriter(s source, places []*place) *jsonWriter {
 	return w
 }
 
+// separators writes the line separators the encoder escaped as themselves. An
+// escaped backslash is taken whole, so the letters after it are no escape.
+var separators = strings.NewReplacer(`\\`, `\\`, `\u2028`, "\u2028", `\u2029`, "\u2029")
+
 func jsonString(s string) (string, error) {
 	var b strings.Builder
 	enc := json.NewEncoder(&b)
@@ -186,7 +191,7 @@ func jsonString(s string) (string, error) {
 	if err := enc.Encode(s); err != nil {
 		return "", err
 	}
-	return strings.NewReplacer(`\u2028`, "\u2028", `\u2029`, "\u2029").Replace(strings.TrimSuffix(b.String(), "\n")), nil
+	return separators.Replace(strings.TrimSuffix(b.String(), "\n")), nil
 }
 
 func (w *jsonWriter) inlineKey(m Member) (string, error) {
@@ -212,7 +217,11 @@ func (w *jsonWriter) scalar(v *Value) (string, error) {
 		if !utf8.ValidString(v.Text) {
 			return jsonString(strings.ToValidUTF8(v.Text, "\ufffd"))
 		}
-		return jsonString(v.Text)
+		text, err := jsonString(v.Text)
+		if err != nil {
+			return "", err
+		}
+		return w.quote.spell(v.Text, text)
 	default:
 		return "", &Unrepresentable{Detail: "JSON has no aliases"}
 	}

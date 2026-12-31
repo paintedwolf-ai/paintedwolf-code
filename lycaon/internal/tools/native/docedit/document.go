@@ -1,6 +1,7 @@
 package docedit
 
 import (
+	"cmp"
 	"errors"
 	"slices"
 	"strconv"
@@ -24,6 +25,42 @@ type Document struct {
 	yaml   []yamlDocument
 	toml   *tomlDocument
 	values []*Value
+	// Quote spells the texts that have to stay recognizable in the file.
+	Quote Quoter
+}
+
+// Quoter is the one spelling of a text that later readers have to find in the
+// file, a quoted string on one line. For any other text it is "".
+type Quoter func(text string) (string, error)
+
+// spell keeps the format's own spelling of a text unless that hides it.
+func (q Quoter) spell(text, own string) (string, error) {
+	if q == nil || strings.Contains(own, text) {
+		return own, nil
+	}
+	quoted, err := q(text)
+	if err != nil {
+		return "", &Unrepresentable{Detail: err.Error()}
+	}
+	return cmp.Or(quoted, own), nil
+}
+
+// keys refuses a new key that only an escaped spelling could state.
+func (q Quoter) keys(v *Value) error {
+	if q == nil {
+		return nil
+	}
+	for i := range v.size() {
+		m := v.child(i)
+		quoted, err := q(m.Key)
+		if err != nil || quoted != "" && quoted != `"`+m.Key+`"` {
+			return &Unsayable{Kind: "key"}
+		}
+		if err := q.keys(m.Value); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Result is one value a program returned and the document it came from, or a
@@ -137,20 +174,28 @@ func (d *Document) Edit(was []*Value, results []Result, read Reader) (string, er
 	if d.unchanged(was, results) {
 		return d.text, nil
 	}
+	for _, r := range results {
+		if err := d.Quote.keys(r.Value); err != nil {
+			return "", err
+		}
+	}
 	e := &editor{source: d.source}
 	var text string
 	var err error
 	switch d.format {
 	case JSON:
-		e.lang = newJSONWriter(d.source, d.json)
+		w := newJSONWriter(d.source, d.json)
+		w.quote, e.lang = d.Quote, w
 		text, err = e.jsonStream(d.json, was, results)
 	case YAML:
 		e.yaml = newYAMLWriter(d.source, d.yaml)
+		e.yaml.quote = d.Quote
 		e.lang = e.yaml
 		text, err = e.yamlStream(d.yaml, was, results)
 	default:
-		e.lang = tomlWriter{newline: d.newline}
-		text, err = e.tomlText(d.toml, was[0], results[0].Value)
+		write := tomlWriter{newline: d.newline, quote: d.Quote}
+		e.lang = write
+		text, err = e.tomlText(d.toml, write, was[0], results[0].Value)
 	}
 	if err != nil {
 		return "", err

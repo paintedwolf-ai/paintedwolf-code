@@ -154,6 +154,9 @@ func (d *Document) CandidateValues(text string) ([]*docedit.Value, error) {
 	return again.Values(), nil
 }
 
+// Recognizable makes an edit write each text that quote spells in that spelling.
+func (d *Document) Recognizable(quote func(text string) (string, error)) { d.doc.Quote = quote }
+
 // Format returns the resolved source format ("json", "yaml", or "toml").
 func (d *Document) Format() string { return d.format }
 
@@ -182,23 +185,36 @@ func (d *Document) PlainPrintable() error {
 
 // Edit changes the text where results differ from was; see docedit.
 func (d *Document) Edit(query string, was []*docedit.Value, results []docedit.Result, read docedit.Reader) (string, error) {
-	if len(results) == 0 {
-		return "", safecmd.Reject(policycode.JqEditEmpty, map[string]any{"path": d.path, "query": query})
+	inputs := make([]int, len(results))
+	for i, r := range results {
+		inputs[i] = r.Input
 	}
-	continued := 0
-	for _, r := range results {
-		if r.Input == 0 {
-			continued++
-		}
-	}
-	if len(was) == 1 && (continued > 1 || d.format == "json" && len(results) > 1) {
-		return "", safecmd.Reject(policycode.JqEditResultCount, map[string]any{"path": d.path, "count": len(results)})
+	if err := d.admitResults(query, inputs); err != nil {
+		return "", err
 	}
 	text, err := d.doc.Edit(was, results, read)
 	if err != nil {
 		return "", d.Reject(err)
 	}
 	return text, nil
+}
+
+// admitResults refuses a program that returned nothing, or several documents
+// for the only one. inputs says which document each result came from.
+func (d *Document) admitResults(query string, inputs []int) error {
+	if len(inputs) == 0 {
+		return safecmd.Reject(policycode.JqEditEmpty, map[string]any{"path": d.path, "query": query})
+	}
+	continued := 0
+	for _, input := range inputs {
+		if input == 0 {
+			continued++
+		}
+	}
+	if d.DocumentCount() == 1 && (continued > 1 || d.format == "json" && len(inputs) > 1) {
+		return safecmd.Reject(policycode.JqEditResultCount, map[string]any{"path": d.path, "count": len(inputs)})
+	}
+	return nil
 }
 
 func (d *Document) rejectParse(err error) error {

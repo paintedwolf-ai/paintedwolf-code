@@ -205,7 +205,7 @@ func Execute(ctx context.Context, deps ExecuteDeps, tc tools.ToolContext, req *R
 	var newText string
 	switch req.Kind {
 	case KindScalarAssign:
-		newText, err = applyScalarAssign(validated.doc, displayPath, req.ScalarAssign, resolution)
+		newText, err = applyScalarAssign(validated.doc, source.Content, displayPath, req.ScalarAssign, resolution)
 	case KindGuardedLineReplace:
 		newText, err = applyGuardedLineReplace(ctx, validated, displayPath, req.GuardedLine, resolution)
 	}
@@ -250,11 +250,14 @@ func resolveOperandValue(resolution *secretcap.Resolution, id string) (string, e
 	return resolution.Substitute(secretmatch.ReferenceToken(id))
 }
 
-func applyScalarAssign(doc *nativejq.Document, displayPath string, assign *ScalarAssignment, resolution *secretcap.Resolution) (string, error) {
+// applyScalarAssign sets the value in the one spelling every later screen of
+// the file knows, and tells the resolution how the file spelled the old one.
+func applyScalarAssign(doc *nativejq.Document, content, displayPath string, assign *ScalarAssignment, resolution *secretcap.Resolution) (string, error) {
 	newVal, err := resolveOperandValue(resolution, assign.NewRefID)
 	if err != nil {
 		return "", err
 	}
+	doc.Recognizable(resolution.QuoteForFile)
 	var oldPtr *string
 	if assign.OldRefID != "" {
 		oldVal, err := resolveOperandValue(resolution, assign.OldRefID)
@@ -272,7 +275,26 @@ func applyScalarAssign(doc *nativejq.Document, displayPath string, assign *Scala
 			"path": displayPath, "query": assign.Query,
 		})
 	}
+	if oldPtr != nil {
+		named, _, err := doc.AssignScalar(assign.Path, secretmatch.ReferenceToken(assign.OldRefID), nil)
+		if err != nil {
+			return "", err
+		}
+		resolution.NoteSpelling(assign.OldRefID, replacedText(content, named))
+	}
 	return updated, nil
+}
+
+// replacedText is the part of before that differs in after.
+func replacedText(before, after string) string {
+	from, end := 0, len(before)
+	for from < end && from < len(after) && before[from] == after[from] {
+		from++
+	}
+	for tail := len(after); end > from && tail > from && before[end-1] == after[tail-1]; tail-- {
+		end--
+	}
+	return before[from:end]
 }
 
 type lineRecord struct {

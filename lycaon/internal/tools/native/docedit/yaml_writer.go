@@ -12,6 +12,7 @@ type yamlWriter struct {
 	unit    int
 	// indented is whether a list under a key is indented deeper than the key.
 	indented bool
+	quote    Quoter
 }
 
 func newYAMLWriter(s source, docs []yamlDocument) *yamlWriter {
@@ -134,6 +135,9 @@ func (w *yamlWriter) after(v *Value, col int, dash bool) (string, error) {
 		return "", err
 	}
 	text := strings.TrimPrefix(strings.TrimPrefix(encoded, "k: "), v.Meta.Tag+" ")
+	if text, err = w.quote.spell(v.Text, text); err != nil {
+		return "", err
+	}
 	first, rest, several := strings.Cut(text, "\n")
 	first += prefixed(" ", NormalComment(v.Meta.Line))
 	if several {
@@ -217,7 +221,10 @@ func (w *yamlWriter) flowScalar(v *Value) (string, error) {
 		n.Style = yaml.DoubleQuotedStyle
 	}
 	text, err := w.encode(&yaml.Node{Kind: yaml.SequenceNode, Style: yaml.FlowStyle, Content: []*yaml.Node{n}})
-	return strings.TrimPrefix(strings.TrimSuffix(strings.TrimPrefix(text, "["), "]"), v.Meta.Tag+" "), err
+	if err != nil {
+		return "", err
+	}
+	return w.quote.spell(v.Text, strings.TrimPrefix(strings.TrimSuffix(strings.TrimPrefix(text, "["), "]"), v.Meta.Tag+" "))
 }
 
 func (w *yamlWriter) inlineKey(m Member) (string, error) {

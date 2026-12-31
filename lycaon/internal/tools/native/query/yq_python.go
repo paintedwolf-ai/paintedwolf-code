@@ -2,11 +2,10 @@ package query
 
 import (
 	"cmp"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
-	"github.com/lycaon/lycaon/internal/policycode"
 	nativejq "github.com/lycaon/lycaon/internal/tools/native/jq"
-	"github.com/lycaon/lycaon/internal/tools/safecmd"
 )
 
 // pythonYqFlags are spellings only python yq (jq over YAML) has. Any of them
@@ -66,33 +65,35 @@ func (inv *invocation) rewritePythonYq(args *jqArgs, file commandprogram.Field) 
 }
 
 // pythonYqResult is the file's new text, or none when the program's status
-// refuses it. Results that ask for no other layout change the documents where
-// they differ; others are printed as they are without -i.
+// refuses it. The documents change where the results differ. Results that ask
+// for another layout, or that come from joined or taken apart documents, are
+// printed as they are without -i, when the print loses nothing.
 func (inv *invocation) pythonYqResult(args *jqArgs, file commandprogram.Field, displayPath string, source *source) (string, error) {
 	layout, err := inv.layout()
 	if err != nil {
 		return "", err
 	}
-	format, err := nativejq.DetectFormat(displayPath, "")
+	doc, err := inv.openDocument(displayPath, "", source.text)
 	if err != nil {
 		return "", err
 	}
-	otherFormat := layout.yaml && (format == "json" || format == "toml")
-	otherInput := inv.flag("-s") || inv.flag("-R") || inv.flag("--stream")
-	var doc *nativejq.Document
+	if err := inv.refuseOtherOutput(layout, doc.Format()); err != nil {
+		return "", err
+	}
+	// The layout options are of JSON; YAML output only takes their key order,
+	// which its results already have.
+	inPlace := layout.plain() || layout.yaml
+	if inv.flag("-s") || inv.flag("--stream") || layout.yaml && doc.Format() != "yaml" {
+		inPlace = false
+	}
+	if !inPlace {
+		if err := doc.PlainPrintable(); err != nil {
+			return "", err
+		}
+	}
 	edit := &jqEdit{}
-	if inPlace := !otherFormat && !otherInput && layout.plain(); inPlace || layout.yaml && !otherFormat && !inv.flag("-R") {
-		if doc, err = inv.openDocument(displayPath, "", source.text); err != nil {
-			return "", err
-		}
-		if inPlace {
-			edit.documents, err = doc.Inputs()
-		} else {
-			err, doc = doc.PlainPrintable(), nil
-		}
-		if err != nil {
-			return "", err
-		}
+	if edit.documents, err = doc.Inputs(); err != nil {
+		return "", err
 	}
 	printed, err := inv.owners.Revisions.NewBufferedBytes(inv.ctx, inv.owners.limit("whole_file_bytes"), "whole_file_bytes")
 	if err != nil {
@@ -105,11 +106,41 @@ func (inv *invocation) pythonYqResult(args *jqArgs, file commandprogram.Field, d
 	if err := runJqLanguage(inv, jqDialect{yamlInput: true, pythonYAML: true, files: commandprogram.Fields{file}, captured: source, edit: edit}); err != nil || inv.status != 0 {
 		return "", err
 	}
-	if len(edit.results) == 0 {
-		return "", safecmd.Reject(policycode.JqEditEmpty, map[string]any{"path": displayPath, "query": args.query})
-	}
-	if doc != nil {
+	if inPlace {
 		return doc.Apply(args.query, edit.documents, edit.results)
 	}
+	if err := doc.Admit(args.query, edit.results); err != nil {
+		return "", err
+	}
 	return string(printed.Bytes), nil
+}
+
+// refuseOtherOutput refuses an option whose output would leave the file in
+// another format than its own. -y asks for YAML by name.
+func (inv *invocation) refuseOtherOutput(layout outputLayout, format string) error {
+	for _, item := range inv.argv.Items {
+		if item.Option == nil {
+			continue
+		}
+		key := item.Option.Key
+		foreign := false
+		switch key {
+		case "-R":
+			return inv.usage(key, "no -R: -i edits the documents of a file, and -R reads its lines")
+		case "-s", "--stream":
+			foreign = format != "json"
+		case "-S", "-c", "--tab", "-a", "-I":
+			foreign = format != "json" && !layout.plain()
+		case "-j", "--raw-output0":
+			foreign = true
+		}
+		switch {
+		case !foreign || layout.yaml:
+		case format == "yaml":
+			return inv.usage(key, "-y beside "+key+": -i keeps a YAML file in YAML, and without -y the output is JSON")
+		default:
+			return inv.usage(key, "no "+key+": -i keeps the file in "+strings.ToUpper(format)+", and this output is not")
+		}
+	}
+	return nil
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"math/big"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -69,6 +70,28 @@ func EncodeYAML(v any) ([]byte, error) {
 		return nil, err
 	}
 	return out.Bytes(), nil
+}
+
+// SortKeys is a value whose objects list their keys in order, for output
+// that has no such option itself.
+func SortKeys(v any) any {
+	switch v := v.(type) {
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = SortKeys(item)
+		}
+		return out
+	case *gojq.OrderedObject:
+		keys := slices.Sorted(slices.Values(v.Keys()))
+		out := gojq.NewObject(len(keys))
+		for _, key := range keys {
+			item, _ := v.Get(key)
+			out.Set(key, SortKeys(item))
+		}
+		return out
+	}
+	return v
 }
 
 var errYAMLValue = errors.New("value has no YAML representation")

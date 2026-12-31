@@ -10,6 +10,8 @@ import (
 type change struct {
 	from, to int
 	text     string
+	// opens is the table whose first own lines these are; nil for any other.
+	opens tomlPath
 }
 
 // tomlEditor collects the changes to a TOML document. Tables are found by the
@@ -21,11 +23,11 @@ type tomlEditor struct {
 	changes []change
 }
 
-func (e *editor) tomlText(doc *tomlDocument, was, now *Value) (string, error) {
+func (e *editor) tomlText(doc *tomlDocument, write tomlWriter, was, now *Value) (string, error) {
 	if now.Kind != Mapping {
 		return "", &Unrepresentable{Detail: "a TOML document must be a table"}
 	}
-	t := &tomlEditor{edit: e, doc: doc, write: tomlWriter{newline: e.newline}}
+	t := &tomlEditor{edit: e, doc: doc, write: write}
 	if commentsOf(was) != commentsOf(now) {
 		return "", &Unsayable{Kind: "comment", Line: 1}
 	}
@@ -344,12 +346,25 @@ func (t *tomlEditor) addLine(path tomlPath, m Member, header int, list []int) er
 	case len(list) == 0:
 		t.insert(len(t.edit.text), text)
 	default:
-		if len(path) > 0 {
-			text = "[" + tomlDotted(path.keys()) + "]" + t.edit.newline + text
-		}
-		t.insert(t.edit.lineStart(t.doc.statements[list[0]].head), text+t.edit.newline)
+		t.open(path, t.edit.lineStart(t.doc.statements[list[0]].head), text)
 	}
 	return nil
+}
+
+// open states a line of a table that has none yet, above the tables below it.
+// The next lines of the same table follow the first one.
+func (t *tomlEditor) open(path tomlPath, at int, line string) {
+	for i := range t.changes {
+		c := &t.changes[i]
+		if c.opens != nil && slices.Equal(c.opens, path) {
+			c.text = strings.TrimSuffix(c.text, t.edit.newline) + line + t.edit.newline
+			return
+		}
+	}
+	if len(path) > 0 {
+		line = "[" + tomlDotted(path.keys()) + "]" + t.edit.newline + line
+	}
+	t.changes = append(t.changes, change{from: at, to: at, text: line + t.edit.newline, opens: append(tomlPath{}, path...)})
 }
 
 // elements edits an array of tables.

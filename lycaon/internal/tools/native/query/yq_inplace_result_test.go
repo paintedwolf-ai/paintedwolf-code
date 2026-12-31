@@ -141,7 +141,7 @@ func TestAFailedProgramLeavesTheFile(t *testing.T) {
 	}
 	for _, words := range [][]string{
 		{"yq", "-i", "-e", ".missing"}, {"yq", "-i", "-e", "-P", ".a = 2 | false"},
-		{"yq", "-i", "-y", ".a.b"}, {"yq", "-i", "-c", ".a.b"}, {"yq", "-i", "-y", `if .a == 3 then error("no") else .a = 2 end`},
+		{"yq", "-i", "-y", ".a.b"}, {"yq", "-i", "-s", "-y", ".[0].a.b"}, {"yq", "-i", "-y", `if .a == 3 then error("no") else .a = 2 end`},
 		{"yq", "-i", ".a["},
 	} {
 		r := h.exec("", append(words, "m.yaml")...)
@@ -151,39 +151,115 @@ func TestAFailedProgramLeavesTheFile(t *testing.T) {
 	}
 }
 
-// Each option of python yq means in place what it means without -i. A layout
-// that the options ask for is the file's text; otherwise its values are.
+// Each option of python yq that fits the file's format means in place what it
+// means without -i. A layout that the options ask for is the file's text;
+// otherwise its values are.
 func TestPythonYqOptionsMeanTheSameInPlace(t *testing.T) {
-	const text = "b: 3.10\na:\n  - x\n  - é\n"
 	h := newHarness(t, map[string]string{"values.json": "[1]\n"})
-	for _, options := range [][]string{
-		{"-y"}, {"-Y"}, {"-c"}, {"-S", "-y"}, {"-S"}, {"--tab"}, {"-a", "-c"}, {"-s", "-y"}, {"-s", "-c"}, {"-c", "-r"}, {"-y", "-r"},
-		{"-y", "-e"}, {"-c", "-j"}, {"-c", "--indent", "3"}, {"-y", "--arg", "v", "1"}, {"-y", "--argjson", "v", "1"},
-		{"-y", "--slurpfile", "v", "values.json"}, {"-y", "--rawfile", "v", "values.json"}, {"--stream", "-c"}, {"-R", "-c"}, {"-n", "-y"},
+	for file, of := range map[string]struct {
+		text    string
+		options [][]string
+	}{
+		"a.yaml": {"b: 3.10\na:\n  - x\n  - é\n", [][]string{
+			{"-y"}, {"-Y"}, {"-S", "-y"}, {"-c", "-y"}, {"--tab", "-y"}, {"-a", "-y"}, {"-s", "-y"}, {"-y", "-r"}, {"--raw-output0", "-y"},
+			{"-y", "-e"}, {"-y", "--arg", "v", "1"}, {"-y", "--argjson", "v", "1"}, {"--indent", "3", "-y"},
+			{"-y", "--slurpfile", "v", "values.json"}, {"-y", "--rawfile", "v", "values.json"}, {"-n", "-y"},
+		}},
+		"a.json": {"{\"b\": 3.10, \"a\": [\"x\", \"é\"]}\n", [][]string{
+			{"-c"}, {"-S"}, {"--tab"}, {"-a", "-c"}, {"-s", "-c"}, {"-s"}, {"-c", "-r"}, {"-c", "--indent", "3"}, {"-y"}, {"-Y"}, {"-n", "-c"},
+		}},
 	} {
-		h.write("a.yaml", text)
-		words := append(append([]string{"yq"}, options...), "[., 1]", "a.yaml")
-		printed := h.exec("", words...)
-		r := h.exec("", append([]string{"yq", "-i"}, words[1:]...)...)
-		got := h.disk("a.yaml")
-		if printed.result.Status != 0 {
-			if got != text || r.err == nil && r.result.Status == 0 {
-				t.Errorf("%v fails without -i and left %q", options, got)
+		for _, options := range of.options {
+			h.write(file, of.text)
+			words := append(append([]string{"yq"}, options...), "[., 1]", file)
+			printed := h.exec("", words...)
+			r := h.exec("", append([]string{"yq", "-i"}, words[1:]...)...)
+			got := h.disk(file)
+			if r.err != nil || r.result.Status != 0 || printed.result.Status != 0 {
+				t.Errorf("%v %s: status %d and %d, stderr %q, %v", options, file, r.result.Status, printed.result.Status, r.stderr, r.err)
+				continue
 			}
-			continue
+			if got == printed.stdout {
+				continue
+			}
+			inFile := h.exec("", "yq", "-c", ".", file)
+			h.write("printed.yaml", printed.stdout)
+			if inPrint := h.exec("", "yq", "-c", ".", "printed.yaml"); inFile.stdout != inPrint.stdout {
+				t.Errorf("%v %s in place %q\nprints %q", options, file, got, printed.stdout)
+			}
 		}
-		if r.err != nil || r.result.Status != printed.result.Status {
-			t.Errorf("%v: status %d, want %d, stderr %q, %v", options, r.result.Status, printed.result.Status, r.stderr, r.err)
-			continue
+	}
+}
+
+// A file keeps its format and what stands in it beside the values. An option
+// whose output is another format, or no document at all, is refused unless -y
+// asks for YAML by name.
+func TestPythonYqInPlaceKeepsTheFormat(t *testing.T) {
+	h := newHarness(t, nil)
+	files := map[string]string{
+		"a.yaml": "# top\nb: 3.10 # why\na: 1\n",
+		"a.toml": "# top\nb = 3.10 # why\na = 0x1F\n",
+		"a.json": "{\"b\": 3.10,   \"a\": 1}\n",
+	}
+	for file, text := range files {
+		for _, option := range []string{"-S", "-c", "--tab", "-a", "-s", "--stream", "--raw-output0", "-R"} {
+			fits := file == "a.json" && option != "--raw-output0" && option != "-R"
+			if !fits {
+				h.write(file, text)
+				h.exec("", "yq", "-i", option, ".", file).refused(t, option+" "+file, "COMMAND_OPERAND_INVALID")
+				if got := h.disk(file); got != text {
+					t.Errorf("%s left %s as %q", option, file, got)
+				}
+			}
+			if file != "a.yaml" || option == "-S" || option == "-s" || option == "--stream" || option == "-R" {
+				continue
+			}
+			// With -y the file is edited where it stands.
+			h.exec("", "yq", "-i", option, "-y", ".b = 4", file).expect(t, option+" -y", "", 0)
 		}
-		if got == printed.stdout {
-			continue
+		// These only name values, so the edit is the ordinary one.
+		for _, options := range [][]string{{"--arg", "v", "1"}, {"--argjson", "v", "1"}, {"--indent", "2", "--arg", "v", "1"}} {
+			h.write(file, text)
+			h.exec("", append(append([]string{"yq", "-i"}, options...), ".b = 4", file)...).expect(t, strings.Join(options, " "), "", 0)
+			if got, want := h.disk(file), strings.Replace(text, "3.10", "4", 1); got != want {
+				t.Errorf("%v left %s as %q, want %q", options, file, got, want)
+			}
 		}
-		inFile := h.exec("", "yq", "-c", ".", "a.yaml")
-		h.write("printed.yaml", printed.stdout)
-		if inPrint := h.exec("", "yq", "-c", ".", "printed.yaml"); inFile.stdout != inPrint.stdout {
-			t.Errorf("%v in place %q\nprints %q", options, got, printed.stdout)
+	}
+	for file, text := range map[string]string{
+		"twice.json": "{\"a\": 1, \"a\": 2}\n", "a.toml": files["a.toml"],
+	} {
+		for _, option := range []string{"-S", "-c", "--tab", "-a", "-s", "--stream", "-y", "-Y"} {
+			if file == "a.toml" && option != "-y" && option != "-Y" {
+				continue
+			}
+			h.write(file, text)
+			h.exec("", "yq", "-i", option, ".", file).refused(t, option+" "+file, "JQ_EDIT_LOSSY")
+			if got := h.disk(file); got != text {
+				t.Errorf("%s left %s as %q", option, file, got)
+			}
 		}
+	}
+	// One document does not become several.
+	h.write("a.json", files["a.json"])
+	h.exec("", "yq", "-i", "-c", ".a, .b", "a.json").refused(t, "two results", "JQ_EDIT_RESULT_COUNT")
+	// -y converts a file whose values are all it holds.
+	h.write("plain.toml", "b = 0x1F\n[t]\na = \"x\"\n")
+	h.exec("", "yq", "-i", "-y", ".", "plain.toml").expect(t, "-y on TOML", "", 0)
+	if got := h.exec("", "yq", "-c", ".", "plain.toml"); !strings.Contains(h.disk("plain.toml"), "b: 31") {
+		t.Errorf("-y wrote %q, read as %q", h.disk("plain.toml"), got.stdout)
+	}
+}
+
+// -S orders the keys of YAML output too, and in place the lines move with
+// their comments.
+func TestPythonYqSortsYAMLKeys(t *testing.T) {
+	const text = "b: 1 # one\na: 2 # two\n"
+	h := newHarness(t, map[string]string{"s.yaml": text})
+	h.exec("", "yq", "-S", "-y", ".", "s.yaml").expect(t, "yq -S -y", "a: 2\nb: 1\n", 0)
+	h.exec("", "yq", "-i", "-S", "-y", ".", "s.yaml").expect(t, "yq -i -S -y", "", 0)
+	if got, want := h.disk("s.yaml"), "a: 2 # two\nb: 1 # one\n"; got != want {
+		t.Errorf("s.yaml = %q, want %q", got, want)
 	}
 }
 
