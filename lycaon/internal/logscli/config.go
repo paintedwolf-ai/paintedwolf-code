@@ -3,6 +3,7 @@ package logscli
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
@@ -19,7 +20,7 @@ With no arguments, prints all settings. Config lives at %s/logview.yaml.
 edit opens it in $EDITOR: a program with optional arguments, such as "code --wait".`, prog, configdir.Label())
 }
 
-func runConfig(prog string, f flags, cfg logview.Config) error {
+func runConfig(out io.Writer, prog string, f flags, cfg logview.Config) error {
 	args := f.pos
 	if len(args) == 0 {
 		for _, k := range logview.ConfigKeys() {
@@ -27,7 +28,9 @@ func runConfig(prog string, f flags, cfg logview.Config) error {
 			if err != nil {
 				return err
 			}
-			_, _ = fmt.Fprintf(os.Stdout, "%-14s %s\n", k, v)
+			if _, err := fmt.Fprintf(out, "%-14s %s\n", k, v); err != nil {
+				return err
+			}
 		}
 		return nil
 	}
@@ -38,8 +41,8 @@ func runConfig(prog string, f flags, cfg logview.Config) error {
 		if err != nil {
 			return err
 		}
-		_, _ = fmt.Fprintln(os.Stdout, p)
-		return nil
+		_, err = fmt.Fprintln(out, p)
+		return err
 	case "get":
 		if len(args) < 2 {
 			return fmt.Errorf("usage: %s config get KEY", prog)
@@ -48,8 +51,8 @@ func runConfig(prog string, f flags, cfg logview.Config) error {
 		if err != nil {
 			return err
 		}
-		_, _ = fmt.Fprintln(os.Stdout, v)
-		return nil
+		_, err = fmt.Fprintln(out, v)
+		return err
 	case "set":
 		if len(args) < 3 {
 			return fmt.Errorf("usage: %s config set KEY VALUE", prog)
@@ -60,8 +63,8 @@ func runConfig(prog string, f flags, cfg logview.Config) error {
 		if err := cfg.Save(); err != nil {
 			return err
 		}
-		_, _ = fmt.Fprintf(os.Stdout, "set %s = %s\n", args[1], args[2])
-		return nil
+		_, err := fmt.Fprintf(out, "set %s = %s\n", args[1], args[2])
+		return err
 	case "edit":
 		return editConfig(cfg)
 	default:
