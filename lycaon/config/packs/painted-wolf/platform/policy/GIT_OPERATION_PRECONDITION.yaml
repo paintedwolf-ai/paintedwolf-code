@@ -3,17 +3,33 @@ id: GIT_OPERATION_PRECONDITION
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.git_addressed_session_required, paintedwolf.git_ignored_files_in_the_way, paintedwolf.git_linked_storage_missing, paintedwolf.git_marks_of_another_bisect, paintedwolf.git_storage_link_not_followed, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.rejection_reason]
+requires_facts: [paintedwolf.git_addressed_session_required, paintedwolf.git_ignored_files_in_the_way, paintedwolf.git_linked_storage_missing, paintedwolf.git_marks_of_another_bisect, paintedwolf.git_storage_link_not_followed, paintedwolf.path, paintedwolf.reason_cause, paintedwolf.rejection_code, paintedwolf.rejection_reason]
 when: paintedwolf.rejection_code == "GIT_OPERATION_PRECONDITION"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:git_operation_precondition
 message: Git operation precondition failed
 what: '{% if paintedwolf.git_addressed_session_required %}This Git operation requires the user-addressed session.{% else %}{% if paintedwolf.git_ignored_files_in_the_way %}This would replace files that only this folder holds. Nothing was changed.{% else %}{% if paintedwolf.git_linked_storage_missing %}This repository’s Git storage links to another Git directory that is missing or not a Git directory, so nothing was done.{% else %}{% if paintedwolf.git_storage_link_not_followed %}This repository’s Git storage contains a link that is not followed, so nothing was done. The cause names the link, then any parts that would have to link to the same Git directory as it does.{% else %}{% if paintedwolf.git_marks_of_another_bisect %}This checkout holds marks of a bisect that was not started here. A new bisect would overwrite them, so nothing was done.{% else %}The repository does not satisfy this Git operation’s preconditions.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}'
-cause: '{% if paintedwolf.git_ignored_files_in_the_way %}In the way: {{ paintedwolf.path }}{% else %}{{ paintedwolf.rejection_reason }}{% if paintedwolf.path %} — {{ paintedwolf.path }}{% endif %}{% endif %}'
+cause: '{% if paintedwolf.git_ignored_files_in_the_way %}In the way: {{ paintedwolf.path }}{% else %}{% if paintedwolf.reason_cause %}{{ paintedwolf.reason_cause }}{% else %}{{ paintedwolf.rejection_reason }}{% endif %}{% if paintedwolf.path %} — {{ paintedwolf.path }}{% endif %}{% endif %}'
 why: '{% if paintedwolf.git_ignored_files_in_the_way %}Git ignores these files, so no commit holds their content.{% else %}Repository state and reviewed file contents must still match before Git changes them.{% endif %}'
 fix: '{% if paintedwolf.git_addressed_session_required %}Return the required repository operation to the coordinator with the worker’s actual results. Do not perform the operation through another tool or alter the worker’s branch ownership.{% else %}{% if paintedwolf.git_ignored_files_in_the_way %}Compare each one with the version Git would write. To go on, move it to a new name that Git ignores as well, which `git check-ignore` shows, run the command again, and carry over what the project still needs.{% else %}{% if paintedwolf.git_linked_storage_missing %}Leave the storage as it is and report that the linked Git directory is missing. Files can still be read and edited here. Restore or mount the source repository, or use a checkout made with `git worktree add`.{% else %}{% if paintedwolf.git_storage_link_not_followed %}Leave the storage as it is and report the paths. Files can still be read and edited here. If the link leads to another repository, a checkout made there with `git worktree add` shares its branches without such links, and Git works in it.{% else %}{% if paintedwolf.git_marks_of_another_bisect %}Bisect in a checkout made with `git worktree add`, which has marks of its own. Or clear these marks with `git bisect reset` and start again, if no other bisect needs them any more.{% else %}Inspect the repository status and reported details, resolve the named condition within the task’s authority, and make a fresh request.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}'
 instead: Keep the current repository state until the precondition is resolved.
+x-paintedwolf-reasons:
+  fact: paintedwolf.rejection_reason
+  values: [addressed_session_required, ignored_files_in_the_way, linked_storage_missing, marks_of_another_bisect, repository_changed_during_review, storage_link_not_followed]
+  words:
+    addressed_session_required:
+      cause: This Git operation can only run in the coordinator's session.
+    ignored_files_in_the_way:
+      cause: Ignored files in the working tree would be overwritten.
+    linked_storage_missing:
+      cause: The linked Git directory is missing or not a valid Git directory.
+    marks_of_another_bisect:
+      cause: Marks from another bisect session are present in this checkout.
+    repository_changed_during_review:
+      cause: The repository changed between review and execution.
+    storage_link_not_followed:
+      cause: A symbolic link in the Git storage is not followed.
 x-paintedwolf-scenarios:
   - id: stale
     vars:
