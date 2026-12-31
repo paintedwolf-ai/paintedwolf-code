@@ -332,6 +332,14 @@ export function createAppStore(
       if (applied) trimWorkerTranscripts(childSessionId);
       return applied;
     },
+    resetOlderWorkerTranscriptPages(childSessionId) {
+      setState((draft) => {
+        const entry = draft.workerTranscripts[childSessionId];
+        if (!entry) return;
+        entry.window = resetOlderPages(entry.window);
+        entry.rows = materializeTranscriptWindow(entry.window);
+      });
+    },
     retainWorkerTranscript(childSessionId) {
       return workerRetention.retain(childSessionId);
     },
