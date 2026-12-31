@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -66,6 +67,85 @@ func TestConcurrentEvaluationsKeepRulesSessionAndSnapshotTogether(t *testing.T) 
 	}
 	if byRule["publisher.a/READ"] == nil || byRule["none"] == nil {
 		t.Fatalf("concurrent decisions = %#v, want publisher.a/READ and none", byRule)
+	}
+	traceByRule := map[string]TraceOutcome{}
+	for _, result := range []*PipelineResult{first, second} {
+		for _, entry := range result.Trace.Entries {
+			traceByRule[entry.Rule] = entry.Outcome
+		}
+	}
+	if traceByRule["publisher.a/READ"] != TraceFired || traceByRule["publisher.b/READ"] != TracePassed {
+		t.Fatalf("concurrent trace outcomes = %#v, want publisher.a/READ fired and publisher.b/READ passed", traceByRule)
+	}
+}
+
+func TestSameCodeRejectRunDistinguishesDifferentDocumentRules(t *testing.T) {
+	ruleA := &Rule{ID: "DOC_RULE_A", Namespace: "acme", Kind: KindPolicy, Anchor: AnchorToolPreInvoke, Effect: oarcore.EffectBlock, Enforcement: "enforce", When: `tool == "edit"`}
+	ruleB := &Rule{ID: "DOC_RULE_B", Namespace: "acme", Kind: KindPolicy, Anchor: AnchorToolPreInvoke, Effect: oarcore.EffectBlock, Enforcement: "enforce", When: `tool == "write"`}
+	loader, err := NewLoader("")
+	testutil.FailErr(t, "create loader", err)
+	store := NewCounterStore()
+	pipeline := NewGuardPipeline(NewRuleSet([]*Rule{ruleA, ruleB}), loader, store)
+	pipeline.EnableAnchor(AnchorToolPreInvoke)
+
+	gc1 := NewGuardContext()
+	gc1.Session.SessionID = "sess-run"
+	gc1.Invocation.Tool = "edit"
+	res1, err := pipeline.EvaluateBlock(t.Context(), AnchorToolPreInvoke, gc1)
+	testutil.FailErr(t, "first block", err)
+	if res1.Decision == nil || res1.Decision.Rule != "acme/DOC_RULE_A" {
+		t.Fatalf("first decision = %+v, want acme/DOC_RULE_A", res1.Decision)
+	}
+
+	gc2 := NewGuardContext()
+	gc2.Session.SessionID = "sess-run"
+	gc2.Invocation.Tool = "write"
+	res2, err := pipeline.EvaluateBlock(t.Context(), AnchorToolPreInvoke, gc2)
+	testutil.FailErr(t, "second block", err)
+	if res2.Decision == nil || res2.Decision.Rule != "acme/DOC_RULE_B" {
+		t.Fatalf("second decision = %+v, want acme/DOC_RULE_B", res2.Decision)
+	}
+
+	probe := NewGuardContext()
+	probe.Session.SessionID = "sess-run"
+	store.applyRunCounts(probe, AnchorToolPreInvoke)
+	if probe.Counters.SameCodeRejectRun != 1 {
+		t.Fatalf("SameCodeRejectRun after two different document rules = %d, want 1", probe.Counters.SameCodeRejectRun)
+	}
+}
+
+func TestRuleReadsOtherRuleCounterFromBeforeOccurrence(t *testing.T) {
+	first := &Rule{
+		ID: "A_COUNT", Namespace: "acme", Kind: KindPolicy, Anchor: AnchorToolPreInvoke,
+		Effect: oarcore.EffectWarn, Enforcement: "enforce", When: `tool == "read"`,
+		OnFire: []OnFireAction{OnFireIncrementCounter},
+	}
+	second := &Rule{
+		ID: "B_ESCALATE", Namespace: "acme", Kind: KindPolicy, Anchor: AnchorToolPreInvoke,
+		Effect: oarcore.EffectBlock, Enforcement: "enforce",
+		When: `fire_count_of("A_COUNT") >= 1`,
+	}
+	loader, err := NewLoader("")
+	testutil.FailErr(t, "create loader", err)
+	pipeline := NewGuardPipeline(NewRuleSet([]*Rule{first, second}), loader, NewCounterStore())
+	pipeline.EnableAnchor(AnchorToolPreInvoke)
+
+	gc1 := NewGuardContext()
+	gc1.Session.SessionID = "sess-snap"
+	gc1.Invocation.Tool = "read"
+	res1, err := pipeline.EvaluateBlock(t.Context(), AnchorToolPreInvoke, gc1)
+	testutil.FailErr(t, "occurrence 1", err)
+	if res1.Decision == nil || res1.Decision.Rule != "acme/A_COUNT" || res1.Decision.Effect != oarcore.EffectWarn {
+		t.Fatalf("occurrence 1 decision = %+v, want warn from acme/A_COUNT (B must read pre-occurrence snapshot)", res1.Decision)
+	}
+
+	gc2 := NewGuardContext()
+	gc2.Session.SessionID = "sess-snap"
+	gc2.Invocation.Tool = "read"
+	res2, err := pipeline.EvaluateBlock(t.Context(), AnchorToolPreInvoke, gc2)
+	testutil.FailErr(t, "occurrence 2", err)
+	if res2.Decision == nil || res2.Decision.Rule != "acme/B_ESCALATE" || res2.Decision.Effect != oarcore.EffectBlock {
+		t.Fatalf("occurrence 2 decision = %+v, want block from acme/B_ESCALATE", res2.Decision)
 	}
 }
 
@@ -193,5 +273,39 @@ func TestOccurrenceActivationCacheReflectsLazyProvidersAndCounters(t *testing.T)
 		if hit == nil || len(hit.Vectors) != 1 || !hit.Vectors[0].Recomposes || hit.Vectors[0].Decision != expected {
 			t.Fatalf("rule %s observed facts disagree with the decision: %+v", rule.ID, hit)
 		}
+	}
+}
+
+func TestBlockRunKeyGroupsRegisteredCodeAndCountsSameDocumentRule(t *testing.T) {
+	counters := NewCounterStore()
+	gc := NewGuardContext()
+	gc.Session.SessionID = "sess-run-key"
+	gc.Invocation.Tool = "read"
+
+	// Same document rule twice counts twice.
+	docRuleA := &Decision{Rule: "DOC_RULE_A", Effect: oarcore.EffectBlock}
+	counters.recordOccurrence(gc, AnchorToolPreInvoke, docRuleA)
+	counters.recordOccurrence(gc, AnchorToolPreInvoke, docRuleA)
+	counters.applyRunCounts(gc, AnchorToolPreInvoke)
+	if got := gc.Counters.SameCodeRejectRun; got != 2 {
+		t.Fatalf("same document rule twice: SameCodeRejectRun = %d, want 2", got)
+	}
+
+	// Different document rule resets the streak to 1.
+	docRuleB := &Decision{Rule: "DOC_RULE_B", Effect: oarcore.EffectBlock}
+	counters.recordOccurrence(gc, AnchorToolPreInvoke, docRuleB)
+	counters.applyRunCounts(gc, AnchorToolPreInvoke)
+	if got := gc.Counters.SameCodeRejectRun; got != 1 {
+		t.Fatalf("different document rule: SameCodeRejectRun = %d, want 1", got)
+	}
+
+	// Two different rules with the same registered code (other than ApprovalRuleDenied) count together.
+	regA := &Decision{Rule: "REG_A", Code: policycode.CommandEffectNotAllowed, Effect: oarcore.EffectBlock}
+	regB := &Decision{Rule: "REG_B", Code: policycode.CommandEffectNotAllowed, Effect: oarcore.EffectBlock}
+	counters.recordOccurrence(gc, AnchorToolPreInvoke, regA)
+	counters.recordOccurrence(gc, AnchorToolPreInvoke, regB)
+	counters.applyRunCounts(gc, AnchorToolPreInvoke)
+	if got := gc.Counters.SameCodeRejectRun; got != 2 {
+		t.Fatalf("two rules sharing registered code: SameCodeRejectRun = %d, want 2", got)
 	}
 }

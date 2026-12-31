@@ -72,17 +72,34 @@ func TestOnlyTheDeclaredMethodDecidesEachPredicate(t *testing.T) {
 	if len(verificationPredicates) == 0 {
 		t.Fatal("no registered verification predicates")
 	}
+	wantMethod := map[VerificationPredicateKind]VerificationMethod{
+		VerificationPredicatePageCount:  VerificationMethodStructuralPDF,
+		VerificationPredicateTransition: VerificationMethodBrowserTransition,
+		VerificationPredicateSuite:      VerificationMethodTestSuite,
+		VerificationPredicateExitStatus: VerificationMethodChildExit,
+	}
+	if len(wantMethod) != len(verificationPredicates) {
+		t.Fatalf("registered predicates = %d, expected table = %d", len(verificationPredicates), len(wantMethod))
+	}
 	nondeciding := []VerificationMethod{VerificationMethodManualInspection, "undeclared"}
 	methods := slices.Clone(nondeciding)
 	for kind, rule := range verificationPredicates {
+		expected, ok := wantMethod[kind]
+		if !ok {
+			t.Fatalf("unexpected registered predicate %q", kind)
+		}
+		if rule.method != expected {
+			t.Fatalf("predicate %q registered method %q, want %q", kind, rule.method, expected)
+		}
 		if rule.method == "" || rule.unmeasured == "" || rule.measured == nil || slices.Contains(nondeciding, rule.method) {
 			t.Fatalf("predicate %q lacks a deciding adapter or measurement contract", kind)
 		}
-		if !slices.Contains(methods, rule.method) {
-			methods = append(methods, rule.method)
+		if !slices.Contains(methods, expected) {
+			methods = append(methods, expected)
 		}
 	}
 	for kind, predicate := range verificationPredicates {
+		expectedMethod := wantMethod[kind]
 		o := VerificationObjective{SessionID: "session", TurnID: "turn", ItemID: "p1",
 			Artifact:  VerificationArtifact{Kind: VerificationArtifactSourceTree, Identity: "root", Version: "rev"},
 			Predicate: VerificationPredicate{Kind: kind, Selector: "check", Expected: "0"}}
@@ -106,18 +123,18 @@ func TestOnlyTheDeclaredMethodDecidesEachPredicate(t *testing.T) {
 		for _, method := range methods {
 			observed := VerificationObservation{ReceiptID: "r", Objective: o, Method: method, Selector: o.Predicate.Selector,
 				Executed: true, Count: 2, Observed: o.Predicate.Expected}
-			if method == VerificationMethodChildExit && predicate.method != VerificationMethodChildExit {
+			if method == VerificationMethodChildExit && expectedMethod != VerificationMethodChildExit {
 				observed.Observed = "0"
 			}
 			got := o.Evaluate(o.Artifact, observed).Status
 			want := api.VerificationDecisionUnverified
-			if method == predicate.method {
+			if method == expectedMethod {
 				want = api.VerificationDecisionVerified
 			}
 			if got != want {
 				t.Errorf("%s observed by %s: %s, want %s", kind, method, got, want)
 			}
-			if method == predicate.method {
+			if method == expectedMethod {
 				checkReceiptScopeAndContradictions(t, o, observed)
 				observed.Count, observed.Observed = 0, ""
 				if d := o.Evaluate(o.Artifact, observed); d.Status != api.VerificationDecisionUnverified || d.Reason != predicate.unmeasured {

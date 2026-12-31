@@ -143,7 +143,7 @@ func TestScanDeltaNoticeSeparatesAttributedAndLedgerOnlyGroups(t *testing.T) {
 		FixedByEdits:      []api.SecurityFinding{findingC},
 		Cleared:           []api.SecurityFinding{findingD},
 	})
-	for _, want := range []string{
+	ordered := []string{
 		"Introduced by recent edits (1):",
 		"rule-a",
 		"Newly recorded (1):",
@@ -152,16 +152,17 @@ func TestScanDeltaNoticeSeparatesAttributedAndLedgerOnlyGroups(t *testing.T) {
 		"rule-c",
 		"No longer reported (1):",
 		"rule-d",
-	} {
-		if !strings.Contains(got, want) {
-			t.Fatalf("mixed scan delta notice missing %q:\n%s", want, got)
+	}
+	prev := -1
+	for _, token := range ordered {
+		idx := strings.Index(got, token)
+		if idx < 0 {
+			t.Fatalf("mixed scan delta notice missing %q:\n%s", token, got)
 		}
-	}
-	if strings.Index(got, "rule-a") > strings.Index(got, "Newly recorded (1):") {
-		t.Fatalf("rule-a must appear under Introduced by recent edits, got:\n%s", got)
-	}
-	if strings.Index(got, "rule-b") < strings.Index(got, "Newly recorded (1):") {
-		t.Fatalf("rule-b must appear under Newly recorded, got:\n%s", got)
+		if idx <= prev {
+			t.Fatalf("mixed scan delta notice out of order for %q (idx=%d <= prev=%d):\n%s", token, idx, prev, got)
+		}
+		prev = idx
 	}
 }
 

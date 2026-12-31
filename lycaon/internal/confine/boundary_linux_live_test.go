@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -156,6 +157,8 @@ func runLinuxProbe(mode string) int {
 		return longcwdProbe()
 	case "interrupted":
 		return interruptedProbe()
+	case "waits":
+		return waitsProbe()
 	case "families":
 		return familiesProbe()
 	case "iouring":
@@ -923,26 +926,66 @@ func interruptedProbe() int {
 		return unix.Connect(fd, &unix.SockaddrUnix{Name: "/run/pw-interrupted-probe.sock"})
 	}
 	var wg sync.WaitGroup
+	var failed atomic.Bool
 	for worker := 0; worker < 4; worker++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for i := 0; i < 300; i++ {
 				_ = refusedConnect()
+				if err := changeNames(filepath.Join(os.Getenv(linuxProbePathsEnv), strconv.Itoa(worker))); err != nil {
+					fmt.Println("interrupted change:", err)
+					failed.Store(true)
+					return
+				}
 			}
 		}()
 	}
 	wg.Wait()
 	close(stop)
+	if failed.Load() {
+		return 3
+	}
 	fmt.Println("after interruptions:", errnoName(refusedConnect()))
 	return 0
 }
 
-// A notified call interrupted while it waits must not end supervision: later
-// calls are still decided rather than failing with ENOSYS.
+// changeNames makes, links, moves, and removes names under dir. Each call works
+// once only, so one that ran twice reports its name as existing or missing.
+func changeNames(dir string) error {
+	file, linked, moved := filepath.Join(dir, "file"), filepath.Join(dir, "linked"), filepath.Join(dir, "moved")
+	if err := unix.Mkdir(dir, 0o700); err != nil {
+		return fmt.Errorf("mkdir: %w", err)
+	}
+	fd, err := unix.Open(file, unix.O_CREAT|unix.O_EXCL|unix.O_WRONLY|unix.O_CLOEXEC, 0o600)
+	if err != nil {
+		return fmt.Errorf("exclusive create: %w", err)
+	}
+	_ = unix.Close(fd)
+	for _, change := range []struct {
+		name string
+		run  func() error
+	}{
+		{"link", func() error { return unix.Link(file, linked) }},
+		{"rename", func() error { return unix.Rename(file, moved) }},
+		{"unlink", func() error { return unix.Unlink(moved) }},
+		{"unlink the link", func() error { return unix.Unlink(linked) }},
+		{"rmdir", func() error { return unix.Rmdir(dir) }},
+	} {
+		if err := change.run(); err != nil {
+			return fmt.Errorf("%s: %w", change.name, err)
+		}
+	}
+	return nil
+}
+
+// A signal that reaches a notified call while it waits must not end supervision
+// or run the call twice: later calls are still decided rather than failing with
+// ENOSYS, and a removed or created name is not answered as missing or existing.
 func TestLinuxSupervisorSurvivesInterruptedNotifications(t *testing.T) {
 	self := requireLinuxSandbox(t)
-	status, out := linuxConfinedRun(t, self, denyConfinement(t.TempDir()), probeEnv("interrupted"), self, probeTestFlag)
+	dir := t.TempDir()
+	status, out := linuxConfinedRun(t, self, denyConfinement(dir), append(probeEnv("interrupted"), linuxProbePathsEnv+"="+dir), self, probeTestFlag)
 	if status.ExitStatus() != 0 || !strings.Contains(out, "after interruptions: EACCES") {
 		t.Fatalf("interrupted probe: exit %d: %s", status.ExitStatus(), out)
 	}

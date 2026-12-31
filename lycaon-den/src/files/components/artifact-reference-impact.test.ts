@@ -53,10 +53,16 @@ describe("artifact reference impact", () => {
     );
   });
 
-  it("always warns that the reference survives the delete", () => {
+  it("always warns that deletion is permanent and surviving references read as deleted, with and without references", () => {
     // Deleting removes bytes, never the id.
-    expect(deleteConfirmBody(item([{ kind: "project_cover", count: 1 }]))).toContain(
-      "the project cover",
-    );
+    const withRefs = deleteConfirmBody(item([{ kind: "project_cover", count: 1 }]));
+    expect(withRefs).toContain("the project cover");
+    expect(withRefs).toContain("removed for good");
+    expect(withRefs).toContain("keeps its reference and will read as deleted");
+
+    const withoutRefs = deleteConfirmBody(item([]));
+    expect(withoutRefs).not.toContain("Used by");
+    expect(withoutRefs).toContain("removed for good");
+    expect(withoutRefs).toContain("keeps its reference and will read as deleted");
   });
 });

@@ -17,6 +17,8 @@ export type OpenItemWindowArgs =
       projectId: string;
       rootId: string;
       path: string;
+      /** A file outside the project is opened by its ID. */
+      fileId?: string;
       worktreeId?: string;
       branchId?: string;
       title: string;
@@ -67,6 +69,8 @@ export type FileTabWindowDragEvent = {
   projectId: string;
   rootId: string;
   path: string;
+  /** A file outside the project is opened by its ID. */
+  fileId?: string;
   worktreeId?: string;
   branchId?: string;
   title: string;
@@ -87,6 +91,8 @@ export type ItemWindowView = {
   sessionId?: string;
   rootId?: string;
   path?: string;
+  /** A file outside the project is opened by its ID. */
+  fileId?: string;
   worktreeId?: string;
   branchId?: string;
   stageId?: string;
@@ -131,6 +137,7 @@ export async function openItemWindow(
     sessionId: args.kind === "session" ? args.sessionId : null,
     rootId: args.kind === "file" ? args.rootId : null,
     path: args.kind === "file" ? args.path : null,
+    fileId: args.kind === "file" ? (args.fileId ?? null) : null,
     worktreeId: args.kind === "file" ? (args.worktreeId ?? null) : null,
     branchId: args.kind === "file" ? (args.branchId ?? null) : null,
     stageId: args.kind === "context" ? args.stageId : null,
@@ -150,6 +157,7 @@ export async function beginFileItemWindowDrag(
     projectId: args.projectId,
     rootId: args.rootId,
     path: args.path,
+    fileId: args.fileId ?? null,
     worktreeId: args.worktreeId ?? null,
     branchId: args.branchId ?? null,
     title: args.title,
@@ -175,6 +183,7 @@ export async function beginFileTabTransfer(args: Omit<Extract<OpenItemWindowArgs
     projectId: args.projectId,
     rootId: args.rootId,
     path: args.path,
+    fileId: args.fileId ?? null,
     worktreeId: args.worktreeId ?? null,
     branchId: args.branchId ?? null,
     title: args.title,

@@ -3,6 +3,8 @@ package webresearch
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -118,20 +120,33 @@ func TestFrontierStrongFloor(t *testing.T) {
 }
 
 func TestFrontierPlateauAfterZeroGainRound(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(srv.Close)
+
+	discovery := NewDiscovery(newTestCrawler())
+	d := &directDiscoverer{discovery: discovery}
+	scorer := newQueryScorer("widget guide", nil, false, CurrentPeriod())
+
 	fr := newFrontier(10, maxHitsPerHost)
 	for i := 0; i < frontierStrongFloor(10); i++ {
 		fr.hits = append(fr.hits, WebHit{URL: "https://a.example/p" + string(rune('a'+i)), Snippet: "real content"})
 	}
-	before := fr.strongHits()
-	if before < frontierStrongFloor(10) {
-		t.Fatalf("strong hits = %d", before)
+	if fr.strongHits() < frontierStrongFloor(10) {
+		t.Fatalf("strong hits = %d", fr.strongHits())
 	}
-	// Simulate a frontier round that verified nothing new.
-	if after := fr.strongHits(); after >= frontierStrongFloor(fr.maxResults) && after == before {
-		fr.plateau = true
+	fr.admit(indexCandidate{
+		URL:    srv.URL + "/missing-widget-guide",
+		Title:  "Widget guide",
+		Source: sourceProviderSeed,
+	})
+	if fr.plateauReached() {
+		t.Fatal("plateau reached before zero-gain round")
 	}
+	fr.round(t.Context(), d, scorer, false)
 	if !fr.plateauReached() {
-		t.Fatal("want plateau after zero-gain round at floor")
+		t.Fatal("want plateau after real zero-gain round at floor")
 	}
 }
 

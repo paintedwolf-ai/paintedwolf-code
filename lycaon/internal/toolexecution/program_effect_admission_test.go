@@ -232,6 +232,11 @@ func TestProgramModeReachSeparatesReadOnlyTarListingFromExtractionAndGitConfig(t
 			CommandEffects: readOnly,
 		},
 		sandbox.ToolProfile{
+			ID:             "session_records_only",
+			CommandEffects: readOnly,
+			Records:        []recordrelations.Kind{recordrelations.SessionKind},
+		},
+		sandbox.ToolProfile{
 			ID:             "no_records",
 			Records:        []recordrelations.Kind{},
 			CommandEffects: readOnly,
@@ -258,13 +263,28 @@ func TestProgramModeReachSeparatesReadOnlyTarListingFromExtractionAndGitConfig(t
 		t.Fatal("git_without_config must allow generic git/git status while denying git config")
 	}
 
-	// Unbinding record relations on a ProgramTable fails closed on RecordRelation
-	// even while sqlite3 is offered.
-	table, err := executor.Metadata.ProgramTable(t.Context(), platform.ToolFilter{ProfileID: "explore_readonly"})
+	// The real policy boundary offers the relations the profile may read and no
+	// other kind; a table without record relations offers none.
+	roTable, err := executor.Metadata.ProgramTable(t.Context(), platform.ToolFilter{ProfileID: "explore_readonly"})
 	testutil.FailErr(t, "ProgramTable explore_readonly", err)
-	unbound := toolreach.Offered([]string{"command"}).WithProgramTable(table.WithRecordRelations(nil))
+	roReach := toolreach.Offered([]string{"command"}).WithProgramTable(roTable)
+	if !roReach.ProgramMode("sqlite3", "query") || !roReach.RecordRelation("messages", "", nil) {
+		t.Fatal("real composed explore_readonly policy must offer messages record relation")
+	}
+
+	restrictedTable, err := executor.Metadata.ProgramTable(t.Context(), platform.ToolFilter{ProfileID: "session_records_only"})
+	testutil.FailErr(t, "ProgramTable session_records_only", err)
+	restrictedReach := toolreach.Offered([]string{"command"}).WithProgramTable(restrictedTable)
+	if !restrictedReach.RecordRelation("messages", "", nil) {
+		t.Fatal("session_records_only must allow session-kind relation messages")
+	}
+	if restrictedReach.RecordRelation("scan_findings", "r1", map[string]bool{"r1": true}) {
+		t.Fatal("session_records_only must refuse root-kind relation scan_findings")
+	}
+
+	unbound := toolreach.Offered([]string{"command"}).WithProgramTable(roTable.WithRecordRelations(nil))
 	if !unbound.ProgramMode("sqlite3", "query") || unbound.RecordRelation("messages", "", nil) {
-		t.Fatal("unbound records authority must fail closed even when sqlite3 query is offered")
+		t.Fatal("a table without record relations must fail closed even when sqlite3 query is offered")
 	}
 
 	// A profile without record kinds yields a ProgramTable without records even

@@ -60,7 +60,7 @@ A completed turn newer than the person's `seen_at` stamp is unread. Each attenti
 
 ## Session recovery (rewind)
 
-Rewind removes a visible human prompt and everything after it, reversing the source contributions from that suffix. The host owns it so the agent cannot erase its own transcript or evidence. Only a turn opener is a boundary; a `user_continuation` stays inside its turn. Source attribution keeps permanent turn identities after removal, so a later prompt cannot inherit discarded work.
+Rewind removes a visible human prompt and everything after it, reversing the source contributions from that suffix. The host owns it so the agent cannot erase its own transcript or evidence. Only a turn opener is a boundary; a `user_continuation` stays inside its turn. Source attribution keeps permanent turn identities after removal, so a later prompt cannot inherit discarded work. A worker landing made in the removed turns stays on record, marked undone, and no reader counts it as current.
 
 ### Preview and conflicts
 

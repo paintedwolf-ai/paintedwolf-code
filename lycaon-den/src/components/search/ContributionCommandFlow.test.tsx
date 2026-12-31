@@ -166,6 +166,57 @@ describe("ContributionCommandFlow", () => {
     expect(invokeProjectCommand).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { selected: ["a", "b"], needsReason: true },
+    { selected: ["b", "a"], needsReason: false },
+    { selected: ["a"], needsReason: false },
+  ])("collects conditional answers for an exact ordered selection of $selected", async ({ selected, needsReason }) => {
+    const command: ContributionCommand = {
+      ...inputCommand(),
+      invocation: "session",
+      input: [],
+      result_treatment: "discard",
+      interaction: {
+        steps: [
+          {
+            id: "teams", title: "Teams", kind: "choice", multiple: true, required: true,
+            values: [{ id: "a", label: "Alpha" }, { id: "b", label: "Beta" }],
+          },
+          { id: "reason", title: "Reason", kind: "string", required: true, if: { step: "teams", is: ["a", "b"] } },
+        ],
+      },
+    };
+    seedContributionFrameForTest(frame(command));
+    const invokeSessionCommand = vi.fn(async () => ({ status: "completed" as const, frame_revision: "frame-1" }));
+    render(() => <ContributionCommandFlow
+      command={command}
+      deps={{ client: stubClient({ invokeSessionCommand }), projectId: "p1", sessionId: "s1" }}
+      onBack={vi.fn()} onClose={vi.fn()}
+    />);
+    const advance = () => {
+      fireEvent.click(assertNamedControl(screen.getByTestId("contribution-command-step-primary"), "button"));
+      flush();
+    };
+    for (const id of selected) {
+      fireEvent.click(screen.getByRole("checkbox", { name: id === "a" ? "Alpha" : "Beta" }));
+      flush();
+    }
+    advance();
+    if (needsReason) {
+      expect(invokeSessionCommand).not.toHaveBeenCalled();
+      const reason = screen.getByRole("textbox");
+      advance();
+      expect(invokeSessionCommand).not.toHaveBeenCalled();
+      fireEvent.input(reason, { target: { value: "Joint review" } });
+      flush();
+      advance();
+    }
+    await waitFor(() => expect(invokeSessionCommand).toHaveBeenCalledOnce());
+    expect(invokeSessionCommand).toHaveBeenCalledWith("s1", command.id, expect.objectContaining({
+      args: needsReason ? { teams: selected, reason: "Joint review" } : { teams: selected },
+    }));
+  });
+
   it("loads a dynamic picker explicitly, preserves it on Back, and requires confirmation", async () => {
     const command: ContributionCommand = {
       ...inputCommand(),
@@ -228,6 +279,103 @@ describe("ContributionCommandFlow", () => {
       expect.objectContaining({ args: { repository: "repo-1", confirm: true } }),
     );
     expect(resolveContributionChoices).toHaveBeenCalledOnce();
+  });
+
+  it("asks for choices with the answers before the question only", async () => {
+    const command: ContributionCommand = {
+      ...inputCommand(),
+      input: [],
+      interaction: {
+        steps: [
+          { id: "organization", title: "Organization", kind: "string", required: true },
+          {
+            id: "repository", title: "Repository", kind: "choice", required: true,
+            source: { requirement: "acme/issues:tracker", tool: "list", inputs: { organization: "organization" } },
+          },
+          { id: "note", title: "Note", kind: "string", required: false },
+        ],
+      },
+    };
+    seedContributionFrameForTest(frame(command));
+    const resolveContributionChoices = vi.fn(async () => ({
+      frame_revision: "frame-1", provider: "tracker", choices: [{ id: "repo-1", label: "Repository one" }],
+    }));
+    const invokeProjectCommand = vi.fn(async () => ({ status: "completed" as const, frame_revision: "frame-1" }));
+    render(() => (
+      <ContributionCommandFlow
+        command={command}
+        initialAnswers={{ organization: "acme", note: "kept" }}
+        deps={{ client: stubClient({ resolveContributionChoices, invokeProjectCommand }), projectId: "p1", sessionId: null }}
+        onBack={vi.fn()}
+        onClose={vi.fn()}
+      />
+    ));
+    const advance = () => {
+      fireEvent.click(assertNamedControl(screen.getByTestId("contribution-command-step-primary"), "button"));
+      flush();
+    };
+    advance();
+    fireEvent.click(assertNamedControl(screen.getByTestId("contribution-command-load-choices"), "button"));
+    fireEvent.click(await screen.findByLabelText("Repository one"));
+    flush();
+    expect(resolveContributionChoices).toHaveBeenCalledWith(
+      "p1", command.id, "repository",
+      { frame_revision: "frame-1", answers: { organization: "acme" } },
+      expect.any(AbortSignal),
+    );
+
+    advance();
+    advance();
+    await waitFor(() => expect(invokeProjectCommand).toHaveBeenCalledWith("p1", command.id,
+      expect.objectContaining({ args: { organization: "acme", repository: "repo-1", note: "kept" } })));
+  });
+
+  it("does not run again while an answer is edited during a run", async () => {
+    const command: ContributionCommand = {
+      ...inputCommand(),
+      input: [],
+      interaction: {
+        steps: [
+          {
+            id: "scope", title: "Scope", kind: "choice", required: true,
+            values: [{ id: "all", label: "All" }, { id: "none", label: "None" }, { id: "one", label: "One" }],
+          },
+          {
+            id: "repository", title: "Repository", kind: "choice", required: true, if: { step: "scope", is: "one" },
+            source: { requirement: "acme/issues:tracker", tool: "list", inputs: {} },
+          },
+        ],
+      },
+    };
+    seedContributionFrameForTest(frame(command));
+    let finish!: () => void;
+    const invokeProjectCommand = vi.fn(() => new Promise<{ status: "completed"; frame_revision: string; output: string }>((resolve) => {
+      finish = () => resolve({ status: "completed", frame_revision: "frame-1", output: "done" });
+    }));
+    render(() => (
+      <ContributionCommandFlow
+        command={command}
+        deps={{ client: stubClient({ invokeProjectCommand }), projectId: "p1", sessionId: null }}
+        onBack={vi.fn()}
+        onClose={vi.fn()}
+      />
+    ));
+    fireEvent.click(screen.getByLabelText("All"));
+    flush();
+    const run = assertNamedControl(screen.getByTestId("contribution-command-step-primary"), "button") as HTMLButtonElement;
+    fireEvent.click(run);
+    flush();
+    expect(invokeProjectCommand).toHaveBeenCalledOnce();
+
+    fireEvent.click(screen.getByLabelText("None"));
+    flush();
+    expect(run.disabled).toBe(true);
+    fireEvent.click(run);
+    flush();
+    expect(invokeProjectCommand).toHaveBeenCalledOnce();
+
+    finish();
+    expect((await screen.findByTestId("contribution-command-output")).textContent).toBe("done");
   });
 
   it("cancels dependency-stale choice requests and ignores their responses", async () => {

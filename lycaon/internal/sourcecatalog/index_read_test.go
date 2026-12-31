@@ -27,6 +27,24 @@ func TestIndexFilePagesKeepTheirGenerationAndBoundRows(t *testing.T) {
 	}
 	writeTreeTestFile(t, root.Path, "dir/9999.go", "added")
 	c.InvalidateRoot(root.Path, "dir/9999.go")
+	var fresh *IndexReader
+	var freshSecond []Entry
+	testutil.WaitFor(t, "committed refresh publishes dir/9999.go", func() bool {
+		candidate := readyIndex(t, c, root)
+		if candidate.Status.Revision == r.Status.Revision {
+			return false
+		}
+		page, err := candidate.FilePage(t.Context(), FileScope{Audience: HumanAudience, IncludeHidden: true}, first[len(first)-1].Path, TreeFilePageLimit)
+		if err != nil || len(page) != 8 || page[len(page)-1].Path != "dir/9999.go" {
+			return false
+		}
+		fresh = candidate
+		freshSecond = page
+		return true
+	})
+	if fresh == nil || len(freshSecond) != 8 {
+		t.Fatalf("fresh reader did not observe committed refresh: %+v", freshSecond)
+	}
 	second, err := r.FilePage(t.Context(), FileScope{Audience: HumanAudience, IncludeHidden: true}, first[len(first)-1].Path, TreeFilePageLimit)
 	testutil.FailErr(t, "pinned next page", err)
 	if len(second) != 7 || second[0].RootID != root.ID {

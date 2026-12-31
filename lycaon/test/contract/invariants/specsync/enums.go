@@ -50,7 +50,7 @@ func wireSchemas(r *invariants.Run) invariants.Document {
 // its generated types.ts union.
 func stringEnumsMatch(r *invariants.Run) {
 	goEnums := make(map[string][]snib.Item)
-	wirespec.VisitAPIStringEnums(apiFiles(r), func(name, value string, pos token.Pos) {
+	wirespec.VisitAPIStringEnums(r.TypedPackage("pkg/api").Types, func(name, value string, pos token.Pos) {
 		goEnums[name] = append(goEnums[name], snib.GoItem(value, pos))
 	})
 	r.Expect(len(goEnums), "pkg/api string enums")

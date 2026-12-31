@@ -158,6 +158,34 @@ func TestFruitlessSearchBannerFiresOnOARPath(t *testing.T) {
 	}
 }
 
+func TestFruitlessRecallBannerFiresWithRecallWordingOnOARPath(t *testing.T) {
+	mgr := newPostToolGuidanceManager(t)
+	guard := loopguard.NewMemoryDoomLoopGuard()
+	mgr.SetDoomLoopGuard(guard)
+	sess := &api.Session{ID: "sess-recall"}
+	ctx := context.Background()
+
+	queries := []map[string]any{
+		{"query": "nonexistentQuery", "limit": 5},
+		{"query": "nonexistentQuery", "limit": 10},
+		{"query": "nonexistentQuery", "limit": 20},
+	}
+	var out string
+	for _, args := range queries {
+		if _, err := guard.RecordSearchOutcome(ctx, sess.ID, "recall", args, false); err != nil {
+			testutil.FailErr(t, "record fruitless recall", err)
+		}
+		body, post := mgr.ToolPolicy.AfterTool(ctx, sess, "recall", args, `{"results":[]}`, 1, guidance.ToolResultFacts{})
+		out = body + post.HostNote
+	}
+	if !strings.Contains(out, "DOOM_LOOP_FRUITLESS_RECALL") {
+		t.Fatalf("third fruitless recall carried no recall banner: %q", out)
+	}
+	if strings.Contains(out, "DOOM_LOOP_FRUITLESS_SEARCH") {
+		t.Fatalf("fruitless recall fired generic search banner: %q", out)
+	}
+}
+
 // TestDoomLoopWarnBannerQuietBelowThreshold keeps the warn from firing on the
 // first call of a pair — a single repeat is normal tool use, not a loop.
 func TestDoomLoopWarnBannerQuietBelowThreshold(t *testing.T) {
@@ -618,23 +646,20 @@ func TestReplaceLinesBeyondEOFAdviceWorksForAllFileShapes(t *testing.T) {
 			}
 			rendered, fmtErr := formatter.Format(reject.Code.String(), data)
 			testutil.FailErr(t, "format refusal", fmtErr)
-
-			// Follow the rendered advice: if it tells us to use `wc -l`, compute
-			// the wc -l line count (newline count); otherwise use total_lines from the refusal.
-			var start, end int
 			if strings.Contains(rendered, "wc -l") {
-				wcCount := strings.Count(tc.content, "\n")
-				start, end = wcCount, wcCount
-			} else {
-				totalLines, _ := reject.Data["total_lines"].(int)
-				if totalLines != tc.wantLines {
-					t.Fatalf("total_lines = %d, want %d", totalLines, tc.wantLines)
-				}
-				if totalLines == 0 {
-					start, end = 1, 1
-				} else {
-					start, end = totalLines, totalLines
-				}
+				t.Fatalf("rendered refusal advice must not recommend wc -l:\n%s", rendered)
+			}
+			totalLines, ok := reject.Data["total_lines"].(int)
+			if !ok || totalLines != tc.wantLines {
+				t.Fatalf("total_lines = %d (ok=%v), want %d", totalLines, ok, tc.wantLines)
+			}
+			if !strings.Contains(rendered, strconv.Itoa(tc.wantLines)) {
+				t.Fatalf("rendered refusal advice did not state line count %d:\n%s", tc.wantLines, rendered)
+			}
+
+			start, end := totalLines, totalLines
+			if totalLines == 0 {
+				start, end = 1, 1
 			}
 
 			got, retryErr := native.ReplaceLineRange("sample.txt", tc.content, start, end, "REPLACED")

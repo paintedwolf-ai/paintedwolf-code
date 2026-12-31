@@ -473,6 +473,7 @@ func TestRerankAlreadyCanceledDoesNotStartEngine(t *testing.T) {
 	t.Parallel()
 
 	t.Run("canceled", func(t *testing.T) {
+		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			lexical := []float64{2, 1}
 			orig := slices.Clone(lexical)
@@ -497,6 +498,7 @@ func TestRerankAlreadyCanceledDoesNotStartEngine(t *testing.T) {
 	})
 
 	t.Run("expired", func(t *testing.T) {
+		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			lexical := []float64{2, 1}
 			orig := slices.Clone(lexical)

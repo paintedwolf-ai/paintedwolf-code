@@ -6,7 +6,7 @@ import { createElementVirtualizer } from "../../layout/element-virtualizer.ts";
 import { KeyedIndex } from "../keyed-index.tsx";
 import { scrollportMotionForViewport } from "../../platform/scrolling/scrollport-motion.ts";
 import { Scrollport } from "./Scrollport.tsx";
-import { bindVirtualListFind, type VirtualListMatch } from "../../find/virtual-list-find.ts";
+import { bindVirtualListFind, type VirtualListMatch, type VirtualListSearchResult } from "../../find/virtual-list-find.ts";
 import { registerFindRevealHost } from "../../find/find-reveal.ts";
 import { observeSharedContentBox } from "../../layout/shared-resize-observer.ts";
 import { TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT } from "../../chat/transcript/presentation/transcript-disclosure-shell.ts";
@@ -42,7 +42,7 @@ export function VirtualCardList<T>(props: {
   externalFind?: (item: T) => boolean;
   onReveal?: (reveal: ((key: string) => void) | undefined) => void;
   corpus?: (item: T) => string;
-  search?: (item: T, query: string, sensitive: boolean, signal: AbortSignal) => Promise<VirtualListMatch[]>;
+  search?: (item: T, query: string, sensitive: boolean, signal: AbortSignal) => Promise<VirtualListSearchResult>;
   onFindReveal?: (item: T, match: VirtualListMatch) => void;
 }) {
   const [host, setHost] = createSignal<HTMLDivElement | undefined>(undefined, { ownedWrite: true });

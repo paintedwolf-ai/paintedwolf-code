@@ -3,6 +3,7 @@ package review
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -17,6 +18,8 @@ type ReviewEvidence struct {
 	Vars            *runstate.Variables
 	TranscriptStore TranscriptReader
 	EvidenceDigests []EvidenceDigestSource
+	// WorkerTasks lists the jobs of a run. Only their reports reach its digest.
+	WorkerTasks func(context.Context, string) ([]api.WorkerTask, error)
 }
 
 func (m *ReviewEvidence) StampEvidence(ctx context.Context, run *api.WorkflowRun, entryID int64) error {
@@ -46,31 +49,53 @@ func compileReviewLoopDigest(ctx context.Context, m *ReviewEvidence, run *api.Wo
 			blocks = append(blocks, block)
 		}
 	}
-	if m.TranscriptStore != nil {
-		msgs, err := m.TranscriptStore.GetMessages(ctx, run.SessionID)
-		if err == nil {
-			if cites := formatWorkerCitationDigest(msgs); cites != "" {
-				blocks = append(blocks, cites)
-			}
-		}
+	cites, err := m.workerCitationDigest(ctx, run)
+	if err != nil {
+		slog.WarnContext(ctx, "review digest left out worker citations", "run_id", run.ID, "error", err)
+	} else if cites != "" {
+		blocks = append(blocks, cites)
 	}
 	return strings.TrimSpace(strings.Join(blocks, "\n\n"))
 }
 
-func formatWorkerCitationDigest(msgs []api.Message) string {
+func (m *ReviewEvidence) workerCitationDigest(ctx context.Context, run *api.WorkflowRun) (string, error) {
+	if m.TranscriptStore == nil || m.WorkerTasks == nil {
+		return "", nil
+	}
+	tasks, err := m.WorkerTasks(ctx, run.ID)
+	if err != nil || len(tasks) == 0 {
+		return "", err
+	}
+	msgs, err := m.TranscriptStore.GetMessages(ctx, run.SessionID)
+	if err != nil {
+		return "", err
+	}
+	jobs := make(map[string]bool, len(tasks))
+	for _, task := range tasks {
+		jobs[task.ID] = true
+	}
+	return formatWorkerCitationDigest(msgs, jobs), nil
+}
+
+// formatWorkerCitationDigest lists what the reports of the given jobs cite. A
+// worker report carries its citations in its grounded findings.
+func formatWorkerCitationDigest(msgs []api.Message, jobs map[string]bool) string {
 	since := api.UserIntentBoundary(msgs)
 	var blocks []string
 	for _, msg := range msgs[since:] {
-		if msg.WorkerSummary == nil {
+		if msg.WorkerSummary == nil || !jobs[msg.WorkerSummary.WorkerID] {
 			continue
 		}
 		ws := msg.WorkerSummary
-		if ws.Grounding == nil || len(ws.Grounding.CitedEvidence) == 0 {
+		if ws.Grounding == nil || len(ws.Grounding.Findings) == 0 {
 			continue
 		}
 		var lines []string
-		for _, c := range ws.Grounding.CitedEvidence {
+		for _, c := range ws.Grounding.Findings {
 			line := strings.TrimSpace(c.Path)
+			if line == "" {
+				line = strings.TrimSpace(c.Handle)
+			}
 			if c.Line > 0 {
 				line += fmt.Sprintf(":%d", c.Line)
 			}

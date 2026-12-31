@@ -163,7 +163,7 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 			answer, held := l.end(ctx, &waitEnding{lease: lease, status: "resolved", winner: condition, settled: func(ctx context.Context, answer waitAnswer) {
 				if answer.won {
 					l.settleRefreshLease(lease)
-					l.Waits.breakSleep(ctx, sessionID, string(wake), true)
+					l.Waits.BreakSleep(ctx, sessionID, string(wake), true)
 				}
 			}})
 			if !held && !answer.won {
@@ -186,8 +186,15 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 						return true, true
 					}
 				}
-				if l.interruptParkedProgram(ctx, sessionID, true) {
+				switch l.interruptParkedProgram(ctx, sessionID, true) {
+				case parkEnded:
+					// The wake proceeds; its turn receives the interrupted program's result.
 					return false, false
+				case parkDeferred:
+					// The program's result exists once its job has started or failed to.
+					l.Nudges.hold(sessionID, &pending, true)
+					return true, true
+				case parkIgnored:
 				}
 			}
 			// An unrelated wake may be non-actionable, deferred or refused. Keep
@@ -214,7 +221,7 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 				activity := l.Waits.beginWaitDelivery(ctx, sessionID, lease.ToolCallID)
 				winner := l.Deliveries.rememberWaitDelivery(ctx, sessionID, lease.ProjectID, lease.ID, condition, activity, pending)
 				pending.ticket.Routed(lease.ID, &winner.handoff)
-				l.Waits.breakSleep(ctx, sessionID, string(wake), false)
+				l.Waits.BreakSleep(ctx, sessionID, string(wake), false)
 				l.Deliveries.runWaitResumeAsync(ctx, sessionID)
 			},
 		})
@@ -265,10 +272,9 @@ func (l *WaitSubscriptions) resolveSubscribedWorkerWait(ctx context.Context, ses
 	if store == nil || strings.TrimSpace(jobID) == "" {
 		return
 	}
-	if owed, err := l.completionOwed(ctx, sessionID, jobID); err != nil {
+	owed, err := l.completionOwed(ctx, sessionID, jobID)
+	if err != nil {
 		l.Nudges.holdUnread(ctx, sessionID, delivered, err)
-		return
-	} else if !owed {
 		return
 	}
 	for range maxGenerationCommitAttempts {
@@ -287,6 +293,11 @@ func (l *WaitSubscriptions) resolveSubscribedWorkerWait(ctx context.Context, ses
 		winner, matched := waitConditionForWake(triggers, in)
 		if in.undecided(triggers, matched) {
 			l.Nudges.holdUnread(ctx, sessionID, delivered, in.unread)
+			return
+		}
+		// The coordinator can see a result before its delivery is acknowledged.
+		// That result wakes nothing, but a wait whose whole set has finished ends.
+		if !owed && !in.CycleIdle {
 			return
 		}
 		if !matched {
@@ -512,7 +523,7 @@ func (l *WaitSubscriptions) routeWaitWake(ctx context.Context, sessionID string,
 				return true
 			}
 			if owed {
-				l.Waits.breakSleep(ctx, sessionID, "stale_idle_yield:"+string(wake), false)
+				l.Waits.BreakSleep(ctx, sessionID, "stale_idle_yield:"+string(wake), false)
 				return false
 			}
 		}
@@ -545,7 +556,7 @@ func (l *WaitSubscriptions) routeWaitWake(ctx context.Context, sessionID string,
 			return true
 		}
 		if !preserveSleep {
-			l.Waits.breakSleep(ctx, sessionID, string(wake), true)
+			l.Waits.BreakSleep(ctx, sessionID, string(wake), true)
 		}
 	}
 	return false
@@ -561,7 +572,7 @@ func (l *WaitSubscriptions) resumePendingWait(ctx context.Context, sessionID str
 		return false
 	}
 	pending.ticket.Routed(winner.LeaseID, &winner.handoff)
-	l.Waits.breakSleep(ctx, sessionID, string(pending.wake), false)
+	l.Waits.BreakSleep(ctx, sessionID, string(pending.wake), false)
 	l.Deliveries.runWaitResumeAsync(ctx, sessionID)
 	return true
 }

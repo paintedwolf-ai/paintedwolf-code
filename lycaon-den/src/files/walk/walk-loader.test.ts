@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createLycaonClient } from "../../api/client-impl.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import type { SourceWalkResponse } from "../../api/types.ts";
 import { invalidateWalkLoads, loadWalk, resetWalkLoadsForTests, setWalkLoadSubscription } from "./walk-loader.ts";
@@ -11,6 +12,7 @@ function deferred<T>() {
 }
 
 beforeEach(() => { resetWalkLoadsForTests(); setWalkLoadSubscription("p"); });
+afterEach(() => { vi.unstubAllGlobals(); });
 describe("complete Walk acquisition", () => {
   it("shares every page and only caches the completed walk", async () => {
     const second = deferred<SourceWalkResponse>();
@@ -39,6 +41,92 @@ describe("complete Walk acquisition", () => {
     expect(await stale).not.toBe(fresh);
     expect(await loadWalk(client, "p", "s")).toBe(fresh);
     expect(listProjectSourceWalk).toHaveBeenCalledTimes(2);
+  });
+  it("fetches a new file list when the source changes while a walk read is under way", async () => {
+    const makeWalkEffect = (id: string, ordinal: number, path: string, observedAt: string) => ({
+      id,
+      project_id: "p",
+      operation_id: `op-${id}`,
+      file_id: `file:${path}`,
+      after_version_id: `ver-${id}`,
+      workspace_kind: "project" as const,
+      root_id: "r1",
+      path,
+      op: "write" as const,
+      entry_kind: "file",
+      origin: "agent" as const,
+      session_id: "s",
+      turn: 1,
+      ordinal,
+      cause: "edit",
+      capture_quality: "exact" as const,
+      observed_at: observedAt,
+      contributors: [{ origin: "agent" as const, session_id: "s", turn: 1, actor_label: "agent" }],
+    });
+    const beforeList: SourceWalkResponse = {
+      ...empty(),
+      files: [{
+        file_id: "file:src/old.ts",
+        root_id: "r1",
+        path: "src/old.ts",
+        changed_since_presented: false,
+        unpresented_agent_effects: 0,
+        tip: { state: "content", sha256: "old" },
+        head_match: "differs",
+        effects: [makeWalkEffect("eff-old", 1, "src/old.ts", "2026-10-01T00:00:00Z")],
+      }],
+    };
+    const afterList: SourceWalkResponse = {
+      ...empty(),
+      files: [{
+        file_id: "file:src/new.ts",
+        root_id: "r1",
+        path: "src/new.ts",
+        changed_since_presented: false,
+        unpresented_agent_effects: 0,
+        tip: { state: "content", sha256: "new" },
+        head_match: "differs",
+        effects: [makeWalkEffect("eff-new", 2, "src/new.ts", "2026-10-01T00:00:01Z")],
+      }],
+    };
+    let releaseFirstWalk!: (res: Response) => void;
+    let walkCalls = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.startsWith("http://127.0.0.1:8787/v1/projects/p/source/walk?") && method === "GET") {
+        walkCalls++;
+        if (walkCalls === 1) {
+          return new Promise<Response>((resolve) => { releaseFirstWalk = resolve; });
+        }
+        return new Response(JSON.stringify(afterList), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.startsWith("http://127.0.0.1:8787/v1/projects/p/source?") && method === "DELETE") {
+        return new Response(null, { status: 204 });
+      }
+      throw new Error(`unexpected ${method} ${url}`);
+    }));
+
+    const client = createLycaonClient({ baseUrl: "http://127.0.0.1:8787", apiToken: "token" });
+    const inFlight = loadWalk(client, "p", "s");
+    await vi.waitFor(() => expect(releaseFirstWalk).toBeTypeOf("function"));
+
+    await client.deleteProjectSource("p", "src/old.ts", { operationId: "op-walk-change-1", checkoutTarget: "project" });
+    invalidateWalkLoads("p");
+
+    const freshPromise = loadWalk(client, "p", "s");
+    expect(walkCalls).toBe(2);
+    const fresh = await freshPromise;
+    expect(fresh.steps.map(step => step.kind === "effect" ? step.effect.path : step.key)).toEqual(["src/new.ts"]);
+
+    releaseFirstWalk(new Response(JSON.stringify(beforeList), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    }));
+    await inFlight;
   });
   it("isolates connections and sessions and bounds retained snapshots", async () => {
     const listProjectSourceWalk = vi.fn().mockResolvedValue(empty());

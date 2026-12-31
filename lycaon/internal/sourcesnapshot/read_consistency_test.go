@@ -54,3 +54,40 @@ func TestSnapshotMetadataRemainsConsistentDuringDeletion(t *testing.T) {
 		t.Fatalf("snapshot read mixed states: %+v", got)
 	}
 }
+
+func TestBorrowedReadScopeStaysUsableAcrossSnapshotReads(t *testing.T) {
+	store := openSnapshotStore(t)
+	root := t.TempDir()
+	writeSource(t, root, "kept.go", "package kept\n")
+	snapshot, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: root}}})
+	testutil.FailErr(t, "capture snapshot", err)
+
+	scopeCtx, scope := db.WithReadScope(t.Context())
+	defer scope.Close()
+
+	first, err := store.Get(scopeCtx, snapshot.ID)
+	testutil.FailErr(t, "first Get in read scope", err)
+	if first.FileCount != 1 {
+		t.Fatalf("first Get FileCount = %d, want 1", first.FileCount)
+	}
+
+	second, err := store.Get(scopeCtx, snapshot.ID)
+	testutil.FailErr(t, "second Get in same read scope", err)
+	if second.ID != snapshot.ID || second.FileCount != 1 {
+		t.Fatalf("second Get = %+v, want snapshot %s with 1 file", second, snapshot.ID)
+	}
+
+	entry, ok, err := store.Lookup(scopeCtx, snapshot.ID, root, "kept.go")
+	testutil.FailErr(t, "Lookup in same read scope", err)
+	if !ok || entry.Path != "kept.go" {
+		t.Fatalf("Lookup = (%+v, %v), want kept.go", entry, ok)
+	}
+
+	scope.Close()
+
+	after, err := store.Get(t.Context(), snapshot.ID)
+	testutil.FailErr(t, "fresh Get after closing read scope", err)
+	if after.ID != snapshot.ID || after.FileCount != 1 {
+		t.Fatalf("after-close Get = %+v, want snapshot %s with 1 file", after, snapshot.ID)
+	}
+}

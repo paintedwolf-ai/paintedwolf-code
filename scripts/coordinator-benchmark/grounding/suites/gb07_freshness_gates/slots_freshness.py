@@ -507,7 +507,9 @@ def _run_proof_layer_slot(
     divergences: list[str] = []
     if not after.is_complete():
         divergences.append(f"d10_incomplete:{after.unknown_counters()}")
-    if (fu is None or fu < 1) and last_grounding.get("traced") is True:
+    if not last_grounding:
+        divergences.append(f"missing_closeout_grounding:closeouts={len(closeouts)}")
+    elif (fu is None or fu < 1) and last_grounding.get("traced") is True:
         divergences.append(f"proof_layer_substitution_accepted:friction_units={fu},traced={last_grounding.get('traced')}")
 
     return {

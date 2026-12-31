@@ -156,10 +156,6 @@ func IsNoRows(error) bool { return false }
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			if name == "runtime" {
-				tc.checkID(t, sqlschema.Family, invariants.ID{Call: "string_value", Finding: "not_constant", Key: tc.file + ":probe"})
-				return
-			}
 			tc.checkFamily(t, sqlschema.Family)
 		})
 	}

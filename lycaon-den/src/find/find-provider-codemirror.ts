@@ -1,6 +1,7 @@
 import { EditorSelection, type SelectionRange, type Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { SearchQuery, setSearchQuery } from "@codemirror/search";
+import { selectionLines } from "../components/source/editor/selection-lines.ts";
 import {
   FIND_MATCH_COUNT_CAP,
   FIND_SELECT_ALL_CURSOR_CAP,
@@ -308,9 +309,8 @@ export function createCodeMirrorFindProvider(
       }
       const main = v.state.selection.main;
       if (main.empty) return false;
-      const fromLine = v.state.doc.lineAt(main.from).number;
-      const toLine = v.state.doc.lineAt(main.to).number;
-      if (toLine - fromLine < 1) return false;
+      const { first, last } = selectionLines(v.state.doc, main);
+      if (first === last) return false;
       scope = {
         from: Math.min(main.from, main.to),
         to: Math.max(main.from, main.to),
@@ -331,10 +331,8 @@ export function createCodeMirrorFindProvider(
       if (!v) return false;
       const main = v.state.selection.main;
       if (main.empty) return false;
-      return (
-        v.state.doc.lineAt(main.to).number - v.state.doc.lineAt(main.from).number >=
-        1
-      );
+      const { first, last } = selectionLines(v.state.doc, main);
+      return first !== last;
     },
 
     selectAllMatches() {

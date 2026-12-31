@@ -33,6 +33,8 @@ func TestParseLargeSecondOffsetDoesNotOverflow(t *testing.T) {
 	springAfter := time.Date(2026, 3, 8, 12, 0, 0, 0, ny)
 	fallBefore := time.Date(2026, 10, 31, 12, 0, 0, 0, ny)
 	fallAfter := time.Date(2026, 11, 1, 12, 0, 0, 0, ny)
+	fallAmbigEDT := time.Date(2026, 11, 1, 5, 30, 0, 0, time.UTC).In(ny)
+	fallAmbigEST := time.Date(2026, 11, 1, 6, 30, 0, 0, time.UTC).In(ny)
 
 	for _, tc := range []struct {
 		name    string
@@ -44,9 +46,12 @@ func TestParseLargeSecondOffsetDoesNotOverflow(t *testing.T) {
 	}{
 		{name: "parse_10000000000_seconds", base: now, expr: "10000000000 seconds", want: time.Unix(now.Unix()+10_000_000_000, 0).UTC()},
 		{name: "parse_100000_days", base: now, expr: "100000 days", want: now.AddDate(0, 0, 100_000)},
+		{name: "parse_near_max_year_days", base: now, expr: "364500000 days", want: now.AddDate(0, 0, 364_500_000)},
 		{name: "parse_large_hours_overflow", base: now, expr: "3000000000000000 hours", wantErr: true},
 		{name: "parse_large_weeks_int64_overflow", base: now, expr: "2000000000000000000 weeks", wantErr: true},
 		{name: "parse_combined_seconds_overflow", base: now, expr: "5000000000000000000 seconds 5000000000000000000 seconds", wantErr: true},
+		{name: "parse_two_max_int64_seconds_wrap_small", base: now, expr: "9223372036854775807 seconds 9223372036854775807 seconds", wantErr: true},
+		{name: "parse_two_max_int64_plus_three_seconds_wrap_small", base: now, expr: "9223372036854775807 seconds 9223372036854775807 seconds 3 seconds", wantErr: true},
 		{name: "parse_large_weeks_range_overflow", base: now, expr: "1000000000000000 weeks", wantErr: true},
 		{name: "parse_large_days_range_overflow", base: now, expr: "1000000000000000 days", wantErr: true},
 		{name: "parse_large_years_range_overflow", base: now, expr: "1000000000000000 years", wantErr: true},
@@ -64,6 +69,13 @@ func TestParseLargeSecondOffsetDoesNotOverflow(t *testing.T) {
 		{name: "parse_ny_spring_minus_24h", base: springAfter, expr: "24 hours ago", want: time.Date(2026, 3, 7, 11, 0, 0, 0, ny)},
 		{name: "parse_ny_fall_plus_24h", base: fallBefore, expr: "24 hours", want: time.Date(2026, 11, 1, 11, 0, 0, 0, ny)},
 		{name: "parse_ny_fall_minus_24h", base: fallAfter, expr: "24 hours ago", want: time.Date(2026, 10, 31, 13, 0, 0, 0, ny)},
+		// Ambiguous fall-back wall clock (01:30 EDT = 05:30Z vs 01:30 EST = 06:30Z):
+		// elapsed time (+1H) advances each instant by 1 hour; calendar (+1d) preserves 01:30 local time.
+		{name: "adjust_ny_ambig_edt_plus_1h", adjust: true, base: fallAmbigEDT, expr: "+1H", want: time.Date(2026, 11, 1, 6, 30, 0, 0, time.UTC)},
+		{name: "adjust_ny_ambig_est_plus_1h", adjust: true, base: fallAmbigEST, expr: "+1H", want: time.Date(2026, 11, 1, 7, 30, 0, 0, time.UTC)},
+		{name: "parse_ny_ambig_edt_plus_1h", base: fallAmbigEDT, expr: "1 hour", want: time.Date(2026, 11, 1, 6, 30, 0, 0, time.UTC)},
+		{name: "parse_ny_ambig_est_plus_1h", base: fallAmbigEST, expr: "1 hour", want: time.Date(2026, 11, 1, 7, 30, 0, 0, time.UTC)},
+		{name: "adjust_ny_ambig_edt_plus_1d_calendar", adjust: true, base: fallAmbigEDT, expr: "+1d", want: time.Date(2026, 11, 2, 1, 30, 0, 0, ny)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var (

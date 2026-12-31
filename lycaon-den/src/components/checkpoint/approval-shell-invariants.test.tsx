@@ -83,4 +83,29 @@ describe("approval shell invariants", () => {
     const waiting = render(() => <ContextZone agent={{ pending: true, onceKey: "rec-2" }} />);
     expect(waiting.getByTestId("approval-agent-line").querySelector('[data-state="waiting"]')).toBeTruthy();
   });
+
+  it("keeps long direct and declared target suffixes visible and wrappable in narrow approval cards", () => {
+    const suffix = "FINAL_DISTINCTIVE_SUFFIX_9981";
+    const longTarget = `${"segment/".repeat(24)}${suffix}`;
+    const view = render(() => (
+      <ApprovalCard
+        checkpoint={{
+          ...checkpoint,
+          tool_approval: toolApprovalFixture({
+            command: `run-tool --target ${longTarget}`,
+          }),
+        }}
+        sessionId="session-shell"
+        onToolApproval={vi.fn()}
+        onContentApply={vi.fn()}
+      />
+    ));
+    const command = view.container.querySelector(".den-approval-card-command");
+    const code = view.container.querySelector(".den-approval-card-command-code");
+    expect(command).toBeTruthy();
+    expect(code).toBeTruthy();
+    const visibleText = code?.textContent ?? "";
+    const fullLink = view.container.querySelector('[data-testid="approval-content-link"]');
+    expect(visibleText.includes(suffix) || Boolean(fullLink)).toBe(true);
+  });
 });

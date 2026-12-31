@@ -4,6 +4,7 @@ package launchguard
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -31,10 +32,21 @@ func requireManagedNativeCoverageMerge(t *testing.T, build, directory, overlay, 
 		"-cover", "-covermode="+mode,
 		"-coverpkg=github.com/lycaon/lycaon/internal/launchguard,github.com/lycaon/lycaon/cmd/pw-launch",
 		"-overlay="+overlay, launchCoverageTool(t, overlay))
-	output, err := exec.Command(parent).CombinedOutput()
+	cmd := exec.Command(parent)
+	output, err := cmd.CombinedOutput()
 	var status *exec.ExitError
 	if !errors.As(err, &status) || status.ExitCode() != 23 || len(output) != 0 {
 		t.Fatalf("managed parent-mode executable did not retain the actual overlay: error=%v output=%q", err, output)
+	}
+	parentCounters, err := filepath.Glob(filepath.Join(directory, "coverage", fmt.Sprintf("covcounters.*.%d.*", cmd.Process.Pid)))
+	testutil.FailErr(t, "locate managed parent-mode counters", err)
+	if len(parentCounters) == 0 {
+		t.Fatalf("managed parent-mode executable PID %d emitted no coverage counters", cmd.Process.Pid)
+	}
+	allCounters, err := filepath.Glob(filepath.Join(directory, "coverage", "covcounters.*"))
+	testutil.FailErr(t, "locate combined native counters", err)
+	if len(allCounters) < 2 {
+		t.Fatalf("combined coverage directory has %d counter files, want at least 2 (one per program)", len(allCounters))
 	}
 	profile := filepath.Join(build, "managed-native.out")
 	output, err = exec.Command("go", "tool", "covdata", "textfmt", "-i="+filepath.Join(directory, "coverage"), "-o="+profile).CombinedOutput()

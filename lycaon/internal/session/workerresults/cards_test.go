@@ -330,6 +330,11 @@ func TestInstructedRoundCompletesOntoItsInstruction(t *testing.T) {
 	if err := unreadable.Project(t.Context(), parent.ID, "round-2", summary); !errors.Is(err, errJobUnreadable) {
 		t.Fatalf("card of an unreadable job = %v, want its read failure", err)
 	}
+	beforeRetry, err := messages.Transcript.GetMessages(t.Context(), parent.ID)
+	testutil.FailErr(t, "read before retry", err)
+	if len(beforeRetry) != 4 {
+		t.Fatalf("failed task read mutated transcript before retry: got %d messages, want 4", len(beforeRetry))
+	}
 	testutil.FailErr(t, "project completion", cards.Project(t.Context(), parent.ID, "round-2", summary))
 	after, err := messages.Transcript.GetMessages(t.Context(), parent.ID)
 	testutil.FailErr(t, "read", err)

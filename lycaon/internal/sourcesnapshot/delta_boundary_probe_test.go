@@ -202,6 +202,40 @@ func TestDeltaProbeHonorsContextCancellation(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled delta candidate err = %v, want context.Canceled", err)
 	}
+
+	// A stop after the first batch of a large directory ends the listing there.
+	bigRoot := t.TempDir()
+	for i := range 300 {
+		writeSource(t, bigRoot, fmt.Sprintf("many/f-%03d.go", i), "package many\n")
+	}
+	handle, err := os.OpenRoot(bigRoot)
+	testutil.FailErr(t, "open big root", err)
+	defer func() { _ = handle.Close() }()
+	r := &deltaBoundaryReconciler{store: store, dirCap: 400, rootHandle: handle}
+	outcome, err := r.probeDirCap(t.Context(), "many")
+	testutil.FailErr(t, "probe the whole directory", err)
+	if outcome == dirProbeUnknown || outcome == dirProbeExceeded {
+		t.Fatalf("probe of 300 entries under a cap of 400 = %v", outcome)
+	}
+	// Asked before opening and before the first batch, then canceled.
+	stopped := &canceledAfter{Context: t.Context(), asks: 2}
+	if _, err := r.probeDirCap(stopped, "many"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("probe stopped between batches err = %v, want context.Canceled", err)
+	}
+}
+
+// canceledAfter is canceled once its error was asked for the given number of times.
+type canceledAfter struct {
+	context.Context
+	asks int
+}
+
+func (c *canceledAfter) Err() error {
+	if c.asks == 0 {
+		return context.Canceled
+	}
+	c.asks--
+	return nil
 }
 
 func TestDeltaOrdinaryEditOnWideTreeDoesZeroDirProbes(t *testing.T) {

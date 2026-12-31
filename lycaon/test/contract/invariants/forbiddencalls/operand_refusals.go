@@ -2,7 +2,9 @@ package forbiddencalls
 
 import (
 	"go/ast"
+	"go/constant"
 	"go/types"
+	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
@@ -26,18 +28,37 @@ var operandRefusalReasons = []invariants.Invariant{{
 	},
 	Check: func(r *invariants.Run) {
 		reject := invariants.Identity{Pkg: operandModule + "internal/toolrejection", Name: "RejectInvalidArguments"}
+		policyPkg := r.TypedPackage("internal/policycode")
+		var operandCodeVal string
+		if c, ok := policyPkg.Types.Scope().Lookup("CommandOperandInvalid").(*types.Const); ok && c.Val() != nil && c.Val().Kind() == constant.String {
+			operandCodeVal = constant.StringVal(c.Val())
+		}
 		for _, pkg := range r.TypedPackages("internal") {
 			syntax := pkg.Syntax()
 			refusal := func(expr ast.Expr) (operand, bound bool) {
-				sel, ok := ast.Unparen(expr).(*ast.SelectorExpr)
-				if !ok {
-					return false, false
+				u := ast.Unparen(expr)
+				if sel, ok := u.(*ast.SelectorExpr); ok {
+					if s, ok := pkg.Info.Selections[sel]; ok {
+						return false, s.Obj().Name() == "Code" && isModuleType(s.Recv(), "internal/commandprogram", "ArgvError")
+					}
+					obj := pkg.Info.Uses[sel.Sel]
+					if obj != nil && obj.Name() == "CommandOperandInvalid" && obj.Pkg() != nil && obj.Pkg().Path() == operandModule+"internal/policycode" {
+						return true, false
+					}
 				}
-				if s, ok := pkg.Info.Selections[sel]; ok {
-					return false, s.Obj().Name() == "Code" && isModuleType(s.Recv(), "internal/commandprogram", "ArgvError")
+				if tv, ok := pkg.Info.Types[u]; ok && tv.Value != nil && tv.Value.Kind() == constant.String && operandCodeVal != "" {
+					if isModuleType(tv.Type, "internal/policycode", "Code") && constant.StringVal(tv.Value) == operandCodeVal {
+						return true, false
+					}
 				}
-				obj := pkg.Info.Uses[sel.Sel]
-				return obj != nil && obj.Name() == "CommandOperandInvalid" && obj.Pkg() != nil && obj.Pkg().Path() == operandModule+"internal/policycode", false
+				return false, false
+			}
+			nonEmptyReason := func(expr ast.Expr) bool {
+				tv, ok := pkg.Info.Types[ast.Unparen(expr)]
+				if ok && tv.Value != nil && tv.Value.Kind() == constant.String {
+					return strings.TrimSpace(constant.StringVal(tv.Value)) != ""
+				}
+				return true
 			}
 			for i, f := range pkg.Files {
 				if f.Rel == operandRefusals {
@@ -63,7 +84,7 @@ var operandRefusalReasons = []invariants.Invariant{{
 						case key.Name == "Code":
 							operand, bound = refusal(field.Value)
 						case key.Name == "Reason":
-							reason = true
+							reason = nonEmptyReason(field.Value)
 						}
 					}
 					if rejected && (operand || bound) || operand && !reason {

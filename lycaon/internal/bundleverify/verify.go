@@ -413,12 +413,20 @@ func matchSourceFilePath(candidate string) (string, bool) {
 		idx := search + rel
 		end := idx + len(rustSourceSuffix)
 		if idx > len(buildPathPrefix) && candidate[idx-1] != '/' &&
+			!isRstDocumentationPath(candidate, end) &&
 			(end == len(candidate) || (candidate[end] != '/' && candidate[end] != '.')) {
 			return candidate[:end], true
 		}
 		search = end
 	}
 	return "", false
+}
+
+func isRstDocumentationPath(candidate string, end int) bool {
+	if end >= len(candidate) || candidate[end] != 't' {
+		return false
+	}
+	return end+1 == len(candidate) || candidate[end+1] == '/' || candidate[end+1] == '.'
 }
 
 // pathRunLen is the length of the filesystem-path-shaped run at the head of s.

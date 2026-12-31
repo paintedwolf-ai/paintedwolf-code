@@ -65,7 +65,7 @@ modelIndependentWebE2e("historical selections retain painted content through row
   if (!read.sha256) throw new Error("Historical fixture source has no content SHA.");
   let sha = read.sha256;
   for (const content of ["second contents\n", "current contents\n"]) {
-    const saved = await request.put(source, { headers: options.headers, data: {
+    const saved = await request.put(source, { headers: options.headers, params: { checkout_target: "project" }, data: {
       operation_id: crypto.randomUUID(), root_id: project.roots[0]!.id, path: "history.txt",
       content, encoding: "utf-8", base_sha256: sha,
     } satisfies PutProjectSourceRequest });

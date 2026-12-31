@@ -308,6 +308,8 @@ func TestWarmOffModeIsInert(t *testing.T) {
 	w := NewWarmer(discovery, index, nil, nil, cfg)
 	var fired atomic.Bool
 	w.WarmDeclaredURLsAsync("https://docs.example/widget", "", "", "", func(api.IndexWarmingMeta) { fired.Store(true) })
+	// Join any async warm work BEFORE Close so a missing off-mode guard cannot be masked by cancellation.
+	w.wg.Wait()
 	w.Close()
 	index.Flush()
 	acts, err := index.RecentActivity(context.Background(), 3)

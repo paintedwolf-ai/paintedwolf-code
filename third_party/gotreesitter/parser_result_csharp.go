@@ -723,7 +723,6 @@ func normalizeCSharpRecoveredTopLevelChunks(root *Node, source []byte, p *Parser
 	retagResultRoot(root, compilationUnitSym, compilationUnitNamed)
 	replaceNodeChildrenUnfielded(root, recovered)
 	root.productionID = 0
-	root.setHasError(false)
 	extendNodeToTrailingWhitespace(root, source)
 }
 
@@ -1398,7 +1397,6 @@ func normalizeCSharpRecoveredTypeDeclarations(root *Node, source []byte, p *Pars
 	retagResultRoot(root, compilationUnitSym, compilationUnitNamed)
 	replaceNodeChildrenUnfielded(root, recoveredChildren)
 	root.productionID = 0
-	root.setHasError(false)
 }
 
 func csharpCanRecoverCompilationUnitRoot(root *Node, lang *Language) bool {

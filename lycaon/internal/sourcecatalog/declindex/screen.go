@@ -21,6 +21,14 @@ func (m *Manager) SetSecretMatcher(matcher *secretmatch.Matcher) {
 	m.secretMatcher.Store(matcher)
 }
 
+// ReleaseSecretMatcher clears matcher if it is still installed.
+func (m *Manager) ReleaseSecretMatcher(matcher *secretmatch.Matcher) {
+	if m == nil {
+		return
+	}
+	m.secretMatcher.CompareAndSwap(matcher, nil)
+}
+
 func (m *Manager) screenFunc(ctx context.Context) (func(string) string, error) {
 	if m == nil {
 		return nil, ErrSecretMatcherUnavailable

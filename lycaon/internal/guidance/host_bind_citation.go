@@ -2,7 +2,6 @@ package guidance
 
 import (
 	"fmt"
-	"path/filepath"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/evidence"
@@ -32,7 +31,7 @@ func bindLooseCitation(projectDir string, finding WorkerFindingInput, ev evidenc
 		res.Handle = candidates[0]
 		if strings.TrimSpace(res.Path) == "" {
 			if rec, ok := evidence.ResolveHandle(ev, candidates[0]); ok {
-				res.Path = rec.Path
+				res.Path = rec.PrimaryLedgerPath()
 			}
 		}
 		res.Verdict = evidence.VerdictBound
@@ -66,10 +65,10 @@ func reanchorLooseCitation(projectDir string, finding WorkerFindingInput, ev evi
 		if !ok || rec.IsGate() || rec.SupersededBy != "" || ev.BodyUnavailable(handle) {
 			continue
 		}
-		if normPath != "" && filepath.ToSlash(strings.TrimSpace(rec.Path)) != normPath {
+		if normPath != "" && rec.PrimaryLedgerPath() != normPath {
 			continue
 		}
-		anchor, count := evidence.ReanchorExcerptInHandle(ev, handle, rec.Path, excerpt)
+		anchor, count := evidence.ReanchorExcerptInHandle(ev, handle, rec.PrimaryLedgerPath(), excerpt)
 		if count == 0 {
 			continue
 		}
@@ -77,7 +76,7 @@ func reanchorLooseCitation(projectDir string, finding WorkerFindingInput, ev evi
 		if totalMatches == 1 {
 			match = looseReanchorMatch{
 				handle:     handle,
-				path:       rec.Path,
+				path:       rec.PrimaryLedgerPath(),
 				citedLine:  line,
 				anchorLine: anchor,
 			}
@@ -107,7 +106,7 @@ func ledgerRecordsMatching(projectDir string, finding WorkerFindingInput, ev evi
 		if !ok || rec.IsGate() || rec.SupersededBy != "" || ev.BodyUnavailable(handle) {
 			continue
 		}
-		if normPath != "" && filepath.ToSlash(strings.TrimSpace(rec.Path)) != normPath {
+		if normPath != "" && rec.PrimaryLedgerPath() != normPath {
 			continue
 		}
 		if line > 0 && len(rec.LineRanges) > 0 && !evidence.LineInRanges(line, rec.LineRanges) {
@@ -118,7 +117,7 @@ func ledgerRecordsMatching(projectDir string, finding WorkerFindingInput, ev evi
 			if len(rec.LineRanges) == 0 {
 				checkLine = 0
 			}
-			if !evidence.ExcerptMatchesHandle(ev, handle, rec.Path, checkLine, excerpt) {
+			if !evidence.ExcerptMatchesHandle(ev, handle, rec.PrimaryLedgerPath(), checkLine, excerpt) {
 				continue
 			}
 		}

@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/rules"
+	"github.com/lycaon/lycaon/internal/toolsurface"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowvalidation "github.com/lycaon/lycaon/internal/workflow/validation"
 	"github.com/lycaon/lycaon/internal/workflowdiag"
@@ -30,6 +31,9 @@ type CatalogValidateOptions struct {
 	ProjectDir string   // optional; loads {project}/<overlay>/workflows
 	Paths      []string // optional explicit yaml paths (author files)
 	Mode       CatalogValidateMode
+
+	// surfacePlans replaces the bundled surface catalog in tests. Nil reads the shipped one.
+	surfacePlans func(rootCount int) (map[string]toolsurface.Plan, error)
 }
 
 // ValidateCatalog runs the full host-runnable catalog gate.
@@ -57,15 +61,27 @@ func ValidateCatalog(ctx context.Context, opts CatalogValidateOptions) ([]api.Co
 		if len(opts.Paths) == 0 {
 			return nil, fmt.Errorf("ModePaths requires Paths")
 		}
-		base, err := workflowdef.RegistryFromDirs("")
+		// The project's own workflows only serve what the named files extend, so
+		// a broken one among them does not stop the check of the named files.
+		rawCatalog, _, projectErr := workflowdef.LoadRawCatalogWithSources(opts.ProjectDir)
+		var err error
+		if projectErr != nil {
+			rawCatalog, _, err = workflowdef.LoadRawCatalogWithSources("")
+		}
 		if err != nil {
-			return nil, err
+			return []api.ComposeValidationError{workflowdiag.EmitDefault(workflowdiag.MustCode("load_error"), "catalog", //nolint:nilerr // the load error is returned as a api.ComposeValidationError, which is this API's error channel
+				map[string]any{"detail": err.Error()})}, nil
 		}
 		agents, err := loadAgents(ctx)
 		if err != nil {
 			return []api.ComposeValidationError{workflowdiag.EmitDefault(workflowdiag.MustCode("load_error"), "agents", //nolint:nilerr // the load error is returned as a api.ComposeValidationError, which is this API's error channel
 				map[string]any{"detail": err.Error()})}, nil
 		}
+		type loadedPath struct {
+			path     string
+			manifest workflowdef.Manifest
+		}
+		loaded := make([]loadedPath, 0, len(opts.Paths))
 		for _, p := range opts.Paths {
 			m, err := workflowdef.LoadManifestFromFile(p)
 			if err != nil {
@@ -77,12 +93,21 @@ func ValidateCatalog(ctx context.Context, opts CatalogValidateOptions) ([]api.Co
 					map[string]any{"detail": err.Error()})))
 				continue
 			}
-			eff, err := resolveAgainstBaseUnpruned(m, base)
+			rawCatalog[m.ID+"@"+m.Version] = m
+			loaded = append(loaded, loadedPath{path: p, manifest: m})
+		}
+		for _, item := range loaded {
+			eff, err := workflowdef.ResolveManifestChainUnpruned(item.manifest, rawCatalog)
 			if err != nil {
-				out = append(out, extendsDiags(p, err)...)
+				if projectErr != nil {
+					out = append(out, workflowdiag.InFile(item.path, workflowdiag.EmitDefault(workflowdiag.MustCode("load_error"), "extends",
+						map[string]any{"detail": projectErr.Error()})))
+					continue
+				}
+				out = append(out, extendsDiags(item.path, err)...)
 				continue
 			}
-			out = append(out, validateOne(opts, condReg, agents, p, eff, true)...)
+			out = append(out, validateOne(opts, condReg, agents, item.path, eff, true)...)
 		}
 		return out, nil
 	}
@@ -154,14 +179,11 @@ func ValidateCatalog(ctx context.Context, opts CatalogValidateOptions) ([]api.Co
 
 	if opts.Mode == ModeBundled {
 		// Surface progress checks the bundled surface catalog, so report it only when validating the bundled catalog.
-		out = append(out, surfaceProgressCheck()...)
+		out = append(out, checkSurfaceProgress(opts)...)
 		out = append(out, validateBundledExtras(opts, condReg, reg)...)
 	}
 	return out, nil
 }
-
-// surfaceProgressCheck allows internal tests to simulate a bundled surface catalog fault.
-var surfaceProgressCheck = checkSurfaceProgress
 
 func validateOne(
 	opts CatalogValidateOptions,
@@ -245,18 +267,6 @@ func validateManifestContract(m workflowdef.Manifest) []api.ComposeValidationErr
 		}
 	}
 	return out
-}
-
-func resolveAgainstBaseUnpruned(m workflowdef.Manifest, base *workflowdef.Registry) (workflowdef.Manifest, error) {
-	catalog := map[string]workflowdef.Manifest{}
-	if base != nil {
-		for k, v := range base.All() {
-			catalog[k] = v
-		}
-	}
-	key := m.ID + "@" + m.Version
-	catalog[key] = m
-	return workflowdef.ResolveManifestChainUnpruned(m, catalog)
 }
 
 func extendsDiags(path string, err error) []api.ComposeValidationError {

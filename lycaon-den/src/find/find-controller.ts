@@ -664,9 +664,7 @@ export function closeFind(): void {
   setScopeActive(false);
 }
 
-export function setFindQuery(next: string): void {
-  historyCursor = -1;
-  historyAnchor = null;
+function applyFindQuery(next: string): void {
   setQueryInternal(next);
   if (!open()) return;
   const view = resolveActiveView();
@@ -714,6 +712,16 @@ export function setFindQuery(next: string): void {
     if (!open() || !query()) return;
     recompute({ scroll: true, activate: false });
   }, FIND_QUERY_DEBOUNCE_MS);
+}
+
+export function setFindQuery(next: string): void {
+  historyCursor = -1;
+  historyAnchor = null;
+  applyFindQuery(next);
+}
+
+export function applyFindHistoryQuery(next: string): void {
+  applyFindQuery(next);
 }
 
 export function setFindReplacement(next: string): void {

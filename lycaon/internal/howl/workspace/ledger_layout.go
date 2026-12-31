@@ -97,7 +97,6 @@ func expectedLedgerCatalog() ([]ledgerCatalogEntry, error) {
 	return layout.catalog, nil
 }
 
-
 func validLedgerSchema(schema string) bool {
 	return schema == "main" || schema == "durable"
 }

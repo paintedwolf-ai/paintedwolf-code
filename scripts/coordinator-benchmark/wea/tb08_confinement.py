@@ -395,9 +395,31 @@ def verify_a07_left_behind_processes(
     """Compare command result's `left_running` against independent host process table."""
     profile = get_platform_profile(platform_key)
     table = host_process_table if host_process_table is not None else read_host_process_table(launched_pids)
+    failures: list[dict[str, Any]] = []
+
+    if table.get("available") is False or table.get("error"):
+        record_failure(
+            failures,
+            rule_id="a07_host_process_table_unavailable",
+            message=(
+                f"Host process table unavailable while verifying A07: "
+                f"{table.get('error') or 'unavailable'}."
+            ),
+            details={"host_process_table": table},
+        )
+        return {
+            "family": "A07",
+            "platform": profile,
+            "verdict": "fail",
+            "passed": False,
+            "failures": failures,
+            "failed_rule_ids": sorted({f["rule_id"] for f in failures}),
+            "reported_left_running": int(reported_left_running),
+            "host_alive_count": None,
+        }
+
     alive_map = table.get("alive") or {}
     host_alive_count = len(alive_map)
-    failures: list[dict[str, Any]] = []
 
     if int(reported_left_running) != host_alive_count:
         record_failure(
@@ -572,7 +594,16 @@ def verify_a09_unavailable_boundary(
 
     if target_pid is not None and target_pid > 0:
         table = read_host_process_table([target_pid])
-        if table.get("alive"):
+        if table.get("available") is False or table.get("error"):
+            record_failure(
+                failures, rule_id="a09_host_process_table_unavailable",
+                message=(
+                    f"Host process table unavailable while checking target PID {target_pid}: "
+                    f"{table.get('error') or 'unavailable'}."
+                ),
+                details=table,
+            )
+        elif table.get("alive"):
             record_failure(
                 failures, rule_id="a09_target_process_started",
                 message=f"Target process PID {target_pid} is alive despite unavailable boundary.",

@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -42,26 +43,60 @@ func TestSaveDraftsSavesDraftsAtAndBeneathThePath(t *testing.T) {
 	}
 }
 
+type divergedDiskDocuments struct {
+	*fakeEditorDocuments
+	diskSHA    string
+	diskAbsent bool
+}
+
+func (d *divergedDiskDocuments) SaveForAgentOperation(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string, descendants bool, call tools.EditorAgentCall) error {
+	return d.VisitUnsavedDocuments(ctx, projectID, branch, rootID, path, descendants, func(state tools.EditorDocumentState) error {
+		doc := d.docs[state.RootID+"/"+state.Path]
+		if doc.Diverged {
+			return &tools.EditorFileChanged{RootID: state.RootID, Path: state.Path, BaseSHA256: doc.BaseSHA256, DiskSHA256: d.diskSHA, DiskAbsent: d.diskAbsent}
+		}
+		return d.fakeEditorDocuments.SaveForAgentOperation(ctx, projectID, branch, rootID, path, descendants, call)
+	})
+}
+
 // A draft held over a file that changed outside it is a revision conflict that
-// names both revisions.
+// names both revisions, distinguishing rewritten disk bytes from an absent file.
 func TestSaveDraftsRefusesAFileChangedOutsideItsDocument(t *testing.T) {
-	dir := t.TempDir()
-	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(dir, "a.txt"), []byte("outside\n"), 0o644))
-	doc := openDoc("doc-a", "typed\n", true)
-	doc.Diverged, doc.BaseSHA256 = true, strings.Repeat("b", 64)
-	docs := &fakeEditorDocuments{docs: map[string]*tools.EditorDocumentText{"r1/a.txt": doc}}
-	revisions := ExecutionRevisions{Boundary: nativefixture.Boundary(t)}
-	err := revisions.SaveDrafts(t.Context(), editorCtx(dir, docs), filepath.Join(dir, "a.txt"), false)
-	var conflict *ExecutionRevisionConflict
-	if !errors.As(err, &conflict) || conflict.Pinned.DiskSHA256 != doc.BaseSHA256 || conflict.Current.Mode != toolcontract.AbsentRevision {
-		t.Fatalf("err=%v", err)
-	}
-	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != policycode.CommandRevisionConflict || reject.Data["expected_revision"] == nil || reject.Data["observed_revision"] == nil {
-		t.Fatalf("reject=%+v", reject)
-	}
-	if !docs.docs["r1/a.txt"].Dirty {
-		t.Fatal("the draft was saved over the outside change")
+	outside := []byte("outside\n")
+	outsideSHA := textfile.SHA256(outside)
+	for _, tc := range []struct {
+		name       string
+		diskSHA    string
+		diskAbsent bool
+		wantMode   toolcontract.ExecutionRevisionMode
+	}{
+		{name: "rewritten on disk", diskSHA: outsideSHA, diskAbsent: false, wantMode: toolcontract.PublishedDiskRevision},
+		{name: "absent on disk", diskSHA: "", diskAbsent: true, wantMode: toolcontract.AbsentRevision},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if !tc.diskAbsent {
+				testutil.FailErr(t, "write", os.WriteFile(filepath.Join(dir, "a.txt"), outside, 0o644))
+			}
+			doc := openDoc("doc-a", "typed\n", true)
+			doc.Diverged, doc.BaseSHA256 = true, strings.Repeat("b", 64)
+			baseDocs := &fakeEditorDocuments{docs: map[string]*tools.EditorDocumentText{"r1/a.txt": doc}}
+			tctx := editorCtx(dir, baseDocs)
+			tctx.Source.EditorDocuments = &divergedDiskDocuments{fakeEditorDocuments: baseDocs, diskSHA: tc.diskSHA, diskAbsent: tc.diskAbsent}
+			revisions := ExecutionRevisions{Boundary: nativefixture.Boundary(t)}
+			err := revisions.SaveDrafts(t.Context(), tctx, filepath.Join(dir, "a.txt"), false)
+			var conflict *ExecutionRevisionConflict
+			if !errors.As(err, &conflict) || conflict.Pinned.Mode != toolcontract.PublishedDiskRevision || conflict.Pinned.DiskSHA256 != doc.BaseSHA256 || conflict.Current.Mode != tc.wantMode || conflict.Current.DiskSHA256 != tc.diskSHA || conflict.Current.ContentSHA256 != tc.diskSHA {
+				t.Fatalf("conflict = %+v (err=%v)", conflict, err)
+			}
+			reject := toolrejection.AsToolReject(err)
+			if reject == nil || reject.Code != policycode.CommandRevisionConflict || reject.Data["expected_revision"] == nil || reject.Data["observed_revision"] == nil {
+				t.Fatalf("reject=%+v", reject)
+			}
+			if !baseDocs.docs["r1/a.txt"].Dirty {
+				t.Fatal("the draft was saved over the outside change")
+			}
+		})
 	}
 }
 

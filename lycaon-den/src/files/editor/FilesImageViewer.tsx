@@ -15,7 +15,7 @@ import {
 } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { ProjectRoot } from "../../api/types.ts";
-import { writeClipboardText } from "../../utils/clipboard.ts";
+import { createCopyFeedback } from "../../utils/clipboard.ts";
 import { copyPathMenuItems } from "../../components/copy-path-menu-items.ts";
 import { bindChromeContextMenu } from "../../components/context-menu-open.ts";
 import { BrowseSegmented } from "../../components/browse/BrowseSegmented.tsx";
@@ -72,7 +72,8 @@ function writeZoomMode(mode: ZoomMode): void {
 
 export function FilesImageViewer(props: Props) {
   const live = useResidentLive();
-  const [copiedPath, setCopiedPath] = createSignal(false);
+  const copyFeedback = createCopyFeedback();
+  const copiedPath = copyFeedback.copied;
   const [toolbarMenu, setToolbarMenu] = createSignal<{
     anchor: ContextMenuAnchor;
   } | null>(null);
@@ -99,13 +100,9 @@ export function FilesImageViewer(props: Props) {
 
   const resolvedCopyPath = (): string | undefined => copyPathForBuffer(props.buffer, props.roots);
 
-  let copiedTimer: ReturnType<typeof setTimeout> | undefined;
-  let disposed = false;
   let stopDrag: (() => void) | undefined;
   onCleanup(() => {
-    disposed = true;
     stopDrag?.();
-    if (copiedTimer) clearTimeout(copiedTimer);
     const url = blobUrl();
     if (url) URL.revokeObjectURL(url);
   });
@@ -201,15 +198,8 @@ export function FilesImageViewer(props: Props) {
     };
   });
 
-  const flashCopied = () => {
-    if (disposed) return;
-    setCopiedPath(true);
-    if (copiedTimer) clearTimeout(copiedTimer);
-    copiedTimer = setTimeout(() => setCopiedPath(false), 1400);
-  };
-
-  const copyAndFlash = (text: string) => {
-    void writeClipboardText(text).then(flashCopied, () => undefined);
+  const copyAndFlash = (text: string, label = "path") => {
+    void copyFeedback.copy(text, { label });
   };
 
   const onCopyPath = () => {
@@ -223,7 +213,7 @@ export function FilesImageViewer(props: Props) {
   };
 
   const onCopyFileName = () => {
-    copyAndFlash(props.buffer.name);
+    copyAndFlash(props.buffer.name, "file name");
   };
 
   const copyMenuItems = (): ContextMenuItem[] =>

@@ -38,8 +38,26 @@ func (s *indexStore) reconcile(ctx context.Context, epoch repochange.Epoch) erro
 		return err
 	}
 	defer releaseResources()
+	recheck := full && s.beginSweep()
 	w := newIndexWalk(s, db, root)
 	defer w.discard()
+	if recheck {
+		if err := w.watchDrift(ctx); err != nil {
+			s.recheck.keep(nil)
+			return err
+		}
+	}
+	if err := w.walk(ctx, epoch, full, changed); err != nil {
+		if w.drift {
+			w.discard()
+			s.recheck.keep(w.missedChanges(context.WithoutCancel(ctx)))
+		}
+		return err
+	}
+	return nil
+}
+
+func (w *indexWalk) walk(ctx context.Context, epoch repochange.Epoch, full bool, changed []string) error {
 	if err := w.prepare(ctx, full, changed); err != nil {
 		return err
 	}
@@ -83,6 +101,9 @@ type indexWalk struct {
 	lastPublish time.Time
 	// Subtree passes retain coverage; root passes gain it on completion.
 	covering bool
+	// drift means the pass records how it changes the index, to report what no
+	// event did.
+	drift bool
 }
 
 func newIndexWalk(store *indexStore, db *sql.DB, root *os.Root) *indexWalk {
@@ -166,6 +187,10 @@ func (w *indexWalk) publishFinal(ctx context.Context, epoch repochange.Epoch) er
 	beforeAdmit := w.store.diagBeforeAdmit
 	w.store.mu.Unlock()
 	w.store.stores.notifyCoverage(change)
+	if w.drift {
+		w.store.recheck.report(ctx, w.store.root, w.missedChanges(ctx))
+		w.drift = false
+	}
 	if beforeAdmit != nil {
 		beforeAdmit()
 	}

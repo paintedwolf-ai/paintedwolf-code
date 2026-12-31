@@ -46,33 +46,36 @@ func ObservedCitations(ev Ledger) []ObservedCitation {
 		}
 		pathLineSeen := map[string]struct{}{}
 		pathsWithGrepLines := map[string]struct{}{}
-		for path, lines := range rec.grepLines {
-			path = fileNorm.Normalize(path)
-			ptier := pathTrustOnRecord(rec, path)
+		for stored, lines := range rec.grepLines {
+			ptier := pathTrustOnRecord(rec, stored)
 			if ptier == FidelityStructured || ptier == "" {
 				ptier = tier
 			}
-			for line := range lines {
-				if line <= 0 {
-					continue
+			for _, path := range recordDisplayKeys(rec, stored) {
+				path = fileNorm.Normalize(path)
+				for line := range lines {
+					if line <= 0 {
+						continue
+					}
+					token := pathLineCitationKey(path, line)
+					pathLineSeen[path+"|"+token] = struct{}{}
+					pathsWithGrepLines[path] = struct{}{}
+					add(ObservedCitation{
+						Token:    token,
+						Path:     path,
+						Line:     line,
+						Kind:     ObservedCitationKindPathLine,
+						Fidelity: ptier,
+					})
 				}
-				token := pathLineCitationKey(path, line)
-				pathLineSeen[path+"|"+token] = struct{}{}
-				pathsWithGrepLines[path] = struct{}{}
-				add(ObservedCitation{
-					Token:    token,
-					Path:     path,
-					Line:     line,
-					Kind:     ObservedCitationKindPathLine,
-					Fidelity: ptier,
-				})
 			}
 		}
-		primaryPath := fileNorm.Normalize(rec.Path)
-		indexedPaths := IndexedPathsForRecord(rec)
+		primaryPath := fileNorm.Normalize(rec.PrimaryLedgerPath())
+		indexedPaths := DisplayPathsForRecord(rec)
 		for _, path := range indexedPaths {
+			stored, _ := rec.storedPath(path)
+			ptier := pathTrustOnRecord(rec, stored)
 			path = fileNorm.Normalize(path)
-			ptier := pathTrustOnRecord(rec, path)
 			if ptier == "" {
 				ptier = tier
 			}

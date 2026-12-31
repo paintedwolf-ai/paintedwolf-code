@@ -54,24 +54,37 @@ func TestDatabaseLanesProjectPhysicalSQLiteFilesToDeclaredIDs(t *testing.T) {
 	testutil.FailErr(t, "seed unrelated store.db", os.WriteFile(filepath.Join(root, "store.db"), bytes.Repeat([]byte("u"), 777), 0o600))
 	testutil.FailErr(t, "seed undeclared companion", os.WriteFile(storePath+"-extra", bytes.Repeat([]byte("x"), 555), 0o600))
 
+	expectedByPath := map[string]api.HistoryStorageLaneId{
+		storePath:              api.HistoryStorageLaneStoreDB,
+		storePath + "-wal":     api.HistoryStorageLaneStoreDBWAL,
+		storePath + "-shm":     api.HistoryStorageLaneStoreDBSHM,
+		storePath + "-journal": api.HistoryStorageLaneStoreDBJournal,
+	}
 	files := enginepaths.SQLiteFiles(storePath)
+	if len(files) != len(expectedByPath) {
+		t.Fatalf("enginepaths.SQLiteFiles returned %d files (%v), want %d", len(files), files, len(expectedByPath))
+	}
 	expectedBytes := make(map[api.HistoryStorageLaneId]int64, len(files))
 	for i, filePath := range files {
+		wantLane, known := expectedByPath[filePath]
+		if !known {
+			t.Fatalf("unexpected physical SQLite file %q", filePath)
+		}
 		laneID, ok := databaseLaneID(storePath, filePath)
-		if !ok {
-			t.Fatalf("physical file %q failed declared lane projection", filePath)
+		if !ok || laneID != wantLane {
+			t.Fatalf("databaseLaneID(%q, %q) = (%q, %v), want (%q, true)", storePath, filePath, laneID, ok, wantLane)
 		}
-		if _, dup := expectedBytes[laneID]; dup {
-			t.Fatalf("duplicate projected lane ID %q for physical file %q", laneID, filePath)
+		if _, dup := expectedBytes[wantLane]; dup {
+			t.Fatalf("duplicate projected lane ID %q for physical file %q", wantLane, filePath)
 		}
-		if i > 0 {
+		if filePath != storePath {
 			// Write distinguishable sizes for each SQLite sidecar companion.
 			size := 111 * (i + 1)
 			testutil.FailErr(t, "seed companion "+filePath, os.WriteFile(filePath, bytes.Repeat([]byte{byte('a' + i)}, size), 0o600))
 		}
 		info, err := os.Stat(filePath)
 		testutil.FailErr(t, "stat physical file "+filePath, err)
-		expectedBytes[laneID] = info.Size()
+		expectedBytes[wantLane] = info.Size()
 	}
 
 	// Bidirectional check: projected lanes must equal every declared store.db* lane ID.

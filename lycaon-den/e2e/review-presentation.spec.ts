@@ -99,6 +99,7 @@ modelIndependentWebE2e("a newly added file has normal text in current and histor
   const text = "export const first = 1;\nexport const second = 2;\n";
   expect((await request.post(`${apiUrl}/v1/projects/${project.id}/source`, {
     headers,
+    params: { checkout_target: "project" },
     data: { operation_id: randomUUID(), root_id: project.roots[0]!.id, path: "added.ts", kind: "file" },
   })).status()).toBe(201);
   writeFileSync(path.join(root, "added.ts"), text);

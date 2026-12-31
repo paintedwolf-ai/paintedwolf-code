@@ -7,7 +7,7 @@ import type { SecretMarkPreview } from "../../../api/types.ts";
 import { createModalFocusTrap } from "../../../platform/interaction/modal-focus-trap.ts";
 import { chromeProps } from "../../../styling/ui-chrome.ts";
 import { DenButton } from "../../primitives/DenButton.tsx";
-import { markFailureMessage } from "./mark-secret-failure.ts";
+import { MarkSecretFailure, markFailureMessage } from "./mark-secret-failure.ts";
 import { SECRET_SPAN_COPY } from "./secret-span-copy.ts";
 import { isImeComposition } from "../../../platform/interaction/ime-composition.ts";
 
@@ -115,7 +115,12 @@ export function MarkSecretDialog(props: Props) {
       props.onMarked(marked);
       close();
     } catch (error) {
-      if (session !== openSession || props.target !== target) return;
+      if (session !== openSession || props.target !== target) {
+        if (error instanceof MarkSecretFailure && error.unresolvedCleanup) {
+          props.onError(markFailureMessage(error));
+        }
+        return;
+      }
       setSubmitting(false);
       props.onError(markFailureMessage(error));
     }

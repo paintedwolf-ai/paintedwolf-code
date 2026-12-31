@@ -62,6 +62,20 @@ func TestRenderedProseStructureDrift(t *testing.T) {
 			name: "fence interiors are literal",
 			text: "```\n1. one\n3. three\n\n\n```\n1. one\n2. two\n",
 		},
+		{
+			name: "four-backtick fence ignores inner triple backticks and tildes",
+			text: "````markdown\n```\n1. one\n3. three\n~~~\n````\n1. one\n3. three\n",
+			want: []string{"line 8: ordered list numbering jumps from 1 to 3"},
+		},
+		{
+			name: "closing fence requires matching character, minimum length, and no info suffix",
+			text: "````\n````not-a-close\n1. one\n3. three\n`````\n1. one\n3. three\n",
+			want: []string{"line 7: ordered list numbering jumps from 1 to 3"},
+		},
+		{
+			name: "tilde fence ignores backticks and shorter tildes inside",
+			text: "~~~~\n````\n~~~\n1. one\n3. three\n~~~~\n1. one\n2. two\n",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

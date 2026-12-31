@@ -28,6 +28,7 @@ export function setProjectFilesRevealRequest(
 
 export function takeProjectFilesRevealRequest(
   projectId: string,
+  ready?: (req: ProjectFilesRevealRequest) => boolean,
 ): ProjectFilesRevealRequest | null {
   if (pending?.request.projectId !== projectId) return null;
   if (!pending.current()) {
@@ -36,6 +37,7 @@ export function takeProjectFilesRevealRequest(
   }
   const req = pending.request;
   if (!("worker" in req)) {
+    if (ready && !ready(req)) return null;
     pending = null;
     return req;
   }

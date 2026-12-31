@@ -209,10 +209,27 @@ func (w *windowsThenGate) OpenSessionWindows(projectID, sessionID string) []sour
 
 // runTrustedGenerator runs a generator on trusted coverage, whose result returns
 // before the window settles, and delivers the watcher's event for it.
-func runTrustedGenerator(t *testing.T, f *programtest.Fixture, name string) {
+func runTrustedGenerator(t *testing.T, f *programtest.Fixture, ledger *sourceledger.Store, name string) {
 	t.Helper()
-	_, err := f.Call(t, t.Context(), `external -- /bin/sh -c 'echo generated > `+name+`'`)
+	raw, err := f.Call(t, t.Context(), `external -- /bin/sh -c 'echo generated > `+name+`'`)
 	testutil.FailErr(t, "run generator", err)
+	var outcome struct {
+		State        string `json:"state"`
+		Status       int    `json:"status"`
+		SourceWindow *struct {
+			ID string `json:"id"`
+		} `json:"source_window"`
+	}
+	testutil.FailErr(t, "decode generator outcome", json.Unmarshal([]byte(raw), &outcome))
+	if outcome.State != "completed" || outcome.Status != 0 || outcome.SourceWindow == nil || outcome.SourceWindow.ID == "" {
+		t.Fatalf("generator did not complete with an open source window: %s", raw)
+	}
+	windows := ledger.Commands.OpenSessionWindows(testdbseed.DefaultProjectID, f.Session)
+	if !slices.ContainsFunc(windows, func(w sourceledger.SessionWindow) bool {
+		return w.ID == outcome.SourceWindow.ID && w.Closing
+	}) {
+		t.Fatalf("closing window %q missing from open session windows: %+v", outcome.SourceWindow.ID, windows)
+	}
 	repochange.Notify(t.Context(), repochange.Event{ProjectDir: f.Dir, Kind: repochange.WorktreeChanged, Paths: []string{name}, Source: repochange.SourceWatcher})
 }
 
@@ -227,7 +244,7 @@ func TestBulkCommitWaitsForItsSessionsClosingWindow(t *testing.T) {
 	seedRepository(t, f.Dir)
 	repochangetest.Watch(t, f.Dir)
 	t.Cleanup(func() { repochange.CloseRoot(f.Dir) })
-	runTrustedGenerator(t, f, "gen.txt")
+	runTrustedGenerator(t, f, ledger, "gen.txt")
 
 	tc := commitContext(f, ledger, f.Session)
 	tc.Source.History.Windows = &windowsThenGate{SourceWindowReader: ledger.Commands, gate: gate}
@@ -255,7 +272,7 @@ func TestBulkCommitReportsWhatAWindowStillSettlingLeftOut(t *testing.T) {
 	repochangetest.Watch(t, f.Dir)
 	t.Cleanup(func() { repochange.CloseRoot(f.Dir) })
 
-	runTrustedGenerator(t, f, "first.txt")
+	runTrustedGenerator(t, f, ledger, "first.txt")
 	settling := ledger.Commands.OpenSessionWindows(testdbseed.DefaultProjectID, f.Session)
 	close(first)
 	for _, window := range settling {
@@ -263,7 +280,7 @@ func TestBulkCommitReportsWhatAWindowStillSettlingLeftOut(t *testing.T) {
 	}
 
 	activeGate.Store(&held)
-	runTrustedGenerator(t, f, "gen.txt")
+	runTrustedGenerator(t, f, ledger, "gen.txt")
 	_, staging, err := commitSession(t, manager, commitContext(f, ledger, f.Session), GitCommitRequest{Message: "Generate"})
 	testutil.FailErr(t, "commit session work", err)
 	committed := strings.Fields(gittest.Run(t, f.Dir, "show", "--name-only", "--format=", "HEAD"))

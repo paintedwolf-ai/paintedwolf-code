@@ -521,9 +521,12 @@ describe("transcript history sweep invariants (TH05)", () => {
             );
             await flushSweepTurn();
           }
+          expect(harness.requestKeys.length).toBeGreaterThan(0);
           expect(harness.requestKeys.length).toBeLessThanOrEqual(6);
           expect(new Set(harness.requestKeys).size).toBe(harness.requestKeys.length);
+          expect(harness.virtualizer.getVirtualItems().length).toBeGreaterThan(0);
           expect(harness.virtualizer.getVirtualItems().length).toBeLessThanOrEqual(52);
+          expect(harness.anchorDriftsPx.length).toBeGreaterThan(0);
           for (const { driftPx, rowHeightPx } of harness.anchorDriftsPx) {
             expect(driftPx).toBeLessThanOrEqual(rowHeightPx);
           }

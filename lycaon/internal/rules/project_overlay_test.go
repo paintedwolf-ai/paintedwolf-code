@@ -244,11 +244,16 @@ func TestProjectRulesOverlayReloadsContentWithUnchangedMetadata(t *testing.T) {
 	rulePath := filepath.Join(rules.ProjectRulesDir(dir), "rules.yaml")
 	info, err := os.Stat(rulePath)
 	testutil.FailErr(t, "stat warmed rules", err)
-	writeProjectRule(t, dir, "second")
+	writeProjectRule(t, dir, "other")
 	testutil.FailErr(t, "restore rules timestamp", os.Chtimes(rulePath, info.ModTime(), info.ModTime()))
+	afterInfo, err := os.Stat(rulePath)
+	testutil.FailErr(t, "restat rewritten rules", err)
+	if afterInfo.Size() != info.Size() || !afterInfo.ModTime().Equal(info.ModTime()) {
+		t.Fatalf("metadata changed: before=(%d, %v) after=(%d, %v)", info.Size(), info.ModTime(), afterInfo.Size(), afterInfo.ModTime())
+	}
 	got, err = overlay.GetOverlays([]string{dir})
 	testutil.FailErr(t, "get after out-of-band change", err)
-	if len(got.Rules) != 1 || got.Rules[0].Message != "second" {
+	if len(got.Rules) != 1 || got.Rules[0].Message != "other" {
 		t.Fatalf("rules = %#v, want the bytes now on disk", got.Rules)
 	}
 

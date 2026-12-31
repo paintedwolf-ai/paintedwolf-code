@@ -37,13 +37,29 @@ func NewEventSchemas(docsDir string) *EventSchemas {
 	return &EventSchemas{compiler: compiler, compiled: map[wire.EventTopic]*jsonschema.Schema{}, failed: map[wire.EventTopic]error{}}
 }
 
-// BundledEventSchemas validates against this repository's docs.
+// BundledEventSchemas validates against this repository's docs and compiles
+// the schema of every declared event topic.
 func BundledEventSchemas() (*EventSchemas, error) {
 	root, err := RepoRoot()
 	if err != nil {
 		return nil, err
 	}
-	return NewEventSchemas(filepath.Join(root, "docs")), nil
+	schemas := NewEventSchemas(filepath.Join(root, "docs"))
+	if err := schemas.CompileAll(); err != nil {
+		return nil, err
+	}
+	return schemas, nil
+}
+
+// CompileAll compiles the schema of every declared wire event topic.
+func (e *EventSchemas) CompileAll() error {
+	var errs []error
+	for _, topic := range wire.AllEventTopicValues() {
+		if _, err := e.schema(topic); err != nil {
+			errs = append(errs, fmt.Errorf("topic %s: %w", topic, err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func (e *EventSchemas) schema(topic wire.EventTopic) (*jsonschema.Schema, error) {

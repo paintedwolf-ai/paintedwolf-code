@@ -123,19 +123,47 @@ func TestPortablePythonArtifactCLIRoundTrip(t *testing.T) {
 		t.Fatalf("release license or descriptor provenance lost: %+v", selected)
 	}
 
-	for _, target := range []string{"aarch64-apple-darwin", "x86_64-unknown-linux-gnu"} {
-		if err := run([]string{"-mode", "resolve", "-manifest", manifestPath, "-cache-dir", cacheDir, "-target", target}); err != nil {
-			t.Fatalf("resolve(%s) failed: %v", target, err)
+	identities := make(map[string]string, 2)
+	for _, tc := range []struct {
+		target string
+		goos   string
+		goarch string
+	}{
+		{target: "aarch64-apple-darwin", goos: "darwin", goarch: "arm64"},
+		{target: "x86_64-unknown-linux-gnu", goos: "linux", goarch: "amd64"},
+	} {
+		if err := run([]string{"-mode", "resolve", "-manifest", manifestPath, "-cache-dir", cacheDir, "-target", tc.target}); err != nil {
+			t.Fatalf("resolve(%s) failed: %v", tc.target, err)
 		}
-		if err := run([]string{"-mode", "stage", "-manifest", manifestPath, "-cache-dir", cacheDir, "-root", stageRoot, "-target", target}); err != nil {
-			t.Fatalf("stage(%s) failed: %v", target, err)
+		if err := run([]string{"-mode", "stage", "-manifest", manifestPath, "-cache-dir", cacheDir, "-root", stageRoot, "-target", tc.target}); err != nil {
+			t.Fatalf("stage(%s) failed: %v", tc.target, err)
 		}
-		if err := run([]string{"-mode", "verify", "-manifest", manifestPath, "-root", stageRoot, "-target", target}); err != nil {
-			t.Fatalf("verify(%s) failed: %v", target, err)
+		if err := run([]string{"-mode", "verify", "-manifest", manifestPath, "-root", stageRoot, "-target", tc.target}); err != nil {
+			t.Fatalf("verify(%s) failed: %v", tc.target, err)
 		}
-		if err := run([]string{"-mode", "identity", "-manifest", manifestPath, "-target", target}); err != nil {
-			t.Fatalf("identity(%s) failed: %v", target, err)
+		var out bytes.Buffer
+		if err := runWithOutput([]string{"-mode", "identity", "-manifest", manifestPath, "-target", tc.target}, &out); err != nil {
+			t.Fatalf("identity(%s) failed: %v", tc.target, err)
 		}
+		printed := strings.TrimSpace(out.String())
+		if printed == "" {
+			t.Fatalf("identity(%s) printed empty output", tc.target)
+		}
+		wantIdentity, err := selected.EncodedBuildIdentity(tc.goos, tc.goarch)
+		testutil.FailErr(t, "encode expected identity for "+tc.target, err)
+		if printed != wantIdentity {
+			t.Fatalf("identity(%s) = %q, want %q", tc.target, printed, wantIdentity)
+		}
+		if err := run([]string{"-mode", "verify", "-manifest", manifestPath, "-root", stageRoot, "-target", tc.target, "-build-identity", printed}); err != nil {
+			t.Fatalf("verify(%s) rejected its own printed identity: %v", tc.target, err)
+		}
+		identities[tc.target] = printed
+	}
+	if identities["aarch64-apple-darwin"] == identities["x86_64-unknown-linux-gnu"] {
+		t.Fatalf("distinct targets printed identical build identities: %q", identities["aarch64-apple-darwin"])
+	}
+	if err := run([]string{"-mode", "verify", "-manifest", manifestPath, "-root", stageRoot, "-target", "aarch64-apple-darwin", "-build-identity", identities["x86_64-unknown-linux-gnu"]}); err == nil {
+		t.Fatalf("verify(aarch64-apple-darwin) accepted linux build identity")
 	}
 }
 

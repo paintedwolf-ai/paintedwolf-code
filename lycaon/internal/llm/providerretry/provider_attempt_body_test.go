@@ -62,6 +62,9 @@ func TestCapacityWindowExpiryPreservesCapacityFaultBodyOverLater429Body(t *testi
 	if err == nil {
 		t.Fatal("expected capacity exhaustion error, got nil")
 	}
+	if calls != 2 {
+		t.Fatalf("send calls = %d, want 2 (initial 503 followed by 429)", calls)
+	}
 	msg := err.Error()
 	if !strings.Contains(msg, "overloaded-503-body") {
 		t.Fatalf("exhausted capacity error lost its 503 body: %v", err)

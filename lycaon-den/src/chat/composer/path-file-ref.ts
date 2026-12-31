@@ -3,6 +3,7 @@
  * En-dash in the visible label; wire/fence use ASCII `start-end`.
  */
 
+
 export type PathFileLineRange = {
   startLine: number;
   endLine: number;

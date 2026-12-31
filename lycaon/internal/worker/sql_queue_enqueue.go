@@ -466,13 +466,14 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 		return fmt.Errorf("job not found: %s", jobID)
 	}
 	if task.Status.IsTerminal() {
+		q.clearCancelWriteLoss(jobID)
 		copyCanceledResult(task, result)
 		return nil
 	}
 	var kept keptChanges
 	save := func() error {
 		inspected := false
-		retainedRec, err := q.Branches.settleCanceledRuntime(ctx, jobID, func() {
+		settlement, retainedRec := q.Branches.settleCanceledRuntime(ctx, jobID, func() {
 			kept = q.Branches.keepChanges(ctx, task, false)
 			inspected = true
 		}, func() bool {
@@ -487,7 +488,8 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 			}
 			return !q.Branches.keepWorkspace(ctx, task)
 		})
-		if err == nil && !inspected && task.WorkspaceRoot != "" {
+		q.recordCancelWriteLoss(jobID, extractWriteLossDetails(settlement.Report()))
+		if settlement.Err == nil && !inspected && task.WorkspaceRoot != "" {
 			inspect, kindErr := needsRoundInspection(task)
 			if kindErr != nil {
 				kept = holdUnreadableRound(kindErr)
@@ -513,10 +515,10 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 				}
 			}
 		}
-		if err == nil {
-			err = q.Branches.retainUnpublishedEnd(ctx, task, &kept, retainedRec, true)
+		if settlement.Err != nil {
+			return settlement.Err
 		}
-		return err
+		return q.Branches.retainUnpublishedEnd(ctx, task, &kept, retainedRec, true)
 	}
 	if task.WorkspaceRoot != "" {
 		if err := workspace.WithExclusiveBranch(task.WorkspaceStateRoot, task.WorkspaceRoot, save); err != nil {
@@ -548,6 +550,7 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 	}
 	kept.describe(q.failureCatalog, task.WorkspaceRoot)
 	kept.addRecoveryNotice(&stopped)
+	addWriteLossNotice(&stopped, task, "was canceled", q.recordCancelWriteLoss(jobID, nil))
 	var won bool
 	var next settlementOutcome
 	if err := q.Branches.retryOnFullDisk(func() (err error) {
@@ -556,6 +559,7 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 	}); err != nil {
 		return err
 	}
+	q.clearCancelWriteLoss(jobID)
 	if !won {
 		current, found, err := q.store.readTask(ctx, jobID)
 		if err == nil && found {

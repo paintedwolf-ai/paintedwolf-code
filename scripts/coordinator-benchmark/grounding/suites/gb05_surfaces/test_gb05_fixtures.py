@@ -160,6 +160,71 @@ class TestGB05CatalogAndFixtures(unittest.TestCase):
             {"content": "## Progress\n- [x] Check"},
         )
 
+    def test_main_rejects_bad_selections_before_creating_out_dir_and_exits_by_result(self) -> None:
+        import tempfile
+        from unittest import mock
+        from grounding.suites.gb05_surfaces import full_runner as gb05_runner
+
+        with tempfile.TemporaryDirectory() as td:
+            bad_out = pathlib.Path(td) / "should-not-exist"
+            for bad_flag, bad_val in (
+                ("--families", "S01,UNKNOWN"),
+                ("--families", "S01,S01"),
+                ("--wordings", "confident,confident"),
+                ("--wordings", "bogus"),
+            ):
+                with self.assertRaises(SystemExit) as ctx:
+                    gb05_runner.main(
+                        [
+                            "--engine-bin", "/bin/true",
+                            "--product-root", td,
+                            "--out-dir", str(bad_out),
+                            bad_flag, bad_val,
+                        ]
+                    )
+                self.assertEqual(ctx.exception.code, 2)
+                self.assertFalse(bad_out.exists(), f"out_dir created on bad {bad_flag}={bad_val}")
+
+            def _base_summary(**overrides: object) -> dict[str, object]:
+                s: dict[str, object] = {
+                    "card": "GB05",
+                    "run_id": "test-run",
+                    "platform": "linux",
+                    "shard": 0,
+                    "shards": 1,
+                    "slot_count": 3,
+                    "passed_count": 3,
+                    "unavailable_count": 0,
+                    "divergence_count": 0,
+                    "wording_invariance_failures": [],
+                    "inprocess": None,
+                }
+                s.update(overrides)
+                return s
+
+            argv = [
+                "--engine-bin", "/bin/true",
+                "--product-root", td,
+                "--out-dir", str(pathlib.Path(td) / "ok-out"),
+            ]
+            # Healthy run exits 0
+            with mock.patch.object(gb05_runner, "run_gb05_full", return_value=_base_summary()):
+                self.assertEqual(gb05_runner.main(argv), 0)
+            # Unavailable slots must exit 1 even when divergence_count == 0
+            with mock.patch.object(
+                gb05_runner,
+                "run_gb05_full",
+                return_value=_base_summary(unavailable_count=1, passed_count=2),
+            ):
+                self.assertEqual(gb05_runner.main(argv), 1)
+            # Zero-slot run must exit 1 even when divergence_count == 0
+            with mock.patch.object(
+                gb05_runner,
+                "run_gb05_full",
+                return_value=_base_summary(slot_count=0, passed_count=0),
+            ):
+                self.assertEqual(gb05_runner.main(argv), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

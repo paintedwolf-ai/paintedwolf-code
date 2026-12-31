@@ -3,6 +3,7 @@ package native
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -62,9 +63,20 @@ func TestFileSecretHandoffFollowsSave(t *testing.T) {
 			if mode == "stale" {
 				base = strings.Repeat("a", 64)
 			}
-			err = applyAgentFile(t.Context(), tc, testMutationTarget(filepath.Join(root, ".env")), []byte("DB_PASSWORD=person-held-file-value"), nil, base)
+			targetPath := filepath.Join(root, ".env")
+			const wantBody = "DB_PASSWORD=person-held-file-value"
+			err = applyAgentFile(t.Context(), tc, testMutationTarget(targetPath), []byte(wantBody), nil, base)
 			if (err == nil) != (mode == "saved") {
 				t.Fatalf("save error = %v", err)
+			}
+			if mode == "saved" {
+				diskBytes, readErr := os.ReadFile(targetPath)
+				testutil.FailErr(t, "read saved secret file", readErr)
+				if string(diskBytes) != wantBody {
+					t.Fatalf("saved file bytes = %q, want %q", diskBytes, wantBody)
+				}
+			} else if _, statErr := os.Stat(targetPath); !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("failed mode %q left file on disk: %v", mode, statErr)
 			}
 			resolution.Finish(t.Context())
 			history, err := service.Uses(t.Context(), testdbseed.DefaultProjectID, secret.Reference, 0)

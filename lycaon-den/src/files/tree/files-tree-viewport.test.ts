@@ -14,13 +14,30 @@ it("anchors before a known row to fill a viewport that straddles a missing page"
 });
 
 it("keeps a pending page alive while scrolling through overlapping windows", async () => {
-  const prefetch = vi.fn(async (_start: number, _signal: AbortSignal) => true);
+  let releaseFirst!: (ok: boolean) => void;
+  let holdFirst = true;
+  const prefetch = vi.fn((_start: number, signal: AbortSignal) => {
+    if (holdFirst) {
+      holdFirst = false;
+      return new Promise<boolean>((resolve) => {
+        releaseFirst = resolve;
+        signal.addEventListener("abort", () => resolve(false), { once: true });
+      });
+    }
+    return Promise.resolve(true);
+  });
   const reader = new FilesTreeViewport({ prefetch, updateViewport: vi.fn(), clearViewport: vi.fn() });
   reader.seek(0, 80, 10_000, "1");
-  await expect.poll(() => prefetch.mock.calls.map(call => call[0])).toEqual([0, 200, 400, 600]);
+  expect(prefetch.mock.calls.map(call => call[0])).toEqual([0]);
   const first = prefetch.mock.calls[0]![1];
+  // Scrolling through overlapping windows while page 0 is still in flight
+  // must neither abort page 0 nor launch a duplicate load.
   for (let start = 1; start < 100; start++) reader.seek(start, start + 80, 10_000, "1");
-  expect(prefetch).toHaveBeenCalledTimes(4);
+  expect(prefetch).toHaveBeenCalledTimes(1);
+  expect(first.aborted).toBe(false);
+
+  releaseFirst(true);
+  await expect.poll(() => prefetch.mock.calls.map(call => call[0])).toEqual([0, 200, 400, 600]);
   expect(first.aborted).toBe(false);
   reader.seek(150, 230, 10_000, "1");
   await expect.poll(() => prefetch.mock.calls.at(-1)?.[0]).toBe(800);
@@ -30,11 +47,21 @@ it("keeps a pending page alive while scrolling through overlapping windows", asy
 });
 
 it("prioritizes a distant seek, bounds speculation, and fences replaced projections", async () => {
-  const prefetch = vi.fn(async (_start: number, _signal: AbortSignal) => true);
+  let holdNext = true;
+  const prefetch = vi.fn((_start: number, signal: AbortSignal) => {
+    if (holdNext) {
+      holdNext = false;
+      return new Promise<boolean>((resolve) => {
+        signal.addEventListener("abort", () => resolve(false), { once: true });
+      });
+    }
+    return Promise.resolve(true);
+  });
   const reader = new FilesTreeViewport({ prefetch, updateViewport: vi.fn(), clearViewport: vi.fn() });
   reader.seek(0, 80, 1_000_000, "1");
-  await expect.poll(() => prefetch.mock.calls.length).toBe(4);
+  expect(prefetch.mock.calls.map(call => call[0])).toEqual([0]);
   const previous = prefetch.mock.calls.map(call => call[1]);
+  expect(previous[0]!.aborted).toBe(false);
   prefetch.mockClear();
   reader.seek(900_010, 900_100, 1_000_000, "1");
   expect(previous.every(signal => signal.aborted)).toBe(true);

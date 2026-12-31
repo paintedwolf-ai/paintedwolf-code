@@ -82,7 +82,7 @@ func BranchDelta(primary, branch string) string {
 	}
 	raw := strings.TrimSpace(out.String())
 	if truncated || len(raw) > promoteBranchDeltaMaxBytes {
-		return strings.TrimSpace(runeclamp.CutBytes(raw, promoteBranchDeltaMaxBytes)) + "\n…"
+		return runeclamp.FitMarkedBytes(raw+"\n…", promoteBranchDeltaMaxBytes, "\n…")
 	}
 	return raw
 }

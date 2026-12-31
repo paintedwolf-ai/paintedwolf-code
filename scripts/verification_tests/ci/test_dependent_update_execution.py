@@ -66,9 +66,16 @@ class GitHub:
     def merge_appears(self, number, pull):
         head = pull['head']['sha'] = pull.pop('pending')
         self.behind[number] = 0
-        decoys = [{'id': number * 100 + 1, 'head_sha': head, 'path': '.github/workflows/dco.yml', 'triggering_actor': {'login': d.BOT}},
-                  {'id': number * 100 + 2, 'head_sha': head, 'path': '.github/workflows/ci.yml', 'triggering_actor': {'login': 'someone'}}]
+        decoys = [{'id': number * 100 + 1, 'head_sha': head, 'path': '.github/workflows/dco.yml',
+                   'event': 'pull_request', 'status': 'action_required', 'triggering_actor': {'login': d.BOT}},
+                  {'id': number * 100 + 2, 'head_sha': head, 'path': '.github/workflows/ci.yml',
+                   'event': 'pull_request', 'status': 'action_required', 'triggering_actor': {'login': 'someone'}},
+                  {'id': number * 100 + 3, 'head_sha': head, 'path': '.github/workflows/ci.yml',
+                   'event': 'push', 'status': 'action_required', 'triggering_actor': {'login': d.BOT}},
+                  {'id': number * 100 + 4, 'head_sha': head, 'path': '.github/workflows/ci.yml',
+                   'event': 'pull_request', 'status': 'completed', 'triggering_actor': {'login': d.BOT}}]
         held = [] if number in self.unheld else [{'id': number * 100, 'head_sha': head, 'path': '.github/workflows/ci.yml',
+                                                  'event': 'pull_request', 'status': 'action_required',
                                                   'triggering_actor': {'login': d.BOT}}]
         self.runs[head] = held + decoys
 
@@ -86,7 +93,14 @@ class GitHub:
             number = next(n for n, p in self.pulls.items() if p['head']['sha'] == sha)
             return {'behind_by': 0 if number in self.inherited else 1}
         if path.startswith(f'repos/{REPO}/actions/runs?'):
-            return {'workflow_runs': self.runs.get(path.rsplit('head_sha=', 1)[1], [])}
+            from urllib.parse import parse_qs
+            params = {k: v[-1] for k, v in parse_qs(path.split('?', 1)[1]).items()}
+            runs = self.runs.get(params.get('head_sha', ''), [])
+            if 'event' in params:
+                runs = [r for r in runs if r.get('event') == params['event']]
+            if 'status' in params:
+                runs = [r for r in runs if r.get('status') == params['status']]
+            return {'workflow_runs': runs}
         if path.startswith(f'repos/{REPO}/compare/main...'):
             sha = parts[-1].split('...')[-1]
             number = next(n for n, p in self.pulls.items() if p['head']['sha'] == sha)

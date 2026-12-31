@@ -84,6 +84,11 @@ func TestPreludeRejectsWrongBoundaryFacts(t *testing.T) {
 	if err := matchPreludeResult(step, &api.ToolResult{Outcome: step.Outcome, Content: "ACCESS_DECLINED"}); err == nil {
 		t.Fatal("prose granted result authority")
 	}
+	nullStep := PreludeStep{ID: "null-field", Outcome: api.ToolResultOutcomeCompleted, JSON: map[string]any{"error": nil}}
+	testutil.FailErr(t, "explicit null field", matchPreludeResult(nullStep, &api.ToolResult{Outcome: api.ToolResultOutcomeCompleted, Content: `{"error":null}`}))
+	if err := matchPreludeResult(nullStep, &api.ToolResult{Outcome: api.ToolResultOutcomeCompleted, Content: `{}`}); err == nil {
+		t.Fatal("missing field matched expected null")
+	}
 }
 
 func TestPreludeUnavailableOutsideHarness(t *testing.T) {

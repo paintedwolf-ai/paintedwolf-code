@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"database/sql"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/historyretention"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -155,5 +157,42 @@ func TestAlternateVersionReadinessDetachesPendingWithoutSuccessStamp(t *testing.
 	testutil.FailErr(t, "find detached failed point", err)
 	if record.ReadyAt != "" || record.TargetAppVersion != "1.0.1" {
 		t.Fatalf("detached recovery was rewritten as successful: %+v", record)
+	}
+}
+
+func TestUpgradeRecoveryCapturesChatDatabases(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	path := filepath.Join(root, storeRelPath)
+	database := testdbfixture.OpenPath(t, path)
+	chatDir := filepath.Join(root, enginepaths.SessionDatabaseDirName, "chat-1")
+	testutil.FailErr(t, "mkdir chat db dir", os.MkdirAll(chatDir, 0o700))
+
+	ledger, err := sql.Open("sqlite", filepath.Join(chatDir, "bindings.sqlite"))
+	testutil.FailErr(t, "open chat bindings", err)
+	t.Cleanup(func() { _ = ledger.Close() })
+	_, err = ledger.ExecContext(t.Context(), "CREATE TABLE activations(database_key TEXT PRIMARY KEY, ready INTEGER); INSERT INTO activations VALUES('saved', 1)")
+	testutil.FailErr(t, "seed chat bindings", err)
+
+	chatDB, err := sql.Open("sqlite", filepath.Join(chatDir, "saved.sqlite"))
+	testutil.FailErr(t, "open chat db", err)
+	t.Cleanup(func() { _ = chatDB.Close() })
+	_, err = chatDB.ExecContext(t.Context(), "CREATE TABLE notes(value TEXT); INSERT INTO notes VALUES('before-upgrade')")
+	testutil.FailErr(t, "seed chat db", err)
+
+	plan, err := db.PlanUpgrade(t.Context(), database)
+	testutil.FailErr(t, "plan recovery source", err)
+	opts := CreateOpts{ConfigDir: root, DBPath: path, SQLDB: database, AppVersion: "1.0.0", SchemaUserVersion: db.SchemaVersion}
+	testutil.FailErr(t, "capture upgrade recovery", CaptureUpgradeRecovery(t.Context(), opts, plan, "1.0.1"))
+
+	archive, _, err := LatestUpgradeRecovery(t.Context(), root)
+	testutil.FailErr(t, "find latest recovery", err)
+	captured, err := sql.Open("sqlite", filepath.Join(archive, enginepaths.SessionDatabaseDirName, "chat-1", "saved.sqlite"))
+	testutil.FailErr(t, "open captured chat db", err)
+	t.Cleanup(func() { _ = captured.Close() })
+	var got string
+	testutil.FailErr(t, "read captured chat db", captured.QueryRowContext(t.Context(), "SELECT value FROM notes").Scan(&got))
+	if got != "before-upgrade" {
+		t.Fatalf("captured chat db value = %q, want before-upgrade", got)
 	}
 }

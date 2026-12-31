@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -48,25 +49,36 @@ func TestMarshalRejectsExistingV(t *testing.T) {
 func TestUnmarshalWindow(t *testing.T) {
 	cur, err := Marshal(sample{Paths: []string{"c"}}, 3)
 	testutil.FailErr(t, "Marshal current", err)
-	prev, err := Marshal(sample{Paths: []string{"p"}}, 2)
-	testutil.FailErr(t, "Marshal previous", err)
+	prev := []byte(`{"v":2,"paths":["p"]}`)
 	older, err := Marshal(sample{Paths: []string{"o"}}, 1)
 	testutil.FailErr(t, "Marshal older", err)
 	newer, err := Marshal(sample{Paths: []string{"n"}}, 4)
 	testutil.FailErr(t, "Marshal newer", err)
 
-	var dst sample
-	testutil.FailErr(t, "current", Unmarshal(cur, &dst, 3))
-	testutil.FailErr(t, "previous", Unmarshal(prev, &dst, 3))
+	var gotCur sample
+	testutil.FailErr(t, "current", Unmarshal(cur, &gotCur, 3))
+	if !slices.Equal(gotCur.Paths, []string{"c"}) {
+		t.Fatalf("current decoded %+v, want [c]", gotCur)
+	}
 
-	if err := Unmarshal(older, &dst, 3); !errors.Is(err, ErrBlobTooOld) {
+	var gotPrev sample
+	testutil.FailErr(t, "previous", Unmarshal(prev, &gotPrev, 3))
+	if !slices.Equal(gotPrev.Paths, []string{"p"}) {
+		t.Fatalf("previous decoded %+v, want [p]", gotPrev)
+	}
+
+	var rejected sample
+	if err := Unmarshal(older, &rejected, 3); !errors.Is(err, ErrBlobTooOld) {
 		t.Fatalf("older: %v", err)
 	}
-	if err := Unmarshal(newer, &dst, 3); !errors.Is(err, ErrBlobTooNew) {
+	if err := Unmarshal(newer, &rejected, 3); !errors.Is(err, ErrBlobTooNew) {
 		t.Fatalf("newer: %v", err)
 	}
-	if err := Unmarshal([]byte(`{"paths":["x"]}`), &dst, 3); !errors.Is(err, ErrBlobUnversioned) {
+	if err := Unmarshal([]byte(`{"paths":["x"]}`), &rejected, 3); !errors.Is(err, ErrBlobUnversioned) {
 		t.Fatalf("unversioned: %v", err)
+	}
+	if len(rejected.Paths) != 0 {
+		t.Fatalf("rejected unmarshal mutated destination: %+v", rejected)
 	}
 }
 

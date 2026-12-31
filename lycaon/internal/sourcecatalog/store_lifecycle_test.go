@@ -18,15 +18,13 @@ import (
 
 func TestTreeUnwatchedChangesReconcileAfterReuseWindow(t *testing.T) {
 	c := treeTestCatalog(t)
+	advance := controlCatalogClock(c)
 	root := Root{ID: "root", Path: t.TempDir()}
 	writeTreeTestFile(t, root.Path, "first.go", "first")
 	scope := TreeScope{Key: "unwatched"}
 	first := readySummary(t, c, root, scope)
 	writeTreeTestFile(t, root.Path, "unreported.go", "added without an event")
-	store := summaryStoreFor(t, c, root, scope)
-	store.mu.Lock()
-	store.status.ValidatedAt = time.Now().Add(-repochange.CoverageRevalidationInterval - time.Minute)
-	store.mu.Unlock()
+	advance(repochange.CoverageRevalidationInterval + time.Minute)
 	next := readySummary(t, c, root, scope)
 	node, err := next.Node(t.Context(), "unreported.go")
 	testutil.FailErr(t, "reconcile unobserved change", err)

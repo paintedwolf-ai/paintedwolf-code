@@ -330,6 +330,7 @@ type History struct {
 	sqlDB           db.Handle
 	readTx          *sql.Tx
 	commands        historyCommandsPort
+	viewCommands    *Commands
 	comparisons     historyComparisonsPort
 	viewComparisons *Comparisons
 	git             historyGitPort
@@ -337,6 +338,7 @@ type History struct {
 	retention       historyRetentionPort
 	viewRetention   *Retention
 	walk            historyWalkPort
+	viewWalk        *Walk
 }
 
 type historyCommandsPort interface {
@@ -374,5 +376,5 @@ type historyComparisonsPort interface {
 	withTx(tx *sql.Tx) historyComparisonsPort
 	comparisonSide(ctx context.Context, projectID, versionID string) (ComparisonSide, error)
 	versionTextState(ctx context.Context, versionID string) (*TextState, error)
-	savedTextAttribution(ctx context.Context, projectID, versionID string, fallback AttributionResult) (AttributionResult, error)
+	savedTextAttribution(ctx context.Context, projectID, versionID string, fallback AttributionResult) (AttributionResult, bool, error)
 }

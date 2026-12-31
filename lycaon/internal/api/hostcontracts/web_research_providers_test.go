@@ -45,20 +45,22 @@ func TestGetWebResearchProvidersStatus(t *testing.T) {
 	rawBody := rec.Body.Bytes()
 	var body wire.WebResearchProvidersResponse
 	testutil.FailErr(t, "Decode", json.Unmarshal(rawBody, &body))
-	wantProviders := 0
+	wantIDs := make([]string, 0, len(reg.Catalog().IDs()))
 	for _, id := range reg.Catalog().IDs() {
 		if id == string(wire.WebSearchProviderDirect) {
 			continue
 		}
-		wantProviders++
+		wantIDs = append(wantIDs, id)
 	}
-	if len(body.Providers) != wantProviders {
-		t.Fatalf("providers = %d want %d", len(body.Providers), wantProviders)
-	}
+	gotIDs := make([]string, 0, len(body.Providers))
 	for _, p := range body.Providers {
-		if p.ID == wire.WebSearchProviderDirect {
-			t.Fatalf("unexpected direct row in providers: %+v", p)
+		if p.ID == wire.WebSearchProviderDirect || string(p.ID) == "docs" {
+			t.Fatalf("unexpected non-catalog row in providers: %+v", p)
 		}
+		gotIDs = append(gotIDs, string(p.ID))
+	}
+	if !slices.Equal(gotIDs, wantIDs) {
+		t.Fatalf("provider ids = %v, want %v", gotIDs, wantIDs)
 	}
 	if body.Direct.Card.ProviderID != string(wire.WebSearchProviderDirect) {
 		t.Fatalf("direct card = %+v", body.Direct.Card)

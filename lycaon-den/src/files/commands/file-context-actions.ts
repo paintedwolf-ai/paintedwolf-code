@@ -1,6 +1,6 @@
 import type { createFilesTabCommands } from "../tabs/files-tab-commands.ts";
 import { navigateFromStatusChip, statusChipNavigationAvailable } from "../../chat/status/status-navigation-sink.ts";
-import { refreshChatLocations } from "../source/chat-locations.ts";
+import { outsideFileRow, refreshChatLocations } from "../source/chat-locations.ts";
 import { reportSurfaceFailure } from "../../notices/surface-failure.ts";
 import { isOutsideRoot, outsideHostPath, outsideRootId } from "../source/outside-namespace.ts";
 import { rootOpenScope } from "../source/files-checkout-scope.ts";
@@ -47,7 +47,7 @@ type FileContextDependencies = Pick<FilesScope, "projectId" | "client" | "source
   requestCloseFamily: ReturnType<typeof createFilesTabCommands>["requestCloseFamily"];
   openFilesList: () => void;
   onOpenInNewWindow: () => ((key?: string) => void | Promise<void>) | undefined;
-  onOpenFileInNewWindow: () => ((rootId: string, path: string, title: string) => void | Promise<void>) | undefined;
+  onOpenFileInNewWindow: () => ((rootId: string, path: string, title: string, fileId?: string) => void | Promise<void>) | undefined;
   openFile: (selection: FilesTreeSelection, intent: BufferOpenIntent) => void;
   runFileRevert: (rootId: string, path: string, origin: "tree" | "review") => Promise<void>;
   revealInTree: FilesContextMenuActions["revealInTree"];
@@ -55,6 +55,12 @@ type FileContextDependencies = Pick<FilesScope, "projectId" | "client" | "source
   activeInfoActions: () => { copyPath: () => void; copyRelativePath: () => void; addToChat: () => void } | null;
   editorContextActions: ReturnType<typeof createFilesEditorActions>["editorContextActions"];
   setCtxMenu: (menu: { anchor: ContextMenuAnchor; items: ContextMenuItem[] }) => void;
+};
+
+const OPEN_WINDOW_FAILED = {
+  code: "files_open_window_failed",
+  title: "Couldn’t open file in a new window",
+  suggestedAction: "Try again from the file's menu.",
 };
 
 const HIDE_LOCATION_FAILED = {
@@ -189,11 +195,14 @@ export function createFileContextActions(options: FileContextDependencies) {
     ...(options.onOpenFileInNewWindow()
       ? {
           openFileInNewWindow: (rootId: string, path: string, title: string) => {
-            void Promise.resolve(
-              options.onOpenFileInNewWindow()?.(rootId, path, title),
-            ).catch((err) =>
-              console.debug("[item-window] open tree file failed", err),
-            );
+            const projectId = options.projectId();
+            const row = outsideFileRow(projectId, outsideRootId(projectId), { rootId, path });
+            const client = options.client();
+            void (async () => {
+              // The host opens a file outside the project by ID.
+              const outside = row && client ? await client.openChatLocationFile(projectId, row.locationId, { path: row.path }) : undefined;
+              await options.onOpenFileInNewWindow()?.(outside?.root_id ?? rootId, outside?.path ?? path, title, outside?.file_id);
+            })().catch((err) => reportSurfaceFailure(OPEN_WINDOW_FAILED, err, projectId));
           },
         }
       : {}),

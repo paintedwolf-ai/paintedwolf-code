@@ -449,7 +449,7 @@ func (s *Store) Remove(rel string) error {
 
 func (s *Store) resolve(rel string) (string, error) {
 	rel = filepath.Clean(strings.TrimSpace(rel))
-	if rel == "." || filepath.IsAbs(rel) || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+	if rel == "." || rel == ".." || filepath.IsAbs(rel) || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
 		return "", fmt.Errorf("invalid content object path")
 	}
 	return filepath.Join(s.root, rel), nil

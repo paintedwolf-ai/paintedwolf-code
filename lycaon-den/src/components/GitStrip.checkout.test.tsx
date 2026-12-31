@@ -566,6 +566,58 @@ describe("GitStrip checkout flow", () => {
     expect(screen.getByTestId("git-checkout-mode-worktree")).toBeTruthy();
   });
 
+  it("distinguishes unavailable conflict file names from an empty conflict list", async () => {
+    const unavailableMerge = vi.fn(async () => ({
+      landed: false,
+      base_branch: "main",
+      commits: 0,
+      reason: "conflict",
+      conflicts: [],
+      conflicts_unavailable: true,
+    }));
+    const first = render(() => (
+      <GitStrip
+        {...worktreeBase(boundWorktree)}
+        status={loaded(dirty)}
+        onLandWorktree={unavailableMerge}
+      />
+    ));
+    await waitFor(() => screen.getByTestId("git-worktree-land"));
+    click(screen.getByTestId("git-worktree-land"));
+    click(screen.getByTestId("git-worktree-land-confirm"));
+    await waitFor(() => screen.getByTestId("git-worktree-result"));
+    expect(screen.getByTestId("git-worktree-result").querySelector("ul")).toBeNull();
+    expect(screen.getByTestId("git-worktree-result").textContent).toContain(
+      "Conflicting file names could not be read from Git.",
+    );
+    first.unmount();
+
+    const emptyMerge = vi.fn(async () => ({
+      landed: false,
+      base_branch: "main",
+      commits: 0,
+      reason: "conflict",
+      conflicts: [],
+      conflicts_unavailable: false,
+    }));
+    const second = render(() => (
+      <GitStrip
+        {...worktreeBase(boundWorktree)}
+        status={loaded(dirty)}
+        onLandWorktree={emptyMerge}
+      />
+    ));
+    await waitFor(() => screen.getByTestId("git-worktree-land"));
+    click(screen.getByTestId("git-worktree-land"));
+    click(screen.getByTestId("git-worktree-land-confirm"));
+    await waitFor(() => screen.getByTestId("git-worktree-result"));
+    expect(screen.getByTestId("git-worktree-result").querySelector("ul")).toBeNull();
+    expect(screen.getByTestId("git-worktree-result").textContent).not.toContain(
+      "Conflicting file names could not be read from Git.",
+    );
+    second.unmount();
+  });
+
   it("returns only after confirmation and says unmerged commits remain on the branch", async () => {
     let view = boundWorktree;
     const remove = vi.fn(async () => { view = unboundWorktree; });

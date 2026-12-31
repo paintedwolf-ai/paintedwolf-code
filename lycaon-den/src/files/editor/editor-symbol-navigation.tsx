@@ -5,7 +5,9 @@ import { revealElementInScrollport } from "../../platform/scrolling/scrollport-m
 import { setOverviewSymbolMarks } from "../../components/source/annotations/overview-ruler.ts";
 import { filterSymbolsByQuery } from "../tree/file-inventory.ts";
 import { isOutsideRoot } from "../source/outside-namespace.ts";
+import { activeProjectWorktreeIds, bufferCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
 import { fetchCachedSourceSymbols } from "../source/source-symbols-cache.ts";
+import { recoverPickRefusal } from "../../components/git/git-worktree-inspection.ts";
 import type { FilesEditorScope } from "../components/files-scope.ts";
 import { AnchoredSurface } from "../../components/primitives/AnchoredSurface.tsx";
 import { Scrollport } from "../../components/primitives/Scrollport.tsx";
@@ -91,6 +93,7 @@ export function createEditorSymbolNavigation({ projectId, sessionId, client, buf
           rootId: file.rootId, isOutside,
           fileId: isOutside ? file.fileId ?? undefined : undefined,
           path: file.path, sha256: file.baseSha256,
+          worktreeId: isOutside ? undefined : bufferCheckoutWorktreeId(pid, file, activeProjectWorktreeIds(pid)),
         };
       }
       return { ready, request };
@@ -104,7 +107,10 @@ export function createEditorSymbolNavigation({ projectId, sessionId, client, buf
       }
       setSymbolsStatus("loading");
       const controller = new AbortController();
-      void fetchCachedSourceSymbols({ ...scope.request, signal: controller.signal }).then((result) => {
+      const { request } = scope;
+      void recoverPickRefusal("read", { projectId: request.projectId, worktreeIds: request.worktreeId }, (worktreeId) =>
+        fetchCachedSourceSymbols({ ...request, worktreeId, signal: controller.signal }),
+      ).then((result) => {
         if (controller.signal.aborted) return;
         if (result.status === "stale") {
           setSymbols([]);

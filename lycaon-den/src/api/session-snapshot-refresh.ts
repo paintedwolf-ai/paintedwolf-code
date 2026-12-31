@@ -43,13 +43,6 @@ export function resetSessionSnapshotReads(context: object): void {
   clearVersionByContext.delete(context);
 }
 
-export function hasPendingSessionSnapshotRead(
-  context: object,
-  sessionId: string,
-): boolean {
-  return readsByContext.get(context)?.has(sessionId) === true;
-}
-
 /** Tracks the active backend generation without claiming a session snapshot read slot. */
 export function captureBackendReadGuard(appStore: AppStore): () => boolean {
   const context = appStore.actions;

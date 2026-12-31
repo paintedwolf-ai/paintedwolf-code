@@ -134,14 +134,42 @@ class ReceiptGraderTest(unittest.TestCase):
                 self.assertIn(message, result.stderr)
 
     def test_baseline_rejects_failed_workbook_gate_and_over_budget_median(self):
-        self.baseline["workbook_gate_passed"] = False
-        for workload in self.baseline["workloads"]:
+        # Failed workbook gate alone must be rejected even with an under-budget median.
+        gate_failed = json.loads(json.dumps(self.baseline))
+        gate_failed["workbook_gate_passed"] = False
+        res_gate = self.grade("baseline", gate_failed)
+        self.assertEqual(res_gate.returncode, 1)
+        self.assertIn("workbook_gate_passed must be True", res_gate.stderr)
+
+        # Over-budget median alone must be rejected even with workbook_gate_passed=True.
+        over_budget = json.loads(json.dumps(self.baseline))
+        for workload in over_budget["workloads"]:
             if workload["workload"] == "frozen_workbook":
                 workload["warm"]["median_tool_latency_ms"] = 5400.0
-        result = self.grade("baseline", self.baseline)
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("workbook_gate_passed must be True", result.stderr)
-        self.assertIn("exceeds 5000.0ms gate", result.stderr)
+                for sample in workload["warm"]["samples"]:
+                    sample["tool_latency_ms"] = 5400.0
+        res_budget = self.grade("baseline", over_budget)
+        self.assertEqual(res_budget.returncode, 1)
+        self.assertIn("exceeds 5000.0ms gate", res_budget.stderr)
+
+        # Negative, NaN, and Infinity medians must be rejected even with workbook_gate_passed=True.
+        for label, bad_median in (("negative", -1.0), ("nan", float("nan")), ("inf", float("inf")), ("ninf", float("-inf"))):
+            with self.subTest(bad_median=label):
+                mutated = json.loads(json.dumps(self.baseline))
+                for workload in mutated["workloads"]:
+                    if workload["workload"] == "frozen_workbook":
+                        workload["warm"]["median_tool_latency_ms"] = bad_median
+                res = self.grade("baseline", mutated)
+                self.assertEqual(res.returncode, 1, f"{label} median must be rejected")
+
+        # Reported median that disagrees with the measured sample latencies must be rejected.
+        mismatched = json.loads(json.dumps(self.baseline))
+        for workload in mismatched["workloads"]:
+            if workload["workload"] == "frozen_workbook":
+                workload["warm"]["median_tool_latency_ms"] = 100.0
+        res_mismatch = self.grade("baseline", mismatched)
+        self.assertEqual(res_mismatch.returncode, 1)
+        self.assertIn("median_tool_latency_ms", res_mismatch.stderr)
 
     def test_baseline_grades_frozen_workbook_first_and_rejects_missing_or_non_numeric_median(self):
         reordered = dict(self.baseline)

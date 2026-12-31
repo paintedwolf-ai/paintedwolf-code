@@ -207,6 +207,16 @@ pub(super) const LOCAL_TYPES: &[Entry] = &[
         binding: Binding::NotHostWire { reason: SHELL_RECORD },
     },
     Entry {
+        file: "src/update_service/persistence.rs",
+        rust_type: "LegacyJournal",
+        binding: Binding::NotHostWire { reason: SHELL_RECORD },
+    },
+    Entry {
+        file: "src/update_service/persistence.rs",
+        rust_type: "LegacyPhase",
+        binding: Binding::NotHostWire { reason: SHELL_RECORD },
+    },
+    Entry {
         file: "src/update_service/staging.rs",
         rust_type: "Staged",
         binding: Binding::NotHostWire { reason: SHELL_RECORD },

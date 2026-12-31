@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -181,6 +182,20 @@ func TestPipelineSequentialDispatchOrder(t *testing.T) {
 	}
 	if researchIdx >= planIdx || planIdx >= implementIdx || implementIdx >= closeoutIdx {
 		t.Fatalf("bad dispatch order: %v", rec.order)
+	}
+	for stage, wantPredecessors := range map[string][]string{
+		"plan":      {"research done"},
+		"implement": {"plan done"},
+		"review":    {"implement done"},
+		"test":      {"implement done"},
+		"closeout":  {"review done", "test done"},
+	} {
+		prompt := rec.units[stage].Prompt
+		for _, want := range wantPredecessors {
+			if !strings.Contains(prompt, want) {
+				t.Fatalf("stage %q prompt did not receive predecessor output %q: %q", stage, want, prompt)
+			}
+		}
 	}
 }
 

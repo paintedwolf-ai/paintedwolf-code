@@ -77,6 +77,7 @@
       "codegen:host-markers:check",
       "codegen:credential-names:check",
       "codegen:detection-packs:check",
+      "codegen:parser-version:check",
       "openapi:bundle:check",
       "codegen:tool-command-equivalence:check",
       "codegen:toolchain-catalog:check",
@@ -431,6 +432,7 @@
         "./internal/tools/native/command",
         "./internal/webresearch",
         "./internal/worker",
+        "./internal/worker/promotion",
         "./internal/workspace",
         "./test/contract/security",
         "./test/wiring/commands"
@@ -517,6 +519,9 @@
     ],
     "codegen:detection-packs:check": [
       "codegen:detection-packs:check"
+    ],
+    "codegen:parser-version:check": [
+      "codegen:parser-version:check"
     ],
     "codegen:guidance-registry:check": [
       "codegen:guidance-registry:check"
@@ -1006,6 +1011,10 @@
       "workers": "shared"
     },
     "codegen:credential-names:check": {
+      "locks": [],
+      "workers": "shared"
+    },
+    "codegen:parser-version:check": {
       "locks": [],
       "workers": "shared"
     },
@@ -1913,7 +1922,7 @@
       "targets": [
         "scripts:coverage:changes"
       ],
-      "minutes": 60,
+      "minutes": 90,
       "profiles": [
         "fast",
         "check",
@@ -2267,6 +2276,85 @@
         "declindex-macos",
         "osrefusal-macos"
       ]
+    },
+    "third-party-gojq": {
+      "targets": [
+        "test:digest"
+      ],
+      "arguments": [
+        "github.com/itchyny/gojq"
+      ],
+      "minutes": 30,
+      "profiles": [
+        "integration",
+        "nightly",
+        "release"
+      ],
+      "suite": "behavior",
+      "setup": "verification",
+      "changes": [
+        "third-party-gojq"
+      ]
+    },
+    "third-party-goawk": {
+      "targets": [
+        "test:digest"
+      ],
+      "arguments": [
+        "github.com/benhoyt/goawk/interp",
+        "github.com/benhoyt/goawk/parser"
+      ],
+      "minutes": 30,
+      "profiles": [
+        "integration",
+        "nightly",
+        "release"
+      ],
+      "suite": "behavior",
+      "setup": "verification",
+      "changes": [
+        "third-party-goawk"
+      ]
+    },
+    "third-party-gitleaks": {
+      "targets": [
+        "test:digest"
+      ],
+      "arguments": [
+        "github.com/zricethezav/gitleaks/v8/detect"
+      ],
+      "minutes": 30,
+      "profiles": [
+        "integration",
+        "nightly",
+        "release"
+      ],
+      "suite": "behavior",
+      "setup": "verification",
+      "changes": [
+        "third-party-gitleaks"
+      ]
+    },
+    "third-party-mvdan-sh": {
+      "targets": [
+        "test:digest"
+      ],
+      "arguments": [
+        "mvdan.cc/sh/v3/syntax",
+        "mvdan.cc/sh/v3/expand",
+        "mvdan.cc/sh/v3/pattern"
+      ],
+      "minutes": 30,
+      "profiles": [
+        "integration",
+        "nightly",
+        "release"
+      ],
+      "suite": "behavior",
+      "setup": "verification",
+      "changes": [
+        "third-party-mvdan-sh"
+      ]
     }
   },
   "ready_drift": {
@@ -2437,6 +2525,16 @@
         "lycaon/config/packs/painted-wolf/security/host/detection-packs/*"
       ]
     },
+    "codegen:parser-version:check": {
+      "run": [
+        "codegen:parser-version:check"
+      ],
+      "inputs": [
+        "third_party/gotreesitter/*",
+        "lycaon/internal/fileoutline/parser_version.generated.go",
+        "scripts/codegen-parser-version.py"
+      ]
+    },
     "codegen:tool-command-equivalence:check": {
       "run": [
         "codegen:tool-command-equivalence:check"
@@ -2547,6 +2645,7 @@
       "inputs": [
         "docs/openapi.yaml",
         "lycaon-den/package.json",
+        "lycaon-den/bun.lock",
         "lycaon-den/src/api/types.ts",
         "scripts/codegen-den-types.sh",
         "scripts/codegen-den-wire.sh",
@@ -2582,7 +2681,8 @@
           ".github/*",
           "packaging/*",
           "Taskfile.yml",
-          "task"
+          "task",
+          "lycaon/internal/scan/installed/fixtures.go"
         ],
         "reached_only_by_paths": true
       },
@@ -2643,6 +2743,38 @@
       "nativegen-macos": {
         "paths": [
           "lycaon/internal/llm/providers/nativegen/*"
+        ]
+      },
+      "third-party-gojq": {
+        "paths": [
+          "third_party/gojq/*",
+          "third_party/gojq.patch",
+          "lycaon/internal/tools/native/jq/*",
+          "lycaon/internal/tools/native/query/*"
+        ]
+      },
+      "third-party-goawk": {
+        "paths": [
+          "third_party/goawk/*",
+          "third_party/goawk.patch",
+          "lycaon/internal/tools/native/textutil/*"
+        ]
+      },
+      "third-party-gitleaks": {
+        "paths": [
+          "third_party/gitleaks/*",
+          "third_party/gitleaks.patch",
+          "lycaon/internal/secretmatch/*",
+          "lycaon/internal/scan/drivers/library/*"
+        ]
+      },
+      "third-party-mvdan-sh": {
+        "paths": [
+          "third_party/mvdan-sh/*",
+          "third_party/mvdan-sh.patch",
+          "lycaon/internal/commandprogram/*",
+          "lycaon/internal/commandsurface/*",
+          "lycaon/internal/tools/native/search/*"
         ]
       }
     },

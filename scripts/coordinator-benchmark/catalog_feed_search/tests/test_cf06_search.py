@@ -27,6 +27,7 @@ from catalog_feed_search.families.cf06_types import (
     build_code_dsl,
     wait_for_catalog_ready,
 )
+from host_route_stub import host_route
 
 
 class _FakeTransport:
@@ -40,6 +41,7 @@ class _FakeTransport:
         self.next_sid = 0
 
     def request(self, path: str, payload: dict[str, object] | None = None, *, method: str = "POST") -> dict[str, object]:
+        path = host_route(method, path)
         if path == "/v1/projects" and method == "POST":
             self.next_pid += 1
             pid = f"proj-{self.next_pid}"
@@ -89,7 +91,7 @@ class _FakeTransport:
                 ]
                 return {"status": "complete", "hits": hits, "issues": []}
             return {"status": "complete", "hits": [], "issues": []}
-        if "/editor-documents" in path and method == "POST":
+        if path.endswith("/editor-documents") and method == "POST":
             return {"id": "doc-1", "revision": 1}
         if "/editor-documents/" in path and method == "PUT":
             return {"id": "doc-1", "revision": 2}

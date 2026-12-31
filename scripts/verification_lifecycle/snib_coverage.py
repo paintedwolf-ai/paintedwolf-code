@@ -57,7 +57,9 @@ def snib_contract_binaries(packages, *, plan=None, module=None):
     """Tested contract binaries (from verification-plan.json) that link github.com/paintedwolf-ai/snib."""
     catalog = plan if plan is not None else verification_plan.catalog()
     mod = module or verification_plan.module_path()
-    recipe = catalog["go"]["test:contract"]
+    recipe = catalog.get("go", {}).get("test:contract")
+    if not recipe:
+        return []
     prefixes = _contract_prefixes(recipe, mod)
     exclude_re = re.compile(recipe["exclude"]) if recipe.get("exclude") else None
     binaries = []
@@ -98,10 +100,10 @@ def parse_coverprofile(path):
     if not header:
         raise ValueError(f"invalid coverage profile header in {profile}: {lines[0]!r}")
     mode = header.group(1)
+    if len(lines) == 1:
+        raise ValueError(f"empty coverage profile (no blocks): {profile}")
     blocks = {}
     for line_no, line in enumerate(lines[1:], start=2):
-        if not line.strip():
-            continue
         match = PROFILE_LINE.match(line)
         if not match:
             raise ValueError(f"malformed coverage profile line {line_no} in {profile}: {line!r}")
@@ -130,12 +132,12 @@ def _summarize_packages(baseline_blocks, merged_blocks):
     for (file_path, _start, _end), (stmts, count) in baseline_blocks.items():
         pkg = _package_of(file_path)
         entry = by_pkg.setdefault(pkg, {"total": 0, "baseline_covered": 0, "merged_covered": 0})
-        entry["total"] += stmts
         if count > 0:
             entry["baseline_covered"] += stmts
     for (file_path, _start, _end), (stmts, count) in merged_blocks.items():
         pkg = _package_of(file_path)
         entry = by_pkg.setdefault(pkg, {"total": 0, "baseline_covered": 0, "merged_covered": 0})
+        entry["total"] += stmts
         if count > 0:
             entry["merged_covered"] += stmts
     for entry in by_pkg.values():
@@ -149,8 +151,6 @@ def _summarize_packages(baseline_blocks, merged_blocks):
 def merge_coverprofiles(baseline_path, supplement_paths, output_path, *, restrict_to_baseline_packages=False):
     """Merge baseline and supplement Go coverprofiles by source block, retaining zero-hit blocks."""
     base_mode, baseline_blocks = parse_coverprofile(baseline_path)
-    if not baseline_blocks:
-        raise ValueError(f"baseline coverage profile has no blocks: {baseline_path}")
     baseline_packages = {_package_of(file_path) for file_path, _, _ in baseline_blocks}
     merged = dict(baseline_blocks)
     for supp_path in supplement_paths:

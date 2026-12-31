@@ -14,8 +14,13 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// HandleHeldCallSettled wakes a wait subscribed to a held call that settled.
+// HandleHeldCallSettled stores a settled held call's report and wakes a wait
+// subscribed to it. A report the store cannot take yet is held and recorded later.
 func (m *Service) HandleHeldCallSettled(sessionID, handle string) {
+	m.recordHeldCall(context.Background(), sessionID, handle)
+}
+
+func (m *Service) recordHeldCall(ctx context.Context, sessionID, handle string) {
 	if m == nil || m.Held == nil {
 		return
 	}
@@ -36,10 +41,11 @@ func (m *Service) HandleHeldCallSettled(sessionID, handle string) {
 		Outcome:      awaitstore.Outcome(status.Settled.Outcome),
 		Report:       digest,
 	}
-	m.recordOrHold(context.Background(), sessionID, fact, func(ctx context.Context) error {
+	m.recordOrHold(ctx, sessionID, fact, func(ctx context.Context) error {
 		if _, err := m.recordReport(ctx, sessionID, fact, status.SettledAt, publishedAt, false); err != nil {
 			return err
 		}
+		m.Held.MarkReported(sessionID, fact.Handle)
 		return m.announceHeldCall(ctx, sessionID, status.Tool, fact, publishedAt, env)
 	})
 }

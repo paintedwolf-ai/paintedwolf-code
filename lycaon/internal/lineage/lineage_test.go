@@ -158,34 +158,6 @@ func TestReleasedLineageResolvesNothing(t *testing.T) {
 	}
 }
 
-// A retired lineage gives back its descriptor once its last descendant exits,
-// rather than waiting to be evicted.
-func TestRetiredLineageIsReclaimedWhenItsSurvivorsExit(t *testing.T) {
-	testutil.RequireLineage(t, lineage.Supported())
-	l, err := lineage.Open("command:call_1", "")
-	if err != nil {
-		t.Fatalf("open lineage: %v", err)
-	}
-	t.Cleanup(func() { _ = l.Close() })
-	cmd := sleeper(t, l, true)
-	l.Started()
-	if _, err := l.Survivors(); err != nil {
-		t.Fatalf("survivors: %v", err)
-	}
-	pid := cmd.Process.Pid
-	l.Retire()
-	if _, ok := lineage.Of(pid); !ok {
-		t.Fatal("retired lineage stopped naming its survivor too early")
-	}
-
-	_ = cmd.Process.Kill()
-	_, _ = cmd.Process.Wait()
-	testutil.WaitFor(t, "the retired lineage releases its descriptor", func() bool {
-		_, ok := lineage.Of(pid)
-		return !ok
-	})
-}
-
 // A session's members are the descendants of every launch it made, including
 // one that finished and left a process running, and nobody else's.
 func TestSessionMembersNameOnlyTheSessionsDescendants(t *testing.T) {

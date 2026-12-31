@@ -303,7 +303,7 @@ func parseRequiredRoots(passID, raw string) ([]RequiredRoot, error) {
 	}
 	var parsed []RequiredRoot
 	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
-		return nil, fmt.Errorf("%w: pass %s: %w", ErrCorruptPassRoots, passID, err)
+		return nil, fmt.Errorf("%w: pass %s: required_roots_json: %w", ErrCorruptPassRoots, passID, err)
 	}
 	for _, r := range parsed {
 		if r.Scanners == nil {

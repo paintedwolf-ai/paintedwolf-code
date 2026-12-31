@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { expect, type Page } from "@playwright/test";
+import { expect, type Download, type Page } from "@playwright/test";
 import { appStateStorageSliceKey } from "../shared/app-state-storage.ts";
 import {
   apiConfig,
@@ -38,6 +38,31 @@ async function whatsNewLatch(page: Page): Promise<string | null> {
     const whatsNew = JSON.parse(raw) as { lastSeenVersion?: string };
     return whatsNew.lastSeenVersion ?? null;
   }, WHATS_NEW_STATE_KEY);
+}
+
+function listZipEntries(bytes: Buffer): string[] {
+  // Locate the End of Central Directory record (signature 0x06054b50).
+  let eocdOffset = -1;
+  const minOffset = Math.max(0, bytes.length - 65_557);
+  for (let offset = bytes.length - 22; offset >= minOffset; offset--) {
+    if (bytes.readUInt32LE(offset) === 0x06054b50) {
+      eocdOffset = offset;
+      break;
+    }
+  }
+  expect(eocdOffset, "diagnostics archive missing ZIP EOCD record").toBeGreaterThanOrEqual(0);
+  const entryCount = bytes.readUInt16LE(eocdOffset + 10);
+  let cursor = bytes.readUInt32LE(eocdOffset + 16);
+  const entries: string[] = [];
+  for (let i = 0; i < entryCount; i++) {
+    expect(bytes.readUInt32LE(cursor), `invalid ZIP central directory header at index ${i}`).toBe(0x02014b50);
+    const nameLen = bytes.readUInt16LE(cursor + 28);
+    const extraLen = bytes.readUInt16LE(cursor + 30);
+    const commentLen = bytes.readUInt16LE(cursor + 32);
+    entries.push(bytes.subarray(cursor + 46, cursor + 46 + nameLen).toString("utf8"));
+    cursor += 46 + nameLen + extraLen + commentLen;
+  }
+  return entries;
 }
 
 webE2e.describe("feedback + what's new den", () => {
@@ -87,6 +112,10 @@ webE2e.describe("feedback + what's new den", () => {
       });
 
       const opened: string[] = [];
+      const downloads: Download[] = [];
+      page.on("download", (download) => {
+        downloads.push(download);
+      });
       await page.exposeFunction("__e2eNoteOpen", (url: string) => {
         opened.push(url);
       });
@@ -126,14 +155,39 @@ webE2e.describe("feedback + what's new den", () => {
       });
       await expect(saveButton).toBeEnabled({ timeout: 15_000 });
       await expect(page.getByTestId("report-bug-open-issues")).toHaveCount(0);
+      expect(downloads).toEqual([]);
       expect(opened).toEqual([]);
       expect(externalRequests).toEqual([]);
 
-      // Successful local export reveals the Issues button without opening it prematurely.
-      await saveButton.click();
+      // Successful local export downloads the exact bundle bytes and reveals Issues without opening it.
+      const [download, exportResponse] = await Promise.all([
+        page.waitForEvent("download", { timeout: 30_000 }),
+        page.waitForResponse(
+          (res) =>
+            res.request().method() === "GET" &&
+            new URL(res.url()).pathname === diagnosticsExportPath &&
+            res.ok(),
+          { timeout: 30_000 },
+        ),
+        saveButton.click(),
+      ]);
       await expect(page.getByTestId("report-bug-path")).toBeVisible({
         timeout: 30_000,
       });
+      expect(download.suggestedFilename()).toMatch(
+        /^painted-wolf-code-diagnostics-.*\.zip$/,
+      );
+      const downloadPath = await download.path();
+      expect(downloadPath).toBeTruthy();
+      const downloadedBytes = readFileSync(downloadPath!);
+      const responseBytes = await exportResponse.body();
+      expect(downloadedBytes.length).toBeGreaterThan(0);
+      expect(downloadedBytes.equals(responseBytes)).toBe(true);
+      expect(downloadedBytes.subarray(0, 2).toString("utf8")).toBe("PK");
+      expect(listZipEntries(downloadedBytes)).toEqual(
+        expect.arrayContaining(["manifest.json", "health.json", "preflight.json"]),
+      );
+      expect(downloads).toHaveLength(1);
       await expect(page.getByTestId("report-bug-filename")).toContainText(
         /Do not attach/i,
       );
@@ -146,7 +200,7 @@ webE2e.describe("feedback + what's new den", () => {
       // Only the explicit Issues click records the exact destination URL.
       await page.getByTestId("report-bug-open-issues").click();
       await expect.poll(() => opened.length).toBe(1);
-      expect(opened[0]).toMatch(new RegExp(`^${ISSUES_URL.replaceAll("/", "\\/")}`));
+      expect(opened).toEqual([ISSUES_URL]);
       expect(externalRequests).toEqual([]);
     },
   );
@@ -203,6 +257,17 @@ webE2e.describe("feedback + what's new den", () => {
   webE2e(
     "unset What's New latch initializes durable seed and stays quiet across reload",
     async ({ page }) => {
+      expect(RELEASED_VERSION).toBeTruthy();
+      await page.route("**/health", async (route) => {
+        const res = await route.fetch();
+        const json = (await res.json()) as Record<string, unknown>;
+        await route.fulfill({
+          status: res.status(),
+          contentType: "application/json",
+          body: JSON.stringify({ ...json, version: RELEASED_VERSION }),
+        });
+      });
+
       await seedAppState(page, {
         // An absent acknowledgement seeds the running version.
       });
@@ -211,16 +276,14 @@ webE2e.describe("feedback + what's new den", () => {
         timeout: 30_000,
       });
       // First use persists the running version without an announcement.
-      await expect.poll(() => whatsNewLatch(page), { timeout: 15_000 }).toBeTruthy();
-      const seededVersion = await whatsNewLatch(page);
-      expect(seededVersion).toBeTruthy();
+      await expect.poll(() => whatsNewLatch(page), { timeout: 15_000 }).toBe(RELEASED_VERSION);
       await expect(page.locator('[data-notice-code="whats_new"]')).toHaveCount(0);
 
       await page.reload();
       await expect(page.getByTestId("home-view")).toBeVisible({
         timeout: 30_000,
       });
-      expect(await whatsNewLatch(page)).toBe(seededVersion);
+      expect(await whatsNewLatch(page)).toBe(RELEASED_VERSION);
       await expect(page.locator('[data-notice-code="whats_new"]')).toHaveCount(0);
     },
   );

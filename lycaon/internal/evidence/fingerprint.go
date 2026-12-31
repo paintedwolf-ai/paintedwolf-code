@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -59,17 +60,28 @@ func BuildEvidenceRecord(roots CitationRoots, toolName string, args map[string]a
 
 func indexRecordPaths(ev *Ledger, handle string, rec Record) {
 	for _, path := range IndexedPathsForRecord(rec) {
-		indexLedgerPath(ev, handle, recordDisplayKey(rec, path), pathTrustOnRecord(rec, path))
+		for _, key := range recordDisplayKeys(rec, path) {
+			indexLedgerPath(ev, handle, key, pathTrustOnRecord(rec, path))
+		}
 	}
 }
 
-// recordDisplayKey renders a stored path key in the session folder via the
-// record's display stamp, falling back to the stored key.
-func recordDisplayKey(rec Record, stored string) string {
-	if display, ok := rec.paths.display[stored]; ok && display != "" {
-		return display
+// recordDisplayKeys renders a stored path key in the session folder, once per
+// folder the record saw it in. A file without a display stamp keeps the stored
+// key.
+func recordDisplayKeys(rec Record, stored string) []string {
+	var out []string
+	for _, rootID := range rec.pathRootIDs(stored) {
+		key := stored
+		if display := rec.paths.display[PathIdentity{RootID: rootID, ScopeRel: stored}]; display != "" {
+			key = display
+		}
+		key = NormalizeLedgerPath(key)
+		if key != "" && !slices.Contains(out, key) {
+			out = append(out, key)
+		}
 	}
-	return stored
+	return out
 }
 
 func buildEvidenceRecord(roots CitationRoots, toolName string, args map[string]any, out ToolOutput) Record {

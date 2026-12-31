@@ -233,7 +233,19 @@ func LoadEffectiveWithCatalog(catalog *extpacks.EffectiveCatalog) ([]Profile, er
 	if err != nil {
 		return nil, err
 	}
-	return slices.Clone(entry.profiles), nil
+	out := make([]Profile, len(entry.profiles))
+	for i, p := range entry.profiles {
+		out[i] = cloneProfile(p)
+	}
+	return out, nil
+}
+
+func cloneProfile(p Profile) Profile {
+	p.Skills.Names = slices.Clone(p.Skills.Names)
+	p.Capabilities = slices.Clone(p.Capabilities)
+	p.TopologyRoles = slices.Clone(p.TopologyRoles)
+	p.DispatchLanes = slices.Clone(p.DispatchLanes)
+	return p
 }
 
 // Capabilities an agent may declare; dispatch classification reads them from
@@ -265,8 +277,7 @@ func Capabilities() []string {
 // field and the allowed values.
 func validateClosed(agentID, field string, declared, allowed []string) error {
 	for _, value := range declared {
-		value = strings.TrimSpace(value)
-		if value == "" {
+		if strings.TrimSpace(value) == "" {
 			return fmt.Errorf("agent %q: %s has an empty entry", agentID, field)
 		}
 		if !slices.Contains(allowed, value) {
@@ -289,7 +300,11 @@ func CritiqueCapabilities() []string {
 
 // ProfileFor resolves one agent's profile from the process catalog.
 func ProfileFor(agentID string) (Profile, bool) {
-	return lookup(agentID)
+	p, ok := lookup(agentID)
+	if !ok {
+		return Profile{}, false
+	}
+	return cloneProfile(p), true
 }
 
 // ToolProfileFor resolves one agent's tool profile from the process catalog.
@@ -390,7 +405,6 @@ func DeclaresAny(agentID string, capabilities ...string) bool {
 		return false
 	}
 	for _, declared := range p.Capabilities {
-		declared = strings.TrimSpace(declared)
 		for _, want := range capabilities {
 			if declared == want {
 				return true

@@ -2,9 +2,10 @@ package backup_test
 
 import (
 	"context"
-
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -28,20 +29,29 @@ func TestEditorOutboxSurvivesRelocatedRestoreAndRecoveryPreimage(t *testing.T) {
 	testutil.FailErr(t, "capture collaborative work", err)
 	target := t.TempDir()
 	targetDB := testdbfixture.OpenPath(t, filepath.Join(target, "store.db"))
-	backup.SeedEditorOutbox(t, target)
+	_, targetBefore := backup.SeedEditorOutboxWithUpdate(t, target, "BBB=")
+	if string(targetBefore) == string(want) {
+		t.Fatal("test setup must seed distinct source and target outbox bytes")
+	}
 	result, err := backup.Stage(t.Context(), backup.StageOpts{ConfigDir: target, DBPath: filepath.Join(target, "store.db"), SQLDB: targetDB, ArchivePath: archivePath(t, archive), SchemaVersion: db.SchemaVersion})
 	testutil.FailErr(t, "stage relocated installation", err)
 	testutil.FailErr(t, "close target store", targetDB.Close())
 	testutil.FailErr(t, "apply relocated installation", backup.ApplyPending(t.Context(), target))
 	testutil.FailErr(t, "validate restored editor envelope", editoroutbox.Validate(t.Context(), target))
-	for _, root := range []string{target, result.RecoveryCopyPath} {
-		if _, err := os.Stat(filepath.Join(root, filepath.Dir(relative), "records-7.log")); !os.IsNotExist(err) {
-			t.Fatal("retired generation entered restored work")
+	for label, check := range map[string]struct {
+		root string
+		want []byte
+	}{
+		"restored target": {root: target, want: want},
+		"recovery copy":   {root: result.RecoveryCopyPath, want: targetBefore},
+	} {
+		if _, err := os.Stat(filepath.Join(check.root, filepath.Dir(relative), "records-7.log")); !os.IsNotExist(err) {
+			t.Fatalf("%s: retired generation entered restored work", label)
 		}
-		actual, err := os.ReadFile(filepath.Join(root, relative))
-		testutil.FailErr(t, "read retained editor work", err)
-		if string(actual) != string(want) {
-			t.Fatal("restore lost pending update or window undo")
+		actual, err := os.ReadFile(filepath.Join(check.root, relative))
+		testutil.FailErr(t, "read "+label+" editor work", err)
+		if string(actual) != string(check.want) {
+			t.Fatalf("%s bytes mismatch: got %q, want %q", label, actual, check.want)
 		}
 	}
 }
@@ -52,13 +62,34 @@ func TestBackupWaitsForNativeOutboxTransactionBeforeSnapshot(t *testing.T) {
 	database := testdbfixture.OpenPath(t, filepath.Join(root, "store.db"))
 	release, err := editoroutbox.Acquire(t.Context(), root)
 	testutil.FailErr(t, "hold native transaction", err)
-	defer release()
+	released := false
+	defer func() {
+		if !released {
+			release()
+		}
+	}()
+	outZip := filepath.Join(t.TempDir(), "backup.zip")
+	opts := backup.CreateOpts{ConfigDir: root, SQLDB: database, DBPath: filepath.Join(root, "store.db"), SchemaUserVersion: db.SchemaVersion, AppVersion: "test"}
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
-	_, err = backup.Create(ctx, backup.CreateOpts{ConfigDir: root, SQLDB: database, DBPath: filepath.Join(root, "store.db"), SchemaUserVersion: db.SchemaVersion}, filepath.Join(t.TempDir(), "backup.zip"))
-	if err == nil {
-		t.Fatal("backup captured through a native write")
+	_, err = backup.Create(ctx, opts, outZip)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("backup while outbox locked err = %v, want context.DeadlineExceeded", err)
 	}
+	if _, statErr := os.Stat(outZip); !os.IsNotExist(statErr) {
+		t.Fatalf("backup archive created while outbox lock was held: %v", statErr)
+	}
+	entries, err := os.ReadDir(root)
+	testutil.FailErr(t, "read config dir", err)
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".backup-snapshot-") {
+			t.Fatalf("SQL snapshot directory %q created before outbox lock released", entry.Name())
+		}
+	}
+	release()
+	released = true
+	_, err = backup.Create(t.Context(), opts, outZip)
+	testutil.FailErr(t, "backup after outbox lock release", err)
 }
 
 func TestExplicitFreshStartRetainsOldEditorWorkWithItsRecoveryDatabase(t *testing.T) {

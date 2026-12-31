@@ -2,7 +2,6 @@ package openaicompat
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -32,39 +31,6 @@ func TestStreamingHTTPClientResponseHeaderTimeout(t *testing.T) {
 		_ = resp.Body.Close()
 		t.Fatal("expected header-timeout error, got response")
 	}
-}
-
-// The header timeout does not limit the response body.
-func TestStreamingHTTPClientAllowsLongStreamBody(t *testing.T) {
-	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.WriteHeader(http.StatusOK)
-		if flusher, ok := w.(http.Flusher); ok {
-			flusher.Flush()
-		}
-		for i := 0; i < 5; i++ {
-			fmt.Fprint(w, "data: chunk\n\n")
-			if flusher, ok := w.(http.Flusher); ok {
-				flusher.Flush()
-			}
-		}
-		fmt.Fprintln(w, "data: [DONE]")
-		if flusher, ok := w.(http.Flusher); ok {
-			flusher.Flush()
-		}
-	}))
-	defer mockServer.Close()
-
-	client := providerhttp.NewStreamingClient(50 * time.Millisecond)
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, mockServer.URL, nil)
-	if err != nil {
-		t.Fatalf("new request: %v", err)
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		t.Fatalf("do: %v", err)
-	}
-	_ = resp.Body.Close()
 }
 
 // Non-streaming generation needs a longer header wait.

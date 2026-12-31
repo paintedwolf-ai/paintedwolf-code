@@ -69,7 +69,7 @@ func TestPublisherCloseDiscardsPendingProjections(t *testing.T) {
 	// A retained coalescer also rejects scheduling after close.
 	patches.schedule(t.Context(), key, patch)
 	patches.flushSession(t.Context(), key.Session)
-	patches.flush(t.Context(), messagePatchKey(key, patch.Message.ID))
+	patches.flush(t.Context(), messagePatchKey(key, patch.Message.ID), patches.nextGen)
 	p.PublishAttention(t.Context())
 	p.FlushAttention(t.Context())
 	if hub.calls.Load() != 0 || attention.calls.Load() != 0 {

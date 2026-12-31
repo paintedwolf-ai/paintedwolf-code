@@ -56,6 +56,14 @@ func TestContextPreparationFollowsTheAdapter(t *testing.T) {
 		if !preparing && result.PreparedTokens != 0 {
 			t.Fatalf("a non-preparing adapter reported preparation %+v", result)
 		}
+		if preparing {
+			before := len(capture.prepared)
+			refused, err := registry.PrepareContext(t.Context(), &ModelSelection{ProviderID: "p", Model: "m"}, modelSecretRequest())
+			testutil.FailErr(t, "prepare refused secret context", err)
+			if refused.PreparedTokens != 0 || len(capture.prepared) != before {
+				t.Fatalf("refused screen prepared context: result=%+v calls=%d (before=%d)", refused, len(capture.prepared), before)
+			}
+		}
 	}
 }
 

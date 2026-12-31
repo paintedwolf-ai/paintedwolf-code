@@ -112,4 +112,33 @@ describe("transcript viewport persistence", () => {
     forgetTranscriptViewport("kept");
     expect(getAppStateSnapshot().transcriptViewport).toBeUndefined();
   });
+
+  it("enforces window, session, and open-key caps with newest-first eviction", () => {
+    // 128 open-key cap.
+    const manyKeys = Array.from({ length: 140 }, (_, i) => `tool:key-${i}`);
+    persistTranscriptViewportSnapshot("cap-keys", { openKeys: manyKeys });
+    expect(transcriptViewportSnapshot("cap-keys")?.openKeys.length).toBeLessThanOrEqual(128);
+
+    // 24-session cap per window keeps the newest sessions.
+    setTranscriptViewportWindowLabelForTests("win-cap-sessions");
+    for (let i = 0; i < 30; i += 1) {
+      persistTranscriptViewportSnapshot(`sess-${i}`, { openKeys: [] });
+    }
+    const sessions = Object.keys(
+      getAppStateSnapshot().transcriptViewport?.byWindow?.["win-cap-sessions"]?.bySession ?? {},
+    );
+    expect(sessions.length).toBeLessThanOrEqual(24);
+    expect(sessions).toContain("sess-29");
+    expect(sessions).not.toContain("sess-0");
+
+    // 8-window cap keeps the newest windows.
+    for (let w = 0; w < 12; w += 1) {
+      setTranscriptViewportWindowLabelForTests(`win-${w}`);
+      persistTranscriptViewportSnapshot("s", { openKeys: [] });
+    }
+    const windows = Object.keys(getAppStateSnapshot().transcriptViewport?.byWindow ?? {});
+    expect(windows.length).toBeLessThanOrEqual(8);
+    expect(windows).toContain("win-11");
+    expect(windows).not.toContain("win-0");
+  });
 });

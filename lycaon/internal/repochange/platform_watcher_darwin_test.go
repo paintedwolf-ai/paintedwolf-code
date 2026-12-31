@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -39,9 +40,7 @@ func TestFSEventsWatcherIsRecursiveWithoutPerFileDescriptors(t *testing.T) {
 		t.Fatalf("FSEvents opened %d descriptors for a 1,000-file tree", delta)
 	}
 
-	target := filepath.Join(nested, "fresh.go")
-	testutil.FailErr(t, "write nested file", os.WriteFile(target, []byte("package fresh"), 0o644))
-	wantWatcherEvent(t, w, target)
+	awaitNewFileEvent(t, w, filepath.Join(nested, "fresh"))
 }
 
 func TestFSEventsWatcherExtendsToExternalGitMetadata(t *testing.T) {
@@ -57,9 +56,7 @@ func TestFSEventsWatcherExtendsToExternalGitMetadata(t *testing.T) {
 	testutil.FailErr(t, "add external refs", w.Add(refs))
 
 	// The ref is created after registration, so any event for it is a post-registration event.
-	target := filepath.Join(refs, "topic")
-	testutil.FailErr(t, "write external ref", os.WriteFile(target, []byte("deadbeef\n"), 0o644))
-	wantWatcherEvent(t, w, target)
+	awaitNewFileEvent(t, w, filepath.Join(refs, "topic"))
 }
 
 func TestFSEventsWatcherCloseDoesNotDependOnConsumerDrain(t *testing.T) {
@@ -136,11 +133,37 @@ func TestFSEventsWatcherResyncBeforeTargetEventDoesNotBlock(t *testing.T) {
 	wantWatcherEventCtx(t, ctx, w, target2)
 }
 
-func wantWatcherEvent(t *testing.T, w PlatformWatcher, target string) {
+// awaitNewFileEvent creates files named after prefix until w reports one.
+func awaitNewFileEvent(t *testing.T, w PlatformWatcher, prefix string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-	defer cancel()
-	wantWatcherEventCtx(t, ctx, w, target)
+	var seen []fsnotify.Event
+	resyncs := 0
+	AwaitReport(t, "await watcher event", func(attempt int) {
+		target := fmt.Sprintf("%s-%d", prefix, attempt)
+		testutil.FailErr(t, "write "+target, os.WriteFile(target, []byte("new"), 0o644))
+	}, func() bool {
+		for {
+			select {
+			case event, ok := <-w.EventChannel():
+				if !ok {
+					t.Fatalf("event channel closed before event for %q; resyncs=%d received=%+v", prefix, resyncs, seen)
+				}
+				if len(seen) < 64 {
+					seen = append(seen, event)
+				}
+				if strings.HasPrefix(event.Name, prefix+"-") && event.Op&(fsnotify.Create|fsnotify.Write|fsnotify.Rename) != 0 {
+					return true
+				}
+			case _, ok := <-w.ResyncChannel():
+				if !ok {
+					t.Fatalf("resync channel closed before event for %q; resyncs=%d received=%+v", prefix, resyncs, seen)
+				}
+				resyncs++
+			default:
+				return false
+			}
+		}
+	}, func() string { return fmt.Sprintf("resyncs=%d received=%+v", resyncs, seen) })
 }
 
 func wantWatcherEventCtx(t *testing.T, ctx context.Context, w PlatformWatcher, target string) {
@@ -194,7 +217,7 @@ func TestExternalStreamsLastUntilTheirFinalRegistration(t *testing.T) {
 		testutil.FailErr(t, "remove directory registration", w.Remove(dir))
 		head := filepath.Join(alias, "HEAD")
 		testutil.FailErr(t, "switch branches through alias", os.WriteFile(head, []byte("first"), 0o600))
-		wantWatcherEvent(t, w, head)
+		wantWatcherEventCtx(t, t.Context(), w, head)
 		testutil.FailErr(t, "remove last registration", w.Remove(alias))
 		if got := leases(); got != shared {
 			t.Fatalf("watch leases before joining %d, after leaving %d", shared, got)

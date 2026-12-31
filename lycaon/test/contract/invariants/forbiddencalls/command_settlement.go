@@ -69,6 +69,86 @@ func checkCommandPublication(r *invariants.Run) {
 	eligible := field("ProducerResult", "PublicationEligible")
 	publish := field("ProgramChildSettlement", "OutputPublishable")
 	stop := field("ProgramChildSettlement", "HostStopCode")
+
+	evalPkg := r.TypedPackage(commandEvaluatorDir)
+	outcomeType := evalPkg.Types.Scope().Lookup("CallOutcome").Type()
+	outputPublishableMethod, _, _ := types.LookupFieldOrMethod(outcomeType, true, nil, "OutputPublishable")
+	controlMethod, _, _ := types.LookupFieldOrMethod(outcomeType, true, nil, "Control")
+
+	// Collect all functions in commandEvaluatorDir and build the call graph
+	// starting at frame.settle (stopping at CallOutcome.OutputPublishable and
+	// CallOutcome.Control) so helper bypasses cannot read Producer.PublicationEligible.
+	evalFuncs := map[types.Object]*ast.FuncDecl{}
+	var settleObj types.Object
+	var settleDecl *ast.FuncDecl
+	var settleSite string
+	for _, f := range evalPkg.Files {
+		for _, decl := range f.Syntax().Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Name == nil {
+				continue
+			}
+			obj := evalPkg.Info.Defs[fn.Name]
+			if obj != nil {
+				evalFuncs[obj] = fn
+			}
+			if invariants.FuncName(fn) == "frame.settle" {
+				settleObj = obj
+				settleDecl = fn
+				settleSite = commandSite(f, fn.Name.Pos())
+			}
+		}
+	}
+	reachableFromSettle := map[types.Object]bool{}
+	usesCheckedDecision := false
+	if settleObj != nil && settleDecl != nil {
+		queue := []types.Object{settleObj}
+		reachableFromSettle[settleObj] = true
+		for len(queue) > 0 {
+			cur := queue[0]
+			queue = queue[1:]
+			fn := evalFuncs[cur]
+			if fn == nil || fn.Body == nil {
+				continue
+			}
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				var callee types.Object
+				switch fun := ast.Unparen(call.Fun).(type) {
+				case *ast.Ident:
+					callee = evalPkg.Info.Uses[fun]
+				case *ast.SelectorExpr:
+					if sel := evalPkg.Info.Selections[fun]; sel != nil {
+						callee = sel.Obj()
+					} else {
+						callee = evalPkg.Info.Uses[fun.Sel]
+					}
+				}
+				if callee == nil {
+					return true
+				}
+				if callee == outputPublishableMethod {
+					usesCheckedDecision = true
+					return true
+				}
+				if callee == controlMethod {
+					return true
+				}
+				if _, ok := evalFuncs[callee]; ok && !reachableFromSettle[callee] && takesCallOutcome(callee, outcomeType) {
+					reachableFromSettle[callee] = true
+					queue = append(queue, callee)
+				}
+				return true
+			})
+		}
+	}
+	if settleDecl != nil && !usesCheckedDecision {
+		r.ReportAt(settleDecl.Name.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: settleSite}, "frame.settle must decide publication through CallOutcome.OutputPublishable")
+	}
+
 	for _, pkg := range r.TypedPackages(commandEvaluatorDir, commandDispatchDir) {
 		for _, f := range pkg.Files {
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
@@ -79,7 +159,11 @@ func checkCommandPublication(r *invariants.Run) {
 				switch pkg.Info.Uses[id] {
 				case eligible:
 					fn := f.EnclosingFunc(id.Pos())
-					if fn == nil || f.Dir != commandEvaluatorDir || invariants.FuncName(fn) != "frame.settle" {
+					if fn == nil || f.Dir != commandEvaluatorDir {
+						return true
+					}
+					fnObj := pkg.Info.Defs[fn.Name]
+					if !reachableFromSettle[fnObj] {
 						return true
 					}
 				case publish, stop:
@@ -91,6 +175,33 @@ func checkCommandPublication(r *invariants.Run) {
 			})
 		}
 	}
+}
+
+func takesCallOutcome(obj types.Object, outcomeType types.Type) bool {
+	fn, ok := obj.(*types.Func)
+	if !ok {
+		return false
+	}
+	sig, ok := fn.Type().(*types.Signature)
+	if !ok {
+		return false
+	}
+	matchesOutcome := func(t types.Type) bool {
+		if ptr, ok := t.(*types.Pointer); ok {
+			t = ptr.Elem()
+		}
+		return types.Identical(t, outcomeType)
+	}
+	if recv := sig.Recv(); recv != nil && matchesOutcome(recv.Type()) {
+		return true
+	}
+	params := sig.Params()
+	for i := range params.Len() {
+		if matchesOutcome(params.At(i).Type()) {
+			return true
+		}
+	}
+	return false
 }
 
 func requireCommandMethodBoundary(r *invariants.Run, declaringDir, typeName, methodName, scopeDir, boundary string) {

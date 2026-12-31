@@ -192,8 +192,9 @@ func TestManagedSecretPolicySurvivesHTTPEncoding(t *testing.T) {
 				},
 			}))
 			// A send decision leaves the managed reference reusable.
-			for range 2 {
-				resolved, resolveErr := service.Resolve(t.Context(), args, secretcap.ResolveContext{ProjectID: testdbseed.DefaultProjectID, ToolName: "http_request", ToolCallID: "request"})
+			callIDs := []string{"request-1", "request-2"}
+			for _, callID := range callIDs {
+				resolved, resolveErr := service.Resolve(t.Context(), args, secretcap.ResolveContext{ProjectID: testdbseed.DefaultProjectID, ToolName: "http_request", ToolCallID: callID})
 				testutil.FailErr(t, "resolve request", resolveErr)
 				_, runErr := registry.Run(t.Context(), "http_request", resolved.Arguments, tools.ToolContext{
 					Effects: tools.InvocationEffects{CanonicalArgs: args,
@@ -227,9 +228,19 @@ func TestManagedSecretPolicySurvivesHTTPEncoding(t *testing.T) {
 			if decision == secretmatch.SendRedacted {
 				want = secretcap.DeliveryRedacted
 			}
+			if len(history.Items) != len(callIDs) {
+				t.Fatalf("delivery history count = %d, want %d: %+v", len(history.Items), len(callIDs), history.Items)
+			}
+			seenCalls := map[string]int{}
 			for _, use := range history.Items {
-				if use.Delivery != want || use.ToolCallID != "request" {
+				if use.Delivery != want {
 					t.Fatalf("unexpected delivery history: %+v", use)
+				}
+				seenCalls[use.ToolCallID]++
+			}
+			for _, callID := range callIDs {
+				if seenCalls[callID] != 1 {
+					t.Fatalf("delivery history for %q = %d, want 1: %+v", callID, seenCalls[callID], history.Items)
 				}
 			}
 		})
@@ -420,7 +431,7 @@ func TestRefusalBeforeSendKeepsUnlockAndNothingDispatched(t *testing.T) {
 				}
 			case "pre_wire_dial_failure":
 				reject := toolrejection.AsToolReject(runErr)
-				if reject == nil || reject.Code != policycode.HttpRequestFailed || reject.Data["http_ResponsesReceived"] != nil && reject.Data["http_responses_received"] != 0 {
+				if reject == nil || reject.Code != policycode.HttpRequestFailed || reject.Data["http_responses_received"] != 0 {
 					t.Fatalf("pre_wire_dial_failure err = %v (reject=%+v), want HTTP_REQUEST_FAILED with 0 responses", runErr, reject)
 				}
 			}

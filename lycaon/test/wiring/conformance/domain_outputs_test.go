@@ -61,11 +61,22 @@ func verifyDomainToolArguments(t *testing.T, observed runtimeObservation) {
 	if layout.Bundle != "layout_overview" {
 		t.Fatalf("survey = %+v", layout)
 	}
-	for _, source := range []string{"path with a pattern", "supplied content"} {
+	for _, want := range []struct {
+		source string
+		task   string
+		path   string
+	}{
+		{source: "path with a pattern", task: "Alpha", path: "code.go"},
+		{source: "supplied content", task: "Beta"},
+	} {
 		var summary nativesurvey.SummarizeResponse
-		testutil.FailErr(t, "decode summary of "+source, decoder.Decode(&summary))
-		if summary.Task != "Alpha" {
-			t.Fatalf("summary of %s = %+v", source, summary)
+		testutil.FailErr(t, "decode summary of "+want.source, decoder.Decode(&summary))
+		if summary.Task != want.task {
+			t.Fatalf("summary of %s = %+v, want task %q", want.source, summary, want.task)
+		}
+		if want.path != "" && (len(summary.Pack.Identity) == 0 || summary.Pack.Identity[0].Path != want.path) {
+			t.Fatalf("summary of %s missing identity path %q: %+v", want.source, want.path, summary)
 		}
 	}
+	requireNoFurtherOutput(t, decoder)
 }

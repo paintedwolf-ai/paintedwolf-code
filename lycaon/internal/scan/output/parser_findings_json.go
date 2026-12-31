@@ -52,7 +52,7 @@ func (findingsJSONParser) Parse(raw []byte) (*Result, error) {
 				startLine = 0
 			}
 			locs = append(locs, api.SecurityFindingLocation{
-				URI:       strings.TrimSpace(loc.URI),
+				URI:       loc.URI,
 				StartLine: startLine,
 			})
 		}

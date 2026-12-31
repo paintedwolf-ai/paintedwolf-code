@@ -301,8 +301,16 @@ describe("ScannersSettingsPanel", () => {
     );
   });
 
-  it("swaps an already-added tool without adding it twice", async () => {
-    const client = mockClient();
+  it("swaps an already-added tool without adding it twice, and shows the saved choice", async () => {
+    const swapped = {
+      ...catalog,
+      scanners: catalog.scanners.map((s) =>
+        s.id === "trivy_sca" ? { ...s, enabled: true } : s.id === "lycaon-sca" ? { ...s, enabled: false } : s),
+    };
+    const client = mockClient({
+      listScanners: vi.fn().mockResolvedValueOnce(catalog).mockResolvedValue(swapped),
+      replaceScannerSlot: vi.fn().mockResolvedValue(swapped),
+    });
     const { getByTestId } = render(() => (
       <ScannersSettingsPanel client={client as never} />
     ));
@@ -318,6 +326,7 @@ describe("ScannersSettingsPanel", () => {
       expect(client.replaceScannerSlot).toHaveBeenCalledWith("sca", "trivy_sca");
     });
     expect(client.createScanner).not.toHaveBeenCalled();
+    await waitFor(() => expect(getByTestId("scanners-selected-sca").textContent).toBe("Trivy — dependencies"));
   });
 
   it("cannot choose a tool that is not installed, and shows how to get it", async () => {
@@ -525,8 +534,18 @@ describe("ScannersSettingsPanel", () => {
     expect(getByTestId("scanners-selected-sast")).toBeTruthy();
   });
 
-  it("seeds the project overlay when the override is turned on", async () => {
-    const client = mockClient();
+  it("seeds the project overlay with every engine when the override is turned on", async () => {
+    const seeded = new Map<string, boolean>();
+    const client = mockClient({
+      listProjectScanners: vi.fn(async () => ({
+        ...catalog,
+        scanners: catalog.scanners.map((s) =>
+          seeded.has(s.id) ? { ...s, enabled: seeded.get(s.id)!, catalog_source: "project" as const } : s),
+      })),
+      updateProjectScanner: vi.fn(async (_projectId: string, id: string, patch: { enabled: boolean }) => {
+        seeded.set(id, patch.enabled);
+      }),
+    });
     const { getByTestId } = render(() => (
       <ScannersSettingsPanel
         client={client as never}
@@ -542,19 +561,19 @@ describe("ScannersSettingsPanel", () => {
     );
     fireEvent.click(getByTestId("project-override-toggle"));
 
-    await waitFor(() => {
-      // Seed the override from resolved project settings.
-      expect(client.updateProjectScanner).toHaveBeenCalledWith(
-        "p1",
-        "lycaon-sast",
-        { enabled: true },
-      );
-      expect(client.updateProjectScanner).toHaveBeenCalledWith(
-        "p1",
-        "gitleaks",
-        { enabled: false },
-      );
-    });
+    await waitFor(() =>
+      expect(
+        getByTestId("project-settings-override").getAttribute("data-enabled"),
+      ).toBe("true"),
+    );
+    // Seed the override from resolved project settings.
+    expect(client.updateProjectScanner.mock.calls).toEqual([
+      ["p1", "lycaon-sast", { enabled: true }],
+      ["p1", "lycaon-sca", { enabled: true }],
+      ["p1", "trivy_sca", { enabled: false }],
+      ["p1", "gitleaks", { enabled: false }],
+    ]);
+    expect(getByTestId("scanners-selected-sca").textContent).toBe("OSV-Scalibr");
   });
 
   it("removes project overrides via one host operation when turned off and restores device settings", async () => {
@@ -608,7 +627,7 @@ describe("ScannersSettingsPanel", () => {
     );
   });
 
-  it("reconciles project scanner state when Follow device reset fails", async () => {
+  it("reconciles project scanner state when the reset took effect but its answer was lost", async () => {
     const overridden = {
       ...catalog,
       scanners: catalog.scanners.map((s) => ({
@@ -616,8 +635,12 @@ describe("ScannersSettingsPanel", () => {
         catalog_source: "project" as const,
       })),
     };
-    const listProjectScanners = vi.fn().mockResolvedValue(overridden);
-    const deleteProjectScanners = vi.fn().mockRejectedValueOnce(new Error("reset failed"));
+    let cleared = false;
+    const listProjectScanners = vi.fn(async () => (cleared ? catalog : overridden));
+    const deleteProjectScanners = vi.fn(async () => {
+      cleared = true;
+      throw new Error("reset failed");
+    });
     const client = mockClient({
       listProjectScanners,
       deleteProjectScanners,
@@ -635,16 +658,14 @@ describe("ScannersSettingsPanel", () => {
         getByTestId("project-settings-override").getAttribute("data-enabled"),
       ).toBe("true"),
     );
-    const loadsBefore = listProjectScanners.mock.calls.length;
     fireEvent.click(getByTestId("project-override-toggle"));
 
     await waitFor(() => expect(deleteProjectScanners).toHaveBeenCalledWith("p1"));
     await waitFor(() =>
-      expect(listProjectScanners.mock.calls.length).toBeGreaterThan(loadsBefore),
+      expect(
+        getByTestId("project-settings-override").getAttribute("data-enabled"),
+      ).toBe("false"),
     );
-    expect(
-      getByTestId("project-settings-override").getAttribute("data-enabled"),
-    ).toBe("true");
   });
 
   it("only selects after creation succeeds and retries slot update without duplicate create even across failed reload", async () => {

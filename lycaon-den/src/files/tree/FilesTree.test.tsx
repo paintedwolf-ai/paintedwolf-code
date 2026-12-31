@@ -266,6 +266,23 @@ describe("Files interactions with host rows", () => {
     expect(view.onOpenFile).toHaveBeenCalledWith({ rootId: "r1", rootLabel: "repo", path: "README.md" }, "permanent");
   });
 
+  it("collapses an open folder that is not selected with one press of Left", async () => {
+    const rows = [treeRow(".", "directory", true), treeRow("docs", "directory", true), treeRow("docs/a.md")];
+    const fixture = treeViewFixture(rows);
+    fixture.update(command => {
+      const [disclosure] = command.kind === "disclose" ? command.disclosures : [];
+      if (disclosure?.address.path !== "docs") return;
+      rows[1]!.expanded = disclosure.open;
+      fixture.rows(disclosure.open ? [...rows] : rows.slice(0, 2));
+    });
+    const view = mount(fixture);
+    await findFileRow("docs/a.md"); button("docs").focus();
+    fireEvent.keyDown(button("docs"), { key: "ArrowLeft" });
+    await waitFor(() => expect(button("docs").getAttribute("aria-expanded")).toBe("false"));
+    expect(document.activeElement).toBe(button("docs"));
+    expect(view.selection()).toBeNull();
+  });
+
   it("jumps to rows by typed prefix", async () => {
     mount(treeViewFixture([treeRow(".", "directory", true), treeRow("alpha.ts"), treeRow("beta.ts"), treeRow("bravo.ts")]));
     await findFileRow("bravo.ts"); button(".").focus();

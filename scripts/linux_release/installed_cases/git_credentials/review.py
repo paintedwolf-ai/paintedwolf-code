@@ -39,14 +39,17 @@ def is_local_port_subject(kind: str | None) -> bool:
     return kind == LOCAL_PORT_SUBJECT_KIND
 
 
-def _extract_local_connect_ports(targets_json: str | None) -> list[int] | None:
+def extract_local_connect_ports(targets_or_json: str | list | None) -> list[int] | None:
     """Decode connect ports from hitl.LocalPort.TargetDetails() approval targets."""
-    if not targets_json:
+    if not targets_or_json:
         return None
-    try:
-        targets = json.loads(targets_json)
-    except ValueError:
-        return None
+    if isinstance(targets_or_json, str):
+        try:
+            targets = json.loads(targets_or_json)
+        except ValueError:
+            return None
+    else:
+        targets = targets_or_json
     if not isinstance(targets, list) or not targets:
         return None
     ports: list[int] = []
@@ -58,11 +61,16 @@ def _extract_local_connect_ports(targets_json: str | None) -> list[int] | None:
             return None
         if details.get("connect") is not True or details.get("listen") is not False:
             return None
+        if details.get("any_port", False) is not False:
+            return None
         port = details.get("port")
-        if type(port) is not int or port <= 0 or details.get("any_port") is True:
+        if type(port) is not int or port <= 0 or port > 65535:
             return None
         ports.append(port)
     return ports
+
+
+_extract_local_connect_ports = extract_local_connect_ports
 
 
 def pending_review(turn, call_id):

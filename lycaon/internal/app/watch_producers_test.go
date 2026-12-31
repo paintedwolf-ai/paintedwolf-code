@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -29,6 +30,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/resourcelifecycle"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/coordinatorcontrol"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
@@ -191,7 +193,7 @@ func newTestWatchProducerBuilder(
 	rt *coordinator.Runtime,
 ) *serveBuilder {
 	t.Helper()
-	res := newRuntimeResources()
+	res := newRuntimeResources(t.Context())
 	t.Cleanup(func() { _ = (&ServeApp{resources: res}).Close() })
 	return &serveBuilder{
 		startup: startupBootstrap{ctx: t.Context(), resources: res},
@@ -235,7 +237,7 @@ func TestWatchProducersHooksAndOutcomeBridge(t *testing.T) {
 	})
 	rt.CoordinatorLoop().Waits.Subscriptions.SetWatchStore(ws)
 
-	res := newRuntimeResources()
+	res := newRuntimeResources(t.Context())
 	b := &serveBuilder{
 		startup: startupBootstrap{ctx: t.Context(), resources: res},
 		storage: persistence.Runtime{Database: database, Sessions: repos},
@@ -261,7 +263,17 @@ func TestWatchProducersHooksAndOutcomeBridge(t *testing.T) {
 		Categories:    []api.ScanCategory{"security", "quality"},
 		FindingsCount: 1,
 	})
+	jobOwner := watch.JobOwner("child-bridge-1", "job-1")
+	jobOwner.ProjectID = testdbseed.DefaultProjectID
+	jobWatch, err := ws.Register(t.Context(), watch.RegisterRequest{
+		Owner: jobOwner, InvocationID: "retire-check",
+		Conditions: []awaitstore.Condition{{Kind: watch.ConditionProcessDone, Handles: []string{"cmd-retire"}}},
+	})
+	testutil.FailErr(t, "register a watch of the job", err)
 	testutil.FailErr(t, "settle canceled job-1", b.workerRuntime.Cancel.OnJobSettled(t.Context(), "child-bridge-1", "job-1"))
+	if view, err := ws.Inspect(t.Context(), jobOwner, jobWatch.Handle); err != nil || view.State != watch.StateTerminal {
+		t.Fatalf("watch of a canceled job with no next round = %+v, err %v", view, err)
+	}
 
 	bridge := &worker.SessionOutcomeBridge{}
 	bindWorkerOutcomeWatches(b, bridge)
@@ -535,7 +547,7 @@ func TestNextWorkerDoneWatchMatchesBeforeOrAfterAcrossGeneratedHistories(t *test
 	})
 	rt.CoordinatorLoop().Waits.Subscriptions.SetWatchStore(ws)
 
-	res := newRuntimeResources()
+	res := newRuntimeResources(t.Context())
 	t.Cleanup(func() { _ = (&ServeApp{resources: res}).Close() })
 	b := &serveBuilder{
 		startup: startupBootstrap{ctx: t.Context(), resources: res},
@@ -885,7 +897,7 @@ func TestSettledRoundSubscriptionsFollowTheAssignment(t *testing.T) {
 			rt.CoordinatorLoop().Waits.Subscriptions.SetWatchStore(ws)
 			delivery := &workermessaging.Delivery{}
 			b := &serveBuilder{
-				startup:       startupBootstrap{ctx: t.Context(), resources: newRuntimeResources()},
+				startup:       startupBootstrap{ctx: t.Context(), resources: newRuntimeResources(t.Context())},
 				storage:       persistence.Runtime{Database: database, Sessions: repos},
 				boards:        &boards.Runtime{WorkerMessages: delivery},
 				workerRuntime: &workerruntime.Runtime{Cancel: &worker.CancelService{}},
@@ -985,7 +997,7 @@ func TestBindWorkerOutcomeWatchesFaultInjectionRetiresNothingAndRetries(t *testi
 	rt.CoordinatorLoop().Waits.Subscriptions.SetWatchStore(ws)
 
 	b := &serveBuilder{
-		startup:       startupBootstrap{ctx: t.Context(), resources: newRuntimeResources()},
+		startup:       startupBootstrap{ctx: t.Context(), resources: newRuntimeResources(t.Context())},
 		storage:       persistence.Runtime{Database: database, Sessions: repos},
 		workerRuntime: &workerruntime.Runtime{Cancel: &worker.CancelService{}},
 		server:        server.Runtime{Coordinator: rt},
@@ -1162,5 +1174,43 @@ func TestBuildRoundOpeningNamesCarriedSubscriptions(t *testing.T) {
 	}
 	if !strings.Contains(block.Header, "Background processes from the previous round have ended.") {
 		t.Fatalf("expected round 2 opening to state previous round processes ended, got %q", block.Header)
+	}
+}
+
+func TestRuntimeResourcesClosesResourceImmediatelyWhenTrackFails(t *testing.T) {
+	res := newRuntimeResources(t.Context())
+	testutil.FailErr(t, "dispose device scope", res.lifecycle.Dispose(t.Context(), resourcelifecycle.DeviceScope()))
+
+	closed := false
+	res.Track("late-resource", 10, func(context.Context) error {
+		closed = true
+		return nil
+	})
+	if !closed {
+		t.Fatal("failed Track did not close the unregistered resource immediately")
+	}
+	if res.Err() == nil {
+		t.Fatal("res.Err() = nil after failed Track; want error")
+	}
+	res.setHTTPServer(&http.Server{})
+	if res.httpServer != nil {
+		t.Fatal("setHTTPServer stored a resource whose Track failed")
+	}
+}
+
+func TestServeRunRefusedHTTPServerClosesListenerWithoutPanic(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+
+	res := newRuntimeResources(t.Context())
+	testutil.FailErr(t, "dispose device scope", res.lifecycle.Dispose(t.Context(), resourcelifecycle.DeviceScope()))
+
+	app := &ServeApp{
+		ListenAddr: "127.0.0.1:0",
+		APIToken:   "test-real-shutdown-token",
+		resources:  res,
+	}
+	if err := app.Run(t.Context()); err != nil {
+		t.Fatalf("ServeApp.Run with disposed resources = %v, want nil", err)
 	}
 }

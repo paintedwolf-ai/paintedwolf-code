@@ -82,6 +82,7 @@ export function fileCommitMeta(commit: SourceFileCommit): string {
 export function buildFileHistoryRows(
   history: FileVersionHistory,
 ): FileHistoryRows {
+  const loadedVersionIds = new Set(history.versions.map((v) => v.id));
   const matched = new Map<string, SourceFileCommit[]>();
   const arrivalGroups = new Map<string, FileHistoryCommit[]>();
   const gitEra: FileHistoryCommit[] = [];
@@ -96,7 +97,7 @@ export function buildFileHistoryRows(
       previousBlobOid: previous?.blob_oid ?? null,
     };
     const versionID = commit.matches_version_id?.trim() ?? "";
-    if (versionID) {
+    if (versionID && loadedVersionIds.has(versionID)) {
       const held = matched.get(versionID);
       if (held) held.push(commit);
       else matched.set(versionID, [commit]);

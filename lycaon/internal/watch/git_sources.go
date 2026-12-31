@@ -6,11 +6,18 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/git"
+)
+
+const (
+	sourceStatusCursorKey  = "source:status"
+	SourceStatusUnreadable = "cannot be read at the moment"
 )
 
 func gitRefCursorKey(altIdx int) string {
@@ -67,6 +74,26 @@ func notifyWorkspaceChange(s *Store, ctx context.Context, projectID, rootDir str
 		failed = append(failed, err)
 	}
 	return errors.Join(failed...)
+}
+
+// A source watch is lost only when its grant is revoked or its root folder is
+// gone; other read failures keep it live and surface unreadable status.
+func handleSourceReadError(s *Store, ctx context.Context, reg Registration, kind, rootPath string, readErr error) (bool, error) {
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	if ok, err := authorizeSourceRead(ctx, s, reg, kind); err != nil {
+		return false, err
+	} else if !ok {
+		return true, nil
+	}
+	if _, statErr := os.Stat(rootPath); errors.Is(statErr, fs.ErrNotExist) {
+		return true, markSourceWatchUnavailable(s, ctx, reg)
+	}
+	if reg.Cursors[sourceStatusCursorKey] != SourceStatusUnreadable {
+		readErr = errors.Join(readErr, updateWatchCursor(s, ctx, reg.WatchID, sourceStatusCursorKey, SourceStatusUnreadable))
+	}
+	return false, readErr
 }
 
 func regMatchesRootDir(reg Registration, cleanDir string) bool {
@@ -156,8 +183,11 @@ func reconcileSourceWatch(s *Store, ctx context.Context, reg Registration) (bool
 		}
 		changed = changed || ok
 		if ok && !reg.Lifecycle.Repeat {
-			break
+			return true, errors.Join(failed...)
 		}
+	}
+	if len(failed) == 0 && reg.Cursors[sourceStatusCursorKey] != "" {
+		failed = append(failed, updateWatchCursor(s, ctx, reg.WatchID, sourceStatusCursorKey, ""))
 	}
 	return changed, errors.Join(failed...)
 }
@@ -169,7 +199,7 @@ func reconcileGitRefAlternative(s *Store, ctx context.Context, reg Registration,
 	}
 	oid, exists, err := git.ResolveFullRef(ctx, grant.Path, cond.Ref)
 	if err != nil {
-		return true, markSourceWatchUnavailable(s, ctx, reg)
+		return handleSourceReadError(s, ctx, reg, cond.Kind, grant.Path, err)
 	}
 	if ok, err := authorizeSourceRead(ctx, s, reg, cond.Kind); !ok || err != nil {
 		return true, err

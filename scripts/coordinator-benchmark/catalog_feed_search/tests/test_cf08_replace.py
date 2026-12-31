@@ -18,6 +18,7 @@ from catalog_feed_search.families.cf08_corpus import (
 from catalog_feed_search.families.cf08_replace import CF08SidecarRunner
 from catalog_feed_search.queries import ReplaceSpec
 from catalog_feed_search.references import SUPPORTED_REPLACE_ENCODINGS, reference_replace
+from host_route_stub import host_route
 
 
 class _FakeSidecarTransport:
@@ -46,6 +47,7 @@ class _FakeSidecarTransport:
         return b"", {}
 
     def request(self, path: str, body=None, method: str = "POST") -> dict[str, object]:
+        path = host_route(method, path)
         if path == "/v1/projects" and method == "POST":
             pid = self._next_id("proj")
             rid = self._next_id("root")
@@ -181,7 +183,7 @@ class _FakeSidecarTransport:
                 outcomes.append({"root_id": rid, "path": rel, "applied": True, "skipped": False, "matches": ref[rel].match_count})
             return {"batch_id": body["operation_id"], "files": outcomes}
 
-        if "/editor-documents" in path and method == "POST":
+        if path.endswith("/editor-documents") and method == "POST":
             pid = path.split("/")[3]
             rel = str(body["path"])
             rid = str(body["root_id"])

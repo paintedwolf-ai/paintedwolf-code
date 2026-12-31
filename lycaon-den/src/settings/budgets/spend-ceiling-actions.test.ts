@@ -277,7 +277,7 @@ describe("raiseEffectiveSpendCeiling", () => {
     await raiseEffectiveSpendCeiling(
       { getLimitsSettings, updateLimitsSettings } as never,
       "project-1",
-      5,
+      9.75,
       { committedGlobal: committed },
     );
 

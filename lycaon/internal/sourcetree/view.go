@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/workerworkspace"
 )
 
 type Root struct {
@@ -42,6 +43,7 @@ type View struct {
 	notify        func()
 	closed        bool
 	loading       map[Address]struct{}
+	relistPending map[Address]bool
 	prepareDone   chan struct{}
 	prepareCancel context.CancelFunc
 	prepareError  error
@@ -61,6 +63,7 @@ func New(ctx context.Context, scope pagedview.Scope, roots []Root, catalog *sour
 		rootOrder:      append([]Root(nil), roots...),
 		revision:       uuid.NewString(),
 		loading:        make(map[Address]struct{}),
+		relistPending:  make(map[Address]bool),
 		demandReleases: make(map[string]func()),
 		workersByKey:   make(map[string]WorkerWorkspace),
 		workerMounts:   make(map[string]*workerMount),
@@ -133,6 +136,32 @@ const (
 	maxDisclosedBytes = 16 << 20
 )
 
+// checkChanges refuses changes that name no visible place or open too much at once.
+func checkChanges(changes []IntentEntry, roots map[string]Root, workspaces map[string]WorkerWorkspace) error {
+	for _, change := range changes {
+		if !validAddress(change.Address) {
+			return ErrAddress
+		}
+		if isWorkspaceAddress(change.Address) {
+			if err := isValidWorkerAddress(change.Address, workspaces); err != nil {
+				return err
+			}
+			if change.Disclosure.Recursive && change.Disclosure.Open {
+				return ErrAddress
+			}
+			continue
+		}
+		root, ok := roots[change.Address.Root]
+		if !ok {
+			return ErrUnknownRoot
+		}
+		if root.OnDemand && change.Disclosure.Recursive && change.Disclosure.Open {
+			return ErrAddress
+		}
+	}
+	return nil
+}
+
 // changeDisclosures applies a change to the current rules and installs the
 // result, retrying on the newer state when another change lands first.
 // Boundary derivation reads the catalog, so it runs outside the view lock.
@@ -154,26 +183,8 @@ func (v *View) changeDisclosures(ctx context.Context, change func(*Rules) []Inte
 		v.mu.Unlock()
 		rules := &copy
 		changes := change(rules)
-		for _, change := range changes {
-			if !validAddress(change.Address) {
-				return ErrAddress
-			}
-			if isWorkspaceAddress(change.Address) {
-				if err := isValidWorkerAddress(change.Address, workspaces); err != nil {
-					return err
-				}
-				if change.Disclosure.Recursive && change.Disclosure.Open {
-					return ErrAddress
-				}
-				continue
-			}
-			root, ok := roots[change.Address.Root]
-			if !ok {
-				return ErrUnknownRoot
-			}
-			if root.OnDemand && change.Disclosure.Recursive && change.Disclosure.Open {
-				return ErrAddress
-			}
+		if err := checkChanges(changes, roots, workspaces); err != nil {
+			return err
 		}
 		for _, change := range changes {
 			rules.Set(change.Address, change.Disclosure)
@@ -185,15 +196,85 @@ func (v *View) changeDisclosures(ctx context.Context, change func(*Rules) []Inte
 		if err != nil {
 			return err
 		}
-		var mountKeys []string
+
+		// Stage any newly opened Ready worker mounts before installing rules or
+		// advancing revision so cancellation never leaves unreceipted intent.
+		type stagedMount struct {
+			key   string
+			ws    WorkerWorkspace
+			mount *workerMount
+		}
+		var staged []stagedMount
+		closeStaged := func() {
+			for _, sm := range staged {
+				sm.mount.close()
+			}
+			staged = nil
+		}
+		seenMount := make(map[string]bool)
+		v.mu.Lock()
+		resolver := v.workerResolver
+		chatID := v.workerChat
+		viewInstanceID := v.instanceID
+		var toStage []WorkerWorkspace
+		if !v.closed && resolver != nil {
+			for _, change := range changes {
+				if !isWorkspaceAddress(change.Address) {
+					continue
+				}
+				wsKey := change.Address.WorkspaceKey
+				if seenMount[wsKey] || !rules.At(Address{WorkspaceKey: wsKey, Root: wsKey, Path: "."}).Open {
+					continue
+				}
+				seenMount[wsKey] = true
+				ws, exists := v.workersByKey[wsKey]
+				if !exists || ws.State != workerworkspace.StateReady {
+					continue
+				}
+				if existing := v.workerMounts[wsKey]; existing != nil && (ws.Incarnation == "" || existing.incarnation == ws.Incarnation) {
+					continue
+				}
+				toStage = append(toStage, ws)
+			}
+		}
+		v.mu.Unlock()
+		for _, ws := range toStage {
+			m, mountErr := v.buildWorkerMount(ctx, resolver, chatID, viewInstanceID, ws)
+			if mountErr != nil {
+				if ctx.Err() != nil {
+					closeStaged()
+					return mountErr
+				}
+				continue
+			}
+			staged = append(staged, stagedMount{key: ws.WorkspaceKey, ws: ws, mount: m})
+		}
+
 		var unmountKeys []string
+		var superseded []*workerMount
+		var installed []*workerMount
 		v.mu.Lock()
 		if v.closed {
 			v.mu.Unlock()
+			closeStaged()
 			return pagedview.ErrExpired
 		}
 		if v.revision != basis {
 			v.mu.Unlock()
+			closeStaged()
+			continue
+		}
+		staleMount := false
+		for _, sm := range staged {
+			cur, exists := v.workersByKey[sm.key]
+			if !exists || cur.State != workerworkspace.StateReady || !workerWorkspaceBindingMatches(sm.ws, cur) || (cur.Incarnation != "" && cur.Incarnation != sm.mount.incarnation) {
+				staleMount = true
+				break
+			}
+		}
+		if staleMount {
+			v.mu.Unlock()
+			closeStaged()
 			continue
 		}
 		v.rules = *rules
@@ -201,13 +282,17 @@ func (v *View) changeDisclosures(ctx context.Context, change func(*Rules) []Inte
 			v.revision = uuid.NewString()
 			v.resetPreparationLocked()
 		}
+		for _, sm := range staged {
+			if prev := v.workerMounts[sm.key]; prev != nil {
+				superseded = append(superseded, prev)
+			}
+			v.workerMounts[sm.key] = sm.mount
+			installed = append(installed, sm.mount)
+		}
 		for _, change := range changes {
 			if isWorkspaceAddress(change.Address) {
 				wsKey := change.Address.WorkspaceKey
-				wsOpen := v.rules.At(Address{WorkspaceKey: wsKey, Root: wsKey, Path: "."}).Open
-				if wsOpen {
-					mountKeys = append(mountKeys, wsKey)
-				} else {
+				if !v.rules.At(Address{WorkspaceKey: wsKey, Root: wsKey, Path: "."}).Open {
 					unmountKeys = append(unmountKeys, wsKey)
 				}
 				continue
@@ -217,46 +302,16 @@ func (v *View) changeDisclosures(ctx context.Context, change func(*Rules) []Inte
 			}
 		}
 		v.mu.Unlock()
+		for _, prev := range superseded {
+			prev.close()
+		}
 		for _, key := range unmountKeys {
 			v.releaseWorkerMount(key)
 		}
-		for _, key := range mountKeys {
-			if mountErr := v.ensureWorkerMount(ctx, key); mountErr != nil {
-				// Leave disclosure state intact or return error if canceled.
-				if ctx.Err() != nil {
-					return mountErr
-				}
-			}
+		for _, m := range installed {
+			m.coalescer.Trigger()
 		}
-		// Trigger interactive directory observation for newly opened worker directories.
-		v.mu.Lock()
-		if !v.closed {
-			for _, change := range changes {
-				if !isWorkspaceAddress(change.Address) {
-					continue
-				}
-				mount := v.workerMounts[change.Address.WorkspaceKey]
-				if mount == nil {
-					continue
-				}
-				singleRoot := len(mount.roots) == 1
-				if change.Address.Root == change.Address.WorkspaceKey {
-					if singleRoot && v.rules.At(change.Address).Open {
-						mount.loadLocked(v, mount.roots[0], ".")
-					}
-					continue
-				}
-				if v.rules.At(change.Address).Open {
-					for _, mr := range mount.roots {
-						if mr.captured.ID == change.Address.Root {
-							mount.loadLocked(v, mr, change.Address.Path)
-							break
-						}
-					}
-				}
-			}
-		}
-		v.mu.Unlock()
+		v.loadOpenedWorkerDirectories(changes)
 		if !ready {
 			// Rule installation can follow the catalog's final publication.
 			v.wakeLive()
@@ -266,6 +321,38 @@ func (v *View) changeDisclosures(ctx context.Context, change func(*Rules) []Inte
 		}
 		return nil
 	}
+}
+
+// loadOpenedWorkerDirectories starts observing the worker directories a change opened.
+func (v *View) loadOpenedWorkerDirectories(changes []IntentEntry) {
+	v.mu.Lock()
+	if !v.closed {
+		for _, change := range changes {
+			if !isWorkspaceAddress(change.Address) {
+				continue
+			}
+			mount := v.workerMounts[change.Address.WorkspaceKey]
+			if mount == nil {
+				continue
+			}
+			singleRoot := len(mount.roots) == 1
+			if change.Address.Root == change.Address.WorkspaceKey {
+				if singleRoot && v.rules.At(change.Address).Open {
+					mount.loadLocked(v, mount.roots[0], ".")
+				}
+				continue
+			}
+			if v.rules.At(change.Address).Open {
+				for _, mr := range mount.roots {
+					if mr.captured.ID == change.Address.Root {
+						mount.loadLocked(v, mr, change.Address.Path)
+						break
+					}
+				}
+			}
+		}
+	}
+	v.mu.Unlock()
 }
 
 // deriveBoundaries closes the collapse boundaries beneath recursively open paths.
@@ -367,25 +454,39 @@ func (v *View) Reveal(ctx context.Context, address Address) error {
 func (v *View) loadLocked(root sourcecatalog.Root, dir string, relist bool) {
 	address := Address{Root: root.ID, Path: dir}
 	if _, reading := v.loading[address]; reading {
+		if relist {
+			v.relistPending[address] = true
+		}
 		return
 	}
 	v.loading[address] = struct{}{}
+	delete(v.relistPending, address)
 	v.workers.Add(1)
 	go v.load(root, dir, relist)
 }
 
 func (v *View) load(root sourcecatalog.Root, dir string, relist bool) {
 	defer v.workers.Done()
-	observe := v.catalog.Directories.ObserveDirectory
-	if relist {
-		observe = v.catalog.Directories.RelistDirectory
-	}
-	_, _ = observe(v.ctx, v.scope.Project, root, dir, sourcecatalog.DirectoryRead{Priority: backgroundwork.PriorityInteractive})
-	v.mu.Lock()
-	delete(v.loading, Address{Root: root.ID, Path: dir})
-	v.mu.Unlock()
-	if v.notify != nil {
-		v.notify()
+	address := Address{Root: root.ID, Path: dir}
+	for {
+		observe := v.catalog.Directories.ObserveDirectory
+		if relist {
+			observe = v.catalog.Directories.RelistDirectory
+		}
+		_, _ = observe(v.ctx, v.scope.Project, root, dir, sourcecatalog.DirectoryRead{Priority: backgroundwork.PriorityInteractive})
+		v.mu.Lock()
+		if !v.closed && v.relistPending[address] {
+			delete(v.relistPending, address)
+			relist = true
+			v.mu.Unlock()
+			continue
+		}
+		delete(v.loading, address)
+		v.mu.Unlock()
+		if v.notify != nil {
+			v.notify()
+		}
+		return
 	}
 }
 

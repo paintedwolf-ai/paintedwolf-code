@@ -139,6 +139,9 @@ func MatchModelIDPattern(pattern, id string) (bool, error) {
 		if expr == "" {
 			return false, fmt.Errorf("empty re: pattern")
 		}
+		if _, err := regexp.Compile(expr); err != nil {
+			return false, err
+		}
 		re, err := regexp.Compile("^(?:" + expr + ")$")
 		if err != nil {
 			return false, err

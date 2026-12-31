@@ -410,3 +410,122 @@ func TestSavedTextAttributionKeepsTwoAuthorsOnSameLine(t *testing.T) {
 		t.Fatalf("expected both authors s1 and s2 on line 2, got %+v", res.Intervals)
 	}
 }
+
+func TestSavedTextAttributionKeepsMixedActorClassesRegardlessOfOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		userFirst bool
+	}{
+		{name: "user_then_agent", userFirst: true},
+		{name: "agent_then_user", userFirst: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sqlDB := testdbfixture.Open(t, "store.db")
+			testdbseed.InsertProject(t, sqlDB, "p1")
+			_, err := sqlDB.ExecContext(t.Context(), `INSERT INTO project_roots (id, project_id, path, label, is_primary, added_at, kind)
+				VALUES ('r1', 'p1', '/tmp/source-ledger-test', 'source-ledger-test', 1, ?, 'attached')`, timelayout.Format(time.Now().UTC()))
+			testutil.FailErr(t, "insert root", err)
+			store, ctx := New(sqlDB, t.TempDir(), Timing{}), t.Context()
+			var ownerID string
+			testutil.FailErr(t, "owner person", sqlDB.QueryRowContext(ctx, `SELECT id FROM people LIMIT 1`).Scan(&ownerID))
+			location := RecordLocation{RootID: "r1", Path: "mixed-order.txt"}
+
+			t1 := time.Date(2026, 6, 1, 14, 0, 0, 0, time.UTC)
+			t2 := t1.Add(2 * time.Minute)
+
+			base := &TextState{DocumentID: "doc-mixed", Epoch: 1, Revision: 1, Spans: []TextSpan{{Index: 0, Length: 5, Client: 1}}}
+			mustRecord(t, store, ctx, RecordInput{
+				RecordLocation: location, ProjectID: "p1", Op: api.SourceChangeOpCreate,
+				Origin: api.SourceChangeOriginExternal, OperationID: "op-create",
+				After: []byte("base\n"), TextAfter: base,
+			})
+			created, err := store.History.QueryAttribution(ctx, "p1", sourcebranch.Trunk, "r1", "mixed-order.txt")
+			testutil.FailErr(t, "created attribution", err)
+
+			tx1, err := sqlDB.BeginTx(ctx, nil)
+			testutil.FailErr(t, "begin c1", err)
+			testutil.FailErr(t, "record c1", RecordTextContributionTx(ctx, tx1, TextContribution{
+				ProjectID: "p1", FileID: created.FileID, DocumentID: "doc-mixed", Epoch: 1, Revision: 2,
+				OperationID: "op-user", Origin: api.SourceChangeOriginUser, PersonID: ownerID,
+				Inserted: []TextIdentityRange{{Client: 2, Start: 0, End: 5}}, CreatedAt: t1,
+			}))
+			testutil.FailErr(t, "commit c1", tx1.Commit())
+
+			mid := &TextState{
+				DocumentID: "doc-mixed", Epoch: 1, Revision: 2,
+				Spans: []TextSpan{
+					{Index: 0, Length: 5, Client: 1, Clock: 0},
+					{Index: 5, Length: 5, Client: 2, Clock: 0},
+				},
+			}
+			mustRecord(t, store, ctx, RecordInput{
+				RecordLocation: location, ProjectID: "p1", Op: api.SourceChangeOpWrite,
+				Origin: api.SourceChangeOriginUser, PersonID: ownerID,
+				OperationID: "op-user", Before: []byte("base\n"), After: []byte("base\nuser "),
+				TextBefore: base, TextAfter: mid,
+			})
+
+			tx2, err := sqlDB.BeginTx(ctx, nil)
+			testutil.FailErr(t, "begin c2", err)
+			testutil.FailErr(t, "record c2", RecordTextContributionTx(ctx, tx2, TextContribution{
+				ProjectID: "p1", FileID: created.FileID, DocumentID: "doc-mixed", Epoch: 1, Revision: 3,
+				OperationID: "op-agent", Origin: api.SourceChangeOriginAgent, SessionID: "s1", Turn: 1,
+				ToolCallID: "call-1", ToolName: "edit",
+				Inserted: []TextIdentityRange{{Client: 3, Start: 0, End: 6}}, CreatedAt: t2,
+			}))
+			testutil.FailErr(t, "commit c2", tx2.Commit())
+
+			var afterSpans []TextSpan
+			var afterContent string
+			if tc.userFirst {
+				afterSpans = []TextSpan{
+					{Index: 0, Length: 5, Client: 1, Clock: 0},
+					{Index: 5, Length: 5, Client: 2, Clock: 0},
+					{Index: 10, Length: 6, Client: 3, Clock: 0},
+				}
+				afterContent = "base\nuser agent\n"
+			} else {
+				afterSpans = []TextSpan{
+					{Index: 0, Length: 5, Client: 1, Clock: 0},
+					{Index: 5, Length: 6, Client: 3, Clock: 0},
+					{Index: 11, Length: 5, Client: 2, Clock: 0},
+				}
+				afterContent = "base\nagent user\n"
+			}
+			after := &TextState{DocumentID: "doc-mixed", Epoch: 1, Revision: 3, Spans: afterSpans}
+			mustRecord(t, store, ctx, RecordInput{
+				RecordLocation: location, ProjectID: "p1", Op: api.SourceChangeOpWrite,
+				Origin: api.SourceChangeOriginAgent, SessionID: "s1", Turn: 1, ToolCallID: "call-1",
+				OperationID: "op-agent", Before: []byte("base\nuser "), After: []byte(afterContent),
+				TextBefore: mid, TextAfter: after,
+			})
+
+			res, err := store.History.QueryAttribution(ctx, "p1", sourcebranch.Trunk, "r1", "mixed-order.txt")
+			testutil.FailErr(t, "query attribution", err)
+			byOrigin := map[api.SourceChangeOrigin]AttributionInterval{}
+			for _, iv := range res.Intervals {
+				if iv.StartLine == 2 && iv.EndLine == 2 {
+					byOrigin[iv.Origin] = iv
+				}
+			}
+			if len(byOrigin) != 2 {
+				t.Fatalf("line 2 intervals = %+v, want both user and agent", res.Intervals)
+			}
+			userIv, okU := byOrigin[api.SourceChangeOriginUser]
+			agentIv, okA := byOrigin[api.SourceChangeOriginAgent]
+			if !okU || !okA {
+				t.Fatalf("missing expected origins on line 2: %+v", res.Intervals)
+			}
+			if !userIv.TS.Equal(t1) || userIv.EffectID == "" {
+				t.Fatalf("user interval lost change metadata: %+v", userIv)
+			}
+			if !agentIv.TS.Equal(t2) || agentIv.EffectID == "" || agentIv.EffectID == userIv.EffectID {
+				t.Fatalf("agent interval lost or collided change metadata: agent=%+v user=%+v", agentIv, userIv)
+			}
+			if ClassifyActor(userIv.Origin, userIv.SessionID, "viewer") != ActorUser ||
+				ClassifyActor(agentIv.Origin, agentIv.SessionID, "viewer") != ActorAgent {
+				t.Fatalf("unexpected actor classes for line 2 intervals: user=%+v agent=%+v", userIv, agentIv)
+			}
+		})
+	}
+}

@@ -17,7 +17,7 @@ These carry a rule beyond "we use it":
 | [`github.com/flosch/pongo2/v6`](https://github.com/flosch/pongo2) | The one template engine. `internal/pongoplain` defines the bounded dialect; `internal/prompts` composes includes and layers |
 | [`github.com/junegunn/fzf`](https://github.com/junegunn/fzf) | Vendored v0.73.1 runtime subset in [`third_party/fzf/`](../third_party/fzf/) (`fzf.patch`). Per-invocation isolated scoring, field transforms, and option parsing behind host-owned streams and spill accounting; no ambient env, TTY, or file I/O. Uses `github.com/rivo/uniseg` v0.4.7 for Unicode width/segmentation and, on Windows, `github.com/gdamore/tcell/v2` v2.9.0 / `github.com/gdamore/encoding` v1.0.1 |
 | [`filippo.io/age`](https://pkg.go.dev/filippo.io/age) · [`github.com/keybase/go-keychain`](https://github.com/keybase/go-keychain) | Age-encrypted credential vaults in `internal/credentialstore`. The macOS keychain and the Linux `pw-vault-identity` service hold only the device-local vault identity |
-| [`@tanstack/solid-virtual`](https://tanstack.com/virtual/latest/docs/framework/solid/solid-virtual) | Transcript windowing with measured variable rows. The transcript motion controller owns tail anchoring |
+| [`@tanstack/virtual-core`](https://tanstack.com/virtual/latest) | Transcript windowing with measured variable rows, pinned in [`lycaon-den/package.json`](../lycaon-den/package.json) and adapted directly in [`element-virtualizer.ts`](../lycaon-den/src/layout/element-virtualizer.ts). The transcript motion controller owns tail anchoring |
 
 ## Review checklist (new dependency)
 

@@ -350,7 +350,6 @@ func (c *candidateCollector) addEvidenceRecords() {
 		cwd, _ := record.Artifacts["cwd"].(string)
 		rev, _ := record.Artifacts["source_revision"].(string)
 		rootDigest, _ := record.Artifacts["source_root_digest"].(string)
-		intentID, _ := record.Artifacts["user_intent_id"].(string)
 		verdict := api.VerificationObservedVerdict(record.GateVerdict)
 		if verdict != "" && !knownObservedVerdict(verdict) {
 			refuseCandidate(key, "observed_verdict", record.GateVerdict)
@@ -362,8 +361,7 @@ func (c *candidateCollector) addEvidenceRecords() {
 			(strings.TrimSpace(cwd) == "" || strings.TrimSpace(cwd) == ".") {
 			disp = api.VerificationRunDispositionConfiguredProjectCheck
 		}
-		prior := (!c.in.IntentBoundary.IsZero() && record.GateAt().Before(c.in.IntentBoundary)) ||
-			(c.in.CurrentTurnID != "" && intentID != "" && intentID != c.in.CurrentTurnID)
+		prior := isPriorTurnVerifyRecord(record, c.in.IntentBoundary, c.in.CurrentTurnID)
 		checkRef := strings.TrimSpace(checkID)
 		if checkRef == "" {
 			checkRef = strings.TrimSpace(programID)

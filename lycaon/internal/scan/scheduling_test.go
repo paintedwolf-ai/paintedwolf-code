@@ -22,4 +22,19 @@ func TestFailedScanTransactionDoesNotWakeServices(t *testing.T) {
 		t.Fatal("rollback woke cadence")
 	default:
 	}
+
+	// Positive control: a committed transaction wakes both runner and cadence.
+	if err := store.tx.inTx(t.Context(), func(_ *db.Queries, _ *sql.Tx) error { return nil }); err != nil {
+		t.Fatalf("committed transaction failed: %v", err)
+	}
+	select {
+	case <-store.Runs.Changed.Wake():
+	default:
+		t.Fatal("commit did not wake runner")
+	}
+	select {
+	case <-store.Series.Changed.Wake():
+	default:
+		t.Fatal("commit did not wake cadence")
+	}
 }

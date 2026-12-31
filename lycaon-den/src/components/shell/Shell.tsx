@@ -120,6 +120,7 @@ export function Shell(props: ShellProps) {
     stageColumnOccupied: () => showStageColumn(),
     presentedStageId: () => presentedStageColumn().stageId,
     sessionDrawerOpen: () => sessionDrawer.drawerContent() !== null,
+    splitColumns: () => splitColumns(),
   });
   const { windowNavUserCollapsed, windowNavCollapsed, navAutomaticallyCollapsed, navSlotWidthCss, showConversation, hideConversation, contextHidden, revealConversation, splitFitClaim, conversationHidden, stageIsLeading, stageEdges} = panes;
 
@@ -145,7 +146,7 @@ export function Shell(props: ShellProps) {
     revealFromSearch: (reveal, projectId, sessionId) => revealFromSearch(reveal, projectId, sessionId),
   });
   const { observeActiveChat,
-    openWorkers, closeDrawer, openNotificationSession, revealInTranscript} = sessionDrawer;
+    openWorkers, closeDrawer, openNotificationSession, revealInTranscript, revealWorkerAnchor } = sessionDrawer;
   const { modelsChecked, showOnboardingGate, suppressShellForFirstRun,
     providerGap, showNoProviderBanner, observeProviders, observeBootFallback } =
     createShellOnboarding(props.appStore, props.projects, props.settingsStore);
@@ -154,7 +155,7 @@ export function Shell(props: ShellProps) {
     ...scope, openStageWithPlacement: (stage, arrival, open) => openStageWithPlacement(stage, arrival, open),
     openRunningForProject: (projectId) => openRunningForProject(projectId),
     openSearch, openNotificationSession, revealConversation,
-    resumeSession: (row, options) => resumeSession(row, options), openWorkers,
+    resumeSession: (row, options) => resumeSession(row, options), revealWorkerAnchor,
     closeSearch, closeCrossbar, setNav, openSettings,
     selectContextSection: (section) => selectContextSection(section), showNoProviderBanner,
   });

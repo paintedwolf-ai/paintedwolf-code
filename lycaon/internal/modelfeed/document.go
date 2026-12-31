@@ -90,23 +90,40 @@ func parseDocument(raw []byte, fetchedAt time.Time, sourceURL string) (*Document
 	if len(root) == 0 {
 		return nil, fmt.Errorf("modelfeed: document has no providers")
 	}
+	type rawProvider struct {
+		ID     string                     `json:"id"`
+		Name   string                     `json:"name"`
+		Models map[string]json.RawMessage `json:"models"`
+	}
 	providers := make(map[string]Provider, len(root))
 	for key, blob := range root {
-		var p Provider
-		if err := json.Unmarshal(blob, &p); err != nil {
+		var rp *rawProvider
+		if err := json.Unmarshal(blob, &rp); err != nil {
 			return nil, fmt.Errorf("modelfeed: decode provider %q: %w", key, err)
+		}
+		if rp == nil {
+			return nil, fmt.Errorf("modelfeed: provider %q is null", key)
+		}
+		p := Provider{
+			ID:     rp.ID,
+			Name:   rp.Name,
+			Models: make(map[string]Model, len(rp.Models)),
 		}
 		if p.ID == "" {
 			p.ID = key
 		}
-		if p.Models == nil {
-			p.Models = map[string]Model{}
-		}
-		for mid, m := range p.Models {
+		for mid, mblob := range rp.Models {
+			var m *Model
+			if err := json.Unmarshal(mblob, &m); err != nil {
+				return nil, fmt.Errorf("modelfeed: decode provider %q model %q: %w", key, mid, err)
+			}
+			if m == nil {
+				return nil, fmt.Errorf("modelfeed: provider %q model %q is null", key, mid)
+			}
 			if m.ID == "" {
 				m.ID = mid
-				p.Models[mid] = m
 			}
+			p.Models[mid] = *m
 		}
 		providers[key] = p
 	}
