@@ -152,15 +152,12 @@ console.warn = (...args: unknown[]) => {
   originalConsoleWarn.apply(console, args as Parameters<typeof console.warn>);
 };
 
-beforeEach(() => {
-  trappedConsoleErrors.length = 0;
-  trappedConsoleWarns.length = 0;
-});
-
 afterEach(() => {
-  const allTrapped = [...trappedConsoleErrors, ...trappedConsoleWarns].filter(
-    (args) => !isAllowlistedConsoleNoise(args),
-  );
+  const errors = trappedConsoleErrors.splice(0);
+  const warns = trappedConsoleWarns
+    .splice(0)
+    .filter((args) => !isAllowlistedConsoleNoise(args));
+  const allTrapped = [...errors, ...warns];
   if (allTrapped.length === 0) return;
   const detail = allTrapped
     .map((args) =>
