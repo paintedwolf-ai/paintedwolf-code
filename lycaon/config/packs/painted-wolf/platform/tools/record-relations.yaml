@@ -1143,7 +1143,7 @@ relations:
     evidence: { kind: none }
     untrusted: []
     persistable: false
-    completeness: delivery_only
+    completeness: retained_body
     subject: scans
     reader: none
   decision_details:
