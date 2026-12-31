@@ -43,6 +43,7 @@ func TestOperationPathsNameExactlyOneFolder(t *testing.T) {
 	paths := []string{"sub*"}
 
 	t.Run("checkout", func(t *testing.T) {
+		t.Parallel()
 		dir := setup(t)
 		operateOK(t, dir, OperationRequest{Kind: "checkout", Action: "paths", Paths: paths})
 		if named, other := body(t, dir, "sub*/f.txt"), body(t, dir, "sub-other/f.txt"); named != "committed\n" || other != "edited\n" {
@@ -50,6 +51,7 @@ func TestOperationPathsNameExactlyOneFolder(t *testing.T) {
 		}
 	})
 	t.Run("clean", func(t *testing.T) {
+		t.Parallel()
 		dir := setup(t)
 		operateOK(t, dir, OperationRequest{Kind: "clean", Paths: paths})
 		if named, other := body(t, dir, "sub*/new.txt"), body(t, dir, "sub-other/new.txt"); named != "absent" || other != "new\n" {
@@ -57,6 +59,7 @@ func TestOperationPathsNameExactlyOneFolder(t *testing.T) {
 		}
 	})
 	t.Run("add and reset", func(t *testing.T) {
+		t.Parallel()
 		dir := setup(t)
 		operateOK(t, dir, OperationRequest{Kind: "add", Paths: paths})
 		if got := staged(t, dir); !slices.Equal(got, []string{"sub*/f.txt", "sub*/new.txt"}) {

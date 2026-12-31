@@ -24,6 +24,7 @@ func TestProjectRowTablesPlaceEveryReferencingTableFirst(t *testing.T) {
 	testutil.FailErr(t, "list tables", err)
 	for _, name := range names {
 		var parents []string
+		//nolint:sqlclosecheck // Closed at the end of each table iteration.
 		fkRows, err := store.QueryContext(t.Context(), "PRAGMA foreign_key_list("+quoteIdent(name)+")")
 		testutil.FailErr(t, "pragma foreign_key_list "+name, err)
 		for fkRows.Next() {

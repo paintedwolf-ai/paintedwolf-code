@@ -267,6 +267,7 @@ func discoverSessionProducerKinds(t *testing.T) []modelcall.SessionProducerKind 
 							}
 						}
 					}
+				default: // Only these two declare names with values.
 				}
 			}
 		}

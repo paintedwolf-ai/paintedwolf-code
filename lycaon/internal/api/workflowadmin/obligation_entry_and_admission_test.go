@@ -1236,6 +1236,7 @@ func TestSessionLockRevalidationForReplacementAndCancel(t *testing.T) {
 }
 
 func testSessionLockReplacementRefusesDifferentActive(t *testing.T) {
+	t.Parallel()
 	f, run1 := setupSessionLockRevalidationRun(t, "replace-different-active")
 	ctx := t.Context()
 	wfMgr := f.handler.RunControl.Workflows
@@ -1304,6 +1305,7 @@ func testSessionLockReplacementRefusesDifferentActive(t *testing.T) {
 }
 
 func testSessionLockReplacementSucceedsWithoutExpectedRev(t *testing.T) {
+	t.Parallel()
 	f, run1 := setupSessionLockRevalidationRun(t, "replace-rev-moved-ok")
 	ctx := t.Context()
 	wfMgr := f.handler.RunControl.Workflows
@@ -1358,6 +1360,7 @@ func testSessionLockReplacementSucceedsWithoutExpectedRev(t *testing.T) {
 }
 
 func testSessionLockReplacementRefusesStaleExpectedRev(t *testing.T) {
+	t.Parallel()
 	f, run1 := setupSessionLockRevalidationRun(t, "replace-rev-moved-stale")
 	ctx := t.Context()
 	wfMgr := f.handler.RunControl.Workflows
@@ -1409,6 +1412,7 @@ func testSessionLockReplacementRefusesStaleExpectedRev(t *testing.T) {
 }
 
 func testSessionLockCancelRefusesStaleExpectedRev(t *testing.T) {
+	t.Parallel()
 	f, run1 := setupSessionLockRevalidationRun(t, "cancel-rev-moved-stale")
 	ctx := t.Context()
 	wfMgr := f.handler.RunControl.Workflows

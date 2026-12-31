@@ -273,14 +273,14 @@ func TestReplaceBundlePairAtomicRollsBackOnMissingEngine(t *testing.T) {
 	testutil.FailErr(t, "write old image marker", os.WriteFile(filepath.Join(oldImg, "marker.txt"), []byte("old-image"), 0o644))
 	testutil.FailErr(t, "write old engine marker", os.WriteFile(filepath.Join(oldEng, "marker.txt"), []byte("old-engine"), 0o644))
 
-	stagingDir, err := os.MkdirTemp(parent, ".bundle-staging-*")
-	testutil.FailErr(t, "mkdir staging", err)
+	stagingDir := filepath.Join(parent, ".bundle-staging-1")
+	testutil.FailErr(t, "mkdir staging", os.Mkdir(stagingDir, 0o700))
 	newImg := filepath.Join(stagingDir, "image")
 	testutil.FailErr(t, "mkdir new image", os.MkdirAll(newImg, 0o755))
 	testutil.FailErr(t, "write new image marker", os.WriteFile(filepath.Join(newImg, "marker.txt"), []byte("new-image"), 0o644))
 
 	stagingRel := filepath.Base(stagingDir)
-	err = ReplaceBundlePairAtomic(
+	err := ReplaceBundlePairAtomic(
 		stageRoot,
 		filepath.Join(stagingRel, "image"),
 		filepath.Join(stagingRel, "missing-engine"),

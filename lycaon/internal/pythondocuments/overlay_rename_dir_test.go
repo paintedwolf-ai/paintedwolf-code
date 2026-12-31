@@ -45,6 +45,7 @@ func TestOverlayRenameDirectoryMovesDescendantsInOverlayAndOnDisk(t *testing.T) 
 	ctx := context.Background()
 
 	t.Run("new folder created in overlay", func(t *testing.T) {
+		t.Parallel()
 		rootDir := t.TempDir()
 		store := NewHostDocumentStore([]HostRootConfig{
 			{ID: "ws", Dir: rootDir},
@@ -99,6 +100,7 @@ func TestOverlayRenameDirectoryMovesDescendantsInOverlayAndOnDisk(t *testing.T) 
 	})
 
 	t.Run("existing folder on disk with new and existing files", func(t *testing.T) {
+		t.Parallel()
 		rootDir := t.TempDir()
 		if err := os.MkdirAll(filepath.Join(rootDir, "oldDir"), 0o755); err != nil {
 			t.Fatalf("mkdir oldDir: %v", err)

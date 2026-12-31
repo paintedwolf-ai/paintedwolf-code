@@ -178,7 +178,7 @@ func TestBareRunWithOptionsUsesNonTerminalDestination(t *testing.T) {
 			case <-done:
 				return
 			case <-ticker.C:
-				_, _ = ptmx.Write([]byte("q"))
+				_, _ = ptmx.WriteString("q")
 			}
 		}
 	}()

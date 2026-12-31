@@ -107,6 +107,7 @@ func TestExtensionsCatalogFailsWhenProjectReferencesCannotBeRead(t *testing.T) {
 	t.Parallel()
 
 	t.Run("project_list_error", func(t *testing.T) {
+		t.Parallel()
 		listErr := errors.New("project registry unavailable")
 		cat := &Catalog{
 			Mutations: &Mutations{},
@@ -123,6 +124,7 @@ func TestExtensionsCatalogFailsWhenProjectReferencesCannotBeRead(t *testing.T) {
 	})
 
 	t.Run("corrupt_project_suggestion_file_skipped_with_log", func(t *testing.T) {
+		t.Parallel()
 		badDir := t.TempDir()
 		badPath := extpacks.ProjectDesiredPath(badDir)
 		if err := os.MkdirAll(filepath.Dir(badPath), 0o755); err != nil {

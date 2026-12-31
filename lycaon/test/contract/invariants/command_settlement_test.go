@@ -146,6 +146,7 @@ func (frame) settle(c CallOutcome, x other) bool { return c.OutputPublishable() 
 		{"constructs HostStopCode outside Settlement", "_ = tc.ProgramChildSettlement{HostStopCode: c.Stop}; return c.OutputPublishable()", "HostStopCode: c.Stop};", "frame.settle"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 			text := strings.Replace(source, "return c.OutputPublishable() }\n", test.decision+" }\n", 1)
 			result := invariants.Evaluate(invariantstest.Fixture(t, map[string]string{
 				"lycaon/" + file: text,
@@ -192,6 +193,7 @@ func TestCallOutcomeSettlementPreservesIndependentFacts(t *testing.T) {
 	}
 
 	t.Run("eligible success", func(t *testing.T) {
+		t.Parallel()
 		got := commandprogram.CallOutcome{Producer: eligibleProducer}.Settlement(true)
 		if !got.OutputPublishable || got.HostStopCode != "" || !got.Result.PublicationEligible || !got.OwnerInvoked {
 			t.Fatalf("eligible settlement = %+v, want OutputPublishable=true HostStopCode='' Result.PublicationEligible=true", got)
@@ -199,6 +201,7 @@ func TestCallOutcomeSettlementPreservesIndependentFacts(t *testing.T) {
 	})
 
 	t.Run("host stop overrides publication while preserving producer eligibility", func(t *testing.T) {
+		t.Parallel()
 		got := commandprogram.CallOutcome{
 			Producer: eligibleProducer,
 			HostStop: policycode.CommandLimitExceeded,
@@ -209,6 +212,7 @@ func TestCallOutcomeSettlementPreservesIndependentFacts(t *testing.T) {
 	})
 
 	t.Run("ineligible producer", func(t *testing.T) {
+		t.Parallel()
 		got := commandprogram.CallOutcome{Producer: ineligibleProducer}.Settlement(true)
 		if got.OutputPublishable || got.HostStopCode != "" || got.Result.PublicationEligible {
 			t.Fatalf("ineligible settlement = %+v, want OutputPublishable=false HostStopCode='' Result.PublicationEligible=false", got)
@@ -216,6 +220,7 @@ func TestCallOutcomeSettlementPreservesIndependentFacts(t *testing.T) {
 	})
 
 	t.Run("typed refusal via Checked stops publication", func(t *testing.T) {
+		t.Parallel()
 		got := commandprogram.CallOutcome{Producer: eligibleProducer}.Checked(stubPolicyRefusal{code: policycode.CommandLimitExceeded}).Settlement(true)
 		if got.OutputPublishable || got.HostStopCode != policycode.CommandLimitExceeded.String() || !got.Result.PublicationEligible {
 			t.Fatalf("checked refusal settlement = %+v, want OutputPublishable=false HostStopCode=%q Result.PublicationEligible=true", got, policycode.CommandLimitExceeded)
@@ -223,6 +228,7 @@ func TestCallOutcomeSettlementPreservesIndependentFacts(t *testing.T) {
 	})
 
 	t.Run("missing result via Checked stops publication", func(t *testing.T) {
+		t.Parallel()
 		got := commandprogram.CallOutcome{Producer: eligibleProducer}.Checked(&commandprogram.ResultNotRecorded{}).Settlement(true)
 		if got.OutputPublishable || got.HostStopCode != "" || !got.Result.PublicationEligible {
 			t.Fatalf("missing result settlement = %+v, want OutputPublishable=false HostStopCode='' Result.PublicationEligible=true", got)

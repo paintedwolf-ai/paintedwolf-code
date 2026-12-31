@@ -56,6 +56,7 @@ func f() hitl.ApprovalResult { return hitl.ApprovalResult{Denied: false} }
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			files := map[string]string{
 				"lycaon/internal/gate/verdict.go": base["lycaon/internal/gate/verdict.go"],
 				"lycaon/internal/hitl/result.go":  base["lycaon/internal/hitl/result.go"],
@@ -80,6 +81,7 @@ func TestDatabaseConnectionsChecksOnlyQueryOperand(t *testing.T) {
 		{"actual BEGIN after comment violates", `_, _ = db.ExecContext(ctx, "/* c */ BEGIN")`, invariantstest.Violates},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			files := map[string]string{
 				"lycaon/internal/howl/internal/sqlconn/change.go": "package sqlconn\nfunc Change() {}\n",
 				"lycaon/internal/howl/run.go": `package howl
@@ -159,6 +161,7 @@ func f() any { return projectpaths.PathError{Code: policycode.CommandOperandInva
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			files := map[string]string{}
 			for k, v := range base {
 				files[k] = v

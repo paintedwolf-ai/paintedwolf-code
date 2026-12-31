@@ -332,6 +332,7 @@ func TestShippedProgressPreservesUnicodeLabelBoundaries(t *testing.T) {
 		if nextSeq != 3 {
 			t.Fatalf("%s: next_item_seq = %d, want 3", path, nextSeq)
 		}
+		//nolint:sqlclosecheck // Closed at the end of each path iteration.
 		itemRows, err := upgraded.QueryContext(t.Context(), `SELECT item_id, ord, state, label FROM session_progress_items WHERE session_id = ? ORDER BY ord`, sessionID)
 		testutil.FailErr(t, "read persisted checklist items", err)
 		type item struct {

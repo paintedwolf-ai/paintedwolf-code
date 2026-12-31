@@ -246,6 +246,7 @@ func TestGuardedDeleteReturnsFileSavedDuringTheMove(t *testing.T) {
 		{"path taken again", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			service, p, root, _ := sourceMutationFixture(t)
 			path, trash := filepath.Join(root, "note.txt"), filepath.Join(t.TempDir(), "note.txt")
 			testutil.FailErr(t, "seed reviewed file", os.WriteFile(path, []byte("reviewed"), 0o600))

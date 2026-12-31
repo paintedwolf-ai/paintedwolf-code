@@ -39,7 +39,7 @@ func (s fileStep) runOnDisk(dir string) error {
 		return err
 	case "probe":
 		if _, err := os.Lstat(at(1)); !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("probe %s: want a missing path, got %v", word[1], err)
+			return fmt.Errorf("probe %s: want a missing path, got %w", word[1], err)
 		}
 		return nil
 	case "mkdir":
@@ -90,7 +90,7 @@ func (s fileStep) runInProgram(ctx context.Context, overlay *pythondocuments.Ove
 		errno = overlay.Rmdir(ctx, word[1])
 	}
 	if errno != pythonruntime.ErrnoSuccess {
-		return fmt.Errorf("%s: %v", s, errno)
+		return fmt.Errorf("%s: %w", s, errno)
 	}
 	return nil
 }

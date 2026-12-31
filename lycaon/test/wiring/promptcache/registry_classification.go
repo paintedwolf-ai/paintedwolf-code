@@ -144,6 +144,7 @@ func canonicalAssemblySourceID(entry modelcall.PromptSourceEntry, msgs []api.Mes
 				return "history:agents_md", true
 			case modelcall.PromptSourceTierTail:
 				return "tail:nested_agents_md_policies", true
+			case modelcall.PromptSourceTierTools, modelcall.PromptSourceTierProviderInserted:
 			}
 		}
 		if entry.Tier == modelcall.PromptSourceTierHistory {

@@ -1370,7 +1370,7 @@ func TestWideToolExchange30CallsPreservedOrLawfullyOmittedAtWireBoundary(t *test
 	if len(tightCalls) != 0 || len(tightResults) != 0 {
 		t.Fatalf("tight-budget wire request partially retained wide exchange: calls=%d results=%d, want 0 (whole-exchange omission)", len(tightCalls), len(tightResults))
 	}
-	if !slices.ContainsFunc(fittedTight.Messages, func(m api.Message) bool { return messageview.IsHistoryCoverageNotice(m) }) {
+	if !slices.ContainsFunc(fittedTight.Messages, messageview.IsHistoryCoverageNotice) {
 		t.Fatalf("tight-budget whole-exchange omission missing history coverage notice: %+v", fittedTight.Messages)
 	}
 

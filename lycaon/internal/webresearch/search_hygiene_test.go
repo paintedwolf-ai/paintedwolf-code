@@ -120,6 +120,7 @@ func TestEveryProviderHitPassesTheFanInSanitizer(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			outs := runProviderTasks(ctx, cancel, tc.tasks, 10)

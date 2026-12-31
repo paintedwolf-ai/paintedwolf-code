@@ -498,7 +498,6 @@ type slowSuccessFirstHITL struct {
 	releaseFirst  chan struct{}
 	secondMinted  chan struct{}
 	firstResolved atomic.Bool
-	onResolve     func(checkpointID string)
 }
 
 func (m *slowSuccessFirstHITL) RequestCheckpoint(_ context.Context, _ hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {

@@ -211,7 +211,7 @@ func TestRunnerRolledMatchesActualGrouping(t *testing.T) {
 	var body strings.Builder
 	body.WriteString("package routes\n")
 	for i := 0; i < 10; i++ {
-		body.WriteString(fmt.Sprintf("const p%d = \"/v1/item%d\"\n", i, i))
+		fmt.Fprintf(&body, "const p%d = \"/v1/item%d\"\n", i, i)
 	}
 	testutil.FailErr(t, "write routes", os.WriteFile(filepath.Join(dir, "routes.go"), []byte(body.String()), 0o644))
 

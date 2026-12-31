@@ -196,14 +196,14 @@ func TestUncheckedCreateTruncateClearsPendingUnstableWrites(t *testing.T) {
 	putBytes(&args, rootFH)
 	putStr(&args, "trunc.txt")
 	putU32(&args, 0) // UNCHECKED
-	putU32(&args, 1) // set_mode = true
+	putU32(&args, 1) // a mode follows
 	putU32(&args, 0o644)
-	putU32(&args, 0) // set_uid = false
-	putU32(&args, 0) // set_gid = false
-	putU32(&args, 1) // set_size = true
-	putU64(&args, 0) // size = 0
-	putU32(&args, 0) // set_atime = DONT_CHANGE
-	putU32(&args, 0) // set_mtime = DONT_CHANGE
+	putU32(&args, 0) // no owner
+	putU32(&args, 0) // no group
+	putU32(&args, 1) // a size follows
+	putU64(&args, 0) // the size
+	putU32(&args, 0) // access time unchanged
+	putU32(&args, 0) // modification time unchanged
 	_, r := cli.call(100003, 3, uint32(nfs.NFSProcedureCreate), args.Bytes())
 	if st := nfs.NFSStatus(getU32(t, r)); st != nfs.NFSStatusOk {
 		t.Fatalf("unchecked CREATE with size=0: %v", st)
@@ -224,14 +224,14 @@ func TestUncheckedCreateTruncateCoversHardLinkAndPropagatesFlushError(t *testing
 		putBytes(&args, dirFH)
 		putStr(&args, name)
 		putU32(&args, 0) // UNCHECKED
-		putU32(&args, 1) // set_mode = true
+		putU32(&args, 1) // a mode follows
 		putU32(&args, 0o644)
-		putU32(&args, 0) // set_uid = false
-		putU32(&args, 0) // set_gid = false
-		putU32(&args, 1) // set_size = true
-		putU64(&args, 0) // size = 0
-		putU32(&args, 0) // set_atime = DONT_CHANGE
-		putU32(&args, 0) // set_mtime = DONT_CHANGE
+		putU32(&args, 0) // no owner
+		putU32(&args, 0) // no group
+		putU32(&args, 1) // a size follows
+		putU64(&args, 0) // the size
+		putU32(&args, 0) // access time unchanged
+		putU32(&args, 0) // modification time unchanged
 		_, r := cli.call(100003, 3, uint32(nfs.NFSProcedureCreate), args.Bytes())
 		return nfs.NFSStatus(getU32(t, r))
 	}

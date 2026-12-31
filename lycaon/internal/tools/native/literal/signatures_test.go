@@ -70,9 +70,10 @@ func TestFileIdentifiesTheVersionedCorpus(t *testing.T) {
 				shorts[stem] = true
 			}
 			want := expectedShortFallback(data)
-			if want == identifyData {
+			switch want {
+			case identifyData:
 				shortDataCount++
-			} else if want == identifyASCII || want == identifyText {
+			case identifyASCII, identifyText:
 				shortTextCount++
 			}
 			if got != want {
