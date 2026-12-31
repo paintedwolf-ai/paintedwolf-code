@@ -241,7 +241,7 @@ func (r *yqRun) otherDocuments(file commandprogram.Field) ([]*yqlib.CandidateNod
 // editPrinted edits a format that only a printer can write. What the program
 // changed in the printed document is changed at the same place of the text.
 func (r *yqRun) editPrinted(displayPath string, src *source) (string, error) {
-	print := func(text string) (string, error) {
+	reprint := func(text string) (string, error) {
 		return r.printed(func(printer yqlib.Printer) error {
 			decoder, err := r.decoder()
 			if err != nil {
@@ -263,13 +263,13 @@ func (r *yqRun) editPrinted(displayPath string, src *source) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	before, err := print(src.text)
+	before, err := reprint(src.text)
 	if err != nil {
 		return "", err
 	}
 	edited, ok := docedit.Printed(src.text, before, after)
 	if ok {
-		again, err := print(edited)
+		again, err := reprint(edited)
 		ok = err == nil && docedit.SamePrint(again, after)
 	}
 	if !ok {

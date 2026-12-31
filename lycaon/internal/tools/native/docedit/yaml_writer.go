@@ -67,7 +67,9 @@ func scalarNode(v *Value) *yaml.Node {
 			n.Style = yaml.LiteralStyle
 		case Folded:
 			n.Style = yaml.FoldedStyle
+		default:
 		}
+	default:
 	}
 	return n
 }

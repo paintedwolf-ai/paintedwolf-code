@@ -86,8 +86,9 @@ func (w tomlWriter) scalar(v *Value) (string, error) {
 		return tomlString(v.Text), nil
 	case Null:
 		return "", &Unrepresentable{Detail: "TOML has no null value"}
+	default:
+		return "", &Unrepresentable{Detail: "TOML has no aliases"}
 	}
-	return "", &Unrepresentable{Detail: "TOML has no aliases"}
 }
 
 func (w tomlWriter) inlineKey(m Member) (string, error) { return tomlKey(m.Key) + " = ", nil }

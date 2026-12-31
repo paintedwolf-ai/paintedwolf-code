@@ -278,8 +278,9 @@ func (e *editor) jsonStream(places []*place, was []*Value, results []Result) (st
 	out.WriteString(e.text[:places[0].start])
 	last := len(places) - 1
 	for k, r := range results {
-		value, between := "", e.newline
+		var value string
 		var err error
+		between := e.newline
 		if r.Input < 0 || r.Input > last {
 			value, err = e.lang.inline(r.Value, "", false)
 		} else {

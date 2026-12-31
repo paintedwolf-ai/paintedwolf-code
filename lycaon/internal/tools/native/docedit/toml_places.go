@@ -162,6 +162,7 @@ func (r *tomlReader) note(n *unstable.Node) {
 		kind = "comment"
 	case unstable.LocalDate, unstable.LocalTime, unstable.LocalDateTime, unstable.DateTime:
 		kind = "datetime"
+	default:
 	}
 	if kind != "" {
 		r.doc.unprinted = append(r.doc.unprinted, Unsayable{Kind: kind, Line: r.line(int(n.Raw.Offset))})

@@ -291,7 +291,7 @@ func (e *editor) yamlStream(docs []yamlDocument, was []*Value, results []Result)
 	var out strings.Builder
 	marked := yamlSeparator.MatchString(e.text[docs[0].from:docs[0].root.start])
 	for k, r := range results {
-		part := ""
+		var part string
 		var err error
 		if r.Input < 0 || r.Input >= len(docs) {
 			part, err = e.yaml.root(r.Value)
@@ -305,7 +305,7 @@ func (e *editor) yamlStream(docs []yamlDocument, was []*Value, results []Result)
 			return "", err
 		}
 		starts := yamlSeparator.FindStringIndex(part)
-		leads := starts != nil && strings.TrimSpace(yamlDirectives(part[:starts[0]])) == ""
+		leads := len(starts) > 0 && strings.TrimSpace(yamlDirectives(part[:starts[0]])) == ""
 		switch {
 		case k == 0 && r.Input > 0 && !marked && leads:
 			part = strings.TrimPrefix(strings.TrimPrefix(part, "---"), e.newline)

@@ -2,6 +2,7 @@ package textfile
 
 import (
 	"io"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -30,7 +31,7 @@ func (w *UTF8Writer) Write(p []byte) (int, error) {
 	if w.encoding == UTF8 {
 		return w.output.Write(p)
 	}
-	text := append(w.pending, p...)
+	text := slices.Concat(w.pending, p)
 	end := len(text)
 	for back := 1; back <= min(len(text), utf8.UTFMax-1); back++ {
 		if last := text[len(text)-back:]; utf8.RuneStart(last[0]) {

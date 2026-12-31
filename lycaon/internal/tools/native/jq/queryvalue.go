@@ -64,8 +64,9 @@ func (x *expansion) plain(v *docedit.Value) (any, error) {
 		return out, nil
 	case docedit.Mapping:
 		return x.object(v)
+	default:
+		return v.Text, nil
 	}
-	return v.Text, nil
 }
 
 func (x *expansion) object(v *docedit.Value) (any, error) {

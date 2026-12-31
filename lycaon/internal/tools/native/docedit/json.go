@@ -179,19 +179,22 @@ func newJSONWriter(s source, places []*place) *jsonWriter {
 	return w
 }
 
-func jsonString(s string) string {
+func jsonString(s string) (string, error) {
 	var b strings.Builder
 	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false)
-	_ = enc.Encode(s)
-	return strings.NewReplacer(`\u2028`, "\u2028", `\u2029`, "\u2029").Replace(strings.TrimSuffix(b.String(), "\n"))
+	if err := enc.Encode(s); err != nil {
+		return "", err
+	}
+	return strings.NewReplacer(`\u2028`, "\u2028", `\u2029`, "\u2029").Replace(strings.TrimSuffix(b.String(), "\n")), nil
 }
 
 func (w *jsonWriter) inlineKey(m Member) (string, error) {
+	key, err := jsonString(m.Key)
 	if w.compact {
-		return jsonString(m.Key) + ":", nil
+		return key + ":", err
 	}
-	return jsonString(m.Key) + ": ", nil
+	return key + ": ", err
 }
 
 func (w *jsonWriter) scalar(v *Value) (string, error) {
@@ -207,11 +210,12 @@ func (w *jsonWriter) scalar(v *Value) (string, error) {
 		return jsonNumber(v.Text)
 	case String, Time:
 		if !utf8.ValidString(v.Text) {
-			return jsonString(strings.ToValidUTF8(v.Text, "\ufffd")), nil
+			return jsonString(strings.ToValidUTF8(v.Text, "\ufffd"))
 		}
-		return jsonString(v.Text), nil
+		return jsonString(v.Text)
+	default:
+		return "", &Unrepresentable{Detail: "JSON has no aliases"}
 	}
-	return "", &Unrepresentable{Detail: "JSON has no aliases"}
 }
 
 // jsonNumber keeps a literal JSON accepts and converts only one it has no

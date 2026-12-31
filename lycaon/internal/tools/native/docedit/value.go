@@ -179,8 +179,9 @@ func agreeNode(a, b *Value) bool {
 		return strings.EqualFold(a.Text, b.Text)
 	case Alias:
 		return a.Text == b.Text
+	default:
+		return true
 	}
-	return true
 }
 
 // customTag drops the core tags, which a value's kind already states.
