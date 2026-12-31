@@ -15,10 +15,9 @@ func SocketArgPath(tc ToolContext, raw string) string {
 	return raw
 }
 
-// ApprovalFolderVariablePath resolves a path field that explicitly accepts a
-// leading $name or $name/sub folder variable: the four cwd fields (command,
-// python, verify, terminal_open) and the python tool's script field. Generic
-// structured paths and literal filenames must call ApprovalFilePath instead.
+// ApprovalFolderVariablePath resolves a path whose leading $name must be a
+// folder variable, as in a cwd. ApprovalFilePath takes a $name no folder
+// carries for a file name.
 func ApprovalFolderVariablePath(tc ToolContext, path string) (string, error) {
 	if expanded, matched, err := projectroot.ExpandVariableAddress(tc.Source.Roots, path); matched {
 		if err != nil {

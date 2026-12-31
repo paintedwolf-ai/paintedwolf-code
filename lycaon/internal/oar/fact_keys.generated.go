@@ -36,6 +36,7 @@ var (
 	KeyApprovalRefusedAutomatically             = NewFactKey[bool]("paintedwolf.approval_refused_automatically", oarcore.TypeBool)
 	KeyApprovalStoppedByHost                    = NewFactKey[bool]("paintedwolf.approval_stopped_by_host", oarcore.TypeBool)
 	KeyApprovalStoppedByUser                    = NewFactKey[bool]("paintedwolf.approval_stopped_by_user", oarcore.TypeBool)
+	KeyApprovedSocketPaths                      = NewFactKey[[]string]("paintedwolf.approved_socket_paths", oarcore.TypeListString)
 	KeyArchiveFormsLoadableWithoutSchema        = NewFactKey[bool]("paintedwolf.archive_forms_loadable_without_schema", oarcore.TypeBool)
 	KeyArchiveTarExtractCall                    = NewFactKey[string]("paintedwolf.archive_tar_extract_call", oarcore.TypeString)
 	KeyArchiveTarListCall                       = NewFactKey[string]("paintedwolf.archive_tar_list_call", oarcore.TypeString)

@@ -102,7 +102,7 @@ func (e *Capabilities) preflightSocketCapability(
 	if e.socketRuntime != nil {
 		chatGrants = e.socketRuntime.AppliedGrants(chatSession)
 	}
-	durableGrants := e.durableSocketGrants(tc)
+	durableGrants := e.durableSocketGrants(tc.Identity.ProjectID)
 	requested, reject := capabilityrequest.ResolveCapabilitySockets(&capabilityrequest.CapabilityRequest{SocketPaths: socketPaths})
 	if reject != nil {
 		return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, reject)

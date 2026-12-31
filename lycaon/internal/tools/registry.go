@@ -158,12 +158,18 @@ type ToolInvocationOut struct {
 
 // WorkerWriteCoordinator coordinates isolated worker writes.
 type WorkerWriteCoordinator interface {
-	BeforeWorkerWrite(ctx context.Context, tctx ToolContext, relPath string) error
+	BeforeWorkerWrite(ctx context.Context, tctx ToolContext, target WorkerWriteTarget) error
 	AfterWorkerWrite(ctx context.Context, tctx ToolContext, facts WorkerFileObservationFacts)
 	BeginWorkerEffect(jobID string) func(untracked bool)
 	ReleaseReservations(ctx context.Context, parentSessionID, jobID string) error
 	// EnsureBranch prepares a write worker's private branch.
 	EnsureBranch(ctx context.Context, tctx ToolContext) (ToolContext, error)
+}
+
+// WorkerWriteTarget is the file a worker is about to write. RootID is empty for
+// scratch and other files outside the attached folders, which workers do not share.
+type WorkerWriteTarget struct {
+	RootID, Path string
 }
 
 // WorkerFileObservationFacts carries structured file identity, layer, and digest

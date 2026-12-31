@@ -27,8 +27,9 @@ A tool name is agent-public vocabulary ([Compatibility](compatibility.md#agent-p
 One rule, keyed to the session's attached folders, resolves every path, so the model, approvals and receipts agree.
 
 - A bare relative path resolves in the session folder.
-- Structured path fields, citations, and worker results use `@label/path` (`@scratch`, `@output` host-owned) or host paths; `cwd` and Python `script` also accept `$name`.
-- Command source uses `$name` variables; direct Python uses `os.environ["name"]`. Both treat `@` as literal text.
+- Structured path fields, citations, and worker results take `$name/path`, `@label/path` (`scratch` and `output` are host-owned) or host paths.
+- Command source uses `$name` variables; direct Python uses `os.environ["name"]`. Both treat `@` as literal text, so what the host writes to be used in either place, such as the scope of project guidance, is `$name/path`.
+- A leading `$name` no folder carries is a file name. `cwd` and Python `script` refuse it instead.
 - Absolute paths are accepted; prompts never print them.
 
 Git pathspecs stay repository-relative because they name index entries and revisions ([Git](git.md)). Neither expansion nor a label grants anything: scope is checked again where the effect occurs ([path grants](authorization.md#path-grants)), and a schema, prompt or earlier classification never authorizes a later write. A folder that was removed or renamed refuses with the current list ([Projects](projects.md)).

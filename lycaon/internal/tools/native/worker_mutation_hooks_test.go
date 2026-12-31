@@ -20,7 +20,7 @@ import (
 
 type workerCoordSpy struct {
 	before         int
-	path           string
+	target         tools.WorkerWriteTarget
 	after          int
 	writeFacts     []tools.WorkerFileObservationFacts
 	pending        bool
@@ -37,9 +37,9 @@ func (s *workerCoordSpy) isUntracked(job string) bool {
 	return s.untrackedByJob[job]
 }
 
-func (s *workerCoordSpy) BeforeWorkerWrite(_ context.Context, _ tools.ToolContext, path string) error {
+func (s *workerCoordSpy) BeforeWorkerWrite(_ context.Context, _ tools.ToolContext, target tools.WorkerWriteTarget) error {
 	s.before++
-	s.path = path
+	s.target = target
 	return nil
 }
 
@@ -123,8 +123,8 @@ func TestWorkerMutationHookMapsNativeAbsolutePaths(t *testing.T) {
 		},
 	}
 	testutil.FailErr(t, "reserve native worker path", beforeWorkerMutation(t.Context(), tc, filepath.Join(branch, "main.go")))
-	if spy.before != 1 || spy.path != "main.go" {
-		t.Fatalf("reservation = %d %q", spy.before, spy.path)
+	if spy.before != 1 || spy.target != (tools.WorkerWriteTarget{RootID: "primary", Path: "main.go"}) {
+		t.Fatalf("reservation = %d %+v", spy.before, spy.target)
 	}
 	if err := beforeWorkerMutation(t.Context(), tc, filepath.Join(filepath.Dir(branch), "outside.go")); err == nil {
 		t.Fatal("outside branch path admitted to reservation")

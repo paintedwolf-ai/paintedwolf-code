@@ -25,6 +25,8 @@ func (p *pathIdentityPolicy) Evaluate(_ context.Context, eval platform.PolicyCon
 	return &platform.PolicyDecision{Allowed: true}, nil
 }
 
+// Every address of a folder opens the same file for the approval card, a read, a
+// write and a command. A tool that opens a path without projectpaths is not seen.
 func TestApprovalIdentityMatchesNativeFileResolution(t *testing.T) {
 	for _, count := range []int{1, 2} {
 		for _, worker := range []bool{false, true} {
@@ -33,7 +35,14 @@ func TestApprovalIdentityMatchesNativeFileResolution(t *testing.T) {
 				for i, root := range tc.Source.Roots {
 					tc.Source.ActiveRootID = root.ID
 					paths := []string{"file[ab].txt", "./file[ab].txt", targets[i], "link.txt"}
-					paths = append(paths, "@"+root.Label+"/file[ab].txt")
+					for _, folder := range []string{"@" + root.Label, "$" + root.Variable, "${" + root.Variable + "}"} {
+						paths = append(paths, folder+"/file[ab].txt")
+						cwd, _, err := projectpaths.CommandCwd(t.Context(), tc, folder)
+						testutil.FailErr(t, "resolve command folder", err)
+						if fspath.CanonicalPath(cwd) != fspath.CanonicalPath(filepath.Dir(targets[i])) {
+							t.Fatalf("command folder %q = %q, want the folder of %q", folder, cwd, targets[i])
+						}
+					}
 					for _, path := range paths {
 						t.Run(root.Label+"/"+path, func(t *testing.T) {
 							assertApprovalPathIdentity(t, tc, path, targets[i])
@@ -57,7 +66,7 @@ func approvalIdentityWorkspace(t *testing.T, count int, worker bool) (tools.Tool
 	}
 	var targets []string
 	for i := range count {
-		root := projectroot.RootRef{ID: fmt.Sprintf("id-%d", i), Label: fmt.Sprintf("folder-%d", i), Path: t.TempDir(), IsPrimary: i == 0}
+		root := projectroot.RootRef{ID: fmt.Sprintf("id-%d", i), Label: fmt.Sprintf("folder-%d", i), Variable: fmt.Sprintf("folder_%d", i), Path: t.TempDir(), IsPrimary: i == 0}
 		tc.Source.Roots = append(tc.Source.Roots, root)
 		dir := root.Path
 		if worker {
