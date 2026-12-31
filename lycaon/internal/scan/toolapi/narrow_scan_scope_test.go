@@ -82,17 +82,13 @@ func seedNarrowScanFixture(t *testing.T, ctx context.Context, sqlStore *scanbase
 		Status:     api.CodeScanStatusPending, Trigger: api.ScanTriggerManual,
 		TargetKind:  api.ScanTargetPaths,
 		TargetPaths: []string{"visible/app.go", "secret/keys.go"},
-		ScanExecutionEvidence: api.ScanExecutionEvidence{
-			ExecutionManifest: &api.ScanExecutionManifest{
-				SchemaVersion: "v1", ScannerID: "opengrep", Engine: "test", Driver: "test",
-				ScopeKind: string(scancatalog.ScopeSourceDriver), DefinitionFingerprint: strings.Repeat("a", 64),
-				FingerprintScheme: api.ScanFingerprintScheme,
-			},
-			ExecutionFingerprint: strings.Repeat("b", 64),
-			FingerprintScheme:    api.ScanFingerprintScheme,
-			SourceCaptureQuality: "exact",
-			SourceAdmissionMode:  string(sourcesnapshot.AdmissionScope),
+		ExecutionManifest: &api.ScanExecutionManifest{
+			SchemaVersion: "v1", ScannerID: "opengrep", Engine: "test", Driver: "test",
+			ScopeKind: string(scancatalog.ScopeSourceDriver), DefinitionFingerprint: strings.Repeat("a", 64),
+			FingerprintScheme: api.ScanFingerprintScheme,
 		},
+		ExecutionFingerprint: strings.Repeat("b", 64), FingerprintScheme: api.ScanFingerprintScheme,
+		SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope),
 		CreatedAt: t0,
 	}
 	testutil.FailErr(t, "Insert", sqlStore.Runs.Insert(ctx, rec, nil, ""))
@@ -241,14 +237,10 @@ func TestNarrowScanHidesWholeScanNumbersAndHiddenDeltaPaths(t *testing.T) {
 	// Limited reader with no hidden findings still drops whole-scan merged and delta counts.
 	visOnly := api.CodeScan{
 		ID: "scan-vis-only", CanonicalPath: canon, Status: api.CodeScanStatusComplete,
-		ScanFindingCounts: api.ScanFindingCounts{
-			FindingsCount:  1,
-			FindingsStored: new(1),
-			FindingsMerged: 2,
-			FindingsByKind: map[string]int{"sast": 1},
-			UnmappedCount:  1,
-		},
-		ScanDetails: api.ScanDetails{Findings: []api.SecurityFinding{visFinding}},
+		FindingsCount: 1, FindingsStored: new(1), FindingsMerged: 2,
+		Findings:       []api.SecurityFinding{visFinding},
+		FindingsByKind: map[string]int{"sast": 1},
+		UnmappedCount:  1,
 		Delta: &api.ScanDelta{
 			BaseSnapshotID: "snap-base", Status: "complete",
 			Counts: &api.ScanDeltaCounts{Introduced: 1, Fixed: 1, Persisted: 0},

@@ -25,9 +25,6 @@ func TestScanResultsAreAccountedByRecordRelations(t *testing.T) {
 	},
 		recordtest.Rows{
 			reflect.TypeFor[api.CodeScan]():              recordrelations.ScanRuns,
-			reflect.TypeFor[api.ScanRunClock]():          recordrelations.ScanRuns,
-			reflect.TypeFor[api.ScanExecutionEvidence](): recordrelations.ScanRuns,
-			reflect.TypeFor[api.ScanFindingCounts]():     recordrelations.ScanRuns,
 			reflect.TypeFor[api.ScanQueryResponse]():     recordrelations.ScanFindings,
 			reflect.TypeFor[api.SecurityFinding]():       recordrelations.ScanFindings,
 			reflect.TypeFor[ScanGroupsQueryResult]():     recordrelations.ScanGroups,

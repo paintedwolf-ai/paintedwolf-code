@@ -138,8 +138,8 @@ func TestOverviewCoverageRequiresEverySelectedExecution(t *testing.T) {
 		for _, drift := range []string{"none", "missing", "changed", "unknown", "unavailable", "other_root"} {
 			t.Run(string(historical)+"/"+drift, func(t *testing.T) {
 				last := &scanbase.FullPass{Members: []scanbase.FullPassMember{
-					{ScannerID: "a", CanonicalPath: rootA, Phase: api.FullPassMemberStarted, Scan: &api.CodeScan{Status: api.CodeScanStatusComplete, CoverageStatus: historical, ScanExecutionEvidence: api.ScanExecutionEvidence{ExecutionFingerprint: "a-v1"}}},
-					{ScannerID: "b", CanonicalPath: rootA, Phase: api.FullPassMemberStarted, Scan: &api.CodeScan{Status: api.CodeScanStatusComplete, CoverageStatus: historical, ScanExecutionEvidence: api.ScanExecutionEvidence{ExecutionFingerprint: "b-v1"}}},
+					{ScannerID: "a", CanonicalPath: rootA, Phase: api.FullPassMemberStarted, Scan: &api.CodeScan{Status: api.CodeScanStatusComplete, CoverageStatus: historical, ExecutionFingerprint: "a-v1"}},
+					{ScannerID: "b", CanonicalPath: rootA, Phase: api.FullPassMemberStarted, Scan: &api.CodeScan{Status: api.CodeScanStatusComplete, CoverageStatus: historical, ExecutionFingerprint: "b-v1"}},
 				}}
 				scanners := []api.SecurityScannerState{{ID: "b", Available: true}, {ID: "a", Available: true}}
 				executions := map[string]string{"a": "a-v1", "b": "b-v1"}

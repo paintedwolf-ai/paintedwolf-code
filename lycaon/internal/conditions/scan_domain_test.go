@@ -143,9 +143,9 @@ func TestLintGatePassed(t *testing.T) {
 			lintKey: {
 				ID:     "lint-1",
 				Status: api.CodeScanStatusComplete,
-				ScanDetails: api.ScanDetails{Guidance: []api.ScanGuidanceSummary{{
+				Guidance: []api.ScanGuidanceSummary{{
 					Severity: "warning",
-				}}},
+				}},
 			},
 		},
 	}

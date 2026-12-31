@@ -39,13 +39,13 @@ func registerNativeScanTools(t *testing.T) (*tools.DefaultRegistry, scanbase.Sca
 func TestNativeScanListReturnsProjectScans(t *testing.T) {
 	reg, _, store, projectDir := registerNativeScanTools(t)
 	if err := store.Runs.Insert(context.Background(), wire.CodeScan{
-		ID:                "scan-sca-1",
-		CanonicalPath:     projectDir,
-		ScannerID:         "lycaon-sca",
-		Categories:        []wire.ScanCategory{wire.ScanCategorySCA},
-		Status:            wire.CodeScanStatusComplete,
-		ScanFindingCounts: wire.ScanFindingCounts{FindingsCount: 3},
-		CreatedAt:         time.Now().UTC(),
+		ID:            "scan-sca-1",
+		CanonicalPath: projectDir,
+		ScannerID:     "lycaon-sca",
+		Categories:    []wire.ScanCategory{wire.ScanCategorySCA},
+		Status:        wire.CodeScanStatusComplete,
+		FindingsCount: 3,
+		CreatedAt:     time.Now().UTC(),
 	}, nil, ""); err != nil {
 		testutil.FailErr(t, "store.Insert failed", err)
 	}
@@ -65,13 +65,13 @@ func TestNativeScanListReturnsProjectScans(t *testing.T) {
 func TestNativeScanListOmitsGuidance(t *testing.T) {
 	reg, _, store, projectDir := registerNativeScanTools(t)
 	if err := store.Runs.Insert(context.Background(), wire.CodeScan{
-		ID:                "scan-sca-guide",
-		CanonicalPath:     projectDir,
-		ScannerID:         "lycaon-sca",
-		Categories:        []wire.ScanCategory{wire.ScanCategorySCA},
-		Status:            wire.CodeScanStatusComplete,
-		ScanFindingCounts: wire.ScanFindingCounts{FindingsCount: 1},
-		CreatedAt:         time.Now().UTC(),
+		ID:            "scan-sca-guide",
+		CanonicalPath: projectDir,
+		ScannerID:     "lycaon-sca",
+		Categories:    []wire.ScanCategory{wire.ScanCategorySCA},
+		Status:        wire.CodeScanStatusComplete,
+		FindingsCount: 1,
+		CreatedAt:     time.Now().UTC(),
 	}, nil, ""); err != nil {
 		testutil.FailErr(t, "store.Insert failed", err)
 	}
@@ -119,13 +119,13 @@ func TestNativeScanListEmptyHint(t *testing.T) {
 func TestNativeScanSummaryAndErrors(t *testing.T) {
 	reg, _, store, projectDir := registerNativeScanTools(t)
 	if err := store.Runs.Insert(context.Background(), wire.CodeScan{
-		ID:                "scan-sca-1",
-		CanonicalPath:     projectDir,
-		ScannerID:         "lycaon-sca",
-		Categories:        []wire.ScanCategory{wire.ScanCategorySCA},
-		Status:            wire.CodeScanStatusComplete,
-		ScanFindingCounts: wire.ScanFindingCounts{FindingsCount: 3},
-		CreatedAt:         time.Now().UTC(),
+		ID:            "scan-sca-1",
+		CanonicalPath: projectDir,
+		ScannerID:     "lycaon-sca",
+		Categories:    []wire.ScanCategory{wire.ScanCategorySCA},
+		Status:        wire.CodeScanStatusComplete,
+		FindingsCount: 3,
+		CreatedAt:     time.Now().UTC(),
 	}, nil, ""); err != nil {
 		testutil.FailErr(t, "store.Insert failed", err)
 	}

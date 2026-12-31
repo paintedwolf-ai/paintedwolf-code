@@ -43,7 +43,7 @@ func startInventoryReview(t *testing.T) (*workflow.RunManager, *api.WorkflowRun,
 func TestReviewInventoryRefusalDoesNotAdvanceOrConsumeReviewRound(t *testing.T) {
 	mgr, run, dir := startInventoryReview(t)
 	mgr.Coverage.Inventory = fakeInventory{run: []api.CodeScan{{ID: "scan", Status: api.CodeScanStatusComplete,
-		ScannerID: "secrets", ScanDetails: api.ScanDetails{Findings: []api.SecurityFinding{secretFinding("src/a.go")}},
+		ScannerID: "secrets", Findings: []api.SecurityFinding{secretFinding("src/a.go")},
 	}}}
 	reg := catalogRegistry(t)
 	testutil.FailErr(t, "register verdict", workflowreview.RegisterSubmitVerdictTool(reg, mgr.Verdicts))

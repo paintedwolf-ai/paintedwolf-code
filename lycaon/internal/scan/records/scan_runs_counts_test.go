@@ -67,22 +67,20 @@ func seedScanWithFindings(
 		Trigger:          api.ScanTriggerManual,
 		TargetKind:       targetKind,
 		TargetPaths:      targetPaths,
-		ScanExecutionEvidence: api.ScanExecutionEvidence{
-			ExecutionManifest: &api.ScanExecutionManifest{
-				SchemaVersion:         "v1",
-				ScannerID:             scannerID,
-				Engine:                "test",
-				Driver:                "test",
-				ScopeKind:             string(scancatalog.ScopeSourceDriver),
-				DefinitionFingerprint: strings.Repeat("a", 64),
-				FingerprintScheme:     api.ScanFingerprintScheme,
-			},
-			ExecutionFingerprint: strings.Repeat("b", 64),
-			FingerprintScheme:    api.ScanFingerprintScheme,
-			SourceCaptureQuality: "exact",
-			SourceAdmissionMode:  string(sourcesnapshot.AdmissionScope),
+		ExecutionManifest: &api.ScanExecutionManifest{
+			SchemaVersion:         "v1",
+			ScannerID:             scannerID,
+			Engine:                "test",
+			Driver:                "test",
+			ScopeKind:             string(scancatalog.ScopeSourceDriver),
+			DefinitionFingerprint: strings.Repeat("a", 64),
+			FingerprintScheme:     api.ScanFingerprintScheme,
 		},
-		CreatedAt: createdAt,
+		ExecutionFingerprint: strings.Repeat("b", 64),
+		FingerprintScheme:    api.ScanFingerprintScheme,
+		SourceCaptureQuality: "exact",
+		SourceAdmissionMode:  string(sourcesnapshot.AdmissionScope),
+		CreatedAt:            createdAt,
 	}
 	testutil.FailErr(t, "insert "+scanID, sqlStore.Runs.Insert(ctx, rec, targetPaths, baseSnapshotID))
 	claimed, err := sqlStore.Runs.ClaimNext(ctx)

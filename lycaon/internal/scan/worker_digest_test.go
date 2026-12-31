@@ -22,18 +22,16 @@ func TestWorkerScanDigestComplete(t *testing.T) {
 	now := time.Date(2026, 6, 6, 12, 0, 0, 0, time.UTC)
 	completed := now.Add(-4 * time.Minute)
 	lines := WorkerScanDigest(context.Background(), stubScanLister{scans: []api.CodeScan{{
-		ID:         "scan-1",
-		Status:     api.CodeScanStatusComplete,
-		Categories: []api.ScanCategory{api.ScanCategorySecurity},
-		ScanFindingCounts: api.ScanFindingCounts{
-			FindingsCount: 3,
-			TopLocations: []api.BoardScanTopLocation{
-				{URI: "internal/auth/token.go", StartLine: 1},
-				{URI: "internal/auth/token.go", StartLine: 2},
-				{URI: "lycaon-den/src/api/client.ts", StartLine: 1},
-			},
+		ID:            "scan-1",
+		Status:        api.CodeScanStatusComplete,
+		Categories:    []api.ScanCategory{api.ScanCategorySecurity},
+		FindingsCount: 3,
+		CompletedAt:   &completed,
+		TopLocations: []api.BoardScanTopLocation{
+			{URI: "internal/auth/token.go", StartLine: 1},
+			{URI: "internal/auth/token.go", StartLine: 2},
+			{URI: "lycaon-den/src/api/client.ts", StartLine: 1},
 		},
-		CompletedAt: &completed,
 	}}}, "/proj", now)
 	if len(lines) == 0 {
 		t.Fatal("expected scan digest lines")

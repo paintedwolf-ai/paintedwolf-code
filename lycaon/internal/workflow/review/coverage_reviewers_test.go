@@ -23,7 +23,7 @@ func TestCoverageCompletionRepairsAgainstRecordedAssignment(t *testing.T) {
 	}
 	review := &api.CoverageReview{Revision: assignment.Facts.Revision, Assessments: []api.CoverageAssessment{}}
 	testutil.FailErr(t, "accept current worker assessment", mgr.Assignments.ValidateCoverageCompletion(t.Context(), task, review))
-	mgr.Coverage.Inventory = fakeInventory{run: []api.CodeScan{{ID: "changed", Status: api.CodeScanStatusComplete, ScanDetails: api.ScanDetails{Warnings: []api.ScanWarning{{Kind: "file_partial_semantics", File: "service/main.go"}}}}}}
+	mgr.Coverage.Inventory = fakeInventory{run: []api.CodeScan{{ID: "changed", Status: api.CodeScanStatusComplete, Warnings: []api.ScanWarning{{Kind: "file_partial_semantics", File: "service/main.go"}}}}}
 	testutil.FailErr(t, "retain historical assessment after scope changes", mgr.Assignments.ValidateCoverageCompletion(t.Context(), task, review))
 	task.AgentType = "other"
 	task.ID = "ordinary"

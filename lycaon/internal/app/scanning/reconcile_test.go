@@ -73,7 +73,7 @@ func TestBindMovedFilesMatchesAffectedScanFolder(t *testing.T) {
 	scanB := api.CodeScan{
 		ID: "scan-b", CanonicalPath: "/repo/b", ScannerID: "lycaon-sast",
 		Status: api.CodeScanStatusComplete, CoverageStatus: api.ScanCoveragePartial, CreatedAt: t0,
-		ScanDetails: api.ScanDetails{Warnings: []api.ScanWarning{{Kind: api.ScanWarningSourceMoved, File: "app.go"}}},
+		Warnings: []api.ScanWarning{{Kind: api.ScanWarningSourceMoved, File: "app.go"}},
 	}
 	retryA := api.CodeScan{
 		ID: "retry-a", CanonicalPath: "/repo/a", ScannerID: "lycaon-sast",

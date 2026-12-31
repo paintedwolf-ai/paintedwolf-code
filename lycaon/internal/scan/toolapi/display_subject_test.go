@@ -30,8 +30,8 @@ func TestScanSubjectsKeepScopeAndMultiplicity(t *testing.T) {
 	testutil.FailErr(t, "resolve scan root", err)
 	at := time.Date(2026, 9, 30, 15, 0, 0, 0, time.UTC)
 	coord := &subjectScans{records: map[string]*api.CodeScan{
-		"one":   {CanonicalPath: canonical, Categories: []api.ScanCategory{api.ScanCategorySecurity}, ScanRunClock: api.ScanRunClock{StartedAt: &at}},
-		"two":   {CanonicalPath: canonical, Categories: []api.ScanCategory{api.ScanCategorySecret}, ScanRunClock: api.ScanRunClock{StartedAt: &at}},
+		"one":   {CanonicalPath: canonical, Categories: []api.ScanCategory{api.ScanCategorySecurity}, StartedAt: &at},
+		"two":   {CanonicalPath: canonical, Categories: []api.ScanCategory{api.ScanCategorySecret}, StartedAt: &at},
 		"other": {CanonicalPath: t.TempDir(), Categories: []api.ScanCategory{api.ScanCategorySecurity}},
 	}}
 	tc := tools.ToolContext{

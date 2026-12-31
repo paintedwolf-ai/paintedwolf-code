@@ -312,17 +312,13 @@ func snapshotTestScan(id, passID, rootPath, scanner string, at time.Time) api.Co
 		SourceSnapshotID: "snap-" + passID, ScannerID: scanner,
 		Categories: []api.ScanCategory{api.ScanCategorySAST}, Trigger: api.ScanTriggerManual,
 		Status: api.CodeScanStatusPending, TargetKind: api.ScanTargetFull,
-		ScanExecutionEvidence: api.ScanExecutionEvidence{
-			ExecutionManifest: &api.ScanExecutionManifest{
-				SchemaVersion: "v1", ScannerID: scanner, Engine: "test", Driver: "test",
-				ScopeKind: string(scancatalog.ScopeSourceDriver), DefinitionFingerprint: strings.Repeat("a", 64),
-				FingerprintScheme: api.ScanFingerprintScheme,
-			},
-			ExecutionFingerprint: strings.Repeat("b", 64),
-			FingerprintScheme:    api.ScanFingerprintScheme,
-			SourceCaptureQuality: "exact",
-			SourceAdmissionMode:  string(sourcesnapshot.AdmissionScope),
+		ExecutionManifest: &api.ScanExecutionManifest{
+			SchemaVersion: "v1", ScannerID: scanner, Engine: "test", Driver: "test",
+			ScopeKind: string(scancatalog.ScopeSourceDriver), DefinitionFingerprint: strings.Repeat("a", 64),
+			FingerprintScheme: api.ScanFingerprintScheme,
 		},
+		ExecutionFingerprint: strings.Repeat("b", 64), FingerprintScheme: api.ScanFingerprintScheme,
+		SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope),
 		CreatedAt: at,
 	}
 }

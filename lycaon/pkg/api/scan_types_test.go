@@ -21,13 +21,11 @@ func TestCodeScanStatusPartition(t *testing.T) {
 
 func TestCodeScanJSONEmitsZeroFindingsStored(t *testing.T) {
 	scan := CodeScan{
-		ID:         "scan-all-hidden",
-		Categories: []ScanCategory{ScanCategorySAST},
-		Status:     CodeScanStatusComplete,
-		ScanFindingCounts: ScanFindingCounts{
-			FindingsCount:  10,
-			FindingsStored: new(0),
-		},
+		ID:             "scan-all-hidden",
+		Categories:     []ScanCategory{ScanCategorySAST},
+		Status:         CodeScanStatusComplete,
+		FindingsCount:  10,
+		FindingsStored: new(0),
 	}
 	raw, err := json.Marshal(scan)
 	if err != nil {
@@ -49,10 +47,10 @@ func TestCodeScanJSONEmitsZeroFindingsStored(t *testing.T) {
 	}
 
 	unknown := CodeScan{
-		ID:                "scan-unknown-stored",
-		Categories:        []ScanCategory{ScanCategorySAST},
-		Status:            CodeScanStatusComplete,
-		ScanFindingCounts: ScanFindingCounts{FindingsCount: 10},
+		ID:            "scan-unknown-stored",
+		Categories:    []ScanCategory{ScanCategorySAST},
+		Status:        CodeScanStatusComplete,
+		FindingsCount: 10,
 	}
 	unknownRaw, err := json.Marshal(unknown)
 	if err != nil {

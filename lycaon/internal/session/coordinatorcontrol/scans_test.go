@@ -243,10 +243,10 @@ func verifyScanWake(t *testing.T, terminal api.CodeScanStatus) {
 		}
 	}
 	scans.Finished(t.Context(), api.CodeScan{
-		ID:                "scan-1",
-		Status:            terminal,
-		Categories:        []api.ScanCategory{"security"},
-		ScanFindingCounts: api.ScanFindingCounts{FindingsCount: 2},
+		ID:            "scan-1",
+		Status:        terminal,
+		Categories:    []api.ScanCategory{"security"},
+		FindingsCount: 2,
 	})
 	if loop.Waits.IsSleeping("sleeping-sess") {
 		t.Fatal("terminal delivery left the subscribed session asleep")
