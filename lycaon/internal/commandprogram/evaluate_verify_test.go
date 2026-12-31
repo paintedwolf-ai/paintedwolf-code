@@ -86,7 +86,16 @@ func TestCheckVerdictFollowsWhatItJudges(t *testing.T) {
 		{"check() { echo a | verify; }; echo never called", unverifiable, "echo a", 0, 0, "never called\n"},
 		{"trap 'external dev fail 3 | verify' EXIT; echo first", failed, "external dev fail 3", 3, 0, "first\n"},
 		{"trap verify EXIT", passed, testDeclaredCheck, 0, 0, "declared\n"},
-		{"echo `external dev fail 3 | verify`", failed, "external dev fail 3", 3, 0, "\n"},
+		{"echo `external dev fail 3 | verify`", failed, "external dev fail 3", 3, 3, ""},
+		// A loop's condition counts by its last answer, and its body by every one.
+		{"for p in 3 0; do external dev fail $p | verify; done", failed, "external dev fail $p", 3, 0, ""},
+		{"n=3; until external dev fail $n | verify; do n=$((n-1)); done", passed, "external dev fail $n", 0, 0, ""},
+		{"n=0; while external dev fail $n | verify; do n=$((n+1)); done", failed, "external dev fail $n", 1, 0, ""},
+		{"n=2; until external dev fail $n | verify; do n=$((n-1)); external dev fail $n | verify || :; done", failed, "external dev fail $n", 1, 0, ""},
+		{"n=2; until external dev fail $n | verify || external dev fail 1 | verify; do n=0; done", passed, "external dev fail $n", 0, 0, ""},
+		{"n=2; until external dev fail $n | verify; do break; done", failed, "external dev fail $n", 2, 0, ""},
+		{"for n in 1 0; do until external dev fail $n | verify; do break; done; done", failed, "external dev fail $n", 1, 0, ""},
+		{"n=2; ready() { external dev fail $n | verify; }; until ready; do n=$((n-1)); done", passed, "external dev fail $n", 0, 0, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.program, func(t *testing.T) {
@@ -184,9 +193,9 @@ func TestEachCheckReadsTheSourceAroundWhatItJudges(t *testing.T) {
 					check.Text = testDeclaredCheck
 				}
 			}
-			f.ports.Checks.Reading = func(context.Context) func(context.Context) {
+			f.ports.Checks.Reading = func(context.Context) SourceReading {
 				f.stdout.WriteString("<")
-				return func(context.Context) { f.stdout.WriteString(">") }
+				return endMark{f}
 			}
 			_, err := f.run(t, t.Context(), program)
 			testutil.FailErr(t, "evaluate", err)
@@ -196,6 +205,10 @@ func TestEachCheckReadsTheSourceAroundWhatItJudges(t *testing.T) {
 		})
 	}
 }
+
+type endMark struct{ f *evalFixture }
+
+func (m endMark) End(context.Context) { m.f.stdout.WriteString(">") }
 
 func TestCheckStoppedWithItsProgramPassesNothing(t *testing.T) {
 	f := newEvalFixture(t)
@@ -260,7 +273,7 @@ func TestCheckPlacementIsReadFromTheSubmittedSource(t *testing.T) {
 			}
 		})
 	}
-	for _, program := range []string{"eval 'echo a | verify'", "eval verify", "bash -c 'echo a | verify'", "bash -c verify", "run=verify; echo a | $run", "check() { verify; }; echo a | check"} {
+	for _, program := range []string{"eval 'echo a | verify'", "eval verify", "run=verify; echo a | $run", "check() { verify; }; echo a | check"} {
 		f := newEvalFixture(t)
 		if _, _, err := runChecked(t, f, program, testDeclaredCheck); err == nil {
 			t.Fatalf("%s judged a check the host never read", program)

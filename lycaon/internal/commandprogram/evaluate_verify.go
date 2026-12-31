@@ -61,11 +61,13 @@ type upstreamStages struct {
 	results []stageResult
 	scopes  []*checkScope
 	ended   []chan struct{}
-	// directory, moved and altered are how the stages started, and read ends
-	// the reading of the source opened for them.
+	// judged reports that a check judges the first of the stages. directory,
+	// moved and altered are then how they started, and reading is the reading of
+	// the source opened for them.
+	judged         bool
 	directory      string
 	moved, altered bool
-	read           func(context.Context)
+	reading        SourceReading
 }
 
 // started compares where this frame's next command starts with the state the
@@ -145,7 +147,9 @@ func (f *frame) verify(ctx context.Context, s commandsurface.Statement, fields F
 		return f.refuse(s.SyntaxLocation, policycode.CommandSyntaxUnsupported, "verify written out in the submitted command", nil)
 	}
 	if check.Runs() && !check.Piped && f.functions > 0 && f.upstream != nil {
-		return f.refuse(s.SyntaxLocation, policycode.CommandSyntaxUnsupported, "COMMAND | verify inside the function", nil)
+		refusal := f.refuse(s.SyntaxLocation, policycode.CommandSyntaxUnsupported, "COMMAND | verify in the function's own body", nil)
+		refusal.PipeStarted = true
+		return refusal
 	}
 	run, err := f.beginRecorded(ctx, s.SyntaxLocation, CheckCommand)
 	if err != nil {
@@ -157,9 +161,12 @@ func (f *frame) verify(ctx context.Context, s commandsurface.Statement, fields F
 		return f.settle(ctx, run, CallOutcome{Producer: result}, err)
 	}
 	checks := f.e.ports.Checks
-	began := CheckRun{Check: check, ExecutionID: run.inv.Identity.ExecutionID, Directory: f.e.pristine.state.directory, Altered: len(f.prefix) > 0}
+	began := CheckRun{Check: check, ExecutionID: run.inv.Identity.ExecutionID, Directory: f.e.pristine.state.directory, Altered: len(f.prefix) > 0, origin: f.e.pristine.state.directory, round: f.round}
 	if up := f.upstream; check.Piped && up != nil {
 		began.Directory, began.Moved, began.Altered = up.directory, up.moved, up.altered || check.quoted
+		began.Reading = up.reading
+	} else if !check.Piped {
+		began.Reading = checks.read(ctx)
 	}
 	judged := checks.begin(began)
 	var status int
@@ -167,9 +174,8 @@ func (f *frame) verify(ctx context.Context, s commandsurface.Statement, fields F
 	if check.Piped {
 		status, stopped, err = f.verifyUpstream(ctx, judged)
 	} else {
-		read := checks.read(ctx)
 		status, stopped, err = f.verifyText(ctx, run, s, judged)
-		read(ctx)
+		endReading(ctx, judged.Reading)
 	}
 	stopped = stopped || err != nil
 	if stopped && status == 0 {
@@ -205,7 +211,7 @@ func (f *frame) observeCheck(ctx context.Context, check *Check) (toolcontract.Pr
 }
 
 func (f *frame) verifyUpstream(ctx context.Context, judged *CheckRun) (int, bool, error) {
-	if f.upstream == nil || f.upstream.read == nil {
+	if f.upstream == nil || !f.upstream.judged {
 		return 2, true, errors.New("a piped check has no pipeline to judge")
 	}
 	output := judged.output(f.io.streams.Output)
@@ -234,7 +240,7 @@ func (f *frame) verifyUpstream(ctx context.Context, judged *CheckRun) (int, bool
 	}
 	defer unblock()
 	status, stopped, err := f.upstream.settle(ctx)
-	f.upstream.read(ctx)
+	endReading(ctx, f.upstream.reading)
 	return status, stopped, err
 }
 
@@ -260,6 +266,7 @@ func (f *frame) verifyText(ctx context.Context, run *childRun, s commandsurface.
 	}
 	g.wait, g.starts, g.start, g.times, g.functions = f.wait, f.starts, f.start, f.times, f.functions
 	g.sources, g.parent, g.check = f.sources, run.inv, scope
+	g.judged = true
 	g.io = descriptorFrame{streams: f.io.streams, wait: f.io.wait}
 	g.io.setStdin(NullInput())
 	g.io.setWriter(1, judged.output(f.io.streams.Output))

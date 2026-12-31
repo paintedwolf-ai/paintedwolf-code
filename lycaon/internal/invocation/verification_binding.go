@@ -265,11 +265,12 @@ func (s *VerificationBindingStore) ListCheckRuns(ctx context.Context, rootSessio
 	if s == nil || s.database == nil || rootSessionID == "" {
 		return nil, nil, nil
 	}
-	var runs []VerificationRun
-	err = db.InTx(ctx, s.database, nil, &sql.TxOptions{ReadOnly: true}, func(_ *db.Queries, tx *sql.Tx) error {
-		runs, err = VerificationRuns(ctx, tx, rootSessionID)
-		return err
-	})
+	tx, err := s.database.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	runs, err := VerificationRuns(ctx, tx, rootSessionID)
 	if err != nil {
 		return nil, nil, err
 	}

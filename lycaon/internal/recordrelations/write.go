@@ -282,14 +282,15 @@ type WriteOperation struct {
 	OpensNewRound      bool `yaml:"opens_new_round,omitempty"`
 	// ReleasedTools declares the proven shipped/retiring tool names whose
 	// write permission this catalog operation supersedes. Overlay translation
-	// joins released selectors directly to these validated operation IDs.
+	// joins released selectors directly to these validated operation IDs. The
+	// first is the tool whose call one row stands for.
 	ReleasedTools []string `yaml:"released_tools,omitempty"`
 }
 
-// Tool is the tool whose call a row of the operation stands for. It is empty
-// unless the declaration names exactly one.
+// Tool is the tool whose call a row of the operation stands for, or empty when
+// the declaration names none.
 func (op WriteOperation) Tool() string {
-	if len(op.ReleasedTools) != 1 {
+	if len(op.ReleasedTools) == 0 {
 		return ""
 	}
 	return op.ReleasedTools[0]

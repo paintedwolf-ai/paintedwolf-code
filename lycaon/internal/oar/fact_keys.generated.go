@@ -645,6 +645,7 @@ var (
 	KeyPhaseObligationKinds                     = NewFactKey[string]("paintedwolf.phase_obligation_kinds", oarcore.TypeString)
 	KeyPhaseObligationPending                   = NewFactKey[bool]("paintedwolf.phase_obligation_pending", oarcore.TypeBool)
 	KeyPiiEntities                              = NewProfileFactKey[[]map[string]any]("pii_entities", oarcore.TypeListMap, "content-safety")
+	KeyPipeStarted                              = NewFactKey[bool]("paintedwolf.pipe_started", oarcore.TypeBool)
 	KeyPlanReason                               = NewFactKey[string]("paintedwolf.plan_reason", oarcore.TypeString)
 	KeyPlanRowID                                = NewFactKey[string]("paintedwolf.plan_row_id", oarcore.TypeString)
 	KeyPolicyDenied                             = NewFactKey[bool]("paintedwolf.policy_denied", oarcore.TypeBool)

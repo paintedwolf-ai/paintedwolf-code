@@ -22,6 +22,8 @@ type ResolvedNativeOperation struct {
 	// caller's to set to the stage identity, as the dispatcher does.
 	Review ArgvReview
 	Argv   []string
+	// Check reports that a verify judges the command.
+	Check bool
 }
 
 // NativeResolutionResult is the typed outcome of preflight command resolution.
@@ -102,6 +104,8 @@ func ResolveNativeOperations(ctx context.Context, commandLine string) (NativeRes
 	}
 	defer func() { _ = snapshot.Close() }()
 
+	// A program whose checks cannot be read is refused when it starts.
+	checks, _ := ReadChecks(commandLine, snapshot.Plan.Statements)
 	var out NativeResolutionResult
 	binder := CatalogBinder{}
 	commandsurface.WalkSimpleCommands(snapshot.Plan.Statements, func(cmd commandsurface.SimpleCommand) {
@@ -135,6 +139,7 @@ func ResolveNativeOperations(ctx context.Context, commandLine string) (NativeRes
 			Spec:    spec,
 			Review:  bound.Review(""),
 			Argv:    fields.Values(),
+			Check:   checks.judges(cmd.Span),
 		})
 	})
 	return out, nil

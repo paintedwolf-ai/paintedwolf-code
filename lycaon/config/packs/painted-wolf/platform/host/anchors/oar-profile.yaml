@@ -1318,6 +1318,9 @@ host_facts:
  - name: paintedwolf.unset_variable
    type: string
    diagnostic: true
+ - name: paintedwolf.pipe_started
+   type: bool
+   diagnostic: true
  - name: paintedwolf.prefix_assignment_unseen
    type: bool
    diagnostic: true

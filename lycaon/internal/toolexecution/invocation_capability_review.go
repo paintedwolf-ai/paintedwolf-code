@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
@@ -421,7 +422,7 @@ func (e *Executor) collectToolPolicyReviews(
 
 		// stage is the reached command a stage evaluation decides; the entry's
 		// own evaluation has none.
-		evalPolicy := func(evalTool string, stage toolcontract.CommandSpecification, evalArgs map[string]any) error {
+		evalPolicy := func(evalTool string, stage toolcontract.CommandSpecification, check bool, evalArgs map[string]any) error {
 			evalTC := prepTC
 			reached := stage.Name != ""
 			unbound := false
@@ -429,7 +430,7 @@ func (e *Executor) collectToolPolicyReviews(
 				// A reached stage carries the entry that reached it and runs bound
 				// to its own operation, without the entry's execution facts.
 				evalTC.Invocation.PathArguments = e.Metadata.registry.ApprovalPathArguments(evalTool, nil)
-				evalTC.Invocation.EntryTool = tool
+				evalTC.Invocation.EntryTool, evalTC.Invocation.Check = tool, check
 				evalTC.Execution = tools.InvocationExecution{}
 				boundOp := e.bindPreflightStageOperation(evalTool, stage, evalTC)
 				unbound = boundOp == nil
@@ -488,17 +489,17 @@ func (e *Executor) collectToolPolicyReviews(
 			stageTool := e.Metadata.registry.ProgramStageTool(op.Tool, op.Command)
 			review := op.Review
 			review.OperationID = stageTool
-			opKey := stageTool + "\x00" + strings.Join(op.Argv, "\x00")
+			opKey := stageTool + "\x00" + strconv.FormatBool(op.Check) + "\x00" + strings.Join(op.Argv, "\x00")
 			if evaluatedLowered[opKey] {
 				continue
 			}
 			evaluatedLowered[opKey] = true
-			if err := evalPolicy(stageTool, op.Spec, review.Arguments()); err != nil {
+			if err := evalPolicy(stageTool, op.Spec, op.Check, review.Arguments()); err != nil {
 				return err
 			}
 		}
 		if len(out.reviews) > 0 {
-			if err := evalPolicy(tool, toolcontract.CommandSpecification{}, inspectArgs); err != nil {
+			if err := evalPolicy(tool, toolcontract.CommandSpecification{}, false, inspectArgs); err != nil {
 				return err
 			}
 		}

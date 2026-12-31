@@ -340,7 +340,7 @@ func (s *descriptorScope) checkOutputs(ctx context.Context) error {
 					continue
 				}
 				inv := NextExecution(s.frame.parent, string(plan.redirect.ID), plan.redirect.Span)
-				s.admissionErr = checker.CheckOutput(ctx, OutputDestination{Invocation: inv, Redirect: plan.redirect, Target: plan.target})
+				s.admissionErr = checker.CheckOutput(ctx, OutputDestination{Invocation: inv, Redirect: plan.redirect, Target: plan.target, Check: s.frame.judged})
 				if s.admissionErr != nil {
 					s.refused.Store(true)
 					s.admissionErr = errors.Join(s.admissionErr, s.frame.reachPart(ctx, plan.redirect.SyntaxLocation))

@@ -433,7 +433,7 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 		}))
 	}
 	effect := toolexecution.NativeEffect{
-		Operation: bound, Streams: streams, Inspection: d.run.capture, CheckOutputs: request.CheckOutputAdmission,
+		Operation: bound, Streams: streams, Inspection: d.run.capture, CheckOutputs: request.CheckOutputAdmission, Check: request.Check,
 		// The existing command review, detection and policy read these fields.
 		Arguments: arguments,
 		Stage:     toolcontract.ExecutionStage{ExecutionID: request.Invocation.Identity.ExecutionID, OperationID: definition.ReadOnlyFacts().Identity, Argv: argv, CommandLine: line, PipelineCommandLine: line},
@@ -588,8 +588,8 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 	}
 	effect := toolexecution.NativeEffect{
 		Operation: bound, Streams: runStreams, Arguments: inputs, Argv: &review, Inspection: d.run.capture,
-		CheckOutputs: request.CheckOutputAdmission,
-		Stage:        stage,
+		CheckOutputs: request.CheckOutputAdmission, Check: request.Check,
+		Stage: stage,
 		ValidateCandidate: func(ctx context.Context, argv []string) (toolcontract.BoundOperation, commandprogram.ArgvReview, []string, bool) {
 			return d.validateCandidateAlternative(ctx, request, argv)
 		},

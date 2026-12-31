@@ -146,6 +146,10 @@ func TestRecordCommitsPythonConnectionsShareOneCall(t *testing.T) {
 
 type fakeReservationService struct{}
 
+func (fakeReservationService) Act(recordrelations.WriteRequest) (recordcommits.Act, error) {
+	return recordcommits.Act{Args: map[string]any{}}, nil
+}
+
 func (fakeReservationService) Validate(context.Context, *sql.Tx, recordcommits.Commit, recordcommits.Owed, []recordrelations.WriteRequest) error {
 	return nil
 }

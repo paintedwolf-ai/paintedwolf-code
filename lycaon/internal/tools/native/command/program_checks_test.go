@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -115,6 +116,60 @@ func TestRefusedCheckIsUnverifiable(t *testing.T) {
 	}
 }
 
+// A check obeys the rule for the commands it runs. In Ask mode a reading check
+// has its verdict, and one that starts a program is refused.
+func TestCheckInAskModeRunsWhatAskModeRuns(t *testing.T) {
+	for source, verdict := range map[string]string{
+		"printf ok | verify":     api.SourceVerdictPassed,
+		"/bin/echo ok | verify":  api.SourceVerdictUnverifiable,
+		"verify":                 api.SourceVerdictUnverifiable,
+		"printf ok | verify; ls": api.SourceVerdictPassed,
+	} {
+		f := newCheckFixture(t, "/bin/echo declared")
+		f.Configure = func(tc *tools.ToolContext) {
+			tc.Source.AskMode = true
+			tc.Effects.Out = f.out
+		}
+		if result := f.check(t, source); result.Outcome != verdict {
+			t.Errorf("%s = %+v", source, result)
+		}
+	}
+}
+
+// A rule a person saved for the verify tool still decides what a check runs,
+// and nothing else the program does.
+func TestSavedRulesForVerifyDecideChecks(t *testing.T) {
+	for source, denied := range map[string]bool{
+		"printf ok":               false,
+		"printf ok | cat":         false,
+		"printf ok | verify":      true,
+		"printf ok | verify | wc": true,
+		"verify":                  true,
+	} {
+		f, _ := newPipelineApprovalFixtureWith(t, []settings.ApprovalRule{{
+			Category: settings.ApprovalCategoryTool, Pattern: "verify", Effect: settings.ApprovalEffectDeny,
+		}}, nil)
+		f.Runtime.DeclaredCommand = func(string) string { return "printf declared" }
+		raw, err := f.Invoke(t, t.Context(), "command", map[string]any{"command": source}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+			return f.Runtime.Executor.Invoke(ctx, "command", args, tc)
+		})
+		var result command.ProgramOutcome
+		code := ""
+		if reject := toolrejection.AsToolReject(err); reject != nil {
+			code = reject.Code.String()
+		} else {
+			testutil.FailErr(t, "run "+source, err)
+			testutil.FailErr(t, "decode "+source, json.Unmarshal([]byte(raw), &result))
+			if result.Refusal != nil {
+				code = result.Refusal.Code
+			}
+		}
+		if (code == policycode.ApprovalRuleDenied.String()) != denied || !denied && code != "" {
+			t.Errorf("%s ended with %q, want denied %v", source, code, denied)
+		}
+	}
+}
+
 func TestCheckWithRunningJobsHasNoVerdictYet(t *testing.T) {
 	f := newCheckFixture(t, "")
 	if result := f.check(t, "sleep 5 & printf ok | verify"); result.Outcome != "" || f.out.SourceRun != nil {
@@ -127,7 +182,9 @@ func TestParkedCheckRecordsItsSettledVerdict(t *testing.T) {
 	f := newParkFixture(t, program)
 	runs := &recordedRuns{}
 	f.Runtime.SourceRuns = runs
-	raw, err := f.Call(t, t.Context(), "sleep 120 | verify")
+	f.Runtime.DeclaredCommand = func(string) string { return "sleep 120" }
+	raw, err := f.Invoke(t, t.Context(), "command", map[string]any{"command": "sleep 120"},
+		(&command.CommandTool{Programs: f.Runtime, Runner: hostcmd.NewRunner(), DeclaredCommand: f.Runtime.DeclaredCommand}).Run)
 	testutil.FailErr(t, "park check", err)
 	recorded := <-f.parking.parked
 	if f.out.SourceRun != nil {
@@ -334,6 +391,7 @@ func TestChecksThatDifferAreRecordedAsTheirWholeProgram(t *testing.T) {
 		{"cd sub; " + declared + " | verify", declared, "sub", api.SourceVerdictFailed},
 		{"cd sub; " + declared + " | verify; cd ..; verify", "", ".", api.SourceVerdictFailed},
 		{"verify; cd sub; " + declared + " | verify", "", ".", api.SourceVerdictFailed},
+		{"cd sub; X=1; " + declared + " | verify", "", ".", api.SourceVerdictFailed},
 		{"cd sub; printf ok | verify; cd ..; printf ok | verify", "", ".", api.SourceVerdictPassed},
 		{"for d in sub no sub; do test -d $d | verify; done", "", ".", api.SourceVerdictFailed},
 	} {
