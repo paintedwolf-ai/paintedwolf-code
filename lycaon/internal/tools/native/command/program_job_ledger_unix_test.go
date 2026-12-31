@@ -154,7 +154,7 @@ func TestAParkedCommandsResultNamesTheJobEndsItShows(t *testing.T) {
 		content, err := f.call(t, t.Context(), "wait %2; wait %1")
 		done <- callResult{content, err}
 	}()
-	testutil.WaitFor(t, "the wait can park", func() bool { return clock.Pending() >= 2 })
+	testutil.WaitFor(t, "the wait can park", func() bool { return slices.Contains(clock.TimersDue(), toolcontract.ProgramParkThreshold) })
 	clock.Advance(toolcontract.ProgramParkThreshold)
 	testutil.FailErr(t, "park the wait", (<-done).err)
 	if ends := call.ShownEnds; len(ends) != 0 {
