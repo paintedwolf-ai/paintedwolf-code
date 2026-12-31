@@ -77,6 +77,10 @@ func TestLiveProjectionCoalescesAndSkipsOutbox(t *testing.T) {
 		t.Fatalf("outboxed append must identify the live stream: %+v", appended.Message)
 	}
 
+	// Pause the outbox consumer before projecting live tokens so an empty
+	// event_outbox proves projection skipped outbox writes rather than racing drain.
+	testutil.FailErr(t, "pause outbox consumer", outbox.Close())
+
 	for i := 1; i <= 20; i++ {
 		testutil.FailErr(t, "project live", mgr.Runner.Transcript.Streams.Project(ctx, sess.ID, api.Message{
 			ID:      msgID,
@@ -106,8 +110,14 @@ func TestLiveProjectionCoalescesAndSkipsOutbox(t *testing.T) {
 	var outboxRows int
 	testutil.FailErr(t, "count outbox", sqlDB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM event_outbox`).Scan(&outboxRows))
 	if outboxRows != 0 {
-		t.Fatalf("outbox rows after live projection = %d want 0", outboxRows)
+		t.Fatalf("outbox rows after live projection (consumer paused) = %d want 0", outboxRows)
 	}
+
+	// Resume outbox delivery before settling the message.
+	resumedOutbox := eventoutbox.New(sqlDB, hub)
+	resumedOutbox.Start(t.Context())
+	t.Cleanup(func() { _ = resumedOutbox.Close() })
+	st.SetEventOutbox(resumedOutbox, &events.Publisher{})
 
 	mgr.Runner.Transcript.Streams.Finish(ctx, sess.ID)
 	testutil.FailErr(t, "settle", mgr.Runner.Transcript.Update(ctx, sess.ID, msgID, api.Message{
@@ -117,9 +127,15 @@ func TestLiveProjectionCoalescesAndSkipsOutbox(t *testing.T) {
 		Visibility: api.MessageVisibilityTranscript,
 	}))
 	waitOutboxEmpty(t, sqlDB)
-	settled := collectMessageOps(t, ch)
-	if settled[api.MessageChangePatch] < 1 {
-		t.Fatal("settle did not publish a durable patch")
+	var settledEvt api.MessageEvent
+	for settledEvt.Message.ID != msgID || settledEvt.Op != api.MessageChangePatch {
+		envelope := testutil.Receive(t, "settled patch", ch)
+		if envelope.Topic == api.EventTopicMessage {
+			testutil.FailErr(t, "decode settled patch", json.Unmarshal(envelope.Data, &settledEvt))
+		}
+	}
+	if settledEvt.Message.Visibility != api.MessageVisibilityTranscript || settledEvt.Message.Content != "token-body-20" || settledEvt.Message.Seq != 2 {
+		t.Fatalf("settled patch mismatch: %+v", settledEvt.Message)
 	}
 }
 
