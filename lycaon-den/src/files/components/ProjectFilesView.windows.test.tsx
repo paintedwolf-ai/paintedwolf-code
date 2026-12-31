@@ -16,7 +16,7 @@ describe("ProjectFilesView stage chrome", () => {
   beforeEach(resetProjectFilesViewTest);
   afterEach(() => vi.useRealTimers());
 
-  it("does not restore workspace tabs in a file-addressed peer", () => {
+  it("does not restore workspace tabs in a file-addressed peer", async () => {
     resetProjectFilesForTests();
     setAppStateSnapshot({
       version: 1,
@@ -37,7 +37,8 @@ describe("ProjectFilesView stage chrome", () => {
       },
     });
     const appStore = createAppStore();
-    render(() => (
+    appStore.actions.setSidecarStatus("connected");
+    const peer = render(() => (
       <ProjectFilesView
         projectId={PROJECT}
         appStore={appStore}
@@ -45,8 +46,24 @@ describe("ProjectFilesView stage chrome", () => {
         restoreHotExit={false}
       />
     ));
-
+    await waitForFilesStageReady();
     expect(projectFilesState(PROJECT).order).toEqual([]);
+    peer.unmount();
+
+    // Control: the same snapshot restores when hot-exit restoration is enabled.
+    const primary = render(() => (
+      <ProjectFilesView
+        projectId={PROJECT}
+        appStore={appStore}
+        roots={ROOTS}
+        restoreHotExit={true}
+      />
+    ));
+    await waitForFilesStageReady();
+    expect(projectFilesState(PROJECT).order).toEqual([
+      fileBufferKey("r1", "src/other.ts"),
+    ]);
+    primary.unmount();
     resetAppStateSnapshotForTests();
   });
 
