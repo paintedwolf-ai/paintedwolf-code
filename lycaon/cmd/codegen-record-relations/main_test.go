@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -63,7 +64,9 @@ func TestGenerationRequiresClosure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("product DDL does not close: %v", err)
 	}
-	if _, err := render(closed, tables); err != nil {
+	types, err := columnTypes(filepath.Join(configlayout.FindModuleRoot(), "..", "docs", "openapi", "vocab"))
+	testutil.FailErr(t, "columnTypes failed", err)
+	if _, err := render(closed, tables, types); err != nil {
 		t.Fatalf("product DDL does not render: %v", err)
 	}
 }
@@ -84,7 +87,9 @@ func TestGenerationRejectsUnsupportedColumnTypesAndInvalidUntrustedMarker(t *tes
 	}
 	baseClosed, err := recordrelations.Close(catalog, baseTables, vocab)
 	testutil.FailErr(t, "baseline product DDL Close", err)
-	if _, err := render(baseClosed, baseTables); err != nil {
+	types, err := columnTypes(filepath.Join(configlayout.FindModuleRoot(), "..", "docs", "openapi", "vocab"))
+	testutil.FailErr(t, "columnTypes failed", err)
+	if _, err := render(baseClosed, baseTables, types); err != nil {
 		t.Fatalf("baseline product DDL render: %v", err)
 	}
 
@@ -102,7 +107,7 @@ func TestGenerationRejectsUnsupportedColumnTypesAndInvalidUntrustedMarker(t *tes
 	testutil.FailErr(t, "readTables optional non-marker columns", err)
 	optClosed, err := recordrelations.Close(catalog, optTables, vocab)
 	testutil.FailErr(t, "optional non-marker columns Close", err)
-	if _, err := render(optClosed, optTables); err != nil {
+	if _, err := render(optClosed, optTables, types); err != nil {
 		t.Fatalf("optional non-marker columns render: %v", err)
 	}
 
