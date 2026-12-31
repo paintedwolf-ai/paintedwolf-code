@@ -39,7 +39,7 @@ func (f *fixtureLogind) Inhibit(what, who, why, mode string) (dbus.UnixFD, *dbus
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, []string{what, who, why, mode})
 	if f.legacy && mode == "block-weak" {
-		return 0, dbus.NewError(linuxbus.ErrorInvalidArgs, []any{"Invalid mode specification block-weak"})
+		return 0, dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs", []any{"Invalid mode specification block-weak"})
 	}
 	return dbus.UnixFD(f.writer.Fd()), nil
 }
@@ -61,8 +61,8 @@ func serveLogind(t *testing.T, path string, legacy bool) (*fixtureLogind, *os.Fi
 	testutil.FailErr(t, "create inhibitor pipe", err)
 	t.Cleanup(func() { _ = reader.Close(); _ = writer.Close() })
 	fixture := &fixtureLogind{writer: writer, legacy: legacy}
-	testutil.FailErr(t, "export login manager fixture", server.Export(fixture, linuxbus.Login1Path, linuxbus.Login1Name+".Manager"))
-	ownName(t, server, linuxbus.Login1Name)
+	testutil.FailErr(t, "export login manager fixture", server.Export(fixture, dbus.ObjectPath("/org/freedesktop/login1"), "org.freedesktop.login1.Manager"))
+	ownName(t, server, "org.freedesktop.login1")
 	return fixture, reader
 }
 
@@ -128,8 +128,8 @@ func TestLogindLeaseTransfersDescriptorAndBlocksAutomaticSuspend(t *testing.T) {
 	testutil.FailErr(t, "create inhibitor pipe", err)
 	defer func() { _ = reader.Close(); _ = writer.Close() }()
 	fixture := &fixtureLogind{writer: writer}
-	testutil.FailErr(t, "export fixture service", server.Export(fixture, linuxbus.Login1Path, linuxbus.Login1Name+".Manager"))
-	ownName(t, server, linuxbus.Login1Name)
+	testutil.FailErr(t, "export fixture service", server.Export(fixture, dbus.ObjectPath("/org/freedesktop/login1"), "org.freedesktop.login1.Manager"))
+	ownName(t, server, "org.freedesktop.login1")
 	subject := login1Provider{connect: connectTo(path)}
 	if err := subject.Check(t.Context()); err != nil {
 		t.Fatalf("served login manager was not advertised: %v", err)
@@ -150,13 +150,21 @@ func TestLogindLeaseTransfersDescriptorAndBlocksAutomaticSuspend(t *testing.T) {
 		t.Fatal("inhibitor descriptor could reach a child process")
 	}
 	testutil.FailErr(t, "close service descriptor copy", writer.Close())
+	// Prove the transferred writer descriptor is still open and wired to reader while held.
+	_, err = held.(*logindLease).file.Write([]byte{'w'})
+	testutil.FailErr(t, "write through held inhibitor descriptor", err)
+	probe := make(chan byte, 1)
+	go func() {
+		var data [1]byte
+		if _, err := io.ReadFull(reader, data[:]); err == nil {
+			probe <- data[0]
+		}
+	}()
+	if got := testutil.Receive(t, "the held inhibitor descriptor stays open", probe); got != 'w' {
+		t.Fatalf("held inhibitor probe byte = %q, want 'w'", got)
+	}
 	ended := make(chan error, 1)
 	go func() { var data [1]byte; _, err := reader.Read(data[:]); ended <- err }()
-	select {
-	case err := <-ended:
-		t.Fatalf("lease ended before release: %v", err)
-	default:
-	}
 	testutil.FailErr(t, "release inhibitor", held.Release())
 	testutil.FailErr(t, "repeat release", held.Release())
 	err = testutil.Receive(t, "the release closes the inhibitor descriptor", ended)
@@ -339,9 +347,9 @@ func (f *fixturePortal) Inhibit(caller dbus.Sender, window string, flags uint32,
 	// Like the portal, answer as soon as the backend does, which can precede
 	// the method reply.
 	if !f.withhold {
-		go func() { _ = f.server.Emit(request, portalRequest+".Response", response...) }()
+		go func() { _ = f.server.Emit(request, "org.freedesktop.portal.Request.Response", response...) }()
 	}
-	if err := f.server.Export(f, f.request, portalRequest); err != nil {
+	if err := f.server.Export(f, f.request, "org.freedesktop.portal.Request"); err != nil {
 		return "", dbus.MakeFailedError(err)
 	}
 	return f.request, nil
@@ -371,15 +379,20 @@ func servePortalWith(t *testing.T, path string, deny bool, registry *fixtureRegi
 	testutil.FailErr(t, "connect portal fixture", err)
 	t.Cleanup(func() { _ = server.Close() })
 	fixture := &fixturePortal{server: server, deny: deny, closed: make(chan struct{})}
-	testutil.FailErr(t, "export portal fixture", server.Export(fixture, portalPath, portalInhibit))
-	interfaces := []introspect.Interface{{Name: portalInhibit}}
+	const (
+		fixedPortalPath     = dbus.ObjectPath("/org/freedesktop/portal/desktop")
+		fixedPortalInhibit  = "org.freedesktop.portal.Inhibit"
+		fixedPortalRegistry = "org.freedesktop.host.portal.Registry"
+	)
+	testutil.FailErr(t, "export portal fixture", server.Export(fixture, fixedPortalPath, fixedPortalInhibit))
+	interfaces := []introspect.Interface{{Name: fixedPortalInhibit}}
 	if registry != nil {
-		testutil.FailErr(t, "export registry fixture", server.Export(registry, portalPath, portalRegistry))
-		interfaces = append(interfaces, introspect.Interface{Name: portalRegistry})
+		testutil.FailErr(t, "export registry fixture", server.Export(registry, fixedPortalPath, fixedPortalRegistry))
+		interfaces = append(interfaces, introspect.Interface{Name: fixedPortalRegistry})
 	}
-	node := &introspect.Node{Name: string(portalPath), Interfaces: append(interfaces, introspect.IntrospectData)}
-	testutil.FailErr(t, "export introspection", server.Export(introspect.NewIntrospectable(node), portalPath, "org.freedesktop.DBus.Introspectable"))
-	ownName(t, server, portalName)
+	node := &introspect.Node{Name: string(fixedPortalPath), Interfaces: append(interfaces, introspect.IntrospectData)}
+	testutil.FailErr(t, "export introspection", server.Export(introspect.NewIntrospectable(node), fixedPortalPath, "org.freedesktop.DBus.Introspectable"))
+	ownName(t, server, "org.freedesktop.portal.Desktop")
 	return fixture
 }
 
@@ -398,8 +411,8 @@ func TestPortalInhibitorRequestsOnlySuspendAndClosesOnRelease(t *testing.T) {
 	fixture.mu.Lock()
 	flags, reason := fixture.flags, fixture.options["reason"].Value()
 	fixture.mu.Unlock()
-	// The Idle flag would suppress the desktop's screen lock.
-	if flags != portalFlagSuspend || reason != "Painted Wolf Code: active work" {
+	// The Suspend flag is 4 in org.freedesktop.portal.Inhibit; Idle (8) would suppress screen lock.
+	if flags != uint32(4) || reason != "Painted Wolf Code: active work" {
 		t.Fatalf("portal request flags=%d reason=%v", flags, reason)
 	}
 	select {
@@ -431,7 +444,7 @@ func TestPortalDenialAndResponseEndTheLease(t *testing.T) {
 	fixture.mu.Lock()
 	request := fixture.request
 	fixture.mu.Unlock()
-	testutil.FailErr(t, "emit portal response", fixture.server.Emit(request, portalRequest+".Response", uint32(2), map[string]dbus.Variant{}))
+	testutil.FailErr(t, "emit portal response", fixture.server.Emit(request, "org.freedesktop.portal.Request.Response", uint32(2), map[string]dbus.Variant{}))
 	err = testutil.Receive(t, "the portal response ends the lease", held.Done())
 	if err == nil || !strings.Contains(err.Error(), "response 2") {
 		t.Fatalf("portal response = %v", err)
