@@ -16919,8 +16919,8 @@ export interface components {
             omitted_boundaries?: number;
         };
         /**
-         * @description One host-run command's observation window: the span of a command or
-         *     verify tool call during which reconcile passes attribute the file
+         * @description One host-run command's observation window: the span of a command
+         *     tool call during which reconcile passes attribute the file
          *     changes they observe to that command, and admit files the window's
          *     start inventory did not hold. Effects reference it by command_id. It
          *     states when a change was observed, never that the process wrote the

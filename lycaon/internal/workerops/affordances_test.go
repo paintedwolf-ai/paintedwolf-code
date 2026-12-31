@@ -411,9 +411,9 @@ func TestInstructRefusalPrecedenceClosedStaleAndAbsent(t *testing.T) {
 		check     workerops.RoundCheck
 		expected  int64
 		wantStale workerops.StaleRoundReason
-		wantState workerstate.State
+		wantState api.WorkerState
 	}{
-		{name: "waiting_matching_round_refuses_state", check: workerops.RoundCheckExact, expected: 1, wantState: workerstate.Waiting},
+		{name: "waiting_matching_round_refuses_state", check: workerops.RoundCheckExact, expected: 1, wantState: api.WorkerStateWaiting},
 		{name: "waiting_stale_round_precedes_state", check: workerops.RoundCheckExact, expected: 0, wantStale: workerops.StaleRoundChanged},
 		{name: "waiting_absent_precedes_state", check: workerops.RoundCheckAbsent, wantStale: workerops.StaleRoundUnobserved},
 		{name: "waiting_unreadable_precedes_state", check: workerops.RoundCheckUnreadable, wantStale: workerops.StaleRoundUnreadable},
@@ -480,8 +480,8 @@ func TestInstructRefusalPrecedenceClosedStaleAndAbsent(t *testing.T) {
 				return
 			}
 			var ref *workerops.Refusal
-			if !errors.As(err, &ref) || ref.View.State != workerstate.Closed || ref.Op != workerstate.OpInstruct {
-				t.Fatalf("err = %v, want Refusal(state=%q, op=%q)", err, workerstate.Closed, workerstate.OpInstruct)
+			if !errors.As(err, &ref) || ref.View.State != api.WorkerStateClosed || ref.Op != workerstate.OpInstruct {
+				t.Fatalf("err = %v, want Refusal(state=%q, op=%q)", err, api.WorkerStateClosed, workerstate.OpInstruct)
 			}
 		})
 	}

@@ -704,10 +704,10 @@
       "summary": "Planned work {{ paintedwolf.leg_id }} is not settled."
     },
     "COORDINATOR_GROUNDING_ESCALATED": {
-      "branch_instruction": "Do not assert completion without grounded worker evidence.",
+      "branch_instruction": "Do not assert completion without grounded evidence.",
       "category": "recoverable",
       "emit": "guard:grounding",
-      "summary": "Repeated ungrounded completion claims — delegation required before continuing"
+      "summary": "Repeated ungrounded completion claims — evidence required before continuing"
     },
     "COORDINATOR_HOST_TURN_REQUIRES_WAIT": {
       "branch_instruction": "Actionable work → account, instruct, or dispatch; active or parked rounds → wait; settled work on a synthesis surface → final answer",
@@ -740,7 +740,7 @@
       "summary": "Coordinator {{ tool }} on {{ paintedwolf.path }} targets a parallel progress board."
     },
     "COORDINATOR_READ_OUTSIDE_SCOPE": {
-      "branch_instruction": "Use paths within read_globs and survey inline first; delegate repo-wide discovery.",
+      "branch_instruction": "Use paths within read_globs and survey inline first.",
       "category": "recoverable",
       "emit": "guard:coordinator",
       "summary": "Coordinator {{ tool }} on {{ paintedwolf.path }} is outside allowed read scope"
@@ -3697,6 +3697,11 @@
       "category": "recoverable",
       "emit": "guard:verify",
       "summary": "This project has no selected check, and `verify` was not given one."
+    },
+    "VERIFY_RUN_RELATED": {
+      "category": "informational",
+      "emit": "guard:verify_run_related",
+      "summary": "A check here that named {{ paintedwolf.check_row }} was not the one the row declares: it ran another command, or started with another folder, variables or input than the program."
     },
     "VERIFY_UNVERIFIABLE": {
       "category": "recoverable",

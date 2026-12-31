@@ -295,7 +295,8 @@ declares the setup each selected target needs.
 Every lane enters through `./task`, captures source, runs offline after
 provisioning, and runs to the end so one round trip reports every failure. A
 cache hit never substitutes for an executed test. Sharded Go lanes place
-measured packages longest-first from the frozen nightly timing map, distribute
+measured packages longest-first from the frozen nightly timing map, counting the
+load each shard already carries from the lane's earlier phases, distribute
 unmeasured packages evenly across shards by count without inventing durations,
 and place unmeasured packages first in planned order within each shard
 (compilation can change actual launch order). Step summaries report

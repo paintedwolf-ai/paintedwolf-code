@@ -2,13 +2,18 @@ package projectpaths_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
@@ -79,5 +84,53 @@ func TestCurrentActionFileAccessRejectsRetargetedSymlink(t *testing.T) {
 	testutil.FailErr(t, "retarget alias", os.Symlink(second, alias))
 	if _, err := projectpaths.ResolveWrite(t.Context(), nil, tc, target); err == nil {
 		t.Fatal("approval followed a changed symlink")
+	}
+}
+
+// A reviewed Git path names an entry of the write root. A refused one is
+// neither checked nor recorded, and an entry below a file stands for that file.
+func TestReviewedEntryStaysInTheWriteRoot(t *testing.T) {
+	project, outside := t.TempDir(), t.TempDir()
+	testutil.FailErr(t, "create folders", errors.Join(
+		os.MkdirAll(filepath.Join(project, ".git"), 0o755),
+		os.Mkdir(filepath.Join(project, ".paintedwolf"), 0o755),
+		os.WriteFile(filepath.Join(project, "note"), nil, 0o600),
+		os.WriteFile(filepath.Join(outside, "secret"), nil, 0o600),
+		os.Symlink(outside, filepath.Join(project, "away")),
+		os.Symlink(filepath.Join(outside, "secret"), filepath.Join(project, "leaf"))))
+	boundary := sandbox.NewBoundary(sandbox.Config{RejectSymlinkEscape: true}, nil)
+	for _, tc := range []struct {
+		path    string
+		blocked bool
+		code    policycode.Code
+		subject string
+	}{
+		{path: "note", subject: "note"},
+		{path: "leaf", subject: "leaf"},
+		{path: "note/old/file.txt", blocked: true, subject: "note"},
+		{path: "note/old/file.txt"},
+		{path: "leaf/old/file.txt", blocked: true},
+		{path: "../secret", code: policycode.SurveyPathEscape},
+		{path: ".", code: policycode.SurveyPathEscape},
+		{path: "away/new.txt", code: policycode.SurveyPathEscape},
+		{path: ".git/config", code: policycode.GitInternalsWriteDenied},
+		{path: ".paintedwolf/recovery", blocked: true, code: policycode.GitInternalsWriteDenied},
+	} {
+		recorder := &mutationRecorder{}
+		var checked []string
+		got, err := projectpaths.ResolveWriteRootRelative(t.Context(), boundary, tools.ToolContext{Source: tools.InvocationSource{
+			Roots: []projectroot.RootRef{{ID: "root", Path: project, IsPrimary: true}}, ActiveRootID: "root", MutationRecorder: recorder,
+		}}, tc.path, tc.blocked, func(r projectpaths.Resolved) error { checked = append(checked, r.ScopeRel); return nil })
+		if tc.subject == "" {
+			var reject *toolrejection.ToolReject
+			if err == nil || errors.As(err, &reject) && reject.Code != tc.code || len(checked)+len(recorder.paths) != 0 {
+				t.Errorf("%s: %v, want %s; checked %v, recorded %v", tc.path, err, tc.code, checked, recorder.paths)
+			}
+			continue
+		}
+		want := []string{tc.subject}
+		if err != nil || got.ScopeRel != tc.path || !slices.Equal(checked, want) || !slices.Equal(recorder.paths, want) {
+			t.Errorf("%s: %v, entry %q; checked %v, recorded %v, want %v", tc.path, err, got.ScopeRel, checked, recorder.paths, want)
+		}
 	}
 }

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"runtime"
 	"strconv"
 	"strings"
@@ -60,17 +59,12 @@ func TestOnlyKernelsKnownToKeepAnswersSkipTheHold(t *testing.T) {
 func TestHeldCallerWaitsOnlyForAFatalSignal(t *testing.T) {
 	const child = "PW_TEST_HELD_CALLER"
 	if os.Getenv(child) == "" {
-		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+t.Name()+"$", "-test.v")
-		cmd.Env = append(os.Environ(), child+"=1")
-		if out, err := cmd.CombinedOutput(); err != nil || !bytes.Contains(out, []byte("caller held")) {
-			t.Fatalf("held caller: %v\n%s", err, out)
+		if out := runFilteredChild(t, child+"=1"); !bytes.Contains(out, []byte("caller held")) {
+			t.Fatalf("the child held no caller:\n%s", out)
 		}
 		return
 	}
-	// The filter covers this process, so it answers its own notified calls.
-	testutil.FailErr(t, "no new privileges", unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0))
-	listener, err := applySeccomp()
-	testutil.FailErr(t, "apply the filter", err)
+	listener, answered := filterOwnProcess(t)
 	result := make(chan error, 1)
 	go func() {
 		runtime.LockOSThread()
@@ -107,6 +101,7 @@ func TestHeldCallerWaitsOnlyForAFatalSignal(t *testing.T) {
 		t.Fatal("a call that ended would be performed")
 	}
 	fmt.Println("caller held")
+	answered()
 	os.Exit(0)
 }
 

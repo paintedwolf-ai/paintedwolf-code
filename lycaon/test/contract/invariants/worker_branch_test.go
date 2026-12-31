@@ -105,9 +105,9 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 )
-type SQLStore struct{}
-func (s *SQLStore) releaseFolder(q *db.Queries) { s.releaseVerifiedBranch(q) }
-func (s *SQLStore) releaseVerifiedBranch(q *db.Queries) { workerrecords.ReleaseBranchReference(q) }
+type (SQLStore struct{}; branchDisposal struct{})
+func (d branchDisposal) releaseFolder(q *db.Queries) { d.releaseVerifiedBranch(q) }
+func (d branchDisposal) releaseVerifiedBranch(q *db.Queries) { workerrecords.ReleaseBranchReference(q) }
 `,
 	}
 	for name, body := range map[string]string{
@@ -206,7 +206,7 @@ func remove(m Manager) {
 	withdrawEmptyRecord()
 }
 `
-	files["lycaon/"+caller] += `func release(s *SQLStore) { _ = s.releaseVerifiedBranch }
+	files["lycaon/"+caller] += `func release(d branchDisposal) { _ = d.releaseVerifiedBranch }
 func bypassBinding(q *db.Queries) {
 	q.BindWorkerRoundStart()
 	_ = q.SetWorkerJobWorkspace
@@ -312,8 +312,8 @@ func (*BranchService) inspectRound() { tree.InspectBranch() }
 func (b *BranchService) prepareCompletion() { b.inspectRound() }
 func (b *BranchService) keepChanges() { b.inspectRound() }
 func verifyDisposedTree() { tree.InspectBranch() }
-type SQLStore struct{}
-func (*SQLStore) releaseFolder() { tree.InspectBranch() }
+type branchDisposal struct{}
+func (branchDisposal) releaseFolder() { tree.InspectBranch() }
 `,
 		summary: `package workeroutcomes
 import wire "github.com/lycaon/lycaon/pkg/api"

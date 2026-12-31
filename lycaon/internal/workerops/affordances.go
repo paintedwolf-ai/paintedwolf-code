@@ -134,7 +134,7 @@ func (r Reader) SessionAffordances(ctx context.Context, actor workerrecords.Acto
 		if err != nil {
 			return SessionAffordances{}, err
 		}
-		if snap.View.State == workerstate.Closed {
+		if snap.View.State == api.WorkerStateClosed {
 			if snap.Facts.OpenChanges && snap.View.Admits(workerstate.OpHistory) {
 				aff.WorkerHistory = true
 			}
@@ -157,7 +157,7 @@ func (r Reader) SessionAffordances(ctx context.Context, actor workerrecords.Acto
 				aff.WorkerHistory = true
 			}
 		}
-		if snap.View.State == workerstate.Working || snap.View.State == workerstate.Asking {
+		if snap.View.State == api.WorkerStateWorking || snap.View.State == api.WorkerStateAsking {
 			aff.Wait = true
 		}
 		tookPart, err := ranSince(snap, requestedAt)
@@ -188,9 +188,11 @@ func (r Reader) SessionAffordances(ctx context.Context, actor workerrecords.Acto
 // the current request is about.
 func (r Reader) workerHasOpenWork(ctx context.Context, snap Snapshot) (bool, error) {
 	switch snap.View.State {
-	case workerstate.Working, workerstate.Delivered:
+	case api.WorkerStateWorking, api.WorkerStateDelivered:
 		return true, nil
-	case workerstate.Failed, workerstate.Idle:
+	case api.WorkerStatePlanned, api.WorkerStateWaiting, api.WorkerStateAsking, api.WorkerStateRecovering, api.WorkerStateClosed:
+		return false, nil
+	case api.WorkerStateFailed, api.WorkerStateIdle:
 		latest, ok := snap.Latest()
 		if !ok {
 			return false, nil

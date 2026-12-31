@@ -25,13 +25,13 @@ func TestEvaluateFindingSummaryRefusesZeroAndOverflowLineNumbers(t *testing.T) {
 	ev.ByPath["pkg/app.go"] = []string{"read#1"}
 
 	// Valid positive line passes.
-	if res := EvaluateFindingSummary("", "Run exists", "read#1:2", ev); !res.Grounded {
+	if res := EvaluateFindingSummary(evidence.CitationRoots{}, "Run exists", "read#1:2", ev); !res.Grounded {
 		t.Fatalf("valid read#1:2 unexpectedly refused: %+v", res)
 	}
 
 	// Zero and overflowing line numbers must be refused rather than silently dropped.
 	for _, ref := range []string{"read#1:0", "read#1:99999999999999999999"} {
-		res := EvaluateFindingSummary("", "bad line ref", ref, ev)
+		res := EvaluateFindingSummary(evidence.CitationRoots{}, "bad line ref", ref, ev)
 		if res.Grounded || res.Code != policycode.FindingUngrounded {
 			t.Fatalf("ref %q should be refused as ungrounded, got %+v", ref, res)
 		}

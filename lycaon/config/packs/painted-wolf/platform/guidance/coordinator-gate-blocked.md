@@ -1,4 +1,4 @@
-Gate blocked — read `failed_leaves` in host context; do not mark the phase complete in chat. Fix evidence or delegate until gates pass.
+Gate blocked — read `failed_leaves` in host context; do not mark the phase complete in chat. Fix the evidence until gates pass.
 {% if gate_obligations %}
 ### Phase obligations
 {% for o in gate_obligations %}- `{{ o.id }}`: {{ o.purpose }}
