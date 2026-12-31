@@ -4,7 +4,6 @@ uri: A session database takes no file address. Pass its name by itself.
 options: A session database takes no connection options. Pass its name by itself.
 request_cut: The request did not reach the host in full. Send a shorter statement or fewer parameters.
 no_answer: The host did not answer about this database. Run the statement again once. If it still fails, report the failed step.
-limit: The result is too large, or this program has read as much from session databases as one run may. Select fewer rows or columns.
 partial: The host could not read everything this query needs, so it gives no rows. Query the coverage and diagnostics tables for the reason.
 incomplete_rows: Some rows may be missing, so a row that is not here may still exist. Query the coverage table for the reason.
 operation: Session databases do not have this operation in Python. Run queries with execute and read their rows.

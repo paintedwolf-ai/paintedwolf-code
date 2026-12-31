@@ -240,16 +240,22 @@ func TestWorkspaceExchangeBounds(t *testing.T) {
 	if got := reply([]byte(`{"action":"open"}`)); got.Error == "" || s.usage.Refused != 1 {
 		t.Fatalf("malformed frame = %+v usage %+v", got, s.usage)
 	}
+	runLimit := pythoncatalog.DatabaseReplyLimit(workspaceTotal, true)
 	// A refused request whose error reply also exceeds the remaining byte
 	// budget must still count as one refusal, not two.
 	s.usage.Bytes = workspaceTotal - 4
-	if got := reply([]byte(`{"action":"open"}`)); got.Error != "limit" || s.usage.Refused != 2 {
+	if got := reply([]byte(`{"action":"open"}`)); got.Error != runLimit || s.usage.Refused != 2 {
 		t.Fatalf("refused frame over byte account = %+v usage %+v, want Refused=2", got, s.usage)
 	}
 	connect := []byte(`{"action":"connect","root":"@db/src.db"}`)
 	s.usage.Bytes = workspaceTotal - 4
-	if got := reply(connect); got.Error != "limit" || s.reader != nil || s.usage.Refused != 3 {
+	if got := reply(connect); got.Error != runLimit || s.reader != nil || s.usage.Refused != 3 {
 		t.Fatalf("over byte account = %+v usage %+v", got, s.usage)
+	}
+	for _, request := range []string{`{"action":"list","root":"@db"}`, `{"action":"stat","root":"@db/src.db"}`} {
+		if got := reply([]byte(request)); got.Error != runLimit {
+			t.Fatalf("%s over byte account = %+v", request, got)
+		}
 	}
 	s.usage.Bytes, s.usage.Requests = 0, 32768
 	if got := reply(connect); got.Error == "" || s.reader != nil {
@@ -258,6 +264,11 @@ func TestWorkspaceExchangeBounds(t *testing.T) {
 	s.usage.Requests = 0
 	if got := reply(connect); got.Error != "" || got.Connection == "" || s.usage.Bytes == 0 || p.responses == 0 {
 		t.Fatalf("connect = %+v usage %+v", got, s.usage)
+	}
+	// Escaping makes each ampersand six bytes, so two names pass one reply.
+	wide := `{"action":"execute","connection":"` + s.connectionID + `","sql":"SELECT *, * FROM (SELECT 1 AS [` + strings.Repeat("&", 100000) + `])"}`
+	if got := reply([]byte(wide)); got.Error != pythoncatalog.DatabaseReplyLimit(workspaceResponse, false) || s.reader != nil {
+		t.Fatalf("over one reply = %.200q usage %+v", got.Error, s.usage)
 	}
 }
 
@@ -388,7 +399,7 @@ func TestWorkspaceFetchPages(t *testing.T) {
 		if len(first.Rows) != 1 || first.Rows[0][0].Data != "7" || s.usage.Bytes != workspaceTotal {
 			t.Fatalf("exact fit: %+v usage=%+v", first, s.usage)
 		}
-		if page := workspaceFetch(t, s, 1); page.Error != "limit" || s.reader != nil || s.usage.Rows != 1 {
+		if page := workspaceFetch(t, s, 1); page.Error != pythoncatalog.DatabaseReplyLimit(workspaceTotal, true) || s.reader != nil || s.usage.Rows != 1 {
 			t.Fatalf("over limit: %+v usage=%+v", page, s.usage)
 		}
 	})
