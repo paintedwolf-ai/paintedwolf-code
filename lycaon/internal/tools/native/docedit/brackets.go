@@ -94,13 +94,13 @@ func (e *editor) bracketed(p *place) bracketed {
 	if len(b.gaps) > 0 {
 		b.step = string(b.gaps[0][b.gaps[0].comma()+1:])
 	} else {
-		b.step = e.stepDefault(p)
+		b.step = e.stepDefault()
 	}
 	return b
 }
 
 // stepDefault is the space after a comma where the collection shows none.
-func (e *editor) stepDefault(p *place) string {
+func (e *editor) stepDefault() string {
 	if w, ok := e.lang.(*jsonWriter); ok && w.compact {
 		return ""
 	}

@@ -15,7 +15,7 @@ type change struct {
 // tomlEditor collects the changes to a TOML document. Tables are found by the
 // statements that name them, which may stand anywhere in the file.
 type tomlEditor struct {
-	*editor
+	edit    *editor
 	doc     *tomlDocument
 	write   tomlWriter
 	changes []change
@@ -25,14 +25,14 @@ func (e *editor) tomlText(doc *tomlDocument, was, now *Value) (string, error) {
 	if now.Kind != Mapping {
 		return "", &Unrepresentable{Detail: "a TOML document must be a table"}
 	}
-	t := &tomlEditor{editor: e, doc: doc, write: tomlWriter{newline: e.newline}}
+	t := &tomlEditor{edit: e, doc: doc, write: tomlWriter{newline: e.newline}}
 	if commentsOf(was) != commentsOf(now) {
 		return "", &Unsayable{Kind: "comment", Line: 1}
 	}
 	if err := t.table(nil, was, now); err != nil {
 		return "", err
 	}
-	return t.apply(t.changes, 0, len(t.text)), nil
+	return t.apply(t.changes, 0, len(t.edit.text)), nil
 }
 
 // apply returns the range with its changes made. Lines inserted inside a range
@@ -43,7 +43,7 @@ func (t *tomlEditor) apply(changes []change, from, to int) string {
 	at := from
 	for i := 0; i < len(changes); i++ {
 		c := changes[i]
-		out.WriteString(t.text[at:max(c.from, at)])
+		out.WriteString(t.edit.text[at:max(c.from, at)])
 		at = max(at, c.to)
 		var added strings.Builder
 		added.WriteString(c.text)
@@ -53,12 +53,12 @@ func (t *tomlEditor) apply(changes []change, from, to int) string {
 			added.WriteString(changes[i].text)
 		}
 		text := added.String()
-		if c.to == c.from && text != "" && out.Len() > 0 && !strings.HasSuffix(out.String(), "\n") && c.from == len(t.text) {
-			out.WriteString(t.newline)
+		if c.to == c.from && text != "" && out.Len() > 0 && !strings.HasSuffix(out.String(), "\n") && c.from == len(t.edit.text) {
+			out.WriteString(t.edit.newline)
 		}
 		out.WriteString(text)
 	}
-	out.WriteString(t.text[at:to])
+	out.WriteString(t.edit.text[at:to])
 	return out.String()
 }
 
@@ -87,7 +87,7 @@ func (t *tomlEditor) below(path tomlPath) []int {
 func (t *tomlEditor) unsayableAt(kind string, path tomlPath) error {
 	line := 0
 	if list := t.below(path); len(list) > 0 {
-		line = t.line(t.doc.statements[list[0]].from)
+		line = t.edit.line(t.doc.statements[list[0]].from)
 	}
 	return &Unsayable{Kind: kind, Line: line}
 }
@@ -108,9 +108,9 @@ func (t *tomlEditor) table(path tomlPath, was, now *Value) error {
 		return err
 	}
 	for j, m := range now.Members {
-		_, err := t.at(m.Key, func() (string, error) {
+		_, err := t.edit.at(m.Key, func() (string, error) {
 			if pairs[j] == fresh {
-				t.askComments(comments{}, memberComments(m), &place{})
+				t.edit.askComments(comments{}, memberComments(m), &place{})
 				return "", t.add(path, m)
 			}
 			return "", t.member(path, was.Members[pairs[j]], m)
@@ -150,9 +150,9 @@ func (t *tomlEditor) member(path tomlPath, was, now Member) error {
 func (t *tomlEditor) assign(i int, was, now *Value) error {
 	s := t.doc.statements[i]
 	if s.value.shape == opaqueShape && now.Kind == was.Kind {
-		return t.unsayable("dotted_key", s.value)
+		return t.edit.unsayable("dotted_key", s.value)
 	}
-	value, err := t.flow(s.value, bare(was), bare(now))
+	value, err := t.edit.flow(s.value, bare(was), bare(now))
 	if err != nil {
 		return err
 	}
@@ -173,9 +173,9 @@ func (t *tomlEditor) headerComments(path tomlPath, was, now *Value) error {
 	}
 	s := t.doc.statements[i]
 	end := s.keys[len(s.keys)-1].to
-	end += strings.LastIndexByte(t.text[end:t.lineEnd(end)]+"#", ']') + 1
-	if comment := strings.IndexByte(t.text[s.from:s.to], '#'); comment >= 0 && s.from+comment > s.keys[len(s.keys)-1].to {
-		end = s.from + strings.LastIndexByte(t.text[s.from:s.from+comment], ']') + 1
+	end += strings.LastIndexByte(t.edit.text[end:t.edit.lineEnd(end)]+"#", ']') + 1
+	if comment := strings.IndexByte(t.edit.text[s.from:s.to], '#'); comment >= 0 && s.from+comment > s.keys[len(s.keys)-1].to {
+		end = s.from + strings.LastIndexByte(t.edit.text[s.from:s.from+comment], ']') + 1
 	}
 	t.stateComments(s, end, was, now)
 	return nil
@@ -185,12 +185,12 @@ func (t *tomlEditor) headerComments(path tomlPath, was, now *Value) error {
 // end.
 func (t *tomlEditor) stateComments(s tomlStatement, end int, was, now *Value) {
 	before, after := commentsOf(was), commentsOf(now)
-	t.askComments(before, after, &place{start: s.from})
+	t.edit.askComments(before, after, &place{start: s.from})
 	if before.head != after.head {
-		lead, _ := t.indentation(s.from)
+		lead, _ := t.edit.indentation(s.from)
 		text := ""
 		if after.head != "" {
-			text = commentLines(after.head, lead, t.newline) + t.newline + lead
+			text = commentLines(after.head, lead, t.edit.newline) + t.edit.newline + lead
 		}
 		t.replace(s.head, s.from, text)
 	}
@@ -233,7 +233,7 @@ func (t *tomlEditor) reorder(path tomlPath, was, now *Value, pairs plan) error {
 	}
 	for n, slot := range sorted(lines) {
 		s, from := t.doc.statements[slot], t.doc.statements[lines[n]]
-		t.replace(s.head, s.to, t.text[from.head:from.to])
+		t.replace(s.head, s.to, t.edit.text[from.head:from.to])
 	}
 	return nil
 }
@@ -255,16 +255,16 @@ func (t *tomlEditor) remove(path tomlPath) {
 			hasHeader = hasHeader || t.doc.statements[list[n]].header
 		}
 		head := t.doc.statements[list[first]].head
-		from, to := t.lineStart(head), t.nextLine(t.doc.statements[list[n-1]].to)
+		from, to := t.edit.lineStart(head), t.edit.nextLine(t.doc.statements[list[n-1]].to)
 		if hasHeader {
-			rest := t.text[to:]
+			rest := t.edit.text[to:]
 			blank := len(rest) - len(strings.TrimLeft(rest, " \t\r\n"))
 			if blank == len(rest) {
-				to = len(t.text)
-				kept := strings.TrimRight(t.text[:from], " \t\r\n")
-				from = min(from, t.nextLine(len(kept)))
+				to = len(t.edit.text)
+				kept := strings.TrimRight(t.edit.text[:from], " \t\r\n")
+				from = min(from, t.edit.nextLine(len(kept)))
 			} else {
-				to = t.lineStart(to + blank)
+				to = t.edit.lineStart(to + blank)
 			}
 		}
 		t.replace(from, to, "")
@@ -284,20 +284,20 @@ func (t *tomlEditor) add(path tomlPath, m Member) error {
 	}
 	if header < 0 && dotted >= 0 {
 		s := t.doc.statements[dotted]
-		lead, _ := t.indentation(s.from)
+		lead, _ := t.edit.indentation(s.from)
 		relative := keys[len(s.section.keys()):]
 		text, err := t.write.line(tomlDotted(relative), lead, m.Value)
-		t.insert(t.nextLine(s.to), text)
+		t.insert(t.edit.nextLine(s.to), text)
 		return err
 	}
 	if m.Value.Kind == Mapping || tables(m.Value) {
 		text, err := t.sections(keys, m.Value)
-		end := len(t.text)
+		end := len(t.edit.text)
 		if len(path) > 0 {
-			end = t.nextLine(t.doc.statements[list[len(list)-1]].to)
+			end = t.edit.nextLine(t.doc.statements[list[len(list)-1]].to)
 		}
-		if len(t.doc.statements) == 0 && strings.TrimSpace(t.text) == "" {
-			text = strings.TrimPrefix(text, t.newline)
+		if len(t.doc.statements) == 0 && strings.TrimSpace(t.edit.text) == "" {
+			text = strings.TrimPrefix(text, t.edit.newline)
 		}
 		t.insert(end, text)
 		return err
@@ -332,7 +332,7 @@ func (t *tomlEditor) addLine(path tomlPath, m Member, header int, list []int) er
 	}
 	lead := ""
 	if last >= 0 && last != header {
-		lead, _ = t.indentation(t.doc.statements[last].from)
+		lead, _ = t.edit.indentation(t.doc.statements[last].from)
 	}
 	text, err := t.write.line(tomlKey(m.Key), lead, m.Value)
 	if err != nil {
@@ -340,14 +340,14 @@ func (t *tomlEditor) addLine(path tomlPath, m Member, header int, list []int) er
 	}
 	switch {
 	case last >= 0:
-		t.insert(t.nextLine(t.doc.statements[last].to), text)
+		t.insert(t.edit.nextLine(t.doc.statements[last].to), text)
 	case len(list) == 0:
-		t.insert(len(t.text), text)
+		t.insert(len(t.edit.text), text)
 	default:
 		if len(path) > 0 {
-			text = "[" + tomlDotted(path.keys()) + "]" + t.newline + text
+			text = "[" + tomlDotted(path.keys()) + "]" + t.edit.newline + text
 		}
-		t.insert(t.lineStart(t.doc.statements[list[0]].head), text+t.newline)
+		t.insert(t.edit.lineStart(t.doc.statements[list[0]].head), text+t.edit.newline)
 	}
 	return nil
 }
@@ -356,11 +356,11 @@ func (t *tomlEditor) addLine(path tomlPath, m Member, header int, list []int) er
 func (t *tomlEditor) elements(path tomlPath, was, now *Value) error {
 	region := func(i int) (from, to int) {
 		list := t.below(path.with(indexStep(i)))
-		return t.lineStart(t.doc.statements[list[0]].head), t.nextLine(t.doc.statements[list[len(list)-1]].to)
+		return t.edit.lineStart(t.doc.statements[list[0]].head), t.edit.nextLine(t.doc.statements[list[len(list)-1]].to)
 	}
 	pairs, ok := planElements(was, now, func(i int) string {
 		from, to := region(i)
-		return t.text[from:to]
+		return t.edit.text[from:to]
 	})
 	if !ok {
 		return t.unsayableAt(ambiguous, path)
@@ -386,13 +386,13 @@ func (t *tomlEditor) elements(path tomlPath, was, now *Value) error {
 			return err
 		}
 		list := t.below(path)
-		t.insert(t.nextLine(t.doc.statements[list[len(list)-1]].to), text)
+		t.insert(t.edit.nextLine(t.doc.statements[list[len(list)-1]].to), text)
 	}
 	return nil
 }
 
 func (t *tomlEditor) element(path tomlPath, i int, was, item *Value, j int) error {
-	_, err := t.at(stepName(Member{}, j), func() (string, error) {
+	_, err := t.edit.at(stepName(Member{}, j), func() (string, error) {
 		at := path.with(indexStep(i))
 		if err := t.headerComments(at, was.Items[i], item); err != nil {
 			return "", err
@@ -417,7 +417,7 @@ func (t *tomlEditor) arrange(path tomlPath, was, now *Value, pairs plan, region 
 				return err
 			}
 			if j == 0 {
-				text = strings.TrimPrefix(text, t.newline)
+				text = strings.TrimPrefix(text, t.edit.newline)
 			}
 			out.WriteString(text)
 			continue
@@ -427,12 +427,12 @@ func (t *tomlEditor) arrange(path tomlPath, was, now *Value, pairs plan, region 
 			return err
 		}
 		if j > 0 {
-			out.WriteString(t.newline)
+			out.WriteString(t.edit.newline)
 		}
 		from, to := region(pairs[j])
 		text := t.apply(t.changes, from, to)
 		if !strings.HasSuffix(text, "\n") {
-			text += t.newline
+			text += t.edit.newline
 		}
 		out.WriteString(text)
 	}
