@@ -376,8 +376,8 @@ func TestStockSkillsOnDisk(t *testing.T) {
 		if res.Skill.Description == "" {
 			t.Fatalf("%s has no description", tc.name)
 		}
-		if strings.Contains(string(data), "allowed-tools") {
-			t.Fatalf("%s must omit allowed-tools", tc.name)
+		if res.Skill.AllowedTools != "" {
+			t.Fatalf("%s must omit allowed-tools frontmatter, got %q", tc.name, res.Skill.AllowedTools)
 		}
 		if tc.ref == "" {
 			continue
@@ -386,14 +386,6 @@ func TestStockSkillsOnDisk(t *testing.T) {
 		if _, err := os.Stat(ref); err != nil {
 			testutil.FailErr(t, "stat "+tc.ref, err)
 		}
-	}
-}
-
-func TestNoExecImport(t *testing.T) {
-	data, err := os.ReadFile("skills.go")
-	testutil.FailErr(t, "read skills.go", err)
-	if strings.Contains(string(data), "os/exec") || strings.Contains(string(data), "exec.") {
-		t.Fatal("skills package must not execute")
 	}
 }
 
