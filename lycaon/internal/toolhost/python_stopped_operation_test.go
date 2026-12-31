@@ -123,35 +123,34 @@ func TestPythonGuestStoppedOperationAtEntries(t *testing.T) {
 func TestPythonGuestUnsavedChangesAtEntries(t *testing.T) {
 	svc := bundledPythonService(t)
 	want := pythoncatalog.ChangesNotSaved([]string{"locked/lost.txt"}, []string{"kept.txt"}, "permission denied") + "\n"
-	const code = "open('kept.txt', 'w').write('kept')\nopen('locked/lost.txt', 'w').write('lost')\n"
+	const code = "def test_write():\n    open('kept.txt', 'w').write('kept')\n    open('locked/lost.txt', 'w').write('lost')\n"
 	for _, entry := range []string{"direct", "managed"} {
 		t.Run(entry, func(t *testing.T) {
 			f := programtest.New(t, programtest.Options{})
 			runner := &portablePythonRunner{service: svc, boundary: f.Boundary}
 			f.Runtime.PortablePython = runner
-			testutil.FailErr(t, "seed script", os.WriteFile(filepath.Join(f.Dir, "write.py"), []byte(code), 0o600))
+			testutil.FailErr(t, "seed script", os.WriteFile(filepath.Join(f.Dir, "test_write.py"), []byte(code), 0o600))
 			locked := filepath.Join(f.Dir, "locked")
 			testutil.FailErr(t, "seed locked folder", os.Mkdir(locked, 0o555))
 			t.Cleanup(func() { testutil.FailErr(t, "unlock folder", os.Chmod(locked, 0o755)) })
 			var exit int
 			var stderr string
 			if entry == "direct" {
-				raw, err := f.Invoke(t, t.Context(), "python", map[string]any{"code": code}, runner.Run)
+				raw, err := f.Invoke(t, t.Context(), "python", map[string]any{"code": code + "test_write()\n"}, runner.Run)
 				testutil.FailErr(t, "invoke direct Python", err)
 				var out portablepython.ToolResponse
 				testutil.FailErr(t, "decode direct Python", json.Unmarshal([]byte(raw), &out))
 				exit, stderr = out.ExitCode, out.Stderr
 			} else {
-				raw, err := f.Call(t, t.Context(), "python write.py")
+				raw, err := f.Call(t, t.Context(), "pytest -q test_write.py")
 				testutil.FailErr(t, "invoke managed Python", err)
 				var out command.ProgramOutcome
 				testutil.FailErr(t, "decode managed Python", json.Unmarshal([]byte(raw), &out))
 				exit, stderr = out.Status, out.Stderr
 			}
 			kept, err := os.ReadFile(filepath.Join(f.Dir, "kept.txt"))
-			testutil.FailErr(t, "read saved file", err)
-			if exit != 1 || stderr != want || string(kept) != "kept" {
-				t.Fatalf("exit=%d stderr=%q kept=%q, want exit 1 and %q", exit, stderr, kept, want)
+			if err != nil || exit != 1 || stderr != want || string(kept) != "kept" {
+				t.Fatalf("exit=%d stderr=%q kept=%q (%v), want exit 1 and %q", exit, stderr, kept, err, want)
 			}
 		})
 	}
