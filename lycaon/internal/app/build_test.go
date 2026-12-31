@@ -463,8 +463,8 @@ func TestQuietRoundsReadsQueueProgressAndPendingApprovals(t *testing.T) {
 	}
 
 	_, err = store.ExecContext(t.Context(), `
-		UPDATE checkpoints SET status = 'approved', resolved_at = ?, resolved_by = 'human'
-		WHERE id = 'cp-quiet-child'`, timelayout.Format(now))
+		UPDATE checkpoints SET status = 'approved', resolved_at = ?, resolved_by = 'human', resolved_by_person_id = ?
+		WHERE id = 'cp-quiet-child'`, timelayout.Format(now), testdbseed.OwnerID(t, app.DB))
 	testutil.FailErr(t, "resolve child approval checkpoint", err)
 	if quiet.AwaitingApproval(t.Context(), workerChild.ID) {
 		t.Fatal("expected AwaitingApproval=false after checkpoint resolution")
