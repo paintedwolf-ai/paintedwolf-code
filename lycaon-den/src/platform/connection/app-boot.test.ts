@@ -67,6 +67,7 @@ vi.mock("../../chat/session/session-chat-persist.ts", () => ({
   persistedSnapshotMatchesRevision: vi.fn().mockReturnValue(true),
   seedSessionChatCacheFromPersisted: vi.fn().mockReturnValue(null),
   clearPersistedLastSessionSnapshot: vi.fn().mockResolvedValue(undefined),
+  clearPersistedLastSessionSnapshotForScope: vi.fn().mockResolvedValue(undefined),
   forgetPersistedLastSessionSnapshot: vi.fn().mockResolvedValue(undefined),
   persistedSessionRetirePatch: vi.fn().mockReturnValue(null),
   toSessionChatSnapshot: vi.fn((snap: unknown) => snap),

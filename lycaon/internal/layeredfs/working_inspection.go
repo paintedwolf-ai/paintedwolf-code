@@ -7,23 +7,33 @@ import (
 	"path/filepath"
 )
 
+// WorkingChanges is what a disconnected view's working storage says it changed.
+type WorkingChanges struct {
+	Changes []ChangeEntry
+	// Touched names every path the storage has a record of, including names later removed.
+	Touched []QualifiedPath
+	// Specials names the pipes and sockets the view holds. Changes omits them, or shows what one
+	// replaced as deleted.
+	Specials []QualifiedPath
+}
+
 // ReadWorkingChanges reads a disconnected view without resuming it. A torn
 // tail can be repaired for continued use, but cannot prove it safe to discard.
-// On error the returned paths may be incomplete and cannot authorize removal.
-func ReadWorkingChanges(root string) ([]ChangeEntry, []QualifiedPath, error) {
+// On error Touched may be incomplete and cannot authorize removal.
+func ReadWorkingChanges(root string) (WorkingChanges, error) {
 	b, err := openBackingDirectories(filepath.Join(root, "working"), filepath.Join(root, "bases"), filepath.Join(root, "journal"))
 	if err != nil {
-		return nil, nil, err
+		return WorkingChanges{}, err
 	}
 	defer b.close()
 	for name, dir := range map[string]*os.File{"working": b.workDirFile, "bases": b.baseDirFile, "journal": b.journalDirFile} {
 		held, err := dir.Stat()
 		if err != nil {
-			return nil, nil, err
+			return WorkingChanges{}, err
 		}
 		entry, err := os.Lstat(filepath.Join(root, name))
 		if err != nil || !entry.IsDir() || !os.SameFile(entry, held) {
-			return nil, nil, errors.Join(ErrWorkingStateUnusable, err)
+			return WorkingChanges{}, errors.Join(ErrWorkingStateUnusable, err)
 		}
 	}
 	c := &Core{backing: b, state: newViewState(nil), wal: &workingLog{}}
@@ -39,13 +49,23 @@ func ReadWorkingChanges(root string) ([]ChangeEntry, []QualifiedPath, error) {
 		if len(paths) == 0 {
 			paths = nil
 		}
-		return nil, paths, errors.Join(ErrWorkingStateUnusable, readErr, err)
+		return WorkingChanges{Touched: paths}, errors.Join(ErrWorkingStateUnusable, readErr, err)
 	}
 	if err := c.checkWorkingFiles(); err != nil {
-		return nil, paths, err
+		return WorkingChanges{Touched: paths}, err
 	}
+	var specials []QualifiedPath
+	for path, id := range c.state.pathIndex {
+		if c.state.nodesByID[id].kind.IsSpecial() && !IsGitMetadataPath(path.Rel) {
+			specials = append(specials, path)
+		}
+	}
+	sortPaths(specials)
 	changes, err := c.EnumerateChanges(true)
-	return changes, paths, err
+	if err != nil {
+		return WorkingChanges{}, err
+	}
+	return WorkingChanges{Changes: changes, Touched: paths, Specials: specials}, nil
 }
 
 // Track the names in the exact records replayed, including names later removed.

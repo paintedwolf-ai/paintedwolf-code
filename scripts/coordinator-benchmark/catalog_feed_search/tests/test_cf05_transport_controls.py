@@ -15,6 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 
 from catalog_feed_search.families import cf05_sidecar_harness as cfs
+from host_route_stub import host_route
 
 
 @contextmanager
@@ -29,10 +30,13 @@ def _server():
             pass
 
         def _handle(self):
-            parsed = urlsplit(self.path)
-            query = parse_qs(parsed.query)
             count = int(self.headers.get("Content-Length", "0"))
             payload = json.loads(self.rfile.read(count)) if count else None
+            try:
+                parsed = urlsplit(host_route(self.command, self.path))
+            except AssertionError as refusal:
+                return self._send(400, json.dumps({"code": "invalid_query", "message": str(refusal)}).encode())
+            query = parse_qs(parsed.query)
             calls.append((self.command, parsed.path, query, payload, self.headers.get("Authorization")))
             if parsed.path == "/v1/events":
                 after = (query.get("after") or [""])[0]

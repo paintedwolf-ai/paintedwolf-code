@@ -2,11 +2,14 @@ package adapter
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -212,105 +215,59 @@ func parentEntriesForRoot(pl layeredfs.ParentLayer, rootID string) (map[string]l
 	return out, nil
 }
 
+// overlayParentLayersOnRoots writes a parent chain, given newest first, into the copied trees.
 func overlayParentLayersOnRoots(roots []PreparedRoot, parents []layeredfs.ParentLayer) error {
-	for i := len(parents) - 1; i >= 0; i-- {
-		pl := parents[i]
-		for _, r := range roots {
-			entries, err := parentEntriesForRoot(pl, r.RootID)
-			if err != nil {
+	if len(parents) == 0 {
+		return nil
+	}
+	for _, r := range roots {
+		w := NewTreeWriter(r.WorkspacePath)
+		for _, pl := range slices.Backward(parents) {
+			if err := overlayParentLayer(w, r.RootID, pl); err != nil {
 				return err
 			}
-			rels := make([]string, 0, len(entries))
-			for rel, pe := range entries {
-				if !pe.Synthetic {
-					rels = append(rels, rel)
-				}
-			}
-			sort.Strings(rels)
-			for _, rel := range rels {
-				if err := applyParentEntryToWorkspace(pl, layeredfs.QualifiedPath{RootID: r.RootID, Rel: rel}, filepath.Join(r.WorkspacePath, filepath.FromSlash(rel)), entries[rel]); err != nil {
-					return err
-				}
-			}
+		}
+		if err := w.Finish(); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-func applyParentEntryToWorkspace(pl layeredfs.ParentLayer, qp layeredfs.QualifiedPath, dstPath string, pe layeredfs.ParentEntry) error {
-	if pe.Kind == layeredfs.EntryAbsent {
-		return os.RemoveAll(dstPath)
-	}
-	if info, err := os.Lstat(dstPath); err == nil && info.IsDir() != (pe.Kind == layeredfs.EntryDirectory) {
-		if err := os.RemoveAll(dstPath); err != nil {
-			return err
-		}
-	}
-	if err := os.MkdirAll(filepath.Dir(dstPath), 0o755); err != nil {
+func overlayParentLayer(w *TreeWriter, rootID string, pl layeredfs.ParentLayer) error {
+	entries, err := parentEntriesForRoot(pl, rootID)
+	if err != nil {
 		return err
 	}
-	switch pe.Kind {
-	case layeredfs.EntryDirectory:
-		return os.MkdirAll(dstPath, pe.Mode.Perm()|0o700)
-	case layeredfs.EntrySymlink:
-		_ = os.RemoveAll(dstPath)
-		return os.Symlink(pe.LinkTarget, dstPath)
-	case layeredfs.EntryRegular:
-		rc, err := pl.OpenContent(qp)
+	maps.DeleteFunc(entries, func(_ string, pe layeredfs.ParentEntry) bool { return pe.Synthetic })
+	w.Begin(func(rel string) bool { _, ok := entries[rel]; return ok })
+	rels := slices.SortedFunc(maps.Keys(entries), func(a, b string) int {
+		return CompareRebuildOrder(a, entries[a].Kind == layeredfs.EntryAbsent, b, entries[b].Kind == layeredfs.EntryAbsent)
+	})
+	for _, rel := range rels {
+		err := w.Apply(rel, entries[rel], func() ([]byte, error) {
+			rc, err := pl.OpenContent(layeredfs.QualifiedPath{RootID: rootID, Rel: rel})
+			if err != nil {
+				return nil, err
+			}
+			defer func() { _ = rc.Close() }()
+			return io.ReadAll(rc)
+		})
 		if err != nil {
-			return err
+			return fmt.Errorf("apply parent entry %s: %w", rel, err)
 		}
-		defer func() { _ = rc.Close() }()
-		raw, err := io.ReadAll(rc)
-		if err != nil {
-			return err
-		}
-		mode := pe.Mode.Perm()
-		if mode == 0 {
-			mode = 0o644
-		}
-		_ = os.RemoveAll(dstPath)
-		if err := os.WriteFile(dstPath, raw, mode); err != nil {
-			return err
-		}
-	default:
-	}
-	if len(pe.Xattrs) > 0 {
-		if err := writePathXattrs(dstPath, pe.Xattrs); err != nil {
-			return err
-		}
-	}
-	if pe.Kind != layeredfs.EntrySymlink && !pe.ModTime.IsZero() {
-		_ = os.Chtimes(dstPath, pe.ModTime, pe.ModTime)
 	}
 	return nil
 }
 
+// parentEntry is what the parent checkpoints have at qp. A folder they know only from its children is
+// the project's own where the project has one.
 func (s *statCapture) parentEntry(qp layeredfs.QualifiedPath) (layeredfs.ParentEntry, bool, error) {
-	var synthetic layeredfs.ParentEntry
-	var hasSynthetic bool
-	for _, parent := range s.parents {
-		pe, ok, err := parent.Lookup(qp)
-		if err != nil {
-			return layeredfs.ParentEntry{}, false, err
-		}
-		if !ok {
-			continue
-		}
-		if pe.Synthetic {
-			if !hasSynthetic {
-				synthetic, hasSynthetic = pe, true
-			}
-			continue
-		}
-		return pe, true, nil
+	pe, _, ok, err := layeredfs.LookupParents(s.parents, qp)
+	if _, inProject := s.manifest[qp]; err != nil || pe.Synthetic && inProject {
+		return layeredfs.ParentEntry{}, false, err
 	}
-	if hasSynthetic {
-		if _, inManifest := s.manifest[qp]; !inManifest {
-			return synthetic, true, nil
-		}
-	}
-	return layeredfs.ParentEntry{}, false, nil
+	return pe, ok, nil
 }
 
 func (s *statCapture) effectiveBaseKind(qp layeredfs.QualifiedPath) (layeredfs.EntryKind, error) {
@@ -322,30 +279,4 @@ func (s *statCapture) effectiveBaseKind(qp layeredfs.QualifiedPath) (layeredfs.E
 		return rec.Kind, nil
 	}
 	return layeredfs.EntryAbsent, nil
-}
-
-func (s *statCapture) seedParentCurrent(rootID string) error {
-	for _, parent := range s.parents {
-		entries, err := parentEntriesForRoot(parent, rootID)
-		if err != nil {
-			return err
-		}
-		for rel := range entries {
-			qp := layeredfs.QualifiedPath{RootID: rootID, Rel: rel}
-			if _, seen := s.current[qp]; seen {
-				continue
-			}
-			resolved, ok, err := s.parentEntry(qp)
-			if err != nil {
-				return err
-			}
-			if ok && resolved.Kind != layeredfs.EntryAbsent && !resolved.Synthetic {
-				s.current[qp] = statRecord{
-					Root: rootID, Rel: rel, Kind: resolved.Kind, Mode: uint32(resolved.Mode),
-					Size: resolved.Size, MtimeNS: resolved.ModTime.UnixNano(), LinkTarget: resolved.LinkTarget,
-				}
-			}
-		}
-	}
-	return nil
 }

@@ -344,7 +344,7 @@ func (p *preparedOperation) rehearseResult(effect gitstate.Effect, repo gitrepo.
 	if runErr != nil {
 		return runErr
 	}
-	if p.result.Status == "failed" {
+	if p.result.Status == OperationFailed {
 		return nil
 	}
 	indexAfter, err := readOperationIndex(effect, scratch, hermeticOpts(0))

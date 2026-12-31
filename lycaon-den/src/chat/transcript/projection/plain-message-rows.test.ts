@@ -1,13 +1,9 @@
-import { createEffect, createRoot, createStore, flush, snapshot } from "solid-js";
+import { createEffect, createRoot, flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import type { Message } from "../../../api/types.ts";
-import {
-  contiguousWindowRows,
-  emptyTranscriptWindow,
-  type TranscriptWindow,
-} from "../layout/transcript-window.ts";
+import { contiguousWindowRows } from "../layout/transcript-window.ts";
 import { createAppStore } from "../../../store/app-state.ts";
-import { transcriptMessageSnapshot } from "./plain-message-rows.ts";
+import { presentedTranscriptMessages } from "./plain-message-rows.ts";
 
 function message(id: string, ord: number): Message {
   return {
@@ -32,7 +28,7 @@ describe("transcript message snapshots", () => {
     flush();
     const observed = vi.fn<(rows: Message[]) => void>();
     const dispose = createRoot((dispose) => {
-      createEffect(() => transcriptMessageSnapshot(store), observed);
+      createEffect(() => presentedTranscriptMessages(store), observed);
       return dispose;
     });
     try {
@@ -65,17 +61,30 @@ describe("transcript message snapshots", () => {
     }
   });
 
-  it("unwraps the materialized contiguous window before a live-tail gap", () => {
+  it("unwraps the materialized contiguous window before a live-tail gap via the chat-view presentation path", () => {
     const first = message("first", 1);
     const second = message("second", 2);
-    const [window] = createStore<TranscriptWindow>({
-      ...emptyTranscriptWindow(),
-      pages: { "1:2": [first, second] },
-      tail: [message("tail", 100)],
-      hasTailGap: true,
+    const tail = message("tail", 100);
+    const store = createAppStore();
+    store.actions.installTranscriptBaseline("session", [tail], 100, {
+      hasMoreBefore: true,
+      bounds: { firstOrd: 1, lastOrd: 100 },
     });
-    const gappedRows = contiguousWindowRows(window);
-    const result = contiguousWindowRows(snapshot(window));
+    const applied = store.actions.loadTranscriptPage(
+      { edge: "seek", afterOrd: 0 },
+      {
+        messages: [first, second],
+        watermark: 100,
+        turn_clocks: {},
+        turn_loads: {},
+        after_cursor: "newer",
+      },
+    );
+    expect(applied).toBe(true);
+    expect(store.state.transcript.hasTailGap).toBe(true);
+
+    const gappedRows = contiguousWindowRows(store.state.transcript);
+    const result = presentedTranscriptMessages(store);
     expect(gappedRows[0]).not.toBe(first);
     expect(result).not.toBe(gappedRows);
     expect(result).toHaveLength(2);

@@ -474,3 +474,61 @@ describe("useCrossbarDataSources file symbol status and error lifecycle", () => 
     }
   });
 });
+
+describe("useCrossbarDataSources coverage note", () => {
+  afterEach(() => {
+    vi.mocked(getLycaonClient).mockReturnValue(null);
+    vi.useRealTimers();
+  });
+
+  it("says that symbol search stopped once automatic retries end, until the next search", async () => {
+    vi.useFakeTimers();
+    const search = vi.fn<LycaonClient["search"]>(async () => ({
+      hits: [],
+      status: "partial",
+      exhaustive: false,
+      total_hits: 0,
+      count_relation: "lower_bound",
+      facets_exhaustive: false,
+      issues: [{ executor: "symbol", reason: "symbol_pending" }],
+    }));
+    vi.mocked(getLycaonClient).mockReturnValue(stubClient({ search }));
+    let sources!: ReturnType<typeof useCrossbarDataSources>;
+    const dispose = createRoot((stop) => {
+      sources = useCrossbarDataSources({
+        open: () => true,
+        originProjectId: () => "proj-symbols",
+        originSessionId: () => "sess-1",
+        query: () => "ParseConfig",
+        mode: () => "symbols",
+        activeMode: () => "symbols",
+        matchPrefs: () => DEFAULT_SEARCH_MATCH_PREFS,
+      });
+      return stop;
+    });
+
+    try {
+      flush();
+      sources.scheduleSearch("ParseConfig");
+      await vi.advanceTimersByTimeAsync(350);
+      flush();
+      expect(sources.coverageNote()).toBe("Results may be incomplete. Still searching symbols…");
+
+      await vi.runAllTimersAsync();
+      flush();
+      const automatic = search.mock.calls.length;
+      expect(automatic).toBeGreaterThan(1);
+      expect(sources.coverageNote()).toBe(
+        "Results may be incomplete. Symbol search stopped after automatic retries.",
+      );
+
+      sources.scheduleSearch("ParseConfig");
+      flush();
+      expect(sources.coverageNote()).toBe("Results may be incomplete. Still searching symbols…");
+      await vi.advanceTimersByTimeAsync(350);
+      expect(search).toHaveBeenCalledTimes(automatic + 1);
+    } finally {
+      dispose();
+    }
+  });
+});

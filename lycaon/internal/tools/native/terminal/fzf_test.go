@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -149,7 +150,7 @@ func freeLoopbackPort(t *testing.T) uint16 {
 }
 
 func TestTerminalFzfListenClosesWithTerminal(t *testing.T) {
-	confine.EnableAutoConfine()
+	admissiontest.Enable(t)
 	testutil.RequireConfinement(t, confine.Available())
 	_, err := confine.StartEgressBroker(t.TempDir(), net.Listen)
 	testutil.FailErr(t, "start egress broker", err)

@@ -470,26 +470,29 @@ func TestRetainedObjectStoreGCCancellationReopens(t *testing.T) {
 			hooks := gcTestHooks{}
 			switch cancelPoint {
 			case "before_idx_stage_rename":
+				// Cancel during the preceding .pack stage hook and return nil so GC must poll
+				// ctx.Err() itself before staging .idx.
 				hooks.beforeStageRename = func(base, ext string) error {
-					if base == baseRetire && ext == ".idx" {
+					if base == baseRetire && ext == ".pack" {
 						cancel()
-						return cancelCtx.Err()
 					}
 					return nil
 				}
 			case "before_pack_retired_unlink":
-				hooks.beforeUnlinkRetired = func(base, ext string) error {
-					if base == baseRetire && ext == ".pack" {
+				// Cancel during the preceding .idx stage hook and return nil so GC must poll
+				// ctx.Err() itself before unlinking retired .pack.
+				hooks.beforeStageRename = func(base, ext string) error {
+					if base == baseRetire && ext == ".idx" {
 						cancel()
-						return cancelCtx.Err()
 					}
 					return nil
 				}
 			case "before_idx_retired_unlink":
+				// Cancel during the preceding .pack unlink hook and return nil so GC must poll
+				// ctx.Err() itself before unlinking retired .idx.
 				hooks.beforeUnlinkRetired = func(base, ext string) error {
-					if base == baseRetire && ext == ".idx" {
+					if base == baseRetire && ext == ".pack" {
 						cancel()
-						return cancelCtx.Err()
 					}
 					return nil
 				}

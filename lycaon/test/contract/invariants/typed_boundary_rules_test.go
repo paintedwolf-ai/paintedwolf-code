@@ -151,6 +151,13 @@ const RunClosed WorkflowRunStatus = "closed"
 				"func probe() row { return row{Status: $} }\n",
 			"api.WorkerBusy", "api.WorkerIdle", 5, vocabTypes,
 		}, vocabtype.Family, "worker.row.Status=busy"},
+		{argumentCase{
+			"vocab-field-producers-meet-fail-closed-consumers", "internal/worker/alias.go",
+			"package worker\nimport (\"errors\"; \"" + module + "pkg/api\")\ntype status = api.WorkerStatus\ntype row struct{ Status status }\n" +
+				"func label(r row) (string, error) { switch r.Status { case api.WorkerIdle: return \"Idle\", nil; default: return \"\", errors.New(\"unknown status\") } }\n" +
+				"func probe() row { return row{Status: $} }\n",
+			"api.WorkerBusy", "api.WorkerIdle", 6, vocabTypes,
+		}, vocabtype.Family, "worker.row.Status=busy"},
 	} {
 		t.Run(tc.rule, func(t *testing.T) {
 			t.Parallel()

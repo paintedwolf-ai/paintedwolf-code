@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -83,15 +84,34 @@ func checkPythonSurfaceDelivery(ctx context.Context, reg *DefaultRegistry, act *
 	if !active["python"] {
 		return fmt.Errorf("python was not activated by exact-name request_tools; output=%s", resJSON)
 	}
-	var payload map[string]any
+	var payload struct {
+		Loaded        []string `json:"loaded"`
+		AlreadyLoaded []string `json:"already_loaded"`
+	}
 	if err := json.Unmarshal([]byte(resJSON), &payload); err != nil {
 		return fmt.Errorf("decode request_tools response: %w", err)
 	}
-	if !strings.Contains(resJSON, `"python"`) {
-		return fmt.Errorf("request_tools response missing python: %s", resJSON)
+	if !slices.Equal(payload.Loaded, []string{"python"}) || len(payload.AlreadyLoaded) != 0 {
+		return fmt.Errorf("first request_tools response = (loaded=%v, already_loaded=%v), want loaded=[python] already_loaded=[]",
+			payload.Loaded, payload.AlreadyLoaded)
 	}
 	if remaining := DeferredToolCatalog(reg, deferredPlan, active); len(remaining) != 0 {
 		return fmt.Errorf("activated python remained in deferred catalog: %#v", remaining)
+	}
+	repeatJSON, err := reg.Run(ctx, "request_tools", map[string]any{"need": "python"}, tctx)
+	if err != nil {
+		return fmt.Errorf("repeat request_tools exact-name python: %w", err)
+	}
+	var repeatPayload struct {
+		Loaded        []string `json:"loaded"`
+		AlreadyLoaded []string `json:"already_loaded"`
+	}
+	if err := json.Unmarshal([]byte(repeatJSON), &repeatPayload); err != nil {
+		return fmt.Errorf("decode repeat request_tools response: %w", err)
+	}
+	if len(repeatPayload.Loaded) != 0 || !slices.Equal(repeatPayload.AlreadyLoaded, []string{"python"}) {
+		return fmt.Errorf("repeat request_tools response = (loaded=%v, already_loaded=%v), want loaded=[] already_loaded=[python]",
+			repeatPayload.Loaded, repeatPayload.AlreadyLoaded)
 	}
 
 	// Activated surface projection: promoted definition carries the same pack copy.

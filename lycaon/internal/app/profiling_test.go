@@ -29,7 +29,7 @@ func TestProfileServerRejectsNonLoopbackAndHostnames(t *testing.T) {
 	for _, addr := range []string{"0.0.0.0:6060", "localhost:6060", "example.com:6060"} {
 		t.Run(addr, func(t *testing.T) {
 			t.Setenv(profileAddrEnv, addr)
-			app := &ServeApp{APIToken: "profile-secret", resources: newRuntimeResources()}
+			app := &ServeApp{APIToken: "profile-secret", resources: newRuntimeResources(t.Context())}
 			t.Cleanup(func() {
 				if err := app.Close(); err != nil {
 					t.Errorf("close profile fixture: %v", err)
@@ -45,7 +45,7 @@ func TestProfileServerRejectsNonLoopbackAndHostnames(t *testing.T) {
 
 func TestProfileServerLifecycleUsesOwnedListener(t *testing.T) {
 	t.Setenv(profileAddrEnv, "127.0.0.1:0")
-	app := &ServeApp{APIToken: "profile-secret", resources: newRuntimeResources()}
+	app := &ServeApp{APIToken: "profile-secret", resources: newRuntimeResources(t.Context())}
 	if err := app.startProfileServer(t.Context()); err != nil {
 		t.Fatalf("start profile server: %v", err)
 	}

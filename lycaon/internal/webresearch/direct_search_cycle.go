@@ -22,6 +22,7 @@ func (d *Discovery) finalizeDirectSearchHits(scope string, origin searchOrigin, 
 }
 
 func (d *Discovery) finalizeDirectSearchHitsOrErr(scope string, origin searchOrigin, fr *frontier, stats *searchStats, scorer *queryScorer) ([]WebHit, error) {
+	fr.flushLateFallbacks(scorer)
 	hits := fr.finalHits()
 	if len(hits) == 0 {
 		return nil, fmt.Errorf("no live hits after verification")

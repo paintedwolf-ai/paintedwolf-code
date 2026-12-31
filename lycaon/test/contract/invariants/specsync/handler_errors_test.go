@@ -302,8 +302,17 @@ type ErrorResponse struct {
 `,
 		"lycaon/internal/helper2/leaf.go": `package helper2
 
+type labels struct{}
+
+func (labels) add(details map[string]any) { details["extra_key"] = 2 }
+
 func LeafDetails() map[string]any {
-	return map[string]any{"leaf_key": 1, "extra_key": 2}
+	details := map[string]any{"leaf_key": 1}
+	labels{}.add(details)
+	if len(details) == 0 {
+		delete(details, "leaf_key")
+	}
+	return details
 }
 `,
 		"lycaon/internal/helper1/wrap.go": `package helper1

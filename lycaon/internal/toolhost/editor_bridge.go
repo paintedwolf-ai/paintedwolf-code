@@ -3,9 +3,7 @@ package toolhost
 import (
 	"context"
 	"errors"
-	"fmt"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -104,6 +102,10 @@ func (b *editorDocumentsBridge) CaptureDraft(ctx context.Context, rootID, branch
 	if !ok {
 		return pythondocuments.EditorDraft{}, false, nil
 	}
+	return editorDraft(doc), true, nil
+}
+
+func editorDraft(doc tools.EditorDocumentText) pythondocuments.EditorDraft {
 	return pythondocuments.EditorDraft{
 		DocumentID: doc.ID,
 		Revision:   doc.Revision,
@@ -111,7 +113,23 @@ func (b *editorDocumentsBridge) CaptureDraft(ctx context.Context, rootID, branch
 		BaseSHA256: doc.BaseSHA256,
 		Dirty:      doc.Dirty,
 		Absent:     doc.Absent,
-	}, true, nil
+	}
+}
+
+func editorDraftRevision(rootID, branch string, doc tools.EditorDocumentText) pythondocuments.DocumentRevision {
+	diskSHA := doc.BaseSHA256
+	if diskSHA == "" {
+		diskSHA = pythondocuments.SHA256Hex([]byte(doc.Text))
+	}
+	return pythondocuments.DocumentRevision{
+		RootID:       rootID,
+		Branch:       branch,
+		DocumentID:   doc.ID,
+		Version:      doc.Revision,
+		DiskSHA256:   diskSHA,
+		UnsavedDraft: doc.Dirty,
+		Absent:       doc.Absent,
+	}
 }
 
 // bridge keeps a missing editor a nil interface.
@@ -220,8 +238,15 @@ func (b *editorDocumentsBridge) PublishDraft(
 						DocumentID: doc.ID,
 						RelPath:    relPath,
 					},
-					ExpectedRevision: fmt.Sprintf("doc=%s|rev=%d", base.ID(), base.Revision()),
-					ActualRevision:   strconv.FormatInt(doc.Revision, 10),
+					ExpectedRevision: pythondocuments.DocumentRevision{
+						RootID:     rootID,
+						Branch:     branch,
+						DocumentID: base.ID(),
+						Version:    base.Revision(),
+						DiskSHA256: base.DiskSHA256(),
+						Absent:     base.Absent(),
+					}.Identity(),
+					ActualRevision: editorDraftRevision(rootID, branch, doc).Identity(),
 				},
 			}
 		}

@@ -104,6 +104,10 @@ func (TealExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, 
 				*s = tealState{}
 				return true
 			}
+			// Preserve a following ']' (e.g. ]=]) for the next scan.
+			lexer.MarkEnd()
+			lexer.SetResultSymbol(tealSymLongStringChar)
+			return true
 		}
 		// Long string char (not %)
 		if lexer.Lookahead() == '%' {
@@ -190,12 +194,11 @@ func tealScanComment(lexer *gotreesitter.ExternalLexer) bool {
 		}
 		lexer.Advance(false)
 		testEqs := tealConsumeEqs(lexer)
-		if lexer.Lookahead() == ']' {
+		if testEqs == eqs && lexer.Lookahead() == ']' {
 			lexer.Advance(false)
-			if testEqs == eqs {
-				return true
-			}
-		} else if lexer.Lookahead() != 0 {
+			return true
+		}
+		if lexer.Lookahead() != 0 && lexer.Lookahead() != ']' {
 			lexer.Advance(false)
 		}
 	}

@@ -63,6 +63,7 @@ type VerdictRules struct {
 // ParseVerdictClaims decodes the stored JSON arrays for claim fields.
 func ParseVerdictClaims(def workflowdef.ReviewLoopDef, verdict map[string]string) (map[string][]VerdictClaim, error) {
 	var out map[string][]VerdictClaim
+	seen := map[string]struct{}{}
 	for field, kind := range def.VerdictSchema {
 		if field == workflowdef.VerdictDecisionKey || strings.TrimSpace(kind) != workflowdef.VerdictClaimsType {
 			continue
@@ -82,7 +83,6 @@ func ParseVerdictClaims(def workflowdef.ReviewLoopDef, verdict map[string]string
 			return nil, fmt.Errorf("%s: verdict field %q must contain exactly one JSON array",
 				policycode.SubmitVerdictInvalid, field)
 		}
-		seen := map[string]struct{}{}
 		words := def.StatusWords()
 		for i, c := range claims {
 			if strings.TrimSpace(c.Status) == "" && len(words) == 1 {

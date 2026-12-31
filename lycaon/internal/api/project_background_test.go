@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -362,8 +363,8 @@ func (env *projectBackgroundTestEnv) assertBackgroundCountsAcrossSurfaces(t *tes
 	}
 	var assessment wire.ProjectRemovalAssessment
 	testutil.FailErr(t, "decode removal-assessment", json.Unmarshal(assessRec.Body.Bytes(), &assessment))
-	if len(assessment.BackgroundProcesses) != 2 {
-		t.Fatalf("removal-assessment background_processes = %+v, want 2 live processes", assessment.BackgroundProcesses)
+	if len(assessment.BackgroundProcesses) != 2 || assessment.BackgroundProcessesState != wire.ProjectRemovalCheckStateChecked {
+		t.Fatalf("removal-assessment background_processes = %q %+v, want 2 live processes", assessment.BackgroundProcessesState, assessment.BackgroundProcesses)
 	}
 
 	// Verify cross-project active background command query returns all 3 running jobs across proj1 and proj2.
@@ -388,6 +389,31 @@ func (env *projectBackgroundTestEnv) assertBackgroundCountsAcrossSurfaces(t *tes
 	testutil.FailErr(t, "decode power settings", json.Unmarshal(powerRec.Body.Bytes(), &powerResp))
 	if len(powerResp.BackgroundProcesses) != totalRunning {
 		t.Fatalf("power settings background_processes = %+v, want %d", powerResp.BackgroundProcesses, totalRunning)
+	}
+}
+
+type unreadableRemovalRegistry struct{ project.Registry }
+
+func (unreadableRemovalRegistry) GetForRemoval(context.Context, string) (*project.Project, error) {
+	return nil, errors.New("project read failed")
+}
+
+func TestProjectRemovalAssessmentReportsUnreadRunningCommands(t *testing.T) {
+	env := newProjectBackgroundTestEnv(t)
+	p, err := env.projects.Create(t.Context(), project.CreateParams{Roots: []project.AttachRootParams{{Path: t.TempDir()}}})
+	testutil.FailErr(t, "create project", err)
+	// Only the command read fails; the extension review reads its own registry.
+	env.sessions.ProjectControl.SetProjects(unreadableRemovalRegistry{env.projects})
+
+	recorder := httptest.NewRecorder()
+	env.srv.ServeHTTP(recorder, newAuthedRequest(http.MethodGet, "/v1/projects/"+p.ID+"/removal-assessment", nil))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("removal-assessment status = %d body=%s", recorder.Code, recorder.Body.String())
+	}
+	var assessment wire.ProjectRemovalAssessment
+	testutil.FailErr(t, "decode removal-assessment", json.Unmarshal(recorder.Body.Bytes(), &assessment))
+	if assessment.BackgroundProcessesState != wire.ProjectRemovalCheckStateUnknown || assessment.AssessmentToken == "" {
+		t.Fatalf("assessment = %+v, want unknown commands beside a usable extension review", assessment)
 	}
 }
 

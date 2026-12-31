@@ -531,6 +531,37 @@ func (q *Queries) GetWorkerAttemptResultID(ctx context.Context, arg GetWorkerAtt
 	return id, err
 }
 
+const getWorkerCompletionSubject = `-- name: GetWorkerCompletionSubject :one
+SELECT CAST(COALESCE(j.parent_session_id, '') AS TEXT) AS parent_session_id,
+       CAST(COALESCE(j.child_session_id, '') AS TEXT) AS child_session_id,
+       CAST(COALESCE(j.leg_id, '') AS TEXT) AS leg_id,
+       CAST(COALESCE(j.delegation_id, '') AS TEXT) AS delegation_id,
+       CAST(COALESCE((SELECT r.ordinal FROM worker_rounds r WHERE r.job_id = j.id), 0) AS INTEGER) AS round
+FROM worker_jobs j
+WHERE j.id = ?
+`
+
+type GetWorkerCompletionSubjectRow struct {
+	ParentSessionID string `json:"parent_session_id"`
+	ChildSessionID  string `json:"child_session_id"`
+	LegID           string `json:"leg_id"`
+	DelegationID    string `json:"delegation_id"`
+	Round           int64  `json:"round"`
+}
+
+func (q *Queries) GetWorkerCompletionSubject(ctx context.Context, id string) (GetWorkerCompletionSubjectRow, error) {
+	row := q.db.QueryRowContext(ctx, getWorkerCompletionSubject, id)
+	var i GetWorkerCompletionSubjectRow
+	err := row.Scan(
+		&i.ParentSessionID,
+		&i.ChildSessionID,
+		&i.LegID,
+		&i.DelegationID,
+		&i.Round,
+	)
+	return i, err
+}
+
 const getWorkerJob = `-- name: GetWorkerJob :one
 SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegation_id, leg_id, parent_session_id, source_tool_call_id, source_args_digest, child_session_id, workflow_run_id, workflow_phase, workflow_work_id,
        execution_target, runner_id, claimed_by, claim_token, attempt, heartbeat_at, lease_expires_at,
@@ -1132,6 +1163,7 @@ const listLandedPathDeltas = `-- name: ListLandedPathDeltas :many
 SELECT changed_paths_json, deleted_paths_json
 FROM landed_changes
 WHERE delegation_id = ?1 AND canonical_path = ?2
+  AND undone_at IS NULL
 ORDER BY rowid
 `
 
@@ -1173,6 +1205,7 @@ SELECT lc.changed_paths_json, lc.deleted_paths_json
 FROM landed_changes AS lc
 JOIN worker_jobs AS wj ON wj.id = lc.worker_job_id
 WHERE wj.parent_session_id = ?1 AND lc.canonical_path = ?2
+  AND lc.undone_at IS NULL
 ORDER BY lc.rowid
 `
 
@@ -2822,6 +2855,31 @@ func (q *Queries) SuspendWorkerJobForDecision(ctx context.Context, arg SuspendWo
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const undoLandedChangesFromSessionOrd = `-- name: UndoLandedChangesFromSessionOrd :exec
+UPDATE landed_changes SET undone_at = ?1
+WHERE undone_at IS NULL AND worker_job_id IN (
+    SELECT o.job_id
+    FROM messages m
+    JOIN session_source_turns t ON t.opening_message_id = m.id
+    JOIN sessions s ON s.id = t.session_id
+    JOIN source_operations o ON o.project_id = s.project_id AND o.session_id = t.session_id AND o.turn = t.turn
+    WHERE m.session_id = ?2 AND m.ord >= ?3
+      AND o.cause = 'overlay_promote'
+)
+`
+
+type UndoLandedChangesFromSessionOrdParams struct {
+	UndoneAt  sql.NullString `json:"undone_at"`
+	SessionID string         `json:"session_id"`
+	Ord       int64          `json:"ord"`
+}
+
+// A rewind takes back the files of every landing its removed turns promoted.
+func (q *Queries) UndoLandedChangesFromSessionOrd(ctx context.Context, arg UndoLandedChangesFromSessionOrdParams) error {
+	_, err := q.db.ExecContext(ctx, undoLandedChangesFromSessionOrd, arg.UndoneAt, arg.SessionID, arg.Ord)
+	return err
 }
 
 const workerJobHasParentSession = `-- name: WorkerJobHasParentSession :one

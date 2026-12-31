@@ -144,6 +144,7 @@ def validate_selection(plan, registry):
         rows[key] = row
     affected = range(source, len(registry["generations"]) + 1)
     current = {}
+    already_withdrawn = {}
     for number in affected:
         for channel in release_channels():
             key = (number, channel)
@@ -154,6 +155,7 @@ def validate_selection(plan, registry):
                 continue
             validate_binding(registry, manifest, number)
             current[key] = manifest["version"]
+            already_withdrawn[key] = bool(manifest.get("withdrawn"))
             if key not in rows:
                 raise ValueError(f"plan omits affected feed {key}; declare halt or keep_version")
             row = rows[key]
@@ -163,18 +165,20 @@ def validate_selection(plan, registry):
     if set(rows) != set(current):
         raise ValueError("plan names a feed outside the affected generation chain")
     withdrawals = {(row["generation"], row["bad"]) for row in rows.values() if row["action"] == "withdraw"}
-    for row in rows.values():
-        if row["action"] == "keep" and (row["generation"], row["keep_version"]) in withdrawals:
+    for key, row in rows.items():
+        if row["action"] == "keep" and not already_withdrawn.get(key, False) and (row["generation"], row["keep_version"]) in withdrawals:
             raise ValueError("a withdrawn bridge cannot remain offered on the other source channel")
     from release_distribution_contract.halt_plan import classify
     distribution = classify(plan.get("distribution", distribution_plan(list(rows.values()))))
     bad_versions = set(distribution["bad_versions"])
-    for row in rows.values():
+    for key, row in rows.items():
         if row["action"] == "withdraw":
             if row["bad"] not in bad_versions:
                 raise ValueError(f"distribution bad_versions omits withdrawn feed version {row['bad']}")
             if row["last_good"] is not None and row["last_good"] in bad_versions:
                 raise ValueError(f"feed replacement {row['last_good']} cannot be in distribution bad_versions")
+        elif row["action"] == "keep" and not already_withdrawn.get(key, False) and row["keep_version"] in bad_versions:
+            raise ValueError(f"live feed {key} cannot retain globally withdrawn version {row['keep_version']}")
     return rows, distribution
 
 

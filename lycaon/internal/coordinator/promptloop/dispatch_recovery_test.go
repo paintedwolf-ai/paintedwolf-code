@@ -52,7 +52,9 @@ func TestLoopSummarizeParallelCappedInOneTurn(t *testing.T) {
 		reg := toolstest.NewRegistry()
 		var concurrent int32
 		var peak int32
+		var total int32
 		_ = reg.Register("summarize", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
+			atomic.AddInt32(&total, 1)
 			cur := atomic.AddInt32(&concurrent, 1)
 			for {
 				old := atomic.LoadInt32(&peak)
@@ -70,6 +72,10 @@ func TestLoopSummarizeParallelCappedInOneTurn(t *testing.T) {
 		client := llm.NewMockProvider(&llm.MockConfig{Responses: mockToolThenDone("survey", []llm.MockToolCall{
 			{ID: "tc1", Name: "summarize", Args: map[string]any{"task": "first", "path": "a.go"}},
 			{ID: "tc2", Name: "summarize", Args: map[string]any{"task": "second", "path": "b.go"}},
+			{ID: "tc3", Name: "summarize", Args: map[string]any{"task": "third", "path": "c.go"}},
+			{ID: "tc4", Name: "summarize", Args: map[string]any{"task": "fourth", "path": "d.go"}},
+			{ID: "tc5", Name: "summarize", Args: map[string]any{"task": "fifth", "path": "e.go"}},
+			{ID: "tc6", Name: "summarize", Args: map[string]any{"task": "sixth", "path": "f.go"}},
 		})})
 		store := storetest.New(t, testdbseed.DefaultProjectID)
 		deps := promptloop.StoreDeps(store)
@@ -89,6 +95,9 @@ func TestLoopSummarizeParallelCappedInOneTurn(t *testing.T) {
 			ProfileID: "explore_readonly",
 		})
 		testutil.FailErr(t, "loop.Run", err)
+		if got := atomic.LoadInt32(&total); got != 6 {
+			t.Fatalf("total summarizes = %d want 6", got)
+		}
 		peakConcurrent := atomic.LoadInt32(&peak)
 		if peakConcurrent < 2 {
 			t.Fatalf("peak concurrent summarizes = %d want >=2", peakConcurrent)

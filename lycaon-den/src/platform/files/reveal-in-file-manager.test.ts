@@ -50,6 +50,11 @@ describe("path jail", () => {
     ).toBe(false);
   });
 
+  it("treats a backslash as part of a name outside Windows", () => {
+    expect(normalizePathForJail("/proj/a\\..\\b", "linux")).toBe("/proj/a\\..\\b");
+    expect(pathIsUnderProjectRoots("/proj\\x", ["/proj"], "macos")).toBe(false);
+  });
+
   it("normalizes . and .. for jail comparison", () => {
     expect(normalizePathForJail("/proj/./src/../src/a", "linux")).toBe(
       "/proj/src/a",
@@ -97,6 +102,8 @@ describe("revealInFileManager", () => {
     ["macos", "/Users/me/proj/src/a.go"],
     ["windows", "C:\\Users\\me\\proj\\src\\a.go"],
     ["linux", "/Users/me/proj/src/a.go"],
+    ["macos", "/Users/me/proj/src/a\\b.go"],
+    ["linux", "/Users/me/proj/src/a\\b.go"],
   ] as const)(
     "desktop %s branch invokes Tauri after jail pass",
     async (platform, abs) => {

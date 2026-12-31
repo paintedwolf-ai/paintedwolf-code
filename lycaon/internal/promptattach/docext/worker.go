@@ -64,6 +64,9 @@ func extractInWorker(ctx context.Context, format docformat.Format, req boundedRe
 		AppendEnv: []string{
 			"GOMEMLIMIT=" + strconv.FormatInt(req.Bounds.MaxWorkerMemoryBytes, 10) + "B",
 			"GOMAXPROCS=2",
+			"TMPDIR=" + workerDir,
+			"TMP=" + workerDir,
+			"TEMP=" + workerDir,
 		},
 	})
 	if errors.Is(runErr, execpkg.ErrOutputTruncated) {

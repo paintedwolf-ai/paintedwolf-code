@@ -155,7 +155,7 @@ func (r *WarmRunner) stackWarm(ctx context.Context, budget int, mode WarmingMode
 				DurationMs: time.Since(seedStart).Milliseconds(), SkipReason: skip.detail,
 			})
 			if skip.kind != "" {
-				if skip.kind == warmSkipHourCap.kind || skip.kind == warmSkipNoModel.kind {
+				if skip.kind == warmSkipHourCap.kind {
 					seedBlocked = true
 				}
 				continue
@@ -189,11 +189,11 @@ func (r *WarmRunner) starvedRewarm(ctx context.Context, budget int) (spent int) 
 			DurationMs: time.Since(start).Milliseconds(), SkipReason: skip.detail,
 		})
 		if skip.kind != "" {
-			if skip.kind == warmSkipHourCap.kind || skip.kind == warmSkipNoModel.kind {
-				// Admission failures keep the query queued.
+			if skip.kind == warmSkipHourCap.kind {
+				// Global hour-cap admission failure keeps remaining queries queued.
 				return spent
 			}
-			// Other failures also keep it queued.
+			// Per-project no-model or other failures keep only this query queued.
 			continue
 		}
 		w.index.MarkQueryRewarmed(ctx, query.Query, query.ProjectID)

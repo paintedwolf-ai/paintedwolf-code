@@ -18,7 +18,7 @@ export async function createComposerSecretForMark(
       .createComposerSecret(sessionId, request)
       .catch(() => null);
     if (!committed) {
-      throw new MarkSecretFailure(SECRET_SPAN_COPY.markSecretMayBeActive);
+      throw new MarkSecretFailure(SECRET_SPAN_COPY.markSecretMayBeActive, { unresolvedCleanup: true });
     }
     await revokeComposerSecret(client, projectId, committed.reference);
     throw error;
@@ -32,10 +32,10 @@ export async function revokeComposerSecret(
   reference: string,
 ): Promise<void> {
   const id = managedSecretId(reference);
-  if (!id) throw new MarkSecretFailure(SECRET_SPAN_COPY.markLeftSecretActive);
+  if (!id) throw new MarkSecretFailure(SECRET_SPAN_COPY.markLeftSecretActive, { unresolvedCleanup: true });
   try {
     await client.revokeProjectManagedSecret(projectId, id);
   } catch {
-    throw new MarkSecretFailure(SECRET_SPAN_COPY.markLeftSecretActive);
+    throw new MarkSecretFailure(SECRET_SPAN_COPY.markLeftSecretActive, { unresolvedCleanup: true });
   }
 }

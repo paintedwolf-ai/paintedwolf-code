@@ -305,20 +305,26 @@ func TestAmbiguousBareInodeRestartRetiresMappingAndPreservesDraft(t *testing.T) 
 }
 
 type blockingLister struct {
-	inner   worktrees.Lister
-	calls   atomic.Int32
-	entered chan struct{}
-	release chan struct{}
-	once    sync.Once
+	inner      worktrees.Lister
+	calls      atomic.Int32
+	entered    chan struct{}
+	release    chan struct{}
+	secondDone chan struct{}
+	once       sync.Once
+	secondOnce sync.Once
 }
 
 func (b *blockingLister) ListWorktrees(ctx context.Context, toplevel string) ([]git.WorktreeEntry, error) {
 	n := b.calls.Add(1)
+	entries, err := b.inner.ListWorktrees(ctx, toplevel)
 	if n == 1 && b.entered != nil {
 		b.once.Do(func() { close(b.entered) })
 		<-b.release
 	}
-	return b.inner.ListWorktrees(ctx, toplevel)
+	if n == 2 && b.secondDone != nil {
+		b.secondOnce.Do(func() { close(b.secondDone) })
+	}
+	return entries, err
 }
 
 func TestCoalescesConcurrentConsumersAndSchedulesSingleFollowUpForUncoveredGeneration(t *testing.T) {
@@ -332,9 +338,10 @@ func TestCoalescesConcurrentConsumersAndSchedulesSingleFollowUpForUncoveredGener
 	}
 
 	lister := &blockingLister{
-		inner:   git.NewManager(),
-		entered: make(chan struct{}),
-		release: make(chan struct{}),
+		inner:      git.NewManager(),
+		entered:    make(chan struct{}),
+		release:    make(chan struct{}),
+		secondDone: make(chan struct{}),
 	}
 	inv := worktrees.New(sqlDB, worktrees.Options{Git: lister})
 
@@ -350,7 +357,8 @@ func TestCoalescesConcurrentConsumersAndSchedulesSingleFollowUpForUncoveredGener
 	}
 
 	<-lister.entered
-	// Create a sibling and fire 15 rapid duplicate change notifications while refresh 1 is running.
+	// Create a sibling after pass 1 has already captured its stale listing, then
+	// fire 15 rapid duplicate change notifications while pass 1 is still running.
 	sibling := filepath.Join(base, "mid-refresh-sibling")
 	runGitCmd(t, primary, "worktree", "add", "-q", "-b", "feat/mid", sibling)
 	for range 15 {
@@ -361,10 +369,16 @@ func TestCoalescesConcurrentConsumersAndSchedulesSingleFollowUpForUncoveredGener
 
 	for i := range 2 {
 		testutil.FailErr(t, "concurrent consumer read", errs[i])
+		if _, ok := findCheckoutByPath(results[i], sibling); ok {
+			t.Fatalf("initial pass %d unexpectedly saw sibling created after listing: %+v", i, results[i])
+		}
 	}
 	if len(results[0]) != len(results[1]) || results[0][0].ID != results[1][0].ID {
 		t.Fatalf("simultaneous consumers saw inconsistent inventories: %+v vs %+v", results[0], results[1])
 	}
+
+	// The uncovered generation must trigger its single follow-up listing without another Read.
+	testutil.AwaitClosed(t, "follow-up refresh runs without another reader", lister.secondDone)
 
 	// Read after the mid-flight notifications must already be covered by the single follow-up pass.
 	latest, err := inv.Read(t.Context(), spec)

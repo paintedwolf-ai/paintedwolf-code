@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -22,13 +23,15 @@ func (s *SQLStore) CountRunning(ctx context.Context, target api.ExecutionTarget)
 
 // ClaimNext admits the selected session before atomically taking its job.
 // A pending job whose row cannot be decoded is left out until repaired so
-// healthy jobs behind it still start; a database error ends the claim.
+// healthy jobs behind it still start, and is reported when no other job can;
+// a database error ends the claim.
 func (s *SQLStore) ClaimNext(ctx context.Context, req ClaimRequest, maxRunning int, admission TaskAdmission) (*api.WorkerTask, error) {
 	target, err := api.ResolveExecutionTarget(req.ExecutionTarget)
 	if err != nil {
 		return nil, err
 	}
 	var afterCreatedAt, afterID string
+	var refused error
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -50,6 +53,9 @@ func (s *SQLStore) ClaimNext(ctx context.Context, req ClaimRequest, maxRunning i
 			AfterID:         afterID,
 		})
 		if db.IsNoRows(err) {
+			if refused != nil {
+				return nil, refused
+			}
 			return nil, ErrNoPendingJobs
 		}
 		if err != nil {
@@ -76,6 +82,7 @@ func (s *SQLStore) ClaimNext(ctx context.Context, req ClaimRequest, maxRunning i
 		if db.IsDamaged(err) || errors.Is(err, jobstate.ErrUnreadableAssignment) {
 			s.damaged.LeaveOut(ctx, next.ID, "a pending worker job cannot be read and is left out until it is repaired",
 				"job_id", next.ID, "error", err)
+			refused = errors.Join(refused, fmt.Errorf("%w: %w", jobstate.ErrUnreadableAssignment, err))
 			afterCreatedAt, afterID = next.CreatedAt, next.ID
 			continue
 		}

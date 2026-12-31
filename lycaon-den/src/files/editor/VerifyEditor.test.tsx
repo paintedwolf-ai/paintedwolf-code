@@ -45,6 +45,9 @@ describe("VerifyEditor", () => {
     expect(updateVerifySettings).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("verify-editor-accept-detected"));
     flush();
+    // Accepting the detected candidate populates the input without saving.
+    expect((screen.getByTestId("verify-editor-command") as HTMLInputElement).value).toBe("./task check");
+    expect(updateVerifySettings).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("verify-editor-save"));
     await waitFor(() => {
       expect(updateVerifySettings).toHaveBeenCalledWith(

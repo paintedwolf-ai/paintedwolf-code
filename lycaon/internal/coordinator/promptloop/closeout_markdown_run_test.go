@@ -513,23 +513,36 @@ func TestCloseoutReferencesScopeToCurrentTurnAndCitations(t *testing.T) {
 	}
 	user := api.Message{ID: "ask", Role: api.MessageRoleUser, Content: "Review the implementation."}
 	older := api.Message{ID: "older", Role: api.MessageRoleTool, EvidenceHandles: []string{"read#1"}, ToolResult: &api.ToolResult{Outcome: api.ToolResultOutcomeCompleted, Tool: "read"}}
+	priorAssistant := api.Message{
+		ID:      "prior-asst",
+		Role:    api.MessageRoleAssistant,
+		Content: "Earlier answer [read#1:1].",
+		Grounding: &api.CitationGrounding{
+			Traced:        true,
+			CitedEvidence: []api.CitationGroundingCitedEvidence{{Handle: "read#1", Path: "deps.lock", Line: 1}},
+		},
+	}
 	latest := api.Message{ID: "newer", Role: api.MessageRoleTool, EvidenceHandles: []string{"read#2"}, ToolResult: &api.ToolResult{Outcome: api.ToolResultOutcomeCompleted, Tool: "read"}}
 	for _, tc := range []struct {
-		name, response                   string
-		lines                            int
-		fresh, reused, conceptual, force bool
+		name, response                                string
+		lines                                         int
+		priorAnswer, fresh, reused, conceptual, force bool
 	}{
 		{name: "no-tool reply after earlier read", response: "I checked the implementation."},
-		{name: "second no-tool report", response: "The original conclusion stands."},
+		{name: "second no-tool report after grounded answer", response: "The original conclusion stands.", priorAnswer: true},
 		{name: "current complete read", response: "The implementation is in [read#2:1].", lines: 151, fresh: true},
 		{name: "walkthrough fallback excludes old lockfile", response: "The walkthrough is here [read#99:1].", lines: 1145, fresh: true, force: true},
-		{name: "reuse an earlier observation", response: "The prior file is [read#1:1].", reused: true},
+		{name: "reuse an earlier observation", response: "The prior file is [read#1:1].", priorAnswer: true, reused: true},
 		{name: "conceptual", response: "A triangle has three sides.", conceptual: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			run := newMarkdownRun(t, &modelcall.Completion{Content: tc.response})
 			records := []evidence.Record{record("read#1", "deps.lock", 7)}
-			history := []api.Message{older, user}
+			history := []api.Message{older}
+			if tc.priorAnswer {
+				history = append(history, priorAssistant)
+			}
+			history = append(history, user)
 			if tc.fresh {
 				records = append(records, record("read#2", "logic.go", tc.lines))
 				history = append(history, latest)

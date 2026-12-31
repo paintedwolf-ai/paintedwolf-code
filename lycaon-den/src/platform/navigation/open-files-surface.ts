@@ -6,6 +6,7 @@ import { previewDiffBufferJobId } from "../../files/review/review-model.ts";
 import { openReviewLens } from "../../files/review/review-pane.ts";
 import { diffsPageCopy, type DiffsAddress } from "../../files/review/diffs-address.ts";
 import { resolvedLensView } from "../../files/tree/scope-resolution.ts";
+import { slashPath } from "../files/reveal-in-file-manager.ts";
 
 type OpenFilesStageRequest = {
   kind: "stage";
@@ -110,7 +111,7 @@ export function applyOpenFilesSurfaceRequest(
   }
   if (req.kind === "historical-diff") {
     const root = roots.find((candidate) => candidate.id === req.rootId);
-    const rootLabel = root?.label ?? root?.path.split(/[\\/]/).filter(Boolean).pop() ?? "";
+    const rootLabel = root?.label ?? (root && slashPath(root.path).split("/").filter(Boolean).pop()) ?? "";
     openFilesBuffer(projectId, {
       intent: "transient",
       rootId: req.rootId,
@@ -131,7 +132,7 @@ export function applyOpenFilesSurfaceRequest(
   );
   const rootId = "error" in resolved ? req.rootId : resolved.rootId;
   const root = roots.find((candidate) => candidate.id === rootId);
-  const rootLabel = root?.label ?? root?.path.split(/[\\/]/).filter(Boolean).pop() ?? "";
+  const rootLabel = root?.label ?? (root && slashPath(root.path).split("/").filter(Boolean).pop()) ?? "";
   const path = root && !("error" in resolved)
     ? relativeUnderRoot(resolved.absolutePath, root.path) ?? req.path
     : req.path;

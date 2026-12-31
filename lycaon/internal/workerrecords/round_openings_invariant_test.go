@@ -108,13 +108,13 @@ func TestRoundFrameMatchesExactRoundOpeningsAcrossRestartAndAllStartedBy(t *test
 }
 
 // Invariants I6 and I15 (store level): over generated histories of sends,
-// opening bounds with overflow, rounds canceled before any request is
+// opening bounds with overflow, blocks, rounds canceled before any request is
 // answered, and rounds that deliver on their first request:
-//   - every instruction is either read or outstanding (I6);
+//   - every non-blocked instruction is either read or outstanding (I6);
 //   - every instruction opens at most one round that answered a request (I6);
 //   - every delivered round shows its whole opening set (I15);
 //   - a backlog of N fittable instructions drains in at most N delivered rounds (I15);
-//   - oversized instructions never open a round (I15).
+//   - blocked or oversized instructions never open a round (I15).
 func TestGeneratedInstructionOpeningAndBacklogDrainInvariants(t *testing.T) {
 	f := newFixture(t)
 	w, child := f.workerWithRound(t, "beta", "child-1", "job-1")
@@ -123,6 +123,7 @@ func TestGeneratedInstructionOpeningAndBacklogDrainInvariants(t *testing.T) {
 	rng := rand.New(rand.NewPCG(20261221, 9001))
 	var (
 		allSent             []int64
+		blockedSeqs         = map[int64]bool{}
 		answeredOpeningSeen = map[int64]int{}
 		nextJobNum          = 2
 		roundActive         = true
@@ -149,13 +150,20 @@ func TestGeneratedInstructionOpeningAndBacklogDrainInvariants(t *testing.T) {
 		roundActive = true
 	}
 
-	// Send an initial burst that overflows MaxFrameInstructionBytes (> 16 KiB).
+	// Send an initial burst that overflows MaxFrameInstructionBytes (> 16 KiB)
+	// plus one blocked instruction.
 	for i := range 6 {
 		body := strings.Repeat(fmt.Sprintf("%d", i), 4000) // 4000 bytes each -> 4 fit in 16 KiB
 		m, err := f.store.AppendMessage(t.Context(), f.coord, nextOp("burst"), w.WorkerID, workerrecords.MessageSpec{Body: body})
 		testutil.FailErr(t, "append burst", err)
 		allSent = append(allSent, m.Seq)
 	}
+	blk, err := f.store.AppendMessage(t.Context(), f.coord, nextOp("blk"), w.WorkerID, workerrecords.MessageSpec{Body: "screened body"})
+	testutil.FailErr(t, "append blocked", err)
+	_, err = f.store.Messages.RecordOutcomes(t.Context(), child, workerrecords.MessageOutcomes{Screened: []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: blk.Seq}}}, "")
+	testutil.FailErr(t, "record block", err)
+	allSent = append(allSent, blk.Seq)
+	blockedSeqs[blk.Seq] = true
 
 	// Run 20 generated rounds with random cancels (no answered request) and
 	// deliveries on first request (opening set shown, overflow left for later).
@@ -175,6 +183,11 @@ func TestGeneratedInstructionOpeningAndBacklogDrainInvariants(t *testing.T) {
 		if !ok {
 			t.Fatalf("step %d: missing active frame", step)
 		}
+		for _, inst := range frame.Instructions {
+			if blockedSeqs[inst.Seq] {
+				t.Fatalf("step %d: unshowable seq %d appeared in round %d opening", step, inst.Seq, frame.Ordinal)
+			}
+		}
 
 		// 1 in 3 rounds is canceled before any request is answered.
 		if rng.IntN(3) == 0 {
@@ -190,13 +203,13 @@ func TestGeneratedInstructionOpeningAndBacklogDrainInvariants(t *testing.T) {
 				}
 				refs = append(refs, workerrecords.MessageRef{WorkerID: w.WorkerID, Seq: inst.Seq})
 			}
-			_, err := f.store.Messages.RecordReads(t.Context(), child, refs, workerrecords.ReadSourcePresented, fmt.Sprintf("resp-%d", step))
+			_, err := f.store.Messages.RecordOutcomes(t.Context(), child, workerrecords.MessageOutcomes{Presented: refs}, fmt.Sprintf("resp-%d", step))
 			testutil.FailErr(t, "record opening reads", err)
 			f.settle(t, currentJob, "")
 			roundActive = false
 		}
 
-		// Verify I6 after every round: every instruction is read or outstanding.
+		// Verify I6 after every round: every non-blocked instruction is read or outstanding.
 		reads, err := f.store.Messages.Reads(t.Context(), child, w.WorkerID, child.SessionID)
 		testutil.FailErr(t, "reads", err)
 		out, err := f.store.Messages.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{
@@ -208,6 +221,12 @@ func TestGeneratedInstructionOpeningAndBacklogDrainInvariants(t *testing.T) {
 			outSet[m.Seq] = true
 		}
 		for _, seq := range allSent {
+			if blockedSeqs[seq] {
+				if outSet[seq] {
+					t.Fatalf("blocked seq %d reported outstanding", seq)
+				}
+				continue
+			}
 			_, isRead := reads[seq]
 			if !isRead && !outSet[seq] {
 				t.Fatalf("I6 violated: seq %d is neither read nor outstanding", seq)
@@ -239,7 +258,7 @@ func TestGeneratedInstructionOpeningAndBacklogDrainInvariants(t *testing.T) {
 			}
 			refs = append(refs, workerrecords.MessageRef{WorkerID: w.WorkerID, Seq: inst.Seq})
 		}
-		_, err = f.store.Messages.RecordReads(t.Context(), child, refs, workerrecords.ReadSourcePresented, fmt.Sprintf("drain-%d", rounds))
+		_, err = f.store.Messages.RecordOutcomes(t.Context(), child, workerrecords.MessageOutcomes{Presented: refs}, fmt.Sprintf("drain-%d", rounds))
 		testutil.FailErr(t, "drain reads", err)
 		f.settle(t, currentJob, "")
 		roundActive = false

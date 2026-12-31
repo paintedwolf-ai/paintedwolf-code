@@ -55,16 +55,32 @@ func TestLayoutRequiresExplicitReceiptAndExactManifest(t *testing.T) {
 	executable := nixFixture(t, filepath.Join(t.TempDir(), "custom-store", "output"), []byte("image"))
 	root := filepath.Dir(filepath.Dir(executable))
 	testutil.FailErr(t, "make receipt replaceable", os.Chmod(filepath.Join(root, "nix-layout.json"), 0o600))
-	for _, receipt := range []string{
-		`{"format_version":1,"output":"relative","nix_store":"/tools/nix-store"}`,
-		`{"format_version":2,"output":"/wrong","nix_store":"/tools/nix-store"}`,
-		`{"format_version":1,"output":"/wrong","nix_store":"/tools/nix-store","trusted":true}`,
-		`{"format_version":1,"output":"/wrong","nix_store":"/tools/nix-store"}{}`,
-		strings.Repeat(" ", 16385),
-	} {
+	raw, err := os.ReadFile(filepath.Join(root, "nix-layout.json"))
+	testutil.FailErr(t, "read receipt", err)
+	valid := string(raw)
+	read := func(receipt string) (*Layout, error) {
 		testutil.FailErr(t, "replace receipt", os.WriteFile(filepath.Join(root, "nix-layout.json"), []byte(receipt), 0o600))
-		if _, err := readLayout(executable, bytes.NewReader([]byte("image"))); err == nil {
-			t.Fatal("invalid present receipt became developer fallback")
+		return readLayout(executable, bytes.NewReader([]byte("image")))
+	}
+	padded := valid + strings.Repeat(" ", 16384-len(valid))
+	if layout, err := read(padded); err != nil || layout == nil || layout.Root != root {
+		t.Fatalf("receipt at the size limit = %+v, %v", layout, err)
+	}
+	const foreign = "does not describe the running executable"
+	for _, tc := range []struct{ old, changed, want string }{
+		{`"output":"`, `"output":"relative`, foreign},
+		{`"output":"`, `"output":"/other`, foreign},
+		{`"format_version":1`, `"format_version":2`, foreign},
+		{`"format_version":1`, `"format_version":1,"trusted":true`, "unknown field"},
+		{valid, valid + "{}", "trailing data"},
+		{valid, padded + " ", "too large"},
+	} {
+		changed := strings.Replace(valid, tc.old, tc.changed, 1)
+		if changed == valid {
+			t.Fatalf("receipt %s has no %s", valid, tc.old)
+		}
+		if _, err := read(changed); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("receipt with %s = %v, want %q", tc.changed, err, tc.want)
 		}
 	}
 	testutil.FailErr(t, "remove receipt", os.Remove(filepath.Join(root, "nix-layout.json")))

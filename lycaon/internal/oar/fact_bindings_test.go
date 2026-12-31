@@ -692,7 +692,7 @@ func TestReviewFactFixtureAdapterAndCapturedDeclaration(t *testing.T) {
 
 	t.Run("fixture_adapter_validates_type_and_anchor_context", func(t *testing.T) {
 		// Valid fixture at tool.rejected fires the compiled rule.
-		gcValid := factsToContext(map[string]any{
+		gcValid, _ := factsToContext(map[string]any{
 			"anchor":        AnchorToolRejected,
 			"review_reason": "authoritative_reason",
 		})
@@ -705,7 +705,7 @@ func TestReviewFactFixtureAdapterAndCapturedDeclaration(t *testing.T) {
 		}
 
 		// Bad type in fixture is rejected by typed binding validation.
-		gcBadType := factsToContext(map[string]any{
+		gcBadType, _ := factsToContext(map[string]any{
 			"anchor":         AnchorToolRejected,
 			"review_attempt": "not-an-int",
 		})
@@ -714,7 +714,7 @@ func TestReviewFactFixtureAdapterAndCapturedDeclaration(t *testing.T) {
 		}
 
 		// Inapplicable anchor in fixture is rejected by typed binding validation.
-		gcBadAnchor := factsToContext(map[string]any{
+		gcBadAnchor, _ := factsToContext(map[string]any{
 			"anchor":        AnchorToolPreInvoke,
 			"review_reason": "authoritative_reason",
 		})

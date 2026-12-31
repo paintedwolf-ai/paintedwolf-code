@@ -71,9 +71,10 @@ func TestSharedDirectoryRemoval(t *testing.T) {
 			t.Parallel()
 			res := invariants.Evaluate(invariantstest.Fixture(t, tc.files), tc.rule)
 			invariantstest.Expect(t, res, tc.want, 1)
-			if name == "seeded value use of os.Remove" {
+			switch name {
+			case "seeded value use of os.Remove":
 				invariantstest.ExpectSite(t, res.Violations, "lycaon/internal/blobstore/blobstore.go", 10, 49, invariants.ID{Call: "calls_to", Finding: "value_use", Key: "internal/blobstore/blobstore.go:Store.releaseStage"})
-			} else if name == "seeded violation releaseStage removes listed dir" {
+			case "seeded violation releaseStage removes listed dir":
 				invariantstest.ExpectSite(t, res.Violations, "lycaon/internal/blobstore/blobstore.go", 10, 71, invariants.ID{Call: "check", Finding: "violation", Key: "internal/blobstore/blobstore.go:Store.releaseStage"})
 			}
 		})

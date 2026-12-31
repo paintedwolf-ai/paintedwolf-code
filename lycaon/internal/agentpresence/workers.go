@@ -13,6 +13,8 @@ import (
 type Drafts interface {
 	// ReadyFiles returns each changed file with its changed lines in the current primary text.
 	ReadyFiles(ctx context.Context, jobID string) ([]DraftFile, error)
+	// RootBranch names the checkout of a root that the chat's workers land in.
+	RootBranch(ctx context.Context, chat ChatRef, rootID string) (string, error)
 }
 
 // SetDrafts installs the worker draft reader once workers exist.
@@ -56,7 +58,10 @@ func (t *Tracker) WorkerReleased(ctx context.Context, sessionID string, targets 
 				if d.WorkerID != ref.JobID || d.State != api.AgentWorkerDraftStateReserved {
 					return false
 				}
-				return len(targets) == 0 || slices.Contains(targets, Target{RootID: d.RootID, Path: d.Path})
+				// A reservation names no checkout: the draft's was filled in when it was recorded.
+				return len(targets) == 0 || slices.ContainsFunc(targets, func(target Target) bool {
+					return target.RootID == d.RootID && target.Path == d.Path
+				})
 			})
 			return len(c.drafts) != before
 		})
@@ -97,14 +102,9 @@ func (t *Tracker) workerEvent(ctx context.Context, ev api.WorkerEvent) {
 	}
 	switch ev.MergeStatus {
 	case api.WorkerMergeStatusPending:
-		if !ev.Status.IsTerminal() || t.drafts == nil {
-			return
+		if ev.Status.IsTerminal() {
+			t.completeDrafts(ctx, chat, job)
 		}
-		files, err := t.drafts.ReadyFiles(ctx, job)
-		if err != nil {
-			return
-		}
-		t.workerReady(ctx, chat, job, files)
 	case api.WorkerMergeStatusApplying, api.WorkerMergeStatusRebasing:
 		t.workerLanding(ctx, chat, job)
 	case api.WorkerMergeStatusMerged, api.WorkerMergeStatusRejected, api.WorkerMergeStatusAborted, api.WorkerMergeStatusOrphaned:
@@ -156,15 +156,37 @@ func (t *Tracker) RestoreReadyDrafts(ctx context.Context, jobs []ReadyJob) {
 	}
 	ctx = context.WithoutCancel(ctx)
 	t.enqueue(func() {
-		if t.drafts == nil {
+		for _, job := range jobs {
+			t.completeDrafts(ctx, job.ChatSessionID, job.JobID)
+		}
+	})
+}
+
+func (t *Tracker) completeDrafts(ctx context.Context, chat, job string) {
+	if t.drafts != nil {
+		if files, err := t.drafts.ReadyFiles(ctx, job); err == nil {
+			t.workerReady(ctx, chat, job, files)
 			return
 		}
-		for _, job := range jobs {
-			files, err := t.drafts.ReadyFiles(ctx, job.JobID)
-			if err != nil {
-				continue
+	}
+	// Completion is known even when the changed files and their line marks are not.
+	ref, ok := t.chat(ctx, chat)
+	if !ok || job == "" {
+		return
+	}
+	t.mutate(ctx, ref, func(c *chatPresence) bool {
+		changed := false
+		for i, draft := range c.drafts {
+			if draft.WorkerID == job {
+				c.drafts[i] = api.AgentWorkerDraft{
+					WorkerID: job, RootID: draft.RootID, Path: draft.Path, BranchID: draft.BranchID,
+					State: api.AgentWorkerDraftStateReady, Extent: api.AgentPresenceExtentWholeFile,
+					Ranges:     []api.AgentTextRange{},
+					DocumentID: "", Epoch: 0, Insertions: nil, Deletions: nil,
+				}
+				changed = true
 			}
-			t.workerReady(ctx, job.ChatSessionID, job.JobID, files)
 		}
+		return changed
 	})
 }

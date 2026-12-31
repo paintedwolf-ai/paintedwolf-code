@@ -26,6 +26,7 @@ const (
 	WorkerResultAccounted   WorkerResultDisposition = "accounted"
 	WorkerResultOpen        WorkerResultDisposition = "open"
 	WorkerResultLanded      WorkerResultDisposition = "landed"
+	WorkerResultUndone      WorkerResultDisposition = "undone"
 	WorkerResultRejected    WorkerResultDisposition = "rejected"
 	WorkerResultShelved     WorkerResultDisposition = "shelved"
 )
@@ -44,8 +45,16 @@ const (
 type WorkerMessageReadState string
 
 const (
-	WorkerMessageReadStateRead   WorkerMessageReadState = "read"
-	WorkerMessageReadStateUnread WorkerMessageReadState = "unread"
+	WorkerMessageReadStateRead    WorkerMessageReadState = "read"
+	WorkerMessageReadStateUnread  WorkerMessageReadState = "unread"
+	WorkerMessageReadStateBlocked WorkerMessageReadState = "blocked"
+)
+
+// WorkerMessageBlockReason describes why a message could not be shown whole to its recipient.
+type WorkerMessageBlockReason string
+
+const (
+	WorkerMessageBlockReasonScreened WorkerMessageBlockReason = "screened"
 )
 
 // WorkerReplyState describes the lifecycle state of a message's reply request.

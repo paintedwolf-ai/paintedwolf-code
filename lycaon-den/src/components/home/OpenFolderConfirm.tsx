@@ -8,6 +8,7 @@ import { hasInstallableExtensionSuggestions } from "../../settings/extensions/ex
 import { DenButton } from "../primitives/DenButton.tsx";
 import { Scrollport } from "../primitives/Scrollport.tsx";
 import { ExtensionSuggestionsBlock } from "./ExtensionSuggestionsBlock.tsx";
+import { slashPath } from "../../platform/files/reveal-in-file-manager.ts";
 
 export type OpenFolderChoice = {
   installIds: string[];
@@ -231,6 +232,6 @@ function projectChoiceSummary(project: FolderDetectProject, fallbackPath: string
 }
 
 function folderName(path: string): string {
-  const parts = path.replace(/[/\\]+$/, "").split(/[/\\]/);
+  const parts = slashPath(path).replace(/\/+$/, "").split("/");
   return parts[parts.length - 1] || path;
 }

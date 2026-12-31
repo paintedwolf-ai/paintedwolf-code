@@ -281,6 +281,10 @@ func TestBrief_IsOnePageWithoutIdentifiers(t *testing.T) {
 // A report with acceptance defects is incomplete even when gaps are empty.
 func TestBrief_NotAcceptedReportIsIncomplete(t *testing.T) {
 	in := briefInput()
+	in.Gaps = nil
+	if got := in.Completeness(); got != CompletenessComplete {
+		t.Fatalf("baseline without gaps = %q, want %q", got, CompletenessComplete)
+	}
 	in.Defects = []ReportDefect{{Code: "inventory_unaccounted", Reason: "unaccounted"}}
 	if got := in.Completeness(); got != CompletenessIncomplete {
 		t.Fatalf("in.Completeness() = %q, want %q", got, CompletenessIncomplete)

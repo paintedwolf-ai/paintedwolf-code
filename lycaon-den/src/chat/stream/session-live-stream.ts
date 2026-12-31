@@ -62,6 +62,8 @@ export async function followSessionLiveStream(opts: {
   appStore: AppStore;
   target: PaintedLiveTarget;
   signal: AbortSignal;
+  /** Called once bytes arrive on the stream so callers can reset retry backoff. */
+  onReceive?: () => void;
 }): Promise<void> {
   const { client, appStore, target, signal } = opts;
   const sessionId = target.sessionId.trim();
@@ -101,6 +103,7 @@ export async function followSessionLiveStream(opts: {
     while (!signal.aborted) {
       const { done, value } = await reader.read();
       if (done) break;
+      if (value && value.byteLength > 0) opts.onReceive?.();
       buffer += decoder.decode(value, { stream: true });
       const parsed = parseSSEBuffer(buffer);
       buffer = parsed.rest;

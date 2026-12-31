@@ -50,7 +50,7 @@ func newChunkRunner(t *testing.T, engine *chunkRecorder, chunk int) (*Runner, *a
 	runner := NewRunner(store, reg, nil, scancfg.DefaultRunnerConfig(), nil)
 	runner.ChunkFiles = chunk
 	runner.DataDir = t.TempDir()
-	job := &api.CodeScan{ID: "scan-1", CanonicalPath: t.TempDir(), ScannerID: engine.ID(), Categories: engine.Categories(), ClaimToken: "token", Status: api.CodeScanStatusRunning}
+	job := &api.CodeScan{ID: "scan-1", CanonicalPath: t.TempDir(), ScannerID: engine.ID(), Categories: engine.Categories(), ScanClaim: api.ScanClaim{ClaimToken: "token"}, Status: api.CodeScanStatusRunning}
 	testutil.FailErr(t, "insert scan", store.Runs.Insert(t.Context(), *job, nil, ""))
 	return runner, job
 }
@@ -184,7 +184,7 @@ func TestReconcileSpillsCleansInterruptedChunkWriterAndPreservesActiveScan(t *te
 			CanonicalPath: projectDir,
 			ScannerID:     engine.ID(),
 			Categories:    engine.Categories(),
-			ClaimToken:    "token-" + id,
+			ScanClaim:     api.ScanClaim{ClaimToken: "token-" + id},
 			Status:        api.CodeScanStatusRunning,
 		}
 		testutil.FailErr(t, "insert "+id, store.Runs.Insert(ctx, *job, nil, ""))

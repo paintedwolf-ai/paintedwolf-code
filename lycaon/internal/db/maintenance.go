@@ -67,14 +67,14 @@ func drainMaintenance(ctx context.Context, sqlDB *Store, cfg RetentionConfig, tu
 			}
 			sqlDB.maintenanceState.noteCheckpoint(result, time.Since(passDone))
 		}
-		if report.TotalDeleted() == 0 && !report.IncrementalVacuumed {
+		if !report.HasRowProgress() && !report.IncrementalVacuumed {
 			sqlDB.maintenanceState.add(func(c *maintenanceCounters) { c.drainsDone++ })
 			return nil
 		}
 		if report.TotalDeleted() > 0 {
 			slog.InfoContext(ctx, "store maintenance batch complete", "deleted", report.TotalDeleted())
 		}
-		rowsDue = report.TotalDeleted() > 0
+		rowsDue = report.HasRowProgress()
 		select {
 		case <-sqlDB.maintenanceSignals():
 			sqlDB.maintenanceState.add(func(c *maintenanceCounters) { c.wakes++ })

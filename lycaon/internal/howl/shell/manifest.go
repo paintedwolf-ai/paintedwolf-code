@@ -8,9 +8,13 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 )
+
+// maxObjects bounds the tables, views and indexes one database may hold.
+const maxObjects = 256
 
 func quote(name string) string { return "\"" + strings.ReplaceAll(name, "\"", "\"\"") + "\"" }
 
@@ -161,8 +165,8 @@ func (s *workspaceStore) validateSchema(ctx context.Context, alias string) error
 			return fail(Recovery, "invalid workspace declaration")
 		}
 		users[name] = kind
-		if len(users) > 256 {
-			return fail(BudgetExceeded, "workspace object quota exceeded")
+		if len(users) > maxObjects {
+			return reached(hardening.BoundObjects, maxObjects)
 		}
 	}
 	if err := rows.Err(); err != nil {

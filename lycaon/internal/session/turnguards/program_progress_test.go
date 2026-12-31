@@ -35,6 +35,13 @@ func TestProgramProgressUsesLiveRootStoreAndWorkerFacts(t *testing.T) {
 	if state.Missing || state.OpenSteps != 0 || state.WorkerChild {
 		t.Fatalf("stale or invented session facts: %+v", state)
 	}
+	// Re-reading the child must reflect the live parent rows (0 open) even though
+	// the child's own store still holds an open row.
+	childState, err := svc.ProgramProgressState(t.Context(), "child")
+	testutil.FailErr(t, "re-read child root facts", err)
+	if childState.SessionID != "child" || childState.RootSessionID != "parent" || childState.Missing || childState.OpenSteps != 0 || !childState.WorkerChild {
+		t.Fatalf("child did not read live parent rows: %+v", childState)
+	}
 }
 
 func TestProgramProgressRejectsMissingIdentityAndCancellation(t *testing.T) {

@@ -116,9 +116,15 @@ webE2e.describe("Crossbar", () => {
 
   webE2e("go-to lane: idle lists recent chats; typing matches the project", async ({
     page,
+    request,
   }) => {
     test.setTimeout(120_000);
-    await bootstrapChatSession(page);
+    const activeProject = await bootstrapChatSession(page, request);
+    const targetProject = await apiFindHarnessProject(request);
+    expect(targetProject.id).not.toBe(activeProject.id);
+    await expect(
+      page.locator(`[data-testid="focused-project-nav"][data-project-id="${activeProject.id}"]`),
+    ).toBeVisible();
 
     // Open settings first so selecting the project proves navigation actually leaves settings.
     await page
@@ -133,8 +139,8 @@ webE2e.describe("Crossbar", () => {
     await expect(chat).toBeVisible();
     await expect(chat).toHaveAttribute("data-goto-kind", "session");
 
-    // Typing the project name surfaces a project go-to row.
-    await page.getByTestId("crossbar-input").fill("Harness");
+    // Typing the distinct project name surfaces its project go-to row and navigates there.
+    await page.getByTestId("crossbar-input").fill(targetProject.name ?? "Harness");
     const project = page.locator(
       '[data-testid="crossbar-goto"][data-goto-kind="project"]',
     );
@@ -142,7 +148,12 @@ webE2e.describe("Crossbar", () => {
     await project.click();
     await expect(page.getByTestId("crossbar")).toHaveCount(0);
     await expect(page.getByTestId("settings-view")).toBeHidden({ timeout: 15_000 });
-    await expect(page.getByTestId("shell")).toBeVisible();
+    await expect(
+      page.locator(`[data-testid="focused-project-nav"][data-project-id="${targetProject.id}"]`),
+    ).toBeVisible({ timeout: 15_000 });
+    await expect(
+      page.locator(`[data-testid="focused-project-nav"][data-project-id="${activeProject.id}"]`),
+    ).toHaveCount(0);
   });
 
   webE2e("filename query surfaces a File row that opens the file", async ({

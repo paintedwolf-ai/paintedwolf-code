@@ -79,6 +79,7 @@ func fixture(t *testing.T) {
         accepted = [
             'testutil.FailErr(t, "run", err)',
             't.Fatalf("run: %v", err)',
+            't.Fatal(err, "context")',
             "log.Fatal(err)",
             "// t.Fatal(err) is refused.",
             'msg := "t.Fatal(err)"',
@@ -93,6 +94,29 @@ func fixture(t *testing.T) {
             fixture.parent.mkdir(parents=True)
             fixture.write_text("package corpus\n\nfunc fixture() {\n\tt.Fatal(err)\n}\n")
             self.assertEqual(self.check(root), 0)
+
+    def test_multiline_raw_string_is_not_rewritten_or_flagged_and_multiarg_fatal_is_accepted(self):
+        source = (
+            "package worker\n\n"
+            "func fixture(t *testing.T) {\n"
+            "\t_ = `\n"
+            "\terr := os.WriteFile(\"x\", nil, 0o600)\n"
+            "\tif err != nil {\n"
+            "\t\tt.Fatal(err)\n"
+            "\t}\n"
+            "`\n"
+            '\tt.Fatal(err, "context")\n'
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "lycaon/internal/worker/example_test.go"
+            path.parent.mkdir(parents=True)
+            path.write_text(source)
+            self.assertEqual(self.check(root), 0)
+            self.assertEqual(rewrite.rewrite_file(path, root), 0)
+            self.assertEqual(path.read_text(), source)
+            self.assertEqual(rewrite.bare_failures(source), [])
 
     def test_bare_failures_ignore_block_comments_escaped_strings_and_runes_while_keeping_line_numbers(self):
         source = (
@@ -143,6 +167,36 @@ func fixture(t *testing.T) {
                 self.assertEqual(count, 1)
                 self.assertIn(labeled, result)
                 self.assertEqual(rewrite.bare_failures(result), [])
+
+    def test_rewrite_keeps_comments(self):
+        sources = {
+            "folded check": (
+                "\terr := os.WriteFile(path, nil, 0o600)\n\tif err != nil {\n\t\tt.Fatal(err) // disk full\n\t}\n",
+                '\terr := os.WriteFile(path, nil, 0o600)\n\ttestutil.FailErr(t, "write file", err) // disk full\n',
+            ),
+            "comments on the check's own lines": (
+                "\terr := os.WriteFile(path, nil, 0o600)\n\tif err != nil { // first\n\t\tt.Fatal(err)\n\t} // last\n",
+                "\terr := os.WriteFile(path, nil, 0o600)\n\tif err != nil { // first\n"
+                '\t\ttestutil.FailErr(t, "write file", err)\n\t} // last\n',
+            ),
+            "check with its own initializer": (
+                "\tif err := queue.Append(ctx); err != nil {\n\t\tt.Fatal(err) /* closed */\n\t}\n",
+                "\tif err := queue.Append(ctx); err != nil {\n"
+                '\t\ttestutil.FailErr(t, "queue.Append failed", err) /* closed */\n\t}\n',
+            ),
+            "else-if on one line": (
+                '\t} else if !missing(err, "a b") { t.Fatal(err) } // stat\n',
+                '\t} else if !missing(err, "a b") {\n\t\ttestutil.FailErr(t, "unexpected stat error", err)\n\t} // stat\n',
+            ),
+            "another receiver": (
+                "\tif err := queue.Append(ctx); err != nil {\n\t\tb.Fatal(err) // closed\n\t}\n",
+                "\tif err := queue.Append(ctx); err != nil {\n"
+                '\t\ttestutil.FailErr(b, "queue.Append failed", err) // closed\n\t}\n',
+            ),
+        }
+        for name, (source, want) in sources.items():
+            with self.subTest(form=name):
+                self.assertEqual(rewrite.transform(source, "testutil.FailErr"), (want, 1))
 
     def test_rewrite_leaves_a_failure_that_is_not_a_plain_err_check(self):
         sources = {

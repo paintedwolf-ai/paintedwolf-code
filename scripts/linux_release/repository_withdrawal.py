@@ -18,6 +18,7 @@ if _SCRIPTS_DIR not in sys.path:
 
 from ci_policy.download import download_file, fetch_bytes
 
+from release_distribution import DamagedStorageRecord
 from scripts.release_semver import release_channels, parse
 
 from . import pacman_validation, repository_validation
@@ -27,8 +28,9 @@ from .r2_objects import current, public_bytes, public_optional_bytes, put
 from .release_repositories import STORAGE_PREFIX, withdrawal_key, publication_configuration, repository_publishers, retain_generation
 from release_distribution_contract.platforms import LEGACY_PLATFORMS, ORIGIN, load_platforms, supported_platforms
 from .support_matrix import package_families
-from .repository_objects import ACTIVATION_STATES, activation_plan, encoded, marker as activation_marker_record
-from .repository_operations import version_marker
+from .repository_objects import (activation_plan, client_configuration_path, encoded,
+                                 marker as activation_marker_record, validate_pending_marker)
+from .repository_operations import transition as repository_transition, version_marker
 from .repository_transaction import publish as publish_native_tree
 from .signing import CATALOG
 
@@ -117,9 +119,45 @@ def _pending_withdrawal(selected, family, channel, architecture, active,
             "receipt": receipt, "resign": False}
 
 
-def _active_pending_publish(plan, active, storage_prefix, base_url) -> bool:
-    if (not isinstance(plan, dict) or type(plan.get("format_version")) is not int
-            or active.get("operation") not in ("publish", "recover", "rotate")):
+class StaleWithdrawalPlan(ValueError):
+    """Origin state changed after prepare; the operator must run prepare again."""
+
+
+def _read_pending_record(read, record_key: str, directory: Path):
+    try:
+        return read(record_key, directory)
+    except (json.JSONDecodeError, DamagedStorageRecord) as error:
+        raise ValueError(
+            f"damaged pending activation record {record_key}: {error}; "
+            f"inspect {record_key} against current.json and repair it before retrying the halt"
+        ) from error
+    except ValueError as error:
+        raise ValueError(
+            f"could not read pending activation record {record_key}: {error}; retry the halt"
+        ) from error
+
+
+def _validate_pending_record(pending, storage_prefix, base_url, record_key: str):
+    try:
+        return validate_pending_marker(pending, storage_prefix, base_url)
+    except ValueError as error:
+        plan = pending.get("plan") if isinstance(pending, dict) else None
+        if (isinstance(plan, dict)
+                and (plan.get("storage_prefix") != storage_prefix or plan.get("base_url") != base_url)):
+            raise ValueError(
+                f"pending activation record {record_key} belongs to another origin ({error}); "
+                f"verify the target storage prefix and base URL before retrying the halt"
+            ) from error
+        raise ValueError(
+            f"damaged pending activation record {record_key}: {error}; "
+            f"inspect {record_key} against current.json and repair it before retrying the halt"
+        ) from error
+
+
+def _active_pending_publish(pending, active, storage_prefix, base_url, record_key: str | None = None) -> bool:
+    plan = (_validate_pending_record(pending, storage_prefix, base_url, record_key)
+            if record_key is not None else validate_pending_marker(pending, storage_prefix, base_url))
+    if pending["state"] != "pending" or active.get("operation") not in ("publish", "recover", "rotate"):
         return False
     # A retry can name the already active generation instead of its predecessor.
     expected = plan.get("expected")
@@ -127,25 +165,22 @@ def _active_pending_publish(plan, active, storage_prefix, base_url) -> bool:
             and plan == activation_plan(active, expected, storage_prefix, base_url, "activate", active, None))
 
 
+def _expected_activation_record(pending_receipt, active, expected_prev, operation, family, pending_gen):
+    record = repository_transition(pending_receipt, active, expected_prev, operation)
+    if family != "pacman":
+        record = {**record, "configuration": client_configuration_path(pending_gen)}
+    return record
+
+
 def _pending_publish_of_halted(selected, family, channel, architecture, active,
                                read, directory, catalog, rehearsal, storage_prefix, base_url):
-    pending = read(pending_key(family, channel, architecture, storage_prefix=storage_prefix), directory)
+    p_key = pending_key(family, channel, architecture, storage_prefix=storage_prefix)
+    pending = _read_pending_record(read, p_key, directory)
     if pending is None:
         return None
-    if not isinstance(pending, dict) or pending.get("state") not in ACTIVATION_STATES:
-        raise ValueError("repository pending activation has an unsupported shape")
-    if pending.get("state") != "pending":
+    plan = _validate_pending_record(pending, storage_prefix, base_url, p_key)
+    if pending["state"] != "pending":
         return None
-    plan = pending.get("plan")
-    if (not isinstance(plan, dict)
-            or type(plan.get("format_version")) is not int
-            or plan.get("format_version") != 1
-            or plan.get("phase") != "activate"
-            or plan.get("storage_prefix") != storage_prefix
-            or plan.get("base_url") != base_url
-            or not isinstance(plan.get("generation"), str)
-            or not re.fullmatch("[0-9a-f]{64}", plan["generation"])):
-        raise ValueError("repository pending activation requires exact operation recovery")
     pending_gen = plan["generation"]
     pending_receipt = read(f"{storage_prefix}/generations/{pending_gen}/generation.json", directory)
     if not isinstance(pending_receipt, dict) or hashlib.sha256(encoded(pending_receipt)).hexdigest() != pending_gen:
@@ -160,25 +195,31 @@ def _pending_publish_of_halted(selected, family, channel, architecture, active,
     if pending_receipt.get("version") != selected["bad"]:
         return None
     if not pending_receipt.get("packages"):
-        if (plan.get("operation") == "publish" and plan.get("expected") is None
+        if (plan["operation"] == "publish" and plan["expected"] is None
                 and (active is None or active.get("generation") == pending_gen)):
+            expected_record = _expected_activation_record(pending_receipt, active, None, "publish", family, pending_gen)
+            activation_plan(expected_record, None, storage_prefix, base_url, "activate", active, pending)
             return {
                 "kind": "resume_empty_publish",
                 "operation": "publish",
                 "expected": None,
                 "generation": pending_gen,
                 "receipt": pending_receipt,
+                "pending_plan": plan,
             }
         return None
     expected_prev = active["generation"] if active is not None else None
-    if plan.get("operation") not in {"publish", "rotate", "recover"} or plan.get("expected") != expected_prev:
+    if plan["operation"] not in {"publish", "rotate", "recover"} or plan["expected"] != expected_prev:
         raise ValueError("repository pending activation requires exact operation recovery")
+    expected_record = _expected_activation_record(pending_receipt, active, expected_prev, plan["operation"], family, pending_gen)
+    activation_plan(expected_record, expected_prev, storage_prefix, base_url, "activate", active, pending)
     return {
         "kind": "pending_publish",
         "operation": plan["operation"],
         "expected": plan["expected"],
         "generation": pending_gen,
         "receipt": pending_receipt,
+        "pending_plan": plan,
     }
 
 
@@ -233,19 +274,16 @@ def _pending_refusal_message(plan, read, directory, storage_prefix) -> str:
 
 def _resume_pending_target(family, channel, architecture, active, target_receipt,
                            read, directory, catalog, rehearsal, storage_prefix, base_url):
-    pending = read(pending_key(family, channel, architecture, storage_prefix=storage_prefix), directory)
-    if not isinstance(pending, dict) or pending.get("state") != "pending":
+    p_key = pending_key(family, channel, architecture, storage_prefix=storage_prefix)
+    pending = _read_pending_record(read, p_key, directory)
+    if pending is None:
         return None
-    plan = pending.get("plan")
-    if _active_pending_publish(plan, active, storage_prefix, base_url):
+    plan = _validate_pending_record(pending, storage_prefix, base_url, p_key)
+    if pending["state"] != "pending":
+        return None
+    if _active_pending_publish(pending, active, storage_prefix, base_url, p_key):
         return "complete_pending_publish"
-    if (not isinstance(plan, dict) or plan.get("operation") != "withdraw"
-            or plan.get("expected") != active["generation"]
-            or plan.get("storage_prefix") != storage_prefix
-            or plan.get("base_url") != base_url
-            or plan.get("phase") != "activate"
-            or not isinstance(plan.get("generation"), str)
-            or not re.fullmatch("[0-9a-f]{64}", plan["generation"])):
+    if plan["operation"] != "withdraw" or plan["expected"] != active["generation"]:
         raise ValueError(_pending_refusal_message(plan, read, directory, storage_prefix))
     pending_gen = plan["generation"]
     pending_receipt = read(f"{storage_prefix}/generations/{pending_gen}/generation.json", directory)
@@ -336,6 +374,7 @@ def prepare(distribution: dict, *, read=current, enumerate_prefixes=None, rehear
                                     "generation": pending_hit["generation"],
                                     "receipt": pending_hit["receipt"],
                                     "active_state": active,
+                                    "pending_plan": pending_hit["pending_plan"],
                                 },
                             })
                         else:
@@ -357,6 +396,7 @@ def prepare(distribution: dict, *, read=current, enumerate_prefixes=None, rehear
                                     "generation": pending_hit["generation"],
                                     "receipt": pending_hit["receipt"],
                                     "active_state": None,
+                                    "pending_plan": pending_hit["pending_plan"],
                                 },
                             })
                         continue
@@ -511,6 +551,35 @@ def signed_copy(signed: Path):
     return fetch
 
 
+def _verify_abort_origin_state(row: dict, abort: dict, read, storage_prefix: str, base_url: str) -> None:
+    with tempfile.TemporaryDirectory(prefix="paintedwolf-linux-abort-check-") as check_tmp:
+        check_dir = Path(check_tmp)
+        s_key = state_key(row["family"], row["channel"], row["architecture"], storage_prefix=storage_prefix)
+        p_key = pending_key(row["family"], row["channel"], row["architecture"], storage_prefix=storage_prefix)
+        current_active = read(s_key, check_dir)
+        expected_active = abort.get("active_state")
+        if current_active != expected_active:
+            raise StaleWithdrawalPlan(
+                f"repository active state {s_key} differs from the prepared abort plan; prepare again"
+            )
+        current_pending = _read_pending_record(read, p_key, check_dir)
+        if current_pending is None:
+            raise StaleWithdrawalPlan(
+                f"repository pending activation {p_key} disappeared before abort; prepare again"
+            )
+        current_plan = _validate_pending_record(current_pending, storage_prefix, base_url, p_key)
+        expected_plan = abort.get("pending_plan")
+        already_aborted = (
+            current_pending["state"] == "completed"
+            and expected_active is not None
+            and current_plan["generation"] == expected_active["generation"]
+        )
+        if not already_aborted and (current_pending["state"] != "pending" or current_plan != expected_plan):
+            raise StaleWithdrawalPlan(
+                f"repository pending activation {p_key} differs from the prepared abort plan; prepare again"
+            )
+
+
 def apply(rows: list[dict], base_url: str, *, fetch=download, signed: Path | None = None, publishers=None, rehearsal=False,
           catalog=None, storage_prefix=STORAGE_PREFIX, transport=None, read=current) -> list[dict]:
     catalog = catalog or CATALOG
@@ -547,7 +616,7 @@ def apply(rows: list[dict], base_url: str, *, fetch=download, signed: Path | Non
     read = transport.current if transport is not None else read
     if publishers is None:
         publishers = repository_publishers()
-    results, errors = [], []
+    results, stale_errors, retry_errors = [], [], []
     for row in rows:
         if row["action"] == "keep":
             continue
@@ -558,6 +627,8 @@ def apply(rows: list[dict], base_url: str, *, fetch=download, signed: Path | Non
                 raise ValueError("Linux withdrawal differs from its prepared plan")
             return True
         try:
+            if row.get("abort_pending") is not None:
+                _verify_abort_origin_state(row, row["abort_pending"], read, storage_prefix, base_url)
             with tempfile.TemporaryDirectory(prefix="paintedwolf-linux-retained-") as temporary:
                 directory = Path(temporary)
                 if row.get("resign"):
@@ -572,6 +643,7 @@ def apply(rows: list[dict], base_url: str, *, fetch=download, signed: Path | Non
                     fetch(base_url, row, directory)
                 if row.get("abort_pending") is not None:
                     abort = row["abort_pending"]
+                    _verify_abort_origin_state(row, abort, read, storage_prefix, base_url)
                     base = base_url.rstrip("/")
                     marker_doc = {
                         "format_version": 1,
@@ -638,7 +710,13 @@ def apply(rows: list[dict], base_url: str, *, fetch=download, signed: Path | Non
                                 verify(f"{base}/{auth_remote}", ch_dir / authority, True)
                             p_key = pending_key(row["family"], row["channel"], row["architecture"], storage_prefix=storage_prefix)
                             completed_plan = activation_plan(
-                                active_state, active_state.get("previous"), storage_prefix, base_url, "activate", active_state, None,
+                                active_state,
+                                active_state.get("previous"),
+                                storage_prefix,
+                                base_url,
+                                "activate",
+                                None,
+                                None,
                             )
                             completed = abort_dir / "pending-completed.json"
                             completed.write_bytes(encoded(activation_marker_record(completed_plan, "completed")))
@@ -665,7 +743,7 @@ def apply(rows: list[dict], base_url: str, *, fetch=download, signed: Path | Non
                         scratch = Path(pending_tmp)
                         p_key = pending_key(row["family"], row["channel"], row["architecture"], storage_prefix=storage_prefix)
                         active_state = read(state_key(row["family"], row["channel"], row["architecture"], storage_prefix=storage_prefix), scratch)
-                        pending_state = read(p_key, scratch)
+                        pending_state = _read_pending_record(read, p_key, scratch)
                         if active_state is None or active_state.get("generation") != finish["generation"]:
                             def authorize_pending(request, finish=finish):
                                 if (request["operation"] != finish["operation"]
@@ -686,32 +764,44 @@ def apply(rows: list[dict], base_url: str, *, fetch=download, signed: Path | Non
                                 authorize=authorize_pending,
                                 **({"transport": transport} if transport is not None else {}),
                             )
-                        elif (isinstance(pending_state, dict) and pending_state.get("state") == "pending"
-                              and _active_pending_publish(pending_state.get("plan"), active_state, storage_prefix, base_url)):
-                            completed = scratch / "pending-completed.json"
-                            completed.write_bytes(encoded(activation_marker_record(pending_state["plan"], "completed")))
-                            upload(p_key, completed, True)
-                            verify(f"{base_url.rstrip('/')}/{p_key}", completed, True)
+                        elif pending_state is not None:
+                            _validate_pending_record(pending_state, storage_prefix, base_url, p_key)
+                            if _active_pending_publish(pending_state, active_state, storage_prefix, base_url, p_key):
+                                completed = scratch / "pending-completed.json"
+                                completed.write_bytes(encoded(activation_marker_record(pending_state["plan"], "completed")))
+                                upload(p_key, completed, True)
+                                verify(f"{base_url.rstrip('/')}/{p_key}", completed, True)
                 if row.get("complete_pending_publish"):
                     with tempfile.TemporaryDirectory() as scratch:
                         scratch_dir = Path(scratch)
                         p_key = pending_key(row["family"], row["channel"], row["architecture"], storage_prefix=storage_prefix)
                         active_state = read(state_key(row["family"], row["channel"], row["architecture"], storage_prefix=storage_prefix), scratch_dir)
-                        pending_state = read(p_key, scratch_dir)
-                        if (isinstance(active_state, dict) and active_state.get("generation") == row["active"]
-                                and isinstance(pending_state, dict) and pending_state.get("state") == "pending"
-                                and _active_pending_publish(pending_state.get("plan"), active_state, storage_prefix, base_url)):
-                            completed = scratch_dir / "pending-completed.json"
-                            completed.write_bytes(encoded(activation_marker_record(pending_state["plan"], "completed")))
-                            upload(p_key, completed, True)
-                            verify(f"{base_url.rstrip('/')}/{p_key}", completed, True)
+                        pending_state = _read_pending_record(read, p_key, scratch_dir)
+                        if pending_state is not None:
+                            _validate_pending_record(pending_state, storage_prefix, base_url, p_key)
+                            if (isinstance(active_state, dict) and active_state.get("generation") == row["active"]
+                                    and _active_pending_publish(pending_state, active_state, storage_prefix, base_url, p_key)):
+                                completed = scratch_dir / "pending-completed.json"
+                                completed.write_bytes(encoded(activation_marker_record(pending_state["plan"], "completed")))
+                                upload(p_key, completed, True)
+                                verify(f"{base_url.rstrip('/')}/{p_key}", completed, True)
                 results.append(publishers[row["family"]](row["receipt"], directory, catalog, storage_prefix, base_url,
                                                          row["active"], rehearsal, "withdraw", "activate", authorize=authorize,
                                                          **({"transport": transport} if transport is not None else {})))
+        except StaleWithdrawalPlan as error:
+            stale_errors.append(f"{row['family']} {row['channel']} (prepare again): {error}")
         except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
-            errors.append(f"{row['family']} {row['channel']}: {error}")
-    if errors:
-        raise ValueError("Linux withdrawal needs a retry: " + "; ".join(errors))
+            retry_errors.append(f"{row['family']} {row['channel']} (retry): {error}")
+    if stale_errors and retry_errors:
+        raise ValueError(
+            "Linux withdrawal requires separate next steps — "
+            "prepare again: " + "; ".join(stale_errors) + "; "
+            "retry: " + "; ".join(retry_errors)
+        )
+    if stale_errors:
+        raise ValueError("Linux withdrawal plan is stale; prepare again: " + "; ".join(stale_errors))
+    if retry_errors:
+        raise ValueError("Linux withdrawal needs a retry: " + "; ".join(retry_errors))
     return results
 
 

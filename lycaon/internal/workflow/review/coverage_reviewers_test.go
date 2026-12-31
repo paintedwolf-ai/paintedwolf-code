@@ -10,9 +10,9 @@ import (
 )
 
 func TestCoverageCompletionRepairsAgainstRecordedAssignment(t *testing.T) {
-	mgr, run, _ := reviewAssignmentFixture(t)
+	mgr, run, _, database := reviewAssignmentDatabaseFixture(t)
 	task := &api.WorkerTask{ID: "review", WorkflowRunID: run.ID, WorkflowPhase: "judge", AgentType: "auditor"}
-	testutil.FailErr(t, "bind review", mgr.Assignments.Bind(t.Context(), run, task))
+	bindReview(t, mgr, database, run, task)
 	binding, err := mgr.Assignments.TaskCoverageAssignment(t.Context(), task)
 	testutil.FailErr(t, "load independent assignment", err)
 	assignment := binding.Subject
@@ -31,9 +31,9 @@ func TestCoverageCompletionRepairsAgainstRecordedAssignment(t *testing.T) {
 }
 
 func TestCompletedReviewerGapDoesNotInvalidateAssessment(t *testing.T) {
-	mgr, run, manifest := reviewAssignmentFixture(t)
+	mgr, run, manifest, database := reviewAssignmentDatabaseFixture(t)
 	task := api.WorkerTask{ID: "review-with-gap", WorkflowRunID: run.ID, WorkflowPhase: run.CurrentPhase, AgentType: "auditor"}
-	testutil.FailErr(t, "bind reviewer", mgr.Assignments.Bind(t.Context(), run, &task))
+	bindReview(t, mgr, database, run, &task)
 	binding, err := mgr.Assignments.TaskCoverageAssignment(t.Context(), &task)
 	testutil.FailErr(t, "read sealed subject", err)
 	review := api.CoverageReview{Revision: binding.Subject.Facts.Revision, Assessments: []api.CoverageAssessment{}}

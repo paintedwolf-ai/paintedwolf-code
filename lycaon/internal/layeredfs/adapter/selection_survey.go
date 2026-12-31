@@ -143,9 +143,10 @@ func walkBounded(ctx context.Context, root string, read *int64, visit func(path 
 	return nil
 }
 
-// skipsSeed names what no materialized tree holds: source Git metadata and engine state.
+// skipsSeed names the source Git metadata no materialized tree holds. Engine storage is left out by
+// HiddenPaths and HiddenNames, which mounted views obey too.
 func skipsSeed(d fs.DirEntry) bool {
-	return d.Name() == ".git" || (d.IsDir() && d.Name() == ".lycaon")
+	return d.Name() == ".git"
 }
 
 // overrunCost keeps whichever count knows more: a stale estimate can read lower than what the copy

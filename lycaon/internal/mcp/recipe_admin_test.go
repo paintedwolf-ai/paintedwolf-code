@@ -132,9 +132,16 @@ func TestListRecipesMarksAdded(t *testing.T) {
 	_, err := reg.Administration.AddRecipe(context.Background(), mcp.CallScope{}, "github", "")
 	testutil.FailErr(t, "AddRecipe", err)
 	after := reg.Administration.ListRecipes(context.Background(), mcp.CallScope{})
+	foundAfter := false
 	for _, rec := range after {
-		if rec.ID == "github" && !rec.Added {
-			t.Fatal("github should be marked added")
+		if rec.ID == "github" {
+			foundAfter = true
+			if !rec.Added {
+				t.Fatal("github should be marked added")
+			}
 		}
+	}
+	if !foundAfter {
+		t.Fatal("github recipe missing after AddRecipe")
 	}
 }

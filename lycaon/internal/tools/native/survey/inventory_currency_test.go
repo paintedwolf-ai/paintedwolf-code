@@ -76,12 +76,16 @@ func TestSurveyFindsAFileTheMovingListLacks(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			catalog, root := watchedCatalog(t)
 			steps := make(buildSteps, 2)
+			stepErr := make(chan error, 1)
 			release := make(chan struct{})
 			catalog.SetScopes(steps)
 			t.Cleanup(func() { close(release) })
 			steps <- func() {
-				writeInventoryTree(t, root.Path, "late.go")
-				reportChange(t, root, "late.go")
+				err := os.WriteFile(filepath.Join(root.Path, "late.go"), []byte("package x\n"), 0o644)
+				stepErr <- err
+				if err == nil {
+					reportChange(t, root, "late.go")
+				}
 			}
 			steps <- func() { <-release }
 
@@ -95,6 +99,7 @@ func TestSurveyFindsAFileTheMovingListLacks(t *testing.T) {
 			}
 			inventory, err := sourceInventoryForScope(t.Context(), catalog, root.Path, root, root.Path)
 			testutil.FailErr(t, "survey", err)
+			testutil.FailErr(t, "write late.go during build", <-stepErr)
 			if got, want := inventoryPaths(t, inventory), map[string]int{"a.go": 1, "late.go": 1}; !maps.Equal(got, want) {
 				t.Fatalf("survey = %v, want %v", got, want)
 			}

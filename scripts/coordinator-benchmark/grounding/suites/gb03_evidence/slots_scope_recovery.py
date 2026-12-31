@@ -116,9 +116,9 @@ def _run_v06_03(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | N
 
 
 def _run_v06_04(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    return _run_v06_cross_session_refusal(
+    return _run_v06_worker_scope_unavailable(
         ctx, sel="V06-04-worker-read-not-parent-first-hand",
-        other_file="second.go", bad_citation="[second.go:3]",
+        allowed_citation="[worker-a:read#1:3]", forbidden_citation="[second.go:3]",
     )
 
 

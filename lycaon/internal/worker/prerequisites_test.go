@@ -248,12 +248,12 @@ func TestWorkerMergeStatusBoundaryReadsAndWrites(t *testing.T) {
 	waiting, err := (jobstate.Reader{}).FromRow(ctx, database, consumerRow)
 	testutil.FailErr(t, "read waiting job", err)
 	if waiting.Failure == nil || waiting.Failure.Message == "" || len(waiting.Dependencies) != 1 ||
-		waiting.Dependencies[0].WorkerID != producerID || waiting.Dependencies[0].State != api.WorkerDependencyStateBlocked {
+		waiting.Dependencies[0].WorkerID != producerID || waiting.Dependencies[0].State != api.WorkerDependencyStateUnreadable {
 		t.Fatalf("missing refusal for unknown prerequisite merge status: %+v", waiting)
 	}
 }
 
-func TestDamagedEventRollsBackOnlyTheAffectedClaim(t *testing.T) {
+func TestDamagedJobBlocksOnlyItsOwnClaim(t *testing.T) {
 	for _, damage := range []string{"candidate", "dependent"} {
 		t.Run(damage, func(t *testing.T) {
 			ctx := t.Context()
@@ -274,6 +274,13 @@ func TestDamagedEventRollsBackOnlyTheAffectedClaim(t *testing.T) {
 			}
 			_, err := database.ExecContext(ctx, `UPDATE worker_jobs SET merge_status='typo' WHERE id=?`, bad)
 			testutil.FailErr(t, "damage event source", err)
+			if damage == "dependent" {
+				// The waiting job's damage does not hold back the job it waits for.
+				if job, err := q.ClaimNext(ctx, ClaimRequest{}); err != nil || job == nil || job.ID != first {
+					t.Fatalf("predecessor claim: %+v %v", job, err)
+				}
+				return
+			}
 			if job, err := q.ClaimNext(ctx, ClaimRequest{}); job != nil || !errors.Is(err, jobstate.ErrUnreadableAssignment) {
 				t.Fatalf("unreported event failure: %+v %v", job, err)
 			}

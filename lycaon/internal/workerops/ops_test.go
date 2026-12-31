@@ -500,8 +500,24 @@ func TestWaitingOnAPrerequisiteAndWithdrawal(t *testing.T) {
 	var cancelled []string
 	stop, err := f.svc.Stop(t.Context(), f.coord, op("withdraw"), "surveyor", "", func(_ context.Context, jobID string) error {
 		cancelled = append(cancelled, jobID)
-		_, err := db.New(f.db).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(now()), JobID: jobID})
-		return err
+		// Settlement of the stopped job ends the round and closes the worker.
+		q := db.New(f.db)
+		if _, err := q.SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(now()), JobID: jobID}); err != nil {
+			return err
+		}
+		requested, err := workerrecords.ReadJobStop(t.Context(), q, jobID)
+		if err != nil {
+			return err
+		}
+		row, err := q.GetWorker(t.Context(), f.workerID)
+		if err != nil {
+			return err
+		}
+		withdrawal, err := requested.Withdrawal(t.Context(), q, row, jobID)
+		if err != nil {
+			return err
+		}
+		return withdrawal.Settle(t.Context(), q, now())
 	})
 	testutil.FailErr(t, "withdraw", err)
 	if !stop.Withdrawn || len(cancelled) != 1 || cancelled[0] != "job-1" {

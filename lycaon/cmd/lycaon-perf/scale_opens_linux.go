@@ -69,7 +69,7 @@ func watchOpens(root string) (*openWatch, error) {
 	w := &openWatch{
 		file:    os.NewFile(uintptr(fd), "inotify"),
 		markDir: markDir,
-		markWD:  int32(markWD),
+		markWD:  int32(markWD), //nolint:gosec // The kernel returns a watch number as a C int.
 		done:    make(chan struct{}),
 	}
 	w.cond = sync.NewCond(&w.mu)

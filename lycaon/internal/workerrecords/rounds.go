@@ -183,6 +183,9 @@ type RoundSpec struct {
 	// Accounts is the result this round answers; admission accounts for it
 	// when nothing has yet.
 	Accounts string `json:"-"`
+	// Copied means that the assignment holds text that its coordinator copied.
+	// The worker keeps that for its later rounds.
+	Copied bool `json:"copied,omitempty"`
 }
 
 // RoundReceipt names an admitted round and, when admission wrote a starting
@@ -274,7 +277,7 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 	} else if !db.IsNoRows(err) {
 		return RoundReceipt{}, err
 	}
-	w, err := admissionWorker(ctx, q, actor, workerID)
+	w, err := coordinatorWorker(ctx, q, actor, workerID)
 	if err != nil {
 		return RoundReceipt{}, err
 	}
@@ -319,6 +322,11 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 	charter, err := applyRoundProfileChange(ctx, q, w, spec, now)
 	if err != nil {
 		return RoundReceipt{}, err
+	}
+	if spec.Copied {
+		if _, err := q.SetWorkerTextCopied(ctx, db.SetWorkerTextCopiedParams{UpdatedAt: now, ID: w.ID}); err != nil {
+			return RoundReceipt{}, err
+		}
 	}
 	firstSeq, lastSeq := spec.InstructionFirstSeq, spec.InstructionLastSeq
 	var seq int64
@@ -412,26 +420,6 @@ func jobEnded(job db.WorkerJobs) bool {
 	case api.WorkerStatusPending, api.WorkerStatusHeld, api.WorkerStatusRunning, api.WorkerStatusWaiting:
 	}
 	return job.CancelRequestedAt.Valid
-}
-
-func admissionWorker(ctx context.Context, q *db.Queries, actor Actor, workerID string) (db.Workers, error) {
-	if actor.Role == RoleHost {
-		w, err := q.GetWorker(ctx, strings.TrimSpace(workerID))
-		if db.IsNoRows(err) {
-			return db.Workers{}, ErrWorkerNotFound
-		}
-		if err != nil {
-			return db.Workers{}, err
-		}
-		if w.SessionID != actor.SessionID {
-			return db.Workers{}, ErrWorkerNotFound
-		}
-		if w.ClosedAt.Valid {
-			return db.Workers{}, ErrWorkerClosed
-		}
-		return w, nil
-	}
-	return coordinatorWorker(ctx, q, actor, workerID)
 }
 
 func applyRoundProfileChange(ctx context.Context, q *db.Queries, w db.Workers, spec RoundSpec, now string) (api.WorkerTaskCharter, error) {
@@ -535,11 +523,14 @@ func (s *Store) StartWorkerRound(ctx context.Context, req StartWorkerRequest) (S
 	if err != nil {
 		return StartWorkerResult{}, fmt.Errorf("%w: %w", ErrInvalidRound, err)
 	}
-	tx, err := s.handle.BeginTx(ctx, nil)
-	if err != nil {
-		return StartWorkerResult{}, err
+	tx := s.tx
+	if tx == nil {
+		tx, err = s.handle.BeginTx(ctx, nil)
+		if err != nil {
+			return StartWorkerResult{}, err
+		}
+		defer func() { _ = tx.Rollback() }()
 	}
-	defer func() { _ = tx.Rollback() }()
 	q := s.q.WithTx(tx)
 	now := s.stamp()
 
@@ -597,8 +588,10 @@ func (s *Store) StartWorkerRound(ctx context.Context, req StartWorkerRequest) (S
 			return StartWorkerResult{}, err
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return StartWorkerResult{}, err
+	if s.tx == nil {
+		if err := tx.Commit(); err != nil {
+			return StartWorkerResult{}, err
+		}
 	}
 	return StartWorkerResult{Worker: workerReceipt, Round: roundReceipt}, nil
 }
@@ -701,7 +694,7 @@ func (s *Store) NamesByJob(ctx context.Context, jobID string) (JobNames, bool, e
 	return JobNames{
 		Worker:    row.Name,
 		Handle:    row.ResultID,
-		Change:    row.ChangeState,
+		Change:    CurrentChange(row.ChangeState, row.UndoneAt),
 		Accounted: row.AccountedAt != "",
 	}, true, nil
 }
@@ -773,7 +766,7 @@ func latestSettledResult(ctx context.Context, q *db.Queries, workerID string) (R
 		StartedBy: r.StartedBy, NextRound: r.NextRound, NextRefused: r.NextRefused,
 	})
 	round.ResultID, round.changed, round.FileResult = r.ResultID, r.Changed, r.FileResult
-	disp := Disposition{ResultID: r.ResultID, WorkerID: r.WorkerID, ChangeState: r.ChangeState, AccountedAt: r.AccountedAt}
+	disp := Disposition{ResultID: r.ResultID, WorkerID: r.WorkerID, ChangeState: r.ChangeState, UndoneAt: r.UndoneAt, AccountedAt: r.AccountedAt}
 	if r.ChangeState == ChangeShelved {
 		dRow, err := q.GetWorkerResultDisposition(ctx, r.ResultID)
 		if err != nil && !db.IsNoRows(err) {
@@ -846,7 +839,7 @@ func (s *Store) ReadStateSummary(ctx context.Context, actor Actor, workerID stri
 			ResultID: changed.ResultID, SettledAt: changed.SettledAt, CheckpointID: changed.CheckpointID.String,
 			legacyFolderHolders: changed.LegacyFolderHolders, changed: changed.Changed, FileResult: changed.FileResult,
 		}
-		out.LatestChangedDisp = Disposition{ResultID: changed.ResultID, WorkerID: w.ID, ChangeState: changed.ChangeState}
+		out.LatestChangedDisp = Disposition{ResultID: changed.ResultID, WorkerID: w.ID, ChangeState: changed.ChangeState, UndoneAt: changed.UndoneAt}
 	} else if !db.IsNoRows(err) {
 		return StateSummary{}, err
 	}

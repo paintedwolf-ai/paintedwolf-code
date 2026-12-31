@@ -463,6 +463,16 @@ func renameEntry(root, fromRel, toRel string, replace, syncParents bool, expecte
 }
 
 func relocateEntry(source, destination Location, replace, syncParents bool, expected string) error {
+	sync := syncParentFD
+	if !syncParents {
+		sync = nil
+	}
+	return relocateEntryWithSync(source, destination, replace, expected, sync)
+}
+
+// relocateEntryWithSync moves an entry and makes both parents durable. A nil
+// sync leaves durability to the caller.
+func relocateEntryWithSync(source, destination Location, replace bool, expected string, sync func(int) error) error {
 	from, err := openParent(source, false, 0)
 	if err != nil {
 		return err
@@ -502,16 +512,14 @@ func relocateEntry(source, destination Location, replace, syncParents bool, expe
 	if err := rename(from.fd, from.name, to.fd, to.name); err != nil {
 		return err
 	}
-	if !syncParents {
+	if sync == nil {
 		return nil
 	}
-	if err := syncParentFD(from.fd); err != nil {
-		return WithOutcome(Made, afterRename(err))
-	}
+	syncErr := sync(from.fd)
 	if from.fd != to.fd {
-		return WithOutcome(Made, afterRename(syncParentFD(to.fd)))
+		syncErr = errors.Join(syncErr, sync(to.fd))
 	}
-	return nil
+	return WithOutcome(Made, afterRename(syncErr))
 }
 
 // refuseSymlinkTarget rejects a target entry that is itself a symlink.

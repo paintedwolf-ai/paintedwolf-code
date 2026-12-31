@@ -99,7 +99,7 @@ func TestEvictionAccountsForThePreparedCopy(t *testing.T) {
 					t.Fatalf("deleted %s: %v", name, err)
 				}
 			}
-			testutil.FailErr(t, "disconnect retained copy", mgr.SettleBranchRuntime(ctx, root, nil))
+			testutil.FailErr(t, "disconnect retained copy", mgr.SettleBranchRuntime(ctx, root, nil).Report())
 		})
 	}
 }
@@ -119,7 +119,7 @@ func TestReleasePreservesTreeUntilItCanBeRemoved(t *testing.T) {
 			t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
 			switch change {
 			case "unchanged":
-				testutil.FailErr(t, "disconnect protected copy", mgr.SettleBranchRuntime(ctx, b.Root, nil))
+				testutil.FailErr(t, "disconnect protected copy", mgr.SettleBranchRuntime(ctx, b.Root, nil).Report())
 				if _, err := LoadBranchLayout(b.Root); err != nil {
 					t.Fatalf("reopen protected copy: %v", err)
 				}
@@ -193,7 +193,7 @@ func TestReleaseRequiresEveryEntryInAPreparedRoot(t *testing.T) {
 // and the preparation files have been retired.
 func preparePreviouslyEvictedCopy(t *testing.T, mgr *Manager, root string) {
 	t.Helper()
-	testutil.FailErr(t, "disconnect copy", mgr.SettleBranchRuntime(t.Context(), root, nil))
+	testutil.FailErr(t, "disconnect copy", mgr.SettleBranchRuntime(t.Context(), root, nil).Report())
 	dir := enginepaths.MetaDirForBranchRoot(root)
 	meta, err := LoadJobMeta(dir)
 	testutil.FailErr(t, "read copy", err)

@@ -8,9 +8,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/pagecursor"
+	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/timelayout"
-	"github.com/lycaon/lycaon/internal/worker/jobstate"
-	"github.com/lycaon/lycaon/internal/worker/taskbrief"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -118,14 +117,13 @@ func (r *TaskReads) ListSessionPage(ctx context.Context, query SessionPageQuery)
 		}
 		for _, row := range rows {
 			task, err := r.store.jobs.FromRow(ctx, r.store.db, row)
-			readable, damaged, readErr := jobstate.ReadableTask(task, err)
-			if readErr != nil {
-				return SessionPage{}, readErr
-			}
-			if damaged {
-				r.store.damaged.LeaveOut(ctx, readable.ID, "a worker job on the session page cannot be read and is left out until it is repaired",
-					"job_id", readable.ID, "error", err)
+			if db.IsDamaged(err) {
+				r.store.damaged.LeaveOut(ctx, row.ID, "a worker job on the session page cannot be read and is left out until it is repaired",
+					"job_id", row.ID, "error", err)
 				continue
+			}
+			if err != nil {
+				return SessionPage{}, err
 			}
 			r.store.damaged.Read(row.ID)
 			if query.Family && task.ParentSessionID != "" && task.ParentSessionID != rootSessionID {
@@ -183,42 +181,7 @@ func lookupParentWorkerName(ctx context.Context, queries *db.Queries, parentSess
 	return "", nil
 }
 
-const MaxWorkerPrerequisites = 32
-
 var ErrWorkerPrerequisitesPending = errors.New("worker prerequisites not ready")
-
-func parseAfterWorkers(args map[string]any) ([]string, error) {
-	raw, exists := args["after_workers"]
-	if !exists {
-		return nil, nil
-	}
-	var ids []string
-	switch values := raw.(type) {
-	case []any:
-		for _, v := range values {
-			s, ok := v.(string)
-			if !ok {
-				return nil, taskbrief.Invalid("after_workers", "expected_worker_names")
-			}
-			ids = append(ids, strings.TrimSpace(s))
-		}
-	case []string:
-		ids = append(ids, values...)
-	default:
-		return nil, taskbrief.Invalid("after_workers", "expected_worker_names")
-	}
-	if len(ids) > MaxWorkerPrerequisites {
-		return nil, taskbrief.Invalid("after_workers", "too_many_prerequisites")
-	}
-	seen := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		if id == "" || seen[id] {
-			return nil, taskbrief.Invalid("after_workers", "empty_or_repeated_worker_name")
-		}
-		seen[id] = true
-	}
-	return ids, nil
-}
 
 func validatePrerequisites(ctx context.Context, task api.WorkerTask, get func(string) (*api.WorkerTask, bool)) error {
 	if err := ctx.Err(); err != nil {
@@ -227,14 +190,14 @@ func validatePrerequisites(ctx context.Context, task api.WorkerTask, get func(st
 	if len(task.AfterWorkers) == 0 {
 		return nil
 	}
-	if len(task.AfterWorkers) > MaxWorkerPrerequisites || task.ChildSessionID != "" || task.EffectiveScope().BaseOverlayID != "" {
-		return taskbrief.Invalid("after_workers", "requires_fresh_primary_workspace")
+	if len(task.AfterWorkers) > workeradmission.MaxWorkerPrerequisites || task.ChildSessionID != "" || task.EffectiveScope().BaseOverlayID != "" {
+		return workeradmission.InvalidTaskArgument("after_workers", "requires_fresh_primary_workspace")
 	}
 	seen := make(map[string]bool, len(task.AfterWorkers))
 	for _, id := range task.AfterWorkers {
 		upstream, ok := get(id)
 		if !ok || upstream == nil || id == task.ID || seen[id] || upstream.ParentSessionID != task.ParentSessionID || upstream.ProjectID != task.ProjectID || upstream.WorkspaceRootID != task.WorkspaceRootID || upstream.PrimaryRootPath() != task.PrimaryRootPath() {
-			return taskbrief.Invalid("after_workers", "requires_distinct_existing_sibling_jobs_in_same_root")
+			return workeradmission.InvalidTaskArgument("after_workers", "requires_distinct_existing_sibling_jobs_in_same_root")
 		}
 		seen[id] = true
 	}

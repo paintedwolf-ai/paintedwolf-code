@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/contribframe"
 	"github.com/lycaon/lycaon/internal/contribution"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -27,6 +28,16 @@ type Input struct {
 	SessionID string
 	Context   api.CommandInvokeContext
 	Args      map[string]any
+
+	// Checkout is the admitted project for the editor selection. CrossCheckout
+	// names the two workspaces only when the selected root differs from the chat's.
+	Checkout      *project.Project
+	CrossCheckout *CheckoutDifference
+}
+
+type CheckoutDifference struct {
+	Selected string
+	Chat     string
 }
 
 // Authority validates one invocation against machine state.
@@ -69,6 +80,18 @@ func (s SQLReceipts) Load(ctx context.Context, operationID string) (Receipt, boo
 
 // Save implements Receipts.
 func (s SQLReceipts) Save(ctx context.Context, receipt Receipt) error {
+	if receipt.ResponseJSON != "" {
+		res, err := s.DB.ExecContext(ctx,
+			`UPDATE command_invocations SET response_json = ?
+			 WHERE operation_id = ? AND input_digest = ? AND response_json = ''`,
+			receipt.ResponseJSON, receipt.OperationID, receipt.InputDigest)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err == nil && n == 1 {
+			return nil
+		}
+	}
 	_, err := s.DB.ExecContext(ctx,
 		`INSERT INTO command_invocations (operation_id, input_digest, response_json, created_at)
 		 VALUES (?, ?, ?, ?)`,

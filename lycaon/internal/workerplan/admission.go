@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/lycaon/lycaon/internal/blueprint"
+	"github.com/lycaon/lycaon/internal/plantasks"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -219,7 +220,7 @@ func (s *Service) checkBlueprintWriteOverlap(
 		if peer.Damage != nil {
 			return RoundAdmissionOutcome{}, peer.Damage
 		}
-		if PathsOverlap(paths, peer.Files) {
+		if plantasks.PathsOverlap(paths, peer.Files) {
 			return RoundAdmissionOutcome{
 				Refused: api.WorkerRoundNextRefusedWriteOverlap,
 				Reject: planReject(tool, "blueprint_write_path_overlap", map[string]any{

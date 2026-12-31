@@ -387,7 +387,7 @@ func (m *Service) evaluateGateEvidence(ctx context.Context, sess *api.Session, h
 		}
 		declared = strings.TrimSpace(m.verifyConfig.VerifyTestCommand(projectDir))
 	}
-	bound := boundaryTime(history)
+	bound, currentTurnID := currentIntentBoundary(history)
 	var currentRevision, currentRootDigest string
 	records, err := m.ReadSourceRecords(ctx, sess)
 	if err != nil {
@@ -397,7 +397,7 @@ func (m *Service) evaluateGateEvidence(ctx context.Context, sess *api.Session, h
 	seen := make(map[string]bool)
 	latest := make(map[string]sourceGateOutcome)
 	for _, rec := range records {
-		if rec.TypedGateType() != evidence.GateTypeVerify || rec.GateAt().Before(bound) {
+		if rec.TypedGateType() != evidence.GateTypeVerify || isPriorTurnVerifyRecord(rec, bound, currentTurnID) {
 			continue
 		}
 		producer, _ := rec.Artifacts["producer"].(string)
@@ -425,9 +425,10 @@ func (m *Service) evaluateGateEvidence(ctx context.Context, sess *api.Session, h
 		if attempts == 0 {
 			var rootErr error
 			root, rootErr = m.sourceEvidenceRoot(ctx, sess)
-			if rootErr == nil {
-				currentRevision, currentRootDigest = m.SettledRevision(ctx, root)
+			if rootErr != nil {
+				return false, false, false, false, "", fmt.Errorf("resolve verification workspace root: %w", rootErr)
 			}
+			currentRevision, currentRootDigest = m.SettledRevision(ctx, root)
 		}
 		attempts++
 		revision, _ := rec.Artifacts["source_revision"].(string)
@@ -497,8 +498,28 @@ func (m *Service) SettledRevision(ctx context.Context, root string) (string, str
 
 // boundaryTime is the current user-intent boundary; older evidence does not count.
 func boundaryTime(history []api.Message) time.Time {
+	bound, _ := currentIntentBoundary(history)
+	return bound
+}
+
+// currentIntentBoundary returns the timestamp and message ID of the current user-intent turn.
+func currentIntentBoundary(history []api.Message) (time.Time, string) {
 	if message, ok := api.LastUserIntentMessage(history); ok {
-		return message.CreatedAt
+		return message.CreatedAt, strings.TrimSpace(message.ID)
 	}
-	return time.Time{}
+	return time.Time{}, ""
+}
+
+// isPriorTurnVerifyRecord reports whether rec belongs to an earlier user-intent turn,
+// either because it finished before intentBoundary or because it was started under a
+// different user_intent_id than currentTurnID. Both gate evaluation and summary
+// projection use this single predicate.
+func isPriorTurnVerifyRecord(rec evidence.Record, intentBoundary time.Time, currentTurnID string) bool {
+	if !intentBoundary.IsZero() && rec.GateAt().Before(intentBoundary) {
+		return true
+	}
+	intentID, _ := rec.Artifacts["user_intent_id"].(string)
+	intentID = strings.TrimSpace(intentID)
+	currentTurnID = strings.TrimSpace(currentTurnID)
+	return currentTurnID != "" && intentID != "" && intentID != currentTurnID
 }

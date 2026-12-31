@@ -343,7 +343,7 @@ func TestTaskEnqueueOutputWorkspaceKindMatrix(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			raw, err := taskEnqueueOutput(tools.ToolContext{}, scope, tc.task, "worker-1", api.ResultWorkerState{})
+			raw, err := taskEnqueueOutput(tools.ToolContext{}, scope, StartedWorker{Task: tc.task, Worker: "worker-1"})
 			testutil.FailErr(t, "taskEnqueueOutput", err)
 			var receipt map[string]any
 			testutil.FailErr(t, "unmarshal receipt", json.Unmarshal([]byte(raw), &receipt))
@@ -537,7 +537,7 @@ func TestDamagedPrerequisiteBlocksOnlyItsConsumer(t *testing.T) {
 			testutil.FailErr(t, "enqueue dependent", err)
 			_, err = q.store.db.ExecContext(ctx, `INSERT INTO worker_prerequisites(worker_job_id,prerequisite_id) VALUES(?,?)`, consumer, id)
 			testutil.FailErr(t, "bind prerequisite", err)
-			if waiting, ok, err := q.store.readTask(ctx, consumer); err != nil || !ok || waiting.Failure == nil || waiting.Failure.Message == "" || len(waiting.Dependencies) != 1 || waiting.Dependencies[0].State != api.WorkerDependencyStateBlocked {
+			if waiting, ok, err := q.store.readTask(ctx, consumer); err != nil || !ok || waiting.Failure == nil || waiting.Failure.Message == "" || len(waiting.Dependencies) != 1 || waiting.Dependencies[0].State != api.WorkerDependencyStateUnreadable {
 				t.Fatalf("missing dependency refusal: %+v %v", waiting, err)
 			}
 			if _, err := claim(); !errors.Is(err, jobstate.ErrUnreadableAssignment) {

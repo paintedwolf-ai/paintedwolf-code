@@ -25,6 +25,7 @@ func TestPackVersionsAndReleasedArchivesAreImmutable(t *testing.T) {
 		{name: "added file in released archive", version: "1.0.1", change: "archive_add", want: "released archive changed"},
 		{name: "new fact with patch bump", version: "1.0.1", change: "new_fact", want: "without a minor version bump"},
 		{name: "new fact with unraised floor", version: "1.1.0", change: "new_fact", want: "extension_api"},
+		{name: "new fact with raised api only", version: "1.1.0", change: "new_fact_api_only", want: "painted-wolf/platform"},
 		{name: "new fact with raised floors", version: "1.1.0", change: "new_fact_raised"},
 		{name: "missing pack", version: "1.0.0", change: "manifest", want: "unavailable"},
 	} {
@@ -46,8 +47,11 @@ func TestPackVersionsAndReleasedArchivesAreImmutable(t *testing.T) {
 			repo := t.TempDir()
 			writeReleaseTree(t, repo, source)
 			current := bytes.ReplaceAll(manifest, []byte("version: 1.0.0"), []byte("version: "+tc.version))
-			if tc.change == "new_fact_raised" {
+			switch tc.change {
+			case "new_fact_raised":
 				current = bytes.ReplaceAll(current, []byte("'^1.0.0'"), []byte("'^1.1.0'"))
+			case "new_fact_api_only":
+				current = bytes.Replace(current, []byte("extension_api: '^1.0.0'"), []byte("extension_api: '^1.1.0'"), 1)
 			}
 			file := filepath.Join(repo, filepath.FromSlash(pack), "extension.yaml")
 			testutil.FailErr(t, "write candidate version", os.WriteFile(file, current, 0o600))
@@ -64,7 +68,7 @@ func TestPackVersionsAndReleasedArchivesAreImmutable(t *testing.T) {
 				testutil.FailErr(t, "alter released archive", os.WriteFile(filepath.Join(repo, filepath.FromSlash(pack), "archive/example/1.0.0/workflow.yaml"), []byte("changed\n"), 0o600))
 			case "archive_add":
 				testutil.FailErr(t, "add file to released archive", os.WriteFile(filepath.Join(repo, filepath.FromSlash(pack), "archive/example/1.0.0/extra.md"), []byte("extra\n"), 0o600))
-			case "new_fact", "new_fact_raised":
+			case "new_fact", "new_fact_api_only", "new_fact_raised":
 				policyDir := filepath.Join(repo, filepath.FromSlash(pack), "policy")
 				testutil.FailErr(t, "create policy dir", os.MkdirAll(policyDir, 0o750))
 				testutil.FailErr(t, "write policy fact requirement", os.WriteFile(filepath.Join(policyDir, "rules.yaml"), []byte("requires_facts: [added_fact]\n"), 0o600))

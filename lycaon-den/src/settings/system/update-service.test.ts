@@ -1,18 +1,40 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { nativeUpdateService } from "./update-service.ts";
+import { nativeUpdateService, type NativeUpdateState } from "./update-service.ts";
+import { updateFixture } from "./update-test-fixture.ts";
 
+type HostListener = (event: { payload: unknown }) => void;
+
+const listeners = new Map<string, Set<HostListener>>();
 const invoke = vi.fn(async () => ({}));
-const listenHostEvent = vi.fn(async () => () => {});
+const listenHostEvent = vi.fn(async (eventName: string, handler: HostListener) => {
+  let bucket = listeners.get(eventName);
+  if (!bucket) {
+    bucket = new Set();
+    listeners.set(eventName, bucket);
+  }
+  bucket.add(handler);
+  return () => {
+    bucket.delete(handler);
+  };
+});
+
+function emitHostEvent(eventName: string, payload: unknown) {
+  for (const handler of listeners.get(eventName) ?? []) {
+    handler({ payload });
+  }
+}
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (...args: unknown[]) => invoke(...(args as [])),
 }));
 vi.mock("../../platform/windows/window-channel.ts", () => ({
-  listenHostEvent: (...args: unknown[]) => listenHostEvent(...(args as [])),
+  listenHostEvent: (eventName: string, handler: HostListener) =>
+    listenHostEvent(eventName, handler),
 }));
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  listeners.clear();
   invoke.mockClear();
   listenHostEvent.mockClear();
 });
@@ -43,5 +65,32 @@ describe("native update service", () => {
       ["restart_to_update", { expectedReleaseId: "release-1" }],
     ]);
     expect(listenHostEvent).toHaveBeenCalledTimes(1);
+    expect(listenHostEvent).toHaveBeenCalledWith("update-state-changed", expect.any(Function));
+  });
+
+  it("delivers successive update-state-changed payloads and stops after unsubscribe", async () => {
+    const received: NativeUpdateState[] = [];
+    const stop = await nativeUpdateService.subscribe((state) => received.push(state));
+
+    const first = updateFixture({ revision: 2, discovery: "checking" });
+    const second = updateFixture({
+      revision: 3,
+      discovery: "available",
+      installation: "downloading",
+      downloaded_bytes: 512,
+      total_bytes: 1024,
+    });
+    const afterStop = updateFixture({ revision: 4, installation: "staged", staged_release_id: "rel-4" });
+
+    emitHostEvent("unrelated-event", first);
+    expect(received).toEqual([]);
+
+    emitHostEvent("update-state-changed", first);
+    emitHostEvent("update-state-changed", second);
+    expect(received).toEqual([first, second]);
+
+    stop();
+    emitHostEvent("update-state-changed", afterStop);
+    expect(received).toEqual([first, second]);
   });
 });

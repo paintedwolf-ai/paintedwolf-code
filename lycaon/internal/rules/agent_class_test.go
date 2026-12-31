@@ -1,9 +1,9 @@
 package rules
 
 import (
+	"slices"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -35,20 +35,41 @@ func TestAgentTaskClassFollowsDeclaredCapabilities(t *testing.T) {
 	}
 }
 
-// A file-changing worker task follows the named agent's tool profile, the same
-// fact high_risk_tool reads, for every agent and every worker-round tool.
+// The registered pack_runner_task condition reflects whether a worker-round
+// tool dispatches a file-changing agent profile, across every worker-round tool.
 func TestFileChangingWorkerTaskFollowsProfiles(t *testing.T) {
 	t.Parallel()
-	agents, err := agentdef.LoadEffective()
-	if err != nil {
-		t.Fatalf("load agents: %v", err)
+	reg := conditions.NewRegistry()
+	if err := RegisterRuleConditions(reg); err != nil {
+		t.Fatalf("RegisterRuleConditions: %v", err)
 	}
-	for _, tool := range toolcontract.ClassMembers(toolcontract.ClassStartsWorkerRound) {
-		for _, agent := range agents {
-			args := map[string]any{"agent_type": agent.ID}
-			if got, want := fileChangingWorkerTask(tool, args), conditions.NamedAgentChangesFiles(tool, args); got != want {
-				t.Errorf("%s(%s) = %v, want %v", tool, agent.ID, got, want)
-			}
+	tools := toolcontract.ClassMembers(toolcontract.ClassStartsWorkerRound)
+	for _, required := range []string{"task", "instruct_worker"} {
+		if !slices.Contains(tools, required) {
+			t.Fatalf("ClassStartsWorkerRound = %v, missing %q", tools, required)
 		}
+	}
+	for _, tool := range tools {
+		got, err := reg.Evaluate("pack_runner_task", conditions.EvalContext{
+			ToolName: tool,
+			ToolArgs: map[string]any{"agent_type": "implementer"},
+		})
+		if err != nil || !got {
+			t.Errorf("pack_runner_task(%s, implementer) = (%v, %v), want (true, nil)", tool, got, err)
+		}
+		got, err = reg.Evaluate("pack_runner_task", conditions.EvalContext{
+			ToolName: tool,
+			ToolArgs: map[string]any{"agent_type": "repo-researcher"},
+		})
+		if err != nil || got {
+			t.Errorf("pack_runner_task(%s, repo-researcher) = (%v, %v), want (false, nil)", tool, got, err)
+		}
+	}
+	got, err := reg.Evaluate("pack_runner_task", conditions.EvalContext{
+		ToolName: "read",
+		ToolArgs: map[string]any{"agent_type": "implementer"},
+	})
+	if err != nil || got {
+		t.Errorf("pack_runner_task(read, implementer) = (%v, %v), want (false, nil)", got, err)
 	}
 }

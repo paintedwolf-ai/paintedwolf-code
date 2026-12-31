@@ -200,6 +200,20 @@ func (l Layer) read() ([]Location, error) {
 			if !loc.Mode.valid() {
 				return nil, fmt.Errorf("sensitivepath: %s: %s: mode must be read, write, or any", name, loc.ID)
 			}
+			trimmedPaths := make([]string, 0, len(loc.Paths))
+			for _, raw := range loc.Paths {
+				if trimmed := strings.TrimSpace(raw); trimmed != "" {
+					trimmedPaths = append(trimmedPaths, trimmed)
+				}
+			}
+			trimmedNames := make([]string, 0, len(loc.Names))
+			for _, glob := range loc.Names {
+				if trimmed := strings.TrimSpace(glob); trimmed != "" {
+					trimmedNames = append(trimmedNames, trimmed)
+				}
+			}
+			loc.Paths = trimmedPaths
+			loc.Names = trimmedNames
 			if len(loc.Paths) == 0 && len(loc.Names) == 0 {
 				return nil, fmt.Errorf("sensitivepath: %s: %s: needs paths or names", name, loc.ID)
 			}

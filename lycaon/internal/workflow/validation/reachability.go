@@ -52,44 +52,56 @@ func ValidatePhaseReachability(m workflowdef.Manifest) []api.ComposeValidationEr
 			map[string]any{"phase": start}))
 		return out
 	}
-	// Cycle detection walks next: links from the entry phase and every child_next
-	// target (choice transitions may legitimately form cycles).
-	entryPoints := []string{start}
-	for _, d := range defs {
-		if cn := strings.TrimSpace(d.ChildNext); cn != "" {
-			if _, ok := byID[cn]; ok {
-				entryPoints = append(entryPoints, cn)
+	// Cycle detection walks parent next: links from the entry phase, and
+	// child_next (falling back to next) links from the entry phase and every
+	// child_next target (choice transitions may legitimately form cycles).
+	walkCycle := func(entries []string, step func(workflowdef.PhaseDef) string) {
+		globallyVisited := map[string]bool{}
+		for _, entry := range entries {
+			if globallyVisited[entry] {
+				continue
+			}
+			pathVisited := map[string]bool{}
+			cur := entry
+			for cur != "" {
+				if pathVisited[cur] {
+					out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("phase_cycle"),
+						fmt.Sprintf("phases[%s].next", cur),
+						map[string]any{"phase": cur}))
+					break
+				}
+				if globallyVisited[cur] {
+					break
+				}
+				pathVisited[cur] = true
+				globallyVisited[cur] = true
+				next := strings.TrimSpace(step(byID[cur]))
+				if next == cur {
+					break
+				}
+				if _, exists := byID[next]; !exists {
+					break
+				}
+				cur = next
 			}
 		}
 	}
-	globallyVisited := map[string]bool{}
-	for _, entry := range entryPoints {
-		if globallyVisited[entry] {
-			continue
+	walkCycle([]string{start}, func(d workflowdef.PhaseDef) string { return d.Next })
+	var childEntries []string
+	for _, d := range defs {
+		if cn := strings.TrimSpace(d.ChildNext); cn != "" {
+			if _, ok := byID[cn]; ok {
+				childEntries = append(childEntries, cn)
+			}
 		}
-		pathVisited := map[string]bool{}
-		cur := entry
-		for cur != "" {
-			if pathVisited[cur] {
-				out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("phase_cycle"),
-					fmt.Sprintf("phases[%s].next", cur),
-					map[string]any{"phase": cur}))
-				break
+	}
+	if len(childEntries) > 0 {
+		walkCycle(append([]string{start}, childEntries...), func(d workflowdef.PhaseDef) string {
+			if cn := strings.TrimSpace(d.ChildNext); cn != "" {
+				return cn
 			}
-			if globallyVisited[cur] {
-				break
-			}
-			pathVisited[cur] = true
-			globallyVisited[cur] = true
-			next := strings.TrimSpace(byID[cur].Next)
-			if next == cur {
-				break
-			}
-			if _, exists := byID[next]; !exists {
-				break
-			}
-			cur = next
-		}
+			return d.Next
+		})
 	}
 	reachable := workflowdef.ReachablePhaseIDs(defs)
 	for id, def := range byID {

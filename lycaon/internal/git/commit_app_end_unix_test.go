@@ -40,7 +40,6 @@ func TestCommittingAppProcess(t *testing.T) {
 // While the Git of an app that was ended by force still runs, the next start
 // leaves its lock alone, and settles the commit once that Git has ended.
 func TestTheNextStartWaitsForAGitThatOutlivedTheApp(t *testing.T) {
-	t.Parallel()
 	done := newChangeScene(t)
 	dirty(t, done)
 	unsigned := signedCommit

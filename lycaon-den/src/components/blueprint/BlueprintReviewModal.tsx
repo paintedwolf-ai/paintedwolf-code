@@ -1,9 +1,11 @@
 import type { ProjectFileDocumentSession } from "../../files/components/project-files-view-props.ts";
 import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
-import type { ProjectRoot } from "../../api/types.ts";
+import type { BlueprintTask, BlueprintTasksError, ProjectRoot } from "../../api/types.ts";
+import { BlueprintTasksPanel } from "./BlueprintTasksPanel.tsx";
 import type { AppStore } from "../../store/app-state-model.ts";
 import {
   blueprintPreviewSource,
+  revealInvisibleBlueprintChars,
   type BlueprintReviewView,
 } from "../../blueprint/blueprint-workspace-modal.ts";
 import {
@@ -30,6 +32,14 @@ type Props = {
   roots: ProjectRoot[];
   error: string | null;
   warning: string | null;
+  serverContent?: string | null;
+  displayContent?: string | null;
+  tasks?: readonly BlueprintTask[] | null;
+  tasksError?: BlueprintTasksError | null;
+  tasksMissing?: boolean;
+  tasksLoading?: boolean;
+  tasksStale?: boolean;
+  tasksStaleMessage?: string | null;
   awaitingApproval: boolean;
   canApprove: boolean;
   changed: boolean;
@@ -79,6 +89,15 @@ export function BlueprintReviewModal(props: Props) {
     }
   });
 
+  const previewSource = (source: string) =>
+    blueprintPreviewSource(
+      props.serverContent != null &&
+        props.displayContent != null &&
+        source === props.serverContent
+        ? props.displayContent
+        : source,
+    );
+
   const footerLead = () => {
     if (!props.awaitingApproval) return null;
     return props.changed
@@ -119,7 +138,7 @@ export function BlueprintReviewModal(props: Props) {
         <header class="den-blueprint-workspace-modal-header" {...chromeProps()}>
           <div class="den-blueprint-workspace-modal-header-text">
             <h2 id="blueprint-review-modal-title">
-              {props.blueprintName ?? "Blueprint"}
+              {revealInvisibleBlueprintChars(props.blueprintName ?? "Blueprint")}
             </h2>
             <p class="den-blueprint-workspace-modal-status">
               {/* Path stays selectable under the header chrome. */}
@@ -174,6 +193,14 @@ export function BlueprintReviewModal(props: Props) {
               {props.warning}
             </p>
           </Show>
+          <BlueprintTasksPanel
+            tasks={props.tasks}
+            tasksError={props.tasksError}
+            tasksMissing={props.tasksMissing}
+            loading={props.tasksLoading}
+            stale={props.tasksStale}
+            staleMessage={props.tasksStaleMessage}
+          />
           <Show
             keyed
             when={documentTarget()}
@@ -192,7 +219,8 @@ export function BlueprintReviewModal(props: Props) {
                   rootId: target.rootId,
                   path: target.path,
                   initialMarkdownView: props.initialView,
-                  previewSource: blueprintPreviewSource,
+                  previewSource,
+                  literalHtml: "all",
                   onSessionChange: props.onDocumentSessionChange,
                 }}
               />
@@ -294,7 +322,14 @@ export function BlueprintReviewModal(props: Props) {
                 <DenButton
                   variant="primary"
                   data-testid="blueprint-review-approve"
-                  disabled={!props.canApprove || !documentTarget()}
+                  disabled={
+                    !props.canApprove ||
+                    !documentTarget() ||
+                    Boolean(props.tasksError) ||
+                    Boolean(props.tasksLoading) ||
+                    Boolean(props.tasksStale) ||
+                    Boolean(props.tasksMissing)
+                  }
                   onClick={props.onApprove}
                 >
                   {BLUEPRINT_CARD_COPY.approve}

@@ -456,19 +456,16 @@ func TestANextRoundDoesNotStartWithoutItsPaths(t *testing.T) {
 	}
 }
 
-// Each damaged JSON field (files, scope, result, failure) keeps a terminal
-// job from being delivered or ticked off as a failure; after repair, its real
-// outcome is delivered.
-func TestDamagedWorkerJSONFieldsAreNotTickedOffUntilRepaired(t *testing.T) {
+// A terminal job that cannot be read is not delivered or ticked off; after
+// repair, its real outcome is delivered.
+func TestAnUnreadableOutcomeIsNotTickedOffUntilRepaired(t *testing.T) {
 	cases := []struct {
 		column   string
 		damaged  string
 		repaired string
 	}{
-		{column: "files_json", damaged: `{}`, repaired: `["a.go"]`},
-		{column: "scope_json", damaged: `[]`, repaired: `{"mode":"read","paths":["docs"]}`},
-		{column: "result_json", damaged: `[]`, repaired: `{"status":"complete","summary":"real result"}`},
-		{column: "failure_json", damaged: `[]`, repaired: `{"code":"worker_execute_failed","message":"boom"}`},
+		{column: "merge_status", damaged: `bogus`, repaired: `aborted`},
+		{column: "started_at", damaged: `not-a-time`, repaired: `2026-06-01T12:00:00Z`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.column, func(t *testing.T) {
@@ -597,40 +594,26 @@ func TestClaimNextSkipsDamagedPendingJobAndClaimsAfterRepair(t *testing.T) {
 		name   string
 		damage func(t *testing.T, q *SQLQueue, jobID string) (repair func())
 	}
-	updateCol := func(col, bad string, ignoreCheck bool) func(*testing.T, *SQLQueue, string) func() {
+	updateCol := func(col, bad string) func(*testing.T, *SQLQueue, string) func() {
 		return func(t *testing.T, q *SQLQueue, jobID string) func() {
 			t.Helper()
 			var prev any
 			testutil.FailErr(t, "read "+col, q.store.db.QueryRowContext(t.Context(), `SELECT `+col+` FROM worker_jobs WHERE id = ?`, jobID).Scan(&prev))
-			write := func(val any, bypassCheck bool) {
-				tx, err := q.store.db.BeginTx(t.Context(), nil)
-				testutil.FailErr(t, "begin "+col, err)
-				defer func() { _ = tx.Rollback() }()
-				if bypassCheck {
-					_, err = tx.ExecContext(t.Context(), `PRAGMA ignore_check_constraints = ON`)
-					testutil.FailErr(t, "enable ignore_check_constraints", err)
-				}
-				_, err = tx.ExecContext(t.Context(), `UPDATE worker_jobs SET `+col+` = ? WHERE id = ?`, val, jobID)
+			write := func(val any) {
+				_, err := q.store.db.ExecContext(t.Context(), `UPDATE worker_jobs SET `+col+` = ? WHERE id = ?`, val, jobID)
 				testutil.FailErr(t, "write "+col, err)
-				if bypassCheck {
-					_, err = tx.ExecContext(t.Context(), `PRAGMA ignore_check_constraints = OFF`)
-					testutil.FailErr(t, "disable ignore_check_constraints", err)
-				}
-				testutil.FailErr(t, "commit "+col, tx.Commit())
 			}
-			write(bad, ignoreCheck)
-			return func() { write(prev, false) }
+			write(bad)
+			return func() { write(prev) }
 		}
 	}
 	cases := []damageCase{
-		{name: "files_json", damage: updateCol("files_json", `{}`, false)},
-		{name: "scope_json", damage: updateCol("scope_json", `[]`, false)},
-		{name: "result_json", damage: updateCol("result_json", `[]`, false)},
-		{name: "failure_json", damage: updateCol("failure_json", `[]`, false)},
-		{name: "failure_json_non_json", damage: updateCol("failure_json", `{not-json`, true)},
-		{name: "created_at", damage: updateCol("created_at", `0000-not-a-time`, false)},
-		{name: "started_at", damage: updateCol("started_at", `not-a-time`, false)},
-		{name: "completed_at", damage: updateCol("completed_at", `not-a-time`, false)},
+		{name: "files_json", damage: updateCol("files_json", `{}`)},
+		{name: "scope_json", damage: updateCol("scope_json", `[]`)},
+		{name: "result_json", damage: updateCol("result_json", `[]`)},
+		{name: "created_at", damage: updateCol("created_at", `0000-not-a-time`)},
+		{name: "started_at", damage: updateCol("started_at", `not-a-time`)},
+		{name: "completed_at", damage: updateCol("completed_at", `not-a-time`)},
 		{
 			name: "review_subject_json",
 			damage: func(t *testing.T, q *SQLQueue, jobID string) func() {
@@ -694,9 +677,9 @@ func TestClaimNextSkipsDamagedPendingJobAndClaimsAfterRepair(t *testing.T) {
 				t.Fatalf("damaged job1 status=%q attempt=%d, want pending/0", status1, attempt1)
 			}
 
-			// Pass 2: only damaged job1 remains -> ErrNoPendingJobs, logged once.
-			if _, err := q.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal}); !errors.Is(err, ErrNoPendingJobs) {
-				t.Fatalf("pass 2 err=%v, want ErrNoPendingJobs", err)
+			// Pass 2: only damaged job1 remains, and it is logged once.
+			if _, err := q.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal}); !errors.Is(err, jobstate.ErrUnreadableAssignment) {
+				t.Fatalf("pass 2 err=%v, want ErrUnreadableAssignment", err)
 			}
 			if entries() != 1 {
 				t.Fatalf("two passes logged %d entries, want 1", entries())
@@ -730,7 +713,7 @@ func TestListSessionPageSkipsDamagedJobAndReturnsOthers(t *testing.T) {
 	})
 	testutil.FailErr(t, "enqueue job2", err)
 
-	_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET result_json = '[]' WHERE id = ?`, job1)
+	_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_status = 'bogus' WHERE id = ?`, job1)
 	testutil.FailErr(t, "damage job1", err)
 
 	entries := errorEntries(t, job1)
@@ -746,7 +729,7 @@ func TestListSessionPageSkipsDamagedJobAndReturnsOthers(t *testing.T) {
 		t.Fatalf("two page reads logged %d entries, want 1", entries())
 	}
 
-	_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET result_json = NULL WHERE id = ?`, job1)
+	_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_status = NULL WHERE id = ?`, job1)
 	testutil.FailErr(t, "repair job1", err)
 	page, err := q.reads.ListSessionPage(t.Context(), query)
 	testutil.FailErr(t, "list session page after repair", err)
@@ -773,7 +756,7 @@ func TestListSessionPageSkipsDamagedJobAndReturnsOthers(t *testing.T) {
 		}
 		// Damage Limit+1 (2) consecutive leading rows with Limit=1.
 		for _, id := range ids[:2] {
-			_, err := db2.ExecContext(t.Context(), `UPDATE worker_jobs SET result_json = '[]' WHERE id = ?`, id)
+			_, err := db2.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_status = 'bogus' WHERE id = ?`, id)
 			testutil.FailErr(t, "damage leading row", err)
 		}
 		page, err := q2.reads.ListSessionPage(t.Context(), SessionPageQuery{
@@ -803,7 +786,7 @@ func TestListSessionPageSkipsDamagedJobAndReturnsOthers(t *testing.T) {
 			ids = append(ids, id)
 		}
 		// Damage the +1 lookahead row (ids[2]) with Limit=2.
-		_, err := db3.ExecContext(t.Context(), `UPDATE worker_jobs SET result_json = '[]' WHERE id = ?`, ids[2])
+		_, err := db3.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_status = 'bogus' WHERE id = ?`, ids[2])
 		testutil.FailErr(t, "damage lookahead row", err)
 		page, err := q3.reads.ListSessionPage(t.Context(), SessionPageQuery{
 			ProjectID: testdbseed.DefaultProjectID, SessionID: "parent-1", Limit: 2,
@@ -935,8 +918,8 @@ func TestDamagedJobReturnsDamagedErrorWithReadableTask(t *testing.T) {
 		ExecutionTarget: api.ExecutionTargetLocal,
 	})
 	testutil.FailErr(t, "enqueue", err)
-	_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET scope_json = '{"mode":"bogus"}', files_json = '["ok",42]' WHERE id = ?`, id)
-	testutil.FailErr(t, "damage scope mode", err)
+	_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_status = 'bogus', created_at = 'not-a-time' WHERE id = ?`, id)
+	testutil.FailErr(t, "damage merge status", err)
 
 	task, found, readErr := q.reads.ReadTask(t.Context(), id)
 	if !db.IsDamaged(readErr) {
@@ -953,7 +936,8 @@ func TestDamagedJobReturnsDamagedErrorWithReadableTask(t *testing.T) {
 	if err != nil || !isDamaged || readable == nil {
 		t.Fatalf("ReadableTask = (%v, %v, %v), want (non-nil, true, nil)", readable, isDamaged, err)
 	}
-	if readable.ID != id || readable.ParentSessionID != "parent-1" || readable.Status != api.WorkerStatusPending || readable.Scope != nil || readable.Files != nil {
+	if readable.ID != id || readable.ParentSessionID != "parent-1" || readable.Status != api.WorkerStatusPending || readable.MergeStatus != "" ||
+		readable.WorkspaceKind != api.WorkerWorkspaceKindUnreadable || readable.Failure == nil {
 		t.Fatalf("readable task = %+v", readable)
 	}
 	otherErr := errors.New("database locked")
@@ -1059,8 +1043,8 @@ func TestDamagedPrerequisiteKeepsDependentReadableAndBlocksStart(t *testing.T) {
 				t.Fatalf("ListBySession(pending) = %+v, want [%s]", listed, depID)
 			}
 
-			if got, err := q.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal}); !errors.Is(err, ErrNoPendingJobs) {
-				t.Fatalf("ClaimNext while A damaged = (%+v, %v), want ErrNoPendingJobs", got, err)
+			if got, err := q.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal}); !errors.Is(err, jobstate.ErrUnreadableAssignment) {
+				t.Fatalf("ClaimNext while A damaged = (%+v, %v), want ErrUnreadableAssignment", got, err)
 			}
 
 			_, err = database.ExecContext(t.Context(), tc.repairSQL, producerID)

@@ -14,6 +14,8 @@ import (
 	"github.com/paintedwolf-ai/snib/snibtest"
 )
 
+var promptRenderEvidence = invariants.NewEvidenceRecorder("promptrender", "github.com/lycaon/lycaon/test/contract/invariants/promptrender", promptrender.Family)
+
 func TestMain(m *testing.M) {
 	// Generated worktree cases run the pinned Git.
 	gittestsetup.Enable()
@@ -34,6 +36,10 @@ func TestMain(m *testing.M) {
 			println("promptrender:", err.Error())
 			code = 1
 		}
+	}
+	if err := promptRenderEvidence.WriteIfEnabled(code, true); err != nil {
+		println("promptrender: write invariant evidence:", err.Error())
+		code = 1
 	}
 	os.Exit(code)
 }

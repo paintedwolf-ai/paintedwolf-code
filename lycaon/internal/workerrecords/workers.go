@@ -54,6 +54,7 @@ type Worker struct {
 	ClosedReason      string                `json:"closed_reason,omitempty"`
 	NextRoundOrdinal  int64                 `json:"next_round_ordinal,omitempty"`
 	NextMessageSeq    int64                 `json:"next_message_seq,omitempty"`
+	TextCopied        bool                  `json:"text_copied,omitempty"`
 	ResultsAhead      int64                 `json:"results_ahead"`
 	CreatedAt         string                `json:"created_at"`
 	UpdatedAt         string                `json:"updated_at,omitempty"`
@@ -79,8 +80,8 @@ func identityFromRow(w db.Workers) Worker {
 		BlueprintPath: w.BlueprintPath, BlueprintRevision: w.BlueprintRevision, BaseSHA: w.BaseSha,
 		ClosedAt: w.ClosedAt.String, ClosedReason: w.ClosedReason,
 		NextRoundOrdinal: w.NextRoundOrdinal, NextMessageSeq: w.NextMessageSeq,
-		ResultsAhead: w.ResultsAhead,
-		CreatedAt:    w.CreatedAt, UpdatedAt: w.UpdatedAt,
+		TextCopied: w.TextCopied != 0, ResultsAhead: w.ResultsAhead,
+		CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt,
 	}
 	out.Damage = out.readInstructions(w)
 	return out
@@ -97,6 +98,7 @@ func roster(rows []db.Workers) []Worker {
 // WorkerSpec describes a new worker. An empty Name derives one from the agent
 // and a per-session counter.
 type WorkerSpec struct {
+	WorkerID          string                `json:"worker_id,omitempty"`
 	Name              string                `json:"name,omitempty"`
 	AgentType         string                `json:"agent_type"`
 	ScopeMode         string                `json:"scope_mode"`
@@ -158,7 +160,10 @@ func createWorkerRow(ctx context.Context, q *db.Queries, now string, actor Actor
 	} else if !db.IsNoRows(err) {
 		return WorkerReceipt{}, err
 	}
-	id := uuid.Must(uuid.NewV7()).String()
+	id := spec.WorkerID
+	if id == "" {
+		id = uuid.Must(uuid.NewV7()).String()
+	}
 	var runID sql.NullString
 	if spec.WorkflowRunID != "" {
 		runID = nullString(spec.WorkflowRunID)
@@ -514,10 +519,13 @@ func (s *Store) WithdrawPlannedOfRun(ctx context.Context, runID string) error {
 	return tx.Commit()
 }
 
-// Self returns the worker whose child session the actor runs in.
+// Self returns the worker that the actor is.
 func (s *Store) Self(ctx context.Context, actor Actor) (Worker, error) {
 	if err := actor.check(); err != nil {
 		return Worker{}, err
+	}
+	if actor.Role != RoleWorker {
+		return Worker{}, ErrWorkerNotFound
 	}
 	w, err := s.q.GetWorkerByChildSession(ctx, nullString(actor.SessionID))
 	if db.IsNoRows(err) {
@@ -699,4 +707,13 @@ func (s *Store) UpdatePlanned(ctx context.Context, actor Actor, op Op, workerID 
 		}
 		return workerFromRow(updated)
 	})
+}
+
+// TextCopied reports whether the worker that jobID runs holds copied text.
+func (s *Store) TextCopied(ctx context.Context, jobID string) (bool, error) {
+	copied, err := s.q.WorkerTextCopied(ctx, jobID)
+	if db.IsNoRows(err) {
+		return false, nil
+	}
+	return copied != 0, err
 }

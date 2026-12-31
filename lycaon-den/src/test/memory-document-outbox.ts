@@ -13,11 +13,9 @@ export function memoryDocumentOutbox(
       for (const record of records.values()) {
         if (projectId !== undefined && record.projectId !== projectId) continue;
         const entries = [...records.values()].filter(item => item.documentId === record.documentId);
-        const pending = entries.some(item => item.kind === "update" ? !item.acknowledged : item.kind === "command" ? !item.result : item.kind === "format");
-        const checkpoints = entries.filter(item => item.kind === "checkpoint");
         inventory.set(record.documentId, {
           documentId: record.documentId, projectId: record.projectId, rootId: record.rootId, path: record.path, fileId: record.fileId,
-          bytes: bytes(entries), synchronized: !pending && checkpoints.every(item => item.synchronized === true),
+          bytes: bytes(entries), synchronized: entries.every(item => item.kind === "checkpoint" && item.synchronized === true),
           retainedClients: [...retained.get(record.documentId) ?? []],
         });
       }
@@ -35,10 +33,11 @@ export function memoryDocumentOutbox(
       for (const record of remove) next.delete(key(record));
       const acknowledged = new Set(entries.flatMap(record => record.kind === "update" && record.acknowledged ? [record.operationId] : []));
       const formatFinished = remove.some(record => record.kind === "format");
+      const documentId = entries[0]?.documentId ?? remove[0]?.documentId ?? retention?.document.documentId;
       for (const [id, record] of next) {
-        if (record.kind !== "checkpoint" || !record.pendingOperations || (!acknowledged.size && !formatFinished)) continue;
+        if (record.documentId !== documentId || record.kind !== "checkpoint" || !record.pendingOperations || (!acknowledged.size && !formatFinished)) continue;
         const pendingOperations = record.pendingOperations.filter(id => !acknowledged.has(id));
-        const hasFormat = [...next.values()].some(item => item.documentId === record.documentId && item.kind === "format");
+        const hasFormat = [...next.values()].some(item => item.documentId === documentId && item.kind === "format");
         next.set(id, { ...record, pendingOperations, synchronized: record.synchronized || (!pendingOperations.length && !hasFormat && (record.pendingOperations.length > 0 || formatFinished)) });
       }
       if (retention) {
@@ -49,6 +48,10 @@ export function memoryDocumentOutbox(
           clients.add(retention.clientId);
         } else clients.delete(retention.clientId);
         retained.set(id, clients);
+      }
+      const clients = documentId === undefined ? undefined : retained.get(documentId);
+      for (const client of [...clients ?? []]) {
+        if (![...next.values()].some(record => record.kind === "checkpoint" && record.documentId === documentId && record.clientId === client)) clients?.delete(client);
       }
       records.clear();
       for (const [id, record] of next) records.set(id, record);

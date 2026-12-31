@@ -4,6 +4,7 @@ import {
   MARKDOWN_PREVIEW_ASYNC_CHARS,
   type MarkdownPreviewResponse,
 } from "../../chat/markdown/markdown-preview-document.ts";
+import type { LiteralHtmlMode } from "../../chat/markdown/markdown-render.ts";
 import { perfMark } from "../../chat/stream/den-main-thread-perf.ts";
 import { useResidentLive } from "../../ui/resident-activity.ts";
 import { createPresentationIntent, createPresentationWaiting } from "../../ui/presentation.ts";
@@ -17,6 +18,7 @@ import { VirtualMarkdownDocument, type PreviewDocument } from "./VirtualMarkdown
 type PreviewProps = {
   source: string;
   projectId: string;
+  literalHtml?: LiteralHtmlMode;
   preparing?: boolean;
   waitingVisible?: boolean;
   onReadyChange?: (ready: boolean) => void;
@@ -35,7 +37,12 @@ export function FileMarkdownPreview(props: PreviewProps) {
       inert={props.preparing ? true : undefined}
       data-testid="files-editor-preview">
       <Show when={props.source.length > MARKDOWN_PREVIEW_ASYNC_CHARS} fallback={
-        <MarkdownBody source={props.source} projectId={props.projectId} class="den-files-editor__preview-body" />
+        <MarkdownBody
+          source={props.source}
+          projectId={props.projectId}
+          literalHtml={props.literalHtml}
+          class="den-files-editor__preview-body"
+        />
       }>
         <LargeMarkdownPreview {...props} scrollport={() => scrollport} />
       </Show>
@@ -109,7 +116,11 @@ function LargeMarkdownPreview(props: PreviewProps & { scrollport: () => HTMLDivE
             setDocuments((current) => [...current, candidate]);
           }
         };
-        worker.postMessage({ type: "prepare", source });
+        worker.postMessage(
+          props.literalHtml === "all"
+            ? { type: "prepare", source, keepDefs: true }
+            : { type: "prepare", source },
+        );
       } catch {
         fail();
       }
@@ -134,7 +145,12 @@ function LargeMarkdownPreview(props: PreviewProps & { scrollport: () => HTMLDivE
           aria-hidden={pending() ? "true" : undefined}
           inert={pending() ? true : undefined}
         >
-          <VirtualMarkdownDocument document={document} projectId={props.projectId} scrollport={props.scrollport} />
+          <VirtualMarkdownDocument
+            document={document}
+            projectId={props.projectId}
+            literalHtml={props.literalHtml}
+            scrollport={props.scrollport}
+          />
         </div>
       )}</For>
       <Show when={waiting() && props.waitingVisible !== false}>

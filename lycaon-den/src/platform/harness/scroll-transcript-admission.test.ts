@@ -34,11 +34,14 @@ it("admits fixture rows to the currently selected session without model work", a
   expect(deps.llmRespond).not.toHaveBeenCalled();
 });
 
-it("reports refused fixture admission and propagates control failures", async () => {
+it("reports refused fixture admission and control failures", async () => {
   control.mockResolvedValue({ ok: false });
   expect(await goto(deps, "scroll-transcript")).toMatchObject({ ok: false });
   control.mockRejectedValue(new Error("fixture authorization failed"));
-  await expect(goto(deps, "scroll-transcript")).rejects.toThrow("fixture authorization failed");
+  expect(await goto(deps, "scroll-transcript")).toMatchObject({
+    ok: false,
+    seeded: { ok: false, error: "fixture authorization failed" },
+  });
 });
 
 it("requires a selected session before attempting fixture admission", async () => {

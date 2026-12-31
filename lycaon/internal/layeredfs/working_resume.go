@@ -104,8 +104,14 @@ func (c *Core) replayWorkingState(snapRaw, logRaw []byte, touched workingPaths) 
 	valid, tail := int64(0), logRaw
 	for len(tail) > 0 {
 		rec, n, ok := decodeWorkingRecord(tail)
-		if !ok || rec.Format != workingStateFormat {
+		if !ok {
+			if hasTrailingValidRecord(tail) {
+				return report, fmt.Errorf("damaged record at offset %d followed by valid record", valid)
+			}
 			break
+		}
+		if rec.Format != workingStateFormat {
+			return report, fmt.Errorf("record format %d", rec.Format)
 		}
 		// After a gap the remaining names are still useful to recovery.
 		// No state beyond it can be replayed.
@@ -135,6 +141,28 @@ func (c *Core) replayWorkingState(snapRaw, logRaw []byte, touched workingPaths) 
 	return report, nil
 }
 
+// hasTrailingValidRecord reports whether a damaged frame in tail is followed by another complete
+// framed record, meaning the damage is mid-log rather than a torn tail.
+func hasTrailingValidRecord(tail []byte) bool {
+	if len(tail) >= workingRecordHeader {
+		size := int(binary.BigEndian.Uint32(tail[0:4]))
+		if size > 0 && size <= len(tail)-workingRecordHeader {
+			next := workingRecordHeader + size
+			if next < len(tail) {
+				if rec, _, ok := decodeWorkingRecord(tail[next:]); ok && rec.Seq > 0 {
+					return true
+				}
+			}
+		}
+	}
+	for off := 1; off+workingRecordHeader <= len(tail); off++ {
+		if rec, _, ok := decodeWorkingRecord(tail[off:]); ok && rec.Seq > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func readAt(dirFD int, name string) ([]byte, error) {
 	f, err := openBackingFileRO(dirFD, name, name)
 	if err != nil {
@@ -157,10 +185,13 @@ func decodeWorkingRecord(raw []byte) (workingRecord, int, bool) {
 		return workingRecord{}, 0, false
 	}
 	size := int(binary.BigEndian.Uint32(raw[0:4]))
-	if size > len(raw)-workingRecordHeader {
+	if size <= 0 || size > len(raw)-workingRecordHeader {
 		return workingRecord{}, 0, false
 	}
 	payload := raw[workingRecordHeader : workingRecordHeader+size]
+	if payload[0] != '{' {
+		return workingRecord{}, 0, false
+	}
 	if crc32.Checksum(payload, workingLogCRC) != binary.BigEndian.Uint32(raw[4:8]) {
 		return workingRecord{}, 0, false
 	}

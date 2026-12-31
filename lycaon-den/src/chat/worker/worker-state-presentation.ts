@@ -35,6 +35,7 @@ const RESULT_DISPOSITION_STATE = {
   unaccounted: "delivered",
   open: "delivered",
   landed: "idle",
+  undone: "idle",
   rejected: "idle",
   shelved: "idle",
   accounted: "idle",
@@ -132,6 +133,8 @@ export function workerDispositionPresentation(
       return { disposition: disp, label: "Open changes" };
     case "landed":
       return { disposition: disp, label: "Landed" };
+    case "undone":
+      return { disposition: disp, label: "Undone by a rewind" };
     case "rejected":
       return { disposition: disp, label: "Rejected" };
     case "shelved":

@@ -646,21 +646,22 @@ describe("ExtensionsSettingsPanel", () => {
 
   it("refetches the open unit detail after Own resolves a conflict", async () => {
     const client = mockClient();
+    const refetchedUnit = vi.fn().mockResolvedValue({
+      id: "workflows/plan",
+      project_disable_allowed: true,
+      kind: "workflows",
+      title: "Plan recipe",
+      status: "owned",
+      winner_pack_id: "acme/extras",
+      content: "from acme/extras",
+      contributions: [
+        { pack_id: "painted-wolf/plan", path: "p", content: "from painted-wolf/plan" },
+        { pack_id: "acme/extras", path: "p", content: "from acme/extras" },
+      ],
+    });
     // Selection resolves the unit to the chosen provider.
     client.updateExtensionUnit = vi.fn().mockImplementation(() => {
-      client.getExtensionUnit = vi.fn().mockResolvedValue({
-        id: "workflows/plan",
-        project_disable_allowed: true,
-    kind: "workflows",
-        title: "Plan recipe",
-        status: "owned",
-        winner_pack_id: "acme/extras",
-        content: "from acme/extras",
-        contributions: [
-          { pack_id: "painted-wolf/plan", path: "p", content: "from painted-wolf/plan" },
-          { pack_id: "acme/extras", path: "p", content: "from acme/extras" },
-        ],
-      });
+      client.getExtensionUnit = refetchedUnit;
       return Promise.resolve({
         view: catalogView({
           units: units.map((u) =>
@@ -689,6 +690,11 @@ describe("ExtensionsSettingsPanel", () => {
     flush();
 
     await waitFor(() => {
+      expect(client.updateExtensionUnit).toHaveBeenCalledWith(
+        "workflows/plan",
+        expect.objectContaining({ own_pack_id: "acme/extras" }),
+      );
+      expect(refetchedUnit).toHaveBeenCalledWith("workflows/plan", undefined);
       expect(getByTestId("extensions-unit-effective-body").textContent).toContain(
         "from acme/extras",
       );
@@ -1003,6 +1009,70 @@ describe("ExtensionsSettingsPanel", () => {
     // A superseded read settles without replacing the mutation result.
     resolveReload(catalogView({ revision: "rev-3" }));
     await waitFor(() => expect(addFolder.disabled).toBe(false));
+    expect(getByTestId(box.dataset.testid!)).toHaveProperty("checked", false);
+  });
+
+  it("does not trigger Disk changed reload while another extension mutation is in flight", async () => {
+    let resolveMutation!: (value: unknown) => void;
+    const localPack: ExtensionPackSummary = {
+      ...at(packs, 1),
+      id: "acme/local",
+      name: "Local pack",
+      kind: "path",
+      removable: true,
+      needs_reload: true,
+    };
+    const initialPacks = [at(packs, 0), localPack];
+    const reloadExtensionPack = vi.fn().mockResolvedValue({
+      view: catalogView({
+        revision: "rev-3",
+        packs: [at(packs, 0), { ...localPack, needs_reload: false }],
+      }),
+    });
+    const client = mockClient({
+      getExtensionsCatalog: vi.fn().mockResolvedValue(catalogView({ packs: initialPacks })),
+      updateExtensionPack: vi.fn().mockImplementation(
+        () => new Promise((resolve) => (resolveMutation = resolve)),
+      ),
+      reloadExtensionPack,
+    });
+
+    const { getByTestId, getAllByTestId } = render(() => (
+      <ExtensionsSettingsPanel client={client as never} surface="settings" />
+    ));
+
+    fireEvent.click(getByTestId("extensions-tab-packs"));
+    flush();
+    await waitFor(() => getByTestId(packTid("acme/local")));
+
+    const toggle = getByTestId(
+      `extensions-pack-enable-${encodeURIComponent("acme/local")}`,
+    ) as HTMLInputElement;
+    fireEvent.click(toggle);
+    flush();
+    await waitFor(() => expect(client.updateExtensionPack).toHaveBeenCalledTimes(1));
+
+    const reloadChips = getAllByTestId("ext-chip-reload") as HTMLButtonElement[];
+    expect(reloadChips.length).toBeGreaterThanOrEqual(1);
+    for (const chip of reloadChips) {
+      expect(chip.disabled).toBe(true);
+      fireEvent.click(chip);
+    }
+    flush();
+    expect(reloadExtensionPack).not.toHaveBeenCalled();
+
+    resolveMutation({ view: catalogView({ revision: "rev-2", packs: initialPacks }) });
+    await waitFor(() => {
+      for (const chip of getAllByTestId("ext-chip-reload") as HTMLButtonElement[]) {
+        expect(chip.disabled).toBe(false);
+      }
+    });
+
+    fireEvent.click(getAllByTestId("ext-chip-reload")[0]!);
+    flush();
+    await waitFor(() => expect(reloadExtensionPack).toHaveBeenCalledWith("acme/local", {
+      expected_revision: "rev-2",
+    }));
   });
 
   it("git Update fetches a plan then confirms", async () => {

@@ -1,11 +1,13 @@
 package workspace
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -79,6 +81,32 @@ func (m *Manager) RetainCanceledWork(ctx context.Context, jobID, root, baselineP
 	return rec, nil
 }
 
+// RecordUnkeptSpecials names the pipes and sockets a canceled copied worker leaves, when a checkpoint
+// holds everything else it changed. Settling a mounted view records its own.
+func (m *Manager) RecordUnkeptSpecials(ctx context.Context, jobID, root string) error {
+	if m.recovery == nil {
+		return nil
+	}
+	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if meta.PreparationKind == adapter.PreparationMounted {
+		return nil
+	}
+	if manifest, err := adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(root)); err != nil || !manifest {
+		return err
+	}
+	specials, err := materializedSpecials(ctx, m.stateRoot, root)
+	if err != nil {
+		return err
+	}
+	return m.recovery.RecordUnkeptSpecials(recovery.WorkspaceID(BranchName(root)), recovery.RoundID(jobID), cmp.Or(strings.TrimSpace(meta.ViewID), jobID), meta.LastPublishedCheckpointID, specials)
+}
+
 // ReleaseSpaceReserve frees the room set aside for finishing a cancel on a full volume.
 func (m *Manager) ReleaseSpaceReserve() bool {
 	return m.recovery != nil && m.recovery.ReleaseSpaceReserve()
@@ -131,6 +159,17 @@ func changedWorkingFiles(ctx context.Context, root, baselinePath string, roots [
 			file.Source = location.Abs
 		}
 		changed = append(changed, file)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	// The changes leave out sockets and pipes, except one that replaced a file.
+	err = workspacebaseline.Branch(roots, root)(ctx, func(file workspacebaseline.CaptureFile) error {
+		special := recovery.ChangedWorkingFile{Path: layeredfs.QualifiedPath{RootID: file.RootID, Rel: file.ScopeRel}, Source: file.Abs}
+		if layeredfs.KindFromMode(file.Info.Mode()).IsSpecial() && !slices.Contains(changed, special) {
+			changed = append(changed, special)
+		}
 		return nil
 	})
 	return changed, err

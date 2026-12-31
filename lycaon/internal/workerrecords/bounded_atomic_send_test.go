@@ -146,7 +146,7 @@ func TestHardPageAndFrameBoundsCountFramingOverhead(t *testing.T) {
 	if got := renderedPageBytes(page1.Messages, ""); got > workerrecords.MaxHistoryPageBytes {
 		t.Fatalf("page1 framed bytes = %d > %d", got, workerrecords.MaxHistoryPageBytes)
 	}
-	_, err = f.store.Messages.RecordReads(t.Context(), child, []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: page1.Messages[0].Seq}}, workerrecords.ReadSourcePresented, "resp-1")
+	_, err = f.store.Messages.RecordOutcomes(t.Context(), child, workerrecords.MessageOutcomes{Presented: []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: page1.Messages[0].Seq}}}, "resp-1")
 	testutil.FailErr(t, "record page 1", err)
 
 	page2, err := f.store.Messages.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{Limit: 10, MaxBytes: workerrecords.MaxHistoryPageBytes})

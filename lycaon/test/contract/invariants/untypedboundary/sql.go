@@ -133,8 +133,9 @@ func driverValue(t types.Type) bool {
 }
 
 // valuer reports a type with database/sql/driver's Value() (driver.Value, error).
+// addressable is false so a pointer-receiver Value() method does not count for a plain value.
 func valuer(t types.Type) bool {
-	obj, _, _ := types.LookupFieldOrMethod(t, true, nil, "Value")
+	obj, _, _ := types.LookupFieldOrMethod(t, false, nil, "Value")
 	fn, ok := obj.(*types.Func)
 	if !ok {
 		return false

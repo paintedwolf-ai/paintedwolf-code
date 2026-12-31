@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/assembly"
@@ -135,7 +136,7 @@ func layoutTopLevelForWorker(ctx context.Context, repo repoinfo.Provider, worksp
 	seen := map[string]struct{}{}
 	out := make([]string, 0, 8)
 	for _, f := range brief.Layout.Files {
-		parts := strings.SplitN(strings.ReplaceAll(f, "\\", "/"), "/", 2)
+		parts := strings.SplitN(filepath.ToSlash(f), "/", 2)
 		name := parts[0]
 		if len(parts) > 1 {
 			name += "/"

@@ -9,7 +9,9 @@ import {
   createEffect,
   createMemo,
   createSignal,
+  onCleanup,
 } from "solid-js";
+import { OperationScope } from "../../shared/latest-operation.ts";
 import type { SessionListPage, SessionSummary } from "../../api/types.ts";
 import type { AttentionIndex } from "../../attention/attention-model.ts";
 import { attentionReasonLabel } from "../../attention/attention-model.ts";
@@ -108,7 +110,7 @@ export function ProjectChatsView(props: Props) {
   // Filters drop any cursors and selections belonging to the previous view.
   createEffect(() => filters().scope, () => {
     setPagination(undefined);
-    setSelected(new Set<string>());
+    clearSelection();
   }, { defer: true });
 
   const fetchArgs = () => {
@@ -174,19 +176,38 @@ export function ProjectChatsView(props: Props) {
     setSortDir(key === "title" ? "asc" : "desc");
   };
 
+  const selectedSummaries = new Map<string, SessionSummary>();
+  /**
+   * The chats an action was asked for: loaded rows, or those remembered when they
+   * were selected on another page. Read once, before the first wait of the action.
+   */
+  const rowsFor = (ids: readonly string[]): SessionSummary[] =>
+    ids.flatMap((id) => rows().find((candidate) => candidate.id === id) ?? selectedSummaries.get(id) ?? []);
   const selectedCount = () => selected().size;
   const pageAllSelected = () =>
     rows().length > 0 && rows().every((r) => selected().has(r.id));
   const toggleSelectPage = () => {
     const next = new Set(selected());
     if (pageAllSelected()) {
-      for (const r of rows()) next.delete(r.id);
+      for (const r of rows()) {
+        next.delete(r.id);
+        selectedSummaries.delete(r.id);
+      }
     } else {
-      for (const r of rows()) next.add(r.id);
+      for (const r of rows()) {
+        next.add(r.id);
+        selectedSummaries.set(r.id, r);
+      }
     }
     setSelected(next);
   };
   const toggleSelect = (id: string, on: boolean) => {
+    if (on) {
+      const row = rows().find((candidate) => candidate.id === id);
+      if (row) selectedSummaries.set(id, row);
+    } else {
+      selectedSummaries.delete(id);
+    }
     setSelected((current) => {
       const next = new Set(current);
       if (on) next.add(id);
@@ -194,7 +215,10 @@ export function ProjectChatsView(props: Props) {
       return next;
     });
   };
-  const clearSelection = () => setSelected(new Set<string>());
+  const clearSelection = () => {
+    selectedSummaries.clear();
+    setSelected(new Set<string>());
+  };
 
   const afterMutation = () => {
     clearSelection();
@@ -202,6 +226,7 @@ export function ProjectChatsView(props: Props) {
   };
 
   const deselect = (id: string) => {
+    selectedSummaries.delete(id);
     setSelected((current) => {
       const next = new Set(current);
       next.delete(id);
@@ -215,9 +240,8 @@ export function ProjectChatsView(props: Props) {
     apply: (row: SessionSummary) => Promise<boolean>,
   ) => {
     if (ids.length === 0) return;
-    for (const id of ids) {
-      const row = rows().find((candidate) => candidate.id === id);
-      if (row && (await apply(row))) deselect(id);
+    for (const row of rowsFor(ids)) {
+      if (await apply(row)) deselect(row.id);
     }
     void refetch();
   };
@@ -230,26 +254,27 @@ export function ProjectChatsView(props: Props) {
     afterMutation();
   };
 
-  let projectSwitchGen = 0;
-  createEffect(() => props.projectId, () => {
-    projectSwitchGen += 1;
+  const deleteScope = new OperationScope({
+    current: () => props.projectId,
+    equals: (a, b) => a === b,
   });
+  createEffect(() => props.projectId, () => {
+    deleteScope.invalidate();
+  });
+  onCleanup(() => deleteScope.invalidate());
 
   const deleteChats = async (ids: readonly string[]) => {
     if (ids.length === 0) return;
-    const startGen = projectSwitchGen;
+    const token = deleteScope.capture();
     const targetProjectId = props.projectId;
-    const isStale = () =>
-      projectSwitchGen !== startGen || props.projectId !== targetProjectId;
-    let pendingIds = [...ids];
+    const isStale = () => !token.isCurrent();
+    let pending = rowsFor(ids);
+    try {
 
-    while (pendingIds.length > 0) {
-      const targets = pendingIds.map((id) => {
-        const row = rows().find((candidate) => candidate.id === id);
-        return { sessionId: id, title: row ? rowTitle(row) : sessionTitle(undefined) };
-      });
+    while (pending.length > 0) {
+      const targets = pending.map((row) => ({ sessionId: row.id, title: rowTitle(row) }));
       const admission = await confirmChatDeleteWithAdmission({
-        count: pendingIds.length,
+        count: pending.length,
         projectId: targetProjectId,
         chats: targets,
         client: getLycaonClient(),
@@ -259,21 +284,19 @@ export function ProjectChatsView(props: Props) {
       if (!admission || isStale()) return;
 
       let retryFromIndex = -1;
-      for (let i = 0; i < pendingIds.length; i += 1) {
+      for (let i = 0; i < pending.length; i += 1) {
         if (isStale()) return;
-        const id = pendingIds[i];
-        if (!id) continue;
-        const row = rows().find((candidate) => candidate.id === id);
+        const row = pending[i];
         if (!row) continue;
         let backgroundChanged = false;
         const deleted = await props.onDeleteSession(row, {
-          admission: deleteSessionAdmissionFor(admission, id),
+          admission: deleteSessionAdmissionFor(admission, row.id),
           onBackgroundChanged: () => {
             backgroundChanged = true;
           },
         });
         if (deleted) {
-          deselect(id);
+          deselect(row.id);
           continue;
         }
         if (backgroundChanged) {
@@ -283,7 +306,10 @@ export function ProjectChatsView(props: Props) {
       }
       void refetch();
       if (retryFromIndex < 0) return;
-      pendingIds = pendingIds.slice(retryFromIndex);
+      pending = pending.slice(retryFromIndex);
+    }
+    } finally {
+      token.finish();
     }
   };
 

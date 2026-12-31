@@ -8,8 +8,8 @@ import (
 )
 
 // PromotionWaitsFor names a use of the project that a promotion has to wait for:
-// a chat before the end of its coordinator round or with a message still to run,
-// or root-bound work.
+// a chat before the end of its coordinator round or with a message that is not
+// closed, or root-bound work.
 func (m *Service) PromotionWaitsFor(ctx context.Context, projectID string) (project.PromotionWait, error) {
 	deps, err := m.ProjectDependents(ctx, projectID)
 	if err != nil {
@@ -32,11 +32,11 @@ func (m *Service) PromotionWaitsFor(ctx context.Context, projectID string) (proj
 		if m.prompts == nil {
 			continue
 		}
-		pending, err := m.prompts.PromptPending(ctx, sess.ID)
+		open, err := m.prompts.PromptOpen(ctx, sess.ID)
 		if err != nil {
 			return project.PromotionWaitNone, err
 		}
-		if pending {
+		if open {
 			return project.PromotionWaitChat, nil
 		}
 	}

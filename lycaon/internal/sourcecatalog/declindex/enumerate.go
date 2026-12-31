@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"os"
@@ -74,6 +75,12 @@ func (m *Manager) Enumerate(ctx context.Context, key string, req Query) (Declara
 	}
 
 	parserVersion := req.Extractor.ParserVersion()
+	if parserVersion == "" {
+		parserVersion = "v1"
+	}
+	if req.MaxFileBytes > 0 && req.MaxFileBytes != MaxFileBytes {
+		parserVersion = fmt.Sprintf("%s|maxBytes=%d", parserVersion, req.MaxFileBytes)
+	}
 	if res, stop := checkWarmOnlyEarly(store, req, parserVersion); stop {
 		return res, nil
 	}
@@ -356,7 +363,7 @@ func (r *reconciled) readNext(ctx context.Context, rows persistedRows, unread *f
 }
 
 func stored(osRoot *os.Root, opener *rootFileOpener, m *Manager, req Query) persistedRows {
-	return persistedRows{osRoot: osRoot, opener: opener, stampOf: m.stampOf, floorOf: m.changeFloor, keepFailures: req.keepsFailures()}
+	return persistedRows{osRoot: osRoot, opener: opener, stampOf: m.stampOf, floorOf: m.changeFloor, keepFailures: req.keepsFailures(), maxFileBytes: req.MaxFileBytes}
 }
 
 func (m *Manager) reconcileStore(
@@ -669,6 +676,25 @@ func finalizeResult(
 			filtered = append(filtered, r)
 		}
 		rows = filtered
+	}
+	if len(result.Errors) > 0 {
+		failedPaths := make(map[string]struct{}, len(result.Errors))
+		for _, fe := range result.Errors {
+			if fe.State == DeclarationStatePartial {
+				continue
+			}
+			failedPaths[fe.Path] = struct{}{}
+		}
+		if len(failedPaths) > 0 {
+			filtered := rows[:0]
+			for _, r := range rows {
+				if _, failed := failedPaths[r.Path]; failed {
+					continue
+				}
+				filtered = append(filtered, r)
+			}
+			rows = filtered
+		}
 	}
 
 	for _, p := range slices.Sorted(maps.Keys(req.Drafts)) {

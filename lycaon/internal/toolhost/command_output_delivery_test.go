@@ -453,10 +453,16 @@ func TestScreenedSecretsAreRedactedOnceAndMatchOutputCopy(t *testing.T) {
 	out := decodeProgramOutcome(t, raw)
 
 	exposure.Absent(t, out.Stdout, secret)
+	if !strings.Contains(out.Stdout, "before ") || !strings.Contains(out.Stdout, " after\n") {
+		t.Fatalf("delivered stdout lost surrounding output: %q", out.Stdout)
+	}
 	copyBytes, err := os.ReadFile(filepath.Join(f.OutputDir, out.ProgramID+".stdout"))
 	testutil.FailErr(t, "read scratch copy", err)
 	if string(copyBytes) != out.Stdout {
 		t.Fatalf("output copy %q != delivered stdout %q", string(copyBytes), out.Stdout)
+	}
+	if !strings.Contains(string(copyBytes), "before ") || !strings.Contains(string(copyBytes), " after\n") {
+		t.Fatalf("output copy lost surrounding output: %q", string(copyBytes))
 	}
 	if diff := secretCalls - emptyCalls; diff != 1 {
 		t.Fatalf("expected non-empty stdout to add exactly 1 ScreenStream call over empty stdout, got %d (empty=%d, secret=%d)", diff, emptyCalls, secretCalls)
@@ -526,14 +532,37 @@ func TestChangedScratchCopyCannotReuseOriginalMappings(t *testing.T) {
 	raw, err := f.Call(t, t.Context(), "cat source.txt")
 	testutil.FailErr(t, "produce mapped copy", err)
 	out := decodeProgramOutcome(t, raw)
+	if out.Status != 0 || out.Stdout != "original source\n" || len(out.Outputs) != 1 {
+		t.Fatalf("initial cat outcome = %+v", out)
+	}
 	before := len(f.Delivered())
+	if before == 0 {
+		t.Fatal("initial cat source.txt produced no source evidence")
+	}
+
+	// Positive control: reading the unchanged scratch copy recovers original source credit.
+	unchangedRaw, err := f.Call(t, t.Context(), "cat "+out.Outputs[0].OutputPath)
+	testutil.FailErr(t, "read unchanged scratch copy", err)
+	unchangedOut := decodeProgramOutcome(t, unchangedRaw)
+	if unchangedOut.Status != 0 || unchangedOut.Stdout != "original source\n" {
+		t.Fatalf("unchanged scratch copy outcome = %+v", unchangedOut)
+	}
+	afterUnchanged := len(f.Delivered())
+	if afterUnchanged <= before {
+		t.Fatalf("unchanged scratch copy did not recover original source mappings: before=%d after=%d", before, afterUnchanged)
+	}
+
 	copyPath := filepath.Join(f.OutputDir, out.ProgramID+".stdout")
 	testutil.FailErr(t, "simulate external permission change", os.Chmod(copyPath, 0600))
 	testutil.FailErr(t, "simulate equal-size external replacement", os.WriteFile(copyPath, []byte("modified source\n"), 0600))
-	_, err = f.Call(t, t.Context(), "cat "+out.Outputs[0].OutputPath)
+	modifiedRaw, err := f.Call(t, t.Context(), "cat "+out.Outputs[0].OutputPath)
 	testutil.FailErr(t, "read changed scratch copy", err)
-	if after := len(f.Delivered()); after != before {
-		t.Fatalf("changed copy reused source mappings: before=%d after=%d", before, after)
+	modifiedOut := decodeProgramOutcome(t, modifiedRaw)
+	if modifiedOut.Status != 0 || modifiedOut.Stdout != "modified source\n" {
+		t.Fatalf("changed scratch copy outcome = %+v", modifiedOut)
+	}
+	if afterModified := len(f.Delivered()); afterModified != afterUnchanged {
+		t.Fatalf("changed copy reused source mappings: before=%d after=%d", afterUnchanged, afterModified)
 	}
 }
 

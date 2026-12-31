@@ -417,3 +417,94 @@ func TestOperationRefusesReplacementHistory(t *testing.T) {
 		t.Fatalf("replacement history accepted: %v", err)
 	}
 }
+
+func TestOperationResultStateChanged(t *testing.T) {
+	t.Parallel()
+	base := RepositoryState{
+		Branch:    "main",
+		Head:      "aaa",
+		Index:     "idx-1",
+		Conflicts: []string{},
+	}
+	cases := []struct {
+		name       string
+		res        OperationResult
+		wantEffect ObservedEffect
+		wantChange bool
+	}{
+		{
+			name:       "not attempted",
+			res:        OperationResult{Attempted: false, AfterObserved: true, Before: base, After: RepositoryState{Head: "bbb"}},
+			wantEffect: ObservedEffectNone,
+			wantChange: false,
+		},
+		{
+			name:       "after not observed",
+			res:        OperationResult{Attempted: true, AfterObserved: false, Before: base, After: RepositoryState{Head: "bbb"}},
+			wantEffect: ObservedEffectUnknown,
+			wantChange: false,
+		},
+		{
+			name:       "identical state",
+			res:        OperationResult{Attempted: true, AfterObserved: true, Before: base, After: base},
+			wantEffect: ObservedEffectNone,
+			wantChange: false,
+		},
+		{
+			name: "nil conflicts equals empty conflicts",
+			res: OperationResult{
+				Attempted: true, AfterObserved: true, Before: base,
+				After: RepositoryState{Branch: "main", Head: "aaa", Index: "idx-1"},
+			},
+			wantEffect: ObservedEffectNone,
+			wantChange: false,
+		},
+		{
+			name: "index changed",
+			res: OperationResult{
+				Attempted: true, AfterObserved: true, Before: base,
+				After: RepositoryState{Branch: "main", Head: "aaa", Index: "idx-2", Conflicts: []string{}},
+			},
+			wantEffect: ObservedEffectAttempted,
+			wantChange: true,
+		},
+		{
+			name: "dirty changed",
+			res: OperationResult{
+				Attempted: true, AfterObserved: true, Before: base,
+				After: RepositoryState{Branch: "main", Head: "aaa", Index: "idx-1", Dirty: true, Conflicts: []string{}},
+			},
+			wantEffect: ObservedEffectAttempted,
+			wantChange: true,
+		},
+		{
+			name: "stash log changed",
+			res: OperationResult{
+				Attempted: true, AfterObserved: true, Before: base,
+				After: RepositoryState{Branch: "main", Head: "aaa", Index: "idx-1", StashLog: "log-1", Conflicts: []string{}},
+			},
+			wantEffect: ObservedEffectCompleted,
+			wantChange: true,
+		},
+		{
+			name: "conflicts changed",
+			res: OperationResult{
+				Attempted: true, AfterObserved: true, Before: base,
+				After: RepositoryState{Branch: "main", Head: "aaa", Index: "idx-1", Conflicts: []string{"a.txt"}},
+			},
+			wantEffect: ObservedEffectCompleted,
+			wantChange: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := tc.res.ObservedEffect(); got != tc.wantEffect {
+				t.Fatalf("ObservedEffect() = %q, want %q", got, tc.wantEffect)
+			}
+			if got := tc.res.StateChanged(); got != tc.wantChange {
+				t.Fatalf("StateChanged() = %v, want %v", got, tc.wantChange)
+			}
+		})
+	}
+}

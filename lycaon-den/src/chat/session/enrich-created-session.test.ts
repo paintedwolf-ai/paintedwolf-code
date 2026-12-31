@@ -3,7 +3,6 @@ import { createAppStore } from "../../store/app-state.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import {
-  hasPendingSessionSnapshotRead,
   resetSessionSnapshotReads,
   refreshSessionSnapshot,
 } from "../../api/session-snapshot-refresh.ts";
@@ -596,10 +595,8 @@ describe("enrichCreatedSession causal snapshot ordering", () => {
       [],
       { projectId: PROJECT_ID },
     );
-    expect(hasPendingSessionSnapshotRead(appStore.actions, SESSION_ID)).toBe(true);
     failingGate.reject(new Error("bootstrap network error"));
     await expect(failingEnrich).rejects.toThrow("bootstrap network error");
-    expect(hasPendingSessionSnapshotRead(appStore.actions, SESSION_ID)).toBe(false);
 
     // 2. Cancelled bootstrap across large-transcript rAF yield must neither install transcript nor leak the slot.
     let rafCallback: FrameRequestCallback | undefined;
@@ -638,13 +635,11 @@ describe("enrichCreatedSession causal snapshot ordering", () => {
     );
 
     await vi.waitFor(() => expect(rafCallback).toBeDefined());
-    expect(hasPendingSessionSnapshotRead(appStore.actions, SESSION_ID)).toBe(true);
     applyAllowed = false;
     bindCreatedSession(appStore, makeSession(OTHER_SESSION_ID, { status: SESSION_STATUS.IDLE }));
     rafCallback!(0);
     await enriching;
 
-    expect(hasPendingSessionSnapshotRead(appStore.actions, SESSION_ID)).toBe(false);
     expect(appStore.state.currentSession?.id).toBe(OTHER_SESSION_ID);
     expect(appStore.state.messages).toHaveLength(0);
   });

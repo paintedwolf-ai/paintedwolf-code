@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/citationmd"
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
@@ -72,14 +73,11 @@ func (n synthesisDelayNudge) FormatNudge(ctx context.Context, code string, data 
 	return guidance.FormatCoordinatorNudge(ctx, n.f, code, data)
 }
 
-// finishOpenProgress runs the finish guards and reports only an open-progress
-// hold, so other closeout rules do not decide these cases.
+// finishOpenProgress runs the finish guards and returns the whole permission
+// result so callers can verify both expected allow and exact refusal code.
 func finishOpenProgress(ctx context.Context, mgr *Host, sess *api.Session, surfaceID string, invokeAllowed bool) (*guidance.Refusal, bool) {
-	reject, blocked := mgr.Coordinator.Guards.BeforeFinish(ctx, sess, nil, "Final summary.", guidance.CloseoutDraft{}, surfaceID, true, nil, invokeAllowed)
-	if !blocked || reject == nil || reject.Code() != policycode.ProgressOpenBeforeCloseout {
-		return nil, false
-	}
-	return reject, true
+	const answer = "Final summary."
+	return mgr.Coordinator.Guards.BeforeFinish(ctx, sess, nil, answer, guidance.ParseCloseoutDraft(answer, citationmd.Options{}), surfaceID, true, nil, invokeAllowed)
 }
 
 func rejectCloseout(t *testing.T, mgr *Host, sess *api.Session, surfaceID string) (string, bool) {
@@ -87,6 +85,9 @@ func rejectCloseout(t *testing.T, mgr *Host, sess *api.Session, surfaceID string
 	reject, blocked := finishOpenProgress(context.Background(), mgr, sess, surfaceID, true)
 	if !blocked {
 		return "", false
+	}
+	if reject == nil || reject.Code() != policycode.ProgressOpenBeforeCloseout {
+		t.Fatalf("unexpected closeout refusal = %v, want %s", reject, policycode.ProgressOpenBeforeCloseout)
 	}
 	return reject.Error(), true
 }

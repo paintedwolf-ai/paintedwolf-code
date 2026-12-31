@@ -52,7 +52,7 @@ var producerConsumers = []invariants.Invariant{{
 						}
 						return true
 					}
-					name, constant := kindConstant(r, f, kindExpr, constants)
+					name, constant := kindConstant(r, pkg.Info, f, kindExpr, constants)
 					if !constant {
 						return true
 					}
@@ -147,16 +147,30 @@ func namesType(r *invariants.Run, f *invariants.GoFile, expr ast.Expr, dir, name
 }
 
 // kindConstant resolves a ProducerKind value to a SessionProducerKind
-// constant name when it names one.
-func kindConstant(r *invariants.Run, f *invariants.GoFile, expr ast.Expr, constants map[string]string) (string, bool) {
+// constant name when it names one, including local constant aliases.
+func kindConstant(r *invariants.Run, info *types.Info, f *invariants.GoFile, expr ast.Expr, constants map[string]string) (string, bool) {
 	var name string
 	if id, ok := expr.(*ast.Ident); ok && f.Dir == modelcallDir {
 		name = id.Name
 	} else if obj, ok := r.Qualified(f, expr); ok && strings.HasSuffix(obj.Pkg, "/"+modelcallDir) {
 		name = obj.Name
 	}
-	_, ok := constants[name]
-	return name, ok
+	if _, ok := constants[name]; ok {
+		return name, true
+	}
+	if info != nil {
+		if tv, ok := info.Types[ast.Unparen(expr)]; ok && tv.Value != nil && tv.Value.Kind() == constant.String {
+			if isModuleType(tv.Type, modelcallDir, "SessionProducerKind") {
+				val := constant.StringVal(tv.Value)
+				for constName, constVal := range constants {
+					if constVal == val {
+						return constName, true
+					}
+				}
+			}
+		}
+	}
+	return "", false
 }
 
 // producerFields returns a literal's constant Purpose and the value of its

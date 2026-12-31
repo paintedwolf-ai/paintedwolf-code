@@ -103,8 +103,14 @@ fn changed_missing_and_symlinked_helpers_are_refused() {
     assert!(generation.helper("pw").is_err());
     #[cfg(unix)]
     {
+        // Symlink to a file with the exact valid ELF bytes isolates the canonical-path check
+        // from content/ELF validation (direct replacement with those bytes succeeds).
+        let valid_target = temporary.join("valid-helper-copy");
+        std::fs::write(&valid_target, b"\x7fELFhelper").unwrap();
+        std::fs::write(&helper, b"\x7fELFhelper").unwrap();
+        assert!(generation.helper("pw").is_ok());
         std::fs::remove_file(&helper).unwrap();
-        std::os::unix::fs::symlink(&desktop, &helper).unwrap();
+        std::os::unix::fs::symlink(&valid_target, &helper).unwrap();
         assert!(generation.helper("pw").is_err());
     }
     std::fs::remove_file(
@@ -130,11 +136,17 @@ fn explicit_receipt_is_required_without_inferring_store_trust() {
         .parent()
         .unwrap()
         .join("nix-layout.json");
-    std::fs::write(
-        &receipt,
-        b"{\"format_version\":2,\"output\":\"/wrong\",\"nix_store\":\"/tools/nix-store\"}",
-    )
-    .unwrap();
+    let valid_receipt: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&receipt).unwrap()).unwrap();
+    // Isolate format_version refusal with otherwise-valid receipt.
+    let mut bad_version = valid_receipt.clone();
+    bad_version["format_version"] = serde_json::json!(2);
+    std::fs::write(&receipt, serde_json::to_vec(&bad_version).unwrap()).unwrap();
+    assert!(capture(&desktop, File::open(&desktop).unwrap()).is_err());
+    // Isolate output mismatch refusal with otherwise-valid receipt.
+    let mut bad_output = valid_receipt;
+    bad_output["output"] = serde_json::json!("/wrong");
+    std::fs::write(&receipt, serde_json::to_vec(&bad_output).unwrap()).unwrap();
     assert!(capture(&desktop, File::open(&desktop).unwrap()).is_err());
     std::fs::remove_file(receipt).unwrap();
     assert!(capture(&desktop, File::open(&desktop).unwrap())

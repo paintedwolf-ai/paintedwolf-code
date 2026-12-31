@@ -397,16 +397,41 @@ mod tests {
             pw_logs: logs.clone(),
         };
 
-        install_with(&bin_dir, &bins).unwrap();
-        let status = status_with(&developer_location(&bin_dir), Ok(bins.clone()));
-        assert!(status.installed);
-        assert!(!status.managed_by_package);
-        assert_eq!(status.installation_mode, "developer");
-        assert!(status.pw_link.ends_with("/pw"));
+        #[cfg(unix)]
+        {
+            install_with(&bin_dir, &bins).unwrap();
+            let pw_link = bin_dir.join(ENGINE_NAME);
+            let logs_link = bin_dir.join(LOGS_NAME);
+            assert!(fs::symlink_metadata(&pw_link).is_ok());
+            assert!(fs::symlink_metadata(&logs_link).is_ok());
+            let status = status_with(&developer_location(&bin_dir), Ok(bins.clone()));
+            assert!(status.installed);
+            assert!(!status.managed_by_package);
+            assert_eq!(status.installation_mode, "developer");
+            assert!(status.pw_link.ends_with("/pw"));
 
-        uninstall_with(&bin_dir, &bins).unwrap();
-        let status = status_with(&developer_location(&bin_dir), Ok(bins));
-        assert!(!status.installed);
+            uninstall_with(&bin_dir, &bins).unwrap();
+            let status = status_with(&developer_location(&bin_dir), Ok(bins));
+            assert!(!status.installed);
+            assert_eq!(
+                fs::symlink_metadata(&pw_link).unwrap_err().kind(),
+                io::ErrorKind::NotFound,
+                "pw symlink must be removed on uninstall"
+            );
+            assert_eq!(
+                fs::symlink_metadata(&logs_link).unwrap_err().kind(),
+                io::ErrorKind::NotFound,
+                "pw-logs symlink must be removed on uninstall"
+            );
+        }
+
+        #[cfg(not(unix))]
+        {
+            let err = install_with(&bin_dir, &bins).unwrap_err();
+            assert!(matches!(err, InstallError::Other(_)));
+            assert!(!bin_dir.join(ENGINE_NAME).exists());
+            assert!(!bin_dir.join(LOGS_NAME).exists());
+        }
     }
 
     #[test]

@@ -277,6 +277,9 @@ func grantMatchesAction(grant hitl.ApprovalGrant, action hitl.ProposedAction) bo
 			rule.Pattern == hitl.PackageCoordinatePattern(action.Execution.PackageExecution)
 	}
 	if rule.Category == ApprovalCategoryHost {
+		if action.Invocation.Tool != hitl.NetworkEgressTool {
+			return false
+		}
 		host, _ := action.Invocation.Args["host"].(string)
 		subj := hitl.HostSubjectFromPattern(rule.Pattern)
 		if grant.Predicate.Host != nil && grant.Predicate.Host.Valid() {

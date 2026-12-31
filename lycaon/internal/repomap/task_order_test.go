@@ -54,8 +54,8 @@ func TestTagsPageOrdersLexicallyThenByEngine(t *testing.T) {
 	if got := names(tags); got[0] != "FlushBuffer" || got[1] != "ParseHeader" {
 		t.Fatalf("engine order = %v", got)
 	}
-	if len(fake.Ranks) != 1 || fake.Ranks[0].Candidates[1] != "File: pkg/FlushBuffer.go (go)\nSymbol: FlushBuffer (function)" {
-		t.Fatalf("engine call = %+v", fake.Ranks)
+	if len(fake.Ranks) != 1 || fake.Ranks[0].Head != decide.HeadCodeRank || fake.Ranks[0].Candidates[1] != "File: pkg/FlushBuffer.go (go)\nSymbol: FlushBuffer (function)" {
+		t.Fatalf("engine call = %+v, want HeadCodeRank and FlushBuffer candidate", fake.Ranks)
 	}
 }
 
@@ -72,11 +72,20 @@ func TestTagTextCarriesTheSignatureLine(t *testing.T) {
 }
 
 func TestTagsPagingIsIndependentOfTheTask(t *testing.T) {
-	snap := &Snapshot{MaxBytes: 1}
-	all := pageOf("B", "A", "C")
-	sortTags(all)
-	assembleTagsView(snap, all, 1, 60)
-	if len(snap.Tags) == 0 || snap.Tags[0].Name != "B" {
-		t.Fatalf("page two must start at the second alphabetical tag: %+v", snap.Tags)
+	files := []scannedFile{{tags: pageOf("C", "A", "B")}}
+	basePage1 := tagsSnapshot(t.Context(), &Snapshot{MaxBytes: 1}, files, Options{Offset: 0}, 1, SkipStats{})
+	taskPage1 := tagsSnapshot(t.Context(), &Snapshot{MaxBytes: 1}, files, Options{Offset: 0, Task: "C"}, 1, SkipStats{})
+	if len(basePage1.Tags) != 1 || basePage1.Tags[0].Name != "A" {
+		t.Fatalf("base page 1 = %+v, want [A]", basePage1.Tags)
+	}
+	if len(taskPage1.Tags) != 1 || taskPage1.Tags[0].Name != "A" {
+		t.Fatalf("task-ranked page 1 displaced first-page membership: %+v", taskPage1.Tags)
+	}
+	if basePage1.NextOffset == nil || taskPage1.NextOffset == nil || *basePage1.NextOffset != *taskPage1.NextOffset {
+		t.Fatalf("continuation offset diverged: base=%v task=%v", basePage1.NextOffset, taskPage1.NextOffset)
+	}
+	taskPage2 := tagsSnapshot(t.Context(), &Snapshot{MaxBytes: 1}, files, Options{Offset: *taskPage1.NextOffset, Task: "C"}, 1, SkipStats{})
+	if len(taskPage2.Tags) != 1 || taskPage2.Tags[0].Name != "B" {
+		t.Fatalf("page two must start at the second alphabetical tag: %+v", taskPage2.Tags)
 	}
 }

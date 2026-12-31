@@ -2,7 +2,7 @@ import { createEffect, createSignal } from "solid-js";
 import { sourceSaveErrorMessage } from "../../components/source/editor/source-editor-model.ts";
 import { type UnsavedChangesIntent } from "../../components/source/editor/UnsavedChangesDialog.tsx";
 import { getFilesEditorView } from "../editor/files-editor-host.ts";
-import { closeFilesBuffersUnderPath, dirtyFilesBuffersUnderPath } from "../documents/project-files-buffer-lifecycle.ts";
+import { dirtyFilesBuffersUnderPath } from "../documents/project-files-buffer-lifecycle.ts";
 import { setFilesActiveBuffer } from "../documents/project-files-buffers.ts";
 import type { FileBuffer } from "../documents/files-buffer-state.ts";
 import { type DirtyGuardResult } from "../commands/project-files-lifecycle.ts";
@@ -17,8 +17,6 @@ export type ConfirmTarget =
 export type BulkCloseState = {
   keys: FileBufferKey[];
   dirtyKeys: FileBufferKey[];
-  /** When set, discard/close also clears every buffer under this deleted path. */
-  foreignDelete?: { rootId: string; path: string };
 } | null;
 
 type DeleteGuard = {
@@ -114,9 +112,6 @@ export function createFileConfirmations({ projectId, state, closeBuffer, closeBu
     // Discarded tabs close before host completion.
     if (target.intent === "bulk-close") {
       if (!bulk || !closeBuffers(bulk.keys, { discardDraft: true })) return;
-      if (bulk.foreignDelete) {
-        closeFilesBuffersUnderPath(projectId(), bulk.foreignDelete.rootId, bulk.foreignDelete.path);
-      }
       return;
     }
     if (target.intent === "close") {
@@ -176,17 +171,9 @@ export function createFileConfirmations({ projectId, state, closeBuffer, closeBu
           }
           if (confirm() !== target || bulkClose() !== bulk) return;
           const keys = bulk.keys;
-          const foreign = bulk.foreignDelete;
           setRawConfirm(null);
           setBulkClose(null);
-          if (!closeBuffers(keys)) return;
-          if (foreign) {
-            closeFilesBuffersUnderPath(
-              projectId(),
-              foreign.rootId,
-              foreign.path,
-            );
-          }
+          closeBuffers(keys);
         } catch {
           if (confirm() === target) setRawConfirm(null);
           if (bulkClose() === bulk) setBulkClose(null);

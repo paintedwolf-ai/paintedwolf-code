@@ -443,27 +443,61 @@ func (s *Service) Shelve(ctx context.Context, actor workerrecords.Actor, op work
 		if !changed {
 			return workerrecords.Disposition{}, ErrNoChanges
 		}
-	}
-	// The lane carried earlier pending changes into this result; they wait with it.
-	for _, r := range carried {
-		if _, err := s.shelveOne(ctx, actor, workerrecords.Op{ID: op.ID + ":carried:" + r.ResultID}, r.ResultID, r.JobID, reason); err != nil {
-			return workerrecords.Disposition{}, err
+	} else {
+		for _, r := range snap.Rounds {
+			if r.ResultID == ref.ResultID {
+				break
+			}
+			if r.ResultID == "" || !r.FileResult {
+				continue
+			}
+			_, _, carriedReplayed, err := s.Reader.Records.Operation(ctx, actor, workerrecords.Op{ID: op.ID + ":carried:" + r.ResultID})
+			if err != nil {
+				return workerrecords.Disposition{}, err
+			}
+			if carriedReplayed {
+				carried = append(carried, r)
+			}
 		}
 	}
-	return s.shelveOne(ctx, actor, op, ref.ResultID, ref.JobID, reason)
-}
-
-func (s *Service) shelveOne(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, resultID, jobID, reason string) (workerrecords.Disposition, error) {
-	d, err := s.Reader.Records.SetChange(ctx, actor, op, resultID, workerrecords.Change{
-		State:              workerrecords.ChangeShelved,
-		ShelveReason:       reason,
-		AccountOperationID: op.ID + ":account",
+	// The lane carried earlier pending changes into this result; they wait with it.
+	items := make([]workerrecords.ChangeItem, 0, len(carried)+1)
+	jobIDs := make([]string, 0, len(carried)+1)
+	for _, r := range carried {
+		carriedOp := workerrecords.Op{ID: op.ID + ":carried:" + r.ResultID}
+		items = append(items, workerrecords.ChangeItem{
+			Op:       carriedOp,
+			ResultID: r.ResultID,
+			Change: workerrecords.Change{
+				State:              workerrecords.ChangeShelved,
+				ShelveReason:       reason,
+				AccountOperationID: carriedOp.ID + ":account",
+			},
+		})
+		if r.JobID != "" {
+			jobIDs = append(jobIDs, r.JobID)
+		}
+	}
+	items = append(items, workerrecords.ChangeItem{
+		Op:       op,
+		ResultID: ref.ResultID,
+		Change: workerrecords.Change{
+			State:              workerrecords.ChangeShelved,
+			ShelveReason:       reason,
+			AccountOperationID: op.ID + ":account",
+		},
 	})
+	if ref.JobID != "" {
+		jobIDs = append(jobIDs, ref.JobID)
+	}
+	dispositions, err := s.Reader.Records.SetChanges(ctx, actor, items)
 	if err != nil {
 		return workerrecords.Disposition{}, err
 	}
-	s.accounted(actor.SessionID, jobID)
-	return d, nil
+	if s.Accounted != nil && len(jobIDs) > 0 {
+		s.Accounted(actor.SessionID, jobIDs)
+	}
+	return dispositions[len(dispositions)-1], nil
 }
 
 // MaxHistoryRounds bounds how many rounds one worker_history page carries.
@@ -635,11 +669,37 @@ func (s *Service) Stop(ctx context.Context, actor workerrecords.Actor, op worker
 	if snap, err = s.resolveIdentity(ctx, actor, name); err != nil {
 		return Stop{}, err
 	}
+	out, err := recordStop(ctx, s.Reader.Records, actor, op, snap, reason)
+	if err != nil || out.JobID == "" {
+		return out, err
+	}
+	if err := cancel(ctx, out.JobID); err != nil {
+		return Stop{}, err
+	}
+	return out, nil
+}
+
+// StopTx records the same stop in the caller's transaction.
+func (s *Service) StopTx(ctx context.Context, tx *sql.Tx, actor workerrecords.Actor, op workerrecords.Op, workerID, reason string) (Stop, error) {
+	reader := s.Reader
+	reader.Records = reader.Records.Within(tx)
+	w, err := reader.Records.Worker(ctx, actor, workerID)
+	if err != nil {
+		return Stop{}, err
+	}
+	snap, err := reader.Read(ctx, actor, w)
+	if err != nil {
+		return Stop{}, err
+	}
+	return recordStop(ctx, reader.Records, actor, op, snap, reason)
+}
+
+func recordStop(ctx context.Context, records *workerrecords.Store, actor workerrecords.Actor, op workerrecords.Op, snap Snapshot, reason string) (Stop, error) {
 	out := Stop{Worker: snap.Worker.Name}
 	latest, hasRound := snap.Latest()
 	switch {
 	case snap.View.Admits(workerstate.OpCancel):
-		jobID, err := s.Reader.Records.RequestStop(ctx, actor, op, snap.Worker.ID, reason)
+		jobID, err := records.RequestStop(ctx, actor, op, snap.Worker.ID, reason)
 		if err != nil {
 			return Stop{}, err
 		}
@@ -647,28 +707,23 @@ func (s *Service) Stop(ctx context.Context, actor workerrecords.Actor, op worker
 			return out, nil
 		}
 		out.JobID = jobID
-		return out, cancel(ctx, jobID)
+		return out, nil
 	case snap.View.Admits(workerstate.OpWithdraw):
 		if hasRound && latest.SettledAt == "" {
-			stopOp := op
-			if stopOp.ID != "" {
-				stopOp = workerrecords.Op{ID: op.ID + ":stop"}
-			}
-			jobID, err := s.Reader.Records.RequestStop(ctx, actor, stopOp, snap.Worker.ID, reason)
+			jobID, err := records.RequestWithdrawStop(ctx, actor, op, snap.Worker.ID, reason)
 			if err != nil {
 				return Stop{}, err
 			}
 			if jobID != "" {
 				out.JobID = jobID
-				if err := cancel(ctx, jobID); err != nil {
-					return Stop{}, err
-				}
+				out.Withdrawn = true
+				return out, nil
 			}
 		}
 		if strings.TrimSpace(reason) == "" {
 			reason = "withdrawn"
 		}
-		if _, err := s.Reader.Records.Close(ctx, actor, op, snap.Worker.ID, reason); err != nil {
+		if _, err := records.Close(ctx, actor, op, snap.Worker.ID, reason); err != nil {
 			return Stop{}, err
 		}
 		out.Withdrawn = true

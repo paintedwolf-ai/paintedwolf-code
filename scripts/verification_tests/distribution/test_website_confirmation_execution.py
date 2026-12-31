@@ -70,3 +70,26 @@ class WebsitePublicationTests(unittest.TestCase):
                 patch.object(confirmation.time, "sleep"):
             confirmation.wait_for_website("https://paintedwolf.ai", self.expected, seconds=30, legacy_catalog=True)
         self.assertEqual(get.call_count, 4)
+
+    def test_malformed_receipt_field_types_raise_value_error_and_retry(self):
+        malformed_cases = [
+            {"schema_version": 1, **self.expected, "channel": []},
+            {"schema_version": 1, **self.expected, "version": 123},
+            {"schema_version": 1, **self.expected, "withdrawn_version": 123},
+            {"schema_version": 1, **self.expected, "withdrawn_version": []},
+            {"schema_version": 1, **self.expected, "manifest_sha256": []},
+        ]
+        for bad in malformed_cases:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                confirmation.validate_website_receipt(bad, self.expected)
+        responses = [
+            Response(json.dumps(malformed_cases[0]).encode()),
+            Response(json.dumps(malformed_cases[1]).encode()),
+            Response(json.dumps(malformed_cases[2]).encode()),
+            Response(self.receipt),
+            Response(self.page),
+        ]
+        with patch.object(confirmation.urllib.request, "urlopen", side_effect=responses) as get, \
+                patch.object(confirmation.time, "sleep"):
+            confirmation.wait_for_website("https://paintedwolf.ai", self.expected, seconds=30, legacy_catalog=True)
+        self.assertEqual(get.call_count, 5)

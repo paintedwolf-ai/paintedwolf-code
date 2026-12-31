@@ -125,21 +125,8 @@ type PendingOutcome struct {
 // unreadable store while unwrapping DamagedError into its readable identity,
 // state, claim, and workspace.
 func readTaskForStop(ctx context.Context, tasks WorkerTasks, jobID string) (*jobstate.StoppableTask, bool, error) {
-	task, ok, err := tasks.ReadTask(ctx, jobID)
-	if err == nil {
-		if !ok {
-			return nil, false, nil
-		}
-		return jobstate.StoppableFromTask(task), true, nil
-	}
-	readable, damaged, readErr := jobstate.ReadableForStop(nil, err)
-	if readErr != nil {
-		return nil, false, readErr
-	}
-	if damaged {
-		return readable, true, nil
-	}
-	return nil, false, nil
+	task, ok, err := readTaskForCancel(ctx, tasks, jobID)
+	return jobstate.StoppableFromTask(task), ok, err
 }
 
 type workerListScope struct {
@@ -181,9 +168,17 @@ func (s *SQLStore) list(ctx context.Context, scope workerListScope, statuses ...
 		if (scope.projectID != "" && r.ProjectID != scope.projectID) || (scope.workflowRunID != "" && r.WorkflowRunID.String != scope.workflowRunID) || (scope.workspaceKey != "" && r.WorkspaceKey != scope.workspaceKey) {
 			continue
 		}
-		task, err := s.jobs.FromRow(ctx, s.db, r)
+		read, readErr := s.jobs.FromRow(ctx, s.db, r)
+		// A damaged job still has to be seen and stopped, so its readable part stays in the list,
+		// marked as unreadable.
+		task, damaged, err := jobstate.ReadableTask(read, readErr)
 		if err != nil {
 			return nil, err
+		}
+		if damaged {
+			s.damaged.LeaveOut(ctx, r.ID, "a worker job cannot be read in full and is listed as unreadable until it is repaired", "job_id", r.ID, "error", readErr)
+		} else {
+			s.damaged.Read(r.ID)
 		}
 		out = append(out, *task)
 	}

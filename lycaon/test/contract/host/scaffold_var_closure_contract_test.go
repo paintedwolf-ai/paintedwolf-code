@@ -60,6 +60,29 @@ func writeAndClean(vars map[string]any) {
 	}
 }
 
+func TestHostVarClosureRequiresActualReads(t *testing.T) {
+	t.Parallel()
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "fixture.go", `package fixture
+func exercise(vars map[string]any, keyFor func(any) string) {
+	vars = SetHostVar(vars, "bare_literal_only", true)
+	_ = "bare_literal_only"
+
+	vars = SetHostVar(vars, "map_write_only", true)
+	vars["map_write_only"] = false
+
+	vars = SetHostVar(vars, "read_inside_delete", "target")
+	delete(vars, keyFor(vars["read_inside_delete"]))
+}
+`, parser.SkipObjectResolution)
+	contractcheck.FailErr(t, "parse fixture", err)
+	_, orphans := hostVarOrphans([]*ast.File{file})
+	want := []string{"bare_literal_only", "map_write_only"}
+	if len(orphans) != len(want) || orphans[0] != want[0] || orphans[1] != want[1] {
+		t.Fatalf("orphans = %v, want %v", orphans, want)
+	}
+}
+
 func hostVarOrphans(files []*ast.File) (int, []string) {
 	constants := map[string]string{}
 	constantDecls := map[ast.Node]bool{}
@@ -87,31 +110,22 @@ func hostVarOrphans(files []*ast.File) (int, []string) {
 	}
 
 	keys := map[string]hostVarKey{}
-	nonReadNodes := map[ast.Node]bool{}
-	markNonRead := func(expr ast.Expr) {
-		ast.Inspect(expr, func(inner ast.Node) bool {
-			if inner != nil {
-				nonReadNodes[inner] = true
-			}
-			return true
-		})
-	}
+	writeIndexes := map[*ast.IndexExpr]bool{}
 	for _, file := range files {
 		ast.Inspect(file, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok {
-				return true
-			}
-			name := calleeName(call.Fun)
-			if name == "SetHostVar" && len(call.Args) >= 2 {
-				arg := call.Args[1]
-				if key, ok := hostVarKeyOf(arg, constants); ok {
-					keys[key.value+"|"+key.constant] = key
-					markNonRead(arg)
+			switch node := n.(type) {
+			case *ast.CallExpr:
+				if calleeName(node.Fun) == "SetHostVar" && len(node.Args) >= 2 {
+					if key, ok := hostVarKeyOf(node.Args[1], constants); ok {
+						keys[key.value+"|"+key.constant] = key
+					}
 				}
-			} else if name == "delete" && len(call.Args) >= 2 {
-				// Deleting or cleaning up a key is not a reader.
-				markNonRead(call.Args[1])
+			case *ast.AssignStmt:
+				for _, lhs := range node.Lhs {
+					if idx, ok := lhs.(*ast.IndexExpr); ok {
+						writeIndexes[idx] = true
+					}
+				}
 			}
 			return true
 		})
@@ -119,12 +133,15 @@ func hostVarOrphans(files []*ast.File) (int, []string) {
 
 	literals := map[string]bool{}
 	identifiers := map[string]bool{}
-	for _, file := range files {
-		ast.Inspect(file, func(n ast.Node) bool {
-			if n == nil || nonReadNodes[n] {
-				return true
+	recordKeyExpr := func(expr ast.Expr) {
+		var walk func(ast.Expr)
+		walk = func(e ast.Expr) {
+			if e == nil {
+				return
 			}
-			switch node := n.(type) {
+			switch node := e.(type) {
+			case *ast.ParenExpr:
+				walk(node.X)
 			case *ast.BasicLit:
 				if node.Kind == token.STRING && !constantDecls[node] {
 					if text, err := strconv.Unquote(node.Value); err == nil {
@@ -134,6 +151,45 @@ func hostVarOrphans(files []*ast.File) (int, []string) {
 			case *ast.Ident:
 				if !constantDecls[node] {
 					identifiers[node.Name] = true
+				}
+			case *ast.SelectorExpr:
+				if !constantDecls[node.Sel] {
+					identifiers[node.Sel.Name] = true
+				}
+			case *ast.BinaryExpr:
+				if node.Op == token.ADD {
+					walk(node.X)
+					walk(node.Y)
+				}
+			}
+		}
+		walk(expr)
+	}
+	for _, file := range files {
+		ast.Inspect(file, func(n ast.Node) bool {
+			switch node := n.(type) {
+			case *ast.IndexExpr:
+				if !writeIndexes[node] {
+					recordKeyExpr(node.Index)
+				}
+			case *ast.CallExpr:
+				name := calleeName(node.Fun)
+				for i, arg := range node.Args {
+					if (name == "SetHostVar" || name == "delete") && i == 1 {
+						// Do not credit the key being written or deleted, while still
+						// letting ast.Inspect descend into nested reads inside arg.
+						continue
+					}
+					recordKeyExpr(arg)
+				}
+			case *ast.BinaryExpr:
+				if node.Op == token.EQL || node.Op == token.NEQ {
+					recordKeyExpr(node.X)
+					recordKeyExpr(node.Y)
+				}
+			case *ast.CaseClause:
+				for _, expr := range node.List {
+					recordKeyExpr(expr)
 				}
 			}
 			return true

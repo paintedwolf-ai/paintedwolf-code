@@ -265,6 +265,7 @@ func (m modelNav) detailSibling(delta int) {
 		switch m.stack[len(m.stack)-1].level {
 		case levelAgent, levelRawList, levelLog:
 			m.stack[len(m.stack)-1].cursor = next
+		default: // No other level keeps a row for this detail.
 		}
 	}
 	m.filter().clearSearch()

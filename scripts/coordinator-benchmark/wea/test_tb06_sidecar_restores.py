@@ -1,6 +1,7 @@
 """TB06 E05 restore controls with real disk and retained source-version witnesses."""
 
 from contextlib import closing
+import os
 from pathlib import Path
 import re
 import sqlite3
@@ -10,11 +11,18 @@ from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
 from capture_storage import ledger_path
+from git_fixture import fixture_git
+from host_route_stub import host_route
 from wea import tb06_sidecar_runner as tb06
 
 
 class TestTB06SidecarRestores(unittest.TestCase):
     def test_named_tool_and_git_restore_routes_require_their_own_retained_witness(self):
+        # The fixture commits as itself, so the machine's Git needs no author.
+        self.enterContext(patch.dict(os.environ, {
+            "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": "user.useConfigOnly", "GIT_CONFIG_VALUE_0": "true",
+        }))
         cases = [
             ("text_restore_tool", None), ("text_restore_tool", "false tool attribution"),
             ("git_produced_version_restore", None), ("git_produced_version_restore", "untagged history"),
@@ -43,7 +51,7 @@ class TestTB06SidecarRestores(unittest.TestCase):
 
                 def tool(_app, _sid, name, args):
                     if name == "command" and args["command"].startswith("git "):
-                        tb06._git(target.parent, "checkout", "tb06-retained")
+                        fixture_git(target.parent, "checkout", "tb06-retained")
                         with closing(sqlite3.connect(ledger_path(root))) as db, db:
                             db.execute("INSERT INTO source_versions VALUES ('original','file','project','root','notes.txt',?,'',1,'operation')",
                                        (v1_sha,))
@@ -55,6 +63,7 @@ class TestTB06SidecarRestores(unittest.TestCase):
                     return "tool", {"outcome": "completed"}, {}
 
                 def api(_app, path, body, *, method):
+                    path = host_route(method, path)
                     self.assertEqual(variant, "git_produced_version_restore")
                     if method == "PUT":
                         self.assertEqual(body["base_sha256"], tb06.sha256_bytes(target.read_bytes()))
@@ -129,6 +138,7 @@ class TestTB06SidecarRestores(unittest.TestCase):
                     versions["initial"] = initial
 
                 def api(_app, path, body=None, *, method=None):
+                    path = host_route(method, path)
                     nonlocal initial
                     if not initial:
                         initial = original_path.read_bytes()

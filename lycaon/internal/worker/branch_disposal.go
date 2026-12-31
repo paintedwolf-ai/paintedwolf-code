@@ -265,7 +265,7 @@ func releaseFolder(ctx context.Context, s *SQLStore, manager WorkerWorkspaceMana
 		return commit(closedWorkspace, nil)
 	}
 	err = manager.DestroyWorkerWorkspace(ctx, binding)
-	return err == nil, err
+	return err == nil || isOnlyWriteLoss(err), err
 }
 
 func (s *SQLStore) releaseVerifiedBranch(ctx context.Context, row db.WorkerJobs, ref db.ListReferencedWorkerBranchesRow, sole, amendRemoved bool, retainedRec *recovery.InterruptedWorkingRecord) (bool, error) {
@@ -330,7 +330,11 @@ func (b *BranchService) ReleaseDisposedBranches(ctx context.Context) (int, error
 			if errors.As(err, &runtime) {
 				blocked = append(blocked, err)
 			}
-			workerWorkspaceLog.Warn("keeping worker folder", "holder", id, "error", err)
+			if gone && isOnlyWriteLoss(err) {
+				workerWorkspaceLog.Warn("worker folder removed with lost writes", "holder", id, "error", err)
+			} else {
+				workerWorkspaceLog.Warn("keeping worker folder", "holder", id, "error", err)
+			}
 		}
 	}
 	rows, err := b.store.queries.ListWorkerJobsForBranchRetention(ctx)

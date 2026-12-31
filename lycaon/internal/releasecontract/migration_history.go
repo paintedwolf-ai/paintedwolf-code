@@ -79,6 +79,9 @@ func migrationChecksums(source releaseSource) (map[string]string, error) {
 		}
 		var parseErr error
 		ast.Inspect(parsed, func(node ast.Node) bool {
+			if parseErr != nil {
+				return false
+			}
 			literal, ok := node.(*ast.CompositeLit)
 			if !ok {
 				return true

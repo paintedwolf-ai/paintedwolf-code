@@ -98,11 +98,12 @@ func TestProgramDiagnosticsCanaryLeaksNoPathContentOrArgument(t *testing.T) {
 	testutil.FailErr(t, "mkdir canary dir", os.MkdirAll(filepath.Dir(target), 0o755))
 	testutil.FailErr(t, "write canary file", os.WriteFile(target, []byte(canaryBody+"\n"), 0o600))
 
-	cmd := "printf '%s\\n' '" + canaryArg + "' | head"
+	relTarget := filepath.ToSlash(filepath.Join(canaryDir, canaryFile))
+	cmd := "cat '" + relTarget + "' && printf '%s\\n' '" + canaryArg + "' | head"
 	output, err := f.call(t, t.Context(), cmd)
 	testutil.FailErr(t, "run canary command", err)
-	if !strings.Contains(output, canaryArg) {
-		t.Fatalf("expected command output preserved, got %s", output)
+	if !strings.Contains(output, canaryBody) || !strings.Contains(output, canaryArg) {
+		t.Fatalf("expected command output to include canary file body and arg, got %s", output)
 	}
 	cmddiag.Close()
 

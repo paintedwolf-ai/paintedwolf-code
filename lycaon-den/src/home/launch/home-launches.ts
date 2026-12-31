@@ -14,7 +14,15 @@ import {
   type LaunchChip,
   type LaunchRecord,
 } from "./home-launch-model.ts";
-import { launchStore, type LaunchRuntime } from "./home-launch-state.ts";
+import {
+  launchStore,
+  type CompositionContent,
+  type CompositionSaveOutcome,
+  type LaunchRuntime,
+  type PendingCompositionClear,
+  type PendingCompositionSave,
+  type PendingCompositionWrite,
+} from "./home-launch-state.ts";
 import { markLaunch } from "./home-launch-diagnostics.ts";
 
 const { state, setState, removedHere, pendingSubmissions, heldBytes } = launchStore;
@@ -95,8 +103,14 @@ export function submitHomeLaunch(submission: HomeSubmission, onCommitted: (launc
   };
   let finishSubmission!: () => void;
   pendingSubmissions.set(launchId, new Promise<void>((resolve) => { finishSubmission = resolve; }));
+  launchStore.submittedContent.set(launchId, {
+    text: submission.text,
+    mode: submission.mode,
+    chips: submission.chips,
+  });
   const settleSubmission = () => {
     pendingSubmissions.delete(launchId);
+    launchStore.submittedContent.delete(launchId);
     finishSubmission();
   };
   setState((draft) => {
@@ -126,21 +140,25 @@ async function persistSubmission(launchId: string, settle: () => void): Promise<
   await writeManifest((manifest) => {
     const record = snapshot(state.records)[launchId];
     if (!record || manifest.forgotten?.includes(launchId)) return;
+    const submitted = launchStore.submittedContent.get(launchId) ?? record;
     const consumed = manifest.launches.find((other) =>
       other.launchId !== launchId &&
       other.compositionId === record.compositionId &&
-      other.compositionRevision === record.compositionRevision);
+      other.compositionRevision === record.compositionRevision &&
+      sameSentCompositionContent(other, submitted));
     winner = consumed?.launchId ?? launchId;
     if (!consumed) {
       manifest.launches = [...manifest.launches.filter((other) => other.launchId !== launchId), unwrap(record)];
-      if (
-        manifest.composition?.id === record.compositionId &&
-        (manifest.composition.revision < record.compositionRevision ||
-          (manifest.composition.revision === record.compositionRevision &&
-            sameCompositionContent(manifest.composition, record)))
-      ) {
-        manifest.composition = undefined;
-      }
+      const takenKey = `${record.compositionId}:${record.compositionRevision}`;
+      const takenBase = launchStore.takenCompositionBases.get(takenKey);
+      clearCompositionMatching(
+        manifest,
+        record.compositionId,
+        record.compositionRevision,
+        (stored) =>
+          sameSentCompositionContent(stored, submitted) ||
+          (takenBase !== undefined && sameExactCompositionContent(stored, takenBase)),
+      );
     }
     if (snapshot(state).foregroundLaunchId === launchId) manifest.foregroundLaunchId = winner;
   }, launchId, (committed) => {
@@ -151,21 +169,72 @@ async function persistSubmission(launchId: string, settle: () => void): Promise<
         if (draft.foregroundLaunchId === launchId) draft.foregroundLaunchId = winner;
       });
     }
+    const settledRecord = snapshot(state.records)[launchId];
+    if (settledRecord) {
+      launchStore.takenCompositionBases.delete(
+        `${settledRecord.compositionId}:${settledRecord.compositionRevision}`,
+      );
+    }
     settle();
   });
   if (winner === launchId) markLaunch(launchId, "local_commit");
   return winner;
 }
 
-function sameCompositionContent(
+/** A record saved without a mode is an agent draft. */
+function compositionMode(record: Pick<CompositionRecord, "mode">): SessionMode {
+  return record.mode === undefined ? "agent" : record.mode;
+}
+
+function sameSentCompositionContent(
+  a: Pick<CompositionRecord, "text" | "mode" | "chips">,
+  b: Pick<CompositionRecord, "text" | "mode" | "chips">,
+): boolean {
+  return (
+    a.text.trim() === b.text.trim() &&
+    compositionMode(a) === compositionMode(b) &&
+    JSON.stringify(a.chips) === JSON.stringify(b.chips)
+  );
+}
+
+function sameExactCompositionContent(
   a: Pick<CompositionRecord, "text" | "mode" | "chips">,
   b: Pick<CompositionRecord, "text" | "mode" | "chips">,
 ): boolean {
   return (
     a.text === b.text &&
-    a.mode === b.mode &&
+    compositionMode(a) === compositionMode(b) &&
     JSON.stringify(a.chips) === JSON.stringify(b.chips)
   );
+}
+
+function clearCompositionMatching(
+  manifest: HomeOutboxManifest,
+  id: string,
+  maxRevision: number,
+  matches: (stored: CompositionContent) => boolean,
+): void {
+  if (
+    manifest.composition?.id === id &&
+    manifest.composition.revision <= maxRevision &&
+    matches(manifest.composition)
+  ) {
+    manifest.composition = undefined;
+  }
+}
+
+function resolveEffectiveBase(pending: PendingCompositionSave): CompositionContent | null {
+  if (pending.predecessor && pending.predecessor.outcome === undefined) {
+    return resolveEffectiveBase(pending.predecessor);
+  }
+  return pending.base;
+}
+
+function resolveEffectiveExpected(pending: PendingCompositionClear): CompositionContent | null {
+  if (pending.predecessor && pending.predecessor.outcome === undefined) {
+    return resolveEffectiveBase(pending.predecessor);
+  }
+  return pending.expected;
 }
 
 function sameLaunchContent(a: LaunchRecord, b: LaunchRecord): boolean {
@@ -232,8 +301,14 @@ export function replaceHomeLaunch(
   };
   let finishSubmission!: () => void;
   pendingSubmissions.set(launchId, new Promise<void>((resolve) => { finishSubmission = resolve; }));
+  launchStore.submittedContent.set(launchId, {
+    text: submission.text,
+    mode: submission.mode,
+    chips: submission.chips,
+  });
   const settleSubmission = () => {
     pendingSubmissions.delete(launchId);
+    launchStore.submittedContent.delete(launchId);
     finishSubmission();
   };
   setState((draft) => {
@@ -475,16 +550,22 @@ export function clearLaunchBlocker(launchId: string): void {
 
 export function rememberHost(host: HostBinding): void {
   const { knownHost } = snapshot(state);
-  if (knownHost?.storeId === host.storeId && knownHost.personId === host.personId) return;
+  if (
+    !launchStore.failedStateFields.has("knownHost") &&
+    knownHost?.storeId === host.storeId &&
+    knownHost.personId === host.personId
+  ) {
+    return;
+  }
   setState((draft) => { draft.knownHost = host; });
-  scheduleManifestWrite((manifest) => { manifest.knownHost = host; });
+  scheduleManifestWrite((manifest) => { manifest.knownHost = host; }, undefined, "knownHost");
 }
 
 export function setForegroundLaunch(launchId: string | undefined): void {
   if (snapshot(state).foregroundLaunchId === launchId) return;
   setState((draft) => { draft.foregroundLaunchId = launchId; });
   if (launchId && pendingSubmissions.has(launchId)) return;
-  scheduleManifestWrite((manifest) => { manifest.foregroundLaunchId = launchId; });
+  scheduleManifestWrite((manifest) => { manifest.foregroundLaunchId = launchId; }, undefined, "foregroundLaunchId");
 }
 
 /** Removes the launch here and from saved state; its chat, if any, keeps its history. */
@@ -498,40 +579,109 @@ export function forgetLaunch(launchId: string): void {
   void writeManifest(() => undefined).then(() => outbox().sweep()).catch(() => undefined);
 }
 
+export type { CompositionSaveOutcome };
+
 /** Saves the Home composition; the latest revision wins. */
 export function saveComposition(
+  composition: CompositionRecord,
+  base: CompositionContent | null,
+): Promise<CompositionSaveOutcome>;
+export function saveComposition(
+  composition: null,
+  clearScope: {
+    id?: string;
+    maxRevision?: number;
+    expected: CompositionContent | null;
+  },
+): Promise<CompositionSaveOutcome>;
+export function saveComposition(
   composition: CompositionRecord | null,
-  clearScope?: { id: string; maxRevision: number },
-): Promise<void> {
-  launchStore.compositionToSave = composition
-    ? { kind: "save", composition: unwrap(composition) }
-    : { kind: "clear", ...(clearScope ? { id: clearScope.id, maxRevision: clearScope.maxRevision } : {}) };
-  return writeManifest(() => undefined);
+  scopeOrBase:
+    | CompositionContent
+    | null
+    | {
+        id?: string;
+        maxRevision?: number;
+        expected: CompositionContent | null;
+      },
+): Promise<CompositionSaveOutcome> {
+  const previous = launchStore.compositionToSave;
+  const entry: PendingCompositionSave | PendingCompositionClear = composition
+    ? (() => {
+        const nextRecord = unwrap(composition);
+        const base = scopeOrBase ? unwrap(scopeOrBase as CompositionContent) : null;
+        const predecessor =
+          previous?.kind === "save" &&
+          previous.outcome === undefined &&
+          previous.composition.id === nextRecord.id &&
+          base !== null &&
+          sameExactCompositionContent(previous.composition, base)
+            ? previous
+            : undefined;
+        return {
+          kind: "save" as const,
+          composition: nextRecord,
+          base,
+          ...(predecessor ? { predecessor } : {}),
+        };
+      })()
+    : (() => {
+        const clearScope = scopeOrBase as {
+          id?: string;
+          maxRevision?: number;
+          expected: CompositionContent | null;
+        };
+        const expected = clearScope.expected ? unwrap(clearScope.expected) : null;
+        const predecessor =
+          previous?.kind === "save" &&
+          previous.outcome === undefined &&
+          (clearScope.id === undefined || previous.composition.id === clearScope.id) &&
+          expected !== null &&
+          sameExactCompositionContent(previous.composition, expected)
+            ? previous
+            : undefined;
+        return {
+          kind: "clear" as const,
+          ...(clearScope.id !== undefined ? { id: clearScope.id } : {}),
+          ...(clearScope.maxRevision !== undefined ? { maxRevision: clearScope.maxRevision } : {}),
+          expected,
+          ...(predecessor ? { predecessor } : {}),
+        };
+      })();
+  launchStore.compositionToSave = entry;
+  return writeManifest(() => {
+    if (entry.outcome !== undefined && launchStore.compositionToSave === undefined) {
+      return false;
+    }
+  }).then(() => entry.outcome ?? { status: "superseded" });
 }
 
 /**
- * Clears the stored composition only when its id matches and its revision is at
- * or below maxRevision, without touching the waiting compositionToSave slot.
+ * Clears the stored composition only when its id matches, its revision is at
+ * or below maxRevision, and its exact content still matches expected, without
+ * touching the waiting compositionToSave slot.
  */
 export function clearCompositionIfUnchanged(
   id: string,
   maxRevision: number,
-  expected?: Pick<CompositionRecord, "text" | "mode" | "chips">,
+  expected: CompositionContent,
 ): Promise<void> {
   return writeManifest((next) => {
-    if (
-      next.composition?.id === id &&
-      (next.composition.revision < maxRevision ||
-        (next.composition.revision === maxRevision &&
-          (!expected || sameCompositionContent(next.composition, expected))))
-    ) {
-      next.composition = undefined;
-    }
+    clearCompositionMatching(next, id, maxRevision, (stored) =>
+      sameExactCompositionContent(stored, expected),
+    );
   });
 }
 
 /** Drops any queued save for a composition that was just handed off to a launch. */
-export function discardPendingCompositionSave(compositionId: string, maxRevision: number): void {
+export function discardPendingCompositionSave(
+  compositionId: string,
+  maxRevision: number,
+  lastStoredBase?: CompositionContent | null,
+): void {
+  if (lastStoredBase) {
+    launchStore.takenCompositionBases.set(`${compositionId}:${maxRevision}`, unwrap(lastStoredBase));
+  }
   const pending = launchStore.compositionToSave;
   if (!pending) return;
   if (pending.kind === "save" && pending.composition.id === compositionId && pending.composition.revision <= maxRevision) {
@@ -575,15 +725,20 @@ const HOME_STATE_SAVE_NOTICE_CODE = "home_state_save_failed";
 function scheduleManifestWrite(
   extra: (manifest: HomeOutboxManifest, stored: HomeOutboxManifest) => boolean | void,
   savingLaunchId?: string,
+  fieldKey?: string,
 ): void {
   void writeManifest(extra, savingLaunchId).then(
     () => {
       if (!savingLaunchId) {
-        withdrawNotice(HOME_STATE_SAVE_NOTICE_CODE, APP_SCOPE);
+        if (fieldKey) launchStore.failedStateFields.delete(fieldKey);
+        if (launchStore.failedStateFields.size === 0) {
+          withdrawNotice(HOME_STATE_SAVE_NOTICE_CODE, APP_SCOPE);
+        }
       }
     },
     (error: unknown) => {
       if (savingLaunchId) return;
+      if (fieldKey) launchStore.failedStateFields.add(fieldKey);
       const message = error instanceof Error ? error.message.trim() : String(error).trim();
       publishNotice(
         {
@@ -596,6 +751,24 @@ function scheduleManifestWrite(
       );
     },
   );
+}
+
+function resolveCommittedCompositionOutcome(
+  pending: PendingCompositionWrite,
+  finalComposition: CompositionRecord | undefined,
+): CompositionSaveOutcome {
+  if (pending.kind === "save") {
+    if (finalComposition === pending.composition) {
+      return { status: "saved" };
+    }
+    if (finalComposition !== undefined) {
+      return { status: "refused", stored: unwrap(finalComposition) };
+    }
+    return { status: "superseded" };
+  }
+  return finalComposition === undefined
+    ? { status: "saved" }
+    : { status: "refused", stored: unwrap(finalComposition) };
 }
 
 /**
@@ -618,6 +791,9 @@ function writeManifest(
       }
       const outcome = await outbox().commit(next, stored.revision);
       if (outcome.committed) {
+        if (composition) {
+          composition.outcome = resolveCommittedCompositionOutcome(composition, next.composition);
+        }
         if (launchStore.compositionToSave === composition) launchStore.compositionToSave = undefined;
         adoptManifest(outcome.manifest);
         return true;
@@ -661,16 +837,35 @@ function mergeManifest(stored: HomeOutboxManifest): HomeOutboxManifest {
   if (launchStore.compositionToSave !== undefined) {
     const pending = launchStore.compositionToSave;
     if (pending.kind === "save") {
-      const stale = stored.composition?.id === pending.composition.id &&
-        stored.composition.revision > pending.composition.revision;
-      if (!stale) next.composition = pending.composition;
-    } else if (pending.id === undefined) {
-      next.composition = undefined;
-    } else if (
-      stored.composition?.id === pending.id &&
-      (pending.maxRevision === undefined || stored.composition.revision <= pending.maxRevision)
-    ) {
-      next.composition = undefined;
+      const effectiveBase = resolveEffectiveBase(pending);
+      const baseMatchesStored =
+        stored.composition !== undefined &&
+        effectiveBase !== null &&
+        sameExactCompositionContent(stored.composition, effectiveBase);
+      const alreadyStored =
+        stored.composition !== undefined &&
+        sameExactCompositionContent(stored.composition, pending.composition);
+      const stale =
+        stored.composition?.id === pending.composition.id &&
+        (stored.composition.revision > pending.composition.revision ||
+          (!baseMatchesStored && !alreadyStored));
+      if (!stale) {
+        next.composition = pending.composition;
+      }
+    } else {
+      const effectiveExpected = resolveEffectiveExpected(pending);
+      if (stored.composition === undefined) {
+        next.composition = undefined;
+      } else if (pending.id === undefined && effectiveExpected === null) {
+        next.composition = undefined;
+      } else if (
+        (pending.id === undefined || stored.composition.id === pending.id) &&
+        (pending.maxRevision === undefined || stored.composition.revision <= pending.maxRevision) &&
+        effectiveExpected !== null &&
+        sameExactCompositionContent(stored.composition, effectiveExpected)
+      ) {
+        next.composition = undefined;
+      }
     }
   }
   return next;

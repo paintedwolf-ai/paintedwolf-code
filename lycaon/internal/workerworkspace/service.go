@@ -136,6 +136,7 @@ type Service struct {
 	incarnations   *branchgen.Registry
 	changeProducer ChangeProducer
 	background     BackgroundRunner
+	damaged        db.DamagedRows
 
 	lifeCtx    context.Context
 	lifeCancel context.CancelFunc
@@ -327,9 +328,14 @@ func (s *Service) familyBindings(ctx context.Context, person people.Person, proj
 		tasks = make([]wire.WorkerTask, 0, len(jobIDs))
 		for _, jobID := range jobIDs {
 			task, ok, err := s.tasks.ReadTask(ctx, jobID)
+			if db.IsDamaged(err) {
+				s.damaged.LeaveOut(ctx, jobID, "a worker job cannot be read and its workspace is left out until it is repaired", "job_id", jobID, "error", err)
+				continue
+			}
 			if err != nil {
 				return nil, err
 			}
+			s.damaged.Read(jobID)
 			if ok && task != nil {
 				tasks = append(tasks, *task)
 			}

@@ -104,6 +104,7 @@ print(json.dumps({
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		started := make(chan struct{})
+		cancelled := make(chan struct{})
 		var startedOnce sync.Once
 		editor := &qualEditorBridge{
 			drafts: map[string]pythondocuments.EditorDraft{
@@ -123,6 +124,7 @@ print(json.dumps({
 				defer timer.Stop()
 				select {
 				case <-timer.C:
+					close(cancelled)
 					cancel()
 				case <-ctx.Done():
 				}
@@ -150,6 +152,19 @@ regex.match(r"^(a|aa)+$", "a" * 60 + "!")
 			Limits:       pythonruntime.ResourceLimits{MaxGuestWork: 10_000_000_000, Timeout: 30 * time.Second},
 		})
 		contractcheck.FailErr(t, "cancel running native regex guest", err)
+		select {
+		case <-started:
+		default:
+			t.Fatal("guest did not reach started.txt readiness marker before returning")
+		}
+		select {
+		case <-cancelled:
+		default:
+			t.Fatal("host cancel signal did not fire before ExecuteTool returned")
+		}
+		if ctx.Err() != context.Canceled {
+			t.Fatalf("expected context.Canceled after host cancel signal, got %v", ctx.Err())
+		}
 		if resp.CleanCompletion || resp.Stop == nil || resp.Stop.Code != policycode.PythonCancelled {
 			t.Fatalf("expected %s during native regex matching, got clean=%v exit=%d stop=%+v", policycode.PythonCancelled, resp.CleanCompletion, resp.ExitCode, resp.Stop)
 		}

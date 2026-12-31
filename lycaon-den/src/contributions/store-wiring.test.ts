@@ -70,6 +70,27 @@ describe("contribution store wiring", () => {
     }
   });
 
+  it("hydrates the contribution frame through the production bootstrap seam when the host responds", async () => {
+    bootstrapContributionStore();
+
+    const notices = createNoticeStore();
+    const binding = bindAppConnection(connectionServicesFixture({ notices }));
+    const frame = wiringFrame();
+    try {
+      const getContributions = vi.fn(async () => frame);
+      setLycaonClientForTest(stubClient({ getContributions }));
+
+      await ensureContributionFrame();
+
+      expect(getContributions).toHaveBeenCalledTimes(1);
+      expect(contributionFrameState()).toEqual({ phase: "ready", frame });
+      expect(contributionFrame()).toEqual(frame);
+      expect([...notices.index().values()].flat()).toEqual([]);
+    } finally {
+      binding.dispose();
+    }
+  });
+
   it("hydrates nothing at all without the thunk", async () => {
     await ensureContributionFrame();
     expect(contributionFrame()).toBeNull();

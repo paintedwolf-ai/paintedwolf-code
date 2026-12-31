@@ -225,7 +225,7 @@ func TestToolPropertyBindingsBlockRawPublicationBypasses(t *testing.T) {
 		}
 	}
 
-	gcBadType := factsToContext(map[string]any{
+	gcBadType, _ := factsToContext(map[string]any{
 		"tool":          "unknown_spoof_tool",
 		"anchor":        AnchorToolPreInvoke,
 		"tool_is_state": "not-a-bool",

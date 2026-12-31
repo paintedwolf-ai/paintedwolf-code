@@ -3,10 +3,8 @@ package jobstate
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"reflect"
 	"slices"
 	"strings"
 
@@ -27,7 +25,6 @@ type DamagedError struct {
 func (e *DamagedError) Error() string {
 	return fmt.Sprintf("worker job %s is damaged: %v", e.Task.ID, e.Err)
 }
-
 func (e *DamagedError) Unwrap() error { return e.Err }
 
 // Is reports the job as a damaged stored value, whichever of its values it is.
@@ -94,19 +91,6 @@ func StoppableFromTask(task *api.WorkerTask) *StoppableTask {
 	}
 }
 
-// ReadableForStop unwraps a healthy task or DamagedError into a StoppableTask
-// without exposing any Scope field to stop or cleanup paths.
-func ReadableForStop(task *api.WorkerTask, err error) (*StoppableTask, bool, error) {
-	if err == nil {
-		return StoppableFromTask(task), false, nil
-	}
-	var damaged *DamagedError
-	if errors.As(err, &damaged) && damaged.Task != nil {
-		return StoppableFromTask(damaged.Task), true, nil
-	}
-	return nil, false, err
-}
-
 // ReadableTask unwraps a DamagedError into its readable task projection so
 // callers that display, stop, or settle a job can proceed without guessing the
 // unreadable fields. Non-damage read errors are returned unchanged.
@@ -121,10 +105,9 @@ func ReadableTask(task *api.WorkerTask, err error) (*api.WorkerTask, bool, error
 	return nil, false, err
 }
 
-// FromRow maps a generated worker_jobs row onto the wire type.
-// When any stored field on the row cannot be decoded, FromRow returns a
-// DamagedError wrapping db.ErrDamaged alongside the readable portion of the
-// task. Database errors are returned directly.
+// FromRow maps a generated worker_jobs row onto the wire type. A job whose scope, files or result
+// cannot be read is still returned, with a failure that says so. One whose merge phase, dates or
+// folder cannot be read is a DamagedError that carries the rest.
 func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJobs) (*api.WorkerTask, error) {
 	return reader.fromRow(ctx, database, r, false)
 }
@@ -171,25 +154,18 @@ func (reader Reader) fromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 		task.SpawnReason = api.SpawnReason(r.SpawnReason.String)
 	}
 	var damage []error
-	if r.FilesJson.Valid {
-		files, err := workerrecords.StoredTextList(r.FilesJson.String)
-		if err != nil {
-			damage = append(damage, fmt.Errorf("files: %w", err))
-		} else {
-			task.Files = files
-		}
+	assignmentErr := errors.Join(readFiles(&task, r.FilesJson), readOutput(&task, r.ScopeJson, r.MergeStatus, r.ResultJson))
+	if assignmentErr != nil && claiming {
+		return nil, fmt.Errorf("%w for job %s: %w", ErrUnreadableAssignment, r.ID, assignmentErr)
 	}
-	assignmentErr := readOutput(&task, r.ScopeJson, r.ResultJson, r.MergeStatus)
-	if assignmentErr != nil {
-		damage = append(damage, assignmentErr)
+	// An unknown phase cannot cross the wire or be omitted as if no overlay existed.
+	if errors.Is(assignmentErr, errInvalidMerge) {
+		damage = append(damage, fmt.Errorf("%w: %w", ErrUnreadableAssignment, assignmentErr))
+		task.MergeStatus = ""
 	}
-	if r.FailureJson.Valid && r.FailureJson.String != "" && r.FailureJson.String != "null" {
-		var failure api.WorkerFailure
-		if err := db.UnmarshalJSON(r.FailureJson, &failure); err != nil {
-			damage = append(damage, fmt.Errorf("failure: %w", err))
-		} else {
-			task.Failure = &failure
-		}
+	var failure api.WorkerFailure
+	if err := db.UnmarshalJSON(r.FailureJson, &failure); err == nil && r.FailureJson.Valid && r.FailureJson.String != "" && r.FailureJson.String != "null" {
+		task.Failure = &failure
 	}
 	if err := reader.resolveWorkerWorkspace(r, &task); err != nil {
 		if !db.IsDamaged(err) {
@@ -224,113 +200,60 @@ func (reader Reader) fromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 		Unreadable: assignmentErr != nil || roundUnreadable,
 	}).Kind
 	task.Label = workeridentity.DisplayLabel(task.WorkerName, task.AgentType, workeridentity.WorkspaceKey(task.ProjectID, task.WorkerRecordID, task.ID))
-	if createdAt, err := db.ParseTime(r.CreatedAt); err != nil {
-		damage = append(damage, fmt.Errorf("created_at: %w", err))
-	} else {
-		task.CreatedAt = createdAt
-	}
-	if startedAt, err := db.TimePtrFromNull(r.StartedAt); err != nil {
-		damage = append(damage, fmt.Errorf("started_at: %w", err))
-	} else {
-		task.StartedAt = startedAt
-	}
-	if _, err := db.TimePtrFromNull(r.HeartbeatAt); err != nil {
-		damage = append(damage, fmt.Errorf("heartbeat_at: %w", err))
-	}
-	if leaseExpiresAt, err := db.TimePtrFromNull(r.LeaseExpiresAt); err != nil {
-		damage = append(damage, fmt.Errorf("lease_expires_at: %w", err))
-	} else {
-		task.LeaseExpiresAt = leaseExpiresAt
-	}
-	if completedAt, err := db.TimePtrFromNull(r.CompletedAt); err != nil {
-		damage = append(damage, fmt.Errorf("completed_at: %w", err))
-	} else {
-		task.CompletedAt = completedAt
-	}
-	if len(damage) > 0 {
-		return nil, &DamagedError{Task: &task, Err: errors.Join(damage...)}
+	var dates [4]error
+	task.CreatedAt, dates[0] = db.ParseTime(r.CreatedAt)
+	task.StartedAt, dates[1] = db.TimePtrFromNull(r.StartedAt)
+	task.LeaseExpiresAt, dates[2] = db.TimePtrFromNull(r.LeaseExpiresAt)
+	task.CompletedAt, dates[3] = db.TimePtrFromNull(r.CompletedAt)
+	if err := errors.Join(append(damage, dates[:]...)...); err != nil {
+		task.WorkspaceKind = api.WorkerWorkspaceKindUnreadable
+		task.Failure = ReviewFailure(task.Failure, task.Error, err)
+		task.Error = task.Failure.Message
+		return nil, &DamagedError{Task: &task, Err: err}
 	}
 	return &task, nil
 }
 
-// storedOutput checks the discriminator before relying on the typed value.
-// A struct decode folds case and takes the last occurrence. A map also
-// loses duplicates, so inspect the original top-level names in order.
-func storedOutput[T api.TaskScope | api.WorkerResult](raw sql.NullString, field string) (*T, bool, error) {
-	var value *T
-	if err := db.UnmarshalJSON(raw, &value); err != nil || value == nil {
-		return nil, false, err
+func readFiles(task *api.WorkerTask, raw sql.NullString) error {
+	if !raw.Valid {
+		return nil
 	}
-	f, ok := reflect.TypeFor[T]().FieldByName(field)
-	name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
-	if !ok || name == "" || name == "-" {
-		return nil, false, fmt.Errorf("missing JSON name for %T.%s", *value, field)
+	files, err := workerrecords.StoredTextList(raw.String)
+	if err != nil {
+		return fmt.Errorf("worker files: %w", err)
 	}
-	d := json.NewDecoder(strings.NewReader(raw.String))
-	if _, err := d.Token(); err != nil {
-		return nil, false, err
-	}
-	var present bool
-	var skip json.RawMessage
-	for d.More() {
-		token, err := d.Token()
-		if err != nil {
-			return nil, false, err
-		}
-		key, ok := token.(string)
-		if !ok {
-			return nil, false, errors.New("expected an object key")
-		}
-		if strings.EqualFold(key, name) {
-			if present || key != name {
-				return nil, false, fmt.Errorf("ambiguous or misnamed %s", name)
-			}
-			present = true
-		}
-		if err := d.Decode(&skip); err != nil {
-			return nil, false, err
-		}
-	}
-	return value, present, nil
+	task.Files = files
+	return nil
 }
 
-// Only an omitted mode inherits the default. Null and empty are damage.
-func scopeFromRow(raw sql.NullString) (*api.TaskScope, error) {
-	scope, present, err := storedOutput[api.TaskScope](raw, "Mode")
-	if err != nil {
-		return nil, fmt.Errorf("worker scope: %w", err)
+func readOutput(task *api.WorkerTask, scope, merge, result sql.NullString) error {
+	var scopeErr error
+	task.Scope, scopeErr = storedScope(scope)
+	task.MergeStatus = api.WorkerMergeStatus(db.StringFromNull(merge))
+	mergeErr := api.ValidateWorkerMergeStatus(task.MergeStatus)
+	if mergeErr != nil {
+		mergeErr = fmt.Errorf("%w: %w", errInvalidMerge, mergeErr)
+	}
+	resultErr := db.UnmarshalJSON(result, &task.Result)
+	if resultErr != nil {
+		task.Result = nil
+	}
+	return errors.Join(scopeErr, mergeErr, resultErr)
+}
+
+func storedScope(raw sql.NullString) (*api.TaskScope, error) {
+	var scope *api.TaskScope
+	if err := db.UnmarshalJSON(raw, &scope); err != nil {
+		return nil, fmt.Errorf("%w: %w", workerrecords.ErrInvalidScope, err)
 	}
 	if scope == nil {
 		return nil, nil
 	}
-	if present && !slices.Contains(api.AllTaskScopeModeValues(), scope.Mode) {
-		return nil, fmt.Errorf("worker scope: unknown mode %q", scope.Mode)
-	}
 	normalized := scope.Normalized()
+	if !normalized.Mode.Valid() {
+		return nil, workerrecords.ErrInvalidScope
+	}
 	return &normalized, nil
-}
-
-func readOutput(task *api.WorkerTask, rawScope, rawResult, rawMerge sql.NullString) error {
-	var damage []error
-	scope, err := scopeFromRow(rawScope)
-	if err != nil {
-		damage = append(damage, err)
-	} else {
-		task.Scope = scope
-	}
-	result, _, err := storedOutput[api.WorkerResult](rawResult, "Status")
-	if err != nil {
-		damage = append(damage, fmt.Errorf("result: %w", err))
-	} else {
-		task.Result = result
-	}
-	merge := api.WorkerMergeStatus(db.StringFromNull(rawMerge))
-	if err := api.ValidateWorkerMergeStatus(merge); err != nil {
-		damage = append(damage, err)
-	} else {
-		task.MergeStatus = merge
-	}
-	return errors.Join(damage...)
 }
 
 func loadWorkerPrerequisites(ctx context.Context, database db.DBTX, task *api.WorkerTask, claiming bool) error {
@@ -340,8 +263,13 @@ func loadWorkerPrerequisites(ctx context.Context, database db.DBTX, task *api.Wo
 	}
 	for _, row := range rows {
 		fact := Prerequisite(row)
-		if fact.Damage != nil && claiming {
-			return fmt.Errorf("%w: %w", ErrUnreadableAssignment, fact.Damage)
+		if fact.Damage != nil {
+			reason := fmt.Errorf("worker prerequisite %s: %w", row.ID, fact.Damage)
+			if claiming {
+				return fmt.Errorf("%w: %w", ErrUnreadableAssignment, reason)
+			}
+			task.Failure = ReviewFailure(task.Failure, task.Error, reason)
+			task.Error = task.Failure.Message
 		}
 		task.AfterWorkers = append(task.AfterWorkers, row.ID)
 		task.Dependencies = append(task.Dependencies, api.WorkerDependency{WorkerID: row.ID, State: fact.State})
@@ -361,7 +289,7 @@ type Dependency struct {
 // again, so only closure or a settled refusal warrants a notice for it.
 func Prerequisite(row db.WorkerPrerequisiteStatesRow) Dependency {
 	upstream := api.WorkerTask{Status: api.WorkerStatus(row.Status)}
-	if err := readOutput(&upstream, row.ScopeJson, row.ResultJson, row.MergeStatus); err != nil {
+	if err := readOutput(&upstream, row.ScopeJson, row.MergeStatus, row.ResultJson); err != nil {
 		return Dependency{State: api.WorkerDependencyStateUnreadable, Damage: err}
 	}
 	if upstream.Status == api.WorkerStatusComplete && upstream.Result == nil {
@@ -427,7 +355,7 @@ func loadWorkerRoundWire(ctx context.Context, database db.DBTX, task *api.Worker
 		}
 		if round.SettledAt != "" && round.ResultID != "" {
 			task.ResultHandle = round.ResultID
-			task.ResultDisposition = api.WorkerResultDisposition(workerrecords.ResultDisposition(round.ChangeState, round.FileResult, round.AccountedAt))
+			task.ResultDisposition = api.WorkerResultDisposition(workerrecords.ResultDisposition(workerrecords.CurrentChange(round.ChangeState, round.UndoneAt), round.FileResult, round.AccountedAt))
 			task.ShelveReason = round.ShelveReason
 		}
 		subject, review, err := workerrecords.DecodeReviewSubject(task.ID, round.ReviewSubjectJson)

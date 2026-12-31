@@ -9,6 +9,7 @@ import { DenInput } from "../primitives/DenInput.tsx";
 import { AnchoredSurface } from "../primitives/AnchoredSurface.tsx";
 import { Scrollport } from "../primitives/Scrollport.tsx";
 import { NAVIGATION_STATUS } from "../../api/vocab.generated.ts";
+import { slashPath } from "../../platform/files/reveal-in-file-manager.ts";
 
 const statusCopy: Record<NavigationReference["status"], string> = {
   pending: "Looking for this file…",
@@ -47,7 +48,7 @@ export function NavigationChooser(props: {
       if (!target.worktree_id) return "";
       const entry = findInventoryWorktree(target.project_id, target.worktree_id)?.entry;
       if (!entry) return ` · worktree ${target.worktree_id.slice(0, 8)}`;
-      const dirLeaf = entry.path.replace(/\\/g, "/").split("/").filter(Boolean).pop() ?? entry.path;
+      const dirLeaf = slashPath(entry.path).split("/").filter(Boolean).pop() ?? entry.path;
       const branch = worktreeEntryLabel(entry);
       return ` · ${branch} (${dirLeaf})`;
     })();

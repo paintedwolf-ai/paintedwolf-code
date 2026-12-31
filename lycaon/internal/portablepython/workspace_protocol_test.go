@@ -273,18 +273,37 @@ func TestWorkspaceExchangeBounds(t *testing.T) {
 	if got := reply([]byte(`{"action":"open"}`)); got.Error == "" || s.usage.Refused != 1 {
 		t.Fatalf("malformed frame = %+v usage %+v", got, s.usage)
 	}
+	runLimit := pythoncatalog.DatabaseReplyLimit(workspaceTotal, true)
+	// A refused request whose error reply also exceeds the remaining byte
+	// budget must still count as one refusal, not two.
+	s.usage.Bytes = workspaceTotal - 4
+	if got := reply([]byte(`{"action":"open"}`)); got.Error != runLimit || s.usage.Refused != 2 {
+		t.Fatalf("refused frame over byte account = %+v usage %+v, want Refused=2", got, s.usage)
+	}
 	connect := []byte(`{"action":"connect","root":"@db/src.db"}`)
 	s.usage.Bytes = workspaceTotal - 4
-	if got := reply(connect); got.Error != "limit" || len(s.connections) != 0 {
-		t.Fatalf("over byte account = %+v", got)
+	if got := reply(connect); got.Error != runLimit || len(s.connections) != 0 || s.usage.Refused != 3 {
+		t.Fatalf("over byte account = %+v usage %+v", got, s.usage)
+	}
+	for _, request := range []string{`{"action":"list","root":"@db"}`, `{"action":"stat","root":"@db/src.db"}`} {
+		if got := reply([]byte(request)); got.Error != runLimit {
+			t.Fatalf("%s over byte account = %+v", request, got)
+		}
 	}
 	s.usage.Bytes, s.usage.Requests = 0, 32768
 	if got := reply(connect); got.Error == "" || len(s.connections) != 0 {
 		t.Fatalf("over request bound = %+v", got)
 	}
 	s.usage.Requests = 0
-	if got := reply(connect); got.Error != "" || got.Connection == "" || s.usage.Bytes == 0 || p.responses == 0 {
-		t.Fatalf("connect = %+v usage %+v", got, s.usage)
+	connReply := reply(connect)
+	if connReply.Error != "" || connReply.Connection == "" || s.usage.Bytes == 0 || p.responses == 0 {
+		t.Fatalf("connect = %+v usage %+v", connReply, s.usage)
+	}
+	// Escaping makes each ampersand six bytes, so a statement within its own
+	// limit names columns that pass one reply.
+	wide := `{"action":"execute","connection":"` + connReply.Connection + `","sql":"SELECT *, *, *, *, * FROM (SELECT 1 AS [` + strings.Repeat("&", 40000) + `])"}`
+	if got := reply([]byte(wide)); got.Error != pythoncatalog.DatabaseReplyLimit(workspaceResponse, false) || len(s.connections) != 0 {
+		t.Fatalf("over one reply = %.200q usage %+v", got.Error, s.usage)
 	}
 }
 
@@ -298,6 +317,9 @@ func testRefusal(err error) (code, text string) {
 func TestWorkspaceNamesTheStatementLimit(t *testing.T) {
 	const endless = "WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n) SELECT "
 	work, elapsed := pythoncatalog.DatabaseLimit(0, 25_000_000), pythoncatalog.DatabaseLimit(15, 0)
+	if work == elapsed || work == "" || elapsed == "" {
+		t.Fatalf("work limit (%q) and time limit (%q) must be non-empty and distinct", work, elapsed)
+	}
 	for name, c := range map[string]struct {
 		sql, want string
 		wait      time.Duration
@@ -326,7 +348,7 @@ func TestWorkspaceNamesTheStatementLimit(t *testing.T) {
 				if out.Error != c.want {
 					t.Fatalf("guest reads %q, want %q", out.Error, c.want)
 				}
-				testutil.FailErr(t, "close", d.end())
+				testutil.FailErr(t, "close", d.end(t.Context()))
 			})
 		})
 	}

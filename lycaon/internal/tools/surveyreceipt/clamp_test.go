@@ -152,10 +152,23 @@ func TestSessionClampAdmitsFinalReceiptAndPreservesContinuation(t *testing.T) {
 		"receipt": map[string]any{"bytes_returned": 0, "truncated": false},
 	})
 	testutil.FailErr(t, "marshal survey receipt", err)
-	applied := 0
+	applied, rejected := 0, 0
+	for _, nonPositive := range []int{-1, 0} {
+		clamp, ok := ClampSessionToolOutput(string(payload), nonPositive)
+		if ok || clamp.Output != string(payload) || clamp.KeptEntries != nil || clamp.Vars != nil {
+			t.Fatalf("non-positive budget %d = (%+v, %v), want unmodified no-op", nonPositive, clamp, ok)
+		}
+	}
 	for budget := 100; budget < len(payload); budget++ {
 		clamp, ok := ClampSessionToolOutput(string(payload), budget)
 		if !ok {
+			rejected++
+			if applied > 0 {
+				t.Fatalf("budget %d rejected after smaller budget was admitted", budget)
+			}
+			if clamp.Output != string(payload) || clamp.KeptEntries != nil || clamp.Vars != nil || clamp.KeptThroughLine != 0 {
+				t.Fatalf("impossible budget %d altered output or metadata: %+v", budget, clamp)
+			}
 			continue
 		}
 		applied++
@@ -180,8 +193,32 @@ func TestSessionClampAdmitsFinalReceiptAndPreservesContinuation(t *testing.T) {
 			t.Fatalf("empty page advertised progress: %+v", clamp.Vars)
 		}
 	}
+	if rejected == 0 {
+		t.Fatal("fixture never exercised an impossible budget")
+	}
 	if applied == 0 {
 		t.Fatal("fixture never exercised an admitted projection")
+	}
+}
+
+func TestSessionClampImpossibleReadContentBudgetReturnsNoOp(t *testing.T) {
+	content := hostmarker.FormatNumberedLines([]string{strings.Repeat("z", 80), strings.Repeat("z", 80)}, 1)
+	payload, err := json.Marshal(map[string]any{
+		"path":        "big.go",
+		"content":     content,
+		"total_lines": 2,
+		"offset":      1,
+		"end_line":    2,
+		"truncated":   false,
+		"receipt":     New("read", "big.go", 1, len(content), false),
+	})
+	testutil.FailErr(t, "marshal read payload", err)
+	subLineBudget := len(payload) - len(content) + 80
+	for _, budget := range []int{0, 50, subLineBudget} {
+		clamp, ok := ClampSessionToolOutput(string(payload), budget)
+		if ok || clamp.Output != string(payload) || clamp.KeptEntries != nil || clamp.Vars != nil || clamp.KeptThroughLine != 0 {
+			t.Fatalf("impossible read budget %d = (%+v, %v), want unmodified no-op", budget, clamp, ok)
+		}
 	}
 }
 

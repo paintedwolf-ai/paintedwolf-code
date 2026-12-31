@@ -9,12 +9,12 @@ import (
 )
 
 type fakeWaitRecords struct {
-	names  map[string]bool
-	rounds map[string]bool
+	namesBySession map[string]map[string]bool
+	rounds         map[string]bool
 }
 
-func (f fakeWaitRecords) ResolveIdentity(_ context.Context, _ workerrecords.Actor, name string) (workerrecords.Worker, error) {
-	if f.names[name] {
+func (f fakeWaitRecords) ResolveIdentity(_ context.Context, actor workerrecords.Actor, name string) (workerrecords.Worker, error) {
+	if f.namesBySession[actor.SessionID][name] {
 		return workerrecords.Worker{}, nil
 	}
 	return workerrecords.Worker{}, workerrecords.ErrWorkerNotFound
@@ -34,14 +34,21 @@ func (f fakeWaitJobs) ReadTask(_ context.Context, id string) (*api.WorkerTask, b
 	return &api.WorkerTask{ID: id, ParentSessionID: parent}, true, nil
 }
 
-// A wait names a worker by its name; a raw job id is a handle only for a job that runs no worker round.
+// A wait names a worker by its session name; a raw job id is a handle only for a job without a worker round.
 func TestWaitHandlesNameWorkersAndRoundlessJobs(t *testing.T) {
 	known := WaitWorkerKnown(
-		fakeWaitRecords{names: map[string]bool{"ada": true}, rounds: map[string]bool{"job-ada": true}},
+		fakeWaitRecords{
+			namesBySession: map[string]map[string]bool{
+				"parent":       {"ada": true},
+				"other-parent": {"grace": true},
+			},
+			rounds: map[string]bool{"job-ada": true},
+		},
 		fakeWaitJobs{"job-ada": "parent", "job-scan": "parent", "job-other": "other-parent"},
 	)
 	for handle, want := range map[string]bool{
 		"ada":       true,
+		"grace":     false,
 		"job-ada":   false,
 		"job-scan":  true,
 		"job-other": false,

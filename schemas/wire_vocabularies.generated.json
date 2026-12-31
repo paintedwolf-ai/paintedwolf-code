@@ -458,6 +458,8 @@
         "extension_profile_not_found",
         "extension_suggestion_not_found",
         "project_removal_not_found",
+        "project_removal_failed",
+        "project_removal_canceled",
         "chat_content_not_found",
         "manual_llm_request_not_found",
         "preparation_receipt_not_found",
@@ -565,6 +567,9 @@
           "invalid_json",
           "invalid_request",
           "project_settings_need_repair",
+          "project_limits_device_only",
+          "project_spend_looser",
+          "project_spend_ceiling_required",
           "project_fields_forbidden",
           "unauthorized",
           "forbidden"
@@ -1375,7 +1380,10 @@
         "records_filter_required",
         "records_not_available",
         "records_copy_refused",
-        "records_coded"
+        "records_coded",
+        "database_host_owned",
+        "plan_invalid",
+        "records_held"
       ],
       "groups": {
         "recovery_safe": [
@@ -1385,7 +1393,9 @@
           "records_filter_required",
           "records_not_available",
           "records_copy_refused",
-          "records_coded"
+          "records_coded",
+          "database_host_owned",
+          "plan_invalid"
         ],
         "request": [
           "read_only",
@@ -1417,7 +1427,8 @@
           "source_changed",
           "interrupted",
           "budget_exceeded",
-          "filling"
+          "filling",
+          "records_held"
         ],
         "undecided": [
           "recovery",
@@ -1429,6 +1440,13 @@
           "filling"
         ]
       }
+    },
+    "DecisionTransition": {
+      "values": [
+        "opened",
+        "answered",
+        "cleared"
+      ]
     },
     "DetectionPackRejectCode": {
       "values": [
