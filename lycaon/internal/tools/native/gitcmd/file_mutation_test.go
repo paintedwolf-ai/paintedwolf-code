@@ -399,15 +399,30 @@ func TestMoveRefusesDestinationCreatedDuringReview(t *testing.T) {
 	t.Parallel()
 	h := newApplyHarness(t)
 	before := h.git("ls-files", "--stage")
-	h.tc.Files.FileChangeReview = func(_ context.Context, changes []tools.FileChange) error {
-		if len(changes) > 0 && changes[0].Preview.Target != "index" {
-			h.write("destination", "created during review\n")
+	// Another program creates the named file while a move is under review.
+	create := func(name string) {
+		h.tc.Files.FileChangeReview = func(_ context.Context, changes []tools.FileChange) error {
+			if len(changes) > 0 && changes[0].Preview.Target != "index" && h.absent(name) {
+				h.write(name, "created during review\n")
+			}
+			return nil
 		}
-		return nil
 	}
+	create("destination")
 	got := h.exec("git", "mv", "--", "sub/b.txt", "destination")
 	if got.result.StopCode != policycode.GitOperationPrecondition || got.result.EffectCertainty != toolcontract.EffectNone || h.read("sub/b.txt") != "bee\n" || h.read("destination") != "created during review\n" || h.git("ls-files", "--stage") != before {
 		t.Fatalf("concurrent destination %+v %v", got.result, got.err)
+	}
+
+	h.write("into/kept.txt", "kept\n")
+	create("into/b.txt")
+	got = h.exec("git", "mv", "--", "staged.txt", "sub/b.txt", "into")
+	if got.result.StopCode != policycode.GitOperationPrecondition || h.read("into/b.txt") != "created during review\n" || h.read("sub/b.txt") != "bee\n" || !strings.Contains(h.git("ls-files"), "sub/b.txt\n") {
+		t.Fatalf("concurrent destination of a later move %+v %v", got.result, got.err)
+	}
+	// The first move was complete before the refusal.
+	if !h.absent("staged.txt") || h.read("into/staged.txt") != "s\n" {
+		t.Fatalf("completed first move was lost: %+v", got.result)
 	}
 }
 

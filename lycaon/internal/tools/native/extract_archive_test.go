@@ -250,18 +250,21 @@ func TestSafeArchiveEntryName(t *testing.T) {
 
 func TestExtractArchiveToolRejectsAliasedSinkEntries(t *testing.T) {
 	dir := settingsoverlay.DirName()
+	// An alias of a policy file needs the review this context does not offer.
+	needsReview := policycode.FileChangeApprovalUnavailable
 	for _, tc := range []struct {
 		name  string
 		entry string
+		code  policycode.Code
 	}{
-		{"upper case overlay dir", strings.ToUpper(dir) + "/approvals.yaml"},
-		{"mixed case overlay dir", "." + strings.ToUpper(strings.TrimPrefix(dir, ".")[:1]) + strings.TrimPrefix(dir, ".")[1:] + "/approvals.yaml"},
-		{"dot segment", dir + "/./approvals.yaml"},
-		{"nested re-entry", dir + "/sub/../approvals.yaml"},
-		{"trailing dot on basename", dir + "/approvals.yaml."},
-		{"alternate data stream", dir + "/approvals.yaml::$DATA"},
-		{"absolute escape", "/tmp/whatever/approvals.yaml"},
-		{"parent traversal", "../../approvals.yaml"},
+		{"upper case overlay dir", strings.ToUpper(dir) + "/approvals.yaml", needsReview},
+		{"mixed case overlay dir", "." + strings.ToUpper(strings.TrimPrefix(dir, ".")[:1]) + strings.TrimPrefix(dir, ".")[1:] + "/approvals.yaml", needsReview},
+		{"dot segment", dir + "/./approvals.yaml", needsReview},
+		{"nested re-entry", dir + "/sub/../approvals.yaml", policycode.ExtractZipSlip},
+		{"trailing dot on basename", dir + "/approvals.yaml.", needsReview},
+		{"alternate data stream", dir + "/approvals.yaml::$DATA", needsReview},
+		{"absolute escape", "/tmp/whatever/approvals.yaml", policycode.ExtractZipSlip},
+		{"parent traversal", "../../approvals.yaml", policycode.ExtractZipSlip},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tmpDir := t.TempDir()
@@ -270,18 +273,14 @@ func TestExtractArchiveToolRejectsAliasedSinkEntries(t *testing.T) {
 
 			tool := &ExtractArchiveTool{Boundary: extractTestBoundary(t)}
 			_, err := tool.Extract(context.Background(), ExtractInput{Archive: "payload.zip", Dest: ".", Overwrite: true}, nativefixture.Context(tmpDir))
-			if err == nil {
-				t.Fatalf("entry %q extracted without a reject", tc.entry)
-			}
 			var reject *toolrejection.ToolReject
-			if !errors.As(err, &reject) {
-				t.Fatalf("entry %q: err = %v, want a structured ToolReject", tc.entry, err)
+			if !errors.As(err, &reject) || reject.Code != tc.code {
+				t.Fatalf("entry %q: err = %v, want %s", tc.entry, err, tc.code)
 			}
-			t.Logf("entry %q rejected as %s", tc.entry, reject.Code)
 
 			written := filepath.Join(tmpDir, settingsoverlay.DirName(), "approvals.yaml")
-			if _, statErr := os.Stat(written); statErr == nil {
-				t.Fatalf("entry %q wrote through to the overlay approvals file", tc.entry)
+			if _, statErr := os.Lstat(written); !os.IsNotExist(statErr) {
+				t.Fatalf("entry %q wrote through to the overlay approvals file: %v", tc.entry, statErr)
 			}
 		})
 	}
