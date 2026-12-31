@@ -5,7 +5,6 @@ import (
 	"io/fs"
 	"path"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -163,12 +162,6 @@ func (a *OverlayAdapter) openExistingOverlayNodeLocked(ctx context.Context, pare
 		if snapErrno != pythonruntime.ErrnoSuccess {
 			return nil, snapErrno
 		}
-		var relocatedRev *DocumentRevision
-		if pin, ok := a.pins.Get(hostTarget); ok {
-			a.pins.PinEarliest(ov.target, pin.BaseRevision, pin.Origin)
-			revCopy := pin.BaseRevision
-			relocatedRev = &revCopy
-		}
 		if req.Flags&pythonruntime.OpenRead != 0 || !isWrite {
 			readOpID = a.recordDocumentReadWitnessLocked(parentOpID, snap, req.OriginFrame)
 		}
@@ -180,16 +173,17 @@ func (a *OverlayAdapter) openExistingOverlayNodeLocked(ctx context.Context, pare
 		}
 		ov.mu.Lock()
 		ov.lazyHostTarget = nil
-		if relocatedRev != nil {
-			ov.relocatedBaseRev = relocatedRev
-		}
 		if req.Flags&pythonruntime.OpenTruncate == 0 {
 			ov.data = append([]byte(nil), snap.Bytes...)
 		}
 		ov.dataShared = false
 		ov.mode = snap.Mode
-		ov.accessTime = baseAt
-		ov.modTime = baseMt
+		if !ov.atimeExplicit {
+			ov.accessTime = baseAt
+		}
+		if !ov.mtimeExplicit {
+			ov.modTime = baseMt
+		}
 		ov.dev = snap.Dev
 		ov.inode = snap.Inode
 		ov.linkTarget = snap.LinkTarget
@@ -233,9 +227,11 @@ func newNodeFromSnapshot(snap DocumentSnapshot, kind nodeKind, fallbackTime time
 	if inode == 0 {
 		inode = snap.Inode
 	}
+	host := snap.Target
 	return &overlayNode{
 		kind:       kind,
 		target:     snap.Target,
+		host:       &host,
 		data:       data,
 		mode:       snap.Mode,
 		accessTime: baseAt,
@@ -357,10 +353,7 @@ func (a *OverlayAdapter) createOverlayFileLocked(ctx context.Context, parentOpID
 	if mode == 0 {
 		mode = 0o644
 	}
-	var replacedMove *overlayNode
-	if prev, ok := a.overlay[k]; ok && prev.kind == nodeTombstone {
-		replacedMove = prev.movedNode
-	}
+	a.recordVanishedLocked(parentOpID, k, target)
 	now := a.now().UTC()
 	node := &overlayNode{
 		kind:             nodeFile,
@@ -370,7 +363,6 @@ func (a *OverlayAdapter) createOverlayFileLocked(ctx context.Context, parentOpID
 		inode:            a.allocInodeLocked(),
 		createdInOverlay: true,
 		contentModified:  true,
-		replacedMove:     replacedMove,
 		mutationSeq:      a.allocSeqLocked(),
 		parentOpID:       parentOpID,
 		writeOriginFrame: req.OriginFrame,
@@ -448,7 +440,7 @@ func (a *OverlayAdapter) readDirLocked(ctx context.Context, target pythonruntime
 
 	if target.Namespace == pythonruntime.NamespaceWorkspace && a.store != nil {
 		overlayDir, inOverlay := a.overlay[dirKey]
-		overlayOnlyDir := (inOverlay && overlayDir.kind == nodeDir && (overlayDir.createdInOverlay || overlayDir.originTarget != nil)) || a.hasShadowingAncestorLocked(dirKey)
+		overlayOnlyDir := (inOverlay && overlayDir.kind == nodeDir && (overlayDir.createdInOverlay || overlayDir.materialized)) || a.hasShadowingAncestorLocked(dirKey)
 		if !overlayOnlyDir {
 			hostEntries, hostErrno := a.store.ListDir(ctx, target)
 			if hostErrno != pythonruntime.ErrnoSuccess {
@@ -537,10 +529,8 @@ func (a *OverlayAdapter) Mkdir(ctx context.Context, rawPath string, perm fs.File
 	if target.Namespace == pythonruntime.NamespaceScratch {
 		a.scratch[k] = node
 	} else {
-		if prev, ok := a.overlay[k]; ok && prev.kind == nodeTombstone {
-			node.replacedMove = prev.movedNode
-		}
 		_, _ = a.pinHostStateLocked(ctx, target, PinOriginBlindWrite)
+		a.recordVanishedLocked(parentOpID, k, target)
 		delete(a.dirModTime, k)
 		a.overlay[k] = node
 		touchOverlayParentDir(ctx, a, target, node.modTime)
@@ -577,31 +567,51 @@ func (a *OverlayAdapter) Unlink(ctx context.Context, rawPath string) pythonrunti
 		return pythonruntime.ErrnoSuccess
 	}
 	parentOpID := pythonruntime.ParentOperationID(ctx)
-	existing := a.overlay[k]
-	if existing != nil && existing.lazyHostTarget != nil {
-		_, _ = a.pinHostStateLocked(ctx, *existing.lazyHostTarget, PinOriginBlindWrite)
-		if pin, ok := a.pins.Get(*existing.lazyHostTarget); ok {
-			a.pins.PinEarliest(target, pin.BaseRevision, pin.Origin)
-		}
-	}
-	backedByHost := a.existedInHostLocked(ctx, target) || (existing != nil && existing.kind != nodeTombstone && !existing.createdInOverlay && existing.originTarget == nil)
-	markKeyUnlinked(a.readObjects, a.overlay, k)
-	if backedByHost {
-		if _, hasPin := a.pins.Get(target); !hasPin {
-			_, _ = a.pinHostStateLocked(ctx, target, PinOriginBlindWrite)
-		}
-		a.overlay[k] = &overlayNode{
-			kind:        nodeTombstone,
-			target:      target,
-			mutationSeq: a.allocSeqLocked(),
-			parentOpID:  parentOpID,
-		}
-	} else {
-		delete(a.overlay, k)
-	}
+	a.removeLocked(ctx, parentOpID, k, target)
 	touchOverlayParentDir(ctx, a, target, a.now().UTC())
 	a.recordOverlayEventLocked(parentOpID, "unlink", target, nil, 0, nil)
 	return pythonruntime.ErrnoSuccess
+}
+
+// removeLocked takes the entry at target out of the overlay view. What the
+// program found there on the host is noted for settlement.
+func (a *OverlayAdapter) removeLocked(ctx context.Context, parentOpID string, k CanonicalKey, target pythonruntime.CanonicalTarget) {
+	node := a.overlay[k]
+	if node == nil && !a.hasShadowingAncestorLocked(k) {
+		if snap, errno := a.pinHostStateLocked(ctx, target, PinOriginBlindWrite); errno == pythonruntime.ErrnoSuccess {
+			node = newNodeFromSnapshot(snap, snapshotKind(snap), a.now().UTC(), snap.Inode, nil)
+		} else {
+			a.recordVanishedLocked(parentOpID, k, target)
+		}
+	}
+	if node != nil && node.kind != nodeTombstone {
+		if node.lazyHostTarget != nil {
+			_, _ = a.pinHostStateLocked(ctx, *node.lazyHostTarget, PinOriginBlindWrite)
+		}
+		a.recordRemovalLocked(node, parentOpID)
+	}
+	markKeyUnlinked(a.readObjects, a.overlay, k)
+	a.overlay[k] = &overlayNode{kind: nodeTombstone, target: target}
+}
+
+// recordVanishedLocked handles a new entry at a path where the program saw a
+// file that somebody else has removed since. Settlement then expects that file
+// and reports the conflict.
+func (a *OverlayAdapter) recordVanishedLocked(parentOpID string, k CanonicalKey, target pythonruntime.CanonicalTarget) {
+	if _, inOverlay := a.overlay[k]; inOverlay || a.hasShadowingAncestorLocked(k) {
+		return
+	}
+	a.recordRemovalLocked(&overlayNode{kind: nodeFile, target: target, host: &target}, parentOpID)
+}
+
+func snapshotKind(snap DocumentSnapshot) nodeKind {
+	switch {
+	case snap.IsDir:
+		return nodeDir
+	case snap.IsSymlink:
+		return nodeSymlink
+	}
+	return nodeFile
 }
 
 func (a *OverlayAdapter) Rmdir(ctx context.Context, rawPath string) pythonruntime.Errno {
@@ -639,403 +649,10 @@ func (a *OverlayAdapter) Rmdir(ctx context.Context, rawPath string) pythonruntim
 		return pythonruntime.ErrnoSuccess
 	}
 	parentOpID := pythonruntime.ParentOperationID(ctx)
-	existing := a.overlay[k]
-	if existing != nil && existing.lazyHostTarget != nil {
-		_, _ = a.pinHostStateLocked(ctx, *existing.lazyHostTarget, PinOriginBlindWrite)
-		if pin, ok := a.pins.Get(*existing.lazyHostTarget); ok {
-			a.pins.PinEarliest(target, pin.BaseRevision, pin.Origin)
-		}
-	}
-	backedByHost := a.existedInHostLocked(ctx, target) || (existing != nil && existing.kind != nodeTombstone && !existing.createdInOverlay && existing.originTarget == nil)
-	markKeyUnlinked(a.readObjects, a.overlay, k)
-	if backedByHost {
-		if _, hasPin := a.pins.Get(target); !hasPin {
-			_, _ = a.pinHostStateLocked(ctx, target, PinOriginBlindWrite)
-		}
-		a.overlay[k] = &overlayNode{
-			kind:        nodeTombstone,
-			target:      target,
-			mode:        fs.ModeDir,
-			mutationSeq: a.allocSeqLocked(),
-			parentOpID:  parentOpID,
-		}
-	} else {
-		delete(a.overlay, k)
-	}
+	a.removeLocked(ctx, parentOpID, k, target)
 	delete(a.dirModTime, k)
 	touchOverlayParentDir(ctx, a, target, a.now().UTC())
 	a.recordOverlayEventLocked(parentOpID, "rmdir", target, nil, 0, nil)
-	return pythonruntime.ErrnoSuccess
-}
-
-func (a *OverlayAdapter) Rename(ctx context.Context, oldPath, newPath string) pythonruntime.Errno {
-	oldTarget, _, errno := a.resolvePath(oldPath)
-	if errno != pythonruntime.ErrnoSuccess {
-		return errno
-	}
-	newTarget, _, errno := a.resolvePath(newPath)
-	if errno != pythonruntime.ErrnoSuccess {
-		return errno
-	}
-
-	a.mu.Lock()
-	defer a.mu.Unlock()
-
-	var symErrno pythonruntime.Errno
-	oldTarget, symErrno = a.followSymlinksLocked(ctx, oldTarget, false)
-	if symErrno != pythonruntime.ErrnoSuccess {
-		return symErrno
-	}
-	newTarget, symErrno = a.followSymlinksLocked(ctx, newTarget, false)
-	if symErrno != pythonruntime.ErrnoSuccess {
-		return symErrno
-	}
-	if oldTarget.Namespace != newTarget.Namespace || oldTarget.RootID != newTarget.RootID || oldTarget.Branch != newTarget.Branch {
-		return pythonruntime.ErrnoEXDEV
-	}
-	if a.isTargetReadOnly(oldTarget) || a.isTargetReadOnly(newTarget) {
-		return pythonruntime.ErrnoEROFS
-	}
-	if errParent := a.ensureParentDirLocked(ctx, newTarget); errParent != pythonruntime.ErrnoSuccess {
-		return errParent
-	}
-
-	oldKey := a.canonicalKey(oldTarget)
-	newKey := a.canonicalKey(newTarget)
-	if oldTarget.Namespace == pythonruntime.NamespaceScratch {
-		return a.renameScratchLocked(oldKey, newKey, newTarget)
-	}
-	return a.renameWorkspaceLocked(ctx, pythonruntime.ParentOperationID(ctx), oldKey, newKey, oldTarget, newTarget)
-}
-
-func isDescendantKey(cand, dir CanonicalKey) bool {
-	if cand.Namespace != dir.Namespace || cand.RootID != dir.RootID || cand.Branch != dir.Branch || dir.RelPath == "" {
-		return false
-	}
-	return strings.HasPrefix(cand.RelPath, dir.RelPath+"/")
-}
-
-func relocateRelPath(rel, oldDir, newDir string) string {
-	if oldDir == "" {
-		if newDir == "" {
-			return rel
-		}
-		return newDir + "/" + rel
-	}
-	relParts := strings.Split(rel, "/")
-	oldParts := strings.Split(oldDir, "/")
-	if len(relParts) <= len(oldParts) {
-		return newDir
-	}
-	suffix := strings.Join(relParts[len(oldParts):], "/")
-	if newDir == "" {
-		return suffix
-	}
-	return newDir + "/" + suffix
-}
-
-func (a *OverlayAdapter) renameScratchLocked(oldKey, newKey CanonicalKey, newTarget pythonruntime.CanonicalTarget) pythonruntime.Errno {
-	n, ok := a.scratch[oldKey]
-	if !ok || n.kind == nodeTombstone {
-		return pythonruntime.ErrnoENOENT
-	}
-	oldRel := cleanRelPath(n.target.RelPath)
-	newRel := cleanRelPath(newTarget.RelPath)
-	if oldRel == newRel {
-		return pythonruntime.ErrnoSuccess
-	}
-	if n.kind == nodeDir && isDescendantKey(newKey, oldKey) {
-		return pythonruntime.ErrnoEINVAL
-	}
-	delete(a.scratch, oldKey)
-	n.mu.Lock()
-	n.target = newTarget
-	n.mu.Unlock()
-	a.scratch[newKey] = n
-	if n.kind == nodeDir {
-		type movedChild struct {
-			oldK CanonicalKey
-			node *overlayNode
-		}
-		var children []movedChild
-		for k, child := range a.scratch {
-			if isDescendantKey(k, oldKey) {
-				children = append(children, movedChild{oldK: k, node: child})
-			}
-		}
-		for _, ch := range children {
-			delete(a.scratch, ch.oldK)
-			childNewTarget := ch.node.target
-			childNewTarget.RelPath = relocateRelPath(cleanRelPath(ch.node.target.RelPath), oldRel, newRel)
-			ch.node.mu.Lock()
-			ch.node.target = childNewTarget
-			ch.node.mu.Unlock()
-			a.scratch[a.canonicalKey(childNewTarget)] = ch.node
-		}
-	}
-	return pythonruntime.ErrnoSuccess
-}
-
-func (a *OverlayAdapter) materializeHostSubtreeLocked(ctx context.Context, dirTarget pythonruntime.CanonicalTarget) pythonruntime.Errno {
-	if a.store == nil || dirTarget.Namespace != pythonruntime.NamespaceWorkspace {
-		return pythonruntime.ErrnoSuccess
-	}
-	entries, errno := a.store.ListDir(ctx, dirTarget)
-	if errno != pythonruntime.ErrnoSuccess {
-		if errno == pythonruntime.ErrnoENOENT {
-			return pythonruntime.ErrnoSuccess
-		}
-		return errno
-	}
-	for _, ent := range entries {
-		childTarget := dirTarget
-		if dirTarget.RelPath == "" {
-			childTarget.RelPath = ent.Name
-		} else {
-			childTarget.RelPath = dirTarget.RelPath + "/" + ent.Name
-		}
-		childKey := a.canonicalKey(childTarget)
-		if existing, ok := a.overlay[childKey]; ok {
-			if existing.kind == nodeDir && !existing.createdInOverlay && existing.originTarget == nil {
-				if subErr := a.materializeHostSubtreeLocked(ctx, childTarget); subErr != pythonruntime.ErrnoSuccess {
-					return subErr
-				}
-			}
-			continue
-		}
-		kind := nodeFile
-		if ent.IsDir {
-			kind = nodeDir
-		} else if ent.IsSymlink {
-			kind = nodeSymlink
-		}
-		hostCopy := childTarget
-		a.overlay[childKey] = &overlayNode{
-			kind:           kind,
-			target:         childTarget,
-			mode:           ent.Mode,
-			modTime:        a.now().UTC(),
-			lazyHostTarget: &hostCopy,
-		}
-		if kind == nodeDir {
-			if subErr := a.materializeHostSubtreeLocked(ctx, childTarget); subErr != pythonruntime.ErrnoSuccess {
-				return subErr
-			}
-		}
-	}
-	return pythonruntime.ErrnoSuccess
-}
-
-func (a *OverlayAdapter) renameWorkspaceLocked(ctx context.Context, parentOpID string, oldKey, newKey CanonicalKey, oldTarget, newTarget pythonruntime.CanonicalTarget) pythonruntime.Errno {
-	oldNode, inOverlay := a.overlay[oldKey]
-	if inOverlay && oldNode.kind == nodeTombstone {
-		return pythonruntime.ErrnoENOENT
-	}
-	sameExactPath := oldTarget.RootID == newTarget.RootID &&
-		oldTarget.Branch == newTarget.Branch &&
-		cleanRelPath(oldTarget.RelPath) == cleanRelPath(newTarget.RelPath)
-	if !inOverlay {
-		if a.hasShadowingAncestorLocked(oldKey) {
-			return pythonruntime.ErrnoENOENT
-		}
-		snap, snapErrno := a.pinHostStateLocked(ctx, oldTarget, PinOriginBlindWrite)
-		if snapErrno != pythonruntime.ErrnoSuccess {
-			return snapErrno
-		}
-		if sameExactPath {
-			return pythonruntime.ErrnoSuccess
-		}
-		if ro, hasRO := a.readObjects[oldKey]; hasRO && !ro.unlinked {
-			delete(a.readObjects, oldKey)
-			orig := snap.Target
-			ro.mu.Lock()
-			ro.originTarget = &orig
-			ro.parentOpID = parentOpID
-			ro.mu.Unlock()
-			oldNode = ro
-		} else {
-			kind := nodeFile
-			if snap.IsDir {
-				kind = nodeDir
-			} else if snap.IsSymlink {
-				kind = nodeSymlink
-			}
-			orig := snap.Target
-			oldNode = newNodeFromSnapshot(snap, kind, a.now().UTC(), snap.Inode, append([]byte(nil), snap.Bytes...))
-			hydrateOverlayDirModTime(a.dirModTime, oldKey, oldNode)
-			oldNode.originTarget = &orig
-			oldNode.parentOpID = parentOpID
-		}
-	}
-	if sameExactPath {
-		return pythonruntime.ErrnoSuccess
-	}
-	if oldNode.kind == nodeDir && isDescendantKey(newKey, oldKey) {
-		return pythonruntime.ErrnoEINVAL
-	}
-
-	// For existing host directories, materialize untouched host descendants
-	// before moving so post-rename reads/stats inside Python see them under
-	// newTarget while settlement still uses the single directory PublishMove.
-	if oldNode.kind == nodeDir && a.existedInHostLocked(ctx, oldTarget) {
-		if matErr := a.materializeHostSubtreeLocked(ctx, oldTarget); matErr != pythonruntime.ErrnoSuccess {
-			return matErr
-		}
-	}
-
-	_, _ = a.pinHostStateLocked(ctx, newTarget, PinOriginBlindWrite)
-	if oldNode.lazyHostTarget != nil {
-		_, _ = a.pinHostStateLocked(ctx, *oldNode.lazyHostTarget, PinOriginBlindWrite)
-		if pin, ok := a.pins.Get(*oldNode.lazyHostTarget); ok {
-			a.pins.PinEarliest(oldTarget, pin.BaseRevision, pin.Origin)
-			revCopy := pin.BaseRevision
-			oldNode.mu.Lock()
-			oldNode.relocatedBaseRev = &revCopy
-			oldNode.mu.Unlock()
-		}
-	}
-	if oldKey != newKey {
-		if roDst, hasRO := a.readObjects[newKey]; hasRO {
-			roDst.mu.Lock()
-			roDst.unlinked = true
-			roDst.mu.Unlock()
-			delete(a.readObjects, newKey)
-		}
-	}
-	if !oldNode.createdInOverlay && oldNode.originTarget == nil {
-		orig := oldTarget
-		oldNode.originTarget = &orig
-	}
-	if oldKey != newKey {
-		isOriginKey := oldNode.originTarget != nil && a.canonicalKey(*oldNode.originTarget) == oldKey
-		if a.existedInHostLocked(ctx, oldTarget) || isOriginKey {
-			var tombMode fs.FileMode
-			if oldNode.kind == nodeDir {
-				tombMode = fs.ModeDir
-			}
-			var linkedMove *overlayNode
-			if isOriginKey {
-				linkedMove = oldNode
-			}
-			a.overlay[oldKey] = &overlayNode{
-				kind:        nodeTombstone,
-				target:      oldTarget,
-				mode:        tombMode,
-				mutationSeq: a.allocSeqLocked(),
-				parentOpID:  parentOpID,
-				movedNode:   linkedMove,
-			}
-		} else {
-			delete(a.overlay, oldKey)
-		}
-	}
-
-	oldNode.mu.Lock()
-	oldNode.target = newTarget
-	oldNode.replacedMove = nil
-	if parentOpID != "" {
-		oldNode.parentOpID = parentOpID
-	}
-	oldNode.mu.Unlock()
-	oldNode.mutationSeq = a.allocSeqLocked()
-	a.overlay[newKey] = oldNode
-	moveOverlayDirModTime(a.dirModTime, oldKey, newKey)
-
-	if oldNode.kind == nodeDir {
-		oldRel := cleanRelPath(oldTarget.RelPath)
-		newRel := cleanRelPath(newTarget.RelPath)
-		// Move all overlay descendants (preserving relative order by mutationSeq).
-		type movedChild struct {
-			oldK CanonicalKey
-			node *overlayNode
-		}
-		var children []movedChild
-		for k, child := range a.overlay {
-			if isDescendantKey(k, oldKey) {
-				children = append(children, movedChild{oldK: k, node: child})
-			}
-		}
-		sort.Slice(children, func(i, j int) bool {
-			if children[i].node.mutationSeq != children[j].node.mutationSeq {
-				return children[i].node.mutationSeq < children[j].node.mutationSeq
-			}
-			return children[i].oldK.RelPath < children[j].oldK.RelPath
-		})
-		for _, ch := range children {
-			delete(a.overlay, ch.oldK)
-			childOldTarget := ch.node.target
-			childNewTarget := childOldTarget
-			childNewTarget.RelPath = relocateRelPath(cleanRelPath(childOldTarget.RelPath), oldRel, newRel)
-			childNewKey := a.canonicalKey(childNewTarget)
-			// Carry earliest pin from old child path to new child path so
-			// settlement writes/deletes match the moved host file's revision.
-			// Also capture it on the node so an older pin from a different
-			// directory previously read at childNewTarget cannot override it.
-			var relocatedRev *DocumentRevision
-			if pin, ok := a.pins.Get(childOldTarget); ok {
-				a.pins.PinEarliest(childNewTarget, pin.BaseRevision, pin.Origin)
-				revCopy := pin.BaseRevision
-				relocatedRev = &revCopy
-			}
-			ch.node.mu.Lock()
-			ch.node.target = childNewTarget
-			if relocatedRev != nil && ch.node.relocatedBaseRev == nil {
-				ch.node.relocatedBaseRev = relocatedRev
-			}
-			if ch.node.originTarget != nil && isDescendantKey(a.canonicalKey(*ch.node.originTarget), oldKey) {
-				// Relocate the child's own move origin under the renamed parent
-				// so settlement executes the parent move first and then the child move.
-				oldOrigin := *ch.node.originTarget
-				newOrigin := oldOrigin
-				newOrigin.RelPath = relocateRelPath(cleanRelPath(oldOrigin.RelPath), oldRel, newRel)
-				if pin, ok := a.pins.Get(oldOrigin); ok {
-					a.pins.PinEarliest(newOrigin, pin.BaseRevision, pin.Origin)
-				}
-				ch.node.originTarget = &newOrigin
-			}
-			ch.node.mu.Unlock()
-			ch.node.mutationSeq = a.allocSeqLocked()
-			a.overlay[childNewKey] = ch.node
-		}
-		// Move open read objects under the renamed directory.
-		var roKeys []CanonicalKey
-		for k := range a.readObjects {
-			if isDescendantKey(k, oldKey) {
-				roKeys = append(roKeys, k)
-			}
-		}
-		for _, rk := range roKeys {
-			ro := a.readObjects[rk]
-			delete(a.readObjects, rk)
-			newROTarget := ro.target
-			newROTarget.RelPath = relocateRelPath(cleanRelPath(ro.target.RelPath), oldRel, newRel)
-			ro.mu.Lock()
-			ro.target = newROTarget
-			ro.mu.Unlock()
-			a.readObjects[a.canonicalKey(newROTarget)] = ro
-		}
-		// Move tracked directory modtimes under the renamed directory.
-		var mtKeys []CanonicalKey
-		for k := range a.dirModTime {
-			if isDescendantKey(k, oldKey) {
-				mtKeys = append(mtKeys, k)
-			}
-		}
-		for _, mk := range mtKeys {
-			mt := a.dirModTime[mk]
-			delete(a.dirModTime, mk)
-			newMTKey := mk
-			newMTKey.RelPath = relocateRelPath(mk.RelPath, oldKey.RelPath, newKey.RelPath)
-			a.dirModTime[newMTKey] = mt
-		}
-	}
-
-	now := a.now().UTC()
-	touchOverlayParentDir(ctx, a, oldTarget, now)
-	touchOverlayParentDir(ctx, a, newTarget, now)
-
-	prev := oldTarget
-	a.recordOverlayEventLocked(parentOpID, "rename", newTarget, &prev, int64(len(oldNode.data)), oldNode.writeOriginFrame)
 	return pythonruntime.ErrnoSuccess
 }
 

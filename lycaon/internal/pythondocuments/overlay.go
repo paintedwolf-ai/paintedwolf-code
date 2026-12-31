@@ -44,14 +44,16 @@ type overlayNode struct {
 	unlinked           bool
 	openReadHandles    int
 	lazyHostTarget     *pythonruntime.CanonicalTarget
-	relocatedBaseRev   *DocumentRevision
-	originTarget       *pythonruntime.CanonicalTarget
-	movedNode          *overlayNode
-	replacedMove       *overlayNode
-	mutationSeq        uint64
-	parentOpID         string
-	writeOriginFrame   *pythonruntime.DeclaredFrame
-	flushCloseFrame    *pythonruntime.DeclaredFrame
+	// host is where this file or folder stood when the program found it, and
+	// stays the same through every rename. Nil means the program created it.
+	host *pythonruntime.CanonicalTarget
+	// materialized marks a folder whose whole content is in the overlay, so
+	// what stands at its path on the host no longer shows through.
+	materialized     bool
+	mutationSeq      uint64
+	parentOpID       string
+	writeOriginFrame *pythonruntime.DeclaredFrame
+	flushCloseFrame  *pythonruntime.DeclaredFrame
 }
 
 // OverlayConfig configures an OverlayAdapter for one Portable Python execution.
@@ -98,6 +100,7 @@ type OverlayAdapter struct {
 	overlay     map[CanonicalKey]*overlayNode
 	readObjects map[CanonicalKey]*overlayNode
 	scratch     map[CanonicalKey]*overlayNode
+	removed     []*overlayNode // what the program found and deleted or replaced
 	dirModTime  map[CanonicalKey]time.Time
 	nextSeq     uint64
 	nextOpID    uint64
@@ -268,18 +271,4 @@ func (a *OverlayAdapter) pinHostStateLocked(ctx context.Context, target pythonru
 		a.pins.PinEarliest(snap.Target, snap.Revision, origin)
 	}
 	return snap, errno
-}
-
-func (a *OverlayAdapter) existedInHostLocked(ctx context.Context, target pythonruntime.CanonicalTarget) bool {
-	if target.Namespace != pythonruntime.NamespaceWorkspace {
-		return false
-	}
-	if pin, ok := a.pins.Get(target); ok {
-		return !pin.BaseRevision.Absent
-	}
-	if a.store == nil {
-		return false
-	}
-	_, errno := a.store.StatDocument(ctx, target)
-	return errno == pythonruntime.ErrnoSuccess
 }

@@ -166,14 +166,8 @@ func (a *OverlayAdapter) Utimens(ctx context.Context, rawPath string, atim, mtim
 	}
 
 	if inOverlay && node.lazyHostTarget != nil {
-		snap, statErr := a.pinHostStateLocked(ctx, *node.lazyHostTarget, PinOriginStat)
-		if statErr != pythonruntime.ErrnoSuccess {
+		if _, statErr := a.pinHostStateLocked(ctx, *node.lazyHostTarget, PinOriginStat); statErr != pythonruntime.ErrnoSuccess {
 			return statErr
-		}
-		if pin, ok := a.pins.Get(*node.lazyHostTarget); ok {
-			a.pins.PinEarliest(node.target, pin.BaseRevision, pin.Origin)
-		} else {
-			a.pins.PinEarliest(node.target, snap.Revision, PinOriginStat)
 		}
 	}
 

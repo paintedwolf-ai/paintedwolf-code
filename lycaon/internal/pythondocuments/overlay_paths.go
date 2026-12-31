@@ -230,7 +230,7 @@ func (a *OverlayAdapter) hasShadowingAncestorLocked(k CanonicalKey) bool {
 			if n.kind == nodeTombstone || n.kind != nodeDir {
 				return true
 			}
-			if n.createdInOverlay || n.originTarget != nil {
+			if n.createdInOverlay || n.materialized {
 				return true
 			}
 		}
