@@ -330,3 +330,35 @@ func TestProgramOperationWindowsAreCitableThroughTheRealPath(t *testing.T) {
 		}
 	}
 }
+
+func TestPrintedPipelineLineSupportsReadCitation(t *testing.T) {
+	for _, command := range []string{
+		"cat -n body.txt | grep -v fourth",
+		"head -n 5 body.txt | nl -ba",
+	} {
+		t.Run(command, func(t *testing.T) {
+			var printed string
+			script := &CitableScriptLLM{Steps: []CitableStep{
+				{Command: command},
+				{Text: func(req modelcall.CompletionRequest) string {
+					printed = newestToolContent(req)
+					return `The second row identifies the body [read#1:2 "second row of the body"].`
+				}},
+			}}
+			h, session := deliveryTagSession(t, script)
+			_, err := h.Sessions.Manager.Submissions.Prompt(t.Context(), session, "read the second row")
+			testutil.FailErr(t, "prompt", err)
+			if !strings.Contains(printed, "2\tsecond row of the body") {
+				t.Fatalf("missing numbered row in provider result %q", printed)
+			}
+			g := lastAnswerGrounding(t, h, session)
+			if g == nil || !g.Traced || g.HostAssembled || len(g.CitedEvidence) != 1 {
+				t.Fatalf("printed %q, grounding %+v", printed, g)
+			}
+			cited := g.CitedEvidence[0]
+			if cited.Path != "body.txt" || cited.Line != 2 || cited.Verdict != "matched" {
+				t.Fatalf("printed %q, citation %+v", printed, cited)
+			}
+		})
+	}
+}
