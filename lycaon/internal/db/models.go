@@ -2950,6 +2950,13 @@ type WorkerJobs struct {
 	IsolatedWorkspace   int64          `json:"isolated_workspace"`
 }
 
+type WorkerKeptWorkspaces struct {
+	ID               string         `json:"id"`
+	WorkspaceRelpath sql.NullString `json:"workspace_relpath"`
+	Ordinal          sql.NullInt64  `json:"ordinal"`
+	WorkerID         sql.NullString `json:"worker_id"`
+}
+
 type WorkerMessageBlocks struct {
 	WorkerID        string `json:"worker_id"`
 	Seq             int64  `json:"seq"`
@@ -3049,31 +3056,32 @@ type WorkerResults struct {
 }
 
 type WorkerRoundChanges struct {
-	WorkerID            string         `json:"worker_id"`
-	Ordinal             int64          `json:"ordinal"`
-	JobID               string         `json:"job_id"`
-	InstructionFirstSeq sql.NullInt64  `json:"instruction_first_seq"`
-	InstructionLastSeq  sql.NullInt64  `json:"instruction_last_seq"`
-	ExecutionTarget     string         `json:"execution_target"`
-	ReviewSubjectJson   string         `json:"review_subject_json"`
-	OperationID         string         `json:"operation_id"`
-	CreatedAt           string         `json:"created_at"`
-	SettledAt           sql.NullString `json:"settled_at"`
-	CheckpointID        sql.NullString `json:"checkpoint_id"`
-	StartCheckpointID   sql.NullString `json:"start_checkpoint_id"`
-	LegacyFolderHolders sql.NullInt64  `json:"legacy_folder_holders"`
-	Brief               string         `json:"brief"`
-	StartedBy           string         `json:"started_by"`
-	NextRound           sql.NullInt64  `json:"next_round"`
-	NextRefused         string         `json:"next_refused"`
-	ResultID            sql.NullString `json:"result_id"`
-	ChangeState         sql.NullString `json:"change_state"`
-	UndoneAt            sql.NullString `json:"undone_at"`
-	AccountedAt         sql.NullString `json:"accounted_at"`
-	ShelveReason        sql.NullString `json:"shelve_reason"`
-	Changed             sql.NullBool   `json:"changed"`
-	AwaitingDecision    interface{}    `json:"awaiting_decision"`
-	FileResult          bool           `json:"file_result"`
+	WorkerID              string         `json:"worker_id"`
+	Ordinal               int64          `json:"ordinal"`
+	JobID                 string         `json:"job_id"`
+	InstructionFirstSeq   sql.NullInt64  `json:"instruction_first_seq"`
+	InstructionLastSeq    sql.NullInt64  `json:"instruction_last_seq"`
+	ExecutionTarget       string         `json:"execution_target"`
+	ReviewSubjectJson     string         `json:"review_subject_json"`
+	OperationID           string         `json:"operation_id"`
+	CreatedAt             string         `json:"created_at"`
+	SettledAt             sql.NullString `json:"settled_at"`
+	CheckpointID          sql.NullString `json:"checkpoint_id"`
+	StartCheckpointID     sql.NullString `json:"start_checkpoint_id"`
+	PreparationGeneration int64          `json:"preparation_generation"`
+	LegacyFolderHolders   sql.NullInt64  `json:"legacy_folder_holders"`
+	Brief                 string         `json:"brief"`
+	StartedBy             string         `json:"started_by"`
+	NextRound             sql.NullInt64  `json:"next_round"`
+	NextRefused           string         `json:"next_refused"`
+	ResultID              sql.NullString `json:"result_id"`
+	ChangeState           sql.NullString `json:"change_state"`
+	UndoneAt              sql.NullString `json:"undone_at"`
+	AccountedAt           sql.NullString `json:"accounted_at"`
+	ShelveReason          sql.NullString `json:"shelve_reason"`
+	Changed               sql.NullBool   `json:"changed"`
+	AwaitingDecision      interface{}    `json:"awaiting_decision"`
+	FileResult            bool           `json:"file_result"`
 }
 
 type WorkerRoundOpenings struct {
@@ -3083,23 +3091,24 @@ type WorkerRoundOpenings struct {
 }
 
 type WorkerRounds struct {
-	WorkerID            string         `json:"worker_id"`
-	Ordinal             int64          `json:"ordinal"`
-	JobID               string         `json:"job_id"`
-	InstructionFirstSeq sql.NullInt64  `json:"instruction_first_seq"`
-	InstructionLastSeq  sql.NullInt64  `json:"instruction_last_seq"`
-	ExecutionTarget     string         `json:"execution_target"`
-	ReviewSubjectJson   string         `json:"review_subject_json"`
-	OperationID         string         `json:"operation_id"`
-	CreatedAt           string         `json:"created_at"`
-	SettledAt           sql.NullString `json:"settled_at"`
-	CheckpointID        sql.NullString `json:"checkpoint_id"`
-	StartCheckpointID   sql.NullString `json:"start_checkpoint_id"`
-	LegacyFolderHolders sql.NullInt64  `json:"legacy_folder_holders"`
-	Brief               string         `json:"brief"`
-	StartedBy           string         `json:"started_by"`
-	NextRound           sql.NullInt64  `json:"next_round"`
-	NextRefused         string         `json:"next_refused"`
+	WorkerID              string         `json:"worker_id"`
+	Ordinal               int64          `json:"ordinal"`
+	JobID                 string         `json:"job_id"`
+	InstructionFirstSeq   sql.NullInt64  `json:"instruction_first_seq"`
+	InstructionLastSeq    sql.NullInt64  `json:"instruction_last_seq"`
+	ExecutionTarget       string         `json:"execution_target"`
+	ReviewSubjectJson     string         `json:"review_subject_json"`
+	OperationID           string         `json:"operation_id"`
+	CreatedAt             string         `json:"created_at"`
+	SettledAt             sql.NullString `json:"settled_at"`
+	CheckpointID          sql.NullString `json:"checkpoint_id"`
+	StartCheckpointID     sql.NullString `json:"start_checkpoint_id"`
+	PreparationGeneration int64          `json:"preparation_generation"`
+	LegacyFolderHolders   sql.NullInt64  `json:"legacy_folder_holders"`
+	Brief                 string         `json:"brief"`
+	StartedBy             string         `json:"started_by"`
+	NextRound             sql.NullInt64  `json:"next_round"`
+	NextRefused           string         `json:"next_refused"`
 }
 
 type WorkerStops struct {
@@ -3125,6 +3134,8 @@ type WorkerWorkspacePreparations struct {
 	OperationID       string         `json:"operation_id"`
 	CreatedAt         string         `json:"created_at"`
 	StartLeftOut      int64          `json:"start_left_out"`
+	LostRoundJobID    string         `json:"lost_round_job_id"`
+	LostLaneRef       string         `json:"lost_lane_ref"`
 }
 
 type Workers struct {

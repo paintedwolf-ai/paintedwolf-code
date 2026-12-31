@@ -566,9 +566,29 @@ SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
 FROM worker_rounds WHERE worker_id = ? ORDER BY ordinal DESC LIMIT 1
 `
 
-func (q *Queries) GetLatestWorkerRound(ctx context.Context, workerID string) (WorkerRounds, error) {
+type GetLatestWorkerRoundRow struct {
+	WorkerID            string         `json:"worker_id"`
+	Ordinal             int64          `json:"ordinal"`
+	JobID               string         `json:"job_id"`
+	InstructionFirstSeq sql.NullInt64  `json:"instruction_first_seq"`
+	InstructionLastSeq  sql.NullInt64  `json:"instruction_last_seq"`
+	ExecutionTarget     string         `json:"execution_target"`
+	ReviewSubjectJson   string         `json:"review_subject_json"`
+	OperationID         string         `json:"operation_id"`
+	CreatedAt           string         `json:"created_at"`
+	SettledAt           sql.NullString `json:"settled_at"`
+	CheckpointID        sql.NullString `json:"checkpoint_id"`
+	StartCheckpointID   sql.NullString `json:"start_checkpoint_id"`
+	LegacyFolderHolders sql.NullInt64  `json:"legacy_folder_holders"`
+	Brief               string         `json:"brief"`
+	StartedBy           string         `json:"started_by"`
+	NextRound           sql.NullInt64  `json:"next_round"`
+	NextRefused         string         `json:"next_refused"`
+}
+
+func (q *Queries) GetLatestWorkerRound(ctx context.Context, workerID string) (GetLatestWorkerRoundRow, error) {
 	row := q.db.QueryRowContext(ctx, getLatestWorkerRound, workerID)
-	var i WorkerRounds
+	var i GetLatestWorkerRoundRow
 	err := row.Scan(
 		&i.WorkerID,
 		&i.Ordinal,
