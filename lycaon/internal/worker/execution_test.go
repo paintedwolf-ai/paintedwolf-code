@@ -104,10 +104,12 @@ func TestCancelMidRun(t *testing.T) {
 	}
 }
 
+// blockExecutor works until it is canceled, or until hold closes when it ignores cancellation.
 type blockExecutor struct {
-	hold     chan struct{}
-	started  chan struct{}
-	finished chan struct{}
+	hold          chan struct{}
+	started       chan struct{}
+	finished      chan struct{}
+	ignoresCancel bool
 }
 
 func newBlockExecutor() *blockExecutor {
@@ -121,11 +123,16 @@ func newBlockExecutor() *blockExecutor {
 func (b *blockExecutor) Execute(ctx context.Context, task api.WorkerTask, run WorkerRunContext) (api.WorkerResult, error) {
 	defer close(b.finished)
 	close(b.started)
-	<-b.hold
-	if ctx.Err() != nil {
+	canceled := ctx.Done()
+	if b.ignoresCancel {
+		canceled = nil
+	}
+	select {
+	case <-b.hold:
+		return api.WorkerResult{}, context.Canceled
+	case <-canceled:
 		return api.WorkerResult{}, ctx.Err()
 	}
-	return api.WorkerResult{}, context.Canceled
 }
 
 func TestConcurrencyCapEnforced(t *testing.T) {
@@ -251,6 +258,7 @@ func TestParentMessageCapAfterWorkers(t *testing.T) {
 func TestLocalWorkerPollerRunWaitsForInflightOnCancel(t *testing.T) {
 	queue := newTestQueue(t, 2, testdbseed.DefaultProjectID, "parent")
 	block := newBlockExecutor()
+	block.ignoresCancel = true
 	cfg := DefaultWorkersConfig()
 	poller := NewLocalWorkerPoller(queue, queue.reads, block, cfg, discardOutcomeRecorder{})
 	queue.SetRunningCancel(poller.Abort)
