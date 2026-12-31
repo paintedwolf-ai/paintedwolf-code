@@ -1,7 +1,10 @@
 import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import "../../test/document-outbox-fixture.ts";
 import { stubClient } from "../../test/client-fixture.ts";
+import { DocumentFixture } from "../../test/document-fixture.ts";
 import { LycaonApiError } from "../../api/http.ts";
+import type { EditorDocument } from "../../api/types.ts";
 import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 import { createFileMutationCommands } from "../commands/file-mutation-commands.ts";
 import { renameSourcePath } from "../commands/project-files-lifecycle.ts";
@@ -9,8 +12,11 @@ import { retargetOpenFilesUnderPath } from "../commands/project-files-retarget.t
 import { createFileDocumentCommands } from "./file-document-commands.ts";
 import {
   configureEditorDocuments,
+  editorReplica,
   observeEditorDocument,
   resetEditorDocumentsForTests,
+  resolveEditorDocument,
+  retainEditorDocument,
 } from "./editor-document.ts";
 import {
   filesBufferText,
@@ -481,13 +487,21 @@ describe("checkout scope and stale completion guards", () => {
   });
 
   it("drops late observeEditorDocument result when same key was closed and reopened", async () => {
-    const observe = deferred<{ id: string; revision: number; base_sha256: string; diverged: boolean }>();
+    const host = new DocumentFixture("base", {
+      id: "doc-1", project_id: "p1", workspace_id: "ws-1", root_id: "r1", path: "src/app.ts", file_id: "",
+    });
+    const observe = deferred<EditorDocument>();
     const observeSpy = vi.fn(() => observe.promise);
     const cleanup = configureEditorDocuments(
       "p1",
       () =>
         stubClient({
-          observeEditorDocument: observeSpy as never,
+          observeEditorDocument: observeSpy,
+          createEditorDocumentSnapshot: async () => host.snapshot(),
+          syncEditorDocument: host.sync,
+          submitEditorDocumentUpdate: host.submit,
+          publishEditorDocumentPresence: async () => undefined,
+          leaveEditorDocument: async () => undefined,
         }),
       () => undefined,
       {
@@ -504,9 +518,14 @@ describe("checkout scope and stale completion guards", () => {
         documentId: "doc-1",
         intent: "permanent",
       });
+      applyFilesBufferLoad("p1", key, loadedSource("src/app.ts", "base"));
       const firstOpening = { ...projectFilesState("p1").byKey[key]! };
+      expect(await resolveEditorDocument("p1", firstOpening)).not.toBeNull();
       const pending = observeEditorDocument("p1", firstOpening);
-      void closeFilesBuffer("p1", key);
+      expect(observeSpy).toHaveBeenCalledOnce();
+      const closing = closeFilesBuffer("p1", key);
+      // Another view still holds the first document, so only the reopened tab makes the result stale.
+      retainEditorDocument(firstOpening);
       openFilesBuffer("p1", {
         rootId: "r1",
         rootLabel: "repo",
@@ -514,8 +533,10 @@ describe("checkout scope and stale completion guards", () => {
         documentId: "doc-2",
         intent: "permanent",
       });
-      observe.resolve({ id: "doc-1", revision: 2, base_sha256: "sha-2", diverged: true });
+      expect(await closing).toBe("superseded");
+      observe.resolve(host.snapshot());
       expect(await pending).toBeNull();
+      expect(editorReplica("doc-1")).toBeDefined();
       expect(projectFilesState("p1").byKey[key]?.documentId).toBe("doc-2");
     } finally {
       cleanup();

@@ -8,7 +8,7 @@ import {
   insertNewlineAndIndent,
 } from "@codemirror/commands";
 import { forceParsing } from "@codemirror/language";
-import { EditorSelection, Transaction } from "@codemirror/state";
+import { EditorSelection, EditorState, StateEffect, Transaction } from "@codemirror/state";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
@@ -256,8 +256,19 @@ describe("FilesEditor Source-Native Editable Pretty Integration (Decisions 004 &
     expect(view.state.doc.toString()).toBe(rawJson);
     expect(replica.currentText).toBe(rawJson);
 
-    // 1b. A rejected edit (read-only / filtered transaction) leaves both view and replica unchanged,
-    // while explicit indent & outdent edits change exact text and stay synchronized.
+    // 1b. An edit that a filter declines leaves both view and replica unchanged.
+    let declining = true;
+    view.dispatch({
+      effects: StateEffect.appendConfig.of(
+        EditorState.transactionFilter.of((transaction) => declining && transaction.docChanged ? [] : transaction),
+      ),
+    });
+    view.dispatch({ changes: { from: 9, to: 10, insert: "999" }, userEvent: "input.type" });
+    expect(view.state.doc.toString()).toBe(rawJson);
+    expect(replica.currentText).toBe(rawJson);
+    declining = false;
+
+    // 1c. Admitted edits change exact text and stay synchronized.
     view.dispatch({ changes: { from: 0, to: 0, insert: "  " } });
     expect(view.state.doc.toString()).toBe(`  ${rawJson}`);
     expect(replica.currentText).toBe(`  ${rawJson}`);
