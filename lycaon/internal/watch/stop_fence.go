@@ -152,7 +152,7 @@ func (s *Store) ReconcileStoppedSessions(ctx context.Context, sessionIDs ...stri
 		s.heap.Remove(KindWakeRetry, id)
 		sessionID := id
 		stoppedAt := now.UTC()
-		s.DeliverOrRetry(ctx, "settle_stopped_before:"+sessionID+":"+nowStr, func(retryCtx context.Context) error {
+		s.Deliveries().RunOrRetry(ctx, "settle_stopped_before:"+sessionID+":"+nowStr, func(retryCtx context.Context) error {
 			return s.Standing().settleStoppedSessionBefore(retryCtx, sessionID, stoppedAt)
 		})
 	}

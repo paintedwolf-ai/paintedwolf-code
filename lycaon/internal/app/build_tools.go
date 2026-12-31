@@ -156,7 +156,7 @@ func newCoordinatorWatchStore(
 				subscriptions.Waits.BreakSleep(ctx, lease.SessionID, winner.Kind, true)
 			}
 			if workerRuntime != nil && workerRuntime.Queue != nil {
-				watchStore.DeliverOrRetry(ctx, "resume_ready_waits:"+lease.WorkerJobID, func(retryCtx context.Context) error {
+				watchStore.Deliveries().RunOrRetry(ctx, "resume_ready_waits:"+lease.WorkerJobID, func(retryCtx context.Context) error {
 					_, err := workerRuntime.Queue.ResumeReadyWaits(retryCtx)
 					return err
 				})
@@ -208,7 +208,7 @@ func wireCoordinatorWatchDelivery(
 	if mgr.Coordinator.Guidance != nil {
 		mgr.Coordinator.Guidance.SetKickAdmittedObserver(func(ctx context.Context, sessionID, kickID, subject, receiptID string) {
 			if anchor.SameInform(kickID, anchor.ProcessFinished) && subject != "" {
-				watchStore.DeliverOrRetry(ctx, "mark_presentation:"+sessionID+":"+subject+":"+receiptID, func(retryCtx context.Context) error {
+				watchStore.Deliveries().RunOrRetry(ctx, "mark_presentation:"+sessionID+":"+subject+":"+receiptID, func(retryCtx context.Context) error {
 					return watch.MarkPresentationAdmittedByHandle(retryCtx, watchStore, sessionID, subject, receiptID)
 				})
 			}

@@ -28,14 +28,14 @@ func wireWatchProducers(b *serveBuilder, watchStore *watch.Store) {
 	unsubRepo := repochange.RegisterObserver(func(ctx context.Context, ev repochange.Event) {
 		if ev.Kind == repochange.HeadMoved || ev.Kind == repochange.WorktreeChanged {
 			dir := ev.ProjectDir
-			watchStore.DeliverOrRetry(ctx, "workspace_change::"+dir, func(retryCtx context.Context) error {
+			watchStore.Deliveries().RunOrRetry(ctx, "workspace_change::"+dir, func(retryCtx context.Context) error {
 				return watchStore.NotifyWorkspaceChange(retryCtx, "", dir)
 			})
 		}
 	})
 	unsubSource := sourcefeed.SubscribeAll(func(projectID, _ string, _ sourcefeed.Notice) {
 		pid := projectID
-		watchStore.DeliverOrRetry(b.startup.ctx, "workspace_change:"+pid+":", func(retryCtx context.Context) error {
+		watchStore.Deliveries().RunOrRetry(b.startup.ctx, "workspace_change:"+pid+":", func(retryCtx context.Context) error {
 			return watchStore.NotifyWorkspaceChange(retryCtx, pid, "")
 		})
 	})
@@ -53,13 +53,13 @@ func wireWatchProducers(b *serveBuilder, watchStore *watch.Store) {
 				func(ctx context.Context, dec api.WorkerDecisionRequest) {
 					parentID, workerName := resolveWorkerParentAndName(b, ctx, dec.WorkerID, dec.ChildSessionID)
 					if parentID != "" {
-						watchStore.DeliverWorkerDecisionOpened(ctx, parentID, workerName, dec.WorkerID, dec)
+						watchStore.Deliveries().WorkerDecisionOpened(ctx, parentID, workerName, dec.WorkerID, dec)
 					}
 				},
 				func(ctx context.Context, childSessionID string) {
 					parentID, workerName, jobID := resolveChildWorkerIdentity(b, ctx, childSessionID)
 					if parentID != "" {
-						watchStore.DeliverWorkerDecisionClosed(ctx, parentID, workerName, jobID, "closed")
+						watchStore.Deliveries().WorkerDecisionClosed(ctx, parentID, workerName, jobID, "closed")
 					}
 				},
 			)
@@ -70,7 +70,7 @@ func wireWatchProducers(b *serveBuilder, watchStore *watch.Store) {
 			sqlRes.SetOnResolved(func(ctx context.Context, dec api.WorkerDecisionRequest) {
 				parentID, workerName := resolveWorkerParentAndName(b, ctx, dec.WorkerID, dec.ChildSessionID)
 				if parentID != "" {
-					watchStore.DeliverWorkerDecisionClosed(ctx, parentID, workerName, dec.WorkerID, "closed")
+					watchStore.Deliveries().WorkerDecisionClosed(ctx, parentID, workerName, dec.WorkerID, "closed")
 				}
 			})
 		}
@@ -80,7 +80,7 @@ func wireWatchProducers(b *serveBuilder, watchStore *watch.Store) {
 		if mgr.Coordinator.Workers != nil {
 			mgr.Coordinator.Workers.OnWatchTerminal = func(ctx context.Context, parentID, jobID string) {
 				facts := readCoordinatorLevelFacts(b, ctx, watchStore, parentID, jobID)
-				watchStore.DeliverWorkerEvent(ctx, parentID, watch.WorkerWatchEvent{
+				watchStore.Deliveries().WorkerEvent(ctx, parentID, watch.WorkerWatchEvent{
 					Kind:                     watchkind.WorkerEventState,
 					JobID:                    jobID,
 					AllWorkersIdle:           facts.allIdle,
@@ -94,7 +94,7 @@ func wireWatchProducers(b *serveBuilder, watchStore *watch.Store) {
 			}
 			mgr.Coordinator.Workers.OnWatchRunning = func(ctx context.Context, parentID, jobID, workerName string, kind watchkind.WorkerEvent, outcome, occID, summary string) {
 				facts := readCoordinatorLevelFacts(b, ctx, watchStore, parentID, "")
-				watchStore.DeliverWorkerEvent(ctx, parentID, watch.WorkerWatchEvent{
+				watchStore.Deliveries().WorkerEvent(ctx, parentID, watch.WorkerWatchEvent{
 					Kind:                     kind,
 					WorkerHandle:             workerName,
 					JobID:                    jobID,
@@ -118,7 +118,7 @@ func wireWatchProducers(b *serveBuilder, watchStore *watch.Store) {
 				if !ok {
 					return false
 				}
-				return watchStore.DeliverScanDone(ctx, sessionID, fact)
+				return watchStore.Deliveries().ScanDone(ctx, sessionID, fact)
 			}
 		}
 	}
@@ -126,7 +126,7 @@ func wireWatchProducers(b *serveBuilder, watchStore *watch.Store) {
 		b.workerRuntime.Cancel.OnJobRetired = func(ctx context.Context, childSessionID, jobID string) {
 			if strings.TrimSpace(childSessionID) != "" && strings.TrimSpace(jobID) != "" {
 				owner := watch.JobOwner(childSessionID, jobID)
-				watchStore.DeliverOrRetry(ctx, "retire_owner:"+owner.SessionID+":"+owner.WorkerJobID, func(retryCtx context.Context) error {
+				watchStore.Deliveries().RunOrRetry(ctx, "retire_owner:"+owner.SessionID+":"+owner.WorkerJobID, func(retryCtx context.Context) error {
 					return watchStore.RetireOwner(retryCtx, owner)
 				})
 			}
@@ -143,7 +143,7 @@ func wireProcessOutputWatchProducer(b *serveBuilder, watchStore *watch.Store) {
 		return bg.Output.InspectProcessOutput(ctx, sessionID, handle, since)
 	})
 	bg.Output.SetWatchOutputHook(b.startup.ctx, func(ctx context.Context, sessionID, handle string) {
-		watchStore.DeliverProcessOutput(ctx, sessionID, handle)
+		watchStore.Deliveries().ProcessOutput(ctx, sessionID, handle)
 	})
 }
 
@@ -159,7 +159,7 @@ func bindWorkerOutcomeWatches(b *serveBuilder, bridge *worker.SessionOutcomeBrid
 	bridge.OnJobRetired = func(ctx context.Context, childSessionID, jobID string) {
 		if strings.TrimSpace(childSessionID) != "" && strings.TrimSpace(jobID) != "" {
 			owner := watch.JobOwner(childSessionID, jobID)
-			watchStore.DeliverOrRetry(ctx, "retire_owner:"+owner.SessionID+":"+owner.WorkerJobID, func(retryCtx context.Context) error {
+			watchStore.Deliveries().RunOrRetry(ctx, "retire_owner:"+owner.SessionID+":"+owner.WorkerJobID, func(retryCtx context.Context) error {
 				return watchStore.RetireOwner(retryCtx, owner)
 			})
 		}
@@ -178,7 +178,7 @@ func bindWorkerOutcomeWatches(b *serveBuilder, bridge *worker.SessionOutcomeBrid
 			return false
 		}
 		facts := readCoordinatorLevelFacts(b, ctx, watchStore, parentSessionID, jobID)
-		return watchStore.DeliverWorkerEvent(ctx, parentSessionID, watch.WorkerWatchEvent{
+		return watchStore.Deliveries().WorkerEvent(ctx, parentSessionID, watch.WorkerWatchEvent{
 			Kind:                     watchkind.WorkerEventTerminal,
 			WorkerHandle:             workerName,
 			JobID:                    jobID,
