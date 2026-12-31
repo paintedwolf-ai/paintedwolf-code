@@ -64,6 +64,25 @@ func TestSkipIfNoEngineFailsWhenTheEngineIsRequired(t *testing.T) {
 	}
 }
 
+func TestSkipIfNoEngineReturnsWhenEngineResolves(t *testing.T) {
+	prev := resolveEngine
+	resolveEngine = func() (ocrengine.Engine, error) {
+		return ocrengine.Engine{Root: t.TempDir()}, nil
+	}
+	t.Cleanup(func() { resolveEngine = prev })
+
+	for _, required := range []string{"", "1"} {
+		t.Run("required="+required, func(t *testing.T) {
+			withoutEngine(t)
+			t.Setenv(ocrengine.EnvRequired, required)
+			tb := gate(t)
+			if tb.skipped || tb.failed {
+				t.Fatalf("required=%q: skipped=%t failed=%t, want neither when engine resolves", required, tb.skipped, tb.failed)
+			}
+		})
+	}
+}
+
 func TestConfigureStagedSelectsCheckoutRoot(t *testing.T) {
 	checkout := t.TempDir()
 	t.Chdir(checkout)
