@@ -75,7 +75,6 @@ type PythonRunner interface {
 
 func pytestNativeOperation(spec toolcontract.CommandSpecification, runner PythonRunner, run *programRun) NativeOperation {
 	return NativeOperation{
-		ClosedForms: true,
 		Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (NativePrepared, error) {
 			argv := request.Argv.Values()
 			args := append([]string(nil), argv[1:]...)
@@ -102,7 +101,6 @@ func pytestNativeOperation(spec toolcontract.CommandSpecification, runner Python
 
 func markdownItNativeOperation(spec toolcontract.CommandSpecification, runner PythonRunner) NativeOperation {
 	return NativeOperation{
-		ClosedForms: true,
 		Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (NativePrepared, error) {
 			argv := request.Argv.Values()
 			args := append([]string(nil), argv[1:]...)

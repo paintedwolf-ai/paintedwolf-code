@@ -186,7 +186,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 		// Every sqlite3 of one command shares it: what one read, none may save.
 		owners.Natives[database] = databaseOperation(t.boundary, t.catalog, memory, paths, shell.NewCopyState())
 		for _, name := range pathsText {
-			owners.Natives[name] = command.NativeOperation{Tool: name, ClosedForms: name == "sed", SelectMode: func(ctx context.Context, argv commandprogram.Fields) (string, bool) {
+			owners.Natives[name] = command.NativeOperation{Tool: name, SelectMode: func(ctx context.Context, argv commandprogram.Fields) (string, bool) {
 				return textOwners.SelectMode(ctx, memory, argv)
 			}, Prepare: func(ctx context.Context, frame *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
 				request.Invocation.Scope.Directory = frame.Cwd().DisplayPath
@@ -216,7 +216,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 		}
 		for _, name := range literals {
 			tool, _ := literalOwners.Operation(name)
-			owners.Natives[name] = command.NativeOperation{Tool: tool, ClosedForms: literalOwners.ClosedForms(name), Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
+			owners.Natives[name] = command.NativeOperation{Tool: tool, Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
 				prepared, err := literalOwners.Prepare(frame, request)
 				if err != nil {
 					return command.NativePrepared{}, err
@@ -226,7 +226,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 		}
 		for _, name := range searches {
 			tool, _ := searchOwners.Operation(name)
-			owners.Natives[name] = command.NativeOperation{Tool: tool, ClosedForms: name == "fzf", SelectMode: func(_ context.Context, argv commandprogram.Fields) (string, bool) {
+			owners.Natives[name] = command.NativeOperation{Tool: tool, SelectMode: func(_ context.Context, argv commandprogram.Fields) (string, bool) {
 				return searchOwners.SelectMode(argv)
 			}, Prepare: func(ctx context.Context, frame *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
 				prepared, err := searchOwners.Prepare(ctx, frame, dispatch, request)

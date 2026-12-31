@@ -190,7 +190,7 @@ func (f *askComposedFixture) sedOperation() command.NativeOperation {
 		}
 		return "stream-script", true
 	}
-	return command.NativeOperation{Tool: "sed", ClosedForms: true, SelectMode: selectMode, Prepare: func(ctx context.Context, paths *projectpaths.ProgramPaths, _ commandprogram.Dispatch, req commandprogram.OperationRequest) (command.NativePrepared, error) {
+	return command.NativeOperation{Tool: "sed", SelectMode: selectMode, Prepare: func(ctx context.Context, paths *projectpaths.ProgramPaths, _ commandprogram.Dispatch, req commandprogram.OperationRequest) (command.NativePrepared, error) {
 		bound, err := commandprogram.CatalogBinder{}.Bind(spec, req.Argv)
 		if err != nil {
 			return command.NativePrepared{}, err
