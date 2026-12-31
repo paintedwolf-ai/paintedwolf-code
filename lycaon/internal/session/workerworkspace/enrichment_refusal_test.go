@@ -397,8 +397,8 @@ func TestWorkerEnrichBindsAuthoritativeRecordsTopology(t *testing.T) {
 	// Review assignment lookup error fails closed with the underlying refusal.
 	lookupErr := errors.New("db unavailable")
 	service.SetReviewAssignments(stubReviewAssignments{err: lookupErr})
-	if _, err := service.Enrich(t.Context(), &api.Session{ID: "sess-rev-1", ParentSessionID: "sess-root"}, tools.ToolContext{
-		Identity: tools.InvocationIdentity{WorkerJobID: "rev-job-1"},
+	if _, err := service.Enrich(t.Context(), &api.Session{ID: "sess-rev-2", ParentSessionID: "sess-root"}, tools.ToolContext{
+		Identity: tools.InvocationIdentity{WorkerJobID: "rev-job-2"},
 	}); !errors.Is(err, lookupErr) {
 		t.Fatalf("review assignment lookup error = %v, want %v", err, lookupErr)
 	}
