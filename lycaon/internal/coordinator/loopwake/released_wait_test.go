@@ -196,7 +196,7 @@ func TestReleasedWaitTimeoutRacingCompletion(t *testing.T) {
 	ctx := context.Background()
 	loop := NewLoopEngine()
 	t.Cleanup(func() { loop.ForgetSession(ctx, "s05") })
-	deps := busyWaitLoopDeps()
+	deps := waitingLoopDeps()
 	rec := attachRecorder(&deps)
 	owed := trackOwed(&deps)
 	loop.SetDeps(deps)
@@ -252,7 +252,7 @@ func TestReleasedWaitOverlayPriority(t *testing.T) {
 	ctx := context.Background()
 	loop := NewLoopEngine()
 	t.Cleanup(func() { loop.ForgetSession(ctx, "s07") })
-	deps := busyWaitLoopDeps()
+	deps := waitingLoopDeps()
 	deps.HostWakeOverlayPromoteDue = func(context.Context, string) (bool, error) { return true, nil }
 	rec := attachRecorder(&deps)
 	owed := trackOwed(&deps)
@@ -319,7 +319,7 @@ func TestReleasedWaitTwoScansOneFinishes(t *testing.T) {
 	ctx := context.Background()
 	loop := NewLoopEngine()
 	t.Cleanup(func() { loop.ForgetSession(ctx, "s10") })
-	deps := busyWaitLoopDeps()
+	deps := waitingLoopDeps()
 	deps.ParentWorkerReading = idleParentReading
 	deps.ScanCycleOpen = func(context.Context, string) bool { return true }
 	rec := attachRecorder(&deps)
@@ -364,7 +364,7 @@ func TestReleasedWaitWorkerReusedSecondJob(t *testing.T) {
 	ctx := context.Background()
 	loop := NewLoopEngine()
 	t.Cleanup(func() { loop.ForgetSession(ctx, "s12") })
-	deps := busyWaitLoopDeps()
+	deps := waitingLoopDeps()
 	deps.WorkerName = func(context.Context, string) (string, error) { return "worker-alpha", nil }
 	rec := attachRecorder(&deps)
 	owed := trackOwed(&deps)
@@ -434,7 +434,7 @@ func TestReleasedWaitLeaseRecoveredAcrossRestart(t *testing.T) {
 	// Simulated crash/restart: fresh LoopEngine recovers the persisted lease.
 	loop2 := NewLoopEngine()
 	t.Cleanup(func() { loop2.ForgetSession(ctx, "s14") })
-	deps2 := busyWaitLoopDeps()
+	deps2 := waitingLoopDeps()
 	rec2 := attachRecorder(&deps2)
 	owed := trackOwed(&deps2)
 	loop2.SetDeps(deps2)
