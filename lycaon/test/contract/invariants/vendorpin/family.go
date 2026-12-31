@@ -137,7 +137,7 @@ func scanRuleVendorsCarryRuleFiles(r *invariants.Run) {
 			if info.IsDir() {
 				for _, e := range r.Entries(target) {
 					if e.Mode.IsRegular() && (strings.HasSuffix(e.Rel, ".yaml") || strings.HasSuffix(e.Rel, ".yml")) {
-						yamlFiles = append(yamlFiles, target+"/"+e.Rel)
+						yamlFiles = append(yamlFiles, e.Rel)
 					}
 				}
 			} else if info.Mode().IsRegular() && (strings.HasSuffix(target, ".yaml") || strings.HasSuffix(target, ".yml")) {
