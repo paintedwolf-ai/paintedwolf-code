@@ -71,6 +71,7 @@
       "codegen:host-markers:check",
       "codegen:credential-names:check",
       "codegen:detection-packs:check",
+      "codegen:parser-version:check",
       "openapi:bundle:check",
       "codegen:tool-command-equivalence:check",
       "codegen:toolchain-catalog:check",
@@ -509,6 +510,9 @@
     ],
     "codegen:detection-packs:check": [
       "codegen:detection-packs:check"
+    ],
+    "codegen:parser-version:check": [
+      "codegen:parser-version:check"
     ],
     "codegen:guidance-registry:check": [
       "codegen:guidance-registry:check"
@@ -995,6 +999,10 @@
       "workers": "shared"
     },
     "codegen:credential-names:check": {
+      "locks": [],
+      "workers": "shared"
+    },
+    "codegen:parser-version:check": {
       "locks": [],
       "workers": "shared"
     },
@@ -2185,6 +2193,16 @@
       "inputs": [
         "lycaon/config/packs/painted-wolf/security/host/detection-pack-upstream/*",
         "lycaon/config/packs/painted-wolf/security/host/detection-packs/*"
+      ]
+    },
+    "codegen:parser-version:check": {
+      "run": [
+        "codegen:parser-version:check"
+      ],
+      "inputs": [
+        "third_party/gotreesitter/*",
+        "lycaon/internal/fileoutline/parser_version.generated.go",
+        "scripts/codegen-parser-version.py"
       ]
     },
     "codegen:tool-command-equivalence:check": {
