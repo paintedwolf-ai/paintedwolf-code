@@ -55,6 +55,15 @@ describe("blueprintPreviewSource", () => {
     );
     expect(blueprintPreviewSource("---\n---")).toBe("```yaml\n---\n---\n```");
     expect(blueprintIsTitleOnly("---\n---\n# Ship it\n")).toBe(true);
+    expect(
+      blueprintPreviewSource("---\n---\n## Goal\n\n---\n\nAfter divider\n"),
+    ).toBe("```yaml\n---\n---\n```\n\n## Goal\n\n---\n\nAfter divider\n");
+    expect(
+      blueprintPreviewSource("---\r\n---\r\n## Goal\r\n\r\n---\r\n\r\nAfter\r\n"),
+    ).toBe("```yaml\n---\r\n---\n```\n\n## Goal\r\n\r\n---\r\n\r\nAfter\r\n");
+    expect(
+      blueprintIsTitleOnly("---\n---\n# Ship it\n\n---\n", "Ship it"),
+    ).toBe(false);
   });
 
   it("uses a longer fence when frontmatter contains backticks", () => {

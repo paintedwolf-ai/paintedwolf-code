@@ -2,7 +2,7 @@ export { revealInvisibleBlueprintChars } from "../chat/markdown/markdown-render.
 
 export type BlueprintReviewView = "preview" | "code";
 
-const LEADING_FRONTMATTER_RE = /^---\r?\n(?:[\s\S]*?\r?\n)?---\r?\n?/;
+const LEADING_FRONTMATTER_RE = /^---\r?\n(?:[\s\S]*?\r?\n)??---(?:\r?\n|$)/;
 
 function fenceForCodeBlock(text: string): string {
   let longest = 2;
