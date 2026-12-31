@@ -65,11 +65,13 @@ func TestStatementReadsNameTheirOwnRelations(t *testing.T) {
 
 func scanTotalsReaders(whole int64, incomplete ...recordrelations.Incomplete) *recordrelations.Readers {
 	text := func(s string) *string { return &s }
+	level := func(l api.FindingLevel) *api.FindingLevel { return &l }
+	status := func(s api.CodeScanStatus) *api.CodeScanStatus { return &s }
 	return &recordrelations.Readers{
 		ScanTotals: func(context.Context, recordrelations.Request) ([]recordrelations.ScanTotalsRow, []recordrelations.Incomplete, error) {
 			return []recordrelations.ScanTotalsRow{
-				{Scanner: text("gosec"), Severity: text("critical"), State: text("complete"), FindingCount: 1, ScopeComplete: 1},
-				{Scanner: text("gosec"), Severity: text("high"), State: text("complete"), FindingCount: 2, ScopeComplete: whole},
+				{Scanner: text("gosec"), Severity: level(api.FindingLevelCritical), State: status(api.CodeScanStatusComplete), FindingCount: 1, ScopeComplete: 1},
+				{Scanner: text("gosec"), Severity: level(api.FindingLevelHigh), State: status(api.CodeScanStatusComplete), FindingCount: 2, ScopeComplete: whole},
 			}, incomplete, nil
 		},
 	}
