@@ -29,10 +29,39 @@ const findings: SecurityFinding[] = [
   },
 ];
 
+function parseCsvRow(line: string): string[] {
+  const cells: string[] = [];
+  let cur = "";
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i]!;
+    if (inQuotes) {
+      if (ch === '"' && line[i + 1] === '"') {
+        cur += '"';
+        i += 1;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        cur += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ",") {
+      cells.push(cur);
+      cur = "";
+    } else {
+      cur += ch;
+    }
+  }
+  cells.push(cur);
+  return cells;
+}
+
 describe("scan-export", () => {
   it("retains complete evidence in JSONL and CSV", () => {
     const finding: SecurityFinding = {
       ...highFinding,
+      message: 'Line 1, "quoted"\nLine 2',
       dataflow: {
         source: { location: { uri: "app.py", start_line: 7 }, callee: { location: { uri: "app.py", start_line: 2 } } },
         intermediates: [{ uri: "app.py", start_line: 8 }],
@@ -40,7 +69,16 @@ describe("scan-export", () => {
       },
     };
     expect(JSON.parse(findingsToJsonl([finding])).dataflow).toEqual(finding.dataflow);
-    expect(findingsToCsv([finding])).toContain('""callee""');
+    const csv = findingsToCsv([finding]);
+    const headerEnd = csv.indexOf("\n");
+    const headers = parseCsvRow(csv.slice(0, headerEnd));
+    const values = parseCsvRow(csv.slice(headerEnd + 1));
+    const dataflowIdx = headers.indexOf("dataflow");
+    expect(dataflowIdx).toBeGreaterThanOrEqual(0);
+    const decoded = JSON.parse(values[dataflowIdx]!);
+    expect(decoded.source).toEqual(finding.dataflow!.source);
+    expect(decoded.intermediates).toEqual(finding.dataflow!.intermediates);
+    expect(decoded.sink).toEqual(finding.dataflow!.sink);
   });
   it("builds jsonl and csv blobs", () => {
     const jsonl = findingsToJsonl(findings);
