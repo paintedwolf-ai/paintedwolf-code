@@ -152,6 +152,7 @@ func TestRecordsCommandScopeRealDispatcher(t *testing.T) {
 		`cat < outside.txt`,
 		`cat "` + installedSkillFile + `" > out.txt`,
 		`ls .`,
+		`sqlite3 outside.db 'SELECT 1'`,
 		`sqlite3 -readonly "$db/root.db" 'SELECT COUNT(*) FROM files'`,
 		`sqlite3 -readonly "$db/root.db" 'SELECT * FROM definitions'`,
 	} {
@@ -161,6 +162,20 @@ func TestRecordsCommandScopeRealDispatcher(t *testing.T) {
 		}
 		if got.Refusal == nil || got.Refusal.Code != policycode.CommandRecordsNotAvailable.String() {
 			t.Fatalf("forbidden records-scope %q refusal = %+v, want COMMAND_RECORDS_NOT_AVAILABLE", script, got.Refusal)
+		}
+		switch script {
+		case `ls .`:
+			if !strings.Contains(got.Refusal.Feedback, "Command `ls` is not available in a records-only session") {
+				t.Fatalf("ls refusal feedback = %q, want command refusal naming ls", got.Refusal.Feedback)
+			}
+		case `sqlite3 outside.db 'SELECT 1'`:
+			if !strings.Contains(got.Refusal.Feedback, "This form of `sqlite3` is not available in a records-only session") || strings.Contains(got.Refusal.Feedback, "instead of `sqlite3`") {
+				t.Fatalf("sqlite3 form refusal feedback = %q, want form refusal without self-contradictory advice", got.Refusal.Feedback)
+			}
+		case `sqlite3 -readonly "$db/root.db" 'SELECT * FROM definitions'`:
+			if !strings.Contains(got.Refusal.Feedback, "definitions") || strings.Contains(got.Refusal.Feedback, "Command `sqlite3` is not available") || strings.Contains(got.Refusal.Feedback, "instead of `sqlite3`") {
+				t.Fatalf("withheld relation refusal feedback = %q, want statement refusal naming definitions without claiming sqlite3 is unavailable", got.Refusal.Feedback)
+			}
 		}
 	}
 	if got := callComposedProgram(t, f, `sqlite3 "$db/root.db" 'CREATE TABLE nope(x)'`); got.Status == 0 || got.CompletedEffects != 0 || got.Refusal == nil || got.Refusal.Code != policycode.CommandDatabaseStopped.String() || got.Refusal.Details["database_reason"] != string(shell.ReadOnly) {
@@ -193,6 +208,8 @@ func TestProfileWithholdsRecordsFromCommandAndGuest(t *testing.T) {
 	profile.Records = []recordrelations.Kind{recordrelations.RootKind}
 	if got := callComposedProgram(t, f, query); got.Status == 0 || got.Refusal == nil || got.Refusal.Code != policycode.CommandRecordsNotAvailable.String() {
 		t.Fatalf("withheld observations: %+v", got)
+	} else if !strings.Contains(got.Refusal.Feedback, "observations") || strings.Contains(got.Refusal.Feedback, "Command `sqlite3` is not available") {
+		t.Fatalf("withheld observations feedback = %q, want statement refusal naming observations without claiming sqlite3 is unavailable", got.Refusal.Feedback)
 	}
 	t.Run("python guest", func(t *testing.T) { checkGuestRecords(t, f) })
 	profile.Records = nil

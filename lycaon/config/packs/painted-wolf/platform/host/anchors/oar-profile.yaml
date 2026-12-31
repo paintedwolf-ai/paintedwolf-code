@@ -733,6 +733,9 @@ host_facts:
  - name: paintedwolf.database_write
    type: bool
    diagnostic: true
+ - name: paintedwolf.records_command_refusal
+   type: string
+   diagnostic: true
  - name: paintedwolf.records_example
    type: string
    diagnostic: true

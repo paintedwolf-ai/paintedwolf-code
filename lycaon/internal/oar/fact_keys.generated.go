@@ -618,6 +618,7 @@ var (
 	KeyRecallWidenInvalid                       = NewFactKey[bool]("paintedwolf.recall_widen_invalid", oarcore.TypeBool)
 	KeyReceiptToken                             = NewFactKey[string]("paintedwolf.receipt_token", oarcore.TypeString)
 	KeyReceivingToolSummarize                   = NewFactKey[bool]("paintedwolf.receiving_tool_summarize", oarcore.TypeBool)
+	KeyRecordsCommandRefusal                    = NewFactKey[string]("paintedwolf.records_command_refusal", oarcore.TypeString)
 	KeyRecordsExample                           = NewFactKey[string]("paintedwolf.records_example", oarcore.TypeString)
 	KeyRecordsKind                              = NewFactKey[string]("paintedwolf.records_kind", oarcore.TypeString)
 	KeyRecordsRead                              = NewFactKey[[]string]("paintedwolf.records_read", oarcore.TypeListString)
