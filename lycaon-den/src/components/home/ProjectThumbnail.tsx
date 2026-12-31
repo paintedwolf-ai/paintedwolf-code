@@ -110,9 +110,7 @@ export function ProjectThumbnail(props: Props) {
             alt=""
             loading="lazy"
             ref={(el) => {
-              if (!el || !el.complete) return;
-              if (el.naturalWidth > 0) scheduleLiveReveal();
-              else handleLiveError();
+              if (el && el.complete && el.naturalWidth > 0) scheduleLiveReveal();
             }}
             onLoad={() => scheduleLiveReveal()}
             onError={() => handleLiveError()}
