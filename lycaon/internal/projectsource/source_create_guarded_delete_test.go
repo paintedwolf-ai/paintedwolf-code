@@ -233,3 +233,44 @@ func TestGuardedDeletePreservesInterveningEditsBeforeRequestAndAtHeldBoundary(t 
 		t.Fatalf("recreated sha = %q, want %q", recreated.SHA256, shaC)
 	}
 }
+
+func TestGuardedDeleteReturnsFileSavedDuringTheMove(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		occupied bool
+	}{
+		{"path still free", false},
+		{"path taken again", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			service, p, root, _ := sourceMutationFixture(t)
+			path, trash := filepath.Join(root, "note.txt"), filepath.Join(t.TempDir(), "note.txt")
+			testutil.FailErr(t, "seed reviewed file", os.WriteFile(path, []byte("reviewed"), 0o600))
+			service.Effects.SetTrashMover(func(context.Context, string) (desktoptrash.Receipt, error) {
+				testutil.FailErr(t, "save during the move", os.WriteFile(path, []byte("saved late"), 0o600))
+				receipt, err := testTrashRelocate(path, trash)
+				if tc.occupied {
+					testutil.FailErr(t, "create new file", os.WriteFile(path, []byte("new file"), 0o600))
+				}
+				return receipt, err
+			})
+			err := service.Delete(t.Context(), uuid.NewString(), p, SourceDeleteRequest{
+				RootID: p.Roots[0].ID, Path: "note.txt", BaseSHA256: textfile.SHA256([]byte("reviewed"))})
+			if !errors.Is(err, ErrSourceWriteConflict) {
+				t.Fatalf("delete error = %v, want ErrSourceWriteConflict", err)
+			}
+			history, err := service.History.State(t.Context(), p.ID)
+			testutil.FailErr(t, "read history", err)
+			if tc.occupied {
+				assertSourceHistoryFile(t, root, "note.txt", "new file")
+				assertSourceHistoryFile(t, filepath.Dir(trash), "note.txt", "saved late")
+				return
+			}
+			assertSourceHistoryFile(t, root, "note.txt", "saved late")
+			if _, err := os.Lstat(trash); !os.IsNotExist(err) || history.Undo != nil {
+				t.Fatalf("returned file left trash=%v undo=%+v", err, history.Undo)
+			}
+		})
+	}
+}
