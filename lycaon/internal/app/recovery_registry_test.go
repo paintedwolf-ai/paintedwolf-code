@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -76,7 +77,10 @@ func TestBuiltRecoveryRegistryShape(t *testing.T) {
 }
 
 func TestWorkflowScanInventoryDelegatesToReadStore(t *testing.T) {
-	store := scan.NewSQLStore(testdbfixture.Open(t, "workflow-scan-inv.db"))
+	database := testdbfixture.Open(t, "workflow-scan-inv.db")
+	testdbseed.InsertWorkflowRun(t, database, "run-1", "session-1", testdbseed.DefaultProjectID)
+	testdbseed.InsertWorkflowRun(t, database, "run-2", "session-2", testdbseed.DefaultProjectID)
+	store := scan.NewSQLStore(database)
 	inv := workflowScanInventory{store: store}
 	ctx := t.Context()
 
