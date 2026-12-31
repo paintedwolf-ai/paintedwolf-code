@@ -179,7 +179,7 @@ func (r *yqRun) editResults(doc *nativejq.Document, src *source) ([]*docedit.Val
 			if !ok || node == nil {
 				continue
 			}
-			value, err := nativejq.CandidateValue(node)
+			value, err := doc.ResultValue(node)
 			if err != nil {
 				return doc.Reject(err)
 			}

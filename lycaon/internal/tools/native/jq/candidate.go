@@ -1,6 +1,7 @@
 package jq
 
 import (
+	"math/big"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/tools/native/docedit"
@@ -11,6 +12,28 @@ import (
 // keep their literal; tags the kind implies are left out.
 func CandidateValue(n *yqlib.CandidateNode) (*docedit.Value, error) {
 	return candidateValue(n, 0, true)
+}
+
+// ResultValue is a yq result as this document's format can state it. yq reads
+// an integer with leading zeros as decimal when it leaves YAML.
+func (d *Document) ResultValue(n *yqlib.CandidateNode) (*docedit.Value, error) {
+	v, err := CandidateValue(n)
+	if err == nil && d.format != "yaml" {
+		dropLeadingZeros(v)
+	}
+	return v, err
+}
+
+func dropLeadingZeros(v *docedit.Value) {
+	if n, ok := new(big.Int).SetString(v.Text, 10); ok && v.Kind == docedit.Number {
+		v.Text = n.String()
+	}
+	for _, item := range v.Items {
+		dropLeadingZeros(item)
+	}
+	for _, m := range v.Members {
+		dropLeadingZeros(m.Value)
+	}
 }
 
 // candidateValue refuses a repeated key when once is set. A program that only

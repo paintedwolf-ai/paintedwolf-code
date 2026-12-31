@@ -50,23 +50,23 @@ import (
 
 type a13CheckpointMgr struct {
 	hitl.CheckpointManager
-	status hitl.DecisionStatus
+	status api.CheckpointStatus
 	reqs   []hitl.CheckpointRequest
 }
 
-func (m *a13CheckpointMgr) reset(status hitl.DecisionStatus) {
+func (m *a13CheckpointMgr) reset(status api.CheckpointStatus) {
 	m.status = status
 	m.reqs = nil
 }
 
 func (m *a13CheckpointMgr) RequestCheckpoint(_ context.Context, req hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
 	m.reqs = append(m.reqs, req)
-	return &hitl.CheckpointResponse{CheckpointID: "chk-a13", Status: hitl.DecisionStatusPending}, nil
+	return &hitl.CheckpointResponse{CheckpointID: "chk-a13", Status: api.CheckpointStatusPending}, nil
 }
 
 func (m *a13CheckpointMgr) PollCheckpoint(_ context.Context, checkpointID string) (*hitl.CheckpointResponse, error) {
 	resp := &hitl.CheckpointResponse{CheckpointID: checkpointID, Status: m.status}
-	if m.status != hitl.DecisionStatusPending {
+	if m.status != api.CheckpointStatusPending {
 		resp.ResolvedBy = authzledger.ResolvedByHuman
 	}
 	return resp, nil
@@ -193,7 +193,7 @@ func newA13Harness(t *testing.T, profile sandbox.ToolProfile) *a13Harness {
 	executor.Secrets.SetSecretMatcher(m)
 	executor.Secrets.SetSecretResolver(h.sec.Service)
 	executor.Network.SetEgressPostureSource(func(string) gate.Posture { return gate.PostureBalanced })
-	h.checkpoints = &a13CheckpointMgr{status: hitl.DecisionStatusApproved}
+	h.checkpoints = &a13CheckpointMgr{status: api.CheckpointStatusApproved}
 	executor.Approvals.SetCheckpointManager(t.Context(), h.checkpoints, nil)
 	f.Runtime.Executor = executor
 
@@ -245,11 +245,10 @@ func (h *a13Harness) wireProgramOwners(t *testing.T) {
 		mScoped.Revisions.Memory, mScoped.Admission = memory, admission
 		pub := &mutation.Publication{Owners: &mScoped, Program: mutation.Program{Paths: paths}, Tools: tc}
 		return command.ProgramOwners{
-			Input: pub,
-			Publication: func(admit tools.CommandOutputAdmission) commandprogram.OutputPublication {
-				cp := *pub
-				cp.Admission = admit
-				return &cp
+			BindFileIO: func(frame *projectpaths.ProgramPaths, admit tools.CommandOutputAdmission) commandprogram.FileIO {
+				bound := *pub
+				bound.Program, bound.Admission = mutation.Program{Paths: frame}, admit
+				return commandprogram.FileIO{Input: &bound, Publication: &bound}
 			},
 			Natives: map[string]command.NativeOperation{
 				"sed": {
@@ -280,8 +279,8 @@ func (h *a13Harness) wireProgramOwners(t *testing.T) {
 					SelectMode: func(_ context.Context, argv commandprogram.Fields) (string, bool) {
 						return qScoped.SelectMode(argv)
 					},
-					Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, _ commandprogram.Dispatch, req commandprogram.OperationRequest) (command.NativePrepared, error) {
-						prepared, err := qScoped.Prepare(query.Program{Paths: frame}, req)
+					Prepare: func(ctx context.Context, frame *projectpaths.ProgramPaths, _ commandprogram.Dispatch, req commandprogram.OperationRequest) (command.NativePrepared, error) {
+						prepared, err := qScoped.Prepare(ctx, query.Program{Paths: frame}, req)
 						if err != nil {
 							return command.NativePrepared{}, err
 						}
@@ -789,7 +788,6 @@ func TestA13ProfileDeniesReachOnlyTheirOwnWrites(t *testing.T) {
 	})
 }
 
-var _ = hitl.DecisionStatusApproved
 var _ = api.CheckpointKindToolApproval
 
 type a13RetentionResources struct{}
@@ -845,7 +843,7 @@ func TestA13ApprovalPreviewDeclineAndReinitReceipts(t *testing.T) {
 func assertA13ApprovedPreviews(t *testing.T, h *a13Harness, envPath, yamlPath string) {
 	t.Helper()
 	// 1. Approved managed sed: inspect approval request & preview.
-	h.checkpoints.reset(hitl.DecisionStatusApproved)
+	h.checkpoints.reset(api.CheckpointStatusApproved)
 	out, raw, err := h.run(t.Context(), `sed -i "s|^API_KEY=$OLD$|API_KEY=$NEW|" app.env`)
 	testutil.FailErr(t, "approved sed", err)
 	if out.Status != 0 {
@@ -867,7 +865,7 @@ func assertA13ApprovedPreviews(t *testing.T, h *a13Harness, envPath, yamlPath st
 	h.assertNoSecretExposure(t, sedReqJSON+"\n"+raw)
 
 	// 2. Approved managed yq: inspect approval request & preview.
-	h.checkpoints.reset(hitl.DecisionStatusApproved)
+	h.checkpoints.reset(api.CheckpointStatusApproved)
 	out, raw, err = h.run(t.Context(), `yq -i --arg old "$OLD" --arg v "$NEW" 'select(.database.password == $old) | .database.password = $v' config.yaml`)
 	testutil.FailErr(t, "approved yq", err)
 	if out.Status != 0 {
@@ -932,7 +930,7 @@ func assertA13DeclinedCheckpoints(t *testing.T, h *a13Harness, declinedEnvPath, 
 	oldHandedBefore, oldWithheldBefore := countDeliveries(h.oldRef)
 	newHandedBefore, newWithheldBefore := countDeliveries(h.newRef)
 
-	h.checkpoints.reset(hitl.DecisionStatusRejected)
+	h.checkpoints.reset(api.CheckpointStatusRejected)
 	h.resolveCalls.Store(0)
 	h.resolveOK.Store(0)
 	out, raw, runErr := h.run(t.Context(), `sed -i "s|^API_KEY=$OLD$|API_KEY=$NEW|" declined.env`)
@@ -966,7 +964,7 @@ func assertA13DeclinedCheckpoints(t *testing.T, h *a13Harness, declinedEnvPath, 
 
 	// 4. Declined checkpoint for managed yq: DeliveryWithheld for NEW,
 	// zero handoffs to sink, zero writes.
-	h.checkpoints.reset(hitl.DecisionStatusRejected)
+	h.checkpoints.reset(api.CheckpointStatusRejected)
 	h.resolveCalls.Store(0)
 	h.resolveOK.Store(0)
 	out, raw, runErr = h.run(t.Context(), `yq -i --arg v "$NEW" '.database.password = $v' declined.yaml`)
@@ -1045,7 +1043,7 @@ func assertA13PostReinitReadsAndReceipts(t *testing.T, h *a13Harness) {
 	reinitExec.Secrets.SetSecretMatcher(freshMatcher)
 	reinitExec.Secrets.SetSecretResolver(reinitSvc)
 	reinitExec.Network.SetEgressPostureSource(func(string) gate.Posture { return gate.PostureBalanced })
-	reinitExec.Approvals.SetCheckpointManager(t.Context(), &a13CheckpointMgr{status: hitl.DecisionStatusApproved}, nil)
+	reinitExec.Approvals.SetCheckpointManager(t.Context(), &a13CheckpointMgr{status: api.CheckpointStatusApproved}, nil)
 	h.fixture.Runtime.Executor = reinitExec
 	reinitProjector := captureprojection.New(freshMatcher, reinitSvc.RememberProjectValues)
 	reinitProjector.SetManagedSecretGeneration(reinitSvc.ScreeningGeneration)
