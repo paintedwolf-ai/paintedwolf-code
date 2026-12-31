@@ -130,3 +130,24 @@ func TestNativeRuleSpecificityFollowsTheBoundForm(t *testing.T) {
 		}
 	}
 }
+
+// A rule about a program's stage is cited over one that also covers the
+// command that ran it, however either is written.
+func TestStageRuleOutranksARuleAboutItsEntry(t *testing.T) {
+	action := hitl.ProposedAction{Invocation: hitl.ActionInvocation{Tool: "delete", NativeCommand: "rm", ActionEntry: hitl.ActionEntry{EntryTool: "command"}}}
+	for _, stage := range []string{"rm", "delete", "del*"} {
+		for _, entry := range []string{"command", "comm*", "*"} {
+			stageBundledApprovals(t, []settings.ApprovalRule{
+				{Category: settings.ApprovalCategoryTool, Pattern: entry, Effect: settings.ApprovalEffectAsk},
+				{Category: settings.ApprovalCategoryTool, Pattern: stage, Effect: settings.ApprovalEffectAsk},
+			})
+			store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "global.yaml"))
+			testutil.FailErr(t, "create approval store", err)
+			result, err := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).Evaluate(t.Context(), action)
+			testutil.FailErr(t, "evaluate stage", err)
+			if len(result.MatchedRules) != 1 || result.MatchedRules[0].Pattern != stage {
+				t.Errorf("%s and %s matched %+v", stage, entry, result.MatchedRules)
+			}
+		}
+	}
+}

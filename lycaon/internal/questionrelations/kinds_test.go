@@ -93,11 +93,6 @@ func TestEachRowIsShownForItsOwnKindOnly(t *testing.T) {
 		if len(workers) > 0 {
 			out["worker details"] = true
 		}
-		scans, err := questionrelations.ReadScanDetails(ctx, rc, all)
-		testutil.FailErr(t, "read scan details", err)
-		if len(scans) > 0 {
-			out["scan details"] = true
-		}
 		decisions, err := questionrelations.ReadDecisionDetails(ctx, rc, all)
 		testutil.FailErr(t, "read decision details", err)
 		if len(decisions) > 0 {
@@ -118,7 +113,7 @@ func TestEachRowIsShownForItsOwnKindOnly(t *testing.T) {
 		t.Errorf("rows for each kind alone = %v, for both = %v", apart, both)
 	}
 	for _, want := range []string{
-		"task worker", "task scan", "worker details", "scan details", "decision details", "requirement workers_idle",
+		"task worker", "task scan", "worker details", "decision details", "requirement workers_idle",
 		"requirement scans_settled", "requirement user_input", "requirement decision", "requirement promotion",
 	} {
 		if !apart[want] {

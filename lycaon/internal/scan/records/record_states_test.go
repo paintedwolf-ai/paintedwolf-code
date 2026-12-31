@@ -575,9 +575,6 @@ func TestEveryScanRelationAnswersInEveryState(t *testing.T) {
 		if recorded {
 			held = append(held, scan)
 		}
-		if relation == recordrelations.ScanDetails {
-			return detailReaders(t, held)
-		}
 		if state == nothing {
 			empty := answerProvider(nil)
 			empty.Accounting = nil
@@ -691,8 +688,8 @@ func TestEveryScanRelationAnswersInEveryState(t *testing.T) {
 	table[recordrelations.ScanDetails] = map[string]recordtest.Answer{
 		nothing: {SQL: details}, waiting: {SQL: details}, never: {SQL: details},
 		running: {SQL: details, Rows: 1, First: "scan-1|1"}, failed: {SQL: details, Rows: 1, First: "scan-1|1"},
-		canceled: {SQL: details, Rows: 1, First: "scan-1|1"}, pruned: {SQL: details, Rows: 1, First: "scan-1|1"},
-		hidden: {SQL: details, Rows: 1, First: "scan-1|0"},
+		canceled: {SQL: details, Rows: 1, First: "scan-1|1"}, pruned: {SQL: details, Rows: 1, First: "scan-1|1", Lacks: gone},
+		hidden: {SQL: details, Rows: 1, First: "scan-1|0", Lacks: withheld},
 	}
 	recordtest.CheckEveryState(t, []string{"scans"}, []string{nothing, waiting, never, running, failed, canceled, pruned, hidden}, table, readers)
 }

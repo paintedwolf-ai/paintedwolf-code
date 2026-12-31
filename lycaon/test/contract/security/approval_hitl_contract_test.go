@@ -333,6 +333,10 @@ func (m *denyingHITL) ResolveCheckpoint(context.Context, string, string, api.Che
 func (m *denyingHITL) ListPendingForParent(context.Context, string, *api.CheckpointKind) ([]api.CheckpointEvent, error) {
 	return nil, nil
 }
+func (m *denyingHITL) HasPending(context.Context, string, api.CheckpointKind) (bool, error) {
+	return false, nil
+}
+
 func (m *denyingHITL) ListPending(context.Context, string, *api.CheckpointKind) ([]api.CheckpointEvent, error) {
 	return nil, nil
 }

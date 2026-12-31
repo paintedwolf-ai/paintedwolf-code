@@ -58,12 +58,10 @@ type InstructionRequest struct {
 	AskMode                         bool
 }
 
-// Op identifies one mutation. Hook runs inside the transaction after the
-// state change, so its writes commit or roll back with it.
+// Op identifies one mutation.
 type Op struct {
 	ID          string
 	Instruction *InstructionRequest
-	Hook        func(ctx context.Context, tx *sql.Tx, receipt any) error
 }
 
 // RefusalError is an answer of the store about a request; any other error of
@@ -228,11 +226,6 @@ func runInTx[R any](ctx context.Context, q *db.Queries, stamp string, actor Acto
 		ReceiptJson: string(raw), CreatedAt: stamp,
 	}); err != nil {
 		return zero, err
-	}
-	if op.Hook != nil {
-		if err := op.Hook(ctx, tx, receipt); err != nil {
-			return zero, err
-		}
 	}
 	return receipt, nil
 }

@@ -78,7 +78,7 @@ func checkCheckpointSentinelErrors(r *invariants.Run) {
 
 	for _, name := range sortedKeys(declared) {
 		if !handled[name] {
-			r.Report(invariants.ID{Call: "check", Finding: "violation", Key: "checkpoint-error-unclassified:" + name}, "checkpoint.%s is not explicitly handled in internal/worker/checkpointerrors.Classify", name)
+			r.ReportAt(declared[name].Pos(), invariants.ID{Call: "check", Finding: "violation", Key: "checkpoint-error-unclassified:" + name}, "checkpoint.%s is not explicitly handled in internal/worker/checkpointerrors.Classify", name)
 		}
 	}
 }

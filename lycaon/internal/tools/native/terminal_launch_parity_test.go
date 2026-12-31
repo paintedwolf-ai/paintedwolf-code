@@ -96,7 +96,7 @@ func TestTerminalAndCommandShareLaunchEnvironmentAndScratch(t *testing.T) {
 	testutil.FailErr(t, "terminal process identity", err)
 	pid, err := strconv.Atoi(string(pidBytes))
 	testutil.FailErr(t, "terminal process PID", err)
-	members, err := lineage.SessionMembers(tc.Identity.SessionID)
+	members, err := lineage.SessionLaunches(tc.Identity.SessionID)
 	testutil.FailErr(t, "terminal session lineage members", err)
 	if _, ok := members[pid]; !ok {
 		for memberPID := range members {

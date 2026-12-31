@@ -167,7 +167,7 @@ func TestDescriptorsMembershipAndExclusions(t *testing.T) {
 
 	// Resolving otherSess's key under sess must return FaultNotFound.
 	otherKey := workeridentity.WorkspaceKey(p.ID, "", jobOther)
-	_, err = svc.Resolve(t.Context(), people.Person{ID: sess.OwnerPersonID}, p.ID, sess.ID, otherKey, "", workerworkspace.IntentLive)
+	_, err = svc.Resolve(t.Context(), people.Person{ID: sess.OwnerPersonID}, p.ID, sess.ID, otherKey, "")
 	var fault *workerworkspace.Fault
 	if !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultNotFound {
 		t.Fatalf("cross-chat resolve = %v, want FaultNotFound", err)
@@ -200,7 +200,7 @@ func TestLiveReadsDoNotRenewRetentionAfter50Reads(t *testing.T) {
 	})
 	key := workeridentity.WorkspaceKey(p.ID, "", jobID)
 	for i := range 50 {
-		resolved, err := svc.Resolve(t.Context(), people.Person{ID: sess.OwnerPersonID}, p.ID, sess.ID, key, "", workerworkspace.IntentLive)
+		resolved, err := svc.Resolve(t.Context(), people.Person{ID: sess.OwnerPersonID}, p.ID, sess.ID, key, "")
 		testutil.FailErr(t, "resolve live", err)
 		if resolved.Incarnation == "" {
 			t.Fatalf("read %d missing incarnation", i)
@@ -264,12 +264,12 @@ func TestRestoreSingleFlightNoOpAndCancellation(t *testing.T) {
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		results[0], errs[0] = svc1.Resolve(t.Context(), owner, p.ID, sess.ID, key, "", workerworkspace.IntentRestore)
+		results[0], errs[0] = svc1.Restore(t.Context(), owner, p.ID, sess.ID, key)
 	}()
 	<-counter1.entered
 	go func() {
 		defer wg.Done()
-		results[1], errs[1] = svc1.Resolve(t.Context(), owner, p.ID, sess.ID, key, "", workerworkspace.IntentRestore)
+		results[1], errs[1] = svc1.Restore(t.Context(), owner, p.ID, sess.ID, key)
 	}()
 	<-joined1
 	close(counter1.gate)
@@ -295,7 +295,7 @@ func TestRestoreSingleFlightNoOpAndCancellation(t *testing.T) {
 	results[1].Release()
 
 	// 2. Restore on the now-present tree is a no-op with unchanged incarnation.
-	noop, err := svc1.Resolve(t.Context(), owner, p.ID, sess.ID, key, "", workerworkspace.IntentRestore)
+	noop, err := svc1.Restore(t.Context(), owner, p.ID, sess.ID, key)
 	testutil.FailErr(t, "no-op restore", err)
 	if noop.Restore == nil || noop.Restore.Restored || noop.Incarnation != tokAfterRestore {
 		t.Fatalf("present-tree restore = %+v, want restored=false inc=%q", noop.Restore, tokAfterRestore)
@@ -337,7 +337,7 @@ func TestRestoreSingleFlightNoOpAndCancellation(t *testing.T) {
 
 	caller1Done := make(chan error, 1)
 	go func() {
-		res, rErr := svc2.Resolve(ctx1, owner, p.ID, sess.ID, cancelKey, "", workerworkspace.IntentRestore)
+		res, rErr := svc2.Restore(ctx1, owner, p.ID, sess.ID, cancelKey)
 		if res != nil {
 			res.Release()
 		}
@@ -351,7 +351,7 @@ func TestRestoreSingleFlightNoOpAndCancellation(t *testing.T) {
 	}
 	waiterDone := make(chan waiterOutcome, 1)
 	go func() {
-		res, rErr := svc2.Resolve(t.Context(), owner, p.ID, sess.ID, cancelKey, "", workerworkspace.IntentRestore)
+		res, rErr := svc2.Restore(t.Context(), owner, p.ID, sess.ID, cancelKey)
 		waiterDone <- waiterOutcome{res: res, err: rErr}
 	}()
 	<-joined2
@@ -489,7 +489,7 @@ func TestAllIncarnationCommitPoints(t *testing.T) {
 		Database: database, Sessions: repos.Sessions, Tasks: tasks, Branches: q.Branches, Projects: projects, Incarnations: reg,
 	})
 	key := workeridentity.WorkspaceKey(p.ID, "", jobID)
-	restored, err := svc.Resolve(t.Context(), people.Person{ID: sess.OwnerPersonID}, p.ID, sess.ID, key, "", workerworkspace.IntentRestore)
+	restored, err := svc.Restore(t.Context(), people.Person{ID: sess.OwnerPersonID}, p.ID, sess.ID, key)
 	testutil.FailErr(t, "restore evicted tree", err)
 	if restored.Restore == nil || !restored.Restore.Restored {
 		t.Fatalf("expected restored=true, got %+v", restored.Restore)
@@ -500,7 +500,7 @@ func TestAllIncarnationCommitPoints(t *testing.T) {
 	tokRestored := restored.Incarnation
 	restored.Release()
 
-	noopRestore, err := svc.Resolve(t.Context(), people.Person{ID: sess.OwnerPersonID}, p.ID, sess.ID, key, "", workerworkspace.IntentRestore)
+	noopRestore, err := svc.Restore(t.Context(), people.Person{ID: sess.OwnerPersonID}, p.ID, sess.ID, key)
 	testutil.FailErr(t, "no-op restore", err)
 	if noopRestore.Restore == nil || noopRestore.Restore.Restored {
 		t.Fatalf("expected restored=false on present tree, got %+v", noopRestore.Restore)
@@ -622,7 +622,7 @@ func TestMembershipFailsClosedOnPerson(t *testing.T) {
 	if len(descs) != 0 {
 		t.Fatalf("second person descriptors = %+v, want empty", descs)
 	}
-	_, err = svc.Resolve(t.Context(), otherPerson, p.ID, sess.ID, key, "", workerworkspace.IntentLive)
+	_, err = svc.Resolve(t.Context(), otherPerson, p.ID, sess.ID, key, "")
 	var fault *workerworkspace.Fault
 	if !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultNotFound {
 		t.Fatalf("second person resolve = %v, want FaultNotFound", err)
@@ -634,7 +634,7 @@ func TestMembershipFailsClosedOnPerson(t *testing.T) {
 	if len(descs) != 0 {
 		t.Fatalf("empty caller descriptors = %+v, want empty", descs)
 	}
-	_, err = svc.Resolve(t.Context(), people.Person{}, p.ID, sess.ID, key, "", workerworkspace.IntentLive)
+	_, err = svc.Resolve(t.Context(), people.Person{}, p.ID, sess.ID, key, "")
 	if !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultNotFound {
 		t.Fatalf("empty caller resolve = %v, want FaultNotFound", err)
 	}
@@ -660,7 +660,7 @@ func TestMembershipFailsClosedOnPerson(t *testing.T) {
 		if len(descs) != 0 {
 			t.Fatalf("unowned chat descriptors(%q) = %+v, want empty", caller.ID, descs)
 		}
-		_, err = unownedSvc.Resolve(t.Context(), caller, p.ID, sess.ID, key, "", workerworkspace.IntentLive)
+		_, err = unownedSvc.Resolve(t.Context(), caller, p.ID, sess.ID, key, "")
 		if !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultNotFound {
 			t.Fatalf("unowned chat resolve(%q) = %v, want FaultNotFound", caller.ID, err)
 		}
@@ -700,7 +700,7 @@ func TestStoreFailuresReturnUnavailableNotNotFound(t *testing.T) {
 		if _, err := svc.Descriptors(t.Context(), owner, p.ID, sess.ID); !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultUnavailable {
 			t.Fatalf("Descriptors err = %v, want FaultUnavailable", err)
 		}
-		if _, err := svc.Resolve(t.Context(), owner, p.ID, sess.ID, key, "", workerworkspace.IntentLive); !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultUnavailable {
+		if _, err := svc.Resolve(t.Context(), owner, p.ID, sess.ID, key, ""); !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultUnavailable {
 			t.Fatalf("Resolve err = %v, want FaultUnavailable", err)
 		}
 	}
@@ -727,7 +727,7 @@ func TestStoreFailuresReturnUnavailableNotNotFound(t *testing.T) {
 			Incarnations: branchgen.New(),
 		})
 		var fault *workerworkspace.Fault
-		if _, err := svc.Resolve(t.Context(), owner, p.ID, sess.ID, key, "", workerworkspace.IntentLive); !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultNotFound {
+		if _, err := svc.Resolve(t.Context(), owner, p.ID, sess.ID, key, ""); !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultNotFound {
 			t.Fatalf("Resolve missing session = %v, want FaultNotFound", err)
 		}
 	})
@@ -808,7 +808,7 @@ func TestFamilyReadScansOnlyFamilyJobsV2(t *testing.T) {
 	owner := people.Person{ID: sess.OwnerPersonID}
 	key := workeridentity.WorkspaceKey(p.ID, "", targetJobID)
 
-	resolved, err := svc.Resolve(t.Context(), owner, p.ID, sess.ID, key, "", workerworkspace.IntentLive)
+	resolved, err := svc.Resolve(t.Context(), owner, p.ID, sess.ID, key, "")
 	testutil.FailErr(t, "resolve family worker", err)
 	resolved.Release()
 
@@ -888,7 +888,7 @@ func TestRestoreCloseCancelsFlightAndLeavesNoLease(t *testing.T) {
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		res, rErr := svc.Resolve(t.Context(), owner, p.ID, sess.ID, key, "", workerworkspace.IntentRestore)
+		res, rErr := svc.Restore(t.Context(), owner, p.ID, sess.ID, key)
 		if res != nil {
 			res.Release()
 		}
@@ -897,7 +897,7 @@ func TestRestoreCloseCancelsFlightAndLeavesNoLease(t *testing.T) {
 	<-counter.entered
 	go func() {
 		defer wg.Done()
-		res, rErr := svc.Resolve(t.Context(), owner, p.ID, sess.ID, key, "", workerworkspace.IntentRestore)
+		res, rErr := svc.Restore(t.Context(), owner, p.ID, sess.ID, key)
 		if res != nil {
 			res.Release()
 		}
@@ -918,7 +918,7 @@ func TestRestoreCloseCancelsFlightAndLeavesNoLease(t *testing.T) {
 		}
 	}
 	// Restore after Close fails immediately without starting a new flight.
-	if res, rErr := svc.Resolve(t.Context(), owner, p.ID, sess.ID, key, "", workerworkspace.IntentRestore); !errors.Is(rErr, context.Canceled) {
+	if res, rErr := svc.Restore(t.Context(), owner, p.ID, sess.ID, key); !errors.Is(rErr, context.Canceled) {
 		if res != nil {
 			res.Release()
 		}
