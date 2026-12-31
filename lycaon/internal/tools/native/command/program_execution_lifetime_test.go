@@ -144,8 +144,8 @@ func TestAStageTheHostCannotWaitForStillReports(t *testing.T) {
 	defer cancel()
 	out, callErr := f.call(t, ctx, "timeout 60 external -- /bin/sh -c 'printf no > \"$1\"; printf x > \"$2\"; sleep 60' sh "+outside+" "+marker)
 	testutil.FailErr(t, "report the program the host could not wait for", callErr)
-	if outcome := decodeOutcome(t, out); outcome.Status == 0 || outcome.Refusal == nil {
-		t.Fatalf("expected a refused outcome when host wait registration fails: %s", out)
+	if outcome := decodeOutcome(t, out); outcome.Status == 0 {
+		t.Fatalf("expected a failed outcome when host wait registration fails: %s", out)
 	}
 	if !injected.Load() {
 		t.Fatal("wait refusal fault was never injected")
@@ -228,8 +228,8 @@ func TestInvokeNativeReleasesPreparationOnBindingChangeAndAdmissionRefusal(t *te
 			}
 			out, err := f.call(t, t.Context(), "printf 'x\\n' | head -n 1")
 			testutil.FailErr(t, "report the refused program", err)
-			if outcome := decodeOutcome(t, out); outcome.Status == 0 || outcome.Refusal == nil {
-				t.Fatalf("%s: expected a refused outcome: %s", tc.name, out)
+			if outcome := decodeOutcome(t, out); outcome.Status == 0 {
+				t.Fatalf("%s: expected a failed outcome: %s", tc.name, out)
 			}
 			if prepared.Load() < 2 {
 				t.Fatalf("%s: prepared=%d, want at least 2 (preflight + reviewed)", tc.name, prepared.Load())

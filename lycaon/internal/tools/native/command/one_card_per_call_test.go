@@ -9,6 +9,7 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -581,10 +582,12 @@ func (d loweredPolicyDraw) run(t *testing.T) {
 	}
 	if d.effect == settings.ApprovalEffectAsk {
 		// A program that changes files is asked about by its owner, on the
-		// changes it prepared. The stub has no owner behind it, so only a
-		// declared capability shows a card here.
+		// changes it prepared. The stub has no owner behind it, so a card here
+		// comes from a declared capability or from a rule on the entry that
+		// also decides the form's echo or true stage.
 		wantCards := 1
-		if toolcontract.ChangesFiles(d.prog.Tool) && !d.directIP {
+		otherStage := strings.Contains(d.form, "echo") || strings.Contains(d.form, "true")
+		if toolcontract.ChangesFiles(d.prog.Tool) && !d.directIP && !(otherStage && slices.Contains(d.patterns, "command")) {
 			wantCards = 0
 		}
 		if invokeErr != nil || cards != wantCards || reached.count(d.prog.Tool) == 0 || reached.commandCount(d.prog.Command) == 0 {
