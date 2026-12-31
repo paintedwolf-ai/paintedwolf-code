@@ -87,7 +87,7 @@ func (l *Admission) ShouldLoopWake(ctx context.Context, sessionID string, wake a
 		api.WakeReasonJobTerminal, api.WakeReasonBudgetExhausted, api.WakeReasonSessionClosed,
 		api.WakeReasonSessionMissing, api.WakeReasonNoActiveRun, api.WakeReasonLookupFailed,
 		api.WakeReasonPromptInterrupted, api.WakeReasonUserStopped, api.WakeReasonRewound,
-		api.WakeReasonTurnSettled, api.WakeReasonDefect:
+		api.WakeReasonDuplicate, api.WakeReasonTurnSettled, api.WakeReasonDefect:
 		return false, string(reason), err
 	default:
 		if err != nil {
