@@ -213,7 +213,7 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 			return false, settlementOutcome{}, err
 		}
 	}
-	partial.ChangeReport = kept.changes.report(partial.ChangeReport, kept.checkpointID != "")
+	partial.ChangeReport = kept.applyStorageLocations(kept.changes.report(partial.ChangeReport, kept.checkpointID != ""))
 	kept.addRecoveryNotice(&partial)
 	if hasParent != 0 || partial.ChangeReport != nil {
 		resultJSON, err = db.MarshalJSON(partial)

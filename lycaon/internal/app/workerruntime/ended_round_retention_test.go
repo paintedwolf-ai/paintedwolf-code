@@ -189,9 +189,13 @@ func TestAWorkersWorkspaceIsNeverDeletedOnAnUnansweredRead(t *testing.T) {
 
 func TestAReviewerWhoseRecordCannotBeReadDoesNotRunInCurrentSource(t *testing.T) {
 	w := newLaneWorker(t)
+	first := w.startRound("job-1", "")
+	mutate(t, w.liveView(first.WorkspaceRoot), "first\n")
+	_, err := w.engine.Queue.Complete(t.Context(), first, api.WorkerResult{Status: "complete", Summary: "done"})
+	testutil.FailErr(t, "complete producer", err)
 	id, err := w.engine.Queue.Enqueue(t.Context(), api.WorkerTask{
 		ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", WorkspacePath: w.project, WorkspaceRootID: fixtureRootID,
-		Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, AgentType: "reviewer", Prompt: "Review", Brief: "Review",
+		Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, AgentType: "reviewer", ReviewOf: first.ID, Prompt: "Review", Brief: "Review",
 	})
 	testutil.FailErr(t, "enqueue", err)
 	restore := w.loseRecords()

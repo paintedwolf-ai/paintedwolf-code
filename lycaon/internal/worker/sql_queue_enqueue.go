@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/session"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/timelayout"
@@ -424,10 +425,22 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 				kept = holdUnreadableRound(kindErr)
 				return nil
 			}
-			kept.held = q.Branches.keepWorkspace(ctx, task)
-			if inspect {
-				// Mandatory retention can run without surveying this round.
-				kept.changes.Err = errors.New("worker runtime settled without inspecting the round")
+			if _, cpID, ok := workspace.BranchCheckpoint(task.WorkspaceRoot); ok && cpID != "" {
+				kept.checkpointID = cpID
+				if _, manifest, present, openErr := session.OpenTaskCheckpointStore(ctx, task, cpID); openErr == nil && present {
+					for _, entry := range manifest.Entries {
+						if entry.Path.Rel != "" {
+							kept.changes.Paths = append(kept.changes.Paths, entry.Path.Rel)
+						}
+					}
+					kept.changes.observed = true
+				}
+			} else {
+				kept.held = q.Branches.keepWorkspace(ctx, task)
+				if inspect {
+					// Mandatory retention can run without surveying this round.
+					kept.changes.Err = errors.New("worker runtime settled without inspecting the round")
+				}
 			}
 		}
 		if err == nil && kept.checkpointID == "" && task.WorkspaceRoot != "" {
