@@ -16,6 +16,12 @@ vendors:
     commit: "8d1f98c7967eb1e79cb44ac6241a124e145d2165"
     tree_sha256: "b64169f85d63e99fb09f871936574b92fc8a42c401e155cc5cc9b916475346fa"
     patches: [gitleaks.patch]
+  - id: go-enry
+    upstream: https://github.com/go-enry/go-enry
+    ref: v2.9.6
+    commit: "71719e4bdde528496011d030354a97b7f3ed4ff6"
+    tree_sha256: "f82d99aa2402c3c2b44c83235754a19ffe160513b89d4d626f65c81f40fc83bc"
+    patches: [go-enry.patch]
   - id: go-nfs
     upstream: https://github.com/willscott/go-nfs
     ref: v0.0.4
