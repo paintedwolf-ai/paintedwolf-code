@@ -126,7 +126,7 @@ for path in files:
         statements = sorted(parser.statements)
         ran = sorted(parser.translate_lines(executed[path]) & parser.statements)
         line_map = {}
-        for line in range(1, len(parser.lines) + 2):
+        for line in range(1, parser.text.count("\n") + 2):
             mapped = sorted(parser.translate_lines({line}) & parser.statements)
             if mapped:
                 line_map[str(line)] = mapped
