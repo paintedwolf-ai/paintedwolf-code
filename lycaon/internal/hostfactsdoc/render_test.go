@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -238,5 +239,34 @@ func TestGenerateDistinguishesCompatibilityOnlyFactsFromActiveFacts(t *testing.T
 	}
 	if extensionFunctions == 0 {
 		t.Fatal("no installed observation function exercised extension-only publication")
+	}
+}
+
+func TestBuildReaderDomainsDescribesReceiptToolsNeutrally(t *testing.T) {
+	t.Parallel()
+
+	domains := buildReaderDomains(prompts.ReaderFactVocabulary{
+		Tools:        map[string]bool{"command": true},
+		ReceiptTools: map[string]bool{"command": true, "git_commit": true},
+	})
+	var receiptDom *readerDomainEntry
+	for i := range domains {
+		if domains[i].Key == "receipt_tools" {
+			receiptDom = &domains[i]
+			break
+		}
+	}
+	if receiptDom == nil {
+		t.Fatal("missing receipt_tools domain")
+	}
+	if strings.Contains(receiptDom.Title, "subset") {
+		t.Fatalf("receipt_tools title %q inaccurately claims subset of tools", receiptDom.Title)
+	}
+	if receiptDom.Title != "Receipt-kind keys (`receipt_tools`)" {
+		t.Fatalf("receipt_tools title = %q, want %q", receiptDom.Title, "Receipt-kind keys (`receipt_tools`)")
+	}
+	wantMembers := []string{"command", "git_commit"}
+	if len(receiptDom.Members) != len(wantMembers) || receiptDom.Members[0] != "command" || receiptDom.Members[1] != "git_commit" {
+		t.Fatalf("receipt_tools members = %v, want %v", receiptDom.Members, wantMembers)
 	}
 }
