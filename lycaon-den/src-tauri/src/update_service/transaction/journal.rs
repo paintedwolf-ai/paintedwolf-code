@@ -292,7 +292,28 @@ mod tests {
         let bytes = br#"{"format_version":99,"future_transaction":"retained"}"#;
         fs::write(&path, bytes).unwrap();
         assert!(read_at(&path).is_err());
-        assert_eq!(fs::read(path).unwrap(), bytes);
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+
+        // A future-version record that is otherwise completely valid must be
+        // refused on version alone, without modifying the file or writing receipts.
+        let v1: serde_json::Value =
+            serde_json::from_str(include_str!("../fixtures/transaction-v1.json")).unwrap();
+        let mut future = legacy::decode(v1).unwrap();
+        future.target = root.join("Painted Wolf Code.app");
+        future.prepared_bundle =
+            super::super::installer::prepared_path(&future.target, &future.candidate).unwrap();
+        assert!(valid(&future));
+        let valid_bytes = serde_json::to_vec(&future).unwrap();
+        fs::write(&path, &valid_bytes).unwrap();
+        assert!(read_at(&path).unwrap().is_some());
+
+        future.format_version = 3;
+        let future_bytes = serde_json::to_vec(&future).unwrap();
+        assert!(serde_json::from_slice::<Transaction>(&future_bytes).is_ok());
+        fs::write(&path, &future_bytes).unwrap();
+        assert!(read_at(&path).is_err());
+        assert_eq!(fs::read(&path).unwrap(), future_bytes);
+        assert!(!root.join("receipts").exists());
     }
     #[test]
     fn receipt_pruning_keeps_the_newest_receipts_and_ignores_temporary_files() {
