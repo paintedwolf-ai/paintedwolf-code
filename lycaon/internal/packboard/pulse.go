@@ -87,6 +87,7 @@ func PulseFingerprint(snap api.BoardSnapshot, now time.Time) string {
 		StandingFlagsPulseSig(StandingFlagsFromSnapshot(snap)),
 		ReservationPulseSig(ReservationsFromSnapshot(snap)),
 		strconv.FormatBool(ReservationsUnread(snap)),
+		strconv.FormatBool(OverlayMergePlanUnread(snap)),
 	}, "|")
 }
 

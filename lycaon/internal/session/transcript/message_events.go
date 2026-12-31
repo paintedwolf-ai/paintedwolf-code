@@ -30,7 +30,7 @@ func (m *Service) AppendPlain(ctx context.Context, sessionID string, msgs ...api
 	return nil
 }
 
-func (m *Service) stamp(msgs []api.Message) {
+func stampMessages(msgs []api.Message) {
 	now := time.Now().UTC()
 	for i := range msgs {
 		if msgs[i].ID == "" {

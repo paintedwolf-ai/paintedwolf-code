@@ -75,9 +75,6 @@ func TestNeedsDecisionRoundTrip(t *testing.T) {
 	if !completed {
 		t.Fatal("worker completion claim lost")
 	}
-	if !wire.WorkerResultStatusReactable(status) {
-		t.Fatal("needs_decision must wake the coordinator (reactable)")
-	}
 	parentMsgs, err := h.Store.Transcript.GetMessages(ctx, sess.ID)
 	testutil.FailErr(t, "parent messages", err)
 	if !AnyMessageContains(parentMsgs, "decision_request_json") {

@@ -141,6 +141,19 @@ type Lease struct {
 	Reason        string
 }
 
+// ConditionProgramDone is the condition of a wait on a parked command.
+const ConditionProgramDone = "program_done"
+
+// Program returns the program a lease parks, if it parks one.
+func (l Lease) Program() (string, bool) {
+	for _, condition := range l.Conditions {
+		if condition.Kind == ConditionProgramDone && condition.ProgramID != "" {
+			return condition.ProgramID, true
+		}
+	}
+	return "", false
+}
+
 type Store struct{ DB db.Handle }
 
 // ParentSessionsWithWorkerState returns the distinct parent sessions that boot
@@ -152,15 +165,12 @@ func (s *Store) ParentSessionsWithWorkerState(ctx context.Context) ([]string, er
 	if s == nil || s.DB == nil {
 		return nil, nil
 	}
-	var unsettled, settled []any
+	var unsettled []any
 	for _, status := range api.AllWorkerStatusValues() {
-		if status.IsTerminal() {
-			settled = append(settled, string(status))
-		} else {
+		if !status.IsTerminal() {
 			unsettled = append(unsettled, string(status))
 		}
 	}
-	args := append(append(append([]any{}, unsettled...), settled...), string(api.WorkerStatusComplete), string(api.WorkerMergeStatusPending))
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT DISTINCT parent_session_id FROM (
 			SELECT wj.parent_session_id
@@ -168,12 +178,10 @@ func (s *Store) ParentSessionsWithWorkerState(ctx context.Context) ([]string, er
 			WHERE COALESCE(wj.parent_session_id, '') != ''
 			  AND wj.status IN (`+sqlPlaceholders(len(unsettled))+`)
 			UNION
-			SELECT wj.parent_session_id
-			FROM worker_jobs wj
-			LEFT JOIN worker_outcome_deliveries wod ON wod.worker_job_id = wj.id
-			WHERE COALESCE(wj.parent_session_id, '') != ''
-			  AND wj.status IN (`+sqlPlaceholders(len(settled))+`)
-			  AND wod.worker_job_id IS NULL
+			SELECT wco.parent_session_id
+			FROM worker_current_outcomes wco
+			WHERE wco.parent_session_id != ''
+			  AND wco.delivered_at IS NULL
 			UNION
 			SELECT wj.parent_session_id
 			FROM worker_results wr
@@ -187,13 +195,11 @@ func (s *Store) ParentSessionsWithWorkerState(ctx context.Context) ([]string, er
 			JOIN worker_jobs wj ON wj.id = wd.job_id
 			WHERE COALESCE(wj.parent_session_id, '') != ''
 			UNION
-			SELECT wj.parent_session_id
-			FROM worker_jobs wj
-			WHERE COALESCE(wj.parent_session_id, '') != ''
-			  AND wj.status = ?
-			  AND wj.merge_status = ?
+			SELECT parent_session_id
+			FROM undecided_worker_overlays
+			WHERE COALESCE(parent_session_id, '') != ''
 		)
-		ORDER BY 1`, args...)
+		ORDER BY 1`, unsettled...)
 	if err != nil {
 		return nil, err
 	}
@@ -326,6 +332,34 @@ func (s *Store) settleLeaseWithGuard(ctx context.Context, leaseID, status string
 	if s == nil || s.DB == nil {
 		return false, nil
 	}
+	if guard == nil || strings.TrimSpace(guard.ParentSessionID) == "" {
+		return SettleLeaseIn(ctx, s.DB, leaseID, status, winner)
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := verifyParentGenerationTx(ctx, tx, guard); err != nil {
+		return false, err
+	}
+	won, err := SettleLeaseIn(ctx, tx, leaseID, status, winner)
+	if err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return won, nil
+}
+
+// Writer is a database or a transaction on it.
+type Writer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+// SettleLeaseIn is SettleLease as part of the caller's write.
+func SettleLeaseIn(ctx context.Context, w Writer, leaseID, status string, winner Condition) (bool, error) {
 	leaseID = strings.TrimSpace(leaseID)
 	if leaseID == "" {
 		return false, fmt.Errorf("invalid wait lease settlement target")
@@ -344,36 +378,13 @@ func (s *Store) settleLeaseWithGuard(ctx context.Context, leaseID, status string
 		winnerJSON = string(encoded)
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	if guard == nil || strings.TrimSpace(guard.ParentSessionID) == "" {
-		result, err := s.DB.ExecContext(ctx, `UPDATE wait_leases SET status = ?, winner_json = NULLIF(?, ''), updated_at = ?, resolved_at = ? WHERE id = ? AND status = 'armed'`,
-			status, winnerJSON, now, now, leaseID)
-		if err != nil {
-			return false, err
-		}
-		n, err := result.RowsAffected()
-		return n == 1, err
-	}
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return false, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if err := verifyParentGenerationTx(ctx, tx, guard); err != nil {
-		return false, err
-	}
-	result, err := tx.ExecContext(ctx, `UPDATE wait_leases SET status = ?, winner_json = NULLIF(?, ''), updated_at = ?, resolved_at = ? WHERE id = ? AND status = 'armed'`,
+	result, err := w.ExecContext(ctx, `UPDATE wait_leases SET status = ?, winner_json = NULLIF(?, ''), updated_at = ?, resolved_at = ? WHERE id = ? AND status = 'armed'`,
 		status, winnerJSON, now, now, leaseID)
 	if err != nil {
 		return false, err
 	}
 	n, err := result.RowsAffected()
-	if err != nil {
-		return false, err
-	}
-	if err := tx.Commit(); err != nil {
-		return false, err
-	}
-	return n == 1, nil
+	return n == 1, err
 }
 
 const leaseColumns = `id, session_id, root_session_id, project_id, project_dir, tool_call_id,
@@ -428,24 +439,6 @@ func (s *Store) ForSession(ctx context.Context, sessionID string) (Lease, bool, 
 		return Lease{}, false, nil
 	}
 	lease, err := scanLease(s.DB.QueryRowContext(ctx, `SELECT `+leaseColumns+` FROM wait_leases WHERE session_id = ? AND status = 'armed'`, strings.TrimSpace(sessionID)))
-	if errors.Is(err, sql.ErrNoRows) {
-		return Lease{}, false, nil
-	}
-	if err != nil {
-		return Lease{}, false, err
-	}
-	return lease, true, nil
-}
-
-// ParkedWorkerWait returns the armed wait of a parked worker job. A job that is
-// still running is not parked yet and has none.
-func (s *Store) ParkedWorkerWait(ctx context.Context, workerJobID string) (Lease, bool, error) {
-	if s == nil || s.DB == nil {
-		return Lease{}, false, nil
-	}
-	lease, err := scanLease(s.DB.QueryRowContext(ctx, `SELECT `+leaseColumns+` FROM wait_leases
-		WHERE worker_job_id = ? AND status = 'armed'
-		  AND EXISTS (SELECT 1 FROM worker_jobs j WHERE j.id = wait_leases.worker_job_id AND j.status = 'waiting')`, strings.TrimSpace(workerJobID)))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Lease{}, false, nil
 	}
@@ -531,11 +524,17 @@ func (s *Store) MarkResumeDelivered(ctx context.Context, leaseID string) error {
 	return err
 }
 
-// RetireSession records the local lifecycle event alongside the original wait reason.
+// RetireSession retires a session's armed waits and undelivered coordinator
+// results, with the local lifecycle event beside the original wait reason.
 func (s *Store) RetireSession(ctx context.Context, sessionID, status, cause string) error {
 	if s == nil || s.DB == nil {
 		return nil
 	}
+	return RetireSessionIn(ctx, s.DB, sessionID, status, cause)
+}
+
+// RetireSessionIn is RetireSession as part of the caller's write.
+func RetireSessionIn(ctx context.Context, w Writer, sessionID, status, cause string) error {
 	if strings.TrimSpace(cause) == "" {
 		return errors.New("wait retirement requires a cause")
 	}
@@ -543,7 +542,7 @@ func (s *Store) RetireSession(ctx context.Context, sessionID, status, cause stri
 		return fmt.Errorf("invalid wait interruption status %q", status)
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	_, err := s.DB.ExecContext(ctx, retireSessionWaitsSQL,
+	_, err := w.ExecContext(ctx, retireSessionWaitsSQL,
 		status, cause, now, now, strings.TrimSpace(sessionID))
 	return err
 }

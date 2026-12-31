@@ -25,7 +25,7 @@ func ReadParent(ctx context.Context, req ReadParentRequest) (ParentReading, erro
 	if parentID == "" || projectID == "" {
 		return empty, nil
 	}
-	if req.Ledger == nil && req.Facts.Records == nil {
+	if req.Ledger == nil {
 		if !req.WorkerEnabled {
 			return empty, nil
 		}
@@ -33,7 +33,7 @@ func ReadParent(ctx context.Context, req ReadParentRequest) (ParentReading, erro
 			Kind:      ReadUnknownMissingDependencies,
 			ProjectID: projectID,
 			SessionID: parentID,
-			Detail:    "worker ledger and records store are unavailable",
+			Detail:    "worker ledger is unavailable",
 		}
 		return ParentReading{
 			ProjectID:            projectID,
@@ -43,9 +43,8 @@ func ReadParent(ctx context.Context, req ReadParentRequest) (ParentReading, erro
 		}, uerr
 	}
 
-	genReader := resolveGenerationReader(req)
 	for attempt := 0; attempt < maxConsistentReadAttempts; attempt++ {
-		genBefore, err := readParentGeneration(ctx, genReader, parentID)
+		genBefore, err := req.Ledger.ParentGeneration(ctx, parentID)
 		if err != nil {
 			return unknownReadFailed(projectID, parentID, "read parent generation", err)
 		}
@@ -53,7 +52,7 @@ func ReadParent(ctx context.Context, req ReadParentRequest) (ParentReading, erro
 		if err != nil {
 			return reading, err
 		}
-		genAfter, err := readParentGeneration(ctx, genReader, parentID)
+		genAfter, err := req.Ledger.ParentGeneration(ctx, parentID)
 		if err != nil {
 			return unknownReadFailed(projectID, parentID, "verify parent generation", err)
 		}
@@ -63,59 +62,6 @@ func ReadParent(ctx context.Context, req ReadParentRequest) (ParentReading, erro
 		}
 	}
 	return unknownReadFailed(projectID, parentID, "parent worker generation changed during read", ErrTornWorkerRead)
-}
-
-type boundedParentReadsProvider interface {
-	BoundedParentReads() any
-}
-
-func resolveBoundedLedger(req ReadParentRequest) BoundedParentLedger {
-	if req.BoundedLedger != nil {
-		return req.BoundedLedger
-	}
-	if b, ok := req.Ledger.(BoundedParentLedger); ok {
-		return b
-	}
-	if p, ok := req.Ledger.(boundedParentReadsProvider); ok {
-		if b, ok := p.BoundedParentReads().(BoundedParentLedger); ok && b != nil {
-			return b
-		}
-	}
-	return nil
-}
-
-func resolveGenerationReader(req ReadParentRequest) ParentGenerationReader {
-	if req.Generations != nil {
-		return req.Generations
-	}
-	if req.Facts.Records != nil {
-		return req.Facts.Records
-	}
-	if req.BoundedLedger != nil {
-		if gr, ok := req.BoundedLedger.(ParentGenerationReader); ok {
-			return gr
-		}
-	}
-	return taskGenerationReader(req.Ledger)
-}
-
-func taskGenerationReader(tasks TaskReader) ParentGenerationReader {
-	if gr, ok := tasks.(ParentGenerationReader); ok {
-		return gr
-	}
-	if p, ok := tasks.(boundedParentReadsProvider); ok {
-		if gr, ok := p.BoundedParentReads().(ParentGenerationReader); ok && gr != nil {
-			return gr
-		}
-	}
-	return nil
-}
-
-func readParentGeneration(ctx context.Context, gr ParentGenerationReader, parentID string) (int64, error) {
-	if gr == nil {
-		return 0, nil
-	}
-	return gr.ParentGeneration(ctx, parentID)
 }
 
 func unknownReadFailed(projectID, parentID, detail string, err error) (ParentReading, error) {
@@ -150,63 +96,36 @@ func readParentOnce(
 	pendingDeliveryByJob := map[string]api.WorkerTask{}
 	pendingOverlayByJob := map[string]api.WorkerTask{}
 	nonTerminalByJob := map[string]api.WorkerTask{}
-	if req.Ledger != nil {
-		bounded := resolveBoundedLedger(req)
-		if bounded != nil {
-			pending, err := bounded.ListPendingOutcomesForParent(ctx, projectID, parentID)
-			if err != nil {
-				return unknownReadFailed(projectID, parentID, "list pending outcomes", err)
-			}
-			for _, task := range pending {
-				pendingDeliveryByJob[task.ID] = task
-			}
-
-			overlays, err := bounded.ListPendingOverlaysForParent(ctx, projectID, parentID)
-			if err != nil {
-				return unknownReadFailed(projectID, parentID, "list pending worker overlays", err)
-			}
-			for _, task := range overlays {
-				if isPendingWriteOverlay(task) {
-					pendingOverlayByJob[task.ID] = task
-				}
-			}
-		} else {
-			pending, err := req.Ledger.ListPendingOutcomes(ctx)
-			if err != nil {
-				return unknownReadFailed(projectID, parentID, "list pending outcomes", err)
-			}
-			for _, task := range pending {
-				if task.ProjectID == projectID && task.ParentSessionID == parentID {
-					pendingDeliveryByJob[task.ID] = task
-				}
-			}
-
-			completed, err := req.Ledger.ListBySession(ctx, projectID, parentID, api.WorkerStatusComplete)
-			if err != nil {
-				return unknownReadFailed(projectID, parentID, "list completed worker overlays", err)
-			}
-			for _, task := range completed {
-				if isPendingWriteOverlay(task) {
-					pendingOverlayByJob[task.ID] = task
-				}
-			}
+	pending, err := req.Ledger.ListPendingOutcomesForParent(ctx, projectID, parentID)
+	if err != nil {
+		return unknownReadFailed(projectID, parentID, "list pending outcomes", err)
+	}
+	for _, task := range pending {
+		pendingDeliveryByJob[task.ID] = task
+	}
+	overlays, err := req.Ledger.ListPendingOverlaysForParent(ctx, projectID, parentID)
+	if err != nil {
+		return unknownReadFailed(projectID, parentID, "list pending worker overlays", err)
+	}
+	for _, task := range overlays {
+		if isPendingWriteOverlay(task) {
+			pendingOverlayByJob[task.ID] = task
 		}
-
-		activeJobs, err := req.Ledger.ListBySession(
-			ctx,
-			projectID,
-			parentID,
-			api.WorkerStatusPending,
-			api.WorkerStatusRunning,
-			api.WorkerStatusWaiting,
-			api.WorkerStatusHeld,
-		)
-		if err != nil {
-			return unknownReadFailed(projectID, parentID, "list active worker jobs", err)
-		}
-		for _, task := range activeJobs {
-			nonTerminalByJob[task.ID] = task
-		}
+	}
+	activeJobs, err := req.Ledger.ListBySession(
+		ctx,
+		projectID,
+		parentID,
+		api.WorkerStatusPending,
+		api.WorkerStatusRunning,
+		api.WorkerStatusWaiting,
+		api.WorkerStatusHeld,
+	)
+	if err != nil {
+		return unknownReadFailed(projectID, parentID, "list active worker jobs", err)
+	}
+	for _, task := range activeJobs {
+		nonTerminalByJob[task.ID] = task
 	}
 
 	coveredJobs := map[string]struct{}{}
@@ -258,7 +177,7 @@ func readParentOnce(
 	}
 
 	// Include any unbound non-terminal jobs, pending deliveries, or pending overlays
-	// (e.g. ledger-only setups or jobs without a workerrecords row).
+	// (jobs without a workerrecords row).
 	unboundIDs := collectUnboundJobIDs(nonTerminalByJob, pendingDeliveryByJob, pendingOverlayByJob, coveredJobs)
 	for _, jobID := range unboundIDs {
 		task := pickUnboundTask(jobID, nonTerminalByJob, pendingDeliveryByJob, pendingOverlayByJob)

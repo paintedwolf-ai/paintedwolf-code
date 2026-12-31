@@ -136,7 +136,6 @@ func TestBR07InvariantI7LiveKickStagingAndRender(t *testing.T) {
 								"disposition":   liveDisp,
 								"acknowledged":  liveAck,
 								"changed":       liveChanged,
-								"not_applied":   []string(nil),
 							}, 1, nil
 						})
 
@@ -260,7 +259,6 @@ func TestBR07KickStagingTransientDecisionReadFailureThenRecovery(t *testing.T) {
 			"disposition":   "landed",
 			"acknowledged":  true,
 			"changed":       []string{"src/app.go"},
-			"not_applied":   []string(nil),
 		}, 1, nil
 	})
 

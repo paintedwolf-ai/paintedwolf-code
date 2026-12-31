@@ -47,7 +47,7 @@ func (meta JobMeta) permitsCopyRemoval(evidence BranchEvidence) bool {
 
 // The caller owns the folder exclusively and has settled any view.
 // Only an unfinished preparation has never been exposed to a worker.
-func removeReleasedTree(ctx context.Context, stateRoot string, project *os.Root, root string, mgr *Manager, storage *recovery.WorkingProof) error {
+func removeReleasedTree(ctx context.Context, stateRoot string, project *os.Root, root string, mgr *Manager, storage *recovery.WorkingProof, retainedInRecovery bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -97,7 +97,7 @@ func removeReleasedTree(ctx context.Context, stateRoot string, project *os.Root,
 	if !meta.permitsCopyRemoval(evidence) {
 		return errPublishedCopy
 	}
-	if samePreparation {
+	if samePreparation || retainedInRecovery {
 		return removeVerifiedTree(stateRoot, project, tree, storage, false)
 	}
 	repos, err := repositoryEvidence(ctx, stateRoot, root, nil, nil, false)

@@ -171,7 +171,7 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 	if err != nil {
 		return Binding{}, err
 	}
-	if replay {
+	if (replay && !req.Facts.LaneLost) || (latest.BindingGeneration != 0 && latest.BindingGeneration != req.Facts.Generation) {
 		return Binding{Root: latest.PreparationRef, Generation: latest.BindingGeneration, Action: sel.Action}, nil
 	}
 	generation := latest.BindingGeneration + 1
@@ -196,7 +196,8 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 			return errors.Join(ErrClosed, discard(context.WithoutCancel(ctx), binding))
 		}
 		_, err := s.records.RecordPreparation(ctx, req.Actor, req.Op, req.WorkerID, workerrecords.Preparation{
-			SourceResultID: source, PreparationRef: root, BindingGeneration: generation,
+			SourceResultID: req.Facts.LastResultID, PreparationRef: root, BindingGeneration: generation,
+			StartLeftOut: req.Facts.StartLeftOut,
 		})
 		return err
 	})

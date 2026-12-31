@@ -1,0 +1,10 @@
+name: WorkerRoundNextRefused
+description: Why a next round called for at settlement was not admitted.
+go_const_prefix: WorkerRoundNextRefused
+values:
+  - id: spend_limit
+  - id: workflow_stopped
+  - id: approval_withdrawn
+  - id: results_waiting
+  - id: result_unsealed
+  - id: write_overlap

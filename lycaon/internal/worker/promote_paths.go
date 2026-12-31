@@ -13,15 +13,50 @@ import (
 
 	"github.com/lycaon/lycaon/internal/filelock"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/pathglob"
 )
+
+// ResultFiles returns the normalized workspace paths that landing task would
+// change, folding any unlanded parent checkpoints through the landing plan.
+func (s *MergeService) ResultFiles(ctx context.Context, task *api.WorkerTask) (overlayplan.ResultFiles, error) {
+	if s == nil || task == nil {
+		return overlayplan.ResultFiles{}, nil
+	}
+	chat, err := s.landableResults(ctx, task)
+	if err != nil {
+		return overlayplan.ResultFiles{}, err
+	}
+	checkpointID, err := promotionCheckpointID(ctx, task, nil)
+	if err != nil {
+		return overlayplan.ResultFiles{}, err
+	}
+	paths, err := s.jobPromotePaths(ctx, chat, task, checkpointID)
+	if err != nil {
+		return overlayplan.ResultFiles{}, err
+	}
+	return overlayplan.ResultFiles{Paths: overlayplan.NormalizePaths(paths)}, nil
+}
+
+func (s *MergeService) jobPromotePaths(ctx context.Context, chat ChatResults, task *api.WorkerTask, checkpointID string) ([]string, error) {
+	if s == nil || task == nil {
+		return nil, nil
+	}
+	roots := s.taskRootRefs(ctx, task)
+	entries, _, err := s.inspectPromotePlan(ctx, chat, task, roots, checkpointID)
+	if err != nil {
+		return nil, err
+	}
+	return workercompletion.EntryPaths(entries), nil
+}
 
 type promoteScope uint8
 
@@ -374,7 +409,7 @@ func WritePromoteSpillWithCap(hostDataDir, overlayID string, result api.WorkerMe
 	return rel, nil
 }
 
-func (s *MergeService) attachPromoteSpill(hostDataDir, overlayID string, out *api.WorkerMergeResult, assessment PromoteAssessment) {
+func attachPromoteSpill(hostDataDir, overlayID string, out *api.WorkerMergeResult, assessment PromoteAssessment) {
 	if out == nil || len(assessment.Conflicts) == 0 {
 		return
 	}

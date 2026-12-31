@@ -1,8 +1,10 @@
 package worker
 
 import (
+	"errors"
 	"fmt"
 	"hash/fnv"
+	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/httpclient"
@@ -11,8 +13,16 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// claimAdmissionError is a failure to check a continuation when it is claimed. It says nothing about the
+// job, so the claim goes back and a later one checks again.
+type claimAdmissionError struct{ err error }
+
+func (e *claimAdmissionError) Error() string { return e.err.Error() }
+func (e *claimAdmissionError) Unwrap() error { return e.err }
+
 // executionFailure keeps upstream HTML and local network paths out of worker
-// receipts. outage says that the provider's route did not answer.
+// receipts. outage says that what did not answer may answer later: the
+// provider's route, or the records a claim is checked against.
 func executionFailure(renderer ExecuteFailureRenderer, err error) (msg string, rendered *api.WorkerFailure, outage bool) {
 	if err == nil {
 		return "", nil, false
@@ -20,6 +30,21 @@ func executionFailure(renderer ExecuteFailureRenderer, err error) (msg string, r
 	if renderer != nil {
 		v := renderer.RenderExecuteFailure(err)
 		rendered = &v
+	}
+	var claimRefusal *ClaimRefusalError
+	if errors.As(err, &claimRefusal) && claimRefusal.Refusal != "" {
+		if rendered == nil {
+			rendered = &api.WorkerFailure{Code: ExecuteFailureCode(err)}
+		}
+		rendered.NextRefused = claimRefusal.Refusal
+		return strings.TrimSpace(rendered.Message), rendered, false
+	}
+	var claimAdmission *claimAdmissionError
+	if errors.As(err, &claimAdmission) {
+		if rendered == nil {
+			rendered = &api.WorkerFailure{Code: ExecuteFailureCode(err)}
+		}
+		return err.Error(), rendered, true
 	}
 	var route string
 	var status int

@@ -211,8 +211,8 @@ type stubProjectWorkerLister struct {
 	tasks []api.WorkerTask
 }
 
-func (*stubProjectWorkerLister) ListPendingOutcomes(context.Context) ([]api.WorkerTask, error) {
-	return nil, nil
+func (s *stubProjectWorkerLister) ListPendingOverlaysForParent(ctx context.Context, projectID, parentSessionID string) ([]api.WorkerTask, error) {
+	return s.ListBySession(ctx, projectID, parentSessionID, api.WorkerStatusComplete)
 }
 
 func (s *stubProjectWorkerLister) ListBySession(_ context.Context, projectID, sessionID string, status ...api.WorkerStatus) ([]api.WorkerTask, error) {

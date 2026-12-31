@@ -162,7 +162,13 @@ func ValidateGitRefName(ref string) (string, error) {
 	return trimmed, nil
 }
 
-type plannedRefWrite struct{ dstRef, oid string }
+// A first import can create an absent ref. Once landed, the recorded tip
+// must still be there, unless this very update is already visible.
+func validRefTransition(before, after, prior string) bool {
+	return before == after || before == prior
+}
+
+type plannedRefWrite struct{ dstRef, oid, expectedPriorOID string }
 
 // ImportAndValidateCheckpointGitRefs publishes each root's new Git objects from the checkpoint store
 // into that root's repository over its established history, records durable import intent, and
@@ -196,7 +202,7 @@ func ImportAndValidateCheckpointGitRefs(
 	if len(git.Refs) > 0 {
 		primaryDir := strings.TrimSpace(targetRoots[primaryRoot])
 		if repositoryPresent(primaryDir) {
-			request.repoRoot, request.targetRootID, request.rootID, request.refs = primaryDir, primaryRoot, "", git.Refs
+			request.repoRoot, request.targetRootID, request.rootID, request.refs, request.priorLandedRefs = primaryDir, primaryRoot, "", git.Refs, git.PriorLandedRefs
 			planned, err := importRootRefs(ctx, request)
 			if err != nil {
 				return nil, err
@@ -215,7 +221,7 @@ func ImportAndValidateCheckpointGitRefs(
 		if len(git.Roots[rootID].Refs) == 0 || !repositoryPresent(dir) {
 			continue
 		}
-		request.repoRoot, request.targetRootID, request.rootID, request.refs = dir, rootID, rootID, git.Roots[rootID].Refs
+		request.repoRoot, request.targetRootID, request.rootID, request.refs, request.priorLandedRefs = dir, rootID, rootID, git.Roots[rootID].Refs, git.Roots[rootID].PriorLandedRefs
 		planned, err := importRootRefs(ctx, request)
 		if err != nil {
 			return nil, err
@@ -284,9 +290,42 @@ type rootRefImport struct {
 	retained                         []string
 	repoRoot, targetRootID, rootID   string
 	refs                             map[string]string
+	priorLandedRefs                  map[string]string
 	objectCheckpoints                []string
 	authorizedGitDirs                []string
 	resolveGitDirs                   func(rootID, repoRoot string) (string, string, error)
+}
+
+func (req rootRefImport) plan(ctx context.Context) ([]string, []plannedRefWrite, error) {
+	refNames := make([]string, 0, len(req.refs))
+	for name := range req.refs {
+		refNames = append(refNames, name)
+	}
+	sort.Strings(refNames)
+	var (
+		tipOIDs []string
+		writes  []plannedRefWrite
+	)
+	for _, refName := range refNames {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+		cleanRel, nameErr := ValidateGitRefName(refName)
+		if nameErr != nil {
+			return nil, nil, nameErr
+		}
+		oid := strings.ToLower(strings.TrimSpace(req.refs[refName]))
+		if !isHexOID(oid) || isAllZeroOID(oid) {
+			return nil, nil, fmt.Errorf("checkpoint: invalid git oid %q for ref %q", oid, refName)
+		}
+		tipOIDs = append(tipOIDs, oid)
+		priorOID := strings.ToLower(strings.TrimSpace(req.priorLandedRefs[refName]))
+		writes = append(writes, plannedRefWrite{dstRef: "refs/lycaon/workers/" + req.workerID + "/" + cleanRel, oid: oid, expectedPriorOID: priorOID})
+		if req.checkpointID != "" {
+			writes = append(writes, plannedRefWrite{dstRef: "refs/lycaon/checkpoints/" + req.checkpointID + "/" + cleanRel, oid: oid})
+		}
+	}
+	return tipOIDs, writes, nil
 }
 
 func importRootRefs(ctx context.Context, req rootRefImport) (map[string]string, error) {
@@ -306,32 +345,9 @@ func importRootRefs(ctx context.Context, req rootRefImport) (map[string]string, 
 	if err := ensureMinimalGitDirLayout(gitDir, commonGitDir); err != nil {
 		return nil, err
 	}
-	refNames := make([]string, 0, len(req.refs))
-	for name := range req.refs {
-		refNames = append(refNames, name)
-	}
-	sort.Strings(refNames)
-	var (
-		tipOIDs []string
-		writes  []plannedRefWrite
-	)
-	for _, refName := range refNames {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		cleanRel, nameErr := ValidateGitRefName(refName)
-		if nameErr != nil {
-			return nil, nameErr
-		}
-		oid := strings.ToLower(strings.TrimSpace(req.refs[refName]))
-		if !isHexOID(oid) || isAllZeroOID(oid) {
-			return nil, fmt.Errorf("checkpoint: invalid git oid %q for ref %q", oid, refName)
-		}
-		tipOIDs = append(tipOIDs, oid)
-		writes = append(writes, plannedRefWrite{dstRef: "refs/lycaon/workers/" + req.workerID + "/" + cleanRel, oid: oid})
-		if req.checkpointID != "" {
-			writes = append(writes, plannedRefWrite{dstRef: "refs/lycaon/checkpoints/" + req.checkpointID + "/" + cleanRel, oid: oid})
-		}
+	tipOIDs, writes, err := req.plan(ctx)
+	if err != nil {
+		return nil, err
 	}
 	pub := gitPublication{repoRoot: req.repoRoot, commonGitDir: commonGitDir, tips: tipOIDs}
 	for _, id := range append([]string{req.checkpointID}, req.objectCheckpoints...) {
@@ -381,8 +397,13 @@ func planCheckpointRefTransaction(storeDir, gitDir, commonGitDir, cleanCheckpoin
 	var commands strings.Builder
 	for _, w := range writes {
 		curOID := resolveExistingGitRefWithPacked(commonGitDir, gitDir, w.dstRef, packed)
-		if curOID != "" && curOID != w.oid {
+		if !validRefTransition(curOID, w.oid, w.expectedPriorOID) {
 			return refTransaction{}, fmt.Errorf("%w: %s has %s, want %s", ErrCheckpointRefConflict, w.dstRef, curOID, w.oid)
+		}
+		if curOID != "" && curOID != w.oid {
+			expectedOld[w.dstRef] = curOID
+			_, _ = fmt.Fprintf(&commands, "update %s %s %s\n", w.dstRef, w.oid, curOID)
+			continue
 		}
 		expectedOld[w.dstRef] = curOID
 		op := "create"
