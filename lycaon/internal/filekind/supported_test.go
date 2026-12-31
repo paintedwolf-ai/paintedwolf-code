@@ -8,17 +8,38 @@ import (
 )
 
 func TestGrammarSupportFollowsTheCatalog(t *testing.T) {
+	rawCatalog, err := config.ReadEmbedded(config.GrammarSupport)
+	if err != nil {
+		t.Fatalf("read embedded grammar support catalog: %v", err)
+	}
+	var doc struct {
+		Grammars []grammarSupport `yaml:"grammars"`
+	}
+	if err := config.DecodeYAML(rawCatalog, &doc); err != nil {
+		t.Fatalf("decode embedded grammar support catalog: %v", err)
+	}
+	if len(doc.Grammars) == 0 {
+		t.Fatal("embedded grammar support catalog is empty")
+	}
+
 	supported := SupportedLanguages()
 	if !slices.IsSorted(supported) {
 		t.Fatalf("supported languages are not sorted: %v", supported)
 	}
-	for _, entry := range supportCatalog() {
+	wantStructural := 0
+	for _, entry := range doc.Grammars {
+		if entry.StructuralNavigation {
+			wantStructural++
+		}
 		if slices.Contains(supported, entry.Name) != entry.StructuralNavigation {
 			t.Fatalf("%s structural navigation = %v, roster disagrees", entry.Name, entry.StructuralNavigation)
 		}
 		if EmbedsScripts(entry.Name) != entry.EmbeddedScripts {
 			t.Fatalf("%s embedded scripts = %v, lookup disagrees", entry.Name, entry.EmbeddedScripts)
 		}
+	}
+	if len(supported) != wantStructural {
+		t.Fatalf("SupportedLanguages count = %d, want %d from embedded catalog", len(supported), wantStructural)
 	}
 	if EmbedsScripts("") || slices.Contains(supported, "") {
 		t.Fatal("an unnamed grammar has support")
