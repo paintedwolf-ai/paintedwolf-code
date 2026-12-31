@@ -70,6 +70,7 @@ export function createHomeComposition(options: { mode: () => SessionMode | undef
         lastStoredContent = savedContent;
       }
     } else if (outcome.status === "refused" && untrack(id) === draftId && outcome.stored.id === draftId) {
+      lastStoredContent = contentOf(outcome.stored);
       setRevision((current) => Math.max(current, outcome.stored.revision));
     }
   };
@@ -148,7 +149,11 @@ export function createHomeComposition(options: { mode: () => SessionMode | undef
         ? commitSave(snapshotRecord)
         : commitClear(savedId, savedRevision);
       void savePromise
-        .then(async () => {
+        .then(async (outcome) => {
+          if (outcome.status === "refused") {
+            for (const item of pendingFiles) inFlightByteIds.delete(item.id);
+            return;
+          }
           for (const item of pendingFiles) {
             const stillAttached = untrack(attachments).some((current) => current.id === item.id);
             const transferred = transferredByteIds.has(item.id);

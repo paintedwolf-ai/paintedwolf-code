@@ -45,9 +45,29 @@ type State = {
 
 export type CompositionContent = Pick<CompositionRecord, "text" | "mode" | "chips">;
 
-type PendingCompositionWrite =
-  | { kind: "save"; composition: CompositionRecord; base: CompositionContent | null }
-  | { kind: "clear"; id?: string; maxRevision?: number; expected: CompositionContent | null };
+export type CompositionSaveOutcome =
+  | { status: "saved" }
+  | { status: "refused"; stored: CompositionRecord }
+  | { status: "superseded" };
+
+export type PendingCompositionSave = {
+  kind: "save";
+  composition: CompositionRecord;
+  base: CompositionContent | null;
+  predecessor?: PendingCompositionSave;
+  outcome?: CompositionSaveOutcome;
+};
+
+export type PendingCompositionClear = {
+  kind: "clear";
+  id?: string;
+  maxRevision?: number;
+  expected: CompositionContent | null;
+  predecessor?: PendingCompositionSave;
+  outcome?: CompositionSaveOutcome;
+};
+
+export type PendingCompositionWrite = PendingCompositionSave | PendingCompositionClear;
 
 const [state, setState] = createStore<State>({ loaded: false, records: {}, runtime: {} });
 
