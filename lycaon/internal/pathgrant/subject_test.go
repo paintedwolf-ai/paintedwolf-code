@@ -334,6 +334,15 @@ func TestSubjectMaxCanonicalPathBytes(t *testing.T) {
 		t.Fatalf("1024-byte path error = %v (code=%q ok=%v), want %q", err, code, ok, pathgrant.ErrCodePathTooLong)
 	}
 
+	// Past the system's own limit the path has no canonical name, and the reason stays the same.
+	for len(overPath) <= 4096 {
+		overPath = filepath.Join(overPath, strings.Repeat("a", 100))
+	}
+	_, err = pathgrant.OutputRedirectSubject(overPath)
+	if !pathgrant.IsPathTooLong(err) {
+		t.Fatalf("%d-byte path error = %v, want %q", len(overPath), err, pathgrant.ErrCodePathTooLong)
+	}
+
 	// Non-absolute path: must fail with ErrCodeNotAbsolute.
 	_, err = pathgrant.OutputRedirectSubject("relative/path.txt")
 	code, ok = pathgrant.SubjectErrorCodeOf(err)
