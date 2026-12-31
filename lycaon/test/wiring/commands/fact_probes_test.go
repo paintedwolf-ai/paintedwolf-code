@@ -291,7 +291,7 @@ func seedExamples(t *testing.T, s *replaySession, examples map[string]any) {
 	database, _ := examples["database_discovery"].(string)
 	relation, _ := examples["database_relation"].(string)
 	// A record relation is the host's own and exists in every database.
-	if _, records := examples["records_example"]; database != "" && relation != "" && !records {
+	if _, isRecord := recordrelations.Lookup(relation); database != "" && relation != "" && !isRecord {
 		runToSuccess(t, s, "sqlite3 "+database+" 'CREATE TABLE "+relation+"(body TEXT)'")
 	}
 }
