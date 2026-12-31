@@ -59,6 +59,7 @@ func checkVocabSwitch(r *invariants.Run, reg *Registry, prog *invariants.Program
 	}
 	covered := map[string]bool{}
 	var defaultClause *ast.CaseClause
+	var emptyCaseClause *ast.CaseClause
 	for _, raw := range stmt.Body.List {
 		clause, ok := raw.(*ast.CaseClause)
 		if !ok {
@@ -69,9 +70,19 @@ func checkVocabSwitch(r *invariants.Run, reg *Registry, prog *invariants.Program
 			continue
 		}
 		for _, expr := range clause.List {
+			if isEmptyStringLit(expr) {
+				emptyCaseClause = clause
+			}
 			if val, ok := vocabMemberValue(pkg, expr, vt); ok {
 				covered[val] = true
 			}
+		}
+	}
+
+	if emptyCaseClause != nil {
+		if defaulted, pos, ok := defaultAssignsOrReturnsMember(pkg, emptyCaseClause, vt); ok {
+			r.ReportAt(pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(pos)}, "empty case on %s silently defaults to vocab member %q", vt.Name, defaulted)
+			return
 		}
 	}
 
@@ -235,34 +246,37 @@ func stmtsAlwaysReturnError(prog *invariants.Program, pkg *invariants.TypedPacka
 		if stmtAlwaysReturnsError(prog, pkg, stmt) {
 			return true
 		}
-		if stmtExitsWithoutRejecting(prog, pkg, stmt) {
+		if stmtMayExitWithoutRejecting(prog, pkg, stmt) {
 			return false
 		}
 	}
 	return false
 }
 
-func stmtExitsWithoutRejecting(prog *invariants.Program, pkg *invariants.TypedPackage, stmt ast.Stmt) bool {
-	exits := false
+func stmtMayExitWithoutRejecting(prog *invariants.Program, pkg *invariants.TypedPackage, stmt ast.Stmt) bool {
+	if stmt == nil {
+		return false
+	}
+	found := false
 	ast.Inspect(stmt, func(n ast.Node) bool {
-		if exits {
+		if found || n == nil {
 			return false
 		}
-		switch s := n.(type) {
+		switch node := n.(type) {
 		case *ast.FuncLit:
 			return false
 		case *ast.BranchStmt:
-			exits = true
+			found = true
 			return false
 		case *ast.ReturnStmt:
-			if !returnsProvablyNonNilError(prog, pkg, s) {
-				exits = true
+			if !returnsProvablyNonNilError(prog, pkg, node) {
+				found = true
 				return false
 			}
 		}
 		return true
 	})
-	return exits
+	return found
 }
 
 func stmtAlwaysReturnsError(prog *invariants.Program, pkg *invariants.TypedPackage, stmt ast.Stmt) bool {
