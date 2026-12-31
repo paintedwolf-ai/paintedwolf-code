@@ -33,8 +33,8 @@ type Record struct {
 	Custody          FileCustody // workspace file custody state and cross-kind replacement sequence
 
 	recordPathIndex
-	urls              recordURLs                // addresses beyond the primary URL
-	sourceRowIndex    int                       // 0-based position in source highlights/anchors array when minted
+	urls              recordURLs // addresses beyond the primary URL
+	sourceRowIndex    int        // 0-based position in source highlights/anchors array when minted
 	hasSourceRowIndex bool
 
 	// Gate/inspector fields — populated when GateType != "" (scan verify/security rows).
@@ -84,6 +84,10 @@ type FileCustody struct {
 	// this custody until a later whole-file record on that file replaces it.
 	Tree bool
 	Seq  int // positive monotonic per-session sequence when ReplacesWholeFileCustody is true
+	// CoversUpTo, when non-nil, bounds which earlier custody sequence numbers
+	// this record can supersede. A nil value is a legacy record covering up to
+	// its own Seq.
+	CoversUpTo *int
 }
 
 // ShowedLineNumbers reports whether the output behind this record let its reader
@@ -120,8 +124,18 @@ func (r *Record) setSourceRowIndex(idx int) {
 	}
 }
 
+// EffectiveCoversUpTo returns the highest earlier custody sequence number that
+// r can supersede. Legacy records without an explicit bound cover up to Seq.
+func (r Record) EffectiveCoversUpTo() int {
+	if r.Custody.CoversUpTo != nil {
+		return *r.Custody.CoversUpTo
+	}
+	return r.Custody.Seq
+}
+
 // Ledger is the handle-keyed evidence ledger for citation grounding.
 type Ledger struct {
+	pending           map[string]FileOrigin
 	Handles           map[string]Record   // handle → record (single store)
 	ByPath            map[string][]string // normalized path → handles (newest last)
 	byPathOrder       map[string][]string // normalized path → handles in chronological assembly order

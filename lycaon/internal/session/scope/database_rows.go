@@ -34,14 +34,18 @@ type databaseAssignment struct {
 	mode    api.SessionMode
 }
 
-func (m *Service) databaseAssignment(ctx context.Context, sess *api.Session) (databaseAssignment, error) {
+func (m *Service) rootAuthority(ctx context.Context, session string) (store.RootAuthority, error) {
 	resolver, ok := m.store.(interface {
 		ResolveEffectiveMode(context.Context, string) (store.RootAuthority, error)
 	})
 	if !ok {
-		return databaseAssignment{}, workspace.ErrUnavailable
+		return store.RootAuthority{}, workspace.ErrUnavailable
 	}
-	root, err := resolver.ResolveEffectiveMode(ctx, sess.ID)
+	return resolver.ResolveEffectiveMode(ctx, session)
+}
+
+func (m *Service) databaseAssignment(ctx context.Context, sess *api.Session) (databaseAssignment, error) {
+	root, err := m.rootAuthority(ctx, sess.ID)
 	if err != nil {
 		return databaseAssignment{}, err
 	}

@@ -27,6 +27,9 @@ type CallerScope struct {
 	Enforced  bool
 	ProjectID string
 	Folders   []AuthorizedFolder
+	workerID  string
+	parentID  string
+	sessionID string
 }
 
 func (v ResultViews) resolveCallerScope(ctx context.Context, tctx tools.ToolContext) (CallerScope, error) {
@@ -38,6 +41,9 @@ func (v ResultViews) resolveCallerScope(ctx context.Context, tctx tools.ToolCont
 		return CallerScope{}, err
 	}
 	scope.Enforced = true
+	scope.workerID = tctx.Identity.WorkerRecordID
+	scope.parentID = tctx.Identity.ParentSessionID
+	scope.sessionID = tctx.Identity.SessionID
 	return scope, nil
 }
 
@@ -66,6 +72,16 @@ func (s CallerScope) FolderForPath(canonicalPath string) (AuthorizedFolder, bool
 // AuthorizeScan reports whether rec is readable by this invocation and returns
 // its matched AuthorizedFolder. An explicit foreign scan ID cannot confer access.
 func (s CallerScope) AuthorizeScan(ctx context.Context, passes *scanbase.FullPassStore, rec *api.CodeScan) (AuthorizedFolder, bool, error) {
+	if rec != nil && passes != nil {
+		worker, err := passes.WorkerSource(ctx, rec.ID)
+		if err != nil {
+			return AuthorizedFolder{}, false, err
+		}
+		if worker != nil {
+			folder, ok := s.workerFolder(worker)
+			return folder, ok, nil
+		}
+	}
 	if !s.Enforced {
 		return AuthorizedFolder{}, rec != nil, nil
 	}
@@ -77,12 +93,21 @@ func (s CallerScope) AuthorizeScan(ctx context.Context, passes *scanbase.FullPas
 		return AuthorizedFolder{}, false, nil
 	}
 	if passes != nil && s.ProjectID != "" && folder.RootID != "" {
-		_, allowed, err := passes.ResolveScanPassForScope(ctx, s.ProjectID, folder.RootID, folder.Incarnation, folder.CanonicalPath, rec.ID)
+		passID, allowed, err := passes.ResolveScanPassForScope(ctx, s.ProjectID, folder.RootID, folder.Incarnation, folder.CanonicalPath, rec.ID)
 		if err != nil {
 			return AuthorizedFolder{}, false, err
 		}
 		if !allowed {
 			return AuthorizedFolder{}, false, nil
+		}
+		if passID != "" {
+			pass, err := passes.FullPass(ctx, passID)
+			if err != nil || pass == nil {
+				return AuthorizedFolder{}, false, err
+			}
+			_, _, accepted := s.ScopeFullPass(*pass)
+			folder, ok = accepted[normalizeScopePath(rec.CanonicalPath)]
+			return folder, ok, nil
 		}
 	}
 	return folder, true, nil
@@ -167,11 +192,32 @@ func (s CallerScope) NarrowScan(rec api.CodeScan, folder AuthorizedFolder) (api.
 		scoped.Guidance = nil
 		scoped.CoverageStatus = ""
 	}
+	if withheld || folder.Inventory.Limited() {
+		scoped.Error = ""
+		scoped.FindingsByKind = scanbase.CountFindingsByKind(scoped.Findings)
+		scoped.UnmappedCount = scanbase.CountUnmappedSAST(scoped.Findings)
+		scoped.FindingsMerged = 0
+	}
 	if withheld || !counts.Known {
 		// Never expose raw unscoped result JSON alongside narrowed or unverified data.
 		scoped.Result = nil
 	}
 	return scoped, counts, withheld
+}
+
+// NarrowFixedFindings applies folder's compiled path policy to resolved
+// findings so restricted callers never see fixed findings outside readable paths.
+func (s CallerScope) NarrowFixedFindings(fixed []api.SecurityFinding, folder AuthorizedFolder) []api.SecurityFinding {
+	if !s.Enforced || len(fixed) == 0 {
+		return fixed
+	}
+	if folder.Inventory.Readable != nil {
+		return folder.Inventory.Findings(fixed)
+	}
+	if folder.Inventory.Limited() {
+		return nil
+	}
+	return fixed
 }
 
 func narrowGuidance(guidance []api.ScanGuidanceSummary, visibleFindings []api.SecurityFinding, inv scanfindings.InventoryScope, hadFindings bool) ([]api.ScanGuidanceSummary, bool) {
@@ -243,31 +289,17 @@ func (s CallerScope) ScopeFullPass(pass scanbase.FullPass) (scanbase.FullPass, b
 }
 
 func queryScopedScan(scoped api.CodeScan, req scanbase.QueryRequest) (*api.ScanQueryResponse, error) {
-	filtered := scanbase.FilterAndDedupeFindings(scoped.Findings, req)
+	introduced := scanbase.FilterIntroducedSince(scoped.Findings, req.IntroducedSince)
+	filtered := scanbase.FilterAndDedupeFindings(introduced, req)
 	start, end, truncated, nextCursor, err := scanbase.ResolveQueryPage(req, len(filtered))
 	if err != nil {
 		return nil, err
 	}
 	page := filtered[start:end]
-	pageRules := make(map[string]bool, len(page))
-	for _, f := range page {
-		if f.RuleID != "" {
-			pageRules[f.RuleID] = true
-		}
-	}
-	guidance := make([]api.ScanGuidanceSummary, 0, len(scoped.Guidance))
-	for _, g := range scoped.Guidance {
-		if len(page) == 0 {
-			continue
-		}
-		if g.RuleID == "" || pageRules[g.RuleID] {
-			guidance = append(guidance, g)
-		}
-	}
 	return &api.ScanQueryResponse{
 		ScanID:     scoped.ID,
 		Findings:   page,
-		Guidance:   guidance,
+		Guidance:   scanbase.GuidanceForFindings(page, scoped.Guidance),
 		TotalMatch: len(filtered),
 		Truncated:  truncated,
 		NextCursor: nextCursor,

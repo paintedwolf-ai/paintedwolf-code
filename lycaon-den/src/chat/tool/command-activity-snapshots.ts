@@ -20,6 +20,7 @@ type SnapshotBatch = {
   session: string;
   client: LycaonClient;
   results: Map<string, CommandProgramReceipt>;
+  failedKeys: Set<string>;
 };
 
 const clientCaches = new WeakMap<LycaonClient, ClientSnapshotCache>();
@@ -111,13 +112,18 @@ async function loadSnapshotBatch(
   programs: readonly CommandProgramReceipt[],
 ): Promise<SnapshotBatch> {
   const results = new Map<string, CommandProgramReceipt>();
+  const failedKeys = new Set<string>();
   for (let offset = 0; offset < programs.length; offset += 2) {
-    await Promise.all(programs.slice(offset, offset + 2).map(async program => {
-      const receipt = await fetchSharedSummary(client, session, program);
-      results.set(program.id, receipt);
+    await Promise.allSettled(programs.slice(offset, offset + 2).map(async program => {
+      try {
+        const receipt = await fetchSharedSummary(client, session, program);
+        results.set(program.id, receipt);
+      } catch {
+        failedKeys.add(summaryCacheKey(session, program.id, program.activity_revision));
+      }
     }));
   }
-  return { session, client, results };
+  return { session, client, results, failedKeys };
 }
 
 /**
@@ -147,14 +153,11 @@ export function useCommandActivitySnapshots(entries: () => readonly ActivitySpan
     return { session, client, programs, key };
   }, { equals: (a, b) => a?.session === b?.session && a?.client === b?.client && a?.key === b?.key });
   const [settled, setSettled] = createSignal<SnapshotBatch>();
-  const [failed, setFailed] = createSignal<ReturnType<typeof requests>>();
   createEffect(requests, request => {
-    setFailed(undefined);
     if (!request) return;
     let current = true;
     void loadSnapshotBatch(request.session, request.client, request.programs).then(
       batch => { if (current) setSettled(batch); },
-      () => { if (current) setFailed(request); },
     );
     // Shared reads may finish for another consumer. Only this consumer's publication stops.
     return () => { current = false; };
@@ -168,22 +171,25 @@ export function useCommandActivitySnapshots(entries: () => readonly ActivitySpan
       ? cacheForClient(client).settled.get(summaryCacheKey(session, program.id, program.activity_revision))
       : undefined;
     const latest = settled();
-    const fetched = latest?.session === session && latest?.client === client
-      ? latest?.results.get(program.id)
-      : undefined;
+    const sameBatch = latest?.session === session && latest?.client === client;
+    const fetched = sameBatch ? latest.results.get(program.id) : undefined;
     const retained = preferredCommandProgram(fetched, warm);
     const live = currentProgress(session, part, retained);
     if (live) return live;
-    const request = requests();
-    if (!warm && request && failed() === request && request.programs.some(value => value.id === program.id)) {
-      return { ...program, activities: undefined };
-    }
     if (retained) {
       if (program.activity_revision !== undefined && (retained.activity_revision ?? 0) < program.activity_revision) {
         return { ...program, activities: program.activities };
       }
       return retained;
     }
+    if (
+      session &&
+      sameBatch &&
+      latest.failedKeys.has(summaryCacheKey(session, program.id, program.activity_revision))
+    ) {
+      return { ...program, activities: undefined };
+    }
+    const request = requests();
     if (!request?.programs.some(value => value.id === program.id)) return undefined;
     // An unsettled program keeps its recorded rows until the receipt arrives.
     return commandProgramActive(program) ? program : { ...program, activities: [] };

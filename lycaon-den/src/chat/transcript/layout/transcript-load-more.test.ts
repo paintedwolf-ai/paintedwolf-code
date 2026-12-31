@@ -399,6 +399,52 @@ describe("createTranscriptPaging", () => {
     expect(listSessionMessages.mock.calls.length).toBeGreaterThan(32);
   });
 
+  it("continues loading from the advanced cursor when a concurrent jump already applied the same older page", async () => {
+    const appStore = createAppStore();
+    appStore.actions.installTranscriptBaseline("s-race", [older(30)], 31, {
+      hasMoreBefore: true,
+      hasMoreAfter: false,
+    });
+    let resolveA!: (page: { messages: ReturnType<typeof older>[]; turn_clocks: Record<string, never>; turn_loads: Record<string, never>; before_cursor?: string }) => void;
+    let resolveB!: typeof resolveA;
+    let callCount = 0;
+    const listSessionMessages = vi.fn().mockImplementation(async (_sid: string, opts?: { before_message_id?: string }) => {
+      callCount += 1;
+      if (callCount === 1) return new Promise((resolve) => { resolveA = resolve; });
+      if (callCount === 2) return new Promise((resolve) => { resolveB = resolve; });
+      if (opts?.before_message_id === "old-20") {
+        return {
+          messages: [older(10)],
+          turn_clocks: {},
+          turn_loads: {},
+        };
+      }
+      return { messages: [], turn_clocks: {}, turn_loads: {} };
+    });
+    const client = stubClient({ listSessionMessages });
+
+    // Jump A wants old-20 on page 1; jump B wants old-10 on page 2. Both request before old-30.
+    const jumpA = ensureTranscriptRevealAnchorLoaded(client, appStore, "s-race", {
+      chicklet: "message",
+      anchorId: "old-20",
+    });
+    const jumpB = ensureTranscriptRevealAnchorLoaded(client, appStore, "s-race", {
+      chicklet: "message",
+      anchorId: "old-10",
+    });
+    await vi.waitFor(() => expect(listSessionMessages).toHaveBeenCalledTimes(2));
+
+    // A resolves first and advances the cursor from old-30 to old-20.
+    const page1 = { messages: [older(20)], turn_clocks: {}, turn_loads: {}, before_cursor: "older" };
+    resolveA(page1);
+    await expect(jumpA).resolves.toBe(true);
+
+    // B's duplicate page-1 response is rejected as already applied, so B must continue to old-20 -> old-10.
+    resolveB(page1);
+    await expect(jumpB).resolves.toBe(true);
+    expect(appStore.state.messages.some((m) => m.id === "old-10")).toBe(true);
+  });
+
   it("stops a reveal walk when the server does not advance the before cursor", async () => {
     const appStore = createAppStore();
     appStore.actions.installTranscriptBaseline("s-stalled", [older(50)], 51, {

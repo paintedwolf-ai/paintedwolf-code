@@ -44,7 +44,7 @@ func checkInstructionWrites(r *invariants.Run) {
 					dst = rel
 				}
 				if instructionPath(r, f, dst) {
-					r.ReportAt(call.Pos(), f.Site(call.Pos()), "writes AGENTS.md outside the reviewed file-change path")
+					r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(call.Pos())}, "writes AGENTS.md outside the reviewed file-change path")
 				}
 			})
 		}
@@ -57,7 +57,7 @@ func checkInstructionWrites(r *invariants.Run) {
 				dst = qualifiedRelativePath(dst)
 			}
 			if dst != nil && instructionPath(r, f, dst) {
-				r.ReportAt(call.Pos(), f.Site(call.Pos()), "writes AGENTS.md outside the reviewed file-change path")
+				r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(call.Pos())}, "writes AGENTS.md outside the reviewed file-change path")
 			}
 		}, targets...)
 	}

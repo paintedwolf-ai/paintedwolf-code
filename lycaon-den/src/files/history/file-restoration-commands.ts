@@ -21,6 +21,19 @@ import { type FileBufferKey } from "../components/project-files-model.ts";
 import { resolvedScope, scopeBaseline, scopeComparisonTarget, scopeEffectFor, scopeSessionId } from "../tree/scope-resolution.ts";
 import type { FileVersionHistory } from "./file-version.ts";
 import type { FilesScope } from "../components/files-scope.ts";
+import { reportSurfaceFailure, type SurfaceFailureCopy } from "../../notices/surface-failure.ts";
+
+export const FILE_REVERT_FAILURE: SurfaceFailureCopy = {
+  code: "files_revert_failed",
+  title: "Could not revert the file",
+  suggestedAction: "Refresh the comparison and try again.",
+};
+
+export function revertFailureMessage(error: unknown): string {
+  if (typeof error === "string" && error.trim()) return error.trim();
+  if (error instanceof Error && error.message.trim()) return error.message.trim();
+  return "Could not revert the file.";
+}
 
 type RestorationDependencies = Pick<FilesScope, "projectId" | "client" | "sourceSessionId" | "activeBuffer" |
   "setSaveError" | "reloadBuffer" | "refreshScopeMarks"> & {
@@ -38,55 +51,64 @@ export function createFileRestoration({ projectId, client, sourceSessionId, acti
     showFileUndoToast({ projectId: pid, label, undo: [undo] });
   };
 
+  const reportRevertFailure = (pid: string, message: string, cause?: unknown) => {
+    setSaveError(message);
+    reportSurfaceFailure(FILE_REVERT_FAILURE, cause ?? message, pid, message);
+  };
+
   const runFileRevert = async (rootId: string, path: string, origin: "tree" | "review" | FileBuffer) => {
     const c = client();
     if (!c) return;
     const pid = projectId();
-    const baseline = scopeBaseline(pid);
-    if (!baseline) {
-      setSaveError("Choose a comparison to revert against.");
-      return;
+    try {
+      const baseline = scopeBaseline(pid);
+      if (!baseline) {
+        reportRevertFailure(pid, "Choose a comparison to revert against.");
+        return;
+      }
+      const displayed = workspaceRootCheckout(pid, rootId);
+      const destination = typeof origin === "string" ? displayed?.worktreeId
+        : singleCheckoutWorktreeId(bufferCheckoutWorktreeId(pid, origin));
+      const sessionId = scopeSessionId(pid);
+      const original = resolvedScope(pid).reviewRoots?.find(root => root.id === rootId);
+      const change = scopeEffectFor(pid, rootId, path);
+      const target = scopeComparisonTarget(pid, rootId, path);
+      // The review follows its chat. A tree pick or a restored tab can show another checkout.
+      const workspace = await c.getSourceWorkspace(pid, sessionId).catch(() => undefined);
+      if (client() !== c || projectId() !== pid) return;
+      const reviewed = workspace?.roots.find(root => root.id === rootId);
+      if (sessionId && (!original || !reviewed || original.path !== reviewed.path || original.checkout !== reviewed.worktree_id)) {
+        reportRevertFailure(pid, "Refresh the comparison before reverting. Its checkout could not be verified.");
+        return;
+      }
+      const reviewedId = reviewed?.worktree_id?.trim() || undefined;
+      const worktreeId = origin === "review" && baseline === "commit" ? reviewedId : destination;
+      const plainFolder = reviewed && displayed && !reviewed.repo_id && !displayed.repoId &&
+        !reviewed.branch_id && !displayed.branchId && reviewed.path === displayed.path;
+      if (!reviewed || worktreeId === null || (!worktreeId && (!plainFolder || baseline === "commit"))) {
+        reportRevertFailure(pid, "Could not determine the checkout to revert.");
+        return;
+      }
+      const matchesReview = worktreeId === reviewedId;
+      if (baseline !== "commit" && (!matchesReview || !change?.fileId)) {
+        reportRevertFailure(pid, "Switch to this file's checkout to revert against this comparison.");
+        return;
+      }
+      const res = await revertFileToBaseline(c, pid, {
+        fileId: matchesReview ? change?.fileId ?? "" : "",
+        rootId, path, baseline, sessionId, worktreeId,
+        comparisonTarget: matchesReview ? target : { rootId, path, baseline: "commit" },
+        tip: matchesReview ? change?.tip : null,
+      });
+      if (!res.ok) {
+        reportRevertFailure(pid, res.conflict ? "Disk changed — review again." : res.error);
+        return;
+      }
+      notifyUndo(res.label, res.undo, pid);
+      void refreshScopeMarks();
+    } catch (error) {
+      reportRevertFailure(pid, revertFailureMessage(error), error);
     }
-    const displayed = workspaceRootCheckout(pid, rootId);
-    const destination = typeof origin === "string" ? displayed?.worktreeId
-      : singleCheckoutWorktreeId(bufferCheckoutWorktreeId(pid, origin));
-    const sessionId = scopeSessionId(pid);
-    const original = resolvedScope(pid).reviewRoots?.find(root => root.id === rootId);
-    const change = scopeEffectFor(pid, rootId, path);
-    const target = scopeComparisonTarget(pid, rootId, path);
-    // The review follows its chat. A tree pick or a restored tab can show another checkout.
-    const workspace = await c.getSourceWorkspace(pid, sessionId).catch(() => undefined);
-    if (client() !== c || projectId() !== pid) return;
-    const reviewed = workspace?.roots.find(root => root.id === rootId);
-    if (sessionId && (!original || !reviewed || original.path !== reviewed.path || original.checkout !== reviewed.worktree_id)) {
-      setSaveError("Refresh the comparison before reverting. Its checkout could not be verified.");
-      return;
-    }
-    const reviewedId = reviewed?.worktree_id?.trim() || undefined;
-    const worktreeId = origin === "review" && baseline === "commit" ? reviewedId : destination;
-    const plainFolder = reviewed && displayed && !reviewed.repo_id && !displayed.repoId &&
-      !reviewed.branch_id && !displayed.branchId && reviewed.path === displayed.path;
-    if (!reviewed || worktreeId === null || (!worktreeId && (!plainFolder || baseline === "commit"))) {
-      setSaveError("Could not determine the checkout to revert.");
-      return;
-    }
-    const matchesReview = worktreeId === reviewedId;
-    if (baseline !== "commit" && (!matchesReview || !change?.fileId)) {
-      setSaveError("Switch to this file's checkout to revert against this comparison.");
-      return;
-    }
-    const res = await revertFileToBaseline(c, pid, {
-      fileId: matchesReview ? change?.fileId ?? "" : "",
-      rootId, path, baseline, sessionId, worktreeId,
-      comparisonTarget: matchesReview ? target : { rootId, path, baseline: "commit" },
-      tip: matchesReview ? change?.tip : null,
-    });
-    if (!res.ok) {
-      setSaveError(res.conflict ? "Disk changed — review again." : res.error);
-      return;
-    }
-    notifyUndo(res.label, res.undo, pid);
-    void refreshScopeMarks();
   };
 
   const settleVersionRestore = (

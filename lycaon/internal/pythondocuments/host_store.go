@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -180,7 +181,9 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 			return DocumentSnapshot{Target: target}, mapOSErrno(err)
 		}
 		if ok {
-			return snapshotFromEditorDraft(target, draft, linfo, lstatErr), pythonruntime.ErrnoSuccess
+			snap := snapshotFromEditorDraft(target, draft, linfo, lstatErr)
+			snap.HostPath = abs
+			return snap, pythonruntime.ErrnoSuccess
 		}
 	}
 
@@ -207,6 +210,7 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 	dev, ino, backingID, atime := statBackingMeta(linfo)
 	return DocumentSnapshot{
 		Target:     target,
+		HostPath:   abs,
 		Bytes:      data,
 		Mode:       linfo.Mode(),
 		AccessTime: atime,
@@ -384,6 +388,11 @@ func (s *HostDocumentStore) PublishWrite(ctx context.Context, req PublishWriteRe
 	}
 	rel := cleanRelPath(req.Target.RelPath)
 	if s.editor != nil {
+		change := req.FileChange(filepath.Join(root.Dir, filepath.FromSlash(rel)))
+		recordOrigin, err := evidence.BeginFileChanges(ctx, change)
+		if err != nil {
+			return PublishResult{}, err
+		}
 		rev, handled, err := s.editor.PublishDraft(ctx, req.Target.RootID, req.Target.Branch, rel, req.BaseRevision, req.Bytes)
 		if err != nil {
 			var conflictErr *RevisionConflictError
@@ -394,6 +403,10 @@ func (s *HostDocumentStore) PublishWrite(ctx context.Context, req PublishWriteRe
 			return PublishResult{}, err
 		}
 		if handled {
+			if rev.UnsavedDraft { // The file on disk is still the old one.
+				change.Kind = evidence.FileJoined
+			}
+			recordOrigin(change)
 			return PublishResult{
 				CommittedRevision: rev,
 				BytesWritten:      int64(len(req.Bytes)),
@@ -511,4 +524,13 @@ func mapOSErrno(err error) pythonruntime.Errno {
 	default:
 		return pythonruntime.ErrnoEIO
 	}
+}
+
+// FileChange carries the origin captured by Python to the editor or disk write.
+func (req PublishWriteRequest) FileChange(path string) evidence.FileChange {
+	change := evidence.FileChange{Kind: evidence.FileWritten, Path: path, Program: !req.HasOriginURLs, External: req.OriginExternal, URLs: req.OriginURLs, HasURLs: req.HasOriginURLs}
+	if req.PreservedOriginPath != "" {
+		change.From = []string{req.PreservedOriginPath}
+	}
+	return change
 }

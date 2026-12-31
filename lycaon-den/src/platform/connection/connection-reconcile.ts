@@ -29,6 +29,7 @@ type ReconcilePorts = {
   resubscribeForeground(appStore: AppStore): void;
 };
 export function createConnectionReconcile(host: Pick<ConnectionHost, "generation" | "client" | "connection" | "assertCurrent" | "handshake">, ports: ReconcilePorts) {
+  let pendingStoreRevisionReconcile = false;
   /** Read-only project registry for actions that resolve path → id. */
   function projectsRegistry(): readonly Project[] {
     return ports.projects()?.state.projects ?? [];
@@ -125,6 +126,7 @@ export function createConnectionReconcile(host: Pick<ConnectionHost, "generation
         const health = await fetchHealth(connection.baseUrl);
         host.assertCurrent(generation, client);
         revisionChanged = noteStoreRevision(health.store_revision);
+        if (revisionChanged) pendingStoreRevisionReconcile = true;
         const skew = noteHealthResponse(health);
         if (skew) ports.notices().publish(skew);
         // Recovery mode exposes no project or session routes.
@@ -155,9 +157,10 @@ export function createConnectionReconcile(host: Pick<ConnectionHost, "generation
     await reconcileActiveShellProject(appStore, client);
     host.assertCurrent(generation, client);
 
-    if (revisionChanged) {
+    if (revisionChanged || pendingStoreRevisionReconcile) {
       void persistAppStateInBackground({ lastSessionSnapshot: undefined });
       await reconcileAfterStoreRevisionChange(appStore, client);
+      pendingStoreRevisionReconcile = false;
       host.assertCurrent(generation, client);
     }
     return projects;
@@ -178,6 +181,7 @@ export function createConnectionReconcile(host: Pick<ConnectionHost, "generation
         const health = await fetchHealth(connection.baseUrl);
         host.assertCurrent(generation, client);
         revisionChanged = noteStoreRevision(health.store_revision);
+        if (revisionChanged) pendingStoreRevisionReconcile = true;
         const skew = noteHealthResponse(health);
         if (skew) ports.notices().publish(skew);
         recovery = health.status === "recovery";
@@ -199,8 +203,9 @@ export function createConnectionReconcile(host: Pick<ConnectionHost, "generation
     }
 
     try {
-      if (revisionChanged || hostChanged) {
+      if (revisionChanged || hostChanged || pendingStoreRevisionReconcile) {
         await reconcileAfterStoreRevisionChange(appStore, client);
+        pendingStoreRevisionReconcile = false;
       } else if (appStore.state.currentSession?.id) {
         await reconcileActiveScope(appStore, client, projectsRegistry(), {
           onSessionGone: handleSessionGone,

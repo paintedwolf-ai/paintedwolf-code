@@ -4,6 +4,7 @@ import { Show, createSignal } from "solid-js";
 import type { LycaonClient } from "../../../api/client.ts";
 import { DenCheckbox } from "../../primitives/DenCheckbox.tsx";
 import { settingAnchor, settingLabel } from "../../../settings/settings-registry.ts";
+import { createMountedGuard, reportSettingsWriteError } from "../settings-write-error.ts";
 
 type Props = {
   client?: LycaonClient | null;
@@ -27,6 +28,7 @@ export function PowerSettingsPanel(props: Props) {
     return () => clearInterval(timer);
   });
 
+  const isMounted = createMountedGuard();
   const save = (enabled: boolean) => {
     const client = props.client;
     const previous = status();
@@ -39,9 +41,19 @@ export function PowerSettingsPanel(props: Props) {
       .then(target.publish)
       .catch((cause) => {
         target.publish(previous);
-        setError(cause instanceof Error ? cause.message : String(cause));
+        const msg = cause instanceof Error ? cause.message : String(cause);
+        reportSettingsWriteError({
+          setting: "Power settings",
+          message: msg,
+          error: cause,
+          isVisible: isMounted,
+          cancelled: props.client !== client,
+          showInline: setError,
+        });
       })
-      .finally(() => setSaving(false));
+      .finally(() => {
+        if (isMounted()) setSaving(false);
+      });
   };
 
   return (

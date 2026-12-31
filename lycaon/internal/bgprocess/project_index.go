@@ -616,19 +616,20 @@ func (r *ProcessLifecycle) DisposeProject(ctx context.Context, projectID string,
 	if reason == "" {
 		reason = TerminationReasonFromContext(ctx, TerminationProjectDeleted)
 	}
+	forgetSeq := deletesSessionSequence(reason)
 	r.jobs.mu.Lock()
 	r.jobs.deletingProjects[projectID] = true
 	for sessionID, procs := range r.jobs.sessions {
 		for _, proc := range procs {
 			if proc.ProjectID == projectID {
-				r.jobs.beginDrainLocked(sessionID)
+				r.jobs.beginDrainLocked(sessionID, forgetSeq)
 				break
 			}
 		}
 	}
 	for sessionID, forgetting := range r.jobs.forgetting {
 		if anyInProject(forgetting, projectID) {
-			r.jobs.beginDrainLocked(sessionID)
+			r.jobs.beginDrainLocked(sessionID, forgetSeq)
 		}
 	}
 	var drains []*sessionDrain

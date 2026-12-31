@@ -189,7 +189,7 @@ def artifacts(document: object, expected_source: str) -> dict[str, dict]:
     return result
 
 
-def retained_file(record: object, root: Path) -> None:
+def retained_file(record: object, root: Path) -> Path:
     item = object_fields(record, {"path", "sha256"})
     if not isinstance(item["path"], str) or not item["path"]:
         raise ValueError("evidence path is missing")
@@ -207,6 +207,7 @@ def retained_file(record: object, root: Path) -> None:
             digest.update(chunk)
     if digest.hexdigest() != item["sha256"]:
         raise ValueError("retained evidence bytes changed")
+    return path
 
 
 def mismatches(observed: object, variant: dict) -> list[str]:

@@ -103,7 +103,7 @@ dependencies:
 
 		res := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
 		invariantstest.Expect(t, res, invariantstest.Violates, 1)
-		invariantstest.ExpectSite(t, res.Violations, badFile, 1, "wf-leak@1.0.0")
+		invariantstest.ExpectSite(t, res.Violations, badFile, 1, 0, invariants.ID{Call: "check", Finding: "violation", Key: "wf-leak@1.0.0"})
 	})
 
 	t.Run("unmapped live workflow fails closed", func(t *testing.T) {
@@ -115,6 +115,6 @@ dependencies:
 
 		res := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
 		invariantstest.Expect(t, res, invariantstest.Violates, 1)
-		invariantstest.ExpectSite(t, res.Violations, orphanFile, 1, "wf-orphan@1.0.0")
+		invariantstest.ExpectSite(t, res.Violations, orphanFile, 1, 0, invariants.ID{Call: "check", Finding: "violation", Key: "wf-orphan@1.0.0"})
 	})
 }

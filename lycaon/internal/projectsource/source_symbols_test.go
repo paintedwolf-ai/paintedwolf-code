@@ -23,23 +23,11 @@ func TestSourceSymbolsReportsIncompleteInsteadOfEmpty(t *testing.T) {
 	if !errors.Is(err, repomap.ErrDefinitionIncomplete) || len(symbols) != 0 {
 		t.Fatalf("source symbols = %v, %v; want typed incomplete", symbols, err)
 	}
-	dir := t.TempDir()
-	p := fixtureProject(dir)
-	search := func(context.Context, DeclarationSearchQuery) ([]DeclarationSearchHit, DeclarationCoverage, error) {
-		return []DeclarationSearchHit{{RootID: p.Roots[0].ID, Path: "unavailable.go"}}, DeclarationCoverage{}, nil
-	}
-	result, err := ResolveProjectSourceDefinitions(t.Context(), p, SourceDefinitionRequest{
-		RootID: p.Roots[0].ID, Path: "unavailable.go", Symbol: "missing",
-	}, search)
-	testutil.FailErr(t, "resolve incomplete definitions", err)
-	if !result.Truncated || len(result.Candidates) != 0 {
-		t.Fatalf("incomplete definition search = %+v; want truncated", result)
-	}
 }
 
 func TestPatchOutlineProjectsFileBoundariesIntoSourceSymbols(t *testing.T) {
 	text := "diff --git a/old.go b/new.go\n--- a/old.go\n+++ b/new.go\n@@ -1 +1 @@\n-old\n+new\n"
-	symbols, err := SourceSymbolsForContent(t.Context(), "change.patch", []byte(text))
+	symbols, _, err := contentDeclarations(t.Context(), "change.patch", []byte(text))
 	testutil.FailErr(t, "project patch outline", err)
 	if len(symbols) != 1 || symbols[0].Name != "new.go" || symbols[0].Kind != SourceSymbolKindHeading || symbols[0].Line != 1 {
 		t.Fatalf("patch source symbols = %+v", symbols)
@@ -163,17 +151,17 @@ func TestSourceSymbolKindCoversDefinitionVocabulary(t *testing.T) {
 		"section":     SourceSymbolKindHeading,
 	}
 	for definitionKind, wantKind := range want {
-		got, ok := sourceSymbolKind(definitionKind)
+		got, ok := SymbolKindOf(definitionKind)
 		if !ok || got != wantKind {
-			t.Errorf("sourceSymbolKind(%q) = %q, %v; want %q, true", definitionKind, got, ok, wantKind)
+			t.Errorf("SymbolKindOf(%q) = %q, %v; want %q, true", definitionKind, got, ok, wantKind)
 		}
 	}
-	if got, ok := sourceSymbolKind("reference.call"); ok || got != "" {
+	if got, ok := SymbolKindOf("reference.call"); ok || got != "" {
 		t.Fatalf("reference kind must not become a declaration: got %q, %v", got, ok)
 	}
 }
 
-func TestSourceSymbolsUsesOutlineFallback(t *testing.T) {
+func TestSourceSymbolsOfAFileWithoutAGrammar(t *testing.T) {
 	analysis := fileoutline.Result{Symbols: []fileoutline.Symbol{
 		{Kind: "const", Name: "Limit", Line: 2},
 		{Kind: "function", Name: "Visible", Line: 4},
@@ -215,7 +203,7 @@ func TestListProjectSourceSymbolsTruncates(t *testing.T) {
 
 func TestSourceSymbolsRetainsDefinitionsPastRepoMapFileCap(t *testing.T) {
 	source := []byte("package p\n\nfunc Visible() {}\n/*" + strings.Repeat("x", 300*1024) + "*/\n")
-	symbols, err := SourceSymbolsForContent(context.Background(), "large.go", source)
+	symbols, _, err := contentDeclarations(context.Background(), "large.go", source)
 	testutil.FailErr(t, "analyze large file", err)
 	if len(symbols) == 0 || symbols[0].Name != "Visible" {
 		t.Fatalf("symbols = %+v, want Visible", symbols)

@@ -1,4 +1,5 @@
 import { TAURI_PLATFORM } from "../../shared/shell-vocabulary.generated.ts";
+import { publishNotice } from "../notices/notice-store.ts";
 import { isTauriRuntime, tauriPlatform } from "../platform/runtime.ts";
 
 /** Distinguishes an empty clipboard from an unreadable one. */
@@ -6,12 +7,40 @@ export type ClipboardRead =
   | { readable: true; text: string }
   | { readable: false };
 
-/** Best-effort clipboard write; no-op when unavailable. */
-export async function copyTextToClipboard(text: string): Promise<void> {
+export type CopyToClipboardOptions = {
+  /** Called only after the clipboard write succeeds. */
+  onCopied?: () => void;
+  /** Called instead of publishing a notice when the write fails. */
+  onFailed?: (error: unknown) => void;
+  /** Short noun for the failure notice, e.g. "path" -> "Could not copy path to the clipboard." */
+  label?: string;
+};
+
+/**
+ * Writes text through writeClipboardText and reports the outcome:
+ * runs onCopied only after success, otherwise runs onFailed or publishes one short notice.
+ */
+export async function copyToClipboard(
+  text: string,
+  options?: CopyToClipboardOptions,
+): Promise<boolean> {
   try {
     await writeClipboardText(text);
-  } catch {
-    /* ignore */
+    options?.onCopied?.();
+    return true;
+  } catch (error) {
+    if (options?.onFailed) {
+      options.onFailed(error);
+    } else {
+      const target = options?.label ? ` ${options.label}` : "";
+      publishNotice({
+        code: "clipboard_write_failed",
+        title: "Copy failed",
+        message: `Could not copy${target} to the clipboard.`,
+        severity: "warning",
+      });
+    }
+    return false;
   }
 }
 

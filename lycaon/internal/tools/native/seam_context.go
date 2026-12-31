@@ -12,7 +12,7 @@ const (
 )
 
 func truncateSeamLine(line string) string {
-	return runeclamp.ClampBytes(line, seamContextMaxLine)
+	return runeclamp.FitBytes(line, seamContextMaxLine)
 }
 
 // mutationContext compares accepted states, including removals that an after-only

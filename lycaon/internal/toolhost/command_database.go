@@ -108,7 +108,7 @@ func selectDatabaseOperationMode(ctx context.Context, boundary *sandbox.Boundary
 	return commandmode.SelectModeUnder(spec, bound, entry.Records() || recordsScoped || tc.Source.AskMode || tc.Source.ReadOnly || !effects.Allows(mutation))
 }
 
-func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalog, memory *toolcontract.ProgramMemory, root *projectpaths.ProgramPaths, copyState *shell.CopyState) command.NativeOperation {
+func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalog, memory *toolcontract.ProgramMemory, root *projectpaths.ProgramPaths, copyState *shell.CopyState, records func() *shell.RecordRequests) command.NativeOperation {
 	return command.NativeOperation{Tool: "sqlite3", ClosedForms: true, SelectMode: func(ctx context.Context, args commandprogram.Fields) (string, bool) {
 		return selectDatabaseOperationMode(ctx, boundary, root, args)
 	}, Prepare: func(ctx context.Context, paths *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
@@ -194,7 +194,11 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 						recordEmittedPin(tc.Effects.Out, pin, sink, pipe, databases, rootID)
 					},
 				}
-				in := shell.Invocation{Args: args, Stdin: streams.Input, Stdout: output, Stderr: io.Discard, Broker: broker, Budget: budget, OperationID: execution, CopyState: copyState}
+				requests := records()
+				if commandprogram.InBackgroundJob(ctx) {
+					requests = requests.In(recordrelations.WriteContextBackgroundJob)
+				}
+				in := shell.Invocation{Args: args, Stdin: streams.Input, Stdout: output, Stderr: io.Discard, Broker: broker, Budget: budget, OperationID: execution, CopyState: copyState, Records: requests}
 				result, err := shell.Run(ctx, in)
 				if result.Untrusted {
 					command.MarkUntrustedOutput(ctx)
@@ -203,8 +207,10 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				outcome := toolcontract.ProducerResult{Status: result.Status, Terminal: toolcontract.ProducerCompleted, Complete: !result.Partial() && err == nil, PublicationEligible: result.Status == 0 && err == nil && !result.Partial(), EffectCertainty: toolcontract.EffectNone}
 				if n := len(result.Commits); n != 0 {
 					receipt := result.Commits[n-1]
-					outcome.EffectCertainty = toolcontract.EffectCompleted
 					outcome.Evidence = toolcontract.OperationEvidence{Owner: spec.Owner, OwnerRef: execution, Kind: "session-database", EvidenceRef: fmt.Sprintf("%s/%d/%d", receipt.OperationID, receipt.Ordinal, receipt.Generation)}
+				}
+				if result.Confirmed() != 0 {
+					outcome.EffectCertainty = toolcontract.EffectCompleted
 				}
 				// The kind already orders what ended the statement: a caller
 				// that left hides neither an unknown commit nor a limit.
@@ -229,8 +235,10 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 					// earlier committed write: either the stop kind's recovery is safe
 					// after commits, or the invocation is standalone, complete, and has
 					// no commits.
-					if relation, ok := shell.RecoveryTarget(reason, err); ok && (reason.IsRecoverySafe() || (scope.Standalone && !result.Partial() && len(result.Commits) == 0)) {
-						cause.DatabaseRecovery = projectpaths.DatabaseRecovery(tc, boundary, &entry, relation)
+					if relation, ok := shell.RecoveryTarget(reason, err); ok && (reason.IsRecoverySafe() || (scope.Standalone && !result.Partial() && result.Confirmed() == 0)) {
+						if targetEntry, known := recoveryEntryForError(frame, &entry, err); known {
+							cause.DatabaseRecovery = projectpaths.DatabaseRecovery(tc, boundary, targetEntry, relation)
+						}
 					}
 					outcome.Terminal = toolcontract.ProducerRefused
 					if result.Ran || outcome.EffectCertainty != toolcontract.EffectNone {
@@ -251,6 +259,35 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				return outcome, err
 			}}, nil
 	}}
+}
+
+// recoveryEntryForError resolves the database entry that actually failed. When
+// err names a failed record database, that database is looked up in frame; if
+// it is not known, recovery offers no command.
+func recoveryEntryForError(frame *workspace.Frame, opened *workspace.Entry, err error) (*workspace.Entry, bool) {
+	target, hasTarget := shell.RecoveryDatabase(err)
+	if !hasTarget {
+		return opened, true
+	}
+	if frame == nil {
+		return nil, false
+	}
+	if target.Records {
+		rec, lookupErr := frame.Lookup(workspace.RecordsName)
+		if lookupErr != nil {
+			return nil, false
+		}
+		return &rec, true
+	}
+	if target.RootID != "" {
+		for _, candidate := range frame.Entries() {
+			if candidate.Key == target.RootID || candidate.RootID() == target.RootID {
+				matched := candidate
+				return &matched, true
+			}
+		}
+	}
+	return nil, false
 }
 
 // incompleteMeaning renders the pack's explanation of the typed status 3
@@ -279,6 +316,14 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 	if err != nil {
 		return nil, workspace.ErrUnavailable
 	}
+	if tc.Host.BindRecordReadersForReach != nil {
+		var readers recordrelations.Readers
+		if tc.Host.RecordReaders != nil {
+			readers = *tc.Host.RecordReaders
+		}
+		tc.Host.BindRecordReadersForReach(&reach, &readers)
+		tc.Host.RecordReaders = &readers
+	}
 	incarnation := strconv.FormatInt(frame.Epoch(), 10)
 	return workspace.BindRecords(base, &reach, func(entry workspace.Entry) *recordrelations.Readers {
 		if entry.Records() {
@@ -298,11 +343,17 @@ func sourceBroker(parent context.Context, tc tools.ToolContext, boundary *sandbo
 	if boundary == nil || frame == nil || execution == "" || memory == nil || tc.Host.Databases != frame {
 		return nil, workspace.ErrUnavailable
 	}
-	retained, err := databaseCacheBudget()
-	if err != nil {
-		return nil, workspace.Unreadable(err)
+	var syntax *graph.Cache
+	if catalog != nil {
+		syntax = catalog.Syntax
 	}
-	cache, err := frame.SyntaxCache(retained)
+	if syntax == nil {
+		syntax = sourcecatalog.Process().Syntax
+	}
+	if syntax == nil {
+		return nil, workspace.ErrUnavailable
+	}
+	digests, err := frame.DigestCache(budget)
 	if err != nil {
 		return nil, workspace.Unreadable(err)
 	}
@@ -322,10 +373,10 @@ func sourceBroker(parent context.Context, tc tools.ToolContext, boundary *sandbo
 				return nil, nil, workspace.Unreadable(err)
 			}
 			revisions := native.ExecutionRevisions{Boundary: boundary, Memory: memory}
-			capture, closeReads := revisions.InventorySources(tc, rootID)
-			view := &survey.DatabaseView{IdentityValue: graph.Identity{RootID: key, Label: r.Label, SnapshotID: execution, Visibility: scope.Key}, Root: r, Tools: tc, Scope: scope, Catalog: catalog, Boundary: boundary, Memory: memory, Capture: capture, PinnedAt: time.Now()}
-			source := graph.NewScopedSource(cache, view, parser, budget, attach)
-			return source, databaseRelease(func() error { err := source.Close(); view.Close(); closeReads(); return err }), nil
+			reads := revisions.InventorySources(tc, rootID, graph.MaxFileBytes, graph.MaxHeaderBytes)
+			view := &survey.DatabaseView{IdentityValue: graph.Identity{RootID: key, Label: r.Label, SnapshotID: execution, Visibility: scope.Key}, Root: r, Tools: tc, Scope: scope, Catalog: catalog, Boundary: boundary, Memory: memory, Digests: digests, Capture: reads.Capture, Head: reads.Head, PinnedAt: time.Now()}
+			source := graph.NewScopedSource(syntax, view, parser, budget, attach)
+			return source, databaseRelease(func() error { err := source.Close(); view.Close(); reads.Close(); return err }), nil
 		}
 		return nil, nil, workspace.ErrUnavailable
 	})
@@ -363,20 +414,6 @@ func databaseAnalysis(parent context.Context, parser *sourceparse.Parser, frame 
 		return repomap.AttachAnalysisScope(child, current.scope, version)
 	}
 }
-
-// This account caps retained syntax across all open sessions. Source capture,
-// parsing scratch and statement buffers use each invocation's working account.
-var databaseCacheBudget = sync.OnceValues(func() (relation.Budget, error) {
-	limits, err := toolcontract.CatalogProgramMemoryLimits()
-	if err != nil {
-		return nil, err
-	}
-	m, err := toolcontract.NewProgramMemory(limits)
-	if err != nil {
-		return nil, err
-	}
-	return projectpaths.DatabaseBudget{Memory: m}, nil
-})
 
 // noteLimitedFiles records the files a completed invocation left out at the
 // resource limit and whether any omission came from an unscoped read.

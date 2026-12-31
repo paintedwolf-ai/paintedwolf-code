@@ -79,15 +79,15 @@ func checkEmitDoors(r *invariants.Run) {
 				seen[site] = found
 			}
 			if !found {
-				r.ReportAt(fn.Pos(), decl.File.Site(fn.Pos()), "%s (%s) must call sourcefeed.%s", site.function, door, site.call)
+				r.ReportAt(fn.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: decl.File.Site(fn.Pos())}, "%s (%s) must call sourcefeed.%s", site.function, door, site.call)
 			}
 		}
 	}
 	for value, name := range declared {
 		family, operation, ok := strings.Cut(value, ".")
 		if !ok || family == "" || operation == "" {
-			r.ReportAt(name.Pos(), name.Name(), "%s = %q must contain a door family and operation", name.Name(), value)
+			r.ReportAt(name.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: name.Name()}, "%s = %q must contain a door family and operation", name.Name(), value)
 		}
 	}
-	r.Agree(snib.Side{Name: "declared doors", Items: enumItems(declared)}, snib.Side{Name: "registered emit sites", Items: registered})
+	r.ExactCoverage("agree_1", snib.Side{Name: "declared doors", Items: enumItems(declared)}, snib.Side{Name: "registered emit sites", Items: registered})
 }

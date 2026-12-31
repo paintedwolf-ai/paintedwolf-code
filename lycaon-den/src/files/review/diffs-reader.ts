@@ -461,6 +461,7 @@ export function createDiffsReader(args: DiffsReaderArgs) {
         if (!held.failed) continue;
         held.failed = false;
         held.placeholder = undefined;
+        held.access?.retry?.();
         retried = true;
         void clearRows(key, held);
       }

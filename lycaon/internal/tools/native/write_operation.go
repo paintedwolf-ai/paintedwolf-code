@@ -2,6 +2,7 @@ package native
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -75,7 +76,8 @@ type WriteResult struct {
 }
 
 // Apply performs the complete native write operation, including scope, review,
-// revision, syntax, attribution and the existing source write door.
+// revision, syntax, attribution and the existing source write door. An error
+// that came after the content was in place accompanies the result.
 func (t *WriteTool) Apply(ctx context.Context, input WriteInput, tctx tools.ToolContext) (result WriteResult, err error) {
 	if input.Source != nil && (!input.Exact || input.Admission != WriteExecutionPinned) {
 		return WriteResult{}, unsupportedWriteAdmission()
@@ -105,6 +107,17 @@ func (t *WriteTool) Apply(ctx context.Context, input WriteInput, tctx tools.Tool
 			if err == nil && result.Accepted && !result.Saved {
 				err = &UnpublishedWrite{Result: result}
 			}
+			var committed *CommittedWrite
+			if errors.As(err, &committed) {
+				if result.Path == "" {
+					result.Path = resolved.DisplayPath
+				}
+				result.Accepted = true
+				result.Saved = true
+				if result.PublishedSHA256 == "" {
+					result.PublishedSHA256 = committed.SHA256
+				}
+			}
 		}()
 
 		if input.Exact {
@@ -122,7 +135,7 @@ func (t *WriteTool) Apply(ctx context.Context, input WriteInput, tctx tools.Tool
 		// A missing file is a create; otherwise the base is the served source text.
 		op := input.operation()
 		var before *string
-		st, err := loadAgentSourceText(ctx, op, tctx, resolved)
+		st, _, err := loadAgentSourceText(ctx, op, tctx, resolved)
 		if err == nil {
 			beforeText := st.Content
 			before = &beforeText
@@ -155,6 +168,8 @@ type StructuredEditInput struct {
 	Operation string
 	Path      string
 	Memory    *toolcontract.ProgramMemory
+	// RecordSource records the loaded source revision before landing a changed edit.
+	RecordSource func(toolcontract.ExecutionRevision) error
 }
 
 // ApplyStructuredEdit enforces the chat's conversational read basis before
@@ -186,13 +201,18 @@ func (t *WriteTool) ApplyStructuredEdit(
 		return WriteResult{}, err
 	}
 	return retryEditorOperation(ctx, resolved.DisplayPath, func() (WriteResult, error) {
-		st, err := loadAgentSourceText(ctx, op, tctx, resolved)
+		st, revision, err := loadAgentSourceText(ctx, op, tctx, resolved)
 		if err != nil {
 			return WriteResult{}, err
 		}
 		edited, changed, err := transform(resolved, st.Content, st.Editor)
 		if err != nil || !changed {
 			return WriteResult{Path: resolved.DisplayPath}, err
+		}
+		if input.RecordSource != nil {
+			if err := input.RecordSource(revision); err != nil {
+				return WriteResult{}, err
+			}
 		}
 		beforeText := st.Content
 		writeIn := WriteInput{

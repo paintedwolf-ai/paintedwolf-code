@@ -48,7 +48,7 @@ func TestCompletionProofReadsNoDirectory(t *testing.T) {
 			result := invariants.Evaluate(invariantstest.Fixture(t, tc.files), tc.rule)
 			invariantstest.Expect(t, result, tc.want, 1)
 			if name == "seeded violation os.ReadDir" {
-				invariantstest.ExpectSite(t, result.Violations, "internal/session/workercompletion/workspace_files.go", 5, "internal/session/workercompletion/workspace_files.go")
+				invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/session/workercompletion/workspace_files.go", 5, 51, invariants.ID{Call: "check", Finding: "violation", Key: "internal/session/workercompletion/workspace_files.go"})
 			}
 		})
 	}

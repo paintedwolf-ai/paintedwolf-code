@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -65,8 +66,8 @@ type staticPolicy struct {
 	metas []tools.ToolMeta
 }
 
-func (p staticPolicy) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
-	return p.metas
+func (p staticPolicy) ListForPrompt(context.Context, *api.Session, string) ([]tools.ToolMeta, error) {
+	return p.metas, nil
 }
 
 func (p staticPolicy) EvaluateInvoke(context.Context, *api.Session, string, map[string]any) error {
@@ -373,7 +374,6 @@ func setupProdBatchFixture(t *testing.T) *prodBatchFixture {
 	ops := &workerops.Service{
 		Reader:           workerops.Reader{Records: records, Jobs: services.Tasks},
 		Agents:           prompts.AgentMutationCapable,
-		WakeParked:       func(context.Context, string) error { return nil },
 		ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
 	}
 	testutil.FailErr(t, "register production worker tools", worker.RegisterWorkerTools(reg, worker.WorkerToolDeps{
@@ -382,7 +382,7 @@ func setupProdBatchFixture(t *testing.T) *prodBatchFixture {
 		Tasks:   services.Tasks,
 		Workers: worker.DefaultWorkersConfig(),
 		Plan:    plantest.New(t, plantest.Deps(records)),
-		ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, _ *api.WorkerTask) (string, error) {
+		ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, _ *api.WorkerTask, _ *reviewcoverage.Binding) (string, error) {
 			return brief.Goal, nil
 		},
 	}))
@@ -551,7 +551,7 @@ func verifyProductionBatchReceipts(t *testing.T, ctx context.Context, f *prodBat
 	seenJobs := map[string]bool{}
 	for i := range 5 {
 		opID := fmt.Sprintf("instruct_worker:coord:call-%d", i+1)
-		kind, raw, ok, err := f.records.Operation(ctx, f.coord, opID)
+		kind, raw, ok, err := f.records.Operation(ctx, f.coord, workerrecords.Op{ID: opID})
 		testutil.FailErr(t, "read operation "+opID, err)
 		if !ok || kind != "admit_round" {
 			t.Fatalf("operation %s = (ok=%v, kind=%q), want admit_round", opID, ok, kind)
@@ -653,7 +653,7 @@ func verifyFailedAffordanceReadBlocksStandingInstruct(t *testing.T, ctx context.
 	if len(w2Rounds) != 2 {
 		t.Fatalf("failed affordance read created an unobserved round on w2: rounds=%d, want 2", len(w2Rounds))
 	}
-	if _, _, exists, err := f.records.Operation(ctx, f.coord, "instruct_worker:coord:call-unreadable"); err != nil || exists {
+	if _, _, exists, err := f.records.Operation(ctx, f.coord, workerrecords.Op{ID: "instruct_worker:coord:call-unreadable"}); err != nil || exists {
 		t.Fatalf("unreadable call must not record a worker operation: exists=%v err=%v", exists, err)
 	}
 }

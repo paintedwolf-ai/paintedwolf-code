@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -362,6 +363,39 @@ func TestSW07GitRefLoosePackedWorktreeAndDeletion(t *testing.T) {
 	testutil.FailErr(t, "inspect git_ref watch", err)
 	if vGit.PendingMatches != 3 {
 		t.Fatalf("expected 3 git_ref transitions (packed update, deletion, worktree ref), got %+v", vGit)
+	}
+}
+
+func TestGitRefWatchFollowsReferencesInTables(t *testing.T) {
+	store, clock, database, owner := openTestWatchStore(t)
+	dir := t.TempDir()
+	gittest.Run(t, dir, "init", "--ref-format=reftable", "--initial-branch=main")
+	gittest.Run(t, dir, "commit", "--allow-empty", "-m", "First")
+	rootID := testdbseed.InsertProjectRootWithID(t, database, testdbseed.DefaultProjectID, "root-git", dir)
+	watched, err := store.Register(t.Context(), RegisterRequest{
+		Owner:     owner,
+		Authority: Authority{ProjectDir: dir, Roots: []WatchRootGrant{{Label: "workspace", RootID: rootID, Path: dir}}},
+		Repeat:    true,
+		Conditions: []awaitstore.Condition{
+			{Kind: "git_ref", Root: "workspace", Ref: "refs/heads/main"},
+			{Kind: "git_ref", Root: "workspace", Ref: "refs/tags/v1"},
+		},
+	})
+	testutil.FailErr(t, "watch references", err)
+
+	for step, args := range [][]string{
+		{"commit", "--allow-empty", "-m", "Second"},
+		{"tag", "v1"},
+		{"tag", "--delete", "v1"},
+	} {
+		gittest.Run(t, dir, args...)
+		clock.Advance(SamplerMinInterval)
+		testutil.FailErr(t, "sample references", store.AdvanceDue(t.Context()))
+		seen, err := store.Inspect(t.Context(), owner, watched.Handle)
+		testutil.FailErr(t, "inspect watch", err)
+		if seen.PendingMatches != step+1 {
+			t.Fatalf("matches after git %v = %+v, want %d", args, seen, step+1)
+		}
 	}
 }
 

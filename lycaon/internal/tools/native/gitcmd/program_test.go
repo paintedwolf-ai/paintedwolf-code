@@ -64,7 +64,7 @@ func TestProgramEntryRunsGitReadFormsThroughTheUmbrella(t *testing.T) {
 	gitRun("commit", "-q", "-m", "seed commit")
 	testutil.FailErr(t, "dirty", os.WriteFile(filepath.Join(f.dir, "new.txt"), []byte("n\n"), 0o644))
 
-	owners, err := gitcmd.NewOwners(git.NewManager())
+	owners, err := gitcmd.NewOwners(git.NewManagerAt(t.TempDir()))
 	testutil.FailErr(t, "git owners", err)
 	owners.Launch = gitcmd.UnconfinedLaunch
 	natives := map[string]command.NativeOperation{"git": {Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
@@ -114,7 +114,7 @@ func TestProgramEntryInitializesRepositoryAndCommits(t *testing.T) {
 	t.Parallel()
 	f := newProgramFixture(t)
 	testutil.FailErr(t, "seed", os.WriteFile(filepath.Join(f.dir, "a"), []byte("a\n"), 0o644))
-	owners, err := gitcmd.NewOwners(git.NewManager())
+	owners, err := gitcmd.NewOwners(git.NewManagerAt(t.TempDir()))
 	testutil.FailErr(t, "git owners", err)
 	owners.Launch = gitcmd.UnconfinedLaunch
 	f.runtime.Owners = func(tools.ToolContext, *projectpaths.ProgramPaths, *toolcontract.ProgramMemory, tooloutput.SpillAdmission) (command.ProgramOwners, error) {
@@ -149,7 +149,7 @@ func TestProgramEntryRunsGlobalConfigOverridesNatively(t *testing.T) {
 	f := newProgramFixture(t)
 	testutil.FailErr(t, "seed", os.WriteFile(filepath.Join(f.dir, "README.txt"), []byte("new\n"), 0o644))
 	testutil.FailErr(t, "fresh", os.Mkdir(filepath.Join(f.dir, "fresh"), 0o755))
-	owners, err := gitcmd.NewOwners(git.NewManager())
+	owners, err := gitcmd.NewOwners(git.NewManagerAt(t.TempDir()))
 	testutil.FailErr(t, "git owners", err)
 	owners.Launch = gitcmd.UnconfinedLaunch
 	f.runtime.Owners = func(tools.ToolContext, *projectpaths.ProgramPaths, *toolcontract.ProgramMemory, tooloutput.SpillAdmission) (command.ProgramOwners, error) {
@@ -332,7 +332,7 @@ func (f *programFixture) bindMutationOwners(t *testing.T) {
 		Move: &native.MoveTool{Boundary: boundary}, Copy: &native.CopyTool{Boundary: boundary}, Mkdir: &native.MkdirTool{Boundary: boundary}, Chmod: &native.ChmodTool{Boundary: boundary},
 		Chown: &native.ChownTool{Boundary: boundary}, Times: &native.TimesTool{Boundary: boundary}, Extract: &native.ExtractArchiveTool{Boundary: boundary}})
 	testutil.FailErr(t, "mutation owners", err)
-	owners, err := gitcmd.NewOwners(git.NewManager())
+	owners, err := gitcmd.NewOwners(git.NewManagerAt(t.TempDir()))
 	testutil.FailErr(t, "git owners", err)
 	owners.Launch = gitcmd.UnconfinedLaunch
 	f.runtime.Owners = func(_ tools.ToolContext, _ *projectpaths.ProgramPaths, memory *toolcontract.ProgramMemory, _ tooloutput.SpillAdmission) (command.ProgramOwners, error) {

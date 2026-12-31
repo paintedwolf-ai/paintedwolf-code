@@ -56,7 +56,7 @@ func inspectFuncBody(r *invariants.Run, pkg *invariants.TypedPackage, f *invaria
 		}
 		reported[pos] = true
 		key := "lycaon/" + f.Rel + ":" + funcName
-		r.ReportAt(pos, key, "%s branches on error text via %s", key, detail)
+		r.ReportAt(pos, invariants.ID{Call: "check", Finding: "violation", Key: key}, "%s branches on error text via %s", key, detail)
 	}
 
 	ast.Inspect(body, func(n ast.Node) bool {

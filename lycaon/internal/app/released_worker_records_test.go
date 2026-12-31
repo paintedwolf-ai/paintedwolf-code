@@ -25,7 +25,11 @@ func TestReleasedWorkerRoundRecords(t *testing.T) {
 			if row.ResultHandle == nil || row.OverlayId == nil || *row.ResultHandle != *row.OverlayId {
 				t.Fatalf("lost result identity: %+v", row)
 			}
-			if (row.Changed != nil) != (*row.ResultHandle == "result-saved") || (row.Changed != nil && *row.Changed != 1) {
+			wantChanged := int64(0)
+			if *row.ResultHandle == "result-saved" {
+				wantChanged = 1
+			}
+			if row.Changed != wantChanged {
 				t.Fatalf("%s changed = %v", *row.ResultHandle, row.Changed)
 			}
 		}

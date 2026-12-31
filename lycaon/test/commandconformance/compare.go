@@ -75,12 +75,18 @@ func reference(s Snapshot) Snapshot {
 }
 
 // Match returns a userland whose result the observation equals, or, when there is
-// none, the difference from each.
+// none, the difference from each. Exact stderr matches are preferred before
+// stripping reference shell line prefixes.
 func Match(got Observation, refs map[referenceuserland.ID]Snapshot) (referenceuserland.ID, map[referenceuserland.ID]Difference) {
 	diffs := map[referenceuserland.ID]Difference{}
 	for _, id := range slices.Sorted(maps.Keys(refs)) {
-		want := reference(refs[id])
-		diff := snapshotDiff(want, Snapshot{Input: want.Input, Status: got.Status, Stdout: got.Stdout, Stderr: got.Stderr, Files: got.Files})
+		raw := refs[id]
+		actual := Snapshot{Input: raw.Input, Status: got.Status, Stdout: got.Stdout, Stderr: got.Stderr, Files: got.Files}
+		if diff := snapshotDiff(raw, actual); diff.Kind == "" {
+			return id, nil
+		}
+		want := reference(raw)
+		diff := snapshotDiff(want, actual)
 		if diff.Kind == "" {
 			return id, nil
 		}

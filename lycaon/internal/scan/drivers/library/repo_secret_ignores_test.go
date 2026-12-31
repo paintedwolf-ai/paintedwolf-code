@@ -91,7 +91,7 @@ func TestRepoSecretIgnoresCoverOnlyTestsNotProductionFiles(t *testing.T) {
 			continue
 		}
 		rawURI := f.Locations[0].URI
-		rel := rawURI
+		var rel string
 		if filepath.IsAbs(rawURI) {
 			r, relErr := filepath.Rel(tmpRoot, rawURI)
 			if relErr != nil {

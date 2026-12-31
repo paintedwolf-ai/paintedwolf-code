@@ -137,6 +137,8 @@ func TestCommandGuidanceFactsMatchExecutionSurface(t *testing.T) {
 
 			facts := prompts.ExtractCommandGuidanceFacts(vars)
 			for key, want := range map[string]bool{
+				"can_command_file_search":  len(tc.roots) > 0,
+				"can_command_project_tags": false, // sqlite3 reaches the definitions table
 				"profile_command_mutation": !tc.readOnly,
 				"command_external_hidden":  tc.externalHidden,
 				"command_external_shown":   !tc.externalHidden,
@@ -177,6 +179,11 @@ func TestCommandGuidanceFactsMatchExecutionSurface(t *testing.T) {
 		}
 		if facts["profile_has_command"] != false {
 			t.Fatalf("no-folder profile_has_command = %#v, want false", facts["profile_has_command"])
+		}
+		for _, fact := range []string{"can_command_file_search", "can_command_project_tags"} {
+			if facts[fact] != false {
+				t.Fatalf("no-folder %s = %#v, want false", fact, facts[fact])
+			}
 		}
 	})
 }

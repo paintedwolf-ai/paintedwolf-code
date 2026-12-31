@@ -291,7 +291,9 @@ func TestCancelMidRound(t *testing.T) {
 	// Wait until the worker's execution context is canceled while still held at release barrier.
 	<-ctxCanceled
 	during, ok := q.reads.Get(jobID)
-	if !ok || during.Status != api.WorkerStatusRunning || during.Result != nil || !isJobCancellationRequested(t.Context(), q, q.reads, jobID) {
+	row, readErr := q.store.queries.GetWorkerJob(t.Context(), jobID)
+	testutil.FailErr(t, "read running job", readErr)
+	if !ok || during.Status != api.WorkerStatusRunning || during.Result != nil || !row.CancelRequestedAt.Valid {
 		t.Fatalf("mid-round job before runtime join = %+v, want running with cancellation requested and nil result", during)
 	}
 
@@ -333,12 +335,13 @@ func TestCancelDuringDecisionHold(t *testing.T) {
 	testutil.FailErr(t, "bind child", q.SetChildSessionID(t.Context(), jobID, "rounds-child-decision"))
 
 	decisions := sessiondecisions.NewSQL(database)
-	testutil.FailErr(t, "put decision", decisions.Put(t.Context(), api.WorkerDecisionRequest{
+	_, putErr := decisions.Put(t.Context(), api.WorkerDecisionRequest{
 		ChildSessionID: "rounds-child-decision",
 		WorkerID:       jobID,
 		Question:       "Choose architecture option",
 		Options:        []string{"A", "B"},
-	}))
+	})
+	testutil.FailErr(t, "put decision", putErr)
 
 	won, err := q.Complete(t.Context(), claimed, api.WorkerResult{
 		Status:  string(api.WorkerSummaryStatusNeedsDecision),
@@ -815,7 +818,7 @@ func TestRaceCancelVsProviderResponse(t *testing.T) {
 			<-inProviderCall
 
 			// Fence cancellation intent first, then let the provider response land concurrently with CancelJob.
-			fenced, err := q.RequestCancellation(t.Context(), jobID)
+			fenced, err := q.RequestCancellation(t.Context(), jobID, workerrecords.NewStop(workerrecords.StopByPerson, ""))
 			testutil.FailErr(t, "fence cancellation", err)
 			if !fenced {
 				t.Fatal("expected cancellation fence to succeed on running job")
@@ -964,7 +967,9 @@ func TestStaleAttemptCannotCancelReplacement(t *testing.T) {
 	if won {
 		t.Fatal("stale attempt requested cancellation on replacement")
 	}
-	if isJobCancellationRequested(t.Context(), q, q.reads, jobID) {
+	row, readErr := q.store.queries.GetWorkerJob(t.Context(), jobID)
+	testutil.FailErr(t, "read replacement job", readErr)
+	if row.CancelRequestedAt.Valid {
 		t.Fatal("stale attempt set cancellation_requested on replacement")
 	}
 
@@ -1148,9 +1153,9 @@ func TestTypedRefusalsAndRestartMidCancellation(t *testing.T) {
 		testutil.FailErr(t, "settle round", err)
 
 		ops := &workerops.Service{
-			Reader:     workerops.Reader{Records: records, Jobs: services.Queue.reads, Decisions: decisions},
-			Agents:     prompts.AgentMutationCapable,
-			WakeParked: func(context.Context, string) error { return nil },
+			Reader:           workerops.Reader{Records: records, Jobs: services.Queue.reads, Decisions: decisions},
+			Agents:           prompts.AgentMutationCapable,
+			ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
 		}
 		reg := tools.NewDefaultRegistry()
 		testutil.FailErr(t, "register worker_cancel", RegisterWorkerCancelTool(reg, CancelToolDeps{
@@ -1174,7 +1179,7 @@ func TestTypedRefusalsAndRestartMidCancellation(t *testing.T) {
 		}
 
 		// Persist cancellation intent and simulate process crash before runtime cleanup/settlement.
-		fenced, err := qBeforeRestart.RequestCancellation(t.Context(), jobID)
+		fenced, err := qBeforeRestart.RequestCancellation(t.Context(), jobID, workerrecords.NewStop(workerrecords.StopByPerson, ""))
 		testutil.FailErr(t, "fence cancellation before restart", err)
 		if !fenced {
 			t.Fatal("expected cancellation fence to succeed")

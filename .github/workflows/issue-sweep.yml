@@ -44,7 +44,7 @@ jobs:
       - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
-            const { isExempt } = require("./.github/scripts/issue-policy.cjs");
+            const { isExempt, hasHumanReplySince } = require("./.github/scripts/issue-policy.cjs");
             const LIFECYCLE = {
               "needs-info": {
                 days: 7,
@@ -92,7 +92,7 @@ jobs:
           DEBUG_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.debug_only || 'false' }}
         with:
           script: |
-            const { isExempt } = require("./.github/scripts/issue-policy.cjs");
+            const { isExempt, hasHumanReplySince } = require("./.github/scripts/issue-policy.cjs");
             const LIFECYCLE = {
               "needs-info": { days: 7, reason: "we still need a bit more information to move forward" },
               "needs-repro": { days: 7, reason: "we still need reproduction steps to investigate" },
@@ -119,9 +119,8 @@ jobs:
                 if (item.assignee || (item.assignees || []).length) continue;
                 if ((item.reactions?.["+1"] || 0) >= upvoteExempt) continue;
 
-                // When was the label applied? A reply from the reporter after that point means
-                // the ball is back with them. Replies from bystanders do not reset the clock —
-                // they would keep a dead issue open forever.
+                // When was the label applied? Any reply from a non-bot person after that point
+                // counts as activity and keeps the issue open.
                 const events = await github.paginate(github.rest.issues.listEvents, {
                   ...context.repo, issue_number: item.number, per_page: 100,
                 });
@@ -136,13 +135,7 @@ jobs:
                   ...context.repo, issue_number: item.number, since: new Date(labeledAt).toISOString(),
                   per_page: 100,
                 });
-                const authorReplied = comments.some(
-                  (c) =>
-                    c.user?.type !== "Bot" &&
-                    c.user?.login === item.user?.login &&
-                    new Date(c.created_at).getTime() > labeledAt,
-                );
-                if (authorReplied) continue;
+                if (hasHumanReplySince(comments, labeledAt)) continue;
 
                 core.info(`${debugOnly ? "[dry-run] " : ""}close #${item.number} (${label})`);
                 if (debugOnly) continue;

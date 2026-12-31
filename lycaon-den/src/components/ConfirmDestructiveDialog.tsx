@@ -48,9 +48,11 @@ export function ConfirmDestructiveDialog(props: DialogProps) {
               <header class="den-dialog__header" {...chromeProps()}>
                 <h2 id="confirm-destructive-title" data-testid="confirm-destructive-title">{req.title}</h2>
               </header>
-              <For each={messageLines(req.message)}>
-                {(line) => <p class="den-dialog__hint">{line}</p>}
-              </For>
+              <div class="den-dialog__body" data-testid="confirm-destructive-body">
+                <For each={messageLines(req.message)}>
+                  {(line) => <p class="den-dialog__hint">{line}</p>}
+                </For>
+              </div>
               <footer class="den-dialog__footer">
                 <Show when={req.onOpenRunning} keyed>
                   {(openRunning) => (

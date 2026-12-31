@@ -344,11 +344,15 @@ def select_gb07_runs(
         raise ValueError(f"shard must satisfy 0 <= shard < shards ({shards}), got {shard}")
 
     selected_families = tuple(families) if families else GB07_FAMILY_IDS
+    if len(set(selected_families)) != len(selected_families):
+        raise ValueError(f"Duplicate GB07 families: {selected_families!r}")
     unknown_fams = [f for f in selected_families if f not in GB07_FAMILY_IDS]
     if unknown_fams:
         raise ValueError(f"Unknown GB07 families: {unknown_fams}")
 
     selected_wordings = tuple(wordings) if wordings else WORDING_VARIANTS
+    if len(set(selected_wordings)) != len(selected_wordings):
+        raise ValueError(f"Duplicate D5 wordings: {selected_wordings!r}")
     unknown_wordings = [w for w in selected_wordings if w not in WORDING_VARIANTS]
     if unknown_wordings:
         raise ValueError(f"Unknown D5 wordings: {unknown_wordings}")

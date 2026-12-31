@@ -2,7 +2,7 @@ import {
   setupFilesEditorTests,
   openInExternalEditor,
   revealInFileManager,
-  copyTextToClipboard,
+  copyToClipboard,
   desktopRuntime,
 } from "./files-editor-test-harness.ts";
 import { readSourceText } from "../../test/stylesheet-source.ts";
@@ -75,7 +75,7 @@ describe("FilesEditor", () => {
 
     const copy = screen.getByTestId("files-editor-copy");
     fireEvent.click(copy);
-    expect(copyTextToClipboard).toHaveBeenCalledWith(
+    expect(copyToClipboard).toHaveBeenCalledWith(
       "/checkouts/chat/src/main.ts",
     );
   });
@@ -118,8 +118,9 @@ describe("FilesEditor", () => {
     const copy = screen.getByTestId("files-info-copy-toolbar");
     expect(copy.hasAttribute("aria-haspopup")).toBe(false);
     fireEvent.click(copy);
-    expect(copyTextToClipboard).toHaveBeenCalledWith(
+    expect(copyToClipboard).toHaveBeenCalledWith(
       "/checkouts/chat/big.bin",
+      expect.objectContaining({ label: "path", onCopied: expect.any(Function) }),
     );
     fireEvent.click(screen.getByTestId("open-in-button"));
     flush();
@@ -143,10 +144,18 @@ describe("FilesEditor", () => {
     expect(screen.getByTestId("files-info-copy-file-name")).toBeTruthy();
     expect(screen.queryByTestId("files-info-copy-contents")).toBeNull();
     fireEvent.click(screen.getByTestId("files-info-copy-relative-path"));
-    expect(copyTextToClipboard).toHaveBeenCalledWith("big.bin");
+    flush();
+    expect(copyToClipboard).toHaveBeenCalledWith(
+      "big.bin",
+      expect.objectContaining({ label: "path", onCopied: expect.any(Function) }),
+    );
     fireEvent.contextMenu(screen.getByTestId("files-info-copy-toolbar"));
+    flush();
     fireEvent.click(await screen.findByTestId("files-info-copy-file-name"));
-    expect(copyTextToClipboard).toHaveBeenCalledWith("big.bin");
+    expect(copyToClipboard).toHaveBeenCalledWith(
+      "big.bin",
+      expect.objectContaining({ label: "file name", onCopied: expect.any(Function) }),
+    );
   });
 
   it("reveals the one-shot line target and clears it", async () => {

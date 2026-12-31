@@ -34,7 +34,9 @@ import (
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/bundledpython"
+	"github.com/lycaon/lycaon/internal/testutil/recordcommitstest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -820,5 +822,219 @@ func TestCommandPipelineUntrustedMarkingAndScreening(t *testing.T) {
 				t.Fatalf("%s: synthetic secret leaked unscreened in delivered stdout: %q", tc.name, got.Stdout)
 			}
 		})
+	}
+}
+
+// Refused record queries must target the database that actually failed (direct
+// records.db, attached records.db, direct folder DB, or another attached folder
+// DB), and a wrong-type optional argument must report a type error naming the
+// column rather than a missing-value error with an example that omits it.
+func TestRecordsRecoveryTargetsFailedDatabaseAndWrongTypeArgument(t *testing.T) {
+	f, _, frame, _ := recordsFixture(t, []string{"alpha", "beta"})
+	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
+		return []sandbox.ToolProfile{{
+			ID:             "fixture",
+			Tools:          map[string]bool{"command": true},
+			CommandEffects: toolcontract.AllCommandEffects(),
+			Records:        []recordrelations.Kind{"session", "root"},
+		}}
+	})
+	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
+	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(engine))
+	programs := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true, "write": true}})
+	ctx := toolreach.WithRequest(t.Context(), promptstest.StockToolReach(t, "command").WithProgramTable(programs))
+	wireRecordsRecovery(t, f)
+	var observed []oar.ResolvedSteps
+	obsKey := t.Name() + "/filter"
+	oar.ActiveNextStepObservers.Store(obsKey, oar.NextStepObserver(func(r *oar.Rule, steps oar.ResolvedSteps) {
+		if r.ID == policycode.CommandRecordsFilterRequired.String() {
+			observed = append(observed, steps)
+		}
+	}))
+	t.Cleanup(func() { oar.ActiveNextStepObservers.Delete(obsKey) })
+	var alphaEntry, betaEntry workspace.Entry
+	for _, e := range frame.Entries() {
+		switch e.Label {
+		case "alpha":
+			alphaEntry = e
+		case "beta":
+			betaEntry = e
+		}
+	}
+	if alphaEntry.Name == "" || betaEntry.Name == "" {
+		t.Fatalf("missing alpha/beta entries in frame: %+v", frame.Entries())
+	}
+	alphaOp := `"$db/` + alphaEntry.Name + `"`
+	betaOp := `"$db/` + betaEntry.Name + `"`
+	recordsOp := `"$db/` + workspace.RecordsName + `"`
+
+	for _, tc := range []struct {
+		name          string
+		script        string
+		wantDiscovery string
+		wantRelation  string
+		wantRequired  string
+		wantWrongType bool
+		wantExample   bool
+	}{
+		{
+			name:          "direct records.db",
+			script:        `sqlite3 ` + recordsOp + ` "SELECT * FROM observation_lines"`,
+			wantDiscovery: recordsOp,
+			wantRelation:  "observation_lines",
+			wantRequired:  "handle_id",
+			wantExample:   true,
+		},
+		{
+			name:          "attached records.db from folder db",
+			script:        `sqlite3 -readonly ` + alphaOp + ` "ATTACH '$db/` + workspace.RecordsName + `' AS rec; SELECT * FROM rec.observation_lines"`,
+			wantDiscovery: recordsOp,
+			wantRelation:  "observation_lines",
+			wantRequired:  "handle_id",
+			wantExample:   true,
+		},
+		{
+			name:          "direct folder db",
+			script:        `sqlite3 -readonly ` + alphaOp + ` "SELECT * FROM source_diff"`,
+			wantDiscovery: alphaOp,
+			wantRelation:  "source_diff",
+			wantRequired:  "path",
+			wantExample:   true,
+		},
+		{
+			name:          "attached second folder db from first folder db",
+			script:        `sqlite3 -readonly ` + alphaOp + ` "ATTACH '$db/` + betaEntry.Name + `' AS other; SELECT * FROM other.source_diff"`,
+			wantDiscovery: betaOp,
+			wantRelation:  "source_diff",
+			wantRequired:  "path",
+			wantExample:   true,
+		},
+		{
+			name:          "wrong-type optional argument",
+			script:        `sqlite3 -readonly ` + alphaOp + ` "SELECT * FROM scan_comparison('scan-1', 7)"`,
+			wantDiscovery: alphaOp,
+			wantRelation:  "scan_comparison",
+			wantRequired:  "old_scan_id",
+			wantWrongType: true,
+			wantExample:   false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			observed = nil
+			raw, err := f.Call(t, ctx, tc.script)
+			testutil.FailErr(t, tc.name+" call", err)
+			var out command.ProgramOutcome
+			testutil.FailErr(t, tc.name+" decode", json.Unmarshal([]byte(raw), &out))
+			if out.Status == 0 || out.Refusal == nil {
+				t.Fatalf("%s: expected refusal, got outcome=%+v", tc.name, out)
+			}
+			if out.Refusal.Code != policycode.CommandRecordsFilterRequired.String() {
+				t.Fatalf("%s: refusal code = %q, want %q (refusal=%+v)", tc.name, out.Refusal.Code, policycode.CommandRecordsFilterRequired, out.Refusal)
+			}
+			if gotReq, _ := out.Refusal.Details["records_required"].(string); gotReq != tc.wantRequired {
+				t.Fatalf("%s: records_required = %q, want %q", tc.name, gotReq, tc.wantRequired)
+			}
+			gotWrongType, _ := out.Refusal.Details["records_wrong_type"].(bool)
+			if gotWrongType != tc.wantWrongType {
+				t.Fatalf("%s: records_wrong_type = %v, want %v (details=%+v)", tc.name, gotWrongType, tc.wantWrongType, out.Refusal.Details)
+			}
+			gotExample, _ := out.Refusal.Details["records_example"].(string)
+			if (gotExample != "") != tc.wantExample {
+				t.Fatalf("%s: records_example = %q, want non-empty=%v", tc.name, gotExample, tc.wantExample)
+			}
+			if tc.wantWrongType {
+				if !strings.Contains(out.Refusal.Feedback, "wrong type") || !strings.Contains(out.Refusal.Feedback, tc.wantRequired) {
+					t.Fatalf("%s: refusal Feedback = %q, want wrong type mentioning %q", tc.name, out.Refusal.Feedback, tc.wantRequired)
+				}
+				if len(observed) > 0 && len(observed[0].Calls) != 0 {
+					t.Fatalf("%s: wrong-type optional argument offered next-step calls %+v, want none", tc.name, observed[0].Calls)
+				}
+				return
+			}
+			if len(observed) != 1 || len(observed[0].Calls) != 1 {
+				t.Fatalf("%s: observed next steps = %+v, want 1 command", tc.name, observed)
+			}
+			cmd, _ := observed[0].Calls[0].Args["command"].(string)
+			if !strings.Contains(cmd, tc.wantDiscovery) || !strings.Contains(cmd, tc.wantRelation) {
+				t.Fatalf("%s: recovery command = %q, want discovery %q and relation %q", tc.name, cmd, tc.wantDiscovery, tc.wantRelation)
+			}
+		})
+	}
+
+	t.Run("unknown failed database offers no command", func(t *testing.T) {
+		var missingEntry workspace.Entry
+		tc := tools.ToolContext{
+			Identity: tools.InvocationIdentity{SessionID: f.Session, Agent: "fixture"},
+			Host:     tools.InvocationHost{Databases: frame},
+		}
+		if _, ok := projectpaths.DatabaseRecovery(tc, f.Boundary, &missingEntry, "source_diff")(t.Context(), f.Session, "fixture"); ok {
+			t.Fatal("expected DatabaseRecovery to return ok=false (no command) when failed database entry is unknown")
+		}
+	})
+}
+
+// recordWriteFixture runs commands that may write session records.
+func recordWriteFixture(t *testing.T) (*programtest.Fixture, *recordcommitstest.Bench) {
+	t.Helper()
+	f, _, _, _ := recordsFixture(t, []string{"root"})
+	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
+		return []sandbox.ToolProfile{{
+			ID:                    "fixture",
+			Tools:                 map[string]bool{"command": true},
+			CommandEffects:        toolcontract.AllCommandEffects(),
+			Records:               []recordrelations.Kind{"session", "root", "coordination", "sandbox"},
+			RecordWriteOperations: recordcommitstest.Operations,
+		}}
+	})
+	bench := recordcommitstest.New(t, f.Session)
+	configure := f.Configure
+	f.Configure = func(tc *tools.ToolContext) {
+		configure(tc)
+		tc.Host.RecordReaders = bench.Readers()
+	}
+	f.Runtime.Executor.Records.SetWrites(toolexecution.RecordWrites{
+		Store: bench.Store, Relations: recordcommitstest.Relations(), Profiles: f.Boundary,
+		Current: func(_ context.Context, tc tools.ToolContext) (tools.ToolContext, error) { return tc, nil },
+	})
+	return f, bench
+}
+
+func insertResource(name string) string {
+	return `sqlite3 "$db/` + workspace.RecordsName + `" "INSERT INTO host_resources(name) VALUES ('` + name + `')"`
+}
+
+// End-of-call requests wait for the whole command, through every sqlite3 in it
+// and a later failure, and then run once.
+func TestCommandSettlesEndOfCallRequestsAfterItsLastProgram(t *testing.T) {
+	f, bench := recordWriteFixture(t)
+	got := callComposedProgram(t, f, insertResource("one")+" && "+insertResource("two")+" && false")
+	if got.Status == 0 {
+		t.Fatalf("the trailing false succeeded: %+v", got)
+	}
+	if applied := bench.Effects(recordcommitstest.Resources, ""); !slices.Equal(applied, []string{"one", "two"}) || len(bench.Unsettled()) != 0 {
+		t.Fatalf("applied %v, unsettled %v: %+v", applied, bench.Unsettled(), got)
+	}
+}
+
+// A failure at the end of the command reaches its result, and recovery applies
+// the requests once.
+func TestCommandReportsUnsettledEndOfCallRequests(t *testing.T) {
+	f, bench := recordWriteFixture(t)
+	// The commit is the first durable step and the end of the call the second.
+	bench.Faults.Arm(2, recordcommitstest.FailBefore)
+	out, err := f.Call(t, t.Context(), insertResource("late"))
+	var stop *toolrejection.ToolReject
+	if !errors.As(err, &stop) || stop.Code != policycode.CommandDatabaseStateUnverified {
+		t.Fatalf("command result %v: %v", err, out)
+	}
+	if applied := bench.Effects(recordcommitstest.Resources, ""); len(applied) != 0 || !slices.Equal(bench.Unsettled(), []string{"committed:"}) {
+		t.Fatalf("applied %v, unsettled %v", applied, bench.Unsettled())
+	}
+	bench.Open()
+	for range 2 {
+		testutil.FailErr(t, "recover", bench.Store.RecoverAll(t.Context()))
+	}
+	if applied := bench.Effects(recordcommitstest.Resources, ""); !slices.Equal(applied, []string{"late"}) {
+		t.Fatalf("applied %v", applied)
 	}
 }

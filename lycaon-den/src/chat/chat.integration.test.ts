@@ -73,7 +73,7 @@ describe("chat integration", () => {
             created_at: "t2",
           },
         });
-        return { status: "queued" as const, submission_id: "sub-1", session_revision: 7 };
+        return { status: "queued" as const, operation_id: req.operation_id, message_id: req.operation_id, session_revision: 7 };
       }),
       getSession: vi.fn().mockResolvedValue({
         mode: "agent" as const,
@@ -154,7 +154,12 @@ describe("chat integration", () => {
     const client = stubClient({
       sendPrompt: vi
         .fn()
-        .mockResolvedValue({ status: "queued" as const, submission_id: "sub-1", session_revision: 7 }),
+        .mockImplementation(async (_sid: string, req: { operation_id: string }) => ({
+          status: "queued" as const,
+          operation_id: req.operation_id,
+          message_id: req.operation_id,
+          session_revision: 7,
+        })),
       getSession: vi.fn().mockResolvedValue({
         mode: "agent" as const,
         started: true,
@@ -236,9 +241,9 @@ describe("chat integration", () => {
     const recents = createRecentsStore();
     let queueEntriesDuringPost = -1;
     const client = stubClient({
-      sendPrompt: vi.fn().mockImplementation(async () => {
+      sendPrompt: vi.fn().mockImplementation(async (_sid: string, req: { operation_id: string }) => {
         queueEntriesDuringPost = appStore.state.pendingSends["sess-1"]?.filter((entry) => entry.kind === "queued_prompt").length ?? 0;
-        return { status: "queued" as const, submission_id: "sub-1", session_revision: 7 };
+        return { status: "queued" as const, operation_id: req.operation_id, message_id: req.operation_id, session_revision: 7 };
       }),
       getSession: vi.fn().mockResolvedValue({
         mode: "agent" as const,
@@ -308,10 +313,10 @@ describe("chat integration", () => {
     let inFlightDuringPost = false;
 
     const client = stubClient({
-      sendPrompt: vi.fn().mockImplementation(async () => {
+      sendPrompt: vi.fn().mockImplementation(async (_sid: string, req: { operation_id: string }) => {
         inFlightDuringPost =
           (appStore.state.sessionActivity["sess-1"]?.promptSubmissions?.length ?? 0) === 1;
-        return { status: "queued" as const, submission_id: "sub-1", session_revision: 7 };
+        return { status: "queued" as const, operation_id: req.operation_id, message_id: req.operation_id, session_revision: 7 };
       }),
       getSession: vi.fn().mockResolvedValue({
         mode: "agent" as const,
@@ -367,7 +372,12 @@ describe("chat integration", () => {
     });
     const recents = createRecentsStore();
     const client = stubClient({
-      sendPrompt: vi.fn().mockResolvedValue({ status: "queued" as const, submission_id: "sub-1", session_revision: 7 }),
+      sendPrompt: vi.fn().mockImplementation(async (_sid: string, req: { operation_id: string }) => ({
+        status: "queued" as const,
+        operation_id: req.operation_id,
+        message_id: req.operation_id,
+        session_revision: 7,
+      })),
       getSession: vi.fn().mockResolvedValue({
         mode: "agent" as const,
         started: true,
@@ -424,7 +434,12 @@ describe("chat integration", () => {
     });
     const recents = createRecentsStore();
     const client = stubClient({
-      sendPrompt: vi.fn().mockResolvedValue({ status: "queued" as const, submission_id: "sub-1", session_revision: 7 }),
+      sendPrompt: vi.fn().mockImplementation(async (_sid: string, req: { operation_id: string }) => ({
+        status: "queued" as const,
+        operation_id: req.operation_id,
+        message_id: req.operation_id,
+        session_revision: 7,
+      })),
       getSession: vi.fn().mockResolvedValue({
         mode: "agent" as const,
         started: true,
@@ -530,11 +545,12 @@ describe("chat integration", () => {
     });
     const recents = createRecentsStore();
     const client = stubClient({
-      sendPrompt: vi.fn().mockResolvedValue({
+      sendPrompt: vi.fn().mockImplementation(async (_sid: string, req: { operation_id: string }) => ({
         status: "failed" as const,
-        submission_id: "sub-1",
+        operation_id: req.operation_id,
+        message_id: req.operation_id,
         session_revision: 7,
-      }),
+      })),
       getSession: vi.fn().mockResolvedValue({
         mode: "agent" as const,
         started: true,

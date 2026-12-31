@@ -63,16 +63,18 @@ func (s *Promotion) HandlePromoteProject(w http.ResponseWriter, r *http.Request)
 		outcome draftPromoteOutcome
 		err     error
 	}
+	expected := &promotionExpectation{destPath: req.RootPath, initGit: req.InitGit}
 	done := make(chan result, 1)
 	s.background.Go(ctx, func(ctx context.Context) {
 		defer close(done)
-		p, outcome, err := s.runPromotion(ctx, id)
+		p, outcome, err := s.runPromotion(ctx, id, expected)
 		done <- result{p, outcome, err}
 	})
 	var saved result
 	select {
 	case saved = <-done:
 	case <-r.Context().Done():
+		w.WriteHeader(http.StatusAccepted)
 		return
 	}
 	switch {
@@ -84,6 +86,8 @@ func (s *Promotion) HandlePromoteProject(w http.ResponseWriter, r *http.Request)
 		httpio.WriteJSON(w, http.StatusCreated, project.ToAPI(saved.project))
 	case saved.err == nil:
 		s.responses.InternalError(w, r, errors.New("project promotion ended with an unknown outcome"))
+	case errors.Is(saved.err, project.ErrPromotionConflict):
+		s.responses.Fail(w, wire.ApiErrorCodePromotionConflict, "a save to folder with different settings is already queued for this draft")
 	case errors.Is(saved.err, project.ErrPromotionDestinationNotEmpty):
 		s.responses.Fail(w, wire.ApiErrorCodeFolderNotEmpty, "the folder must be empty — choose an empty folder or create a new one")
 	case saved.project != nil && (errors.Is(saved.err, project.ErrMutationInProgress) || errors.Is(saved.err, project.ErrProjectBusy)):

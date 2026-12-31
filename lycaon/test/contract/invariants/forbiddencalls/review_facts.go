@@ -45,32 +45,32 @@ var reviewFacts = []invariants.Invariant{{
 							permitRefs++
 							return true
 						}
-						r.ReportAt(ident.Pos(), site, "reviewmint.IssuePermit referenced at %s; allowed only in %s", site, reviewMintDoor)
+						r.ReportAt(ident.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: site}, "reviewmint.IssuePermit referenced at %s; allowed only in %s", site, reviewMintDoor)
 					case fn.Pkg().Path() == reviewDetailsPkg && fn.Name() == "Mint":
 						if site == reviewMintDoor {
 							mintRefs++
 							return true
 						}
-						r.ReportAt(ident.Pos(), site, "reviewdetails.Mint referenced at %s; allowed only in %s", site, reviewMintDoor)
+						r.ReportAt(ident.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: site}, "reviewdetails.Mint referenced at %s; allowed only in %s", site, reviewMintDoor)
 					case fn.Pkg().Path() == reviewPkg && fn.Name() == "projectReviewDetails":
 						if site == reviewProjectorDoor {
 							projectorRefs++
 							return true
 						}
-						r.ReportAt(ident.Pos(), site, "projectReviewDetails referenced at %s; allowed only in %s", site, reviewProjectorDoor)
+						r.ReportAt(ident.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: site}, "projectReviewDetails referenced at %s; allowed only in %s", site, reviewProjectorDoor)
 					}
 					return true
 				})
 			}
 		}
 		if permitRefs == 0 {
-			r.ReportAt(r.FuncDecl("internal/workflow/review", "projectReviewDetails").Pos(), "IssuePermit", "expected positive production reference to reviewmint.IssuePermit in %s", reviewMintDoor)
+			r.ReportAt(r.FuncDecl("internal/workflow/review", "projectReviewDetails").Pos(), invariants.ID{Call: "check", Finding: "violation", Key: "IssuePermit"}, "expected positive production reference to reviewmint.IssuePermit in %s", reviewMintDoor)
 		}
 		if mintRefs == 0 {
-			r.ReportAt(r.FuncDecl("internal/workflow/review", "projectReviewDetails").Pos(), "Mint", "expected positive production reference to reviewdetails.Mint in %s", reviewMintDoor)
+			r.ReportAt(r.FuncDecl("internal/workflow/review", "projectReviewDetails").Pos(), invariants.ID{Call: "check", Finding: "violation", Key: "Mint"}, "expected positive production reference to reviewdetails.Mint in %s", reviewMintDoor)
 		}
 		if projectorRefs == 0 {
-			r.ReportAt(r.FuncDecl("internal/workflow/review", "rejectSubmitVerdict").Pos(), "projectReviewDetails", "expected positive production reference to projectReviewDetails in %s", reviewProjectorDoor)
+			r.ReportAt(r.FuncDecl("internal/workflow/review", "rejectSubmitVerdict").Pos(), invariants.ID{Call: "check", Finding: "violation", Key: "projectReviewDetails"}, "expected positive production reference to projectReviewDetails in %s", reviewProjectorDoor)
 		}
 	},
 }}

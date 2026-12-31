@@ -2,6 +2,7 @@
 package tools
 
 import (
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 
 	"sync"
@@ -55,19 +56,33 @@ type VisualCapture struct {
 	ArtifactID string
 }
 
+// WatchEpochSnapshot identifies a root's monotonic watch epoch when a check starts.
+type WatchEpochSnapshot struct {
+	BootID string
+	Value  uint64
+}
+
+// VerificationStartSnapshot captures a worker tracker's scope generations at check start.
+type VerificationStartSnapshot struct {
+	ScopeSourceGeneration uint64
+	RootSourceGenerations map[string]uint64
+	RootWatchEpochs       map[string]WatchEpochSnapshot
+}
+
 // SourceRunCapture is a settled source run.
 type SourceRunCapture struct {
-	ProgramID        string
-	CheckID          string
-	IsCheck          bool
-	Command          string
-	ExitCode         int
-	Verdict          string
-	SourceRevision   string
-	SourceRootDigest string
-	Cwd              string
-	UserIntentID     string
-	WorkflowRunID    string
+	ProgramID         string
+	CheckID           string
+	IsCheck           bool
+	Command           string
+	ExitCode          int
+	Verdict           string
+	SourceRevision    string
+	SourceRootDigest  string
+	Cwd               string
+	UserIntentID      string
+	WorkflowRunID     string
+	VerificationStart VerificationStartSnapshot
 }
 
 // ToolInvocationOut collects host-side invocation outputs.
@@ -158,6 +173,11 @@ type WorkerFileObservationFacts struct {
 // WorkerObservationCoordinator receives read facts from isolated workers.
 type WorkerObservationCoordinator interface {
 	ObserveWorkerRead(ctx context.Context, tctx ToolContext, facts WorkerFileObservationFacts)
+}
+
+// WorkerVerificationStartSnapshotter captures scope generations when a verification check starts.
+type WorkerVerificationStartSnapshotter interface {
+	SnapshotVerificationStart(ctx context.Context, tctx ToolContext) VerificationStartSnapshot
 }
 
 // PrimaryMutation identifies one primary-tree path for rewind checkpoints.
@@ -441,6 +461,10 @@ type InvocationHost struct {
 	// RootRecordReaders returns the readers of one root's database, by logical
 	// root and roots generation.
 	RootRecordReaders func(rootID, incarnation string) *recordrelations.Readers `json:"-"`
+	RecordRequests    *shell.RecordRequestHost                                  `json:"-"`
+	// BindRecordReadersForReach adds the relations whose rows depend on the
+	// invocation's pinned reach.
+	BindRecordReadersForReach func(*recordrelations.Reach, *recordrelations.Readers) `json:"-"`
 	// HostDataDir contains readable project-scoped host data.
 	HostDataDir string
 	// SessionScratchDir contains writable session-scoped scratch data.
@@ -448,6 +472,9 @@ type InvocationHost struct {
 	ActionWorkspace   confine.ActionWorkspace `json:"-"`
 	// SessionOutputDir contains host-published session output, never a command write root.
 	SessionOutputDir string
+	// OutputReleased reports whether a missing file of SessionOutputDir made room
+	// for newer output.
+	OutputReleased func(ctx context.Context, rel string) (bool, error) `json:"-"`
 	// MaxToolSpillBytes shares the retention bound with recovery reads.
 	MaxToolSpillBytes int
 	// ModelContextWindow is the active model's context window in tokens.

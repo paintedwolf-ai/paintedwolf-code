@@ -182,6 +182,8 @@ describe("window registry mirror", () => {
       projectId: "p",
       rootId: "root",
       path: "a.ts",
+      worktreeId: null,
+      branchId: null,
       title: "a.ts",
     });
 

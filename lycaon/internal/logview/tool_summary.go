@@ -29,8 +29,10 @@ func toolSummary(name string, args json.RawMessage, result string) (summary stri
 		return s, false
 	case "command":
 		cmd := truncate(argStr(a, "command"), 48)
-		code, _ := toolExitCode(result)
-		return "`" + cmd + "`" + dimDot(fmt.Sprintf("exit %d", code)), code != 0
+		if code, ok := toolExitCode(result); ok {
+			return "`" + cmd + "`" + dimDot(fmt.Sprintf("exit %d", code)), code != 0
+		}
+		return "`" + cmd + "`", false
 	case "grep":
 		return quoteArg(a, "pattern", "query") + dimDot(countLabel(r, "matches")), false
 	case "find":
@@ -84,6 +86,78 @@ func normalizeToolName(name string) string {
 		n = strings.TrimPrefix(n, ingestion.MCPToolPrefix)
 	}
 	return n
+}
+
+const captureBodyRefSuffix = " — identical to its first appearance in this file]"
+
+func parseCaptureBodyFirst(s string) (body, digest string, ok bool) {
+	trimmed := strings.TrimSpace(s)
+	idx := strings.LastIndex(trimmed, "\n[capture-body ")
+	if idx < 0 || !strings.HasSuffix(trimmed, "]") {
+		return "", "", false
+	}
+	digest = trimmed[idx+len("\n[capture-body ") : len(trimmed)-1]
+	if digest == "" || strings.ContainsAny(digest, " \t\r\n]") {
+		return "", "", false
+	}
+	return strings.TrimSpace(trimmed[:idx]), digest, true
+}
+
+func parseCaptureBodyRef(s string) (digest string, ok bool) {
+	trimmed := strings.TrimSpace(s)
+	if !strings.HasPrefix(trimmed, "[capture-body ") || !strings.HasSuffix(trimmed, captureBodyRefSuffix) {
+		return "", false
+	}
+	digest = trimmed[len("[capture-body ") : len(trimmed)-len(captureBodyRefSuffix)]
+	if digest == "" || strings.ContainsAny(digest, " \t\r\n]") {
+		return "", false
+	}
+	return digest, true
+}
+
+type captureBodyResolver struct {
+	bodies map[string]string
+}
+
+func (r *captureBodyResolver) resolve(s string) string {
+	if body, digest, ok := parseCaptureBodyFirst(s); ok {
+		if r.bodies == nil {
+			r.bodies = make(map[string]string)
+		}
+		r.bodies[digest] = body
+		return body
+	}
+	if digest, ok := parseCaptureBodyRef(s); ok {
+		if body, found := r.bodies[digest]; found {
+			return body
+		}
+	}
+	return s
+}
+
+func expandCaptureBodyRefs(recs []LLMRecord) []LLMRecord {
+	if len(recs) == 0 {
+		return recs
+	}
+	var resolver captureBodyResolver
+	out := make([]LLMRecord, len(recs))
+	for i, rec := range recs {
+		if len(rec.Messages) > 0 {
+			msgs := make([]LLMMessage, len(rec.Messages))
+			for j, m := range rec.Messages {
+				text := messageText(m.Content)
+				if resolved := resolver.resolve(text); resolved != text {
+					if raw, err := json.Marshal(resolved); err == nil {
+						m.Content = raw
+					}
+				}
+				msgs[j] = m
+			}
+			rec.Messages = msgs
+		}
+		out[i] = rec
+	}
+	return out
 }
 
 func stripCaptureBodyTag(s string) string {

@@ -3,6 +3,7 @@ package git
 
 import (
 	"context"
+	"io"
 	"time"
 )
 
@@ -145,7 +146,7 @@ type GitManager interface {
 	IsAncestor(ctx context.Context, projectDir, ancestor, descendant string) (bool, error)
 	BlobContent(ctx context.Context, projectDir, blobOID string, maxBytes int) ([]byte, bool, error)
 	Blame(ctx context.Context, projectDir string, opts GitBlameOpts) ([]GitBlameLine, error)
-	Restore(ctx context.Context, projectDir string, opts GitRestoreOpts) error
+	Restore(ctx context.Context, projectDir string, opts GitRestoreOpts) (OperationResult, error)
 	RevParse(ctx context.Context, projectDir string, refs []string) ([]GitRefEntry, error)
 	ResolveRevision(ctx context.Context, projectDir, spec string) (RevisionComparison, bool, error)
 	Branches(ctx context.Context, projectDir string, maxBranches int) ([]GitBranchEntry, error)
@@ -156,6 +157,7 @@ type GitManager interface {
 	DiscardAll(ctx context.Context, projectDir string) error
 	Push(ctx context.Context, projectDir string) error
 	Pull(ctx context.Context, projectDir string) error
+	FetchPull(ctx context.Context, dir string, operands []string, quiet bool, stdout io.Writer) (PullSource, []byte, int, error)
 	Branch(ctx context.Context, projectDir string) (string, error)
 	CreateBranch(ctx context.Context, projectDir string, branch string) error
 	Checkout(ctx context.Context, projectDir string, branch string) error

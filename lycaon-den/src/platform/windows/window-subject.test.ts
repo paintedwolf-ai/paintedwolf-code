@@ -59,6 +59,25 @@ describe("windowSubject", () => {
     vi.unstubAllGlobals();
   });
 
+  it("preserves linked worktree checkout identity in file subjects", () => {
+    vi.stubGlobal("window", {
+      location: {
+        search:
+          "?window_subject=file&project_id=project-1&root_id=root-1&path=src%2Fa.ts&worktree_id=wt-linked&branch_id=worktree%3Awt-linked&view_id=9",
+      },
+    });
+    expect(windowSubject()).toEqual({
+      kind: "file",
+      projectId: "project-1",
+      rootId: "root-1",
+      path: "src/a.ts",
+      worktreeId: "wt-linked",
+      branchId: "worktree:wt-linked",
+      viewId: "9",
+    });
+    vi.unstubAllGlobals();
+  });
+
   it("accepts a project-scoped Context subject without a session", () => {
     vi.stubGlobal("window", {
       location: {

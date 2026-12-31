@@ -12,8 +12,10 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/graphsql"
 	"github.com/lycaon/lycaon/internal/howl/schema"
+	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"modernc.org/sqlite"
 	lib "modernc.org/sqlite/lib"
 )
@@ -63,6 +65,34 @@ func RecordsCopy(err error) (*CopyRefusedError, bool) {
 	var refused *CopyRefusedError
 	ok := errors.As(err, &refused)
 	return refused, ok
+}
+
+// DatabaseHostOwnedRefusal returns the table and host-owned column named by a
+// COMMAND_DATABASE_HOST_OWNED refusal.
+func DatabaseHostOwnedRefusal(err error) (*recordrelations.HostOwnedError, bool) {
+	var hostOwned *recordrelations.HostOwnedError
+	if errors.As(err, &hostOwned) {
+		return hostOwned, true
+	}
+	var refusal *admit.Refusal
+	if errors.As(err, &refusal) && refusal.HostOwned != nil {
+		return refusal.HostOwned, true
+	}
+	return nil, false
+}
+
+// PlanInvalidRefusal returns the structured reason, table, optional row ID,
+// and optional trigger name from a COMMAND_PLAN_INVALID refusal.
+func PlanInvalidRefusal(err error) (*recordrelations.RequestInvalidError, bool) {
+	var invalid *recordrelations.RequestInvalidError
+	if errors.As(err, &invalid) {
+		return invalid, true
+	}
+	var refusal *admit.Refusal
+	if errors.As(err, &refusal) && refusal.RequestInvalid != nil {
+		return refusal.RequestInvalid, true
+	}
+	return nil, false
 }
 
 // RecordsCodedReject returns a domain-typed coded error raised by a record
@@ -124,6 +154,9 @@ func decidedKind(err error) ErrorKind {
 	if err == nil {
 		return ""
 	}
+	if errors.Is(err, recordcommits.ErrUncertain) {
+		return Uncertain
+	}
 	kind := causeKind(err)
 	var limit *hardening.Limit
 	switch {
@@ -138,6 +171,14 @@ func decidedKind(err error) ErrorKind {
 }
 
 func causeKind(err error) ErrorKind {
+	var filling *relation.Filling
+	if errors.As(err, &filling) {
+		return Filling
+	}
+	var large *relation.TooLarge
+	if errors.As(err, &large) {
+		return BudgetExceeded
+	}
 	if errors.Is(err, sqlite.ErrRowLimit) || errors.Is(err, ErrQuota) || errors.Is(err, graph.ErrLimit) {
 		return BudgetExceeded
 	}
@@ -158,6 +199,12 @@ func causeKind(err error) ErrorKind {
 	}
 	if _, ok := RecordsCopy(err); ok {
 		return RecordsCopyRefused
+	}
+	if _, ok := DatabaseHostOwnedRefusal(err); ok {
+		return DatabaseHostOwned
+	}
+	if _, ok := PlanInvalidRefusal(err); ok {
+		return PlanInvalid
 	}
 	if _, ok := RecordsCodedReject(err); ok {
 		return RecordsCoded
@@ -208,6 +255,12 @@ func prepareError(tokens []string, err error) error {
 	if errors.As(err, &denied) {
 		if denied.NotAvailable != nil {
 			return classify(RecordsNotAvailable, err)
+		}
+		if denied.HostOwned != nil {
+			return classify(DatabaseHostOwned, err)
+		}
+		if denied.RequestInvalid != nil {
+			return classify(PlanInvalid, err)
 		}
 		if denied.Records {
 			return classify(RecordsReadOnly, err)
@@ -303,6 +356,29 @@ func Discovery(err error) (string, bool) {
 	return e.relation, true
 }
 
+// DatabaseTarget identifies the database whose record read failed.
+type DatabaseTarget struct {
+	Records bool
+	RootID  string
+}
+
+type failedDatabaseError struct {
+	cause  error
+	target DatabaseTarget
+}
+
+func (e *failedDatabaseError) Error() string { return e.cause.Error() }
+func (e *failedDatabaseError) Unwrap() error { return e.cause }
+
+// RecoveryDatabase returns the database that failed a record read when known.
+func RecoveryDatabase(err error) (DatabaseTarget, bool) {
+	var failed *failedDatabaseError
+	if errors.As(err, &failed) {
+		return failed.target, true
+	}
+	return DatabaseTarget{}, false
+}
+
 // RecoveryTarget extracts the public relation name, if any, that recovery
 // should target for this stop error, and reports whether recovery may be
 // attached for this stop kind.
@@ -315,6 +391,12 @@ func RecoveryTarget(reason ErrorKind, err error) (string, bool) {
 	}
 	if denied, ok := RecordsDenied(err); ok {
 		return string(denied.Relation), true
+	}
+	if owned, ok := DatabaseHostOwnedRefusal(err); ok {
+		return owned.Table, true
+	}
+	if invalid, ok := PlanInvalidRefusal(err); ok {
+		return invalid.Table, true
 	}
 	if coded, ok := RecordsCodedReject(err); ok {
 		relation, _ := coded.RejectData()["database_relation"].(string)

@@ -103,6 +103,25 @@ class NixSourceTests(unittest.TestCase):
                 self.run_source(root, evaluations=[json.dumps({"output": OUTPUT + "-other", "derivation": DERIVER}), ""])
             self.assertEqual(out_err.exception.reason, "source-output-mismatch")
 
+    def test_rehearsal_local_store_accepts_absolute_root_and_refuses_malformed_queries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            valid_store = "local?root=" + str(root / "store")
+            result, calls = self.run_source(root, source_store=valid_store, rehearsal=True)
+            self.assertTrue(result["content_verified"])
+            self.assertEqual(calls[0].args[calls[0].args.index("--store") + 1], valid_store)
+
+            for bad_store in (
+                "local?malformed_without_equals",
+                "local?root=/tmp/a&extra=1",
+                "local?root=/tmp/a&root=/tmp/b",
+                "local?root=relative/store",
+            ):
+                with self.subTest(source_store=bad_store):
+                    with self.assertRaises(RefusalError) as err:
+                        self.run_source(root, source_store=bad_store, rehearsal=True)
+                    self.assertEqual(err.exception.reason, "unsupported-source-store")
+
 
 class NixSourceRehearsalEdges(unittest.TestCase):
     def test_committed_source_is_stable_when_the_worktree_changes(self):

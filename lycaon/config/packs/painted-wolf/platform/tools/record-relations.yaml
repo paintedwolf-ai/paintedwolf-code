@@ -10,6 +10,9 @@
 # execution_capability
 #               optional producer-starting capability: command_execution | loopback_probe
 # evidence      kind from guidance/evidence-kinds.yaml with identity and content columns, or kind none
+# read_columns  columns whose complete delivery is their recipient's read of the
+#               row's message, and the identity columns a statement projects
+#               beside them; separate from evidence
 # untrusted     columns that may carry text the host did not write
 # persistable   rows may be copied into a root database
 # completeness  delivery_only | retained_body | ledger_window | git_history | inventory_revision
@@ -22,6 +25,10 @@
 #               fields below it are still accounted), or dropped with the reason
 #               derived | echo | paging | prose | receipt | related | unhomed
 # reader        none: no current tool reads the relation
+# write         optional write block declaring owner rules, admitted forms,
+#               column authority (agent | host) and optional shape, settle point
+#               (commit | invocation_end), qualified Go service function and
+#               effect class (host_state | workspace | egress | credential)
 # Every entry states either fields or reader.
 
 relations:
@@ -347,22 +354,94 @@ relations:
     kind: coordination
     owner: workers
     evidence: { kind: none }
-    untrusted: [about, parked_reason]
+    untrusted: [about, parked_reason, brief, scope, files, shared_context, stop_reason]
     persistable: false
     completeness: retained_body
     fields:
       - { field: worker.workerHistoryResult.worker, column: name }
       - { field: worker.workerHistoryResult.scope_mode, drop: related }
-      - { field: worker.workerHistoryResult.brief, column: about }
+      - { field: worker.workerHistoryResult.brief, column: brief }
       - { field: worker.workerHistoryResult.rounds, drop: related }
       - { field: worker.workerHistoryResult.messages, drop: related }
       - { field: worker.workerHistoryResult.before, drop: paging }
       - { field: worker.workerHistoryResult.before_round, drop: paging }
+    write:
+      own_rows: true
+      columns:
+        worker_id: host
+        name: agent
+        agent_type: agent
+        role: host
+        state: host
+        reason: host
+        workspace_state: host
+        about: host
+        parked_reason: host
+        parked_until: host
+        latest_task_id: host
+        child_session_id: host
+        blueprint_path: host
+        unread_messages: host
+        replies_waiting: host
+        results_ahead: agent
+        brief: { authority: agent, shape: json }
+        scope: { authority: agent, shape: json }
+        files: { authority: agent, shape: json }
+        after_workers: { authority: agent, shape: json }
+        review_of: agent
+        shared_context: agent
+        workflow_work_id: agent
+        stop: agent
+        stop_reason: agent
+        outcome: host
+        round: host
+        attention_rank: host
+        started_at: host
+        updated_at: host
+        ended_at: host
+      operations:
+        - id: workers.insert
+          owner:
+            - role: coordinator_session
+              forbidden_columns: [stop, stop_reason]
+          forms: [insert, insert_select]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/worker.(*WorkerRows).Apply
+          effect: host_state
+          ask: read_scope
+          stable_key: [worker_id]
+          id_column: worker_id
+          host_defaults: [name, results_ahead]
+          permanent_rows: true
+          opens_new_round: true
+          released_tools: [task]
+        - id: workers.stop
+          owner:
+            - role: coordinator_workers
+          forms: ["update(stop,stop_reason)"]
+          discriminator: { column: stop, values: [requested] }
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/worker.(*WorkerRows).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [worker_id]
+          permanent_rows: true
+          released_tools: [worker_cancel]
+        - id: workers.results_ahead
+          owner:
+            - role: coordinator_workers
+          forms: [update(results_ahead)]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/worker.(*WorkerRows).Apply
+          effect: host_state
+          stable_key: [worker_id]
+          permanent_rows: true
   worker_rounds:
     database: records
     kind: coordination
     owner: workers
     evidence: { kind: none }
+    read_columns: { identity: [worker_id, round, seq], content: [text] }
     untrusted: [text]
     persistable: false
     completeness: delivery_only
@@ -421,6 +500,29 @@ relations:
       - { field: api.Finding.has_body, drop: derived }
       - { field: api.Finding.agent, column: agent }
       - { field: api.Finding.recorded_at, column: created_at }
+    write:
+      columns:
+        finding_id: host
+        seq: host
+        agent: host
+        summary: agent
+        body: agent
+        ref: agent
+        created_at: host
+      operations:
+        - id: shared_findings.insert
+          owner:
+            - role: worker_leg
+          forms: [insert]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/findings.(*SQLStore).Append
+          effect: host_state
+          stable_key: [finding_id]
+          id_column: finding_id
+          permanent_rows: true
+          immutable_rows: true
+          defaults: { ref: "" }
+          released_tools: [record_finding]
 
   review_runs:
     database: records
@@ -474,6 +576,7 @@ relations:
     fields:
       - { field: toolapi.ListScansResponse.scans, column: scan_id }
       - { field: toolapi.ListScansResponse.count, drop: derived }
+      - { field: toolapi.ListScansResponse.truncated, drop: paging }
       - { field: toolapi.ListScansResponse.hint_code, drop: prose }
       - { field: toolapi.ListScansResponse.hint, drop: prose }
       - { field: api.CodeScan.id, column: scan_id }
@@ -568,6 +671,7 @@ relations:
       - { field: toolapi.ScanGroupsQueryResult.page_contract, drop: paging }
       - { field: toolapi.ScanGroupsQueryResult.scan_ids, column: scan_id }
       - { field: toolapi.ScanGroupsQueryResult.groups, column: group_id }
+      - { field: toolapi.ScanGroupsQueryResult.fixed_findings, drop: related }
       - { field: toolapi.ScanGroupsQueryResult.total_match, drop: derived }
       - { field: toolapi.ScanGroupsQueryResult.offset, drop: paging }
       - { field: toolapi.ScanGroupsQueryResult.next_offset, drop: paging }
@@ -646,6 +750,7 @@ relations:
       - { field: toolapi.ScanPackToolResult.details_unavailable, drop: derived }
       - { field: toolapi.ScanPackToolResult.message, drop: prose }
       - { field: toolapi.ScanPackToolResult.wait_timed_out, drop: paging }
+      - { field: toolapi.ScanPackToolResult.selection_unread_reason, drop: prose }
   scan_comparison:
     database: root
     kind: root
@@ -881,3 +986,78 @@ relations:
       - { field: native.secretListResult.count, drop: derived }
       - { field: native.secretListResult.values_disclosed, drop: derived }
       - { field: secretcap.Metadata.chat_session_id, drop: unhomed }
+  tasks:
+    database: records
+    kind: session
+    further_kinds: [coordination]
+    owner: sessions
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  events:
+    database: records
+    kind: session
+    further_kinds: [coordination]
+    owner: sessions
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: ledger_window
+    reader: none
+  requirements:
+    database: records
+    kind: session
+    further_kinds: [coordination]
+    owner: sessions
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  worker_details:
+    database: records
+    kind: coordination
+    owner: workers
+    evidence: { kind: none }
+    untrusted: [worker, brief, shelve_reason]
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  scan_details:
+    database: records
+    kind: session
+    owner: scans
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  decision_details:
+    database: records
+    kind: coordination
+    owner: workers
+    evidence: { kind: none }
+    untrusted: [question, options]
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  elapsed:
+    database: records
+    kind: session
+    owner: sessions
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  calendar:
+    database: records
+    kind: session
+    owner: sessions
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    reader: none

@@ -32,6 +32,8 @@ type Props = {
   previewLoading?: boolean;
   /** Recovery waits for the host to become idle. */
   stopsLive?: boolean;
+  /** True when the host rewind already committed and only local restoration remains. */
+  committed?: boolean;
   error?: string | null;
   onRefresh?: () => void;
   onConfirm: () => void;
@@ -106,7 +108,7 @@ export function SessionRecoverDialog(props: Props) {
               </Show>
               </Scrollport>
               <footer class="den-dialog__footer">
-                <Show when={props.onRefresh}>
+                <Show when={props.onRefresh && !props.committed}>
                   <DenButton variant="ghost" disabled={props.busy || props.previewLoading} onClick={() => props.onRefresh?.()}>
                     Refresh preview
                   </DenButton>
@@ -122,10 +124,17 @@ export function SessionRecoverDialog(props: Props) {
                 <DenButton
                   variant="primary"
                   data-testid="session-recover-confirm"
-                  disabled={props.busy || props.stopsLive || props.previewLoading || !props.preview?.plan_digest || props.preview.issues.length > 0}
+                  disabled={
+                    props.busy ||
+                    (!props.committed &&
+                      (props.stopsLive ||
+                        props.previewLoading ||
+                        !props.preview?.plan_digest ||
+                        props.preview.issues.length > 0))
+                  }
                   onClick={() => props.onConfirm()}
                 >
-                  {props.busy ? copy.busy : copy.confirm}
+                  {props.busy ? copy.busy : props.committed ? "Retry restore" : copy.confirm}
                 </DenButton>
               </footer>
             </div>

@@ -225,11 +225,10 @@ function resolveLiteralRootFile(
   relPath: string,
   platform = tauriPlatform(),
 ): { absolutePath: string; relPath: string } | null {
-  const raw = relPath.trim();
-  if (!raw || isAbsolutePath(raw, platform) || raw.startsWith("/") || raw.startsWith("\\")) {
+  if (relPath.trim() === "" || isAbsolutePath(relPath, platform) || relPath.startsWith("/") || relPath.startsWith("\\")) {
     return null;
   }
-  const normalizedRel = raw.replace(/\\/g, "/");
+  const normalizedRel = relPath.replace(/\\/g, "/");
   if (normalizedRel.split("/").includes("..")) return null;
   const rootN = normalizePathForJail(rootPath, platform);
   if (!rootN || !isAbsolutePath(rootN, platform)) return null;
@@ -259,7 +258,7 @@ async function stageProjectFile(
     };
   }
 
-  let relPath = ref.path.trim();
+  let relPath = ref.path.trim() === "" ? "" : ref.path;
   const sinkRoots =
     attachmentSink && attachmentSink.projectId().trim() === projectId
       ? attachmentSink.projectRoots()
@@ -268,7 +267,10 @@ async function stageProjectFile(
   const rootId = ref.rootId.trim();
   const selectedRoot = roots.find((root) => root.id === rootId && root.path.trim());
 
-  let absolutePath = options.absolutePath?.trim() || undefined;
+  let absolutePath =
+    options.absolutePath && options.absolutePath.trim() !== ""
+      ? options.absolutePath
+      : undefined;
   if (!absolutePath && selectedRoot) {
     const resolved = resolveLiteralRootFile(selectedRoot.path, relPath);
     if (!resolved) {
@@ -282,7 +284,7 @@ async function stageProjectFile(
     options.rootPaths ?? (selectedRoot ? [selectedRoot.path] : roots.map((root) => root.path))
   ).filter((path) => path.trim());
 
-  const name = ref.name.trim() || basenameOfPath(relPath);
+  const name = ref.name.trim() === "" ? basenameOfPath(relPath) : ref.name;
   const projectionMime = nativeProjectionMimeFromPath(absolutePath ?? relPath);
   if (projectionMime) {
     const rejectProjection = async (reason: string): Promise<AddToChatResult> => {
@@ -525,7 +527,7 @@ export async function addSelectedTextToChat(
   // not necessarily the chat's project.
   const projectId = prov.projectId?.trim() ?? "";
   const rootId = prov.rootId?.trim() ?? "";
-  const relativePath = prov.path?.trim() ?? "";
+  const relativePath = prov.path && prov.path.trim() !== "" ? prov.path : "";
   if (projectId && rootId && relativePath) {
     attachments.push({
       id: crypto.randomUUID(),

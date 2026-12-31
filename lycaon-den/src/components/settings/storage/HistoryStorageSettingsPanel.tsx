@@ -2,6 +2,7 @@ import { createEffect, createSignal, For, onCleanup, Show, untrack } from "solid
 import type { LycaonClient } from "../../../api/client.ts";
 import type { HistoryProtection, HistoryRetentionPolicy, HistoryRetentionPreview, HistoryRetentionRule, SessionSummary } from "../../../api/types.ts";
 import { confirmDestructive } from "../../../platform/interaction/confirm-dialog.ts";
+import { reportSettingsWriteError } from "../settings-write-error.ts";
 import { HISTORY_CLASSES, RETENTION_MODES, historyBytes, historyLaneLabel, historyLaneUsage, retentionLosses, retentionRule, retentionValid, type HistoryClass } from "../../../settings/storage/history-storage-model.ts";
 import { createSurfaceQuery } from "../../../ui/surface-query.ts";
 import { DenButton } from "../../primitives/DenButton.tsx";
@@ -61,9 +62,23 @@ export function HistoryStorageSettingsPanel(props: { client: LycaonClient | null
     setBusy(name); setError(undefined); setMessage(undefined);
     try { await operation(current); }
     catch (cause) {
-      if (!current()) return;
-      setPreview(undefined);
-      setError(`${cause instanceof Error ? cause.message : String(cause)} Review a new preview before saving or pruning.`);
+      const msg = `${cause instanceof Error ? cause.message : String(cause)} Review a new preview before saving or pruning.`;
+      if (name === "preview") {
+        if (current()) {
+          setPreview(undefined);
+          setError(msg);
+        }
+        return;
+      }
+      if (current()) setPreview(undefined);
+      reportSettingsWriteError({
+        setting: name === "prune" ? "History pruning" : "History retention policy",
+        message: msg,
+        error: cause,
+        isVisible: current,
+        cancelled: props.client !== client,
+        showInline: setError,
+      });
     } finally { if (current()) setBusy(undefined); }
   };
   const review = () => run("preview", async (current) => {

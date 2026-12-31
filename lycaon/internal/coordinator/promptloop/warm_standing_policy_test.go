@@ -87,10 +87,10 @@ type mutablePolicyStub struct {
 	metas []tools.ToolMeta
 }
 
-func (p *mutablePolicyStub) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
+func (p *mutablePolicyStub) ListForPrompt(context.Context, *api.Session, string) ([]tools.ToolMeta, error) {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	return append([]tools.ToolMeta(nil), p.metas...)
+	return append([]tools.ToolMeta(nil), p.metas...), nil
 }
 
 func (*mutablePolicyStub) EvaluateInvoke(context.Context, *api.Session, string, map[string]any) error {

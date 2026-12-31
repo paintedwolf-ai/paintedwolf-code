@@ -113,6 +113,9 @@ func (s *Service) finalizeResponse(
 	if scr == nil {
 		scr = s.executionScreener(ctx, run.http.EchoScreen)
 	}
+	recordPersistErr := func(step string, err error) {
+		logPersistErr(ctx, scr, resp.ExecutionID, step, err)
+	}
 	s.screenResponseOutput(ctx, req, resp, scope, parentOpID, scr, memDoc)
 
 	// Populate pythonevidence.ExecutionLedger and project EvidenceSummary.
@@ -137,17 +140,6 @@ func (s *Service) finalizeResponse(
 		SubmittedSource: submittedSource,
 		RuntimeImageID:  s.runtimeManifest.ImageID,
 		StartedAt:       startedAt.UTC(),
-	}
-	recordPersistErr := func(step string, err error) {
-		if err == nil {
-			return
-		}
-		msg, _ := pythonevidence.ScreenText(scr, err.Error())
-		slog.WarnContext(ctx, "portable python evidence persistence failed",
-			"execution_id", resp.ExecutionID,
-			"step", step,
-			"error", msg,
-		)
 	}
 	var ledger *pythonevidence.ExecutionLedger
 	if s.receiptSink != nil {
@@ -233,6 +225,18 @@ func (s *Service) finalizeResponse(
 	resp.EvidenceSummary = &proj
 }
 
+func logPersistErr(ctx context.Context, scr pythonevidence.SecretScreener, executionID, step string, err error) {
+	if err == nil {
+		return
+	}
+	msg, _ := pythonevidence.ScreenText(scr, err.Error())
+	slog.WarnContext(ctx, "portable python evidence persistence failed",
+		"execution_id", executionID,
+		"step", step,
+		"error", msg,
+	)
+}
+
 func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, resp *ToolResponse, scope pythonevidence.ViewerScope, parentOpID string, scr pythonevidence.SecretScreener, docs *pythondocuments.EvidenceLog) {
 	budget := req.InlineBudgetBytes
 	if budget <= 0 {
@@ -270,29 +274,40 @@ func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, res
 		resp.Stop = &cp
 	}
 
-	// Enforce inline budget and retain overflow in RetainedArtifactStore.
-	if len(screenedStdout) > budget {
-		resp.StdoutTruncated = true
-		if s.retainedStore != nil {
-			if summary, err := s.retainedStore.Put(ctx, pythonevidence.PutRequest{
-				SessionID:         scope.SessionID,
-				CheckoutID:        req.CheckoutID,
-				Actor:             scope.Actor,
-				View:              scope.View,
-				ExecutionID:       resp.ExecutionID,
-				ParentOperationID: parentOpID,
-				Producer:          pythonevidence.ProducerPython,
-				MediaType:         "text/plain",
-				Data:              []byte(screenedStdout),
-			}); err == nil {
-				resp.RetainedStdoutArtifactID = summary.ArtifactID
-				if persist, ok := s.receiptSink.(interface {
-					PersistRetainedArtifact(context.Context, pythonevidence.RetainedArtifactSummary) error
-				}); ok {
-					_ = persist.PersistRetainedArtifact(ctx, summary)
-				}
+	// Enforce inline budget and retain overflow in RetainedArtifactStore through
+	// one shared path for stdout and stderr.
+	retainStream := func(stream, text string) string {
+		if s.retainedStore == nil {
+			return ""
+		}
+		summary, err := s.retainedStore.Put(ctx, pythonevidence.PutRequest{
+			SessionID:         scope.SessionID,
+			CheckoutID:        req.CheckoutID,
+			Actor:             scope.Actor,
+			View:              scope.View,
+			ExecutionID:       resp.ExecutionID,
+			ParentOperationID: parentOpID,
+			Producer:          pythonevidence.ProducerPython,
+			MediaType:         "text/plain",
+			Data:              []byte(text),
+		})
+		if err != nil {
+			logPersistErr(ctx, scr, resp.ExecutionID, "retained_"+stream, err)
+			return ""
+		}
+		if persist, ok := s.receiptSink.(interface {
+			PersistRetainedArtifact(context.Context, pythonevidence.RetainedArtifactSummary) error
+		}); ok {
+			if err := persist.PersistRetainedArtifact(ctx, summary); err != nil {
+				logPersistErr(ctx, scr, resp.ExecutionID, "retained_"+stream+"_summary", err)
 			}
 		}
+		return summary.ArtifactID
+	}
+
+	if len(screenedStdout) > budget {
+		resp.StdoutTruncated = true
+		resp.RetainedStdoutArtifactID = retainStream("stdout", screenedStdout)
 		resp.Stdout = screenedStdout[:budget]
 	} else {
 		resp.Stdout = screenedStdout
@@ -300,21 +315,7 @@ func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, res
 
 	if len(screenedStderr) > budget {
 		resp.StderrTruncated = true
-		if s.retainedStore != nil {
-			if summary, err := s.retainedStore.Put(ctx, pythonevidence.PutRequest{
-				SessionID:         scope.SessionID,
-				CheckoutID:        req.CheckoutID,
-				Actor:             scope.Actor,
-				View:              scope.View,
-				ExecutionID:       resp.ExecutionID,
-				ParentOperationID: parentOpID,
-				Producer:          pythonevidence.ProducerPython,
-				MediaType:         "text/plain",
-				Data:              []byte(screenedStderr),
-			}); err == nil {
-				resp.RetainedStderrArtifactID = summary.ArtifactID
-			}
-		}
+		resp.RetainedStderrArtifactID = retainStream("stderr", screenedStderr)
 		resp.Stderr = screenedStderr[:budget]
 	} else {
 		resp.Stderr = screenedStderr

@@ -123,6 +123,19 @@ func TestLoadSnapshotsRefusesResultsFromOtherImages(t *testing.T) {
 	if imagesEqual(stored.Userlands, other) {
 		t.Fatal("a different tree was taken for the same image")
 	}
+	raw, err := testdata.ReadFile(embedded(SnapshotsPath))
+	testutil.FailErr(t, "read embedded snapshots", err)
+	otherManifest := &referenceuserland.Manifest{
+		Userlands: map[referenceuserland.ID]*referenceuserland.Userland{},
+	}
+	for id, u := range manifest.Userlands {
+		cp := *u
+		otherManifest.Userlands[id] = &cp
+	}
+	otherManifest.Userlands[referenceuserland.GNU].Trees = map[string]string{"arm64": "sha256:other"}
+	if _, err := loadSnapshotsFrom(raw, otherManifest); err == nil || !strings.Contains(err.Error(), "other reference images") {
+		t.Fatalf("loadSnapshotsFrom with mismatched images = %v, want image mismatch refusal", err)
+	}
 	if _, err := decodeSnapshots([]byte(`{"cases": []}`)); err == nil {
 		t.Fatal("malformed snapshots decoded")
 	}

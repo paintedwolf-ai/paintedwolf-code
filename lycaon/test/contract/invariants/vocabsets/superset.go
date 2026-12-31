@@ -10,8 +10,7 @@ import (
 
 func awaitOutcomeProjection(domain string) invariants.Exemption {
 	members := []string{"canceled", "completed", "coverage_exceeded", "denied", "dismissed", "error", "expired", "failed", "interrupted", "kept", "matched", "message", "needs_decision", "notice", "redacted", "refused", "rejected", "resync", "revoked", "running", "satisfied", "source_lost", "timed_out", "unavailable", "unpublished"}
-	return invariants.Exemption{
-		Key:    copyIdentity("lycaon/internal/await/outcome.go", "=outcomeFailed", "map", domain, members),
+	return invariants.Exemption{Call: "check", Finding: "violation", Key: copyIdentity("lycaon/internal/await/outcome.go", "=outcomeFailed", "map", domain, members),
 		Reason: "TestEveryOutcomeDeclaresWhetherItFailed checks the complete await.Outcome table across tool, turn and approval events.",
 	}
 }
@@ -20,47 +19,43 @@ func awaitOutcomeProjection(domain string) invariants.Exemption {
 // that strictly contain a declared vocabulary alongside additional entries.
 // A stale row fails the contract.
 var paddedVocabExemptions = []invariants.Exemption{
-	{
-		Key: copyIdentity(
-			"lycaon/config/packs/painted-wolf/platform/tools/schemas/scan_pack.yaml",
-			"/schema/properties/categories/items/enum",
-			"sequence",
-			"ScanCategory",
-			[]string{"all", "container", "custom", "license", "lint", "sast", "sca", "secret", "security", "style", "types"},
-		),
+	{Call: "check", Finding: "violation", Key: copyIdentity(
+		"lycaon/config/packs/painted-wolf/platform/tools/schemas/scan_pack.yaml",
+		"/schema/properties/categories/items/enum",
+		"sequence",
+		"ScanCategory",
+		[]string{"all", "container", "custom", "license", "lint", "sast", "sca", "secret", "security", "style", "types"},
+	),
 		Reason: "Pinned to api.AllScanCategoryValues() plus \"all\" by catalog-load/scan-tool-catalog-enums-match-the-wire.",
 	},
 	awaitOutcomeProjection("TurnOutcomeKind"),
 	awaitOutcomeProjection("InvocationStatus"),
 	awaitOutcomeProjection("ToolResultOutcome"),
-	{
-		Key: copyIdentity(
-			"lycaon/internal/logoutline/template.go",
-			"=templateStopwords",
-			"map",
-			"ScanGuidanceSeverity",
-			[]string{"a", "accepted", "alert", "an", "and", "at", "by", "closed", "connection", "crit", "debug", "emerg", "error", "failed", "for", "from", "id", "in", "info", "invalid", "notice", "of", "on", "opened", "or", "password", "port", "publickey", "refused", "request", "session", "the", "to", "user", "warning", "with"},
-		),
+	{Call: "check", Finding: "violation", Key: copyIdentity(
+		"lycaon/internal/logoutline/template.go",
+		"=templateStopwords",
+		"map",
+		"ScanGuidanceSeverity",
+		[]string{"a", "accepted", "alert", "an", "and", "at", "by", "closed", "connection", "crit", "debug", "emerg", "error", "failed", "for", "from", "id", "in", "info", "invalid", "notice", "of", "on", "opened", "or", "password", "port", "publickey", "refused", "request", "session", "the", "to", "user", "warning", "with"},
+	),
 		Reason: "English log-outline stopword table coincidentally containing syslog level words.",
 	},
-	{
-		Key: copyIdentity(
-			"scripts/coordinator-benchmark/catalog_feed_search/families/cf09_presentation.py",
-			"=_API_STATE_TO_GAP/dictionary",
-			"dict",
-			"SourceViewState",
-			[]string{"complete", "completed", "failed", "limited", "ok", "preparing", "ready", "warming"},
-		),
+	{Call: "check", Finding: "violation", Key: copyIdentity(
+		"scripts/coordinator-benchmark/catalog_feed_search/families/cf09_presentation.py",
+		"=_API_STATE_TO_GAP/dictionary",
+		"dict",
+		"SourceViewState",
+		[]string{"complete", "completed", "failed", "limited", "ok", "preparing", "ready", "warming"},
+	),
 		Reason: "Benchmark presentation state-to-gap table spanning legacy and current API status strings.",
 	},
-	{
-		Key: copyIdentity(
-			"scripts/coordinator-benchmark/catalog_feed_search/families/cf05_generators.py",
-			"generate_f04_case/=routes/tuple",
-			"tuple",
-			"SourceChangeOp",
-			[]string{"copy", "create", "delete", "rename", "write"},
-		),
+	{Call: "check", Finding: "violation", Key: copyIdentity(
+		"scripts/coordinator-benchmark/catalog_feed_search/families/cf05_generators.py",
+		"generate_f04_case/=routes/tuple",
+		"tuple",
+		"SourceChangeOp",
+		[]string{"copy", "create", "delete", "rename", "write"},
+	),
 		Reason: "Benchmark case generator route tuple exercising file operations including synthetic copy.",
 	},
 }
@@ -155,7 +150,7 @@ func literalSetsDoNotPadDeclaredVocabularies(r *invariants.Run) {
 	}
 	for _, m := range found {
 		s, v := m.site, m.vocab
-		r.ReportInput(s.site(reviewedCount(m.key, counts[m.key])), "%s %s literal set [%s] pads declared vocabulary %s (%s) with [%s] at %q",
+		r.ReportInput(s.site(reviewedCount(m.key, counts[m.key])), invariants.ID{Call: "check", Finding: "violation", Key: s.site(reviewedCount(m.key, counts[m.key])).Key}, "%s %s literal set [%s] pads declared vocabulary %s (%s) with [%s] at %q",
 			s.Lang, s.Shape, strings.Join(s.Members, ","), v.Name, v.Source, strings.Join(m.extra, ","), s.Location)
 	}
 }

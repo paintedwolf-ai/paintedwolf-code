@@ -126,13 +126,13 @@ func (r *Reader) discover() (gitstate.RepoState, gitrepo.Repo, string) {
 		return r.repoState, r.repo, r.subPrefix
 	}
 	r.discovered = true
-	repo, ok := gitrepo.Discover(r.cfg.RootDir)
-	if !ok {
+	repo, err := gitrepo.Discover(r.cfg.RootDir)
+	if errors.Is(err, gitrepo.ErrNotRepository) {
 		r.repoState = gitstate.RepoAbsent
 		return r.repoState, r.repo, ""
 	}
 	r.repo = repo
-	if repo.GitDir == "" || repo.CommonDir == "" {
+	if err != nil || repo.GitDir == "" || repo.CommonDir == "" {
 		r.repoState = gitstate.RepoUnreadable
 	} else {
 		r.repoState = gitstate.RepoPresent

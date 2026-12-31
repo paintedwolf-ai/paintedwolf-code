@@ -99,9 +99,9 @@ func (m *Approvals) SyncHumanApproval(ctx context.Context, runID, projectDir, ex
 	if err != nil {
 		return nil, err
 	}
-	def, ok := manifest.PhaseByID(run.CurrentPhase)
-	if !ok {
-		return run, nil
+	def, err := manifest.CurrentPhase(run)
+	if err != nil {
+		return nil, err
 	}
 	if def.HumanApproval == nil {
 		if def.InvokeWorkflow == nil || def.InvokeWorkflow.Blueprint != workflowdef.ChildBlueprintInherit {

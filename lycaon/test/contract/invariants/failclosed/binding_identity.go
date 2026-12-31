@@ -60,7 +60,7 @@ func inspectBindingCalls(r *invariants.Run, pkg *invariants.TypedPackage, bindin
 		if call, ok := n.(*ast.CallExpr); ok && typeutil.Callee(pkg.Info, call) == bindingFn {
 			calls++
 			if !bindingResultConsumed(call, stack) {
-				r.ReportAt(call.Pos(), key, "%s must consume or propagate ToolMeta.BindingIdentity's known result", owner)
+				r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: key}, "%s must consume or propagate ToolMeta.BindingIdentity's known result", owner)
 			}
 		}
 		stack = append(stack, n)

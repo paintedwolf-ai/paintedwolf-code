@@ -30,9 +30,9 @@ import {
 } from "../source/worker-workspaces.ts";
 import { openSourceInFilesStage } from "../components/project-files-open.ts";
 
-const copyTextToClipboard = vi.hoisted(() => vi.fn(async (_text: string) => undefined));
-const writeClipboardText = vi.hoisted(() => vi.fn(async (text: string) => copyTextToClipboard(text)));
-vi.mock("../../utils/clipboard.ts", () => ({ copyTextToClipboard, writeClipboardText }));
+const copyToClipboard = vi.hoisted(() => vi.fn(async (_text: string) => undefined));
+const writeClipboardText = vi.hoisted(() => vi.fn(async (text: string) => copyToClipboard(text)));
+vi.mock("../../utils/clipboard.ts", () => ({ copyToClipboard, writeClipboardText }));
 
 const addToChat = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock("../../chat/composer/add-to-chat.ts", () => ({ addToChat }));
@@ -61,7 +61,7 @@ describe("WorkerDocumentBanner & read-only worker chrome", () => {
   beforeEach(() => {
     clearFilesStoresForTests();
     clearWorkerWorkspacesForTests();
-    copyTextToClipboard.mockClear();
+    copyToClipboard.mockClear();
     addToChat.mockClear();
   });
 
@@ -122,7 +122,7 @@ describe("WorkerDocumentBanner & read-only worker chrome", () => {
     expect(screen.getByTestId("files-editor-worker-change-status").textContent).toBe("Renamed from src/legacy.ts");
 
     fireEvent.click(screen.getByTestId("files-editor-worker-copy-path"));
-    expect(copyTextToClipboard).toHaveBeenCalledWith("Audit imports: @R2/src/config.ts");
+    expect(copyToClipboard).toHaveBeenCalledWith("Audit imports: @R2/src/config.ts");
 
     fireEvent.click(screen.getByTestId("files-editor-worker-open-worker"));
     expect(onOpenWorker).toHaveBeenCalledWith("job-1");
@@ -373,7 +373,7 @@ describe("WorkerDocumentBanner & read-only worker chrome", () => {
     });
     try {
       menus.onCopy();
-      expect(copyTextToClipboard).toHaveBeenCalledWith("Audit imports: @R2/src/config.ts");
+      expect(copyToClipboard).toHaveBeenCalledWith("Audit imports: @R2/src/config.ts");
       const findItems = menus.toolbarMenuItems("find");
       expect(findItems.map((i) => i.testId)).not.toContain("files-editor-find-replace");
     } finally {
@@ -789,7 +789,7 @@ describe("WorkerDocumentBanner & read-only worker chrome", () => {
       workerLabel: "Audit imports",
       workerDisplayPrefix: "@R2/",
     });
-    copyTextToClipboard.mockRejectedValueOnce(new Error("clipboard denied"));
+    copyToClipboard.mockRejectedValueOnce(new Error("clipboard denied"));
     const banner = render(() => (
       <WorkerDocumentBanner
         projectId="p1"
@@ -800,12 +800,12 @@ describe("WorkerDocumentBanner & read-only worker chrome", () => {
     ));
     const btn = screen.getByTestId("files-editor-worker-copy-path");
     fireEvent.click(btn);
-    await waitFor(() => expect(copyTextToClipboard).toHaveBeenCalledOnce());
+    await waitFor(() => expect(copyToClipboard).toHaveBeenCalledOnce());
     await Promise.resolve();
     expect(btn.textContent).toBe("Copy path");
     banner.unmount();
 
-    copyTextToClipboard.mockRejectedValueOnce(new Error("clipboard denied"));
+    copyToClipboard.mockRejectedValueOnce(new Error("clipboard denied"));
     await createRoot(async (dispose) => {
       const menus = createEditorToolbarMenus({
         setToolbarMenu: vi.fn(),

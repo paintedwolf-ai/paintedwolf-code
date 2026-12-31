@@ -269,6 +269,8 @@ func TestArgumentsReachTheReaderAndTheRow(t *testing.T) {
 				var refused *recordrelations.FilterRequiredError
 				if err == nil || !errors.As(m.Failure(), &refused) || refused.Column != arg {
 					t.Errorf("%s(%s=%s): err %v failure %v", rel.Name, arg, bad, err, m.Failure())
+				} else if wantWrongType := bad != "NULL"; refused.WrongType != wantWrongType {
+					t.Errorf("%s(%s=%s): WrongType=%v, want %v (err=%q)", rel.Name, arg, bad, refused.WrongType, wantWrongType, refused.Error())
 				}
 				m.End()
 			}

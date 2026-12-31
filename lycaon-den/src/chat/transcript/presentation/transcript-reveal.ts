@@ -238,19 +238,38 @@ export async function revealChicklet(
     if (!current()) return "superseded";
     if (!element) return "missing";
 
+    const resolveLiveElement = (): HTMLElement | null => {
+      const root = typeof container === "function" ? container() : container;
+      if (!root) return null;
+      const live = revealElement(root, anchor);
+      return live && live.isConnected ? live : null;
+    };
+
     applyDisclosures(element);
     await nextPaint();
     if (!current()) return "superseded";
-    if (anchor.chicklet === "tool") {
-      const root = typeof container === "function" ? container() : container;
-      const inner = root ? revealElement(root, anchor) : null;
-      if (inner && inner !== element) {
-        element = inner;
+    if (!element.isConnected || anchor.chicklet === "tool") {
+      const live = resolveLiveElement();
+      if (live && live !== element) {
+        element = live;
+        applyDisclosures(element);
+        await nextPaint();
+        if (!current()) return "superseded";
+      } else if (!element.isConnected) {
+        const retried = await waitForRevealElement(
+          container,
+          anchor,
+          Math.min(opts.timeoutMs ?? DEFAULT_TIMEOUT_MS, 250),
+        );
+        if (!current()) return "superseded";
+        if (!retried || !retried.isConnected) return "missing";
+        element = retried;
         applyDisclosures(element);
         await nextPaint();
         if (!current()) return "superseded";
       }
     }
+    if (!element.isConnected) return "missing";
 
     flashRevealTarget(element);
     const row = element.closest<HTMLElement>("[data-msg-id]") ?? element;

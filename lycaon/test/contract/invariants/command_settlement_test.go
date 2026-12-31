@@ -97,7 +97,11 @@ func (*SQLRecorder) SettleChild(context.Context, string, Settlement) error { ret
 					invariantstest.Expect(t, result, control.want, control.violations)
 					if control.want == invariantstest.Violates {
 						file := strings.TrimPrefix(tt.path, "lycaon/")
-						invariantstest.ExpectSite(t, result.Violations, file, strings.Count(tt.source, "\n")+2, file+":direct")
+						col := result.Violations[0].Column
+						if col <= 0 {
+							t.Fatalf("expected non-zero column for %s", file)
+						}
+						invariantstest.ExpectSite(t, result.Violations, "lycaon/"+file, strings.Count(tt.source, "\n")+2, col, invariants.ID{Call: "check", Finding: "violation", Key: file + ":direct"})
 					}
 				})
 			}
@@ -142,7 +146,7 @@ func record(r tc.ProgramChildSettlement) tc.ProgramChildSettlement { return r }`
 		}), rule)
 		invariantstest.Expect(t, result, test.want, test.count)
 		if test.count != 0 {
-			invariantstest.ExpectSite(t, result.Violations, file, 9, file+":frame.settle")
+			invariantstest.ExpectSite(t, result.Violations, "lycaon/"+file, 9, result.Violations[0].Column, invariants.ID{Call: "check", Finding: "violation", Key: file + ":frame.settle"})
 		}
 	}
 }
@@ -187,7 +191,11 @@ func settle(ctx context.Context, out cp.StagedOutput, w wrapped) error {
 				return
 			}
 			invariantstest.Expect(t, result, invariantstest.Violates, 1)
-			invariantstest.ExpectSite(t, result.Violations, file, strings.Count(source, "\n")+1, file+":drop")
+			col := result.Violations[0].Column
+			if col <= 0 {
+				t.Fatalf("expected non-zero column for %s", file)
+			}
+			invariantstest.ExpectSite(t, result.Violations, "lycaon/"+file, strings.Count(source, "\n")+1, col, invariants.ID{Call: "check", Finding: "violation", Key: file + ":drop"})
 		})
 	}
 }
@@ -246,7 +254,11 @@ func (SourceEffects) disposeSourceEntry() { fs.RemoveTreeGuarded("entry") }
 			files["lycaon/"+file] += tc.bypass + "\n"
 			got := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
 			invariantstest.Expect(t, got, invariantstest.Violates, 1)
-			invariantstest.ExpectSite(t, got.Violations, file, strings.Count(source, "\n")+1, file+":bypass")
+			col := got.Violations[0].Column
+			if col <= 0 {
+				t.Fatalf("expected non-zero column for %s", file)
+			}
+			invariantstest.ExpectSite(t, got.Violations, "lycaon/"+file, strings.Count(source, "\n")+1, col, invariants.ID{Call: "check", Finding: "violation", Key: file + ":bypass"})
 		})
 	}
 }

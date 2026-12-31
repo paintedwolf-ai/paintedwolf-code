@@ -65,8 +65,11 @@ func (m *Reports) MaybeDeliverTopologyReport(ctx context.Context, sessionID, mes
 	settled, phase := reportUnsettled, ""
 	if _, err := m.Vars.Stamp(ctx, active.ID, func(ctx context.Context, run *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
 		settled = reportUnsettled
-		def, ok := manifest.PhaseForRun(run, run.CurrentPhase)
-		if !ok || !workflowdef.PhaseDeliversReport(def) ||
+		def, err := manifest.CurrentPhase(run)
+		if err != nil {
+			return nil, false, err
+		}
+		if !workflowdef.PhaseDeliversReport(def) ||
 			run.Status != api.WorkflowRunStatusRunning || !ReportPhaseCompletion(message, run, manifest) {
 			return nil, false, nil
 		}
@@ -140,8 +143,11 @@ func (m *Reports) RecoverReportDelivery(ctx context.Context, run *api.WorkflowRu
 	if err != nil {
 		return false, err
 	}
-	phase, ok := manifest.PhaseForRun(run, run.CurrentPhase)
-	if !ok || !workflowdef.PhaseDeliversReport(phase) {
+	phase, err := manifest.CurrentPhase(run)
+	if err != nil {
+		return false, err
+	}
+	if !workflowdef.PhaseDeliversReport(phase) {
 		return false, nil
 	}
 	messages, err := m.TranscriptStore.GetMessages(ctx, run.SessionID)

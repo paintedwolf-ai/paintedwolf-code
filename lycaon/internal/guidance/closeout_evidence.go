@@ -110,6 +110,25 @@ func UnionCloseoutEvidence(ctx context.Context, reader CloseoutEvidenceReader, p
 	return out, nil
 }
 
+// CurrentTurnLedger returns a ledger containing only handles observed in the
+// current user intent window.
+func (e CloseoutEvidence) CurrentTurnLedger() evidence.Ledger {
+	out := evidence.InitLedger()
+	for handle := range e.currentHandles {
+		if rec, ok := e.Handles[handle]; ok {
+			out.Handles[handle] = rec
+		}
+	}
+	for path, handles := range e.ByPath {
+		for _, handle := range handles {
+			if e.currentHandles[handle] {
+				out.ByPath[path] = append(out.ByPath[path], handle)
+			}
+		}
+	}
+	return out
+}
+
 // IntentWindowHasObservations reports whether the current intent window holds
 // any citable observation from tools, dispatched worker legs, or watch matches.
 // Both mid-turn notes and closeouts use this rule.

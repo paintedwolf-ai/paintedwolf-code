@@ -27,6 +27,7 @@ import { UnderlineTabs } from "../UnderlineTabs.tsx";
 import { followSettingRevealTab } from "../../../settings/settings-reveal.ts";
 import { settingAnchor, settingLabel } from "../../../settings/settings-registry.ts";
 import { APPROVAL_FIELD_SOURCE } from "../../../api/vocab.generated.ts";
+import { reportSettingsWriteError, useSettingsErrorVisible } from "../settings-write-error.ts";
 
 type Props = {
   client: LycaonClient;
@@ -65,16 +66,24 @@ export function ApprovalsPanel(props: Props) {
     return props.client.updateApprovalsSettings(patch, projectLocal() ? props.projectId : undefined);
   };
 
+  const isErrorVisible = useSettingsErrorVisible();
   const applyPatch = async (patch: UpdateApprovalsSettingsRequest) => {
+    const c = props.client;
     setBusy(true);
     props.settingsStore.actions.setError(undefined);
     try {
       const updated = await putPatch(patch);
       props.settingsStore.actions.setApprovals(updated);
     } catch (err) {
-      props.settingsStore.actions.setError(
-        err instanceof Error ? err.message : APPROVALS_SETTINGS_COPY.saveError,
-      );
+      const msg = err instanceof Error ? err.message : APPROVALS_SETTINGS_COPY.saveError;
+      reportSettingsWriteError({
+        setting: "Approvals policy",
+        message: msg,
+        error: err,
+        isVisible: isErrorVisible,
+        cancelled: props.client !== c,
+        showInline: (m) => props.settingsStore.actions.setError(m),
+      });
     } finally {
       setBusy(false);
     }

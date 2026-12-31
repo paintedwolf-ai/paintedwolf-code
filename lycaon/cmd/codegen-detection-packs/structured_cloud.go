@@ -161,8 +161,12 @@ func preflightStructuredCloudDestinations(catalog structuredCloudCatalog, loaded
 		}
 	}
 
+	type seenDir struct {
+		out  string
+		info os.FileInfo
+	}
 	seenFolded := map[string]string{}
-	seenResolved := map[string]string{}
+	var seenDirs []seenDir
 	for _, provider := range catalog.Providers {
 		out := provider.OutputPack
 		if out == "" || out == "." || out == ".." || filepath.Base(out) != out || strings.ContainsAny(out, `/\`) {
@@ -194,12 +198,12 @@ func preflightStructuredCloudDestinations(catalog structuredCloudCatalog, loaded
 		if !info.IsDir() {
 			return fmt.Errorf("%s: destination %q is not a directory", provider.ID, packDir)
 		}
-		if resolved, err := filepath.EvalSymlinks(packDir); err == nil {
-			if prev, dup := seenResolved[resolved]; dup {
-				return fmt.Errorf("%s: output pack %q resolves to same directory as %q", provider.ID, out, prev)
+		for _, prev := range seenDirs {
+			if os.SameFile(prev.info, info) {
+				return fmt.Errorf("%s: output pack %q resolves to same directory as %q", provider.ID, out, prev.out)
 			}
-			seenResolved[resolved] = out
 		}
+		seenDirs = append(seenDirs, seenDir{out: out, info: info})
 		if err := verifyOwnedGeneratedPackDir(packDir, expectedGeneratedPackFiles(provider)); err != nil {
 			return fmt.Errorf("%s: %w", provider.ID, err)
 		}

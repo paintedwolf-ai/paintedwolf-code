@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -93,7 +95,6 @@ func roundsNewRoundsFixture(t *testing.T, maxRunning int) *roundsRoundsFixture {
 	ops := &workerops.Service{
 		Reader:           workerops.Reader{Records: records, Jobs: services.Queue.reads, Decisions: decisions},
 		Agents:           prompts.AgentMutationCapable,
-		WakeParked:       func(context.Context, string) error { return nil },
 		ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
 	}
 	reg := tools.NewDefaultRegistry()
@@ -220,7 +221,7 @@ func (f *roundsRoundsFixture) settleJobWithCheckpoint(t *testing.T, jobID, check
 	})
 	_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete', result_json = ?, completed_at = ? WHERE id = ?`, string(report), now, jobID)
 	testutil.FailErr(t, "complete job", err)
-	_, err = f.db.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, resultID, jobID, now)
+	_, err = f.db.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at, delivered_at) VALUES (?, ?, 'complete', ?, ?)`, resultID, jobID, now, now)
 	testutil.FailErr(t, "insert result", err)
 	if checkpointID != "" {
 		_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_status = 'pending' WHERE id = ?`, jobID)
@@ -578,9 +579,11 @@ func TestInstructWorkerStateGatedRefusals(t *testing.T) {
 			JobID: "job-ask", ExecutionTarget: "local",
 		})
 		testutil.FailErr(t, "admit ask round", err)
-		testutil.FailErr(t, "put decision", f.decisions.Put(t.Context(), api.WorkerDecisionRequest{
+		if _, putErr := f.decisions.Put(t.Context(), api.WorkerDecisionRequest{
 			ChildSessionID: "child-ask", WorkerID: "job-ask", Question: "Choose option?",
-		}))
+		}); putErr != nil {
+			testutil.FailErr(t, "put decision", putErr)
+		}
 		_, _, err = f.runTool(t, InstructWorkerTool, "ref-asking", map[string]any{"worker": "asking-w", "instructions": "go"}, false)
 		roundsAssertRejectCode(t, err, "INSTRUCT_WORKER_ASKING")
 	})
@@ -688,12 +691,14 @@ func TestDecisionRequestHoldAnswerAndStaleRefusal(t *testing.T) {
 	roundsAssertRejectCode(t, err, policycode.DecisionNotFound.String())
 
 	claimed := roundsClaimNext(t, f.queue)
-	testutil.FailErr(t, "put decision", f.decisions.Put(t.Context(), api.WorkerDecisionRequest{
+	if _, putErr := f.decisions.Put(t.Context(), api.WorkerDecisionRequest{
 		ChildSessionID: "rounds-child",
 		WorkerID:       jobID,
 		Question:       "Use JSON or CBOR?",
 		Options:        []string{"JSON", "CBOR"},
-	}))
+	}); putErr != nil {
+		testutil.FailErr(t, "put decision", putErr)
+	}
 	savedDecision, pending, err := f.decisions.Get(t.Context(), "rounds-child")
 	testutil.FailErr(t, "read saved decision", err)
 	if !pending {
@@ -754,9 +759,11 @@ func TestDecisionRequestHoldAnswerAndStaleRefusal(t *testing.T) {
 		t.Fatalf("stale resolution err = %v, want errDecisionMissing", err)
 	}
 	// If a stale decision row exists for an already-terminal job, Resolve distinguishes job state from a changed question.
-	testutil.FailErr(t, "put stale decision on terminal job", f.decisions.Put(t.Context(), api.WorkerDecisionRequest{
+	if _, putErr := f.decisions.Put(t.Context(), api.WorkerDecisionRequest{
 		ChildSessionID: "rounds-child", WorkerID: jobID, Question: "Use JSON or CBOR?", Options: []string{"JSON", "CBOR"},
-	}))
+	}); putErr != nil {
+		testutil.FailErr(t, "put stale decision on terminal job", putErr)
+	}
 	staleRec, _, err := f.decisions.Get(t.Context(), "rounds-child")
 	testutil.FailErr(t, "get stale decision", err)
 	err = resolver.Resolve(t.Context(), staleRec, api.Message{Role: api.MessageRoleUser, Content: "CBOR"})
@@ -799,9 +806,11 @@ func TestSiblingIsolationWhenOneAsksOrCancels(t *testing.T) {
 	}
 
 	// Asker raises a decision and suspends into held.
-	testutil.FailErr(t, "asker decision", f.decisions.Put(t.Context(), api.WorkerDecisionRequest{
+	if _, putErr := f.decisions.Put(t.Context(), api.WorkerDecisionRequest{
 		ChildSessionID: "child-asker", WorkerID: askerClaim.ID, Question: "Which API?",
-	}))
+	}); putErr != nil {
+		testutil.FailErr(t, "asker decision", putErr)
+	}
 	won, err := f.queue.Complete(t.Context(), askerClaim, api.WorkerResult{Status: string(api.WorkerSummaryStatusNeedsDecision), Summary: "asking"})
 	testutil.FailErr(t, "suspend asker", err)
 	if !won {
@@ -995,7 +1004,7 @@ func roundsNewOutcomeBridgeHarness(q *SQLQueue) *roundsOutcomeBridgeHarness {
 	}
 }
 
-func (h *roundsOutcomeBridgeHarness) ReadTask(ctx context.Context, jobID string) (workeroutcomes.SummaryInput, bool, error) {
+func (h *roundsOutcomeBridgeHarness) TaskByID(ctx context.Context, jobID string) (workeroutcomes.SummaryInput, bool, error) {
 	task, ok, err := h.queue.reads.ReadTask(ctx, jobID)
 	if err != nil || !ok || task == nil {
 		return workeroutcomes.SummaryInput{}, false, err
@@ -1354,10 +1363,11 @@ func TestWorkflowWorkerReplacementRefusedOrBrokenLeavesExactBeforeOrAfter(t *tes
 		WorkerRecords: f.records,
 		Reviews:       f.ops,
 		Plan:          plan,
-		BindWorkflowTask: func(_ context.Context, _ tools.ToolContext, workID string, task *api.WorkerTask) error {
+		ComposePrompt: testComposePrompt,
+		Workflow: testBindWorkflow(func(_ context.Context, _ tools.ToolContext, workID string, task *api.WorkerTask) error {
 			task.WorkflowRunID, task.WorkflowPhase, task.WorkflowWorkID = "run-replace", "implement", workID
 			return nil
-		},
+		}),
 	}))
 	callWF := func(callID, name string) error {
 		tctx := tools.ToolContext{
@@ -1465,10 +1475,11 @@ func TestPlannedWorkerStartRefusedOrBrokenLeavesCharterAndStateExact(t *testing.
 		WorkerRecords: f.records,
 		Reviews:       f.ops,
 		Plan:          plan,
-		BindWorkflowTask: func(_ context.Context, _ tools.ToolContext, workID string, task *api.WorkerTask) error {
+		ComposePrompt: testComposePrompt,
+		Workflow: testBindWorkflow(func(_ context.Context, _ tools.ToolContext, workID string, task *api.WorkerTask) error {
 			task.WorkflowRunID, task.WorkflowPhase, task.WorkflowWorkID = "run-planned", "implement", workID
 			return nil
-		},
+		}),
 	}))
 	callPlanned := func(callID, goal string) error {
 		tctx := tools.ToolContext{
@@ -1525,8 +1536,8 @@ func TestPlannedWorkerStartRefusedOrBrokenLeavesCharterAndStateExact(t *testing.
 	testutil.FailErr(t, "settle after plan_forbid_job_update", f.queue.SettleLeftHeldJobs(ctx))
 	w, err = f.records.Worker(ctx, f.coord, planned.WorkerID)
 	testutil.FailErr(t, "read planned worker after committed start", err)
-	if !strings.Contains(w.Charter.SharedContext, "committed updated goal") {
-		t.Fatalf("planned worker charter after committed start = %q, want substring %q", w.Charter.SharedContext, "committed updated goal")
+	if w.Charter.Supplement == nil || !strings.Contains(w.Charter.Supplement.Goal, "committed updated goal") {
+		t.Fatalf("planned worker charter after committed start = %+v, want supplement goal containing %q", w.Charter, "committed updated goal")
 	}
 	rounds, err = f.records.Rounds(ctx, f.coord, planned.WorkerID)
 	testutil.FailErr(t, "read planned worker rounds after commit", err)
@@ -1617,4 +1628,14 @@ func TestInstructWorkerStartBrokenOffLeavesExactBeforeOrAfter(t *testing.T) {
 	if !ok || j2.Status != api.WorkerStatusPending {
 		t.Fatalf("round 2 job after restart = %+v (ok=%v), want pending", j2, ok)
 	}
+}
+
+type testBindWorkflow func(context.Context, tools.ToolContext, string, *api.WorkerTask) error
+
+func (b testBindWorkflow) BindWorkflowTask(ctx context.Context, tctx tools.ToolContext, workID string, task *api.WorkerTask) (*reviewcoverage.Reservation, error) {
+	return nil, b(ctx, tctx, workID, task)
+}
+
+func (testBindWorkflow) RecordReviewTx(context.Context, *sql.Tx, reviewcoverage.Reservation) error {
+	return errors.New("a task that reviews nothing recorded a review")
 }

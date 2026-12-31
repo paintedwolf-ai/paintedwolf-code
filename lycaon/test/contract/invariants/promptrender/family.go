@@ -23,12 +23,12 @@ const surfaceFile = "lycaon/config/packs/painted-wolf/platform/host/coordinator-
 // Family compares declared prompt inputs with the catalog that serves them.
 var Family = invariants.Family{Name: "prompt-render", Invariants: []invariants.Invariant{
 	{Name: "templates-render-no-host-paths", Claim: "Template output expressions must exclude host paths outside the documented display path.", Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/packs/painted-wolf/platform/guidance")}, Exempt: []invariants.Exemption{
-		{Key: "config/packs/painted-wolf/platform/guidance/curator/user.md: c.path", Reason: "the curator uses a display path for evidence"},
+		{Call: "check", Finding: "violation", Key: "config/packs/painted-wolf/platform/guidance/curator/user.md: c.path", Reason: "the curator uses a display path for evidence"},
 	}, Check: templatesRenderNoHostPaths},
 	{Name: "reject-copy-names-only-schema-fields", Claim: "Static rejection cards must refer to accepted schema fields.", Anchors: []invariants.Anchor{invariants.Func("internal/guidance", "NewStaticRejectFormatter")}, Check: rejectFields},
 	{Name: "phase-exits-are-callable-on-their-surface", Claim: "Every manifest phase exit channel must be present in its surface plan.", Anchors: []invariants.Anchor{invariants.Func("internal/workflow/definition", "ResolveSurfaceBinding")}, Check: phaseExits},
 	{Name: "coordinator-modes-have-shipped-templates", Claim: "Every mode selected by a coordinator surface must have a shipped template.", Anchors: []invariants.Anchor{invariants.File(surfaceFile)},
-		Exempt: []invariants.Exemption{{Key: surfacecatalog.NoFolderAllowlistID, Reason: "the rootless filter has no mode of its own"}}, Check: surfaceModes},
+		Exempt: []invariants.Exemption{{Call: "check", Finding: "violation", Key: surfacecatalog.NoFolderAllowlistID, Reason: "the rootless filter has no mode of its own"}}, Check: surfaceModes},
 }}
 
 func stock(r *invariants.Run) *Stock {
@@ -44,7 +44,7 @@ func surfaceModes(r *invariants.Run) {
 		ref := surface.ModeTemplateRef(row.ModeRef)
 		if _, ok := prompts.TemplateUnitID(stock(r).Catalog, ref); !ok {
 			site := invariants.YAML(r, surfaceFile).Child(r, id)
-			r.ReportInput(snib.InputSite{File: surfaceFile, Line: site.Node.Line, Key: id}, "surface %s selects missing template %s", id, ref)
+			r.ReportInput(snib.InputSite{File: surfaceFile, Line: site.Node.Line, Key: id}, invariants.ID{Call: "check", Finding: "violation", Key: id}, "surface %s selects missing template %s", id, ref)
 		}
 	}
 	r.Expect(checked, "coordinator mode templates")
@@ -64,7 +64,7 @@ func rejectFields(r *invariants.Run) {
 		checked++
 		text := strings.Join([]string{entry.What, entry.Cause, entry.Why, entry.Fix, entry.Instead}, "\n")
 		for _, claim := range toolvocabtest.UnacceptedArgs(s.Names, text, schemaOf) {
-			r.ReportInput(invariants.HintSite(r, code), "%s gives %s argument %q, which its schema does not accept", code, claim.Tool, claim.Arg)
+			r.ReportInput(invariants.HintSite(r, code), invariants.ID{Call: "check", Finding: "violation", Key: invariants.HintSite(r, code).Key}, "%s gives %s argument %q, which its schema does not accept", code, claim.Tool, claim.Arg)
 		}
 	}
 	r.Expect(checked, "rejection cards with a tool selector")
@@ -89,7 +89,7 @@ func phaseExits(r *invariants.Run) {
 			checked++
 			for _, channel := range phaseExitChannels(m, phase) {
 				if !slices.Contains(plan.AddressableNames(), channel.tool) {
-					r.ReportInput(site, "%s phase %s needs %s (%s), which %s does not offer", site.Key, phase.ID, channel.tool, channel.why, id)
+					r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "%s phase %s needs %s (%s), which %s does not offer", site.Key, phase.ID, channel.tool, channel.why, id)
 				}
 			}
 		}
@@ -177,7 +177,7 @@ func templatesRenderNoHostPaths(r *invariants.Run) {
 				hit = expr
 			}
 			if hit != "" {
-				r.ReportInput(invariants.TextSite("lycaon/"+rel, text, m[0], rel+": "+hit), "%s renders a host path: {{%s}}", rel, expr)
+				r.ReportInput(invariants.TextSite("lycaon/"+rel, text, m[0], rel+": "+hit), invariants.ID{Call: "check", Finding: "violation", Key: rel + ": " + hit}, "%s renders a host path: {{%s}}", rel, expr)
 			}
 		}
 	}

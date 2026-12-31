@@ -121,7 +121,7 @@ func (inv *invocation) directoryNames(side diffSide) ([]string, bool, error) {
 		}
 	}
 	err = projectpaths.PathOperationError(side.label, err)
-	if reason, ok := ordinary(err); ok {
+	if reason, ok := projectpaths.UtilityFailure(inv.tc.Effects.Out, side.label, err); ok {
 		inv.fail(2, side.label, reason)
 		return nil, false, nil
 	}

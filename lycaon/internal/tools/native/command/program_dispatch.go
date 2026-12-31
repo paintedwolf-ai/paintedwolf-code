@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/evidence"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -87,6 +88,10 @@ type ProgramOwners struct {
 	BindFileIO      BindFileIO
 	Builtins        func(BuiltinPorts) (builtins map[string]commandprogram.OperationDispatcher, release func(), err error)
 	DeclareLaunch   func(ctx context.Context, tc tools.ToolContext, executionID, cwd string, argv []string) error
+	// SettleInvocation runs once at outer invocation end (after program
+	// evaluation and supervised jobs finish) so deferred request effects
+	// surface outcomes and errors through the command result.
+	SettleInvocation func(context.Context) error
 }
 
 // BuiltinPorts are one program's resources for in-process utility owners.
@@ -143,7 +148,7 @@ func (s *dispatchShared) note(operation toolcontract.BoundOperation, cause error
 	cause = toolrejection.Restate(cause, enrichProgramReject(reject, operation.Command(), operation.Invocation().Span))
 	if record {
 		s.mu.Lock()
-		if s.rejected == nil {
+		if s.rejected == nil || operation.Invocation().Span.StartByte < s.rejected.operation.Invocation().Span.StartByte {
 			s.rejected = &nativeRejection{operation: operation, cause: cause}
 		}
 		s.mu.Unlock()
@@ -440,7 +445,7 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 				return d.runProducer(ctx, request, streams, tracker, func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 					observe := func(stage tools.ToolContext, stamped confine.StampedRefusal, hosts []confine.EgressHost, directIPApplied bool) {
 						d.recordExternalStage(stage, stamped, hosts, directIPApplied)
-						opTrackerFromContext(ctx).addNetworkRead(reachedNetworkURLs(hosts))
+						opTrackerFromContext(ctx).addOrigins(evidence.ExternalContentFrom(reachedNetworkURLs(hosts)...))
 					}
 					if err := d.paths.CheckDeviceDatabase(ctx, externalArgv(execution.Argv.Values())); err != nil {
 						reject := toolrejection.AsToolReject(argvRejection(spec, err))
@@ -676,10 +681,8 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 					return ownerFailure(err), err
 				}
 				return d.runProducer(ctx, request, streams, tracker, func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-					return d.run.invokeWithFileCustody(ctx, spec.Name, actual.Review.PathTargets, func() (toolcontract.ProducerResult, error) {
-						noteJobNative(ctx, request.Argv.Values())
-						return actual.Invoke(ctx, tc, streams)
-					})
+					noteJobNative(ctx, request.Argv.Values())
+					return actual.Invoke(ctx, tc, streams)
 				})
 			}}, nil
 		},

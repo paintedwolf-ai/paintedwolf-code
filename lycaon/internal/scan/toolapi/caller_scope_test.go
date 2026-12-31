@@ -17,6 +17,7 @@ import (
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
+	scanhints "github.com/lycaon/lycaon/internal/scan/hints"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -699,4 +700,170 @@ func TestScanSummaryPassIDAndScanIDsParityOnMixedPrunedPass(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestGuidanceMatchesByClusterKeyAcrossScopedQueryAndPack(t *testing.T) {
+	resolver := scanbase.NewScanHintResolver(&scanhints.Config{
+		DefaultHint: "SCAN_GENERAL_FINDING",
+		RuleHints: map[string]string{
+			"rule.r":  "SCAN_HINT_R",
+			"rule.r1": "SCAN_HINT_SHARED",
+			"rule.r2": "SCAN_HINT_SHARED",
+		},
+		Hints: map[string]scanhints.HintEntry{
+			"SCAN_HINT_R":          {Message: "fix R", Severity: "error"},
+			"SCAN_HINT_SHARED":     {Message: "fix shared", Severity: "warning"},
+			"SCAN_GENERAL_FINDING": {Message: "default advice", Severity: "warning"},
+		},
+	})
+
+	findingAt := func(rule, file string, line int, msg string) api.SecurityFinding {
+		return api.SecurityFinding{
+			RuleID:  rule,
+			Message: msg,
+			Locations: []api.SecurityFindingLocation{
+				{URI: file, StartLine: line},
+			},
+		}
+	}
+
+	queryBoth := func(t *testing.T, id string, findings []api.SecurityFinding, guidance []api.ScanGuidanceSummary, req scanbase.QueryRequest) (scoped, normal *api.ScanQueryResponse) {
+		t.Helper()
+		var err error
+		scoped, err = queryScopedScan(api.CodeScan{ID: id, Findings: findings, Guidance: guidance}, req)
+		testutil.FailErr(t, "queryScopedScan", err)
+		normal, err = scanbase.QuerySecurityFindings(id, findings, guidance, req)
+		testutil.FailErr(t, "QuerySecurityFindings", err)
+		return scoped, normal
+	}
+
+	t.Run("case1_second_line_in_second_file_gets_its_own_file_row", func(t *testing.T) {
+		raw := []api.SecurityFinding{
+			findingAt("rule.r", "a.go", 10, "a10"),
+			findingAt("rule.r", "b.go", 5, "b5"),
+			findingAt("rule.r", "b.go", 20, "b20"),
+		}
+		guidance, stamped := resolver.ResolveWithHintCodes(raw)
+		scoped, normal := queryBoth(t, "s-case1", stamped, guidance, scanbase.QueryRequest{ScanID: "s-case1", Offset: 2, Limit: 1})
+		for name, resp := range map[string]*api.ScanQueryResponse{"scoped": scoped, "normal": normal} {
+			if len(resp.Findings) != 1 || resp.Findings[0].Locations[0].URI != "b.go" || resp.Findings[0].Locations[0].StartLine != 20 {
+				t.Fatalf("%s page findings = %+v, want b.go:20", name, resp.Findings)
+			}
+			if len(resp.Guidance) != 1 || resp.Guidance[0].File != "b.go" || resp.Guidance[0].Code != "SCAN_HINT_R" {
+				t.Fatalf("%s page guidance = %+v, want single row for b.go", name, resp.Guidance)
+			}
+		}
+
+		// Pack result across two folders: folder-b page with b.go:20 gets folder-b's b.go row only.
+		folders := []folderMergedFindings{
+			{RootID: "folder-a", Findings: stamped[:1], Guidance: guidance[:1]},
+			{RootID: "folder-b", Findings: stamped[1:], Guidance: guidance},
+		}
+		packGuidance := guidanceForTaggedFindings(folders, []ScanPackFinding{
+			{SecurityFinding: stamped[2], RootID: "folder-b"},
+		})
+		if len(packGuidance) != 1 || packGuidance[0].RootID != "folder-b" || packGuidance[0].File != "b.go" {
+			t.Fatalf("pack case 1 guidance = %+v, want single folder-b row for b.go", packGuidance)
+		}
+	})
+
+	t.Run("case2_two_rules_sharing_hint_code_in_one_file", func(t *testing.T) {
+		raw := []api.SecurityFinding{
+			findingAt("rule.r1", "a.go", 10, "r1"),
+			findingAt("rule.r2", "a.go", 20, "r2"),
+		}
+		guidance, stamped := resolver.ResolveWithHintCodes(raw)
+		scoped, normal := queryBoth(t, "s-case2", stamped, guidance, scanbase.QueryRequest{ScanID: "s-case2", Offset: 1, Limit: 1})
+		for name, resp := range map[string]*api.ScanQueryResponse{"scoped": scoped, "normal": normal} {
+			if len(resp.Findings) != 1 || resp.Findings[0].RuleID != "rule.r2" {
+				t.Fatalf("%s page findings = %+v, want rule.r2", name, resp.Findings)
+			}
+			if len(resp.Guidance) != 1 || resp.Guidance[0].Code != "SCAN_HINT_SHARED" || resp.Guidance[0].File != "a.go" {
+				t.Fatalf("%s page guidance = %+v, want shared row for a.go", name, resp.Guidance)
+			}
+		}
+	})
+
+	t.Run("case3_two_findings_of_one_cluster_return_row_once", func(t *testing.T) {
+		raw := []api.SecurityFinding{
+			findingAt("rule.r", "a.go", 10, "first"),
+			findingAt("rule.r", "a.go", 20, "second"),
+		}
+		guidance, stamped := resolver.ResolveWithHintCodes(raw)
+		scoped, normal := queryBoth(t, "s-case3", stamped, guidance, scanbase.QueryRequest{ScanID: "s-case3", Offset: 0, Limit: 10})
+		for name, resp := range map[string]*api.ScanQueryResponse{"scoped": scoped, "normal": normal} {
+			if len(resp.Findings) != 2 {
+				t.Fatalf("%s page findings = %d, want 2", name, len(resp.Findings))
+			}
+			if len(resp.Guidance) != 1 || resp.Guidance[0].File != "a.go" {
+				t.Fatalf("%s page guidance = %+v, want single deduplicated row for a.go", name, resp.Guidance)
+			}
+		}
+	})
+
+	t.Run("case4_ruleless_finding_on_other_file_does_not_leak_while_true_general_stays", func(t *testing.T) {
+		raw := []api.SecurityFinding{
+			findingAt("rule.r", "a.go", 10, "in a"),
+			findingAt("", "b.go", 15, "ruleless in b"),
+		}
+		guidance, stamped := resolver.ResolveWithHintCodes(raw)
+		guidanceWithGeneral := append(append([]api.ScanGuidanceSummary(nil), guidance...), api.ScanGuidanceSummary{
+			Code: "SCAN_BANNER", Message: "true general note",
+		})
+		scoped, normal := queryBoth(t, "s-case4", stamped, guidanceWithGeneral, scanbase.QueryRequest{ScanID: "s-case4", Offset: 0, Limit: 1})
+		for name, resp := range map[string]*api.ScanQueryResponse{"scoped": scoped, "normal": normal} {
+			if len(resp.Findings) != 1 || resp.Findings[0].Locations[0].URI != "a.go" {
+				t.Fatalf("%s page findings = %+v, want a.go", name, resp.Findings)
+			}
+			if len(resp.Guidance) != 2 || resp.Guidance[0].File != "a.go" || resp.Guidance[1].Code != "SCAN_BANNER" {
+				t.Fatalf("%s page guidance = %+v, want [a.go, SCAN_BANNER] without b.go leak", name, resp.Guidance)
+			}
+		}
+
+		// Pack result across two folders: ruleless finding on b.go must not leak onto a.go page.
+		folders := []folderMergedFindings{
+			{RootID: "folder-a", Findings: stamped, Guidance: guidance},
+			{RootID: "folder-b", Findings: stamped[1:], Guidance: guidance[1:]},
+		}
+		packGuidance := guidanceForTaggedFindings(folders, []ScanPackFinding{
+			{SecurityFinding: stamped[0], RootID: "folder-a"},
+		})
+		if len(packGuidance) != 1 || packGuidance[0].RootID != "folder-a" || packGuidance[0].File != "a.go" {
+			t.Fatalf("pack case 4 guidance = %+v, want only folder-a row for a.go", packGuidance)
+		}
+	})
+
+	t.Run("merge_by_advisory_preserves_hint_code_when_rule_changes", func(t *testing.T) {
+		adv := func(id, alias string) *api.AdvisoryRef {
+			return &api.AdvisoryRef{
+				OSVID:   id,
+				Aliases: []string{alias},
+				Package: &api.AdvisoryPackageRef{Name: "lodash", Version: "4.17.20", Ecosystem: "npm"},
+			}
+		}
+		first := api.SecurityFinding{
+			RuleID:    "TRIVY-1",
+			Tool:      api.ToolDescriptor{DriverID: "trivy"},
+			Locations: []api.SecurityFindingLocation{{URI: "package-lock.json", StartLine: 1}},
+			Properties: &api.SecurityFindingProperties{
+				Lycaon: &api.SecurityFindingLycaonProperties{Kind: api.FindingKindSCA, Advisory: adv("GHSA-1111", "CVE-2021-1")},
+			},
+		}
+		second := api.SecurityFinding{
+			RuleID:    "OSV-1",
+			Tool:      api.ToolDescriptor{DriverID: "osv"},
+			Locations: []api.SecurityFindingLocation{{URI: "package-lock.json", StartLine: 1}},
+			Properties: &api.SecurityFindingProperties{
+				Lycaon: &api.SecurityFindingLycaonProperties{Kind: api.FindingKindSCA, Advisory: adv("CVE-2021-1", "GHSA-1111")},
+			},
+		}
+		second = scanfindings.SetHintCode(second, "SCAN_HINT_SHARED")
+		merged := scanfindings.MergeByAdvisory([]api.SecurityFinding{first, second})
+		if len(merged) != 1 {
+			t.Fatalf("merged len = %d, want 1", len(merged))
+		}
+		if merged[0].Properties == nil || merged[0].Properties.Lycaon == nil || merged[0].Properties.Lycaon.HintCode != "SCAN_HINT_SHARED" {
+			t.Fatalf("merged HintCode = %+v, want SCAN_HINT_SHARED", merged[0].Properties)
+		}
+	})
 }

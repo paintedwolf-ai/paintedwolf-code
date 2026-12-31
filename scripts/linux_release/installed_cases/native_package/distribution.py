@@ -350,6 +350,9 @@ def _case_signature_and_tamper_refusal(family: str, work: Path) -> dict:
 
 
 def _case_interrupted_publication(family: str, work: Path) -> dict:
+    from unittest.mock import patch
+    from ... import pacman_publication, repository_transaction
+
     catalog = ephemeral(work / "key")
     store = work / "origin"
     ctx = serve(work) if family in {"deb", "rpm"} else nullcontext((ORIGIN_PLACEHOLDER, None))
@@ -365,8 +368,41 @@ def _case_interrupted_publication(family: str, work: Path) -> dict:
         stale_reason = _require_value_error(
             lambda: _publish(family, rec2, dst2, store, origin, catalog, "0" * 64), "stale activation",
         )
-        pub2 = _publish(family, rec2, dst2, store, origin, catalog, pub1["generation"])
-        recovered = _publish(family, rec1, dst1, store, origin, catalog, pub2["generation"], "recover")
+
+        # Interrupt publication between channel activation and current.json pointer update.
+        pub_mod = pacman_publication if family == "pacman" else repository_transaction
+        real_replace = pub_mod.replace
+        interrupted = False
+
+        def interrupting_replace(target: Path, payload: bytes) -> None:
+            nonlocal interrupted
+            if target.name == "current.json" and not interrupted:
+                interrupted = True
+                raise OSError("simulated-interruption-between-activation-and-pointer")
+            real_replace(target, payload)
+
+        with patch.object(pub_mod, "replace", side_effect=interrupting_replace):
+            try:
+                _publish(family, rec2, dst2, store, origin, catalog, pub1["generation"])
+            except OSError as exc:
+                if "simulated-interruption-between-activation-and-pointer" not in str(exc):
+                    raise
+            else:
+                raise CaseFailed("interrupted publication completed without interrupting pointer update")
+        if not interrupted:
+            raise CaseFailed("interrupted publication never reached pointer replacement")
+
+        pointer_path = (
+            store / "channels/pacman/preview" / arch / "current.json"
+            if family == "pacman"
+            else store / "channels" / family / "preview/current.json"
+        )
+        pointer_after_interrupt = json.loads(pointer_path.read_text(encoding="utf-8"))
+        if pointer_after_interrupt["generation"] != pub1["generation"]:
+            raise CaseFailed("interrupted publication mutated current.json pointer before interruption")
+
+        resumed_after_interrupt = _publish(family, rec2, dst2, store, origin, catalog, pub1["generation"])
+        recovered = _publish(family, rec1, dst1, store, origin, catalog, resumed_after_interrupt["generation"], "recover")
         resumed = _publish(family, rec2, dst2, store, origin, catalog, recovered["generation"])
         uri = _channel_uri(family, origin, store, arch)
         root = work / "install-root"
@@ -376,8 +412,10 @@ def _case_interrupted_publication(family: str, work: Path) -> dict:
             raise CaseFailed(f"resumed publication installed unexpected payload: {installed}")
         return {
             "installation": family,
-            "scope": "repository-stale-activation-recovery-and-native-install",
+            "scope": "repository-interrupted-publication-recovery-and-native-install",
             "stale_activation_refusal": stale_reason,
+            "interrupted_before_pointer_change": True,
+            "pointer_preserved_generation": pointer_after_interrupt["generation"],
             "recovered_generation": recovered["generation"],
             "resumed_generation": resumed["generation"],
             "installed_version": installed,

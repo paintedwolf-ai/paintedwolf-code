@@ -23,7 +23,7 @@ var commandImports = []invariants.Invariant{{
 				importPath, err := strconv.Unquote(spec.Path.Value)
 				r.Must(err)
 				if (importPath == native || strings.HasPrefix(importPath, native+"/")) && !slices.Contains(allowed, importPath) {
-					r.ReportAt(spec.Pos(), f.Site(spec.Pos()), "command imports %s outside its native seams", importPath)
+					r.ReportAt(spec.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(spec.Pos())}, "command imports %s outside its native seams", importPath)
 				}
 			}
 		}

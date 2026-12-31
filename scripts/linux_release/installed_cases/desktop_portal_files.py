@@ -505,6 +505,7 @@ def _verify_small_screen_geometry_and_folder_return(binding: dict) -> dict:
     mode_changed = False
     target_dir: Path | None = None
     env: dict[str, str] = dict(os.environ)
+    primary_exc: BaseException | None = None
     try:
         with app:
             session = app.observations.get("session", {})
@@ -521,8 +522,9 @@ def _verify_small_screen_geometry_and_folder_return(binding: dict) -> dict:
             if xr_cur.returncode != 0 or "800x600" not in xr_cur.stdout:
                 raise CaseUnavailable("small-screen-viewport-and-folder-return-fixture-not-configured-in-session")
             m_orig = re.search(r"current\s+(\d+)\s+x\s+(\d+)", xr_cur.stdout)
-            if m_orig:
-                orig_mode = f"{m_orig.group(1)}x{m_orig.group(2)}"
+            if not m_orig:
+                raise CaseUnavailable("small-screen-viewport-current-mode-unreadable")
+            orig_mode = f"{m_orig.group(1)}x{m_orig.group(2)}"
 
             xr_set = subprocess.run(
                 [xrandr_bin, "-s", "800x600"],
@@ -532,6 +534,14 @@ def _verify_small_screen_geometry_and_folder_return(binding: dict) -> dict:
                 raise CaseUnavailable("small-screen-viewport-and-folder-return-fixture-not-configured-in-session")
             mode_changed = True
             time.sleep(0.8)
+            xr_after = subprocess.run(
+                [xrandr_bin, "--current"],
+                env=env, capture_output=True, text=True, timeout=5, check=False,
+            )
+            m_after = re.search(r"current\s+(\d+)\s+x\s+(\d+)", xr_after.stdout) if xr_after.returncode == 0 else None
+            observed_viewport = f"{m_after.group(1)}x{m_after.group(2)}" if m_after else None
+            if observed_viewport != "800x600":
+                raise CaseFailed(f"small-screen viewport readback {observed_viewport!r} != '800x600'")
 
             target_dir = Path(tempfile.mkdtemp(prefix="pw-small-screen-pick-", dir=Path.home()))
             with _DbusPortalMonitor(env) as monitor, DesktopUI(app) as ui:
@@ -582,9 +592,16 @@ def _verify_small_screen_geometry_and_folder_return(binding: dict) -> dict:
                 if len(returned_uris) != 1 or selected.netloc not in {"", "localhost"} or Path(returned_path) != target_dir:
                     raise CaseFailed("small-screen folder picker returned a different folder from the selected fixture")
                 after_select = _verify_app_alive_and_focused(app)
-                result = {
-                    "small_screen_constrained": True,
-                    "viewport": "800x600",
+                pw = int(portal_geom["WIDTH"]) if portal_geom.get("WIDTH", "").isdecimal() else None
+                ph = int(portal_geom["HEIGHT"]) if portal_geom.get("HEIGHT", "").isdecimal() else None
+                small_screen_constrained = (
+                    observed_viewport == "800x600"
+                    and pw is not None and ph is not None
+                    and pw <= 800 and ph <= 600
+                )
+                result_obs = {
+                    "small_screen_constrained": small_screen_constrained,
+                    "viewport": observed_viewport,
                     "portal_geometry": portal_geom,
                     "selection": select_obs,
                     "response_code": 0,
@@ -592,21 +609,53 @@ def _verify_small_screen_geometry_and_folder_return(binding: dict) -> dict:
                     "returned_folder_path": returned_path,
                     "after_select": after_select,
                 }
+    except BaseException as exc:
+        primary_exc = exc
+        raise
     finally:
         app.stop()
+        restore_ok = True
+        restore_probe: dict | None = None
         if mode_changed and orig_mode and xrandr_bin and env.get("DISPLAY"):
-            subprocess.run(
-                [xrandr_bin, "-s", orig_mode],
-                env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, check=False,
-            )
+            try:
+                xr_restore = subprocess.run(
+                    [xrandr_bin, "-s", orig_mode],
+                    env=env, capture_output=True, text=True, timeout=5, check=False,
+                )
+                xr_verify = subprocess.run(
+                    [xrandr_bin, "--current"],
+                    env=env, capture_output=True, text=True, timeout=5, check=False,
+                )
+                m_rest = re.search(r"current\s+(\d+)\s+x\s+(\d+)", xr_verify.stdout) if xr_verify.returncode == 0 else None
+                restored_mode = f"{m_rest.group(1)}x{m_rest.group(2)}" if m_rest else None
+                restore_ok = xr_restore.returncode == 0 and restored_mode == orig_mode
+                restore_probe = {
+                    "target_mode": orig_mode,
+                    "returncode": xr_restore.returncode,
+                    "restored_mode": restored_mode,
+                }
+            except (OSError, subprocess.SubprocessError) as restore_err:
+                restore_ok = False
+                restore_probe = {"target_mode": orig_mode, "error": str(restore_err)}
         if target_dir is not None:
             try:
                 target_dir.rmdir()
             except OSError:
                 pass
+        if primary_exc is not None and not restore_ok and isinstance(primary_exc, (CaseFailed, CaseUnavailable)):
+            existing = getattr(primary_exc, "observations", None)
+            if not isinstance(existing, dict):
+                existing = {}
+                primary_exc.observations = existing
+            existing["restore_mode_probe"] = restore_probe
+    if not restore_ok:
+        failure = CaseFailed("small-screen-viewport-mode-restore-failed")
+        failure.observations = {**result_obs, "restore_mode_probe": restore_probe}
+        raise failure
+    result_obs["restore_mode_probe"] = restore_probe
     if not app.observations.get("capture_complete") or app.observations.get("output_limit"):
         raise CaseFailed("small-screen installed app lost bounded process capture or hit output limit")
-    return result
+    return result_obs
 
 
 def _verify_portal_loss_fail_closed(binding: dict) -> dict:

@@ -27,6 +27,7 @@ type programBranch struct{}
 func (programBranch) ValidateMeta(context.Context) error { return nil }
 
 func (programBranch) EnsureParents(context.Context, string) error { return nil }
+func (programBranch) Watch(func()) func()                         { return func() {} }
 
 type gitProgramFixture struct {
 	*programtest.Fixture
@@ -35,7 +36,7 @@ type gitProgramFixture struct {
 
 func newGitProgramFixture(t *testing.T, workerBranch bool) *gitProgramFixture {
 	t.Helper()
-	owners, err := gitcmd.NewOwners(git.NewManager())
+	owners, err := gitcmd.NewOwners(git.NewManagerAt(t.TempDir()))
 	testutil.FailErr(t, "git owners", err)
 	owners.Launch = gitcmd.UnconfinedLaunch
 	f := &gitProgramFixture{out: &tools.ToolInvocationOut{}}

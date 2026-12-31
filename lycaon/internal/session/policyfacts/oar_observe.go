@@ -199,9 +199,19 @@ func observeSandboxRefusals(gc *oar.GuardContext, refusals confine.SandboxRefusa
 		case confine.RecoverOutboundPort:
 			gc.Refusals.RefusedConnectPorts = appendUnique(gc.Refusals.RefusedConnectPorts, refusal.Port())
 		case confine.RecoverLocalListen:
-			gc.Refusals.RefusedListenPorts = appendUnique(gc.Refusals.RefusedListenPorts, refusal.Port())
+			if port := refusal.Port(); port == "0" {
+				gc.Refusals.RefusedListenAnyPort = true
+			} else {
+				gc.Refusals.RefusedListenPorts = appendUnique(gc.Refusals.RefusedListenPorts, port)
+			}
 		case confine.RecoverProcessControl:
 			gc.Refusals.RefusedSignals = append(gc.Refusals.RefusedSignals, refusal.Display())
+		case confine.RecoverNestedSandbox:
+			proc := refusal.Process
+			if proc == "" {
+				proc = "process"
+			}
+			gc.Refusals.RefusedNestedSandboxProcesses = appendUnique(gc.Refusals.RefusedNestedSandboxProcesses, proc)
 		case confine.RecoverHostExecution:
 			gc.Refusals.UnsandboxedRefusals = append(gc.Refusals.UnsandboxedRefusals, refusal.Display())
 		case confine.RecoverWriteRoot, confine.RecoverReadPath, confine.RecoverNone:
@@ -354,7 +364,7 @@ func (m *Service) ObserveMintedCredential(ctx context.Context, sess *api.Session
 	if len(values) == 0 {
 		return
 	}
-	m.rememberSecrets(sessiontree.RootID(ctx, m.sessionStore, sess.ID), values)
+	m.rememberSecrets(sessiontree.Root(sess), values)
 }
 
 // ObserveEditorConfigMismatch publishes a tool-stated mismatch and its details
@@ -375,6 +385,14 @@ func ObserveGitNoRepositoryOnWriteLeg(gc *oar.GuardContext, raised guidance.Tool
 	}
 	gc.Source.GitNoRepositoryOnWriteLeg = true
 	gc.PutRejectData(policycode.GitNoRepositoryOnWriteLeg.String(), raised.FeedbackFor(policycode.GitNoRepositoryOnWriteLeg).Details)
+}
+
+// ObserveGitStashUnfinished publishes what an unfinished stash command did.
+func ObserveGitStashUnfinished(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
+	if gc == nil || !raised.HasCode(policycode.GitStashUnfinished) {
+		return
+	}
+	gc.PutRejectData(policycode.GitStashUnfinished.String(), raised.FeedbackFor(policycode.GitStashUnfinished).Details)
 }
 
 // ObserveGrepStoppedFiles publishes a program's stopped grep inputs to
@@ -422,6 +440,16 @@ func ObserveHTTPRequestLoopbackOtherSession(gc *oar.GuardContext, raised guidanc
 	}
 	gc.Invocation.HTTPRequestLoopbackOtherSession = true
 	gc.PutRejectData(policycode.HttpRequestLoopbackOtherSession.String(), raised.FeedbackFor(policycode.HttpRequestLoopbackOtherSession).Details)
+}
+
+// ObserveGitChangeUnrecorded publishes a Git change that stands although the
+// source history could not record it.
+func ObserveGitChangeUnrecorded(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
+	if gc == nil || !raised.HasCode(policycode.GitChangeNotInHistory) {
+		return
+	}
+	gc.Invocation.GitChangeUnrecorded = true
+	gc.PutRejectData(policycode.GitChangeNotInHistory.String(), raised.FeedbackFor(policycode.GitChangeNotInHistory).Details)
 }
 
 // DeferredUnactivatedCount is how many of surfaceID's deferred tools this

@@ -96,6 +96,7 @@ type Handler struct {
 }
 
 type Analysis struct {
+	EditorDocuments *editordoc.Service
 	ProjectRegistry project.Registry
 	SessionQueries  requestscope.Sessions
 	Workspace       *Workspace
@@ -162,10 +163,12 @@ type Mutations struct {
 	Workspace       *Workspace
 	// SyncWindow replaces the one-second synchronous response window for newly
 	// admitted source requests when non-nil; nil uses time.NewTimer(time.Second).
-	SyncWindow func(ctx context.Context) <-chan struct{}
-	background *taskgroup.Group
-	operations Operations
-	responses  *httpio.Responder
+	SyncWindow      func(ctx context.Context) <-chan struct{}
+	background      *taskgroup.Group
+	operations      Operations
+	responses       *httpio.Responder
+	durableMu       sync.RWMutex
+	durableHandlers map[string]durableSourceOperation
 }
 
 type Presentation struct {
@@ -230,6 +233,8 @@ type Watch struct {
 	suspendedWatches     map[string]int
 	projectWatchWork     map[string]*workscope.Group
 	drainingWatchWork    map[*drainingProjectWork]struct{}
+	watchStopped         map[string]bool
+	watchLifecycleEpoch  map[string]uint64
 	sourceWatchJobs      map[string]*sourceWatchJob
 	watchCoverage        map[string]*projectWatchCoverage
 	sourceWatchMu        sync.Mutex
@@ -284,7 +289,7 @@ func New(responses *httpio.Responder, background *taskgroup.Group, operations Op
 	sourceReaders := sourcecomparison.NewCache(nil)
 	warmupPolls := newWarmupClock()
 	h := Handler{Editor: editor}
-	h.Analysis = &Analysis{ProjectRegistry: deps.ProjectRegistry, SessionQueries: deps.SessionStore.Sessions, responses: responses, sourceIndexes: projectsource.NewSourceIndexCache(sourcecatalog.Process()), warmupPolls: warmupPolls}
+	h.Analysis = &Analysis{EditorDocuments: deps.EditorDocuments, ProjectRegistry: deps.ProjectRegistry, SessionQueries: deps.SessionStore.Sessions, responses: responses, sourceIndexes: projectsource.NewSourceIndexCache(sourcecatalog.Process()), warmupPolls: warmupPolls}
 	h.ComparisonViews = &ComparisonViews{ManagedSecrets: deps.ManagedSecrets, SecretSpans: deps.SecretSpans, background: background, sourceReaders: sourceReaders, sourceViews: sourceViews}
 	h.Comparisons = &Comparisons{EditorDocuments: deps.EditorDocuments, Git: deps.Git, ManagedSecrets: deps.ManagedSecrets, ProjectRegistry: deps.ProjectRegistry, SecretSpans: deps.SecretSpans, SessionQueries: deps.SessionStore.Sessions, TranscriptQueries: deps.SessionStore.Transcript, SourceLedger: deps.SourceLedger, responses: responses, sourceReaders: sourceReaders}
 	h.History = &History{AttachmentStore: deps.AttachmentStore, ProjectRegistry: deps.ProjectRegistry, SessionQueries: deps.SessionStore.Sessions, TranscriptQueries: deps.SessionStore.Transcript, AttachmentBlobs: deps.SessionStore.Attachments, SourceLedger: deps.SourceLedger, VisualStore: deps.VisualStore, Tasks: deps.Tasks, Briefings: deps.Briefings.Host, responses: responses}

@@ -53,6 +53,7 @@ func TestEveryGitFormBindsTheLaunchItsSelectedEffectDeclares(t *testing.T) {
 		{"git", "pull", "origin", "main"},
 		{"git", "push", "origin", "main"},
 		{"git", "ls-remote", "origin"},
+		{"git", "init", "fresh-repo"},
 		{"git", "clone", "REMOTE", "cloned"},
 	}
 	for _, name := range sortedForms(formInvocations) {
@@ -123,6 +124,23 @@ func TestEveryGitFormBindsTheLaunchItsSelectedEffectDeclares(t *testing.T) {
 				target := filepath.Join(h.root, bound.Operands()[*operand].Value)
 				if !slices.Contains(launch.writes, target) && !slices.Contains(launch.writes, filepath.Dir(target)) {
 					t.Errorf("launch may write %v, want the place that holds %s", launch.writes, target)
+				}
+			}
+			// Independent target expectations for init and clone so a dropped
+			// write target or extra write grant to a local clone source fails.
+			switch {
+			case len(argv) >= 3 && argv[1] == "init":
+				wantTarget := filepath.Join(h.root, argv[2])
+				if !slices.Contains(launch.writes, wantTarget) && !slices.Contains(launch.writes, filepath.Dir(wantTarget)) {
+					t.Errorf("git init %q launch writes = %v, want %s", argv[2], launch.writes, wantTarget)
+				}
+			case len(argv) >= 4 && argv[1] == "clone":
+				wantDest := filepath.Join(h.root, argv[3])
+				if !slices.Contains(launch.writes, wantDest) && !slices.Contains(launch.writes, filepath.Dir(wantDest)) {
+					t.Errorf("git clone launch writes = %v, want destination %s", launch.writes, wantDest)
+				}
+				if slices.Contains(launch.writes, origin) {
+					t.Errorf("git clone granted write access to local source %s: %v", origin, launch.writes)
 				}
 			}
 		})

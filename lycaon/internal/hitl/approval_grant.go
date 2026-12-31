@@ -153,6 +153,61 @@ func (g ApprovalGrant) Granted() bool {
 	return (strings.TrimSpace(g.GrantedByPersonID) != "") != (g.GrantedByPolicy != nil && g.GrantedByPolicy.Complete())
 }
 
+// AppliesInProject is the single host rule answering whether a project- or
+// device-scoped grant applies to projectID. Chat- and once-scoped grants
+// require chat/permit matching separately and return false here.
+func (g ApprovalGrant) AppliesInProject(projectID string) bool {
+	spec, ok := ApprovalGrantCategorySpecFor(g.Predicate.Category)
+	pid := strings.TrimSpace(projectID)
+	grantPID := strings.TrimSpace(g.ProjectID)
+	switch g.Scope {
+	case ApprovalGrantScopeProject:
+		if ok && spec.ChatScopeOnly {
+			return false
+		}
+		return grantPID != "" && grantPID == pid
+	case ApprovalGrantScopeDevice:
+		if ok && spec.ChatScopeOnly {
+			return false
+		}
+		if ok && spec.DeviceAlwaysProjectBound {
+			return grantPID != "" && grantPID == pid
+		}
+		if ok && spec.DeviceCrossProject {
+			return true
+		}
+		if grantPID == "" {
+			return true
+		}
+		return grantPID == pid
+	default:
+		return false
+	}
+}
+
+// Reach reports the real enforcement reach of the lease across chats and
+// projects, derived directly from AppliesInProject so wire projection and
+// enforcement never drift.
+func (g ApprovalGrant) Reach() api.ApprovalGrantReach {
+	switch g.Scope {
+	case ApprovalGrantScopeProject:
+		if spec, ok := ApprovalGrantCategorySpecFor(g.Predicate.Category); ok && spec.ChatScopeOnly {
+			return api.ApprovalGrantReachChat
+		}
+		return api.ApprovalGrantReachProject
+	case ApprovalGrantScopeDevice:
+		if spec, ok := ApprovalGrantCategorySpecFor(g.Predicate.Category); ok && spec.ChatScopeOnly {
+			return api.ApprovalGrantReachChat
+		}
+		if g.AppliesInProject("") && g.AppliesInProject("__reach_probe__") {
+			return api.ApprovalGrantReachAllProjects
+		}
+		return api.ApprovalGrantReachProject
+	default:
+		return api.ApprovalGrantReachChat
+	}
+}
+
 // DayRungTTLSeconds is the one-day rung lifetime.
 const DayRungTTLSeconds = 24 * 60 * 60
 

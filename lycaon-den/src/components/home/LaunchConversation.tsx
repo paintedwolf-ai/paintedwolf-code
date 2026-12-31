@@ -8,7 +8,7 @@ import { attachmentKindGlyph } from "../../chat/composer/composer-attachments.ts
 import type { LaunchChip } from "../../home/launch/home-launch-model.ts";
 import { homeLaunches } from "../../home/launch/home-launches.ts";
 import { launchNotice, launchStepText, saveNotice, type LaunchAction, type LaunchNotice } from "../../home/launch/launch-status.ts";
-import { copyTextToClipboard } from "../../utils/clipboard.ts";
+import { copyToClipboard } from "../../utils/clipboard.ts";
 import { useResidentInteractive } from "../../ui/resident-presence-context.tsx";
 import type { HomeLaunchController } from "../shell/home-launch-controller.ts";
 import { DenButton } from "../primitives/DenButton.tsx";
@@ -91,7 +91,7 @@ export function LaunchConversation(props: Props) {
     switch (action) {
       case "retry": props.controller.retry(id); break;
       case "retry_saving": props.controller.retrySaving(id); break;
-      case "copy": void copyTextToClipboard(record()?.proposedText ?? record()?.text ?? ""); break;
+      case "copy": void copyToClipboard(record()?.proposedText ?? record()?.text ?? ""); break;
       case "send_here": props.controller.sendHere(id); break;
       case "open_settings": props.onOpenProviders(); break;
       case "open_chat": props.controller.openChat(id); break;

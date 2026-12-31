@@ -123,7 +123,7 @@ func initFileAndGitBaselines(ctx context.Context, s *Store, req *RegisterRequest
 			if !ok || grant.Path == "" {
 				return nil, nil, false, invalidField(fmt.Sprintf("conditions.%d.root", altIdx), "watch root is unavailable")
 			}
-			oid, exists, err := git.ResolveFullRef(grant.Path, cond.Ref)
+			oid, exists, err := git.ResolveFullRef(ctx, grant.Path, cond.Ref)
 			if err != nil {
 				return nil, nil, false, &ValidationError{Code: policycode.WatchConditionInvalid, Field: fmt.Sprintf("conditions.%d.root", altIdx), Message: err.Error()}
 			}

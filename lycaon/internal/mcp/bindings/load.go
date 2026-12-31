@@ -74,8 +74,8 @@ func compileSchema(id string, schema map[string]any) (*jsonschema.Schema, error)
 	if err != nil {
 		return nil, err
 	}
-	var doc any
-	if err := json.Unmarshal(schemaBytes, &doc); err != nil {
+	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(schemaBytes))
+	if err != nil {
 		return nil, err
 	}
 	url := "lycaon://mcp-bindings/" + id + ".json"

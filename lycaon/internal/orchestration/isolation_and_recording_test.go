@@ -412,11 +412,6 @@ func TestIsolatedReadOnlyJobCompletionInspectsFolderForChanges(t *testing.T) {
 func assertNoPendingOverlaysForSession(t *testing.T, ctx context.Context, f *reworkFixture) {
 	t.Helper()
 	q := db.New(f.sqlDB)
-	pendingJobs, err := q.ListPendingOverlayWorkerJobs(ctx)
-	testutil.FailErr(t, "ListPendingOverlayWorkerJobs", err)
-	if len(pendingJobs) != 0 {
-		t.Fatalf("pending overlay worker jobs = %d, want 0", len(pendingJobs))
-	}
 	pendingIDs, err := q.ListPendingWorkerOverlayIDsByParent(ctx, db.ListPendingWorkerOverlayIDsByParentParams{
 		ProjectID:       f.sess.ProjectID,
 		ParentSessionID: db.NullString(f.sess.ID),

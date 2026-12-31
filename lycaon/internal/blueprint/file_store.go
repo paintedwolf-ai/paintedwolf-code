@@ -89,20 +89,15 @@ func (s *FileStore) Create(ctx context.Context, bp *api.Blueprint) error {
 	content = EnsureIDFrontmatter(content, bp.ID)
 	content = SetUpdatedAtFrontmatter(content, time.Now())
 	// A destination created during planning belongs to another writer.
-	if _, err := fseffect.Replace(fseffect.ReplaceRequest{
+	if _, err := fseffect.CreateExclusive(fseffect.ReplaceRequest{
 		Location: fseffect.Location{Root: root, Rel: filepath.FromSlash(path)},
 		Source:   strings.NewReader(content),
 		Mode:     FileMode,
 		DirMode:  DirMode,
-		BeforeCommit: func(target fseffect.Target, _ fseffect.Result) error {
-			if _, statErr := target.Lstat(); statErr == nil {
-				return ErrPathTaken
-			} else if !os.IsNotExist(statErr) {
-				return statErr
-			}
-			return nil
-		},
 	}); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return ErrPathTaken
+		}
 		return err
 	}
 	bp.Path = path
@@ -241,7 +236,16 @@ func (s *FileStore) Rename(ctx context.Context, projectID, from, to string) erro
 	} else if !os.IsNotExist(err) {
 		return err
 	}
-	return fseffect.Rename(root, filepath.FromSlash(from), filepath.FromSlash(to))
+	if err := fseffect.RenameNoReplace(root, filepath.FromSlash(from), filepath.FromSlash(to)); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return ErrPathTaken
+		}
+		if os.IsNotExist(err) {
+			return ErrNotFound
+		}
+		return err
+	}
+	return nil
 }
 
 // requireDigest refuses the commit unless the destination still holds want.

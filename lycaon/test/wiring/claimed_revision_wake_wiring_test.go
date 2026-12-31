@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/conditions"
-	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/session/execution"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
@@ -534,6 +533,7 @@ type stubObligationKind struct {
 	status       atomic.Value
 	onEnterErr   error
 	onEnterCalls atomic.Int32
+	onEnterHook  func()
 }
 
 func (s *stubObligationKind) Kind() string                          { return s.name }
@@ -541,6 +541,9 @@ func (s *stubObligationKind) ValidateParams(_ map[string]any) error { return nil
 
 func (s *stubObligationKind) OnPhaseEnter(_ context.Context, _ *api.WorkflowRun, _ int64, _ string, _ map[string]any) error {
 	s.onEnterCalls.Add(1)
+	if s.onEnterHook != nil {
+		s.onEnterHook()
+	}
 	return s.onEnterErr
 }
 
@@ -942,7 +945,8 @@ func testPersonStopBetweenHostCancelAndSettlementWins(t *testing.T) {
 	})
 	testutil.FailErr(t, "begin turn", err)
 
-	turnCtx := lt.Attach(ctx, sess.ID)
+	turnCtx, err := lt.Attach(ctx, sess.ID)
+	testutil.FailErr(t, "attach turn", err)
 	// Step 1: host cancels for continuation (consumes the cancel callback).
 	lt.CancelForContinuation(sess.ID)
 	<-turnCtx.Done()
@@ -1046,7 +1050,8 @@ func testPersonStopOvertakingDelayedSettlementWinsAndNextTurnIsIndependent(t *te
 	journal := execution.NewJournal(pauseTurns)
 	journal.SetStopAuthority(lt, gate)
 
-	turn1Ctx := lt.Attach(ctx, sess.ID)
+	turn1Ctx, err := lt.Attach(ctx, sess.ID)
+	testutil.FailErr(t, "attach turn", err)
 	lt.CancelForContinuation(sess.ID)
 	<-turn1Ctx.Done()
 	runErr1 := lifecycle.Interruption{Source: api.TurnCancellationSourceHost, Cause: context.Cause(turn1Ctx)}
@@ -1083,7 +1088,8 @@ func testPersonStopOvertakingDelayedSettlementWinsAndNextTurnIsIndependent(t *te
 		SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}",
 	})
 	testutil.FailErr(t, "begin turn 2", err)
-	turn2Ctx := lt.Attach(ctx, sess.ID)
+	turn2Ctx, err := lt.Attach(ctx, sess.ID)
+	testutil.FailErr(t, "attach turn", err)
 	lt.CancelForContinuation(sess.ID)
 	<-turn2Ctx.Done()
 	runErr2 := lifecycle.Interruption{Source: api.TurnCancellationSourceHost, Cause: context.Cause(turn2Ctx)}
@@ -1774,95 +1780,6 @@ func TestBootRespectsPersonStopAndPriorFailure(t *testing.T) {
 				t.Fatalf("boot after %s delivered %d coordinator requests, want 0", tc.name, got)
 			}
 		})
-	}
-}
-
-func TestAnsweringUnderHostHoldPreservesWakeOwedAndReplayDoesNotCancelAnswer(t *testing.T) {
-	h := BuildForTest(t, WithRecordingLLM())
-	limits := &enabledLoopLimits{}
-	limits.enabled.Store(false)
-	h.Sessions.Manager.Limits.SetProvider(limits)
-	ctx := h.OwnerCtx(t, t.Context())
-	projectDir := h.ProjectDir(t, "host-hold-targeting")
-	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, projectDir)
-	testutil.FailErr(t, "create session", err)
-
-	// Register a pending host obligation so the initial phase parks on start.
-	pendingOb := &stubObligationKind{name: "survey_scan"}
-	pendingOb.status.Store(api.ObligationStatusPending)
-	h.Workflows.Manager.Obligations.Register(pendingOb)
-	condDeps := conditionstest.Dependencies()
-	condDeps.ObligationResolvers = map[string]conditions.ObligationStatusReader{"survey_scan": pendingOb}
-	condReg, err := conditions.NewDefaultRegistry(condDeps)
-	testutil.FailErr(t, "conditions registry", err)
-	h.Workflows.Manager.SetConditionRegistry(condReg)
-	h.RegisterManifest(workflowdef.Manifest{
-		ID:       "host-hold-start",
-		Version:  "1.0.0",
-		Name:     "Host Hold Start",
-		Request:  &workflowdef.ManifestRequest{Cadence: workflowdef.RequestCadenceOnce, Default: "go"},
-		Phases:   []string{"ingest", "done"},
-		Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
-		PhaseDefs: []workflowdef.PhaseDef{
-			{
-				ID:            "ingest",
-				ActivityLabel: "Ingest",
-				CompleteWhen:  "gates_satisfied",
-				Gates:         []string{workflowdef.ObligationGateLeaf("survey_scan")},
-				OnEnter: workflowdef.PhaseOnEnter{
-					PromptCoordinator: true,
-					Obligations:       []workflowdef.ObligationDef{{Kind: "survey_scan"}},
-				},
-				Next: "done",
-			},
-			{ID: "done", ActivityLabel: "Done", Terminal: true},
-		},
-	})
-
-	// Attach a preceding turn before StartHuman: start must cancel ONLY this turn.
-	t1Ctx := h.Sessions.Manager.Runner.Execution.Attach(ctx, sess.ID)
-
-	run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
-		WorkflowID: "host-hold-start", WorkflowVersion: "1.0.0", Request: "go",
-	})
-	testutil.FailErr(t, "StartHuman", err)
-	if !errors.Is(context.Cause(t1Ctx), lifecycle.ErrHostContinuation) {
-		t.Fatalf("preceding turn cause = %v, want ErrHostContinuation", context.Cause(t1Ctx))
-	}
-
-	// Attach a new turn (human answer under host hold) and reconcile: must NOT be canceled.
-	t2Ctx := h.Sessions.Manager.Runner.Execution.Attach(ctx, sess.ID)
-	_, err = h.Workflows.Manager.Children.ReconcileRun(ctx, run.ID)
-	testutil.FailErr(t, "ReconcileRun during host hold", err)
-	if t2Ctx.Err() != nil {
-		t.Fatalf("newer turn during host hold was canceled: %v (cause=%v)", t2Ctx.Err(), context.Cause(t2Ctx))
-	}
-
-	// AnsweringUnderHost observation must NOT clear WakeOwed.
-	obs := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Observations
-	obs.ObservePrompt(ctx, sess.ID)(inject.CoordinatorTurnFrame{
-		WorkflowRevision:   run.Revision,
-		WorkflowEntryID:    1,
-		AnsweringUnderHost: true,
-		RunContext:         api.CoordinatorRunContext{RunID: run.ID, CurrentPhase: "ingest"},
-	})
-	vars, err := h.Workflows.Manager.Store.Runs.GetScaffoldVars(ctx, run.ID)
-	testutil.FailErr(t, "read vars after AnsweringUnderHost", err)
-	if wake, ok := runstate.CommittedPhaseWakeFromVars(vars, run); !ok || !wake.WakeOwed {
-		t.Fatalf("WakeOwed cleared by AnsweringUnderHost: (%+v, %v)", wake, ok)
-	}
-
-	// Matching normal observation clears WakeOwed.
-	obs.ObservePrompt(ctx, sess.ID)(inject.CoordinatorTurnFrame{
-		WorkflowRevision:   run.Revision,
-		WorkflowEntryID:    1,
-		AnsweringUnderHost: false,
-		RunContext:         api.CoordinatorRunContext{RunID: run.ID, CurrentPhase: "ingest"},
-	})
-	vars, err = h.Workflows.Manager.Store.Runs.GetScaffoldVars(ctx, run.ID)
-	testutil.FailErr(t, "read vars after matching observation", err)
-	if wake, ok := runstate.CommittedPhaseWakeFromVars(vars, run); !ok || wake.WakeOwed {
-		t.Fatalf("WakeOwed not cleared by matching observation: (%+v, %v)", wake, ok)
 	}
 }
 

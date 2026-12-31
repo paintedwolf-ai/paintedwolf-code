@@ -2,6 +2,7 @@ package batchcontrol
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"testing"
 
@@ -32,7 +33,7 @@ func (f *reconcileFixture) GetMessages(context.Context, string) ([]api.Message, 
 func (f *reconcileFixture) ForSessionWithReading(context.Context, *api.Session) workeroutcomes.SessionReading {
 	return workeroutcomes.SessionReading{
 		State:  f.state,
-		Parent: workeroutcomes.ParentReading{Known: !f.state.WorkerReadUnknown, Workers: f.workers},
+		Parent: workeroutcomes.ParentReading{Known: f.state.WorkersUnread == nil, Workers: f.workers},
 	}
 }
 func (f *reconcileFixture) ApplyCoordinatorBatchEvent(_ context.Context, id string, event batch.Event, seq int) error {
@@ -61,6 +62,21 @@ func (completedProgress) Snapshot(context.Context, string) (progress.Snapshot, e
 	}, nil
 }
 
+// A batch whose phase cannot be read stays where it is until it can.
+func TestReconcileLeavesAnUnreadBatchAlone(t *testing.T) {
+	f := &reconcileFixture{t: t, state: surface.ImplementSessionState{
+		PendingOverlayIDs: []string{"overlay"}, WorkflowUnread: errors.New("run cannot be read"),
+	}}
+	s := New(f, f, f, f, f)
+	s.SetWorkflow(f)
+	s.SetProgress(completedProgress{})
+	s.SetLoop(f)
+	s.Reconcile(t.Context(), "session")
+	if len(f.events) != 0 || len(f.anchors) != 0 {
+		t.Fatalf("unread batch moved: %v %v", f.events, f.anchors)
+	}
+}
+
 func TestReconcileHonorsPendingOverlaysAndInFlightWorkers(t *testing.T) {
 	f := &reconcileFixture{t: t, state: surface.ImplementSessionState{BatchSeq: 7, BatchPhase: batch.PhaseIntegrate, PendingOverlayIDs: []string{"overlay"}}}
 	s := New(f, f, f, f, f)
@@ -81,7 +97,7 @@ func TestReconcileHonorsPendingOverlaysAndInFlightWorkers(t *testing.T) {
 	}
 	f.state.WorkersInFlight = 0
 	f.workers[0].State = workerstate.Idle
-	f.workers[0].Need = workeroutcomes.CoordinatorNeed{Standing: workeroutcomes.StandingComplete}
+	f.workers[0].Need = workeroutcomes.CoordinatorNeed{Standing: workerstate.StandingComplete}
 	s.Reconcile(t.Context(), "session")
 	if !reflect.DeepEqual(f.events, []batch.Event{batch.EventSynthesisReady}) || !reflect.DeepEqual(f.anchors, []anchor.ID{anchor.OverlayPromoteComplete}) {
 		t.Fatalf("completed integration=%v %v", f.events, f.anchors)
@@ -97,9 +113,9 @@ func TestUnknownWorkerReadNeverDisarmsOrTransitionsBatch(t *testing.T) {
 	f := &reconcileFixture{
 		t: t,
 		state: surface.ImplementSessionState{
-			BatchSeq:          7,
-			BatchPhase:        batch.PhaseSynthesize,
-			WorkerReadUnknown: true,
+			BatchSeq:      7,
+			BatchPhase:    batch.PhaseSynthesize,
+			WorkersUnread: errors.New("workers cannot be read"),
 		},
 	}
 	s := New(f, f, f, f, f)

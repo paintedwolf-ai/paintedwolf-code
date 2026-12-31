@@ -394,13 +394,20 @@ def parse_and_validate_args(argv: list[str] | None = None) -> argparse.Namespace
         ap.error("--engine-bin is required unless --inprocess-only or --dry-run is set")
     families = [f.strip() for f in args.families.split(",") if f.strip()]
     wordings = [w.strip() for w in args.wordings.split(",") if w.strip()]
+    normalized_families = families if families else list(GB07_FAMILY_IDS)
+    normalized_wordings = wordings if wordings else list(WORDING_VARIANTS)
     # Validate shard/shards/families/wordings up front
     try:
-        select_gb07_runs(families=families, wordings=wordings, shard=args.shard, shards=args.shards)
+        select_gb07_runs(
+            families=normalized_families,
+            wordings=normalized_wordings,
+            shard=args.shard,
+            shards=args.shards,
+        )
     except ValueError as exc:
         ap.error(str(exc))
-    args.parsed_families = families
-    args.parsed_wordings = wordings
+    args.parsed_families = normalized_families
+    args.parsed_wordings = normalized_wordings
     return args
 
 
@@ -444,6 +451,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         summary["inprocess"] = inproc
         inprocess_ok = bool(inproc["passed"])
+        summary["passed"] = bool(summary.get("passed", True)) and inprocess_ok
         (out_dir / "gb07-sidecar-summary.json").write_text(
             json.dumps(summary, indent=2, sort_keys=True), encoding="utf-8"
         )

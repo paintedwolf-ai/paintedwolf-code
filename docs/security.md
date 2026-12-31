@@ -10,7 +10,7 @@ This page owns the threat model, how the security layers compose, and confinemen
 
 ## Security usability
 
-Security is strongest when ordinary bounded work is quiet and exceptional effects are legible. Repeated low-value prompts teach people to dismiss the important one, so contained project work proceeds without a card at the balanced posture, while sensitive locations, new destinations, boundary widening and policy matches stay explicit.
+Security works best when bounded work stays quiet and exceptional effects stay legible. Repeated low-value prompts dull attention, so contained project work runs quietly at Balanced, while sensitive locations, new destinations, boundary widening and policy matches stay explicit.
 
 | Principle | Consequence |
 |-----------|-------------|
@@ -21,26 +21,28 @@ Security is strongest when ordinary bounded work is quiet and exceptional effect
 | Denials are actionable | A refusal names a structured reason and a reachable next step. |
 | Claims match observation | "Observed", "declared" and "unobserved" stay distinct. |
 
-Confinement answers whether an effect stayed inside permitted capability, not whether the change was correct; review, verification and rewind protect the latter.
+Confinement checks whether an effect stayed within permitted capability, not correctness; review, verification and rewind protect correctness.
 
 ### What stays quiet, and why
 
 Each quiet is a decision with an accepted cost; changing one means revisiting its reason.
 
-- **Recoverable work is quiet.** Source history keeps agent changes in attached folders, so mistakes are undone rather than prevented.
+- **Recoverable work is quiet.** Source history tracks agent edits in attached folders, so mistakes are undone.
 - **Observed work is quiet.** A recorded destination can be audited afterwards, so a new host does not ask alone. After reading untrusted content, the chat's next send to a host asks once.
 - **Unobserved authority asks, once per chat.** Direct network, unowned services, OS credential store reads, process control and host execution ask at every posture.
 - **Local development is contained.** The chat's own servers stay quiet; other services ask to guard against local SSRF.
 - **Default roots follow OS conventions.** Ecosystem lists lag behind; tool homes stay out so caches cannot hold programs that later run.
-- **Light keeps only non-droppable gates:** outbound secrets, changed tools, critical detections, unobserved channels. **With approvals off**, every capability is granted and the sandbox is the floor.
+- **Light keeps non-droppable gates:** outbound secrets, changed tools, critical detections, unobserved channels. **Approvals off** grants every capability; the sandbox stays the floor.
 - **Detections protect the quiet.** No capability approval silences a detection or a person's ask rule.
-- **Without the sandbox, launch fails.** A host that cannot apply the sandbox refuses rather than falling back to asking.
+- **Without the sandbox, launch fails.** If the sandbox cannot apply, launch refuses instead of asking.
 
 ## Name vs place
 
 A **resolved fact** is what the operating system returns: the address a name resolved to, the file a path refers to. It is the floor, because it describes where an effect lands. A **spelling** is the string, tested only where no resolved fact exists yet. `db.localhost` proves nothing, and a public name resolving to `127.0.0.1` is not an exception.
 
 Each spelling question has one authority: paths in [`internal/fspath`](../lycaon/internal/fspath), basenames in [`internal/fsname`](../lycaon/internal/fsname), loopback hosts in [`internal/egress`](../lycaon/internal/egress). Contract scans fail a second implementation.
+
+Path scopes and approval rules use [pathglob](../lycaon/pkg/pathglob). A file name counts exactly as the file system spells it, and a derived rule keeps that spelling.
 
 ## Isolation is an approval tripwire
 
@@ -70,7 +72,7 @@ The Linux vault custodian keeps its identity under a separate system identity. I
 
 ## Protected Linux launch
 
-Both platforms apply one code-authority rule: the app executes its own immutable generation and code installed by the platform's code authority, never user-writable files. On macOS that authority is Apple's signatures and library validation; on Linux, root-installed package content selected by the administrator's launch policy.
+Both platforms execute only the app's immutable generation and platform-authorized code, never user-writable files: Apple signatures and library validation on macOS; root-installed packages selected by launch policy on Linux.
 
 The Linux package starts the desktop through a setuid bootstrap, `pw-launch`, that places the app in a user namespace owned by root. A same-user process outside holds no capability over it, so the kernel refuses its `ptrace` and memory reads. The vault custodian releases an identity only to an engine and desktop inside that boundary. The bootstrap scrubs the environment, drops every privilege before admitting the desktop, and refuses rather than launching unprotected. Inside, execution is limited to the selected generation and administrator-selected library roots.
 
@@ -102,7 +104,7 @@ Project trust admits content, not authority: repository policy may tighten the h
 
 ## Confinement
 
-Every agent-spawned subprocess crosses one typed launch boundary carrying executable, arguments, environment, filesystem scope, signal rules, egress mode and approved capabilities. The engine applies it: a Seatbelt profile on macOS; on Linux, user, mount, PID, network and IPC namespaces with Landlock and seccomp. Descendants inherit it. A file gets the same answer by relative and by absolute path. If it cannot be applied or attested, the launch fails closed, uniformly across commands, terminals, background jobs, scanners, local MCP servers and the managed browser, because the posture would otherwise report a sandbox that is not there. A reviewed `host_execution` action runs unconfined and its receipt says so.
+Every agent-spawned subprocess crosses one typed launch boundary carrying executable, arguments, environment, filesystem scope, signal rules, egress mode and approved capabilities. The engine applies it: a Seatbelt profile on macOS; on Linux, user, mount, PID, network and IPC namespaces with Landlock and seccomp. Descendants inherit it. A file gets the same answer by relative and by absolute path. If it cannot be applied or attested, launch fails closed across commands, terminals, background jobs, scanners, local MCP servers and the managed browser, avoiding a false sandbox claim. A reviewed `host_execution` action runs unconfined and its receipt says so.
 
 Agent commands start from a reduced environment; the engine's inherited environment never reaches them. No program inherits the engine's open descriptors. Third-party processes the host starts receive only the credentials the person named for them. Environment switches that move the boundary itself are readable by anything that can set the engine's environment; each widening one raises a visible notice.
 
@@ -126,7 +128,9 @@ Plain HTTP is mediated per request; CONNECT and SOCKS tunnels are decided by hos
 
 ### Denials are legible
 
-Refusals are attributed from structured observations, never command prose: launch errors, broker markers and kernel reports. macOS tags each deny rule and reads tagged reports from the unified log. On Linux the seccomp supervisor reports refused socket calls and protected-name changes; other filesystem refusals have no readable stream, so Linux actions report `sandbox_refusal_witness: incomplete`. Each refusal names the capability that would admit it. An empty list is never evidence that nothing was refused.
+Refusals are attributed from structured observations, never command prose, and name the capability that would admit them. Where an operating system cannot stream every refusal, the action marks its witness incomplete. An empty list never proves that nothing was refused.
+
+Operating system refusals are reported separately, with a cause only when errno, file flags or mount flags establish it. The host offers to create a missing path only when the running process could. An approval cannot override the operating system.
 
 ### Platform coverage
 
@@ -169,9 +173,11 @@ Inside every path grant, including `/`, the control-plane, protected and agent-p
 
 Fetched pages, tool output, MCP results, project prose and model output are data. A chat has read network content when text from beyond this machine reaches its transcript, or when it reads workspace content carrying external custody.
 
+A file keeps its origin when a command copies, moves, unpacks, or changes it, and content committed to Git carries its origins back on checkout. An origin that cannot be read counts as outside.
+
 ### Rule of two
 
-The host avoids combining private data, untrusted content and external communication in one unbounded path; where a workflow needs all three, confinement, screening and approval reduce the combined authority. Untrusted content is framed as data, markup renders sanitized, and remote images never load in the app.
+The host avoids combining private data, untrusted content and external communication in one unbounded path; where a workflow needs all three, confinement, screening and approval reduce the combined authority. A worker given copied untrusted text counts as having read it. Untrusted content is framed as data, markup renders sanitized, and remote images never load in the app.
 
 ## Invariants
 

@@ -156,7 +156,7 @@ func (inv *invocation) openField(field commandprogram.Field, whole bool) (*input
 
 func (inv *invocation) ordinaryInput(operand string, err error) (*input, error) {
 	err = projectpaths.PathOperationError(operand, err)
-	if reason, ok := ordinary(err); ok {
+	if reason, ok := projectpaths.UtilityFailure(inv.tc.Effects.Out, operand, err); ok {
 		inv.fail(inv.failureStatus(), operand, reason)
 		return nil, nil
 	}
@@ -202,7 +202,7 @@ func (inv *invocation) admitPaths(fields []commandprogram.Field) error {
 			_, err = bound.Stat(true)
 		}
 		if err != nil {
-			if _, ok := ordinary(projectpaths.PathOperationError(field.Value, err)); !ok {
+			if _, ok := projectpaths.UtilityFailure(nil, field.Value, projectpaths.PathOperationError(field.Value, err)); !ok {
 				return err
 			}
 		}

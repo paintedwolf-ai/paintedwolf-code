@@ -140,18 +140,14 @@ func (s *Store) AccountResult(ctx context.Context, actor Actor, op Op, resultID 
 }
 
 // A replay returns a prior disposition without writing it in this transaction.
-// Only a new acknowledgement belongs on the enclosing operation's receipt.
-func accountResultInTx(ctx context.Context, q *db.Queries, tx *sql.Tx, now string, actor Actor, op Op, resultID string) (bool, error) {
-	written := false
+func accountResultInTx(ctx context.Context, q *db.Queries, tx *sql.Tx, now string, actor Actor, op Op, resultID string) error {
 	_, err := runInTx(ctx, q, now, actor, op, "account_result", resultID, tx, func(q *db.Queries, _ *sql.Tx) (Disposition, error) {
-		d, err := accountResultRow(ctx, q, now, actor, op, resultID)
-		written = err == nil
-		return d, err
+		return accountResultRow(ctx, q, now, actor, op, resultID)
 	})
 	if errors.Is(err, ErrAlreadyAccounted) {
-		return false, nil
+		return nil
 	}
-	return written && err == nil, err
+	return err
 }
 
 func accountResultRow(ctx context.Context, q *db.Queries, now string, actor Actor, op Op, resultID string) (Disposition, error) {
@@ -232,7 +228,7 @@ func (s *Store) SetChange(ctx context.Context, actor Actor, op Op, resultID stri
 			return Disposition{}, ErrDispositionFinal
 		}
 		if change.AccountOperationID != "" {
-			if _, err := accountResultInTx(ctx, q, tx, now, actor, Op{ID: change.AccountOperationID}, resultID); err != nil {
+			if err := accountResultInTx(ctx, q, tx, now, actor, Op{ID: change.AccountOperationID}, resultID); err != nil {
 				return Disposition{}, err
 			}
 		}
@@ -302,9 +298,6 @@ func (s *Store) ResolveResultForAckTx(ctx context.Context, tx *sql.Tx, actor Act
 		q = s.q.WithTx(tx)
 	}
 	w, owner, err := resultOwner(ctx, q, actor, resultID)
-	if errors.Is(err, ErrCoordinatorOnly) {
-		return ResultRef{}, ErrResultNotFound
-	}
 	if err != nil {
 		return ResultRef{}, err
 	}

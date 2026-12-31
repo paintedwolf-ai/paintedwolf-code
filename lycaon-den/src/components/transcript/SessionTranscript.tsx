@@ -332,6 +332,7 @@ export function SessionTranscript(props: Props) {
       if (last) store.actions.resetOlderTranscriptPages();
       else await loadTranscriptPage(client, store, sessionId, "newer");
     },
+    navigationSequence: () => viewport?.revealSequence() ?? 0,
     reportError: (error) =>
       reportSurfaceFailure(
         {

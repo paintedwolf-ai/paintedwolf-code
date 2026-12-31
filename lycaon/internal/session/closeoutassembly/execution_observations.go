@@ -19,6 +19,18 @@ type SourceVerification interface {
 
 func (m *Service) SetSourceVerification(source SourceVerification) { m.sourceVerification = source }
 
+// ProgressSnapshot returns the run's stored progress checklist for sessionID.
+func (m *Service) ProgressSnapshot(ctx context.Context, sessionID string) (progress.Snapshot, error) {
+	if m == nil || m.progress == nil {
+		return progress.Snapshot{}, nil
+	}
+	root := sessiontree.RootID(ctx, m.sessionStore, sessionID)
+	if strings.TrimSpace(root) == "" {
+		return progress.Snapshot{}, nil
+	}
+	return m.progress.Snapshot(ctx, root)
+}
+
 func (m *Service) executionObservations(ctx context.Context, sessionID string) (*modelcall.CloseoutObservations, string) {
 	if m.sessionStore == nil || m.transcriptStore == nil || m.evidenceStore == nil {
 		return nil, ""

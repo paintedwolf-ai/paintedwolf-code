@@ -76,7 +76,11 @@ var _ = filelock.Unlock
 			result := evaluate(t, tc.extra, "")
 			invariantstest.Expect(t, result, tc.want, tc.count)
 			if tc.want == invariantstest.Violates {
-				invariantstest.ExpectSite(t, result.Violations, "internal/workerplacement/folder.go", 24, "internal/workerplacement/folder.go:"+tc.owner)
+				col := result.Violations[0].Column
+				if col <= 0 {
+					t.Fatalf("expected non-zero column for workerplacement/folder.go:24")
+				}
+				invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/workerplacement/folder.go", 24, col, invariants.ID{Call: "check", Finding: "violation", Key: "internal/workerplacement/folder.go:" + tc.owner})
 			}
 		})
 	}
@@ -84,7 +88,11 @@ var _ = filelock.Unlock
 		t.Run(call, func(t *testing.T) {
 			result := evaluate(t, "", "var bypass = "+call)
 			invariantstest.Expect(t, result, invariantstest.Violates, 1)
-			invariantstest.ExpectSite(t, result.Violations, "internal/workspace/lease.go", 7, "internal/workspace/lease.go:<package>")
+			col := result.Violations[0].Column
+			if col <= 0 {
+				t.Fatalf("expected non-zero column for workspace/lease.go:7")
+			}
+			invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/workspace/lease.go", 7, col, invariants.ID{Call: "check", Finding: "violation", Key: "internal/workspace/lease.go:<package>"})
 		})
 	}
 }

@@ -86,13 +86,13 @@ func verifyRequestFields(r *invariants.Run, sets []LiteralSet) {
 			name, valid := strings.CutPrefix(ref, "#/components/schemas/")
 			node, ok := api.Components.Schemas[name]
 			if !valid || !ok {
-				r.ReportInput(route, "%s: missing request schema %q", client.route, ref)
+				r.ReportInput(route, invariants.ID{Call: "check", Finding: "violation", Key: route.Key}, "%s: missing request schema %q", client.route, ref)
 				continue
 			}
 			r.Must(node.Decode(&schema))
 		}
 		if schema.Type != "object" || schema.Additional == nil || *schema.Additional || len(schema.Required) == 0 {
-			r.ReportInput(route, "%s: expected a closed request schema with required properties", client.route)
+			r.ReportInput(route, invariants.ID{Call: "check", Finding: "violation", Key: route.Key}, "%s: expected a closed request schema with required properties", client.route)
 			continue
 		}
 		count := 0
@@ -104,19 +104,19 @@ func verifyRequestFields(r *invariants.Run, sets []LiteralSet) {
 			required := slices.Clone(schema.Required)
 			for _, key := range s.Members {
 				if _, ok := schema.Properties[key]; !ok {
-					r.ReportInput(s.site(s.File+":"+key), "unknown %s field %s", client.route, key)
+					r.ReportInput(s.site(s.File+":"+key), invariants.ID{Call: "check", Finding: "violation", Key: s.site(s.File + ":" + key).Key}, "unknown %s field %s", client.route, key)
 				}
 				required = append(required, schema.Dependent[key]...)
 			}
 			for _, key := range required {
 				if !slices.Contains(s.Members, key) {
-					r.ReportInput(s.site(s.File+":"+key), "missing %s field %s", client.route, key)
+					r.ReportInput(s.site(s.File+":"+key), invariants.ID{Call: "check", Finding: "violation", Key: s.site(s.File + ":" + key).Key}, "missing %s field %s", client.route, key)
 				}
 			}
 			sets[i].NonSet = "checked direct request body"
 		}
 		if count != 1 {
-			r.ReportInput(snib.InputSite{File: client.file, Key: client.binding}, "%s %s: expected one direct %s request, got %d", client.file, client.binding, client.route, count)
+			r.ReportInput(snib.InputSite{File: client.file, Key: client.binding}, invariants.ID{Call: "check", Finding: "violation", Key: client.binding}, "%s %s: expected one direct %s request, got %d", client.file, client.binding, client.route, count)
 		}
 	}
 }

@@ -105,7 +105,7 @@ func establishedRepoLocked(mgr *Manager, view *managedView, repoRel string) (rep
 	if existing == nil || existing.privateGitDir == "" {
 		view.repos[repoRel] = &initializedRepo{
 			repoRel: repoRel, worktreeDir: view.worktreeDir, privateGitDir: gitDir, leaseID: leaseID,
-			initialHeadOID: headOID, metrics: InitMetrics{State: StateReady}, verified: true,
+			initialHeadOID: headOID, initialRefs: durable.InitialRefs, metrics: InitMetrics{State: StateReady}, verified: true,
 		}
 	} else {
 		existing.verified = true
@@ -179,6 +179,7 @@ func ensureViewRepoInitialized(
 		PrivateGitDir:  repo.privateGitDir,
 		LeaseID:        repo.leaseID,
 		InitialHeadOID: repo.initialHeadOID,
+		InitialRefs:    repo.initialRefs,
 	}); wErr != nil {
 		_ = mgr.store.ReleaseLease(repo.leaseID)
 		_ = os.RemoveAll(repo.privateGitDir)
@@ -203,6 +204,7 @@ func ensureViewRepoInitialized(
 					PrivateGitDir:  subRepo.privateGitDir,
 					LeaseID:        subRepo.leaseID,
 					InitialHeadOID: subRepo.initialHeadOID,
+					InitialRefs:    subRepo.initialRefs,
 				}); wErr != nil {
 					_ = mgr.store.ReleaseLease(subRepo.leaseID)
 					_ = os.RemoveAll(subRepo.privateGitDir)
@@ -308,6 +310,7 @@ func (m *Manager) AdoptMaterializedView(ctx context.Context, b MaterializedViewB
 			PrivateGitDir:  finalGitDir,
 			LeaseID:        leaseID,
 			InitialHeadOID: initialHead,
+			InitialRefs:    initialRefs,
 		}); err != nil {
 			return errors.Join(err, m.store.ReleaseLease(leaseID))
 		}
@@ -333,6 +336,7 @@ func (m *Manager) AdoptMaterializedView(ctx context.Context, b MaterializedViewB
 			PrivateGitDir:  finalGitDir,
 			LeaseID:        leaseID,
 			InitialHeadOID: at.InitialHead,
+			InitialRefs:    at.InitialRefs,
 		}); err != nil {
 			return errors.Join(err, m.store.ReleaseLease(leaseID))
 		}

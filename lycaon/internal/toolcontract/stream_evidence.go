@@ -1,5 +1,12 @@
 package toolcontract
 
+// States of a worker message in a command's delivered output.
+const (
+	MessageReadComplete   = "read_complete"
+	MessageReadIncomplete = "read_incomplete"
+	MessageReadBlocked    = "read_blocked"
+)
+
 // StreamSourceMapping is a candidate source range carried beside exact bytes.
 // It records no model delivery and establishes no conversational read base.
 // Source keeps the original captured representation and digest unchanged;

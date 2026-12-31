@@ -24,20 +24,23 @@ func TestPlanDomainIDsRegisteredOnBoot(t *testing.T) {
 
 func TestVocabularyExportPlanCatalogStatus(t *testing.T) {
 	t.Parallel()
-	seen := map[string]vocabulary.CatalogEntry{}
+	reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{})
+	contractcheck.FailErr(t, "build conditions registry", err)
+	planEntries := 0
 	for _, row := range vocabulary.ExportCatalog() {
-		if row.Domain == "plan" {
-			seen[row.ID] = row
+		if row.Domain != "plan" {
+			continue
+		}
+		planEntries++
+		if row.Status != "shipped" || row.Layer != "domain" {
+			t.Fatalf("plan domain %q catalog = %+v", row.ID, row)
+		}
+		if !reg.Has(row.ID) {
+			t.Fatalf("plan domain catalog entry %q is not registered in default conditions registry", row.ID)
 		}
 	}
-	for _, id := range vocabularytest.DomainIDs("plan", "shipped") {
-		row, ok := seen[id]
-		if !ok {
-			t.Fatalf("missing plan domain catalog row for %q", id)
-		}
-		if row.Status != "shipped" || row.Layer != "domain" {
-			t.Fatalf("plan domain %q catalog = %+v", id, row)
-		}
+	if planEntries == 0 {
+		t.Fatal("expected at least one plan domain entry in vocabulary catalog")
 	}
 }
 

@@ -68,7 +68,14 @@ func (d *Directory) audit(ctx context.Context) error {
 // Root growth and its rollback journal have a separate transient ceiling.
 // A database created here uses 4 KiB pages. Allow one original page per
 // journal record, an aligned header block per page and record overhead.
-func (d *Directory) acquire(ctx context.Context, key string) (_ func(), err error) {
+func (d *Directory) acquire(ctx context.Context, key string) (func(), error) {
+	return d.claim(ctx, key, false)
+}
+
+// Recovery holds the same exclusive file lease as a writer. It cannot grow
+// the file, and must be able to report a missing root without disturbing
+// another writer's publication.
+func (d *Directory) claim(ctx context.Context, key string, recovery bool) (_ func(), err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -98,19 +105,22 @@ func (d *Directory) acquire(ctx context.Context, key string) (_ func(), err erro
 			return nil, err
 		}
 	}
-	before := u.files[key]
-	info, err := os.Lstat(path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		u.files = nil
-		return nil, Unreadable(err)
-	}
-	if err == nil && (!info.Mode().IsRegular() || info.Size() != before) || err != nil && before != 0 {
-		u.files = nil
-		return nil, errReplaced
-	}
-	charge := int64(shell.RootBytes) + (before/shell.PageBytes+1)*(shell.PageBytes+8)
-	if charge > SessionBytes-u.reserved {
-		return nil, shell.ErrQuota
+	var charge int64
+	if !recovery {
+		before := u.files[key]
+		info, err := os.Lstat(path)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			u.files = nil
+			return nil, Unreadable(err)
+		}
+		if err == nil && (!info.Mode().IsRegular() || info.Size() != before) || err != nil && before != 0 {
+			u.files = nil
+			return nil, errReplaced
+		}
+		charge = int64(shell.RootBytes) + (before/shell.PageBytes+1)*(shell.PageBytes+8)
+		if charge > SessionBytes-u.reserved {
+			return nil, shell.ErrQuota
+		}
 	}
 	if u.writers == nil {
 		u.writers = map[string]bool{}
@@ -123,6 +133,10 @@ func (d *Directory) acquire(ctx context.Context, key string) (_ func(), err erro
 		defer free()
 		delete(u.writers, key)
 		u.reserved -= charge
+		if recovery {
+			u.refresh(path, key)
+			return
+		}
 		info, err := os.Lstat(path)
 		if err == nil && info.Mode().IsRegular() && info.Size() == u.files[key] || errors.Is(err, os.ErrNotExist) && u.files[key] == 0 {
 			return
@@ -155,4 +169,22 @@ func (d *Directory) publish(ctx context.Context, key string, n int64, commit fun
 	u.total += n - u.files[key]
 	u.files[key] = n
 	return nil
+}
+
+func (u *diskUsage) refresh(path, key string) {
+	if u.files == nil {
+		return
+	}
+	info, err := os.Lstat(path)
+	var size int64
+	switch {
+	case err == nil && info.Mode().IsRegular():
+		size = info.Size()
+	case errors.Is(err, os.ErrNotExist):
+	default:
+		u.files = nil
+		return
+	}
+	u.total += size - u.files[key]
+	u.files[key] = size
 }

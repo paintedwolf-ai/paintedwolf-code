@@ -390,4 +390,49 @@ describe("transcript reveal", () => {
       vi.useRealTimers();
     }
   });
+
+  it("reports missing instead of revealed when the target row detaches during paint and does not return", async () => {
+    vi.useFakeTimers();
+    const stream = document.createElement("div");
+    stream.className = "den-chat-stream";
+    stream.dataset.sessionId = "s-detach-paint";
+    const row = document.createElement("div");
+    row.dataset.msgId = "m-ephemeral";
+    stream.append(row);
+    document.body.append(stream);
+
+    const controller = createTranscriptViewportController({ sessionId: () => "s-detach-paint" });
+    controller.attachStream(stream);
+    const releaseController = registerTranscriptViewport(controller);
+    const releaseView = controller.attachVirtualWindow({
+      items: () => [{ kind: "user", key: "m-ephemeral", text: "bye" }],
+      readingPosition: () => null,
+      offsetForPosition: () => null,
+      scrollToIndex: vi.fn(),
+      scrollToOffset: vi.fn(),
+      ensureAnchorLoaded: async () => {},
+      ensureRowLoaded: async () => {},
+      readingDay: () => null,
+      measureOrigin: () => {},
+    });
+    vi.spyOn(controller, "ensureVisible").mockImplementation(() => {});
+
+    try {
+      const revealing = revealChicklet(stream, {
+        sessionId: "s-detach-paint",
+        anchor: { chicklet: "message", anchorId: "m-ephemeral" },
+      }, { timeoutMs: 200 });
+      await Promise.resolve();
+      await Promise.resolve();
+      // Detach the row before paint completes.
+      row.remove();
+      await vi.advanceTimersByTimeAsync(500);
+      await expect(revealing).resolves.toBe("missing");
+    } finally {
+      releaseView();
+      releaseController();
+      stream.remove();
+      vi.useRealTimers();
+    }
+  });
 });

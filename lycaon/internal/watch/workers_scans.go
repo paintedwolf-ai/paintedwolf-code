@@ -2,8 +2,6 @@ package watch
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"strconv"
@@ -33,17 +31,12 @@ type WorkerWatchStateSnapshot struct {
 type OpenWorkerDecisionFact struct {
 	WorkerHandle string
 	JobID        string
-	// AskedAt tells the same question, asked again after its answer, from the first.
 	AskedAt string
 	Request api.WorkerDecisionRequest
 }
 
 func (d OpenWorkerDecisionFact) occurrenceID() string {
-	jobID := strings.TrimSpace(d.JobID)
-	sum := sha256.Sum256([]byte(strings.Join([]string{
-		jobID, d.AskedAt, strings.TrimSpace(d.Request.Question), strings.Join(d.Request.Options, "\x1f"),
-	}, "\x00")))
-	return "worker_decision:" + jobID + ":" + hex.EncodeToString(sum[:8])
+	return "worker_decision:" + d.Request.DecisionID
 }
 
 // SettledWorkerFact describes a terminal worker round for handle reconciliation.

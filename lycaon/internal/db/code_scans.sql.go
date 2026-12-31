@@ -250,6 +250,17 @@ func (q *Queries) CountRunningScans(ctx context.Context) (int64, error) {
 	return count, err
 }
 
+const countScanSessions = `-- name: CountScanSessions :one
+SELECT COUNT(*) FROM session_scan_bindings WHERE scan_id = ?
+`
+
+func (q *Queries) CountScanSessions(ctx context.Context, scanID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countScanSessions, scanID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const deleteAssessmentScanBindings = `-- name: DeleteAssessmentScanBindings :exec
 DELETE FROM assessment_scan_bindings WHERE scan_id = ?
 `
@@ -643,7 +654,7 @@ const getScanRunFacts = `-- name: GetScanRunFacts :one
 SELECT assessment_id, target_kind, target_paths_json, deleted_paths_json,
        execution_manifest_json, execution_fingerprint, fingerprint_scheme,
        source_capture_quality, source_admission_mode, coverage_status,
-       failure_code, finding_set_id
+       failure_code, finding_set_id, worker_source_json
 FROM scan_run_facts
 WHERE scan_id = ?1
 `
@@ -661,6 +672,7 @@ type GetScanRunFactsRow struct {
 	CoverageStatus        string `json:"coverage_status"`
 	FailureCode           string `json:"failure_code"`
 	FindingSetID          string `json:"finding_set_id"`
+	WorkerSourceJson      string `json:"worker_source_json"`
 }
 
 func (q *Queries) GetScanRunFacts(ctx context.Context, scanID string) (GetScanRunFactsRow, error) {
@@ -679,6 +691,7 @@ func (q *Queries) GetScanRunFacts(ctx context.Context, scanID string) (GetScanRu
 		&i.CoverageStatus,
 		&i.FailureCode,
 		&i.FindingSetID,
+		&i.WorkerSourceJson,
 	)
 	return i, err
 }
@@ -836,14 +849,14 @@ INSERT INTO scan_run_facts (
     scan_id, base_snapshot_id, assessment_id, target_kind, target_paths_json, deleted_paths_json,
     execution_manifest_json, execution_fingerprint, fingerprint_scheme,
     source_capture_quality, source_admission_mode, coverage_status, failure_code,
-    finding_set_id
+    finding_set_id, worker_source_json
 ) VALUES (
     ?1, ?2, ?3, ?4,
     ?5, ?6,
     ?7, ?8,
     ?9, ?10,
     ?11, ?12,
-    ?13, ?14
+    ?13, ?14, ?15
 )
 `
 
@@ -862,6 +875,7 @@ type InsertScanRunFactsParams struct {
 	CoverageStatus        string `json:"coverage_status"`
 	FailureCode           string `json:"failure_code"`
 	FindingSetID          string `json:"finding_set_id"`
+	WorkerSourceJson      string `json:"worker_source_json"`
 }
 
 func (q *Queries) InsertScanRunFacts(ctx context.Context, arg InsertScanRunFactsParams) error {
@@ -880,6 +894,7 @@ func (q *Queries) InsertScanRunFacts(ctx context.Context, arg InsertScanRunFacts
 		arg.CoverageStatus,
 		arg.FailureCode,
 		arg.FindingSetID,
+		arg.WorkerSourceJson,
 	)
 	return err
 }
@@ -1040,6 +1055,7 @@ func (q *Queries) LatestCompleteScanForSessionSnapshot(ctx context.Context, arg 
 const latestCoveringFindingSetBase = `-- name: LatestCoveringFindingSetBase :one
 SELECT fs.id
 FROM scan_finding_sets fs
+JOIN scan_run_facts source ON source.scan_id = fs.scan_id AND source.worker_source_json = ''
 WHERE fs.canonical_path = ?1
   AND fs.scanner_id = ?2
   AND fs.execution_fingerprint = ?3
@@ -1281,6 +1297,33 @@ func (q *Queries) ListPendingTerminalWorkflowScanBindings(ctx context.Context, a
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listScanSessionIDs = `-- name: ListScanSessionIDs :many
+SELECT session_id FROM session_scan_bindings WHERE scan_id = ? ORDER BY session_id
+`
+
+func (q *Queries) ListScanSessionIDs(ctx context.Context, scanID string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listScanSessionIDs, scanID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var session_id string
+		if err := rows.Scan(&session_id); err != nil {
+			return nil, err
+		}
+		items = append(items, session_id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

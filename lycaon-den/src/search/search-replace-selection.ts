@@ -17,6 +17,8 @@ export type ReplaceFileSelection = {
 
 export type ReplaceSelection = {
   files: ReplaceFileSelection[];
+  /** Source-place keys deliberately excluded within the current search scope. */
+  excludedPlaces?: Record<string, readonly string[]>;
 };
 
 /** All files and hunks checked by default; groups start expanded. */
@@ -69,6 +71,10 @@ function sameSourceHunks(
   return true;
 }
 
+function hunkPlaceKey(h: Pick<HunkLike, "line" | "end_line" | "before">): string {
+  return JSON.stringify([h.line, h.end_line ?? h.line, h.before]);
+}
+
 /** Reconciles selections across preview refreshes while preserving deliberate exclusions. */
 export function reconcileReplaceSelection(
   previous: ReplaceSelection | null,
@@ -79,6 +85,12 @@ export function reconcileReplaceSelection(
   if (!previous || options?.scopeChanged) return initReplaceSelection(files);
   const fileKey = (rootId: string, path: string) =>
     JSON.stringify([rootId, path]);
+  const excludedByFile = new Map<string, Set<string>>();
+  if (previous.excludedPlaces) {
+    for (const [key, places] of Object.entries(previous.excludedPlaces)) {
+      if (places.length > 0) excludedByFile.set(key, new Set(places));
+    }
+  }
   // Occurrence ordinals distinguish identical hunk bodies.
   const hunkKeys = (hunks: readonly { before: string; after: string }[]) => {
     const counts = new Map<string, number>();
@@ -108,15 +120,23 @@ export function reconcileReplaceSelection(
       beforeCounts.set(h.before, (beforeCounts.get(h.before) ?? 0) + 1);
     });
     const uniqueBeforeChecked = new Map<string, boolean>();
+    const fk = fileKey(selection.rootId, selection.path);
+    const fileExcluded = excludedByFile.get(fk) ?? new Set<string>();
     hunkKeys(preview.hunks).forEach((key, hi) => {
       const checked = selection.hunks[hi] ?? true;
       hunkChecked.set(key, checked);
-      const before = preview.hunks[hi]!.before;
+      const hunk = preview.hunks[hi]!;
+      const place = hunkPlaceKey(hunk);
+      if (checked) fileExcluded.delete(place);
+      else fileExcluded.add(place);
+      const before = hunk.before;
       if (beforeCounts.get(before) === 1) {
         uniqueBeforeChecked.set(before, checked);
       }
     });
-    priorByFile.set(fileKey(selection.rootId, selection.path), {
+    if (fileExcluded.size > 0) excludedByFile.set(fk, fileExcluded);
+    else excludedByFile.delete(fk);
+    priorByFile.set(fk, {
       selection,
       preview,
       hunkChecked,
@@ -124,17 +144,19 @@ export function reconcileReplaceSelection(
       uniqueBeforeChecked,
     });
   });
-  return {
-    files: files.map((f) => {
-      const prior = priorByFile.get(fileKey(f.root_id, f.path));
+  const nextFiles = files.map((f) => {
+      const fk = fileKey(f.root_id, f.path);
+      const prior = priorByFile.get(fk);
+      const rememberedExcluded = excludedByFile.get(fk);
       if (!prior) {
+        const hunks = f.hunks.map((h) => !(rememberedExcluded?.has(hunkPlaceKey(h)) ?? false));
         return {
           rootId: f.root_id,
           path: f.path,
           sha256: f.sha256,
-          checked: f.hunks.length > 0,
+          checked: hunks.some(Boolean),
           collapsed: false,
-          hunks: f.hunks.map(() => true),
+          hunks,
         };
       }
       // Unchanged source with identical match sequence (e.g. replacement-only edit):
@@ -160,9 +182,14 @@ export function reconcileReplaceSelection(
       const exactKeys = hunkKeys(f.hunks);
       const sourceChanged = prior.selection.sha256 !== f.sha256;
       const hasPriorExclusions =
-        !prior.selection.checked || prior.selection.hunks.some((on) => !on);
+        !prior.selection.checked ||
+        prior.selection.hunks.some((on) => !on) ||
+        (rememberedExcluded !== undefined && rememberedExcluded.size > 0);
       let ambiguous = false;
       const hunks = f.hunks.map((h, hi) => {
+        if (!sourceChanged && rememberedExcluded?.has(hunkPlaceKey(h))) {
+          return false;
+        }
         if (
           prior.beforeCounts.get(h.before) === 1 &&
           nextBeforeCounts.get(h.before) === 1
@@ -186,7 +213,14 @@ export function reconcileReplaceSelection(
         collapsed: ambiguous ? false : prior.selection.collapsed,
         hunks,
       };
-    }),
+    });
+  const excludedPlaces: Record<string, readonly string[]> = {};
+  for (const [key, places] of excludedByFile.entries()) {
+    if (places.size > 0) excludedPlaces[key] = [...places];
+  }
+  return {
+    files: nextFiles,
+    ...(Object.keys(excludedPlaces).length > 0 ? { excludedPlaces } : {}),
   };
 }
 
@@ -196,6 +230,7 @@ export function toggleReplaceFile(
   checked: boolean,
 ): ReplaceSelection {
   return {
+    ...selection,
     files: selection.files.map((f, i) => {
       if (i !== index) return f;
       return {
@@ -214,6 +249,7 @@ export function toggleReplaceHunk(
   checked: boolean,
 ): ReplaceSelection {
   return {
+    ...selection,
     files: selection.files.map((f, i) => {
       if (i !== fileIndex) return f;
       const hunks = f.hunks.map((h, hi) => (hi === hunkIndex ? checked : h));
@@ -229,6 +265,7 @@ export function setReplaceFileCollapsed(
   collapsed: boolean,
 ): ReplaceSelection {
   return {
+    ...selection,
     files: selection.files.map((f, i) =>
       i === index ? { ...f, collapsed } : f,
     ),

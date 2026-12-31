@@ -43,23 +43,30 @@ x-paintedwolf-scenarios:
     vars:
       offender_count: 1
       offenders_omitted: 0
-      offenders_sample: recall#1
+      offenders_sample: command#1
       citation_uncredited_reason: transformed
   - id: uncredited_aggregated
     vars:
       offender_count: 1
       offenders_omitted: 0
-      offenders_sample: recall#1
+      offenders_sample: command#1
       citation_uncredited_reason: aggregated
+  - id: uncredited_aggregated_with_query
+    vars:
+      offender_count: 1
+      offenders_omitted: 0
+      offenders_sample: command#1
+      citation_uncredited_reason: aggregated
+      citation_uncredited_query: 'sqlite3 -readonly "$db/records.db" "SELECT message_id, body FROM messages"'
   - id: uncredited_cut
     vars:
       offender_count: 1
       offenders_omitted: 0
-      offenders_sample: recall#1
+      offenders_sample: command#1
       citation_uncredited_reason: cut
   - id: uncredited_not_identified
     vars:
       offender_count: 1
       offenders_omitted: 0
-      offenders_sample: recall#1
+      offenders_sample: command#1
       citation_uncredited_reason: not_identified

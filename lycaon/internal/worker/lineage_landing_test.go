@@ -12,11 +12,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerroster"
@@ -48,7 +51,7 @@ type lineageHistory struct {
 
 func newLineageHistory(t *testing.T, seed uint64) *lineageHistory {
 	t.Helper()
-	f := newRetainedLaneFixture(t, map[string][]byte{"seed.txt": []byte("seed")}, false)
+	f := newRetainedLaneFixture(t, map[string][]byte{"seed.txt": []byte("seed")})
 	coordinator, err := f.manager.CheckpointCoordinator()
 	testutil.FailErr(t, "checkpoint coordinator", err)
 	f.lanes.Checkpoints = coordinator
@@ -202,7 +205,7 @@ func (h *lineageHistory) checkBase(t *testing.T, name string, first bool) {
 	if !first {
 		return // The board then tells what became of the worker's own changes.
 	}
-	board, err := workerroster.Source{Reader: workerops.Reader{Records: h.records, Jobs: h.queue}}.Board(t.Context(), "coord")
+	board, err := workerroster.Source{Reader: workerops.Reader{Records: h.records, Jobs: h.queue.reads}}.Board(t.Context(), "coord")
 	h.must(t, "board", err)
 	i := slices.IndexFunc(board, func(w api.BoardWorker) bool { return w.WorkerID == h.workers[name] })
 	if i < 0 || (board[i].WorkspaceState == api.WorkerRosterWorkspaceStateReset) != leftOut {
@@ -514,8 +517,8 @@ func TestAWorkerWhoseBaseWasRejectedFirstIsToldSo(t *testing.T) {
 
 // A worker cannot start on a round that has no result yet.
 func TestAStackedLaneNeedsAFinishedBase(t *testing.T) {
-	f := newRetainedLaneFixture(t, map[string][]byte{"seed.txt": []byte("seed")}, false)
-	f.startRound(t, "job-base", true)
+	f := newRetainedLaneFixture(t, map[string][]byte{"seed.txt": []byte("seed")})
+	base := f.startRound(t, "job-base", true)
 	second, err := f.records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "create-second"}, workerrecords.WorkerSpec{Name: "second", AgentType: "implementer", ScopeMode: "write"})
 	testutil.FailErr(t, "create worker", err)
 	id, err := f.queue.Enqueue(t.Context(), api.WorkerTask{
@@ -529,4 +532,61 @@ func TestAStackedLaneNeedsAFinishedBase(t *testing.T) {
 	if _, _, err := f.lanes.Prepare(t.Context(), task, f.roots); !errors.Is(err, ErrStackedBaseUnavailable) {
 		t.Fatalf("a lane was prepared on a running round: %v", err)
 	}
+
+	testutil.FailErr(t, "change base", os.WriteFile(filepath.Join(base.WorkspaceRoot, "added.txt"), []byte("from base"), 0o644))
+	f.completeRound(t, base)
+	if _, _, err := f.lanes.Prepare(t.Context(), task, f.roots); !errors.Is(err, workerlane.ErrHandleStale) {
+		t.Fatalf("base without a checkpoint store: %v", err)
+	}
+	f.lanes.Checkpoints, err = f.manager.CheckpointCoordinator()
+	testutil.FailErr(t, "open checkpoint coordinator", err)
+	root, prepared, err := f.lanes.Prepare(t.Context(), task, f.roots)
+	if err != nil || !prepared {
+		t.Fatalf("prepare stacked lane: prepared=%v err=%v", prepared, err)
+	}
+	got, err := os.ReadFile(filepath.Join(root, "added.txt"))
+	if err != nil || string(got) != "from base" {
+		t.Fatalf("stacked lane contains %q, %v", got, err)
+	}
+}
+
+func TestRejectionReleasesTouchesOfExactlyTheRefusedJobs(t *testing.T) {
+	h := newLineageHistory(t, 0)
+	coord := workerworkspace.New(nil, nil, nil)
+	t.Cleanup(coord.Close)
+	h.merge.Coord = coord
+	start := func(name string) string {
+		h.start(t, name)
+		id := h.latest[name]
+		coord.Touches.BeginJob(id)
+		coord.Touches.RecordTouch(id, layeredfs.QualifiedPath{RootID: "root-id", Rel: id + ".txt"}, h.roots, "root-id")
+		return id
+	}
+	check := func(id string, kept bool) {
+		t.Helper()
+		paths, complete := coord.Touches.Lookup(id)
+		if complete != kept || (len(paths) != 0) != kept {
+			t.Fatalf("touches of %s: paths=%v complete=%v want kept=%v", id, paths, complete, kept)
+		}
+	}
+	first := h.hire(t, "")
+	base := start(first)
+	h.finish(t, first)
+	stacked := h.hire(t, base)
+	child := start(stacked)
+	h.finish(t, stacked)
+	separate := h.hire(t, "")
+	independent := start(separate)
+	h.finish(t, separate)
+	later := start(first)
+	h.reject(t, base)
+	for _, id := range []string{base, child, independent, later} {
+		check(id, true)
+	}
+	h.finish(t, first)
+	h.reject(t, base)
+	for _, id := range []string{base, child, later} {
+		check(id, false)
+	}
+	check(independent, true)
 }

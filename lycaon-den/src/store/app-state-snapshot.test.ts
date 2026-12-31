@@ -369,6 +369,42 @@ describe("app-state-snapshot", () => {
 
     await Promise.all([pending, flushAppState()]);
   });
+
+  it("clears a prior retry block on explicit flush so an edit queued during a failing retry still schedules", async () => {
+    vi.useFakeTimers();
+    let rejectRetry!: (error: Error) => void;
+    patchAppState
+      .mockRejectedValueOnce(new Error("first failure"))
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectRetry = reject;
+          }),
+      )
+      .mockResolvedValueOnce({
+        ...EMPTY_APP_STATE_V1,
+        display: { diffCollapsed: true, diffWordWrap: true },
+      });
+
+    // First flush fails with nothing queued during flush, setting retryBlocked.
+    const first = persistAppState({ display: { diffCollapsed: true } });
+    await expect(Promise.all([first, flushAppState()])).rejects.toThrow("first failure");
+
+    // Explicit retry starts; a new edit arrives while it is in flight, then the retry fails.
+    const retryFlush = flushAppState();
+    await Promise.resolve();
+    const second = persistAppState({ display: { diffWordWrap: true } });
+    rejectRetry(new Error("retry failure"));
+    await expect(retryFlush).rejects.toThrow("retry failure");
+
+    // The newly queued edit must schedule and succeed after debounce rather than waiting forever.
+    await vi.advanceTimersByTimeAsync(250);
+    await expect(second).resolves.toBeUndefined();
+    expect(patchAppState).toHaveBeenCalledTimes(3);
+    expect(patchAppState.mock.calls[2]?.[0]).toEqual({
+      display: { diffCollapsed: true, diffWordWrap: true },
+    });
+  });
 });
 
 afterEach(() => {

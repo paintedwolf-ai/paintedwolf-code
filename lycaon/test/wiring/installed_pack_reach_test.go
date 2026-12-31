@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extstatetest"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/usernotice"
 	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
 )
@@ -94,12 +95,45 @@ func TestInstalledPacksReachEngines(t *testing.T) {
 	t.Run("tools/profiles → sandbox", func(t *testing.T) {
 		profiles, err := sandbox.LoadToolProfilesWithCatalog(cat)
 		testutil.FailErr(t, "load tool profiles", err)
-		for _, p := range profiles {
-			if p.ID == "example_docs_only" {
-				return
+		var docsProfile *sandbox.ToolProfile
+		for i := range profiles {
+			if profiles[i].ID == "example_docs_only" {
+				docsProfile = &profiles[i]
+				break
 			}
 		}
-		t.Fatalf("example/docs-writer ships tools/profiles/example_docs_only; sandbox has %d profiles without it", len(profiles))
+		if docsProfile == nil {
+			t.Fatalf("example/docs-writer ships tools/profiles/example_docs_only; sandbox has %d profiles without it", len(profiles))
+		}
+		readOnlyEff, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
+		testutil.FailErr(t, "read_only effect", err)
+		mutationEff, err := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
+		testutil.FailErr(t, "mutation effect", err)
+		execEff, err := toolcontract.NewCommandEffects(toolcontract.CommandExternalExec)
+		testutil.FailErr(t, "external_exec effect", err)
+		if !docsProfile.CommandEffects.Allows(readOnlyEff) ||
+			!docsProfile.CommandEffects.Allows(mutationEff) ||
+			docsProfile.CommandEffects.Allows(execEff) {
+			t.Fatalf("example_docs_only command_effects = %+v, want read_only+mutation without exec", docsProfile.CommandEffects)
+		}
+		boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true}, profiles)
+		if err := boundary.AssertToolAllowed(ctx, "example_docs_only", "command", sandbox.ToolAccessAll); err != nil {
+			t.Fatalf("example_docs_only should allow command tool: %v", err)
+		}
+		for _, denied := range []string{"verify", "git_commit", "git_restore", "delete"} {
+			if err := boundary.AssertToolAllowed(ctx, "example_docs_only", denied, sandbox.ToolAccessAll); err == nil {
+				t.Fatalf("example_docs_only should deny tool %q", denied)
+			}
+		}
+		projectDir := t.TempDir()
+		for _, rel := range []string{"docs/guide.md", "src/app.go"} {
+			if err := boundary.AssertWriteScope(ctx, projectDir, rel, "example_docs_only"); err != nil {
+				t.Fatalf("example_docs_only sets no write_scope so in-project path %q should pass boundary: %v", rel, err)
+			}
+		}
+		if err := boundary.AssertWriteScope(ctx, projectDir, "../outside.md", "example_docs_only"); err == nil {
+			t.Fatal("example_docs_only must reject out-of-project write traversal")
+		}
 	})
 
 	t.Run("workflows → manifest resolver", func(t *testing.T) {

@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -85,7 +86,7 @@ type ContextSurfaceDeps struct {
 	BatchSnapshot func(sessionID, leaseID string) (int, await.BatchClaims)
 	ObservePrompt func(ctx context.Context, sessionID string) func(inject.CoordinatorTurnFrame) error
 	// CommitTurnContext advances delivered findings and messages after a successful response.
-	CommitTurnContext  func(context.Context, string, string) error
+	CommitTurnContext   func(ctx context.Context, sessionID, responseID string, delivered []api.Message) error
 	PrepareAgentPolicy func(context.Context, *api.Session, []api.Message) (tools.AgentPolicyBinding, error)
 	ToolProcedures     func(ctx context.Context, sess *api.Session, reader prompts.Reader) (string, error)
 	// ToolProcedureInputs lists which of tools participate in the reader's procedures.
@@ -135,8 +136,8 @@ type ToolsDeps struct {
 	CompactToolWire             func(ctx context.Context, sess *api.Session, toolName, content string, opts compaction.CompactToolWireOpts) (string, *api.CompactedChunkMeta)
 	HeldCalls                   HeldCallRunner
 	HeldCallBudget              time.Duration
-	CommitProgramObservation    func(ctx context.Context, sessionID, tool string, receipt *api.CommandProgramReceipt, content string) (string, error)
-	CommitEvidenceToolResult    func(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, content, artifactID string) (handle string, patchedContent string, err error)
+	CommitProgramObservation    func(ctx context.Context, sessionID, tool string, receipt *api.CommandProgramReceipt, content string, check evidence.DeliveryCheck) (string, error)
+	CommitEvidenceToolResult    func(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, content, artifactID string, check evidence.DeliveryCheck) (handle string, patchedContent string, err error)
 	RecordSourceRunEvidence     func(ctx context.Context, sessionID string, sess *api.Session, toolName string, run tools.SourceRunCapture)
 	// PolicyCode resolves a code carried by identifier against the policy rows
 	// of the session's catalog, including pack and project rows. Required.
@@ -155,6 +156,7 @@ type CloseoutDeps struct {
 	CheckRunReportDocument func(ctx context.Context, sessionID string, report guidance.CoordinatorCompletionReport) ([]guidance.ReportDocumentIssue, error)
 	VerificationSummary    func(ctx context.Context, sess *api.Session, history []api.Message) *api.CompletionReportVerificationSummary
 	EvidenceLedger         guidance.CloseoutEvidenceReader
+	ProgressSnapshot       func(ctx context.Context, sessionID string) (progress.Snapshot, error)
 	MidTurnNoteRepairs     store.MidTurnNoteRepairRepository
 	CloseoutStallState     func(ctx context.Context, sessionID string) guidance.RetainedCloseout
 	CloseoutTrackingDeps
@@ -211,14 +213,15 @@ type NudgesDeps struct {
 	WorkerJob             func(ctx context.Context, workerJobID string) (*api.WorkerTask, bool)
 	// WorkerRounds bounds tool-less worker responses and sets round notice thresholds.
 	WorkerRounds spawn.RoundPolicy
-	// WorkerRoundConsumption tells the worker's coordinator its round crossed a
-	// consumption threshold at modelCalls.
-	WorkerRoundConsumption func(ctx context.Context, sess *api.Session, workerJobID string, modelCalls int)
+	// WorkerRoundConsumption tells the worker's coordinator, once per round and
+	// threshold, that the round reached threshold and stands at modelCalls. An
+	// error means that it was not told.
+	WorkerRoundConsumption func(ctx context.Context, sess *api.Session, workerJobID string, modelCalls int, threshold int64) error
 }
 
 type ControlDeps struct {
-	HumanApprovalAwaiting       func(ctx context.Context, sessionID string) bool
-	HostObligationHeld          func(ctx context.Context, sessionID string) bool
+	HumanApprovalAwaiting       func(ctx context.Context, sessionID string) (bool, error)
+	HostObligationHeld          func(ctx context.Context, sessionID string) (bool, error)
 	ParkBlockedLiveCommands     func(ctx context.Context, sessionID string) bool
 	AssertRunnable              func(ctx context.Context, sessionID string) error
 	WorkerGracefulCancelPending func(ctx context.Context, sess *api.Session) (reason string, pending bool, err error)
@@ -226,6 +229,9 @@ type ControlDeps struct {
 }
 
 type InboxDeps struct {
+	// TakeDecisions delivers what a person answered or decided about a call
+	// whose result is already recorded.
+	TakeDecisions      func(ctx context.Context, sessionID string) ([]api.Message, error)
 	TakePolicyFeedback func(context.Context, string) ([]api.Message, error)
 	TakeUserSend       func(ctx context.Context, sessionID string) ([]api.Message, error)
 	TakePhaseGuidance  func(ctx context.Context, sessionID string) ([]api.Message, error)

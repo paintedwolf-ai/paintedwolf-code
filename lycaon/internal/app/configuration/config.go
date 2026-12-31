@@ -59,6 +59,8 @@ type Config struct {
 	TestModelFeedDocument string
 	// TestCostPricer, when set, replaces NoopPricer in tests.
 	TestCostPricer cost.Pricer
+	// TestPricingGetBytes, when set, overrides PricingHost feed fetches in tests.
+	TestPricingGetBytes func(context.Context, string) ([]byte, error)
 	// TestSessionLimits supplies session limits in tests.
 	TestSessionLimits *settings.SessionLimits
 	// TestChangeDebounce overrides the process coalesce window for an isolated host.

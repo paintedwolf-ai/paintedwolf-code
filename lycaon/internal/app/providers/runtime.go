@@ -113,6 +113,7 @@ func (b *Runtime) Build(ctx context.Context, options Options, database *db.Store
 		Kinds:     kinds,
 		ModelFeed: modelFeed,
 		Tracker:   tracker,
+		GetBytes:  options.PricingGetBytes,
 	}
 	resources.Track("pricing", 44, host.Close)
 	if options.Pricer == nil {
@@ -146,10 +147,11 @@ func (b *Runtime) BindCurator() {
 }
 
 type Options struct {
-	LocalRuntime *nativegen.Availability
-	Client       modelcall.LLMClient
-	Pricer       cost.Pricer
-	Startup      startupprotocol.Sink
+	LocalRuntime    *nativegen.Availability
+	Client          modelcall.LLMClient
+	Pricer          cost.Pricer
+	PricingGetBytes func(context.Context, string) ([]byte, error)
+	Startup         startupprotocol.Sink
 	// ModelFeedDocument is a models.dev document the shared model feed serves
 	// in place of fetching it.
 	ModelFeedDocument string

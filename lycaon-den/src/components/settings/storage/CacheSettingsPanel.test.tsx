@@ -1,7 +1,8 @@
-import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, waitFor } from "@solidjs/testing-library";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { ConfirmDestructiveHost } from "../../ConfirmDestructiveDialog.tsx";
 import { CacheSettingsPanel } from "./CacheSettingsPanel.tsx";
-import { CACHE_SETTINGS_COPY } from "../../../settings/storage/cache-settings-copy.ts";
+import { CACHE_SETTINGS_COPY, cacheBucketCopy } from "../../../settings/storage/cache-settings-copy.ts";
 import type { LocalDataStatus } from "../../../api/types.ts";
 
 const sampleStatus = (): LocalDataStatus => ({
@@ -128,5 +129,69 @@ describe("CacheSettingsPanel", () => {
       CACHE_SETTINGS_COPY.connectHint,
     );
     expect(queryByTestId("cache-bucket-list")).toBeNull();
+  });
+
+  afterEach(() => {
+    document.querySelector(".den-dialog-backdrop")?.remove();
+  });
+
+  it("clear-all dialog names the exact rebuildable and non-rebuildable kinds sent", async () => {
+    const fixture: LocalDataStatus = {
+      buckets: [
+        { id: "web_index", present: true, rebuildable: true, bytes: 1024 },
+        { id: "scan_scratch", present: true, rebuildable: true, bytes: 512 },
+        { id: "debug_logs", present: true, rebuildable: false, bytes: 256 },
+        { id: "session_scratch", present: true, rebuildable: false, bytes: 128 },
+        { id: "pricing_cache", present: true, rebuildable: undefined as unknown as boolean, bytes: 64 },
+      ],
+    };
+    const clearLocalData = vi.fn().mockResolvedValue({
+      results: fixture.buckets.map((b) => ({ id: b.id, ok: true })),
+    });
+    const client = {
+      getLocalData: vi.fn().mockResolvedValue(fixture),
+      clearLocalData,
+    };
+
+    const { getByTestId, unmount } = render(() => (
+      <>
+        <CacheSettingsPanel client={client as never} />
+        <ConfirmDestructiveHost />
+      </>
+    ));
+
+    await waitFor(() => {
+      expect(getByTestId("cache-clear-all")).toBeTruthy();
+    });
+    fireEvent.click(getByTestId("cache-clear-all"));
+
+    const dialog = await waitFor(() => screen.getByTestId("confirm-destructive-dialog"));
+    const lines = Array.from(dialog.querySelectorAll(".den-dialog__hint")).map((el) => el.textContent ?? "");
+    const rebuildableHeadingIdx = lines.indexOf("Can be rebuilt later:");
+    const nonRebuildableHeadingIdx = lines.indexOf("Can’t be rebuilt:");
+    const keepNoteIdx = lines.indexOf(CACHE_SETTINGS_COPY.durableKeepNote);
+    expect(rebuildableHeadingIdx).toBeGreaterThan(0);
+    expect(nonRebuildableHeadingIdx).toBeGreaterThan(rebuildableHeadingIdx);
+    expect(keepNoteIdx).toBeGreaterThan(nonRebuildableHeadingIdx);
+
+    const rebuildableListed = lines.slice(rebuildableHeadingIdx + 1, nonRebuildableHeadingIdx);
+    const nonRebuildableListed = lines.slice(nonRebuildableHeadingIdx + 1, keepNoteIdx);
+    expect(rebuildableListed).toEqual([
+      `• ${cacheBucketCopy("web_index").label}`,
+      `• ${cacheBucketCopy("scan_scratch").label}`,
+    ]);
+    expect(nonRebuildableListed).toEqual([
+      `• ${cacheBucketCopy("debug_logs").label}`,
+      `• ${cacheBucketCopy("session_scratch").label}`,
+      `• ${cacheBucketCopy("pricing_cache").label}`,
+    ]);
+
+    fireEvent.click(screen.getByTestId("confirm-destructive-ok"));
+    await waitFor(() => {
+      expect(clearLocalData).toHaveBeenCalledWith({
+        buckets: ["web_index", "scan_scratch", "debug_logs", "session_scratch", "pricing_cache"],
+      });
+    });
+    unmount();
   });
 });

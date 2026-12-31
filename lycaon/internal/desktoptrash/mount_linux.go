@@ -4,6 +4,7 @@ package desktoptrash
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -27,9 +28,10 @@ const procSelfMountinfo = "/proc/self/mountinfo"
 
 var relocateGuarded = fseffect.RelocateGuarded
 var stageSubvolumeSource = fseffect.RelocateGuarded
-var removeSubvolumeSource = fseffect.RemoveTreeGuarded
+var removeSubvolumeSource func(fseffect.Location, string) error
 var afterSubvolumeClone func()
 var afterSubvolumeStage func()
+var beforeSubvolumeFileRemove func(rel string)
 
 func resolveMountDir(dir string) (string, error) {
 	resolved, err := filepath.EvalSymlinks(dir)
@@ -227,13 +229,11 @@ func sameSnapshot(a, b copiedEntry, allowRootCtimeChange bool) bool {
 	}
 }
 
-func cleanupClonedDestination(dstRoot *os.Root, to fseffect.Location) {
-	if id, err := fspath.EntryIdentity(filepath.Join(to.Root, to.Rel)); err == nil {
-		if fseffect.RemoveTreeGuarded(to, id) == nil {
-			return
-		}
+func cleanupProvenDestination(loc fseffect.Location, expectedID string) {
+	if expectedID == "" {
+		return
 	}
-	_ = dstRoot.RemoveAll(to.Rel)
+	_ = fseffect.RemoveTreeGuarded(loc, expectedID)
 }
 
 func relocateSameMountSubvolume(from, to fseffect.Location, identity string) error {
@@ -258,15 +258,24 @@ func relocateSameMountSubvolume(from, to fseffect.Location, identity string) err
 	if _, statErr := dstRoot.Lstat(to.Rel); statErr == nil {
 		return os.ErrExist
 	}
-	copied, err := cloneSubvolumeEntry(srcRoot, from.Rel, dstRoot, to.Rel)
-	if err != nil {
-		if !errors.Is(err, os.ErrExist) {
-			cleanupClonedDestination(dstRoot, to)
+	dstTempRel := filepath.Join(filepath.Dir(to.Rel), ".pw-trash-dest-"+uuid.NewString())
+	dstTempLoc := fseffect.Location{Root: to.Root, Rel: dstTempRel}
+	dstTempPath := filepath.Join(to.Root, dstTempRel)
+	copied, err := cloneSubvolumeEntry(srcRoot, from.Rel, dstRoot, dstTempRel)
+	dstTempID, idErr := fspath.EntryIdentity(dstTempPath)
+	if err != nil || idErr != nil {
+		cleanupProvenDestination(dstTempLoc, dstTempID)
+		if err != nil {
+			return err
 		}
-		return err
+		return idErr
 	}
 	if err := fseffect.SyncDirectory(dstRoot, filepath.Dir(to.Rel)); err != nil {
-		cleanupClonedDestination(dstRoot, to)
+		cleanupProvenDestination(dstTempLoc, dstTempID)
+		return err
+	}
+	if err := fseffect.RelocateGuarded(dstTempLoc, to, dstTempID); err != nil {
+		cleanupProvenDestination(dstTempLoc, dstTempID)
 		return err
 	}
 	if afterSubvolumeClone != nil {
@@ -274,7 +283,7 @@ func relocateSameMountSubvolume(from, to fseffect.Location, identity string) err
 	}
 	after, err := fspath.EntryIdentity(fromPath)
 	if err != nil || !fspath.SameEntryAcrossRestart(identity, after) {
-		cleanupClonedDestination(dstRoot, to)
+		cleanupProvenDestination(to, dstTempID)
 		if err != nil {
 			return err
 		}
@@ -284,46 +293,180 @@ func relocateSameMountSubvolume(from, to fseffect.Location, identity string) err
 	stagedLoc := fseffect.Location{Root: from.Root, Rel: stagedRel}
 	stagedPath := filepath.Join(from.Root, stagedRel)
 	if err := stageSubvolumeSource(from, stagedLoc, identity); err != nil {
-		return rollbackStagedSubvolumeSource(dstRoot, from, to, stagedLoc, identity, err)
+		return rollbackStagedSubvolumeSource(from, to, dstTempID, stagedLoc, identity, err)
 	}
 	if afterSubvolumeStage != nil {
 		afterSubvolumeStage()
 	}
 	stagedIdentity, err := fspath.EntryIdentity(stagedPath)
 	if err != nil {
-		return rollbackStagedSubvolumeSource(dstRoot, from, to, stagedLoc, identity, err)
+		return rollbackStagedSubvolumeSource(from, to, dstTempID, stagedLoc, identity, err)
 	}
 	if err := verifyCopiedEntry(srcRoot, copied, stagedRel, true); err != nil {
-		return rollbackStagedSubvolumeSource(dstRoot, from, to, stagedLoc, identity, err)
+		return rollbackStagedSubvolumeSource(from, to, dstTempID, stagedLoc, identity, err)
 	}
-	if err := removeSubvolumeSource(stagedLoc, stagedIdentity); err != nil {
-		return fmt.Errorf("%w (%s): %w", ErrSubvolumeSourceCleanupIncomplete, stagedPath, err)
+	var removeErr error
+	if removeSubvolumeSource != nil {
+		removeErr = removeSubvolumeSource(stagedLoc, stagedIdentity)
+	} else {
+		removeErr = removeVerifiedSubvolumeTree(srcRoot, dstRoot, copied, stagedRel, to.Rel)
+	}
+	if removeErr != nil {
+		return fmt.Errorf("%w (%s): %w", ErrSubvolumeSourceCleanupIncomplete, stagedPath, removeErr)
 	}
 	return nil
 }
 
 // rollbackStagedSubvolumeSource deletes the cloned destination only when the
-// original entry is confirmed back at from with its original identity.
+// original entry is confirmed back at from with its original identity, and only
+// if the destination still holds our proven copy (dstIdentity).
 // Otherwise it attempts a non-replacing rename back from stagedLoc; if that
 // cannot restore from, the destination copy is preserved and an error naming
 // the private staged path is returned.
-func rollbackStagedSubvolumeSource(dstRoot *os.Root, from, to, stagedLoc fseffect.Location, originalIdentity string, cause error) error {
+func rollbackStagedSubvolumeSource(from, to fseffect.Location, dstIdentity string, stagedLoc fseffect.Location, originalIdentity string, cause error) error {
 	fromPath := filepath.Join(from.Root, from.Rel)
 	stagedPath := filepath.Join(stagedLoc.Root, stagedLoc.Rel)
 	if cur, err := fspath.EntryIdentity(fromPath); err == nil && fspath.SameEntryAcrossRestart(originalIdentity, cur) {
-		cleanupClonedDestination(dstRoot, to)
+		cleanupProvenDestination(to, dstIdentity)
 		return cause
 	}
 	stagedID, stagedIDErr := fspath.EntryIdentity(stagedPath)
 	if stagedIDErr == nil && fspath.SameEntryAcrossRestart(originalIdentity, stagedID) {
 		restoreErr := fseffect.RelocateGuarded(stagedLoc, from, stagedID)
 		if cur, err := fspath.EntryIdentity(fromPath); err == nil && fspath.SameEntryAcrossRestart(originalIdentity, cur) {
-			cleanupClonedDestination(dstRoot, to)
+			cleanupProvenDestination(to, dstIdentity)
 			return errors.Join(cause, restoreErr)
 		}
 		return fmt.Errorf("%w (%s): %w", ErrSubvolumeSourceLeftover, stagedPath, errors.Join(cause, restoreErr))
 	}
 	return fmt.Errorf("%w (%s): %w", ErrSubvolumeSourceLeftover, stagedPath, errors.Join(cause, stagedIDErr))
+}
+
+func removeVerifiedSubvolumeTree(srcRoot, dstRoot *os.Root, want copiedEntry, actualRel, dstRel string) error {
+	switch want.kind {
+	case os.ModeDir:
+		info, err := srcRoot.Lstat(actualRel)
+		if err != nil {
+			return err
+		}
+		got, err := snapshotEntry(actualRel, info, "")
+		if err != nil || got.kind != os.ModeDir || got.dev != want.dev || got.ino != want.ino {
+			return fseffect.ErrPostcondition
+		}
+		if info.Mode().Perm()&0o200 == 0 {
+			if err := srcRoot.Chmod(actualRel, info.Mode().Perm()|0o700); err != nil {
+				return err
+			}
+		}
+		dir, err := srcRoot.Open(actualRel)
+		if err != nil {
+			return err
+		}
+		names, readErr := dir.Readdirnames(-1)
+		if err := errors.Join(readErr, dir.Close()); err != nil {
+			return err
+		}
+		sort.Strings(names)
+		if len(names) != len(want.children) {
+			return fseffect.ErrPostcondition
+		}
+		for i, child := range want.children {
+			name := filepath.Base(child.rel)
+			if names[i] != name {
+				return fseffect.ErrPostcondition
+			}
+			if err := removeVerifiedSubvolumeTree(srcRoot, dstRoot, child, filepath.Join(actualRel, name), filepath.Join(dstRel, name)); err != nil {
+				return err
+			}
+		}
+		return srcRoot.Remove(actualRel)
+	case os.ModeSymlink:
+		info, err := srcRoot.Lstat(actualRel)
+		if err != nil {
+			return err
+		}
+		link, err := srcRoot.Readlink(actualRel)
+		if err != nil {
+			return err
+		}
+		got, err := snapshotEntry(actualRel, info, link)
+		if err != nil || got.kind != os.ModeSymlink || got.dev != want.dev || got.ino != want.ino || got.link != want.link {
+			return fseffect.ErrPostcondition
+		}
+		return srcRoot.Remove(actualRel)
+	case 0:
+		if beforeSubvolumeFileRemove != nil {
+			beforeSubvolumeFileRemove(actualRel)
+		}
+		srcFile, err := srcRoot.Open(actualRel)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = srcFile.Close() }()
+		info, err := srcFile.Stat()
+		if err != nil {
+			return err
+		}
+		got, err := snapshotEntry(actualRel, info, "")
+		if err != nil || !sameSnapshot(want, got, true) {
+			return fmt.Errorf("source file %s changed before removal: %w", actualRel, fseffect.ErrPostcondition)
+		}
+		dstFile, err := dstRoot.Open(dstRel)
+		if err != nil {
+			return err
+		}
+		equal, eqErr := readersEqual(srcFile, dstFile)
+		_ = dstFile.Close()
+		if eqErr != nil {
+			return eqErr
+		}
+		if !equal {
+			return fmt.Errorf("source file %s differs from destination copy: %w", actualRel, fseffect.ErrPostcondition)
+		}
+		if err := srcRoot.Remove(actualRel); err != nil {
+			return err
+		}
+		afterInfo, err := srcFile.Stat()
+		if err == nil {
+			afterSnap, snapErr := snapshotEntry(actualRel, afterInfo, "")
+			if snapErr != nil || !sameSnapshot(want, afterSnap, true) {
+				if _, seekErr := srcFile.Seek(0, io.SeekStart); seekErr == nil {
+					if out, openErr := srcRoot.OpenFile(actualRel, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm()); openErr == nil {
+						_, _ = io.Copy(out, srcFile)
+						_ = out.Close()
+					}
+				}
+				return fmt.Errorf("source file %s changed during removal: %w", actualRel, fseffect.ErrPostcondition)
+			}
+		}
+		return nil
+	default:
+		return fseffect.ErrPostcondition
+	}
+}
+
+func readersEqual(a, b io.Reader) (bool, error) {
+	bufA := make([]byte, 32*1024)
+	bufB := make([]byte, 32*1024)
+	for {
+		nA, errA := io.ReadFull(a, bufA)
+		nB, errB := io.ReadFull(b, bufB)
+		if nA != nB || !bytes.Equal(bufA[:nA], bufB[:nB]) {
+			return false, nil
+		}
+		if (errA == io.EOF || errA == io.ErrUnexpectedEOF) && (errB == io.EOF || errB == io.ErrUnexpectedEOF) {
+			return true, nil
+		}
+		if errA != nil && errA != io.EOF && errA != io.ErrUnexpectedEOF {
+			return false, errA
+		}
+		if errB != nil && errB != io.EOF && errB != io.ErrUnexpectedEOF {
+			return false, errB
+		}
+		if errA != nil || errB != nil {
+			return false, nil
+		}
+	}
 }
 
 func cloneSubvolumeEntry(srcRoot *os.Root, srcRel string, dstRoot *os.Root, dstRel string) (copiedEntry, error) {

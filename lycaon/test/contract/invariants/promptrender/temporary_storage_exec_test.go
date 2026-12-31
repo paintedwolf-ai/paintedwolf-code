@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
@@ -57,6 +58,24 @@ func TestTemporaryStorageClaimsExecute(t *testing.T) {
 	}
 	if !external || !python || !empty || !listed {
 		t.Fatalf("matrix claims miss a host state: external=%t python=%t empty-list=%t listed=%t", external, python, empty, listed)
+	}
+	// Every Portable Python program in the independent catalog must appear in
+	// the matrix claims before guest execution (so a dropped catalog program
+	// fails even when the optional bundled Python image is not staged).
+	catalogPrograms := toolcontract.PortablePythonPrograms(nil)
+	if len(catalogPrograms) == 0 {
+		t.Fatal("independent Portable Python catalog returned no programs")
+	}
+	observedPrograms := map[string]bool{}
+	for _, c := range claims {
+		for _, program := range c.ProgramList() {
+			observedPrograms[program] = true
+		}
+	}
+	for _, program := range catalogPrograms {
+		if !observedPrograms[program] {
+			t.Fatalf("catalog Portable Python program %q was never observed in matrix claims", program)
+		}
 	}
 	requireEmptyProgramListOmitted(t, stock)
 	f := programtest.New(t, programtest.Options{})
@@ -104,10 +123,24 @@ func TestTemporaryStorageClaimsExecute(t *testing.T) {
 				if !resp.CleanCompletion || resp.ExitCode != 0 {
 					t.Fatalf("%s did not run in the guest: exit=%d stderr=%q", program, resp.ExitCode, resp.Stderr)
 				}
+				if program == "markdown-it" && !strings.Contains(resp.Stdout, "<h1>Temporary</h1>") {
+					t.Fatalf("markdown-it stdout = %q, want rendered heading <h1>Temporary</h1>", resp.Stdout)
+				}
 				t.Logf("%s runs no caller code; executed in the guest bootstrap that sets the private folder", program)
 				continue
 			}
 			requireTemporary(t, program, resp, sessionTemp, false)
+		}
+	}
+	// Every Portable Python program in the independent catalog must be observed
+	// in the matrix claims and executed in the guest above.
+	catalogPrograms = toolcontract.PortablePythonPrograms(nil)
+	if len(catalogPrograms) == 0 {
+		t.Fatal("independent Portable Python catalog returned no programs")
+	}
+	for _, program := range catalogPrograms {
+		if !ran[program] {
+			t.Fatalf("catalog Portable Python program %q was never observed in matrix claims or executed", program)
 		}
 	}
 }

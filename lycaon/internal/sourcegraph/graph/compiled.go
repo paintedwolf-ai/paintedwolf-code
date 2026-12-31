@@ -1,122 +1,123 @@
 package graph
 
 import (
-	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 )
 
-// Called only for references crossing an import boundary.
-func (b binding) exported() bool {
-	d := b.doc
-	switch d.unit.file.Lang {
-	case "python":
-		// An assignment or another import can replace this binding before
-		// the importer reads it, even when the original definition is unique.
-		k := symbol{d.enclosing[b.index], b.name}
-		_, competing := d.imports[k]
-		_, wildcard := d.imports[symbol{k.scope, "*"}]
-		return !competing && !wildcard && !d.pyWrites[k] && len(d.masks[k]) == 0
+func (u *unit) reach(i int, name string) string {
+	switch u.file.Lang {
 	case "go":
-		r, _ := utf8.DecodeRuneInString(b.name)
-		return unicode.IsUpper(r) && d.unit.nodes[b.index].Kind != "method_declaration"
-	case "cairo":
-		if d.unit.recoveredPublic && strings.TrimSpace(d.unit.text[:d.unit.nodes[b.index].Start]) == "pub" {
-			return true
+		r, _ := utf8.DecodeRuneInString(name)
+		if !unicode.IsUpper(r) || u.nodes[i].Kind == "method_declaration" {
+			return ""
 		}
-		fallthrough
-	case "rust":
-		return strings.HasPrefix(strings.TrimSpace(d.unit.raw(b.index)), "pub ")
-	case "typescript", "javascript":
-		parent := d.unit.nodes[b.index].Parent
-		decl, isDefault := d.unit.webExportStatement(parent)
-		return decl == b.index && !isDefault
+	case "rust", "cairo":
+		if u.nodes[i].Kind == "macro_definition" {
+			return rustMacroReach(u, i, name)
+		}
+		return u.crateReach(i)
+	case "typescript", "tsx", "javascript":
+		if !webExported(u, i) {
+			return ""
+		}
 	}
-	return true
+	return publicReach
 }
 
-// Accept only exact, unqualified scalar signature matches. Deduced, default,
-// converted, template and variadic forms cannot prove a unique overload.
-func (d *document) literalOverload(options []binding, args []int) []binding {
-	if len(args) == 0 {
-		return options
+// finalizeExports settles what a module exports once all of its imports and
+// writes are known.
+func (d *document) finalizeExports() {
+	switch {
+	case d.unit.file.Lang == "python":
+		d.finalizePythonExports()
+	case has(webLanguages, d.unit.file.Lang):
+		finalizeWebExports(d)
 	}
-	var types []string
-	for _, i := range args {
-		if d.unit.nodes[i].Kind != "number_literal" {
-			return options
-		}
-		literal := d.unit.raw(i)
-		if _, err := strconv.ParseInt(literal, 10, 32); err == nil {
-			types = append(types, "int")
-			continue
-		}
-		if _, err := strconv.ParseFloat(literal, 64); err == nil && strings.Contains(literal, ".") {
-			types = append(types, "double")
-			continue
-		}
-		return options
-	}
-	var found []binding
-	for _, b := range options {
-		if b.doc.unit.ancestor(b.index, "template_declaration") >= 0 {
-			return options
-		}
-		declarator := b.doc.unit.field(b.index, "declarator")
-		if declarator < 0 {
-			return options
-		}
-		params := b.doc.unit.field(declarator, "parameters")
-		if params < 0 || strings.Contains(b.doc.unit.raw(params), "...") {
-			return options
-		}
-		slots := b.doc.unit.children(params)
-		if len(slots) != len(args) {
-			return options
-		}
-		exact := true
-		for pos, slot := range slots {
-			if b.doc.unit.nodes[slot].Kind != "parameter_declaration" {
-				return options
-			}
-			kind := b.doc.unit.field(slot, "type")
-			if kind < 0 || !has("int double", b.doc.unit.raw(kind)) {
-				return options
-			}
-			for child := b.doc.unit.first[slot]; child > 0; child = b.doc.unit.next[child] {
-				if child != kind && b.doc.unit.nodes[child].Kind != "identifier" {
-					return options
-				}
-			}
-			exact = exact && types[pos] == b.doc.unit.raw(kind)
-		}
-		if exact {
-			found = append(found, b)
-		}
-	}
-	if len(found) == 0 {
-		return options
-	}
-	return found
 }
 
-func (d *document) component(i int, b binding) {
+func (d *document) finalizePythonExports() {
+	for i, dec := range d.decls {
+		if i == 0 {
+			continue
+		}
+		k := symbol{d.scope[i], dec.name}
+		_, competing := d.links.imports[k]
+		_, wildcard := d.links.imports[symbol{k.scope, "*"}]
+		if competing || wildcard || d.pyWrites[k] || len(d.links.masks[k]) > 0 {
+			dec.reach = ""
+		}
+		d.decls[i] = dec
+	}
+	// A name that a module imports can be imported from it in turn.
+	for k, imp := range d.links.imports {
+		if k.scope != 0 || imp.name == "" || k.name == "*" {
+			continue
+		}
+		imp.invalid = imp.invalid || len(d.symbols[k]) > 0 || d.pyWrites[k] || len(d.links.masks[k]) > 0
+		d.links.forward(d.owner[imp.node], k.name, imp)
+	}
+}
+
+func (u *unit) cppLiteralParams(i int) ([]string, bool) {
+	if u.ancestor(i, "template_declaration") >= 0 {
+		return nil, false
+	}
+	declarator := u.field(i, "declarator")
+	if declarator < 0 {
+		return nil, false
+	}
+	params := u.field(declarator, "parameters")
+	if params < 0 || strings.Contains(u.raw(params), "...") {
+		return nil, false
+	}
+	slots := u.children(params)
+	types := make([]string, len(slots))
+	for pos, slot := range slots {
+		if u.nodes[slot].Kind != "parameter_declaration" {
+			return nil, false
+		}
+		kind := u.field(slot, "type")
+		if kind < 0 || !has("int double", u.raw(kind)) {
+			return nil, false
+		}
+		for child := u.first[slot]; child > 0; child = u.next[child] {
+			if child != kind && u.nodes[child].Kind != "identifier" {
+				return nil, false
+			}
+		}
+		types[pos] = strings.Clone(u.raw(kind))
+	}
+	return types, true
+}
+
+// circuit holds what a Circom document wires together: the components in each
+// scope and the input signals of each template.
+type circuit struct {
+	doc        *document
+	components map[symbol][]binding
+	signals    map[symbol][]int
+}
+
+func (c *circuit) component(i int, b binding) {
+	d := c.doc
 	parent := d.unit.nodes[i].Parent
 	if parent < 0 || d.unit.nodes[parent].Kind != "component_declaration_statement" || b.doc.unit.nodes[b.index].Kind != "template_definition" {
 		return
 	}
-	if d.components == nil {
-		d.components = map[symbol][]binding{}
+	if c.components == nil {
+		c.components = map[symbol][]binding{}
 	}
 	name := d.unit.name(d.unit.field(parent, "name"))
-	key := symbol{d.enclosing[i], name}
-	d.components[key] = append(d.components[key], b)
+	key := symbol{d.scope[i], name}
+	c.components[key] = append(c.components[key], b)
 }
 
-func (d *document) signal(i int) {
-	if d.signals == nil {
-		d.signals = map[symbol][]int{}
+func (c *circuit) signal(i int) {
+	d := c.doc
+	if c.signals == nil {
+		c.signals = map[symbol][]int{}
 	}
 	for j := d.unit.first[i]; j != 0; j = d.unit.next[j] {
 		if d.unit.nodes[j].Kind == "signal_visibility" && d.unit.raw(j) == "input" {
@@ -124,24 +125,25 @@ func (d *document) signal(i int) {
 			if name < 0 {
 				return
 			}
-			key := symbol{d.enclosing[i], d.unit.name(name)}
-			d.signals[key] = append(d.signals[key], name)
+			key := symbol{d.scope[i], d.unit.name(name)}
+			c.signals[key] = append(c.signals[key], name)
 		}
 	}
 }
 
-func (d *document) wire(i int) {
+func (c *circuit) wire(i int) {
+	d := c.doc
 	obj, field := d.unit.field(i, "object"), d.unit.field(i, "property")
 	if obj < 0 || field < 0 {
 		return
 	}
-	comps := d.components[symbol{d.enclosing[i], d.unit.name(obj)}]
+	comps := c.components[symbol{d.scope[i], d.unit.name(obj)}]
 	if len(comps) != 1 {
 		return
 	}
 	b := comps[0]
 	key := symbol{b.index, d.unit.name(field)}
-	signals := b.doc.signals[key]
+	signals := b.doc.circuit.signals[key]
 	if len(signals) == 1 {
 		d.link(field, b.doc, signals[0], key.name)
 	} else {

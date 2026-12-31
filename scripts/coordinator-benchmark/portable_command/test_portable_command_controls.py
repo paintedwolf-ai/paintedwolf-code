@@ -8,7 +8,7 @@ from unittest.mock import patch
 import focused_outcomes as oracle
 from portable_command.contracts import DIRECTORY, bytes_value, digest, load_suite
 from portable_command.grading import grade_case
-from portable_command.observe import _verified_source_binding, scan_sidecar_launches
+from portable_command.observe import _output_matches_digest, _verified_source_binding, scan_sidecar_launches
 from test_focused_outcomes import local_execute
 
 CASES = {c['id']: c for c in load_suite()['cases']}
@@ -369,3 +369,25 @@ class PortableCommandControls(unittest.TestCase):
             dict(good_pin, path='wrong.txt'), dict(good_pin, content_sha256='0' * 64), dict(good_pin, execution_id='unknown'),
         ):
             self.assertFalse(_verified_source_binding(case, [bad], execs, {'input.txt': good_sha})[0])
+
+    def test_output_matches_digest_handles_inline_blob_and_attachment_identities(self):
+        expected = digest(b'stdout payload\n')
+        attachment_id = digest(f'{expected}\x00stdout.txt'.encode('utf-8'))
+        self.assertTrue(_output_matches_digest({}, None))
+        self.assertTrue(_output_matches_digest({'inline_digest': expected}, expected))
+        self.assertTrue(_output_matches_digest({'blob_id': expected}, expected))
+        self.assertTrue(_output_matches_digest(
+            {'blob_id': attachment_id, 'blob_json': json.dumps({'Name': 'stdout.txt'})}, expected
+        ))
+        self.assertTrue(_output_matches_digest(
+            {'blob_id': attachment_id, 'blob_json': {'name': 'stdout.txt'}}, expected
+        ))
+        for label, row in (
+            ('wrong_attachment_leaf', {'blob_id': attachment_id, 'blob_json': json.dumps({'Name': 'other.txt'})}),
+            ('invalid_blob_json', {'blob_id': attachment_id, 'blob_json': '{not-json'}),
+            ('non_dict_blob_json', {'blob_id': attachment_id, 'blob_json': '["stdout.txt"]'}),
+            ('missing_leaf_name', {'blob_id': attachment_id, 'blob_json': '{}'}),
+            ('short_blob_id', {'blob_id': 'short', 'blob_json': json.dumps({'Name': 'stdout.txt'})}),
+        ):
+            with self.subTest(case=label):
+                self.assertFalse(_output_matches_digest(row, expected))

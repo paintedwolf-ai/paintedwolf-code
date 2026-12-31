@@ -62,11 +62,22 @@ func (st *promptLoopTurnState) clearCallObservations() {
 	st.coordinatorFrame.CloseoutObservations = nil
 }
 
+// takeDeliveredRequest returns the messages of the last answered request once.
+func (st *promptLoopTurnState) takeDeliveredRequest() []api.Message {
+	if st == nil {
+		return nil
+	}
+	messages := st.deliveredRequest
+	st.deliveredRequest = nil
+	return messages
+}
+
 // observeDeliveredMessages records the worker facts the delivered request carried.
 func (st *promptLoopTurnState) observeDeliveredMessages(ctx context.Context, messages []api.Message) {
 	if st == nil {
 		return
 	}
+	st.deliveredRequest = messages
 	st.coordinatorFrame.WorkerNotices = workercompletion.CurrentWorkerNotices(messages)
 	if st.observePrompt != nil && actionoutcome.CurrentLeaseID(ctx) != "" {
 		st.coordinatorFrame.ObservedWorkerResults = workercompletion.CompleteActionableResults(messages)

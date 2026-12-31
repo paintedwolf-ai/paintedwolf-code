@@ -15,7 +15,7 @@ import type {
   WorkflowSummary,
 } from "../../api/types.ts";
 import { copyPathMenuItems } from "../copy-path-menu-items.ts";
-import { copyTextToClipboard } from "../../utils/clipboard.ts";
+import { copyToClipboard } from "../../utils/clipboard.ts";
 import { absolutePathForBuffer } from "../../files/components/project-files-model.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { formatRelativeTime } from "../../time/time-copy.ts";
@@ -81,8 +81,8 @@ export function ProjectBlueprintsView(props: Props) {
     const root = roots.find((r) => r.is_primary) ?? roots[0];
     const abs = root ? absolutePathForBuffer(root.path, path) : null;
     return copyPathMenuItems({
-      copyAbsolute: abs ? () => void copyTextToClipboard(abs) : null,
-      copyRelative: () => void copyTextToClipboard(path),
+      copyAbsolute: abs ? () => void copyToClipboard(abs) : null,
+      copyRelative: () => void copyToClipboard(path),
       absoluteTestId: "project-blueprint-copy-path",
       relativeTestId: "project-blueprint-copy-relative-path",
     });

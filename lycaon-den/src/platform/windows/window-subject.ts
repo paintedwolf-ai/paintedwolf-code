@@ -6,6 +6,8 @@ export type WindowSubject =
       projectId: string;
       rootId: string;
       path: string;
+      worktreeId?: string;
+      branchId?: string;
       viewId: string;
     }
   | { kind: "context"; projectId: string; stageId: string; viewId: string };
@@ -28,12 +30,16 @@ export function windowSubject(): WindowSubject | null {
   if (kind === "session" && sessionId) return { kind, projectId, sessionId, viewId };
   const rootId = queryValue(query, "root_id");
   const path = query.get("path");
+  const worktreeId = queryValue(query, "worktree_id");
+  const branchId = queryValue(query, "branch_id");
   if (kind === "file" && rootId && path !== null && path.length > 0) {
     return {
       kind,
       projectId,
       rootId,
       path,
+      ...(worktreeId ? { worktreeId } : {}),
+      ...(branchId ? { branchId } : {}),
       viewId,
     };
   }

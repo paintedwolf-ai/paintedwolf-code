@@ -178,3 +178,78 @@ func TestConfigSetFieldDoesNotMutateOnValidationError(t *testing.T) {
 		t.Fatalf("cfg.Color mutated to %q after validation error, want %q", cfg.Color, "auto")
 	}
 }
+
+func TestRepeatedLongCommandFailureNotShownAsSuccess(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "llm-requests.jsonl")
+	t.Setenv("LYCAON_LLM_DEBUG", "1")
+	t.Setenv("LYCAON_LLM_DEBUG_FILE", logPath)
+	observability.CloseLLMDebug()
+	t.Cleanup(observability.CloseLLMDebug)
+
+	intPtr := func(v int) *int { return &v }
+	longFail := &hostcmd.Result{
+		Stages:   []hostcmd.StageResult{{Command: "make test", ExitCode: intPtr(7)}},
+		ExitCode: 7,
+		Tail:     strings.Repeat("failing output line\n", 40),
+		OK:       false,
+	}
+	longRaw, err := literaljson.Marshal(longFail)
+	testutil.FailErr(t, "marshal long failing result", err)
+
+	observability.LogLLMRequest("mock", "mock", "complete", []api.Message{
+		{ID: "u1", Role: api.MessageRoleUser, Content: "run"},
+		{ID: "a1", Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{
+			{ID: "c1", Name: "command", Args: map[string]any{"command": "make test"}},
+			{ID: "c2", Name: "command", Args: map[string]any{"command": "make test"}},
+		}},
+		{ID: "t1", Role: api.MessageRoleTool, Content: string(longRaw)},
+		{ID: "t2", Role: api.MessageRoleTool, Content: string(longRaw)},
+	}, nil, observability.LLMRequestTiming{}, observability.LLMUsageCapture{}, observability.LLMRequestDebug{
+		SessionID: "w", AgentType: "command-verifier", Iteration: 1,
+	}, nil, "")
+
+	f, err := os.Open(logPath)
+	testutil.FailErr(t, "open captured llm-requests.jsonl", err)
+	defer func() { _ = f.Close() }()
+	llmRecs, err := ReadJSONL[LLMRecord](f)
+	testutil.FailErr(t, "read captured llm-requests.jsonl", err)
+	secondStored := messageText(llmRecs[0].Messages[3].Content)
+	if !strings.Contains(secondStored, "identical to its first appearance") {
+		t.Fatalf("expected second identical long result to be stored as a reference, got %q", secondStored)
+	}
+
+	sessions := []SessionRecord{{SessionID: "w", AgentType: "command-verifier", Task: "verify"}}
+	problems := CollectProblems(BuildSessionTree(sessions, llmRecs), nil, nil)
+	var toolErrs []string
+	for _, p := range problems {
+		if p.Kind == ProblemToolError {
+			toolErrs = append(toolErrs, p.Summary)
+		}
+	}
+	if len(toolErrs) != 2 {
+		t.Fatalf("tool error problems = %v, want 2 (both original and repeated failure)", toolErrs)
+	}
+
+	events := BuildEventLog(sessions, llmRecs, nil)
+	var cmdEvents []Event
+	for _, ev := range events {
+		if ev.Kind == EventTool && ev.Tool == "command" {
+			cmdEvents = append(cmdEvents, ev)
+		}
+	}
+	if len(cmdEvents) != 2 {
+		t.Fatalf("command events = %+v, want 2", cmdEvents)
+	}
+	for i, ev := range cmdEvents {
+		if !ev.Err || !strings.Contains(ev.Summary, "exit 7") || strings.Contains(ev.Summary, "exit 0") {
+			t.Fatalf("command event %d = %+v, want Err=true with exit 7 (never exit 0)", i, ev)
+		}
+	}
+
+	// Even an unresolved capture-body reference must not fabricate exit 0.
+	summary, _ := toolSummary("command", json.RawMessage(`{"command":"make test"}`), secondStored)
+	if strings.Contains(summary, "exit 0") {
+		t.Fatalf("unresolved capture-body reference fabricated exit 0: %q", summary)
+	}
+}

@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/advisory"
+	"github.com/lycaon/lycaon/internal/ecosystem"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -170,7 +171,7 @@ func advisoryPackageKey(f api.SecurityFinding) string {
 		return ""
 	}
 	return strings.TrimSpace(adv.Package.Name) + "@" +
-		strings.TrimSpace(adv.Package.Version) + "#" + NormalizePackageEcosystem(adv.Package.Ecosystem)
+		strings.TrimSpace(adv.Package.Version) + "#" + ecosystem.Normalize(adv.Package.Ecosystem)
 }
 
 // advisoryMergeKey identifies one advisory in one package after merge; it is
@@ -208,8 +209,19 @@ func mergeSCAFindings(winner, other api.SecurityFinding) api.SecurityFinding {
 	} else {
 		out.Locations = uniqueLocations(winner.Locations, other.Locations)
 	}
+	if strings.TrimSpace(out.Properties.Lycaon.HintCode) == "" && other.Properties != nil && other.Properties.Lycaon != nil {
+		if code := strings.TrimSpace(other.Properties.Lycaon.HintCode); code != "" {
+			out.Properties.Lycaon.HintCode = code
+		}
+	}
 	if strings.TrimSpace(other.Message) != "" && len(strings.TrimSpace(winner.Message)) < len(strings.TrimSpace(other.Message)) {
 		out.Message = other.Message
+	}
+	if other.History != nil && !other.History.IntroducedAt.IsZero() {
+		if out.History == nil || out.History.IntroducedAt.IsZero() || other.History.IntroducedAt.Before(out.History.IntroducedAt) {
+			h := *other.History
+			out.History = &h
+		}
 	}
 	ensureSources(&out)
 	appendSource(&out, sourceLabel(other))

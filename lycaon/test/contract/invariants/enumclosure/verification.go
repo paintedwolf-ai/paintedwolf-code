@@ -42,7 +42,7 @@ var verificationVocabularyRule = invariants.Invariant{
 			used := referenced(r, declared, verificationDir)
 			for _, name := range sortedKeys(declared) {
 				if !used[name] {
-					r.ReportAt(declared[name].Pos(), name, "api.%s is never handled in %s; add it to the summary's vocabulary switches", name, verificationDir)
+					r.ReportAt(declared[name].Pos(), invariants.ID{Call: "check", Finding: "violation", Key: name}, "api.%s is never handled in %s; add it to the summary's vocabulary switches", name, verificationDir)
 				}
 			}
 		}

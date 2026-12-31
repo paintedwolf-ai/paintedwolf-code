@@ -43,7 +43,7 @@ func before(s workerworkspace.Service) { s.AfterWorkerWrite() }
 	result := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
 	invariantstest.Expect(t, result, invariantstest.Violates, 4)
 	const file = "internal/tools/other/bypass.go"
-	invariantstest.ExpectSite(t, result.Violations, file, 7, file+":reserve")
-	invariantstest.ExpectSite(t, result.Violations, file, 8, file+":AgentCommandLaunch")
-	invariantstest.ExpectSite(t, result.Violations, file, 9, file+":before")
+	invariantstest.ExpectSite(t, result.Violations, "lycaon/"+file, 7, 50, invariants.ID{Call: "check", Finding: "violation", Key: file + ":reserve"})
+	invariantstest.ExpectSite(t, result.Violations, "lycaon/"+file, 8, 34, invariants.ID{Call: "check", Finding: "violation", Key: file + ":AgentCommandLaunch"})
+	invariantstest.ExpectSite(t, result.Violations, "lycaon/"+file, 9, 44, invariants.ID{Call: "check", Finding: "violation", Key: file + ":before"})
 }

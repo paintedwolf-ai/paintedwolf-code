@@ -62,7 +62,7 @@ var Family = invariants.Family{Name: "refusalwrites", Invariants: []invariants.I
 			return needed[pkg.Types] && hasContainerParam(pkg.Types)
 		})
 		for _, write := range Scan(prog, reject, modulePrefix) {
-			r.ReportAt(write.Pos, write.Func, "%s changes a refusal %s", write.Func, write.Origin)
+			r.ReportAt(write.Pos, invariants.ID{Call: "check", Finding: "violation", Key: write.Func}, "%s changes a refusal %s", write.Func, write.Origin)
 		}
 	},
 }}}

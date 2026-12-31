@@ -33,12 +33,13 @@ const commandCancelCleanupTimeout = exec.TerminateGrace + exec.PipelineWaitDelay
 
 // RunOutcome carries an inline completion or a promoted process handle.
 type RunOutcome struct {
-	IsCheck          bool
-	SourceRevision   string
-	SourceRootDigest string
-	Finished         bool
-	Handle           string
-	Snapshot         bgprocess.Snapshot
+	IsCheck           bool
+	SourceRevision    string
+	SourceRootDigest  string
+	VerificationStart tools.VerificationStartSnapshot
+	Finished          bool
+	Handle            string
+	Snapshot          bgprocess.Snapshot
 	// Boundary records the confinement applied to this dispatch.
 	Boundary       confine.Boundary
 	NetworkPosture string
@@ -198,6 +199,7 @@ func runCommandForeground(
 	req.Launch.PrepareStage = tctx.ProcessStageDelivery(args, stages, toolName)
 	var drafts toolcontract.LaunchDrafts
 	var source commandSourceIdentity
+	var verifyStart tools.VerificationStartSnapshot
 	req.BeforeStart = func(ctx context.Context) (hostcmd.SourceIdentity, error) {
 		var err error
 		drafts, err = tools.SaveLaunchDrafts(ctx, tctx)
@@ -205,6 +207,7 @@ func runCommandForeground(
 			return hostcmd.SourceIdentity{}, err
 		}
 		source = captureVerificationSource(ctx, tctx)
+		verifyStart = captureVerificationStart(ctx, tctx)
 		return hostcmd.SourceIdentity{Revision: source.Revision, RootDigest: source.Root}, nil
 	}
 	index := watchIndex(tctx, confinement)
@@ -250,13 +253,14 @@ func runCommandForeground(
 	out := RunOutcome{
 		IsCheck:        tctx.Execution.VerificationCheck,
 		SourceRevision: source.Revision, SourceRootDigest: source.Root,
-		Finished: finished,
-		Handle:   handle,
-		Snapshot: snap,
-		Boundary: confine.BoundaryOf(confinement),
-		IO:       ioParams,
-		Cwd:      cwdDisplay,
-		Drafts:   drafts,
+		VerificationStart: verifyStart,
+		Finished:          finished,
+		Handle:            handle,
+		Snapshot:          snap,
+		Boundary:          confine.BoundaryOf(confinement),
+		IO:                ioParams,
+		Cwd:               cwdDisplay,
+		Drafts:            drafts,
 	}
 	if confinement != nil {
 		out.NetworkPosture = commandNetworkPosture(tctx, toolName, cmdKey)
@@ -531,12 +535,15 @@ func sessionAreaDisplay(tctx tools.ToolContext, dir string) string {
 	if canonical == "" {
 		return ""
 	}
-	areas := projectroot.SessionAreas{
+	display, _ := canonicalSessionAreas(tctx).DisplayAbs(canonical, "$")
+	return display
+}
+
+func canonicalSessionAreas(tctx tools.ToolContext) projectroot.SessionAreas {
+	return projectroot.SessionAreas{
 		Scratch: canonicalSessionDir(tctx.Host.SessionScratchDir),
 		Output:  canonicalSessionDir(tctx.Host.SessionOutputDir),
 	}
-	display, _ := areas.DisplayAbs(canonical, "$")
-	return display
 }
 
 func canonicalSessionDir(dir string) string {

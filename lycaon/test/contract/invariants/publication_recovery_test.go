@@ -185,7 +185,7 @@ func (r *ProgramRuntime) publishRetained(ctx context.Context) error {
 			res := invariants.Evaluate(invariantstest.Fixture(t, tc.files), r)
 			invariantstest.Expect(t, res, tc.want, tc.wantViolations)
 			if name == "seeded direct program execution" {
-				invariantstest.ExpectSite(t, res.Violations, "internal/tools/native/command/program_publication_recovery.go", 10, "ProgramRuntime.recoverProgramPublication")
+				invariantstest.ExpectSite(t, res.Violations, "lycaon/internal/tools/native/command/program_publication_recovery.go", 10, 12, invariants.ID{Call: "check", Finding: "violation", Key: "ProgramRuntime.recoverProgramPublication"})
 			}
 			if tc.wantSubstring != "" && (len(res.Violations) == 0 || !strings.Contains(res.Violations[0].Message, tc.wantSubstring)) {
 				t.Fatalf("expected violation mentioning %q, got %v", tc.wantSubstring, res.Violations)

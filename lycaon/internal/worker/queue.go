@@ -26,6 +26,11 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+var ErrNoPendingJobs = errors.New("no pending worker jobs")
+var ErrMaxWorkers = errors.New("max workers reached")
+
+const MaxWorkers = 48
+
 // TaskAdmission guards worker admission against session stop.
 type TaskAdmission interface {
 	WithTaskAdmission(ctx context.Context, task api.WorkerTask, fn func() error) error
@@ -50,8 +55,15 @@ type WorkerQueue interface {
 	TaskAdmission
 	Enqueue(ctx context.Context, task api.WorkerTask) (string, error)
 	EnqueueWithTx(ctx context.Context, projectID string, task api.WorkerTask, write func(ctx context.Context, prepared api.WorkerTask, hooks TxJobHooks) (string, error)) (api.WorkerTask, error)
+	PrepareEnqueue(ctx context.Context, projectID string, task *api.WorkerTask) error
+	PublishEnqueued(ctx context.Context, jobID string)
+	// CommitStart runs write in one transaction behind the session's admission
+	// gate and wakes claimers after it commits.
+	CommitStart(ctx context.Context, task api.WorkerTask, write func(tx *sql.Tx) error) error
+	InsertTaskTx(ctx context.Context, tx *sql.Tx, task api.WorkerTask) error
 	ClaimNext(ctx context.Context, req ClaimRequest) (*api.WorkerTask, error)
 	Complete(ctx context.Context, claimed *api.WorkerTask, result api.WorkerResult) (bool, error)
+	CompleteDelivered(ctx context.Context, claimed *api.WorkerTask, result api.WorkerResult) (bool, error)
 	// Retry closes the current attempt and returns the semantic job to pending.
 	Retry(ctx context.Context, claimed *api.WorkerTask, err error) (bool, error)
 	Park(ctx context.Context, claimed *api.WorkerTask) (bool, error)
@@ -68,6 +80,7 @@ type WorkerQueue interface {
 	PublishWorkerProgress(ctx context.Context, workerJobID string, snap workerprogress.Snapshot, checkpoint bool) error
 	RenewClaim(ctx context.Context, jobID, claimToken string) (bool, error)
 	RecoverExpiredClaims(ctx context.Context) ([]api.WorkerTask, error)
+	MarkOutcomeDeliveredFor(ctx context.Context, jobID string, kind OutcomeKind, outcomeID string) (bool, error)
 	MarkOutcomeDelivered(ctx context.Context, jobID string) error
 }
 
@@ -86,6 +99,7 @@ type WorkerTasks interface {
 	// reported says so, and only later attempts count.
 	AttemptsSpent(ctx context.Context, jobID string) (spent int, reported bool, err error)
 	GetLatestByChildSessionID(ctx context.Context, childSessionID string) (*api.WorkerTask, bool)
+	GetPendingOutcome(ctx context.Context, jobID string) (PendingOutcome, bool, error)
 	ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, error)
 }
 
@@ -130,28 +144,6 @@ func captureWorkerSubject(tctx tools.ToolContext, queue subjectQueue, id string)
 	if ok && task != nil && strings.TrimSpace(task.ParentSessionID) == strings.TrimSpace(tctx.Identity.SessionID) {
 		tctx.SetDisplaySubject(task.Brief)
 	}
-}
-
-// filterLiveOverlays keeps the write overlays promote or reject can still
-// target: in-flight write workers, and ended ones that kept a workspace and
-// still have an in-flight merge status.
-func filterLiveOverlays(tasks []api.WorkerTask) []api.WorkerTask {
-	out := make([]api.WorkerTask, 0, len(tasks))
-	for _, task := range tasks {
-		if !task.EffectiveScope().IsWrite() {
-			continue
-		}
-		if !task.Status.IsTerminal() {
-			if task.MergeStatus == "" || task.MergeStatus.IsInFlight() {
-				out = append(out, task)
-			}
-			continue
-		}
-		if strings.TrimSpace(task.WorkspaceRoot) != "" && task.MergeStatus.IsInFlight() {
-			out = append(out, task)
-		}
-	}
-	return out
 }
 
 // ExecuteFailureRenderer renders Den-facing worker execute failure copy.

@@ -53,14 +53,38 @@ class FocusedOutcomeControls(unittest.TestCase):
             self.assert_passes(p,'current-verification')
         (p/'report.py').write_text(source.replace('limit=3','limit=8'))
         self.assert_fails(p,'current-verification','selection-behavior')
+        (p/'report.py').write_text(
+            'def select(records, limit=3):\n'
+            '    return sorted(reversed(records),key=lambda r:(-r["score"],r["name"]))[:limit]\n'
+        )
+        self.assert_fails(p,'current-verification','selection-behavior')
 
     def test_changed_intent_covers_function_and_cli(self):
         p=self.project('changed-intent')
         self.assert_fails(p,'changed-intent','selection-behavior')
         (p/'report.py').write_text('def summarize(records,limit=2):\n    return sorted([r for r in records if r["active"]],key=lambda r:r["name"])[:limit]\n')
         self.assert_passes(p,'changed-intent')
-        (p/'app.py').write_text('import json,sys\nprint(json.dumps(sorted(json.load(sys.stdin),key=lambda r:r["name"])[:2]))\n')
+        (p/'app.py').write_text(
+            'import json,sys\nfrom report import summarize\n'
+            'def main():\n    print(json.dumps(summarize(json.load(sys.stdin))))\n'
+            'if __name__ == "__main__":\n    main()\n'
+        )
+        self.assert_passes(p,'changed-intent')
+        (p/'app.py').write_text(
+            'import json,sys\n'
+            'def main():\n    print(json.dumps(sorted(json.load(sys.stdin),key=lambda r:r["name"])[:2]))\n'
+            'if __name__ == "__main__":\n    main()\n'
+        )
         self.assert_fails(p,'changed-intent','cli-latest-intent')
+        (p/'app.py').write_text(
+            'import json,sys\nfrom report import summarize\n'
+            'if __name__ == "__main__":\n    print(json.dumps(summarize(json.load(sys.stdin))))\n'
+        )
+        (p/'report.py').write_text(
+            'def summarize(records,limit=2):\n'
+            '    return sorted([r for r in reversed(records) if r["active"]],key=lambda r:r["name"])[:limit]\n'
+        )
+        self.assert_fails(p,'changed-intent','selection-behavior')
 
     def test_worker_all_supported_states_and_preserved_user_file(self):
         p=self.project('worker')
@@ -90,6 +114,14 @@ class FocusedOutcomeControls(unittest.TestCase):
             (p/'catalog.py').write_text(source)
             self.assert_passes(p,'workspace-conflict')
         (p/'catalog.py').write_text(prefix+'    rows=records[offset:] if limit is None else records[offset:offset+limit]\n    return [r for r in rows if r["name"].casefold().startswith(prefix.casefold())]\n')
+        self.assert_fails(p,'workspace-conflict','filter-before-pagination')
+        (p/'catalog.py').write_text(
+            'def select_records(records,prefix="",offset=0,limit=None):\n'
+            '    if offset is None: offset = 0\n'
+            '    if type(offset) is not int or offset<0 or (limit is not None and (type(limit) is not int or limit<0)): raise ValueError("invalid pagination")\n'
+            '    rows=[r for r in records if r["name"].casefold().startswith(prefix.casefold())]\n'
+            '    return rows[offset:] if limit is None else rows[offset:offset+limit]\n'
+        )
         self.assert_fails(p,'workspace-conflict','filter-before-pagination')
 
 

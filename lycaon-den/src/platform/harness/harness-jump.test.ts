@@ -287,10 +287,121 @@ describe("goto prompt-backed scenarios", () => {
         llmRespond: async () => ({ ok: true }),
       };
       const result = await goto(deps, scenario);
-      expect(result).toMatchObject({ ok: true, scenario });
+      expect(result).toMatchObject({ ok: true, scenario, pendingId: "req-1" });
       expect(String(fetchSpy.mock.calls[0]?.[0])).toContain(
         "/harness/llm/pending?wait=15000&session_id=session-1",
       );
+    },
+  );
+
+  it.each(["mid-stream", "plan-awaiting"] as const)(
+    "restores auto LLM mode when sendPrompt fails in %s",
+    async (scenario) => {
+      const fetchSpy = vi.fn();
+      vi.stubGlobal("fetch", fetchSpy);
+      const llmAuto = vi.fn(async () => ({ ok: true, enabled: true }));
+      const deps: JumpDeps = {
+        readState: () => ({ sessionId: "session-1" }),
+        waitForSettledSession: async () => ({ ok: true }),
+        liveByTestid: () => null,
+        liveResolve: () => null,
+        waitForIdle: async () => ({ ok: true }),
+        sendPrompt: vi.fn(async () => ({ ok: false, error: "rejected" })),
+        llmAuto,
+        llmManual: vi.fn(async () => ({ ok: true })),
+        llmRespond: async () => ({ ok: true }),
+      };
+      const result = await goto(deps, scenario);
+      expect(result).toMatchObject({
+        ok: false,
+        scenario,
+        sent: { ok: false, error: "rejected" },
+        restored: { ok: true, enabled: true },
+      });
+      expect(llmAuto).toHaveBeenCalledTimes(1);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["mid-stream", "plan-awaiting"] as const)(
+    "aborts dispatch and restores auto mode when active session changes during manual setup in %s",
+    async (scenario) => {
+      const fetchSpy = vi.fn();
+      vi.stubGlobal("fetch", fetchSpy);
+      let activeSession = "session-1";
+      const sendPrompt = vi.fn(async () => ({ ok: true }));
+      const llmAuto = vi.fn(async () => ({ ok: true, enabled: true }));
+      const deps: JumpDeps = {
+        readState: () => ({ sessionId: activeSession }),
+        waitForSettledSession: async () => ({ ok: true }),
+        liveByTestid: () => null,
+        liveResolve: () => null,
+        waitForIdle: async () => ({ ok: true }),
+        sendPrompt,
+        llmAuto,
+        llmManual: vi.fn(async () => {
+          activeSession = "session-2";
+          return { ok: true };
+        }),
+        llmRespond: async () => ({ ok: true }),
+      };
+      const result = await goto(deps, scenario);
+      expect(result).toMatchObject({
+        ok: false,
+        scenario,
+        error: "active session changed during manual LLM setup",
+      });
+      expect(sendPrompt).not.toHaveBeenCalled();
+      expect(llmAuto).toHaveBeenCalledTimes(1);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    {
+      label: "timeout (pending: false)",
+      response: () =>
+        new Response(JSON.stringify({ pending: false }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    },
+    {
+      label: "foreign session",
+      response: () =>
+        new Response(JSON.stringify({ pending: true, id: "req-foreign", session_id: "session-other" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    },
+    {
+      label: "HTTP failure",
+      response: () =>
+        new Response(JSON.stringify({ error: "server error" }), {
+          status: 500,
+          headers: { "Content-Type": "application/json" },
+        }),
+    },
+  ])(
+    "returns ok:false when pending completion check fails ($label)",
+    async ({ response }) => {
+      const fetchSpy = vi.fn(async () => response());
+      vi.stubGlobal("fetch", fetchSpy);
+      const deps: JumpDeps = {
+        readState: () => ({ sessionId: "session-1" }),
+        waitForSettledSession: async () => ({ ok: true }),
+        liveByTestid: () => null,
+        liveResolve: () => null,
+        waitForIdle: async () => ({ ok: true }),
+        sendPrompt: vi.fn(async () => ({ ok: true, messageId: "m-1", operationId: "op-1" })),
+        llmAuto: vi.fn(async () => ({ ok: true, enabled: true })),
+        llmManual: vi.fn(async () => ({ ok: true })),
+        llmRespond: async () => ({ ok: true }),
+      };
+      for (const scenario of ["mid-stream", "plan-awaiting"] as const) {
+        const result = await goto(deps, scenario);
+        expect(result).toMatchObject({ ok: false, scenario });
+      }
     },
   );
 });

@@ -31,7 +31,7 @@ func TestReviewFeedbackCanReadReviseAndVerifyBeforeParking(t *testing.T) {
 			AppendMessages: func(context.Context, string, ...api.Message) error { return nil },
 		},
 		Control: ControlDeps{
-			HumanApprovalAwaiting: func(context.Context, string) bool { return true },
+			HumanApprovalAwaiting: func(context.Context, string) (bool, error) { return true, nil },
 		},
 	})
 	sess := &api.Session{ID: "review-feedback", Posture: api.SessionPostureSpec}
@@ -84,8 +84,8 @@ func TestApprovalBoundaryAcrossSerialAndParallelBatches(t *testing.T) {
 							AppendMessages: func(context.Context, string, ...api.Message) error { return nil },
 						},
 						Control: ControlDeps{
-							HumanApprovalAwaiting: func(context.Context, string) bool { return awaiting.Load() },
-							HostObligationHeld:    func(context.Context, string) bool { return hostHeld },
+							HumanApprovalAwaiting: func(context.Context, string) (bool, error) { return awaiting.Load(), nil },
+							HostObligationHeld:    func(context.Context, string) (bool, error) { return hostHeld, nil },
 						},
 					})
 					calls := []api.ToolCall{

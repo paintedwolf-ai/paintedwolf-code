@@ -229,7 +229,7 @@ func restoreAbsentVersion(
 ) (string, error) {
 	path := resolved.DisplayPath
 	var before *string
-	st, err := loadAgentSourceText(ctx, "restore_version", tctx, resolved)
+	st, _, err := loadAgentSourceText(ctx, "restore_version", tctx, resolved)
 	if err == nil {
 		beforeText := st.Content
 		before = &beforeText
@@ -265,7 +265,7 @@ func (t *RestoreVersionTool) restoreContent(
 	path := resolved.DisplayPath
 	return retryEditorOperation(ctx, path, func() (string, error) {
 		var before *string
-		st, err := loadAgentSourceText(ctx, "restore_version", tctx, resolved)
+		st, _, err := loadAgentSourceText(ctx, "restore_version", tctx, resolved)
 		if err == nil {
 			beforeText := st.Content
 			before = &beforeText

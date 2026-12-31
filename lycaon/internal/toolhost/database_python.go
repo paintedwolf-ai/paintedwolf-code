@@ -5,11 +5,13 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourceparse"
@@ -93,6 +95,13 @@ func grantDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolConte
 		return workspace.Unreadable(err)
 	}
 	grant.Budget = budget
+	writes := recordrelations.WriteContextForegroundPython
+	if commandprogram.InBackgroundJob(ctx) {
+		writes = recordrelations.WriteContextBackgroundJob
+	}
+	grant.OperationID = execution
+	grant.RecordRequests = tc.Host.RecordRequests.In(writes)
+	grant.ToolCallID = tc.Identity.ToolCallID
 	grant.Broker, err = databaseBroker(ctx, tc, b, sourcecatalog.Process(), budget.Memory, f, sourceparse.New(), budget, execution, false)
 	return err
 }

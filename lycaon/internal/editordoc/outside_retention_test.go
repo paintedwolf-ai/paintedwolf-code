@@ -3,9 +3,13 @@
 package editordoc
 
 import (
+	"context"
+	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"github.com/google/uuid"
@@ -108,5 +112,96 @@ func TestOutsideSaveRejectsAReplacementParent(t *testing.T) {
 	testutil.FailErr(t, "read retained draft", err)
 	if !remaining.Dirty || remaining.Draft != "unsaved" {
 		t.Fatalf("refused save lost the draft: %+v", remaining)
+	}
+}
+
+type countingTxHandle struct {
+	db.Handle
+	txCount *atomic.Int64
+}
+
+func (h countingTxHandle) BeginTx(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, error) {
+	h.txCount.Add(1)
+	return h.Handle.BeginTx(ctx, opts)
+}
+
+func TestClosingLastOutsideTabReleasesInSeparateTransactions(t *testing.T) {
+	f := newExternalFixture(t, nil)
+	ctx := t.Context()
+	folder, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve fixture folder", err)
+	name := filepath.Join(folder, "outside.txt")
+	testutil.FailErr(t, "write outside file", os.WriteFile(name, []byte("live text"), 0o600))
+	rel, ok := projectroot.OutsideRel(name)
+	if !ok {
+		t.Fatal("fixture lacks an outside address")
+	}
+	rootID, err := db.New(f.store.db).GetProjectOutsideRootID(ctx, f.project.ID)
+	testutil.FailErr(t, "resolve outside namespace", err)
+	f.project.Outside = project.Root{ID: rootID, Path: projectroot.OutsidePath, Kind: project.RootKindOutside}
+	p := project.WithOutside(f.project)
+
+	const client = "window:one"
+	doc, err := f.service.Open(ctx, p, rel, rootID, "", client, nil)
+	testutil.FailErr(t, "open outside tab", err)
+
+	// Seed 300 unreferenced outside files (> outsideFileReleaseBatch=256) so
+	// batched release requires multiple separate transactions.
+	const now = "2026-12-06T00:00:00Z"
+	_, err = f.store.db.ExecContext(ctx, `
+		INSERT OR IGNORE INTO source_directories (id, project_id, root_id, parent_id, name, present, ordinal, observed_ts)
+		VALUES ('extra-outside-dir', ?, ?, NULL, 'extra-outside-dir', 1, 0, ?)`, p.ID, rootID, now)
+	testutil.FailErr(t, "insert outside dir", err)
+	seedTx, err := f.store.db.BeginTx(ctx, nil)
+	testutil.FailErr(t, "begin seed tx", err)
+	defer func() { _ = seedTx.Rollback() }()
+	_, err = seedTx.ExecContext(ctx, `
+		INSERT INTO source_operations (id, project_id, origin, cause, session_id, capture_quality, started_ts, committed_ts)
+		VALUES ('extra-op', ?, 'agent', 'seed', '', 'exact', ?, ?)`, p.ID, now, now)
+	testutil.FailErr(t, "insert source operation", err)
+	for i := range 300 {
+		fid := fmt.Sprintf("extra-file-%04d", i)
+		vid := fmt.Sprintf("extra-ver-%04d", i)
+		eid := fmt.Sprintf("extra-eff-%04d", i)
+		fname := fmt.Sprintf("extra-%04d.txt", i)
+		_, err := seedTx.ExecContext(ctx, `INSERT INTO source_files (id, project_id, entry_kind, created_ts) VALUES (?, ?, 'file', ?)`, fid, p.ID, now)
+		testutil.FailErr(t, "insert source file", err)
+		_, err = seedTx.ExecContext(ctx, `
+			INSERT INTO source_versions (id, file_id, project_id, operation_id, root_id, path, state, content_sha256, byte_size, capture_state, capture_quality, created_ts, seq)
+			VALUES (?, ?, ?, 'extra-op', ?, ?, 'content', ?, 4, 'metadata_only', 'exact', ?, ?)`,
+			vid, fid, p.ID, rootID, fname, fmt.Sprintf("%064x", i+1), now, i+1000)
+		testutil.FailErr(t, "insert source version", err)
+		_, err = seedTx.ExecContext(ctx, `
+			INSERT INTO source_effects (id, project_id, operation_id, file_id, after_version_id, root_id, path, op, entry_kind, ordinal, created_ts)
+			VALUES (?, ?, 'extra-op', ?, ?, ?, ?, 'create', 'file', ?, ?)`,
+			eid, p.ID, fid, vid, rootID, fname, i+1, now)
+		testutil.FailErr(t, "insert source effect", err)
+		_, err = seedTx.ExecContext(ctx, `
+			INSERT INTO source_head_entries (project_id, branch_id, file_id, version_id, root_id, directory_id, name, state, content_sha256, ordinal, observed_ts)
+			VALUES (?, '', ?, ?, ?, 'extra-outside-dir', ?, 'content', ?, ?, ?)`,
+			p.ID, fid, vid, rootID, fname, fmt.Sprintf("%064x", i+1), i+1, now)
+		testutil.FailErr(t, "insert source head entry", err)
+	}
+	testutil.FailErr(t, "commit seed tx", seedTx.Commit())
+
+	var txCount atomic.Int64
+	origDB := f.store.db
+	f.store.db = countingTxHandle{Handle: origDB, txCount: &txCount}
+	t.Cleanup(func() { f.store.db = origDB })
+
+	testutil.FailErr(t, "leave last tab", f.service.Leave(ctx, doc.ID, p.ID, client, ""))
+	beforeRelease := txCount.Load()
+	testutil.FailErr(t, "release last tab", f.service.ReplaceRetention(ctx, p.ID, client, nil, nil, nil))
+	releaseTxs := txCount.Load() - beforeRelease
+
+	// Expect: ReplaceRetention tx + evictReadDocument delete tx + >= 2 batched outside release txs.
+	if releaseTxs < 4 {
+		t.Fatalf("closing last outside tab used %d transactions for 301 outside files, want >= 4 (batched separate transactions)", releaseTxs)
+	}
+	var remainingOutside int
+	err = origDB.QueryRowContext(ctx, `SELECT count(*) FROM source_head_entries h JOIN project_roots r ON r.id = h.root_id WHERE h.project_id = ? AND r.kind = 'outside'`, p.ID).Scan(&remainingOutside)
+	testutil.FailErr(t, "count remaining outside files", err)
+	if remainingOutside != 0 {
+		t.Fatalf("remaining outside head entries = %d, want 0", remainingOutside)
 	}
 }

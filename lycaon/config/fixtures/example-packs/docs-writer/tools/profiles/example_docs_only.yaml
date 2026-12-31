@@ -1,8 +1,9 @@
-# The enforced bound. The agent's tools[] below is what the model is OFFERED;
-# this profile is what the host will actually let through. If they disagree, the
-# profile wins — so keep the offered list a subset of the granted one.
+# The enforced bound. Agents select this profile via tool_profile:; the host
+# enforces its command_effects, allowed tools, and deny_tools on every call.
+# No write_scope is configured here, so prose-only file selection stays in the
+# agent prompt while the host blocks shell execution and denied tools.
 id: example_docs_only
-description: Docs writer — reads the tree and writes prose with native commands; runs no programs
+description: Docs writer — reads and edits project files with native commands; runs no programs
 command_effects: [read_only, mutation]
 tools:
   command: sticky

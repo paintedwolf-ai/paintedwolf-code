@@ -8,6 +8,7 @@ import { findSettingDefinition } from "../../settings/settings-registry.ts";
 import { requestSettingReveal } from "../../settings/settings-reveal.ts";
 import { type OpenWorkerOptions } from "../../chat/worker/workers-model.ts";
 import { revealChicklet } from "../../chat/transcript/presentation/transcript-reveal.ts";
+import { transcriptViewportForSession } from "../../chat/stream/transcript-viewport.tsx";
 import { clientNoticeError } from "../../notices/client-notices.ts";
 import { sessionScope } from "../../notices/notice-scope.ts";
 import { type SearchNavTarget } from "../../search/search-hit-nav.ts";
@@ -115,12 +116,12 @@ export function createShellSearchNavigation({ shell, recents, closeSearch, close
     }
   };
 
-  const navigateFromSearch = async (target: SearchNavTarget) => {
+  const navigateFromSearch = async (target: SearchNavTarget): Promise<boolean> => {
     const visit = ++navigationVisit;
     closeSearch();
     if (!target.sessionId) {
       openProject(target.projectId);
-      return;
+      return true;
     }
     const kind = stageSwitchKind(shell, target.projectId);
     shell.beginStageSwitch({
@@ -144,7 +145,7 @@ export function createShellSearchNavigation({ shell, recents, closeSearch, close
           { kind, stageSwitchDone: true },
         ));
     const revealSessionId = target.sessionId;
-    if (resumed === false || !isVisitCurrent(visit, target.projectId, revealSessionId)) return;
+    if (resumed === false || !isVisitCurrent(visit, target.projectId, revealSessionId)) return false;
     if (target.openWorklog) openWorklog();
     const reveal = target.reveal;
     if (reveal && revealSessionId) {
@@ -158,6 +159,7 @@ export function createShellSearchNavigation({ shell, recents, closeSearch, close
         );
       });
     }
+    return true;
   };
 
   const revealFromSearch = (
@@ -173,7 +175,7 @@ export function createShellSearchNavigation({ shell, recents, closeSearch, close
       return;
     }
     void revealChicklet(
-      () => document.querySelector<HTMLElement>(".den-chat-stream"),
+      () => transcriptViewportForSession(sessionId)?.stream() ?? null,
       { sessionId, anchor: reveal },
       { timeoutMs: 6000, isCurrent: stillCurrent },
     ).then(

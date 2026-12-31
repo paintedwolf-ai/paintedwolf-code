@@ -48,7 +48,7 @@ func approvalGrantCategoriesAreRegistered(r *invariants.Run) {
 	wireValues := stringEnumValues(r, "pkg/api", "ApprovalGrantCategory")
 	for _, value := range sortedKeys(wireValues) {
 		if _, ok := declaredValues[value]; !ok {
-			r.ReportAt(wireValues[value].Pos(), wireValues[value].Name(), "pkg/api.%s (%q) has no matching ApprovalGrantCategory declaration in internal/hitl", wireValues[value].Name(), value)
+			r.ReportAt(wireValues[value].Pos(), invariants.ID{Call: "check", Finding: "violation", Key: wireValues[value].Name()}, "pkg/api.%s (%q) has no matching ApprovalGrantCategory declaration in internal/hitl", wireValues[value].Name(), value)
 		}
 	}
 }
@@ -76,16 +76,16 @@ func compareConstRegistrationBothWays(r *invariants.Run, pkgDir, registryName st
 	for _, id := range registered {
 		name := id.Name
 		if seen[name] {
-			r.ReportAt(id.Pos(), name, "%s.%s lists %s more than once", pkgDir, registryName, name)
+			r.ReportAt(id.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: name}, "%s.%s lists %s more than once", pkgDir, registryName, name)
 		}
 		seen[name] = true
 		if declared[name] == nil {
-			r.ReportAt(id.Pos(), name, "%s.%s lists %s, which is not a declared constant", pkgDir, registryName, name)
+			r.ReportAt(id.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: name}, "%s.%s lists %s, which is not a declared constant", pkgDir, registryName, name)
 		}
 	}
 	for _, name := range sortedKeys(declared) {
 		if !seen[name] {
-			r.ReportAt(declared[name].Pos(), name, "%s.%s is declared but missing from %s", pkgDir, name, registryName)
+			r.ReportAt(declared[name].Pos(), invariants.ID{Call: "check", Finding: "violation", Key: name}, "%s.%s is declared but missing from %s", pkgDir, name, registryName)
 		}
 	}
 }
@@ -105,7 +105,7 @@ func fieldIdentsInSlice(r *invariants.Run, node ast.Node, fieldName string) []*a
 		for _, elt := range lit.Elts {
 			item, ok := elt.(*ast.CompositeLit)
 			if !ok {
-				r.ReportAt(elt.Pos(), fieldName, "expected a registry literal with %s", fieldName)
+				r.ReportAt(elt.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: fieldName}, "expected a registry literal with %s", fieldName)
 				continue
 			}
 			start := len(out)
@@ -126,7 +126,7 @@ func fieldIdentsInSlice(r *invariants.Run, node ast.Node, fieldName string) []*a
 				}
 			}
 			if len(out) == start {
-				r.ReportAt(item.Pos(), fieldName, "expected a named constant for %s", fieldName)
+				r.ReportAt(item.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: fieldName}, "expected a named constant for %s", fieldName)
 			}
 		}
 		return false

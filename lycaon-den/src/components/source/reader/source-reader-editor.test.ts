@@ -7,7 +7,7 @@ import { readerGap, type ReaderSlot, MAIN_SECTION } from "./source-reader-docume
 import { editorDisplayPrefs } from "../editor/editor-display-prefs.ts";
 import { clearEditorViewportPool } from "../editor/editor-viewport-pool.ts";
 
-vi.mock("../../../utils/clipboard.ts", () => ({ copyTextToClipboard: vi.fn() }));
+vi.mock("../../../utils/clipboard.ts", () => ({ writeClipboardText: vi.fn() }));
 const cleanup: (() => void)[] = [];
 afterEach(() => { for (const close of cleanup.splice(0)) close(); clearEditorViewportPool(); });
 const row = (index: number, text = "source line\n"): ReaderSlot => ({ index, end: index + 1, text, kind: "equal", before_line: index + 1, after_line: index + 1, changed: [] });

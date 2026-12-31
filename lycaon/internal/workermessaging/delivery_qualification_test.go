@@ -290,7 +290,7 @@ func TestFindingsAndMessagesStreamsNeverStarveOrCrossAcknowledge(t *testing.T) {
 	}
 
 	// Commit turn 1: findings and messages advance to page 2 while RoundFrame retains the brief.
-	testutil.FailErr(t, "commit turn 1", eng.CommitTurnContext(t.Context(), sess.ID, "resp-1"))
+	testutil.FailErr(t, "commit turn 1", eng.CommitTurnContext(t.Context(), sess.ID, "resp-1", nil))
 	if findings.committed != 1 {
 		t.Fatalf("findings committed = %d, want 1", findings.committed)
 	}
@@ -299,7 +299,7 @@ func TestFindingsAndMessagesStreamsNeverStarveOrCrossAcknowledge(t *testing.T) {
 	msgs2, err := eng.BuildCompletionMessages(t.Context(), sess, []api.Message{{Role: api.MessageRoleUser, Content: "continue"}}, nil)
 	testutil.FailErr(t, "assemble turn 2", err)
 	assertWorkerStreamParts(t, msgs2, "finding-page-two", "instruction-token-65", "Fix parser alpha")
-	testutil.FailErr(t, "commit turn 2", eng.CommitTurnContext(t.Context(), sess.ID, "resp-2"))
+	testutil.FailErr(t, "commit turn 2", eng.CommitTurnContext(t.Context(), sess.ID, "resp-2", nil))
 	if findings.committed != 2 {
 		t.Fatalf("findings committed = %d, want 2", findings.committed)
 	}

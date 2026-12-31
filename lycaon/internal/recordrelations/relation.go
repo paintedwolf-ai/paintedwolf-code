@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/policycode"
 )
@@ -18,6 +19,7 @@ type statementScopeKey struct{}
 type StatementScope struct {
 	mu      sync.Mutex
 	closed  bool
+	started time.Time
 	onClose []func()
 }
 
@@ -61,7 +63,7 @@ func WithStatementScope(ctx context.Context) context.Context {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return context.WithValue(ctx, statementScopeKey{}, &StatementScope{})
+	return context.WithValue(ctx, statementScopeKey{}, &StatementScope{started: time.Now()})
 }
 
 // StatementScopeFrom returns the active StatementScope, or nil outside a statement.
@@ -73,14 +75,24 @@ func StatementScopeFrom(ctx context.Context) *StatementScope {
 	return s
 }
 
+// StatementTime gives all relations in a statement one clock reading.
+func StatementTime(ctx context.Context) time.Time {
+	if s := StatementScopeFrom(ctx); s != nil {
+		return s.started
+	}
+	return time.Now()
+}
+
 // Relation is the compiled form of one catalog entry and its DDL columns.
 type Relation struct {
 	Name                Name
 	Database            Database
 	Kind                Kind
+	FurtherKinds        []Kind
 	Owner               string
 	ExecutionCapability ExecutionCapability
 	Evidence            Evidence
+	ReadColumns         ReadColumns
 	Untrusted           []string
 	Persistable         bool
 	Completeness        Completeness
@@ -89,6 +101,13 @@ type Relation struct {
 	// columns that carry table-valued arguments, after them.
 	Columns   []string
 	Arguments []string
+	// Write declares how a relation may be written. Nil means read-only.
+	Write *WriteSpec
+}
+
+// Kinds returns every kind that a row of the relation can have, its own first.
+func (r Relation) Kinds() []Kind {
+	return append([]Kind{r.Kind}, r.FurtherKinds...)
 }
 
 // All returns a copy of every compiled relation in name order.
@@ -108,6 +127,13 @@ func ValidOwner(owner string) bool {
 	return false
 }
 
+// ValidWriteOperation reports whether a compiled relation declares the operation.
+func ValidWriteOperation(id string) bool {
+	return slices.ContainsFunc(compiled, func(r Relation) bool {
+		return r.Write != nil && slices.ContainsFunc(r.Write.Operations, func(op WriteOperation) bool { return op.ID == id })
+	})
+}
+
 // Lookup returns the compiled relation with this name.
 func Lookup(name string) (Relation, bool) {
 	for _, r := range compiled {
@@ -116,6 +142,21 @@ func Lookup(name string) (Relation, bool) {
 		}
 	}
 	return Relation{}, false
+}
+
+// WriteService names the one service that applies every write of a relation.
+func WriteService(name Name) (string, error) {
+	rel, ok := Lookup(string(name))
+	if !ok || rel.Write == nil || len(rel.Write.Operations) == 0 {
+		return "", fmt.Errorf("relation %s has no writes", name)
+	}
+	service := rel.Write.Operations[0].Service
+	for _, op := range rel.Write.Operations[1:] {
+		if op.Service != service {
+			return "", fmt.Errorf("relation %s has writes of two services", name)
+		}
+	}
+	return service, nil
 }
 
 // Request carries the equality constraints SQLite pushed to a read, keyed by
@@ -157,15 +198,30 @@ type Order struct {
 	Desc   bool
 }
 
-// FilterRequiredError reports a read without a value it requires. Column is a
-// required column or table-valued argument.
+// FilterRequiredError reports a read without a value it requires, or with an
+// argument whose type is not text. Column is a required column or table-valued
+// argument.
 type FilterRequiredError struct {
-	Relation Name
-	Column   string
+	Relation  Name
+	Column    string
+	WrongType bool
 }
 
 func (e *FilterRequiredError) Error() string {
+	if e.WrongType {
+		return fmt.Sprintf("record relation %s requires text for %s", e.Relation, e.Column)
+	}
 	return fmt.Sprintf("record relation %s requires %s", e.Relation, e.Column)
+}
+
+// RequiresColumn reports whether column is a required filter or argument of r.
+func (r Relation) RequiresColumn(column string) bool {
+	for _, q := range r.Requires {
+		if q.Column == column {
+			return true
+		}
+	}
+	return false
 }
 
 // ErrNoReader reports a relation whose reader is not bound in this session.

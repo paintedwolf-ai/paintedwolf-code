@@ -34,7 +34,7 @@ type workerFlow struct {
 	call    tools.ToolContext
 }
 
-func newWorkerFlow(t *testing.T, name string) *workerFlow {
+func newWorkerFlow(t *testing.T, name string, beforeSession ...func(dir string)) *workerFlow {
 	t.Helper()
 	var h *wiring.Harness
 	scripts := wiring.NewQueuedWorkerScripts()
@@ -44,6 +44,11 @@ func newWorkerFlow(t *testing.T, name string) *workerFlow {
 	ctx := h.OwnerCtx(t, t.Context())
 	dir := h.ProjectDir(t, name)
 	wiring.WriteTestProjectApprovalsAllowWrite(t, dir)
+	for _, fn := range beforeSession {
+		if fn != nil {
+			fn(dir)
+		}
+	}
 	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, dir)
 	testutil.FailErr(t, "create session", err)
 	h.SeedProgress(t, ctx, sess.ID)

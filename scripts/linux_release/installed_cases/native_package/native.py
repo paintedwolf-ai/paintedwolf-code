@@ -42,7 +42,10 @@ def command(arguments: list[str]) -> tuple[int, bytes, bytes]:
                     if len(output) + len(block) > LIMIT:
                         raise CaseUnavailable("native package transaction exceeded its evidence bound")
                     output.extend(block)
-        process.wait(timeout=max(0.1, deadline - time.monotonic()))
+        try:
+            process.wait(timeout=max(0.1, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired as exc:
+            raise CaseUnavailable("native package transaction exceeded its deadline") from exc
         completed = True
         return process.returncode, bytes(buffers["stdout"]), bytes(buffers["stderr"])
     finally:

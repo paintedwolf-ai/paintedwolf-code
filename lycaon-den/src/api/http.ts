@@ -328,44 +328,109 @@ async function readJson<T>(
 
 const sharedReads = new WeakMap<BackendConnection, Map<string, Promise<unknown>>>();
 
-/** Caller-provided abort signals and fresh reads require independent requests. */
-function jsonShareKey(
-  path: string,
-  init: JsonRequestInit,
-): string | undefined {
-  const method = (init.method ?? "GET").toUpperCase();
-  if (method !== "GET" || init.signal || init.bypassSharedRead) return undefined;
-  return path;
+function abortReason(signal: AbortSignal): Error {
+  return signal.reason instanceof Error
+    ? signal.reason
+    : new DOMException("The operation was aborted.", "AbortError");
 }
 
-/** Shares concurrent GET parsing without caching settled responses. */
+function raceAbort<T>(shared: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(abortReason(signal));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(abortReason(signal));
+    signal.addEventListener("abort", onAbort, { once: true });
+    shared.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+  });
+}
+
+function stripQuery(path: string): string {
+  const q = path.indexOf("?");
+  return q < 0 ? path : path.slice(0, q);
+}
+
+/**
+ * Narrow resource-scoped freshness boundary: a mutation or live change event
+ * invalidates in-flight GETs on the same resource, its parent collection, or
+ * collection-level lookups such as `/v1/projects/detect`, without evicting
+ * unrelated sibling resources.
+ */
+function mutationInvalidatesRead(mutationPath: string, readPath: string): boolean {
+  const mut = stripQuery(mutationPath);
+  const read = stripQuery(readPath);
+  if (mut === read) return true;
+  const mutParts = mut.split("/").filter(Boolean);
+  const readParts = read.split("/").filter(Boolean);
+  // Expect /v1/<collection>[/<id>[/...]]
+  if (mutParts[0] !== "v1" || readParts[0] !== "v1") return true;
+  const mutCollection = mutParts[1];
+  const readCollection = readParts[1];
+  if (!mutCollection || !readCollection) return true;
+  if (mutCollection !== readCollection) {
+    // Session mutations can affect project session listings/counts.
+    return mutCollection === "sessions" && readCollection === "projects";
+  }
+  const mutId = mutParts[2];
+  const readId = readParts[2];
+  if (!mutId || !readId) return true;
+  // Folder detection is a collection-wide lookup, not a project ID.
+  if (readCollection === "projects" && readId === "detect") return true;
+  return mutId === readId;
+}
+
+/** Drops in-flight shared GETs invalidated by a mutation or live event path. */
+export function evictSharedReads(connection: BackendConnection, mutationPath: string): void {
+  const inFlightJson = sharedReads.get(connection);
+  if (!inFlightJson || inFlightJson.size === 0) return;
+  for (const readPath of [...inFlightJson.keys()]) {
+    if (mutationInvalidatesRead(mutationPath, readPath)) {
+      inFlightJson.delete(readPath);
+    }
+  }
+}
+
+/** Shares concurrent GET parsing per connection without caching settled responses. */
 export async function lycaonJson<T>(
   connection: BackendConnection,
   path: string,
   init: JsonRequestInit = {},
 ): Promise<T> {
   const { bypassSharedRead, ...fetchInit } = init;
+  const method = (fetchInit.method ?? "GET").toUpperCase();
+  if (method !== "GET") {
+    evictSharedReads(connection, path);
+    try {
+      return await fetchJson<T>(connection, path, fetchInit);
+    } finally {
+      // Also evict any GET that started while the mutation was in flight.
+      evictSharedReads(connection, path);
+    }
+  }
   if (bypassSharedRead) {
     // Evict superseded pre-mutation flights so later readers cannot join them.
     sharedReads.get(connection)?.delete(path);
     return fetchJson<T>(connection, path, fetchInit);
   }
-  const key = jsonShareKey(path, init);
-  if (key === undefined) return fetchJson<T>(connection, path, fetchInit);
 
   let inFlightJson = sharedReads.get(connection);
+  if (fetchInit.signal) {
+    // Cancellation affects only this caller, never the shared in-flight read.
+    const pending = inFlightJson?.get(path);
+    if (pending) return structuredClone(await raceAbort(pending, fetchInit.signal)) as T;
+    return fetchJson<T>(connection, path, fetchInit);
+  }
+
   if (!inFlightJson) {
     inFlightJson = new Map();
     sharedReads.set(connection, inFlightJson);
   }
-  const pending = inFlightJson.get(key);
+  const pending = inFlightJson.get(path);
   if (pending) return structuredClone(await pending) as T;
 
   const request = fetchJson<unknown>(connection, path, fetchInit);
-  inFlightJson.set(key, request);
+  inFlightJson.set(path, request);
   try {
-    return (await request) as T;
+    return structuredClone(await request) as T;
   } finally {
-    if (inFlightJson.get(key) === request) inFlightJson.delete(key);
+    if (inFlightJson.get(path) === request) inFlightJson.delete(path);
   }
 }

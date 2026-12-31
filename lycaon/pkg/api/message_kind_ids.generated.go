@@ -58,6 +58,9 @@ const (
 	// request_decision; workflow_feedback carries the question, the answer and who
 	// gave it.
 	MessageKindWorkerDecisionAnswer MessageKind = "worker_decision_answer"
+	// MessageKindPersonDecision tags what a person answered or decided about a
+	// call whose result is already recorded; the tool row keeps its words.
+	MessageKindPersonDecision MessageKind = "person_decision"
 	// MessageKindCloseoutBlocked tags the host's notice that closeout waits on
 	// open requirements. HostSignalID carries the closeout code; content is that
 	// code's catalog message.
@@ -91,6 +94,7 @@ var allMessageKindValues = []MessageKind{
 	MessageKindWorkerAssignment,
 	MessageKindWorkerContinuation,
 	MessageKindWorkerDecisionAnswer,
+	MessageKindPersonDecision,
 	MessageKindCloseoutBlocked,
 	MessageKindPromptNotRestored,
 }
@@ -156,6 +160,7 @@ var messageKindExcludedFromModelHistory = map[MessageKind]bool{
 	MessageKindWorkerAssignment:          false,
 	MessageKindWorkerContinuation:        false,
 	MessageKindWorkerDecisionAnswer:      false,
+	MessageKindPersonDecision:            false,
 	MessageKindCloseoutBlocked:           true,
 	MessageKindPromptNotRestored:         true,
 }
@@ -190,6 +195,7 @@ var messageKindHiddenFromPerson = map[MessageKind]bool{
 	MessageKindWorkerAssignment:          false,
 	MessageKindWorkerContinuation:        true,
 	MessageKindWorkerDecisionAnswer:      false,
+	MessageKindPersonDecision:            true,
 	MessageKindCloseoutBlocked:           false,
 	MessageKindPromptNotRestored:         false,
 }

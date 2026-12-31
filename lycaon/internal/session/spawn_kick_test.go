@@ -123,12 +123,13 @@ func TestSpawnChildMissingKickTemplateSoftFails(t *testing.T) {
 	}
 }
 
-func TestListToolsForPromptSpecHidesDelegation(t *testing.T) {
+func TestListToolsForPromptSpecOffersWorkersNotDelegation(t *testing.T) {
 	fix := setupContextualToolsFixture(t, api.SessionPostureSpec)
 	ctx := context.Background()
-	listed := fix.Mgr.Coordinator.Guards.Policy().ListForPrompt(ctx, fix.Sess, fix.ProfileID)
-	if hasTool(listed, "task") || hasTool(listed, "plan_from_blueprint") {
-		t.Fatalf("spec posture must hide delegation tools, got %v", toolNames(listed))
+	listed, err := fix.Mgr.Coordinator.Guards.Policy().ListForPrompt(ctx, fix.Sess, fix.ProfileID)
+	testutil.FailErr(t, "list tools", err)
+	if !hasTool(listed, "task") || hasTool(listed, "plan_from_blueprint") {
+		t.Fatalf("spec posture must offer research workers and hide delegation tools, got %v", toolNames(listed))
 	}
 	assertPromptCommand(t, listed)
 	if !hasTool(listed, "workflow_compose") {
@@ -148,7 +149,8 @@ func TestListToolsForPromptSpecHidesDelegation(t *testing.T) {
 func TestListToolsForPromptBuildShowsDelegation(t *testing.T) {
 	fix := setupContextualToolsFixture(t, api.SessionPostureBuild)
 	ctx := context.Background()
-	listed := fix.Mgr.Coordinator.Guards.Policy().ListForPrompt(ctx, fix.Sess, fix.ProfileID)
+	listed, err := fix.Mgr.Coordinator.Guards.Policy().ListForPrompt(ctx, fix.Sess, fix.ProfileID)
+	testutil.FailErr(t, "list tools", err)
 	if !hasTool(listed, "plan_from_blueprint") {
 		t.Fatalf("build posture must show plan_from_blueprint, got %v", toolNames(listed))
 	}
@@ -160,7 +162,8 @@ func TestListToolsForPromptBuildShowsDelegation(t *testing.T) {
 func TestListToolsForPromptCoordinatorCeiling(t *testing.T) {
 	fix := setupContextualToolsFixture(t, api.SessionPostureBuild)
 	ctx := context.Background()
-	listed := fix.Mgr.Coordinator.Guards.Policy().ListForPrompt(ctx, fix.Sess, fix.ProfileID)
+	listed, err := fix.Mgr.Coordinator.Guards.Policy().ListForPrompt(ctx, fix.Sess, fix.ProfileID)
+	testutil.FailErr(t, "list tools", err)
 	assertPromptCommand(t, listed)
 	for _, name := range []string{"plan_from_blueprint", "task"} {
 		if !hasTool(listed, name) {
@@ -196,6 +199,22 @@ func TestTranscriptPageProjectsToolStepWithoutChangingModelHistory(t *testing.T)
 	testutil.FailErr(t, "read model history", err)
 	if len(history) != 2 || history[0].Content != step.Content {
 		t.Fatalf("model history changed: %+v", history)
+	}
+}
+
+// A worker that is given copied text has read text this app did not author, also
+// when its coordinator's record does not say so yet.
+func TestAWorkerGivenCopiedTextHoldsUntrustedContent(t *testing.T) {
+	st := storetest.New(t, testdbseed.DefaultProjectID)
+	mgr := session.NewHost(st, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
+	parent, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create coordinator", err)
+	for _, copied := range []bool{false, true} {
+		child, err := mgr.Workers.SpawnChild(t.Context(), parent.ID, api.SpawnChildRequest{AgentType: orchestration.ProfileImplementer, Prompt: "look", Copied: copied})
+		testutil.FailErr(t, "spawn", err)
+		if got := st.Evidence.SessionUntrustedContent(child.ID); got != copied {
+			t.Errorf("copied = %t: the worker holds untrusted content = %t", copied, got)
+		}
 	}
 }
 

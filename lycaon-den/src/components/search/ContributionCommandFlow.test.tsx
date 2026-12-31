@@ -17,11 +17,11 @@ import { ContributionCommandFlow } from "./ContributionCommandFlow.tsx";
 import { registerCommandContextProvider } from "../../contributions/dispatch.ts";
 
 const clipboard = vi.hoisted(() => ({ copy: vi.fn(async (_text: string) => undefined) }));
-vi.mock("../../utils/clipboard.ts", () => ({ copyTextToClipboard: clipboard.copy }));
+vi.mock("../../utils/clipboard.ts", () => ({ copyToClipboard: clipboard.copy }));
 
-function frame(command: ContributionCommand): ContributionFrameResponse {
+function frame(command: ContributionCommand, revision = "frame-1"): ContributionFrameResponse {
   return {
-    frame_revision: "frame-1",
+    frame_revision: revision,
     commands: [command],
     menus: [],
     keybindings: [],
@@ -293,6 +293,222 @@ describe("ContributionCommandFlow", () => {
     expect(screen.queryByLabelText("Old repository")).toBeNull();
     resolveSecond({ frame_revision: "frame-1", provider: "tracker", choices: [{ id: "new", label: "New repository" }] });
     expect(await screen.findByLabelText("New repository")).toBeTruthy();
+  });
+
+  it("clears dependent answers and transitive choices when an earlier answer changes while keeping independent answers", async () => {
+    const command: ContributionCommand = {
+      ...inputCommand(),
+      input: [],
+      result_treatment: "discard",
+      interaction: {
+        steps: [
+          {
+            id: "notes",
+            title: "Notes",
+            kind: "string",
+            required: false,
+          },
+          {
+            id: "organization",
+            title: "Organization",
+            kind: "choice",
+            required: true,
+            values: [{ id: "a", label: "Organization A" }, { id: "b", label: "Organization B" }],
+          },
+          {
+            id: "repository",
+            title: "Repository",
+            kind: "choice",
+            required: true,
+            source: { requirement: "acme/issues:tracker", tool: "list_repos", inputs: { organization: "organization" } },
+          },
+          {
+            id: "branch",
+            title: "Branch",
+            kind: "choice",
+            required: true,
+            source: { requirement: "acme/issues:tracker", tool: "list_branches", inputs: { repository: "repository" } },
+          },
+        ],
+      },
+    };
+    seedContributionFrameForTest(frame(command));
+    const resolveContributionChoices = vi.fn(async (_projectId: string, _commandId: string, stepId: string, req: { answers?: Record<string, unknown> }) => {
+      if (stepId === "repository") {
+        return req.answers?.organization === "a"
+          ? { frame_revision: "frame-1", provider: "tracker", choices: [{ id: "repo-a", label: "Repo A" }] }
+          : { frame_revision: "frame-1", provider: "tracker", choices: [{ id: "repo-b", label: "Repo B" }] };
+      }
+      return req.answers?.repository === "repo-a"
+        ? { frame_revision: "frame-1", provider: "tracker", choices: [{ id: "branch-a", label: "Branch A" }] }
+        : { frame_revision: "frame-1", provider: "tracker", choices: [{ id: "branch-b", label: "Branch B" }] };
+    });
+    const invokeProjectCommand = vi.fn(async () => ({ status: "completed" as const, frame_revision: "frame-1" }));
+    render(() => (
+      <ContributionCommandFlow
+        command={command}
+        deps={{ client: stubClient({ resolveContributionChoices, invokeProjectCommand }), projectId: "p1", sessionId: null }}
+        onBack={vi.fn()}
+        onClose={vi.fn()}
+      />
+    ));
+
+    // Step 1: independent answer.
+    fireEvent.input(screen.getByRole("textbox", { name: "Notes" }), { target: { value: "keep-notes" } });
+    flush();
+    fireEvent.click(assertNamedControl(screen.getByTestId("contribution-command-step-primary"), "button"));
+    flush();
+
+    // Step 2: pick Organization A.
+    fireEvent.click(screen.getByLabelText("Organization A"));
+    flush();
+    fireEvent.click(assertNamedControl(screen.getByTestId("contribution-command-step-primary"), "button"));
+    flush();
+
+    // Step 3: load and pick Repo A.
+    fireEvent.click(assertNamedControl(screen.getByTestId("contribution-command-load-choices"), "button"));
+    flush();
+    fireEvent.click(await screen.findByLabelText("Repo A"));
+    flush();
+    fireEvent.click(assertNamedControl(screen.getByTestId("contribution-command-step-primary"), "button"));
+    flush();
+
+    // Step 4: load and pick Branch A.
+    fireEvent.click(assertNamedControl(screen.getByTestId("contribution-command-load-choices"), "button"));
+    flush();
+    fireEvent.click(await screen.findByLabelText("Branch A"));
+    flush();
+
+    // Back to Organization without changing it: Repo A and Branch A stay intact.
+    fireEvent.click(assertNamedControl(screen.getByTestId("contribution-command-step-back"), "button"));
+    flush();
+    fireEvent.click(assertNamedControl(screen.getByTestId("contribution-command-step-back"), "button"));
+    flush();
+    fireEvent.click(screen.getByLabelText("Organization A"));
+    flush();
+    fireEvent.click(assertNamedControl(screen.getByTestId("contribution-command-step-primary"), "button"));
+    flush();
+    expect((screen.getByLabelText("Repo A") as HTMLInputElement).checked).toBe(true);
+
+    // Back to Organization and switch to B: dependent choices and answers clear.
+    fireEvent.click(assertNamedControl(screen.getByTestId("contribution-command-step-back"), "button"));
+    flush();
+    fireEvent.click(screen.getByLabelText("Organization B"));
+    flush();
+    fireEvent.click(assertNamedControl(screen.getByTestId("contribution-command-step-primary"), "button"));
+    flush();
+
+    // Repository step shows Load choices and cannot advance with the stale answer from A.
+    expect(screen.getByTestId("contribution-command-load-choices")).toBeTruthy();
+    fireEvent.click(assertNamedControl(screen.getByTestId("contribution-command-step-primary"), "button"));
+    flush();
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(invokeProjectCommand).not.toHaveBeenCalled();
+
+    // Load fresh repository choices for B and pick Repo B.
+    fireEvent.click(assertNamedControl(screen.getByTestId("contribution-command-load-choices"), "button"));
+    flush();
+    fireEvent.click(await screen.findByLabelText("Repo B"));
+    flush();
+    fireEvent.click(assertNamedControl(screen.getByTestId("contribution-command-step-primary"), "button"));
+    flush();
+
+    // Transitive Branch step also cleared and requires a fresh selection before Run.
+    expect(screen.getByTestId("contribution-command-load-choices")).toBeTruthy();
+    fireEvent.click(assertNamedControl(screen.getByTestId("contribution-command-step-primary"), "button"));
+    flush();
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(invokeProjectCommand).not.toHaveBeenCalled();
+
+    fireEvent.click(assertNamedControl(screen.getByTestId("contribution-command-load-choices"), "button"));
+    flush();
+    fireEvent.click(await screen.findByLabelText("Branch B"));
+    flush();
+    fireEvent.click(assertNamedControl(screen.getByTestId("contribution-command-step-primary"), "button"));
+    flush();
+
+    await waitFor(() => expect(invokeProjectCommand).toHaveBeenCalledOnce());
+    expect(invokeProjectCommand).toHaveBeenCalledWith(
+      "p1",
+      command.id,
+      expect.objectContaining({
+        args: {
+          notes: "keep-notes",
+          organization: "b",
+          repository: "repo-b",
+          branch: "branch-b",
+        },
+      }),
+    );
+  });
+
+  it("rejects submitting or loading choices when the contribution frame changes while the form is open", async () => {
+    const originalCommand = inputCommand();
+    const replacedCommand: ContributionCommand = {
+      ...originalCommand,
+      title: "Delete issue",
+    };
+    seedContributionFrameForTest(frame(originalCommand, "frame-1"));
+    const invokeProjectCommand = vi.fn(async () => ({ status: "completed" as const, frame_revision: "frame-2" }));
+    const onClose = vi.fn();
+    render(() => (
+      <ContributionCommandFlow
+        command={originalCommand}
+        deps={{ client: stubClient({ invokeProjectCommand }), projectId: "p1", sessionId: null }}
+        onBack={vi.fn()}
+        onClose={onClose}
+      />
+    ));
+
+    fireEvent.input(screen.getByLabelText("Title *"), { target: { value: "Review" } });
+    flush();
+    seedContributionFrameForTest(frame(replacedCommand, "frame-2"));
+    flush();
+
+    fireEvent.click(assertNamedControl(screen.getByTestId("contribution-command-run"), "button"));
+    flush();
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(invokeProjectCommand).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+
+    cleanup();
+
+    // Dynamic choice loading also refuses a superseded frame.
+    const choiceCommand: ContributionCommand = {
+      ...originalCommand,
+      input: [],
+      interaction: {
+        steps: [
+          {
+            id: "repository",
+            title: "Repository",
+            kind: "choice",
+            required: true,
+            source: { requirement: "acme/issues:tracker", tool: "list_repos" },
+          },
+        ],
+      },
+    };
+    seedContributionFrameForTest(frame(choiceCommand, "frame-1"));
+    const resolveContributionChoices = vi.fn(async () => ({
+      frame_revision: "frame-2",
+      provider: "tracker",
+      choices: [{ id: "repo-1", label: "Repo 1" }],
+    }));
+    render(() => (
+      <ContributionCommandFlow
+        command={choiceCommand}
+        deps={{ client: stubClient({ resolveContributionChoices }), projectId: "p1", sessionId: null }}
+        onBack={vi.fn()}
+        onClose={vi.fn()}
+      />
+    ));
+    seedContributionFrameForTest(frame({ ...choiceCommand, title: "Replaced choice command" }, "frame-2"));
+    flush();
+    fireEvent.click(assertNamedControl(screen.getByTestId("contribution-command-load-choices"), "button"));
+    flush();
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(resolveContributionChoices).not.toHaveBeenCalled();
   });
 });
 

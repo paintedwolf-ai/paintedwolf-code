@@ -38,7 +38,7 @@ func TestLocalTreeAndFastRefNeverMaskUnreadableOrEmptyRefs(t *testing.T) {
 		if sha, err := git.ReadHeadSHA(root); err == nil {
 			t.Fatalf("ReadHeadSHA fell back to packed commit %s despite symlinked branch ref", sha)
 		}
-		if oid, ok, err := git.ResolveFullRef(root, branch); err == nil {
+		if oid, ok, err := git.ResolveFullRef(t.Context(), root, branch); err == nil {
 			t.Fatalf("ResolveFullRef fell back to (%q, %v) despite symlinked branch ref", oid, ok)
 		}
 	})
@@ -108,7 +108,7 @@ func TestLocalTreeAndFastRefNeverMaskUnreadableOrEmptyRefs(t *testing.T) {
 		if sha, err := git.ReadHeadSHA(root); err == nil {
 			t.Fatalf("ReadHeadSHA fell back to packed commit %s despite empty branch file", sha)
 		}
-		if oid, ok, err := git.ResolveFullRef(root, branch); err == nil {
+		if oid, ok, err := git.ResolveFullRef(t.Context(), root, branch); err == nil {
 			t.Fatalf("ResolveFullRef fell back to (%q, %v) despite empty branch file", oid, ok)
 		}
 	})
@@ -159,7 +159,7 @@ func TestLeftoverBranchFolderMatchesGitRevParse(t *testing.T) {
 		if want != head {
 			t.Fatalf("git rev-parse refs/heads/foo = %q, want %q", want, head)
 		}
-		got, ok, err := git.ResolveFullRef(root, "refs/heads/foo")
+		got, ok, err := git.ResolveFullRef(t.Context(), root, "refs/heads/foo")
 		if err != nil || !ok || got != want {
 			t.Fatalf("ResolveFullRef(refs/heads/foo) = (%q, %v, %v), want (%q, true, nil)", got, ok, err, want)
 		}
@@ -182,7 +182,7 @@ func TestLeftoverBranchFolderMatchesGitRevParse(t *testing.T) {
 		gittest.CommitAll(t, root, "v1")
 		testutil.FailErr(t, "leftover dir", os.MkdirAll(filepath.Join(root, ".git", "refs", "heads", "foo", "bar"), 0700))
 
-		if got, ok, err := git.ResolveFullRef(root, "refs/heads/foo"); err != nil || ok || got != "" {
+		if got, ok, err := git.ResolveFullRef(t.Context(), root, "refs/heads/foo"); err != nil || ok || got != "" {
 			t.Fatalf("ResolveFullRef(refs/heads/foo) = (%q, %v, %v), want (\"\", false, nil)", got, ok, err)
 		}
 		testutil.FailErr(t, "point HEAD to unborn foo", os.WriteFile(filepath.Join(root, ".git", "HEAD"), []byte("ref: refs/heads/foo\n"), 0600))
@@ -209,8 +209,8 @@ func TestReadAheadBehindReturnsErrorOnCorruptUpstreamRef(t *testing.T) {
 	testutil.FailErr(t, "mkdir upstream ref", os.MkdirAll(filepath.Dir(upRef), 0700))
 	testutil.FailErr(t, "write empty upstream ref", os.WriteFile(upRef, nil, 0600))
 
-	if ab, err := git.ReadAheadBehind(root); err == nil {
-		t.Fatalf("ReadAheadBehind returned (%+v, nil) for corrupt empty upstream ref, want error", ab)
+	if oid, ok, err := git.ResolveFullRef(t.Context(), root, "refs/remotes/origin/"+branch); err == nil {
+		t.Fatalf("ResolveFullRef(refs/remotes/origin/%s) = (%q, %v, nil) for corrupt empty upstream ref, want error", branch, oid, ok)
 	}
 }
 
@@ -267,7 +267,7 @@ func TestPackedRefsDamagedLinesReturnReadError(t *testing.T) {
 				0600,
 			))
 
-			if oid, ok, err := git.ResolveFullRef(root, branch); err == nil {
+			if oid, ok, err := git.ResolveFullRef(t.Context(), root, branch); err == nil {
 				t.Fatalf("ResolveFullRef(%s) = (%q, %v, nil), want read error", branch, oid, ok)
 			}
 			if oid, err := git.ReadHeadSHA(root); err == nil || errors.Is(err, git.ErrRefNotFound) {
@@ -290,7 +290,7 @@ func TestPackedRefsDamagedLinesReturnReadError(t *testing.T) {
 			0600,
 		))
 
-		if oid, ok, err := git.ResolveFullRef(root, branch); err != nil || !ok || oid != sha {
+		if oid, ok, err := git.ResolveFullRef(t.Context(), root, branch); err != nil || !ok || oid != sha {
 			t.Fatalf("ResolveFullRef(%s) = (%q, %v, %v), want (%q, true, nil)", branch, oid, ok, err, sha)
 		}
 		if oid, err := git.ReadHeadSHA(root); err != nil || oid != sha {
@@ -312,7 +312,7 @@ func TestPackedRefsDamagedLinesReturnReadError(t *testing.T) {
 			0600,
 		))
 
-		if oid, ok, err := git.ResolveFullRef(root, branch); err != nil || ok || oid != "" {
+		if oid, ok, err := git.ResolveFullRef(t.Context(), root, branch); err != nil || ok || oid != "" {
 			t.Fatalf("ResolveFullRef(%s) = (%q, %v, %v), want (\"\", false, nil)", branch, oid, ok, err)
 		}
 		if _, err := git.ReadHeadSHA(root); !errors.Is(err, git.ErrRefNotFound) {

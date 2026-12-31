@@ -60,13 +60,13 @@ func (o *evaluatorOperation) invokeHost(ctx context.Context) (signal, error) {
 		savedStreams, savedActiveHost := f.io.streams, f.activeHost
 		f.io.streams = streams
 		f.activeHost = child
+		defer func() { f.io.streams, f.activeHost = savedStreams, savedActiveHost }()
 		var runErr error
 		if o.body != nil {
 			sig, runErr = o.body(ctx, f)
 		} else {
 			sig, runErr = o.execute(ctx, f)
 		}
-		f.io.streams, f.activeHost = savedStreams, savedActiveHost
 		if child.settled {
 			return child.record.Result, runErr
 		}

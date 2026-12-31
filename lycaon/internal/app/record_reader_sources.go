@@ -79,6 +79,10 @@ func (s appWorkerRosterSource) WorkerTasks(ctx context.Context, sessionID string
 	return s.tasks.ListBySession(ctx, s.projectID, sessionID)
 }
 
+func (s appWorkerRosterSource) JobStop(ctx context.Context, jobID string) (*workerrecords.JobStop, error) {
+	return s.records.JobStop(ctx, jobID)
+}
+
 func (s appWorkerRosterSource) WorkerRecords(ctx context.Context, sessionID string) ([]workerrecords.Worker, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	if s.records == nil || sessionID == "" {
@@ -96,22 +100,7 @@ func (s appWorkerRosterSource) WorkerRounds(ctx context.Context, workerID string
 		return nil, nil, nil
 	}
 	actor := workerrecords.Actor{SessionID: s.rootSession, Role: workerrecords.RoleCoordinator, PrincipalID: s.rootSession}
-	rounds, err := s.records.Rounds(ctx, actor, workerID)
-	if err != nil {
-		return nil, nil, err
-	}
-	var msgs []workerrecords.Message
-	for before := int64(0); ; before = msgs[len(msgs)-1].Seq {
-		page, err := s.records.Messages.History(ctx, actor, workerID, before, workerrecords.MaxPageMessages)
-		if err != nil {
-			return nil, nil, err
-		}
-		msgs = append(msgs, page...)
-		if len(page) < workerrecords.MaxPageMessages {
-			break
-		}
-	}
-	return rounds, msgs, nil
+	return s.records.RoundHistory(ctx, actor, workerID)
 }
 
 func (s appWorkerRosterSource) WorkerTouchedPaths(_ context.Context, jobID string) ([]layeredfs.QualifiedPath, bool, error) {
@@ -120,6 +109,14 @@ func (s appWorkerRosterSource) WorkerTouchedPaths(_ context.Context, jobID strin
 	}
 	paths, complete := s.touches.Lookup(jobID)
 	return paths, complete, nil
+}
+
+func (s appWorkerRosterSource) MessageStates(ctx context.Context, workerID string) (map[int64]workerrecords.MessageState, error) {
+	if s.records == nil || strings.TrimSpace(workerID) == "" || s.rootSession == "" {
+		return nil, nil
+	}
+	actor := workerrecords.Actor{SessionID: s.rootSession, Role: workerrecords.RoleCoordinator, PrincipalID: s.rootSession}
+	return s.records.Messages.MessageStates(ctx, actor, workerID)
 }
 
 func (s appWorkerRosterSource) Reservations(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error) {
@@ -647,7 +644,7 @@ func projectManifestPhases(run *api.WorkflowRun, manifest workflowdef.Manifest) 
 			Terminal:              def.Terminal,
 			NextPhase:             nextPhase,
 			HumanApproval:         def.HumanApproval != nil,
-			AdvancesAutomatically: workflowdef.PhaseHostPhaseAdvance(manifest, def.ID),
+			AdvancesAutomatically: workflowdef.EffectiveAdvancePolicy(manifest, def) == api.AdvanceWhenGateMetAuto,
 		})
 	}
 	return out

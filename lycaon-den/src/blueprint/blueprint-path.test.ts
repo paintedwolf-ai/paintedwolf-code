@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import blueprintPathCases from "../../shared/blueprint-path-cases.json";
 import { boundBlueprintRelPath } from "./blueprint-path.ts";
 import { overlayRel } from "../platform/files/overlay-dir.ts";
 
@@ -14,9 +15,12 @@ describe("boundBlueprintRelPath", () => {
     expect(boundBlueprintRelPath("plans/weather.md")).toBe("");
   });
 
-  it("binds blueprints only inside the overlay directory", () => {
-    const path = ".paintedwolf/blueprints/weather.md";
-    expect(boundBlueprintRelPath(path)).toBe(path);
-    expect(boundBlueprintRelPath(".paintedwolf.bak/blueprints/weather.md")).toBe("");
+  it("matches the shared blueprint convention path table", () => {
+    for (const [rawPath, wantValid] of blueprintPathCases as [string, boolean][]) {
+      const normalized = rawPath.trim();
+      expect(boundBlueprintRelPath(rawPath), `path=${JSON.stringify(rawPath)}`).toBe(
+        wantValid ? normalized : "",
+      );
+    }
   });
 });

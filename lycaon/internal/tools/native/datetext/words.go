@@ -1,6 +1,7 @@
 package datetext
 
 import (
+	"math"
 	"strings"
 	"time"
 )
@@ -46,8 +47,45 @@ type unit struct {
 	seconds             int64
 }
 
-func (u unit) scale(n int64) relative {
-	return relative{years: int64(u.years) * n, months: int64(u.months) * n, days: int64(u.days) * n, seconds: u.seconds * n}
+func (u unit) scale(n int64) (relative, error) {
+	years, ok := mulInt64(int64(u.years), n)
+	if !ok {
+		return relative{}, ErrInvalid
+	}
+	months, ok := mulInt64(int64(u.months), n)
+	if !ok {
+		return relative{}, ErrInvalid
+	}
+	days, ok := mulInt64(int64(u.days), n)
+	if !ok {
+		return relative{}, ErrInvalid
+	}
+	seconds, ok := mulInt64(u.seconds, n)
+	if !ok {
+		return relative{}, ErrInvalid
+	}
+	return relative{years: years, months: months, days: days, seconds: seconds}, nil
+}
+
+func mulInt64(a, b int64) (int64, bool) {
+	if a == 0 || b == 0 {
+		return 0, true
+	}
+	if a == math.MinInt64 && b == -1 || b == math.MinInt64 && a == -1 {
+		return 0, false
+	}
+	p := a * b
+	if p/a != b {
+		return 0, false
+	}
+	return p, true
+}
+
+func addInt64(a, b int64) (int64, bool) {
+	if (b > 0 && a > math.MaxInt64-b) || (b < 0 && a < math.MinInt64-b) {
+		return 0, false
+	}
+	return a + b, true
 }
 
 var units = map[string]unit{

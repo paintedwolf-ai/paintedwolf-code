@@ -20,14 +20,14 @@ import (
 func TestOverlayPreviewEvidenceUsesWorkspaceObservations(t *testing.T) {
 	setup := func(t *testing.T, name string) *workerFlow {
 		t.Helper()
-		f := newWorkerFlow(t, name)
-		f.seed("main.go", "package main\n")
-		overlayDir := filepath.Join(f.dir, settingsoverlay.DirName())
-		testutil.FailErr(t, "mkdir overlay dir", os.MkdirAll(overlayDir, 0o755))
-		testutil.FailErr(t, "write verify config", os.WriteFile(
-			filepath.Join(overlayDir, "verify.yaml"), []byte("test: \"true\"\n"), 0o600,
-		))
-		return f
+		return newWorkerFlow(t, name, func(dir string) {
+			testutil.FailErr(t, "seed main.go", os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o600))
+			overlayDir := filepath.Join(dir, settingsoverlay.DirName())
+			testutil.FailErr(t, "mkdir overlay dir", os.MkdirAll(overlayDir, 0o755))
+			testutil.FailErr(t, "write verify config", os.WriteFile(
+				filepath.Join(overlayDir, "verify.yaml"), []byte("test: \"true\"\n"), 0o600,
+			))
+		})
 	}
 
 	t.Run("checked", func(t *testing.T) {

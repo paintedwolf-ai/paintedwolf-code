@@ -57,10 +57,12 @@ type LocalWorkerExecutor struct {
 	SettlementRounds    SettlementRoundReader
 }
 
-// SettlementRoundReader reports whether a job runs a round admitted at
-// settlement (an earlier round's next_round names this round) and what started it.
+// SettlementRoundReader reports where a job's round comes from: whether it was
+// admitted at settlement (an earlier round's next_round names this round) and by
+// what, and whether its worker was assigned copied text.
 type SettlementRoundReader interface {
 	SettlementRoundStartedBy(ctx context.Context, jobID string) (api.WorkerRoundStartedBy, bool, error)
+	TextCopied(ctx context.Context, jobID string) (bool, error)
 }
 
 type WorkerExecutionSessions interface {
@@ -169,7 +171,11 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 		}
 		var touchPaths []string
 		if e.TouchPaths != nil {
-			touchPaths = e.TouchPaths.PhaseTouchPaths(ctx, parentID)
+			paths, err := e.TouchPaths.PhaseTouchPaths(ctx, parentID)
+			if err != nil {
+				return api.WorkerResult{}, fmt.Errorf("worker task phase paths: %w", err)
+			}
+			touchPaths = paths
 		}
 		builtPrompt, err := taskbrief.BuildPrompt(ctx, e.Injects, preambleReader, parentID, run.ProjectDir, touchPaths, task.Scope, prompt)
 		if err != nil {
@@ -355,11 +361,19 @@ func (e *LocalWorkerExecutor) resolveChildSession(
 		)
 		return child, true, nil
 	}
+	copied := false
+	if e.SettlementRounds != nil {
+		var err error
+		if copied, err = e.SettlementRounds.TextCopied(ctx, task.ID); err != nil {
+			return nil, false, fmt.Errorf("read the origin of the assignment: %w", err)
+		}
+	}
 	child, err := e.Sessions.SpawnChild(ctx, parentID, api.SpawnChildRequest{
 		AgentType:   agentType,
 		Prompt:      prompt,
 		Files:       task.Files,
 		WorkerJobID: task.ID,
+		Copied:      copied,
 	})
 	if err != nil {
 		return nil, false, err

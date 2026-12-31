@@ -185,3 +185,52 @@ func assertI12SameVisibleStatus(t *testing.T) {
 		t.Fatalf("ineligible case did not preserve seed: pub=%v abandoned=%v", ineligibleFix.publication.published, ineligibleFix.publication.abandoned)
 	}
 }
+
+func TestNestedRedirectIneligibilityBlocksOuterPublication(t *testing.T) {
+	cases := []struct {
+		name   string
+		script string
+	}{
+		{
+			name:   "group",
+			script: "{ fail 1 | cat > inner1; echo ok > inner2; } > out",
+		},
+		{
+			name:   "function",
+			script: "run_inner() { fail 1 | cat > inner1; echo ok > inner2; }; run_inner > out",
+		},
+		{
+			name:   "loop_first_round_ineligible",
+			script: `for i in 1 2; do case "$i" in 1) fail 1 | cat > inner1;; 2) echo ok > inner2;; esac; done > out`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newEvalFixture(t)
+			f.publication.published = map[string]string{"out": "seed\n"}
+			out, err := f.run(t, t.Context(), tc.script)
+			if err != nil || out.Stop != nil {
+				t.Fatalf("outcome=%+v err=%v", out, err)
+			}
+			if f.publication.published["out"] != "seed\n" {
+				t.Fatalf("outer redirect published despite ineligible inner redirect: out=%q pub=%v abandoned=%v",
+					f.publication.published["out"], f.publication.published, f.publication.abandoned)
+			}
+			if !slices.Contains(f.publication.abandoned, "out") {
+				t.Fatalf("outer redirect not abandoned: abandoned=%v", f.publication.abandoned)
+			}
+		})
+	}
+
+	t.Run("all_eligible_nested_redirects_publish_outer", func(t *testing.T) {
+		f := newEvalFixture(t)
+		f.publication.published = map[string]string{"out": "seed\n"}
+		out, err := f.run(t, t.Context(), "{ echo a > inner1; echo b > inner2; } > out")
+		if err != nil || out.Stop != nil || out.Status != 0 {
+			t.Fatalf("outcome=%+v err=%v", out, err)
+		}
+		if f.publication.published["out"] != "" || slices.Contains(f.publication.abandoned, "out") {
+			t.Fatalf("eligible outer redirect not published: pub=%v abandoned=%v", f.publication.published, f.publication.abandoned)
+		}
+	})
+}

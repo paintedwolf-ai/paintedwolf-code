@@ -211,6 +211,15 @@ var databaseStopProducers = map[shell.ErrorKind]struct {
 	shell.Stale: {script: `sqlite3 "$db/root.db" 'SELECT i FROM kept'`, before: func(_ *testing.T, w databaseWorld) {
 		w.reg.Roots[0].Authority = "two"
 	}},
+	// More unread files than one statement reads inline stops a whole-inventory
+	// question with filling while the background reader catches up.
+	shell.Filling: {script: `sqlite3 "$db/root.db" 'SELECT count(*) FROM calls'`, before: func(t *testing.T, w databaseWorld) {
+		for i := range 135 {
+			name := fmt.Sprintf("fill_%03d.go", i)
+			body := fmt.Sprintf("package src\nfunc Fill%03d() {}\n", i)
+			testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(w.f.Dir, name), []byte(body), 0600))
+		}
+	}},
 }
 
 // Each reason a stop can give comes out of a real program, and the policy it
@@ -387,6 +396,14 @@ func TestRecordsStopRecoveryTargetsAndPostCommitSafety(t *testing.T) {
 	}
 	if shell.ReadOnly.IsRecoverySafe() || shell.UnknownObject.IsRecoverySafe() {
 		t.Fatal("control failed: non-record stops must not be recovery-safe after earlier commits")
+	}
+	for reason, refused := range map[shell.ErrorKind]error{
+		shell.PlanInvalid:       &recordrelations.RequestInvalidError{Table: "workers", Reason: "check_immutable"},
+		shell.DatabaseHostOwned: &recordrelations.HostOwnedError{Table: "workers", Column: "round"},
+	} {
+		if rel, ok := shell.RecoveryTarget(reason, refused); !ok || rel != "workers" {
+			t.Fatalf("%s names relation %q, %t", reason, rel, ok)
+		}
 	}
 	if rel, ok := shell.RecoveryTarget(shell.RecordsReadOnly, nil); !ok || rel != "" {
 		t.Fatalf("RecordsReadOnly RecoveryTarget = (%q, %v), want (\"\", true)", rel, ok)

@@ -131,27 +131,28 @@ func excerptLinesMatchAtAnchor(idx map[int]string, anchor int, exLines []string)
 	return true
 }
 
-// ReanchorExcerptInHandle finds the unique positive line in handle where excerpt
-// matches. It reports ok=false when excerpt is absent, too short, or matches on
-// more than one line.
-func ReanchorExcerptInHandle(ev Ledger, handle, path, excerpt string) (int, bool) {
+// ReanchorExcerptInHandle counts positive lines in handle where excerpt matches.
+// It returns (anchor, 1) for a unique match, (0, 0) when absent or invalid, and
+// (0, count) with count >= 2 when excerpt matches on multiple lines.
+func ReanchorExcerptInHandle(ev Ledger, handle, path, excerpt string) (int, int) {
 	excerpt = strings.TrimSpace(excerpt)
 	if len(excerpt) < EvidenceMinMeaningfulSpan {
-		return 0, false
+		return 0, 0
 	}
 	exLines := excerptLinesNormalized(excerpt)
 	if len(exLines) == 0 {
-		return 0, false
+		return 0, 0
 	}
 	rec, ok := ResolveHandle(ev, handle)
 	if !ok || rec.SupersededBy != "" || ev.BodyUnavailable(handle) {
-		return 0, false
+		return 0, 0
 	}
 	idx := lineContentIndex(rec, path)
 	if idx == nil {
-		return 0, false
+		return 0, 0
 	}
 	anchor := 0
+	count := 0
 	for line := range idx {
 		if line <= 0 {
 			continue
@@ -163,12 +164,14 @@ func ReanchorExcerptInHandle(ev Ledger, handle, path, excerpt string) (int, bool
 		if !matches {
 			continue
 		}
-		if anchor != 0 && anchor != line {
-			return 0, false
+		count++
+		if count == 1 {
+			anchor = line
+		} else {
+			anchor = 0
 		}
-		anchor = line
 	}
-	return anchor, anchor > 0
+	return anchor, count
 }
 
 func reanchorExcerpt(ev Ledger, path string, excerpt string) (int, string, bool) {

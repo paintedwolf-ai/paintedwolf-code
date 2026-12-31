@@ -41,6 +41,14 @@ type ReadStore struct {
 	findings *FindingStore
 }
 
+// FixedFindingsSince returns findings resolved at or after since for one scan series.
+func (s *ReadStore) FixedFindingsSince(ctx context.Context, canonicalPath, scannerID string, since time.Time) ([]api.SecurityFinding, error) {
+	if s == nil || s.findings == nil {
+		return nil, nil
+	}
+	return s.findings.FixedFindingsSince(ctx, canonicalPath, scannerID, since)
+}
+
 type RunStore struct {
 	tx      *transactions
 	reads   *ReadStore
@@ -102,6 +110,10 @@ func (s *SQLStore) DB() db.Handle {
 
 // Insert stores a code scan row.
 func (s *RunStore) Insert(ctx context.Context, scan api.CodeScan, paths []string, baseSnapshotID string) error {
+	return s.InsertForWorker(ctx, scan, paths, baseSnapshotID, nil)
+}
+
+func (s *RunStore) InsertForWorker(ctx context.Context, scan api.CodeScan, paths []string, baseSnapshotID string, worker *WorkerSource) error {
 	if scan.ID == "" {
 		scan.ID = uuid.NewString()
 	}
@@ -129,7 +141,7 @@ func (s *RunStore) Insert(ctx context.Context, scan api.CodeScan, paths []string
 	if err != nil {
 		return err
 	}
-	reuseKey, err := scanReuseKey(scan, baseSnapshotID)
+	reuseKey, err := scanReuseKey(scan, baseSnapshotID, worker)
 	if err != nil {
 		return err
 	}
@@ -159,10 +171,10 @@ func (s *RunStore) Insert(ctx context.Context, scan api.CodeScan, paths []string
 		}); err != nil {
 			return err
 		}
-		if err := insertRunFactsTx(ctx, tx, scan, baseSnapshotID); err != nil {
+		if err := insertRunFactsTx(ctx, tx, scan, baseSnapshotID, worker); err != nil {
 			return err
 		}
-		if _, err := bindScanContextsTx(ctx, qtx, scan.ID, scan.AssessmentID, scan.WorkflowRunID, scan.SessionID, scan.CreatedAt); err != nil {
+		if _, err := bindScanContextsTx(ctx, qtx, tx, scan.ID, scan.AssessmentID, scan.WorkflowRunID, scan.SessionID, scan.CreatedAt); err != nil {
 			return err
 		}
 		return s.tx.emitScanTx(ctx, tx, scan.ID)

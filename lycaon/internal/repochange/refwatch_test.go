@@ -176,3 +176,115 @@ func TestRefWatchEmitsForLinkedWorktreeCommonDirectory(t *testing.T) {
 		},
 	)
 }
+
+func TestRefWatchReportsWorktreesOfLinkedStorage(t *testing.T) {
+	t.Cleanup(func() { repochange.ResetDebouncerForTest(context.Background()) })
+	repochangetest.Acquire(t)
+
+	source, root := t.TempDir(), t.TempDir()
+	seedBareGitLayout(t, source)
+	shared, own := filepath.Join(source, ".git"), filepath.Join(root, ".git")
+	testutil.FailErr(t, "mkdir objects", os.MkdirAll(filepath.Join(shared, "objects"), 0o755))
+	worktrees := filepath.Join(own, "worktrees")
+	testutil.FailErr(t, "mkdir worktrees", os.MkdirAll(worktrees, 0o755))
+	testutil.FailErr(t, "write HEAD", os.WriteFile(filepath.Join(own, "HEAD"), []byte("ref: refs/heads/main\n"), 0o644))
+	for _, name := range []string{"config", "info", "objects", "packed-refs", "refs"} {
+		testutil.FailErr(t, "link "+name, os.Symlink(filepath.Join(shared, name), filepath.Join(own, name)))
+	}
+
+	canonical := canonicalTestDir(t, root)
+	var headMoved atomic.Int32
+	t.Cleanup(repochange.RegisterObserver(func(_ context.Context, event repochange.Event) {
+		if event.ProjectDir == canonical && event.Kind == repochange.HeadMoved {
+			headMoved.Add(1)
+		}
+	}))
+	ensureLiveRoot(t, root)
+	repochange.ResetDebouncerForTest(t.Context())
+	before := headMoved.Load()
+	workDir := filepath.Join(worktrees, "work")
+	testutil.FailErr(t, "register a worktree", os.Mkdir(workDir, 0o755))
+	testutil.FailErr(t, "write worktree HEAD", os.WriteFile(filepath.Join(workDir, "HEAD"), []byte("ref: refs/heads/work\n"), 0o644))
+	waitForRefEvent(t, "the new worktree is reported", 15*time.Second,
+		func() bool { return headMoved.Load() > before },
+		func() string {
+			return fmt.Sprintf("before=%d headMoved=%d coverage=%+v", before, headMoved.Load(), repochange.Coverage(root))
+		},
+	)
+}
+
+// The first fetch creates the folders of its remote branches while the watch runs.
+func TestRefWatchReportsAFirstFetchAndANewTag(t *testing.T) {
+	t.Cleanup(func() { repochange.ResetDebouncerForTest(context.Background()) })
+	repochangetest.Acquire(t)
+	dir := t.TempDir()
+	seedBareGitLayout(t, dir)
+	root := canonicalTestDir(t, dir)
+	ensureLiveRoot(t, dir)
+	for _, name := range []string{"refs/remotes/origin/feature/one", "refs/tags/v1"} {
+		var changed, moved atomic.Int32
+		unbind := repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
+			if ev.ProjectDir == root && ev.Kind == repochange.RefsChanged {
+				changed.Add(1)
+			}
+			if ev.ProjectDir == root && ev.Kind == repochange.HeadMoved {
+				moved.Add(1)
+			}
+		})
+		path := filepath.Join(dir, ".git", filepath.FromSlash(name))
+		testutil.FailErr(t, "make ref folder", os.MkdirAll(filepath.Dir(path), 0o755))
+		testutil.FailErr(t, "write ref", os.WriteFile(path, []byte("cccccccccccccccccccccccccccccccccccccccc\n"), 0o644))
+		testutil.WaitFor(t, name+" is reported", func() bool { return changed.Load() > 0 })
+		unbind()
+		if moved.Load() != 0 {
+			t.Fatalf("%s was reported as a moved head", name)
+		}
+	}
+}
+
+// Deleting .git and cloning again in the same place keeps the watch.
+func TestRefWatchFollowsARepositoryThatWasReplaced(t *testing.T) {
+	t.Cleanup(func() { repochange.ResetDebouncerForTest(context.Background()) })
+	repochangetest.Acquire(t)
+	dir := t.TempDir()
+	seedBareGitLayout(t, dir)
+	root := canonicalTestDir(t, dir)
+	var headMoved, tagged atomic.Int32
+	t.Cleanup(repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
+		if ev.ProjectDir != root {
+			return
+		}
+		switch ev.Kind {
+		case repochange.HeadMoved:
+			headMoved.Add(1)
+		case repochange.RefsChanged:
+			tagged.Add(1)
+		case repochange.WorktreeChanged, repochange.IndexChanged:
+		}
+	}))
+	ensureLiveRoot(t, dir)
+	beforeReplace := headMoved.Load()
+	testutil.FailErr(t, "remove repository", os.RemoveAll(filepath.Join(dir, ".git")))
+	seedBareGitLayout(t, dir)
+	testutil.FailErr(t, "advance replaced branch", os.WriteFile(filepath.Join(dir, ".git", "refs", "heads", "main"), []byte("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n"), 0o644))
+	tags := filepath.Join(dir, ".git", "refs", "tags")
+	testutil.FailErr(t, "make tag folder", os.MkdirAll(tags, 0o755))
+	// A moved head includes a changed tag, so wait until the replacement is reported.
+	waitForRefEvent(t, "the replacement is reported", 15*time.Second,
+		func() bool { return headMoved.Load() > beforeReplace && !repochange.RefReportPendingForTest(root) },
+		func() string {
+			return fmt.Sprintf("beforeReplace=%d headMoved=%d pending=%t coverage=%+v", beforeReplace, headMoved.Load(), repochange.RefReportPendingForTest(root), repochange.Coverage(root))
+		},
+	)
+	if status := repochange.SettleRootStatus(t.Context(), root, time.Minute); status == repochange.SettleUnsettled {
+		t.Fatal("the replacement did not settle")
+	}
+	beforeTag := tagged.Load()
+	testutil.FailErr(t, "write tag", os.WriteFile(filepath.Join(tags, "v1"), []byte("cccccccccccccccccccccccccccccccccccccccc\n"), 0o644))
+	waitForRefEvent(t, "the tag of the new repository is reported", 15*time.Second,
+		func() bool { return tagged.Load() > beforeTag },
+		func() string {
+			return fmt.Sprintf("beforeTag=%d tagged=%d headMoved=%d coverage=%+v", beforeTag, tagged.Load(), headMoved.Load(), repochange.Coverage(root))
+		},
+	)
+}

@@ -37,6 +37,7 @@ type Result struct {
 	Bytes       int64
 	SHA256      string
 	Publication PublicationState
+	Verified    bool // Committed bytes confirmed independently of directory sync.
 }
 
 // Target exposes the destination through its held parent.

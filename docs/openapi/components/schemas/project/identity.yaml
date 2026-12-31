@@ -214,6 +214,7 @@ components:
           type: boolean
     UpdateProjectRootRequest:
       x-go-generate: true
+      x-export-bounds: true
       type: object
       additionalProperties: false
       properties:

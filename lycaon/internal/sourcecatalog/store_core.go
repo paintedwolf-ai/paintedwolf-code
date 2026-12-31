@@ -61,6 +61,8 @@ func publishGeneration(ctx context.Context, tx *sql.Tx, complete bool) (TreeStat
 type storeCore struct {
 	instance  uint64
 	projectID string
+	stores    *TreeStores
+	treeKey   string
 	mu        storeMutex
 	root      Root
 	file      string
@@ -68,6 +70,10 @@ type storeCore struct {
 	// loading is open while the first opener reads the store's file.
 	loading  chan struct{}
 	building bool
+	// holders counts active openers and open views keeping this store resident;
+	// guarded by mu. Capacity eviction passes over a held store, and releasing a
+	// holder re-checks over-limit eviction.
+	holders int
 	// settled means the running pass published its final generation and
 	// recorded the epoch that generation observed; nothing newer is pending
 	// unless that epoch asked for another pass.
@@ -282,26 +288,42 @@ func readStoreStatus(ctx context.Context, s projectionStore) (TreeStatus, error)
 
 // readTx pins one read-only transaction against the published generation.
 func (s *storeCore) readTx(ctx context.Context, status TreeStatus) (*sql.DB, *sql.Tx, TreeStatus, error) {
+	s.mu.Lock()
+	retired := s.retired
+	s.mu.Unlock()
+	if retired {
+		return nil, nil, status, pagedview.ErrExpired
+	}
 	u := url.URL{Scheme: "file", Path: s.file}
 	db, err := catalogdb.OpenCatalog(u.String() + "?mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(1000)&_pragma=cache_size(-4096)")
 	if err != nil {
-		return nil, nil, status, err
+		return nil, nil, status, s.retiredReadErr(err)
 	}
 	db.SetMaxOpenConns(1)
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		_ = db.Close()
-		return nil, nil, status, err
+		return nil, nil, status, s.retiredReadErr(err)
 	}
 	var validated int64
 	if err = tx.QueryRowContext(ctx, "SELECT revision, validated, complete FROM meta WHERE id=1").
 		Scan(&status.Revision, &validated, &status.Complete); err != nil {
 		_ = tx.Rollback()
 		_ = db.Close()
-		return nil, nil, status, err
+		return nil, nil, status, s.retiredReadErr(err)
 	}
 	status.ValidatedAt = time.Unix(0, validated)
 	return db, tx, status, nil
+}
+
+func (s *storeCore) retiredReadErr(err error) error {
+	s.mu.Lock()
+	retired := s.retired
+	s.mu.Unlock()
+	if retired {
+		return pagedview.ErrExpired
+	}
+	return err
 }
 
 // openStore refreshes a projection and reports whether a generation is readable.
@@ -328,7 +350,11 @@ func openStore(ctx context.Context, s projectionStore, wait time.Duration, trees
 			core.loading = nil
 			close(loading)
 			if err != nil {
+				retired := core.retired
 				core.mu.Unlock()
+				if retired {
+					return TreeStatus{}, pagedview.ErrExpired
+				}
 				return TreeStatus{}, err
 			}
 			if core.status.State == "" {
@@ -507,6 +533,9 @@ func refreshStore(ctx context.Context, s projectionStore, trees *TreeStores, epo
 		// A canceled pass is drained or suspended, not failed.
 		if failed && indexed {
 			index.stores.notifyCoverage(change)
+		}
+		if core.stores != nil {
+			core.stores.reapStore(core.treeKey, s)
 		}
 		return
 	}

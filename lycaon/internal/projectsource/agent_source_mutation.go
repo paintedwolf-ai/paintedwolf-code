@@ -142,6 +142,23 @@ func (s *SourceMutationService) prepareAgentEffectOpt(ctx context.Context, effec
 	return &agentSourceMutation{service: s, row: row, release: release}, nil
 }
 
+// agentEffectPublished is the single rule shared by single-edit and batch paths
+// for deciding whether an attempted filesystem mutation was published.
+// When publication is non-nil, only publication.Committed() proves publication;
+// PublicationNotCommitted never falls back to comparing destination bytes.
+func agentEffectPublished(attempted bool, publication *fseffect.PublicationState, err error, effect *sourceeffect.Plan) bool {
+	if !attempted {
+		return false
+	}
+	if publication != nil {
+		return publication.Committed()
+	}
+	if err == nil {
+		return true
+	}
+	return observeAgentEffect(effect) == nil
+}
+
 // Finish records the effect's result even if its request was canceled.
 func (m *agentSourceMutation) Finish(ctx context.Context, publication *fseffect.PublicationState, effectErr error) error {
 	if m.release != nil {
@@ -159,8 +176,13 @@ func (m *agentSourceMutation) Finish(ctx context.Context, publication *fseffect.
 		m.row.Status, m.row.Error = SourceMutationFailed, effectErr.Error()
 		return errors.Join(effectErr, m.service.Journal.update(ctx, m.row))
 	}
-	if publication == nil && effectErr != nil && observeAgentEffect(m.row.Plan.AgentEffect) != nil {
-		m.row.Status, m.row.Error = SourceMutationDiverged, effectErr.Error()
+	if !agentEffectPublished(true, publication, effectErr, m.row.Plan.AgentEffect) {
+		if effectErr != nil {
+			m.row.Error = effectErr.Error()
+		} else {
+			m.row.Error = "file effect was not committed"
+		}
+		m.row.Status = SourceMutationDiverged
 		return errors.Join(effectErr, m.service.Journal.update(ctx, m.row))
 	}
 	m.row.Status, m.row.Error = SourceMutationFileApplied, ""
@@ -178,6 +200,14 @@ func (m *agentSourceMutation) Finish(ctx context.Context, publication *fseffect.
 
 func (s *SourceMutationService) recoverAgentEffect(ctx context.Context, row *sourceMutationRow) error {
 	if row.Status == SourceMutationPrepared {
+		if row.Plan.BatchPrepared {
+			row.Status, row.Error = SourceMutationDiverged, "interrupted batch file effect could not be confirmed"
+			return s.Journal.update(ctx, row)
+		}
+		if effect := row.Plan.AgentEffect; effect != nil && effect.Record.BeforeSHA256 != "" && effect.Record.BeforeSHA256 == effect.Record.AfterSHA256 {
+			row.Status, row.Error = SourceMutationDiverged, "interrupted file effect could not be confirmed: unchanged digest"
+			return s.Journal.update(ctx, row)
+		}
 		if err := observeAgentEffect(row.Plan.AgentEffect); err != nil {
 			row.Status, row.Error = SourceMutationDiverged, "interrupted file effect could not be confirmed: "+err.Error()
 			return s.Journal.update(ctx, row)

@@ -2,7 +2,9 @@ package git
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -10,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 )
 
@@ -18,6 +21,7 @@ type preparedOperation struct {
 	scratch       string
 	result        OperationResult
 	files         []RestoreFile
+	written       []string
 	inputs        map[string]RestoreContent
 	status        string
 	copied        int64
@@ -69,9 +73,14 @@ func prepareOperation(ctx context.Context, repo gitrepo.Repo, plan operationPlan
 	if err != nil {
 		return nil, err
 	}
-	if err = p.rehearse(ctx, repo); err != nil {
-		p.close()
-		return nil, err
+	if err = p.rehearse(gitstate.Rehearse(ctx), repo); err != nil {
+		var precondition *OperationError
+		if errors.As(err, &precondition) {
+			p.close()
+			return nil, err
+		}
+		p.result.Status, p.result.ExitCode = OperationFailed, -1
+		return p, err
 	}
 	if err = p.validate(ctx, repo); err != nil {
 		p.close()
@@ -131,9 +140,10 @@ func (p *preparedOperation) checkState(ctx context.Context, repo gitrepo.Repo) e
 
 func (p *preparedOperation) captureMetadata(repo gitrepo.Repo) error {
 	paths := append(repo.LocalConfigFiles(), filepath.Join(repo.CommonDir, "info", "attributes"), filepath.Join(repo.CommonDir, "logs", "refs", "stash"))
-	for _, name := range []string{"HEAD", "index", "MERGE_HEAD", "MERGE_MSG", "MERGE_MODE", "ORIG_HEAD", "MERGE_AUTOSTASH", "AUTO_MERGE", "info/sparse-checkout"} {
+	for _, name := range []string{"HEAD", "index", "MERGE_HEAD", "MERGE_MSG", "MERGE_MODE", "ORIG_HEAD", "MERGE_AUTOSTASH", "AUTO_MERGE"} {
 		paths = append(paths, filepath.Join(repo.GitDir, name))
 	}
+	paths = append(paths, filepath.Join(repo.WorktreeStorageDir(), "info", "sparse-checkout"))
 	for _, path := range paths {
 		if err := p.capture(path); err != nil {
 			return err
@@ -162,36 +172,36 @@ func (p *preparedOperation) capture(path string) error {
 	return nil
 }
 
-func (p *preparedOperation) rehearse(ctx context.Context, repo gitrepo.Repo) error {
+func (p *preparedOperation) rehearse(effect gitstate.Effect, repo gitrepo.Repo) error {
 	scratch := filepath.Join(p.scratch, "repository")
 	if len(p.addPaths()) == 0 {
-		if err := p.checkTreeBudget(ctx, repo.Root); err != nil {
+		if err := p.checkTreeBudget(effect, repo.Root); err != nil {
 			return err
 		}
 	}
-	if err := p.prepareScratch(ctx, repo, scratch); err != nil {
+	if err := p.prepareScratch(effect, repo, scratch); err != nil {
 		return err
 	}
-	dirty, err := p.copyLocalChanges(ctx, repo, scratch)
+	dirty, err := p.copyLocalChanges(effect, repo, scratch)
 	if err != nil {
 		return err
 	}
-	if err := p.copyStashes(ctx, repo.Root, scratch); err != nil {
+	if err := p.copyStashes(effect, repo.Root, scratch); err != nil {
 		return err
 	}
-	return p.rehearseResult(ctx, repo, scratch, dirty)
+	return p.rehearseResult(effect, repo, scratch, dirty)
 }
 
-func (p *preparedOperation) prepareScratch(ctx context.Context, repo gitrepo.Repo, scratch string) error {
-	if _, err := restoreGit(ctx, p.scratch, p.opts, "clone", "--shared", "--no-checkout", "--no-hardlinks", "--", repo.Root, scratch); err != nil {
+func (p *preparedOperation) prepareScratch(effect gitstate.Effect, repo gitrepo.Repo, scratch string) error {
+	if _, err := changeGit(effect, p.scratch, p.opts, "clone", "--shared", "--no-checkout", "--no-hardlinks", "--", repo.Root, scratch); err != nil {
 		return err
 	}
-	if err := p.prepareConfig(ctx, repo, scratch); err != nil {
+	if err := p.prepareConfig(effect, repo, scratch); err != nil {
 		return err
 	}
 	// Materialize the baseline before copying the live index and dirty files.
 	if p.result.Before.Head != "" && len(p.addPaths()) == 0 {
-		if _, err := restoreGit(ctx, scratch, p.opts, "checkout", "--detach", p.result.Before.Head, "--"); err != nil {
+		if _, err := changeGit(effect, scratch, p.opts, "checkout", "--detach", p.result.Before.Head, "--"); err != nil {
 			return err
 		}
 	}
@@ -199,13 +209,13 @@ func (p *preparedOperation) prepareScratch(ctx context.Context, repo gitrepo.Rep
 		ref := "refs/heads/" + p.result.Before.Branch
 		if p.result.Before.Head != "" {
 			if err := writeScratchRef(scratch, ref, p.result.Before.Head); err != nil {
-				if _, err := restoreGit(ctx, scratch, p.opts, "update-ref", ref, p.result.Before.Head); err != nil {
+				if _, err := changeGit(effect, scratch, p.opts, "update-ref", ref, p.result.Before.Head); err != nil {
 					return err
 				}
 			}
 		}
 		if err := writeScratchRef(scratch, "HEAD", "ref: "+ref); err != nil {
-			if _, err := restoreGit(ctx, scratch, p.opts, "symbolic-ref", "HEAD", ref); err != nil {
+			if _, err := changeGit(effect, scratch, p.opts, "symbolic-ref", "HEAD", ref); err != nil {
 				return err
 			}
 		}
@@ -213,13 +223,13 @@ func (p *preparedOperation) prepareScratch(ctx context.Context, repo gitrepo.Rep
 	for ref, oid := range p.refs {
 		if strings.HasPrefix(ref, "refs/heads/") && oid != "" {
 			if err := writeScratchRef(scratch, ref, oid); err != nil {
-				if _, err := restoreGit(ctx, scratch, p.opts, "update-ref", ref, oid); err != nil {
+				if _, err := changeGit(effect, scratch, p.opts, "update-ref", ref, oid); err != nil {
 					return err
 				}
 			}
 		}
 	}
-	if err := p.copyIndex(ctx, repo, scratch); err != nil {
+	if err := p.copyIndex(effect, repo, scratch); err != nil {
 		return err
 	}
 	if _, sequence := sequenceKinds[p.request.Kind]; sequence && p.request.continuing() {
@@ -238,7 +248,7 @@ func (p *preparedOperation) prepareScratch(ctx context.Context, repo gitrepo.Rep
 	return nil
 }
 
-func (p *preparedOperation) copyLocalChanges(ctx context.Context, repo gitrepo.Repo, scratch string) ([]string, error) {
+func (p *preparedOperation) copyLocalChanges(effect gitstate.Effect, repo gitrepo.Repo, scratch string) ([]string, error) {
 	if p.request.Kind == "stage" || (p.status == "" && len(p.addPaths()) == 0) {
 		return nil, nil
 	}
@@ -248,18 +258,18 @@ func (p *preparedOperation) copyLocalChanges(ctx context.Context, repo gitrepo.R
 		stagedArgs = []string{"ls-files", "--cached", "-z", "--"}
 	}
 	stagedArgs = append(stagedArgs, p.addPaths()...)
-	staged, err := gitPaths(ctx, repo.Root, stagedArgs...)
+	staged, err := gitPaths(effect, repo.Root, stagedArgs...)
 	if err != nil {
 		return nil, err
 	}
-	recordOperationVisits(ctx, len(staged))
+	recordOperationVisits(effect, len(staged))
 	indexPath := filepath.Join(repo.GitDir, "index")
 	if err := p.capture(indexPath); err != nil {
 		return nil, err
 	}
 	if p.inputs[indexPath].SHA256 != p.result.Before.Index {
 		p.result.Before.Index = p.inputs[indexPath].SHA256
-		if err := p.copyIndex(ctx, repo, scratch); err != nil {
+		if err := p.copyIndex(effect, repo, scratch); err != nil {
 			return nil, err
 		}
 	}
@@ -268,18 +278,18 @@ func (p *preparedOperation) copyLocalChanges(ctx context.Context, repo gitrepo.R
 		dirtyArgs = append(dirtyArgs, "--")
 		dirtyArgs = append(dirtyArgs, paths...)
 	}
-	dirty, err := gitPaths(ctx, repo.Root, dirtyArgs...)
+	dirty, err := gitPaths(effect, repo.Root, dirtyArgs...)
 	if err != nil {
 		return nil, err
 	}
-	recordOperationVisits(ctx, len(dirty))
+	recordOperationVisits(effect, len(dirty))
 	if paths := p.addPaths(); len(paths) > 0 {
 		trackedArgs := append([]string{"ls-files", "--cached", "-z", "--"}, paths...)
-		tracked, err := gitPaths(ctx, repo.Root, trackedArgs...)
+		tracked, err := gitPaths(effect, repo.Root, trackedArgs...)
 		if err != nil {
 			return nil, err
 		}
-		recordOperationVisits(ctx, len(tracked))
+		recordOperationVisits(effect, len(tracked))
 		dirty = append(dirty, tracked...)
 	}
 	dirty = uniquePaths(append(dirty, staged...))
@@ -291,7 +301,7 @@ func (p *preparedOperation) copyLocalChanges(ctx context.Context, repo gitrepo.R
 	for _, path := range dirty {
 		if p.request.Kind == "add" {
 			if info, err := os.Lstat(filepath.Join(repo.Root, path)); err == nil && info.IsDir() {
-				if err := p.copyNestedRepo(ctx, repo.Root, scratch, path); err != nil {
+				if err := p.copyNestedRepo(effect, repo.Root, scratch, path); err != nil {
 					return nil, err
 				}
 				continue
@@ -307,31 +317,29 @@ func (p *preparedOperation) copyLocalChanges(ctx context.Context, repo gitrepo.R
 	return dirty, nil
 }
 
-func (p *preparedOperation) rehearseResult(ctx context.Context, repo gitrepo.Repo, scratch string, dirty []string) error {
+func (p *preparedOperation) rehearseResult(effect gitstate.Effect, repo gitrepo.Repo, scratch string, dirty []string) error {
 	var before RepositoryState
 	var err error
 	if !p.result.Before.Dirty && len(p.result.Before.Conflicts) == 0 && len(p.addPaths()) == 0 && len(dirty) == 0 {
-		before, err = readRepositoryMetadata(ctx, scratch)
+		before, err = readRepositoryMetadata(effect, scratch)
 	} else {
-		before, err = readRepositoryState(ctx, scratch)
+		before, err = readRepositoryState(effect, scratch)
 	}
 	if err != nil {
 		return err
 	}
-	indexBefore, err := readOperationIndex(ctx, scratch, hermeticOpts(0))
+	indexBefore, err := readOperationIndex(effect, scratch, hermeticOpts(0))
 	if err != nil {
 		return err
 	}
-	out, code, runErr := p.run(ctx, scratch)
-	after, err := readRepositoryState(ctx, scratch)
+	out, code, runErr := p.run(effect, scratch)
+	after, err := readRepositoryState(effect, scratch)
 	if err != nil {
 		return err
 	}
 	p.expectedState = after
 	p.result.ExitCode = code
 	p.result.Diagnostics = string(out)
-	p.result.After = p.result.Before // A failed rehearsal has no live effect.
-	p.result.AfterObserved = true
 	p.result.Status = operationStatus(before, after, code, runErr)
 	if runErr != nil {
 		return runErr
@@ -339,8 +347,20 @@ func (p *preparedOperation) rehearseResult(ctx context.Context, repo gitrepo.Rep
 	if p.result.Status == "failed" {
 		return nil
 	}
-	indexAfter, err := readOperationIndex(ctx, scratch, hermeticOpts(0))
+	indexAfter, err := readOperationIndex(effect, scratch, hermeticOpts(0))
 	if err != nil {
+		return err
+	}
+	// Conflicts that already stood are not the result of a command that failed.
+	if code != 0 && before.Head == after.Head && maps.Equal(indexBefore, indexAfter) {
+		p.result.Status = OperationFailed
+		return nil
+	}
+	p.written, err = p.writtenPaths(effect, repo.Root, scratch, indexBefore, indexAfter, after)
+	if err != nil {
+		return err
+	}
+	if err := refuseReplacingIgnored(effect, repo.Root, p.folderWrites()); err != nil {
 		return err
 	}
 	if !p.request.indexOnly() {
@@ -350,7 +370,7 @@ func (p *preparedOperation) rehearseResult(ctx context.Context, repo gitrepo.Rep
 			candidates = append(candidates, diffOperationIndexPaths(indexBefore, indexAfter)...)
 		} else {
 			if p.result.Before.Head != "" && after.Head != "" && p.result.Before.Head != after.Head {
-				changed, err := gitPaths(ctx, scratch, "diff", "--name-only", "--no-renames", "-z", p.result.Before.Head, after.Head, "--")
+				changed, err := gitPaths(effect, scratch, "diff", "--name-only", "--no-renames", "-z", p.result.Before.Head, after.Head, "--")
 				if err != nil {
 					return err
 				}
@@ -358,7 +378,7 @@ func (p *preparedOperation) rehearseResult(ctx context.Context, repo gitrepo.Rep
 			}
 			if after.Dirty {
 				changedArgs := []string{"ls-files", "--modified", "--deleted", "--others", "--exclude-standard", "-z"}
-				changed, err := gitPaths(ctx, scratch, changedArgs...)
+				changed, err := gitPaths(effect, scratch, changedArgs...)
 				if err != nil {
 					return err
 				}
@@ -369,17 +389,17 @@ func (p *preparedOperation) rehearseResult(ctx context.Context, repo gitrepo.Rep
 			return err
 		}
 	}
-	if err := p.prepareIndexFiles(ctx, scratch, indexBefore, indexAfter); err != nil {
+	if err := p.prepareIndexFiles(effect, scratch, indexBefore, indexAfter); err != nil {
 		return err
 	}
 	p.result.Paths = uniquePaths(p.result.Paths)
 	if !hasOperationAttributes(repo, scratch, p.result.Paths, indexBefore, indexAfter) {
 		return nil
 	}
-	if err := checkOperationFilters(ctx, repo.Root, p.result.Paths); err != nil {
+	if err := checkOperationFilters(effect, repo.Root, p.result.Paths); err != nil {
 		return err
 	}
-	return checkOperationFilters(ctx, scratch, p.result.Paths)
+	return checkOperationFilters(effect, scratch, p.result.Paths)
 }
 
 func (p *preparedOperation) prepareFiles(root, scratch string, paths []string) error {
@@ -453,7 +473,10 @@ func (p *preparedOperation) validate(ctx context.Context, repo gitrepo.Repo) err
 	}
 	for path, expected := range p.nestedHeads {
 		actual, err := ResolveOptionalObject(ctx, filepath.Join(repo.Root, path), "HEAD^{commit}")
-		if err != nil || actual != expected {
+		if err != nil {
+			return err
+		}
+		if actual != expected {
 			return operationRefusal("repository_changed_during_review", path)
 		}
 	}
@@ -488,20 +511,28 @@ func (p *preparedOperation) validate(ctx context.Context, repo gitrepo.Repo) err
 	return nil
 }
 
-func (p *preparedOperation) verifyFiles(ctx context.Context, root string) error {
-	for _, file := range p.files {
-		if file.IndexOnly {
+// observeFiles lists the reviewed files that changed. The error names the first
+// one without its reviewed content.
+func observeFiles(root string, files []RestoreFile) ([]ChangedFile, error) {
+	var changed []ChangedFile
+	var differs error
+	for _, file := range files {
+		if file.IndexOnly || sameContent(file.Before, file.After) {
 			continue
 		}
 		actual, err := readOperationContent(root, file.Path)
-		if err != nil {
-			return err
+		reviewed := err == nil && sameContent(actual, file.After)
+		if !reviewed && differs == nil {
+			differs = err
+			if err == nil {
+				differs = fmt.Errorf("result differs from reviewed Git content: %s", file.Path)
+			}
 		}
-		if !sameContent(actual, file.After) {
-			return fmt.Errorf("result differs from reviewed Git content: %s", file.Path)
+		if err != nil || !sameContent(actual, file.Before) {
+			changed = append(changed, ChangedFile{Path: file.Path, Reviewed: reviewed, Removed: err == nil && !actual.Exists})
 		}
 	}
-	return p.verifyIndex(ctx, root)
+	return changed, differs
 }
 
 func sameContent(a, b RestoreContent) bool {

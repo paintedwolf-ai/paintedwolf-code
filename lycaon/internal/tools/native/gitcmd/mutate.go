@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -31,6 +32,11 @@ func invokeMutation(ctx context.Context, p Prepared, tc tools.ToolContext, strea
 		out.w = io.Discard
 	}
 	spec := p.command.spec
+	ctx = gitstate.OnUnrecorded(ctx, func(error) {
+		if out := tc.Effects.Out; out != nil {
+			out.Facts = out.Facts.WithFeedback(policycode.GitChangeNotInHistory, map[string]any{"detail": spec.Name}, nil)
+		}
+	})
 	if p.operationMode.ReadOnly {
 		status, err := p.run(ctx, tc, streams)
 		return settle(status, err, spec.Name)
@@ -122,6 +128,9 @@ func runAdd(ctx context.Context, p Prepared, tc tools.ToolContext, dir string, r
 	}
 	mut := p.mutations()
 	result, err := mut.Operate(ctx, tc, git.OperationRequest{Kind: "add", Mode: mode, Paths: paths})
+	if result.Attempted {
+		reportStoredFiles(ctx, result.Paths)
+	}
 	if err == nil {
 		recordStaged(p.owners, tc.ChatSessionID(), repo.Root, append(append([]string{}, result.Paths...), paths...))
 	}
@@ -184,18 +193,19 @@ func runCommit(ctx context.Context, p Prepared, tc tools.ToolContext, dir string
 	}
 	hash, staging, err := mut.Commit(ctx, tc, native.GitCommitRequest{Message: msg, Paths: paths, Staged: staged, Amend: has(p.Argv, "--amend"),
 		IdentityName: p.command.configValue("user.name"), IdentityEmail: p.command.configValue("user.email")})
+	reportStoredFiles(ctx, staging.Paths)
 	if err != nil {
 		var cf *git.CommitFailed
 		if errors.As(err, &cf) {
 			writeLine(stderr, cf.Output)
 			code := max(cf.ExitCode, 1)
-			certainty := toolcontract.EffectNone
-			if len(staging.Paths) > 0 {
-				certainty = toolcontract.EffectCompleted
-			}
-			return toolcontract.ProducerResult{Status: code, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: certainty}, nil
+			return toolcontract.ProducerResult{Status: code, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
 		}
-		return settleGitError(err, stderr, toolcontract.EffectNone)
+		certainty := toolcontract.EffectNone
+		if hash != "" {
+			certainty = toolcontract.EffectCompleted
+		}
+		return settleGitError(err, stderr, certainty)
 	}
 	unstageRecorded(p.owners, tc.ChatSessionID(), repo.Root, staging.Paths)
 	if !has(p.Argv, "-q") {
@@ -225,11 +235,12 @@ func runRestore(ctx context.Context, p Prepared, tc tools.ToolContext, dir strin
 	}
 	mut := p.mutations()
 	restored, err := mut.Restore(ctx, tc, git.GitRestoreOpts{Paths: paths, Source: source, Staged: staged, Worktree: worktree})
+	reportPlacedFiles(ctx, restored)
 	if err != nil {
-		return settleRestoreError(err, stderr)
+		return settleRestoreError(err, stderr, attemptCertainty(restored))
 	}
 	if staged {
-		unstageRecorded(p.owners, tc.ChatSessionID(), repo.Root, restored)
+		unstageRecorded(p.owners, tc.ChatSessionID(), repo.Root, paths)
 	}
 	return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectCompleted}, nil
 }

@@ -402,18 +402,22 @@ class InstalledUiAdapterTests(unittest.TestCase):
         with patch.object(ui_adapter, 'add_litellm_provider_via_ui', return_value=('L', {'provider_id': 'p1'}, [])), \
                 patch.object(ui_adapter, 'select_discovered_model_via_ui',
                              return_value={'default_selection_observed': True, 'via': 'atspi_ui'}), \
+                patch.object(ui_adapter, 'remove_provider_via_ui', return_value=True) as rm_fail1, \
                 patch.object(ui_adapter, 'run', return_value={'exit_code': 1, 'timed_out': False, 'output_limit': False}):
             with self.assertRaises(CaseFailed):
                 ui_adapter.GuiToolTurn(app, provider, Path('/tmp/proj')).__enter__()
+            rm_fail1.assert_called_once_with(app, 'L')
 
         with patch.object(ui_adapter, 'add_litellm_provider_via_ui', return_value=('L', {'provider_id': 'p1'}, [])), \
                 patch.object(ui_adapter, 'select_discovered_model_via_ui',
                              return_value={'default_selection_observed': True, 'via': 'atspi_ui'}), \
+                patch.object(ui_adapter, 'remove_provider_via_ui', return_value=True) as rm_fail2, \
                 patch.object(ui_adapter, 'run', return_value={'exit_code': 0, 'timed_out': False, 'output_limit': False}), \
                 patch.object(ui_adapter, 'project_for_owned_root', return_value=None), \
                 patch.object(ui_adapter.time, 'monotonic', side_effect=[0.0, 31.0]):
             with self.assertRaises(CaseUnavailable):
                 ui_adapter.GuiToolTurn(app, provider, Path('/tmp/proj')).__enter__()
+            rm_fail2.assert_called_once_with(app, 'L')
 
         turn_err = ui_adapter.GuiToolTurn(app, provider, Path('/tmp/proj'))
         turn_err.session_id = 'sess-1'

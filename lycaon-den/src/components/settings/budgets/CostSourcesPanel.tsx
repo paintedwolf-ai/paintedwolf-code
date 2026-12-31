@@ -1,6 +1,7 @@
 import { settingAnchor, settingLabel } from "../../../settings/settings-registry.ts";
 import { For, Show, createSignal, snapshot } from "solid-js";
 import type { LycaonClient } from "../../../api/client.ts";
+import { reportSettingsWriteError, useSettingsErrorVisible } from "../settings-write-error.ts";
 import type {
   PricingSourceMeta,
   SettingsPricing,
@@ -49,6 +50,7 @@ function metaFor(
  * background and reports progress through `refreshing`.
  */
 export function CostSourcesPanel(props: Props) {
+  const isErrorVisible = useSettingsErrorVisible();
   const [refreshingId, setRefreshingId] = createSignal<string | undefined>();
   const [needsSource, setNeedsSource] = createSignal(false);
 
@@ -69,18 +71,26 @@ export function CostSourcesPanel(props: Props) {
     setNeedsSource(false);
     props.settingsStore.actions.setError(undefined);
     props.settingsStore.actions.setPricing(withPendingPricing(cur, next));
+    const c = props.client;
     saves = saves.then(async () => {
       try {
-        const updated = await props.client.updatePricingSettings(next);
+        const updated = await c.updatePricingSettings(next);
         confirmed = structuredClone(updated);
         if (mine === latestSave) props.settingsStore.actions.setPricing(updated);
       } catch (err) {
         if (mine === latestSave && confirmed) {
           props.settingsStore.actions.setPricing(confirmed);
         }
-        props.settingsStore.actions.setError(
-          err instanceof Error ? err.message : C.saveError,
-        );
+        const msg = err instanceof Error ? err.message : C.saveError;
+        reportSettingsWriteError({
+          setting: "Pricing source",
+          message: msg,
+          error: err,
+          isVisible: isErrorVisible,
+          superseded: mine !== latestSave,
+          cancelled: props.client !== c,
+          showInline: (m) => props.settingsStore.actions.setError(m),
+        });
       } finally {
         pendingSaves--;
       }
@@ -109,10 +119,11 @@ export function CostSourcesPanel(props: Props) {
   };
 
   const onRefresh = async (id: string) => {
+    const c = props.client;
     setRefreshingId(id);
     props.settingsStore.actions.setError(undefined);
     try {
-      const meta = await props.client.refreshPricingSource(id);
+      const meta = await c.refreshPricingSource(id);
       const cur = pricing();
       if (!cur) return;
       props.settingsStore.actions.setPricing({
@@ -122,9 +133,15 @@ export function CostSourcesPanel(props: Props) {
         ),
       });
     } catch (err) {
-      props.settingsStore.actions.setError(
-        err instanceof Error ? err.message : C.saveError,
-      );
+      const msg = err instanceof Error ? err.message : C.saveError;
+      reportSettingsWriteError({
+        setting: "Pricing source refresh",
+        message: msg,
+        error: err,
+        isVisible: isErrorVisible,
+        cancelled: props.client !== c,
+        showInline: (m) => props.settingsStore.actions.setError(m),
+      });
     } finally {
       setRefreshingId(undefined);
     }

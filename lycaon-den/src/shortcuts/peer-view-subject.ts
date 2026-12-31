@@ -16,6 +16,8 @@ export type PeerOpenSubject =
       projectId: string;
       rootId: string;
       path: string;
+      worktreeId?: string;
+      branchId?: string;
       title: string;
     }
   | {
@@ -37,6 +39,8 @@ export type PeerSubjectFacts = {
   activeFile: {
     rootId: string;
     path: string;
+    worktreeId?: string;
+    branchId?: string;
     title: string;
   } | null;
   /** Split column that currently has keyboard focus. */
@@ -70,6 +74,8 @@ export function resolvePeerOpenSubject(
       projectId: peer.projectId,
       rootId: peer.rootId,
       path: peer.path,
+      ...(peer.worktreeId ? { worktreeId: peer.worktreeId } : {}),
+      ...(peer.branchId ? { branchId: peer.branchId } : {}),
       title: facts.activeFile?.title || peer.path.split("/").pop() || "File",
     };
   }
@@ -107,6 +113,8 @@ export function resolvePeerOpenSubject(
       projectId,
       rootId: facts.activeFile.rootId,
       path: facts.activeFile.path,
+      ...(facts.activeFile.worktreeId ? { worktreeId: facts.activeFile.worktreeId } : {}),
+      ...(facts.activeFile.branchId ? { branchId: facts.activeFile.branchId } : {}),
       title: facts.activeFile.title,
     };
   }
@@ -144,7 +152,12 @@ export function peersForSubject(
     }
     if (subject.kind === "session") return view.sessionId === subject.sessionId;
     if (subject.kind === "file") {
-      return view.rootId === subject.rootId && view.path === subject.path;
+      return (
+        view.rootId === subject.rootId &&
+        view.path === subject.path &&
+        (view.worktreeId ?? "") === (subject.worktreeId ?? "") &&
+        (view.branchId ?? "") === (subject.branchId ?? "")
+      );
     }
     return view.stageId === subject.stageId;
   });

@@ -64,7 +64,7 @@ func (l *modelTurn) retryProseFinishAfterBookkeeping(
 	req modelcall.CompletionRequest,
 	onProgress func(*modelcall.Completion),
 	llmCallID, providerID, model string,
-) (*modelcall.Completion, []string, bool) {
+) (*modelcall.Completion, []string, string, string, modelcall.CompletionRequest, string, bool) {
 	retryReq := req
 	retryReq.ToolUse = modelcall.ToolUseForbidden
 	retryReq.Tools = nil
@@ -78,14 +78,28 @@ func (l *modelTurn) retryProseFinishAfterBookkeeping(
 	})
 	retryReq.Messages = msgs
 	retryCallID := llmCallID + "-prose-retry"
+	markUnknown, ledgerErr := beginTurnCallLedger(ctx, l.Deps.Cost, sess, retryCallID, providerID, model)
+	if ledgerErr != nil {
+		slog.WarnContext(ctx, "open llm call receipt", "call_id", retryCallID, "error", ledgerErr)
+	}
+	settled := false
+	defer func() {
+		if !settled {
+			markUnknown()
+		}
+	}()
 	collected, err := l.collectPromptStream(ctx, sess, client, retryReq, onProgress, retryCallID, providerID, model)
+	if collected.completion != nil {
+		if recErr := l.recordUsage(ctx, sess, retryCallID, collected.providerID, collected.model, retryReq, collected.completion); recErr != nil {
+			slog.WarnContext(ctx, "record llm call usage", "call_id", retryCallID, "error", recErr)
+		} else {
+			settled = true
+		}
+	}
 	if err != nil || collected.completion == nil || strings.TrimSpace(collected.completion.Content) == "" {
-		return nil, nil, false
+		return nil, nil, "", "", retryReq, retryCallID, false
 	}
 	completion := collected.completion
 	completion.ToolCalls = nil
-	if err := l.recordUsage(ctx, sess, retryCallID, collected.providerID, collected.model, retryReq, completion); err != nil {
-		slog.WarnContext(ctx, "record llm call usage", "call_id", retryCallID, "error", err)
-	}
-	return completion, collected.tokens, true
+	return completion, collected.tokens, collected.providerID, collected.model, retryReq, retryCallID, true
 }

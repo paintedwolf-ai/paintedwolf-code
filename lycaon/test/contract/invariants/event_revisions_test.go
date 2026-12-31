@@ -36,7 +36,7 @@ func send(b Bus) { b.Publish(api.Ping, PublishKey{` + tc.fields + `}) }
 		result := invariants.Evaluate(corpus, rule)
 		invariantstest.Expect(t, result, tc.want, 0)
 		if tc.want == invariantstest.Violates {
-			invariantstest.ExpectSite(t, result.Violations, "internal/events/publish.go", 6, "ping")
+			invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/events/publish.go", 6, 20, invariants.ID{Call: "check", Finding: "violation", Key: "ping"})
 		}
 	}
 }

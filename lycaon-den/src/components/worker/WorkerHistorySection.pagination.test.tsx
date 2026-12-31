@@ -36,7 +36,7 @@ function page(
     agent_type: "reviewer",
     state: "delivered",
     messages: messages.map((seq) => ({
-      seq, sender_role: "coordinator", body: String(seq), delivered: true, created_at: created,
+      seq, sender_role: "coordinator", body: String(seq), read: true, read_state: "read", read_at: created, created_at: created,
     })),
     rounds: rounds.map((ordinal) => ({ ordinal, worker_id: `job-${ordinal}`, created_at: created })),
     before,

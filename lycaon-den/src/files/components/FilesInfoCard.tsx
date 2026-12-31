@@ -12,7 +12,7 @@ import { Show, createEffect, createSignal, createMemo, onCleanup, untrack } from
 import type { ProjectRoot } from "../../api/types.ts";
 import { OpenInButton } from "../../components/OpenInButton.tsx";
 import { fileOpenTarget } from "../source/file-open-target.ts";
-import { copyTextToClipboard } from "../../utils/clipboard.ts";
+import { copyToClipboard } from "../../utils/clipboard.ts";
 import { copyPathMenuItems } from "../../components/copy-path-menu-items.ts";
 import { bindChromeContextMenu } from "../../components/context-menu-open.ts";
 import {
@@ -117,18 +117,15 @@ export function FilesInfoCard(props: Props) {
   const onCopyPath = () => {
     const abs = absolutePath();
     if (!abs) return;
-    void copyTextToClipboard(abs);
-    flashCopied();
+    void copyToClipboard(abs, { label: "path", onCopied: flashCopied });
   };
 
   const onCopyRelativePath = () => {
-    void copyTextToClipboard(props.buffer.path);
-    flashCopied();
+    void copyToClipboard(props.buffer.path, { label: "path", onCopied: flashCopied });
   };
 
   const onCopyFileName = () => {
-    void copyTextToClipboard(props.buffer.name);
-    flashCopied();
+    void copyToClipboard(props.buffer.name, { label: "file name", onCopied: flashCopied });
   };
 
   const copyMenuItems = (): ContextMenuItem[] =>

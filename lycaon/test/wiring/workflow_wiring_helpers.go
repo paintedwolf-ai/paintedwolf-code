@@ -2,6 +2,7 @@ package wiring
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/scan"
@@ -254,11 +256,26 @@ func appendSucceededReviewAgent(t *testing.T, h *Harness, ctx context.Context, s
 		ID: uuid.NewString(), ParentSessionID: sess.ID, AgentType: agent, Prompt: "review " + agent, Brief: "review " + agent,
 		Status: api.WorkerStatusPending, SpawnReason: api.SpawnReasonHumanRequest, Scope: &api.TaskScope{Mode: "read"},
 	}
-	testutil.FailErr(t, "bind reviewer "+agent, h.Workflows.Manager.Fanout.BindWorkflowTask(ctx, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID}}, workID, &task))
+	review, err := h.Workflows.Manager.Fanout.BindWorkflowTask(ctx, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID}}, workID, &task)
+	testutil.FailErr(t, "bind reviewer "+agent, err)
 	testutil.FailErr(t, "enqueue defaults "+agent, worker.ApplyEnqueueDefaults(&task,
 		project.ProjectScope{ProjectID: sess.ProjectID, WorkspacePath: sess.WorkspacePath}, worker.DefaultWorkersConfig()))
-	jobID, err := h.Workers.Queue.Enqueue(ctx, task)
+	enqueued, err := h.Workers.Queue.EnqueueWithTx(ctx, sess.ProjectID, task, func(ctx context.Context, prepared api.WorkerTask, hooks worker.TxJobHooks) (string, error) {
+		err := db.InTx(ctx, h.DB, nil, nil, func(_ *db.Queries, tx *sql.Tx) error {
+			if review != nil {
+				if err := h.Workflows.Manager.Fanout.RecordReviewTx(ctx, tx, *review); err != nil {
+					return err
+				}
+			}
+			if err := hooks.Insert(ctx, tx); err != nil {
+				return err
+			}
+			return hooks.Announce(ctx, tx)
+		})
+		return prepared.ID, err
+	})
 	testutil.FailErr(t, "enqueue "+agent, err)
+	jobID := enqueued.ID
 	child, err := h.Store.Sessions.CreateChild(ctx, sess, api.SpawnChildRequest{AgentType: agent, Prompt: "review " + agent})
 	testutil.FailErr(t, "CreateChild "+agent, err)
 	testutil.FailErr(t, "link "+agent, h.Workers.Queue.SetChildSessionID(ctx, jobID, child.ID))

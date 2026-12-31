@@ -17,27 +17,27 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func (g *RuleApprovalGate) GrantOffers(action hitl.ProposedAction, result *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
+func (g *RuleApprovalGate) GrantOffers(action hitl.ProposedAction, result *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
 	return g.offersForCard(action, result, true)
 }
 
 // AbsorbedGrantOffers omits the time rung supplied by the capability card.
-func (g *RuleApprovalGate) AbsorbedGrantOffers(action hitl.ProposedAction, result *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
+func (g *RuleApprovalGate) AbsorbedGrantOffers(action hitl.ProposedAction, result *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
 	return g.offersForCard(action, result, false)
 }
 
-func (g *RuleApprovalGate) offersForCard(action hitl.ProposedAction, result *hitl.ApprovalResult, ownsCard bool) []hitl.ApprovalGrantOffer {
+func (g *RuleApprovalGate) offersForCard(action hitl.ProposedAction, result *hitl.ApprovalResult, ownsCard bool) ([]hitl.ApprovalGrantOffer, error) {
 	if g == nil || g.store == nil || !result.Required() {
-		return nil
+		return nil, nil
 	}
 	reuse := result.Decision.Reuse()
 	if !reuse.Offered() {
-		return nil
+		return nil, nil
 	}
 	// Secret release uses exact fingerprint authority.
 	for _, fired := range result.Decision.Gates() {
 		if fired == api.GateSecretOutbound {
-			return nil
+			return nil, nil
 		}
 	}
 	group := ""
@@ -45,38 +45,41 @@ func (g *RuleApprovalGate) offersForCard(action hitl.ProposedAction, result *hit
 		group = hitl.GroupAlsoAllow
 	}
 	if executionCapabilityDecision(result) {
-		return g.executionCapabilityOffers(action, result, ownsCard, group)
+		return g.executionCapabilityOffers(action, result, ownsCard, group), nil
 	}
 	if action.Execution.PackageExecution != nil && (slices.Contains(result.Decision.Gates(), api.GateRemotePackageExecution) || slices.Contains(result.Decision.Gates(), api.GateRemotePackageExecutionKnown)) {
 		offers := withinReuse(g.packageCoordinateOffers(action, reuse, ownsCard, group), reuse)
-		return append(offers, g.hostResourceGroupOffers(action, false)...)
+		return append(offers, g.hostResourceGroupOffers(action, false)...), nil
 	}
 	predicate := GrantPredicateForAction(action)
 	if action.Invocation.Tool == "write_root" && predicate.Pattern != "" {
 		offers := withinReuse(g.writeRootOffers(action, predicate.Pattern, ownsCard, reuse, group), reuse)
-		return append(offers, g.hostResourceGroupOffers(action, false)...)
+		return append(offers, g.hostResourceGroupOffers(action, false)...), nil
 	}
 	// Exact-action reuse takes precedence over family ladders.
 	if reuse.Shape == gate.ReuseExactAction {
 		offers := withinReuse(exactActionGrantOffers(action, reuse, ownsCard, group), reuse)
-		return append(offers, g.hostResourceGroupOffers(action, false)...)
+		return append(offers, g.hostResourceGroupOffers(action, false)...), nil
 	}
 	if slices.Contains(result.Decision.Gates(), api.GateAgentPolicyChange) {
 		predicate := agentPolicyPredicate(action, result.Decision.Posture)
 		offers := withinReuse(g.grantOffersForPredicate(action, predicate, ownsCard, reuse, group), reuse)
-		return append(offers, g.hostResourceGroupOffers(action, false)...)
+		return append(offers, g.hostResourceGroupOffers(action, false)...), nil
 	}
 	if action.Invocation.Tool == hitl.NetworkEgressTool && opaqueEgressAction(action.Invocation.Args) && predicate.Pattern != "" {
 		offers := withinReuse(g.opaqueEgressOffers(action, predicate, ownsCard, reuse, group), reuse)
-		return append(offers, g.hostResourceGroupOffers(action, false)...)
+		return append(offers, g.hostResourceGroupOffers(action, false)...), nil
 	}
 	if gate.IsFilesystem(result.Decision.Primary) {
 		target := result.Decision.File
 		if target == nil {
-			return g.hostResourceGroupOffers(action, false)
+			return g.hostResourceGroupOffers(action, false), nil
 		}
-		offers := GrantedPathOffers(action, *target, result.Decision, g.sources.Locations)
-		return append(offers, g.hostResourceGroupOffers(action, false)...)
+		offers, err := GrantedPathOffers(action, *target, result.Decision, g.sources.Locations)
+		if err != nil {
+			return nil, err
+		}
+		return append(offers, g.hostResourceGroupOffers(action, false)...), nil
 	}
 	matchedHostResource := false
 	matchedOrdinaryRule := false
@@ -93,10 +96,10 @@ func (g *RuleApprovalGate) offersForCard(action hitl.ProposedAction, result *hit
 	}
 	if ownsCard && (predicate.Category == ApprovalCategoryCommand || predicate.Pattern == "") {
 		offers := withinReuse(exactActionGrantOffers(action, reuse, true, ""), reuse)
-		return append(offers, g.hostResourceGroupOffers(action, hostResourcePrimary)...)
+		return append(offers, g.hostResourceGroupOffers(action, hostResourcePrimary)...), nil
 	}
 	offers := withinReuse(g.grantOffersForPredicate(action, predicate, ownsCard, reuse, group), reuse)
-	return append(offers, g.hostResourceGroupOffers(action, hostResourcePrimary)...)
+	return append(offers, g.hostResourceGroupOffers(action, hostResourcePrimary)...), nil
 }
 
 // hostResourceGroupOffers is the Host resources ladder. Reuse is predicate ×
@@ -267,7 +270,9 @@ func deviceSpatialCategory(cat ApprovalCategory) bool {
 func (g *RuleApprovalGate) writeRootOffers(action hitl.ProposedAction, rawRoot string, mintsTimeRung bool, reuse gate.Reuse, group string) []hitl.ApprovalGrantOffer {
 	root := pathgrant.Canonical(rawRoot)
 	if root == "" {
-		root = strings.TrimSpace(rawRoot)
+		if strings.TrimSpace(rawRoot) != "" {
+			root = rawRoot
+		}
 	}
 	if root == "" {
 		return nil
@@ -289,8 +294,8 @@ func (g *RuleApprovalGate) writeRootOffers(action hitl.ProposedAction, rawRoot s
 		pathPred := &pathgrant.Path{Path: root, Access: pathgrant.AccessWrite, Tree: true}
 		coverage := "writes within `" + root + "`"
 		approvedPath := ""
-		if raw := strings.TrimSpace(rawRoot); raw != "" && raw != root {
-			approvedPath = raw
+		if strings.TrimSpace(rawRoot) != "" && rawRoot != root {
+			approvedPath = rawRoot
 		}
 		grant := hitl.ApprovalGrant{
 			Scope:         scope,
@@ -504,7 +509,7 @@ func (g *RuleApprovalGate) ApplyGrant(grant hitl.ApprovalGrant) (bool, error) {
 func canonicalizePathGrant(grant hitl.ApprovalGrant) hitl.ApprovalGrant {
 	if grant.Predicate.Path != nil && strings.TrimSpace(grant.Predicate.Path.Path) != "" {
 		cp := *grant.Predicate.Path
-		raw := strings.TrimSpace(cp.Path)
+		raw := cp.Path
 		if canonical := pathgrant.Canonical(raw); canonical != "" {
 			if strings.TrimSpace(grant.ApprovedPath) == "" && raw != canonical {
 				grant.ApprovedPath = raw
@@ -516,7 +521,7 @@ func canonicalizePathGrant(grant hitl.ApprovalGrant) hitl.ApprovalGrant {
 		return grant
 	}
 	if ApprovalCategory(grant.Predicate.Category) == ApprovalCategoryPath {
-		raw := strings.TrimSpace(grant.Predicate.Pattern)
+		raw := grant.Predicate.Pattern
 		if canonical := resolveGrantPath(raw, grant.ProjectDir); canonical != "" {
 			if strings.TrimSpace(grant.ApprovedPath) == "" && raw != canonical {
 				grant.ApprovedPath = raw
@@ -553,15 +558,8 @@ func (g *RuleApprovalGate) PathGrants(session, project string) []pathgrant.Path 
 			if grant.Category != ApprovalCategoryPath || grant.Path == nil || grant.Path.Path == "" {
 				continue
 			}
-			switch grant.Scope {
-			case hitl.ApprovalGrantScopeDevice:
+			if grant.ToDomain().AppliesInProject(project) {
 				out = append(out, *grant.Path)
-			case hitl.ApprovalGrantScopeProject:
-				if project != "" && grant.ProjectID == project {
-					out = append(out, *grant.Path)
-				}
-			case hitl.ApprovalGrantScopeOnce, hitl.ApprovalGrantScopeChat:
-				// Single-use and chat grants are read from the session store.
 			}
 		}
 	}
@@ -593,15 +591,8 @@ func (g *RuleApprovalGate) PortGrants(session, project string) []hitl.LocalPort 
 			if grant.Category != ApprovalCategoryLocalPort || grant.LocalPort == nil || !grant.LocalPort.Valid() {
 				continue
 			}
-			switch grant.Scope {
-			case hitl.ApprovalGrantScopeDevice:
+			if grant.ToDomain().AppliesInProject(project) {
 				out = append(out, *grant.LocalPort)
-			case hitl.ApprovalGrantScopeProject:
-				if project != "" && grant.ProjectID == project {
-					out = append(out, *grant.LocalPort)
-				}
-			case hitl.ApprovalGrantScopeOnce, hitl.ApprovalGrantScopeChat:
-				// Single-use and chat grants are read from the session store.
 			}
 		}
 	}
@@ -797,11 +788,25 @@ func (grant ApprovalGrant) ToDomain() hitl.ApprovalGrant {
 
 func matchingDurableGrant(grants []ApprovalGrant, action hitl.ProposedAction, witness hitl.ApprovalGrantWitness) (ApprovalGrant, bool) {
 	for _, grant := range grants {
-		if hitl.WitnessEqual(grant.Witness, witness) && grantMatchesAction(grant.ToDomain(), action) {
+		if durableWitnessMatches(grant, witness) && grantMatchesAction(grant.ToDomain(), action) {
 			return grant, true
 		}
 	}
 	return ApprovalGrant{}, false
+}
+
+func durableWitnessMatches(grant ApprovalGrant, witness hitl.ApprovalGrantWitness) bool {
+	if hitl.WitnessEqual(grant.Witness, witness) {
+		return true
+	}
+	// A device-scoped grant created without a project (for example from global
+	// Settings) has no project roots to bind; it still requires the same
+	// filesystem jail and egress confinement.
+	return grant.Scope == hitl.ApprovalGrantScopeDevice &&
+		strings.TrimSpace(grant.ProjectID) == "" &&
+		grant.Witness.RootsDigest == "" &&
+		grant.Witness.FSJailed == witness.FSJailed &&
+		grant.Witness.Egress == witness.Egress
 }
 
 // withinReuse applies the decision's subject and scope ceilings.

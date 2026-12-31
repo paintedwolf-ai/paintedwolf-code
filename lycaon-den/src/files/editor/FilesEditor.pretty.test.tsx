@@ -47,7 +47,7 @@ import { getFilesEditorView, getFilesEditorViewDoc } from "./files-editor-host.t
 import { applyBufferReveal } from "./files-editor-reveal.ts";
 import { setFilesEditorSecretScreen } from "./files-editor-secret-screen.ts";
 import {
-  copyTextToClipboard,
+  copyToClipboard,
   setupFilesEditorTests,
 } from "./files-editor-test-harness.ts";
 import {
@@ -348,7 +348,7 @@ describe("FilesEditor Source-Native Editable Pretty Integration (Decisions 004 &
     );
 
     // 4. Copy contents copies exact raw text without generated decoration whitespace:
-    await copyTextToClipboard(view.state.doc.toString());
+    await copyToClipboard(view.state.doc.toString());
     expect(filesBufferText(buf)).toBe(rawJsonl);
   });
 

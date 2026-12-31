@@ -21,6 +21,12 @@ func TestCanonicalPathOrMissingRefusesAnythingButAMissingName(t *testing.T) {
 	if err := os.Symlink(filepath.Join(root, "loop"), filepath.Join(root, "loop")); err != nil {
 		testutil.FailErr(t, "os.Symlink failed", err)
 	}
+	if err := os.Symlink(filepath.Join(root, "pair_b"), filepath.Join(root, "pair_a")); err != nil {
+		testutil.FailErr(t, "os.Symlink pair_a failed", err)
+	}
+	if err := os.Symlink(filepath.Join(root, "pair_a"), filepath.Join(root, "pair_b")); err != nil {
+		testutil.FailErr(t, "os.Symlink pair_b failed", err)
+	}
 	locked := filepath.Join(root, "locked")
 	if err := os.Mkdir(locked, 0o700); err != nil {
 		testutil.FailErr(t, "os.Mkdir failed", err)
@@ -31,15 +37,41 @@ func TestCanonicalPathOrMissingRefusesAnythingButAMissingName(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
 
 	for name, want := range map[string]string{
-		filepath.Join(root, "missing", "sock"): filepath.Join(root, "missing", "sock"),
-		filepath.Join(root, "dangling"):        filepath.Join(root, "gone"),
-		file:                                   file,
+		filepath.Join(root, "missing", "sock"):  filepath.Join(root, "missing", "sock"),
+		filepath.Join(root, "dangling"):         filepath.Join(root, "gone"),
+		filepath.Join(root, "dangling", "sock"): filepath.Join(root, "gone", "sock"),
+		file:                                    file,
 	} {
 		if got, ok := CanonicalPathOrMissing(name); !ok || got != want {
-			t.Errorf("%s = %q, %v; want %q", name, got, ok, want)
+			t.Errorf("CanonicalPathOrMissing(%s) = %q, %v; want %q, true", name, got, ok, want)
+		}
+		if got := CanonicalPath(name); got != want {
+			t.Errorf("CanonicalPath(%s) = %q; want %q", name, got, want)
 		}
 	}
-	refused := []string{filepath.Join(file, "sock"), filepath.Join(root, "loop", "sock")}
+	for _, missing := range []string{
+		filepath.Join(root, "dangling"),
+		filepath.Join(root, "dangling", "sock"),
+	} {
+		if got, ok := CanonicalExistingPath(missing); ok {
+			t.Errorf("CanonicalExistingPath(%s) = %q, true; want refused", missing, got)
+		}
+	}
+	loops := []string{
+		filepath.Join(root, "loop"),
+		filepath.Join(root, "loop", "sock"),
+		filepath.Join(root, "pair_a"),
+		filepath.Join(root, "pair_a", "sock"),
+	}
+	for _, name := range loops {
+		if got := CanonicalPath(name); got != "" {
+			t.Errorf("CanonicalPath(%s) = %q; want empty", name, got)
+		}
+		if got, ok := CanonicalExistingPath(name); ok {
+			t.Errorf("CanonicalExistingPath(%s) = %q, true; want refused", name, got)
+		}
+	}
+	refused := append([]string{filepath.Join(file, "sock")}, loops...)
 	if os.Geteuid() != 0 {
 		refused = append(refused, filepath.Join(locked, "sock"))
 	}

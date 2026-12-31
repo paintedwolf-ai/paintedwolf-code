@@ -43,13 +43,23 @@ func (tc argumentCase) checkFamily(t *testing.T, family invariants.Family) {
 
 func (tc argumentCase) checkKey(t *testing.T, family invariants.Family, key string) {
 	t.Helper()
+	tc.checkID(t, family, invariants.ID{Call: "check", Finding: "violation", Key: key})
+}
+
+func (tc argumentCase) checkID(t *testing.T, family invariants.Family, id invariants.ID) {
+	t.Helper()
 	if !strings.Contains(tc.source, "$") || tc.bad == tc.good {
 		t.Fatalf("%s needs a distinct seed and control", tc.rule)
 	}
-	tc.checkRule(t, invariantstest.Bare(invariantstest.Rule(t, family, tc.rule)), key)
+	tc.checkRuleID(t, invariantstest.Bare(invariantstest.Rule(t, family, tc.rule)), id)
 }
 
 func (tc argumentCase) checkRule(t *testing.T, rule invariants.Invariant, key string) {
+	t.Helper()
+	tc.checkRuleID(t, rule, invariants.ID{Call: "check", Finding: "violation", Key: key})
+}
+
+func (tc argumentCase) checkRuleID(t *testing.T, rule invariants.Invariant, id invariants.ID) {
 	t.Helper()
 	for _, pair := range []struct {
 		value string
@@ -65,7 +75,11 @@ func (tc argumentCase) checkRule(t *testing.T, rule invariants.Invariant, key st
 			result := invariants.Evaluate(c, rule)
 			invariantstest.Expect(t, result, pair.want, 1)
 			if pair.want == invariantstest.Violates {
-				invariantstest.ExpectSite(t, result.Violations, tc.file, tc.line, key)
+				file, col := "lycaon/"+tc.file, result.Violations[0].Column
+				if col == 0 {
+					file = tc.file
+				}
+				invariantstest.ExpectSite(t, result.Violations, file, tc.line, col, id)
 			}
 		})
 	}

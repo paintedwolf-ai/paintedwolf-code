@@ -22,6 +22,7 @@ type RoundChanges struct {
 	Err      error
 	CheckErr error
 	observed bool
+	gitOnly  bool
 	changed  *api.ChangedPathSummary
 	source   workercompletion.SourceRevision
 	checkIDs []string
@@ -42,16 +43,20 @@ func (b *BranchService) inspectRound(ctx context.Context, task *api.WorkerTask, 
 		return RoundChanges{Err: err}
 	}
 	if found {
-		evidence.StartCheckpointID, err = round.LiveStart()
-		if err != nil {
-			return RoundChanges{Err: err}
+		uses, useErr := workspace.BranchUsesCheckpoints(root)
+		legacy := task.WorkspaceBaselinePath != "" && ((useErr == nil && !uses) || errors.Is(useErr, os.ErrNotExist))
+		if !legacy {
+			evidence.StartCheckpointID, err = round.LiveStart()
+			if err != nil {
+				return RoundChanges{Err: err}
+			}
 		}
 	}
 	changes, err := workspace.InspectBranch(ctx, root, workspace.SettleBranch, evidence)
 	if err != nil {
 		return RoundChanges{Err: err}
 	}
-	result := RoundChanges{observed: true}
+	result := RoundChanges{observed: true, gitOnly: changes.RefsChanged}
 	if len(changes.Entries) != 0 {
 		entries, err := session.WorkerChangedEntries(changes.Entries)
 		if err != nil {
@@ -100,7 +105,7 @@ func (b *BranchService) prepareCompletion(ctx context.Context, claimed *api.Work
 	if changes.Err != nil {
 		return branchCompletion{}, fmt.Errorf("worker %s: inspect changes: %w", task.ID, changes.Err)
 	}
-	if len(changes.Paths) == 0 {
+	if len(changes.Paths) == 0 && !changes.gitOnly {
 		mergeStatus := api.WorkerMergeStatusAborted
 		if !task.EffectiveScope().IsWrite() {
 			mergeStatus = ""
@@ -119,7 +124,11 @@ func (b *BranchService) prepareCompletion(ctx context.Context, claimed *api.Work
 	// Checkpoint-backed views publish directly; baseline-backed branches capture their delta.
 	// A budget-exceeded overlay stays unsealed for review.
 	if strings.TrimSpace(task.WorkspaceOverlayPath) == "" {
-		checkpointID, err = workspace.PublishBranchCheckpoint(ctx, task.WorkspaceStateRoot, task.WorkspaceRoot)
+		settled, err := b.settledCheckpoints(ctx, task.ProjectID, task.ParentSessionID)
+		if err != nil {
+			return branchCompletion{}, fmt.Errorf("worker %s: read settled checkpoints: %w", task.ID, err)
+		}
+		checkpointID, err = workspace.PublishBranchCheckpoint(ctx, task.WorkspaceStateRoot, task.WorkspaceRoot, settled)
 		if err != nil {
 			return branchCompletion{}, fmt.Errorf("worker %s: publish checkpoint: %w", task.ID, err)
 		}
@@ -142,15 +151,20 @@ func (b *BranchService) prepareCompletion(ctx context.Context, claimed *api.Work
 
 // Only a published checkpoint makes changes pending. Unsaved work and
 // shared lanes keep their folder without offering it for promotion.
-type keptChanges struct {
-	changes      RoundChanges
-	checkpointID string
-	unsaved      error
-	notice       *api.WorkerFailure
-	held         bool
+type KeptChanges struct {
+	changes          RoundChanges
+	checkpointID     string
+	unsaved          error
+	notice           *api.WorkerFailure
+	held             bool
+	inRecoveryFolder bool
+	inWorkspace      string
 }
 
-func (k keptChanges) any() bool { return k.checkpointID != "" || k.unsaved != nil || k.held }
+// KeptCheckpoint records a checkpoint kept from a stopped round.
+func KeptCheckpoint(checkpointID string) KeptChanges { return KeptChanges{checkpointID: checkpointID} }
+
+func (k KeptChanges) any() bool { return k.checkpointID != "" || k.unsaved != nil || k.held }
 
 func (b *BranchService) keepWorkspace(ctx context.Context, task *api.WorkerTask) bool {
 	b.mu.Lock()
@@ -202,13 +216,13 @@ func needsRoundInspection(task *api.WorkerTask) (bool, error) {
 	return kind == api.WorkerWorkspaceKindOwnFolder && strings.TrimSpace(task.WorkspaceOverlayPath) == "", nil
 }
 
-func holdUnreadableRound(err error) keptChanges {
-	return keptChanges{changes: RoundChanges{Err: err}, unsaved: err, held: true}
+func holdUnreadableRound(err error) KeptChanges {
+	return KeptChanges{changes: RoundChanges{Err: err}, unsaved: err, held: true}
 }
 
-func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask, verify bool) keptChanges {
+func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask, verify bool) KeptChanges {
 	if strings.TrimSpace(task.WorkspaceRoot) == "" {
-		return keptChanges{}
+		return KeptChanges{}
 	}
 	inspect, err := needsRoundInspection(task)
 	if err != nil {
@@ -218,26 +232,32 @@ func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask, v
 		changes := b.inspectRound(ctx, task, verify)
 		if changes.Err != nil {
 			workerWorkspaceLog.Warn("keeping unverified branch", "job_id", task.ID, "error", changes.Err)
-			return keptChanges{changes: changes, unsaved: changes.Err}
+			return KeptChanges{changes: changes, unsaved: changes.Err}
 		}
-		if len(changes.Paths) == 0 {
-			return keptChanges{changes: changes, held: b.keepWorkspace(ctx, task)}
+		if len(changes.Paths) == 0 && !changes.gitOnly {
+			return KeptChanges{changes: changes, held: b.keepWorkspace(ctx, task)}
 		}
 		if !task.EffectiveScope().IsWrite() {
 			// Read-only isolated jobs never publish a landing checkpoint or become pending;
 			// keep the folder on disk and record the observed changes.
-			return keptChanges{changes: changes, held: true}
+			return KeptChanges{changes: changes, held: true}
 		}
-		id, err := workspace.PublishBranchCheckpoint(ctx, task.WorkspaceStateRoot, task.WorkspaceRoot)
+		settled, settledErr := b.settledCheckpoints(ctx, task.ProjectID, task.ParentSessionID)
+		var id string
+		if settledErr != nil {
+			err = settledErr
+		} else {
+			id, err = workspace.PublishBranchCheckpoint(ctx, task.WorkspaceStateRoot, task.WorkspaceRoot, settled)
+		}
 		if err == nil && id == "" {
 			err = fmt.Errorf("worker %s has changes without a checkpoint publisher", task.ID)
 		}
 		if err != nil {
 			workerWorkspaceLog.Warn("ended round kept its branch without a checkpoint", "job_id", task.ID, "error", err)
 		}
-		return keptChanges{changes: changes, checkpointID: id, unsaved: err}
+		return KeptChanges{changes: changes, checkpointID: id, unsaved: err}
 	}
-	return keptChanges{held: b.keepWorkspace(ctx, task)}
+	return KeptChanges{held: b.keepWorkspace(ctx, task)}
 }
 
 func (b *BranchService) settlementTask(ctx context.Context, claimed *api.WorkerTask) (*api.WorkerTask, error) {

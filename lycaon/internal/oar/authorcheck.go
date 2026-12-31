@@ -84,7 +84,7 @@ func CheckRuleFiles(ctx context.Context, paths []string, opts RuleCheckOptions) 
 	}
 	var (
 		ruleDirs     []ruleCheckDir
-		fixtureFiles []string
+		fixtureFiles []fixtureFileRef
 		err          error
 	)
 	if len(paths) > 0 {
@@ -103,25 +103,25 @@ func CheckRuleFiles(ctx context.Context, paths []string, opts RuleCheckOptions) 
 		return nil, fmt.Errorf("conformance runner: %w", err)
 	}
 
-	fixturesByRule := map[string][]ConformanceFixture{}
-	var orphanFixtures []ConformanceFixture
-	for _, path := range fixtureFiles {
-		fxs, err := loadFixtureFile(path)
+	var fixtures []fixtureEntry
+	var rawFixtures []ConformanceFixture
+	for _, ref := range fixtureFiles {
+		fxs, err := loadFixtureFile(ref.path)
 		if err != nil {
 			return nil, err
 		}
 		for _, fx := range fxs {
-			id := fixtureRuleID(fx)
-			if id == "" {
-				orphanFixtures = append(orphanFixtures, fx)
-				continue
-			}
-			fixturesByRule[id] = append(fixturesByRule[id], fx)
+			fixtures = append(fixtures, fixtureEntry{path: ref.path, explicit: ref.explicit, fx: fx})
+			rawFixtures = append(rawFixtures, fx)
 		}
+	}
+	if err := ValidateUniqueFixtureIDs(rawFixtures); err != nil {
+		return nil, err
 	}
 
 	var out []RuleCheckResult
 	var admitted []admittedRule
+	var unselected []*Rule
 	if opts.EffectiveCatalog != nil {
 		rs, err := loader.LoadEffectivePolicyWithCatalog(opts.EffectiveCatalog)
 		if err != nil {
@@ -139,6 +139,7 @@ func CheckRuleFiles(ctx context.Context, paths []string, opts RuleCheckOptions) 
 			}
 			for _, rule := range rs.All() {
 				if len(dir.only) > 0 && !dir.only[rule.ID] {
+					unselected = append(unselected, rule)
 					continue
 				}
 				admitted = append(admitted, admittedRule{rule: rule, fallback: dir.label})
@@ -146,10 +147,65 @@ func CheckRuleFiles(ctx context.Context, paths []string, opts RuleCheckOptions) 
 		}
 	}
 
-	checked := map[string]bool{}
+	// Standalone fixture mode: no rules were admitted (only .json fixtures were
+	// passed), so run the generic fixture corpus as-is.
+	if len(admitted) == 0 && len(ruleDirs) == 0 && opts.EffectiveCatalog == nil {
+		for _, entry := range fixtures {
+			res := RuleCheckResult{
+				RuleID:    fixtureRuleID(entry.fx),
+				Path:      fixtureName(entry.fx),
+				Scenarios: 1,
+			}
+			if err := runner.RunFixture(ctx, entry.fx); err != nil {
+				res.Code = RuleCheckScenarioMismatch
+				res.Detail = err.Error()
+			}
+			out = append(out, res)
+		}
+		sortRuleCheckResults(out)
+		return out, nil
+	}
+
+	admittedRules := make([]*Rule, 0, len(admitted))
+	for _, item := range admitted {
+		admittedRules = append(admittedRules, item.rule)
+	}
+	idx, err := NewAdmittedRuleIndex(admittedRules)
+	if err != nil {
+		return nil, err
+	}
+	var corpusIdx *AdmittedRuleIndex
+	if len(unselected) > 0 {
+		allRules := make([]*Rule, 0, len(admittedRules)+len(unselected))
+		allRules = append(allRules, admittedRules...)
+		allRules = append(allRules, unselected...)
+		corpusIdx, err = NewAdmittedRuleIndex(allRules)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	fixturesByRule := map[*Rule][]ConformanceFixture{}
+	for _, entry := range fixtures {
+		bound, rules, bindErr := idx.BindFixture(entry.fx)
+		if bindErr != nil {
+			if !entry.explicit && corpusIdx != nil && fixtureTargetsUnselectedSibling(entry.fx, idx, corpusIdx) {
+				continue
+			}
+			out = append(out, RuleCheckResult{
+				RuleID:    fixtureRuleID(entry.fx),
+				Path:      fixtureName(entry.fx),
+				Code:      RuleCheckScenarioMismatch,
+				Detail:    bindErr.Error(),
+				Scenarios: 1,
+			})
+			continue
+		}
+		fixturesByRule[rules[0]] = append(fixturesByRule[rules[0]], bound)
+	}
+
 	for _, item := range admitted {
 		rule := item.rule
-		checked[rule.ID] = true
 		res := RuleCheckResult{RuleID: rule.ID, Path: ruleSourcePath(rule, item.fallback)}
 		// A literal outside a fact's declared values never matches, so the
 		// rule would load and silently never fire.
@@ -159,7 +215,7 @@ func CheckRuleFiles(ctx context.Context, paths []string, opts RuleCheckOptions) 
 			out = append(out, res)
 			continue
 		}
-		for _, fx := range fixturesByRule[rule.ID] {
+		for _, fx := range fixturesByRule[rule] {
 			res.Scenarios++
 			if err := runner.RunFixture(ctx, fx); err != nil {
 				res.Code = RuleCheckScenarioMismatch
@@ -180,49 +236,61 @@ func CheckRuleFiles(ctx context.Context, paths []string, opts RuleCheckOptions) 
 		out = append(out, res)
 	}
 
-	for id, fxs := range fixturesByRule {
-		if checked[id] {
-			continue
-		}
-		for _, fx := range fxs {
-			res := RuleCheckResult{RuleID: id, Path: fixtureName(fx), Scenarios: 1}
-			if err := runner.RunFixture(ctx, fx); err != nil {
-				res.Code = RuleCheckScenarioMismatch
-				res.Detail = err.Error()
-			}
-			out = append(out, res)
-		}
-	}
-	for _, fx := range orphanFixtures {
-		res := RuleCheckResult{Path: fixtureName(fx), Scenarios: 1}
-		if err := runner.RunFixture(ctx, fx); err != nil {
-			res.Code = RuleCheckScenarioMismatch
-			res.Detail = err.Error()
-		}
-		out = append(out, res)
-	}
+	sortRuleCheckResults(out)
+	return out, nil
+}
 
+func sortRuleCheckResults(out []RuleCheckResult) {
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].RuleID != out[j].RuleID {
 			return out[i].RuleID < out[j].RuleID
 		}
 		return out[i].Path < out[j].Path
 	})
-	return out, nil
+}
+
+type fixtureFileRef struct {
+	path     string
+	explicit bool
+}
+
+type fixtureEntry struct {
+	path     string
+	explicit bool
+	fx       ConformanceFixture
+}
+
+func fixtureTargetsUnselectedSibling(fx ConformanceFixture, admitted, corpus *AdmittedRuleIndex) bool {
+	refs, err := FixtureRuleRefs(fx)
+	if err != nil || len(refs) == 0 {
+		return false
+	}
+	for _, ref := range refs {
+		if _, err := corpus.resolve(ref); err != nil {
+			return false
+		}
+		if _, err := admitted.resolve(ref); err == nil {
+			// Fixture references at least one selected rule alongside an
+			// unselected sibling; do not silently skip it.
+			return false
+		}
+	}
+	return true
 }
 
 // ruleCheckDir is one directory of rule documents, optionally narrowed to the
-// single file the author named.
+// specific files the author named.
 type ruleCheckDir struct {
 	dir   string
 	label string
 	only  map[string]bool
+	files map[string]bool
 }
 
-func classifyRulePaths(paths []string) ([]ruleCheckDir, []string, error) {
+func classifyRulePaths(paths []string) ([]ruleCheckDir, []fixtureFileRef, error) {
 	var dirs []ruleCheckDir
-	var fixtures []string
-	seenDir := map[string]bool{}
+	var fixtures []fixtureFileRef
+	dirIndex := map[string]int{}
 	for _, raw := range paths {
 		path := strings.TrimSpace(raw)
 		if path == "" {
@@ -233,21 +301,45 @@ func classifyRulePaths(paths []string) ([]ruleCheckDir, []string, error) {
 			return nil, nil, fmt.Errorf("%s: %w", path, err)
 		}
 		if info.IsDir() {
-			if !seenDir[path] {
-				seenDir[path] = true
-				dirs = append(dirs, ruleCheckDir{dir: path, label: path})
+			cleanDir := filepath.Clean(path)
+			if i, exists := dirIndex[cleanDir]; exists {
+				// Whole directory selection subsumes any prior file selections.
+				dirs[i].only = nil
+				dirs[i].files = nil
+				dirs[i].label = path
+			} else {
+				dirIndex[cleanDir] = len(dirs)
+				dirs = append(dirs, ruleCheckDir{dir: cleanDir, label: path})
 			}
-			fixtures = append(fixtures, discoverFixtureFiles(path)...)
+			for _, f := range discoverFixtureFiles(cleanDir) {
+				fixtures = append(fixtures, fixtureFileRef{path: f, explicit: false})
+			}
 			continue
 		}
 		switch strings.ToLower(filepath.Ext(path)) {
 		case ".json":
-			fixtures = append(fixtures, path)
+			fixtures = append(fixtures, fixtureFileRef{path: path, explicit: true})
 		case ".yaml", ".yml":
-			dir := filepath.Dir(path)
+			cleanDir := filepath.Clean(filepath.Dir(path))
+			cleanFile := filepath.Clean(path)
 			code := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
-			dirs = append(dirs, ruleCheckDir{dir: dir, label: path, only: map[string]bool{code: true}})
-			fixtures = append(fixtures, discoverFixtureFiles(dir)...)
+			if i, exists := dirIndex[cleanDir]; exists {
+				if dirs[i].only != nil {
+					dirs[i].only[code] = true
+					dirs[i].files[cleanFile] = true
+				}
+			} else {
+				dirIndex[cleanDir] = len(dirs)
+				dirs = append(dirs, ruleCheckDir{
+					dir:   cleanDir,
+					label: path,
+					only:  map[string]bool{code: true},
+					files: map[string]bool{cleanFile: true},
+				})
+			}
+			for _, f := range discoverFixtureFiles(cleanDir) {
+				fixtures = append(fixtures, fixtureFileRef{path: f, explicit: false})
+			}
 		default:
 			return nil, nil, fmt.Errorf("%s: not a rule document or conformance fixture", path)
 		}
@@ -255,7 +347,7 @@ func classifyRulePaths(paths []string) ([]ruleCheckDir, []string, error) {
 	if len(dirs) == 0 && len(fixtures) == 0 {
 		return nil, nil, fmt.Errorf("no rule documents or fixtures found")
 	}
-	return dirs, dedupeStrings(fixtures), nil
+	return dirs, dedupeFixtureFiles(fixtures), nil
 }
 
 // discoverFixtureFiles finds the conformance fixtures a pack ships beside its
@@ -280,17 +372,20 @@ func discoverFixtureFiles(dir string) []string {
 	return out
 }
 
-func dedupeStrings(in []string) []string {
-	seen := map[string]bool{}
-	var out []string
-	for _, s := range in {
-		if seen[s] {
-			continue
-		}
-		seen[s] = true
-		out = append(out, s)
+func dedupeFixtureFiles(in []fixtureFileRef) []fixtureFileRef {
+	byPath := make(map[string]bool, len(in))
+	for _, ref := range in {
+		byPath[ref.path] = byPath[ref.path] || ref.explicit
 	}
-	sort.Strings(out)
+	paths := make([]string, 0, len(byPath))
+	for p := range byPath {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	out := make([]fixtureFileRef, 0, len(paths))
+	for _, p := range paths {
+		out = append(out, fixtureFileRef{path: p, explicit: byPath[p]})
+	}
 	return out
 }
 
@@ -310,7 +405,7 @@ func loadErrorResults(dir ruleCheckDir, err error) []RuleCheckResult {
 			ruleID = fields[len(fields)-1]
 			path = strings.Join(fields[:len(fields)-1], " ")
 		}
-		if len(dir.only) > 0 && !dir.only[ruleID] && filepath.Clean(path) != filepath.Clean(dir.label) {
+		if len(dir.only) > 0 && !dir.only[ruleID] && !dir.files[filepath.Clean(path)] {
 			continue
 		}
 		out = append(out, RuleCheckResult{
@@ -409,8 +504,12 @@ func loadFixtureFile(path string) ([]ConformanceFixture, error) {
 	return []ConformanceFixture{fx}, nil
 }
 
-// fixtureRuleID reads the rule id out of a fixture's embedded rule document.
+// fixtureRuleID reads the primary rule id out of a fixture's rule field.
 func fixtureRuleID(fx ConformanceFixture) string {
+	refs, err := FixtureRuleRefs(fx)
+	if err == nil && len(refs) > 0 {
+		return refs[0].ID
+	}
 	var doc struct {
 		ID string `json:"id"`
 	}

@@ -1,14 +1,14 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 13fa592c2c3c1100da0391d74cdc453575167a76302f314b606a06569be879b1
+DDL SHA-256 5b951caa60a0c4e4c9f1350c421db99819ede8b7325235c1e7520cbd12455537
 
-Generated from [schema.sql](schema.sql). From the repository root run `UPDATE_WORKSPACE_SCHEMA=1 go -C lycaon test -count=1 -run ^TestGeneratedReference$ ./internal/howl/schema` to regenerate this reference.
+Generated from [schema.sql](schema.sql). Run `./task codegen:workspace-schema` to regenerate this reference.
 
 Graph relations are read-only virtual tables. Their logical indexes describe planner lookups. SQLite reports virtual declarations in sqlite_master and omits physical graph indexes. Use .schema for the logical declarations.
 
-A graph read requires access to every referenced root. Coverage applies to projected columns and to columns used only by filters or ordering. An unknown call result use affects calls.returned and calls.result_use. Check coverage and diagnostics before interpreting an empty result.
+A graph read requires access to every referenced root. A statement ends with status 3 when something that was left out or could not be resolved may belong to its answer. An empty result without status 3 means that nothing matches. A statement narrows this when it reads one table and joins its conditions with AND: an equality on path, a path prefix, and in calls also an equality on caller_id, callee or callee_id. In every other statement, everything that was left out counts. Coverage describes each file and relation as a whole, so an incomplete row there does not by itself make an answer incomplete. Columns used only by filters or ordering count like projected ones. An unknown call result use affects calls.returned and calls.result_use.
 
-Catalog rows describe authorized investigations and edit previews. Request tables accept reviewed intent inputs. Neither table family grants permission to change project files.
+The catalog lists visible tables and views, their sources, coverage and freshness. A saved table reflects a past observation. A view reads live data and reports unevaluated coverage until it runs.
 
 Record relations are read-only virtual tables over host records, one per entry in the relation catalog. The git relations live in each root database. The relations headed records. live in the main schema of the records database. A HIDDEN column is a table-valued argument.
 
@@ -54,19 +54,12 @@ CREATE TABLE refs(id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, target_id TE
 CREATE TABLE imports(id TEXT NOT NULL PRIMARY KEY, path TEXT NOT NULL, line INTEGER NOT NULL, module TEXT NOT NULL, alias TEXT, target_path TEXT, resolution TEXT NOT NULL);
 ```
 
+module is the imported module and name the imported member, empty when the module itself is imported. For Go, JavaScript and TypeScript, module is the text of the import. For other languages its parts are joined by dots, and in Rust and Cairo a path into another package begins with the name of that package. local_name is the name the import has in its file. It is NULL when the import binds none, and for a Go import without an alias whose package is not in this project. package_id is the requires row of packages that decides the import.
+
 ## package_evidence
 
 ```sql
 CREATE TABLE package_evidence(ecosystem TEXT NOT NULL, package_name TEXT NOT NULL, version TEXT NOT NULL, member TEXT NOT NULL, role TEXT NOT NULL, path TEXT NOT NULL, line INTEGER NOT NULL, col INTEGER NOT NULL, start_byte INTEGER NOT NULL, end_byte INTEGER NOT NULL, manifest_path TEXT NOT NULL, manifest_line INTEGER NOT NULL, source_digest TEXT NOT NULL, manifest_digest TEXT NOT NULL, PRIMARY KEY(path,start_byte,role));
-```
-
-Package rows describe declarations in one authorized snapshot. A static named ES module import with an exact scoped npm dependency and a direct named function export at the declared entry point supply independent source and manifest witnesses. Match only across authorized roots with a unique package identity. An absent row, an ambiguous package or incomplete coverage cannot disprove a dependency. A Go require row pairs a static module-root import and a direct exact go.mod requirement. It has an empty member and supplies no local exporter version. Omitted or inaccessible manifests provide no proof. This does not inspect installed artifacts or establish runtime dispatch.
-
-```sql
-SELECT i.path, i.line, e.path, e.line, i.package_name, i.version, i.member
-FROM main.package_evidence i JOIN peer.package_evidence e
-  USING (ecosystem, package_name, version, member)
-WHERE i.role='import' AND e.role='export';
 ```
 
 ## calls
@@ -81,30 +74,35 @@ CREATE TABLE calls(caller TEXT NOT NULL, callee TEXT NOT NULL, path TEXT NOT NUL
 CREATE TABLE unresolved_calls(site_id TEXT NOT NULL PRIMARY KEY, caller_id TEXT, spelling TEXT, path TEXT NOT NULL, line INTEGER NOT NULL, col INTEGER NOT NULL, reason TEXT NOT NULL, bounded INTEGER NOT NULL CHECK(bounded IN (0,1)));
 ```
 
-Every call site without a unique proven callee is listed here instead of in calls, with exactly one reason. When an incomplete read of calls leaves sites out, its diagnostic ends with `unresolved_calls=N`, the number of such sites in the statement's path and caller scope.
+A call through an import has its import_id, and in member the name it reaches in the imported module. A Go import without an alias takes its name from the package it imports. When that package is not in this project, import_id is NULL and qualifier has the name written in the call. It belongs to the import with a NULL local_name, in the same file, whose exports have that package_name in the project that declares them.
 
-| reason | meaning |
-|---|---|
-| `dynamic_receiver` | A member call whose receiver is a run-time value: a variable, the current instance, an element, a call result or a name bound to a parameter or local value. It is never looked up by member name. |
-| `dynamic_dispatch` | The callee is a computed expression, not a name or member path. |
-| `shadowed_binding` | The callee name is rebound in its scope before the call. |
-| `unresolved_target` | No declaration or import binds the callee or receiver name in scope. |
-| `lexical_binding` | A local declaration binds the name, but no candidate accepts the call's arguments. |
-| `conflicting_binding` | The name is both imported and declared in the same scope. |
-| `wildcard_import` | A wildcard import in scope could supply the name. |
-| `import_binding` | The name is imported, but the indexed origin has no unique exported callable of that name. |
-| `ambiguous_import` | The imported module is missing, has several origins or belongs to an incomplete index. |
-| `ambiguous_module` | The import specifier resolves to no module or to several. |
-| `conflicting_export` | A reexported name is also declared directly by a module on the chain. |
-| `reexport_limit` | The reexport chain is longer than the candidate limit. |
-| `unproven_submodule` | The member of an imported package names a submodule that is not proven imported, or that has no unique exported function of that name. |
-| `incomplete_package` | A package-level name was read while the package or module index was incomplete. |
-| `static_member` | A member of a declared class or module that is not exactly one function. |
-| `template_scope` | A template event handler, resolved against the component instance rather than the module. |
-| `unknown_callable` | The only candidate is not a function. |
-| `ambiguous_target` | Several candidates remain, all listed in call_candidates. |
-| `candidate_overflow` | More candidates exist than call_candidates retains. |
-| `candidate_budget` | The file's candidate budget was exhausted before every candidate was retained. |
+Every call site without a unique proven callee is listed here instead of in calls, with exactly one reason. When an incomplete read of calls leaves sites out, its diagnostic ends with `unresolved_calls=N`, the number of such sites that may belong to the statement's answer.
+
+- `dynamic_receiver` means a member call whose receiver is a run-time value: a variable, the current instance, an element, a call result or a name bound to a parameter or local value. It is never looked up by member name.
+- `dynamic_dispatch` means the callee is a computed expression, not a name or member path.
+- `shadowed_binding` means the callee name is rebound in its scope before the call.
+- `unresolved_target` means no declaration or import binds the callee or receiver name in scope.
+- `lexical_binding` means a local declaration binds the name, but no candidate accepts the call's arguments.
+- `conflicting_binding` means the name is both imported and declared in the same scope.
+- `wildcard_import` means a wildcard import in scope could supply the name.
+- `import_binding` means the name is imported, but the indexed origin has no unique exported callable of that name.
+- `ambiguous_import` means the imported module is missing, has several origins or belongs to an incomplete index.
+- `ambiguous_module` means the import specifier resolves to no module or to several.
+- `origin_left_out` means the module, package or directory set is uncertain because the inventory is partial or files were left out.
+- `parse_recovery` means a syntax error in the caller's file may hide a declaration or import of the name.
+- `conflicting_export` means a module on the reexport chain also declares the name directly.
+- `reexport_limit` means the reexport chain is longer than the candidate limit.
+- `unproven_submodule` means the member of an imported package names a submodule that is not proven imported, or that has no unique exported function of that name.
+- `incomplete_package` means a package-level name was read while the package or module index was incomplete.
+- `static_member` means a member of a declared class or module that is not exactly one function.
+- `template_scope` means a template event handler, resolved against the component instance rather than the module.
+- `constructor_call` means the call constructs an object of the named type. A function with the name of the type is not its constructor.
+- `undeclared_macro` means a macro call whose macro is not proven to be in scope. call_candidates lists the project's macros of that name, never a function.
+- `undeclared_event` means an emitted event whose declaration is not proven to be in scope. call_candidates lists the project's events of that name, never a function.
+- `unknown_callable` means the only candidate is not a function.
+- `ambiguous_target` means several candidates remain, all listed in call_candidates.
+- `candidate_overflow` means more candidates exist than call_candidates retains.
+- `candidate_budget` means the file's candidate budget was exhausted before every candidate was retained.
 
 ## call_candidates
 
@@ -312,7 +310,7 @@ CREATE TABLE scan_passes(pass_id TEXT NOT NULL PRIMARY KEY, started_at TEXT NOT 
 ## scan_runs
 
 ```sql
-CREATE TABLE scan_runs(scan_id TEXT NOT NULL PRIMARY KEY, pass_id TEXT, scanner TEXT NOT NULL, root_id TEXT, canonical_path TEXT, state TEXT NOT NULL, coverage_state TEXT NOT NULL, fingerprint_scheme TEXT NOT NULL, target_kind TEXT, target_paths TEXT, deleted_paths TEXT, categories TEXT, scan_scope TEXT, finding_set_id TEXT, execution_fingerprint TEXT, source_capture_quality TEXT, source_admission_mode TEXT, findings_stored INTEGER, findings_merged INTEGER, failure_code TEXT, error TEXT, head_sha TEXT, source_snapshot_id TEXT, replacement_scan_id TEXT, workflow_run_id TEXT, delegation_id TEXT, session_id TEXT, trigger TEXT, detail_pruned_at TEXT, long_running_at TEXT, created_at TEXT, started_at TEXT NOT NULL, completed_at TEXT);
+CREATE TABLE scan_runs(scan_id TEXT NOT NULL PRIMARY KEY, pass_id TEXT, scanner TEXT NOT NULL, root_id TEXT, canonical_path TEXT, state TEXT NOT NULL, coverage_state TEXT NOT NULL, fingerprint_scheme TEXT NOT NULL, target_kind TEXT, target_paths TEXT, deleted_paths TEXT, categories TEXT, scan_scope TEXT, finding_set_id TEXT, execution_fingerprint TEXT, source_capture_quality TEXT, source_admission_mode TEXT, findings_stored INTEGER, findings_merged INTEGER, failure_code TEXT, error TEXT, head_sha TEXT, source_snapshot_id TEXT, replacement_scan_id TEXT, workflow_run_id TEXT, delegation_id TEXT, session_id TEXT, trigger TEXT, detail_pruned_at TEXT, long_running_at TEXT, created_at TEXT, started_at TEXT, completed_at TEXT);
 ```
 
 ## scan_findings
@@ -486,13 +484,13 @@ CREATE TABLE sandbox_refusals(task_id TEXT NOT NULL, operation TEXT NOT NULL, ta
 ## records.workers
 
 ```sql
-CREATE TABLE workers(worker_id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, agent_type TEXT, role TEXT NOT NULL, state TEXT NOT NULL, reason TEXT, workspace_state TEXT, about TEXT, parked_reason TEXT, parked_until TEXT, latest_task_id TEXT, child_session_id TEXT, blueprint_path TEXT, unread_messages INTEGER NOT NULL, attention_rank INTEGER, started_at TEXT NOT NULL, updated_at TEXT NOT NULL, ended_at TEXT);
+CREATE TABLE workers(worker_id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, agent_type TEXT, role TEXT NOT NULL, state TEXT NOT NULL, reason TEXT, workspace_state TEXT, about TEXT, parked_reason TEXT, parked_until TEXT, latest_task_id TEXT, child_session_id TEXT, blueprint_path TEXT, unread_messages INTEGER NOT NULL, replies_waiting INTEGER NOT NULL, results_ahead INTEGER NOT NULL, brief TEXT, scope TEXT, files TEXT, after_workers TEXT, review_of TEXT, shared_context TEXT, workflow_work_id TEXT, stop TEXT, stop_reason TEXT, outcome TEXT, round INTEGER, attention_rank INTEGER, started_at TEXT, updated_at TEXT, ended_at TEXT);
 ```
 
 ## records.worker_rounds
 
 ```sql
-CREATE TABLE worker_rounds(worker_id TEXT NOT NULL, round INTEGER NOT NULL, seq INTEGER NOT NULL, agent_type TEXT, scope_mode TEXT, from_actor TEXT NOT NULL, text TEXT, settled INTEGER NOT NULL, changed INTEGER NOT NULL, overlay_id TEXT, needs_reply INTEGER NOT NULL, reply_to TEXT /* JSON array of answered message seqs, NULL if none; e.g. EXISTS (SELECT 1 FROM json_each(reply_to) WHERE value=4) */, result_handle TEXT, created_at TEXT NOT NULL, PRIMARY KEY(worker_id,round,seq));
+CREATE TABLE worker_rounds(worker_id TEXT NOT NULL, round INTEGER NOT NULL, seq INTEGER NOT NULL, agent_type TEXT, scope_mode TEXT, from_actor TEXT NOT NULL, text TEXT, settled INTEGER NOT NULL, changed INTEGER NOT NULL, overlay_id TEXT, needs_reply INTEGER NOT NULL, reply_to TEXT /* JSON array of the seq of every message this one answers, NULL for none; answers to 4: EXISTS (SELECT 1 FROM json_each(reply_to) WHERE value=4) */, reply_state TEXT, unread INTEGER NOT NULL, read_at TEXT, read_state TEXT, opened_round INTEGER, started_by TEXT, next_round INTEGER, next_refused TEXT, result_handle TEXT, created_at TEXT NOT NULL, PRIMARY KEY(worker_id,round,seq));
 ```
 
 ## records.worker_reports
@@ -637,4 +635,52 @@ CREATE TABLE workflow_phases(run_id TEXT NOT NULL, phase_id TEXT NOT NULL, ordin
 
 ```sql
 CREATE TABLE secrets(reference TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, variable TEXT, purpose TEXT, scope TEXT NOT NULL, chat_title TEXT, chat_deleted INTEGER NOT NULL, origin TEXT NOT NULL, custody TEXT, format TEXT, entropy_bits INTEGER, state TEXT NOT NULL, version INTEGER NOT NULL, created_at TEXT NOT NULL, agent_use_ends_at TEXT, value_replaced_at TEXT, last_used_at TEXT, use_count INTEGER NOT NULL, last_revealed_at TEXT, reveal_count INTEGER NOT NULL);
+```
+
+## records.tasks
+
+```sql
+CREATE TABLE tasks(id TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, state TEXT NOT NULL, sub_state TEXT, outcome TEXT, result_ref TEXT, accounted INTEGER, carries_on INTEGER, started_seq INTEGER, settled_seq INTEGER, running_ms INTEGER);
+```
+
+## records.events
+
+```sql
+CREATE TABLE events(seq INTEGER NOT NULL, epoch TEXT NOT NULL, kind TEXT NOT NULL, task_id TEXT, requirement_id TEXT, task_outcome TEXT, requirement_state TEXT, PRIMARY KEY(epoch,seq));
+```
+
+## records.requirements
+
+```sql
+CREATE TABLE requirements(id TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, subject TEXT, state TEXT NOT NULL, reason TEXT);
+```
+
+## records.worker_details
+
+```sql
+CREATE TABLE worker_details(id TEXT NOT NULL PRIMARY KEY, worker_id TEXT NOT NULL, worker TEXT NOT NULL, round INTEGER, brief TEXT, review_of TEXT, root_id TEXT, workflow_run_id TEXT, workflow_phase TEXT, workflow_work_id TEXT, spawn_reason TEXT, execution_target TEXT, disposition TEXT, shelve_reason TEXT, turns INTEGER, tool_calls INTEGER, started_at TEXT, completed_at TEXT);
+```
+
+## records.scan_details
+
+```sql
+CREATE TABLE scan_details(id TEXT NOT NULL PRIMARY KEY, categories TEXT, finding_count INTEGER);
+```
+
+## records.decision_details
+
+```sql
+CREATE TABLE decision_details(id TEXT NOT NULL PRIMARY KEY, question TEXT NOT NULL, options TEXT, blocker_class TEXT, artifact_ids TEXT, retry_of TEXT);
+```
+
+## records.elapsed
+
+```sql
+CREATE TABLE elapsed(ms INTEGER NOT NULL);
+```
+
+## records.calendar
+
+```sql
+CREATE TABLE calendar(seq INTEGER NOT NULL, epoch TEXT NOT NULL, date TEXT NOT NULL, time TEXT NOT NULL, weekday TEXT NOT NULL, is_weekday INTEGER NOT NULL, at TEXT NOT NULL, zone TEXT NOT NULL);
 ```

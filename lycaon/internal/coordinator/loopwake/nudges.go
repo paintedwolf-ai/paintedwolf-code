@@ -351,10 +351,6 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 			l.Waits.parkForActiveHold(ctx, sessionID)
 			return
 		}
-		if reason == api.WakeReasonLookupFailed && admErr != nil {
-			l.holdUnread(ctx, sessionID, pending, admErr)
-			return
-		}
 		pending.ticket.Record(state, reason, "", "")
 		// A denied wake leaves the active hold in place.
 		l.Waits.parkForActiveHold(ctx, sessionID)

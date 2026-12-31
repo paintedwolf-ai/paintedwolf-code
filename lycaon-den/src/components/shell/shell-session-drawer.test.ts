@@ -43,7 +43,7 @@ function drawer(
   const resumeSession = vi.fn(async (row: { projectId: string; sessionId: string }) => {
     setChat({ projectId: row.projectId, sessionId: row.sessionId });
   });
-  const navigateFromSearch = vi.fn(async () => undefined);
+  const navigateFromSearch = vi.fn(async () => true);
   const revealFromSearch = vi.fn();
   let dispose!: () => void;
   const value = createRoot((d) => {
@@ -225,7 +225,7 @@ describe("session drawer", () => {
         activeChat: () => currentChat,
         revealConversation: vi.fn(async () => true),
         resumeSession,
-        navigateFromSearch: vi.fn(async () => undefined),
+        navigateFromSearch: vi.fn(async () => true),
         revealFromSearch: vi.fn(),
       }),
     }));
@@ -510,6 +510,49 @@ describe("session drawer", () => {
       await Promise.resolve();
       expect(value.drawerContent()).toBeNull();
       expect(value.selectedWorkerId()).toBeNull();
+    } finally {
+      dispose();
+    }
+  });
+
+  it("does not open the worker drawer when navigateFromSearch reports the visit was not admitted", async () => {
+    const { value, navigateFromSearch, dispose } = drawer(
+      { projectId: "p", sessionId: "s1" },
+      [],
+    );
+    navigateFromSearch.mockResolvedValueOnce(false);
+    try {
+      value.revealInTranscript("p", { sessionId: "s1", workerId: "job-1" });
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(value.drawerContent()).toBeNull();
+      expect(value.selectedWorkerId()).toBeNull();
+    } finally {
+      dispose();
+    }
+  });
+
+  it("ignores a late host lookup when the user navigated away and back to the starting chat", async () => {
+    let resolveLookup!: (session: { id: string; project_id: string; title: string }) => void;
+    connectionMocks.getSession.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveLookup = resolve; }),
+    );
+    const { value, setChat, revealConversation, resumeSession, dispose } = drawer(
+      { projectId: "p", sessionId: "s-a" },
+      [],
+    );
+    try {
+      value.openNotificationSession("s-remote");
+      // Navigate A -> B -> A while getSession is still in flight.
+      flush(() => setChat({ projectId: "p", sessionId: "s-b" }));
+      flush(() => setChat({ projectId: "p", sessionId: "s-a" }));
+
+      resolveLookup({ id: "s-remote", project_id: "p-remote", title: "Remote chat" });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(revealConversation).not.toHaveBeenCalled();
+      expect(resumeSession).not.toHaveBeenCalled();
     } finally {
       dispose();
     }

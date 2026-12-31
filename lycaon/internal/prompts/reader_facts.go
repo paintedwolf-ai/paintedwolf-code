@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/agentdef"
+	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -259,6 +260,7 @@ func buildReaderFacts(
 	offered, requestable []string,
 	commandOnFloor bool,
 	effects toolcontract.CommandEffects,
+	records recordrelations.Reach,
 ) (map[string]any, map[string][]string, map[string]map[string]any, *ReaderBindingSet, error) {
 	loadNativeToolFamilies()
 	profileID, surfaceID := turn.ProfileID, turn.SurfaceID
@@ -312,7 +314,7 @@ func buildReaderFacts(
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
-	if err := publishTurnReaderScalars(buildPub, host, turn, profile, mode, isCoordinator, offered, requestable, offeredSet, rawCanRequest, commandOnFloor, effects, command, reachHeld, effectiveSchemas, catalog, deps); err != nil {
+	if err := publishTurnReaderScalars(buildPub, host, turn, profile, mode, isCoordinator, offered, requestable, offeredSet, rawCanRequest, commandOnFloor, effects, command, reachHeld, effectiveSchemas, catalog, records, deps); err != nil {
 		return nil, nil, nil, nil, err
 	}
 
@@ -358,6 +360,7 @@ func publishTurnReaderScalars(
 	reachHeld map[string]bool,
 	effectiveSchemas map[string]map[string]any,
 	catalog *extpacks.EffectiveCatalog,
+	records recordrelations.Reach,
 	deps *factToolRecorder,
 ) error {
 	loadableCommand := commandEffectFlags(rawCanRequest["command"], effects)
@@ -377,8 +380,12 @@ func publishTurnReaderScalars(
 	)
 	projectFileTools := offeredProjectFileTools(offeredSet)
 	orientTools := orderedEnabledTools([]string{"list_dir"}, offeredSet)
-	if offeredSet["command"] && sandbox.ProfileRecordKinds(profile)[recordrelations.CoordinationKind] {
+	if offeredSet["command"] && records.CanRead(recordrelations.Workers) {
 		orientTools = append(orientTools, "command")
+	}
+	researchDepths, err := planResearchDepthRows()
+	if err != nil {
+		return err
 	}
 
 	if err := firstErr(
@@ -387,6 +394,8 @@ func publishTurnReaderScalars(
 		PublishReaderScalar(buildPub, ReaderFactNativeEditLimitMiB, readcaps.MaxMutationBytes>>20),
 		PublishReaderScalar(buildPub, ReaderFactRunnerInlineWaitSeconds, int(toolcontract.ProgramInlineWait/time.Second)),
 		PublishReaderScalar(buildPub, ReaderFactRunnerParkSeconds, int(toolcontract.ProgramParkThreshold/time.Second)),
+		PublishReaderScalar(buildPub, ReaderFactPlanStubHeadings, conditions.PlanStubHeadings()),
+		PublishReaderScalar(buildPub, ReaderFactPlanResearchDepths, researchDepths),
 		PublishReaderScalar(buildPub, ReaderFactHasWorkspaceRoots, host.RootCount > 0),
 		PublishReaderScalar(buildPub, ReaderFactMultiRoot, host.RootCount > 1),
 		PublishReaderScalar(buildPub, ReaderFactCommandExternalShown, !host.CommandExternalHidden),
@@ -406,6 +415,8 @@ func publishTurnReaderScalars(
 		PublishReaderScalar(buildPub, ReaderFactCanAnyGitRead, deps.bool("can_any_git_read", canAnyGitRead, "command")),
 		PublishReaderScalar(buildPub, ReaderFactCanGitCommit, deps.bool("can_git_commit", canGitCommit, "command")),
 		PublishReaderScalar(buildPub, ReaderFactCanGitBisect, deps.bool("can_git_bisect", canGitBisect, "command")),
+		PublishReaderScalar(buildPub, ReaderFactCanCommandFileSearch, deps.bool("can_command_file_search", host.RootCount > 0 && holdsAllCommandPrograms(reachHeld, toolcontract.CapabilityGroupCommands(toolcontract.CapabilityFileSearch)...), "command")),
+		PublishReaderScalar(buildPub, ReaderFactCanCommandProjectTags, deps.bool("can_command_project_tags", host.RootCount > 0 && holdsAllCommandPrograms(reachHeld, toolcontract.CapabilityGroupCommands(toolcontract.CapabilityProjectTags)...) && !holdsAllCommandPrograms(reachHeld, "sqlite3"), "command")),
 		PublishReaderScalar(buildPub, ReaderFactCanRequestGitRead, canRequestGitRead),
 		PublishReaderScalar(buildPub, ReaderFactCanRequestGitCommit, canRequestGitCommit),
 		PublishReaderScalar(buildPub, ReaderFactCanRequestGitBisect, canRequestGitBisect),
@@ -645,7 +656,7 @@ func publishCoordinatorReaderFacts(
 		if err != nil {
 			return err
 		}
-		cv = CoordinatorSurfaceCardVars(card, offered, requestable, commandMutates)
+		cv = CoordinatorSurfaceCardVars(card, offered, commandMutates)
 	}
 	return firstErr(
 		PublishReaderScalar(coordPub, ReaderFactReadGlobs, scopeData.ReadGlobs),
@@ -659,7 +670,6 @@ func publishCoordinatorReaderFacts(
 		PublishReaderScalar(coordPub, ReaderFactCardMayEdit, cv.MayEdit),
 		PublishReaderScalar(coordPub, ReaderFactCardMayRun, cv.MayRun),
 		PublishReaderScalar(coordPub, ReaderFactCardMayDispatch, cv.MayDispatch),
-		PublishReaderScalar(coordPub, ReaderFactCardEditDeferred, cv.EditDeferred),
 		PublishReaderScalar(coordPub, ReaderFactCardOnlyTools, cv.OnlyTools),
 		PublishReaderScalar(coordPub, ReaderFactAgentTools, []map[string]any(nil)),
 		PublishReaderScalar(coordPub, ReaderFactWorkerCheckIns, []map[string]any(nil)),
@@ -715,10 +725,22 @@ func publishWorkerReaderFacts(
 		PublishReaderScalar(workerPub, ReaderFactCardMayEdit, false),
 		PublishReaderScalar(workerPub, ReaderFactCardMayRun, false),
 		PublishReaderScalar(workerPub, ReaderFactCardMayDispatch, false),
-		PublishReaderScalar(workerPub, ReaderFactCardEditDeferred, false),
 		PublishReaderScalar(workerPub, ReaderFactCardOnlyTools, []string(nil)),
 		PublishReaderScalar(workerPub, ReaderFactAgentTools, toolsCtx),
 		PublishReaderScalar(workerPub, ReaderFactWorkerCheckIns, CheckInVars(CheckIns(slices.Concat(offered, requestable)))),
 		PublishReaderScalar(workerPub, ReaderFactRejectCodes, codesCtx),
 	)
+}
+
+// planResearchDepthRows are the research depths a plan may declare.
+func planResearchDepthRows() ([]map[string]any, error) {
+	depth, ok := conditions.PlanBlueprintField(conditions.ResearchDepthFieldKey)
+	if !ok {
+		return nil, fmt.Errorf("plan blueprint declares no %s", conditions.ResearchDepthFieldKey)
+	}
+	rows := make([]map[string]any, 0, len(depth.Values))
+	for _, value := range depth.Values {
+		rows = append(rows, map[string]any{"id": value.ID, "choose_when": value.ChooseWhen})
+	}
+	return rows, nil
 }

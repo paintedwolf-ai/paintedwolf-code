@@ -100,6 +100,13 @@ func (r *ToolDiscovery) syncToolsLocked(ctx context.Context) error {
 				registered = false
 				break
 			}
+			if prev, duplicate := toolRefs[def.Meta.Name]; duplicate {
+				err := fmt.Errorf("duplicate tool definition %q (conflicts with provider %q)", def.Meta.Name, prev.ProviderID)
+				logSyncFailure(d.entry.ID, "register_tool", err)
+				syncErrors[d.entry.ID] = SyncFailureCode(err)
+				registered = false
+				break
+			}
 			if declaration != nil {
 				finalKind := evidence.NamespaceMCPServerKind(declaration.Kind)
 				if prevShape, ok := providerKindShapes[finalKind]; ok && prevShape != declaration.Shape {
@@ -193,7 +200,7 @@ func (r *ToolDiscovery) discoverOne(ctx context.Context, entry MCPProviderEntry)
 	}
 	list, err := sess.ListTools(providerCtx)
 	if err != nil {
-		r.Connections.evictDeadSession(scope, entry.ID, err)
+		r.Connections.evictDeadSession(scope, entry.ID, sess, err)
 		return providerDiscovery{entry: entry, stage: "list_tools", err: err}
 	}
 	return providerDiscovery{entry: entry, tools: list}
@@ -226,7 +233,7 @@ func (r *ToolDiscovery) buildToolDefinition(entry MCPProviderEntry, tool *sdkmcp
 			ToolCallID:    tctx.Identity.ToolCallID,
 		})
 		// Invocation scope selects the project overlay and confinement roots.
-		return r.Calls.CallTool(ctx, ScopeFromToolContext(tctx), providerIDCopy, toolNameCopy, cloneToolArgs(args))
+		return r.Calls.callTool(ctx, ScopeFromToolContext(tctx), providerIDCopy, toolNameCopy, cloneToolArgs(args), tctx.Effects.Out)
 	}
 	contract := toolcontract.External("mcp:" + providerID)
 	contract.SecretReferenceSurface = toolcontract.SecretSurfaceMCP

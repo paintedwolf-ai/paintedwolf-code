@@ -279,5 +279,5 @@ func (c *factCheck) typed(file *invariants.GoFile, pos token.Pos, t types.Type) 
 			return
 		}
 	}
-	c.r.ReportAt(pos, file.Site(pos), "fact value of type %s is not a type the rule evaluator reads; convert it (for example with String()) where the fact is written", t)
+	c.r.ReportAt(pos, invariants.ID{Call: "check", Finding: "violation", Key: file.Site(pos)}, "fact value of type %s is not a type the rule evaluator reads; convert it (for example with String()) where the fact is written", t)
 }

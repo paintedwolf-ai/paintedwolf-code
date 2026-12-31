@@ -124,7 +124,7 @@ func singleStringParamIndex(fnType reflect.Type, skipLeading int) int {
 }
 
 func formatCallHintCode(call *ast.CallExpr) (string, bool) {
-	argIdx := -1
+	var argIdx int
 	switch fn := call.Fun.(type) {
 	case *ast.SelectorExpr:
 		switch fn.Sel.Name {

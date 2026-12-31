@@ -28,6 +28,15 @@ func PublishEvent(registry project.Registry, hub events.ReplayHub, ctx context.C
 	if registry.MutationEventsOutboxed() {
 		return
 	}
+	PublishTransientEvent(hub, ctx, action, p)
+}
+
+// PublishTransientEvent announces an in-memory project state change (such as a
+// promotion wait or store failure) that has no backing SQL outbox commit.
+func PublishTransientEvent(hub events.ReplayHub, ctx context.Context, action wire.ProjectEventAction, p *project.Project) {
+	if hub == nil || p == nil {
+		return
+	}
 	ev := wire.ProjectEvent{
 		ID:     p.ID,
 		Action: action,

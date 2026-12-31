@@ -25,6 +25,10 @@ vi.mock("../../files/documents/editor-document.ts", async (importOriginal) => {
   };
 });
 import {
+  resetFilesDraftSyncForTests,
+  scheduleFilesDraftSync,
+} from "../../files/documents/files-draft-sync.ts";
+import {
   openFilesBuffer,
   resetProjectFilesForTests,
 } from "../../files/documents/project-files-buffer-lifecycle.ts";
@@ -41,10 +45,7 @@ import { createAppStore } from "../../store/app-state.ts";
 import { GitCheckout } from "../GitCheckout.tsx";
 import { pickRepoWorktree, repoWorktreeChoice } from "./git-worktree-inspection.ts";
 import { loadWorktreeInventory, resetWorktreeInventoryForTests } from "./worktree-inventory.ts";
-import {
-  flushCheckoutBuffersBeforeRemoval,
-  resolveWorktreeBlockerNavigation,
-} from "./worktree-lifecycle-blocker.ts";
+import { resolveWorktreeBlockerNavigation } from "./worktree-lifecycle-blocker.ts";
 
 const PROJECT_ID = "11111111-1111-4111-8111-111111111111";
 const ROOT_ID = "22222222-2222-4222-8222-222222222222";
@@ -120,6 +121,7 @@ async function loadInventory(view: GitWorktreesView, repoId = REPO_ID): Promise<
 
 describe("worktree choice and lifecycle independence", () => {
   beforeEach(() => {
+    resetFilesDraftSyncForTests();
     resetProjectFilesForTests();
     resetEditorDocumentsForTests();
     resetOpenSourceForTests();
@@ -128,6 +130,7 @@ describe("worktree choice and lifecycle independence", () => {
 
   afterEach(() => {
     cleanup();
+    resetFilesDraftSyncForTests();
     resetProjectFilesForTests();
     resetEditorDocumentsForTests();
     resetOpenSourceForTests();
@@ -344,12 +347,12 @@ describe("worktree choice and lifecycle independence", () => {
     });
   });
 
-  it("flushes only matching checkout buffers behind a deferred barrier before removal and routes blockers", async () => {
+  it("waits for matching draft materialization and preservation through confirmation before unbind and routes blockers", async () => {
     const appStore = createAppStore();
     const view = makeInventoryView();
     await loadInventory(view);
 
-    openFilesBuffer(PROJECT_ID, {
+    const keyA = openFilesBuffer(PROJECT_ID, {
       rootId: ROOT_ID,
       rootLabel: "repo",
       path: "bound.ts",
@@ -357,7 +360,7 @@ describe("worktree choice and lifecycle independence", () => {
       documentId: "doc-flush-a",
       intent: "permanent",
     });
-    openFilesBuffer(PROJECT_ID, {
+    const keyB = openFilesBuffer(PROJECT_ID, {
       rootId: ROOT_ID,
       rootLabel: "repo",
       path: "other.ts",
@@ -367,7 +370,15 @@ describe("worktree choice and lifecycle independence", () => {
     });
 
     const events: string[] = [];
+    scheduleFilesDraftSync(PROJECT_ID, keyA, () => {
+      events.push("draft:a");
+    });
+    scheduleFilesDraftSync(PROJECT_ID, keyB, () => {
+      events.push("draft:b");
+    });
+
     let releaseFlush!: () => void;
+    let releasePreserve!: () => void;
     vi.mocked(flushEditorDocumentDraft).mockClear();
     vi.mocked(preserveEditorDocumentOperations).mockClear();
     vi.mocked(flushEditorDocumentDraft).mockImplementationOnce((docId: string | null | undefined) => {
@@ -379,21 +390,87 @@ describe("worktree choice and lifecycle independence", () => {
         };
       });
     });
-    vi.mocked(preserveEditorDocumentOperations).mockImplementationOnce(async () => {
-      events.push("preserve");
+    vi.mocked(preserveEditorDocumentOperations).mockImplementationOnce(() => {
+      events.push("preserve:start");
+      return new Promise<void>((resolve) => {
+        releasePreserve = () => {
+          events.push("preserve:done");
+          resolve();
+        };
+      });
     });
 
-    const onUnbind = vi.fn(() => { events.push("unbind"); });
-    const removal = flushCheckoutBuffersBeforeRemoval(PROJECT_ID, WT_BOUND_A).then(onUnbind);
-    await Promise.resolve();
+    let currentBound: GitWorktreeView = {
+      bound: true,
+      session_id: SESSION_ID,
+      worktree_id: WT_BOUND_A,
+      repo_id: REPO_ID,
+      branch: "session/managed-a",
+      base_branch: "main",
+      state: "ready",
+      dirty: false,
+      ahead_of_base: 0,
+      behind_base: 0,
+    };
+    const onUnbindWorktree = vi.fn(async () => {
+      events.push("unbind");
+      currentBound = {
+        bound: false,
+        session_id: SESSION_ID,
+        dirty: false,
+        ahead_of_base: 0,
+        behind_base: 0,
+      };
+    });
 
-    // Deferred write barrier holds preserve and unbind until target flush settles; sibling is untouched.
-    expect(events).toEqual(["flush:start:doc-flush-a"]);
-    expect(onUnbind).not.toHaveBeenCalled();
+    render(() => (
+      <GitCheckout
+        appStore={appStore}
+        projectId={PROJECT_ID}
+        sessionId={SESSION_ID}
+        repoId={REPO_ID}
+        repoLabel="repo"
+        repositoryCount={1}
+        status={undefined}
+        busy={false}
+        menuOpen={false}
+        onMenuOpenChange={() => {}}
+        onSelectWorktreeRepo={() => {}}
+        onListBranches={async () => []}
+        onCheckout={async () => {}}
+        onRefreshWorktree={async () => currentBound}
+        onLoadWorktrees={(rid) => loadInventory(view, rid)}
+        onLandWorktree={async () => ({ landed: true, base_branch: "main", commits: 0, reason: "", conflicts: [] })}
+        onUnbindWorktree={onUnbindWorktree}
+      />
+    ));
+
+    fireEvent.click(await screen.findByTestId("git-worktree-unbind"));
+    fireEvent.click(await screen.findByTestId("git-worktree-unbind-confirm"));
+
+    await waitFor(() => {
+      expect(events).toEqual(["draft:a", "flush:start:doc-flush-a"]);
+    });
+    expect(onUnbindWorktree).not.toHaveBeenCalled();
 
     releaseFlush();
-    await removal;
-    expect(events).toEqual(["flush:start:doc-flush-a", "flush:done:doc-flush-a", "preserve", "unbind"]);
+    await waitFor(() => {
+      expect(events).toEqual(["draft:a", "flush:start:doc-flush-a", "flush:done:doc-flush-a", "preserve:start"]);
+    });
+    expect(onUnbindWorktree).not.toHaveBeenCalled();
+
+    releasePreserve();
+    await waitFor(() => {
+      expect(onUnbindWorktree).toHaveBeenCalledTimes(1);
+    });
+    expect(events).toEqual([
+      "draft:a",
+      "flush:start:doc-flush-a",
+      "flush:done:doc-flush-a",
+      "preserve:start",
+      "preserve:done",
+      "unbind",
+    ]);
     expect(vi.mocked(flushEditorDocumentDraft).mock.calls.map(([id]) => id)).toEqual(["doc-flush-a"]);
 
     const dismissed = vi.fn();
@@ -430,5 +507,74 @@ describe("worktree choice and lifecycle independence", () => {
         onDismissDialog: dismissed,
       }),
     ).toBeUndefined();
+  });
+
+  it("prevents unbinding a worktree when flushing a matching draft fails", async () => {
+    const appStore = createAppStore();
+    const view = makeInventoryView();
+    await loadInventory(view);
+
+    const keyA = openFilesBuffer(PROJECT_ID, {
+      rootId: ROOT_ID,
+      rootLabel: "repo",
+      path: "bound.ts",
+      worktreeId: WT_BOUND_A,
+      documentId: "doc-flush-fail",
+      intent: "permanent",
+    });
+    let materialized = false;
+    scheduleFilesDraftSync(PROJECT_ID, keyA, () => {
+      materialized = true;
+    });
+
+    vi.mocked(flushEditorDocumentDraft).mockClear();
+    vi.mocked(preserveEditorDocumentOperations).mockClear();
+    vi.mocked(flushEditorDocumentDraft).mockRejectedValueOnce(new Error("Draft save failed"));
+
+    const currentBound: GitWorktreeView = {
+      bound: true,
+      session_id: SESSION_ID,
+      worktree_id: WT_BOUND_A,
+      repo_id: REPO_ID,
+      branch: "session/managed-a",
+      base_branch: "main",
+      state: "ready",
+      dirty: false,
+      ahead_of_base: 0,
+      behind_base: 0,
+    };
+    const onUnbindWorktree = vi.fn(async () => {});
+
+    render(() => (
+      <GitCheckout
+        appStore={appStore}
+        projectId={PROJECT_ID}
+        sessionId={SESSION_ID}
+        repoId={REPO_ID}
+        repoLabel="repo"
+        repositoryCount={1}
+        status={undefined}
+        busy={false}
+        menuOpen={false}
+        onMenuOpenChange={() => {}}
+        onSelectWorktreeRepo={() => {}}
+        onListBranches={async () => []}
+        onCheckout={async () => {}}
+        onRefreshWorktree={async () => currentBound}
+        onLoadWorktrees={(rid) => loadInventory(view, rid)}
+        onLandWorktree={async () => ({ landed: true, base_branch: "main", commits: 0, reason: "", conflicts: [] })}
+        onUnbindWorktree={onUnbindWorktree}
+      />
+    ));
+
+    fireEvent.click(await screen.findByTestId("git-worktree-unbind"));
+    fireEvent.click(await screen.findByTestId("git-worktree-unbind-confirm"));
+
+    await waitFor(() => {
+      expect(screen.getByText("Draft save failed")).toBeTruthy();
+    });
+    expect(materialized).toBe(true);
+    expect(onUnbindWorktree).not.toHaveBeenCalled();
+    expect(preserveEditorDocumentOperations).not.toHaveBeenCalled();
   });
 });

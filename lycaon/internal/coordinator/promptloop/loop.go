@@ -2,7 +2,9 @@ package promptloop
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"strings"
 
@@ -10,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/hostctx"
+	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/spawn"
@@ -186,7 +189,7 @@ loop:
 		}
 		if l.Control.Deps.AssertRunnable != nil {
 			if err := l.Control.Deps.AssertRunnable(turnCtx, id); err != nil {
-				if st.lastAssistantID != "" {
+				if stopsAnsweredTurn(st.lastAssistantID, err) {
 					loopExit = loopExitAssertRunnable
 					break
 				}
@@ -222,7 +225,7 @@ loop:
 			break
 		}
 		if l.Context.Deps.CommitTurnContext != nil {
-			if err := l.Context.Deps.CommitTurnContext(turnCtx, id, assistantMsg.ID); err != nil {
+			if err := l.Context.Deps.CommitTurnContext(turnCtx, id, assistantMsg.ID, st.takeDeliveredRequest()); err != nil {
 				return nil, err
 			}
 		}
@@ -238,7 +241,7 @@ loop:
 				usage = l.Nudges.workerContextUsage(turnCtx, sess, completion.ContextInputTokens())
 			}
 			l.Nudges.publishWorkerProgress(turnCtx, sess, st.workerJobID, st.progress().CompleteRound(completed, usage), true)
-			l.Nudges.maybeConsumptionNotice(turnCtx, sess, st.workerJobID, completed)
+			st.consumptionTold = l.Nudges.maybeConsumptionNotice(turnCtx, sess, st.workerJobID, st.consumptionTold, completed)
 		}
 		if sent, sendErr := l.handleInterveningUserSend(turnCtx, id, st, &userPrompt, assistantMsg.Content, true); sendErr != nil {
 			return nil, sendErr
@@ -265,6 +268,13 @@ loop:
 
 	closeoutCtx := hostctx.WithRoundMode(ctx, id, sess.Mode)
 	return l.finalizePromptLoopRun(closeoutCtx, sess, id, profileID, userPrompt, maxIter, closeoutNudgeSent, loopExit, in, st)
+}
+
+// stopsAnsweredTurn reports whether a turn that has an answer ends with it: its
+// run was stopped. A run that could not be read was not, and ends the turn held.
+func stopsAnsweredTurn(assistantMessageID string, err error) bool {
+	var unread *noticeerr.UnreadError
+	return strings.TrimSpace(assistantMessageID) != "" && !errors.As(err, &unread)
 }
 
 // handleInterveningUserSend drains any queued user send that arrived during a
@@ -298,10 +308,25 @@ func (l *turnInbox) takeTurnInput(ctx context.Context, id string, st *promptLoop
 	if err != nil {
 		return false, err
 	}
+	if err := l.takeDecisions(ctx, id, st); err != nil {
+		return sent, err
+	}
 	if err := l.takePolicyFeedback(ctx, id, st); err != nil {
 		return sent, err
 	}
 	return sent, l.takePhaseGuidance(ctx, id, st)
+}
+
+func (l *turnInbox) takeDecisions(ctx context.Context, sessionID string, state *promptLoopTurnState) error {
+	if l.Deps.TakeDecisions == nil {
+		return nil
+	}
+	messages, err := l.Deps.TakeDecisions(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	state.history = append(state.history, messages...)
+	return nil
 }
 
 func (l *turnInbox) takeUserSend(
@@ -357,11 +382,7 @@ func (l *PromptLoop) preparePromptLoop(ctx context.Context, in PromptRunInput) (
 	if err := l.Projection.seedModelIteration(ctx, in.AttemptID, setup.state); err != nil {
 		return nil, err
 	}
-	history, err := l.Nudges.expireSettledRepairs(ctx, in.SessionID, in.History)
-	if err != nil {
-		return nil, err
-	}
-	setup.state.history = history
+	setup.state.markCarried(in.History)
 	if err := l.reconcileMidTurnNoteRepairOnStart(ctx, setup.sess, setup.sessionID, setup.state); err != nil {
 		return nil, err
 	}
@@ -375,7 +396,7 @@ func (l *PromptLoop) preparePromptLoop(ctx context.Context, in PromptRunInput) (
 	if l.Context.Deps.Limits != nil {
 		setup.limits = l.Context.Deps.Limits(ctx, setup.sess)
 	}
-	err = l.Context.refreshCoordinatorSurface(
+	err := l.Context.refreshCoordinatorSurface(
 		ctx, setup.sess, setup.sessionID, setup.profileID, setup.state)
 	if err != nil {
 		return nil, err
@@ -496,16 +517,25 @@ func (l *turnNudges) toollessResponseBound() int {
 }
 
 // maybeConsumptionNotice tells the coordinator when a worker round's model
-// calls reach the configured threshold or one of its doublings.
-func (l *turnNudges) maybeConsumptionNotice(ctx context.Context, sess *api.Session, workerJobID string, modelCalls int) {
+// calls reach the configured threshold or one of its doublings. told is the
+// last threshold this run knows to be told, and the result is the new one: a
+// notice that failed leaves it, so its threshold stays due. A run that resumes
+// a round knows of none, and the recorded notice keeps it from telling twice.
+func (l *turnNudges) maybeConsumptionNotice(ctx context.Context, sess *api.Session, workerJobID string, told int64, modelCalls int) int64 {
 	if l.Deps.WorkerRoundConsumption == nil || strings.TrimSpace(workerJobID) == "" {
-		return
+		return told
 	}
 	base := l.Deps.WorkerRounds.ConsumptionNoticeModelCalls
 	if base <= 0 {
 		base = spawn.DefaultRoundPolicy().ConsumptionNoticeModelCalls
 	}
-	if spawn.ThresholdCrossed(int64(modelCalls-1), int64(modelCalls), int64(base)) {
-		l.Deps.WorkerRoundConsumption(ctx, sess, workerJobID, modelCalls)
+	threshold := spawn.ReachedThreshold(int64(modelCalls), int64(base))
+	if threshold <= told {
+		return told
 	}
+	if err := l.Deps.WorkerRoundConsumption(ctx, sess, workerJobID, modelCalls, threshold); err != nil {
+		slog.WarnContext(ctx, "raise worker consumption notice", "worker_job_id", workerJobID, "error", err)
+		return told
+	}
+	return threshold
 }

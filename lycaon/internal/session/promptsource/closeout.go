@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/limits"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/batchcontrol"
 	"github.com/lycaon/lycaon/internal/session/closeoutassembly"
@@ -68,6 +69,12 @@ func (m *Closeout) Build() promptloop.CloseoutDeps {
 		m.Batch.AcceptSynthesis(ctx, sessionID)
 	}
 	deps.EvidenceLedger = m.Evidence
+	deps.ProgressSnapshot = func(ctx context.Context, sessionID string) (progress.Snapshot, error) {
+		if m == nil || m.Closeout == nil {
+			return progress.Snapshot{}, nil
+		}
+		return m.Closeout.ProgressSnapshot(ctx, sessionID)
+	}
 	deps.MidTurnNoteRepairs = m.MidTurnNoteRepairs
 	deps.MaxCloseoutCitationGroundingRetries = limits.DefaultCitationGroundingRetries
 	deps.RenderHostKick = m.RenderKick

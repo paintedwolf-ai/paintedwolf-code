@@ -89,7 +89,7 @@ func TestVendorPins(t *testing.T) {
 				res := invariants.Evaluate(c, rule)
 				invariantstest.Expect(t, res, want, 1)
 				if !control {
-					invariantstest.ExpectSite(t, res.Violations, tc.file, tc.line, tc.key)
+					invariantstest.ExpectSite(t, res.Violations, tc.file, tc.line, 0, invariants.ID{Call: "check", Finding: "violation", Key: tc.key})
 				}
 			}
 		})

@@ -183,11 +183,16 @@ type RoundSpec struct {
 	// Accounts is the result this round answers; admission accounts for it
 	// when nothing has yet.
 	Accounts string `json:"-"`
+	// Copied means that the assignment holds text that its coordinator copied.
+	// The worker keeps that for its later rounds.
+	Copied bool `json:"copied,omitempty"`
 }
 
 // RoundReceipt names an admitted round and, when admission wrote a starting
 // coordinator instruction, its sequence number.
 type RoundReceipt struct {
+	AgentType      string `json:"agent_type"`
+	ChildSessionID string `json:"child_session_id,omitempty"`
 	WorkerID       string `json:"worker_id"`
 	Ordinal        int64  `json:"ordinal"`
 	JobID          string `json:"job_id"`
@@ -315,6 +320,11 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 	if err != nil {
 		return RoundReceipt{}, err
 	}
+	if spec.Copied {
+		if _, err := q.SetWorkerTextCopied(ctx, db.SetWorkerTextCopiedParams{UpdatedAt: now, ID: w.ID}); err != nil {
+			return RoundReceipt{}, err
+		}
+	}
 	firstSeq, lastSeq := spec.InstructionFirstSeq, spec.InstructionLastSeq
 	var seq int64
 	if spec.Instruction != "" {
@@ -368,7 +378,13 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 			return RoundReceipt{}, err
 		}
 	}
-	receipt := RoundReceipt{WorkerID: w.ID, Ordinal: ordinal, JobID: spec.JobID, InstructionSeq: seq}
+	receipt := RoundReceipt{
+		WorkerID: w.ID, Ordinal: ordinal, JobID: spec.JobID, InstructionSeq: seq,
+		AgentType: w.AgentType, ChildSessionID: child,
+	}
+	if spec.AgentType != "" {
+		receipt.AgentType = spec.AgentType
+	}
 	if !w.ChildSessionID.Valid {
 		receipt.UnseenRounds = ordinal - 1
 	}
@@ -565,8 +581,8 @@ func (s *Store) StartWorkerRound(ctx context.Context, req StartWorkerRequest) (S
 	if err != nil {
 		return StartWorkerResult{}, err
 	}
-	if review {
-		if _, err := accountResultInTx(ctx, q, tx, now, req.Actor, req.ReviewOp, reviewSubject.ResultID); err != nil {
+	if review && spec.StartedBy == api.WorkerRoundStartedByDispatch {
+		if err := accountResultInTx(ctx, q, tx, now, req.Actor, req.ReviewOp, reviewSubject.ResultID); err != nil {
 			return StartWorkerResult{}, err
 		}
 	}
@@ -579,17 +595,6 @@ func (s *Store) StartWorkerRound(ctx context.Context, req StartWorkerRequest) (S
 // Rounds lists a worker's rounds in order.
 func (s *Store) Rounds(ctx context.Context, actor Actor, workerID string) ([]Round, error) {
 	return actorRounds(ctx, s.q, actor, workerID)
-}
-
-// AdmissionRefused reports an admission the records turned down, so the round
-// was not recorded and its job has none. A storage error does not say that.
-func AdmissionRefused(err error) bool {
-	var moved *RoundMovedError
-	if errors.As(err, &moved) {
-		return true
-	}
-	return runstate.RunCannotContinue(err) || errors.Is(err, runstate.ErrNotFound) || errors.Is(err, ErrRoundUnsettled) || errors.Is(err, ErrWorkerClosed) ||
-		errors.Is(err, ErrMessageTooLarge) || errors.Is(err, ErrInvalidRound) || errors.Is(err, ErrWorkerNotFound) || errors.Is(err, ErrJobBinding)
 }
 
 func actorRounds(ctx context.Context, q *db.Queries, actor Actor, workerID string) ([]Round, error) {

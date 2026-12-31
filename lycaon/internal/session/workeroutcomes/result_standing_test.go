@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -62,7 +63,7 @@ func everyFinishedJob() []finishedJob {
 
 // What the host recorded decides each standing. The cases cover every finished job once.
 func TestEveryFinishedResultHasOneStanding(t *testing.T) {
-	seen := map[workeroutcomes.ResultStanding]bool{}
+	seen := map[workerstate.ResultStanding]bool{}
 	for _, job := range everyFinishedJob() {
 		summary, leg := api.WorkerSummaryStatus(job.Result.Status), job.Result.CompletionReport.LegStatus
 		stopped := job.Status == api.WorkerStatusCanceled || (job.Status == api.WorkerStatusComplete && summary == api.WorkerSummaryStatusCanceled)
@@ -73,15 +74,15 @@ func TestEveryFinishedResultHasOneStanding(t *testing.T) {
 		reportsComplete := leg == "complete" || (leg == "" && summary != "")
 		deliversWork := summary == api.WorkerSummaryStatusComplete || summary == api.WorkerSummaryStatusOpen || (summary == "" && leg == "complete")
 
-		want := workeroutcomes.StandingNeedsCoordinator
+		want := workerstate.StandingNeedsCoordinator
 		switch {
 		case asks:
 		case job.Result.NextRound > 0:
-			want = workeroutcomes.StandingContinues
+			want = workerstate.StandingContinues
 		case stopped:
-			want = workeroutcomes.StandingStopped
+			want = workerstate.StandingStopped
 		case job.Status == api.WorkerStatusComplete && !endedByHost && reportsComplete && deliversWork:
-			want = workeroutcomes.StandingComplete
+			want = workerstate.StandingComplete
 		}
 		got := workeroutcomes.TaskResultStanding(&api.WorkerTask{ID: job.ID, Status: job.Status, Result: job.Result})
 		if got != want {
@@ -89,8 +90,8 @@ func TestEveryFinishedResultHasOneStanding(t *testing.T) {
 		}
 		seen[got] = true
 	}
-	for _, standing := range []workeroutcomes.ResultStanding{
-		workeroutcomes.StandingContinues, workeroutcomes.StandingNeedsCoordinator, workeroutcomes.StandingComplete, workeroutcomes.StandingStopped,
+	for _, standing := range []workerstate.ResultStanding{
+		workerstate.StandingContinues, workerstate.StandingNeedsCoordinator, workerstate.StandingComplete, workerstate.StandingStopped,
 	} {
 		if !seen[standing] {
 			t.Fatalf("no finished job has standing %q", standing)
@@ -105,7 +106,7 @@ func TestResultStandingReadersAgree(t *testing.T) {
 	database := testdbfixture.Open(t, "result-standings.db")
 	seedStandingWorker(t, database)
 	inRounds, inResults := make([]finishedJob, len(jobs)), make([]finishedJob, len(jobs))
-	want := make(map[string]workeroutcomes.ResultStanding, 2*len(jobs))
+	want := make(map[string]workerstate.ResultStanding, 2*len(jobs))
 	for i, job := range jobs {
 		standing := workeroutcomes.TaskResultStanding(&api.WorkerTask{ID: job.ID, Status: job.Status, Result: job.Result})
 		round := workerrecords.Round{SettledAt: "2026-12-21T12:01:00Z", NextRound: int64(job.Result.NextRound), NextRefused: job.Result.NextRefused}
@@ -167,7 +168,7 @@ func TestResultStandingsNeverGuess(t *testing.T) {
 	insert("finished", api.WorkerStatusComplete, `{"status":"complete"}`)
 	got, err := readStandings(t, database, append(unfinished, "finished")...)
 	testutil.FailErr(t, "read standings", err)
-	if len(got) != 1 || got["finished"] != workeroutcomes.StandingComplete {
+	if len(got) != 1 || got["finished"] != workerstate.StandingComplete {
 		t.Fatalf("standings = %v, want only the finished job", got)
 	}
 
@@ -177,16 +178,33 @@ func TestResultStandingsNeverGuess(t *testing.T) {
 		VALUES ('worker', 1, 'unsettled', 'local', 'op', '2026-05-01T10:00:00Z')`)
 	testutil.FailErr(t, "insert unsettled round", err)
 	for _, id := range []string{"unreadable", "unsettled", "missing"} {
-		if got, err := readStandings(t, database, "finished", id); !errors.Is(err, workeroutcomes.ErrResultStandingUnknown) {
+		got, err := readStandings(t, database, "finished", id)
+		if !errors.Is(err, workeroutcomes.ErrResultStandingUnknown) || len(got) != 1 || got["finished"] != workerstate.StandingComplete {
 			t.Fatalf("%s: standings %v, err %v", id, got, err)
 		}
 	}
-	if rounds, err := workeroutcomes.QuerySessionWorkerRounds(t.Context(), database, "coord"); !errors.Is(err, workeroutcomes.ErrResultStandingUnknown) {
-		t.Fatalf("rounds with an unreadable result = %+v, err %v", rounds, err)
+}
+
+func TestParentReadingRefusesMalformedSettledResult(t *testing.T) {
+	f := newLifecycleFixture(t)
+	w := f.createWorker(t, "broken", "c-broken", "path-explorer", "read", "")
+	id := f.enqueueAndAdmit(t, w, "broken-job", api.WorkerStatusRunning, api.TaskScope{Mode: api.TaskScopeModeRead}, "", nil)
+	f.settleJob(t, w, 1, id, api.WorkerStatusComplete, "complete", "", "", true)
+	if before := f.read(t); !before.Known {
+		t.Fatalf("intact reading unknown: %+v", before)
+	}
+	_, err := f.db.ExecContext(t.Context(), "UPDATE worker_jobs SET result_json = '[]' WHERE id = ?", id)
+	testutil.FailErr(t, "damage settled result", err)
+	reading, err := workeroutcomes.ReadParent(t.Context(), workeroutcomes.ReadParentRequest{
+		ProjectID: f.projectID, CoordinatorSessionID: f.parentID, WorkerEnabled: true,
+		Ledger: f.tasks, Facts: workeroutcomes.WorkerFactsPort{Records: f.records, Decisions: f.decisions},
+	})
+	if err == nil || reading.Known {
+		t.Fatalf("damaged result yielded %+v, error %v", reading, err)
 	}
 }
 
-func readStandings(t *testing.T, database *db.Store, ids ...string) (map[string]workeroutcomes.ResultStanding, error) {
+func readStandings(t *testing.T, database *db.Store, ids ...string) (map[string]workerstate.ResultStanding, error) {
 	t.Helper()
 	tx, err := database.BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
 	testutil.FailErr(t, "begin", err)
@@ -234,8 +252,8 @@ func insertFinishedJobs(t *testing.T, database *db.Store, jobs []finishedJob, as
 		SELECT value->>'id', ?, 'coord', 'implementer', value->>'status', value->>'result', 'work', 'work', '2026-05-01T10:00:00Z' FROM json_each(?)`,
 		testdbseed.DefaultProjectID, string(encoded))
 	if asRounds {
-		exec(`INSERT INTO worker_rounds (worker_id, ordinal, job_id, execution_target, operation_id, created_at, settled_at, next_round, next_refused)
-			SELECT 'worker', key + 1, value->>'id', 'local', 'op', '2026-05-01T10:00:00Z', '2026-05-01T10:01:00Z', NULLIF(value->>'next_round', 0), value->>'next_refused' FROM json_each(?)`,
+		exec(`INSERT INTO worker_rounds (worker_id, ordinal, job_id, execution_target, operation_id, created_at, settled_at, checkpoint_id, next_round, next_refused)
+			SELECT 'worker', key + 1, value->>'id', 'local', 'op', '2026-05-01T10:00:00Z', '2026-05-01T10:01:00Z', '', NULLIF(value->>'next_round', 0), value->>'next_refused' FROM json_each(?)`,
 			string(encoded))
 	}
 }

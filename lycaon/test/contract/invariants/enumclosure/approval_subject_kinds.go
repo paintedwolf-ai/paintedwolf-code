@@ -37,7 +37,7 @@ func approvalSubjectKindsAreListed(r *invariants.Run) {
 	decl := r.Declaration("pkg/api", "AllApprovalSubjectKinds")
 	fn, ok := decl.Node.(*ast.FuncDecl)
 	if !ok || fn.Body == nil {
-		r.ReportAt(decl.Node.Pos(), "approval-subject-kinds-not-func", "pkg/api.AllApprovalSubjectKinds must be a function returning []ApprovalSubjectKind")
+		r.ReportAt(decl.Node.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: "approval-subject-kinds-not-func"}, "pkg/api.AllApprovalSubjectKinds must be a function returning []ApprovalSubjectKind")
 		return
 	}
 
@@ -52,7 +52,7 @@ func approvalSubjectKindsAreListed(r *invariants.Run) {
 		obj := boundObject(pkg.Info, elt)
 		name, ok := declaredByObj[obj]
 		if !ok {
-			r.ReportAt(elt.Pos(), "approval-subject-kinds-unbound-entry", "pkg/api.AllApprovalSubjectKinds entry must bind to a declared pkg/api.ApprovalSubjectKind constant")
+			r.ReportAt(elt.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: "approval-subject-kinds-unbound-entry"}, "pkg/api.AllApprovalSubjectKinds entry must bind to a declared pkg/api.ApprovalSubjectKind constant")
 			continue
 		}
 		listed = append(listed, listedConst{name: name, pos: elt.Pos()})
@@ -62,14 +62,14 @@ func approvalSubjectKindsAreListed(r *invariants.Run) {
 	listedNames := make([]string, 0, len(listed))
 	for _, item := range listed {
 		if seen[item.name] {
-			r.ReportAt(item.pos, "approval-subject-kinds-duplicate:"+item.name, "pkg/api.AllApprovalSubjectKinds lists %s more than once", item.name)
+			r.ReportAt(item.pos, invariants.ID{Call: "check", Finding: "violation", Key: "approval-subject-kinds-duplicate:" + item.name}, "pkg/api.AllApprovalSubjectKinds lists %s more than once", item.name)
 		}
 		seen[item.name] = true
 		listedNames = append(listedNames, item.name)
 	}
 	for _, name := range sortedKeys(declared) {
 		if !slices.Contains(listedNames, name) {
-			r.ReportAt(declared[name].Pos(), "approval-subject-kinds-missing:"+name, "pkg/api.%s is declared but missing from AllApprovalSubjectKinds", name)
+			r.ReportAt(declared[name].Pos(), invariants.ID{Call: "check", Finding: "violation", Key: "approval-subject-kinds-missing:" + name}, "pkg/api.%s is declared but missing from AllApprovalSubjectKinds", name)
 		}
 	}
 }
@@ -87,17 +87,17 @@ func returnedSliceLiteral(r *invariants.Run, body *ast.BlockStmt) (*ast.Composit
 		return true
 	})
 	if len(returns) != 1 || len(returns[0].Results) != 1 {
-		r.ReportAt(body.Pos(), "approval-subject-kinds-return-count", "pkg/api.AllApprovalSubjectKinds must have a single return statement returning a slice literal")
+		r.ReportAt(body.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: "approval-subject-kinds-return-count"}, "pkg/api.AllApprovalSubjectKinds must have a single return statement returning a slice literal")
 		return nil, false
 	}
 	expr := ast.Unparen(returns[0].Results[0])
 	lit, ok := expr.(*ast.CompositeLit)
 	if !ok {
-		r.ReportAt(expr.Pos(), "approval-subject-kinds-not-composite", "pkg/api.AllApprovalSubjectKinds must return a slice literal of ApprovalSubjectKind constants")
+		r.ReportAt(expr.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: "approval-subject-kinds-not-composite"}, "pkg/api.AllApprovalSubjectKinds must return a slice literal of ApprovalSubjectKind constants")
 		return nil, false
 	}
 	if _, isSlice := lit.Type.(*ast.ArrayType); !isSlice {
-		r.ReportAt(lit.Pos(), "approval-subject-kinds-not-slice", "pkg/api.AllApprovalSubjectKinds must return a slice literal of ApprovalSubjectKind constants")
+		r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: "approval-subject-kinds-not-slice"}, "pkg/api.AllApprovalSubjectKinds must return a slice literal of ApprovalSubjectKind constants")
 		return nil, false
 	}
 	return lit, true

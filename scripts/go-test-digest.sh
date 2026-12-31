@@ -133,6 +133,7 @@ test_run_create_isolation "go-test"
 RUN_DIR="${TEST_RUN_DIR}"
 export LAST_RUN_DIR="${RUN_DIR}"
 RUN_FAILED_PKGS="${RUN_DIR}/failed-go-pkgs.txt"
+RUN_FAILED_TESTS="${RUN_DIR}/failed-go-tests.json"
 RUNNER_ARGV_FILE="${RUN_DIR}/runner.argv"
 GO_ARGV_FILE="${RUN_DIR}/go.argv"
 MANIFEST="${RUN_DIR}/manifest.json"
@@ -268,8 +269,12 @@ if [[ "${GO_RAW}" != "${TMP_RAW}" ]]; then
   cp "${GO_RAW}" "${TMP_RAW}"
 fi
 
+DIGEST_ARGS=(--name "${NAME}" --process-rc "${GO_RC}" --raw-log "${RAW#${ARTIFACT_ROOT}/}")
+if [[ -n "${REPLAY_MANIFEST}" ]]; then
+  DIGEST_ARGS+=(--replay-manifest "${REPLAY_MANIFEST}")
+fi
 set +e
-python3 "${DIGEST}" --name "${NAME}" --process-rc "${GO_RC}" --raw-log "${RAW#${ARTIFACT_ROOT}/}" <"${TMP_RAW}"
+python3 "${DIGEST}" "${DIGEST_ARGS[@]}" <"${TMP_RAW}"
 DIGEST_RC=$?
 set -e
 
@@ -277,7 +282,10 @@ FAILED=0
 FAILURE_REL=""
 if [[ ${GO_RC} -ne 0 ]] || [[ ${DIGEST_RC} -ne 0 ]]; then
   FAILED=1
-  python3 "${MANIFEST_TOOL}" finalize --manifest "${MANIFEST}" --failed-packages "${RUN_FAILED_PKGS}"
+  python3 "${MANIFEST_TOOL}" finalize \
+    --manifest "${MANIFEST}" \
+    --failed-packages "${RUN_FAILED_PKGS}" \
+    --failed-tests "${RUN_FAILED_TESTS}"
   FAILURE_REL="failures/go-test-${RUN_ID}"
   FAILURE_DIR="${LOGDIR}/${FAILURE_REL}"
   FAILURE_STAGE="${RUN_DIR}/failure"

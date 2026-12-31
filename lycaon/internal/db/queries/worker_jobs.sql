@@ -533,26 +533,27 @@ SELECT id FROM undecided_worker_overlays
 WHERE parent_session_id = sqlc.arg(parent_session_id)
 ORDER BY created_at, id;
 
--- name: HasWorkerOutcomeDelivery :one
-SELECT EXISTS(
-    SELECT 1 FROM worker_current_outcomes
-    WHERE worker_job_id = ?
-      AND delivered_at IS NOT NULL
-);
-
 -- name: MarkWorkerResultDelivered :execrows
 UPDATE worker_results
 SET delivered_at = sqlc.arg(delivered_at)
-WHERE worker_job_id = sqlc.arg(worker_job_id)
-  AND id = sqlc.arg(outcome_id)
-  AND delivered_at IS NULL;
+WHERE worker_results.worker_job_id = sqlc.arg(worker_job_id)
+  AND worker_results.id = sqlc.arg(outcome_id)
+  AND worker_results.delivered_at IS NULL
+  AND EXISTS (
+      SELECT 1 FROM worker_current_outcomes
+      WHERE outcome_kind = 'result' AND outcome_id = worker_results.id
+  );
 
 -- name: MarkWorkerDecisionDelivered :execrows
 UPDATE worker_decisions
 SET delivered_at = sqlc.arg(delivered_at)
-WHERE job_id = sqlc.arg(worker_job_id)
-  AND id = sqlc.arg(outcome_id)
-  AND delivered_at IS NULL;
+WHERE worker_decisions.job_id = sqlc.arg(worker_job_id)
+  AND worker_decisions.id = sqlc.arg(outcome_id)
+  AND worker_decisions.delivered_at IS NULL
+  AND EXISTS (
+      SELECT 1 FROM worker_current_outcomes
+      WHERE outcome_kind = 'decision' AND outcome_id = worker_decisions.id
+  );
 
 -- name: MarkWorkerCurrentOutcomeDelivered :execrows
 UPDATE worker_results
@@ -924,3 +925,12 @@ WHERE w.id = sqlc.arg(job_id) AND m.role = 'tool'
   AND json_extract(m.tool_result_json, '$.outcome') = 'completed'
   AND json_extract(m.tool_result_json, '$.worker_report.worker_id') = w.id
 ORDER BY m.ord DESC LIMIT 1;
+
+-- name: GetWorkerCompletionSubject :one
+SELECT CAST(COALESCE(j.parent_session_id, '') AS TEXT) AS parent_session_id,
+       CAST(COALESCE(j.child_session_id, '') AS TEXT) AS child_session_id,
+       CAST(COALESCE(j.leg_id, '') AS TEXT) AS leg_id,
+       CAST(COALESCE(j.delegation_id, '') AS TEXT) AS delegation_id,
+       CAST(COALESCE((SELECT r.ordinal FROM worker_rounds r WHERE r.job_id = j.id), 0) AS INTEGER) AS round
+FROM worker_jobs j
+WHERE j.id = ?;

@@ -53,12 +53,27 @@ func (d groupedVocabDecl) members(name, group string) snib.Side {
 	return side
 }
 
-// memberKey spells an empty value as its literal, since a site needs a key.
+// memberKey encodes every value injectively so empty, whitespace, and
+// lookalike literals remain distinct at the ExactCoverage boundary.
 func memberKey(id string) string {
-	if id == "" {
-		return `""`
+	return strconv.Quote(id)
+}
+
+func callIdent(parts ...string) string {
+	var b strings.Builder
+	for i, part := range parts {
+		if i > 0 {
+			b.WriteByte('_')
+		}
+		for _, r := range strings.ToLower(part) {
+			if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+				b.WriteRune(r)
+			} else {
+				b.WriteByte('_')
+			}
+		}
 	}
-	return id
+	return b.String()
 }
 
 func (d groupedVocabDecl) groupNames() []string { return sortedMapKeys(d.Groups) }
@@ -108,7 +123,7 @@ func loadGroupedVocabDecls(r *invariants.Run) map[string]groupedVocabDecl {
 		for _, v := range doc.Values {
 			for _, g := range v.Groups {
 				if _, ok := doc.Groups[g]; !ok {
-					r.ReportInput(snib.InputSite{File: rel, Line: v.line, Key: memberKey(v.ID) + "." + g}, "%s: value %q references undeclared group %q", rel, v.ID, g)
+					r.ReportInput(snib.InputSite{File: rel, Line: v.line, Key: memberKey(v.ID) + "." + g}, invariants.ID{Call: "check", Finding: "violation", Key: memberKey(v.ID) + "." + g}, "%s: value %q references undeclared group %q", rel, v.ID, g)
 				}
 			}
 		}
@@ -151,8 +166,8 @@ func verifyGroupedVocabsGo(r *invariants.Run, declared map[string]groupedVocabDe
 			wantTypes = append(wantTypes, snib.InputItem(snib.InputSite{File: doc.file, Line: 1, Key: doc.goTypeName()}))
 		}
 		declaredTypes := snib.Side{Name: dir + " declared grouped types", Items: wantTypes}
-		r.Agree(declaredTypes, invariants.SetAt(dir+" Go group predicates", pkgPos, sortedMapKeys(goPreds)))
-		r.Agree(declaredTypes, invariants.SetAt(dir+" Go group slices", pkgPos, sortedMapKeys(goSlices)))
+		r.ExactCoverage(callIdent("go_grouped_pred_types", dir), declaredTypes, invariants.SetAt(dir+" Go group predicates", pkgPos, sortedMapKeys(goPreds)))
+		r.ExactCoverage(callIdent("go_grouped_slice_types", dir), declaredTypes, invariants.SetAt(dir+" Go group slices", pkgPos, sortedMapKeys(goSlices)))
 
 		for _, doc := range byPkg[dir] {
 			typeName := doc.goTypeName()
@@ -180,7 +195,7 @@ func verifyGroupedVocabsGo(r *invariants.Run, declared map[string]groupedVocabDe
 
 			names := invariants.SetIn(doc.Name+" declared groups", doc.file, 1, sortedMapKeys(byPascal))
 			for what, got := range map[string]map[string]goGroup{"predicates": goPreds[typeName], "slices": goSlices[typeName]} {
-				r.Agree(names, invariants.SetAt(doc.Name+" Go group "+what, obj.Pos(), sortedMapKeys(got)))
+				r.ExactCoverage(callIdent("go_group_"+what, dir, doc.Name), names, invariants.SetAt(doc.Name+" Go group "+what, obj.Pos(), sortedMapKeys(got)))
 				for _, pg := range sortedMapKeys(byPascal) {
 					if group, ok := got[pg]; ok {
 						members := make([]string, len(group.values))
@@ -189,7 +204,7 @@ func verifyGroupedVocabsGo(r *invariants.Run, declared map[string]groupedVocabDe
 						}
 						side := invariants.SetAt(doc.Name+" "+pg+" Go "+what, group.pos, members)
 						side.AllowEmptyReason = "a declared group can have no members"
-						r.Agree(doc.members(doc.Name+"."+byPascal[pg], byPascal[pg]), side)
+						r.ExactCoverage(callIdent("go_group_"+what+"_members", dir, doc.Name, pg), doc.members(doc.Name+"."+byPascal[pg], byPascal[pg]), side)
 					}
 				}
 			}
@@ -302,7 +317,7 @@ func verifyGroupedVocabsDen(r *invariants.Run, declared map[string]groupedVocabD
 	for _, key := range sortedMapKeys(denTables) {
 		gotTables.Items = append(gotTables.Items, snib.InputItem(snib.InputSite{File: denVocabGroupsPath, Line: tableLines[key], Key: key}))
 	}
-	r.Agree(wantTables, gotTables)
+	r.ExactCoverage("den_vocab_group_tables", wantTables, gotTables)
 
 	for _, constKey := range sortedMapKeys(wantByConst) {
 		doc := wantByConst[constKey]
@@ -314,7 +329,7 @@ func verifyGroupedVocabsDen(r *invariants.Run, declared map[string]groupedVocabD
 		for _, member := range sortedMapKeys(gotTable) {
 			gotMembers.Items = append(gotMembers.Items, snib.InputItem(snib.InputSite{File: denVocabGroupsPath, Line: gotTable[member].line, Key: memberKey(member)}))
 		}
-		r.Agree(doc.members(doc.Name+" declared values", ""), gotMembers)
+		r.ExactCoverage(callIdent("den_table_members", doc.Name), doc.members(doc.Name+" declared values", ""), gotMembers)
 		for _, v := range doc.Values {
 			got, exists := gotTable[v.ID]
 			if !exists {
@@ -324,7 +339,7 @@ func verifyGroupedVocabsDen(r *invariants.Run, declared map[string]groupedVocabD
 			have := invariants.SetIn(doc.Name+"["+v.ID+"] Den groups", denVocabGroupsPath, got.line, got.names)
 			want.AllowEmptyReason = "a value can belong to no group"
 			have.AllowEmptyReason = want.AllowEmptyReason
-			r.Agree(want, have)
+			r.ExactCoverage(callIdent("den_member_groups", doc.Name, v.ID), want, have)
 		}
 		prefix := "is" + doc.Name
 		wantPreds := make([]string, 0, len(doc.Groups))
@@ -337,7 +352,7 @@ func verifyGroupedVocabsDen(r *invariants.Run, declared map[string]groupedVocabD
 				gotPreds.Items = append(gotPreds.Items, snib.InputItem(snib.InputSite{File: denVocabGroupsPath, Line: denPreds[fn], Key: fn}))
 			}
 		}
-		r.Agree(invariants.SetIn(doc.Name+" declared predicates", doc.file, 1, wantPreds), gotPreds)
+		r.ExactCoverage(callIdent("den_group_preds", doc.Name), invariants.SetIn(doc.Name+" declared predicates", doc.file, 1, wantPreds), gotPreds)
 	}
 
 	verifyGroupedVocabDenConsumers(r, declared, denPreds)

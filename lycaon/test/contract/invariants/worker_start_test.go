@@ -61,7 +61,7 @@ func rogue(q worker.WorkerQueue) error { return q.Enqueue() }
 `
 		result := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
 		invariantstest.Expect(t, result, invariantstest.Violates, 0)
-		invariantstest.ExpectSite(t, result.Violations, "internal/other/start.go", 3, "internal/other/start.go:rogue")
+		invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/other/start.go", 3, 51, invariants.ID{Call: "check", Finding: "violation", Key: "internal/other/start.go:rogue"})
 	})
 
 	for _, method := range []string{"AdmitRound", "StartRound"} {
@@ -76,7 +76,7 @@ func rogue(s *workerrecords.Store) error { return s.` + method + `() }
 `
 			result := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
 			invariantstest.Expect(t, result, invariantstest.Violates, 0)
-			invariantstest.ExpectSite(t, result.Violations, "internal/other/round.go", 3, "internal/other/round.go:rogue")
+			invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/other/round.go", 3, 53, invariants.ID{Call: "check", Finding: "violation", Key: "internal/other/round.go:rogue"})
 		})
 	}
 }

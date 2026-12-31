@@ -38,7 +38,7 @@ func TestGitCommitEmitsHeadMoved(t *testing.T) {
 		mu.Unlock()
 	}))
 
-	mutations := GitMutations{Git: git.NewManager(), Boundary: nativefixture.Boundary(t)}
+	mutations := GitMutations{Git: git.NewManagerAt(t.TempDir()), Boundary: nativefixture.Boundary(t)}
 	_, _, err = mutations.Commit(context.Background(), nativefixture.Context(dir), GitCommitRequest{Message: "init", Paths: []string{"a.txt"}})
 	testutil.FailErr(t, "commit", err)
 	testutil.FailErr(t, "write new regression", os.WriteFile(filepath.Join(dir, "new_test.txt"), []byte("test\n"), 0o644))

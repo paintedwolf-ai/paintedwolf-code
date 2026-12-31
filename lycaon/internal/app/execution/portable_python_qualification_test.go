@@ -80,7 +80,7 @@ func buildQualificationRuntime(t *testing.T, cfgDir string) (execution.Runtime, 
 	}))
 
 	catalog := extpackstest.StockCatalog(t)
-	rt, err := execution.Build(&settings.Service{Approvals: approvalStore}, "", catalog, decide.Reranker{}, nil, pythonTestMatcher(t))
+	rt, err := execution.Build(&settings.Service{Approvals: approvalStore}, "", catalog, decide.Reranker{}, nil, t.TempDir(), pythonTestMatcher(t))
 	testutil.FailErr(t, "execution.Build qualification runtime", err)
 	if rt.Host.Commands.PortablePython() == nil {
 		t.Fatal("expected execution.Build to auto-wire portablepython.Service")
@@ -190,7 +190,7 @@ func TestPortablePythonCombinedCommandAndOAR(t *testing.T) {
 		t.Fatalf("blocked_via_cmd.txt must not exist under worker_readonly via command tool, statErr=%v", statErr)
 	}
 
-	tc := workspaceTC("preview-python", "implement", "", wsDir)
+	tc := workspaceTC(fixture.Session, "implement", "", wsDir)
 	tc.Host.SessionScratchDir = scratchDir
 	if _, err := rt.Host.Registry.Run(ctx, "python", map[string]any{"code": "pass", "module": "os"}, tc); err == nil || !strings.Contains(err.Error(), "TOOL_ARGS_INVALID") {
 		t.Fatalf("direct tool accepted conflicting modes: %v", err)
@@ -316,7 +316,7 @@ func TestInstalledPortablePythonReadOnlyParity(t *testing.T) {
 	testutil.FailErr(t, "create admitted alias with unadmitted missing target", os.Symlink("missing.txt", filepath.Join(fixture.Dir, "dangling-alias.txt")))
 	testutil.FailErr(t, "create admitted alias with admitted missing target", os.Symlink("admitted-missing.txt", filepath.Join(fixture.Dir, "admitted-dangling-alias.txt")))
 	testutil.FailErr(t, "create admitted alias with outside-root target", os.Symlink(outsideTarget, filepath.Join(fixture.Dir, "outside-alias.txt")))
-	allowed := runInstalledPython(t, t.Context(), rt, map[string]any{"code": `open("writable.txt", "w").write("allowed")`}, workspaceTC("parity-writer", "implement", "", fixture.Dir))
+	allowed := runInstalledPython(t, t.Context(), rt, map[string]any{"code": `open("writable.txt", "w").write("allowed")`}, workspaceTC(fixture.Session, "implement", "", fixture.Dir))
 	if !allowed.CleanCompletion {
 		t.Fatalf("allowed write did not finish: %+v", allowed)
 	}

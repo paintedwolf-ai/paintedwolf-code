@@ -116,8 +116,8 @@ def notification_chat(app, bus, observations: dict):
     with tempfile.TemporaryDirectory(prefix='pw-notification-chat-') as directory, _HeldCompletion() as provider:
         with GuiToolTurn(app, provider, Path(directory).resolve()) as turn:
             offset = len(bus.events())
-            started = time.monotonic()
             turn.submit()
+            started = time.monotonic()
             try:
                 if not provider.finished.wait(20):
                     raise CaseUnavailable('installed chat did not reach the held fixture completion')

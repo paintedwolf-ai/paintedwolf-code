@@ -12,17 +12,16 @@ func independentUses() []invariants.Exemption {
 	var reviewed []invariants.Exemption
 	review := func(file, binding, shape, tokens, reason string, domains ...string) {
 		for _, domain := range domains {
-			reviewed = append(reviewed, invariants.Exemption{Key: copyIdentity(file, binding, shape, domain, strings.Fields(tokens)), Reason: reason})
+			reviewed = append(reviewed, invariants.Exemption{Call: "check", Finding: "violation", Key: copyIdentity(file, binding, shape, domain, strings.Fields(tokens)), Reason: reason})
 		}
 	}
 	review("scripts/linux_release/installed_cases/native_package/native.py", "command/=buffers/dictionary", "dict", "stderr stdout", "The native package guest always reads both piped descriptors. A size bound is checked on each selected bytearray before extending it.", "InvocationOutputStream")
 	review("scripts/linux_release/campaign/runtime.py", "=PROCESS_STREAMS/tuple", "tuple", "stderr stdout", "The installed package harness captures both OS pipes in a fixed order even if invocation output supports additional streams.", "InvocationOutputStream")
 	review("scripts/bialy/custom_model/data.py", "check_capture/any()/comparison_operator/tuple", "tuple", "developer system", "The training capture must contain a nonempty system or developer instruction before it can serve as a supervised example.", "ContentAuthority")
 	reviewed = append(reviewed, invariants.Exemption{
-		Key:    reviewedCount(copyIdentity("scripts/bialy/retention_eval.py", "bootstrap/return_statement/dictionary", "dict", "FindingLevel", []string{"high", "low"}), 2),
+		Call: "check", Finding: "violation", Key: reviewedCount(copyIdentity("scripts/bialy/retention_eval.py", "bootstrap/return_statement/dictionary", "dict", "FindingLevel", []string{"high", "low"}), 2),
 		Reason: "The bootstrap estimates confidence bounds. Its empty and measured results share lower and upper output fields independently of diagnostic severity.",
 	})
-	review("scripts/coordinator-benchmark/catalog_feed_search/families/cf07_g01.py", "=G01_COMMANDS/tuple", "tuple", "find grep summarize wc", "G01 measures four command routes independently of evidence categorization.", "evidence-kinds")
 	review("scripts/coordinator-benchmark/grounding/suites/gb03_evidence/slots_minting_history.py", "_run_v03_08/=ok/bool()/comparison_operator/set", "set", "trusted untrusted", "The history oracle requires an observed trust tier after supersession and excludes unavailable provenance.", "ContentTrustTier")
 	review("scripts/coordinator-benchmark/grounding/suites/gb07_freshness_gates/slots_freshness.py", "=_PENDING_STALE_SOURCE_MATCHES/require_declared_members()/tuple", "tuple", "different_source unknown", "The freshness slot checks pending stale display against explicit positive different_source or unknown via require_declared_members, excluding current and future unrelated states.", "VerificationSourceMatch")
 	review("scripts/coordinator-benchmark/grounding/suites/gb09_exploration/orchestration.py", "_turn/return_statement/dictionary", "dict", "admission execution", "A turn returns the receipt of its submission and the settled execution. Neither names why a database operation stopped.", "DatabaseErrorKind")

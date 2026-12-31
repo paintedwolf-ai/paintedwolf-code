@@ -29,6 +29,10 @@ export function createTranscriptKeyboard(options: {
   loadEarlier: (first: boolean) => Promise<void>;
   /** Extends presented history toward the live tail; `last` presents the tail itself. */
   loadLater: (last: boolean) => Promise<void>;
+  /** Shared navigation sequence counter so other jumps supersede pending keyboard navigation. */
+  navigationSequence?: () => number;
+  /** Called when keyboard navigation begins so pending reveals yield. */
+  onNavigate?: () => void;
   reportError: (error: unknown) => void;
 }) {
   let focusedKey: string | undefined;
@@ -38,7 +42,13 @@ export function createTranscriptKeyboard(options: {
   onCleanup(() => { revision++; cancelAnimationFrame(focusFrame); });
   const navigate = async (direction: "first" | "last" | 1 | -1) => {
     navigatingMessages = true;
+    options.onNavigate?.();
     const token = ++revision;
+    const navSeq = options.navigationSequence?.();
+    const stillCurrent = () =>
+      token === revision &&
+      options.active() &&
+      (options.navigationSequence === undefined || options.navigationSequence() === navSeq);
     const active = document.activeElement;
     const key = active instanceof HTMLElement ? active.closest<HTMLElement>("[data-msg-id]")?.dataset.msgId ?? focusedKey : focusedKey;
     let rows = options.rows().filter(isMessage);
@@ -47,7 +57,7 @@ export function createTranscriptKeyboard(options: {
     const atEnd = direction === "last" || direction === 1 && index >= 0 && index === rows.length - 1;
     if (atStart || atEnd) {
       await (atStart ? options.loadEarlier(direction === "first") : options.loadLater(direction === "last"));
-      if (token !== revision || !options.active() || document.activeElement !== active) return;
+      if (!stillCurrent() || document.activeElement !== active) return;
       rows = options.rows().filter(isMessage);
       index = rows.findIndex(row => row.key === key);
     }
@@ -60,7 +70,7 @@ export function createTranscriptKeyboard(options: {
     // The viewport publishes its virtual range on the next paint.
     let remaining = 60;
     const focus = () => {
-      if (token !== revision || !options.active()) return;
+      if (!stillCurrent()) return;
       if (document.activeElement !== active && document.activeElement !== options.viewport() && document.activeElement !== document.body) return;
       const target = [...(options.root()?.querySelectorAll<HTMLElement>(".transcript-viewport-row[data-msg-id]") ?? [])]
         .find(element => element.dataset.msgId === row.key);

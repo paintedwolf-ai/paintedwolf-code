@@ -61,22 +61,25 @@ func collectSuiteResult(ctx context.Context, client *liveClient, opts SuiteOptio
 		result.Profile = &profile
 	}
 	if runErr != nil {
+		if abortErr != nil {
+			return fail(errors.Join(&ExecutionFailure{Kind: "harness", Code: "abort_failed"}, runErr, abortErr))
+		}
+		if hasHarnessFailure(runErr) {
+			return fail(runErr)
+		}
 		var exhausted interactionExhausted
-		if abortErr == nil && errors.As(runErr, &exhausted) {
+		if errors.As(runErr, &exhausted) {
 			result.Status = "interaction_exhausted"
 			result.Failure = &ExecutionFailure{Kind: "model", Code: "interaction_exhausted"}
 			result.Error = runErr.Error()
 			return result
 		}
 		var checkpoint humanInputRequired
-		if abortErr == nil && errors.As(runErr, &checkpoint) {
+		if errors.As(runErr, &checkpoint) {
 			result.Status = "blocked"
 			result.Failure = &ExecutionFailure{Kind: "harness", Code: "operator_input_required"}
 			result.Error = runErr.Error()
 			return result
-		}
-		if abortErr != nil {
-			return fail(errors.Join(&ExecutionFailure{Kind: "harness", Code: "abort_failed"}, runErr, abortErr))
 		}
 		return fail(runErr)
 	}

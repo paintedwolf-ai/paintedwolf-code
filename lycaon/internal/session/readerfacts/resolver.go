@@ -7,7 +7,6 @@ import (
 
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/extpacks"
@@ -22,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/toolcontext"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/spawn"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -37,8 +37,10 @@ type Sources struct {
 
 // Resolver derives prompts.HostFacts for a live session.
 type Resolver struct {
-	src             Sources
-	PythonServices  func() toolcontract.PythonServices
+	src            Sources
+	PythonServices func() toolcontract.PythonServices
+	// RecordServices names the bound services that apply record writes.
+	RecordServices  func() []string
 	webSearch       func() bool
 	allowedAgentsFn func(ctx context.Context, sess *api.Session) ([]string, error)
 }
@@ -70,6 +72,7 @@ type Observation struct {
 	PythonServices        toolcontract.PythonServices
 	PythonSource          toolcontract.PythonSource
 	CommandExternalHidden bool
+	RecordServices        []string
 	SessionScratchDir     string
 	// AllowedAgents is the run's declared roster; nil uses the ambient roster.
 	AllowedAgents []string
@@ -108,6 +111,7 @@ func Derive(obs Observation) (prompts.HostFacts, error) {
 		ReviewsConfinedWrites: obs.ApprovalPosture.ReviewsConfinedWrites(),
 		PythonServices:        obs.PythonServices,
 		CommandExternalHidden: obs.CommandExternalHidden,
+		RecordServices:        obs.RecordServices,
 		SessionScratchDir:     strings.TrimSpace(obs.SessionScratchDir),
 	}
 	if !sess.IsWorkerChild() {
@@ -174,10 +178,13 @@ func (r *Resolver) Observe(ctx context.Context, sess *api.Session) (Observation,
 		WebSearch:             r.webSearch(),
 		ApprovalPosture:       src.Profiles.ProjectApprovalPosture(ctx, sess),
 		CommandExternalHidden: src.Profiles.CommandExternalHidden(),
-		IsRepo:                isRepo,
+		IsRepo:                gitrepo.MayHold,
 	}
 	if r.PythonServices != nil {
 		obs.PythonServices = r.PythonServices()
+	}
+	if r.RecordServices != nil {
+		obs.RecordServices = r.RecordServices()
 	}
 	// A child the spawn has not created yet has no scratch folder.
 	if !sess.IsWorkerChild() || strings.TrimSpace(sess.ID) != "" {
@@ -227,13 +234,4 @@ func gitFacts(roots []projectroot.RootRef, sess *api.Session, branchRoot string,
 		hasAnyGit = probe(root.Path)
 	}
 	return hasGit, hasAnyGit
-}
-
-func isRepo(path string) bool {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return false
-	}
-	_, ok := gitrepo.Discover(path)
-	return ok
 }

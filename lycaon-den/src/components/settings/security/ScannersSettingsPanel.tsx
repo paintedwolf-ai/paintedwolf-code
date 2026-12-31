@@ -1,8 +1,6 @@
-import { SCAN_CATEGORY } from "../../../api/vocab.generated.ts";
 import {
   settingAnchor,
   settingLabel,
-  type SettingId,
 } from "../../../settings/settings-registry.ts";
 import { ChromeDragSurface } from "../../shell/ChromeDragSurface.tsx";
 import { ShowLatest } from "../../primitives/ShowLatest.tsx";
@@ -12,13 +10,13 @@ import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "so
 import { ResidentPortal } from "../../primitives/ResidentPortal.tsx";
 import type { LycaonClient } from "../../../api/client.ts";
 import type {
-  CreateCustomScannerRequest,
   UpdateSecurityScannersSettingsRequest,
   ScannerCheckRow,
 } from "../../../api/types.ts";
 import { InlineNotice } from "../../../notices/InlineNotice.tsx";
 import { noticeFromCaught, noticeFromInput, type AppNotice } from "../../../notices/notice-model.ts";
 import { APP_SCOPE } from "../../../notices/notice-scope.ts";
+import { reportSettingsWriteError } from "../settings-write-error.ts";
 import { createModalFocusTrap } from "../../../platform/interaction/modal-focus-trap.ts";
 import {
   SCANNER_SLOTS,
@@ -44,6 +42,13 @@ import { renderDeviceScannerPreferences } from "./DeviceScannerPreferences.tsx";
 import { ProjectSettingsOverrideControl } from "../ProjectSettingsOverrideControl.tsx";
 import { PROJECT_SETTINGS_OVERLAY_COPY } from "../../../settings/security/project-settings-overlay-copy.ts";
 
+import {
+  DEFAULT_SCAN_RUNTIME_FORM,
+  SCANNER_SLOT_SETTINGS,
+  emptyCustomDraft,
+  scannerScopeKind,
+} from "./scanners-panel-model.ts";
+
 type Props = {
   client: LycaonClient;
   projectId?: string;
@@ -52,59 +57,6 @@ type Props = {
   onOpenCounterpart?: () => void;
   onEnabledChange?: (enabled: boolean) => void;
 };
-
-type CustomScannerForm = {
-  id: string;
-  engine: string;
-  scope_kind: CreateCustomScannerRequest["scope_kind"];
-  command: string[];
-  output_parser: CreateCustomScannerRequest["output_parser"];
-  categories: CreateCustomScannerRequest["categories"];
-  label: string;
-  runtime: {
-    soft_limit_sec: number;
-    hard_limit_sec: number;
-    cpu_units: number;
-    parallelism: number;
-  };
-};
-
-const DEFAULT_SCAN_RUNTIME_FORM = {
-  soft_limit_sec: 900,
-  hard_limit_sec: 0,
-  cpu_units: 1,
-  parallelism: 1,
-};
-
-const SCANNER_SLOT_SETTINGS: Record<ScannerSlot, SettingId> = {
-  [SCAN_CATEGORY.SAST]: "scanner-sast",
-  [SCAN_CATEGORY.SCA]: "scanner-sca",
-  [SCAN_CATEGORY.SECRET]: "scanner-secret",
-};
-
-function emptyCustomDraft(): CustomScannerForm {
-  return {
-    id: "",
-    engine: "",
-    scope_kind: "source_driver",
-    command: [],
-    output_parser: "sarif",
-    categories: ["sast"],
-    label: "",
-    runtime: { ...DEFAULT_SCAN_RUNTIME_FORM },
-  };
-}
-
-function scannerScopeKind(slot: ScannerSlot): CreateCustomScannerRequest["scope_kind"] {
-  switch (slot) {
-    case "sast":
-      return "source_driver";
-    case "sca":
-      return "dependencies";
-    case "secret":
-      return "secrets";
-  }
-}
 
 export function ScannersSettingsPanel(props: Props) {
   let mutationSeq = 0;
@@ -269,9 +221,20 @@ export function ScannersSettingsPanel(props: Props) {
         await client.deleteProjectScanners(projectId);
       }
       if (!isCurrent()) return;
-      await reload();
+      await reload().catch(() => undefined);
     } catch (err) {
-      if (isCurrent()) setSaveError(catchNotice(err, C.saveError));
+      const notice = catchNotice(err, C.saveError);
+      reportSettingsWriteError({
+        setting: "Project security scanners",
+        message: notice.message,
+        error: err,
+        isVisible: isCurrent,
+        cancelled: props.client !== client,
+        showInline: () => setSaveError(notice),
+      });
+      if (isCurrent()) {
+        await reload().catch(() => undefined);
+      }
     } finally {
       if (isCurrent()) setOverrideBusy(false);
     }
@@ -292,9 +255,17 @@ export function ScannersSettingsPanel(props: Props) {
       const current = scannerQuery.value();
       if (current) target.publish({ ...current, product: updated });
       props.onEnabledChange?.(updated.enabled);
-      await reload();
+      await reload().catch(() => undefined);
     } catch (err) {
-      if (isCurrent()) setSaveError(catchNotice(err, C.saveError));
+      const notice = catchNotice(err, C.saveError);
+      reportSettingsWriteError({
+        setting: "Security scanners",
+        message: notice.message,
+        error: err,
+        isVisible: isCurrent,
+        cancelled: props.client !== client,
+        showInline: () => setSaveError(notice),
+      });
     } finally {
       if (isCurrent()) setSaving(false);
     }
@@ -332,13 +303,19 @@ export function ScannersSettingsPanel(props: Props) {
       setPickerSlot(undefined);
       await reload().catch(() => undefined);
     } catch (err) {
-      if (isCurrent()) {
-        if (created) recordUnresolved(client, candidate.id);
-        setSaveError(catchNotice(err, C.saveError));
-        if (created) {
-          void reload().catch(() => undefined);
-        }
+      if (isCurrent() && created) {
+        recordUnresolved(client, candidate.id);
+        void reload().catch(() => undefined);
       }
+      const notice = catchNotice(err, C.saveError);
+      reportSettingsWriteError({
+        setting: "Security scanner selection",
+        message: notice.message,
+        error: err,
+        isVisible: isCurrent,
+        cancelled: props.client !== client,
+        showInline: () => setSaveError(notice),
+      });
     } finally {
       if (isCurrent()) setSaving(false);
     }
@@ -354,9 +331,17 @@ export function ScannersSettingsPanel(props: Props) {
       await client.deleteScanner(id);
       clearUnresolved(client, id);
       if (!isCurrent()) return;
-      await reload();
+      await reload().catch(() => undefined);
     } catch (err) {
-      if (isCurrent()) setSaveError(catchNotice(err, C.deleteError));
+      const notice = catchNotice(err, C.deleteError);
+      reportSettingsWriteError({
+        setting: "Security scanner removal",
+        message: notice.message,
+        error: err,
+        isVisible: isCurrent,
+        cancelled: props.client !== client,
+        showInline: () => setSaveError(notice),
+      });
     } finally {
       if (isCurrent()) setSaving(false);
     }
@@ -432,7 +417,15 @@ export function ScannersSettingsPanel(props: Props) {
       setCommandText("");
       await reload().catch(() => undefined);
     } catch (err) {
-      if (isCurrent()) setAddError(catchNotice(err, C.createError));
+      const notice = catchNotice(err, C.createError);
+      reportSettingsWriteError({
+        setting: "Custom security scanner",
+        message: notice.message,
+        error: err,
+        isVisible: isCurrent,
+        cancelled: props.client !== client,
+        showInline: () => setAddError(notice),
+      });
     } finally {
       if (isCurrent()) setSaving(false);
     }

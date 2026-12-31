@@ -6,6 +6,7 @@ import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LycaonClient } from "../../api/client.ts";
 import type { ManagedSecret } from "../../api/types.ts";
+import { createNoticeStore, registerNoticePublisher } from "../../notices/notice-store.ts";
 import { ManagedSecretsPanel, SECRETS_PAGE_SIZE } from "./ManagedSecretsPanel.tsx";
 
 const revealManagedSecret = vi.hoisted(() => vi.fn());
@@ -20,13 +21,14 @@ const clipboard = vi.hoisted(() => ({
     | { readable: false }),
   write: vi.fn(async () => 1),
   clear: vi.fn(async (_copy: number) => {}),
-  copy: vi.fn(async () => {}),
 }));
-vi.mock("../../utils/clipboard.ts", () => ({
-  readClipboardText: clipboard.read,
-  writeClipboardText: clipboard.write,
-  copyTextToClipboard: clipboard.copy,
-}));
+vi.mock("../../utils/clipboard.ts", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../../utils/clipboard.ts")>();
+  return {
+    ...original,
+    readClipboardText: clipboard.read,
+  };
+});
 
 vi.mock("../../utils/secret-clipboard.ts", async (importOriginal) => {
   const original = await importOriginal<typeof import("../../utils/secret-clipboard.ts")>();
@@ -37,6 +39,13 @@ const REVEALED = "native-authenticated-value";
 
 beforeEach(() => {
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  vi.stubGlobal("navigator", {
+    clipboard: { writeText: vi.fn(async () => undefined) },
+  });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 function revealResolves(seconds = 30) {
@@ -113,7 +122,6 @@ afterEach(() => {
   clipboard.write.mockReset();
   clipboard.write.mockResolvedValue(1);
   clipboard.clear.mockClear();
-  clipboard.copy.mockReset();
   vi.restoreAllMocks();
 });
 
@@ -993,5 +1001,45 @@ describe("ManagedSecretsPanel", () => {
         `${SECRETS_PAGE_SIZE + 1}–${items.length} of ${items.length}`,
       ),
     );
+  });
+
+  it("does not say Copied and publishes a notice when copying a reference or variable is refused", async () => {
+    const store = createNoticeStore();
+    registerNoticePublisher(store);
+    const writeText = vi.fn(async (): Promise<void> => {
+      throw new Error("clipboard refused");
+    });
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    const withVariable: ManagedSecret = { ...secret, variable: "WEBHOOK_SIGNING_KEY" };
+    const client = clientWith([withVariable]);
+    try {
+      renderPanel(client);
+      const row = await screen.findByText(withVariable.name);
+      fireEvent.click(row);
+      const copyRef = await screen.findByTestId("managed-secret-copy");
+      const copyVar = await screen.findByTestId("managed-secret-copy-variable");
+
+      fireEvent.click(copyRef);
+      fireEvent.click(copyVar);
+      await waitFor(() => expect(writeText).toHaveBeenCalledTimes(2));
+      await Promise.resolve();
+
+      expect(copyRef.textContent).not.toContain("Copied");
+      expect(copyVar.textContent).not.toContain("Copied");
+      const notices = [...store.index().values()].flat();
+      expect(notices.length).toBeGreaterThanOrEqual(1);
+      expect(notices[0]?.title).toBe("Copy failed");
+
+      writeText.mockResolvedValue(undefined);
+      fireEvent.click(copyRef);
+      fireEvent.click(copyVar);
+      await waitFor(() => {
+        expect(copyRef.textContent).toContain("Copied");
+        expect(copyVar.textContent).toContain("Copied");
+      });
+    } finally {
+      registerNoticePublisher(null);
+      vi.unstubAllGlobals();
+    }
   });
 });

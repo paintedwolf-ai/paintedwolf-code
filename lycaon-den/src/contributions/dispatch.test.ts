@@ -231,6 +231,35 @@ describe("contribution dispatch", () => {
     });
     expect(result).toEqual({ ok: false, reason: "handler_missing" });
   });
+
+  it("rejects dispatch when the active frame revision no longer matches the reviewed revision", async () => {
+    const updatedCommand: ContributionCommand = {
+      ...navigateCommand,
+      title: "Replaced command",
+    };
+    seedContributionFrameForTest({
+      ...frameWith([updatedCommand]),
+      frame_revision: "frame-2",
+    });
+    const client = invokeClient({ status: "completed", frame_revision: "frame-2" });
+    const stale = await dispatchContributionCommand(navigateCommand.id, {
+      client,
+      projectId: "p1",
+      sessionId: null,
+      expectedFrameRevision: "frame-1",
+    });
+    expect(stale).toEqual({ ok: false, reason: "stale_frame" });
+    expect(client.invokeProjectCommand).not.toHaveBeenCalled();
+
+    const matching = await dispatchContributionCommand(navigateCommand.id, {
+      client,
+      projectId: "p1",
+      sessionId: null,
+      expectedFrameRevision: "frame-2",
+    });
+    expect(matching).toEqual({ ok: true, command: updatedCommand });
+    expect(client.invokeProjectCommand).toHaveBeenCalledOnce();
+  });
 });
 
 describe("den handler outcomes", () => {

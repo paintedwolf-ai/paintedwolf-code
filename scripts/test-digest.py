@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from collections import defaultdict
 
@@ -77,6 +78,176 @@ def _write_failed_pkgs(last_run_dir: str | None, pkgs: set[str]) -> None:
             fh.write(f"{pkg}\n")
 
 
+def _normalize_pkg(name: str) -> str:
+    """Strip Go's test-binary suffixes ('pkg [pkg.test]', 'pkg.test') without truncating real '_test' package names."""
+    base = name.split(" [", 1)[0].strip()
+    if base.endswith(".test"):
+        base = base[: -len(".test")]
+    return base
+
+
+def _leaf_failed_tests(failed_tests: list[tuple[str, str]]) -> list[dict[str, str]]:
+    """Keep leaf failed tests so subtest failures are checked at subtest granularity."""
+    by_pkg: dict[str, set[str]] = defaultdict(set)
+    for pkg, test in failed_tests:
+        if pkg and test:
+            by_pkg[pkg].add(test)
+    leaves: list[dict[str, str]] = []
+    for pkg in sorted(by_pkg):
+        tests = by_pkg[pkg]
+        for test in sorted(tests):
+            prefix = test + "/"
+            if any(other.startswith(prefix) for other in tests):
+                continue
+            leaves.append({"package": pkg, "test": test})
+    return leaves
+
+
+def _write_failed_tests(
+    last_run_dir: str | None,
+    failed_tests: list[tuple[str, str]],
+    pkg_only_failures: set[str],
+) -> None:
+    if not last_run_dir:
+        return
+    os.makedirs(last_run_dir, exist_ok=True)
+    path = os.path.join(last_run_dir, "failed-go-tests.json")
+    payload = {
+        "failed_tests": _leaf_failed_tests(failed_tests),
+        "failed_packages_without_tests": sorted(
+            {_normalize_pkg(pkg) for pkg in pkg_only_failures if _normalize_pkg(pkg)}
+        ),
+    }
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(payload, fh, indent=2, sort_keys=True)
+        fh.write("\n")
+
+
+# Subtest name patterns that indicate a value generated fresh on each run:
+# UUIDs, timestamps with time-of-day, >=10-digit epochs/nanoseconds, 0x pointer addresses,
+# >=8-char hex tokens containing at least one digit, temp-dir suffixes, or host:port/pid markers.
+# Fixed calendar dates such as 2025-01-01 are intentionally excluded and require exact matches.
+_PER_RUN_SUBTEST_PATTERNS = (
+    re.compile(r"(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"),
+    re.compile(r"T\d{2}:\d{2}:\d{2}"),
+    re.compile(r"(?<!\d)\d{10,}(?!\d)"),
+    re.compile(r"(?i)\b0x[0-9a-f]{6,}\b"),
+    re.compile(r"(?i)(?:^|[^0-9a-f])(?=[0-9a-f]*\d)[0-9a-f]{8,}(?:$|[^0-9a-f])"),
+    re.compile(r"(?i)(?:^|[/_-])(?:tmp|temp|tempdir)[_-]?[0-9a-z]{6,}"),
+    re.compile(r"(?i)(?:pid=|port=|127\.0\.0\.1:\d+|localhost:\d+)"),
+)
+
+
+def _has_per_run_segment(subtest_suffix: str) -> bool:
+    """Report whether a subtest suffix contains a per-run dynamic token."""
+    return any(pattern.search(subtest_suffix) for pattern in _PER_RUN_SUBTEST_PATTERNS)
+
+
+def _per_run_signature(name: str) -> str:
+    sig = name
+    for pattern in _PER_RUN_SUBTEST_PATTERNS:
+        sig = pattern.sub("<DYNAMIC>", sig)
+    return sig
+
+
+def _check_replay_honesty(
+    manifest_path: str,
+    passed_tests: set[tuple[str, str]],
+    skipped_reasons: dict[tuple[str, str], str],
+    passed_pkgs: set[str],
+) -> tuple[list[str], list[tuple[str, str]], set[str]]:
+    """Verify every recorded failure from the prior run actually ran again and passed.
+
+    Returns (violations, open_failed_tests, open_failed_pkgs) so unresolved failures are
+    carried forward to subsequent repeats until they actually run and pass.
+    """
+    try:
+        with open(manifest_path, encoding="utf-8") as handle:
+            manifest = json.load(handle)
+    except (OSError, json.JSONDecodeError) as error:
+        return [f"could not read replay manifest {manifest_path}: {error}"], [], set()
+    if not isinstance(manifest, dict):
+        return [f"replay manifest {manifest_path} root must be an object"], [], set()
+
+    recorded_tests = manifest.get("failed_tests")
+    recorded_pkg_only = manifest.get("failed_packages_without_tests")
+    recorded_pkgs = manifest.get("failed_packages")
+    if recorded_tests is None or recorded_pkg_only is None:
+        return [
+            f"replay manifest {manifest_path} is missing required failed_tests/failed_packages_without_tests lists"
+        ], [], set()
+    if not isinstance(recorded_tests, list) or not isinstance(recorded_pkg_only, list):
+        return [
+            f"replay manifest {manifest_path} has damaged failed_tests/failed_packages_without_tests lists"
+        ], [], set()
+    if not recorded_tests and not recorded_pkg_only:
+        if isinstance(recorded_pkgs, list) and recorded_pkgs:
+            return [
+                f"replay manifest {manifest_path} has failed_packages without recorded failure details"
+            ], [], {p for p in recorded_pkgs if isinstance(p, str) and p}
+        return [f"replay manifest {manifest_path} recorded no failures to verify"], [], set()
+
+    violations: list[str] = []
+    open_tests: list[tuple[str, str]] = []
+    open_pkgs: set[str] = set()
+
+    for entry in recorded_tests:
+        if (
+            not isinstance(entry, dict)
+            or not isinstance(entry.get("package"), str)
+            or not isinstance(entry.get("test"), str)
+            or not entry["package"]
+            or not entry["test"]
+        ):
+            violations.append(f"replay manifest {manifest_path} contains a malformed failed_tests entry")
+            continue
+        pkg = entry["package"]
+        test = entry["test"]
+        key = (pkg, test)
+        if key in passed_tests:
+            continue
+        if key in skipped_reasons:
+            reason = skipped_reasons[key]
+            detail = f": {reason}" if reason else ""
+            violations.append(f"{pkg} {test}: skipped on repeat{detail}")
+            open_tests.append(key)
+            continue
+        if "/" in test:
+            parent, suffix = test.split("/", 1)
+            parent_key = (pkg, parent)
+            if parent_key in skipped_reasons:
+                reason = skipped_reasons[parent_key]
+                detail = f": {reason}" if reason else ""
+                violations.append(f"{pkg} {test}: parent {parent} skipped on repeat{detail}")
+                open_tests.append(key)
+                continue
+            if _has_per_run_segment(suffix):
+                want_sig = _per_run_signature(test)
+                prefix = parent + "/"
+                matched_subtest = any(
+                    p == pkg and t.startswith(prefix) and _per_run_signature(t) == want_sig
+                    for p, t in passed_tests
+                )
+                if matched_subtest:
+                    continue
+                violations.append(f"{pkg} {test}: cannot be confirmed (no matching passed subtest on repeat)")
+                open_tests.append(key)
+                continue
+        violations.append(f"{pkg} {test}: did not run on repeat")
+        open_tests.append(key)
+
+    for pkg in recorded_pkg_only:
+        if not isinstance(pkg, str) or not pkg:
+            violations.append(f"replay manifest {manifest_path} contains a malformed failed_packages_without_tests entry")
+            continue
+        normalized = _normalize_pkg(pkg)
+        if normalized not in passed_pkgs:
+            violations.append(f"{normalized}: package did not run and pass on repeat")
+            open_pkgs.add(normalized)
+
+    return violations, open_tests, open_pkgs
+
+
 def _test_timings(timings, cached):
     families = {}
     for (pkg, test), elapsed in timings.items():
@@ -112,6 +283,10 @@ def main(argv: list[str]) -> int:
         default=12,
         help="max assertion lines per failing test, retaining beginning and end (default: 12)",
     )
+    parser.add_argument(
+        "--replay-manifest",
+        help="path to the prior failed run manifest.json to verify every recorded failure ran and passed",
+    )
     args = parser.parse_args(argv)
 
     raw_path = args.raw_log
@@ -120,6 +295,8 @@ def main(argv: list[str]) -> int:
     output: dict[tuple[str, str], list[str]] = defaultdict(list)
     failed_output: dict[tuple[str, str], list[str]] = defaultdict(list)
     failed_tests: list[tuple[str, str]] = []
+    passed_tests: set[tuple[str, str]] = set()
+    passed_pkgs: set[str] = set()
     failed_pkgs: set[str] = set()
     build_failed_pkgs: set[str] = set()
     build_errors: list[str] = []
@@ -130,6 +307,7 @@ def main(argv: list[str]) -> int:
     cached: set[str] = set()
     test_results = {action: 0 for action in GO_TERMINAL_ACTIONS}
     skipped: list[tuple[str, str, str]] = []
+    skipped_reasons: dict[tuple[str, str], str] = {}
     packages_with_tests: set[str] = set()
 
     for line in sys.stdin:
@@ -162,7 +340,9 @@ def main(argv: list[str]) -> int:
             if action in GO_TERMINAL_ACTIONS:
                 test_results[action] += 1
             if action == "skip":
-                skipped.append((pkg, test, skip_reason(output.get(key, []))))
+                reason = skip_reason(output.get(key, []))
+                skipped.append((pkg, test, reason))
+                skipped_reasons[key] = reason
         elapsed = seconds(ev.get("Elapsed"))
         if action in GO_EXECUTED_ACTIONS and pkg and elapsed is not None:
             timings[key] = max(timings.get(key, 0), elapsed)
@@ -186,6 +366,10 @@ def main(argv: list[str]) -> int:
             output[key].append(text.rstrip("\n"))
         elif action == "pass":
             output.pop(key, None)
+            if pkg and test:
+                passed_tests.add(key)
+            elif pkg:
+                passed_pkgs.add(_normalize_pkg(pkg))
         elif action == "fail":
             if test:
                 failed_tests.append((pkg, test))
@@ -205,8 +389,18 @@ def main(argv: list[str]) -> int:
     for pkg, test in failed_tests:
         by_pkg[pkg].append(test)
 
-    all_failed_pkgs = set(by_pkg) | failed_pkgs | build_failed_pkgs
-    has_failures = bool(all_failed_pkgs or build_errors)
+    seen_normalized = {_normalize_pkg(p) for p in packages_seen}
+    selected_build_fails = {p for p in build_failed_pkgs if _normalize_pkg(p) in seen_normalized}
+    effective_build_fails = selected_build_fails if (failed_pkgs or selected_build_fails) else build_failed_pkgs
+
+    all_failed_pkgs = set(by_pkg) | failed_pkgs | effective_build_fails
+    pkg_only_failures = (failed_pkgs | effective_build_fails | (packages_seen - packages_finished)) - set(by_pkg)
+    replay_failures, open_failed_tests, open_failed_pkgs = (
+        _check_replay_honesty(args.replay_manifest, passed_tests, skipped_reasons, passed_pkgs)
+        if args.replay_manifest
+        else ([], [], set())
+    )
+    has_failures = bool(all_failed_pkgs or build_errors or replay_failures)
 
     def write_coverage():
         out.write(f"    test and subtest results: {test_results['pass']} passed, "
@@ -231,9 +425,10 @@ def main(argv: list[str]) -> int:
         write_skipped()
         write_timings()
         if last_run_dir:
-            failed_path = os.path.join(last_run_dir, "failed-go-pkgs.txt")
-            if os.path.isfile(failed_path):
-                os.remove(failed_path)
+            for name in ("failed-go-pkgs.txt", "failed-go-tests.json"):
+                stale = os.path.join(last_run_dir, name)
+                if os.path.isfile(stale):
+                    os.remove(stale)
         return 0
 
     out.write(f"\n  ✗ {args.name}\n")
@@ -242,6 +437,11 @@ def main(argv: list[str]) -> int:
     if build_errors:
         out.write("    build/setup errors:\n")
         for line in build_errors[:20]:
+            out.write(f"      {line}\n")
+
+    if replay_failures:
+        out.write("    repeat verification failures (recorded failed tests must run and pass):\n")
+        for line in replay_failures:
             out.write(f"      {line}\n")
 
     for pkg in sorted(by_pkg):
@@ -266,7 +466,11 @@ def main(argv: list[str]) -> int:
         out.write(f"    full log: {raw_path}\n")
     out.write("    re-run failures: ./task test:failed\n")
 
-    _write_failed_pkgs(last_run_dir, all_failed_pkgs)
+    carried_failed_tests = list(failed_tests) + list(open_failed_tests)
+    carried_pkg_only = pkg_only_failures | open_failed_pkgs
+    carried_all_pkgs = all_failed_pkgs | {pkg for pkg, _ in open_failed_tests} | open_failed_pkgs
+    _write_failed_pkgs(last_run_dir, carried_all_pkgs)
+    _write_failed_tests(last_run_dir, carried_failed_tests, carried_pkg_only)
     write_skipped()
     write_timings()
     return 1

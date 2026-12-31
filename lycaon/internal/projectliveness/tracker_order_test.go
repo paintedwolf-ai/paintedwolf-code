@@ -6,24 +6,27 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
 type ctxKey string
 
 type orderedTestHandler struct {
-	mu            sync.Mutex
-	watchRunning  map[string]bool
-	events        []string
-	lastCtxValues map[string]any
-	parkErr       error
-	activateErr   error
-	delayProject  string
-	parkEntered   chan string
-	parkRelease   chan struct{}
-	activateDone  chan string
-	parkDone      chan string
-	delayOnce     sync.Once
+	mu              sync.Mutex
+	watchRunning    map[string]bool
+	events          []string
+	lastCtxValues   map[string]any
+	lastParkCtx     context.Context
+	parkErr         error
+	activateErr     error
+	delayProject    string
+	parkEntered     chan string
+	parkRelease     chan struct{}
+	parkReleaseOnce sync.Once
+	activateDone    chan string
+	parkDone        chan string
+	delayOnce       sync.Once
 }
 
 func newOrderedTestHandler() *orderedTestHandler {
@@ -32,6 +35,12 @@ func newOrderedTestHandler() *orderedTestHandler {
 		lastCtxValues: map[string]any{},
 		activateDone:  make(chan string, 16),
 		parkDone:      make(chan string, 16),
+	}
+}
+
+func (h *orderedTestHandler) releasePark() {
+	if h.parkRelease != nil {
+		h.parkReleaseOnce.Do(func() { close(h.parkRelease) })
 	}
 }
 
@@ -47,6 +56,9 @@ func (h *orderedTestHandler) OnProjectActivate(ctx context.Context, projectID st
 }
 
 func (h *orderedTestHandler) OnProjectPark(ctx context.Context, projectID string) error {
+	h.mu.Lock()
+	h.lastParkCtx = ctx
+	h.mu.Unlock()
 	if projectID == h.delayProject && h.parkEntered != nil {
 		h.delayOnce.Do(func() {
 			h.parkEntered <- projectID
@@ -65,13 +77,9 @@ func (h *orderedTestHandler) OnProjectPark(ctx context.Context, projectID string
 
 func waitSignal(t *testing.T, ch <-chan string, want string) {
 	t.Helper()
-	select {
-	case got := <-ch:
-		if got != want {
-			t.Fatalf("got signal %q, want %q", got, want)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatalf("timed out waiting for %q", want)
+	got := <-ch
+	if got != want {
+		t.Fatalf("got signal %q, want %q", got, want)
 	}
 }
 
@@ -101,125 +109,189 @@ func TestUncontendedParkNowPreservesCallerContextAndSynchronousDelivery(t *testi
 }
 
 func TestDelayedGraceParkConvergesAfterReclaimAndDoesNotBlockOtherProjects(t *testing.T) {
-	h := newOrderedTestHandler()
-	h.delayProject = "p1"
-	h.parkEntered = make(chan string, 1)
-	h.parkRelease = make(chan struct{})
+	synctest.Test(t, func(t *testing.T) {
+		h := newOrderedTestHandler()
+		h.delayProject = "p1"
+		h.parkEntered = make(chan string, 1)
+		h.parkRelease = make(chan struct{})
+		tr := New(Config{ParkGrace: 10 * time.Millisecond, Handler: h})
+		defer tr.Close()
+		defer h.releasePark()
 
-	tr := New(Config{ParkGrace: 10 * time.Millisecond, Handler: h})
-	defer tr.Close()
+		rel1 := tr.ClaimWorkspace("p1")
+		rel1()
 
-	rel1 := tr.ClaimWorkspace("p1")
-	rel1()
+		time.Sleep(10 * time.Millisecond)
+		synctest.Wait()
+		waitSignal(t, h.parkEntered, "p1")
 
-	// Wait until grace park enters OnProjectPark for p1.
-	waitSignal(t, h.parkEntered, "p1")
+		// Independent project p2 progresses synchronously while p1's handler is blocked.
+		rel2 := tr.ClaimWorkspace("p2")
+		rel2()
+		if !tr.ParkNow(context.Background(), "p2") {
+			t.Fatal("expected independent p2 ParkNow to succeed while p1 is blocked")
+		}
+		waitSignal(t, h.parkDone, "p2")
 
-	// Independent project p2 progresses synchronously while p1's handler is blocked.
-	rel2 := tr.ClaimWorkspace("p2")
-	rel2()
-	if !tr.ParkNow(context.Background(), "p2") {
-		t.Fatal("expected independent p2 ParkNow to succeed while p1 is blocked")
-	}
-	waitSignal(t, h.parkDone, "p2")
+		// Reclaim p1 while p1's OnProjectPark is still blocked.
+		rel1Again := tr.ClaimWorkspace("p1")
+		defer rel1Again()
 
-	// Reclaim p1 while p1's OnProjectPark is still blocked.
-	rel1Again := tr.ClaimWorkspace("p1")
-	defer rel1Again()
+		// Release p1's delayed park; serialized delivery must follow with activate:p1.
+		h.releasePark()
+		waitSignal(t, h.parkDone, "p1")
+		waitSignal(t, h.activateDone, "p1")
+		synctest.Wait()
 
-	// Release p1's delayed park; serialized delivery must follow with activate:p1.
-	close(h.parkRelease)
-	waitSignal(t, h.parkDone, "p1")
-	waitSignal(t, h.activateDone, "p1")
-
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if tr.IsParked("p1") || !h.watchRunning["p1"] {
-		t.Fatalf("final p1 state = (parked=%t, watchRunning=%t), want (false, true); events=%v",
-			tr.IsParked("p1"), h.watchRunning["p1"], h.events)
-	}
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if tr.IsParked("p1") || !h.watchRunning["p1"] {
+			t.Fatalf("final p1 state = (parked=%t, watchRunning=%t), want (false, true); events=%v",
+				tr.IsParked("p1"), h.watchRunning["p1"], h.events)
+		}
+		wantEvents := []string{"park:p2", "park:p1", "activate:p1"}
+		if !slices.Equal(h.events, wantEvents) {
+			t.Fatalf("events = %v, want %v", h.events, wantEvents)
+		}
+	})
 }
 
 func TestDelayedEvictionParkConvergesAndSmallCapProtectsWorkspaceAndTurn(t *testing.T) {
-	h := newOrderedTestHandler()
-	h.delayProject = "p-oldest"
-	h.parkEntered = make(chan string, 1)
-	h.parkRelease = make(chan struct{})
+	synctest.Test(t, func(t *testing.T) {
+		h := newOrderedTestHandler()
+		h.delayProject = "p-oldest"
+		h.parkEntered = make(chan string, 1)
+		h.parkRelease = make(chan struct{})
+		now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+		clock := func() time.Time {
+			now = now.Add(time.Second)
+			return now
+		}
+		tr := New(Config{
+			ParkGrace:         time.Hour,
+			MaxActiveProjects: 4,
+			Handler:           h,
+			Now:               clock,
+		})
+		defer tr.Close()
+		defer h.releasePark()
 
-	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
-	clock := func() time.Time {
-		now = now.Add(time.Second)
-		return now
-	}
-	tr := New(Config{
-		ParkGrace:         time.Hour,
-		MaxActiveProjects: 2,
-		Handler:           h,
-		Now:               clock,
+		// Protected by active workspace claim and active turn.
+		relWorkspace := tr.ClaimWorkspace("p-workspace")
+		defer relWorkspace()
+		relTurn := tr.ClaimTurn("p-turn", "turn-1")
+		defer relTurn()
+
+		// Two eligible idle candidates: p-oldest became idle before p-newer-idle.
+		relOldest := tr.ClaimWorkspace("p-oldest")
+		relOldest()
+		relNewerIdle := tr.ClaimWorkspace("p-newer-idle")
+		relNewerIdle()
+
+		// Claiming p-new exceeds cap (5 > 4) and must evict p-oldest, preserving
+		// p-newer-idle, p-workspace, and p-turn.
+		relNew := tr.ClaimWorkspace("p-new")
+		defer relNew()
+
+		if tr.IsParked("p-workspace") || tr.IsParked("p-turn") || tr.IsParked("p-newer-idle") {
+			t.Fatalf("only oldest idle project may be evicted: workspace=%t turn=%t newerIdle=%t",
+				tr.IsParked("p-workspace"), tr.IsParked("p-turn"), tr.IsParked("p-newer-idle"))
+		}
+		if !tr.IsParked("p-oldest") {
+			t.Fatal("expected p-oldest to be selected for eviction")
+		}
+		waitSignal(t, h.parkEntered, "p-oldest")
+
+		// Reclaiming p-oldest while its park is held pushes active count over cap again,
+		// evicting the remaining idle candidate (p-newer-idle) while keeping p-workspace
+		// and p-turn protected.
+		relReclaim := tr.ClaimWorkspace("p-oldest")
+		waitSignal(t, h.parkDone, "p-newer-idle")
+		if tr.IsParked("p-workspace") || tr.IsParked("p-turn") || !tr.IsParked("p-newer-idle") {
+			t.Fatalf("expected p-newer-idle evicted while protected projects stay active: workspace=%t turn=%t newerIdle=%t",
+				tr.IsParked("p-workspace"), tr.IsParked("p-turn"), tr.IsParked("p-newer-idle"))
+		}
+		relReclaim()
+		tr.ParkNow(context.Background(), "p-oldest")
+		relFinal := tr.ClaimWorkspace("p-oldest")
+		defer relFinal()
+
+		h.releasePark()
+		waitSignal(t, h.parkDone, "p-oldest")
+		waitSignal(t, h.activateDone, "p-oldest")
+		synctest.Wait()
+
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if tr.IsParked("p-oldest") || !h.watchRunning["p-oldest"] {
+			t.Fatalf("p-oldest final state = (parked=%t, watchRunning=%t), want (false, true); events=%v",
+				tr.IsParked("p-oldest"), h.watchRunning["p-oldest"], h.events)
+		}
+		wantEvents := []string{"park:p-newer-idle", "park:p-oldest", "activate:p-oldest"}
+		if !slices.Equal(h.events, wantEvents) {
+			t.Fatalf("events = %v, want %v", h.events, wantEvents)
+		}
 	})
-	defer tr.Close()
-
-	// Protected by active workspace claim and active turn.
-	relWorkspace := tr.ClaimWorkspace("p-workspace")
-	defer relWorkspace()
-	relTurn := tr.ClaimTurn("p-turn", "turn-1")
-	defer relTurn()
-
-	// Oldest eligible idle project.
-	relOldest := tr.ClaimWorkspace("p-oldest")
-	relOldest()
-
-	// Claiming p-new triggers cap eviction of p-oldest (never p-workspace or p-turn).
-	relNew := tr.ClaimWorkspace("p-new")
-	defer relNew()
-
-	if tr.IsParked("p-workspace") || tr.IsParked("p-turn") {
-		t.Fatalf("protected projects must not be evicted: workspace=%t turn=%t",
-			tr.IsParked("p-workspace"), tr.IsParked("p-turn"))
-	}
-	waitSignal(t, h.parkEntered, "p-oldest")
-
-	// Rapid reclaim then explicit ParkNow then reclaim again while park is held.
-	relReclaim := tr.ClaimWorkspace("p-oldest")
-	relReclaim()
-	tr.ParkNow(context.Background(), "p-oldest")
-	relFinal := tr.ClaimWorkspace("p-oldest")
-	defer relFinal()
-
-	close(h.parkRelease)
-	waitSignal(t, h.parkDone, "p-oldest")
-	waitSignal(t, h.activateDone, "p-oldest")
-
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if tr.IsParked("p-oldest") || !h.watchRunning["p-oldest"] {
-		t.Fatalf("p-oldest final state = (parked=%t, watchRunning=%t), want (false, true); events=%v",
-			tr.IsParked("p-oldest"), h.watchRunning["p-oldest"], h.events)
-	}
 }
 
 func TestCloseDuringHeldHandlerStopsPostCloseTransitions(t *testing.T) {
-	h := newOrderedTestHandler()
-	h.delayProject = "p1"
-	h.parkEntered = make(chan string, 1)
-	h.parkRelease = make(chan struct{})
+	synctest.Test(t, func(t *testing.T) {
+		h := newOrderedTestHandler()
+		h.delayProject = "p1"
+		h.parkEntered = make(chan string, 1)
+		h.parkRelease = make(chan struct{})
+		tr := New(Config{ParkGrace: 10 * time.Millisecond, Handler: h})
+		defer tr.Close()
+		defer h.releasePark()
+		rel := tr.ClaimWorkspace("p1")
+		rel()
 
-	tr := New(Config{ParkGrace: 10 * time.Millisecond, Handler: h})
+		time.Sleep(10 * time.Millisecond)
+		synctest.Wait()
+		waitSignal(t, h.parkEntered, "p1")
+
+		// Queue a reclaim before Close, then Close while park is still held.
+		rel2 := tr.ClaimWorkspace("p1")
+		defer rel2()
+		tr.Close()
+
+		// Tracker cancellation must cancel the handler's tracker-derived context independently of caller context.
+		h.mu.Lock()
+		parkCtx := h.lastParkCtx
+		h.mu.Unlock()
+		if parkCtx == nil || !errors.Is(parkCtx.Err(), context.Canceled) {
+			t.Fatalf("expected held grace-park context to be canceled by Close, got %v", parkCtx)
+		}
+
+		h.releasePark()
+		waitSignal(t, h.parkDone, "p1")
+		synctest.Wait()
+
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if !slices.Equal(h.events, []string{"park:p1"}) {
+			t.Fatalf("expected no post-close transitions after park:p1, got %v", h.events)
+		}
+	})
+}
+
+func TestParkNowAfterCloseReturnsFalseWithoutMutation(t *testing.T) {
+	h := newOrderedTestHandler()
+	tr := New(Config{ParkGrace: time.Hour, Handler: h})
+
 	rel := tr.ClaimWorkspace("p1")
 	rel()
-
-	waitSignal(t, h.parkEntered, "p1")
-	// Queue a reclaim before Close, then Close while park is still held.
-	rel2 := tr.ClaimWorkspace("p1")
-	defer rel2()
 	tr.Close()
 
-	close(h.parkRelease)
-	waitSignal(t, h.parkDone, "p1")
-
-	select {
-	case got := <-h.activateDone:
-		t.Fatalf("unexpected post-close activate for %q", got)
-	case <-time.After(30 * time.Millisecond):
+	if tr.ParkNow(context.Background(), "p1") {
+		t.Fatal("expected ParkNow after Close to return false")
+	}
+	if tr.IsParked("p1") {
+		t.Fatal("expected ParkNow after Close not to mutate parked state")
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.events) != 0 {
+		t.Fatalf("expected no lifecycle callbacks after Close, got %v", h.events)
 	}
 }

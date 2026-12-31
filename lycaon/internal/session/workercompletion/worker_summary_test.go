@@ -817,4 +817,32 @@ func TestWorkerSummaryScopesUncreditedRecordReasonAndReach(t *testing.T) {
 			t.Fatalf("unrelated %s should omit citation_uncredited_reason: %+v", h, evalUnrelated.HintData)
 		}
 	}
+
+	// Decorated citations (line, excerpt, path) preserve recovery attribution via structured identity.
+	decoratedCases := []struct {
+		name    string
+		finding workercompletion.WorkerFinding
+	}{
+		{name: "with line", finding: workercompletion.WorkerFinding{Note: "observed", Evidence: "command#1", Line: 12}},
+		{name: "with excerpt", finding: workercompletion.WorkerFinding{Note: "observed", Evidence: "command#1", Excerpt: "SELECT count(*)"}},
+		{name: "with path", finding: workercompletion.WorkerFinding{Note: "observed", Evidence: "command#1", Path: "records.db"}},
+	}
+	for _, tc := range decoratedCases {
+		evalDecorated, err := workercompletion.EvaluateWorkerSummary(context.Background(), workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
+			AgentType:      orchestration.ProfilePathExplorer,
+			ChildSessionID: sessID,
+			Reach:          authReach,
+			Report: workercompletion.WorkerCompletionReport{
+				Brief:    "Checked message history.",
+				Findings: []workercompletion.WorkerFinding{tc.finding},
+			},
+		}))
+		testutil.FailErr(t, "evaluate decorated worker summary "+tc.name, err)
+		if evalDecorated.HintCode != policycode.WorkerEvidenceHandleUnknown {
+			t.Fatalf("%s: hint code = %q want %q", tc.name, evalDecorated.HintCode, policycode.WorkerEvidenceHandleUnknown)
+		}
+		if evalDecorated.HintData["citation_uncredited_reason"] != "aggregated" || evalDecorated.HintData["citation_uncredited_query"] != directQuery {
+			t.Fatalf("%s: HintData = %+v want reason=aggregated + directQuery", tc.name, evalDecorated.HintData)
+		}
+	}
 }

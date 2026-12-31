@@ -9,6 +9,7 @@ import (
 	"os"
 	"unicode/utf8"
 
+	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"golang.org/x/text/encoding/unicode"
 	"golang.org/x/text/transform"
@@ -190,14 +191,12 @@ func summaryUTF8Prefix(content []byte, limit int) int {
 	if limit >= len(content) {
 		return len(content)
 	}
-	for limit > 0 && !utf8.RuneStart(content[limit]) {
-		limit--
-	}
-	if limit == 0 {
+	cut := len(runeclamp.CutBytes(string(content), limit))
+	if cut == 0 {
 		_, size := utf8.DecodeRune(content)
 		return min(size, len(content))
 	}
-	return limit
+	return cut
 }
 
 func summaryDecodedReader(reader io.Reader) io.Reader {

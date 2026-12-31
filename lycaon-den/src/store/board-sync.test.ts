@@ -54,6 +54,39 @@ describe("createBoardCoalescer", () => {
     expect(appStore.state.board?.pack_content_hash).toBe("v2");
   });
 
+  it.each(["read", "event"])("keeps newer workflow waits and recoveries across an older board %s", async (source) => {
+    const store = createAppStore();
+    store.actions.setCurrentSession({ id: "sess-1", project_id: "proj-1" } as never);
+    const coalescer = createStoreBoardCoalescer(store.actions, store.state);
+    const running = {
+      id: "run", session_id: "sess-1", revision: 3, status: "running",
+      ui: { current_phase_label: "Build" },
+    } as NonNullable<BoardView["active_workflow_run"]>;
+    store.actions.setWorkflowState("sess-1", store.state.sessionViewEpoch, {
+      activeWorkflowRun: running, workflowRuns: [running], workflowCatalog: [], blueprints: [],
+    });
+    for (const waiting of [true, false]) {
+      const older = {
+        ...snapshot(waiting ? 1 : 2),
+        session_id: "sess-1",
+        active_workflow_run: store.state.activeWorkflowRun,
+      };
+      const client = stubClient({ getBoard: async () => older });
+      const read = source === "read"
+        ? refreshBoardSnapshot(store, client, "/project", [], "sess-1")
+        : coalescer.schedule({ snapshot: older } as never);
+      store.actions.applyWorkflowRunEvent(waiting
+        ? { workflow_run_id: running.id, run_unread: true }
+        : { run: running });
+      coalescer.flush();
+      await read;
+      expect(store.state.board?.pack_content_hash).toBe(older.pack_content_hash);
+      for (const run of [store.state.activeWorkflowRun, store.state.workflowRuns[0]]) {
+        expect(run?.ui?.waits_for_unread).toBe(waiting ? "run" : undefined);
+      }
+    }
+  });
+
   it("cancel clears pending snapshot", () => {
     const applied: BoardView[] = [];
     const coalescer = createBoardCoalescer((s) => applied.push(s));
@@ -266,5 +299,47 @@ describe("createBoardCoalescer", () => {
     vi.advanceTimersByTime(BOARD_COALESCE_MS);
 
     expect(appStore.state.board?.pack_content_hash).toBe("board-A");
+  });
+
+  it("does not let a waiting board snapshot replace a newer workflow run applied during the wait", () => {
+    const appStore = createAppStore();
+    appStore.actions.setCurrentSession({ id: "sess-1", project_id: "proj-1" } as never);
+    const coalescer = createStoreBoardCoalescer(appStore.actions, appStore.state);
+
+    const olderRun = {
+      id: "run-1",
+      session_id: "sess-1",
+      revision: 2,
+      status: "running",
+    };
+    const newerRun = {
+      id: "run-1",
+      session_id: "sess-1",
+      revision: 3,
+      status: "completed",
+    };
+
+    coalescer.schedule({
+      snapshot: {
+        project_id: "proj-1",
+        session_id: "sess-1",
+        pack_content_hash: "board-old-run",
+        active_workflow_run: olderRun,
+      } as unknown as BoardView,
+    } as never);
+
+    appStore.actions.applyWorkflowRunEvent({ run: newerRun } as never);
+    appStore.actions.setWorkflowState("sess-1", appStore.state.sessionViewEpoch, {
+      activeWorkflowRun: newerRun as never,
+      workflowRuns: [newerRun as never],
+      workflowCatalog: [],
+      blueprints: [],
+    });
+
+    vi.advanceTimersByTime(BOARD_COALESCE_MS);
+
+    expect(appStore.state.board?.pack_content_hash).toBe("board-old-run");
+    expect(appStore.state.activeWorkflowRun?.revision).toBe(3);
+    expect(appStore.state.activeWorkflowRun?.status).toBe("completed");
   });
 });

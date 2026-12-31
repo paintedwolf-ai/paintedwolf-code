@@ -2,14 +2,19 @@ package browser
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/browserengine"
 	"github.com/lycaon/lycaon/internal/browserengine/browsertest"
+	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -175,4 +180,156 @@ func TestCaptureIsOneShotSugarOverHeldPage(t *testing.T) {
 			t.Fatalf("sugar path missed final state: %s", raw)
 		}
 	}
+}
+
+func TestFilmstripLivePreviewObservesStepsAndPartialFailure(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser filmstrip preview")
+	}
+	browsertest.SkipIfNoBrowser(t)
+	pool := newCaptureTestPool("")
+	defer pool.Close()
+	cap := &CapturePool{Pool: pool}
+
+	var drivingStates []bool
+	var observed []string
+	_, err := cap.Capture(t.Context(), CaptureRequest{
+		ProjectDir: fixtureDir(t, "multi-step-form"),
+		Mode:       CaptureModeFilmstrip,
+		Width:      400,
+		Height:     300,
+		Actions: []CaptureAction{
+			{Type: "fill", ActionLocator: ActionLocator{Selector: "#email"}, Value: "a@b.c"},
+			{Type: "click", ActionLocator: ActionLocator{Selector: "#next"}},
+		},
+		Preview: &CapturePreview{
+			Driving: func(active bool) { drivingStates = append(drivingStates, active) },
+			Action:  func(act CaptureAction, _ json.RawMessage) { observed = append(observed, act.Type) },
+		},
+	})
+	testutil.FailErr(t, "filmstrip capture", err)
+	if len(observed) != 2 || observed[0] != "fill" || observed[1] != "click" {
+		t.Fatalf("filmstrip preview observed %v, want [fill click]", observed)
+	}
+	if len(drivingStates) != 2 || !drivingStates[0] || drivingStates[1] {
+		t.Fatalf("filmstrip driving states %v, want [true false]", drivingStates)
+	}
+
+	// A later failing step still reports the earlier finished step to the preview observer.
+	drivingStates = nil
+	observed = nil
+	_, err = cap.Capture(t.Context(), CaptureRequest{
+		ProjectDir: fixtureDir(t, "multi-step-form"),
+		Mode:       CaptureModeFilmstrip,
+		Width:      400,
+		Height:     300,
+		Actions: []CaptureAction{
+			{Type: "fill", ActionLocator: ActionLocator{Selector: "#email"}, Value: "a@b.c"},
+			{Type: "click", ActionLocator: ActionLocator{Selector: "#missing-step-target"}},
+		},
+		Preview: &CapturePreview{
+			Driving: func(active bool) { drivingStates = append(drivingStates, active) },
+			Action:  func(act CaptureAction, _ json.RawMessage) { observed = append(observed, act.Type) },
+		},
+	})
+	if err == nil {
+		t.Fatal("expected error on missing step target")
+	}
+	if len(observed) != 1 || observed[0] != "fill" {
+		t.Fatalf("filmstrip failed-step preview observed %v, want [fill]", observed)
+	}
+	if len(drivingStates) != 2 || !drivingStates[0] || drivingStates[1] {
+		t.Fatalf("filmstrip failed-step driving states %v, want [true false]", drivingStates)
+	}
+}
+
+func TestActionResultsScreenMarkedTitleInEveryMode(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser action screening")
+	}
+	browsertest.SkipIfNoBrowser(t)
+
+	const (
+		secret   = "pw-secret-title-marker-9981"
+		ordinary = "OrdinaryVisibleHeader"
+	)
+	dir := t.TempDir()
+	pageHTML := `<!doctype html><html><head><title>` + ordinary + ` ` + secret + `</title></head>` +
+		`<body><main><h1>` + ordinary + `</h1><button id="go" type="button" onclick="document.body.dataset.clicked='yes'">Go</button></main></body></html>`
+	testutil.FailErr(t, "write page", os.WriteFile(filepath.Join(dir, "index.html"), []byte(pageHTML), 0o600))
+
+	matcher := &secretmatch.Matcher{}
+	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
+		return []secretmatch.HarvestedValue{{
+			Secret: secret, RuleID: secretmatch.ManagedRuleID, Title: secretmatch.ManagedRuleTitle,
+			Source: secretmatch.SourceRememberedMatch, NonDisclosable: true,
+		}}
+	})
+	pool := newCaptureTestPool("")
+	defer pool.Close()
+	pool.SetCaptureProjector(captureprojection.New(matcher, nil))
+	cap := &CapturePool{Pool: pool}
+
+	checkScreened := func(t *testing.T, label string, actionLog []json.RawMessage) {
+		t.Helper()
+		if len(actionLog) == 0 {
+			t.Fatalf("%s: empty action log", label)
+		}
+		var joined strings.Builder
+		for _, item := range actionLog {
+			joined.Write(item)
+		}
+		text := joined.String()
+		if strings.Contains(text, secret) {
+			t.Fatalf("%s: unscreened secret leaked in action log: %s", label, text)
+		}
+		if !strings.Contains(text, ordinary) {
+			t.Fatalf("%s: ordinary text missing from action log: %s", label, text)
+		}
+	}
+
+	// 1. Direct HeldPage.Act
+	held, err := OpenHeld(t.Context(), pool, OpenOpts{ProjectDir: dir, Width: 400, Height: 300})
+	testutil.FailErr(t, "open held", err)
+	report, err := held.Act(t.Context(), []CaptureAction{{Type: "click", ActionLocator: ActionLocator{Selector: "#go"}}}, nil)
+	_ = held.Close(t.Context())
+	testutil.FailErr(t, "held.Act", err)
+	checkScreened(t, "held.Act", report.Results)
+
+	// 2. Screenshot mode
+	shot, err := cap.Capture(t.Context(), CaptureRequest{
+		ProjectDir: dir, Mode: CaptureModeScreenshot, Width: 400, Height: 300,
+		Actions: []CaptureAction{{Type: "click", ActionLocator: ActionLocator{Selector: "#go"}}},
+	})
+	testutil.FailErr(t, "screenshot capture", err)
+	checkScreened(t, "screenshot", shot.ActionLog)
+
+	// 3. Filmstrip mode
+	strip, err := cap.Capture(t.Context(), CaptureRequest{
+		ProjectDir: dir, Mode: CaptureModeFilmstrip, Width: 400, Height: 300,
+		Actions: []CaptureAction{{Type: "click", ActionLocator: ActionLocator{Selector: "#go"}}},
+	})
+	testutil.FailErr(t, "filmstrip capture", err)
+	checkScreened(t, "filmstrip", strip.ActionLog)
+
+	// 4. Timeline mode (success)
+	tl, err := cap.Capture(t.Context(), CaptureRequest{
+		ProjectDir: dir, Mode: CaptureModeTimeline, Width: 400, Height: 300,
+		Actions: []CaptureAction{{Type: "click", ActionLocator: ActionLocator{Selector: "#go"}}},
+	})
+	testutil.FailErr(t, "timeline capture", err)
+	checkScreened(t, "timeline", tl.ActionLog)
+
+	// 5. Timeline mode (failed later step returning partial result)
+	partial, err := cap.Capture(t.Context(), CaptureRequest{
+		ProjectDir: dir, Mode: CaptureModeTimeline, Width: 400, Height: 300,
+		Actions: []CaptureAction{
+			{Type: "click", ActionLocator: ActionLocator{Selector: "#go"}},
+			{Type: "click", ActionLocator: ActionLocator{Selector: "#missing-target"}},
+		},
+	})
+	if err == nil {
+		t.Fatal("expected error from failed timeline step")
+	}
+	checkScreened(t, "failed timeline partial", partial.ActionLog)
 }

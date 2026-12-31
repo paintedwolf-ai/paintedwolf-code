@@ -18,26 +18,32 @@ import (
 )
 
 func (m *Service) Build(ctx context.Context, sess *api.Session, profileID string, machine inject.Machine) (tools.ToolContext, error) {
-	tctx, err := m.buildSourceContext(ctx, sess, profileID)
+	tctx, err := m.BuildSourceContext(ctx, sess, profileID)
 	if err != nil {
 		return tools.ToolContext{}, err
 	}
 	return m.bindExecutionContext(ctx, sess, profileID, machine, tctx)
 }
-func (m *Service) buildSourceContext(ctx context.Context, sess *api.Session, profileID string) (tools.ToolContext, error) {
+
+// BuildSourceContext resolves the session and root bindings before any execution resources are opened.
+func (m *Service) BuildSourceContext(ctx context.Context, sess *api.Session, profileID string) (tools.ToolContext, error) {
 	if err := m.profiles.CheckProjectCatalog(ctx, sess); err != nil {
+		return tools.ToolContext{}, err
+	}
+	access, err := m.profiles.ResolveToolAccess(ctx, sess)
+	if err != nil {
 		return tools.ToolContext{}, err
 	}
 	tctx := tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: "",
 		SessionID: "",
 		Agent:     profileID}, Source: tools.InvocationSource{ActiveRootID: "",
-		SourceWorkspaceKind: api.SourceWorkspaceKindProject}, Turn: tools.InvocationTurn{ToolAccess: m.profiles.ResolveToolAccess(ctx, sess)},
+		SourceWorkspaceKind: api.SourceWorkspaceKindProject}, Turn: tools.InvocationTurn{ToolAccess: access},
 	}
 	if sess != nil {
 		tctx.Identity.SessionID = sess.ID
 		tctx.Identity.ParentSessionID = sess.ParentSessionID
 		if m != nil && (m.sessionStore != nil && m.transcriptStore != nil) {
-			tctx.Identity.RootSessionID = sessiontree.RootID(ctx, m.sessionStore, sess.ID)
+			tctx.Identity.RootSessionID = sessiontree.Root(sess)
 		}
 		if tctx.Identity.RootSessionID == "" {
 			tctx.Identity.RootSessionID = sess.ID
@@ -58,11 +64,9 @@ func (m *Service) buildSourceContext(ctx context.Context, sess *api.Session, pro
 		// The view precedes the roots it qualifies, so a change between them
 		// reads as later than this context.
 		tctx.Source.RootHistory = m.workspace.RootHistory().View(tctx.Identity.ProjectID)
-		roots, err := m.workspace.Roots(ctx, sess)
-		if err != nil {
+		if err := m.bindRoots(ctx, sess, &tctx); err != nil {
 			return tools.ToolContext{}, err
 		}
-		tctx.Source.Roots = roots
 		base, err := m.projects.Get(ctx, tctx.Identity.ProjectID)
 		if err != nil {
 			return tools.ToolContext{}, err
@@ -92,11 +96,6 @@ func (m *Service) buildSourceContext(ctx context.Context, sess *api.Session, pro
 		}
 
 	}
-	if len(tctx.Source.Roots) > 0 && tctx.Source.ActiveRootID == "" {
-		if r, err := projectroot.PrimaryRoot(tctx.Source.Roots); err == nil {
-			tctx.Source.ActiveRootID = r.ID
-		}
-	}
 	if m != nil && tctx.Identity.ProjectID != "" {
 		tctx.Host.HostDataDir = project.HostDataDir(m.dataDir, tctx.Identity.ProjectID)
 	}
@@ -105,6 +104,37 @@ func (m *Service) buildSourceContext(ctx context.Context, sess *api.Session, pro
 	}
 	return tctx, nil
 }
+
+// bindRoots gives the context the session's folders and the active one.
+func (m *Service) bindRoots(ctx context.Context, sess *api.Session, tctx *tools.ToolContext) error {
+	roots, err := m.workspace.Roots(ctx, sess)
+	if err != nil {
+		return err
+	}
+	tctx.Source.Roots, tctx.Source.ActiveRootID = roots, sess.WorkspaceRootID
+	if len(roots) > 0 && tctx.Source.ActiveRootID == "" {
+		if r, err := projectroot.PrimaryRoot(roots); err == nil {
+			tctx.Source.ActiveRootID = r.ID
+		}
+	}
+	return nil
+}
+
+// Current is a call's context with the folders that its project has now. A worker
+// keeps the folders of its own workspace. The mode needs no second look: a call
+// keeps the one it began in, and a started Agent chat never turns to Ask.
+func (m *Service) Current(ctx context.Context, tctx tools.ToolContext) (tools.ToolContext, error) {
+	sess, err := m.sessionStore.Get(ctx, tctx.Identity.SessionID)
+	if err != nil {
+		return tctx, err
+	}
+	if sess.IsWorkerChild() || m.projects == nil || sess.ProjectID == "" {
+		return tctx, nil
+	}
+	err = m.bindRoots(ctx, sess, &tctx)
+	return tctx, err
+}
+
 func (m *Service) bindExecutionContext(ctx context.Context, sess *api.Session, profileID string, machine inject.Machine, tctx tools.ToolContext) (tools.ToolContext, error) {
 	if m != nil {
 		tctx.Host.MaxToolSpillBytes = m.limits.Effective(ctx, sess).MaxToolSpillBytes
@@ -129,6 +159,7 @@ func (m *Service) bindExecutionContext(ctx context.Context, sess *api.Session, p
 		if err != nil && !errors.Is(err, workspace.ErrUnavailable) {
 			tctx.Host.DatabaseFault = err
 		}
+		tctx.Host.BindRecordReadersForReach = m.recordReadersForReach
 		tctx.Host.BindRecords = m.recordBinding(sess)
 	}
 	m.attachRepoSizeFact(ctx, &tctx)

@@ -29,8 +29,7 @@ const (
 	SourceGitChangeClone SourceGitChangeKind = "clone"
 	// SourceGitChangeRepoAppeared A root that had no repository now has one.
 	SourceGitChangeRepoAppeared SourceGitChangeKind = "repo_appeared"
-	// SourceGitChangeRepoGone A root's repository was removed or became
-	// unreadable.
+	// SourceGitChangeRepoGone A root's repository was removed.
 	SourceGitChangeRepoGone SourceGitChangeKind = "repo_gone"
 	// SourceGitChangeOther A reflog action outside the closed set; detail carries
 	// the raw action.

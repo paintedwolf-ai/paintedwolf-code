@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -65,7 +66,7 @@ func TestUnboundedUnresolvedEffectsAbove256(t *testing.T) {
 // TestStateWorkerEnabledMissingDependenciesAndRoundByJobError verifies:
 //  1. State with WorkerEnabled=true and missing dependencies returns typed
 //     ReadUnknownMissingDependencies for a coordinator parent, marks
-//     CountsForSession/ForSession WorkerReadUnknown=true, blocks investigate
+//     CountsForSession/ForSession WorkersUnread, blocks investigate
 //     and synthesis, and returns empty known for a worker child session.
 //  2. A real RoundByJob lookup error inside attachOlderWorkerJobs propagates as
 //     ReadUnknownReadFailed instead of silently degrading to an unbound job.
@@ -81,18 +82,18 @@ func TestStateWorkerEnabledMissingDependenciesAndRoundByJobError(t *testing.T) {
 		t.Fatalf("WorkerCycleIdle with missing deps = (%v, %v), want (false, err)", idle, idleErr)
 	}
 
-	// CountsForSession and ForSession must surface WorkerReadUnknown and block synthesis/investigate.
+	// CountsForSession and ForSession must surface WorkersUnread and block synthesis/investigate.
 	counts := state.CountsForSession(t.Context(), coord)
 	full := state.ForSession(t.Context(), coord)
-	if !counts.WorkerReadUnknown || !full.WorkerReadUnknown {
-		t.Fatalf("expected WorkerReadUnknown=true on missing deps: counts=%+v full=%+v", counts, full)
+	if counts.WorkersUnread == nil || full.WorkersUnread == nil {
+		t.Fatalf("expected WorkersUnread on missing deps: counts=%+v full=%+v", counts, full)
 	}
 	if workeroutcomes.BatchReadyForSynthesis(full, workeroutcomes.ParentReading{}, progress.Snapshot{}, false, true) {
-		t.Fatal("BatchReadyForSynthesis must be false when WorkerReadUnknown is true")
+		t.Fatal("BatchReadyForSynthesis must be false while workers are unread")
 	}
 	sf := surface.ComputeSurfaceFacts(api.CoordinatorRunContext{}, coord, nil, full)
 	if !sf.InvestigateHardBlock {
-		t.Fatal("InvestigateHardBlock must be true when WorkerReadUnknown is true")
+		t.Fatal("InvestigateHardBlock must be true while workers are unread")
 	}
 
 	child := &api.Session{ID: "child-1", ParentSessionID: "coord-1", ProjectID: "proj-1", AgentType: "path-explorer"}
@@ -274,6 +275,9 @@ func TestRuntimeOccupiedSeparatesDeliveredDecisionFromWholeSetWait(t *testing.T)
 	_, err := f.db.ExecContext(t.Context(),
 		`UPDATE worker_jobs SET result_json = '{"status":"needs_decision"}' WHERE id = ?`, jobID)
 	testutil.FailErr(t, "set needs_decision payload", err)
+	_, err = f.db.ExecContext(t.Context(),
+		`INSERT INTO worker_decisions (child_session_id, job_id, decision_json, created_at, id) VALUES ('c-dec-obs', ?, '{"question":"Proceed?"}', '2026-05-01T10:00:00Z', 'dec-obs-1')`, jobID)
+	testutil.FailErr(t, "insert decision row", err)
 
 	// Before delivery: both RuntimeOccupied and WholeSetWait treat it as active.
 	rBefore := f.read(t)
@@ -397,7 +401,7 @@ func TestAnUnreadJobMakesTheReadingUnknown(t *testing.T) {
 		database := &testdbfixture.FailOnce{Handle: f.db}
 		req := workeroutcomes.ReadParentRequest{
 			ProjectID: f.projectID, CoordinatorSessionID: f.parentID, WorkerEnabled: true,
-			Ledger: worker.NewSQLServices(database, 1).Tasks, BoundedLedger: f.tasks.ParentReads,
+			Ledger: worker.NewSQLServices(database, 1).Tasks,
 			Facts: workeroutcomes.WorkerFactsPort{Records: f.records, Decisions: f.decisions},
 		}
 		var reading workeroutcomes.ParentReading

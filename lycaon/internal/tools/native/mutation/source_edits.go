@@ -8,7 +8,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
-	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -40,14 +39,8 @@ func runEdit(inv *invocation) error {
 		return err
 	}
 	replaceAll := inv.flag("--replace-all")
-	result, err := inv.owners.Operations.Write.ApplyStructuredEdit(
-		inv.ctx,
-		native.StructuredEditInput{
-			Operation: inv.owners.ops[inv.name()],
-			Path:      bound.Resolved.Abs,
-			Memory:    inv.owners.Revisions.Memory,
-		},
-		inv.tc,
+	result, err := inv.applyStructuredEdit(
+		bound.Resolved.Abs,
 		func(resolved projectpaths.Resolved, source string, _ *tools.EditorDocumentText) (string, bool, error) {
 			occurrences := strings.Count(source, oldString)
 			if occurrences == 0 {
@@ -104,14 +97,8 @@ func runReplaceLines(inv *invocation) error {
 	if err != nil {
 		return err
 	}
-	result, err := inv.owners.Operations.Write.ApplyStructuredEdit(
-		inv.ctx,
-		native.StructuredEditInput{
-			Operation: inv.owners.ops[inv.name()],
-			Path:      bound.Resolved.Abs,
-			Memory:    inv.owners.Revisions.Memory,
-		},
-		inv.tc,
+	result, err := inv.applyStructuredEdit(
+		bound.Resolved.Abs,
 		func(resolved projectpaths.Resolved, source string, _ *tools.EditorDocumentText) (string, bool, error) {
 			edited, err := native.ReplaceLineRange(resolved.DisplayPath, source, startLine, endLine, content)
 			if err != nil {
@@ -191,36 +178,10 @@ func runCodeRewrite(inv *invocation) error {
 			}
 			continue
 		}
-		var hasLastPin bool
-		var lastPin toolcontract.ExecutionRevision
-		result, err := inv.owners.Operations.Write.ApplyStructuredEdit(
-			ctx,
-			native.StructuredEditInput{
-				Operation: inv.owners.ops[inv.name()],
-				Path:      abs,
-				Memory:    inv.owners.Revisions.Memory,
-			},
-			inv.tc,
-			func(resolved projectpaths.Resolved, source string, editor *tools.EditorDocumentText) (string, bool, error) {
-				rewritten, changed, rewriteErr := native.RewriteSource(ctx, resolved.DisplayPath, lang, pattern, rewrite, source)
-				if rewriteErr != nil || !changed {
-					return rewritten, changed, rewriteErr
-				}
-				src, capErr := inv.owners.Revisions.CaptureSource(ctx, inv.tc, resolved.Abs)
-				if capErr != nil {
-					return "", false, capErr
-				}
-				defer src.Close()
-				pin := src.Revision
-				pin.ContentSHA256, pin.ContentBytes = textfile.StringSHA256(source), int64(len(source))
-				if !hasLastPin || pin != lastPin {
-					if pinErr := inv.recordPin(pin); pinErr != nil {
-						return "", false, pinErr
-					}
-					lastPin = pin
-					hasLastPin = true
-				}
-				return rewritten, changed, nil
+		result, err := inv.applyStructuredEdit(
+			abs,
+			func(resolved projectpaths.Resolved, source string, _ *tools.EditorDocumentText) (string, bool, error) {
+				return native.RewriteSource(ctx, resolved.DisplayPath, lang, pattern, rewrite, source)
 			},
 		)
 		if err != nil {
@@ -231,6 +192,37 @@ func runCodeRewrite(inv *invocation) error {
 		}
 	}
 	return nil
+}
+
+// applyStructuredEdit runs a structured edit and records the pre-effect source
+// revision pin from the single basis reading before landing any change.
+func (inv *invocation) applyStructuredEdit(
+	abs string,
+	transform func(resolved projectpaths.Resolved, source string, editor *tools.EditorDocumentText) (string, bool, error),
+) (native.WriteResult, error) {
+	var hasLastPin bool
+	var lastPin toolcontract.ExecutionRevision
+	return inv.owners.Operations.Write.ApplyStructuredEdit(
+		inv.ctx,
+		native.StructuredEditInput{
+			Operation: inv.owners.ops[inv.name()],
+			Path:      abs,
+			Memory:    inv.owners.Revisions.Memory,
+			RecordSource: func(pin toolcontract.ExecutionRevision) error {
+				if hasLastPin && pin == lastPin {
+					return nil
+				}
+				if err := inv.recordPin(pin); err != nil {
+					return err
+				}
+				lastPin = pin
+				hasLastPin = true
+				return nil
+			},
+		},
+		inv.tc,
+		transform,
+	)
 }
 
 func (inv *invocation) dryRunRewrite(ctx context.Context, abs, lang, pattern, rewrite string) error {

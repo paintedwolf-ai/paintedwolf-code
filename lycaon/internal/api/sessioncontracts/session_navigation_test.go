@@ -110,7 +110,7 @@ func TestMessageNavigationUsesWorkerTree(t *testing.T) {
 }
 
 type navCountingBranches struct {
-	inner worker.WorkerBranches
+	inner workerworkspace.Branches
 	calls atomic.Int32
 }
 
@@ -121,6 +121,10 @@ func (c *navCountingBranches) Lineage(ctx context.Context, projectID, sessionID 
 func (c *navCountingBranches) EnsureWorkerBranch(ctx context.Context, jobID string) (*wire.WorkerTask, *worker.BranchLease, worker.BranchEnsureReport, error) {
 	c.calls.Add(1)
 	return c.inner.EnsureWorkerBranch(ctx, jobID)
+}
+
+func (c *navCountingBranches) LeasePreparedBranch(ctx context.Context, workerID string, generation int64, restore bool) (*worker.BranchLease, bool, error) {
+	return c.inner.LeasePreparedBranch(ctx, workerID, generation, restore)
 }
 
 func TestMessageNavigationWorkerWorkspaceLifecycleAndZeroRebuilds(t *testing.T) {

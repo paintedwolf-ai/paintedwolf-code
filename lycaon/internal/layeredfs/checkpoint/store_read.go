@@ -232,6 +232,10 @@ func (s *Store) LoadPromotionRecord(txID string) (PromotionJournalRecord, bool, 
 	if err := json.Unmarshal(raw, &rec); err != nil {
 		return PromotionJournalRecord{}, false, err
 	}
+	if rec.TransactionID != txID || rec.State != PromotionStateApplied || !isSafeStoreID(rec.CheckpointID) ||
+		rec.FilePromotionStatus != EffectCompleted || (rec.RefImportStatus != EffectCompleted && rec.RefImportStatus != EffectSkipped) {
+		return PromotionJournalRecord{}, false, fmt.Errorf("%w: incomplete or mismatched promotion %q", ErrInvalidManifest, txID)
+	}
 	return rec, true, nil
 }
 

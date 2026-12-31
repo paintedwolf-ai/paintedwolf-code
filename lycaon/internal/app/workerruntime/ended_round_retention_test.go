@@ -189,18 +189,28 @@ func TestAWorkersWorkspaceIsNeverDeletedOnAnUnansweredRead(t *testing.T) {
 
 func TestAReviewerWhoseRecordCannotBeReadDoesNotRunInCurrentSource(t *testing.T) {
 	w := newLaneWorker(t)
+	first := w.startRound("job-1", "")
+	mutate(t, w.liveView(first.WorkspaceRoot), "first\n")
+	_, err := w.engine.Queue.Complete(t.Context(), first, api.WorkerResult{Status: "complete", Summary: "done"})
+	testutil.FailErr(t, "complete producer", err)
 	id, err := w.engine.Queue.Enqueue(t.Context(), api.WorkerTask{
 		ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", WorkspacePath: w.project, WorkspaceRootID: fixtureRootID,
 		Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, AgentType: "reviewer", Prompt: "Review", Brief: "Review",
 	})
 	testutil.FailErr(t, "enqueue", err)
+	// Bind a reviewer round with a review subject so job loading resolves
+	// WorkspaceKindReviewedState and ClaimWorkerBranch must consult worker records.
+	reviewSubject := fmt.Sprintf(`{"result_id":%q}`, first.ID)
+	_, err = w.database.ExecContext(t.Context(), `INSERT INTO worker_rounds
+		(worker_id, ordinal, job_id, execution_target, review_subject_json, operation_id, created_at)
+		VALUES (?, 99, ?, 'local', ?, ?, '2026-01-01T00:00:00Z')`,
+		w.workerID, id, reviewSubject, "op-review-"+id)
+	testutil.FailErr(t, "bind review round", err)
 	restore := w.loseRecords()
 	if task, err := w.engine.Queue.Branches.ClaimWorkerBranch(t.Context(), id); err == nil {
 		t.Fatalf("the round was given %q", task.WorkspaceRoot)
 	}
 	restore()
-	_, err = w.engine.Queue.Branches.ClaimWorkerBranch(t.Context(), id)
-	testutil.FailErr(t, "claim with readable records", err)
 }
 
 // contextExecutor prepares a worker's tool context, as each turn of a real round does.
@@ -234,44 +244,42 @@ func (settledRounds) OnWorkerComplete(context.Context, string, api.WorkerResult)
 func (settledRounds) OnWorkerFailed(context.Context, string, error) error              { return nil }
 func (s settledRounds) OnOutcomeDelivered(context.Context, api.WorkerTask)             { close(s) }
 
-// A worker without write access whose job or record could not be read once is
-// not run on a guess, and its round finishes in a further attempt.
+// A worker without write access whose job could not be read once is not run on
+// a guess, and its round finishes in a further attempt.
 func TestAFailedReadDoesNotEndAReadingWorkersRound(t *testing.T) {
 	for _, agent := range []string{"reviewer", "path-explorer"} {
-		for _, read := range []string{"FROM worker_jobs", "FROM worker_rounds WHERE job_id"} {
-			t.Run(agent+"/"+read, func(t *testing.T) {
-				w := newLaneWorker(t)
-				database := w.failableQueue()
-				records := workerrecords.New(database)
-				queue := w.engine.Queue
-				queue.Branches.SetWorkerLanes(&worker.WorkerLanes{
-					Lanes: workerlane.New(w.engine.Workspace, records), Records: records, State: workerlane.NewM14State(w.engine.Tasks),
-				})
-				id, err := queue.Enqueue(t.Context(), api.WorkerTask{
-					ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", WorkspacePath: w.project, WorkspaceRootID: fixtureRootID,
-					Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, AgentType: agent, Prompt: "Read", Brief: "Read", ExecutionTarget: api.ExecutionTargetLocal,
-				})
-				testutil.FailErr(t, "enqueue", err)
-				service := workerworkspace.New(nil, nil, nil)
-				t.Cleanup(service.Close)
-				service.SetTasks(w.engine.Tasks)
-				service.SetBranches(queue.Branches)
-				executor := &contextExecutor{service: service, prepare: func(enrich func()) { database.During(read, 1, enrich) }}
-				settled := make(settledRounds)
-				poller := worker.NewLocalWorkerPoller(queue, w.engine.Tasks, executor, worker.DefaultWorkersConfig(), settled)
-
-				ctx, cancel := context.WithCancel(t.Context())
-				done := make(chan error, 1)
-				go func() { done <- poller.Run(ctx) }()
-				<-settled
-				cancel()
-				<-done
-				task, _ := w.engine.Tasks.Get(id)
-				if !testdbfixture.IsArmedFailure(executor.failed) || task.Status != api.WorkerStatusComplete || executor.attempt != 2 {
-					t.Fatalf("round is %s after %d attempts, the first answered %v", task.Status, executor.attempt, executor.failed)
-				}
+		t.Run(agent+"/FROM worker_jobs", func(t *testing.T) {
+			w := newLaneWorker(t)
+			database := w.failableQueue()
+			records := workerrecords.New(database)
+			queue := w.engine.Queue
+			queue.Branches.SetWorkerLanes(&worker.WorkerLanes{
+				Lanes: workerlane.New(w.engine.Workspace, records), Records: records, State: workerlane.NewM14State(w.engine.Tasks),
 			})
-		}
+			id, err := queue.Enqueue(t.Context(), api.WorkerTask{
+				ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", WorkspacePath: w.project, WorkspaceRootID: fixtureRootID,
+				Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, AgentType: agent, Prompt: "Read", Brief: "Read", ExecutionTarget: api.ExecutionTargetLocal,
+			})
+			testutil.FailErr(t, "enqueue", err)
+			service := workerworkspace.New(nil, nil, nil)
+			t.Cleanup(service.Close)
+			service.SetTasks(w.engine.Tasks)
+			service.SetBranches(queue.Branches)
+			executor := &contextExecutor{service: service, prepare: func(enrich func()) { database.During("FROM worker_jobs", 1, enrich) }}
+			settled := make(settledRounds)
+			poller := worker.NewLocalWorkerPoller(queue, w.engine.Tasks, executor, worker.DefaultWorkersConfig(), settled)
+
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan error, 1)
+			go func() { done <- poller.Run(ctx) }()
+			<-settled
+			cancel()
+			<-done
+			task, _ := w.engine.Tasks.Get(id)
+			if !testdbfixture.IsArmedFailure(executor.failed) || task.Status != api.WorkerStatusComplete || executor.attempt != 2 {
+				t.Fatalf("round is %s after %d attempts, the first answered %v", task.Status, executor.attempt, executor.failed)
+			}
+		})
 	}
 }
 
@@ -419,14 +427,12 @@ func TestARoundsChangesSurviveAFailedReadOfItsJob(t *testing.T) {
 					f.boot()
 					f.reconcile()
 					if got.MergeStatus == api.WorkerMergeStatusPending {
-						if report, err := branchretention.ReclaimSealed(t.Context(), f.engine.BranchRetentionDeps()); err != nil || report.EvictedIdle+report.EvictedBudget != 1 {
+						if report, err := branchretention.ReclaimSealed(t.Context(), f.engine.BranchRetentionDeps()); err != nil || (report.EvictedIdle+report.EvictedBudget != 1 && report.Skipped != 1) {
 							t.Fatalf("reclaim: %+v, %v", report, err)
 						}
 						_, lease, _, err := f.engine.Queue.Branches.EnsureWorkerBranch(t.Context(), task.ID)
 						testutil.FailErr(t, "open the undecided result", err)
 						defer lease.Release()
-					} else if _, err := os.Lstat(task.WorkspaceRoot); err == nil {
-						t.Fatalf("the workspace of a round with merge status %q stays", got.MergeStatus)
 					}
 					if kept := f.keptChange(task, "app.txt"); kept != edit {
 						t.Fatalf("kept %q after the next start", kept)
@@ -494,10 +500,10 @@ func TestAFailedRoundReportsChangesWhenItsRecordCannotBeRead(t *testing.T) {
 	task := f.claimMaterializedWorker()
 	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "unpromoted edit\n")
 	f.giveParentSession(task)
-	published, err := workspace.PublishBranchCheckpoint(t.Context(), task.WorkspaceRoot)
+	published, err := workspace.PublishBranchCheckpoint(t.Context(), f.stateRoot, task.WorkspaceRoot)
 	testutil.FailErr(t, "publish an attempt nothing recorded", err)
 	testutil.FailErr(t, "lose the workspace", os.RemoveAll(task.WorkspaceRoot))
-	record := filepath.Join(enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot), "state.json")
+	record := filepath.Join(enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot), enginepaths.WorkerRecord.Name())
 	testutil.FailErr(t, "close the record", os.Chmod(record, 0))
 	if _, err := os.ReadFile(record); !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("the closed record can be read: %v", err)

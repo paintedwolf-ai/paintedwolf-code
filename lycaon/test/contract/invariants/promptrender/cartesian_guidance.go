@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolsurface"
@@ -205,6 +206,7 @@ func renderReachBoundGuidance(
 	if mints["grep"] {
 		evHandles = append(evHandles, "grep#2")
 	}
+	readRelation, _ := recordrelations.Lookup("worker_rounds")
 	cases := []struct {
 		ref  string
 		data map[string]any
@@ -250,8 +252,10 @@ func renderReachBoundGuidance(
 		{"recall/body-missing", map[string]any{"handle": readHandle1, "message_id": "m-1", "after_ord": 1, "through_ord": 2}},
 		{"recall/history-continuation", map[string]any{"after_ord": 5, "through_ord": 10}},
 		{"recall/record-request", map[string]any{"message_id": "m-1", "after_ord": 1, "through_ord": 2}},
-		{"utility/command-output-omitted", map[string]any{"complete": true, "total_lines": "400", "total_bytes": "16 KB", "saved_path": "@output/cmd.out", "quoted_saved_path": "@output/cmd.out", "next_start": 101, "next_end": 200}},
-		{"utility/command-output-omitted", map[string]any{"complete": false, "total_lines": "400", "total_bytes": "16 KB", "saved_path": "@output/cmd.out", "quoted_saved_path": "@output/cmd.out", "next_start": 101, "next_end": 200}},
+		{"utility/command-output-omitted", map[string]any{"complete": true, "omitted_lines": "200", "omitted_size": "8 KB", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 101, "end_line": 200, "read_command": ""}},
+		{"utility/command-output-omitted", map[string]any{"complete": true, "omitted_lines": "200", "omitted_size": "8 KB", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 101, "end_line": 200, "read_command": recordrelations.ReadRowCommand(readRelation, "worker-1", int64(2), int64(5))}},
+		{"utility/command-output-omitted", map[string]any{"complete": false, "omitted_lines": "200", "omitted_size": "8 KB", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 101, "end_line": 200, "read_command": ""}},
+		{"utility/command-output-omitted", map[string]any{"complete": false, "omitted_lines": "200", "omitted_size": "8 KB", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 101, "end_line": 200, "read_command": recordrelations.ReadRowCommand(readRelation, "worker-1", int64(2), int64(5))}},
 	}
 	for i, tc := range cases {
 		out, err := gr.RenderWithReach(ctx, auth.Reach, tc.ref, tc.data)

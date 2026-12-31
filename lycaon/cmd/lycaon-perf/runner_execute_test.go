@@ -20,15 +20,18 @@ import (
 // promptServer answers the engine routes a sidecar workload drives. Each prompt
 // adds one assistant message unless a test withholds it.
 type promptServer struct {
-	mu          sync.Mutex
-	messages    []api.Message
-	status      api.SessionStatus
-	silent      bool
-	failPrompts bool
-	failStream  bool
-	eventStatus int
-	cursor      string
-	prompts     int
+	mu                  sync.Mutex
+	messages            []api.Message
+	status              api.SessionStatus
+	silent              bool
+	failPrompts         bool
+	failStream          bool
+	requireReplayTarget bool
+	replayQueries       []string
+	replayPayloads      map[string]string
+	eventStatus         int
+	cursor              string
+	prompts             int
 }
 
 func (p *promptServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -57,8 +60,28 @@ func (p *promptServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		result = api.PromptAcceptedResponse{}
 	case r.URL.Path == "/v1/sessions/sess/stream":
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
 		if p.failStream {
 			http.Error(w, "boom", http.StatusInternalServerError)
+			return
+		}
+		target := r.URL.Query().Get("message")
+		if p.requireReplayTarget {
+			if target == "" {
+				http.Error(w, "missing replay target", http.StatusBadRequest)
+				return
+			}
+			if len(p.messages) == 0 || p.messages[len(p.messages)-1].ID != target {
+				http.Error(w, "stale or unknown replay target", http.StatusNotFound)
+				return
+			}
+		}
+		p.replayQueries = append(p.replayQueries, target)
+		if payload, ok := p.replayPayloads[target]; ok {
+			_, _ = fmt.Fprintf(w, "data: {\"delta\":%q,\"done\":false}\ndata: {\"done\":true}\n", payload)
 			return
 		}
 		_, _ = w.Write([]byte("data: {\"done\":true}\n"))
@@ -105,7 +128,15 @@ func promptState(t *testing.T, server *promptServer, cfg runConfig) *runState {
 }
 
 func TestPromptScenarioCountsOnlyMeasuredTurns(t *testing.T) {
-	state := promptState(t, &promptServer{}, runConfig{})
+	server := &promptServer{
+		requireReplayTarget: true,
+		replayPayloads: map[string]string{
+			"m1": "warm-reply",
+			"m2": "measured-reply-alpha",
+			"m3": "measured-reply-beta",
+		},
+	}
+	state := promptState(t, server, runConfig{})
 	state.session.ID = "sess"
 	testutil.FailErr(t, "warm prompt", state.scenarios().runPromptScenario(t.Context(), -1, false))
 	if state.correctness.PromptTurnsSettled != 0 {
@@ -115,6 +146,46 @@ func TestPromptScenarioCountsOnlyMeasuredTurns(t *testing.T) {
 	if state.correctness.PromptTurnsSettled != 2 || state.correctness.StreamReplaysDone != 2 {
 		t.Fatalf("measured prompts = %+v", state.correctness)
 	}
+	// Each turn must issue one GET replay query targeting that turn's newly issued assistant reply.
+	wantQueries := []string{"m1", "m2", "m3"}
+	if len(server.replayQueries) != len(wantQueries) {
+		t.Fatalf("replay queries = %v, want %v", server.replayQueries, wantQueries)
+	}
+	for i, want := range wantQueries {
+		if server.replayQueries[i] != want {
+			t.Fatalf("replay query[%d] = %q, want %q (all=%v)", i, server.replayQueries[i], want, server.replayQueries)
+		}
+	}
+}
+
+func TestReplayQueryRejectsStaleOrOmittedTargetWhileGenericAllowsAbsentQuery(t *testing.T) {
+	strict := &promptServer{
+		requireReplayTarget: true,
+		replayPayloads: map[string]string{
+			"m1": "reply-first",
+			"m2": "reply-second",
+		},
+	}
+	state := promptState(t, strict, runConfig{})
+	state.session.ID = "sess"
+
+	// Advance through two distinguishable issued replies (m1 then m2).
+	testutil.FailErr(t, "first turn", state.scenarios().runPromptScenario(t.Context(), 0, true))
+	testutil.FailErr(t, "second turn", state.scenarios().runPromptScenario(t.Context(), 1, true))
+
+	// Replaying the stale earlier reply (m1) after m2 was issued must fail.
+	if err := state.client.replayStream(t.Context(), "sess", "m1"); err == nil {
+		t.Fatal("expected stale replay target m1 to fail after m2 was issued")
+	}
+	// Replaying with an omitted target query must fail on the strict replay check.
+	if err := state.client.replayStream(t.Context(), "sess", ""); err == nil {
+		t.Fatal("expected omitted replay target to fail")
+	}
+
+	// Generic endpoint without strict target enforcement still allows an absent query.
+	generic := &promptServer{}
+	genericState := promptState(t, generic, runConfig{})
+	testutil.FailErr(t, "generic absent replay query", genericState.client.replayStream(t.Context(), "sess", ""))
 }
 
 func TestPromptScenarioReportsEachFailedStage(t *testing.T) {

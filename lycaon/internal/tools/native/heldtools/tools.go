@@ -63,6 +63,9 @@ func (t *ResultTool) Run(ctx context.Context, args map[string]any, tctx tools.To
 		payload.Outcome = string(settled.Outcome)
 		payload.Codes = policycode.Strings(settled.Facts.Codes)
 		payload.Result = encodeResult(settled.Content)
+		if tctx.Effects.Out != nil {
+			tctx.Effects.Out.Facts.HostNote = settled.Facts.HostNote
+		}
 	}
 	encoded, err := literaljson.Marshal(payload)
 	if err != nil {

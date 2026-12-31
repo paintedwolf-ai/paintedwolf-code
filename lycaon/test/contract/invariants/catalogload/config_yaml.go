@@ -135,7 +135,7 @@ var configYAML = []invariants.Invariant{{
 					break
 				}
 				if err != nil {
-					r.ReportInput(snib.InputSite{File: "lycaon/config/" + f.Rel, Line: 1, Key: "yaml"}, "lycaon/config/%s: %v", f.Rel, err)
+					r.ReportInput(snib.InputSite{File: "lycaon/config/" + f.Rel, Line: 1, Key: "yaml"}, invariants.ID{Call: "check", Finding: "violation", Key: "yaml"}, "lycaon/config/%s: %v", f.Rel, err)
 					break
 				}
 			}
@@ -149,7 +149,7 @@ var configYAML = []invariants.Invariant{{
 		for _, row := range strictConfigRows {
 			for _, rel := range r.Glob("lycaon/config/" + row.glob) {
 				if err := row.decode(r.Bytes(rel)); err != nil {
-					r.ReportInput(snib.InputSite{File: rel, Line: 1, Key: row.label}, "%s (%s): %v", rel, row.label, err)
+					r.ReportInput(snib.InputSite{File: rel, Line: 1, Key: row.label}, invariants.ID{Call: "check", Finding: "violation", Key: row.label}, "%s (%s): %v", rel, row.label, err)
 				}
 			}
 		}

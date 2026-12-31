@@ -24,7 +24,7 @@ var descriptorAdmission = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/sourcecatalog") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, f.Site(ref.Pos), "catalog SQLite requires db.OpenCatalog for physical handle admission")
+				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "catalog SQLite requires db.OpenCatalog for physical handle admission")
 			}, catalogSQLiteTargets...)
 		}
 	}},
@@ -106,7 +106,7 @@ func (door admissionDoor) rule() invariants.Invariant {
 			}
 			if fn == nil {
 				if door.dir != "repochange" {
-					r.ReportAt(pkg.Syntax()[0].Package, door.owner, "missing active implementation of %s", door.owner)
+					r.ReportAt(pkg.Syntax()[0].Package, invariants.ID{Call: "check", Finding: "violation", Key: door.owner}, "missing active implementation of %s", door.owner)
 				}
 				return // each platform compiles its own native watch backend
 			}
@@ -135,7 +135,7 @@ func (door admissionDoor) rule() invariants.Invariant {
 				}
 			})
 			if firstGate == token.NoPos || firstOpen == token.NoPos || firstGate >= firstOpen {
-				r.ReportAt(fn.Pos(), door.owner, "%s must reserve via %s before %s", door.owner, door.gate, door.open)
+				r.ReportAt(fn.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: door.owner}, "%s must reserve via %s before %s", door.owner, door.gate, door.open)
 			}
 		},
 	}

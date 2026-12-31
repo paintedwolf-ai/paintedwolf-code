@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
@@ -77,7 +78,7 @@ func (d *PythonMutationDoor) ApplyFile(ctx context.Context, req pythondocuments.
 	target := d.mutationTargetFor(root, req.Target.RelPath)
 	var conflict *pythonruntime.RevisionConflict
 	stage, _, err := stageAgentStream(ctx, d.tctx, agentStreamRequest{
-		Mode:        newFileMode(req.Mode),
+		Mode:        newEntryMode(req.Mode),
 		Target:      target,
 		Source:      bytes.NewReader(req.Bytes),
 		KnownAbsent: req.Create,
@@ -97,7 +98,15 @@ func (d *PythonMutationDoor) ApplyFile(ctx context.Context, req pythondocuments.
 	// aside an oversized existing file and rewrite stage.mutation.Op.
 	created := stage.mutation.Op == api.SourceChangeOpCreate
 	beforeRaw := stage.mutation.Before
+	change := req.FileChange(target.Abs)
+	recordOrigin, err := evidence.BeginFileChanges(ctx, change)
+	if err != nil {
+		return pythondocuments.PublishResult{}, err
+	}
 	res, err := stage.Commit(ctx, d.tctx)
+	if res.Publication.Committed() {
+		recordOrigin(change)
+	}
 	if err != nil {
 		return pythondocuments.PublishResult{Conflict: conflict}, err
 	}
@@ -128,14 +137,22 @@ func (d *PythonMutationDoor) RemovePath(ctx context.Context, req pythondocuments
 	if c := checkLocationRevision(root.Dir, req.Target, req.BaseRevision); c != nil {
 		return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
 	}
+	recordOrigin, err := evidence.BeginFileChanges(ctx)
+	if err != nil {
+		return pythondocuments.PublishResult{}, err
+	}
 	target := d.mutationTargetFor(root, req.Target.RelPath)
 	kind := fseffect.RemoveFile
 	if req.IsDir {
 		kind = fseffect.RemoveFolder
 	}
-	if err := removeAgentPath(ctx, d.tctx, target, kind, req.BaseRevision.DiskSHA256, nil, func(before agentFileEvidence) {
+	err = removeAgentPath(ctx, d.tctx, target, kind, req.BaseRevision.DiskSHA256, nil, func(before agentFileEvidence) {
 		d.recordDeleteEdit(req.Target, target, before)
-	}); err != nil {
+	})
+	if fseffect.OutcomeOf(err) == fseffect.Made {
+		recordOrigin(evidence.FileChange{Kind: evidence.FileRemoved, Path: target.Abs, Folder: req.IsDir})
+	}
+	if err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
 	return pythondocuments.PublishResult{
@@ -214,11 +231,15 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 
 	if req.HasModifiedBytes {
 		writeRes, err := d.ApplyFile(ctx, pythondocuments.PublishWriteRequest{
-			Target:       req.Target,
-			BaseRevision: req.TargetBaseRevision,
-			Bytes:        req.Bytes,
-			Mode:         req.Mode,
-			Create:       req.TargetBaseRevision.Absent,
+			Target:              req.Target,
+			BaseRevision:        req.TargetBaseRevision,
+			Bytes:               req.Bytes,
+			Mode:                req.Mode,
+			Create:              req.TargetBaseRevision.Absent,
+			OriginExternal:      req.OriginExternal,
+			OriginURLs:          req.OriginURLs,
+			HasOriginURLs:       req.HasOriginURLs,
+			PreservedOriginPath: req.PreservedOriginPath,
 		})
 		if err != nil {
 			return writeRes, err
@@ -241,7 +262,7 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 
 	from := d.mutationTargetFor(root, req.Source.RelPath)
 	to := d.mutationTargetFor(root, req.Target.RelPath)
-	if err := renameAgentEntry(ctx, d.tctx, from, to, deleteTreeSummary{}, nil); err != nil {
+	if err := moveAgentEntry(ctx, d.tctx, from, to, req.Mode.IsDir(), deleteTreeSummary{}, nil); err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
 	f, err := fseffect.OpenRead(to.Location)
@@ -271,12 +292,8 @@ func (d *PythonMutationDoor) MkdirPath(ctx context.Context, req pythondocuments.
 	if err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
-	mode := req.Mode
-	if mode == 0 {
-		mode = 0o755
-	}
 	target := d.mutationTargetFor(root, req.Target.RelPath)
-	if _, err := mkdirAgentPath(ctx, d.tctx, target, mode); err != nil {
+	if _, err := mkdirAgentPath(ctx, d.tctx, target, newEntryMode(req.Mode)); err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
 	return pythondocuments.PublishResult{

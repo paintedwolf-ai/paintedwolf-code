@@ -26,10 +26,10 @@ var sampleProjectPaths = func() []invariants.Exemption {
 		"internal/auth/login.go", "internal/foo/bar.go", "internal/new/**", "lycaon/internal/x.go", "lycaon/internal/y.go",
 		"pkg/a.go", "pkg/b.go",
 	} {
-		out = append(out, invariants.Exemption{Key: sample, Reason: "a file of the example project in the rendered prompts"})
+		out = append(out, invariants.Exemption{Call: "check", Finding: "violation", Key: sample, Reason: "a file of the example project in the rendered prompts"})
 	}
 	for _, schema := range []string{"schemas/ask_user", "schemas/render_view", "schemas/update_progress"} {
-		out = append(out, invariants.Exemption{Key: schema, Reason: "relative to the tool definitions; the consumer check requires the schema"})
+		out = append(out, invariants.Exemption{Call: "check", Finding: "violation", Key: schema, Reason: "relative to the tool definitions; the consumer check requires the schema"})
 	}
 	return out
 }()
@@ -83,7 +83,7 @@ func rulesNamePathsThatExist(r *invariants.Run) {
 				if rel, ok := namedPath(r, text); ok {
 					named++
 					if !pathExists(r, rel) {
-						r.ReportAt(n.Pos(), rel, "names %s, which does not exist, so this part of the rule matches nothing; name the current path, or exempt a sample or a path that must stay absent", rel)
+						r.ReportAt(n.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: rel}, "names %s, which does not exist, so this part of the rule matches nothing; name the current path, or exempt a sample or a path that must stay absent", rel)
 					}
 				}
 				return false

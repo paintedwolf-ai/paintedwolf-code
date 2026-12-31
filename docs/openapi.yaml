@@ -6560,12 +6560,12 @@ paths:
       x-person-action: none
       summary: Resolve declarations for an identifier
       description: |
-        Narrows whole-word search hits in the active root to files that
-        declare the exact identifier (AST confirmation). Mentions that are
-        not declarations never appear as candidates. One candidate jumps;
-        several are ranked for a picker; zero is a successful empty list so
-        the client can open prefilled search. Caps set truncated. Languages
-        without a grammar return an empty list with 200 — never an error.
+        Answers with the declaration that the name at a place refers to, by the
+        scopes, imports and types of its language. When the source does not
+        decide it, the candidates are the declarations with exactly that name,
+        nearest first. One candidate jumps; several are for a picker; zero is a
+        successful empty list. Caps set truncated. Languages without a grammar
+        return an empty list with 200 — never an error.
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
@@ -16971,7 +16971,7 @@ components:
       type: http
       scheme: bearer
       description: |
-        API client token from `LYCAON_API_TOKEN` at serve time or `~/.config/paintedwolf/api.token` (mode 0600).
+        API client token from `LYCAON_API_TOKEN` at serve time; otherwise the engine mints one into its credential vault.
         Not stored in `daemon.json`. Required on all `/v1/*` routes.
   schemas:
     Person:
@@ -19991,6 +19991,7 @@ components:
           format: date-time
     UpdateBlueprintRequest:
       x-go-generate: true
+      x-export-bounds: true
       type: object
       description: |
         Partial update — supply content and/or title (at least one). Title writes frontmatter. A provisional mint retargets onto the declared title once; `path` on the response is identity after that write.
@@ -22028,6 +22029,10 @@ components:
           $ref: '#/components/schemas/ScanCoverageStatus'
         trigger:
           $ref: '#/components/schemas/ScanTrigger'
+        selection_unread_reason:
+          x-go-name: SelectionUnread
+          type: string
+          description: Set when this folder's scanner selection could not be read at pass admission, so the pass ran with the scanners selected before.
         members:
           type: array
           items:
@@ -22105,6 +22110,10 @@ components:
         running:
           x-go-pointer: true
           $ref: '#/components/schemas/SecurityFullPass'
+        selection_unread_reason:
+          x-go-name: SelectionUnread
+          type: string
+          description: Set while the project's scanner selection can't be read, with the file and its fault. scanners then holds the last selection that was read, which goes on; none are added or retired.
         scanners:
           type: array
           items:
@@ -22387,7 +22396,7 @@ components:
           description: Affected-item count for reasons that carry one (files_skipped, catalog_warming, catalog_incomplete, catalog_bounded, index_warming, symbol_budget, and result_limit from the symbol leg)
         message:
           type: string
-          description: Underlying failure for executor_error
+          description: Underlying failure for executor_error; for files_skipped, up to 20 of the skipped files with what is wrong with each
     SearchInterpretation:
       x-go-generate: true
       type: object
@@ -23387,6 +23396,7 @@ components:
         - worker_assignment
         - worker_continuation
         - worker_decision_answer
+        - person_decision
         - closeout_blocked
         - prompt_not_restored
     MessageRole:
@@ -24622,6 +24632,15 @@ components:
         checkpoint_decision:
           x-go-pointer: true
           $ref: '#/components/schemas/CheckpointDecisionMeta'
+          description: The newest decision on the call.
+        further_decision:
+          type: boolean
+          description: |
+            True when checkpoint_decision came after the decision the result was recorded with, or after a result recorded without one. The model reads every further decision in its own person_decision message.
+        recorded_decision:
+          x-go-pointer: true
+          $ref: '#/components/schemas/CheckpointDecisionMeta'
+          description: With further_decision, the decision the result was recorded with.
         external_access:
           x-go-pointer: true
           $ref: '#/components/schemas/ExternalAccess'
@@ -25368,6 +25387,11 @@ components:
         - options
         - blocker_class
       properties:
+        decision_id:
+          x-go-name: DecisionID
+          type: string
+          format: uuid
+          description: Host-assigned durable identifier for this worker decision request
         worker_id:
           type: string
           format: uuid
@@ -26070,6 +26094,7 @@ components:
       type: object
       additionalProperties: false
       required:
+        - op
         - expected_revision
       properties:
         mode:
@@ -26506,10 +26531,10 @@ components:
         reason:
           type: string
           description: |
-            Empty on success. Otherwise one of nothing_to_land, base_missing, base_dirty, base_on_other_branch, base_branch_missing, detached_head, conflict.
+            Empty on success. Otherwise one of nothing_to_land, base_missing, base_dirty, base_on_other_branch, base_branch_missing, detached_head, conflict, merge_failed, ignored_files_in_the_way.
         conflicts:
           type: array
-          description: Repo-toplevel-relative conflict paths when reason is conflict.
+          description: Repo-toplevel-relative paths. The conflicts when reason is conflict; the ignored files the merge would replace when reason is ignored_files_in_the_way.
           items:
             type: string
       required:
@@ -27545,6 +27570,7 @@ components:
       required:
         - id
         - scope
+        - reach
         - category
         - subject
         - title
@@ -27567,6 +27593,10 @@ components:
           description: Opaque id bound to the complete authority and security witness.
         scope:
           $ref: '#/components/schemas/ApprovalGrantScope'
+        reach:
+          $ref: '#/components/schemas/ApprovalGrantReach'
+          description: |
+            Host-classified enforcement reach of the lease across chats and projects. Filter, scope label, and device-scope note read only this field.
         category:
           $ref: '#/components/schemas/ApprovalGrantCategory'
         subject:
@@ -28726,6 +28756,7 @@ components:
             $ref: '#/components/schemas/ProviderModelConfig'
     UpdateProviderRequest:
       x-go-generate: true
+      x-export-bounds: true
       type: object
       additionalProperties: false
       properties:
@@ -28738,6 +28769,7 @@ components:
           type:
             - string
             - 'null'
+          maxLength: 64
           description: Human-facing display name. Null restores the instance id.
         api_key_env:
           type:
@@ -29758,6 +29790,9 @@ components:
           type: string
           format: date-time
           description: When the recipient's model read the complete body; absent until read.
+        blocked_reason:
+          $ref: '#/components/schemas/WorkerMessageBlockReason'
+          description: Why the message could not be shown whole when read_state is blocked.
         created_at:
           x-go-type: string
           type: string
@@ -30366,6 +30401,9 @@ components:
             applies the run from the stream rather than a refetch that races the
             `message` rows naming it. Absent on events that are not a run
             transition (persisted manifest, gate pending).
+        run_unread:
+          type: boolean
+          description: The record of `workflow_run_id` cannot be read, so the event carries no run. What a client knows of the run is its last known state; an event with the run follows once it can be read.
         previous_phase:
           type: string
         phase:
@@ -31572,6 +31610,7 @@ components:
       description: Closed machine-readable error identity emitted by the private Den-sidecar API.
       enum:
         - approval_capacity_exceeded
+        - approval_setup_failed
         - source_view_not_found
         - source_view_revision_changed
         - source_view_capacity
@@ -31875,6 +31914,7 @@ components:
         - workflow_not_found
         - workflow_not_runnable
         - workflow_version_unavailable
+        - workflow_phase_missing
         - workflow_run_not_found
         - report_not_found
         - managed_secret_revoked
@@ -32525,6 +32565,7 @@ components:
           $ref: '#/components/schemas/SessionStandingWatchOrigin'
     UpdateSessionRequest:
       x-go-generate: true
+      x-export-bounds: true
       type: object
       minProperties: 1
       maxProperties: 1
@@ -32589,6 +32630,7 @@ components:
         - user_image_not_visible
         - workflow_active
         - workflow_not_runnable
+        - workflow_phase_missing
         - workflow_version_unavailable
         - worktree_stale
     ActivityKind:
@@ -33015,6 +33057,53 @@ components:
         limit:
           x-go-pointer: true
           $ref: '#/components/schemas/CommandProgramOutputLimit'
+    CommandMessageRead:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - worker_id
+        - round
+        - seq
+        - state
+      properties:
+        worker_id:
+          type: string
+          format: uuid
+        round:
+          type: integer
+          format: int64
+          minimum: 1
+        seq:
+          type: integer
+          format: int64
+          minimum: 1
+        state:
+          type: string
+          enum:
+            - read_complete
+            - read_incomplete
+            - read_blocked
+          description: Whether the message body arrived whole, was cut, or had text replaced by a screening notice.
+        read_command:
+          type: string
+          description: Command that reads this one message whole. Present when the body was cut and fits one result.
+    CommandMessageReads:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      description: Unread worker messages in the delivered stdout. A message counts as read once a model answers a request that still carries this stdout unchanged.
+      required:
+        - stdout_digest
+        - messages
+      properties:
+        stdout_digest:
+          type: string
+          description: SHA-256 of the stdout text delivered with this result.
+        messages:
+          type: array
+          items:
+            $ref: '#/components/schemas/CommandMessageRead'
     CommandProgramReceipt:
       x-go-generate: true
       type: object
@@ -33082,6 +33171,9 @@ components:
           description: Model delivery windows and full retained stream references. Window positions refer to the screened stream; omitted bytes are not delivered evidence.
           items:
             $ref: '#/components/schemas/CommandProgramOutputWindow'
+        message_reads:
+          x-go-pointer: true
+          $ref: '#/components/schemas/CommandMessageReads'
     ToolProgress:
       x-go-generate: true
       type: object
@@ -38521,6 +38613,7 @@ components:
           description: Initialise a git repository in the staged workspace before installation.
     UpdateProjectRootRequest:
       x-go-generate: true
+      x-export-bounds: true
       type: object
       additionalProperties: false
       properties:
@@ -41509,27 +41602,31 @@ components:
         - symbol
       additionalProperties: false
       description: |
-        Resolve declarations for one identifier under the active root. Den
-        sends the word under the caret; the host narrows whole-word search
-        hits to AST-confirmed declarations. Empty symbol is a client no-op.
+        The name at a place in a file. Its unsaved text counts when the file is
+        open. Without a line the answer is every declaration with
+        that name.
       properties:
         include_dependencies:
           type: boolean
-          description: Walk dependency, build and nested checkout directories on demand for this request. Omitted means false.
+          description: Also look for declarations with this name in dependency, build and nested checkout directories. Omitted means false.
         root_id:
           type: string
           format: uuid
-          description: Pin resolution to one attached root (active root)
+          description: Attached root of the file (active root)
         path:
           type: string
-          description: Root-relative path of the buffer that issued the request
+          description: Root-relative path of the file that holds the name
         symbol:
           type: string
-          description: Identifier under the caret (client word grab)
+          description: The name as the file spells it
         line:
           type: integer
           minimum: 1
-          description: 1-based caret line (ranking origin; optional)
+          description: 1-based line of the name
+        column:
+          type: integer
+          minimum: 1
+          description: 1-based column of the name's first character, in UTF-16 units. Omitted takes the first occurrence on the line.
     SourceSymbolKind:
       type: string
       enum:
@@ -41549,7 +41646,7 @@ components:
         - kind
         - snippet
       additionalProperties: false
-      description: One AST-confirmed declaration. Mentions never appear here.
+      description: One declaration. Mentions never appear here.
       properties:
         root_id:
           type: string
@@ -41574,7 +41671,8 @@ components:
         - truncated
       additionalProperties: false
       description: |
-        Ranked declaration candidates for go-to-definition. Zero candidates
+        The declarations the name refers to. When the source does not decide
+        that, every declaration with the name, nearest first. Zero candidates
         is a successful answer. truncated is true when caps, incomplete discovery,
         read failures, or unavailable roots prevent an exhaustive lookup.
       properties:
@@ -44107,6 +44205,12 @@ components:
         phase_terminal:
           type: boolean
           description: The current phase is the workflow's last. A run rests here with status still "running" until the next advance finds no target, so a client that paints activity from the phase label must stop when this is true.
+        waits_for_unread:
+          type: string
+          enum:
+            - run
+            - workers
+          description: 'The run waits because this part of its data cannot be read: its own state or its workers. Absent once a read works again. The run can be canceled meanwhile.'
         plan_revision_at:
           x-go-pointer: true
           type: string
@@ -44176,6 +44280,12 @@ components:
       enum:
         - read
         - unread
+        - blocked
+    WorkerMessageBlockReason:
+      type: string
+      description: Why a message could not be shown whole to its recipient.
+      enum:
+        - screened
     WorkerRosterWorkspaceState:
       type: string
       description: Derived workspace state for this worker.
@@ -45443,6 +45553,14 @@ components:
         detail:
           type: string
           description: What was wrong, for display beside the part.
+    ApprovalGrantReach:
+      type: string
+      description: |
+        Real enforcement reach of an approval lease: chat (bound to one chat), project (bound to project_id, including project-bound device leases), or all_projects (device lease valid in every project).
+      enum:
+        - chat
+        - project
+        - all_projects
     SocketCapabilityAuthority:
       type: string
       enum:
@@ -50356,6 +50474,9 @@ components:
                 type: string
               outline_source:
                 type: string
+              partial:
+                type: string
+                description: Set when a part of the source could not be read, with the line it starts at
               import_path:
                 type: string
               log_digest:

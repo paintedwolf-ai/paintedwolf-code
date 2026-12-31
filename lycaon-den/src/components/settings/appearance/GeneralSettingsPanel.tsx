@@ -3,6 +3,7 @@ import { SurfaceDeck } from "../../primitives/SurfaceDeck.tsx";
 import { AppearanceSettings } from "./AppearanceSettings.tsx";
 import { TypographySettings } from "./TypographySettings.tsx";
 import { SettingsGovernedGroup } from "../SettingsGovernedGroup.tsx";
+import { createMountedGuard, reportSettingsWriteError } from "../settings-write-error.ts";
 import { For, Show, createEffect, createSignal, untrack } from "solid-js";
 import {
   diffCollapsedPref,
@@ -98,6 +99,7 @@ type Props = {
 };
 
 export function GeneralSettingsPanel(props: Props) {
+  const isMounted = createMountedGuard();
   const [initialized, setInitialized] = createSignal(false);
   usePresentationParticipant("display-preferences", () => initialized());
   const [fileSummariesError, setFileSummariesError] = createSignal<string | null>(null);
@@ -257,9 +259,15 @@ export function GeneralSettingsPanel(props: Props) {
                   setFileSummariesError(null);
                   void saveFileSummariesEnabled(client, e.currentTarget.checked).catch(
                     (error) => {
-                      setFileSummariesError(
-                        error instanceof Error ? error.message : String(error),
-                      );
+                      const msg = error instanceof Error ? error.message : String(error);
+                      reportSettingsWriteError({
+                        setting: "File summaries",
+                        message: msg,
+                        error,
+                        isVisible: isMounted,
+                        cancelled: props.client !== client,
+                        showInline: setFileSummariesError,
+                      });
                     },
                   );
                 }}

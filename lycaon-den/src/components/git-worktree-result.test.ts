@@ -61,6 +61,31 @@ describe("worktree merge outcomes", () => {
           landed: false,
           base_branch: "main",
           commits: 0,
+          reason: "merge_failed",
+          conflicts: [],
+          git_line: "fatal: unable to write tree",
+        },
+        branch,
+      ).sentence,
+    ).toContain("fatal: unable to write tree");
+    expect(
+      formatWorktreeLandResult(
+        {
+          landed: false,
+          base_branch: "main",
+          commits: 0,
+          reason: "ignored_files_in_the_way",
+          conflicts: [".env"],
+        },
+        branch,
+      ).conflicts,
+    ).toEqual([".env"]);
+    expect(
+      formatWorktreeLandResult(
+        {
+          landed: false,
+          base_branch: "main",
+          commits: 0,
           reason: "base_branch_missing",
           conflicts: [],
         },

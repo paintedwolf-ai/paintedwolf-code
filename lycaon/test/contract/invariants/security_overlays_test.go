@@ -50,12 +50,12 @@ func rules(extra []string) []string { return merge.AddNew(cfg.Rules, nil, extra)
 `,
 	}
 	rule := invariantstest.Rule(t, failclosed.Family, "security-overlays-only-tighten")
-	rule.Exempt = []invariants.Exemption{{Key: reviewed, Reason: "device preferences"}}
+	rule.Exempt = []invariants.Exemption{{Call: "check", Finding: "violation", Key: reviewed, Reason: "device preferences"}}
 	corpus := invariantstest.Fixture(t, tree)
 	invariantstest.Expect(t, invariants.Evaluate(corpus, rule), invariantstest.Passes, 0)
 	unreviewed := invariants.Evaluate(corpus, invariantstest.Bare(rule))
 	invariantstest.Expect(t, unreviewed, invariantstest.Violates, 1)
-	invariantstest.ExpectSite(t, unreviewed.Violations, reader, 7, reviewed)
+	invariantstest.ExpectSite(t, unreviewed.Violations, "lycaon/"+reader, 7, 40, invariants.ID{Call: "check", Finding: "violation", Key: reviewed})
 
 	tree["lycaon/"+reader] = strings.Replace(tree["lycaon/"+reader], "return cfg.Defaults", "return cfg.Defaults + cfg.Limits", 1) + `
 func secondReader() string { return cfg.Defaults }

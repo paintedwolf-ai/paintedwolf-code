@@ -116,7 +116,7 @@ func checkWhenValue(r *invariants.Run, rel string, val *yaml.Node, seen map[*yam
 	switch val.Kind {
 	case yaml.ScalarNode:
 		if reason := forbiddenConditionReason(val.Value, true); reason != "" {
-			r.ReportInput(snib.InputSite{File: rel, Line: val.Line, Key: rel}, "when condition %s (%q)", reason, strings.TrimSpace(val.Value))
+			r.ReportInput(snib.InputSite{File: rel, Line: val.Line, Key: rel}, invariants.ID{Call: "check", Finding: "violation", Key: rel}, "when condition %s (%q)", reason, strings.TrimSpace(val.Value))
 		}
 	case yaml.MappingNode:
 		for i := 0; i+1 < len(val.Content); i += 2 {
@@ -129,7 +129,7 @@ func checkWhenValue(r *invariants.Run, rel string, val *yaml.Node, seen map[*yam
 				}
 				base := factBaseName(k.Value)
 				if alwaysForbiddenRuleFacts[base] || comparisonForbiddenRuleFacts[base] {
-					r.ReportInput(snib.InputSite{File: rel, Line: k.Line, Key: rel}, "structured when tests %q", k.Value)
+					r.ReportInput(snib.InputSite{File: rel, Line: k.Line, Key: rel}, invariants.ID{Call: "check", Finding: "violation", Key: rel}, "structured when tests %q", k.Value)
 				}
 			}
 		}
@@ -153,7 +153,7 @@ func inspectTemplateBranches(r *invariants.Run, rel, text string) {
 		for _, loc := range re.FindAllStringSubmatchIndex(text, -1) {
 			cond := strings.TrimSpace(text[loc[2]:loc[3]])
 			if reason := forbiddenConditionReason(cond, false); reason != "" {
-				r.ReportInput(invariants.TextSite(rel, text, loc[0], rel), "template branch %s (%q)", reason, cond)
+				r.ReportInput(invariants.TextSite(rel, text, loc[0], rel), invariants.ID{Call: "check", Finding: "violation", Key: rel}, "template branch %s (%q)", reason, cond)
 			}
 		}
 	}

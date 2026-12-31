@@ -32,6 +32,9 @@ func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatch
 		}
 	}()
 	rejection := dispatcher.firstRejection()
+	if rejection != nil && evalErrEarlierThan(evalErr, rejection.operation.Invocation().Span.StartByte) {
+		rejection = nil
+	}
 
 	if rejection == nil {
 		var rejection *toolrejection.ToolReject
@@ -203,9 +206,15 @@ func (r *programRun) unstartedStatements(left []commandprogram.UnstartedStatemen
 		return bgprocess.UnstartedStatements{Count: len(left)}
 	}
 	whole := strings.TrimSpace(source[span.StartByte:span.EndByte])
-	first, _, _ := strings.Cut(whole, "\n")
-	if first = runeclamp.ClampBytes(first, maxUnstartedText); first != whole {
-		first += "…"
+	first, _, multiline := strings.Cut(whole, "\n")
+	if multiline {
+		if len(first)+len(runeclamp.Marker) <= maxUnstartedText {
+			first += runeclamp.Marker
+		} else {
+			first = runeclamp.FitBytes(first, maxUnstartedText)
+		}
+	} else {
+		first = runeclamp.FitBytes(first, maxUnstartedText)
 	}
 	return bgprocess.UnstartedStatements{First: first, Count: len(left)}
 }
@@ -384,6 +393,26 @@ func callHasResolvingSecretReference(call *syntax.CallExpr, source string, catal
 					return true
 				}
 			}
+		}
+	}
+	return false
+}
+
+// evalErrEarlierThan reports whether evalErr carries a refusal whose source
+// position strictly precedes startByte, so concurrent pipeline refusals always
+// report the leftmost stage's rejection.
+func evalErrEarlierThan(evalErr error, startByte int) bool {
+	var evaluationRefusal *commandprogram.EvaluationRefusal
+	if errors.As(evalErr, &evaluationRefusal) {
+		return evaluationRefusal.Node.Span.StartByte < startByte
+	}
+	reject := toolrejection.AsToolReject(evalErr)
+	if reject == nil {
+		return false
+	}
+	for _, key := range []string{"source_start_byte", "operation_source_start_byte"} {
+		if pos, ok := reject.Data[key].(int); ok {
+			return pos < startByte
 		}
 	}
 	return false

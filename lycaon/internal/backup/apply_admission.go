@@ -121,18 +121,17 @@ func loadPendingRestore(configDir string) (*pendingRestore, error) {
 		return nil, err
 	}
 
-	applied := append([]string{}, marker.Applied...)
-	appliedSet := make(map[string]struct{}, len(applied))
-	for _, rel := range applied {
+	seenApplied := make(map[string]struct{}, len(marker.Applied))
+	for _, rel := range marker.Applied {
 		if _, installs := pendingSet[rel]; !installs {
 			if _, deletes := deleteSet[rel]; !deletes {
 				return nil, fmt.Errorf("refusing applied path %q — not a pending operation", rel)
 			}
 		}
-		if _, duplicate := appliedSet[rel]; duplicate {
+		if _, duplicate := seenApplied[rel]; duplicate {
 			return nil, fmt.Errorf("refusing duplicate applied path %q", rel)
 		}
-		appliedSet[rel] = struct{}{}
+		seenApplied[rel] = struct{}{}
 	}
 
 	requiredDirs, err := requiredRetainedDirs(marker.RetainedBranchTrees, func(rel string) (string, bool) {
@@ -149,8 +148,32 @@ func loadPendingRestore(configDir string) (*pendingRestore, error) {
 		pendingSet:   pendingSet,
 		stagedFiles:  stagedFiles,
 		requiredDirs: requiredDirs,
-		applied:      applied,
-		appliedSet:   appliedSet,
+		applied:      make([]string, 0, len(marker.Applied)),
+		appliedSet:   make(map[string]struct{}, len(marker.Applied)),
+	}
+	// Re-verify each recorded applied path against the live filesystem before
+	// skipping it on retry, matching loadProgress validation.
+	filesByRel := make(map[string]PendingFile, len(marker.Files))
+	for _, fe := range marker.Files {
+		filesByRel[fe.RelPath] = fe
+	}
+	for _, rel := range marker.Applied {
+		var (
+			valid bool
+			err   error
+		)
+		if fe, installs := filesByRel[rel]; installs {
+			valid, err = restore.verifyInstalledEntry(fe)
+		} else {
+			valid, err = restore.verifyDeletedPath(rel)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if valid {
+			restore.applied = append(restore.applied, rel)
+			restore.appliedSet[rel] = struct{}{}
+		}
 	}
 	if err := restore.loadProgress(); err != nil {
 		return nil, err

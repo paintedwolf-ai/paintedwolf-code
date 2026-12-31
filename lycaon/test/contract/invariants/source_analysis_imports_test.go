@@ -32,7 +32,11 @@ func TestSourceAnalysisDependencyDirection(t *testing.T) {
 			bad := invariantstest.With(files, map[string]string{"lycaon/internal/" + file: seed.code})
 			result := invariants.Evaluate(invariantstest.Fixture(t, bad), check)
 			invariantstest.Expect(t, result, invariantstest.Violates, 1)
-			invariantstest.ExpectSite(t, result.Violations, "internal/"+file, 1, "internal/"+file+":"+seed.reaches)
+			col := result.Violations[0].Column
+			if col <= 0 {
+				t.Fatalf("expected non-zero column for %s:1", file)
+			}
+			invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/"+file, 1, col, invariants.ID{Call: "check", Finding: "violation", Key: "internal/" + file + ":" + seed.reaches})
 		})
 	}
 }

@@ -105,10 +105,10 @@ func StartAnotherWay() {}
 			switch tc.name {
 			case "launch beside the door":
 				const file = "internal/tools/native/command/bypass.go"
-				invariantstest.ExpectSite(t, result.Violations, file, 5, file+":secondDispatch")
+				invariantstest.ExpectSite(t, result.Violations, "lycaon/"+file, 5, 33, invariants.ID{Call: "check", Finding: "violation", Key: file + ":secondDispatch"})
 			case "credit in the command runtime":
 				const file = "internal/tools/native/command/delivery.go"
-				invariantstest.ExpectSite(t, result.Violations, file, 5, file+":deliver")
+				invariantstest.ExpectSite(t, result.Violations, "lycaon/"+file, 5, 43, invariants.ID{Call: "check", Finding: "violation", Key: file + ":deliver"})
 			}
 		})
 	}
@@ -145,7 +145,7 @@ type EvaluationPorts struct {
 		result := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
 		invariantstest.Expect(t, result, tc.want, tc.n)
 		if tc.want == invariantstest.Violates {
-			invariantstest.ExpectSite(t, result.Violations, file, 13, "EvaluationPorts.Root")
+			invariantstest.ExpectSite(t, result.Violations, "lycaon/"+file, 13, 1, invariants.ID{Call: "check", Finding: "violation", Key: "EvaluationPorts.Root"})
 		}
 	}
 }

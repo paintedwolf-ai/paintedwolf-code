@@ -36,6 +36,7 @@ components:
           description: Optional coordinator model override for this session
     UpdateSessionRequest:
       x-go-generate: true
+      x-export-bounds: true
       type: object
       minProperties: 1
       maxProperties: 1

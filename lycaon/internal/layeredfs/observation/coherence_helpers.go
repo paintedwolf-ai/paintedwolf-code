@@ -220,6 +220,17 @@ func rootGenLocked(t *Tracker, rootID string) uint64 {
 	return t.store.sourceGen
 }
 
+func watchEpochLocked(t *Tracker, rootID string) WatchEpoch {
+	if t == nil || t.watchEpoch == nil {
+		return WatchEpoch{}
+	}
+	trunkPath := ""
+	if spec, ok := t.rootsByID[rootID]; ok {
+		trunkPath = spec.TrunkPath
+	}
+	return t.watchEpoch(rootID, trunkPath)
+}
+
 func normalizeQPath(qp layeredfs.QualifiedPath) layeredfs.QualifiedPath {
 	rel := filepath.ToSlash(qp.Rel)
 	rel = strings.TrimPrefix(rel, "/")

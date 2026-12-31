@@ -32,11 +32,14 @@ func (u *unit) args(i int) []int {
 }
 
 func (d *document) slots(i int) {
-	if d.unit.file.Lang == "python" {
-		d.pythonWrite(i)
+	switch d.unit.file.Lang {
+	case "python":
+		pythonWrite(d, i)
+	case "go":
+		goLocals(d, i)
 	}
 	n := d.unit.nodes[i]
-	enclosing := d.enclosing[i]
+	enclosing := d.owner[i]
 	if b, ok := d.definitions[i]; ok && b.kind == "function" {
 		if params := d.unit.params(i); len(params) != 0 {
 			for position, p := range params {
@@ -47,8 +50,8 @@ func (d *document) slots(i int) {
 						name = d.unit.name(d.unit.paramName(p))
 					}
 				}
-				if name != "" {
-					d.mask(p, name)
+				if name != "" && d.unit.file.Lang != "go" {
+					d.links.mask(d.scope[p], p, name)
 				}
 				d.analysis.emit("parameters", d.ids[p], d.ids[i], int64(position), nullable(name))
 			}
@@ -78,27 +81,27 @@ func (d *document) slots(i int) {
 	// A jsonnet local without parameters binds a value.
 	if d.unit.file.Lang == "jsonnet" && n.Kind == "bind" && d.unit.field(i, "function") < 0 {
 		if j := d.unit.first[i]; j > 0 && d.unit.nodes[j].Kind == "id" {
-			d.mask(j, d.unit.name(j))
+			d.links.mask(d.scope[j], j, d.unit.name(j))
 		}
 	}
 	if d.unit.file.Lang == "lua" && n.Kind == "variable_list" {
 		for j := d.unit.first[i]; j > 0; j = d.unit.next[j] {
 			if isName(d.unit.nodes[j].Kind) {
-				d.mask(j, d.unit.name(j))
+				d.links.mask(d.scope[j], j, d.unit.name(j))
 			}
 		}
 	}
-	if assignment(n.Kind) {
+	if d.unit.file.Lang != "go" && assignment(n.Kind) && !webRequires(d.unit, i) {
 		j := d.unit.field(i, "left", "name", "pattern")
 		if j < 0 {
 			return
 		}
 		if isName(d.unit.nodes[j].Kind) {
-			d.mask(j, d.unit.name(j))
+			d.links.mask(d.scope[j], j, d.unit.name(j))
 		} else if has("expression_list pattern_list tuple_pattern", d.unit.nodes[j].Kind) {
 			for c := d.unit.first[j]; c > 0; c = d.unit.next[c] {
 				if isName(d.unit.nodes[c].Kind) {
-					d.mask(c, d.unit.name(c))
+					d.links.mask(d.scope[c], c, d.unit.name(c))
 				}
 			}
 		}
@@ -114,23 +117,60 @@ func (d *document) returnValue(enclosing, value, slot int, implicit bool) {
 	d.analysis.emit("returns", d.ids[value], d.ids[enclosing], d.ids[value], int64(slot), bit(implicit))
 }
 
-func (d *document) connect(i int, b binding, args []int) {
-	r := d.analysis
-	params := b.doc.parameters[b.index]
-	invalidMapping := len(args) != len(params)
-	for pos, j := range args {
-		var param any
-		if len(args) == len(params) && !has("keyword_argument splat_argument list_splat dictionary_splat", d.unit.nodes[j].Kind) {
-			param = b.doc.ids[params[pos]]
-			r.emit("edges", d.ids[j], param, relation.EdgeArgument, "proven", d.ids[i])
-		} else {
-			invalidMapping = true
-		}
-		r.emit("arguments", d.ids[i], int64(pos), d.ids[j], param)
+// variadicOrSeparatorParam reports whether parameter p can capture multiple
+// arguments, redirects following arguments by keyword, or acts as a parameter
+// separator so positional mapping cannot continue past it.
+func variadicOrSeparatorParam(u *unit, p int) bool {
+	if has("list_splat_pattern dictionary_splat_pattern keyword_separator positional_separator "+
+		"variadic_parameter_declaration variadic_parameter rest_pattern rest_parameter "+
+		"splat_parameter hash_splat_parameter spread_parameter vararg_expression dots", u.nodes[p].Kind) {
+		return true
 	}
-	if invalidMapping {
+	for c := u.first[p]; c != 0; c = u.next[c] {
+		if has("rest_pattern list_splat_pattern dictionary_splat_pattern variadic_parameter", u.nodes[c].Kind) {
+			return true
+		}
+	}
+	return false
+}
+
+// mappedArgs checks the same signature for a local declaration and one
+// whose file lies outside a prefix. Only the former has parameter nodes.
+func (d *document) mappedArgs(i int, dec decl, args []int) (int, bool) {
+	shape := dec.params
+	if dec.kind != "function" {
+		shape = paramShape{}
+	}
+	fixed := shape.count
+	if shape.special != 0 {
+		fixed = shape.special - 1
+	} else if len(args) != shape.count {
+		fixed = 0
+	}
+	for pos, j := range args[:min(fixed, len(args))] {
+		if has("keyword_argument splat_argument list_splat dictionary_splat", d.unit.nodes[j].Kind) {
+			fixed = pos
+			break
+		}
+	}
+	complete := shape.special == 0 && len(args) == shape.count && fixed == len(args)
+	if !complete {
 		d.gap(i, "arguments", "argument_mapping")
 		d.gap(i, "edges", "argument_mapping")
+	}
+	return fixed, complete
+}
+
+func (d *document) connect(i int, b binding, args []int, fixed int, complete bool) {
+	r := d.analysis
+	params := b.doc.parameters[b.index]
+	for pos, j := range args {
+		var param any
+		if pos < fixed {
+			param = b.doc.ids[params[pos]]
+			r.emit("edges", d.ids[j], param, relation.EdgeArgument, "proven", d.ids[i])
+		}
+		r.emit("arguments", d.ids[i], int64(pos), d.ids[j], param)
 	}
 	if !r.request["edges"] {
 		return
@@ -139,7 +179,7 @@ func (d *document) connect(i int, b binding, args []int) {
 		if !d.flowAdmit(i) {
 			return
 		}
-		if !invalidMapping && d.incompatibleCase(b, args, ret) {
+		if complete && d.incompatibleCase(b, args, ret) {
 			continue
 		}
 		r.emit("edges", b.doc.ids[ret], d.ids[i], relation.EdgeResult, "possible", d.ids[i])
@@ -152,9 +192,9 @@ func (pass *flowPass) flow(i int) {
 	if n.Parent < 0 {
 		return
 	}
-	if n.Kind == "defer_statement" && d.enclosing[i] != 0 {
+	if n.Kind == "defer_statement" && d.owner[i] != 0 {
 		for j := d.unit.first[i]; j != 0; j = d.unit.next[j] {
-			d.edge(j, d.enclosing[i], relation.EdgeEffect, "possible")
+			d.edge(j, d.owner[i], relation.EdgeEffect, "possible")
 		}
 		d.gap(i, "edges", "deferred_effect")
 	}

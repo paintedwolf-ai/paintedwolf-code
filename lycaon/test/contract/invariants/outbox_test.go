@@ -186,9 +186,9 @@ func TestOutboxScanResolvesCallsByType(t *testing.T) {
 	invariantstest.Expect(t, res, invariantstest.Violates, 3)
 	const file = "internal/store/store.go"
 	invariantstest.ExpectSites(t, res.Violations, []invariants.Finding{
-		{File: file, Line: 33, Key: file + ":auditWidget"},
-		{File: file, Line: 55, Key: file + ":RenameWidget"},
-		{File: file, Line: 65, Key: file + ":MarkSeen"},
+		{Call: "check", Name: "violation", File: "lycaon/" + file, Line: 33, Column: 1, Key: file + ":auditWidget"},
+		{Call: "check", Name: "violation", File: "lycaon/" + file, Line: 55, Column: 1, Key: file + ":RenameWidget"},
+		{Call: "check", Name: "violation", File: "lycaon/" + file, Line: 65, Column: 1, Key: file + ":MarkSeen"},
 	})
 	invariantstest.Expect(t, invariants.Evaluate(corpus, invariantstest.Rule(t, outbox.Family, "enqueues-take-a-mutation-transaction")), invariantstest.Passes, 0)
 }
@@ -268,7 +268,11 @@ func (*Second) SetEventOutbox() {}`, "", "s.child.SetEventOutbox()"},
 				corpus.Close()
 				invariantstest.Expect(t, res, want, 1)
 				if want == invariantstest.Violates {
-					invariantstest.ExpectSite(t, res.Violations, store, tc.line, tc.key)
+					col := res.Violations[0].Column
+					if col <= 0 {
+						t.Fatalf("expected non-zero column for %s:%d", store, tc.line)
+					}
+					invariantstest.ExpectSite(t, res.Violations, "lycaon/"+store, tc.line, col, invariants.ID{Call: "check", Finding: "violation", Key: tc.key})
 				}
 			}
 		})
@@ -325,7 +329,7 @@ func save(q *db.Queries) {
 				corpus.Close()
 				invariantstest.Expect(t, res, want, 1)
 				if want == invariantstest.Violates {
-					invariantstest.ExpectSite(t, res.Violations, store, 7, store+":save")
+					invariantstest.ExpectSite(t, res.Violations, "lycaon/"+store, 7, 1, invariants.ID{Call: "check", Finding: "violation", Key: store + ":save"})
 				}
 			}
 		})
@@ -365,5 +369,5 @@ func EnqueueWithTx(q *db.Queries) {
 	res := invariants.Evaluate(corpus, rule)
 	corpus.Close()
 	invariantstest.Expect(t, res, invariantstest.Violates, 1)
-	invariantstest.ExpectSite(t, res.Violations, "internal/worker/store.go", 12, "internal/worker/store.go:EnqueueWithTx")
+	invariantstest.ExpectSite(t, res.Violations, "lycaon/internal/worker/store.go", 12, 1, invariants.ID{Call: "check", Finding: "violation", Key: "internal/worker/store.go:EnqueueWithTx"})
 }

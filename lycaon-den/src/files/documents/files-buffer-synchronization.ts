@@ -78,10 +78,21 @@ export function bindFilesBufferSynchronization(options: BufferSynchronization): 
     },
     onDirtyDiskChange: (buf) => {
       if (!isCurrent()) return;
+      const originDocumentId = buf.documentId;
+      const originPayloadGeneration = buf.payloadGeneration;
       flushFilesDraftSyncFor(projectId(), buf.key);
       void observeEditorDocument(projectId(), buf).then((document) => {
         if (!isCurrent()) return;
         if (!document?.diverged) return;
+        const current = projectFilesState(projectId()).byKey[buf.key];
+        if (
+          !current ||
+          !current.dirty ||
+          current.documentId !== originDocumentId ||
+          current.payloadGeneration !== originPayloadGeneration
+        ) {
+          return;
+        }
         if (state().activeKey !== buf.key) {
           setFilesActiveBuffer(projectId(), buf.key, "presentation");
         }

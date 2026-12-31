@@ -116,7 +116,7 @@ func TestMultiRoundWorkerContextAcrossCompactionFitAndBriefReplacement(t *testin
 	e.engine.BeginPromptTurn(workerSess.ID)
 	_, err = e.engine.BuildCompletionMessages(t.Context(), workerSess, []api.Message{{ID: "u1", Role: api.MessageRoleUser, Content: "survey"}}, nil)
 	testutil.FailErr(t, "build r1 initial", err)
-	testutil.FailErr(t, "commit r1 page", e.engine.CommitTurnContext(t.Context(), workerSess.ID, "resp-1"))
+	testutil.FailErr(t, "commit r1 page", e.engine.CommitTurnContext(t.Context(), workerSess.ID, "resp-1", nil))
 
 	// Build long transcript with paired tool call/result, compact it, and apply extreme fit (maxTokens=1).
 	rawHistory := []api.Message{

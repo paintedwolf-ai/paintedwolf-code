@@ -1,7 +1,9 @@
 /** Rebuild attachments from restored metadata. */
 
 import type { MessageContentPart, Project } from "../../../api/types.ts";
+import { MESSAGE_ORIGIN } from "../../../api/vocab.generated.ts";
 import type { ComposerPendingAttachment } from "../../composer/composer-attachments.ts";
+import { referenceBasename } from "../../composer/path-file-ref.ts";
 import {
   projectUserMessageParts,
   type TranscriptAttachmentChip,
@@ -30,14 +32,14 @@ function chipToPending(
   const { projectId, roots } = args;
   switch (chip.kind) {
     case "path-file": {
-      const path = chip.path?.trim();
+      const path = chip.path;
       if (!path) return null;
       const rootId = chipRootId(chip, roots);
       if (!rootId) return null;
       return {
         id: newId(),
         kind: "path-file",
-        name: chip.label,
+        name: referenceBasename(path),
         projectId,
         rootId,
         path,
@@ -48,7 +50,7 @@ function chipToPending(
       };
     }
     case "path-folder": {
-      const path = chip.path?.trim();
+      const path = chip.path;
       if (!path) return null;
       const rootId = chipRootId(chip, roots);
       if (!rootId) return null;
@@ -64,10 +66,10 @@ function chipToPending(
     }
     case "external-file":
     case "external-folder": {
-      const path = chip.path?.trim();
+      const path = chip.path;
       if (!path) return null;
       return chip.kind === "external-folder" ? { id: newId(), kind: "external-folder", name: chip.label, projectId, path }
-        : { id: newId(), kind: "external-file", name: chip.label, projectId, path, mediaType: chip.mime, startLine: chip.startLine, endLine: chip.endLine };
+        : { id: newId(), kind: "external-file", name: referenceBasename(path, true), projectId, path, mediaType: chip.mime, startLine: chip.startLine, endLine: chip.endLine };
     }
     case "search-hit": {
       const sourceRef = chip.sourceRef?.trim();
@@ -114,35 +116,57 @@ function chipToPending(
   }
 }
 
-/** Convert restored metadata into pending attachments. */
-export function pendingAttachmentsFromRestore(args: {
+type RestoredAttachmentsResult = {
+  pending: ComposerPendingAttachment[];
+  /** Number of attachment chips on the rewound ask that could not be rebuilt. */
+  droppedCount: number;
+};
+
+/** Convert restored metadata into pending attachments and report dropped items. */
+export function restorePendingAttachments(args: {
   projectId: string;
   sessionId: string;
   project: Project | undefined;
   contentParts?: readonly MessageContentPart[] | null;
   artifactIds?: readonly string[] | null;
-}): ComposerPendingAttachment[] {
+}): RestoredAttachmentsResult {
   const projectId = args.projectId.trim();
   const sessionId = args.sessionId.trim();
-  if (!projectId || !sessionId) return [];
+  const { chips } = projectUserMessageParts("", args.contentParts);
+  const expectedPartChips = (args.contentParts ?? []).filter(
+    (part) =>
+      part.origin === MESSAGE_ORIGIN.ATTACHMENT ||
+      part.origin === MESSAGE_ORIGIN.RETRIEVAL,
+  ).length;
+  const omittedAtProjection = Math.max(0, expectedPartChips - chips.length);
+  const artifactIds = (args.artifactIds ?? [])
+    .map((id) => id.trim())
+    .filter(Boolean);
+  if (!projectId || !sessionId) {
+    return {
+      pending: [],
+      droppedCount: Math.max(chips.length, expectedPartChips) + artifactIds.length,
+    };
+  }
   const roots = args.project?.roots ?? [];
   const out: ComposerPendingAttachment[] = [];
 
-  const { chips } = projectUserMessageParts("", args.contentParts);
   const sourcedArtifacts = new Set<string>();
   const sources: ComposerPendingAttachment[] = [];
+  let droppedCount = omittedAtProjection;
   for (const chip of chips) {
     const pending = chipToPending(chip, { projectId, roots });
     if (pending) {
       sources.push(pending);
       if (chip.artifactId) sourcedArtifacts.add(chip.artifactId);
+    } else {
+      droppedCount += 1;
     }
   }
-  for (const id of args.artifactIds ?? []) {
-    const artifactId = id.trim();
-    if (!artifactId || sourcedArtifacts.has(artifactId)) continue;
+  for (const artifactId of artifactIds) {
+    if (sourcedArtifacts.has(artifactId)) continue;
     out.push({ id: newId(), kind: "artifact", name: "Image", projectId, artifactId });
   }
   out.push(...sources);
-  return out;
+  return { pending: out, droppedCount };
 }

@@ -29,6 +29,25 @@ type Databases struct {
 	// CopyState optionally shares invocation copy-refusal and untrusted state
 	// with the host caller; when nil, workspaceSession creates a fresh one.
 	CopyState *shell.CopyState
+	// OperationID binds durable request commits across connections of this
+	// Python invocation.
+	OperationID string
+	// RecordRequests makes record relations writable for this run. Nil leaves
+	// them read-only.
+	RecordRequests *shell.RecordRequestHost
+	ToolCallID     string
+}
+
+func (d Databases) isRecordsPublicPath(public string) bool {
+	if len(public) < 2 || (public[0] != '$' && public[0] != '@') {
+		return false
+	}
+	prefix := d.Namespace + "/"
+	if !strings.HasPrefix(public[1:], prefix) {
+		return false
+	}
+	name := public[len(prefix)+1:]
+	return workspace.Name(workspace.RecordsName).Matches(name)
 }
 
 // protectedOperations are the ordinary file operations the guest reports on a
@@ -91,7 +110,8 @@ type guestBroker struct {
 }
 
 func (b guestBroker) Open(ctx context.Context, public string, readonly bool) (*shell.Lease, error) {
-	if !readonly {
+	allowWritableRecords := !readonly && b.access.RecordRequests.AdmitsWrites() && b.access.isRecordsPublicPath(public)
+	if !readonly && !allowWritableRecords {
 		return nil, errWorkspace
 	}
 	if err := b.access.Validate(ctx); err != nil {
@@ -101,5 +121,5 @@ func (b guestBroker) Open(ctx context.Context, public string, readonly bool) (*s
 	if err != nil {
 		return nil, err
 	}
-	return b.Broker.Open(ctx, operand, true)
+	return b.Broker.Open(ctx, operand, !allowWritableRecords)
 }

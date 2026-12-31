@@ -1,6 +1,7 @@
 import { createSignal, type Accessor } from "solid-js";
 import type { LycaonClient } from "../../../api/client.ts";
 import type { ExtensionsWriteTarget } from "../../../api/http-capabilities/extensions.ts";
+import { createMountedGuard, reportSettingsWriteError } from "../settings-write-error.ts";
 import type {
   ExtensionPackSummary,
   ExtensionPackUpdateStatus,
@@ -52,6 +53,7 @@ export function createExtensionActions(options: ExtensionActionsOptions) {
     noticeFromCaught(err, APP_SCOPE, { title: fallback, message: fallback });
   const copyNotice = (message: string) =>
     noticeFromInput({ title: message, message }, APP_SCOPE);
+  const isMounted = createMountedGuard();
   // Committed writes invalidate older reloads.
   const runAction = async (
     fn: () => Promise<{ view: ExtensionsCatalogView } | void>,
@@ -67,9 +69,16 @@ export function createExtensionActions(options: ExtensionActionsOptions) {
       }
       setDetailRevision((n) => n + 1);
     } catch (err) {
-      setActionError(catchNotice(err, C.actionError));
+      const notice = catchNotice(err, C.actionError);
+      reportSettingsWriteError({
+        setting: "Extension",
+        message: notice.message,
+        error: err,
+        isVisible: isMounted,
+        showInline: () => setActionError(notice),
+      });
     } finally {
-      setBusy(false);
+      if (isMounted()) setBusy(false);
     }
   };
 

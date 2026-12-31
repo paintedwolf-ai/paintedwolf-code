@@ -22,7 +22,9 @@ var phaseGraph = []invariants.Invariant{{
 				r.Must(err)
 			}
 			site := set.site(r, key)
-			assertManifestReachability(func(format string, args ...any) { r.ReportInput(site, key+": "+format, args...) }, m)
+			assertManifestReachability(func(format string, args ...any) {
+				r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, key+": "+format, args...)
+			}, m)
 		}
 	},
 }}

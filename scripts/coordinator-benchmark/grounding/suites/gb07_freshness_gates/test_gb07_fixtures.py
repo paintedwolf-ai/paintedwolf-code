@@ -512,6 +512,16 @@ class TestGB07CatalogAndFixtures(unittest.TestCase):
             self.assertEqual(hit_del_snap["snapshot_id"], "snap-3")
             conn.close()
 
+    def test_selection_rejects_duplicates_and_normalizes_empty_families_once(self) -> None:
+        with self.assertRaises(ValueError):
+            select_gb07_runs(families=("G01", "G01"))
+        with self.assertRaises(ValueError):
+            select_gb07_runs(wordings=("W1", "W1"))
+        args = parse_and_validate_args(
+            ["--product-root", "/tmp", "--out-dir", "/tmp/gb07-out", "--dry-run", "--families", ""]
+        )
+        self.assertIn("G04", args.parsed_families)
+
 
 if __name__ == "__main__":
     unittest.main()

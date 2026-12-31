@@ -142,7 +142,7 @@ func TestRejectClearedWorker(t *testing.T) {
 					t.Fatal("worker not placed with project")
 				}
 				if scenario == "offline after rejection" {
-					testutil.FailErr(t, "persist rejection", f.promotions.SetMergeStatus(ctx, task.ID, api.WorkerMergeStatusRejected))
+					testutil.FailErr(t, "persist rejection", f.promotions.SetMergeStatuses(ctx, []MergeStatusUpdate{{JobID: task.ID, Status: api.WorkerMergeStatusRejected}}))
 				}
 				volume.Eject(t)
 			}
@@ -299,7 +299,7 @@ func TestCheckpointLeaseBlocksRebuildOfAbsentFolder(t *testing.T) {
 	testbaseline.StageCopyEviction(t, f.manager, task.WorkspaceRoot)
 	testutil.FailErr(t, "evict result", f.queue.Branches.EvictBranch(ctx, task.WorkspaceRoot))
 	svc := newMergeServiceForFixture(t, f)
-	lease, err := svc.holdBranch(ctx, task)
+	lease, err := svc.holdBranch(ctx, ChatResults{}, task)
 	testutil.FailErr(t, "hold checkpoint", err)
 	defer lease.Release()
 	if _, err := os.Lstat(task.WorkspaceRoot); !os.IsNotExist(err) {

@@ -304,7 +304,7 @@ func FormatWorkerDigest(agentType, worker, status, summary string, proof WorkerC
 		fmt.Fprintf(&b, "- Remaining risk: %s\n", strings.Join(items, "; "))
 	}
 	if next := strings.TrimSpace(report.SuggestedNextTask); next != "" {
-		next = runeclamp.ClampBytes(next, maxSuggestedNextBytes)
+		next = runeclamp.FitBytes(next, maxSuggestedNextBytes)
 		fmt.Fprintf(&b, "- Suggested next: %s\n", next)
 	}
 	if proof.WorkspaceDirty {
@@ -345,7 +345,7 @@ func FormatWorkerDigest(agentType, worker, status, summary string, proof WorkerC
 	}
 	summary = strings.TrimSpace(summary)
 	if summary != "" {
-		summary = runeclamp.ClampBytes(summary, maxSummaryExcerptBytes)
+		summary = runeclamp.FitBytes(summary, maxSummaryExcerptBytes)
 		fmt.Fprintf(&b, "- Summary excerpt: %s\n", summary)
 	}
 	return strings.TrimSpace(b.String())

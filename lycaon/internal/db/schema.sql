@@ -2203,6 +2203,13 @@ CREATE TABLE IF NOT EXISTS invocation_program_outputs (
     inline_digest TEXT NOT NULL DEFAULT '' CHECK (length(inline_digest) IN (0,64)),
     inline_body BLOB CHECK (inline_body IS NULL OR (stream='arguments' AND length(inline_body)<=16384 AND blob_json='{}' AND length(inline_digest)=64)),
     blob_id TEXT CHECK (blob_id IS NULL OR blob_id <> ''),
+    state TEXT NOT NULL DEFAULT 'present' CHECK (state IN (
+        -- values:internal/outputspace.State
+        'present', 'released', 'releasing'
+    )),
+    -- What the text and its published copy take on disk.
+    retained_bytes INTEGER NOT NULL DEFAULT 0 CHECK (retained_bytes >= 0),
+    CHECK (state <> 'released' OR retained_bytes = 0),
     FOREIGN KEY (program_id, execution_id) REFERENCES invocation_program_executions(program_id, id) ON DELETE CASCADE
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_invocation_program_outputs_program ON invocation_program_outputs(program_id, id);
@@ -2381,7 +2388,7 @@ CREATE INDEX IF NOT EXISTS idx_worker_jobs_workflow ON worker_jobs(workflow_run_
 CREATE INDEX IF NOT EXISTS idx_worker_jobs_child_session_created
     ON worker_jobs(child_session_id, created_at DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_worker_jobs_source_tool_call
-    ON worker_jobs(parent_session_id, source_tool_call_id)
+    ON worker_jobs(parent_session_id, source_tool_call_id, source_args_digest)
     WHERE parent_session_id IS NOT NULL AND source_tool_call_id != '';
 CREATE INDEX IF NOT EXISTS idx_worker_jobs_claim
     ON worker_jobs(status, execution_target, project_id, created_at);
@@ -2776,7 +2783,8 @@ CREATE TABLE IF NOT EXISTS scan_run_facts (
     source_admission_mode TEXT NOT NULL DEFAULT '',
     coverage_status TEXT NOT NULL DEFAULT '',
     failure_code TEXT NOT NULL DEFAULT '',
-    finding_set_id TEXT NOT NULL DEFAULT ''
+    finding_set_id TEXT NOT NULL DEFAULT '',
+    worker_source_json TEXT NOT NULL DEFAULT '' CHECK (worker_source_json = '' OR json_type(worker_source_json) = 'object')
 ) STRICT, WITHOUT ROWID;
 
 CREATE INDEX IF NOT EXISTS idx_scan_run_facts_assessment
@@ -3061,13 +3069,16 @@ CREATE TABLE IF NOT EXISTS approval_operations (
     authority_body TEXT NOT NULL DEFAULT '' CHECK ((authority_format = '') = (authority_body = '') AND (authority_body = '' OR json_valid(authority_body)))
 ) STRICT;
 
--- Resolved checkpoint metadata awaiting its tool row.
+-- A person's decisions about a call that the model has not been given. The
+-- first goes with the call's result; a later one gets its own message.
 CREATE TABLE IF NOT EXISTS checkpoint_decision_stamps (
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    checkpoint_id TEXT NOT NULL,
     tool_call_id TEXT NOT NULL,
-    decision_json TEXT NOT NULL CHECK (decision_json = '' OR json_valid(decision_json)),
+    decision_json TEXT NOT NULL CHECK (json_valid(decision_json)),
+    after_result INTEGER NOT NULL CHECK (after_result IN (0, 1)),
     created_at TEXT NOT NULL,
-    PRIMARY KEY (session_id, tool_call_id)
+    PRIMARY KEY (session_id, checkpoint_id)
 ) STRICT, WITHOUT ROWID;
 
 CREATE INDEX IF NOT EXISTS idx_approval_operations_status
@@ -3459,6 +3470,9 @@ CREATE INDEX IF NOT EXISTS idx_evidence_records_session_path ON evidence_records
 CREATE INDEX IF NOT EXISTS idx_evidence_records_live ON evidence_records(session_id) WHERE superseded_by IS NULL;
 CREATE INDEX IF NOT EXISTS idx_evidence_records_content_blob
     ON evidence_records(project_id, content_blob_sha256) WHERE content_blob_sha256 != '';
+CREATE INDEX IF NOT EXISTS idx_evidence_records_custody_seq
+    ON evidence_records(session_id, CAST(json_extract(line_ranges, '$.custody_seq') AS INTEGER))
+    WHERE json_extract(line_ranges, '$.custody_seq') IS NOT NULL;
 
 CREATE TRIGGER IF NOT EXISTS evidence_records_project_session_insert
 BEFORE INSERT ON evidence_records
@@ -5729,6 +5743,9 @@ CREATE TABLE workers (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     results_ahead INTEGER NOT NULL DEFAULT 8 CHECK (results_ahead >= 0),
+    -- Whether its assignment holds text copied from saved rows, or from text
+    -- this app did not author.
+    text_copied INTEGER NOT NULL DEFAULT 0 CHECK (text_copied IN (0, 1)),
     UNIQUE (session_id, name),
     CHECK ((closed_at IS NULL) = (closed_reason = '')),
     CHECK ((leg_id IS NULL) OR (delegation_id IS NOT NULL)),
@@ -5937,6 +5954,22 @@ CREATE TABLE worker_round_openings (
 
 CREATE INDEX idx_worker_round_openings_message ON worker_round_openings(worker_id, seq, round);
 
+-- A message that could not be shown whole to its recipient session.
+CREATE TABLE worker_message_blocks (
+    worker_id TEXT NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
+    seq INTEGER NOT NULL CHECK (seq > 0),
+    reader_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    reason TEXT NOT NULL CHECK (reason IN (
+        -- values:internal/workerrecords.BlockReason
+        'screened'
+    )),
+    at TEXT NOT NULL CHECK (at != ''),
+    PRIMARY KEY (worker_id, seq, reader_session_id),
+    FOREIGN KEY (worker_id, seq) REFERENCES worker_messages(worker_id, seq) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX idx_worker_message_blocks_reader ON worker_message_blocks(reader_session_id, worker_id, seq);
+
 -- Every stop asked for a job that had not ended. A second stop is another row;
 -- one that repeats keeps its id and its first row.
 CREATE TABLE worker_stops (
@@ -6039,7 +6072,7 @@ SELECT
                       -- codegen:WorkerMergeStatus.refused:end
                   ))
               ))
-              OR (r.checkpoint_id = '' AND json_extract(rj.scope_json, '$.mode') = 'write' AND (
+              OR (COALESCE(r.checkpoint_id, '') = '' AND json_extract(rj.scope_json, '$.mode') = 'write' AND (
                   (COALESCE(d.change_state, '') = 'shelved' AND COALESCE(rj.merge_status, '') NOT IN ('',
                       -- codegen:WorkerMergeStatus=aborted:start
                       'aborted'
@@ -6308,7 +6341,7 @@ CREATE TABLE invocation_program_publications (
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     state TEXT NOT NULL DEFAULT 'preparing' CHECK (state IN (
         -- codegen:ProgramPublicationState:start
-        'preparing', 'staged', 'committed'
+        'preparing', 'staged', 'committed', 'abandoned'
         -- codegen:ProgramPublicationState:end
     )),
     intent_json TEXT NOT NULL DEFAULT '',
@@ -6317,10 +6350,16 @@ CREATE TABLE invocation_program_publications (
     chat_session_id TEXT NOT NULL DEFAULT '',
     shared_custody_start INTEGER NOT NULL DEFAULT 0 CHECK (shared_custody_start >= 0),
     materialized INTEGER NOT NULL DEFAULT 0 CHECK (materialized IN (0,1)),
+    damaged_error TEXT NOT NULL DEFAULT '',
     CHECK ((chat_session_id = '') = (shared_custody_start = 0)),
     CHECK (state = 'staged' OR (primary_custody_start = 0 AND shared_custody_start = 0)),
     CHECK (materialized = 0 OR state = 'committed'),
-    CHECK ((state = 'preparing' AND intent_json = '' AND intent_digest = '') OR
+    CHECK (damaged_error = '' OR (state = 'committed' AND materialized = 0)),
+    CHECK ((state IN (
+        -- codegen:ProgramPublicationState.unwritten:start
+        'preparing', 'abandoned'
+        -- codegen:ProgramPublicationState.unwritten:end
+    ) AND intent_json = '' AND intent_digest = '') OR
            (state = 'staged' AND json_valid(intent_json) AND length(CAST(intent_json AS BLOB)) <= 1048576 AND length(intent_digest) = 64) OR
            (state = 'committed' AND intent_json = '' AND length(intent_digest) = 64))
 ) STRICT;
@@ -6331,7 +6370,7 @@ CREATE INDEX idx_program_publications_pending
         -- codegen:ProgramPublicationState.written:start
         'staged', 'committed'
         -- codegen:ProgramPublicationState.written:end
-    ) AND materialized = 0;
+    ) AND materialized = 0 AND damaged_error = '';
 
 CREATE INDEX idx_program_publications_primary_custody
     ON invocation_program_publications(session_id, primary_custody_start)
@@ -6343,6 +6382,41 @@ CREATE INDEX idx_program_publications_shared_custody
 
 CREATE INDEX idx_program_publications_session
     ON invocation_program_publications(session_id);
+
+CREATE TABLE invocation_program_publication_pages (
+    program_id TEXT NOT NULL REFERENCES invocation_program_publications(program_id) ON DELETE CASCADE,
+    page_index INTEGER NOT NULL CHECK (page_index >= 0),
+    page_json TEXT NOT NULL CHECK (json_valid(page_json) AND length(CAST(page_json AS BLOB)) <= 1048576),
+    PRIMARY KEY (program_id, page_index)
+) WITHOUT ROWID, STRICT;
+
+CREATE TABLE invocation_program_publication_fallbacks (
+    write_id TEXT NOT NULL CHECK (write_id <> ''),
+    program_id TEXT REFERENCES invocation_program_publications(program_id) ON DELETE CASCADE,
+    portion_index INTEGER NOT NULL CHECK (portion_index >= 0),
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    chat_session_id TEXT NOT NULL,
+    fallback_json TEXT NOT NULL CHECK (json_valid(fallback_json) AND length(CAST(fallback_json AS BLOB)) <= 1048576),
+    fallback_digest TEXT NOT NULL CHECK (length(fallback_digest) = 64),
+    CHECK (program_id IS NULL OR program_id = write_id),
+    PRIMARY KEY (write_id, portion_index)
+) WITHOUT ROWID, STRICT;
+
+CREATE INDEX idx_program_publication_fallbacks_session
+    ON invocation_program_publication_fallbacks(session_id);
+
+CREATE INDEX idx_program_publication_fallbacks_chat
+    ON invocation_program_publication_fallbacks(chat_session_id);
+CREATE INDEX idx_program_publication_fallbacks_program
+    ON invocation_program_publication_fallbacks(program_id);
+
+CREATE TRIGGER invocation_program_publications_no_abandon_with_fallback
+BEFORE UPDATE OF state ON invocation_program_publications
+WHEN NEW.state = 'abandoned'
+  AND EXISTS (SELECT 1 FROM invocation_program_publication_fallbacks f WHERE f.program_id = NEW.program_id)
+BEGIN
+    SELECT RAISE(ABORT, 'program publication with fallback cannot be abandoned');
+END;
 
 CREATE TABLE watch_registrations (
     watch_id TEXT PRIMARY KEY,
@@ -7004,3 +7078,172 @@ FROM (
     LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
     LEFT JOIN landed_changes l ON l.id = d.landed_change_id AND l.worker_job_id = j.id
 ) facts;
+
+-- Unified durable event store across all sessions. Internal global_seq is the
+-- single stable private occurrence identity used by delivery; it never leaves
+-- the host. An event lives as long as a session that may read it.
+CREATE TABLE IF NOT EXISTS event_log_state (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    epoch TEXT NOT NULL CHECK (epoch != ''),
+    updated_at TEXT NOT NULL
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS event_log (
+    global_seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    epoch TEXT NOT NULL CHECK (epoch != ''),
+    kind TEXT NOT NULL CHECK (kind != ''),
+    task_id TEXT,
+    requirement_id TEXT,
+    round INTEGER NOT NULL DEFAULT 0 CHECK (round >= 0),
+    source_record_id TEXT NOT NULL DEFAULT '',
+    task_outcome TEXT,
+    requirement_state TEXT,
+    created_at TEXT NOT NULL
+) STRICT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_event_log_idempotency
+    ON event_log(epoch, kind, COALESCE(task_id, ''), round, source_record_id);
+CREATE INDEX IF NOT EXISTS idx_event_log_epoch_kind
+    ON event_log(epoch, kind, global_seq);
+CREATE INDEX IF NOT EXISTS idx_event_log_task
+    ON event_log(task_id) WHERE task_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_event_log_requirement
+    ON event_log(requirement_id) WHERE requirement_id IS NOT NULL;
+
+-- Authoritative session audience recorded once per event at AppendEventTx.
+CREATE TABLE IF NOT EXISTS event_log_audience (
+    global_seq INTEGER NOT NULL REFERENCES event_log(global_seq) ON DELETE CASCADE,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    PRIMARY KEY (global_seq, session_id)
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS idx_event_log_audience_session
+    ON event_log_audience(session_id, global_seq);
+CREATE TRIGGER IF NOT EXISTS event_log_ends_with_its_audience AFTER DELETE ON event_log_audience
+WHEN NOT EXISTS (SELECT 1 FROM event_log_audience WHERE global_seq = OLD.global_seq)
+BEGIN
+    DELETE FROM event_log WHERE global_seq = OLD.global_seq;
+END;
+
+-- Distinct opaque visible_epoch per (session_id, ledger_epoch, basis_key),
+-- where basis_key is derived dynamically from the catalog's permission kinds.
+CREATE TABLE IF NOT EXISTS event_log_visibility_epochs (
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    ledger_epoch TEXT NOT NULL CHECK (ledger_epoch != ''),
+    basis_key TEXT NOT NULL CHECK (basis_key != ''),
+    visible_epoch TEXT NOT NULL UNIQUE CHECK (visible_epoch != ''),
+    next_seq INTEGER NOT NULL DEFAULT 1 CHECK (next_seq >= 1),
+    PRIMARY KEY (session_id, ledger_epoch, basis_key)
+) STRICT, WITHOUT ROWID;
+
+-- Gap-free visible sequence per opaque visible_epoch.
+CREATE TABLE IF NOT EXISTS event_log_visible_seq (
+    visible_epoch TEXT NOT NULL REFERENCES event_log_visibility_epochs(visible_epoch) ON DELETE CASCADE,
+    seq INTEGER NOT NULL CHECK (seq > 0),
+    global_seq INTEGER NOT NULL REFERENCES event_log(global_seq) ON DELETE CASCADE,
+    PRIMARY KEY (visible_epoch, seq),
+    UNIQUE (visible_epoch, global_seq)
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS idx_event_log_visible_seq_global
+    ON event_log_visible_seq(global_seq);
+
+-- Durable private global high-water marks captured once at actual task start
+-- and actual task settlement inside the owning transactions.
+CREATE TABLE IF NOT EXISTS task_event_watermarks (
+    task_id TEXT NOT NULL CHECK (task_id != ''),
+    task_kind TEXT NOT NULL CHECK (task_kind != ''),
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    ledger_epoch TEXT NOT NULL CHECK (ledger_epoch != ''),
+    started_global_seq INTEGER NOT NULL CHECK (started_global_seq >= 0),
+    settled_global_seq INTEGER CHECK (settled_global_seq IS NULL OR settled_global_seq >= started_global_seq),
+    PRIMARY KEY (task_id, session_id, ledger_epoch)
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS idx_task_event_watermarks_session
+    ON task_event_watermarks(session_id);
+
+-- Per-visible-epoch captured high-water bounds, so started_seq and settled_seq
+-- stay what they were within a visibility basis.
+CREATE TABLE IF NOT EXISTS task_visible_watermarks (
+    task_id TEXT NOT NULL CHECK (task_id != ''),
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    visible_epoch TEXT NOT NULL REFERENCES event_log_visibility_epochs(visible_epoch) ON DELETE CASCADE,
+    started_seq INTEGER NOT NULL CHECK (started_seq >= 0),
+    settled_seq INTEGER CHECK (settled_seq IS NULL OR settled_seq >= started_seq),
+    PRIMARY KEY (task_id, session_id, visible_epoch)
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS idx_task_visible_watermarks_session
+    ON task_visible_watermarks(session_id);
+CREATE INDEX IF NOT EXISTS idx_task_visible_watermarks_epoch
+    ON task_visible_watermarks(visible_epoch);
+
+-- Immutable decision requests and lifecycle transitions.
+CREATE TABLE IF NOT EXISTS worker_decision_log (
+    decision_id TEXT NOT NULL CHECK (decision_id != ''),
+    transition TEXT NOT NULL CHECK (transition IN (
+        -- codegen:DecisionTransition:start
+        'opened', 'answered', 'cleared'
+        -- codegen:DecisionTransition:end
+    )),
+    parent_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    child_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    job_id TEXT NOT NULL REFERENCES worker_jobs(id) ON DELETE CASCADE,
+    question TEXT NOT NULL DEFAULT '',
+    options_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(options_json)),
+    blocker_class TEXT NOT NULL DEFAULT '',
+    artifact_ids_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(artifact_ids_json)),
+    retry_of TEXT,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (decision_id, transition)
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS idx_worker_decision_log_parent
+    ON worker_decision_log(parent_session_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_worker_decision_log_child
+    ON worker_decision_log(child_session_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_worker_decision_log_job
+    ON worker_decision_log(job_id, created_at);
+
+-- One row for each SQL commit that asked the host to change session records.
+CREATE TABLE IF NOT EXISTS record_commits (
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    operation_id TEXT NOT NULL CHECK (operation_id != ''),
+    position INTEGER NOT NULL CHECK (position > 0),
+    tool_call_id TEXT NOT NULL CHECK (tool_call_id != ''),
+    principal TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN (
+        -- values:internal/recordcommits.State
+        'prepared', 'committed', 'settled'
+    )),
+    set_aside TEXT NOT NULL DEFAULT '' CHECK (set_aside IN ('',
+        -- values:internal/recordcommits.SetAside
+        'root_unavailable', 'root_replaced', 'apply_unavailable', 'requests_unreadable'
+    )),
+    commit_requests TEXT CHECK (commit_requests IS NULL OR json_valid(commit_requests)),
+    end_requests TEXT CHECK (end_requests IS NULL OR json_valid(end_requests)),
+    commit_outcome TEXT CHECK (commit_outcome IS NULL OR json_valid(commit_outcome)),
+    end_outcome TEXT CHECK (end_outcome IS NULL OR json_valid(end_outcome)),
+    root_id TEXT NOT NULL DEFAULT '',
+    root_generation INTEGER NOT NULL DEFAULT 0 CHECK (root_generation >= 0),
+    holder TEXT NOT NULL CHECK (holder != ''),
+    fence INTEGER NOT NULL CHECK (fence > 0),
+    created_at TEXT NOT NULL,
+    settled_at TEXT NOT NULL DEFAULT '',
+    stopped_at TEXT NOT NULL DEFAULT '',
+    approval_id TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (session_id, operation_id, position),
+    CHECK (commit_requests IS NOT NULL OR end_requests IS NOT NULL),
+    CHECK ((root_id = '') = (root_generation = 0)),
+    CHECK (commit_requests IS NOT NULL OR commit_outcome IS NULL),
+    CHECK (end_requests IS NOT NULL OR end_outcome IS NULL),
+    CHECK (CASE state
+        WHEN 'prepared' THEN root_id != '' AND commit_outcome IS NULL AND end_outcome IS NULL AND settled_at = ''
+        WHEN 'committed' THEN (commit_requests IS NULL OR commit_outcome IS NOT NULL) AND end_requests IS NOT NULL AND end_outcome IS NULL AND settled_at = ''
+        ELSE (commit_requests IS NULL OR commit_outcome IS NOT NULL) AND (end_requests IS NULL OR end_outcome IS NOT NULL) AND set_aside = '' AND settled_at != ''
+    END)
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS idx_record_commits_unsettled ON record_commits(session_id) WHERE state != 'settled';
+CREATE INDEX IF NOT EXISTS idx_record_commits_call ON record_commits(session_id, tool_call_id);

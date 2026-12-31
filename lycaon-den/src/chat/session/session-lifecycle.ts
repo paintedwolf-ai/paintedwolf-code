@@ -104,19 +104,51 @@ export function bindCreatedSession(appStore: AppStore, session: Session): void {
   appStore.actions.installTranscriptBaseline(session.id, [], 0);
 }
 
+type MergeCreatedSessionBootstrapOpts = {
+  /** Preserve newer live session fields when an event or applied read superseded the snapshot. */
+  preserveLive?: boolean;
+};
+
 /** Keep live prompt state when applying a bootstrap snapshot. */
 export function mergeCreatedSessionBootstrap(
   live: Session,
   bootstrap: Session,
+  opts?: MergeCreatedSessionBootstrapOpts,
 ): Session {
   if (live.id.trim() !== bootstrap.id.trim()) return bootstrap;
+  const preserveLive = opts?.preserveLive === true;
+  // Never strand a non-enterable preparing session when the bootstrap carries an enterable status.
+  const keepLiveStatus =
+    preserveLive && isEnterableSessionStatus(live.status);
+  const status = keepLiveStatus
+    ? live.status
+    : isEnterableSessionStatus(bootstrap.status)
+      ? bootstrap.status
+      : live.status;
+  if (!preserveLive) {
+    return {
+      ...bootstrap,
+      status,
+      title: bootstrap.title?.trim() ? bootstrap.title : live.title,
+      ui: bootstrap.ui ?? live.ui,
+    };
+  }
   return {
     ...bootstrap,
-    status: isEnterableSessionStatus(bootstrap.status)
-      ? bootstrap.status
-      : live.status,
-    title: bootstrap.title?.trim() ? bootstrap.title : live.title,
-    ui: bootstrap.ui ?? live.ui,
+    status,
+    prompt_pending: keepLiveStatus ? live.prompt_pending : bootstrap.prompt_pending,
+    title: live.title?.trim() ? live.title : bootstrap.title,
+    ui: live.ui ?? bootstrap.ui,
+    current_turn:
+      typeof live.current_turn === "number" ? live.current_turn : bootstrap.current_turn,
+    untrusted_content:
+      typeof live.untrusted_content === "boolean"
+        ? live.untrusted_content
+        : bootstrap.untrusted_content,
+    mode: live.mode ?? bootstrap.mode,
+    started: typeof live.started === "boolean" ? live.started : bootstrap.started,
+    archived_at: live.archived_at !== undefined ? live.archived_at : bootstrap.archived_at,
+    updated_at: live.updated_at || bootstrap.updated_at,
   };
 }
 
@@ -143,41 +175,71 @@ export async function enrichCreatedSession(
   // Start created sessions from an empty cache.
   if (scope) dropSessionChatCache(scope);
 
-  const continuationFetch = beginContinuationSnapshotFetch(sid);
-  let bootstrap;
-  let installedSession;
+  const snapshotRead = beginSessionSnapshotRead(appStore, sid);
+  const initialTurnClock = appStore.state.turnClock;
+  const canApply = () => snapshotRead.isSameBackend() && shouldApply();
+  const matchesCurrentSession = () => {
+    const current = appStore.state.currentSession;
+    return !current || current.id.trim() === sid;
+  };
   try {
-    bootstrap = await client.getSessionBootstrap(sid);
-    if (!shouldApply()) return;
+    const continuationFetch = beginContinuationSnapshotFetch(sid);
+    let bootstrap;
+    let installedSession;
+    try {
+      bootstrap = await client.getSessionBootstrap(sid);
+      if (!canApply() || !matchesCurrentSession()) return;
 
-    const live = appStore.state.currentSession;
-    const session = bootstrap.session;
-    installedSession = session;
-    if (live?.id?.trim() === session.id.trim()) {
-      installedSession = mergeCreatedSessionBootstrap(live, session);
+      const live = appStore.state.currentSession;
+      const session = bootstrap.session;
+      const preserveLive = snapshotRead.hasAppliedUpdate();
+      installedSession = session;
+      if (live?.id?.trim() === session.id.trim()) {
+        installedSession = mergeCreatedSessionBootstrap(live, session, {
+          preserveLive,
+        });
+      }
+      const liveTurnClock = appStore.state.turnClock;
+      const effectiveBootstrap =
+        liveTurnClock &&
+        liveTurnClock.session_id.trim() === sid &&
+        (preserveLive || liveTurnClock !== initialTurnClock)
+          ? { ...bootstrap, turn_clock: liveTurnClock }
+          : bootstrap;
+      installSessionBootstrapChrome(
+        appStore,
+        effectiveBootstrap,
+        installedSession,
+        continuationFetch,
+      );
+    } finally {
+      continuationFetch.finish();
     }
-    installSessionBootstrapChrome(appStore, bootstrap, installedSession, continuationFetch);
-  } finally {
-    continuationFetch.finish();
-  }
-  const session = bootstrap.session;
-  if (recents) registerRecentTitle(recents, session);
+    if (recents) registerRecentTitle(recents, installedSession);
 
-  const { transcript } = bootstrap;
-  const projectDir = session.workspace_path?.trim() ?? "";
-  await yieldUiThreadIfNeeded(transcript.messages);
-  if (!shouldApply()) return;
-  await applySessionTranscriptSnapshot(
-    appStore,
-    client,
-    sid,
-    projectDir,
-    transcript,
-    projects,
-  );
-  if (!shouldApply()) return;
-  applySessionBootstrapAuxiliaryChrome(appStore, bootstrap, installedSession);
-  if (scope) rememberSessionChatFromStore(appStore, scope);
+    const { transcript } = bootstrap;
+    const projectDir = installedSession.workspace_path?.trim() ?? "";
+    await yieldUiThreadIfNeeded(transcript.messages);
+    if (!canApply() || !matchesCurrentSession()) return;
+    await applySessionTranscriptSnapshot(
+      appStore,
+      client,
+      sid,
+      projectDir,
+      transcript,
+      projects,
+    );
+    if (!canApply() || !matchesCurrentSession()) return;
+    const currentAfterTranscript = appStore.state.currentSession;
+    const auxiliarySession =
+      currentAfterTranscript?.id?.trim() === sid
+        ? currentAfterTranscript
+        : installedSession;
+    applySessionBootstrapAuxiliaryChrome(appStore, bootstrap, auxiliarySession);
+    if (scope) rememberSessionChatFromStore(appStore, scope);
+  } finally {
+    snapshotRead.finish();
+  }
 }
 
 const DEFAULT_PROMPTABLE_TIMEOUT_MS = 60_000;
@@ -548,6 +610,9 @@ export async function sendChatPrompt(
         reason: "Backend connection changed.",
       });
       return;
+    }
+    if (accepted.operation_id !== operationId) {
+      throw new Error("Prompt receipt operation_id does not match the submitted operation.");
     }
     // A replayed terminal submission remains a failure.
     const retryHint = {

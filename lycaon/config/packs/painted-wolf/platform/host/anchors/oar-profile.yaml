@@ -334,12 +334,31 @@ host_facts:
  - name: paintedwolf.refused_listen_ports
    type: list<string>
    observation: Ports the kernel refused the invocation's processes a listener on; empty when none.
+ - name: paintedwolf.refused_listen_any_port
+   type: bool
+   observation: True when the kernel refused a listener on port 0 (any free port), which local_listen with no ports admits.
  - name: paintedwolf.refused_signals
    type: list<string>
    observation: Signal deliveries the kernel refused the invocation's processes to processes outside their boundary; empty when none.
  - name: paintedwolf.unsandboxed_refusals
    type: list<string>
    observation: Operations the kernel refused the invocation's processes that no sandbox capability admits, as operation, target, and process; empty when none.
+ - name: paintedwolf.creation_required
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.refused_by_file_permissions
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.refused_by_system_protection
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.system_refusal_kind
+   type: string
+   observation: Operating system refusal of a filesystem operation, classified by errno and filesystem metadata.
+   diagnostic: true
+ - name: paintedwolf.refused_nested_sandbox_processes
+   type: list<string>
+   observation: Process names whose attempt to initialize a sandbox inside the host sandbox was refused by the kernel (forbidden-sandbox-reinit); empty when none.
  - name: paintedwolf.refused_capability_families
    type: int
    observation: How many capability families the sandbox refused on this call (read grants, write grants, the credential store, unsandboxed execution, ports, signals, sockets); each family has its own capability request.
@@ -605,12 +624,56 @@ host_facts:
    type: bool
  - name: paintedwolf.http_request_loopback_other_session
    type: bool
+ - name: paintedwolf.git_change_unrecorded
+   type: bool
  - name: paintedwolf.tool_arg_string
    type: (string) -> string
  - name: paintedwolf.tool_arg_int
    type: (string) -> int
  - name: paintedwolf.tool_arg_bool
    type: (string) -> bool
+ - name: paintedwolf.change_after_stop
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_by_schema_object
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_conflict_clause
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_form_refused
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_in_ask_mode
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_in_background
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_not_permitted
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_row_unknown
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_value_refused
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_accepts
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.database_column
+   type: string
+   diagnostic: true
+ - name: paintedwolf.database_trigger
+   type: string
+   diagnostic: true
+ - name: paintedwolf.plan_reason
+   type: string
+   diagnostic: true
+ - name: paintedwolf.plan_row_id
+   type: string
+   diagnostic: true
  - name: paintedwolf.database_commits
    type: int
    diagnostic: true
@@ -715,6 +778,21 @@ host_facts:
  - name: paintedwolf.database_limited_prefix
    type: bool
    diagnostic: true
+ - name: paintedwolf.database_calls_needed
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_calls_limit
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_files_read
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_files_total
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_narrower_path
+   type: string
+   diagnostic: true
  - name: paintedwolf.version_not_retained
    type: bool
    diagnostic: true
@@ -762,6 +840,9 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.records_write_target
    type: string
+   diagnostic: true
+ - name: paintedwolf.records_wrong_type
+   type: bool
    diagnostic: true
  - name: paintedwolf.citation_file
    type: string
@@ -952,6 +1033,39 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.scan_no_engines
    type: bool
+   diagnostic: true
+ - name: paintedwolf.scan_active
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.scan_wait_ended
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.scan_failed
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.scan_not_started
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.scan_incomplete
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.scan_has_findings
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.scan_uncovered
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.scan_wait
+   type: string
+   diagnostic: true
+ - name: paintedwolf.scan_read
+   type: string
+   diagnostic: true
+ - name: paintedwolf.scan_inspection_tools
+   type: string
+   diagnostic: true
+ - name: paintedwolf.scan_selection_fault
+   type: string
    diagnostic: true
  - name: paintedwolf.redirect_secret_references
    type: list<string>
@@ -1185,6 +1299,9 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.can_page_close
    type: bool
+ - name: paintedwolf.mcp_outcome_unknown
+   type: bool
+   diagnostic: true
  - name: paintedwolf.mcp_probe_in_flight
    type: bool
    diagnostic: true
@@ -1311,6 +1428,91 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.git_too_many_pack_files
    type: bool
+   diagnostic: true
+ - name: paintedwolf.git_ignored_files_in_the_way
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.git_pull_branch
+   type: string
+   diagnostic: true
+ - name: paintedwolf.git_pull_command
+   type: string
+   diagnostic: true
+ - name: paintedwolf.git_pull_commands
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.git_pull_named_remote
+   type: string
+   diagnostic: true
+ - name: paintedwolf.git_pull_remote
+   type: string
+   diagnostic: true
+ - name: paintedwolf.git_pull_upstream
+   type: string
+   diagnostic: true
+ - name: paintedwolf.git_linked_storage_missing
+   type: bool
+   observation: All linked Git storage parts point to a Git directory that is missing or not a Git directory.
+   diagnostic: true
+ - name: paintedwolf.git_marks_of_another_bisect
+   type: bool
+   observation: The checkout holds bisect marks from a bisect that was not started there.
+   diagnostic: true
+ - name: paintedwolf.git_storage_link_not_followed
+   type: bool
+   observation: The repository's Git storage contains a symbolic link that is not followed.
+   diagnostic: true
+ - name: paintedwolf.git_stash_applied
+   type: bool
+   observation: A git stash apply or pop put all files of the stash back.
+   diagnostic: true
+ - name: paintedwolf.git_stash_drop
+   type: bool
+   observation: The stash command is git stash drop.
+   diagnostic: true
+ - name: paintedwolf.git_stash_drop_unknown
+   type: bool
+   observation: The list of stashes could not be read after the drop.
+   diagnostic: true
+ - name: paintedwolf.git_stash_dropped
+   type: bool
+   observation: The entry of the stash command is not listed any more.
+   diagnostic: true
+ - name: paintedwolf.git_stash_in_part
+   type: bool
+   observation: A git stash apply or pop failed after it changed files.
+   diagnostic: true
+ - name: paintedwolf.git_stash_not_put_back
+   type: bool
+   observation: Git dropped the entry of another command, and it could not be listed again.
+   diagnostic: true
+ - name: paintedwolf.git_stash_pop
+   type: bool
+   observation: The stash command is git stash pop.
+   diagnostic: true
+ - name: paintedwolf.git_stash_put_back
+   type: string
+   observation: Object of the entry of another command that Git dropped and that is listed again.
+   diagnostic: true
+ - name: paintedwolf.git_stash_rehearsal
+   type: bool
+   observation: The stash rehearsal failed before changing the checkout.
+   diagnostic: true
+ - name: paintedwolf.git_stash_restore
+   type: list<string>
+   observation: Commands that list again the stash entries that a drop took or may have taken.
+   diagnostic: true
+ - name: paintedwolf.git_stash_still_listed
+   type: bool
+   observation: The entry of the stash command is still listed after the drop.
+   diagnostic: true
+ - name: paintedwolf.git_stash_unobserved
+   type: bool
+   observation: Git attempted the operation but the final repository state could not be read.
+   diagnostic: true
+ - name: paintedwolf.git_stash_unfinished
+   type: bool
+   observation: A git stash apply, pop or drop did not end as asked.
    diagnostic: true
  - name: paintedwolf.git_changed_path_count
    type: int
@@ -2323,6 +2525,10 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.failure_source_unchanged
    type: bool
+   diagnostic: true
+ - name: paintedwolf.output_released
+   type: bool
+   observation: True when the unreadable output was removed to make room for newer output.
    diagnostic: true
  - name: paintedwolf.source_revision
    type: string

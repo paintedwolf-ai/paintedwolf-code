@@ -67,7 +67,7 @@ func checkCommandOutputPublisher(r *invariants.Run) {
 				refs++
 				return
 			}
-			r.ReportAt(ref.Pos, f.Site(ref.Pos), "scratch.PublishCommandOutput must be reached through %s, which publishes only retained, screened program outputs", door)
+			r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "scratch.PublishCommandOutput must be reached through %s, which publishes only retained, screened program outputs", door)
 		}, invariants.Identity{Pkg: scratchPkg, Name: "PublishCommandOutput"})
 	}
 	r.Expect(refs, "scratch.PublishCommandOutput references inside "+door)
@@ -122,10 +122,10 @@ func checkPublicationRecoveryIsolation(r *invariants.Run) {
 		curKey := identityKey(cur.id)
 		report := func(call *ast.CallExpr, reason string) {
 			if curKey == cur.root {
-				r.ReportAt(call.Pos(), curKey, "%s reaches %s", cur.root, reason)
+				r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: curKey}, "%s reaches %s", cur.root, reason)
 				return
 			}
-			r.ReportAt(call.Pos(), curKey, "%s reaches %s via %s", cur.root, reason, curKey)
+			r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: curKey}, "%s reaches %s via %s", cur.root, reason, curKey)
 		}
 		ast.Inspect(decl.fn.Body, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)

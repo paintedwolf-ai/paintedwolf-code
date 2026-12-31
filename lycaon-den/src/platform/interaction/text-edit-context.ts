@@ -7,7 +7,7 @@ import { selectAll as cmSelectAll } from "@codemirror/commands";
 import { EditorSelection, type EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import {
-  copyTextToClipboard,
+  copyToClipboard,
   readClipboardText,
   writeClipboardText,
 } from "../../utils/clipboard.ts";
@@ -465,7 +465,7 @@ export async function cutEditable(snap: EditableSnapshot): Promise<void> {
 export async function copyEditable(snap: EditableSnapshot): Promise<void> {
   const text = selectedTextFromSnapshot(snap);
   if (text.length === 0) return;
-  await copyTextToClipboard(text);
+  await copyToClipboard(text);
 }
 
 export async function pasteEditable(snap: EditableSnapshot): Promise<void> {
@@ -576,7 +576,7 @@ export function selectAllEditable(snap: EditableSnapshot): void {
 
 export async function copySelectionText(text: string): Promise<void> {
   if (text.length === 0) return;
-  await copyTextToClipboard(text);
+  await copyToClipboard(text);
 }
 
 /**

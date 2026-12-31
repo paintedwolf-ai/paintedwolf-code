@@ -151,7 +151,15 @@ class ManifestReplayRequirementsTests(support.BatchFixture):
 
     def test_repeat_preserves_all_declared_requirement_switches(self):
         self.assertTrue(REQUIREMENT_SWITCHES, "verification-plan.json must declare requirement_switches")
-        for required_switch in ("PW_CONFINE_REQUIRED", "PW_NIX_REGISTRAR_REQUIRED"):
+        for required_switch in (
+            "LYCAON_BROWSER_REQUIRED",
+            "LYCAON_GIT_PARITY_REQUIRED",
+            "LYCAON_OCR_REQUIRED",
+            "LYCAON_SCANNER_SUITE_REQUIRED",
+            "PW_REQUIRE_NATIVE_QUAL",
+            "PW_CONFINE_REQUIRED",
+            "PW_NIX_REGISTRAR_REQUIRED",
+        ):
             self.assertIn(required_switch, REQUIREMENT_SWITCHES)
         for index, switch_name in enumerate(REQUIREMENT_SWITCHES):
             with self.subTest(switch=switch_name):
@@ -167,6 +175,17 @@ class ManifestReplayRequirementsTests(support.BatchFixture):
                     replay.returncode,
                     1,
                     f"replay without {switch_name} in shell must still fail:\n{replay.stdout}\n{replay.stderr}",
+                )
+                replay_output = replay.stdout + "\n" + replay.stderr
+                self.assertIn(
+                    "TestRequiredCapability",
+                    replay_output,
+                    f"replay for {switch_name} must report the real test failure:\n{replay_output}",
+                )
+                self.assertNotIn(
+                    "skipped on repeat",
+                    replay_output,
+                    f"replay for {switch_name} must fail in the test, not skip:\n{replay_output}",
                 )
 
     def test_repeat_records_tool_paths_and_refuses_when_missing(self):
@@ -221,3 +240,343 @@ class ManifestReplayRequirementsTests(support.BatchFixture):
         for key, value in secrets.items():
             self.assertNotIn(key, manifest["environment"], f"secret key {key} must not be recorded")
             self.assertNotIn(value, raw, f"secret value for {key} leaked into manifest")
+
+    def _commit_package_source(self, pkg_name: str, filename: str, content: str, message: str) -> str:
+        package = self.repo / "lycaon" / pkg_name
+        package.mkdir(parents=True, exist_ok=True)
+        (package / filename).write_text(content)
+        self.git("add", ".")
+        self.git(
+            "-c",
+            "user.name=Verification fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-qm",
+            message,
+        )
+        return self.git("rev-parse", "HEAD").strip()
+
+    def _run_initial_failure(self, pkg_name: str, extra_env: dict[str, str] | None = None):
+        first_env = dict(self.env)
+        for key in REQUIREMENT_SWITCHES + REQUIREMENT_TOOLS:
+            first_env.pop(key, None)
+        if extra_env:
+            first_env.update(extra_env)
+        self.queue.resume()
+        first = subprocess.run(
+            [str(self.repo / "task"), "test:digest", "--", f"./{pkg_name}"],
+            cwd=self.repo,
+            env=first_env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        self.assertEqual(
+            first.returncode,
+            1,
+            f"initial run must fail; stdout={first.stdout}\nstderr={first.stderr}",
+        )
+        pointer = (self.artifacts / "last-run" / "latest-go-failure").read_text().strip()
+        manifest_path = self.artifacts / "last-run" / pointer / "manifest.json"
+        return manifest_path, json.loads(manifest_path.read_text())
+
+    def _run_replay(self, extra_env: dict[str, str] | None = None):
+        replay_env = dict(self.env)
+        for key in REQUIREMENT_SWITCHES + REQUIREMENT_TOOLS:
+            replay_env.pop(key, None)
+        if extra_env:
+            replay_env.update(extra_env)
+        return subprocess.run(
+            ["bash", "scripts/go-test-failed.sh"],
+            cwd=self.repo,
+            env=replay_env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+
+    def test_repeat_fails_when_failed_test_is_skipped_on_replay(self):
+        mode_file = self.root / "repeat-skip-mode.txt"
+        mode_file.write_text("fail")
+        source = (
+            'package repskip\n\nimport (\n\t"os"\n\t"strings"\n\t"testing"\n)\n\n'
+            "func TestOptInGated(t *testing.T) {\n"
+            f'\tmode, err := os.ReadFile({json.dumps(str(mode_file))})\n'
+            "\tif err != nil {\n\t\tt.Fatal(err)\n\t}\n"
+            '\tswitch strings.TrimSpace(string(mode)) {\n'
+            '\tcase "fail":\n\t\tt.Fatal("opt-in assertion failed")\n'
+            '\tcase "skip":\n\t\tt.Skip("opt-in gate disabled on repeat")\n'
+            "\t}\n}\n"
+        )
+        self._commit_package_source("repskip", "optin_test.go", source, "Add opt-in skip fixture")
+        _, manifest = self._run_initial_failure("repskip")
+        self.assertEqual(
+            manifest.get("failed_tests"),
+            [{"package": "fixture/repskip", "test": "TestOptInGated"}],
+        )
+
+        mode_file.write_text("skip")
+        replay = self._run_replay()
+        combined = replay.stdout + "\n" + replay.stderr
+        self.assertNotEqual(
+            replay.returncode,
+            0,
+            f"repeat that only skips a previously failed test must fail:\n{combined}",
+        )
+        self.assertIn("TestOptInGated", combined)
+        self.assertIn("opt-in gate disabled on repeat", combined)
+
+    def test_repeat_fails_when_failed_test_is_not_selected_on_replay(self):
+        mode_file = self.root / "repeat-omit-mode.txt"
+        mode_file.write_text("fail")
+        source = (
+            'package repomit\n\nimport (\n\t"os"\n\t"strings"\n\t"testing"\n)\n\n'
+            "func TestSelectionMatrix(t *testing.T) {\n"
+            f'\tmode, err := os.ReadFile({json.dumps(str(mode_file))})\n'
+            "\tif err != nil {\n\t\tt.Fatal(err)\n\t}\n"
+            '\tt.Run("always_ok", func(t *testing.T) {})\n'
+            '\tif strings.TrimSpace(string(mode)) == "fail" {\n'
+            '\t\tt.Run("missing_case", func(t *testing.T) {\n'
+            '\t\t\tt.Fatal("selected case failed")\n'
+            "\t\t})\n\t}\n}\n"
+        )
+        self._commit_package_source("repomit", "omit_test.go", source, "Add omitted subtest fixture")
+        _, manifest = self._run_initial_failure("repomit")
+        self.assertEqual(
+            manifest.get("failed_tests"),
+            [{"package": "fixture/repomit", "test": "TestSelectionMatrix/missing_case"}],
+        )
+
+        mode_file.write_text("omit")
+        replay = self._run_replay()
+        combined = replay.stdout + "\n" + replay.stderr
+        self.assertNotEqual(
+            replay.returncode,
+            0,
+            f"repeat that omits a previously failed test must fail:\n{combined}",
+        )
+        self.assertIn("TestSelectionMatrix/missing_case", combined)
+        self.assertIn("did not run on repeat", combined)
+
+    def test_repeat_passes_when_build_error_package_runs_and_passes(self):
+        self._commit_package_source(
+            "repbuild",
+            "build_test.go",
+            "package repbuild\n\nfunc broken( {\n",
+            "Add broken package fixture",
+        )
+        manifest_path, manifest = self._run_initial_failure("repbuild")
+        self.assertEqual(manifest.get("failed_tests"), [])
+        self.assertEqual(manifest.get("failed_packages_without_tests"), ["fixture/repbuild"])
+
+        fixed_commit = self._commit_package_source(
+            "repbuild",
+            "build_test.go",
+            'package repbuild\n\nimport "testing"\n\nfunc TestFixedBuild(t *testing.T) {}\n',
+            "Fix broken package fixture",
+        )
+        manifest["source_commit"] = fixed_commit
+        manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+
+        replay = self._run_replay()
+        self.assertEqual(
+            replay.returncode,
+            0,
+            f"repeat after build error is fixed must pass:\n{replay.stdout}\n{replay.stderr}",
+        )
+
+    def test_repeat_passes_when_failed_test_runs_and_passes(self):
+        mode_file = self.root / "repeat-pass-mode.txt"
+        mode_file.write_text("fail")
+        source = (
+            'package reppass\n\nimport (\n\t"os"\n\t"strings"\n\t"testing"\n)\n\n'
+            "func TestRepairable(t *testing.T) {\n"
+            f'\tmode, err := os.ReadFile({json.dumps(str(mode_file))})\n'
+            "\tif err != nil {\n\t\tt.Fatal(err)\n\t}\n"
+            '\tif strings.TrimSpace(string(mode)) == "fail" {\n'
+            '\t\tt.Fatal("initial failure")\n'
+            "\t}\n}\n"
+        )
+        self._commit_package_source("reppass", "pass_test.go", source, "Add repairable test fixture")
+        self._run_initial_failure("reppass")
+
+        mode_file.write_text("pass")
+        replay = self._run_replay()
+        self.assertEqual(
+            replay.returncode,
+            0,
+            f"repeat where failed test runs and passes must succeed:\n{replay.stdout}\n{replay.stderr}",
+        )
+
+    def test_repeat_allows_already_skipped_test_to_skip_again(self):
+        mode_file = self.root / "repeat-already-skipped-mode.txt"
+        mode_file.write_text("fail")
+        source = (
+            'package repalreadyskip\n\nimport (\n\t"os"\n\t"strings"\n\t"testing"\n)\n\n'
+            "func TestAlreadySkipped(t *testing.T) {\n"
+            '\tt.Skip("unrelated optional test always skipped")\n'
+            "}\n\n"
+            "func TestActualFailure(t *testing.T) {\n"
+            f'\tmode, err := os.ReadFile({json.dumps(str(mode_file))})\n'
+            "\tif err != nil {\n\t\tt.Fatal(err)\n\t}\n"
+            '\tif strings.TrimSpace(string(mode)) == "fail" {\n'
+            '\t\tt.Fatal("actual failure")\n'
+            "\t}\n}\n"
+        )
+        self._commit_package_source(
+            "repalreadyskip",
+            "alreadyskip_test.go",
+            source,
+            "Add already-skipped negative control fixture",
+        )
+        _, manifest = self._run_initial_failure("repalreadyskip")
+        self.assertEqual(
+            manifest.get("failed_tests"),
+            [{"package": "fixture/repalreadyskip", "test": "TestActualFailure"}],
+        )
+
+        mode_file.write_text("pass")
+        replay = self._run_replay()
+        self.assertEqual(
+            replay.returncode,
+            0,
+            f"already-skipped test skipping again must not fail repeat:\n{replay.stdout}\n{replay.stderr}",
+        )
+
+    def test_repeat_accepts_parent_pass_for_per_run_dynamic_subtest(self):
+        mode_file = self.root / "repeat-dynamic-subtest-mode.txt"
+        mode_file.write_text("fail")
+        source = (
+            'package repdynamic\n\nimport (\n\t"os"\n\t"strings"\n\t"testing"\n)\n\n'
+            "func TestDynamicSubtest(t *testing.T) {\n"
+            f'\tmode, err := os.ReadFile({json.dumps(str(mode_file))})\n'
+            "\tif err != nil {\n\t\tt.Fatal(err)\n\t}\n"
+            '\tif strings.TrimSpace(string(mode)) == "fail" {\n'
+            '\t\tt.Run("run-123e4567-e89b-12d3-a456-426614174000", func(t *testing.T) {\n'
+            '\t\t\tt.Fatal("initial dynamic subtest failure")\n'
+            "\t\t})\n"
+            "\t\treturn\n"
+            "\t}\n"
+            '\tt.Run("run-987e6543-e21b-12d3-a456-426614174999", func(t *testing.T) {})\n'
+            "}\n"
+        )
+        self._commit_package_source(
+            "repdynamic",
+            "dynamic_test.go",
+            source,
+            "Add per-run dynamic subtest fixture",
+        )
+        self._run_initial_failure("repdynamic")
+
+        mode_file.write_text("pass")
+        replay = self._run_replay()
+        self.assertEqual(
+            replay.returncode,
+            0,
+            f"per-run dynamic subtest should pass when parent passes:\n{replay.stdout}\n{replay.stderr}",
+        )
+
+    def test_repeat_fails_when_prior_failure_is_skipped_and_carries_open_failure_across_repeats(self):
+        mode_file = self.root / "repeat-carry-mode.txt"
+        mode_file.write_text("fail")
+        source = (
+            'package skiprepeat\n\nimport (\n\t"os"\n\t"strings"\n\t"testing"\n)\n\n'
+            "func TestStickyFailure(t *testing.T) {\n"
+            f'\tmode, err := os.ReadFile({json.dumps(str(mode_file))})\n'
+            "\tif err != nil {\n\t\tt.Fatal(err)\n\t}\n"
+            '\tswitch strings.TrimSpace(string(mode)) {\n'
+            '\tcase "fail":\n\t\tt.Fatal("recorded failure")\n'
+            '\tcase "skip":\n\t\tt.Skip("skipped on repeat")\n'
+            "\t}\n"
+            "}\n"
+        )
+        self._commit_package_source("skiprepeat", "skiprepeat_test.go", source, "Add carry-forward skip fixture")
+        self._run_initial_failure("skiprepeat")
+
+        mode_file.write_text("skip")
+        repeat1 = self._run_replay()
+        self.assertNotEqual(repeat1.returncode, 0, repeat1.stdout + "\n" + repeat1.stderr)
+        self.assertIn("skipped on repeat", repeat1.stdout + "\n" + repeat1.stderr)
+
+        # Second repeat with the same skip must STILL fail (open failure carried forward).
+        repeat2 = self._run_replay()
+        self.assertNotEqual(
+            repeat2.returncode,
+            0,
+            f"second repeat with skipped failure must still fail:\n{repeat2.stdout}\n{repeat2.stderr}",
+        )
+        self.assertIn("skipped on repeat", repeat2.stdout + "\n" + repeat2.stderr)
+
+        # Once the test genuinely runs and passes, repeat becomes green.
+        mode_file.write_text("pass")
+        repeat3 = self._run_replay()
+        self.assertEqual(repeat3.returncode, 0, repeat3.stdout + "\n" + repeat3.stderr)
+
+    def test_repeat_rejects_fixed_date_subtest_and_dynamic_parent_pass_without_subtest(self):
+        mode_file = self.root / "repeat-subtest-confirm-mode.txt"
+        mode_file.write_text("fail")
+        source = (
+            'package subconfirm\n\nimport (\n\t"os"\n\t"strings"\n\t"testing"\n)\n\n'
+            "func TestDateAndDynamic(t *testing.T) {\n"
+            f'\tmode, err := os.ReadFile({json.dumps(str(mode_file))})\n'
+            "\tif err != nil {\n\t\tt.Fatal(err)\n\t}\n"
+            '\tif strings.TrimSpace(string(mode)) == "fail" {\n'
+            '\t\tt.Run("2025-01-01", func(t *testing.T) { t.Fatal("date case failed") })\n'
+            '\t\tt.Run("run-123e4567-e89b-12d3-a456-426614174000", func(t *testing.T) { t.Fatal("uuid case failed") })\n'
+            "\t}\n"
+            "}\n"
+        )
+        self._commit_package_source("subconfirm", "subconfirm_test.go", source, "Add subtest confirmation fixture")
+        self._run_initial_failure("subconfirm")
+
+        mode_file.write_text("pass")
+        replay = self._run_replay()
+        self.assertNotEqual(replay.returncode, 0, replay.stdout + "\n" + replay.stderr)
+        combined = replay.stdout + "\n" + replay.stderr
+        self.assertIn("2025-01-01", combined)
+        self.assertIn("cannot be confirmed", combined)
+
+    def test_finalize_rejects_missing_or_damaged_failed_tests_file(self):
+        manifest_path = self.root / "damaged-manifest.json"
+        pkgs_path = self.root / "damaged-pkgs.txt"
+        pkgs_path.write_text("fixture/pkg\n", encoding="utf-8")
+        manifest_path.write_text(json.dumps({"version": 1, "failed_packages": []}), encoding="utf-8")
+
+        missing = subprocess.run(
+            [
+                sys.executable,
+                "scripts/test-run-manifest.py",
+                "finalize",
+                "--manifest",
+                str(manifest_path),
+                "--failed-packages",
+                str(pkgs_path),
+                "--failed-tests",
+                str(self.root / "does-not-exist.json"),
+            ],
+            cwd=self.repo,
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(missing.returncode, 0, "missing failed-tests file must fail finalize")
+
+        damaged_path = self.root / "damaged-tests.json"
+        damaged_path.write_text('{"failed_tests": "not-a-list"}', encoding="utf-8")
+        damaged = subprocess.run(
+            [
+                sys.executable,
+                "scripts/test-run-manifest.py",
+                "finalize",
+                "--manifest",
+                str(manifest_path),
+                "--failed-packages",
+                str(pkgs_path),
+                "--failed-tests",
+                str(damaged_path),
+            ],
+            cwd=self.repo,
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(damaged.returncode, 0, "damaged failed-tests file must fail finalize")

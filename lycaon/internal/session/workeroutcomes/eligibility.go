@@ -40,9 +40,8 @@ type ReportEligibilityRequest struct {
 	Inputs EligibilityInputs
 	// Progress is the current scoped plan snapshot.
 	Progress progress.Snapshot
-	// ProgressUnread is why progress could not be read, as opposed to a known
-	// plan-free session. An unknown progress read can never certify ordinary or
-	// forced settlement.
+	// ProgressUnread is why Progress is not known; it then certifies no
+	// ordinary or forced settlement.
 	ProgressUnread error
 	// SurfaceMayFinish reports whether the active surface may finish with user prose.
 	SurfaceMayFinish bool
@@ -58,9 +57,9 @@ type ReportEligibilityRequest struct {
 	PendingUserInput bool
 	// Report phases own the reply even without a new tool effect.
 	ReportPhaseActive bool
-	// ReportPhaseReadFailed keeps a reply from passing as a side reply when the
-	// phase that would own it is not known.
-	ReportPhaseReadFailed bool
+	// ReportPhaseUnread is why ReportPhaseActive is not known; no reply then
+	// passes as a side reply.
+	ReportPhaseUnread error
 	// Only current, host-verified failures permit a blocked report.
 	BlockedVerificationRowIDs map[string]struct{}
 	// SourceVerifyBlocked records a host-observed source verification blocker
@@ -158,7 +157,7 @@ func EvaluateReportEligibility(req ReportEligibilityRequest) ReportEligibilityDe
 	// 2. Separate informational side reply to a direct user turn while a
 	// prior assignment has outstanding work (active workers, open progress, or
 	// delivered/unaccounted results) and this turn has not adopted or modified it.
-	if req.DirectUserSideReply && !req.ReportPhaseActive && !req.ReportPhaseReadFailed && !req.HostCycleTurn && known && progressUnread == nil &&
+	if req.DirectUserSideReply && !req.ReportPhaseActive && req.ReportPhaseUnread == nil && !req.HostCycleTurn && known && progressUnread == nil &&
 		(d.HasActiveWorkers || d.PendingProgressCount > 0 || d.HasUnaccountedResults || d.HasPendingDeliveries) &&
 		!d.HasUnresolvedOverlays && !d.HasAskingDecisions &&
 		!d.HasActionablePrereqs && req.SurfaceMayFinish {

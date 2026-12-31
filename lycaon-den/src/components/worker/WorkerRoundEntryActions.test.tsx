@@ -33,7 +33,7 @@ vi.mock("../../settings/editor/file-summary-settings.ts", () => ({
 
 const copyMock = vi.fn().mockResolvedValue(true);
 vi.mock("../../utils/clipboard.ts", () => ({
-  copyTextToClipboard: (...args: unknown[]) => copyMock(...args),
+  copyToClipboard: (...args: unknown[]) => copyMock(...args),
 }));
 
 const addToChatSpy = vi.fn().mockResolvedValue({ status: "added" });

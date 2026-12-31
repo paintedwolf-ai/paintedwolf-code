@@ -148,3 +148,70 @@ func TestInstallPreludeTwoRunsDistinctSandboxPaths(t *testing.T) {
 		t.Fatalf("baseSpec Prelude Args mutated in place: %v", baseSpec.Prelude[0].Args)
 	}
 }
+
+func TestCollectSuiteResultPrefersJoinedHarnessFaultOverExhaustedAndBlocked(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	defer srv.Close()
+
+	client := newLiveClient(srv.URL, "test-token")
+	opts := SuiteOptions{CaptureDir: t.TempDir()}
+	spec := SuiteCase{CorpusTask: CorpusTask{ID: "c1"}}
+
+	cases := []struct {
+		name   string
+		runErr error
+	}{
+		{
+			name: "exhausted joined with harness fault",
+			runErr: errors.Join(
+				interactionExhausted{},
+				&ExecutionFailure{Kind: "harness", Code: "bench_fault"},
+			),
+		},
+		{
+			name: "blocked joined with harness fault",
+			runErr: errors.Join(
+				humanInputRequired{},
+				&ExecutionFailure{Kind: "harness", Code: "bench_fault"},
+			),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := collectSuiteResult(t.Context(), client, opts, spec, CaseReport{ID: "c1", SessionID: "s1"}, tc.runErr, nil)
+			if got.Status != "error" {
+				t.Fatalf("status = %q, want %q when harness fault is joined", got.Status, "error")
+			}
+			if got.Failure == nil || got.Failure.Kind != "harness" {
+				t.Fatalf("failure = %+v, want harness failure", got.Failure)
+			}
+		})
+	}
+}
+
+func TestCompareSuitesRefusesUnfinishedCases(t *testing.T) {
+	for _, unfinished := range []string{"interrupted", "running", ""} {
+		t.Run("status_"+unfinished, func(t *testing.T) {
+			baseline := SuiteReport{
+				Version: 1, SuiteID: "s1", SuiteSHA256: "suite-hash", Label: "base", ExpectedModel: "m1",
+				Cases: []CaseReport{
+					{ID: "c1", Run: 1, FixtureSHA256: "digest-1", Status: unfinished},
+				},
+			}
+			candidate := SuiteReport{
+				Version: 1, SuiteID: "s1", SuiteSHA256: "suite-hash", Label: "cand", ExpectedModel: "m1",
+				Cases: []CaseReport{
+					{ID: "c1", Run: 1, FixtureSHA256: "digest-1", Status: "passed"},
+				},
+			}
+			var buf bytes.Buffer
+			if err := CompareSuites(&buf, baseline, candidate); err == nil {
+				t.Fatalf("CompareSuites accepted unfinished case status %q:\n%s", unfinished, buf.String())
+			}
+		})
+	}
+}

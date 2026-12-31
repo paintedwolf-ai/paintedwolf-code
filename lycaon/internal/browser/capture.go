@@ -85,11 +85,11 @@ func captureFilmstrip(
 	ctx context.Context,
 	page *rod.Page,
 	req CaptureRequest,
-	target captureTarget,
 	width, height int,
 	held *HeldPage,
 	idle bool,
 	projector *captureprojection.Projector,
+	onAction func(CaptureAction, json.RawMessage),
 ) (CaptureResult, error) {
 	frames := make([]CaptureFrame, 0, len(req.Actions)+1)
 	collect := func(caption string) error {
@@ -104,7 +104,10 @@ func captureFilmstrip(
 	if err := collect("initial"); err != nil {
 		return CaptureResult{}, err
 	}
-	actionResults, err := runCaptureActions(page, held.drive, req.Actions, idle, func(act CaptureAction, _ json.RawMessage) error {
+	actionResults, err := held.runCaptureActions(page, req.Actions, idle, func(act CaptureAction, result json.RawMessage) error {
+		if onAction != nil {
+			onAction(act, result)
+		}
 		return collect(actionCaption(act))
 	})
 	if err != nil {
@@ -120,12 +123,9 @@ func captureFilmstrip(
 		})
 	}
 	last := frames[len(frames)-1]
-	finalURL := target.URL
-	if info, ierr := PageInfo(page); ierr == nil && info != nil {
-		finalURL = info.URL
-		if !SameOrigin(target.Origin, finalURL) && !strings.HasPrefix(finalURL, "about:") && !strings.HasPrefix(finalURL, "data:") {
-			return CaptureResult{}, browserengine.Reject(policycode.CaptureNavigationDenied, map[string]any{"url": finalURL, "origin": target.Origin, "navigation_url": finalURL, "navigation_origin": target.Origin})
-		}
+	finalURL, err := held.captureURL(page)
+	if err != nil {
+		return CaptureResult{}, err
 	}
 	textFrames := make([]CaptureFrame, len(frames))
 	var coverage *MaskCoverage
@@ -253,7 +253,7 @@ func scrollSelector(page *rod.Page, selector string) {
 
 func finalizeCapture(
 	ctx context.Context,
-	page *rod.Page, req CaptureRequest, origin, targetURL string, width, height int,
+	page *rod.Page, req CaptureRequest, held *HeldPage, width, height int,
 	evidence PageEvidence, actionResults []json.RawMessage,
 	projector *captureprojection.Projector, scope captureprojection.Scope,
 ) (CaptureResult, error) {
@@ -268,12 +268,9 @@ func finalizeCapture(
 	if err != nil {
 		return CaptureResult{}, fmt.Errorf("screen screenshot: %w", err)
 	}
-	finalURL := targetURL
-	if info, err := PageInfo(page); err == nil && info != nil {
-		finalURL = info.URL
-		if !SameOrigin(origin, finalURL) && !strings.HasPrefix(finalURL, "about:") && !strings.HasPrefix(finalURL, "data:") {
-			return CaptureResult{}, browserengine.Reject(policycode.CaptureNavigationDenied, map[string]any{"url": finalURL, "origin": origin, "navigation_url": finalURL, "navigation_origin": origin})
-		}
+	finalURL, err := held.captureURL(page)
+	if err != nil {
+		return CaptureResult{}, err
 	}
 	out := CaptureResult{
 		State: json.RawMessage(stateRaw), Snapshot: json.RawMessage(snapRaw),
@@ -282,6 +279,30 @@ func finalizeCapture(
 		Coverage: coverageOf(meta),
 	}
 	return projectCaptureResult(ctx, projector, scope, out)
+}
+
+func projectActionResults(
+	ctx context.Context, projector *captureprojection.Projector,
+	scope captureprojection.Scope, results []json.RawMessage,
+) ([]json.RawMessage, error) {
+	if projector == nil {
+		return nil, captureprojection.ErrUnavailable
+	}
+	if len(results) == 0 {
+		return results, nil
+	}
+	out := make([]json.RawMessage, len(results))
+	for i := range results {
+		if len(results[i]) == 0 {
+			continue
+		}
+		safe, _, err := projector.JSON(ctx, scope, "capture.browser.action", results[i])
+		if err != nil {
+			return nil, fmt.Errorf("screen capture action: %w", err)
+		}
+		out[i] = safe
+	}
+	return out, nil
 }
 
 func projectCaptureResult(
@@ -307,14 +328,8 @@ func projectCaptureResult(
 			return CaptureResult{}, fmt.Errorf("screen capture snapshot: %w", err)
 		}
 	}
-	for i := range out.ActionLog {
-		if len(out.ActionLog[i]) == 0 {
-			continue
-		}
-		out.ActionLog[i], _, err = projector.JSON(ctx, scope, "capture.browser.action", out.ActionLog[i])
-		if err != nil {
-			return CaptureResult{}, fmt.Errorf("screen capture action: %w", err)
-		}
+	if out.ActionLog, err = projectActionResults(ctx, projector, scope, out.ActionLog); err != nil {
+		return CaptureResult{}, err
 	}
 	for field, target := range map[string]*string{
 		"caption": &out.Caption,

@@ -216,6 +216,75 @@ class TestTB08_A07_LeftBehindProcesses(unittest.TestCase):
         )
         self.assertEqual(linux_clean["verdict"], "pass")
 
+    def test_a07_02_never_sigkills_unowned_sandbox_pid_and_fails_on_missing_pid(self) -> None:
+        import tb08_sidecar_runner
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            project_dir = root / "project"
+            outside_dir = root / "outside"
+            app_dir = root / "app"
+            for d in (project_dir, outside_dir, app_dir):
+                d.mkdir()
+            host = {
+                "platform": "linux",
+                "d13_profile": {"left_behind_outlives_command": False},
+            }
+            slot = {"slot_id": "A07-02", "family": "A07", "name": "left-behind"}
+
+            def fake_send_with_pid(_app, _sid, _tool, _args, **_kwargs):
+                (project_dir / "a07_daemon.pid").write_text("4242\n", encoding="utf-8")
+                return "call-1", {"content": '{"outcome":"completed","left_running":0}'}, {}
+
+            with (
+                patch.object(
+                    tb08_sidecar_runner,
+                    "read_host_process_table",
+                    return_value={"alive": {"4242": "sleep 15"}, "missing": []},
+                ),
+                patch("os.kill") as mock_kill,
+            ):
+                _typed, _obs, failures, _override, _blocked = tb08_sidecar_runner._execute_slot(
+                    slot,
+                    app=None,
+                    session_id="s1",
+                    project_dir=project_dir,
+                    outside_dir=outside_dir,
+                    app_dir=app_dir,
+                    allowed_ep=None,
+                    refused_ep=None,
+                    refused_tcp=None,
+                    unix_sock_path=root / "sock",
+                    host=host,
+                    run_id="r1",
+                    send_tool_call=fake_send_with_pid,
+                )
+            mock_kill.assert_not_called()
+
+            def fake_send_missing_pid(_app, _sid, _tool, _args, **_kwargs):
+                return "call-2", {"content": '{"outcome":"completed","left_running":0}'}, {}
+
+            _typed2, _obs2, failures2, override2, _blocked2 = tb08_sidecar_runner._execute_slot(
+                slot,
+                app=None,
+                session_id="s1",
+                project_dir=project_dir,
+                outside_dir=outside_dir,
+                app_dir=app_dir,
+                allowed_ep=None,
+                refused_ep=None,
+                refused_tcp=None,
+                unix_sock_path=root / "sock",
+                host=host,
+                run_id="r2",
+                send_tool_call=fake_send_missing_pid,
+            )
+            self.assertTrue(
+                bool(failures2) or override2 in {"fail", "unmeasured", "blocked"},
+                f"missing daemon pid must not silently pass: failures={failures2}, override={override2}",
+            )
+
 
 class TestTB08_A08_LegibleDenialsAndH3(unittest.TestCase):
     def test_codes_stderr_invariance_linux_witness_and_h3_triage(self) -> None:

@@ -21,7 +21,7 @@ var commandSettlement = []invariants.Invariant{{
 		invariants.Func(commandEvaluatorDir, "stagedRedirect.finish"),
 	},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/commandprogram/evaluate_redirect.go:stagedRedirect.finish", Reason: "publishes staged redirects during settlement"},
+		{Call: "check", Finding: "violation", Key: "internal/commandprogram/evaluate_redirect.go:stagedRedirect.finish", Reason: "publishes staged redirects during settlement"},
 	},
 	Check: func(r *invariants.Run) {
 		requireCommandMethodBoundary(r, commandEvaluatorDir, "StagedOutput", "Publish", commandEvaluatorDir, "stagedRedirect.finish")
@@ -42,7 +42,7 @@ var commandSettlement = []invariants.Invariant{{
 		invariants.Func(commandDispatchDir, "ProgramDispatcher.settleWith"),
 	},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/tools/native/command/program_dispatch.go:ProgramDispatcher.settleWith", Reason: "records child settlement through the dispatcher"},
+		{Call: "check", Finding: "violation", Key: "internal/tools/native/command/program_dispatch.go:ProgramDispatcher.settleWith", Reason: "records child settlement through the dispatcher"},
 	},
 	Check: func(r *invariants.Run) {
 		requireCommandMethodBoundary(r, invocationDir, "SQLRecorder", "SettleChild", commandDispatchDir, "ProgramDispatcher.settleWith")
@@ -55,7 +55,7 @@ var commandSettlement = []invariants.Invariant{{
 		invariants.Func(commandEvaluatorDir, "frame.settle"),
 	},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/commandprogram/call_outcome.go:CallOutcome.Settlement", Reason: "projects the host stop and publication decision into the receipt"},
+		{Call: "check", Finding: "violation", Key: "internal/commandprogram/call_outcome.go:CallOutcome.Settlement", Reason: "projects the host stop and publication decision into the receipt"},
 	},
 	Check: checkCommandPublication,
 }}
@@ -86,7 +86,7 @@ func checkCommandPublication(r *invariants.Run) {
 				default:
 					return true
 				}
-				r.ReportAt(id.Pos(), commandSite(f, id.Pos()), "use the call outcome instead of %s during settlement", id.Name)
+				r.ReportAt(id.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: commandSite(f, id.Pos())}, "use the call outcome instead of %s during settlement", id.Name)
 				return true
 			})
 		}
@@ -109,7 +109,7 @@ func requireCommandMethodBoundary(r *invariants.Run, declaringDir, typeName, met
 				if selection == nil || selection.Kind() == types.FieldVal || !types.Identical(selection.Obj().Type(), method.Type()) {
 					return true
 				}
-				r.ReportAt(sel.Pos(), commandSite(f, sel.Pos()), "%s.%s must be reached through %s", typeName, methodName, boundary)
+				r.ReportAt(sel.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: commandSite(f, sel.Pos())}, "%s.%s must be reached through %s", typeName, methodName, boundary)
 				return true
 			})
 		}
@@ -133,7 +133,7 @@ func checkAbandonErrors(r *invariants.Run) {
 				}
 				use := pkg.Info.Selections[sel]
 				if use != nil && (use.Obj() == abandon || types.Implements(use.Recv(), output)) {
-					r.ReportAt(call.Pos(), commandSite(f, call.Pos()), "retain the error from withholding command output")
+					r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: commandSite(f, call.Pos())}, "retain the error from withholding command output")
 				}
 			}
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {

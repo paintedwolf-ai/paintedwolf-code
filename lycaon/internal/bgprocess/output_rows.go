@@ -28,6 +28,7 @@ func (s *outputSequence) current() uint64 {
 
 // sessionSequence outlives the session's jobs, so a number is never used twice.
 func (r *processTable) sessionSequence(sessionID string) *outputSequence {
+	sessionID = strings.TrimSpace(sessionID)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	sequence := r.sequences[sessionID]
@@ -38,10 +39,20 @@ func (r *processTable) sessionSequence(sessionID string) *outputSequence {
 	return sequence
 }
 
+func (r *processTable) peekSequence(sessionID string) *outputSequence {
+	sessionID = strings.TrimSpace(sessionID)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.sequences[sessionID]
+}
+
 // Forgotten reports the number of the last chunk of each job this run of the
 // app no longer holds, or zero for one that wrote nothing.
 func (r *Output) Forgotten(sessionID string) map[string]uint64 {
-	sequence := r.jobs.sessionSequence(sessionID)
+	sequence := r.jobs.peekSequence(sessionID)
+	if sequence == nil {
+		return nil
+	}
 	sequence.mu.Lock()
 	defer sequence.mu.Unlock()
 	return maps.Clone(sequence.forgotten)
@@ -122,7 +133,11 @@ func (o OutputRows) ByNumber() OutputRows {
 
 // LastNumber is the number of the last chunk the session's jobs have written.
 func (r *Output) LastNumber(sessionID string) uint64 {
-	return r.jobs.sessionSequence(sessionID).current()
+	sequence := r.jobs.peekSequence(sessionID)
+	if sequence == nil {
+		return 0
+	}
+	return sequence.current()
 }
 
 // Rows reads the retained output of the session's jobs in sequence order. With

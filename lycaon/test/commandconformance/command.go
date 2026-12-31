@@ -89,8 +89,13 @@ func selectCases(all []Case, ids []string) ([]Case, error) {
 	if len(ids) == 0 {
 		return all, nil
 	}
+	seen := make(map[string]bool, len(ids))
 	var out []Case
 	for _, id := range ids {
+		if seen[id] {
+			return nil, fmt.Errorf("duplicate case %q", id)
+		}
+		seen[id] = true
 		i := slices.IndexFunc(all, func(c Case) bool { return c.ID == id })
 		if i < 0 {
 			return nil, fmt.Errorf("unknown case %q", id)
@@ -100,43 +105,73 @@ func selectCases(all []Case, ids []string) ([]Case, error) {
 	return out, nil
 }
 
+func sameCaseIDSet(a, b []Case) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	seen := make(map[string]bool, len(a))
+	for _, c := range a {
+		seen[c.ID] = true
+	}
+	for _, c := range b {
+		if !seen[c.ID] {
+			return false
+		}
+	}
+	return len(seen) == len(b)
+}
+
 // capture stores new snapshots for cases and keeps the others the corpus still has.
 // Snapshots from other images are discarded, so they are captured again in full.
 func capture(ctx context.Context, r imageRunner, cases []Case, gitSeed bool, out io.Writer) error {
-	if gitSeed {
-		files, err := CaptureGitSeed(ctx, r)
-		if err != nil {
-			return err
-		}
-		if err := writeJSON(GitSeedPath, files); err != nil {
-			return err
-		}
-		_, _ = fmt.Fprintf(out, "recorded the Git seed: %d entries\n", len(files))
-	}
-	seed, err := readGitSeed()
-	if err != nil {
-		return err
-	}
 	stored, err := readSnapshots()
 	if err != nil {
 		return err
 	}
+	allCases := Cases()
 	images := Images(r.Manifest())
 	if !imagesEqual(stored.Userlands, images) {
-		if len(cases) != len(Cases()) {
+		if !sameCaseIDSet(cases, allCases) {
 			return errors.New("the snapshots come from other images; capture every case")
 		}
 		stored = &Snapshots{Userlands: images, Cases: map[string]map[referenceuserland.ID]Snapshot{}}
+	}
+	var seedFiles map[string]*File
+	var seed GitSeed
+	if gitSeed {
+		seedFiles, err = CaptureGitSeed(ctx, r)
+		if err != nil {
+			return err
+		}
+		seedData, err := encodeJSON(seedFiles, "  ")
+		if err != nil {
+			return err
+		}
+		seed, err = decodeGitSeed(seedData)
+		if err != nil {
+			return err
+		}
+	} else {
+		seed, err = readGitSeed()
+		if err != nil {
+			return err
+		}
 	}
 	captured, err := Capture(ctx, r, cases, seed)
 	if err != nil {
 		return err
 	}
 	maps.Copy(stored.Cases, captured)
-	stored.Retain(Cases())
+	stored.Retain(allCases)
 	data, err := stored.Encode()
 	if err != nil {
 		return err
+	}
+	if gitSeed {
+		if err := writeJSON(GitSeedPath, seedFiles); err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintf(out, "recorded the Git seed: %d entries\n", len(seedFiles))
 	}
 	if err := os.WriteFile(SnapshotsPath, data, 0o644); err != nil {
 		return err

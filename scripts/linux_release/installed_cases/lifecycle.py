@@ -96,7 +96,9 @@ def state(identity: dict):
         return None
     if len(row) < 20:
         raise ValueError('owned lifecycle process has an invalid stat record')
-    return row[0] if row[19] == identity['start_ticks'] else None
+    if row[19] != identity['start_ticks'] or row[0] == 'Z':
+        return None
+    return row[0]
 
 
 def capture(witness: dict, host_execution: bool = False) -> list[dict]:

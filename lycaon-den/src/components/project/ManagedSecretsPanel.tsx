@@ -26,7 +26,7 @@ import {
   revealManagedSecret,
 } from "../../platform/presence.ts";
 import { secretClipboardLease } from "../../utils/secret-clipboard.ts";
-import { copyTextToClipboard } from "../../utils/clipboard.ts";
+import { copyToClipboard } from "../../utils/clipboard.ts";
 import { paginateSlice } from "../../list/pagination.ts";
 import {
   MANAGED_SECRETS_COPY as C,
@@ -293,23 +293,33 @@ export function ManagedSecretsPanel(props: Props) {
   };
 
   const copyReference = (secret: ManagedSecret) => {
-    void copyTextToClipboard(secret.reference);
-    setCopied(true);
-    clearTimeout(copiedTimer);
-    copiedTimer = setTimeout(() => {
-      if (alive) setCopied(false);
-    }, COPIED_MS);
+    void copyToClipboard(secret.reference, {
+      label: "reference",
+      onCopied: () => {
+        if (!alive) return;
+        setCopied(true);
+        clearTimeout(copiedTimer);
+        copiedTimer = setTimeout(() => {
+          if (alive) setCopied(false);
+        }, COPIED_MS);
+      },
+    });
   };
 
   const copyVariable = (secret: ManagedSecret) => {
     const variable = secret.variable?.trim();
     if (!variable) return;
-    void copyTextToClipboard(variable);
-    setVariableCopied(true);
-    clearTimeout(variableCopiedTimer);
-    variableCopiedTimer = setTimeout(() => {
-      if (alive) setVariableCopied(false);
-    }, COPIED_MS);
+    void copyToClipboard(variable, {
+      label: "variable",
+      onCopied: () => {
+        if (!alive) return;
+        setVariableCopied(true);
+        clearTimeout(variableCopiedTimer);
+        variableCopiedTimer = setTimeout(() => {
+          if (alive) setVariableCopied(false);
+        }, COPIED_MS);
+      },
+    });
   };
 
   const absorb = (updated: ManagedSecret) => {

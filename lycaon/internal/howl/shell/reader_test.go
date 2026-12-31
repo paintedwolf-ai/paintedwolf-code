@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"reflect"
 	"slices"
 	"testing"
@@ -315,15 +316,20 @@ func TestProvenPathDemandIsolation(t *testing.T) {
 	}
 }
 
-func (p *pathHost) LoadCallee(ctx context.Context, tables []string, callee string) (relation.Snapshot, error) {
-	p.paths = append(p.paths, callee)
+func (*pathHost) TooLarge() error { return nil }
+
+func (p *pathHost) LoadQuestion(ctx context.Context, _ []string, q relation.Question) (relation.Snapshot, bool, error) {
+	if q.Callee == "" {
+		return relation.Snapshot{}, false, ctx.Err()
+	}
+	p.paths = append(p.paths, q.Callee)
 	selected := map[string][][]any{"snapshot": p.facts["snapshot"], "coverage": p.facts["coverage"], "calls": {}}
 	for _, r := range p.facts["calls"] {
-		if r[1] == callee {
+		if r[1] == q.Callee {
 			selected["calls"] = append(selected["calls"], r)
 		}
 	}
-	return relation.Snapshot{ID: "pinned", Tables: selected}, ctx.Err()
+	return relation.Snapshot{ID: "pinned", Tables: selected}, true, ctx.Err()
 }
 
 func TestCalleeLiteralDemandIsolation(t *testing.T) {
@@ -497,6 +503,40 @@ func TestReaderEndsTheTransactionOfAFailedQuery(t *testing.T) {
 			invoke(t, h, "add", 0, "", mainPath, "INSERT INTO saved VALUES(2)")
 			if err := read("SELECT n FROM saved"); Kind(err) != Stale {
 				t.Fatalf("read after another write: %v, want %v", err, Stale)
+			}
+		})
+	}
+}
+
+func TestReaderClosePreservesInnerTimeoutAndClosedPipe(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		innerErr error
+		wantNil  bool
+	}{
+		{"inner_timeout", context.DeadlineExceeded, false},
+		{"closed_pipe", io.ErrClosedPipe, false},
+		{"reader_cancel", context.Canceled, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := graphHost(t)
+			r, err := OpenReader(t.Context(), Invocation{Broker: h, Budget: h, Args: []string{mainPath}})
+			testutil.FailErr(t, "open reader", err)
+			done := make(chan struct{})
+			close(done)
+			r.mu.Lock()
+			r.active = &Cursor{reader: r, done: done, err: tc.innerErr}
+			r.mu.Unlock()
+
+			closeErr := r.Close()
+			if tc.wantNil {
+				if closeErr != nil {
+					t.Fatalf("Close() = %v, want nil", closeErr)
+				}
+				return
+			}
+			if !errors.Is(closeErr, tc.innerErr) {
+				t.Fatalf("Close() = %v, want %v", closeErr, tc.innerErr)
 			}
 		})
 	}

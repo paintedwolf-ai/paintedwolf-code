@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/project"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
@@ -17,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -55,6 +57,7 @@ func TestHarnessPreservesWorkerRuntimeCancellation(t *testing.T) {
 type scriptedHarness struct {
 	t         *testing.T
 	root      string
+	database  *db.Store
 	projects  *project.SQLRegistry
 	attached  *project.Project
 	sessions  *store.Repositories
@@ -76,7 +79,7 @@ func newScriptedHarness(t *testing.T, files map[string]string) *scriptedHarness 
 	t.Setenv(configdir.EnvDev, "1")
 	t.Setenv(configdir.EnvHarness, "1")
 	database := testdbfixture.Open(t, "scripted.db")
-	h := &scriptedHarness{t: t, root: t.TempDir(), data: t.TempDir(), fallback: &countingFallback{}}
+	h := &scriptedHarness{t: t, root: t.TempDir(), data: t.TempDir(), database: database, fallback: &countingFallback{}}
 	for name, body := range files {
 		testutil.FailErr(t, "write baseline", os.WriteFile(filepath.Join(h.root, name), []byte(body), 0o600))
 	}
@@ -127,6 +130,7 @@ func (h *scriptedHarness) dispatch(childID string, scope api.TaskScope, files []
 	if claimed.ID != id {
 		h.t.Fatal("claimed a different job")
 	}
+	testdbseed.InsertWorkerRound(h.t, h.database, id)
 	return claimed
 }
 

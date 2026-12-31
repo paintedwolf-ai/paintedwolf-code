@@ -11,6 +11,13 @@ func canonicalizeExisting(path string) (string, bool) {
 	if linkFreePath(path) {
 		return path, true
 	}
+	// The kernel names a missing entry or a loop in one call. EvalSymlinks
+	// would follow a loop 255 times.
+	var st unix.Stat_t
+	switch err := unix.Stat(path, &st); err {
+	case unix.ENOENT, unix.ENOTDIR, unix.ELOOP:
+		return "", false
+	}
 	resolved, err := filepath.EvalSymlinks(path)
 	return resolved, err == nil
 }

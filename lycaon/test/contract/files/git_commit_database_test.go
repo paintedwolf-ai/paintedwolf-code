@@ -21,7 +21,7 @@ func TestGitCommitStagesProjectDatabaseFiles(t *testing.T) {
 	for _, path := range paths {
 		contractcheck.FailErr(t, "write binary database fixture", os.WriteFile(filepath.Join(root, path), []byte(content), 0o644))
 	}
-	hash, _, err := native.GitMutations{Git: git.NewManager(), Boundary: contractcheck.ProdToolBoundary(t)}.Commit(t.Context(), implementToolContext(root), native.GitCommitRequest{Message: "Record database fixtures", Paths: paths})
+	hash, _, err := native.GitMutations{Git: git.NewManagerAt(t.TempDir()), Boundary: contractcheck.ProdToolBoundary(t)}.Commit(t.Context(), implementToolContext(root), native.GitCommitRequest{Message: "Record database fixtures", Paths: paths})
 	contractcheck.FailErr(t, "commit database fixtures", err)
 	if hash == "" {
 		t.Fatal("database fixture commit returned no hash")

@@ -15,14 +15,15 @@ import (
 
 // WorkerCycleGuardDeps wires in-flight worker checks for coordinator task().
 type WorkerCycleGuardDeps struct {
-	Workers         workeroutcomes.CycleLedger
-	MaxWorkers      func(ctx context.Context, sessionID string) int
-	MaxReadWorkers  func(ctx context.Context, sessionID string) int
-	MaxWriteWorkers func(ctx context.Context, sessionID string) int
+	Workers workeroutcomes.CycleLedger
+	Limits  func(ctx context.Context, sessionID string) (workflowfacts.ParallelTaskLimits, error)
 	// PendingObligations names the phase work that has to settle before dispatch.
 	PendingObligations func(ctx context.Context, sessionID string) (workflowfacts.PendingObligations, error)
 	// RepoKnownEmpty reports whether the session workspace is empty.
 	RepoKnownEmpty func(ctx context.Context, workspacePath string) bool
+	// Starting are the workers that the same request starts before this one. One
+	// that waits for another worker takes no slot.
+	Starting []api.WorkerTask
 }
 
 // ObserveTaskDispatch publishes the requested worker's guard facts for any
@@ -54,7 +55,10 @@ func ObserveTaskDispatch(
 		}
 	}
 	agentType, scope := identity.AgentType, identity.Scope
-	caps := parallelTaskCaps(ctx, deps, sess)
+	caps, err := parallelTaskCaps(ctx, deps, sess)
+	if err != nil {
+		return err
+	}
 	publishTaskScopeFacts(gc, scope, caps, agentType)
 	gc.Workers.ProfileMutationCapable = identity.MutationCapable
 	publishRepoEmptyReadOnlyFacts(ctx, deps, sess, agentType, gc)
@@ -93,6 +97,18 @@ func ObserveTaskDispatch(
 		return err
 	}
 	capacity := reading.Capacity()
+	for _, task := range deps.Starting {
+		if len(task.AfterWorkers) > 0 {
+			continue
+		}
+		capacity.OccupiedSlots++
+		if task.EffectiveScope().IsWrite() {
+			capacity.OccupiedWriteSlots++
+		} else {
+			capacity.OccupiedReadSlots++
+		}
+		capacity.OccupiedJobs = append(capacity.OccupiedJobs, task)
+	}
 	active := capacity.OccupiedJobs
 	gc.Workers.ActiveWorkerCount = int64(capacity.OccupiedSlots)
 	gc.Workers.WorkersIdle = reading.WholeSetWait("").Satisfied
@@ -188,18 +204,13 @@ func observeCoordinatorTaskScope(
 	gc.PutRejectData(code, data)
 }
 
-func parallelTaskCaps(ctx context.Context, deps WorkerCycleGuardDeps, sess *api.Session) ParallelTaskCaps {
-	maxTotal := 0
-	maxRead := 0
-	maxWrite := 0
-	if deps.MaxWorkers != nil && sess != nil {
-		maxTotal = deps.MaxWorkers(ctx, sess.ID)
+func parallelTaskCaps(ctx context.Context, deps WorkerCycleGuardDeps, sess *api.Session) (ParallelTaskCaps, error) {
+	var limits workflowfacts.ParallelTaskLimits
+	if deps.Limits != nil && sess != nil {
+		var err error
+		if limits, err = deps.Limits(ctx, sess.ID); err != nil {
+			return ParallelTaskCaps{}, err
+		}
 	}
-	if deps.MaxReadWorkers != nil && sess != nil {
-		maxRead = deps.MaxReadWorkers(ctx, sess.ID)
-	}
-	if deps.MaxWriteWorkers != nil && sess != nil {
-		maxWrite = deps.MaxWriteWorkers(ctx, sess.ID)
-	}
-	return ResolveParallelTaskCaps(maxTotal, maxRead, maxWrite)
+	return ResolveParallelTaskCaps(limits.Total, limits.Read, limits.Write), nil
 }

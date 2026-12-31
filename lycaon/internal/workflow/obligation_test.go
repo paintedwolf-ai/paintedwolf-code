@@ -18,6 +18,7 @@ import (
 type stubWorkflowObligation struct {
 	status   api.WorkflowRunObligation
 	enterErr error
+	readErr  error
 	onEnter  func(*api.WorkflowRun)
 }
 
@@ -33,7 +34,7 @@ func (s *stubWorkflowObligation) OnPhaseEnter(_ context.Context, run *api.Workfl
 }
 
 func (s *stubWorkflowObligation) Status(context.Context, string, string) (api.WorkflowRunObligation, error) {
-	return s.status, nil
+	return s.status, s.readErr
 }
 
 func obligationTestManifest() workflowdef.Manifest {
@@ -82,6 +83,12 @@ func TestRecordObligationTerminalAdvancesPhase(t *testing.T) {
 	if len(pending.Kinds) != 1 || pending.Kinds[0] != "scan" {
 		t.Fatalf("pending obligations = %#v", pending)
 	}
+
+	obligation.readErr = errors.New("scan ledger cannot be read")
+	if pending, err := mgr.Policy.PendingObligations(ctx, "sess-1"); !errors.Is(err, obligation.readErr) || len(pending.Kinds) != 0 {
+		t.Fatalf("unread obligations = %#v, %v", pending, err)
+	}
+	obligation.readErr = nil
 
 	obligation.status = api.WorkflowRunObligation{
 		Kind: "scan", Status: api.ObligationStatusComplete, Detail: map[string]any{"findings_count": 4},

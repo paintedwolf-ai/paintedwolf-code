@@ -58,7 +58,7 @@ func handlerScan(r *invariants.Run, tree handlerErrorTree) ([]*handlerErrors, de
 		return scan{handlers: handlers, details: details, guardedCodes: prog.sentinels.guardedCodes, problems: problems}, nil
 	})
 	for _, problem := range s.problems {
-		r.ReportAt(problem.pos, problem.key, "registration: %s", problem.message)
+		r.ReportAt(problem.pos, invariants.ID{Call: "check", Finding: "violation", Key: problem.key}, "registration: %s", problem.message)
 	}
 	return s.handlers, s.details, s.guardedCodes
 }
@@ -79,23 +79,23 @@ func handlersEmitOnlyDeclaredErrors(r *invariants.Run) {
 	for _, h := range handlers {
 		id := operations[h.operation].OperationID
 		if id == "" {
-			r.ReportAt(h.site, h.operation, "%s: registered with no generated operation", h.operation)
+			r.ReportAt(h.site, invariants.ID{Call: "check", Finding: "violation", Key: h.operation}, "%s: registered with no generated operation", h.operation)
 			continue
 		}
 		for site := range h.unresolved {
 			unresolved[site] = append(unresolved[site], id)
 		}
 		for _, message := range undeclaredErrorViolationsWithCodes(id, h, declared[id], declaredCodes[id], guardedCodes, vocabularyStatus) {
-			r.ReportAt(h.site, id, "%s", message)
+			r.ReportAt(h.site, invariants.ID{Call: "check", Finding: "violation", Key: id}, "%s", message)
 		}
 	}
 	for site, ids := range unresolved {
-		r.ReportAt(site.pos, "code:"+site.key, "%s: error code at %s does not resolve to a vocabulary constant (%d operations)", ids[0], site.message, len(ids))
+		r.ReportAt(site.pos, invariants.ID{Call: "check", Finding: "violation", Key: "code:" + site.key}, "%s: error code at %s does not resolve to a vocabulary constant (%d operations)", ids[0], site.message, len(ids))
 	}
 	cfg, err := usernotice.LoadNoticeDir(r.Path(userNoticesDir))
 	must(r, "load the platform notice catalog", err)
 	for _, issue := range undeclaredDetailViolations(emitted, noticeContextSchema(cfg)) {
-		r.ReportAt(issue.pos, issue.key, "%s", issue.message)
+		r.ReportAt(issue.pos, invariants.ID{Call: "check", Finding: "violation", Key: issue.key}, "%s", issue.message)
 	}
 	checkUnansweredContext(r, emitted, cfg)
 }
@@ -114,7 +114,7 @@ func checkUnansweredContext(r *invariants.Run, emitted detailEmissions, cfg *use
 			if !emitted.keys[code][key].IsValid() {
 				site := catalogload.NoticeSite(r, code)
 				site.Key = code + "." + key
-				r.ReportInput(site, "%s: context_schema key %s is never answered in details", code, key)
+				r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "%s: context_schema key %s is never answered in details", code, key)
 			}
 		}
 	}

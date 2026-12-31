@@ -62,9 +62,10 @@ export function BlueprintCard(props: Props) {
     () => ({
       content: props.view.showActions && !props.loading ? props.content : null,
       open: expanded(),
+      shown: shownContent(),
     }),
-    ({ content, open }) => {
-      if (content === null || content === shownContent()) return;
+    ({ content, open, shown }) => {
+      if (content === null || content === shown) return;
       if (open) setShownContent(content);
       else setExpanded(true);
     },

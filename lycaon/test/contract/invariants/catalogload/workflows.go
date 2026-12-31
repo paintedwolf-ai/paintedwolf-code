@@ -98,7 +98,7 @@ var workflows = []invariants.Invariant{{
 		for key, m := range all {
 			for _, rel := range m.Rules {
 				if strings.TrimSpace(rel) != "" && !configPathExists(r, rel) {
-					r.ReportInput(set.site(r, key), "%s: rules path %s does not exist", key, rel)
+					r.ReportInput(set.site(r, key), invariants.ID{Call: "check", Finding: "violation", Key: set.site(r, key).Key}, "%s: rules path %s does not exist", key, rel)
 				}
 			}
 		}
@@ -117,7 +117,7 @@ var workflows = []invariants.Invariant{{
 			r.Must(err)
 			for _, rel := range spec.Rules {
 				if !configPathExists(r, rel) {
-					r.ReportInput(snib.InputSite{File: "lycaon/" + rel, Key: string(posture)}, "posture %s: rules path %s does not exist", posture, rel)
+					r.ReportInput(snib.InputSite{File: "lycaon/" + rel, Key: string(posture)}, invariants.ID{Call: "check", Finding: "violation", Key: string(posture)}, "posture %s: rules path %s does not exist", posture, rel)
 				}
 			}
 		}
@@ -149,7 +149,7 @@ func workflowInjectsCloseOverPackDependencies(r *invariants.Run) {
 		dir := strings.TrimSuffix(file, "extension.yaml")
 		manifest, err := extpacks.ParseManifest(dir, r.Bytes(file))
 		if err != nil {
-			r.ReportInput(snib.InputSite{File: file, Line: 1, Key: "manifest-parse"}, "parse pack manifest %s: %v", file, err)
+			r.ReportInput(snib.InputSite{File: file, Line: 1, Key: "manifest-parse"}, invariants.ID{Call: "check", Finding: "violation", Key: "manifest-parse"}, "parse pack manifest %s: %v", file, err)
 			continue
 		}
 		deps := make([]string, 0, len(manifest.Dependencies))
@@ -224,7 +224,8 @@ func workflowInjectsCloseOverPackDependencies(r *invariants.Run) {
 		}
 		owner := ownerOf(file)
 		if owner == nil {
-			r.ReportInput(set.site(r, key), "%s: live workflow %s has no owning pack extension.yaml", key, file)
+			site := set.site(r, key)
+			r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "%s: live workflow %s has no owning pack extension.yaml", key, file)
 			continue
 		}
 		for _, inj := range m.Injects {
@@ -235,7 +236,8 @@ func workflowInjectsCloseOverPackDependencies(r *invariants.Run) {
 			}
 			checked++
 			if !closureHasGuidance(owner.id, render) {
-				r.ReportInput(set.site(r, key), "%s (%s) renders guidance/%s outside its declared dependency closure", key, owner.id, render)
+				site := set.site(r, key)
+				r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "%s (%s) renders guidance/%s outside its declared dependency closure", key, owner.id, render)
 			}
 		}
 	}

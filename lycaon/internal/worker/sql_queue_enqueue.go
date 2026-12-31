@@ -5,11 +5,13 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/worker/taskbrief"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -62,7 +64,7 @@ func (q *SQLQueue) EnqueueWithTx(
 		}
 		hooks := TxJobHooks{
 			Insert: func(ctx context.Context, tx *sql.Tx) error {
-				return insertTask(ctx, q.store.queries.WithTx(tx), task, false)
+				return insertTask(ctx, tx, q.store.queries.WithTx(tx), task, false)
 			},
 			Announce: func(ctx context.Context, tx *sql.Tx) error {
 				return q.store.emitJobTx(ctx, tx, task.ID)
@@ -130,6 +132,20 @@ func (q *SQLQueue) PrepareEnqueue(ctx context.Context, projectID string, task *a
 	if err := ApplyEnqueueDefaults(task, scope, DefaultWorkersConfig()); err != nil {
 		return err
 	}
+	if err := q.checkAdmission(ctx, task); err != nil {
+		return err
+	}
+	if task.ID == "" {
+		task.ID = uuid.NewString()
+	}
+	if task.EffectiveScope().IsWrite() && strings.TrimSpace(task.OverlayID) == "" {
+		task.OverlayID = task.ID
+	}
+	return nil
+}
+
+// checkAdmission refuses a job whose prerequisites or workflow do not admit it.
+func (q *SQLQueue) checkAdmission(ctx context.Context, task *api.WorkerTask) error {
 	if err := validatePrerequisites(ctx, *task, q.reads.Get); err != nil {
 		return err
 	}
@@ -150,13 +166,66 @@ func (q *SQLQueue) PrepareEnqueue(ctx context.Context, projectID string, task *a
 			}
 		}
 	}
-	if task.ID == "" {
-		task.ID = uuid.NewString()
-	}
-	if task.EffectiveScope().IsWrite() && strings.TrimSpace(task.OverlayID) == "" {
-		task.OverlayID = task.ID
-	}
 	return nil
+}
+
+// AlreadyStartedError names the job an earlier call with the same identity and
+// arguments started.
+type AlreadyStartedError struct{ Task api.WorkerTask }
+
+func (e *AlreadyStartedError) Error() string {
+	return "tool call already started job " + e.Task.ID
+}
+
+func (q *SQLQueue) started(ctx context.Context, task api.WorkerTask) error {
+	prior, ok, err := q.idempotentTask(ctx, task)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return nil
+	}
+	if err := compareTaskReceipt(prior, task); err != nil {
+		return err
+	}
+	return &AlreadyStartedError{Task: *prior}
+}
+
+// CommitStart runs write in one transaction while the session admits work, and
+// wakes claimers once it has committed. write inserts the prepared task with
+// InsertTaskTx.
+func (q *SQLQueue) CommitStart(ctx context.Context, task api.WorkerTask, write func(tx *sql.Tx) error) error {
+	return q.WithTaskAdmission(ctx, task, func() error {
+		if err := q.started(ctx, task); err != nil {
+			return err
+		}
+		if err := q.checkAdmission(ctx, &task); err != nil {
+			return err
+		}
+		if err := q.store.inTx(ctx, func(_ *db.Queries, tx *sql.Tx) error { return write(tx) }); err != nil {
+			if prior := q.started(ctx, task); prior != nil {
+				return prior
+			}
+			return err
+		}
+		q.changes.board(ctx, task, task.ProjectID)
+		q.NotifyRunnable()
+		return nil
+	})
+}
+
+// CheckStart refuses a prepared job whose prerequisites or workflow no longer
+// admit it. The caller holds the session's admission.
+func (q *SQLQueue) CheckStart(ctx context.Context, task api.WorkerTask) error {
+	return q.checkAdmission(ctx, &task)
+}
+
+// InsertTaskTx adds a prepared task to the caller's transaction.
+func (q *SQLQueue) InsertTaskTx(ctx context.Context, tx *sql.Tx, task api.WorkerTask) error {
+	if err := insertTask(ctx, tx, q.store.queries.WithTx(tx), task, false); err != nil {
+		return err
+	}
+	return q.store.emitJobTx(ctx, tx, task.ID)
 }
 
 // PublishEnqueued refreshes projections and wakes claimers.
@@ -391,12 +460,23 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 		copyCanceledResult(task, result)
 		return nil
 	}
-	var kept keptChanges
+	var kept KeptChanges
 	save := func() error {
 		inspected := false
-		err := q.Branches.settleCanceledRuntime(ctx, jobID, func() {
+		retained, err := q.Branches.settleCanceledRuntime(ctx, jobID, func() {
 			kept = q.Branches.keepChanges(ctx, task, false)
 			inspected = true
+		}, func() bool {
+			if kept.checkpointID != "" || kept.held {
+				return false
+			}
+			if !inspected {
+				return true
+			}
+			if kept.unsaved == nil {
+				return false
+			}
+			return !q.Branches.keepWorkspace(ctx, task)
 		})
 		if err == nil && !inspected && task.WorkspaceRoot != "" {
 			inspect, kindErr := needsRoundInspection(task)
@@ -404,10 +484,42 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 				kept = holdUnreadableRound(kindErr)
 				return nil
 			}
-			kept.held = q.Branches.keepWorkspace(ctx, task)
-			if inspect {
-				// Mandatory retention can run without surveying this round.
-				kept.changes.Err = errors.New("worker runtime settled without inspecting the round")
+			if _, cpID, ok := workspace.BranchCheckpoint(task.WorkspaceRoot); ok && cpID != "" {
+				kept.checkpointID = cpID
+				if _, manifest, present, openErr := session.OpenTaskCheckpointStore(ctx, task, cpID); openErr == nil && present {
+					for _, entry := range manifest.Entries {
+						if entry.Path.Rel != "" {
+							kept.changes.Paths = append(kept.changes.Paths, entry.Path.Rel)
+						}
+					}
+					kept.changes.observed = true
+				}
+			} else if !retained {
+				if paths, ok := q.Branches.recoveredWorkPaths(task.ID); ok {
+					kept.inRecoveryFolder = true
+					kept.changes.Paths = paths
+					kept.changes.observed = true
+				} else {
+					kept.held = q.Branches.keepWorkspace(ctx, task)
+					if inspect {
+						// Mandatory retention can run without surveying this round.
+						kept.changes.Err = errors.New("worker runtime settled without inspecting the round")
+					}
+				}
+			} else {
+				kept.held = q.Branches.keepWorkspace(ctx, task)
+				if inspect {
+					// Mandatory retention can run without surveying this round.
+					kept.changes.Err = errors.New("worker runtime settled without inspecting the round")
+				}
+			}
+		}
+		if err == nil && kept.checkpointID == "" && task.WorkspaceRoot != "" {
+			if retained {
+				kept.inRecoveryFolder = true
+			} else if kept.unsaved != nil && q.Branches.keepWorkspace(ctx, task) {
+				kept.held = true
+				kept.inWorkspace = filepath.Base(filepath.Clean(task.WorkspaceRoot))
 			}
 		}
 		return err

@@ -358,12 +358,14 @@ func TestAResultNamesAWorkspaceOnlyWhileItAloneHoldsTheChanges(t *testing.T) {
 			w.startRound("job-2", "go on")
 			w.stop("job-2")
 		}},
-		"worker closed": {recovered: true, end: func(t *testing.T, w *laneWorker, root string) {
+		"worker closed": {stays: true, end: func(t *testing.T, w *laneWorker, root string) {
 			_, err := w.database.ExecContext(t.Context(), `UPDATE workers SET closed_at = created_at, closed_reason = 'done'`)
 			testutil.FailErr(t, "close the worker", err)
 			w.reconcile()
-			if _, err := os.Lstat(root); !errors.Is(err, os.ErrNotExist) {
-				t.Fatalf("the workspace of the closed worker stays: %v", err)
+			// An uncheckpointed workspace with an unreadable file is retained on disk
+			// until its changes can be accounted for, so the result keeps naming it.
+			if _, err := os.Lstat(root); err != nil {
+				t.Fatalf("the uncheckpointed workspace of the closed worker vanished: %v", err)
 			}
 		}},
 	} {
@@ -371,7 +373,6 @@ func TestAResultNamesAWorkspaceOnlyWhileItAloneHoldsTheChanges(t *testing.T) {
 			f := newEngineFixture(t)
 			f.bindWorkspace(materializedSelector())
 			w := f.newLaneWorker()
-			w.engine.LaneRoots = w.records.OpenLaneRoots
 			root := w.startRound("job-1", "").WorkspaceRoot
 			writeTreeFile(t, root, "app.txt", "first round\n")
 			blockPublication(t, root)
@@ -402,7 +403,14 @@ func assertNamesRecoveryFolder(t *testing.T, task *api.WorkerTask) {
 // was lost.
 func TestARestartEndsTheRoundOfALostLane(t *testing.T) {
 	w := newLaneWorker(t)
-	mutate(t, w.liveView(w.startRound("job-1", "").WorkspaceRoot), "edit\n")
+	task := w.startRound("job-1", "")
+	mutate(t, w.liveView(task.WorkspaceRoot), "edit\n")
+	// A previous job with the folder's name cannot hide its current owner.
+	_, err := w.database.ExecContext(t.Context(), `INSERT INTO worker_jobs
+		(id, project_id, agent_type, status, prompt, brief, created_at)
+		VALUES (?, ?, 'implementer', 'complete', 'p', 'b', '2026-01-01T00:00:00Z')`,
+		filepath.Base(task.WorkspaceRoot), testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "prior job", err)
 	engine := w.boot()
 	w.useRecords(w.records)
 	testutil.FailErr(t, "startup recovery", engine.RecoverWorkerViews(t.Context()))
@@ -443,7 +451,7 @@ func TestARetriedFailureKeepsWhatItsFirstEndCouldNotPublish(t *testing.T) {
 				assertNamesRecoveryFolder(t, got)
 				return
 			}
-			_, manifest, ok, err := session.OpenTaskCheckpointStore(got, "")
+			_, manifest, ok, err := session.OpenTaskCheckpointStore(t.Context(), got, "")
 			testutil.FailErr(t, "open the round's checkpoint", err)
 			if !ok || got.MergeStatus != api.WorkerMergeStatusPending || len(manifest.Entries) != 1 || manifest.Entries[0].Path.Rel != "app.txt" {
 				t.Fatalf("the round with merge status %q has checkpoint %+v", got.MergeStatus, manifest)

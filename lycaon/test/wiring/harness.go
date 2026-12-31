@@ -3,6 +3,7 @@ package wiring
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -153,6 +154,11 @@ func BuildForTestAt(t *testing.T, dir string, opts ...Option) *Harness {
 	}
 	if !o.productionCostPricer {
 		cfg.TestCostPricer = testCostPricer{}
+	} else {
+		cfg.TestPricingGetBytes = func(_ context.Context, rawURL string) ([]byte, error) {
+			t.Errorf("unexpected live pricing feed fetch: %s", rawURL)
+			return nil, fmt.Errorf("pricing feed network fetch disabled in wiring test: %s", rawURL)
+		}
 	}
 	if o.modelFeedFixture {
 		cfg.TestModelFeedDocument = filepath.Join(configlayout.FindModuleRoot(), "internal", "pricing", "testdata", "models-dev", "api.json")

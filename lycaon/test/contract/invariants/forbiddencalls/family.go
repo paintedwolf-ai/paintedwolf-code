@@ -58,6 +58,7 @@ var Family = invariants.Family{Name: "forbidden-calls", Invariants: slices.Conca
 	commandImports,
 	sourceAnalysisImports,
 	gitArgv,
+	gitChanges,
 	overlayDir,
 	projectFiles,
 	frontendText,
@@ -106,5 +107,7 @@ var Family = invariants.Family{Name: "forbidden-calls", Invariants: slices.Conca
 	groundingEscalation,
 	persistenceSharedDirs,
 	typedProofNotFSShape,
+	recordWriteEffects,
+	outputSpaceRoom,
 	closeoutObservations,
 )}

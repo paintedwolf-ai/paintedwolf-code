@@ -13,7 +13,7 @@ var Layout = snib.Layout{
 	ModuleSubdir:        "lycaon",
 	GoRoots:             []string{"internal", "cmd", "pkg", "config", "test"},
 	SourceRoots:         []string{"internal", "cmd", "pkg"},
-	FixturePlaceholders: []string{"cmd", "pkg", "config", "test"},
+	FixturePlaceholders: []string{"internal", "cmd", "pkg", "config", "test"},
 }
 
 // Source names the module's product source directories.
@@ -21,39 +21,66 @@ var Source = []string{"internal", "cmd", "pkg"}
 
 // Type aliases re-exported from github.com/paintedwolf-ai/snib.
 type (
-	Family       = snib.Family
-	Invariant    = snib.Invariant
-	Anchor       = snib.Anchor
-	Exemption    = snib.Exemption
-	Result       = snib.Result
-	Finding      = snib.Finding
-	Run          = snib.Run
-	Corpus       = snib.Corpus
-	GoCorpus     = snib.GoCorpus
-	GoFile       = snib.GoFile
-	Program      = snib.Program
-	TypedPackage = snib.TypedPackage
-	TreeFile     = snib.TreeFile
-	Identity     = snib.Identity
-	Reference    = snib.Reference
+	Family             = snib.Family
+	Invariant          = snib.Invariant
+	Anchor             = snib.Anchor
+	ID                 = snib.ID
+	Exemption          = snib.Exemption
+	Result             = snib.Result
+	Finding            = snib.Finding
+	InputSite          = snib.InputSite
+	SiteError          = snib.SiteError
+	TargetFailure      = snib.TargetFailure
+	FixtureImportError = snib.FixtureImportError
+	Run                = snib.Run
+	Corpus             = snib.Corpus
+	Stats              = snib.Stats
+	GoCorpus           = snib.GoCorpus
+	GoFile             = snib.GoFile
+	Declaration        = snib.Declaration
+	Program            = snib.Program
+	TypedPackage       = snib.TypedPackage
+	BuildContext       = snib.BuildContext
+	UnexaminedFile     = snib.UnexaminedFile
+	Entry              = snib.Entry
+	GitEntry           = snib.GitEntry
+	TreeFile           = snib.TreeFile
+	Resolution         = snib.Resolution
+	UnresolvedReason   = snib.UnresolvedReason
+	ObjectKind         = snib.ObjectKind
+	Identity           = snib.Identity
+	RefUse             = snib.RefUse
+	Reference          = snib.Reference
+	UsePolicy          = snib.UsePolicy
+	StringStatus       = snib.StringStatus
+	Projection         = snib.Projection
+	Item               = snib.Item
+	Side               = snib.Side
 )
 
-// RefCall identifies a direct call.
-const RefCall = snib.RefCall
-
-// StringConstant identifies a resolved constant string.
-const StringConstant = snib.StringConstant
+// RefUse values re-exported from snib.
+const (
+	RefCall  = snib.RefCall
+	RefValue = snib.RefValue
+)
 
 // ObjectKind values re-exported from snib.
 const (
-	ObjFunc = snib.ObjFunc
 	ObjType = snib.ObjType
+	ObjFunc = snib.ObjFunc
+)
+
+// StringStatus and Projection values re-exported from snib.
+const (
+	StringConstant   = snib.StringConstant
+	NotConstant      = snib.NotConstant
+	StringUnresolved = snib.StringUnresolved
+	Value            = snib.Value
+	ByIdentity       = snib.ByIdentity
 )
 
 // Core evaluation, anchor, and AST helpers re-exported from snib.
 var (
-	AcceptUse     = snib.AcceptUse
-	ReportUse     = snib.ReportUse
 	Evaluate      = snib.Evaluate
 	AnchorFunc    = snib.AnchorFunc
 	File          = snib.File
@@ -76,6 +103,10 @@ var (
 	ReceiverType  = snib.ReceiverType
 	TypeName      = snib.TypeName
 	IdentityOf    = snib.IdentityOf
+	GoItem        = snib.GoItem
+	InputItem     = snib.InputItem
+	ReportUse     = snib.ReportUse
+	AcceptUse     = snib.AcceptUse
 )
 
 // Part memoizes a derived input on c under name.
@@ -99,6 +130,12 @@ func LoadFixture(root string) *Corpus {
 	return snib.LoadFixture(root, Layout)
 }
 
+var shared struct {
+	once   sync.Once
+	corpus *Corpus
+	err    error
+}
+
 // Open returns a new corpus of the enclosing repository. The caller closes it.
 func Open() (*Corpus, error) {
 	root, err := snib.FindRoot("lycaon/go.mod")
@@ -106,12 +143,6 @@ func Open() (*Corpus, error) {
 		return nil, err
 	}
 	return Load(root), nil
-}
-
-var shared struct {
-	once   sync.Once
-	corpus *Corpus
-	err    error
 }
 
 // Shared returns the process-wide corpus of the enclosing repository.

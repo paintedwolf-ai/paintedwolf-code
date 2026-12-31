@@ -71,7 +71,9 @@ func (top Topology) CanSeeCoordinationRow(rel Name, workerID, assignmentID strin
 // and topology authority for one invocation.
 type Reach struct {
 	// Nil admits all catalog kinds.
-	Kinds            map[Kind]bool
+	Kinds map[Kind]bool
+	// WriteOperations are the catalog operations that the profile grants.
+	WriteOperations  map[string]bool
 	CommandScope     CommandScope
 	RootRelations    []string
 	CommandExecution bool
@@ -135,6 +137,17 @@ func LookupRecordsCommandForm(name string) (RecordsCommandForm, bool) {
 	return RecordsCommandForm{}, false
 }
 
+// CanRead reports whether the actor may read relation name in the database that
+// serves it.
+func (r Reach) CanRead(name Name) bool {
+	rel, ok := Lookup(string(name))
+	if !ok {
+		return false
+	}
+	allowed, _ := r.CanReadObject(string(name), rel.Database == RootDatabase)
+	return allowed
+}
+
 // CanReadObject decides whether the actor may read the relation the catalog
 // declares as name, or a root database's own object of that name when it
 // declares none. isRootDB is false for the records database. The decision
@@ -145,7 +158,7 @@ func (r Reach) CanReadObject(name string, isRootDB bool) (bool, *NotAvailableErr
 	if !isRecord {
 		return r.CanReadSaved(name, isRootDB)
 	}
-	allowed := r.AllowedKind(rel.Kind)
+	allowed := slices.ContainsFunc(rel.Kinds(), r.AllowedKind)
 	if r.CommandScope == CommandScopeRecords && isRootDB {
 		allowed = allowed && r.AllowedRootOwner(rel.Owner)
 	}

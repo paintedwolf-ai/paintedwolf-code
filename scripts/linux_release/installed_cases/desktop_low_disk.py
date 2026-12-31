@@ -297,7 +297,7 @@ def execute_low_and_full_disk(binding: dict, root: Path) -> dict:
             for key, raw in pressure_streams.items():
                 streams[f"pressure_{key}"] = raw
 
-        returncode = pressure_app.observations.get("returncode")
+        returncode = pressure_app.observations.get("exit_code")
         fatal_sig = _detect_fatal_signal(returncode)
         observations["pressure_returncode"] = returncode
         observations["pressure_fatal_signal"] = fatal_sig

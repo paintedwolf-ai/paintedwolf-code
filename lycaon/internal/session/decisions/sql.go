@@ -2,19 +2,24 @@ package decisions
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
+	"reflect"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/questionledgers"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // SQL persists decisions in the main database.
 type SQL struct {
+	db      db.Handle
 	queries *db.Queries
 	changed func(ctx context.Context, childSessionID string)
 }
@@ -24,7 +29,7 @@ func NewSQL(database db.Handle) *SQL {
 	if database == nil {
 		return &SQL{}
 	}
-	return &SQL{queries: db.New(database)}
+	return &SQL{db: database, queries: db.New(database)}
 }
 
 // SetOnChanged attaches a post-commit observer of a worker's stored decision.
@@ -34,29 +39,145 @@ func (s *SQL) SetOnChanged(changed func(ctx context.Context, childSessionID stri
 	}
 }
 
-func (s *SQL) Put(ctx context.Context, decision api.WorkerDecisionRequest) error {
-	if s == nil || s.queries == nil {
-		return fmt.Errorf("decision store not configured")
+func (s *SQL) Put(ctx context.Context, decision api.WorkerDecisionRequest) (api.WorkerDecisionRequest, error) {
+	if s == nil || s.queries == nil || s.db == nil {
+		return api.WorkerDecisionRequest{}, fmt.Errorf("decision store not configured")
 	}
 	decision, err := normalizeDecision(decision)
 	if err != nil {
-		return err
+		return api.WorkerDecisionRequest{}, err
+	}
+	decision.DecisionID = strings.TrimSpace(decision.DecisionID)
+
+	now := time.Now().UTC()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return api.WorkerDecisionRequest{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	// Verify authoritative job, child ownership, and actual worker round inside tx.
+	// Missing or mismatched round associations are rejected rather than coalesced to 0.
+	var parentSessionID, jobChildSessionID, workerChildSessionID string
+	var round int64
+	err = tx.QueryRowContext(ctx, `
+		SELECT COALESCE(j.parent_session_id, ''),
+		       COALESCE(j.child_session_id, ''),
+		       COALESCE(w.child_session_id, ''),
+		       r.ordinal
+		FROM worker_jobs j
+		JOIN worker_rounds r ON r.job_id = j.id
+		JOIN workers w ON w.id = r.worker_id
+		WHERE j.id = ?`,
+		decision.WorkerID,
+	).Scan(&parentSessionID, &jobChildSessionID, &workerChildSessionID, &round)
+	if errors.Is(err, sql.ErrNoRows) {
+		return api.WorkerDecisionRequest{}, fmt.Errorf("decision job %s missing authoritative worker round binding", decision.WorkerID)
+	}
+	if err != nil {
+		return api.WorkerDecisionRequest{}, fmt.Errorf("verify decision job %s: %w", decision.WorkerID, err)
+	}
+	if round <= 0 {
+		return api.WorkerDecisionRequest{}, fmt.Errorf("decision job %s has invalid round %d", decision.WorkerID, round)
+	}
+	if strings.TrimSpace(jobChildSessionID) != decision.ChildSessionID {
+		return api.WorkerDecisionRequest{}, fmt.Errorf("decision job %s does not belong to child session %s", decision.WorkerID, decision.ChildSessionID)
+	}
+	if strings.TrimSpace(workerChildSessionID) != "" && strings.TrimSpace(workerChildSessionID) != decision.ChildSessionID {
+		return api.WorkerDecisionRequest{}, fmt.Errorf("decision worker does not match child session %s", decision.ChildSessionID)
+	}
+	ledgerParentID := strings.TrimSpace(parentSessionID)
+	if ledgerParentID == "" {
+		ledgerParentID = decision.ChildSessionID
+	}
+
+	q := s.queries.WithTx(tx)
+	var retryOf string
+	existingRow, getErr := q.GetWorkerDecision(ctx, decision.ChildSessionID)
+	switch {
+	case getErr == nil:
+		existing, _, decErr := decodeStoredDecision(existingRow.ChildSessionID, existingRow.JobID, existingRow.DecisionJson)
+		if decErr != nil {
+			return api.WorkerDecisionRequest{}, decErr
+		}
+		if sameDecisionRequest(existing, decision) {
+			if err := tx.Commit(); err != nil {
+				return api.WorkerDecisionRequest{}, err
+			}
+			if s.changed != nil {
+				s.changed(ctx, existing.ChildSessionID)
+			}
+			return existing, nil
+		}
+		// Replacing an active decision clears the superseded decision first.
+		if strings.TrimSpace(existing.DecisionID) == "" {
+			return api.WorkerDecisionRequest{}, fmt.Errorf("active decision for child %s missing decision_id", decision.ChildSessionID)
+		}
+		if err := questionledgers.RecordDecisionTransitionTx(ctx, tx, existing.DecisionID, questionledgers.DecisionCleared, now); err != nil {
+			return api.WorkerDecisionRequest{}, err
+		}
+		if existing.WorkerID == decision.WorkerID {
+			retryOf = existing.DecisionID
+		}
+	case !db.IsNoRows(getErr):
+		return api.WorkerDecisionRequest{}, getErr
+	}
+
+	if strings.TrimSpace(decision.DecisionID) == "" {
+		decision.DecisionID = uuid.NewString()
 	}
 	raw, err := json.Marshal(decision)
 	if err != nil {
-		return fmt.Errorf("encode decision: %w", err)
+		return api.WorkerDecisionRequest{}, fmt.Errorf("encode decision: %w", err)
 	}
-	if err := s.queries.UpsertWorkerDecision(ctx, db.UpsertWorkerDecisionParams{
+	if err := q.UpsertWorkerDecision(ctx, db.UpsertWorkerDecisionParams{
 		ChildSessionID: decision.ChildSessionID, JobID: decision.WorkerID,
-		DecisionJson: string(raw), CreatedAt: timelayout.Format(time.Now().UTC()),
-		ID: uuid.NewString(),
+		DecisionJson: string(raw), CreatedAt: timelayout.Format(now),
+		ID: decision.DecisionID,
 	}); err != nil {
-		return err
+		return api.WorkerDecisionRequest{}, err
+	}
+
+	artifactIDs := append([]string(nil), decision.ArtifactIDs...)
+	if decision.ArtifactID != "" {
+		artifactIDs = append([]string{decision.ArtifactID}, artifactIDs...)
+	}
+	if _, err := questionledgers.RecordDecisionOpenedTx(ctx, tx, questionledgers.DecisionOpenInput{
+		DecisionID:      decision.DecisionID,
+		ParentSessionID: ledgerParentID,
+		ChildSessionID:  decision.ChildSessionID,
+		JobID:           decision.WorkerID,
+		Round:           round,
+		Question:        decision.Question,
+		Options:         decision.Options,
+		BlockerClass:    string(decision.BlockerClass),
+		ArtifactIDs:     artifactIDs,
+		RetryOf:         retryOf,
+		CreatedAt:       now,
+	}); err != nil {
+		return api.WorkerDecisionRequest{}, err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return api.WorkerDecisionRequest{}, err
 	}
 	if s.changed != nil {
 		s.changed(ctx, decision.ChildSessionID)
 	}
-	return nil
+	return decision, nil
+}
+
+func sameDecisionRequest(existing, incoming api.WorkerDecisionRequest) bool {
+	if incoming.DecisionID != "" && existing.DecisionID != incoming.DecisionID {
+		return false
+	}
+	a, errA := normalizeDecision(existing)
+	b, errB := normalizeDecision(incoming)
+	if errA != nil || errB != nil {
+		return false
+	}
+	a.DecisionID, b.DecisionID = "", ""
+	return reflect.DeepEqual(a, b)
 }
 
 func (s *SQL) Get(ctx context.Context, childSessionID string) (api.WorkerDecisionRequest, bool, error) {
@@ -85,19 +206,6 @@ func (s *SQL) GetByJob(ctx context.Context, jobID string) (api.WorkerDecisionReq
 		return api.WorkerDecisionRequest{}, false, err
 	}
 	return decodeStoredDecision(row.ChildSessionID, row.JobID, row.DecisionJson)
-}
-
-func (s *SQL) Clear(ctx context.Context, childSessionID string) error {
-	if s == nil || s.queries == nil {
-		return fmt.Errorf("decision store not configured")
-	}
-	if err := s.queries.DeleteWorkerDecision(ctx, strings.TrimSpace(childSessionID)); err != nil {
-		return err
-	}
-	if s.changed != nil {
-		s.changed(ctx, strings.TrimSpace(childSessionID))
-	}
-	return nil
 }
 
 func decodeStoredDecision(childSessionID, jobID, raw string) (api.WorkerDecisionRequest, bool, error) {

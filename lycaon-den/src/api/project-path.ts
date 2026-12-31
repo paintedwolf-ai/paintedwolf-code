@@ -69,7 +69,6 @@ function joinRootRelative(
   rootAbs: string,
   relNormalized: string,
   platform: TauriPlatform | null,
-  preserveWhitespace = false,
 ): string {
   const rootN = normalizePathForJail(rootAbs, platform);
   const windows = platform === TAURI_PLATFORM.WINDOWS;
@@ -79,16 +78,15 @@ function joinRootRelative(
     : relNormalized;
   const base = rootN.endsWith(sep) ? rootN.slice(0, -1) : rootN;
   if (!relOs) return normalizePathForJail(base || rootN, platform);
-  return normalizePathForJail(`${base}${sep}${relOs}`, platform, preserveWhitespace);
+  return normalizePathForJail(`${base}${sep}${relOs}`, platform);
 }
 
 function rootPrefixLength(
   absolutePath: string,
   rootAbs: string,
   platform: TauriPlatform | null,
-  preserveWhitespace = false,
 ): number {
-  if (!pathIsUnderProjectRoots(absolutePath, [rootAbs], platform, preserveWhitespace)) return -1;
+  if (!pathIsUnderProjectRoots(absolutePath, [rootAbs], platform)) return -1;
   return normalizePathForJail(rootAbs, platform).length;
 }
 
@@ -97,13 +95,12 @@ export function longestMatchingRoot(
   absolutePath: string,
   roots: readonly ResolveProjectRoot[],
   platform: TauriPlatform | null = tauriPlatform(),
-  preserveWhitespace = false,
 ): ResolveProjectRoot | undefined {
   let best: ResolveProjectRoot | undefined;
   let bestLen = -1;
   for (const root of roots) {
     if (!root.path?.trim() || !root.id?.trim()) continue;
-    const len = rootPrefixLength(absolutePath, root.path, platform, preserveWhitespace);
+    const len = rootPrefixLength(absolutePath, root.path, platform);
     if (len > bestLen) {
       bestLen = len;
       best = root;
@@ -130,7 +127,6 @@ export function resolveProjectFile(
   project: ResolveProjectFileInput,
   relPath: string,
   platform: TauriPlatform | null = tauriPlatform(),
-  opts?: { preserveWhitespace?: boolean },
 ): ResolveProjectFileResult {
   const roots = project.roots.filter(
     (r) => typeof r.id === "string" && r.id.trim() && typeof r.path === "string" && r.path.trim(),
@@ -139,20 +135,16 @@ export function resolveProjectFile(
     return { error: "no_roots" };
   }
 
-  const preserveWhitespace = opts?.preserveWhitespace === true;
-  const raw = preserveWhitespace ? relPath : relPath.trim();
-  if (!raw) {
+  if (relPath.trim() === "") {
     return { error: "empty_path" };
   }
 
   let candidate: string;
-  if (isAbsolutePath(raw, platform)) {
-    candidate = normalizePathForJail(raw, platform, preserveWhitespace);
+  if (isAbsolutePath(relPath, platform)) {
+    candidate = normalizePathForJail(relPath, platform);
   } else {
-    const rel = preserveWhitespace
-      ? raw.replace(/\\/g, "/").replace(/^\/+/, "")
-      : normalizeRepoRelativePath(raw);
-    if (!rel) {
+    const rel = relPath.replace(/\\/g, "/").replace(/^\/+/, "");
+    if (rel.trim() === "") {
       return { error: "empty_path" };
     }
     const qualified = splitQualifiedRootPath(rel);
@@ -165,11 +157,11 @@ export function resolveProjectFile(
         return { error: "outside_roots" };
       }
       candidate = qualified.rest
-        ? joinRootRelative(labeled.path, qualified.rest, platform, preserveWhitespace)
+        ? joinRootRelative(labeled.path, qualified.rest, platform)
         : normalizePathForJail(labeled.path, platform);
     } else {
       const base = baseRootForBarePath(roots, project.activeRootId);
-      candidate = joinRootRelative(base.path, rel, platform, preserveWhitespace);
+      candidate = joinRootRelative(base.path, rel, platform);
     }
   }
 
@@ -177,7 +169,7 @@ export function resolveProjectFile(
     return { error: "invalid_path" };
   }
 
-  const containingRoot = longestMatchingRoot(candidate, roots, platform, preserveWhitespace);
+  const containingRoot = longestMatchingRoot(candidate, roots, platform);
   if (!containingRoot) {
     return { error: "outside_roots" };
   }
@@ -193,13 +185,11 @@ export function relativeUnderRoot(
   absolutePath: string,
   rootAbs: string,
   platform: TauriPlatform | null = tauriPlatform(),
-  opts?: { preserveWhitespace?: boolean },
 ): string | null {
-  const preserveWhitespace = opts?.preserveWhitespace === true;
-  if (!pathIsUnderProjectRoots(absolutePath, [rootAbs], platform, preserveWhitespace)) {
+  if (!pathIsUnderProjectRoots(absolutePath, [rootAbs], platform)) {
     return null;
   }
-  const abs = normalizePathForJail(absolutePath, platform, preserveWhitespace);
+  const abs = normalizePathForJail(absolutePath, platform);
   const root = normalizePathForJail(rootAbs, platform);
   const windows = platform === TAURI_PLATFORM.WINDOWS;
   const equal = windows

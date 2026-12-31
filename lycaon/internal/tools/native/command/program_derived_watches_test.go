@@ -56,8 +56,8 @@ func (e *derivedWatchTestEnv) Get(_ context.Context, id string) (*api.Session, e
 func (e *derivedWatchTestEnv) RecordSourceRunTerminal(context.Context, *api.Session, string, string, tools.SourceRunCapture, time.Time) {
 }
 
-func (e *derivedWatchTestEnv) AfterTool(_ context.Context, _ *api.Session, _ string, _ map[string]any, digest string, _ int, _ guidance.ToolResultFacts) (string, guidance.ToolResultFacts) {
-	return digest, guidance.ToolResultFacts{}
+func (e *derivedWatchTestEnv) AfterToolMessage(_ context.Context, _ *api.Session, _ string, _ map[string]any, digest string, _ int, _ guidance.ToolResultFacts) string {
+	return digest
 }
 
 func (e *derivedWatchTestEnv) Emit(_ context.Context, _ string, id anchor.ID, env anchor.Envelope) {

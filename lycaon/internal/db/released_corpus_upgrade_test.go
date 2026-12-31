@@ -135,7 +135,11 @@ func projectedRowsWith(t *testing.T, database *sql.DB, table string, columns []s
 			quoted[i] = expectedDraftStatusExpr
 		}
 	}
-	rows, err := database.QueryContext(t.Context(), `SELECT `+strings.Join(quoted, ",")+` FROM "`+table+`"`)
+	query := `SELECT ` + strings.Join(quoted, ",") + ` FROM "` + table + `"`
+	if table == "worker_current_outcomes" {
+		query += " WHERE delivered_at IS NOT NULL"
+	}
+	rows, err := database.QueryContext(t.Context(), query)
 	testutil.FailErr(t, "read "+table, err)
 	defer func() { _ = rows.Close() }()
 	var out []string
@@ -314,6 +318,14 @@ func TestReleasedCorpusUpgradesToCurrentAndRetainsUserData(t *testing.T) {
 				upgraded := tableColumns(t, reader)
 				for table, columns := range released {
 					after, ok := upgraded[table]
+					if table == "worker_outcome_deliveries" {
+						// The current view projects receipts from both results and decisions.
+						got := projectedRows(t, reader, "worker_current_outcomes", columns)
+						if ok || !slices.Equal(got, before[table]) {
+							t.Fatalf("worker receipts: old table present=%t, before %v, after %v", ok, before[table], got)
+						}
+						continue
+					}
 					if successor, retired := retiredByRegisteredSteps[table]; retired {
 						if ok {
 							t.Fatalf("retired table %s survived upgrade", table)
@@ -424,22 +436,73 @@ func durableSiblings(t *testing.T, dir string) []string {
 }
 
 func TestUnknownStoreShapesRefuseWithoutMutation(t *testing.T) {
-	newest := releasedCorpusStores(t)
-	latest := newest[len(newest)-1]
-	cases := []struct {
-		name    string
-		current bool
-		alter   string
-	}{
-		{name: "released revision with unregistered table", alter: `CREATE TABLE future_shape(id TEXT PRIMARY KEY)`},
-		{name: "released revision with unregistered column", alter: `ALTER TABLE sessions ADD COLUMN future_column TEXT`},
-		{name: "future revision", alter: `PRAGMA user_version=99`},
-		{name: "current revision with unregistered program column", current: true, alter: `ALTER TABLE invocation_programs ADD COLUMN future_column TEXT`},
-		{name: "current revision with unregistered table", current: true, alter: `CREATE TABLE future_shape(id TEXT PRIMARY KEY)`},
+	versions := releasedCorpusStores(t)
+	type shapeCase struct {
+		name           string
+		version        string
+		current        bool
+		alter          string
+		wantReason     RecoveryReason
+		wantUnsupp     bool
+		expectRevision int
 	}
+	var cases []shapeCase
+	for _, version := range versions {
+		// Read the baseline store's schema revision so every released baseline
+		// is checked by its own registered identity rather than only the last folder.
+		probe := copyReleasedStore(t, version)
+		probeDB, err := sql.Open("sqlite", probe)
+		testutil.FailErr(t, "open baseline "+version, err)
+		var baseRev int
+		testutil.FailErr(t, "read baseline user_version "+version, probeDB.QueryRow(`PRAGMA user_version`).Scan(&baseRev))
+		testutil.FailErr(t, "close baseline "+version, probeDB.Close())
+
+		cases = append(cases,
+			shapeCase{
+				name:           version + "/unregistered_table",
+				version:        version,
+				alter:          `CREATE TABLE future_shape(id TEXT PRIMARY KEY)`,
+				wantReason:     RecoveryReasonSchemaMismatch,
+				expectRevision: baseRev,
+			},
+			shapeCase{
+				name:           version + "/unregistered_column",
+				version:        version,
+				alter:          `ALTER TABLE sessions ADD COLUMN future_column TEXT`,
+				wantReason:     RecoveryReasonSchemaMismatch,
+				expectRevision: baseRev,
+			},
+			shapeCase{
+				name:           version + "/future_revision",
+				version:        version,
+				alter:          `PRAGMA user_version=99`,
+				wantUnsupp:     true,
+				expectRevision: 99,
+			},
+		)
+	}
+	latest := versions[len(versions)-1]
+	cases = append(cases,
+		shapeCase{
+			name:           "current/unregistered_program_column",
+			version:        latest,
+			current:        true,
+			alter:          `ALTER TABLE invocation_programs ADD COLUMN future_column TEXT`,
+			wantReason:     RecoveryReasonSchemaMismatch,
+			expectRevision: SchemaVersion,
+		},
+		shapeCase{
+			name:           "current/unregistered_table",
+			version:        latest,
+			current:        true,
+			alter:          `CREATE TABLE future_shape(id TEXT PRIMARY KEY)`,
+			wantReason:     RecoveryReasonSchemaMismatch,
+			expectRevision: SchemaVersion,
+		},
+	)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			path := copyReleasedStore(t, latest)
+			path := copyReleasedStore(t, tc.version)
 			if tc.current {
 				testutil.FailErr(t, "upgrade to current", UpgradeStaged(t.Context(), path))
 			}
@@ -456,9 +519,21 @@ func TestUnknownStoreShapesRefuseWithoutMutation(t *testing.T) {
 			if err == nil {
 				t.Fatal("unknown shape was accepted")
 			}
-			var incompatible *StoreIncompatibleError
-			if !errors.Is(err, migrations.ErrUnsupported) && !errors.As(err, &incompatible) {
-				t.Fatalf("unknown shape refused with %v", err)
+			if tc.wantUnsupp {
+				if !errors.Is(err, migrations.ErrUnsupported) {
+					t.Fatalf("future revision refused with %v, want migrations.ErrUnsupported", err)
+				}
+			} else {
+				var incompatible *StoreIncompatibleError
+				if !errors.As(err, &incompatible) {
+					t.Fatalf("unknown shape refused with %v, want *StoreIncompatibleError", err)
+				}
+				if incompatible.Reason != tc.wantReason {
+					t.Fatalf("incompatible reason = %q, want %q (err=%v)", incompatible.Reason, tc.wantReason, err)
+				}
+				if incompatible.StoreSchemaVersion != tc.expectRevision {
+					t.Fatalf("incompatible store schema version = %d, want %d", incompatible.StoreSchemaVersion, tc.expectRevision)
+				}
 			}
 			if got := fileDigest(t, path); got != digest {
 				t.Fatal("refused upgrade mutated the store")

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
@@ -54,7 +53,7 @@ type Results struct {
 
 // ResultNotices describes a settled worker round for its coordinator's
 // notice. The attempt identifies the job claim that produced it.
-type ResultNotices func(ctx context.Context, jobID string) (notice map[string]any, attempt int, err error)
+type ResultNotices func(ctx context.Context, jobID string) (notice *anchor.FinishedWorker, attempt int, err error)
 
 type ResultPorts struct {
 	Presentation   WorkerPresentation
@@ -153,8 +152,11 @@ func (m *Results) EnvelopeForTerminal(ctx context.Context, sessionID, completing
 		return env
 	}
 	env.Subject = jobID
-	now := time.Now().UTC()
-	env.CompletedAt = &now
+	if task, ok, err := m.TaskByID(ctx, jobID); err != nil {
+		slog.WarnContext(ctx, "read worker completion time", "job_id", jobID, "error", err)
+	} else if ok {
+		env.CompletedAt = task.CompletedAt
+	}
 	if digest := m.digests.Take(jobID); digest != "" {
 		env.WorkerDigest = digest
 	}
@@ -212,11 +214,13 @@ func (m *Results) TaskByID(ctx context.Context, jobID string) (SummaryInput, boo
 		ChildSessionID:  task.ChildSessionID,
 		ProjectDir:      task.WorkspacePath,
 		ProjectID:       task.ProjectID,
+		CompletedAt:     task.CompletedAt,
 	}
 	if task.Result != nil {
 		out.NextRound = task.Result.NextRound
 		out.NextRefused = task.Result.NextRefused
 		out.Provenance = task.Result.Provenance
+		out.ChangeReport = task.Result.ChangeReport
 	}
 	if task.Status == api.WorkerStatusFailed && task.Result != nil && task.Result.CompletionReport != nil {
 		out.Report = workercompletion.ReportFromWire(task.Result.CompletionReport)
@@ -244,6 +248,9 @@ func (m *Results) ProjectResult(ctx context.Context, task SummaryInput, result a
 	task.HintCode = result.HintCode
 	task.PolicyFeedback = result.PolicyFeedback
 	task.ReportEvaluated = result.ReportEvaluated
+	if result.ChangeReport != nil {
+		task.ChangeReport = result.ChangeReport
+	}
 	grounding := api.CitationGrounding{}
 	if result.Grounding != nil {
 		grounding = *result.Grounding

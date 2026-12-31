@@ -79,7 +79,7 @@ func assertNeedAgrees(t *testing.T, workerID string, reading workeroutcomes.Pare
 	if worker.Need.NeedsCoordinator && !slices.Contains(worker.UnaccountedJobs, worker.Key.JobID) {
 		t.Errorf("%s needs the coordinator but does not hold the report: %v", worker.Key.JobID, worker.UnaccountedJobs)
 	}
-	if finished := !open && worker.OutcomeStatus == "complete"; (worker.Need.Standing == workeroutcomes.StandingComplete) != finished {
+	if finished := !open && worker.OutcomeStatus == "complete"; (worker.Need.Standing == workerstate.StandingComplete) != finished {
 		t.Errorf("standing = %q, reading %s with outcome %q", worker.Need.Standing, worker.State, worker.OutcomeStatus)
 	}
 	settled := slices.ContainsFunc(reading.SettledWorkers(), func(s workeroutcomes.SettledWorker) bool {
@@ -98,7 +98,7 @@ func (f *lifecycleFixture) assertReport(t *testing.T, reading workeroutcomes.Par
 	decision := workeroutcomes.EvaluateReportEligibility(workeroutcomes.ReportEligibilityRequest{
 		Inputs: reading.EligibilityInputs(1, "run-1", "intent-1"), SurfaceMayFinish: true,
 	})
-	if decision.BlockReason != wantReason || decision.Eligible != (wantReason == workeroutcomes.EligibilityBlockNone) {
+	if decision.BlockReason != wantReason || decision.Eligible != (wantReason == "") {
 		t.Errorf("report decision = eligible %v, reason %q, want reason %q", decision.Eligible, decision.BlockReason, wantReason)
 	}
 }
@@ -124,7 +124,7 @@ func TestFinalReportWaitsForTheResultThatEndsAChain(t *testing.T) {
 					w, jobs := f.runChain(t, chain{rounds: []chainRound{part, ending}, account: account, closed: closed})
 					reading := f.read(t)
 					if account {
-						f.assertReport(t, reading, workeroutcomes.EligibilityBlockNone, nil)
+						f.assertReport(t, reading, "", nil)
 					} else {
 						f.assertReport(t, reading, workeroutcomes.EligibilityBlockUnaccountedResults, jobs[1:])
 					}

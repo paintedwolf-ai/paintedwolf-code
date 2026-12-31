@@ -131,11 +131,35 @@ func parseLogfmtLine(line []byte) (map[string]string, bool) {
 }
 
 func unescapeCEF(s string) string {
-	s = strings.ReplaceAll(s, `\=`, "=")
-	s = strings.ReplaceAll(s, `\n`, "\n")
-	s = strings.ReplaceAll(s, `\r`, "\r")
-	s = strings.ReplaceAll(s, `\\`, `\`)
-	return s
+	if !strings.ContainsRune(s, '\\') {
+		return s
+	}
+	var out strings.Builder
+	out.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+1 < len(s) {
+			switch s[i+1] {
+			case '=':
+				out.WriteByte('=')
+				i++
+				continue
+			case 'n':
+				out.WriteByte('\n')
+				i++
+				continue
+			case 'r':
+				out.WriteByte('\r')
+				i++
+				continue
+			case '\\':
+				out.WriteByte('\\')
+				i++
+				continue
+			}
+		}
+		out.WriteByte(s[i])
+	}
+	return out.String()
 }
 
 func isCEFKeyByte(b byte) bool {

@@ -281,8 +281,7 @@ func (m *Service) HandleCommandRefusal(ctx context.Context, notice bgprocess.Ref
 // withPostToolGuidance appends the policy guidance the observation raises for
 // the job's own tool.
 func (m *Service) withPostToolGuidance(ctx context.Context, sess *api.Session, tool, digest string, facts guidance.ToolResultFacts) string {
-	out, _ := m.ToolPolicy.AfterTool(ctx, sess, tool, nil, digest, 0, facts)
-	return out
+	return m.ToolPolicy.AfterToolMessage(ctx, sess, tool, nil, digest, 0, facts)
 }
 
 func CommandCompletionDigest(completion bgprocess.Completion) string {
@@ -410,9 +409,9 @@ func gitTransportLines(obs confine.Observation) string {
 }
 
 func truncateUTF8Head(value string, maxBytes int) string {
-	return runeclamp.ClampBytes(strings.ToValidUTF8(value, "�"), maxBytes)
+	return runeclamp.FitBytes(strings.ToValidUTF8(value, "�"), maxBytes)
 }
 
 func truncateUTF8Tail(value string, maxBytes int) string {
-	return runeclamp.ClampBytesTail(strings.ToValidUTF8(value, "�"), maxBytes)
+	return runeclamp.FitBytesTail(strings.ToValidUTF8(value, "�"), maxBytes)
 }

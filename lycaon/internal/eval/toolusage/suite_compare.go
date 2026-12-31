@@ -37,6 +37,25 @@ func LoadSuiteReport(path string) (SuiteReport, error) {
 	return report, nil
 }
 
+func validateFinishedCaseOutcome(c CaseReport) error {
+	switch c.Status {
+	case "passed", "partial", "blocked", "failed", "interaction_exhausted", "error":
+		return nil
+	case "review_required":
+		if c.Review != nil {
+			switch c.Review.Outcome {
+			case "passed", "partial", "blocked", "failed":
+				return nil
+			default:
+				return fmt.Errorf("case %s has invalid review outcome %q", c.ID, c.Review.Outcome)
+			}
+		}
+		return nil
+	default:
+		return fmt.Errorf("case %s is not finished (status %q); only finished runs can be compared", c.ID, c.Status)
+	}
+}
+
 // CompareSuites reports outcomes before costs and refuses mismatched test inputs.
 func CompareSuites(w io.Writer, baseline, candidate SuiteReport) error {
 	if len(baseline.Cases) == 0 || len(candidate.Cases) == 0 {
@@ -52,6 +71,9 @@ func CompareSuites(w io.Writer, baseline, candidate SuiteReport) error {
 	baselineInputs := map[caseInput]int{}
 	baselineCounts := map[string]int{}
 	for _, c := range baseline.Cases {
+		if err := validateFinishedCaseOutcome(c); err != nil {
+			return err
+		}
 		if c.FixtureSHA256 == "" {
 			return fmt.Errorf("fixture or case differs for %s", c.ID)
 		}
@@ -61,6 +83,9 @@ func CompareSuites(w io.Writer, baseline, candidate SuiteReport) error {
 	candidateInputs := map[caseInput]int{}
 	candidateCounts := map[string]int{}
 	for _, c := range candidate.Cases {
+		if err := validateFinishedCaseOutcome(c); err != nil {
+			return err
+		}
 		if c.FixtureSHA256 == "" {
 			return fmt.Errorf("fixture or case differs for %s", c.ID)
 		}
