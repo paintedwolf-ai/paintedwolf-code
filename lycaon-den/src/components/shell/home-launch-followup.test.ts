@@ -98,6 +98,20 @@ function admittedHostState(launchId: string, projectId: string, sessionId: strin
 
 const disposers: Array<() => void> = [];
 
+/** A reload forgets this window's composer memory; only the outbox survives. */
+function reloadWindow(outbox: ReturnType<typeof memoryHomeOutbox>): void {
+  resetHomeLaunchesForTest(outbox);
+  resetComposerDraftsForTests();
+  resetComposerDocumentStoreForTests();
+}
+
+/** Ends the staging held by the window that was reloaded, as a refusal. */
+async function endHeldStaging(release: () => void): Promise<void> {
+  sharedBehavior.failNextMutation = true;
+  release();
+  await vi.waitFor(() => expect(sharedBehavior.failNextMutation).toBe(false));
+}
+
 function createControllerFixture() {
   return createRoot((end) => {
     disposers.push(end);
@@ -307,9 +321,9 @@ describe("home launch durable follow-up handoff", () => {
     const enteredReplacement = new Promise<void>((resolve) => { sharedBehavior.onMutationEnter = resolve; });
     sharedBehavior.mutationGate = new Promise<void>((resolve) => { releaseReplacementStage = resolve; });
     first.controller.edit(id, "Surviving replacement");
-    await enteredReplacement;
 
     releaseOlderFailure();
+    await enteredReplacement;
     await vi.waitFor(async () => {
       const manifest = await outbox.read();
       expect(manifest.launches.find((l) => l.launchId === id)?.proposedText).toBe("Surviving replacement");
@@ -318,7 +332,7 @@ describe("home launch durable follow-up handoff", () => {
 
     // Simulate reload before the in-memory replacement finishes: replacement survives in the manifest and stages without resending.
     vi.mocked(driveLaunch).mockClear();
-    resetHomeLaunchesForTest(outbox);
+    reloadWindow(outbox);
     const reloaded = createControllerFixture();
     try {
       await reloaded.controller.load();
@@ -326,7 +340,7 @@ describe("home launch durable follow-up handoff", () => {
       await vi.waitFor(() => expect(homeLaunches.record(id)).toBeUndefined());
       expect(driveLaunch).not.toHaveBeenCalledWith(id);
     } finally {
-      releaseReplacementStage();
+      await endHeldStaging(releaseReplacementStage);
     }
   });
 
@@ -352,18 +366,18 @@ describe("home launch durable follow-up handoff", () => {
     const enteredReplacement = new Promise<void>((resolve) => { sharedBehavior.onMutationEnter = resolve; });
     sharedBehavior.mutationGate = new Promise<void>((resolve) => { releaseReplacementStage = resolve; });
     first.controller.edit(id, "Occupied replacement");
-    await enteredReplacement;
 
     releaseOlderFailure();
+    await enteredReplacement;
     await vi.waitFor(async () => {
       const manifest = await outbox.read();
       expect(manifest.launches.find((l) => l.launchId === id)?.proposedText).toBe("Occupied replacement");
     });
 
     // Occupied composer control: reload must preserve the user's draft and keep the replacement durable.
-    updateComposerDocumentDraft(chat, "User typed draft");
     vi.mocked(driveLaunch).mockClear();
-    resetHomeLaunchesForTest(outbox);
+    reloadWindow(outbox);
+    updateComposerDocumentDraft(chat, "User typed draft");
     const reloaded = createControllerFixture();
     try {
       await reloaded.controller.load();
@@ -373,7 +387,7 @@ describe("home launch durable follow-up handoff", () => {
       expect((await outbox.read()).launches.find((l) => l.launchId === id)?.proposedText).toBe("Occupied replacement");
       expect(driveLaunch).not.toHaveBeenCalledWith(id);
     } finally {
-      releaseReplacementStage();
+      await endHeldStaging(releaseReplacementStage);
     }
   });
 
