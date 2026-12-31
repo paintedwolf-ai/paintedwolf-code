@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 
+	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectremoval"
@@ -27,7 +28,7 @@ func (s *Removal) removeRoot(ctx context.Context, removal projectremoval.Removal
 			break
 		}
 	}
-	allowCommands := s.Sessions.ProjectControl.FenceRootBackground(id, detached.Path)
+	allowCommands := s.Sessions.ProjectControl.FenceRootBackground(id, bgprocess.Folder{RootID: detached.ID, Dir: detached.Path})
 	defer allowCommands()
 	confirmed, err := s.dependents(ctx, removal)
 	if err != nil {

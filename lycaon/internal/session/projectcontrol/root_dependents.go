@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -426,12 +427,12 @@ func (m *Service) addCommandDependents(ctx context.Context, out *RootDependents,
 	if m.processes == nil {
 		return
 	}
-	var path string
+	var within bgprocess.Folder
 	if folder != nil {
-		path = folder.Path
+		within = bgprocess.Folder{RootID: folder.ID, Dir: folder.Path}
 	}
 	sessionCache := make(map[string]hydratedSessionMeta)
-	for _, proc := range m.processes.ProjectProcessesUnderRoot(ctx, projectID, sessionIDs, path) {
+	for _, proc := range m.processes.ProjectProcessesUnderRoot(ctx, projectID, sessionIDs, within) {
 		hydrated := m.hydrateProjectProcess(ctx, proc, roots, sessionCache)
 		if hydrated.RootID == "" && folder != nil {
 			hydrated.RootID = folder.ID

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -564,7 +565,7 @@ func TestAChatWithoutFoldersInItsPromptGetsTheChangeSaved(t *testing.T) {
 		"not in the prompt":          {wantSaved: true},
 		"prompt cannot be read":      {readErr: failed, wantSaved: true},
 		"notice cannot be saved":     {saveErr: failed, wantSaved: true, wantKept: true},
-		"removal, shown":             {removal: true, lists: true, wantKept: true},
+		"removal, shown":             {removal: true, lists: true},
 		"removal, not in the prompt": {removal: true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -586,6 +587,40 @@ func TestAChatWithoutFoldersInItsPromptGetsTheChangeSaved(t *testing.T) {
 			_, kept := kicks.PeekPendingKickID("chat")
 			if saved := len(actions.notices) == 1 && actions.notices[0].id == anchor.ProjectRootsChanged; saved != tc.wantSaved || kept != tc.wantKept {
 				t.Fatalf("saved = %+v and queued = %v; want %v and %v", actions.notices, kept, tc.wantSaved, tc.wantKept)
+			}
+		})
+	}
+}
+
+// The record tells a chat of a removal, so a notice that waits for the chat
+// drops the removed folder and keeps the rest.
+func TestAWaitingNoticeLeavesARemovedFolderToTheRecord(t *testing.T) {
+	registry, err := anchor.LoadRegistryFromConfigRoot()
+	testutil.FailErr(t, "load anchor registry", err)
+	main := projectroot.RootRef{ID: "one", Label: "api", Variable: "api", IsPrimary: true}
+	web, docs := projectroot.RootRef{ID: "two", Label: "web", Variable: "web"}, projectroot.RootRef{ID: "three", Label: "docs", Variable: "docs"}
+	for name, tc := range map[string]struct {
+		added    []projectroot.RootRef
+		wantKept bool
+	}{
+		"added and removed": {added: []projectroot.RootRef{main, web}},
+		"another was added": {added: []projectroot.RootRef{main, web, docs}, wantKept: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			kicks := &kick.KickEngine{}
+			kicks.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configlayout.FindModuleRoot()}))
+			bus := anchor.NewBus(kicks)
+			bus.SetRegistry(registry)
+			svc := New(&detachSessions{sessions: []*api.Session{{ID: "chat", ProjectID: "project", WorkspaceRootID: "one"}}}, nil, nil, nil, nil, nil, nil)
+			svc.SetAnchors(bus)
+			svc.EnqueueRootsChangedKick(t.Context(), "project", []projectroot.RootRef{main}, tc.added)
+			if _, kept := kicks.PeekPendingKickID("chat"); !kept {
+				t.Fatal("the added folder queued no notice")
+			}
+			after := slices.DeleteFunc(slices.Clone(tc.added), func(root projectroot.RootRef) bool { return root.ID == web.ID })
+			svc.QueueFolderRemoval(t.Context(), "project", tc.added, after)
+			if _, kept := kicks.PeekPendingKickID("chat"); kept != tc.wantKept {
+				t.Fatalf("notice still waits = %v, want %v", kept, tc.wantKept)
 			}
 		})
 	}

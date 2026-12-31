@@ -131,6 +131,7 @@ func (r *Terminal) startPTY(
 		SessionID:     sessionID,
 		ProjectID:     strings.TrimSpace(projectID),
 		RootSessionID: strings.TrimSpace(rootSessionID),
+		rootID:        req.RootID,
 		kind:          processKindPTY,
 		mode:          mode,
 		running:       true,

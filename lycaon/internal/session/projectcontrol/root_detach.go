@@ -103,7 +103,7 @@ func (m *Service) ForceCancelForRootDetach(ctx context.Context, projectID, rootI
 		return RootDependents{}, fmt.Errorf("%w: %s", project.ErrRootNotFound, rootID)
 	}
 	return m.forceCancelDependents(ctx, forcedRemoval{
-		projectID: projectID, rootID: rootID, path: detached.Path,
+		projectID: projectID, folder: bgprocess.Folder{RootID: rootID, Dir: detached.Path},
 		reason:      fmt.Sprintf("%s: %s", rootDetachReason, detached.Path),
 		termination: bgprocess.TerminationRootDetached,
 		hooks:       hooks.withDefaults(),
@@ -141,10 +141,11 @@ func (m *Service) projectRoots(ctx context.Context, projectID string) ([]project
 // forcedRemoval is a removal that ends the work of what it takes away. Without
 // a rootID it takes the project.
 type forcedRemoval struct {
-	projectID, rootID, path string
-	reason                  string
-	termination             bgprocess.TerminationReason
-	hooks                   ForceCancelHooks
+	projectID   string
+	folder      bgprocess.Folder
+	reason      string
+	termination bgprocess.TerminationReason
+	hooks       ForceCancelHooks
 }
 
 // forceCancelDependents stops everything that runs before it gives up a change,
@@ -161,7 +162,7 @@ func (m *Service) forceCancelDependents(ctx context.Context, removal forcedRemov
 		return RootDependents{}, err
 	}
 	givenUp, leftFiles, giveUpErr := m.giveUpChanges(ctx, open.Overlays, removal)
-	left, err := m.CurrentDependents(ctx, removal.projectID, removal.rootID, nil)
+	left, err := m.CurrentDependents(ctx, removal.projectID, removal.folder.RootID, nil)
 	if err := errors.Join(giveUpErr, err); left.HasAny() || err != nil {
 		if left.HasAny() || len(leftFiles) > 0 {
 			left.Documents = open.Documents
@@ -192,7 +193,7 @@ func (m *Service) stopConfirmed(ctx context.Context, removal forcedRemoval, conf
 		errs = append(errs, m.workerAbort.AbortWorkerJobs(ctx, removal.projectID, jobs, removal.reason))
 	}
 	if len(confirmed.BackgroundProcesses) > 0 {
-		errs = append(errs, m.stopCommands(ctx, removal.projectID, removal.path, removal.termination, confirmed.BackgroundProcesses))
+		errs = append(errs, m.stopCommands(ctx, removal.projectID, removal.folder, removal.termination, confirmed.BackgroundProcesses))
 	}
 	return errors.Join(errs...)
 }
@@ -205,7 +206,7 @@ func (m *Service) awaitStopped(ctx context.Context, removal forcedRemoval, confi
 		if err := ctx.Err(); err != nil {
 			return RootDependents{}, err
 		}
-		live, err := m.CurrentDependents(ctx, removal.projectID, removal.rootID, removal.hooks.ReadDocuments)
+		live, err := m.CurrentDependents(ctx, removal.projectID, removal.folder.RootID, removal.hooks.ReadDocuments)
 		if err != nil {
 			return RootDependents{}, errors.Join(stopErr, err)
 		}
@@ -304,7 +305,7 @@ func (m *Service) giveUpChanges(ctx context.Context, open []RootDependentOverlay
 	return closed, leftFiles, nil
 }
 
-func (m *Service) stopCommands(ctx context.Context, projectID, path string, reason bgprocess.TerminationReason, commands []RootDependentBackgroundProcess) error {
+func (m *Service) stopCommands(ctx context.Context, projectID string, folder bgprocess.Folder, reason bgprocess.TerminationReason, commands []RootDependentBackgroundProcess) error {
 	if m.processes == nil {
 		return nil
 	}
@@ -317,9 +318,9 @@ func (m *Service) stopCommands(ctx context.Context, projectID, path string, reas
 	}
 	handles := make([]bgprocess.RootProcess, 0, len(commands))
 	for _, proc := range commands {
-		handles = append(handles, bgprocess.RootProcess{Handle: proc.ProjectBackgroundProcess.ProcessID, SessionID: proc.ProjectBackgroundProcess.SessionID, Cwd: proc.Cwd})
+		handles = append(handles, bgprocess.RootProcess{Handle: proc.ProjectBackgroundProcess.ProcessID, SessionID: proc.ProjectBackgroundProcess.SessionID})
 	}
-	return m.processes.Lifecycle.StopUnderRoot(ctx, projectID, sessions, path, handles, reason)
+	return m.processes.Lifecycle.StopUnderRoot(ctx, projectID, sessions, folder, handles, reason)
 }
 
 func (m *Service) projectSessionIDs(ctx context.Context, projectID string) (map[string]struct{}, error) {

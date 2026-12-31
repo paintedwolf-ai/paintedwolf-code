@@ -149,8 +149,8 @@ func TestEveryKindOfDependentCountsEverywhere(t *testing.T) {
 }
 
 // Every chat of the project hears once of the work that ended with a folder: the
-// one it belongs to by name, the others that some did. One whose prompt does not
-// show the folders hears of the folder too, also when no work ended.
+// one it belongs to by name, the others that some did. Each hears of the folder
+// too, also when no work ended.
 func TestChatsHearWhatTheRemovalOfAFolderDid(t *testing.T) {
 	sessions := &detachSessions{sessions: []*api.Session{
 		{ID: "had work", ProjectID: "project", WorkspaceRootID: "two"}, {ID: "its worker", ProjectID: "project", ParentSessionID: "had work", RootSessionID: "had work"},
@@ -160,7 +160,6 @@ func TestChatsHearWhatTheRemovalOfAFolderDid(t *testing.T) {
 	s := New(sessions, actions, actions, nil, nil, nil, nil)
 	s.SetNotices(actions)
 	s.SetProjects(detachProjects{&project.Project{ID: "project", Roots: []project.Root{{ID: "two", Label: "web", Path: t.TempDir(), IsPrimary: true}}}})
-	s.SetFolderLists(func(_ context.Context, sess *api.Session) (bool, error) { return sess.ID == "had work", nil })
 	chats, err := s.ChatsToTell(t.Context(), "project", RootDependents{
 		Workers:  []RootDependentWorker{{JobID: "a", SessionID: "had work"}, {JobID: "b", SessionID: "its worker"}},
 		Overlays: []RootDependentOverlay{{JobID: "c", SessionID: "had work"}, {JobID: "d"}},
@@ -176,9 +175,10 @@ func TestChatsHearWhatTheRemovalOfAFolderDid(t *testing.T) {
 	}
 	operation := uuid.NewString()
 	first := tell(operation)
-	if len(first) != 3 || first[0].chat != "had work" || first[0].items != 3 ||
-		first[1].chat != "had none" || first[1].items != 0 || first[1].id != anchor.ProjectRootDetachCanceled ||
-		first[2].chat != "had none" || first[2].items == 0 || first[2].id != anchor.ProjectRootsChanged {
+	if len(first) != 4 || first[0].chat != "had work" || first[0].items != 3 ||
+		first[1].chat != "had work" || first[1].items == 0 || first[1].id != anchor.ProjectRootsChanged ||
+		first[2].chat != "had none" || first[2].items != 0 || first[2].id != anchor.ProjectRootDetachCanceled ||
+		first[3].chat != "had none" || first[3].items == 0 || first[3].id != anchor.ProjectRootsChanged {
 		t.Fatalf("told = %+v", first)
 	}
 	ids := map[string]bool{}
@@ -192,8 +192,8 @@ func TestChatsHearWhatTheRemovalOfAFolderDid(t *testing.T) {
 		t.Fatalf("a repetition says %+v; want the same messages as %+v", again, first)
 	}
 	owed.WorkEnded = false
-	if quiet := tell(uuid.NewString()); len(quiet) != 1 || quiet[0].chat != "had none" || quiet[0].id != anchor.ProjectRootsChanged {
-		t.Fatalf("told without ended work = %+v; want only the folders, where the prompt lacks them", quiet)
+	if quiet := tell(uuid.NewString()); len(quiet) != 2 || quiet[0].id != anchor.ProjectRootsChanged || quiet[1].id != anchor.ProjectRootsChanged {
+		t.Fatalf("told without ended work = %+v; want only the folders, in each chat", quiet)
 	}
 
 	refused := errors.New("refused")

@@ -41,18 +41,17 @@ type pendingRootBaseline struct {
 // that a restart dropped from its queue, so it gets the notice saved at once.
 // The caller holds the project, and with it every chat, at rest.
 func (m *Service) EnqueueRootsChangedKick(ctx context.Context, projectID string, before, after []projectroot.RootRef) {
-	m.rootsChanged(ctx, projectID, before, after, func(sess *api.Session, data map[string]any) error {
-		return m.notices.SaveNotice(ctx, sess.ID, uuid.NewString(), anchor.ProjectRootsChanged, data)
-	})
+	m.rootsChanged(ctx, projectID, before, after, false)
 }
 
-// QueueFolderRemoval does the same for a removed folder, except that what is
-// saved is left to the record of the removal, which outlives a crash.
+// QueueFolderRemoval does the same for a removed folder, except that the record
+// of the removal tells the chats, since it outlives a restart. A notice that
+// already waits for a chat keeps only its other changes.
 func (m *Service) QueueFolderRemoval(ctx context.Context, projectID string, before, after []projectroot.RootRef) {
-	m.rootsChanged(ctx, projectID, before, after, func(*api.Session, map[string]any) error { return nil })
+	m.rootsChanged(ctx, projectID, before, after, true)
 }
 
-func (m *Service) rootsChanged(ctx context.Context, projectID string, before, after []projectroot.RootRef, save func(*api.Session, map[string]any) error) {
+func (m *Service) rootsChanged(ctx context.Context, projectID string, before, after []projectroot.RootRef, removal bool) {
 	if m == nil {
 		return
 	}
@@ -62,8 +61,8 @@ func (m *Service) rootsChanged(ctx context.Context, projectID string, before, af
 			remaining[r.ID] = struct{}{}
 		}
 		for _, r := range before {
-			if _, ok := remaining[r.ID]; !ok && strings.TrimSpace(r.Path) != "" {
-				if err := m.stopCommands(ctx, projectID, r.Path, bgprocess.TerminationRootDetached, nil); err != nil {
+			if _, ok := remaining[r.ID]; !ok {
+				if err := m.stopCommands(ctx, projectID, bgprocess.Folder{RootID: r.ID, Dir: r.Path}, bgprocess.TerminationRootDetached, nil); err != nil {
 					slog.WarnContext(ctx, "stop commands under a removed folder", "project_id", projectID, "error", err)
 				}
 			}
@@ -86,8 +85,9 @@ func (m *Service) rootsChanged(ctx context.Context, projectID string, before, af
 		if prevRoot, ok := m.reassignedFromRoot.LoadAndDelete(sess.ID); ok {
 			priorActiveRootID = prevRoot.(string)
 		}
-		if data, visible := folderChange(sess, change, before, after, priorActiveRootID); visible && !m.promptListsFolders(ctx, sess) {
-			err := save(sess, data)
+		recorded := removal && !sess.IsWorkerChild()
+		if data, visible := folderChange(sess, change, before, after, priorActiveRootID); visible && !recorded && !m.promptListsFolders(ctx, sess) {
+			err := m.notices.SaveNotice(ctx, sess.ID, uuid.NewString(), anchor.ProjectRootsChanged, data)
 			if err == nil {
 				continue
 			}
@@ -101,6 +101,13 @@ func (m *Service) rootsChanged(ctx context.Context, projectID string, before, af
 			if saved, ok := m.pendingRootBaselines.Load(sess.ID); ok {
 				baseline = saved.(pendingRootBaseline)
 			}
+			if recorded {
+				baseline.roots = withoutRemoved(baseline.roots, before, after)
+				m.pendingRootBaselines.Store(sess.ID, baseline)
+			}
+		} else if recorded {
+			m.pendingRootBaselines.Delete(sess.ID)
+			continue
 		} else {
 			m.pendingRootBaselines.Store(sess.ID, pendingRootBaseline{
 				roots:        append([]projectroot.RootRef(nil), before...),
@@ -122,6 +129,15 @@ func (m *Service) rootsChanged(ctx context.Context, projectID string, before, af
 		}
 		m.anchors.Emit(ctx, sess.ID, anchor.ProjectRootsChanged, anchor.Envelope{Vars: data})
 	}
+}
+
+// withoutRemoved drops from roots the folders that before has and after lacks.
+func withoutRemoved(roots, before, after []projectroot.RootRef) []projectroot.RootRef {
+	return slices.DeleteFunc(slices.Clone(roots), func(root projectroot.RootRef) bool {
+		_, had := projectroot.RootRefByID(before, root.ID)
+		_, has := projectroot.RootRefByID(after, root.ID)
+		return had && !has
+	})
 }
 
 // folderChange returns what the notice of a change says to one chat, and whether

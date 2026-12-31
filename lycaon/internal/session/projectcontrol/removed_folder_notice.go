@@ -73,9 +73,9 @@ func (m *Service) ChatsToTell(ctx context.Context, projectID string, ended RootD
 }
 
 // TellChatOfRemovedFolder saves in the chat once what the removal of a folder
-// did: that work ended, if any did, and that the folders changed, if the prompt
-// of the chat does not show them. The message ids follow from the operation and
-// the chat, so a repetition adds nothing. It starts no turn.
+// did: that work ended, if any did, and that the folders changed. The message ids
+// follow from the operation and the chat, so a repetition adds nothing. It starts
+// no turn.
 func (m *Service) TellChatOfRemovedFolder(ctx context.Context, projectID, operationID string, owed projectremoval.FollowUp, chat projectremoval.ChatNotice) error {
 	operation, err := uuid.Parse(operationID)
 	if err != nil {
@@ -93,9 +93,6 @@ func (m *Service) TellChatOfRemovedFolder(ctx context.Context, projectID, operat
 	}
 	if err != nil {
 		return err
-	}
-	if m.promptListsFolders(ctx, sess) {
-		return nil
 	}
 	after, err := m.projectRoots(ctx, projectID)
 	if errors.Is(err, project.ErrNotFound) {
