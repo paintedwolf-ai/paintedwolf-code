@@ -203,18 +203,89 @@ func validateProjectDir(projectDir string) (string, error) {
 	return projectDir, nil
 }
 
-// loadStrictProjectEnableOnlyOverlay performs a single strict read of a project
-// scanners.yaml file, inspecting raw YAML nodes so zero-valued forbidden keys
-// (such as command: [] or engine: ""), blank ids, missing enabled flags,
-// unrecognized keys, and malformed/multi-document YAML are all refused.
-func loadStrictProjectEnableOnlyOverlay(path string) (*ScannerConfig, error) {
+// projectScannerOverlay is a checked project scanners.yaml with the bytes that
+// were checked, so a change replaces or removes only those. A missing file has
+// nil data.
+type projectScannerOverlay struct {
+	config *ScannerConfig
+	data   []byte
+}
+
+func loadProjectScannerOverlay(path string) (projectScannerOverlay, error) {
 	data, err := os.ReadFile(path)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return &ScannerConfig{}, nil
-		}
-		return nil, fmt.Errorf("%s: %w", path, err)
+	if errors.Is(err, os.ErrNotExist) {
+		return projectScannerOverlay{config: &ScannerConfig{}}, nil
 	}
+	if err != nil {
+		return projectScannerOverlay{}, fmt.Errorf("%s: %w", path, err)
+	}
+	cfg, err := parseStrictProjectEnableOnlyOverlay(data)
+	if err != nil {
+		return projectScannerOverlay{}, err
+	}
+	// Ids follow the merged catalog: edge spaces do not count and the first row
+	// of an id decides.
+	seen := make(map[string]struct{}, len(cfg.Scanners))
+	rows := cfg.Scanners[:0]
+	for _, row := range cfg.Scanners {
+		row.ID = strings.TrimSpace(row.ID)
+		if _, repeated := seen[row.ID]; repeated {
+			continue
+		}
+		seen[row.ID] = struct{}{}
+		rows = append(rows, row)
+	}
+	cfg.Scanners = rows
+	return projectScannerOverlay{config: cfg, data: append([]byte{}, data...)}, nil
+}
+
+// remove deletes the overlay file if it still holds the checked contents.
+func (o projectScannerOverlay) remove(path string) error {
+	if o.data == nil {
+		return nil
+	}
+	_, err := fseffect.Remove(fseffect.RemoveRequest{
+		Kind: fseffect.RemoveFile, Location: fseffect.PathLocation(path),
+		BeforeCommit: fseffect.RequireTargetContent(o.data),
+	})
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return projectOverlayChanged(err)
+}
+
+func projectOverlayChanged(err error) error {
+	if errors.Is(err, fseffect.ErrPredicateChanged) || errors.Is(err, fseffect.ErrDestinationExists) {
+		return storeErr(RejectInvalidEntry, "project scanners.yaml changed while it was being updated; try again")
+	}
+	return err
+}
+
+// emptyLegacyScannerField accepts the empty fields that earlier releases wrote
+// into every project row: categories: [] and a runtime of zeros.
+func emptyLegacyScannerField(key string, value *yaml.Node) bool {
+	switch key {
+	case "categories":
+		return value.Kind == yaml.SequenceNode && len(value.Content) == 0
+	case "runtime":
+		if value.Kind != yaml.MappingNode {
+			return false
+		}
+		for i := 1; i < len(value.Content); i += 2 {
+			if value.Content[i].Tag != "!!int" || value.Content[i].Value != "0" {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// parseStrictProjectEnableOnlyOverlay inspects raw YAML nodes so zero-valued
+// forbidden keys (such as command: [] or engine: ""), blank ids, missing
+// enabled flags, unrecognized keys, and malformed/multi-document YAML are all
+// refused.
+func parseStrictProjectEnableOnlyOverlay(data []byte) (*ScannerConfig, error) {
 	if len(bytes.TrimSpace(data)) == 0 {
 		return &ScannerConfig{}, nil
 	}
@@ -278,7 +349,9 @@ func loadStrictProjectEnableOnlyOverlay(path string) (*ScannerConfig, error) {
 					}
 					hasEnabled = true
 				default:
-					return nil, storeErr(RejectProjectFieldsForbidden, fmt.Sprintf("project scanners.yaml may only set id and enabled (found %q)", rk.Value))
+					if !emptyLegacyScannerField(rk.Value, rv) {
+						return nil, storeErr(RejectProjectFieldsForbidden, fmt.Sprintf("project scanners.yaml may only set id and enabled (found %q)", rk.Value))
+					}
 				}
 			}
 			if !hasID || !hasEnabled {
@@ -309,15 +382,11 @@ type projectScannerOverlayRow struct {
 	Enabled *bool  `yaml:"enabled"`
 }
 
-func saveProjectScannerOverlay(path string, cfg *ScannerConfig) error {
-	if cfg == nil || len(cfg.Scanners) == 0 {
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			return err
-		}
-		if _, err := fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveFile, Location: fseffect.PathLocation(path)}); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		return nil
+// save writes config over the checked contents.
+func (o projectScannerOverlay) save(path string) error {
+	cfg := o.config
+	if len(cfg.Scanners) == 0 {
+		return o.remove(path)
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
@@ -335,13 +404,19 @@ func saveProjectScannerOverlay(path string, cfg *ScannerConfig) error {
 	if err != nil {
 		return err
 	}
-	_, err = fseffect.Replace(fseffect.ReplaceRequest{
-		Location: fseffect.PathLocation(path),
-		Source:   bytes.NewReader(data),
-		Mode:     scannersFileMode,
-		DirMode:  0o700,
-	})
-	return err
+	req := fseffect.ReplaceRequest{
+		Location:  fseffect.PathLocation(path),
+		Source:    bytes.NewReader(data),
+		Mode:      scannersFileMode,
+		DirMode:   0o700,
+		NoReplace: o.data == nil,
+	}
+	if o.data != nil {
+		unchanged := fseffect.RequireTargetContent(o.data)
+		req.BeforeCommit = func(target fseffect.Target, _ fseffect.Result) error { return unchanged(target) }
+	}
+	_, err = fseffect.Replace(req)
+	return projectOverlayChanged(err)
 }
 
 // SetProjectScannerEnabled writes project enable-only overlay for a known scanner id.
@@ -364,10 +439,11 @@ func (s *CatalogStore) SetProjectScannerEnabled(ctx context.Context, projectDir,
 		if !known {
 			return fmt.Errorf("%w: %q", ErrScannerNotFound, id)
 		}
-		cfg, err := loadStrictProjectEnableOnlyOverlay(path)
+		overlay, err := loadProjectScannerOverlay(path)
 		if err != nil {
 			return err
 		}
+		cfg := overlay.config
 		if enabled {
 			slot := PrimaryCategory(chosen.Categories)
 			for _, scanner := range merged.Scanners {
@@ -381,7 +457,7 @@ func (s *CatalogStore) SetProjectScannerEnabled(ctx context.Context, projectDir,
 		} else if err := setScannerEnabledInOverlay(cfg, id, false, true); err != nil {
 			return err
 		}
-		return saveProjectScannerOverlay(path, cfg)
+		return overlay.save(path)
 	})
 }
 
@@ -397,13 +473,11 @@ func (s *CatalogStore) ClearProjectScannerOverrides(ctx context.Context, project
 	}
 	path := ProjectScannersPath(dir)
 	return s.update(ctx, path, false, func() error {
-		if _, err := loadStrictProjectEnableOnlyOverlay(path); err != nil {
+		overlay, err := loadProjectScannerOverlay(path)
+		if err != nil {
 			return err
 		}
-		if _, err := fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveFile, Location: fseffect.PathLocation(path)}); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		return nil
+		return overlay.remove(path)
 	})
 }
 
