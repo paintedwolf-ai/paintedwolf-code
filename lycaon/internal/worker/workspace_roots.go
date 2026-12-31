@@ -1,19 +1,20 @@
 package worker
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/fspath"
-	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -101,74 +102,81 @@ func (s *MergeService) validatePromoteTargets(
 			"reason":      reason,
 		})
 	}
-	if task != nil && len(task.WorkspaceRoots) > 0 {
-		return s.refuseMovedTargets(ctx, overlayID, task, touched)
+	current, known, err := s.currentFolders(ctx, task)
+	if err != nil {
+		return err
 	}
-	if task == nil || strings.TrimSpace(task.ParentSessionID) == "" || s.SessionRoots == nil {
+	if !known {
 		return nil
 	}
-	chatRoots, err := s.SessionRoots(ctx, task.ParentSessionID)
-	if err != nil || len(chatRoots) == 0 {
-		touchedPath, touchedLabel := workerlane.FirstNonOutsideRoot(touched)
+	if len(current) == 0 {
+		path, label := workerlane.FirstNonOutsideRoot(touched)
 		return s.reject(ctx, policycode.OverlayPromoteTargetUnavailable, map[string]any{
 			"job_id":      overlayID,
-			"path":        touchedPath,
-			"root_label":  touchedLabel,
+			"path":        path,
+			"root_label":  label,
 			"root_status": "unavailable",
 		})
 	}
-	// Extra chat folders do not affect this result. Only a changed or
-	// detached target from the touched set blocks landing.
-	if equal, mismatch, current := workerlane.SameRootSet(touched, chatRoots); !equal && mismatch.ID != "" {
-		return s.rejectTargetMismatch(ctx, overlayID, mismatch, current)
+	// Other folders do not affect this result. Only a changed or detached
+	// target blocks landing.
+	if equal, recorded, now := workerlane.SameRootSet(touched, current); !equal && recorded.ID != "" {
+		return s.reject(ctx, policycode.OverlayPromoteTargetMismatch, map[string]any{
+			"job_id":         overlayID,
+			"path":           filepath.Clean(recorded.Path),
+			"root_label":     workerlane.RootLabel(recorded),
+			"requested_path": now.Path,
+		})
 	}
 	return nil
 }
 
-func (s *MergeService) rejectTargetMismatch(ctx context.Context, overlayID string, recorded, current projectroot.RootRef) error {
-	return s.reject(ctx, policycode.OverlayPromoteTargetMismatch, map[string]any{
-		"job_id":         overlayID,
-		"path":           filepath.Clean(recorded.Path),
-		"root_label":     workerlane.RootLabel(recorded),
-		"requested_path": current.Path,
-	})
+// goneTarget names a folder the result can no longer land in as the reason for
+// cause, which kept the result from being compared with its folders.
+func (s *MergeService) goneTarget(ctx context.Context, chat ChatResults, task *api.WorkerTask, roots []projectroot.RootRef, cause error) error {
+	store, carried, ok, err := session.OpenTaskCheckpointStore(ctx, task, "")
+	if err != nil || !ok {
+		return cause
+	}
+	if len(carried.ParentCheckpoints) > 0 {
+		line, err := chat.Of(task.ID)
+		if err != nil {
+			return cause
+		}
+		for _, id := range line.Checkpoints {
+			manifest, err := store.LoadManifest(id)
+			if err != nil {
+				return cause
+			}
+			carried.Entries = append(carried.Entries, manifest.Entries...)
+		}
+	}
+	return cmp.Or(s.validatePromoteTargets(ctx, task.ID, task, roots, carried, true, nil), cause)
 }
 
-// refuseMovedTargets refuses a landing in a place that is no longer the folder
-// the job recorded: the project's own folder of that ID, or the same place in a
-// worktree of its repository.
-func (s *MergeService) refuseMovedTargets(ctx context.Context, overlayID string, task *api.WorkerTask, touched []projectroot.RootRef) error {
+// currentFolders returns where the folders of the task's chat are now, or those
+// of its project without a chat. They are not known to a service without either,
+// and none are returned for a chat that cannot use its folders.
+func (s *MergeService) currentFolders(ctx context.Context, task *api.WorkerTask) ([]projectroot.RootRef, bool, error) {
+	if task == nil {
+		return nil, false, nil
+	}
+	if chat := strings.TrimSpace(task.ParentSessionID); chat != "" && s.SessionRoots != nil {
+		roots, err := s.SessionRoots(ctx, chat)
+		if err != nil {
+			slog.WarnContext(ctx, "read the folders of a chat", "session_id", chat, "err", err)
+			return nil, true, nil
+		}
+		return roots, true, nil
+	}
 	if s.Projects == nil || strings.TrimSpace(task.ProjectID) == "" {
-		return nil
+		return nil, false, nil
 	}
 	p, err := s.Projects.Get(ctx, task.ProjectID)
 	if err != nil {
-		return fmt.Errorf("read the project's folders: %w", err)
+		return nil, false, fmt.Errorf("read the project's folders: %w", err)
 	}
-	attached := project.RootRefsFrom(p)
-	for _, recorded := range touched {
-		current, ok := projectroot.RootRefByID(attached, recorded.ID)
-		if !ok || !holdsFolder(current, recorded.Path) {
-			return s.rejectTargetMismatch(ctx, overlayID, recorded, current)
-		}
-	}
-	return nil
-}
-
-func holdsFolder(folder projectroot.RootRef, place string) bool {
-	if fspath.CanonicalPath(folder.Path) == fspath.CanonicalPath(place) {
-		return true
-	}
-	own, err := gitrepo.Discover(folder.Path)
-	if err != nil {
-		return false
-	}
-	other, err := gitrepo.Discover(place)
-	if err != nil || own.CommonDir == "" || fspath.CanonicalPath(own.CommonDir) != fspath.CanonicalPath(other.CommonDir) {
-		return false
-	}
-	projected, ok := gitrepo.ProjectSubtree(own.Root, other.Root, folder.Path)
-	return ok && fspath.CanonicalPath(projected) == fspath.CanonicalPath(place)
+	return project.RootRefsFrom(p), true, nil
 }
 
 // touchedPromoteRoots returns the non-outside roots that receive file changes

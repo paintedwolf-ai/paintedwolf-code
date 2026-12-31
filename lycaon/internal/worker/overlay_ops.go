@@ -552,6 +552,7 @@ func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overla
 				shownFiles = nil
 				s.reviews.replace(overlayID, nil, nil)
 			} else {
+				err = s.goneTarget(ctx, chat, task, roots, err)
 				lease.Release()
 				return promoteWork{}, err
 			}
@@ -564,6 +565,7 @@ func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overla
 	}
 	entries, bound, err := s.inspectPromotePlan(ctx, chat, task, roots, checkpointID)
 	if err != nil {
+		err = s.goneTarget(ctx, chat, task, roots, err)
 		lease.Release()
 		return promoteWork{}, err
 	}

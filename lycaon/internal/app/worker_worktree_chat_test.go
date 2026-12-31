@@ -189,6 +189,8 @@ func (f *worktreeChatWorkerFixture) completeAndHandle(t *testing.T, task *wire.W
 	if !ok || strings.TrimSpace(names.Handle) == "" {
 		t.Fatalf("NamesByJob(%s) = %+v, ok=%v; want result handle", task.ID, names, ok)
 	}
+	// The chat has the result, so the worker may begin its next round.
+	testutil.FailErr(t, "MarkOutcomeDelivered", f.app.Workers.Queue.MarkOutcomeDelivered(t.Context(), task.ID))
 	return names.Handle
 }
 
@@ -216,11 +218,11 @@ func TestWorktreeChatWorker_RealPath(t *testing.T) {
 	t.Run("worker_second_round_stays_on_worktree", testWorktreeChatSecondRound)
 	t.Run("removed_worktree_meanwhile_keeps_result_and_refuses_landing", testWorktreeChatRemovedWorktree)
 	t.Run("pre_repair_unstarted_job_corrected_at_claim", testWorktreeChatPreRepairUnstarted)
-	t.Run("pre_repair_finished_job_refuses_wrong_folder_landing", testWorktreeChatPreRepairFinished)
+	t.Run("worktree_bound_after_finish_refuses", testWorktreeChatBoundAfterFinish)
 	t.Run("two_folder_untouched_missing_lands", testWorktreeChatTwoFolderUntouchedMissingLands)
 	t.Run("two_folder_touched_missing_refuses_and_keeps", testWorktreeChatTwoFolderTouchedMissingRefuses)
-	t.Run("two_folder_legacy_untouched_changed_lands", testWorktreeChatTwoFolderLegacyUntouchedChangedLands)
-	t.Run("two_folder_legacy_touched_changed_refuses_and_keeps", testWorktreeChatTwoFolderLegacyTouchedChangedRefuses)
+	t.Run("two_folder_untouched_moved_lands", testWorktreeChatTwoFolderUntouchedMovedLands)
+	t.Run("two_folder_touched_moved_refuses_and_keeps", testWorktreeChatTwoFolderTouchedMovedRefuses)
 	t.Run("round2_after_landing_and_chat_switch_uses_new_worktree", testWorktreeChatRound2AfterSwitchToWorktreeB)
 	t.Run("round2_with_unlanded_work_after_chat_switch_refuses", testWorktreeChatRound2WithUnlandedWorkAfterSwitchRefuses)
 	t.Run("round3_unlanded_then_zero_edit_then_switch_refuses", testWorktreeChatRound3UnlandedThenZeroEditThenSwitchRefuses)
@@ -488,16 +490,11 @@ func testWorktreeChatRebindAfterEnqueue(t *testing.T) {
 	testutil.FailErr(t, "write stayed-on-wt1.txt", os.WriteFile(filepath.Join(claimed.WorkspaceRoot, "stayed-on-wt1.txt"), []byte("wt1\n"), 0o644))
 	handle := f.completeAndHandle(t, claimed)
 	_, _, promErr := f.runTool(t, "promote_overlay", "call-rebind-promote", map[string]any{"overlay_id": handle})
-	testutil.FailErr(t, "promote after rebind", promErr)
-
-	if !fileExists(filepath.Join(f.wtPath, "stayed-on-wt1.txt")) {
-		t.Errorf("stayed-on-wt1.txt did NOT land in original worktree %s", f.wtPath)
-	}
-	if fileExists(filepath.Join(wt2, "stayed-on-wt1.txt")) {
-		t.Errorf("stayed-on-wt1.txt wrongly landed in rebound worktree %s", wt2)
-	}
-	if fileExists(filepath.Join(f.repoDir, "stayed-on-wt1.txt")) {
-		t.Errorf("stayed-on-wt1.txt wrongly landed in project folder %s", f.repoDir)
+	requireWorktreeRejectCode(t, promErr, policycode.OverlayPromoteTargetMismatch)
+	for _, dir := range []string{f.wtPath, wt2, f.repoDir} {
+		if fileExists(filepath.Join(dir, "stayed-on-wt1.txt")) {
+			t.Errorf("a refused landing wrote stayed-on-wt1.txt in %s", dir)
+		}
 	}
 }
 
@@ -638,7 +635,7 @@ func testWorktreeChatPreRepairUnstarted(t *testing.T) {
 	}
 }
 
-func testWorktreeChatPreRepairFinished(t *testing.T) {
+func testWorktreeChatBoundAfterFinish(t *testing.T) {
 	f := newWorktreeChatWorkerFixture(t, false)
 	sess2, err := f.app.Sessions.Store.Sessions.Create(t.Context(), wire.CreateSessionRequest{
 		Posture:   wire.SessionPostureBuild,
@@ -658,8 +655,6 @@ func testWorktreeChatPreRepairFinished(t *testing.T) {
 	testutil.FailErr(t, "write prerep-finished.txt", os.WriteFile(filepath.Join(claimed.WorkspaceRoot, "prerep-finished.txt"), []byte("pre-repair\n"), 0o644))
 	handle := f.completeAndHandle(t, claimed)
 
-	_, err = f.app.DB.ExecContext(t.Context(), `UPDATE worker_jobs SET workspace_roots_json = '' WHERE id = ?`, claimed.ID)
-	testutil.FailErr(t, "clear workspace_roots_json", err)
 	gm := git.NewManager()
 	base, err := gm.Branch(t.Context(), f.repoDir)
 	testutil.FailErr(t, "base branch", err)
@@ -688,7 +683,7 @@ func testWorktreeChatPreRepairFinished(t *testing.T) {
 	}
 	kept, ok := f.app.Workers.Tasks.Get(claimed.ID)
 	if !ok || kept == nil || kept.MergeStatus != wire.WorkerMergeStatusPending {
-		t.Errorf("pre-repair finished result was not kept pending: ok=%v task=%+v", ok, kept)
+		t.Errorf("finished result was not kept pending: ok=%v task=%+v", ok, kept)
 	}
 }
 
@@ -782,7 +777,7 @@ func testWorktreeChatTwoFolderTouchedMissingRefuses(t *testing.T) {
 	}
 }
 
-func testWorktreeChatTwoFolderLegacyUntouchedChangedLands(t *testing.T) {
+func testWorktreeChatTwoFolderUntouchedMovedLands(t *testing.T) {
 	f := newWorktreeChatWorkerFixture(t, false)
 	attachPlainForeignRoot(t, f)
 	_, eff, err := f.runTool(t, "task", "call-2f-legacy-untouched", map[string]any{
@@ -797,23 +792,19 @@ func testWorktreeChatTwoFolderLegacyUntouchedChangedLands(t *testing.T) {
 	testutil.FailErr(t, "write legacy-primary.txt", os.WriteFile(filepath.Join(primarySub, "legacy-primary.txt"), []byte("ok\n"), 0o644))
 	handle := f.completeAndHandle(t, claimed)
 
-	// Simulate an older job without recorded workspace_roots_json while the
-	// untouched second folder is repointed to a new directory.
-	_, err = f.app.DB.ExecContext(t.Context(), `UPDATE worker_jobs SET workspace_roots_json = '' WHERE id = ?`, claimed.ID)
-	testutil.FailErr(t, "clear workspace_roots_json", err)
 	foreign2 := initWorktreeChatRepo(t)
 	_, err = f.app.DB.ExecContext(t.Context(), `UPDATE project_roots SET path = ? WHERE project_id = ? AND id = ?`, foreign2, f.proj.ID, f.proj.Roots[1].ID)
 	testutil.FailErr(t, "repoint untouched foreign root", err)
 
 	if _, _, promErr := f.runTool(t, "promote_overlay", "call-2f-legacy-untouched-prom", map[string]any{"overlay_id": handle}); promErr != nil {
-		t.Fatalf("promote_overlay for legacy job with untouched folder changed failed: %v", promErr)
+		t.Fatalf("promote_overlay with an untouched folder moved failed: %v", promErr)
 	}
 	if !fileExists(filepath.Join(f.wtPath, "legacy-primary.txt")) {
 		t.Errorf("legacy-primary.txt did NOT land in worktree %s", f.wtPath)
 	}
 }
 
-func testWorktreeChatTwoFolderLegacyTouchedChangedRefuses(t *testing.T) {
+func testWorktreeChatTwoFolderTouchedMovedRefuses(t *testing.T) {
 	f := newWorktreeChatWorkerFixture(t, true)
 	_, eff, err := f.runTool(t, "task", "call-2f-legacy-touched", map[string]any{
 		"agent_type": "implementer",
@@ -827,8 +818,6 @@ func testWorktreeChatTwoFolderLegacyTouchedChangedRefuses(t *testing.T) {
 	testutil.FailErr(t, "write legacy-foreign.txt", os.WriteFile(filepath.Join(foreignSub, "legacy-foreign.txt"), []byte("kept\n"), 0o644))
 	handle := f.completeAndHandle(t, claimed)
 
-	_, err = f.app.DB.ExecContext(t.Context(), `UPDATE worker_jobs SET workspace_roots_json = '' WHERE id = ?`, claimed.ID)
-	testutil.FailErr(t, "clear workspace_roots_json", err)
 	foreign2 := initWorktreeChatRepo(t)
 	_, err = f.app.DB.ExecContext(t.Context(), `UPDATE project_roots SET path = ? WHERE project_id = ? AND id = ?`, foreign2, f.proj.ID, f.proj.Roots[1].ID)
 	testutil.FailErr(t, "repoint touched foreign root", err)
@@ -1545,7 +1534,7 @@ func testWorktreeChatCheckpointBelongsToItsFolders(t *testing.T) {
 
 	// 2. Reviewing checkout A's result while chat is in B runs in A's folders and sees A.
 	_, effRev, err := f.runTool(t, "task", "call-404-review-b", map[string]any{
-		"agent_type": "reviewer",
+		"agent_type": "repo-researcher",
 		"name":       "review-of-a",
 		"review_of":  baseHandle,
 		"scope":      map[string]any{"mode": "read"},

@@ -1165,13 +1165,15 @@ func TestValidatePromoteTargetsAndWorkspaceRoots(t *testing.T) {
 		}
 	})
 
-	t.Run("legacy job without recorded roots verifies only touched folders against chat roots", func(t *testing.T) {
-		legacyTask := &api.WorkerTask{ID: "j-legacy", ParentSessionID: "chat-1"}
+	t.Run("only touched folders are compared with those of the chat", func(t *testing.T) {
 		twoRoots := []projectroot.RootRef{
 			{ID: "out", Path: missingDir, Outside: true},
 			{ID: "r1", Label: "repo", Path: realDir, IsPrimary: true},
 			{ID: "r2", Label: "foreign", Path: secondDir},
 		}
+		recorded, err := workerWorkspaceRoots(twoRoots[1:])
+		testutil.FailErr(t, "record folders", err)
+		task := &api.WorkerTask{ID: "j-two", ParentSessionID: "chat-1", WorkspaceRoots: recorded}
 
 		matching := &MergeService{
 			SessionRoots: func(context.Context, string) ([]projectroot.RootRef, error) {
@@ -1181,11 +1183,11 @@ func TestValidatePromoteTargetsAndWorkspaceRoots(t *testing.T) {
 				}, nil
 			},
 		}
-		if err := matching.validatePromoteTargets(ctx, legacyTask.ID, legacyTask, twoRoots, checkpoint.Manifest{}, false, []string{"primary.go"}); err != nil {
+		if err := matching.validatePromoteTargets(ctx, task.ID, task, twoRoots, checkpoint.Manifest{}, false, []string{"primary.go"}); err != nil {
 			t.Fatalf("validatePromoteTargets(untouched folder changed) = %v, want nil", err)
 		}
 
-		err := matching.validatePromoteTargets(ctx, legacyTask.ID, legacyTask, twoRoots, checkpoint.Manifest{}, false, []string{"@foreign/file.go"})
+		err = matching.validatePromoteTargets(ctx, task.ID, task, twoRoots, checkpoint.Manifest{}, false, []string{"@foreign/file.go"})
 		rej := overlayRequireRejectCode(t, err, policycode.OverlayPromoteTargetMismatch.String())
 		if rej.Data["root_label"] != "foreign" || rej.Data["path"] != filepath.Clean(secondDir) || rej.Data["requested_path"] != otherDir {
 			t.Fatalf("mismatch data = %+v", rej.Data)
@@ -1196,7 +1198,7 @@ func TestValidatePromoteTargetsAndWorkspaceRoots(t *testing.T) {
 				return []projectroot.RootRef{{ID: "r1", Label: "repo", Path: realDir, IsPrimary: true}}, nil
 			},
 		}
-		err = detached.validatePromoteTargets(ctx, legacyTask.ID, legacyTask, twoRoots, checkpoint.Manifest{}, false, []string{"@foreign/file.go"})
+		err = detached.validatePromoteTargets(ctx, task.ID, task, twoRoots, checkpoint.Manifest{}, false, []string{"@foreign/file.go"})
 		rej = overlayRequireRejectCode(t, err, policycode.OverlayPromoteTargetMismatch.String())
 		if rej.Data["requested_path"] != "" {
 			t.Fatalf("detached folder has a replacement: %+v", rej.Data)
@@ -1207,7 +1209,7 @@ func TestValidatePromoteTargetsAndWorkspaceRoots(t *testing.T) {
 				return nil, errors.New("session gone")
 			},
 		}
-		err = errored.validatePromoteTargets(ctx, legacyTask.ID, legacyTask, twoRoots, checkpoint.Manifest{}, false, []string{"primary.go"})
+		err = errored.validatePromoteTargets(ctx, task.ID, task, twoRoots, checkpoint.Manifest{}, false, []string{"primary.go"})
 		rej = overlayRequireRejectCode(t, err, policycode.OverlayPromoteTargetUnavailable.String())
 		if rej.Data["root_status"] != "unavailable" {
 			t.Fatalf("session error data = %+v", rej.Data)
@@ -1218,7 +1220,7 @@ func TestValidatePromoteTargetsAndWorkspaceRoots(t *testing.T) {
 				return nil, nil
 			},
 		}
-		err = empty.validatePromoteTargets(ctx, legacyTask.ID, legacyTask, twoRoots, checkpoint.Manifest{}, false, []string{"primary.go"})
+		err = empty.validatePromoteTargets(ctx, task.ID, task, twoRoots, checkpoint.Manifest{}, false, []string{"primary.go"})
 		rej = overlayRequireRejectCode(t, err, policycode.OverlayPromoteTargetUnavailable.String())
 		if rej.Data["root_status"] != "unavailable" {
 			t.Fatalf("empty session roots data = %+v", rej.Data)

@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -70,6 +71,14 @@ func TestAResultNamesAndReachesTheChatsOwnFolder(t *testing.T) {
 	}
 
 	service := &MergeService{Queue: queue.reads, Branches: queue.Branches, Store: services.Promotions, DataDir: dataDir, Projects: projects}
+	chatFolders := func(ctx context.Context, _ string) ([]projectroot.RootRef, error) {
+		p, err := projects.Get(ctx, p.ID)
+		if err != nil {
+			return nil, err
+		}
+		return project.RootRefsFrom(p), nil
+	}
+	service.SessionRoots = chatFolders
 	stored, _ := queue.reads.Get(id)
 	own := "notes.txt"
 	other := projectroot.DisplayPath(service.taskRootRefs(ctx, stored), "second-id", "first-id", "notes.txt")
@@ -92,14 +101,37 @@ func TestAResultNamesAndReachesTheChatsOwnFolder(t *testing.T) {
 		t.Fatalf("the old place was made again: %v", err)
 	}
 	testutil.FailErr(t, "another folder at the old place", os.Mkdir(second, 0o755))
-	_, err = service.PromoteOverlay(ctx, "parent", id, api.PromoteOverlayInput{})
-	rejected := overlayRequireRejectCode(t, err, policycode.OverlayPromoteTargetMismatch.String())
-	if rejected.Data["requested_path"] != moved {
-		t.Fatalf("refusal = %+v, want the folder's new place %s", rejected.Data, moved)
+	worktree := t.TempDir()
+	for name, tc := range map[string]struct {
+		folders func(context.Context, string) ([]projectroot.RootRef, error)
+		place   string
+	}{
+		"moved": {chatFolders, moved},
+		"detached": {func(ctx context.Context, chat string) ([]projectroot.RootRef, error) {
+			roots, err := chatFolders(ctx, chat)
+			return slices.DeleteFunc(roots, func(r projectroot.RootRef) bool { return r.ID == "second-id" }), err
+		}, ""},
+		"chat in a worktree": {func(ctx context.Context, chat string) ([]projectroot.RootRef, error) {
+			roots, err := chatFolders(ctx, chat)
+			for i := range roots {
+				if roots[i].ID == "second-id" {
+					roots[i].Path = worktree
+				}
+			}
+			return roots, err
+		}, worktree},
+	} {
+		service.SessionRoots = tc.folders
+		_, err = service.PromoteOverlay(ctx, "parent", id, api.PromoteOverlayInput{})
+		rejected := overlayRequireRejectCode(t, err, policycode.OverlayPromoteTargetMismatch.String())
+		if rejected.Data["requested_path"] != tc.place {
+			t.Fatalf("%s: refusal = %+v, want the folder's place %q", name, rejected.Data, tc.place)
+		}
+		if entries, err := os.ReadDir(second); err != nil || len(entries) != 0 {
+			t.Fatalf("%s: the old place holds %v, %v", name, entries, err)
+		}
 	}
-	if entries, err := os.ReadDir(second); err != nil || len(entries) != 0 {
-		t.Fatalf("the old place holds %v, %v", entries, err)
-	}
+	service.SessionRoots = chatFolders
 	assertFileHolds(t, filepath.Join(first, "notes.txt"), "first-id")
 
 	testutil.FailErr(t, "clear the old place", os.Remove(second))
@@ -124,15 +156,5 @@ func TestALandedWriteDoesNotMakeItsProjectFolder(t *testing.T) {
 	}
 	if _, err := os.Stat(gone); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the folder was made again: %v", err)
-	}
-}
-
-// A chat's worktree is the same folder of its repository; another repository at
-// a recorded place is not.
-func TestAWorktreeHoldsItsProjectFolder(t *testing.T) {
-	f := setupLinkedWorktreePromoteFixture(t, false)
-	folder := projectroot.RootRef{ID: "root-wt", Path: f.primaryDir}
-	if !holdsFolder(folder, f.worktreeDir) || holdsFolder(folder, t.TempDir()) || holdsFolder(folder, filepath.Dir(f.worktreeDir)) {
-		t.Fatal("a landing place was taken for another folder")
 	}
 }
