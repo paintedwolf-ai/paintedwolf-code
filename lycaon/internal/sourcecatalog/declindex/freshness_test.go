@@ -471,6 +471,14 @@ func TestListingDecidesTombstones(t *testing.T) {
 func TestListingDecidesTombstonesCaseAndNarrowRights(t *testing.T) {
 	ctx := t.Context()
 
+	t.Run("file_case_rename", func(t *testing.T) {
+		mgr, rootDir, q := seedWatchedSubdir(t, "sub")
+		testutil.FailErr(t, "rename keep.go", os.Rename(filepath.Join(rootDir, "keep.go"), filepath.Join(rootDir, "Keep.go")))
+		mgr.Invalidate(func(string) ([]string, bool) { return []string{"keep.go", "Keep.go"}, true })
+
+		assertTwoCompleteReads(t, mgr, q, map[string]string{"Keep.go": "KeepSym", "sub/a.go": "SubSym"})
+	})
+
 	t.Run("parent_case_rename_on_case_insensitive_volume", func(t *testing.T) {
 		probeDir := t.TempDir()
 		testutil.FailErr(t, "write probe", os.WriteFile(filepath.Join(probeDir, "caseprobe"), []byte("x"), 0o600))
