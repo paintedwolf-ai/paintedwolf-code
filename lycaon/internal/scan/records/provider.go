@@ -70,6 +70,14 @@ type scopedScan struct {
 	counts scanfindings.ScanCounts
 }
 
+// filtersPaths reports whether the reader may see only some paths of a folder,
+// so that a count needs the findings themselves.
+func (s SessionSummaryScope) filtersPaths(canonicalPath string) bool {
+	return slices.ContainsFunc(s.Folders, func(folder scanfindings.InventoryScope) bool {
+		return folder.RootPath == canonicalPath && folder.Readable != nil
+	})
+}
+
 // narrow keeps what the reader may see of a pass's scans, preserving each
 // scan's counts and whether anything was withheld.
 func (s SessionSummaryScope) narrow(scans []api.CodeScan) (kept []scopedScan, withheld bool) {
@@ -95,7 +103,7 @@ type PassReadSession interface {
 	PassesForProject(ctx context.Context, projectID string, opts scanbase.PassStatusOptions) ([]scanbase.PassWithScans, error)
 	ScopedScans(ctx context.Context, projectID, rootID, incarnation, canonicalPath string, limit int, hydrateFindings bool) ([]api.CodeScan, bool, error)
 	ScanByID(ctx context.Context, scanID string) (*api.CodeScan, error)
-	SessionScans(ctx context.Context, sessionID, scanID string, hydrateFindings bool) ([]api.CodeScan, error)
+	SessionScans(ctx context.Context, sessionID, scanID string, withFindings func(canonicalPath string) bool) ([]api.CodeScan, error)
 	ResolveScanPass(ctx context.Context, projectID, rootID, incarnation, canonicalPath, scanID string) (string, bool, error)
 	PassIDsWithoutRoots(ctx context.Context, canonicalPath string) ([]string, error)
 }

@@ -21,7 +21,9 @@ func (p *Provider) readScanDetails(ctx context.Context, scope SessionSummaryScop
 		if view == nil {
 			return nil
 		}
-		scans, err := view.SessionScans(ctx, scope.SessionID, reqString(req, "id"), counted)
+		scans, err := view.SessionScans(ctx, scope.SessionID, reqString(req, "id"), func(folder string) bool {
+			return counted && scope.filtersPaths(folder)
+		})
 		if err != nil {
 			return err
 		}

@@ -198,7 +198,7 @@ func (r *stubPassReadSession) ScanByID(_ context.Context, scanID string) (*api.C
 	return nil, nil
 }
 
-func (r *stubPassReadSession) SessionScans(_ context.Context, _, scanID string, _ bool) ([]api.CodeScan, error) {
+func (r *stubPassReadSession) SessionScans(_ context.Context, _, scanID string, _ func(string) bool) ([]api.CodeScan, error) {
 	var out []api.CodeScan
 	for _, pass := range r.store.passes {
 		for _, sc := range r.store.passScans[pass.PassID] {

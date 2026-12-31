@@ -288,8 +288,10 @@ func (v *PassReadView) ScanByID(ctx context.Context, scanID string) (*api.CodeSc
 }
 
 // SessionScans loads the scans that a session asked for, oldest first, or only
-// the one that scanID names, from the pinned snapshot.
-func (v *PassReadView) SessionScans(ctx context.Context, sessionID, scanID string, hydrateFindings bool) ([]api.CodeScan, error) {
+// the one that scanID names, from the pinned snapshot. A scan has its stored
+// counts, and its findings, without their history, if withFindings names its
+// folder.
+func (v *PassReadView) SessionScans(ctx context.Context, sessionID, scanID string, withFindings func(canonicalPath string) bool) ([]api.CodeScan, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	scanID = strings.TrimSpace(scanID)
 	if v == nil || sessionID == "" {
@@ -314,9 +316,14 @@ func (v *PassReadView) SessionScans(ctx context.Context, sessionID, scanID strin
 		if err != nil {
 			return nil, err
 		}
-		scan, err := hydrateStoredScan(ctx, qtx, codeScanFromRow(row), hydrateFindings)
+		scan, err := hydrateStoredScan(ctx, qtx, codeScanFromRow(row), false)
 		if err != nil {
 			return nil, err
+		}
+		if scan.DetailPrunedAt == "" && scan.FindingSetID != "" && withFindings(scan.CanonicalPath) {
+			if scan.Findings, err = loadFindingEntries(ctx, qtx, scan.FindingSetID); err != nil {
+				return nil, err
+			}
 		}
 		out = append(out, *scan)
 	}
