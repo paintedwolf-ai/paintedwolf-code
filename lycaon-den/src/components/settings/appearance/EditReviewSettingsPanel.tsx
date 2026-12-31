@@ -155,6 +155,32 @@ export function EditReviewSettingsPanel(props: Props) {
         consequence={PROJECT_SETTINGS_REJECTED_COPY.review}
         testId="edit-review-rejected"
       />
+      <Show when={rejected().length === 0 && draft.changedElsewhere()}>
+        <section class="den-settings-section" role="alert" data-testid="edit-review-changed-elsewhere">
+          <p class="den-settings-hint">
+            These rules were changed elsewhere while you were editing. Your edits are not saved.
+          </p>
+          <DenButton
+            variant="secondary"
+            compact
+            data-testid="edit-review-use-saved"
+            onClick={() => {
+              props.settingsStore.actions.setError(undefined);
+              draft.discard();
+            }}
+          >
+            Discard my edits
+          </DenButton>
+          <DenButton
+            variant="secondary"
+            compact
+            data-testid="edit-review-save-mine"
+            onClick={() => draft.replaceForeign()}
+          >
+            Replace with my rules
+          </DenButton>
+        </section>
+      </Show>
 
       <SettingsGovernedGroup label="Review these paths" active={editable()} inset={false}>
       <section class="den-settings-section">

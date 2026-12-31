@@ -1013,6 +1013,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
       expect(updateReviewSettings).toHaveBeenCalledTimes(1);
       expect(hostRules).toContainEqual({ tool: "write", path: "src/foreign.ts" });
       expect(hostRules).toContainEqual({ tool: "write", path: "src/foreign-2.ts" });
+      expect(screen.getByTestId("edit-review-changed-elsewhere")).toBeTruthy();
     } finally {
       vi.useRealTimers();
     }
@@ -1253,6 +1254,134 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         2,
         { review_paths: [{ tool: "write", path: "src/c.ts" }], expected_revision: "rev-2" },
         "proj-1",
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    { choice: "edit-review-use-saved", kept: "src/foreign.ts" },
+    { choice: "edit-review-save-mine", kept: "src/mine.ts" },
+  ])("says when rules changed under a draft and lets the person decide ($choice)", async ({ choice, kept }) => {
+    vi.useFakeTimers();
+    try {
+      const review = (path: string, revision: string): ReviewSettingsResponse => ({
+        scope: "project",
+        review_paths: [{ tool: "write", path }],
+        owned_review_paths: [{ tool: "write", path }],
+        inherited_review_paths: [],
+        revision,
+        merged_from: ["bundled", "project"],
+      });
+      let host = review("src/a.ts", "rev-1");
+      const updateReviewSettings = vi.fn(
+        async (req: { review_paths?: ReviewSettingsResponse["review_paths"]; expected_revision?: string }) => {
+          if (req.expected_revision !== host.revision) {
+            throw new LycaonApiError("conflict", 409, API_ERROR_CODE.SOURCE_WRITE_CONFLICT);
+          }
+          host = review(req.review_paths?.[0]?.path ?? "", `${host.revision}+`);
+          return host;
+        },
+      );
+      const settingsStore = createSettingsStore();
+      settingsStore.actions.setReview(host, "proj-1");
+      render(() => (
+        <EditReviewSettingsPanel
+          client={stubClient({ updateReviewSettings, getReviewSettings: vi.fn(async () => host) })}
+          appStore={createAppStore()}
+          settingsStore={settingsStore}
+          projects={mockProjectsStore([
+            { id: "proj-1", roots: [{ id: "root-1", path: "/repo", is_primary: true }] },
+          ] as never)}
+          projectId="proj-1"
+          alwaysProjectScope
+        />
+      ));
+      flush();
+      const path = () => (screen.getByTestId("edit-review-path-0") as HTMLInputElement).value;
+      fireEvent.input(screen.getByTestId("edit-review-path-0"), { target: { value: "src/mine.ts" } });
+      flush();
+      expect(screen.queryByTestId("edit-review-changed-elsewhere")).toBeNull();
+
+      host = review("src/foreign.ts", "rev-2");
+      settingsStore.actions.setReview(host, "proj-1");
+      flush();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(updateReviewSettings).not.toHaveBeenCalled();
+      expect(screen.getByTestId("edit-review-changed-elsewhere")).toBeTruthy();
+      expect(path()).toBe("src/mine.ts");
+
+      fireEvent.click(screen.getByTestId(choice));
+      flush();
+      await vi.advanceTimersByTimeAsync(1000);
+      flush();
+      expect(screen.queryByTestId("edit-review-changed-elsewhere")).toBeNull();
+      expect(path()).toBe(kept);
+      expect(host.owned_review_paths?.[0]?.path).toBe(kept);
+
+      // Later edits save by themselves again.
+      fireEvent.input(screen.getByTestId("edit-review-path-0"), { target: { value: "src/next.ts" } });
+      flush();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(host.owned_review_paths?.[0]?.path).toBe("src/next.ts");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["opening another project", "closing the panel"])("saves an edit left by %s while another project's save is still running", async (leaving) => {
+    vi.useFakeTimers();
+    try {
+      const review = (path: string, revision: string): ReviewSettingsResponse => ({
+        scope: "project",
+        review_paths: [{ tool: "write", path }],
+        owned_review_paths: [{ tool: "write", path }],
+        inherited_review_paths: [],
+        revision,
+        merged_from: ["bundled", "project"],
+      });
+      const updateReviewSettings = vi.fn((_req: unknown, projectId?: string) =>
+        projectId === "proj-a"
+          ? new Promise<ReviewSettingsResponse>(() => undefined)
+          : Promise.resolve(review("src/b2.ts", "rev-b2")));
+      const settingsStore = createSettingsStore();
+      settingsStore.actions.setReview(review("src/a.ts", "rev-a"), "proj-a");
+      const [projectId, setProjectId] = createSignal("proj-a");
+      const open = (id: string, path: string) => {
+        setProjectId(id);
+        flush();
+        settingsStore.actions.setReview(review(path, `rev-${id}`), id);
+        flush();
+      };
+      const view = render(() => (
+        <EditReviewSettingsPanel
+          client={stubClient({ updateReviewSettings })}
+          appStore={createAppStore()}
+          settingsStore={settingsStore}
+          projects={mockProjectsStore(["proj-a", "proj-b", "proj-c"].map((id) => (
+            { id, roots: [{ id: `root-${id}`, path: `/${id}`, is_primary: true }] })) as never)}
+          projectId={projectId()}
+          alwaysProjectScope
+        />
+      ));
+      flush();
+      fireEvent.input(screen.getByTestId("edit-review-path-0"), { target: { value: "src/a2.ts" } });
+      flush();
+      await vi.advanceTimersByTimeAsync(450);
+      expect(updateReviewSettings).toHaveBeenCalledTimes(1);
+
+      open("proj-b", "src/b.ts");
+      fireEvent.input(screen.getByTestId("edit-review-path-0"), { target: { value: "src/b2.ts" } });
+      flush();
+      if (leaving === "closing the panel") view.unmount();
+      else open("proj-c", "src/c.ts");
+      await vi.advanceTimersByTimeAsync(1000);
+
+      expect(updateReviewSettings).toHaveBeenCalledTimes(2);
+      expect(updateReviewSettings).toHaveBeenLastCalledWith(
+        { review_paths: [{ tool: "write", path: "src/b2.ts" }], expected_revision: "rev-proj-b" },
+        "proj-b",
       );
     } finally {
       vi.useRealTimers();
