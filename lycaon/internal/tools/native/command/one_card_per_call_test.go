@@ -22,7 +22,6 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session"
@@ -942,13 +941,6 @@ func TestAnAnswerDoesNotCoverACommandAnotherRuleAsksAbout(t *testing.T) {
 	}
 }
 
-// taskRecords is a record service whose requests stand for the task tool.
-type taskRecords struct{ recordcommits.Service }
-
-func (taskRecords) Act(recordrelations.WriteRequest) (string, map[string]any, error) {
-	return "task", map[string]any{}, nil
-}
-
 // An answer about the whole command holds for the records its stages write. A
 // rule about the record's own tool asks for the write.
 func TestWholeCommandAnswerHoldsForRecordWrites(t *testing.T) {
@@ -973,12 +965,6 @@ func TestWholeCommandAnswerHoldsForRecordWrites(t *testing.T) {
 				RecordWriteOperations: recordcommitstest.Operations(),
 			}})
 			bench := recordcommitstest.New(t, af.Session)
-			bench.Serve = func(service string, base recordcommits.Service) recordcommits.Service {
-				if service == recordcommitstest.Findings {
-					return taskRecords{base}
-				}
-				return base
-			}
 			bench.Open()
 			af.Runtime.Executor.Records.SetWrites(toolexecution.RecordWrites{
 				Store: bench.Store, Relations: recordcommitstest.Relations(), Profiles: boundary,
@@ -998,7 +984,7 @@ func TestWholeCommandAnswerHoldsForRecordWrites(t *testing.T) {
 						// The program's own context writes, as its database commands do.
 						writes := bench.Store.Begin(af.Session, call.Identity.ToolCallID, af.Session)
 						proposal, err := writes.Propose(ctx, "row", []recordrelations.WriteRequest{{
-							Relation: recordrelations.SharedFindings, Service: recordcommitstest.Findings, Operation: "shared_findings.insert", Op: recordrelations.RequestInsert,
+							Relation: recordrelations.SharedFindings, Service: recordcommitstest.Findings, Operation: "shared_findings.insert", Tool: "task", Op: recordrelations.RequestInsert,
 							Columns: []string{"summary"}, Values: map[string]any{"finding_id": "row", "summary": "row"}, ID: "row", Settles: recordrelations.SettleCommit,
 						}}, call.Host.RecordRequests.Admission())
 						if err == nil {
