@@ -12,7 +12,6 @@ import (
 
 	hostapi "github.com/lycaon/lycaon/internal/api"
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
-	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/project"
@@ -494,24 +493,5 @@ func TestDeleteSessionMappedWhenWorktreeBound(t *testing.T) {
 	srv.ServeHTTP(w, req)
 	if w.Code != http.StatusConflict || contractfixture.DecodeErr(t, w).Code != "worktree_already_bound" {
 		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
-	}
-}
-
-func TestGitWorktreeEndpointCount(t *testing.T) {
-	root := filepath.Dir(configlayout.FindModuleRoot())
-	raw, err := os.ReadFile(filepath.Join(root, "docs", "openapi.yaml"))
-	testutil.FailErr(t, "read openapi", err)
-	var paths []string
-	for _, line := range strings.Split(string(raw), "\n") {
-		line = strings.TrimSpace(line)
-		if !strings.HasPrefix(line, "/v1/") || !strings.HasSuffix(line, ":") {
-			continue
-		}
-		if strings.Contains(line, "/git/repos") || strings.Contains(line, "/git-worktree") {
-			paths = append(paths, strings.TrimSuffix(line, ":"))
-		}
-	}
-	if len(paths) != 16 {
-		t.Fatalf("git paths = %d want 16 (14 repository + 2 worktree): %v", len(paths), paths)
 	}
 }

@@ -194,8 +194,8 @@ func TestHandleSessionArtifact_roundTrip(t *testing.T) {
 	if ct := rec.Header().Get("Content-Type"); ct != "image/png" {
 		t.Fatalf("content-type = %q", ct)
 	}
-	if got := rec.Body.Bytes(); len(got) != len(visual.TestPNG1x1Bytes()) {
-		t.Fatalf("bytes len = %d", len(got))
+	if got := rec.Body.Bytes(); !bytes.Equal(got, visual.TestPNG1x1Bytes()) {
+		t.Fatalf("bytes mismatch: len=%d want len=%d", len(got), len(visual.TestPNG1x1Bytes()))
 	}
 }
 
@@ -535,8 +535,8 @@ func TestHandleArtifacts_durableRestartFetchAndGallery(t *testing.T) {
 	if ct := fetch.Header().Get("Content-Type"); ct != "image/png" {
 		t.Fatalf("content-type = %q", ct)
 	}
-	if got := fetch.Body.Bytes(); len(got) != len(png) {
-		t.Fatalf("fetch bytes len = %d want %d", len(got), len(png))
+	if got := fetch.Body.Bytes(); !bytes.Equal(got, png) {
+		t.Fatalf("fetch bytes mismatch: len=%d want len=%d", len(got), len(png))
 	}
 
 	gallery := httptest.NewRecorder()

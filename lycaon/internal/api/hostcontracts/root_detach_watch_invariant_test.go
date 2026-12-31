@@ -56,14 +56,17 @@ func TestDetachRootRemovesDetachedWatcherAndKeepsSurvivorLive(t *testing.T) {
 	})
 	contractfixture.StopBackgroundOnCleanup(t, srv)
 
-	var detachedID string
+	var survivingID, detachedID string
 	for _, r := range p.Roots {
-		if r.Path == detached {
+		switch r.Path {
+		case surviving:
+			survivingID = r.ID
+		case detached:
 			detachedID = r.ID
 		}
 	}
-	if detachedID == "" {
-		t.Fatal("detached root ID not found")
+	if survivingID == "" || detachedID == "" {
+		t.Fatal("project root IDs not found")
 	}
 
 	// Simulate watchers bound via both sourcefeed and direct root seeding (e.g. credential index).
@@ -102,6 +105,14 @@ func TestDetachRootRemovesDetachedWatcherAndKeepsSurvivorLive(t *testing.T) {
 			t.Errorf("%s holding the detached root reopened its watch: %+v", name, cov)
 			repochange.CloseRoot(detached)
 		}
+	}
+	// Control: a valid feed binding for the still-attached surviving root succeeds.
+	if ok := sourcefeed.EnsureProjectWatch(t.Context(), nil, p.ID, "live-survivor-scope", []sourcefeed.RootSpec{{
+		ID:          survivingID,
+		WorkspaceID: p.ID,
+		Path:        surviving,
+	}}, nil); !ok {
+		t.Fatal("sourcefeed.EnsureProjectWatch rejected valid surviving root binding")
 	}
 	testutil.FailErr(t, "stale inventory ensure", srv.Sources.Watch.SourceInventory.EnsureInventory(t.Context(), sourceledger.InventoryRequest{
 		ProjectID:       p.ID,
@@ -301,7 +312,13 @@ func staleWatchOpeners(t *testing.T, srv *hostapi.Server, projectID, detachedID,
 			_, _ = statuses.GetOrLoad(ctx, detached)
 		},
 		"sourcefeed.EnsureProjectWatch": func(ctx context.Context) {
-			sourcefeed.EnsureProjectWatch(ctx, nil, projectID, "stale-detach-scope", []sourcefeed.RootSpec{{Path: detached}}, nil)
+			if ok := sourcefeed.EnsureProjectWatch(ctx, nil, projectID, "stale-detach-scope", []sourcefeed.RootSpec{{
+				ID:          detachedID,
+				WorkspaceID: projectID,
+				Path:        detached,
+			}}, nil); ok {
+				t.Errorf("sourcefeed.EnsureProjectWatch returned true for detached root %s", detached)
+			}
 		},
 	}
 }
