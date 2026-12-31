@@ -88,16 +88,34 @@ func normalizeToolName(name string) string {
 	return n
 }
 
-const captureBodyRefSuffix = " — identical to its first appearance in this file]"
+const (
+	captureBodyRefPrefix = "[capture-body "
+	captureBodyRefSuffix = " — identical to its first appearance in this file]"
+	captureBodyDigestLen = 16
+	maxCaptureBodyRefs   = 4096
+)
+
+func isCaptureBodyDigest(digest string) bool {
+	if len(digest) != captureBodyDigestLen {
+		return false
+	}
+	for i := 0; i < len(digest); i++ {
+		c := digest[i]
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
+}
 
 func parseCaptureBodyFirst(s string) (body, digest string, ok bool) {
 	trimmed := strings.TrimSpace(s)
-	idx := strings.LastIndex(trimmed, "\n[capture-body ")
+	idx := strings.LastIndex(trimmed, "\n"+captureBodyRefPrefix)
 	if idx < 0 || !strings.HasSuffix(trimmed, "]") {
 		return "", "", false
 	}
-	digest = trimmed[idx+len("\n[capture-body ") : len(trimmed)-1]
-	if digest == "" || strings.ContainsAny(digest, " \t\r\n]") {
+	digest = trimmed[idx+len("\n"+captureBodyRefPrefix) : len(trimmed)-1]
+	if !isCaptureBodyDigest(digest) {
 		return "", "", false
 	}
 	return strings.TrimSpace(trimmed[:idx]), digest, true
@@ -105,24 +123,38 @@ func parseCaptureBodyFirst(s string) (body, digest string, ok bool) {
 
 func parseCaptureBodyRef(s string) (digest string, ok bool) {
 	trimmed := strings.TrimSpace(s)
-	if !strings.HasPrefix(trimmed, "[capture-body ") || !strings.HasSuffix(trimmed, captureBodyRefSuffix) {
+	rest, hasPrefix := strings.CutPrefix(trimmed, captureBodyRefPrefix)
+	if !hasPrefix {
 		return "", false
 	}
-	digest = trimmed[len("[capture-body ") : len(trimmed)-len(captureBodyRefSuffix)]
-	if digest == "" || strings.ContainsAny(digest, " \t\r\n]") {
+	digest, hasSuffix := strings.CutSuffix(rest, captureBodyRefSuffix)
+	if !hasSuffix || !isCaptureBodyDigest(digest) {
 		return "", false
 	}
 	return digest, true
 }
 
 type captureBodyResolver struct {
+	limit  int
 	bodies map[string]string
+	order  []string
 }
 
 func (r *captureBodyResolver) resolve(s string) string {
 	if body, digest, ok := parseCaptureBodyFirst(s); ok {
 		if r.bodies == nil {
 			r.bodies = make(map[string]string)
+		}
+		limit := r.limit
+		if limit <= 0 {
+			limit = maxCaptureBodyRefs
+		}
+		if _, exists := r.bodies[digest]; !exists {
+			if len(r.order) >= limit {
+				delete(r.bodies, r.order[0])
+				r.order = r.order[1:]
+			}
+			r.order = append(r.order, digest)
 		}
 		r.bodies[digest] = body
 		return body
@@ -161,11 +193,10 @@ func expandCaptureBodyRefs(recs []LLMRecord) []LLMRecord {
 }
 
 func stripCaptureBodyTag(s string) string {
-	s = strings.TrimSpace(s)
-	if idx := strings.LastIndex(s, "\n[capture-body "); idx >= 0 && strings.HasSuffix(s, "]") {
-		return strings.TrimSpace(s[:idx])
+	if body, _, ok := parseCaptureBodyFirst(s); ok {
+		return body
 	}
-	return s
+	return strings.TrimSpace(s)
 }
 
 func parseObj(s string) map[string]any {
