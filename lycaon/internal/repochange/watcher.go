@@ -287,6 +287,7 @@ func (w *worktreeWatcher) coverage() WatchCoverage {
 	defer w.mu.Unlock()
 	coverage := w.coverageLocked()
 	coverage.Complete = healthy && coverage.Complete
+	coverage.Proven = coverage.Complete && deliveryProven(w.watcher)
 	return coverage
 }
 

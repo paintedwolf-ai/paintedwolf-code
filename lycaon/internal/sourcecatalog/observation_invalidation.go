@@ -46,6 +46,7 @@ func (s *indexStore) invalidateObservationsLocked(paths []string) {
 	marks := &s.invalidation
 	marks.next = observationSerial.Add(1)
 	if len(paths) == 0 {
+		s.unread = true
 		marks.full = marks.next
 		marks.paths = nil
 		marks.parents = nil

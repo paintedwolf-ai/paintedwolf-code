@@ -705,6 +705,8 @@ type TreeStores struct {
 	broker *backgroundwork.Broker
 	// volumes reads the mounts below a root; nil reads the system's.
 	volumes func(string) fspath.Volumes
+	// now is the clock that ages whole-tree reads; nil reads the system's.
+	now func() time.Time
 	// watch opens a root's change watch; nil leaves roots unwatched.
 	watch           func(context.Context, string) error
 	Directories     *Directories
@@ -717,6 +719,13 @@ type TreeStores struct {
 	coverage        atomic.Pointer[func(CoverageChange)]
 	declOnce        sync.Once
 	decl            *declindex.Manager
+}
+
+func (c *TreeStores) clock() time.Time {
+	if c == nil || c.now == nil {
+		return time.Now()
+	}
+	return c.now()
 }
 
 func (c *TreeStores) volumesBelow(dir string) fspath.Volumes {
