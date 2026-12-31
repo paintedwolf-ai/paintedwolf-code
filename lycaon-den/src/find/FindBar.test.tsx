@@ -8,6 +8,7 @@ import { search } from "@codemirror/search";
 import { FindBar } from "./FindBar.tsx";
 import { FIND_BAR_ID } from "./command-bar-disclosure.ts";
 import {
+  closeFind,
   findController,
   openFind,
   registerFindableView,
@@ -214,6 +215,63 @@ describe("FindBar", () => {
     fireEvent.click(screen.getByTestId("find-bar-close"));
     flush();
     expect(screen.queryByTestId("find-bar")).toBeNull();
+  });
+
+  it("navigates query history with ArrowUp and ArrowDown and restores the draft", async () => {
+    render(() => <FindBarStubHost corpus="first second draft edited" />);
+    await screen.findByTestId("find-bar");
+
+    fireEvent.input(screen.getByTestId("find-bar-input"), { target: { value: "first" } });
+    flush();
+    closeFind();
+    flush();
+
+    openFind();
+    flush();
+    fireEvent.input(screen.getByTestId("find-bar-input"), { target: { value: "second" } });
+    flush();
+    closeFind();
+    flush();
+
+    openFind();
+    flush();
+    const input = screen.getByTestId("find-bar-input") as HTMLInputElement;
+    fireEvent.input(input, { target: { value: "draft" } });
+    flush();
+    expect(input.value).toBe("draft");
+
+    fireEvent.keyDown(input, { key: "ArrowUp" });
+    flush();
+    expect(input.value).toBe("second");
+    expect(findController.query()).toBe("second");
+
+    fireEvent.keyDown(input, { key: "ArrowUp" });
+    flush();
+    expect(input.value).toBe("first");
+    expect(findController.query()).toBe("first");
+
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    flush();
+    expect(input.value).toBe("second");
+    expect(findController.query()).toBe("second");
+
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    flush();
+    expect(input.value).toBe("draft");
+    expect(findController.query()).toBe("draft");
+
+    // Ordinary input resets history navigation so ArrowUp starts at the latest entry.
+    fireEvent.keyDown(input, { key: "ArrowUp" });
+    flush();
+    expect(input.value).toBe("second");
+    fireEvent.input(input, { target: { value: "edited" } });
+    flush();
+    fireEvent.keyDown(input, { key: "ArrowUp" });
+    flush();
+    expect(input.value).toBe("second");
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    flush();
+    expect(input.value).toBe("edited");
   });
 
   it("shows N in collapsed while hosts stay closed", async () => {
