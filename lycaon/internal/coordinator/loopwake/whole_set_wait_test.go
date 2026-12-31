@@ -905,6 +905,7 @@ func TestWaitSelectionAcrossWorkerTransitions(t *testing.T) {
 					switch disposition {
 					case "damaged":
 						reader.State, reader.Reason, reader.Queued, reader.JobStatus = api.WorkerStateRecovering, workerstate.ReasonUnreadable, true, api.WorkerStatusPending
+						reader.RoundOpen = true
 					case "prerequisite":
 						reader.State, reader.JobStatus = api.WorkerStateWaiting, api.WorkerStatusHeld
 						reader.Prerequisite = workeroutcomes.PrerequisiteState{Held: true, ActionableFailure: true}
