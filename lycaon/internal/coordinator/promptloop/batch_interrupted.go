@@ -106,6 +106,7 @@ func (l *toolBatch) invocationSettlement(
 		Invoked:          run.invoked,
 		EvidenceKind:     evidenceKind,
 		Failure:          run.failure,
+		Isolation:        invocationIsolationOf(run),
 		SourceRevision:   run.sourceRevision,
 		SourceRootDigest: run.sourceRootDigest,
 		SourceVerdict:    sourceVerdictOf(run.captures.sourceRun),

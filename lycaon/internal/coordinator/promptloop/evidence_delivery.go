@@ -71,6 +71,7 @@ func projectedInvocationReceipt(tc api.ToolCall, run toolInvocation, settled inv
 		Status:           settled.Status,
 		Invoked:          settled.Invoked,
 		Failure:          settled.Failure,
+		Isolation:        settled.Isolation,
 		SourceRevision:   settled.SourceRevision,
 		SourceRootDigest: settled.SourceRootDigest,
 		SourceVerdict:    settled.SourceVerdict,
