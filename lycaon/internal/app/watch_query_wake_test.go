@@ -336,7 +336,7 @@ func TestCommittedScanWakesRootSubscriptions(t *testing.T) {
 		t.Fatal("scan completion lost its claim")
 	}
 
-	requireOneWakeTold(t, app, sess.ID, handles)
+	requireOneWakeTold(t, app, a.session.ID, handles)
 	queried := run(`sqlite3 "$db/watched.db" "` + query + `"`)
 	for name, handle := range handles {
 		var delivery struct {
