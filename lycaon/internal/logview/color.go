@@ -4,6 +4,8 @@ import (
 	"io"
 	"os"
 	"strconv"
+
+	"github.com/lycaon/lycaon/internal/osprocess"
 )
 
 // Palette renders semantic styles as ANSI escapes, or as plain text when disabled.
@@ -24,7 +26,7 @@ func IsTTY(f *os.File) bool {
 	if f == nil {
 		return false
 	}
-	return isTerminalFD(f.Fd())
+	return osprocess.IsTerminal(f.Fd())
 }
 
 // IsTerminalWriter reports whether w is an *os.File backed by a real terminal.

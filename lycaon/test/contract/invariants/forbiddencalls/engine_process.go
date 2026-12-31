@@ -21,7 +21,6 @@ var engineProcess = []invariants.Invariant{{
 	Exempt: []invariants.Exemption{
 		{Call: "check", Finding: "violation", Key: "internal/logscli/config.go:editConfig:write", Reason: "connects the configuration editor to the command terminal"},
 		{Call: "check", Finding: "violation", Key: "internal/logscli/logs.go:listCaptures:write", Reason: "lists debug captures at the command line"},
-		{Call: "check", Finding: "violation", Key: "internal/logscli/logs.go:flags.colorEnabled:write", Reason: "checks the log viewer terminal for color support"},
 		{Call: "check", Finding: "violation", Key: "internal/logscli/config.go:runConfig:write", Reason: "configuration command output"},
 		{Call: "check", Finding: "violation", Key: "internal/logscli/logs.go:Run:write", Reason: "log viewer command output"},
 		{Call: "check", Finding: "violation", Key: "internal/promptattach/docext/worker.go:runExtractionWorker:write", Reason: "returns the document extraction result"},
