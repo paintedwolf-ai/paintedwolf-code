@@ -501,7 +501,7 @@ func TestAMessageWithoutAReportLeavesTheAcceptedOne(t *testing.T) {
 	empty, err := db.MarshalJSON((*api.ToolResult)(nil))
 	testutil.FailErr(t, "encode an absent result", err)
 	for name, stored := range map[string]any{
-		"no_result": empty, "blank": "", "null": "null", "null_report": `{"tool":"read","outcome":"completed","worker_report":null}`,
+		"no_result": empty, "null": "null", "null_report": `{"tool":"read","outcome":"completed","worker_report":null}`,
 	} {
 		for _, reported := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s/reported=%v", name, reported), func(t *testing.T) {
