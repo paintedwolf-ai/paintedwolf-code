@@ -350,7 +350,8 @@ func (s *FileStore) Delete(ctx context.Context, projectID, path string) error {
 	return nil
 }
 
-// List walks the convention tree, newest first.
+// List walks the convention tree, newest first. A folder it cannot read does not
+// end the walk: its siblings are returned together with ErrFolderUnread.
 func (s *FileStore) List(ctx context.Context, projectID string) ([]api.BlueprintSummary, error) {
 	root, err := s.root(ctx, projectID)
 	if err != nil {
@@ -366,12 +367,20 @@ func (s *FileStore) List(ctx context.Context, projectID string) ([]api.Blueprint
 	defer func() { _ = readRoot.Close() }()
 	base := filepath.Join(root, filepath.FromSlash(BlueprintsDir()))
 	var entries []api.BlueprintSummary
-	_ = filepath.WalkDir(base, func(abs string, d fs.DirEntry, err error) error {
+	var unread error
+	walkErr := filepath.WalkDir(base, func(abs string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if os.IsNotExist(err) {
 				return nil
 			}
-			return err
+			unread = errors.Join(unread, fmt.Errorf("%w: %w", ErrFolderUnread, err))
+			if d != nil && d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
 		}
 		if d.IsDir() {
 			return nil
@@ -409,6 +418,9 @@ func (s *FileStore) List(ctx context.Context, projectID string) ([]api.Blueprint
 		})
 		return nil
 	})
+	if walkErr != nil {
+		return nil, walkErr
+	}
 	sort.SliceStable(entries, func(i, j int) bool {
 		if !entries[i].UpdatedAt.Equal(entries[j].UpdatedAt) {
 			return entries[i].UpdatedAt.After(entries[j].UpdatedAt)
@@ -418,7 +430,7 @@ func (s *FileStore) List(ctx context.Context, projectID string) ([]api.Blueprint
 	if entries == nil {
 		entries = []api.BlueprintSummary{}
 	}
-	return entries, nil
+	return entries, unread
 }
 
 var _ Store = (*FileStore)(nil)
