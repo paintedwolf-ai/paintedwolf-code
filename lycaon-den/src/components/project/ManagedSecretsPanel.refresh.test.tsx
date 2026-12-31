@@ -76,4 +76,57 @@ describe("managed secret refresh boundaries", () => {
     await new Promise((done) => setTimeout(done, 0));
     expect(screen.queryByText(/old-tool/)).toBeNull();
   });
+
+  it("keeps typed edits when a refreshed list arrives", async () => {
+    const refreshed = deferred<{ secrets: ManagedSecret[]; count: number }>();
+    const client = stubClient({
+      listProjectManagedSecrets: vi.fn()
+        .mockResolvedValueOnce({ secrets: [secret], count: 1 })
+        .mockReturnValueOnce(refreshed.promise),
+      listProjectManagedSecretUses: vi.fn(async () => ({ uses: [], count: 0 })),
+    });
+    render(() => <ManagedSecretsPanel client={client} projectId="project-1" />);
+    fireEvent.click(await screen.findByTestId(`managed-secret-${id}`));
+    await screen.findByTestId("managed-secret-card");
+    // Opening a secret reads the list again; that answer is still on its way.
+    await waitFor(() => expect(client.listProjectManagedSecrets).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByTestId("managed-secret-edit"));
+    const name = await screen.findByTestId<HTMLInputElement>("managed-secret-edit-name");
+    fireEvent.input(name, { target: { value: "Half-typed name" } });
+
+    refreshed.resolve({ secrets: [{ ...secret, name: "Renamed elsewhere" }], count: 1 });
+
+    await waitFor(() => expect(screen.getByTestId("managed-secret-card").textContent).toContain("Renamed elsewhere"));
+    expect(screen.getByTestId<HTMLInputElement>("managed-secret-edit-name").value).toBe("Half-typed name");
+  });
+
+  it("does not restore the old name when a list begun before the save answers after it", async () => {
+    const old = deferred<{ secrets: ManagedSecret[]; count: number }>();
+    const renamed = { ...secret, name: "Renamed service" };
+    const client = stubClient({
+      listProjectManagedSecrets: vi.fn()
+        .mockResolvedValueOnce({ secrets: [secret], count: 1 })
+        .mockReturnValueOnce(old.promise)
+        .mockResolvedValue({ secrets: [renamed], count: 1 }),
+      listProjectManagedSecretUses: vi.fn(async () => ({ uses: [], count: 0 })),
+      updateProjectManagedSecret: vi.fn(async () => renamed),
+    });
+    render(() => <ManagedSecretsPanel client={client} projectId="project-1" />);
+    fireEvent.click(await screen.findByTestId(`managed-secret-${id}`));
+    await screen.findByTestId("managed-secret-card");
+    // Opening a secret reads the list again; that answer is still on its way.
+    await waitFor(() => expect(client.listProjectManagedSecrets).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByTestId("managed-secret-edit"));
+    fireEvent.input(await screen.findByTestId("managed-secret-edit-name"), { target: { value: "Renamed service" } });
+    flush();
+    fireEvent.click(screen.getByTestId("managed-secret-edit-submit"));
+    await waitFor(() => expect(screen.getByTestId("managed-secret-card").textContent).toContain("Renamed service"));
+
+    old.resolve({ secrets: [secret], count: 1 });
+    await old.promise;
+    await new Promise((done) => setTimeout(done, 0));
+
+    expect(screen.getByTestId("managed-secret-card").textContent).toContain("Renamed service");
+    expect(client.listProjectManagedSecrets).toHaveBeenCalledTimes(3);
+  });
 });

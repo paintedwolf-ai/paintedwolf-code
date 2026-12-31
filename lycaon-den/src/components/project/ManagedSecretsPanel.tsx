@@ -49,6 +49,7 @@ import { TablePager } from "../list/TablePager.tsx";
 import { DenButton } from "../primitives/DenButton.tsx";
 import { DenInput } from "../primitives/DenInput.tsx";
 import { DenSelect } from "../primitives/DenSelect.tsx";
+import { ShowLatest } from "../primitives/ShowLatest.tsx";
 import { SettingsListBackChrome } from "../settings/SettingsListBackChrome.tsx";
 import { SettingsListChrome } from "../settings/SettingsListChrome.tsx";
 import { SettingsListGroup } from "../settings/SettingsListGroup.tsx";
@@ -120,6 +121,7 @@ export function ManagedSecretsPanel(props: Props) {
 
   let alive = true;
   let listRequest = 0;
+  let listPending = false;
   let usesRequest = 0;
   let revealRequest = 0;
   let copiedTimer: ReturnType<typeof setTimeout> | undefined;
@@ -176,6 +178,7 @@ export function ManagedSecretsPanel(props: Props) {
     const client = props.client;
     const projectId = props.projectId;
     const current = () => alive && request === listRequest && client === props.client && projectId === props.projectId;
+    listPending = true;
     if (refresh) setRefreshing(true);
     else setLoading(true);
     setError(undefined);
@@ -186,9 +189,15 @@ export function ManagedSecretsPanel(props: Props) {
       if (current()) setError(catchNotice(err, C.loadError));
     } finally {
       if (!current()) return;
+      listPending = false;
       setLoading(false);
       setRefreshing(false);
     }
+  };
+
+  /** A list read begun before a change may answer with the state before it. */
+  const rereadPendingList = () => {
+    if (listPending) void load(true);
   };
 
   createEffect(() => ({ client: props.client, projectId: props.projectId }), () => {
@@ -328,6 +337,7 @@ export function ManagedSecretsPanel(props: Props) {
         item.reference === updated.reference ? updated : item,
       ),
     );
+    rereadPendingList();
   };
 
   const reveal = async (secret: ManagedSecret, id: string) => {
@@ -490,6 +500,7 @@ export function ManagedSecretsPanel(props: Props) {
             )
           : [created, ...current],
       );
+      rereadPendingList();
       setAdding(false);
       setMode("facts");
       const id = managedSecretId(created.reference);
@@ -559,13 +570,15 @@ export function ManagedSecretsPanel(props: Props) {
     );
   };
 
-  const detailForm = (secret: ManagedSecret, id: string) => {
+  const detailForm = (secret: () => ManagedSecret, id: string) => {
     switch (mode()) {
-      case "edit":
+      case "edit": {
+        // The form starts from these values; a refreshed list must not replace what was typed.
+        const initial = untrack(secret);
         return (
           <ManagedSecretEditForm
-            name={secret.name}
-            purpose={secret.purpose ?? ""}
+            name={initial.name}
+            purpose={initial.purpose ?? ""}
             busy={busy()}
             onCancel={() => setMode("facts")}
             onSubmit={(patch) =>
@@ -575,11 +588,12 @@ export function ManagedSecretsPanel(props: Props) {
             }
           />
         );
+      }
       case "value":
         return (
           <ManagedSecretValueForm
-            restoring={secret.state === "unavailable"}
-            markedInFile={secret.origin === MANAGED_SECRET_ORIGIN.FILE_MARKED}
+            restoring={secret().state === "unavailable"}
+            markedInFile={secret().origin === MANAGED_SECRET_ORIGIN.FILE_MARKED}
             busy={busy()}
             onCancel={() => setMode("facts")}
             onSubmit={(value) =>
@@ -792,12 +806,13 @@ export function ManagedSecretsPanel(props: Props) {
                 />
               }
             >
-              <Show when={selected()} keyed>
+              {/* One secret keeps its forms while a refreshed list replaces its row. */}
+              <ShowLatest when={selected()} by={(secret) => secret.reference}>
                 {(secret) => {
-                  const id = managedSecretId(secret.reference) ?? "";
+                  const id = managedSecretId(untrack(secret).reference) ?? "";
                   return (
                     <ManagedSecretDetail
-                      secret={secret}
+                      secret={secret()}
                       secretId={id}
                       mode={mode()}
                       copied={copied()}
@@ -816,9 +831,9 @@ export function ManagedSecretsPanel(props: Props) {
                         failed: usesFailed(),
                       }}
                       form={detailForm(secret, id)}
-                      onCopyReference={() => copyReference(secret)}
-                      onCopyVariable={() => copyVariable(secret)}
-                      onReveal={() => void reveal(secret, id)}
+                      onCopyReference={() => copyReference(secret())}
+                      onCopyVariable={() => copyVariable(secret())}
+                      onReveal={() => void reveal(secret(), id)}
                       onHideReveal={hideReveal}
                       onCopyValue={copyRevealedValue}
                       onMode={changeMode}
@@ -835,11 +850,11 @@ export function ManagedSecretsPanel(props: Props) {
                           props.client.holdProjectManagedSecret(props.projectId, id),
                         )
                       }
-                      onRevoke={() => void revoke(secret)}
+                      onRevoke={() => void revoke(secret())}
                     />
                   );
                 }}
-              </Show>
+              </ShowLatest>
             </Show>
           }
         />
