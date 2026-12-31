@@ -28,7 +28,7 @@ func TestCommandWideReviewCompletesWithoutManualBatching(t *testing.T) {
 			t.Fatalf("write arguments: %v", err)
 		}
 		before := f.writerRowChanges(t)
-		out, err := f.Call(t, context.Background(), "xargs wc -l < args.txt")
+		out, err := f.Call(t, context.Background(), "xargs wc -l < args.txt > counts.txt")
 		if err != nil {
 			t.Fatalf("wide review: %v", err)
 		}
@@ -42,6 +42,20 @@ func TestCommandWideReviewCompletesWithoutManualBatching(t *testing.T) {
 		}
 		var outcome command.ProgramOutcome
 		testutil.FailErr(t, "decode program outcome", json.Unmarshal([]byte(out), &outcome))
+		if outcome.Status != 0 {
+			t.Fatalf("%d operands status = %d", count, outcome.Status)
+		}
+		countsRaw, err := os.ReadFile(filepath.Join(f.Dir, "counts.txt"))
+		testutil.FailErr(t, "read counts.txt", err)
+		operandLines := 0
+		for _, line := range strings.Split(strings.TrimSpace(string(countsRaw)), "\n") {
+			if strings.HasSuffix(strings.TrimSpace(line), name) {
+				operandLines++
+			}
+		}
+		if operandLines != count {
+			t.Fatalf("%d operands: wc output recorded %d operand lines, want %d", count, operandLines, count)
+		}
 		receipts := f.receiptCounts(t, outcome.ProgramID)
 		// xargs is one child and each wc batch is another.
 		batches := int64(outcome.ExecutedChildren - 1)
