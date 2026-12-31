@@ -590,7 +590,7 @@ describe("ProjectFilesView stage chrome", () => {
     appStore.actions.setSidecarStatus("connected");
     const base = getLycaonClient()!;
     const getSourceWorkspace = vi.fn(async () => {
-      throw new Error("unavailable");
+      throw new BackendTransportError("connection reset");
     });
     const client = stubFilesClient({ ...base, getSourceWorkspace });
     const [presence, setPresence] = createSignal<ResidentPresence>("idle");
@@ -608,11 +608,25 @@ describe("ProjectFilesView stage chrome", () => {
 
     expect(getSourceWorkspace).not.toHaveBeenCalled();
     setPresence("active");
-    await Promise.resolve();
+    flush();
+    await vi.advanceTimersByTimeAsync(0);
     expect(getSourceWorkspace).toHaveBeenCalledTimes(1);
+
+    // While active, retryable transport errors schedule and execute a retry.
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(getSourceWorkspace).toHaveBeenCalledTimes(2);
+
+    // Going idle cancels pending retries; no further lookup runs while idle.
     setPresence("idle");
+    flush();
     await vi.advanceTimersByTimeAsync(15_000);
-    expect(getSourceWorkspace).toHaveBeenCalledTimes(1);
+    expect(getSourceWorkspace).toHaveBeenCalledTimes(2);
+
+    // Returning to active resumes workspace resolution.
+    setPresence("active");
+    flush();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getSourceWorkspace).toHaveBeenCalledTimes(3);
   });
 
   it("defers session workspace details while Files is idle", async () => {
