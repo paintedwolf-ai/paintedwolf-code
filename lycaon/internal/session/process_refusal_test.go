@@ -20,7 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
-	"github.com/lycaon/lycaon/internal/session/processcontrol"
+	"github.com/lycaon/lycaon/internal/session/policyfacts"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -57,14 +57,14 @@ func assertRefusalDigest(t *testing.T, digest string) {
 }
 
 type refusalPolicy struct {
-	processcontrol.ToolPolicy
+	*policyfacts.Service
 	result guidance.ToolResultFacts
 }
 
-func (p *refusalPolicy) AfterTool(ctx context.Context, sess *api.Session, tool string, args map[string]any, digest string, n int, facts guidance.ToolResultFacts) (string, guidance.ToolResultFacts) {
-	out, result := p.ToolPolicy.AfterTool(ctx, sess, tool, args, digest, n, facts)
+func (p *refusalPolicy) AfterToolMessage(ctx context.Context, sess *api.Session, tool string, args map[string]any, digest string, n int, facts guidance.ToolResultFacts) string {
+	out, result := p.Service.AfterTool(ctx, sess, tool, args, digest, n, facts)
 	p.result = result
-	return out, result
+	return out + result.HostNote
 }
 
 func assertJobControls(t *testing.T, facts guidance.ToolResultFacts, read, stop bool) {
@@ -103,7 +103,7 @@ func TestHandleCommandRefusalWakesWithDigest(t *testing.T) {
 func testHandleCommandRefusalWakesWithDigest(t *testing.T, offered []string) {
 	sessionStore := storetest.New(t, testdbseed.DefaultProjectID)
 	mgr := NewHost(sessionStore, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
-	policy := &refusalPolicy{ToolPolicy: newPostToolGuidanceManager(t).ToolPolicy}
+	policy := &refusalPolicy{Service: newPostToolGuidanceManager(t).ToolPolicy}
 	mgr.Processes.ToolPolicy = policy
 	sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create waiting session", err)
