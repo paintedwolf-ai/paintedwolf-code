@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/debugpaths"
 )
 
 func TestPerformanceOperationCapturesPhasesAndRuntime(t *testing.T) {
@@ -68,5 +70,25 @@ func TestStartRuntimeSamplerStops(t *testing.T) {
 	}
 	if len(data) == 0 {
 		t.Fatal("runtime sampler wrote no records")
+	}
+}
+
+func TestPerformanceCaptureStartedBeforeLoggerWritesToSessionDir(t *testing.T) {
+	t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
+	t.Setenv(debugpaths.FullDebugEnv, "1")
+	t.Setenv(debugpaths.SessionDirEnv, "")
+	t.Setenv("LYCAON_PERF_DEBUG_FILE", "")
+	closePerformance()
+	t.Cleanup(closePerformance)
+
+	StartPerformanceOperation("app.build", nil).End("ok")
+	closePerformance()
+
+	data, err := os.ReadFile(filepath.Join(debugpaths.LatestLink(), debugpaths.Name(debugpaths.KindPerformance)))
+	if err != nil {
+		t.Fatalf("read performance capture: %v", err)
+	}
+	if len(data) == 0 {
+		t.Fatal("capture opened before the logger wrote no records")
 	}
 }
