@@ -134,6 +134,37 @@ func TestStatementClockOwnWorkLongerThanLimitEndsStatement(t *testing.T) {
 	}
 }
 
+func TestStatementClockReportsWhicheverEndedTheStatementFirst(t *testing.T) {
+	db, c, err := Open(t.Context(), sqlite.NewPrivateDriver(), ":memory:")
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { _ = c.Close(); _ = db.Close() })
+
+	for _, limitFirst := range []bool{true, false} {
+		clk := newFakeClock()
+		parent, cancel := context.WithCancel(t.Context())
+		err := meterWithClock(parent, c, MaxTicks, 15*time.Second, clk, func(ctx context.Context) error {
+			if limitFirst {
+				clk.advance(16 * time.Second)
+				cancel()
+			} else {
+				cancel()
+				clk.advance(16 * time.Second)
+			}
+			return ctx.Err()
+		})
+		cancel()
+		var lim *hardening.Limit
+		if got := errors.As(err, &lim); got != limitFirst {
+			t.Fatalf("limit first = %v: err = %v, reported limit = %v", limitFirst, err, got)
+		}
+		if got := errors.Is(err, context.Canceled); got == limitFirst {
+			t.Fatalf("limit first = %v: err = %v, reported cancel = %v", limitFirst, err, got)
+		}
+	}
+}
+
 func TestStatementClockCallerErrorsPropagateToDerivedContexts(t *testing.T) {
 	t.Run("caller cancel synchronous in derived context", func(t *testing.T) {
 		clk := newFakeClock()
