@@ -11,8 +11,8 @@ const (
 	// DefaultPrimeBytes bounds how much trailing pre-attach capture history is scanned
 	// when priming a live follow session.
 	DefaultPrimeBytes int64 = 4 << 20
-	// MaxJSONLLineBytes matches ReadJSONL's 16 MiB scanner token ceiling so follow
-	// and prompt lookup share the same oversized-line boundary.
+	// MaxJSONLLineBytes bounds one line for ReadJSONL and Tailer alike, so follow
+	// and prompt lookup skip the same oversized lines.
 	MaxJSONLLineBytes = 16 * 1024 * 1024
 	// DefaultFollowChunkBytes bounds unread bytes consumed per PollChunk call.
 	DefaultFollowChunkBytes int64 = 4 * 1024 * 1024
