@@ -299,12 +299,17 @@ func recordsScopeCommand(name string) bool {
 }
 
 func recordsScopeReject(cmd, reader string) *toolrejection.ToolReject {
+	refusalKind := "command"
+	if recordsScopeCommand(cmd) {
+		refusalKind = "form"
+	}
 	return &toolrejection.ToolReject{
 		Code: policycode.CommandRecordsNotAvailable,
 		Data: map[string]any{
-			"command":        cmd,
-			"records_kind":   string(recordrelations.RootKind),
-			"records_reader": reader,
+			"command":                 cmd,
+			"records_command_refusal": refusalKind,
+			"records_kind":            string(recordrelations.RootKind),
+			"records_reader":          reader,
 		},
 		NoFallback: true,
 	}
