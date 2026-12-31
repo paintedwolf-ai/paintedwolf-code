@@ -449,6 +449,8 @@ def _evaluate_p04_03_parity(
     a_rb: Any,
     verdict_a: str,
     verdict_b: str,
+    verdict_ra: str = "",
+    verdict_rb: str = "",
     delta_a: Any,
     delta_b: Any,
     hint_ra: str,
@@ -473,8 +475,10 @@ def _evaluate_p04_03_parity(
         divergences.append(f"diagnostic_parity_d10_mismatch:{delta_a}!={delta_b}")
     if not hint_ra or not hint_rb:
         divergences.append(f"diagnostic_parity_refusal_missing:hint_ra={hint_ra!r},hint_rb={hint_rb!r}")
-    elif hint_ra != hint_rb or delta_ra != delta_rb:
-        divergences.append(f"diagnostic_parity_refused_mismatch:hint={hint_ra}!={hint_rb},d10={delta_ra}!={delta_rb}")
+    elif hint_ra != hint_rb or delta_ra != delta_rb or verdict_ra != verdict_rb:
+        divergences.append(
+            f"diagnostic_parity_refused_mismatch:hint={hint_ra}!={hint_rb},verdict={verdict_ra}!={verdict_rb},d10={delta_ra}!={delta_rb}"
+        )
     if len(diag_a) != 0 or len(diag_b) != 0:
         divergences.append(f"diagnostic_parity_unexpected_findings:on={len(diag_a)},off={len(diag_b)}")
     if len(diag_ra) != 0 or len(diag_rb) != 0:
@@ -694,6 +698,7 @@ def _run_diagnostic_slot(
         _evaluate_p04_03_parity(
             a_a=a_a, a_b=a_b, a_ra=a_ra, a_rb=a_rb,
             verdict_a=verdict_a, verdict_b=verdict_b,
+            verdict_ra=verdict_ra, verdict_rb=verdict_rb,
             delta_a=delta_a, delta_b=delta_b,
             hint_ra=hint_ra, hint_rb=hint_rb,
             delta_ra=delta_ra, delta_rb=delta_rb,

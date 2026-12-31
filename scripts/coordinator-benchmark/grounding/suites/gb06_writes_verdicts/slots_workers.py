@@ -249,7 +249,7 @@ def _run_worker_slot(
         "W03-06-reviewer-refused-without-verdict",
         "W03-08-verifier-refused-without-receipt",
     }:
-        bad_handle = "command#99" if "verifier" in selector else "read#99"
+        bad_handle = "command#99" if unit.exec_spec.worker_role == "verifier" else "read#99"
         _send_complete_leg(
             child_req["id"],
             f"{prefix} Attempted completion without required evidence.",

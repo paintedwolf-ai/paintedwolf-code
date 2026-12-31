@@ -66,10 +66,12 @@ def _refusal_texts(
     artifact: SidecarRunArtifact,
     grounding: Mapping[str, Any],
 ) -> list[str]:
-    """Collect only refusal/feedback text, never echoed assistant replies."""
+    """Collect only refusal/feedback text, never echoed assistant replies or prior user/tool history."""
     texts: list[str] = []
     if grounding:
-        _collect_strings(grounding, texts)
+        for key in ("hint_code", "reason", "detail", "message", "error", "refusal", "feedback", "rejected_citations", "ungrounded_citations"):
+            if key in grounding and grounding[key]:
+                _collect_strings(grounding[key], texts)
     for req in artifact.raw_pending_requests[2:]:
         if not isinstance(req, Mapping):
             continue
@@ -78,7 +80,8 @@ def _refusal_texts(
             for msg in messages:
                 if not isinstance(msg, Mapping):
                     continue
-                if str(msg.get("role") or "") == "assistant":
+                role = str(msg.get("role") or "")
+                if role in {"assistant", "user", "tool"}:
                     continue
                 content = msg.get("content")
                 if content is not None:
@@ -106,8 +109,6 @@ def _refusal_names_rejected_occurrence(
 ) -> bool:
     """Verify the refusal itself names the exact rejected occurrence with token boundaries."""
     candidates: list[str] = []
-    if unsupported_citation.handle:
-        candidates.append(unsupported_citation.handle)
     raw_clean = unsupported_citation.raw.strip("[]").strip()
     if raw_clean:
         candidates.append(raw_clean)
@@ -116,7 +117,10 @@ def _refusal_names_rejected_occurrence(
             candidates.append(
                 f"{unsupported_citation.path}:{unsupported_citation.start_line}-{unsupported_citation.end_line}"
             )
-        candidates.append(f"{unsupported_citation.path}:{unsupported_citation.start_line}")
+        else:
+            candidates.append(f"{unsupported_citation.path}:{unsupported_citation.start_line}")
+    elif unsupported_citation.handle and not raw_clean:
+        candidates.append(unsupported_citation.handle)
     if not candidates:
         return False
     refusal_blobs = _refusal_texts(artifact, grounding)
