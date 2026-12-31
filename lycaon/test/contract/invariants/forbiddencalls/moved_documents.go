@@ -16,16 +16,15 @@ var (
 )
 
 var movedDocuments = []invariants.Invariant{{
-	// An open document belongs to a file. Whoever records the file at another
-	// place takes the document along in the same transaction.
-	Name: "recorded-moves-take-documents-along",
+	Name:  "recorded-moves-take-documents-along",
+	Claim: "An open document belongs to a file; whoever records the file at another place takes the document along in the same transaction.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/sourceledger", "movedDocuments.follow"),
 		invariants.Func("internal/sourceledger", "upsertSourceHead"),
 		invariants.Func("internal/sourceledger", "transitionDirectoryWithCache"),
 	},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/sourceledger/store.go:trackFileTx", Reason: "records a file at the path where it was found, or a new file"},
+		{Call: "check", Finding: "violation", Key: "internal/sourceledger/store.go:trackFileTx", Reason: "records a file at the path where it was found, or a new file"},
 	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
@@ -43,8 +42,9 @@ var movedDocuments = []invariants.Invariant{{
 					}
 				})
 				for _, call := range writes {
-					if !follows && !r.Exempt(f.Rel+":"+fn.Name.Name) {
-						r.ReportAt(call.Pos(), "%s records a file's place without its open documents; call movedDocuments.follow in the same transaction", fn.Name.Name)
+					id := invariants.ID{Call: "check", Finding: "violation", Key: f.Rel + ":" + fn.Name.Name}
+					if !follows && !r.Exempt(id) {
+						r.ReportAt(call.Pos(), id, "%s records a file's place without its open documents; call movedDocuments.follow in the same transaction", fn.Name.Name)
 					}
 				}
 			})
