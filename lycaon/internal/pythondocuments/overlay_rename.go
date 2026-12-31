@@ -9,11 +9,11 @@ import (
 )
 
 func (a *OverlayAdapter) Rename(ctx context.Context, oldPath, newPath string) pythonruntime.Errno {
-	oldTarget, _, errno := a.resolvePath(oldPath)
+	oldTarget, _, errno := a.mounts.resolvePath(oldPath)
 	if errno != pythonruntime.ErrnoSuccess {
 		return errno
 	}
-	newTarget, _, errno := a.resolvePath(newPath)
+	newTarget, _, errno := a.mounts.resolvePath(newPath)
 	if errno != pythonruntime.ErrnoSuccess {
 		return errno
 	}
@@ -33,15 +33,15 @@ func (a *OverlayAdapter) Rename(ctx context.Context, oldPath, newPath string) py
 	if oldTarget.Namespace != newTarget.Namespace || oldTarget.RootID != newTarget.RootID || oldTarget.Branch != newTarget.Branch {
 		return pythonruntime.ErrnoEXDEV
 	}
-	if a.isTargetReadOnly(oldTarget) || a.isTargetReadOnly(newTarget) {
+	if a.mounts.isTargetReadOnly(oldTarget) || a.mounts.isTargetReadOnly(newTarget) {
 		return pythonruntime.ErrnoEROFS
 	}
 	if errParent := a.ensureParentDirLocked(ctx, newTarget); errParent != pythonruntime.ErrnoSuccess {
 		return errParent
 	}
 
-	oldKey := a.canonicalKey(oldTarget)
-	newKey := a.canonicalKey(newTarget)
+	oldKey := a.mounts.canonicalKey(oldTarget)
+	newKey := a.mounts.canonicalKey(newTarget)
 	if oldTarget.Namespace == pythonruntime.NamespaceScratch {
 		return a.renameScratchLocked(oldKey, newKey, newTarget)
 	}
@@ -110,7 +110,7 @@ func (a *OverlayAdapter) renameScratchLocked(oldKey, newKey CanonicalKey, newTar
 			ch.node.mu.Lock()
 			ch.node.target = childNewTarget
 			ch.node.mu.Unlock()
-			a.scratch[a.canonicalKey(childNewTarget)] = ch.node
+			a.scratch[a.mounts.canonicalKey(childNewTarget)] = ch.node
 		}
 	}
 	return pythonruntime.ErrnoSuccess
@@ -134,7 +134,7 @@ func (a *OverlayAdapter) materializeHostSubtreeLocked(ctx context.Context, dirTa
 		} else {
 			childTarget.RelPath = dirTarget.RelPath + "/" + ent.Name
 		}
-		childKey := a.canonicalKey(childTarget)
+		childKey := a.mounts.canonicalKey(childTarget)
 		if existing, ok := a.overlay[childKey]; ok {
 			if existing.kind == nodeDir && existing.host != nil && !existing.materialized {
 				existing.materialized = true
@@ -283,7 +283,7 @@ func (a *OverlayAdapter) renameWorkspaceLocked(ctx context.Context, parentOpID s
 			childOldTarget := ch.node.target
 			childNewTarget := childOldTarget
 			childNewTarget.RelPath = relocateRelPath(cleanRelPath(childOldTarget.RelPath), oldRel, newRel)
-			childNewKey := a.canonicalKey(childNewTarget)
+			childNewKey := a.mounts.canonicalKey(childNewTarget)
 			ch.node.mu.Lock()
 			ch.node.target = childNewTarget
 			ch.node.mu.Unlock()
@@ -305,7 +305,7 @@ func (a *OverlayAdapter) renameWorkspaceLocked(ctx context.Context, parentOpID s
 			ro.mu.Lock()
 			ro.target = newROTarget
 			ro.mu.Unlock()
-			a.readObjects[a.canonicalKey(newROTarget)] = ro
+			a.readObjects[a.mounts.canonicalKey(newROTarget)] = ro
 		}
 		// Move tracked directory modtimes under the renamed directory.
 		var mtKeys []CanonicalKey

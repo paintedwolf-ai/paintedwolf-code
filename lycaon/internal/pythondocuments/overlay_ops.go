@@ -11,7 +11,7 @@ import (
 )
 
 func (a *OverlayAdapter) Open(ctx context.Context, req pythonruntime.OpenRequest) (pythonruntime.GuestFile, pythonruntime.Errno) {
-	target, _, errno := a.resolvePath(req.Path)
+	target, _, errno := a.mounts.resolvePath(req.Path)
 	if errno != pythonruntime.ErrnoSuccess {
 		return nil, errno
 	}
@@ -46,7 +46,7 @@ func (a *OverlayAdapter) Open(ctx context.Context, req pythonruntime.OpenRequest
 		return nil, symErrno
 	}
 	target = resolved
-	if isWrite && a.isTargetReadOnly(target) {
+	if isWrite && a.mounts.isTargetReadOnly(target) {
 		return nil, pythonruntime.ErrnoEROFS
 	}
 	parentOpID := pythonruntime.ParentOperationID(ctx)
@@ -58,7 +58,7 @@ func (a *OverlayAdapter) Open(ctx context.Context, req pythonruntime.OpenRequest
 }
 
 func (a *OverlayAdapter) openScratchLocked(ctx context.Context, parentOpID string, target pythonruntime.CanonicalTarget, req pythonruntime.OpenRequest) (pythonruntime.GuestFile, pythonruntime.Errno) {
-	k := a.canonicalKey(target)
+	k := a.mounts.canonicalKey(target)
 	n, exists := a.scratch[k]
 	if exists && n.kind == nodeTombstone {
 		exists = false
@@ -111,7 +111,7 @@ func (a *OverlayAdapter) openScratchLocked(ctx context.Context, parentOpID strin
 }
 
 func (a *OverlayAdapter) openWorkspaceLocked(ctx context.Context, parentOpID string, target pythonruntime.CanonicalTarget, req pythonruntime.OpenRequest, isWrite bool) (pythonruntime.GuestFile, pythonruntime.Errno) {
-	k := a.canonicalKey(target)
+	k := a.mounts.canonicalKey(target)
 	if ov, inOverlay := a.overlay[k]; inOverlay && ov.kind != nodeTombstone {
 		return a.openExistingOverlayNodeLocked(ctx, parentOpID, ov, req, isWrite)
 	}
@@ -382,7 +382,7 @@ func (a *OverlayAdapter) Lstat(ctx context.Context, rawPath string) (pythonrunti
 }
 
 func (a *OverlayAdapter) statImpl(ctx context.Context, rawPath string, follow bool) (pythonruntime.StatInfo, pythonruntime.Errno) {
-	target, _, errno := a.resolvePath(rawPath)
+	target, _, errno := a.mounts.resolvePath(rawPath)
 	if errno != pythonruntime.ErrnoSuccess {
 		return pythonruntime.StatInfo{}, errno
 	}
@@ -396,7 +396,7 @@ func (a *OverlayAdapter) statImpl(ctx context.Context, rawPath string, follow bo
 }
 
 func (a *OverlayAdapter) ReadDir(ctx context.Context, rawPath string) ([]pythonruntime.DirEntry, pythonruntime.Errno) {
-	target, _, errno := a.resolvePath(rawPath)
+	target, _, errno := a.mounts.resolvePath(rawPath)
 	if errno != pythonruntime.ErrnoSuccess {
 		return nil, errno
 	}
@@ -418,11 +418,11 @@ func (a *OverlayAdapter) readDirLocked(ctx context.Context, target pythonruntime
 		return nil, pythonruntime.ErrnoENOTDIR
 	}
 	merged := make(map[string]pythonruntime.DirEntry)
-	dirKey := a.canonicalKey(target)
+	dirKey := a.mounts.canonicalKey(target)
 	dirRel := dirKey.RelPath
 	entryKey := func(name string) string {
 		if target.Namespace == pythonruntime.NamespaceWorkspace {
-			if r, ok := a.rootsByID[target.RootID]; ok && r.Folding.Folds() {
+			if r, ok := a.mounts.rootsByID[target.RootID]; ok && r.Folding.Folds() {
 				return r.Folding.RelKey(name)
 			}
 		}
@@ -489,7 +489,7 @@ func (a *OverlayAdapter) readDirLocked(ctx context.Context, target pythonruntime
 }
 
 func (a *OverlayAdapter) Mkdir(ctx context.Context, rawPath string, perm fs.FileMode) pythonruntime.Errno {
-	target, _, errno := a.resolvePath(rawPath)
+	target, _, errno := a.mounts.resolvePath(rawPath)
 	if errno != pythonruntime.ErrnoSuccess {
 		return errno
 	}
@@ -500,7 +500,7 @@ func (a *OverlayAdapter) Mkdir(ctx context.Context, rawPath string, perm fs.File
 		return symErrno
 	}
 	target = resolved
-	if a.isTargetReadOnly(target) {
+	if a.mounts.isTargetReadOnly(target) {
 		return pythonruntime.ErrnoEROFS
 	}
 	if _, stErrno := a.statTargetLocked(ctx, target); stErrno == pythonruntime.ErrnoSuccess {
@@ -525,7 +525,7 @@ func (a *OverlayAdapter) Mkdir(ctx context.Context, rawPath string, perm fs.File
 		mutationSeq:      a.allocSeqLocked(),
 		parentOpID:       parentOpID,
 	}
-	k := a.canonicalKey(target)
+	k := a.mounts.canonicalKey(target)
 	if target.Namespace == pythonruntime.NamespaceScratch {
 		a.scratch[k] = node
 	} else {
@@ -540,7 +540,7 @@ func (a *OverlayAdapter) Mkdir(ctx context.Context, rawPath string, perm fs.File
 }
 
 func (a *OverlayAdapter) Unlink(ctx context.Context, rawPath string) pythonruntime.Errno {
-	target, _, errno := a.resolvePath(rawPath)
+	target, _, errno := a.mounts.resolvePath(rawPath)
 	if errno != pythonruntime.ErrnoSuccess {
 		return errno
 	}
@@ -551,7 +551,7 @@ func (a *OverlayAdapter) Unlink(ctx context.Context, rawPath string) pythonrunti
 		return symErrno
 	}
 	target = resolved
-	if a.isTargetReadOnly(target) {
+	if a.mounts.isTargetReadOnly(target) {
 		return pythonruntime.ErrnoEROFS
 	}
 	info, stErrno := a.statTargetLocked(ctx, target)
@@ -561,7 +561,7 @@ func (a *OverlayAdapter) Unlink(ctx context.Context, rawPath string) pythonrunti
 	if info.IsDir {
 		return pythonruntime.ErrnoEISDIR
 	}
-	k := a.canonicalKey(target)
+	k := a.mounts.canonicalKey(target)
 	if target.Namespace == pythonruntime.NamespaceScratch {
 		delete(a.scratch, k)
 		return pythonruntime.ErrnoSuccess
@@ -615,7 +615,7 @@ func snapshotKind(snap DocumentSnapshot) nodeKind {
 }
 
 func (a *OverlayAdapter) Rmdir(ctx context.Context, rawPath string) pythonruntime.Errno {
-	target, _, errno := a.resolvePath(rawPath)
+	target, _, errno := a.mounts.resolvePath(rawPath)
 	if errno != pythonruntime.ErrnoSuccess {
 		return errno
 	}
@@ -626,7 +626,7 @@ func (a *OverlayAdapter) Rmdir(ctx context.Context, rawPath string) pythonruntim
 		return symErrno
 	}
 	target = resolved
-	if a.isTargetReadOnly(target) {
+	if a.mounts.isTargetReadOnly(target) {
 		return pythonruntime.ErrnoEROFS
 	}
 	info, stErrno := a.statTargetLocked(ctx, target)
@@ -643,7 +643,7 @@ func (a *OverlayAdapter) Rmdir(ctx context.Context, rawPath string) pythonruntim
 	if len(entries) > 0 {
 		return pythonruntime.ErrnoEEXIST
 	}
-	k := a.canonicalKey(target)
+	k := a.mounts.canonicalKey(target)
 	if target.Namespace == pythonruntime.NamespaceScratch {
 		delete(a.scratch, k)
 		return pythonruntime.ErrnoSuccess
@@ -657,7 +657,7 @@ func (a *OverlayAdapter) Rmdir(ctx context.Context, rawPath string) pythonruntim
 }
 
 func (a *OverlayAdapter) Readlink(ctx context.Context, rawPath string) (string, pythonruntime.Errno) {
-	target, _, errno := a.resolvePath(rawPath)
+	target, _, errno := a.mounts.resolvePath(rawPath)
 	if errno != pythonruntime.ErrnoSuccess {
 		return "", errno
 	}

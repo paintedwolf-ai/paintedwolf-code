@@ -63,7 +63,6 @@ type OverlayConfig struct {
 	ExecutionID string
 	Store       DocumentStore
 	Roots       []RootSpec
-	CWD         string
 	Evidence    EvidenceSink
 	Now         func() time.Time
 	// BlockedPaths lists guest paths blocked due to same-path collisions.
@@ -85,14 +84,8 @@ type OverlayAdapter struct {
 	evidence    EvidenceSink
 	now         func() time.Time
 
-	defaultRoot    RootSpec
-	rootsByID      map[string]RootSpec
-	rootsByLbl     map[string]RootSpec
-	mountList      []RootSpec
-	blockedPaths   []string
-	sharedTempPath string
-	cwd            string
-	roFiles        map[CanonicalKey][]byte
+	mounts  *mountTable
+	roFiles map[CanonicalKey][]byte
 
 	pins *RevisionPinTable
 
@@ -115,64 +108,25 @@ func NewOverlayAdapter(cfg OverlayConfig) *OverlayAdapter {
 	if now == nil {
 		now = time.Now
 	}
-	rootsByID := make(map[string]RootSpec, len(cfg.Roots))
-	rootsByLbl := make(map[string]RootSpec, len(cfg.Roots))
-	var defaultRoot RootSpec
-	hasDefault := false
-	for _, r := range cfg.Roots {
-		if r.ID == "" {
-			r.ID = "default"
-		}
-		if r.Label == "" {
-			r.Label = r.ID
-		}
-		rootsByID[r.ID] = r
-		rootsByLbl[r.Label] = r
-		if r.Default || !hasDefault {
-			defaultRoot = r
-			hasDefault = true
-		}
-	}
-	if !hasDefault {
-		defaultRoot = RootSpec{ID: "default", Label: "workspace", Default: true}
-		rootsByID[defaultRoot.ID] = defaultRoot
-		rootsByLbl[defaultRoot.Label] = defaultRoot
-	}
 	roFiles := make(map[CanonicalKey][]byte, len(cfg.ReadOnlyFiles))
 	for k, v := range cfg.ReadOnlyFiles {
 		roFiles[k] = append([]byte(nil), v...)
 	}
 	a := &OverlayAdapter{
-		executionID:    cfg.ExecutionID,
-		store:          cfg.Store,
-		evidence:       cfg.Evidence,
-		now:            now,
-		defaultRoot:    defaultRoot,
-		rootsByID:      rootsByID,
-		rootsByLbl:     rootsByLbl,
-		mountList:      append([]RootSpec(nil), cfg.Roots...),
-		blockedPaths:   append([]string(nil), cfg.BlockedPaths...),
-		sharedTempPath: cfg.SharedTempPath,
-		cwd:            cleanRelPath(cfg.CWD),
-		roFiles:        roFiles,
-		overlay:        make(map[CanonicalKey]*overlayNode),
-		readObjects:    make(map[CanonicalKey]*overlayNode),
-		scratch:        make(map[CanonicalKey]*overlayNode),
-		dirModTime:     make(map[CanonicalKey]time.Time),
-		nextInode:      100_000,
+		executionID: cfg.ExecutionID,
+		store:       cfg.Store,
+		evidence:    cfg.Evidence,
+		now:         now,
+		mounts:      newMountTable(cfg),
+		roFiles:     roFiles,
+		overlay:     make(map[CanonicalKey]*overlayNode),
+		readObjects: make(map[CanonicalKey]*overlayNode),
+		scratch:     make(map[CanonicalKey]*overlayNode),
+		dirModTime:  make(map[CanonicalKey]time.Time),
+		nextInode:   100_000,
 	}
-	a.pins = NewRevisionPinTableWithKeyFn(now, a.canonicalKey)
+	a.pins = NewRevisionPinTableWithKeyFn(now, a.mounts.canonicalKey)
 	return a
-}
-
-func (a *OverlayAdapter) canonicalKey(target pythonruntime.CanonicalTarget) CanonicalKey {
-	k := CanonicalKeyOf(target)
-	if k.Namespace == pythonruntime.NamespaceWorkspace && k.RelPath != "" {
-		if r, ok := a.rootsByID[k.RootID]; ok && r.Folding.Folds() {
-			k.RelPath = r.Folding.RelKey(k.RelPath)
-		}
-	}
-	return k
 }
 
 // Pins returns the adapter's canonical earliest-base revision pin table.
