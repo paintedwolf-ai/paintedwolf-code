@@ -201,7 +201,7 @@ func TestWorkerOpeningSharesOneWorkspaceObservationWithSkillSelection(t *testing
 	child := &api.Session{ID: "child", ParentSessionID: "parent", AgentType: "implementer"}
 	profile, err := prompts.ToolProfileForAgent(child.AgentType)
 	testutil.FailErr(t, "resolve worker profile", err)
-	task := &api.WorkerTask{ID: "job", ParentSessionID: child.ParentSessionID, ChildSessionID: child.ID, AgentType: child.AgentType, Brief: "Repair the parser"}
+	task := &api.WorkerTask{ID: "job", ParentSessionID: child.ParentSessionID, ChildSessionID: child.ID, AgentType: child.AgentType, Brief: "Repair the parser", Prompt: "Repair the parser"}
 	svc := &Service{
 		Ledger:    turnload.NewLedger(),
 		turnStore: &decisionReceiptStore{},

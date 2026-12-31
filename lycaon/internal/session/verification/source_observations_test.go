@@ -164,7 +164,7 @@ func TestWorkerVerificationDoesNotSubstituteTheParentAfterAReadFailure(t *testin
 	m.SetDataDir(t.TempDir())
 	m.SetEvidenceStore(inspector.NewJSONLStore(inspector.DefaultEvidenceDir))
 	rec := checkRecord("check", "revision", sess.WorkspacePath, time.Now().UTC())
-	rec.RunID = sess.ID
+	rec.RunID = sess.ParentSessionID
 	ctx := workercontext.WithJob(t.Context(), "unreadable")
 	testutil.FailErr(t, "record parent check", m.evidenceStore.Append(ctx, m.EvidenceRootFor(sess), rec))
 	var roots []string

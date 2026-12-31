@@ -84,19 +84,28 @@ func (m *Service) cleared(ctx context.Context, sessionID, id, subject string) (b
 			return false, nil
 		}
 		pending, err := m.workflows.Policy.ActiveReviewVerdictPending(ctx, sessionID)
-		return !pending, err
+		if err != nil {
+			return false, err
+		}
+		return !pending, nil
 	case anchor.SameInform(id, anchor.WorkerRoundNotice):
 		if m.rounds == nil {
 			return false, nil
 		}
 		running, err := m.rounds.RoundRunning(ctx, subject)
-		return !running, err
+		if err != nil {
+			return false, err
+		}
+		return !running, nil
 	case anchor.SameInform(id, anchor.WorkerTaskFinished):
 		if m.rounds == nil || strings.TrimSpace(subject) == "" {
 			return false, nil
 		}
 		owed, _, err := m.rounds.CompletionOwed(ctx, sessionID, subject)
-		return !owed, err
+		if err != nil {
+			return false, err
+		}
+		return !owed, nil
 	case anchor.SameInform(id, anchor.FeedbackPending):
 		pending, known := m.pendingInput(ctx, sessionID)
 		return known && !pending, nil
