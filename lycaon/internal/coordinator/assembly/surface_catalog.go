@@ -10,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/catalogview"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
-	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -47,20 +46,17 @@ func (e *promptSurface) resolveSystemPromptRef(ctx context.Context, sess *api.Se
 // shows the folders of its project. A template of a project can leave them out.
 func (e *AssemblyEngine) ListsFolders(ctx context.Context, sess *api.Session) (bool, error) {
 	prompt, _ := newAssemblyDomains(e.deps(), &SessionPromptCache{})
-	engine, ok := prompt.projectPrompts(ctx, sess).(*prompts.FileTemplateEngine)
+	rawEngine, err := prompt.projectPrompts(ctx, sess)
+	if err != nil {
+		return false, err
+	}
+	engine, ok := rawEngine.(*prompts.FileTemplateEngine)
 	if !ok || engine == nil {
 		return false, errPromptEngineNotConfigured
 	}
-	profile := ""
-	if resolve := prompt.deps.CoordinatorProfile; resolve != nil {
-		profile = strings.TrimSpace(resolve(ctx, sess.ID))
-	}
-	ref := surface.CoordinatorCoreTemplate
-	if !surface.IsCoordinatorSession(sess) || (profile != "" && profile != orchestration.ProfileCoordinator) {
-		var err error
-		if ref, err = prompt.resolveSystemPromptRef(ctx, sess); err != nil {
-			return false, err
-		}
+	ref, err := prompt.resolveSystemPromptRef(ctx, sess)
+	if err != nil {
+		return false, err
 	}
 	return engine.Shows(ref, "workspace_roots")
 }

@@ -254,32 +254,12 @@ func (m *Service) appendHostKickMessage(
 	if nudge == "" {
 		return api.Message{}, nil
 	}
-	kickID = strings.TrimSpace(kickID)
-	kind := api.MessageKindHostNudge
-	if anchorID, ok := anchor.ParseID(kickID); ok {
-		kickID = anchorID.String()
-		kind = api.MessageKindHostKick
-	} else if kickID != "" {
-		kind = api.MessageKindCoordinatorGuidance
-	}
 	workerID = strings.TrimSpace(workerID)
 	if workerID == "" && notice != nil {
 		workerID = strings.TrimSpace(notice.JobID)
 	}
-	kickMsg := api.Message{
-		WorkerID:     workerID,
-		ID:           uuid.NewString(),
-		Role:         api.MessageRoleUser,
-		Content:      nudge,
-		ContentParts: parts,
-		Origin:       api.MessageOriginHost,
-		Authority:    api.ContentAuthoritySystem,
-		TrustTier:    api.ContentTrustTierTrusted,
-		Kind:         kind,
-		HostSignalID: kickID,
-		Visibility:   api.MessageVisibilityInternal,
-		CreatedAt:    time.Now().UTC(),
-	}
+	kickMsg := hostKickMessage(kickID, nudge, parts)
+	kickMsg.WorkerID = workerID
 	if notice != nil {
 		saved, err := m.transcript.AppendWorkerNotice(ctx, sessionID, kickMsg, *notice)
 		if err != nil {
@@ -295,6 +275,30 @@ func (m *Service) appendHostKickMessage(
 		return api.Message{}, err
 	}
 	return rows[0], nil
+}
+
+func hostKickMessage(kickID, nudge string, parts []api.ContentPart) api.Message {
+	kickID = strings.TrimSpace(kickID)
+	kind := api.MessageKindHostNudge
+	if anchorID, ok := anchor.ParseID(kickID); ok {
+		kickID = anchorID.String()
+		kind = api.MessageKindHostKick
+	} else if kickID != "" {
+		kind = api.MessageKindCoordinatorGuidance
+	}
+	return api.Message{
+		ID:           uuid.NewString(),
+		Role:         api.MessageRoleUser,
+		Content:      nudge,
+		ContentParts: parts,
+		Origin:       api.MessageOriginHost,
+		Authority:    api.ContentAuthoritySystem,
+		TrustTier:    api.ContentTrustTierTrusted,
+		Kind:         kind,
+		HostSignalID: kickID,
+		Visibility:   api.MessageVisibilityInternal,
+		CreatedAt:    time.Now().UTC(),
+	}
 }
 
 // TakePhase renders and records the guidance of a phase entered since
