@@ -1,5 +1,5 @@
 tags: [filesystem]
-description: "Unpack .zip or .tar.gz into a write-scoped directory (replaces unzip/tar xzf; HITL ask by default)."
+description: "Unpack .zip or .tar.gz into a write-scoped directory (replaces unzip/tar xzf; asks for approval by default)."
 path_arguments: [path, dest]
 schema:
   type: object

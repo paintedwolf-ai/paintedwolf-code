@@ -170,8 +170,11 @@ func (e *Metadata) ProgramTable(ctx context.Context, filter platform.ToolFilter)
 		WithDatabaseCommands(records.command), nil
 }
 
-// turnRecords freezes what one turn may read of the host records.
-type turnRecords struct{ reach recordrelations.Reach }
+// turnRecords freezes what one turn may read and write of the host records.
+type turnRecords struct {
+	reach  recordrelations.Reach
+	writes shell.TurnWrites
+}
 
 func (e *Metadata) turnRecords(ctx context.Context, filter platform.ToolFilter) (turnRecords, error) {
 	sessionID := sandbox.SessionIDFromContext(ctx)
@@ -185,7 +188,7 @@ func (e *Metadata) turnRecords(ctx context.Context, filter platform.ToolFilter) 
 	if !ok {
 		reach = recordrelations.Reach{Kinds: map[recordrelations.Kind]bool{}}
 	}
-	return turnRecords{reach: reach}, nil
+	return turnRecords{reach: reach, writes: shell.TurnWrites{Mode: filter.RecordWriteMode, Serves: e.recordServes}}, nil
 }
 
 func (r turnRecords) relation(name, _ string) bool {
@@ -193,7 +196,7 @@ func (r turnRecords) relation(name, _ string) bool {
 }
 
 func (r turnRecords) command(ctx context.Context, words []string) bool {
-	return shell.CanRun(ctx, words, r.reach)
+	return shell.CanRun(ctx, words, r.reach, r.writes)
 }
 
 func (e *Metadata) catalogProgramAdmission(ctx context.Context, filter platform.ToolFilter) (map[string]bool, map[string]map[string]bool, bool, error) {
