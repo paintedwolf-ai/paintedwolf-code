@@ -159,6 +159,7 @@ func publishAndLandKindParent(t *testing.T, fx *recoveryFixture, parentCore *lay
 		ParentCheckpointID: parentCP,
 		AdapterID:          fx.mountedAdp.ID(),
 		Prepare:            prepareStackedOver(fx.mountedAdp, fx.prepareRequest("view-"+childCP), "worker-child", fx.gitMgr),
+		Releaser:           fx.mountedAdp,
 	})
 	testutil.FailErr(t, "prepare stacked child view", err)
 	defer func() { _, _ = fx.mountedAdp.Release(ctx, stackedSess.ChildViewID) }()

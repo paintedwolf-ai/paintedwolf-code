@@ -636,6 +636,17 @@ func TestApplyCheckpointToViewCopiedViewIgnoresENOTDIROnDeletedChildAndChecksMkd
 	}
 }
 
+type contextRecordingReleaser struct {
+	recovery.ViewReleaser
+	called bool
+	ctxErr error
+}
+
+func (r *contextRecordingReleaser) Release(ctx context.Context, viewID string) (adapter.ReleaseReceipt, error) {
+	r.called, r.ctxErr = true, ctx.Err()
+	return r.ViewReleaser.Release(ctx, viewID)
+}
+
 func TestPrepareStackedWorkerViewAbortReleasesGitViewWithUncanceledContext(t *testing.T) {
 	fx := newRecoveryFixture(t)
 	ctx := t.Context()
@@ -664,8 +675,7 @@ func TestPrepareStackedWorkerViewAbortReleasesGitViewWithUncanceledContext(t *te
 	testutil.FailErr(t, "Publish parent checkpoint", err)
 
 	reqCtx, cancel := context.WithCancel(ctx)
-	var releaseCalled bool
-	var releaseCtxErr error
+	releaser := &contextRecordingReleaser{ViewReleaser: fx.mountedAdp}
 	const childViewID = "view-stack-abort-child"
 
 	_, err = fx.coord.PrepareStackedWorkerView(reqCtx, recovery.StackedViewRequest{
@@ -684,21 +694,16 @@ func TestPrepareStackedWorkerViewAbortReleasesGitViewWithUncanceledContext(t *te
 			cancel()
 			return v, nil
 		},
-		Release: func(rCtx context.Context, v *adapter.PreparedView) error {
-			releaseCalled = true
-			releaseCtxErr = rCtx.Err()
-			_, relErr := fx.mountedAdp.Release(rCtx, v.ViewID)
-			return relErr
-		},
+		Releaser: releaser,
 	})
 	if err == nil {
 		t.Fatal("PrepareStackedWorkerView unexpectedly succeeded with invalid HeadRef")
 	}
-	if !releaseCalled {
-		t.Fatal("abort did not call req.Release")
+	if !releaser.called {
+		t.Fatal("abort did not release the view")
 	}
-	if releaseCtxErr != nil {
-		t.Fatalf("abort passed canceled context to req.Release: %v", releaseCtxErr)
+	if releaser.ctxErr != nil {
+		t.Fatalf("abort released the view with a canceled context: %v", releaser.ctxErr)
 	}
 	if _, ok := fx.gitMgr.RepoMetrics(childViewID, "."); ok {
 		t.Fatalf("abort leaked view %q in GitManager", childViewID)
@@ -1030,6 +1035,7 @@ func TestPrepareStackedWorkerViewReleasesGitLeaseOnAllFailurePaths(t *testing.T)
 			t.Fatal("Prepare should not be called when AcquireClaim fails")
 			return nil, nil
 		},
+		Releaser: fx.mountedAdp,
 	})
 	if err == nil {
 		t.Fatal("expected PrepareStackedWorkerView to fail on AcquireClaim")
@@ -1047,6 +1053,7 @@ func TestPrepareStackedWorkerViewReleasesGitLeaseOnAllFailurePaths(t *testing.T)
 		Prepare: func(context.Context, recovery.StackedParents) (*adapter.PreparedView, error) {
 			return nil, errors.New("injected prepare failure")
 		},
+		Releaser: fx.mountedAdp,
 	})
 	if err == nil {
 		t.Fatal("expected PrepareStackedWorkerView to fail on req.Prepare")
@@ -1062,10 +1069,7 @@ func TestPrepareStackedWorkerViewReleasesGitLeaseOnAllFailurePaths(t *testing.T)
 		ParentCheckpointID: "cp-lease-parent",
 		AdapterID:          fx.mountedAdp.ID(),
 		Prepare:            prepareStackedOver(fx.mountedAdp, fx.prepareRequest("view-lease-fail-abort"), "worker-lease-fail-abort", fx.gitMgr),
-		Release: func(rCtx context.Context, v *adapter.PreparedView) error {
-			_, relErr := fx.mountedAdp.Release(rCtx, v.ViewID)
-			return relErr
-		},
+		Releaser:           fx.mountedAdp,
 	})
 	if err == nil {
 		t.Fatal("expected PrepareStackedWorkerView to fail on invalid HeadRef")

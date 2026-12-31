@@ -240,7 +240,7 @@ func prepareMountedWorkspaceView(ctx context.Context, m *Manager, binding *Bindi
 func rollBackClaim(ctx context.Context, services *layeredServices, workerID, viewID string) error {
 	receipt, err := services.coordinator.ReleaseWorkerView(ctx, viewID, services.retention)
 	if err == nil {
-		err = services.recovery.ForgetReleasedView(workerID, viewID)
+		err = services.recovery.ForgetReleasedView(workerID, receipt)
 	}
 	return errors.Join(err, receipt.WriteLoss())
 }

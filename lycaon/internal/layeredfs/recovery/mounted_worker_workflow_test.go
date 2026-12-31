@@ -225,6 +225,7 @@ func verifyRecoveredMountAndStackedChild(
 		ParentCheckpointID: "cp-nfs-A",
 		AdapterID:          adp.ID(),
 		Prepare:            prepareStackedOver(adp, host.prepareRequest(baseDir, trunkDir, "view-nfs-child", gitMgr), "worker-nfs-child", gitMgr),
+		Releaser:           adp,
 	})
 	if err != nil {
 		t.Fatalf("PrepareStackedWorkerView over the mounted adapter: %v", err)
