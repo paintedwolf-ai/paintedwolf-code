@@ -180,7 +180,7 @@ func checkEvidenceProjection(t *testing.T, tool string, row evidenceProjectionRo
 		}
 		rec = evidence.BuildProgramObservation(tool, receipt, content)
 	} else {
-		rec = evidence.BuildEvidenceRecordRooted(roots, tool, row.args, content)
+		rec = evidence.BuildEvidenceRecord(roots, tool, row.args, evidence.ToolOutput{Body: content})
 	}
 	if rec.Kind == "" {
 		t.Fatalf("%q produced no evidence record", tool)

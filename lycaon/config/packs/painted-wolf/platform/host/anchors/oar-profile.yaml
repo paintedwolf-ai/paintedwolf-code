@@ -713,6 +713,12 @@ host_facts:
  - name: paintedwolf.database_relation
    type: string
    diagnostic: true
+ - name: paintedwolf.database_column
+   type: string
+   diagnostic: true
+ - name: paintedwolf.database_allowed_values
+   type: list<string>
+   diagnostic: true
  - name: paintedwolf.database_resolve
    type: bool
    diagnostic: true
@@ -775,6 +781,12 @@ host_facts:
  - name: paintedwolf.database_limited_prefix
    type: bool
    diagnostic: true
+ - name: paintedwolf.database_limit_relation
+   type: string
+   diagnostic: true
+ - name: paintedwolf.database_limit_filters
+   type: list<string>
+   diagnostic: true
  - name: paintedwolf.database_calls_needed
    type: int
    diagnostic: true
@@ -814,6 +826,12 @@ host_facts:
  - name: paintedwolf.records_kind
    type: string
    diagnostic: true
+ - name: paintedwolf.records_only_coordinator
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.records_only_reviewer
+   type: bool
+   diagnostic: true
  - name: paintedwolf.records_read
    type: list<string>
    diagnostic: true
@@ -845,6 +863,15 @@ host_facts:
    type: string
    diagnostic: true
  - name: paintedwolf.citation_uncredited_reason
+   type: string
+   diagnostic: true
+ - name: paintedwolf.citation_uncredited_relation
+   type: string
+   diagnostic: true
+ - name: paintedwolf.citation_uncredited_columns
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.citation_uncredited_database
    type: string
    diagnostic: true
  - name: paintedwolf.citation_uncredited_query

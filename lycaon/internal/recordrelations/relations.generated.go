@@ -2,7 +2,14 @@
 
 package recordrelations
 
-import "context"
+import (
+	"context"
+	"fmt"
+	"slices"
+
+	"github.com/lycaon/lycaon/internal/hostresources"
+	"github.com/lycaon/lycaon/pkg/api"
+)
 
 // Relation names, one per catalog entry.
 const (
@@ -18,7 +25,6 @@ const (
 	GitStatus             Name = "git_status"
 	GitWorktree           Name = "git_worktree"
 	Grants                Name = "grants"
-	HeldCalls             Name = "held_calls"
 	HostResources         Name = "host_resources"
 	ListeningPorts        Name = "listening_ports"
 	MessageParts          Name = "message_parts"
@@ -64,63 +70,144 @@ const (
 	Workflows             Name = "workflows"
 )
 
+var queryTables = []QueryTable{
+	{Name: "arguments", Database: "root"},
+	{Name: "base_calls", Database: "root"},
+	{Name: "call_candidates", Database: "root"},
+	{Name: "calls", Database: "root"},
+	{Name: "capabilities", Database: "root"},
+	{Name: "changed_values", Database: "root"},
+	{Name: "changes", Database: "root"},
+	{Name: "command_results", Database: "records"},
+	{Name: "comparison", Database: "root"},
+	{Name: "confinement", Database: "records"},
+	{Name: "cost_pricing", Database: "records"},
+	{Name: "costs", Database: "records"},
+	{Name: "definition_pairs", Database: "root"},
+	{Name: "definitions", Database: "root"},
+	{Name: "dependencies", Database: "root"},
+	{Name: "diagnostics", Database: "root"},
+	{Name: "edges", Database: "root"},
+	{Name: "endpoint_readiness", Database: "records"},
+	{Name: "exports", Database: "root"},
+	{Name: "files", Database: "root"},
+	{Name: "git_commit_files", Database: "root"},
+	{Name: "git_commits", Database: "root"},
+	{Name: "git_refs", Database: "root"},
+	{Name: "git_status", Database: "root"},
+	{Name: "git_worktree", Database: "root"},
+	{Name: "grants", Database: "records"},
+	{Name: "host_resources", Database: "records"},
+	{Name: "imports", Database: "root"},
+	{Name: "investigation_sources", Database: "root"},
+	{Name: "investigations", Database: "root"},
+	{Name: "listening_ports", Database: "records"},
+	{Name: "message_parts", Database: "records"},
+	{Name: "messages", Database: "records"},
+	{Name: "network", Database: "records"},
+	{Name: "nodes", Database: "root"},
+	{Name: "observation_lines", Database: "records"},
+	{Name: "observations", Database: "records"},
+	{Name: "output", Database: "records"},
+	{Name: "overlay_paths", Database: "records"},
+	{Name: "packages", Database: "root"},
+	{Name: "parameters", Database: "root"},
+	{Name: "path_reservations", Database: "records"},
+	{Name: "process_details", Database: "records"},
+	{Name: "processes", Database: "records"},
+	{Name: "refs", Database: "root"},
+	{Name: "returns", Database: "root"},
+	{Name: "review_assignments", Database: "records"},
+	{Name: "review_runs", Database: "records"},
+	{Name: "review_subjects", Database: "records"},
+	{Name: "sandbox_refusals", Database: "records"},
+	{Name: "sandbox_roots", Database: "records"},
+	{Name: "scan_accounting", Database: "root"},
+	{Name: "scan_comparison", Database: "root"},
+	{Name: "scan_coverage", Database: "root"},
+	{Name: "scan_current_assessment", Database: "root"},
+	{Name: "scan_findings", Database: "root"},
+	{Name: "scan_groups", Database: "root"},
+	{Name: "scan_latest_attempt", Database: "root"},
+	{Name: "scan_passes", Database: "root"},
+	{Name: "scan_runs", Database: "root"},
+	{Name: "scan_status", Database: "records"},
+	{Name: "scan_totals", Database: "root"},
+	{Name: "scan_totals_for_pass", Database: "root"},
+	{Name: "secrets", Database: "records"},
+	{Name: "shared_findings", Database: "records"},
+	{Name: "snapshot", Database: "root"},
+	{Name: "source_changes", Database: "root"},
+	{Name: "source_diff", Database: "root"},
+	{Name: "source_files", Database: "root"},
+	{Name: "source_lines", Database: "root"},
+	{Name: "system_info", Database: "records"},
+	{Name: "unresolved_calls", Database: "root"},
+	{Name: "worker_paths", Database: "records"},
+	{Name: "worker_reports", Database: "records"},
+	{Name: "worker_rounds", Database: "records"},
+	{Name: "workers", Database: "records"},
+	{Name: "workflow_phases", Database: "records"},
+	{Name: "workflow_run_details", Database: "records"},
+	{Name: "workflows", Database: "records"},
+}
+
 var compiled = []Relation{
-	{Name: CommandResults, Database: "records", Kind: "session", Owner: "processes", ExecutionCapability: "command_execution", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"command"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"rerun_key", "command", "exit_status", "stdout_digest", "stderr_digest", "run_outcome", "runs", "observed_at"}, Arguments: nil},
-	{Name: Confinement, Database: "records", Kind: "session", Owner: "processes", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "retained_body", Requires: nil, Columns: []string{"task_id", "confined", "host_execution", "network_mode", "network_posture", "boundary_refusal", "socks_proxy", "process_control", "credential_store", "local_listen", "local_listen_ports", "loopback_connect", "loopback_connect_ports", "remote_package_environment", "remote_package_hosts", "remote_package_read_paths", "settled_processes", "sandbox_refusals_omitted", "refusal_witness"}, Arguments: nil},
-	{Name: CostPricing, Database: "records", Kind: "session", Owner: "board", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"source", "priced_at"}, Arguments: nil},
-	{Name: Costs, Database: "records", Kind: "session", Owner: "board", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"part", "estimated_nano_usd", "prompt_tokens", "completion_tokens", "cache_read_tokens", "cache_write_tokens", "cache_savings_nano_usd", "cache_unpriced_tokens", "task_count", "estimate_coverage", "unpriced_tokens", "unknown_calls", "unknown_charged_calls", "host_measured_tokens"}, Arguments: nil},
-	{Name: Coverage, Database: "records", Kind: "session", Owner: "sessions", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"relation", "reason", "subject", "count"}, Arguments: nil},
-	{Name: EndpointReadiness, Database: "records", Kind: "sandbox", Owner: "processes", ExecutionCapability: "loopback_probe", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"target"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"target", "protocol", "method", "probe_generation", "ready", "status", "observed_at"}, Arguments: nil},
-	{Name: GitCommitFiles, Database: "root", Kind: "root", Owner: "filesystem", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: true, Completeness: "git_history", Requires: nil, Columns: []string{"root_id", "sha", "path", "status", "old_path", "added", "deleted"}, Arguments: nil},
-	{Name: GitCommits, Database: "root", Kind: "root", Owner: "filesystem", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"subject"}, Persistable: true, Completeness: "git_history", Requires: nil, Columns: []string{"root_id", "sha", "author_time", "commit_time", "subject", "parent_count", "first_parent"}, Arguments: nil},
-	{Name: GitRefs, Database: "root", Kind: "root", Owner: "filesystem", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"name"}, Persistable: true, Completeness: "git_history", Requires: nil, Columns: []string{"root_id", "name", "kind", "sha", "is_head"}, Arguments: nil},
-	{Name: GitStatus, Database: "root", Kind: "root", Owner: "filesystem", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: true, Completeness: "git_history", Requires: nil, Columns: []string{"root_id", "path", "index_status", "worktree_status", "has_editor_draft"}, Arguments: nil},
-	{Name: GitWorktree, Database: "root", Kind: "root", Owner: "filesystem", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: true, Completeness: "git_history", Requires: nil, Columns: []string{"branch", "base_branch", "ahead_of_base", "behind_base"}, Arguments: nil},
-	{Name: Grants, Database: "records", Kind: "sandbox", Owner: "processes", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"name", "state", "scope", "ask_required"}, Arguments: nil},
-	{Name: HeldCalls, Database: "records", Kind: "session", Owner: "held_calls", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"held_id", "tool", "state", "outcome", "rejection_codes", "stopped", "elapsed_ms", "result_handle", "started_at", "settled_at"}, Arguments: nil},
-	{Name: HostResources, Database: "records", Kind: "sandbox", Owner: "processes", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"id", "kind", "name", "status", "host_support", "connection_mode", "access_policy", "required_grant"}, Arguments: nil},
-	{Name: ListeningPorts, Database: "records", Kind: "sandbox", Owner: "processes", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"port", "protocol", "address", "pid", "owned", "job_id"}, Arguments: nil},
-	{Name: MessageParts, Database: "records", Kind: "session", Owner: "sessions", ExecutionCapability: "", Evidence: Evidence{Kind: "recall", Identity: []string{"message_id", "part_ord"}, Content: []string{"body"}}, Untrusted: []string{"body"}, Persistable: false, Completeness: "retained_body", Requires: nil, Columns: []string{"message_id", "part_ord", "kind", "tool", "handle_id", "arguments", "body"}, Arguments: nil},
-	{Name: Messages, Database: "records", Kind: "session", Owner: "sessions", ExecutionCapability: "", Evidence: Evidence{Kind: "recall", Identity: []string{"message_id"}, Content: []string{"body"}}, Untrusted: []string{"body"}, Persistable: false, Completeness: "retained_body", Requires: nil, Columns: []string{"message_id", "ord", "role", "kind", "worker_id", "created_at", "source_seq", "body"}, Arguments: nil},
-	{Name: Network, Database: "records", Kind: "session", Owner: "processes", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"host", "request_method", "request_path", "dial_error"}, Persistable: false, Completeness: "retained_body", Requires: nil, Columns: []string{"task_id", "host", "port", "transport", "request_method", "request_path", "response_status", "outcome", "allowed", "inherited", "attempts", "dial_error", "rule_pack", "rule_id", "rule_title"}, Arguments: nil},
-	{Name: ObservationLines, Database: "records", Kind: "session", Owner: "sessions", ExecutionCapability: "", Evidence: Evidence{Kind: "recall", Identity: []string{"session_id", "handle_id", "line_no"}, Content: []string{"text"}}, Untrusted: []string{"text"}, Persistable: false, Completeness: "retained_body", Requires: []Require{{Column: "handle_id", From: Source{Relation: "observations", Column: "handle_id", Order: "created_at"}}}, Columns: []string{"handle_id", "session_id", "line_no", "text"}, Arguments: nil},
-	{Name: Observations, Database: "records", Kind: "session", Owner: "sessions", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"snippet"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"handle_id", "session_id", "message_id", "worker_id", "agent_type", "leg_id", "run_id", "tool", "operation", "kind", "root_id", "path", "line", "end_line", "url", "status", "exit_code", "rejection_code", "untrusted", "trust", "verified", "resolution", "is_current", "line_count", "complete", "snippet", "created_at"}, Arguments: []string{"scope"}},
-	{Name: Output, Database: "records", Kind: "session", Owner: "processes", ExecutionCapability: "", Evidence: Evidence{Kind: "command", Identity: []string{"task_id", "epoch", "offset"}, Content: []string{"text"}}, Untrusted: []string{"text"}, Persistable: false, Completeness: "retained_body", Requires: nil, Columns: []string{"seq", "epoch", "task_id", "offset", "end_offset", "text"}, Arguments: nil},
-	{Name: OverlayPaths, Database: "records", Kind: "coordination", Owner: "worker_merge", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"worker_id", "path"}, Persistable: false, Completeness: "retained_body", Requires: nil, Columns: []string{"overlay_id", "worker_id", "root_id", "path", "change_kind", "complete"}, Arguments: nil},
-	{Name: PathReservations, Database: "records", Kind: "coordination", Owner: "handoff", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"path", "leg_label"}, Persistable: false, Completeness: "retained_body", Requires: nil, Columns: []string{"path", "root_id", "task_id", "leg_label"}, Arguments: nil},
-	{Name: ProcessDetails, Database: "records", Kind: "session", Owner: "processes", ExecutionCapability: "", Evidence: Evidence{Kind: "command", Identity: []string{"id"}, Content: []string{"exit_code"}}, Untrusted: []string{"command", "failure"}, Persistable: false, Completeness: "ledger_window", Requires: nil, Columns: []string{"id", "incarnation", "mode", "command", "exit_code", "signal", "refusals", "reason", "failure", "started_at", "ended_at", "quiet_ms"}, Arguments: nil},
-	{Name: Processes, Database: "records", Kind: "sandbox", Owner: "processes", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"name"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"pid", "ppid", "name", "state", "owned", "job_id", "started_at"}, Arguments: nil},
-	{Name: ReviewAssignments, Database: "records", Kind: "review", Owner: "board", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"assignment_id", "run_id", "work_id", "agent", "purpose", "job_status", "revision", "predecessor_job_ids"}, Arguments: nil},
-	{Name: ReviewRuns, Database: "records", Kind: "review", Owner: "board", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"questions"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"run_id", "phase", "revision", "work_ids", "questions", "review_prerequisite"}, Arguments: nil},
-	{Name: ReviewSubjects, Database: "records", Kind: "review", Owner: "board", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"facts", "candidate", "subject"}, Persistable: false, Completeness: "retained_body", Requires: nil, Columns: []string{"assignment_id", "purpose", "coverage_required", "revision", "facts", "candidate", "subject"}, Arguments: nil},
-	{Name: SandboxRefusals, Database: "records", Kind: "session", Owner: "processes", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"target", "process", "grant"}, Persistable: false, Completeness: "retained_body", Requires: nil, Columns: []string{"task_id", "operation", "target", "process", "count", "recovery", "grant", "layer", "peer_refusal", "own_socket_reference"}, Arguments: nil},
-	{Name: SandboxRoots, Database: "records", Kind: "sandbox", Owner: "processes", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"path", "access", "source"}, Arguments: nil},
-	{Name: ScanAccounting, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: true, Completeness: "inventory_revision", Requires: []Require{{Column: "selector", From: Source{Relation: "scan_groups", Column: "group_id", Order: "group_id"}}, {Column: "inventory_revision", From: Source{Relation: "scan_groups", Column: "inventory_revision", Order: "group_id"}}}, Columns: []string{"root_id", "group_id", "status", "selected", "candidate", "locationless", "mixed_locations", "workflow_revision", "scope_complete", "withheld", "is_subtotal", "proof_digest"}, Arguments: []string{"selector", "inventory_revision"}},
-	{Name: ScanComparison, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "scan", Identity: []string{"new_scan_id", "fingerprint"}, Content: []string{"change_kind"}}, Untrusted: nil, Persistable: true, Completeness: "retained_body", Requires: []Require{{Column: "new_scan_id", From: Source{Relation: "scan_runs", Column: "scan_id", Order: "created_at"}}}, Columns: []string{"root_id", "change_kind", "fingerprint", "severity", "rule_id", "path", "line", "baseline_scan_id", "scope_complete", "withheld", "is_subtotal", "proof_digest"}, Arguments: []string{"new_scan_id", "old_scan_id"}},
-	{Name: ScanCoverage, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"detail"}, Persistable: true, Completeness: "retained_body", Requires: nil, Columns: []string{"scan_id", "scanner", "path", "line", "start_column", "warning_kind", "construct", "rule_id", "detail"}, Arguments: nil},
-	{Name: ScanCurrentAssessment, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: true, Completeness: "delivery_only", Requires: nil, Columns: []string{"pass_id", "started_at", "required_roots", "state", "complete"}, Arguments: nil},
-	{Name: ScanFindings, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "scan", Identity: []string{"scan_id", "fingerprint"}, Content: []string{"rule_id", "summary"}}, Untrusted: []string{"summary"}, Persistable: true, Completeness: "retained_body", Requires: nil, Columns: []string{"fingerprint", "scan_id", "scanner", "kind", "rule_id", "code", "advisory_id", "level", "severity", "severity_rank", "state", "root_id", "path", "line", "start_column", "end_line", "end_column", "artifact_digest", "scan_revision", "dataflow", "summary", "introduced_at", "introduced_scan_id", "fixed_at"}, Arguments: nil},
-	{Name: ScanGroups, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"message"}, Persistable: true, Completeness: "retained_body", Requires: nil, Columns: []string{"group_id", "scan_id", "rule_id", "kind", "scanner", "level", "message", "state", "finding_count", "location_count", "advisory_id", "inventory_revision"}, Arguments: nil},
-	{Name: ScanLatestAttempt, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: true, Completeness: "retained_body", Requires: nil, Columns: []string{"pass_id", "started_at", "required_roots", "state", "complete"}, Arguments: nil},
-	{Name: ScanPasses, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: true, Completeness: "retained_body", Requires: nil, Columns: []string{"pass_id", "started_at", "required_roots", "state", "complete"}, Arguments: nil},
-	{Name: ScanRuns, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"error"}, Persistable: true, Completeness: "retained_body", Requires: nil, Columns: []string{"scan_id", "pass_id", "scanner", "root_id", "canonical_path", "state", "coverage_state", "fingerprint_scheme", "target_kind", "target_paths", "deleted_paths", "categories", "scan_scope", "finding_set_id", "execution_fingerprint", "source_capture_quality", "source_admission_mode", "findings_stored", "findings_merged", "failure_code", "error", "head_sha", "source_snapshot_id", "replacement_scan_id", "workflow_run_id", "delegation_id", "session_id", "trigger", "detail_pruned_at", "long_running_at", "created_at", "started_at", "completed_at"}, Arguments: nil},
-	{Name: ScanStatus, Database: "records", Kind: "session", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "retained_body", Requires: nil, Columns: []string{"pass_id", "started_at", "state", "complete", "current_assessment", "latest_attempt", "severity", "open_count"}, Arguments: nil},
-	{Name: ScanTotals, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "scan", Identity: []string{"scan_id", "severity", "state", "scanner"}, Content: []string{"finding_count"}}, Untrusted: nil, Persistable: true, Completeness: "retained_body", Requires: []Require{{Column: "scan_id", From: Source{Relation: "scan_runs", Column: "scan_id", Order: "created_at"}}}, Columns: []string{"root_id", "severity", "state", "finding_count", "scanner", "pass_phase", "scope_complete", "withheld", "is_subtotal", "proof_digest"}, Arguments: []string{"scan_id"}},
-	{Name: ScanTotalsForPass, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "scan", Identity: []string{"pass_id", "scan_id", "severity", "state", "scanner"}, Content: []string{"finding_count"}}, Untrusted: nil, Persistable: true, Completeness: "retained_body", Requires: []Require{{Column: "pass_id", From: Source{Relation: "scan_runs", Column: "pass_id", Order: "created_at"}}}, Columns: []string{"root_id", "scan_id", "severity", "state", "finding_count", "scanner", "pass_phase", "scope_complete", "withheld", "is_subtotal", "proof_digest"}, Arguments: []string{"pass_id"}},
-	{Name: Secrets, Database: "records", Kind: "sandbox", Owner: "secrets", ExecutionCapability: "", Evidence: Evidence{Kind: "secret_lifecycle", Identity: []string{"reference"}, Content: []string{"name", "state"}}, Untrusted: []string{"purpose", "chat_title"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"reference", "name", "variable", "purpose", "scope", "chat_title", "chat_deleted", "origin", "custody", "format", "entropy_bits", "state", "version", "created_at", "agent_use_ends_at", "value_replaced_at", "last_used_at", "use_count", "last_revealed_at", "reveal_count"}, Arguments: nil},
-	{Name: SharedFindings, Database: "records", Kind: "coordination", Owner: "findings", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"summary", "body", "ref"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"finding_id", "seq", "agent", "summary", "body", "ref", "created_at"}, Arguments: nil},
-	{Name: SourceChanges, Database: "root", Kind: "root", Owner: "source_ledger", ExecutionCapability: "", Evidence: Evidence{Kind: "provenance", Identity: []string{"epoch", "seq"}, Content: []string{"path"}}, Untrusted: nil, Persistable: true, Completeness: "ledger_window", Requires: nil, Columns: []string{"seq", "epoch", "root_id", "path", "actor", "effect_kind", "change_class", "detail", "turn", "tool", "cause", "from_path", "git_kind", "git_from_ref", "git_to_ref", "git_from_commit", "git_to_commit", "git_detail", "version_id", "parent_version_id", "version_path", "parent_version_path", "worker_id", "timestamp"}, Arguments: nil},
-	{Name: SourceDiff, Database: "root", Kind: "root", Owner: "source_ledger", ExecutionCapability: "", Evidence: Evidence{Kind: "provenance", Identity: []string{"path", "base_version_id", "head_version_id", "hunk"}, Content: []string{"text"}}, Untrusted: nil, Persistable: true, Completeness: "ledger_window", Requires: []Require{{Column: "path", From: Source{Relation: "source_changes", Column: "path", Order: "seq"}}, {Column: "base_version_id", From: Source{Relation: "source_changes", Column: "parent_version_id", Order: "seq"}}, {Column: "head_version_id", From: Source{Relation: "source_changes", Column: "version_id", Order: "seq"}}}, Columns: []string{"hunk", "old_line", "new_line", "op", "actor", "text"}, Arguments: []string{"path", "base_version_id", "head_version_id"}},
-	{Name: SourceFiles, Database: "root", Kind: "root", Owner: "source_ledger", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: true, Completeness: "ledger_window", Requires: nil, Columns: []string{"root_id", "path", "branch", "current_version_id", "head_version_id", "baseline_version_id", "tip_state", "tip_sha256_12", "head_path", "baseline_path", "last_actor", "change_count", "unrecorded", "settled"}, Arguments: nil},
-	{Name: SourceLines, Database: "root", Kind: "root", Owner: "source_ledger", ExecutionCapability: "", Evidence: Evidence{Kind: "provenance", Identity: []string{"root_id", "path", "start_line"}, Content: []string{"actor"}}, Untrusted: nil, Persistable: true, Completeness: "ledger_window", Requires: nil, Columns: []string{"root_id", "path", "start_line", "end_line", "actor", "detail", "turn", "at"}, Arguments: nil},
-	{Name: SystemInfo, Database: "records", Kind: "sandbox", Owner: "processes", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"os", "arch", "os_version", "cpu_count", "memory_bytes"}, Arguments: nil},
-	{Name: WorkerPaths, Database: "records", Kind: "coordination", Owner: "workers", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"path"}, Persistable: false, Completeness: "retained_body", Requires: nil, Columns: []string{"task_id", "root_id", "path", "kind"}, Arguments: nil},
-	{Name: WorkerReports, Database: "records", Kind: "coordination", Owner: "workers", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"brief", "suggested_next_task", "objectives_met", "remaining_risk", "findings", "finding_dispositions", "coverage_gaps", "coverage_review", "cited_urls", "cited_results", "evidence_obligations", "verification", "failure", "error"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"task_id", "leg_status", "declared_leg_status", "report_evaluated", "hint_code", "brief", "suggested_next_task", "objectives_met", "remaining_risk", "findings", "finding_dispositions", "coverage_gaps", "coverage_review", "cited_urls", "cited_results", "evidence_obligations", "verification", "grounding", "policy_feedback", "workspace_dirty", "mutation_tools", "survey_tools", "receipt_count", "failure", "error"}, Arguments: nil},
-	{Name: WorkerRounds, Database: "records", Kind: "coordination", Owner: "workers", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"text"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"worker_id", "round", "seq", "agent_type", "scope_mode", "from_actor", "text", "settled", "changed", "overlay_id", "needs_reply", "reply_to", "reply_state", "result_handle", "created_at"}, Arguments: nil},
-	{Name: Workers, Database: "records", Kind: "coordination", Owner: "workers", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"about", "parked_reason"}, Persistable: false, Completeness: "retained_body", Requires: nil, Columns: []string{"worker_id", "name", "agent_type", "role", "state", "reason", "workspace_state", "about", "parked_reason", "parked_until", "latest_task_id", "child_session_id", "blueprint_path", "unread_messages", "attention_rank", "started_at", "updated_at", "ended_at"}, Arguments: nil},
-	{Name: WorkflowPhases, Database: "records", Kind: "session", Owner: "workflows", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"run_id", "phase_id", "ordinal", "is_current", "terminal", "next_phase", "human_approval", "advances_automatically"}, Arguments: nil},
-	{Name: WorkflowRunDetails, Database: "records", Kind: "session", Owner: "workflows", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"pause_reason", "failure_message"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"id", "workflow_id", "workflow_version", "current_phase", "parent_run_id", "revision", "pause_reason", "attach_policy", "blueprint_path", "start_message_id", "end_message_id", "failure_code", "failure_phase", "failure_stage", "failure_retryable", "failure_message"}, Arguments: nil},
-	{Name: Workflows, Database: "records", Kind: "coordination", Owner: "workflows", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"summary"}, Persistable: false, Completeness: "retained_body", Requires: nil, Columns: []string{"id", "source", "version", "name", "summary", "trigger", "topology", "initial_posture", "requires_agent", "requires_repo", "supports_blueprints", "report_enabled", "phases", "presets", "request", "parameters"}, Arguments: nil},
+	{Name: CommandResults, Database: "records", Kind: "session", Owner: "processes", ExecutionCapability: "command_execution", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"command"}, Persistable: false, Completeness: "delivery_only", Subject: "commands", Requires: nil, Disambiguates: nil, Columns: []string{"rerun_key", "command", "exit_status", "stdout_digest", "stderr_digest", "run_outcome", "runs", "observed_at"}, Arguments: nil},
+	{Name: Confinement, Database: "records", Kind: "session", Owner: "processes", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "retained_body", Subject: "commands", Requires: nil, Disambiguates: nil, Columns: []string{"task_id", "confined", "host_execution", "network_mode", "network_posture", "boundary_refusal", "socks_proxy", "process_control", "credential_store", "local_listen", "local_listen_ports", "loopback_connect", "loopback_connect_ports", "remote_package_environment", "remote_package_hosts", "remote_package_read_paths", "settled_processes", "sandbox_refusals_omitted", "refusal_witness"}, Arguments: nil},
+	{Name: CostPricing, Database: "records", Kind: "session", Owner: "board", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Subject: "costs", Requires: nil, Disambiguates: nil, Columns: []string{"source", "priced_at"}, Arguments: nil},
+	{Name: Costs, Database: "records", Kind: "session", Owner: "board", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Subject: "costs", Requires: nil, Disambiguates: nil, Columns: []string{"part", "estimated_nano_usd", "prompt_tokens", "completion_tokens", "cache_read_tokens", "cache_write_tokens", "cache_savings_nano_usd", "cache_unpriced_tokens", "task_count", "estimate_coverage", "unpriced_tokens", "unknown_calls", "unknown_charged_calls", "host_measured_tokens"}, Arguments: nil},
+	{Name: Coverage, Database: "records", Kind: "session", Owner: "sessions", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Subject: "", Requires: nil, Disambiguates: nil, Columns: []string{"relation", "reason", "subject", "count"}, Arguments: nil},
+	{Name: EndpointReadiness, Database: "records", Kind: "sandbox", Owner: "processes", ExecutionCapability: "loopback_probe", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"target"}, Persistable: false, Completeness: "delivery_only", Subject: "ports", Requires: nil, Disambiguates: nil, Columns: []string{"target", "protocol", "method", "probe_generation", "ready", "status", "observed_at"}, Arguments: nil},
+	{Name: GitCommitFiles, Database: "root", Kind: "root", Owner: "filesystem", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: true, Completeness: "git_history", Subject: "", Requires: nil, Disambiguates: nil, Columns: []string{"root_id", "sha", "path", "status", "old_path", "added", "deleted"}, Arguments: nil},
+	{Name: GitCommits, Database: "root", Kind: "root", Owner: "filesystem", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"subject"}, Persistable: true, Completeness: "git_history", Subject: "", Requires: nil, Disambiguates: nil, Columns: []string{"root_id", "sha", "author_time", "commit_time", "subject", "parent_count", "first_parent"}, Arguments: nil},
+	{Name: GitRefs, Database: "root", Kind: "root", Owner: "filesystem", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"name"}, Persistable: true, Completeness: "git_history", Subject: "", Requires: nil, Disambiguates: nil, Columns: []string{"root_id", "name", "kind", "sha", "is_head"}, Arguments: nil},
+	{Name: GitStatus, Database: "root", Kind: "root", Owner: "filesystem", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: true, Completeness: "git_history", Subject: "", Requires: nil, Disambiguates: nil, Columns: []string{"root_id", "path", "index_status", "worktree_status", "has_editor_draft"}, Arguments: nil},
+	{Name: GitWorktree, Database: "root", Kind: "root", Owner: "filesystem", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: true, Completeness: "git_history", Subject: "", Requires: nil, Disambiguates: nil, Columns: []string{"branch", "base_branch", "ahead_of_base", "behind_base"}, Arguments: nil},
+	{Name: Grants, Database: "records", Kind: "sandbox", Owner: "processes", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Subject: "permissions", Requires: nil, Disambiguates: nil, Columns: []string{"name", "state", "scope", "ask_required"}, Arguments: nil},
+	{Name: HostResources, Database: "records", Kind: "sandbox", Owner: "processes", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Subject: "host tools", Requires: nil, Disambiguates: nil, Columns: []string{"id", "kind", "name", "status", "host_support", "connection_mode", "access_policy", "required_grant"}, Arguments: nil},
+	{Name: ListeningPorts, Database: "records", Kind: "sandbox", Owner: "processes", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "host_snapshot", Subject: "ports", Requires: nil, Disambiguates: nil, Columns: []string{"port", "protocol", "address", "pid", "incarnation", "owned", "job_id", "captured_at"}, Arguments: nil},
+	{Name: MessageParts, Database: "records", Kind: "session", Owner: "sessions", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "recall", Identity: []string{"message_id", "part_ord"}, Content: []string{"body"}}, Untrusted: []string{"body"}, Persistable: false, Completeness: "retained_body", Subject: "messages", Requires: nil, Disambiguates: nil, Columns: []string{"message_id", "part_ord", "kind", "tool", "tool_call_id", "handle_id", "arguments", "body", "source_seq"}, Arguments: nil},
+	{Name: Messages, Database: "records", Kind: "session", Owner: "sessions", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "recall", Identity: []string{"message_id"}, Content: []string{"body"}}, Untrusted: []string{"body"}, Persistable: false, Completeness: "retained_body", Subject: "messages", Requires: nil, Disambiguates: nil, Columns: []string{"message_id", "ord", "role", "kind", "worker_id", "created_at", "source_seq", "body"}, Arguments: nil},
+	{Name: Network, Database: "records", Kind: "session", Owner: "processes", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"host", "request_method", "request_path", "dial_error"}, Persistable: false, Completeness: "retained_body", Subject: "commands", Requires: nil, Disambiguates: nil, Columns: []string{"task_id", "host", "port", "transport", "request_method", "request_path", "response_status", "outcome", "allowed", "inherited", "attempts", "dial_error", "rule_pack", "rule_id", "rule_title"}, Arguments: nil},
+	{Name: ObservationLines, Database: "records", Kind: "session", Owner: "sessions", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "recall", Identity: []string{"session_id", "handle_id", "line_no"}, Content: []string{"text"}}, Untrusted: []string{"text"}, Persistable: false, Completeness: "retained_body", Subject: "messages", Requires: []Require{{Column: "handle_id", From: Source{Relation: "observations", Column: "handle_id", Order: "created_at"}}}, Disambiguates: []Require{{Column: "session_id", From: Source{Relation: "observations", Column: "session_id", Order: "created_at"}}}, Columns: []string{"handle_id", "session_id", "line_no", "stream", "text"}, Arguments: []string{"scope"}},
+	{Name: Observations, Database: "records", Kind: "session", Owner: "sessions", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"snippet"}, Persistable: false, Completeness: "delivery_only", Subject: "messages", Requires: nil, Disambiguates: nil, Columns: []string{"handle_id", "session_id", "message_id", "worker_id", "agent_type", "leg_id", "run_id", "tool", "kind", "shape", "root_id", "path", "line", "end_line", "url", "status", "exit_code", "rejection_code", "untrusted", "trust", "verified", "resolution", "line_count", "complete", "snippet", "created_at"}, Arguments: []string{"scope"}},
+	{Name: Output, Database: "records", Kind: "session", Owner: "processes", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "command", Identity: []string{"task_id", "epoch", "offset"}, Content: []string{"text"}}, Untrusted: []string{"text"}, Persistable: false, Completeness: "retained_body", Subject: "commands", Requires: nil, Disambiguates: nil, Columns: []string{"seq", "epoch", "task_id", "offset", "end_offset", "text"}, Arguments: nil},
+	{Name: OverlayPaths, Database: "records", Kind: "coordination", Owner: "worker_merge", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"worker_id", "path"}, Persistable: false, Completeness: "retained_body", Subject: "workers", Requires: nil, Disambiguates: nil, Columns: []string{"overlay_id", "worker_id", "root_id", "path", "change_kind", "complete"}, Arguments: nil},
+	{Name: PathReservations, Database: "records", Kind: "coordination", Owner: "handoff", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"path", "leg_label"}, Persistable: false, Completeness: "retained_body", Subject: "workers", Requires: nil, Disambiguates: nil, Columns: []string{"path", "root_id", "task_id", "leg_label"}, Arguments: nil},
+	{Name: ProcessDetails, Database: "records", Kind: "session", Owner: "processes", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "command", Identity: []string{"id"}, Content: []string{"exit_code"}}, Untrusted: []string{"command", "failure"}, Persistable: false, Completeness: "ledger_window", Subject: "commands", Requires: nil, Disambiguates: nil, Columns: []string{"id", "incarnation", "mode", "command", "exit_code", "signal", "refusals", "reason", "failure", "started_at", "ended_at", "quiet_ms"}, Arguments: nil},
+	{Name: Processes, Database: "records", Kind: "sandbox", Owner: "processes", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"name"}, Persistable: false, Completeness: "host_snapshot", Subject: "processes", Requires: nil, Disambiguates: nil, Columns: []string{"pid", "incarnation", "ppid", "name", "state", "owned", "job_id", "started_at", "cpu_ms", "resident_bytes", "captured_at"}, Arguments: nil},
+	{Name: ReviewAssignments, Database: "records", Kind: "review", Owner: "board", ExecutionCapability: "", RequiresTool: "", WorkerRows: "none", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Subject: "reviews", Requires: nil, Disambiguates: nil, Columns: []string{"assignment_id", "run_id", "work_id", "agent", "purpose", "job_status", "revision", "predecessor_job_ids"}, Arguments: nil},
+	{Name: ReviewRuns, Database: "records", Kind: "review", Owner: "board", ExecutionCapability: "", RequiresTool: "", WorkerRows: "none", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"questions"}, Persistable: false, Completeness: "delivery_only", Subject: "reviews", Requires: nil, Disambiguates: nil, Columns: []string{"run_id", "phase", "revision", "work_ids", "questions", "review_prerequisite"}, Arguments: nil},
+	{Name: ReviewSubjects, Database: "records", Kind: "review", Owner: "board", ExecutionCapability: "", RequiresTool: "", WorkerRows: "review_assignment", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"facts", "candidate", "subject"}, Persistable: false, Completeness: "retained_body", Subject: "reviews", Requires: nil, Disambiguates: nil, Columns: []string{"assignment_id", "purpose", "coverage_required", "revision", "facts", "candidate", "subject"}, Arguments: nil},
+	{Name: SandboxRefusals, Database: "records", Kind: "session", Owner: "processes", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"target", "process", "grant"}, Persistable: false, Completeness: "retained_body", Subject: "commands", Requires: nil, Disambiguates: nil, Columns: []string{"task_id", "operation", "target", "process", "count", "recovery", "grant", "layer", "peer_refusal", "own_socket_reference"}, Arguments: nil},
+	{Name: SandboxRoots, Database: "records", Kind: "sandbox", Owner: "processes", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "host_snapshot", Subject: "permissions", Requires: nil, Disambiguates: nil, Columns: []string{"path", "access", "source"}, Arguments: nil},
+	{Name: ScanAccounting, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: true, Completeness: "inventory_revision", Subject: "", Requires: []Require{{Column: "selector", From: Source{Relation: "scan_groups", Column: "group_id", Order: "group_id"}}, {Column: "inventory_revision", From: Source{Relation: "scan_groups", Column: "inventory_revision", Order: "group_id"}}}, Disambiguates: nil, Columns: []string{"root_id", "group_id", "status", "selected", "candidate", "locationless", "mixed_locations", "workflow_revision", "scope_complete", "withheld", "is_subtotal", "proof_digest"}, Arguments: []string{"selector", "inventory_revision"}},
+	{Name: ScanComparison, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "scan", Identity: []string{"new_scan_id", "fingerprint"}, Content: []string{"change_kind"}}, Untrusted: nil, Persistable: true, Completeness: "retained_body", Subject: "", Requires: []Require{{Column: "new_scan_id", From: Source{Relation: "scan_runs", Column: "scan_id", Order: "created_at"}}}, Disambiguates: nil, Columns: []string{"root_id", "change_kind", "fingerprint", "severity", "rule_id", "path", "line", "baseline_scan_id", "scope_complete", "withheld", "is_subtotal", "proof_digest"}, Arguments: []string{"new_scan_id", "old_scan_id"}},
+	{Name: ScanCoverage, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"detail"}, Persistable: true, Completeness: "retained_body", Subject: "", Requires: nil, Disambiguates: nil, Columns: []string{"scan_id", "scanner", "path", "line", "start_column", "warning_kind", "construct", "rule_id", "detail"}, Arguments: nil},
+	{Name: ScanCurrentAssessment, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: true, Completeness: "delivery_only", Subject: "", Requires: nil, Disambiguates: nil, Columns: []string{"pass_id", "started_at", "required_roots", "state", "complete"}, Arguments: nil},
+	{Name: ScanFindings, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "scan", Identity: []string{"scan_id", "fingerprint"}, Content: []string{"rule_id", "summary"}}, Untrusted: []string{"summary"}, Persistable: true, Completeness: "retained_body", Subject: "", Requires: nil, Disambiguates: nil, Columns: []string{"fingerprint", "scan_id", "scanner", "kind", "rule_id", "code", "advisory_id", "level", "severity", "severity_rank", "state", "root_id", "path", "line", "start_column", "end_line", "end_column", "artifact_digest", "scan_revision", "dataflow", "summary", "introduced_at", "introduced_scan_id", "fixed_at"}, Arguments: nil},
+	{Name: ScanGroups, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"message"}, Persistable: true, Completeness: "retained_body", Subject: "", Requires: nil, Disambiguates: nil, Columns: []string{"group_id", "scan_id", "rule_id", "kind", "scanner", "level", "message", "state", "finding_count", "location_count", "advisory_id", "inventory_revision"}, Arguments: nil},
+	{Name: ScanLatestAttempt, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: true, Completeness: "retained_body", Subject: "", Requires: nil, Disambiguates: nil, Columns: []string{"pass_id", "started_at", "required_roots", "state", "complete"}, Arguments: nil},
+	{Name: ScanPasses, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: true, Completeness: "retained_body", Subject: "", Requires: nil, Disambiguates: nil, Columns: []string{"pass_id", "started_at", "required_roots", "state", "complete"}, Arguments: nil},
+	{Name: ScanRuns, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"error"}, Persistable: true, Completeness: "retained_body", Subject: "", Requires: nil, Disambiguates: nil, Columns: []string{"scan_id", "pass_id", "scanner", "root_id", "canonical_path", "state", "coverage_state", "fingerprint_scheme", "target_kind", "target_paths", "deleted_paths", "categories", "scan_scope", "finding_set_id", "execution_fingerprint", "source_capture_quality", "source_admission_mode", "findings_stored", "findings_merged", "failure_code", "error", "head_sha", "source_snapshot_id", "replacement_scan_id", "workflow_run_id", "delegation_id", "session_id", "trigger", "detail_pruned_at", "long_running_at", "created_at", "started_at", "completed_at"}, Arguments: nil},
+	{Name: ScanStatus, Database: "records", Kind: "session", Owner: "scans", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "retained_body", Subject: "scans", Requires: nil, Disambiguates: nil, Columns: []string{"pass_id", "started_at", "state", "complete", "current_assessment", "latest_attempt", "severity", "open_count"}, Arguments: nil},
+	{Name: ScanTotals, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "scan", Identity: []string{"scan_id", "severity", "state", "scanner"}, Content: []string{"finding_count"}}, Untrusted: nil, Persistable: true, Completeness: "retained_body", Subject: "", Requires: []Require{{Column: "scan_id", From: Source{Relation: "scan_runs", Column: "scan_id", Order: "created_at"}}}, Disambiguates: nil, Columns: []string{"root_id", "severity", "state", "finding_count", "scanner", "pass_phase", "scope_complete", "withheld", "is_subtotal", "proof_digest"}, Arguments: []string{"scan_id"}},
+	{Name: ScanTotalsForPass, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "scan", Identity: []string{"pass_id", "scan_id", "severity", "state", "scanner"}, Content: []string{"finding_count"}}, Untrusted: nil, Persistable: true, Completeness: "retained_body", Subject: "", Requires: []Require{{Column: "pass_id", From: Source{Relation: "scan_runs", Column: "pass_id", Order: "created_at"}}}, Disambiguates: nil, Columns: []string{"root_id", "scan_id", "severity", "state", "finding_count", "scanner", "pass_phase", "scope_complete", "withheld", "is_subtotal", "proof_digest"}, Arguments: []string{"pass_id"}},
+	{Name: Secrets, Database: "records", Kind: "sandbox", Owner: "secrets", ExecutionCapability: "", RequiresTool: "secret_generate", WorkerRows: "", Evidence: Evidence{Kind: "secret_lifecycle", Identity: []string{"reference"}, Content: []string{"name", "state"}}, Untrusted: []string{"purpose", "chat_title"}, Persistable: false, Completeness: "delivery_only", Subject: "secret names", Requires: nil, Disambiguates: nil, Columns: []string{"reference", "name", "variable", "purpose", "scope", "chat_title", "chat_deleted", "origin", "custody", "format", "entropy_bits", "state", "version", "created_at", "agent_use_ends_at", "value_replaced_at", "last_used_at", "use_count", "last_revealed_at", "reveal_count"}, Arguments: nil},
+	{Name: SharedFindings, Database: "records", Kind: "coordination", Owner: "findings", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"summary", "body", "ref"}, Persistable: false, Completeness: "delivery_only", Subject: "workers", Requires: nil, Disambiguates: nil, Columns: []string{"finding_id", "seq", "agent", "summary", "body", "ref", "created_at"}, Arguments: nil},
+	{Name: SourceChanges, Database: "root", Kind: "root", Owner: "source_ledger", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "provenance", Identity: []string{"epoch", "seq"}, Content: []string{"path"}}, Untrusted: nil, Persistable: true, Completeness: "ledger_window", Subject: "", Requires: nil, Disambiguates: nil, Columns: []string{"seq", "epoch", "root_id", "path", "actor", "effect_kind", "change_class", "detail", "turn", "tool", "cause", "from_path", "git_kind", "git_from_ref", "git_to_ref", "git_from_commit", "git_to_commit", "git_detail", "version_id", "parent_version_id", "version_path", "parent_version_path", "worker_id", "timestamp"}, Arguments: nil},
+	{Name: SourceDiff, Database: "root", Kind: "root", Owner: "source_ledger", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "provenance", Identity: []string{"path", "base_version_id", "head_version_id", "hunk"}, Content: []string{"text"}}, Untrusted: nil, Persistable: true, Completeness: "ledger_window", Subject: "", Requires: []Require{{Column: "path", From: Source{Relation: "source_changes", Column: "path", Order: "seq"}}, {Column: "base_version_id", From: Source{Relation: "source_changes", Column: "parent_version_id", Order: "seq"}}, {Column: "head_version_id", From: Source{Relation: "source_changes", Column: "version_id", Order: "seq"}}}, Disambiguates: nil, Columns: []string{"hunk", "old_line", "new_line", "op", "actor", "text"}, Arguments: []string{"path", "base_version_id", "head_version_id"}},
+	{Name: SourceFiles, Database: "root", Kind: "root", Owner: "source_ledger", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: true, Completeness: "ledger_window", Subject: "", Requires: nil, Disambiguates: nil, Columns: []string{"root_id", "path", "branch", "current_version_id", "head_version_id", "baseline_version_id", "tip_state", "tip_sha256_12", "head_path", "baseline_path", "last_actor", "change_count", "unrecorded", "settled"}, Arguments: nil},
+	{Name: SourceLines, Database: "root", Kind: "root", Owner: "source_ledger", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "provenance", Identity: []string{"root_id", "path", "start_line"}, Content: []string{"actor"}}, Untrusted: nil, Persistable: true, Completeness: "ledger_window", Subject: "", Requires: nil, Disambiguates: nil, Columns: []string{"root_id", "path", "start_line", "end_line", "actor", "detail", "turn", "at"}, Arguments: nil},
+	{Name: SystemInfo, Database: "records", Kind: "sandbox", Owner: "processes", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "host_snapshot", Subject: "system", Requires: nil, Disambiguates: nil, Columns: []string{"os", "arch", "os_version", "cpu_count", "memory_bytes"}, Arguments: nil},
+	{Name: WorkerPaths, Database: "records", Kind: "coordination", Owner: "workers", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"path"}, Persistable: false, Completeness: "retained_body", Subject: "workers", Requires: nil, Disambiguates: nil, Columns: []string{"task_id", "root_id", "path", "kind"}, Arguments: nil},
+	{Name: WorkerReports, Database: "records", Kind: "coordination", Owner: "workers", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"brief", "suggested_next_task", "objectives_met", "remaining_risk", "findings", "finding_dispositions", "coverage_gaps", "coverage_review", "cited_urls", "cited_results", "evidence_obligations", "verification", "failure", "error"}, Persistable: false, Completeness: "delivery_only", Subject: "workers", Requires: nil, Disambiguates: nil, Columns: []string{"task_id", "leg_status", "declared_leg_status", "report_evaluated", "hint_code", "brief", "suggested_next_task", "objectives_met", "remaining_risk", "findings", "finding_dispositions", "coverage_gaps", "coverage_review", "cited_urls", "cited_results", "evidence_obligations", "verification", "grounding", "policy_feedback", "workspace_dirty", "mutation_tools", "survey_tools", "receipt_count", "failure", "error"}, Arguments: nil},
+	{Name: WorkerRounds, Database: "records", Kind: "coordination", Owner: "workers", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"text"}, Persistable: false, Completeness: "delivery_only", Subject: "workers", Requires: nil, Disambiguates: nil, Columns: []string{"worker_id", "round", "seq", "agent_type", "scope_mode", "from_actor", "text", "settled", "changed", "overlay_id", "needs_reply", "reply_to", "result_handle", "created_at"}, Arguments: nil},
+	{Name: Workers, Database: "records", Kind: "coordination", Owner: "workers", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"about", "parked_reason"}, Persistable: false, Completeness: "retained_body", Subject: "workers", Requires: nil, Disambiguates: nil, Columns: []string{"worker_id", "name", "agent_type", "role", "state", "reason", "workspace_state", "about", "parked_reason", "parked_until", "latest_task_id", "child_session_id", "blueprint_path", "unread_messages", "attention_rank", "started_at", "updated_at", "ended_at"}, Arguments: nil},
+	{Name: WorkflowPhases, Database: "records", Kind: "session", Owner: "workflows", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Subject: "workflows", Requires: nil, Disambiguates: nil, Columns: []string{"run_id", "phase_id", "ordinal", "is_current", "terminal", "next_phase", "human_approval", "advances_automatically"}, Arguments: nil},
+	{Name: WorkflowRunDetails, Database: "records", Kind: "session", Owner: "workflows", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"pause_reason", "failure_message"}, Persistable: false, Completeness: "delivery_only", Subject: "workflows", Requires: nil, Disambiguates: nil, Columns: []string{"id", "workflow_id", "workflow_version", "current_phase", "parent_run_id", "revision", "pause_reason", "attach_policy", "blueprint_path", "start_message_id", "end_message_id", "failure_code", "failure_phase", "failure_stage", "failure_retryable", "failure_message"}, Arguments: nil},
+	{Name: Workflows, Database: "records", Kind: "coordination", Owner: "workflows", ExecutionCapability: "", RequiresTool: "", WorkerRows: "none", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"summary"}, Persistable: false, Completeness: "retained_body", Subject: "workflows", Requires: nil, Disambiguates: nil, Columns: []string{"id", "source", "version", "name", "summary", "trigger", "topology", "initial_posture", "requires_agent", "requires_repo", "supports_blueprints", "report_enabled", "phases", "presets", "request", "parameters"}, Arguments: nil},
 }
 
 // CommandResultsRow is one row of command_results.
@@ -278,6 +365,12 @@ type GitRefsRow struct {
 
 func (r GitRefsRow) values() []any     { return []any{r.RootId, r.Name, r.Kind, r.Sha, r.IsHead} }
 func (r GitRefsRow) isUntrusted() bool { return r.RowUntrusted }
+func (r GitRefsRow) validate() error {
+	if !slices.Contains([]string{"head", "branch", "remote", "tag"}, r.Kind) {
+		return fmt.Errorf("record relation git_refs.kind: unlisted value %q", r.Kind)
+	}
+	return nil
+}
 
 // GitStatusRow is one row of git_status.
 type GitStatusRow struct {
@@ -311,37 +404,26 @@ type GrantsRow struct {
 	Name        string
 	State       string
 	Scope       *string
-	AskRequired int64
+	AskRequired *int64
 }
 
-func (r GrantsRow) values() []any     { return []any{r.Name, r.State, text(r.Scope), r.AskRequired} }
+func (r GrantsRow) values() []any {
+	return []any{r.Name, r.State, text(r.Scope), integer(r.AskRequired)}
+}
 func (r GrantsRow) isUntrusted() bool { return false }
-
-// HeldCallsRow is one row of held_calls.
-type HeldCallsRow struct {
-	HeldId         string
-	Tool           string
-	State          string
-	Outcome        *string
-	RejectionCodes *string
-	Stopped        int64
-	ElapsedMs      int64
-	ResultHandle   *string
-	StartedAt      string
-	SettledAt      *string
+func (r GrantsRow) validate() error {
+	if !slices.Contains([]string{"granted", "requestable", "denied", "unsupported"}, r.State) {
+		return fmt.Errorf("record relation grants.state: unlisted value %q", r.State)
+	}
+	return nil
 }
-
-func (r HeldCallsRow) values() []any {
-	return []any{r.HeldId, r.Tool, r.State, text(r.Outcome), text(r.RejectionCodes), r.Stopped, r.ElapsedMs, text(r.ResultHandle), r.StartedAt, text(r.SettledAt)}
-}
-func (r HeldCallsRow) isUntrusted() bool { return false }
 
 // HostResourcesRow is one row of host_resources.
 type HostResourcesRow struct {
 	Id             string
 	Kind           string
 	Name           string
-	Status         string
+	Status         hostresources.Status
 	HostSupport    string
 	ConnectionMode string
 	AccessPolicy   string
@@ -349,49 +431,65 @@ type HostResourcesRow struct {
 }
 
 func (r HostResourcesRow) values() []any {
-	return []any{r.Id, r.Kind, r.Name, r.Status, r.HostSupport, r.ConnectionMode, r.AccessPolicy, text(r.RequiredGrant)}
+	return []any{r.Id, r.Kind, r.Name, string(r.Status), r.HostSupport, r.ConnectionMode, r.AccessPolicy, text(r.RequiredGrant)}
 }
 func (r HostResourcesRow) isUntrusted() bool { return false }
+func (r HostResourcesRow) validate() error {
+	if !slices.Contains([]string{"available", "unavailable", "unknown"}, string(r.Status)) {
+		return fmt.Errorf("record relation host_resources.status: unlisted value %q", string(r.Status))
+	}
+	return nil
+}
 
 // ListeningPortsRow is one row of listening_ports.
 type ListeningPortsRow struct {
-	Port     int64
-	Protocol string
-	Address  string
-	Pid      *int64
-	Owned    int64
-	JobId    *string
+	Port        int64
+	Protocol    string
+	Address     string
+	Pid         *int64
+	Incarnation *string
+	Owned       *int64
+	JobId       *string
+	CapturedAt  string
 }
 
 func (r ListeningPortsRow) values() []any {
-	return []any{r.Port, r.Protocol, r.Address, integer(r.Pid), r.Owned, text(r.JobId)}
+	return []any{r.Port, r.Protocol, r.Address, integer(r.Pid), text(r.Incarnation), integer(r.Owned), text(r.JobId), r.CapturedAt}
 }
 func (r ListeningPortsRow) isUntrusted() bool { return false }
 
 // MessagePartsRow is one row of message_parts.
 type MessagePartsRow struct {
-	MessageId string
-	PartOrd   int64
-	Kind      string
-	Tool      *string
-	HandleId  *string
-	Arguments *string
-	Body      *string
+	MessageId  string
+	PartOrd    int64
+	Kind       string
+	Tool       *string
+	ToolCallId *string
+	HandleId   *string
+	Arguments  *string
+	Body       *string
+	SourceSeq  int64
 	// RowUntrusted marks whether this row carries untrusted content.
 	RowUntrusted bool
 }
 
 func (r MessagePartsRow) values() []any {
-	return []any{r.MessageId, r.PartOrd, r.Kind, text(r.Tool), text(r.HandleId), text(r.Arguments), text(r.Body)}
+	return []any{r.MessageId, r.PartOrd, r.Kind, text(r.Tool), text(r.ToolCallId), text(r.HandleId), text(r.Arguments), text(r.Body), r.SourceSeq}
 }
 func (r MessagePartsRow) isUntrusted() bool { return r.RowUntrusted }
+func (r MessagePartsRow) validate() error {
+	if !slices.Contains([]string{"text", "tool_result", "handle", "content", "tool_call"}, r.Kind) {
+		return fmt.Errorf("record relation message_parts.kind: unlisted value %q", r.Kind)
+	}
+	return nil
+}
 
 // MessagesRow is one row of messages.
 type MessagesRow struct {
 	MessageId string
 	Ord       int64
-	Role      string
-	Kind      *string
+	Role      api.MessageRole
+	Kind      *api.MessageKind
 	WorkerId  *string
 	CreatedAt string
 	SourceSeq int64
@@ -401,9 +499,18 @@ type MessagesRow struct {
 }
 
 func (r MessagesRow) values() []any {
-	return []any{r.MessageId, r.Ord, r.Role, text(r.Kind), text(r.WorkerId), r.CreatedAt, r.SourceSeq, r.Body}
+	return []any{r.MessageId, r.Ord, string(r.Role), text(r.Kind), text(r.WorkerId), r.CreatedAt, r.SourceSeq, r.Body}
 }
 func (r MessagesRow) isUntrusted() bool { return r.RowUntrusted }
+func (r MessagesRow) validate() error {
+	if !slices.Contains([]string{"user", "assistant", "tool", "system"}, string(r.Role)) {
+		return fmt.Errorf("record relation messages.role: unlisted value %q", string(r.Role))
+	}
+	if r.Kind != nil && !slices.Contains([]string{"workflow_boundary", "progress_complete", "progress_update", "workflow_feedback", "workflow_explain", "draft", "index_warming", "superseded", "blueprint", "agent_note", "completion_report", "iteration_cap_closeout", "host_kick", "coordinator_guidance", "host_nudge", "standing_watch_prompt", "host_loop_wake", "host_secret_redaction_notice", "user_continuation", "worker_assignment", "worker_decision_answer", "person_decision", "closeout_blocked", "prompt_not_restored"}, string(*r.Kind)) {
+		return fmt.Errorf("record relation messages.kind: unlisted value %q", string(*r.Kind))
+	}
+	return nil
+}
 
 // NetworkRow is one row of network.
 type NetworkRow struct {
@@ -436,12 +543,15 @@ type ObservationLinesRow struct {
 	HandleId  string
 	SessionId string
 	LineNo    int64
+	Stream    *string
 	Text      string
 	// RowUntrusted marks whether this row carries untrusted content.
 	RowUntrusted bool
 }
 
-func (r ObservationLinesRow) values() []any     { return []any{r.HandleId, r.SessionId, r.LineNo, r.Text} }
+func (r ObservationLinesRow) values() []any {
+	return []any{r.HandleId, r.SessionId, r.LineNo, text(r.Stream), r.Text}
+}
 func (r ObservationLinesRow) isUntrusted() bool { return r.RowUntrusted }
 
 // ObservationsRow is one row of observations.
@@ -454,8 +564,8 @@ type ObservationsRow struct {
 	LegId         *string
 	RunId         *string
 	Tool          string
-	Operation     *string
 	Kind          string
+	Shape         *string
 	RootId        *string
 	Path          *string
 	Line          *int64
@@ -468,7 +578,6 @@ type ObservationsRow struct {
 	Trust         *string
 	Verified      int64
 	Resolution    string
-	IsCurrent     *int64
 	LineCount     int64
 	Complete      int64
 	Snippet       *string
@@ -476,7 +585,7 @@ type ObservationsRow struct {
 }
 
 func (r ObservationsRow) values() []any {
-	return []any{r.HandleId, r.SessionId, text(r.MessageId), text(r.WorkerId), text(r.AgentType), text(r.LegId), text(r.RunId), r.Tool, text(r.Operation), r.Kind, text(r.RootId), text(r.Path), integer(r.Line), integer(r.EndLine), text(r.Url), r.Status, integer(r.ExitCode), text(r.RejectionCode), r.Untrusted, text(r.Trust), r.Verified, r.Resolution, integer(r.IsCurrent), r.LineCount, r.Complete, text(r.Snippet), r.CreatedAt}
+	return []any{r.HandleId, r.SessionId, text(r.MessageId), text(r.WorkerId), text(r.AgentType), text(r.LegId), text(r.RunId), r.Tool, r.Kind, text(r.Shape), text(r.RootId), text(r.Path), integer(r.Line), integer(r.EndLine), text(r.Url), r.Status, integer(r.ExitCode), text(r.RejectionCode), r.Untrusted, text(r.Trust), r.Verified, r.Resolution, r.LineCount, r.Complete, text(r.Snippet), r.CreatedAt}
 }
 func (r ObservationsRow) isUntrusted() bool { return r.Untrusted != 0 }
 
@@ -554,19 +663,23 @@ func (r ProcessDetailsRow) isUntrusted() bool { return r.RowUntrusted }
 
 // ProcessesRow is one row of processes.
 type ProcessesRow struct {
-	Pid       int64
-	Ppid      int64
-	Name      string
-	State     string
-	Owned     int64
-	JobId     *string
-	StartedAt *string
+	Pid           int64
+	Incarnation   string
+	Ppid          int64
+	Name          string
+	State         *string
+	Owned         *int64
+	JobId         *string
+	StartedAt     *string
+	CpuMs         *int64
+	ResidentBytes *int64
+	CapturedAt    string
 	// RowUntrusted marks whether this row carries untrusted content.
 	RowUntrusted bool
 }
 
 func (r ProcessesRow) values() []any {
-	return []any{r.Pid, r.Ppid, r.Name, r.State, r.Owned, text(r.JobId), text(r.StartedAt)}
+	return []any{r.Pid, r.Incarnation, r.Ppid, r.Name, text(r.State), integer(r.Owned), text(r.JobId), text(r.StartedAt), integer(r.CpuMs), integer(r.ResidentBytes), r.CapturedAt}
 }
 func (r ProcessesRow) isUntrusted() bool { return r.RowUntrusted }
 
@@ -679,7 +792,7 @@ type ScanComparisonRow struct {
 	RootId         string
 	ChangeKind     string
 	Fingerprint    string
-	Severity       string
+	Severity       api.FindingLevel
 	RuleId         string
 	Path           *string
 	Line           *int64
@@ -691,9 +804,18 @@ type ScanComparisonRow struct {
 }
 
 func (r ScanComparisonRow) values() []any {
-	return []any{r.RootId, r.ChangeKind, r.Fingerprint, r.Severity, r.RuleId, text(r.Path), integer(r.Line), r.BaselineScanId, r.ScopeComplete, r.Withheld, r.IsSubtotal, r.ProofDigest}
+	return []any{r.RootId, r.ChangeKind, r.Fingerprint, string(r.Severity), r.RuleId, text(r.Path), integer(r.Line), r.BaselineScanId, r.ScopeComplete, r.Withheld, r.IsSubtotal, r.ProofDigest}
 }
 func (r ScanComparisonRow) isUntrusted() bool { return false }
+func (r ScanComparisonRow) validate() error {
+	if !slices.Contains([]string{"new", "resolved", "persisted"}, r.ChangeKind) {
+		return fmt.Errorf("record relation scan_comparison.change_kind: unlisted value %q", r.ChangeKind)
+	}
+	if !slices.Contains([]string{"critical", "high", "medium", "low", "info", "unknown"}, string(r.Severity)) {
+		return fmt.Errorf("record relation scan_comparison.severity: unlisted value %q", string(r.Severity))
+	}
+	return nil
+}
 
 // ScanCoverageRow is one row of scan_coverage.
 type ScanCoverageRow struct {
@@ -728,18 +850,24 @@ func (r ScanCurrentAssessmentRow) values() []any {
 	return []any{r.PassId, r.StartedAt, r.RequiredRoots, r.State, r.Complete}
 }
 func (r ScanCurrentAssessmentRow) isUntrusted() bool { return false }
+func (r ScanCurrentAssessmentRow) validate() error {
+	if !slices.Contains([]string{"running", "settled"}, r.State) {
+		return fmt.Errorf("record relation scan_current_assessment.state: unlisted value %q", r.State)
+	}
+	return nil
+}
 
 // ScanFindingsRow is one row of scan_findings.
 type ScanFindingsRow struct {
 	Fingerprint      string
 	ScanId           string
 	Scanner          string
-	Kind             string
+	Kind             api.FindingKind
 	RuleId           string
 	Code             *string
 	AdvisoryId       *string
 	Level            string
-	Severity         string
+	Severity         api.FindingLevel
 	SeverityRank     int64
 	State            string
 	RootId           *string
@@ -760,16 +888,25 @@ type ScanFindingsRow struct {
 }
 
 func (r ScanFindingsRow) values() []any {
-	return []any{r.Fingerprint, r.ScanId, r.Scanner, r.Kind, r.RuleId, text(r.Code), text(r.AdvisoryId), r.Level, r.Severity, r.SeverityRank, r.State, text(r.RootId), text(r.Path), integer(r.Line), integer(r.StartColumn), integer(r.EndLine), integer(r.EndColumn), text(r.ArtifactDigest), text(r.ScanRevision), text(r.Dataflow), r.Summary, text(r.IntroducedAt), text(r.IntroducedScanId), text(r.FixedAt)}
+	return []any{r.Fingerprint, r.ScanId, r.Scanner, string(r.Kind), r.RuleId, text(r.Code), text(r.AdvisoryId), r.Level, string(r.Severity), r.SeverityRank, r.State, text(r.RootId), text(r.Path), integer(r.Line), integer(r.StartColumn), integer(r.EndLine), integer(r.EndColumn), text(r.ArtifactDigest), text(r.ScanRevision), text(r.Dataflow), r.Summary, text(r.IntroducedAt), text(r.IntroducedScanId), text(r.FixedAt)}
 }
 func (r ScanFindingsRow) isUntrusted() bool { return r.RowUntrusted }
+func (r ScanFindingsRow) validate() error {
+	if !slices.Contains([]string{"sast", "secret", "sca", "container", "iac", "license", "custom"}, string(r.Kind)) {
+		return fmt.Errorf("record relation scan_findings.kind: unlisted value %q", string(r.Kind))
+	}
+	if !slices.Contains([]string{"critical", "high", "medium", "low", "info", "unknown"}, string(r.Severity)) {
+		return fmt.Errorf("record relation scan_findings.severity: unlisted value %q", string(r.Severity))
+	}
+	return nil
+}
 
 // ScanGroupsRow is one row of scan_groups.
 type ScanGroupsRow struct {
 	GroupId           string
 	ScanId            string
 	RuleId            string
-	Kind              *string
+	Kind              *api.FindingKind
 	Scanner           *string
 	Level             *string
 	Message           *string
@@ -786,6 +923,12 @@ func (r ScanGroupsRow) values() []any {
 	return []any{r.GroupId, r.ScanId, r.RuleId, text(r.Kind), text(r.Scanner), text(r.Level), text(r.Message), r.State, r.FindingCount, r.LocationCount, text(r.AdvisoryId), text(r.InventoryRevision)}
 }
 func (r ScanGroupsRow) isUntrusted() bool { return r.RowUntrusted }
+func (r ScanGroupsRow) validate() error {
+	if r.Kind != nil && !slices.Contains([]string{"sast", "secret", "sca", "container", "iac", "license", "custom"}, string(*r.Kind)) {
+		return fmt.Errorf("record relation scan_groups.kind: unlisted value %q", string(*r.Kind))
+	}
+	return nil
+}
 
 // ScanLatestAttemptRow is one row of scan_latest_attempt.
 type ScanLatestAttemptRow struct {
@@ -800,6 +943,12 @@ func (r ScanLatestAttemptRow) values() []any {
 	return []any{r.PassId, r.StartedAt, r.RequiredRoots, r.State, r.Complete}
 }
 func (r ScanLatestAttemptRow) isUntrusted() bool { return false }
+func (r ScanLatestAttemptRow) validate() error {
+	if !slices.Contains([]string{"running", "settled"}, r.State) {
+		return fmt.Errorf("record relation scan_latest_attempt.state: unlisted value %q", r.State)
+	}
+	return nil
+}
 
 // ScanPassesRow is one row of scan_passes.
 type ScanPassesRow struct {
@@ -814,6 +963,12 @@ func (r ScanPassesRow) values() []any {
 	return []any{r.PassId, r.StartedAt, r.RequiredRoots, r.State, r.Complete}
 }
 func (r ScanPassesRow) isUntrusted() bool { return false }
+func (r ScanPassesRow) validate() error {
+	if !slices.Contains([]string{"running", "settled"}, r.State) {
+		return fmt.Errorf("record relation scan_passes.state: unlisted value %q", r.State)
+	}
+	return nil
+}
 
 // ScanRunsRow is one row of scan_runs.
 type ScanRunsRow struct {
@@ -822,8 +977,8 @@ type ScanRunsRow struct {
 	Scanner              string
 	RootId               *string
 	CanonicalPath        *string
-	State                string
-	CoverageState        string
+	State                api.CodeScanStatus
+	CoverageState        *api.ScanCoverageStatus
 	FingerprintScheme    string
 	TargetKind           *string
 	TargetPaths          *string
@@ -855,9 +1010,18 @@ type ScanRunsRow struct {
 }
 
 func (r ScanRunsRow) values() []any {
-	return []any{r.ScanId, text(r.PassId), r.Scanner, text(r.RootId), text(r.CanonicalPath), r.State, r.CoverageState, r.FingerprintScheme, text(r.TargetKind), text(r.TargetPaths), text(r.DeletedPaths), text(r.Categories), text(r.ScanScope), text(r.FindingSetId), text(r.ExecutionFingerprint), text(r.SourceCaptureQuality), text(r.SourceAdmissionMode), integer(r.FindingsStored), integer(r.FindingsMerged), text(r.FailureCode), text(r.Error), text(r.HeadSha), text(r.SourceSnapshotId), text(r.ReplacementScanId), text(r.WorkflowRunId), text(r.DelegationId), text(r.SessionId), text(r.Trigger), text(r.DetailPrunedAt), text(r.LongRunningAt), text(r.CreatedAt), text(r.StartedAt), text(r.CompletedAt)}
+	return []any{r.ScanId, text(r.PassId), r.Scanner, text(r.RootId), text(r.CanonicalPath), string(r.State), text(r.CoverageState), r.FingerprintScheme, text(r.TargetKind), text(r.TargetPaths), text(r.DeletedPaths), text(r.Categories), text(r.ScanScope), text(r.FindingSetId), text(r.ExecutionFingerprint), text(r.SourceCaptureQuality), text(r.SourceAdmissionMode), integer(r.FindingsStored), integer(r.FindingsMerged), text(r.FailureCode), text(r.Error), text(r.HeadSha), text(r.SourceSnapshotId), text(r.ReplacementScanId), text(r.WorkflowRunId), text(r.DelegationId), text(r.SessionId), text(r.Trigger), text(r.DetailPrunedAt), text(r.LongRunningAt), text(r.CreatedAt), text(r.StartedAt), text(r.CompletedAt)}
 }
 func (r ScanRunsRow) isUntrusted() bool { return r.RowUntrusted }
+func (r ScanRunsRow) validate() error {
+	if !slices.Contains([]string{"pending", "running", "complete", "failed", "timed_out", "canceled", "superseded"}, string(r.State)) {
+		return fmt.Errorf("record relation scan_runs.state: unlisted value %q", string(r.State))
+	}
+	if r.CoverageState != nil && !slices.Contains([]string{"complete", "bounded", "partial", "unavailable"}, string(*r.CoverageState)) {
+		return fmt.Errorf("record relation scan_runs.coverage_state: unlisted value %q", string(*r.CoverageState))
+	}
+	return nil
+}
 
 // ScanStatusRow is one row of scan_status.
 type ScanStatusRow struct {
@@ -867,20 +1031,29 @@ type ScanStatusRow struct {
 	Complete          int64
 	CurrentAssessment int64
 	LatestAttempt     int64
-	Severity          string
+	Severity          api.FindingLevel
 	OpenCount         *int64
 }
 
 func (r ScanStatusRow) values() []any {
-	return []any{r.PassId, r.StartedAt, r.State, r.Complete, r.CurrentAssessment, r.LatestAttempt, r.Severity, integer(r.OpenCount)}
+	return []any{r.PassId, r.StartedAt, r.State, r.Complete, r.CurrentAssessment, r.LatestAttempt, string(r.Severity), integer(r.OpenCount)}
 }
 func (r ScanStatusRow) isUntrusted() bool { return false }
+func (r ScanStatusRow) validate() error {
+	if !slices.Contains([]string{"running", "settled"}, r.State) {
+		return fmt.Errorf("record relation scan_status.state: unlisted value %q", r.State)
+	}
+	if !slices.Contains([]string{"critical", "high", "medium", "low", "info", "unknown"}, string(r.Severity)) {
+		return fmt.Errorf("record relation scan_status.severity: unlisted value %q", string(r.Severity))
+	}
+	return nil
+}
 
 // ScanTotalsRow is one row of scan_totals.
 type ScanTotalsRow struct {
 	RootId        string
-	Severity      *string
-	State         *string
+	Severity      *api.FindingLevel
+	State         *api.CodeScanStatus
 	FindingCount  int64
 	Scanner       *string
 	PassPhase     *string
@@ -894,13 +1067,22 @@ func (r ScanTotalsRow) values() []any {
 	return []any{r.RootId, text(r.Severity), text(r.State), r.FindingCount, text(r.Scanner), text(r.PassPhase), r.ScopeComplete, r.Withheld, r.IsSubtotal, r.ProofDigest}
 }
 func (r ScanTotalsRow) isUntrusted() bool { return false }
+func (r ScanTotalsRow) validate() error {
+	if r.Severity != nil && !slices.Contains([]string{"critical", "high", "medium", "low", "info", "unknown"}, string(*r.Severity)) {
+		return fmt.Errorf("record relation scan_totals.severity: unlisted value %q", string(*r.Severity))
+	}
+	if r.State != nil && !slices.Contains([]string{"pending", "running", "complete", "failed", "timed_out", "canceled", "superseded"}, string(*r.State)) {
+		return fmt.Errorf("record relation scan_totals.state: unlisted value %q", string(*r.State))
+	}
+	return nil
+}
 
 // ScanTotalsForPassRow is one row of scan_totals_for_pass.
 type ScanTotalsForPassRow struct {
 	RootId        string
 	ScanId        string
-	Severity      *string
-	State         *string
+	Severity      *api.FindingLevel
+	State         *api.CodeScanStatus
 	FindingCount  int64
 	Scanner       *string
 	PassPhase     *string
@@ -914,6 +1096,15 @@ func (r ScanTotalsForPassRow) values() []any {
 	return []any{r.RootId, r.ScanId, text(r.Severity), text(r.State), r.FindingCount, text(r.Scanner), text(r.PassPhase), r.ScopeComplete, r.Withheld, r.IsSubtotal, r.ProofDigest}
 }
 func (r ScanTotalsForPassRow) isUntrusted() bool { return false }
+func (r ScanTotalsForPassRow) validate() error {
+	if r.Severity != nil && !slices.Contains([]string{"critical", "high", "medium", "low", "info", "unknown"}, string(*r.Severity)) {
+		return fmt.Errorf("record relation scan_totals_for_pass.severity: unlisted value %q", string(*r.Severity))
+	}
+	if r.State != nil && !slices.Contains([]string{"pending", "running", "complete", "failed", "timed_out", "canceled", "superseded"}, string(*r.State)) {
+		return fmt.Errorf("record relation scan_totals_for_pass.state: unlisted value %q", string(*r.State))
+	}
+	return nil
+}
 
 // SecretsRow is one row of secrets.
 type SecretsRow struct {
@@ -921,7 +1112,7 @@ type SecretsRow struct {
 	Name            string
 	Variable        *string
 	Purpose         *string
-	Scope           string
+	Scope           api.ManagedSecretScope
 	ChatTitle       *string
 	ChatDeleted     int64
 	Origin          string
@@ -942,9 +1133,21 @@ type SecretsRow struct {
 }
 
 func (r SecretsRow) values() []any {
-	return []any{r.Reference, r.Name, text(r.Variable), text(r.Purpose), r.Scope, text(r.ChatTitle), r.ChatDeleted, r.Origin, text(r.Custody), text(r.Format), integer(r.EntropyBits), r.State, r.Version, r.CreatedAt, text(r.AgentUseEndsAt), text(r.ValueReplacedAt), text(r.LastUsedAt), r.UseCount, text(r.LastRevealedAt), r.RevealCount}
+	return []any{r.Reference, r.Name, text(r.Variable), text(r.Purpose), string(r.Scope), text(r.ChatTitle), r.ChatDeleted, r.Origin, text(r.Custody), text(r.Format), integer(r.EntropyBits), r.State, r.Version, r.CreatedAt, text(r.AgentUseEndsAt), text(r.ValueReplacedAt), text(r.LastUsedAt), r.UseCount, text(r.LastRevealedAt), r.RevealCount}
 }
 func (r SecretsRow) isUntrusted() bool { return r.RowUntrusted }
+func (r SecretsRow) validate() error {
+	if !slices.Contains([]string{"chat", "project"}, string(r.Scope)) {
+		return fmt.Errorf("record relation secrets.scope: unlisted value %q", string(r.Scope))
+	}
+	if !slices.Contains([]string{"generated", "ask_user_response", "detected", "file_marked", "composer_marked", "settings_entered", "cookie_jar", "token_jar"}, r.Origin) {
+		return fmt.Errorf("record relation secrets.origin: unlisted value %q", r.Origin)
+	}
+	if r.Format != nil && !slices.Contains([]string{"base64url", "hex", "alphanumeric"}, *r.Format) {
+		return fmt.Errorf("record relation secrets.format: unlisted value %q", *r.Format)
+	}
+	return nil
+}
 
 // SharedFindingsRow is one row of shared_findings.
 type SharedFindingsRow struct {
@@ -971,7 +1174,7 @@ type SourceChangesRow struct {
 	RootId            *string
 	Path              string
 	Actor             string
-	EffectKind        string
+	EffectKind        api.SourceChangeOp
 	ChangeClass       string
 	Detail            *string
 	Turn              *int64
@@ -993,9 +1196,15 @@ type SourceChangesRow struct {
 }
 
 func (r SourceChangesRow) values() []any {
-	return []any{r.Seq, r.Epoch, text(r.RootId), r.Path, r.Actor, r.EffectKind, r.ChangeClass, text(r.Detail), integer(r.Turn), text(r.Tool), text(r.Cause), text(r.FromPath), text(r.GitKind), text(r.GitFromRef), text(r.GitToRef), text(r.GitFromCommit), text(r.GitToCommit), text(r.GitDetail), text(r.VersionId), text(r.ParentVersionId), text(r.VersionPath), text(r.ParentVersionPath), text(r.WorkerId), r.Timestamp}
+	return []any{r.Seq, r.Epoch, text(r.RootId), r.Path, r.Actor, string(r.EffectKind), r.ChangeClass, text(r.Detail), integer(r.Turn), text(r.Tool), text(r.Cause), text(r.FromPath), text(r.GitKind), text(r.GitFromRef), text(r.GitToRef), text(r.GitFromCommit), text(r.GitToCommit), text(r.GitDetail), text(r.VersionId), text(r.ParentVersionId), text(r.VersionPath), text(r.ParentVersionPath), text(r.WorkerId), r.Timestamp}
 }
 func (r SourceChangesRow) isUntrusted() bool { return false }
+func (r SourceChangesRow) validate() error {
+	if !slices.Contains([]string{"write", "create", "rename", "delete"}, string(r.EffectKind)) {
+		return fmt.Errorf("record relation source_changes.effect_kind: unlisted value %q", string(r.EffectKind))
+	}
+	return nil
+}
 
 // SourceDiffRow is one row of source_diff.
 type SourceDiffRow struct {
@@ -1020,7 +1229,7 @@ type SourceFilesRow struct {
 	CurrentVersionId  *string
 	HeadVersionId     *string
 	BaselineVersionId *string
-	TipState          *string
+	TipState          *api.SourceVersionState
 	TipSha25612       *string
 	HeadPath          *string
 	BaselinePath      *string
@@ -1034,6 +1243,12 @@ func (r SourceFilesRow) values() []any {
 	return []any{r.RootId, r.Path, text(r.Branch), text(r.CurrentVersionId), text(r.HeadVersionId), text(r.BaselineVersionId), text(r.TipState), text(r.TipSha25612), text(r.HeadPath), text(r.BaselinePath), text(r.LastActor), r.ChangeCount, r.Unrecorded, r.Settled}
 }
 func (r SourceFilesRow) isUntrusted() bool { return false }
+func (r SourceFilesRow) validate() error {
+	if r.TipState != nil && !slices.Contains([]string{"content", "directory", "link", "absent", "unresolved"}, string(*r.TipState)) {
+		return fmt.Errorf("record relation source_files.tip_state: unlisted value %q", string(*r.TipState))
+	}
+	return nil
+}
 
 // SourceLinesRow is one row of source_lines.
 type SourceLinesRow struct {
@@ -1055,14 +1270,14 @@ func (r SourceLinesRow) isUntrusted() bool { return false }
 // SystemInfoRow is one row of system_info.
 type SystemInfoRow struct {
 	Os          string
-	Arch        string
-	OsVersion   string
-	CpuCount    int64
-	MemoryBytes int64
+	Arch        *string
+	OsVersion   *string
+	CpuCount    *int64
+	MemoryBytes *int64
 }
 
 func (r SystemInfoRow) values() []any {
-	return []any{r.Os, r.Arch, r.OsVersion, r.CpuCount, r.MemoryBytes}
+	return []any{r.Os, text(r.Arch), text(r.OsVersion), integer(r.CpuCount), integer(r.MemoryBytes)}
 }
 func (r SystemInfoRow) isUntrusted() bool { return false }
 
@@ -1078,12 +1293,18 @@ type WorkerPathsRow struct {
 
 func (r WorkerPathsRow) values() []any     { return []any{r.TaskId, text(r.RootId), r.Path, r.Kind} }
 func (r WorkerPathsRow) isUntrusted() bool { return r.RowUntrusted }
+func (r WorkerPathsRow) validate() error {
+	if !slices.Contains([]string{"scope", "file", "read", "touched", "reported"}, r.Kind) {
+		return fmt.Errorf("record relation worker_paths.kind: unlisted value %q", r.Kind)
+	}
+	return nil
+}
 
 // WorkerReportsRow is one row of worker_reports.
 type WorkerReportsRow struct {
 	TaskId              string
 	LegStatus           string
-	DeclaredLegStatus   *string
+	DeclaredLegStatus   *api.CompletionLegStatus
 	ReportEvaluated     int64
 	HintCode            *string
 	Brief               *string
@@ -1114,6 +1335,12 @@ func (r WorkerReportsRow) values() []any {
 	return []any{r.TaskId, r.LegStatus, text(r.DeclaredLegStatus), r.ReportEvaluated, text(r.HintCode), text(r.Brief), text(r.SuggestedNextTask), text(r.ObjectivesMet), text(r.RemainingRisk), text(r.Findings), text(r.FindingDispositions), text(r.CoverageGaps), text(r.CoverageReview), text(r.CitedUrls), text(r.CitedResults), text(r.EvidenceObligations), text(r.Verification), text(r.Grounding), text(r.PolicyFeedback), integer(r.WorkspaceDirty), text(r.MutationTools), text(r.SurveyTools), integer(r.ReceiptCount), text(r.Failure), text(r.Error)}
 }
 func (r WorkerReportsRow) isUntrusted() bool { return r.RowUntrusted }
+func (r WorkerReportsRow) validate() error {
+	if r.DeclaredLegStatus != nil && !slices.Contains([]string{"complete", "partial", "blocked"}, string(*r.DeclaredLegStatus)) {
+		return fmt.Errorf("record relation worker_reports.declared_leg_status: unlisted value %q", string(*r.DeclaredLegStatus))
+	}
+	return nil
+}
 
 // WorkerRoundsRow is one row of worker_rounds.
 type WorkerRoundsRow struct {
@@ -1121,7 +1348,7 @@ type WorkerRoundsRow struct {
 	Round        *int64
 	Seq          *int64
 	AgentType    *string
-	ScopeMode    *string
+	ScopeMode    *api.TaskScopeMode
 	FromActor    *string
 	Text         *string
 	Settled      *int64
@@ -1129,7 +1356,6 @@ type WorkerRoundsRow struct {
 	OverlayId    *string
 	NeedsReply   int64
 	ReplyTo      *string
-	ReplyState   *string
 	ResultHandle *string
 	CreatedAt    string
 	// RowUntrusted marks whether this row carries untrusted content.
@@ -1137,9 +1363,15 @@ type WorkerRoundsRow struct {
 }
 
 func (r WorkerRoundsRow) values() []any {
-	return []any{r.WorkerId, integer(r.Round), integer(r.Seq), text(r.AgentType), text(r.ScopeMode), text(r.FromActor), text(r.Text), integer(r.Settled), integer(r.Changed), text(r.OverlayId), r.NeedsReply, text(r.ReplyTo), text(r.ReplyState), text(r.ResultHandle), r.CreatedAt}
+	return []any{r.WorkerId, integer(r.Round), integer(r.Seq), text(r.AgentType), text(r.ScopeMode), text(r.FromActor), text(r.Text), integer(r.Settled), integer(r.Changed), text(r.OverlayId), r.NeedsReply, text(r.ReplyTo), text(r.ResultHandle), r.CreatedAt}
 }
 func (r WorkerRoundsRow) isUntrusted() bool { return r.RowUntrusted }
+func (r WorkerRoundsRow) validate() error {
+	if r.ScopeMode != nil && !slices.Contains([]string{"read", "write"}, string(*r.ScopeMode)) {
+		return fmt.Errorf("record relation worker_rounds.scope_mode: unlisted value %q", string(*r.ScopeMode))
+	}
+	return nil
+}
 
 // WorkersRow is one row of workers.
 type WorkersRow struct {
@@ -1147,9 +1379,9 @@ type WorkersRow struct {
 	Name           string
 	AgentType      *string
 	Role           string
-	State          string
+	State          api.WorkerState
 	Reason         *string
-	WorkspaceState *string
+	WorkspaceState *api.WorkerRosterWorkspaceState
 	About          *string
 	ParkedReason   *string
 	ParkedUntil    *string
@@ -1166,9 +1398,18 @@ type WorkersRow struct {
 }
 
 func (r WorkersRow) values() []any {
-	return []any{r.WorkerId, r.Name, text(r.AgentType), r.Role, r.State, text(r.Reason), text(r.WorkspaceState), text(r.About), text(r.ParkedReason), text(r.ParkedUntil), text(r.LatestTaskId), text(r.ChildSessionId), text(r.BlueprintPath), r.UnreadMessages, integer(r.AttentionRank), text(r.StartedAt), text(r.UpdatedAt), text(r.EndedAt)}
+	return []any{r.WorkerId, r.Name, text(r.AgentType), r.Role, string(r.State), text(r.Reason), text(r.WorkspaceState), text(r.About), text(r.ParkedReason), text(r.ParkedUntil), text(r.LatestTaskId), text(r.ChildSessionId), text(r.BlueprintPath), r.UnreadMessages, integer(r.AttentionRank), text(r.StartedAt), text(r.UpdatedAt), text(r.EndedAt)}
 }
 func (r WorkersRow) isUntrusted() bool { return r.RowUntrusted }
+func (r WorkersRow) validate() error {
+	if !slices.Contains([]string{"planned", "waiting", "working", "asking", "delivered", "idle", "failed", "recovering", "closed"}, string(r.State)) {
+		return fmt.Errorf("record relation workers.state: unlisted value %q", string(r.State))
+	}
+	if r.WorkspaceState != nil && !slices.Contains([]string{"shared", "retained", "preparing", "refreshed", "reset", "recovering", "unreadable"}, string(*r.WorkspaceState)) {
+		return fmt.Errorf("record relation workers.workspace_state: unlisted value %q", string(*r.WorkspaceState))
+	}
+	return nil
+}
 
 // WorkflowPhasesRow is one row of workflow_phases.
 type WorkflowPhasesRow struct {
@@ -1257,7 +1498,6 @@ type Readers struct {
 	GitStatus             func(context.Context, Request) ([]GitStatusRow, []Incomplete, error)
 	GitWorktree           func(context.Context, Request) ([]GitWorktreeRow, []Incomplete, error)
 	Grants                func(context.Context, Request) ([]GrantsRow, []Incomplete, error)
-	HeldCalls             func(context.Context, Request) ([]HeldCallsRow, []Incomplete, error)
 	HostResources         func(context.Context, Request) ([]HostResourcesRow, []Incomplete, error)
 	ListeningPorts        func(context.Context, Request) ([]ListeningPortsRow, []Incomplete, error)
 	MessageParts          func(context.Context, Request) ([]MessagePartsRow, []Incomplete, error)
@@ -1329,8 +1569,6 @@ func (r *Readers) reader(name Name) reader {
 		return adapt(GitWorktree, r.GitWorktree)
 	case Grants:
 		return adapt(Grants, r.Grants)
-	case HeldCalls:
-		return adapt(HeldCalls, r.HeldCalls)
 	case HostResources:
 		return adapt(HostResources, r.HostResources)
 	case ListeningPorts:

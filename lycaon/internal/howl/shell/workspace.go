@@ -67,6 +67,7 @@ type session struct {
 	program    bool
 	spent      time.Duration
 	release    func()
+	empty      bool
 }
 
 func privatePath(path string, readonly, create bool) (string, error) {

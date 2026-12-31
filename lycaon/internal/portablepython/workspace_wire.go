@@ -60,9 +60,11 @@ type workspaceReply struct {
 	LastRowID     *int64        `json:"lastrowid,omitempty"`
 	InTransaction *bool         `json:"in_transaction,omitempty"`
 	// Incomplete marks rows that a record source could not fully cover.
-	Incomplete bool     `json:"incomplete,omitempty"`
-	Names      []string `json:"names,omitempty"`
-	Kind       string   `json:"kind,omitempty"`
+	Incomplete bool `json:"incomplete,omitempty"`
+	// IncompleteReasons names why, when a record reader said so.
+	IncompleteReasons []string `json:"incomplete_reasons,omitempty"`
+	Names             []string `json:"names,omitempty"`
+	Kind              string   `json:"kind,omitempty"`
 }
 
 // Read exact keys once. The default struct decoder folds case and silently

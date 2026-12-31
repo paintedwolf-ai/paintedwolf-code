@@ -406,6 +406,7 @@ var (
 	RecallQueryInvalid                          = Code{"RECALL_QUERY_INVALID", api.ToolResultUiVisibilityBenign}
 	RecallScopeNotPermitted                     = Code{"RECALL_SCOPE_NOT_PERMITTED", api.ToolResultUiVisibilityBenign}
 	RecallUnavailable                           = Code{"RECALL_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
+	RecordsValueUnknown                         = Code{"RECORDS_VALUE_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	RemotePackageExecutionCapabilityDenied      = Code{"REMOTE_PACKAGE_EXECUTION_CAPABILITY_DENIED", api.ToolResultUiVisibilityBenign}
 	RemotePackageExecutionDestinationDenied     = Code{"REMOTE_PACKAGE_EXECUTION_DESTINATION_DENIED", api.ToolResultUiVisibilityBenign}
 	RemotePackageExecutionRequiresFreshBoundary = Code{"REMOTE_PACKAGE_EXECUTION_REQUIRES_FRESH_BOUNDARY", api.ToolResultUiVisibilityBenign}
@@ -639,6 +640,7 @@ var (
 	VerifyCommandUndeclared                     = Code{"VERIFY_COMMAND_UNDECLARED", api.ToolResultUiVisibilityBenign}
 	VerifyDeclaredCommandOverride               = Code{"VERIFY_DECLARED_COMMAND_OVERRIDE", api.ToolResultUiVisibilityBenign}
 	VerifyUnverifiable                          = Code{"VERIFY_UNVERIFIABLE", api.ToolResultUiVisibilityBenign}
+	VersionFileNotRetained                      = Code{"VERSION_FILE_NOT_RETAINED", api.ToolResultUiVisibilityBenign}
 	VetPostureDelegationForbidden               = Code{"VET_POSTURE_DELEGATION_FORBIDDEN", api.ToolResultUiVisibilityNormal}
 	VideoBytesExceeded                          = Code{"VIDEO_BYTES_EXCEEDED", api.ToolResultUiVisibilityBenign}
 	VideoFormatUnsupported                      = Code{"VIDEO_FORMAT_UNSUPPORTED", api.ToolResultUiVisibilityBenign}

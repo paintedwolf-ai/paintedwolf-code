@@ -57,6 +57,9 @@ func (l *toolBatch) enrichToolRow(
 	view toolPresentation,
 	st *promptLoopTurnState,
 ) error {
+	if transient != nil && *transient != nil {
+		view.mcp = nil
+	}
 	limit := deliveryLimit(turnResultLimits(st), toolName)
 	check := view.deliveryCheck(limit, stored, transient, st)
 	err := l.tagToolHandleOnCommit(ctx, sessionID, sess, toolName, toolArgsForEnrich(*stored, args), stored, handleEligible, view, check)
@@ -256,7 +259,7 @@ func (l *toolBatch) tagToolHandleOnCommit(ctx context.Context, sessionID string,
 			artifactID = msg.ToolResult.Visual.ID
 		}
 		var err error
-		handle, patchedContent, err = l.Tools.Deps.CommitEvidenceToolResult(ctx, sessionID, sess, toolName, args, content, artifactID, check)
+		handle, patchedContent, err = l.Tools.Deps.CommitEvidenceToolResult(ctx, sessionID, sess, toolName, args, evidence.ToolOutput{Body: content, MCP: view.mcp}, artifactID, check)
 		if err != nil {
 			return fmt.Errorf("record %s evidence: %w", toolName, err)
 		}

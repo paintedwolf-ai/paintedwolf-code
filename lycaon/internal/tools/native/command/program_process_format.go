@@ -1,11 +1,13 @@
 package command
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/hostprocess"
 )
 
@@ -41,8 +43,10 @@ func parsePsColumns(spec string) ([]psColumn, error) {
 
 // A dash denotes a fact the snapshot did not observe. Native jobs have no OS
 // process statistics, and a PID alone never establishes session ownership.
-func writePsCustomFormat(out *strings.Builder, cols []psColumn, visible []hostprocess.VisibleProcess, statuses []jobStatus, ownedByPID map[int]jobStatus, jobs *SessionJobs) {
-	memoryTotal, now := hostprocess.PhysicalMemoryBytes(), time.Now()
+func writePsCustomFormat(ctx context.Context, out *strings.Builder, cols []psColumn, visible []hostprocess.VisibleProcess, statuses []jobStatus, ownedByPID map[int]jobStatus, jobs *SessionJobs) {
+	// Zero marks memory the host could not read.
+	memoryTotal, _ := hostos.Host{}.PhysicalMemory(ctx)
+	now := time.Now()
 	headers := make([]string, len(cols))
 	showHeader := false
 	for i, col := range cols {

@@ -123,7 +123,8 @@ func (r *Runtime) wireFindingAndProgressTools() error {
 	if err := native.RegisterCompleteLegTool(r.deps.Execution.Host.Registry, r.deps.DecodeCompleteLeg); err != nil {
 		return fmt.Errorf("complete_leg tool: %w", err)
 	}
-	if err := native.RegisterRecallTool(r.deps.Execution.Host.Registry, recall.NewService(r.deps.Storage.Database, r.deps.Storage.Directory)); err != nil {
+	r.Recall = recall.NewService(r.deps.Storage.Database, r.deps.Storage.Directory)
+	if err := native.RegisterRecallTool(r.deps.Execution.Host.Registry, r.Recall); err != nil {
 		return fmt.Errorf("recall tool: %w", err)
 	}
 	return nil

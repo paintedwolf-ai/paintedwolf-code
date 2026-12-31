@@ -523,6 +523,7 @@ type ToolResponse struct {
 	Databases                *DatabaseSettlement                      `json:"databases,omitempty"`
 	Untrusted                bool                                     `json:"untrusted,omitempty"`
 	CopyRefused              *shell.CopyRefusedError                  `json:"-"`
+	UnlistedValues           []shell.UnlistedValue                    `json:"-"`
 	UnresolvedPlaces         []pythonruntime.ReferencePlace           `json:"-"`
 	OutsidePaths             *pythonruntime.OutsidePathSummary        `json:"-"`
 	ExecutionID              string                                   `json:"execution_id"`
@@ -857,6 +858,7 @@ func applyWorkspaceOutcome(resp *ToolResponse, workspace *workspaceDevice) {
 	}
 	resp.Workspace = workspace.session.usage
 	resp.Untrusted = workspace.session.copyState.Untrusted()
+	resp.UnlistedValues = workspace.session.unlisted
 	if ref, refused := workspace.session.copyState.Refused(); refused {
 		resp.CopyRefused = ref
 		resp.CleanCompletion = false

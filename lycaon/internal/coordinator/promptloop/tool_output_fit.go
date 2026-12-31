@@ -197,6 +197,9 @@ func (l *toolBatch) fitMeasuredToolOutput(
 		if projected.reject != nil {
 			return projected
 		}
+		if rawContent != projected.content {
+			run.captures.mcpEvidence = nil
+		}
 		run.content = projected.content
 		run.facts = rawFacts.Merge(projected.facts)
 		run.captures.sourceReads = agentpresence.WithinLimit(run.captures.sourceReads, projected.limit)

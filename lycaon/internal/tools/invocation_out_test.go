@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/agentpresence"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -57,7 +58,7 @@ var invocationOutRules = map[string]mergeRule{
 	"CommandStarted":        wholeProgramFact,
 	"CommandDeliveryReject": wholeProgramFact,
 	"SourceRun":             outerEnvelope,
-	"RetrievedFrom":         outerEnvelope,
+	"Retrieval":             outerEnvelope,
 	"CardFacts":             outerEnvelope,
 }
 
@@ -91,6 +92,7 @@ func filledOut(t *testing.T) *tools.ToolInvocationOut {
 			t.Fatalf("field %s has kind %s; teach filledOut to set it", info.Name, field.Kind())
 		}
 	}
+	out.Retrieval = tools.Retrieval{Source: "fixture", MCP: &evidence.MCPContent{StructuredBytes: 7}}
 	out.SourceContext = &api.SourceContext{Locations: []api.NavigationTarget{sourceTarget("a.go")}}
 	out.ChangedFiles = tools.ChangedFilesState{Paths: []string{"/workspace/a.go"}, Omitted: 1, Incomplete: true}
 	out.SourceDeliveries = []tools.SourceDeliveryTag{{Handle: "delivery-1"}}
@@ -169,12 +171,16 @@ func TestMergeStageFailedPreservesPublishedPythonPlaces(t *testing.T) {
 		},
 		FolderVars: []string{"repo"},
 	}
-	child.Facts = child.Facts.WithPythonReferencePlaces(place).WithPythonOutsidePaths(outside)
+	lost := &guidance.LostVersion{Path: "a.go", VersionPath: "@output/versions/v1/app/a.go"}
+	child.Facts = child.Facts.WithPythonReferencePlaces(place).WithPythonOutsidePaths(outside).WithLostVersion(lost)
 	for _, scope := range []tools.MergeScope{tools.MergeStageOK, tools.MergeStageFailed, tools.MergeProgram} {
 		var parent tools.ToolInvocationOut
 		parent.MergeChild(t.Context(), child, scope)
 		if parent.Facts.PythonOutsidePaths.Empty() || parent.Facts.PythonOutsidePaths.Summary.Attempts != 2 {
 			t.Fatalf("scope %v lost PythonOutsidePaths: %+v", scope, parent.Facts.PythonOutsidePaths)
+		}
+		if !reflect.DeepEqual(parent.Facts.LostVersion, lost) {
+			t.Fatalf("scope %v: lost version = %+v, want %+v", scope, parent.Facts.LostVersion, lost)
 		}
 	}
 	var parent tools.ToolInvocationOut

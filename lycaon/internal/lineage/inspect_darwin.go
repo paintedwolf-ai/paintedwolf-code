@@ -41,6 +41,13 @@ static int pw_pipe_matches(int pid, const uint64_t *wanted, int count, uint64_t 
  return *found != 0;
 }
 
+// pw_descriptors returns the host's refusal to list a process's descriptors.
+static int pw_descriptors(int pid) {
+ struct proc_fdinfo first;
+ errno = 0;
+ return proc_pidinfo(pid, PROC_PIDLISTFDS, 0, &first, sizeof(first)) > 0 ? 0 : errno;
+}
+
 */
 import "C"
 
@@ -50,6 +57,14 @@ import (
 	"syscall"
 	"unsafe"
 )
+
+// openDescriptors reports the host's refusal to list a process's descriptors.
+func openDescriptors(pid int) error {
+	if code := C.pw_descriptors(C.int(pid)); code != 0 {
+		return syscall.Errno(code)
+	}
+	return nil
+}
 
 func pipePeerHandle(read *os.File) (uint64, error) {
 	conn, err := read.SyscallConn()

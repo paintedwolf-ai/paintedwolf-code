@@ -29,6 +29,12 @@ func TestMain(m *testing.M) {
 	if filepath.Base(os.Args[0]) == "gh" && len(os.Args) >= 3 && os.Args[1] == "auth" && os.Args[2] == "status" {
 		os.Exit(runFixtureGHAuthStatus())
 	}
+	if len(os.Args) == 3 && os.Args[1] == listenerFixtureVerb {
+		os.Exit(runListenerFixture(os.Args[2]))
+	}
+	if len(os.Args) == 3 && os.Args[1] == terminateFixtureVerb {
+		os.Exit(runTerminateFixture(os.Args[2]))
+	}
 	testutil.SelectRaceTests(
 		"TestWorkflowBackgroundBuildWaitAndStatusCheck",
 	)

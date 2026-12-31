@@ -2323,6 +2323,11 @@
       "emit": "guard:recall",
       "summary": "The recorded index could not be read."
     },
+    "RECORDS_VALUE_UNKNOWN": {
+      "category": "informational",
+      "emit": "guard:records_value_unknown",
+      "summary": "A query returned no rows because `{{ paintedwolf.database_column }}` in `{{ paintedwolf.database_relation }}` never holds the value it was compared with."
+    },
     "REMOTE_PACKAGE_EXECUTION_CAPABILITY_DENIED": {
       "branch_instruction": "Separate package acquisition from the later local-tool action that needs the extra capability",
       "category": "recoverable",
@@ -3698,6 +3703,12 @@
       "category": "recoverable",
       "emit": "guard:verify",
       "summary": "verify settled as unverifiable. Confinement stopped the check, so the host has no verdict about the work."
+    },
+    "VERSION_FILE_NOT_RETAINED": {
+      "branch_instruction": "List retained versions in source_changes for this path",
+      "category": "informational",
+      "emit": "guard:version_file",
+      "summary": "The program could not open {{ paintedwolf.version_path }} — the source ledger did not retain bytes for that version of {{ paintedwolf.path }}."
     },
     "VET_POSTURE_DELEGATION_FORBIDDEN": {
       "branch_instruction": "Review and report; delegate changes from a build session.",

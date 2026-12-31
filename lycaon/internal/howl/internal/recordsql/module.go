@@ -4,6 +4,7 @@
 package recordsql
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -69,8 +70,27 @@ type Module struct {
 	sessionCoverage        []CoverageRecord
 	failure                error
 	failureAlias           string
+	// filters counts the statement's reads of a relation, and unlisted those
+	// that compared a closed column with a value its declaration does not list.
+	filters  map[tableRead]int
+	unlisted map[columnRead]*UnlistedValue
 	// Calls counts reader calls in the current statement.
 	Calls int
+}
+
+type tableRead struct{ alias, relation string }
+
+type columnRead struct {
+	tableRead
+	column string
+}
+
+// UnlistedValue is a closed column every read of its relation compared with
+// values outside its declared list.
+type UnlistedValue struct {
+	Alias, Relation, Column string
+	Allowed                 []string
+	reads                   int
 }
 
 type relation struct {
@@ -269,6 +289,41 @@ func (m *Module) BeginStatement(ctx context.Context, statement int) {
 	m.Calls = 0
 	m.failure = nil
 	m.failureAlias = ""
+	m.filters, m.unlisted = map[tableRead]int{}, map[columnRead]*UnlistedValue{}
+}
+
+// UnlistedValues returns the closed columns that no read of the current
+// statement could match, in declared order.
+func (m *Module) UnlistedValues() []UnlistedValue {
+	var out []UnlistedValue
+	for key, found := range m.unlisted {
+		if found.reads == m.filters[key.tableRead] {
+			out = append(out, *found)
+		}
+	}
+	slices.SortFunc(out, func(a, b UnlistedValue) int {
+		return cmp.Or(cmp.Compare(a.Alias, b.Alias), cmp.Compare(a.Relation, b.Relation), cmp.Compare(a.Column, b.Column))
+	})
+	return out
+}
+
+// noteFilter compares one read's pushed equalities with the closed columns.
+func (m *Module) noteFilter(alias string, object schema.Object, equal map[string]any) {
+	table := tableRead{alias: strings.ToLower(alias), relation: object.Name}
+	m.filters[table]++
+	for _, column := range object.Columns {
+		value, compared := equal[column.Name].(string)
+		if !compared || len(column.Allowed) == 0 || slices.Contains(column.Allowed, value) {
+			continue
+		}
+		key := columnRead{tableRead: table, column: column.Name}
+		found := m.unlisted[key]
+		if found == nil {
+			found = &UnlistedValue{Alias: table.alias, Relation: object.Name, Column: column.Name, Allowed: column.Allowed}
+			m.unlisted[key] = found
+		}
+		found.reads++
+	}
 }
 
 // StatementCoverage returns the typed incompleteness records recorded during
@@ -563,6 +618,7 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 	if err != nil {
 		return err
 	}
+	req.Columns = t.m.readCols[t.rel.object.Name]
 	// Table-valued arguments are text; optional (non-required) arguments also
 	// accept NULL (for example scan_comparison(new_scan_id, NULL) to select the
 	// default baseline). Any other value is a malformed argument.
@@ -592,6 +648,7 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 		if denyErr := reach.CheckWidening(t.rel.catalog.Name, scopeVal); denyErr != nil {
 			return denyErr
 		}
+
 	}
 	if idxNum == 1 {
 		pinned := map[int]bool{}
@@ -630,15 +687,24 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 			}
 		}
 		if reach := t.m.reach[t.alias]; reach != nil {
-			var filterCov []recordrelations.CoverageEntry
-			rows, filterCov = reach.FilterReadRows(t.rel.catalog.Name, rows, scopeVal)
-			t.m.recordCoverage(t.alias, filterCov)
+			// A reader leaves out what its caller may not see and says so. A row
+			// that still has to be dropped here makes the answer incomplete, except
+			// when a worker-narrowed relation is read without an exact id. How many
+			// rows were dropped is not for the caller to know.
+			var withheld bool
+			rows, withheld = reach.FilterReadRows(t.rel.catalog.Name, rows, req, scopeVal)
+			if withheld && t.rel.catalog.Completeness.Allows(recordrelations.ReasonWithheld) {
+				t.m.recordCoverage(t.alias, []recordrelations.CoverageEntry{{
+					Relation: t.rel.catalog.Name, Reason: recordrelations.ReasonWithheld, Subject: string(t.rel.catalog.Name), Count: 1,
+				}})
+			}
 		}
 		if err := t.m.hold(ctx, t.alias, rows); err != nil {
 			return err
 		}
 		t.m.reads[key] = rows
 	}
+	t.m.noteFilter(t.alias, t.rel.object, req.Equal)
 	c.rows, c.offset = rows, 0
 	c.untrustedEligible = t.hasUntrustedRead()
 	c.observeRow()

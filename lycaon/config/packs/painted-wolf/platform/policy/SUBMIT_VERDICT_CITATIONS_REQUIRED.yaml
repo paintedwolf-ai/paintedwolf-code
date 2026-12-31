@@ -17,12 +17,6 @@ why: "Terminal adjudication must trace to observed evidence and every owed revie
 fix: 'Use the current call shape: {{ paintedwolf.review_expected_call }}. Evidence-handle objects use handle. Available observed sample: {{ paintedwolf.review_observed_handles }}. {{ paintedwolf.next_steps }}'
 instead: "Add citations from retained review evidence and resubmit; do not invent tokens or repeat completed reviews merely to cite them."
 x-paintedwolf-scenarios:
-  - id: recall_callable
-    vars:
-      can_recall: true
-  - id: recall_not_callable
-    vars:
-      can_recall: false
   - id: missing
     vars:
       review_expected_call: 'submit_verdict(verdict={verdict: CHALLENGED}, cited_evidence=[{"handle":"reviewer:read#1"}], cited_urls=[])'

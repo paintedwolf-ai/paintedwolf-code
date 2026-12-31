@@ -71,8 +71,9 @@ type ContextDeps struct {
 	// worker round ordinals from the coordinator session's current workers.
 	WorkerAffordances func(ctx context.Context, sess *api.Session, history []api.Message) WorkerToolAffordances
 	ProjectRootCount  func(ctx context.Context, sess *api.Session) (int, error)
-	// HostFacts resolves the session facts every request Reader derives from.
-	HostFacts func(ctx context.Context, sess *api.Session) (prompts.HostFacts, error)
+	// HostFacts resolves the session facts every request Reader derives from,
+	// for a reader under profileID.
+	HostFacts func(ctx context.Context, sess *api.Session, profileID string) (prompts.HostFacts, error)
 
 	CompletionCues       *completioncue.Tracker
 	CompletionCueRules   func(context.Context, string) *oar.RuleSet
@@ -136,7 +137,7 @@ type ToolsDeps struct {
 	HeldCalls                   HeldCallRunner
 	HeldCallBudget              time.Duration
 	CommitProgramObservation    func(ctx context.Context, sessionID, tool string, receipt *api.CommandProgramReceipt, content string, check evidence.DeliveryCheck) (string, error)
-	CommitEvidenceToolResult    func(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, content, artifactID string, check evidence.DeliveryCheck) (handle string, patchedContent string, err error)
+	CommitEvidenceToolResult    func(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, output evidence.ToolOutput, artifactID string, check evidence.DeliveryCheck) (handle string, patchedContent string, err error)
 	RecordSourceRunEvidence     func(ctx context.Context, sessionID string, sess *api.Session, toolName string, run tools.SourceRunCapture)
 	// PolicyCode resolves a code carried by identifier against the policy rows
 	// of the session's catalog, including pack and project rows. Required.

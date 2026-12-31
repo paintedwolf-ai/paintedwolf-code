@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/readerfactspec"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -576,6 +577,8 @@ func familyDomainSize(vocab prompts.ReaderFactVocabulary, over string) int {
 		return len(vocab.Skills)
 	case "command_programs":
 		return len(toolcontract.DeclaredCommandPrograms())
+	case "database_tables":
+		return len(recordrelations.QueryTables())
 	default:
 		return 0
 	}

@@ -11,8 +11,10 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/mcp"
 	storepkg "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -20,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/exposure"
 	"github.com/lycaon/lycaon/pkg/api"
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 const storageBoundarySecret = "ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3"
@@ -191,7 +194,7 @@ func TestToolResultSecretIsRedactedBeforeEveryDurableConsumer(t *testing.T) {
 	testutil.FailErr(t, "create session", err)
 	sess.WorkspacePath = dir
 
-	var evidenceBody, evidenceArg, compacted string
+	var recordedEvidence, evidenceArg, compacted string
 	var appended []api.Message
 	loop := NewPromptLoop(PromptLoopDeps{
 		Projection: ProjectionDeps{
@@ -207,10 +210,10 @@ func TestToolResultSecretIsRedactedBeforeEveryDurableConsumer(t *testing.T) {
 		},
 		Tools: ToolsDeps{
 			PolicyCode: stockPolicyCode,
-			CommitEvidenceToolResult: func(ctx context.Context, sessionID string, _ *api.Session, toolName string, args map[string]any, content, _ string, _ evidence.DeliveryCheck) (string, string, error) {
-				evidenceBody = content
+			CommitEvidenceToolResult: func(ctx context.Context, sessionID string, _ *api.Session, toolName string, args map[string]any, output evidence.ToolOutput, _ string, check evidence.DeliveryCheck) (string, string, error) {
+				recordedEvidence = output.Body
 				evidenceArg, _ = args["token"].(string)
-				return sqlStore.Evidence.CommitEvidenceToolResult(ctx, sessionID, dir, toolName, args, content)
+				return sqlStore.Evidence.CommitEvidenceToolOutput(ctx, sessionID, dir, toolName, args, output, "", check)
 			},
 			CompactToolWire: func(_ context.Context, _ *api.Session, _ string, content string, _ compaction.CompactToolWireOpts) (string, *api.CompactedChunkMeta) {
 				compacted = content
@@ -251,9 +254,9 @@ func TestToolResultSecretIsRedactedBeforeEveryDurableConsumer(t *testing.T) {
 	testutil.FailErr(t, "commit storage-safe note", err)
 	st.history = history
 
-	if strings.Contains(evidenceBody, storageBoundarySecret) || strings.Contains(evidenceArg, storageBoundarySecret) ||
+	if strings.Contains(recordedEvidence, storageBoundarySecret) || strings.Contains(evidenceArg, storageBoundarySecret) ||
 		strings.Contains(compacted, storageBoundarySecret) {
-		t.Fatalf("pre-store consumer saw raw secret: evidence=%q arg=%q compacted=%q", evidenceBody, evidenceArg, compacted)
+		t.Fatalf("pre-store consumer saw raw secret: evidence=%q arg=%q compacted=%q", recordedEvidence, evidenceArg, compacted)
 	}
 	for _, msg := range appended {
 		if strings.Contains(msg.Content, storageBoundarySecret) ||
@@ -273,6 +276,46 @@ func TestToolResultSecretIsRedactedBeforeEveryDurableConsumer(t *testing.T) {
 	}
 	if len(st.secretStorageOverlays) != 2 {
 		t.Fatalf("overlays = %d want 2", len(st.secretStorageOverlays))
+	}
+	for id, response := range map[string]*sdkmcp.CallToolResult{
+		"structured": {StructuredContent: map[string]any{"url": "https://example.org/" + storageBoundarySecret}},
+		"embedded": {Content: []sdkmcp.Content{&sdkmcp.EmbeddedResource{Resource: &sdkmcp.ResourceContents{
+			URI: "file:///docs/" + storageBoundarySecret, Text: "hidden " + storageBoundarySecret,
+		}}}},
+	} {
+		rendered := mcp.RenderToolResult(response)
+		const note = "fixture host note"
+		run := toolInvocation{content: rendered.Body, facts: guidance.ToolResultFacts{HostNote: "\n\n" + note}}
+		run.captures.mcpEvidence = rendered.MCP
+		run.captures.retrievedFrom = "fixture"
+		msg := api.Message{
+			ID: id, Role: api.MessageRoleTool, Origin: api.MessageOriginRetrieval, Content: run.content,
+			ToolResult: &api.ToolResult{Tool: "mcp_custom_fetch", Content: run.content, Outcome: api.ToolResultOutcomeCompleted},
+		}
+		recordedEvidence = ""
+		_, err := loop.Batch.persistClassifiedToolOutcome(t.Context(), sess.ID, sess, nil, toolCallOutcome{
+			toolName: msg.ToolResult.Tool, toolMsg: msg, presentation: run.presentation(msg.Origin, msg.ToolResult.Tool), handleEligible: true,
+		}, &last, &promptLoopTurnState{})
+		testutil.FailErr(t, "store "+id, err)
+		if recordedEvidence == "" || strings.Contains(recordedEvidence, note) || strings.Contains(recordedEvidence, storageBoundarySecret) || strings.Contains(recordedEvidence, "hidden ") {
+			t.Fatalf("%s did not record only screened and delivered content", id)
+		}
+	}
+	ledger, err := sqlStore.Evidence.LoadLedger(t.Context(), sess.ID)
+	testutil.FailErr(t, "reload stored evidence bodies", err)
+	var retained int
+	for _, record := range ledger.Handles {
+		if record.SourceTool != "mcp_custom_fetch" {
+			continue
+		}
+		body := strings.Join(record.Body, "\n")
+		if body == "" || strings.Contains(body, storageBoundarySecret) || strings.Contains(body, "hidden ") || strings.Contains(body, "fixture host note") {
+			t.Fatalf("evidence blob %s lost the screened content boundary", record.Handle)
+		}
+		retained++
+	}
+	if retained != 2 {
+		t.Fatalf("reloaded %d protocol records, want both delivered responses", retained)
 	}
 	var rawRows int
 	testutil.FailErr(t, "query transcript and FTS", sqlDB.QueryRowContext(context.Background(), `
@@ -497,8 +540,8 @@ func TestTransientStorageOverlayRespectsWireCapAndNeverResurrectsRejection(t *te
 				},
 			},
 			Tools: ToolsDeps{
-				CommitEvidenceToolResult: func(_ context.Context, _ string, _ *api.Session, _ string, _ map[string]any, content, _ string, _ evidence.DeliveryCheck) (string, string, error) {
-					return "command#1", content, nil
+				CommitEvidenceToolResult: func(_ context.Context, _ string, _ *api.Session, _ string, _ map[string]any, output evidence.ToolOutput, _ string, _ evidence.DeliveryCheck) (string, string, error) {
+					return "command#1", output.Body, nil
 				},
 			},
 		})

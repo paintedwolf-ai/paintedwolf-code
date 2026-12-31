@@ -282,7 +282,6 @@
         "editor_root_detached",
         "source_presentation_effect_changed",
         "source_already_exists",
-        "source_has_unsaved_text",
         "source_cross_root",
         "source_not_empty",
         "source_inventory_pending",
@@ -516,7 +515,6 @@
           "source_write_conflict",
           "editor_revision_conflict",
           "source_already_exists",
-          "source_has_unsaved_text",
           "source_not_empty",
           "source_version_changed",
           "source_history_not_found",
@@ -936,6 +934,14 @@
           "wait"
         ]
       }
+    },
+    "CapabilityGrantState": {
+      "values": [
+        "granted",
+        "requestable",
+        "denied",
+        "unsupported"
+      ]
     },
     "CaptureQuality": {
       "values": [
@@ -1786,6 +1792,14 @@
         "checkstyle"
       ]
     },
+    "GitRefKind": {
+      "values": [
+        "head",
+        "branch",
+        "remote",
+        "tag"
+      ]
+    },
     "GraphEdgeKind": {
       "values": [
         "value",
@@ -1891,6 +1905,13 @@
       "values": [
         "host_lookup_failed",
         "host_invariant_failed"
+      ]
+    },
+    "HostResourceStatus": {
+      "values": [
+        "available",
+        "unavailable",
+        "unknown"
       ]
     },
     "IndexWarmingSkipKind": {
@@ -2381,7 +2402,6 @@
         "host_secret_redaction_notice",
         "user_continuation",
         "worker_assignment",
-        "worker_continuation",
         "worker_decision_answer",
         "person_decision",
         "closeout_blocked",
@@ -2425,6 +2445,15 @@
           "retrieval"
         ]
       }
+    },
+    "MessagePartKind": {
+      "values": [
+        "text",
+        "tool_result",
+        "handle",
+        "content",
+        "tool_call"
+      ]
     },
     "MessageRole": {
       "values": [
@@ -2690,15 +2719,6 @@
         ]
       }
     },
-    "ResultChange": {
-      "values": [
-        "none",
-        "open",
-        "landed",
-        "rejected",
-        "shelved"
-      ]
-    },
     "ReviewedArgumentsRepresentation": {
       "values": [
         "",
@@ -2762,6 +2782,13 @@
           "secret"
         ]
       }
+    },
+    "ScanComparisonChangeKind": {
+      "values": [
+        "new",
+        "resolved",
+        "persisted"
+      ]
     },
     "ScanCoverageStatus": {
       "values": [
@@ -3126,6 +3153,11 @@
           "prepared",
           "file_applied",
           "diverged"
+        ],
+        "holds_retarget": [
+          "prepared",
+          "file_applied",
+          "committed"
         ],
         "in_flight": [
           "prepared",
@@ -3831,10 +3863,6 @@
         "aborted"
       ],
       "groups": {
-        "available": [
-          "merged",
-          "aborted"
-        ],
         "in_flight": [
           "pending",
           "applying",
@@ -3847,8 +3875,22 @@
         "unclaimed": [
           "pending",
           "rebasing"
+        ],
+        "unlanded": [
+          "orphaned",
+          "rejected",
+          "aborted"
         ]
       }
+    },
+    "WorkerPathKind": {
+      "values": [
+        "scope",
+        "file",
+        "read",
+        "touched",
+        "reported"
+      ]
     },
     "WorkerRosterWorkspaceState": {
       "values": [
@@ -3861,14 +3903,17 @@
         "unreadable"
       ]
     },
-    "WorkerRoundNextRefused": {
+    "WorkerState": {
       "values": [
-        "spend_limit",
-        "workflow_stopped",
-        "approval_withdrawn",
-        "results_waiting",
-        "result_unsealed",
-        "write_overlap"
+        "planned",
+        "waiting",
+        "working",
+        "asking",
+        "delivered",
+        "idle",
+        "failed",
+        "recovering",
+        "closed"
       ]
     },
     "WorkerStatus": {
@@ -3942,6 +3987,13 @@
           "failed",
           "canceled",
           "open"
+        ],
+        "reactable": [
+          "complete",
+          "partial",
+          "failed",
+          "open",
+          "needs_decision"
         ],
         "resumable": [
           "held",

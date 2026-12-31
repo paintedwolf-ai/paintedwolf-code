@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"flag"
@@ -12,13 +13,16 @@ import (
 	"go/format"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"gopkg.in/yaml.v3"
 	_ "modernc.org/sqlite"
 )
 
@@ -33,6 +37,7 @@ func run(args []string, stdout io.Writer) error {
 	flags := flag.NewFlagSet("codegen-record-relations", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	outGo := flags.String("out-go", "", "output path for relations.generated.go")
+	vocabDir := flags.String("vocab", filepath.Join("..", "docs", "openapi", "vocab"), "directory of the wire vocabularies")
 	check := flags.Bool("check", false, "exit 1 if output is stale")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -56,7 +61,15 @@ func run(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	body, err := render(relations, tables)
+	types, err := columnTypes(*vocabDir)
+	if err != nil {
+		return err
+	}
+	queryTables, err := schema.QueryTables()
+	if err != nil {
+		return err
+	}
+	body, err := render(relations, tables, types, queryTables)
 	if err != nil {
 		return err
 	}
@@ -87,9 +100,10 @@ func vocabulary() (recordrelations.Vocabulary, error) {
 	if err != nil {
 		return recordrelations.Vocabulary{}, err
 	}
-	v := recordrelations.Vocabulary{Owners: map[string]bool{}, EvidenceKinds: map[string]bool{}}
-	for _, owner := range tools.Owner {
+	v := recordrelations.Vocabulary{Owners: map[string]bool{}, Tools: map[string]bool{}, EvidenceKinds: map[string]bool{}}
+	for tool, owner := range tools.Owner {
 		v.Owners[owner] = true
+		v.Tools[tool] = true
 	}
 	for kind := range binding.KindShapeMap() {
 		v.EvidenceKinds[kind] = true
@@ -175,25 +189,127 @@ func tableColumns(ctx context.Context, db *sql.DB, table, namespace string) ([]r
 	return cols, rows.Err()
 }
 
-func render(relations []recordrelations.Relation, tables map[recordrelations.Name]recordrelations.Table) ([]byte, error) {
+type columnType struct {
+	importPath string
+	goType     string
+	allowed    []string
+}
+
+// cyclePackages lists vocabulary packages that transitively import
+// internal/recordrelations and therefore cannot be imported by it.
+// capabilitygrants -> hitl -> eventoutbox -> events -> actioncard -> toolreach -> recordrelations.
+var cyclePackages = map[string]bool{
+	"lycaon/internal/capabilitygrants": true,
+}
+
+// columnTypes gives every column whose CHECK lists a vocabulary its allowed
+// values and, where a typed Go package can be imported without a cycle, that
+// vocabulary's Go type.
+func columnTypes(vocabDir string) (map[string]map[string]columnType, error) {
+	out := map[string]map[string]columnType{}
+	for relation, columns := range schema.Vocabularies() {
+		out[relation] = map[string]columnType{}
+		for column, name := range columns {
+			raw, err := os.ReadFile(filepath.Join(vocabDir, name+".yaml")) // #nosec G304 -- repository vocabulary
+			if err != nil {
+				return nil, fmt.Errorf("%s.%s: %w", relation, column, err)
+			}
+			var def struct {
+				Package string `yaml:"go_package"`
+				Untyped bool   `yaml:"go_untyped"`
+				Type    string `yaml:"go_type"`
+				Values  []struct {
+					ID string `yaml:"id"`
+				} `yaml:"values"`
+			}
+			if err := yaml.Unmarshal(raw, &def); err != nil {
+				return nil, fmt.Errorf("%s: %w", name, err)
+			}
+			allowed := make([]string, 0, len(def.Values))
+			for _, v := range def.Values {
+				allowed = append(allowed, v.ID)
+			}
+			if def.Untyped || cyclePackages[def.Package] {
+				out[relation][column] = columnType{allowed: allowed}
+				continue
+			}
+			importPath, pkgName := "github.com/lycaon/lycaon/pkg/api", "api"
+			if def.Package != "" {
+				importPath = "github.com/lycaon/" + def.Package
+				pkgName = path.Base(def.Package)
+			}
+			out[relation][column] = columnType{
+				importPath: importPath,
+				goType:     pkgName + "." + cmp.Or(def.Type, name),
+				allowed:    allowed,
+			}
+		}
+	}
+	return out, nil
+}
+
+func render(relations []recordrelations.Relation, tables map[recordrelations.Name]recordrelations.Table, types map[string]map[string]columnType, queryTables []recordrelations.QueryTable) ([]byte, error) {
+	importSet := map[string]bool{}
+	hasRowValidation := false
+	for _, r := range relations {
+		for _, c := range tables[r.Name].Columns {
+			if c.Hidden {
+				continue
+			}
+			if ct := types[string(r.Name)][c.Name]; ct.importPath != "" {
+				importSet[ct.importPath] = true
+			}
+			if len(types[string(r.Name)][c.Name].allowed) > 0 {
+				hasRowValidation = true
+			}
+		}
+	}
+	imports := make([]string, 0, len(importSet))
+	for p := range importSet {
+		imports = append(imports, p)
+	}
+	slices.Sort(imports)
+
 	var b bytes.Buffer
 	b.WriteString("// Code generated by codegen-record-relations. DO NOT EDIT.\n\n")
-	b.WriteString("package recordrelations\n\nimport \"context\"\n\n")
+	b.WriteString("package recordrelations\n\nimport (\n\t\"context\"\n")
+	if hasRowValidation {
+		b.WriteString("\t\"fmt\"\n\t\"slices\"\n")
+	}
+	if len(imports) > 0 {
+		b.WriteByte('\n')
+		for _, p := range imports {
+			fmt.Fprintf(&b, "\t%q\n", p)
+		}
+	}
+	b.WriteString(")\n\n")
 	b.WriteString("// Relation names, one per catalog entry.\nconst (\n")
 	for _, r := range relations {
 		fmt.Fprintf(&b, "\t%s Name = %q\n", ident(string(r.Name)), r.Name)
 	}
-	b.WriteString(")\n\nvar compiled = []Relation{\n")
+	b.WriteString(")\n\nvar queryTables = []QueryTable{\n")
+	for _, t := range queryTables {
+		fmt.Fprintf(&b, "\t{Name: %q, Database: %q},\n", t.Name, t.Database)
+	}
+	b.WriteString("}\n\nvar compiled = []Relation{\n")
 	for _, r := range relations {
-		fmt.Fprintf(&b, "\t{Name: %s, Database: %q, Kind: %q, Owner: %q, ExecutionCapability: %q, Evidence: Evidence{Kind: %q, Identity: %s, Content: %s}, Untrusted: %s, Persistable: %t, Completeness: %q, Requires: %s, Columns: %s, Arguments: %s},\n",
-			ident(string(r.Name)), r.Database, r.Kind, r.Owner, r.ExecutionCapability, r.Evidence.Kind, strs(r.Evidence.Identity), strs(r.Evidence.Content),
-			strs(r.Untrusted), r.Persistable, r.Completeness, requires(r.Requires), strs(r.Columns), strs(r.Arguments))
+		fmt.Fprintf(&b, "\t{Name: %s, Database: %q, Kind: %q, Owner: %q, ExecutionCapability: %q, RequiresTool: %q, WorkerRows: %q, Evidence: Evidence{Kind: %q, Identity: %s, Content: %s}, Untrusted: %s, Persistable: %t, Completeness: %q, Subject: %q, Requires: %s, Disambiguates: %s, Columns: %s, Arguments: %s},\n",
+			ident(string(r.Name)), r.Database, r.Kind, r.Owner, r.ExecutionCapability, r.RequiresTool, r.WorkerRows, r.Evidence.Kind, strs(r.Evidence.Identity), strs(r.Evidence.Content),
+			strs(r.Untrusted), r.Persistable, r.Completeness, r.Subject, requires(r.Requires), requires(r.Disambiguates), strs(r.Columns), strs(r.Arguments))
 	}
 	b.WriteString("}\n")
 	for _, r := range relations {
 		id := ident(string(r.Name))
 		fmt.Fprintf(&b, "\n// %sRow is one row of %s.\ntype %sRow struct {\n", id, r.Name, id)
 		var values []string
+		type colCheck struct {
+			field    string
+			col      string
+			required bool
+			typed    bool
+			allowed  []string
+		}
+		var checks []colCheck
 		hasUntrustedCol := false
 		for _, c := range tables[r.Name].Columns {
 			if c.Hidden {
@@ -207,6 +323,26 @@ func render(relations []recordrelations.Relation, tables map[recordrelations.Nam
 				goType, wrap = "int64", "integer"
 			}
 			field := ident(c.Name)
+			closed := types[string(r.Name)][c.Name]
+			if len(closed.allowed) > 0 {
+				checks = append(checks, colCheck{
+					field:    field,
+					col:      c.Name,
+					required: c.Required,
+					typed:    closed.goType != "",
+					allowed:  closed.allowed,
+				})
+			}
+			if closed.goType != "" {
+				if c.Required {
+					fmt.Fprintf(&b, "\t%s %s\n", field, closed.goType)
+					values = append(values, "string(r."+field+")")
+				} else {
+					fmt.Fprintf(&b, "\t%s *%s\n", field, closed.goType)
+					values = append(values, "text(r."+field+")")
+				}
+				continue
+			}
 			if c.Required {
 				fmt.Fprintf(&b, "\t%s %s\n", field, goType)
 				values = append(values, "r."+field)
@@ -227,6 +363,27 @@ func render(relations []recordrelations.Relation, tables map[recordrelations.Nam
 			fmt.Fprintf(&b, "func (r %sRow) isUntrusted() bool { return r.RowUntrusted }\n", id)
 		default:
 			fmt.Fprintf(&b, "func (r %sRow) isUntrusted() bool { return false }\n", id)
+		}
+		if len(checks) > 0 {
+			fmt.Fprintf(&b, "func (r %sRow) validate() error {\n", id)
+			for _, chk := range checks {
+				if chk.required {
+					val := "r." + chk.field
+					if chk.typed {
+						val = "string(" + val + ")"
+					}
+					fmt.Fprintf(&b, "\tif !slices.Contains(%s, %s) {\n\t\treturn fmt.Errorf(\"record relation %s.%s: unlisted value %%q\", %s)\n\t}\n",
+						strs(chk.allowed), val, r.Name, chk.col, val)
+				} else {
+					val := "*r." + chk.field
+					if chk.typed {
+						val = "string(" + val + ")"
+					}
+					fmt.Fprintf(&b, "\tif r.%s != nil && !slices.Contains(%s, %s) {\n\t\treturn fmt.Errorf(\"record relation %s.%s: unlisted value %%q\", %s)\n\t}\n",
+						chk.field, strs(chk.allowed), val, r.Name, chk.col, val)
+				}
+			}
+			b.WriteString("\treturn nil\n}\n")
 		}
 	}
 	b.WriteString("\n// Readers binds one reader per relation. A reader is called once per\n// statement and returns the rows this actor may see alongside any typed\n// incompleteness gaps.\ntype Readers struct {\n")

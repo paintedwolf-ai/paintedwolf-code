@@ -9,12 +9,20 @@
 # owner         subsystem owner, from the native-tools.yaml owner vocabulary
 # execution_capability
 #               optional producer-starting capability: command_execution | loopback_probe
+# requires_tool a native tool the reader's profile must allow besides the kind
+# worker_rows   which workers can have rows: none, or review_assignment for a worker that
+#               holds one. Every other worker is refused. Omitted when any worker can
 # evidence      kind from guidance/evidence-kinds.yaml with identity and content columns, or kind none
 # untrusted     columns that may carry text the host did not write
 # persistable   rows may be copied into a root database
-# completeness  delivery_only | retained_body | ledger_window | git_history | inventory_revision
+# subject       records database only: the word for what the relation holds in the
+#               prompt's row for the session records, or none when it only qualifies other relations
+# completeness  delivery_only | retained_body | ledger_window | git_history | inventory_revision |
+#               host_snapshot
 # requires      columns a read must pin by equality, each with the relation and
 #               column a host-built example takes a value from (newest by order)
+# disambiguates columns a reader asks for only when the required values name more
+#               than one record; the example pins them too
 # fields        fields of the reader's typed result that are not a same-named
 #               column of the relation their declaring type becomes rows of
 #               (a sibling relation's column does not count), keyed by Go type
@@ -79,6 +87,7 @@ relations:
     untrusted: [body]
     persistable: false
     completeness: retained_body
+    subject: messages
     fields:
       - { field: recall.Result.history, column: message_id }
       - { field: recall.Result.scope_stated, drop: echo }
@@ -111,6 +120,7 @@ relations:
     untrusted: [body]
     persistable: false
     completeness: retained_body
+    subject: messages
     fields:
       - { field: recall.HistoryEntry.handles, column: handle_id }
   observations:
@@ -121,6 +131,7 @@ relations:
     untrusted: [snippet]
     persistable: false
     completeness: delivery_only
+    subject: messages
     fields:
       - { field: recall.Result.hits, column: handle_id }
       - { field: recall.Hit.record_request, drop: related }
@@ -129,7 +140,7 @@ relations:
       - { field: recall.Hit.worker, column: worker_id }
       - { field: recall.Hit.mine, drop: derived }
       - { field: recall.Hit.observed_at, column: created_at }
-      - { field: recall.Hit.currency, column: is_current }
+      - { field: recall.Hit.currency, drop: derived }
       - { field: recall.Hit.body_truncated, column: complete }
       - { field: recall.Result.resolution, column: resolution }
   observation_lines:
@@ -140,23 +151,13 @@ relations:
     untrusted: [text]
     persistable: false
     completeness: retained_body
+    subject: messages
     requires:
       - { column: handle_id, from: { relation: observations, column: handle_id, order: created_at } }
+    disambiguates:
+      - { column: session_id, from: { relation: observations, column: session_id, order: created_at } }
     fields:
       - { field: recall.Hit.body, column: text }
-  held_calls:
-    database: records
-    kind: session
-    owner: held_calls
-    evidence: { kind: none }
-    untrusted: []
-    persistable: false
-    completeness: delivery_only
-    fields:
-      - { field: heldtools.resultPayload.handle, column: held_id }
-      - { field: heldtools.resultPayload.codes, column: rejection_codes }
-      - { field: heldtools.resultPayload.result, column: result_handle }
-
   process_details:
     database: records
     kind: session
@@ -165,6 +166,7 @@ relations:
     untrusted: [command, failure]
     persistable: false
     completeness: ledger_window
+    subject: commands
     fields:
       - { field: command.commandOutput.running, column: ended_at }
       - { field: command.commandOutput.awaiting_approval, drop: related }
@@ -184,6 +186,7 @@ relations:
     untrusted: [text]
     persistable: false
     completeness: retained_body
+    subject: commands
     fields:
       - { field: command.commandOutput.handle, column: task_id }
       - { field: command.commandOutput.cursor, drop: paging }
@@ -200,6 +203,7 @@ relations:
     untrusted: [host, request_method, request_path, dial_error]
     persistable: false
     completeness: retained_body
+    subject: commands
     fields:
       - { field: command.commandOutputResult.network, column: host }
       - { field: confine.EgressHost.Host, column: host }
@@ -221,6 +225,7 @@ relations:
     untrusted: []
     persistable: false
     completeness: retained_body
+    subject: commands
     fields:
       - { field: command.commandOutputResult.settled_processes, column: settled_processes }
       - { field: confine.Report.sandbox_refusals_lost, column: sandbox_refusals_omitted }
@@ -240,10 +245,10 @@ relations:
     untrusted: [target, process, grant]
     persistable: false
     completeness: retained_body
+    subject: commands
     fields:
       - { field: confine.Report.sandbox_refusals, column: target }
       - { field: confine.SandboxRefusal.own_socket_reference_available, drop: derived }
-
   source_files:
     database: root
     kind: root
@@ -350,6 +355,7 @@ relations:
     untrusted: [about, parked_reason]
     persistable: false
     completeness: retained_body
+    subject: workers
     fields:
       - { field: worker.workerHistoryResult.worker, column: name }
       - { field: worker.workerHistoryResult.scope_mode, drop: related }
@@ -366,6 +372,7 @@ relations:
     untrusted: [text]
     persistable: false
     completeness: delivery_only
+    subject: workers
     fields:
       - { field: worker.workerHistoryMessage.from, column: from_actor }
       - { field: worker.workerHistoryRound.operations, drop: unhomed }
@@ -377,6 +384,7 @@ relations:
     untrusted: [brief, suggested_next_task, objectives_met, remaining_risk, findings, finding_dispositions, coverage_gaps, coverage_review, cited_urls, cited_results, evidence_obligations, verification, failure, error]
     persistable: false
     completeness: delivery_only
+    subject: workers
     reader: none
   worker_paths:
     database: records
@@ -386,6 +394,7 @@ relations:
     untrusted: [path]
     persistable: false
     completeness: retained_body
+    subject: workers
     reader: none
   path_reservations:
     database: records
@@ -395,6 +404,7 @@ relations:
     untrusted: [path, leg_label]
     persistable: false
     completeness: retained_body
+    subject: workers
     reader: none
   overlay_paths:
     database: records
@@ -404,6 +414,7 @@ relations:
     untrusted: [worker_id, path]
     persistable: false
     completeness: retained_body
+    subject: workers
     reader: none
   shared_findings:
     database: records
@@ -413,6 +424,7 @@ relations:
     untrusted: [summary, body, ref]
     persistable: false
     completeness: delivery_only
+    subject: workers
     fields:
       - { field: board.readFindingsPageResult.findings, column: finding_id }
       - { field: board.readFindingsPageResult.next_after, drop: paging }
@@ -426,20 +438,24 @@ relations:
     database: records
     kind: review
     owner: board
+    worker_rows: none
     evidence: { kind: none }
     untrusted: [questions]
     persistable: false
     completeness: delivery_only
+    subject: reviews
     fields:
       - { field: review.ReviewSummary.run_id, column: run_id }
   review_assignments:
     database: records
     kind: review
     owner: board
+    worker_rows: none
     evidence: { kind: none }
     untrusted: []
     persistable: false
     completeness: delivery_only
+    subject: reviews
     fields:
       - { field: review.reviewAssignmentsResult.assignments, column: assignment_id }
       - { field: review.reviewAssignmentsResult.next_cursor, drop: paging }
@@ -447,10 +463,12 @@ relations:
     database: records
     kind: review
     owner: board
+    worker_rows: review_assignment
     evidence: { kind: none }
     untrusted: [facts, candidate, subject]
     persistable: false
     completeness: retained_body
+    subject: reviews
     fields:
       - { field: review.reviewSubjectResult.next_cursor, drop: paging }
 
@@ -723,6 +741,7 @@ relations:
     untrusted: []
     persistable: false
     completeness: retained_body
+    subject: scans
     reader: none
 
   host_resources:
@@ -733,6 +752,7 @@ relations:
     untrusted: []
     persistable: false
     completeness: delivery_only
+    subject: host tools
     reader: none
   sandbox_roots:
     database: records
@@ -741,7 +761,8 @@ relations:
     evidence: { kind: none }
     untrusted: []
     persistable: false
-    completeness: delivery_only
+    completeness: host_snapshot
+    subject: permissions
     reader: none
   grants:
     database: records
@@ -751,6 +772,7 @@ relations:
     untrusted: []
     persistable: false
     completeness: delivery_only
+    subject: permissions
     reader: none
   processes:
     database: records
@@ -759,7 +781,8 @@ relations:
     evidence: { kind: none }
     untrusted: [name]
     persistable: false
-    completeness: delivery_only
+    completeness: host_snapshot
+    subject: processes
     reader: none
   listening_ports:
     database: records
@@ -768,7 +791,8 @@ relations:
     evidence: { kind: none }
     untrusted: []
     persistable: false
-    completeness: delivery_only
+    completeness: host_snapshot
+    subject: ports
     reader: none
   system_info:
     database: records
@@ -777,7 +801,8 @@ relations:
     evidence: { kind: none }
     untrusted: []
     persistable: false
-    completeness: delivery_only
+    completeness: host_snapshot
+    subject: system
     reader: none
   command_results:
     database: records
@@ -788,6 +813,7 @@ relations:
     untrusted: [command]
     persistable: false
     completeness: delivery_only
+    subject: commands
     reader: none
   endpoint_readiness:
     database: records
@@ -798,6 +824,7 @@ relations:
     untrusted: [target]
     persistable: false
     completeness: delivery_only
+    subject: ports
     reader: none
   coverage:
     database: records
@@ -807,6 +834,7 @@ relations:
     untrusted: []
     persistable: false
     completeness: delivery_only
+    subject: none
     reader: none
   costs:
     database: records
@@ -816,6 +844,7 @@ relations:
     untrusted: []
     persistable: false
     completeness: delivery_only
+    subject: costs
     reader: none
   cost_pricing:
     database: records
@@ -825,15 +854,18 @@ relations:
     untrusted: []
     persistable: false
     completeness: delivery_only
+    subject: costs
     reader: none
   workflows:
     database: records
     kind: coordination
     owner: workflows
+    worker_rows: none
     evidence: { kind: none }
     untrusted: [summary]
     persistable: false
     completeness: retained_body
+    subject: workflows
     fields:
       - { field: workflow.workflowCatalogSummariesResult.bundled_workflows, column: id }
       - { field: workflow.workflowCatalogSummariesResult.session_workflows, column: id }
@@ -861,6 +893,7 @@ relations:
     untrusted: [pause_reason, failure_message]
     persistable: false
     completeness: delivery_only
+    subject: workflows
     reader: none
   workflow_phases:
     database: records
@@ -870,15 +903,18 @@ relations:
     untrusted: []
     persistable: false
     completeness: delivery_only
+    subject: workflows
     reader: none
   secrets:
     database: records
     kind: sandbox
     owner: secrets
+    requires_tool: secret_generate
     evidence: { kind: secret_lifecycle, identity: [reference], content: [name, state] }
     untrusted: [purpose, chat_title]
     persistable: false
     completeness: delivery_only
+    subject: secret names
     fields:
       - { field: native.secretListResult.items, column: reference }
       - { field: native.secretListResult.count, drop: derived }
