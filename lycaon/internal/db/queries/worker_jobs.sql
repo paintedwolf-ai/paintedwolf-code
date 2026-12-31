@@ -715,6 +715,21 @@ WHERE j.status NOT IN (
 -- name: InsertWorkerPrerequisite :exec
 INSERT INTO worker_prerequisites (worker_job_id, prerequisite_id) VALUES (?, ?);
 
+-- name: ListWorkerDependents :many
+SELECT DISTINCT dependency.worker_job_id FROM worker_prerequisites dependency
+JOIN worker_jobs consumer ON consumer.id = dependency.worker_job_id
+WHERE (consumer.status = 'pending' OR consumer.hold_reason = 'pause')
+  AND (
+    dependency.prerequisite_id = sqlc.arg(prerequisite_id)
+    OR EXISTS (
+      SELECT 1 FROM worker_rounds target
+      JOIN worker_rounds sibling ON sibling.worker_id = target.worker_id
+      WHERE target.job_id = sqlc.arg(prerequisite_id)
+        AND sibling.job_id = dependency.prerequisite_id
+    )
+  )
+ORDER BY dependency.worker_job_id;
+
 -- name: WorkerPrerequisiteStates :many
 SELECT consumer.id AS consumer_id, consumer.parent_session_id,
        CAST(COALESCE(origin.worker_id, '') AS TEXT) AS worker_id, producer.closed_at,
@@ -740,7 +755,6 @@ WHERE dependency.worker_job_id IN (
     UNION ALL
     SELECT id FROM worker_jobs WHERE CAST(sqlc.arg(consumer_id) AS TEXT) = '' AND status = 'pending'
 )
-  AND (CAST(sqlc.arg(producer_id) AS TEXT) = '' OR upstream.id = CAST(sqlc.arg(producer_id) AS TEXT))
 ORDER BY consumer.id, dependency.prerequisite_id;
 
 -- name: ListFailedWorkerFindingNotes :many

@@ -257,7 +257,7 @@ func storedScope(raw sql.NullString) (*api.TaskScope, error) {
 }
 
 func loadWorkerPrerequisites(ctx context.Context, database db.DBTX, task *api.WorkerTask, claiming bool) error {
-	rows, err := db.New(database).WorkerPrerequisiteStates(ctx, db.WorkerPrerequisiteStatesParams{ConsumerID: task.ID})
+	rows, err := db.New(database).WorkerPrerequisiteStates(ctx, task.ID)
 	if err != nil {
 		return err
 	}
@@ -313,17 +313,21 @@ func Prerequisite(row db.WorkerPrerequisiteStatesRow) Dependency {
 	case row.WorkerID != "":
 		if row.ClosedAt.Valid {
 			fact.Reason = "closed"
-		} else if row.LatestRoundUnsettled == 0 && row.LatestChangedState == "shelved" {
+		} else if row.LatestRoundUnsettled == 0 && row.LatestChangedState == "shelved" && satisfiesDependents(upstream) {
 			fact.Reason = "shelved"
 		} else if row.LatestRoundUnsettled == 0 && (row.LatestChangedState == "rejected" || upstream.MergeStatus.IsRefused()) {
 			fact.Reason = "rejected"
 		}
-	case upstream.Status.IsUnsuccessful() || (upstream.Status == api.WorkerStatusComplete && !api.WorkerSummaryStatus(upstream.Result.Status).IsSucceeded()):
+	case upstream.Status.IsUnsuccessful() || (upstream.Status == api.WorkerStatusComplete && !satisfiesDependents(upstream)):
 		fact.Reason = "failed"
 	case fact.State == api.WorkerDependencyStateBlocked:
 		fact.Reason = "rejected"
 	}
 	return fact
+}
+
+func satisfiesDependents(job api.WorkerTask) bool {
+	return job.Status == api.WorkerStatusComplete && api.WorkerSummaryStatus(job.Result.Status).IsSatisfiesDependents()
 }
 
 func loadWorkerRoundWire(ctx context.Context, database db.DBTX, task *api.WorkerTask, claiming bool) (*workerrecords.Round, bool, error) {

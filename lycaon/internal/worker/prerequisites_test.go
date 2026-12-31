@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -428,7 +429,7 @@ func TestRejectedEarlierRoundDoesNotReleaseDependentAfterNoChangeFinalRound(t *t
 	testutil.FailErr(t, "enqueue dependent", err)
 
 	assertDependentState(t, q, queries, depID, false, "blocked", true)
-	blocked, err := queries.WorkerPrerequisiteStates(t.Context(), db.WorkerPrerequisiteStatesParams{})
+	blocked, err := queries.WorkerPrerequisiteStates(t.Context(), "")
 	testutil.FailErr(t, "WorkerPrerequisiteStates", err)
 	gotReason := ""
 	for _, b := range blocked {
@@ -750,7 +751,7 @@ func assertReadinessParityScenario(t *testing.T, sc readinessParityScenario) {
 		t.Fatalf("Dependencies[0].State = %q, want %q", depTask.Dependencies[0].State, wantState)
 	}
 
-	blockedRows, err := queries.WorkerPrerequisiteStates(t.Context(), db.WorkerPrerequisiteStatesParams{})
+	blockedRows, err := queries.WorkerPrerequisiteStates(t.Context(), "")
 	testutil.FailErr(t, "WorkerPrerequisiteStates", err)
 	gotBlock := ""
 	for _, row := range blockedRows {
@@ -910,15 +911,15 @@ func seedProducerWorker(t *testing.T, database *db.Store, sessionID, childSessio
 
 func seedRoundRow(t *testing.T, database *db.Store, workerID string, ordinal int, jobID, now string, settled bool, checkpointID string) {
 	t.Helper()
-	var settledAt any
+	var settledAt, checkpoint any
 	if settled {
-		settledAt = now
+		settledAt, checkpoint = now, checkpointID
 	}
 	_, err := database.ExecContext(t.Context(), `
 		INSERT INTO worker_rounds (
 			worker_id, ordinal, job_id, execution_target, operation_id, created_at, settled_at, checkpoint_id
 		) VALUES (?, ?, ?, 'local', ?, ?, ?, ?)`,
-		workerID, ordinal, jobID, fmt.Sprintf("op-r-%d", ordinal), now, settledAt, checkpointID)
+		workerID, ordinal, jobID, fmt.Sprintf("op-r-%d", ordinal), now, settledAt, checkpoint)
 	testutil.FailErr(t, "insert worker round", err)
 }
 
@@ -971,7 +972,7 @@ func assertDependentState(t *testing.T, q *SQLQueue, queries *db.Queries, depID 
 	if !wantReady && !errors.Is(branchErr, ErrWorkerPrerequisitesPending) {
 		t.Fatalf("ClaimWorkerBranch when held: err=%v, want ErrWorkerPrerequisitesPending", branchErr)
 	}
-	blocked, err := queries.WorkerPrerequisiteStates(t.Context(), db.WorkerPrerequisiteStatesParams{})
+	blocked, err := queries.WorkerPrerequisiteStates(t.Context(), "")
 	testutil.FailErr(t, "WorkerPrerequisiteStates", err)
 	gotBlocked := false
 	for _, b := range blocked {
@@ -1019,7 +1020,9 @@ func TestStoredPrerequisiteProof(t *testing.T) {
 			_, err = q.store.db.ExecContext(ctx, `UPDATE worker_jobs SET scope_json=?, result_json=?, merge_status='pending' WHERE id=?`, tc.scope, tc.result, producer)
 			testutil.FailErr(t, "set producer", err)
 			q.SetEventOutbox(eventoutbox.New(q.store.db, nil))
-			testutil.FailErr(t, "publish observation", q.store.SetMergeStatuses(ctx, []MergeStatusUpdate{{JobID: job.ID, Status: ""}}))
+			testutil.FailErr(t, "publish observation", q.store.inTx(ctx, func(_ *db.Queries, tx *sql.Tx) error {
+				return q.store.emitJobTx(ctx, tx, job.ID)
+			}))
 			var eventState string
 			testutil.FailErr(t, "read published dependency", q.store.db.QueryRowContext(ctx, `SELECT json_extract(data_json,'$.dependencies[0].state') FROM event_outbox WHERE topic='worker' AND facet=?`, job.ID).Scan(&eventState))
 			want := api.WorkerDependencyStateUnreadable
@@ -1042,7 +1045,7 @@ func TestStoredPrerequisiteProof(t *testing.T) {
 				t.Errorf("branch claim = %v", err)
 			}
 			if !tc.ready {
-				if _, err := q.ClaimNext(ctx, ClaimRequest{}); !errors.Is(err, ErrNoPendingJobs) {
+				if _, err := q.ClaimNext(ctx, ClaimRequest{}); !errors.Is(err, jobstate.ErrUnreadableAssignment) {
 					t.Fatalf("claim before repair = %v", err)
 				}
 				job.ID, job.ParentSessionID, job.AfterWorkers = "other-job", "other", nil

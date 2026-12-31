@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
@@ -80,7 +81,7 @@ func TestWorkerDamagedRecordStopsClaimsAndModel(t *testing.T) {
 		if _, err := q.Branches.ClaimWorkerBranch(ctx, id); !errors.Is(err, db.ErrDamaged) {
 			t.Fatalf("%s branch claim err=%v", column, err)
 		}
-		if next, err := q.ClaimNext(ctx, claim); next != nil || !errors.Is(err, worker.ErrNoPendingJobs) {
+		if next, err := q.ClaimNext(ctx, claim); next != nil || !errors.Is(err, jobstate.ErrUnreadableAssignment) {
 			t.Fatalf("%s claim=%+v err=%v", column, next, err)
 		}
 		set(original)

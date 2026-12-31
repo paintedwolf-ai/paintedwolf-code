@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerroster"
@@ -819,6 +820,8 @@ func TestRosterUsesObservedLaterProducerRound(t *testing.T) {
 	next := f.enqueueAndAdmit(t, producer, "next", api.WorkerStatusRunning, scope, "", nil)
 	dependent := f.createWorker(t, "dependent", "", "path-explorer", "read", "")
 	id := f.enqueueAndAdmit(t, dependent, "dependent", api.WorkerStatusPending, scope, "", []string{first})
+	_, err := f.db.ExecContext(t.Context(), `UPDATE worker_rounds SET settled_at = created_at WHERE job_id = ?`, next)
+	testutil.FailErr(t, "settle second round", err)
 	reader := workerops.Reader{Jobs: f.tasks, Records: f.records}
 	for _, tc := range []struct {
 		raw   string
@@ -858,6 +861,8 @@ func TestUnreadablePrerequisitePreventsIdle(t *testing.T) {
 		}
 		_, err = f.db.ExecContext(ctx, `UPDATE worker_jobs SET status='complete',scope_json='[]',result_json='{"status":"complete"}' WHERE id=?`, producer)
 		testutil.FailErr(t, "damage producer", err)
+		_, err = f.db.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, created_at) SELECT 'result', id, status, created_at FROM worker_jobs WHERE id=?`, producer)
+		testutil.FailErr(t, "record result", err)
 		testutil.FailErr(t, "acknowledge delivery", f.queue.MarkOutcomeDelivered(ctx, producer))
 		reading, err := workeroutcomes.ReadParent(ctx, workeroutcomes.ReadParentRequest{
 			ProjectID: f.projectID, CoordinatorSessionID: f.parentID, WorkerEnabled: true, Ledger: f.tasks,
@@ -886,7 +891,7 @@ func TestDamagedQueuedWorkerCannotSustainWholeSetWait(t *testing.T) {
 	f.enqueueAndAdmit(t, w, "job-q", api.WorkerStatusPending, api.TaskScope{Mode: api.TaskScopeModeRead}, "", nil)
 	_, err := f.db.ExecContext(ctx, "UPDATE workers SET criteria_json='[null]' WHERE id=?", w.ID)
 	testutil.FailErr(t, "damage criteria", err)
-	if job, err := f.queue.ClaimNext(ctx, worker.ClaimRequest{ClaimedBy: "reader", ExecutionTarget: api.ExecutionTargetLocal}); job != nil || !errors.Is(err, worker.ErrNoPendingJobs) {
+	if job, err := f.queue.ClaimNext(ctx, worker.ClaimRequest{ClaimedBy: "reader", ExecutionTarget: api.ExecutionTargetLocal}); job != nil || !errors.Is(err, jobstate.ErrUnreadableAssignment) {
 		t.Fatalf("claim=%+v error=%v", job, err)
 	}
 	r := f.read(t)
@@ -926,6 +931,9 @@ func TestDamagedRoundRosterAndWait(t *testing.T) {
 				f.settleJob(t, w, 1, "job", api.WorkerStatusComplete, "complete", "", "", true)
 			case "approval":
 				f.approvals["child"] = true
+			case "held":
+				_, err := f.db.ExecContext(ctx, "UPDATE worker_jobs SET hold_reason='pause' WHERE id='job'")
+				testutil.FailErr(t, "pause the run", err)
 			case "asking":
 				f.decisions.byChild["child"] = api.WorkerDecisionRequest{WorkerID: "job", Question: "Proceed?"}
 			}

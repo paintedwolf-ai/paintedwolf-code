@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -28,12 +29,12 @@ func TestBlockedPrerequisitesNotifyOncePerJob(t *testing.T) {
 	unavailable := true
 	refused := true
 	b := &BlockedPrerequisites{
-		List: func(ctx context.Context, params db.WorkerPrerequisiteStatesParams) ([]db.WorkerPrerequisiteStatesRow, error) {
+		List: func(ctx context.Context, consumerID string) ([]db.WorkerPrerequisiteStatesRow, error) {
 			if unavailable {
 				unavailable = false
 				return nil, errors.New("database unavailable")
 			}
-			return queries.WorkerPrerequisiteStates(ctx, params)
+			return queries.WorkerPrerequisiteStates(ctx, consumerID)
 		},
 		Notify: func(_ context.Context, parent, consumer, producer, blocking, reason string) error {
 			if refused {
@@ -67,7 +68,7 @@ func TestBlockedPrerequisitesNotifyOncePerJob(t *testing.T) {
 			t.Fatalf("readiness disagrees with %+v", task.Dependencies)
 		}
 		if step.state != api.WorkerDependencyStateReady {
-			if claim, err := f.queue.ClaimNext(ctx, ClaimRequest{}); !errors.Is(err, ErrNoPendingJobs) || claim != nil {
+			if claim, err := f.queue.ClaimNext(ctx, ClaimRequest{}); !errors.Is(err, jobstate.ErrUnreadableAssignment) || claim != nil {
 				t.Fatalf("claim after %s: %+v, %v", step.result, claim, err)
 			}
 		}
@@ -95,7 +96,7 @@ func TestBlockedPrerequisitesNotifyAgainForEachNewBlock(t *testing.T) {
 	var got []notice
 	var current []db.WorkerPrerequisiteStatesRow
 	b := &BlockedPrerequisites{
-		List: func(context.Context, db.WorkerPrerequisiteStatesParams) ([]db.WorkerPrerequisiteStatesRow, error) {
+		List: func(context.Context, string) ([]db.WorkerPrerequisiteStatesRow, error) {
 			return current, nil
 		},
 		Notify: func(_ context.Context, _, consumer, _, blocking, reason string) error {

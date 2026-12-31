@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -250,7 +251,11 @@ func TestSessionBootstrapOpensWithOneDamagedWorkerJob(t *testing.T) {
 	bootstrap := &Bootstrap{Tasks: services.Tasks}
 	workers, checkpoints, err := bootstrap.sessionBootstrapWorkersAndCheckpoints(t.Context(), p.ID, sess.ID)
 	testutil.FailErr(t, "session bootstrap with damaged worker job", err)
-	if len(workers) != 1 || workers[0].ID != goodJob || len(checkpoints) != 0 {
-		t.Fatalf("workers=%+v checkpoints=%+v, want only %s", workers, checkpoints, goodJob)
+	unreadable := map[string]bool{}
+	for _, w := range workers {
+		unreadable[w.ID] = w.WorkspaceKind == wire.WorkerWorkspaceKindUnreadable
+	}
+	if want := map[string]bool{badJob: true, goodJob: false}; !maps.Equal(unreadable, want) || len(checkpoints) != 0 {
+		t.Fatalf("workers=%+v checkpoints=%+v, want unreadable %v", workers, checkpoints, want)
 	}
 }

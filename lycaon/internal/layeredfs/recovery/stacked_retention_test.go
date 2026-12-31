@@ -505,7 +505,7 @@ func TestAFailedStackedPreparationKeepsTheParentsOfAViewLeftBehind(t *testing.T)
 		ParentCheckpointID: "cp-parent", AdapterID: fx.mountedAdp.ID(), Releaser: fx.mountedAdp,
 		Prepare: func(context.Context, recovery.StackedParents) (*adapter.PreparedView, error) {
 			return nil, errors.Join(errors.New("mount in use"), fx.coord.AcquireClaim(recovery.RetentionClaim{
-				ClaimID: "claim-unsettled-" + childView, Kind: recovery.ClaimUnresolvedSettlement, WorkerID: child, ViewID: childView,
+				ClaimID: "claim-unsettled-" + childView, Kind: recovery.ClaimUnresolvedSettlement, HolderID: child, WorkerID: child, ViewID: childView,
 			}))
 		},
 	}); err == nil {

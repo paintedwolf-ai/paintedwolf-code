@@ -20,7 +20,7 @@ type blockedNoticeKey struct {
 // prerequisite it waits on can no longer be met. The job keeps waiting until
 // the coordinator starts a replacement or withdraws it.
 type BlockedPrerequisites struct {
-	List func(context.Context, db.WorkerPrerequisiteStatesParams) ([]db.WorkerPrerequisiteStatesRow, error)
+	List func(ctx context.Context, consumerID string) ([]db.WorkerPrerequisiteStatesRow, error)
 	// Notify records and delivers the notice. One that fails is raised again.
 	Notify func(ctx context.Context, parentID, consumerJobID, producerJobID, blockingJobID, reason string) error
 
@@ -35,7 +35,7 @@ func (b *BlockedPrerequisites) Check(ctx context.Context) {
 	if b == nil || b.List == nil || b.Notify == nil {
 		return
 	}
-	rows, err := b.List(ctx, db.WorkerPrerequisiteStatesParams{})
+	rows, err := b.List(ctx, "")
 	if err != nil {
 		workerPollerLog.Warn("list worker prerequisites", "error", err)
 		return

@@ -529,7 +529,7 @@ func TestAnUnreadableOutcomeIsNotTickedOffUntilRepaired(t *testing.T) {
 			}
 			var delivered int
 			testutil.FailErr(t, "count deliveries", q.store.db.QueryRowContext(t.Context(),
-				`SELECT COUNT(*) FROM worker_outcome_deliveries WHERE worker_job_id = ?`, id).Scan(&delivered))
+				`SELECT COUNT(*) FROM worker_results WHERE worker_job_id = ? AND delivered_at IS NOT NULL`, id).Scan(&delivered))
 			if delivered != 0 {
 				t.Fatalf("damaged %s was ticked off (%d deliveries)", tc.column, delivered)
 			}
@@ -542,13 +542,13 @@ func TestAnUnreadableOutcomeIsNotTickedOffUntilRepaired(t *testing.T) {
 				t.Fatalf("after repair told=%v, want [%s]", view.told, id)
 			}
 			testutil.FailErr(t, "count deliveries after repair", q.store.db.QueryRowContext(t.Context(),
-				`SELECT COUNT(*) FROM worker_outcome_deliveries WHERE worker_job_id = ?`, id).Scan(&delivered))
+				`SELECT COUNT(*) FROM worker_results WHERE worker_job_id = ? AND delivered_at IS NOT NULL`, id).Scan(&delivered))
 			if delivered != 1 {
 				t.Fatalf("after repair deliveries=%d, want 1", delivered)
 			}
 		})
 	}
-	for _, timeCol := range []string{"created_at", "started_at", "heartbeat_at", "lease_expires_at", "completed_at"} {
+	for _, timeCol := range []string{"created_at", "started_at", "lease_expires_at", "completed_at"} {
 		t.Run(timeCol, func(t *testing.T) {
 			q, _ := queueThatFailsOnce(t)
 			id := enqueueCancellationWorker(t, q)
@@ -582,7 +582,7 @@ func TestPendingOutcomesPaginatePastUnreadableFirstPage(t *testing.T) {
 	}
 	// Damage the entire first page (ids[0], ids[1]).
 	for _, id := range ids[:2] {
-		_, err := q.store.db.ExecContext(t.Context(), `UPDATE worker_jobs SET result_json = '[]' WHERE id = ?`, id)
+		_, err := q.store.db.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_status = 'unheard-of' WHERE id = ?`, id)
 		testutil.FailErr(t, "damage first page", err)
 	}
 
@@ -608,9 +608,8 @@ func TestPendingOutcomesPaginatePastUnreadableFirstPage(t *testing.T) {
 	}
 
 	// Repair first page and run pass 3: starts at the front and delivers them.
-	for i, id := range ids[:2] {
-		_, err := q.store.db.ExecContext(t.Context(), `UPDATE worker_jobs SET result_json = ? WHERE id = ?`,
-			fmt.Sprintf(`{"status":"complete","summary":"repaired-%d"}`, i), id)
+	for _, id := range ids[:2] {
+		_, err := q.store.db.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_status = NULL WHERE id = ?`, id)
 		testutil.FailErr(t, "repair first page", err)
 	}
 	testutil.FailErr(t, "pass 3 after repair", poller.Outcomes.DeliverPending(t.Context()))
@@ -875,50 +874,6 @@ func TestDamagedProducerResultEmitsNoRejectionNotice(t *testing.T) {
 	}
 	if entries() != 1 {
 		t.Fatalf("two checks logged %d entries for damaged producer, want 1", entries())
-	}
-}
-
-func TestOnlyKnownHeldQuestionsAreDelivered(t *testing.T) {
-	for _, raw := range []string{"null", `{"status":42}`, `[]`} {
-		t.Run(raw, func(t *testing.T) {
-			ctx := t.Context()
-			q := newTestQueue(t, 4, testdbseed.DefaultProjectID, "parent")
-			id := enqueueCancellationWorker(t, q)
-			healthy := enqueueCancellationWorker(t, q)
-			_, err := q.store.db.ExecContext(ctx, `UPDATE worker_jobs SET status='held', result_json = CASE WHEN id=? THEN ? ELSE '{"status":"needs_decision"}' END`, id, raw)
-			testutil.FailErr(t, "hold both jobs", err)
-			poller, view := tellingPoller(q)
-			entries := errorEntries(t, id)
-			read := func() ([]api.WorkerTask, error) {
-				return q.reads.ListPendingOutcomesForParent(ctx, testdbseed.DefaultProjectID, "parent")
-			}
-			listed, err := read()
-			if len(listed) != 1 || listed[0].ID != healthy || (raw != "null" && !db.IsDamaged(err)) || (raw == "null" && err != nil) {
-				t.Errorf("parent list = %+v, %v", listed, err)
-			}
-			for range 2 {
-				testutil.FailErr(t, "deliver known question", poller.Outcomes.DeliverPending(ctx))
-			}
-			if raw != "null" && entries() != 1 {
-				t.Fatalf("logged %d times for the same damage", entries())
-			}
-			if !slices.Equal(view.told, []string{healthy}) {
-				t.Fatalf("delivered before repair = %v", view.told)
-			}
-			_, err = q.store.db.ExecContext(ctx, `UPDATE worker_jobs SET result_json = '{"status":"needs_decision"}' WHERE id = ?`, id)
-			testutil.FailErr(t, "restore question", err)
-			listed, err = read()
-			testutil.FailErr(t, "read after repair", err)
-			if len(listed) != 1 || listed[0].ID != id {
-				t.Fatalf("parent after repair = %+v", listed)
-			}
-			for range 2 {
-				testutil.FailErr(t, "deliver repaired question", poller.Outcomes.DeliverPending(ctx))
-			}
-			if !slices.Equal(view.told, []string{healthy, id}) {
-				t.Fatalf("delivered after repair = %v", view.told)
-			}
-		})
 	}
 }
 

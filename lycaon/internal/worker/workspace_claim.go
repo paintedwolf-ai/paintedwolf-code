@@ -76,7 +76,7 @@ func (b *BranchService) ClaimWorkerBranch(ctx context.Context, jobID string) (*a
 	}
 	kind := workerrecords.WorkspaceKindOf(task)
 	if kind == api.WorkerWorkspaceKindUnreadable {
-		return nil, ErrWorkerBranchClaimFailed
+		return nil, fmt.Errorf("%w: %s: %w", ErrWorkerBranchClaimFailed, jobID, db.ErrDamaged)
 	}
 	if kind == api.WorkerWorkspaceKindProject {
 		return task, nil

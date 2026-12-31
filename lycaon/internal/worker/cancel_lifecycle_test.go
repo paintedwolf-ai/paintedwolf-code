@@ -364,12 +364,16 @@ func TestClaimRequiresReadablePrerequisiteAssignment(t *testing.T) {
 	req := ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal}
 	verify := func(ready bool) {
 		t.Helper()
+		want := api.WorkerDependencyStateUnreadable
+		if ready {
+			want = api.WorkerDependencyStateReady
+		}
 		producer, found, err := q.store.readTask(ctx, "producer")
 		if err != nil || !found || api.WorkerOutputReady(producer) != ready {
 			t.Fatalf("producer: %+v %v", producer, err)
 		}
 		dependent, found, err := q.store.readTask(ctx, "dependent")
-		if err != nil || !found || dependent.Status != api.WorkerStatusPending || len(dependent.Dependencies) != 1 || dependent.Dependencies[0].State != api.WorkerOutputState(producer) || (dependent.Failure == nil) != ready {
+		if err != nil || !found || dependent.Status != api.WorkerStatusPending || len(dependent.Dependencies) != 1 || dependent.Dependencies[0].State != want || (dependent.Failure == nil) != ready {
 			t.Fatalf("dependent: %+v %v", dependent, err)
 		}
 	}

@@ -964,7 +964,7 @@ func TestWorkerJobFileListIntegrity(t *testing.T) {
 		if _, err := q.Branches.ClaimWorkerBranch(ctx, id); !errors.Is(err, db.ErrDamaged) {
 			t.Fatalf("branch claim for %s: %v", raw, err)
 		}
-		if _, err := q.ClaimNext(ctx, claim); !errors.Is(err, ErrNoPendingJobs) {
+		if _, err := q.ClaimNext(ctx, claim); !errors.Is(err, jobstate.ErrUnreadableAssignment) {
 			t.Fatalf("queue claim for %s: %v", raw, err)
 		}
 	}

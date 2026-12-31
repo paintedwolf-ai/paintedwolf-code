@@ -682,7 +682,7 @@ func (s *Service) Stop(ctx context.Context, actor workerrecords.Actor, op worker
 		}
 	}
 	if out.Withdrawn {
-		current, err := records.Worker(ctx, actor, snap.Worker.ID)
+		current, err := records.WorkerIdentity(ctx, actor, snap.Worker.ID)
 		if err != nil {
 			return Stop{}, err
 		}
@@ -697,7 +697,7 @@ func (s *Service) Stop(ctx context.Context, actor workerrecords.Actor, op worker
 func (s *Service) StopTx(ctx context.Context, tx *sql.Tx, actor workerrecords.Actor, op workerrecords.Op, workerID, reason string) (Stop, error) {
 	reader := s.Reader
 	reader.Records = reader.Records.Within(tx)
-	w, err := reader.Records.Worker(ctx, actor, workerID)
+	w, err := reader.Records.WorkerIdentity(ctx, actor, workerID)
 	if err != nil {
 		return Stop{}, err
 	}
