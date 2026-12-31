@@ -116,7 +116,7 @@ One ordered rule list, `confine.FilesystemRules`, renders the macOS profile, com
 
 ### Host processes and exceptional execution
 
-Native process tools inspect and signal the session's own descendants without a sandbox, rechecked before delivery so PID reuse cannot redirect a signal. Otherwise, `command` and `verify` accept `process_control`, which also lists other programs' names, owners, resource use and open ports, for `lsof` too; `credential_store` (read-only OS credential store, never the app vault); or `host_execution` (no sandbox). Each asks once per chat at every posture. Revocation applies from the next decision; a running process keeps what the kernel already admitted.
+Native process tools inspect and signal the session's own descendants without a sandbox, rechecked before delivery so PID reuse cannot redirect a signal. Otherwise, `command` accepts `process_control`, which also lists other programs' names, owners, resource use and open ports, for `lsof` too; `credential_store` (read-only OS credential store, never the app vault); or `host_execution` (no sandbox). Each asks once per chat at every posture. Revocation applies from the next decision; a running process keeps what the kernel already admitted.
 
 ### Egress
 
@@ -177,7 +177,7 @@ A file keeps its origin when a command copies, moves, unpacks, or changes it, an
 
 ### Rule of two
 
-The host avoids combining private data, untrusted content and external communication in one unbounded path; where a workflow needs all three, confinement, screening and approval reduce the combined authority. Untrusted content is framed as data, markup renders sanitized, and remote images never load in the app.
+The host avoids combining private data, untrusted content and external communication in one unbounded path; where a workflow needs all three, confinement, screening and approval reduce the combined authority. A worker given copied untrusted text counts as having read it. Untrusted content is framed as data, markup renders sanitized, and remote images never load in the app.
 
 ## Invariants
 

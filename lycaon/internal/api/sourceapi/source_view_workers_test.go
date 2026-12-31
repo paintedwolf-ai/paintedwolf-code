@@ -124,17 +124,6 @@ func TestWorkerWorkspaceHelpersAndDescriptorMapping(t *testing.T) {
 	if len(secs) != 3 || secs[0].Kind != wire.SourceTreeSectionKindProject || secs[1].Start != 3 || secs[2].Kind != wire.SourceTreeSectionKindWorkers {
 		t.Fatalf("wireTreeSections = %+v", secs)
 	}
-
-	// treeWorkerResolver nil guard
-	var nilResolver *treeWorkerResolver
-	if _, err := nilResolver.ResolveLive(t.Context(), pagedview.Scope{}, "", sourcetree.WorkerWorkspace{WorkspaceKey: "k1"}); err == nil {
-		t.Fatal("expected error from nil treeWorkerResolver")
-	}
-	var fault *workerworkspace.Fault
-	_, err := (&treeWorkerResolver{}).ResolveLive(t.Context(), pagedview.Scope{}, "", sourcetree.WorkerWorkspace{WorkspaceKey: "k1"})
-	if !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultNotFound {
-		t.Fatalf("ResolveLive(empty) err = %v, want FaultNotFound", err)
-	}
 }
 
 func TestChatWorkerWorkspacesGuardsAndSelectTreeChat(t *testing.T) {

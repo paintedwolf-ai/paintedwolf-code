@@ -413,6 +413,11 @@
       "emit": "guard:command_job",
       "summary": "This session's awaited-command capacity is full.{% if paintedwolf.awaited_capacity_known %} Live jobs at admission: {{ paintedwolf.count }}; configured limit: {{ paintedwolf.max_awaited }}.{% endif %}"
     },
+    "COMMAND_DATABASE_HOST_OWNED": {
+      "category": "recoverable",
+      "emit": "guard:command_composition_redirect",
+      "summary": "{% if paintedwolf.database_line %}The statement at line {{ paintedwolf.database_line }}{% else %}The statement{% endif %} gave a value for {% if paintedwolf.database_column %}{{ paintedwolf.database_column }} in {% endif %}{% if paintedwolf.database_relation %}{{ paintedwolf.database_relation }}{% else %}a record relation{% endif %} and did not run."
+    },
     "COMMAND_DATABASE_LIMITED_FILES": {
       "category": "informational",
       "emit": "guard:command_database_limited_files",
@@ -543,6 +548,11 @@
       "category": "recoverable",
       "emit": "guard:command_composition_redirect",
       "summary": "Command output delivery stopped at the {{ paintedwolf.resource }} limit of {{ paintedwolf.maximum }}."
+    },
+    "COMMAND_PLAN_INVALID": {
+      "category": "recoverable",
+      "emit": "guard:command_composition_redirect",
+      "summary": "{% if paintedwolf.database_line %}The statement at line {{ paintedwolf.database_line }}{% else %}The statement{% endif %} tried to change {% if paintedwolf.database_relation %}{{ paintedwolf.database_relation }}{% else %}a record relation{% endif %}{% if paintedwolf.database_trigger %} through the trigger {{ paintedwolf.database_trigger }}{% endif %} and made no change."
     },
     "COMMAND_PLATFORM_UNAVAILABLE": {
       "category": "recoverable",
@@ -3697,18 +3707,13 @@
     },
     "VERIFY_COMMAND_UNDECLARED": {
       "category": "recoverable",
-      "emit": "guard:coordinator",
-      "summary": "No verification command was supplied, and this project has no declared check."
-    },
-    "VERIFY_DECLARED_COMMAND_OVERRIDE": {
-      "category": "recoverable",
-      "emit": "guard:command_composition_redirect",
-      "summary": "This project declares `{{ paintedwolf.declared }}`, but this invocation requested `{{ paintedwolf.requested }}`."
+      "emit": "guard:verify",
+      "summary": "This project has no selected check, and `verify` was not given one."
     },
     "VERIFY_UNVERIFIABLE": {
       "category": "recoverable",
       "emit": "guard:verify",
-      "summary": "verify settled as unverifiable. Confinement stopped the check, so the host has no verdict about the work."
+      "summary": "The check settled as unverifiable. Confinement stopped the check, so the host has no verdict about the work."
     },
     "VERSION_FILE_NOT_RETAINED": {
       "branch_instruction": "List retained versions in source_changes for this path",

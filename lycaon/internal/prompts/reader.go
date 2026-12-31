@@ -55,6 +55,9 @@ type HostFacts struct {
 	// FolderDatabase reports that a folder's database can be listed. A folder
 	// that is missing or needs approval has none.
 	FolderDatabase bool
+	// RecordServices names the bound services that apply record writes. A
+	// relation whose service is not among them is read-only.
+	RecordServices []string
 }
 
 // TurnProjection is the tool projection one model request carries.
@@ -104,7 +107,10 @@ type readerView struct {
 	Requestable []string
 	Effects     toolcontract.CommandEffects
 	// ReadableTables are the tables the reader can query with sqlite3.
-	ReadableTables  []string
+	ReadableTables []string
+	// RecordReach and RecordServices decide which record statements it can run.
+	RecordReach     recordrelations.Reach
+	RecordServices  []string
 	RecordsDatabase string
 	// RecordsUnreadable reports records withheld because of a failed read.
 	RecordsUnreadable bool
@@ -248,9 +254,10 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 		Schemas:           schemas,
 	}
 	if view.queriesDatabases() {
-		reach := sandbox.ProfileReach(profile, nil,
+		view.RecordReach = sandbox.ProfileReach(profile, nil,
 			recordrelations.Topology{IsWorker: hostKind == promptunit.HostWorker, ReviewAssignments: host.ReviewAssignments})
-		view.ReadableTables = readableTables(reach, map[recordrelations.Database]bool{
+		view.RecordServices = slices.Sorted(slices.Values(host.RecordServices))
+		view.ReadableTables = readableTables(view.RecordReach, map[recordrelations.Database]bool{
 			recordrelations.RootDatabase:    host.FolderDatabase,
 			recordrelations.RecordsDatabase: host.RecordsDatabase != "",
 		})
@@ -536,6 +543,23 @@ func readableTables(reach recordrelations.Reach, present map[recordrelations.Dat
 func (r Reader) CanRequestHostResources() bool {
 	tools, _ := r.view.Facts[ReaderFactRunnerHostResourcesTools.Name].([]string)
 	return len(tools) > 0
+}
+
+// CanWriteRecordRelation reports whether r can run a statement of that form
+// which names columns on the record relation. Whose rows it may change is
+// decided when it runs.
+func (r Reader) CanWriteRecordRelation(name recordrelations.Name, form recordrelations.WriteFormKind, columns ...string) bool {
+	if !r.CanQueryTable(string(name)) {
+		return false
+	}
+	mode := recordrelations.WriteModeNormal
+	if r.origin.host.SessionMode == string(api.SessionModeAsk) {
+		mode = recordrelations.WriteModeAsk
+	}
+	rel, _ := recordrelations.Lookup(string(name))
+	return r.view.RecordReach.MayState(rel, form, columns, mode, func(service string) bool {
+		return slices.Contains(r.view.RecordServices, service)
+	})
 }
 
 // CanReachProgram reports whether r can execute name as a command program.

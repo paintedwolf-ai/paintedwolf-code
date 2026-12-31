@@ -172,7 +172,7 @@ func waitBuiltin(jobs *SessionJobs) commandprogram.OperationDispatcher {
 		if named {
 			exact = make([]string, len(handles))
 			for i, reference := range handles {
-				handle, err := jobs.Resolve(reference)
+				handle, err := jobs.ResolveChild(ctx, reference)
 				if err != nil {
 					return ownerFailure(err), err
 				}

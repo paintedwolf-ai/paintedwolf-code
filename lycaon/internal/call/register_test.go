@@ -1,11 +1,11 @@
 package call_test
 
 import (
-	"context"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/call"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -23,14 +23,14 @@ func (p *reservationPresence) Released(targets []agentpresence.Target) {
 
 func TestHandoffToolsPreserveSessionAgentAndReservationEffects(t *testing.T) {
 	database := openCallTestDB(t)
-	lookup := call.StoreSessionLookup{Get: func(context.Context, string) (string, error) { return "/tmp/a", nil }}
-	manager := call.NewSQLManager(database, lookup)
+
+	manager := call.NewSQLManager(database)
 	registry := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register handoff tools", call.RegisterHandoffTools(registry, call.HandoffToolDeps{Calls: manager}))
 	presence := &reservationPresence{}
 	invocation := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "child", ParentSessionID: "sess-b", HandoffSessionID: "sess-a", Agent: "child-agent", HandoffAgentID: "parent-agent"},
-		Source:   tools.InvocationSource{ActiveRootID: "root"},
+		Source:   tools.InvocationSource{ActiveRootID: "root", Roots: []projectroot.RootRef{{ID: "root", Path: "/tmp/a", IsPrimary: true}}},
 		Effects:  tools.InvocationEffects{Presence: presence},
 	}
 	run := func(name string, args map[string]any) {

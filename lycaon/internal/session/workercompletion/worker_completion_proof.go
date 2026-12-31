@@ -1,10 +1,12 @@
 package workercompletion
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -67,6 +69,7 @@ const maxSuggestedNextBytes = 240
 
 // BuildWorkerCompletionProof compiles host proof from child history.
 func BuildWorkerCompletionProof(
+	ctx context.Context,
 	childMessages []api.Message,
 	currentRevision SourceRevision,
 ) WorkerCompletionProof {
@@ -75,7 +78,7 @@ func BuildWorkerCompletionProof(
 		SurveyTools:        collectSurveyTools(childMessages),
 		ReceiptCount:       countSurveyReceipts(childMessages),
 		VisualArtifactIDs:  CollectPresentableVisualArtifactIDs(childMessages),
-		InvocationReceipts: collectInvocationReceipts(childMessages),
+		InvocationReceipts: collectInvocationReceipts(ctx, childMessages),
 	}
 	proof.SourceRevision = strings.TrimSpace(currentRevision.Revision)
 	proof.SourceRootDigest = strings.TrimSpace(currentRevision.RootDigest)
@@ -85,7 +88,7 @@ func BuildWorkerCompletionProof(
 	return proof
 }
 
-func collectInvocationReceipts(msgs []api.Message) []WorkerInvocationReceipt {
+func collectInvocationReceipts(ctx context.Context, msgs []api.Message) []WorkerInvocationReceipt {
 	seen := map[string]struct{}{}
 	var out []WorkerInvocationReceipt
 	for _, msg := range msgs {
@@ -100,10 +103,15 @@ func collectInvocationReceipts(msgs []api.Message) []WorkerInvocationReceipt {
 			continue
 		}
 		seen[r.ID] = struct{}{}
+		// The project's own check has no command here; the proof knows which it is.
+		checked, isCheck := commandprogram.RecordedCheck(ctx, r.Tool, msg.ToolResult.ToolArgs, "")
+		if !isCheck {
+			checked = commandsurface.PrimaryCommandLine(msg.ToolResult.ToolArgs, nil)
+		}
 		out = append(out, WorkerInvocationReceipt{
 			CheckID: r.ToolCallID,
-			IsCheck: receiptIsCheck(r.Tool, msg.ToolResult.ToolArgs),
-			Command: commandsurface.PrimaryCommandLine(msg.ToolResult.ToolArgs, nil),
+			IsCheck: isCheck,
+			Command: checked,
 			Cwd:     receiptCwd(msg.ToolResult.ToolArgs),
 			ID:      r.ID, Tool: r.Tool, Status: r.Status,
 			EvidenceKind: r.Evidence.Kind, EvidenceRef: r.Evidence.Ref,
@@ -141,11 +149,6 @@ func (p WorkerCompletionProof) WithSourceRuns(runs []WorkerInvocationReceipt) Wo
 	}
 	p.InvocationReceipts = joined
 	return p
-}
-
-func receiptIsCheck(tool string, args map[string]any) bool {
-	isCheck, _ := args["verification"].(bool)
-	return tool == toolcontract.ToolVerify || isCheck
 }
 
 func receiptCwd(args map[string]any) string {

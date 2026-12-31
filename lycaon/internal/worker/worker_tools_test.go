@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -80,7 +81,7 @@ func newWorkerToolsFixture(t *testing.T) *workerToolsFixture {
 
 // deliver runs one round on jobID to a complete report.
 
-func testComposePrompt(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, task *api.WorkerTask) (string, error) {
+func testComposePrompt(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, task *api.WorkerTask, _ *reviewcoverage.Binding) (string, error) {
 	if task != nil && task.Prompt != "" {
 		return task.Prompt, nil
 	}
@@ -197,7 +198,7 @@ func TestInstructWorkerWithNewBriefPassesUpdatedCharter(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register", RegisterWorkerTools(reg, WorkerToolDeps{
 		Ops: f.ops, Queue: f.queue, Tasks: f.queue.reads, Plan: plantest.New(t, plantest.Deps(f.records)),
-		ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, task *api.WorkerTask) (string, error) {
+		ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, task *api.WorkerTask, _ *reviewcoverage.Binding) (string, error) {
 			gotCharter = brief
 			gotInstructions = task.Prompt
 			return brief.Goal + "\n\n" + task.Prompt, nil
@@ -246,7 +247,9 @@ func TestWorkerToolRejections(t *testing.T) {
 	_, err = f.run(t, InstructWorkerTool, "call-5", map[string]any{"worker": "surveyor", "instructions": "keep going"})
 	testutil.FailErr(t, "start round", err)
 	job := latestJob(t, f.db)
-	testutil.FailErr(t, "put decision", f.decisions.Put(t.Context(), api.WorkerDecisionRequest{ChildSessionID: "child", WorkerID: job, Question: "which?"}))
+	if _, putErr := f.decisions.Put(t.Context(), api.WorkerDecisionRequest{ChildSessionID: "child", WorkerID: job, Question: "which?"}); putErr != nil {
+		testutil.FailErr(t, "put decision", putErr)
+	}
 	_, err = f.run(t, InstructWorkerTool, "call-6", map[string]any{"worker": "surveyor", "instructions": "also this"})
 	wantReject(t, err, "INSTRUCT_WORKER_ASKING")
 	// The card's next step answers the question it names.
@@ -255,7 +258,7 @@ func TestWorkerToolRejections(t *testing.T) {
 		t.Fatalf("refusal data = %v, want the worker and no job", reject.Data)
 	}
 	// Oversized instruction to a working worker is refused with WORKER_MESSAGE_TOO_LARGE and stores nothing.
-	testutil.FailErr(t, "clear decision", f.decisions.Clear(t.Context(), "child"))
+	testutil.FailErr(t, "end decision", db.New(f.db).DeleteWorkerDecisionByJob(t.Context(), job))
 	_, err = f.run(t, InstructWorkerTool, "call-7", map[string]any{
 		"worker":       "surveyor",
 		"instructions": strings.Repeat("x", workerrecords.MaxMessageBodyBytes+1),
@@ -408,14 +411,14 @@ func TestShelvedChangesLeavePendingPromotion(t *testing.T) {
 		t.Fatalf("settle job-1 touched %d rounds", n)
 	}
 
-	pending, err := f.queue.reads.ListPendingOverlayPromote(t.Context(), "coord")
+	pending, err := f.queue.reads.OpenResults(t.Context(), testdbseed.DefaultProjectID, "coord", "")
 	testutil.FailErr(t, "pending before", err)
 	if len(pending) != 1 {
 		t.Fatalf("pending before shelving = %d", len(pending))
 	}
 	_, err = f.run(t, ShelveOverlayTool, "call-1", map[string]any{"overlay_id": "result-job-1", "reason": "waits for the API freeze"})
 	testutil.FailErr(t, "shelve", err)
-	pending, err = f.queue.reads.ListPendingOverlayPromote(t.Context(), "coord")
+	pending, err = f.queue.reads.OpenResults(t.Context(), testdbseed.DefaultProjectID, "coord", "")
 	testutil.FailErr(t, "pending after", err)
 	if len(pending) != 0 {
 		t.Fatalf("shelved changes still pending: %+v", pending)
@@ -526,7 +529,7 @@ func TestTaskStartsANamedWorker(t *testing.T) {
 // offered no options; a worker that is not asking has nothing to answer.
 func TestAnswerDecisionByWorkerName(t *testing.T) {
 	f := newWorkerToolsFixture(t)
-	resolver := &answerStubResolver{decisions: f.decisions}
+	resolver := &answerStubResolver{}
 	answers := &AnswerDecisionService{Queue: f.queue, Tasks: f.queue.reads, Decisions: f.decisions, Resolver: resolver, Shown: &shownOnce{taken: map[string]bool{}, hidden: map[string]bool{}}}
 	testutil.FailErr(t, "register", RegisterAnswerDecisionTool(f.reg, AnswerDecisionToolDeps{Answer: answers, Workers: f.ops}))
 	f.deliver(t, "job-1")
@@ -536,7 +539,9 @@ func TestAnswerDecisionByWorkerName(t *testing.T) {
 	_, err = f.run(t, InstructWorkerTool, "call-1", map[string]any{"worker": "surveyor", "instructions": "check the encoder"})
 	testutil.FailErr(t, "instruct", err)
 	job := latestJob(t, f.db)
-	testutil.FailErr(t, "ask", f.decisions.Put(t.Context(), api.WorkerDecisionRequest{ChildSessionID: "child", WorkerID: job, Question: "Which encoding does the caller expect?"}))
+	if _, putErr := f.decisions.Put(t.Context(), api.WorkerDecisionRequest{ChildSessionID: "child", WorkerID: job, Question: "Which encoding does the caller expect?"}); putErr != nil {
+		testutil.FailErr(t, "ask", putErr)
+	}
 	out, err := f.run(t, "answer_decision", "call-2", map[string]any{"worker": "surveyor", "answer": "UTF-8 without a byte-order mark"})
 	testutil.FailErr(t, "answer", err)
 	if !strings.Contains(out, `"worker":"surveyor"`) || len(resolver.appended) != 1 || !strings.Contains(resolver.appended[0].Content, "UTF-8 without a byte-order mark") {
@@ -871,7 +876,7 @@ func TestInstructWorkerComposesAssignmentPrompt(t *testing.T) {
 		Queue: f.queue,
 		Tasks: f.queue.reads,
 		Plan:  plantest.New(t, plantest.Deps(f.records)),
-		ComposePrompt: func(_ context.Context, _ tools.ToolContext, agent string, charter api.WorkerTaskCharter, task *api.WorkerTask) (string, error) {
+		ComposePrompt: func(_ context.Context, _ tools.ToolContext, agent string, charter api.WorkerTaskCharter, task *api.WorkerTask, _ *reviewcoverage.Binding) (string, error) {
 			if failNext {
 				return "", errors.New("prompt renderer unavailable")
 			}
@@ -1285,5 +1290,34 @@ func TestInstructReplayRequiresTheOriginalInstruction(t *testing.T) {
 				t.Fatalf("replay=%s first=%s worker before=%+v after=%+v", replay, first, before, after)
 			}
 		})
+	}
+}
+
+func TestLatestRoundJobRequiresTheRecordedJob(t *testing.T) {
+	f := newWorkerToolsFixture(t)
+	ctx := t.Context()
+	readErr := errors.New("unreadable job")
+	var fail error
+	var called string
+	read := func(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+		called = id
+		return nil, false, fail
+	}
+	latest := func() (*api.WorkerTask, error) {
+		t.Helper()
+		w, err := f.records.Worker(ctx, f.coord, f.workerID)
+		testutil.FailErr(t, "read worker", err)
+		return latestRoundJob(ctx, f.records, f.coord, w, read)
+	}
+	if job, err := latest(); job != nil || err != nil || called != "" {
+		t.Fatalf("before the first round: job %+v, error %v, read %q", job, err, called)
+	}
+	f.deliver(t, "job-1")
+	if job, err := latest(); job != nil || err == nil || called != "job-1" {
+		t.Fatalf("missing job: job %+v, error %v, read %q", job, err, called)
+	}
+	fail = readErr
+	if job, err := latest(); job != nil || !errors.Is(err, readErr) {
+		t.Fatalf("failed read: job %+v, error %v", job, err)
 	}
 }

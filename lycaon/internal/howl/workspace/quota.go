@@ -82,7 +82,7 @@ func (d *Directory) audit(ctx context.Context) error {
 // A database created here uses 4 KiB pages. Allow one original page per
 // journal record, an aligned header block per page and record overhead.
 func (d *Directory) acquire(ctx context.Context, key string) (func(), error) {
-	return d.reserveWriter(ctx, key, func(before int64) (int64, error) {
+	return d.reserveWriter(ctx, key, false, func(before int64) (int64, error) {
 		charge := int64(shell.RootBytes) + journalBytes(before)
 		if charge > SessionBytes-d.usage.reserved {
 			return 0, noWriterSlot(charge)
@@ -98,7 +98,7 @@ func journalBytes(size int64) int64 { return (size/shell.PageBytes + 1) * (shell
 // is what the program already reserved. Its databases fit the session limit, so
 // only other work can be in the way.
 func (d *Directory) acquireHeld(ctx context.Context, key string, held *int64) (func(), error) {
-	return d.reserveWriter(ctx, key, func(before int64) (int64, error) {
+	return d.reserveWriter(ctx, key, false, func(before int64) (int64, error) {
 		charge := before + journalBytes(before)
 		if d.usage.reserved > *held && charge > SessionBytes-d.usage.reserved {
 			return 0, ErrBusy
@@ -110,7 +110,7 @@ func (d *Directory) acquireHeld(ctx context.Context, key string, held *int64) (f
 
 func (d *Directory) withPlacementWriter(ctx context.Context, key string, fn func() error) error {
 	var held int64
-	free, err := d.reserveWriter(ctx, key, func(before int64) (int64, error) {
+	free, err := d.reserveWriter(ctx, key, false, func(before int64) (int64, error) {
 		charge := before + journalBytes(before)
 		if d.usage.reserved > held && charge > SessionBytes-d.usage.reserved {
 			return 0, ErrBusy
@@ -125,7 +125,14 @@ func (d *Directory) withPlacementWriter(ctx context.Context, key string, fn func
 	return fn()
 }
 
-func (d *Directory) reserveWriter(ctx context.Context, key string, reserve func(before int64) (int64, error)) (_ func(), err error) {
+// claimRecovery holds the same exclusive file lease as a writer. It cannot grow
+// the file, and must be able to report a missing root without disturbing
+// another writer's publication.
+func (d *Directory) claimRecovery(ctx context.Context, key string) (func(), error) {
+	return d.reserveWriter(ctx, key, true, func(int64) (int64, error) { return 0, nil })
+}
+
+func (d *Directory) reserveWriter(ctx context.Context, key string, recovery bool, reserve func(before int64) (int64, error)) (_ func(), err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -155,19 +162,21 @@ func (d *Directory) reserveWriter(ctx context.Context, key string, reserve func(
 			return nil, err
 		}
 	}
-	before := u.files[key]
-	info, err := os.Lstat(path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		u.files = nil
-		return nil, Unreadable(err)
-	}
-	if err == nil && (!info.Mode().IsRegular() || info.Size() != before) || err != nil && before != 0 {
-		u.files = nil
-		return nil, errReplaced
-	}
-	charge, err := reserve(before)
-	if err != nil {
-		return nil, err
+	var charge int64
+	if !recovery {
+		before := u.files[key]
+		info, err := os.Lstat(path)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			u.files = nil
+			return nil, Unreadable(err)
+		}
+		if err == nil && (!info.Mode().IsRegular() || info.Size() != before) || err != nil && before != 0 {
+			u.files = nil
+			return nil, errReplaced
+		}
+		if charge, err = reserve(before); err != nil {
+			return nil, err
+		}
 	}
 	if u.writers == nil {
 		u.writers = map[string]bool{}
@@ -180,6 +189,10 @@ func (d *Directory) reserveWriter(ctx context.Context, key string, reserve func(
 		defer free()
 		delete(u.writers, key)
 		u.reserved -= charge
+		if recovery {
+			u.refresh(path, key)
+			return
+		}
 		info, err := os.Lstat(path)
 		if err == nil && info.Mode().IsRegular() && info.Size() == u.files[key] || errors.Is(err, os.ErrNotExist) && u.files[key] == 0 {
 			return
@@ -379,4 +392,22 @@ func (d *Directory) releaseStaged(id string) {
 	delete(u.stagedRoots, id)
 	u.stagedCopyTotal -= u.stagedCopies[id]
 	delete(u.stagedCopies, id)
+}
+
+func (u *diskUsage) refresh(path, key string) {
+	if u.files == nil {
+		return
+	}
+	info, err := os.Lstat(path)
+	var size int64
+	switch {
+	case err == nil && info.Mode().IsRegular():
+		size = info.Size()
+	case errors.Is(err, os.ErrNotExist):
+	default:
+		u.files = nil
+		return
+	}
+	u.total += size - u.files[key]
+	u.files[key] = size
 }

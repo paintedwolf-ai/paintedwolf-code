@@ -3,11 +3,16 @@ package worker
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/overlayplan"
+	"github.com/lycaon/lycaon/internal/workerops"
+	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerroster"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -17,6 +22,12 @@ import (
 type TaskReads struct {
 	store    *SQLStore
 	branches *BranchService
+}
+
+// NewTaskReads reads the jobs of database without a queue that runs them, so no
+// job shows the preparation of its workspace.
+func NewTaskReads(database db.Handle) *TaskReads {
+	return &TaskReads{store: NewSQLStore(database)}
 }
 
 // GetLatestByChildSessionID returns the newest run for a child session.
@@ -83,29 +94,14 @@ func (r *TaskReads) ListCancellationRequestsByRunID(ctx context.Context, runID s
 	return r.store.ListCancellationRequestsByRunID(ctx, runID)
 }
 
-// ListPendingOverlayPromote returns write workers with undecided changes on
-// record, however their round ended. Backed directly by undecided_worker_overlays,
-// so shelved and otherwise decided changes are not listed.
-func (r *TaskReads) ListPendingOverlayPromote(ctx context.Context, sessionID string) ([]api.WorkerTask, error) {
-	sessionID = strings.TrimSpace(sessionID)
-	if sessionID == "" {
-		return nil, nil
-	}
-	ids, err := r.store.queries.ListUndecidedWorkerOverlayIDsBySession(ctx, db.NullString(sessionID))
+// OpenResults reads the pending peers of the worker being previewed.
+func (r *TaskReads) OpenResults(ctx context.Context, projectID, sessionID, previewJob string) ([]overlayplan.LatestResult, error) {
+	tasks, err := r.ListBySession(ctx, projectID, sessionID)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]api.WorkerTask, 0, len(ids))
-	for _, id := range ids {
-		task, found, err := r.store.readTask(ctx, id)
-		if err != nil {
-			return nil, err
-		}
-		if found && task != nil {
-			out = append(out, *task)
-		}
-	}
-	return out, nil
+	source := workerroster.Source{Reader: workerops.Reader{Records: workerrecords.New(r.store.db)}}
+	return source.LatestResults(ctx, sessionID, tasks, previewJob)
 }
 
 // Get returns a task within a bounded lookup for callers without a context.
@@ -169,4 +165,62 @@ func (r *TaskReads) TaskReceipt(ctx context.Context, sessionID, callID string) (
 		return nil, err
 	}
 	return r.store.jobs.FromRow(ctx, r.store.db, row)
+}
+
+// latestAcceptedReport reads the report the host accepted for a job and when;
+// it is nil when there is none.
+func latestAcceptedReport(ctx context.Context, q *db.Queries, jobID string) (*api.WorkerReportAcceptance, string, error) {
+	row, err := q.LatestAcceptedWorkerReport(ctx, jobID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, "", nil
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	var acceptance api.WorkerReportAcceptance
+	if err := json.Unmarshal([]byte(row.Acceptance), &acceptance); err != nil {
+		return nil, "", err
+	}
+	if acceptance.WorkerID != jobID || acceptance.Report == nil || acceptance.Grounding == nil {
+		return nil, "", nil
+	}
+	return &acceptance, row.AcceptedAt, nil
+}
+
+// failedAttemptResult reads only findings committed to this job's root worklog
+// and a host-accepted report attached to this job's child tool result. Raw
+// child input, command output and unaccepted model reports remain child-local.
+func failedAttemptResult(ctx context.Context, q *db.Queries, jobID string) (api.WorkerResult, error) {
+	result := api.WorkerResult{Status: "failed"}
+	report := &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusBlocked}
+	acceptance, _, err := latestAcceptedReport(ctx, q, jobID)
+	if err != nil {
+		return result, err
+	}
+	if acceptance != nil {
+		report = acceptance.Report
+		result.Grounding = acceptance.Grounding
+		result.ReportEvaluated = true
+	}
+	notes, err := q.ListFailedWorkerFindingNotes(ctx, jobID)
+	if err != nil {
+		return result, err
+	}
+	var text strings.Builder
+	text.WriteString("Worker coverage is incomplete.")
+	if len(notes) > 0 {
+		fmt.Fprintf(&text, " Retained %d committed worklog findings.", notes[0].Total)
+		for _, note := range notes {
+			fmt.Fprintf(&text, "\nFinding %d: %s (%s)", note.ID, note.Summary, note.Ref)
+		}
+	}
+	if report.Brief != "" {
+		text.WriteString("\n")
+		text.WriteString(report.Brief)
+	}
+	report.Brief = text.String()
+	report.LegStatus = api.CompletionLegStatusBlocked
+	result.Summary = report.Brief
+	result.CompletionReport = report
+	return result, nil
 }

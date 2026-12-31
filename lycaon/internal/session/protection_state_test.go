@@ -290,7 +290,7 @@ func TestOverlayChangedPathsFeedWorkerProof(t *testing.T) {
 	}
 	changed, err := session.InspectOverlayChangedEntries(t.Context(), task, nil, "")
 	testutil.FailErr(t, "inspect worker entries", err)
-	proof, err := workercompletion.BuildWorkerCompletionProofWithEntries(nil, changed, scope.Paths, workercompletion.SourceRevision{
+	proof, err := workercompletion.BuildWorkerCompletionProofWithEntries(t.Context(), nil, changed, scope.Paths, workercompletion.SourceRevision{
 		Revision: "revision-1", RootDigest: "root-1",
 	})
 	testutil.FailErr(t, "build worker proof", err)

@@ -136,7 +136,7 @@ func (b *BranchService) readCheckpoint(checkpointID, storeDir string) (resultlin
 			if err == nil {
 				return resultlineage.Checkpoint{Parents: manifest.ParentCheckpoints, Publisher: manifest.WorkerID}, nil
 			}
-			if storeDir == "" || !errors.Is(err, os.ErrNotExist) {
+			if storeDir == "" || (!errors.Is(err, os.ErrNotExist) && !errors.Is(err, checkpoint.ErrCheckpointNotFound)) {
 				return resultlineage.Checkpoint{}, err
 			}
 		} else if storeDir == "" {
@@ -145,6 +145,9 @@ func (b *BranchService) readCheckpoint(checkpointID, storeDir string) (resultlin
 	}
 	if storeDir == "" {
 		return resultlineage.Checkpoint{}, errors.New("no checkpoint store")
+	}
+	if _, err := os.Stat(storeDir); err != nil {
+		return resultlineage.Checkpoint{}, err
 	}
 	store, err := checkpoint.NewStore(storeDir)
 	if err != nil {

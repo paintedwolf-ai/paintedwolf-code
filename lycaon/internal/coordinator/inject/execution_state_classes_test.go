@@ -40,14 +40,14 @@ func TestPrerequisitesFollowPolicyDeclarations(t *testing.T) {
 	}
 	for _, entry := range entries {
 		code, props := entry.Code, entry.Properties
-		gated := executionReceipt(toolcontract.ToolVerify, "gated", api.InvocationStatusRejected, code)
+		gated := executionReceipt("verify", "gated", api.InvocationStatusRejected, code)
 		if got, want := rejectedChange(gated.ToolResult), props.PrerequisiteTool == toolcontract.ToolUpdateProgress; got != want {
 			t.Errorf("%s: rejected change = %v, declares update_progress = %v", code, got, want)
 		}
 		for _, tool := range []string{toolcontract.ToolUpdateProgress, toolcontract.ToolRequestTools} {
 			rejected := executionReceipt(toolcontract.ToolWrite, "rejected", api.InvocationStatusRejected, code)
 			later := executionReceipt(tool, "later", api.InvocationStatusCompleted, "")
-			ops := projectExecutionState([]api.Message{rejected, later}, "").Operations
+			ops := projectExecutionState(t.Context(), []api.Message{rejected, later}, "").Operations
 			noted := len(ops) > 0 && (ops[0].ChecklistAfter || ops[0].ToolRequestAfter)
 			if want := props.PrerequisiteTool == tool; noted != want {
 				t.Errorf("%s then %s: prerequisite noted = %v, declared %q", code, tool, noted, props.PrerequisiteTool)

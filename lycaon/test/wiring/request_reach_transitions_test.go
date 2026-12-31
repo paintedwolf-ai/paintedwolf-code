@@ -359,9 +359,9 @@ func verifyAskUpgradeInvariants(
 					readOnlyChildAgent, i, meta.Name,
 				))
 			}
-			if meta.Name == "command" && argFields(meta.ArgsSchema)["verification"] {
+			if meta.Name == "command" && argFields(meta.ArgsSchema)["capability_request"] {
 				out = append(out, fmt.Sprintf(
-					"worker/%s [self_now] (scope_mode=read, request=%d): Ask-spawned child offered unpruned `command.verification`",
+					"worker/%s [self_now] (scope_mode=read, request=%d): Ask-spawned child offered unpruned `command.capability_request`",
 					readOnlyChildAgent, i,
 				))
 			}
@@ -416,7 +416,7 @@ func TestAskModeProjectedRequests(t *testing.T) {
 		t.Fatal("Ask request omitted read-only command")
 	}
 	fields := argFields(commandSchema)
-	for _, hidden := range []string{"capability_request", "secret_use", "snapshot_capture", "socks_proxy", "terminal_capture", "verification"} {
+	for _, hidden := range []string{"capability_request", "secret_use", "snapshot_capture", "socks_proxy", "terminal_capture"} {
 		if fields[hidden] {
 			t.Fatalf("Ask request exposed command.%s", hidden)
 		}

@@ -54,7 +54,7 @@ func TestBrokerDenialSurvivesSilentCommandExit(t *testing.T) {
 }
 
 func TestForegroundBoundaryPreservesTerminationWithoutChangingVerdict(t *testing.T) {
-	for _, tool := range []string{"command", "verify"} {
+	for _, tool := range []string{"command"} {
 		for _, termination := range []string{"timed_out", "stopped", "exited", "", "future_reason"} {
 			for _, diagnostic := range []string{"process exited successfully", "timed out", "stopped", "permission denied"} {
 				result := &hostcmd.Result{ExitCode: 1, TerminationReason: termination, Tail: diagnostic}

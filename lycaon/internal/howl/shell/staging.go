@@ -275,7 +275,7 @@ func (s *session) finishStaged(ctx context.Context, sql string) error {
 	}
 	inputs := s.store.inputGenerations(s.store.tx.deps)
 	delete(inputs, s.store.leases["main"].RootID)
-	if err := s.commit(ctx, sql, func() {
+	if _, err := s.commit(ctx, sql, 0, nil, func() {
 		if s.store.tx.writes > 0 {
 			s.store.stagedWritten = true
 		}

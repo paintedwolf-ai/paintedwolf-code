@@ -23,30 +23,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// nudgeProcessWait wakes only the owning session's matching process subscription.
-func (m *Service) nudgeProcessWait(ctx context.Context, sessionID, handle string, wake anchor.ID, env anchor.Envelope) bool {
-	if m == nil || strings.TrimSpace(sessionID) == "" {
-		return false
-	}
-	waits, nudges := m.waits, m.nudges
-	if waits == nil || nudges == nil {
-		return false
-	}
-	if wake == anchor.ProcessRefused {
-		if !waits.SessionSleepingOnRefusal(sessionID, handle) {
-			return false
-		}
-		nudges.NudgeProcessRefused(ctx, sessionID, handle, env)
-		return true
-	}
-	if !waits.SessionSleepingOnProcess(sessionID, handle) {
-		return false
-	}
-	nudges.NudgeProcessFinished(ctx, sessionID, handle, env)
-	return true
-}
-
-// HandleCommandCompletion records a settled command or verify and wakes a matching wait.
+// HandleCommandCompletion records a settled command and wakes a matching wait.
 func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgprocess.Completion) {
 	if completion.ReleaseNotices != nil {
 		defer completion.ReleaseNotices()
@@ -67,14 +44,11 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 		waits.WaitReportPending(ctx, completion.SessionID, completion.Handle)
 	}
 	sess, err := m.store.Get(ctx, completion.SessionID)
-	if err == nil && sess != nil && len(completion.Stages) > 0 &&
+	// A continued program recorded its own run, with what its checks judged.
+	if err == nil && sess != nil && len(completion.Stages) > 0 && completion.ProgramReceipt == nil &&
 		(completion.OriginTool == verification.ProducerVerify || completion.OriginTool == verification.ProducerCommand) {
-		programID := ""
-		if completion.ProgramReceipt != nil {
-			programID = completion.ProgramReceipt.ProgramID
-		}
 		m.Verification.RecordSourceRunTerminal(ctx, sess, completion.RunID, completion.OriginTool, tools.SourceRunCapture{
-			CheckID: completion.ToolCallID, ProgramID: programID, IsCheck: completion.IsCheck,
+			CheckID: completion.ToolCallID, IsCheck: completion.IsCheck,
 			Command: hostcmd.CommandLine(completion.Stages), ExitCode: completion.ExitCode,
 			Verdict: verification.BackgroundOutcome(completion), Cwd: completion.Cwd,
 			SourceRevision: completion.SourceRevision, SourceRootDigest: completion.SourceRootDigest,
@@ -103,7 +77,7 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 		occID = "process_done:" + handle + ":" + completion.FinishedAt.UTC().Format(time.RFC3339Nano)
 	}
 	outcome := awaitstore.OutcomeSatisfied
-	if completion.ExitCode != 0 || completion.Failure != nil || completion.BoundaryRefusal != "" {
+	if verification.BackgroundOutcome(completion) != api.SourceVerdictPassed {
 		outcome = awaitstore.OutcomeFailed
 	}
 	fact := watch.ProcessCompletionFact{
@@ -114,7 +88,7 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 		Report:       digest,
 	}
 	unread := err != nil && !errors.Is(err, store.ErrSessionNotFound)
-	published := false
+	published, taken := false, false
 	m.recordOrHold(ctx, completion.SessionID, fact, func(ctx context.Context) error {
 		if unread {
 			var err error
@@ -130,7 +104,16 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 			published = true
 			observePublishedReport(ctx, completion, fact, publishedAt)
 		}
-		return m.announceCompletion(ctx, completion, fact, observed, sess != nil && sess.IsWorkerChild())
+		env := anchor.Envelope{Subject: handle, CommandCompletionDigest: digest, CommandExitObservation: completion.ExitObservation}
+		if !taken && m.nudges != nil {
+			if taken, err = m.nudges.EndProcessWait(ctx, completion.SessionID, handle, env); err != nil {
+				return err
+			}
+		}
+		if taken {
+			return m.recordTaken(ctx, completion.SessionID, fact)
+		}
+		return m.announceCompletion(ctx, completion, fact, env, observed, sess != nil && sess.IsWorkerChild())
 	})
 }
 
@@ -147,28 +130,27 @@ func observePublishedReport(ctx context.Context, completion bgprocess.Completion
 	})
 }
 
-// announceCompletion tells the waits, watches or the session itself that a
-// command's report is stored. One of them tells it, so who does is settled
-// before anything is said; an error leaves that open.
-func (m *Service) announceCompletion(ctx context.Context, completion bgprocess.Completion, fact watch.ProcessCompletionFact, observed, isWorker bool) error {
-	handle, occID := fact.Handle, fact.OccurrenceID
-	env := anchor.Envelope{
-		Subject:                 handle,
-		CommandCompletionDigest: fact.Report,
+// recordTaken records that the session's wait has the command's end, so that no
+// watch presents it again.
+func (m *Service) recordTaken(ctx context.Context, sessionID string, fact watch.ProcessCompletionFact) error {
+	if m.watches == nil {
+		return nil
 	}
-	if completion.ExitObservation != nil {
-		env.CommandExitObservation = completion.ExitObservation
+	dec, err := watch.ClaimPresentation(ctx, m.watches, watch.SessionOwner(sessionID), fact.OccurrenceID, watch.ClaimDirectWait, true, "direct_wait:"+fact.Handle)
+	if err != nil {
+		return err
 	}
+	if dec.TransferredKick {
+		m.dropQueuedProcessKick(sessionID, fact.Handle)
+	}
+	_, err = m.watches.RecordProcessCompletion(ctx, sessionID, fact)
+	return err
+}
 
-	if m.waits != nil && m.nudges != nil && m.waits.SessionSleepingOnProcess(completion.SessionID, completion.Handle) {
-		if err := m.claimDirectProcessWait(ctx, completion.SessionID, occID, handle); err != nil {
-			return err
-		}
-		_, watchErr := m.watches.RecordProcessCompletion(ctx, completion.SessionID, fact)
-		if m.nudgeProcessWait(ctx, completion.SessionID, completion.Handle, anchor.ProcessFinished, env) || watchErr != nil {
-			return watchErr
-		}
-	}
+// announceCompletion tells the watches, or else the session itself, that a
+// command's report is stored. An error leaves open who tells it.
+func (m *Service) announceCompletion(ctx context.Context, completion bgprocess.Completion, fact watch.ProcessCompletionFact, env anchor.Envelope, observed, isWorker bool) error {
+	handle, occID := fact.Handle, fact.OccurrenceID
 
 	if m.watches != nil {
 		pres, err := m.watches.RecordProcessCompletion(ctx, completion.SessionID, fact)
@@ -239,17 +221,6 @@ func observeProcessReportDelivery(sessionID, handle, occID, evidenceRef string, 
 	})
 }
 
-func (m *Service) claimDirectProcessWait(ctx context.Context, sessionID, occID, handle string) error {
-	if m.watches == nil {
-		return nil
-	}
-	dec, err := watch.ClaimPresentation(ctx, m.watches, watch.SessionOwner(sessionID), occID, watch.ClaimDirectWait, true, "direct_wait:"+handle)
-	if dec.TransferredKick {
-		m.dropQueuedProcessKick(sessionID, handle)
-	}
-	return err
-}
-
 func (m *Service) dropQueuedProcessKick(sessionID, handle string) {
 	if dropper, ok := m.Guidance.(SubjectDropper); ok {
 		dropper.DropSubject(sessionID, anchor.ProcessFinished, handle)
@@ -266,12 +237,13 @@ func (m *Service) HandleCommandRefusal(ctx context.Context, notice bgprocess.Ref
 		return
 	}
 	digest := m.withPostToolGuidance(ctx, sess, notice.OriginTool, commandRefusalDigest(notice),
-		guidance.ToolResultFacts{Confine: notice.Observation, RunningCommand: notice.Handle})
+		guidance.ToolResultFacts{Confine: notice.Observation})
 	env := anchor.Envelope{
 		Subject:              strings.TrimSpace(notice.Handle),
 		CommandRefusalDigest: digest,
 	}
-	if m.nudgeProcessWait(ctx, notice.SessionID, notice.Handle, anchor.ProcessRefused, env) {
+	if m.waits != nil && m.nudges != nil && m.waits.SessionSleepingOnRefusal(notice.SessionID, notice.Handle) {
+		m.nudges.NudgeProcessRefused(ctx, notice.SessionID, notice.Handle, env)
 		return
 	}
 	if !sess.IsWorkerChild() {

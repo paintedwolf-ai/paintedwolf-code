@@ -174,7 +174,7 @@ func (s *RunStore) InsertForWorker(ctx context.Context, scan api.CodeScan, paths
 		if err := insertRunFactsTx(ctx, tx, scan, baseSnapshotID, worker); err != nil {
 			return err
 		}
-		if _, err := bindScanContextsTx(ctx, qtx, scan.ID, scan.AssessmentID, scan.WorkflowRunID, scan.SessionID, scan.CreatedAt); err != nil {
+		if _, err := bindScanContextsTx(ctx, qtx, tx, scan.ID, scan.AssessmentID, scan.WorkflowRunID, scan.SessionID, scan.CreatedAt); err != nil {
 			return err
 		}
 		return s.tx.emitScanTx(ctx, tx, scan.ID)

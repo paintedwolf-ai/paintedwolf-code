@@ -91,6 +91,12 @@ type frame struct {
 	// errexitIgnored marks contexts whose failure never exits: conditions,
 	// the non-final side of && and ||, and negated statements.
 	errexitIgnored bool
+	// check notes unhandled failures for a verify that judges this frame, and
+	// failureHandled marks where the checked commands handle one themselves.
+	check          *checkScope
+	failureHandled bool
+	// upstream are the pipeline stages before the one this frame runs in.
+	upstream *upstreamStages
 }
 
 // substitutionStatus retains the ordinary statuses of the substitutions one

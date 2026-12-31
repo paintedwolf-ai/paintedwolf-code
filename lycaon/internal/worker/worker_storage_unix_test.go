@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"os"
 	"path/filepath"
 	"slices"
@@ -762,6 +763,12 @@ func (h promoteCaptureHook) RecordPromotedPrimaryPaths(context.Context, string, 
 	}
 }
 
+type promoteSessionHook struct{}
+
+func (promoteSessionHook) OpenResults(context.Context, string, string, string) ([]overlayplan.LatestResult, error) {
+	return nil, nil
+}
+
 func TestLiveNoopAndDropObservedAcrossLanding(t *testing.T) {
 	type scenario struct {
 		name        string
@@ -824,7 +831,7 @@ func TestLiveNoopAndDropObservedAcrossLanding(t *testing.T) {
 			if tc.mutateAt == "before_first" {
 				svc.Captures = promoteCaptureHook(mutate)
 			} else {
-				svc.beforeSettle = mutate
+				svc.beforeSettle = func(context.Context) { mutate() }
 			}
 			var in api.PromoteOverlayInput
 			if tc.action != "" {
@@ -879,7 +886,7 @@ func TestLiveDropSpecialAndOversizedEntries(t *testing.T) {
 				svc := newMergeServiceForFixture(t, f)
 				if mutateDuring {
 					mutated := false
-					svc.beforeSettle = func() {
+					svc.beforeSettle = func(context.Context) {
 						if mutated {
 							return
 						}
