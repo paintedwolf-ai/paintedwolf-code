@@ -65,9 +65,15 @@ class CaseTests(unittest.TestCase):
                     transaction["next_hash"] = "0" * 64
                 (records / "transaction.json").write_text(json.dumps(transaction))
         installation.launch.side_effect = launch
-        installation.healthy.side_effect = lambda version: {"health": {"version": version, "status": "ok",
-            "schema_version": 6 if fault == "schema" and version == "1.1.0" else 5}, "port": 1234,
-            "engine_executable": str(app / "Contents/MacOS/pw")}
+        def healthy(version):
+            schema = 5
+            if fault == "schema" and version == "1.1.0":
+                schema = 6
+            elif fault == "restart_schema" and len(launches) == activating + 1:
+                schema = 6
+            return {"health": {"version": version, "status": "ok", "schema_version": schema},
+                    "port": 1234, "engine_executable": str(app / "Contents/MacOS/pw")}
+        installation.healthy.side_effect = healthy
         def run(arguments, stdout=None, **_):
             if arguments[1:2] == ["--apply-update"]:
                 self.assertEqual(arguments[0], str(executable))
@@ -94,10 +100,12 @@ class CaseTests(unittest.TestCase):
                     driver.run_case(case, plan, root, work, config, evidence)
             elif fault:
                 message = {"channel": "unexpected release", "exchange": "did not exchange",
-                           "hash": "executable differs", "schema": "unexpected schema"}[fault]
+                           "hash": "executable differs", "schema": "unexpected schema",
+                           "restart_schema": "restarted engine has an unexpected schema"}[fault]
                 with self.assertRaisesRegex(ValueError, message):
                     driver.run_case(case, plan, root, work, config, evidence)
-                self.assertEqual(len(launches), 1 if fault == "channel" else activating)
+                expected_launches = 1 if fault == "channel" else activating + 1 if fault == "restart_schema" else activating
+                self.assertEqual(len(launches), expected_launches)
             else:
                 result = driver.run_case(case, plan, root, work, config, evidence)
                 self.assertEqual(result["result"], "passed")
@@ -128,6 +136,9 @@ class CaseTests(unittest.TestCase):
 
     def test_a_source_through_1_0_2_activates_on_the_launch_after_its_committed_handoff(self):
         self.exercise(source="1.0.2")
+
+    def test_restart_rejects_an_unexpected_schema_version(self):
+        self.exercise(fault="restart_schema")
         for fault in ("exchange", "hash", "schema"):
             with self.subTest(fault=fault):
                 self.exercise(fault=fault, source="1.0.2")
