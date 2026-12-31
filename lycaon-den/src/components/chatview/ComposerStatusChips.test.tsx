@@ -544,4 +544,22 @@ describe("ComposerStatusChips project trust state", () => {
     await waitFor(() => expect(chip.textContent).toContain("Unavailable"));
   });
 
+  it("keeps the known trust state visible when opening trust review fails", async () => {
+    const openProjectTrustReview = vi.fn().mockRejectedValue(new Error("review open failed"));
+    connection.client = readyClient({ openProjectTrustReview });
+    const { preparation } = mountChips();
+    await waitFor(() => expect(preparation.ready()).toBe(true));
+
+    const chip = screen.getByTestId("status-chip-trust");
+    expect(chip.textContent).not.toBe("Trust unavailable");
+
+    fireEvent.click(chip);
+    flush();
+    const reviewButton = await waitFor(() => screen.getByRole("button", { name: /review/i }));
+    fireEvent.click(reviewButton);
+
+    await waitFor(() => expect(openProjectTrustReview).toHaveBeenCalledWith("p1"));
+    expect(chip.textContent).not.toBe("Trust unavailable");
+  });
+
 });
