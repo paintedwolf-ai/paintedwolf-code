@@ -28,5 +28,9 @@ const (
 	opPseudo         = 128
 )
 
+// HostMarkers keeps private-use host marker scalars (U+10FF00..U+10FFFF)
+// out of merged character classes so alternation branches preserve them.
+const HostMarkers standard.Flags = 1 << 14
+
 // ScalarCollation selects locale-independent single-scalar collating atoms.
 const ScalarCollation standard.Flags = 1 << 15

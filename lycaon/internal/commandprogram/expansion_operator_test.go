@@ -52,6 +52,39 @@ func TestParameterOperatorsFollowShellSemantics(t *testing.T) {
 	}
 }
 
+func TestParameterPatternKeepsPrivateUseMarkersLiteral(t *testing.T) {
+	boundaryMarker := string(rune(0x10FFF4))
+	unknownMarker := string(rune(0x10FF00))
+	environment := []string{
+		"PLAIN=foo",
+		"MARKED=" + boundaryMarker + "foo",
+		"UNKNOWN=" + unknownMarker + "bar",
+	}
+	cases := []struct {
+		name, source string
+		want         []string
+	}{
+		{"boundary marker scalar does not match plain text prefix", ": ${PLAIN#" + boundaryMarker + "foo}", []string{"foo"}},
+		{"boundary marker scalar strips only literal scalar", ": ${MARKED#" + boundaryMarker + "}", []string{"foo"}},
+		{"unknown private-use marker stays literal on plain text", ": ${PLAIN#" + unknownMarker + "}", []string{"foo"}},
+		{"unknown private-use marker matches and replaces literally", ": ${UNKNOWN/" + unknownMarker + "/ok}", []string{"okbar"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			memory := testMemory(t)
+			scope := testScope(t, memory, environment)
+			expander, evaluator := fixtureExpander(t, commandsurface.OSGlobFiles{Dir: t.TempDir()}, memory)
+			got := fieldValues(t, expander, scope, parsedWords(t, c.source)[1:])
+			if !reflect.DeepEqual(got, c.want) {
+				t.Fatalf("%s expanded to %q, want %q", c.source, got, c.want)
+			}
+			if len(evaluator.calls) != 0 || memory.InUse().Working != 0 {
+				t.Fatalf("operator expansion dispatched %v or retained %+v", evaluator.calls, memory.InUse())
+			}
+		})
+	}
+}
+
 func TestParameterErrorOperatorRefusesUnsetValue(t *testing.T) {
 	memory := testMemory(t)
 	scope := testScope(t, memory, []string{"EMPTY="})

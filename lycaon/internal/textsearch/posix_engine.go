@@ -49,6 +49,9 @@ func (e POSIXEngine) compile(ctx context.Context, pattern string, extended, fold
 		return nil, err
 	}
 	flags := syntax.PerlX | syntax.OneLine | syntax.DotNL | syntax.ClassNL | regexp2.ScalarCollation
+	if t.marked {
+		flags |= regexp2.HostMarkers
+	}
 	if fold {
 		flags |= syntax.FoldCase
 	}
