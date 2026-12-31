@@ -128,10 +128,8 @@ func (r *renderSuite) checkCitationRefusalRecovery(t *testing.T) {
 	}
 	reject, blocked := h.Policy.FinishBlock(ctx, sess, func(gc *oar.GuardContext) error {
 		gc.Session.Surface = "implement_investigate"
-		gc.PutRejectData(policycode.InvestCitationUnverifiable.String(), map[string]any{
-			"grounding_verdict": policycode.InvestCitationUnverifiable.String(),
-			"unverifiable_file": "README.md",
-		})
+		gc.Grounding.CitationUnverifiable = true
+		gc.PutRejectData(policycode.InvestCitationUnverifiable.String(), guidance.OffenderHintData([]string{"README.md:9"}))
 		return nil
 	})
 	if !blocked || reject == nil {
