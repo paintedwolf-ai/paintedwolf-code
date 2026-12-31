@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/textfile"
 )
@@ -100,10 +102,60 @@ func checkRestrictedPromotion(t *testing.T, mode os.FileMode, dirty, commit bool
 		(*f.changes)[0].Document.Draft != want || contributionCount(t, f, before.ID) != count+1 {
 		t.Fatalf("landed document = %+v, changes = %+v", stored, *f.changes)
 	}
+	if result.TextBefore.DocumentID != before.ID || result.TextBefore.Epoch != before.Epoch ||
+		result.TextAfter.DocumentID != stored.ID || result.TextAfter.Epoch != stored.Epoch {
+		t.Fatalf("staged text identity mismatch: before=%+v after=%+v", result.TextBefore, result.TextAfter)
+	}
+	if gotBeforeLen := contiguousSpanLength(t, result.TextBefore.Spans); gotBeforeLen != uint32(len(before.Draft)) {
+		t.Fatalf("TextBefore spans cover %d chars, want %d (%q)", gotBeforeLen, len(before.Draft), before.Draft)
+	}
+	if gotAfterLen := contiguousSpanLength(t, result.TextAfter.Spans); gotAfterLen != uint32(len(want)) {
+		t.Fatalf("TextAfter spans cover %d chars, want %d (%q)", gotAfterLen, len(want), want)
+	}
+	if added := addedSpanText(stored.Draft, result.TextBefore.Spans, result.TextAfter.Spans); added != "promoted " {
+		t.Fatalf("worker-added text in TextAfter = %q, want %q (dirty=%t)", added, "promoted ", dirty)
+	}
 	var job string
 	testutil.FailErr(t, "read worker contribution", f.store.db.QueryRowContext(ctx,
 		"SELECT job_id FROM source_text_contributions WHERE document_id=? AND revision=?", stored.ID, stored.Revision).Scan(&job))
 	if job != "worker-job-42" {
 		t.Fatalf("worker contribution credited to %q", job)
 	}
+}
+
+func contiguousSpanLength(t *testing.T, spans []sourceledger.TextSpan) uint32 {
+	t.Helper()
+	var pos uint32
+	for _, s := range spans {
+		if s.Index != pos {
+			t.Fatalf("non-contiguous text span %+v at offset %d", s, pos)
+		}
+		pos += s.Length
+	}
+	return pos
+}
+
+func addedSpanText(text string, before, after []sourceledger.TextSpan) string {
+	type charID struct {
+		client uint32
+		clock  uint32
+	}
+	existing := make(map[charID]struct{})
+	for _, s := range before {
+		for offset := uint32(0); offset < s.Length; offset++ {
+			existing[charID{client: s.Client, clock: s.Clock + offset}] = struct{}{}
+		}
+	}
+	var out strings.Builder
+	for _, s := range after {
+		for offset := uint32(0); offset < s.Length; offset++ {
+			if _, ok := existing[charID{client: s.Client, clock: s.Clock + offset}]; !ok {
+				idx := int(s.Index + offset)
+				if idx >= 0 && idx < len(text) {
+					out.WriteByte(text[idx])
+				}
+			}
+		}
+	}
+	return out.String()
 }
