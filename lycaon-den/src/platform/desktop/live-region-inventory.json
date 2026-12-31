@@ -124,6 +124,7 @@
   "components/workflow/WorkflowFeedbackArtifacts.tsx": 2,
   "components/workflow/WorkflowFeedbackCard.tsx": 1,
   "components/workflow/WorkflowsTab.tsx": 3,
+  "components/worklog/WorklogPanel.tsx": 1,
   "components/WorkspaceFoldersPanel.tsx": 1,
   "files/commands/MoveSourceDialog.tsx": 2,
   "files/components/FileOperationStatus.tsx": 3,
