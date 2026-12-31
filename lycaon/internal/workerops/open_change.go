@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -40,7 +41,7 @@ func (r Reader) LatestOpenChange(ctx context.Context, actor workerrecords.Actor,
 		}
 		job, ok := jobs[round.JobID]
 		if !ok || job.ParentSessionID != actor.SessionID {
-			return nil, fmt.Errorf("missing job %q for settled worker round", round.JobID)
+			return nil, fmt.Errorf("%w: job %q of a settled round is not among the readable jobs", db.ErrDamaged, round.JobID)
 		}
 		if RoundChangeForJob(round, job, dispByResult[round.ResultID]) == workerstate.ResultChangeOpen {
 			open = append(open, round)

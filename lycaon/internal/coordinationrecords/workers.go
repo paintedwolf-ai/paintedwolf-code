@@ -180,7 +180,7 @@ func (d Deps) messageRole() workerrecords.Role {
 
 // unreadBy reports whether m is outstanding for this invocation's reader.
 func (d Deps) unreadBy(m workerrecords.Message, state workerrecords.MessageState) bool {
-	return m.RecipientRole == d.messageRole() && state.Read == workerrecords.ReadStateUnread
+	return m.RecipientRole == d.messageRole() && state.Read == api.WorkerMessageReadStateUnread
 }
 
 func (d Deps) unreadForReader(ctx context.Context, workerID string) (int64, error) {
