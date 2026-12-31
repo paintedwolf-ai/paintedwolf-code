@@ -49,6 +49,22 @@ func (c RoundChanges) report(previous *api.WorkerChangeReport, saved bool) *api.
 	return &report
 }
 
+func (k keptChanges) applyStorageLocations(report *api.WorkerChangeReport) *api.WorkerChangeReport {
+	if !k.inRecoveryFolder && k.inWorkspace == "" {
+		return report
+	}
+	if report == nil {
+		report = &api.WorkerChangeReport{}
+	}
+	if k.inRecoveryFolder {
+		report.ChangesInRecoveryFolder = true
+	}
+	if k.inWorkspace != "" {
+		report.ChangesInWorkspace = k.inWorkspace
+	}
+	return report
+}
+
 func (k keptChanges) addRecoveryNotice(result *api.WorkerResult) {
 	if notice := k.recoveryNotice(); notice != "" {
 		result.UnsavedChanges = notice

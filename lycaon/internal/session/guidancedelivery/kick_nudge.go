@@ -463,9 +463,7 @@ func (m *Service) GateObligations(ctx context.Context, sessionID string, frame i
 		if err != nil {
 			return nil, err
 		}
-		if manifest != nil {
-			fb = fb.WithWorkflowArchive(manifest.Archive)
-		}
+		fb = fb.WithWorkflowArchive(manifest.Archive)
 	}
 	runCtx := frame.RunContext
 	leaves := unsatisfiedFrameGateLeaves(frame)

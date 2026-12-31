@@ -78,11 +78,11 @@ func TestTurnRequestRetainsResolvedWorkflowAndRecordedDecision(t *testing.T) {
 		ID: "job-cont", ParentSessionID: "parent", ChildSessionID: "child",
 		AgentType: "implementer", Brief: "work-unit-42", LegID: "leg-1", Prompt: "",
 	}}}
-	cont.SetWorkerBriefs(func(jobID string) (string, bool) {
+	cont.SetWorkerBriefs(func(_ context.Context, jobID string) (string, bool, error) {
 		if jobID == "job-cont" {
-			return "Implement the parser cleanly", true
+			return "Implement the parser cleanly", true, nil
 		}
-		return "", false
+		return "", false, nil
 	})
 	text, ok, err = cont.WorkerRequest(t.Context(), child, "job-cont", "", nil)
 	testutil.FailErr(t, "continuation worker request", err)
@@ -91,8 +91,10 @@ func TestTurnRequestRetainsResolvedWorkflowAndRecordedDecision(t *testing.T) {
 	}
 	// If records lookup fails or returns no brief for a continuation job,
 	// WorkerRequest returns no request rather than falling back to job.Brief.
-	cont.SetWorkerBriefs(func(string) (string, bool) { return "", false })
-	if text, ok = cont.WorkerRequest(child, "job-cont", "", nil); ok || text != "" {
+	cont.SetWorkerBriefs(func(context.Context, string) (string, bool, error) { return "", false, nil })
+	text, ok, err = cont.WorkerRequest(t.Context(), child, "job-cont", "", nil)
+	testutil.FailErr(t, "continuation worker request on brief miss", err)
+	if ok || text != "" {
 		t.Fatalf("continuation worker request on brief miss = (%q, %v), want empty/false", text, ok)
 	}
 }

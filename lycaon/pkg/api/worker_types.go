@@ -341,6 +341,7 @@ type WorkerFolders struct {
 	WorkspaceStateRoot string `json:"-"`
 	WorkspaceRoot      string `json:"-"`
 	IsolatedWorkspace  bool   `json:"-"`
+	KeptWorkspace      string `json:"kept_workspace,omitempty"`
 }
 
 type WorkerTask struct {
@@ -388,9 +389,8 @@ type WorkerTask struct {
 	Scope *TaskScope `json:"scope,omitempty"`
 	Files []string   `json:"files,omitempty"`
 
-	WorkerFolders `json:"-"`
+	WorkerFolders
 
-	KeptWorkspace         string            `json:"kept_workspace,omitempty"`
 	MergeStatus           WorkerMergeStatus `json:"merge_status,omitempty"`
 	Result                *WorkerResult     `json:"result,omitempty"`
 	Failure               *WorkerFailure    `json:"failure,omitempty"`

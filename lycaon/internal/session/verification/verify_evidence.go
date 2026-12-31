@@ -149,25 +149,33 @@ func (m *Service) SourceVerifyCommand(ctx context.Context, projectDir string) st
 	return strings.TrimSpace(m.verifyConfig.VerifyTestCommand(projectDir))
 }
 
-func (m *Service) SourceEvidenceRoot(ctx context.Context, sess *api.Session) string {
+func (m *Service) sourceEvidenceRoot(ctx context.Context, sess *api.Session) (string, error) {
 	if m == nil || sess == nil {
-		return ""
+		return "", nil
 	}
 	if m.workerQueue != nil && sess.IsWorkerChild() {
-		if task, ok := m.workerQueue.Get(workercontext.Job(ctx)); ok && task != nil {
+		task, ok, err := m.workerQueue.ReadTask(ctx, workercontext.Job(ctx))
+		if err != nil {
+			return "", err
+		}
+		if ok && task != nil {
 			if root := strings.TrimSpace(task.WorkspaceRoot); root != "" {
-				return root
+				return root, nil
 			}
 		}
 	}
 	var root string
 	if m.workspace != nil {
-		root, _ = m.workspace.ActivePath(ctx, sess)
+		var err error
+		root, err = m.workspace.ActivePath(ctx, sess)
+		if err != nil {
+			return "", err
+		}
 	}
 	if strings.TrimSpace(root) == "" {
 		root = sess.WorkspacePath
 	}
-	return strings.TrimSpace(root)
+	return strings.TrimSpace(root), nil
 }
 
 // EvidenceRootFor returns the host data dir when the session has a project_id.
@@ -400,8 +408,13 @@ func (m *Service) evaluateGateEvidence(ctx context.Context, sess *api.Session, h
 			}
 		}
 		// Settle once, only when there is an eligible check to compare.
+		var root string
 		if attempts == 0 {
-			currentRevision, currentRootDigest = m.SettledRevision(ctx, m.SourceEvidenceRoot(ctx, sess))
+			var rootErr error
+			root, rootErr = m.sourceEvidenceRoot(ctx, sess)
+			if rootErr == nil {
+				currentRevision, currentRootDigest = m.SettledRevision(ctx, root)
+			}
 		}
 		attempts++
 		revision, _ := rec.Artifacts["source_revision"].(string)
@@ -409,7 +422,14 @@ func (m *Service) evaluateGateEvidence(ctx context.Context, sess *api.Session, h
 		if currentRevision == "" || currentRootDigest == "" || revision != currentRevision || rootDigest != currentRootDigest {
 			continue
 		}
-		if m.checkStaleByObservation(ctx, sess, m.SourceEvidenceRoot(ctx, sess), checkID) {
+		if root == "" {
+			var rootErr error
+			root, rootErr = m.sourceEvidenceRoot(ctx, sess)
+			if rootErr != nil {
+				continue
+			}
+		}
+		if m.checkStaleByObservation(ctx, sess, root, checkID) {
 			continue
 		}
 		cwd, _ := rec.Artifacts["cwd"].(string)

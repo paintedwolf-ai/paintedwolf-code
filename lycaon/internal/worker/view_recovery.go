@@ -19,9 +19,10 @@ type WorkerViewRecovery interface {
 // ViewRecoveryError is the typed reason a worker could not resume after a restart. Its reason
 // is the structured fact; its text is diagnostic only.
 type ViewRecoveryError struct {
-	WorkerID string
-	Reason   recovery.RecoveryReason
-	Cause    error
+	WorkerID    string
+	Reason      recovery.RecoveryReason
+	Interrupted *recovery.InterruptedWorkingRecord
+	Cause       error
 }
 
 func (e *ViewRecoveryError) Error() string {
@@ -95,7 +96,7 @@ func settleRecoveredTask(ctx context.Context, queue WorkerQueue, branches Worker
 		return fenceUnresolvedTask(ctx, queue, task.ID)
 	}
 	if report.Reason != recovery.ReasonRecovered {
-		return failRecoveredTask(ctx, queue, task, &ViewRecoveryError{WorkerID: task.ID, Reason: report.Reason, Cause: report.Err})
+		return failRecoveredTask(ctx, queue, task, &ViewRecoveryError{WorkerID: task.ID, Reason: report.Reason, Interrupted: report.Interrupted, Cause: report.Err})
 	}
 	_, lease, _, err := branches.EnsureWorkerBranch(ctx, task.ID)
 	if errors.Is(err, ErrWorkerBranchUnread) {

@@ -175,6 +175,7 @@ func TestCancelWithNoChangesRetainsNothing(t *testing.T) {
 // The overlay budget limits what review can seal. It must never make a cancel lose work or stick.
 func TestCancelRetainsChangesPastTheOverlayBudget(t *testing.T) {
 	f := newEngineFixture(t)
+	f.losePublications()
 	task := f.claimMaterializedWorker()
 	const files = 10_001
 	for i := range files {
@@ -221,7 +222,7 @@ func TestFailedRetentionKeepsTheTreeAndReportsUnresolvedThroughEveryCancelPath(t
 				}
 				return nil
 			}
-			f.boot()
+			f.losePublications()
 			task := f.claimMaterializedWorker()
 			writeTreeFile(t, task.WorkspaceRoot, "app.txt", "unpromoted edit\n")
 			const runID = "run-under-stop"
@@ -342,6 +343,7 @@ func TestCancelWithoutARecoveryCoordinatorStaysUnresolved(t *testing.T) {
 	f := newEngineFixture(t)
 	task := f.claimMaterializedWorker()
 	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "unpromoted edit\n")
+	blockPublication(t, task.WorkspaceRoot)
 	unrecorded := workspace.NewManager(f.engine.BranchRoot, platform.NewSelector(platform.Config{}), workspace.Filesystem{})
 	f.engine.Queue.Branches.SetWorkerWorkspaceManager(unrecorded)
 
@@ -349,12 +351,14 @@ func TestCancelWithoutARecoveryCoordinatorStaysUnresolved(t *testing.T) {
 	assertRetentionBlocked(t, f, task, err)
 }
 
-func TestCancelKeepsIndependentWorkAfterCopyFailureAndRetry(t *testing.T) {
+func TestCancelNeverCopiesWhenLinkingWorks(t *testing.T) {
 	f := newEngineFixture(t)
-	copyFails := true
-	f.faults = func(_ recovery.TransitionPhase, at string) error {
-		if at == "copy_changed_file" && copyFails {
-			return syscall.EIO
+	f.faults = func(phase recovery.TransitionPhase, at string) error {
+		if phase == recovery.PhasePublication {
+			return errors.New("the checkpoint cannot be published")
+		}
+		if at == "copy_changed_file" {
+			return syscall.ENOSPC
 		}
 		return nil
 	}
@@ -363,10 +367,10 @@ func TestCancelKeepsIndependentWorkAfterCopyFailureAndRetry(t *testing.T) {
 	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "unpromoted edit\n")
 	path := filepath.Join(task.WorkspaceRoot, "app.txt")
 	testutil.FailErr(t, "chmod", os.Chmod(path, 0o751))
-	assertRetentionBlocked(t, f, task, f.engine.Queue.Cancel(t.Context(), task.ID, nil))
+	before, err := os.Lstat(path)
+	testutil.FailErr(t, "stat", err)
 
-	copyFails = false
-	testutil.FailErr(t, "retry", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
+	testutil.FailErr(t, "cancel", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
 	record := onlyRecord(t, f.engine, task.ID)
 	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "later work\n")
 	if got := retainedFile(t, record, "app.txt"); got != "unpromoted edit\n" {
@@ -374,8 +378,50 @@ func TestCancelKeepsIndependentWorkAfterCopyFailureAndRetry(t *testing.T) {
 	}
 	kept, err := os.Lstat(filepath.Join(record.QuarantineDir, "changed", fixtureRootID, "app.txt"))
 	testutil.FailErr(t, "stat retained", err)
-	if kept.Mode().Perm() != 0o751 {
-		t.Fatalf("copy mode %v", kept.Mode())
+	if !os.SameFile(before, kept) || kept.Mode().Perm() != 0o751 {
+		t.Fatalf("retained %v, source %v", kept.Mode(), before.Mode())
+	}
+}
+
+// Where a link cannot exist the bytes are copied with their mode, and a copy that does not fit
+// is an honest failure.
+func TestCancelCopiesWhenLinkingIsImpossible(t *testing.T) {
+	for name, cause := range map[string]error{"cross_device": syscall.EXDEV, "link_limit": syscall.EMLINK} {
+		t.Run(name, func(t *testing.T) {
+			f := newEngineFixture(t)
+			copyFails := true
+			f.faults = func(phase recovery.TransitionPhase, at string) error {
+				switch {
+				case phase == recovery.PhasePublication:
+					return errors.New("the checkpoint cannot be published")
+				case at == "link_changed_file":
+					return cause
+				case at == "copy_changed_file" && copyFails:
+					return syscall.ENOSPC
+				}
+				return nil
+			}
+			f.boot()
+			task := f.claimMaterializedWorker()
+			writeTreeFile(t, task.WorkspaceRoot, "app.txt", "unpromoted edit\n")
+			testutil.FailErr(t, "chmod", os.Chmod(filepath.Join(task.WorkspaceRoot, "app.txt"), 0o751))
+			before, err := os.Lstat(filepath.Join(task.WorkspaceRoot, "app.txt"))
+			testutil.FailErr(t, "stat", err)
+
+			assertRetentionBlocked(t, f, task, f.engine.Queue.Cancel(t.Context(), task.ID, nil))
+
+			copyFails = false
+			testutil.FailErr(t, "retry", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
+			record := onlyRecord(t, f.engine, task.ID)
+			if got := retainedFile(t, record, "app.txt"); got != "unpromoted edit\n" {
+				t.Fatalf("retained %q", got)
+			}
+			kept, err := os.Lstat(filepath.Join(record.QuarantineDir, "changed", fixtureRootID, "app.txt"))
+			testutil.FailErr(t, "stat retained", err)
+			if os.SameFile(before, kept) || kept.Mode().Perm() != 0o751 {
+				t.Fatalf("a copy with its mode expected: %v", kept.Mode())
+			}
+		})
 	}
 }
 
