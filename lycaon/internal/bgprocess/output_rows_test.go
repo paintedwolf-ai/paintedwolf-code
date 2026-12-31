@@ -248,8 +248,10 @@ func TestCompleteRowsBeforeBegunSecretAreDeliveredAtOnce(t *testing.T) {
 	if len(after.Tasks) != 1 || !after.Tasks[0].Ended || after.Tasks[0].Held != after.Tasks[0].End || after.Tasks[0].HeldSeq != 0 {
 		t.Fatalf("ended task bounds = %+v, want Held==End and HeldSeq==0", after.Tasks)
 	}
-	if len(after.Rows) != 3 || after.Rows[2].Seq != task.HeldSeq || strings.Contains(after.Rows[2].Text, projectionSecret[:begunFixtureBytes]) {
-		t.Fatalf("rows after end = %+v, want screened held row at seq %d", after.Rows, task.HeldSeq)
+	// Each write keeps its own row: the first takes the mark for the whole value,
+	// the second what follows the value.
+	if len(after.Rows) != 4 || after.Rows[2].Seq != task.HeldSeq || after.Rows[2].Text != "[REDACTED]" || after.Rows[3].Text != "\n" {
+		t.Fatalf("rows after end = %+v, want the screened held row at seq %d and the end of its line", after.Rows, task.HeldSeq)
 	}
 }
 
