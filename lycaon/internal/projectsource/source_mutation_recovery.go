@@ -124,9 +124,12 @@ func (s *SourceMutationService) recoverOne(ctx context.Context, row *sourceMutat
 	return nil
 }
 
+// startedRecoveryMove reports a deletion that only its two names can settle: a
+// started move into the recovery area, or the return of a changed file.
 func (row *sourceMutationRow) startedRecoveryMove() bool {
 	plan := &row.Plan
-	return plan.Kind == "delete" && plan.Disposal == sourceDisposalDiscard && plan.NativeTrash != nil && plan.DeleteStarted
+	return plan.Kind == "delete" && plan.NativeTrash != nil && plan.DeleteStarted &&
+		(plan.Disposal == sourceDisposalDiscard || plan.NativeTrash.Returning)
 }
 
 // verifyRecoveryMove checks the two names without repeating the rename.
