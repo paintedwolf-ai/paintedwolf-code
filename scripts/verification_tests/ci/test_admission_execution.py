@@ -511,7 +511,12 @@ class AdmissionTests(unittest.TestCase):
             (db / 'index').mkdir(parents=True)
             (db / 'index/modules.json').write_text(json.dumps([{'path': 'stdlib'}, {'path': 'toolchain'}]))
             pin = root / 'pin.json'
-            pin.write_text(json.dumps({'coverage': 'complete', 'tree_sha256': module.tree_digest(db)}))
+            pin.write_text(json.dumps({
+                'coverage': 'complete',
+                'covered_modules': 2,
+                'entries': 0,
+                'tree_sha256': module.tree_digest(db),
+            }))
             with patch.object(module, 'VENDOR', db), patch.object(module, 'PROVENANCE', pin):
                 self.assertEqual(module.check(), 0)
                 # Byte drift without updating pin fails.
@@ -617,7 +622,15 @@ class AdmissionTests(unittest.TestCase):
             pin.write_text(json.dumps(pin_data))
 
             # Mismatched fetched advisory id must raise and preserve existing snapshot and pin.
-            bad_responses = {**responses, 'ID/GO-2026-0003': {'id': 'GO-9999-9999', 'modified': '2026-12-01T00:00:00Z', 'summary': 'wrong'}}
+            bad_vulns = [
+                {**entry, 'modified': '2026-12-01T00:00:00Z'} if entry['id'] == 'GO-2026-0003' else entry
+                for entry in responses['index/vulns']
+            ]
+            bad_responses = {
+                **responses,
+                'index/vulns': bad_vulns,
+                'ID/GO-2026-0003': {'id': 'GO-9999-9999', 'modified': '2026-12-01T00:00:00Z', 'summary': 'wrong'},
+            }
             before_pin = pin.read_text()
             with patch.object(module, 'VENDOR', db), patch.object(module, 'PROVENANCE', pin), \
                  patch.object(module, 'fetch', side_effect=lambda ep: json.dumps(bad_responses[ep]).encode()):

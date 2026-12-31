@@ -571,7 +571,8 @@ class InstalledCasesHardeningTests(unittest.TestCase):
 
             def run_case(*, post_dbs, unmount_rc):
                 with ExitStack() as stack:
-                    stack.enter_context(mock.patch.object(desktop_low_disk, "_mount_bounded_tmpfs", return_value=(tmpfs, False)))
+                    stack.enter_context(mock.patch.object(desktop_low_disk.tempfile, "mkdtemp", return_value=str(tmpfs)))
+                    stack.enter_context(mock.patch.object(desktop_low_disk, "_mount_bounded_tmpfs", return_value=(False, ["mount"])))
                     stack.enter_context(mock.patch.object(desktop_low_disk, "_unmount_bounded_tmpfs", return_value={"returncode": unmount_rc}))
                     stack.enter_context(mock.patch.object(desktop_low_disk, "InstalledApp", side_effect=[make_app(), make_app(), make_app()]))
                     stack.enter_context(mock.patch.object(desktop_low_disk, "interactive_window", return_value={"visible": True}))

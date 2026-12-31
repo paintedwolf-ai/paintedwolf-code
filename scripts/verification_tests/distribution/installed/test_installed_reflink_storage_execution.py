@@ -276,6 +276,8 @@ class ReflinkStorageExecutionTests(unittest.TestCase):
                 mock.patch.object(drs, "_probe_ficlone_supported", return_value=True),
                 mock.patch.object(drs, "_store_db_path", return_value=store_db),
                 mock.patch.object(drs, "InstalledApp", side_effect=lambda *a, **kw: next(app_iter)),
+                mock.patch.object(drs, "run", return_value={"exit_code": 0, "timed_out": False, "output_limit": False}),
+                mock.patch.object(drs, "project_for_owned_root", return_value={"project_id": "proj-reflink-1", "root_id": "root-reflink-1"}),
                 window_mock,
                 io_mock,
             ):
