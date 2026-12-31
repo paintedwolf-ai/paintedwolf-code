@@ -32,12 +32,20 @@ var writeDoor = []invariants.Invariant{{
 					}
 				}
 				key := f.Rel
-				if f.Rel == "internal/eval/toolusage/suite_run.go" {
+				switch f.Rel {
+				case "internal/eval/toolusage/suite_run.go":
 					if fn := f.EnclosingFunc(ref.Pos); fn != nil {
 						key = f.Rel + ":" + invariants.FuncName(fn)
 					}
 					if ref.Object.Name == "OpenFile" && ref.Use == invariants.RefCall && openFileExclusive(r, f, ref.Node.(*ast.CallExpr)) {
 						key += ":exclusive"
+					}
+				case "cmd/codegen-detection-packs/structured_cloud.go":
+					if fn := f.EnclosingFunc(ref.Pos); fn != nil {
+						key = f.Rel + ":" + invariants.FuncName(fn)
+					}
+					if ref.Object.Name == "Rename" {
+						key += ":rename"
 					}
 				}
 				found = append(found, writeHit{pos: ref.Pos, key: key})
@@ -140,7 +148,7 @@ var doorExemptions = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "internal/sourceblob/store.go", Reason: "stream-then-name: the object's destination is its digest"},
 
 	// Directory transactions promote and roll back whole trees.
-	{Call: "check", Finding: "violation", Key: "cmd/codegen-detection-packs/structured_cloud.go", Reason: "whole-directory exchange with backup and rollback of the replaced generated pack tree"},
+	{Call: "check", Finding: "violation", Key: "cmd/codegen-detection-packs/structured_cloud.go:generateStructuredCloudPacksWithCatalog:rename", Reason: "whole-directory exchange with backup and rollback of the replaced generated pack tree"},
 	{Call: "check", Finding: "violation", Key: "internal/editoroutbox/capture.go", Reason: "streams published frames into the backup caller's private staging tree before whole-tree publication"},
 	{Call: "check", Finding: "violation", Key: "internal/detectionpack/import.go", Reason: "directory promotion with rollback of the replaced pack tree"},
 	{Call: "check", Finding: "violation", Key: "internal/extpacks/meta_install.go", Reason: "directory promotion with backup and rollback"},
