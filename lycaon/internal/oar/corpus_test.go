@@ -227,14 +227,14 @@ func TestExpressionGrammarIdentifiersStartingWithInAndNestedConditionals(t *test
 			"kind": "policy",
 			"on": "tool.pre_invoke",
 			"selector": {},
-			"requires_facts": ["international.count", "inner.flag"],
-			"when": "(international.count > 1 ? (inner.flag ? 10 : 20) : 30) == 10",
+			"requires_facts": ["international.count", "international.flag"],
+			"when": "(international.count > 1 ? (international.flag ? 10 : 20) : 30) == 10",
 			"effect": "block"
 		},
 		"input": {
 			"anchor": "tool.pre_invoke",
-			"facts": {"tool": "read", "international.count": 2, "inner.flag": true},
-			"host_facts": {"international.count": "int", "inner.flag": "bool"}
+			"facts": {"tool": "read", "international.count": 2, "international.flag": true},
+			"host_facts": {"international.count": "int", "international.flag": "bool"}
 		},
 		"expected": {"decision": "block"}
 	}`
