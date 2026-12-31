@@ -36,14 +36,18 @@ impl Limits {
 
     pub(crate) fn finish(self) -> Result<()> {
         #[cfg(feature = "mlx")]
-        return self.finish_with(
-            mlx_rs::memory::peak_memory,
-            mlx_rs::memory::active_memory,
-            mlx_rs::memory::cache_memory,
-            mlx_rs::memory::clear_cache,
-        );
+        {
+            self.finish_with(
+                mlx_rs::memory::peak_memory,
+                mlx_rs::memory::active_memory,
+                mlx_rs::memory::cache_memory,
+                mlx_rs::memory::clear_cache,
+            )
+        }
         #[cfg(not(feature = "mlx"))]
-        Ok(())
+        {
+            Ok(())
+        }
     }
 
     #[cfg(any(feature = "mlx", test))]
