@@ -259,7 +259,7 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 			}
 			targetRoots = subjectRoots
 			targetActiveRootID = primaryRootID(subjectRoots)
-		} else if err := s.verifyCheckpointMatchesRoots(ctx, sel.FromCheckpoint, req.Facts.BaseResultID, req.Roots); err != nil {
+		} else if err := s.checkCheckpointWorkspace(ctx, sel.FromCheckpoint, req.Facts.BaseResultID, req.Roots); err != nil {
 			return Binding{}, err
 		}
 	}
@@ -368,10 +368,8 @@ func (s *Service) CheckNextRoundWorkspace(
 	return workspaceMismatchForFacts(laneRoots, requested, facts)
 }
 
-// CheckResultWorkspace verifies that the folders of the job producing a base
-// result are among the requested ones. A folder attached since then takes
-// nothing from the result. Unknown or unreadable folder
-// metadata is refused rather than treated as a match.
+// CheckResultWorkspace verifies that a worker in the requested folders can
+// build on the result of a job.
 func (s *Service) CheckResultWorkspace(
 	ctx context.Context,
 	jobID, resultID string,
@@ -391,18 +389,10 @@ func (s *Service) CheckResultWorkspace(
 	if !ok {
 		return workspaceMismatchForCheckpointErr(resID, requested, fmt.Errorf("job %q not found", jobID))
 	}
-	cpRoots, rErr := resolveFolderSource(src)
-	if rErr != nil {
-		return workspaceMismatchForCheckpointErr(resID, requested, rErr)
-	}
-	matched, changed, _ := SameRootSet(cpRoots, requested)
-	if !matched && changed.ID != "" {
-		return workspaceMismatchForCheckpoint(resID, cpRoots, requested)
-	}
-	return nil
+	return checkBaseFolders(src, resID, requested)
 }
 
-func (s *Service) verifyCheckpointMatchesRoots(
+func (s *Service) checkCheckpointWorkspace(
 	ctx context.Context,
 	checkpointID, fallbackResultID string,
 	requested []projectroot.RootRef,
@@ -418,15 +408,7 @@ func (s *Service) verifyCheckpointMatchesRoots(
 	if !ok {
 		return workspaceMismatchForCheckpointErr(resID, requested, fmt.Errorf("checkpoint %q folders are unknown", checkpointID))
 	}
-	cpRoots, rErr := resolveFolderSource(src)
-	if rErr != nil {
-		return workspaceMismatchForCheckpointErr(resID, requested, rErr)
-	}
-	matched, _, _ := SameRootSet(cpRoots, requested)
-	if !matched {
-		return workspaceMismatchForCheckpoint(resID, cpRoots, requested)
-	}
-	return nil
+	return checkBaseFolders(src, resID, requested)
 }
 
 func (s *Service) resolveSubjectCheckpointRoots(

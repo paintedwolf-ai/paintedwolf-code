@@ -221,6 +221,7 @@ func TestWorktreeChatWorker_RealPath(t *testing.T) {
 	t.Run("pre_repair_unstarted_job_corrected_at_claim", testWorktreeChatPreRepairUnstarted)
 	t.Run("worktree_bound_after_finish_refuses", testWorktreeChatBoundAfterFinish)
 	t.Run("folder_attached_after_landing_keeps_the_worker_and_its_result", testWorktreeChatFolderAttachedAfterLanding)
+	t.Run("folder_attached_while_a_base_is_open_joins_the_next_worker", testWorktreeChatFolderAttachedWhileBaseIsOpen)
 	t.Run("two_folder_untouched_missing_lands", testWorktreeChatTwoFolderUntouchedMissingLands)
 	t.Run("two_folder_touched_missing_refuses_and_keeps", testWorktreeChatTwoFolderTouchedMissingRefuses)
 	t.Run("two_folder_untouched_moved_lands", testWorktreeChatTwoFolderUntouchedMovedLands)
@@ -822,6 +823,40 @@ func testWorktreeChatFolderAttachedAfterLanding(t *testing.T) {
 	requireWorktreeRejectCode(t, err, policycode.OverlayBaseNotPending)
 	_, err = f.instructWorker(t, "added-writer", 1, "call-added-continue", "continue")
 	testutil.FailErr(t, "continue with another folder attached", err)
+}
+
+// A worker that builds on an open result also gets a folder attached since
+// that result: the base's change in its own folder, the new folder as it is.
+func testWorktreeChatFolderAttachedWhileBaseIsOpen(t *testing.T) {
+	f := newWorktreeChatWorkerFixture(t, false)
+	base := f.spawnBaseResult(t, "open")
+	attached := attachPlainForeignRoot(t, f)
+	_, eff, err := f.runTool(t, "task", "call-open-build", map[string]any{
+		"agent_type": "implementer",
+		"name":       "open-child",
+		"scope":      map[string]any{"mode": "write", "base_overlay_id": base},
+		"brief":      worktreeBrief("build on the open result"),
+	})
+	testutil.FailErr(t, "build on the open result", err)
+	claimed := f.claimNextAndBranch(t, eff.Dispatch.WorkerID)
+	primarySub, attachedSub := branchPrimaryAndForeign(t, claimed.WorkspaceRoot)
+	for _, path := range []string{filepath.Join(primarySub, "base-only.txt"), filepath.Join(primarySub, "wt-only.txt"), filepath.Join(attachedSub, "foreign-only.txt")} {
+		if !fileExists(path) {
+			t.Errorf("the worker does not see %s", path)
+		}
+	}
+	if fileExists(filepath.Join(attachedSub, "base-only.txt")) {
+		t.Error("the base's change also stands in the folder attached since")
+	}
+	testutil.FailErr(t, "write in the attached folder", os.WriteFile(filepath.Join(attachedSub, "child.txt"), []byte("from-child\n"), 0o644))
+	child := f.completeAndHandle(t, claimed)
+	for _, handle := range []string{base, child} {
+		_, _, err := f.runTool(t, "promote_overlay", "call-open-land-"+handle, map[string]any{"overlay_id": handle})
+		testutil.FailErr(t, "land "+handle, err)
+	}
+	if !fileExists(filepath.Join(f.wtPath, "base-only.txt")) || !fileExists(filepath.Join(attached, "child.txt")) {
+		t.Error("the two results did not land in their folders")
+	}
 }
 
 func attachPlainForeignRoot(t *testing.T, f *worktreeChatWorkerFixture) string {

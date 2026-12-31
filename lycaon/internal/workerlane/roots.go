@@ -173,6 +173,20 @@ func resolveFolderSource(src workerrecords.FolderSource) ([]projectroot.RootRef,
 	return laneRoots, nil
 }
 
+// checkBaseFolders refuses a base result unless its folders are among the
+// requested ones. Its changes are kept per folder, so one attached since then
+// is prepared as it is. Unknown or unreadable folders are refused.
+func checkBaseFolders(src workerrecords.FolderSource, resultID string, requested []projectroot.RootRef) error {
+	base, err := resolveFolderSource(src)
+	if err != nil {
+		return workspaceMismatchForCheckpointErr(resultID, requested, err)
+	}
+	if matched, changed, _ := SameRootSet(base, requested); !matched && changed.ID != "" {
+		return workspaceMismatchForCheckpoint(resultID, base, requested)
+	}
+	return nil
+}
+
 func resolveBranchRootForSource(src workerrecords.FolderSource) string {
 	if rel := strings.TrimSpace(src.WorkspaceRel); rel != "" {
 		if filepath.IsAbs(rel) {
