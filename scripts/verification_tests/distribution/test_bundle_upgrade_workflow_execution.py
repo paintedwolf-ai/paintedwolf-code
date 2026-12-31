@@ -97,7 +97,18 @@ class ReplayTests(unittest.TestCase):
             return [{"name": "bundle-upgrade-fixtures-1", "expired": False, "id": 1},
                     {"name": "bundle-upgrade-fixtures-2", "expired": False, "id": 2}]
         with patch.dict(os.environ, GITHUB_REPOSITORY="owner/repo"), patch.object(replay, "api", return_value=run), patch.object(replay, "pages", side_effect=rows):
-            self.assertEqual(replay.select("123", "")["artifact_id"], 2)
+            selected = replay.select("123", "")
+            self.assertEqual(selected["artifact_id"], 2)
+            self.assertEqual(selected["run_head_sha"], "a" * 40)
+            self.assertNotIn("source_sha", selected)
+            import json
+            import tempfile
+            with tempfile.TemporaryDirectory() as directory:
+                fixtures = Path(directory)
+                (fixtures / "plan.json").write_text(json.dumps({"source_sha": "b" * 40}))
+                with_plan = replay.select("123", "", fixtures=fixtures)
+                self.assertEqual(with_plan["source_sha"], "b" * 40)
+                self.assertEqual(with_plan["run_head_sha"], "a" * 40)
             for field, value in (("status", "in_progress"), ("path", "ci.yml"), ("head_branch", "unmerged-feature"), ("head_repository", {"full_name": "foreign/repo"})):
                 with patch.dict(run, {field: value}), self.assertRaises(ValueError):
                     replay.select("123", "")
