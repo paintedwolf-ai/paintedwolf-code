@@ -220,6 +220,9 @@ func TestChangesAfterASurveyAreAppliedAsADelta(t *testing.T) {
 	if _, ok := entryPaths(t, store, snapshot)["late.go"]; !ok {
 		t.Fatal("a file written during the survey was not admitted")
 	}
+	if _, ok := entryPaths(t, store, snapshot)["a.go"]; !ok {
+		t.Fatal("initial surveyed file a.go was lost during delta patch")
+	}
 	if got := surveys(); got != 0 {
 		t.Fatalf("surveys after the first = %d, want 0: the late write was applied as a delta", got)
 	}

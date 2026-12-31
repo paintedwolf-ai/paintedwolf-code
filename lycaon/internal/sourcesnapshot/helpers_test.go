@@ -60,7 +60,9 @@ func openSharedSnapshotStores(t *testing.T) (*Store, *Store) {
 		broker := backgroundwork.New(map[backgroundwork.Resource]backgroundwork.Limits{
 			backgroundwork.ResourceIO: {Total: 1},
 		})
-		return New(database, blobs, filepath.Join(dir, "observations.db"), broker)
+		s := New(database, blobs, filepath.Join(dir, "observations.db"), broker)
+		t.Cleanup(func() { _ = s.Close() })
+		return s
 	}
 	return build(), build()
 }
