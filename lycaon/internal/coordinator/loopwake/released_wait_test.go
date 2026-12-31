@@ -198,6 +198,7 @@ func TestReleasedWaitTimeoutRacingCompletion(t *testing.T) {
 	t.Cleanup(func() { loop.ForgetSession(ctx, "s05") })
 	deps := busyWaitLoopDeps()
 	rec := attachRecorder(&deps)
+	owed := trackOwed(&deps)
 	loop.SetDeps(deps)
 	res, err := runReleasedWait(t, loop, nil, "s05", map[string]any{
 		"timeout_ms": 60_000,
@@ -207,7 +208,7 @@ func TestReleasedWaitTimeoutRacingCompletion(t *testing.T) {
 	if res.Status != "parked" {
 		t.Fatalf("status = %q, want parked", res.Status)
 	}
-	loop.Nudges.NudgeAfterWorkerJobTerminal(ctx, "s05", "job-race", anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{})
+	owed.finish(t, loop, "s05", finishedWorker("job-race"))
 	if loop.Waits.IsSleeping("s05") {
 		t.Fatal("expected s05 sleep to end on worker completion")
 	}
@@ -252,6 +253,7 @@ func TestReleasedWaitOverlayPriority(t *testing.T) {
 	deps := busyWaitLoopDeps()
 	deps.HostWakeOverlayPromoteDue = func(context.Context, string) (bool, error) { return true, nil }
 	rec := attachRecorder(&deps)
+	owed := trackOwed(&deps)
 	loop.SetDeps(deps)
 	res, err := runReleasedWait(t, loop, nil, "s07", map[string]any{
 		"conditions": []any{
@@ -263,7 +265,7 @@ func TestReleasedWaitOverlayPriority(t *testing.T) {
 	if res.Status != "parked" || len(res.Conditions) != 2 || res.Conditions[1].Kind != "overlay_promote_pending" {
 		t.Fatalf("overlay_priority initial res = %+v", res)
 	}
-	loop.Nudges.NudgeAfterWorkerJobTerminal(ctx, "s07", "job-overlay", anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{})
+	owed.finish(t, loop, "s07", finishedWorker("job-overlay"))
 	if loop.Waits.IsSleeping("s07") {
 		t.Fatal("expected s07 sleep to end with overlay_promote_pending priority")
 	}
@@ -317,6 +319,7 @@ func TestReleasedWaitTwoScansOneFinishes(t *testing.T) {
 	deps.ParentWorkerReading = idleParentReading
 	deps.ScanCycleOpen = func(context.Context, string) bool { return true }
 	rec := attachRecorder(&deps)
+	owed := trackOwed(&deps)
 	loop.SetDeps(deps)
 	res, err := runReleasedWait(t, loop, nil, "s10", map[string]any{
 		"conditions": []any{map[string]any{"kind": "scan_done"}},
@@ -325,7 +328,7 @@ func TestReleasedWaitTwoScansOneFinishes(t *testing.T) {
 	if res.Status != "parked" {
 		t.Fatalf("status = %q, want parked", res.Status)
 	}
-	loop.Nudges.NudgeScanFinished(ctx, "s10", "scan-1", anchor.Envelope{ScanID: "scan-1", ScanStatus: "complete"})
+	owed.finish(t, loop, "s10", finishedScan("scan-1"))
 	if loop.Waits.IsSleeping("s10") {
 		t.Fatal("expected s10 to wake on first finishing scan")
 	}
@@ -361,6 +364,7 @@ func TestReleasedWaitWorkerReusedSecondJob(t *testing.T) {
 	deps := busyWaitLoopDeps()
 	deps.WorkerName = func(context.Context, string) (string, error) { return "worker-alpha", nil }
 	rec := attachRecorder(&deps)
+	owed := trackOwed(&deps)
 	loop.SetDeps(deps)
 	res, err := runReleasedWait(t, loop, nil, "s12", map[string]any{
 		"conditions": []any{map[string]any{"kind": "next_worker_done", "handles": []any{"worker-alpha"}}},
@@ -369,7 +373,7 @@ func TestReleasedWaitWorkerReusedSecondJob(t *testing.T) {
 	if res.Status != "parked" {
 		t.Fatalf("status = %q, want parked", res.Status)
 	}
-	loop.Nudges.NudgeAfterWorkerJobTerminal(ctx, "s12", "job-2-of-worker-alpha", anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{})
+	owed.finish(t, loop, "s12", finishedWorker("job-2-of-worker-alpha"))
 	if loop.Waits.IsSleeping("s12") {
 		t.Fatal("expected s12 to wake when reused worker-alpha finished job-2")
 	}
@@ -427,12 +431,13 @@ func TestReleasedWaitLeaseRecoveredAcrossRestart(t *testing.T) {
 	t.Cleanup(func() { loop2.ForgetSession(ctx, "s14") })
 	deps2 := busyWaitLoopDeps()
 	rec2 := attachRecorder(&deps2)
+	owed := trackOwed(&deps2)
 	loop2.SetDeps(deps2)
 	testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(ctx, loop2.Subscriptions, waitStore))
 	if !loop2.Waits.IsSleeping("s14") {
 		t.Fatal("expected s14 to be sleeping after RecoverWaitLeases")
 	}
-	loop2.Nudges.NudgeAfterWorkerJobTerminal(ctx, "s14", "job-after-restart", anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{})
+	owed.finish(t, loop2, "s14", finishedWorker("job-after-restart"))
 	if loop2.Waits.IsSleeping("s14") {
 		t.Fatal("expected recovered s14 sleep to end on worker completion")
 	}

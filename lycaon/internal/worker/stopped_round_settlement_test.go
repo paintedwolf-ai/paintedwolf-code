@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/questionledgers"
@@ -174,22 +175,19 @@ func TestARefusedInstructionAfterAStopReachesTheCoordinator(t *testing.T) {
 			f.settleStopped(t)
 			f.assertNoNextRound(t, want)
 
-			poller, _ := tellingPoller(f.q)
-			woken := &invariantMockSessions{}
-			bridge := poller.Outcomes.recorder.(*SessionOutcomeBridge)
-			bridge.Workers, bridge.State, bridge.Closure = woken, woken, woken
-			testutil.FailErr(t, "deliver", poller.Outcomes.DeliverPending(t.Context()))
-			if woken.nudgeCalled != instructed {
-				t.Fatalf("coordinator woken = %v, want %v", woken.nudgeCalled, instructed)
+			owed, err := owedresults.Open(t.Context(), f.db, f.coord.SessionID)
+			testutil.FailErr(t, "read owed results", err)
+			if (len(owed) == 1) != instructed {
+				t.Fatalf("the coordinator is owed %+v, want the round = %v", owed, instructed)
 			}
 
 			tx, err := f.db.BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
 			testutil.FailErr(t, "begin", err)
 			defer func() { _ = tx.Rollback() }()
-			standings, err := workeroutcomes.ResultStandings(t.Context(), tx, []string{"job-1"})
+			standings, err := workeroutcomes.ReadResultStandings(t.Context(), tx, []string{"job-1"})
 			testutil.FailErr(t, "read the recorded standing", err)
-			if standing := standings["job-1"]; standing.StartsCoordinatorTurn() != instructed {
-				t.Fatalf("recorded standing = %q", standing)
+			if standing := standings["job-1"]; standing.Kind != workeroutcomes.StandingKnown || standing.Standing.StartsCoordinatorTurn() != instructed {
+				t.Fatalf("recorded standing = %+v", standing)
 			}
 		})
 	}
@@ -220,7 +218,7 @@ func TestAStoppedRoundsCardShowsItsSettlement(t *testing.T) {
 			exec.SetPromptInjects(testInjectRenderer(t))
 			coordinator := &invariantMockSessions{}
 			poller := NewLocalWorkerPoller(f.q, f.q.reads, exec, DefaultWorkersConfig(),
-				&SessionOutcomeBridge{Workers: coordinator, State: coordinator, Closure: coordinator, Results: host.Workers.Results})
+				&SessionOutcomeBridge{Workers: coordinator, Closure: coordinator, Results: host.Workers.Results})
 			poller.execute(t.Context(), claimed)
 			testutil.FailErr(t, "deliver", poller.Outcomes.DeliverPending(t.Context()))
 
