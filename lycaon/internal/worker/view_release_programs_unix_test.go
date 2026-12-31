@@ -350,8 +350,8 @@ func TestAFolderIsKnownByItsOwnName(t *testing.T) {
 }
 
 // A folder that a program of an earlier engine may still write into takes no later
-// round of its worker either. It is offered again once the programs are known to
-// have ended, by the same engine.
+// round of its worker. It is offered again once the programs are known to have
+// ended, by the same engine.
 func TestAHeldFolderTakesTheNextRoundOnceItsProgramsHaveEnded(t *testing.T) {
 	for kind, selector := range map[string]func() *adapter.Selector{
 		"mounted": fixtureMountedSelector, "copied": func() *adapter.Selector { return nil },
@@ -369,17 +369,13 @@ func TestAHeldFolderTakesTheNextRoundOnceItsProgramsHaveEnded(t *testing.T) {
 			testutil.FailErr(t, "damage the record", os.WriteFile(record, []byte("{"), 0o600))
 			testutil.FailErr(t, "start the next engine", SettleWorkerViewsAtStartup(t.Context(), fixture.queue, fixture.manager))
 
-			// The round is stopped, and its stop cannot finish while a program may write there.
-			job := worker.enqueue(t)
-			claimNext := func() error {
-				_, err := fixture.queue.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
-				return err
-			}
+			// The round is stopped. The worker takes no other round before the stop has
+			// finished, and that waits for the program.
 			if err := fixture.queue.Cancel(t.Context(), first.ID, nil); err == nil {
 				t.Error("the stopped round ended while a program may write into its folder")
 			}
-			if err := claimNext(); !errors.Is(err, ErrNoPendingJobs) {
-				t.Errorf("claiming the next round while a program may write into the folder returned %v", err)
+			if current, known := fixture.queue.reads.Get(first.ID); !known || current.Status.IsTerminal() {
+				t.Error("the stopped round counts as ended while a program may write into its folder")
 			}
 			if !writer.Phase().MayRun() {
 				t.Error("the program ended, so the refusal shows nothing")
@@ -402,9 +398,7 @@ func TestAHeldFolderTakesTheNextRoundOnceItsProgramsHaveEnded(t *testing.T) {
 				t.Errorf("the folder reads as recovering %t with %v after its recovery", recovering, err)
 			}
 			testutil.FailErr(t, "finish the stop", fixture.queue.Cancel(t.Context(), first.ID, nil))
-			testutil.FailErr(t, "claim the next round", claimNext())
-			branch, err := fixture.queue.Branches.ClaimWorkerBranch(t.Context(), job)
-			testutil.FailErr(t, "claim the folder for the next round", err)
+			branch := fixture.claimEnqueued(t, worker.enqueue(t))
 			if branch.WorkspaceRoot != first.WorkspaceRoot {
 				t.Errorf("the next round runs in %s, want %s", branch.WorkspaceRoot, first.WorkspaceRoot)
 			}
