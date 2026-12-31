@@ -2712,6 +2712,10 @@ type WatchFiresOwedTurn struct {
 	PresentationID string `json:"presentation_id"`
 }
 
+type WatchFiresWithJob struct {
+	PresentationID string `json:"presentation_id"`
+}
+
 type WatchMatches struct {
 	MatchID            string         `json:"match_id"`
 	WatchID            string         `json:"watch_id"`
@@ -2745,6 +2749,7 @@ type WatchQueryDeliveries struct {
 	RowBytes              int64          `json:"row_bytes"`
 	CreatedAt             string         `json:"created_at"`
 	OfferedAt             sql.NullString `json:"offered_at"`
+	JobHandle             string         `json:"job_handle"`
 	ShownAt               sql.NullString `json:"shown_at"`
 	ShownRef              sql.NullString `json:"shown_ref"`
 }

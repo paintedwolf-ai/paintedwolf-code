@@ -383,3 +383,15 @@ func (q *Queries) WithdrawOwedWatchFire(ctx context.Context, presentationID stri
 	_, err := q.db.ExecContext(ctx, withdrawOwedWatchFire, presentationID)
 	return err
 }
+
+const withdrawOwedWatchFires = `-- name: WithdrawOwedWatchFires :exec
+DELETE FROM owed_results
+WHERE owed_results.kind = 'watch_fire' AND owed_results.source_id IN (
+    SELECT fire.presentation_id FROM watch_query_deliveries fire WHERE fire.watch_id = ?1
+)
+`
+
+func (q *Queries) WithdrawOwedWatchFires(ctx context.Context, watchID string) error {
+	_, err := q.db.ExecContext(ctx, withdrawOwedWatchFires, watchID)
+	return err
+}
