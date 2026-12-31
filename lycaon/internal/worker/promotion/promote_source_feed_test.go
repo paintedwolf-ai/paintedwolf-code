@@ -655,6 +655,10 @@ func TestPromoteOverlayPreservesFirstWriteOrderAcrossRoots(t *testing.T) {
 			testutil.FailErr(t, "write secondary overlay", os.WriteFile(filepath.Join(binding.Root, secondaryBranchDir, relPath), []byte("secondary-new\n"), 0o644))
 
 			sqlDB := testdbfixture.Open(t, "store.db")
+			testdbseed.InsertProjectRootWithID(t, sqlDB, testdbseed.DefaultProjectID, primaryRootID, primary)
+			testdbseed.InsertProjectRootWithID(t, sqlDB, testdbseed.DefaultProjectID, secondaryRootID, secondary)
+			testdbseed.InsertSession(t, sqlDB, "parent-1", testdbseed.DefaultProjectID)
+			testdbseed.InsertWorkerJob(t, sqlDB, jobID, "child-1")
 			store := sourceledger.New(sqlDB, filepath.Join(t.TempDir(), "source-content"), sourceledger.Timing{})
 			workerBranch, err := sourcebranch.ForWorker(jobID)
 			testutil.FailErr(t, "worker branch", err)
