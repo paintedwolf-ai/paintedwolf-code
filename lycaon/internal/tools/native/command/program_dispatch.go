@@ -427,14 +427,14 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 		result := refusedResult(policycode.CommandExternalHidden)
 		call := commandprogram.CallOutcome{Producer: result}
 		return commandprogram.Produced(result, d.settleAndNote(ctx, child, call.Settlement(false), reject, func(record bool) error {
-			return d.noteStatementStop(bound, toolexecution.NativeInvocationResult{Producer: result}, tracker, reject, record)
+			return d.noteStatementStop(ctx, bound, toolexecution.NativeInvocationResult{Producer: result}, tracker, reject, record)
 		}))
 	}
 	if reject := desktopCaptureRefusal(argv[0], line); reject != nil {
 		result := refusedResult(policycode.DesktopCaptureDisallowed)
 		call := commandprogram.CallOutcome{Producer: result}
 		return commandprogram.Produced(result, d.settleAndNote(ctx, child, call.Settlement(false), reject, func(record bool) error {
-			return d.noteStatementStop(bound, toolexecution.NativeInvocationResult{Producer: result}, tracker, reject, record)
+			return d.noteStatementStop(ctx, bound, toolexecution.NativeInvocationResult{Producer: result}, tracker, reject, record)
 		}))
 	}
 	effect := toolexecution.NativeEffect{
@@ -468,7 +468,7 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 	call := launched.Outcome().Checked(runErr)
 	settlement := call.Settlement(launched.OwnerInvoked || marker.OwnerStartRecorded)
 	return call, d.settleAndNote(ctx, child, settlement, runErr, func(record bool) error {
-		return d.noteStatementStop(bound, launched, tracker, runErr, record)
+		return d.noteStatementStop(ctx, bound, launched, tracker, runErr, record)
 	})
 }
 
@@ -688,7 +688,7 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 	settlement := call.Settlement(native.OwnerInvoked || marker.OwnerStartRecorded)
 	settlement.Conflict = revisionConflict(runErr)
 	return call, d.settleAndNote(ctx, child, settlement, runErr, func(record bool) error {
-		return d.noteStatementStop(bound, native, tracker, runErr, record)
+		return d.noteStatementStop(ctx, bound, native, tracker, runErr, record)
 	})
 }
 

@@ -191,7 +191,7 @@ type RefusalReport struct {
 	Cause     error
 }
 
-type RefusalWriter func(io.Writer, RefusalReport)
+type RefusalWriter func(context.Context, io.Writer, RefusalReport)
 
 // OperationRequest is one reached simple command after expansion and before
 // per-child admission. Statement is the typed plan node; its span is the

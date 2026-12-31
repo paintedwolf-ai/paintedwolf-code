@@ -1,6 +1,7 @@
 package commandprogram
 
 import (
+	"context"
 	"errors"
 	"io"
 	"strings"
@@ -58,7 +59,7 @@ func TestEvaluateRefusalsCarryTheirCode(t *testing.T) {
 				tc.setup(f)
 			}
 			var reported []policycode.Code
-			f.ports.Refusals = func(_ io.Writer, report RefusalReport) { reported = append(reported, report.Code) }
+			f.ports.Refusals = func(_ context.Context, _ io.Writer, report RefusalReport) { reported = append(reported, report.Code) }
 			_, err := f.run(t, t.Context(), tc.program)
 			var refusal *EvaluationRefusal
 			stopped := errors.As(err, &refusal) && refusal.Code == tc.code

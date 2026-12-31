@@ -45,10 +45,11 @@ func writeShellRefusal(w io.Writer, command, subject, code string, policyCopy ma
 	_, _ = fmt.Fprintf(w, "%s: %s: %s [%s]\n", command, subject, strings.TrimSuffix(reason, "."), code)
 }
 
-// writeUncodedFailure reports a failure that has no policy code. An
-// interruption is reported by whoever stopped the program.
-func writeUncodedFailure(w io.Writer, command, subject string, cause error) {
-	if w == nil || cause == nil || errors.Is(cause, context.Canceled) || errors.Is(cause, context.DeadlineExceeded) {
+// writeUncodedFailure reports a failure that has no policy code. Whoever ended
+// ctx reports that, and a consumer that has read enough is no failure. A wait
+// that ran out inside a running program is one.
+func writeUncodedFailure(ctx context.Context, w io.Writer, command, subject string, cause error) {
+	if w == nil || cause == nil || ctx.Err() != nil || errors.Is(cause, commandprogram.ErrConsumerClosed) {
 		return
 	}
 	reason := strings.Join(strings.Fields(cause.Error()), " ")

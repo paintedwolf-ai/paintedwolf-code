@@ -12,12 +12,14 @@ import (
 
 	"github.com/lycaon/lycaon/internal/call"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -115,40 +117,96 @@ func TestWorkerCannotWriteAnotherSessionsScratch(t *testing.T) {
 	}
 }
 
-// failingWorkerCoord fails every write with an error that has no policy code.
-type failingWorkerCoord struct{ tools.WorkerWriteCoordinator }
+// projectFolderTasks answers for a worker that works in the project folder and
+// so has no branch of its own.
+type projectFolderTasks struct{}
 
-var errWorkerCoordFixture = errors.New("fixture coordination failed")
+func (projectFolderTasks) CheckFolder(context.Context, string) error { return nil }
 
-func (failingWorkerCoord) BeforeWorkerWrite(context.Context, tools.ToolContext, tools.WorkerWriteTarget) error {
-	return errWorkerCoordFixture
+func (projectFolderTasks) ClaimWorkerBranch(_ context.Context, job string) (*api.WorkerTask, error) {
+	return &api.WorkerTask{ID: job, WorkspaceKind: api.WorkerWorkspaceKindProject}, nil
+}
+
+func TestWorkerWithoutABranchWritesOnlyScratch(t *testing.T) {
+	for _, form := range []string{`echo own > %`, `echo own | tee % >/dev/null`, `echo own > "$scratch/plain" && cp "$scratch/plain" %`} {
+		f, _ := newWorkerPathsFixture(t)
+		configure := f.Configure
+		f.Configure = func(tc *tools.ToolContext) {
+			configure(tc)
+			tc.Source.SourceWorkspaceKind, tc.Source.WorkerBranchRoot, tc.Source.BranchWorkspace = api.SourceWorkspaceKindProject, "", nil
+			tc.Source.WorkerCoord.(*workerworkspace.Service).SetBranches(projectFolderTasks{})
+		}
+		for _, target := range []string{`"$scratch/note"`, `"$TMPDIR/note"`} {
+			source := strings.ReplaceAll(form, "%", target) + " && cat " + target
+			if got := f.stdout(t, source); got != "own\n" {
+				t.Errorf("%s wrote %q", source, got)
+			}
+		}
+		f.refused(t, strings.ReplaceAll(form, "%", `"$api/note"`), policycode.WorkerWriteWithoutBranch.String())
+		if _, err := os.Stat(filepath.Join(f.api.Path, "note")); !os.IsNotExist(err) {
+			t.Errorf("%s wrote into the project: %v", form, err)
+		}
+	}
+}
+
+// failingWorkerCoord fails every reservation with an error that has no policy
+// code.
+type failingWorkerCoord struct {
+	tools.WorkerWriteCoordinator
+	cause error
+}
+
+func (c failingWorkerCoord) BeforeWorkerWrite(context.Context, tools.ToolContext, tools.WorkerWriteTarget) error {
+	return c.cause
 }
 
 func TestCommandsReportEveryUncodedWriteFailure(t *testing.T) {
-	f, _ := newWorkerPathsFixture(t)
-	configure := f.Configure
-	f.Configure = func(tc *tools.ToolContext) {
-		configure(tc)
-		tc.Source.WorkerCoord = failingWorkerCoord{tc.Source.WorkerCoord}
+	forms := map[string]string{
+		"redirect":       "echo 'play()' > %",
+		"append":         "echo 'play()' >> %",
+		"pipeline":       "cat plain | grep play > % && cat %",
+		"group redirect": "{ echo 'play()'; } > %",
+		"tee":            "echo 'play()' | tee %",
+		"copy":           "cp plain %",
+		"move":           "mv plain %",
+		"edit in place":  "sed -i '' 's/play/stop/' %",
 	}
-	testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(f.api.Path, "plain"), []byte("play()\n"), 0o600))
-	for name, source := range map[string]string{
-		"redirect":       "echo 'play()' > game.js",
-		"append":         "echo 'play()' >> game.js",
-		"pipeline":       "cat plain | grep play > game.js && cat game.js",
-		"group redirect": "{ echo 'play()'; } > game.js",
-		"tee":            "echo 'play()' | tee game.js",
-		"copy":           "cp plain game.js",
-		"move":           "mv plain game.js",
-		"edit in place":  "sed -i '' 's/play/stop/' plain",
-	} {
-		t.Run(name, func(t *testing.T) {
-			out, err := f.Call(t, t.Context(), source)
-			testutil.FailErr(t, "run program", err)
-			got := decodeProgramOutcome(t, out)
-			if got.Status == 0 || strings.Count(got.Stderr, errWorkerCoordFixture.Error()) != 1 {
-				t.Fatalf("%s: status %d, stderr %q", source, got.Status, got.Stderr)
+	run := func(t *testing.T, target, form string, cause error) (string, command.ProgramOutcome) {
+		t.Helper()
+		f, _ := newWorkerPathsFixture(t)
+		testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(f.api.Path, "plain"), []byte("play()\n"), 0o600))
+		testutil.FailErr(t, "create folder", os.MkdirAll(filepath.Join(f.api.Path, "folder", "plain"), 0o700))
+		if cause != nil {
+			configure := f.Configure
+			f.Configure = func(tc *tools.ToolContext) {
+				configure(tc)
+				tc.Source.WorkerCoord = failingWorkerCoord{tc.Source.WorkerCoord, cause}
 			}
-		})
+		}
+		source := strings.ReplaceAll(form, "%", target)
+		out, err := f.Call(t, t.Context(), source)
+		testutil.FailErr(t, "run program", err)
+		return source, decodeProgramOutcome(t, out)
+	}
+	for name, form := range forms {
+		// A copy and a move reserve nothing, so no reservation can fail.
+		if name != "copy" && name != "move" {
+			for _, cause := range []error{errors.New("fixture coordination failed"), context.DeadlineExceeded} {
+				t.Run(name+" "+cause.Error(), func(t *testing.T) {
+					source, got := run(t, "plain", form, cause)
+					if got.Status == 0 || strings.Count(got.Stderr, cause.Error()) != 1 {
+						t.Fatalf("%s: status %d, stderr %q", source, got.Status, got.Stderr)
+					}
+				})
+			}
+		}
+		for _, target := range []string{"missing/game.js", "folder"} {
+			t.Run(name+" "+target, func(t *testing.T) {
+				source, got := run(t, target, form, nil)
+				if got.Status == 0 || strings.TrimSpace(got.Stderr) == "" {
+					t.Fatalf("%s: status %d, stderr %q", source, got.Status, got.Stderr)
+				}
+			})
+		}
 	}
 }
