@@ -82,4 +82,27 @@ describe("Shell and Dockerfile command-chain layout", () => {
     expect(pos).toContain(sh.indexOf(`&& echo "${pad}second"`));
     expect(pos).toContain(sh.indexOf("| grep"));
   });
+
+  it("treats <<< here-strings as normal lines while real <<EOF heredocs still protect their body", () => {
+    const pad = "arg_".repeat(45);
+    const hereString = [
+      `cat <<<word`,
+      `echo "${pad}first" && echo "${pad}second" | grep -v foo`,
+    ].join("\n") + "\n";
+    const hereStringBreaks = breaks(open(hereString, "deploy.sh"));
+    expect(hereStringBreaks).toContain(hereString.indexOf(`&& echo "${pad}second"`));
+    expect(hereStringBreaks).toContain(hereString.indexOf("| grep"));
+
+    const heredoc = [
+      `cat <<EOF`,
+      `echo "${pad}first" && echo "${pad}second" | grep -v foo`,
+      `EOF`,
+      `echo "${pad}after1" && echo "${pad}after2" | grep -v bar`,
+    ].join("\n") + "\n";
+    const heredocBreaks = breaks(open(heredoc, "deploy.sh"));
+    expect(heredocBreaks).not.toContain(heredoc.indexOf(`&& echo "${pad}second"`));
+    expect(heredocBreaks).not.toContain(heredoc.indexOf("| grep -v foo"));
+    expect(heredocBreaks).toContain(heredoc.indexOf(`&& echo "${pad}after2"`));
+    expect(heredocBreaks).toContain(heredoc.indexOf("| grep -v bar"));
+  });
 });

@@ -49,7 +49,12 @@ function findUnquotedHeredoc(lineText: string, initialQuote: number): string | n
       hasContent = true;
       continue;
     }
-    if (c === 0x3c && lineText.charCodeAt(i + 1) === 0x3c && lineText.charCodeAt(i + 2) !== 0x3c) {
+    if (c === 0x3c && lineText.charCodeAt(i + 1) === 0x3c) {
+      if (lineText.charCodeAt(i + 2) === 0x3c) {
+        while (i + 1 < lineText.length && lineText.charCodeAt(i + 1) === 0x3c) i += 1;
+        hasContent = true;
+        continue;
+      }
       const match = HEREDOC_AT.exec(lineText.slice(i));
       if (match) return match[1] ?? match[2] ?? match[3] ?? null;
     }
