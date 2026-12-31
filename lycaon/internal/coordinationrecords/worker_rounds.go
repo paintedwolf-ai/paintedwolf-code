@@ -156,7 +156,7 @@ func (d Deps) messageRow(row recordrelations.WorkerRoundsRow, m workerrecords.Me
 		}
 	}
 	if m.ReplyState != "" {
-		row.ReplyState = strPtr(string(m.ReplyState))
+		row.ReplyState = &m.ReplyState
 	}
 	row.CreatedAt = m.CreatedAt
 	row.RowUntrusted = m.Body != ""

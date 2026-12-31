@@ -764,12 +764,7 @@ components:
       enum:
       - screened
     WorkerReplyState:
-      type: string
-      description: Lifecycle state of a message's reply request.
-      enum:
-      - waiting
-      - answered
-      - ended
+      $ref: worker-reply-state.generated.yaml#/components/schemas/WorkerReplyState
     WorkerRoundStartedBy:
       type: string
       enum:

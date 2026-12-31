@@ -221,7 +221,7 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 		oar.ObserveMCPStructuralPost(gc, tool, m.MCP, raised.Succeeded(), raised.ProviderErrorCode, output)
 	}
 	gc.Execution.CheckUnverifiable = raised.HasCode(policycode.VerifyUnverifiable)
-	ObserveConfine(gc, raised.RunningCommand, raised.Confine)
+	ObserveConfine(gc, raised.Confine)
 	if ref := raised.SystemRefusal; ref != nil {
 		gc.PutRejectData(policycode.SystemPathRefused.String(), ref.Facts())
 	}

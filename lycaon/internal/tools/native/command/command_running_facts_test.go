@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -51,6 +52,39 @@ func TestPromotedCommandStatesWhatItReachedAndUnderWhatBoundary(t *testing.T) {
 	}
 	if !result.Confined || result.NetworkMode == "" {
 		t.Fatalf("confinement report missing from a promoted run: %#v", result.Report)
+	}
+}
+
+// A running command's observation names its job, also once a program's stages
+// are merged into it; a finished one names none.
+func TestRunningObservationNamesItsJob(t *testing.T) {
+	boundary := confine.Boundary{Applied: true}
+	poll := func(running bool) func(tools.ToolContext) {
+		return func(tctx tools.ToolContext) {
+			observeBackgroundOutput(tctx, commandOutput{Handle: "h-1", Running: running},
+				bgprocess.SpawnConfinement(boundary, confine.SpawnFacts{}), "", 0)
+		}
+	}
+	for _, tc := range []struct {
+		name    string
+		observe func(tools.ToolContext)
+		handle  string
+	}{
+		{"continued in the background", func(tctx tools.ToolContext) {
+			_, err := EncodeCommandRunning(tctx, RunOutcome{Handle: "h-1", Boundary: boundary}, time.Second)
+			testutil.FailErr(t, "encode running result", err)
+		}, "h-1"},
+		{"polled while running", poll(true), "h-1"},
+		{"polled after its end", poll(false), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := &tools.ToolInvocationOut{}
+			out.Facts.Confine = confine.Observation{Applied: true, SucceededStages: []string{"true"}}
+			tc.observe(tools.ToolContext{Effects: tools.InvocationEffects{Out: out}})
+			if got := out.Facts.Confine; got.RunningHandle != tc.handle || got.Running != (tc.handle != "") {
+				t.Fatalf("running = %t, handle = %q, want %q", got.Running, got.RunningHandle, tc.handle)
+			}
+		})
 	}
 }
 
