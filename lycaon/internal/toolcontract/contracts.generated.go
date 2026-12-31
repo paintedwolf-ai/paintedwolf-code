@@ -629,5 +629,11 @@ var compiledRetirements = map[string]Retirement{
 	"write":                       {Successors: []string{"command"}},
 }
 
+// Command operations nothing can run any more.
+var compiledRetiredOperations = map[string]bool{
+	"code_rewrite": true,
+	"survey_repo":  true,
+}
+
 // ScanInspectionTools lists scan drilldowns that accept scan identifiers.
 func ScanInspectionTools() []string { return []string{"scan_summary", "scan_query"} }
