@@ -828,7 +828,7 @@ export async function consumeComposerDocument(
           true,
           expectedRevision,
         );
-        if (retiredSince(documentKey, epoch)) return false;
+        if (expected.cancelled || retiredSince(documentKey, epoch)) return false;
         const clearAckRevision = acknowledgedComposerRevision(cleared);
         const latestShared = sharedComposerDocument(destination);
         const newerSharedArrived =
@@ -892,7 +892,7 @@ export async function consumeComposerDocument(
         await flushAppState();
         return localDraftUnchanged;
       } catch (error) {
-        if (retiredSince(documentKey, epoch)) return false;
+        if (expected.cancelled || retiredSince(documentKey, epoch)) return false;
         if (isSharedComposerClearConflict(error)) {
           await removeSubmittedAttachmentsIfMovedByThisWindow(
             sharedComposerDocument(destination),
@@ -905,7 +905,7 @@ export async function consumeComposerDocument(
           );
         }
         const refreshed = await ensureComposerDocument(destination);
-        if (retiredSince(documentKey, epoch)) return false;
+        if (expected.cancelled || retiredSince(documentKey, epoch)) return false;
         // Never retarget a retry to a refreshed newer revision (lost-response or peer edit).
         if (refreshed.revision !== expectedRevision) {
           await removeSubmittedAttachmentsIfMovedByThisWindow(refreshed);
