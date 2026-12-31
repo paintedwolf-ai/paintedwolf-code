@@ -454,12 +454,20 @@ func (s secondReadFailingWorkers) WorkerRecords(context.Context, string) ([]work
 	return s.records, nil
 }
 
+func (s secondReadFailingWorkers) JobStop(context.Context, string) (*workerrecords.JobStop, error) {
+	return nil, nil
+}
+
 func (s secondReadFailingWorkers) WorkerRounds(context.Context, string) ([]workerrecords.Round, []workerrecords.Message, error) {
 	return nil, nil, s.roundsErr
 }
 
 func (s secondReadFailingWorkers) WorkerTouchedPaths(context.Context, string) ([]layeredfs.QualifiedPath, bool, error) {
 	return nil, false, s.touchedErr
+}
+
+func (s secondReadFailingWorkers) MessageStates(context.Context, string) (map[int64]workerrecords.MessageState, error) {
+	return nil, nil
 }
 
 func (s secondReadFailingWorkers) Reservations(context.Context, string) ([]api.BoardReservationEntry, error) {

@@ -231,7 +231,7 @@ func TestRegistryHintLookupUsesAttachedRuleSet(t *testing.T) {
 	rsA := loadHintSet("Custom hint copy A.")
 	rsB := loadHintSet("Custom hint copy B.")
 
-	reg, err := anchor.LoadRegistryFromConfigRootWithCatalogAndRules(nil, rsA)
+	reg, err := anchor.LoadRegistryFromConfigRootWithCatalogAndRules(&extpacks.EffectiveCatalog{}, rsA)
 	testutil.FailErr(t, "load registry rsA", err)
 	if got, ok := reg.HintMessage("CUSTOM_HINT"); !ok || got != "Custom hint copy A." {
 		t.Fatalf("HintMessage(rsA) = (%q, %v), want (%q, true)", got, ok, "Custom hint copy A.")
@@ -240,7 +240,7 @@ func TestRegistryHintLookupUsesAttachedRuleSet(t *testing.T) {
 		t.Fatalf("HintMessage(unknown) = (%q, %v), want (\"\", false)", got, ok)
 	}
 
-	reg, err = anchor.LoadRegistryFromConfigRootWithCatalogAndRules(nil, rsB)
+	reg, err = anchor.LoadRegistryFromConfigRootWithCatalogAndRules(&extpacks.EffectiveCatalog{}, rsB)
 	testutil.FailErr(t, "load registry rsB", err)
 	if got, ok := reg.HintMessage("CUSTOM_HINT"); !ok || got != "Custom hint copy B." {
 		t.Fatalf("HintMessage(rsB) = (%q, %v), want (%q, true)", got, ok, "Custom hint copy B.")

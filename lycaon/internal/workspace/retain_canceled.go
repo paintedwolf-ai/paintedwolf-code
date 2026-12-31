@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -78,6 +79,32 @@ func (m *Manager) RetainCanceledWork(ctx context.Context, jobID, root, baselineP
 		m.offerMaterializedBranch(filepath.Clean(root), jobID, meta)
 	}
 	return rec, nil
+}
+
+// RecordUnkeptSpecials names the pipes and sockets a canceled copied worker leaves, when a checkpoint
+// holds everything else it changed. Settling a mounted view records its own.
+func (m *Manager) RecordUnkeptSpecials(ctx context.Context, jobID, root string) error {
+	if m.recovery == nil {
+		return nil
+	}
+	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if meta.PreparationKind == adapter.PreparationMounted {
+		return nil
+	}
+	if manifest, err := adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(root)); err != nil || !manifest {
+		return err
+	}
+	specials, err := materializedSpecials(ctx, m.stateRoot, root)
+	if err != nil {
+		return err
+	}
+	return m.recovery.RecordUnkeptSpecials(jobID, cmp.Or(strings.TrimSpace(meta.ViewID), jobID), meta.LastPublishedCheckpointID, specials)
 }
 
 // ReleaseSpaceReserve frees the room set aside for finishing a cancel on a full volume.
