@@ -206,7 +206,10 @@ export function SecurityFindingsRunsStage(props: SecurityFindingsRunsStageProps)
                   ref={(element: HTMLButtonElement) => {
                     ignoreAnchorEl = element;
                   }}
-                  onClick={() => props.setIgnoreOpen((open) => !open)}
+                  onClick={() => {
+                    props.ledger.clearIgnoreError();
+                    props.setIgnoreOpen((open) => !open);
+                  }}
                 >
                   Ignore…
                 </DenButton>
@@ -225,6 +228,7 @@ export function SecurityFindingsRunsStage(props: SecurityFindingsRunsStageProps)
                   path={props.ledger.ignores.value()?.path}
                   anchor={() => ignoreAnchorEl}
                   pending={props.ledger.ignorePending()}
+                  error={props.ledger.ignoreError()}
                   onCommit={(entries) => {
                     void props.ledger.addIgnores(entries).then((ok) => {
                       if (ok) props.setIgnoreOpen(false);
