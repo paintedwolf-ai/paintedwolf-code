@@ -4,7 +4,6 @@ import (
 	"maps"
 	"regexp"
 	"slices"
-	"strings"
 	"sync"
 )
 
@@ -26,11 +25,6 @@ func ReachCommandMarks() []string {
 		marks = append(marks, ReachCommandTokenPrefix+string(token))
 	}
 	return marks
-}
-
-// IsReachMark reports whether a held name is a synthetic mark, not a tool.
-func IsReachMark(name string) bool {
-	return strings.HasPrefix(name, ReachCommandDeniedPrefix) || slices.Contains(ReachCommandMarks(), name)
 }
 
 // ReachMarks returns the synthetic reach marks for a reader's command effects.

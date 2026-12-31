@@ -32,14 +32,11 @@ func commandEffectFlags(commandEnabled bool, effects toolcontract.CommandEffects
 // commandVarEffects is each prompt variable that states one command authority.
 var commandVarEffects = sync.OnceValue(func() map[string]toolcontract.CommandEffects {
 	stops, _ := toolcontract.NewCommandTokens(toolcontract.TokenSessionProcessControl)
-	out := map[string]toolcontract.CommandEffects{"token_session_owned_process_control": stops}
-	for name, class := range map[string]toolcontract.CommandEffectClass{
-		"profile_command_mutation":       toolcontract.CommandMutation,
-		"profile_command_external_exec":  toolcontract.CommandExternalExec,
-		"profile_command_network_egress": toolcontract.CommandNetworkEgress,
-	} {
-		out[name], _ = toolcontract.NewCommandEffects(class)
-	}
+	out := map[string]toolcontract.CommandEffects{}
+	out[ReaderFactTokenSessionOwnedProcessControl.Name] = stops
+	out[ReaderFactProfileCommandMutation.Name], _ = toolcontract.NewCommandEffects(toolcontract.CommandMutation)
+	out[ReaderFactProfileCommandExternalExec.Name], _ = toolcontract.NewCommandEffects(toolcontract.CommandExternalExec)
+	out[ReaderFactProfileCommandNetworkEgress.Name], _ = toolcontract.NewCommandEffects(toolcontract.CommandNetworkEgress)
 	return out
 })
 

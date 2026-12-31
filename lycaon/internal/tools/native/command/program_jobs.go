@@ -585,11 +585,7 @@ func (j *SessionJobs) signalDescendant(ctx context.Context, pid int, signal stri
 	}
 	process, err := hostprocess.Observe(pid)
 	if err == nil {
-		var svc *hostprocess.Service
-		svc, err = hostprocess.New()
-		if err == nil {
-			err = svc.Signal(ctx, j.SessionID, process, signal)
-		}
+		err = hostprocess.SignalOwned(ctx, j.SessionID, process, signal)
 	}
 	switch {
 	case err == nil:

@@ -143,7 +143,7 @@ func TestBR09RoutingAndReadOnlyCommandEffectsBesideWorkers(t *testing.T) {
 					if inFlight > 0 {
 						eff, err := surfacecatalog.AdmittedCommandEffects(profiles, toolcontract.CoordinatorProfileID, ev.SurfaceID)
 						testutil.FailErr(t, "AdmittedCommandEffects "+ev.SurfaceID, err)
-						if eff != readOnlyOnly {
+						if eff&toolcontract.AllCommandEffects() != readOnlyOnly {
 							t.Fatalf("inFlight=%d delivered=%d pending=%d posture=%s surface=%s: effects=%v want read_only only",
 								inFlight, delivered, pending, posture, ev.SurfaceID, eff)
 						}

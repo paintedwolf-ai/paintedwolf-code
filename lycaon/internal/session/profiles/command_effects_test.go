@@ -84,7 +84,7 @@ func TestShippedReadOnlyProfilesDeclareOnlyNativeReads(t *testing.T) {
 		for _, profile := range profiles {
 			if profile.ID == id {
 				found = true
-				if profile.CommandEffects != read {
+				if profile.CommandEffects&toolcontract.AllCommandEffects() != read {
 					t.Fatalf("%s permits %v", id, profile.CommandEffects.Classes())
 				}
 				if !profile.ToolAllowed("command") || !profile.StickyTools["command"] {
@@ -134,13 +134,13 @@ func TestWorkerChildSessionPostureAndConstrainedCommandProfiles(t *testing.T) {
 		narrowed := service.ConstrainCommandProfiles(t.Context(), "session", shipped)
 
 		readOnlyPosture := parentPosture == api.SessionPostureSpec || parentPosture == api.SessionPostureVet
-		if got := profileEffects(narrowed, "plan_write_only"); (readOnlyPosture && got != read) || (!readOnlyPosture && got != readMut) {
+		if got := profileEffects(narrowed, "plan_write_only") & toolcontract.AllCommandEffects(); (readOnlyPosture && got != read) || (!readOnlyPosture && got != readMut) {
 			t.Fatalf("plan_write_only under %s = %v", parentPosture, got.Classes())
 		}
-		if got := profileEffects(narrowed, "editor_file"); (readOnlyPosture && got != read) || (!readOnlyPosture && got != readMut) {
+		if got := profileEffects(narrowed, "editor_file") & toolcontract.AllCommandEffects(); (readOnlyPosture && got != read) || (!readOnlyPosture && got != readMut) {
 			t.Fatalf("editor_file under %s = %v", parentPosture, got.Classes())
 		}
-		if got := profileEffects(narrowed, "web_research"); (readOnlyPosture && got != read) || (!readOnlyPosture && got != readEgress) {
+		if got := profileEffects(narrowed, "web_research") & toolcontract.AllCommandEffects(); (readOnlyPosture && got != read) || (!readOnlyPosture && got != readEgress) {
 			t.Fatalf("web_research under %s = %v", parentPosture, got.Classes())
 		}
 		if got := profileEffects(narrowed, "implement"); (readOnlyPosture && got != read) || (!readOnlyPosture && got != all) {
@@ -177,7 +177,7 @@ func TestConstrainCommandProfilesAskModeAndRoundAuthority(t *testing.T) {
 		service.SetPostureRegistry(registry)
 		narrowed := service.ConstrainCommandProfiles(t.Context(), "session", input)
 		for i, p := range narrowed {
-			want := input[i].CommandEffects & read
+			want := input[i].CommandEffects.RestrictClasses(read)
 			if p.CommandEffects != want {
 				t.Fatalf("posture %q profile %s effects = %v, want %v", posture, p.ID, p.CommandEffects.Classes(), want.Classes())
 			}
@@ -243,7 +243,7 @@ func TestConstrainCommandProfilesChildOfAskRootAndResolutionFailure(t *testing.T
 	// Without a round binding, a child of an Ask root narrows via ResolveEffectiveMode.
 	narrowed := service.ConstrainCommandProfiles(t.Context(), child.ID, shipped)
 	for i, p := range narrowed {
-		want := shipped[i].CommandEffects & read
+		want := shipped[i].CommandEffects.RestrictClasses(read)
 		if p.CommandEffects != want {
 			t.Fatalf("child profile %s under Ask root = %v, want %v", p.ID, p.CommandEffects.Classes(), want.Classes())
 		}

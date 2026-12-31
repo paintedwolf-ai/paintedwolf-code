@@ -147,7 +147,11 @@ func OperationNames(tool string) ([]string, error) {
 	add(index[tool])
 	forms, _ := RetiredCommandForms(tool)
 	for _, form := range forms {
-		add(index[form])
+		for _, name := range index[form] {
+			if name != form {
+				add([]string{name})
+			}
+		}
 	}
 	for name, operation := range retired {
 		if slices.Contains(names, operation) {

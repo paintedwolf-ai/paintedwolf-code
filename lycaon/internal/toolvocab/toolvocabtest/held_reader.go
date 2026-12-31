@@ -1,7 +1,9 @@
 package toolvocabtest
 
 import (
+	"slices"
 	"sort"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -18,7 +20,7 @@ func ReaderHolding(held map[string]bool) (prompts.Reader, error) {
 	tools := make(map[string]bool, len(held))
 	var offered []string
 	for name, ok := range held {
-		if !ok || toolcontract.IsReachMark(name) {
+		if !ok || (strings.HasPrefix(name, toolcontract.ReachCommandDeniedPrefix) || slices.Contains(toolcontract.ReachCommandMarks(), name)) {
 			continue
 		}
 		tools[name] = true
