@@ -492,9 +492,10 @@ func TestDeliverPendingOutcomesSkipsQuestionAnsweredMidBatch(t *testing.T) {
 		t.Fatalf("claimed %q, want %q", claimed.ID, decisionID)
 	}
 	testutil.FailErr(t, "bind child", q.SetChildSessionID(ctx, decisionID, "child-1"))
-	testutil.FailErr(t, "put decision", sessiondecisions.NewSQL(q.store.db).Put(ctx, api.WorkerDecisionRequest{
+	_, err = sessiondecisions.NewSQL(q.store.db).Put(ctx, api.WorkerDecisionRequest{
 		ChildSessionID: "child-1", WorkerID: decisionID, Question: "Which format?",
-	}))
+	})
+	testutil.FailErr(t, "put decision", err)
 	won, err := q.Complete(ctx, claimed, api.WorkerResult{
 		Status:  string(api.WorkerSummaryStatusNeedsDecision),
 		Summary: "question pending",
