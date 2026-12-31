@@ -9,10 +9,11 @@ import (
 
 // ListScansResponse is the list_scans tool payload (never a bare array).
 type ListScansResponse struct {
-	Scans    []wire.CodeScan `json:"scans"`
-	Count    int             `json:"count"`
-	HintCode string          `json:"hint_code,omitempty"`
-	Hint     string          `json:"hint,omitempty"`
+	Scans     []wire.CodeScan `json:"scans"`
+	Count     int             `json:"count"`
+	Truncated bool            `json:"truncated,omitempty"`
+	HintCode  string          `json:"hint_code,omitempty"`
+	Hint      string          `json:"hint,omitempty"`
 }
 
 // NewListScansResponse builds the list_scans envelope with an empty-state hint when needed.

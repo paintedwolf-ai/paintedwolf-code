@@ -39,6 +39,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -265,7 +266,7 @@ func TestMaterializedWorkerReachesOnlyItsOwnBranch(t *testing.T) {
 	task := fixture.claim(t)
 	root := task.WorkspaceRoot
 	binding := &workspace.Binding{ID: task.ID, Root: root}
-	t.Cleanup(func() { _ = fixture.manager.DestroyWorkerWorkspace(t.Context(), binding) })
+	t.Cleanup(func() { _ = fixture.manager.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), binding) })
 	snap, ok := workspace.BranchWorkspaceState(task.WorkspaceRoot)
 	if !ok || snap.Adapter.PreparationKind != adapter.PreparationMaterialized {
 		t.Fatalf("the default selector chose: ok=%v %+v", ok, snap.Adapter)
@@ -333,7 +334,7 @@ func TestOrdinaryWorkerClaimThroughARealMountedViewToCompletion(t *testing.T) {
 	binding := &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot}
 	t.Cleanup(func() {
 		if !destroyed {
-			_ = fixture.manager.DestroyWorkerWorkspace(t.Context(), binding)
+			_ = fixture.manager.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), binding)
 		}
 	})
 	if snap.Readiness != claim.StateReady {
@@ -584,7 +585,7 @@ func TestCompletionPublishesEachWorkerIntoTheRecoveryStoreAndDestroyDropsItsRete
 
 	testutil.FailErr(t, "destroy first", fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: first.ID, Root: first.WorkspaceRoot}))
 	t.Cleanup(func() {
-		_ = fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: second.ID, Root: second.WorkspaceRoot})
+		_ = fixture.manager.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), &workspace.Binding{ID: second.ID, Root: second.WorkspaceRoot})
 	})
 	if _, err := coordinator.LoadWorkerJournal(first.ID); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("destroy kept the journal: %v", err)
@@ -613,7 +614,7 @@ func TestDestroySettlesARecordedWriterByItsIdentity(t *testing.T) {
 	go func() { waited <- writer.Wait() }()
 	t.Cleanup(func() { _ = writer.Process.Kill() })
 
-	testutil.FailErr(t, "record writer", workspace.BranchProcessRecorder(task.WorkspaceRoot)(writer.Process.Pid))
+	testutil.FailErr(t, "record writer", workspace.BranchProcessRecorder(task.WorkspaceRoot)(osprocess.Incarnation{PID: writer.Process.Pid}))
 	coordinator := fixture.recovery
 	identity, ok, err := coordinator.LoadMountIdentity(task.ID, task.ID)
 	testutil.FailErr(t, "load identity", err)
@@ -632,13 +633,13 @@ func TestRecordingARepeatedWriterDropsTheOnesThatEnded(t *testing.T) {
 	fixture := newLayeredWorkerFixture(t, fixtureMountedSelector())
 	task := fixture.claim(t)
 	t.Cleanup(func() {
-		_ = fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot})
+		_ = fixture.manager.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot})
 	})
 	record := workspace.BranchProcessRecorder(task.WorkspaceRoot)
 	for range 3 {
 		ended := osexec.Command("/usr/bin/true")
 		testutil.FailErr(t, "start", ended.Start())
-		testutil.FailErr(t, "record", record(ended.Process.Pid))
+		testutil.FailErr(t, "record", record(osprocess.Incarnation{PID: ended.Process.Pid}))
 		testutil.FailErr(t, "wait", ended.Wait())
 	}
 	identity, _, err := fixture.recovery.LoadMountIdentity(task.ID, task.ID)
@@ -653,7 +654,7 @@ func TestEngineLaunchesInAViewAreRecordedLikeCommands(t *testing.T) {
 	fixture := newLayeredWorkerFixture(t, fixtureMountedSelector())
 	task := fixture.claim(t)
 	t.Cleanup(func() {
-		_ = fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot})
+		_ = fixture.manager.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot})
 	})
 	view := requireMountedView(t, fixture.selector, task.WorkspaceRoot)
 	coordinator := fixture.recovery

@@ -4,10 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
-	"github.com/lycaon/lycaon/internal/workspace"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -50,7 +51,7 @@ func SettleWorkerViewsAtStartup(ctx context.Context, queue *SQLQueue, views Work
 		if api.WorkerStatus(row.Status).IsTerminal() {
 			continue
 		}
-		name := workspace.BranchName(row.WorkspaceRelpath.String)
+		name := branchName(row.WorkspaceRelpath.String)
 		if name == "" || active[name] != "" {
 			return fmt.Errorf("worker folder %q has no unique active job", name)
 		}
@@ -65,16 +66,21 @@ func SettleWorkerViewsAtStartup(ctx context.Context, queue *SQLQueue, views Work
 		if report.Reason == recovery.ReasonVolumeUnavailable {
 			continue
 		}
+		if report.Deletable() && !report.HadRuntime {
+			continue
+		}
 		id := active[report.WorkerID]
 		if id == "" {
 			continue
 		}
 		task, ok, err := queue.store.readTask(ctx, id)
 		if err != nil {
-			errs = append(errs, err)
+			if stopped, stopErr := stopByHost(ctx, queue, id); !stopped || stopErr != nil {
+				errs = append(errs, fmt.Errorf("recover job %s in worker view %s: %w", id, report.WorkerID, errors.Join(err, stopErr)))
+			}
 			continue
 		}
-		if !ok || task.Status.IsTerminal() || workspace.BranchName(task.WorkspaceRoot) != report.WorkerID {
+		if !ok || task.Status.IsTerminal() || branchName(task.WorkspaceRoot) != report.WorkerID {
 			errs = append(errs, fmt.Errorf("worker %s changed during recovery", id))
 			continue
 		}
@@ -89,13 +95,13 @@ func settleRecoveredTask(ctx context.Context, queue WorkerQueue, branches Worker
 	if !report.Deletable() {
 		return fenceUnresolvedTask(ctx, queue, task.ID)
 	}
-	if !report.HadRuntime {
-		return nil
-	}
 	if report.Reason != recovery.ReasonRecovered {
 		return failRecoveredTask(ctx, queue, task, &ViewRecoveryError{WorkerID: task.ID, Reason: report.Reason, Cause: report.Err})
 	}
 	_, lease, _, err := branches.EnsureWorkerBranch(ctx, task.ID)
+	if errors.Is(err, ErrWorkerBranchUnread) {
+		return fenceUnresolvedTask(ctx, queue, task.ID)
+	}
 	if err != nil {
 		return failRecoveredTask(ctx, queue, task, &ViewRecoveryError{WorkerID: task.ID, Reason: recovery.ReasonCheckpointUnusable, Cause: err})
 	}
@@ -106,8 +112,12 @@ func settleRecoveredTask(ctx context.Context, queue WorkerQueue, branches Worker
 // fenceUnresolvedTask stops any claim. Cancellation recovery then retries settlement until the
 // job can finish without deleting what custody still protects.
 func fenceUnresolvedTask(ctx context.Context, queue WorkerQueue, jobID string) error {
-	_, err := queue.RequestCancellation(ctx, jobID)
+	_, err := stopByHost(ctx, queue, jobID)
 	return err
+}
+
+func stopByHost(ctx context.Context, queue WorkerQueue, jobID string) (bool, error) {
+	return queue.RequestCancellation(ctx, jobID, workerrecords.NewStop(workerrecords.StopByHost, ""))
 }
 
 func failRecoveredTask(ctx context.Context, queue WorkerQueue, task *api.WorkerTask, failure *ViewRecoveryError) error {
@@ -117,4 +127,16 @@ func failRecoveredTask(ctx context.Context, queue WorkerQueue, task *api.WorkerT
 	}
 	// The typed reason is the record; the host writes no report for the worker.
 	return queue.Cancel(ctx, task.ID, &api.WorkerResult{HintCode: string(failure.Reason)})
+}
+
+func branchName(workspacePath string) string {
+	trimmed := strings.TrimSpace(workspacePath)
+	if trimmed == "" {
+		return ""
+	}
+	base := filepath.Base(trimmed)
+	if base == "." || base == string(filepath.Separator) {
+		return ""
+	}
+	return base
 }

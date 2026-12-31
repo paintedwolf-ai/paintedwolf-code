@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -1109,17 +1110,10 @@ func checkWW04WorkerDecisionAndFailureRetry(t *testing.T, base time.Time) {
 	testutil.FailErr(t, "register worker_failed watch", err)
 
 	// Open worker decision: observation records match and preserves open decision status for owner.
-	req := api.WorkerDecisionRequest{
-		ChildSessionID: "worker-child-c13",
-		WorkerID:       "job-c13-1",
-		Question:       "Proceed with schema migration?",
-		Options:        []string{"yes", "no"},
-	}
-	claimed, err := store.RecordWorkerDecisionOpened(t.Context(), owner.SessionID, "scout", "job-c13-1", req)
-	testutil.FailErr(t, "record worker decision opened", err)
-	if !claimed {
-		t.Fatal("expected worker_decision_needed match")
-	}
+	askDecision(t, store, owner.SessionID, "scout", "job-c13-1", api.WorkerDecisionRequest{
+		Question: "Proceed with schema migration?",
+		Options:  []string{"yes", "no"},
+	})
 	openView, err := store.Inspect(t.Context(), owner, decWatch.Handle)
 	testutil.FailErr(t, "inspect open decision", err)
 	if openView.PendingMatches != 1 || openView.DecisionStatus["scout"] != "open" {
@@ -1127,7 +1121,9 @@ func checkWW04WorkerDecisionAndFailureRetry(t *testing.T, base time.Time) {
 	}
 
 	// Close worker decision: Inspect reflects closed status without losing pending match evidence.
-	testutil.FailErr(t, "close worker decision", store.RecordWorkerDecisionClosed(t.Context(), owner.SessionID, "scout", "job-c13-1", "closed"))
+	child := owner.SessionID + ":scout"
+	testutil.FailErr(t, "answer worker decision", db.New(store.db).DeleteWorkerDecision(t.Context(), child))
+	testutil.FailErr(t, "tell the watches", store.RecordWorkerDecisions(t.Context(), child))
 	closedView, err := store.Inspect(t.Context(), owner, decWatch.Handle)
 	testutil.FailErr(t, "inspect closed decision", err)
 	if closedView.DecisionStatus["scout"] != "closed" {

@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/egressproxy"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitargv"
 	"github.com/lycaon/lycaon/internal/gitexec"
@@ -135,7 +136,13 @@ func runPull(ctx context.Context, p Prepared, tc tools.ToolContext, repo gitrepo
 	failed = err != nil || result.Status != 0
 	// The merge or rebase places fetched content in the files it changed, and
 	// its summary names them.
-	reportNetworkRead(ctx, admitted, networkRead{wroteStdout: out.written > 0, files: mergedPaths(repo.Root, res.Paths)})
+	var files []string
+	for _, file := range res.Changed {
+		if !file.Removed {
+			files = append(files, filepath.Join(repo.Root, filepath.FromSlash(file.Path)))
+		}
+	}
+	reportNetworkRead(ctx, admitted, networkRead{wroteStdout: out.written > 0, files: files})
 	return result, err
 }
 
@@ -174,6 +181,7 @@ func runClone(ctx context.Context, p Prepared, tc tools.ToolContext, out *metere
 		return settleMutationError(err, toolcontract.EffectNone)
 	}
 	failed, exitCode := true, 128
+	var diagnostics []byte
 	defer func() { launch.done(exitCode, failed, out.written > 0) }()
 	if launch.setupErr != nil {
 		writeLine(stderr, fmt.Sprintf("fatal: %s: managed SSH transport setup failed", p.command.spec.Name))
@@ -196,40 +204,38 @@ func runClone(ctx context.Context, p Prepared, tc tools.ToolContext, out *metere
 		flags = append(flags, "--single-branch")
 	}
 	resolvedURL := resolveLocalCloneSource(dir, rawURL)
-	result, err := git.CloneCommand(ctx, resolvedURL, boundDest.Resolved.Abs, flags, out)
-	diagnostics, code := result.Diagnostics, result.ExitCode
+	var cloneRes git.CloneResult
+	cloneRes, err = git.CloneCommand(ctx, resolvedURL, boundDest.Resolved.Abs, flags, out)
+	diagnostics, code := []byte(cloneRes.Diagnostics), cloneRes.ExitCode
 	if err == nil {
 		exitCode = code
 	}
 	failed = err != nil || code != 0 || out.err != nil
 	read := networkRead{wroteStdout: out.written > 0, wroteStderr: len(diagnostics) > 0}
-	if result.Effect != toolcontract.EffectNone {
+	if !errors.Is(err, git.ErrCloneDestinationExists) {
 		read.trees = []string{boundDest.Resolved.Abs}
 	}
 	reportNetworkRead(ctx, admitted, read)
 	if out.err != nil {
-		return settleMutationError(errors.Join(out.err, result.RollbackErr), result.Effect)
+		return settleMutationError(out.err, toolcontract.EffectUnknown)
 	}
 	if len(diagnostics) > 0 {
 		_, _ = stderr.Write(diagnostics)
 	}
-	if result.RollbackErr != nil {
-		writeLine(stderr, result.RollbackErr.Error())
-	}
 	if err != nil {
 		if errors.Is(err, git.ErrCloneDestinationExists) {
 			_, _ = fmt.Fprintf(stderr, "fatal: destination path '%s' already exists and is not an empty directory.\n", filepath.Base(boundDest.Resolved.Abs))
-			return toolcontract.ProducerResult{Status: 128, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: result.Effect}, nil
+			return toolcontract.ProducerResult{Status: 128, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
 		}
-		return settleGitError(err, stderr, result.Effect)
+		return settleGitError(err, stderr, toolcontract.EffectNone)
 	}
 	if code != 0 {
 		if refusal := launch.refusal(p.command.spec.Name); refusal != nil {
-			return settleMutationError(refusal, result.Effect)
+			return settleMutationError(refusal, toolcontract.EffectNone)
 		}
-		return toolcontract.ProducerResult{Status: code, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: result.Effect}, nil
+		return toolcontract.ProducerResult{Status: code, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
 	}
-	return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: result.Effect}, nil
+	return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectCompleted}, nil
 }
 
 // admittedRemotes is what a network command was authorized to reach: its
@@ -237,6 +243,10 @@ func runClone(ctx context.Context, p Prepared, tc tools.ToolContext, out *metere
 type admittedRemotes struct {
 	urls          []string
 	reads, writes []string
+	// stores are the object stores of local repositories the command reads, and
+	// recordOrigins records what it fills from them.
+	stores        []string
+	recordOrigins func(...evidence.FileChange)
 }
 
 // authorizeRepoNetwork admits every URL the command will contact, as Git
@@ -479,9 +489,18 @@ func admitLocalRepository(ctx context.Context, p Prepared, local string, push bo
 		}
 	}
 	admit(bound.Resolved.Abs, push)
-	own, shared, ok := gitrepo.RepositoryDirs(bound.Resolved.Abs)
-	if !ok {
+	own, shared, err := gitrepo.RepositoryDirs(bound.Resolved.Abs)
+	if errors.Is(err, gitrepo.ErrNotRepository) {
 		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !push {
+		if admitted.recordOrigins, err = evidence.BeginFileChanges(ctx); err != nil {
+			return err
+		}
+		admitted.stores = append(admitted.stores, slices.Concat(own, shared)...)
 	}
 	for _, group := range []struct {
 		dirs  []string

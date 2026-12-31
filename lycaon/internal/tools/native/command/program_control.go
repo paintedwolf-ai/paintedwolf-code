@@ -12,7 +12,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -123,12 +122,10 @@ func (d *ProgramDispatcher) invokeHosted(ctx context.Context, spec toolcontract.
 		if err := d.checkPreparedPolicy(ctx, tc, spec, request.EffectMode, request, d.paths.Cwd(), prepared.Review); err != nil {
 			return ownerFailure(err), err
 		}
-		return d.run.invokeWithFileCustody(ctx, spec.Name, prepared.Review.PathTargets, func() (toolcontract.ProducerResult, error) {
-			if !prefixCommands[spec.Name] {
-				noteJobNative(ctx, request.Argv.Values())
-			}
-			return prepared.Invoke(ctx, tc, streams)
-		})
+		if !prefixCommands[spec.Name] {
+			noteJobNative(ctx, request.Argv.Values())
+		}
+		return prepared.Invoke(ctx, tc, streams)
 	})
 }
 
@@ -166,12 +163,14 @@ func (d *ProgramDispatcher) invokeHost(ctx context.Context, request commandprogr
 		return commandprogram.Produced(d.prepareChildFailure(streams, spec.Name, request, err))
 	}
 	defer child.release()
-	stderr := nonNilWriter(streams.Error)
-	effect := toolexecution.NativeEffect{Operation: bound, Arguments: arguments, Streams: streams, Inspection: d.run.capture, CheckOutputs: request.CheckOutputAdmission, Stage: toolcontract.ExecutionStage{ExecutionID: request.Invocation.Identity.ExecutionID, OperationID: definition.ReadOnlyFacts().Identity, Argv: request.Argv.Values()}, ValidateCandidate: func(ctx context.Context, argv []string) (toolcontract.BoundOperation, commandprogram.ArgvReview, []string, bool) {
+	tracker := &trackingWriter{w: nonNilWriter(streams.Error)}
+	runStreams := streams
+	runStreams.Error = tracker
+	effect := toolexecution.NativeEffect{Operation: bound, Arguments: arguments, Streams: runStreams, Inspection: d.run.capture, CheckOutputs: request.CheckOutputAdmission, Stage: toolcontract.ExecutionStage{ExecutionID: request.Invocation.Identity.ExecutionID, OperationID: definition.ReadOnlyFacts().Identity, Argv: request.Argv.Values()}, ValidateCandidate: func(ctx context.Context, argv []string) (toolcontract.BoundOperation, commandprogram.ArgvReview, []string, bool) {
 		return d.validateCandidateAlternative(ctx, request, argv)
 	}, PrepareReviewed: func(context.Context, map[string]any, tools.ToolContext) (toolexecution.PreparedNativeEffect, error) {
 		return toolexecution.PreparedNativeEffect{Operation: bound, InvokeOwner: func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-			return d.runProducer(ctx, request, streams, &stderr, func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+			return d.runProducer(ctx, request, streams, tracker, func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 				return body(ctx, tc, streams)
 			})
 		}}, nil
@@ -181,13 +180,13 @@ func (d *ProgramDispatcher) invokeHost(ctx context.Context, request commandprogr
 	call := result.Outcome().Checked(runErr)
 	settlement := call.Settlement(result.OwnerInvoked || marker.OwnerStartRecorded)
 	return call, d.settleAndNote(ctx, child, settlement, runErr, func(record bool) error {
-		return d.noteStatementStop(bound, result, stderr, runErr, record)
+		return d.noteStatementStop(bound, result, tracker, runErr, record)
 	})
 }
 
 // A host decision can follow a successful command or a different producer
 // failure. Only the selected cause supplies the statement's feedback.
-func (d *ProgramDispatcher) noteStatementStop(bound toolcontract.BoundOperation, result toolexecution.NativeInvocationResult, stderr io.Writer, cause error, record bool) error {
+func (d *ProgramDispatcher) noteStatementStop(bound toolcontract.BoundOperation, result toolexecution.NativeInvocationResult, stderr *trackingWriter, cause error, record bool) error {
 	stop, code := cause, result.Producer.StopCode
 	if result.HostStop != nil {
 		stop, code = result.HostStop, result.HostStop.Code()
@@ -203,16 +202,21 @@ func (d *ProgramDispatcher) noteStatementStop(bound toolcontract.BoundOperation,
 		// both the shell diagnostic and the settled command feedback.
 		decision := reject.Clone()
 		decision.Data["reason"] = host.Body
-		writeShellRefusal(stderr, bound.Command(), "", code.String(), map[string]string{"cause": host.Body}, nil)
+		writeShellRefusal(stderr.w, bound.Command(), "", code.String(), map[string]string{"cause": host.Body}, nil)
 		return toolrejection.Restate(cause, d.shared.note(bound, decision, record))
 	}
-	d.writeStatementRefusal(commandprogram.Streams{Error: stderr}, bound.Command(), stop)
+	// An external process cannot report a host check of its socket binding.
+	if !stderr.wrote || toolcontract.IsExternalLaunchForm(bound.Command()) {
+		d.writeStatementRefusal(commandprogram.Streams{Error: stderr.w}, bound.Command(), stop)
+	}
 	return d.shared.note(bound, stop, record)
 }
 
 // runProducer opens the evaluator's descriptor scope only after reached-owner
 // admission and accepted-draft preparation. Capture then owns the actual streams.
-func (d *ProgramDispatcher) runProducer(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams, stderr *io.Writer, body func(context.Context, commandprogram.Streams) (toolcontract.ProducerResult, error)) (result toolcontract.ProducerResult, err error) {
+func (d *ProgramDispatcher) runProducer(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams, stderr *trackingWriter, body func(context.Context, commandprogram.Streams) (toolcontract.ProducerResult, error)) (result toolcontract.ProducerResult, err error) {
+	tracker := d.run.beginOpTracker()
+	ctx = d.run.observeSources(ctx, tracker)
 	if err := d.publication.publishAccepted(ctx, request.Invocation); err != nil {
 		result := ownerFailure(err)
 		// Preparation has its own child receipt; this producer never ran.
@@ -221,10 +225,6 @@ func (d *ProgramDispatcher) runProducer(ctx context.Context, request commandprog
 	}
 	ctx, releasePins := tools.WithDraftPins(ctx)
 	defer releasePins()
-	tracker := d.run.beginOpTracker()
-	ctx = withOpTracker(ctx, tracker)
-	ctx = evidence.WithExchangeProvenanceObserver(ctx, tracker.addExchange)
-	ctx = evidence.WithContentFlowObserver(ctx, func(flow evidence.ContentFlow) { d.run.observeContentFlow(ctx, tracker, flow) })
 	if request.StreamPreparation != nil {
 		var err error
 		streams, err = request.StreamPreparation.PrepareStreams(ctx)
@@ -233,7 +233,7 @@ func (d *ProgramDispatcher) runProducer(ctx context.Context, request commandprog
 			return ownerFailure(err), err
 		}
 		// Keep the redirected descriptor for diagnostics after child capture closes.
-		*stderr = nonNilWriter(streams.Error)
+		stderr.w = nonNilWriter(streams.Error)
 	}
 	outClass := classifyOutputStream(streams.Output)
 	errClass := classifyOutputStream(streams.Error)
@@ -250,7 +250,7 @@ func (d *ProgramDispatcher) runProducer(ctx context.Context, request commandprog
 	}()
 	streams, finishProvenance := d.run.wrapProducerStreams(ctx, tracker, outClass, errClass, streams)
 	defer finishProvenance()
-	streams.Error = nonNilWriter(streams.Error)
+	streams.Error = markingWriter{w: nonNilWriter(streams.Error), tracker: stderr}
 	return body(ctx, streams)
 }
 
@@ -287,6 +287,9 @@ func (d *ProgramDispatcher) reportRefusal(w io.Writer, report commandprogram.Ref
 	}
 	if _, present := facts["expected_form"]; !present {
 		facts["expected_form"] = report.Expected
+	}
+	if _, present := facts["reason"]; !present {
+		facts["reason"] = report.Expected
 	}
 	writeShellRefusal(w, report.Operation, report.Operand, reject.Code.String(), policyCopy, facts)
 }

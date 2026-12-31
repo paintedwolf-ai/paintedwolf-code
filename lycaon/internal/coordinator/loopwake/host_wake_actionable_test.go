@@ -98,7 +98,7 @@ func TestHostWakeDecisionTracksLiveWorkerState(t *testing.T) {
 		if !loopwake.HostWakeActionableFromHistory(history, busy) {
 			t.Fatal("live request lost behind compacted history or busy sibling")
 		}
-		busy.WorkerReadUnknown = true
+		busy.WorkersUnread = errors.New("workers cannot be read")
 		if loopwake.HostWakeActionableFromHistory(history, busy) {
 			t.Fatal("unknown worker reading admitted a wake")
 		}
@@ -165,7 +165,7 @@ func TestHostWakeActionableTerminalWorkflowNotActionable(t *testing.T) {
 			return nil, nil
 		},
 	})
-	if fn(context.Background(), loopwake.HostWakeActionableInput{SessionID: "sess"}) == "" {
+	if reason, _ := fn(context.Background(), loopwake.HostWakeActionableInput{SessionID: "sess"}); reason == "" {
 		t.Fatal("host-cycle must stop when the workflow run is gone")
 	}
 }
@@ -188,7 +188,7 @@ func TestHostWakeActionableTerminalWorkflowKeepsPendingOverlay(t *testing.T) {
 			return nil, nil
 		},
 	})
-	if fn(context.Background(), loopwake.HostWakeActionableInput{SessionID: "sess"}) != "" {
+	if reason, _ := fn(context.Background(), loopwake.HostWakeActionableInput{SessionID: "sess"}); reason != "" {
 		t.Fatal("pending overlay must still wake after the run ends")
 	}
 }
@@ -290,9 +290,9 @@ func TestHostWakeActionableObligationsOverrideStaleCloseout(t *testing.T) {
 		ActiveRun: func(context.Context, string) (*api.WorkflowRun, error) {
 			return &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning}, nil
 		},
-		WorkflowObligationsOpen: func(context.Context, string) bool { return true },
+		WorkflowObligationsOpen: func(context.Context, string) (bool, error) { return true, nil },
 	})
-	if fn(context.Background(), loopwake.HostWakeActionableInput{SessionID: "sess"}) != "" {
+	if reason, _ := fn(context.Background(), loopwake.HostWakeActionableInput{SessionID: "sess"}); reason != "" {
 		t.Fatal("open workflow obligations must keep the host wake actionable past a stale closeout")
 	}
 }
@@ -317,12 +317,12 @@ func TestHostWakeWithoutRequestIsNeverActionable(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, hasRequest := range []bool{false, true} {
-				actionable := loopwake.BuildHostWakeActionable(loopwake.HostWakeActionableDeps{
+				actionable, err := loopwake.BuildHostWakeActionable(loopwake.HostWakeActionableDeps{
 					GetMessages:             func(context.Context, string) ([]api.Message, error) { return tc.history, nil },
 					GetSession:              func(context.Context, string) (*api.Session, error) { return &api.Session{ID: "chat"}, nil },
 					ImplementSessionState:   func(context.Context, *api.Session) surface.ImplementSessionState { return tc.state },
 					ActiveRun:               func(context.Context, string) (*api.WorkflowRun, error) { return tc.run, nil },
-					WorkflowObligationsOpen: func(context.Context, string) bool { return tc.obligations },
+					WorkflowObligationsOpen: func(context.Context, string) (bool, error) { return tc.obligations, nil },
 					HasRequest: func(_ context.Context, _ string, history []api.Message) bool {
 						if len(history) != len(tc.history) {
 							t.Fatalf("request check read %d messages, want the chat's %d", len(history), len(tc.history))
@@ -330,8 +330,8 @@ func TestHostWakeWithoutRequestIsNeverActionable(t *testing.T) {
 						return hasRequest
 					},
 				})(t.Context(), loopwake.HostWakeActionableInput{SessionID: "chat"})
-				if (actionable == "") != hasRequest {
-					t.Fatalf("with request=%v, actionable=%v", hasRequest, actionable)
+				if err != nil || (actionable == "") != hasRequest {
+					t.Fatalf("with request=%v, actionable=%v, %v", hasRequest, actionable, err)
 				}
 			}
 		})
@@ -398,8 +398,8 @@ func TestBuildHostWakeActionableAdvanceHeldPhase(t *testing.T) {
 			fn := loopwake.BuildHostWakeActionable(loopwake.HostWakeActionableDeps{
 				ActiveRun: func(context.Context, string) (*api.WorkflowRun, error) { return tc.run, tc.runErr },
 			})
-			if got := fn(t.Context(), in); got != tc.want {
-				t.Fatalf("HostWakeActionable(%s) = %q, want %q", tc.name, got, tc.want)
+			if got, err := fn(t.Context(), in); got != tc.want || !errors.Is(err, tc.runErr) {
+				t.Fatalf("HostWakeActionable(%s) = (%q, %v), want (%q, %v)", tc.name, got, err, tc.want, tc.runErr)
 			}
 		})
 	}
@@ -418,8 +418,8 @@ func TestBuildHostWakeActionableAdvanceHeldPhase(t *testing.T) {
 			Wake:      anchor.PhaseAdvanced,
 			Env:       anchor.Envelope{AdvanceHeld: incomplete, Vars: map[string]any{"advance_held": true}},
 		}
-		if got := fn(t.Context(), badIn); got != api.WakeReasonNonActionable {
-			t.Fatalf("incomplete AdvanceHeld %+v actionable = %q, want non-actionable", incomplete, got)
+		if got, err := fn(t.Context(), badIn); err != nil || got != api.WakeReasonNonActionable {
+			t.Fatalf("incomplete AdvanceHeld %+v actionable = (%q, %v), want non-actionable", incomplete, got, err)
 		}
 	}
 }
@@ -535,11 +535,11 @@ func TestPhaseAdvancedWakeRetriesOnLookupFailureAndDeliversTurn(t *testing.T) {
 			}), nil
 		},
 	})
-	if reason := stalePred(t.Context(), loopwake.HostWakeActionableInput{
+	if reason, err := stalePred(t.Context(), loopwake.HostWakeActionableInput{
 		SessionID: "sess-1",
 		Wake:      anchor.PhaseAdvanced,
 		Env:       anchor.Envelope{AdvanceHeld: &anchor.PhaseEntryPrompt{RunID: "run-1", PhaseID: "hunt", EntryID: 3}},
-	}); reason != api.WakeReasonNonActionable {
-		t.Fatalf("stale entry wake reason = %q, want %q", reason, api.WakeReasonNonActionable)
+	}); err != nil || reason != api.WakeReasonNonActionable {
+		t.Fatalf("stale entry wake reason = (%q, %v), want %q", reason, err, api.WakeReasonNonActionable)
 	}
 }

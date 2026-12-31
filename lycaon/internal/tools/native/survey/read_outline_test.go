@@ -1,10 +1,12 @@
 package survey
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/fileoutline"
 	"github.com/lycaon/lycaon/internal/logoutline"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -41,6 +43,30 @@ func TestOutlineResponseFollowsDeclaredKind(t *testing.T) {
 					}
 				}
 			}
+		}
+	}
+}
+
+// The answer names the line from which on symbols can be missing, also for a
+// language without a syntax report and for a script that nobody can read.
+func TestOutlineNamesAFileReadInPart(t *testing.T) {
+	for path, text := range map[string]string{
+		"a.go":     "package a\n\nfunc lost(a, = b) {}\n",
+		"a.tsx":    "function kept() {}\n\nfunction lost(a, = b) {}\n",
+		"a.sql":    "CREATE TABLE kept (y INT);\n\nCREATE TABLE (y INT);\n",
+		"A.vue":    "<template><p>x</p></template>\n\n<script lang=\"coffee\">go = -> 1</script>\n",
+		"whole.go": "package a\n",
+	} {
+		outline, err := fileoutline.BuildContent(t.Context(), path, []byte(text), 0)
+		testutil.FailErr(t, "outline", err)
+		got, err := OutlineResponse(path, outline)
+		testutil.FailErr(t, "answer", err)
+		want := 3
+		if path == "whole.go" {
+			want = 0
+		}
+		if got.UnreadFromLine != want || !strings.Contains(got.TruncationBanner, outline.ReadInPart()) {
+			t.Errorf("%s: unread from line %d, want %d: %s", path, got.UnreadFromLine, want, got.TruncationBanner)
 		}
 	}
 }

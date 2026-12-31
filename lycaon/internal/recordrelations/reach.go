@@ -145,7 +145,7 @@ func (r Reach) CanReadObject(name string, isRootDB bool) (bool, *NotAvailableErr
 	if !isRecord {
 		return r.CanReadSaved(name, isRootDB)
 	}
-	allowed := r.AllowedKind(rel.Kind)
+	allowed := slices.ContainsFunc(rel.Kinds(), r.AllowedKind)
 	if r.CommandScope == CommandScopeRecords && isRootDB {
 		allowed = allowed && r.AllowedRootOwner(rel.Owner)
 	}

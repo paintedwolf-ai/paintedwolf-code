@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/filekind"
@@ -27,20 +28,33 @@ func TestBorrowedTreeParity(t *testing.T) {
 				t.Fatalf("unexpected routing for %s: %v", fx.filename, detected)
 			}
 			entry := *detected
-			want := repomap.SourceTags(t.Context(), fx.filename, src)
-			if want.Failure != nil || len(want.Definitions) == 0 {
-				t.Fatalf("missing independent definitions: %+v", want)
+			out, doc := repomap.DocumentTags(t.Context(), fx.filename, src, detected)
+			if out.Failure != nil || len(out.Definitions) == 0 {
+				t.Fatalf("missing independent definitions: %+v", out)
+			}
+			want := out.Definitions
+			if doc != nil {
+				// A tree says nothing of the scripts in its text.
+				want = doc.Definitions
+				doc.Release()
+			}
+			if page := bytes.Index(src, []byte("<script")); filekind.EmbedsScripts(fx.lang) && page >= 0 {
+				// The tree of a page has no declarations of its scripts.
+				script := page + bytes.IndexByte(src[page:], '>')
+				want = slices.DeleteFunc(want, func(d repomap.DefinitionSpan) bool {
+					return d.StartByte > script && d.EndByte <= bytes.LastIndex(src, []byte("</script"))
+				})
 			}
 			var parses tsparsetest.Counter
 			ctx := parses.Count(t.Context())
 			owned, err := tsparse.Parse(ctx, entry.Language(), src, tsparse.Analysis)
 			testutil.FailErr(t, "parse independent host", err)
-			facts := borrowTwice(t, ctx, entry, owned, want.Definitions)
+			facts := borrowTwice(t, ctx, entry, owned, want)
 			if parses.Load() != 1 {
 				t.Fatalf("borrowing parsed again: %d parses", parses.Load())
 			}
 			clear(src)
-			if !reflect.DeepEqual(facts.Definitions, want.Definitions) {
+			if !slices.Equal(facts.Definitions, want) {
 				t.Fatalf("detached definitions changed: %+v", facts.Definitions)
 			}
 		})
@@ -60,7 +74,7 @@ func borrowTwice(t *testing.T, ctx context.Context, entry grammars.LangEntry, ow
 	for range 2 {
 		facts, err = repomap.AnalyzeTree(ctx, entry, owned)
 		testutil.FailErr(t, "borrow host", err)
-		if !facts.HasTagger || !reflect.DeepEqual(facts.Tags, raw) || !reflect.DeepEqual(facts.Definitions, want) {
+		if !facts.HasTagger || !slices.Equal(facts.Tags, raw) || !slices.Equal(facts.Definitions, want) {
 			t.Fatalf("tag or definition disagreement: %+v", facts)
 		}
 		if owned.RootNode() == nil || !bytes.Equal(owned.Source(), src) {

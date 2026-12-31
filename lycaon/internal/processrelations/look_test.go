@@ -201,11 +201,10 @@ func TestCommandRowsShareAnEarlierReadersTransaction(t *testing.T) {
 	first := f.run(t, "first\n")
 	ctx, scope := db.WithReadScope(t.Context())
 	defer scope.Close()
-	tx, owned, err := db.PinReadSnapshot(ctx, f.database)
+	snap, err := db.OpenReadSnapshot(ctx, f.database)
 	testutil.FailErr(t, "pin first relation", err)
-	if owned {
-		t.Fatal("a statement reader owns the pinned transaction")
-	}
+	defer func() { _ = snap.Release() }()
+	tx := snap.Tx
 	second := f.run(t, "second\n")
 	readers := f.readers("session")
 	for _, check := range []struct {
@@ -250,8 +249,9 @@ func TestOutputCursorCannotPassAJobOutsideThePinnedSnapshot(t *testing.T) {
 	testutil.AwaitClosed(t, "first write", first)
 	ctx, scope := db.WithReadScope(t.Context())
 	defer scope.Close()
-	_, _, err = db.PinReadSnapshot(ctx, f.database)
+	snap, err := db.OpenReadSnapshot(ctx, f.database)
 	testutil.FailErr(t, "pin earlier relation", err)
+	defer func() { _ = snap.Release() }()
 	b := f.run(t, "middle\n")
 	resume()
 	_, _, err = f.jobs.Lifecycle.Wait(t.Context(), "session", a)

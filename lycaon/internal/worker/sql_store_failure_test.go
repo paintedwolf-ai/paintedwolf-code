@@ -52,18 +52,17 @@ func TestSQLStoreFailureJSONRoundtrip(t *testing.T) {
 	}
 	stale := *claimed
 	stale.ClaimToken = "stale"
-	won, err := store.FailJob(context.Background(), &stale, "stale failure", failure, nil, "", "")
+	won, _, err := store.FailJob(context.Background(), &stale, "stale failure", failure, keptChanges{}, "")
 	testutil.FailErr(t, "store.FailJob stale", err)
 	if won {
 		t.Fatal("stale claim failed the worker")
 	}
-	won, err = store.FailJob(
+	won, _, err = store.FailJob(
 		context.Background(),
 		claimed,
 		"llm turn timed out: context deadline exceeded",
 		failure,
-		nil,
-		"",
+		keptChanges{},
 		"",
 	)
 	testutil.FailErr(t, "store.FailJob", err)
@@ -162,7 +161,7 @@ func TestTerminalWorkerFailureRetainsCommittedFindings(t *testing.T) {
 	outcomes := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Tasks: q.reads, Summaries: projection})
 	in, ok, err := outcomes.TaskByID(t.Context(), id)
 	if err != nil || !ok {
-		t.Fatalf("missing failed task: %v", err)
+		t.Fatalf("missing failed task: ok=%v err=%v", ok, err)
 	}
 	testutil.FailErr(t, "project failed result", outcomes.ProjectFailure(t.Context(), in, errors.New("fixture provider unavailable")))
 	if projection.last.Status != "failed" || !strings.Contains(projection.last.Report.Brief, "second committed observation") {

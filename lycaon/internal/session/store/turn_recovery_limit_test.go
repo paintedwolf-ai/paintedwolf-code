@@ -124,7 +124,7 @@ func TestTurnRunsAgainAfterOneLoss(t *testing.T) {
 					if again && receipt != nil {
 						wantWaiting = []string{receipt.ID}
 					}
-					if got := len(turns) == 1; got != again || !slices.Equal(waiting, wantWaiting) {
+					if got := len(turns) == 1; got != again || !slices.Equal(queuedPromptIDs(waiting), wantWaiting) {
 						t.Fatalf("after %v: turn runs again = %t, receipts %v; want %t, %v", history[:i+1], got, waiting, again, wantWaiting)
 					}
 					if running = again; running {
@@ -186,7 +186,7 @@ func TestPromptThatOpenedNothingWaitsAfterRestart(t *testing.T) {
 						testutil.FailErr(t, "recover the prompts", err)
 						row, err := st.Submissions.GetPromptSubmission(ctx, receipt.ID)
 						testutil.FailErr(t, "read receipt", err)
-						if row.Status != want || !slices.Equal(got, runs) {
+						if row.Status != want || !slices.Equal(queuedPromptIDs(got), runs) {
 							t.Fatalf("restart %d: the prompt is %s and %v run, want %s and %v", restart+1, row.Status, got, want, runs)
 						}
 					}

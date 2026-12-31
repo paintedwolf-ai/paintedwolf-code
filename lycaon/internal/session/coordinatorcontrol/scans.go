@@ -22,7 +22,7 @@ type Scans struct {
 	Wait                ScanWaitState
 	Evidence            ScanEvidenceRuns
 	WatchSessions       func(ctx context.Context) ([]string, error)
-	OnWatchScanFinished func(ctx context.Context, sessionID string, scan api.CodeScan)
+	OnWatchScanFinished func(ctx context.Context, sessionID string, scan api.CodeScan) error
 	// OwedSessions lists the sessions not yet shown the scan's result.
 	OwedSessions func(ctx context.Context, scanID string) ([]string, error)
 	Owed         *Owed
@@ -34,7 +34,7 @@ type ScanWaitState struct {
 	// InFlight reports whether a scan or full pass the session requested is unfinished.
 	InFlight func(ctx context.Context, sessionID string) bool
 	// Requested reports whether the session asked for the scan.
-	Requested func(ctx context.Context, sessionID, scanID string) bool
+	Requested func(ctx context.Context, sessionID, scanID string) (bool, error)
 }
 
 // Finished runs after the scan's settlement committed, which left every bound
@@ -66,8 +66,8 @@ func (m *Scans) notifyWatches(ctx context.Context, scan api.CodeScan) {
 		return
 	}
 	for _, sessionID := range ids {
-		if m.Wait.Requested(ctx, sessionID, scan.ID) {
-			m.OnWatchScanFinished(ctx, sessionID, scan)
+		if asked, err := m.Wait.Requested(ctx, sessionID, scan.ID); err == nil && asked {
+			_ = m.OnWatchScanFinished(ctx, sessionID, scan)
 		}
 	}
 }

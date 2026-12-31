@@ -2,10 +2,13 @@ package loopwake
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -50,6 +53,9 @@ func (l *WorkerCycles) ReadParent(ctx context.Context, sessionID string) (worker
 		return workeroutcomes.ParentReading{Known: false, Unknown: unk}, false, unk
 	}
 	sess, err := deps.GetSession(ctx, sessionID)
+	if errors.Is(err, store.ErrSessionNotFound) {
+		return workeroutcomes.ParentReading{Known: true}, false, nil
+	}
 	if err != nil {
 		unk := unknownReadError(err, nil, sessionID, "session lookup failed")
 		return workeroutcomes.ParentReading{Known: false, Unknown: unk}, false, unk
@@ -105,12 +111,6 @@ func (l *WorkerCycles) WorkerCycleIsIdle(ctx context.Context, sessionID string) 
 	return l.workerCycleIdle(ctx, sessionID, "")
 }
 
-// WakeAdmissible reports whether the session's workers leave it something to do:
-// all are done, or one needs an answer.
-func (l *WorkerCycles) WakeAdmissible(ctx context.Context, sessionID string) (bool, error) {
-	return l.wakeAdmissionState(ctx, sessionID, "")
-}
-
 // workerWakeProjectionAdmissible reports whether a whole-set projection admits
 // ordinary coordinator wakes (either the cycle is satisfied or an actionable
 // decision or prerequisite interrupt is open). Strict idle checks (quiescence
@@ -144,27 +144,11 @@ func (l *WorkerCycles) workerCycleIdle(ctx context.Context, sessionID, completin
 	}
 	return proj.Satisfied
 }
-
-// jobOwed reports whether the job's own row decides if it ends a wait. A failed
-// read leaves the wait to the next event.
-func (l *WorkerCycles) jobOwed(ctx context.Context, sessionID, jobID string) bool {
-	read := l.loopDeps().JobOwed
-	if read == nil || jobID == "" {
-		return false
-	}
-	owed, err := read(ctx, sessionID, jobID)
-	if err != nil {
-		slog.WarnContext(ctx, "read owed worker result", "session_id", sessionID, "job_id", jobID, "error", err)
-		return true
-	}
-	return owed
-}
-
 func (l *WorkerCycles) OnWorkerCycleTerminal(ctx context.Context, sessionID, completingJobID string) {
 	l.Nudges.dropDeferredRunningWorkerWakes(sessionID, completingJobID)
-	if !l.jobOwed(ctx, sessionID, completingJobID) {
-		l.Subscriptions.resolveSubscribedWorkerWait(ctx, sessionID, completingJobID)
-	}
+	l.Subscriptions.resolveSubscribedWorkerWait(ctx, sessionID, pendingLoopWake{
+		wake: anchor.WorkerTaskFinished, completingJobID: completingJobID, endsWaitOnly: true,
+	})
 	l.Nudges.flushDeferredWhenWorkerCycleIdle(ctx, sessionID, completingJobID)
 	if !l.workerCycleIdle(ctx, sessionID, completingJobID) {
 		return
@@ -172,4 +156,8 @@ func (l *WorkerCycles) OnWorkerCycleTerminal(ctx context.Context, sessionID, com
 	l.Waits.maybeDisarmTimerOnBatchTerminal(ctx, sessionID)
 	// Outcome acknowledgement releases the worker slot before the coordinator turn.
 	l.Nudges.schedulePendingDrain(ctx, sessionID, false)
+}
+
+func (l *WorkerCycles) WakeAdmissible(ctx context.Context, sessionID string) (bool, error) {
+	return l.wakeAdmissionState(ctx, sessionID, "")
 }

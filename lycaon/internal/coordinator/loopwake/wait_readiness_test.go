@@ -305,7 +305,7 @@ func TestRecoverSettledWaitResumesDirectSessionExactlyOnce(t *testing.T) {
 	}
 }
 
-func TestSettledWaitRetriesTransientAdmissionFailure(t *testing.T) {
+func TestSettledWaitIsDeliveredByThePassAfterAFailedAdmission(t *testing.T) {
 	database := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertSession(t, database, "direct-retry", testdbseed.DefaultProjectID)
 	store := &awaitstore.Store{DB: database}
@@ -352,6 +352,8 @@ func TestSettledWaitRetriesTransientAdmissionFailure(t *testing.T) {
 	if err := RecoverWaitLeases(context.Background(), loop.Subscriptions, store); err != nil {
 		t.Fatalf("recover retry wait: %v", err)
 	}
+	loop.Turns.WaitForAsyncTurns(t.Context())
+	loop.Subscriptions.AskAgain(t.Context())
 	select {
 	case <-resumed:
 	case <-t.Context().Done():

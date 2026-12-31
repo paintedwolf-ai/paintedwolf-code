@@ -26,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/secretspan"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
@@ -202,9 +203,7 @@ func wireCoordinatorWatchDelivery(
 	}
 	if mgr.Submissions != nil && mgr.Submissions.Gate != nil {
 		gate := mgr.Submissions.Gate
-		watchStore.SetTreeStoppingFunc(func(sessionID string) bool {
-			return gate.InProgress(context.Background(), sessionID)
-		})
+		watchStore.SetTreeStoppingFunc(gate.InProgress)
 	}
 	if mgr.Stops != nil {
 		mgr.Stops.SetWatchStop(watchTreeStopAdapter{store: watchStore})
@@ -214,26 +213,15 @@ func wireCoordinatorWatchDelivery(
 	}
 }
 
-// wakeParkedWorker makes a worker job runnable when it is parked with an
-// unread instruction.
-func (b *serveBuilder) wakeParkedWorker(ctx context.Context, jobID string) error {
-	woken, err := b.server.Coordinator.CoordinatorLoop().Subscriptions.WakeParkedWorker(ctx, jobID)
-	if err != nil || !woken {
-		return err
-	}
-	_, err = b.workerRuntime.Queue.ResumeReadyWaits(ctx)
-	return err
-}
-
 func (b *serveBuilder) registerCoordinatorTools() error {
 	if err := b.workerRuntime.RegisterPlanTools(b.execution.Host.Registry); err != nil {
 		return fmt.Errorf("blueprint worker plan tools: %w", err)
 	}
 	workerOps := &workerops.Service{
-		Reader:     b.boards.WorkerReader(),
-		Agents:     prompts.AgentMutationCapable,
-		Accounted:  b.boards.ReleaseAccounted,
-		WakeParked: b.wakeParkedWorker,
+		Reader:           b.boards.WorkerReader(),
+		Agents:           prompts.AgentMutationCapable,
+		Accounted:        b.boards.ReleaseAccounted,
+		ResumeReadyWaits: b.workerRuntime.Queue.ResumeReadyWaits,
 	}
 	taskDeps := taskToolDeps(b)
 	taskDeps.Reviews = workerOps
@@ -287,6 +275,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		},
 	}
 	b.worker.merge = workerMergeSvc
+	b.sessions.Manager.Promotion.SetResultFiles(workerMergeSvc.ResultFiles)
 	if err := b.registerRecovery(bootrecovery.Entry{
 		// Reconcile database and worktree state under the lease after graph wiring.
 		Name: "worker-merge-applies", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
@@ -433,6 +422,7 @@ func (b *serveBuilder) wireMCP() error {
 			b.execution.Host.Executor.Secrets.SetSecretMatcher(matcher)
 			b.execution.Host.Executor.Secrets.SetSecretIgnores(b.security.Ignores)
 		}
+		sourcecatalog.Process().SetSecretMatcher(matcher)
 		// Editor spans preview outbound screening.
 		b.security.Spans = secretspan.New(matcher)
 		b.security.BindTranscript(matcher, b.sessions.Manager.Runner.Transcript)

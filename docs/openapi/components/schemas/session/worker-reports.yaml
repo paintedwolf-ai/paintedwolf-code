@@ -15,6 +15,11 @@ components:
       additionalProperties: false
       required: [worker_id, child_session_id, question, options, blocker_class]
       properties:
+        decision_id:
+          x-go-name: "DecisionID"
+          type: string
+          format: uuid
+          description: Host-assigned durable identifier for this worker decision request
         worker_id:
           type: string
           format: uuid
@@ -71,6 +76,13 @@ components:
         round:
           type: integer
           minimum: 1
+        next_round:
+          type: integer
+          minimum: 1
+          description: Round ordinal admitted in this round's settlement. Absent when none was.
+        next_refused:
+          $ref: ../worker.yaml#/components/schemas/WorkerRoundNextRefused
+          description: Why a round called for at settlement was not admitted. Absent when none was refused.
         result_handle:
           type: string
           format: uuid

@@ -97,14 +97,14 @@ func (c *scriptedWaitLLM) Stream(ctx context.Context, req modelcall.CompletionRe
 
 type noopTurnPolicy struct{ metas []tools.ToolMeta }
 
-func (p noopTurnPolicy) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
-	return p.metas
+func (p noopTurnPolicy) ListForPrompt(context.Context, *api.Session, string) ([]tools.ToolMeta, error) {
+	return p.metas, nil
 }
 func (noopTurnPolicy) EvaluateInvoke(context.Context, *api.Session, string, map[string]any) error {
 	return nil
 }
-func (*noopTurnPolicy) AfterTool(_ context.Context, _ *api.Session, _ string, _ map[string]any, out string, _ int, f guidance.ToolResultFacts) (string, guidance.ToolResultFacts) {
-	return out, f
+func (*noopTurnPolicy) AfterToolMessage(_ context.Context, _ *api.Session, _ string, _ map[string]any, out string, _ int, _ guidance.ToolResultFacts) string {
+	return out
 }
 
 type terminalWaitHarness struct {

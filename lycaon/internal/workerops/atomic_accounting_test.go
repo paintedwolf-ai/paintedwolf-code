@@ -25,7 +25,7 @@ func (pendingChecklist) Snapshot(context.Context, string) (progress.Snapshot, er
 func TestInstructChecklistFollowsCommitAndNotRollback(t *testing.T) {
 	f := newFixture(t)
 	ctx := t.Context()
-	f.job(t, "job-1", api.WorkerStatusComplete, string(api.CompletionLegStatusComplete))
+	f.job(t, "job-1", api.WorkerStatusRunning, "")
 	_, err := f.records.AdmitRound(ctx, f.coord, op("admit"), f.workerID, workerrecords.RoundSpec{
 		JobID: "job-1", ExecutionTarget: "local",
 	})
@@ -79,7 +79,7 @@ func TestInstructReplaySignalsAccountedProgress(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			ctx := t.Context()
-			f.job(t, "job-1", api.WorkerStatusComplete, string(api.CompletionLegStatusComplete))
+			f.job(t, "job-1", api.WorkerStatusRunning, "")
 			_, err := f.records.AdmitRound(ctx, f.coord, op("admit-1"), f.workerID, workerrecords.RoundSpec{
 				JobID: "job-1", ExecutionTarget: "local",
 			})
@@ -160,12 +160,12 @@ func TestReplayingInstructionsKeepsTheRecordedWorkerAndProfile(t *testing.T) {
 		if got != want {
 			t.Fatalf("%s replay=%+v, original=%+v", id, got, want)
 		}
-		wakes := len(f.woken)
+		wakes := f.passes
 		other := in
 		other.Worker = "peer"
 		_, err = f.instruct(t, id, other, f.enqueue("wrong-worker"))
-		if !errors.Is(err, workerrecords.ErrOperationConflict) || len(f.woken) != wakes || len(f.enqueued) != 2 {
-			t.Fatalf("%s for peer: %v woken=%v queued=%d", id, err, f.woken, len(f.enqueued))
+		if !errors.Is(err, workerrecords.ErrOperationConflict) || f.passes != wakes || len(f.enqueued) != 2 {
+			t.Fatalf("%s for peer: %v woken=%v queued=%d", id, err, f.passes, len(f.enqueued))
 		}
 	}
 }
@@ -174,7 +174,7 @@ func TestShelveAccountsAtomicallyAcrossInterruptions(t *testing.T) {
 	setup := func(t *testing.T) (*fixture, *[]string) {
 		t.Helper()
 		f := newFixture(t)
-		f.job(t, "job-1", api.WorkerStatusComplete, string(api.CompletionLegStatusComplete))
+		f.job(t, "job-1", api.WorkerStatusRunning, "")
 		_, err := f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-1"}, f.workerID, workerrecords.RoundSpec{
 			JobID: "job-1", ExecutionTarget: "local",
 		})

@@ -4,7 +4,6 @@ import (
 	"context"
 	"strings"
 	"sync/atomic"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/actionoutcome"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
@@ -12,11 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/watch"
-)
-
-const (
-	waitResumeRetryInitial = time.Second
-	waitResumeRetryMaximum = 30 * time.Second
 )
 
 // WaitDelivery binds one settled lease to its admission acknowledgement.
@@ -34,19 +28,10 @@ type waitWinner struct {
 	Condition      awaitstore.Condition
 	activity       WaitLease
 	deliveryActive atomic.Bool
-	retryScheduled atomic.Bool
-	retryAttempt   atomic.Uint32
-}
-
-func waitResumeRetryDelay(attempt uint32) time.Duration {
-	delay := waitResumeRetryInitial
-	for step := uint32(1); step < attempt && delay < waitResumeRetryMaximum; step++ {
-		delay *= 2
-		if delay >= waitResumeRetryMaximum {
-			return waitResumeRetryMaximum
-		}
-	}
-	return delay
+	// waiting holds from a failed delivery until the queue's next pass.
+	waiting atomic.Bool
+	// surfaced holds once the person was told of an unknown end.
+	surfaced atomic.Bool
 }
 
 func processWakeReport(ctx context.Context, wake anchor.ID, env anchor.Envelope) string {

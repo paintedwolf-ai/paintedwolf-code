@@ -75,8 +75,11 @@ func RegisterFanoutPlanTool(reg *tools.DefaultRegistry, runs *Fanout) error {
 		if err != nil {
 			return "", err
 		}
-		def, ok := manifest.PhaseByID(active.CurrentPhase)
-		if !ok || !workflowdef.PhaseHasGate(def, "fanout_planned") {
+		def, err := manifest.CurrentPhase(active)
+		if err != nil {
+			return "", err
+		}
+		if !workflowdef.PhaseHasGate(def, "fanout_planned") {
 			return marshalFanoutPlanResult(FanoutPlanToolResult{
 				Error:   "fanout_plan_not_available",
 				Message: fmt.Sprintf("fanout_plan is only available on phases with fanout_planned gate (current phase %q)", active.CurrentPhase),
@@ -156,7 +159,17 @@ func parseFanoutPlanArgs(args map[string]any) (runstate.FanoutPlan, error) {
 		if leg.AgentType == "" || leg.Subject == "" || leg.Prompt == "" {
 			return runstate.FanoutPlan{}, fmt.Errorf("legs[%d] requires agent_type, subject, and prompt", i)
 		}
-		if len(leg.DoneWhen) > 0 && spawn.TaskCharterRunes(api.WorkerTaskCharter{Goal: leg.Prompt, DoneWhen: leg.DoneWhen}) > spawn.MaxTaskCharterRunes {
+		legCharter := api.WorkerTaskCharter{Goal: leg.Prompt, DoneWhen: leg.DoneWhen}
+		if field, count, over := spawn.CharterListTooLong(legCharter); over {
+			return runstate.FanoutPlan{}, &toolrejection.ToolReject{
+				Code: policycode.ToolArgsInvalid,
+				Data: map[string]any{
+					"tool": "fanout_plan", "field": fmt.Sprintf("legs[%d].%s", i, field),
+					"reason": "brief_list_too_long", "count": count, "max_items": spawn.MaxTaskCharterItems,
+				},
+			}
+		}
+		if len(leg.DoneWhen) > 0 && spawn.TaskCharterRunes(legCharter) > spawn.MaxTaskCharterRunes {
 			return runstate.FanoutPlan{}, &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"tool": "fanout_plan", "field": fmt.Sprintf("legs[%d]", i), "reason": "brief_too_long", "max_runes": spawn.MaxTaskCharterRunes}}
 		}
 		if n := len([]rune(leg.Subject)); n > maxLegSubjectRunes {

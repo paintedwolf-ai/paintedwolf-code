@@ -14,11 +14,11 @@ How the agent's capabilities are shaped, admitted, settled and presented. The mo
 
 Structured tools exist only where a program cannot carry the host lifecycle (durable leases, a person in the loop or a live resource): workers and overlays, workflow, source history, decisions, managed secrets, browser and terminal sessions, waits, verification, Python, recall, scans, web research, `summarize`, `survey_repo` and `code_rewrite`.
 
-Prefer the highest-level capability that expresses the action: a domain tool, then a confined MCP tool, then `command`.
+Prefer the highest-level capability: domain tool, confined MCP tool, then `command`.
 
 ### Native catalog
 
-`native-tools.yaml` is the complete source for each tool's identity, schema, subsystem owner, lifecycle, batch policy, evidence kind and profile membership. Extensions, MCP providers and project configuration change the effective catalog, so this page keeps no roster; discovery, surfaces and training exports all read the one roster. Registration fails unless metadata, schema, contract and handler close over one name.
+`native-tools.yaml` is the complete source for each tool's identity, schema, subsystem owner, lifecycle, batch policy, evidence kind and profile membership. Extensions, MCP providers and project configuration change the effective catalog, so this page keeps no roster; discovery, surfaces and training exports all read the one roster. Registration requires metadata, schema, contract and handler to share one name.
 
 A tool name is agent-public vocabulary ([Compatibility](compatibility.md#agent-public-vocabulary)): a name is never reused for different behavior.
 
@@ -49,7 +49,7 @@ A `command` call is an ordinary bash program (pipes, loops, functions, substitut
 
 [`command-language-v1/`](../lycaon/config/packs/painted-wolf/platform/tools/command-language-v1/) defines the syntax subset, each utility's grammar, effect modes and limits, and the disposition of every stock operation. `./task codegen:tool-command-equivalence` compiles it into the generated `toolcontract` catalog that help, parsing and admission read. Catalog facts carry no authority. The evaluator is [`internal/commandprogram`](../lycaon/internal/commandprogram/doc.go).
 
-`grep`, `rg`, `find`, and `tree` read the source catalog in-process ([search utilities](search.md#search-utilities-in-programs)).
+[Search utilities](search.md#search-utilities-in-programs) share the source catalog.
 
 ### HTTP actions
 
@@ -94,7 +94,7 @@ Result prose is presentation; outcomes, codes, handles, verdicts, and evidence r
 
 A profile declares what a role may request: tools, filesystem scope, `command_effects` (`read_only`, `mutation`, `external_exec`, `network_egress`) and budgets. Coordinator surfaces and posture narrow it further; the effect boundary still decides each effect.
 
-Each model call compiles one typed tool plan from the surface, profile, attached folders, live resources, activations and MCP definitions, driving provider schemas, reachability and `request_tools`. A surface's `floor` is always offered; `loadable` tools join via turn prediction, `request_tools` or prior chat use. Unoffered calls receive `TOOL_NOT_OFFERED` without running. A surface that fails to compile is closed, never unrestricted.
+Each model call compiles one typed tool plan from the surface, profile, attached folders, live resources, activations and MCP definitions, which provider schemas, invocation reachability and `request_tools` all read. A surface's `floor` is always offered; `loadable` tools join when predicted, requested or previously used. Unoffered calls receive `TOOL_NOT_OFFERED` without running so the model can load them. A surface that fails to compile is closed, never unrestricted.
 
 Calls in one response run together only per `batch_policy`: `serial` for mutations, spawns or resources; `shared` for bounded reads; `same_tool` for one name. Each keeps its own receipt.
 
@@ -103,8 +103,9 @@ Calls in one response run together only per `batch_policy`: `serial` for mutatio
 Programs and repository walks return handles after a bounded foreground wait.
 
 - **Command jobs.** A `running` program continues in order without replay. `command_output` reads retained output; `command_stop` cancels the program and its host-launched jobs. Check `running` separately from `stop_requested`.
+- **Room for output.** Stored output shares one row-counted limit (`internal/outputspace`). When room is needed, oldest results release files (rows and previews stay; reads report removal). Running programs count while leaving room for the next command.
 - **Held calls.** Only read-only `detach_after_budget` tools (`summarize`, `survey_repo`) can return `{"running": true, "handle": "held-1", "tool": "summarize", "waited_ms": 30000}`. Effects settle within their turn. `held_result` reads outcomes. `held_stop` or restart ends the call.
-- **Waits and watches.** `wait` parks without occupying a worker slot until a handle, worker, watch match, HTTP status, port or timeout settles it. Programs blocked solely on `sleep` or `wait` share this durable, idempotent lease. Restart interrupts them without replay. An interrupted program carries its continuation (`resume.command`, plus `resume.cwd` when named) with remaining time, or `resume.unavailable`; after a restart that comes from the lease's latest wait record. `watch` registers alternatives while work continues; delivered matches earn citable `watch_match#N` receipts. One-shot timers select the earliest. Delays must end before expiry. Local timers use the first repeated minute or first valid minute after a gap. After sleep or restart, agent timers group missed ticks. Standing timers record each miss and consider only the newest instant for catch-up within one period or 24 hours, whichever is shorter.
+- **Waits and watches.** `wait` parks without occupying a worker slot until a handle, worker, watch match, HTTP status, port or timeout settles it. Programs blocked solely on `sleep` or `wait` share this durable, idempotent lease. Restart interrupts them without replay. An interrupted program carries its continuation (`resume.command`, plus `resume.cwd` when named) with remaining time, or `resume.unavailable`; after a restart that comes from the lease's latest wait record. `watch` registers alternatives while work continues; delivered matches earn citable `watch_match#N` receipts. A worker's subscriptions pass to its next round and retire when none follows; blocking waits and process handles end with the round. One-shot timers select the earliest alternative. Delays must end before expiry. Local timers use the first repeated minute or first valid minute after a gap. After sleep or restart, agent timers group missed ticks. Standing timers record each miss and consider only the newest instant for catch-up within one period or 24 hours, whichever is shorter.
 
 ### Interactive exec (PTY)
 
@@ -116,7 +117,7 @@ Programs and repository walks return handles after a bounded foreground wait.
 
 A file open in the editor has one text, the one the person sees. Agent reads and native utilities serve the draft; agent writes land in the document and save through the person's save door, with each contributor recorded. Installed programs, Git working-tree forms and terminals read disk, so a launch first saves the person's drafts and reports any it could not. The design is in [Files live](files-live.md).
 
-Tool classes live in `native-tools.yaml`'s `tool_classes`, compiled into `internal/toolcontract` (refusing members without contracts). OAR facts (`tool_is_task`, `tool_is_delegation`, etc.), workflow conditions, guards, execution state and prompt facts all read those generated contracts; `tool_is_state` and `tool_is_handoff` follow the contract owner (`workflow_state` or `handoff`). A tool belongs to a class only through its catalogued contract, so an uncatalogued tool, such as an MCP one, has none. File-changing tools are those declaring `file_change`.
+`native-tools.yaml` defines tool classes. OAR, workflows, guards, execution and prompts read the generated `internal/toolcontract` contracts. Uncatalogued tools have no class; members require contracts. Contract owners determine state and handoff classes. File changes require `file_change`.
 
 ### Source provenance
 
@@ -132,17 +133,17 @@ The source ledger records every project change with its actor, read through one 
 
 ### Promotion
 
-Promotion checks current evidence, conflicts and the syntax health of the prepared bytes, then lands the overlay atomically. What a model sees of a worker's changes is a bounded summary; the overlay manifest stays the complete record, and a spill manifest lists anything the summary omits ([Changed paths](worker-result-contract.md#changed-paths)). A folder `path` selects everything below it, to preview or drop. Dropped paths report `dropped` and leave the project unchanged. `shelve_overlay` keeps a result unlanded with a reason; `reject_overlay` discards it.
+Promotion checks current evidence, conflicts and syntax health of prepared bytes, then lands the overlay atomically. The model sees a bounded summary; the overlay manifest holds the complete record, and a spill manifest lists omitted paths ([Changed paths](worker-result-contract.md#changed-paths)). A folder `path` selects everything below it to preview or drop; dropped paths report `dropped` and leave the project unchanged. `shelve_overlay` keeps a result unlanded with a reason; `reject_overlay` discards it.
 
-### Scan visibility (host inject)
+### Scans
 
-The host projects scan summary and freshness into the board and workflow; findings stay behind the scan tools, so prompts never grow with the repository ([Scan findings](scan-findings.md)).
+Workers receive [scan summaries](scan-findings.md) within their tool permissions.
 
 ## Authority declared up front
 
 ### Capability request
 
-Some authority cannot be inferred from a program: an outside write root, a listener, a direct IP route, a named socket, process control, the OS credential store or host execution. The call declares it in `capability_request` before anything starts. Declaring is not receiving: the host checks what the surface can provide, asks where needed and compiles the result into the boundary. A reusable grant matches typed facts, never similar prose or program names ([Authorization](authorization.md)).
+Some authority cannot be inferred from a program: outside write roots, listeners, direct IP routes, named sockets, process control, the OS credential store or host execution. The call declares it in `capability_request` up front. Declaring is not receiving: the host checks surface capability, asks where needed and compiles the grant into the boundary. Reusable grants match typed facts, never prose or program names ([Authorization](authorization.md)).
 
 ### Managed secret references
 

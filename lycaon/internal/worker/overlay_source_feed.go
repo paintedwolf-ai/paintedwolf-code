@@ -140,8 +140,10 @@ func (d *promotedDocuments) release(ctx context.Context, committed bool) {
 
 // promotedSourceFacts captures the landed bytes before the promotion commit;
 // held editor documents are staged only when that commit is imminent.
-func (s *MergeService) promotedSourceFacts(
+func promotedSourceFacts(
 	ctx context.Context,
+	history sourceledger.JobHistory,
+	recordSource bool,
 	sessionID, toolCallID string,
 	workspaceID string,
 	userTurn int,
@@ -158,7 +160,7 @@ func (s *MergeService) promotedSourceFacts(
 	if projectID == "" {
 		return promotionSourceFacts{documents: documents}, nil
 	}
-	ordered, err := orderAppliedByFirstWrite(ctx, s.SourceHistory, projectID, task.ID, applied)
+	ordered, err := orderAppliedByFirstWrite(ctx, history, projectID, task.ID, applied)
 	if err != nil {
 		return promotionSourceFacts{}, err
 	}
@@ -213,8 +215,8 @@ func (s *MergeService) promotedSourceFacts(
 				Deleted: op == api.SourceChangeOpDelete,
 			})
 		}
-		if s.SourceLedger != nil {
-			if resolver := s.SourceHistory; resolver != nil {
+		if recordSource {
+			if resolver := history; resolver != nil {
 				// The record points at merged bytes while retaining worker attribution.
 				version, found, err := resolver.JobVersionForPath(
 					ctx, projectID, task.ID, target.rootID, target.relPath,

@@ -199,7 +199,7 @@ func TestRecoveryResolvesHostReceiptsWithoutReplay(t *testing.T) {
 
 	recovered, err := mgr.Submissions.RecoverPromptSubmissions(ctx)
 	testutil.FailErr(t, "recover submissions", err)
-	if len(recovered) != 1 || recovered[0] != userRow.ID {
+	if len(recovered) != 1 || recovered[0].ID != userRow.ID {
 		t.Fatalf("recovered = %v, want only the user receipt %s", recovered, userRow.ID)
 	}
 
@@ -359,7 +359,7 @@ func TestPromptWorkerTypesTheAssignmentRow(t *testing.T) {
 	testdbseed.InsertWorkerJob(t, sessions.repositories.DB(), jobID, sess.ID)
 	mgr.SetWorkerQueue(&queueRoundWorkerQueue{jobs: []api.WorkerTask{{
 		ID: jobID, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: sess.ParentSessionID, ChildSessionID: sess.ID, Status: api.WorkerStatusRunning,
-	}}}, nil, nil, nil)
+	}}}, nil, nil)
 	ctx := workercontext.WithJob(context.Background(), jobID)
 
 	const text = "Host guidance.\n\nAlso cover the lexer"

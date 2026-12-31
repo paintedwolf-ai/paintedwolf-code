@@ -464,6 +464,9 @@ type InvocationHost struct {
 	// RootRecordReaders returns the readers of one root's database, by logical
 	// root and roots generation.
 	RootRecordReaders func(rootID, incarnation string) *recordrelations.Readers `json:"-"`
+	// BindRecordReadersForReach adds the relations whose rows depend on the
+	// invocation's pinned reach.
+	BindRecordReadersForReach func(*recordrelations.Reach, *recordrelations.Readers) `json:"-"`
 	// HostDataDir contains readable project-scoped host data.
 	HostDataDir string
 	// SessionScratchDir contains writable session-scoped scratch data.
@@ -471,6 +474,9 @@ type InvocationHost struct {
 	ActionWorkspace   confine.ActionWorkspace `json:"-"`
 	// SessionOutputDir contains host-published session output, never a command write root.
 	SessionOutputDir string
+	// OutputReleased reports whether a missing file of SessionOutputDir made room
+	// for newer output.
+	OutputReleased func(ctx context.Context, rel string) (bool, error) `json:"-"`
 	// MaxToolSpillBytes shares the retention bound with recovery reads.
 	MaxToolSpillBytes int
 	// ModelContextWindow is the active model's context window in tokens.

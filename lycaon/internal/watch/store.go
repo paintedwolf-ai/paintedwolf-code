@@ -32,23 +32,27 @@ type LeaseWakeFunc func(ctx context.Context, lease awaitstore.Lease, winner awai
 
 // Store manages durable watch registrations, matches, deliveries and wait selections.
 type Store struct {
-	db                  db.Handle
-	clock               Clock
-	heap                *DeadlineHeap
-	sampler             *Sampler
-	manifests           *manifestStore
-	standing            *StandingEngine
-	mu                  sync.RWMutex
-	processLookup       ProcessLookup
-	processOutputLookup ProcessOutputLookup
-	coordinatorLookup   CoordinatorStateLookup
-	authority           AuthorityChecker
-	onLeaseWake         LeaseWakeFunc
-	wakeGate            AmbientWakeGate
-	wakes               wakeWorkers
-	treeStopping        func(sessionID string) bool
-	matchReceiptMint    MatchReceiptMint
-	diagnostics         diagnosticObserver
+	db                    db.Handle
+	clock                 Clock
+	heap                  *DeadlineHeap
+	sampler               *Sampler
+	manifests             *manifestStore
+	standing              *StandingEngine
+	mu                    sync.RWMutex
+	processLookup         ProcessLookup
+	processOutputLookup   ProcessOutputLookup
+	coordinatorLookup     CoordinatorStateLookup
+	authority             AuthorityChecker
+	onLeaseWake           LeaseWakeFunc
+	wakeGate              AmbientWakeGate
+	wakes                 wakeWorkers
+	treeStopping          func(ctx context.Context, sessionID string) (bool, error)
+	onProcessKickTransfer func(sessionID, handle string)
+	onProcessObserve      func(sessionID, handle string)
+	matchReceiptMint      MatchReceiptMint
+	diagnostics           diagnosticObserver
+	unrecorded            unrecorded
+	unreadable            db.DamagedRows
 }
 
 // NewStore requires the authority checker that rechecks each owner's grants
@@ -134,11 +138,13 @@ func lookupCoordinatorState(s *Store, ctx context.Context, sessionID string) (Wo
 	return snap, true, err
 }
 
-func checkWatchAuthority(s *Store, ctx context.Context, reg Registration) (bool, AuthorityReason, error) {
+// checkWatchAuthority answers for one kind of condition of reg. It asks for no
+// folder that only the other conditions read.
+func checkWatchAuthority(s *Store, ctx context.Context, reg Registration, kind string) (bool, AuthorityReason, error) {
 	s.mu.RLock()
 	authority := s.authority
 	s.mu.RUnlock()
-	return authority(ctx, reg)
+	return authority(ctx, reg.restsOn(kind))
 }
 
 // ProjectRootAuthority checks only that the project's current roots still
@@ -192,6 +198,42 @@ func (s *Store) NextDueWait(maxWait time.Duration) time.Duration {
 	return wait
 }
 
+func (s *Store) SetProcessKickTransfer(fn func(sessionID, handle string)) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.onProcessKickTransfer = fn
+	s.mu.Unlock()
+}
+
+func (s *Store) SetProcessObserver(fn func(sessionID, handle string)) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.onProcessObserve = fn
+	s.mu.Unlock()
+}
+
+func notifyProcessKickTransfer(s *Store, sessionID, handle string) {
+	s.mu.RLock()
+	fn := s.onProcessKickTransfer
+	s.mu.RUnlock()
+	if fn != nil {
+		fn(sessionID, handle)
+	}
+}
+
+func notifyProcessObserve(s *Store, sessionID, handle string) {
+	s.mu.RLock()
+	fn := s.onProcessObserve
+	s.mu.RUnlock()
+	if fn != nil {
+		fn(sessionID, handle)
+	}
+}
+
 func (s *Store) SetLeaseWakeHandler(fn LeaseWakeFunc) {
 	if s == nil {
 		return
@@ -210,7 +252,7 @@ func (s *Store) SetAmbientWakeGate(gate AmbientWakeGate) {
 	s.mu.Unlock()
 }
 
-func (s *Store) SetTreeStoppingFunc(fn func(sessionID string) bool) {
+func (s *Store) SetTreeStoppingFunc(fn func(ctx context.Context, sessionID string) (bool, error)) {
 	if s == nil {
 		return
 	}
@@ -219,14 +261,25 @@ func (s *Store) SetTreeStoppingFunc(fn func(sessionID string) bool) {
 	s.mu.Unlock()
 }
 
-func isTreeStopping(s *Store, sessionID string) bool {
+func isTreeStopping(ctx context.Context, s *Store, sessionID string) (bool, error) {
 	if s == nil || strings.TrimSpace(sessionID) == "" {
-		return false
+		return false, nil
 	}
 	s.mu.RLock()
 	fn := s.treeStopping
 	s.mu.RUnlock()
-	return fn != nil && fn(strings.TrimSpace(sessionID))
+	if fn == nil {
+		return false, nil
+	}
+	return fn(ctx, strings.TrimSpace(sessionID))
+}
+
+// isStoppedOrStopping joins the stored stop with one still under way.
+func isStoppedOrStopping(ctx context.Context, tx *sql.Tx, s *Store, sessionID string) (bool, error) {
+	if stopped, err := isStoppedTx(ctx, tx, sessionID); err != nil || stopped {
+		return stopped, err
+	}
+	return isTreeStopping(ctx, s, sessionID)
 }
 
 func (s *Store) TriggerAmbientWake(ctx context.Context, sessionID string) (bool, error) {
@@ -291,6 +344,9 @@ func scanRegistration(row scanner) (Registration, error) {
 	); err != nil {
 		return Registration{}, err
 	}
+	unreadable := func(err error) (Registration, error) {
+		return Registration{}, &unreadableRegistrationError{watchID: reg.WatchID, sessionID: reg.Owner.SessionID, cause: err}
+	}
 	reg.Owner.Kind = OwnerKind(ownerKind)
 	reg.Lifecycle.Delivery = DeliveryMode(delivery)
 	reg.Lifecycle.Repeat = repeat == 1
@@ -301,7 +357,7 @@ func scanRegistration(row scanner) (Registration, error) {
 	if expiresAt != "" {
 		parsedExp, err := time.Parse(time.RFC3339Nano, expiresAt)
 		if err != nil {
-			return Registration{}, fmt.Errorf("parse watch expires_at: %w", err)
+			return unreadable(fmt.Errorf("parse watch expires_at: %w", err))
 		}
 		reg.Lifecycle.ExpiresAt = parsedExp.UTC()
 	}
@@ -324,20 +380,20 @@ func scanRegistration(row scanner) (Registration, error) {
 	if standingJSON != "" {
 		var draft StandingDraft
 		if err := json.Unmarshal([]byte(standingJSON), &draft); err != nil {
-			return Registration{}, err
+			return unreadable(err)
 		}
 		reg.Standing = &draft
 	}
 	if err := json.Unmarshal([]byte(conditionsJSON), &reg.Conditions); err != nil {
-		return Registration{}, err
+		return unreadable(err)
 	}
 	if err := json.Unmarshal([]byte(authorityJSON), &reg.Authority); err != nil {
-		return Registration{}, err
+		return unreadable(err)
 	}
 	reg.Cursors = map[string]string{}
 	if cursorsJSON != "" {
 		if err := json.Unmarshal([]byte(cursorsJSON), &reg.Cursors); err != nil {
-			return Registration{}, err
+			return unreadable(err)
 		}
 	}
 	if reg.Standing == nil && reg.Cursors[standingDraftCursorKey] != "" {
@@ -349,7 +405,7 @@ func scanRegistration(row scanner) (Registration, error) {
 	if overflowJSON != "" {
 		var ov OverflowSummary
 		if err := json.Unmarshal([]byte(overflowJSON), &ov); err != nil {
-			return Registration{}, err
+			return unreadable(err)
 		}
 		reg.Lifecycle.Overflow = &ov
 	}

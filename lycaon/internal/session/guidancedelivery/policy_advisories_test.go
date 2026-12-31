@@ -73,14 +73,14 @@ func TestQueuedAdvisoryRetentionAndProjection(t *testing.T) {
 			}
 
 			retained := anchor == oar.AnchorCoordinatorPostTurn && decision.Effect == oarcore.EffectNudge
-			history := api.FilterPromptHistory([]api.Message{
+			history := api.FilterSummaryHistory([]api.Message{
 				{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "ask"},
 				{ID: "a1", Role: api.MessageRoleAssistant, Content: "reply"},
 				row,
 				{ID: "u2", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "next"},
 			})
 			if kept := slices.ContainsFunc(history, func(m api.Message) bool { return m.ID == row.ID }); kept != retained {
-				t.Fatalf("%s: retained into the next turn = %v, want %v", sessionID, kept, retained)
+				t.Fatalf("%s: retained in a summary of the next turn = %v, want %v", sessionID, kept, retained)
 			}
 
 			for _, projected := range llmtranscript.ProjectFor(llmtranscript.AudiencePrivate, []api.Message{row}) {

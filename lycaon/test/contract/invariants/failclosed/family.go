@@ -59,4 +59,9 @@ var Family = invariants.Family{Name: "fail-closed", Invariants: []invariants.Inv
 		},
 		Check: securityOverlaysOnlyTighten,
 	},
+	{
+		Name:    "symbolsearch-incomplete-follows-gaps",
+		Anchors: []invariants.Anchor{invariants.Decl(symbolSearchDir, "Result.Incomplete")},
+		Check:   symbolsearchIncompleteFollowsGaps,
+	},
 }}

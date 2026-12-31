@@ -44,7 +44,7 @@ type SubmissionRepository interface {
 	SetQueueHold(ctx context.Context, sessionID string, hold bool) error
 	TurnReceipts(ctx context.Context, id string) ([]PromptSubmission, error)
 	SettleSentPromptsTx(ctx context.Context, tx *sql.Tx, ids []string) error
-	RecoverPromptSubmissions(ctx context.Context) ([]string, error)
+	RecoverPromptSubmissions(ctx context.Context) ([]QueuedPrompt, error)
 	UpdateQueuedPromptSubmissionInputs(
 		ctx context.Context,
 		updates []PromptSubmissionInputUpdate,

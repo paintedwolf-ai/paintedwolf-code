@@ -54,6 +54,11 @@ func TestPendingDecisionControlsDurableWorkerCompletion(t *testing.T) {
 			if attemptStatus != "suspended" {
 				t.Fatalf("attempt = %s, want suspended", attemptStatus)
 			}
+			spent, _, err := queue.reads.AttemptsSpent(t.Context(), jobID)
+			testutil.FailErr(t, "count attempts", err)
+			if spent != 0 {
+				t.Fatalf("a question spent %d attempts", spent)
+			}
 			decision, _, err := decisions.Get(t.Context(), "child")
 			testutil.FailErr(t, "reload decision", err)
 			resolver := NewSQLDecisionResolver(sessionstore.NewSQL(database), queue)
@@ -66,15 +71,21 @@ func verifyResumedOutcome(t *testing.T, queue *SQLQueue, decisions sessiondecisi
 	t.Helper()
 	ctx := t.Context()
 	results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Tasks: queue.reads, Decisions: decisions, Digests: workeroutcomes.NewDigests()})
-	checkNotice := func(status api.WorkerSummaryStatus, claim *api.WorkerTask) {
+	sink := &invariantMockSessions{}
+	bridge := SessionOutcomeBridge{Workers: sink, State: sink, Closure: sink, Results: results}
+	deliver := func(status api.WorkerSummaryStatus, claim *api.WorkerTask) {
 		t.Helper()
-		env, err := results.EnvelopeForTerminal(ctx, held.ParentSessionID, held.ID)
-		testutil.FailErr(t, "read the worker's envelope", err)
-		if env.Subject != held.ID || env.HasWorkerDecision() != (status == api.WorkerSummaryStatusNeedsDecision) {
+		input, ok, err := results.TaskByID(ctx, held.ID)
+		if err != nil || !ok {
+			t.Fatalf("worker task unavailable: ok=%v err=%v", ok, err)
+		}
+		bridge.scheduleParentWake(ctx, input, held.ID, string(status))
+		env := sink.terminalEnvelope
+		if env.Subject != held.ID || env.WorkerAttempt != claim.Attempt || env.HasWorkerDecision() != (status == api.WorkerSummaryStatusNeedsDecision) {
 			t.Fatalf("attempt %d guidance = %+v", claim.Attempt, env)
 		}
 	}
-	checkNotice(api.WorkerSummaryStatusNeedsDecision, held)
+	deliver(api.WorkerSummaryStatusNeedsDecision, held)
 	reads := 0
 	results.SetResultNotices(func(ctx context.Context, id string) (*anchor.FinishedWorker, int, error) {
 		reads++
@@ -101,11 +112,11 @@ func verifyResumedOutcome(t *testing.T, queue *SQLQueue, decisions sessiondecisi
 	if pending {
 		t.Fatal("answered decision remains pending")
 	}
-	before, err := queue.reads.ParentReads.ParentGeneration(ctx, held.ParentSessionID)
+	before, err := queue.reads.ParentGeneration(ctx, held.ParentSessionID)
 	testutil.FailErr(t, "read pending generation", err)
 	claim, err := queue.ClaimNext(ctx, ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "reclaim worker", err)
-	after, err := queue.reads.ParentReads.ParentGeneration(ctx, held.ParentSessionID)
+	after, err := queue.reads.ParentGeneration(ctx, held.ParentSessionID)
 	testutil.FailErr(t, "read claim generation", err)
 	if claim == nil || claim.ID != held.ID || held.Attempt <= 0 || claim.Attempt <= held.Attempt || after <= before {
 		t.Fatalf("resumed claim=%+v prior attempt=%d generation=%d→%d", claim, held.Attempt, before, after)
@@ -115,15 +126,15 @@ func verifyResumedOutcome(t *testing.T, queue *SQLQueue, decisions sessiondecisi
 	if !won {
 		t.Fatal("resumed claim lost")
 	}
-	checkNotice(api.WorkerSummaryStatusComplete, claim)
+	deliver(api.WorkerSummaryStatusComplete, claim)
 }
 
 func TestDecisionResolutionDistinguishesJobStateFromChangedQuestion(t *testing.T) {
 	database := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
 	testdbseed.InsertChildSession(t, database, "child", "parent")
-	_, err := database.ExecContext(t.Context(), `INSERT INTO worker_jobs(id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at) VALUES ('job', ?, 'parent', 'child', 'implementer', 'complete', 'work', 'work', ?)`, testdbseed.DefaultProjectID, time.Now().UTC().Format(time.RFC3339Nano))
-	testutil.FailErr(t, "insert terminal job", err)
+	_, err := database.ExecContext(t.Context(), `INSERT INTO worker_jobs(id, project_id, parent_session_id, child_session_id, agent_type, status, hold_reason, prompt, brief, created_at) VALUES ('job', ?, 'parent', 'child', 'implementer', 'held', 'decision', 'work', 'work', ?)`, testdbseed.DefaultProjectID, time.Now().UTC().Format(time.RFC3339Nano))
+	testutil.FailErr(t, "insert held job", err)
 	testdbseed.InsertWorkerRound(t, database, "job")
 	decisions := sessiondecisions.NewSQL(database)
 	if _, putErr := decisions.Put(t.Context(), api.WorkerDecisionRequest{ChildSessionID: "child", WorkerID: "job", Question: "Choose", Options: []string{"A", "B"}}); putErr != nil {
@@ -131,6 +142,8 @@ func TestDecisionResolutionDistinguishesJobStateFromChangedQuestion(t *testing.T
 	}
 	decision, _, err := decisions.Get(t.Context(), "child")
 	testutil.FailErr(t, "read decision", err)
+	_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete', hold_reason = '' WHERE id = 'job'`)
+	testutil.FailErr(t, "mark job terminal", err)
 	resolver := NewSQLDecisionResolver(sessionstore.NewSQL(database), NewSQLServices(database, 1).Queue)
 	err = resolver.Resolve(t.Context(), decision, api.Message{Role: api.MessageRoleUser, Content: "A"})
 	var stateErr *DecisionStateError

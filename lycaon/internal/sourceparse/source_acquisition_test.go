@@ -17,9 +17,9 @@ type recordedView struct {
 	partial      bool
 }
 
-func (v *recordedView) Files(ctx context.Context) ([]graph.File, error) {
+func (v *recordedView) Files(ctx context.Context, reads graph.Reads) ([]graph.File, error) {
 	v.lists++
-	files, err := v.workspace.Files(ctx)
+	files, err := v.workspace.Files(ctx, reads)
 	if v.partial {
 		return files, graph.ErrInventoryPartial
 	}
@@ -47,8 +47,8 @@ func TestScopedAcquisitionRejectsEveryUnboundReader(t *testing.T) {
 	ctx, parses := countParses(t.Context())
 	_, all := s.Load(ctx, []string{"calls"})
 	_, path := s.LoadPath(ctx, []string{"definitions"}, "one.py")
-	_, callee := s.LoadCallee(ctx, []string{"calls"}, "one.f")
-	for _, err := range []error{all, path, callee} {
+	_, prefix := s.LoadPrefix(ctx, []string{"calls"}, "one")
+	for _, err := range []error{all, path, prefix} {
 		if !errors.Is(err, graph.ErrRevoked) {
 			t.Fatalf("unbound reader: %v", err)
 		}

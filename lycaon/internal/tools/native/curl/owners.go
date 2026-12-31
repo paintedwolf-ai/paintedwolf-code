@@ -20,7 +20,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
 
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -116,7 +116,7 @@ func (o *Owners) Prepare(program mutation.Program, request commandprogram.Operat
 	}
 	bound, err := commandprogram.CatalogBinder{}.Bind(o.spec, request.Argv)
 	if err != nil {
-		return Prepared{}, projectpaths.RefuseArgv(err, o.spec)
+		return Prepared{}, nativeutility.ArgvRejection(err, o.spec)
 	}
 	opts, err := parseOptions(bound)
 	if err != nil {

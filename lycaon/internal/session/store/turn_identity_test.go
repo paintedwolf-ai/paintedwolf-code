@@ -54,7 +54,7 @@ func TestEveryTurnThatBeginsIsFoundAfterARestart(t *testing.T) {
 					testutil.FailErr(t, "recover turns", err)
 					waiting, err := st.Submissions.RecoverPromptSubmissions(ctx)
 					testutil.FailErr(t, "recover receipts", err)
-					if !jobRunsAgain && !slices.Contains(waiting, start.SubmissionIDs[0]) {
+					if !jobRunsAgain && !slices.Contains(queuedPromptIDs(waiting), start.SubmissionIDs[0]) {
 						t.Fatal("the turn began, and nothing asks for it after the restart")
 					}
 					start.ID = uuid.NewString()
@@ -67,4 +67,15 @@ func TestEveryTurnThatBeginsIsFoundAfterARestart(t *testing.T) {
 			}
 		}
 	}
+}
+
+func queuedPromptIDs(ps []QueuedPrompt) []string {
+	if len(ps) == 0 {
+		return nil
+	}
+	ids := make([]string, len(ps))
+	for i, p := range ps {
+		ids[i] = p.ID
+	}
+	return ids
 }

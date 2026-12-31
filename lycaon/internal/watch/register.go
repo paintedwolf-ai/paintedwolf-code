@@ -35,7 +35,9 @@ func (s *Store) registerBound(ctx context.Context, req RegisterRequest) (Registe
 	if err := verifyAgentCapture(s, ctx, normalized); err != nil {
 		return RegisterReceipt{}, err
 	}
-	if isTreeStopping(s, normalized.Owner.SessionID) {
+	if stopping, err := isTreeStopping(ctx, s, normalized.Owner.SessionID); err != nil {
+		return RegisterReceipt{}, err
+	} else if stopping {
 		return RegisterReceipt{}, ErrSessionStopped
 	}
 	baseMatches, err := collectInitialProcessMatches(ctx, s, normalized)
@@ -170,7 +172,7 @@ func normalizeRegisterRequest(req RegisterRequest, now time.Time) (RegisterReque
 	hasTimer := false
 	for i, cond := range req.Conditions {
 		kind := strings.TrimSpace(cond.Kind)
-		if kind == "" || kind == ConditionWatchMatch || kind == "program_done" {
+		if kind == "" || kind == ConditionWatchMatch || kind == awaitstore.ConditionProgramDone {
 			return RegisterRequest{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: fmt.Sprintf("conditions.%d.kind", i), Message: fmt.Sprintf("condition kind %q is not allowed on watch", kind)}
 		}
 		if kind == "timer" {
@@ -354,6 +356,11 @@ func registerWatchTx(ctx context.Context, tx *sql.Tx, req RegisterRequest, now t
 	}
 
 	for _, match := range initial {
+		if stands, err := decisionStandsTx(ctx, tx, match); err != nil {
+			return RegisterReceipt{}, Registration{}, false, err
+		} else if !stands {
+			continue
+		}
 		recorded, inserted, err := insertMatchTx(ctx, tx, watchID, match, nil, now)
 		if err != nil {
 			return RegisterReceipt{}, Registration{}, false, err

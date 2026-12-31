@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -28,6 +29,8 @@ type MatchInput struct {
 	// SourceLost ends the watch with this match, which says why.
 	SourceLost            bool
 	ParentGenerationGuard *awaitstore.ParentGenerationGuard
+	// decision is set for a match that stands only while its decision is open.
+	decision *decisionRef
 }
 
 // matchInput records full completion evidence on either side of watch
@@ -73,7 +76,7 @@ func (s *Store) RecordMatch(ctx context.Context, watchID string, input MatchInpu
 	if err != nil {
 		return RecordedMatch{}, false, err
 	}
-	allowed, _, authorityErr := checkWatchAuthority(s, ctx, checked)
+	allowed, _, authorityErr := checkWatchAuthority(s, ctx, checked, input.SourceKind)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return RecordedMatch{}, false, err
@@ -178,8 +181,11 @@ func admitObservationTx(ctx context.Context, s *Store, tx *sql.Tx, watch Registr
 	if !allowed {
 		return false, errObservationUnauthorized
 	}
-	if isTreeStopping(s, watch.Owner.SessionID) {
-		return false, nil
+	if stopped, err := isStoppedOrStopping(ctx, tx, s, watch.Owner.SessionID); err != nil || stopped {
+		return false, err
+	}
+	if stands, err := decisionStandsTx(ctx, tx, input); err != nil || !stands {
+		return false, err
 	}
 	if stopped, err := isStoppedTx(ctx, tx, watch.Owner.SessionID); err != nil || stopped {
 		return false, err
@@ -238,29 +244,20 @@ func (s *Store) RecordProcessDone(ctx context.Context, sessionID string, fact Pr
 }
 
 func matchingProcessWatches(s *Store, ctx context.Context, sessionID, handle string) ([]Registration, error) {
-	rows, err := s.db.QueryContext(ctx,
+	watches, err := queryRegistrations(ctx, s, s.db,
 		`SELECT `+registrationColumns+` FROM watch_registrations WHERE session_id = ? AND state = 'live' ORDER BY seq ASC`, sessionID)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = rows.Close() }()
 	var matched []Registration
-	for rows.Next() {
-		reg, err := scanRegistration(rows)
-		if err != nil {
-			return nil, err
-		}
-		for _, c := range reg.Conditions {
-			if c.Kind != ConditionProcessDone {
-				continue
-			}
-			if len(c.Handles) == 0 || containsHandle(c.Handles, handle) {
-				matched = append(matched, reg)
-				break
-			}
+	for _, reg := range watches {
+		if slices.ContainsFunc(reg.Conditions, func(c awaitstore.Condition) bool {
+			return c.Kind == ConditionProcessDone && (len(c.Handles) == 0 || containsHandle(c.Handles, handle))
+		}) {
+			matched = append(matched, reg)
 		}
 	}
-	return matched, rows.Err()
+	return matched, nil
 }
 
 func containsHandle(handles []string, want string) bool {

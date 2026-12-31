@@ -285,6 +285,7 @@ func (r *CommandServices) SetProgramServices(services ProgramServices) error {
 	}
 	programs.ExternalHidden = services.ExternalHidden
 	programs.Clock = services.Clock
+	r.owners.clock = services.Clock
 	r.owners.startSSH = services.GitStartSSH
 	if programs.Executor != nil {
 		programs.Executor.Metadata.SetCommandExternalHidden(services.ExternalHidden)
@@ -322,7 +323,7 @@ func (r *CommandServices) SetDerivedWatches(registrar command.DerivedWatchRegist
 }
 
 // SetProgramPostTool enriches settled parked programs with post-tool policy guidance.
-func (r *CommandServices) SetProgramPostTool(fn func(context.Context, *api.Session, string, map[string]any, string, int, guidance.ToolResultFacts) (string, guidance.ToolResultFacts)) {
+func (r *CommandServices) SetProgramPostTool(fn func(context.Context, *api.Session, string, map[string]any, string, int, guidance.ToolResultFacts) string) {
 	if programs := r.programs(); programs != nil {
 		programs.PostTool = fn
 	}
@@ -330,20 +331,20 @@ func (r *CommandServices) SetProgramPostTool(fn func(context.Context, *api.Sessi
 
 // ProgramReceiptResult reports a program the host no longer runs from its
 // durable receipts.
-func (r *CommandServices) ProgramReceiptResult(ctx context.Context, sessionID, programID string) (string, error) {
+func (r *CommandServices) ProgramReceiptResult(ctx context.Context, sessionID, programID string) (tools.ProgramReceipt, error) {
 	programs := r.programs()
 	if programs == nil {
-		return "", fmt.Errorf("command program runtime is not configured")
+		return tools.ProgramReceipt{}, fmt.Errorf("%w: command program runtime is not configured", tools.ErrProgramUnreported)
 	}
 	return programs.ReceiptResult(ctx, sessionID, programID)
 }
 
 // LostProgramResult is ProgramReceiptResult for a parked program the host lost,
 // with how to continue it.
-func (r *CommandServices) LostProgramResult(ctx context.Context, sessionID, programID string, resume json.RawMessage) (string, error) {
+func (r *CommandServices) LostProgramResult(ctx context.Context, sessionID, programID string, resume json.RawMessage) (tools.ProgramReceipt, error) {
 	programs := r.programs()
 	if programs == nil {
-		return "", fmt.Errorf("command program runtime is not configured")
+		return tools.ProgramReceipt{}, fmt.Errorf("command program runtime is not configured")
 	}
 	return programs.LostResult(ctx, sessionID, programID, resume)
 }

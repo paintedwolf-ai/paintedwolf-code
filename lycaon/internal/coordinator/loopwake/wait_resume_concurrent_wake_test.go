@@ -36,11 +36,11 @@ func TestWaitResumePostAckExcludesConcurrentSiblingWake(t *testing.T) {
 	})
 
 	f.deps.ParentWorkerReading = idleParentReading
-	f.deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason {
+	f.deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) (api.WakeReason, error) {
 		if settled.Load() {
-			return api.WakeReasonTurnSettled
+			return api.WakeReasonTurnSettled, nil
 		}
-		return ""
+		return "", nil
 	}
 	var owed *owedLedger
 	f.deps.RunWaitResume = func(ctx context.Context, sessionID string, delivery WaitDelivery) (*promptresult.Result, error) {
@@ -127,8 +127,8 @@ func TestWaitResumePostAckPreservesActionableDeferredWake(t *testing.T) {
 	})
 
 	f.deps.ParentWorkerReading = idleParentReading
-	f.deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason {
-		return ""
+	f.deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) (api.WakeReason, error) {
+		return "", nil
 	}
 	f.deps.RunWaitResume = func(ctx context.Context, sessionID string, delivery WaitDelivery) (*promptresult.Result, error) {
 		if err := delivery.Admitted(); err != nil {
@@ -208,7 +208,7 @@ func TestWaitResumeFailurePreservesRetryBackoff(t *testing.T) {
 			return nil, errors.New("transient admission failure")
 		}
 		if w := winnerRef.Load(); w != nil {
-			retryScheduledDuringSecond.Store(w.retryScheduled.Load())
+			retryScheduledDuringSecond.Store(w.waiting.Load())
 		}
 		if err := delivery.Admitted(); err != nil {
 			return nil, err
@@ -245,7 +245,7 @@ func TestWaitResumeFailurePreservesRetryBackoff(t *testing.T) {
 	if f.loop.Turns.Active("session") {
 		t.Fatal("expected promptActive to be released after failed RunWaitResume")
 	}
-	if !winner.retryScheduled.Load() {
+	if !winner.waiting.Load() {
 		t.Fatal("expected retryScheduled to be armed after failed RunWaitResume")
 	}
 	// A fresh nudge during backoff calls resumePendingWait -> runWaitResumeAsync;

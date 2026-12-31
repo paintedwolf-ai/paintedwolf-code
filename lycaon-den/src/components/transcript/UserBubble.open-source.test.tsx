@@ -39,6 +39,7 @@ describe("UserBubble real source navigation dispatch", () => {
     registerOpenSourceSink(sink);
     recordWorkerWorkspaces("project-1", [{
       workspace_key: "ws-1",
+      preparation: 1,
       binding_job_id: "job-1",
       label: "worker-a",
       worker_name: "worker-a",

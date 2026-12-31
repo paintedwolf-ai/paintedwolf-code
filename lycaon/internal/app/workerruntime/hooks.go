@@ -170,10 +170,7 @@ func (r *Runtime) OnWorkflowPhaseReenter(ctx context.Context, rc *workflowphases
 		// The session's owed row shows the finished worker.
 		return
 	}
-	env, err := r.deps.Sessions.Manager.Workers.Results.EnvelopeForTerminal(ctx, rc.SessionID, "")
-	if err != nil {
-		slog.WarnContext(ctx, "emit phase re-enter kick without its worker's facts", "session_id", rc.SessionID, "phase", def.ID, "error", err)
-	}
+	env := r.deps.Sessions.Manager.Workers.Results.EnvelopeForTerminal(ctx, rc.SessionID, "")
 	r.deps.Sessions.Manager.Coordinator.Guidance.Emit(ctx, rc.SessionID, id, env)
 }
 

@@ -240,9 +240,6 @@ func TestAcceptedPromptsSurviveCeilingReachedBeforeExecution(t *testing.T) {
 					testutil.FailErr(t, "admit before ceiling", err)
 					in.SubmissionID = row.ID
 					rows, ids, inputs = append(rows, row), append(ids, row.ID), append(inputs, in)
-					if mode != "direct" && refused != runAgain {
-						manager.Resources.Queue.AppendOrdered(sess.ID, row.ID, row.SubmittedBy, text, row.AdmissionSeq, row.CreatedAt, nil)
-					}
 				}
 				switch {
 				case refused == runAgain:
@@ -254,8 +251,12 @@ func TestAcceptedPromptsSurviveCeilingReachedBeforeExecution(t *testing.T) {
 					testutil.FailErr(t, "recover the turn", err)
 					waiting, err := sqlStore.Submissions.RecoverPromptSubmissions(ctx)
 					testutil.FailErr(t, "recover the prompts", err)
-					if !slices.Equal(waiting, ids) {
-						t.Fatalf("recovered %v, want %v", waiting, ids)
+					gotIDs := make([]string, len(waiting))
+					for i, item := range waiting {
+						gotIDs[i] = item.ID
+					}
+					if !slices.Equal(gotIDs, ids) {
+						t.Fatalf("recovered %v, want %v", gotIDs, ids)
 					}
 				case mode == "linked":
 					_, err := manager.Chats.Drafts.Link(ctx, sess.ID, manager.Chats.Drafts.Snapshot(sess.ID).Revision, ids)
@@ -539,7 +540,7 @@ func (c crash) restart(t *testing.T, texts []string, unreadable ...int) *restart
 			after.want = append(after.want, opening.Text)
 		}
 		if c.end != "" {
-			testutil.FailErr(t, "end the turn", repos.Turns.SettleTurnWithHandoff(ctx, turn.Turn.ID, turn.Attempt.ID, c.end, false, "", "", ""))
+			testutil.FailErr(t, "end the turn", repos.Turns.SettleTurnWithHandoff(ctx, turn.Turn.ID, turn.Attempt.ID, c.end, false, "", "", "", ""))
 			for _, claim := range claims[:c.closed] {
 				testutil.FailErr(t, "close a prompt", repos.Submissions.FinishPromptSubmission(ctx, claim.ID, claim.ClaimToken,
 					store.PromptSubmissionStatus(c.end), "", store.PromptSubmissionFailure{}))
@@ -573,7 +574,9 @@ func (c crash) restart(t *testing.T, texts []string, unreadable ...int) *restart
 	if c.end != "" {
 		waiting = after.ids[c.linked:]
 	}
-	if !slices.Equal(recovered, waiting) {
+	if !slices.EqualFunc(recovered, waiting, func(row store.QueuedPrompt, id string) bool {
+		return row.ID == id && row.SessionID == sess.ID && row.ChatID == sess.ID
+	}) {
 		t.Fatalf("recovered %v, want the prompts whose turn had not ended %v", recovered, waiting)
 	}
 	testutil.FailErr(t, "drain while a worker runs", after.Submissions.DrainPromptSubmissions(ctx, sess.ID))
@@ -1188,8 +1191,12 @@ func TestRefusedLinkedPairStaysPendingWhenMessageInsertFails(t *testing.T) {
 			_, err = repos.Turns.RecoverTurns(ctx)
 			testutil.FailErr(t, "recover turns after restart", err)
 			after := NewHost(repos, Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Limits: lim, Cost: tracker}, toolstest.NewRegistry())
-			recoveredIDs, err := after.Submissions.RecoverPromptSubmissions(ctx)
+			recovered, err := after.Submissions.RecoverPromptSubmissions(ctx)
 			testutil.FailErr(t, "recover after restart", err)
+			recoveredIDs := make([]string, len(recovered))
+			for i, item := range recovered {
+				recoveredIDs[i] = item.ID
+			}
 			if !slices.Equal(recoveredIDs, []string{row1.ID, row2.ID}) {
 				t.Fatalf("recovered IDs = %v, want [%s %s]", recoveredIDs, row1.ID, row2.ID)
 			}

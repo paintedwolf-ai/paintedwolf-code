@@ -171,15 +171,13 @@ func TestWorkerDecisionPauseAllowsHandoff(t *testing.T) {
 	}
 	decisions := decisionstest.New(t, decisionstest.Job{ID: task.ID, Child: child.ID})
 	mgr.SetDecisionStore(decisions)
-	testutil.FailErr(t, "record worker decision", decisions.Put(ctx, api.WorkerDecisionRequest{ChildSessionID: child.ID, WorkerID: task.ID, Question: "Choose the contract", Options: []string{"A", "B"}}))
+	if _, putErr := decisions.Put(ctx, api.WorkerDecisionRequest{ChildSessionID: child.ID, WorkerID: task.ID, Question: "Choose the contract", Options: []string{"A", "B"}}); putErr != nil {
+		testutil.FailErr(t, "record worker decision", putErr)
+	}
 	reject, blocked := mgr.Coordinator.Guards.BeforeFinish(ctx, child, history, "Waiting for a decision", guidance.CloseoutDraft{}, "", true, []string{"request_decision"}, true)
 	if blocked || reject != nil {
 		t.Fatalf("accepted decision forced worker closeout: blocked=%v reject=%v", blocked, reject)
 	}
-}
-
-func (sourceEvidenceWorkerQueue) ListPendingOutcomes(context.Context) ([]api.WorkerTask, error) {
-	return nil, nil
 }
 
 type stubSpendPricer struct {
@@ -323,7 +321,7 @@ func TestReviewedStopTransitionPreservesRuntimeOnRejection(t *testing.T) {
 			if current.Status != want || mgr.Chats.Gate.MayDrain(token) == accepted {
 				t.Fatalf("status=%s drain=%v accepted=%v", current.Status, mgr.Chats.Gate.MayDrain(token), accepted)
 			}
-			if mgr.Chats.Gate.InProgress(ctx, sess.ID) {
+			if stopping, err := mgr.Chats.Gate.InProgress(ctx, sess.ID); err != nil || stopping {
 				t.Fatal("stop barrier retained after transition")
 			}
 			testutil.FailErr(t, "admit next turn", mgr.Chats.Gate.WithSessionTreeAdmission(ctx, sess.ID, func() error { return nil }))

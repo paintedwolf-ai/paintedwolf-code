@@ -23,6 +23,12 @@ facts:
   - name: can_git_read
     type: bool
     states: Primary workspace root has Git, is not a worker branch, and reaches Git inspection forms through command.
+  - name: can_command_file_search
+    type: bool
+    states: Attached workspace roots exist and command admits every program of rg --files -0 | fzf --read0 -f.
+  - name: can_command_project_tags
+    type: bool
+    states: Attached workspace roots exist and command admits readtags --project-tags, but not sqlite3, whose definitions table is the taught way to find a declaration.
   - name: can_orient
     type: bool
     states: An inline workspace orientation tool is offered on this turn.
@@ -50,9 +56,6 @@ facts:
   - name: caps.vision
     type: bool
     states: The active model accepts image inputs.
-  - name: card_edit_deferred
-    type: bool
-    states: The surface card holds edit tools as loadable rather than on the floor.
   - name: card_may_dispatch
     type: bool
     states: The surface card can dispatch worker tasks.
@@ -107,6 +110,12 @@ facts:
   - name: on_worker_branch
     type: bool
     states: The workspace is on an isolated worker branch.
+  - name: plan_research_depths
+    type: "[]map[string]any"
+    states: Research depths a plan may declare, each with its id and when to choose it.
+  - name: plan_stub_headings
+    type: "[]string"
+    states: Section headings the plan stub gate requires, in document order.
   - name: profile_can_park_command
     type: bool
     states: The offered command schema accepts until_complete.

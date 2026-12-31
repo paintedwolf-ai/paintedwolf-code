@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -22,17 +23,39 @@ func (e *ReviewAssignmentActiveError) Error() string {
 	return "review assignment already has active job " + e.JobID
 }
 
-// InsertTask inserts a worker job row.
+// InsertTask inserts a worker job row and captures its reader start watermark
+// in the same transaction.
 func (s *SQLStore) InsertTask(ctx context.Context, task api.WorkerTask) error {
+	return s.InsertTaskWithTx(ctx, task, nil)
+}
+
+// InsertTaskWithTx inserts a worker job row and optionally invokes afterInsert
+// inside the same SQLite transaction before committing.
+func (s *SQLStore) InsertTaskWithTx(ctx context.Context, task api.WorkerTask, afterInsert func(tx *sql.Tx) error) error {
 	if task.ID == "" {
 		task.ID = uuid.NewString()
 	}
-	return s.mutateInTx(ctx, task.ID, func(q *db.Queries) error {
-		return insertTask(ctx, q, task)
-	})
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := s.queries.WithTx(tx)
+	if err := insertTask(ctx, tx, q, task, false); err != nil {
+		return err
+	}
+	if afterInsert != nil {
+		if err := afterInsert(tx); err != nil {
+			return err
+		}
+	}
+	if err := s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, task.ID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
-func insertTask(ctx context.Context, queries *db.Queries, task api.WorkerTask) error {
+func insertTask(ctx context.Context, tx *sql.Tx, queries *db.Queries, task api.WorkerTask, allowEmptyPrompt bool) error {
 	if !task.EffectiveScope().Mode.Valid() {
 		return workerrecords.ErrInvalidScope
 	}
@@ -51,7 +74,7 @@ func insertTask(ctx context.Context, queries *db.Queries, task api.WorkerTask) e
 			return err
 		}
 	}
-	if err := normalizeWorkerInstructions(&task); err != nil {
+	if err := normalizeWorkerInstructions(&task, allowEmptyPrompt); err != nil {
 		return err
 	}
 	if task.CreatedAt.IsZero() {
@@ -136,7 +159,7 @@ func insertTask(ctx context.Context, queries *db.Queries, task api.WorkerTask) e
 			return err
 		}
 	}
-	return nil
+	return questionledgers.RecordTaskStartedTx(ctx, tx, "worker", task.ID)
 }
 
 func workerJobCount(n int) sql.NullInt64 {

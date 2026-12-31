@@ -293,6 +293,7 @@ type validBranchWorkspace struct{}
 func (validBranchWorkspace) ValidateMeta(context.Context) error { return nil }
 
 func (validBranchWorkspace) EnsureParents(context.Context, string) error { return nil }
+func (validBranchWorkspace) Watch(func()) func()                         { return func() {} }
 
 func (f *windowFixture) windowRows(t *testing.T) int {
 	t.Helper()
@@ -662,7 +663,7 @@ func TestProgramWindowSpansAPark(t *testing.T) {
 	if len(listed) != 1 || listed[0].Closing {
 		t.Fatalf("open windows while parked = %+v", listed)
 	}
-	final := parked.park.Interrupt(t.Context())
+	final := parked.park.Interrupt(t.Context()).Result
 	testutil.FailErr(t, "settle parked program", testutil.Receive(t, "parked program settles", parked.settled).err)
 	outcome := decodeOutcome(t, final)
 	if outcome.SourceWindow == nil || outcome.SourceWindow.ID != listed[0].ID || !outcome.SourceWindow.Settled {
@@ -693,7 +694,7 @@ func TestOutsideEditDuringAParkIsNotAttributedToTheProgram(t *testing.T) {
 	}
 	f.forcePass(t, "notes.md", "gen.txt")
 
-	final := parked.park.Interrupt(t.Context())
+	final := parked.park.Interrupt(t.Context()).Result
 	testutil.FailErr(t, "settle parked program", testutil.Receive(t, "parked program settles", parked.settled).err)
 	outcome := decodeOutcome(t, final)
 	if outcome.SourceWindow == nil || outcome.SourceWindow.ID != windowID || !outcome.SourceWindow.Settled {

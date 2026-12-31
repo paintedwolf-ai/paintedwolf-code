@@ -17,10 +17,10 @@ const rounds: WorkerHistoryRound[] = [
   { ordinal: 3, worker_id: "job-3", brief: "Replaced charter", instruction_first_seq: 5, instruction_last_seq: 5, created_at: AT },
 ];
 const messages: WorkerHistoryMessage[] = [
-  { seq: 1, sender_role: "worker", body: "A note", delivered: true, created_at: AT },
-  { seq: 2, sender_role: "coordinator", round_ordinal: 2, body: "Second round", delivered: true, created_at: AT },
-  { seq: 3, sender_role: "coordinator", round_ordinal: 2, body: "and its follow-up", delivered: true, created_at: AT },
-  { seq: 4, sender_role: "worker", body: "Another note", delivered: true, created_at: AT },
+  { seq: 1, sender_role: "worker", body: "A note", read: true, read_state: "read", read_at: AT, created_at: AT },
+  { seq: 2, sender_role: "coordinator", round_ordinal: 2, body: "Second round", read: true, read_state: "read", read_at: AT, created_at: AT },
+  { seq: 3, sender_role: "coordinator", round_ordinal: 2, body: "and its follow-up", read: true, read_state: "read", read_at: AT, created_at: AT },
+  { seq: 4, sender_role: "worker", body: "Another note", read: true, read_state: "read", read_at: AT, created_at: AT },
 ];
 const jobIds = ["job-1", "job-2", "job-3"];
 

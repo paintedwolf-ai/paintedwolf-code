@@ -29,7 +29,7 @@ func TestGitAcrossMaterializedRoots(t *testing.T) {
 	mgr, err := privategit.NewManager(privategit.ManagerConfig{BackingDir: t.TempDir()})
 	testutil.FailErr(t, "create manager", err)
 	defer func() { _ = mgr.ReleaseView(view.ViewID) }()
-	testutil.FailErr(t, "bind projects", bindMaterializedViewToGitManager(ctx, mgr, "lane", view))
+	testutil.FailErr(t, "bind projects", adapter.BindCopiedGit(ctx, mgr, view, "lane", ""))
 	capture := func() {
 		t.Helper()
 		_, release, err := adp.CheckpointBarrier(ctx, view.ViewID)

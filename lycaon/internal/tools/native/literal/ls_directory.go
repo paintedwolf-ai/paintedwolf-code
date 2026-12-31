@@ -58,7 +58,7 @@ func (inv *invocation) children(dir projectpaths.BoundPath, opts lsOptions, visi
 		}
 	}
 	if err != nil {
-		if reason, ok := ordinary(err); ok {
+		if reason, ok := projectpaths.UtilityFailure(inv.tc.Effects.Out, dir.Resolved.DisplayPath, err); ok {
 			verb, status := "open", 1
 			if inv.name() == "du" {
 				verb = "read"
@@ -117,7 +117,7 @@ func (inv *invocation) children(dir projectpaths.BoundPath, opts lsOptions, visi
 				// An excluded child is invisible when enumerating an admitted directory.
 				continue
 			}
-			if reason, ok := ordinary(err); ok {
+			if reason, ok := projectpaths.UtilityFailure(inv.tc.Effects.Out, path.Join(dir.Resolved.DisplayPath, name), err); ok {
 				inv.fail(1, path.Join(dir.Resolved.DisplayPath, name), reason)
 				continue
 			}

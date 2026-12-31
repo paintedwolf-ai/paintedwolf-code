@@ -37,7 +37,7 @@ func TestWorkerGitObjectSourceFile(t *testing.T) {
 	id, err := q.Enqueue(f.ctx, task)
 	testutil.FailErr(t, "enqueue", err)
 	f.drain()
-	job, ok, err := q.ReadTask(f.ctx, id)
+	job, ok, err := f.h.Workers.Tasks.ReadTask(f.ctx, id)
 	testutil.FailErr(t, "read job", err)
 	if !ok || job.ChildSessionID == "" {
 		t.Fatal("direct job has no child session")

@@ -26,7 +26,13 @@ func TestNoticesGoToTheSessionsTheirBindingsName(t *testing.T) {
 	}
 	surfaces := map[string]string{"chat": "coordinator", "worker": "worker", "unread": ""}
 	limited, open := 0, 0
-	for _, id := range reg.InformAnchors() {
+	seen := map[anchor.ID]bool{}
+	for _, b := range reg.AllInform() {
+		id := b.On
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
 		bindings := reg.BindingsOn(id)
 		if slices.ContainsFunc(bindings, func(b *anchor.Binding) bool {
 			s := b.Selector

@@ -26,10 +26,11 @@ type FullPass struct {
 	Trigger       api.ScanTrigger
 	RequestedAt   time.Time
 	// StartedAt is zero until the members are dispatched.
-	StartedAt     time.Time
-	StartOrder    int64
-	Members       []FullPassMember
-	RequiredRoots []RequiredRoot
+	StartedAt       time.Time
+	StartOrder      int64
+	SelectionUnread string
+	Members         []FullPassMember
+	RequiredRoots   []RequiredRoot
 }
 
 type FullPassMember struct {
@@ -118,7 +119,8 @@ func (p FullPass) completedAt() *time.Time {
 func (p FullPass) Wire() api.SecurityFullPass {
 	out := api.SecurityFullPass{
 		AssessmentID: p.ID, RequestedAt: p.RequestedAt, Trigger: p.Trigger,
-		Members: make([]api.SecurityFullPassMember, 0, len(p.Members)),
+		SelectionUnread: p.SelectionUnread,
+		Members:         make([]api.SecurityFullPassMember, 0, len(p.Members)),
 	}
 	if p.Started() {
 		at := p.StartedAt
@@ -628,7 +630,8 @@ func (s *FullPassStore) FullPass(ctx context.Context, id string) (*FullPass, err
 	return result, err
 }
 
-// FullPassesForPath returns a root's recent passes, newest first.
+// FullPassesForPath returns a root's recent readable passes, newest first.
+// Passes with damaged stored folders are skipped so they never block new full scans.
 func (s *FullPassStore) FullPassesForPath(ctx context.Context, canonicalPath string) ([]FullPass, error) {
 	var out []FullPass
 	err := s.tx.readSnapshot(ctx, func(qtx *db.Queries) error {
@@ -638,8 +641,19 @@ func (s *FullPassStore) FullPassesForPath(ctx context.Context, canonicalPath str
 		if err != nil {
 			return err
 		}
-		out, err = s.fullPasses(ctx, qtx, rows)
-		return err
+		roots := make(map[string]fullPassRoot)
+		out = make([]FullPass, 0, len(rows))
+		for _, row := range rows {
+			pass, err := s.readFullPass(ctx, qtx, row, roots)
+			if errors.Is(err, ErrCorruptPassRoots) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			out = append(out, pass)
+		}
+		return nil
 	})
 	return out, err
 }

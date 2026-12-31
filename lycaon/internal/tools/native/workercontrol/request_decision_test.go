@@ -2,6 +2,7 @@ package workercontrol_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -16,14 +17,16 @@ import (
 )
 
 type fakeDecisionRecorder struct {
-	request api.WorkerDecisionRequest
-	calls   int
+	request    api.WorkerDecisionRequest
+	decisionID string
+	calls      int
 }
 
-func (f *fakeDecisionRecorder) Put(_ context.Context, request api.WorkerDecisionRequest) error {
+func (f *fakeDecisionRecorder) Put(_ context.Context, request api.WorkerDecisionRequest) (api.WorkerDecisionRequest, error) {
 	f.request = request
+	request.DecisionID = f.decisionID
 	f.calls++
-	return nil
+	return request, nil
 }
 
 // Nothing sits above an addressed session to answer, so the refusal points at
@@ -49,7 +52,7 @@ func TestRequestDecisionRejectsAddressedSession(t *testing.T) {
 
 func TestRequestDecisionRecords(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
-	rec := &fakeDecisionRecorder{}
+	rec := &fakeDecisionRecorder{decisionID: "decision-1"}
 	testutil.FailErr(t, "register", native.RegisterRequestDecisionTool(reg, workertools.RequestDecisionDeps{Recorder: rec}))
 	out, err := reg.Run(context.Background(), "request_decision", map[string]any{
 		"question":      "Refactor the shared type or work around it?",
@@ -61,11 +64,15 @@ func TestRequestDecisionRecords(t *testing.T) {
 			WorkerJobID:     "job-1"},
 	})
 	testutil.FailErr(t, "run", err)
-	if !strings.Contains(out, "decision_requested") || !strings.Contains(out, `"blocker_class":"sandbox"`) {
-		t.Fatalf("out = %q", out)
+	var reply struct {
+		Status       string                 `json:"status"`
+		BlockerClass api.WorkerBlockerClass `json:"blocker_class"`
+		Question     string                 `json:"question"`
+		DecisionID   string                 `json:"decision_id"`
 	}
-	if !strings.Contains(out, `"question":"Refactor the shared type or work around it?"`) {
-		t.Fatalf("structured result missing question: %q", out)
+	testutil.FailErr(t, "decode decision", json.Unmarshal([]byte(out), &reply))
+	if reply.Status != "decision_requested" || reply.DecisionID != rec.decisionID || reply.BlockerClass != rec.request.BlockerClass || reply.Question != rec.request.Question {
+		t.Fatalf("reply %+v does not describe the recorded decision %+v", reply, rec.request)
 	}
 	if rec.calls != 1 || rec.request.ChildSessionID != "child-1" || len(rec.request.Options) != 2 || rec.request.BlockerClass != api.WorkerBlockerSandbox {
 		t.Fatalf("recorder = %+v", rec)
@@ -159,12 +166,17 @@ func TestDecisionAttachmentsCannotDisappearDuringParsing(t *testing.T) {
 // No options asks an open question; the request records with none.
 func TestRequestDecisionRecordsOpenQuestion(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
-	rec := &fakeDecisionRecorder{}
+	rec := &fakeDecisionRecorder{decisionID: "dec-accepted-1"}
 	testutil.FailErr(t, "register", native.RegisterRequestDecisionTool(reg, workertools.RequestDecisionDeps{Recorder: rec}))
-	_, err := reg.Run(context.Background(), workertools.RequestDecisionTool, map[string]any{"question": "Which encoding does the caller expect?"},
+	out, err := reg.Run(context.Background(), workertools.RequestDecisionTool, map[string]any{"question": "Which encoding does the caller expect?"},
 		tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "child-1", ParentSessionID: "parent-1", WorkerJobID: "job-1"}})
 	testutil.FailErr(t, "open question", err)
 	if rec.calls != 1 || len(rec.request.Options) != 0 || rec.request.Question != "Which encoding does the caller expect?" {
 		t.Fatalf("recorded %+v (%d calls)", rec.request, rec.calls)
+	}
+	var reply api.WorkerDecisionRequest
+	testutil.FailErr(t, "decode open question", json.Unmarshal([]byte(out), &reply))
+	if reply.DecisionID != rec.decisionID || reply.Question != rec.request.Question || len(reply.Options) != 0 {
+		t.Fatalf("open question reply = %+v, want recorded question %s without options", reply, rec.decisionID)
 	}
 }

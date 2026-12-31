@@ -42,6 +42,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/watch"
+	"github.com/lycaon/lycaon/internal/watchkind"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workermessaging"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -64,11 +65,8 @@ func TestWatchProducersAuthorityAndStateLookup(t *testing.T) {
 	testutil.FailErr(t, "create parent session", err)
 	testdbseed.InsertChildSession(t, database, "child-prod-1", parent.ID)
 
-	_, err = database.ExecContext(t.Context(), `INSERT INTO worker_jobs
-		(id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
-		VALUES ('job-p1', ?, ?, 'child-prod-1', 'implementer', 'complete', 'work', 'work', '2026-05-01T10:00:00Z')`,
-		testdbseed.DefaultProjectID, parent.ID)
-	testutil.FailErr(t, "insert worker job", err)
+	startWatchWorker(t, database, parent.ID, "child-prod-1", "job-p1")
+	finishWatchWorker(t, database, "job-p1", api.WorkerStatusComplete)
 
 	clock := testutil.NewFakeClock(time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC))
 	ws := watch.NewStore(database, clock, watch.ProjectRootAuthority(database))
@@ -78,9 +76,7 @@ func TestWatchProducersAuthorityAndStateLookup(t *testing.T) {
 				GetSession:           repos.Sessions.Get,
 				IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
 				Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
-				ParentWorkerReading: func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
-					return workeroutcomes.ParentReading{Known: true}, nil
-				},
+				ParentWorkerReading:  watchParentReader(database),
 			}
 		},
 	})
@@ -180,49 +176,8 @@ func TestWatchProducersAuthorityAndStateLookup(t *testing.T) {
 	if !snap.HasWorkerCycle || len(snap.SettledWorkers) != 1 || snap.SettledWorkers[0].Status != api.WorkerSummaryStatusComplete {
 		t.Fatalf("coordinator watch state = %+v", snap)
 	}
-	assertWorkerWatchSettlement(t, b, ws, parent.ID)
-}
-
-// Registration before or after terminal delivery observes the same watch outcome.
-func assertWorkerWatchSettlement(t *testing.T, b *serveBuilder, ws *watch.Store, sessionID string) {
-	t.Helper()
-	bridge := &worker.SessionOutcomeBridge{}
-	bindWorkerOutcomeWatches(b, bridge)
-	owner := watch.Owner{Kind: watch.OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: sessionID}
-	for _, status := range api.AllWorkerStatusValues() {
-		job := "watch-" + string(status)
-		_, err := b.storage.Database.ExecContext(t.Context(), `INSERT INTO worker_jobs
-			(id, project_id, parent_session_id, agent_type, status, prompt, brief, created_at)
-			VALUES (?, ?, ?, 'implementer', ?, 'work', 'work', '2026-05-01T10:00:00Z')`,
-			job, owner.ProjectID, sessionID, api.WorkerStatusRunning)
-		testutil.FailErr(t, "create running job", err)
-		condition := awaitstore.Condition{Kind: "next_worker_done", Handles: []string{job}}
-		register := func(phase string) watch.RegisterReceipt {
-			r, err := ws.Register(t.Context(), watch.RegisterRequest{
-				Owner: owner, InvocationID: phase + "-" + string(status), Conditions: []awaitstore.Condition{condition},
-			})
-			testutil.FailErr(t, "register worker watch", err)
-			return r
-		}
-		live := register("live")
-		_, err = b.storage.Database.ExecContext(t.Context(), "UPDATE worker_jobs SET status = ? WHERE id = ?", status, job)
-		testutil.FailErr(t, "set job status", err)
-		replay := register("replay")
-		if !status.IsTerminal() {
-			if replay.PendingMatches != 0 {
-				t.Fatalf("nonterminal job %s matched on registration", status)
-			}
-			continue
-		}
-		bridge.OnWorkerWatchTerminal(t.Context(), sessionID, job, string(status), "done")
-		before, err := ws.Inspect(t.Context(), owner, live.Handle)
-		testutil.FailErr(t, "inspect live watch", err)
-		after, err := ws.Inspect(t.Context(), owner, replay.Handle)
-		testutil.FailErr(t, "inspect replayed watch", err)
-		if replay.PendingMatches != 1 || before.LatestMatch == nil || after.LatestMatch == nil ||
-			before.LatestMatch.Outcome != after.LatestMatch.Outcome || before.LatestMatch.OccurrenceID != after.LatestMatch.OccurrenceID {
-			t.Fatalf("%s live and reconstructed matches differ: %+v, %+v", status, before.LatestMatch, after.LatestMatch)
-		}
+	if settled := snap.SettledWorkers[0]; settled.JobID != "job-p1" || settled.WorkerHandle != "worker-job-p1" {
+		t.Fatalf("settled worker of %s = %+v, want worker-job-p1 and its job", parent.ID, settled)
 	}
 }
 
@@ -297,8 +252,8 @@ func TestWatchProducersHooksAndOutcomeBridge(t *testing.T) {
 
 	mgr := b.sessions.Manager
 	mgr.Coordinator.Workers.OnWatchTerminal(t.Context(), parent.ID, "job-1")
-	mgr.Coordinator.Workers.OnWatchRunning(t.Context(), parent.ID, "job-1", "fixer", "notice", "notice", "occ-1", "working")
-	mgr.Coordinator.Scans.OnWatchScanFinished(t.Context(), parent.ID, api.CodeScan{
+	mgr.Coordinator.Workers.OnWatchRunning(t.Context(), parent.ID, "job-1", watchkind.WorkerEventNotice, "notice", "occ-1", "working")
+	_ = mgr.Coordinator.Scans.OnWatchScanFinished(t.Context(), parent.ID, api.CodeScan{
 		ID:            "scan-1",
 		Status:        api.CodeScanStatusComplete,
 		Categories:    []api.ScanCategory{"security", "quality"},
@@ -322,11 +277,17 @@ func TestWatchProducersHooksAndOutcomeBridge(t *testing.T) {
 	})
 	testutil.FailErr(t, "register unknown status watch", err)
 	for _, st := range []string{"complete", "failed", "needs_decision", "held"} {
-		bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, "job-"+st, st, "done")
+		_, err := bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, "job-"+st, st, "done")
+		testutil.FailErr(t, "report "+st, err)
 	}
-	bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, "job-unknown", "future_unknown", "done")
+	told, err := bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, "job-unknown", "future_unknown", "done")
+	testutil.FailErr(t, "reject unknown status", err)
+	if told {
+		t.Fatal("unknown summary status must be rejected")
+	}
 
-	bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, "job-failed", "failed", "done")
+	_, err = bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, "job-failed", "failed", "done")
+	testutil.FailErr(t, "repeat failed job", err)
 	probe.expectMatch(t, failure, "worker_failed")
 	probe.expectMatch(t, held, "next_worker_done")
 	if insp, err := ws.Inspect(t.Context(), probe.owner, unknown.Handle); err != nil || insp.LatestMatch != nil {
@@ -399,9 +360,8 @@ func TestLookupCoordinatorWatchStatePropagatesReadErrorAndInterrupts(t *testing.
 	}
 }
 
-// A settled worker round classifies the same way live and on replay, for every
-// job status: replay reports every terminal job and no other, with the outcome
-// a live event for that status reports.
+// For every job status, a watch armed before the round ended and one armed after
+// it report the same match, and neither reports a round that has not ended.
 func TestWorkerWatchesClassifyEveryStatusAlikeLiveAndOnReplay(t *testing.T) {
 	database := testdbfixture.Open(t, "watch_status_parity.db")
 	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
@@ -417,9 +377,7 @@ func TestWorkerWatchesClassifyEveryStatusAlikeLiveAndOnReplay(t *testing.T) {
 				GetSession:           repos.Sessions.Get,
 				IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
 				Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
-				ParentWorkerReading: func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
-					return workeroutcomes.ParentReading{Known: true}, nil
-				},
+				ParentWorkerReading:  watchParentReader(database),
 			}
 		},
 	})
@@ -430,45 +388,93 @@ func TestWorkerWatchesClassifyEveryStatusAlikeLiveAndOnReplay(t *testing.T) {
 	bindWorkerOutcomeWatches(b, bridge)
 
 	owner := watch.Owner{Kind: watch.OwnerSession, ProjectID: parent.ProjectID, SessionID: parent.ID}
-	register := func(job string) watch.RegisterReceipt {
+	register := func(phase, job string) string {
 		t.Helper()
 		receipt, err := ws.Register(t.Context(), watch.RegisterRequest{
-			Owner: owner, InvocationID: "watch-" + job,
+			Owner: owner, InvocationID: phase + "-" + job,
 			Conditions: []awaitstore.Condition{{Kind: "next_worker_done", Handles: []string{job}}},
 		})
 		testutil.FailErr(t, "register worker watch", err)
-		return receipt
+		return receipt.Handle
 	}
-	outcome := func(receipt watch.RegisterReceipt) string {
+	match := func(handle string) (outcome, occurrence string) {
 		t.Helper()
-		view, err := ws.Inspect(t.Context(), owner, receipt.Handle)
+		view, err := ws.Inspect(t.Context(), owner, handle)
 		testutil.FailErr(t, "inspect worker watch", err)
 		if view.LatestMatch == nil {
-			return ""
+			return "", ""
 		}
-		return view.LatestMatch.Outcome
+		return view.LatestMatch.Outcome, view.LatestMatch.OccurrenceID
 	}
 	for _, status := range api.AllWorkerStatusValues() {
-		job := "replay-" + string(status)
-		_, err := database.ExecContext(t.Context(), `INSERT INTO worker_jobs
-			(id, project_id, parent_session_id, agent_type, status, prompt, brief, created_at)
-			VALUES (?, ?, ?, 'implementer', ?, 'work', 'work', '2026-05-01T12:00:00Z')`,
-			job, testdbseed.DefaultProjectID, parent.ID, string(status))
-		testutil.FailErr(t, "insert worker job", err)
-		replayed := outcome(register(job))
-		if !status.IsTerminal() {
-			if replayed != "" {
-				t.Errorf("%s: an unsettled job replayed as %q", status, replayed)
+		job := "job-" + string(status)
+		startWatchWorker(t, database, parent.ID, "", job)
+		live := register("live", job)
+		if status.IsTerminal() {
+			finishWatchWorker(t, database, job, status)
+			told, err := bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, job, string(status), "done")
+			testutil.FailErr(t, "report worker terminal", err)
+			if !told {
+				t.Errorf("%s: the end of the round reached no watch", status)
 			}
-			continue
+		} else {
+			setWatchJobStatus(t, database, job, status)
 		}
-		live := "live-" + string(status)
-		receipt := register(live)
-		bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, live, string(status), "done")
-		if got := outcome(receipt); replayed == "" || got != replayed {
-			t.Errorf("%s: replay outcome %q, live outcome %q", status, replayed, got)
+		liveOutcome, liveOccurrence := match(live)
+		outcome, occurrence := match(register("replay", job))
+		if (outcome != "") != status.IsTerminal() || outcome != liveOutcome || occurrence != liveOccurrence {
+			t.Errorf("%s: replay (%q, %q), live (%q, %q)", status, outcome, occurrence, liveOutcome, liveOccurrence)
 		}
 	}
+}
+
+// watchParentReader reads a coordinator's workers the way the host does.
+func watchParentReader(database *db.Store) func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
+	tasks := worker.NewSQLServices(database, 8).Tasks
+	return workeroutcomes.NewState(workeroutcomes.StatePorts{
+		Workers: tasks,
+		WorkerFacts: workeroutcomes.WorkerFactsPort{
+			Records: workerrecords.New(database), Decisions: sessiondecisions.NewSQL(database),
+		},
+	}).ReadParent
+}
+
+func watchCoordinator(parentID string) workerrecords.Actor {
+	return workerrecords.Actor{SessionID: parentID, Role: workerrecords.RoleCoordinator, PrincipalID: parentID}
+}
+
+// startWatchWorker admits a new worker's first round, which runs the given job.
+func startWatchWorker(t *testing.T, database *db.Store, parentID, childID, jobID string) {
+	t.Helper()
+	_, err := database.ExecContext(t.Context(), `INSERT INTO worker_jobs
+		(id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
+		VALUES (?, ?, ?, ?, 'implementer', 'running', 'work', 'work', '2026-05-01T10:00:00Z')`,
+		jobID, testdbseed.DefaultProjectID, parentID, db.NullString(childID))
+	testutil.FailErr(t, "insert "+jobID, err)
+	records := workerrecords.New(database)
+	created, err := records.CreateWorker(t.Context(), watchCoordinator(parentID), workerrecords.Op{ID: "create-" + jobID}, workerrecords.WorkerSpec{
+		Name: "worker-" + jobID, AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, ChildSessionID: childID,
+	})
+	testutil.FailErr(t, "create worker for "+jobID, err)
+	_, err = records.AdmitRound(t.Context(), watchCoordinator(parentID), workerrecords.Op{ID: "admit-" + jobID}, created.WorkerID,
+		workerrecords.RoundSpec{JobID: jobID, ExecutionTarget: string(api.ExecutionTargetLocal)})
+	testutil.FailErr(t, "admit round for "+jobID, err)
+}
+
+func setWatchJobStatus(t *testing.T, database *db.Store, jobID string, status api.WorkerStatus) {
+	t.Helper()
+	_, err := database.ExecContext(t.Context(), "UPDATE worker_jobs SET status = ?1, hold_reason = iif(?1 = 'held', 'pause', '') WHERE id = ?2", status, jobID)
+	testutil.FailErr(t, "set status of "+jobID, err)
+}
+
+// finishWatchWorker ends the round of a job that ended.
+func finishWatchWorker(t *testing.T, database *db.Store, jobID string, status api.WorkerStatus) {
+	t.Helper()
+	setWatchJobStatus(t, database, jobID, status)
+	_, err := db.New(database).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{
+		SettledAt: db.NullString("2026-05-01T12:00:00Z"), JobID: jobID,
+	})
+	testutil.FailErr(t, "settle round of "+jobID, err)
 }
 
 type generatedWatchBridgeResults struct {
@@ -496,7 +502,7 @@ func (*generatedWatchBridgeResults) EnvelopeForTerminal(context.Context, string,
 	return anchor.Envelope{}
 }
 
-// I29: Over generated histories of parts, completions, refusals, failures, and
+// Over generated histories of parts, completions, refusals, failures, and
 // instructions, a next_worker_done watch naming the worker gives the same
 // answer whether it was armed before or after each step.
 func TestNextWorkerDoneWatchMatchesBeforeOrAfterAcrossGeneratedHistories(t *testing.T) {
@@ -508,7 +514,7 @@ func TestNextWorkerDoneWatchMatchesBeforeOrAfterAcrossGeneratedHistories(t *test
 		api.WorkerRoundNextRefusedWriteOverlap,
 	}
 
-	database := testdbfixture.Open(t, "watch_i29_histories.db")
+	database := testdbfixture.Open(t, "watch_histories.db")
 	rootDir := t.TempDir()
 	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, rootDir)
 	repos := sessionstore.NewSQL(database)
@@ -518,10 +524,8 @@ func TestNextWorkerDoneWatchMatchesBeforeOrAfterAcrossGeneratedHistories(t *test
 	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{
 		LoopWakeDeps: func() loopwake.LoopDeps {
 			return loopwake.LoopDeps{
-				GetSession: repos.Sessions.Get,
-				ParentWorkerReading: func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
-					return workeroutcomes.ParentReading{Known: true}, nil
-				},
+				GetSession:          repos.Sessions.Get,
+				ParentWorkerReading: watchParentReader(database),
 			}
 		},
 	})
@@ -546,7 +550,7 @@ func TestNextWorkerDoneWatchMatchesBeforeOrAfterAcrossGeneratedHistories(t *test
 
 	const numHistories = 30
 	for seed := int64(1); seed <= numHistories; seed++ {
-		runGeneratedWatchHistory(t, ctx, database, repos, q, ws, clock, results, bridge, refusals, seed)
+		runGeneratedWatchHistory(t, ctx, database, repos, q, records, ws, clock, results, bridge, refusals, seed)
 	}
 }
 
@@ -556,6 +560,7 @@ func runGeneratedWatchHistory(
 	database *db.Store,
 	repos *sessionstore.Repositories,
 	q *db.Queries,
+	records *workerrecords.Store,
 	ws *watch.Store,
 	clock *testutil.FakeClock,
 	results *generatedWatchBridgeResults,
@@ -567,19 +572,15 @@ func runGeneratedWatchHistory(
 	rng := rand.New(rand.NewSource(seed * 9973))
 	parent, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create parent session", err)
-	childID := fmt.Sprintf("child-i29-%d", seed)
+	childID := fmt.Sprintf("child-watch-%d", seed)
 	testdbseed.InsertChildSession(t, database, childID, parent.ID)
 
-	workerID := fmt.Sprintf("worker-i29-%d", seed)
 	const workerName = "impl-worker"
-	now := clock.Now().UTC().Format(time.RFC3339)
-	testutil.FailErr(t, "insert worker", q.InsertWorker(ctx, db.InsertWorkerParams{
-		ID: workerID, ProjectID: testdbseed.DefaultProjectID, SessionID: parent.ID,
-		Name: workerName, AgentType: "implementer", ScopeMode: "write",
-		CharterJson: `{"goal":"implement"}`, ChildSessionID: db.NullString(childID),
-		FilesJson: `[]`, CriteriaJson: `[]`, ResultsAhead: 8,
-		OperationID: fmt.Sprintf("op-create-%d", seed), CreatedAt: now, UpdatedAt: now,
-	}))
+	created, err := records.CreateWorker(ctx, watchCoordinator(parent.ID), workerrecords.Op{ID: fmt.Sprintf("create-%d", seed)}, workerrecords.WorkerSpec{
+		Name: workerName, AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, ChildSessionID: childID,
+	})
+	testutil.FailErr(t, "create worker", err)
+	workerID := created.WorkerID
 
 	owner := watch.Owner{Kind: watch.OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: parent.ID}
 	armWatch := func(invID string) watch.RegisterReceipt {
@@ -608,15 +609,9 @@ func runGeneratedWatchHistory(
 			VALUES (?, ?, ?, ?, 'implementer', ?, 'work', 'work', ?)`,
 			jobID, testdbseed.DefaultProjectID, parent.ID, childID, string(status), ts)
 		testutil.FailErr(t, "insert worker job", err)
-		testutil.FailErr(t, "insert worker round", q.InsertWorkerRound(ctx, db.InsertWorkerRoundParams{
-			WorkerID:        workerID,
-			Ordinal:         int64(round),
-			JobID:           jobID,
-			ExecutionTarget: "local",
-			OperationID:     fmt.Sprintf("op-admit-%d-%d", seed, round),
-			CreatedAt:       ts,
-			StartedBy:       string(startedBy),
-		}))
+		_, err = records.AdmitRound(ctx, watchCoordinator(parent.ID), workerrecords.Op{ID: "admit-" + jobID}, workerID,
+			workerrecords.RoundSpec{JobID: jobID, StartedBy: startedBy, ExecutionTarget: string(api.ExecutionTargetLocal)})
+		testutil.FailErr(t, "admit worker round", err)
 		results.tasks[jobID] = workeroutcomes.SummaryInput{
 			ParentSessionID: parent.ID,
 			ChildSessionID:  childID,
@@ -867,17 +862,17 @@ func TestSettledRoundSubscriptionsFollowTheAssignment(t *testing.T) {
 					VALUES (?, ?, ?, ?, 'implementer', ?, 'work', 'work', '2026-12-21T12:00:00Z')`,
 					jobID, testdbseed.DefaultProjectID, parent.ID, childID, r.status)
 				testutil.FailErr(t, "insert "+jobID, err)
-				var settledAt, nextRound any
+				var settledAt, checkpoint, nextRound any
 				if r.status != "pending" {
-					settledAt = "2026-12-21T12:01:00Z"
+					settledAt, checkpoint = "2026-12-21T12:01:00Z", ""
 				}
 				if r.hasNext {
 					nextRound = ordinal + 1
 				}
 				_, err = database.ExecContext(t.Context(), `INSERT INTO worker_rounds
-					(worker_id, ordinal, job_id, execution_target, operation_id, created_at, settled_at, started_by, next_round)
-					VALUES ('w-1', ?, ?, 'local', 'op-' || ?, '2026-12-21T12:00:00Z', ?, 'dispatch', ?)`,
-					ordinal, jobID, jobID, settledAt, nextRound)
+					(worker_id, ordinal, job_id, execution_target, operation_id, created_at, settled_at, checkpoint_id, started_by, next_round)
+					VALUES ('w-1', ?, ?, 'local', 'op-' || ?, '2026-12-21T12:00:00Z', ?, ?, 'dispatch', ?)`,
+					ordinal, jobID, jobID, settledAt, checkpoint, nextRound)
 				testutil.FailErr(t, "insert round for "+jobID, err)
 			}
 
@@ -975,9 +970,9 @@ func TestBindWorkerOutcomeWatchesFaultInjectionRetiresNothingAndRetries(t *testi
 		parent.ID, testdbseed.DefaultProjectID, childID)
 	testutil.FailErr(t, "insert worker", err)
 	_, err = database.ExecContext(t.Context(), `INSERT INTO worker_rounds
-		(worker_id, ordinal, job_id, execution_target, operation_id, created_at, settled_at, started_by, next_round)
-		VALUES ('w-fault', 1, 'job-fault-1', 'local', 'op-rf1', '2026-12-21T12:00:00Z', '2026-12-21T12:01:00Z', 'dispatch', 2),
-		       ('w-fault', 2, 'job-fault-2', 'local', 'op-rf2', '2026-12-21T12:01:00Z', NULL, 'continuation', NULL)`)
+		(worker_id, ordinal, job_id, execution_target, operation_id, created_at, settled_at, checkpoint_id, started_by, next_round)
+		VALUES ('w-fault', 1, 'job-fault-1', 'local', 'op-rf1', '2026-12-21T12:00:00Z', '2026-12-21T12:01:00Z', '', 'dispatch', 2),
+		       ('w-fault', 2, 'job-fault-2', 'local', 'op-rf2', '2026-12-21T12:01:00Z', NULL, NULL, 'continuation', NULL)`)
 	testutil.FailErr(t, "insert worker rounds", err)
 
 	clock := testutil.NewFakeClock(time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC))
@@ -1092,7 +1087,7 @@ func TestBuildRoundOpeningNamesCarriedSubscriptions(t *testing.T) {
 	t.Cleanup(func() { testutil.FailErr(t, "close built app", built.Close()) })
 
 	testdbseed.InsertProjectRoot(t, built.DB, testdbseed.DefaultProjectID, root)
-	parent, err := built.Sessions.Manager.Chats.CreateForProject(t.Context(), testdbseed.DefaultProjectID, api.SessionPostureBuild)
+	parent, err := built.Sessions.Store.Sessions.Create(t.Context(), api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create parent session", err)
 
 	sqlDB, ok := built.DB.(*db.Store)
@@ -1120,9 +1115,9 @@ func TestBuildRoundOpeningNamesCarriedSubscriptions(t *testing.T) {
 		parent.ID, testdbseed.DefaultProjectID, childID)
 	testutil.FailErr(t, "insert worker", err)
 	_, err = sqlDB.ExecContext(t.Context(), `INSERT INTO worker_rounds
-		(worker_id, ordinal, job_id, execution_target, operation_id, created_at, settled_at, started_by, next_round)
-		VALUES ('w-open', 1, 'job-open-1', 'local', 'op-ro1', '2026-12-21T12:00:00Z', '2026-12-21T12:01:00Z', 'dispatch', 2),
-		       ('w-open', 2, 'job-open-2', 'local', 'op-ro2', '2026-12-21T12:01:00Z', NULL, 'continuation', NULL)`)
+		(worker_id, ordinal, job_id, execution_target, operation_id, created_at, settled_at, checkpoint_id, started_by, next_round)
+		VALUES ('w-open', 1, 'job-open-1', 'local', 'op-ro1', '2026-12-21T12:00:00Z', '2026-12-21T12:01:00Z', '', 'dispatch', 2),
+		       ('w-open', 2, 'job-open-2', 'local', 'op-ro2', '2026-12-21T12:01:00Z', NULL, NULL, 'continuation', NULL)`)
 	testutil.FailErr(t, "insert worker rounds", err)
 
 	ws := built.CoordinatorRuntime.CoordinatorLoop().Waits.Subscriptions.WatchStore()

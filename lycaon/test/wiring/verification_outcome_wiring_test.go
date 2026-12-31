@@ -1364,3 +1364,5 @@ type staticStageRefusalLease struct {
 
 func (l staticStageRefusalLease) Refusals() confine.SandboxRefusals { return l.refusals }
 func (staticStageRefusalLease) OnRefusal(func())                    {}
+func (staticStageRefusalLease) HostsOmitted() int                  { return 0 }
+func (staticStageRefusalLease) ObservedHosts() []confine.EgressHost { return nil }

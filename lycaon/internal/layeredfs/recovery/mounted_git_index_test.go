@@ -33,10 +33,11 @@ func TestFirstGitCommandOnMountedIndex(t *testing.T) {
 			testutil.FailErr(t, "manager", err)
 			host := newMountedWorkflowHost()
 			views := watchMountedViews(t, host.adapter)
-			view, err := host.adapter.Prepare(t.Context(), host.prepareRequest(base, trunk, "first", mgr))
+			req := host.prepareRequest(base, trunk, "first", mgr)
+			req.WorkerID = "worker-first"
+			view, err := host.adapter.Prepare(t.Context(), req)
 			testutil.FailErr(t, "prepare mount", err)
 			views.track(t, view)
-			testutil.FailErr(t, "bind", host.adapter.BindPrivateGit("first", "worker-first", mgr))
 			dir, finish, managed, err := privategit.PrepareViewGitOperation(gitexec.AgentEntry(t.Context()), trunk, "worker-first")
 			testutil.FailErr(t, "open repository", err)
 			if !managed || dir != view.PrimaryWorkPath {

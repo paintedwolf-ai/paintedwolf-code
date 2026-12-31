@@ -381,7 +381,7 @@ func restoreCheckpoint(ctx context.Context, stateRoot, branchRoot string, meta J
 		return err
 	}
 	id := meta.LastPublishedCheckpointID
-	_, err = publishLayeredCheckpoint(ctx, branchRoot, view, id, meta.LastPublishedCheckpointDigest)
+	_, err = publishLayeredCheckpoint(ctx, branchRoot, view, id, meta.LastPublishedCheckpointDigest, nil)
 	if errors.Is(err, checkpoint.ErrContentChanged) {
 		// The worker's Git objects were already exported beside the checkpoint that did not come back.
 		if discardErr := view.services.recovery.CheckpointStore().DiscardUnpublished(id); discardErr != nil {

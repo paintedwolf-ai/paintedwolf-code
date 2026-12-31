@@ -307,6 +307,7 @@ func (r *applyRun) stage(sections []*applySection) error {
 	}
 	result, err := r.p.mutations().Operate(r.ctx, tc, git.OperationRequest{Kind: "stage", Entries: entries, Paths: paths})
 	if result.Attempted {
+		reportStoredFiles(r.ctx, paths)
 		r.effects++
 	}
 	if err != nil {

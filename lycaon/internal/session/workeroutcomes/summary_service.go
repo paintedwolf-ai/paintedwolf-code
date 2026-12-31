@@ -24,8 +24,7 @@ type SummaryVerification interface {
 	WorkerSourceRuns(context.Context, string) ([]workercompletion.WorkerInvocationReceipt, error)
 }
 type SummaryResources interface {
-	StopPrograms(context.Context, string) error
-	DisposeRuntime(context.Context, string) error
+	ResetRuntime(context.Context, string) error
 }
 type SummaryDelivery interface {
 	Evaluate(context.Context, workercompletion.WorkerCompletionEnvelope) (DeliveryResult, error)
@@ -50,7 +49,6 @@ type Summaries struct {
 	inspectEntries  func(context.Context, *api.WorkerTask, []projectroot.RootRef) ([]workercompletion.ChangedEntry, error)
 	overlayStatus   func(context.Context, api.WorkerSummaryStatus, *api.WorkerTask) api.WorkerSummaryStatus
 	overlayPending  func(context.Context, *api.WorkerTask) bool
-	programsLeft    func(*api.WorkerTask) bool
 	names           workercompletion.WorkerNames
 	scratch         *scratch.Folders
 }
@@ -81,10 +79,6 @@ type SummaryPorts struct {
 func NewSummaries(p SummaryPorts) *Summaries {
 	return &Summaries{sessionStore: p.SessionStore, transcriptStore: p.TranscriptStore, evidenceStore: p.EvidenceStore, tasks: p.Tasks, limits: p.Limits, decisions: p.Decisions, verification: p.Verification, resources: p.Resources, delivery: p.Delivery, cards: p.Cards, digests: p.Digests, inspectEntries: p.InspectEntries, overlayStatus: p.OverlayStatus, overlayPending: p.OverlayPending}
 }
-
-// SetProgramsLeft supplies the durable record of the programs in a worker's folder.
-func (m *Summaries) SetProgramsLeft(left func(task *api.WorkerTask) bool) { m.programsLeft = left }
-
 func (m *Summaries) SetTasks(p workerresults.TaskLookup) { m.tasks = p }
 func (m *Summaries) SetDecisions(p SummaryDecisions)     { m.decisions = p }
 func (m *Summaries) SetGrounding(p GroundingReset)       { m.grounding = p }

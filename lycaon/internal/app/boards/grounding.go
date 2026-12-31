@@ -91,7 +91,8 @@ func (r *Runtime) wireFindingAndProgressTools() error {
 	if r.deps.Workers.Cancel != nil {
 		r.deps.Workers.Cancel.Names = r.WorkerRecords
 	}
-	r.deps.Sessions.Manager.SetWorkerMessages(&workermessaging.Delivery{Records: r.WorkerRecords})
+	r.WorkerMessages = &workermessaging.Delivery{Records: r.WorkerRecords}
+	r.deps.Sessions.Manager.SetWorkerMessages(r.WorkerMessages)
 	r.deps.Sessions.Manager.SetWorkerNames(r.WorkerRecords.NameByJob)
 	if workers := r.deps.Sessions.Manager.Coordinator.Workers; workers != nil {
 		workers.RoundProvenance = func(ctx context.Context, jobID string) (string, int64, string, int64, bool, error) {
@@ -277,6 +278,7 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 	}
 	r.deps.Sessions.Manager.SetWorkerRoster(roster.Template)
 	r.deps.Sessions.Manager.Promotion.SetLatestResults(roster.LatestResults)
+	r.deps.Sessions.Manager.Promotion.SetPrerequisiteResolver(roster.ResolvePrerequisite)
 	if r.Snapshot != nil {
 		r.Snapshot.NamedWorkers = roster.Board
 	}
@@ -303,9 +305,6 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 		Readiness:    workeroutcomes.WorkerReadiness(reader.Readiness),
 		ApprovalWait: reader.ApprovalWait,
 	})
-	if r.deps.Workers != nil && r.deps.Workers.Tasks != nil {
-		r.deps.Sessions.Manager.SetBoundedWorkerLedger(r.deps.Workers.Tasks.ParentReads)
-	}
 	r.deps.Sessions.Manager.SetDeliveredWorkers(func(ctx context.Context, sessionID string) (int, error) {
 		return roster.Reader.CountState(ctx, coordinator(sessionID), workerstate.Delivered)
 	})
@@ -329,6 +328,9 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 			ObservedRounds: aff.ObservedRounds,
 		}, nil
 	})
+	if r.deps.Sessions.Manager.Coordinator.ProgressClosure != nil {
+		r.deps.Sessions.Manager.Coordinator.ProgressClosure.SetStoppedWithWorkLeft(roster.Reader.WorkerStoppedWithWorkLeft)
+	}
 
 	if err := call.RegisterHandoffTools(r.deps.Execution.Host.Registry, call.HandoffToolDeps{Calls: r.Calls}); err != nil {
 		return fmt.Errorf("handoff tools: %w", err)

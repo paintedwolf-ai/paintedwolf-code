@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/owedresults"
+	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -121,7 +122,18 @@ func bindScanContextsTx(ctx context.Context, qtx *db.Queries, tx *sql.Tx, scanID
 			return false, err
 		}
 		changed = rows > 0
+		passBound, err := bindFullPassRequestersTx(ctx, qtx, tx, assessmentID, scanID, at)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || passBound
 	}
+	bound, err := bindScanRecipientsTx(ctx, qtx, tx, scanID, workflowRunID, sessionID, createdAt)
+	return changed || bound, err
+}
+
+func bindScanRecipientsTx(ctx context.Context, qtx *db.Queries, tx *sql.Tx, scanID, workflowRunID, sessionID, createdAt string) (bool, error) {
+	changed := false
 	if workflowRunID = strings.TrimSpace(workflowRunID); workflowRunID != "" {
 		rows, err := qtx.BindScanWorkflowRun(ctx, db.BindScanWorkflowRunParams{
 			WorkflowRunID: workflowRunID, ScanID: scanID, CreatedAt: createdAt,
@@ -147,12 +159,67 @@ func bindScanContextsTx(ctx context.Context, qtx *db.Queries, tx *sql.Tx, scanID
 			if StatusTerminal(api.CodeScanStatus(scan.Status)) {
 				if err := owedresults.OpenTx(ctx, tx, sessionID, owedresults.Occurrence{
 					Kind: owedresults.KindScan, SourceID: scanID,
-				}, at); err != nil {
+				}, time.Now().UTC()); err != nil {
 					return false, err
 				}
 			}
+			if err := joinScanTaskTx(ctx, tx, scanID, sessionID); err != nil {
+				return false, err
+			}
 		}
 		changed = changed || rows > 0
+	}
+	return changed, nil
+}
+
+func attachTransferredScanAudienceTx(ctx context.Context, qtx *db.Queries, tx *sql.Tx, scanID string) error {
+	sessions, err := qtx.ListScanSessionIDs(ctx, scanID)
+	if err != nil {
+		return err
+	}
+	for _, sid := range sessions {
+		if err := joinScanTaskTx(ctx, tx, scanID, sid); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// joinScanTaskTx records where the scan starts for a session bound to it late,
+// then attaches the completion another session's binding already recorded, so
+// the completion falls inside the task's bounds.
+func joinScanTaskTx(ctx context.Context, tx *sql.Tx, scanID, sessionID string) error {
+	if err := questionledgers.RecordTaskStartedTx(ctx, tx, "scan", scanID); err != nil {
+		return err
+	}
+	_, err := questionledgers.AttachScanAudienceTx(ctx, tx, scanID, sessionID)
+	return err
+}
+
+func bindFullPassRequestersTx(ctx context.Context, qtx *db.Queries, tx *sql.Tx, passID, scanID string, at time.Time) (bool, error) {
+	sessions, err := qtx.ListFullPassSessions(ctx, passID)
+	if err != nil {
+		return false, err
+	}
+	workflowRuns, err := qtx.ListFullPassWorkflowRuns(ctx, passID)
+	if err != nil {
+		return false, err
+	}
+	createdAt := timelayout.Format(at)
+	changed := false
+	for _, sessionID := range sessions {
+		bound, err := bindScanRecipientsTx(ctx, qtx, tx, scanID, "", sessionID, createdAt)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || bound
+	}
+	for _, workflowRunID := range workflowRuns {
+		bound, err := bindScanRecipientsTx(ctx, qtx, tx, scanID, workflowRunID, "", createdAt)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || bound
 	}
 	return changed, nil
 }

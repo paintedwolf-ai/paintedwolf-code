@@ -64,26 +64,14 @@ func (f *frame) pipeline(ctx context.Context, s commandsurface.Statement, c comm
 			a.finish()
 		}
 	}()
-	pipes := make([]*BytePipe, len(stages)-1)
-	defer func() {
-		for _, pipe := range pipes {
-			if pipe != nil {
-				_ = pipe.CloseConsumer()
-				pipe.ReleaseMappings()
-			}
-		}
-	}()
-	for i := range pipes {
-		budget, err := NewByteBudget("stream_throughput_bytes", f.e.limits["stream_throughput_bytes"])
-		if err == nil {
-			pipes[i], err = NewBytePipe(pctx, budget, f.e.ports.Memory)
-		}
-		if err != nil {
-			return err
-		}
+	pipes, err := openPipelineLinks(pctx, stages, f.e.limits["stream_throughput_bytes"], f.e.ports.Memory)
+	if err != nil {
+		return err
 	}
+	defer pipes.close()
 	stderr := &syncWriter{w: f.io.streams.Error}
 	frames := make([]*frame, len(stages))
+	latches := make([]*OutcomeLatch, len(stages))
 	stageInputs := make([]*sharedInput, len(stages))
 	defer func() {
 		for _, in := range stageInputs {
@@ -99,7 +87,8 @@ func (f *frame) pipeline(ctx context.Context, s commandsurface.Statement, c comm
 		}
 	}()
 	for i := range stages {
-		g, release, err := f.isolate(pctx, nil)
+		latches[i] = &OutcomeLatch{stage: true}
+		g, release, err := f.isolate(pctx, latches[i])
 		if err != nil {
 			return f.stateRefusal(pctx, s.SyntaxLocation, err)
 		}
@@ -143,6 +132,7 @@ func (f *frame) pipeline(ctx context.Context, s commandsurface.Statement, c comm
 		}(i)
 	}
 	wg.Wait()
+	f.state.latch.settleStages(latches)
 	return f.settlePipeline(ctx, run, pipes, results)
 }
 
@@ -275,6 +265,49 @@ func (g *frame) stage(ctx context.Context, s commandsurface.Statement) stageResu
 		out.result = stop.Result
 	}
 	return out
+}
+
+// A link owns the mappings it acquires, including during partial setup.
+type pipelineLinks []*BytePipe
+
+func openPipelineLinks(ctx context.Context, stages []commandsurface.Statement, limit int64, memory *toolcontract.ProgramMemory) (pipelineLinks, error) {
+	links := make(pipelineLinks, 0, len(stages)-1)
+	for i := 1; i < len(stages); i++ {
+		budget, err := NewByteBudget("stream_throughput_bytes", limit)
+		if err != nil {
+			links.close()
+			return nil, err
+		}
+		pipe, err := NewBytePipe(ctx, budget, memory)
+		if err != nil {
+			links.close()
+			return nil, err
+		}
+		if isPrivateNegotiableLink(stages[i-1], stages[i]) {
+			pipe.EnableStageNegotiation()
+		}
+		links = append(links, pipe)
+	}
+	return links, nil
+}
+
+func (links pipelineLinks) close() {
+	for _, pipe := range links {
+		_ = pipe.CloseConsumer()
+		pipe.ReleaseMappings()
+	}
+}
+
+func isPrivateNegotiableLink(left, right commandsurface.Statement) bool {
+	if left.Negated || left.Background || len(left.Redirects) > 0 {
+		return false
+	}
+	if right.Negated || right.Background || len(right.Redirects) > 0 {
+		return false
+	}
+	_, leftSimple := left.Command.(commandsurface.SimpleCommand)
+	_, rightSimple := right.Command.(commandsurface.SimpleCommand)
+	return leftSimple && rightSimple
 }
 
 func (r stageResult) incomplete() error {

@@ -29,7 +29,7 @@ type owedJobs struct {
 
 func (j *owedJobs) install(f *queuedWaitFixture) {
 	j.accounted = map[string]bool{}
-	f.deps.WorkerName = func(_ context.Context, jobID string) string { return "worker-" + jobID }
+	f.deps.WorkerName = func(_ context.Context, jobID string) (string, error) { return "worker-" + jobID, nil }
 	f.deps.ParentWorkerReading = busyParentReading
 	f.deps.JobOwed = func(context.Context, string, string) (bool, error) { return true, nil }
 	f.deps.OwedResults = func(context.Context, string) ([]OwedResult, error) {

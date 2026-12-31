@@ -28,7 +28,7 @@ import (
 func (f *engineFixture) claimMaterializedWorker() *api.WorkerTask {
 	f.t.Helper()
 	ctx := f.t.Context()
-	f.bindWorkspace(adapter.NewSelector("", nil, nil, adapter.NewEagerCopyAdapter()))
+	f.bindWorkspace(materializedSelector())
 	_, err := f.engine.Queue.Enqueue(ctx, api.WorkerTask{
 		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: f.project, WorkspaceRootID: fixtureRootID,
 		Scope:     &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"."}},
@@ -317,7 +317,7 @@ func TestAnExpiredCallerDoesNotRetainTheWholeTree(t *testing.T) {
 	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "unpromoted edit\n")
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	err := f.engine.Workspace.RetainCanceledWork(ctx, task.WorkspaceRoot, task.WorkspaceBaselinePath, projectroot.RootRef{ID: task.WorkspaceRootID, Path: task.WorkspacePath})
+	err := f.engine.Workspace.RetainCanceledWork(ctx, task.ID, task.WorkspaceRoot, task.WorkspaceBaselinePath, projectroot.RootRef{ID: task.WorkspaceRootID, Path: task.WorkspacePath})
 	assertRetentionBlocked(t, f, task, err)
 }
 
@@ -421,11 +421,27 @@ func TestRetentionRetriesAcrossARestartWithoutDuplicating(t *testing.T) {
 	f := newEngineFixture(t)
 	task := f.claimMaterializedWorker()
 	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "unpromoted edit\n")
-	testutil.FailErr(t, "retain", f.engine.Workspace.RetainCanceledWork(t.Context(), task.WorkspaceRoot, task.WorkspaceBaselinePath, projectroot.RootRef{ID: task.WorkspaceRootID, Path: task.WorkspacePath}))
+	testutil.FailErr(t, "retain", f.engine.Workspace.RetainCanceledWork(t.Context(), task.ID, task.WorkspaceRoot, task.WorkspaceBaselinePath, projectroot.RootRef{ID: task.WorkspaceRootID, Path: task.WorkspacePath}))
 
 	engine := f.boot()
 	testutil.FailErr(t, "cancel on the next engine", engine.Queue.Cancel(t.Context(), task.ID, nil))
 	if got := retainedFile(t, onlyRecord(t, engine, task.ID), "app.txt"); got != "unpromoted edit\n" {
 		t.Fatalf("retained %q", got)
 	}
+}
+
+func materializedSelector() *adapter.Selector {
+	return adapter.NewSelector("", nil, nil, adapter.NewEagerCopyAdapter())
+}
+
+func blockPublication(t *testing.T, root string) {
+	t.Helper()
+	writeTreeFile(t, root, "unreadable.txt", "no read bit\n")
+	testutil.FailErr(t, "remove read bit", os.Chmod(filepath.Join(root, "unreadable.txt"), 0))
+}
+
+func (f *engineFixture) reconcile() {
+	f.t.Helper()
+	_, err := f.engine.ReconcileWorkerSandboxes(f.t.Context(), []string{f.project})
+	testutil.FailErr(f.t, "reconcile worker folders", err)
 }

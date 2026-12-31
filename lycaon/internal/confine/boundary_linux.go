@@ -714,8 +714,7 @@ func namedFilesBelow(root string, names ...string) []string {
 // basename folds to any of names, tracking actual OS directory reads and
 // reporting Complete=false if any directory cannot be read or budget is exhausted.
 func namedFilesBelowInventory(root string, budget int, names ...string) PolicyFileInventory {
-	root = strings.TrimSpace(root)
-	if root == "" || len(names) == 0 {
+	if strings.TrimSpace(root) == "" || len(names) == 0 {
 		return PolicyFileInventory{Complete: true}
 	}
 	if budget <= 0 {

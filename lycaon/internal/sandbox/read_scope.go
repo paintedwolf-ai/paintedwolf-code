@@ -63,7 +63,7 @@ func (b *Boundary) CompileReadScope(ctx context.Context, projectDir, profileID s
 	}
 	scope, ok := b.resolveReadScope(ctx, profileID)
 	if !ok {
-		return CompiledReadScope{}, fmt.Errorf("unknown tool profile %q", profileID)
+		return CompiledReadScope{}, &UnknownProfileError{Profile: profileID}
 	}
 	filter := func(relSlash string, isDir bool) bool {
 		if strings.ContainsRune(relSlash, 0) {
@@ -100,7 +100,7 @@ func (s resolvedScope) readKey(profileID string, cfg Config) string {
 }
 
 func inventoryPathWithinRoot(root, relSlash string) bool {
-	clean := filepath.Clean(filepath.FromSlash(strings.TrimSpace(relSlash)))
+	clean := filepath.Clean(filepath.FromSlash(relSlash))
 	if filepath.IsAbs(clean) {
 		return false
 	}
@@ -111,12 +111,12 @@ func inventoryPathWithinRoot(root, relSlash string) bool {
 }
 
 func directoryMayContainReadMatch(patterns []string, relSlash string) bool {
-	dir := strings.Trim(strings.TrimSpace(strings.ReplaceAll(relSlash, "\\", "/")), "/")
+	dir := strings.Trim(strings.ReplaceAll(relSlash, "\\", "/"), "/")
 	if dir == "." {
 		dir = ""
 	}
 	for _, pattern := range patterns {
-		pattern = strings.Trim(strings.TrimSpace(strings.ReplaceAll(pattern, "\\", "/")), "/")
+		pattern = strings.Trim(strings.ReplaceAll(pattern, "\\", "/"), "/")
 		wildcard := strings.IndexAny(pattern, "*?[")
 		if wildcard < 0 {
 			if dir == "" || strings.HasPrefix(pattern, dir+"/") {

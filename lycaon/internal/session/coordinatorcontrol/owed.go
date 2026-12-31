@@ -101,9 +101,9 @@ func (o *Owed) questionStands(ctx context.Context, sessionID string, row owedres
 	if _, err := o.task(ctx, row.SourceID); err != nil {
 		return result, err
 	}
-	env, err := o.Results.EnvelopeForTerminal(ctx, sessionID, row.SourceID)
+	env := o.Results.EnvelopeForTerminal(ctx, sessionID, row.SourceID)
 	result.EndsWait, result.StartsTurn, result.Env = true, true, env
-	return result, err
+	return result, nil
 }
 
 // workerStands reads what a finished result does from its standing. A job that
@@ -163,7 +163,10 @@ func (o *Owed) presentWorker(ctx context.Context, sessionID string, entry guidan
 		return guidancedelivery.OwedNotice{}, err
 	}
 	leg := workerLeg(task)
-	finished := seen.Notice
+	var finished map[string]any
+	if seen.Notice != nil {
+		finished = seen.Notice.Vars()
+	}
 	if finished == nil && leg {
 		finished = legWithoutRound(task)
 	}
@@ -186,9 +189,7 @@ func (o *Owed) presentWorker(ctx context.Context, sessionID string, entry guidan
 		notice.Envelope = anchor.Envelope{Subject: strings.TrimSpace(task.LegID), CompletedAt: task.CompletedAt}
 		return notice, nil
 	}
-	if notice.Envelope, err = o.Results.EnvelopeForTerminal(ctx, sessionID, entry.SourceID); err != nil {
-		return guidancedelivery.OwedNotice{}, err
-	}
+	notice.Envelope = o.Results.EnvelopeForTerminal(ctx, sessionID, entry.SourceID)
 	notice.Envelope.WorkerAttempt = int(entry.Attempt)
 	notice.WorkerJob, notice.DecisionPending = entry.SourceID, seen.Facts.DecisionPending
 	notice.Worker = &kick.WorkerObservation{Attempt: seen.Attempt, Decision: seen.Decision}
@@ -306,8 +307,7 @@ func workerActionGroup(seen workeroutcomes.CompletionObservation) string {
 	if seen.Notice == nil {
 		return "overlay:"
 	}
-	handle, _ := seen.Notice["result_handle"].(string)
-	return "overlay:" + handle
+	return "overlay:" + seen.Notice.ResultHandle
 }
 
 // legWithoutRound describes the leg of a job that runs no worker round.

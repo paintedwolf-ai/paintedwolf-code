@@ -1,7 +1,6 @@
 package scanning
 
 import (
-	"context"
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -16,16 +15,11 @@ func (r *Runtime) RegisterTools(
 	rejections *guidance.StaticRejectFormatter,
 	settingsSvc *settings.Service,
 	accounting scantoolapi.InventoryAccounting,
-	resolveScope func(context.Context, tools.ToolContext) (scantoolapi.CallerScope, error),
+	views scantoolapi.ResultViews,
 ) error {
 	var scannerSettings *settings.SecurityScannersStore
 	if settingsSvc != nil {
 		scannerSettings = settingsSvc.SecurityScanners
-	}
-	views := scantoolapi.ResultViews{
-		Reads:        r.Store.Reads,
-		FullPasses:   r.Store.FullPasses,
-		ResolveScope: resolveScope,
 	}
 	if err := scantoolapi.RegisterScanTools(reg, r.Coordinator, views, r.Registry, r.Cadence, rejections, scannerSettings, accounting); err != nil {
 		return fmt.Errorf("scan tools: %w", err)

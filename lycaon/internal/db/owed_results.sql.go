@@ -71,7 +71,7 @@ SELECT owed.kind, owed.source_id, owed.attempt, owed.opened_at,
        CAST(COALESCE(this_round.worker_id, '') AS TEXT) AS worker_id,
        CAST(COALESCE(this_round.ordinal, 0) AS INTEGER) AS round_ordinal,
        CAST(EXISTS (
-           SELECT 1 FROM worker_outcome_deliveries delivery WHERE delivery.worker_job_id = owed.source_id
+           SELECT 1 FROM worker_current_outcomes delivery WHERE delivery.worker_job_id = owed.source_id AND delivery.delivered_at IS NOT NULL
        ) AS INTEGER) AS outcome_handled
 FROM owed_results owed
 LEFT JOIN worker_rounds this_round

@@ -103,8 +103,7 @@ func appendMessagesTx(ctx context.Context, s *sqlCore, tx *sql.Tx, id string, ms
 	for i := range msgs {
 		msg := &msgs[i]
 		*msg = api.NormalizeMessageProvenance(*msg)
-		stamped, err := applyCheckpointDecisionStampTx(ctx, tx, id, msg)
-		if err != nil {
+		if err := takeCallDecisionsTx(ctx, tx, id, msg); err != nil {
 			return err
 		}
 		if err := requireWorkflowRunStamp(*msg); err != nil {
@@ -176,11 +175,6 @@ func appendMessagesTx(ctx context.Context, s *sqlCore, tx *sql.Tx, id string, ms
 		if err := qtx.DeletePromptAttachmentAdmissions(ctx, msg.ID); err != nil {
 			return err
 		}
-		if stamped {
-			if err := deleteCheckpointDecisionStampTx(ctx, tx, id, *msg); err != nil {
-				return err
-			}
-		}
 		if err := search.SyncMessageWriteThrough(ctx, tx, projectID, id, *msg); err != nil {
 			return err
 		}
@@ -249,7 +243,6 @@ func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID stri
 	if err != nil {
 		return api.Message{}, err
 	}
-	msg = screenMessageForStore(messageScreenContext(ctx, projectID, sessionID), msg)
 	// Creation metadata is immutable.
 	existing, err := qtx.GetMessageOrdAndTS(ctx, db.GetMessageOrdAndTSParams{
 		SessionID: sessionID,
@@ -270,7 +263,10 @@ func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID stri
 	if preserved, parseErr := db.ParseTime(existing.Ts); parseErr == nil {
 		msg.CreatedAt = preserved
 	}
-	carryCheckpointDecision(&msg, db.StringFromNull(existing.ToolResultJson))
+	if err := carryCheckpointDecisions(&msg, db.StringFromNull(existing.ToolResultJson)); err != nil {
+		return api.Message{}, err
+	}
+	msg = screenMessageForStore(messageScreenContext(ctx, projectID, sessionID), msg)
 	encoded, err := encodeMessageJSONFields(msg)
 	if err != nil {
 		return api.Message{}, err

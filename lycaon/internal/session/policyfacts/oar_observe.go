@@ -178,9 +178,19 @@ func observeSandboxRefusals(gc *oar.GuardContext, refusals confine.SandboxRefusa
 		case confine.RecoverOutboundPort:
 			gc.Refusals.RefusedConnectPorts = appendUnique(gc.Refusals.RefusedConnectPorts, refusal.Port())
 		case confine.RecoverLocalListen:
-			gc.Refusals.RefusedListenPorts = appendUnique(gc.Refusals.RefusedListenPorts, refusal.Port())
+			if port := refusal.Port(); port == "0" {
+				gc.Refusals.RefusedListenAnyPort = true
+			} else {
+				gc.Refusals.RefusedListenPorts = appendUnique(gc.Refusals.RefusedListenPorts, port)
+			}
 		case confine.RecoverProcessControl:
 			gc.Refusals.RefusedSignals = append(gc.Refusals.RefusedSignals, refusal.Display())
+		case confine.RecoverNestedSandbox:
+			proc := refusal.Process
+			if proc == "" {
+				proc = "process"
+			}
+			gc.Refusals.RefusedNestedSandboxProcesses = appendUnique(gc.Refusals.RefusedNestedSandboxProcesses, proc)
 		case confine.RecoverHostExecution:
 			gc.Refusals.UnsandboxedRefusals = append(gc.Refusals.UnsandboxedRefusals, refusal.Display())
 		case confine.RecoverWriteRoot, confine.RecoverReadPath, confine.RecoverNone:
@@ -333,7 +343,7 @@ func (m *Service) ObserveMintedCredential(ctx context.Context, sess *api.Session
 	if len(values) == 0 {
 		return
 	}
-	m.rememberSecrets(sessiontree.RootID(ctx, m.sessionStore, sess.ID), values)
+	m.rememberSecrets(sessiontree.Root(sess), values)
 }
 
 // ObserveEditorConfigMismatch publishes a tool-stated mismatch and its details
@@ -371,6 +381,15 @@ func ObserveGrepStoppedFiles(gc *oar.GuardContext, raised guidance.ToolResultFac
 		return
 	}
 	gc.PutRejectData(policycode.GrepStoppedFiles.String(), raised.FeedbackFor(policycode.GrepStoppedFiles).Details)
+}
+
+// ObserveWorkerStartedInNewChat publishes the rounds an instructed worker's new
+// chat does not hold to post-tool policy.
+func ObserveWorkerStartedInNewChat(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
+	if gc == nil || !raised.HasCode(policycode.WorkerStartedInNewChat) {
+		return
+	}
+	gc.PutRejectData(policycode.WorkerStartedInNewChat.String(), raised.FeedbackFor(policycode.WorkerStartedInNewChat).Details)
 }
 
 // ObserveDatabaseLimitedFiles publishes the files a program's database

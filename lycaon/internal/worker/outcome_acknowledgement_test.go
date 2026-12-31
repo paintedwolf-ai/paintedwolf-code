@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -64,11 +65,11 @@ func TestCanceledOutcomeRetainsItsResultAcrossDeliveryRetry(t *testing.T) {
 			}
 			recorder := &cancellationOutcomeRecorder{}
 			poller := NewLocalWorkerPoller(queue, queue.reads, panicExecutor{}, DefaultWorkersConfig(), recorder)
-			if err := poller.deliverOutcome(t.Context(), *task); !errors.Is(err, queue.ackError) {
+			if err := poller.Outcomes.deliver(t.Context(), *task); !errors.Is(err, queue.ackError) {
 				t.Fatalf("delivery error=%v", err)
 			}
 			queue.ackError = nil
-			testutil.FailErr(t, "retry canceled outcome", poller.deliverOutcome(t.Context(), *task))
+			testutil.FailErr(t, "retry canceled outcome", poller.Outcomes.deliver(t.Context(), *task))
 			if recorder.failures != 0 || len(recorder.results) != 2 {
 				t.Fatalf("results=%d failures=%d", len(recorder.results), recorder.failures)
 			}
@@ -86,11 +87,11 @@ type acknowledgementQueue struct {
 	ackError error
 }
 
-func (q *acknowledgementQueue) MarkOutcomeDelivered(ctx context.Context, id string) error {
+func (q *acknowledgementQueue) MarkOutcomeDeliveredFor(ctx context.Context, id string, kind OutcomeKind, outcomeID string) (bool, error) {
 	if q.ackError != nil {
-		return q.ackError
+		return false, q.ackError
 	}
-	return q.SQLQueue.MarkOutcomeDelivered(ctx, id)
+	return q.SQLQueue.MarkOutcomeDeliveredFor(ctx, id, kind, outcomeID)
 }
 
 type acknowledgementRecorder struct {
@@ -129,14 +130,14 @@ func TestParentReleaseFollowsCommittedOutcomeAcknowledgement(t *testing.T) {
 	}
 	recorder := &acknowledgementRecorder{tasks: queue.reads}
 	poller := NewLocalWorkerPoller(queue, queue.reads, panicExecutor{}, DefaultWorkersConfig(), recorder)
-	if err := poller.deliverOutcome(t.Context(), *task); !errors.Is(err, queue.ackError) {
+	if err := poller.Outcomes.deliver(t.Context(), *task); !errors.Is(err, queue.ackError) {
 		t.Fatalf("delivery error = %v, want acknowledgement failure", err)
 	}
 	if recorder.released != 0 {
 		t.Fatal("parent released before acknowledgement committed")
 	}
 	queue.ackError = nil
-	testutil.FailErr(t, "retry acknowledgement", poller.deliverOutcome(t.Context(), *task))
+	testutil.FailErr(t, "retry acknowledgement", poller.Outcomes.deliver(t.Context(), *task))
 	testutil.FailErr(t, "read outcomes at release", recorder.readError)
 	if recorder.released != 1 || recorder.pending != 0 {
 		t.Fatalf("parent release: calls=%d pending outcomes=%d", recorder.released, recorder.pending)
@@ -154,8 +155,15 @@ func TestHeldJobIsReportedOnlyWhileItWaitsForADecision(t *testing.T) {
 			ID: "job", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "parent", AgentType: "implementer", Prompt: "work", Brief: "work",
 			ExecutionTarget: api.ExecutionTargetLocal, Status: api.WorkerStatusHeld, HoldReason: string(reason), Result: &api.WorkerResult{Status: string(api.WorkerSummaryStatusNeedsDecision)},
 		}
+		testdbseed.InsertSession(t, queue.store.db, "child", testdbseed.DefaultProjectID)
+		task.ChildSessionID = "child"
 		testutil.FailErr(t, "insert held job", queue.store.InsertTask(t.Context(), task))
-		testutil.FailErr(t, "deliver", poller.deliverOutcome(t.Context(), task))
+		if reason == workerstate.HeldForDecision {
+			testutil.FailErr(t, "ask", queue.store.queries.UpsertWorkerDecision(t.Context(), db.UpsertWorkerDecisionParams{
+				ChildSessionID: "child", JobID: task.ID, DecisionJson: `{"question":"Continue?"}`, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), ID: "question",
+			}))
+		}
+		testutil.FailErr(t, "deliver", poller.Outcomes.deliver(t.Context(), task))
 		if len(recorder.results) != want {
 			t.Errorf("held for %s: reported %d times, want %d", reason, len(recorder.results), want)
 		}
@@ -210,13 +218,17 @@ func TestPendingCompletionDeliversOnceUnderTheDeclaredRule(t *testing.T) {
 	for name, stored := range storedCompletionShapes() {
 		t.Run(name, func(t *testing.T) {
 			queue := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
+			now := time.Now().UTC().Format(time.RFC3339Nano)
 			_, err := queue.store.db.ExecContext(t.Context(), `INSERT INTO worker_jobs(id, project_id, parent_session_id, agent_type, status, prompt, brief, result_json, created_at, completed_at) VALUES ('job', ?, 'parent', 'implementer', 'complete', 'work', 'work', ?, ?, ?)`,
-				testdbseed.DefaultProjectID, stored, time.Now().UTC().Format(time.RFC3339Nano), time.Now().UTC().Format(time.RFC3339Nano))
+				testdbseed.DefaultProjectID, stored, now, now)
 			testutil.FailErr(t, "insert settled job", err)
+			_, err = queue.store.db.ExecContext(t.Context(), `INSERT INTO worker_results(id, worker_job_id, status, result_json, created_at) VALUES ('res-job', 'job', 'complete', ?, ?)`,
+				stored, now)
+			testutil.FailErr(t, "insert worker result", err)
 			recorder := &cancellationOutcomeRecorder{}
 			poller := NewLocalWorkerPoller(queue, queue.reads, panicExecutor{}, DefaultWorkersConfig(), recorder)
 			for range 2 {
-				testutil.FailErr(t, "deliver pending outcomes", poller.deliverPendingOutcomes(t.Context()))
+				testutil.FailErr(t, "deliver pending outcomes", poller.Outcomes.DeliverPending(t.Context()))
 			}
 			if len(recorder.results) != 1 {
 				t.Fatalf("delivered %d times, want once", len(recorder.results))
@@ -243,20 +255,16 @@ func TestPendingCompletionDeliversOnceUnderTheDeclaredRule(t *testing.T) {
 }
 
 type flakyTaskReadStore struct {
-	queue     *SQLQueue
+	*TaskReads
 	failReads atomic.Int32
 	readErr   error
-}
-
-func (s *flakyTaskReadStore) Get(jobID string) (*api.WorkerTask, bool) {
-	return s.queue.reads.Get(jobID)
 }
 
 func (s *flakyTaskReadStore) ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error) {
 	if s.failReads.Add(-1) >= 0 {
 		return nil, false, s.readErr
 	}
-	return s.queue.reads.ReadTask(ctx, jobID)
+	return s.TaskReads.ReadTask(ctx, jobID)
 }
 
 type recordingSummaryProjection struct {
@@ -285,8 +293,8 @@ type outcomeDeliveryProbe struct {
 	terminal atomic.Int32
 }
 
-func (p *outcomeDeliveryProbe) ReadTask(ctx context.Context, jobID string) (workeroutcomes.SummaryInput, bool, error) {
-	return p.results.ReadTask(ctx, jobID)
+func (p *outcomeDeliveryProbe) TaskByID(ctx context.Context, jobID string) (workeroutcomes.SummaryInput, bool, error) {
+	return p.results.TaskByID(ctx, jobID)
 }
 
 func (p *outcomeDeliveryProbe) ProjectResult(ctx context.Context, in workeroutcomes.SummaryInput, result api.WorkerResult) (string, error) {
@@ -306,7 +314,8 @@ func (p *outcomeDeliveryProbe) Terminal(context.Context, string, string) {
 	p.terminal.Add(1)
 }
 
-func (p *outcomeDeliveryProbe) NudgeLegFinished(context.Context, string, time.Time, string) {}
+func (p *outcomeDeliveryProbe) NudgeLegFinished(context.Context, string, time.Time, string, int, string, bool) {
+}
 
 func (p *outcomeDeliveryProbe) ShouldNudge(context.Context, string, string, string) bool {
 	return true
@@ -385,7 +394,7 @@ func TestDeliverOutcomeRetriesTransientTaskReadErrorOnce(t *testing.T) {
 			task := seedTerminalWorkerTask(t, q, status)
 
 			readErr := errors.New("transient sqlite busy")
-			flaky := &flakyTaskReadStore{queue: q, readErr: readErr}
+			flaky := &flakyTaskReadStore{TaskReads: q.reads, readErr: readErr}
 			flaky.failReads.Store(1)
 
 			summaries := &recordingSummaryProjection{}
@@ -403,10 +412,10 @@ func TestDeliverOutcomeRetriesTransientTaskReadErrorOnce(t *testing.T) {
 				State:   probe,
 				Closure: probe,
 			}
-			poller := &LocalWorkerPoller{Queue: q, Tasks: q.reads, Outcomes: bridge}
+			delivery := NewOutcomeDelivery(q, q.reads, bridge)
 
 			// First attempt fails on task read: no card, no proof, no wake, outcome stays pending.
-			err := poller.deliverOutcome(ctx, task)
+			err := delivery.deliver(ctx, task)
 			if !errors.Is(err, readErr) {
 				t.Fatalf("first deliverOutcome err = %v, want %v", err, readErr)
 			}
@@ -421,7 +430,7 @@ func TestDeliverOutcomeRetriesTransientTaskReadErrorOnce(t *testing.T) {
 			}
 
 			// Second attempt succeeds: one card, one proof, expected wake count, and outcome acknowledged.
-			if err := poller.deliverOutcome(ctx, task); err != nil {
+			if err := delivery.deliver(ctx, task); err != nil {
 				t.Fatalf("second deliverOutcome err = %v", err)
 			}
 			wantWakes := int32(1)
@@ -491,5 +500,82 @@ func TestDeliverOutcomeAbsentJobPreservesExistingBehavior(t *testing.T) {
 					summaries.cards.Load(), probe.proofs.Load(), probe.wakes.Load())
 			}
 		})
+	}
+}
+
+type holdingDecisionRecorder struct {
+	onComplete   func(ctx context.Context, jobID string, result api.WorkerResult) error
+	deliveredCnt atomic.Int32
+}
+
+func (r *holdingDecisionRecorder) OnWorkerComplete(ctx context.Context, jobID string, result api.WorkerResult) error {
+	if r.onComplete != nil {
+		return r.onComplete(ctx, jobID, result)
+	}
+	return nil
+}
+
+func (r *holdingDecisionRecorder) OnWorkerFailed(context.Context, string, error) error { return nil }
+
+func (r *holdingDecisionRecorder) OnOutcomeDelivered(context.Context, api.WorkerTask) {
+	r.deliveredCnt.Add(1)
+}
+
+// TestN445DecisionReplacementClearsReceiptAndSkipsStaleAck verifies that
+// replacing a decision (even with identical words) gives it a fresh ID and
+// undelivered receipt, and that a stale in-flight delivery finishing after
+// replacement is a no-op that does not call OnOutcomeDelivered or ack the new
+// decision.
+func TestN445DecisionReplacementClearsReceiptAndSkipsStaleAck(t *testing.T) {
+	ctx := t.Context()
+	queue := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent-n445")
+	testdbseed.InsertSession(t, queue.store.db, "child-n445", testdbseed.DefaultProjectID)
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	_, err := queue.store.db.ExecContext(ctx, `INSERT INTO worker_jobs(id, project_id, parent_session_id, child_session_id, agent_type, status, hold_reason, prompt, brief, result_json, created_at)
+		VALUES ('job-n445', ?, 'parent-n445', 'child-n445', 'implementer', 'held', 'decision', 'work', 'work', '{"status":"needs_decision"}', ?)`,
+		testdbseed.DefaultProjectID, now)
+	testutil.FailErr(t, "insert decision-held job", err)
+
+	q := db.New(queue.store.db)
+	const sameWords = `{"question":"Proceed with option A?","options":["yes","no"]}`
+	testutil.FailErr(t, "upsert first decision", q.UpsertWorkerDecision(ctx, db.UpsertWorkerDecisionParams{
+		ChildSessionID: "child-n445", JobID: "job-n445", DecisionJson: sameWords, CreatedAt: now, ID: "dec-1",
+	}))
+
+	replaced := false
+	rec := &holdingDecisionRecorder{
+		onComplete: func(ctx context.Context, _ string, _ api.WorkerResult) error {
+			if !replaced {
+				replaced = true
+				// Simulate answering and asking a second question with identical words
+				// before the first delivery acknowledges.
+				testutil.FailErr(t, "upsert second identical decision", q.UpsertWorkerDecision(ctx, db.UpsertWorkerDecisionParams{
+					ChildSessionID: "child-n445", JobID: "job-n445", DecisionJson: sameWords, CreatedAt: now, ID: "dec-2",
+				}))
+			}
+			return nil
+		},
+	}
+
+	delivery := NewOutcomeDelivery(queue, queue.reads, rec)
+	testutil.FailErr(t, "first deliver (stale ack)", delivery.DeliverPending(ctx))
+	if rec.deliveredCnt.Load() != 0 {
+		t.Fatalf("stale ack called OnOutcomeDelivered %d times, want 0", rec.deliveredCnt.Load())
+	}
+
+	// Second question must still be pending and deliver cleanly on the next pass.
+	pending, err := queue.reads.ListPendingOutcomes(ctx)
+	testutil.FailErr(t, "list pending after replacement", err)
+	if len(pending) != 1 || pending[0].ID != "job-n445" {
+		t.Fatalf("pending after replacement = %+v, want [job-n445]", pending)
+	}
+	testutil.FailErr(t, "second deliver (fresh decision)", delivery.DeliverPending(ctx))
+	if rec.deliveredCnt.Load() != 1 {
+		t.Fatalf("fresh decision OnOutcomeDelivered = %d, want 1", rec.deliveredCnt.Load())
+	}
+	pending, err = queue.reads.ListPendingOutcomes(ctx)
+	testutil.FailErr(t, "list pending after fresh ack", err)
+	if len(pending) != 0 {
+		t.Fatalf("pending after fresh ack = %+v, want empty", pending)
 	}
 }

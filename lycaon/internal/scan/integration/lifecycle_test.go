@@ -117,14 +117,16 @@ func TestDerivedVisibilityFromCurrentRoots(t *testing.T) {
 	insertComplete(secondary, "scan-secondary")
 	insertComplete(other, "scan-other")
 
-	visible, err := coord.List(ctx, []string{primary, secondary}, 20)
+	visiblePage, err := coord.ListPage(ctx, []string{primary, secondary}, scan.PageQuery{Limit: 20})
 	testutil.FailErr(t, "List", err)
+	visible := visiblePage.Scans
 	if len(visible) != 2 {
 		t.Fatalf("visible scans = %d want 2", len(visible))
 	}
 
-	detached, err := coord.List(ctx, []string{primary}, 20)
+	detachedPage, err := coord.ListPage(ctx, []string{primary}, scan.PageQuery{Limit: 20})
 	testutil.FailErr(t, "List after detach", err)
+	detached := detachedPage.Scans
 	if len(detached) != 1 || detached[0].ID != "scan-primary" {
 		t.Fatalf("after detach got %+v want scan-primary only", detached)
 	}

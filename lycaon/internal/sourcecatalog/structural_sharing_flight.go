@@ -42,7 +42,7 @@ func (c *sharedStructureCoordinator) beginOrJoin(ctx context.Context, s *indexSt
 		c.inflight = make(map[string]*sharedStructureFlight)
 	}
 	if existing := c.inflight[key]; existing != nil {
-		if existing.epoch == repochange.CurrentEpoch(s.root.Path) && (repochange.DirWatched(s.root.Path, ".") || !existing.rootRead.Load()) {
+		if existing.epoch == repochange.CurrentEpoch(s.root.Path) && (s.root.sharesStructure() || !existing.rootRead.Load()) {
 			existing.refs.Add(1)
 			return existing, existing.policy, false
 		}

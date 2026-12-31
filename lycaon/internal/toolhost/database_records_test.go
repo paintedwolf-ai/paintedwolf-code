@@ -38,6 +38,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -173,7 +174,7 @@ func recordsFixture(t *testing.T, labels []string) (*programtest.Fixture, string
 		if len(sources) > 0 {
 			tc.Source.Roots = sources
 		}
-		tc.Source.RecordViewProcess = func(int) error { launches.Add(1); return nil }
+		tc.Source.RecordViewProcess = func(osprocess.Incarnation) error { launches.Add(1); return nil }
 	}
 	return f, private, frame, &launches
 }

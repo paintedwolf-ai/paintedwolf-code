@@ -49,7 +49,10 @@ func (m *Journal) Begin(ctx context.Context, sess *api.Session, in promptinput.I
 func durableTurnOrigin(sess *api.Session, in promptinput.Input) (store.TurnOrigin, error) {
 	if sess != nil && sess.IsWorkerChild() {
 		if in.IsHostTurn() {
-			return store.TurnOriginWorkerCloseout, nil
+			// The host opens a continuation round, but the turn is the worker's own work.
+			if origin, _ := in.HostSignal.Kind.HostTurnOrigin(); store.TurnOrigin(origin) != store.TurnOriginWorker {
+				return store.TurnOriginWorkerCloseout, nil
+			}
 		}
 		return store.TurnOriginWorker, nil
 	}
@@ -96,8 +99,13 @@ func (m *Journal) Finish(
 		failure = runErr.Error()
 		if source := lifecycle.CancellationSource(runErr); source != "" {
 			status = store.TurnStatusInterrupted
+			gateStopping := false
+			if m.gate != nil {
+				stopping, err := m.gate.InProgress(ctx, execution.Turn.SessionID)
+				gateStopping = err != nil || stopping
+			}
 			userStopped := source == api.TurnCancellationSourceUser ||
-				(m.gate != nil && m.gate.InProgress(ctx, execution.Turn.SessionID)) ||
+				gateStopping ||
 				(m.lifetime != nil && m.lifetime.UserStoppedTurn(execution.Turn.SessionID))
 			if lifecycle.IsHostContinuation(runErr) && !userStopped {
 				continuationHandoff = true

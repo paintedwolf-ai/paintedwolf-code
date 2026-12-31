@@ -149,7 +149,7 @@ func (m *Asks) ResolveUserSecret(
 		}
 		return nil, runstate.ErrNotFound
 	}
-	m.Cards.PersistCoordinatorAskAnswer(ctx, sessionID, answered)
+	m.Cards.answered.add(sessionID, answered)
 	m.Cards.StampFeedbackAnswer(ctx, sessionID, runID, phaseID, result.Reference, answerer.ID)
 	return m.Feedback.advanceAfterFeedback(ctx, stamped, phaseID, result.Reference)
 }

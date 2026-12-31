@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -82,7 +83,7 @@ func TestDatabaseListingAuthority(t *testing.T) {
 	f.Configure = func(tc *tools.ToolContext) {
 		tc.Host.Databases = frame
 		tc.Source.AskMode = true
-		tc.Source.RecordViewProcess = func(int) error { launches.Add(1); return nil }
+		tc.Source.RecordViewProcess = func(osprocess.Incarnation) error { launches.Add(1); return nil }
 	}
 	const direct = `ls "$db"`
 	const glob = `ls "$db"/*.db`
@@ -203,7 +204,7 @@ func TestDatabaseListingNamesake(t *testing.T) {
 	testutil.FailErr(t, "project marker", os.WriteFile(filepath.Join(f.Dir, "marker"), nil, 0600))
 	var launches atomic.Int32
 	f.Configure = func(tc *tools.ToolContext) {
-		tc.Source.RecordViewProcess = func(int) error { launches.Add(1); return nil }
+		tc.Source.RecordViewProcess = func(osprocess.Incarnation) error { launches.Add(1); return nil }
 		tc.Source.Roots[0].Variable = "db"
 		tc.Source.Roots[0].Label = "db"
 		tc.Host.Databases = frame
@@ -296,7 +297,7 @@ func TestDatabasePathReview(t *testing.T) {
 		f.Configure = func(tc *tools.ToolContext) {
 			tc.Host.Databases = frame
 			tc.Source.AskMode = ask
-			tc.Source.RecordViewProcess = func(int) error { launches.Add(1); return nil }
+			tc.Source.RecordViewProcess = func(osprocess.Incarnation) error { launches.Add(1); return nil }
 		}
 		// An explicit relative path addresses the ordinary project, even
 		// when a pattern is identical to a registered virtual operand.

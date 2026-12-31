@@ -21,6 +21,12 @@ import (
 
 type settledJob struct{ task *api.WorkerTask }
 
+func (j settledJob) Get(string) (*api.WorkerTask, bool) {
+	return j.task, j.task != nil
+}
+
+func (settledJob) ParentGeneration(context.Context, string) (int64, error) { return 0, nil }
+
 func (j settledJob) ReadTask(context.Context, string) (*api.WorkerTask, bool, error) {
 	return j.task, true, nil
 }

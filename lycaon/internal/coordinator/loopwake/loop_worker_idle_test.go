@@ -68,7 +68,9 @@ func TestWorkerOutcomeAcknowledgementDrainsDeferredPhaseWake(t *testing.T) {
 		}
 		return []string{"job-a"}
 	})
-	deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return api.WakeReasonNonActionable }
+	deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) (api.WakeReason, error) {
+		return api.WakeReasonNonActionable, nil
+	}
 	engine.SetDeps(deps)
 
 	engine.Nudges.Nudge(ctx, "s1", anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{})
@@ -96,7 +98,9 @@ func TestWorkerAcknowledgementRunsAnUnconsumedTerminalWake(t *testing.T) {
 	deps.GetSession = func(context.Context, string) (*api.Session, error) {
 		return &api.Session{ID: "s1", Status: api.SessionStatusIdle, WorkspacePath: workspace}, nil
 	}
-	deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return api.WakeReasonNonActionable }
+	deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) (api.WakeReason, error) {
+		return api.WakeReasonNonActionable, nil
+	}
 	deps.ParentWorkerReading = idleParentReading
 	var prompts atomic.Int32
 	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {

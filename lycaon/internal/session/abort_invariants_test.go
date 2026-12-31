@@ -690,7 +690,7 @@ func TestAStopEndsAWaitingHostTurnWithoutText(t *testing.T) {
 					testutil.FailErr(t, "recover the turn", err)
 					recovered, err := before.Submissions.RecoverPromptSubmissions(ctx)
 					testutil.FailErr(t, "recover the receipts", err)
-					if !slices.Equal(recovered, []string{in.SubmissionID}) {
+					if !slices.Equal(queuedIDs(recovered), []string{in.SubmissionID}) {
 						t.Fatalf("recovered %v, want the host turn", recovered)
 					}
 				}
@@ -717,4 +717,12 @@ func TestAStopEndsAWaitingHostTurnWithoutText(t *testing.T) {
 			})
 		}
 	}
+}
+
+func queuedIDs(ps []store.QueuedPrompt) []string {
+	out := make([]string, len(ps))
+	for i, p := range ps {
+		out[i] = p.ID
+	}
+	return out
 }

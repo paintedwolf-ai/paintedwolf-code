@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/internal/events"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
@@ -15,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -23,16 +21,19 @@ import (
 func TestSQLDecisionResolverRollsBackEveryWrite(t *testing.T) {
 	database := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertSession(t, database, "parent-1", testdbseed.DefaultProjectID)
-	testdbseed.InsertSession(t, database, "child-1", testdbseed.DefaultProjectID)
+	testdbseed.InsertChildSession(t, database, "child-1", "parent-1")
 	_, err := database.ExecContext(t.Context(), `
 		INSERT INTO worker_jobs(id, project_id, parent_session_id, child_session_id, agent_type, status, hold_reason, prompt, brief, created_at)
 		VALUES (?, ?, ?, ?, 'implementer', 'held', 'decision', 'fixture', 'fixture', ?)`,
 		"job-1", testdbseed.DefaultProjectID, "parent-1", "child-1", time.Now().UTC().Format(time.RFC3339Nano))
 	testutil.FailErr(t, "insert worker job", err)
+	testdbseed.InsertWorkerRound(t, database, "job-1")
 	decisions := sessiondecisions.NewSQL(database)
-	testutil.FailErr(t, "put decision", decisions.Put(t.Context(), api.WorkerDecisionRequest{
+	if _, putErr := decisions.Put(t.Context(), api.WorkerDecisionRequest{
 		ChildSessionID: "child-1", WorkerID: "job-1", Question: "Choose one", Options: []string{"A", "B"},
-	}))
+	}); putErr != nil {
+		testutil.FailErr(t, "put decision", putErr)
+	}
 	_, err = database.ExecContext(t.Context(), `
 		CREATE TRIGGER reject_decision_message BEFORE INSERT ON messages
 		BEGIN SELECT RAISE(ABORT, 'reject decision message'); END`)
@@ -68,7 +69,7 @@ func TestSQLDecisionResolverRollsBackEveryWrite(t *testing.T) {
 func TestSQLDecisionResolverRequeuesSameWorkerWithBranchContinuity(t *testing.T) {
 	database := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertSession(t, database, "parent-1", testdbseed.DefaultProjectID)
-	testdbseed.InsertSession(t, database, "child-1", testdbseed.DefaultProjectID)
+	testdbseed.InsertChildSession(t, database, "child-1", "parent-1")
 
 	queue := NewSQLServices(database, 1).Queue
 	store := queue.store
@@ -91,12 +92,15 @@ func TestSQLDecisionResolverRequeuesSameWorkerWithBranchContinuity(t *testing.T)
 		result_json = '{"summary":"needs a choice"}', completed_at = ? WHERE id = 'job-1'`,
 		time.Now().UTC().Format(time.RFC3339Nano))
 	testutil.FailErr(t, "seed durable worker progress", err)
+	testdbseed.InsertWorkerRound(t, database, "job-1")
 
 	decisions := sessiondecisions.NewSQL(database)
 	decision := api.WorkerDecisionRequest{
 		ChildSessionID: "child-1", WorkerID: "job-1", Question: "Choose one", Options: []string{"A", "B"},
 	}
-	testutil.FailErr(t, "put decision", decisions.Put(t.Context(), decision))
+	if _, putErr := decisions.Put(t.Context(), decision); putErr != nil {
+		testutil.FailErr(t, "put decision", putErr)
+	}
 	decision, ok, err := decisions.Get(t.Context(), "child-1")
 	testutil.FailErr(t, "reload normalized decision", err)
 	if !ok {
@@ -106,11 +110,7 @@ func TestSQLDecisionResolverRequeuesSameWorkerWithBranchContinuity(t *testing.T)
 	outbox := eventoutbox.New(database, nil)
 	messages.SetEventOutbox(outbox, &events.Publisher{})
 	queue.SetEventOutbox(outbox)
-	testutil.FailErr(t, "ack decision checkpoint", db.New(database).MarkWorkerOutcomeDelivered(
-		t.Context(), db.MarkWorkerOutcomeDeliveredParams{
-			WorkerJobID: "job-1", DeliveredAt: timelayout.Format(time.Now().UTC()),
-		},
-	))
+	testutil.FailErr(t, "ack decision checkpoint", queue.MarkOutcomeDelivered(t.Context(), "job-1"))
 
 	err = NewSQLDecisionResolver(messages, queue).Resolve(t.Context(), decision, api.Message{
 		Role: api.MessageRoleUser, Content: "Decision: A",
@@ -142,7 +142,7 @@ func TestSQLDecisionResolverRequeuesSameWorkerWithBranchContinuity(t *testing.T)
 	}
 	var delivered int
 	testutil.FailErr(t, "count stale checkpoint deliveries", database.QueryRowContext(
-		t.Context(), `SELECT COUNT(*) FROM worker_outcome_deliveries WHERE worker_job_id = 'job-1'`,
+		t.Context(), `SELECT COUNT(*) FROM worker_current_outcomes WHERE worker_job_id = 'job-1' AND delivered_at IS NOT NULL`,
 	).Scan(&delivered))
 	if delivered != 0 {
 		t.Fatalf("stale checkpoint deliveries = %d want 0", delivered)

@@ -13,9 +13,11 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/owedresults"
+	"github.com/lycaon/lycaon/internal/questionledgers"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/session/workerresults"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -56,7 +58,7 @@ func (s *RunStopService) CancelWorkersByRunID(ctx context.Context, runID, reason
 	releaseCtx, cancel := s.releaseContext(ctx)
 	defer cancel()
 	var errs []error
-	if err := requestWorkerCancellations(releaseCtx, s.Queue, tasks); err != nil {
+	if err := requestWorkerCancellations(releaseCtx, s.Queue, tasks, workerrecords.NewStop(workerrecords.StopByHost, reason)); err != nil {
 		errs = append(errs, err)
 	}
 	for _, task := range tasks {
@@ -146,28 +148,29 @@ func (s *RunStopService) cancelTask(ctx context.Context, task api.WorkerTask, re
 		return err
 	}
 	settleCtx := context.WithoutCancel(ctx)
-	current, ok, err := s.Tasks.ReadTask(settleCtx, jobID)
+	stoppable := jobstate.StoppableFromTask(&task)
+	current, ok, err := readTaskForStop(settleCtx, s.Tasks, jobID)
 	if err != nil {
 		return err
 	}
 	if ok {
-		task = *current
+		stoppable = current
 	}
-	if task.Status.IsTerminal() {
+	if stoppable.Status.IsTerminal() {
 		return nil
 	}
-	result := hostCancellationResult(settleCtx, task, s.reports())
-	if err := s.Queue.FinishCanceled(settleCtx, jobID, reason, &result); err != nil {
+	result := hostCancellationResultForStop(settleCtx, stoppable, reason, s.reports())
+	if err := s.Queue.FinishCanceled(settleCtx, jobID, &result); err != nil {
 		return err
 	}
-	sessionID := strings.TrimSpace(task.ParentSessionID)
+	report := *result.ChangeReport
+	sessionID := strings.TrimSpace(stoppable.ParentSessionID)
 	if s.Cancellations != nil && sessionID != "" {
 		return s.Cancellations.Append(settleCtx, sessionID, workeroutcomes.CancellationInput{
 			JobID:          jobID,
-			AgentType:      task.AgentType,
-			ChildSessionID: task.ChildSessionID,
-			Reason:         reason,
-			Report:         *result.ChangeReport,
+			AgentType:      stoppable.AgentType,
+			ChildSessionID: stoppable.ChildSessionID,
+			Report:         report,
 			Result:         result,
 		})
 	}
@@ -285,9 +288,6 @@ func (r *SQLDecisionResolver) resolve(ctx context.Context, expected api.WorkerDe
 			}
 			return nil, &DecisionStateError{JobID: jobID, Status: job.Status}
 		}
-		if err := queries.ClearWorkerOutcomeDelivery(ctx, jobID); err != nil {
-			return nil, err
-		}
 		if err := r.queue.store.jobs.EnqueueJobEventTx(ctx, tx, r.queue.store.outbox, jobID); err != nil {
 			return nil, err
 		}
@@ -295,6 +295,9 @@ func (r *SQLDecisionResolver) resolve(ctx context.Context, expected api.WorkerDe
 			return nil, err
 		}
 		if err := owedresults.WithdrawQuestionTx(ctx, tx, jobID); err != nil {
+			return nil, err
+		}
+		if err := questionledgers.RecordDecisionTransitionTx(ctx, tx, current.DecisionID, questionledgers.DecisionAnswered, time.Now().UTC()); err != nil {
 			return nil, err
 		}
 		return []api.Message{message}, nil
@@ -305,7 +308,6 @@ func (r *SQLDecisionResolver) resolve(ctx context.Context, expected api.WorkerDe
 	r.queue.store.notify()
 	r.queue.PublishEnqueued(ctx, jobID)
 	r.queue.NotifyRunnable()
-	r.queue.notifyHeldByPause(ctx, jobID)
 	if r.onResolved != nil {
 		r.onResolved(ctx, expected)
 	}

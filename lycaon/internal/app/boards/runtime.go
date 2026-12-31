@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/internal/webresearch"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workermessaging"
 )
 
 // ResourceTracker registers closers for lifecycle management.
@@ -26,6 +27,7 @@ type Runtime struct {
 	Snapshot       *board.SnapshotBuilder
 	Findings       *findings.SQLStore
 	WorkerRecords  *workerrecords.Store
+	WorkerMessages *workermessaging.Delivery
 	Progress       *progress.SQLStore
 	Visual         visual.Store
 	Calls          *call.SQLManager

@@ -14,11 +14,12 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// settleUnattemptedCalls records calls skipped after a cycle boundary.
+// settleUnattemptedCalls records calls skipped after a cycle boundary, or held
+// because the workflow of the session was unread.
 func (l *toolBatch) settleUnattemptedCalls(
 	ctx context.Context, sess *api.Session, sessionID, assistantID string,
 	history []api.Message, calls []api.ToolCall, turnTools []string,
-	lastToolTS *time.Time, st *promptLoopTurnState,
+	lastToolTS *time.Time, st *promptLoopTurnState, unread bool,
 ) ([]api.Message, []string, error) {
 	settled := make(map[string]bool)
 	for _, msg := range history {
@@ -30,7 +31,7 @@ func (l *toolBatch) settleUnattemptedCalls(
 		if settled[call.ID] {
 			continue
 		}
-		reject := l.Tools.toolReject(policycode.ToolBatchNotRun, map[string]any{"tool": call.Name})
+		reject := l.Tools.toolReject(policycode.ToolBatchNotRun, map[string]any{"tool": call.Name, "workflow_unread": unread})
 		msg := l.Tools.toolRejectMessage(call.Name, call.ID, assistantID, call.Args, reject)
 		var err error
 		history, err = l.persistClassifiedToolOutcome(ctx, sessionID, sess, history,
@@ -64,13 +65,12 @@ func attachRejectReceipt(out singleToolOutcome, receipt *api.InvocationReceipt) 
 	return out
 }
 
-func (l *toolBatch) settleToolResult(
+func (l *toolBatch) invocationSettlement(
 	ctx context.Context,
 	tc api.ToolCall,
 	toolCtx tools.ToolContext,
-	toolMsg api.Message,
 	run toolInvocation,
-) (toolInvocation, error) {
+) (toolInvocation, invocation.Settlement) {
 	status := api.InvocationStatusCompleted
 	evidenceKind := string(run.contract.Evidence())
 	if run.hostAnswered {
@@ -99,7 +99,6 @@ func (l *toolBatch) settleToolResult(
 			run.failure = statedOrOwnerFailure(run.facts, run.contract, run.captures)
 		}
 	}
-	ownerRef := invocationOwnerRef(run.captures.ownerRef, toolMsg.ToolResult)
 	run.sourceRevision, run.sourceRootDigest = invocation.SourceRevisionForRoot(tools.HostWriteRoot(toolCtx))
 	if tc.Name == toolcontract.ToolCompleteLeg {
 		run.sourceRevision, run.sourceRootDigest = sourceledger.SettledVerificationState(ctx, toolCtx.Source.Observations, tools.HostWriteRoot(toolCtx))
@@ -107,7 +106,28 @@ func (l *toolBatch) settleToolResult(
 	if source := run.captures.sourceRun; source != nil {
 		run.sourceRevision, run.sourceRootDigest = source.SourceRevision, source.SourceRootDigest
 	}
-	return l.Tools.settleInvocation(ctx, run, status, evidenceKind, toolMsg.ID, ownerRef)
+	return run, invocation.Settlement{
+		Status:           status,
+		Invoked:          run.invoked,
+		EvidenceKind:     evidenceKind,
+		Failure:          run.failure,
+		Isolation:        invocationIsolationOf(run),
+		SourceRevision:   run.sourceRevision,
+		SourceRootDigest: run.sourceRootDigest,
+		SourceVerdict:    sourceVerdictOf(run.captures.sourceRun),
+	}
+}
+
+func (l *toolBatch) settleToolResult(
+	ctx context.Context,
+	tc api.ToolCall,
+	toolCtx tools.ToolContext,
+	toolMsg api.Message,
+	run toolInvocation,
+) (toolInvocation, error) {
+	run, settled := l.invocationSettlement(ctx, tc, toolCtx, run)
+	ownerRef := invocationOwnerRef(run.captures.ownerRef, toolMsg.ToolResult)
+	return l.Tools.settleInvocation(ctx, run, settled.Status, settled.EvidenceKind, toolMsg.ID, ownerRef)
 }
 
 func (l *toolBatch) toolResultLimits(ctx context.Context, sess *api.Session) (int, int) {
@@ -226,16 +246,17 @@ func (l *toolBatch) settleRejectedToolCall(
 		_ = l.Nudges.recordDoomLoopAttempt(ctx, sessionID, assistantMessageID, tc.Name, tc.Args, failure, false)
 		// Recorded first so the escalation reads the current total.
 		if escalated := l.Nudges.escalateRepeatedCode(ctx, sessionID, tc.Name, run.asReject()); escalated != nil {
-			run.content += "\n\n" + escalated.Body
+			run.facts.HostNote += "\n\n" + escalated.Body
 			run.facts = run.facts.Merge(escalated.Facts)
 		}
 	}
 	if l.Projection.Deps.OnToolReject != nil {
-		l.Projection.Deps.OnToolReject(ctx, sessionID, tc.ID, rejectCode.String(), run.content, run.facts)
+		l.Projection.Deps.OnToolReject(ctx, sessionID, tc.ID, rejectCode.String(), run.content+run.facts.HostNote, run.facts)
 	}
 	out := singleToolOutcome{
 		toolName:          tc.Name,
 		toolMsg:           l.Tools.toolRejectMessage(tc.Name, tc.ID, assistantMessageID, tc.Args, run.asReject()),
+		presentation:      run.presentation(api.MessageOriginTool, tc.Name),
 		breakToolLoop:     advance,
 		planItemCompleted: run.captures.planItemCompleted,
 	}

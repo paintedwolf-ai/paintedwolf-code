@@ -5,26 +5,32 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/session/promptstate"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// SessionOutcomeBridge projects a settled job for its parent session. The
-// transaction that settled the job already recorded that the parent is owed
-// its result; the parent's turn follows the acknowledgement.
+// SessionOutcomeBridge wakes the session loop after a worker completes or fails.
 type SessionOutcomeBridge struct {
-	Workers               WorkerTerminalEvents
-	Results               WorkerResultProjection
-	Closure               ProgressClosureArm
-	Inner                 OutcomeProjection
-	OnJobSettled          func(ctx context.Context, childSessionID, jobID string) error
-	OnWorkerWatchTerminal func(ctx context.Context, parentSessionID, jobID, status, summary string)
+	Workers      WorkerTerminalEvents
+	Loop         WorkerLegWakes
+	Results      WorkerResultProjection
+	State        WorkerCycleWakeState
+	Closure      ProgressClosureArm
+	Inner        OutcomeProjection
+	OnJobSettled func(ctx context.Context, childSessionID, jobID string) error
+	// OnWorkerWatchTerminal reports whether a watch tells the parent. On an
+	// error that is open, and the outcome stays to be delivered.
+	OnWorkerWatchTerminal func(ctx context.Context, parentSessionID, jobID, status, summary string) (bool, error)
 }
 
-// OnWorkerComplete projects the result for its parent.
+// OnWorkerComplete projects the result before waking its parent.
 func (b *SessionOutcomeBridge) OnWorkerComplete(ctx context.Context, jobID string, result api.WorkerResult) error {
 	if b.Results == nil {
 		if b.Inner == nil {
@@ -64,18 +70,30 @@ func (b *SessionOutcomeBridge) OnWorkerComplete(ctx context.Context, jobID strin
 		}
 	}
 	task.Report = workercompletion.ReportFromWire(result.CompletionReport)
+	if task.NextRound == 0 && result.NextRound > 0 {
+		task.NextRound = result.NextRound
+	}
+	if task.NextRefused == "" && result.NextRefused != "" {
+		task.NextRefused = result.NextRefused
+	}
+	task.Provenance = result.Provenance
 	standing := task.Standing(status)
-	if b.OnWorkerWatchTerminal != nil && !standing.CarriesOn() {
-		b.OnWorkerWatchTerminal(ctx, parentID, jobID, status, result.Summary)
+	watchClaimed := false
+	if !standing.CarriesOn() {
+		if watchClaimed, err = b.watchesTell(ctx, parentID, jobID, status, result.Summary); err != nil {
+			return err
+		}
 	}
 	if !standing.StartsCoordinatorTurn() {
 		return errors.Join(errs...)
 	}
-	b.armClosure(ctx, parentID, jobID, status)
+	if !watchClaimed || strings.TrimSpace(task.LegID) != "" || strings.TrimSpace(task.DelegationID) != "" {
+		b.scheduleParentWake(ctx, task, jobID, status)
+	}
 	return errors.Join(errs...)
 }
 
-// OnWorkerFailed projects a failure for its parent.
+// OnWorkerFailed applies the same projection-before-wake ordering.
 func (b *SessionOutcomeBridge) OnWorkerFailed(ctx context.Context, jobID string, err error) error {
 	var errs []error
 	if b.Results == nil {
@@ -114,16 +132,32 @@ func (b *SessionOutcomeBridge) OnWorkerFailed(ctx context.Context, jobID string,
 			return fmt.Errorf("settle worker watches for %s: %w", jobID, settleErr)
 		}
 	}
+	// Explicit cancellation does not wake the coordinator.
 	if !errors.Is(err, context.Canceled) {
 		summary := ""
 		if err != nil {
 			summary = err.Error()
 		}
-		if b.OnWorkerWatchTerminal != nil {
-			b.OnWorkerWatchTerminal(ctx, parentID, jobID, string(api.WorkerSummaryStatusFailed), summary)
+		watchClaimed, watchErr := b.watchesTell(ctx, parentID, jobID, string(api.WorkerSummaryStatusFailed), summary)
+		if watchErr != nil {
+			return watchErr
+		}
+		if !watchClaimed || strings.TrimSpace(task.LegID) != "" || strings.TrimSpace(task.DelegationID) != "" {
+			b.scheduleParentWake(ctx, task, jobID, string(api.WorkerSummaryStatusFailed))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func (b *SessionOutcomeBridge) watchesTell(ctx context.Context, parentID, jobID, status, summary string) (bool, error) {
+	if b.OnWorkerWatchTerminal == nil {
+		return false, nil
+	}
+	told, err := b.OnWorkerWatchTerminal(ctx, parentID, jobID, status, summary)
+	if err != nil {
+		return false, fmt.Errorf("tell the watches on worker %s: %w", jobID, err)
+	}
+	return told, nil
 }
 
 // OnOutcomeDelivered releases parent deferrals after the queue acknowledgement is visible.
@@ -133,20 +167,59 @@ func (b *SessionOutcomeBridge) OnOutcomeDelivered(ctx context.Context, task api.
 	}
 }
 
-func (b *SessionOutcomeBridge) armClosure(ctx context.Context, parentID, jobID, status string) {
-	if b.Closure != nil && api.WorkerSummaryStatus(status).IsSucceeded() {
+func (b *SessionOutcomeBridge) scheduleParentWake(ctx context.Context, task workeroutcomes.SummaryInput, jobID, status string) {
+	parentID := strings.TrimSpace(task.ParentSessionID)
+	if parentID == "" || b.Workers == nil {
+		return
+	}
+	standing := task.Standing(status)
+	if !standing.StartsCoordinatorTurn() {
+		return
+	}
+	if api.WorkerSummaryStatus(status).IsSucceeded() {
 		b.Closure.Arm(ctx, parentID, jobID)
 	}
+	if (strings.TrimSpace(task.LegID) != "" || strings.TrimSpace(task.DelegationID) != "") && b.Loop != nil {
+		resultID := strings.TrimSpace(task.ResultHandle)
+		if resultID == "" {
+			resultID = strings.TrimSpace(jobID)
+		}
+		b.Loop.NudgeLegFinished(
+			ctx,
+			parentID,
+			time.Now().UTC(),
+			task.LegID,
+			task.Round,
+			resultID,
+			standing == workerstate.StandingComplete,
+		)
+		return
+	}
+	if !b.State.ShouldNudge(ctx, parentID, task.ProjectID, jobID) {
+		return
+	}
+	env := b.Results.EnvelopeForTerminal(ctx, parentID, jobID)
+	env.WorkerAttempt = task.Attempt
+	b.Workers.AfterTerminal(ctx, parentID, jobID, env)
 }
 
 type WorkerTerminalEvents interface {
 	Terminal(context.Context, string, string)
+	AfterTerminal(context.Context, string, string, anchor.Envelope)
+}
+type WorkerLegWakes interface {
+	NudgeLegFinished(ctx context.Context, parentID string, completedAt time.Time, legID string, round int, resultID string, legFinished bool)
+}
+
+type WorkerCycleWakeState interface {
+	ShouldNudge(context.Context, string, string, string) bool
 }
 type WorkerResultProjection interface {
 	TaskByID(context.Context, string) (workeroutcomes.SummaryInput, bool, error)
 	ProjectResult(context.Context, workeroutcomes.SummaryInput, api.WorkerResult) (string, error)
 	ProjectFailure(context.Context, workeroutcomes.SummaryInput, error) error
 	RecordTerminalProof(context.Context, string, string, string) error
+	EnvelopeForTerminal(context.Context, string, string) anchor.Envelope
 }
 type ProgressClosureArm interface {
 	Arm(context.Context, string, string)
@@ -160,9 +233,10 @@ type OutcomeDelivery struct {
 	tasks    WorkerTasks
 	recorder OutcomeRecorder
 	parents  promptstate.MutexRegistry
+	damaged  db.DamagedRows
 }
 
-// NewOutcomeDelivery delivers the committed outcomes tasks lists to recorder.
+// NewOutcomeDelivery delivers queue's committed outcomes to recorder.
 func NewOutcomeDelivery(queue WorkerQueue, tasks WorkerTasks, recorder OutcomeRecorder) *OutcomeDelivery {
 	return &OutcomeDelivery{queue: queue, tasks: tasks, recorder: recorder}
 }
@@ -174,11 +248,9 @@ func (d *OutcomeDelivery) DeliverPending(ctx context.Context) error {
 		return nil
 	}
 	tasks, err := d.tasks.ListPendingOutcomes(ctx)
-	if err != nil {
-		return err
-	}
-	var failures []error
+	failures := []error{d.leaveOutDamaged(ctx, err)}
 	for i := range tasks {
+		d.damaged.Read(tasks[i].ID)
 		if err := d.deliver(ctx, tasks[i]); err != nil {
 			failures = append(failures, err)
 		}
@@ -200,6 +272,25 @@ func (d *OutcomeDelivery) deliverCommitted(ctx context.Context, committed <-chan
 	}
 }
 
+// leaveOutDamaged takes the damaged jobs out of what kept outcomes from being
+// read. The rest is asked for again with the next pass.
+func (d *OutcomeDelivery) leaveOutDamaged(ctx context.Context, err error) error {
+	var unread unreadOutcomesError
+	if !errors.As(err, &unread) {
+		return err
+	}
+	var unanswered []error
+	for _, outcome := range unread {
+		if !db.IsDamaged(outcome.cause) {
+			unanswered = append(unanswered, outcome)
+			continue
+		}
+		d.damaged.LeaveOut(ctx, outcome.jobID, "a worker's result cannot be read and is left out until its job is repaired",
+			"job_id", outcome.jobID, "error", outcome.cause)
+	}
+	return errors.Join(unanswered...)
+}
+
 // committedResult is the result a settled job delivers. A stored result
 // without a declared status, or no stored result, settles under the rule
 // Complete applies, so delivery neither guesses a status nor retries forever.
@@ -212,27 +303,6 @@ func committedResult(stored *api.WorkerResult) api.WorkerResult {
 		return undeclaredStatusResult(result)
 	}
 	return result
-}
-
-// outcomeAlreadyDelivered re-checks under the parent outcome lock whether
-// jobID's outcome was already acknowledged by a concurrent delivery path.
-func outcomeAlreadyDelivered(ctx context.Context, tasks WorkerTasks, jobID string) (bool, error) {
-	if tasks == nil {
-		return false, nil
-	}
-	if reads, ok := tasks.(*TaskReads); ok && reads != nil && reads.store != nil {
-		return reads.store.HasOutcomeDelivery(ctx, jobID)
-	}
-	pending, err := tasks.ListPendingOutcomes(ctx)
-	if err != nil {
-		return false, err
-	}
-	for i := range pending {
-		if pending[i].ID == jobID {
-			return false, nil
-		}
-	}
-	return true, nil
 }
 
 // deliver projects and acknowledges a committed outcome.
@@ -249,39 +319,44 @@ func (d *OutcomeDelivery) deliver(ctx context.Context, task api.WorkerTask) erro
 	if d.recorder == nil {
 		return errors.New("outcome recorder required")
 	}
-	delivered, err := outcomeAlreadyDelivered(ctx, d.tasks, task.ID)
+	pending, ok, err := d.tasks.GetPendingOutcome(ctx, task.ID)
 	if err != nil {
 		return fmt.Errorf("check outcome delivery for %s: %w", task.ID, err)
 	}
-	if delivered {
+	if !ok {
 		return nil
 	}
-	switch task.Status {
+	current := pending.Task
+	switch current.Status {
 	case api.WorkerStatusComplete, api.WorkerStatusHeld:
-		if err := d.recorder.OnWorkerComplete(ctx, task.ID, committedResult(task.Result)); err != nil {
-			return fmt.Errorf("deliver completion for %s: %w", task.ID, err)
+		if err := d.recorder.OnWorkerComplete(ctx, current.ID, committedResult(current.Result)); err != nil {
+			return fmt.Errorf("deliver completion for %s: %w", current.ID, err)
 		}
 	case api.WorkerStatusFailed:
-		if err := d.recorder.OnWorkerFailed(ctx, task.ID, errors.New(strings.TrimSpace(task.Error))); err != nil {
-			return fmt.Errorf("deliver failure for %s: %w", task.ID, err)
+		if err := d.recorder.OnWorkerFailed(ctx, current.ID, errors.New(strings.TrimSpace(current.Error))); err != nil {
+			return fmt.Errorf("deliver failure for %s: %w", current.ID, err)
 		}
 	case api.WorkerStatusCanceled:
 		result := api.WorkerResult{Status: string(api.WorkerSummaryStatusCanceled), Response: "canceled"}
-		if task.Result != nil {
-			result = *task.Result
+		if current.Result != nil {
+			result = *current.Result
 			result.Status = string(api.WorkerSummaryStatusCanceled)
 		}
-		if err := d.recorder.OnWorkerComplete(ctx, task.ID, result); err != nil {
-			return fmt.Errorf("deliver cancellation for %s: %w", task.ID, err)
+		if err := d.recorder.OnWorkerComplete(ctx, current.ID, result); err != nil {
+			return fmt.Errorf("deliver cancellation for %s: %w", current.ID, err)
 		}
 	case api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusWaiting:
 		return nil
 	default:
-		return fmt.Errorf("deliver outcome for %s: unknown worker status %q", task.ID, task.Status)
+		return fmt.Errorf("deliver outcome for %s: unknown worker status %q", current.ID, current.Status)
 	}
-	if err := d.queue.MarkOutcomeDelivered(ctx, task.ID); err != nil {
-		return fmt.Errorf("acknowledge outcome for %s: %w", task.ID, err)
+	marked, err := d.queue.MarkOutcomeDeliveredFor(ctx, current.ID, pending.Kind, pending.ID)
+	if err != nil {
+		return fmt.Errorf("acknowledge outcome for %s: %w", current.ID, err)
 	}
-	d.recorder.OnOutcomeDelivered(ctx, task)
+	if !marked {
+		return nil
+	}
+	d.recorder.OnOutcomeDelivered(ctx, current)
 	return nil
 }

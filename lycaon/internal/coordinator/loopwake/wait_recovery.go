@@ -77,9 +77,7 @@ func RecoverWaitLeases(ctx context.Context, loop *WaitSubscriptions, store *awai
 	}
 	for _, lease := range leases {
 		if program, parked := leaseProgram(lease); parked {
-			if err := loop.recoverParkedProgram(ctx, store, lease, program); err != nil {
-				return err
-			}
+			loop.recoverParkedProgram(ctx, lease, program)
 			continue
 		}
 		if woken, err := loop.WakeParkedWorker(ctx, lease.WorkerJobID); err != nil {
@@ -121,8 +119,11 @@ func RecoverWaitLeases(ctx context.Context, loop *WaitSubscriptions, store *awai
 			leaseID:        lease.ID,
 		})
 		startConditionMonitor(ctx, loop, store, lease)
-		if outcome == recoveredWholeSetNeedsRecheck {
-			startRecoveredWholeSetRecheck(ctx, loop, store, lease, triggers, recErr)
+		if outcome == recoveredWholeSetNeedsRecheck && loop.Nudges != nil {
+			leased := lease
+			loop.Nudges.holdUnread(ctx, lease.SessionID, pendingLoopWake{
+				wake: anchor.LoopWake, inform: anchor.LoopWake, recoveredWait: &leased,
+			}, recErr)
 		}
 	}
 	for _, lease := range pending {

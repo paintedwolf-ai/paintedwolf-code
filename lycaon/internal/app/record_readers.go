@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 
@@ -61,6 +62,9 @@ func (b *serveBuilder) wireRecordReaders() {
 	b.sessions.Manager.ToolContext.AddRecordReaderBinder(readers.bindProcesses)
 	b.sessions.Manager.ToolContext.AddRootRecordReaderBinder(readers.bindSource)
 	b.sessions.Manager.ToolContext.AddRootRecordReaderBinder(readers.bindGit)
+	if b.storage.Database != nil {
+		b.sessions.Manager.ToolContext.SetRecordReadersForReach(newQuestionReadersBinder(b.storage.Database))
+	}
 }
 
 // bindProcesses attaches the commands this session started.
@@ -92,7 +96,14 @@ func (r recordReaders) bindGit(ctx context.Context, tctx tools.ToolContext, root
 		if err != nil || !bound {
 			return nil, err
 		}
-		if repo, ok := gitrepo.Discover(root.Path); !ok || repo.Root != gitrepo.CanonicalDir(binding.WorktreePath) {
+		repo, err := gitrepo.Discover(root.Path)
+		if errors.Is(err, gitrepo.ErrNotRepository) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if repo.Root != gitrepo.CanonicalDir(binding.WorktreePath) {
 			return nil, nil
 		}
 		return sessionscope.WorktreeState(ctx, r.git, binding)

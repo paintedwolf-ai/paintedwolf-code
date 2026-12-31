@@ -45,7 +45,7 @@ import (
 
 type replayGate struct{}
 
-func (replayGate) InProgress(context.Context, string) bool { return false }
+func (replayGate) InProgress(context.Context, string) (bool, error) { return false, nil }
 
 type replayProfiles struct{}
 
@@ -191,7 +191,7 @@ func (f *replayFixture) mountHostServices() {
 	svcs := worker.NewSQLServices(f.sqlDB, 8)
 	f.queue = svcs.Queue
 	f.records = workerrecords.New(f.sqlDB)
-	f.opsReader = workerops.NewReader(f.records, svcs.Tasks, nil, nil)
+	f.opsReader = workerops.NewReader(f.records, svcs.Tasks, nil, f.queue.Branches, nil)
 	f.progressStore = progress.NewSQLStore(f.sqlDB, f.sessionStore)
 	f.workerState = workeroutcomes.NewState(workeroutcomes.StatePorts{
 		Workers:         svcs.Tasks,

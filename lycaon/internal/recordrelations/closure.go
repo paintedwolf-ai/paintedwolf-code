@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 )
 
 // Column is one DDL column of a record relation.
@@ -53,7 +54,7 @@ func Close(c Catalog, tables map[Name]Table, vocab Vocabulary) ([]Relation, erro
 		if e.Evidence.Kind != NoEvidence && !vocab.EvidenceKinds[e.Evidence.Kind] {
 			errs = append(errs, fmt.Errorf("record relation %s: unknown evidence kind %q", name, e.Evidence.Kind))
 		}
-		r := Relation{Name: name, Database: e.Database, Kind: e.Kind, Owner: e.Owner, ExecutionCapability: e.ExecutionCapability, Evidence: e.Evidence,
+		r := Relation{Name: name, Database: e.Database, Kind: e.Kind, FurtherKinds: e.FurtherKinds, Owner: e.Owner, ExecutionCapability: e.ExecutionCapability, Evidence: e.Evidence,
 			Untrusted: e.Untrusted, Persistable: *e.Persistable, Completeness: e.Completeness, Requires: e.Requires}
 		for _, col := range t.Columns {
 			if col.Hidden {
@@ -76,9 +77,22 @@ func Close(c Catalog, tables map[Name]Table, vocab Vocabulary) ([]Relation, erro
 		for _, q := range e.Requires {
 			named = append(named, q.Column)
 		}
+		mappedCols := make(map[string]bool, len(e.Fields))
 		for _, f := range e.Fields {
 			if f.Column != "" {
 				named = append(named, f.Column)
+				mappedCols[f.Column] = true
+			}
+		}
+		for _, f := range e.Fields {
+			if f.Drop != DropDerived && f.Drop != DropUnhomed {
+				continue
+			}
+			if idx := strings.LastIndex(f.Field, "."); idx >= 0 {
+				colName := f.Field[idx+1:]
+				if slices.Contains(r.Columns, colName) && !mappedCols[colName] {
+					errs = append(errs, fmt.Errorf("record relation %s drops %q (%s), but column %s exists", name, f.Field, f.Drop, colName))
+				}
 			}
 		}
 		for _, col := range named {

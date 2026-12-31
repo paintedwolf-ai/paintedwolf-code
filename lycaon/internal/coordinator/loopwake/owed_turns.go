@@ -67,7 +67,7 @@ func (l *OwedTurns) Ask(ctx context.Context, sessionID string) {
 	}
 	if err := l.ask(ctx, sessionID); err != nil {
 		slog.WarnContext(ctx, "read owed results", "session_id", sessionID, "error", err)
-		l.Nudges.deferForReadRetry(ctx, sessionID, pendingLoopWake{
+		l.Nudges.holdUnread(ctx, sessionID, pendingLoopWake{
 			wake: anchor.LoopWake, asksOwed: true, dedupKey: wakeDedupKey{owner: sessionID, owed: true},
 		}, err)
 	}

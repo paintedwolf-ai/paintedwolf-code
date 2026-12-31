@@ -36,6 +36,7 @@ type durableRepoRecord struct {
 	PrivateGitDir  string            `json:"private_git_dir,omitempty"`
 	LeaseID        string            `json:"lease_id,omitempty"`
 	InitialHeadOID string            `json:"initial_head_oid,omitempty"`
+	InitialRefs    map[string]string `json:"initial_refs,omitempty"`
 }
 
 func durableRepoStatePath(mgr *Manager, viewID, repoRel string) string {
@@ -101,11 +102,16 @@ func validateDurableRepoRecord(mgr *Manager, view *managedView, viewID, expected
 		if rec.InitialHeadOID != "" && (len(rec.InitialHeadOID) != 40 || !isHexString(rec.InitialHeadOID)) {
 			return fmt.Errorf("%w: %w: invalid initial_head_oid %q", layeredfs.ErrGitPending, ErrInvalidRepoStateRecord, rec.InitialHeadOID)
 		}
+		for ref, oid := range rec.InitialRefs {
+			if !isValidGitRefName(ref) || len(oid) != 40 || !isHexString(oid) {
+				return ErrInvalidRepoStateRecord
+			}
+		}
 		if strings.TrimSpace(rec.LeaseID) == "" {
 			return fmt.Errorf("%w: %w: established repository record missing lease_id", layeredfs.ErrGitPending, ErrInvalidRepoStateRecord)
 		}
 	case repoStatusNoSourceRepo:
-		if rec.PrivateGitDir != "" || rec.LeaseID != "" || rec.InitialHeadOID != "" {
+		if rec.PrivateGitDir != "" || rec.LeaseID != "" || rec.InitialHeadOID != "" || rec.InitialRefs != nil {
 			return fmt.Errorf("%w: %w: no_source_repo record cannot carry private git state", layeredfs.ErrGitPending, ErrInvalidRepoStateRecord)
 		}
 	case repoStatusFailed:

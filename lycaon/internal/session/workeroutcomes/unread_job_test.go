@@ -13,6 +13,12 @@ var errUnreadJob = errors.New("sqlite busy")
 
 type unreadJobs struct{ err error }
 
+func (j unreadJobs) Get(string) (*api.WorkerTask, bool) {
+	return nil, false
+}
+
+func (unreadJobs) ParentGeneration(context.Context, string) (int64, error) { return 0, nil }
+
 func (j unreadJobs) ReadTask(context.Context, string) (*api.WorkerTask, bool, error) {
 	return nil, false, j.err
 }
@@ -30,10 +36,6 @@ func TestAnUnreadableJobIsNotAnAbsentOne(t *testing.T) {
 		},
 		"notice": func(ctx context.Context, r *workeroutcomes.Results) error {
 			_, err := r.ObserveCompletion(ctx, "coord", "job-1")
-			return err
-		},
-		"envelope": func(ctx context.Context, r *workeroutcomes.Results) error {
-			_, err := r.EnvelopeForTerminal(ctx, "coord", "job-1")
 			return err
 		},
 		"identity": func(ctx context.Context, r *workeroutcomes.Results) error {

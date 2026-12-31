@@ -54,24 +54,24 @@ func (s stubFrameSource) BuildCoordinatorTurnFrame(context.Context, string, *api
 	return s.frame, s.err
 }
 
-type recordedSignals []string
+type renderRecordedSignals []string
 
-func (r *recordedSignals) Append(_ context.Context, _ string, messages ...api.Message) error {
+func (r *renderRecordedSignals) Append(_ context.Context, _ string, messages ...api.Message) error {
 	for _, msg := range messages {
 		*r = append(*r, msg.HostSignalID)
 	}
 	return nil
 }
 
-func (r *recordedSignals) AppendWith(ctx context.Context, session string, _ func(*sql.Tx) error, messages ...api.Message) error {
+func (r *renderRecordedSignals) AppendWith(ctx context.Context, session string, _ func(*sql.Tx) error, messages ...api.Message) error {
 	return r.Append(ctx, session, messages...)
 }
 
-func newRenderContextErrorHarness(t *testing.T, sessions Sessions, transcripts TranscriptStore, frame inject.CoordinatorTurnFrameSource, reader RequestReader) (*Service, *recordedSignals) {
+func newRenderContextErrorHarness(t *testing.T, sessions Sessions, transcripts TranscriptStore, frame inject.CoordinatorTurnFrameSource, reader RequestReader) (*Service, *renderRecordedSignals) {
 	t.Helper()
 	kicks := &kick.KickEngine{}
 	kicks.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
-	var signals recordedSignals
+	var signals renderRecordedSignals
 	svc := &Service{
 		sessionStore:    sessions,
 		transcriptStore: transcripts,

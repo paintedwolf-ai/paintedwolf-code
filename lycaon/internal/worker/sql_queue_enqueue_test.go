@@ -47,7 +47,7 @@ func TestSQLQueueEnqueueReturnsJobID(t *testing.T) {
 		t.Fatal("Enqueue returned empty job id")
 	}
 	select {
-	case <-q.RunnableWake():
+	case <-q.Wakes().Runnable:
 	default:
 		t.Fatal("committed enqueue did not wake the local claimer")
 	}
@@ -98,7 +98,7 @@ func TestSQLQueuePublishEnqueuedWakesClaimer(t *testing.T) {
 	q := NewSQLServices(sqlDB, 1).Queue
 	q.PublishEnqueued(t.Context(), "job-1")
 	select {
-	case <-q.RunnableWake():
+	case <-q.Wakes().Runnable:
 	default:
 		t.Fatal("published enqueue did not wake the claimer")
 	}
@@ -153,10 +153,13 @@ func TestSQLQueueDecisionSuspendsWithoutTerminalResult(t *testing.T) {
 	})
 	testutil.FailErr(t, "claim worker", err)
 
-	testdbseed.InsertSession(t, database, "child-1", testdbseed.DefaultProjectID)
+	testdbseed.InsertChildSession(t, database, "child-1", "parent-1")
 	_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET child_session_id = ? WHERE id = ?`, "child-1", id)
 	testutil.FailErr(t, "bind child", err)
-	testutil.FailErr(t, "record decision", sessiondecisions.NewSQL(database).Put(t.Context(), api.WorkerDecisionRequest{ChildSessionID: "child-1", WorkerID: id, Question: "Choose", Options: []string{"A", "B"}}))
+	testdbseed.InsertWorkerRound(t, database, id)
+	if _, putErr := sessiondecisions.NewSQL(database).Put(t.Context(), api.WorkerDecisionRequest{ChildSessionID: "child-1", WorkerID: id, Question: "Choose", Options: []string{"A", "B"}}); putErr != nil {
+		testutil.FailErr(t, "record decision", putErr)
+	}
 	won, err := queue.Complete(t.Context(), claimed, api.WorkerResult{Status: "needs_decision", Summary: "choose"})
 	testutil.FailErr(t, "suspend worker", err)
 	if !won {
@@ -251,6 +254,12 @@ func TestInstructWorkerSameCallRetryAfterWriteFailureLeavesOneClaimableRound(t *
 			if _, _, err := f.runTool(t, InstructWorkerTool, callID, args, false); err == nil {
 				t.Fatalf("%s: first instruct_worker call succeeded despite injected write failure", tc.name)
 			}
+			var leftovers int
+			testutil.FailErr(t, "read jobs after refused round", f.db.QueryRowContext(ctx,
+				`SELECT COUNT(*) FROM worker_jobs WHERE child_session_id = 'inst-retry-child'`).Scan(&leftovers))
+			if leftovers != 1 {
+				t.Fatalf("refused instruction left %d jobs, want only the first", leftovers)
+			}
 			_, err = f.db.ExecContext(ctx, `DROP TRIGGER fail_inst_write;`)
 			testutil.FailErr(t, "drop trigger", err)
 
@@ -306,6 +315,7 @@ func TestTaskStartPostCommitReceiptReadFailureStillReturnsStartedWorker(t *testi
 		WorkerRecords: f.records,
 		Reviews:       f.ops,
 		Plan:          plan,
+		ComposePrompt: testComposePrompt,
 		TaskReceipt: func(ctx context.Context, sessionID, callID string) (*api.WorkerTask, error) {
 			if receiptCalls.Add(1) == 1 {
 				return f.queue.reads.TaskReceipt(ctx, sessionID, callID)
@@ -474,6 +484,7 @@ func TestTaskStartReplayedInsideQueueWithoutSubsequentReadsStillIdentifiesWorker
 		WorkerRecords: f.records,
 		Reviews:       f.ops,
 		Plan:          plan,
+		ComposePrompt: testComposePrompt,
 		TaskReceipt: func(context.Context, string, string) (*api.WorkerTask, error) {
 			if receiptCalls.Add(1) == 1 {
 				return nil, nil

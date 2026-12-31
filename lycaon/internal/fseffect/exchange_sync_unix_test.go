@@ -37,7 +37,7 @@ func TestExchangeReportsSyncFailureWithoutLosingEitherFile(t *testing.T) {
 				if calls == failAt {
 					return syscall.EIO
 				}
-				return fsyncFD(fd)
+				return syncParentFD(fd)
 			})
 			if !errors.Is(err, syscall.EIO) || calls != 2 {
 				t.Fatalf("sync error=%v calls=%d", err, calls)

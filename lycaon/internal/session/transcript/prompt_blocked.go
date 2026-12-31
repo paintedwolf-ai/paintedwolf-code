@@ -93,3 +93,8 @@ func (m *Service) retainPrompt(ctx context.Context, sessionID string, rows ...ap
 	}
 	return nil
 }
+
+// KeepUserMessage records a person's input without resolving feedback or advancing a workflow.
+func (m *Service) KeepUserMessage(ctx context.Context, sessionID string, in promptinput.Input) error {
+	return m.PreserveAcceptedPrompt(ctx, sessionID, in, nil)
+}

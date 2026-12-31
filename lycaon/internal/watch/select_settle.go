@@ -35,7 +35,7 @@ type SelectResult struct {
 	OverflowNotice *OverflowSummary     `json:"overflow,omitempty"`
 }
 
-// TerminalSelection reports a selected handle that ended without undelivered matches.
+// TerminalSelection reports a selected handle that ended with no match to tell.
 type TerminalSelection struct {
 	Handle    string          `json:"handle"`
 	Outcome   TerminalOutcome `json:"outcome"`
@@ -63,9 +63,9 @@ func (s *Store) SelectOrPark(ctx context.Context, req SelectRequest) (SelectResu
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if stopped, err := isStoppedTx(ctx, tx, req.Owner.SessionID); err != nil {
+	if stopped, err := isStoppedOrStopping(ctx, tx, s, req.Owner.SessionID); err != nil {
 		return SelectResult{}, err
-	} else if stopped || isTreeStopping(s, req.Owner.SessionID) {
+	} else if stopped {
 		return SelectResult{}, ErrSessionStopped
 	}
 	regs, err := resolveSelectedHandlesTx(ctx, tx, req.Owner, req.Handles)
@@ -188,64 +188,17 @@ func claimSelectedImmediateTx(ctx context.Context, s *Store, tx *sql.Tx, owner O
 		return existing, ok, err
 	}
 
-	var claimed []RecordedMatch
-	var matchIDs, watchIDs []string
-	usedBytes := 0
-	var overflow *OverflowSummary
-
 	nowStr := now.UTC().Format(time.RFC3339Nano)
-	for i := range regs {
-		reg := &regs[i]
-		pending, err := loadPendingMatchesTx(ctx, tx, reg.WatchID)
-		if err != nil {
-			return SelectResult{}, false, err
-		}
-		if len(pending) == 0 {
-			continue
-		}
-		if overflow != nil && reg.Lifecycle.Overflow != nil {
-			continue
-		}
-		watchClaimed := false
-		for _, m := range pending {
-			shownBy, shown, err := shownTx(ctx, tx, owner, m)
-			if err != nil {
-				return SelectResult{}, false, err
-			}
-			if shown {
-				if err := retireShownMatchTx(ctx, tx, reg, m.MatchID, shownBy, nowStr); err != nil {
-					return SelectResult{}, false, err
-				}
-				continue
-			}
-			m.Handle = reg.Handle
-			m.SharedPresentation = tellsOfFinish(m)
-			entryBytes := len(m.Evidence) + 64
-			if len(claimed) > 0 && usedBytes+entryBytes > MaxBatchBytes {
-				break
-			}
-			claimed = append(claimed, m)
-			matchIDs = append(matchIDs, m.MatchID)
-			usedBytes += entryBytes
-			watchClaimed = true
-		}
-		if watchClaimed {
-			if reg.Lifecycle.Overflow != nil {
-				overflow = reg.Lifecycle.Overflow
-			}
-			watchIDs = append(watchIDs, reg.WatchID)
-		}
+	taken, err := takePendingTx(ctx, s, tx, owner, regs, false, nowStr)
+	if err != nil {
+		return SelectResult{}, false, err
 	}
+	claimed, overflow := taken.matches, taken.overflow
 
 	if len(claimed) > 0 {
 		projectID := owner.ProjectID
 		if projectID == "" && len(regs) > 0 {
 			projectID = regs[0].Owner.ProjectID
-		}
-		if hidden, err := filterDeliveryTx(ctx, s, tx, owner, claimed, nil); err != nil {
-			return SelectResult{}, false, err
-		} else if hidden {
-			overflow = nil
 		}
 		if err := acknowledgeOverflowTx(ctx, tx, overflow); err != nil {
 			return SelectResult{}, false, err
@@ -254,6 +207,7 @@ func claimSelectedImmediateTx(ctx context.Context, s *Store, tx *sql.Tx, owner O
 			return SelectResult{}, false, err
 		}
 		deliveryID := uuid.NewString()
+		matchIDs := taken.matchIDs()
 		for _, id := range matchIDs {
 			if _, err := tx.ExecContext(ctx,
 				`UPDATE watch_matches SET reservation_state = 'delivered', delivery_id = ? WHERE match_id = ?`,
@@ -276,7 +230,7 @@ func claimSelectedImmediateTx(ctx context.Context, s *Store, tx *sql.Tx, owner O
 			Winner:         winner,
 			OverflowNotice: overflow,
 		}
-		if err := insertCommittedDeliveryTx(ctx, tx, deliveryID, owner, destKind, destID, matchIDs, watchIDs, res, nowStr); err != nil {
+		if err := insertCommittedDeliveryTx(ctx, tx, deliveryID, owner, destKind, destID, matchIDs, taken.watchIDs(), res, nowStr); err != nil {
 			return SelectResult{}, false, err
 		}
 		return res, true, nil
@@ -284,6 +238,10 @@ func claimSelectedImmediateTx(ctx context.Context, s *Store, tx *sql.Tx, owner O
 
 	for _, reg := range regs {
 		if reg.Lifecycle.State != StateTerminal {
+			continue
+		}
+		// A wait goes on for what is held back, but not past the watch's own expiry.
+		if taken.heldBack[reg.WatchID] && reg.Lifecycle.ExpiresAt.After(now) {
 			continue
 		}
 		receiptID := reg.Lifecycle.FinalReceiptID
@@ -301,7 +259,6 @@ func claimSelectedImmediateTx(ctx context.Context, s *Store, tx *sql.Tx, owner O
 		}
 		active := activeHandleNames(regs)
 		deliveryID := uuid.NewString()
-		nowStr := now.UTC().Format(time.RFC3339Nano)
 		winner := buildWatchWinner(nil, term, active, receiptID, nil)
 		res := SelectResult{
 			Parked:        false,

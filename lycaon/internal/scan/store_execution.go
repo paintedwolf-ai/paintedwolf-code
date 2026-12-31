@@ -69,7 +69,7 @@ func (s *RunStore) ClaimNext(ctx context.Context) (*api.CodeScan, error) {
 		return nil, fmt.Errorf("load claimed scan: %w", err)
 	}
 	claimed := codeScanFromRow(row)
-	if err := hydrateScanFacts(ctx, qtx, claimed); err != nil {
+	if _, err := hydrateScanFacts(ctx, qtx, claimed); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -239,6 +239,11 @@ func (s *RunStore) MarkPendingSuperseded(ctx context.Context, id, replacementSca
 		if err != nil {
 			return err
 		}
+		// The replaced scan ends for the sessions that asked for it before they
+		// move to the replacement.
+		if err := recordScanTaskTx(ctx, qtx, tx, id, api.CodeScanStatusSuperseded); err != nil {
+			return err
+		}
 		if err := qtx.TransferSessionScanBindings(ctx, db.TransferSessionScanBindingsParams{
 			ReplacementID: replacementScanID, SourceID: id,
 		}); err != nil {
@@ -253,6 +258,9 @@ func (s *RunStore) MarkPendingSuperseded(ctx context.Context, id, replacementSca
 					return err
 				}
 			}
+		}
+		if err := attachTransferredScanAudienceTx(ctx, qtx, tx, replacementScanID); err != nil {
+			return err
 		}
 		if err := qtx.TransferAssessmentScanBindings(ctx, db.TransferAssessmentScanBindingsParams{
 			ReplacementID: replacementScanID, SourceID: id,
@@ -288,9 +296,11 @@ func (s *RunStore) MarkPendingSuperseded(ctx context.Context, id, replacementSca
 const (
 	FailurePathsUnavailable  = "SCAN_PATHS_UNAVAILABLE"
 	FailureDefinitionChanged = "SCAN_DEFINITION_CHANGED"
+	FailureSelectionUnread   = "SCAN_SELECTION_UNREAD"
 	FailureSourceUnavailable = "SCAN_SOURCE_UNAVAILABLE"
 	FailureEngine            = "SCAN_ENGINE_FAILED"
 	FailureTimeout           = "SCAN_ENGINE_TIMEOUT"
+	FailureInterrupted       = "SCAN_INTERRUPTED"
 	FailureIngest            = "SCAN_INGEST_FAILED"
 	FailureCommit            = "SCAN_RESULT_COMMIT_FAILED"
 )

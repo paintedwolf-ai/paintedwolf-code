@@ -53,34 +53,14 @@ func (v ResultViews) runScanList(ctx context.Context, args map[string]any, tctx 
 	if err != nil {
 		return "", err
 	}
-	limit := drilldownIntArg(args, "limit", 20)
-	scans, err := coord.List(ctx, []string{projectDir}, limit)
+	visible := visibleScans{Scope: scope, Coordinator: coord, Passes: v.FullPasses}
+	scans, truncated, err := visible.page(ctx, []string{projectDir}, drilldownIntArg(args, "limit", 20), false)
 	if err != nil {
 		return "", err
 	}
-	if scope.Enforced {
-		visible := make([]api.CodeScan, 0, len(scans))
-		for _, sc := range scans {
-			folder, allowed, err := scope.AuthorizeScan(ctx, v.FullPasses, &sc)
-			if err != nil {
-				return "", err
-			}
-			if !allowed {
-				continue
-			}
-			fullRec, err := coord.Get(ctx, sc.ID)
-			if err != nil {
-				return "", err
-			}
-			if fullRec != nil {
-				sc = *fullRec
-			}
-			narrowed, _, _ := scope.NarrowScan(sc, folder)
-			visible = append(visible, narrowed)
-		}
-		scans = visible
-	}
-	out, err := marshalDrilldownJSON(NewListScansResponse(ctx, scans))
+	resp := NewListScansResponse(ctx, scans)
+	resp.Truncated = truncated
+	out, err := marshalDrilldownJSON(resp)
 	if err != nil {
 		return "", err
 	}
@@ -156,6 +136,15 @@ func (v ResultViews) runScanSummary(ctx context.Context, args map[string]any, tc
 	if trimmed := scanbase.ApplyScanView(rec, view); trimmed != nil {
 		rec = trimmed
 	}
+	if v.FullPasses != nil {
+		worker, err := v.FullPasses.WorkerSource(ctx, rec.ID)
+		if err != nil {
+			return "", err
+		}
+		if worker != nil {
+			rec.CanonicalPath = ""
+		}
+	}
 	out, err := marshalDrilldownJSON(rec)
 	if err != nil {
 		return "", err
@@ -171,8 +160,12 @@ func stateFindings(tctx tools.ToolContext, scan api.CodeScan) {
 		return
 	}
 	levels := scan.FindingsByLevel
+	count := scan.FindingsCount
+	if scan.FindingsStored != nil {
+		count = *scan.FindingsStored
+	}
 	tctx.Effects.Out.StateCardFact(api.ActionFact{
-		Kind: api.ActionFactFound, Count: scan.FindingsCount, Noun: "findings",
+		Kind: api.ActionFactFound, Count: count, Noun: "findings",
 		High:   levels[string(api.FindingLevelCritical)] + levels[string(api.FindingLevelHigh)],
 		Medium: levels[string(api.FindingLevelMedium)],
 		Low:    levels[string(api.FindingLevelLow)],
@@ -280,7 +273,7 @@ func (v ResultViews) runScanQuery(ctx context.Context, args map[string]any, tctx
 				Data: map[string]any{"scan_id": scanID},
 			}, rejectFmt)
 		}
-		if rec.Status != api.CodeScanStatusComplete {
+		if !scanbase.QueryableStatus(rec.Status) {
 			return "", scanbase.FormatDrilldownReject(&scanbase.DrilldownReject{
 				Code: policycode.ScanNotComplete,
 				Data: map[string]any{"scan_id": scanID, "status": string(rec.Status)},
@@ -372,7 +365,7 @@ func (v ResultViews) queryFindingGroups(ctx context.Context, coord scanbase.Scan
 		if rec == nil {
 			return "", &scanbase.DrilldownReject{Code: policycode.ScanNotFound, Data: map[string]any{"scan_id": id}}
 		}
-		if rec.Status != api.CodeScanStatusComplete {
+		if !scanbase.QueryableStatus(rec.Status) {
 			return "", &scanbase.DrilldownReject{Code: policycode.ScanNotComplete, Data: map[string]any{"scan_id": id, "status": string(rec.Status)}}
 		}
 		scans = append(scans, *rec)
@@ -448,7 +441,7 @@ func (v ResultViews) queryScanPack(ctx context.Context, scope CallerScope, scanI
 			authorizedFolders[i] = folder
 		}
 	}
-	rootIDs, err := resolvePackRootIDs(ctx, v.FullPasses, records)
+	rootIDs, err := scope.resolvePackRootIDs(ctx, v.FullPasses, records)
 	if err != nil {
 		return nil, err
 	}

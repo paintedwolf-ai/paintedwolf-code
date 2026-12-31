@@ -192,6 +192,12 @@ func (m *Service) CodeRejectResponses(sessionID, tool, code string) int {
 	return m.doomLoop.CodeRejectResponses(sessionID, tool, code)
 }
 
+// AfterToolMessage applies post-tool policy and returns the delivered body with any host note appended.
+func (m *Service) AfterToolMessage(ctx context.Context, sess *api.Session, tool string, args map[string]any, output string, doomCompletionCountAfter int, raised guidance.ToolResultFacts) string {
+	delivered, facts := m.AfterTool(ctx, sess, tool, args, output, doomCompletionCountAfter, raised)
+	return delivered + facts.HostNote
+}
+
 // AfterTool returns rendered guidance and structured result facts.
 func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string, args map[string]any, output string, doomCompletionCountAfter int, raised guidance.ToolResultFacts) (delivered string, facts guidance.ToolResultFacts) {
 	defer raised.IndexWatch.Release()
@@ -215,6 +221,9 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 		oar.ObserveMCPStructuralPost(gc, tool, m.MCP, raised.Succeeded(), raised.ProviderErrorCode, output)
 	}
 	ObserveConfine(gc, raised.Confine)
+	if ref := raised.SystemRefusal; ref != nil {
+		gc.PutRejectData(policycode.SystemPathRefused.String(), ref.Facts())
+	}
 	if paths := m.optionalReads.observe(sess.ID, raised); len(paths) > 0 {
 		gc.Refusals.OptionalReadPaths = paths
 		gc.PutRejectData(policycode.OptionalProtectedReadWithheld.String(), map[string]any{"paths": paths})
@@ -230,6 +239,7 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	ObserveGitNoRepositoryOnWriteLeg(gc, raised)
 	ObserveGrepStoppedFiles(gc, raised)
 	ObserveDatabaseLimitedFiles(gc, raised)
+	ObserveWorkerStartedInNewChat(gc, raised)
 	ObserveGitStashUnfinished(gc, raised)
 	var publication pythonPublication
 	if len(raised.PythonUnresolvedPlaces) > 0 {

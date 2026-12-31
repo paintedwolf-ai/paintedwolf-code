@@ -18,9 +18,12 @@ var ErrResultStandingUnknown = errors.New("worker result standing unknown")
 
 // resultFacts are the recorded facts a standing is derived from.
 type resultFacts struct {
-	jobStatus api.WorkerStatus
-	status    api.WorkerSummaryStatus
-	legStatus string
+	jobStatus   api.WorkerStatus
+	status      api.WorkerSummaryStatus
+	legStatus   string
+	provenance  api.WorkerResultProvenance
+	nextRound   int
+	nextRefused api.WorkerRoundNextRefused
 }
 
 // factsFromResult reads the facts a stored result carries.
@@ -30,25 +33,53 @@ func factsFromResult(jobStatus api.WorkerStatus, result *api.WorkerResult) resul
 		return facts
 	}
 	facts.status = api.WorkerSummaryStatus(strings.TrimSpace(result.Status))
+	facts.provenance = result.Provenance
+	facts.nextRound = result.NextRound
+	facts.nextRefused = result.NextRefused
 	if result.CompletionReport != nil {
 		facts.legStatus = string(result.CompletionReport.LegStatus)
 	}
 	return facts.normalized()
 }
 
+// withRound applies what the round recorded at settlement over the copy in its result.
+func (f resultFacts) withRound(nextRound int, nextRefused api.WorkerRoundNextRefused) resultFacts {
+	if nextRound > 0 {
+		f.nextRound = nextRound
+	}
+	if nextRefused != "" {
+		f.nextRefused = nextRefused
+	}
+	return f.normalized()
+}
+
 func (f resultFacts) normalized() resultFacts {
 	f.legStatus = strings.ToLower(strings.TrimSpace(f.legStatus))
+	f.nextRefused = api.WorkerRoundNextRefused(strings.TrimSpace(string(f.nextRefused)))
 	if f.status == "" && f.legStatus != "" {
 		f.status = api.WorkerSummaryStatus(workercloseout.StateFromLegStatus(f.legStatus))
 	}
 	return f
 }
 
+func (f resultFacts) hostEnded() bool {
+	switch f.provenance {
+	case "", api.WorkerResultProvenanceCompleteLeg, api.WorkerResultProvenanceCancelCompleteLeg, api.WorkerResultProvenanceStopped:
+		return false
+	case api.WorkerResultProvenanceDecisionPending, api.WorkerResultProvenanceReportMissing, api.WorkerResultProvenanceSpendLimit:
+	}
+	return true
+}
+
+// standing is the one derivation every reader of a finished result uses. Whatever does not
+// prove that the worker carries on, was stopped or finished goes to the coordinator.
 func (f resultFacts) standing() workerstate.ResultStanding {
 	awaitsDecision := f.status == api.WorkerSummaryStatusNeedsDecision || f.status == api.WorkerSummaryStatusHeld
 	switch {
 	case awaitsDecision && f.jobStatus != api.WorkerStatusCanceled:
 		return workerstate.StandingNeedsCoordinator
+	case api.WorkerCarriesOn(f.nextRound, f.nextRefused):
+		return workerstate.StandingContinues
 	case f.jobStatus == api.WorkerStatusCanceled || (f.jobStatus != api.WorkerStatusFailed && f.status == api.WorkerSummaryStatusCanceled):
 		return workerstate.StandingStopped
 	case f.finishedAssignment():
@@ -58,7 +89,7 @@ func (f resultFacts) standing() workerstate.ResultStanding {
 }
 
 func (f resultFacts) finishedAssignment() bool {
-	if f.jobStatus != "" && f.jobStatus != api.WorkerStatusComplete {
+	if f.hostEnded() || (f.jobStatus != "" && f.jobStatus != api.WorkerStatusComplete) {
 		return false
 	}
 	switch f.status {
@@ -86,8 +117,11 @@ func (in SummaryInput) Standing(projectedStatus string) workerstate.ResultStandi
 		status = strings.TrimSpace(in.Status)
 	}
 	return resultFacts{
-		status:    api.WorkerSummaryStatus(status),
-		legStatus: in.Report.LegStatus,
+		status:      api.WorkerSummaryStatus(status),
+		legStatus:   in.Report.LegStatus,
+		provenance:  in.Provenance,
+		nextRound:   in.NextRound,
+		nextRefused: in.NextRefused,
 	}.normalized().standing()
 }
 
@@ -106,7 +140,8 @@ func ResultStandings(ctx context.Context, tx *sql.Tx, jobIDs []string) (map[stri
 	}
 	rows, err := tx.QueryContext(ctx, `
 		SELECT wanted.value, COALESCE(j.status, ''), COALESCE(j.result_json, ''),
-		       r.job_id IS NOT NULL, r.settled_at IS NOT NULL
+		       r.job_id IS NOT NULL, r.settled_at IS NOT NULL,
+		       COALESCE(r.next_round, 0), COALESCE(r.next_refused, '')
 		  FROM json_each(?) AS wanted
 		  LEFT JOIN worker_jobs j ON j.id = wanted.value
 		  LEFT JOIN worker_rounds r ON r.job_id = j.id`, string(encoded))
@@ -117,7 +152,7 @@ func ResultStandings(ctx context.Context, tx *sql.Tx, jobIDs []string) (map[stri
 	var unknown []error
 	for rows.Next() {
 		var row standingRow
-		if err := rows.Scan(&row.jobID, &row.status, &row.resultJSON, &row.hasRound, &row.settled); err != nil {
+		if err := rows.Scan(&row.jobID, &row.status, &row.resultJSON, &row.hasRound, &row.settled, &row.nextRound, &row.nextRefused); err != nil {
 			return nil, fmt.Errorf("scan worker result standing: %w", err)
 		}
 		standing, finished, err := row.standing()
@@ -136,11 +171,13 @@ func ResultStandings(ctx context.Context, tx *sql.Tx, jobIDs []string) (map[stri
 }
 
 type standingRow struct {
-	jobID      string
-	status     api.WorkerStatus
-	resultJSON string
-	hasRound   bool
-	settled    bool
+	jobID       string
+	status      api.WorkerStatus
+	resultJSON  string
+	hasRound    bool
+	settled     bool
+	nextRound   int
+	nextRefused api.WorkerRoundNextRefused
 }
 
 func (r standingRow) standing() (standing workerstate.ResultStanding, finished bool, err error) {
@@ -161,5 +198,5 @@ func (r standingRow) standing() (standing workerstate.ResultStanding, finished b
 			return "", false, fmt.Errorf("%w: job %s: %w", ErrResultStandingUnknown, r.jobID, err)
 		}
 	}
-	return factsFromResult(r.status, result).standing(), true, nil
+	return factsFromResult(r.status, result).withRound(r.nextRound, r.nextRefused).standing(), true, nil
 }

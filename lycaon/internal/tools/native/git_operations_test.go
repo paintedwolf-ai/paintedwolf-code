@@ -125,11 +125,12 @@ func setupAdapterWorkerView(t *testing.T, trunkDir, adapter string) (*privategit
 	wtDir, finish, _, err := privategit.PrepareManagerViewOperation(t.Context(), mgr, trunkDir, workerID)
 	testutil.FailErr(t, "PrepareManagerViewOperation", err)
 	testutil.FailErr(t, "finish mounted setup", finish())
-	return mgr, workerID, wtDir, func(rel, content string) {
+	_ = func(rel, content string) {
 		_, wErr := core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: rel}, []byte(content), 0o644)
 		testutil.FailErr(t, "write core overlay file", wErr)
 		testutil.FailErr(t, "write mounted file", os.WriteFile(filepath.Join(wtDoubleDir, rel), []byte(content), 0o644))
 	}
+	return mgr, workerID, wtDir
 }
 
 func verifyWorkerWriteLegGitTools(t *testing.T, adapter string) {
@@ -221,13 +222,13 @@ func verifyCommitAndRestore(t *testing.T, tc tools.ToolContext, mutations GitMut
 	}
 
 	writeViewFile("README.md", "dirty before restore\n")
-	var restored []string
+	var restored git.OperationResult
 	asCommand("restore", func() (err error) {
 		restored, err = mutations.Restore(t.Context(), tc, git.GitRestoreOpts{Paths: []string{"README.md"}})
 		return err
 	})
-	if !slices.Contains(restored, "README.md") {
-		t.Fatalf("restored paths = %v, want README.md", restored)
+	if !slices.Contains(restored.Paths, "README.md") {
+		t.Fatalf("restored paths = %v, want README.md", restored.Paths)
 	}
 }
 

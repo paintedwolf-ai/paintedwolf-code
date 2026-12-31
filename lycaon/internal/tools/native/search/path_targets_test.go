@@ -34,7 +34,7 @@ func TestSearchOperandsAreDeclaredTargets(t *testing.T) {
 		"find -name x":             read(),
 		"find one -name x -delete": {{Path: "one", Write: true}},
 	} {
-		prepared, err := h.owners.Prepare(mustPaths(t, h), h.dispatch, requestFor(h, strings.Fields(source)...))
+		prepared, err := h.owners.Prepare(t.Context(), mustPaths(t, h), h.dispatch, requestFor(h, strings.Fields(source)...))
 		testutil.FailErr(t, source, err)
 		if !slices.Equal(prepared.Review.PathTargets, want) {
 			t.Errorf("%s: targets %+v, want %+v", source, prepared.Review.PathTargets, want)
