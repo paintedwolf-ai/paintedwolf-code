@@ -285,6 +285,14 @@ type Dependency struct {
 	Damage error
 }
 
+// Reasons of a dependency that its coordinator is told about.
+const (
+	PrerequisiteFailed   = "failed"
+	PrerequisiteClosed   = "closed"
+	PrerequisiteRejected = "rejected"
+	PrerequisiteShelved  = "shelved"
+)
+
 // Prerequisite evaluates one effective round. A worker can be instructed
 // again, so only closure or a settled refusal warrants a notice for it.
 func Prerequisite(row db.WorkerPrerequisiteStatesRow) Dependency {
@@ -312,16 +320,16 @@ func Prerequisite(row db.WorkerPrerequisiteStatesRow) Dependency {
 		return fact
 	case row.WorkerID != "":
 		if row.ClosedAt.Valid {
-			fact.Reason = "closed"
+			fact.Reason = PrerequisiteClosed
 		} else if row.LatestRoundUnsettled == 0 && row.LatestChangedState == "shelved" && satisfiesDependents(upstream) {
-			fact.Reason = "shelved"
+			fact.Reason = PrerequisiteShelved
 		} else if row.LatestRoundUnsettled == 0 && (row.LatestChangedState == "rejected" || upstream.MergeStatus.IsRefused()) {
-			fact.Reason = "rejected"
+			fact.Reason = PrerequisiteRejected
 		}
 	case upstream.Status.IsUnsuccessful() || (upstream.Status == api.WorkerStatusComplete && !satisfiesDependents(upstream)):
-		fact.Reason = "failed"
+		fact.Reason = PrerequisiteFailed
 	case fact.State == api.WorkerDependencyStateBlocked:
-		fact.Reason = "rejected"
+		fact.Reason = PrerequisiteRejected
 	}
 	return fact
 }

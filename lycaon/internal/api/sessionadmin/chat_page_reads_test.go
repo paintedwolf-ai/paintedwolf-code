@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -140,7 +141,7 @@ func TestSessionBootstrapNamesARunThatCannotContinue(t *testing.T) {
 	}
 }
 
-func TestBootstrapLeavesOutMalformedWorkerBranch(t *testing.T) {
+func TestBootstrapMarksMalformedWorkerBranch(t *testing.T) {
 	server, _, sess := contractfixture.NewCheckpointHandlerFixture(t)
 	database := testdbfixture.Open(t, "workers.db")
 	testdbseed.InsertSession(t, database, sess.ID, sess.ProjectID)
@@ -165,7 +166,11 @@ func TestBootstrapLeavesOutMalformedWorkerBranch(t *testing.T) {
 		server.ServeHTTP(w, contractfixture.NewAuthedRequest(http.MethodGet, "/v1/sessions/"+sess.ID+"/bootstrap", nil))
 		var page wire.SessionBootstrap
 		testutil.FailErr(t, "decode bootstrap", json.Unmarshal(w.Body.Bytes(), &page))
-		if w.Code != http.StatusOK || len(page.Workers) != 1 || page.Workers[0].ID != good {
+		unreadable := make(map[string]bool, len(page.Workers))
+		for _, job := range page.Workers {
+			unreadable[job.ID] = job.WorkspaceKind == wire.WorkerWorkspaceKindUnreadable
+		}
+		if w.Code != http.StatusOK || !maps.Equal(unreadable, map[string]bool{bad: true, good: false}) {
 			t.Errorf("%s bootstrap = %d workers=%+v", field, w.Code, page.Workers)
 		}
 	}
