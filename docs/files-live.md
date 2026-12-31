@@ -104,9 +104,9 @@ A file the person has open is its editor document, for the agent as for the pers
 
 - **Acceptance and publication are separate.** A publication that fails after the document accepted an edit leaves the edit in the document and retained as a version, and the receipt says the file was not written.
 - **Writes apply to what the chat read.** An edit rebases from the last read delivered to that chat; an overlap with newer text asks the agent to read again.
-- **Command output is the finished file.** Output from a command or Python program lands byte for byte, as in a closed file, and the document adopts its text, encoding, and line endings. Re-encoding would corrupt conversions. Non-text bytes and BOM-less UTF-16 are refused while the document is open.
-- **Unsaved text is read as its file.** Commands and Python programs reading an open document receive the bytes a save would write, while the editor text counts as read for later edits. Search matches the text regardless of encoding or line endings.
-- **Undo restores encoding and line endings.** An undone change reverts its encoding and line-ending choices unless a later staying change overrode them; other lines keep theirs. Lines added by a staying change using the file's single ending follow the file when undo reverts it. Missing history refuses undo; saving uses the file's commonest ending so text stays savable.
+- **Command output is the finished file.** Output from a command or Python program lands byte for byte, as in a closed file, and the document adopts its text, encoding, and line endings. Bytes that are not text, and UTF-16 without a byte order mark, are refused while the document is open.
+- **Unsaved text is read as its file.** Commands and Python programs receive the bytes a save would write; search matches the text whatever its encoding or line endings.
+- **Undo restores encoding and line endings.** An undone change gives back its encoding and line endings unless a later change that stays replaced them. Undo is refused when that history is missing; a save then uses the file's commonest ending.
 - **Agent action saves the person's draft first.** A command that changes a path, or launches a program, first publishes the person's drafts with their authorship. A draft that cannot be saved is reported, never a reason to refuse the launch.
 - **Chat diffs come from the write record**, so the transcript shows exactly what the document accepted.
 - **A worker on its private branch never sees documents.**
@@ -115,7 +115,7 @@ Tool contract: [tools.md § The open document is the file](tools.md#the-open-doc
 
 ### Live buffers
 
-There is one document per branch path. An outside change becomes edits against the document's saved checkpoint and merges with unsaved typing, without asking the person to manage a second draft. A file deleted underneath keeps its document as **absent**, and a save recreates it; a rename underneath is followed. An agent finds an absent document's text at the path only while no file holds it: unsaved typing, or an agent edit that could not be saved. An append then adds to that text. Otherwise the path has no file for the agent, and an append makes a new one. Every window joins the same document through its own replica, so a second window never forks a draft and peers never move each other's selection or undo.
+There is one document per branch path. An outside change becomes edits against the document's saved checkpoint and merges with unsaved typing, without asking the person to manage a second draft. A file deleted underneath keeps its document as **absent**, and a save recreates it; a rename underneath is followed. While no file is at the path, an agent reads and appends to an absent document's unsaved text; without such text the path has no file for the agent. Every window joins the same document through its own replica, so a second window never forks a draft and peers never move each other's selection or undo.
 
 ### Document residency and recovery
 

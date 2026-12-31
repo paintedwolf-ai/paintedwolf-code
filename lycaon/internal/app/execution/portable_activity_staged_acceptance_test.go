@@ -455,10 +455,6 @@ type bumpingConflictEditor struct {
 	key string
 }
 
-func (b *bumpingConflictEditor) DraftFile(ctx context.Context, projectID, documentID string, revision int64) (tools.EditorDraftFile, error) {
-	return b.inner.DraftFile(ctx, projectID, documentID, revision)
-}
-
 func (b *bumpingConflictEditor) ApplyAgentEdit(ctx context.Context, projectID string, edit tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error) {
 	b.mu.Lock()
 	if d, ok := b.docs[b.key]; ok {
