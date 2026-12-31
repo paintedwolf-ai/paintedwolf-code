@@ -429,29 +429,18 @@ func (p *Persister) collectTriggers(projectDir, excludeFeatureDir string) (map[s
 	}
 	if strings.TrimSpace(projectDir) != "" {
 		overlayDir := filepath.Join(projectDir, settingsoverlay.DirName(), "workflows")
-		entries, readErr := os.ReadDir(overlayDir)
-		if readErr == nil {
-			for _, ent := range entries {
-				if !ent.IsDir() || strings.HasPrefix(ent.Name(), "_") || ent.Name() == excludeFeatureDir {
-					continue
-				}
-				manifestPath := filepath.Join(overlayDir, ent.Name(), config.WorkflowManifestName)
-				if _, statErr := os.Stat(manifestPath); statErr != nil {
-					if os.IsNotExist(statErr) {
-						continue
-					}
-					return nil, statErr
-				}
-				m, loadErr := workflowdef.LoadManifestFromFile(manifestPath)
-				if loadErr != nil {
-					return nil, loadErr
-				}
+		if info, statErr := os.Stat(overlayDir); statErr == nil && info.IsDir() {
+			overlayRaw, err := workflowdef.LoadManifestsRaw(overlayDir, excludeFeatureDir)
+			if err != nil {
+				return nil, err
+			}
+			for k, m := range overlayRaw {
 				if tr := strings.TrimSpace(m.Trigger); tr != "" {
-					out[tr] = workflowdef.ManifestKey(m.ID, m.Version)
+					out[tr] = k
 				}
 			}
-		} else if !os.IsNotExist(readErr) {
-			return nil, readErr
+		} else if statErr != nil && !os.IsNotExist(statErr) {
+			return nil, statErr
 		}
 	}
 	return out, nil
