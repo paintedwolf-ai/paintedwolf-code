@@ -187,9 +187,15 @@ func TestDeclarationInventoryCoversEverySupportedLanguage(t *testing.T) {
 				fixture.language, extracted.Supported, extracted.Err))
 			continue
 		}
-		if parses := tsparsetest.Total(op); parses > 1 {
-			violations = append(violations, fmt.Sprintf("%s: ExtractDeclarations ran %d tree-sitter parses, want <= 1 (shared parse reuse)",
-				fixture.language, parses))
+		maxParses := 1
+		switch fixture.language {
+		case "vue", "svelte", "astro", "html":
+			// Page languages parse the outer document plus one embedded script.
+			maxParses = 2
+		}
+		if parses := tsparsetest.Total(op); parses > maxParses {
+			violations = append(violations, fmt.Sprintf("%s: ExtractDeclarations ran %d tree-sitter parses, want <= %d (shared parse reuse)",
+				fixture.language, parses, maxParses))
 		}
 
 		gotCounts := map[declKey]int{}

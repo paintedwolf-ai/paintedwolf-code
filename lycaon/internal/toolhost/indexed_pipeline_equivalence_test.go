@@ -689,9 +689,9 @@ func TestIndexedPipelineSSOTWithNthTransformParity(t *testing.T) {
 
 func TestReadtagsFzfPartialFileMatchesWithFastPathOnAndOff(t *testing.T) {
 	t.Parallel()
-	observed := &pipePlanRecorder{}
-	envOn, catOn := newIndexedPipelineEnv(t, true, observed)
-	envOff, _ := newIndexedPipelineEnv(t, false, nil)
+	var observed pipelinePlans
+	envOn, catOn := newIndexedPipelineEnv(t, search.PlanModeForceOn, 0, observed.record)
+	envOff, _ := newIndexedPipelineEnv(t, search.PlanModeForceOff, 0, nil)
 
 	seed := func(dir string) {
 		testutil.FailErr(t, "write good.go", os.WriteFile(filepath.Join(dir, "good.go"), []byte("package p\n\nfunc GoodClean() {}\n"), 0o600))
