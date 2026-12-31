@@ -194,7 +194,8 @@ func TestDestroyTreatsAViewTheAdapterNoLongerHoldsAsReleased(t *testing.T) {
 
 func TestRoundStartSealingInheritedEditsPreservesLaneLineage(t *testing.T) {
 	ctx := t.Context()
-	branches := t.TempDir()
+	stateRoot := t.TempDir()
+	branches := enginepaths.WorkerBranchesRootUnder(stateRoot)
 	privateGit, err := workspace.OpenPrivateGit(branches)
 	testutil.FailErr(t, "open private Git", err)
 	manager := workspace.NewManager(branches, platform.NewSelector(platform.Config{}), workspace.Filesystem{}).WithPrivateGit(privateGit)
@@ -207,7 +208,7 @@ func TestRoundStartSealingInheritedEditsPreservesLaneLineage(t *testing.T) {
 	testutil.FailErr(t, "write round 1", os.WriteFile(filepath.Join(binding.Root, "r1.txt"), []byte("round-1\n"), 0o644))
 	settled := map[string]bool{}
 	isSettled := func(id string) bool { return settled[id] }
-	cp1, err := workspace.PublishBranchCheckpoint(ctx, "", binding.Root, isSettled)
+	cp1, err := workspace.PublishBranchCheckpoint(ctx, stateRoot, binding.Root, isSettled)
 	testutil.FailErr(t, "publish round 1", err)
 	if cp1 == "" {
 		t.Fatal("round 1 checkpoint is empty")
@@ -216,7 +217,7 @@ func TestRoundStartSealingInheritedEditsPreservesLaneLineage(t *testing.T) {
 
 	// Surviving edit before round 2 binds is sealed by RoundStart; it is not a settled result.
 	testutil.FailErr(t, "write surviving edit", os.WriteFile(filepath.Join(binding.Root, "surviving.txt"), []byte("between rounds\n"), 0o644))
-	sealID, err := workspace.RoundStart(ctx, "", binding.Root)
+	sealID, err := workspace.RoundStart(ctx, stateRoot, binding.Root)
 	testutil.FailErr(t, "RoundStart seal", err)
 	if sealID == "" || sealID == cp1 {
 		t.Fatalf("RoundStart = %q, want distinct seal checkpoint (cp1=%q)", sealID, cp1)
@@ -231,14 +232,14 @@ func TestRoundStartSealingInheritedEditsPreservesLaneLineage(t *testing.T) {
 
 	// Round 2 edits and publishes; its parent chain must reach cp1.
 	testutil.FailErr(t, "write round 2", os.WriteFile(filepath.Join(binding.Root, "r2.txt"), []byte("round-2\n"), 0o644))
-	cp2, err := workspace.PublishBranchCheckpoint(ctx, "", binding.Root, isSettled)
+	cp2, err := workspace.PublishBranchCheckpoint(ctx, stateRoot, binding.Root, isSettled)
 	testutil.FailErr(t, "publish round 2", err)
 	if cp2 == "" || cp2 == cp1 || cp2 == sealID {
 		t.Fatalf("round 2 checkpoint = %q (cp1=%q seal=%q)", cp2, cp1, sealID)
 	}
 	meta, err := workspace.LoadJobMeta(enginepaths.MetaDirForBranchRoot(binding.Root))
 	testutil.FailErr(t, "load job meta", err)
-	_, manifest, err := meta.OpenPublication("", cp2)
+	_, manifest, err := meta.OpenPublication(stateRoot, cp2)
 	testutil.FailErr(t, "open round 2 manifest", err)
 	if len(manifest.ParentCheckpoints) != 1 || manifest.ParentCheckpoints[0] != cp1 {
 		t.Fatalf("round 2 ParentCheckpoints = %v, want [%s]", manifest.ParentCheckpoints, cp1)

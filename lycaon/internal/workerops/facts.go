@@ -179,7 +179,8 @@ func (r Reader) Read(ctx context.Context, actor workerrecords.Actor, w workerrec
 	for _, d := range dispositions {
 		snap.Dispositions[d.ResultID] = d
 	}
-	sessionUnusable := w.ClosedReason == workerrecords.CloseChatDeleted || (len(rounds) > 0 && w.ChildSessionID == "")
+	latestSettled := len(rounds) > 0 && rounds[len(rounds)-1].SettledAt != ""
+	sessionUnusable := w.ClosedReason == workerrecords.CloseChatDeleted || (latestSettled && w.ChildSessionID == "")
 	f := workerstate.Facts{
 		Closed:          w.ClosedAt != "" || sessionUnusable,
 		SessionUnusable: sessionUnusable,
@@ -299,7 +300,8 @@ func (r Reader) ReadBounded(ctx context.Context, actor workerrecords.Actor, w wo
 			return Snapshot{}, err
 		}
 	}
-	sessionUnusable := w.ClosedReason == workerrecords.CloseChatDeleted || (summary.HasRounds && w.ChildSessionID == "")
+	latestSettled := summary.LatestRound != nil && summary.LatestRound.SettledAt != ""
+	sessionUnusable := w.ClosedReason == workerrecords.CloseChatDeleted || (latestSettled && w.ChildSessionID == "")
 	f := workerstate.Facts{
 		Closed:          w.ClosedAt != "" || sessionUnusable,
 		SessionUnusable: sessionUnusable,

@@ -300,7 +300,7 @@ func (s *MergeService) assessChildRebase(ctx context.Context, chat ChatResults, 
 	alreadyHeld := heldBranchRoot != "" && child.WorkspaceRoot != "" &&
 		filepath.Clean(child.WorkspaceRoot) == filepath.Clean(heldBranchRoot)
 	if alreadyHeld {
-		if err := s.publishHeldOverlayCapture(ctx, chat, &child); err != nil {
+		if err := publishHeldOverlayCapture(ctx, chat, &child, s.Workspace); err != nil {
 			return PromoteAssessment{}, err
 		}
 	} else {
