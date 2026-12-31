@@ -1,10 +1,10 @@
 package session
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -228,7 +228,15 @@ func TestPrepareToolWireContentSummarizeSpillsFullPack(t *testing.T) {
 	testutil.FailErr(t, "read spilled pack from wire_spill_path", err)
 	spilledBytes, err := zstdcodec.Decompress(stored)
 	testutil.FailErr(t, "decompress spilled pack", err)
-	if !bytes.Contains(spilledBytes, raw) {
+	// The spill puts each element on its own line, so the values are compared.
+	_, spilledBody, _, ok := hostmarker.SplitToolJSONBody(string(spilledBytes))
+	if !ok {
+		t.Fatalf("spilled file at %s holds no JSON body", spillPath)
+	}
+	var spilled, want any
+	testutil.FailErr(t, "decode spilled pack", json.Unmarshal([]byte(spilledBody), &spilled))
+	testutil.FailErr(t, "decode original pack", json.Unmarshal(raw, &want))
+	if !reflect.DeepEqual(spilled, want) {
 		t.Fatalf("spilled file at %s (%d bytes) did not preserve full summarize pack", spillPath, len(spilledBytes))
 	}
 }
