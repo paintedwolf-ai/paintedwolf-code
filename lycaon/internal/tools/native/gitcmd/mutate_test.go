@@ -320,8 +320,18 @@ func TestWorktreeAddRemovePruneAndOperandValidation(t *testing.T) {
 	if rm := h.exec("git", "worktree", "remove", "./wt"); rm.err != nil || rm.result.Status != 0 {
 		t.Fatalf("worktree remove: %+v %v %s", rm.result, rm.err, rm.stderr)
 	}
+	// Prune forgets a checkout whose folder is gone and keeps the one still there.
+	h.git("worktree", "add", "-q", "-b", "stale-topic", "./stale")
+	h.git("worktree", "add", "-q", "-b", "live-topic", "./live")
+	testutil.FailErr(t, "delete stale checkout", os.RemoveAll(filepath.Join(h.root, "stale")))
+	if before := h.git("worktree", "list", "--porcelain"); !strings.Contains(before, "stale-topic") || !strings.Contains(before, "live-topic") {
+		t.Fatalf("registrations before prune:\n%s", before)
+	}
 	if prune := h.exec("git", "worktree", "prune"); prune.err != nil || prune.result.Status != 0 {
 		t.Fatalf("worktree prune: %+v %v %s", prune.result, prune.err, prune.stderr)
+	}
+	if after := h.git("worktree", "list", "--porcelain"); strings.Contains(after, "stale-topic") || !strings.Contains(after, "live-topic") {
+		t.Fatalf("registrations after prune:\n%s", after)
 	}
 
 	for _, argv := range [][]string{
