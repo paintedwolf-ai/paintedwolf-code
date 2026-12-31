@@ -29,6 +29,25 @@ var _ graph.FactView = (*DatabaseView)(nil)
 // errNotListed ends a question about files that a listing leaves out.
 var errNotListed = errors.New("question spells out an unlisted file")
 
+// storedFacts tracks the file digests answered by stored facts across a single
+// invocation and enforces consistency with file reads and delivery validation.
+type storedFacts struct {
+	digests map[string]string
+	reading bool
+}
+
+func (s *storedFacts) active() bool { return s.digests != nil }
+
+func (s *storedFacts) reset() {
+	s.digests = nil
+	s.reading = false
+}
+
+func (s *storedFacts) matches(name, digest string) bool {
+	expected, answered := s.digests[name]
+	return !answered || expected == "" || expected == digest
+}
+
 // ReadFacts gives read the listed files and one state of their stored facts. It
 // can call read twice, and only the last call counts. It reports false when
 // the stored facts cannot answer the question.
@@ -45,9 +64,9 @@ func (v *DatabaseView) ReadFacts(ctx context.Context, q relation.Question, read 
 	}
 	first := v.files == nil
 	for attempt := range 2 {
-		err = v.readFacts(ctx, q, read)
+		err = v.facts.read(ctx, v, q, read)
 		if err == nil {
-			err = v.confirmFacts(ctx)
+			err = v.facts.confirm(ctx, v)
 		}
 		if first && err != nil {
 			v.resetScan()
@@ -67,18 +86,18 @@ func (v *DatabaseView) ReadFacts(ctx context.Context, q relation.Question, read 
 
 // A graph subset can validate itself inside the fact reader. Its enclosing
 // statement confirms the stored rows once the read transaction has closed.
-func (v *DatabaseView) confirmFacts(ctx context.Context) error {
-	if v.stored == nil || v.readingFacts {
+func (s *storedFacts) confirm(ctx context.Context, v *DatabaseView) error {
+	if s.digests == nil || s.reading {
 		return v.verifyRead(ctx, nil)
 	}
-	err := v.readFacts(ctx, relation.Question{}, func([]graph.File, bool, *filefacts.Reader) error { return nil })
+	err := s.read(ctx, v, relation.Question{}, func([]graph.File, bool, *filefacts.Reader) error { return nil })
 	if errors.Is(err, declindex.ErrUnfilled) || errors.Is(err, errNotListed) || errors.Is(err, pagedview.ErrExpired) {
 		return graph.ErrRevoked
 	}
 	return err
 }
 
-func (v *DatabaseView) readFacts(ctx context.Context, q relation.Question, read func([]graph.File, bool, *filefacts.Reader) error) error {
+func (s *storedFacts) read(ctx context.Context, v *DatabaseView, q relation.Question, read func([]graph.File, bool, *filefacts.Reader) error) error {
 	v.reads = graph.ReadsPath
 	v.ensureScope()
 	if err := v.ignored.Err(); err != nil {
@@ -87,35 +106,35 @@ func (v *DatabaseView) readFacts(ctx context.Context, q relation.Question, read 
 	if err := v.pinGeneration(ctx); err != nil {
 		return err
 	}
-	drafts, err := v.draftText(ctx)
+	drafts, err := s.draftText(ctx, v)
 	if err != nil {
 		return err
 	}
 	sel := v.resolve(scanSelection{prefix: q.Prefix})
-	query, facts := v.factQuery()
+	query, facts := s.query(v)
 	facts.Drafts, facts.Unwatched, facts.MaxUnread = drafts, true, maxUnreadFacts
 	var filling *relation.Filling
-	res, err := v.Catalog.Trees.ReadFacts(ctx, query, facts, func(s declindex.FactSnapshot) error {
+	res, err := v.Catalog.Trees.ReadFacts(ctx, query, facts, func(snap declindex.FactSnapshot) error {
 		filling = nil
-		if unread := s.Reader.Unread; unread.Left() > 0 {
+		if unread := snap.Reader.Unread; unread.Left() > 0 {
 			filling = &relation.Filling{Read: unread.Total - unread.Left(), Total: unread.Total}
 		}
-		files, partial, err := v.storedFiles(ctx, s)
+		files, partial, err := s.files(ctx, v, snap)
 		if err != nil {
 			return err
 		}
-		if !v.lists(q, sel, files) {
+		if !s.lists(v, q, sel, files) {
 			return errNotListed
 		}
-		if err := v.pinStored(files); err != nil {
+		if err := s.pin(v, files); err != nil {
 			return err
 		}
-		v.readingFacts = true
-		defer func() { v.readingFacts = false }()
-		return read(files, partial, s.Reader)
+		s.reading = true
+		defer func() { s.reading = false }()
+		return read(files, partial, snap.Reader)
 	})
 	if filling != nil || res.Retry {
-		v.fillFacts(ctx)
+		s.fill(ctx, v)
 	}
 	if filling != nil && ctx.Err() != nil {
 		return errors.Join(filling, ctx.Err())
@@ -123,9 +142,9 @@ func (v *DatabaseView) readFacts(ctx context.Context, q relation.Question, read 
 	return err
 }
 
-// factQuery selects the files that a question over everything can list. Only
+// query selects the files that a question over everything can list. Only
 // their text tells the rest from those that state no language.
-func (v *DatabaseView) factQuery() (sourcecatalog.DeclarationQuery, declindex.FactQuery) {
+func (*storedFacts) query(v *DatabaseView) (sourcecatalog.DeclarationQuery, declindex.FactQuery) {
 	return sourcecatalog.DeclarationQuery{
 			ProjectID: v.Tools.Identity.ProjectID, Root: sourcecatalog.Root{ID: v.Root.ID, Path: v.Root.Path},
 			Scope:     sourcecatalog.FileScope{Audience: sourcecatalog.HumanAudience, IncludeHidden: true},
@@ -139,15 +158,15 @@ func (v *DatabaseView) factQuery() (sourcecatalog.DeclarationQuery, declindex.Fa
 		}
 }
 
-// fillFacts outlives the question, so it has a view of its own.
-func (v *DatabaseView) fillFacts(ctx context.Context) {
+// fill outlives the question, so it has a view of its own.
+func (s *storedFacts) fill(ctx context.Context, v *DatabaseView) {
 	background := &DatabaseView{Root: v.Root, Tools: v.Tools, Scope: v.Scope}
 	background.ensureScope()
-	query, facts := background.factQuery()
+	query, facts := s.query(background)
 	v.Catalog.Trees.FillFacts(ctx, query, facts)
 }
 
-func (v *DatabaseView) draftText(ctx context.Context) (map[string][]byte, error) {
+func (*storedFacts) draftText(ctx context.Context, v *DatabaseView) (map[string][]byte, error) {
 	drafts := v.selectDrafts(scanSelection{})
 	texts := make(map[string][]byte, len(drafts))
 	if len(drafts) == 0 {
@@ -178,9 +197,9 @@ func (v *DatabaseView) draftText(ctx context.Context) (map[string][]byte, error)
 	return texts, nil
 }
 
-// storedFiles applies the rule of takes to what is stored.
-func (v *DatabaseView) storedFiles(ctx context.Context, s declindex.FactSnapshot) (files []graph.File, partial bool, err error) {
-	heads, err := s.Reader.Heads()
+// files applies the rule of takes to what is stored.
+func (*storedFacts) files(ctx context.Context, v *DatabaseView, snap declindex.FactSnapshot) (files []graph.File, partial bool, err error) {
+	heads, err := snap.Reader.Heads()
 	if err != nil {
 		return nil, false, err
 	}
@@ -193,8 +212,8 @@ func (v *DatabaseView) storedFiles(ctx context.Context, s declindex.FactSnapshot
 		return nil, false, err
 	}
 	defer func() { _ = root.Close() }()
-	partial = s.Partial
-	for _, f := range s.Files {
+	partial = snap.Partial
+	for _, f := range snap.Files {
 		taken, err := v.takes(ctx, scanSelection{}, f.Path)
 		if err != nil {
 			return nil, false, err
@@ -216,10 +235,10 @@ func (v *DatabaseView) storedFiles(ctx context.Context, s declindex.FactSnapshot
 				return nil, false, graph.ErrRevoked
 			}
 			file = item.file
-		case s.Reader.Unread.Has(f.Path):
+		case snap.Reader.Unread.Has(f.Path):
 			// Only its text can tell the language of some files.
 			if file.Lang = filekind.LanguageForPath(f.Path); file.Lang == "" {
-				s.Reader.Unread.Read(f.Path)
+				snap.Reader.Unread.Read(f.Path)
 			}
 		case head != nil:
 			file.Lang, file.Size = head.Lang, head.Size
@@ -235,14 +254,14 @@ func (v *DatabaseView) storedFiles(ctx context.Context, s declindex.FactSnapshot
 		}
 		files = append(files, file)
 	}
-	if s.Reader.Unread.Wanted() {
+	if snap.Reader.Unread.Wanted() {
 		return nil, false, filefacts.ErrUnread
 	}
 	return files, partial, nil
 }
 
 // lists reports whether the listed files are all that a question can mean.
-func (v *DatabaseView) lists(q relation.Question, sel scanSelection, files []graph.File) bool {
+func (*storedFacts) lists(v *DatabaseView, q relation.Question, sel scanSelection, files []graph.File) bool {
 	if q.Path != "" {
 		_, found := slices.BinarySearchFunc(files, q.Path, func(f graph.File, name string) int { return strings.Compare(f.Path, name) })
 		return found
@@ -259,13 +278,13 @@ func (v *DatabaseView) lists(q relation.Question, sel scanSelection, files []gra
 	return v.answeredByIndex(sel, matched)
 }
 
-// pinStored holds every statement of an invocation to one state of the files. A
+// pin holds every statement of an invocation to one state of the files. A
 // file that is not read has no digest until a statement needs it.
-func (v *DatabaseView) pinStored(files []graph.File) error {
+func (s *storedFacts) pin(v *DatabaseView, files []graph.File) error {
 	digests := make(map[string]string, len(files))
 	for _, f := range files {
-		before, listed := v.stored[f.Path]
-		if v.stored != nil && !listed || before != "" && f.Digest != "" && before != f.Digest {
+		before, listed := s.digests[f.Path]
+		if s.digests != nil && !listed || before != "" && f.Digest != "" && before != f.Digest {
 			return graph.ErrRevoked
 		}
 		if read := v.files[f.Path]; read != nil && f.Digest != "" && read.file.Digest != f.Digest {
@@ -273,9 +292,9 @@ func (v *DatabaseView) pinStored(files []graph.File) error {
 		}
 		digests[f.Path] = cmp.Or(f.Digest, before)
 	}
-	if v.stored != nil && len(v.stored) != len(digests) {
+	if s.digests != nil && len(s.digests) != len(digests) {
 		return graph.ErrRevoked
 	}
-	v.stored = digests
+	s.digests = digests
 	return nil
 }

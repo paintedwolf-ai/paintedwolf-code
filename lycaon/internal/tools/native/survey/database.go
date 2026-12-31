@@ -42,17 +42,15 @@ type DatabaseView struct {
 	PinnedAt time.Time
 	files    map[string]*databaseCapture
 	// reads is the filter that the graph lists with.
-	reads graph.Reads
-	// stored holds the digests of the files that stored facts answered for.
-	stored       map[string]string
-	held         *heldText
-	loaded       bool
-	narrow       map[string]error
-	prefixes     map[string]prefixListing
-	markers      map[string]graph.PackageMarker
-	draftsAtPin  map[string]tools.EditorDocumentState
-	readingFacts bool
-	pinned       pinnedRoot
+	reads       graph.Reads
+	facts       storedFacts
+	held        *heldText
+	loaded      bool
+	narrow      map[string]error
+	prefixes    map[string]prefixListing
+	markers     map[string]graph.PackageMarker
+	draftsAtPin map[string]tools.EditorDocumentState
+	pinned      pinnedRoot
 	history      *historyView
 	index        []graph.File
 	indexErr     error
@@ -116,8 +114,8 @@ func (v *DatabaseView) Validate(ctx context.Context) error {
 	if err := v.Tools.Host.Databases.Guard(ctx, []string{v.IdentityValue.RootID}, func() error { return nil }); err != nil {
 		return err
 	}
-	if v.stored != nil {
-		return v.confirmFacts(ctx)
+	if v.facts.active() {
+		return v.facts.confirm(ctx, v)
 	}
 	// Revalidate at the graph's delivery barriers, never once per file.
 	// A new draft must invalidate a previously disk-only pin as well.
@@ -230,7 +228,7 @@ func (v *DatabaseView) resetScan() {
 	h := v.heldText()
 	h.drop(v.files)
 	v.files = nil
-	v.stored = nil
+	v.facts.reset()
 	v.loaded = false
 	v.pinned.forget()
 	v.narrow = nil
@@ -531,7 +529,7 @@ func (v *DatabaseView) pin(ctx context.Context, root *os.Root, name string) (*da
 		return nil, false, graph.ErrRevoked
 	}
 	source, err := v.pinContent(ctx, root, name)
-	if digest, answered := v.stored[name]; err == nil && answered && digest != "" && digest != source.file.Digest {
+	if err == nil && !v.facts.matches(name, source.file.Digest) {
 		v.heldText().drop(map[string]*databaseCapture{name: source})
 		return nil, false, graph.ErrRevoked
 	}

@@ -6,8 +6,6 @@ import (
 	"os"
 	"syscall"
 
-	"github.com/lycaon/lycaon/internal/repochange"
-	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"golang.org/x/sys/windows"
 )
