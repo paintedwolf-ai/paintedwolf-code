@@ -91,6 +91,8 @@ func TestReleaseRootsLeavesOtherRootsAlone(t *testing.T) {
 	if headSnapID != keptSnap.ID {
 		t.Fatalf("remaining head snapshot_id = %q, want kept %q", headSnapID, keptSnap.ID)
 	}
+	_, err = store.Sweep(t.Context(), time.Now().Add(-Retention))
+	testutil.FailErr(t, "sweep released manifests", err)
 	var keptFileCount, goneFileCount int
 	testutil.FailErr(t, "count keep.txt", store.db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM source_manifest_entries WHERE path = 'keep.txt'`).Scan(&keptFileCount))
 	testutil.FailErr(t, "count drop.txt", store.db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM source_manifest_entries WHERE path = 'drop.txt'`).Scan(&goneFileCount))
