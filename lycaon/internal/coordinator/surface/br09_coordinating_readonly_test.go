@@ -130,6 +130,9 @@ func TestBR09RoutingAndReadOnlyCommandEffectsBesideWorkers(t *testing.T) {
 						}
 					} else if inFlight == 0 && (delivered > 0 || pending > 0) {
 						want := surface.SurfaceImplementOverlayPromote
+						if pending == 0 {
+							want = toolcontract.SurfaceImplementInvestigate
+						}
 						if posture == api.SessionPostureVet {
 							want = "observe_investigate"
 						}
