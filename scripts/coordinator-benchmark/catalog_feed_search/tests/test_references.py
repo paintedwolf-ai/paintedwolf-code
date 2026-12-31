@@ -122,7 +122,13 @@ class ReferenceSearchAndReplaceTests(unittest.TestCase):
                 CodeQuerySpec(form="case_sensitive_literal", pattern="Alpha", case_sensitive=True),
                 boundary_patterns=("node_modules",),
             )
-            self.assertTrue(all(h.match_text == "Alpha" for h in cs.hits))
+            self.assertEqual(
+                sorted(h.identity_key() for h in cs.hits),
+                [
+                    ("src/alpha.txt", 1, 6, 11, "Alpha"),
+                    ("src/crlf.txt", 1, 0, 5, "Alpha"),
+                ],
+            )
 
             # Whole-word.
             ww = reference_search(

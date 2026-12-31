@@ -353,7 +353,9 @@ class TestCF07G01Controls(unittest.TestCase):
         self.assertEqual(incident["sidecar_disposition"], "confirmed_cold_boundary")
         self.assertTrue(incident["routes"]["find"]["observed_warming_state"])
         self.assertFalse(incident["routes"]["grep"]["observed_warming_state"])
-        self.assertTrue(all(edge["evaluation"]["verdict"] == "PASS" for edge in report["edges"]))
+        expected_edges = [f"G01-edge-cold-{route}" for route in cf07_g01.G01_COMMANDS]
+        self.assertEqual([edge["edge"] for edge in report["edges"]], expected_edges)
+        self.assertEqual([edge["evaluation"]["verdict"] for edge in report["edges"]], ["PASS"] * len(expected_edges))
 
     def test_g01_cold_and_settled_live_tree_regression_matrix(self) -> None:
         # Both cold (no complete generation -> live tree walk) and settled calls must answer
