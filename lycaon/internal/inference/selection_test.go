@@ -22,9 +22,16 @@ func TestSelectDeviceUsesStablePhysicalFacts(t *testing.T) {
 		t.Fatalf("explicit selection: %+v, %v", chosen, err)
 	}
 	devices[1].RecommendedBytes = devices[2].RecommendedBytes
-	chosen, err = SelectDevice(Inventory{Devices: devices}, nil)
-	if err != nil || chosen.PhysicalDevice != devices[1].PhysicalDevice {
-		t.Fatalf("equal-capacity selection: %+v, %v", chosen, err)
+	for _, order := range [][]DeviceFacts{devices, {devices[2], devices[0], devices[1]}} {
+		chosen, err = SelectDevice(Inventory{Devices: order}, nil)
+		if err != nil || chosen.PhysicalDevice != devices[1].PhysicalDevice {
+			t.Fatalf("equal-capacity selection (%+v): %+v, %v", order, chosen, err)
+		}
+	}
+	for _, requested := range []*PhysicalDevice{{Kind: "pci", Address: "0000:05:00.0"}, {Kind: "ordinal", Address: "0"}} {
+		if got, err := SelectDevice(Inventory{Devices: devices}, requested); !errors.Is(err, ErrIdentity) {
+			t.Fatalf("missing requested device %+v in populated inventory: got %+v, err=%v, want ErrIdentity", requested, got, err)
+		}
 	}
 	for _, requested := range []*PhysicalDevice{nil, {Kind: "pci", Address: "0000:05:00.0"}, {Kind: "ordinal", Address: "0"}} {
 		if _, err := SelectDevice(Inventory{}, requested); !errors.Is(err, ErrIdentity) {
