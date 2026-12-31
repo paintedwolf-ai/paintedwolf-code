@@ -115,6 +115,26 @@ func TestRefusedCheckIsUnverifiable(t *testing.T) {
 	}
 }
 
+// A check obeys the rule for the commands it runs. In Ask mode a reading check
+// has its verdict, and one that starts a program is refused.
+func TestCheckInAskModeRunsWhatAskModeRuns(t *testing.T) {
+	for source, verdict := range map[string]string{
+		"printf ok | verify":     api.SourceVerdictPassed,
+		"/bin/echo ok | verify":  api.SourceVerdictUnverifiable,
+		"verify":                 api.SourceVerdictUnverifiable,
+		"printf ok | verify; ls": api.SourceVerdictPassed,
+	} {
+		f := newCheckFixture(t, "/bin/echo declared")
+		f.Configure = func(tc *tools.ToolContext) {
+			tc.Source.AskMode = true
+			tc.Effects.Out = f.out
+		}
+		if result := f.check(t, source); result.Outcome != verdict {
+			t.Errorf("%s = %+v", source, result)
+		}
+	}
+}
+
 func TestCheckWithRunningJobsHasNoVerdictYet(t *testing.T) {
 	f := newCheckFixture(t, "")
 	if result := f.check(t, "sleep 5 & printf ok | verify"); result.Outcome != "" || f.out.SourceRun != nil {
