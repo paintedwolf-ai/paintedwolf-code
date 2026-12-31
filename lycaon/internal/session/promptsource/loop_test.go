@@ -291,7 +291,7 @@ func (l overlayTestLedger) ReadTask(_ context.Context, id string) (*api.WorkerTa
 	return task, ok, nil
 }
 
-func (l overlayTestLedger) ListPendingOutcomesForParent(_ context.Context, parentSessionID string) ([]api.WorkerTask, error) {
+func (l overlayTestLedger) ListPendingOutcomesForParent(_ context.Context, parentSessionID, _ string) ([]api.WorkerTask, error) {
 	var out []api.WorkerTask
 	for _, task := range l.tasks {
 		if task.ParentSessionID == parentSessionID {
