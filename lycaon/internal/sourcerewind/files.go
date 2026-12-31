@@ -91,7 +91,10 @@ func matchState(root string, v sourceledger.RestorableVersion) error {
 	return nil
 }
 
-var testHookBeforeRenameRemove func()
+var (
+	testHookBeforeRenameRemove func()
+	testHookBeforeRemoveCommit func() error
+)
 
 func pubStatePtr(s fseffect.PublicationState) *fseffect.PublicationState {
 	return &s
@@ -107,6 +110,11 @@ func removeState(root string, v sourceledger.RestorableVersion) (*fseffect.Publi
 		return pubStatePtr(pub), err
 	}
 	pub, err := fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveFile, Location: loc, BeforeCommit: func(target fseffect.Target) error {
+		if testHookBeforeRemoveCommit != nil {
+			if hookErr := testHookBeforeRemoveCommit(); hookErr != nil {
+				return hookErr
+			}
+		}
 		// The descriptor held by fseffect confines the last check and unlink.
 		file, err := target.Open()
 		if err != nil {
@@ -191,12 +199,15 @@ func transition(f File, before, after sourceledger.RestorableVersion) (*fseffect
 	}
 	if pub, err := replaceState(f.RootPath, absent, after, f.Mode, f.AllowedRoots); err != nil {
 		if pub == nil || !pub.Committed() {
+			if pub != nil && *pub == fseffect.PublicationUnknown {
+				return pubStatePtr(fseffect.PublicationUnknown), err
+			}
 			return pubStatePtr(fseffect.PublicationNotCommitted), err
 		}
 		// Target was published but directory sync failed; try to take it back
 		// so the operation does not strand both paths.
 		if _, undoErr := removeState(f.RootPath, after); undoErr != nil {
-			return pubStatePtr(fseffect.PublicationNotCommitted), fmt.Errorf("rewind rename diverged between %s and %s: %w", before.Path, after.Path, errors.Join(err, undoErr))
+			return pubStatePtr(fseffect.PublicationUnknown), fmt.Errorf("rewind rename diverged between %s and %s: %w", before.Path, after.Path, errors.Join(err, undoErr))
 		}
 		return pubStatePtr(fseffect.PublicationNotCommitted), err
 	}
@@ -211,7 +222,10 @@ func transition(f File, before, after sourceledger.RestorableVersion) (*fseffect
 		return remPub, remErr
 	}
 	if _, undoErr := removeState(f.RootPath, after); undoErr != nil {
-		return pubStatePtr(fseffect.PublicationNotCommitted), fmt.Errorf("rewind rename diverged between %s and %s: %w", before.Path, after.Path, errors.Join(remErr, undoErr))
+		return pubStatePtr(fseffect.PublicationUnknown), fmt.Errorf("rewind rename diverged between %s and %s: %w", before.Path, after.Path, errors.Join(remErr, undoErr))
+	}
+	if remPub != nil && *remPub == fseffect.PublicationUnknown {
+		return pubStatePtr(fseffect.PublicationUnknown), fmt.Errorf("rewind rename diverged between %s and %s: %w", before.Path, after.Path, remErr)
 	}
 	return pubStatePtr(fseffect.PublicationNotCommitted), remErr
 }

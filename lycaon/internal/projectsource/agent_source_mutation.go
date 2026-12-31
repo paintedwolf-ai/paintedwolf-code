@@ -169,7 +169,7 @@ func (m *agentSourceMutation) Finish(ctx context.Context, publication *fseffect.
 	if m.row.Status == SourceMutationCommitted {
 		return effectErr
 	}
-	if publication != nil && !publication.Committed() {
+	if publication != nil && *publication == fseffect.PublicationNotCommitted {
 		if effectErr == nil {
 			effectErr = errors.New("file publication did not commit")
 		}

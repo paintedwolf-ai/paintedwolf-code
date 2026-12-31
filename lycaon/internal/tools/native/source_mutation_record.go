@@ -90,11 +90,15 @@ func applyPreparedAgentMutation(ctx context.Context, tc tools.ToolContext, mutat
 		return finishAgentMutation(ctx, tc, mutation, journal, &notCommitted, err)
 	}
 	var pub *fseffect.PublicationState
-	if outcome == writeCommitted {
+	switch outcome {
+	case writeCommitted:
 		state := fseffect.PublicationDurable
 		if err != nil {
 			state = fseffect.PublicationReplaced
 		}
+		pub = &state
+	case writeUnconfirmed:
+		state := fseffect.PublicationUnknown
 		pub = &state
 	}
 	return finishAgentMutation(ctx, tc, mutation, journal, pub, err)

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -1175,32 +1176,9 @@ func TestInterruptedRenameBetweenWriteAndRemoveFinishesOnRecovery(t *testing.T) 
 	fix.op.Phase = sourcerewind.PhaseApplying
 	fix.op.Pending = true
 	fix.op.Applied = 0
-	opID := uuid.NewSHA1(uuid.NameSpaceOID, []byte(fmt.Sprintf("%s/%s/%d", fix.op.AttemptID, sourceledger.CauseSessionRewind, 0))).String()
-	_, err := fix.mutations.PrepareEffect(t.Context(), sourceeffect.Plan{
-		Record: sourceledger.RecordInput{
-			RecordLocation: sourceledger.RecordLocation{
-				RootID:     fix.op.Files[0].Target.RootID,
-				Path:       "renamed.txt",
-				FromRootID: fix.op.Files[0].Expected.RootID,
-				FromPath:   "alpha.txt",
-				EntryKind:  sourceledger.EntryKindFile,
-			},
-			ProjectID:    fix.op.ProjectID,
-			BranchID:     fix.op.Files[0].BranchID,
-			FileID:       fix.op.Files[0].FileID,
-			Op:           api.SourceChangeOpRename,
-			Origin:       api.SourceChangeOriginUser,
-			OperationID:  opID,
-			BatchID:      fix.op.AttemptID,
-			Cause:        sourceledger.CauseSessionRewind,
-			Before:       content,
-			After:        content,
-			BeforeSHA256: fix.op.Files[0].Expected.SHA256,
-			AfterSHA256:  fix.op.Files[0].Target.SHA256,
-		},
-		Target: fseffect.Location{Root: fix.rootDir, Rel: "renamed.txt"},
-		From:   fseffect.Location{Root: fix.rootDir, Rel: "alpha.txt"},
-	})
+	effect, err := sourcerewind.BuildFileEffectForTest(fix.op, 0, false, 0)
+	testutil.FailErr(t, "build interrupted rename effect", err)
+	_, err = fix.mutations.PrepareEffect(t.Context(), effect)
 	testutil.FailErr(t, "prepare interrupted rename", err)
 	testutil.FailErr(t, "publish target before simulated crash",
 		os.WriteFile(filepath.Join(fix.rootDir, "renamed.txt"), content, 0o644))
@@ -1231,32 +1209,9 @@ func TestRenamedFileStopBeforeReceiptRecoversCommitted(t *testing.T) {
 	fix.op.Phase = sourcerewind.PhaseApplying
 	fix.op.Pending = true
 	fix.op.Applied = 0
-	opID := uuid.NewSHA1(uuid.NameSpaceOID, []byte(fmt.Sprintf("%s/%s/%d", fix.op.AttemptID, sourceledger.CauseSessionRewind, 0))).String()
-	_, err := fix.mutations.PrepareEffect(t.Context(), sourceeffect.Plan{
-		Record: sourceledger.RecordInput{
-			RecordLocation: sourceledger.RecordLocation{
-				RootID:     fix.op.Files[0].Target.RootID,
-				Path:       "renamed.txt",
-				FromRootID: fix.op.Files[0].Expected.RootID,
-				FromPath:   "alpha.txt",
-				EntryKind:  sourceledger.EntryKindFile,
-			},
-			ProjectID:    fix.op.ProjectID,
-			BranchID:     fix.op.Files[0].BranchID,
-			FileID:       fix.op.Files[0].FileID,
-			Op:           api.SourceChangeOpRename,
-			Origin:       api.SourceChangeOriginUser,
-			OperationID:  opID,
-			BatchID:      fix.op.AttemptID,
-			Cause:        sourceledger.CauseSessionRewind,
-			Before:       content,
-			After:        content,
-			BeforeSHA256: fix.op.Files[0].Expected.SHA256,
-			AfterSHA256:  fix.op.Files[0].Target.SHA256,
-		},
-		Target: fseffect.Location{Root: fix.rootDir, Rel: "renamed.txt"},
-		From:   fseffect.Location{Root: fix.rootDir, Rel: "alpha.txt"},
-	})
+	effect, err := sourcerewind.BuildFileEffectForTest(fix.op, 0, false, 0)
+	testutil.FailErr(t, "build rename effect before crash", err)
+	_, err = fix.mutations.PrepareEffect(t.Context(), effect)
 	testutil.FailErr(t, "prepare rename before crash", err)
 	testutil.FailErr(t, "rename on disk before crash",
 		os.Rename(filepath.Join(fix.rootDir, "alpha.txt"), filepath.Join(fix.rootDir, "renamed.txt")))
@@ -1290,32 +1245,9 @@ func TestRollbackRemovesInterruptedRenameTargetAndRestoresEarlierFiles(t *testin
 	fix.op.Phase = sourcerewind.PhaseApplying
 	fix.op.Applied = 1
 	fix.op.Pending = true
-	opID := uuid.NewSHA1(uuid.NameSpaceOID, []byte(fmt.Sprintf("%s/%s/%d", fix.op.AttemptID, sourceledger.CauseSessionRewind, 1))).String()
-	_, err := fix.mutations.PrepareEffect(t.Context(), sourceeffect.Plan{
-		Record: sourceledger.RecordInput{
-			RecordLocation: sourceledger.RecordLocation{
-				RootID:     fix.op.Files[1].Target.RootID,
-				Path:       "beta-renamed.txt",
-				FromRootID: fix.op.Files[1].Expected.RootID,
-				FromPath:   "beta.txt",
-				EntryKind:  sourceledger.EntryKindFile,
-			},
-			ProjectID:    fix.op.ProjectID,
-			BranchID:     fix.op.Files[1].BranchID,
-			FileID:       fix.op.Files[1].FileID,
-			Op:           api.SourceChangeOpRename,
-			Origin:       api.SourceChangeOriginUser,
-			OperationID:  opID,
-			BatchID:      fix.op.AttemptID,
-			Cause:        sourceledger.CauseSessionRewind,
-			Before:       betaContent,
-			After:        betaContent,
-			BeforeSHA256: fix.op.Files[1].Expected.SHA256,
-			AfterSHA256:  fix.op.Files[1].Target.SHA256,
-		},
-		Target: fseffect.Location{Root: fix.rootDir, Rel: "beta-renamed.txt"},
-		From:   fseffect.Location{Root: fix.rootDir, Rel: "beta.txt"},
-	})
+	effect, err := sourcerewind.BuildFileEffectForTest(fix.op, 1, false, 0)
+	testutil.FailErr(t, "build interrupted rename effect for rollback", err)
+	_, err = fix.mutations.PrepareEffect(t.Context(), effect)
 	testutil.FailErr(t, "prepare interrupted rename for rollback", err)
 	testutil.FailErr(t, "publish beta-renamed.txt before crash",
 		os.WriteFile(filepath.Join(fix.rootDir, "beta-renamed.txt"), betaContent, 0o644))
@@ -1393,5 +1325,111 @@ func TestUncommittedStepClearsPendingBeforeRollbackAndSurvivesRestart(t *testing
 	}
 	if got := fix.readDisk(t, "renamed.txt"); got != content {
 		t.Fatalf("renamed.txt after restart = %q, want external file %q retained", got, content)
+	}
+}
+
+func TestRenameTakeBackFailureStaysPendingAndDoesNotRollBack(t *testing.T) {
+	fix := newRecoveryFixture(t)
+	fix.op.Files = fix.op.Files[:1]
+	fix.op.Files[0].Target.Path = "renamed.txt"
+	fix.op.Files[0].Target.Content = fix.op.Files[0].Expected.Content
+	fix.op.Files[0].Target.SHA256 = fix.op.Files[0].Expected.SHA256
+
+	restore := sourcerewind.SetTestHookBeforeRenameRemove(func() {
+		testutil.FailErr(t, "mutate source before remove",
+			os.WriteFile(filepath.Join(fix.rootDir, "alpha.txt"), []byte("external-src\n"), 0o644))
+		testutil.FailErr(t, "mutate target before take-back",
+			os.WriteFile(filepath.Join(fix.rootDir, "renamed.txt"), []byte("external-dst\n"), 0o644))
+	})
+	t.Cleanup(restore)
+
+	err := fix.service.Apply(t.Context(), fix.proj, fix.op, func() error { return nil })
+	if err == nil {
+		t.Fatal("Apply succeeded despite rename take-back failure")
+	}
+	if !strings.Contains(err.Error(), "alpha.txt") || !strings.Contains(err.Error(), "renamed.txt") {
+		t.Fatalf("Apply error = %q, want both alpha.txt and renamed.txt named", err.Error())
+	}
+	if !fix.op.Pending {
+		t.Fatal("op.Pending was cleared after unsettled rename take-back failure")
+	}
+	if fix.op.Phase == sourcerewind.PhaseRolledBack {
+		t.Fatalf("op.Phase = %s, must not end as rolled back", fix.op.Phase)
+	}
+
+	rbErr := fix.service.Rollback(t.Context(), fix.op, func() error { return nil })
+	if rbErr == nil {
+		t.Fatal("Rollback succeeded despite unsettled rename take-back failure")
+	}
+	if !fix.op.Pending {
+		t.Fatal("op.Pending was cleared by Rollback")
+	}
+	if fix.op.Phase == sourcerewind.PhaseRolledBack {
+		t.Fatalf("op.Phase = %s after Rollback, must not end as rolled back", fix.op.Phase)
+	}
+	if got := fix.readDisk(t, "renamed.txt"); got != "external-dst\n" {
+		t.Fatalf("renamed.txt = %q, want diverged target preserved", got)
+	}
+}
+
+func TestRemoveRestoreFailureStaysPendingAndNamesQuarantine(t *testing.T) {
+	fix := newRecoveryFixture(t)
+	fix.op.Files = fix.op.Files[:1]
+	origContent := string(fix.op.Files[0].Expected.Content)
+	fix.op.Files[0].Target.State = api.SourceVersionStateAbsent
+	fix.op.Files[0].Target.Content = nil
+	fix.op.Files[0].Target.SHA256 = ""
+
+	restore := sourcerewind.SetTestHookBeforeRemoveCommit(func() error {
+		// Re-occupy alpha.txt while the original file is quarantined so
+		// restoreStagedEntry fails and leaves the user's file at .paintedwolf-remove-*.
+		testutil.FailErr(t, "re-occupy alpha.txt during remove",
+			os.WriteFile(filepath.Join(fix.rootDir, "alpha.txt"), []byte("concurrent-file\n"), 0o644))
+		return errors.New("refused removal")
+	})
+	t.Cleanup(restore)
+
+	err := fix.service.Apply(t.Context(), fix.proj, fix.op, func() error { return nil })
+	if err == nil {
+		t.Fatal("Apply succeeded despite remove restore failure")
+	}
+	if !strings.Contains(err.Error(), ".paintedwolf-remove-") {
+		t.Fatalf("Apply error = %q, want quarantine name .paintedwolf-remove-", err.Error())
+	}
+	if !fix.op.Pending {
+		t.Fatal("op.Pending was cleared after remove restore failure")
+	}
+	if fix.op.Phase == sourcerewind.PhaseRolledBack {
+		t.Fatalf("op.Phase = %s, must not end as rolled back", fix.op.Phase)
+	}
+
+	entries, readErr := os.ReadDir(fix.rootDir)
+	testutil.FailErr(t, "read root dir", readErr)
+	var quarantineName string
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".paintedwolf-remove-") {
+			quarantineName = entry.Name()
+			break
+		}
+	}
+	if quarantineName == "" {
+		t.Fatal("expected quarantined .paintedwolf-remove-* file on disk")
+	}
+	if !strings.Contains(err.Error(), quarantineName) {
+		t.Fatalf("Apply error = %q, want exact quarantine filename %q", err.Error(), quarantineName)
+	}
+	if got := fix.readDisk(t, quarantineName); got != origContent {
+		t.Fatalf("quarantined file %s = %q, want original %q", quarantineName, got, origContent)
+	}
+
+	rbErr := fix.service.Rollback(t.Context(), fix.op, func() error { return nil })
+	if rbErr == nil {
+		t.Fatal("Rollback succeeded despite remove restore failure")
+	}
+	if !fix.op.Pending {
+		t.Fatal("op.Pending was cleared by Rollback")
+	}
+	if fix.op.Phase == sourcerewind.PhaseRolledBack {
+		t.Fatalf("op.Phase = %s after Rollback, must not end as rolled back", fix.op.Phase)
 	}
 }
