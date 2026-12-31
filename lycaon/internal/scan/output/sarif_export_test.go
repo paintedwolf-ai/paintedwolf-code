@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/advisory"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/owenrumney/go-sarif/v2/sarif"
 )
@@ -130,32 +131,33 @@ func TestExportSARIFGroupsRunsByDriver(t *testing.T) {
 	}
 }
 
-func TestExportSARIFTruncationProperty(t *testing.T) {
-	data, err := ExportSARIF(nil, true)
-	if err != nil {
-		t.Fatalf("ExportSARIF(truncated=true): %v", err)
-	}
-	report, err := sarif.FromBytes(data)
-	if err != nil {
-		t.Fatalf("parse truncated SARIF: %v", err)
-	}
-	if len(report.Runs) != 1 || report.Runs[0].Properties == nil || report.Runs[0].Properties["truncated"] != true {
-		t.Fatalf("truncated run properties = %#v, want runs[0].properties.truncated=true", report.Runs)
-	}
-
-	untruncated, err := ExportSARIF(nil, false)
-	if err != nil {
-		t.Fatalf("ExportSARIF(truncated=false): %v", err)
-	}
-	untruncReport, err := sarif.FromBytes(untruncated)
-	if err != nil {
-		t.Fatalf("parse untruncated SARIF: %v", err)
-	}
-	if len(untruncReport.Runs) != 1 {
-		t.Fatalf("untruncated runs = %d, want 1", len(untruncReport.Runs))
-	}
-	if val, ok := untruncReport.Runs[0].Properties["truncated"]; ok && val == true {
-		t.Fatalf("untruncated run unexpectedly marked truncated=true: %#v", untruncReport.Runs[0].Properties)
+func TestExportSARIFMarksEveryTruncatedRun(t *testing.T) {
+	secret := findingstest.Finding("r2", api.FindingLevelHigh, "b", "b.go", 2)
+	secret.Tool.DriverID, secret.Tool.Name = "gitleaks", "Gitleaks"
+	for name, tc := range map[string]struct {
+		findings []api.SecurityFinding
+		results  []int
+	}{
+		"empty":       {nil, []int{0}},
+		"two drivers": {[]api.SecurityFinding{findingstest.Finding("r1", api.FindingLevelHigh, "a", "a.go", 1), secret}, []int{1, 1}},
+	} {
+		for _, truncated := range []bool{true, false} {
+			data, err := ExportSARIF(tc.findings, truncated)
+			testutil.FailErr(t, "export "+name, err)
+			report, err := sarif.FromBytes(data)
+			testutil.FailErr(t, "parse "+name, err)
+			if len(report.Runs) != len(tc.results) {
+				t.Fatalf("%s: runs = %d, want %d", name, len(report.Runs), len(tc.results))
+			}
+			for i, run := range report.Runs {
+				if marked := run.Properties["truncated"] == true; marked != truncated {
+					t.Errorf("%s run %d properties = %#v, want truncated=%v", name, i, run.Properties, truncated)
+				}
+				if len(run.Results) != tc.results[i] {
+					t.Errorf("%s run %d results = %d, want %d", name, i, len(run.Results), tc.results[i])
+				}
+			}
+		}
 	}
 }
 
