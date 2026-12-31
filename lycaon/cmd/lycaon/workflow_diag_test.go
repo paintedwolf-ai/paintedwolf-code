@@ -42,3 +42,18 @@ func TestWorkflowDiagnosticKeepsTypedPathAndField(t *testing.T) {
 		}
 	}
 }
+
+func TestParseValidateFlagsRejectsRemovedStrictMerchandisingAndUnknownFlags(t *testing.T) {
+	for _, flag := range []string{"--strict-merchandising", "--bogus-flag"} {
+		if _, err := parseValidateFlags([]string{flag}); err == nil || !strings.Contains(err.Error(), "unknown flag") {
+			t.Fatalf("parseValidateFlags(%q) = %v, want unknown flag error", flag, err)
+		}
+	}
+	flags, err := parseValidateFlags([]string{"--bundled", "--json", "--project", "/tmp/proj", "workflows/a.yaml"})
+	if err != nil {
+		t.Fatalf("parseValidateFlags valid args: %v", err)
+	}
+	if !flags.bundled || !flags.jsonOut || flags.projectDir != "/tmp/proj" || len(flags.paths) != 1 || flags.paths[0] != "workflows/a.yaml" {
+		t.Fatalf("unexpected parsed flags: %+v", flags)
+	}
+}

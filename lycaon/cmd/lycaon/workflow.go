@@ -11,14 +11,13 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
-	"github.com/lycaon/lycaon/internal/workflowdiag"
 	"github.com/lycaon/lycaon/internal/workflowvalidate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func runWorkflow(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: pw workflow validate [--bundled] [--project DIR] [--json] [--strict-merchandising] [PATH…]")
+		return fmt.Errorf("usage: pw workflow validate [--bundled] [--project DIR] [--json] [PATH…]")
 	}
 	switch args[0] {
 	case "validate":
@@ -29,11 +28,10 @@ func runWorkflow(ctx context.Context, args []string) error {
 }
 
 type validateCLIFlags struct {
-	bundled             bool
-	jsonOut             bool
-	strictMerchandising bool
-	projectDir          string
-	paths               []string
+	bundled    bool
+	jsonOut    bool
+	projectDir string
+	paths      []string
 }
 
 func parseValidateFlags(args []string) (validateCLIFlags, error) {
@@ -44,8 +42,6 @@ func parseValidateFlags(args []string) (validateCLIFlags, error) {
 			f.bundled = true
 		case "--json":
 			f.jsonOut = true
-		case "--strict-merchandising":
-			f.strictMerchandising = true
 		case "--project":
 			if i+1 >= len(args) {
 				return f, fmt.Errorf("--project requires a directory")
@@ -118,14 +114,8 @@ func runWorkflowValidate(ctx context.Context, args []string) error {
 		os.Exit(2)
 	}
 
-	var errors, warnings []api.ComposeValidationError
-	for _, d := range diags {
-		if d.Code == string(workflowdiag.MustCode("merchandising_incomplete")) && !flags.strictMerchandising {
-			warnings = append(warnings, d)
-			continue
-		}
-		errors = append(errors, d)
-	}
+	errors := diags
+	var warnings []api.ComposeValidationError
 
 	if flags.jsonOut {
 		out := cliValidateResult{
