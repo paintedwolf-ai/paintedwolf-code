@@ -29,11 +29,13 @@ fn write_to(board: &NSPasteboard, text: &str) -> Result<u64, ClipboardError> {
         }
     }
     let writing: &ProtocolObject<dyn NSPasteboardWriting> = ProtocolObject::from_ref(&*item);
-    board.clearContents();
+    // Clearing claims the board and writing keeps that count. A count read after
+    // the write could already belong to another app's copy.
+    let copy = board.clearContents();
     if !board.writeObjects(&NSArray::from_slice(&[writing])) {
         return Err(ClipboardError::Backend("Could not copy secret text".into()));
     }
-    Ok(board.changeCount() as u64)
+    Ok(copy as u64)
 }
 
 pub(super) fn clear(copy: u64) {
