@@ -109,7 +109,7 @@ func TestSourceHistoryWaitsWhileARootCannotBeRead(t *testing.T) {
 				t.Fatal("recording a change did not ask for its root")
 			}
 			for read := range reads {
-				content := fmt.Sprintf("after read %d", read)
+				content := fmt.Sprintf("%s after read %d", file.name, read)
 				roots.reads, roots.failing = 0, read
 				err := ledger.Record(t.Context(), write(content))
 				roots.failing = -1
