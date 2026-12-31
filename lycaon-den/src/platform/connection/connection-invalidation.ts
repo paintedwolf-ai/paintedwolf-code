@@ -46,7 +46,7 @@ const SETTINGS_AREA_EFFECTS: Readonly<Record<SettingsArea, SettingsAreaEffect>> 
   power: {},
   pricing: { slices: ["pricing"] },
   project_trust: { apply: (appStore) => appStore.actions.bumpProjectTrustRevision() },
-  review: { slices: ["review"] },
+  review: { slices: ["review"], apply: (appStore) => appStore.actions.bumpReviewSettingsRevision() },
   security_scanners: {},
   verify: { apply: (appStore) => appStore.actions.bumpVerifyDetectRevision() },
   web_research: {},
