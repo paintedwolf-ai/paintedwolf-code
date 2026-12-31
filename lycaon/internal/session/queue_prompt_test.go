@@ -847,11 +847,11 @@ type failingQueuedList struct {
 	broken bool
 }
 
-func (f *failingQueuedList) ListRunnablePromptSubmissions(ctx context.Context, sessionID string) ([]store.PromptSubmission, error) {
+func (f *failingQueuedList) ListQueuedUserPromptSubmissions(ctx context.Context, sessionID string) ([]store.PromptSubmission, error) {
 	if f.broken {
 		return nil, errors.New("queued list unreadable")
 	}
-	return f.SubmissionRepository.ListRunnablePromptSubmissions(ctx, sessionID)
+	return f.SubmissionRepository.ListQueuedUserPromptSubmissions(ctx, sessionID)
 }
 
 // When Stop stores a pause and the list read right after fails, the prompt
@@ -1144,13 +1144,13 @@ type hookQueuedList struct {
 	onList func(ctx context.Context, sessionID string)
 }
 
-func (h *hookQueuedList) ListRunnablePromptSubmissions(ctx context.Context, sessionID string) ([]store.PromptSubmission, error) {
+func (h *hookQueuedList) ListQueuedUserPromptSubmissions(ctx context.Context, sessionID string) ([]store.PromptSubmission, error) {
 	if h.onList != nil {
 		fn := h.onList
 		h.onList = nil
 		fn(ctx, sessionID)
 	}
-	return h.SubmissionRepository.ListRunnablePromptSubmissions(ctx, sessionID)
+	return h.SubmissionRepository.ListQueuedUserPromptSubmissions(ctx, sessionID)
 }
 
 // If the person ends the pause between Stop storing it and TakeBack running,
