@@ -466,6 +466,10 @@ func (s secondReadFailingWorkers) WorkerTouchedPaths(context.Context, string) ([
 	return nil, false, s.touchedErr
 }
 
+func (s secondReadFailingWorkers) MessageStates(context.Context, string) (map[int64]workerrecords.MessageState, error) {
+	return nil, nil
+}
+
 func (s secondReadFailingWorkers) Reservations(context.Context, string) ([]api.BoardReservationEntry, error) {
 	return nil, nil
 }
