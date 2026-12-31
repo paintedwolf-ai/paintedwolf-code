@@ -257,7 +257,9 @@ func walkReachedLocalStatement(
 	case commandsurface.ForLoop:
 		walkReachedLocalStatements(cmd.Body, reached, coveredCommands)
 	case commandsurface.TimedCommand:
-		walkReachedLocalStatement(cmd.Pipeline, reached, coveredCommands)
+		walkReachedLocalStatements(cmd.Pipeline, reached, coveredCommands)
+	case commandsurface.TrapCommand:
+		walkReachedLocalStatements(cmd.Statements, reached, coveredCommands)
 	case commandsurface.FunctionDeclaration:
 		walkReachedLocalStatement(cmd.Body, reached, coveredCommands)
 	case commandsurface.TestExpression:
