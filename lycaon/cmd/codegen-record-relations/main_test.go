@@ -96,7 +96,7 @@ func TestGenerationRejectsUnsupportedColumnTypesAndInvalidUntrustedMarker(t *tes
 	}
 
 	// Positive control: relaxing requiredness on non-marker system_info columns remains valid.
-	optionalDDL := replaceOnce(t, baseDDL, "os_version TEXT NOT NULL, cpu_count INTEGER NOT NULL", "os_version TEXT, cpu_count INTEGER")
+	optionalDDL := replaceOnce(t, baseDDL, "os TEXT NOT NULL", "os TEXT")
 	optTables, err := readTables(optionalDDL, catalog)
 	testutil.FailErr(t, "readTables optional non-marker columns", err)
 	optClosed, err := recordrelations.Close(catalog, optTables, vocab)
@@ -111,8 +111,8 @@ func TestGenerationRejectsUnsupportedColumnTypesAndInvalidUntrustedMarker(t *tes
 	cases := map[string]string{
 		"nullable untrusted INTEGER marker":          replaceOnce(t, baseDDL, "untrusted INTEGER NOT NULL", "untrusted INTEGER"),
 		"non-integer untrusted TEXT NOT NULL marker": replaceOnce(t, baseDDL, "untrusted INTEGER NOT NULL", "untrusted TEXT NOT NULL"),
-		"visible BLOB column":                        replaceOnce(t, baseDDL, "os_version TEXT NOT NULL", "os_version BLOB NOT NULL"),
-		"visible REAL column":                        replaceOnce(t, baseDDL, "cpu_count INTEGER NOT NULL", "cpu_count REAL NOT NULL"),
+		"visible BLOB column":                        replaceOnce(t, baseDDL, "os_version TEXT", "os_version BLOB"),
+		"visible REAL column":                        replaceOnce(t, baseDDL, "cpu_count INTEGER", "cpu_count REAL"),
 	}
 	for name, ddl := range cases {
 		t.Run(name, func(t *testing.T) {

@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -210,7 +211,9 @@ var readerWords = strings.NewReplacer("FILE", "notes.txt", "PATH", "notes.txt", 
 func offeredPrograms(t *testing.T, rule *oar.Rule) (programs []offeredProgram, unfilled []string) {
 	t.Helper()
 	entry := guidance.HintEntry{Tools: rule.Tools()}
-	reach := toolreach.Offered([]string{toolreach.ProgramTool}).WithPrograms(func(string) bool { return true })
+	reach := toolreach.Offered([]string{toolreach.ProgramTool}).WithProgramTable(
+		toolreach.TableFromPrograms(func(string) bool { return true }).WithDatabaseCommands(func(context.Context, []string) bool { return true }),
+	)
 	seen := map[string]bool{}
 	var walk func(steps []oar.NextStep)
 	walk = func(steps []oar.NextStep) {
