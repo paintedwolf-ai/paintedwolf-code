@@ -75,6 +75,14 @@ func Detect(ctx context.Context, req DetectReq) DetectResult {
 // GrammarForPath resolves filename metadata without parsing source.
 func GrammarForPath(name string) *grammars.LangEntry {
 	entry := grammars.DetectLanguage(name)
+	if entry == nil {
+		switch strings.ToLower(filepath.Base(name)) {
+		case ".gitignore":
+			entry = grammars.DetectLanguageByName("gitignore")
+		case ".gitattributes":
+			entry = grammars.DetectLanguageByName("gitattributes")
+		}
+	}
 	if entry == nil && strings.EqualFold(filepath.Ext(name), ".gradle") {
 		entry = grammars.DetectLanguageByName("groovy")
 	}
