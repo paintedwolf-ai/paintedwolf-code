@@ -2900,7 +2900,6 @@ type WatchSessionState struct {
 type WatchTableRevisions struct {
 	TableName string `json:"table_name"`
 	Revision  int64  `json:"revision"`
-	UpdatedAt string `json:"updated_at"`
 }
 
 type WatchWaitSelections struct {
