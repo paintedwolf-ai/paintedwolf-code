@@ -57,6 +57,7 @@ export function QueuePopover(props: Props) {
   let rootEl: HTMLDivElement | undefined;
   let pillEl: HTMLButtonElement | undefined;
   const restoreRow = (id: string | null) => queueMicrotask(() => {
+    if (editingId() != null) return;
     const row = id ? [...(rootEl?.querySelectorAll<HTMLElement>("[data-queue-id]") ?? [])].find(el => el.dataset.queueId === id) : undefined;
     const target = row?.querySelector<HTMLElement>(".queue-row__text") ?? pillEl;
     if (target?.isConnected) focusWithoutScroll(target);
@@ -164,11 +165,9 @@ export function QueuePopover(props: Props) {
           }
           const nextId = pendingEditId;
           pendingEditId = null;
-          closeEdit();
-          if (nextId) {
-            const nextItem = props.items.find((it) => it.id === nextId);
-            if (nextItem) startEdit(nextItem);
-          }
+          const nextItem = nextId ? props.items.find((it) => it.id === nextId) : undefined;
+          if (nextItem) startEdit(nextItem);
+          else closeEdit();
         },
         () => {
           if (savingEditSeq === seq) savingEditSeq = null;
