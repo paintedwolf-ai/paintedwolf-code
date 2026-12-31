@@ -185,6 +185,9 @@ func TestAFailedOwedReadIsAskedAgain(t *testing.T) {
 	f.parkForWorker(t, "wait-decision")
 	jobs.set(func() { jobs.failures = 2 })
 	jobs.finish(t, f, "asking")
+	// The queue's passes: one more read fails, then the store answers.
+	f.loop.Subscriptions.AskAgain(t.Context())
+	f.loop.Subscriptions.AskAgain(t.Context())
 	testutil.WaitFor(t, "the wait ends after the read recovers", func() bool { return len(jobs.wakes()) > 0 })
 	f.loop.Turns.WaitForAsyncTurns(t.Context())
 	if got := jobs.wakes(); len(got) != 1 || !slices.Equal(got[0].Condition.Handles, []string{"worker-asking"}) || f.prompts.Load() != 0 {
