@@ -361,6 +361,7 @@ func (e *Executor) applyPreInvokePolicy(
 // policyAct is one act that the policy judges: a tool call, or a record write
 // that stands for one. Its context keeps what a person has reviewed.
 type policyAct struct {
+	recordOperation           string
 	tool, profileID           string
 	args                      map[string]any
 	tc                        *tools.ToolContext
@@ -390,6 +391,7 @@ func (b *Boundary) judge(ctx context.Context, act *policyAct) error {
 		return nil
 	}
 	act.eval = b.preInvokePolicyContext(act.tool, act.profileID, act.args, *act.tc, act.confine)
+	act.eval.RecordWriteOperation = act.recordOperation
 	act.eval.CurrentActionReview = act.tc.CurrentActionReview(act.args, act.confine)
 	act.eval.BoundaryApprovalSatisfied = act.boundaryApprovalSatisfied
 	act.eval.PolicyWritesReviewed = act.boundaryApprovalSatisfied &&

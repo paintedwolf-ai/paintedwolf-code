@@ -42,6 +42,8 @@
 #               effect class (host_state | workspace | egress | credential)
 # Every entry states either fields or reader.
 
+outcome_notices_unknown: "row outcomes could not be read; inspect your rows before relying on them"
+
 relations:
   git_commits:
     database: root
@@ -487,10 +489,37 @@ relations:
     persistable: false
     completeness: retained_body
     subject: workers
-    outcome_notices:
-      blocked: "held by another worker; not reserved"
-      overlap_reserved: "reserved for you; another worker has changed this file in its own copy"
     reader: none
+    write:
+      job_column: task_id
+      outcome_notices:
+        blocked: "held by another worker; not reserved"
+        reserved_normalized: "stored under normalized path"
+        overlap_reserved: "reserved for you; another worker has changed this file in its own copy"
+      columns:
+        path: agent
+        root_id: host
+        task_id: host
+        leg_label: host
+      operations:
+        - id: path_reservations.reserve
+          owner:
+            - role: worker_leg
+          forms: [insert]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/call.(*ReservationRows).Apply
+          effect: host_state
+          stable_key: [path, task_id]
+          released_tools: [handoff_reserve]
+        - id: path_reservations.release
+          owner:
+            - role: worker_leg
+          forms: [delete]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/call.(*ReservationRows).Apply
+          effect: host_state
+          stable_key: [path, task_id]
+          released_tools: [handoff_release, handoff_release_all]
   overlay_paths:
     database: records
     kind: coordination

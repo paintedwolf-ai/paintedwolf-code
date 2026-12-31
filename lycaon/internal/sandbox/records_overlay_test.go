@@ -2,7 +2,9 @@ package sandbox
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"testing"
 
@@ -11,21 +13,55 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
+// A profile has the writes that stand for its tools and those it names. Neither
+// a frozen copy nor a live one adds to the other, also after it was stored.
+func TestAProfileGrantsTheWritesOfItsTools(t *testing.T) {
+	parse := func(body string) ToolProfile {
+		t.Helper()
+		p, err := ParseToolProfile([]byte("id: custom\n"+body), PathScopeRegistry{})
+		testutil.FailErr(t, "parse "+body, err)
+		raw, err := json.Marshal(p)
+		testutil.FailErr(t, "store "+body, err)
+		var stored ToolProfile
+		testutil.FailErr(t, "read "+body, json.Unmarshal(raw, &stored))
+		return cloneToolProfiles([]ToolProfile{stored})[0]
+	}
+	const start, stop, ahead = "workers.insert", "workers.stop", "workers.results_ahead"
+	profiles := []struct {
+		body string
+		want []string
+	}{
+		{"tools:\n  command: sticky\n", nil},
+		{"tools:\n  command: sticky\n  task: sticky\n", []string{start}},
+		{"tools:\n  worker_*: sticky\n", []string{stop}},
+		{"tools:\n  task: sticky\n  worker_cancel: sticky\nrecord_write_operations: [workers.results_ahead]\n", []string{start, ahead, stop}},
+		{"tools:\n  task: sticky\n  worker_cancel: sticky\ndeny_tools: [task]\n", []string{stop}},
+	}
+	granted := func(live ToolProfile, frozen *ToolProfile) []string {
+		return slices.Sorted(maps.Keys(ProfileReach(live, frozen, recordrelations.Topology{}).WriteOperations))
+	}
+	for _, live := range profiles {
+		if got := granted(parse(live.body), nil); !slices.Equal(got, live.want) {
+			t.Errorf("%s grants %v, want %v", live.body, got, live.want)
+		}
+		for _, frozen := range profiles {
+			pinned := parse(frozen.body)
+			want := slices.DeleteFunc(slices.Clone(live.want), func(op string) bool { return !slices.Contains(frozen.want, op) })
+			if got := granted(parse(live.body), &pinned); !slices.Equal(got, want) {
+				t.Errorf("%s frozen as %s grants %v, want %v", live.body, frozen.body, got, want)
+			}
+		}
+	}
+	if _, err := ParseToolProfile([]byte("id: custom\nrecord_write_operations: [workers.unknown]\n"), PathScopeRegistry{}); err == nil {
+		t.Error("a profile may grant an operation that no relation has")
+	}
+}
+
 func TestReleasedV102SelectorExpansionAndCatalogJoin(t *testing.T) {
 	base := ToolProfile{ID: "worker_base", RecordWriteOperations: []string{"workers.insert", "path_reservations.reserve", "path_reservations.release", "deliveries.insert", "shared_findings.insert"}}
 	// Fixture catalog declaring ReleasedTools directly on WriteOperation (no hand list):
 	// path_reservations, deliveries, workers, and shared_findings.
 	catalog := append(slices.Clone(recordrelations.All()),
-		recordrelations.Relation{
-			Name: "path_reservations",
-			Kind: recordrelations.CoordinationKind,
-			Write: &recordrelations.WriteSpec{
-				Operations: []recordrelations.WriteOperation{
-					{ID: "path_reservations.reserve", ReleasedTools: []string{"handoff_reserve"}},
-					{ID: "path_reservations.release", ReleasedTools: []string{"handoff_release", "handoff_release_all"}},
-				},
-			},
-		},
 		recordrelations.Relation{
 			Name: "deliveries",
 			Kind: recordrelations.CoordinationKind,

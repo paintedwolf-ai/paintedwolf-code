@@ -12,9 +12,11 @@ type ReservationResult struct {
 }
 
 // FileReservation is the answer for one file. Holder is the job that holds it
-// against the caller, and is empty when the caller has it.
+// against the caller, and is empty when the caller has it. Added marks a hold
+// that the caller did not have before.
 type FileReservation struct {
 	RootID, Path, Holder string
+	Added                bool
 }
 
 // ActiveReservation is one held path on the parent session handoff plane. Path

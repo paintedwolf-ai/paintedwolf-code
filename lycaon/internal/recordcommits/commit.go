@@ -24,6 +24,7 @@ type Call struct {
 	mu        sync.Mutex
 	positions map[string]int64
 	ended     bool
+	onEnd     func(CallOutcomeNoticesResult)
 }
 
 // ErrCallRequired reports a record write that no tool call made. A record names
@@ -333,22 +334,27 @@ func (c *Call) End(ctx context.Context) ([]Record, error) {
 	ctx = context.WithoutCancel(ctx)
 	rows, err := s.queries.ListRecordCommitsForCall(ctx, db.ListRecordCommitsForCallParams{SessionID: c.sessionID, ToolCallID: c.id})
 	if err != nil {
+		c.notifyEnd(CallOutcomeNoticesResult{State: OutcomeNoticesUnknown})
 		return nil, errors.Join(ErrUncertain, err)
 	}
 	var out []Record
+	var all []Record
 	var errs []error
 	for _, row := range rows {
 		r := readRecord(row)
-		if r.State != Committed || r.holder != s.holder {
+		if r.State == Committed && r.holder == s.holder {
+			settled, err := s.decideEnd(ctx, r)
+			if err != nil {
+				errs = append(errs, ErrUncertain, err)
+				settled = r
+			}
+			out = append(out, settled)
+			all = append(all, settled)
 			continue
 		}
-		settled, err := s.decideEnd(ctx, r)
-		if err != nil {
-			errs = append(errs, ErrUncertain, err)
-			settled = r
-		}
-		out = append(out, settled)
+		all = append(all, r)
 	}
+	c.notifyEnd(collectOutcomeNotices(all))
 	return out, errors.Join(errs...)
 }
 

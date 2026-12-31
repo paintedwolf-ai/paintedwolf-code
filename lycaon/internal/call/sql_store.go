@@ -28,15 +28,17 @@ func (s *SQLStore) within(tx *sql.Tx) *SQLStore {
 	return &in
 }
 
-// InsertReservation records a path reservation for an agent on a session.
-func (s *SQLStore) InsertReservation(ctx context.Context, sessionID, agent, rootID, path string) error {
-	return s.queries.InsertCallReservation(ctx, db.InsertCallReservationParams{
+// InsertReservation records a path reservation for an agent on a session and
+// reports whether it was new.
+func (s *SQLStore) InsertReservation(ctx context.Context, sessionID, agent, rootID, path string) (bool, error) {
+	n, err := s.queries.InsertCallReservation(ctx, db.InsertCallReservationParams{
 		RootID:    rootID,
 		Path:      path,
 		Agent:     agent,
 		SessionID: db.NullString(sessionID),
 		CreatedAt: timelayout.Format(time.Now().UTC()),
 	})
+	return n > 0, err
 }
 
 // ReservationHolder returns the agent holding the file in this root, if any.
@@ -55,14 +57,15 @@ func (s *SQLStore) ReservationHolder(ctx context.Context, rootID, path, exceptAg
 	return strings.TrimSpace(holder), nil
 }
 
-// DeleteReservation removes one reservation row.
-func (s *SQLStore) DeleteReservation(ctx context.Context, sessionID, agent, rootID, path string) error {
-	return s.queries.DeleteCallReservation(ctx, db.DeleteCallReservationParams{
+// DeleteReservation removes one reservation row and reports whether it was there.
+func (s *SQLStore) DeleteReservation(ctx context.Context, sessionID, agent, rootID, path string) (bool, error) {
+	n, err := s.queries.DeleteCallReservation(ctx, db.DeleteCallReservationParams{
 		SessionID: db.NullString(sessionID),
 		Agent:     agent,
 		RootID:    rootID,
 		Path:      path,
 	})
+	return n > 0, err
 }
 
 // DeleteAllReservationsForAgent clears every reservation for an agent on a session.

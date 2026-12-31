@@ -26,28 +26,36 @@ func (m *SQLManager) Reserve(ctx context.Context, sessionID string, paths []stri
 	if err != nil {
 		return nil, err
 	}
-	out := &ReservationResult{}
-	err = db.InTx(ctx, m.store.database, m.store.queries, nil, func(_ *db.Queries, tx *sql.Tx) error {
-		store := m.store.within(tx)
-		for _, file := range files {
-			holder, err := store.ReservationHolder(ctx, file.rootID, file.rel, agent)
-			if err != nil {
-				return err
-			}
-			out.Files = append(out.Files, FileReservation{RootID: file.rootID, Path: file.rel, Holder: holder})
-			if holder != "" {
-				out.Blocked = append(out.Blocked, file.display)
-				continue
-			}
-			if err := store.InsertReservation(ctx, sessionID, agent, file.rootID, file.rel); err != nil {
-				return err
-			}
-			out.Reserved = append(out.Reserved, file.display)
-		}
-		return nil
+	var out *ReservationResult
+	err = db.InTx(ctx, m.store.database, m.store.queries, nil, func(_ *db.Queries, tx *sql.Tx) (err error) {
+		out, err = m.reserve(ctx, tx, sessionID, agent, files)
+		return err
 	})
 	if err != nil {
 		return nil, err
+	}
+	return out, nil
+}
+
+// reserve reserves bound files in the caller's transaction.
+func (m *SQLManager) reserve(ctx context.Context, tx *sql.Tx, sessionID, agent string, files []reservedFile) (*ReservationResult, error) {
+	store := m.store.within(tx)
+	out := &ReservationResult{}
+	for _, file := range files {
+		holder, err := store.ReservationHolder(ctx, file.rootID, file.rel, agent)
+		if err != nil {
+			return nil, err
+		}
+		answer := FileReservation{RootID: file.rootID, Path: file.rel, Holder: holder}
+		if holder != "" {
+			out.Blocked = append(out.Blocked, file.display)
+		} else {
+			if answer.Added, err = store.InsertReservation(ctx, sessionID, agent, file.rootID, file.rel); err != nil {
+				return nil, err
+			}
+			out.Reserved = append(out.Reserved, file.display)
+		}
+		out.Files = append(out.Files, answer)
 	}
 	return out, nil
 }
@@ -61,14 +69,26 @@ func (m *SQLManager) Release(ctx context.Context, sessionID string, paths []stri
 		return err
 	}
 	return db.InTx(ctx, m.store.database, m.store.queries, nil, func(_ *db.Queries, tx *sql.Tx) error {
-		store := m.store.within(tx)
-		for _, file := range files {
-			if err := store.DeleteReservation(ctx, sessionID, agent, file.rootID, file.rel); err != nil {
-				return err
-			}
-		}
-		return nil
+		_, err := m.release(ctx, tx, sessionID, agent, files)
+		return err
 	})
+}
+
+// release releases bound files in the caller's transaction and returns how many
+// the agent held.
+func (m *SQLManager) release(ctx context.Context, tx *sql.Tx, sessionID, agent string, files []reservedFile) (int, error) {
+	store := m.store.within(tx)
+	released := 0
+	for _, file := range files {
+		held, err := store.DeleteReservation(ctx, sessionID, agent, file.rootID, file.rel)
+		if err != nil {
+			return 0, err
+		}
+		if held {
+			released++
+		}
+	}
+	return released, nil
 }
 
 // ReleaseAll clears every reservation held by an agent on a session.
@@ -100,16 +120,20 @@ func (m *SQLManager) ListActiveReservations(ctx context.Context, sessionID strin
 	return out, err
 }
 
+func (m *SQLManager) folders(ctx context.Context, sessionID, agent string) (scope folderScope, err error) {
+	err = db.InReadSnapshot(ctx, m.store.database, func(tx *sql.Tx) (err error) {
+		scope, err = m.store.within(tx).folders(ctx, sessionID, agent)
+		return err
+	})
+	return scope, err
+}
+
 // bind names the file that each path means to this agent.
 func (m *SQLManager) bind(ctx context.Context, sessionID, agent string, paths []string) ([]reservedFile, error) {
 	if sessionID == "" || agent == "" {
 		return nil, ErrSessionNotFound
 	}
-	var scope folderScope
-	err := db.InReadSnapshot(ctx, m.store.database, func(tx *sql.Tx) (err error) {
-		scope, err = m.store.within(tx).folders(ctx, sessionID, agent)
-		return err
-	})
+	scope, err := m.folders(ctx, sessionID, agent)
 	if err != nil {
 		return nil, err
 	}

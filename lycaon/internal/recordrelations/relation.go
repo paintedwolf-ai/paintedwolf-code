@@ -93,8 +93,6 @@ type Relation struct {
 	Subject       string
 	Requires      []Require
 	Disambiguates []Require
-	// OutcomeNotices is what a caller is told of an outcome, keyed by outcome.
-	OutcomeNotices map[string]string
 	// Columns are the visible DDL columns in order; Arguments are the hidden
 	// columns that carry table-valued arguments, after them.
 	Columns   []string

@@ -197,9 +197,6 @@ type Entry struct {
 	// values name more than one record.
 	Disambiguates []Require `yaml:"disambiguates,omitempty"`
 	Fields        []Field   `yaml:"fields,omitempty"`
-	// OutcomeNotices is what a caller is told of an outcome that did not give
-	// it the record it asked for, keyed by outcome.
-	OutcomeNotices map[string]string `yaml:"outcome_notices,omitempty"`
 	// Reader is none for a relation that no current tool reads. Every entry
 	// states either fields or reader none.
 	Reader Reader `yaml:"reader,omitempty"`
@@ -209,7 +206,10 @@ type Entry struct {
 
 // Catalog is the authored relation catalog.
 type Catalog struct {
-	Relations map[Name]Entry `yaml:"relations"`
+	// OutcomeNoticesUnknown is told when the outcomes of written records cannot
+	// be read.
+	OutcomeNoticesUnknown string         `yaml:"outcome_notices_unknown"`
+	Relations             map[Name]Entry `yaml:"relations"`
 }
 
 // Load reads and validates the platform relation catalog.
@@ -218,7 +218,11 @@ func Load() (Catalog, error) {
 	if err != nil {
 		return Catalog{}, err
 	}
-	return Parse(data)
+	c, err := Parse(data)
+	if err == nil && strings.TrimSpace(c.OutcomeNoticesUnknown) == "" {
+		err = errors.New("record relations: outcome_notices_unknown has no words")
+	}
+	return c, err
 }
 
 // Parse decodes a relation catalog and checks every entry is fully set.
@@ -324,11 +328,6 @@ func (e Entry) validate() error {
 	}
 	if (len(e.Fields) > 0) == (e.Reader != "") {
 		return errors.New("state either fields or reader none")
-	}
-	for outcome, notice := range e.OutcomeNotices {
-		if outcome == "" || strings.TrimSpace(notice) == "" {
-			return errors.New("an outcome notice needs its outcome and its words")
-		}
 	}
 	seen := map[string]bool{}
 	for _, f := range e.Fields {

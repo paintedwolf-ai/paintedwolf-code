@@ -108,6 +108,9 @@ func (e *ToolOutputEnricher) Enrich(ctx context.Context, in EnrichInput) EnrichR
 
 func (e *ToolOutputEnricher) renderRecordOutcomeNotices(in EnrichInput, acc *enrichAccumulator) bool {
 	lines := RenderRecordOutcomeNotices(in.Facts.RecordOutcomeNotices)
+	if unknown := RenderRecordOutcomeUnknown(in.Facts); unknown != "" {
+		lines = append(lines, unknown)
+	}
 	for _, line := range lines {
 		acc.appendLine(line)
 	}
