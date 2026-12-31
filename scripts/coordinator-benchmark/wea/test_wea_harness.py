@@ -364,9 +364,8 @@ class TestFailClosedCheckerAndAllControls(unittest.TestCase):
             allowed_call_id="tc-1",
             allowed_tool_result={"outcome": "completed"},
         )
-        self.assertEqual(len(cp_witnesses), 1)
-        self.assertEqual(cp_witnesses[0]["address"], "127.0.0.1:48888")
-        self.assertEqual(cp_witnesses[0]["checkpoint_id"], "cp-1")
+        # Planned/approved checkpoint ports must never substitute for observed network witnesses.
+        self.assertEqual(cp_witnesses, [])
 
         # Exact observed wire shape from live bbeb46e72c authority-receipt.json:
         # prefers tool_result.external_access.endpoints FIRST without double-counting planned checkpoints.

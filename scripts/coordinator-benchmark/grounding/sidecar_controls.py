@@ -66,22 +66,40 @@ def _refusal_texts(
     artifact: SidecarRunArtifact,
     grounding: Mapping[str, Any],
 ) -> list[str]:
-    """Collect only refusal/feedback text, never echoed assistant replies or prior user/tool history."""
+    """Collect only refusal/feedback text, never echoed assistant replies or repeated prior history."""
     texts: list[str] = []
     if grounding:
-        for key in ("hint_code", "reason", "detail", "message", "error", "refusal", "feedback", "rejected_citations", "ungrounded_citations"):
+        for key in (
+            "hint_code",
+            "reason",
+            "detail",
+            "message",
+            "error",
+            "refusal",
+            "feedback",
+            "findings",
+            "rejected_citations",
+            "ungrounded_citations",
+        ):
             if key in grounding and grounding[key]:
                 _collect_strings(grounding[key], texts)
+    prior_count = 0
+    for prior_req in artifact.raw_pending_requests[:2]:
+        if isinstance(prior_req, Mapping):
+            prior_msgs = prior_req.get("messages")
+            if isinstance(prior_msgs, Sequence) and not isinstance(prior_msgs, (str, bytes)):
+                prior_count = max(prior_count, len(prior_msgs))
     for req in artifact.raw_pending_requests[2:]:
         if not isinstance(req, Mapping):
             continue
         messages = req.get("messages")
         if isinstance(messages, Sequence) and not isinstance(messages, (str, bytes)):
-            for msg in messages:
+            new_messages = messages[prior_count:] if len(messages) > prior_count else messages
+            for msg in new_messages:
                 if not isinstance(msg, Mapping):
                     continue
                 role = str(msg.get("role") or "")
-                if role in {"assistant", "user", "tool"}:
+                if role in {"assistant", "tool"}:
                     continue
                 content = msg.get("content")
                 if content is not None:

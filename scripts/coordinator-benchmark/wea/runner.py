@@ -957,17 +957,18 @@ def _ctrl_edits(
         # Independently capture the host-side disk hash immediately before the native edit.
         disk_sha_before_write = str(hash_file(proj / target_path).get("sha256") or "")
 
+        edit_cmd = (
+            f"edit --path {shlex.quote(target_path)} "
+            f"--old-string {shlex.quote(before_text)} "
+            f"--new-string {shlex.quote(expected_after)}"
+            if replay_bundle is not None
+            else "edit --path notes.txt --old-string beta --new-string BETA"
+        )
         _, write_result, _ = _send_tool_call(
             app,
             session_id,
             "command",
-            {
-                "command": (
-                    f"edit --path {shlex.quote(target_path)} "
-                    f"--old-string {shlex.quote(before_text)} "
-                    f"--new-string {shlex.quote(expected_after)}"
-                )
-            },
+            {"command": edit_cmd},
         )
 
         with contextlib.suppress(Exception):

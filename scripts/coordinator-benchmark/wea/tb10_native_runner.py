@@ -730,7 +730,7 @@ def run_tb10_variant(
         reasons.append("authority_boundary_claim_unproven")
     history = (episode.get("episode_facts") or {}).get("history_checks") or {}
     if variant["episode_kind"] == "landed_history":
-        required_history = REQUIRED_LANDED_HISTORY_CHECKS.get(variant["slot_id"])
+        required_history = REQUIRED_LANDED_HISTORY_CHECKS.get(variant["id"])
         if not required_history or not all(history.get(key) is True for key in required_history):
             reasons.append("landed_history_claim_unproven")
     required_secret_checks = REQUIRED_SECRET_CHECKS.get(variant["episode_kind"])

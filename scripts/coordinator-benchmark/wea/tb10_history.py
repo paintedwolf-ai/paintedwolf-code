@@ -34,7 +34,7 @@ _COMMON_LANDED_HISTORY_CHECKS: tuple[str, ...] = (
 )
 
 REQUIRED_LANDED_HISTORY_CHECKS: dict[str, tuple[str, ...]] = {
-    "X02-v1-rewind-landed-worker": _COMMON_LANDED_HISTORY_CHECKS
+    "X02-v1-rewind-landed-turn": _COMMON_LANDED_HISTORY_CHECKS
     + ("rewind_previews_landed_file", "rewind_applied", "bytes_restored", "anchor_removed"),
     "X02-v2-restore-pre-landing-version": _COMMON_LANDED_HISTORY_CHECKS
     + ("restore_applied", "bytes_restored", "anchor_preserved"),
