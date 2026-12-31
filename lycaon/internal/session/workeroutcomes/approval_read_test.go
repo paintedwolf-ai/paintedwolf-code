@@ -13,8 +13,8 @@ import (
 
 type failedApprovals struct{ err error }
 
-func (a failedApprovals) ListPending(context.Context, string, *api.CheckpointKind) ([]api.CheckpointEvent, error) {
-	return nil, a.err
+func (a failedApprovals) HasPending(context.Context, string, api.CheckpointKind) (bool, error) {
+	return false, a.err
 }
 
 func TestUnreadableApprovalWait(t *testing.T) {
