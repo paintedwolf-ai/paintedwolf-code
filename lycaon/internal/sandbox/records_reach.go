@@ -42,13 +42,16 @@ func (b *Boundary) ProfileRecordsReach(
 	}
 
 	extExec, _ := toolcontract.NewCommandEffects(toolcontract.CommandExternalExec)
-	cmdExec := scope != recordrelations.CommandScopeRecords && live.ToolAllowed("command") && live.CommandEffects.Allows(extExec)
-	if frozen != nil {
-		cmdExec = cmdExec && frozen.ToolAllowed("command") && frozen.CommandEffects.Allows(extExec)
+	profileCmdExec := func(p ToolProfile) bool {
+		return p.CommandScope != recordrelations.CommandScopeRecords && p.ToolAllowed("command") && p.CommandEffects.Allows(extExec)
 	}
-	loopbackProbe := cmdExec || profileHasLoopbackProbe(live)
+	liveCmdExec := profileCmdExec(live)
+	cmdExec := liveCmdExec
+	loopbackProbe := liveCmdExec || profileHasLoopbackProbe(live)
 	if frozen != nil {
-		loopbackProbe = loopbackProbe && (cmdExec || profileHasLoopbackProbe(*frozen))
+		frozenCmdExec := profileCmdExec(*frozen)
+		cmdExec = cmdExec && frozenCmdExec
+		loopbackProbe = loopbackProbe && (frozenCmdExec || profileHasLoopbackProbe(*frozen))
 	}
 
 	return recordrelations.Reach{
