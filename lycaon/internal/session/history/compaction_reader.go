@@ -152,20 +152,20 @@ func (r compactionReader) loadPage(ctx context.Context, sess *api.Session, cfg c
 		}
 	}
 	if missing := firstGroupUnansweredCalls(suffix); len(missing) > 0 {
-		preCompleteLast := suffix[len(suffix)-1]
+		var lastEarlier api.Message
 		var stillInFlight bool
-		suffix, hasMore, stillInFlight, err = completeFirstToolGroup(ctx, r.transcript, sess.ID, suffix, missing, hasMore, bounds)
+		suffix, lastEarlier, hasMore, stillInFlight, err = completeFirstToolGroup(ctx, r.transcript, sess.ID, suffix, missing, hasMore, bounds)
 		if err != nil {
 			return nil, 0, "", 0, false, err
 		}
 		if stillInFlight {
 			return nil, 0, "", 0, false, nil
 		}
-		if r.compaction != nil && preCompleteLast.Ord > 0 {
-			// Recheck rows read before completeFirstToolGroup so edits made
+		if r.compaction != nil && lastEarlier.Ord > 0 {
+			// Recheck every row read before the final page so edits made
 			// while reading forward to close the first tool group cannot mix
 			// two transcript states into one compaction page.
-			stable, err := r.compaction.CompactionPrefixStable(ctx, sess.ID, preCompleteLast.Ord, preCompleteLast.ID, suffixClockBefore)
+			stable, err := r.compaction.CompactionPrefixStable(ctx, sess.ID, lastEarlier.Ord, lastEarlier.ID, suffixClockBefore)
 			if err != nil {
 				return nil, 0, "", 0, false, err
 			}
