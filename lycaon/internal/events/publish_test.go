@@ -584,10 +584,10 @@ func TestCloneCommandActivityProgramSharesNothing(t *testing.T) {
 	decidedAt := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
 
 	orig := &api.CommandProgramReceipt{
-		ProgramID: "prog-1",
-		Activities: []api.CommandProgramActivity{
+		ID: "prog-1",
+		Activities: []api.CommandActivity{
 			{
-				ActivityID: "act-1",
+				ID: "act-1",
 				Action: &api.ActionDescriptor{
 					Label:  "Run",
 					Status: "completed",
