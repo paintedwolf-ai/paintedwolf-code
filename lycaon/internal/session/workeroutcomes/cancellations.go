@@ -10,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/session/store"
-	"github.com/lycaon/lycaon/internal/session/workercloseout"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -91,7 +90,6 @@ type CancellationInput struct {
 	JobID            string
 	AgentType        string
 	ChildSessionID   string
-	Reason           string
 	Report           api.WorkerChangeReport
 	CompletionReport workercompletion.WorkerCompletionReport
 	Result           api.WorkerResult
@@ -130,12 +128,8 @@ func (m *Cancellations) Append(ctx context.Context, parentID string, in Cancella
 		}
 		report.LegStatus = string(api.CompletionLegStatusPartial)
 		report.FilesModified, report.FilesModifiedOmitted = workercompletion.BoundReportFilesModified(report.FilesModified, report.FilesModifiedOmitted)
-		if strings.TrimSpace(in.Reason) != "" {
-			report.RemainingRisk = workercloseout.AppendRemainingRisk(report.RemainingRisk, strings.TrimSpace(in.Reason))
-		}
 	}
 	report.Normalize()
-	body := strings.TrimSpace(in.Reason)
 	summary := strings.TrimSpace(in.Result.Summary)
 	if feedback := in.Result.PolicyFeedback; feedback != nil {
 		if feedback.Code != in.Result.HintCode {
@@ -154,8 +148,9 @@ func (m *Cancellations) Append(ctx context.Context, parentID string, in Cancella
 		AgentType:      in.AgentType,
 		State:          string(api.WorkerSummaryStatusCanceled),
 		Summary:        summary,
-		Body:           body,
 		HintCode:       in.Result.HintCode,
+		NextRound:      in.Result.NextRound,
+		NextRefused:    string(in.Result.NextRefused),
 		Proof:          proof,
 		Report:         report,
 	})
@@ -164,6 +159,8 @@ func (m *Cancellations) Append(ctx context.Context, parentID string, in Cancella
 		ChildSessionID: in.ChildSessionID,
 		AgentType:      in.AgentType,
 		Status:         api.WorkerSummaryStatusCanceled,
+		NextRound:      in.Result.NextRound,
+		NextRefused:    in.Result.NextRefused,
 		Grounding:      in.Result.Grounding,
 		Envelope:       envelope,
 	}

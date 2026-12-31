@@ -40,7 +40,7 @@ func TestSessionOccurrencesPreserveOfferedRecoverySnapshot(t *testing.T) {
 
 func TestMixedRefusalsSeparateTerminalPathsFromRecoveryGrants(t *testing.T) {
 	gc := oar.NewGuardContext()
-	ObserveConfine(gc, "", confine.Observation{Applied: true, Refusals: confine.SandboxRefusals{
+	ObserveConfine(gc, confine.Observation{Applied: true, Refusals: confine.SandboxRefusals{
 		Witness: confine.WitnessIncomplete,
 		Refusals: []confine.SandboxRefusal{
 			{Operation: "file-read-data", Target: "/state/store.db", Layer: confine.FloorReadControlPlane, Recovery: confine.RecoverNone},
@@ -77,7 +77,7 @@ func TestMixedRefusalsSeparateTerminalPathsFromRecoveryGrants(t *testing.T) {
 
 func TestObserveConfineDropsAncestorMetadataReadGrant(t *testing.T) {
 	gc := oar.NewGuardContext()
-	ObserveConfine(gc, "", confine.Observation{Applied: true, Refusals: confine.SandboxRefusals{
+	ObserveConfine(gc, confine.Observation{Applied: true, Refusals: confine.SandboxRefusals{
 		Witness: confine.WitnessKernel,
 		Refusals: []confine.SandboxRefusal{
 			{Operation: "file-read-metadata", Target: "/Users/person/Library/Keychains", Layer: confine.FloorReadKeyMaterial, Recovery: confine.RecoverReadPath, Grant: "/Users/person/Library/Keychains"},
@@ -99,7 +99,7 @@ func TestObserveConfineDropsAncestorMetadataReadGrant(t *testing.T) {
 func TestObserveConfinePublishesPostInvokeRefusalData(t *testing.T) {
 	gc := oar.NewGuardContext()
 	gc.Invocation.Tool = "command"
-	ObserveConfine(gc, "", confine.Observation{Applied: true, Destination: "service.test:8443", Port: 8443})
+	ObserveConfine(gc, confine.Observation{Applied: true, Destination: "service.test:8443", Port: 8443})
 	want := map[string]any{"tool": "command", "destination": "service.test:8443", "port": "8443"}
 	for _, code := range []string{policycode.SandboxBoundaryRefused.String(), policycode.RemotePackageExecutionDestinationDenied.String(), policycode.VerifyUnverifiable.String()} {
 		if got := gc.RejectData[code]; !reflect.DeepEqual(got, want) {
@@ -107,7 +107,7 @@ func TestObserveConfinePublishesPostInvokeRefusalData(t *testing.T) {
 		}
 	}
 	unapplied := oar.NewGuardContext()
-	ObserveConfine(unapplied, "", confine.Observation{Destination: "service.test"})
+	ObserveConfine(unapplied, confine.Observation{Destination: "service.test"})
 	if len(unapplied.RejectData) != 0 {
 		t.Fatalf("unapplied boundary published reject data: %v", unapplied.RejectData)
 	}
@@ -135,7 +135,7 @@ func TestTemporaryPathRefusalsPreserveOtherCapabilities(t *testing.T) {
 			}
 		}
 		gc := oar.NewGuardContext()
-		ObserveConfine(gc, "", confine.Observation{Applied: true, Refusals: subset})
+		ObserveConfine(gc, confine.Observation{Applied: true, Refusals: subset})
 		groups := [][]string{gc.Refusals.RefusedReadGrants, gc.Refusals.OrdinaryWriteGrants, gc.Refusals.OrdinaryWriteGrants, gc.Refusals.RefusedTerminalWritePaths, gc.Refusals.RefusedCredentialStorePaths, gc.Refusals.RefusedSocketPaths, gc.Refusals.RefusedSignals, gc.Refusals.UnsandboxedRefusals, gc.Refusals.RefusedListenPorts, gc.Refusals.RefusedConnectPorts, gc.Refusals.RefusedTerminalReadPaths}
 		for i, group := range groups {
 			want := mask&(1<<i) != 0
@@ -194,7 +194,7 @@ func TestObserveConfinePublishesSSHGitTransportAndGHCredentialStoreFacts(t *test
 			},
 		},
 	})
-	ObserveConfine(gc, "", stamped.Observation)
+	ObserveConfine(gc, stamped.Observation)
 	if !gc.Execution.GHCredentialStoreRefused {
 		t.Fatal("expected GHCredentialStoreRefused for failed gh stage with credential store refusal")
 	}
@@ -228,13 +228,13 @@ func TestObserveConfineKeepsCredentialRefusalsWithTheirStage(t *testing.T) {
 		failed("gh", "child"),
 	} {
 		gc := oar.NewGuardContext()
-		ObserveConfine(gc, "", obs)
+		ObserveConfine(gc, obs)
 		if gc.Execution.GHCredentialStoreRefused || len(gc.Refusals.RefusedCredentialStorePaths) == 0 {
 			t.Fatalf("cross-stage attribution or missing refusal: %+v", obs)
 		}
 	}
 	gc := oar.NewGuardContext()
-	ObserveConfine(gc, "", other.Merge(failed("/path with spaces/gh", "gh")))
+	ObserveConfine(gc, other.Merge(failed("/path with spaces/gh", "gh")))
 	if !gc.Execution.GHCredentialStoreRefused {
 		t.Fatal("lost matching credential refusal during merge")
 	}
@@ -242,7 +242,7 @@ func TestObserveConfineKeepsCredentialRefusalsWithTheirStage(t *testing.T) {
 
 func TestObserveConfinePublishesSettledProcesses(t *testing.T) {
 	gc := oar.NewGuardContext()
-	ObserveConfine(gc, "", confine.Observation{Applied: true, SettledProcesses: 2})
+	ObserveConfine(gc, confine.Observation{Applied: true, SettledProcesses: 2})
 	if gc.Execution.SettledProcesses != 2 {
 		t.Fatalf("SettledProcesses = %d, want 2", gc.Execution.SettledProcesses)
 	}
@@ -250,7 +250,7 @@ func TestObserveConfinePublishesSettledProcesses(t *testing.T) {
 		t.Fatalf("reject data settled_processes = %v, want 2", got)
 	}
 	unapplied := oar.NewGuardContext()
-	ObserveConfine(unapplied, "", confine.Observation{Applied: false, SettledProcesses: 2})
+	ObserveConfine(unapplied, confine.Observation{Applied: false, SettledProcesses: 2})
 	if unapplied.Execution.SettledProcesses != 0 {
 		t.Fatalf("unapplied SettledProcesses = %d, want 0", unapplied.Execution.SettledProcesses)
 	}
@@ -277,7 +277,7 @@ func TestObserveConfineSplitsNamedListenPortsFromAnyPort(t *testing.T) {
 				})
 			}
 			gc := oar.NewGuardContext()
-			ObserveConfine(gc, "", confine.Observation{Applied: true, Refusals: confine.SandboxRefusals{Refusals: refusals}})
+			ObserveConfine(gc, confine.Observation{Applied: true, Refusals: confine.SandboxRefusals{Refusals: refusals}})
 			if gc.Refusals.RefusedListenAnyPort != tc.wantAny {
 				t.Fatalf("RefusedListenAnyPort = %v, want %v", gc.Refusals.RefusedListenAnyPort, tc.wantAny)
 			}
@@ -295,7 +295,7 @@ func TestObserveConfineSplitsNamedListenPortsFromAnyPort(t *testing.T) {
 
 func TestObserveConfineRecordsNestedSandboxProcesses(t *testing.T) {
 	gc := oar.NewGuardContext()
-	ObserveConfine(gc, "", confine.Observation{Applied: true, Refusals: confine.SandboxRefusals{
+	ObserveConfine(gc, confine.Observation{Applied: true, Refusals: confine.SandboxRefusals{
 		Witness: confine.WitnessKernel,
 		Refusals: []confine.SandboxRefusal{
 			{Operation: "forbidden-sandbox-reinit", Process: "Helper", Recovery: confine.RecoverNestedSandbox},
