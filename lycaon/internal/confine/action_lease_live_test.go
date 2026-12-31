@@ -64,7 +64,7 @@ func daemonShell(t *testing.T, c *confine.Confinement, brokerAddr string) func(u
 	})
 	reader := bufio.NewReader(stdout)
 	return func(target string) string {
-		line := "curl -s -o /dev/null --noproxy '' -w '%{http_code}\\n' -x http://" + brokerAddr + " " + target + "\n"
+		line := "curl -s -m 5 -o /dev/null --noproxy '' -w '%{http_code}\\n' -x http://" + brokerAddr + " " + target + "\n"
 		if _, err := io.WriteString(stdin, line); err != nil {
 			t.Fatalf("drive descendant: %v", err)
 		}
