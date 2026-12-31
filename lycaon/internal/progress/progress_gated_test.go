@@ -34,11 +34,20 @@ func TestFirstProgressGatedTool(t *testing.T) {
 }
 
 func TestProgressGatedToolAttemptedSinceBoundary_countsRejectedTask(t *testing.T) {
-	history := []api.Message{
-		{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "task", Outcome: api.ToolResultOutcomeRejected}},
+	rejectedTask := api.Message{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "task", Outcome: api.ToolResultOutcomeRejected}}
+	readMsg := api.Message{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "read", Outcome: api.ToolResultOutcomeOK}}
+
+	if !ProgressGatedToolAttemptedSinceBoundary([]api.Message{rejectedTask}, 0) {
+		t.Fatal("rejected progress-gated tool at boundary 0 must count as attempted")
 	}
-	if !ProgressGatedToolAttemptedSinceBoundary(history, 0) {
-		t.Fatal("rejected progress-gated tool must count as attempted")
+	if ProgressGatedToolAttemptedSinceBoundary([]api.Message{rejectedTask, readMsg}, 1) {
+		t.Fatal("rejected progress-gated tool before nonzero boundary must be ignored")
+	}
+	if !ProgressGatedToolAttemptedSinceBoundary([]api.Message{readMsg, rejectedTask}, 1) {
+		t.Fatal("rejected progress-gated tool at nonzero boundary must count as attempted")
+	}
+	if ProgressGatedToolAttemptedSinceBoundary([]api.Message{rejectedTask, readMsg, rejectedTask}, 3) {
+		t.Fatal("boundary past end of history must not report an attempt")
 	}
 }
 
