@@ -175,13 +175,15 @@ func TestAdmitReviewerViewFollowsSubjectFolders(t *testing.T) {
 		t.Helper()
 		_, err := f.db.ExecContext(ctx, `
 			INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, status, scope_json, workspace_roots_json, prompt, brief, created_at)
-			VALUES ('job-subject', ?, 'coord', 'implementer', 'complete', '{"mode":"write"}', ?, 'p', 'b', '2026-01-01T00:00:00Z')`,
+			VALUES ('job-subject', ?, 'coord', 'implementer', 'running', '{"mode":"write"}', ?, 'p', 'b', '2026-01-01T00:00:00Z')`,
 			testdbseed.DefaultProjectID, string(rootsAJSON))
 		testutil.FailErr(t, "insert subject job", err)
 		wSub, err := f.records.CreateWorker(ctx, f.actor, workerrecords.Op{ID: "w-sub"}, workerrecords.WorkerSpec{Name: "subj", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite})
 		testutil.FailErr(t, "create subject worker", err)
 		_, err = f.records.AdmitRound(ctx, f.actor, workerrecords.Op{ID: "r-sub"}, wSub.WorkerID, workerrecords.RoundSpec{JobID: "job-subject", ExecutionTarget: "local"})
 		testutil.FailErr(t, "admit subject round", err)
+		_, err = f.db.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete' WHERE id = 'job-subject'`)
+		testutil.FailErr(t, "complete subject job", err)
 		_, err = f.db.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES ('res-subject', 'job-subject', 'complete', '2026-01-01T00:01:00Z')`)
 		testutil.FailErr(t, "insert subject result", err)
 		_, err = f.db.ExecContext(ctx, `UPDATE worker_rounds SET settled_at = '2026-01-01T00:01:00Z', checkpoint_id = 'cp-subject-a' WHERE job_id = 'job-subject'`)
@@ -223,13 +225,15 @@ func TestAdmitReviewerViewFollowsSubjectFolders(t *testing.T) {
 		testutil.FailErr(t, "marshal gone", err)
 		_, err = f.db.ExecContext(ctx, `
 			INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, status, scope_json, workspace_roots_json, prompt, brief, created_at)
-			VALUES ('job-gone', ?, 'coord', 'implementer', 'complete', '{"mode":"write"}', ?, 'p', 'b', '2026-01-01T00:00:00Z')`,
+			VALUES ('job-gone', ?, 'coord', 'implementer', 'running', '{"mode":"write"}', ?, 'p', 'b', '2026-01-01T00:00:00Z')`,
 			testdbseed.DefaultProjectID, string(goneJSON))
 		testutil.FailErr(t, "insert gone job", err)
 		wSub, err := f.records.CreateWorker(ctx, f.actor, workerrecords.Op{ID: "w-gone"}, workerrecords.WorkerSpec{Name: "gone", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite})
 		testutil.FailErr(t, "create gone worker", err)
 		_, err = f.records.AdmitRound(ctx, f.actor, workerrecords.Op{ID: "r-gone"}, wSub.WorkerID, workerrecords.RoundSpec{JobID: "job-gone", ExecutionTarget: "local"})
 		testutil.FailErr(t, "admit gone round", err)
+		_, err = f.db.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete' WHERE id = 'job-gone'`)
+		testutil.FailErr(t, "complete gone job", err)
 		_, err = f.db.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES ('res-gone', 'job-gone', 'complete', '2026-01-01T00:01:00Z')`)
 		testutil.FailErr(t, "insert gone result", err)
 		_, err = f.db.ExecContext(ctx, `UPDATE worker_rounds SET settled_at = '2026-01-01T00:01:00Z', checkpoint_id = 'cp-gone' WHERE job_id = 'job-gone'`)

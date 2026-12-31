@@ -180,10 +180,7 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 		} else if len(w.Files) > 0 && taskScope.Mode == api.TaskScopeMode(w.ScopeMode) {
 			taskScope.Paths = append([]string(nil), w.Files...)
 		}
-		if taskScope.Mode == api.TaskScopeModeWrite && len(tctx.Source.Roots) > 0 {
-			if deps.Lanes == nil || deps.Lanes.Lanes == nil || deps.Lanes.lineage == nil {
-				return api.WorkerTask{}, fmt.Errorf("worker lanes unavailable")
-			}
+		if taskScope.Mode == api.TaskScopeModeWrite && len(tctx.Source.Roots) > 0 && deps.Lanes != nil && deps.Lanes.Lanes != nil && deps.Lanes.lineage != nil {
 			lanes := deps.Lanes
 			lineage, err := lanes.lineage(ctx, scope.ProjectID, w.SessionID)
 			if err != nil {
