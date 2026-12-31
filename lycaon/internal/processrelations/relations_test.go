@@ -561,7 +561,11 @@ func readRetainedAndForgotten(t *testing.T, recorded bool) {
 				return r
 			},
 			"network": func(req recordrelations.Request) (r result) {
-				_, r.gaps, r.err = readers.Network(t.Context(), req)
+				rows, gaps, err := readers.Network(t.Context(), req)
+				for _, row := range rows {
+					r.tasks = append(r.tasks, row.TaskId)
+				}
+				r.gaps, r.err = gaps, err
 				return r
 			},
 			"confinement": func(req recordrelations.Request) (r result) {
@@ -573,7 +577,11 @@ func readRetainedAndForgotten(t *testing.T, recorded bool) {
 				return r
 			},
 			"sandbox_refusals": func(req recordrelations.Request) (r result) {
-				_, r.gaps, r.err = readers.SandboxRefusals(t.Context(), req)
+				rows, gaps, err := readers.SandboxRefusals(t.Context(), req)
+				for _, row := range rows {
+					r.tasks = append(r.tasks, row.TaskId)
+				}
+				r.gaps, r.err = gaps, err
 				return r
 			},
 		}
