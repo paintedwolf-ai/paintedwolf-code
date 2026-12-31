@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -465,8 +466,8 @@ func ParseBaseline(raw string) (Baseline, error) {
 		if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" {
 			return Baseline{}, fmt.Errorf("turn baseline wants session,turn")
 		}
-		var turn int
-		if _, err := fmt.Sscanf(parts[1], "%d", &turn); err != nil || turn < 1 {
+		turn, err := strconv.Atoi(strings.TrimSpace(parts[1]))
+		if err != nil || turn < 1 {
 			return Baseline{}, fmt.Errorf("turn baseline wants a positive turn")
 		}
 		return Baseline{Kind: BaselineTurn, SessionID: strings.TrimSpace(parts[0]), Turn: turn}, nil
