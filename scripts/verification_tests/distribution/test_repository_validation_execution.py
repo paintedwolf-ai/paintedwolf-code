@@ -30,6 +30,7 @@ from scripts.linux_release import (
     repository_withdrawal,
     rpm_metadata_rehearsal,
 )
+from scripts.linux_release.native_package_records import PACMAN_FIXTURE_CASES
 from scripts.linux_release.repository_validation import admit, check_bytes, selected_object
 from scripts.nix_cache import r2 as nix_r2
 from scripts.verification_tests.distribution.native_repository_fixtures import (
@@ -784,12 +785,14 @@ class NegativeCaseAndRehearsalGuardTests(unittest.TestCase):
             "format_version": 1,
             "rehearsal": True,
             "application_qualified": False,
-            "cases": ["native-makepkg"],
+            "cases": [*PACMAN_FIXTURE_CASES],
             "generations": [{"version": "0.0.1"}],
         }
         bad_receipts = [
             ("missing_format_version", {k: v for k, v in complete_receipt.items() if k != "format_version"}),
             ("missing_cases", {k: v for k, v in complete_receipt.items() if k != "cases"}),
+            ("first_case_only", {**complete_receipt, "cases": ["native-makepkg"]}),
+            ("last_case_absent", {**complete_receipt, "cases": complete_receipt["cases"][:-1]}),
             ("missing_generations", {k: v for k, v in complete_receipt.items() if k != "generations"}),
             ("bool_format_version", {**complete_receipt, "format_version": True}),
             ("float_format_version", {**complete_receipt, "format_version": 1.0}),

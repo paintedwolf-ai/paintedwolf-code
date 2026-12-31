@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 import uuid
 
-from .native_package_records import PackageInput, PacmanSelection, RepositoryRehearsal
+from .native_package_records import PACMAN_FIXTURE_CASES, PackageInput, PacmanSelection, RepositoryRehearsal
 from .openpgp import ephemeral
 from .repository_remote import PACKAGE, PacmanCommandFailure, install
 from .pacman_repository import assemble
@@ -244,13 +244,7 @@ package() {{
     return RepositoryRehearsal(format_version=1, rehearsal=True, application_qualified=False,
             architecture=platform.machine(), published=False, isolated_r2_published=r2_origin is not None,
             storage_prefix=storage_prefix if r2_origin is not None else None, generations=results,
-            cases=["native-makepkg", "signed-database-and-files", "embedded-package-signature",
-                      "wrong-key", "production-refuses-fixture", "changed-package", "missing-object",
-                      "channel-mismatch", "retained-generations", "native-repository-Syu-upgrade",
-                      "actual-pacman-file-ownership",
-                      "pacman-database-signature-mismatch-refused", "stale-publisher-refused",
-                      "retained-repository-recovery", "withdrawal-preserves-installed-package",
-                      "explicit-key-rotation", "installed-successor-key-refusal", "withdrawn-reoffer-refused"]
+            cases=[*PACMAN_FIXTURE_CASES]
                      + (["r2-pacman-Syu-installed-upgrade", "r2-recovery-preserves-installed-package",
                          "r2-database-signature-mismatch-refused", "r2-stale-publisher-refused"]
                         if r2_origin is not None else []))
