@@ -218,6 +218,7 @@ describe("SessionTranscript diffs of command edits", () => {
     expect(group!.getAttribute("data-files")).toBe("45");
     group!.querySelector<HTMLButtonElement>("button.den-transcript-disclosure-toggle")!.click();
     const mountedDiffs = group!.querySelectorAll('[data-testid="file-edit-diff"]');
+    expect(mountedDiffs.length).toBeGreaterThan(0);
     expect(mountedDiffs.length).toBeLessThan(45);
   });
 });
