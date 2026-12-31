@@ -12,6 +12,8 @@ import (
 type ReadRules interface {
 	// Hides reports, and records, an entry that a listing leaves out.
 	Hides(path string) bool
+	// Holds reports a file whose content takes an answer that nobody has given.
+	Holds(path string) bool
 	// ReviewRead answers before the program gets the content of the file at
 	// reached, which it opened as named. It can wait for a person.
 	ReviewRead(ctx context.Context, named, reached string) error
