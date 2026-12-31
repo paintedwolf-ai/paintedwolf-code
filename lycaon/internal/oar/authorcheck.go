@@ -4,14 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/hintregistry"
+	"github.com/lycaon/lycaon/internal/oarcore"
 )
 
 // Author-check result codes are stable rule-test outcomes.
@@ -108,7 +112,7 @@ func CheckRuleFiles(ctx context.Context, paths []string, opts RuleCheckOptions) 
 		return nil, err
 	}
 
-	admitted, unselected, out, err := loadRuleCheckAdmitted(loader, opts, ruleDirs)
+	admitted, neighbours, out, err := loadRuleCheckAdmitted(loader, opts, ruleDirs)
 	if err != nil {
 		return nil, err
 	}
@@ -119,7 +123,7 @@ func CheckRuleFiles(ctx context.Context, paths []string, opts RuleCheckOptions) 
 		return runStandaloneFixtures(ctx, runner, fixtures), nil
 	}
 
-	fixturesByRule, bindErrors, err := bindRuleCheckFixtures(admitted, unselected, fixtures)
+	fixturesByRule, bindErrors, err := bindRuleCheckFixtures(admitted, neighbours, fixtures)
 	if err != nil {
 		return nil, err
 	}
@@ -152,54 +156,153 @@ func loadRuleCheckFixtures(fixtureFiles []fixtureFileRef) ([]fixtureEntry, error
 	return fixtures, nil
 }
 
-func loadRuleCheckAdmitted(loader *Loader, opts RuleCheckOptions, ruleDirs []ruleCheckDir) ([]admittedRule, []*Rule, []RuleCheckResult, error) {
+// ruleNeighbours is what lies beside the rule files an author named: the rules
+// that compile, and the fixtures that may belong to a rule that does not.
+type ruleNeighbours struct {
+	rules          []*Rule
+	brokenFixtures map[string]bool
+}
+
+func loadRuleCheckAdmitted(loader *Loader, opts RuleCheckOptions, ruleDirs []ruleCheckDir) ([]admittedRule, ruleNeighbours, []RuleCheckResult, error) {
 	var out []RuleCheckResult
 	var admitted []admittedRule
-	var unselected []*Rule
+	neighbours := ruleNeighbours{brokenFixtures: map[string]bool{}}
 	if opts.EffectiveCatalog != nil {
 		rs, err := loader.LoadEffectivePolicyWithCatalog(opts.EffectiveCatalog)
 		if err != nil {
-			return nil, nil, nil, fmt.Errorf("load effective policy: %w", err)
+			return nil, neighbours, nil, fmt.Errorf("load effective policy: %w", err)
 		}
 		for _, rule := range rs.All() {
 			admitted = append(admitted, admittedRule{rule: rule, fallback: rule.Source})
 		}
-		return admitted, unselected, out, nil
+		return admitted, neighbours, out, nil
 	}
 	for _, dir := range ruleDirs {
-		rs, err := loader.LoadDir(extpacks.OnDisk(dir.dir))
-		if err != nil {
-			out = append(out, loadErrorResults(dir, err)...)
+		if len(dir.files) > 0 {
+			rules, failed := loadNamedRules(loader, dir, &neighbours)
+			admitted = append(admitted, rules...)
+			out = append(out, failed...)
 			continue
 		}
-		matchedFiles := make(map[string]bool, len(dir.files))
+		rs, err := loader.LoadDir(extpacks.OnDisk(dir.dir))
+		if err != nil {
+			out = append(out, loadErrorResults(dir.label, err)...)
+			continue
+		}
 		for _, rule := range rs.All() {
-			cleanSource := normalizeCheckPath(rule.Source)
-			if len(dir.files) > 0 && !dir.files[cleanSource] {
-				unselected = append(unselected, rule)
-				continue
-			}
-			matchedFiles[cleanSource] = true
 			admitted = append(admitted, admittedRule{rule: rule, fallback: dir.label})
 		}
-		if len(dir.files) > 0 {
-			missing := make([]string, 0)
-			for file := range dir.files {
-				if !matchedFiles[file] {
-					missing = append(missing, file)
-				}
-			}
-			sort.Strings(missing)
-			for _, file := range missing {
-				out = append(out, RuleCheckResult{
-					Path:   file,
-					Code:   RuleCheckLoadError,
-					Detail: "named rule file produced no rule",
-				})
+	}
+	for _, dir := range ruleDirs {
+		if len(dir.files) == 0 {
+			for _, path := range discoverFixtureFiles(dir.dir) {
+				delete(neighbours.brokenFixtures, path)
 			}
 		}
 	}
-	return admitted, unselected, out, nil
+	return admitted, neighbours, out, nil
+}
+
+// loadNamedRules loads each named file of dir by itself. The other files of the
+// directory only supply the rules that a named one refers to; what is wrong
+// with them is reported when the author checks the directory.
+func loadNamedRules(loader *Loader, dir ruleCheckDir, neighbours *ruleNeighbours) ([]admittedRule, []RuleCheckResult) {
+	var out []RuleCheckResult
+	var admitted []admittedRule
+	var named []*Rule
+	var hints []*oarcore.Hint
+	for _, file := range slices.Sorted(maps.Keys(dir.files)) {
+		rs, err := loader.compileFile(extpacks.OnDisk(file))
+		if err != nil {
+			out = append(out, loadErrorResults(file, err)...)
+			continue
+		}
+		if rs.Len() == 0 {
+			out = append(out, RuleCheckResult{
+				Path:   file,
+				Code:   RuleCheckLoadError,
+				Detail: "named rule file produced no rule",
+			})
+		}
+		for _, rule := range rs.All() {
+			named = append(named, rule)
+			admitted = append(admitted, admittedRule{rule: rule, fallback: file})
+		}
+		hints = append(hints, rs.hints...)
+	}
+
+	files, err := hintregistry.Files(extpacks.OnDisk(dir.dir))
+	broken := err != nil
+	var beside []*Rule
+	for _, file := range files {
+		if dir.files[normalizeCheckPath(file.String())] {
+			continue
+		}
+		rs, err := loader.compileFile(file)
+		if err != nil {
+			broken = true
+			continue
+		}
+		beside = append(beside, rs.All()...)
+	}
+	neighbours.rules = append(neighbours.rules, beside...)
+	if broken {
+		for _, path := range discoverFixtureFiles(dir.dir) {
+			neighbours.brokenFixtures[path] = true
+		}
+	}
+
+	set := NewRuleSet(append(named, linkableNeighbours(named, beside)...))
+	set.setHints(hints)
+	if _, err := linkRuleSet(set); err != nil {
+		return nil, append(out, loadErrorResults(dir.label, err)...)
+	}
+	return admitted, out
+}
+
+// linkableNeighbours returns the rules of beside that can join named in one
+// rule set: those that repeat no identity and whose own references resolve.
+func linkableNeighbours(named, beside []*Rule) []*Rule {
+	known := make(map[string]bool, len(named)+len(beside))
+	for _, rule := range named {
+		known[rule.Qualified()] = true
+	}
+	var kept []*Rule
+	for _, rule := range beside {
+		if !known[rule.Qualified()] {
+			known[rule.Qualified()] = true
+			kept = append(kept, rule)
+		}
+	}
+	for {
+		before := len(kept)
+		kept = slices.DeleteFunc(kept, func(rule *Rule) bool {
+			for _, ref := range ruleReferences(rule) {
+				if !known[ref] {
+					delete(known, rule.Qualified())
+					return true
+				}
+			}
+			return false
+		})
+		if len(kept) == before {
+			return kept
+		}
+	}
+}
+
+// ruleReferences are the identities that rule needs in its rule set.
+func ruleReferences(rule *Rule) []string {
+	var refs []string
+	if want := errorSubstitute(rule); want != "" {
+		refs = append(refs, want)
+	}
+	if rule.document != nil {
+		for _, id := range rule.document.CounterReads {
+			refs = append(refs, oarcore.Identity(rule.Namespace, id))
+		}
+	}
+	return refs
 }
 
 func runStandaloneFixtures(ctx context.Context, runner *ConformanceRunner, fixtures []fixtureEntry) []RuleCheckResult {
@@ -220,7 +323,7 @@ func runStandaloneFixtures(ctx context.Context, runner *ConformanceRunner, fixtu
 	return out
 }
 
-func bindRuleCheckFixtures(admitted []admittedRule, unselected []*Rule, fixtures []fixtureEntry) (map[*Rule][]ConformanceFixture, []RuleCheckResult, error) {
+func bindRuleCheckFixtures(admitted []admittedRule, neighbours ruleNeighbours, fixtures []fixtureEntry) (map[*Rule][]ConformanceFixture, []RuleCheckResult, error) {
 	admittedRules := make([]*Rule, 0, len(admitted))
 	for _, item := range admitted {
 		admittedRules = append(admittedRules, item.rule)
@@ -229,15 +332,21 @@ func bindRuleCheckFixtures(admitted []admittedRule, unselected []*Rule, fixtures
 	if err != nil {
 		return nil, nil, err
 	}
-	var corpusIdx *AdmittedRuleIndex
-	if len(unselected) > 0 {
-		allRules := make([]*Rule, 0, len(admittedRules)+len(unselected))
-		allRules = append(allRules, admittedRules...)
-		allRules = append(allRules, unselected...)
-		corpusIdx, err = NewAdmittedRuleIndex(allRules)
-		if err != nil {
-			return nil, nil, err
+	// A neighbour that repeats an identity adds nothing to the index.
+	corpus := slices.Clone(admittedRules)
+	seen := make(map[string]bool, len(admittedRules)+len(neighbours.rules))
+	for _, rule := range admittedRules {
+		seen[rule.Qualified()] = true
+	}
+	for _, rule := range neighbours.rules {
+		if !seen[rule.Qualified()] {
+			seen[rule.Qualified()] = true
+			corpus = append(corpus, rule)
 		}
+	}
+	corpusIdx, err := NewAdmittedRuleIndex(corpus)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	fixturesByRule := map[*Rule][]ConformanceFixture{}
@@ -245,7 +354,7 @@ func bindRuleCheckFixtures(admitted []admittedRule, unselected []*Rule, fixtures
 	for _, entry := range fixtures {
 		bound, rules, bindErr := idx.BindFixture(entry.fx)
 		if bindErr != nil {
-			if !entry.explicit && corpusIdx != nil && fixtureTargetsUnselectedSibling(entry.fx, idx, corpusIdx) {
+			if !entry.explicit && fixtureTargetsNeighbour(entry.fx, idx, corpusIdx, neighbours.brokenFixtures[entry.path]) {
 				continue
 			}
 			bindErrors = append(bindErrors, RuleCheckResult{
@@ -313,13 +422,15 @@ type fixtureEntry struct {
 	fx       ConformanceFixture
 }
 
-func fixtureTargetsUnselectedSibling(fx ConformanceFixture, admitted, corpus *AdmittedRuleIndex) bool {
+// fixtureTargetsNeighbour reports whether fx tests only rules the author did not
+// select. Beside a broken neighbour, a rule that is not known may be its rule.
+func fixtureTargetsNeighbour(fx ConformanceFixture, admitted, corpus *AdmittedRuleIndex, brokenNeighbour bool) bool {
 	refs, err := FixtureRuleRefs(fx)
 	if err != nil || len(refs) == 0 {
 		return false
 	}
 	for _, ref := range refs {
-		if _, err := corpus.resolve(ref); err != nil {
+		if _, err := corpus.resolve(ref); err != nil && !brokenNeighbour {
 			return false
 		}
 		if _, err := admitted.resolve(ref); err == nil {
@@ -445,10 +556,10 @@ func dedupeFixtureFiles(in []fixtureFileRef) []fixtureFileRef {
 	return out
 }
 
-// loadErrorResults turns a directory load failure into one row per broken rule
-// document. The loader reports every bad file in one error; rows are narrowed
-// to the files the author named.
-func loadErrorResults(dir ruleCheckDir, err error) []RuleCheckResult {
+// loadErrorResults turns a load failure into one row per broken rule document.
+// The loader reports every bad file in one error; label names what was loaded
+// when the error names no document.
+func loadErrorResults(label string, err error) []RuleCheckResult {
 	var out []RuleCheckResult
 	for _, entry := range splitLoadErrorEntries(err.Error()) {
 		path, detail := entry, entry
@@ -461,9 +572,6 @@ func loadErrorResults(dir ruleCheckDir, err error) []RuleCheckResult {
 			ruleID = fields[len(fields)-1]
 			path = strings.Join(fields[:len(fields)-1], " ")
 		}
-		if len(dir.files) > 0 && !dir.files[normalizeCheckPath(path)] {
-			continue
-		}
 		out = append(out, RuleCheckResult{
 			RuleID: ruleID,
 			Path:   path,
@@ -473,7 +581,7 @@ func loadErrorResults(dir ruleCheckDir, err error) []RuleCheckResult {
 	}
 	if len(out) == 0 {
 		out = append(out, RuleCheckResult{
-			Path:   dir.label,
+			Path:   label,
 			Code:   classifyLoadError(err.Error()),
 			Detail: err.Error(),
 		})
