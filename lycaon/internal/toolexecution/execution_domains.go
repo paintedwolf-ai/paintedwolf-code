@@ -85,7 +85,6 @@ type Approvals struct {
 	approvalCoalesce      toolapproval.ToolApprovalCoalesce
 	gateRepeat            toolapproval.GateRepeatLedger
 	consequence           toolapproval.ConsequenceDeriver
-	backgroundCommand     BackgroundCommandResolver
 	stoppedJobs           StoppedJobsResolver
 	contentReview         FileChangeContentReview
 }
