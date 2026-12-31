@@ -75,13 +75,13 @@ func TestReachedHTTPPortReviewKeepsCallerAndLimitsAuthority(t *testing.T) {
 		cardCommand string
 		owned       bool
 	}{
-		{name: "entry tool", invocation: tools.Invocation{EntryTool: "verify", ToolName: "command"},
-			cardTool: "verify", cardCommand: "Python HTTP request", owned: true},
+		{name: "entry tool", invocation: tools.Invocation{EntryTool: "command", ToolName: "python"},
+			cardTool: "command", cardCommand: "Python HTTP request", owned: true},
 		{name: "direct tool", invocation: tools.Invocation{ToolName: "command"},
 			cardTool: "command", cardCommand: "Python HTTP request"},
-		{name: "reached tool", invocation: tools.Invocation{EntryTool: "verify", ToolName: "command"},
-			attribution: confine.EgressCommand{SessionID: "session", ToolName: "command", CommandLine: "python -c ..."},
-			cardTool:    "command", cardCommand: "python -c ..."},
+		{name: "reached tool", invocation: tools.Invocation{EntryTool: "command", ToolName: "command"},
+			attribution: confine.EgressCommand{SessionID: "session", ToolName: "python", CommandLine: "python -c ..."},
+			cardTool:    "python", cardCommand: "python -c ..."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			executor := NewExecutor(nil, nil, "")
