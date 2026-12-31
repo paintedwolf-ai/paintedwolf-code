@@ -5,7 +5,6 @@ package repochange
 import (
 	"context"
 	"errors"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -147,9 +146,7 @@ func TestFSEventsExtendedRootEmitsRegistrationResyncAndDeliversLiveWrites(t *tes
 		}
 	}
 
-	target := filepath.Join(external, "post_add.ref")
-	testutil.FailErr(t, "write external file", os.WriteFile(target, []byte("def456\n"), 0o600))
-	wantWatcherEventCtx(t, ctx, w, target)
+	awaitNewFileEvent(t, w, filepath.Join(external, "post_add"))
 }
 
 type controlledChannelWatcher struct {
