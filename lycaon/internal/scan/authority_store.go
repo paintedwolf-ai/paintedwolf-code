@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -466,6 +467,20 @@ func (s *RunStore) FinalizeCompleteJSON(ctx context.Context, claimed *api.CodeSc
 	return true, nil
 }
 
+// recordNoResult is the one way to record that a scan ended without a result. It
+// takes the reason, so that every such end also stands in the log.
+func recordNoResult(ctx context.Context, q *db.Queries, scanID string, status api.CodeScanStatus, code, reason string) error {
+	level := slog.LevelInfo
+	if status == api.CodeScanStatusFailed || status == api.CodeScanStatusTimedOut {
+		level = slog.LevelWarn
+	}
+	err := q.SetScanRunFailure(ctx, db.SetScanRunFailureParams{
+		CoverageStatus: string(api.ScanCoverageUnavailable), FailureCode: code, ScanID: scanID,
+	})
+	slog.Log(ctx, level, "scan ended without a result", "scan_id", scanID, "status", status, "code", code, "reason", reason, "error", err)
+	return err
+}
+
 // FinalizeFailure atomically commits failure and unavailable coverage.
 func (s *RunStore) FinalizeFailure(ctx context.Context, claimed *api.CodeScan, status api.CodeScanStatus, code, message string) (bool, error) {
 	if claimed == nil || claimed.ID == "" || claimed.ClaimToken == "" {
@@ -489,10 +504,7 @@ func (s *RunStore) FinalizeFailure(ctx context.Context, claimed *api.CodeScan, s
 		if changed != 1 {
 			return nil
 		}
-		if err := qtx.SetScanRunFailure(ctx, db.SetScanRunFailureParams{
-			CoverageStatus: string(api.ScanCoverageUnavailable),
-			FailureCode:    strings.TrimSpace(code), ScanID: claimed.ID,
-		}); err != nil {
+		if err := recordNoResult(ctx, qtx, claimed.ID, status, strings.TrimSpace(code), message); err != nil {
 			return err
 		}
 		won = true
@@ -535,9 +547,7 @@ func (s *RunStore) FinalizePendingFailure(ctx context.Context, id, code, message
 		if err != nil || changed != 1 {
 			return err
 		}
-		if err := qtx.SetScanRunFailure(ctx, db.SetScanRunFailureParams{
-			CoverageStatus: string(api.ScanCoverageUnavailable), FailureCode: code, ScanID: id,
-		}); err != nil {
+		if err := recordNoResult(ctx, qtx, id, api.CodeScanStatusFailed, code, trimmedMessage); err != nil {
 			return err
 		}
 		committed = PendingFailureCommit{

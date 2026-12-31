@@ -29,16 +29,15 @@ func TestPromoteOverlayLandsChangesOutsideSuggestedPaths(t *testing.T) {
 
 	scope := api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"in.go"}}
 	task := &api.WorkerTask{
-		ID:                    "job-scope",
-		ParentSessionID:       "parent-1",
-		ProjectID:             testdbseed.DefaultProjectID,
-		WorkspacePath:         dir,
-		WorkerFolders:         testbaseline.Folders(t, branch),
-		MergeStatus:           api.WorkerMergeStatusPending,
-		AgentType:             "implementer",
-		Scope:                 &scope,
-		WorkspaceBaselinePath: workspaceBaselinePath(t, dir),
-		Status:                api.WorkerStatusComplete,
+		ID:              "job-scope",
+		ParentSessionID: "parent-1",
+		ProjectID:       testdbseed.DefaultProjectID,
+		WorkspacePath:   dir,
+		WorkerFolders:   testbaseline.BranchWithBaseline(t, branch, workspaceBaselinePath(t, dir)),
+		MergeStatus:     api.WorkerMergeStatusPending,
+		AgentType:       "implementer",
+		Scope:           &scope,
+		Status:          api.WorkerStatusComplete,
 	}
 	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)
 	svc := &worker.MergeService{
@@ -74,16 +73,15 @@ func TestPromoteOverlayFolderDrop(t *testing.T) {
 
 	scope := api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"pkg"}}
 	task := &api.WorkerTask{
-		ID:                    "job-drop",
-		ParentSessionID:       "parent-1",
-		ProjectID:             testdbseed.DefaultProjectID,
-		WorkspacePath:         dir,
-		WorkerFolders:         testbaseline.Folders(t, branch),
-		MergeStatus:           api.WorkerMergeStatusPending,
-		AgentType:             "implementer",
-		Scope:                 &scope,
-		WorkspaceBaselinePath: workspaceBaselinePath(t, dir),
-		Status:                api.WorkerStatusComplete,
+		ID:              "job-drop",
+		ParentSessionID: "parent-1",
+		ProjectID:       testdbseed.DefaultProjectID,
+		WorkspacePath:   dir,
+		WorkerFolders:   testbaseline.BranchWithBaseline(t, branch, workspaceBaselinePath(t, dir)),
+		MergeStatus:     api.WorkerMergeStatusPending,
+		AgentType:       "implementer",
+		Scope:           &scope,
+		Status:          api.WorkerStatusComplete,
 	}
 	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)
 	svc := &worker.MergeService{
@@ -126,16 +124,15 @@ func TestPromoteOverlaySyntaxRefusalCountsAndDropClearsRefusal(t *testing.T) {
 
 	scope := api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"src"}}
 	task := &api.WorkerTask{
-		ID:                    "job-syntax-drop",
-		ParentSessionID:       "parent-1",
-		ProjectID:             testdbseed.DefaultProjectID,
-		WorkspacePath:         dir,
-		WorkerFolders:         testbaseline.Folders(t, branch),
-		MergeStatus:           api.WorkerMergeStatusPending,
-		AgentType:             "implementer",
-		Scope:                 &scope,
-		WorkspaceBaselinePath: workspaceBaselinePath(t, dir),
-		Status:                api.WorkerStatusComplete,
+		ID:              "job-syntax-drop",
+		ParentSessionID: "parent-1",
+		ProjectID:       testdbseed.DefaultProjectID,
+		WorkspacePath:   dir,
+		WorkerFolders:   testbaseline.BranchWithBaseline(t, branch, workspaceBaselinePath(t, dir)),
+		MergeStatus:     api.WorkerMergeStatusPending,
+		AgentType:       "implementer",
+		Scope:           &scope,
+		Status:          api.WorkerStatusComplete,
 	}
 	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)
 
@@ -235,16 +232,15 @@ func TestPromoteOverlaySyntaxCanceledContextPreservesCancellationGuidance(t *tes
 
 	scope := api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"src/**"}}
 	task := &api.WorkerTask{
-		ID:                    "job-syntax-cancel",
-		ParentSessionID:       "parent-1",
-		ProjectID:             testdbseed.DefaultProjectID,
-		WorkspacePath:         dir,
-		WorkerFolders:         testbaseline.Folders(t, branch),
-		MergeStatus:           api.WorkerMergeStatusPending,
-		AgentType:             "implementer",
-		Scope:                 &scope,
-		WorkspaceBaselinePath: workspaceBaselinePath(t, dir),
-		Status:                api.WorkerStatusComplete,
+		ID:              "job-syntax-cancel",
+		ParentSessionID: "parent-1",
+		ProjectID:       testdbseed.DefaultProjectID,
+		WorkspacePath:   dir,
+		WorkerFolders:   testbaseline.BranchWithBaseline(t, branch, workspaceBaselinePath(t, dir)),
+		MergeStatus:     api.WorkerMergeStatusPending,
+		AgentType:       "implementer",
+		Scope:           &scope,
+		Status:          api.WorkerStatusComplete,
 	}
 	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)
 

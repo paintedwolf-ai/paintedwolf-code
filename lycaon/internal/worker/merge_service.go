@@ -46,6 +46,7 @@ type MergeStore interface {
 	ReclaimExpiredMergeApply(ctx context.Context, jobID string) (claimToken string, ok bool, err error)
 	ListMergeApplying(ctx context.Context) ([]string, error)
 	SetMergeStatuses(ctx context.Context, updates []MergeStatusUpdate) error
+	DiscardUnreadable(ctx context.Context, jobID string) error
 	// WorkerBusy reports whether the job's worker has a later round that has not settled.
 	WorkerBusy(ctx context.Context, jobID string) (bool, error)
 	CommitPromotion(ctx context.Context, jobID, claimToken string, commit PromotionCommit) error

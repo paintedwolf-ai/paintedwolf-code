@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -158,8 +159,13 @@ func TestPromptWithToolCall(t *testing.T) {
 	if final.Role != api.MessageRoleAssistant || len(final.ToolCalls) != 0 {
 		t.Fatalf("expected prose-only final assistant on its own row, got %+v", final)
 	}
-	if final.Grounding == nil || !final.Grounding.HostAssembled || len(final.Grounding.CitedEvidence) != 0 {
-		t.Fatalf("uncited fixture should finish without invented citations: %+v", final.Grounding)
+	if final.Grounding == nil || !final.Grounding.HostAssembled {
+		t.Fatalf("uncited fixture should finish with the host's grounding: %+v", final.Grounding)
+	}
+	for _, cited := range final.Grounding.CitedEvidence {
+		if !slices.Contains(msgs[2].EvidenceHandles, cited.Handle) {
+			t.Fatalf("attached %+v, which the tool result %v did not record", cited, msgs[2].EvidenceHandles)
+		}
 	}
 }
 

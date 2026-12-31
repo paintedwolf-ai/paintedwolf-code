@@ -15,15 +15,14 @@ func TestBR09TransitionVariablesAndReadOnlyCommandFacts(t *testing.T) {
 		surface string
 		wantPWA bool
 		dwr     bool
-		sib     int
 	}{
-		{"implement_investigate", true, true, 0},
-		{"implement_synthesis", false, false, 0},
-		{"implement_dispatch", false, false, 0},
-		{"implement_park", false, true, 2},
-		{"implement_overlay_review", false, true, 1},
-		{"implement_overlay_promote", false, true, 0},
-		{"observe_investigate", false, false, 0},
+		{"implement_investigate", true, true},
+		{"implement_synthesis", false, false},
+		{"implement_dispatch", false, false},
+		{"implement_park", false, true},
+		{"implement_overlay_review", false, true},
+		{"implement_overlay_promote", false, true},
+		{"observe_investigate", false, false},
 	} {
 		into := map[string]any{}
 		err := prompts.MergeCoordinatorPromptVars(tc.surface, prompts.ExecutionModePromptTransition{
@@ -31,7 +30,6 @@ func TestBR09TransitionVariablesAndReadOnlyCommandFacts(t *testing.T) {
 			ExecutionModeEntered:  "investigate",
 			ExecutionModeLeft:     "orchestrate",
 			DirectWorkReturns:     tc.dwr,
-			SiblingsInFlight:      tc.sib,
 		}, "", into)
 		testutil.FailErr(t, "MergeCoordinatorPromptVars "+tc.surface, err)
 		if into["product_writes_allowed"] != tc.wantPWA {
@@ -39,9 +37,6 @@ func TestBR09TransitionVariablesAndReadOnlyCommandFacts(t *testing.T) {
 		}
 		if into["direct_work_returns"] != tc.dwr {
 			t.Fatalf("%s: direct_work_returns = %v, want %v", tc.surface, into["direct_work_returns"], tc.dwr)
-		}
-		if into["siblings_in_flight"] != tc.sib {
-			t.Fatalf("%s: siblings_in_flight = %v, want %d", tc.surface, into["siblings_in_flight"], tc.sib)
 		}
 	}
 

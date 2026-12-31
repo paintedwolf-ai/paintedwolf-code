@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/command/programstages"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -193,7 +194,7 @@ func (j *SessionJobs) start(ctx context.Context, commandLine string, rest *jobRe
 	ready := make(chan struct{})
 	done := make(chan struct{})
 	tracker := &jobProcessTracker{ready: make(chan struct{})}
-	var stages *stageTracker
+	var stages *programstages.Tracker
 	handle, err = j.Registry.StartProgram(ctx, bgprocess.ProgramJobSpec{
 		SessionID: j.SessionID, RootSessionID: binding.origin.RootSessionID, ProjectID: j.ProjectID,
 		CommandLine: commandLine, OriginTool: binding.origin.Tool, ToolCallID: binding.origin.ToolCallID,
@@ -208,7 +209,7 @@ func (j *SessionJobs) start(ctx context.Context, commandLine string, rest *jobRe
 			ctx, cancel := context.WithCancelCause(jobCtx)
 			defer cancel(nil)
 			ctx = context.WithValue(ctx, jobProcessKey{}, tracker)
-			ctx = withStageTracker(ctx, stages)
+			ctx = programstages.WithTracker(ctx, stages)
 			stopAfter := context.AfterFunc(stopCtx, func() { cancel(context.Cause(stopCtx)) })
 			defer stopAfter()
 			if stopCtx.Err() != nil {
@@ -256,7 +257,7 @@ func (j *SessionJobs) start(ctx context.Context, commandLine string, rest *jobRe
 		job.process = process
 		j.mu.Unlock()
 	}
-	stages = boundStageTracker(func(stage bgprocess.ProgramStage) stageSettler {
+	stages = programstages.Bound(func(stage bgprocess.ProgramStage) programstages.Settler {
 		return j.Registry.AttachProgramStage(context.WithoutCancel(jobCtx), j.SessionID, handle, stage)
 	})
 	if beforeSetStop != nil {

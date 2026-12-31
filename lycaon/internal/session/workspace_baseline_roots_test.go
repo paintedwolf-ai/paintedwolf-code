@@ -84,8 +84,10 @@ func TestInspectOverlayChangesReadsLegacyManifests(t *testing.T) {
 	}
 	testutil.FailErr(t, "record branch", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(branch), meta))
 	folders := api.WorkerFolders{WorkspaceStateRoot: root, WorkspaceRoot: branch}
-	currentTask := &api.WorkerTask{WorkerFolders: folders, WorkspaceBaselinePath: ref}
-	legacyTask := &api.WorkerTask{WorkerFolders: folders, WorkspaceBaselinePath: legacyPath}
+	currentTask := &api.WorkerTask{WorkerFolders: folders}
+	currentTask.WorkspaceBaselinePath = ref
+	legacyTask := &api.WorkerTask{WorkerFolders: folders}
+	legacyTask.WorkspaceBaselinePath = legacyPath
 	want, err := InspectOverlayChanges(t.Context(), currentTask, roots, "")
 	testutil.FailErr(t, "inspect current baseline", err)
 	got, err := InspectOverlayChanges(t.Context(), legacyTask, roots, "")
@@ -287,8 +289,7 @@ func TestWorkerResultPublishedBytesReadsEffectiveEndState(t *testing.T) {
 
 	result := &WorkerResult{
 		task: &api.WorkerTask{
-			WorkspaceBaselinePath: baselinePath,
-			WorkspaceOverlayPath:  capture.Path,
+			WorkerFolders: api.WorkerFolders{WorkspaceOverlayPath: capture.Path, WorkspaceBaselinePath: baselinePath},
 		},
 		evidence: workspace.BranchEvidence{Roots: roots},
 		capture:  true,
@@ -368,8 +369,7 @@ func TestWorkerResultPublishedBytesIgnoresRawRowsBelowReplacedParent(t *testing.
 
 	result := &WorkerResult{
 		task: &api.WorkerTask{
-			WorkspaceBaselinePath: baselinePath,
-			WorkspaceOverlayPath:  capture.Path,
+			WorkerFolders: api.WorkerFolders{WorkspaceOverlayPath: capture.Path, WorkspaceBaselinePath: baselinePath},
 		},
 		evidence: workspace.BranchEvidence{Roots: roots},
 		capture:  true,
@@ -418,10 +418,8 @@ func TestWorkerResultCapturedComputesEndStateOnce(t *testing.T) {
 	result := &WorkerResult{
 		task: &api.WorkerTask{
 			WorkerFolders: api.WorkerFolders{
-				WorkspaceRoot: branch,
+				WorkspaceRoot: branch, WorkspaceOverlayPath: capture.Path, WorkspaceBaselinePath: baselinePath,
 			},
-			WorkspaceBaselinePath: baselinePath,
-			WorkspaceOverlayPath:  capture.Path,
 		},
 		evidence: workspace.BranchEvidence{Roots: roots},
 		capture:  true,

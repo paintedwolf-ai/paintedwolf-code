@@ -25,6 +25,13 @@ type consumerClosureWitness interface {
 // Nonzero size guarantees distinct endpoint identities without retaining a pipe.
 type consumerEndpointIdentity struct{ marker byte }
 
+// QuietFailure is a command's failure that its own options keep off its
+// standard error, as curl's --silent does. The exit status still states it.
+type QuietFailure struct{ Err error }
+
+func (f *QuietFailure) Error() string { return f.Err.Error() }
+func (f *QuietFailure) Unwrap() error { return f.Err }
+
 type consumerClosedError struct{ endpoint *consumerEndpointIdentity }
 
 func (consumerClosedError) Error() string                                       { return "command stream consumer closed" }

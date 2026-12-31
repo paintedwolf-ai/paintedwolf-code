@@ -18,7 +18,6 @@ func TestSchemaDiffCoversAllDynamicProjections(t *testing.T) {
 		"snapshot_capture",
 		"socks_proxy",
 		"terminal_capture",
-		"verification",
 	}
 	for _, field := range wantCommandTop {
 		if !idx.IsPrunablePath("command", field) {

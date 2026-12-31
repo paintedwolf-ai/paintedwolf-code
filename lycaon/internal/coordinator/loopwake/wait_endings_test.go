@@ -599,7 +599,6 @@ func TestAFinishedWorkerWakesAChatWhoseWaitWasTakenOver(t *testing.T) {
 	}
 	f.start()
 	f.armWait(time.Time{})
-	f.finished = true
 	f.refused(func() {
 		f.loop.Waits.InterruptSleep(t.Context(), endingSession)
 		f.finish(anchor.WorkerTaskFinished, "job-1")

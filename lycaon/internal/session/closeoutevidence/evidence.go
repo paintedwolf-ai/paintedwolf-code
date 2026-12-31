@@ -16,14 +16,17 @@ func (c *Service) LoadLedger(ctx context.Context, sessionID string) (evidence.Le
 }
 
 func (c *Service) WorkerLegs(ctx context.Context, parentSessionID string, since time.Time) ([]guidance.EvidenceLeg, error) {
-	tasks, err := c.Tasks(ctx, parentSessionID, since)
+	tasks, undated, err := c.tasks(ctx, parentSessionID, since)
 	if err != nil {
 		return nil, err
 	}
 	legs := make([]guidance.EvidenceLeg, 0, len(tasks))
 	for _, task := range tasks {
 		if child := strings.TrimSpace(task.ChildSessionID); child != "" {
-			legs = append(legs, guidance.EvidenceLeg{ChildSessionID: child, LegID: strings.TrimSpace(task.LegID)})
+			legs = append(legs, guidance.EvidenceLeg{
+				ChildSessionID: child, LegID: strings.TrimSpace(task.LegID),
+				Undated: undated[task.ID],
+			})
 		}
 	}
 	return legs, nil
@@ -36,20 +39,27 @@ func (c *Service) WatchMatches(ctx context.Context, sessionID string, since time
 	return c.watchMatches.CommittedWatchMatchHandles(ctx, sessionID, since)
 }
 
-// Tasks uses workflow ownership when present and intent time otherwise.
+// Tasks uses workflow ownership when present and intent time otherwise. A job
+// whose creation date cannot be read stays in the list.
 func (m *Service) Tasks(ctx context.Context, sessionID string, since time.Time) ([]api.WorkerTask, error) {
+	tasks, _, err := m.tasks(ctx, sessionID, since)
+	return tasks, err
+}
+
+// tasks also names the jobs whose place before or after since is unknown.
+func (m *Service) tasks(ctx context.Context, sessionID string, since time.Time) ([]api.WorkerTask, map[string]bool, error) {
 	if m == nil || m.workers == nil || (m.sessionStore == nil || m.evidenceStore == nil) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	parent, err := m.sessionStore.Get(ctx, sessionID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	runID := ""
 	if m.workflows != nil {
 		run, err := m.workflows.ActiveBySession(ctx, sessionID)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if run != nil && !runstate.IsAmbientRun(run) {
 			runID = run.ID
@@ -57,18 +67,23 @@ func (m *Service) Tasks(ctx context.Context, sessionID string, since time.Time) 
 	}
 	tasks, err := m.workers.ListBySession(ctx, parent.ProjectID, sessionID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	out := make([]api.WorkerTask, 0, len(tasks))
+	undated := map[string]bool{}
 	for _, task := range tasks {
 		if runID != "" {
 			if task.WorkflowRunID != runID {
 				continue
 			}
-		} else if !since.IsZero() && task.CreatedAt.Before(since) {
-			continue
+		} else if !since.IsZero() {
+			if task.CreatedAt.IsZero() {
+				undated[task.ID] = true
+			} else if task.CreatedAt.Before(since) {
+				continue
+			}
 		}
 		out = append(out, task)
 	}
-	return out, nil
+	return out, undated, nil
 }

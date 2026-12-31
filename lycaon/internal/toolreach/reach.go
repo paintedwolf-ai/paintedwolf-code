@@ -177,6 +177,25 @@ func (r Request) AcceptsEnumValue(tool, dottedPath, value string) bool {
 	return ok && toolschema.SchemaAcceptsEnumValue(schema, dottedPath, value)
 }
 
+// EnumValues lists the values tool's projected schema offers for a top-level
+// field, or nil when the tool is not offered or the field is free.
+func (r Request) EnumValues(tool, field string) []string {
+	if r.Status(tool) != Callable {
+		return nil
+	}
+	schema, _ := r.ToolSchema(tool)
+	properties, _ := schema["properties"].(map[string]any)
+	property, _ := properties[field].(map[string]any)
+	enum, _ := property["enum"].([]any)
+	var values []string
+	for _, value := range enum {
+		if text, ok := value.(string); ok {
+			values = append(values, text)
+		}
+	}
+	return values
+}
+
 // AskUserAcceptsSecret reports whether ask_user is reachable and its projected
 // schema can request a secret response.
 func (r Request) AskUserAcceptsSecret() bool {

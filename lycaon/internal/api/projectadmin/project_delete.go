@@ -311,6 +311,7 @@ func projectRemovalBusyFailure(
 		Overlays:            len(dependents.Overlays),
 		DocumentPaths:       dependents.DocumentPaths(),
 		SessionTitles:       dependents.SessionTitles(),
+		UnreadableWorkers:   dependents.UnreadableWorkers(),
 		BackgroundProcesses: dependents.ProjectBackgroundProcesses(projectID),
 		DependentsDigest:    digest,
 	}

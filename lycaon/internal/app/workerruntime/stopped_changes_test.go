@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
+	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -19,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -51,7 +53,7 @@ func assertChangesKept(t *testing.T, f *engineFixture, jobID string) {
 		!slices.Equal(got.Result.ChangeReport.ChangedPaths, []string{"app.txt"}) {
 		t.Fatalf("result of the stopped worker = %+v", got.Result)
 	}
-	records, err := f.engine.Recovery.ListInterruptedRecords(jobID)
+	records, err := f.engine.Recovery.ListInterruptedRecords(workspace.BranchName(got.WorkspaceRoot))
 	if err != nil || len(records) != 0 {
 		t.Fatalf("recovery folder also holds the changes: %+v err=%v", records, err)
 	}
@@ -563,6 +565,22 @@ func TestEarlierCheckpointIsNotOfferedAsStoppedSecondRoundResult(t *testing.T) {
 	}
 }
 
+// Two rounds share a folder, so what a crash leaves in it must name the round that worked there.
+func TestTheFolderNamesTheRoundThatEnteredIt(t *testing.T) {
+	f := newEngineFixture(t)
+	f.bindWorkspace(materializedSelector())
+	w := f.newLaneWorker()
+	for i, jobID := range []string{"job-1", "job-2"} {
+		root := w.startRound(jobID, []string{"", "go on"}[i]).WorkspaceRoot
+		journal, err := f.engine.Recovery.LoadWorkerJournal(workspace.BranchName(root))
+		testutil.FailErr(t, "read the folder's journal", err)
+		if journal.ActiveRoundID != recovery.RoundID(jobID) {
+			t.Fatalf("folder of %s names round %q", jobID, journal.ActiveRoundID)
+		}
+		w.stop(jobID)
+	}
+}
+
 // A file written into a closed worker's folder between the end of its round and
 // reconciliation is moved into the recovery folder in the same exclusive step
 // that removes the folder.
@@ -584,7 +602,7 @@ func TestClosedWorkerFolderChangesWrittenBeforeReconcileMoveToRecovery(t *testin
 	if _, err := os.Lstat(root); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("closed worker folder stayed after reconcile: %v", err)
 	}
-	records, err := f.engine.Recovery.ListInterruptedRecords("job-1")
+	records, err := f.engine.Recovery.ListInterruptedRecordsForRound(recovery.WorkspaceID(workspace.BranchName(root)), "job-1")
 	testutil.FailErr(t, "list recovery records", err)
 	if len(records) == 0 {
 		t.Fatal("expected a recovery record for closed worker folder")

@@ -81,6 +81,9 @@ func surfaceAllowsTool(plan toolsurface.Plan, surfaceID, toolName string) bool {
 
 func turnDenialCode(sess *api.Session, tc *tools.ToolContext, name string) policycode.Code {
 	turn := &tc.Turn
+	if turn.CitationRepair && name == toolcontract.ToolAskUser {
+		return policycode.AskUserDuringCitationRepair
+	}
 	allowed := surfaceAllowsTool(turn.TurnToolPlan, turn.TurnSurfaceID, name)
 	if !allowed && turn.TurnToolPlan.Compiled() && !sess.IsWorkerChild() &&
 		guard.IsCoordinatorProfile(tc.Identity.Agent) && toolcontract.MutatesContent(name) &&
@@ -144,6 +147,14 @@ func (l *promptContext) coordinatorToolsForTurnWithLoaded(
 	listCtx := ctx
 	if surfaceID != "" {
 		listCtx = toolpolicy.WithCoordinatorSurface(ctx, surfaceID)
+	}
+	if sess.IsWorkerChild() && l.Deps.HostFacts != nil {
+		host, err := l.Deps.HostFacts(ctx, sess, profileID)
+		if err != nil {
+			return out, fmt.Errorf("worker host facts: %w", err)
+		}
+		out.workerHost = &host
+		listCtx = toolpolicy.WithPythonSource(listCtx, host.PythonSession.Source)
 	}
 	listed, err := l.Deps.Policy.ListForPrompt(listCtx, sess, profileID)
 	if err != nil {

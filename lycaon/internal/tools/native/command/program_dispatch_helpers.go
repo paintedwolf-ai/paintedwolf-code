@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"slices"
 	"sort"
 	"strings"
@@ -395,6 +396,36 @@ func (d *ProgramDispatcher) NativeBound(name string) bool {
 
 func (d *ProgramDispatcher) BaseEnvironment() []string {
 	return d.run.launch.environment
+}
+
+// trackingWriter records what a statement's stderr already carries.
+type trackingWriter struct {
+	w     io.Writer
+	wrote bool
+	// reported is set once the statement's failure has its own line.
+	reported bool
+}
+
+func (t *trackingWriter) Write(p []byte) (int, error) {
+	if len(p) > 0 {
+		t.wrote = true
+	}
+	return t.w.Write(p)
+}
+
+// markingWriter records on tracker that the producer wrote, while writing to
+// the stream the producer was given. That stream may already route through
+// tracker, so tracker itself is never rewired to it.
+type markingWriter struct {
+	w       io.Writer
+	tracker *trackingWriter
+}
+
+func (m markingWriter) Write(p []byte) (int, error) {
+	if len(p) > 0 {
+		m.tracker.wrote = true
+	}
+	return m.w.Write(p)
 }
 
 // selectEffectMode is the declared mode an owner requested, or the command's

@@ -110,7 +110,7 @@ func recoverCancellations(ctx context.Context, queue *SQLQueue) ([]api.WorkerTas
 			errs = append(errs, fmt.Errorf("recover worker %s cancellation: %w", id, err))
 			continue
 		}
-		if task, ok, err := queue.reads.ReadTask(ctx, id); err != nil {
+		if task, ok, err := readTaskForCancel(ctx, queue.reads, id); err != nil {
 			errs = append(errs, fmt.Errorf("read stopped worker %s: %w", id, err))
 		} else if ok && task.Status == api.WorkerStatusCanceled {
 			recovered = append(recovered, *task)

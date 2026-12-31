@@ -49,6 +49,15 @@ func (p *promptSurface) renderSystemPrefix(ctx context.Context, sess *api.Sessio
 	return rendered, nil
 }
 
+// systemPrefixMessage is the first request row, with the facts it was rendered from.
+func systemPrefixMessage(rendered string, turn *TurnAssemblyScratch) api.Message {
+	msg := api.Message{Role: api.MessageRoleSystem, Content: rendered, ContextPinned: true}
+	if turn != nil {
+		msg.RequestAssembly.Inputs = turn.PrefixInputs
+	}
+	return msg
+}
+
 // BuildKnownPrefix projects a supplied frame without delivering turn effects.
 func (e *AssemblyEngine) BuildKnownPrefix(ctx context.Context, sess *api.Session, history []api.Message, frame inject.CoordinatorTurnFrame) ([]api.Message, error) {
 	if e == nil || sess == nil {
@@ -73,7 +82,7 @@ func (e *AssemblyEngine) BuildKnownPrefix(ctx context.Context, sess *api.Session
 	if err != nil {
 		return nil, err
 	}
-	out := []api.Message{{Role: api.MessageRoleSystem, Content: rendered, ContextPinned: true}}
+	out := []api.Message{systemPrefixMessage(rendered, turn)}
 	out, standing := contextAssembler.appendPreHistorySystemInjects(ctx, sess, turn, out, 0)
 	rootDelivery := contextAssembler.agentsMDRootInject(ctx, sess, turn)
 	preHistoryPolicies, _ := splitPreHistoryAgentsMDPolicies(rootDelivery, contextAssembler.agentsMDIndex(ctx, sess, turn))

@@ -56,44 +56,42 @@ func (m *Service) Drop(sessionID string, id anchor.ID) {
 // PendingIDs drops guidance whose live obligation has cleared and
 // lists the kicks the turn opening now delivers.
 func (m *Service) PendingIDs(ctx context.Context, sessionID string) []string {
-	return m.kicks.PendingKickIDsUnless(sessionID, m.cleared(ctx, sessionID))
+	return m.kicks.PendingKickIDsUnless(sessionID, func(id, subject string) bool {
+		cleared, err := m.cleared(ctx, sessionID, id, subject)
+		if err != nil {
+			slog.WarnContext(ctx, "keep guidance after read failure", "session_id", sessionID, "job_id", subject, "error", err)
+			return false
+		}
+		return cleared
+	})
 }
 
-// cleared reports guidance whose obligation cleared while it waited.
-func (m *Service) cleared(ctx context.Context, sessionID string) kick.KickSkip {
-	feedbackPending := anchor.InformRender(anchor.FeedbackPending)
-	roundNotice := anchor.InformRender(anchor.WorkerRoundNotice)
-	return func(id, subject string) bool {
-		if anchor.SameInform(id, anchor.ReviewLoopContinue) || anchor.SameInform(id, anchor.ReviewLoopDecide) {
-			if m.workflows == nil {
-				return false
-			}
-			pending, err := m.workflows.Policy.ActiveReviewVerdictPending(ctx, sessionID)
-			if err != nil {
-				slog.WarnContext(ctx, "preserve review kick after active review read failure", "session_id", sessionID, "error", err)
-				return false
-			}
-			return !pending
+// A failed observation keeps the notice queued without authorizing delivery.
+func (m *Service) cleared(ctx context.Context, sessionID, id, subject string) (bool, error) {
+	switch {
+	case anchor.SameInform(id, anchor.ReviewLoopContinue), anchor.SameInform(id, anchor.ReviewLoopDecide):
+		if m.workflows == nil {
+			return false, nil
 		}
-		if id == roundNotice {
-			if m.rounds == nil {
-				return false
-			}
-			running, err := m.rounds.RoundRunning(ctx, subject)
-			if err != nil {
-				slog.WarnContext(ctx, "keep a round notice whose job could not be read", "session_id", sessionID, "job_id", subject, "error", err)
-				return false
-			}
-			return !running
+		pending, err := m.workflows.Policy.ActiveReviewVerdictPending(ctx, sessionID)
+		if err != nil {
+			return false, err
 		}
-		if id != feedbackPending {
-			return false
+		return !pending, nil
+	case anchor.SameInform(id, anchor.WorkerRoundNotice):
+		if m.rounds == nil {
+			return false, nil
 		}
+		running, err := m.rounds.RoundRunning(ctx, subject)
+		if err != nil {
+			return false, err
+		}
+		return !running, nil
+	case anchor.SameInform(id, anchor.FeedbackPending):
 		pending, known := m.pendingInput(ctx, sessionID)
-		if !known {
-			return false
-		}
-		return !pending
+		return known && !pending, nil
+	default:
+		return false, nil
 	}
 }
 
@@ -137,7 +135,6 @@ func (m *Service) DeliverPending(ctx context.Context, sessionID string, shows ma
 // deliverKicks records the queued kicks and reports whether there was one.
 func (m *Service) deliverKicks(ctx context.Context, sessionID string) (kicked bool, err error) {
 	kicks := m.kicks
-	cleared := m.cleared(ctx, sessionID)
 	renderCtx, ok, err := m.renderContext(ctx, sessionID)
 	if err != nil {
 		return kicked, fmt.Errorf("build coordinator kick render context: %w", err)
@@ -146,7 +143,15 @@ func (m *Service) deliverKicks(ctx context.Context, sessionID string) (kicked bo
 		return kicked, nil
 	}
 	for range kick.MaxQueuedGuidance + 1 {
-		kickID := kicks.TakePendingKickIDUnless(sessionID, cleared)
+		var observeErr error
+		kickID := kicks.TakePendingKickIDUnless(sessionID, func(id, subject string) bool {
+			cleared, err := m.cleared(ctx, sessionID, id, subject)
+			observeErr = err
+			return err == nil && cleared
+		})
+		if observeErr != nil {
+			return kicked, fmt.Errorf("observe guidance before delivery: %w", observeErr)
+		}
 		if kickID == "" {
 			return kicked, nil
 		}

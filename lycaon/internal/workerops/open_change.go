@@ -41,11 +41,22 @@ func (r Reader) LatestOpenChange(ctx context.Context, actor workerrecords.Actor,
 		}
 		job, ok := jobs[round.JobID]
 		if !ok || job.ParentSessionID != actor.SessionID {
-			return nil, fmt.Errorf("%w: job %q of a settled round is not among the readable jobs", db.ErrDamaged, round.JobID)
+			return nil, fmt.Errorf("%w: job %q of a settled round is not among the session's jobs", db.ErrDamaged, round.JobID)
 		}
-		if RoundChangeForJob(round, job, dispByResult[round.ResultID]) == workerstate.ResultChangeOpen {
+		disp := dispByResult[round.ResultID]
+		if job.WorkspaceKind == api.WorkerWorkspaceKindUnreadable && undecided(round, disp) {
+			return nil, fmt.Errorf("%w: job %q of a settled round cannot be read", db.ErrDamaged, round.JobID)
+		}
+		if RoundChangeForJob(round, job, disp) == workerstate.ResultChangeOpen {
 			open = append(open, round)
 		}
 	}
 	return open, nil
+}
+
+// undecided reports whether a round's own records leave open what became of its
+// file changes, so that only its job can tell.
+func undecided(round workerrecords.Round, disp workerrecords.Disposition) bool {
+	changed := round.Changed()
+	return disp.ChangeState == "" && (changed == nil || *changed)
 }

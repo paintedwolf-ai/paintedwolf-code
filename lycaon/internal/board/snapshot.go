@@ -61,9 +61,9 @@ type ScanComparer interface {
 	BoardComparison(ctx context.Context, oldScan, newScan api.CodeScan) (*scan.Comparison, error)
 }
 
-// SessionTasks lists the readable worker jobs of a session.
+// SessionTasks lists the worker jobs of a session.
 type SessionTasks interface {
-	ReadableBySession(ctx context.Context, projectID, sessionID string) ([]api.WorkerTask, error)
+	ListBySession(ctx context.Context, projectID, sessionID string, status ...api.WorkerStatus) ([]api.WorkerTask, error)
 }
 
 // SnapshotBuilder assembles BoardSnapshot DTOs from worker and repository state.
@@ -122,7 +122,7 @@ func (b *SnapshotBuilder) Build(ctx context.Context, projectID, workspacePath, s
 	var tasks []api.WorkerTask
 	if b.Tasks != nil && sessionID != "" {
 		var err error
-		tasks, err = b.Tasks.ReadableBySession(ctx, projectID, sessionID)
+		tasks, err = b.Tasks.ListBySession(ctx, projectID, sessionID)
 		if err != nil {
 			return nil, err
 		}

@@ -1,6 +1,6 @@
 id: implementer
 name: Implementer
-description: Product edits only — dispatch with scope.mode write + paths; host rejects read/default. Read-only survey → repo-researcher
+description: Product edits only — dispatch with scope.mode write + paths; host rejects read/default. A read-only survey takes a read worker
 tool_profile: implement
 skills: all
 topology_roles:

@@ -78,6 +78,9 @@ type NativePrepared struct {
 	// LaunchesConfined marks a form whose owner starts a confined process; it
 	// is admitted with the call's launch capabilities, as an external launch is.
 	LaunchesConfined bool
+	// ManagedWrite carries a validated deferred managed-secret file write
+	// request compiled by a restricted native sink (sed or yq).
+	ManagedWrite *tools.FileSecretWriteRequest
 }
 
 // BindFileIO captures one directory for source and redirection operations.
@@ -378,6 +381,9 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 				}
 			}
 		}
+		if request.Gap != nil {
+			d.offerNativeForms(ctx, request.Gap, reject)
+		}
 		reject = enrichProgramReject(reject, command, request.Invocation.Span)
 		d.writeStatementRefusal(streams, command, reject)
 		return commandprogram.Produced(refusedResult(reject.Code), reject)
@@ -418,20 +424,20 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 		return commandprogram.Produced(d.prepareChildFailure(streams, external, request, err))
 	}
 	defer child.release()
-	stderr := nonNilWriter(streams.Error)
+	tracker := &trackingWriter{w: nonNilWriter(streams.Error)}
 	if d.run.externalHidden && request.Argv[0].Value == external {
 		reject := toolrejection.RejectInvalidArguments(policycode.CommandExternalHidden, map[string]any{"command": external, "program": argv[0], "source_start_byte": request.Invocation.Span.StartByte, "source_end_byte": request.Invocation.Span.EndByte, "source_line": request.Invocation.Span.Line, "source_column": request.Invocation.Span.Column})
 		result := refusedResult(policycode.CommandExternalHidden)
 		call := commandprogram.CallOutcome{Producer: result}
 		return commandprogram.Produced(result, d.settleAndNote(ctx, child, call.Settlement(false), reject, func(record bool) error {
-			return d.noteStatementStop(bound, toolexecution.NativeInvocationResult{Producer: result}, stderr, reject, record)
+			return d.noteStatementStop(ctx, bound, toolexecution.NativeInvocationResult{Producer: result}, tracker, reject, record)
 		}))
 	}
 	if reject := desktopCaptureRefusal(argv[0], line); reject != nil {
 		result := refusedResult(policycode.DesktopCaptureDisallowed)
 		call := commandprogram.CallOutcome{Producer: result}
 		return commandprogram.Produced(result, d.settleAndNote(ctx, child, call.Settlement(false), reject, func(record bool) error {
-			return d.noteStatementStop(bound, toolexecution.NativeInvocationResult{Producer: result}, stderr, reject, record)
+			return d.noteStatementStop(ctx, bound, toolexecution.NativeInvocationResult{Producer: result}, tracker, reject, record)
 		}))
 	}
 	effect := toolexecution.NativeEffect{
@@ -446,7 +452,7 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 			}
 			return toolexecution.PreparedNativeEffect{Operation: bound, InvokeOwner: func(ctx context.Context, admitted tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 				beginCheckedCommand(ctx, true)
-				return d.runProducer(ctx, request, streams, &stderr, func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+				return d.runProducer(ctx, request, streams, tracker, func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 					observe := func(stage tools.ToolContext, stamped confine.StampedRefusal, hosts []confine.EgressHost, directIPApplied bool) {
 						d.recordExternalStage(stage, stamped, hosts, directIPApplied)
 						opTrackerFromContext(ctx).addOrigins(evidence.ExternalContentFrom(reachedNetworkURLs(hosts)...))
@@ -462,10 +468,11 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 	}
 	marker := &invocation.ProgramAdmissionRecorder{Recorder: d.run.recorder, Inputs: d.run.capture}
 	launched, runErr := d.run.executor.InvokeNative(ctx, d.run.frame, d.run.surface, d.run.memory, d.run.progress, marker, effect, d.run.tc)
+	runErr = d.nameLaunchRefusal(ctx, request, runErr)
 	call := launched.Outcome().Checked(runErr)
 	settlement := call.Settlement(launched.OwnerInvoked || marker.OwnerStartRecorded)
 	return call, d.settleAndNote(ctx, child, settlement, runErr, func(record bool) error {
-		return d.noteStatementStop(bound, launched, stderr, runErr, record)
+		return d.noteStatementStop(ctx, bound, launched, tracker, runErr, record)
 	})
 }
 
@@ -566,7 +573,9 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 	}
 	review := prepared.Review
 	review.OperationID = operationDef.Facts().Identity
-	stderr := nonNilWriter(streams.Error)
+	tracker := &trackingWriter{w: nonNilWriter(streams.Error)}
+	runStreams := streams
+	runStreams.Error = tracker
 	autoLoopback := prepared.LoopbackPorts
 	inputs := d.run.nativeArguments(review.Arguments(), operationDef.Facts().Contract, autoLoopback)
 	expectedMode := prepared.Mode
@@ -588,9 +597,9 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 		stage.PipelineCommandLine = stage.CommandLine
 	}
 	effect := toolexecution.NativeEffect{
-		Operation: bound, Streams: streams, Arguments: inputs, Argv: &review, Inspection: d.run.capture,
+		Operation: bound, Streams: runStreams, Arguments: inputs, Argv: &review, Inspection: d.run.capture,
 		CheckOutputs: request.CheckOutputAdmission, Check: request.Check,
-		Stage: stage,
+		ManagedWrite: prepared.ManagedWrite, Stage: stage,
 		ValidateCandidate: func(ctx context.Context, argv []string) (toolcontract.BoundOperation, commandprogram.ArgvReview, []string, bool) {
 			return d.validateCandidateAlternative(ctx, request, argv)
 		},
@@ -665,7 +674,7 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 				if err := d.checkPreparedPolicy(ctx, tc, spec, actualMode, request, frame.Cwd(), actual.Review); err != nil {
 					return ownerFailure(err), err
 				}
-				return d.runProducer(ctx, request, streams, &stderr, func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+				return d.runProducer(ctx, request, streams, tracker, func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 					noteJobNative(ctx, request.Argv.Values())
 					return actual.Invoke(ctx, tc, streams)
 				})
@@ -683,7 +692,7 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 	settlement := call.Settlement(native.OwnerInvoked || marker.OwnerStartRecorded)
 	settlement.Conflict = revisionConflict(runErr)
 	return call, d.settleAndNote(ctx, child, settlement, runErr, func(record bool) error {
-		return d.noteStatementStop(bound, native, stderr, runErr, record)
+		return d.noteStatementStop(ctx, bound, native, tracker, runErr, record)
 	})
 }
 

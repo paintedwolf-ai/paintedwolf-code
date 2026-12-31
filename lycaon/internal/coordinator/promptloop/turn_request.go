@@ -18,7 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolsurface"
@@ -260,13 +259,6 @@ func (l *modelTurn) buildTurnCandidate(
 	if st != nil && l.Closeout.Deps.CloseoutStallState != nil {
 		retained := l.Closeout.Deps.CloseoutStallState(ctx, sessionID)
 		st.citationRepair = retained.Active && retained.CitationRepair
-		if st.citationRepair {
-			if toolPlan.Immediate(toolcontract.ToolAskUser) {
-				projection.selection.Withhold(toolcontract.ToolAskUser, modelcall.ToolCloseout)
-			}
-			toolPlan = toolPlan.Without(toolcontract.ToolAskUser)
-			turnTools = slices.DeleteFunc(slices.Clone(turnTools), func(t tools.ToolMeta) bool { return t.Name == toolcontract.ToolAskUser })
-		}
 	}
 	if st != nil && st.spendSoftStopGranted {
 		turnTools = filterSpendSoftStopToolMetas(turnTools, projection.selection)

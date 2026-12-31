@@ -1,4 +1,5 @@
 import { loadFailed, loaded, unloaded } from "./load-state.ts";
+import { enterProject } from "./project-state.ts";
 import type { StoreSetter } from "solid-js";
 import type { AppState, AppStoreActions } from "./app-state-model.ts";
 
@@ -63,19 +64,10 @@ export function chatWorktreePicks(
 }
 
 export function clearGitView(draft: AppState): void {
-  draft.gitProjectId = undefined;
   draft.gitStatus = unloaded();
   draft.gitRepos = undefined;
   draft.gitActiveRepoId = undefined;
   draft.gitScopePin = undefined;
-}
-
-/** Repository ids belong to one project, so a chat of another project starts without them. */
-export function enterGitProject(draft: AppState, projectId: string | undefined): void {
-  const pid = projectId?.trim();
-  if (!pid || draft.gitProjectId === pid) return;
-  if (draft.gitProjectId) clearGitView(draft);
-  draft.gitProjectId = pid;
 }
 
 export function createGitCacheActions(setState: StoreSetter<AppState>): Pick<AppStoreActions,
@@ -100,7 +92,7 @@ export function createGitCacheActions(setState: StoreSetter<AppState>): Pick<App
     },
     setGitRepos(repos, activeRepoId, projectId) {
       setState((s) => {
-        enterGitProject(s, projectId);
+        enterProject(s, projectId);
         s.gitRepos = repos;
         s.gitActiveRepoId = activeRepoId;
       });

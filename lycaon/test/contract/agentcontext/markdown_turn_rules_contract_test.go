@@ -45,7 +45,7 @@ func TestMarkdownTurnRulesFireOnTheirTriggers(t *testing.T) {
 		})
 	}
 
-	t.Run(policycode.WaitHiddenText.String()+"/an uncited update before wait", func(t *testing.T) {
+	t.Run(policycode.WaitHiddenText.String()+"/an unpublished update before wait", func(t *testing.T) {
 		carrier := api.Message{ID: "c1", Role: api.MessageRoleAssistant, Content: "Waiting on the worker.", ToolCalls: []api.ToolCall{{ID: "w1", Name: "wait"}}}
 		gc := oar.NewGuardContext()
 		guard.ObserveWaitVisibility(sess, []api.Message{carrier}, "wait", true, gc)

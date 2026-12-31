@@ -11,6 +11,7 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/await/awaittest"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -62,6 +63,15 @@ func TestNamedWorkerWaitEndsOnRunningWorkerWakesLiveAndAfterRestart(t *testing.T
 		deps.WorkerName = func(_ context.Context, jobID string) (string, error) {
 			return workerNames[jobID], nil
 		}
+		deps.ParentWorkerReading = func(_ context.Context, sess *api.Session) (workeroutcomes.ParentReading, error) {
+			return workeroutcomes.ParentReading{
+				Known: true, CoordinatorSessionID: sess.ID,
+				Workers: []workeroutcomes.WorkerReading{
+					{Key: workeroutcomes.WorkerRoundKey{WorkerName: "fixer", JobID: "job-fixer"}, JobStatus: api.WorkerStatusRunning},
+					{Key: workeroutcomes.WorkerRoundKey{WorkerName: "reviewer", JobID: "job-reviewer"}, JobStatus: api.WorkerStatusRunning},
+				},
+			}, nil
+		}
 		loop.SetDeps(deps)
 		loop.Subscriptions.SetWaitStore(store)
 	}
@@ -77,8 +87,10 @@ func TestNamedWorkerWaitEndsOnRunningWorkerWakesLiveAndAfterRestart(t *testing.T
 				configure(loop, store)
 				reg := tools.NewDefaultRegistry()
 				testutil.FailErr(t, "register wait", RegisterWaitTool(reg, loop.Subscriptions, WaitToolDeps{
-					Store:       store,
-					WorkerKnown: func(_ context.Context, _, handle string) bool { return handle == "fixer" || handle == "reviewer" },
+					Store: store,
+					WorkerKnown: func(_ context.Context, _, handle string) (bool, error) {
+						return handle == "fixer" || handle == "reviewer", nil
+					},
 				}))
 
 				tctx := tools.ToolContext{Identity: tools.InvocationIdentity{
@@ -160,7 +172,7 @@ func TestMixedUnscopedAndScopedConditionsMatchIndependently(t *testing.T) {
 				reg := tools.NewDefaultRegistry()
 				testutil.FailErr(t, "register wait", RegisterWaitTool(reg, loop.Subscriptions, WaitToolDeps{
 					Store:       store,
-					WorkerKnown: func(context.Context, string, string) bool { return true },
+					WorkerKnown: func(context.Context, string, string) (bool, error) { return true, nil },
 				}))
 				tctx := tools.ToolContext{Identity: tools.InvocationIdentity{
 					SessionID: "s1", ProjectID: testdbseed.DefaultProjectID, Agent: "coordinator", ToolCallID: "wait-proc",
@@ -233,6 +245,15 @@ func TestMixedUnscopedAndScopedConditionsMatchIndependently(t *testing.T) {
 						return &api.Session{ID: sessionID, Status: api.SessionStatusIdle}, nil
 					}
 					deps.WorkerName = func(_ context.Context, jobID string) (string, error) { return workerNames[jobID], nil }
+					deps.ParentWorkerReading = func(_ context.Context, sess *api.Session) (workeroutcomes.ParentReading, error) {
+						return workeroutcomes.ParentReading{
+							Known: true, CoordinatorSessionID: sess.ID,
+							Workers: []workeroutcomes.WorkerReading{
+								{Key: workeroutcomes.WorkerRoundKey{WorkerName: "worker-a", JobID: "job-a"}, JobStatus: api.WorkerStatusRunning},
+								{Key: workeroutcomes.WorkerRoundKey{WorkerName: "worker-b", JobID: "job-b"}, JobStatus: api.WorkerStatusRunning},
+							},
+						}, nil
+					}
 					target.SetDeps(deps)
 					target.Subscriptions.SetWaitStore(store)
 				}
@@ -240,8 +261,10 @@ func TestMixedUnscopedAndScopedConditionsMatchIndependently(t *testing.T) {
 
 				reg := tools.NewDefaultRegistry()
 				testutil.FailErr(t, "register wait", RegisterWaitTool(reg, loop.Subscriptions, WaitToolDeps{
-					Store:       store,
-					WorkerKnown: func(_ context.Context, _, handle string) bool { return handle == "worker-a" || handle == "worker-b" },
+					Store: store,
+					WorkerKnown: func(_ context.Context, _, handle string) (bool, error) {
+						return handle == "worker-a" || handle == "worker-b", nil
+					},
 				}))
 				tctx := tools.ToolContext{Identity: tools.InvocationIdentity{
 					SessionID: "s1", ProjectID: testdbseed.DefaultProjectID, Agent: "coordinator", ToolCallID: "wait-worker",

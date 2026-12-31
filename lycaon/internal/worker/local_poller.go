@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/workcount"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -217,8 +218,8 @@ func (p *LocalWorkerPoller) askAgain(ctx context.Context, interval time.Duration
 	tick := workcount.StartPeriodic("worker.LocalWorkerPoller.askAgain", interval)
 	defer tick.Stop()
 	ctx = tick.Context(ctx)
-	// An idle round runs four reads and the wait-lease expiry.
-	tick.DeclareStatements(5)
+	// An idle round runs four reads.
+	tick.DeclareStatements(4)
 	for {
 		if err := p.settlePending(ctx); err != nil && ctx.Err() == nil {
 			workerPollerLog.Warn("worker outcomes and waits are asked for again", "error", err)
@@ -288,7 +289,8 @@ func (p *LocalWorkerPoller) claimAvailable(ctx context.Context) {
 		})
 		if err != nil {
 			<-p.sem
-			if !errors.Is(err, ErrNoPendingJobs) && !errors.Is(err, ErrMaxWorkers) && !errors.Is(err, lifecycle.ErrStopping) && ctx.Err() == nil {
+			// The queue has named a job it could not read.
+			if !errors.Is(err, ErrNoPendingJobs) && !errors.Is(err, jobstate.ErrUnreadableAssignment) && !errors.Is(err, ErrMaxWorkers) && !errors.Is(err, lifecycle.ErrStopping) && ctx.Err() == nil {
 				workerPollerLog.Warn("worker claim deferred", "error", err)
 			}
 			return
@@ -385,28 +387,23 @@ func (p *LocalWorkerPoller) stopState(ctx context.Context, jobID string) jobStop
 	return state
 }
 
-// renewClaim returns why a claim ended. A claim that could not be renewed or
-// read still stands: the next heartbeat looks again.
+// A failed renewal leaves ownership unknown. A refusal ends this execution
+// even when the reason for losing the claim cannot be read.
 func (p *LocalWorkerPoller) renewClaim(ctx context.Context, jobID, claimToken string) error {
 	renewed, err := p.Queue.RenewClaim(ctx, jobID, claimToken)
-	if renewed && err == nil {
-		return nil
-	}
-	var stop jobStopState
-	if err == nil {
-		stop, err = readJobStopState(ctx, p.Queue, p.Tasks, jobID)
-	}
-	switch {
-	case err != nil:
+	if err != nil {
 		if ctx.Err() == nil {
 			workerPollerLog.Warn("worker claim renewal deferred", "job_id", jobID, "error", err)
 		}
 		return nil
-	case stop.fenced:
-		return context.Canceled
-	default:
-		return ErrClaimLost
 	}
+	if renewed {
+		return nil
+	}
+	if p.stopState(ctx, jobID).fenced {
+		return context.Canceled
+	}
+	return ErrClaimLost
 }
 
 func (p *LocalWorkerPoller) registerExecution(parent context.Context, task *api.WorkerTask) (context.Context, *pollerExecution) {
@@ -503,7 +500,11 @@ func (p *LocalWorkerPoller) execute(parentCtx context.Context, task *api.WorkerT
 		"project_dir", projectDir,
 	)
 	result, err := p.Executor.Execute(execCtx, *task, run)
-	if cause := context.Cause(execCtx); errors.Is(cause, ErrClaimLost) || errors.Is(cause, context.Canceled) || errors.Is(cause, lifecycle.ErrStopping) {
+	cause := context.Cause(execCtx)
+	if errors.Is(cause, ErrClaimLost) {
+		return
+	}
+	if errors.Is(cause, context.Canceled) || errors.Is(cause, lifecycle.ErrStopping) {
 		err = cause
 	}
 	stop := p.stopState(parentCtx, task.ID)
@@ -739,7 +740,7 @@ func (p *LocalWorkerPoller) workerClaimContext(parent context.Context, task *api
 // recoverExecute confines an executor panic to its worker job.
 func (p *LocalWorkerPoller) recoverExecute(ctx context.Context, task *api.WorkerTask) {
 	r := recover()
-	if r == nil {
+	if r == nil || errors.Is(context.Cause(ctx), ErrClaimLost) {
 		return
 	}
 	err := fmt.Errorf("worker execute panicked: %v", r)

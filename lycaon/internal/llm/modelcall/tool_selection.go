@@ -55,7 +55,11 @@ type ToolDecision struct {
 // ToolSelection contains the decisions for one request, before any adapter rewrites.
 type ToolSelection map[string]ToolDecision
 
-func toolSourceID(name string) string { return "tool:" + name }
+const toolSourcePrefix = "tool:"
+
+func toolSourceID(name string) string { return toolSourcePrefix + name }
+
+func toolSourceName(id string) string { return strings.TrimPrefix(id, toolSourcePrefix) }
 
 // Decide records the effective offer and its projection inputs.
 func (s ToolSelection) Decide(input, offer tools.ToolMeta, authority, schema ToolAuthority, option any) {
