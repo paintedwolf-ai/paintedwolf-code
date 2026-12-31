@@ -1202,10 +1202,10 @@ describe("project-background-store", () => {
       apiToken: "test-token",
     });
 
-    const first = resyncProjectBackground(sharedClient, "proj_1", { reconnect: true });
+    const first = resyncProjectBackground(sharedClient, "proj_1", { reconnect: true, reconnectToken: "reconn-1" });
     expect(sharedCalls).toBe(1);
     patchProjectBackgroundSession("proj_1", "sess_1", { session_title: "Newer Local Title" });
-    const second = resyncProjectBackground(sharedClient, "proj_1", { reconnect: true });
+    const second = resyncProjectBackground(sharedClient, "proj_1", { reconnect: true, reconnectToken: "reconn-1" });
     expect(sharedCalls).toBe(1);
 
     resolveShared(
@@ -1314,7 +1314,7 @@ describe("project-background-store", () => {
       apiToken: "test-token",
     });
 
-    const r1 = resyncProjectBackground(client, "proj_1", { reconnect: true });
+    const r1 = resyncProjectBackground(client, "proj_1", { reconnect: true, reconnectToken: "reconn-shared" });
     applyProjectBackgroundEvent({
       project_id: "proj_1",
       process_id: "bg_new",
@@ -1324,7 +1324,7 @@ describe("project-background-store", () => {
       running: true,
       ports: ["127.0.0.1:4321"],
     });
-    const r2 = resyncProjectBackground(client, "proj_1", { reconnect: true });
+    const r2 = resyncProjectBackground(client, "proj_1", { reconnect: true, reconnectToken: "reconn-shared" });
     expect(fetchCount).toBe(1);
 
     resolveShared(
@@ -1403,10 +1403,10 @@ describe("project-background-store", () => {
     const external = client.listProjectBackgroundProcesses("proj_1");
     expect(resolvers).toHaveLength(1);
 
-    const r1 = resyncProjectBackground(client, "proj_1", { reconnect: true });
+    const r1 = resyncProjectBackground(client, "proj_1", { reconnect: true, reconnectToken: "conn-shared" });
     expect(resolvers).toHaveLength(2);
 
-    const r2 = resyncProjectBackground(client, "proj_1", { reconnect: true });
+    const r2 = resyncProjectBackground(client, "proj_1", { reconnect: true, reconnectToken: "conn-shared" });
     expect(resolvers).toHaveLength(2);
 
     resolvers[1]!(
@@ -1430,6 +1430,66 @@ describe("project-background-store", () => {
 
     await Promise.all([external, r1, r2]);
     expect(projectBackgroundFor("proj_1").runningGroups[0]?.processes[0]?.process_id).toBe("bg_fresh");
+  });
+
+  it("starts a fresh read on each new reconnect interruption, shares only within the same interruption, and drops an older answer that arrives last", async () => {
+    const resolvers: Array<(res: Response) => void> = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(
+      () => new Promise<Response>((resolve) => { resolvers.push(resolve); }),
+    );
+    const client = createLycaonClient({
+      baseUrl: "http://127.0.0.1:8787",
+      apiToken: "test-token",
+    });
+
+    const external = client.listProjectBackgroundProcesses("proj_1");
+    expect(resolvers).toHaveLength(1);
+
+    // First reconnect bypasses the older external read.
+    const r1 = resyncProjectBackground(client, "proj_1", { reconnect: true, reconnectToken: "conn-1" });
+    expect(resolvers).toHaveLength(2);
+
+    // A second caller reporting the SAME interruption shares r1's in-flight read.
+    const r1Same = resyncProjectBackground(client, "proj_1", { reconnect: true, reconnectToken: "conn-1" });
+    expect(resolvers).toHaveLength(2);
+
+    // A second reconnect after a NEW interruption starts a fresh read instead of sharing r1.
+    const r2 = resyncProjectBackground(client, "proj_1", { reconnect: true });
+    expect(resolvers).toHaveLength(3);
+
+    // Second reconnect answers first; older reconnect and external answers arrive last and are dropped.
+    resolvers[2]!(
+      new Response(
+        JSON.stringify({
+          revision: 1,
+          processes: [makeProcess({ process_id: "bg_second_reconnect", command: "second-reconnect-cmd" })],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    resolvers[1]!(
+      new Response(
+        JSON.stringify({
+          revision: 25,
+          processes: [makeProcess({ process_id: "bg_first_reconnect_stale", command: "first-reconnect-stale" })],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    resolvers[0]!(
+      new Response(
+        JSON.stringify({
+          revision: 50,
+          processes: [makeProcess({ process_id: "bg_external_stale", command: "external-stale" })],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+
+    await Promise.all([external, r1, r1Same, r2]);
+    expect(projectBackgroundFor("proj_1").runningGroups[0]?.processes[0]?.process_id).toBe(
+      "bg_second_reconnect",
+    );
   });
 
   it("reads once more when a started command without a row arrives during resync and does not loop on failure", async () => {
