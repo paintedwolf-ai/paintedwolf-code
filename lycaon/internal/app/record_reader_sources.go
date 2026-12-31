@@ -206,53 +206,10 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID, filterOve
 	}
 
 	var authorizedHandles map[string]bool
-	peerOwners := map[string]string{}
+	var peerOwners map[string]string
 	if s.isWorker {
-		workerActor := actor
-		if s.childSessionID != "" {
-			workerActor = workerrecords.Actor{
-				SessionID:   s.childSessionID,
-				Role:        workerrecords.RoleWorker,
-				PrincipalID: s.childSessionID,
-			}
-		}
-		rounds, err := s.records.Rounds(ctx, workerActor, s.workerID)
-		if err != nil {
-			return nil, nil, &coordinationrecords.OverlayDataUnavailableError{
-				OverlayID: s.workerID,
-				Stage:     "round",
-				Cause:     err,
-			}
-		}
-		ownedJobs := make(map[string]bool, len(rounds))
-		authorizedHandles = make(map[string]bool, len(rounds))
-		for _, r := range rounds {
-			if jid := strings.TrimSpace(r.JobID); jid != "" {
-				ownedJobs[jid] = true
-			}
-			if rid := strings.TrimSpace(r.ResultID); rid != "" {
-				authorizedHandles[rid] = true
-			}
-		}
-		for _, task := range tasks {
-			wid := strings.TrimSpace(task.WorkerRecordID)
-			if wid != s.workerID && !ownedJobs[strings.TrimSpace(task.ID)] {
-				if wid != "" {
-					if h := strings.TrimSpace(task.ResultHandle); h != "" {
-						peerOwners[h] = wid
-					}
-					if ov := strings.TrimSpace(task.OverlayID); ov != "" {
-						peerOwners[ov] = wid
-					}
-				}
-				continue
-			}
-			if h := strings.TrimSpace(task.ResultHandle); h != "" {
-				authorizedHandles[h] = true
-			}
-			if ov := strings.TrimSpace(task.OverlayID); ov != "" {
-				authorizedHandles[ov] = true
-			}
+		if authorizedHandles, peerOwners, err = s.workerResults(ctx, actor, tasks); err != nil {
+			return nil, nil, err
 		}
 	}
 
@@ -331,6 +288,59 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID, filterOve
 		gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonWithheld, Subject: sessionID, Count: 1})
 	}
 	return out, gaps, nil
+}
+
+// workerResults separates the results this worker may open from its peers',
+// which it returns with their workers.
+func (s appOverlaySource) workerResults(ctx context.Context, actor workerrecords.Actor, tasks []api.WorkerTask) (map[string]bool, map[string]string, error) {
+	workerActor := actor
+	if s.childSessionID != "" {
+		workerActor = workerrecords.Actor{
+			SessionID:   s.childSessionID,
+			Role:        workerrecords.RoleWorker,
+			PrincipalID: s.childSessionID,
+		}
+	}
+	rounds, err := s.records.Rounds(ctx, workerActor, s.workerID)
+	if err != nil {
+		return nil, nil, &coordinationrecords.OverlayDataUnavailableError{
+			OverlayID: s.workerID,
+			Stage:     "round",
+			Cause:     err,
+		}
+	}
+	ownedJobs := make(map[string]bool, len(rounds))
+	peerOwners := map[string]string{}
+	authorizedHandles := make(map[string]bool, len(rounds))
+	for _, r := range rounds {
+		if jid := strings.TrimSpace(r.JobID); jid != "" {
+			ownedJobs[jid] = true
+		}
+		if rid := strings.TrimSpace(r.ResultID); rid != "" {
+			authorizedHandles[rid] = true
+		}
+	}
+	for _, task := range tasks {
+		wid := strings.TrimSpace(task.WorkerRecordID)
+		if wid != s.workerID && !ownedJobs[strings.TrimSpace(task.ID)] {
+			if wid != "" {
+				if h := strings.TrimSpace(task.ResultHandle); h != "" {
+					peerOwners[h] = wid
+				}
+				if ov := strings.TrimSpace(task.OverlayID); ov != "" {
+					peerOwners[ov] = wid
+				}
+			}
+			continue
+		}
+		if h := strings.TrimSpace(task.ResultHandle); h != "" {
+			authorizedHandles[h] = true
+		}
+		if ov := strings.TrimSpace(task.OverlayID); ov != "" {
+			authorizedHandles[ov] = true
+		}
+	}
+	return authorizedHandles, peerOwners, nil
 }
 
 func (s appOverlaySource) resultPaths(ctx context.Context, task *api.WorkerTask, ref workerrecords.ResultRef) ([]workspacebaseline.Change, error) {

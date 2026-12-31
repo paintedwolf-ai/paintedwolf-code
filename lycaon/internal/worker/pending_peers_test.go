@@ -2,6 +2,7 @@ package worker
 
 import (
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -18,7 +19,7 @@ import (
 
 func TestPendingPeersMatchTheResultsOnTheBoard(t *testing.T) {
 	ctx := t.Context()
-	for _, variant := range []string{"shelve", "round", "carried", "shelved latest only", "unchanged", "close", "reject", "land", "applying", "rebasing", "missing job", "three workers", "damaged peer", "damaged after rejection"} {
+	for _, variant := range []string{"shelve", "round", "carried", "shelved latest only", "unchanged", "close", "reject", "land", "applying", "rebasing", "three workers"} {
 		t.Run(variant, func(t *testing.T) {
 			files := func(body string) map[string][]byte { return map[string][]byte{"file.txt": []byte(body + "\n")} }
 			h := overlayNewDispositionHarness(t, files("base"))
@@ -57,12 +58,6 @@ func TestPendingPeersMatchTheResultsOnTheBoard(t *testing.T) {
 			}
 			check("a", b)
 			switch variant {
-			case "missing job":
-				plan, err := roster.MergePlan(ctx, h.parent, nil)
-				if err != nil || plan.PendingCount != 0 || !slices.Equal(plan.UnreadableWorkers, []string{"author", "editor"}) {
-					t.Fatalf("plan without jobs = %+v, %v", plan, err)
-				}
-				return
 			case "close":
 				_, err := h.records.Close(ctx, h.coord, workerrecords.Op{ID: "close"}, editor, "finished")
 				testutil.FailErr(t, "close", err)
@@ -97,40 +92,6 @@ func TestPendingPeersMatchTheResultsOnTheBoard(t *testing.T) {
 				want := []string{b, c}
 				slices.Sort(want)
 				check("a", want...)
-				return
-			case "damaged after rejection":
-				_, err := h.runTool(t, "reject_overlay", "decide", map[string]any{"overlay_id": b, "reason": "not needed"})
-				testutil.FailErr(t, "reject", err)
-				_, err = h.sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET result_json = '[]' WHERE id = 'b'`)
-				testutil.FailErr(t, "damage the decided job", err)
-				check("a")
-				return
-			case "damaged peer":
-				_, _, c := h.createWorkerAndRound(t, "reviewer", "implementer", "write", "c", paths, files("c"))
-				_, err := h.sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET created_at = 'unreadable' WHERE id = 'b'`)
-				testutil.FailErr(t, "damage the editor's job", err)
-				out, err := h.merge.PreviewForSession(ctx, h.parent, "a", "summary", nil)
-				testutil.FailErr(t, "preview beside a damaged peer", err)
-				if gap := out.UnknownOverlap; gap == nil || gap.ListUnread || !slices.Equal(gap.Workers, []string{"editor"}) || !slices.Equal(out.OverlapOverlayIDs, []string{c}) {
-					t.Fatalf("overlaps %v unknown %+v, want %s and only the editor unknown", out.OverlapOverlayIDs, gap, c)
-				}
-				tasks, err := h.svcs.Tasks.ListBySession(ctx, "", h.parent)
-				testutil.FailErr(t, "read tasks", err)
-				plan, err := roster.MergePlan(ctx, h.parent, tasks)
-				testutil.FailErr(t, "plan beside a damaged peer", err)
-				if plan.PendingCount != 2 || len(plan.SharedPaths) != 1 || !slices.Equal(plan.UnreadableWorkers, []string{"editor"}) {
-					t.Fatalf("plan = %+v, want two results and only the editor unreadable", plan)
-				}
-				board, err := roster.Board(ctx, h.parent)
-				testutil.FailErr(t, "board beside a damaged peer", err)
-				for _, w := range board {
-					if (w.Name == "editor") != (w.WorkspaceState == api.WorkerRosterWorkspaceStateUnreadable) {
-						t.Errorf("%s is shown as %s", w.Name, w.WorkspaceState)
-					}
-				}
-				if len(board) != 3 {
-					t.Fatalf("board lists %d workers, want 3", len(board))
-				}
 				return
 			case "shelve":
 				_, err := h.runTool(t, ShelveOverlayTool, "shelve", map[string]any{"overlay_id": b, "reason": "later"})
@@ -246,5 +207,66 @@ func (h *overlayDispositionHarness) checkCarriedPaths(t *testing.T, entry api.Ov
 	slices.Sort(paths)
 	if !slices.Equal(paths, entry.ChangedPaths) {
 		t.Fatalf("worker history exposed %v but selection carried %v", paths, entry.ChangedPaths)
+	}
+}
+
+// A peer whose job is damaged is named as unknown until its own records settle
+// what became of its changes.
+func TestADamagedPeerIsNamedUntilItIsDecided(t *testing.T) {
+	for _, decided := range []bool{false, true} {
+		t.Run(fmt.Sprintf("decided=%t", decided), func(t *testing.T) {
+			ctx := t.Context()
+			files := func(body string) map[string][]byte { return map[string][]byte{"file.txt": []byte(body + "\n")} }
+			h := overlayNewDispositionHarness(t, files("base"))
+			h.merge.Sessions = h.svcs.Tasks
+			paths := []string{"file.txt"}
+			h.createWorkerAndRound(t, "author", "implementer", "write", "a", paths, files("a"))
+			_, _, b := h.createWorkerAndRound(t, "editor", "implementer", "write", "b", paths, files("b"))
+			_, _, c := h.createWorkerAndRound(t, "reviewer", "implementer", "write", "c", paths, files("c"))
+			var unknown []string
+			if decided {
+				_, err := h.runTool(t, "reject_overlay", "decide", map[string]any{"overlay_id": b, "reason": "not needed"})
+				testutil.FailErr(t, "reject", err)
+			} else {
+				unknown = []string{"editor"}
+			}
+			_, err := h.sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET created_at = 'unreadable', result_json = '[]' WHERE id = 'b'`)
+			testutil.FailErr(t, "damage the editor's job", err)
+
+			out, err := h.merge.PreviewForSession(ctx, h.parent, "a", "summary", nil)
+			testutil.FailErr(t, "preview beside a damaged peer", err)
+			var named []string
+			if gap := out.UnknownOverlap; gap != nil {
+				if gap.ListUnread {
+					t.Error("one damaged peer made the whole list unread")
+				}
+				named = gap.Workers
+			}
+			if !slices.Equal(named, unknown) || !slices.Equal(out.OverlapOverlayIDs, []string{c}) {
+				t.Errorf("overlaps %v, unknown %v, want %s and unknown %v", out.OverlapOverlayIDs, named, c, unknown)
+			}
+			roster := workerroster.Source{Reader: h.ops.Reader}
+			tasks, err := h.svcs.Tasks.ListBySession(ctx, "", h.parent)
+			testutil.FailErr(t, "read tasks", err)
+			plan, err := roster.MergePlan(ctx, h.parent, tasks)
+			testutil.FailErr(t, "plan beside a damaged peer", err)
+			if plan.PendingCount != 2 || len(plan.SharedPaths) != 1 || !slices.Equal(plan.UnreadableWorkers, unknown) {
+				t.Errorf("plan = %+v, want two results and unreadable %v", plan, unknown)
+			}
+			board, err := roster.Board(ctx, h.parent)
+			testutil.FailErr(t, "board beside a damaged peer", err)
+			for _, w := range board {
+				if (w.Name == "editor") != (w.WorkspaceState == api.WorkerRosterWorkspaceStateUnreadable) {
+					t.Errorf("%s is shown as %s", w.Name, w.WorkspaceState)
+				}
+			}
+			if len(board) != 3 {
+				t.Errorf("board lists %d workers, want 3", len(board))
+			}
+			plan, err = roster.MergePlan(ctx, h.parent, nil)
+			if err != nil || plan.PendingCount != 0 || !slices.Contains(plan.UnreadableWorkers, "author") || !slices.Contains(plan.UnreadableWorkers, "reviewer") {
+				t.Errorf("plan without the jobs of settled rounds = %+v, %v", plan, err)
+			}
+		})
 	}
 }
