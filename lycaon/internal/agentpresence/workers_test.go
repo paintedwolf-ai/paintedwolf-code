@@ -14,6 +14,10 @@ func (unreadableDrafts) ReadyFiles(context.Context, string) ([]DraftFile, error)
 	return nil, errors.New("worker folder unavailable")
 }
 
+func (unreadableDrafts) RootBranch(context.Context, ChatRef, string) (string, error) {
+	return "", nil
+}
+
 func TestCompletedWorkerKeepsKnownFilesWhenResultReadFails(t *testing.T) {
 	for _, delivery := range []string{"event", "restore"} {
 		t.Run(delivery, func(t *testing.T) {

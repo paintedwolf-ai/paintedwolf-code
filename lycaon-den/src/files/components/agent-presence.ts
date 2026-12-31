@@ -222,7 +222,7 @@ export function projectAgentFiles(
       add(activity.root_id, activity.path, activity.branch_id, chat, { state: activity.kind, label: name(activity.kind), lingers: true });
     }
     for (const draft of presence.worker_drafts) {
-      add(draft.root_id, draft.path, "", chat, { state: AGENT_DRAFT_FILE_STATE[draft.state], label: name(draftFact(draft)), lingers: false });
+      add(draft.root_id, draft.path, draft.branch_id, chat, { state: AGENT_DRAFT_FILE_STATE[draft.state], label: name(draftFact(draft)), lingers: false });
     }
     const readFiles = new Map<string, { rootId: string; path: string; branchId: string; stale: boolean }>();
     for (const read of presence.reads) {
@@ -336,9 +336,11 @@ export function agentDocumentMarks(
   openSessionId: string | null | undefined,
   rootId: string,
   path: string,
+  branchId = "",
 ): AgentMark[] {
   const marks: AgentMark[] = [];
-  const here = (item: { root_id: string; path: string }) => item.root_id === rootId && item.path === path;
+  const here = (item: { root_id: string; path: string; branch_id?: string }) =>
+    item.root_id === rootId && item.path === path && (item.branch_id ?? "") === branchId;
   for (const { chat, presence: raw } of orderedChats(sessions, openSessionId)) {
     const presence = shownAgentPresence(raw, kinds);
     const reads = presence.reads.filter(here).sort((a, b) => a.sequence - b.sequence);

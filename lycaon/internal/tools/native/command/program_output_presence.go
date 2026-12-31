@@ -20,7 +20,7 @@ func recordDeliveredRead(run *programRun, pin toolcontract.SourcePin, obs eviden
 	if !ok || location.RootID == "" || fact.StartLine < 1 || fact.EndLine < fact.StartLine {
 		return
 	}
-	target := agentpresence.Target{RootID: location.RootID, Path: location.Path}
+	target := agentpresence.Target{RootID: location.RootID, Path: location.Path, BranchID: string(run.tc.ProjectBranch(location.RootID))}
 	span := agentpresence.Span{StartLine: fact.StartLine, EndLine: fact.EndLine}
 	run.tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
 		appendDeliveredSpan(out, target, span)

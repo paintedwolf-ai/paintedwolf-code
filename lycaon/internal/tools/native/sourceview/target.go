@@ -16,10 +16,7 @@ func ReportTarget(tctx tools.ToolContext, resolved projectpaths.Resolved, kind a
 	if resolved.External || strings.TrimSpace(resolved.Root.ID) == "" || strings.TrimSpace(resolved.ScopeRel) == "" {
 		return agentpresence.Target{}, false
 	}
-	target := agentpresence.Target{RootID: resolved.Root.ID, Path: filepath.ToSlash(resolved.ScopeRel)}
-	if branch, err := tctx.SourceBranch(resolved.Root.ID); err == nil {
-		target.BranchID = string(branch)
-	}
+	target := agentpresence.Target{RootID: resolved.Root.ID, Path: filepath.ToSlash(resolved.ScopeRel), BranchID: string(tctx.ProjectBranch(resolved.Root.ID))}
 	if tctx.Effects.Presence != nil {
 		tctx.Effects.Presence.Target(target, kind)
 	}

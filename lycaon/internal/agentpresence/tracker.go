@@ -312,15 +312,27 @@ func (t *Tracker) workerReady(ctx context.Context, chatSessionID, jobID string, 
 	})
 }
 
-// draftWires anchors a job's changed lines in the documents that exist for its files.
+// draftWires places a job's files in the checkout its chat works in and anchors
+// changed lines in the documents that exist there. A file whose checkout
+// cannot be read is left out rather than shown in the wrong one.
 func (t *Tracker) draftWires(ctx context.Context, ref ChatRef, jobID string, state api.AgentWorkerDraftState, files []DraftFile) []api.AgentWorkerDraft {
 	wires := make([]api.AgentWorkerDraft, 0, len(files))
+	branches := map[string]string{}
 	for _, file := range files {
 		if !validTarget(file.Target) {
 			continue
 		}
+		branch, known := branches[file.RootID]
+		if !known && t.drafts != nil {
+			var err error
+			if branch, err = t.drafts.RootBranch(ctx, ref, file.RootID); err != nil {
+				continue
+			}
+			branches[file.RootID] = branch
+		}
+		file.BranchID = branch
 		spans := boundedSpans(file.Spans, maxItemRanges)
-		wire := api.AgentWorkerDraft{WorkerID: jobID, State: state, RootID: file.RootID, Path: file.Path,
+		wire := api.AgentWorkerDraft{WorkerID: jobID, State: state, RootID: file.RootID, Path: file.Path, BranchID: file.BranchID,
 			Insertions: file.Insertions, Deletions: file.Deletions, Extent: api.AgentPresenceExtentWholeFile, Ranges: []api.AgentTextRange{}}
 		if len(spans) > 0 {
 			anchored, anchoredOK := t.anchorPath(ctx, ref.ProjectID, file.Target, spans)
