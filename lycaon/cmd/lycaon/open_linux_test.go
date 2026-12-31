@@ -58,13 +58,16 @@ func TestMain(m *testing.M) {
 		if child.Start() != nil {
 			os.Exit(9)
 		}
-		_ = os.WriteFile(os.Getenv("PW_FAKE_CHILD"), []byte(strconv.Itoa(child.Process.Pid)), 0o600)
 	case "family":
 		child := exec.Command("sleep", "60")
 		if child.Start() != nil {
 			os.Exit(9)
 		}
-		_ = os.WriteFile(os.Getenv("PW_FAKE_CHILD"), []byte(strconv.Itoa(child.Process.Pid)), 0o600)
+		// The rename makes the file appear only once it holds the whole number.
+		path := os.Getenv("PW_FAKE_CHILD")
+		if os.WriteFile(path+".partial", []byte(strconv.Itoa(child.Process.Pid)), 0o600) != nil || os.Rename(path+".partial", path) != nil {
+			os.Exit(9)
+		}
 	}
 	time.Sleep(time.Minute)
 	os.Exit(0)
@@ -211,7 +214,8 @@ func TestATimedOutStartStopsOnlyTheSessionItStarted(t *testing.T) {
 	groupGone(t, started.cmd.Process.Pid)
 	raw, err := os.ReadFile(childPID)
 	testutil.FailErr(t, "read file", err)
-	child, _ := strconv.Atoi(string(raw))
+	child, err := strconv.Atoi(string(raw))
+	testutil.FailErr(t, "read the descendant's process number", err)
 	if err := syscall.Kill(child, 0); !errors.Is(err, syscall.ESRCH) {
 		t.Fatalf("launched descendant %d survived: %v", child, err)
 	}
