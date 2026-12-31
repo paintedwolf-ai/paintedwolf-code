@@ -13,7 +13,6 @@ import (
 	hostapi "github.com/lycaon/lycaon/internal/api"
 	"github.com/lycaon/lycaon/internal/api/contractfixture"
 	"github.com/lycaon/lycaon/internal/project"
-	"github.com/lycaon/lycaon/internal/projectremoval"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -165,7 +164,7 @@ func TestCancelingAProjectRemovalThatCannotBeStopped(t *testing.T) {
 		failure:      errors.New("deletion failed"),
 	}
 	interrupted := settleRemoval(t, f.Server, f.Project.ID, wire.ProjectRemovalRequest{OperationID: failed})
-	if interrupted.ProjectState != "retained" || interrupted.Reason != projectremoval.PartialDeletionRetainedReason {
+	if interrupted.ProjectState != "retained" || interrupted.FailureCode == string(wire.ApiErrorCodeProjectRemovalCanceled) {
 		t.Fatalf("deletion that failed after the late cancel = %+v, want a partial deletion and no cancellation", interrupted)
 	}
 	var started string

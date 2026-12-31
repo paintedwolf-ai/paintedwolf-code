@@ -63,6 +63,10 @@ func (d presenceDrafts) ReadyFiles(ctx context.Context, jobID string) ([]agentpr
 	if task == nil {
 		return nil, errors.New("worker draft project unavailable")
 	}
+	p, err := d.checkout(ctx, task.ProjectID, task.ParentSessionID)
+	if err != nil {
+		return nil, err
+	}
 	roots := worker.TaskRootRefs(ctx, task, d.projects)
 	promote, err := worker.OpenPromoteResult(ctx, task, roots)
 	if err != nil {
