@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/testutil"
+	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
 
@@ -19,7 +20,15 @@ import (
 // database, other programs work and a query says why it cannot. The next turn
 // after the repair names the databases again.
 func TestTurnRunsWithUnreadableDatabases(t *testing.T) {
-	run, sess := newSecretSinkRun(t)
+	dir := filepath.Join(t.TempDir(), "app")
+	testutil.FailErr(t, "create workspace dir", os.MkdirAll(dir, 0o755))
+	script := &wiring.CitableScriptLLM{}
+	h := wiring.BuildForTest(t, wiring.WithLLMClient(script))
+	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{}, dir)
+	testutil.FailErr(t, "create session", err)
+	wiring.AttachDefaultAmbient(t, h, t.Context(), sess.ID)
+	h.SeedProgress(t, t.Context(), sess.ID)
+	run := &secretSinkRun{h: h, session: sess.ID, dir: dir, script: script}
 	manager := run.h.Sessions.Manager
 	folder := filepath.Join(filepath.Dir(run.h.DatabasePath()), enginepaths.SessionDatabaseDirName)
 
