@@ -93,3 +93,29 @@ func TestGateRepeatLedgerForgetSession(t *testing.T) {
 		t.Fatalf("after forget = %+v, want fresh per-chat count", s)
 	}
 }
+
+func TestGateRepeatLedgerTruncationFlagsOnlyOmittedPriorSubjects(t *testing.T) {
+	t.Parallel()
+	ledger := approvalstate.NewGateRepeatLedger()
+	chat := "chat-trunc"
+	key := "authority_misuse:aws-cli/s3-remove-bucket"
+
+	var snap approvalstate.RepeatSnapshot
+	for i := 1; i <= 9; i++ {
+		snap = ledger.NoteAsk(chat, key, "subject-"+string(rune('0'+i)))
+	}
+	if snap.Count != 9 || len(snap.Subjects) != 8 {
+		t.Fatalf("9th distinct subject snapshot = %+v, want Count=9 and 8 prior subjects", snap)
+	}
+	if snap.SubjectsTruncated {
+		t.Fatalf("9 distinct subjects with current excluded show all 8 prior subjects; SubjectsTruncated must be false: %+v", snap)
+	}
+
+	snap10 := ledger.NoteAsk(chat, key, "subject-10")
+	if snap10.Count != 10 || len(snap10.Subjects) != 8 {
+		t.Fatalf("10th distinct subject snapshot = %+v, want Count=10 and 8 prior subjects", snap10)
+	}
+	if !snap10.SubjectsTruncated {
+		t.Fatalf("10 distinct subjects omit 1 prior subject; SubjectsTruncated must be true: %+v", snap10)
+	}
+}
