@@ -15,7 +15,7 @@ what: ask_user for artifact review synthesizes Approve / Request changes / Rejec
 cause: review ask_user received caller options or an incompatible response_type such as multi_choice.
 why: The host defines review choice labels for one or more review artifacts; Other+text is always available. Review is single_choice or text.
 fix: Keep all review artifacts and omit options. Omit response_type or use single_choice (or text without options).
-instead: Branch on Code ASK_USER_REVIEW_OPTIONS; keep all review artifacts and omit options
+instead: Branch on Code ASK_USER_REVIEW_OPTIONS; keep all review artifacts, omit options, and omit response_type or use single_choice or text
 x-paintedwolf-scenarios:
   - id: default
     vars:
