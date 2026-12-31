@@ -627,7 +627,7 @@ describe("ScannersSettingsPanel", () => {
     );
   });
 
-  it("reconciles project scanner state when Follow device reset fails", async () => {
+  it("reconciles project scanner state when the reset took effect but its answer was lost", async () => {
     const overridden = {
       ...catalog,
       scanners: catalog.scanners.map((s) => ({
@@ -635,8 +635,12 @@ describe("ScannersSettingsPanel", () => {
         catalog_source: "project" as const,
       })),
     };
-    const listProjectScanners = vi.fn().mockResolvedValue(overridden);
-    const deleteProjectScanners = vi.fn().mockRejectedValueOnce(new Error("reset failed"));
+    let cleared = false;
+    const listProjectScanners = vi.fn(async () => (cleared ? catalog : overridden));
+    const deleteProjectScanners = vi.fn(async () => {
+      cleared = true;
+      throw new Error("reset failed");
+    });
     const client = mockClient({
       listProjectScanners,
       deleteProjectScanners,
@@ -654,16 +658,14 @@ describe("ScannersSettingsPanel", () => {
         getByTestId("project-settings-override").getAttribute("data-enabled"),
       ).toBe("true"),
     );
-    const loadsBefore = listProjectScanners.mock.calls.length;
     fireEvent.click(getByTestId("project-override-toggle"));
 
     await waitFor(() => expect(deleteProjectScanners).toHaveBeenCalledWith("p1"));
     await waitFor(() =>
-      expect(listProjectScanners.mock.calls.length).toBeGreaterThan(loadsBefore),
+      expect(
+        getByTestId("project-settings-override").getAttribute("data-enabled"),
+      ).toBe("false"),
     );
-    expect(
-      getByTestId("project-settings-override").getAttribute("data-enabled"),
-    ).toBe("true");
   });
 
   it("only selects after creation succeeds and retries slot update without duplicate create even across failed reload", async () => {
