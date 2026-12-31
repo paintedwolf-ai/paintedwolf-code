@@ -379,13 +379,22 @@ func workerHistoryHandler(deps WorkerToolDeps) tools.ToolHandler {
 	}
 }
 
-// instructRefusalCodes name each state an instruction cannot reach.
-var instructRefusalCodes = map[workerstate.State]policycode.Code{
-	workerstate.Asking:     policycode.InstructWorkerAsking,
-	workerstate.Waiting:    policycode.InstructWorkerWaiting,
-	workerstate.Planned:    policycode.InstructWorkerPlanned,
-	workerstate.Recovering: policycode.InstructWorkerRecovering,
-	workerstate.Closed:     policycode.InstructWorkerClosed,
+// instructRefusalCode names the state an instruction cannot reach.
+func instructRefusalCode(state workerstate.State) (policycode.Code, bool) {
+	switch state {
+	case workerstate.Asking:
+		return policycode.InstructWorkerAsking, true
+	case workerstate.Waiting:
+		return policycode.InstructWorkerWaiting, true
+	case workerstate.Planned:
+		return policycode.InstructWorkerPlanned, true
+	case workerstate.Recovering:
+		return policycode.InstructWorkerRecovering, true
+	case workerstate.Closed:
+		return policycode.InstructWorkerClosed, true
+	case workerstate.Working, workerstate.Delivered, workerstate.Idle, workerstate.Failed:
+	}
+	return policycode.Code{}, false
 }
 
 var agentChangeCodes = map[workerstate.AgentChange]policycode.Code{
@@ -449,7 +458,7 @@ func ToolRejectFromError(tool, worker, agent string, err error, handle ...string
 		if code, ok := agentChangeCodes[refusal.AgentChange]; ok {
 			return &toolrejection.ToolReject{Code: code, Data: data}
 		}
-		if code, ok := instructRefusalCodes[refusal.View.State]; ok {
+		if code, ok := instructRefusalCode(refusal.View.State); ok {
 			return &toolrejection.ToolReject{Code: code, Data: data}
 		}
 	}
