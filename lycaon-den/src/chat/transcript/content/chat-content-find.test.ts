@@ -2,7 +2,7 @@
 import { createRoot, createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LycaonApiError } from "../../../api/http.ts";
-import { openFind, resetFindControllerForTests, setFindQuery } from "../../../find/find-controller.ts";
+import { findMatchCount, openFind, resetFindControllerForTests, setFindQuery } from "../../../find/find-controller.ts";
 import { getFindRevealHost, listFindRevealHosts } from "../../../find/find-reveal.ts";
 import { bindFindableView } from "../../../find/use-findable-view.ts";
 import { bindChatContentFind } from "./chat-content-find.ts";
@@ -66,6 +66,7 @@ describe("chat content Find", () => {
     await search("x");
     expect(find).toHaveBeenCalledTimes(4);
     expect(bound.matches()).toHaveLength(0);
+    expect(findMatchCount().incomplete).toBe(true);
     bound.dispose();
   });
 
@@ -79,6 +80,21 @@ describe("chat content Find", () => {
     expect(bound.access.refresh).toHaveBeenCalledTimes(1);
     expect(find).toHaveBeenCalledTimes(2);
     expect(bound.onError).toHaveBeenCalledTimes(1);
+    expect(findMatchCount().incomplete).toBe(true);
+    bound.dispose();
+  });
+
+  it("marks a failed search incomplete until a later search answers", async () => {
+    vi.useFakeTimers();
+    const find = vi.fn(async (query: string): Promise<ChatContentFindPage> => {
+      if (query === "x") throw new Error("connection lost");
+      return { matches: [] };
+    });
+    const bound = bind(find);
+    await search("x");
+    expect(findMatchCount()).toMatchObject({ total: 0, incomplete: true });
+    await search("y");
+    expect(findMatchCount()).toMatchObject({ total: 0, incomplete: false });
     bound.dispose();
   });
 });
