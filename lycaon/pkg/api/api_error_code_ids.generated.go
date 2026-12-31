@@ -1658,7 +1658,7 @@ func ApiErrorCodeProviderTransientValues() []ApiErrorCode {
 // any write.
 func (v ApiErrorCode) IsRefusedBeforeWrite() bool {
 	switch v {
-	case ApiErrorCodeUnsupportedMediaType, ApiErrorCodeMethodNotAllowed, ApiErrorCodeBodyTooLarge, ApiErrorCodeInvalidJson, ApiErrorCodeInvalidRequest, ApiErrorCodeProjectSettingsNeedRepair, ApiErrorCodeProjectFieldsForbidden, ApiErrorCodeUnauthorized, ApiErrorCodeForbidden:
+	case ApiErrorCodeUnsupportedMediaType, ApiErrorCodeMethodNotAllowed, ApiErrorCodeBodyTooLarge, ApiErrorCodeInvalidJson, ApiErrorCodeInvalidRequest, ApiErrorCodeProjectSettingsNeedRepair, ApiErrorCodeProjectLimitsDeviceOnly, ApiErrorCodeProjectSpendLooser, ApiErrorCodeProjectSpendCeilingRequired, ApiErrorCodeProjectFieldsForbidden, ApiErrorCodeUnauthorized, ApiErrorCodeForbidden:
 		return true
 	}
 	return false
@@ -1666,7 +1666,7 @@ func (v ApiErrorCode) IsRefusedBeforeWrite() bool {
 
 // ApiErrorCodeRefusedBeforeWriteValues returns the refused_before_write group in vocab order.
 func ApiErrorCodeRefusedBeforeWriteValues() []ApiErrorCode {
-	return []ApiErrorCode{ApiErrorCodeUnsupportedMediaType, ApiErrorCodeMethodNotAllowed, ApiErrorCodeBodyTooLarge, ApiErrorCodeInvalidJson, ApiErrorCodeInvalidRequest, ApiErrorCodeProjectSettingsNeedRepair, ApiErrorCodeProjectFieldsForbidden, ApiErrorCodeUnauthorized, ApiErrorCodeForbidden}
+	return []ApiErrorCode{ApiErrorCodeUnsupportedMediaType, ApiErrorCodeMethodNotAllowed, ApiErrorCodeBodyTooLarge, ApiErrorCodeInvalidJson, ApiErrorCodeInvalidRequest, ApiErrorCodeProjectSettingsNeedRepair, ApiErrorCodeProjectLimitsDeviceOnly, ApiErrorCodeProjectSpendLooser, ApiErrorCodeProjectSpendCeilingRequired, ApiErrorCodeProjectFieldsForbidden, ApiErrorCodeUnauthorized, ApiErrorCodeForbidden}
 }
 
 // IsSearchQueryLint reports whether the value is in the search_query_lint

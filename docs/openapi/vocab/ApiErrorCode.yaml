@@ -619,18 +619,21 @@ values:
     comment: >-
       a project-scope limits patch set limits that only the device setting holds;
       details.fields lists them and nothing was saved
+    groups: [refused_before_write]
   - id: project_spend_looser
     status: 400
     comment: >-
       a project-scope limits patch would loosen the device's spend guardrail
       (a higher or disabled ceiling, or a soft landing the device turned off);
       details.field names the field and nothing was saved
+    groups: [refused_before_write]
   - id: project_spend_ceiling_required
     status: 400
     comment: >-
       a project-scope limits patch changed a spend setting a project holds only
       with its spend ceiling on; details.field names the field and nothing was
       saved
+    groups: [refused_before_write]
   - id: project_approvals_need_repair
     status: 409
     comment: >-
