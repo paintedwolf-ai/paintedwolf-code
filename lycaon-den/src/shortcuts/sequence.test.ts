@@ -418,11 +418,6 @@ describe("pending prefix lifecycle", () => {
   });
 
   it("does not match a plain named-key sequence when Shift is held on the second key", () => {
-    setDispatcherContextForTests(() => ({
-      overlayActive: false,
-      composerFocused: false,
-      filesStageActive: false,
-    }));
     const onOpen = vi.fn();
     registerCommandHandler("search.open", onOpen);
     setShortcutOverrides({
