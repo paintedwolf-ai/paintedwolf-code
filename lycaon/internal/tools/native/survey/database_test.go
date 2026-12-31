@@ -185,11 +185,10 @@ func TestDatabaseInventoryWorkAndAuthority(t *testing.T) {
 				profiles++
 				return []sandbox.ToolProfile{{ID: tc.ProfileID()}}
 			})
-			ctx := tools.WithCommandReadObserver(sandbox.WithSessionID(t.Context(), tc.Identity.SessionID), func(_ context.Context, id, name string) error {
-				if id != "r1" {
-					t.Fatal("misattributed read", id)
-				}
-				reads[name]++
+			ctx := tools.WithCommandReadObserver(sandbox.WithSessionID(t.Context(), tc.Identity.SessionID), func(_ context.Context, abs string) error {
+				rel, err := filepath.Rel(root, abs)
+				testutil.FailErr(t, "relative observed read", err)
+				reads[filepath.ToSlash(rel)]++
 				return nil
 			})
 			m, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 64 << 20, State: 64 << 20})
@@ -227,7 +226,7 @@ func TestDatabaseInventoryWorkAndAuthority(t *testing.T) {
 			cancelled, cancel := context.WithCancel(ctx)
 			cancel()
 			denied(cancelled, path)
-			denied(tools.WithCommandReadObserver(ctx, func(context.Context, string, string) error { return graph.ErrRevoked }), path)
+			denied(tools.WithCommandReadObserver(ctx, func(context.Context, string) error { return graph.ErrRevoked }), path)
 			view.Close()
 			closeReads()
 			denied(ctx, path)
