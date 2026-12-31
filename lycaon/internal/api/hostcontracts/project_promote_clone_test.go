@@ -371,12 +371,14 @@ func TestCanceledPromotionOnBusyProjectNeverReportsWaitingForAndShowsReason(t *t
 	}
 }
 
-// assertLeftoverKeepsTheirFile checks that a refused cancel freed the
-// destination and that the folder it names holds the changed copy.
+// assertLeftoverKeepsTheirFile checks that a refused cancel put the empty chosen
+// folder back and that the folder it names holds the changed copy.
 func assertLeftoverKeepsTheirFile(t *testing.T, leftover, dest string) {
 	t.Helper()
-	if _, err := os.Lstat(dest); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("destination %s after refused cancel: %v, want it free", dest, err)
+	entries, err := os.ReadDir(dest)
+	testutil.FailErr(t, "read the chosen folder after the refused cancel", err)
+	if len(entries) != 0 {
+		t.Fatalf("chosen folder %s after the refused cancel holds %v, want it empty", dest, entries)
 	}
 	kept, err := os.ReadFile(filepath.Join(leftover, "theirs.txt"))
 	testutil.FailErr(t, "read changed copy at "+leftover, err)
