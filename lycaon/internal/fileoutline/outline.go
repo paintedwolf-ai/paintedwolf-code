@@ -143,14 +143,6 @@ func AnalyzeDeclarations(ctx context.Context, filenameHint string, src []byte, v
 	return analyzeText(ctx, filenameHint, src, visit)
 }
 
-// StatesFormat reports whether the name or first line of a file says what it
-// is. A walk over a project outlines only such files. AnalyzeText goes further
-// for a single file and parses it as every language that it could be.
-func StatesFormat(ctx context.Context, filenameHint string, src []byte) bool {
-	found, diff := detect(ctx, filepath.Base(strings.TrimSpace(filenameHint)), src, filekind.DepthShallow)
-	return diff || found.Grammar != nil
-}
-
 // DeclarationGrammar returns the grammar whose definitions a file is listed
 // with. It is nil for a diff, a Markdown document and a file that does not say
 // what it is. The first bytes of a larger file are enough.

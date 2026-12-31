@@ -12,12 +12,26 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/filekind"
+	"github.com/lycaon/lycaon/internal/fileoutline"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"github.com/lycaon/lycaon/internal/sourceparse"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tsparse/tsparsetest"
 )
+
+func contentDeclarations(ctx context.Context, relPath string, content []byte) (symbols []SourceSymbol, broken, err error) {
+	base := filepath.Base(strings.TrimSpace(relPath))
+	ext := strings.ToLower(filepath.Ext(base))
+	if ext != ".diff" && ext != ".patch" {
+		found := filekind.Detect(ctx, filekind.DetectReq{Filename: base, HeadSample: content, Mode: filekind.DepthShallow})
+		if found.Grammar == nil {
+			return nil, nil, nil
+		}
+	}
+	return declarationsOf(fileoutline.AnalyzeText(ctx, relPath, content))
+}
 
 func writeDeclFixture(t *testing.T, root, rel, content string) {
 	t.Helper()

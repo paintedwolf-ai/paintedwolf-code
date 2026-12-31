@@ -103,22 +103,6 @@ func (s *Store) markPathsCleaned(paths []string, verifiedSeq uint64) {
 	}
 }
 
-// markPathsDeleted drops verifiedPathSeq entries for deleted files and prunes
-// dirtyPathSeq entries satisfied by verifiedSeq.
-func (s *Store) markPathsDeleted(paths []string, verifiedSeq uint64) {
-	if len(paths) == 0 {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, p := range paths {
-		delete(s.verifiedPathSeq, p)
-		if cur, ok := s.dirtyPathSeq[p]; ok && cur <= verifiedSeq {
-			delete(s.dirtyPathSeq, p)
-		}
-	}
-}
-
 // settleAbsentPaths prunes dirtyPathSeq and verifiedPathSeq entries for paths
 // absent from a complete whole-folder scan up to verifiedSeq, preserving newer
 // invalidations (> verifiedSeq) and unsettled/unreadable paths.

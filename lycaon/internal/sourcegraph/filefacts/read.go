@@ -7,12 +7,6 @@ import (
 	"errors"
 )
 
-// Queryer is a database or a transaction.
-type Queryer interface {
-	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
-	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
-}
-
 func each(ctx context.Context, q interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }, scan func(*sql.Rows) error, query string, args ...any) (err error) {
@@ -92,70 +86,12 @@ func scanReference(rows *sql.Rows) (r Reference, err error) {
 	return r, err
 }
 
-func scanImport(rows *sql.Rows) (file int64, m Import, err error) {
+func scanImport(rows *sql.Rows) (m Import, err error) {
+	var file int64
 	var flags int
 	err = rows.Scan(&file, &m.Index, &m.Parent, &m.Start, &m.End, &m.Line, &m.Column, &m.Kind, &m.Module.Name, &m.Module.From, &m.Module.Own, &m.Name, &m.Alias, &flags, &m.Problem)
 	m.Invalid, m.Local = flags&importInvalid != 0, flags&importLocal != 0
-	return file, m, err
-}
-
-// Load returns everything stored for a path, or nil.
-func Load(ctx context.Context, q Queryer, path string) (*File, error) {
-	head, err := scanFile(q.QueryRowContext(ctx, "SELECT "+fileColumns+" FROM fact_files WHERE path=?", path))
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	id, f := head.ID, &head.File
-	return f, errors.Join(
-		each(ctx, q, func(rows *sql.Rows) error {
-			_, _, d, err := scanDecl(rows)
-			f.Decls = append(f.Decls, d)
-			return err
-		}, declSelect+" WHERE d.file=? ORDER BY d.slot", id),
-		each(ctx, q, func(rows *sql.Rows) error {
-			s, err := scanSite(rows)
-			f.Sites = append(f.Sites, s)
-			return err
-		}, siteSelect+" ORDER BY s.ord", id),
-		each(ctx, q, func(rows *sql.Rows) error {
-			r, err := scanReference(rows)
-			f.References = append(f.References, r)
-			return err
-		}, refSelect, id),
-		each(ctx, q, func(rows *sql.Rows) error {
-			_, m, err := scanImport(rows)
-			f.Imports = append(f.Imports, m)
-			return err
-		}, importSelect+" WHERE i.file=? ORDER BY i.ord", id),
-		each(ctx, q, func(rows *sql.Rows) error {
-			var r Forward
-			err := rows.Scan(&r.Scope, &r.Alias, &r.Module, &r.Name, &r.Invalid, &r.Reach)
-			f.Forwards = append(f.Forwards, r)
-			return err
-		}, `SELECT r.scope, a.name, m.name, n.name, r.invalid, r.reach FROM fact_forwards r
- JOIN fact_names a ON a.id=r.alias JOIN fact_names m ON m.id=r.module JOIN fact_names n ON n.id=r.name WHERE r.file=? ORDER BY r.ord`, id),
-		each(ctx, q, func(rows *sql.Rows) error {
-			var p Package
-			err := rows.Scan(&p.Name, &p.Decl)
-			f.Packages = append(f.Packages, p)
-			return err
-		}, "SELECT n.name, p.slot FROM fact_packages p JOIN fact_names n ON n.id=p.name WHERE p.file=? ORDER BY p.ord", id),
-		each(ctx, q, func(rows *sql.Rows) error {
-			var g GoFunction
-			err := rows.Scan(&g.Name, &g.Package, &g.Decl)
-			f.GoFunctions = append(f.GoFunctions, g)
-			return err
-		}, "SELECT n.name, p.name, g.slot FROM fact_go_functions g JOIN fact_names n ON n.id=g.name JOIN fact_names p ON p.id=g.package WHERE g.file=? ORDER BY g.ord", id),
-		each(ctx, q, func(rows *sql.Rows) error {
-			var m Module
-			err := rows.Scan(&m.Name, &m.From, &m.Own)
-			f.Changed = append(f.Changed, m)
-			return err
-		}, "SELECT n.name, c.anchor, c.own FROM fact_changed_modules c JOIN fact_names n ON n.id=c.module WHERE c.file=? ORDER BY c.ord", id),
-	)
+	return m, err
 }
 
 // Reader looks up stored facts within one transaction, so that all answers to
@@ -362,7 +298,7 @@ func (r *Reader) References(file int64) (out []Reference, err error) {
 // Imports are the imports of one file in the order they are written.
 func (r *Reader) Imports(file int64) (out []Import, err error) {
 	err = r.each(func(rows *sql.Rows) error {
-		_, m, err := scanImport(rows)
+		m, err := scanImport(rows)
 		out = append(out, m)
 		return err
 	}, importSelect+" WHERE i.file=? ORDER BY i.ord", file)

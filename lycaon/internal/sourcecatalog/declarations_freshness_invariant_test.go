@@ -50,7 +50,7 @@ func (s *staticCatalogMetaIndex) DiscoverFiles(context.Context) ([]declindex.Dis
 		}
 		out = append(out, declindex.DiscoveredFile{
 			Path:            rel,
-			RevisionKey:     declindex.CatalogMetaPrefix(info.Size(), info.ModTime()),
+			RevisionKey:     fmt.Sprintf("%d:%d:", info.Size(), info.ModTime().UnixNano()),
 			CatalogMetaOnly: true,
 			Size:            info.Size(),
 		})
