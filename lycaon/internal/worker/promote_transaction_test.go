@@ -9,10 +9,13 @@ import (
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -22,6 +25,7 @@ func beginPromoteTransaction(dataDir, jobID string, plans []promoteMutation) (*p
 
 func TestApplyHunkResolutionsRejectsInvalidRangesWithoutMutation(t *testing.T) {
 	original := []byte("one\ntwo\n")
+	lines := splitLinesPreserveTerm(string(original))
 	for _, hunks := range [][]api.WorkerPromoteHunkResolution{
 		{{StartLine: 0, EndLine: 1, Content: "bad"}},
 		{{StartLine: 5, EndLine: 5, Content: "bad"}},
@@ -32,7 +36,7 @@ func TestApplyHunkResolutionsRejectsInvalidRangesWithoutMutation(t *testing.T) {
 			{StartLine: 2, EndLine: 2, Content: "overlap"},
 		},
 	} {
-		if _, err := applyHunkResolutionsToBytes(original, "a.txt", hunks); err == nil {
+		if _, err := validateHunkRanges(lines, "a.txt", hunks); err == nil {
 			t.Fatalf("hunks %+v unexpectedly accepted", hunks)
 		}
 	}
@@ -42,20 +46,23 @@ func TestApplyHunkResolutionsRejectsInvalidRangesWithoutMutation(t *testing.T) {
 }
 
 func TestApplyHunkResolutionsUsesOriginalCoordinates(t *testing.T) {
-	got, err := applyHunkResolutionsToBytes([]byte("one\ntwo\nthree\nfour\n"), "a.txt", []api.WorkerPromoteHunkResolution{
+	original := []byte("one\ntwo\nthree\nfour\n")
+	ranges, err := validateHunkRanges(splitLinesPreserveTerm(string(original)), "a.txt", []api.WorkerPromoteHunkResolution{
 		{StartLine: 4, EndLine: 4, Content: "FOUR\nFIVE"},
 		{StartLine: 1, EndLine: 2, Content: "ONE"},
 	})
-	testutil.FailErr(t, "apply hunks", err)
-	if string(got) != "ONE\nthree\nFOUR\nFIVE\n" {
-		t.Fatalf("resolved content = %q", got)
+	testutil.FailErr(t, "validate hunk ranges", err)
+	got, _, clean, err := checkpoint.ResolveLineRanges(original, original, original, ranges)
+	testutil.FailErr(t, "resolve line ranges", err)
+	if !clean || string(got) != "ONE\nthree\nFOUR\nFIVE\n" {
+		t.Fatalf("clean=%v resolved content = %q", clean, got)
 	}
 }
 
 func TestPromoteTransactionRecoversCommittedTargets(t *testing.T) {
 	root := t.TempDir()
 	dataDir := t.TempDir()
-	task := &api.WorkerTask{ID: "job-recover", WorkspacePath: root, WorkspaceRoot: filepath.Join(root, "branch")}
+	task := &api.WorkerTask{ID: "job-recover", WorkspacePath: root, WorkerFolders: api.WorkerFolders{WorkspaceRoot: filepath.Join(root, "branch")}}
 	testutil.FailErr(t, "mkdir branch", os.MkdirAll(task.WorkspaceRoot, 0o755))
 	primary := filepath.Join(root, "script.sh")
 	alias := filepath.Join(root, "script_alias.sh")
@@ -125,7 +132,7 @@ func TestPromoteTransactionRecoversCommittedTargets(t *testing.T) {
 func TestPromoteTransactionRecoversUnstartedAndPartialRetentionPreparation(t *testing.T) {
 	root := t.TempDir()
 	dataDir := t.TempDir()
-	task := &api.WorkerTask{ID: "job-unstarted-prep", WorkspacePath: root, WorkspaceRoot: filepath.Join(root, "branch")}
+	task := &api.WorkerTask{ID: "job-unstarted-prep", WorkspacePath: root, WorkerFolders: api.WorkerFolders{WorkspaceRoot: filepath.Join(root, "branch")}}
 	testutil.FailErr(t, "mkdir branch", os.MkdirAll(task.WorkspaceRoot, 0o755))
 	pathA := filepath.Join(root, "a.sh")
 	pathB := filepath.Join(root, "b.sh")
@@ -187,7 +194,7 @@ func TestPromoteTransactionRecoversUnstartedAndPartialRetentionPreparation(t *te
 func TestPromoteTransactionRefusesToOverwriteDivergentPrimary(t *testing.T) {
 	root := t.TempDir()
 	dataDir := t.TempDir()
-	task := &api.WorkerTask{ID: "job-diverged", WorkspacePath: root, WorkspaceRoot: filepath.Join(root, "branch")}
+	task := &api.WorkerTask{ID: "job-diverged", WorkspacePath: root, WorkerFolders: api.WorkerFolders{WorkspaceRoot: filepath.Join(root, "branch")}}
 	testutil.FailErr(t, "mkdir branch", os.MkdirAll(task.WorkspaceRoot, 0o755))
 	primary := filepath.Join(root, "a.txt")
 	testutil.FailErr(t, "seed primary", os.WriteFile(primary, []byte("old\n"), 0o644))
@@ -214,7 +221,7 @@ func TestPromoteTransactionRefusesToOverwriteDivergentPrimary(t *testing.T) {
 func TestPromoteTransactionValidatesWholeReadSetBeforeFirstWrite(t *testing.T) {
 	root := t.TempDir()
 	dataDir := t.TempDir()
-	task := &api.WorkerTask{ID: "job-stale-read", WorkspacePath: root, WorkspaceRoot: filepath.Join(root, "branch")}
+	task := &api.WorkerTask{ID: "job-stale-read", WorkspacePath: root, WorkerFolders: api.WorkerFolders{WorkspaceRoot: filepath.Join(root, "branch")}}
 	testutil.FailErr(t, "mkdir branch", os.MkdirAll(task.WorkspaceRoot, 0o755))
 	for _, path := range []string{"a.txt", "b.txt"} {
 		testutil.FailErr(t, "seed "+path, os.WriteFile(filepath.Join(root, path), []byte("old\n"), 0o644))
@@ -317,7 +324,7 @@ func TestMergeServiceCheckpointExactBaseConflictSurface(t *testing.T) {
 	testutil.FailErr(t, "SetWorkerWorkspace", err)
 	testutil.FailErr(t, "SetMergeStatus", qServices.Promotions.SetMergeStatus(ctx, jobID, api.WorkerMergeStatusPending))
 
-	svc := &MergeService{Queue: q, Branches: q.Branches, Store: qServices.Promotions, DataDir: t.TempDir()}
+	svc := &MergeService{Queue: q.reads, Branches: q.Branches, Store: qServices.Promotions, DataDir: t.TempDir()}
 	previewOut, err := svc.PreviewForSession(ctx, "parent-cp-conf", jobID, "full", nil)
 	testutil.FailErr(t, "PreviewForSession", err)
 	if len(previewOut.Conflicts) != 2 {
@@ -335,5 +342,188 @@ func TestMergeServiceCheckpointExactBaseConflictSurface(t *testing.T) {
 	}
 	if !sawAmbiguous || !sawThreeWay {
 		t.Fatalf("expected ConflictAmbiguousBase and ConflictContentOverlap in summaries, got %+v", previewOut.Conflicts)
+	}
+}
+
+func TestPromoteTransactionRefusesSaveBetweenCheckAndRecord(t *testing.T) {
+	ctx := t.Context()
+	primary := t.TempDir()
+	testutil.FailErr(t, "seed a.txt", os.WriteFile(filepath.Join(primary, "a.txt"), []byte("base-a\n"), 0o644))
+	testutil.FailErr(t, "seed b.txt", os.WriteFile(filepath.Join(primary, "b.txt"), []byte("base-b\n"), 0o644))
+
+	task := &api.WorkerTask{
+		ID:              "job-save-before-record-live",
+		WorkspaceRootID: "primary",
+		WorkspacePath:   primary,
+	}
+	promote := PromoteRoots{
+		Roots: []projectroot.RootRef{{ID: "primary", Label: "primary", Path: primary, IsPrimary: true}},
+	}
+	plans := []promoteMutation{
+		{
+			path:           "a.txt",
+			rootID:         "primary",
+			original:       []byte("base-a\n"),
+			originalExists: true,
+			originalMode:   0o644,
+			target:         []byte("worker-a\n"),
+			targetExists:   true,
+		},
+		{
+			path:           "b.txt",
+			rootID:         "primary",
+			original:       []byte("base-b\n"),
+			originalExists: true,
+			originalMode:   0o644,
+			target:         []byte("worker-b\n"),
+			targetExists:   true,
+		},
+	}
+
+	savedA := false
+	tx, err := beginPromoteTransactionWith(t.TempDir(), task.ID, plans, checkpoint.TransactionConfig{
+		Reached: func(step checkpoint.TransactionStep, _ string) error {
+			if step == checkpoint.StepRecordingTargets && !savedA {
+				savedA = true
+				return os.WriteFile(filepath.Join(primary, "a.txt"), []byte("user-saved-a\n"), 0o644)
+			}
+			return nil
+		},
+	})
+	testutil.FailErr(t, "begin promote transaction", err)
+
+	if err := tx.apply(ctx, promote, task); err == nil {
+		t.Fatal("expected promoteTransaction.apply to refuse save made before recording")
+	}
+	if !savedA {
+		t.Fatal("expected StepRecordingTargets hook to fire")
+	}
+	gotA, err := os.ReadFile(filepath.Join(primary, "a.txt"))
+	testutil.FailErr(t, "read a.txt", err)
+	if string(gotA) != "user-saved-a\n" {
+		t.Fatalf("a.txt = %q, want %q", gotA, "user-saved-a\n")
+	}
+	gotB, err := os.ReadFile(filepath.Join(primary, "b.txt"))
+	testutil.FailErr(t, "read b.txt", err)
+	if string(gotB) != "base-b\n" {
+		t.Fatalf("b.txt = %q, want %q", gotB, "base-b\n")
+	}
+}
+
+func TestAssessFileContentPresenceBeforeText(t *testing.T) {
+	type outcome string
+	const (
+		outNoop     outcome = "noop"
+		outDelete   outcome = "delete"
+		outMerge    outcome = "merge"
+		outConflict outcome = "conflict"
+	)
+
+	cases := []struct {
+		name           string
+		inBase         bool
+		base           string
+		baseMode       os.FileMode
+		inProject      bool
+		project        string
+		projectMode    os.FileMode
+		projectModeSet bool
+		inWorker       bool
+		worker         string
+		workerMode     os.FileMode
+		workerModeSet  bool
+		want           outcome
+		wantMerged     string
+	}{
+		{name: "absent_everywhere", inBase: false, inProject: false, inWorker: false, want: outNoop},
+		{name: "new_worker_empty", inBase: false, inProject: false, inWorker: true, worker: "", want: outMerge, wantMerged: ""},
+		{name: "new_worker_nonempty", inBase: false, inProject: false, inWorker: true, worker: "new\n", want: outMerge, wantMerged: "new\n"},
+		{name: "new_project_empty_absent_worker", inBase: false, inProject: true, project: "", inWorker: false, want: outConflict},
+		{name: "new_project_nonempty_absent_worker", inBase: false, inProject: true, project: "proj\n", inWorker: false, want: outConflict},
+		{name: "new_both_empty", inBase: false, inProject: true, project: "", inWorker: true, worker: "", want: outNoop},
+		{name: "new_both_same", inBase: false, inProject: true, project: "same\n", inWorker: true, worker: "same\n", want: outNoop},
+		{name: "new_both_project_empty_worker_filled", inBase: false, inProject: true, project: "", inWorker: true, worker: "w\n", want: outMerge, wantMerged: "w\n"},
+		{name: "new_both_different", inBase: false, inProject: true, project: "p\n", inWorker: true, worker: "w\n", want: outConflict},
+		{name: "deleted_both_empty_base", inBase: true, base: "", inProject: false, inWorker: false, want: outNoop},
+		{name: "deleted_both_nonempty_base", inBase: true, base: "old\n", inProject: false, inWorker: false, want: outNoop},
+		{name: "deleted_project_worker_emptied", inBase: true, base: "old\n", inProject: false, inWorker: true, worker: "", want: outConflict},
+		{name: "deleted_project_empty_base_worker_filled", inBase: true, base: "", inProject: false, inWorker: true, worker: "filled\n", want: outConflict},
+		{name: "deleted_project_worker_modified", inBase: true, base: "old\n", inProject: false, inWorker: true, worker: "new\n", want: outConflict},
+		{name: "deleted_project_worker_unchanged_empty", inBase: true, base: "", inProject: false, inWorker: true, worker: "", want: outNoop},
+		{name: "deleted_project_worker_unchanged_nonempty", inBase: true, base: "old\n", inProject: false, inWorker: true, worker: "old\n", want: outNoop},
+		{name: "deleted_project_worker_changed_only_perms", inBase: true, base: "old\n", baseMode: 0o644, inProject: false, inWorker: true, worker: "old\n", workerMode: 0o755, workerModeSet: true, want: outConflict},
+		{name: "deleted_project_worker_changed_perms_to_0000", inBase: true, base: "old\n", baseMode: 0o644, inProject: false, inWorker: true, worker: "old\n", workerMode: 0o000, workerModeSet: true, want: outConflict},
+		{name: "deleted_worker_project_unchanged_empty", inBase: true, base: "", inProject: true, project: "", inWorker: false, want: outDelete},
+		{name: "deleted_worker_project_unchanged_nonempty", inBase: true, base: "old\n", inProject: true, project: "old\n", inWorker: false, want: outDelete},
+		{name: "deleted_worker_project_changed_only_perms", inBase: true, base: "old\n", baseMode: 0o644, inProject: true, project: "old\n", projectMode: 0o755, projectModeSet: true, inWorker: false, want: outConflict},
+		{name: "deleted_worker_project_changed_perms_to_0000", inBase: true, base: "old\n", baseMode: 0o644, inProject: true, project: "old\n", projectMode: 0o000, projectModeSet: true, inWorker: false, want: outConflict},
+		{name: "deleted_worker_project_modified_empty_base", inBase: true, base: "", inProject: true, project: "filled\n", inWorker: false, want: outConflict},
+		{name: "deleted_worker_project_emptied_nonempty_base", inBase: true, base: "old\n", inProject: true, project: "", inWorker: false, want: outConflict},
+		{name: "present_all_same_empty", inBase: true, base: "", inProject: true, project: "", inWorker: true, worker: "", want: outNoop},
+		{name: "present_all_same_nonempty", inBase: true, base: "a\n", inProject: true, project: "a\n", inWorker: true, worker: "a\n", want: outNoop},
+		{name: "present_all_worker_edit", inBase: true, base: "a\n", inProject: true, project: "a\n", inWorker: true, worker: "b\n", want: outMerge, wantMerged: "b\n"},
+		{name: "present_all_conflict", inBase: true, base: "a\n", inProject: true, project: "p\n", inWorker: true, worker: "w\n", want: outConflict},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			branch := t.TempDir()
+			if tc.inBase {
+				mode := tc.baseMode
+				if mode == 0 {
+					mode = 0o644
+				}
+				full := filepath.Join(branch, "f.txt")
+				testutil.FailErr(t, "write base", os.WriteFile(full, []byte(tc.base), mode))
+				testutil.FailErr(t, "chmod base", os.Chmod(full, mode))
+			}
+			storage := t.TempDir()
+			blobs := sourceblob.New(filepath.Join(storage, "blobs"))
+			store := workspacebaseline.New(nil, blobs, filepath.Join(storage, "manifests"))
+			roots := []projectroot.RootRef{{ID: "root", Path: branch, IsPrimary: true}}
+			baselinePath, err := store.Capture(ctx, "job", workspacebaseline.Branch(roots, branch))
+			testutil.FailErr(t, "capture baseline", err)
+			baseline, err := workspacebaseline.Open(ctx, baselinePath, blobs)
+			testutil.FailErr(t, "open baseline", err)
+			defer func() { _ = baseline.Close() }()
+
+			var projBytes []byte
+			if tc.inProject {
+				projBytes = []byte(tc.project)
+			}
+			var workerBytes []byte
+			if tc.inWorker {
+				workerBytes = []byte(tc.worker)
+			}
+			projMode := tc.projectMode
+			if tc.inProject && !tc.projectModeSet && projMode == 0 {
+				projMode = 0o644
+			}
+			project := promotePrimarySnapshot{exists: tc.inProject, content: projBytes, mode: projMode}
+			var live *liveLanding
+			if tc.workerModeSet || tc.workerMode != 0 {
+				live = &liveLanding{worker: promotePrimarySnapshot{exists: tc.inWorker, content: workerBytes, mode: tc.workerMode}}
+			}
+			v := assessFileContent(ctx, "f.txt", baseline, project, live, workerBytes, tc.inWorker)
+
+			var got outcome
+			switch {
+			case v.isConflict:
+				got = outConflict
+			case v.isDelete:
+				got = outDelete
+			case v.noop:
+				got = outNoop
+			default:
+				got = outMerge
+			}
+			if got != tc.want {
+				t.Fatalf("outcome = %s (verdict=%+v), want %s", got, v, tc.want)
+			}
+			if tc.want == outMerge && v.merged != tc.wantMerged {
+				t.Fatalf("merged = %q, want %q", v.merged, tc.wantMerged)
+			}
+		})
 	}
 }

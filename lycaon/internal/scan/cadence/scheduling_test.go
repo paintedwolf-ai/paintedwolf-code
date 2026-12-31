@@ -65,3 +65,27 @@ func TestCadenceDeadlinesIgnoreWorkBlockedByActiveScan(t *testing.T) {
 		t.Fatalf("dispatch recovery deadline = %s", delay)
 	}
 }
+
+// A write between a pass request and its dispatch settles on its own time; the
+// requested pass still starts at once.
+func TestCadenceWriteDoesNotDelayARequestedPass(t *testing.T) {
+	cadence, store := newTestCadence(t, newTestClock())
+	ctx, root := t.Context(), t.TempDir()
+	testutil.FailErr(t, "attach root", cadence.BaselineRoot(ctx, root))
+	canonical, err := scanbase.CanonicalPath(root)
+	testutil.FailErr(t, "canonical root", err)
+	cadence.mu.Lock()
+	passID, err := (fullPassAdmission{c: cadence}).admitLocked(ctx, canonical, []string{canonical}, nil, api.ScanTriggerManual, scanbase.FullScanContext{})
+	cadence.mu.Unlock()
+	testutil.FailErr(t, "admit pass", err)
+	testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\n"), 0o600))
+	testutil.FailErr(t, "note source", noteCadenceWrites(ctx, cadence, root, []string{"main.go"}))
+	cadence.Tick(ctx)
+	rows, err := store.Series.ListSeriesForPath(ctx, canonical)
+	testutil.FailErr(t, "read series", err)
+	scans, err := store.Reads.ListByCanonicalPath(ctx, canonical)
+	testutil.FailErr(t, "read scans", err)
+	if len(rows) == 0 || len(scans) != len(rows) {
+		t.Fatalf("pass %s started %d scans for %d series", passID, len(scans), len(rows))
+	}
+}

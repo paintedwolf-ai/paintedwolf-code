@@ -16,7 +16,7 @@ type obligationFindingHistory struct {
 	level      api.FindingLevel
 }
 
-func (h *obligationFindingHistory) IntroducedSince(_ context.Context, _ string, since time.Time, level api.FindingLevel) (int, error) {
+func (h *obligationFindingHistory) IntroducedSince(_ context.Context, _ []string, since time.Time, level api.FindingLevel) (int, error) {
 	h.calls++
 	h.since, h.level = since, level
 	return h.introduced, nil

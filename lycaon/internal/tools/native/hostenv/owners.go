@@ -95,13 +95,11 @@ func (o *Owners) Commands() []string {
 	return out
 }
 
-// Builtins returns one in-process dispatcher per utility for one invocation's
-// tool context, the shape the program runtime composes. nested runs env's
-// COMMAND operand as its own child; without it that form is refused.
-func (o *Owners) Builtins(tc tools.ToolContext, nested commandprogram.NestedCommand, bound NativeBindings) map[string]commandprogram.OperationDispatcher {
+// Builtins binds the program environment. Each invocation supplies its nested command runner.
+func (o *Owners) Builtins(tc tools.ToolContext, bound NativeBindings) map[string]commandprogram.OperationDispatcher {
 	out := make(map[string]commandprogram.OperationDispatcher, len(o.specs))
 	for name := range o.specs {
-		out[name] = dispatcher{owners: o, tc: tc, nested: nested, bound: bound}
+		out[name] = dispatcher{owners: o, tc: tc, bound: bound}
 	}
 	return out
 }
@@ -116,7 +114,6 @@ type NativeBindings interface {
 type dispatcher struct {
 	owners *Owners
 	tc     tools.ToolContext
-	nested commandprogram.NestedCommand
 	bound  NativeBindings
 }
 
@@ -125,7 +122,7 @@ func (d dispatcher) Invoke(ctx context.Context, request commandprogram.Operation
 	if err != nil {
 		return settle(err, 0), err
 	}
-	return prepared.InvokeOwner(ctx, d.tc, d.nested, d.bound, streams)
+	return prepared.InvokeOwner(ctx, d.tc, d.bound, streams)
 }
 
 func (d dispatcher) EffectMode(ctx context.Context, request commandprogram.OperationRequest) string {
@@ -171,7 +168,7 @@ func (o *Owners) Prepare(request commandprogram.OperationRequest) (Prepared, err
 
 // InvokeOwner runs the bound utility once. Stdout is written only after the
 // complete result is known, so a refusal never leaves a plausible prefix.
-func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, nested commandprogram.NestedCommand, bound NativeBindings, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, bound NativeBindings, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 	if p.run == nil {
 		return settle(errors.New("host environment invocation is not prepared"), 0), errors.New("host environment invocation is not prepared")
 	}
@@ -181,7 +178,7 @@ func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, nested 
 	if p.Argv.Help {
 		return commandprogram.WriteCatalogHelp(p.spec, streams.Output)
 	}
-	inv := &invocation{ctx: ctx, owners: p.owners, tc: tc, nested: nested, bound: bound, request: p.request, spec: p.spec, argv: p.Argv, streams: streams}
+	inv := &invocation{ctx: ctx, owners: p.owners, tc: tc, bound: bound, request: p.request, spec: p.spec, argv: p.Argv, streams: streams}
 	err := p.run(inv)
 	if inv.passthrough != nil {
 		return *inv.passthrough, err

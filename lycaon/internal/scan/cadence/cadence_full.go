@@ -2,8 +2,11 @@ package cadence
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
+	"strings"
 
 	"github.com/google/uuid"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
@@ -30,9 +33,32 @@ func (c *Service) RequestFull(ctx context.Context, projectDir string, scannerIDs
 	if err != nil {
 		return scanbase.FullPass{}, err
 	}
+	allPaths := []string{canonical}
+	seenPaths := map[string]bool{canonical: true}
+	for _, extra := range bind.AdditionalRootPaths {
+		cp, cpErr := scanbase.CanonicalPath(extra)
+		if cpErr != nil {
+			return scanbase.FullPass{}, cpErr
+		}
+		if !seenPaths[cp] {
+			seenPaths[cp] = true
+			allPaths = append(allPaths, cp)
+		}
+	}
 	admission := fullPassAdmission{c: c}
 	c.mu.Lock()
-	passID, err := admission.admitLocked(ctx, canonical, scannerIDs, trigger)
+	if workflowRunID := strings.TrimSpace(bind.WorkflowRunID); workflowRunID != "" && bind.WorkflowEntryID > 0 {
+		existing, err := c.fullPasses.FullPassesForWorkflowEntry(ctx, workflowRunID, bind.WorkflowEntryID)
+		if err != nil {
+			c.mu.Unlock()
+			return scanbase.FullPass{}, err
+		}
+		if len(existing) > 0 {
+			c.mu.Unlock()
+			return existing[0], nil
+		}
+	}
+	passID, err := admission.admitLocked(ctx, canonical, allPaths, scannerIDs, trigger, bind)
 	if err == nil {
 		// Bound before dispatch can start the pass, so its scans carry the binding.
 		err = c.fullPasses.BindFullPassRequester(ctx, passID, bind)
@@ -41,8 +67,10 @@ func (c *Service) RequestFull(ctx context.Context, projectDir string, scannerIDs
 	if err != nil {
 		return scanbase.FullPass{}, err
 	}
-	admission.preemptPathScans(ctx, canonical, passID)
-	(rootDispatcher{c: c}).dispatchRoot(ctx, canonical)
+	for _, cp := range allPaths {
+		admission.preemptPathScans(ctx, cp, passID)
+		(rootDispatcher{c: c}).dispatchRoot(ctx, cp)
+	}
 	pass, err := c.fullPasses.FullPass(ctx, passID)
 	if err != nil {
 		return scanbase.FullPass{}, err
@@ -53,44 +81,207 @@ func (c *Service) RequestFull(ctx context.Context, projectDir string, scannerIDs
 	return *pass, nil
 }
 
-func (f fullPassAdmission) admitLocked(ctx context.Context, canonical string, scannerIDs []string, trigger api.ScanTrigger) (string, error) {
+func (f fullPassAdmission) resolveRequiredRoots(ctx context.Context, allPaths []string, bind scanbase.FullScanContext) ([]scanbase.RequiredRoot, error) {
+	if len(allPaths) > 1 {
+		if f.c.RootIdentity == nil {
+			return nil, fmt.Errorf("multi-root pass requires root identity resolution")
+		}
+		roots := make([]scanbase.RequiredRoot, 0, len(allPaths))
+		for _, cp := range allPaths {
+			r, ok, err := f.c.RootIdentity(ctx, bind.ProjectID, cp)
+			if err != nil {
+				return nil, err
+			}
+			if !ok || r.RootID == "" {
+				return nil, fmt.Errorf("cannot resolve root identity for %s in project %q", cp, bind.ProjectID)
+			}
+			if r.ProjectID == "" {
+				r.ProjectID = bind.ProjectID
+			}
+			r.CanonicalPath = cp
+			roots = append(roots, r)
+		}
+		return scanbase.ValidateRequiredRoots(roots)
+	}
+	canonical := allPaths[0]
+	if f.c.RootIdentity != nil {
+		r, ok, err := f.c.RootIdentity(ctx, bind.ProjectID, canonical)
+		if err != nil {
+			return nil, err
+		}
+		if ok && r.RootID != "" {
+			if r.ProjectID == "" {
+				r.ProjectID = bind.ProjectID
+			}
+			r.CanonicalPath = canonical
+			return scanbase.ValidateRequiredRoots([]scanbase.RequiredRoot{r})
+		}
+	}
+	return nil, nil
+}
+
+func (f fullPassAdmission) admitLocked(ctx context.Context, canonical string, allPaths []string, scannerIDs []string, trigger api.ScanTrigger, bind scanbase.FullScanContext) (string, error) {
+	validatedRoots, err := f.resolveRequiredRoots(ctx, allPaths, bind)
+	if err != nil {
+		return "", err
+	}
 	series, err := seriesPlanner(f).syncLocked(ctx, canonical)
 	if err != nil {
 		return "", err
 	}
-	members, err := f.members(ctx, canonical, series, scannerIDs)
+	members, primaryCovered, err := f.members(ctx, canonical, series, scannerIDs, bind.Categories)
 	if err != nil {
 		return "", err
 	}
+	additional := make([]rootMembers, 0, len(allPaths)-1)
+	for _, path := range allPaths[1:] {
+		extra := rootMembers{path: path}
+		if extra.series, err = seriesPlanner(f).syncLocked(ctx, path); err != nil {
+			return "", err
+		}
+		if extra.scanners, extra.covered, err = f.members(ctx, path, extra.series, scannerIDs, bind.Categories); err != nil {
+			return "", err
+		}
+		additional = append(additional, extra)
+	}
+	if len(scannerIDs) == 0 && len(bind.Categories) > 0 {
+		anyCovered := map[api.ScanCategory]bool{}
+		for _, c := range primaryCovered {
+			anyCovered[c] = true
+		}
+		for _, extra := range additional {
+			for _, c := range extra.covered {
+				anyCovered[c] = true
+			}
+		}
+		if len(anyCovered) == 0 {
+			return "", fmt.Errorf("%w %v", scancatalog.ErrNoScannerForCategories, bind.Categories)
+		}
+		setRootCoverage(validatedRoots, canonical, members, primaryCovered, anyCovered)
+		for _, extra := range additional {
+			setRootCoverage(validatedRoots, extra.path, extra.scanners, extra.covered, anyCovered)
+		}
+	} else {
+		setRootScanners(validatedRoots, canonical, members)
+		for _, extra := range additional {
+			setRootScanners(validatedRoots, extra.path, extra.scanners)
+		}
+	}
+	wanted := scanbase.PassTargets(canonical, members, validatedRoots)
 	passes, err := f.c.fullPasses.FullPassesForPath(ctx, canonical)
 	if err != nil {
 		return "", err
 	}
+	// Only reuse an open pass whose frozen required-root obligation matches the
+	// requested scope; never join an incompatible single-root or cross-project pass.
 	if open := newestUnfinishedPass(passes); open != nil {
-		if !passStarting(*open, series) {
-			widened, err := f.c.fullPasses.WidenFullPass(ctx, open.ID, unionSorted(open.ScannerIDs(), members))
-			if err != nil {
-				return "", err
+		openRoots, _, rErr := f.c.fullPasses.RequiredRootsForPass(ctx, open.ID)
+		// A pass whose own roots are corrupt cannot be joined; a new one replaces it.
+		if rErr != nil && !errors.Is(rErr, scanbase.ErrCorruptPassRoots) {
+			return "", rErr
+		}
+		if rErr == nil && scanbase.RequiredRootsEqual(openRoots, validatedRoots) {
+			if !passStarting(*open, series) && len(allPaths) == 1 && canWidenPass(*open, series, members) {
+				widenedScanners := unionSorted(open.ScannerIDs(), members)
+				widenedRoots := widenRequiredRoots(openRoots, widenedScanners)
+				widened, err := f.c.fullPasses.WidenFullPass(ctx, open.ID, widenedScanners, widenedRoots)
+				if err != nil {
+					return "", err
+				}
+				if widened {
+					return open.ID, f.oweLocked(ctx, series, members, open.ID, trigger)
+				}
 			}
-			if widened {
-				return open.ID, f.oweLocked(ctx, series, members, open.ID, trigger)
+			if scanbase.PassServesRequest(openRoots, validatedRoots) && open.Covers(wanted) {
+				return open.ID, nil
 			}
 		}
-		if open.Covers(members) {
-			return open.ID, nil
-		}
+	}
+	startOrder, err := f.c.fullPasses.NextStartOrder(ctx)
+	if err != nil {
+		return "", err
 	}
 	id := uuid.NewString()
 	if err := f.c.fullPasses.InsertFullPass(ctx, scanbase.FullPassDraft{
-		ID: id, CanonicalPath: canonical, Scanners: members, Trigger: trigger, RequestedAt: nowUTC(f.c),
+		ID:            id,
+		CanonicalPath: canonical,
+		Scanners:      members,
+		Trigger:       trigger,
+		RequestedAt:   nowUTC(f.c),
+		RequiredRoots: validatedRoots,
+		StartOrder:    startOrder,
 	}); err != nil {
 		return "", err
 	}
-	return id, f.oweLocked(ctx, series, members, id, trigger)
+	if err := f.oweLocked(ctx, series, members, id, trigger); err != nil {
+		return "", err
+	}
+	// Link scanner work for every additional required root under the same pass ID.
+	for _, extra := range additional {
+		if err := f.oweLocked(ctx, extra.series, extra.scanners, id, trigger); err != nil {
+			return "", err
+		}
+	}
+	return id, nil
 }
 
-// members validates named scanners or selects all runnable scanners when unnamed.
-func (f fullPassAdmission) members(ctx context.Context, canonical string, series []scanbase.SeriesRow, scannerIDs []string) ([]string, error) {
+type rootMembers struct {
+	path     string
+	series   []scanbase.SeriesRow
+	scanners []string
+	covered  []api.ScanCategory
+}
+
+func setRootCoverage(roots []scanbase.RequiredRoot, path string, scanners []string, covered []api.ScanCategory, anyCovered map[api.ScanCategory]bool) {
+	coveredSet := make(map[api.ScanCategory]bool, len(covered))
+	for _, c := range covered {
+		coveredSet[c] = true
+	}
+	var missing []api.ScanCategory
+	for c := range anyCovered {
+		if !coveredSet[c] {
+			missing = append(missing, c)
+		}
+	}
+	slices.Sort(missing)
+	for i := range roots {
+		if roots[i].CanonicalPath != path {
+			continue
+		}
+		roots[i].MissingCategories = missing
+		roots[i].Scanners = rootScannerList(scanners)
+	}
+}
+
+func setRootScanners(roots []scanbase.RequiredRoot, path string, scanners []string) {
+	for i := range roots {
+		if roots[i].CanonicalPath != path {
+			continue
+		}
+		roots[i].Scanners = rootScannerList(scanners)
+	}
+}
+
+func rootScannerList(scanners []string) []string {
+	out := scanbase.UniqueSortedStrings(scanners)
+	if out == nil {
+		return []string{}
+	}
+	return out
+}
+
+func widenRequiredRoots(openRoots []scanbase.RequiredRoot, widenedScanners []string) []scanbase.RequiredRoot {
+	if len(openRoots) == 0 {
+		return nil
+	}
+	out := slices.Clone(openRoots)
+	out[0].Scanners = rootScannerList(unionSorted(out[0].Scanners, widenedScanners))
+	return out
+}
+
+// members validates named scanners, selects a folder's runnable scanners for
+// categories, or selects all runnable scanners when unnamed.
+func (f fullPassAdmission) members(ctx context.Context, canonical string, series []scanbase.SeriesRow, scannerIDs []string, categories []api.ScanCategory) ([]string, []api.ScanCategory, error) {
 	bySeries := make(map[string]scanbase.SeriesRow, len(series))
 	for _, row := range series {
 		bySeries[row.ScannerID] = row
@@ -100,13 +291,47 @@ func (f fullPassAdmission) members(ctx context.Context, canonical string, series
 		for _, id := range named {
 			row, selected := bySeries[id]
 			if !selected {
-				return nil, &scancatalog.ErrInvalidScanEngineSelection{ScannerID: id, Reason: "not selected for this project"}
+				return nil, nil, &scancatalog.ErrInvalidScanEngineSelection{ScannerID: id, Reason: "not selected for this project"}
 			}
 			if _, err := f.resolveExecution(ctx, canonical, row); err != nil {
-				return nil, &scancatalog.ErrInvalidScanEngineSelection{ScannerID: id, Reason: err.Error()}
+				return nil, nil, &scancatalog.ErrInvalidScanEngineSelection{ScannerID: id, Reason: err.Error()}
 			}
 		}
-		return named, nil
+		return named, nil, nil
+	}
+	if len(categories) > 0 {
+		if len(series) == 0 {
+			return nil, nil, scanbase.ErrSelectionUnread
+		}
+		want := make(map[api.ScanCategory]bool, len(categories))
+		for _, c := range categories {
+			want[c] = true
+		}
+		members := make([]string, 0, len(series))
+		coveredSet := make(map[api.ScanCategory]bool, len(categories))
+		for _, row := range series {
+			var matched []api.ScanCategory
+			for _, c := range row.Categories {
+				if want[c] {
+					matched = append(matched, c)
+				}
+			}
+			if len(matched) == 0 {
+				continue
+			}
+			if _, err := f.resolveExecution(ctx, canonical, row); err == nil {
+				members = append(members, row.ScannerID)
+				for _, c := range matched {
+					coveredSet[c] = true
+				}
+			}
+		}
+		covered := make([]api.ScanCategory, 0, len(coveredSet))
+		for c := range coveredSet {
+			covered = append(covered, c)
+		}
+		slices.Sort(covered)
+		return scanbase.UniqueSortedStrings(members), covered, nil
 	}
 	members := make([]string, 0, len(series))
 	for _, row := range series {
@@ -115,9 +340,9 @@ func (f fullPassAdmission) members(ctx context.Context, canonical string, series
 		}
 	}
 	if len(members) == 0 {
-		return nil, scanbase.ErrNoScannerAvailable
+		return nil, nil, scanbase.ErrNoScannerAvailable
 	}
-	return scanbase.UniqueSortedStrings(members), nil
+	return scanbase.UniqueSortedStrings(members), nil, nil
 }
 
 func (f fullPassAdmission) oweLocked(ctx context.Context, series []scanbase.SeriesRow, members []string, passID string, trigger api.ScanTrigger) error {
@@ -156,6 +381,30 @@ func newestUnfinishedPass(passes []scanbase.FullPass) *scanbase.FullPass {
 	return nil
 }
 
+// canWidenPass reports whether an unstarted single-folder pass still owes or
+// already scanned every existing member and can be owed by every requested scanner.
+func canWidenPass(pass scanbase.FullPass, series []scanbase.SeriesRow, members []string) bool {
+	if slices.ContainsFunc(pass.Members, func(m scanbase.FullPassMember) bool {
+		return m.Phase == api.FullPassMemberNotStarted
+	}) {
+		return false
+	}
+	byScanner := make(map[string]scanbase.SeriesRow, len(series))
+	for _, row := range series {
+		byScanner[row.ScannerID] = row
+	}
+	for _, scannerID := range members {
+		row, ok := byScanner[scannerID]
+		if !ok {
+			return false
+		}
+		if row.DesiredPassID != pass.ID && row.DispatchPassID != pass.ID && pass.StartOrder < row.OwesFromOrder {
+			return false
+		}
+	}
+	return true
+}
+
 // An in-flight dispatch fixes the pass's generation before its members start.
 func passStarting(pass scanbase.FullPass, series []scanbase.SeriesRow) bool {
 	if pass.Started() {
@@ -189,7 +438,9 @@ func (f fullPassAdmission) preemptPathScans(ctx context.Context, canonical, pass
 	}
 	members := make(map[string]bool, len(pass.Members))
 	for _, m := range pass.Members {
-		members[m.ScannerID] = true
+		if m.CanonicalPath == "" || m.CanonicalPath == canonical {
+			members[m.ScannerID] = true
+		}
 	}
 	open, err := f.c.reads.OpenScansForPath(ctx, canonical)
 	if err != nil {

@@ -28,21 +28,20 @@ func (Quiet) HeadSHA(context.Context, string) (string, error)                   
 func (Quiet) DiffFromRef(context.Context, string, string, string) (bool, error)    { return false, nil }
 func (Quiet) HasUncommittedDiff(context.Context, string, string) (bool, error)     { return false, nil }
 func (Quiet) CheckSession(context.Context, string, string) error                   { return nil }
-func (Quiet) WorkerSourceRuns(context.Context, string) ([]workercompletion.WorkerInvocationReceipt, error) {
-	return nil, nil
+func (Quiet) WorkerJobChecks(context.Context, *api.WorkerTask) (workercompletion.WorkerCompletionProof, error) {
+	return workercompletion.WorkerCompletionProof{}, nil
 }
-
-type noJobs struct{}
-
-func (noJobs) Get(string) (*api.WorkerTask, bool) { return nil, false }
+func (Quiet) ReadTask(context.Context, string) (*api.WorkerTask, bool, error) {
+	return nil, false, nil
+}
 
 // Deps returns Quiet collaborators over records. A test replaces the ones
 // its scenario needs.
 func Deps(records *workerrecords.Store) workerplan.Deps {
 	return workerplan.Deps{
 		Records: records, Plans: Quiet{}, Approvals: Quiet{}, WorkflowReady: Quiet{},
-		Runs: Quiet{}, ActiveRuns: Quiet{}, HeadSHA: Quiet{}, GitDiff: Quiet{}, SourceRuns: Quiet{},
-		Jobs: noJobs{}, Security: Quiet{},
+		Runs: Quiet{}, ActiveRuns: Quiet{}, HeadSHA: Quiet{}, GitDiff: Quiet{}, Checks: Quiet{},
+		Jobs: Quiet{}, Security: Quiet{},
 		HostDataDir: func(context.Context, string) (string, error) { return "", nil },
 	}
 }

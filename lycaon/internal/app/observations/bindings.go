@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/events"
-	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/preflight"
 	"github.com/lycaon/lycaon/internal/progress"
@@ -23,12 +22,6 @@ func Bind(publisher *events.Publisher, repository RepositoryChanges, service *ll
 			service.Utility.SetOnChange(func(llm.SlotSnapshot) { publisher.PublishPreflight(context.Background(), preflight.ProbeLiteSlot) })
 		}
 	}
-	releaseFindings := findings.RegisterAppendObserver(scopedObserver(&work, func(ctx context.Context, ev findings.AppendEvent) {
-		if strings.TrimSpace(ev.SessionID) == "" {
-			return
-		}
-		publisher.PublishFindings(ctx, ev.SessionID, findings.BumpRevision(ev.SessionID))
-	}))
 	releaseRepository := repochange.RegisterObserver(scopedObserver(&work, func(ctx context.Context, ev repochange.Event) {
 		if repository != nil {
 			repository.Changed(ctx, ev.ProjectDir)
@@ -44,7 +37,6 @@ func Bind(publisher *events.Publisher, repository RepositoryChanges, service *ll
 		work.Stop()
 		releaseProgress()
 		releaseRepository()
-		releaseFindings()
 		if err := work.Wait(ctx); err != nil {
 			return err
 		}

@@ -5,6 +5,8 @@ import (
 	"math/rand/v2"
 	"slices"
 	"testing"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Whatever a & job runs, its work folds into the launch's one activity and
@@ -28,7 +30,7 @@ func TestBackgroundJobWorkAlwaysFoldsIntoItsLaunch(t *testing.T) {
 		},
 		func(id, parent string) activityInput { return activityFixture(id, parent, "wait", "sleep", 0) },
 	}
-	counts := []activityCounts{{total: 1}, {total: 1, running: 1}, {total: 1, failed: 1}, {total: 2, waiting: 1}}
+	counts := []activityCounts{{total: 1}, {total: 1, running: 1}, {total: 1, failed: 1}, {total: 2, waiting: 1}, {total: 1, refused: 1}}
 	random := rand.New(rand.NewPCG(3, 4))
 	for trial := range 500 {
 		launch := activityFixture("job", "root", "program &", "", 0)
@@ -73,17 +75,25 @@ func TestBackgroundJobWorkAlwaysFoldsIntoItsLaunch(t *testing.T) {
 		if len(job) != 1 || values[job[0]].ID != "job" {
 			t.Fatalf("trial %d: launch rows %v: %+v", trial, job, values)
 		}
-		want := activityStepState(groups[0].counts)
+		want := api.CommandActivityStateCompleted
 		for _, id := range descendants {
 			if row, ok := owner[id]; !ok || row != job[0] {
 				t.Fatalf("trial %d: job step %s outside its launch: %+v", trial, id, values)
 			}
 		}
 		for _, g := range groups[1 : len(groups)-1] {
-			if activityPresentation(g.input).role != "container" {
-				if state := activityStepState(g.counts); activityStateRank[state] > activityStateRank[want] {
-					want = state
-				}
+			if activityPresentation(g.input).role == "container" {
+				continue
+			}
+			switch {
+			case g.counts.waiting > 0:
+				want = api.CommandActivityStateWaiting
+			case want == api.CommandActivityStateWaiting:
+			case g.counts.running > 0:
+				want = api.CommandActivityStateRunning
+			case want == api.CommandActivityStateRunning:
+			case g.counts.failed+g.counts.refused > 0:
+				want = api.CommandActivityStateFailed
 			}
 		}
 		if got := values[job[0]].State; got != want {

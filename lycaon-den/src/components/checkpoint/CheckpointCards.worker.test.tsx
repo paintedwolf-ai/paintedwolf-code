@@ -38,7 +38,6 @@ function toolApproval(id: string, sessionId: string): PendingCheckpoint {
     sessionId,
     kind: "tool_approval",
     status: "pending",
-    issuedAt: "t",
     tool_approval: toolApprovalFixture({
       tool: "request_tools",
       title: "Approve request_tools",
@@ -244,7 +243,6 @@ describe("CheckpointCards dock", () => {
         sessionId: "parent-1",
         kind: "tool_approval",
         status: "pending",
-        issuedAt: "t",
         tool_approval: toolApprovalFixture({
           tool: "web_search",
           title: "Credential detected before sending this web search",
@@ -306,7 +304,6 @@ describe("CheckpointCards dock", () => {
       sessionId: "parent-1",
       kind: "tool_approval",
       status: "pending",
-      issuedAt: "t",
       tool_approval: toolApprovalFixture({
         tool: "web_search",
         title: "Credential detected before sending this web search",

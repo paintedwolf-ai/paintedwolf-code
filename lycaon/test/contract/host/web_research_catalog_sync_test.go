@@ -36,16 +36,8 @@ func TestWebResearchCatalogRegistrySubset(t *testing.T) {
 	contractcheck.FailErr(t, "RegisterCatalogProviders", webresearch.RegisterCatalogProviders(t.Context(), reg))
 
 	for _, id := range cat.IDs() {
-		entry, ok := cat.Entry(id)
-		if !ok {
-			t.Fatalf("catalog entry %q missing", id)
-		}
-		provider := reg.Get(id)
-		if provider == nil {
+		if reg.Get(id) == nil {
 			t.Fatalf("registry missing catalog provider %q", id)
-		}
-		if provider.Kind() != entry.Kind {
-			t.Fatalf("kind mismatch for %q: registry=%q yaml=%q", id, provider.Kind(), entry.Kind)
 		}
 	}
 }

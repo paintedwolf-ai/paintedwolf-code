@@ -50,10 +50,10 @@ func TestPatternBriefingWorkBoundIncludesDiscovery(t *testing.T) {
 			prepareBriefingCatalog(t, dir, tool)
 			var observed summarize.Result
 			tool.Observe = func(result summarize.Result) { observed = result }
-			args := map[string]any{"path": ".", "pattern": "Needle"}
+			args := SummarizeRequest{Path: ".", Pattern: "Needle"}
 			var result SummarizeResponse
 			for page := 0; page < size; page++ {
-				raw, err := tool.Run(t.Context(), args, nativefixture.Context(dir))
+				raw, err := briefingJSON(t.Context(), tool, args, nativefixture.Context(dir))
 				testutil.FailErr(t, "pattern work page", err)
 				result = decodeSummarizeResponse(t, raw)
 				work := observed.Orchestration.Curator
@@ -66,7 +66,7 @@ func TestPatternBriefingWorkBoundIncludesDiscovery(t *testing.T) {
 				if result.Coverage.NextCursor == "" {
 					break
 				}
-				args = map[string]any{"path": ".", "pattern": "Needle", "cursor": result.Coverage.NextCursor}
+				args = SummarizeRequest{Path: ".", Pattern: "Needle", Cursor: result.Coverage.NextCursor}
 			}
 			if result.Coverage.MatchesObserved != 1 || result.Coverage.MatchingFilesObserved != 1 || len(result.Anchors) == 0 {
 				t.Fatalf("pattern final page=%+v", result)
@@ -96,7 +96,7 @@ func TestBriefingRetainsLateDefinitionAcrossReadStrategies(t *testing.T) {
 			tool := testSummarizeTool(t, dir)
 			tool.Caps.Gather.FileChunkBytes = chunkBytes
 			tool.Caps.Gather.FileHeadLines = 20
-			raw, err := tool.Run(t.Context(), map[string]any{"path": "principal.go", "task": "How does Subsumes work?"}, nativefixture.Context(dir))
+			raw, err := briefingJSON(t.Context(), tool, SummarizeRequest{Task: "How does Subsumes work?", Path: "principal.go"}, nativefixture.Context(dir))
 			testutil.FailErr(t, "late definition briefing", err)
 			result := decodeSummarizeResponse(t, raw)
 			found := false

@@ -146,6 +146,7 @@ FIXTURE_REFRESHES=(
   "UPDATE_CORPUS_BASELINE=lycaon/internal/oar/testdata/corpus_baseline.json"
   "UPDATE_RUST_HOST_WIRE_FIXTURES=lycaon-den/src-tauri/tests/host_wire_fixtures.json"
   "UPDATE_HOST_CORPUS=lycaon-den/src/api/testdata/host-corpus.json"
+  "UPDATE_WORKSPACE_SCHEMA=lycaon/internal/howl/schema/README.md"
 )
 
 # Refreshes preserve checkout edits made after capture and omit snapshot deletions.

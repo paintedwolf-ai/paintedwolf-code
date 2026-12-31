@@ -15,6 +15,7 @@ import (
 
 // TargetObservation captures the live integration target state for a path at Preview time.
 type TargetObservation struct {
+	Xattrs          map[string][]byte       `json:"-"`
 	Path            layeredfs.QualifiedPath `json:"path"`
 	Kind            layeredfs.EntryKind     `json:"kind"`
 	Mode            fs.FileMode             `json:"mode,omitempty"`
@@ -24,6 +25,7 @@ type TargetObservation struct {
 	LinkTarget      string                  `json:"link_target,omitempty"`
 	DirectorySHA256 string                  `json:"directory_sha256,omitempty"`
 	DirEmpty        bool                    `json:"dir_empty,omitempty"`
+	ExactName       bool                    `json:"exact_name,omitempty"`
 
 	// target is the place Path named when it was observed.
 	target layeredfs.QualifiedPath
@@ -62,6 +64,7 @@ type PlannedChange struct {
 type PromotionPreview struct {
 	PreviewID           string                       `json:"preview_id"`
 	CheckpointID        string                       `json:"checkpoint_id"`
+	BranchCheckpointID  string                       `json:"branch_checkpoint_id,omitempty"`
 	WorkerID            string                       `json:"worker_id"`
 	TaskID              string                       `json:"task_id"`
 	ProjectID           string                       `json:"project_id"`
@@ -73,6 +76,7 @@ type PromotionPreview struct {
 	// Kept are changes that nobody chose to leave out and that stay out because of what was kept: a
 	// folder with a kept path in it stays, and so does what is in a kept folder.
 	Kept                 []layeredfs.QualifiedPath `json:"kept,omitempty"`
+	DroppedPaths         []layeredfs.QualifiedPath `json:"dropped_paths,omitempty"`
 	RequiresVerification bool                      `json:"requires_verification"`
 	CreatedAt            time.Time                 `json:"created_at"`
 }
@@ -114,7 +118,7 @@ func NewPromoter(cfg PromoterConfig) (*Promoter, error) {
 		return nil, fmt.Errorf("checkpoint: PrimaryRoot %q names no target root", cfg.PrimaryRoot)
 	}
 	cfg.TargetRoots = maps.Clone(cfg.TargetRoots)
-	return &Promoter{cfg: cfg, targets: &promotionTargets{store: cfg.Store, roots: cfg.TargetRoots, ops: &SourceOps{}}}, nil
+	return &Promoter{cfg: cfg, targets: &promotionTargets{store: cfg.Store, roots: cfg.TargetRoots}}, nil
 }
 
 // Preview computes a deterministic three-way promotion preview solely from the immutable checkpoint.
@@ -144,6 +148,7 @@ func (pr *Promoter) Preview(_ context.Context, req PreviewRequest) (*PromotionPr
 		PlannedChanges:       landing.planned,
 		Conflicts:            landing.conflicts,
 		Kept:                 landing.kept.unchosen,
+		DroppedPaths:         landing.dropped,
 		RequiresVerification: landing.verify || len(landing.conflicts) > 0,
 		CreatedAt:            time.Now().UTC(),
 	}, nil
@@ -165,19 +170,18 @@ func validatePreviewOwnership(m Manifest, req PreviewRequest) error {
 	return nil
 }
 
-func pickMode(a, b fs.FileMode) fs.FileMode {
-	if a != 0 {
-		return a
-	}
-	if b != 0 {
-		return b
-	}
-	return 0o644
-}
-
 func pathKey(qp layeredfs.QualifiedPath) string {
 	return qp.RootID + ":" + qp.Rel
 }
 
-// SourceOps counts what this promoter's previews and directory work did to the target roots.
-func (pr *Promoter) SourceOps() *SourceOps { return pr.targets.ops }
+// SourceCheckpointID names the branch's own checkpoint for freshness checks.
+// For a stacked preview this is the child checkpoint ID while CheckpointID is the composed manifest ID.
+func (p *PromotionPreview) SourceCheckpointID() string {
+	if p == nil {
+		return ""
+	}
+	if p.BranchCheckpointID != "" {
+		return p.BranchCheckpointID
+	}
+	return p.CheckpointID
+}

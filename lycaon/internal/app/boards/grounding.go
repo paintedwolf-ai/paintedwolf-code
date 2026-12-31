@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/briefingstore"
 	"github.com/lycaon/lycaon/internal/browser"
@@ -67,7 +66,7 @@ func (r *Runtime) wireGroundingCoordinators() error {
 	}
 	ambientGate := coordgrounding.NewSimpleAmbientGroundingGate(groundingCfg)
 	ambientState := grounding.NewStateStore()
-	ambientCoord := coordgrounding.NewAmbientGroundingCoordinator(r.deps.Workers.Queue, ambientGate, groundingCfg, ambientState, r.deps.Sessions.Manager)
+	ambientCoord := coordgrounding.NewAmbientGroundingCoordinator(r.deps.Workers.Tasks, ambientGate, groundingCfg, ambientState, r.deps.Sessions.Manager)
 	ambientCoord.Events = r.deps.Events.Publisher
 	ambientCoord.Pipeline = r.deps.Sessions.Manager.ToolPolicy.Pipeline
 	ambientCoord.Names = r.WorkerRecords.NameByJob
@@ -84,6 +83,9 @@ func (r *Runtime) wireGroundingCoordinators() error {
 
 func (r *Runtime) wireFindingAndProgressTools() error {
 	r.Findings = findings.NewSQLStore(r.deps.Storage.Database)
+	if r.deps.Events != nil && r.deps.Events.Outbox != nil {
+		r.Findings.SetEventOutbox(r.deps.Events.Outbox)
+	}
 	r.deps.Sessions.Manager.Workers.Notes.SetFindings(r.Findings)
 	r.deps.Sessions.Manager.SetPeerRejectionFeed(workeroutcomes.NewPeerRejectionFeed())
 	if r.deps.Workers.Cancel != nil {
@@ -233,6 +235,7 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 	shown := workerroster.NewShownQuestions()
 	r.AnswerDecision = &worker.AnswerDecisionService{
 		Queue:     r.deps.Workers.Queue,
+		Tasks:     r.deps.Workers.Tasks,
 		Decisions: r.deps.Sessions.Decisions,
 		Resolver:  worker.NewSQLDecisionResolver(r.deps.Storage.Sessions, r.deps.Workers.Queue),
 		Reject:    r.deps.Execution.Rejections,
@@ -259,9 +262,9 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 	r.deps.Sessions.Manager.Workers.Workspaces.SetCalls(r.Calls)
 
 	r.Snapshot.Touches = r.deps.Sessions.Manager.Workers.Workspaces.Touches
-	r.Snapshot.ActiveReservations = r.deps.Sessions.Manager.Workers.Workspaces.ReservationEntries
+	r.Snapshot.ActiveReservations = r.deps.Sessions.Manager.Workers.Workspaces.Reservations
 
-	r.deps.Sessions.Manager.SetWorkerQueue(r.deps.Workers.Queue, r.deps.Workers.Queue.Branches)
+	r.deps.Sessions.Manager.SetWorkerQueue(r.deps.Workers.Tasks, r.deps.Workers.Queue, r.deps.Workers.Queue.Branches)
 	r.deps.Sessions.Manager.SetWorkerRounds(r.deps.WorkersCfg.RoundPolicy())
 	r.deps.Sessions.Manager.SetSessionWorkerAbort(r.deps.Workers.Cancel)
 	roster := workerroster.Source{
@@ -279,7 +282,7 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 	}
 	r.deps.Sessions.Manager.SetWorkerResultNotices(roster.ResultNotice)
 	r.deps.Sessions.Manager.SetWorkerResultFacts(roster.ResultFacts)
-	r.bindRoundCheckpoints(ctx)
+	r.bindRoundCheckpoints()
 	coordinator := func(sessionID string) workerrecords.Actor {
 		return workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
 	}
@@ -300,8 +303,8 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 		Readiness:    workeroutcomes.WorkerReadiness(reader.Readiness),
 		ApprovalWait: reader.ApprovalWait,
 	})
-	if r.deps.Workers != nil && r.deps.Workers.Queue != nil {
-		r.deps.Sessions.Manager.SetBoundedWorkerLedger(r.deps.Workers.Queue.ParentReads)
+	if r.deps.Workers != nil && r.deps.Workers.Tasks != nil {
+		r.deps.Sessions.Manager.SetBoundedWorkerLedger(r.deps.Workers.Tasks.ParentReads)
 	}
 	r.deps.Sessions.Manager.SetDeliveredWorkers(func(ctx context.Context, sessionID string) (int, error) {
 		return roster.Reader.CountState(ctx, coordinator(sessionID), workerstate.Delivered)
@@ -345,7 +348,7 @@ func (r *Runtime) wireApprovalRationaleAttacher() {
 	}
 	attacher := toolhost.NewApprovalRationaleAttacher(toolhost.ApprovalRationaleDeps{
 		Cause:       briefingstore.NewCausal(r.deps.Storage.Database),
-		Workers:     r.deps.Workers.Queue,
+		Workers:     r.deps.Workers.Tasks,
 		Progress:    r.Progress,
 		Root:        sessionRootResolver{store: r.deps.Storage.Sessions.Sessions},
 		Engine:      briefings.Engine,
@@ -372,24 +375,8 @@ func (r *Runtime) ReleaseAccounted(sessionID string, jobIDs []string) {
 	r.deps.Sessions.Manager.Coordinator.ProgressClosure.Release(r.rootSessionKey(ctx, sessionID), jobIDs)
 }
 
-// bindRoundCheckpoints resolves a job's published round checkpoint from worker
-// records; a failed read returns an error so callers refuse instead of taking
-// the workspace's latest checkpoint from another round.
-func (r *Runtime) bindRoundCheckpoints(ctx context.Context) {
-	records := r.WorkerRecords
-	baseCtx := context.WithoutCancel(ctx)
-	session.SetRoundCheckpoints(func(jobID string) (string, bool, error) {
-		lookupCtx, cancel := context.WithTimeout(baseCtx, 5*time.Second)
-		defer cancel()
-		round, ok, err := records.RoundByJob(lookupCtx, jobID)
-		if err != nil {
-			return "", false, fmt.Errorf("read round checkpoint for job %s: %w", jobID, err)
-		}
-		if !ok || round.SettledAt == "" {
-			return "", false, nil
-		}
-		return round.CheckpointID, true, nil
-	})
+func (r *Runtime) bindRoundCheckpoints() {
+	session.SetRoundCheckpoints(r.WorkerRecords.RoundByJob)
 	if r.deps.Resources != nil {
 		r.deps.Resources.Track("round-checkpoints", 23, func(context.Context) error { session.SetRoundCheckpoints(nil); return nil })
 	}

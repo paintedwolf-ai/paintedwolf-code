@@ -102,6 +102,18 @@ func TestReaderHeldComposesOfferedToolsAndReachMarks(t *testing.T) {
 			offered:     []string{"command"},
 			requestable: []string{"source_history"},
 		},
+		{
+			name:        "worker implement with command requestable",
+			profileID:   "implement",
+			offered:     []string{"recall", "request_tools"},
+			requestable: []string{"command"},
+		},
+		{
+			name:        "worker explore_readonly with command requestable",
+			profileID:   "explore_readonly",
+			offered:     []string{"recall", "request_tools"},
+			requestable: []string{"command"},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reader, err := prompts.NewReader(prompts.HostFacts{
@@ -124,6 +136,19 @@ func TestReaderHeldComposesOfferedToolsAndReachMarks(t *testing.T) {
 
 			if got := reader.Held(); !reflect.DeepEqual(got, want) {
 				t.Fatalf("Held() = %v, want %v", got, want)
+			}
+
+			wantReachable := map[string]bool{}
+			for _, name := range tc.offered {
+				wantReachable[name] = true
+			}
+			for _, name := range reader.Requestable() {
+				wantReachable[name] = true
+			}
+			maps.Copy(wantReachable, toolcontract.ReachMarks(wantReachable["command"], reader.Effects()))
+
+			if got := reader.Reachable(); !reflect.DeepEqual(got, wantReachable) {
+				t.Fatalf("Reachable() = %v, want %v", got, wantReachable)
 			}
 		})
 	}

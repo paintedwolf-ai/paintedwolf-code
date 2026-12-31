@@ -31,8 +31,7 @@ func afterSuccessfulMutationResolved(ctx context.Context, tctx tools.ToolContext
 	afterSuccessfulMutationLocations(ctx, tctx, resolvedMutationLocation(res))
 }
 
-// afterSuccessfulMutationLocations runs worker mutation hooks, emits
-// WorktreeChanged, and notifies the blueprint write observer.
+// Notify readers of worktree changes after the operation settles.
 func afterSuccessfulMutationLocations(ctx context.Context, tctx tools.ToolContext, locations ...mutationLocation) {
 	displays := make([]string, 0, len(locations))
 	for _, loc := range locations {
@@ -41,9 +40,6 @@ func afterSuccessfulMutationLocations(ctx context.Context, tctx tools.ToolContex
 		}
 	}
 	tools.ReportSyntaxOverride(ctx, tctx, displays...)
-	for _, display := range displays {
-		afterWorkerMutation(ctx, tctx, display)
-	}
 	notifyWorktreeChangedLocations(ctx, tctx, locations...)
 	notifyBlueprintWrite(ctx, tctx, displays...)
 }

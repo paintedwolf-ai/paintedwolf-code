@@ -164,8 +164,11 @@ func (l *modelTurn) runAssistantStreamTurn(
 		return api.Message{}, completion, withdrawFailedDraft(err)
 	}
 	if st != nil && st.observePrompt != nil {
-		st.observePrompt(st.coordinatorFrame)
+		observeErr := st.observePrompt(st.coordinatorFrame)
 		st.observePrompt = nil
+		if observeErr != nil {
+			return promptAssistant, completion, observeErr
+		}
 	}
 	return promptAssistant, completion, nil
 }

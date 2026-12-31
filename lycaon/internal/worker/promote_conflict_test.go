@@ -24,7 +24,7 @@ func promoteTask(t *testing.T, primary, branch string, baseline map[string]testb
 		ParentSessionID:       "sess-1",
 		ProjectID:             testdbseed.DefaultProjectID,
 		WorkspacePath:         primary,
-		WorkspaceRoot:         branch,
+		WorkerFolders:         testbaseline.Folders(t, branch),
 		MergeStatus:           api.WorkerMergeStatusPending,
 		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: paths},
 		WorkspaceBaselinePath: raw,

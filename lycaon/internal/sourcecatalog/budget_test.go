@@ -70,19 +70,19 @@ func TestChangesBelowABoundaryDoNotMarkTheGenerationStale(t *testing.T) {
 	catalog := New()
 	catalog.SetScopes(fixedScopes{budgets: sandbox.SurveyBudgets{DirectoryEntries: 8, SubtreeEntries: 1000, WalkEntries: 100000}})
 	roots := []Root{{ID: "r", Path: root}}
-	snapshot, err := catalog.Snapshot(context.Background(), "p", roots)
+	snapshot, err := readList(context.Background(), catalog, "p", roots)
 	testutil.FailErr(t, "snapshot", err)
 	if entry, ok := snapshot.Entry("r", "wide"); !ok || !entry.Boundary {
 		t.Fatalf("wide/ boundary missing: %+v", entry)
 	}
-	before := catalog.Current(context.Background(), "p", roots)
+	before, _ := catalog.CurrentSettled(context.Background(), "p", roots)
 	catalog.InvalidateRoot(root, filepath.Join(root, "wide", "w003"))
-	after := catalog.Current(context.Background(), "p", roots)
+	after, _ := catalog.CurrentSettled(context.Background(), "p", roots)
 	if after.Revision != before.Revision || after.Refreshing {
 		t.Fatalf("a write under a boundary scheduled a reconciliation: before=%d after=%d refreshing=%v", before.Revision, after.Revision, after.Refreshing)
 	}
 	catalog.InvalidateRoot(root, filepath.Join(root, "src", "main.go"))
-	if after := catalog.Current(context.Background(), "p", roots); after.Revision == before.Revision && !after.Refreshing {
+	if after, _ := catalog.CurrentSettled(context.Background(), "p", roots); after.Revision == before.Revision && !after.Refreshing {
 		t.Fatal("a write inside the observed tree still reconciles")
 	}
 }

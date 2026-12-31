@@ -162,7 +162,6 @@ type documentBuilder struct {
 	opts    Options
 	budget  int
 	dropped int
-	verify  *Occurrence
 	// brokenLink marks the link in hand as one that raised an issue.
 	brokenLink  bool
 	definitions map[int]string
@@ -192,7 +191,6 @@ func (b *documentBuilder) closed(token []byte, node parsedNode, start int) {
 			occurrence.Span = Span{start + member.start, start + member.end}
 		}
 		occurrence.Token = b.doc.Source[occurrence.Span.Start:occurrence.Span.End]
-		b.checkVerification(occurrence)
 		b.doc.Occurrences = append(b.doc.Occurrences, occurrence)
 	}
 	for _, defect := range node.defects {
@@ -215,21 +213,6 @@ func (b *documentBuilder) addIssue(issue Issue) {
 		return
 	}
 	b.doc.Issues = append(b.doc.Issues, issue)
-}
-
-// checkVerification rejects a second assessment that differs from the first.
-func (b *documentBuilder) checkVerification(o Occurrence) {
-	if o.Verify == nil {
-		return
-	}
-	if b.verify == nil {
-		copied := o
-		b.verify = &copied
-		return
-	}
-	if *b.verify.Verify != *o.Verify {
-		b.addIssue(Issue{Code: IssueConflictingVerification, Kind: KindVerify, Span: o.Span, Token: boundedToken(o.Token)})
-	}
 }
 
 func (b *documentBuilder) addZone(zone Zone, link *Link) {

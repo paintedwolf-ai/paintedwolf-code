@@ -3,6 +3,7 @@
 package fseffect
 
 import (
+	"errors"
 	"os"
 	"syscall"
 	"time"
@@ -11,7 +12,15 @@ import (
 )
 
 func renameNoReplace(from int, name string, to int, dest string) error {
-	return unix.RenameatxNp(from, name, to, dest, unix.RENAME_EXCL)
+	return renameExclusive(from, name, to, dest)
+}
+
+func renameExclusive(from int, name string, to int, dest string) error {
+	err := unix.RenameatxNp(from, name, to, dest, unix.RENAME_EXCL)
+	if errors.Is(err, unix.ENOTSUP) || errors.Is(err, unix.EINVAL) {
+		return errors.Join(ErrUnsupported, err)
+	}
+	return err
 }
 
 func renameExchange(from int, name string, to int, dest string) error {

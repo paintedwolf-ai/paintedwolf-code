@@ -82,7 +82,7 @@ func preparePolicyGit(t *testing.T, h *harness, words ...string) Prepared {
 		argv = append(argv, commandprogram.Field{Value: word, Span: inv.Span})
 	}
 	request := commandprogram.OperationRequest{Invocation: inv, OperationID: "git", Statement: commandsurface.Statement{SyntaxLocation: commandsurface.SyntaxLocation{ID: "node", Span: inv.Span}}, Argv: argv}
-	prepared, err := h.owners.PrepareGit(h.paths, nil, nil, request)
+	prepared, err := h.owners.PrepareGit(h.paths, nil, request)
 	testutil.FailErr(t, "prepare directory-bound Git form", err)
 	return prepared
 }

@@ -97,6 +97,9 @@ type MountSpec struct {
 	Branch    string
 	Adapter   WorkspaceAdapter
 	ReadOnly  bool
+	// Materialize puts a file the host creates on demand in place before the
+	// guest reads it. It returns nil for every other path.
+	Materialize func(ctx context.Context, relPath string) error
 }
 
 // Invocation configures one fresh guest execution.
@@ -127,6 +130,9 @@ type Invocation struct {
 	StopLatch      *StopLatch
 	ExtraSysMounts map[string]experimentalsys.FS
 	HTTPBridgePath string
+	// DatabaseNames is a pattern of the names the run's databases have. Without
+	// one the run has none.
+	DatabaseNames string
 }
 
 // Validate checks that exactly one execution mode is configured with its

@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/session"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
@@ -168,7 +169,7 @@ func TestRewindPastAWorkerDispatchLeavesNoGhostState(t *testing.T) {
 	// A terminal worker still belongs to the live cycle until its outcome is acknowledged.
 	testutil.FailErr(t, "acknowledge completed fixture worker", h.Workers.Queue.MarkOutcomeDelivered(ctx, jobID))
 	touches := h.Sessions.Manager.Workers.Workspaces.Touches
-	touches.RecordTouch(jobID, "src/leg.go")
+	touches.RecordTouch(jobID, layeredfs.QualifiedPath{Rel: "src/leg.go"}, nil, "")
 	if len(h.Sessions.Manager.Workers.Workspaces.Touches.Paths(jobID)) == 0 {
 		t.Fatal("touch-ledger setup failed")
 	}

@@ -33,7 +33,7 @@ func TestScriptedVerificationFailureIsSettledAndReplayed(t *testing.T) {
 		t.Fatal("settled negative verification was executed again")
 		return nil, nil
 	}
-	bound, _ := h.queue.Get(job.ID)
+	bound, _ := h.tasks.Get(job.ID)
 	_, err = restarted.Execute(t.Context(), *bound, worker.WorkerRunContext{ProjectDir: h.root})
 	if !errors.As(err, &failure) || failure.Code != FailureDeliveryVerification {
 		t.Fatalf("replay changed the negative verdict: %v", err)

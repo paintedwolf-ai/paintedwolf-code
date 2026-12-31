@@ -1,12 +1,12 @@
 package mutation
 
 import (
-	"os"
 	"path"
 	"path/filepath"
 	"strconv"
 
 	"github.com/lycaon/lycaon/internal/tools/native/patchapply"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // count reads a non-negative integer option value.
@@ -22,10 +22,9 @@ func (inv *invocation) count(key string) (int, bool, error) {
 	return n, true, nil
 }
 
-// inDir places a relative name under -d DIR, the way patch changes
-// directory before reading anything.
-func inDir(dir, name string) string {
-	if dir == "" || name == "" || filepath.IsAbs(name) || path.IsAbs(name) {
+// Keep managed addresses intact before -d or -C joins and cleans a path.
+func inDir(paths *projectpaths.ProgramPaths, dir, name string) string {
+	if dir == "" || name == "" || filepath.IsAbs(name) || path.IsAbs(name) || projectpaths.DatabaseAddress(paths, name) {
 		return name
 	}
 	return path.Join(dir, name)
@@ -41,7 +40,7 @@ func (inv *invocation) patchInput(dir string, operands []string) ([]byte, error)
 	if !ok || name == "-" {
 		return inv.stdinBounded("stream_bytes")
 	}
-	bound, err := inv.bind(inDir(dir, name), false)
+	bound, err := inv.bind(inDir(inv.paths, dir, name), false)
 	if err != nil {
 		return nil, err
 	}
@@ -60,15 +59,18 @@ func (inv *invocation) bindPatchSection(file patchapply.File, dir string, operan
 	if err != nil {
 		return nil, inv.usage(file.NewName, "a name with enough components for -p")
 	}
-	if !stripSet && !file.Git {
-		oldName, newName = inv.defaultPatchName(dir, oldName), inv.defaultPatchName(dir, newName)
-	}
-	if len(operands) > 0 {
-		if oldName != "" {
-			oldName = operands[0]
+	for _, name := range []*string{&oldName, &newName} {
+		if *name == "" {
+			continue
 		}
-		if newName != "" {
-			newName = operands[0]
+		if len(operands) > 0 {
+			*name = operands[0]
+		} else if !stripSet && !file.Git {
+			selected, err := inv.defaultPatchName(dir, *name)
+			if err != nil {
+				return nil, selectionError(*name, err)
+			}
+			*name = selected
 		}
 	}
 	section := &patchSection{file: file, display: newName}
@@ -79,9 +81,10 @@ func (inv *invocation) bindPatchSection(file patchapply.File, dir string, operan
 		if *name == "" {
 			continue
 		}
-		bound, err := inv.bind(inDir(dir, *name), true)
+		operand := inDir(inv.paths, dir, *name)
+		bound, err := inv.bindStructured(operand)
 		if err != nil {
-			return nil, err
+			return nil, selectionError(operand, err)
 		}
 		*name = bound.Resolved.Abs
 	}
@@ -93,18 +96,17 @@ func (inv *invocation) bindPatchSection(file patchapply.File, dir string, operan
 	return section, nil
 }
 
-func (inv *invocation) defaultPatchName(dir, name string) string {
-	if name == "" || path.IsAbs(name) {
-		return name
-	}
+func (inv *invocation) defaultPatchName(dir, name string) (string, error) {
 	parent := path.Dir(name)
-	if parent == "." {
-		return name
+	if parent == "." || path.IsAbs(name) || filepath.IsAbs(name) || projectpaths.DatabaseAddress(inv.paths, name) {
+		return name, nil
 	}
-	if bound, err := inv.paths.Bind(inv.ctx, inDir(dir, parent), false); err == nil {
-		if info, statErr := os.Stat(bound.Resolved.Abs); statErr == nil && info.IsDir() {
-			return name
-		}
+	info, found, err := inv.paths.LookupOperand(inv.ctx, inDir(inv.paths, dir, parent))
+	if err != nil {
+		return "", err
 	}
-	return path.Base(name)
+	if found && info.Mode.IsDir() {
+		return name, nil
+	}
+	return path.Base(name), nil
 }

@@ -22,14 +22,7 @@ func RegisterScanDomain(reg *ConditionRegistry, deps RegistryDeps) error {
 	if reg == nil {
 		return nil
 	}
-	core := CoreDeps{
-		SessionWorkIDs:          deps.SessionWorkIDs,
-		Evidence:                deps.Evidence,
-		ScanLedger:              deps.ScanLedger,
-		SourceSnapshots:         deps.SourceSnapshots,
-		ScanProactiveCategories: deps.ScanProactiveCategories,
-		SecurityScannersEnabled: deps.SecurityScannersEnabled,
-	}
+	core := deps.core()
 	entries := []struct {
 		name string
 		fn   ConditionFunc

@@ -124,3 +124,40 @@ func TestReceiptValidForHost(t *testing.T) {
 		}
 	}
 }
+
+func TestRecoveryAreaKeepsSelectionAndExistingDestination(t *testing.T) {
+	for _, taken := range []bool{false, true} {
+		t.Run(map[bool]string{true: "occupied", false: "empty"}[taken], func(t *testing.T) {
+			root, area := t.TempDir(), t.TempDir()
+			path, slot := filepath.Join(root, "selected"), filepath.Join(area, "slot")
+			testutil.FailErr(t, "seed original", os.WriteFile(path, []byte("before"), 0600))
+			expected, err := fspath.EntryIdentity(path)
+			testutil.FailErr(t, "identify original", err)
+			dest := RecoveryArea(fseffect.Location{Root: root, Rel: "selected"}, expected, area, "slot", nil)
+			if taken {
+				testutil.FailErr(t, "use slot", os.WriteFile(slot, []byte("other"), 0600))
+			} else {
+				testutil.FailErr(t, "set original aside", os.Rename(path, path+".saved"))
+				testutil.FailErr(t, "replace original", os.WriteFile(path, []byte("new"), 0600))
+			}
+			receipt, err := MoveTo(t.Context(), path, dest)
+			if err == nil || receipt != (Receipt{}) {
+				t.Fatalf("refused move got receipt %+v, err %v", receipt, err)
+			}
+			if taken {
+				got, readErr := os.ReadFile(slot)
+				testutil.FailErr(t, "read occupied slot", readErr)
+				if string(got) != "other" {
+					t.Fatal("replaced existing slot")
+				}
+			} else if _, err := os.Lstat(slot); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("unexpected recovery entry: %v", err)
+			}
+			got, err := os.ReadFile(path)
+			testutil.FailErr(t, "inspect source", err)
+			if taken && string(got) != "before" || !taken && string(got) != "new" {
+				t.Fatalf("source changed: %q", got)
+			}
+		})
+	}
+}

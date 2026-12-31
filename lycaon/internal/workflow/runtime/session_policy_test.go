@@ -20,7 +20,7 @@ func TestAssertSessionRunnable(t *testing.T) {
 	if err := mgr.Policy.AssertSessionRunnable(ctx, "sess-1"); err == nil {
 		t.Fatal("expected paused session to be blocked")
 	}
-	if phase := mgr.Policy.CurrentPhase(ctx, "sess-1"); phase != "research" {
-		t.Fatalf("phase = %q", phase)
+	if phase, err := mgr.Policy.CurrentPhase(ctx, "sess-1"); err != nil || phase != "research" {
+		t.Fatalf("phase = %q, %v", phase, err)
 	}
 }

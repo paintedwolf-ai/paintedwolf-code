@@ -22,8 +22,10 @@ import (
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/worker/workertest"
 	"github.com/lycaon/lycaon/internal/workerlane"
@@ -58,7 +60,7 @@ func (c *countingBranches) EnsureWorkerBranch(ctx context.Context, jobID string)
 	return c.inner.EnsureWorkerBranch(ctx, jobID)
 }
 
-func newTestEnv(t *testing.T) (db.Handle, *store.Repositories, project.Registry, *worker.SQLQueue, *project.Project, string, *wire.Session) {
+func newTestEnv(t *testing.T) (db.Handle, *store.Repositories, project.Registry, *worker.SQLQueue, *worker.TaskReads, *project.Project, string, *wire.Session) {
 	t.Helper()
 	database := testdbfixture.Open(t, "worker_workspace.db")
 	repos := store.NewSQL(database)
@@ -68,8 +70,8 @@ func newTestEnv(t *testing.T) (db.Handle, *store.Repositories, project.Registry,
 	testutil.FailErr(t, "create project", err)
 	sess, err := repos.Sessions.Create(t.Context(), wire.CreateSessionRequest{ProjectID: p.ID, Posture: wire.SessionPostureBuild}, p.ID)
 	testutil.FailErr(t, "create session", err)
-	q := worker.NewSQLServices(database, 1).Queue
-	return database, repos, projects, q, p, primary, sess
+	services := worker.NewSQLServices(database, 1)
+	return database, repos, projects, services.Queue, services.Tasks, p, primary, sess
 }
 
 func writeBranchMeta(t *testing.T, branchRoot string, p *project.Project, complete bool) {
@@ -81,7 +83,7 @@ func writeBranchMeta(t *testing.T, branchRoot string, p *project.Project, comple
 }
 
 func TestDescriptorsMembershipAndExclusions(t *testing.T) {
-	database, repos, projects, q, p, primary, sess := newTestEnv(t)
+	database, repos, projects, q, tasks, p, primary, sess := newTestEnv(t)
 	otherSess, err := repos.Sessions.Create(t.Context(), wire.CreateSessionRequest{ProjectID: p.ID, Posture: wire.SessionPostureBuild}, p.ID)
 	testutil.FailErr(t, "create other session", err)
 
@@ -118,7 +120,7 @@ func TestDescriptorsMembershipAndExclusions(t *testing.T) {
 	testutil.FailErr(t, "enqueue reviewer", err)
 	_, err = records.AdmitRound(t.Context(), actor, workerrecords.Op{ID: "admit-rev"}, revRec.WorkerID, workerrecords.RoundSpec{
 		JobID: revJob, ExecutionTarget: "local",
-		ReviewSubject: json.RawMessage(`{"result_id":"result-` + jobA + `"}`),
+		ReviewSubject: json.RawMessage(`{"result_id":"result-` + jobA + `","checkpoint_id":"checkpoint"}`),
 	})
 	testutil.FailErr(t, "admit reviewer round", err)
 
@@ -135,7 +137,7 @@ func TestDescriptorsMembershipAndExclusions(t *testing.T) {
 
 	reg := branchgen.New()
 	svc := workerworkspace.New(workerworkspace.Dependencies{
-		Database: database, Sessions: repos.Sessions, Workers: q, Branches: q.Branches, Projects: projects, Incarnations: reg,
+		Database: database, Sessions: repos.Sessions, Tasks: tasks, Branches: q.Branches, Projects: projects, Incarnations: reg,
 	})
 	descs, err := svc.Descriptors(t.Context(), people.Person{ID: sess.OwnerPersonID}, p.ID, sess.ID)
 	testutil.FailErr(t, "descriptors", err)
@@ -173,7 +175,7 @@ func TestDescriptorsMembershipAndExclusions(t *testing.T) {
 }
 
 func TestLiveReadsDoNotRenewRetentionAfter50Reads(t *testing.T) {
-	database, repos, projects, q, p, primary, sess := newTestEnv(t)
+	database, repos, projects, q, tasks, p, primary, sess := newTestEnv(t)
 	branch := workertest.NewBranch(t, database)
 	writeBranchMeta(t, branch, p, true)
 	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(branch, "a.txt"), []byte("hello"), 0o600))
@@ -194,7 +196,7 @@ func TestLiveReadsDoNotRenewRetentionAfter50Reads(t *testing.T) {
 
 	reg := branchgen.New()
 	svc := workerworkspace.New(workerworkspace.Dependencies{
-		Database: database, Sessions: repos.Sessions, Workers: q, Branches: q.Branches, Projects: projects, Incarnations: reg,
+		Database: database, Sessions: repos.Sessions, Tasks: tasks, Branches: q.Branches, Projects: projects, Incarnations: reg,
 	})
 	key := workeridentity.WorkspaceKey(p.ID, "", jobID)
 	for i := range 50 {
@@ -213,7 +215,7 @@ func TestLiveReadsDoNotRenewRetentionAfter50Reads(t *testing.T) {
 }
 
 func TestRestoreSingleFlightNoOpAndCancellation(t *testing.T) {
-	database, repos, projects, q, p, primary, sess := newTestEnv(t)
+	database, repos, projects, q, tasks, p, primary, sess := newTestEnv(t)
 	testutil.FailErr(t, "write primary file", os.WriteFile(filepath.Join(primary, "a.go"), []byte("package primary\n"), 0o600))
 
 	reg := branchgen.New()
@@ -225,16 +227,16 @@ func TestRestoreSingleFlightNoOpAndCancellation(t *testing.T) {
 	b, _, err := mgr.CreateWorkerBranch(t.Context(), roots, p.Roots[0].ID, "job-sf")
 	testutil.FailErr(t, "create branch", err)
 	testutil.FailErr(t, "write worker edit", os.WriteFile(filepath.Join(b.Root, "a.go"), []byte("package worker\n"), 0o600))
-	handled, err := workspace.PublishBranchCheckpoint(t.Context(), b.Root)
+	publishedID, err := workspace.PublishBranchCheckpoint(t.Context(), db.DataDir(database), b.Root)
 	testutil.FailErr(t, "publish checkpoint", err)
-	if !handled {
+	if publishedID == "" {
 		t.Fatal("expected PublishBranchCheckpoint to handle materialized branch")
 	}
 
 	jobID, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
 		AgentType: "implementer",
 		ID:        "job-sf", Prompt: "a", Brief: "a", ProjectID: p.ID, ParentSessionID: sess.ID,
-		WorkspacePath: primary, WorkspaceRoot: b.Root,
+		WorkspacePath: primary, WorkerFolders: wire.WorkerFolders{WorkspaceRoot: b.Root},
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
 	testutil.FailErr(t, "enqueue", err)
@@ -246,11 +248,12 @@ func TestRestoreSingleFlightNoOpAndCancellation(t *testing.T) {
 	// EnsureWorkerBranch call (synchronized via join hook, no sleeps),
 	// both return restored=true with the same incarnation differing from before eviction.
 	beforeEvictTok := reg.Token(b.Root)
-	testutil.FailErr(t, "evict before concurrent restore", mgr.EvictWorkerBranch(t.Context(), b.Root))
+	testbaseline.StageCopyEviction(t, mgr, b.Root)
+	testutil.FailErr(t, "evict before concurrent restore", mgr.EvictWorkerBranch(t.Context(), b.Root, nil))
 
 	counter1 := &countingBranches{inner: q.Branches, gate: make(chan struct{}), entered: make(chan struct{})}
 	svc1 := workerworkspace.New(workerworkspace.Dependencies{
-		Database: database, Sessions: repos.Sessions, Workers: q, Branches: counter1, Projects: projects, Incarnations: reg,
+		Database: database, Sessions: repos.Sessions, Tasks: tasks, Branches: counter1, Projects: projects, Incarnations: reg,
 	})
 	joined1 := make(chan struct{}, 1)
 	svc1.SetRestoreJoinHookForTest(func() { joined1 <- struct{}{} })
@@ -305,25 +308,26 @@ func TestRestoreSingleFlightNoOpAndCancellation(t *testing.T) {
 	bCancel, _, err := mgr.CreateWorkerBranch(t.Context(), roots, p.Roots[0].ID, "job-sf-cancel")
 	testutil.FailErr(t, "create cancel branch", err)
 	testutil.FailErr(t, "write cancel edit", os.WriteFile(filepath.Join(bCancel.Root, "a.go"), []byte("package cancel\n"), 0o600))
-	handled, err = workspace.PublishBranchCheckpoint(t.Context(), bCancel.Root)
+	publishedID, err = workspace.PublishBranchCheckpoint(t.Context(), db.DataDir(database), bCancel.Root)
 	testutil.FailErr(t, "publish cancel checkpoint", err)
-	if !handled {
+	if publishedID == "" {
 		t.Fatal("expected PublishBranchCheckpoint to handle cancel branch")
 	}
 	cancelJobID, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
 		AgentType: "implementer",
 		ID:        "job-sf-cancel", Prompt: "c", Brief: "c", ProjectID: p.ID, ParentSessionID: sess.ID,
-		WorkspacePath: primary, WorkspaceRoot: bCancel.Root,
+		WorkspacePath: primary, WorkerFolders: wire.WorkerFolders{WorkspaceRoot: bCancel.Root},
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
 	testutil.FailErr(t, "enqueue cancel job", err)
 	workertest.BindBranch(t, database, cancelJobID, bCancel.Root)
 	cancelKey := workeridentity.WorkspaceKey(p.ID, "", cancelJobID)
-	testutil.FailErr(t, "evict before cancel test", mgr.EvictWorkerBranch(t.Context(), bCancel.Root))
+	testbaseline.StageCopyEviction(t, mgr, bCancel.Root)
+	testutil.FailErr(t, "evict before cancel test", mgr.EvictWorkerBranch(t.Context(), bCancel.Root, nil))
 
 	counter2 := &countingBranches{inner: q.Branches, gate: make(chan struct{}), entered: make(chan struct{})}
 	svc2 := workerworkspace.New(workerworkspace.Dependencies{
-		Database: database, Sessions: repos.Sessions, Workers: q, Branches: counter2, Projects: projects, Incarnations: reg,
+		Database: database, Sessions: repos.Sessions, Tasks: tasks, Branches: counter2, Projects: projects, Incarnations: reg,
 	})
 	joined2 := make(chan struct{}, 1)
 	svc2.SetRestoreJoinHookForTest(func() { joined2 <- struct{}{} })
@@ -371,12 +375,12 @@ func TestRestoreSingleFlightNoOpAndCancellation(t *testing.T) {
 	if got := counter2.calls.Load(); got != 1 {
 		t.Fatalf("cancel+waiter restore called EnsureWorkerBranch %d times, want 1", got)
 	}
-	// Eviction succeeds immediately, proving zero leaked leases.
-	testutil.FailErr(t, "evict after waiter release", workspace.EvictJobTree(t.Context(), "", bCancel.Root))
+	// Neither caller still holds a lease.
+	testutil.FailErr(t, "exclusive use after waiter release", workspace.WithExclusiveBranch(db.DataDir(database), bCancel.Root, func() error { return nil }))
 }
 
 func TestAllIncarnationCommitPoints(t *testing.T) {
-	database, repos, projects, q, p, primary, sess := newTestEnv(t)
+	database, repos, projects, q, tasks, p, primary, sess := newTestEnv(t)
 	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(primary, "a.go"), []byte("package a\n"), 0o600))
 
 	reg := branchgen.New()
@@ -395,9 +399,9 @@ func TestAllIncarnationCommitPoints(t *testing.T) {
 
 	// Publish a checkpoint so we can test stacked create, recovered rebuild, and Restore.
 	testutil.FailErr(t, "write worker edit", os.WriteFile(filepath.Join(b.Root, "a.go"), []byte("package worker\n"), 0o600))
-	handled, err := workspace.PublishBranchCheckpoint(t.Context(), b.Root)
+	publishedID, err := workspace.PublishBranchCheckpoint(t.Context(), db.DataDir(database), b.Root)
 	testutil.FailErr(t, "publish checkpoint", err)
-	if !handled {
+	if publishedID == "" {
 		t.Fatal("expected PublishBranchCheckpoint to handle materialized branch")
 	}
 	_, cpID, hasCP := workspace.BranchCheckpoint(b.Root)
@@ -414,69 +418,75 @@ func TestAllIncarnationCommitPoints(t *testing.T) {
 	}
 
 	// 3. Evict advances incarnation.
-	testutil.FailErr(t, "evict", mgr.EvictWorkerBranch(t.Context(), b.Root))
+	testbaseline.StageCopyEviction(t, mgr, b.Root)
+	testutil.FailErr(t, "evict", mgr.EvictWorkerBranch(t.Context(), b.Root, nil))
 	tokEvict := reg.Token(b.Root)
 	if tokEvict == tokCreate {
 		t.Fatalf("evict did not advance incarnation: %q", tokEvict)
 	}
 
-	// 4. Failed rebuild does NOT advance incarnation.
+	rebuilt, err := mgr.RebuildRecoveredBranch(t.Context(), b.Root)
+	testutil.FailErr(t, "recovered rebuild", err)
+	if !rebuilt {
+		t.Fatal("expected RebuildRecoveredBranch to rebuild from checkpoint")
+	}
+	tokRecovered := reg.Token(b.Root)
+	if tokRecovered == tokEvict {
+		t.Fatalf("recovered rebuild did not advance incarnation: %q", tokRecovered)
+	}
+
+	testbaseline.StageCopyEviction(t, mgr, b.Root)
+	testutil.FailErr(t, "evict before direct rebuild", mgr.EvictWorkerBranch(t.Context(), b.Root, nil))
+	tokEvict2 := reg.Token(b.Root)
+	if tokEvict2 == tokRecovered {
+		t.Fatalf("second evict did not advance incarnation: %q", tokEvict2)
+	}
+
+	// A failed restore must leave the eviction token intact.
 	_, err = mgr.RebuildWorkerWorkspace(t.Context(), b.Root, func(context.Context, workspace.SandboxLayout, string) error {
 		return errors.New("boom")
 	})
 	if err == nil {
 		t.Fatal("expected rebuild error")
 	}
-	if tokAfterFail := reg.Token(b.Root); tokAfterFail != tokEvict {
-		t.Fatalf("failed rebuild advanced incarnation: %q != %q", tokAfterFail, tokEvict)
+	if tokAfterFail := reg.Token(b.Root); tokAfterFail != tokEvict2 {
+		t.Fatalf("failed rebuild advanced incarnation: %q != %q", tokAfterFail, tokEvict2)
 	}
 
-	// 5. Direct rebuild at the same path advances incarnation.
 	_, err = mgr.RebuildWorkerWorkspace(t.Context(), b.Root, func(_ context.Context, _ workspace.SandboxLayout, root string) error {
 		return os.WriteFile(filepath.Join(root, "a.go"), []byte("rebuilt\n"), 0o600)
 	})
 	testutil.FailErr(t, "rebuild", err)
 	tokRebuild := reg.Token(b.Root)
-	if tokRebuild == tokEvict {
+	if tokRebuild == tokEvict2 {
 		t.Fatalf("successful rebuild did not advance incarnation: %q", tokRebuild)
 	}
 
-	// 6. Recovered rebuild from checkpoint advances incarnation.
-	testutil.FailErr(t, "evict before recovered rebuild", mgr.EvictWorkerBranch(t.Context(), b.Root))
-	tokEvict2 := reg.Token(b.Root)
-	if tokEvict2 == tokRebuild {
-		t.Fatalf("second evict did not advance incarnation: %q", tokEvict2)
-	}
-	rebuilt, err := mgr.RebuildRecoveredBranch(t.Context(), b.Root, "job-inc")
-	testutil.FailErr(t, "recovered rebuild", err)
-	if !rebuilt {
-		t.Fatal("expected RebuildRecoveredBranch to rebuild from checkpoint")
-	}
-	tokRecovered := reg.Token(b.Root)
-	if tokRecovered == tokEvict2 {
-		t.Fatalf("recovered rebuild did not advance incarnation: %q", tokRecovered)
+	if err := mgr.EvictWorkerBranch(t.Context(), b.Root, nil); !errors.Is(err, workspace.ErrBranchRetained) || reg.Token(b.Root) != tokRebuild {
+		t.Fatalf("evict unaccounted edit: %v, token %q", err, reg.Token(b.Root))
 	}
 
-	// 7. Restore that produces a tree advances incarnation; no-op Restore does not.
+	// Restore that produces a tree advances incarnation; no-op Restore does not.
 	bRestore, _, err := mgr.CreateWorkerBranch(t.Context(), roots, p.Roots[0].ID, "job-restore")
 	testutil.FailErr(t, "create restore branch", err)
 	testutil.FailErr(t, "write restore edit", os.WriteFile(filepath.Join(bRestore.Root, "a.go"), []byte("package restored\n"), 0o600))
-	_, err = workspace.PublishBranchCheckpoint(t.Context(), bRestore.Root)
+	_, err = workspace.PublishBranchCheckpoint(t.Context(), db.DataDir(database), bRestore.Root)
 	testutil.FailErr(t, "publish restore checkpoint", err)
 
 	jobID, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
 		AgentType: "implementer",
 		ID:        "job-restore", Prompt: "r", Brief: "r", ProjectID: p.ID, ParentSessionID: sess.ID,
-		WorkspacePath: primary, WorkspaceRoot: bRestore.Root,
+		WorkspacePath: primary, WorkerFolders: wire.WorkerFolders{WorkspaceRoot: bRestore.Root},
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
 	testutil.FailErr(t, "enqueue restore job", err)
 	workertest.BindBranch(t, database, jobID, bRestore.Root)
 
-	testutil.FailErr(t, "evict before restore", mgr.EvictWorkerBranch(t.Context(), bRestore.Root))
+	testbaseline.StageCopyEviction(t, mgr, bRestore.Root)
+	testutil.FailErr(t, "evict before restore", mgr.EvictWorkerBranch(t.Context(), bRestore.Root, nil))
 	tokEvict3 := reg.Token(bRestore.Root)
 	svc := workerworkspace.New(workerworkspace.Dependencies{
-		Database: database, Sessions: repos.Sessions, Workers: q, Branches: q.Branches, Projects: projects, Incarnations: reg,
+		Database: database, Sessions: repos.Sessions, Tasks: tasks, Branches: q.Branches, Projects: projects, Incarnations: reg,
 	})
 	key := workeridentity.WorkspaceKey(p.ID, "", jobID)
 	restored, err := svc.Resolve(t.Context(), people.Person{ID: sess.OwnerPersonID}, p.ID, sess.ID, key, "", workerworkspace.IntentRestore)
@@ -500,7 +510,7 @@ func TestAllIncarnationCommitPoints(t *testing.T) {
 	}
 	noopRestore.Release()
 
-	// 8. Lane switch through workerlane advances incarnation.
+	// Lane switch through workerlane advances incarnation.
 	records := workerrecords.New(database)
 	actor := workerrecords.Actor{SessionID: sess.ID, Role: workerrecords.RoleCoordinator, PrincipalID: sess.ID}
 	wRec, err := records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "cw-1"}, workerrecords.WorkerSpec{
@@ -572,23 +582,23 @@ func (f failingFamilyStore) GetLatestWorkerWorkspacePreparation(ctx context.Cont
 }
 
 type countingQueue struct {
-	worker.WorkerQueue
+	worker.WorkerTasks
 	listCalls atomic.Int64
 	getCalls  atomic.Int64
 }
 
 func (c *countingQueue) List(ctx context.Context, projectID string, statuses ...wire.WorkerStatus) ([]wire.WorkerTask, error) {
 	c.listCalls.Add(1)
-	return c.WorkerQueue.List(ctx, projectID, statuses...)
+	return c.WorkerTasks.List(ctx, projectID, statuses...)
 }
 
 func (c *countingQueue) Get(id string) (*wire.WorkerTask, bool) {
 	c.getCalls.Add(1)
-	return c.WorkerQueue.Get(id)
+	return c.WorkerTasks.Get(id)
 }
 
 func TestMembershipFailsClosedOnPerson(t *testing.T) {
-	database, repos, projects, q, p, primary, sess := newTestEnv(t)
+	database, repos, projects, q, tasks, p, primary, sess := newTestEnv(t)
 	branch := workertest.NewBranch(t, database)
 	writeBranchMeta(t, branch, p, true)
 	jobID, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
@@ -602,7 +612,7 @@ func TestMembershipFailsClosedOnPerson(t *testing.T) {
 	key := workeridentity.WorkspaceKey(p.ID, "", jobID)
 
 	svc := workerworkspace.New(workerworkspace.Dependencies{
-		Database: database, Sessions: repos.Sessions, Workers: q, Branches: q.Branches, Projects: projects, Incarnations: branchgen.New(),
+		Database: database, Sessions: repos.Sessions, Tasks: tasks, Branches: q.Branches, Projects: projects, Incarnations: branchgen.New(),
 	})
 
 	// 1. A second person gets no descriptors and FaultNotFound on Resolve.
@@ -642,7 +652,7 @@ func TestMembershipFailsClosedOnPerson(t *testing.T) {
 		},
 	}
 	unownedSvc := workerworkspace.New(workerworkspace.Dependencies{
-		Database: database, Sessions: unownedSessions, Workers: q, Branches: q.Branches, Projects: projects, Incarnations: branchgen.New(),
+		Database: database, Sessions: unownedSessions, Tasks: tasks, Branches: q.Branches, Projects: projects, Incarnations: branchgen.New(),
 	})
 	for _, caller := range []people.Person{{ID: sess.OwnerPersonID}, {}} {
 		descs, err = unownedSvc.Descriptors(t.Context(), caller, p.ID, sess.ID)
@@ -658,7 +668,7 @@ func TestMembershipFailsClosedOnPerson(t *testing.T) {
 }
 
 func TestStoreFailuresReturnUnavailableNotNotFound(t *testing.T) {
-	database, repos, projects, q, p, primary, sess := newTestEnv(t)
+	database, repos, projects, q, tasks, p, primary, sess := newTestEnv(t)
 	records := workerrecords.New(database)
 	actor := workerrecords.Actor{SessionID: sess.ID, Role: workerrecords.RoleCoordinator, PrincipalID: sess.ID}
 	wRec, err := records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "cw-store-err"}, workerrecords.WorkerSpec{
@@ -699,7 +709,7 @@ func TestStoreFailuresReturnUnavailableNotNotFound(t *testing.T) {
 		svc := workerworkspace.New(workerworkspace.Dependencies{
 			Database:     database,
 			Sessions:     stubSessionReader{get: func(context.Context, string) (*wire.Session, error) { return nil, dbErr }},
-			Workers:      q,
+			Tasks:        tasks,
 			Branches:     q.Branches,
 			Projects:     projects,
 			Incarnations: branchgen.New(),
@@ -711,7 +721,7 @@ func TestStoreFailuresReturnUnavailableNotNotFound(t *testing.T) {
 		svc := workerworkspace.New(workerworkspace.Dependencies{
 			Database:     database,
 			Sessions:     stubSessionReader{get: func(context.Context, string) (*wire.Session, error) { return nil, store.ErrSessionNotFound }},
-			Workers:      q,
+			Tasks:        tasks,
 			Branches:     q.Branches,
 			Projects:     projects,
 			Incarnations: branchgen.New(),
@@ -726,7 +736,7 @@ func TestStoreFailuresReturnUnavailableNotNotFound(t *testing.T) {
 		svc := workerworkspace.New(workerworkspace.Dependencies{
 			FamilyStore:  failingFamilyStore{inner: realStore, failTree: dbErr},
 			Sessions:     repos.Sessions,
-			Workers:      q,
+			Tasks:        tasks,
 			Branches:     q.Branches,
 			Projects:     projects,
 			Incarnations: branchgen.New(),
@@ -738,7 +748,7 @@ func TestStoreFailuresReturnUnavailableNotNotFound(t *testing.T) {
 		svc := workerworkspace.New(workerworkspace.Dependencies{
 			FamilyStore:  failingFamilyStore{inner: realStore, failJobs: dbErr},
 			Sessions:     repos.Sessions,
-			Workers:      q,
+			Tasks:        tasks,
 			Branches:     q.Branches,
 			Projects:     projects,
 			Incarnations: branchgen.New(),
@@ -750,7 +760,7 @@ func TestStoreFailuresReturnUnavailableNotNotFound(t *testing.T) {
 		svc := workerworkspace.New(workerworkspace.Dependencies{
 			FamilyStore:  failingFamilyStore{inner: realStore, failPrep: dbErr},
 			Sessions:     repos.Sessions,
-			Workers:      q,
+			Tasks:        tasks,
 			Branches:     q.Branches,
 			Projects:     projects,
 			Incarnations: branchgen.New(),
@@ -760,7 +770,7 @@ func TestStoreFailuresReturnUnavailableNotNotFound(t *testing.T) {
 }
 
 func TestFamilyReadScansOnlyFamilyJobsV2(t *testing.T) {
-	database, repos, projects, q, p, primary, sess := newTestEnv(t)
+	database, repos, projects, q, tasks, p, primary, sess := newTestEnv(t)
 	otherSess, err := repos.Sessions.Create(t.Context(), wire.CreateSessionRequest{ProjectID: p.ID, Posture: wire.SessionPostureBuild}, p.ID)
 	testutil.FailErr(t, "create other session", err)
 
@@ -791,9 +801,9 @@ func TestFamilyReadScansOnlyFamilyJobsV2(t *testing.T) {
 		testutil.FailErr(t, "enqueue background project job", err)
 	}
 
-	cq := &countingQueue{WorkerQueue: q}
+	cq := &countingQueue{WorkerTasks: tasks}
 	svc := workerworkspace.New(workerworkspace.Dependencies{
-		Database: database, Sessions: repos.Sessions, Workers: cq, Branches: q.Branches, Projects: projects, Incarnations: branchgen.New(),
+		Database: database, Sessions: repos.Sessions, Tasks: cq, Branches: q.Branches, Projects: projects, Incarnations: branchgen.New(),
 	})
 	owner := people.Person{ID: sess.OwnerPersonID}
 	key := workeridentity.WorkspaceKey(p.ID, "", targetJobID)
@@ -828,7 +838,7 @@ func (r *testBackgroundRunner) Go(_ context.Context, fn func(ctx context.Context
 }
 
 func TestRestoreCloseCancelsFlightAndLeavesNoLease(t *testing.T) {
-	database, repos, projects, q, p, primary, sess := newTestEnv(t)
+	database, repos, projects, q, tasks, p, primary, sess := newTestEnv(t)
 	testutil.FailErr(t, "write primary file", os.WriteFile(filepath.Join(primary, "a.go"), []byte("package primary\n"), 0o600))
 
 	reg := branchgen.New()
@@ -840,23 +850,24 @@ func TestRestoreCloseCancelsFlightAndLeavesNoLease(t *testing.T) {
 	b, _, err := mgr.CreateWorkerBranch(t.Context(), roots, p.Roots[0].ID, "job-close")
 	testutil.FailErr(t, "create branch", err)
 	testutil.FailErr(t, "write edit", os.WriteFile(filepath.Join(b.Root, "a.go"), []byte("package close\n"), 0o600))
-	handled, err := workspace.PublishBranchCheckpoint(t.Context(), b.Root)
+	publishedID, err := workspace.PublishBranchCheckpoint(t.Context(), db.DataDir(database), b.Root)
 	testutil.FailErr(t, "publish checkpoint", err)
-	if !handled {
+	if publishedID == "" {
 		t.Fatal("expected PublishBranchCheckpoint to handle materialized branch")
 	}
 
 	jobID, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
 		AgentType: "implementer",
 		ID:        "job-close", Prompt: "c", Brief: "c", ProjectID: p.ID, ParentSessionID: sess.ID,
-		WorkspacePath: primary, WorkspaceRoot: b.Root,
+		WorkspacePath: primary, WorkerFolders: wire.WorkerFolders{WorkspaceRoot: b.Root},
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
 	testutil.FailErr(t, "enqueue", err)
 	workertest.BindBranch(t, database, jobID, b.Root)
 	key := workeridentity.WorkspaceKey(p.ID, "", jobID)
 	owner := people.Person{ID: sess.OwnerPersonID}
-	testutil.FailErr(t, "evict branch", mgr.EvictWorkerBranch(t.Context(), b.Root))
+	testbaseline.StageCopyEviction(t, mgr, b.Root)
+	testutil.FailErr(t, "evict branch", mgr.EvictWorkerBranch(t.Context(), b.Root, nil))
 
 	// 1. Closing the service while a gated Restore flight is blocked cancels
 	// the flight, returns context.Canceled to all waiters, waits for exit,
@@ -866,7 +877,7 @@ func TestRestoreCloseCancelsFlightAndLeavesNoLease(t *testing.T) {
 	bg := &testBackgroundRunner{ctx: bgCtx}
 	counter := &countingBranches{inner: q.Branches, gate: make(chan struct{}), entered: make(chan struct{})}
 	svc := workerworkspace.New(workerworkspace.Dependencies{
-		Database: database, Sessions: repos.Sessions, Workers: q, Branches: counter,
+		Database: database, Sessions: repos.Sessions, Tasks: tasks, Branches: counter,
 		Projects: projects, Incarnations: reg, Background: bg,
 	})
 	joined := make(chan struct{}, 1)
@@ -916,7 +927,68 @@ func TestRestoreCloseCancelsFlightAndLeavesNoLease(t *testing.T) {
 	if got := counter.calls.Load(); got != 1 {
 		t.Fatalf("EnsureWorkerBranch calls = %d, want 1", got)
 	}
-	testutil.FailErr(t, "evict after Close proves zero leaked leases", workspace.EvictJobTree(t.Context(), "", b.Root))
+	testutil.FailErr(t, "exclusive use after Close proves zero leaked leases", workspace.WithExclusiveBranch(db.DataDir(database), b.Root, func() error { return nil }))
+}
+
+func TestDescriptorAndResolveForJobRequireOwnFolderKind(t *testing.T) {
+	database, repos, projects, q, tasks, p, primary, sess := newTestEnv(t)
+	mgr := workspace.NewManager(filepath.Join(db.DataDir(database), "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+	q.Branches.SetWorkerWorkspaceManager(mgr)
+	roots := []projectroot.RootRef{{ID: p.Roots[0].ID, Label: p.Roots[0].Label, Path: primary, IsPrimary: true}}
+	b, _, err := mgr.CreateWorkerBranch(t.Context(), roots, p.Roots[0].ID, "job-write-round")
+	testutil.FailErr(t, "create branch", err)
+
+	// Round 1 wrote in its own folder; Round 2 of the same worker reads the project.
+	writeJobID, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
+		AgentType: "implementer", ID: "job-write-round", Prompt: "w", Brief: "w", ProjectID: p.ID, ParentSessionID: sess.ID,
+		WorkspacePath: primary, WorkerFolders: wire.WorkerFolders{WorkspaceRoot: b.Root},
+		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
+	})
+	testutil.FailErr(t, "enqueue write", err)
+	workertest.BindBranch(t, database, writeJobID, b.Root)
+
+	readJobID, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
+		AgentType: "explorer", ID: "job-project-round", Prompt: "r", Brief: "r", ProjectID: p.ID, ParentSessionID: sess.ID,
+		WorkspacePath: primary,
+		Scope:         &wire.TaskScope{Mode: wire.TaskScopeModeRead, Paths: []string{"."}},
+	})
+	testutil.FailErr(t, "enqueue read", err)
+
+	// Bind both jobs under the same worker record so they share a WorkspaceKey.
+	records := workerrecords.New(database)
+	coord := workerrecords.Actor{SessionID: sess.ID, Role: workerrecords.RoleCoordinator, PrincipalID: sess.ID}
+	child := "child-shared-rec"
+	now := timelayout.Format(time.Now().UTC())
+	_, err = database.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
+		VALUES (?, ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', ?, 'implementer', ?, ?, ?, ?, NULL)`, child, p.ID, sess.ID, now, now, now, sess.ID)
+	testutil.FailErr(t, "insert child", err)
+	w, err := records.CreateWorker(t.Context(), coord, workerrecords.Op{ID: "w-shared"}, workerrecords.WorkerSpec{
+		Name: "shared-rec", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, Charter: wire.WorkerTaskCharter{Goal: "g"}, ChildSessionID: child,
+	})
+	testutil.FailErr(t, "create worker", err)
+	_, err = records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "r1"}, w.WorkerID, workerrecords.RoundSpec{JobID: writeJobID, ExecutionTarget: "local"})
+	testutil.FailErr(t, "admit r1", err)
+	_, err = db.New(database).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(now), JobID: writeJobID})
+	testutil.FailErr(t, "settle r1", err)
+	_, err = records.StartRound(t.Context(), coord, workerrecords.Op{ID: "r2"}, w.WorkerID, workerrecords.RoundStart{JobID: readJobID, ExecutionTarget: "local", Instruction: "read"})
+	testutil.FailErr(t, "start r2", err)
+
+	svc := workerworkspace.New(workerworkspace.Dependencies{
+		Database: database, Sessions: repos.Sessions, Tasks: tasks, Branches: q.Branches, Projects: projects,
+	})
+	person := people.Person{ID: sess.OwnerPersonID}
+
+	var fault *workerworkspace.Fault
+	if _, err := svc.DescriptorForJob(t.Context(), person, p.ID, sess.ID, readJobID); !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultNotFound {
+		t.Fatalf("DescriptorForJob(project round) err = %v, want FaultNotFound", err)
+	}
+	fault = nil
+	if res, _, err := svc.ResolveForJob(t.Context(), person, p.ID, sess.ID, readJobID); !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultNotFound {
+		if res != nil {
+			res.Release()
+		}
+		t.Fatalf("ResolveForJob(project round) err = %v, want FaultNotFound", err)
+	}
 }
 
 func TestDescriptorLabelNamesTheWorkspaceForPeople(t *testing.T) {

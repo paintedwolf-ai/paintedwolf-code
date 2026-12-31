@@ -383,6 +383,10 @@ func sourceTreeCursorScope(p *project.Project, rootID, dir string) string {
 	return strings.TrimSpace(p.ID) + "\x00" + signature.String() + "\x00" + strings.TrimSpace(rootID) + "\x00" + dir
 }
 
+func (s *Workspace) writeSourceMutationDiverged(w http.ResponseWriter) {
+	s.responses.Fail(w, wire.ApiErrorCodeSourceMutationDiverged, "source changed while the operation was being recovered")
+}
+
 func (s *Workspace) WriteProjectSourceError(w http.ResponseWriter, r *http.Request, err error) {
 	if s.writeSourceAddressError(w, err) || httpio.WriteSourceEncodingError(s.responses, w, err) {
 		return
@@ -399,7 +403,7 @@ func (s *Workspace) WriteProjectSourceError(w http.ResponseWriter, r *http.Reque
 	case errors.Is(err, projectsource.ErrSourceMutationConflict):
 		s.responses.Fail(w, wire.ApiErrorCodeIdempotencyConflict, "operation_id was already used for different source input")
 	case errors.Is(err, projectsource.ErrSourceMutationDiverged):
-		s.responses.Fail(w, wire.ApiErrorCodeSourceMutationDiverged, "source changed while the operation was being recovered")
+		s.writeSourceMutationDiverged(w)
 	case errors.Is(err, projectsource.ErrSourceHistoryChanged):
 		s.responses.Fail(w, wire.ApiErrorCodeSourceHistoryChanged, "file history changed; review the current files before trying again")
 	case errors.Is(err, projectsource.ErrSourceTrashUnavailable):

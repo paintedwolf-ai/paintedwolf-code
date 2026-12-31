@@ -67,15 +67,6 @@ func (o *OrchestratorImpl) runFanOut(ctx context.Context, req RunRequest, wf *wo
 	if err != nil {
 		return nil, err
 	}
-	if err := o.bindRunBatch(ctx, state, batchID); err != nil {
-		return nil, err
-	}
-
-	bindings, err := o.bindUnitWorkspacesIfIsolated(ctx, req.Topology, projectDir, batchID, unitIDs)
-	if err != nil {
-		return nil, err
-	}
-	defer o.destroyBindings(ctx, bindings)
 
 	if err := o.dispatchFanOutUnitsParallel(ctx, batchID, fanSpec, unitIDs, state.workflowRunID); err != nil {
 		return nil, err
@@ -103,7 +94,7 @@ func (o *OrchestratorImpl) runFanOut(ctx context.Context, req RunRequest, wf *wo
 	if err != nil {
 		return nil, err
 	}
-	if err := o.markTopologyPatternComplete(ctx, state, TopologyBindStageFanOut, finalOutput, req.Topology.Criterion); err != nil {
+	if err := o.markTopologyPatternComplete(ctx, state, TopologyBindStageFanOut, finalOutput, settledWorkerIDs(settled), req.Topology.Criterion); err != nil {
 		return nil, err
 	}
 	return &RunResult{
@@ -123,15 +114,10 @@ func (o *OrchestratorImpl) setupFanOutBatch(
 ) (string, []string, error) {
 	wfID, wfVer, wfRunID := workflowFieldsFromState(wf)
 	keys := make([]string, len(fanSpec.Subtasks))
+	byKey := make(map[string]int, len(fanSpec.Subtasks))
 	for i := range keys {
 		keys[i] = fanOutSubtaskKey(i)
-	}
-	restored, err := o.restoreWorkflowBatch(ctx, wfRunID, keys, state)
-	if err != nil {
-		return "", nil, err
-	}
-	if restored != nil {
-		return restored.ID, restored.UnitIDs, nil
+		byKey[keys[i]] = i
 	}
 	projectID, err := pipelineProjectID(req)
 	if err != nil {
@@ -141,6 +127,7 @@ func (o *OrchestratorImpl) setupFanOutBatch(
 		SessionID:       sessionID,
 		ProjectID:       projectID,
 		WorkspacePath:   projectDir,
+		WorkspaceMode:   req.Topology.WorkspaceMode,
 		Task:            task,
 		Pattern:         TopologyFanOut,
 		Status:          TopologyBatchActive,
@@ -149,20 +136,10 @@ func (o *OrchestratorImpl) setupFanOutBatch(
 		WorkflowRunID:   wfRunID,
 	}
 	phase := boundPhaseForStage(state, TopologyBindStageFanOut)
-	units := make([]TopologyUnit, len(fanSpec.Subtasks))
-	for i := range fanSpec.Subtasks {
-		units[i] = buildFanOutUnit(profileID, fanSpec.Subtasks[i], task, phase, i)
-	}
-	created, createdUnits, err := o.workers.CreateBatch(ctx, batch, units)
-	if err != nil {
-		return "", nil, err
-	}
-	unitIDs := make([]string, len(createdUnits))
-	for i := range createdUnits {
-		unitIDs[i] = createdUnits[i].ID
-		state.stageUnits[fanOutSubtaskKey(i)] = createdUnits[i].ID
-	}
-	return created.ID, unitIDs, nil
+	return o.ensureWorkflowBatch(ctx, "", batch, keys, func(key string) TopologyUnit {
+		i := byKey[key]
+		return buildFanOutUnit(profileID, fanSpec.Subtasks[i], task, phase, i)
+	}, state)
 }
 
 func buildFanOutUnit(profileID, subtask, task, phase string, index int) TopologyUnit {
@@ -205,7 +182,7 @@ func (o *OrchestratorImpl) dispatchFanOutUnitsParallel(
 			}()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			if err := o.dispatchFanOutUnit(ctx, batchID, unitID, workflowRunID); err != nil {
+			if err := o.dispatchPendingUnit(ctx, batchID, unitID, workflowRunID); err != nil {
 				errCh <- err
 			}
 		}(unitID)
@@ -218,22 +195,4 @@ func (o *OrchestratorImpl) dispatchFanOutUnitsParallel(
 		}
 	}
 	return nil
-}
-
-func (o *OrchestratorImpl) dispatchFanOutUnit(
-	ctx context.Context,
-	batchID, unitID, workflowRunID string,
-) error {
-	unit, err := o.workers.GetUnit(ctx, batchID, unitID)
-	if err != nil {
-		return err
-	}
-	if unit.Status != api.LegStatusPending {
-		return nil
-	}
-	if err := o.assertWorkflowRunnable(ctx, workflowRunID); err != nil {
-		return err
-	}
-	_, err = o.workers.DispatchUnit(ctx, batchID, unitID)
-	return err
 }

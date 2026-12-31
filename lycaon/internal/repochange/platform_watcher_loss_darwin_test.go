@@ -4,6 +4,7 @@ package repochange
 
 import (
 	"context"
+	"slices"
 	"sync/atomic"
 	"testing"
 
@@ -23,10 +24,13 @@ func TestFSEventsLossQueuesOneRepair(t *testing.T) {
 	for name, flag := range map[string]fsevents.EventFlags{
 		"must-scan": fsevents.MustScanSubDirs, "kernel-dropped": fsevents.KernelDropped,
 		"user-dropped": fsevents.UserDropped, "wrapped": fsevents.EventIDsWrapped, "root-changed": fsevents.RootChanged,
+		"mount": fsevents.Mount, "unmount": fsevents.Unmount,
 	} {
 		t.Run(name, func(t *testing.T) {
-			for _, path := range []string{"/private/elsewhere", "/workspace", "/workspace/file"} {
+			unchanged, opening := unchangedSinceOpening(t)
+			for _, path := range []string{"/private/elsewhere", "/workspace", "/workspace/file", unchanged} {
 				w := newBatchWatcher()
+				w.opening = opening
 				w.enqueueBatch([]fsevents.Event{{Path: path, Flags: flag | fsevents.ItemModified}})
 				requireSingleRepair(t, w)
 			}
@@ -78,15 +82,12 @@ func TestFSEventsMixedLossReachesWorktreeOnce(t *testing.T) {
 	root := canonicalDir(t.TempDir())
 	var seen atomic.Int64
 	t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
-		if ev.ProjectDir == root && ev.Kind == WorktreeChanged && ev.Source == SourceWatcher && ev.ProducerCause == CauseWatcherResync && StructuralPaths(ev).Full {
+		if ev.ProjectDir == root && ev.Kind == WorktreeChanged && slices.Contains(ev.Sources(), SourceWatcher) && ev.ProducerCause == CauseWatcherResync && StructuralPaths(ev).Full {
 			seen.Add(1)
 		}
 	}))
 	downstream := &worktreeWatcher{root: root, watcher: w, refs: refObserver{root: root, physicalRoot: root}}
 	downstream.drainPending(t.Context())
-	if downstream.lossEpoch != 1 {
-		t.Fatalf("expected one credential loss, got %d", downstream.lossEpoch)
-	}
 	if seen.Load() != 1 {
 		t.Fatalf("expected one full watcher invalidation, got %d", seen.Load())
 	}

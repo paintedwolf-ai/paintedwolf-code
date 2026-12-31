@@ -32,6 +32,6 @@ Further witnesses, each against a disposable `ENGINE_ROOT` and receipt directory
 - `native-qual/verify-py09-macos-tauri-reopen.py` does the same through the compiled desktop executable (`--tauri-bin`) in a graphical macOS session on Apple Silicon; port 1420 must be free.
 - `bench/run-matrix.sh` compares the original and bytecode images against one native engine on an idle macOS arm64 or Linux amd64 host.
 - `paired/test_paired_controls.py` runs the paired runner's synthetic negative controls, independently of native timings.
-- `py10/verify-py10-staged.sh` stages the current bundle, runs package workloads, renders the resulting PDF, and checks both stale-pair directions against an older image and engine.
+- `py10/verify-py10-staged.sh` stages the current bundle, runs package workloads, renders the resulting PDF, and checks that an image with a host extension binary is refused.
 
 For changed-coverage runs offline, set `PW_CHANGE_BASE` and a disposable `PW_PORTABLE_PYTHON_COVERAGE_ROOT`, run `python3 scripts/coverage_changes.py go --provision` once with network access, then `./task coverage:changes`.

@@ -325,7 +325,14 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 				return result, fmt.Errorf("reviewed staging changed: %w", err)
 			}
 		}
-		if err := renameWindowsHandle(windows.Handle(tmp.Fd()), parent.handle, parent.name); err != nil {
+		if req.NoReplace {
+			if err := renameWindowsEntry(windows.Handle(tmp.Fd()), parent.handle, parent.name, false); err != nil {
+				if errors.Is(err, windows.ERROR_ALREADY_EXISTS) || errors.Is(err, windows.ERROR_FILE_EXISTS) || errors.Is(err, os.ErrExist) {
+					return result, ErrDestinationExists
+				}
+				return result, fmt.Errorf("commit exclusive create: %w", err)
+			}
+		} else if err := renameWindowsHandle(windows.Handle(tmp.Fd()), parent.handle, parent.name); err != nil {
 			return result, fmt.Errorf("commit replacement: %w", err)
 		}
 		committed = true
@@ -447,11 +454,15 @@ func Remove(req RemoveRequest) error {
 		return err
 	}
 	defer parent.close()
-	if req.LinkSHA256 != "" {
-		if req.BeforeCommit != nil {
-			return fmt.Errorf("conditional link removal requires LinkSHA256")
-		}
+	if err := req.validate(); err != nil {
+		return err
+	}
+	if req.Kind == RemoveLink {
 		return removeWindowsLinkConditionally(parent, req.LinkSHA256)
+	}
+	options := uint32(windows.FILE_NON_DIRECTORY_FILE)
+	if req.Kind == RemoveFolder {
+		options = windows.FILE_DIRECTORY_FILE
 	}
 	share := uint32(windows.FILE_SHARE_READ)
 	access := uint32(windows.DELETE | windows.FILE_READ_ATTRIBUTES)
@@ -461,7 +472,7 @@ func Remove(req RemoveRequest) error {
 		access |= windows.FILE_GENERIC_READ
 	}
 	handle, err := ntOpenRelativeShared(parent.handle, parent.name,
-		access, windows.FILE_OPEN, 0, share)
+		access, windows.FILE_OPEN, options, share)
 	if err != nil {
 		return err
 	}
@@ -489,7 +500,13 @@ func Remove(req RemoveRequest) error {
 
 // Rename moves a target through held source and destination parent handles.
 func Rename(root, fromRel, toRel string) error {
-	return renameEntry(root, fromRel, toRel, true, "")
+	return renameEntry(root, fromRel, toRel, true, true, "")
+}
+
+// RenameNoReplace moves fromRel to toRel under root without replacing an
+// existing entry at toRel and without per-entry directory flush.
+func RenameNoReplace(root, fromRel, toRel string) error {
+	return renameEntry(root, fromRel, toRel, false, false, "")
 }
 
 // RenameGuarded refuses replacement and checks the source through its held parent.
@@ -497,7 +514,7 @@ func RenameGuarded(root, fromRel, toRel, expected string) error {
 	if expected == "" {
 		return ErrPostcondition
 	}
-	return renameEntry(root, fromRel, toRel, false, expected)
+	return renameEntry(root, fromRel, toRel, false, true, expected)
 }
 
 // RelocateGuarded moves an identified entry between held roots without replacing a destination.
@@ -505,7 +522,7 @@ func RelocateGuarded(from, to Location, expected string) error {
 	if expected == "" {
 		return ErrPostcondition
 	}
-	return relocateEntry(from, to, false, expected)
+	return relocateEntry(from, to, false, true, expected)
 }
 
 // ReplaceByRelocateGuarded moves an identified entry over a destination.
@@ -513,14 +530,14 @@ func ReplaceByRelocateGuarded(from, to Location, expected string) error {
 	if expected == "" {
 		return ErrPostcondition
 	}
-	return relocateEntry(from, to, true, expected)
+	return relocateEntry(from, to, true, true, expected)
 }
 
-func renameEntry(root, fromRel, toRel string, replace bool, expected string) error {
-	return relocateEntry(Location{Root: root, Rel: fromRel}, Location{Root: root, Rel: toRel}, replace, expected)
+func renameEntry(root, fromRel, toRel string, replace, syncParents bool, expected string) error {
+	return relocateEntry(Location{Root: root, Rel: fromRel}, Location{Root: root, Rel: toRel}, replace, syncParents, expected)
 }
 
-func relocateEntry(source, destination Location, replace bool, expected string) error {
+func relocateEntry(source, destination Location, replace, syncParents bool, expected string) error {
 	from, err := openWindowsParent(source, false, true)
 	if err != nil {
 		return err
@@ -548,10 +565,13 @@ func relocateEntry(source, destination Location, replace bool, expected string) 
 	if err := renameWindowsEntry(handle, to.handle, to.name, replace); err != nil {
 		return err
 	}
-	if err := windows.FlushFileBuffers(from.handle); err != nil {
-		return err
+	if !syncParents {
+		return nil
 	}
-	return windows.FlushFileBuffers(to.handle)
+	if err := windows.FlushFileBuffers(from.handle); err != nil {
+		return afterRename(err)
+	}
+	return afterRename(windows.FlushFileBuffers(to.handle))
 }
 
 // UpdateMode applies a guarded permission transition without reparse traversal.

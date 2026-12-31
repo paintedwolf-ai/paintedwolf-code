@@ -44,19 +44,6 @@ type Setup struct {
 	IntegrationFiles map[string]string `json:"integration_files" yaml:"integration_files"`
 }
 
-// Scripted reports whether any prepared child or fresh dispatch is fixture-driven.
-func (s Setup) Scripted() bool {
-	if len(s.Dispatches) > 0 || s.Policy == WorkerPolicyScripted {
-		return true
-	}
-	for _, overlay := range s.Overlays {
-		if overlay.Script != nil {
-			return true
-		}
-	}
-	return false
-}
-
 type Request struct {
 	SessionID string `json:"session_id"`
 	Setup     Setup  `json:"setup"`
@@ -149,7 +136,7 @@ func validateFiles(files map[string]string) error {
 // poller cannot claim these jobs; their ordinary overlay lifecycle remains intact.
 type VerifyWorker func(context.Context, *api.Session, *api.WorkerTask, string) (*tools.SourceRunCapture, error)
 
-func Prepare(ctx context.Context, queue worker.WorkerQueue, branches *worker.BranchService, sessions sessionstore.SessionRepository, parent *api.Session, root project.Root, transcript sessionstore.TranscriptRepository, setup Setup, verify VerifyWorker) (Evidence, error) {
+func Prepare(ctx context.Context, queue worker.WorkerQueue, tasks worker.WorkerTasks, branches *worker.BranchService, sessions sessionstore.SessionRepository, parent *api.Session, root project.Root, transcript sessionstore.TranscriptRepository, setup Setup, verify VerifyWorker) (Evidence, error) {
 	if err := setup.Validate(); err != nil {
 		return Evidence{}, err
 	}
@@ -160,7 +147,7 @@ func Prepare(ctx context.Context, queue worker.WorkerQueue, branches *worker.Bra
 	if hasConversation(messages) {
 		return Evidence{}, fmt.Errorf("fixture requires a session before its first prompt")
 	}
-	jobs, err := queue.List(ctx, parent.ProjectID)
+	jobs, err := tasks.List(ctx, parent.ProjectID)
 	if err != nil {
 		return Evidence{}, err
 	}
@@ -169,7 +156,7 @@ func Prepare(ctx context.Context, queue worker.WorkerQueue, branches *worker.Bra
 	}
 	evidence := Evidence{Overlays: []PreparedOverlay{}}
 	for _, overlay := range setup.Overlays {
-		prepared, err := prepareOverlay(ctx, queue, branches, sessions, parent, root, overlay, verify)
+		prepared, err := prepareOverlay(ctx, queue, tasks, branches, sessions, parent, root, overlay, verify)
 		if err != nil {
 			return evidence, err
 		}
@@ -183,7 +170,7 @@ func Prepare(ctx context.Context, queue worker.WorkerQueue, branches *worker.Bra
 	return evidence, replaceFiles(root.Path, setup.IntegrationFiles)
 }
 
-func prepareOverlay(ctx context.Context, queue worker.WorkerQueue, branches *worker.BranchService, sessions sessionstore.SessionRepository, parent *api.Session, root project.Root, overlay Overlay, verify VerifyWorker) (PreparedOverlay, error) {
+func prepareOverlay(ctx context.Context, queue worker.WorkerQueue, tasks worker.WorkerTasks, branches *worker.BranchService, sessions sessionstore.SessionRepository, parent *api.Session, root project.Root, overlay Overlay, verify VerifyWorker) (PreparedOverlay, error) {
 	status, err := overlay.completionStatus()
 	if err != nil {
 		return PreparedOverlay{}, err
@@ -238,7 +225,7 @@ func prepareOverlay(ctx context.Context, queue worker.WorkerQueue, branches *wor
 	if !completed {
 		return PreparedOverlay{}, fmt.Errorf("fixture lost its worker claim")
 	}
-	settled, ok := queue.Get(id)
+	settled, ok := tasks.Get(id)
 	if !ok || settled.Status != api.WorkerStatusComplete || settled.MergeStatus != api.WorkerMergeStatusPending || settled.Result == nil || settled.Result.Status != string(status) || settled.Result.CompletionReport == nil || settled.Result.CompletionReport.LegStatus != status {
 		return PreparedOverlay{}, fmt.Errorf("prepared worker did not retain its declared terminal result and pending overlay")
 	}

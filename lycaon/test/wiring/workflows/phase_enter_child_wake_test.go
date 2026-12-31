@@ -1,0 +1,384 @@
+package workflows
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/vocabulary"
+	"github.com/lycaon/lycaon/internal/workflow"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/test/wiring"
+)
+
+type failChildStartsOnce struct {
+	runstate.StartsRepository
+	remaining atomic.Int32
+	err       error
+}
+
+func (f *failChildStartsOnce) StartChild(ctx context.Context, parent, child *api.WorkflowRun, mutation runstate.ChildStartMutation) error {
+	if f.remaining.Add(-1) >= 0 {
+		return f.err
+	}
+	return f.StartsRepository.StartChild(ctx, parent, child, mutation)
+}
+
+type phaseWorkCall struct {
+	runID string
+	phase string
+	nudge bool
+}
+
+type childWakeHarness struct {
+	h          *wiring.Harness
+	limits     *toggleLoopLimits
+	ctx        context.Context
+	sess       *api.Session
+	dir        string
+	failStarts *failChildStartsOnce
+
+	mu    sync.Mutex
+	calls []phaseWorkCall
+}
+
+func newChildWakeHarness(t *testing.T, name string) *childWakeHarness {
+	t.Helper()
+	childManifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
+		ID:       "child-flow",
+		Version:  "1.0.0",
+		Request:  &workflowdef.ManifestRequest{Cadence: workflowdef.RequestCadenceOnce, Question: "What should the child do?"},
+		Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{ID: "work", OnEnter: workflowdef.PhaseOnEnter{PromptCoordinator: true}, CompleteWhen: vocabulary.CompleteWhenGatesSatisfied, Gates: []string{"plan_stub_valid"}, Next: "done"},
+			{ID: "done", Terminal: true},
+		},
+	})
+	parentManifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
+		ID:      "parent-flow",
+		Version: "1.0.0",
+		Request: &workflowdef.ManifestRequest{Cadence: workflowdef.RequestCadenceOnce, Question: "What should we work on?"},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{
+				ID:      "plan",
+				OnEnter: workflowdef.PhaseOnEnter{PromptCoordinator: true},
+				Next:    "delegate",
+				Transitions: []workflowdef.PhaseTransitionDef{
+					{ID: "go-delegate", To: "delegate", Actors: []string{workflowdef.TransitionActorHuman, workflowdef.TransitionActorCoordinator}},
+					{ID: "go-ordinary", To: "ordinary", Actors: []string{workflowdef.TransitionActorHuman, workflowdef.TransitionActorCoordinator}},
+				},
+			},
+			{
+				ID:             "delegate",
+				OnEnter:        workflowdef.PhaseOnEnter{PromptCoordinator: true},
+				CompleteWhen:   vocabulary.CompleteWhenGatesSatisfied,
+				Gates:          []string{"child_run_complete"},
+				InvokeWorkflow: &workflowdef.InvokeWorkflowSpec{WorkflowID: "child-flow", Version: "1.0.0", Blueprint: workflowdef.ChildBlueprintNone},
+				InvokeTrigger:  workflowdef.InvokeTriggerPhaseEnter,
+				Next:           "done",
+			},
+			{
+				ID:           "ordinary",
+				OnEnter:      workflowdef.PhaseOnEnter{PromptCoordinator: true},
+				CompleteWhen: vocabulary.CompleteWhenGatesSatisfied,
+				Gates:        []string{"plan_stub_valid"},
+				Next:         "done",
+			},
+			{ID: "done", Terminal: true},
+		},
+	})
+	h := wiring.BuildForTest(t,
+		wiring.WithManifestRegistry(map[string]workflowdef.Manifest{
+			workflowdef.ManifestKey(childManifest.ID, childManifest.Version):   childManifest,
+			workflowdef.ManifestKey(parentManifest.ID, parentManifest.Version): parentManifest,
+		}),
+		wiring.WithRecordingLLM(),
+	)
+	limits := &toggleLoopLimits{}
+	limits.enabled.Store(true)
+	h.Sessions.Manager.Limits.SetProvider(limits)
+
+	ctx := h.OwnerCtx(t, t.Context())
+	dir := h.ProjectDir(t, name)
+	projectID := uuid.NewString()
+	h.AttachProjectRoot(t, projectID, dir)
+	sess, err := h.Store.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureSpec, ProjectID: projectID}, projectID)
+	testutil.FailErr(t, "create session", err)
+
+	failStarts := &failChildStartsOnce{
+		StartsRepository: h.Workflows.Manager.Children.Starts,
+		err:              errors.New("child workflow startup failed"),
+	}
+	h.Workflows.Manager.Children.Starts = failStarts
+
+	cwh := &childWakeHarness{
+		h:          h,
+		limits:     limits,
+		ctx:        ctx,
+		sess:       sess,
+		dir:        dir,
+		failStarts: failStarts,
+	}
+	origEnsure := h.Workflows.Manager.Children.EnsurePhaseWork
+	h.Workflows.Manager.Children.EnsurePhaseWork = func(callCtx context.Context, run *api.WorkflowRun, req workflow.PhaseWorkRequest) (workflow.WakeOutcome, error) {
+		if run != nil {
+			cwh.mu.Lock()
+			cwh.calls = append(cwh.calls, phaseWorkCall{
+				runID: run.ID,
+				phase: run.CurrentPhase,
+				nudge: req.NudgeCoordinator,
+			})
+			cwh.mu.Unlock()
+		}
+		return origEnsure(callCtx, run, req)
+	}
+	return cwh
+}
+
+func (c *childWakeHarness) awaitRequest(t *testing.T, index int) {
+	t.Helper()
+	waitCtx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	_, err := c.h.Recording.AwaitRequest(waitCtx, index)
+	testutil.FailErr(t, "await model request", err)
+}
+
+func (c *childWakeHarness) startAndSettleInitial(t *testing.T) *api.WorkflowRun {
+	t.Helper()
+	run, err := c.h.Workflows.Manager.Starts.StartHuman(c.ctx, c.sess.ID, api.StartWorkflowRunRequest{
+		WorkflowID:      "parent-flow",
+		WorkflowVersion: "1.0.0",
+		Request:         "verify phase_enter child wake delivery",
+	})
+	testutil.FailErr(t, "StartHuman parent-flow", err)
+	if run.CurrentPhase != "plan" || run.Status != api.WorkflowRunStatusRunning {
+		t.Fatalf("initial run = (%q, %q), want (plan, running)", run.CurrentPhase, run.Status)
+	}
+	c.awaitRequest(t, 0)
+	c.h.Sessions.Manager.Coordinator.WaitForTurns(c.ctx)
+	c.resetCalls()
+	reloaded, err := c.h.Workflows.Manager.Store.Runs.Get(c.ctx, run.ID)
+	testutil.FailErr(t, "reload settled run", err)
+	return reloaded
+}
+
+func (c *childWakeHarness) resetCalls() {
+	c.mu.Lock()
+	c.calls = nil
+	c.mu.Unlock()
+}
+
+func (c *childWakeHarness) snapshotCalls() []phaseWorkCall {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([]phaseWorkCall, len(c.calls))
+	copy(out, c.calls)
+	return out
+}
+
+func (c *childWakeHarness) wakeCount() int {
+	return len(c.h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(c.sess.ID).Wakes.Snapshot())
+}
+
+func (c *childWakeHarness) requestCount() int {
+	return len(c.h.Recording.AllRequests())
+}
+
+func TestPhaseEnterChildWakeFailedStartupSuppressesParentWake(t *testing.T) {
+	t.Run("advance", func(t *testing.T) {
+		c := newChildWakeHarness(t, "child-wake-advance-fail")
+		run := c.startAndSettleInitial(t)
+		wakesBefore := c.wakeCount()
+		reqsBefore := c.requestCount()
+
+		c.failStarts.remaining.Store(10)
+		if _, err := c.h.Workflows.Manager.Phases.Advance(c.ctx, run.ID); err == nil {
+			t.Fatal("expected Advance to return child startup error")
+		}
+		c.h.Sessions.Manager.Coordinator.WaitForTurns(c.ctx)
+
+		after, err := c.h.Workflows.Manager.Store.Runs.Get(c.ctx, run.ID)
+		testutil.FailErr(t, "reload parent after failed advance", err)
+		if after.CurrentPhase != "delegate" || after.Status != api.WorkflowRunStatusRunning {
+			t.Fatalf("parent after failed advance = (%q, %q), want (delegate, running)", after.CurrentPhase, after.Status)
+		}
+		if got := c.wakeCount(); got != wakesBefore {
+			t.Fatalf("parent wakes after failed child advance = %d (before %d), want no parent wake", got, wakesBefore)
+		}
+		if got := c.requestCount(); got != reqsBefore {
+			t.Fatalf("model requests after failed child advance = %d (before %d), want no model request", got, reqsBefore)
+		}
+		var ensuredWithoutNudge bool
+		for _, call := range c.snapshotCalls() {
+			if call.runID == run.ID && call.phase == "delegate" {
+				if call.nudge {
+					t.Fatalf("EnsurePhaseWork nudged parent on failed phase_enter child advance: %+v", call)
+				}
+				ensuredWithoutNudge = true
+			}
+		}
+		if !ensuredWithoutNudge {
+			t.Fatalf("expected EnsurePhaseWork to run without nudge for topology/obligation work, got %+v", c.snapshotCalls())
+		}
+	})
+
+	t.Run("transition", func(t *testing.T) {
+		c := newChildWakeHarness(t, "child-wake-transition-fail")
+		run := c.startAndSettleInitial(t)
+		wakesBefore := c.wakeCount()
+		reqsBefore := c.requestCount()
+
+		c.failStarts.remaining.Store(10)
+		if _, err := c.h.Workflows.Manager.Phases.FireTransition(c.ctx, run.ID, "go-delegate", workflowdef.TransitionActorHuman); err == nil {
+			t.Fatal("expected FireTransition to return child startup error")
+		}
+		c.h.Sessions.Manager.Coordinator.WaitForTurns(c.ctx)
+
+		after, err := c.h.Workflows.Manager.Store.Runs.Get(c.ctx, run.ID)
+		testutil.FailErr(t, "reload parent after failed transition", err)
+		if after.CurrentPhase != "delegate" || after.Status != api.WorkflowRunStatusRunning {
+			t.Fatalf("parent after failed transition = (%q, %q), want (delegate, running)", after.CurrentPhase, after.Status)
+		}
+		if got := c.wakeCount(); got != wakesBefore {
+			t.Fatalf("parent wakes after failed child transition = %d (before %d), want no parent wake", got, wakesBefore)
+		}
+		if got := c.requestCount(); got != reqsBefore {
+			t.Fatalf("model requests after failed child transition = %d (before %d), want no model request", got, reqsBefore)
+		}
+		var ensuredWithoutNudge bool
+		for _, call := range c.snapshotCalls() {
+			if call.runID == run.ID && call.phase == "delegate" {
+				if call.nudge {
+					t.Fatalf("EnsurePhaseWork nudged parent on failed phase_enter child transition: %+v", call)
+				}
+				ensuredWithoutNudge = true
+			}
+		}
+		if !ensuredWithoutNudge {
+			t.Fatalf("expected EnsurePhaseWork to run without nudge for topology/obligation work, got %+v", c.snapshotCalls())
+		}
+	})
+
+	t.Run("recovery", func(t *testing.T) {
+		c := newChildWakeHarness(t, "child-wake-recovery-fail")
+		run := c.startAndSettleInitial(t)
+
+		// Enter delegate with failed child start, then fail again during startup recovery.
+		c.failStarts.remaining.Store(10)
+		if _, err := c.h.Workflows.Manager.Phases.Advance(c.ctx, run.ID); err == nil {
+			t.Fatal("expected Advance to return child startup error")
+		}
+		c.h.Sessions.Manager.Coordinator.WaitForTurns(c.ctx)
+		wakesBefore := c.wakeCount()
+		reqsBefore := c.requestCount()
+		c.resetCalls()
+
+		testutil.FailErr(t, "RecoverOpenRuns", c.h.Workflows.Manager.Children.RecoverOpenRuns(c.ctx))
+		c.h.Sessions.Manager.Coordinator.WaitForTurns(c.ctx)
+
+		recovered, err := c.h.Workflows.Manager.Store.Runs.Get(c.ctx, run.ID)
+		testutil.FailErr(t, "reload parent after failed recovery", err)
+		if recovered.Status != api.WorkflowRunStatusPaused || recovered.PauseReason != workflow.PauseReasonRecoveryHeld {
+			t.Fatalf("parent after failed recovery = (%q, %q), want (paused, %q)", recovered.Status, recovered.PauseReason, workflow.PauseReasonRecoveryHeld)
+		}
+		if got := c.wakeCount(); got != wakesBefore {
+			t.Fatalf("parent wakes after failed child recovery = %d (before %d), want no parent wake", got, wakesBefore)
+		}
+		if got := c.requestCount(); got != reqsBefore {
+			t.Fatalf("model requests after failed child recovery = %d (before %d), want no model request", got, reqsBefore)
+		}
+	})
+}
+
+func TestPhaseEnterChildWakeSuccessfulHandoffWakesChildOnly(t *testing.T) {
+	c := newChildWakeHarness(t, "child-wake-handoff-ok")
+	run := c.startAndSettleInitial(t)
+	reqsBefore := c.requestCount()
+
+	advanced, err := c.h.Workflows.Manager.Phases.Advance(c.ctx, run.ID)
+	testutil.FailErr(t, "Advance into phase_enter child", err)
+	if advanced.Status != api.WorkflowRunStatusPausedOnChild || advanced.CurrentPhase != "delegate" {
+		t.Fatalf("parent after child handoff = (%q, %q), want (paused_on_child, delegate)", advanced.Status, advanced.CurrentPhase)
+	}
+	child, err := c.h.Workflows.Manager.Store.Runs.LatestChildByParentRunID(c.ctx, run.ID)
+	testutil.FailErr(t, "LatestChildByParentRunID", err)
+	if child == nil || child.WorkflowID != "child-flow" || child.Status != api.WorkflowRunStatusRunning {
+		t.Fatalf("child = %+v, want running child-flow", child)
+	}
+
+	c.awaitRequest(t, reqsBefore)
+	c.h.Sessions.Manager.Coordinator.WaitForTurns(c.ctx)
+
+	var childNudged bool
+	for _, call := range c.snapshotCalls() {
+		if call.runID == run.ID && call.phase == "delegate" && call.nudge {
+			t.Fatalf("parent was spuriously nudged during child handoff: %+v", call)
+		}
+		if call.runID == child.ID && call.phase == "work" && call.nudge {
+			childNudged = true
+		}
+	}
+	if !childNudged {
+		t.Fatalf("expected child workflow wake on work phase, got %+v", c.snapshotCalls())
+	}
+}
+
+func TestPhaseEnterChildWakePreservesOrdinaryAndLegacyDelivery(t *testing.T) {
+	t.Run("ordinary_owed_delivery", func(t *testing.T) {
+		c := newChildWakeHarness(t, "child-wake-ordinary")
+		run := c.startAndSettleInitial(t)
+		wakesBefore := c.wakeCount()
+		reqsBefore := c.requestCount()
+
+		next, err := c.h.Workflows.Manager.Phases.FireTransition(c.ctx, run.ID, "go-ordinary", workflowdef.TransitionActorHuman)
+		testutil.FailErr(t, "FireTransition go-ordinary", err)
+		if next.CurrentPhase != "ordinary" || next.Status != api.WorkflowRunStatusRunning {
+			t.Fatalf("run after go-ordinary = (%q, %q), want (ordinary, running)", next.CurrentPhase, next.Status)
+		}
+
+		c.awaitRequest(t, reqsBefore)
+		c.h.Sessions.Manager.Coordinator.WaitForTurns(c.ctx)
+
+		if got := c.wakeCount(); got != wakesBefore+1 {
+			t.Fatalf("wakes after ordinary transition = %d, want %d", got, wakesBefore+1)
+		}
+	})
+
+	t.Run("legacy_row_without_phase_wake", func(t *testing.T) {
+		c := newChildWakeHarness(t, "child-wake-legacy")
+		// Start with the coordinator loop off so no turn settles, then remove
+		// phase_wake to model a legacy running row predating phase_wake.
+		c.limits.enabled.Store(false)
+		run, err := c.h.Workflows.Manager.Starts.StartHuman(c.ctx, c.sess.ID, api.StartWorkflowRunRequest{
+			WorkflowID:      "parent-flow",
+			WorkflowVersion: "1.0.0",
+			Request:         "legacy request",
+		})
+		testutil.FailErr(t, "StartHuman legacy", err)
+		vars, err := c.h.Workflows.Manager.Store.Runs.GetScaffoldVars(c.ctx, run.ID)
+		testutil.FailErr(t, "GetScaffoldVars legacy", err)
+		delete(vars, "phase_wake")
+		testutil.FailErr(t, "UpdateVars legacy", c.h.Workflows.Manager.Store.State.UpdateVars(c.ctx, run, c.dir, vars))
+		legacyRun, err := c.h.Workflows.Manager.Store.Runs.Get(c.ctx, run.ID)
+		testutil.FailErr(t, "reload legacy run", err)
+
+		c.limits.enabled.Store(true)
+		wakesBefore := c.wakeCount()
+		reqsBefore := c.requestCount()
+		testutil.FailErr(t, "WakePhase legacy", c.h.Workflows.Manager.Children.WakePhase(c.ctx, legacyRun, legacyRun.Revision))
+
+		c.awaitRequest(t, reqsBefore)
+		c.h.Sessions.Manager.Coordinator.WaitForTurns(c.ctx)
+
+		if got := c.wakeCount(); got != wakesBefore+1 {
+			t.Fatalf("wakes after legacy WakePhase = %d, want %d", got, wakesBefore+1)
+		}
+	})
+}

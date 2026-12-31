@@ -132,11 +132,6 @@ func BoundaryOf(c *Confinement) Boundary {
 	}
 }
 
-// DeniesDirectSockets reports whether direct network access is blocked.
-func (b Boundary) DeniesDirectSockets() bool {
-	return b.Applied && (b.Network == NetworkProxyOnly || b.Network == NetworkDeny)
-}
-
 // GrantedPathSet holds reviewed ordinary path grants beyond directory write roots.
 type GrantedPathSet struct {
 	WriteFiles []string

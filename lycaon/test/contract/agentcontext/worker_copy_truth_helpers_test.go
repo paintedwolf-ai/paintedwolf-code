@@ -199,6 +199,10 @@ func extractTemplateRootVars(source string) []string {
 type admissionJobMap map[string]*api.WorkerTask
 
 func (m admissionJobMap) Get(id string) (*api.WorkerTask, bool) { v, ok := m[id]; return v, ok }
+func (m admissionJobMap) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+	task, ok := m.Get(id)
+	return task, ok, nil
+}
 
 type admissionDecisionMap map[string]api.WorkerDecisionRequest
 
@@ -221,7 +225,6 @@ func newAdmissionService(t *testing.T) (*db.Store, *workerrecords.Store, *worker
 	actor := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
 	svc := &workerops.Service{
 		Reader:     workerops.Reader{Records: records, Jobs: jobs, Decisions: decs},
-		Release:    func(context.Context, string) error { return nil },
 		WakeParked: func(context.Context, string) error { return nil },
 		Agents: func(agent string) (bool, bool) {
 			switch agent {

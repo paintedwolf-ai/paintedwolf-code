@@ -173,21 +173,14 @@ func TestRecoveryKeepsAdmissionIdentityAndRefusesDivergedBytes(t *testing.T) {
 			}
 			restarted := NewSourceMutationService(service.Journal.db, service.settlement.recorder.(*sourceledger.Store))
 			ctx := people.WithCaller(t.Context(), people.Person{ID: uuid.NewString(), Role: api.PersonRoleOwner})
-			recoveryErr := restarted.Recover(ctx)
-			if diverged {
-				if !errors.Is(recoveryErr, ErrSourceMutationDiverged) {
-					t.Fatalf("recovery error=%v", recoveryErr)
-				}
-			} else {
-				testutil.FailErr(t, "recover with different caller", recoveryErr)
-			}
+			testutil.FailErr(t, "recover with different caller", restarted.Recover(ctx))
 			loaded, found, err := restarted.Journal.load(t.Context(), row.ID)
 			testutil.FailErr(t, "load recovered receipt", err)
 			if !found || loaded.Plan.PersonID != personID {
 				t.Fatal("recovery changed admission identity")
 			}
 			if diverged {
-				if loaded.Status != SourceMutationDiverged {
+				if loaded.Status != SourceMutationDiverged || loaded.Error == "" {
 					t.Fatalf("diverged status=%s", loaded.Status)
 				}
 				assertSourceHistoryFile(t, p.Roots[0].Path, "a.txt", "later outside edit")
@@ -242,5 +235,31 @@ func TestMutationPlanKeepsEmptyBytesAndUnknownFieldSemantics(t *testing.T) {
 		if _, exists := fields[omitted]; exists {
 			t.Fatalf("unexpected emitted key %s", omitted)
 		}
+	}
+}
+
+func TestRecoveryNeedsReadableSettlement(t *testing.T) {
+	for _, damage := range []string{"missing", "unreadable"} {
+		t.Run(damage, func(t *testing.T) {
+			s, p, row := pendingObservationWrite(t, SourceMutationFileApplied)
+			testutil.FailErr(t, "change pending file", os.WriteFile(row.Plan.AbsPath, []byte("outside"), 0o600))
+			statement := "DELETE FROM source_mutations WHERE id=NEW.id"
+			if damage == "unreadable" {
+				statement = "UPDATE source_mutations SET plan_json='[]' WHERE id=NEW.id"
+			}
+			_, err := s.Journal.db.ExecContext(t.Context(), "CREATE TRIGGER lose_receipt AFTER UPDATE OF status ON source_mutations WHEN NEW.status='diverged' BEGIN "+statement+"; END")
+			testutil.FailErr(t, "interrupt settlement read", err)
+			err = s.Recover(t.Context())
+			if !errors.Is(err, ErrSourceMutationDiverged) {
+				t.Fatalf("lost original failure: %v", err)
+			}
+			if damage == "unreadable" {
+				var decode *json.UnmarshalTypeError
+				if !errors.As(err, &decode) {
+					t.Fatalf("lost receipt read failure: %v", err)
+				}
+			}
+			assertSourceHistoryFile(t, p.Roots[0].Path, "a.txt", "outside")
+		})
 	}
 }

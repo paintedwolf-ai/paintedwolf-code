@@ -163,12 +163,6 @@ func Build(ctx context.Context, deps Dependencies, registerRecovery func(bootrec
 		}); err != nil {
 			return nil, err
 		}
-		if err := registerRecovery(bootrecovery.Entry{
-			Name: "workflow-child-terminals", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
-			After: []string{"workflow-teardowns"}, Run: workflowMgr.Children.RecoverTerminalChildren,
-		}); err != nil {
-			return nil, err
-		}
 	}
 
 	runtime := &Runtime{

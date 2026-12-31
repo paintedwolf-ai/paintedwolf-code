@@ -124,6 +124,7 @@ type WazeroRuntime struct {
 	closeErr            error
 	compiledMetered     wazero.CompiledModule
 	imports             []WasmImportSpec
+	extensionMount      string
 	manifest            *ImageManifest
 	imageDir            string
 	scratchRoot         string
@@ -210,6 +211,7 @@ func NewWazeroRuntime(ctx context.Context, cfg RuntimeConfig) (*WazeroRuntime, e
 		rt:                  rt,
 		wasmBytes:           append([]byte(nil), cfg.WasmBytes...),
 		imports:             imports,
+		extensionMount:      missingExtensionMount(cfg),
 		manifest:            cfg.Manifest,
 		imageDir:            cfg.ImageDir,
 		scratchRoot:         cfg.ScratchRoot,
@@ -265,6 +267,16 @@ func (r *WazeroRuntime) prepareModule(ctx context.Context, metered bool) (wazero
 	}
 	*slot = compiled
 	return compiled, nil
+}
+
+// Prepare compiles and caches the shared module variant without guest time limits.
+func (r *WazeroRuntime) Prepare(ctx context.Context, metered bool) error {
+	if !r.admit() {
+		return ErrRuntimeClosed
+	}
+	defer r.drain.Done()
+	_, err := r.prepareModule(ctx, metered)
+	return err
 }
 
 // Info reports the actual instantiated wazero backend kind.
@@ -463,6 +475,7 @@ func buildExecutionArgv(useTrustedBootstrap bool, workspaceMount, tempGuestPath 
 		ScratchMount:   tempGuestPath,
 		ActivatePath:   GuestActivatePath,
 		HTTPBridgePath: inv.HTTPBridgePath,
+		DatabaseNames:  inv.DatabaseNames,
 	})
 }
 
@@ -565,8 +578,14 @@ func (r *WazeroRuntime) buildModuleConfig(
 	}
 	if r.imageDir != "" && r.manifest != nil {
 		if stdlibAbs, err := resolveInsideDir(r.imageDir, r.manifest.Interpreter.StdlibPath); err == nil {
-			fsCfg = fsCfg.WithReadOnlyDirMount(stdlibAbs, "/usr/local/lib")
-			activeMounts = append(activeMounts, "/usr/local/lib")
+			fsCfg = fsCfg.WithReadOnlyDirMount(stdlibAbs, stdlibMount)
+			if sysCfg, ok := fsCfg.(experimentalsysfs.FSConfig); ok && r.extensionMount != "" {
+				fsCfg = sysCfg.WithSysFSMount(extensionDirectory(), r.extensionMount)
+			}
+			activeMounts = append(activeMounts, stdlibMount)
+			if r.extensionMount != "" {
+				activeMounts = append(activeMounts, r.extensionMount)
+			}
 		}
 		if r.manifest.PackagesRoot != "" {
 			if pkgAbs, err := resolveInsideDir(r.imageDir, r.manifest.PackagesRoot); err == nil {

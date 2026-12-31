@@ -68,7 +68,12 @@ func (s *StatusControl) ShouldRun(connector StatusConnector) (bool, error) {
 // Record keeps original ordinary status except for explicit shell negation.
 // Host stops retain their original status and cannot be converted to a branch.
 func (s *StatusControl) Record(executionID string, result toolcontract.ProducerResult, requiredInputComplete, negated bool) error {
-	err := s.latch.Record(executionID, result, requiredInputComplete)
+	return s.RecordWithCause(executionID, result, requiredInputComplete, negated, InterruptProgramStopped)
+}
+
+// RecordWithCause records one execution result with the cause of any interruption.
+func (s *StatusControl) RecordWithCause(executionID string, result toolcontract.ProducerResult, requiredInputComplete, negated bool, cause InterruptionCause) error {
+	err := s.latch.RecordWithCause(executionID, result, requiredInputComplete, cause)
 	if stop, stopped := s.latch.Stop(); stopped {
 		s.status = stop.Result.Status
 		s.comparison = false

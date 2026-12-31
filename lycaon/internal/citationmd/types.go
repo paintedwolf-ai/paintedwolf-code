@@ -5,8 +5,6 @@ package citationmd
 
 import (
 	"regexp"
-
-	"github.com/lycaon/lycaon/internal/verification"
 )
 
 var (
@@ -93,7 +91,6 @@ const (
 	KindWebLink       NodeKind = "web_link"
 	KindWorkspaceLink NodeKind = "workspace_link"
 	KindArtifact      NodeKind = "artifact"
-	KindVerify        NodeKind = "verify"
 	KindRepair        NodeKind = "repair"
 )
 
@@ -144,7 +141,6 @@ type Occurrence struct {
 	Citation *Citation
 	Link     *Link
 	Artifact string
-	Verify   *verification.Assessment
 	Repair   *Repair
 	// InlineCode marks a citation read from a code span. It presents as a citation
 	// only when accepted; otherwise its bytes stay, as any other code does.
@@ -155,17 +151,15 @@ type Occurrence struct {
 type IssueCode string
 
 const (
-	IssueMalformedCitation       IssueCode = "malformed_citation"
-	IssueInvalidRange            IssueCode = "invalid_range"
-	IssueMalformedArtifact       IssueCode = "malformed_artifact"
-	IssueMalformedRepair         IssueCode = "malformed_repair"
-	IssueInvalidVerification     IssueCode = "invalid_verification"
-	IssueConflictingVerification IssueCode = "conflicting_verification"
-	IssueUnterminatedNode        IssueCode = "unterminated_node"
-	IssueNodeTooLong             IssueCode = "node_too_long"
-	IssueOccurrenceBudget        IssueCode = "occurrence_budget_exceeded"
-	IssueSourceBudget            IssueCode = "source_budget_exceeded"
-	IssueStructureBudget         IssueCode = "structure_budget_exceeded"
+	IssueMalformedCitation IssueCode = "malformed_citation"
+	IssueInvalidRange      IssueCode = "invalid_range"
+	IssueMalformedArtifact IssueCode = "malformed_artifact"
+	IssueMalformedRepair   IssueCode = "malformed_repair"
+	IssueUnterminatedNode  IssueCode = "unterminated_node"
+	IssueNodeTooLong       IssueCode = "node_too_long"
+	IssueOccurrenceBudget  IssueCode = "occurrence_budget_exceeded"
+	IssueSourceBudget      IssueCode = "source_budget_exceeded"
+	IssueStructureBudget   IssueCode = "structure_budget_exceeded"
 )
 
 // Issue is one explicit parse defect. Token holds a bounded prefix of the span.

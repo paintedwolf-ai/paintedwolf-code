@@ -133,7 +133,7 @@ func NewGuardContext() *GuardContext {
 		RejectData: map[string]map[string]any{},
 		Published:  map[string]any{},
 		lazy: providerState{
-			providers:      map[string]FactProvider{},
+			providers:      map[string]registeredProvider{},
 			computed:       map[string]bool{},
 			providerErrors: map[string]error{},
 			observations:   map[string]lazyObservation{},
@@ -159,11 +159,18 @@ func PublishRecoveryFact[T any](p RecoveryFactPublisher, key FactKey[T], value T
 }
 
 // RegisterRecoveryProvider registers a lazy provider for a declared typed recovery FactKey.
+// compute reads the occurrence; its result is the only thing the provider may change.
 func RegisterRecoveryProvider[T any](gc *GuardContext, key FactKey[T], compute func(*GuardContext) T) {
-	gc.RegisterProvider(key.Name, func(target *GuardContext) error {
+	gc.registerObserver(key.Name, func(target *GuardContext) {
 		PublishRecoveryFact(target.RecoveryFacts(), key, compute(target))
-		return nil
 	})
+}
+
+// RegisterCommandOperationProviders registers the lazy command operation facts,
+// which one observation derives together.
+func RegisterCommandOperationProviders(gc *GuardContext) {
+	gc.registerObserver(KeyCommandOperationReachable.Name, (*GuardContext).ObserveCommandOperationReach)
+	gc.registerObserver(KeyAdmittedCommandForms.Name, (*GuardContext).ObserveCommandOperationReach)
 }
 
 // RegisterCanCallProvider registers a lazy provider for a declared can_<tool> recovery fact.
@@ -176,7 +183,8 @@ func RegisterCanCallProvider(gc *GuardContext, bareFact string, compute func(*Gu
 }
 
 func (gc *GuardContext) publishLazyObservation(sourceSymbol, name string, value any) {
-	if gc == nil || strings.TrimSpace(sourceSymbol) == "" || strings.TrimSpace(name) == "" {
+	name, sourceSymbol = strings.TrimSpace(name), strings.TrimSpace(sourceSymbol)
+	if gc == nil || sourceSymbol == "" || name == "" {
 		return
 	}
 	gc.lazy.mu.Lock()
@@ -184,11 +192,8 @@ func (gc *GuardContext) publishLazyObservation(sourceSymbol, name string, value 
 	if gc.lazy.observations == nil {
 		gc.lazy.observations = map[string]lazyObservation{}
 	}
-	gc.lazy.observations[strings.TrimSpace(name)] = lazyObservation{
-		sourceSymbol: strings.TrimSpace(sourceSymbol),
-		value:        value,
-	}
-	gc.lazy.version++
+	gc.lazy.observations[name] = lazyObservation{sourceSymbol: sourceSymbol, value: value}
+	gc.lazy.observed = append(gc.lazy.observed, name)
 }
 
 func (gc *GuardContext) snapshotLazyObservations() map[string]lazyObservation {
@@ -207,25 +212,46 @@ func (gc *GuardContext) snapshotLazyObservations() map[string]lazyObservation {
 	return out
 }
 
-func (gc *GuardContext) lazyVersion() uint64 {
-	if gc == nil {
-		return 0
-	}
+// observationsSince returns the lazy observations published after the first n
+// and where the providers now stand.
+func (gc *GuardContext) observationsSince(n int) (map[string]lazyObservation, providerProgress) {
 	gc.lazy.mu.Lock()
 	defer gc.lazy.mu.Unlock()
-	return gc.lazy.version
+	now := providerProgress{version: gc.lazy.version, observations: len(gc.lazy.observed)}
+	if n >= now.observations {
+		return nil, now
+	}
+	added := make(map[string]lazyObservation, now.observations-n)
+	for _, name := range gc.lazy.observed[n:] {
+		added[name] = gc.lazy.observations[name]
+	}
+	return added, now
 }
 
-// RegisterProvider registers a lazy fact provider by published fact name.
+// RegisterProvider registers a lazy fact provider by published fact name. It
+// may write any field of the occurrence.
 func (gc *GuardContext) RegisterProvider(name string, p FactProvider) {
-	if gc == nil || p == nil {
+	if p != nil {
+		gc.registerProvider(name, registeredProvider{run: p})
+	}
+}
+
+func (gc *GuardContext) registerObserver(name string, observe func(*GuardContext)) {
+	gc.registerProvider(name, registeredProvider{observes: true, run: func(target *GuardContext) error {
+		observe(target)
+		return nil
+	}})
+}
+
+func (gc *GuardContext) registerProvider(name string, p registeredProvider) {
+	if gc == nil {
 		return
 	}
 	requireDeclaredProvider(name)
 	gc.lazy.mu.Lock()
 	defer gc.lazy.mu.Unlock()
 	if gc.lazy.providers == nil {
-		gc.lazy.providers = map[string]FactProvider{}
+		gc.lazy.providers = map[string]registeredProvider{}
 	}
 	gc.lazy.providers[name] = p
 }
@@ -250,7 +276,7 @@ func (gc *GuardContext) Ensure(name string) error {
 		return err
 	}
 	provider := gc.lazy.providers[name]
-	if provider == nil {
+	if provider.run == nil {
 		gc.lazy.mu.Unlock()
 		return nil
 	}
@@ -260,7 +286,7 @@ func (gc *GuardContext) Ensure(name string) error {
 	pending := make(chan struct{})
 	gc.lazy.providerRunning[name] = pending
 	gc.lazy.mu.Unlock()
-	err := provider(gc)
+	err := provider.run(gc)
 	gc.lazy.mu.Lock()
 	defer gc.lazy.mu.Unlock()
 	if gc.lazy.computed == nil {
@@ -273,7 +299,9 @@ func (gc *GuardContext) Ensure(name string) error {
 	gc.lazy.providerCalls++
 	gc.lazy.computed[name] = true
 	gc.lazy.providerErrors[name] = err
-	gc.lazy.version++
+	if !provider.observes {
+		gc.lazy.version++
+	}
 	delete(gc.lazy.providerRunning, name)
 	close(pending)
 	return err

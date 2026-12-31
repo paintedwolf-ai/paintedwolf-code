@@ -85,7 +85,8 @@ func resolvedDaemonPID(t *testing.T, pidPath string) int {
 
 func launchMarkMembers(cmd *exec.Cmd) []osprocess.Incarnation {
 	value, _ := preparedLifecycles.Load(cmd)
-	return sandboxmark.Processes(filepath.Dir(value.(*preparedLifecycle).launchMark.Path()))
+	members, _ := sandboxmark.Processes(filepath.Dir(value.(*preparedLifecycle).launchMark.Path()))
+	return members
 }
 
 func addressesPID(members []osprocess.Incarnation, pid int) bool {

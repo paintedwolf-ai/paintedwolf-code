@@ -43,6 +43,7 @@ type BootstrapConfig struct {
 	ScratchMount   string
 	ActivatePath   string
 	HTTPBridgePath string
+	DatabaseNames  string
 }
 
 // BuildBootstrapArgv returns the isolated CPython argv (`python3 -I -B -c <bootstrap>`)
@@ -60,6 +61,7 @@ func BuildBootstrapArgv(cfg BootstrapConfig) ([]string, error) {
 // TrustedBootstrapSource renders the trusted Python bootstrap preamble for cfg.
 func TrustedBootstrapSource(cfg BootstrapConfig) (string, error) {
 	inv := Invocation{
+		DatabaseNames:  cfg.DatabaseNames,
 		Mode:           cfg.Mode,
 		Code:           cfg.Code,
 		Script:         cfg.Script,
@@ -97,6 +99,7 @@ func TrustedBootstrapSource(cfg BootstrapConfig) (string, error) {
 		Args           []string `json:"args"`
 		PackagesMount  string   `json:"packages_mount"`
 		ScratchMount   string   `json:"scratch_mount"`
+		DatabaseNames  string   `json:"database_names,omitempty"`
 		ActivatePath   string   `json:"activate_path,omitempty"`
 		HTTPBridgePath string   `json:"http_bridge_path,omitempty"`
 	}{
@@ -111,6 +114,7 @@ func TrustedBootstrapSource(cfg BootstrapConfig) (string, error) {
 		Args:           cfg.Args,
 		PackagesMount:  pkgMount,
 		ScratchMount:   scratch,
+		DatabaseNames:  inv.DatabaseNames,
 		ActivatePath:   activatePath,
 		HTTPBridgePath: inv.HTTPBridgePath,
 	}
@@ -381,10 +385,172 @@ def _pw_install_interruptible_sleep():
 
     time.sleep = _pw_sleep
 
+def _pw_install_database_paths(names_pattern):
+    # Route managed namespace directory listings through the host bridge and
+    # stop direct file operations on those operands with a typed host stop.
+    import builtins, io, json, re, stat as _stat
+    device = "/.pw_workspace/query"
+    raw_open = builtins.open
+    address = re.compile(rf"[@$](?:({names_pattern})/?|((?:{names_pattern})/.+))", re.DOTALL)
+    variable = re.compile(names_pattern)
+
+    class _Variables(dict):
+        def __missing__(self, key):
+            if variable.fullmatch(os.fsdecode(key)):
+                return b"@" + os.fsencode(key)
+            raise KeyError(key)
+
+    # The variable reads as its address. If the host could not read which name
+    # the databases have, each form of it does.
+    if names_pattern.isidentifier():
+        os.environ[names_pattern] = "@" + names_pattern
+    else:
+        os.environ._data = _Variables(os.environ._data)
+
+    def managed(path):
+        try:
+            name = os.fsdecode(os.fspath(path))
+        except TypeError:
+            return None
+        found = address.fullmatch(name)
+        return "@" + (found[1] or found[2]) if found else None
+
+    def request(**fields):
+        payload = json.dumps(fields).encode()
+        with raw_open(device, "r+b", buffering=0) as channel:
+            channel.write(payload)
+            channel.seek(0)
+            return json.loads(channel.read().decode())
+
+    def refuse(target, operation):
+        err = request(action="protected", root=target, operation=operation).get("error")
+        if err:
+            raise OSError(err)
+        raise PermissionError(1, "PYTHON_DATABASE_PROTECTED", target)
+
+    def names(target):
+        reply = request(action="list", root=target)
+        err = reply.get("error")
+        if err:
+            raise OSError(err)
+        listed = reply.get("names")
+        if not isinstance(listed, list):
+            raise OSError("workspace list unavailable")
+        return list(listed)
+
+    def entry(target):
+        reply = request(action="stat", root=target)
+        err = reply.get("error")
+        if err:
+            raise OSError(err)
+        return reply.get("kind") or None
+
+    class _Entry:
+        def __init__(self, folder, name):
+            self.name, self.path = name, os.path.join(folder, name)
+
+        def is_dir(self, *, follow_symlinks=True):
+            return False
+
+        def is_file(self, *, follow_symlinks=True):
+            return True
+
+        def is_symlink(self):
+            return False
+
+        def is_junction(self):
+            return False
+
+        def inode(self):
+            return 0
+
+        def stat(self, *, follow_symlinks=True):
+            return os.stat(self.path)
+
+        def __fspath__(self):
+            return self.path
+
+    class _Listing:
+        def __init__(self, target, folder):
+            self._items = iter([_Entry(folder, n) for n in names(target)])
+
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            return next(self._items)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            self.close()
+
+        def close(self):
+            self._items = iter(())
+
+    def wrap(original, operation, *params):
+        def call(*args, **kwargs):
+            for i, kw in params:
+                val = args[i] if i < len(args) else kwargs.get(kw)
+                if val is not None:
+                    target = managed(val)
+                    if target is not None:
+                        refuse(target, operation)
+            return original(*args, **kwargs)
+        return call
+
+    raw_listdir, raw_scandir, raw_stat, raw_lstat = os.listdir, os.scandir, os.stat, os.lstat
+
+    def listdir(path="."):
+        target = managed(path)
+        if target is None:
+            return raw_listdir(path)
+        if entry(target) != "dir":
+            raise NotADirectoryError(20, "Not a directory", path)
+        return names(target)
+
+    def scandir(path="."):
+        target = managed(path)
+        if target is None:
+            return raw_scandir(path)
+        if entry(target) != "dir":
+            raise NotADirectoryError(20, "Not a directory", path)
+        return _Listing(target, os.fsdecode(os.fspath(path)))
+
+    def stat_of(original):
+        def call(*args, **kwargs):
+            val = args[0] if args else kwargs.get("path")
+            target = managed(val) if val is not None else None
+            if target is None:
+                return original(*args, **kwargs)
+            kind = entry(target)
+            if kind is None:
+                raise FileNotFoundError(2, "No such file or directory", val)
+            mode = (_stat.S_IFDIR | 0o500) if kind == "dir" else (_stat.S_IFREG | 0o400)
+            return os.stat_result((mode, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+        return call
+
+    os.listdir, os.scandir = listdir, scandir
+    os.stat, os.lstat = stat_of(raw_stat), stat_of(raw_lstat)
+    builtins.open = io.open = wrap(raw_open, "open", (0, "file"))
+    os.open = wrap(os.open, "open", (0, "path"))
+    os.remove = wrap(os.remove, "remove", (0, "path"))
+    os.unlink = wrap(os.unlink, "remove", (0, "path"))
+    os.rmdir = wrap(os.rmdir, "remove", (0, "path"))
+    os.rename = wrap(os.rename, "rename", (0, "src"), (1, "dst"))
+    os.replace = wrap(os.replace, "rename", (0, "src"), (1, "dst"))
+    os.link = wrap(os.link, "link", (0, "src"), (1, "dst"))
+    os.symlink = wrap(os.symlink, "link", (0, "src"), (1, "dst"))
+    os.chmod = wrap(os.chmod, "chmod", (0, "path"))
+    os.mkdir = wrap(os.mkdir, "mkdir", (0, "path"))
+
 def _pw_bootstrap():
     cfg = json.loads(%[1]q)
     for _k in ("%[3]s",):
         os.environ.pop(_k, None)
+    if cfg.get("database_names"):
+        _pw_install_database_paths(cfg["database_names"])
     scratch = cfg["scratch_mount"]
     for _k in ("%[4]s",):
         os.environ[_k] = scratch

@@ -23,9 +23,20 @@ type PhaseApprovals interface {
 type PhaseFeedback interface {
 	NotifyPending(context.Context, string, map[string]any)
 }
+
+// AdvanceOptions scopes single-call reconciliation behavior without placing
+// per-call flags into context.Context where background work could inherit them.
+type AdvanceOptions struct {
+	InReconcile        bool
+	SuppressWake       bool
+	ActivatingInitial  bool
+	OnCommittedAdvance func()
+}
+
 type PhaseSettlement interface {
-	InvokeOnPhaseEnter(context.Context, *api.WorkflowRun, workflowdef.PhaseDef) error
-	ReconcileTerminalRun(context.Context, *api.WorkflowRun) error
+	ReconcileRun(context.Context, string) (*api.WorkflowRun, error)
+	ReconcileInitial(context.Context, string, func()) (*api.WorkflowRun, int64, error)
+	WakePhase(context.Context, *api.WorkflowRun, int64) error
 }
 
 // Phases owns phase progression, gate admission, and committed entry effects.
@@ -58,5 +69,5 @@ func (m *Service) gateEvaluator() workflowgates.GateEvaluator {
 	return workflowgates.FailClosedGateEvaluator{}
 }
 func (m *Service) InitializeVars(ctx context.Context, sess *api.Session, run *api.WorkflowRun, manifest workflowdef.Manifest, vars map[string]any) (map[string]any, error) {
-	return ApplyPhaseOnEnter(ctx, PhaseEnterRequest{Sessions: m.Sessions, SessionID: sess.ID, Manifest: manifest, PhaseID: run.CurrentPhase, Vars: vars, BlueprintPath: run.BlueprintPath, Registry: m.Registry, ReviewSpawnFilter: m.ReviewSpawnFilter})
+	return ApplyPhaseOnEnter(ctx, PhaseEnterRequest{SessionID: sess.ID, Manifest: manifest, PhaseID: run.CurrentPhase, Vars: vars, BlueprintPath: run.BlueprintPath, ReviewSpawnFilter: m.ReviewSpawnFilter})
 }

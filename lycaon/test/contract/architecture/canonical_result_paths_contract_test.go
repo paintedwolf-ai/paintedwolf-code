@@ -51,8 +51,7 @@ func TestCanonicalResultPathsReceiptsAndCommandCwd(t *testing.T) {
 	}
 
 	// summarize SUMMARIZE_NO_MATERIAL receipt renders canonical paths.
-	_, summarizeErr := (&survey.SummarizeTool{Boundary: boundary, Caps: summarize.DefaultCaps()}).Run(ctx,
-		map[string]any{"path": "@lycaon/primary-sentinel.txt", "pattern": `func handle[A-Z]`}, tctx)
+	_, _, summarizeErr := (&survey.SummarizeTool{Boundary: boundary, Caps: summarize.DefaultCaps()}).Summarize(ctx, survey.SummarizeRequest{Path: "@lycaon/primary-sentinel.txt", Pattern: `func handle[A-Z]`}, tctx)
 	var reject *toolrejection.ToolReject
 	if !errors.As(summarizeErr, &reject) || reject.Code != policycode.SummarizeNoMaterial {
 		t.Fatalf("summarize err = %v, want SUMMARIZE_NO_MATERIAL", summarizeErr)

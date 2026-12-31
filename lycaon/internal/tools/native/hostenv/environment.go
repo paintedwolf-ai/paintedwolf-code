@@ -89,10 +89,10 @@ func runEnv(inv *invocation) error {
 	if next == len(operands) {
 		return inv.list(environment)
 	}
-	if inv.nested == nil {
+	if inv.request.Nested == nil {
 		return nativeutility.Unsupported(inv.spec, operands[next], "a program runtime that dispatches env COMMAND")
 	}
-	result, err := inv.nested.RunNested(inv.ctx, inv.request, operands[next:], environment, inv.streams)
+	result, err := inv.request.Nested.RunNested(inv.ctx, inv.request, operands[next:], environment, inv.streams)
 	inv.passthrough = &result
 	return err
 }

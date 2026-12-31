@@ -11,7 +11,7 @@ import (
 )
 
 func agentCommandLaunch(tctx tools.ToolContext, subject string, confinement *confine.Confinement, lease *confine.ActionLease, commandLine string) lycexec.LaunchPlan {
-	launch := lycexec.AgentLaunch(lycexec.LaunchAgentCommand, subject, confinement)
+	launch := tools.AgentCommandLaunch(tctx, subject, confinement, lease, commandEgressIdentity(tctx, subject, commandLine))
 	launch.ActionLease = lease
 	if confinement == nil && strings.TrimSpace(tctx.Host.SessionScratchDir) != "" {
 		scratch := strings.TrimSpace(tctx.Host.SessionScratchDir)
@@ -20,8 +20,6 @@ func agentCommandLaunch(tctx tools.ToolContext, subject string, confinement *con
 		}
 		launch = launch.WithExtraEnv(lycexec.ScratchEnv(scratch)...)
 	}
-	launch.CurrentAuthority = tools.AgentLaunchAuthority(tctx, confinement, lease, commandEgressIdentity(tctx, subject, commandLine))
-	launch.RecordStart = tctx.Source.RecordViewProcess
 	if confinement != nil && confinement.CredentialStore {
 		launch = launch.WithExtraEnv(credentialStoreSessionEnv()...)
 	}

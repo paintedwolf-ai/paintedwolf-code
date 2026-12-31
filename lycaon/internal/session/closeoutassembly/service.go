@@ -36,7 +36,7 @@ type WorkflowDomains struct {
 	Runs   WorkflowRuns
 }
 type WorkflowPolicy interface {
-	CurrentPhase(ctx context.Context, sessionID string) string
+	CurrentPhase(ctx context.Context, sessionID string) (string, error)
 	ScaffoldVarsForSession(ctx context.Context, sessionID string) (map[string]any, error)
 }
 type WorkflowRuns interface {

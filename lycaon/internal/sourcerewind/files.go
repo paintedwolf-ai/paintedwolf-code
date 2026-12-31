@@ -97,9 +97,9 @@ func removeState(root string, v sourceledger.RestorableVersion) error {
 		return err
 	}
 	if v.State == api.SourceVersionStateLink {
-		return fseffect.Remove(fseffect.RemoveRequest{Location: loc, LinkSHA256: v.SHA256})
+		return fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveLink, Location: loc, LinkSHA256: v.SHA256})
 	}
-	return fseffect.Remove(fseffect.RemoveRequest{Location: loc, BeforeCommit: func(target fseffect.Target) error {
+	return fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveFile, Location: loc, BeforeCommit: func(target fseffect.Target) error {
 		// The descriptor held by fseffect confines the last check and unlink.
 		file, err := target.Open()
 		if err != nil {

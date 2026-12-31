@@ -277,7 +277,7 @@ func (m Manifest) FirstPhase() string {
 	return m.Phases[0]
 }
 
-func (m Manifest) NextPhase(current string) (string, bool) {
+func (m Manifest) nextPhase(current string) (string, bool) {
 	current = strings.TrimSpace(current)
 	if def, ok := m.PhaseByID(current); ok {
 		if next := strings.TrimSpace(def.Next); next != "" {

@@ -20,3 +20,19 @@ const (
 func (s PublicationState) Committed() bool {
 	return s >= PublicationReplaced && s <= PublicationVerified
 }
+
+// PublicationError carries the observed result when synchronization fails after a rename.
+type PublicationError struct {
+	Result
+	Cause error
+}
+
+func (e *PublicationError) Error() string { return e.Cause.Error() }
+func (e *PublicationError) Unwrap() error { return e.Cause }
+
+func afterRename(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &PublicationError{Result: Result{Publication: PublicationReplaced}, Cause: err}
+}

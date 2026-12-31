@@ -2,6 +2,8 @@ package forbiddencalls
 
 import (
 	"go/ast"
+	"slices"
+	"strconv"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
@@ -19,6 +21,7 @@ var renderIOImports = []string{"net", "net/http", "database/sql", "os/exec", "sy
 
 var renderImports = []invariants.Invariant{{
 	Name:    "render-path-files-avoid-io-imports",
+	Claim:   "Render paths avoid I/O imports to keep rendering independent of the host.",
 	Anchors: renderAnchors(),
 	Check: func(r *invariants.Run) {
 		packages := map[string]map[string][]renderFunction{}
@@ -81,9 +84,10 @@ func checkRenderPath(r *invariants.Run, entry string, functions map[string][]ren
 	}
 	walk(entry)
 	for file := range files {
-		for _, path := range renderIOImports {
-			if file.Imports(path) {
-				r.Report("%s: %s reaches file with I/O import %s", file.Rel, entry, path)
+		for _, spec := range file.Syntax().Imports {
+			path, err := strconv.Unquote(spec.Path.Value)
+			if err == nil && slices.Contains(renderIOImports, path) {
+				r.ReportAt(spec.Pos(), file.Rel, "%s reaches file with I/O import %s", entry, path)
 			}
 		}
 	}

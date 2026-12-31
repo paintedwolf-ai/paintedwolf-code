@@ -31,8 +31,10 @@ type Report struct {
 	RemotePackageExecution *RemotePackageExecutionBoundary `json:"remote_package_execution,omitempty"`
 	// SandboxRefusals is what the kernel reported refusing the invocation.
 	SandboxRefusals []SandboxRefusal `json:"sandbox_refusals,omitempty"`
-	// SandboxRefusalsOmitted counts distinct refusals past the retained bound.
+	// SandboxRefusalsOmitted counts the distinct refusals past the listed ones.
 	SandboxRefusalsOmitted int `json:"sandbox_refusals_omitted,omitempty"`
+	// SandboxRefusalsLost means there may be more refusals than listed and omitted.
+	SandboxRefusalsLost bool `json:"sandbox_refusals_lost,omitempty"`
 	// SandboxRefusalWitness omits WitnessKernel; silent report loss remains possible.
 	SandboxRefusalWitness RefusalWitness `json:"sandbox_refusal_witness,omitempty"`
 }
@@ -111,7 +113,7 @@ func (r Report) WithSandboxRefusals(refusals SandboxRefusals) Report {
 		return r
 	}
 	r.SandboxRefusals = append([]SandboxRefusal(nil), refusals.Refusals...)
-	r.SandboxRefusalsOmitted = refusals.Omitted
+	r.SandboxRefusalsOmitted, r.SandboxRefusalsLost = len(refusals.Omitted), refusals.Lost
 	r.SandboxRefusalWitness = ""
 	if refusals.Witness != WitnessKernel {
 		r.SandboxRefusalWitness = refusals.Witness

@@ -61,16 +61,15 @@ func requestRecord(o options) (record map[string]any, represented map[string]boo
 		represented["--pass"] = true
 	}
 	switch {
-	case o.upload != "" || o.get:
+	case o.upload.path() != "" || o.get:
 	case len(o.forms) > 0:
 		parts := make([]any, 0, len(o.forms))
 		for _, form := range o.forms {
-			name, value, _ := strings.Cut(form, "=")
-			if strings.HasPrefix(value, "@") || strings.HasPrefix(value, "<") {
-				parts = append(parts, map[string]any{"name": name, "file": value})
-			} else {
-				parts = append(parts, map[string]any{"name": name, "value": value})
+			slot := "value"
+			if form.file != nil {
+				slot = "file"
 			}
+			parts = append(parts, map[string]any{"name": form.name, slot: form.text})
 		}
 		record["form"] = parts
 		represented["-F"] = true
@@ -91,13 +90,15 @@ func requestRecord(o options) (record map[string]any, represented map[string]boo
 }
 
 // inlineJSON is the --json body when no value is read from a file.
-func inlineJSON(values []string) (string, bool) {
-	for _, value := range values {
-		if strings.HasPrefix(value, "@") {
+func inlineJSON(parts []inlineOrFile) (string, bool) {
+	var body strings.Builder
+	for _, part := range parts {
+		if part.file != nil {
 			return "", false
 		}
+		body.WriteString(part.text)
 	}
-	return strings.Join(values, ""), true
+	return body.String(), true
 }
 
 // inlineData is the data body when every part is sent as written: no file is
@@ -105,10 +106,10 @@ func inlineJSON(values []string) (string, bool) {
 func inlineData(parts []dataPart) (string, bool) {
 	values := make([]string, 0, len(parts))
 	for _, part := range parts {
-		if part.kind == "urlencode" || part.kind != "raw" && strings.HasPrefix(part.value, "@") {
+		if part.kind == "urlencode" || part.file != nil {
 			return "", false
 		}
-		values = append(values, part.value)
+		values = append(values, part.text)
 	}
 	return strings.Join(values, "&"), true
 }

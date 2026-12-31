@@ -21,6 +21,7 @@ type preparedLifecycle struct {
 	cleanup         func()
 	untrack         func()
 	record          func(pid int) error
+	confirm         func(context.Context, *exec.Cmd, int) error
 	executablePath  string
 	kind            LaunchKind
 	launchMark      sandboxmark.Launch
@@ -178,7 +179,10 @@ func prepareNativeCommand(ctx context.Context, name string, args []string, opts 
 		_ = inputs.Close()
 		return nil, nil, err
 	}
-	state := &preparedLifecycle{record: opts.Launch.startRecorder(opts.Dir), executablePath: metadataPath, kind: opts.Launch.Kind, launchMark: mark}
+	state := &preparedLifecycle{
+		record: opts.Launch.startRecorder(opts.Dir), executablePath: metadataPath, kind: opts.Launch.Kind, launchMark: mark,
+		confirm: LaunchPlan{BeginWriteAccess: opts.Launch.BeginWriteAccess, Confinement: opts.Launch.Confinement}.confirmStage,
+	}
 	state.cleanup = func() {
 		cancel()
 		release()
@@ -294,7 +298,7 @@ func StartPreparedWith(ctx context.Context, cmd *exec.Cmd, start func() error, r
 			return fail(err)
 		}
 	}
-	if err := confine.ConfirmProcessLaunch(ctx, cmd); err != nil {
+	if err := state.confirm(ctx, cmd, 0); err != nil {
 		return fail(fmt.Errorf("native launch handoff: %w", err))
 	}
 	return nil

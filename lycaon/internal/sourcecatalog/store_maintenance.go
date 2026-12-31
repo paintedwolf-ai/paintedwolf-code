@@ -16,7 +16,13 @@ func checkpointTreeStore(ctx context.Context, file string, vacuumPages int) (err
 	if strings.HasSuffix(file, structuralFileSuffix) {
 		return nil
 	}
-	lastUsed := lastTreeUse(file)
+	lastUsed, _, err := statTreeStore(file)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
 	defer func() { err = errors.Join(err, restoreTreeUse(file, lastUsed)) }()
 	database, err := openTreeDB(ctx, file)
 	if err != nil {

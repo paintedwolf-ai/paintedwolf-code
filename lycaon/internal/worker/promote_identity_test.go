@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -69,15 +70,17 @@ func TestReadPairBytesAtResolvesStructuredIdentity(t *testing.T) {
 		{ID: "primary-id", Label: "app", Path: primary, IsPrimary: true},
 		{ID: "secondary-id", Label: "docs", Path: secondary},
 	}
-	task := &api.WorkerTask{WorkspacePath: primary, WorkspaceRoot: branchRoot, WorkspaceRootID: "secondary-id"}
-	promote := PromoteRoots{Roots: roots, BranchRoot: branchRoot, ActiveRootID: "secondary-id"}
+	task := &api.WorkerTask{WorkspacePath: primary, WorkerFolders: testbaseline.Folders(t, branchRoot), WorkspaceRootID: "secondary-id"}
+	testbaseline.RecordRoots(t, task.WorkspaceRoot, roots)
+	promote, err := OpenPromoteResult(t.Context(), task, roots)
+	testutil.FailErr(t, "open worker result", err)
 
-	primaryBytes, branchBytes, present, err := promote.ReadPairBytesAt(task, "secondary-id", "notes.md")
+	primaryBytes, branchBytes, present, err := promote.ReadPairBytesAt(t.Context(), "secondary-id", "notes.md")
 	testutil.FailErr(t, "ReadPairBytesAt docs", err)
 	if !present || string(primaryBytes) != "docs primary\n" || string(branchBytes) != "docs branch\n" {
 		t.Fatalf("docs pair = (%q, %q, %v)", primaryBytes, branchBytes, present)
 	}
-	primaryBytes, branchBytes, present, err = promote.ReadPairBytesAt(task, "primary-id", "notes.md")
+	primaryBytes, branchBytes, present, err = promote.ReadPairBytesAt(t.Context(), "primary-id", "notes.md")
 	testutil.FailErr(t, "ReadPairBytesAt primary", err)
 	if present || string(primaryBytes) != "primary\n" || len(branchBytes) != 0 {
 		t.Fatalf("primary pair = (%q, %q, %v)", primaryBytes, branchBytes, present)
@@ -102,7 +105,7 @@ func TestLocateIdentityMapsBaselineSpellings(t *testing.T) {
 	// Active root is secondary: a bare baseline spelling must still address
 	// the primary root, not the active one.
 	promote := PromoteRoots{Roots: roots, BranchRoot: branchRoot, ActiveRootID: "secondary-id"}
-	task := &api.WorkerTask{WorkspacePath: primary, WorkspaceRoot: branchRoot, WorkspaceRootID: "secondary-id"}
+	task := &api.WorkerTask{WorkspacePath: primary, WorkerFolders: api.WorkerFolders{WorkspaceRoot: branchRoot}, WorkspaceRootID: "secondary-id"}
 
 	id, err := promote.locateIdentity(task, "notes.md")
 	testutil.FailErr(t, "locateIdentity", err)

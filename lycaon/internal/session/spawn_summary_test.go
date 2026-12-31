@@ -2,6 +2,7 @@ package session_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -23,7 +24,10 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/worker/workertest"
+	"github.com/lycaon/lycaon/internal/workflow"
+	"github.com/lycaon/lycaon/internal/workflow/persistence"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -168,8 +172,8 @@ func TestAppendWorkerSummaryWriteWorkerOpenStatus(t *testing.T) {
 	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
 	store := store.NewSQL(database)
 	mgr := session.NewHost(store, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
-	q := workertest.OnDatabase(t, database, 4)
-	mgr.SetWorkerQueue(q, q.Branches)
+	q, qReads := workertest.OnDatabase(t, database, 4)
+	mgr.SetWorkerQueue(qReads, q, q.Branches)
 	primary, overlay, scope := overlaySourceFixture(t, database)
 	parent, err := store.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session in store", err)
@@ -185,12 +189,16 @@ func TestAppendWorkerSummaryWriteWorkerOpenStatus(t *testing.T) {
 		AgentType:       "implementer",
 		Status:          api.WorkerStatusComplete,
 		MergeStatus:     api.WorkerMergeStatusPending,
-		WorkspaceRoot:   overlay,
+		WorkerFolders:   api.WorkerFolders{WorkspaceRoot: overlay},
 		Scope:           &scope,
 	})
 	testutil.FailErr(t, "EnqueueWithProjectID", err)
 	bindWorkerFixture(t, database, jobID, overlay, primary, api.WorkerMergeStatusPending)
+	// The worker folder contains a change, but this historical round has no
+	// stored inspection. A later folder cannot prove what the worker delivered.
+	var grounding api.CitationGrounding
 	status, err := mgr.Workers.Summaries.Append(ctx, parent.ID, workeroutcomes.SummaryInput{
+		GroundingOut:   &grounding,
 		JobID:          jobID,
 		ChildSessionID: child.ID,
 		AgentType:      "implementer",
@@ -199,6 +207,15 @@ func TestAppendWorkerSummaryWriteWorkerOpenStatus(t *testing.T) {
 		Status:         "complete",
 	})
 	testutil.FailErr(t, "AppendWorkerSummary", err)
+	var artifact api.CitationGroundingCheckStatus
+	for _, check := range grounding.Checks {
+		if check.ID == "implementer_artifact" {
+			artifact = check.Status
+		}
+	}
+	if artifact != api.CitationGroundingCheckStatusAdvisory {
+		t.Fatalf("historical worker artifact = %q, want unknown", artifact)
+	}
 	if status != "open" {
 		t.Fatalf("status = %q want open", status)
 	}
@@ -225,8 +242,8 @@ func TestAppendWorkerSummaryUnmetEvidenceKeepsDeliveredWork(t *testing.T) {
 	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
 	sessionStore := store.NewSQL(database)
 	mgr := session.NewHost(sessionStore, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
-	q := workertest.OnDatabase(t, database, 4)
-	mgr.SetWorkerQueue(q, q.Branches)
+	q, qReads := workertest.OnDatabase(t, database, 4)
+	mgr.SetWorkerQueue(qReads, q, q.Branches)
 	primary, overlay, scope := overlaySourceFixture(t, sessionStore.DB())
 	parent, err := sessionStore.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session in store", err)
@@ -238,7 +255,7 @@ func TestAppendWorkerSummaryUnmetEvidenceKeepsDeliveredWork(t *testing.T) {
 		ParentSessionID: parent.ID,
 		ProjectID:       testdbseed.DefaultProjectID,
 		WorkspacePath:   primary,
-		WorkspaceRoot:   overlay,
+		WorkerFolders:   api.WorkerFolders{WorkspaceRoot: overlay},
 		ChildSessionID:  child.ID,
 		AgentType:       "implementer",
 		Status:          api.WorkerStatusComplete,
@@ -285,8 +302,8 @@ func TestAppendWorkerSummaryEligibleOverlayOpens(t *testing.T) {
 	ledger := sourceledger.New(testdbfixture.Open(t, "source.db"), t.TempDir(), sourceledger.Timing{})
 	t.Cleanup(func() { testutil.FailErr(t, "close source snapshot store", ledger.Snapshots.Close()) })
 	mgr.SetSourceLedger(ledger, ledger, tools.SourceHistory{Files: ledger.History, Comparison: ledger.Comparisons, Git: ledger.Git, Authorship: ledger.Walk}, ledger.Commands, ledger.Git, ledger.Checkpoints, ledger.Inventory)
-	q := workertest.OnDatabase(t, database, 4)
-	mgr.SetWorkerQueue(q, q.Branches)
+	q, qReads := workertest.OnDatabase(t, database, 4)
+	mgr.SetWorkerQueue(qReads, q, q.Branches)
 	primary, overlay, scope := overlaySourceFixture(t, sessionStore.DB())
 	parent, err := sessionStore.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session in store", err)
@@ -298,7 +315,7 @@ func TestAppendWorkerSummaryEligibleOverlayOpens(t *testing.T) {
 		ParentSessionID: parent.ID,
 		ProjectID:       testdbseed.DefaultProjectID,
 		WorkspacePath:   primary,
-		WorkspaceRoot:   overlay,
+		WorkerFolders:   api.WorkerFolders{WorkspaceRoot: overlay},
 		ChildSessionID:  child.ID,
 		AgentType:       "implementer",
 		Status:          api.WorkerStatusComplete,
@@ -411,5 +428,134 @@ func TestAppendWorkerSummaryParentEnvelopeOmitsHostLedger(t *testing.T) {
 	}
 	if !strings.Contains(envelope, "<report_json>") || !strings.Contains(envelope, "Surveyed authentication.") {
 		t.Fatalf("expected summary + report_json: %s", envelope)
+	}
+}
+
+func claimLoopWorker(t *testing.T, q worker.WorkerQueue, task api.WorkerTask) string {
+	t.Helper()
+	jobID, err := q.Enqueue(t.Context(), task)
+	testutil.FailErr(t, "enqueue loop worker", err)
+	claimed, err := q.ClaimNext(t.Context(), worker.ClaimRequest{ExecutionTarget: api.ExecutionTargetLocal})
+	testutil.FailErr(t, "claim loop worker", err)
+	if claimed == nil || claimed.ID != jobID {
+		t.Fatalf("expected to claim worker job %s, got %v", jobID, claimed)
+	}
+	return jobID
+}
+
+type currentWorkerSettings struct {
+	reads       []string
+	budgetReads int
+}
+
+func (s *currentWorkerSettings) VerifyTestCommand(dir string) string {
+	s.reads = append(s.reads, dir)
+	return "go test ./..."
+}
+
+func (s *currentWorkerSettings) GetForProjectRoots([]string) (llm.ModelPolicy, error) {
+	s.budgetReads++
+	return llm.ModelPolicy{}, errors.New("receiver policy is unavailable")
+}
+
+func TestRecoverWorkerWithoutSettledObservation(t *testing.T) {
+	code := policycode.WorkerSummaryTooLong.String()
+	for _, tc := range []struct {
+		name        string
+		result      api.WorkerResult
+		budgetReads int
+	}{
+		{"unevaluated", api.WorkerResult{Status: "complete"}, 1},
+		{"evaluated", api.WorkerResult{Status: "complete", ReportEvaluated: true}, 0},
+		{"feedback", api.WorkerResult{Status: "partial", HintCode: code, PolicyFeedback: &api.WorkerPolicyFeedback{Code: code, Effect: "block", Copy: map[string]string{"what": "Summary exceeds the limit."}}}, 0},
+		{"failed", api.WorkerResult{Status: "failed"}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) { recoverStoredWorkerSummary(t, tc.result, tc.budgetReads) })
+	}
+}
+
+func recoverStoredWorkerSummary(t *testing.T, result api.WorkerResult, wantBudgetReads int) {
+	ctx := t.Context()
+	db := testdbfixture.Open(t, "recovered-worker.db")
+	dir := t.TempDir()
+	testdbseed.InsertProjectRoot(t, db, testdbseed.DefaultProjectID, dir)
+	sessions := store.NewSQL(db).Sessions
+	parent, err := sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create parent", err)
+	child, err := sessions.CreateChild(ctx, parent, api.SpawnChildRequest{AgentType: "implementer", Prompt: "write a file"})
+	testutil.FailErr(t, "create child", err)
+	queue, tasks := workertest.OnDatabase(t, db, 4)
+	id := claimLoopWorker(t, queue, api.WorkerTask{
+		ParentSessionID: parent.ID, ChildSessionID: child.ID, ProjectID: testdbseed.DefaultProjectID,
+		WorkspacePath: dir, AgentType: "implementer", Prompt: "write a file", Brief: "write a file",
+	})
+	claimed, ok := tasks.Get(id)
+	if !ok {
+		t.Fatal("missing claim")
+	}
+	result.Summary = "Wrote the file."
+	won, err := queue.Complete(ctx, claimed, result)
+	testutil.FailErr(t, "commit outcome", err)
+	if !won {
+		t.Fatal("lost claim")
+	}
+
+	// Rebuild the delivery services with only the persisted result.
+	q, reads := workertest.OnDatabase(t, db, 4)
+	pending, err := reads.ListPendingOutcomes(ctx)
+	testutil.FailErr(t, "read pending outcomes", err)
+	if len(pending) != 1 || pending[0].ID != id || pending[0].Result == nil || pending[0].Result.ChangeReport != nil {
+		t.Fatalf("want one result without an observation, got %+v", pending)
+	}
+	st := store.NewSQL(db)
+	mgr := session.NewHost(st, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
+	wf := workflow.NewManager(persistence.New(db), st, nil, nil)
+	mgr.Workers.Results.SetProofs(wf.Fanout)
+	mgr.Workers.Results.SetWorkflowSource(wf.Policy)
+	mgr.SetWorkerQueue(reads, q, q.Branches)
+	current := &currentWorkerSettings{}
+	mgr.Verification.SetVerifyConfig(current)
+	mgr.Limits.SetModelSources(current, nil)
+	bridge := worker.SessionOutcomeBridge{Results: mgr.Workers.Results}
+	testutil.FailErr(t, "deliver stored outcome", bridge.OnWorkerComplete(ctx, id, *pending[0].Result))
+	messages, err := st.Transcript.GetMessages(ctx, parent.ID)
+	testutil.FailErr(t, "read parent transcript", err)
+	var summaries int
+	for _, msg := range messages {
+		summary := msg.WorkerSummary
+		if summary == nil || summary.WorkerID != id {
+			continue
+		}
+		summaries++
+		if wantBudgetReads == 0 {
+			continue
+		}
+		if summary.Grounding == nil {
+			t.Fatal("missing worker audit")
+		}
+		var status api.CitationGroundingCheckStatus
+		for _, check := range summary.Grounding.Checks {
+			if check.ID == "implementer_artifact" {
+				status = check.Status
+			}
+		}
+		if status != api.CitationGroundingCheckStatusAdvisory {
+			t.Fatalf("artifact audit = %q, want unknown", status)
+		}
+	}
+	if summaries != 1 {
+		t.Fatalf("got %d summaries for the recovered job", summaries)
+	}
+	testutil.FailErr(t, "acknowledge delivery", q.MarkOutcomeDelivered(ctx, id))
+	pending, err = reads.ListPendingOutcomes(ctx)
+	testutil.FailErr(t, "check acknowledgement", err)
+	if len(pending) != 0 {
+		t.Fatalf("still pending: %+v", pending)
+	}
+	if current.budgetReads != wantBudgetReads {
+		t.Fatalf("receiver policy read %d times, want %d", current.budgetReads, wantBudgetReads)
+	}
+	if len(current.reads) != 0 {
+		t.Fatalf("read current settings for a historical gap: %v", current.reads)
 	}
 }

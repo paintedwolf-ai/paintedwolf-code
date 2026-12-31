@@ -301,16 +301,21 @@ func (i pinnedInfo) ModTime() time.Time { return time.Time{} }
 func (i pinnedInfo) IsDir() bool        { return false }
 func (i pinnedInfo) Sys() any           { return nil }
 
+// awkOperands splits the program text from the input files.
+func awkOperands(argv commandprogram.BoundArgv) (*commandprogram.Field, commandprogram.Fields) {
+	return argv.LeadOperand("-f")
+}
+
 // awkProgram is the -f files joined with newlines in order, as every awk
 // reads them, or else the first operand; the rest are inputs.
 func awkProgram(inv *invocation) (commandprogram.Field, string, commandprogram.Fields, error) {
-	operands := inv.operands()
+	program, operands := awkOperands(inv.argv)
+	if program != nil {
+		return *program, program.Value, operands, nil
+	}
 	files := inv.argv.Options("-f")
 	if len(files) == 0 {
-		if len(operands) == 0 {
-			return commandprogram.Field{}, "", nil, inv.usage(inv.commandWord(), "a PROGRAM")
-		}
-		return operands[0], operands[0].Value, operands[1:], nil
+		return commandprogram.Field{}, "", nil, inv.usage(inv.commandWord(), "a PROGRAM")
 	}
 	parts := make([]string, len(files))
 	for i, option := range files {

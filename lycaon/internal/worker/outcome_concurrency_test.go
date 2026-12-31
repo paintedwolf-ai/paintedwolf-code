@@ -15,14 +15,14 @@ import (
 
 type cycleOutcomeRecorder struct {
 	discardOutcomeRecorder
-	queue WorkerQueue
+	tasks WorkerTasks
 	ready atomic.Int32
 }
 
 func (r *cycleOutcomeRecorder) OnWorkerComplete(ctx context.Context, jobID string, _ api.WorkerResult) error {
 	// Yield so peer deliveries contend while this projection is in flight.
 	runtime.Gosched()
-	idle, err := workeroutcomes.ParentSessionWorkerCycleIdle(ctx, r.queue, testdbseed.DefaultProjectID, "parent", jobID)
+	idle, err := workeroutcomes.ParentSessionWorkerCycleIdle(ctx, r.tasks, testdbseed.DefaultProjectID, "parent", jobID)
 	if idle {
 		r.ready.Add(1)
 	}
@@ -43,11 +43,11 @@ func TestConcurrentOutcomesSettleParentCycle(t *testing.T) {
 		if !won {
 			t.Fatal("lost worker claim")
 		}
-		task, _ := queue.Get(id)
+		task, _ := queue.reads.Get(id)
 		tasks = append(tasks, *task)
 	}
-	recorder := &cycleOutcomeRecorder{queue: queue}
-	poller := NewLocalWorkerPoller(queue, panicExecutor{}, DefaultWorkersConfig(), recorder)
+	recorder := &cycleOutcomeRecorder{tasks: queue.reads}
+	poller := NewLocalWorkerPoller(queue, queue.reads, panicExecutor{}, DefaultWorkersConfig(), recorder)
 	var group sync.WaitGroup
 	failures := make(chan error, len(tasks))
 	start := make(chan struct{})
@@ -63,7 +63,7 @@ func TestConcurrentOutcomesSettleParentCycle(t *testing.T) {
 	if got := recorder.ready.Load(); got != 1 {
 		t.Fatalf("ready cycles=%d, want exactly one", got)
 	}
-	pending, err := queue.ListPendingOutcomes(ctx)
+	pending, err := queue.reads.ListPendingOutcomes(ctx)
 	testutil.FailErr(t, "read pending outcomes", err)
 	if len(pending) != 0 {
 		t.Fatal("terminal results remain unacknowledged")

@@ -21,6 +21,10 @@ func TestNativeStageRequiresConfirmedExec(t *testing.T) {
 	for _, stop := range []int{0, 1, 2} {
 		plan := HostLaunch("stage accounting test")
 		var prepared, acknowledged []int
+		var launched []bool
+		plan.BeginWriteAccess = func(*confine.Confinement) func(bool) {
+			return func(ran bool) { launched = append(launched, ran) }
+		}
 		refusal := errors.New("fixture gate closed")
 		plan.PrepareStage = func(_ context.Context, i int) (confine.ProcessDelivery, error) {
 			prepared = append(prepared, i)
@@ -32,6 +36,9 @@ func TestNativeStageRequiresConfirmedExec(t *testing.T) {
 		_, err := RunPipeline(t.Context(), []Stage{{Name: "true"}, {Name: "true"}}, ExecOpts{Launch: plan, Dir: t.TempDir()})
 		if stop < 2 && !errors.Is(err, refusal) || stop == 2 && err != nil {
 			t.Fatalf("stage %d: %v", stop, err)
+		}
+		if len(launched) != stop || slices.Contains(launched, false) {
+			t.Fatalf("stage %d: launch notices %v", stop, launched)
 		}
 		indexes := []int{0, 1}
 		if !slices.Equal(acknowledged, indexes[:stop]) || !slices.Equal(prepared, indexes[:min(stop+1, 2)]) {
@@ -48,12 +55,19 @@ func TestNativeStageRequiresConfirmedExecAfterHelperRelease(t *testing.T) {
 	}
 	plan := HostLaunch("failed exec receipt fixture")
 	var starts, prepared, confirmed int
+	var launched []bool
+	plan.BeginWriteAccess = func(*confine.Confinement) func(bool) {
+		return func(ran bool) { launched = append(launched, ran) }
+	}
 	plan.RecordStart = func(int) error { starts++; return nil }
 	plan.PrepareStage = func(context.Context, int) (confine.ProcessDelivery, error) {
 		prepared++
 		return countedStage(func() { confirmed++ }), nil
 	}
 	_, err := RunPipeline(t.Context(), []Stage{{Name: path}}, ExecOpts{Dir: dir, Launch: plan})
+	if !slices.Equal(launched, []bool{false}) {
+		t.Fatalf("exec refusal launch notices %v", launched)
+	}
 	if err == nil || starts != 1 || prepared != 1 || confirmed != 0 {
 		t.Fatalf("start=%d prepare=%d confirm=%d err=%v", starts, prepared, confirmed, err)
 	}

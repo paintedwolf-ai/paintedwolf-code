@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/fuselinux"
 	"golang.org/x/sys/unix"
 )
@@ -13,8 +14,8 @@ import (
 func newRealEngineHost() realEngineHost {
 	return realEngineHost{
 		adapter:      fuselinux.New(fuselinux.Config{}),
-		quiesce:      fuselinux.NoopQuiesceHook,
-		flushClients: fuselinux.NoWritableMappingsFlushHook,
+		quiesce:      adaptertest.NoHook,
+		flushClients: adaptertest.NoHook,
 		requireAvailable: func(t *testing.T) {
 			if _, err := os.Stat("/dev/fuse"); err != nil {
 				t.Skip("no /dev/fuse on this host")

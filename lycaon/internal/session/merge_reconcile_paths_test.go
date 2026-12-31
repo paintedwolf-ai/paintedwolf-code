@@ -80,7 +80,7 @@ func requireCatalogDecision(t *testing.T, anchor string, gc *oar.GuardContext, c
 
 func TestCatalogStackedBaseUsesValidatedState(t *testing.T) {
 	ctx := context.Background()
-	q := workertest.NewQueue(t, 8, testdbseed.DefaultProjectID, "catalog-stacked-parent")
+	q, qReads := workertest.NewQueue(t, 8, testdbseed.DefaultProjectID, "catalog-stacked-parent")
 	sess := &api.Session{ID: "catalog-stacked-parent", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: t.TempDir(), AgentType: "coordinator", Posture: api.SessionPostureBuild}
 	job, err := q.Enqueue(ctx, api.WorkerTask{ParentSessionID: sess.ID, ProjectID: sess.ProjectID, WorkspacePath: sess.WorkspacePath, AgentType: "implementer", Prompt: "fixture", Brief: "fixture", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}})
 	testutil.FailErr(t, "enqueue base", err)
@@ -93,7 +93,7 @@ func TestCatalogStackedBaseUsesValidatedState(t *testing.T) {
 		{"scope rejected before base lookup", "absent", "path-explorer", "write", policycode.TaskScopeProfileReadOnly.String()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			gc := observeTaskInFlight(t, ctx, workeradmission.WorkerCycleGuardDeps{Workers: finishedBase{q, job}}, sess, map[string]any{"agent_type": tc.agent, "scope": map[string]any{"mode": tc.mode, "base_overlay_id": tc.base}})
+			gc := observeTaskInFlight(t, ctx, workeradmission.WorkerCycleGuardDeps{Workers: finishedBase{qReads, job}}, sess, map[string]any{"agent_type": tc.agent, "scope": map[string]any{"mode": tc.mode, "base_overlay_id": tc.base}})
 			requireCatalogDecision(t, oar.AnchorCoordinatorPreInvoke, gc, tc.code)
 		})
 	}
@@ -101,12 +101,12 @@ func TestCatalogStackedBaseUsesValidatedState(t *testing.T) {
 
 // finishedBase reports one queued worker as finished and awaiting promotion.
 type finishedBase struct {
-	*worker.SQLQueue
+	*worker.TaskReads
 	id string
 }
 
 func (f finishedBase) Get(id string) (*api.WorkerTask, bool) {
-	task, ok := f.SQLQueue.Get(id)
+	task, ok := f.TaskReads.Get(id)
 	if ok && task != nil && id == f.id {
 		finished := *task
 		finished.MergeStatus = api.WorkerMergeStatusPending
@@ -117,12 +117,12 @@ func (f finishedBase) Get(id string) (*api.WorkerTask, bool) {
 
 func TestCatalogReadCapacityDoesNotMeanWorkersIdle(t *testing.T) {
 	ctx := context.Background()
-	q := workertest.NewQueue(t, 8, testdbseed.DefaultProjectID, "catalog-cap-parent")
+	q, qReads := workertest.NewQueue(t, 8, testdbseed.DefaultProjectID, "catalog-cap-parent")
 	sess := &api.Session{ID: "catalog-cap-parent", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: t.TempDir(), AgentType: "coordinator", Posture: api.SessionPostureBuild}
 	_, err := q.Enqueue(ctx, api.WorkerTask{ParentSessionID: sess.ID, ProjectID: sess.ProjectID, WorkspacePath: sess.WorkspacePath, AgentType: "path-explorer", Prompt: "fixture", Brief: "fixture", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}})
 	testutil.FailErr(t, "enqueue read worker", err)
 	for _, cap := range []int{1, 2} {
-		gc := observeTaskInFlight(t, ctx, workeradmission.WorkerCycleGuardDeps{Workers: q, MaxReadWorkers: func(context.Context, string) int { return cap }}, sess, map[string]any{"agent_type": "path-explorer", "scope": map[string]any{"mode": "read"}})
+		gc := observeTaskInFlight(t, ctx, workeradmission.WorkerCycleGuardDeps{Workers: qReads, MaxReadWorkers: func(context.Context, string) int { return cap }}, sess, map[string]any{"agent_type": "path-explorer", "scope": map[string]any{"mode": "read"}})
 		if gc.Workers.WorkersIdle || gc.Workers.ActiveReadCount != 1 || gc.Workers.ActiveWriteCount != 0 {
 			t.Fatalf("roster facts: idle=%v read=%d write=%d", gc.Workers.WorkersIdle, gc.Workers.ActiveReadCount, gc.Workers.ActiveWriteCount)
 		}
@@ -178,16 +178,16 @@ func TestOverlayChangedPathsHonorsCallerCancellation(t *testing.T) {
 	testbaseline.RecordBranch(t, "root", root, root)
 	testutil.FailErr(t, "write change", os.WriteFile(filepath.Join(root, "changed.go"), []byte("changed\n"), 0o600))
 	task := &api.WorkerTask{
-		WorkspaceRoot: root, WorkspaceBaselinePath: baseline,
+		WorkerFolders: testbaseline.Folders(t, root), WorkspaceBaselinePath: baseline,
 		Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite},
 	}
-	if paths := session.OverlayWorkspaceChangedPaths(t.Context(), task, nil, ""); len(paths) != 1 {
-		t.Fatalf("live inspection paths=%v", paths)
+	if paths, err := session.InspectOverlayChanges(t.Context(), task, nil, ""); err != nil || len(paths) != 1 {
+		t.Fatalf("live inspection paths=%v err=%v", paths, err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if paths := session.OverlayWorkspaceChangedPaths(ctx, task, nil, ""); len(paths) != 0 {
-		t.Fatalf("canceled inspection continued: %v", paths)
+	if paths, err := session.InspectOverlayChanges(ctx, task, nil, ""); !errors.Is(err, context.Canceled) || len(paths) != 0 {
+		t.Fatalf("canceled inspection paths=%v err=%v", paths, err)
 	}
 	if _, err := session.OverlaySourceProofWithWorkspaces(ctx, nil, task, nil, nil, "", workercompletion.SourceRevision{}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled inspection error = %v", err)
@@ -210,14 +210,15 @@ func TestOverlayChangedPathsIncludesChangesOutsideSuggestedScope(t *testing.T) {
 
 	task := &api.WorkerTask{
 		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary,
-		WorkspaceRoot:         overlay,
+		WorkerFolders:         testbaseline.Folders(t, overlay),
 		Scope:                 &scope,
 		WorkspaceBaselinePath: baseline,
 	}
 
-	paths := session.OverlayWorkspaceChangedPaths(t.Context(), task, nil, "")
+	paths, inspectErr := session.InspectOverlayChanges(t.Context(), task, nil, "")
+	testutil.FailErr(t, "inspect changes", inspectErr)
 	if len(paths) != 2 || paths[0] != "a.go" || paths[1] != "b.go" {
-		t.Fatalf("OverlayWorkspaceChangedPaths = %v want [a.go b.go]", paths)
+		t.Fatalf("InspectOverlayChanges = %v want [a.go b.go]", paths)
 	}
 	if !session.OverlayAwaitingPromote(t.Context(), task) {
 		t.Fatal("expected overlay awaiting promote")
@@ -242,36 +243,17 @@ func TestOverlayAwaitingPromoteWithAbsolutePathSuggestion(t *testing.T) {
 
 	task := &api.WorkerTask{
 		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary,
-		WorkspaceRoot:         overlay,
+		WorkerFolders:         testbaseline.Folders(t, overlay),
 		Scope:                 &scope,
 		WorkspaceBaselinePath: baseline,
 	}
 	if !session.OverlayAwaitingPromote(t.Context(), task) {
 		t.Fatal("whole-repo absolute scope overlay must await promote, not abort")
 	}
-	paths := session.OverlayWorkspaceChangedPaths(t.Context(), task, nil, "")
+	paths, inspectErr := session.InspectOverlayChanges(t.Context(), task, nil, "")
+	testutil.FailErr(t, "inspect changes", inspectErr)
 	if len(paths) != 2 {
 		t.Fatalf("changed = %v want index.html + src/game.js", paths)
-	}
-}
-
-func TestOverlayDivergencePathsSafetyNet(t *testing.T) {
-	primary := t.TempDir()
-	testutil.FailErr(t, "WriteFile", os.WriteFile(filepath.Join(primary, "index.html"), []byte("v1"), 0o644))
-
-	overlay := t.TempDir()
-	testutil.FailErr(t, "WriteFile", os.WriteFile(filepath.Join(overlay, "index.html"), []byte("v2-rewritten"), 0o644))
-	testutil.FailErr(t, "WriteFile", os.WriteFile(filepath.Join(overlay, "extra.js"), []byte("new"), 0o644))
-
-	scope := api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"untouched.txt"}}
-	task := &api.WorkerTask{
-		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary,
-		WorkspaceRoot: overlay,
-		Scope:         &scope,
-	}
-	div := session.OverlayWorkspaceDivergencePaths(task, nil)
-	if len(div) != 2 {
-		t.Fatalf("divergence = %v want index.html + extra.js", div)
 	}
 }
 
@@ -287,7 +269,7 @@ func TestOverlayAwaitingPromoteFalseWithoutDiff(t *testing.T) {
 
 	task := &api.WorkerTask{
 		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary,
-		WorkspaceRoot:         overlay,
+		WorkerFolders:         testbaseline.Folders(t, overlay),
 		Scope:                 &scope,
 		WorkspaceBaselinePath: baseline,
 	}
@@ -301,7 +283,7 @@ func TestOverlayWorkspaceAvailableRejectsSymlinkRoot(t *testing.T) {
 	if err := os.Symlink(t.TempDir(), branch); err != nil {
 		t.Skipf("symlink unavailable: %v", err)
 	}
-	if session.OverlayWorkspaceAvailable(&api.WorkerTask{WorkspaceRoot: branch}) {
+	if session.OverlayWorkspaceAvailable(&api.WorkerTask{WorkerFolders: testbaseline.Folders(t, branch)}) {
 		t.Fatal("OverlayWorkspaceAvailable accepted a symlink root")
 	}
 }
@@ -317,7 +299,7 @@ func TestOverlayAwaitingPromoteFalseWithoutChanges(t *testing.T) {
 
 	task := &api.WorkerTask{
 		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary,
-		WorkspaceRoot:         overlay,
+		WorkerFolders:         testbaseline.Folders(t, overlay),
 		Scope:                 &scope,
 		WorkspaceBaselinePath: baseline,
 	}
@@ -338,7 +320,7 @@ func TestOverlayAwaitingPromoteFalseWhenWorkspaceGone(t *testing.T) {
 
 	task := &api.WorkerTask{
 		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary,
-		WorkspaceRoot:         filepath.Join(primary, settingsoverlay.DirName(), "overlays", "gone"),
+		WorkerFolders:         testbaseline.Folders(t, filepath.Join(primary, settingsoverlay.DirName(), "overlays", "gone")),
 		Scope:                 &scope,
 		WorkspaceBaselinePath: baseline,
 	}
@@ -362,7 +344,7 @@ func TestResolveWorkerSummaryStatus(t *testing.T) {
 
 	task := &api.WorkerTask{
 		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary,
-		WorkspaceRoot:         overlay,
+		WorkerFolders:         testbaseline.Folders(t, overlay),
 		Scope:                 &scope,
 		WorkspaceBaselinePath: baseline,
 	}

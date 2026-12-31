@@ -9,20 +9,22 @@ import (
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
+	"github.com/paintedwolf-ai/snib"
 )
 
 const (
 	linuxBundle  = "lycaon-den/src-tauri/tauri.linux.conf.json"
 	actionsEmail = "41898282+github-actions[bot]@users.noreply.github.com"
+	publisherKey = "bundle.publisher"
 )
 
 var publicationFamily = invariants.Family{Name: "publication", Invariants: []invariants.Invariant{
-	{Name: "automation-identities", Check: checkAutomationIdentities, Anchors: []invariants.Anchor{
+	{Name: "automation-identities", Claim: "Automation commits as the GitHub Actions account, and published files name no reserved address.", Check: checkAutomationIdentities, Anchors: []invariants.Anchor{
 		invariants.File(".github/workflows/release.yml"),
 		invariants.File("scripts/fuzz_plan/findings.py"),
 		invariants.File("scripts/ci_policy/maintenance.py"),
 	}},
-	{Name: "linux-publisher-contact", Anchors: []invariants.Anchor{invariants.File(linuxBundle)}, Check: checkLinuxPublisher},
+	{Name: "linux-publisher-contact", Claim: "The Linux package names the published project mailbox.", Anchors: []invariants.Anchor{invariants.File(linuxBundle)}, Check: checkLinuxPublisher},
 }}
 
 var automationEmail = regexp.MustCompile(`(?i)[a-z0-9_.+%\[\]-]*@[a-z0-9-]+(?:\.[a-z0-9-]+)+`)
@@ -45,7 +47,7 @@ func checkPublicationFile(r *invariants.Run, path, text string) {
 			_, domain, _ := strings.Cut(email, "@")
 			badBot := strings.EqualFold(domain, "users.noreply.github.com") && (strings.HasPrefix(path, "packaging/") || email != actionsEmail)
 			if badBot || (publish && placeholderDomain.MatchString(domain)) {
-				r.Report("%s:%d: use the Actions bot for GitHub commits or a project mailbox for publication", path, i+1)
+				r.ReportInput(snib.InputSite{File: path, Line: i + 1, Key: email}, "use the Actions bot for GitHub commits or a project mailbox for publication")
 			}
 		}
 	}
@@ -56,7 +58,7 @@ func checkLinuxPublisher(r *invariants.Run) {
 	r.Must(json.Unmarshal(r.Bytes(linuxBundle), &config))
 	contact, err := mail.ParseAddress(config.Bundle.Publisher)
 	if err != nil || contact.Address != "info@paintedwolf.ai" {
-		r.Report("%s: bundle.publisher must use the published project contact", linuxBundle)
+		r.ReportInput(snib.InputSite{File: linuxBundle, Key: publisherKey}, "bundle.publisher must use the published project contact")
 	}
 }
 
@@ -70,15 +72,20 @@ func TestAutomationIdentityEvidence(t *testing.T) {
 		"scripts/smoke.py":                 "email = 'fixture@example.invalid'",
 	}
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, clean), rule), invariantstest.Passes, 0)
-	for path, body := range map[string]string{
-		".github/workflows/new.yaml":    "env:\n  EMAIL: build@USERS.NOREPLY.GITHUB.COM",
-		"scripts/publish.sh":            "git config user.email '1" + actionsEmail + "'",
-		"scripts/fuzz_plan/findings.py": "email = 'bot@project.local'",
-		"packaging/package.json":        `{"author":"` + actionsEmail + `"}`,
+	for path, tc := range map[string]struct {
+		body, email string
+		line        int
+	}{
+		".github/workflows/new.yaml":    {"env:\n  EMAIL: build@USERS.NOREPLY.GITHUB.COM", "build@USERS.NOREPLY.GITHUB.COM", 2},
+		"scripts/publish.sh":            {"git config user.email '1" + actionsEmail + "'", "1" + actionsEmail, 1},
+		"scripts/fuzz_plan/findings.py": {"email = 'bot@project.local'", "bot@project.local", 1},
+		"packaging/package.json":        {`{"author":"` + actionsEmail + `"}`, actionsEmail, 1},
 	} {
 		t.Run(path, func(t *testing.T) {
-			files := invariantstest.With(clean, map[string]string{path: body})
-			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), invariantstest.Violates, 1)
+			files := invariantstest.With(clean, map[string]string{path: tc.body})
+			result := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
+			invariantstest.Expect(t, result, invariantstest.Violates, 1)
+			invariantstest.ExpectSite(t, result.Violations, path, tc.line, tc.email)
 		})
 	}
 }
@@ -98,7 +105,11 @@ func TestLinuxPublisherEvidence(t *testing.T) {
 	} {
 		t.Run(tc.publisher, func(t *testing.T) {
 			files := map[string]string{linuxBundle: `{"bundle":{"publisher":"` + tc.publisher + `"}}`}
-			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), tc.want, tc.count)
+			result := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
+			invariantstest.Expect(t, result, tc.want, tc.count)
+			if tc.want == invariantstest.Violates {
+				invariantstest.ExpectSite(t, result.Violations, linuxBundle, 0, publisherKey)
+			}
 		})
 	}
 }

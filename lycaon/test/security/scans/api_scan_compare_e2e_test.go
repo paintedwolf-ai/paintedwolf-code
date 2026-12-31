@@ -33,6 +33,7 @@ func TestAPIScanCompareVerifyFixE2E(t *testing.T) {
 	h := wiring.BuildForTest(t, wiring.WithBundledScanners())
 	h.Start(t)
 
+	project := security.CreateProjectHTTP(t, h.Server, projectDir)
 	baseline := security.WaitScanPackComplete(t, h, projectDir, []any{string(wire.ScanCategorySecret)}, 90*time.Second)
 	if baseline.Status != wire.CodeScanStatusComplete {
 		t.Fatalf("baseline status = %q", baseline.Status)
@@ -62,7 +63,6 @@ func TestAPIScanCompareVerifyFixE2E(t *testing.T) {
 		t.Fatalf("new secret scan id = %q old = %q", newID, oldID)
 	}
 
-	project := security.CreateProjectHTTP(t, h.Server, projectDir)
 	for _, id := range []string{oldID, newID} {
 		rec := security.GetCodeScan(t, h.Server, project.ID, id)
 		if rec.CoverageStatus != wire.ScanCoverageComplete || rec.FindingSetID == "" {
@@ -72,7 +72,7 @@ func TestAPIScanCompareVerifyFixE2E(t *testing.T) {
 	raw, err := h.ToolRegistry.Run(context.Background(), "scan_compare", map[string]any{
 		"old_scan_id": oldID,
 		"new_scan_id": newID,
-	}, security.SecurityToolContext("", projectDir, "implement"))
+	}, security.ProjectToolContext(t, h, projectDir, "", "implement"))
 	testutil.FailErr(t, "scan_compare tool", err)
 
 	var resp scan.Comparison

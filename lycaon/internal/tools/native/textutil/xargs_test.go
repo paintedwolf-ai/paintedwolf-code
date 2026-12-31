@@ -3,10 +3,14 @@
 package textutil
 
 import (
+	"bytes"
+	"errors"
+	"io"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -115,4 +119,47 @@ func TestXargsArgumentLimits(t *testing.T) {
 	h.run("xargs -0 e", "abc\x00def\x00ghi\x00j").expectOutput(t, "argv split", "e|abc|def|ghi\ne|j\n", 0)
 	h.owners.limits["child_executions"] = 1
 	h.run("xargs -n 1 e", "a b").expectRefusal(t, "child executions", "COMMAND_LIMIT_EXCEEDED")
+}
+
+type failingTraceWriter struct{ err error }
+
+func (w failingTraceWriter) Write([]byte) (int, error) { return 0, w.err }
+
+func TestXargsTraceWriteErrorStopsCommand(t *testing.T) {
+	t.Run("serial stderr failure", func(t *testing.T) {
+		h := newHarness(t)
+		log := &batchLog{}
+		h.nested = log
+		traceErr := errors.New("trace pipe closed")
+		request, release := h.bind("xargs -t echo")
+		defer release()
+		var stdout bytes.Buffer
+		result, err := h.owners.Builtins(h.ports())["xargs"].Invoke(t.Context(), request, commandprogram.Streams{
+			Input:  io.NopCloser(strings.NewReader("alpha\n")),
+			Output: &stdout,
+			Error:  failingTraceWriter{err: traceErr},
+		})
+		if validation := result.Validate(); validation != nil {
+			t.Fatalf("invalid producer result %+v: %v", result, validation)
+		}
+		if !errors.Is(err, traceErr) || result.Terminal != toolcontract.ProducerFailed {
+			t.Fatalf("result=%+v err=%v, want failed with %v", result, err, traceErr)
+		}
+		if len(log.batches) != 0 {
+			t.Fatalf("command ran despite trace write failure: %v", log.batches)
+		}
+	})
+	t.Run("parallel trace buffer limit", func(t *testing.T) {
+		h := newHarness(t)
+		log := &batchLog{}
+		h.nested = log
+		h.owners.limits["stream_bytes"] = 4
+		reject := h.run("xargs -t -P2 echo", "alpha\n").expectRefusal(t, "trace over stream_bytes", "COMMAND_LIMIT_EXCEEDED")
+		if reject.Data["limit_id"] != "stream_bytes" {
+			t.Fatalf("limit %+v", reject.Data)
+		}
+		if len(log.batches) != 0 {
+			t.Fatalf("parallel command ran despite trace write failure: %v", log.batches)
+		}
+	})
 }

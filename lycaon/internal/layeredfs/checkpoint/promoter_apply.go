@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -23,7 +25,6 @@ const (
 	EffectCompleted                EffectStatus    = "completed"
 	EffectSkipped                  EffectStatus    = "skipped"
 	PromotionStateApplied          PromotionState  = "applied"
-	PromotionStateRejected         PromotionState  = "rejected"
 	ApplyFaultMidFileApply         ApplyFaultStage = "mid_file_apply"
 	ApplyFaultAfterFilesBeforeRefs ApplyFaultStage = "after_files_before_refs"
 )
@@ -35,11 +36,11 @@ type PromotionJournalRecord struct {
 	CheckpointID        string                    `json:"checkpoint_id"`
 	PreviewID           string                    `json:"preview_id"`
 	State               PromotionState            `json:"state"`
-	RejectionReason     string                    `json:"rejection_reason,omitempty"`
 	FilePromotionStatus EffectStatus              `json:"file_promotion_status"`
 	RefImportStatus     EffectStatus              `json:"ref_import_status"`
 	ImportedRefs        map[string]string         `json:"imported_refs,omitempty"`
 	AppliedPaths        []layeredfs.QualifiedPath `json:"applied_paths,omitempty"`
+	DroppedPaths        []layeredfs.QualifiedPath `json:"dropped_paths,omitempty"`
 	UpdatedAt           time.Time                 `json:"updated_at"`
 }
 
@@ -72,7 +73,7 @@ func (txn *Transaction) applyCheckpoint(ctx context.Context, pr *Promoter, req A
 	if len(txn.journal.Targets) > 0 {
 		return nil, errAppliedTwice
 	}
-	if req.Preview == nil || len(req.Preview.Conflicts) > 0 {
+	if req.Preview == nil {
 		return nil, ErrUnresolvedConflict
 	}
 	m, err := pr.cfg.Store.LoadManifest(req.Preview.CheckpointID)
@@ -90,8 +91,8 @@ func (txn *Transaction) applyCheckpoint(ctx context.Context, pr *Promoter, req A
 	if found && existing.State == PromotionStateApplied {
 		return &existing, nil
 	}
-	if err := pr.RevalidatePreviewTargets(req.Preview); err != nil {
-		return nil, err
+	if len(req.Preview.Conflicts) > 0 {
+		return nil, ErrUnresolvedConflict
 	}
 	if err := txn.addRoots(pr.cfg.TargetRoots); err != nil {
 		return nil, err
@@ -127,7 +128,10 @@ func (txn *Transaction) applyCheckpoint(ctx context.Context, pr *Promoter, req A
 	if err := txn.JoinRecords(records...); err != nil {
 		return nil, err
 	}
-	if err := txn.mutateTargets(ctx, changes, req.FaultInjector); err != nil {
+	verify := func() error {
+		return verifyRecordedPreview(txn.journal.Targets, txn.respelled, pr, req.Preview)
+	}
+	if err := txn.mutateTargets(ctx, changes, verify, req.FaultInjector); err != nil {
 		return nil, err
 	}
 	if err := txn.reach(StepFilesApplied, ""); err != nil {
@@ -140,7 +144,8 @@ func (txn *Transaction) applyCheckpoint(ctx context.Context, pr *Promoter, req A
 	}
 	rec := PromotionJournalRecord{
 		TransactionID: txID, CheckpointID: m.CheckpointID, PreviewID: req.Preview.PreviewID, State: PromotionStateApplied,
-		FilePromotionStatus: EffectCompleted, RefImportStatus: refStatus, UpdatedAt: time.Now().UTC(),
+		FilePromotionStatus: EffectCompleted, RefImportStatus: refStatus,
+		DroppedPaths: slices.Clone(req.Preview.DroppedPaths), UpdatedAt: time.Now().UTC(),
 	}
 	for _, change := range req.Preview.PlannedChanges {
 		rec.AppliedPaths = append(rec.AppliedPaths, change.Path)
@@ -157,26 +162,58 @@ func (txn *Transaction) applyCheckpoint(ctx context.Context, pr *Promoter, req A
 	return &rec, nil
 }
 
-// Reject records a rejected checkpoint outcome while preserving the checkpoint and its blobs in the store.
-func (pr *Promoter) Reject(_ context.Context, checkpointID, reason string) (*PromotionJournalRecord, error) {
-	if _, err := pr.cfg.Store.LoadManifest(checkpointID); err != nil {
-		return nil, err
+func verifyRecordedPreview(targets []targetUndo, respelled map[layeredfs.QualifiedPath]bool, pr *Promoter, preview *PromotionPreview) error {
+	for _, target := range targets {
+		if respelled[target.Path] {
+			continue
+		}
+		if obs, ok := preview.TargetObservations[pathKey(target.Path)]; ok && !obs.ExactName {
+			if !sameTargetImageAndObservation(target.Before, obs) {
+				return fmt.Errorf("%w: path %s:%s changed before apply", ErrStalePreviewTargetChanged, obs.Path.RootID, obs.Path.Rel)
+			}
+		}
 	}
-	rec := PromotionJournalRecord{
-		TransactionID: "tx-" + checkpointID, CheckpointID: checkpointID, State: PromotionStateRejected,
-		RejectionReason: reason, FilePromotionStatus: EffectSkipped, RefImportStatus: EffectSkipped,
-		UpdatedAt: time.Now().UTC(),
+	return pr.RevalidatePreviewTargets(preview)
+}
+
+func sameTargetImageAndObservation(img targetImage, obs TargetObservation) bool {
+	if img.Kind != obs.Kind || !sameAttributes(img.Xattrs, obs.Xattrs) {
+		return false
 	}
-	if err := pr.savePromotionRecord(rec); err != nil {
-		return nil, err
+	switch obs.Kind {
+	case layeredfs.EntryAbsent:
+		return true
+	case layeredfs.EntryRegular:
+		return img.SHA256 == obs.SHA256 && img.Size == obs.Size && img.Mode.Perm() == obs.Mode.Perm()
+	case layeredfs.EntrySymlink:
+		return img.LinkTarget == obs.LinkTarget
+	case layeredfs.EntryDirectory:
+		return img.Mode.Perm() == obs.Mode.Perm()
+	case layeredfs.EntryFIFO, layeredfs.EntrySocket:
+		return false
 	}
-	return &rec, nil
+	return false
 }
 
 // RevalidatePreviewTargets checks the bound target facts still hold.
 func (pr *Promoter) RevalidatePreviewTargets(preview *PromotionPreview) error {
+	pr.targets.holdRoots()
+	defer pr.targets.releaseRoots()
 	plan := newTargetPlan(pr.targets)
 	for _, obs := range preview.TargetObservations {
+		if obs.ExactName {
+			if strings.TrimSpace(pr.targets.roots[obs.Path.RootID]) == "" {
+				continue
+			}
+			cur, err := pr.targets.observeExactTarget(obs.Path)
+			if err != nil {
+				return err
+			}
+			if !sameTargetObservation(obs, cur) {
+				return fmt.Errorf("%w: path %s:%s changed before apply", ErrStalePreviewTargetChanged, obs.Path.RootID, obs.Path.Rel)
+			}
+			continue
+		}
 		target, err := plan.locate(obs.Path)
 		if err != nil {
 			return err
@@ -193,7 +230,7 @@ func (pr *Promoter) RevalidatePreviewTargets(preview *PromotionPreview) error {
 }
 
 func sameTargetObservation(a, b TargetObservation) bool {
-	if a.Kind != b.Kind {
+	if a.Kind != b.Kind || !sameAttributes(a.Xattrs, b.Xattrs) {
 		return false
 	}
 	switch a.Kind {

@@ -48,7 +48,6 @@ func (e *Capabilities) buildDirectIPApprovalReview(ctx context.Context, tool str
 
 // DirectIPReview is the exact-action identity a direct-IP card and lease share.
 func DirectIPReview(tool string, args map[string]any, tc tools.ToolContext, declared, overlayWriteRoots []string) (hitl.ProposedAction, hitl.DirectIPLease) {
-	rootSession := tc.ChatSessionID()
 	confInputs := tools.ActionConfineInputsForContext(tc, overlayWriteRoots)
 	confInputs.DirectIP = true
 	confInputs.DirectIPDeclared = declared
@@ -66,14 +65,7 @@ func DirectIPReview(tool string, args map[string]any, tc tools.ToolContext, decl
 		Presentation: hitl.ActionPresentation{
 			Command: commandsurface.PrimaryCommandLine(args, nil),
 		},
-		Scope: hitl.ActionScope{
-			ProjectID:          tc.Identity.ProjectID,
-			ProjectDir:         tc.ActiveRootPath(),
-			SessionID:          tc.Identity.SessionID,
-			RootSessionID:      rootSession,
-			SessionScratchRoot: tc.Host.SessionScratchDir,
-			SessionOutputRoot:  tc.Host.SessionOutputDir,
-		},
+		Scope: tc.ApprovalScope(),
 		Sockets: hitl.ActionSockets{
 			SocketGrants:            append([]confine.SocketGrant(nil), tc.Socket.SocketGrants...),
 			SocketScopes:            maps.Clone(tc.Socket.SocketScopes),

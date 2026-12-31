@@ -61,13 +61,8 @@ def render_shared(run_root_path: str | Path, template_path: Path = TEMPLATE) -> 
     return template.replace(PLACEHOLDER, validated_root)
 
 
-def render_profile(
-    run_root_path: str | Path,
-    sidecars: Sequence[tuple[str, str, str]] = (),
-    template_path: Path = TEMPLATE,
-) -> str:
-    """Render shared declarations plus distinct workflow-specific sidecar profiles."""
-    blocks = [render_shared(run_root_path, template_path).rstrip("\n")]
+def _render_sidecar_blocks(sidecars: Sequence[tuple[str, str, str]]) -> list[str]:
+    blocks = []
     for name, base, suffix in sidecars:
         if not _PROFILE_NAME_RE.match(name):
             raise ValueError(f"invalid sidecar profile name: {name!r}")
@@ -77,6 +72,24 @@ def render_profile(
         blocks.append(
             f'profile {name} "{validated_base}{suffix}" flags=(unconfined) {{\n  userns,\n}}'
         )
+    return blocks
+
+
+def render_sidecars(sidecars: Sequence[tuple[str, str, str]]) -> str:
+    """Render standalone workflow-specific sidecar profiles without shared verification grants."""
+    if not sidecars:
+        raise ValueError("at least one sidecar profile is required")
+    header = "abi <abi/4.0>,\n\ninclude <tunables/global>"
+    return "\n\n".join([header, *_render_sidecar_blocks(sidecars)]) + "\n"
+
+
+def render_profile(
+    run_root_path: str | Path,
+    sidecars: Sequence[tuple[str, str, str]] = (),
+    template_path: Path = TEMPLATE,
+) -> str:
+    """Render shared declarations plus distinct workflow-specific sidecar profiles."""
+    blocks = [render_shared(run_root_path, template_path).rstrip("\n"), *_render_sidecar_blocks(sidecars)]
     return "\n\n".join(blocks) + "\n"
 
 
@@ -85,14 +98,22 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--run-root", help="Resolved verification run root (defaults to artifact_paths.run_root).")
     parser.add_argument("--template", type=Path, default=TEMPLATE, help="Path to the shared profile template.")
     parser.add_argument(
+        "--sidecars-only",
+        action="store_true",
+        help="Render only the requested --sidecar profiles without shared verification grants.",
+    )
+    parser.add_argument(
         "--sidecar",
         action="append",
         default=[],
         help="Workflow-specific sidecar in '<name>=<literal-base>:<suffix>' form.",
     )
     args = parser.parse_args(argv)
-    target_root = args.run_root if args.run_root is not None else str(resolve_run_root(os.environ))
     sidecars = [parse_sidecar(spec) for spec in args.sidecar]
+    if args.sidecars_only:
+        sys.stdout.write(render_sidecars(sidecars))
+        return 0
+    target_root = args.run_root if args.run_root is not None else str(resolve_run_root(os.environ))
     sys.stdout.write(render_profile(target_root, sidecars=sidecars, template_path=args.template))
     return 0
 

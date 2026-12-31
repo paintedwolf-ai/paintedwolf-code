@@ -10,6 +10,8 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
+	workflowblueprintfiles "github.com/lycaon/lycaon/internal/workflow/blueprintfiles"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -105,7 +107,8 @@ func TestPlanFlowPrimitivesWorkflow(t *testing.T) {
 		t.Fatalf("phase = %q want approve", run.CurrentPhase)
 	}
 
-	run, err = h.Workflows.Manager.Approvals.SyncHumanApproval(ctx, run.ID, dir)
+	content, _ := workflowblueprintfiles.ResolveContent(ctx, run, dir, run.BlueprintPath)
+	run, err = h.Workflows.Manager.Approvals.SyncHumanApproval(ctx, run.ID, dir, workflowdef.HashBlueprintContent(content))
 	testutil.FailErr(t, "SyncHumanApproval", err)
 	if run.CurrentPhase != "done" {
 		t.Fatalf("phase = %q want done", run.CurrentPhase)

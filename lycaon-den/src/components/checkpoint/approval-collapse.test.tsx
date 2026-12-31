@@ -16,7 +16,6 @@ function checkpoint(overrides: Partial<PendingCheckpoint> = {}): PendingCheckpoi
     sessionId: "session-1",
     kind: "tool_approval",
     status: "pending",
-    issuedAt: "2026-09-03T00:00:00Z",
     tool_approval: toolApprovalFixture({ command: "git push origin main" }),
     ...overrides,
   };

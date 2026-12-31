@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/workerresults"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -55,7 +56,7 @@ func (s *Bootstrap) HandleSessionBootstrap(w http.ResponseWriter, r *http.Reques
 		s.responses.InternalError(w, r, err)
 		return
 	}
-	findingsDigest := findings.BuildDigestFromRows(rows, root)
+	findingsDigest := findings.BuildDigestFromRows(rows)
 	queue := s.Sessions.Chats.Drafts.Snapshot(id)
 	coordinator, err := s.Sessions.Coordinator.Context.RunContext(r.Context(), id)
 	if err != nil {
@@ -105,12 +106,12 @@ func (s *Bootstrap) sessionBootstrapWorkersAndCheckpoints(
 	sessionID string,
 ) ([]wire.WorkerTask, []wire.CheckpointEvent, error) {
 	workers := []wire.WorkerTask{}
-	if s.Workers != nil {
-		listed, err := s.Workers.ListBySession(ctx, projectID, sessionID)
+	if s.Tasks != nil {
+		listed, err := s.Tasks.ListBySession(ctx, projectID, sessionID)
 		if err != nil {
 			return nil, nil, err
 		}
-		workers = append(workers, listed...)
+		workers = workerresults.PublicTasks(listed)
 	}
 	if s.Checkpoints == nil {
 		return workers, []wire.CheckpointEvent{}, nil

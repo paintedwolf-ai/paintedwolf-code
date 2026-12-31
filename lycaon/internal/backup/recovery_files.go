@@ -98,17 +98,17 @@ func copySnapshotStream(ctx context.Context, src, dest string, mode os.FileMode)
 	return err
 }
 
-// Snapshot symlinks store their target as regular-file content.
-func copySnapshotSource(ctx context.Context, source archiveSource, dest string) (bool, error) {
+// Snapshot symlinks store their validated target text as regular-file content.
+func copySnapshotSource(ctx context.Context, root, rel string, source archiveSource, dest string) (bool, error) {
 	if source.kind == fileKindRegular {
 		return copySnapshotRegular(ctx, source, dest)
 	}
-	target, err := os.Readlink(source.path)
+	target, err := storedLinkTarget(root, rel, source.path)
 	if err != nil {
 		return false, err
 	}
-	if len(target) == 0 || int64(len(target)) > maxSymlinkTargetBytes {
-		return false, fmt.Errorf("invalid recovery symlink target")
+	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
+		return false, err
 	}
 	_, err = fseffect.Replace(fseffect.ReplaceRequest{Location: fseffect.PathLocation(dest), Source: strings.NewReader(target), Mode: fileMode, DirMode: 0o700})
 	return false, err

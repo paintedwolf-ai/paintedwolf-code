@@ -218,8 +218,14 @@ func observedLink(rootPath, rel string) (*observedFile, error) {
 	if err != nil {
 		return nil, err
 	}
-	raw := []byte(text)
-	return &observedFile{path: rel, kind: EntryKindLink, sha: sourceblob.ContentSHA(raw), bytes: raw, size: int64(len(raw))}, nil
+	raw, sha, size := LinkContent(text)
+	return &observedFile{path: rel, kind: EntryKindLink, sha: sha, bytes: raw, size: size}, nil
+}
+
+// LinkContent records the link text itself, including its exact spelling.
+func LinkContent(text string) (body []byte, digest string, size int64) {
+	body = []byte(text)
+	return body, sourceblob.ContentSHA(body), int64(len(body))
 }
 
 // Compare raw digests, then retained object IDs, then file bytes.

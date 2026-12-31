@@ -5,7 +5,9 @@ package fseffect
 import (
 	"fmt"
 	"io/fs"
+	"os"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"golang.org/x/sys/unix"
 )
 
@@ -23,15 +25,38 @@ func LinkIntoStaging(from, to Location) error {
 		return err
 	}
 	defer destination.close()
+	return linkRegularAt(source.fd, source.name, destination.fd, destination.name)
+}
+
+// LinkRegularChild adds a name between two held directories. The caller
+// holds both roots through publication and is responsible for durability.
+func LinkRegularChild(from *os.Root, name string, to *os.Root, dest string) error {
+	if !fspath.DirectChild(name) || !fspath.DirectChild(dest) {
+		return ErrInvalidPath
+	}
+	src, err := from.Open(".")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = src.Close() }()
+	dst, err := to.Open(".")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dst.Close() }()
+	return linkRegularAt(int(src.Fd()), name, int(dst.Fd()), dest)
+}
+
+func linkRegularAt(from int, name string, to int, dest string) error {
 	var st unix.Stat_t
-	if err := unix.Fstatat(source.fd, source.name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-		return &fs.PathError{Op: "stat link source", Path: source.name, Err: err}
+	if err := unix.Fstatat(from, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return &fs.PathError{Op: "stat link source", Path: name, Err: err}
 	}
 	if st.Mode&unix.S_IFMT != unix.S_IFREG {
-		return fmt.Errorf("%w: hard link source %s is not a regular file", ErrPostcondition, source.name)
+		return fmt.Errorf("%w: hard link source %s is not a regular file", ErrPostcondition, name)
 	}
-	if err := unix.Linkat(source.fd, source.name, destination.fd, destination.name, 0); err != nil {
-		return &fs.PathError{Op: "hard link", Path: destination.name, Err: err}
+	if err := unix.Linkat(from, name, to, dest, 0); err != nil {
+		return &fs.PathError{Op: "hard link", Path: dest, Err: err}
 	}
 	return nil
 }

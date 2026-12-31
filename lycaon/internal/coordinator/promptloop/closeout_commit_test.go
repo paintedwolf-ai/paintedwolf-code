@@ -885,40 +885,36 @@ func blockedReportDisposition() *promptresult.EligibilityDisposition {
 }
 
 func TestHandleAcceptedCloseoutReport_BlockedReportValidationAndPromotionDrift(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		md   string
-	}{
-		{name: "ordinary draft", md: "All done."},
-		{name: "successful verify draft", md: "All done.\n[verify: project - go test passed]"},
-		{name: "invalid blocked draft without reason", md: "Gate failed.\n[verify: blocked]"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			promoteCalls, resumeCalled := 0, 0
-			loop := newBlockedReportLoop(blockedReportDisposition, nil, &promoteCalls, &resumeCalled)
-			var archivedCode string
-			drafts := &inPlaceStore{}
-			loop.Projection.Deps.AppendDraftVersion = func(_ context.Context, _, _, _, code string) (int, error) {
-				archivedCode = code
-				return 1, nil
-			}
-			loop.Projection.Deps.UpdateMessage = drafts.Update
-			draft := guidance.ParseCloseoutDraft(tc.md, citationmd.Options{})
-			msg := api.Message{ID: "a-1", Role: api.MessageRoleAssistant, Content: draft.Synthesis, DraftStatus: api.DraftStatusLive}
-			drafts.Append(msg)
-			out, err := loop.Closeout.handleAcceptedCloseoutReport(
-				t.Context(), &api.Session{ID: "coord-1", ProjectID: "proj-1"}, "coord-1", "implement_investigate",
-				&promptLoopTurnState{}, []api.Message{msg}, msg, guidance.CloseoutRead{Draft: draft},
-			)
-			testutil.FailErr(t, "handleAcceptedCloseoutReport", err)
-			if out.committed || !out.retry || promoteCalls != 0 || resumeCalled != 1 {
-				t.Fatalf("%s must not commit under blocked_report: out=%+v promoteCalls=%d", tc.name, out, promoteCalls)
-			}
-			if archivedCode != policycode.ProgressOpenBeforeCloseout.String() {
-				t.Fatalf("%s archived remedy code = %q, want %q", tc.name, archivedCode, policycode.ProgressOpenBeforeCloseout)
-			}
-		})
-	}
+	t.Run("blocked disposition rejects closeout even with literal verify text", func(t *testing.T) {
+		promoteCalls, resumeCalled := 0, 0
+		blocked := func() *promptresult.EligibilityDisposition {
+			d := blockedReportDisposition()
+			d.Status = promptresult.EligibilityStatusBlocked
+			return d
+		}
+		loop := newBlockedReportLoop(blocked, nil, &promoteCalls, &resumeCalled)
+		var archivedCode string
+		drafts := &inPlaceStore{}
+		loop.Projection.Deps.AppendDraftVersion = func(_ context.Context, _, _, _, code string) (int, error) {
+			archivedCode = code
+			return 1, nil
+		}
+		loop.Projection.Deps.UpdateMessage = drafts.Update
+		draft := guidance.ParseCloseoutDraft("Gate failed with exit 255.", citationmd.Options{})
+		msg := api.Message{ID: "a-1", Role: api.MessageRoleAssistant, Content: draft.Synthesis, DraftStatus: api.DraftStatusLive}
+		drafts.Append(msg)
+		out, err := loop.Closeout.handleAcceptedCloseoutReport(
+			t.Context(), &api.Session{ID: "coord-1", ProjectID: "proj-1"}, "coord-1", "implement_investigate",
+			&promptLoopTurnState{}, []api.Message{msg}, msg, guidance.CloseoutRead{Draft: draft},
+		)
+		testutil.FailErr(t, "handleAcceptedCloseoutReport", err)
+		if out.committed || !out.retry || promoteCalls != 0 || resumeCalled != 1 {
+			t.Fatalf("blocked disposition must not commit: out=%+v promoteCalls=%d", out, promoteCalls)
+		}
+		if archivedCode != policycode.ProgressOpenBeforeCloseout.String() {
+			t.Fatalf("archived remedy code = %q, want %q", archivedCode, policycode.ProgressOpenBeforeCloseout)
+		}
+	})
 
 	t.Run("valid blocked draft invokes barrier in blocked-report mode and commits", func(t *testing.T) {
 		promoteCalls, resumeCalled, barrierCalls := 0, 0, 0
@@ -928,7 +924,7 @@ func TestHandleAcceptedCloseoutReport_BlockedReportValidationAndPromotionDrift(t
 			sawMode = mode
 			return nil
 		}, &promoteCalls, &resumeCalled)
-		draft := guidance.ParseCloseoutDraft("Gate failed.\n[verify: blocked - Full gate exited 255]", citationmd.Options{})
+		draft := guidance.ParseCloseoutDraft("Gate failed with exit 255.", citationmd.Options{})
 		msg := api.Message{ID: "a-2", Role: api.MessageRoleAssistant, Content: draft.Synthesis, DraftStatus: api.DraftStatusLive}
 		out, err := loop.Closeout.handleAcceptedCloseoutReport(
 			t.Context(), &api.Session{ID: "coord-1", ProjectID: "proj-1"}, "coord-1", "implement_investigate",
@@ -957,7 +953,7 @@ func TestHandleAcceptedCloseoutReport_BlockedReportValidationAndPromotionDrift(t
 			return 1, nil
 		}
 		loop.Projection.Deps.UpdateMessage = drafts.Update
-		draft := guidance.ParseCloseoutDraft("Gate failed.\n[verify: blocked - Full gate exited 255]", citationmd.Options{})
+		draft := guidance.ParseCloseoutDraft("Gate failed with exit 255.", citationmd.Options{})
 		msg := api.Message{ID: "a-gate", Role: api.MessageRoleAssistant, Content: draft.Synthesis, DraftStatus: api.DraftStatusLive}
 		drafts.Append(msg)
 		out, err := loop.Closeout.handleAcceptedCloseoutReport(
@@ -1002,7 +998,7 @@ func TestHandleAcceptedCloseoutReport_BlockedReportValidationAndPromotionDrift(t
 			return 1, nil
 		}
 		loop.Projection.Deps.UpdateMessage = drafts.Update
-		draft := guidance.ParseCloseoutDraft("Gate failed.\n[verify: blocked - Full gate exited 255]", citationmd.Options{})
+		draft := guidance.ParseCloseoutDraft("Gate failed with exit 255.", citationmd.Options{})
 		msg := api.Message{ID: "a-3", Role: api.MessageRoleAssistant, Content: draft.Synthesis, DraftStatus: api.DraftStatusLive}
 		drafts.Append(msg)
 		out, err := loop.Closeout.handleAcceptedCloseoutReport(

@@ -19,7 +19,7 @@ func TestEnqueueReplaysSourceToolCallAndRejectsDifferentArguments(t *testing.T) 
 	testdbseed.InsertSessionWithRoot(t, database, "parent-1", testdbseed.DefaultProjectID, root)
 	queue := NewSQLServices(database, 2).Queue
 	task := api.WorkerTask{
-		ParentSessionID: "parent-1", SourceToolCallID: "call-1", SourceArgsDigest: "digest-a",
+		ParentSessionID: "parent-1", SourceCall: api.WorkerSourceCall{ID: "call-1", ArgsDigest: "digest-a"},
 		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: root, AgentType: "implementer",
 		Status: api.WorkerStatusPending, ExecutionTarget: api.ExecutionTargetLocal,
 		Prompt: "Inspect the project", Brief: "Inspect the project",
@@ -31,11 +31,11 @@ func TestEnqueueReplaysSourceToolCallAndRejectsDifferentArguments(t *testing.T) 
 	if replayedID != firstID {
 		t.Fatalf("replayed id = %s want %s", replayedID, firstID)
 	}
-	task.SourceArgsDigest = "digest-b"
+	task.SourceCall.ArgsDigest = "digest-b"
 	if _, err := queue.Enqueue(ctx, task); err == nil {
 		t.Fatal("expected source tool-call conflict")
 	}
-	jobs, err := queue.ListBySession(ctx, testdbseed.DefaultProjectID, "parent-1")
+	jobs, err := queue.reads.ListBySession(ctx, testdbseed.DefaultProjectID, "parent-1")
 	testutil.FailErr(t, "list jobs", err)
 	if len(jobs) != 1 {
 		t.Fatalf("jobs = %d want 1", len(jobs))

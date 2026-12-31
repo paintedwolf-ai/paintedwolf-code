@@ -59,3 +59,51 @@ fn cancellation_and_native_failure_never_mint_selection_authority() {
     let filter = PickFilter { name: "Files".into(), extensions: vec!["tar.gz".into(), "md".into()] };
     assert!(select_path(options(PickTarget::File { filter: Some(filter) }), |_| Ok(None)).is_ok());
 }
+
+#[cfg(unix)]
+#[test]
+fn non_utf8_picked_paths_are_refused_rather_than_altered() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    const NON_UTF8_ERR: &str = "The selected location cannot be represented as UTF-8 text";
+    let root = crate::test_support::TempDir::new("non-utf8-picker");
+
+    // A non-existent save path inside an existing UTF-8 directory passes
+    // valid_selection on both Linux and macOS, proving the UTF-8 refusal directly.
+    let bad_save = root.path().join(OsStr::from_bytes(b"save-\xff.txt"));
+    assert_eq!(
+        select_path(
+            options(PickTarget::Save { file_name: "draft.txt".into() }),
+            |_| Ok(Some(bad_save.clone())),
+        ),
+        Err(PathPickError::Other(NON_UTF8_ERR.into())),
+    );
+    assert_eq!(picked_path_text(&bad_save), Err(NON_UTF8_ERR.into()));
+
+    // macOS APFS/HFS+ rejects creating non-UTF-8 entries on disk (EILSEQ), so
+    // real-entry Folder, File, and multi-file checks run on other Unix systems.
+    #[cfg(not(target_os = "macos"))]
+    {
+        let bad_dir = root.path().join(OsStr::from_bytes(b"dir-\xff"));
+        std::fs::create_dir(&bad_dir).unwrap();
+        let bad_file = root.path().join(OsStr::from_bytes(b"file-\xff.txt"));
+        std::fs::write(&bad_file, b"fixture").unwrap();
+
+        assert_eq!(
+            select_path(options(PickTarget::Folder), |_| Ok(Some(bad_dir.clone()))),
+            Err(PathPickError::Other(NON_UTF8_ERR.into())),
+        );
+        assert_eq!(
+            select_path(options(PickTarget::File { filter: None }), |_| Ok(Some(bad_file.clone()))),
+            Err(PathPickError::Other(NON_UTF8_ERR.into())),
+        );
+        assert_eq!(
+            select_paths(
+                PickMultiOptions { title: "Attach files".into(), filter: None },
+                |_, _| Ok(vec![bad_file.clone()]),
+            ),
+            Err(NON_UTF8_ERR.into()),
+        );
+    }
+}

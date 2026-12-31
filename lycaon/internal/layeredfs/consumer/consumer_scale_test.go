@@ -258,7 +258,7 @@ func TestInstrumentedFullWorkerTurnOn2MEntrySimulatedLower(t *testing.T) {
 		t.Fatalf("NewPublisher: %v", err)
 	}
 	pubRes, err := pub.Publish(ctx, checkpoint.PublishRequest{
-		CheckpointID: "ckpt-2m-turn", Trigger: checkpoint.TriggerForegroundCommand,
+		CheckpointID: "ckpt-2m-turn", Trigger: checkpoint.TriggerWorkerCompletion,
 	})
 	if err != nil || len(pubRes.Manifest.Entries) != 2 {
 		t.Fatalf("Publish checkpoint got %v, err=%v", pubRes, err)

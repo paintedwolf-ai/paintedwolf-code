@@ -36,4 +36,18 @@ describe("nativePathDialog", () => {
       nativePathDialog("Open project folder", { kind: "folder" }),
     ).resolves.toBeNull();
   });
+
+  it("preserves exact picked folder names including trailing spaces beside a neighbour", async () => {
+    invoke.mockResolvedValueOnce({ path: "/tmp/work", grant: null });
+    await expect(nativePathDialog("Open project folder", { kind: "folder" }))
+      .resolves.toEqual({ path: "/tmp/work", grant: null });
+
+    invoke.mockResolvedValueOnce({ path: "/tmp/work ", grant: null });
+    await expect(nativePathDialog("Open project folder", { kind: "folder" }))
+      .resolves.toEqual({ path: "/tmp/work ", grant: null });
+
+    invoke.mockResolvedValueOnce({ path: "   ", grant: null });
+    await expect(nativePathDialog("Open project folder", { kind: "folder" }))
+      .resolves.toBeNull();
+  });
 });

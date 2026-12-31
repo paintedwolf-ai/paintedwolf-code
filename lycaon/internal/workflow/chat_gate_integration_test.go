@@ -83,7 +83,7 @@ func TestSyncHumanApprovalAutoAdvancesPlanRun(t *testing.T) {
 		t.Fatalf("phase = %q want approve", run.CurrentPhase)
 	}
 
-	synced, err := mgr.Approvals.SyncHumanApproval(workflowCaller(t, repositories), run.ID, projectDir)
+	synced, err := syncHumanApprovalForTest(workflowCaller(t, repositories), mgr, run.ID, projectDir)
 	testutil.FailErr(t, "SyncHumanApproval", err)
 	if synced == nil || synced.CurrentPhase != "execute" {
 		t.Fatalf("phase = %q want execute after API approval", synced.CurrentPhase)

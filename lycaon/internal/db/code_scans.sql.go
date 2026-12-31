@@ -598,6 +598,17 @@ func (q *Queries) GetScanBaseSnapshot(ctx context.Context, scanID string) (strin
 	return base_snapshot_id, err
 }
 
+const getScanCanonicalPath = `-- name: GetScanCanonicalPath :one
+SELECT canonical_path FROM code_scans WHERE id = ?
+`
+
+func (q *Queries) GetScanCanonicalPath(ctx context.Context, id string) (string, error) {
+	row := q.db.QueryRowContext(ctx, getScanCanonicalPath, id)
+	var canonical_path string
+	err := row.Scan(&canonical_path)
+	return canonical_path, err
+}
+
 const getScanFindingSetForScan = `-- name: GetScanFindingSetForScan :one
 SELECT fs.id, fs.coverage_status
 FROM scan_run_facts AS facts
@@ -883,7 +894,9 @@ INSERT INTO security_assessments (
     ?6, ?7,
     ?8, ?9
 )
-ON CONFLICT(id) DO NOTHING
+ON CONFLICT(id) DO UPDATE SET source_snapshot_id = excluded.source_snapshot_id
+WHERE security_assessments.source_snapshot_id = ''
+  AND security_assessments.canonical_path = excluded.canonical_path
 `
 
 type InsertSecurityAssessmentParams struct {

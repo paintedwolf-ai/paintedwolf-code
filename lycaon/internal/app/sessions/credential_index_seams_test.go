@@ -7,17 +7,10 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
-
-// withCallID names the waiting call through its context, as production
-// callers do.
-func withCallID(ctx context.Context, callID string) context.Context {
-	id := observability.CallIdentityFromContext(ctx)
-	id.CallID = callID
-	return observability.WithCallIdentity(ctx, id)
-}
 
 // stepLog observes settled step records at the index's step sink, which still
 // emits each through the production sink.
@@ -93,32 +86,17 @@ func (c *incidentLogCapture) awaitPhase(t *testing.T, step string, phase observa
 // walkFSHooks interposes test actions on the production walk operations.
 // Each hook runs before the delegated operation and receives its operand.
 type walkFSHooks struct {
-	lstat     func(rel string)
-	lstatPath func(abs string)
 	openChild func(name string)
 	readDir   func(rel string)
 	readFile  func(rel string)
 	// afterRead runs once rel's content was read, before it is observed.
-	afterRead  func(rel string)
-	afterProbe func(rootPath string)
-	afterOpen  func(rootPath string)
+	afterRead func(rel string)
+	afterOpen func(rootPath string)
 }
 
 func (h walkFSHooks) install(idx *credentialIndex) {
 	base := idx.walkFS
 	ops := base
-	if h.lstat != nil {
-		ops.lstat = func(root *os.Root, rel string) (fs.FileInfo, error) {
-			h.lstat(rel)
-			return base.lstat(root, rel)
-		}
-	}
-	if h.lstatPath != nil {
-		ops.lstatPath = func(abs string) (fs.FileInfo, error) {
-			h.lstatPath(abs)
-			return base.lstatPath(abs)
-		}
-	}
 	if h.openChild != nil {
 		ops.openChild = func(parent *os.Root, handle *os.File, name string) (*os.Root, *os.File, error) {
 			h.openChild(name)
@@ -132,22 +110,15 @@ func (h walkFSHooks) install(idx *credentialIndex) {
 		}
 	}
 	if h.readFile != nil || h.afterRead != nil {
-		ops.readFile = func(rel string, parent *os.Root, name string, expect fs.FileInfo) ([]byte, fs.FileInfo, error) {
+		ops.readFile = func(rel string, parent *os.Root, name string, expect fs.FileInfo, record func(fs.FileInfo, fspath.ChangeFloor)) (credentialRead, error) {
 			if h.readFile != nil {
 				h.readFile(rel)
 			}
-			raw, info, err := base.readFile(rel, parent, name, expect)
+			read, err := base.readFile(rel, parent, name, expect, record)
 			if h.afterRead != nil && err == nil {
 				h.afterRead(rel)
 			}
-			return raw, info, err
-		}
-	}
-	if h.afterProbe != nil {
-		ops.probe = func(rootPath string, anchor *pinnedRootAnchor, paths []string) bool {
-			ok := base.probe(rootPath, anchor, paths)
-			h.afterProbe(rootPath)
-			return ok
+			return read, err
 		}
 	}
 	if h.afterOpen != nil {

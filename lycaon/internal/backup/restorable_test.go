@@ -168,6 +168,7 @@ func TestRestorableRelPathTracksTheBackupSet(t *testing.T) {
 		"worker-branches/.adapter/0123456789abcdef/retained-git-store/.space-reserve",
 		"worker-branches/.adapter/0123456789abcdef/retained-git-store/imports/tx-1/obj",
 		"worker-branches/.adapter/0123456789abcdef/job-1/connections.json",
+		"worker-branches/0123456789abcdef/job-1.meta/pristine",
 		"worker-branches/.adapter/recovery/mounts/job-1.json",
 		"worker-branches/.adapter/recovery/state/mounts/job-1.json",
 		"worker-branches/.adapter/recovery/checkpoints/.space-reserve",

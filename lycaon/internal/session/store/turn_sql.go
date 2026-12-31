@@ -176,6 +176,7 @@ func resumeTurnTx(
 	turn.Status = TurnStatusRunning
 	turn.Revision++
 	turn.ActiveAttemptID = attemptID
+	turn.ContinuationHandoff = false
 	turn.Error = ""
 	turn.UpdatedAt = now
 	turn.CompletedAt = nil

@@ -29,9 +29,9 @@ type folderEntry struct {
 
 func (w *workerFolder) capture() {
 	w.t.Helper()
-	handled, err := workspace.PublishBranchCheckpoint(w.t.Context(), w.root)
+	handled, err := workspace.PublishBranchCheckpoint(w.t.Context(), w.state, w.root)
 	testutil.FailErr(w.t, "capture folder", err)
-	if !handled {
+	if handled == "" {
 		w.t.Fatal("the folder has no view to capture through")
 	}
 }
@@ -247,12 +247,12 @@ func TestWorkerFolderConcurrentCaptureAndGitReads(t *testing.T) {
 			captureErrs := make(chan error, 2)
 			for range 2 {
 				wg.Go(func() {
-					handled, err := workspace.PublishBranchCheckpoint(t.Context(), w.root)
+					handled, err := workspace.PublishBranchCheckpoint(t.Context(), w.state, w.root)
 					if err != nil {
 						captureErrs <- err
 						return
 					}
-					if !handled {
+					if handled == "" {
 						captureErrs <- fmt.Errorf("branch %s had no view to capture through", w.root)
 					}
 				})

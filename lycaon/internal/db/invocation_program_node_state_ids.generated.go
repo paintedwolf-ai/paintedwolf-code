@@ -3,19 +3,17 @@
 
 package db
 
-// InvocationProgramNodeState — Whether a command program reached a statement.
+// InvocationProgramNodeState — Whether a command program came to a statement, including one it was then refused.
 type InvocationProgramNodeState string
 
 const (
 	InvocationProgramNodeStateNotStarted InvocationProgramNodeState = "not_started"
 	InvocationProgramNodeStateReached    InvocationProgramNodeState = "reached"
-	InvocationProgramNodeStateUntaken    InvocationProgramNodeState = "untaken"
 )
 
 var allInvocationProgramNodeStateValues = []InvocationProgramNodeState{
 	InvocationProgramNodeStateNotStarted,
 	InvocationProgramNodeStateReached,
-	InvocationProgramNodeStateUntaken,
 }
 
 // AllInvocationProgramNodeStateValues returns every InvocationProgramNodeState in vocab order.

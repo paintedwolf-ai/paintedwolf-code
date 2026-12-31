@@ -413,3 +413,49 @@ func unused() { PublishFact(map[string]int{}, Unused, 1) }
 	}
 	t.Fatal("logging a descriptor without indexing it still counted as publication")
 }
+
+func TestLoadEmittersTracksHostPolicyPassages(t *testing.T) {
+	dir := t.TempDir()
+	write := func(rel, body string) {
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		testutil.FailErr(t, "mkdir "+rel, os.MkdirAll(filepath.Dir(p), 0o755))
+		testutil.FailErr(t, "write "+rel, os.WriteFile(p, []byte(body), 0o600))
+	}
+	write("registry.json", `{"hint_codes":{"HINT":{"summary":"ok"}}}`)
+	write("packs/platform/policy/HINT.yaml", "spec_version: \"1.0\"\nid: HINT\nkind: hint\nmessage: ok\n")
+	write("packs/platform/host/policy-passages.yaml", "paintedwolf.host_passage: \"ok\"\n")
+	write("packs/platform/other/policy-passages.yaml", "paintedwolf.non_host_passage: \"ignored\"\n")
+	write("facts.yaml", "host_facts:\n  - name: paintedwolf.host_passage\n  - name: paintedwolf.non_host_passage\n")
+	write("anchors.yaml", "anchors:\n  - id: anchor.one\n")
+	write("mod/go.mod", "module example.com/passages\n\ngo 1.24\n")
+	write("mod/cmd/app/main.go", "package main\n\nfunc main() { _ = \"HINT\"; _ = \"anchor.one\" }\n")
+
+	emitters, err := reach.LoadEmitters(dir, reach.EmitterSpec{
+		Registry: "registry.json",
+		Policies: "packs",
+		Facts:    "facts.yaml",
+		Anchors:  "anchors.yaml",
+	})
+	testutil.FailErr(t, "load emitters", err)
+	got, err := reach.Run(reach.Config{
+		Dir:      filepath.Join(dir, "mod"),
+		Patterns: []string{"./cmd/..."},
+		GOOS:     []string{"linux"},
+		Report:   regexp.MustCompile(`^example\.com/passages/`),
+		Product:  []string{"./cmd/app"},
+		Emitters: emitters,
+	})
+	testutil.FailErr(t, "reach.Run failed", err)
+	unproduced := map[string]bool{}
+	for _, f := range got {
+		if f.Kind == reach.KindUnproducedFact {
+			unproduced[f.Key] = true
+		}
+	}
+	if unproduced["paintedwolf.host_passage"] {
+		t.Errorf("host/policy-passages.yaml fact reported as unproduced: %v", got)
+	}
+	if !unproduced["paintedwolf.non_host_passage"] {
+		t.Errorf("non-host policy-passages.yaml fact was not reported as unproduced: %v", got)
+	}
+}

@@ -56,6 +56,9 @@ type GlobEntry struct {
 // missing or unreadable directory lists nothing; errors are reserved for
 // cancellation and resource refusals.
 type GlobFiles interface {
+	// ReservedFolder identifies virtual folder variables whose missing
+	// expansions must never initiate a physical directory walk.
+	ReservedFolder(name string) bool
 	// ListDir returns at most maximum+1 entries, so a walk can refuse past its
 	// visit budget without listing the remainder.
 	ListDir(ctx context.Context, dir string, maximum int) ([]GlobEntry, error)

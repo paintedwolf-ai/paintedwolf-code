@@ -133,7 +133,7 @@ func (m *Questions) AssertTask(ctx context.Context, run *api.WorkflowRun, def wo
 	}
 	isContinuation := false
 	for _, prior := range tasks {
-		if prior.SourceToolCallID != "" && prior.SourceToolCallID == task.SourceToolCallID && prior.ParentSessionID == task.ParentSessionID {
+		if prior.SourceCall.ID != "" && prior.SourceCall.ID == task.SourceCall.ID && prior.ParentSessionID == task.ParentSessionID {
 			return nil
 		}
 		if task.ChildSessionID != "" && prior.ChildSessionID == task.ChildSessionID {

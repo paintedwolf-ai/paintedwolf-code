@@ -21,6 +21,7 @@ import (
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerworkspace"
 	"github.com/lycaon/lycaon/internal/workflow"
 )
@@ -38,7 +39,7 @@ type Deps struct {
 	ProjectRules     *rules.ProjectRulesOverlay
 	Store            *sessionstore.Repositories
 	Sessions         *session.Host
-	Workers          worker.WorkerQueue
+	Tasks            worker.WorkerTasks
 	WorkerWorkspaces *workerworkspace.Service
 	Workflows        *workflow.RunManager
 	Settings         *settings.Service
@@ -69,7 +70,7 @@ type Bootstrap struct {
 	SessionView    *sessionview.Projector
 	Sessions       *session.Host
 	SessionStore   requestscope.Sessions
-	Workers        worker.WorkerQueue
+	Tasks          worker.WorkerTasks
 	responses      *httpio.Responder
 }
 
@@ -93,9 +94,10 @@ type Lifecycle struct {
 
 type Navigation struct {
 	Branches         worker.WorkerBranches
+	Records          *workerrecords.Store
 	Sessions         *session.Host
 	SessionStore     requestscope.Sessions
-	Workers          worker.WorkerQueue
+	Tasks            worker.WorkerTasks
 	WorkerWorkspaces *workerworkspace.Service
 	responses        *httpio.Responder
 	sourceWorkspace  *sourceapi.Workspace
@@ -134,9 +136,13 @@ func New(responses *httpio.Responder, background *taskgroup.Group, deps Deps) Ha
 		httpio.Required{Name: "Workflows", Present: deps.Workflows != nil},
 	)
 	h := Handler{}
-	h.Bootstrap = &Bootstrap{Checkpoints: deps.Checkpoints, EventPublisher: deps.EventPublisher, Events: deps.Events, Preview: deps.Preview, ProgressStore: deps.ProgressStore, SessionView: deps.SessionView, Sessions: deps.Sessions, SessionStore: deps.Store.Sessions, Workers: deps.Workers, responses: responses}
+	h.Bootstrap = &Bootstrap{Checkpoints: deps.Checkpoints, EventPublisher: deps.EventPublisher, Events: deps.Events, Preview: deps.Preview, ProgressStore: deps.ProgressStore, SessionView: deps.SessionView, Sessions: deps.Sessions, SessionStore: deps.Store.Sessions, Tasks: deps.Tasks, responses: responses}
 	h.Lifecycle = &Lifecycle{Events: deps.Events, Git: deps.Git, LLMService: deps.LLMService, ProjectRules: deps.ProjectRules, Projects: deps.Projects, Prompt: deps.Prompt.Queue, SessionView: deps.SessionView, Sessions: deps.Sessions, Settings: deps.Settings, SessionStore: deps.Store.Sessions, Workflows: deps.Workflows, background: background, responses: responses, sourceWatch: deps.Sources.Watch, sourceWorkspace: deps.Sources.Workspace}
-	h.Navigation = &Navigation{Branches: deps.Branches, Sessions: deps.Sessions, SessionStore: deps.Store.Sessions, Workers: deps.Workers, WorkerWorkspaces: deps.WorkerWorkspaces, responses: responses, sourceWorkspace: deps.Sources.Workspace}
+	var navRecords *workerrecords.Store
+	if deps.Store != nil && deps.Store.DB() != nil {
+		navRecords = workerrecords.New(deps.Store.DB())
+	}
+	h.Navigation = &Navigation{Branches: deps.Branches, Records: navRecords, Sessions: deps.Sessions, SessionStore: deps.Store.Sessions, Tasks: deps.Tasks, WorkerWorkspaces: deps.WorkerWorkspaces, responses: responses, sourceWorkspace: deps.Sources.Workspace}
 	h.Recovery = &Recovery{Sessions: deps.Sessions, responses: responses}
 	h.Rewind = &Rewind{Sessions: deps.Sessions, responses: responses}
 	h.Transcript = &Transcript{Events: deps.Events, Invocations: deps.Invocations, Projects: deps.Projects, PythonEvidence: deps.PythonEvidence, PythonReceipts: deps.PythonReceipts, Sessions: deps.Sessions, SessionStore: deps.Store.Sessions, TranscriptStore: deps.Store.Transcript, responses: responses}

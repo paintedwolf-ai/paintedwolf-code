@@ -142,7 +142,7 @@ func TestArchiveFormatRejectionCarriesProducerFacts(t *testing.T) {
 		t.Fatalf("vendor/sdk.tar entries = %d, want 1", res.Entries)
 	}
 
-	_, suffixErr := extractor.Run(t.Context(), map[string]any{"path": "vendor/sdk.7z", "dest": "out7z"}, tctx)
+	_, suffixErr := extractor.Extract(t.Context(), native.ExtractInput{Archive: "vendor/sdk.7z", Dest: "out7z", Overwrite: true}, tctx)
 	_, formatErr := extractor.Extract(t.Context(), native.ExtractInput{Archive: "vendor/sdk.tar", Dest: "outfmt", Format: "7z"}, tctx)
 	for _, tc := range []struct {
 		err             error

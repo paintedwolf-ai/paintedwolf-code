@@ -208,6 +208,7 @@ func TestStructuralRetentionLeavesNoScratchToReclaim(t *testing.T) {
 
 	catalog := New()
 	catalog.Trees.treeDir = dir
+	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", catalog.Drain(context.Background())) })
 	removed, err := catalog.Trees.ReconcileTreeStores(t.Context())
 	testutil.FailErr(t, "reconcile structural caches", err)
 	if removed != 0 {

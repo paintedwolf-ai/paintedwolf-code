@@ -1,6 +1,6 @@
 //go:build !race
 
-package promptrender_test
+package promptrender
 
 import (
 	"os"
@@ -9,30 +9,23 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
-
 	"github.com/lycaon/lycaon/internal/protectedpath"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
-
-	"github.com/lycaon/lycaon/test/contract/invariants"
-	"github.com/lycaon/lycaon/test/contract/invariants/promptrender"
+	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
 )
 
 const seededKick = "coordinator-roots-changed"
 
 // On the coordinator kick row, a guidance template, served through the
 // checkout's prompt overlay, that names a tool no coordinator surface offers
-// invariantstest.Fails on every surface; the stock template and a rewording of it that keeps
+// fails on every surface; the stock template and a rewording of it that keeps
 // its names pass.
 func TestPromptRenderReachFailsOnASeededTemplate(t *testing.T) {
 	t.Parallel()
-	kicks := invariantstest.Rule(t, promptrender.Family, "coordinator-kicks-name-only-offered-tools")
+	const guidanceDir = "lycaon/config/packs/painted-wolf/platform/guidance/"
 	stockKick, err := os.ReadFile(filepath.Join(contractcheck.RepoRoot(t), guidanceDir+seededKick+".md"))
 	contractcheck.FailErr(t, "read the stock kick", err)
 	overlay := "lycaon/" + protectedpath.PromptFilesDirName + "/kicks/" + seededKick + ".md"
-	anchors := map[string]string{
-		"lycaon/internal/prompts/render.go": "package prompts\n\ntype FileTemplateEngine struct{}\n\nfunc (e *FileTemplateEngine) RenderKick() {}\n",
-	}
 	reworded := "To keep you oriented: " + strings.ReplaceAll(string(stockKick), "\n\n", "\n\nIn addition: ")
 	seeded := string(stockKick) + "\nTo settle this, call `complete_leg`.\n"
 	// No tool schema has wait_ms, so the argument is stale wherever it is
@@ -52,15 +45,22 @@ func TestPromptRenderReachFailsOnASeededTemplate(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			files := invariantstest.With(anchors, map[string]string{overlay: tc.overlay})
-			res := invariants.Evaluate(invariantstest.Fixture(t, files), kicks)
-			invariantstest.Expect(t, res, tc.want, 0)
-			for _, v := range res.Violations {
-				if !strings.Contains(v.Message, "kick "+seededKick+" ") || !slices.ContainsFunc(tc.names, func(n string) bool { return strings.Contains(v.Message, n) }) {
+			corpus := invariantstest.Fixture(t, invariantstest.With(nil, map[string]string{overlay: tc.overlay}))
+			defer corpus.Close()
+			stock, err := LoadStock(t.Context())
+			requireRender(t, err)
+			stock.Site = corpus.Path("lycaon/" + protectedpath.PromptFilesDirName)
+			var violations []string
+			checkCoordinatorKicks(t, stock, func(v string) { violations = append(violations, v) })
+			if (len(violations) > 0) != (tc.want == invariantstest.Violates) {
+				t.Fatalf("unexpected violations: %v", violations)
+			}
+			for _, v := range violations {
+				if !strings.Contains(v, "kick "+seededKick+" ") || !slices.ContainsFunc(tc.names, func(n string) bool { return strings.Contains(v, n) }) {
 					t.Errorf("violation outside the seeded template and %v: %s", tc.names, v)
 				}
 			}
-			if len(tc.names) > 0 && !slices.ContainsFunc(res.Violations, func(v invariants.Finding) bool { return strings.Contains(v.Message, tc.names[0]) }) {
+			if len(tc.names) > 0 && !slices.ContainsFunc(violations, func(v string) bool { return strings.Contains(v, tc.names[0]) }) {
 				t.Errorf("no violation reports %s", tc.names[0])
 			}
 		})

@@ -9,17 +9,20 @@ import (
 )
 
 var phaseGraph = []invariants.Invariant{{
-	// Every bundled manifest's phase graph is sound: pointers name declared
-	// phases, every phase is reachable from the first, and one is terminal.
 	Name:    "bundled-manifest-phases-reachable",
-	Anchors: []invariants.Anchor{invariants.Func("internal/workflow/definition", "RegistryFromDirs")},
+	Claim:   "Each phase in a bundled manifest must be reachable from the initial phase.",
+	Anchors: []invariants.Anchor{invariants.Func("internal/workflow/definition", "ParseManifestYAML")},
 	Check: func(r *invariants.Run) {
-		reg, err := workflowdef.RegistryFromDirs("")
-		r.Must(err)
-		all := reg.All()
-		r.Expect(len(all), "bundled manifests")
-		for key, m := range all {
-			assertManifestReachability(func(format string, args ...any) { r.Report(key+": "+format, args...) }, m)
+		set := declarations(r)
+		for key, m := range set.raw {
+			if m.Extends != "" {
+				// An overlay can point to inherited nodes. Inspect the merged graph.
+				var err error
+				m, err = workflowdef.ResolveManifestChain(m, set.raw)
+				r.Must(err)
+			}
+			site := set.site(r, key)
+			assertManifestReachability(func(format string, args ...any) { r.ReportInput(site, key+": "+format, args...) }, m)
 		}
 	},
 }}

@@ -146,21 +146,21 @@ func TestRecordAuxRoundTripCompatibilityAndExternalCustodySupersession(t *testin
 	dl1.touchURL("https://first.external.example/a")
 	partialEdit := Record{Handle: "write#1", Kind: "write", Shape: ShapeStructuredEvent, SourceTool: "edit", Path: "saved.txt"}
 	ledgerAfterEdit := AssembleLedger([]Record{dl1, partialEdit})
-	if urls := ExternalCustodyURLs(ledgerAfterEdit, []string{"saved.txt"}); !slices.Equal(urls, []string{"https://first.external.example/a"}) {
-		t.Fatalf("partial edit must preserve external custody URLs, got %v", urls)
+	if urls := ExternalCustody(ledgerAfterEdit, []string{"saved.txt"}); !slices.Equal(urls.URLs, []string{"https://first.external.example/a"}) {
+		t.Fatalf("partial edit must preserve external custody URLs, got %v", urls.URLs)
 	}
 
 	fullWrite := Record{Handle: "write#2", Kind: "write", Shape: ShapeStructuredEvent, SourceTool: "write", Path: "saved.txt"}
 	ledgerAfterFullWrite := AssembleLedger([]Record{dl1, partialEdit, fullWrite})
-	if urls := ExternalCustodyURLs(ledgerAfterFullWrite, []string{"saved.txt"}); len(urls) != 0 {
-		t.Fatalf("full local write must clear older external custody URLs, got %v", urls)
+	if urls := ExternalCustody(ledgerAfterFullWrite, []string{"saved.txt"}); len(urls.URLs) != 0 {
+		t.Fatalf("full local write must clear older external custody URLs, got %v", urls.URLs)
 	}
 
 	// 4. A subsequent external download after a full local write attaches only the new URL, not stale prior URLs.
 	dl2 := Record{Handle: "http_response#2", Kind: "http_response", Shape: ShapeSurfaceSnapshot, SourceTool: "http_request", Path: "saved.txt", Custody: FileCustody{External: true}}
 	dl2.touchURL("https://second.external.example/b")
 	ledgerAfterRedownload := AssembleLedger([]Record{dl1, partialEdit, fullWrite, dl2})
-	if urls := ExternalCustodyURLs(ledgerAfterRedownload, []string{"saved.txt"}); !slices.Equal(urls, []string{"https://second.external.example/b"}) {
-		t.Fatalf("re-download after full write must carry only new URL, got %v", urls)
+	if urls := ExternalCustody(ledgerAfterRedownload, []string{"saved.txt"}); !slices.Equal(urls.URLs, []string{"https://second.external.example/b"}) {
+		t.Fatalf("re-download after full write must carry only new URL, got %v", urls.URLs)
 	}
 }

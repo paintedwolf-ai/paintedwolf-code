@@ -9,6 +9,8 @@ import (
 	"strings"
 	"syscall"
 	"unsafe"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 const (
@@ -65,14 +67,13 @@ func mountTable() ([]syscall.Statfs_t, error) {
 
 // mountsWithin lists mount points at or below dir.
 func mountsWithin(dir string) ([]string, error) {
-	table, err := mountTable()
+	points, err := fspath.MountPoints()
 	if err != nil {
 		return nil, err
 	}
 	clean := canonicalPath(dir)
 	var out []string
-	for i := range table {
-		on := filepath.Clean(int8SliceToString(table[i].Mntonname[:]))
+	for _, on := range points {
 		if on == clean || strings.HasPrefix(on, clean+"/") {
 			out = append(out, on)
 		}

@@ -9,6 +9,33 @@ import (
 	"context"
 )
 
+const findFindingID = `-- name: FindFindingID :one
+SELECT id FROM findings
+WHERE session_id = ? AND agent = ? AND summary = ? AND ref = ? AND body = ?
+ORDER BY id ASC LIMIT 1
+`
+
+type FindFindingIDParams struct {
+	SessionID string `json:"session_id"`
+	Agent     string `json:"agent"`
+	Summary   string `json:"summary"`
+	Ref       string `json:"ref"`
+	Body      string `json:"body"`
+}
+
+func (q *Queries) FindFindingID(ctx context.Context, arg FindFindingIDParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, findFindingID,
+		arg.SessionID,
+		arg.Agent,
+		arg.Summary,
+		arg.Ref,
+		arg.Body,
+	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
 const getFinding = `-- name: GetFinding :one
 SELECT id, agent, summary, ref, body, created_at FROM findings
 WHERE session_id = ? AND id = ?

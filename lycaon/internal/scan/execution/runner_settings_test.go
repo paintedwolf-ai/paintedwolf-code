@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/snapshottest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -88,7 +89,7 @@ func (s *cancellationProbeScanner) Run(ctx context.Context, _ scanbase.ScanReque
 func TestRunnerClaimsOnlyAvailableCapacity(t *testing.T) {
 	sqlDB := testdbfixture.Open(t, "store.db")
 	store := scanbase.NewSQLStore(sqlDB)
-	snapshots := testSnapshots(t, store)
+	snapshots := snapshottest.Open(t, store.DB(), t.TempDir())
 	projectDirs := []string{t.TempDir(), t.TempDir()}
 	snapshotIDs := []string{
 		publishTestSnapshot(t, snapshots, projectDirs[0]),
@@ -131,7 +132,7 @@ func TestRunnerClaimsOnlyAvailableCapacity(t *testing.T) {
 func TestRunnerMainOffCancelsRunningScannerContext(t *testing.T) {
 	sqlDB := testdbfixture.Open(t, "store.db")
 	store := scanbase.NewSQLStore(sqlDB)
-	snapshots := testSnapshots(t, store)
+	snapshots := snapshottest.Open(t, store.DB(), t.TempDir())
 	projectDir := t.TempDir()
 	rec := api.CodeScan{
 		ID: "scan-running", CanonicalPath: projectDir, Categories: []api.ScanCategory{api.ScanCategorySAST},
@@ -183,7 +184,7 @@ func TestRunnerInterruptedExecutionCommitsTerminalState(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := scanbase.NewSQLStore(testdbfixture.Open(t, "store.db"))
-			snapshots := testSnapshots(t, store)
+			snapshots := snapshottest.Open(t, store.DB(), t.TempDir())
 			projectDir := t.TempDir()
 			rec := api.CodeScan{
 				ID: "interrupted-scan", CanonicalPath: projectDir, ScannerID: "cancel-probe",

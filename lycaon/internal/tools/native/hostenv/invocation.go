@@ -18,7 +18,6 @@ type invocation struct {
 	ctx     context.Context
 	owners  *Owners
 	tc      tools.ToolContext
-	nested  commandprogram.NestedCommand
 	bound   NativeBindings
 	request commandprogram.OperationRequest
 	spec    toolcontract.CommandSpecification

@@ -19,7 +19,6 @@ import (
 // Coordinator orchestrates O(selected roots) worker view claiming, retention registration,
 // confinement verification, Format-v2 metadata persistence, and typed workspace state.
 type Coordinator struct {
-	selector        *adapter.Selector
 	mu              sync.RWMutex
 	views           map[string]*ClaimedView
 	failedSnapshots map[string]WorkspaceStateSnapshot
@@ -35,66 +34,13 @@ type unsettledView struct {
 	holdClaimID      string
 }
 
-// NewCoordinator constructs a claim Coordinator backed by an adapter Selector.
-func NewCoordinator(sel *adapter.Selector) *Coordinator {
-	if sel == nil {
-		sel = adapter.NewSelector("", nil, nil, adapter.NewEagerCopyAdapter())
-	}
+// NewCoordinator returns a coordinator that holds no views.
+func NewCoordinator() *Coordinator {
 	return &Coordinator{
-		selector:        sel,
 		views:           make(map[string]*ClaimedView),
 		failedSnapshots: make(map[string]WorkspaceStateSnapshot),
 		unsettled:       make(map[string]*unsettledView),
 	}
-}
-
-// ClaimWorkerView validates attached-root identities and explicit WorkspaceSelection, calls
-// Adapter.Prepare once, registers retention before readiness, verifies confinement usability,
-// commits Format-v2 metadata, and exposes the ready view.
-func (c *Coordinator) ClaimWorkerView(
-	ctx context.Context,
-	req ClaimRequest,
-) (*ClaimedView, WorkspaceStateSnapshot, error) {
-	if strings.TrimSpace(req.Identity.WorkerID) == "" || strings.TrimSpace(req.Identity.ViewID) == "" {
-		return nil, WorkspaceStateSnapshot{}, fmt.Errorf("%w: WorkerID and ViewID are required", ErrInvalidMetadata)
-	}
-	if strings.TrimSpace(req.Storage.RuntimeDir) == "" {
-		return nil, WorkspaceStateSnapshot{}, fmt.Errorf("%w: Storage.RuntimeDir is required", ErrInvalidMetadata)
-	}
-
-	c.mu.RLock()
-	if existing, ok := c.views[req.Identity.ViewID]; ok && existing.State.Readiness == StateReady {
-		snap := existing.State
-		c.mu.RUnlock()
-		return existing, snap, nil
-	}
-	_, inCustody := c.unsettled[req.Identity.ViewID]
-	c.mu.RUnlock()
-	if inCustody {
-		snap, _ := c.StateSnapshot(req.Identity.ViewID)
-		return nil, snap, fmt.Errorf("%w: view %q", ErrSettlementUnresolved, req.Identity.ViewID)
-	}
-
-	if err := checkStageBoundary(ctx, req.Hooks.Fault, StageValidateSelection); err != nil {
-		snap := c.recordFailedClaim(req, adapter.AdapterEagerCopy, classifyClaimReason(err), err.Error(), 0, 0)
-		return nil, snap, err
-	}
-	grants, err := adapter.ValidateWorkspaceSelection(req.Grants, req.Selection)
-	if err != nil {
-		snap := c.recordFailedClaim(req, adapter.AdapterEagerCopy, classifyClaimReason(err), err.Error(), 0, 0)
-		return nil, snap, err
-	}
-	choice, err := c.selector.Choose(ctx, adapter.ChooseRequest{
-		Probe: adapter.ProbeConfig{RuntimeDir: req.Storage.RuntimeDir}, Grants: grants,
-		CloneAvailable: adapter.ProbeCloneAt(req.Storage.RuntimeDir), Disk: req.Materialization.Disk,
-		HiddenPaths: req.HiddenPaths,
-	})
-	if err != nil {
-		snap := c.recordFailedClaim(req, choice.Probe.AdapterID, classifyClaimReason(err), err.Error(), 0, 0)
-		return nil, snap, err
-	}
-	req.SelectionFacts, req.Materialization.CopyBudget = choice.Facts, choice.CopyBudget
-	return c.ClaimSelectedView(ctx, req, choice.Adapter, choice.Probe)
 }
 
 // ClaimSelectedView claims a view on an adapter its caller already selected and probed.
@@ -179,7 +125,6 @@ func (c *Coordinator) ClaimSelectedView(
 		metaPath:         metaPath,
 		privateGit:       req.Hooks.PrivateGit,
 	}
-	c.selector.Registry.Register(prepared, adp)
 	c.mu.Lock()
 	delete(c.failedSnapshots, req.Identity.ViewID)
 	c.views[req.Identity.ViewID] = claimed
@@ -203,7 +148,6 @@ func (c *Coordinator) AdoptPreparedView(ctx context.Context, req ClaimRequest, a
 		Identity: req.Identity, Adapter: adp, Prepared: prepared, Metadata: meta,
 		RetentionClaimID: retentionClaimID, State: buildReadySnapshot(meta), privateGit: req.Hooks.PrivateGit,
 	}
-	c.selector.Registry.Register(prepared, adp)
 	c.mu.Lock()
 	c.views[req.Identity.ViewID] = claimed
 	c.mu.Unlock()
@@ -240,7 +184,6 @@ func (c *Coordinator) settleView(ctx context.Context, identity ClaimIdentity, vi
 		c.mu.Lock()
 		delete(c.unsettled, identity.ViewID)
 		c.mu.Unlock()
-		c.selector.Registry.Unregister(identity.ViewID)
 		return nil
 	}
 	if retention != nil && view.holdClaimID == "" {

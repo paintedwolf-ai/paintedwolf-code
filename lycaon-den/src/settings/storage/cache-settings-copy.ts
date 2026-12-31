@@ -1,20 +1,18 @@
-import type { LocalDataBucketId } from "../../api/types.ts";
+import type { LocalDataBucketId, LocalDataBucketStatus } from "../../api/types.ts";
 import { formatBytes } from "../../format/format-bytes.ts";
 
 /** Advanced → Cache copy; it never names the engine. */
 export const CACHE_SETTINGS_COPY = {
   intro:
-    "Clear rebuildable caches and scratch on this device. Chats, API keys, projects, and project overlays are not removed.",
+    "Clear caches and scratch on this device. Chats, API keys, projects, and project overlays are not removed.",
   loadError: "Could not load cache status.",
   clearError: "Could not clear cache.",
   clearing: "Clearing…",
   cleared: "Cleared",
   clearAction: "Clear",
   clearAll: "Clear all",
-  clearAllLabel: "Clear all rebuildable data",
+  clearAllLabel: "Clear all caches and scratch",
   clearAllHint: "Removes every cache and scratch bucket listed above.",
-  clearAllConfirmTitle: "Clear all rebuildable data",
-  clearBucketTitle: "Clear cache",
   cancel: "Cancel",
   empty: "Empty",
   present: "Present",
@@ -93,10 +91,13 @@ const KNOWN_BUCKET_COPY: Record<LocalDataBucketId, BucketCopy> = {
   },
 };
 
+function isCacheBucket(id: string): id is LocalDataBucketId {
+  return Object.hasOwn(KNOWN_BUCKET_COPY, id);
+}
+
 /** Label/hint for a host bucket id. Unknown ids get a generic label (no path). */
 export function cacheBucketCopy(id: string): BucketCopy {
-  const known = KNOWN_BUCKET_COPY[id as LocalDataBucketId];
-  if (known) return known;
+  if (isCacheBucket(id)) return KNOWN_BUCKET_COPY[id];
   return {
     label: CACHE_SETTINGS_COPY.unknownBucketLabel,
     hint: id,
@@ -104,17 +105,24 @@ export function cacheBucketCopy(id: string): BucketCopy {
   };
 }
 
-export function cacheClearBucketConfirm(id: string): string {
-  const { label } = cacheBucketCopy(id);
-  return `Clear “${label}”? ${CACHE_SETTINGS_COPY.durableKeepNote} It can be rebuilt later.`;
+type ClearTarget = Pick<LocalDataBucketStatus, "id" | "rebuildable">;
+
+export function cacheClearBucketConfirm(bucket: ClearTarget): string {
+  const after = bucket.rebuildable ? "This can be rebuilt later." : "This can’t be rebuilt.";
+  return `Clear “${cacheBucketCopy(bucket.id).label}”? ${CACHE_SETTINGS_COPY.durableKeepNote} ${after}`;
 }
 
-export function cacheClearAllConfirm(labels: string[]): string {
-  const list =
-    labels.length === 0
-      ? "all rebuildable buckets"
-      : labels.map((l) => `• ${l}`).join("\n");
-  return `Clear all rebuildable cache and scratch?\n\n${list}\n\n${CACHE_SETTINGS_COPY.durableKeepNote}`;
+export function cacheClearAllConfirm(buckets: readonly ClearTarget[]): string {
+  const section = (heading: string, rebuildable: boolean) => {
+    const labels = buckets.filter((b) => b.rebuildable === rebuildable).map((b) => `• ${cacheBucketCopy(b.id).label}`);
+    return labels.length > 0 ? [heading, ...labels].join("\n") : "";
+  };
+  return [
+    `${CACHE_SETTINGS_COPY.clearAllLabel}?`,
+    section("Can be rebuilt later:", true),
+    section("Can’t be rebuilt:", false),
+    CACHE_SETTINGS_COPY.durableKeepNote,
+  ].filter(Boolean).join("\n\n");
 }
 
 export function cachePresenceLabel(

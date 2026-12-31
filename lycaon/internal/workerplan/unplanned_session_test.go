@@ -45,8 +45,9 @@ func TestPlanBoundWorkWithNoEvidenceFailsOnlyItsEvidenceCriteria(t *testing.T) {
 		Name: "judged", ScopeMode: workerrecords.ScopeRead, ChildSessionID: "", BaseSHA: "abc1234", Criteria: criteria,
 	})
 	env.startRound(t, judged.ID, "job-b")
-	outcomes, err := env.svc.EvaluateRoundDelivery(t.Context(), env.coord.SessionID, "job-b", workerplan.DeliveryInput{
-		ChildSessionID: "child", ProjectDir: "/repo", JobComplete: true, Summary: "Done.",
+	outcomes, err := env.svc.EvaluateRoundDelivery(t.Context(), workerplan.DeliveryInput{
+		Job:        &api.WorkerTask{ID: "job-b", ParentSessionID: env.coord.SessionID, ChildSessionID: "child"},
+		ProjectDir: "/repo", JobComplete: true, Summary: "Done.",
 	})
 	testutil.FailErr(t, "evaluate", err)
 	want := []workerrecords.CriterionOutcome{

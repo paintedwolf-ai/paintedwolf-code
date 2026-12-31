@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 // Rollback gives up only the branch this preparation added.
@@ -102,7 +103,7 @@ func removeUnusedFolder(folder Folder) error {
 		}
 	}
 	if hasBranches {
-		branches, err := OpenDirectory(root, enginepaths.WorkerBranchesDirName)
+		branches, err := fspath.OpenDirectory(root, enginepaths.WorkerBranchesDirName, nil)
 		if err != nil {
 			return err
 		}
@@ -112,7 +113,7 @@ func removeUnusedFolder(folder Folder) error {
 			return err
 		}
 		for _, name := range projects {
-			project, err := OpenDirectory(branches, name)
+			project, err := fspath.OpenDirectory(branches, name, nil)
 			if err != nil {
 				return err
 			}

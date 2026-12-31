@@ -27,23 +27,30 @@ func TestRestoreTransactionRejectsSymlinkDirectory(t *testing.T) {
 	}
 }
 
-func TestRetainedLinksStayInTheirTreeAcrossDepths(t *testing.T) {
+func TestRetainedLinksAreStoredAsTextAndNeverWrittenThrough(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	const tree = "worker-branches/0123456789abcdef/job"
-	base := filepath.Join(root, tree)
-	testutil.FailErr(t, "seed checkout", os.MkdirAll(filepath.Join(base, "src", "bin"), 0o700))
-	testutil.FailErr(t, "link outside", os.Symlink(t.TempDir(), filepath.Join(base, "alias")))
 	for _, prefix := range []string{"", "src/", "src/bin/"} {
 		rel := tree + "/" + prefix + "entry"
 		up := strings.Repeat("../", strings.Count(prefix, "/"))
-		if err := validateSymlinkTarget(root, rel, []byte(up+"missing")); err != nil {
-			t.Fatalf("confined link from %s: %v", rel, err)
-		}
-		for _, target := range []string{"../sibling", "alias/file", "alias/../file", "missing/../../file", `..\outside`} {
-			if err := validateSymlinkTarget(root, rel, []byte(up+target)); !errors.Is(err, ErrInvalid) {
-				t.Fatalf("link from %s to %s: %v", rel, up+target, err)
+		for _, target := range []string{up + "missing", "../sibling", "/usr/bin/python3", "nowhere.txt"} {
+			if err := validateSymlinkTarget(root, rel, []byte(target)); err != nil {
+				t.Fatalf("retained tree link from %s to %s: %v", rel, target, err)
 			}
 		}
+		for _, bad := range [][]byte{nil, []byte("a\x00b"), []byte(strings.Repeat("a", int(maxSymlinkTargetBytes)+1))} {
+			if err := validateSymlinkTarget(root, rel, bad); !errors.Is(err, ErrInvalid) {
+				t.Fatalf("invalid retained link %q: got %v, want ErrInvalid", bad, err)
+			}
+		}
+	}
+	// An archive cannot place an entry beneath another file or symlink entry.
+	conflict := map[string]struct{}{
+		tree + "/alias":      {},
+		tree + "/alias/file": {},
+	}
+	if err := validateNoPathPrefixConflicts(conflict); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("path prefix conflict: got %v, want ErrInvalid", err)
 	}
 }

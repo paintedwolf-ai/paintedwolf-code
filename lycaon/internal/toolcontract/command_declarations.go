@@ -60,7 +60,7 @@ func conditionsHold(when []ModeCondition, f ModeFacts) bool {
 	return slices.ContainsFunc(when, func(c ModeCondition) bool { return c.Holds(f) })
 }
 
-// Host mode selectors are grammars the host parses itself (G3); the catalog
+// Host mode selectors are grammars the host parses itself; the catalog
 // names which one a command uses.
 const (
 	ModeSelectorSedScript    = "sed-script"
@@ -188,6 +188,14 @@ func (r EffectRequirement) Mutates() bool {
 	return err == nil && effects&commandEffectBit(CommandMutation) != 0
 }
 
+// Egress reports whether the mode's compiled requirements include network
+// egress.
+func (r EffectRequirement) Egress() bool {
+	readOnly := commandEffectBit(CommandReadOnly)
+	effects, err := r.CommandEffects(&readOnly)
+	return err == nil && effects&commandEffectBit(CommandNetworkEgress) != 0
+}
+
 // ReadsOnly reports whether the mode's compiled requirements are read alone:
 // no mutation, process or egress.
 func (r EffectRequirement) ReadsOnly() bool {
@@ -222,20 +230,28 @@ func (r EffectRequirement) DispatchesChild() bool {
 // ProgramSelector returns the declared program selector command, if any, and
 // refuses a catalog that declares more than one.
 func (c LanguageCatalog) ProgramSelector() (CommandSpecification, bool, error) {
-	var selector *CommandSpecification
-	for i, spec := range c.Commands {
-		if !spec.ProgramSelector {
+	return c.soleCommand("program_selector", func(spec CommandSpecification) bool { return spec.ProgramSelector })
+}
+
+// SessionDatabaseCommand returns the command declared to operate on session
+// databases, if any, and refuses a catalog that declares more than one.
+func (c LanguageCatalog) SessionDatabaseCommand() (CommandSpecification, bool, error) {
+	return c.soleCommand("session_databases", func(spec CommandSpecification) bool { return spec.SessionDatabases })
+}
+
+func (c LanguageCatalog) soleCommand(property string, declares func(CommandSpecification) bool) (CommandSpecification, bool, error) {
+	var sole CommandSpecification
+	found := false
+	for _, spec := range c.Commands {
+		if !declares(spec) {
 			continue
 		}
-		if selector != nil {
-			return CommandSpecification{}, false, fmt.Errorf("commands %q and %q both declare program_selector; want at most one", selector.Name, spec.Name)
+		if found {
+			return CommandSpecification{}, false, fmt.Errorf("commands %q and %q both declare %s; want at most one", sole.Name, spec.Name, property)
 		}
-		selector = &c.Commands[i]
+		sole, found = spec, true
 	}
-	if selector == nil {
-		return CommandSpecification{}, false, nil
-	}
-	return *selector, true, nil
+	return sole, found, nil
 }
 
 // WritingOption reports whether the bound option key's value is a write target.
@@ -408,7 +424,8 @@ func CapabilityGroupCommands(group string) []string {
 }
 
 // ValidateDeclarations checks every command's declared properties, that at
-// most one command is the program selector, and that each declared value role
+// most one command is the program selector and at most one operates on session
+// databases, and that each declared value role
 // is one some option form takes.
 func (c LanguageCatalog) ValidateDeclarations() error {
 	used := map[string]bool{}
@@ -417,6 +434,9 @@ func (c LanguageCatalog) ValidateDeclarations() error {
 		names[spec.Name] = true
 	}
 	if _, _, err := c.ProgramSelector(); err != nil {
+		return err
+	}
+	if _, _, err := c.SessionDatabaseCommand(); err != nil {
 		return err
 	}
 	for _, spec := range c.Commands {
@@ -473,6 +493,22 @@ func ExternalLaunchForm() string {
 func IsExternalLaunchForm(name string) bool {
 	form := ExternalLaunchForm()
 	return form != "" && name == form
+}
+
+// SessionDatabaseCommand returns the command declared to operate on session
+// databases, or "" when the catalog declares none or cannot be read.
+func SessionDatabaseCommand() string {
+	lang, err := loadCommandReachTables()
+	if err != nil {
+		return ""
+	}
+	return lang.SessionDatabaseCommand()
+}
+
+// IsSessionDatabaseCommand reports whether name is that command.
+func IsSessionDatabaseCommand(name string) bool {
+	command := SessionDatabaseCommand()
+	return command != "" && name == command
 }
 
 // CommandValueRole returns the declared treatment of an option value role.

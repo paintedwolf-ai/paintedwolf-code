@@ -123,16 +123,29 @@ func (e agentEditPlanner) evictReadDocument(ctx context.Context, victim readDocu
 }
 
 func (o documentOpener) reserveDocumentSource(ctx context.Context, p *project.Project, d *Document) (func(), error) {
-	s := o.s
-	var pending bool
-	err := s.store.db.QueryRowContext(ctx, pendingRetargetSQL, d.ProjectID, d.BranchID, d.RootID, d.Path, d.Path).Scan(&pending)
-	if err != nil {
+	if err := o.checkPendingRetarget(ctx, d); err != nil {
 		return nil, err
 	}
-	if pending {
-		return nil, projectsource.ErrSourceBusy
+	return o.s.sourcePaths.ReserveSourcePath(rootPath(p, d.RootID), d.Path)
+}
+
+func (o documentOpener) reserveDocumentSourceRead(ctx context.Context, p *project.Project, d *Document) (func(), error) {
+	if err := o.checkPendingRetarget(ctx, d); err != nil {
+		return nil, err
 	}
-	return s.sourcePaths.ReserveSourcePath(rootPath(p, d.RootID), d.Path)
+	return o.s.sourcePaths.ReserveSourceRead(rootPath(p, d.RootID), d.Path)
+}
+
+func (o documentOpener) checkPendingRetarget(ctx context.Context, d *Document) error {
+	var pending bool
+	err := o.s.store.db.QueryRowContext(ctx, pendingRetargetSQL, d.ProjectID, d.BranchID, d.RootID, d.Path, d.Path).Scan(&pending)
+	if err != nil {
+		return err
+	}
+	if pending {
+		return projectsource.ErrSourceBusy
+	}
+	return nil
 }
 
 // keyedLocks hands out one mutex per live key.

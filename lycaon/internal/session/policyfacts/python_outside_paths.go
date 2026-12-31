@@ -8,9 +8,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/toolreach"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 const (
@@ -35,7 +35,7 @@ func ObservePythonOutsidePaths(ctx context.Context, gc *oar.GuardContext, obs *g
 	p := projectPythonOutsidePaths(ctx, obs)
 	gc.Invocation.PythonOutsideAttempts = int64(p.attempts)
 	gc.Invocation.PythonOutsideReadRoute = p.readRoute
-	gc.PutRejectData(toolrejection.PythonPathOutsideFoldersCode, map[string]any{
+	gc.PutRejectData(policycode.PythonPathOutsideFolders.String(), map[string]any{
 		"python_outside_attempts":   p.attempts,
 		"python_outside_read_route": string(p.readRoute),
 	})

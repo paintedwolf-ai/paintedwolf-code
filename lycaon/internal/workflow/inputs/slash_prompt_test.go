@@ -78,8 +78,11 @@ func TestSlashStartLeavesSessionStatusToTurns(t *testing.T) {
 	mgr, sessionID, _, _ := testWorkflowManager(t)
 	ctx := context.Background()
 	woke := false
-	mgr.Publication.OnPhaseAutoAdvanced = func(context.Context, string, string, string, string) {
-		woke = true
+	mgr.Children.EnsurePhaseWork = func(_ context.Context, _ *api.WorkflowRun, req workflow.PhaseWorkRequest) (workflow.WakeOutcome, error) {
+		if req.NudgeCoordinator {
+			woke = true
+		}
+		return workflow.WakeOutcomeWoken, nil
 	}
 	before, err := mgr.Policy.Sessions.Get(ctx, sessionID)
 	testutil.FailErr(t, "Sessions.Get before", err)
@@ -190,13 +193,22 @@ func TestAnExitThatRunsAgainEndsOnlyItsOwnRun(t *testing.T) {
 				testutil.FailErr(t, "read the active run", err)
 				if child {
 					parent := target
-					parent.Status = api.WorkflowRunStatusPausedOnChild
-					testutil.FailErr(t, "pause the parent", mgr.Store.State.Update(ctx, parent))
 					target = &api.WorkflowRun{
 						ID: uuid.NewString(), SessionID: sessionID, WorkflowID: parent.WorkflowID,
 						WorkflowVersion: parent.WorkflowVersion, ParentRunID: &parent.ID,
 						Status: api.WorkflowRunStatusRunning, CurrentPhase: parent.CurrentPhase,
 					}
+					parentVars, varsErr := mgr.Store.Runs.GetScaffoldVars(ctx, parent.ID)
+					testutil.FailErr(t, "read parent vars", varsErr)
+					if parentVars == nil {
+						parentVars = map[string]any{}
+					}
+					parentVars["child_run"] = map[string]any{"id": target.ID}
+					testutil.FailErr(t, "bind child on parent", mgr.Store.State.UpdateVars(ctx, parent, "", parentVars))
+					parent, err = mgr.Store.Runs.Get(ctx, parent.ID)
+					testutil.FailErr(t, "reload parent", err)
+					parent.Status = api.WorkflowRunStatusPausedOnChild
+					testutil.FailErr(t, "pause the parent", mgr.Store.State.Update(ctx, parent))
 					testutil.FailErr(t, "create the child", mgr.Store.State.CreateState(ctx, target, "", nil))
 				}
 

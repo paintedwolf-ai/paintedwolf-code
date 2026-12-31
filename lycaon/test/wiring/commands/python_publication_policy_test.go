@@ -18,7 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
@@ -123,7 +122,7 @@ def test_publication():
 		if result.ProgramID != parked.ProgramID || result.State != "completed" || result.Status != 0 || !strings.Contains(result.Stdout, ref) || strings.Contains(msg.Content, sinkSentinel) {
 			t.Fatal("settled output lost the reference or exposed managed bytes")
 		}
-		for _, code := range []string{policycode.SecretReferenceNotResolved.String(), toolrejection.PythonPathOutsideFoldersCode} {
+		for _, code := range []string{policycode.SecretReferenceNotResolved.String(), policycode.PythonPathOutsideFolders.String()} {
 			if strings.Count(msg.Content, hostmarker.CodeLine+" "+code) != 1 {
 				t.Fatalf("expected one %s advisory on the wake", code)
 			}

@@ -12,24 +12,22 @@ import (
 )
 
 type osLowerProvider struct {
-	rootPath  string
-	rootFile  *os.File
-	hook      func(rel, comp string)
-	xattrHook func(rel string) error
+	rootPath string
+	rootFile *os.File
+	hook     func(rel, comp string)
 	// parkedAs is the root a parked provider must find again.
 	parkedAs os.FileInfo
 }
 
-func newOSLowerProvider(rootPath string, hook func(rel, comp string), xattrHook func(rel string) error) (*osLowerProvider, error) {
+func newOSLowerProvider(rootPath string, hook func(rel, comp string)) (*osLowerProvider, error) {
 	f, err := openDirNoFollow(rootPath)
 	if err != nil {
 		return nil, err
 	}
 	return &osLowerProvider{
-		rootPath:  rootPath,
-		rootFile:  f,
-		hook:      hook,
-		xattrHook: xattrHook,
+		rootPath: rootPath,
+		rootFile: f,
+		hook:     hook,
 	}, nil
 }
 
@@ -349,10 +347,5 @@ func (p *osLowerProvider) ListXattr(rel string) (map[string][]byte, error) {
 		return nil, err
 	}
 	defer func() { _ = parent.Close() }()
-	if p.xattrHook != nil {
-		if hErr := p.xattrHook(cleanRelPath(rel)); hErr != nil {
-			return nil, hErr
-		}
-	}
 	return listXattrAt(int(parent.Fd()), name)
 }

@@ -160,14 +160,11 @@ func bb04ExecuteEffectSequence(t testing.TB, steps []bb04EffectStep) error {
 		root := fixtureInvocation()
 		root.SourceUnitID = "program"
 		mem := fixtureScratch(t)
-		log := &dispatchLog{files: map[string]string{}}
+		log := &dispatchLog{files: map[string]string{}, bindings: FileIO{Publication: pub, Input: fakeInput{}}}
 		ports := EvaluationPorts{
 			Invocation:  root,
 			Dispatch:    &fakeDispatch{log: log, cwd: "/project"},
 			Binder:      CatalogBinder{},
-			Files:       memoryFiles{},
-			Publication: pub,
-			Input:       fakeInput{},
 			Supervision: &fakeJobs{},
 			Memory:      mem,
 			Streams:     Streams{Input: NullInput(), Output: &stdout, Error: &stderr},

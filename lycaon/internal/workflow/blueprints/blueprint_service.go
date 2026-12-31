@@ -21,6 +21,11 @@ type TranscriptStore interface {
 	UpdateMessage(context.Context, string, string, api.Message) (api.Message, error)
 }
 
+// Approvals evaluates whether a run waits for approval of its blueprint.
+type Approvals interface {
+	AwaitsHumanApproval(context.Context, *api.WorkflowRun, map[string]any) (bool, error)
+}
+
 type Service struct {
 	Runs            runstate.RunsRepository
 	Bindings        runstate.BlueprintsRepository
@@ -32,6 +37,7 @@ type Service struct {
 	Starts          *lifecycle.Admission
 	Controls        *lifecycle.Commands
 	Phases          *workflowphases.Service
+	Approvals       Approvals
 	Publication     *publication.Runs
 	Transcript      *publication.Messages
 }

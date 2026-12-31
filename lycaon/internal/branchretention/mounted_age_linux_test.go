@@ -27,8 +27,12 @@ func TestSweepDoesNotAgeAMountThatGoesAway(t *testing.T) {
 	trees := plantTrees(t, base, project, []fixtureTree{{jobID: "sealed", lastUsed: now, bytes: 20}})
 	root := trees["sealed"]
 	testutil.FailErr(t, "mount worker", unix.Mount(volume.Root, root, "", unix.MS_BIND, ""))
-	mounted, err := workspace.ListJobTrees(t.Context(), base)
-	if err != nil || len(mounted) != 1 || !mounted[0].LastUsed.Equal(now) {
+	listed, err := workspace.ListJobTrees(t.Context(), base)
+	if err != nil || len(listed) != 1 {
+		t.Fatalf("listed = %+v err=%v", listed, err)
+	}
+	mounted, err := workspace.MeasureJobTree(t.Context(), base, listed[0])
+	if err != nil || !mounted.LastUsed.Equal(now) {
 		t.Fatalf("mounted use stamp: %+v err=%v", mounted, err)
 	}
 	testutil.FailErr(t, "remove stamp", os.Remove(filepath.Join(enginepaths.MetaDirForBranchRoot(root), "LAST_USED")))
@@ -38,7 +42,9 @@ func TestSweepDoesNotAgeAMountThatGoesAway(t *testing.T) {
 			testutil.FailErr(t, "unmount after inventory", unix.Unmount(root, 0))
 			return map[string]JobState{"sealed": {Sealed: true}}, nil
 		},
-		Evict: func(ctx context.Context, root string) error { return workspace.EvictJobTree(ctx, "", root) },
+		Evict: func(ctx context.Context, root string) error {
+			return workspace.EvictJobTree(ctx, filepath.Dir(base), root, nil)
+		},
 	}
 	report, err := Sweep(t.Context(), deps, Config{IdleAge: time.Hour, BudgetBytes: 1 << 20, SweepInterval: time.Hour})
 	if err != nil || report.Skipped != 1 || report.EvictedIdle != 0 || !workspace.BranchTreePresent(root) {

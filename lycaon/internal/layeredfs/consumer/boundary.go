@@ -2,8 +2,6 @@ package consumer
 
 import (
 	"fmt"
-	"io/fs"
-	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -12,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/observation"
-	"github.com/lycaon/lycaon/internal/settingsoverlay"
 )
 
 // EngineConfig configures a consumer Engine for a worker view.
@@ -213,21 +210,6 @@ func (e *Engine) ResolveMountedPath(qpath layeredfs.QualifiedPath) (string, erro
 	return target, nil
 }
 
-// IsInternalStoragePath reports whether rel is an internal storage or VCS metadata path.
-func IsInternalStoragePath(rel string) bool {
-	cleaned := path.Clean(strings.TrimPrefix(filepath.ToSlash(rel), "/"))
-	if cleaned == "." || cleaned == "" {
-		return false
-	}
-	for _, seg := range strings.Split(cleaned, "/") {
-		switch seg {
-		case ".git", ".lycaon-work", settingsoverlay.DirName(), ".provision.lock":
-			return true
-		}
-	}
-	return false
-}
-
 func normalizeQualifiedPath(qpath layeredfs.QualifiedPath) (layeredfs.QualifiedPath, error) {
 	rootID := strings.TrimSpace(qpath.RootID)
 	if rootID == "" {
@@ -261,15 +243,4 @@ func sortInventoryEntries(entries []InventoryEntry) {
 		}
 		return entries[i].Path.Rel < entries[j].Path.Rel
 	})
-}
-
-func entryKindFromMode(m fs.FileMode) layeredfs.EntryKind {
-	switch {
-	case m.IsDir():
-		return layeredfs.EntryDirectory
-	case m&fs.ModeSymlink != 0:
-		return layeredfs.EntrySymlink
-	default:
-		return layeredfs.EntryRegular
-	}
 }

@@ -14,6 +14,7 @@ import {
   savedApprovalRowView,
   unavailableGrants,
 } from "./approval-grants-model.ts";
+import { pathScopeLabel } from "./approvals-copy.ts";
 import { GRANT_KIND_LABELS } from "./saved-approvals-copy.ts";
 
 function defaultSubject(label: string, kind: ApprovalSubject["kind"] = "action"): ApprovalSubject {
@@ -400,5 +401,44 @@ describe("formatGrantExpiry", () => {
 
   it("returns a dash for malformed timestamps", () => {
     expect(formatGrantExpiry("not-a-date", now)).toBe("—");
+  });
+});
+
+describe("savedApprovalRowView for path grants", () => {
+  const stored = "/tmp/shared-cache";
+  const resolved = "/private/tmp/shared-cache";
+  const row = (details: Record<string, unknown>, summary = "") =>
+    savedApprovalRowView(
+      grant({
+        id: "path",
+        scope: "project",
+        category: "path",
+        subject: {
+          kind: "path_access",
+          title: stored,
+          summary,
+          targets: [{ kind: "path", label: stored, details: { access: "read", ...details } }],
+        },
+      }),
+    );
+
+  it("names the place a stored path leads to only when it is another place", () => {
+    const other = row({ path: stored, resolved_path: resolved, tree: true });
+    expect(other.subject).toBe(stored);
+    expect(other.allows).toContain(resolved);
+    const same = row({ path: stored, tree: true });
+    expect(row({ path: stored, resolved_path: stored, tree: true }).allows).toBe(same.allows);
+    expect(row({ tree: true }).subject).toBe(stored);
+  });
+
+  it("states how much a grant covers from its stored facts, never from its summary", () => {
+    for (const tree of [true, false, undefined]) {
+      const plain = row({ path: stored, tree });
+      expect(row({ path: stored, tree }, "everything in shared-cache/").allows).toBe(plain.allows);
+      for (const covered of [true, false]) {
+        const words = pathScopeLabel(stored, covered);
+        expect(plain.allows.includes(words), `tree=${tree} covered=${covered}`).toBe(tree === covered);
+      }
+    }
   });
 });

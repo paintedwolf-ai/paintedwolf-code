@@ -9,8 +9,7 @@ describe("execution capability approval cards", () => {
   it.each(["process_control", "credential_store", "host_execution"] as const)("uses the existing chat primary action for %s", (kind) => {
     const checkpoint: PendingCheckpoint = {
       checkpointId: "execution-approval", sessionId: "chat", kind: "tool_approval",
-      status: "pending", issuedAt: "2026-09-19T00:00:00Z",
-      tool_approval: toolApprovalFixture({
+      status: "pending", tool_approval: toolApprovalFixture({
         command: "sudo -n /usr/bin/id",
         subject: { kind, title: "Approve execution access", targets: [{ kind, label: "sudo -n /usr/bin/id" }] },
         recommendedOptionId: "execution_chat",
@@ -39,8 +38,7 @@ describe("execution capability approval cards", () => {
   it("does not mark a one-time action as saved elevated access", () => {
     const checkpoint: PendingCheckpoint = {
       checkpointId: "once-only", sessionId: "chat", kind: "tool_approval",
-      status: "pending", issuedAt: "2026-09-19T00:00:00Z",
-      tool_approval: toolApprovalFixture({
+      status: "pending", tool_approval: toolApprovalFixture({
         subject: { kind: "host_execution", title: "Host execution", targets: [{ kind: "host_execution", label: "id" }] },
         options: [approvalOptionFixture()],
       }),
@@ -51,8 +49,7 @@ describe("execution capability approval cards", () => {
   it("shows signal and identity details for a single process through the existing target list", () => {
     const checkpoint: PendingCheckpoint = {
       checkpointId: "signal-approval", sessionId: "chat", kind: "tool_approval",
-      status: "pending", issuedAt: "2026-09-19T00:00:00Z",
-      tool_approval: toolApprovalFixture({
+      status: "pending", tool_approval: toolApprovalFixture({
         tool: "process_signal", command: "",
         subject: {
           kind: "action_set", title: "Signal host processes",

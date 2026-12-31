@@ -91,7 +91,7 @@ func saveUserScannerOverlay(path string, cfg *ScannerConfig) error {
 		return err
 	}
 	if len(cfg.Scanners) == 0 {
-		if err := fseffect.Remove(fseffect.RemoveRequest{Location: fseffect.PathLocation(path)}); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveFile, Location: fseffect.PathLocation(path)}); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 		return nil

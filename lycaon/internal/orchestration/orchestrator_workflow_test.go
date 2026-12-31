@@ -2,6 +2,7 @@ package orchestration_test
 
 import (
 	"context"
+	"errors"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/workflow/workflowtest"
@@ -30,22 +31,37 @@ import (
 	workflowblueprintfiles "github.com/lycaon/lycaon/internal/workflow/blueprintfiles"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type spyWorkflowRuns struct {
-	inner     *workflow.RunManager
-	afterMark func(ctx context.Context, runID, stage, output string)
+	inner           *workflow.RunManager
+	afterMark       func(ctx context.Context, runID, stage, output string)
+	failNextAdvance error
+	recordCalls     int
 }
 
-func (s *spyWorkflowRuns) MarkTopologyStageComplete(ctx context.Context, runID, stage, output, designForkCriterion string) error {
-	if err := s.inner.Phases.MarkTopologyStageComplete(ctx, runID, stage, output, designForkCriterion); err != nil {
+func (s *spyWorkflowRuns) RecordTopologyStages(ctx context.Context, runID string, outputs map[string]string, workerIDs map[string][]string, designForkCriterion string) error {
+	s.recordCalls++
+	if err := s.inner.Phases.RecordTopologyStages(ctx, runID, outputs, workerIDs, designForkCriterion); err != nil {
 		return err
 	}
 	if s.afterMark != nil {
-		s.afterMark(ctx, runID, stage, output)
+		for stage, output := range outputs {
+			s.afterMark(ctx, runID, stage, output)
+		}
 	}
 	return nil
+}
+
+func (s *spyWorkflowRuns) TryAutoAdvanceWithEntry(ctx context.Context, runID string) (*api.WorkflowRun, int64, error) {
+	if s.failNextAdvance != nil {
+		err := s.failNextAdvance
+		s.failNextAdvance = nil
+		return nil, 0, err
+	}
+	return s.inner.Phases.TryAutoAdvanceWithEntry(ctx, runID)
 }
 
 func (s *spyWorkflowRuns) AssertRunnable(ctx context.Context, runID string) error {
@@ -66,7 +82,8 @@ func newWorkflowOrchestrator(t *testing.T, rec *recordingWorkers, spy *spyWorkfl
 	sessStore := store.NewSQL(sqlDB)
 	sessMgr := session.NewHost(sessStore, session.Models{Client: llm.NewMockProvider(mockCfg), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
 	records := workerrecords.New(sqlDB)
-	queue := worker.NewSQLServices(sqlDB, 10).Queue
+	services := worker.NewSQLServices(sqlDB, 10)
+	queue, tasks := services.Queue, services.Tasks
 
 	manifests, err := workflowdef.RegistryFromDirs("")
 	testutil.FailErr(t, "workflow.RegistryFromDirs failed", err)
@@ -91,7 +108,7 @@ func newWorkflowOrchestrator(t *testing.T, rec *recordingWorkers, spy *spyWorkfl
 	}
 	queue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: spy, Tasks: spy})
 
-	topoRuntime := workertopology.New(records, queue)
+	topoRuntime := workertopology.New(records, queue, tasks)
 	if rec == nil {
 		rec = &recordingWorkers{TopologyWorkers: topoRuntime, order: make([]string, 0, 8)}
 	} else {
@@ -99,7 +116,7 @@ func newWorkflowOrchestrator(t *testing.T, rec *recordingWorkers, spy *spyWorkfl
 	}
 
 	rec.dispatchAndSettle = func(ctx context.Context, batchID, unitID string, result api.WorkerResult) (*orchestration.TopologyUnit, error) {
-		return workertopologytest.DispatchAndSettle(ctx, topoRuntime, queue, batchID, unitID, result)
+		return workertopologytest.DispatchAndSettle(ctx, topoRuntime, queue, tasks, batchID, unitID, result)
 	}
 
 	regAgents := loadAgentRegistryFromConfig(t)
@@ -321,7 +338,7 @@ func TestOrchestratorStatusReflectsPhase(t *testing.T) {
 	}
 }
 
-func TestOrchestratorCancelPropagatesWorkflowRun(t *testing.T) {
+func TestCanceledWorkflowRunEndsItsTopologyStatus(t *testing.T) {
 	ctx := context.Background()
 	rec := &recordingWorkers{order: make([]string, 0, 8)}
 	orch, wfMgr, sessMgr, _, sqlDB, dir := newWorkflowOrchestrator(t, rec, nil)
@@ -341,9 +358,8 @@ func TestOrchestratorCancelPropagatesWorkflowRun(t *testing.T) {
 		t.Fatalf("awaiting workflow status = %+v, want inactive topology at %q", before, active.CurrentPhase)
 	}
 
-	if err := orch.Cancel(ctx, result.RunID, orchestration.TerminationReasonHumanAbort); err != nil {
-		testutil.FailErr(t, "orch.Cancel failed", err)
-	}
+	_, err = wfMgr.Controls.Cancel(ctx, active.ID, "stopped by a person")
+	testutil.FailErr(t, "cancel the workflow run", err)
 	run, err := wfMgr.Store.Runs.Get(ctx, active.ID)
 	testutil.FailErr(t, "wfMgr.Presentation.Get failed", err)
 	if run.Status != api.WorkflowRunStatusCanceled {
@@ -353,5 +369,103 @@ func TestOrchestratorCancelPropagatesWorkflowRun(t *testing.T) {
 	testutil.FailErr(t, "read canceled workflow status", err)
 	if after.Active || after.Phase != string(api.WorkflowRunStatusCanceled) {
 		t.Fatalf("canceled workflow still presents an executable phase: %+v", after)
+	}
+}
+
+func TestBugbashWaveAdvanceFailurePreservesAllHuntStagesAndContinuesToTriage(t *testing.T) {
+	ctx := t.Context()
+	rec := &recordingWorkers{order: make([]string, 0, 8)}
+	injected := errors.New("transient read failure after hunt wave")
+	spy := &spyWorkflowRuns{failNextAdvance: injected}
+	orch, wfMgr, sessMgr, _, sqlDB, dir := newWorkflowOrchestrator(t, rec, spy)
+	sess := createOrchestrateSession(t, sqlDB, sessMgr, dir)
+
+	wfRun, err := wfMgr.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
+		WorkflowID: "bugbash", WorkflowVersion: "1.1.1", Request: "check bugs",
+	})
+	testutil.FailErr(t, "StartHuman bugbash", err)
+
+	req := orchestration.RunRequest{
+		SessionID: sess.ID, WorkflowID: "bugbash", WorkflowVersion: "1.1.1",
+		Input: map[string]any{
+			"project_dir": dir, "project_id": testdbseed.DefaultProjectID,
+			"workflow_run_id": wfRun.ID, "workflow_id": "bugbash", "workflow_version": "1.1.1",
+		},
+	}
+	if _, runErr := orch.Run(ctx, req); !errors.Is(runErr, injected) {
+		t.Fatalf("first bugbash Run err = %v, want %v", runErr, injected)
+	}
+	if spy.recordCalls != 1 {
+		t.Fatalf("RecordTopologyStages calls after 3-stage wave = %d, want 1", spy.recordCalls)
+	}
+	held, err := wfMgr.Store.Runs.Get(ctx, wfRun.ID)
+	testutil.FailErr(t, "get held run", err)
+	if held.Status != api.WorkflowRunStatusRunning || held.CurrentPhase != "hunt" {
+		t.Fatalf("after failed wave advance = %s/%s, want running/hunt", held.Status, held.CurrentPhase)
+	}
+	vars, err := wfMgr.Store.Runs.GetScaffoldVars(ctx, wfRun.ID)
+	testutil.FailErr(t, "get scaffold vars after failed wave advance", err)
+	for _, stage := range []string{"hunt_correctness", "hunt_edges", "hunt_races"} {
+		if !runstate.TopologyStageComplete(vars, stage) {
+			t.Fatalf("stage %s missing from topology_stages after failed wave advance: %v", stage, vars["topology_stages"])
+		}
+	}
+
+	advanced, err := wfMgr.Phases.TryAutoAdvance(ctx, wfRun.ID)
+	testutil.FailErr(t, "ordinary TryAutoAdvance to triage", err)
+	if advanced.CurrentPhase != "triage" {
+		t.Fatalf("phase after ordinary advance = %s, want triage", advanced.CurrentPhase)
+	}
+
+	_, err = orch.Run(ctx, req)
+	testutil.FailErr(t, "resume bugbash pipeline at triage", err)
+	finalRun, err := wfMgr.Store.Runs.Get(ctx, wfRun.ID)
+	testutil.FailErr(t, "get final bugbash run", err)
+	if finalRun.CurrentPhase != "expand" {
+		t.Fatalf("final bugbash phase = %s, want expand", finalRun.CurrentPhase)
+	}
+	if len(rec.order) != 4 {
+		t.Fatalf("total stages dispatched = %d (%v), want 4 (hunt must not re-run)", len(rec.order), rec.order)
+	}
+}
+
+func TestFanOutAdvanceFailurePreservesStageAndAdvancesWithoutRerun(t *testing.T) {
+	ctx := t.Context()
+	rec := &recordingWorkers{order: make([]string, 0, 8)}
+	injected := errors.New("transient read failure after fan_out")
+	spy := &spyWorkflowRuns{failNextAdvance: injected}
+	orch, wfMgr, sessMgr, _, sqlDB, dir := newWorkflowOrchestrator(t, rec, spy)
+	sess := createOrchestrateSession(t, sqlDB, sessMgr, dir)
+
+	wfRun, err := wfMgr.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
+		WorkflowID: "options", WorkflowVersion: "1.0.1", Request: "pick an architecture",
+	})
+	testutil.FailErr(t, "StartHuman options", err)
+
+	req := orchestration.RunRequest{
+		SessionID: sess.ID, WorkflowID: "options", WorkflowVersion: "1.0.1",
+		Input: map[string]any{
+			"project_dir": dir, "project_id": testdbseed.DefaultProjectID,
+			"workflow_run_id": wfRun.ID, "workflow_id": "options", "workflow_version": "1.0.1",
+		},
+	}
+	if _, runErr := orch.Run(ctx, req); !errors.Is(runErr, injected) {
+		t.Fatalf("options fan_out Run err = %v, want %v", runErr, injected)
+	}
+	held, err := wfMgr.Store.Runs.Get(ctx, wfRun.ID)
+	testutil.FailErr(t, "get held options run", err)
+	if held.Status != api.WorkflowRunStatusRunning || held.CurrentPhase != "fan_out" {
+		t.Fatalf("after failed fan_out advance = %s/%s, want running/fan_out", held.Status, held.CurrentPhase)
+	}
+	vars, err := wfMgr.Store.Runs.GetScaffoldVars(ctx, wfRun.ID)
+	testutil.FailErr(t, "get options scaffold vars", err)
+	if !runstate.TopologyStageComplete(vars, orchestration.TopologyBindStageFanOut) {
+		t.Fatalf("fan_out missing from topology_stages: %v", vars["topology_stages"])
+	}
+
+	advanced, err := wfMgr.Phases.TryAutoAdvance(ctx, wfRun.ID)
+	testutil.FailErr(t, "ordinary TryAutoAdvance after fan_out", err)
+	if advanced.CurrentPhase == "fan_out" {
+		t.Fatalf("options run stayed in fan_out after ordinary advance")
 	}
 }

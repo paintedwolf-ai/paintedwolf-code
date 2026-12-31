@@ -12,7 +12,6 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/google/uuid"
@@ -106,7 +105,7 @@ func requiredTestDeps(t *testing.T, deps Dependencies) Dependencies {
 		LLM: deps.Providers.LLM, CostTracker: deps.Providers.CostTracker, Events: deps.Host.Events, EventPublisher: deps.Host.EventPublisher,
 		HostIdentity: deps.Host.HostIdentity, Checkpoints: deps.Approvals.Checkpoints, ProgressStore: deps.Source.ProgressStore,
 		VisualStore: deps.Source.VisualStore, HistoryStorage: deps.External.HistoryStorage, HostResources: deps.Host.HostResources,
-		HostPower: deps.Host.HostPower, Pricing: deps.Host.Pricing, AgentPresence: deps.Source.AgentPresence, Workers: deps.Workflow.Workers, Branches: deps.Workflow.Branches,
+		HostPower: deps.Host.HostPower, Pricing: deps.Host.Pricing, AgentPresence: deps.Source.AgentPresence, Workers: deps.Workflow.Workers, Tasks: deps.Workflow.Tasks, Branches: deps.Workflow.Branches,
 		WorkerCancel: deps.Workflow.WorkerCancel, Board: deps.Workflow.Board,
 		HarnessWorkers: deps.Harness.HarnessWorkers, WebResearch: deps.External.WebResearch, WebDiscoverer: deps.External.WebDiscoverer,
 	}
@@ -130,7 +129,7 @@ func requiredTestDeps(t *testing.T, deps Dependencies) Dependencies {
 	deps.Host.HostIdentity, deps.Approvals.Checkpoints, deps.Source.ProgressStore = fill.HostIdentity, fill.Checkpoints, fill.ProgressStore
 	deps.Source.VisualStore, deps.External.HistoryStorage, deps.Host.HostResources = fill.VisualStore, fill.HistoryStorage, fill.HostResources
 	deps.Host.HostPower, deps.Host.Pricing, deps.Source.AgentPresence = fill.HostPower, fill.Pricing, fill.AgentPresence
-	deps.Workflow.Workers, deps.Workflow.WorkerCancel, deps.Workflow.Board = fill.Workers, fill.WorkerCancel, fill.Board
+	deps.Workflow.Workers, deps.Workflow.Tasks, deps.Workflow.WorkerCancel, deps.Workflow.Board = fill.Workers, fill.Tasks, fill.WorkerCancel, fill.Board
 	deps.Workflow.Branches = fill.Branches
 	deps.Harness.HarnessWorkers = fill.HarnessWorkers
 	deps.External.WebResearch, deps.External.WebDiscoverer = fill.WebResearch, fill.WebDiscoverer
@@ -156,15 +155,9 @@ func stopBackgroundOnCleanup(t *testing.T, srv *Server) {
 		http.DefaultClient.CloseIdleConnections()
 		srv.StopBackground(t.Context())
 		drainBackground(t, srv)
-		if _, released := sourcesReleased.LoadOrStore(srv, struct{}{}); !released {
-			releaseProjectSources(t, srv)
-		}
+		releaseProjectSources(t, srv)
 	})
 }
-
-// sourcesReleased lets only a server's first teardown release its sources,
-// while every registry it was given is still open.
-var sourcesReleased sync.Map
 
 // releaseProjectSources releases the process-wide source watches and catalog
 // trees as project deletion does; left bound, they write under removed TempDirs
@@ -191,6 +184,7 @@ func releaseProjectSources(t *testing.T, srv *Server) {
 			testutil.FailErr(t, "release catalog root "+path, sourcecatalog.Process().Trees.ReleaseTreeRoot(ctx, path))
 		}
 	}
+	srv.Sources.Workspace.ProjectRegistry = nil
 }
 
 func drainBackground(t *testing.T, srv *Server) {

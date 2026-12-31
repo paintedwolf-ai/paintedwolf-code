@@ -12,13 +12,8 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type askRoundKey struct{}
-
 func withAskRound(ctx context.Context, ask bool) context.Context {
-	if !ask {
-		return ctx
-	}
-	return context.WithValue(ctx, askRoundKey{}, true)
+	return runstate.WithAskRound(ctx, ask)
 }
 
 type askPhaseBlockedError struct {
@@ -35,8 +30,13 @@ func (e *askPhaseBlockedError) Unwrap() error {
 	return runstate.ErrAskWorkflowRequiresAgent
 }
 
-func (m *Service) checkAskPhase(ctx context.Context, run *api.WorkflowRun, manifest workflowdef.Manifest, target string) error {
-	ask, _ := ctx.Value(askRoundKey{}).(bool)
+func inAskRound(ctx context.Context) bool {
+	return runstate.InAskRound(ctx)
+}
+
+// checkAskPhase refuses a target the session's mode or an Ask round may not
+// enter. An empty target enters no phase.
+func (m *Service) checkAskPhase(ctx context.Context, run *api.WorkflowRun, manifest workflowdef.Manifest, target string, askRound bool) error {
 	if m.ResolveEffectiveMode == nil {
 		return store.ErrSessionModeUnavailable
 	}
@@ -48,8 +48,7 @@ func (m *Service) checkAskPhase(ctx context.Context, run *api.WorkflowRun, manif
 	if err != nil {
 		return err
 	}
-	ask = ask || mode == api.SessionModeAsk
-	if ask && (runstate.IsAmbientRun(run) || target != "" && manifest.PhaseRequiresAgent(target)) {
+	if (askRound || mode == api.SessionModeAsk) && (runstate.IsAmbientRun(run) || target != "" && manifest.PhaseRequiresAgent(target)) {
 		return &askPhaseBlockedError{
 			WorkflowID:  run.WorkflowID,
 			Phase:       run.CurrentPhase,

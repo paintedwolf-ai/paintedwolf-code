@@ -62,7 +62,7 @@ func TestWriteRejectsABaseOverTheBudget(t *testing.T) {
 	over := readcaps.MaxMutationBytes + 1
 	body := padTo("target\n", "", over)
 	testutil.FailErr(t, "write fixture", os.WriteFile(path, []byte(body), 0o644))
-	_, err := (&WriteTool{Boundary: nativefixture.Boundary(t)}).Run(t.Context(), map[string]any{"path": "big.txt", "content": "small\n"}, nativefixture.Context(dir))
+	_, err := (&WriteTool{Boundary: nativefixture.Boundary(t)}).Apply(t.Context(), WriteInput{Path: "big.txt", Content: "small\n"}, nativefixture.Context(dir))
 	requireSizeReject(t, err, over)
 	requireUnchanged(t, path, body)
 }
@@ -74,15 +74,11 @@ func TestNativeEditsRejectGrowthPastTheBudget(t *testing.T) {
 	body := padTo("target\n", "", readcaps.MaxMutationBytes-8)
 	testutil.FailErr(t, "write fixture", os.WriteFile(path, []byte(body), 0o644))
 	grown := strings.Repeat("y", 64)
-	_, err := (&WriteTool{Boundary: nativefixture.Boundary(t)}).Run(context.Background(), map[string]any{
-		"path": "near.txt", "content": strings.Replace(body, "target", grown, 1),
-	}, nativefixture.Context(dir))
+	_, err := (&WriteTool{Boundary: nativefixture.Boundary(t)}).Apply(context.Background(), WriteInput{Path: "near.txt", Content: strings.Replace(body, "target", grown, 1)}, nativefixture.Context(dir))
 	requireSizeReject(t, err, readcaps.MaxMutationBytes+1)
 	requireUnchanged(t, path, body)
 
-	_, err = (&WriteTool{Boundary: nativefixture.Boundary(t)}).Run(context.Background(), map[string]any{
-		"path": "created.txt", "content": strings.Repeat("z", readcaps.MaxMutationBytes+1),
-	}, nativefixture.Context(dir))
+	_, err = (&WriteTool{Boundary: nativefixture.Boundary(t)}).Apply(context.Background(), WriteInput{Path: "created.txt", Content: strings.Repeat("z", readcaps.MaxMutationBytes+1)}, nativefixture.Context(dir))
 	requireSizeReject(t, err, readcaps.MaxMutationBytes+1)
 	if _, statErr := os.Stat(filepath.Join(dir, "created.txt")); !os.IsNotExist(statErr) {
 		t.Fatalf("rejected create left a file: %v", statErr)
@@ -96,9 +92,7 @@ func TestOpenDocumentOverTheBudgetRejectsEdits(t *testing.T) {
 	docs := &fakeEditorDocuments{docs: map[string]*tools.EditorDocumentText{
 		"r1/a.txt": openDoc("doc-a", padTo("target\n", "", readcaps.MaxMutationBytes+1), true),
 	}}
-	_, err := (&WriteTool{Boundary: nativefixture.Boundary(t)}).Run(context.Background(), map[string]any{
-		"path": "a.txt", "content": "done\n",
-	}, editorCtx(dir, docs))
+	_, err := (&WriteTool{Boundary: nativefixture.Boundary(t)}).Apply(context.Background(), WriteInput{Path: "a.txt", Content: "done\n"}, editorCtx(dir, docs))
 	requireSizeReject(t, err, readcaps.MaxMutationBytes+1)
 	if len(docs.applied) != 0 {
 		t.Fatalf("applied %d edits to an over-budget document", len(docs.applied))

@@ -16,7 +16,7 @@ const BodyMaxBytes = 8192
 // DefaultListCap is the default max findings returned for worklog projection.
 const DefaultListCap = 20
 
-const defaultHistoryLimit = 200
+const findingsPageSize = 200
 
 var ErrNotFound = errors.New("finding not found")
 
@@ -50,4 +50,27 @@ func normalizeFindingFields(agent, summary, ref string) (string, string, string)
 type Delivery struct {
 	Cursor int64
 	Notes  []Finding
+}
+
+// SessionNamesPath reports whether any finding recorded for sessionID names path.
+func SessionNamesPath(ctx context.Context, store Store, sessionID, path string) (bool, error) {
+	if store == nil {
+		return false, nil
+	}
+	var cursor int64
+	for {
+		page, next, err := store.Recent(ctx, sessionID, "", cursor, findingsPageSize, time.Time{})
+		if err != nil {
+			return false, err
+		}
+		for _, finding := range page {
+			if RefNamesPath(finding.Ref, path) {
+				return true, nil
+			}
+		}
+		if len(page) < findingsPageSize || next <= cursor {
+			return false, nil
+		}
+		cursor = next
+	}
 }

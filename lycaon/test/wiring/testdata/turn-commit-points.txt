@@ -21,6 +21,7 @@ event_outbox:delete #18
 event_outbox:delete #19
 event_outbox:delete #2
 event_outbox:delete #20
+event_outbox:delete #21
 event_outbox:delete #3
 event_outbox:delete #4
 event_outbox:delete #5
@@ -48,6 +49,7 @@ event_outbox:insert history_storage_clock:update workflow_commands:insert workfl
 event_outbox:insert history_storage_clock:update workflow_runs:update #1
 event_outbox:insert history_storage_clock:update workflow_runs:update #2
 event_outbox:insert history_storage_clock:update workflow_runs:update #3
+event_outbox:insert history_storage_clock:update workflow_runs:update #4
 history_storage_clock:update llm_calls:insert llm_cost_totals:insert #1
 history_storage_clock:update llm_calls:insert llm_cost_totals:insert #2
 history_storage_clock:update llm_calls:update llm_cost_totals:delete llm_cost_totals:insert llm_cost_totals:update #1
@@ -56,11 +58,12 @@ history_storage_clock:update projects:update source_blob_objects:insert source_b
 history_storage_clock:update sessions:update #1
 history_storage_clock:update sessions:update #2
 history_storage_clock:update source_manifest_chunks:insert source_manifest_entries:insert #1
-invocation_program_definitions:insert invocation_program_executions:insert invocation_program_nodes:update invocation_program_outputs:insert invocation_programs:update #1
+invocation_program_definitions:insert invocation_program_executions:insert invocation_program_outputs:insert invocation_programs:update #1
 invocation_program_deliveries:insert invocation_programs:update #1
 invocation_program_executions:update invocation_program_outputs:insert invocation_programs:update #1
 invocation_program_executions:update invocation_programs:update #1
 invocation_program_nodes:insert invocation_program_outputs:insert invocation_program_sources:insert invocation_programs:insert invocation_programs:update #1
+invocation_program_nodes:update #1
 invocation_program_outputs:insert invocation_programs:update #1
 invocation_program_outputs:insert invocation_programs:update #2
 invocation_program_publications:insert #1

@@ -36,11 +36,13 @@ type NativeEngineRuntime struct {
 	nextExecID          uint64
 	lib                 *pythonnative.Library
 	identity            NativeEngineIdentity
+	extensionMount      string
 	manifest            *ImageManifest
 	imageDir            string
 	scratchRoot         string
 	workspaceMount      string
 	useTrustedBootstrap bool
+	sqliteModule        []byte
 	audit               *ImportAuditReport
 	clock               Clock
 	entropy             Entropy
@@ -111,6 +113,10 @@ func newNativeEngineRuntime(ctx context.Context, cfg RuntimeConfig, verified *ve
 		}
 	}
 
+	words, err := sqliteWords()
+	if err != nil {
+		return nil, err
+	}
 	lib, err := pythonnative.Open(libPath)
 	if err != nil {
 		return nil, &NativeEngineVerificationError{
@@ -185,11 +191,13 @@ func newNativeEngineRuntime(ctx context.Context, cfg RuntimeConfig, verified *ve
 		activeExecs:         make(map[uint64]*nativeActiveExec),
 		lib:                 lib,
 		identity:            *verifiedID,
+		extensionMount:      missingExtensionMount(cfg),
 		manifest:            cfg.Manifest,
 		imageDir:            cfg.ImageDir,
 		scratchRoot:         cfg.ScratchRoot,
 		workspaceMount:      wsMount,
 		useTrustedBootstrap: cfg.UseTrustedBootstrap,
+		sqliteModule:        assembleSQLite(verified, bundled.Image, words),
 		audit:               audit,
 		clock:               clk,
 		entropy:             ent,
@@ -518,11 +526,12 @@ func (r *NativeEngineRuntime) nativeInvocationArgs(inv Invocation, tempGuestPath
 		ScratchMount:   tempGuestPath,
 		ActivatePath:   GuestActivatePath,
 		HTTPBridgePath: inv.HTTPBridgePath,
+		DatabaseNames:  inv.DatabaseNames,
 	})
 }
 
 func (r *NativeEngineRuntime) cancelledNativeInvocation(ctx context.Context, inv Invocation, latch *StopLatch, start time.Time) *ExecutionResult {
-	latch.Trigger(contextEndedStop(ctx.Err()))
+	latch.Trigger(contextEndedStop(ctx))
 	res := &ExecutionResult{
 		ExecutionID:     inv.ExecutionID,
 		Backend:         BackendNativeAOT,
@@ -573,7 +582,7 @@ func (r *NativeEngineRuntime) classifyNativeOutcome(
 		res.ExitCode = 1
 		res.CleanCompletion = false
 	case pythonnative.StatusCanceled:
-		latch.Trigger(contextEndedStop(execCtx.Err()))
+		latch.Trigger(contextEndedStop(execCtx))
 		res.Stop = latch.Stop()
 		res.ExitCode = 1
 		res.CleanCompletion = false
@@ -624,7 +633,15 @@ func (r *NativeEngineRuntime) buildPreopens(
 	out = append(out, nativePreopen{guestPath: "/dev", fs: NullDeviceFS{}})
 	if r.imageDir != "" && r.manifest != nil {
 		if stdlibAbs, err := resolveInsideDir(r.imageDir, r.manifest.Interpreter.StdlibPath); err == nil {
-			out = append(out, nativePreopen{guestPath: "/usr/local/lib", fs: newHostDirSysFS(stdlibAbs, true)})
+			base := newHostDirSysFS(stdlibAbs, true)
+			lib := nativePreopen{guestPath: stdlibMount, fs: base}
+			if r.useTrustedBootstrap && len(r.sqliteModule) != 0 {
+				lib.fs = sqliteStdlib{base, r.sqliteModule}
+			}
+			out = append(out, lib)
+			if r.extensionMount != "" {
+				out = append(out, nativePreopen{guestPath: r.extensionMount, fs: extensionDirectory()})
+			}
 		}
 		if r.manifest.PackagesRoot != "" {
 			if pkgAbs, err := resolveInsideDir(r.imageDir, r.manifest.PackagesRoot); err == nil {
@@ -675,8 +692,8 @@ func (r *NativeEngineRuntime) buildPreopens(
 }
 
 // contextEndedStop is the stop a run records when its context ends.
-func contextEndedStop(err error) TerminalStop {
-	if errors.Is(err, context.DeadlineExceeded) {
+func contextEndedStop(ctx context.Context) TerminalStop {
+	if errors.Is(context.Cause(ctx), context.DeadlineExceeded) {
 		return TerminalStop{Code: policycode.PythonCancelled, Reason: "execution timed out"}
 	}
 	return TerminalStop{Code: policycode.PythonCancelled, Reason: "execution canceled"}

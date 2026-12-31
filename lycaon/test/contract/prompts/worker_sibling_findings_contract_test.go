@@ -98,7 +98,7 @@ func TestWorkerChildDelegationProjectDirInvariantContract(t *testing.T) {
 		Prompt: "fixture", Brief: "fixture",
 		ID: "job-write", ParentSessionID: parent.ID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: dir,
 		AgentType: orchestration.ProfileImplementer, Status: api.WorkerStatusPending,
-		WorkspaceRoot: overlay, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"**"}},
+		WorkerFolders: api.WorkerFolders{WorkspaceRoot: overlay}, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"**"}},
 	}
 	projScope := project.ProjectScope{ProjectID: testdbseed.DefaultProjectID, WorkspacePath: dir, HasRoots: true}
 	contractcheck.FailErr(t, "enqueue defaults", worker.ApplyEnqueueDefaults(&task, projScope, worker.DefaultWorkersConfig()))

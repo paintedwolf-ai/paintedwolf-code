@@ -69,7 +69,10 @@ func NewService(store *Store) *Service {
 // cancelable; only isolated test hosts set it.
 func (s *Service) HoldBeforeWorkForTest(hold func(context.Context, Request)) { s.holdBeforeWork = hold }
 
-func (s *Service) Recover(ctx context.Context, reconcile func(context.Context, Request) (Outcome, bool, error)) error {
+// Reconcile reads the operation result and determines the request's end state.
+type Reconcile func(context.Context, Request) (Outcome, api.SourceOperationState, error)
+
+func (s *Service) Recover(ctx context.Context, reconcile Reconcile) error {
 	return s.store.Recover(ctx, reconcile)
 }
 

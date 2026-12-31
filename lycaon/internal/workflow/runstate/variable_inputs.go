@@ -233,6 +233,39 @@ func BuildFeedbackAnnouncement(run *api.WorkflowRun, phaseID string, fb *workflo
 	return vars, &msg
 }
 
+// PhaseEntryGate describes whether a run has been allowed to begin its phase.
+type PhaseEntryGate int
+
+const (
+	// PhaseEntryAllowed means no unbegun start request blocks phase work.
+	PhaseEntryAllowed PhaseEntryGate = iota
+	// PhaseEntryAwaitingRequest means the start question is still open.
+	PhaseEntryAwaitingRequest
+	// PhaseEntryNeedsInitialActivation means the start question was answered
+	// but the first phase has not been marked active yet.
+	PhaseEntryNeedsInitialActivation
+)
+
+// PhaseEntryStatus answers whether a run has been allowed to begin its phase.
+func PhaseEntryStatus(vars map[string]any) PhaseEntryGate {
+	state, ok := RequestStateFromVars(vars)
+	if !ok {
+		return PhaseEntryAllowed
+	}
+	if state.Status == RequestStatusPending {
+		return PhaseEntryAwaitingRequest
+	}
+	if state.Status == RequestStatusResolved && !RequestPhaseActive(vars) {
+		return PhaseEntryNeedsInitialActivation
+	}
+	return PhaseEntryAllowed
+}
+
+// PhaseEntryAllowedForVars reports whether a run may begin or run phase work.
+func PhaseEntryAllowedForVars(vars map[string]any) bool {
+	return PhaseEntryStatus(vars) == PhaseEntryAllowed
+}
+
 func RequestPhaseActive(vars map[string]any) bool {
 	raw, _ := vars[WorkflowRequestFeedbackID].(map[string]any)
 	active, _ := raw["phase_active"].(bool)

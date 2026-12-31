@@ -77,8 +77,8 @@ An entry counts as high urgency when rated Critical or High, and as high frictio
 
 | Quadrant | Stance | Entries |
 |---|---|---|
-| **High urgency, high friction** | Planned precision updates. Watch upstream advisories continuously. Run each update as an isolated task with full cross-platform regression testing. | 7 |
-| **High urgency, low or moderate friction** | Fast-follow. The nightly `lint:vuln:fresh` run, Dependabot, and the behind-upstream list surface these; take patches promptly. | 46 |
+| **High urgency, high friction** | Planned precision updates. Watch upstream advisories continuously. Run each update as an isolated task with full cross-platform regression testing. | 8 |
+| **High urgency, low or moderate friction** | Fast-follow. The nightly `lint:vuln:fresh` run, Dependabot, and the behind-upstream list surface these; take patches promptly. | 45 |
 | **Low or moderate urgency, high friction** | Deliberate upgrades only. Do not chase releases. Upgrade when a defect, required feature, or security fix calls for it. | 16 |
 | **Low or moderate urgency, low or moderate friction** | Opportunistic maintenance during routine windows. | 70 |
 
@@ -101,6 +101,7 @@ Held packages, restricted update policies, and high-friction upgrades, even when
 | `overlayscrollbars` | `2.16.0` + local patch | `2.17.1` | **Low** | **High** | Held | Themed scrollbar chrome. |
 | `typescript` · dev | `6.0.3` | `7.0.2` | **Moderate** | **High** | No majors | TypeScript 7 is the native compiler port. `typescript-eslint` and the Solid toolchain must support it first; plan it as dedicated work. |
 | `yjs` | `13.6.32` | `13.6.33` | **High** | **High** | Held | Den's replica of the editor document. Must stay update-compatible with the host's `yrs`; bump both together and test end to end against the WASM core. |
+| `modernc.org/sqlite` | `v1.63.0` → `../third_party/sqlite` | `v1.64.0` | **High** | **High** |  | **Urgency:** This pure Go driver serves session storage, ledgers, history and untrusted workspace SQL. FTS5 is built in.<br>**Friction:** Reapply and review [the driver patch](../../third_party/README.md#sqlite-driver) at every upgrade. Verify workspace SQL limits and ordinary connection behavior alongside randomized lifecycle properties in `./task test:integration` and `./task test:stress`. |
 | Charm v2 (`charm.land/bubbletea/v2`, `charm.land/bubbles/v2`) | — | bubbletea `v2.2.0`<br>bubbles `v2.2.2` | **Low** | **High** | — | New import paths and a breaking redesign. Migrate the whole log browser at once, and only when it is scheduled. |
 | `objc2` · macOS | `0.6.5` | current | **Moderate** | **High** |  | Cocoa, WebKit, LocalAuthentication, and notification bindings. Treat 0.x minor bumps as breaking. |
 | `objc2-app-kit` · macOS | `0.3.2` | current | **Moderate** | **High** |  |  |
@@ -126,8 +127,8 @@ Policy files retain every declared entry, package rating, rationale, and verific
 | Development, build, and verification tools | 10 | [Policy](../../dependencies/sections/tools.yaml) | Declared pin sources in policy |
 | Vendored catalogs, datasets, and specifications | 8 | [Policy](../../dependencies/sections/vendored.yaml) | Declared pin sources in policy |
 | Frontend packages (`lycaon-den`) | 71 | [Policy](../../dependencies/sections/frontend.yaml) | [Manifest](../../lycaon-den/package.json) · [Lockfile](../../lycaon-den/bun.lock) |
-| Backend Go modules (`lycaon`) | 86 | [Policy](../../dependencies/sections/backend-go.yaml) | [Manifest](../../lycaon/go.mod) |
-| Tauri shell crates (`lycaon-den/src-tauri`) | 47 | [Policy](../../dependencies/sections/tauri.yaml) | [Manifest](../../lycaon-den/src-tauri/Cargo.toml) · [Lockfile](../../lycaon-den/src-tauri/Cargo.lock) |
+| Backend Go modules (`lycaon`) | 87 | [Policy](../../dependencies/sections/backend-go.yaml) | [Manifest](../../lycaon/go.mod) |
+| Tauri shell crates (`lycaon-den/src-tauri`) | 48 | [Policy](../../dependencies/sections/tauri.yaml) | [Manifest](../../lycaon-den/src-tauri/Cargo.toml) · [Lockfile](../../lycaon-den/src-tauri/Cargo.lock) |
 | Bialy decision engine crates (`lycaon/internal/decide/native`) | 10 | [Policy](../../dependencies/sections/decision-engine.yaml) | [Manifest](../../lycaon/internal/decide/native/Cargo.toml) · [Lockfile](../../lycaon/internal/decide/native/Cargo.lock) |
 | Document core crates (`lycaon/internal/documentcore/native`) | 4 | [Policy](../../dependencies/sections/document-core.yaml) | [Manifest](../../lycaon/internal/documentcore/native/Cargo.toml) · [Lockfile](../../lycaon/internal/documentcore/native/Cargo.lock) |
 | Comment linter module (`scripts/commentlint`) | 1 | [Policy](../../dependencies/sections/commentlint.yaml) | [Manifest](../../scripts/commentlint/go.mod) |

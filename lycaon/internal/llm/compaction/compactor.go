@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceref"
-	"github.com/lycaon/lycaon/internal/tokenest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -345,16 +344,6 @@ func alignCompactionTail(messages []ContextMessage) []ContextMessage {
 	return append([]ContextMessage(nil), messages[i:]...)
 }
 
-// EstimateTokens implements ContextCompactor.
-func (c *SimpleCompactor) EstimateTokens(_ context.Context, text string) (int, error) {
-	return tokenest.EstimateDefault(text), nil
-}
-
-// BudgetRemaining implements ContextCompactor.
-func (c *SimpleCompactor) BudgetRemaining(_ context.Context, _ string, used int) (int, error) {
-	return BudgetRemaining(c.cfg.TargetTokens, used), nil
-}
-
 // Config returns the active compaction configuration.
 func (c *SimpleCompactor) Config() CompactionConfig {
 	return c.cfg
@@ -409,8 +398,6 @@ func compactedTrustFloor(before, tail []ContextMessage) api.ContentTrustTier {
 // ContextCompactor compacts session message history for LLM calls.
 type ContextCompactor interface {
 	Compact(ctx context.Context, info SessionInfo, messages []ContextMessage, maxTokens int) ([]ContextMessage, CompactionReport, error)
-	EstimateTokens(ctx context.Context, text string) (int, error)
-	BudgetRemaining(ctx context.Context, sessionID string, used int) (int, error)
 	Config() CompactionConfig
 }
 

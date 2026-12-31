@@ -21,7 +21,7 @@ func BindMovedFiles(ctx context.Context, store *scan.SQLStore, runs []api.Workfl
 			errs = append(errs, err)
 			continue
 		}
-		if len(bound) == 0 || bound[0].CanonicalPath != completed.CanonicalPath || !scan.ClosesMovedFiles(bound, completed) {
+		if len(bound) == 0 || !scan.ClosesMovedFiles(bound, completed) {
 			continue
 		}
 		if err := store.Runs.BindWorkflowRun(ctx, completed.ID, run.ID); err != nil {

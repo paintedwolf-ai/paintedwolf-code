@@ -130,22 +130,6 @@ func (s *Store) Names() []string {
 	return out
 }
 
-// NamesForURL returns only names eligible for this destination, without counting
-// a send or exposing values. It shares Lookup's domain/path/security selection.
-func (s *Store) NamesForURL(u *url.URL) []string {
-	matched := s.Selected(u)
-	seen := make(map[string]bool, len(matched))
-	out := make([]string, 0, len(matched))
-	for _, cookie := range matched {
-		if !seen[cookie.Name] {
-			out = append(out, cookie.Name)
-			seen[cookie.Name] = true
-		}
-	}
-	sort.Strings(out)
-	return out
-}
-
 // Lookup returns the value of the cookie named name that a request to u would
 // carry, choosing the same cookie the request would send first.
 func (s *Store) Lookup(u *url.URL, name string) (string, bool) {

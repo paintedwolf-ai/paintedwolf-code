@@ -92,8 +92,6 @@ type healthWrappedProvider struct {
 
 func (p *healthWrappedProvider) ID() string { return p.inner.ID() }
 
-func (p *healthWrappedProvider) Kind() ProviderKind { return p.inner.Kind() }
-
 func (p *healthWrappedProvider) Configured(s Settings) bool { return p.inner.Configured(s) }
 
 func (p *healthWrappedProvider) Search(ctx context.Context, s Settings, query string, maxResults int) providerOutcome {
@@ -227,8 +225,6 @@ type queryBackoffProvider struct {
 }
 
 func (p *queryBackoffProvider) ID() string { return p.inner.ID() }
-
-func (p *queryBackoffProvider) Kind() ProviderKind { return p.inner.Kind() }
 
 func (p *queryBackoffProvider) Configured(s Settings) bool { return p.inner.Configured(s) }
 

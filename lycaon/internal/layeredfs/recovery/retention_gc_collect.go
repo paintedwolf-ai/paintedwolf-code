@@ -2,8 +2,6 @@ package recovery
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -13,7 +11,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 )
 
@@ -27,17 +24,33 @@ func (c *Coordinator) CollectGarbage(ctx context.Context) (*GarbageCollectionRep
 func collectGarbage(ctx context.Context, c *Coordinator) (*GarbageCollectionReport, error) {
 	report := &GarbageCollectionReport{}
 	refs, err := collectReferences(c)
+	checkpointsKnown := false
 	if err == nil {
+		cpErr := collectCheckpoints(c, refs.checkpoints, report)
+		remaining, listErr := c.cfg.CheckpointStore.CheckpointIDs()
+		var expandErr error
+		if listErr == nil && len(remaining) > 0 {
+			expandErr = expandCheckpointReferences(c, refs, remaining)
+		}
 		report.RetainedCheckpoints = slices.Sorted(maps.Keys(refs.checkpoints))
 		report.RetainedBlobs = slices.Sorted(maps.Keys(refs.blobs))
-		err = errors.Join(
-			collectCheckpoints(c, refs.checkpoints, report),
-			collectBlobs(c, refs.blobs, report),
-			forgetCollectedCheckpoints(c, refs.checkpoints),
-			collectLandingReceipts(c, refs.checkpoints),
-		)
+		err = errors.Join(cpErr, listErr, expandErr)
+		if listErr == nil {
+			checkpointsKnown = true
+		}
+		if listErr == nil && expandErr == nil {
+			err = errors.Join(
+				err,
+				collectBlobs(c, refs.blobs, report),
+				forgetCollectedCheckpoints(c, refs.checkpoints),
+				collectLandingReceipts(c, refs.checkpoints),
+			)
+		}
 	}
-	if c.cfg.GitStore != nil {
+	if c.cfg.GitStore != nil && checkpointsKnown {
+		if leaseErr := reconcileOrphanedCheckpointLeases(c); leaseErr != nil {
+			err = errors.Join(err, leaseErr)
+		}
 		collected, gitErr := c.cfg.GitStore.CollectGarbage(ctx)
 		report.CollectedGitObjects = collected
 		err = errors.Join(err, gitErr)
@@ -46,20 +59,59 @@ func collectGarbage(ctx context.Context, c *Coordinator) (*GarbageCollectionRepo
 }
 
 func collectCheckpoints(c *Coordinator, referenced map[string]bool, report *GarbageCollectionReport) error {
+	var errs []error
+	if err := c.cfg.CheckpointStore.FinishPendingRemovals(); err != nil {
+		errs = append(errs, err)
+	}
 	stored, err := c.cfg.CheckpointStore.CheckpointIDs()
 	if err != nil {
-		return err
+		return errors.Join(append(errs, err)...)
 	}
-	var errs []error
+	unreferenced := make(map[string]bool)
 	for _, id := range stored {
-		if referenced[id] {
-			continue
+		if !referenced[id] {
+			unreferenced[id] = true
 		}
+	}
+	parents := make(map[string][]string, len(unreferenced))
+	childCount := make(map[string]int, len(unreferenced))
+	for id := range unreferenced {
+		m, rErr := c.cfg.CheckpointStore.ReadManifest(id)
+		if rErr != nil {
+			if errors.Is(rErr, checkpoint.ErrCheckpointNotFound) {
+				continue
+			}
+			return errors.Join(append(errs, fmt.Errorf("read manifest of checkpoint %s: %w", id, rErr))...)
+		}
+		for _, p := range m.ParentCheckpoints {
+			if unreferenced[p] && p != id {
+				parents[id] = append(parents[id], p)
+				childCount[p]++
+			}
+		}
+	}
+	var ready []string
+	for id := range unreferenced {
+		if childCount[id] == 0 {
+			ready = append(ready, id)
+		}
+	}
+	slices.Sort(ready)
+	for len(ready) > 0 {
+		id := ready[0]
+		ready = ready[1:]
 		if err := c.cfg.CheckpointStore.RemoveCheckpoint(id); err != nil {
 			errs = append(errs, err)
 			continue
 		}
 		report.CollectedCheckpoints = append(report.CollectedCheckpoints, id)
+		for _, p := range parents[id] {
+			childCount[p]--
+			if childCount[p] == 0 {
+				ready = append(ready, p)
+				slices.Sort(ready)
+			}
+		}
 	}
 	return errors.Join(errs...)
 }
@@ -132,6 +184,14 @@ func collectReferences(c *Coordinator) (*references, error) {
 	}
 	queue = append(queue, fromJournals...)
 
+	if err := expandCheckpointReferences(c, refs, queue); err != nil {
+		return nil, err
+	}
+	return refs, nil
+}
+
+func expandCheckpointReferences(c *Coordinator, refs *references, seeds []string) error {
+	queue := append([]string(nil), seeds...)
 	var errs []error
 	for len(queue) > 0 {
 		id := queue[0]
@@ -152,10 +212,7 @@ func collectReferences(c *Coordinator) (*references, error) {
 		collectManifestBlobs(m, refs.blobs)
 		queue = append(queue, m.ParentCheckpoints...)
 	}
-	if err := errors.Join(errs...); err != nil {
-		return nil, err
-	}
-	return refs, nil
+	return errors.Join(errs...)
 }
 
 // journalCheckpoints returns the checkpoints worker journals name.
@@ -195,65 +252,6 @@ func collectManifestBlobs(m checkpoint.Manifest, refBlobs map[string]bool) {
 			}
 		}
 	}
-}
-
-func hasUnsealedMutationsBeyondCheckpoint(backingDir string, m checkpoint.Manifest) bool {
-	if strings.TrimSpace(backingDir) == "" {
-		return false
-	}
-	byPath := make(map[layeredfs.QualifiedPath]checkpoint.ManifestEntry, len(m.Entries))
-	manifestSHAs := make(map[string]bool, len(m.Entries))
-	for _, e := range m.Entries {
-		byPath[e.Path] = e
-		if e.Final.SHA256 != "" {
-			manifestSHAs[e.Final.SHA256] = true
-		}
-	}
-
-	if entries, rErr := os.ReadDir(filepath.Join(backingDir, "working")); rErr == nil {
-		for _, d := range entries {
-			if d.IsDir() {
-				continue
-			}
-			raw, fErr := os.ReadFile(filepath.Join(backingDir, "working", d.Name()))
-			if fErr != nil {
-				return true
-			}
-			sum := sha256.Sum256(raw)
-			sha := hex.EncodeToString(sum[:])
-			if !manifestSHAs[sha] {
-				return true
-			}
-		}
-	}
-
-	raw, err := os.ReadFile(filepath.Join(backingDir, "journal", "journal.json"))
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return dirSizeBytes(filepath.Join(backingDir, "working")) > 0 && len(m.Entries) == 0
-		}
-		return true
-	}
-	snap, err := layeredfs.ParseJournalSnapshot(raw)
-	if err != nil {
-		return true
-	}
-	for _, ch := range snap.Changes {
-		if !ch.LogicalChange {
-			continue
-		}
-		e, ok := byPath[ch.Path]
-		if !ok {
-			return true
-		}
-		if ch.Deleted != e.Deleted || ch.Kind != e.Kind {
-			return true
-		}
-		if !ch.Deleted && ch.Kind == layeredfs.EntryRegular && ch.Final.SHA256 != "" && ch.Final.SHA256 != e.Final.SHA256 {
-			return true
-		}
-	}
-	return false
 }
 
 func dirSizeBytes(dir string) int64 {

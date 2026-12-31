@@ -39,11 +39,15 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 	if err != nil {
 		return nil, err
 	}
-	releaseRuntime, err := m.Execution.BeginProject(sess.ProjectID)
+	releaseRuntime, err := m.Execution.BeginProject(ctx, sess)
 	if err != nil {
 		return nil, err
 	}
 	defer releaseRuntime()
+	// The project may have moved to another folder while the turn waited for it.
+	if sess, err = m.sessionStore.Get(ctx, id); err != nil {
+		return nil, err
+	}
 	if m.llmSvc != nil && m.llmSvc.Policy != nil {
 		policy, policyErr := m.llmSvc.Policy.GetForProjectRoots(m.Workspace.SettingsRoots(ctx, sess))
 		if policyErr != nil {
@@ -256,12 +260,15 @@ func (m *Service) refuseTurn(ctx context.Context, id string, sess *api.Session, 
 func (m *Service) finishTurn(ctx context.Context, execution store.TurnExecution, outputID string, resp *promptresult.Result, runErr error, outcome *actionoutcome.Turn) (*promptresult.Result, error) {
 	source := lifecycle.CancellationSource(runErr)
 	if source != "" {
+		cause := runErr
 		if errors.Is(context.Cause(ctx), sessionexecution.ErrUserCancelled) {
 			source = api.TurnCancellationSourceUser
 		} else if m.Settlement.Disposition(true) == api.SessionIdleDispositionInterrupted {
 			source = api.TurnCancellationSourceShutdown
+		} else if source == api.TurnCancellationSourceHost && lifecycle.IsHostContinuation(context.Cause(ctx)) && !errors.Is(cause, lifecycle.ErrHostContinuation) {
+			cause = lifecycle.ErrHostContinuation
 		}
-		runErr = lifecycle.Interruption{Source: source, Cause: runErr}
+		runErr = lifecycle.Interruption{Source: source, Cause: cause}
 	}
 	outcomeErr := runErr
 	if err := m.Turns.Finish(ctx, execution, outputID, resp, runErr); err != nil {

@@ -227,3 +227,98 @@ type topologyRequestFailingRuns struct {
 func (s topologyRequestFailingRuns) GetScaffoldVars(context.Context, string) (map[string]any, error) {
 	return nil, s.err
 }
+
+func TestResumeResolvedRequestPhaseActivatesRunningAndChildPhases(t *testing.T) {
+	t.Run("running_phase_activates_and_wakes_once", func(t *testing.T) {
+		mgr, _, _, _ := testManager(t)
+		manifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
+			ID: "resume-running-req", Version: "1.0.0",
+			Request: &workflowdef.ManifestRequest{Cadence: workflowdef.RequestCadenceOnce, Question: "What next?"},
+			PhaseDefs: []workflowdef.PhaseDef{
+				{ID: "work", ActivityLabel: "Work", Next: "done"},
+				{ID: "done", ActivityLabel: "Done", Terminal: true},
+			},
+		})
+		mgr.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{"resume-running-req@1.0.0": manifest})
+
+		run, err := mgr.Starts.StartHuman(t.Context(), "sess-1", api.StartWorkflowRunRequest{
+			WorkflowID: "resume-running-req", WorkflowVersion: "1.0.0",
+		})
+		testutil.FailErr(t, "StartHuman", err)
+
+		// While pending, ResumeResolvedRequestPhase does nothing.
+		resumed, err := mgr.Requests.ResumeResolvedRequestPhase(t.Context(), run)
+		testutil.FailErr(t, "ResumeResolvedRequestPhase pending", err)
+		if resumed {
+			t.Fatal("pending request must not resume initial phase")
+		}
+
+		// Simulate crash after saving resolved answer but before MarkRequestPhaseActive.
+		vars, err := mgr.Store.Runs.GetScaffoldVars(t.Context(), run.ID)
+		testutil.FailErr(t, "GetScaffoldVars", err)
+		vars = runstate.SetRequestState(vars, manifest.Request, runstate.RequestStatusResolved, "ship it", "explicit", 1, false)
+		testutil.FailErr(t, "UpdateVars", mgr.Store.State.UpdateVars(t.Context(), run, "", vars))
+
+		resumed, err = mgr.Requests.ResumeResolvedRequestPhase(t.Context(), run)
+		testutil.FailErr(t, "ResumeResolvedRequestPhase resolved", err)
+		if !resumed {
+			t.Fatal("expected resolved-not-begun request to activate initial phase")
+		}
+		vars, err = mgr.Store.Runs.GetScaffoldVars(t.Context(), run.ID)
+		testutil.FailErr(t, "GetScaffoldVars after resume", err)
+		if !runstate.RequestPhaseActive(vars) {
+			t.Fatal("expected RequestPhaseActive after ResumeResolvedRequestPhase")
+		}
+	})
+
+	t.Run("child_phase_activates_and_reconciles_child", func(t *testing.T) {
+		mgr, _, _, _ := testManager(t)
+		childManifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
+			ID: "resume-child-target", Version: "1.0.0",
+			PhaseDefs: []workflowdef.PhaseDef{
+				{ID: "work", ActivityLabel: "Work", Next: "done"},
+				{ID: "done", ActivityLabel: "Done", Terminal: true},
+			},
+		})
+		parentManifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
+			ID: "resume-child-parent", Version: "1.0.0",
+			Request: &workflowdef.ManifestRequest{Cadence: workflowdef.RequestCadenceOnce, Question: "What next?"},
+			PhaseDefs: []workflowdef.PhaseDef{
+				{
+					ID: "delegate", ActivityLabel: "Delegate",
+					InvokeWorkflow: &workflowdef.InvokeWorkflowSpec{WorkflowID: "resume-child-target", Version: "1.0.0", Blueprint: workflowdef.ChildBlueprintNone},
+					InvokeTrigger:  workflowdef.InvokeTriggerPhaseEnter,
+					CompleteWhen:   "gates_satisfied",
+					Gates:          []string{"child_run_complete"},
+					Next:           "done",
+				},
+				{ID: "done", ActivityLabel: "Done", Terminal: true},
+			},
+		})
+		mgr.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{
+			"resume-child-target@1.0.0": childManifest,
+			"resume-child-parent@1.0.0": parentManifest,
+		})
+
+		run, err := mgr.Starts.StartHuman(t.Context(), "sess-1", api.StartWorkflowRunRequest{
+			WorkflowID: "resume-child-parent", WorkflowVersion: "1.0.0",
+		})
+		testutil.FailErr(t, "StartHuman parent", err)
+
+		vars, err := mgr.Store.Runs.GetScaffoldVars(t.Context(), run.ID)
+		testutil.FailErr(t, "GetScaffoldVars", err)
+		vars = runstate.SetRequestState(vars, parentManifest.Request, runstate.RequestStatusResolved, "run child", "explicit", 1, false)
+		testutil.FailErr(t, "UpdateVars", mgr.Store.State.UpdateVars(t.Context(), run, "", vars))
+
+		resumed, err := mgr.Requests.ResumeResolvedRequestPhase(t.Context(), run)
+		testutil.FailErr(t, "ResumeResolvedRequestPhase child", err)
+		if !resumed {
+			t.Fatal("expected resolved-not-begun child parent to activate")
+		}
+		updated, err := mgr.Store.Runs.Get(t.Context(), run.ID)
+		testutil.FailErr(t, "Get parent", err)
+		if updated.Status != api.WorkflowRunStatusPausedOnChild {
+			t.Fatalf("parent status = %q, want paused_on_child", updated.Status)
+		}
+	})
+}

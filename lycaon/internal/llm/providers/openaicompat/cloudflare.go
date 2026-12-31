@@ -16,74 +16,9 @@ import (
 	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/httpclient"
 	"github.com/lycaon/lycaon/internal/llm/discovery"
-	"github.com/lycaon/lycaon/internal/llm/modelcall"
-	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerhttp"
-	"github.com/lycaon/lycaon/internal/llm/providerprofile"
-	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-// CloudflareProvider is the chat-completions transport plus the account's
-// usage quota.
-type CloudflareProvider struct {
-	*Provider
-	accountID       string
-	apiKey          string
-	usage           *CloudflareUsageCache
-	client          *http.Client
-	ownsUsageClient bool
-}
-
-func NewCloudflare(
-	id, baseURL string,
-	models []modelinfo.Entry,
-	apiKey string,
-	usage *CloudflareUsageCache,
-	client *http.Client,
-) modelcall.Provider {
-	inner := New(id, baseURL, apiKey, models).
-		WithProfile(providerprofile.CloudflareWorkersAI())
-	accountID, _ := CloudflareAccountIDFromBaseURL(baseURL)
-	ownsUsageClient := client == nil
-	if ownsUsageClient {
-		client = providerhttp.DiscoveryClient(httpclient.DiscoveryTimeout)
-	}
-	return &CloudflareProvider{
-		Provider:        inner,
-		accountID:       accountID,
-		apiKey:          apiKey,
-		usage:           usage,
-		client:          client,
-		ownsUsageClient: ownsUsageClient,
-	}
-}
-
-func (p *CloudflareProvider) UsageQuota(ctx context.Context) *api.ProviderUsageQuota {
-	if p.usage == nil || p.accountID == "" || p.apiKey == "" {
-		return nil
-	}
-	return p.usage.Quota(ctx, p.client, p.accountID, p.apiKey)
-}
-
-// WithHTTPRetry sets the chat retry policy, keeping the quota wrapper.
-func (p *CloudflareProvider) WithHTTPRetry(policy providerretry.ProviderHTTPRetry) *CloudflareProvider {
-	p.Provider.WithHTTPRetry(policy)
-	return p
-}
-
-// WithPromptCache sets the provider's prompt-cache policy.
-func (p *CloudflareProvider) WithPromptCache(policy providerprofile.PromptCachePolicy) *CloudflareProvider {
-	p.Provider.WithPromptCache(policy)
-	return p
-}
-
-// WithEffectiveModels replaces the model catalog, keeping the quota wrapper.
-func (p *CloudflareProvider) WithEffectiveModels(models []modelinfo.Entry) *CloudflareProvider {
-	next := *p
-	next.Provider = p.Provider.WithEffectiveModels(models)
-	return &next
-}
 
 const (
 	// Included daily neuron allowance per account.
@@ -294,11 +229,4 @@ func fetchCloudflareDailyNeurons(
 		}
 	}
 	return total, nil
-}
-
-func (p *CloudflareProvider) CloseIdleConnections() {
-	p.Provider.CloseIdleConnections()
-	if p.ownsUsageClient {
-		providerhttp.Retire(p.client)
-	}
 }

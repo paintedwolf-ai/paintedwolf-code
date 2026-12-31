@@ -65,14 +65,10 @@ func (b *egressBrokerT) ownedLoopbackFor(ctx context.Context, lineage string, en
 func (b *egressBrokerT) reportLoopbackOwnershipRefusal(_ context.Context, lineage string, endpoint egressproxy.Endpoint) {
 	// Retain the earlier allowed/connected observation: refusing later payload
 	// does not undo bytes already delivered through the same connection.
-	b.observeEndpoint(lineage, endpoint, false)
+	endpoint.Attempt = b.observeEndpoint(lineage, endpoint, false, nil)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	for i := range b.egress[lineage] {
-		observed := &b.egress[lineage][i]
-		if sameEgressEndpoint(*observed, endpoint) && !observed.Allowed {
-			observed.Outcome = "authority_refused"
-			return
-		}
+	if observed := b.repliedLocked(lineage, endpoint, false); observed != nil {
+		observed.Outcome = "authority_refused"
 	}
 }

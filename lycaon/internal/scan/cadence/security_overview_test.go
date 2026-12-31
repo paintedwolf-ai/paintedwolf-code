@@ -17,7 +17,7 @@ func TestSecurityOverviewStatesBaselineThenFullPass(t *testing.T) {
 	seedNonEmptyProject(t, dir)
 	testutil.FailErr(t, "attach", cadence.BaselineRoot(context.Background(), dir))
 
-	before, err := cadence.SecurityOverview(context.Background(), dir, map[string]string{"lycaon-sast": "Code analysis"})
+	before, err := cadence.SecurityOverview(context.Background(), dir, map[string]string{"lycaon-sast": "Code analysis"}, []string{dir})
 	testutil.FailErr(t, "overview before", err)
 	if !before.Enabled || before.Baseline == nil || before.Baseline.FileCount != 1 || before.LastFull != nil || before.Running != nil {
 		t.Fatalf("overview before a full pass = %+v", before)
@@ -39,7 +39,7 @@ func TestSecurityOverviewStatesBaselineThenFullPass(t *testing.T) {
 
 	_, err = cadence.RequestFull(context.Background(), dir, nil, api.ScanTriggerManual, scanbase.FullScanContext{})
 	testutil.FailErr(t, "request full", err)
-	running, err := cadence.SecurityOverview(context.Background(), dir, nil)
+	running, err := cadence.SecurityOverview(context.Background(), dir, nil, []string{dir})
 	testutil.FailErr(t, "overview while running", err)
 	if running.Running == nil || len(running.Running.Members) != 3 || running.LastFull != nil {
 		t.Fatalf("overview while running = %+v", running)
@@ -56,7 +56,7 @@ func TestSecurityOverviewStatesBaselineThenFullPass(t *testing.T) {
 	}
 
 	completeCadenceScans(t, cadence, store)
-	after, err := cadence.SecurityOverview(context.Background(), dir, nil)
+	after, err := cadence.SecurityOverview(context.Background(), dir, nil, []string{dir})
 	testutil.FailErr(t, "overview after", err)
 	if after.Running != nil || after.LastFull == nil || after.LastFull.CompletedAt == nil || after.LastFull.CoverageStatus != api.ScanCoverageComplete {
 		t.Fatalf("overview after a full pass = %+v", after)
@@ -82,7 +82,7 @@ func TestSecurityOverviewIncludesIncrementalActivity(t *testing.T) {
 	run := authorityScan("incremental", "assessment", canonical, "snapshot", "lycaon-sast", api.ScanTargetPaths, nil)
 	testutil.FailErr(t, "insert incremental scan", store.Runs.Insert(t.Context(), run, []string{"a.go"}, ""))
 	for _, status := range []string{"pending", "running"} {
-		overview, err := cadence.SecurityOverview(t.Context(), dir, nil)
+		overview, err := cadence.SecurityOverview(t.Context(), dir, nil, []string{dir})
 		testutil.FailErr(t, "read incremental overview", err)
 		if overview.Running != nil || overview.LastFull != nil {
 			t.Fatalf("incremental scan became a full pass: %+v", overview)
@@ -119,7 +119,7 @@ func TestSecurityOverviewInvalidatesCoverageAfterScannerChanges(t *testing.T) {
 			case "remove":
 				registry.Scanners = nil
 			}
-			overview, err := cadence.SecurityOverview(t.Context(), dir, nil)
+			overview, err := cadence.SecurityOverview(t.Context(), dir, nil, []string{dir})
 			testutil.FailErr(t, "read changed scanner coverage", err)
 			want := api.ScanCoveragePartial
 			if change == "remove" {
@@ -136,9 +136,9 @@ func TestOverviewCoverageRequiresEverySelectedExecution(t *testing.T) {
 	for _, historical := range []api.ScanCoverageStatus{api.ScanCoverageComplete, api.ScanCoverageBounded, api.ScanCoveragePartial, api.ScanCoverageUnavailable} {
 		for _, drift := range []string{"none", "missing", "changed", "unknown", "unavailable"} {
 			t.Run(string(historical)+"/"+drift, func(t *testing.T) {
-				last := &api.SecurityFullPass{CoverageStatus: historical, Members: []api.SecurityFullPassMember{
-					{ScannerID: "a", Scan: &api.CodeScan{Status: api.CodeScanStatusComplete, ExecutionFingerprint: "a-v1"}},
-					{ScannerID: "b", Scan: &api.CodeScan{Status: api.CodeScanStatusComplete, ExecutionFingerprint: "b-v1"}},
+				last := &scanbase.FullPass{Members: []scanbase.FullPassMember{
+					{ScannerID: "a", Phase: api.FullPassMemberStarted, Scan: &api.CodeScan{Status: api.CodeScanStatusComplete, CoverageStatus: historical, ExecutionFingerprint: "a-v1"}},
+					{ScannerID: "b", Phase: api.FullPassMemberStarted, Scan: &api.CodeScan{Status: api.CodeScanStatusComplete, CoverageStatus: historical, ExecutionFingerprint: "b-v1"}},
 				}}
 				scanners := []api.SecurityScannerState{{ID: "b", Available: true}, {ID: "a", Available: true}}
 				executions := map[string]string{"a": "a-v1", "b": "b-v1"}
@@ -156,10 +156,10 @@ func TestOverviewCoverageRequiresEverySelectedExecution(t *testing.T) {
 				if drift != "none" && historical != api.ScanCoverageUnavailable {
 					want = api.ScanCoveragePartial
 				}
-				if got := overviewCoverage(last, scanners, executions); got != want {
+				if got := overviewCoverage("", last, scanners, executions); got != want {
 					t.Fatalf("current coverage = %s, want %s", got, want)
 				}
-				if last.CoverageStatus != historical {
+				if last.Coverage() != historical {
 					t.Fatal("current selection rewrote historical coverage")
 				}
 			})

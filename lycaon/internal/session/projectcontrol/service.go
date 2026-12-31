@@ -42,6 +42,11 @@ type Admission interface {
 	RoundComplete(context.Context, string) bool
 	MaybePromote(context.Context, string)
 }
+
+// Prompts tells whether a chat has a person's message that the host will still run.
+type Prompts interface {
+	PromptPending(context.Context, string) (bool, error)
+}
 type Batch interface{ Reconcile(context.Context, string) }
 type Instructions interface {
 	ActiveWorkflowRunID(context.Context, string) string
@@ -65,6 +70,7 @@ type Service struct {
 	stops                     Stops
 	status                    Status
 	admission                 Admission
+	prompts                   Prompts
 	batch                     Batch
 	instructions              Instructions
 	transcript                Transcript
@@ -99,6 +105,7 @@ func (s *Service) SetProjects(projects Projects) {
 		}
 	}
 }
+func (s *Service) SetPrompts(prompts Prompts)         { s.prompts = prompts }
 func (s *Service) SetWorkers(workers Workers)         { s.workers = workers }
 func (s *Service) SetWorkerAbort(workers WorkerAbort) { s.workerAbort = workers }
 func (s *Service) SetAnchors(anchors Anchors)         { s.anchors = anchors }

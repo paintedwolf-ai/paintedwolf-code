@@ -41,9 +41,7 @@ func TestWriteToolPlanWriterScopeAllowedAndDenied(t *testing.T) {
 	}
 
 	blueprint := settingsoverlay.Rel("blueprints/plan.md")
-	_, err := writeTool.Run(t.Context(), map[string]any{
-		"path": blueprint, "content": "# Plan\n",
-	}, tctx)
+	_, err := writeTool.Apply(t.Context(), native.WriteInput{Path: blueprint, Content: "# Plan\n"}, tctx)
 	testutil.FailErr(t, "allowed blueprint write", err)
 	body, err := os.ReadFile(filepath.Join(tmpDir, filepath.FromSlash(blueprint)))
 	testutil.FailErr(t, "read blueprint write", err)
@@ -59,26 +57,26 @@ func TestWriteToolPlanWriterScopeAllowedAndDenied(t *testing.T) {
 		name string
 		tool string
 		path string
-		run  func() (string, error)
+		run  func() (native.WriteResult, error)
 	}{
-		{"write existing", "write", "src/main.py", func() (string, error) {
-			return writeTool.Run(t.Context(), map[string]any{"path": "src/main.py", "content": "print('nope')\n"}, tctx)
+		{"write existing", "write", "src/main.py", func() (native.WriteResult, error) {
+			return writeTool.Apply(t.Context(), native.WriteInput{Path: "src/main.py", Content: "print('nope')\n"}, tctx)
 		}},
-		{"create missing", "write", "src/new.py", func() (string, error) {
-			return writeTool.Run(t.Context(), map[string]any{"path": "src/new.py", "content": "print('nope')\n"}, tctx)
+		{"create missing", "write", "src/new.py", func() (native.WriteResult, error) {
+			return writeTool.Apply(t.Context(), native.WriteInput{Path: "src/new.py", Content: "print('nope')\n"}, tctx)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out, err := tc.run()
 			reject := toolrejection.AsToolReject(err)
 			if reject == nil || reject.Code != policycode.WriteScopeDenied {
-				t.Fatalf("product mutation: result %q error %v, want WRITE_SCOPE_DENIED", out, err)
+				t.Fatalf("product mutation: result %+v error %v, want WRITE_SCOPE_DENIED", out, err)
 			}
 			if reject.Data["tool"] != tc.tool || reject.Data["profile"] != "plan_write_only" || reject.Data["path"] != tc.path {
 				t.Fatalf("scope rejection facts = %+v", reject.Data)
 			}
-			if out != "" {
-				t.Fatalf("denied mutation returned success output: %q", out)
+			if out != (native.WriteResult{}) {
+				t.Fatalf("denied mutation returned a result: %+v", out)
 			}
 			body, err := os.ReadFile(product)
 			testutil.FailErr(t, "read denied product path", err)

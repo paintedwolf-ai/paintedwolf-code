@@ -9,13 +9,14 @@ import (
 	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // dataPart is one -d, --data-raw, --data-binary or --data-urlencode value in
 // argv order; parts join with '&' as curl does.
 type dataPart struct {
-	kind  string
-	value string
+	kind string
+	inlineOrFile
 }
 
 // writeToken is one literal run or variable of a -w format.
@@ -36,9 +37,8 @@ const (
 
 // tlsOptions name the request's added trust and client identity files.
 type tlsOptions struct {
-	cacert, capath string
-	cert, certPass string
-	key, pass      string
+	cacert, capath, cert, key *fileOperand
+	certPass, pass            string
 }
 
 type options struct {
@@ -46,16 +46,16 @@ type options struct {
 	method          string
 	headers         [][2]string
 	data            []dataPart
-	forms           []string
+	forms           []formPart
 	user            string
-	output          string
-	dumpHeader      string
-	cookieJar       string
+	output          *fileOperand
+	dumpHeader      *fileOperand
+	cookieJar       *fileOperand
 	managedCookies  string
 	managedTokens   string
 	reviewRedaction string
 	captures        []any
-	cookies         []string
+	cookies         []inlineOrFile
 	writeOut        []writeToken
 	hasWriteOut     bool
 	silent          bool
@@ -71,15 +71,17 @@ type options struct {
 	compressed      bool
 	userAgent       string
 	get             bool
-	json            []string
-	upload          string
+	json            []inlineOrFile
+	upload          *fileOperand
 	byteRange       string
 	tls             tlsOptions
 	dial            []outboundhttp.ResolveMapping
+	// files holds every fileOperand above in argv order.
+	files []*fileOperand
 }
 
 func usage(word, expected string) error {
-	return &toolrejection.ToolReject{Code: policycode.CommandOperandInvalid, Data: map[string]any{"command": "curl", "word": word, "reason": expected, "expected": expected, "expected_form": "curl [OPTIONS] URL"}}
+	return projectpaths.RefuseOperand("curl", "curl [OPTIONS] URL", word, expected)
 }
 
 // parseOptions reads the bound forms in argv order. Values are data: header
@@ -94,10 +96,11 @@ func parseOptions(bound commandprogram.BoundArgv) (options, error) {
 		if option == nil {
 			continue
 		}
-		value := ""
+		var field commandprogram.Field
 		if len(option.Values) > 0 {
-			value = option.Values[0].Value
+			field = option.Values[0]
 		}
+		value := field.Value
 		switch option.Key {
 		case "-s":
 			o.silent = true
@@ -121,13 +124,14 @@ func parseOptions(bound commandprogram.BoundArgv) (options, error) {
 		case "-v":
 			o.verbose = true
 		case "--cacert":
-			o.tls.cacert = value
+			o.setFile(&o.tls.cacert, field, false)
 		case "--capath":
-			o.tls.capath = value
+			o.setFile(&o.tls.capath, field, false)
 		case "-E":
-			o.tls.cert, o.tls.certPass = splitCertPassword(value)
+			field.Value, o.tls.certPass = splitCertPassword(value)
+			o.setFile(&o.tls.cert, field, false)
 		case "--key":
-			o.tls.key = value
+			o.setFile(&o.tls.key, field, false)
 		case "--pass":
 			o.tls.pass = value
 		case "--cert-type":
@@ -136,7 +140,7 @@ func parseOptions(bound commandprogram.BoundArgv) (options, error) {
 					"command": "curl", "word": value, "expected": "PEM; convert DER or PKCS#12 material to PEM first", "expected_form": "curl --cert-type PEM"}}
 			}
 		case "-T":
-			o.upload = value
+			o.setFile(&o.upload, field, false)
 		case "-r":
 			if !validRange(value) {
 				return options{}, usage(value, "a byte range such as 0-99, 100- or -500, comma-separated")
@@ -163,7 +167,7 @@ func parseOptions(bound commandprogram.BoundArgv) (options, error) {
 		case "-G":
 			o.get = true
 		case "--json":
-			o.json = append(o.json, value)
+			o.json = append(o.json, o.atFile(field))
 		case "-X":
 			o.method = value
 		case "-H":
@@ -177,21 +181,25 @@ func parseOptions(bound commandprogram.BoundArgv) (options, error) {
 			}
 			o.headers = append(o.headers, [2]string{strings.TrimSpace(name), strings.TrimSpace(rest)})
 		case "-d":
-			o.data = append(o.data, dataPart{kind: "data", value: value})
+			o.data = append(o.data, dataPart{"data", o.atFile(field)})
 		case "--data-raw":
-			o.data = append(o.data, dataPart{kind: "raw", value: value})
+			o.data = append(o.data, dataPart{"raw", inlineOrFile{text: value}})
 		case "--data-binary":
-			o.data = append(o.data, dataPart{kind: "binary", value: value})
+			o.data = append(o.data, dataPart{"binary", o.atFile(field)})
 		case "--data-urlencode":
-			o.data = append(o.data, dataPart{kind: "urlencode", value: value})
+			o.data = append(o.data, dataPart{"urlencode", o.urlencodeValue(field)})
 		case "-F":
-			o.forms = append(o.forms, value)
+			part, err := o.formValue(field)
+			if err != nil {
+				return options{}, err
+			}
+			o.forms = append(o.forms, part)
 		case "-u":
 			o.user = value
 		case "-o":
-			o.output = value
+			o.setFile(&o.output, field, true)
 		case "-D":
-			o.dumpHeader = value
+			o.setFile(&o.dumpHeader, field, true)
 		case "--managed-cookie-jar", "--managed-token-jar":
 			if strings.TrimSpace(value) == "" {
 				return options{}, usage(option.Spelling, "a managed jar name")
@@ -213,9 +221,9 @@ func parseOptions(bound commandprogram.BoundArgv) (options, error) {
 			}
 			o.captures = append(o.captures, map[string]any{"name": name, "from": from})
 		case "-c":
-			o.cookieJar = value
+			o.setFile(&o.cookieJar, field, true)
 		case "-b":
-			o.cookies = append(o.cookies, value)
+			o.cookies = append(o.cookies, o.cookieValue(field))
 		case "-w":
 			tokens, err := parseWriteOut(value)
 			if err != nil {
@@ -255,16 +263,17 @@ func parseOptions(bound commandprogram.BoundArgv) (options, error) {
 	if o.get && len(o.forms) > 0 {
 		return options{}, usage("-G", "query data from -d forms, not -F parts")
 	}
-	if o.head && (len(o.forms) > 0 || len(o.data) > 0 || o.upload != "") {
+	uploads := o.upload.path() != ""
+	if o.head && (len(o.forms) > 0 || len(o.data) > 0 || uploads) {
 		return options{}, usage("-I", "a HEAD request without a body")
 	}
-	if o.upload != "" && (len(o.forms) > 0 || len(o.data) > 0 || len(o.json) > 0) {
+	if uploads && (len(o.forms) > 0 || len(o.data) > 0 || len(o.json) > 0) {
 		return options{}, usage("-T", "either -T or -d, -F and --json bodies, not both")
 	}
-	if o.upload != "" && o.get {
+	if uploads && o.get {
 		return options{}, usage("-G", "query data from -d forms, not an -T upload")
 	}
-	if o.managedCookies != "" && (len(o.cookies) > 0 || o.cookieJar != "") {
+	if o.managedCookies != "" && (len(o.cookies) > 0 || o.cookieJar.path() != "") {
 		return options{}, usage("--managed-cookie-jar", "a single cookie store for the transfer")
 	}
 	if len(o.captures) != 0 && o.managedTokens == "" {

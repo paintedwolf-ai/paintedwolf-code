@@ -109,7 +109,7 @@ func TestRecoveryRemovalRechecksPolicyAfterEveryReview(t *testing.T) {
 				}
 				return nil
 			}
-			err := removeAgentPath(ctx, tc, testMutationTarget(path), nil)
+			err := removeAgentPath(ctx, tc, testMutationTarget(path), fseffect.RemoveFile, "", nil, nil)
 			if !errors.Is(err, stale) {
 				t.Fatalf("removal = %v, want stale policy", err)
 			}
@@ -215,9 +215,9 @@ func (p *policyFencePending) IDs() []string {
 	}
 	return ids
 }
-func (p *policyFencePending) Finish(_ context.Context, err error) error {
+func (p *policyFencePending) Finish(_ context.Context, publication *fseffect.PublicationState, err error) error {
 	p.journal.settled = err
-	if err == nil {
+	if publication != nil && publication.Committed() || publication == nil && err == nil {
 		p.journal.committed++
 	}
 	return err

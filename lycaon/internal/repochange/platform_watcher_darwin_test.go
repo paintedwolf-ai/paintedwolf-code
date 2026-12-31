@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fsnotify/fsevents"
 	"github.com/fsnotify/fsnotify"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/resourceguard"
@@ -65,11 +66,14 @@ func TestFSEventsWatcherCloseDoesNotDependOnConsumerDrain(t *testing.T) {
 	w, err := newPlatformWatcher(root)
 	testutil.FailErr(t, "new watcher", err)
 	testutil.FailErr(t, "add root", w.Add(root))
-	for i := range fseventsQueueLimit + 512 {
-		name := filepath.Join(root, time.Unix(int64(i), 0).Format("150405.000000000"))
-		testutil.FailErr(t, "write burst", os.WriteFile(name, []byte("x"), 0o644))
-	}
+	// The burst enters where the native callback hands it over, so this does
+	// not depend on when, or whether, macOS delivers it.
 	stream := w.(*fseventsPlatformWatcher)
+	burst := make([]fsevents.Event, fseventsQueueLimit/2)
+	for i := range burst {
+		burst[i] = fsevents.Event{Path: filepath.Join(stream.roots[0].resolved, fmt.Sprintf("burst-%d", i)), Flags: fsevents.ItemCreated}
+	}
+	stream.enqueueBatch(burst)
 	testutil.WaitFor(t, "the burst waits behind the undrained consumer", func() bool {
 		stream.mu.Lock()
 		defer stream.mu.Unlock()

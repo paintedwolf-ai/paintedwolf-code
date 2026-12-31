@@ -30,8 +30,40 @@ func (s *SourcePaths) ReserveSourcePath(root, path string) (func(), error) {
 	return s.reserveSourcePlan(sourceMutationPlan{Kind: "write", AbsPath: filepath.Join(root, filepath.FromSlash(path))})
 }
 
+// ReserveSourceRead coordinates read-only document observation with concurrent
+// mutations without blocking other readers of the same overlapping path.
+func (s *SourcePaths) ReserveSourceRead(root, path string) (func(), error) {
+	if s == nil {
+		return func() {}, nil
+	}
+	canon := canonicalSourceEntry(filepath.Join(root, filepath.FromSlash(path)))
+	s.stateMu.Lock()
+	defer s.stateMu.Unlock()
+	for held := range s.reservations {
+		if held.shared {
+			continue
+		}
+		for _, a := range held.paths {
+			if overlappingSourcePaths(a, canon) {
+				return nil, ErrSourceBusy
+			}
+		}
+	}
+	held := &sourceReservation{paths: []string{canon}, shared: true}
+	if s.reservations == nil {
+		s.reservations = make(map[*sourceReservation]struct{})
+	}
+	s.reservations[held] = struct{}{}
+	return func() {
+		s.stateMu.Lock()
+		delete(s.reservations, held)
+		s.stateMu.Unlock()
+	}, nil
+}
+
 type sourceReservation struct {
-	paths []string
+	paths  []string
+	shared bool
 }
 
 // Path reservations span preparation and publication across user and agent mutations.

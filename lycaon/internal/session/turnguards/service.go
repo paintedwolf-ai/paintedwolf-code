@@ -60,11 +60,11 @@ type WorkflowPolicy interface {
 	ActiveCloseoutGateState(ctx context.Context, sessionID string) (workflowfacts.WorkflowCloseoutGateState, error)
 	AssertSessionCompletion(context.Context, string) error
 	ActiveManifest(ctx context.Context, sessionID string) (workflowfacts.ActiveWorkflowManifest, bool)
-	ActivePhaseGuardState(ctx context.Context, sessionID string) workflowfacts.WorkflowPhaseGuardState
+	ReportPhase(ctx context.Context, sessionID string) (workflowfacts.ReportPhase, error)
+	PendingObligations(ctx context.Context, sessionID string) (workflowfacts.PendingObligations, error)
 	ActivePhaseHasReviewLoop(ctx context.Context, sessionID string) bool
-	ActiveReviewVerdictPending(ctx context.Context, sessionID string) bool
+	ActiveReviewVerdictPending(ctx context.Context, sessionID string) (bool, error)
 	AllowedAgents(ctx context.Context, sessionID string) []string
-	CurrentPhase(ctx context.Context, sessionID string) string
 	ScaffoldVarsForSession(ctx context.Context, sessionID string) (map[string]any, error)
 }
 type WorkflowAmbient interface {

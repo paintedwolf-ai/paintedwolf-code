@@ -32,7 +32,7 @@ func TestLaunchFromBlueprintCopiesFile(t *testing.T) {
 	testutil.FailErr(t, "StartHuman", err)
 	blueprintMgr, ok := mgr.Blueprints.Getter.(*blueprint.Manager)
 	if !ok || blueprintMgr == nil {
-		t.Fatal("expected *blueprint.Manager BlueprintGet")
+		t.Fatal("expected the blueprint manager as the run manager's getter")
 	}
 	source, err := blueprintMgr.Get(ctx, run.ProjectID, run.BlueprintPath)
 	testutil.FailErr(t, "Get source", err)
@@ -72,7 +72,7 @@ func TestLaunchFromBlueprintDeferStartArmsPendingPath(t *testing.T) {
 	testutil.FailErr(t, "StartHuman", err)
 	blueprintMgr, ok := mgr.Blueprints.Getter.(*blueprint.Manager)
 	if !ok || blueprintMgr == nil {
-		t.Fatal("expected *blueprint.Manager BlueprintGet")
+		t.Fatal("expected the blueprint manager as the run manager's getter")
 	}
 	source, err := blueprintMgr.Get(ctx, run.ProjectID, run.BlueprintPath)
 	testutil.FailErr(t, "Get source", err)

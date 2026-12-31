@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
-	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 )
 
@@ -36,7 +35,7 @@ func (p BoundPath) OpenDir() (*BoundDir, error) {
 // OpenDirWithRoot borrows shared when supplied; Close releases only owned roots.
 func (p BoundPath) OpenDirWithRoot(shared *fseffect.ReadRoot) (*BoundDir, error) {
 	if p.Null {
-		return nil, &PathError{Code: policycode.CommandOperandInvalid, Cause: errors.New("null input is an empty stream, not a file")}
+		return nil, invalidOperand(p.Resolved.DisplayPath, OperandNullDevice)
 	}
 	root := shared
 	ownsRoot := false
@@ -124,7 +123,7 @@ func (d *BoundDir) Child(name string) (BoundPath, error) {
 		return BoundPath{}, os.ErrClosed
 	}
 	if name == "" || name == "." || name == ".." || filepath.Base(name) != name || strings.ContainsRune(name, 0) {
-		return BoundPath{}, invalidOperand(name, "expected an immediate directory entry")
+		return BoundPath{}, &fs.PathError{Op: "openat", Path: name, Err: fs.ErrInvalid}
 	}
 	child := d.dir.Child(name)
 	if !d.VisibleChild(name) {
@@ -181,7 +180,7 @@ func (d *BoundDir) BindChild(name string) (BoundPath, error) {
 		return BoundPath{}, os.ErrClosed
 	}
 	if name == "" || name == "." || name == ".." || filepath.Base(name) != name || strings.ContainsRune(name, 0) {
-		return BoundPath{}, invalidOperand(name, "expected an immediate directory entry")
+		return BoundPath{}, &fs.PathError{Op: "openat", Path: name, Err: fs.ErrInvalid}
 	}
 	child := d.dir.Child(name)
 	if !d.VisibleChild(name) {
@@ -201,34 +200,68 @@ func (d *BoundDir) StatBoundChild(child BoundPath, name string) (fseffect.EntryS
 
 // StatChildFollowed resolves a symlink child's target through the held root.
 func (d *BoundDir) StatChildFollowed(child BoundPath) (fseffect.EntryStat, error) {
-	st, err := d.root.Stat(child.exactRelative, true, child.admitRead)
-	if err != nil {
-		return fseffect.EntryStat{}, PathOperationError(child.Resolved.DisplayPath, err)
-	}
-	return st, nil
+	st, _, err := child.statAt(d.root, true, false)
+	return st, err
+}
+
+// LookupChildFollowed distinguishes a dangling link from an unreadable target
+// while retaining the directory walk's root.
+func (d *BoundDir) LookupChildFollowed(child BoundPath) (fseffect.EntryStat, bool, error) {
+	return child.statAt(d.root, true, true)
 }
 
 // Stat reads entry metadata through the held root without opening content.
 // Without follow it reports the final entry itself, including a dangling or
 // outward-pointing link; follow resolves contained links only.
 func (p BoundPath) Stat(follow bool) (fseffect.EntryStat, error) {
+	st, _, err := p.stat(follow, false)
+	return st, err
+}
+
+// Lookup distinguishes a missing entry from a failed attempt to inspect it.
+// Use the existing binding when a write destination has already been admitted.
+func (p BoundPath) Lookup(follow bool) (fseffect.EntryStat, bool, error) {
+	return p.stat(follow, true)
+}
+
+func (p BoundPath) stat(follow, lookup bool) (fseffect.EntryStat, bool, error) {
 	if settingsoverlay.IsRecoveryRelPath(p.Resolved.ScopeRel) || settingsoverlay.HasRecoverySegment(p.Resolved.Abs) || settingsoverlay.IsRecoveryOnlyDir(p.Resolved.Abs) {
-		return fseffect.EntryStat{}, PathOperationError(p.Resolved.DisplayPath, &fs.PathError{Op: "stat", Path: p.Resolved.DisplayPath, Err: fs.ErrNotExist})
+		if lookup {
+			return fseffect.EntryStat{}, false, surveyPathEscapeReject(p.Resolved.DisplayPath)
+		}
+		return fseffect.EntryStat{}, false, PathOperationError(p.Resolved.DisplayPath, &fs.PathError{Op: "stat", Path: p.Resolved.DisplayPath, Err: fs.ErrNotExist})
 	}
 	root, err := p.openEntryRoot()
 	if err != nil {
-		return fseffect.EntryStat{}, PathOperationError(p.Resolved.DisplayPath, err)
+		return fseffect.EntryStat{}, false, PathOperationError(p.Resolved.DisplayPath, err)
 	}
 	defer func() { _ = root.Close() }()
+	return p.statAt(root, follow, lookup)
+}
+
+func (p BoundPath) statAt(root *fseffect.ReadRoot, follow, lookup bool) (fseffect.EntryStat, bool, error) {
 	admit := p.admitRead
 	if !follow {
 		admit = p.admitEntry
 	}
+	// Admission runs after the walk has found the entry. Its errors never
+	// mean that a different path may be selected.
+	reached := false
+	if lookup && admit != nil {
+		check := admit
+		admit = func(actual string) error {
+			reached = true
+			return check(actual)
+		}
+	}
 	st, err := root.Stat(p.exactRelative, follow, admit)
 	if err != nil {
-		return fseffect.EntryStat{}, PathOperationError(p.Resolved.DisplayPath, err)
+		if lookup && !reached && errors.Is(err, fs.ErrNotExist) {
+			return fseffect.EntryStat{}, false, nil
+		}
+		return fseffect.EntryStat{}, false, PathOperationError(p.Resolved.DisplayPath, err)
 	}
-	return st, nil
+	return st, true, nil
 }
 
 // ReadDir lists a directory's entry names in unsigned byte order. The
@@ -289,7 +322,7 @@ func (p BoundPath) Readlink() (string, error) {
 // openEntryRoot distinguishes namespace metadata from the null byte stream.
 func (p BoundPath) openEntryRoot() (*fseffect.ReadRoot, error) {
 	if p.Null {
-		return nil, invalidOperand(p.Resolved.DisplayPath, "null device is not a directory entry")
+		return nil, invalidOperand(p.Resolved.DisplayPath, OperandNullDevice)
 	}
 	return p.openRoot()
 }

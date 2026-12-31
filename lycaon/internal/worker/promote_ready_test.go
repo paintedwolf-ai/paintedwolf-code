@@ -12,10 +12,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -82,9 +86,6 @@ func TestReadyResolutionArtifactDrop(t *testing.T) {
 	if !ready.NeedsReview {
 		t.Fatal("opaque worker bytes must not be discarded without a choice")
 	}
-	if automatic := readyResolutionsToPromote([]api.WorkerReadyResolution{ready}, true); len(automatic) != 0 {
-		t.Fatalf("opaque path entered automatic promotion: %+v", automatic)
-	}
 	if ready.PathClass != "artifact" {
 		t.Fatalf("path_class = %q want artifact", ready.PathClass)
 	}
@@ -96,7 +97,9 @@ func TestApplyPromoteResolutionDropKeepsPrimary(t *testing.T) {
 	abs := filepath.Join(dir, filepath.FromSlash(rel))
 	testutil.FailErr(t, "mkdir cache", os.MkdirAll(filepath.Dir(abs), 0o755))
 	testutil.FailErr(t, "write pyc", os.WriteFile(abs, []byte{0, 1}, 0o600))
-	task := &api.WorkerTask{ProjectID: testdbseed.DefaultProjectID, WorkspacePath: dir, WorkspaceRoot: filepath.Join(dir, ".overlay")}
+	branchDir := filepath.Join(dir, ".overlay")
+	testutil.FailErr(t, "mkdir branch", os.MkdirAll(branchDir, 0o755))
+	task := &api.WorkerTask{ProjectID: testdbseed.DefaultProjectID, WorkspacePath: dir, WorkerFolders: api.WorkerFolders{WorkspaceRoot: branchDir}}
 	err := applyTestPromoteResolution(task, nil, api.WorkerPromoteResolution{
 		Path:   rel,
 		Action: api.WorkerPromoteResolutionActionDrop,
@@ -106,47 +109,6 @@ func TestApplyPromoteResolutionDropKeepsPrimary(t *testing.T) {
 	testutil.FailErr(t, "read after drop", err)
 	if !bytes.Equal(got, []byte{0, 1}) {
 		t.Fatalf("primary after drop = %v", got)
-	}
-}
-
-func TestProposeReconciledContentCleanThreeWay(t *testing.T) {
-	c := PromoteConflict{
-		Base:    "a\nb\n",
-		Primary: "a\nb\n",
-		Branch:  "a\nc\n",
-	}
-	proposed, reconciled := ProposeReconciledContent(c)
-	if !reconciled {
-		t.Fatal("expected reconciled")
-	}
-	if proposed != "a\nc\n" {
-		t.Fatalf("proposed=%q", proposed)
-	}
-}
-
-func TestProposeReconciledContentCombinesNonoverlappingEdits(t *testing.T) {
-	c := PromoteConflict{
-		Base:    "a\nb\nc\nd\ne\n",
-		Primary: "a\nx\nc\nd\ne\n",
-		Branch:  "a\nb\nc\ny\ne\n",
-	}
-	proposed, reconciled := ProposeReconciledContent(c)
-	if !reconciled {
-		t.Fatal("expected reconciled")
-	}
-	if !strings.Contains(proposed, "x") {
-		t.Fatalf("primary sibling change missing: %q", proposed)
-	}
-	if !strings.Contains(proposed, "y") {
-		t.Fatalf("branch intent missing: %q", proposed)
-	}
-}
-
-func TestProposeReconciledContentRequiresChoiceForOverlappingEdits(t *testing.T) {
-	c := PromoteConflict{Base: "value=base\n", Primary: "value=primary\n", Branch: "value=worker\n"}
-	proposed, reconciled := ProposeReconciledContent(c)
-	if reconciled || proposed != "" {
-		t.Fatalf("overlap silently reconciled: %q (%v)", proposed, reconciled)
 	}
 }
 
@@ -165,7 +127,7 @@ func TestKeepBothEmptyContentDoesNotEmptyFile(t *testing.T) {
 	task := &api.WorkerTask{
 		ProjectID:       testdbseed.DefaultProjectID,
 		WorkspacePath:   primary,
-		WorkspaceRoot:   filepath.Join(base, "branch"),
+		WorkerFolders:   api.WorkerFolders{WorkspaceRoot: filepath.Join(base, "branch")},
 		WorkspaceRootID: "p",
 	}
 
@@ -188,7 +150,7 @@ func applyTestPromoteResolution(task *api.WorkerTask, roots []projectroot.RootRe
 		return nil
 	}
 	promote := PromoteRootsForTask(task, roots)
-	plan, mutates, err := preparePromoteResolution(promote, task, res)
+	plan, mutates, err := preparePromoteResolution(context.Background(), promote, task, res, nil, checkpoint.ManifestEntry{}, nil)
 	if err != nil || !mutates {
 		return err
 	}
@@ -240,5 +202,67 @@ func TestExpandOverlayPromoteFilesMultiRootUsesStructuredMappingOnCollision(t *t
 	want := []string{"@docs/sub/guide.md", "conflict.txt"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("expandOverlayPromoteFiles = %v, want %v", got, want)
+	}
+}
+
+func TestDropRequiresReadableDirectorySelection(t *testing.T) {
+	f := newLayeredWorkerFixture(t, nil)
+	task := f.claim(t)
+	dir := filepath.Join(task.WorkspaceRoot, "out")
+	completed := f.completeWithChange(t, task, func() {
+		testutil.FailErr(t, "create output", os.Mkdir(dir, 0o755))
+		testutil.FailErr(t, "write output", os.WriteFile(filepath.Join(dir, "child"), []byte("first"), 0o644))
+		testutil.FailErr(t, "write sibling", os.WriteFile(filepath.Join(task.WorkspaceRoot, "main.go"), []byte("package changed\n"), 0o644))
+	})
+	svc := newMergeServiceForFixture(t, f)
+	ctx := t.Context()
+	_, err := svc.PreviewForSession(ctx, "", completed.ID, "", nil)
+	testutil.FailErr(t, "preview", err)
+	work, err := svc.resolvePromoteWork(ctx, "", completed.ID, false)
+	testutil.FailErr(t, "resolve published result", err)
+	defer work.lease.Release()
+	if work.checkpointID == "" {
+		t.Fatal("missing published result")
+	}
+	testutil.FailErr(t, "move later output", os.Rename(dir, filepath.Join(task.WorkspaceRoot, "later")))
+	in := api.PromoteOverlayInput{Resolutions: []api.WorkerPromoteResolution{{Path: "out/child", Action: api.WorkerPromoteResolutionActionDrop}}}
+	failure := errors.New("round unavailable")
+	reads := 0
+	session.SetRoundCheckpoints(func(_ context.Context, id string) (workerrecords.Round, bool, error) {
+		reads++
+		if reads == 2 {
+			return workerrecords.Round{}, false, failure
+		}
+		return workerrecords.Round{JobID: id, CheckpointID: work.checkpointID, SettledAt: "2026-01-01T00:00:00Z"}, true, nil
+	})
+	t.Cleanup(func() { session.SetRoundCheckpoints(nil) })
+	_, paths, _, err := svc.preparePromoteOverlayPlans(ctx, work, in)
+	if !errors.Is(err, failure) || len(paths) != 0 {
+		t.Fatalf("failed directory read after preview: reads=%d paths=%v err=%v", reads, paths, err)
+	}
+	assertFileHolds(t, filepath.Join(f.source, "main.go"), "package main\n")
+	assertFileHolds(t, filepath.Join(task.WorkspaceRoot, "later", "child"), "first")
+}
+
+func TestDropRefusesUnreadableLiveParent(t *testing.T) {
+	for _, side := range []string{"branch", "project"} {
+		t.Run(side, func(t *testing.T) {
+			branch, project := t.TempDir(), t.TempDir()
+			root := branch
+			if side == "project" {
+				root = project
+			}
+			testutil.FailErr(t, "make parent unreadable", os.Symlink("loop", filepath.Join(root, "loop")))
+			testbaseline.RecordBranch(t, "root", project, branch)
+			task := &api.WorkerTask{WorkerFolders: testbaseline.Folders(t, branch), WorkspacePath: project}
+			const child = "loop/child"
+			work := promoteWork{task: task, paths: []string{child}}
+			in := api.PromoteOverlayInput{Resolutions: []api.WorkerPromoteResolution{{Path: child, Action: api.WorkerPromoteResolutionActionDrop}}}
+			_, paths, _, err := new(MergeService).preparePromoteOverlayPlans(t.Context(), work, in)
+			var pathErr *os.PathError
+			if !errors.As(err, &pathErr) || pathErr.Path != filepath.Join(root, child) || len(paths) != 0 {
+				t.Fatalf("unreadable %s parent: paths=%v err=%v", side, paths, err)
+			}
+		})
 	}
 }

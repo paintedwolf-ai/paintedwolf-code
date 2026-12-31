@@ -152,6 +152,7 @@ func (l *CoordinatorFrames) BuildCoordinatorTurnFrame(
 	}
 	return inject.CoordinatorTurnFrame{
 		WorkflowRevision:     active.Revision,
+		WorkflowEntryID:      runstate.PhaseWakeFromVars(vars, active).EntryID,
 		RunContext:           out,
 		Runtime:              runtime,
 		ManifestRules:        append([]string(nil), manifest.Rules...),

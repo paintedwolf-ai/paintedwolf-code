@@ -43,12 +43,11 @@ func invokeMutation(ctx context.Context, p Prepared, tc tools.ToolContext, strea
 	case "git apply":
 		return runApply(ctx, p, tc, streams, out, stderr)
 	}
-	write := spec.Name != "git ls-remote" && !spec.ReadsOnly()
-	dir, repo, status, err := resolveCommandRepo(ctx, p, tc, stderr, write)
+	dir, repo, status, err := resolveCommandRepo(ctx, p, tc, stderr, p.writes)
 	if err != nil || status != 0 {
 		return settle(status, err, spec.Name)
 	}
-	if write {
+	if p.writes {
 		if _, err := p.paths.Bind(ctx, repo.Root, true); err != nil {
 			return settleMutationError(err, toolcontract.EffectNone)
 		}

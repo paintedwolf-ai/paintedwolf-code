@@ -2,6 +2,7 @@ package workspacebaseline
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -9,6 +10,8 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/fileclone"
+	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 )
@@ -39,196 +42,175 @@ func Materialize(ctx context.Context, baselinePath, overlayPath string, blobs *s
 		return MaterializeReport{}, err
 	}
 	defer func() { _ = baseline.Close() }()
-	overlay := map[string]overlayEntry{}
+	var overlay *Reader
 	if overlayPath != "" {
-		reader, err := Open(ctx, overlayPath, blobs)
+		overlay, err = Open(ctx, overlayPath, blobs)
 		if err != nil {
 			return MaterializeReport{}, err
 		}
-		defer func() { _ = reader.Close() }()
-		err = reader.EachIdentity(ctx, roots, func(entry Entry) error {
-			if err := requireRoot(roots, entry.RootID); err != nil {
-				return err
-			}
-			overlay[identityKey(entry.RootID, entry.ScopeRel)] = overlayEntry{entry: entry}
-			return nil
-		})
-		if err != nil {
-			return MaterializeReport{}, err
-		}
+		defer func() { _ = overlay.Close() }()
 	}
-	m := materializer{ctx: ctx, roots: roots, branch: branch, blobs: baseline.blobs}
-	err = baseline.EachIdentity(ctx, roots, func(entry Entry) error {
-		if err := requireRoot(roots, entry.RootID); err != nil {
-			return err
-		}
-		if _, changed := overlay[identityKey(entry.RootID, entry.ScopeRel)]; changed {
-			return nil
-		}
-		if !entry.File.Opaque || entry.File.LinkTarget != "" {
-			return m.write(entry)
-		}
-		src := ""
-		if current != nil {
-			src = current(projectroot.BaselineDisplayPath(roots, entry.RootID, entry.ScopeRel))
-		}
-		if src == "" {
-			m.report.Unavailable = append(m.report.Unavailable, entry.Path)
-			return nil
-		}
-		return m.standIn(entry, src)
-	})
+	entries, deleted, err := rebuildPlan(ctx, baseline, overlay, roots)
 	if err != nil {
 		return MaterializeReport{}, err
 	}
-	for _, item := range overlay {
-		entry := item.entry
-		if entry.File.Deleted {
-			if err := m.remove(entry); err != nil {
+	if err := os.Mkdir(branch, 0750); err != nil && !errors.Is(err, os.ErrExist) {
+		return MaterializeReport{}, err
+	}
+	root, err := os.OpenRoot(branch)
+	if err != nil {
+		return MaterializeReport{}, err
+	}
+	tree := branchTree{branch: branch, parents: fspath.ParentChain{Root: root}}
+	defer tree.close()
+	if err := checkSkeleton(root, roots); err != nil {
+		return MaterializeReport{}, err
+	}
+	report := MaterializeReport{Deleted: deleted}
+	var folders []restoreEntry
+	for _, e := range entries {
+		if err := ctx.Err(); err != nil {
+			return MaterializeReport{}, err
+		}
+		parent, err := tree.parents.Parent(e.rel, true)
+		if err != nil {
+			return MaterializeReport{}, err
+		}
+		name := filepath.Base(e.rel)
+		f := e.File
+		switch {
+		case os.FileMode(f.Mode).IsDir():
+			if err := parent.Mkdir(name, 0700); err != nil {
 				return MaterializeReport{}, err
 			}
-			continue
+			folders = append(folders, e)
+		case f.LinkTarget != "":
+			if err := parent.Symlink(f.LinkTarget, name); err != nil {
+				return MaterializeReport{}, err
+			}
+			if err := lchtimes(parent, name, time.Unix(0, f.MtimeNano)); err != nil {
+				return MaterializeReport{}, err
+			}
+			report.Files++
+		default:
+			if f.Opaque {
+				src := ""
+				if current != nil {
+					src = current(projectroot.BaselineDisplayPath(roots, e.RootID, e.ScopeRel))
+				}
+				if src == "" {
+					report.Unavailable = append(report.Unavailable, e.Path)
+					continue
+				}
+				if err := standIn(parent, name, src); err != nil {
+					return MaterializeReport{}, fmt.Errorf("restore %s: %w", e.Path, err)
+				}
+				report.Substituted = append(report.Substituted, e.Path)
+			} else {
+				out, err := parent.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+				if err != nil {
+					return MaterializeReport{}, err
+				}
+				if err := errors.Join(baseline.blobs.CopySHA(ctx, f.SHA256, out), out.Close()); err != nil {
+					return MaterializeReport{}, fmt.Errorf("restore %s: %w", e.Path, err)
+				}
+			}
+			if err := finishEntry(parent, name, f); err != nil {
+				return MaterializeReport{}, err
+			}
+			report.Files++
+			report.Bytes += f.Size
 		}
-		if entry.File.Opaque && entry.File.LinkTarget == "" {
-			return MaterializeReport{}, fmt.Errorf("overlay body for %s was not captured", entry.Path)
+	}
+	for i := len(folders) - 1; i >= 0; i-- {
+		e := folders[i]
+		parent, err := tree.parents.Parent(e.rel, false)
+		if err != nil {
+			return MaterializeReport{}, err
 		}
-		if err := m.write(entry); err != nil {
+		if parent == nil {
+			return MaterializeReport{}, os.ErrNotExist
+		}
+		if err := finishEntry(parent, filepath.Base(e.rel), e.File); err != nil {
 			return MaterializeReport{}, err
 		}
 	}
-	return m.report, nil
+	return report, nil
 }
 
-// identityKey keys overlay lookups by structured identity.
-func identityKey(rootID, scopeRel string) string {
-	return rootID + "\x00" + scopeRel
-}
-
-type overlayEntry struct {
-	entry Entry
-}
-
-type materializer struct {
-	ctx    context.Context
-	roots  []projectroot.RootRef
-	branch string
-	blobs  interface {
-		CopySHA(ctx context.Context, sha string, dst io.Writer) error
-	}
-	report MaterializeReport
-}
-
-func (m *materializer) dest(entry Entry) (string, error) {
-	abs, err := branchPathAt(m.roots, m.branch, entry.RootID, entry.ScopeRel)
-	if err != nil {
-		return "", err
-	}
-	if err := os.MkdirAll(filepath.Dir(abs), 0o750); err != nil {
-		return "", err
-	}
-	return abs, nil
-}
-
-func (m *materializer) remove(entry Entry) error {
-	abs, err := branchPathAt(m.roots, m.branch, entry.RootID, entry.ScopeRel)
-	if err != nil {
-		return err
-	}
-	err = os.RemoveAll(abs)
-	if err == nil {
-		m.report.Deleted++
-	}
-	return err
-}
-
-func (m *materializer) write(entry Entry) error {
-	f := entry.File
-	if err := m.ctx.Err(); err != nil {
-		return err
-	}
-	abs, err := m.dest(entry)
-	if err != nil {
-		return err
-	}
-	_ = os.RemoveAll(abs)
-	if f.LinkTarget != "" {
-		if err := os.Symlink(f.LinkTarget, abs); err != nil {
-			return fmt.Errorf("restore symlink %s: %w", entry.Path, err)
-		}
-		m.report.Files++
-		return lchtimes(abs, time.Unix(0, f.MtimeNano))
-	}
-	if f.SHA256 == "" {
-		return fmt.Errorf("baseline %s has no body to restore", entry.Path)
-	}
-	out, err := os.OpenFile(abs, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, os.FileMode(f.Mode).Perm()) // #nosec G304 -- branch-confined path from branchPathAt
-	if err != nil {
-		return err
-	}
-	if err := m.blobs.CopySHA(m.ctx, f.SHA256, out); err != nil {
-		_ = out.Close()
-		_ = os.Remove(abs)
-		return fmt.Errorf("restore %s: %w", entry.Path, err)
-	}
-	if err := out.Close(); err != nil {
-		return err
-	}
-	return m.finish(abs, f)
-}
-
-// standIn clones the caller's current file for an opaque baseline body.
-func (m *materializer) standIn(entry Entry, src string) error {
-	f := entry.File
-	if err := m.ctx.Err(); err != nil {
-		return err
-	}
-	abs, err := m.dest(entry)
-	if err != nil {
-		return err
-	}
-	_ = os.RemoveAll(abs)
-	cloned, err := fileclone.Clone(src, abs)
-	if err != nil {
-		return fmt.Errorf("restore %s: %w", entry.Path, err)
-	}
-	if !cloned {
-		if err := copyFile(src, abs, os.FileMode(f.Mode).Perm()); err != nil {
-			return fmt.Errorf("restore %s: %w", entry.Path, err)
+// RebuildWorkerWorkspace creates only the mapped root folders. Nothing
+// already in a destination may be replaced in the course of rebuilding.
+func checkSkeleton(root *os.Root, roots []projectroot.RootRef) error {
+	allowed := map[string]bool{}
+	if len(roots) > 1 {
+		for _, r := range roots {
+			name, err := projectroot.BranchDirForID(r.ID)
+			if err != nil {
+				return err
+			}
+			allowed[name] = true
 		}
 	}
-	if err := m.finish(abs, f); err != nil {
+	dir, err := root.Open(".")
+	if err != nil {
 		return err
 	}
-	m.report.Substituted = append(m.report.Substituted, entry.Path)
+	defer func() { _ = dir.Close() }()
+	entries, err := dir.ReadDir(-1)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if !allowed[e.Name()] || !e.IsDir() {
+			return fmt.Errorf("rebuild destination is not empty: %q", e.Name())
+		}
+		child, err := fspath.OpenDirectory(root, e.Name(), nil)
+		if err != nil {
+			return err
+		}
+		err = checkSkeleton(child, nil)
+		_ = child.Close()
+		if err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
-func (m *materializer) finish(abs string, f File) error {
-	if err := os.Chmod(abs, os.FileMode(f.Mode).Perm()); err != nil {
-		return err
-	}
+func finishEntry(parent *os.Root, name string, f File) error {
 	stamp := time.Unix(0, f.MtimeNano)
-	if err := os.Chtimes(abs, stamp, stamp); err != nil {
+	if err := parent.Chtimes(name, stamp, stamp); err != nil {
 		return err
 	}
-	m.report.Files++
-	m.report.Bytes += f.Size
-	return nil
+	return parent.Chmod(name, os.FileMode(f.Mode).Perm())
 }
 
-func copyFile(src, dst string, mode os.FileMode) error {
-	in, err := os.Open(src) // #nosec G304 -- caller-owned source path
+func standIn(parent *os.Root, name, src string) error {
+	dir, err := os.OpenRoot(filepath.Dir(src))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	in, err := fseffect.OpenReadChild(dir, filepath.Base(src))
 	if err != nil {
 		return err
 	}
 	defer func() { _ = in.Close() }()
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, mode) // #nosec G304 -- branch-confined destination
+	info, err := in.Stat()
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(out, in); err != nil {
-		_ = out.Close()
+	if !info.Mode().IsRegular() {
+		return os.ErrInvalid
+	}
+	cloned, err := fileclone.CloneInto(in, parent, name)
+	if err != nil || cloned {
 		return err
 	}
-	return out.Close()
+	out, err := parent.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, in)
+	return errors.Join(err, out.Close())
 }

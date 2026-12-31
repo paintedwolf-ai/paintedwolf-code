@@ -36,7 +36,7 @@ type WorkflowReports interface {
 }
 type WorkflowPolicy interface {
 	AssertSessionCompletion(context.Context, string) error
-	CurrentPhase(ctx context.Context, sessionID string) string
+	CurrentPhase(ctx context.Context, sessionID string) (string, error)
 }
 
 type Workspace interface {

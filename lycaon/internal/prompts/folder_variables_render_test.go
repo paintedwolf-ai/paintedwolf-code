@@ -54,6 +54,8 @@ func TestFolderVariablesPartialsRenderMatrix(t *testing.T) {
 		{name: "multi_roots_with_restricted_and_scratch", roots: multiRoots, activeID: "r1", scratchDir: "/state/scratch/s1"},
 		{name: "multi_roots_without_scratch", roots: multiRoots, activeID: "r1", scratchDir: ""},
 		{name: "over_cap_roots_with_scratch", roots: overCap, activeID: "r001", scratchDir: "/state/scratch/s1"},
+		{name: "active_root_listed_second", roots: multiRoots, activeID: "r2", scratchDir: ""},
+		{name: "only_exact_approval_sibling", roots: []projectroot.RootRef{multiRoots[0], multiRoots[2]}, activeID: "r1", scratchDir: ""},
 	}
 
 	for _, tc := range cases {
@@ -68,21 +70,21 @@ func TestFolderVariablesPartialsRenderMatrix(t *testing.T) {
 				"profile_command_external_exec": true,
 				"reviews_confined_writes":       true,
 			}
-			prompts.MergeWorkspaceRootsVars(ctx, tc.roots, tc.activeID)
-			rows, _ := ctx["workspace_roots"].([]map[string]any)
-			omitted, _ := ctx["workspace_roots_omitted_count"].(int)
+			rows, omitted := prompts.WorkspaceRootRows(tc.roots, tc.activeID)
+			prompts.SetWorkspaceRootRows(ctx, rows, omitted)
 			ws := render(t, "partials/workspace-roots.md", ctx)
 			cs := render(t, "partials/command-surface.md", ctx)
 			t.Logf("%s: workspace-roots=%dB command-surface=%dB total=%dB", tc.name, len(ws), len(cs), len(ws)+len(cs))
 			combined := ws + "\n" + cs
 
-			sibling := prompts.SiblingRootVariable(rows)
-			gotSibling, _ := ctx["sibling_root_variable"].(string)
-			if gotSibling != sibling {
-				t.Fatalf("sibling_root_variable = %q, want %q", gotSibling, sibling)
-			}
-			if len(tc.roots) <= 1 && sibling != "" {
-				t.Fatalf("expected empty sibling_root_variable for %d roots, got %q", len(tc.roots), sibling)
+			// The cross-root example reads exactly the host-chosen sibling,
+			// and no other listed folder.
+			sibling, _ := ctx["sibling_root_variable"].(string)
+			for _, r := range rows {
+				v := r["variable"].(string)
+				if got := strings.Contains(ws, `cat "$`+v+`/`); got != (v == sibling) {
+					t.Fatalf("example for $%s = %t with sibling %q in %s", v, got, sibling, ws)
+				}
 			}
 			if strings.Contains(combined, "@") {
 				t.Fatalf("unexpected '@' in rendered partials:\n%s", combined)

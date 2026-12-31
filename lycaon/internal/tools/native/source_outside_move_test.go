@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/project"
@@ -152,10 +153,10 @@ func TestNativeOutsideMutationsRetainExactEffects(t *testing.T) {
 			return chmodAgentPath(ctx, tc, target, 0o644)
 		}},
 		{api.SourceChangeOpRename, "edited", "edited", func() error {
-			return renameAgentEntry(ctx, tc, target, next, 0, memory, nil)
+			return renameAgentEntry(ctx, tc, target, next, deleteTreeSummary{}, memory)
 		}},
 		{api.SourceChangeOpDelete, "edited", "", func() error {
-			return removeAgentPath(ctx, tc, next, memory)
+			return removeAgentPath(ctx, tc, next, fseffect.RemoveFile, "", memory, nil)
 		}},
 	} {
 		tc.Effects.Out = &tools.ToolInvocationOut{}

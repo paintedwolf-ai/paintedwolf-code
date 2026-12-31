@@ -101,6 +101,7 @@ func TestSecondProjectBindingAndSubscriberResyncPreserveCoveredPhysicalObservati
 	for range 3 {
 		server.Watch.observeWorkspaceChanges(t.Context(), projB, sourcefeed.ExternalBatch{Resync: true})
 	}
+	testutil.FailErr(t, "wait watch work", server.Watch.Wait(t.Context()))
 	server.Views.background.Wait(context.Background())
 
 	// Subscriber inventory reconciled for projB without invalidating covered physical observations.

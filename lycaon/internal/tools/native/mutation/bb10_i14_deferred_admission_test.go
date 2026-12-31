@@ -85,12 +85,9 @@ func i14DeferredFixture(t *testing.T, barrier *deferredWindowBarrier, launches *
 				Builtins: func(command.BuiltinPorts) (map[string]commandprogram.OperationDispatcher, func(), error) {
 					return map[string]commandprogram.OperationDispatcher{"printf": printfBuiltin{}}, func() {}, nil
 				},
-				Publication: func(admit tools.CommandOutputAdmission) commandprogram.OutputPublication {
-					return &mutation.Publication{Owners: owners, Program: mutation.Program{Paths: paths}, Tools: tc, Admission: admit}
-				},
-				Redirections: func(frame *projectpaths.ProgramPaths, admit tools.CommandOutputAdmission) (commandprogram.InputRedirection, commandprogram.OutputPublication) {
+				BindFileIO: func(frame *projectpaths.ProgramPaths, admit tools.CommandOutputAdmission) commandprogram.FileIO {
 					pub := &mutation.Publication{Owners: owners, Program: mutation.Program{Paths: frame}, Tools: tc, Admission: admit}
-					return pub, pub
+					return commandprogram.FileIO{Input: pub, Publication: pub, Sources: pub}
 				},
 			}, nil
 		}

@@ -196,6 +196,12 @@ func GenerateHandler(service *secretcap.Service) tools.ToolHandler {
 	}
 }
 
+type secretListResult struct {
+	Items           []secretcap.Metadata `json:"items"`
+	Count           int                  `json:"count"`
+	ValuesDisclosed bool                 `json:"values_disclosed"`
+}
+
 func ListHandler(service *secretcap.Service) tools.ToolHandler {
 	return func(ctx context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
 		items, err := service.List(ctx, tctx.Identity.ProjectID, tctx.ChatSessionID())
@@ -203,7 +209,7 @@ func ListHandler(service *secretcap.Service) tools.ToolHandler {
 			return "", secretCapabilityFailure(err)
 		}
 		tctx.Effects.Out.StateCardFact(api.ActionFact{Kind: api.ActionFactFound, Count: len(items), Noun: "secrets"})
-		encoded, err := literaljson.Marshal(map[string]any{"items": items, "count": len(items), "values_disclosed": false})
+		encoded, err := literaljson.Marshal(secretListResult{Items: items, Count: len(items), ValuesDisclosed: false})
 		return string(encoded), err
 	}
 }

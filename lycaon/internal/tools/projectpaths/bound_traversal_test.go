@@ -193,3 +193,29 @@ func TestHeldEntryMetadataExcludesDirectoryMovedIntoRecovery(t *testing.T) {
 		t.Fatalf("recovery child admitted through held parent: %v", err)
 	}
 }
+
+func TestLookupDistinguishesConcealedMetadataFromAbsence(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, ".paintedwolf")
+	testutil.FailErr(t, "create ordinary directory", os.Mkdir(dir, 0o700))
+	tc := tools.ToolContext{Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}}}
+	paths, err := NewProgramPaths(t.Context(), nil, tc, "")
+	testutil.FailErr(t, "bind project", err)
+	bound, err := paths.Bind(t.Context(), ".paintedwolf", false)
+	testutil.FailErr(t, "bind directory", err)
+	if st, found, err := paths.LookupOperand(t.Context(), ".paintedwolf"); err != nil || !found || !st.Mode.IsDir() {
+		t.Fatalf("ordinary directory found=%v stat=%+v err=%v", found, st, err)
+	}
+	denied := bound
+	denied.admitRead = func(string) error { return os.ErrNotExist }
+	if _, _, err := denied.Lookup(true); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("admission error became absence: %v", err)
+	}
+	testutil.FailErr(t, "conceal directory", os.Mkdir(filepath.Join(dir, "recovery"), 0o700))
+	if _, _, err := bound.Lookup(true); err == nil || errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("concealed directory proved absence: %v", err)
+	}
+	if visible, err := bound.TestPath("-d"); visible || err != nil {
+		t.Fatalf("concealed directory visible=%v err=%v", visible, err)
+	}
+}

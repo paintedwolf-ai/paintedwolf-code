@@ -140,7 +140,7 @@ func TestProgramAdmissionPreservesActualFirstCreationAndMissingProgress(t *testi
 	testutil.FailErr(t, "invoke actual admitted mutation door", err)
 	data, err := os.ReadFile(filepath.Join(dir, "new.txt"))
 	testutil.FailErr(t, "read actual effect", err)
-	if !result.OwnerInvoked || !result.OutputPublishable || result.Producer.EffectCertainty != toolcontract.EffectCompleted || string(data) != "created through existing owner\n" || ledgerRows(t, ledger) != 1 || probeRows(t, ledger) != 1 || marker.starts != 1 || memory.InUse().State != 0 {
+	if !result.OwnerInvoked || !result.Outcome().OutputPublishable() || result.Producer.EffectCertainty != toolcontract.EffectCompleted || string(data) != "created through existing owner\n" || ledgerRows(t, ledger) != 1 || probeRows(t, ledger) != 1 || marker.starts != 1 || memory.InUse().State != 0 {
 		t.Fatalf("lost effect, attribution or reservation: %+v held%d", result, memory.InUse().State)
 	}
 }

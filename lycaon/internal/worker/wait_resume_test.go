@@ -49,7 +49,7 @@ func TestSQLQueueParksAndResumesWorkerWait(t *testing.T) {
 			if !parked {
 				t.Fatal("worker claim was not parked")
 			}
-			if task, ok := queue.Get(jobID); !ok || task.Status != api.WorkerStatusWaiting {
+			if task, ok := queue.reads.Get(jobID); !ok || task.Status != api.WorkerStatusWaiting {
 				t.Fatalf("parked task = %+v", task)
 			}
 
@@ -68,7 +68,7 @@ func TestSQLQueueParksAndResumesWorkerWait(t *testing.T) {
 			if resumed != 1 {
 				t.Fatalf("resumed workers = %d, want 1", resumed)
 			}
-			if task, ok := queue.Get(jobID); !ok || task.Status != api.WorkerStatusPending {
+			if task, ok := queue.reads.Get(jobID); !ok || task.Status != api.WorkerStatusPending {
 				t.Fatalf("resumed task = %+v", task)
 			}
 
@@ -135,7 +135,7 @@ func TestWaitsDoNotSpendAttempts(t *testing.T) {
 				queue := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent", "child")
 				now := time.Now()
 				queue.store.now = func() time.Time { return now }
-				leases := &awaitstore.Store{DB: queue.db}
+				leases := &awaitstore.Store{DB: queue.store.db}
 				id := enqueueCancellationWorker(t, queue)
 				testutil.FailErr(t, "bind child", queue.SetChildSessionID(t.Context(), id, "child"))
 				for range failed {
@@ -158,7 +158,7 @@ func TestWaitsDoNotSpendAttempts(t *testing.T) {
 						t.Fatalf("resumed %d", resumed)
 					}
 				}
-				_, returned, err := settleFailedClaim(t.Context(), queue, claimCancellationWorker(t, queue), outage)
+				_, returned, err := settleFailedClaim(t.Context(), queue, queue.reads, claimCancellationWorker(t, queue), outage)
 				testutil.FailErr(t, "settle failed claim", err)
 				if want := failed < maxWorkerExecutionAttempts-1; returned != want {
 					t.Fatalf("returned to the queue: %v, want %v", returned, want)
@@ -166,7 +166,7 @@ func TestWaitsDoNotSpendAttempts(t *testing.T) {
 				if !returned {
 					return
 				}
-				job, _ := queue.Get(id)
+				job, _ := queue.reads.Get(id)
 				// Whole pauses compare; the jitter below two seconds is per claim.
 				pauses[waits] = (job.Failure.RetryNotBeforeMs - now.UnixMilli()) / 10_000
 				if pauses[waits] != pauses[0] {
@@ -205,7 +205,7 @@ func TestSQLQueueCanceledWaitCannotResume(t *testing.T) {
 	if !parked {
 		t.Fatal("worker claim was not parked")
 	}
-	if task, ok := queue.Get(jobID); !ok || task.Status != api.WorkerStatusWaiting {
+	if task, ok := queue.reads.Get(jobID); !ok || task.Status != api.WorkerStatusWaiting {
 		t.Fatalf("parked task = %+v", task)
 	}
 
@@ -225,7 +225,7 @@ func TestSQLQueueCanceledWaitCannotResume(t *testing.T) {
 	if resumed != 0 {
 		t.Fatalf("canceled worker resumed %d times", resumed)
 	}
-	if task, ok := queue.Get(jobID); !ok || task.Status != api.WorkerStatusCanceled {
+	if task, ok := queue.reads.Get(jobID); !ok || task.Status != api.WorkerStatusCanceled {
 		t.Fatalf("canceled worker = %+v", task)
 	}
 }
@@ -242,10 +242,10 @@ func (parkingExecutor) AbortWorkerRuntime(context.Context, api.WorkerTask) error
 // what it finds unread was not found by the instruction's sender.
 func TestPollerReportsAJobOnceItIsParked(t *testing.T) {
 	queue := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
-	poller := NewLocalWorkerPoller(queue, parkingExecutor{}, DefaultWorkersConfig(), discardOutcomeRecorder{})
+	poller := NewLocalWorkerPoller(queue, queue.reads, parkingExecutor{}, DefaultWorkersConfig(), discardOutcomeRecorder{})
 	reported := map[string]api.WorkerStatus{}
 	poller.Parked = func(_ context.Context, jobID string) error {
-		if task, ok := queue.Get(jobID); ok {
+		if task, ok := queue.reads.Get(jobID); ok {
 			reported[jobID] = task.Status
 		}
 		return nil

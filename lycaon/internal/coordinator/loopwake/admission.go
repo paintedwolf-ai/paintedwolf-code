@@ -101,6 +101,7 @@ type admissionPurpose uint8
 
 const (
 	dispatchWake admissionPurpose = iota
+	dispatchWorkflowRelease
 	planContinuation
 )
 
@@ -131,7 +132,7 @@ func (l *Admission) decision(ctx context.Context, sessionID string, purpose admi
 	if deps.IsEscalated != nil && deps.IsEscalated(sessionID) {
 		return api.WakeStateDenied, api.WakeReasonEscalated, nil
 	}
-	if purpose == dispatchWake && l.PromptExecutionActive(sessionID) {
+	if (purpose == dispatchWake || purpose == dispatchWorkflowRelease) && l.PromptExecutionActive(sessionID) {
 		return api.WakeStateDeferred, api.WakeReasonPromptActive, nil
 	}
 	source := l.Facts.loopDeps().WorkflowSource

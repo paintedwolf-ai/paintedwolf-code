@@ -12,7 +12,6 @@ import (
 	"weak"
 
 	"github.com/lycaon/lycaon/internal/extpacks"
-	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/skills"
 	"gopkg.in/yaml.v3"
 )
@@ -53,7 +52,6 @@ type Profile struct {
 	Name                 string
 	Description          string
 	ToolProfile          string
-	ExecMode             sandbox.ExecMode
 	Skills               skills.Selector
 	Capabilities         []string
 	TopologyRoles        []string
@@ -68,17 +66,24 @@ type SpawnConfig struct {
 }
 
 type agentFile struct {
-	ID                   string           `yaml:"id"`
-	Name                 string           `yaml:"name"`
-	Description          string           `yaml:"description"`
-	ToolProfile          string           `yaml:"tool_profile"`
-	ExecMode             sandbox.ExecMode `yaml:"exec_mode"`
-	Skills               skills.Selector  `yaml:"skills"`
-	Capabilities         []string         `yaml:"capabilities"`
-	TopologyRoles        []string         `yaml:"topology_roles"`
-	DispatchLanes        []string         `yaml:"dispatch_lanes"`
-	SystemPromptTemplate string           `yaml:"system_prompt_template"`
-	Spawn                spawnFile        `yaml:"spawn"`
+	ID                   string          `yaml:"id"`
+	Name                 string          `yaml:"name"`
+	Description          string          `yaml:"description"`
+	ToolProfile          string          `yaml:"tool_profile"`
+	Skills               skills.Selector `yaml:"skills"`
+	Capabilities         []string        `yaml:"capabilities"`
+	TopologyRoles        []string        `yaml:"topology_roles"`
+	DispatchLanes        []string        `yaml:"dispatch_lanes"`
+	SystemPromptTemplate string          `yaml:"system_prompt_template"`
+	Spawn                spawnFile       `yaml:"spawn"`
+
+	retiredKeys `yaml:",inline"`
+}
+
+// retiredKeys are keys that agent files may still carry and that decide nothing.
+type retiredKeys struct {
+	// ExecMode is replaced by tool_profile, which alone states the agent's tools.
+	ExecMode yaml.Node `yaml:"exec_mode"`
 }
 
 type spawnFile struct {
@@ -97,9 +102,6 @@ func Parse(data []byte) (Profile, error) {
 	if raw.ID == "" {
 		return Profile{}, fmt.Errorf("agent profile missing id")
 	}
-	if raw.ExecMode == "" {
-		raw.ExecMode = sandbox.ExecModeNone
-	}
 	if err := validateClosed(raw.ID, "dispatch_lanes", raw.DispatchLanes, DispatchLanes()); err != nil {
 		return Profile{}, err
 	}
@@ -114,7 +116,6 @@ func Parse(data []byte) (Profile, error) {
 		Name:                 raw.Name,
 		Description:          raw.Description,
 		ToolProfile:          raw.ToolProfile,
-		ExecMode:             raw.ExecMode,
 		Skills:               raw.Skills,
 		Capabilities:         raw.Capabilities,
 		TopologyRoles:        raw.TopologyRoles,

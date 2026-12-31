@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/verification"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -351,16 +350,13 @@ func TestAssembleLedgerCloseoutPresentsWithoutProtocolNodes(t *testing.T) {
 		{Role: api.MessageRoleTool, Content: `{"path":"greeting.py","content":"4|def format_greeting(name):","offset":4,"end_line":4,"limit":1}`},
 	}
 	ev := guidance.CloseoutEvidence{Ledger: ledgertest.BuildFromMessages("", msgs)}
-	draft := draftOf("Design note written [read#1:4] [missing#9], see `[read#1]`.\n[verify: inspection - Documentation only.]")
+	draft := draftOf("Design note written [read#1:4] [missing#9], see `[read#1]`.")
 	report, grounding := assembleGroundedLedgerCloseout(evidence.CitationRoots{}, "implement_investigate", ev, nil, draft, nil, []string{"INVEST_CITATION_UNVERIFIABLE"}, 1)
 	if report.Synthesis != "Design note written [greeting.py:4](greeting.py#L4), see `[read#1]`." {
 		t.Fatalf("display = %q", report.Synthesis)
 	}
 	if grounding == nil || !grounding.HostAssembled || grounding.Traced || len(grounding.CitedEvidence) == 0 {
 		t.Fatalf("expected separately assembled grounding, got %+v", grounding)
-	}
-	if grounding.Verification == nil || grounding.Verification.Method != "inspection" {
-		t.Fatalf("verification = %+v", grounding.Verification)
 	}
 }
 
@@ -371,7 +367,7 @@ func TestHostAttachedCloseoutPreservesReportMetadata(t *testing.T) {
 	}})}
 	const answer = "The project provides a desktop application."
 	const artifact = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
-	read := guidance.ReadCloseoutReport(answer+"\n[verify: inspection - Read the architecture.]\n[artifact:"+artifact+"]\n\n```json\n"+
+	read := guidance.ReadCloseoutReport(answer+"\n[artifact:"+artifact+"]\n\n```json\n"+
 		`{"headline":"Project overview","summary":"Architecture inspected.","limits":["Runtime behavior not exercised."],"findings":[{"title":"Desktop application","impact":"Runs locally"}]}`+"\n```",
 		guidance.RetainedCloseout{}, true, citationmd.Options{})
 	report, grounding := assembleGroundedLedgerCloseout(evidence.CitationRoots{}, "implement_investigate", ev, nil, read.Draft, []string{artifact}, []string{policycode.InvestCitationsRequired.String()}, 0)
@@ -380,8 +376,5 @@ func TestHostAttachedCloseoutPreservesReportMetadata(t *testing.T) {
 	}
 	if grounding == nil || !grounding.HostAssembled || grounding.Traced || grounding.RetryCount != 0 || len(grounding.CitedEvidence) != 1 {
 		t.Fatalf("host attachment did not expose observed sources immediately: %+v", grounding)
-	}
-	if grounding.Verification == nil || grounding.Verification.Method != verification.Inspection || grounding.Verification.Reason != "Read the architecture." {
-		t.Fatalf("host attachment lost the reported validation scope: %+v", grounding)
 	}
 }

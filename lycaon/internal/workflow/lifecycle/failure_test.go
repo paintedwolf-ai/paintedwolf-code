@@ -1,10 +1,14 @@
 package lifecycle_test
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workflow"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -64,6 +68,7 @@ func TestFailedChildReleasesPausedParent(t *testing.T) {
 		Status: api.WorkflowRunStatusRunning, CurrentPhase: "research", ParentRunID: &parent.ID,
 	}
 	testutil.FailErr(t, "create child", mgr.Store.State.CreateState(t.Context(), child, projectDir, nil))
+	testutil.FailErr(t, "bind child_run.id on parent", mgr.Store.State.UpdateVars(t.Context(), parent, projectDir, workflow.SetChildRunIDVar(nil, child.ID)))
 
 	_, err := mgr.Controls.Fail(t.Context(), child.ID, api.WorkflowFailure{
 		Code: "TOPOLOGY_STAGE_FAILED", Message: "The workflow topology could not complete.", Stage: "research",
@@ -96,6 +101,7 @@ func TestRecoverTerminalChildrenReleasesPausedParent(t *testing.T) {
 				Status: api.WorkflowRunStatusRunning, CurrentPhase: "research", ParentRunID: &parent.ID,
 			}
 			testutil.FailErr(t, "create child", mgr.Store.State.CreateState(t.Context(), child, projectDir, nil))
+			testutil.FailErr(t, "bind child_run.id on parent", mgr.Store.State.UpdateVars(t.Context(), parent, projectDir, workflow.SetChildRunIDVar(nil, child.ID)))
 
 			now := time.Now().UTC()
 			child.Status = status
@@ -106,7 +112,7 @@ func TestRecoverTerminalChildrenReleasesPausedParent(t *testing.T) {
 				}
 			}
 			testutil.FailErr(t, "commit terminal child", mgr.Store.State.Update(t.Context(), child))
-			testutil.FailErr(t, "recover terminal child", mgr.Children.RecoverTerminalChildren(t.Context()))
+			testutil.FailErr(t, "recover terminal child", mgr.Children.RecoverOpenRuns(t.Context()))
 
 			resumed, err := mgr.Store.Runs.Get(t.Context(), parent.ID)
 			testutil.FailErr(t, "load recovered parent", err)
@@ -121,4 +127,97 @@ func TestRecoverTerminalChildrenReleasesPausedParent(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestFailRejectsPausedAndPausedOnChildRuns(t *testing.T) {
+	ctx := t.Context()
+	for _, tc := range []struct {
+		name   string
+		status api.WorkflowRunStatus
+	}{
+		{"paused", api.WorkflowRunStatusPaused},
+		{"paused_on_child", api.WorkflowRunStatusPausedOnChild},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mgr, _, _, projectDir := testManager(t)
+			run := &api.WorkflowRun{
+				SessionID: "sess-1", WorkflowID: "bugbash", WorkflowVersion: "1.1.1",
+				Status: tc.status, CurrentPhase: "hunt", PauseReason: "user paused",
+			}
+			testutil.FailErr(t, "create run", mgr.Store.State.CreateState(ctx, run, projectDir, nil))
+			_, err := mgr.Controls.Fail(ctx, run.ID, api.WorkflowFailure{
+				Code: "TOPOLOGY_EXECUTION_FAILED", Message: "step failed", Phase: "hunt",
+			})
+			nr, ok := runstate.IsNotRunnable(err)
+			if !ok || nr.Status != tc.status {
+				t.Fatalf("Fail(%s) err = %v, want NotRunnableError(%s)", tc.status, err, tc.status)
+			}
+			got, err := mgr.Store.Runs.Get(ctx, run.ID)
+			testutil.FailErr(t, "reload run", err)
+			if got.Status != tc.status || got.Failure != nil {
+				t.Fatalf("run mutated by Fail: status=%q failure=%+v", got.Status, got.Failure)
+			}
+		})
+	}
+}
+
+type failOnceManifestRuns struct {
+	runstate.RunsRepository
+	err error
+}
+
+func (f *failOnceManifestRuns) RunManifest(ctx context.Context, id string) (string, error) {
+	if f.err != nil {
+		err := f.err
+		f.err = nil
+		return "", err
+	}
+	return f.RunsRepository.RunManifest(ctx, id)
+}
+
+func TestFailReturnsReadErrorAndAllowsBrokenDefinitionKeepingChanges(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("transient manifest read error leaves run unchanged", func(t *testing.T) {
+		mgr, _, _, _ := testManager(t)
+		run, err := startRun(ctx, mgr, "sess-1", "bugbash", "1.1.1")
+		testutil.FailErr(t, "start bugbash", err)
+		readErr := errors.New("transient manifest read outage")
+		mgr.Resolver.Runs = &failOnceManifestRuns{RunsRepository: mgr.Store.Runs, err: readErr}
+
+		_, err = mgr.Controls.Fail(ctx, run.ID, api.WorkflowFailure{
+			Code: "TOPOLOGY_EXECUTION_FAILED", Message: "step failed", Phase: "hunt",
+		})
+		if !errors.Is(err, readErr) {
+			t.Fatalf("Fail err = %v, want %v", err, readErr)
+		}
+		got, err := mgr.Store.Runs.Get(ctx, run.ID)
+		testutil.FailErr(t, "reload run", err)
+		if got.Status != api.WorkflowRunStatusRunning || got.Failure != nil {
+			t.Fatalf("run changed after manifest read error: status=%q failure=%+v", got.Status, got.Failure)
+		}
+	})
+
+	t.Run("broken stored definition fails run and keeps worker changes", func(t *testing.T) {
+		mgr, _, _, projectDir := testManager(t)
+		run := &api.WorkflowRun{
+			SessionID: "sess-1", WorkflowID: "missing-flow", WorkflowVersion: "9.9.9",
+			Status: api.WorkflowRunStatusRunning, CurrentPhase: "work",
+		}
+		testutil.FailErr(t, "create run with unavailable definition", mgr.Store.State.CreateState(ctx, run, projectDir, nil))
+		failed, err := mgr.Controls.Fail(ctx, run.ID, api.WorkflowFailure{
+			Code: "TOPOLOGY_EXECUTION_FAILED", Message: "step failed", Phase: "work",
+		})
+		testutil.FailErr(t, "Fail with broken definition", err)
+		if failed.Status != api.WorkflowRunStatusFailed {
+			t.Fatalf("status = %q, want failed", failed.Status)
+		}
+		teardowns, err := mgr.Store.Teardowns.PendingTeardowns(ctx)
+		testutil.FailErr(t, "list teardowns", err)
+		for _, td := range teardowns {
+			if td.RunID == run.ID && td.AbortDelegation {
+				t.Fatalf("broken definition teardown aborted delegation (losing worker changes): %+v", td)
+			}
+		}
+	})
 }

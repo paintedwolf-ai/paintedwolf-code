@@ -8,6 +8,7 @@ import (
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/lycaon/lycaon/test/contract/invariants/promptrender"
+	"github.com/paintedwolf-ai/snib/snibtest"
 )
 
 // The prompt-render family runs in its own test binary: its render matrix and
@@ -16,12 +17,5 @@ func TestPromptRenderInvariants(t *testing.T) {
 	t.Parallel()
 	corpus, err := invariants.Shared()
 	contractcheck.FailErr(t, "invariants.Shared failed", err)
-	for _, rule := range promptrender.Family.Invariants {
-		t.Run(rule.Name, func(t *testing.T) {
-			t.Parallel()
-			if res := invariants.Evaluate(corpus, rule); res.Failed() {
-				t.Error(res.String())
-			}
-		})
-	}
+	snibtest.Check(t, corpus, promptrender.Family)
 }

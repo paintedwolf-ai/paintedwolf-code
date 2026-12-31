@@ -37,7 +37,7 @@ func TestParkedBackingReopensAsItWasOrRefuses(t *testing.T) {
 		t.Fatalf("read %q after park", got)
 	}
 
-	h, _, err := core.CreateFile(QualifiedPath{RootID: "primary", Rel: "held.txt"}, 0o644, true)
+	h, _, err := core.Open(QualifiedPath{RootID: "primary", Rel: "held.txt"}, OpenReadWrite|OpenCreate|OpenExclusive, 0o644)
 	testutil.FailErr(t, "open a handle", err)
 	if core.ParkBacking() {
 		t.Fatal("a view with an open handle parked")

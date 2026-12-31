@@ -1,6 +1,7 @@
 package conditions
 
 import (
+	"context"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -116,26 +117,39 @@ func TestWorkerCycleReadyRequiresIdleCycle(t *testing.T) {
 
 func TestChildRunCompleteAndFailed(t *testing.T) {
 	reg := delegateTestRegistry(t, RegistryDeps{
-		ChildRunStatus: func(parentRunID string) (string, bool) {
-			if parentRunID == "run-ok" {
-				return string(api.WorkflowRunStatusComplete), true
+		ChildRunStatus: func(_ context.Context, childRunID string) (string, error) {
+			if childRunID == "child-ok" {
+				return string(api.WorkflowRunStatusComplete), nil
 			}
-			if parentRunID == "run-bad" {
-				return "failed", true
+			if childRunID == "child-bad" {
+				return "failed", nil
 			}
-			return "", false
+			return "", nil
 		},
 	})
-	ok, err := reg.Evaluate("child_run_complete", EvalContext{WorkflowRunID: "run-ok"})
+	// Without child_run.id or child_run.status, gate stays closed even if WorkflowRunID is set.
+	ok, err := reg.Evaluate("child_run_complete", EvalContext{WorkflowRunID: "parent-run"})
+	testutil.FailErr(t, "Evaluate child_run_complete without child_run.id", err)
+	if ok {
+		t.Fatal("expected child_run_complete false when no child_run.id is stored")
+	}
+	ok, err = reg.Evaluate("child_run_complete", EvalContext{
+		WorkflowRunID: "parent-run",
+		Vars:          map[string]any{"child_run": map[string]any{"id": "child-ok"}},
+	})
 	testutil.FailErr(t, "Evaluate child_run_complete", err)
 	if !ok {
 		t.Fatal("expected child complete")
 	}
-	ok, err = reg.Evaluate("child_run_failed", EvalContext{WorkflowRunID: "run-bad"})
+	ok, err = reg.Evaluate("child_run_failed", EvalContext{
+		WorkflowRunID: "parent-run",
+		Vars:          map[string]any{"child_run": map[string]any{"id": "child-bad"}},
+	})
 	testutil.FailErr(t, "Evaluate child_run_failed", err)
 	if !ok {
 		t.Fatal("expected child failed")
 	}
+	// A stamped status without child_run.id (e.g. saved by 1.0.2) still reads as-is.
 	ok, err = reg.Evaluate("child_run_complete", EvalContext{
 		Vars: map[string]any{"child_run": map[string]any{"status": "complete"}},
 	})

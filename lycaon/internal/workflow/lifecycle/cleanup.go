@@ -74,7 +74,7 @@ func (m *Cleanup) Recover(ctx context.Context) error {
 
 func (m *Cleanup) Converge(ctx context.Context) {
 	if err := m.Recover(ctx); err != nil {
-		slog.ErrorContext(ctx, "load workflow teardown operations", "err", err)
+		slog.ErrorContext(ctx, "workflow cleanup is not finished", "err", err)
 	}
 }
 

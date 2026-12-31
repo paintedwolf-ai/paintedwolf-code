@@ -9,6 +9,8 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/testutil"
+	workflowblueprintfiles "github.com/lycaon/lycaon/internal/workflow/blueprintfiles"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -53,8 +55,8 @@ func TestOptionsWorkflowEndToEnd(t *testing.T) {
 	}
 
 	// Pending request input holds the initial topology phase.
-	h.Server.Admin.Workflow.Topology.StartOrchestratedTopologyForRun(ctx, sess.ID, run)
-	testutil.FailErr(t, "recover pending topology", h.Server.Admin.Workflow.Topology.RecoverOrchestratedTopologies(ctx))
+	testutil.FailErr(t, "start pending topology", h.Server.Admin.Workflow.Topology.StartOrchestratedTopologyForRun(ctx, sess.ID, run))
+	testutil.FailErr(t, "recover pending topology", h.Workflows.Manager.Children.RecoverOpenRuns(ctx))
 	pendingCtx := t.Context()
 	if err := h.Server.WaitForBackground(pendingCtx); err != nil {
 		t.Fatalf("pending topology background work did not settle: %v", err)
@@ -117,7 +119,8 @@ func TestOptionsWorkflowEndToEnd(t *testing.T) {
 		t.Fatalf("phase = %q want select (terminal verdict should advance); verdict outcome = %+v", run.CurrentPhase, selected)
 	}
 
-	run, err = h.Workflows.Manager.Approvals.SyncHumanApproval(ctx, run.ID, dir)
+	content, _ := workflowblueprintfiles.ResolveContent(ctx, run, dir, run.BlueprintPath)
+	run, err = h.Workflows.Manager.Approvals.SyncHumanApproval(ctx, run.ID, dir, workflowdef.HashBlueprintContent(content))
 	testutil.FailErr(t, "SyncHumanApproval", err)
 	if run.CurrentPhase != "done" {
 		t.Fatalf("phase = %q want done", run.CurrentPhase)

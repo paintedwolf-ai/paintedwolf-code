@@ -133,7 +133,7 @@ func (s *Comparisons) planRewindEffects(ctx context.Context, projectID string, e
 			issue("version_unavailable")
 			continue
 		}
-		before := RestorableVersion{FileID: e.fileID, ProjectID: projectID, RootID: after.RootID, Path: after.Path, State: api.SourceVersionStateAbsent}
+		before := RestorableVersion{FileID: e.fileID, ProjectID: projectID, BranchID: branch, RootID: after.RootID, Path: after.Path, State: api.SourceVersionStateAbsent}
 		if e.before != "" {
 			before, err = s.history.ReadRestorableVersion(ctx, projectID, e.before)
 			if err != nil {

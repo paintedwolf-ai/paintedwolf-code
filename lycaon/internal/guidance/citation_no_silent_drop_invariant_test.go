@@ -63,7 +63,6 @@ func TestNonEmptyClaimInputNeverSilentlyDroppedInvariant(t *testing.T) {
 			`[read#]`,
 			`[cite: c1 =>]`,
 			`[artifact:]`,
-			`[verify:]`,
 			`{"synthesis":"bare json"}`,
 			`[src/app.go:5-1]`,
 		},

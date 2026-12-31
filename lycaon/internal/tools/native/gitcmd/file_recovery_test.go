@@ -48,7 +48,7 @@ func TestTrackedRemovalAndMoveSourceRecovery(t *testing.T) {
 			if command == "rm" {
 				// restore_version returns to a version the ledger retains.
 				target = "tracked.go"
-				_, err := (&native.WriteTool{Boundary: h.owners.Boundary}).Run(t.Context(), map[string]any{"path": target, "content": "package tracked\n"}, h.tc)
+				_, err := (&native.WriteTool{Boundary: h.owners.Boundary}).Apply(t.Context(), native.WriteInput{Path: target, Content: "package tracked\n"}, h.tc)
 				testutil.FailErr(t, "versioned write", err)
 				h.git("add", "--", target)
 				h.git("commit", "-q", "-m", "tracked")

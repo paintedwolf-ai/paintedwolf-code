@@ -30,14 +30,6 @@ describe("citation-grounding-model", () => {
         ],
       },
     ],
-    [
-      "exempt reply with a verification assessment",
-      {
-        traced: true,
-        evidence_optional: true,
-        verification: { method: "inspection" as const, reason: "Nothing to run." },
-      },
-    ],
   ])("AC-COMPAT-05 exempt speech: %s", (_name, grounding) => {
     it("is never presented as a checked source", () => {
       const view = buildCitationGroundingView(grounding);

@@ -3,7 +3,6 @@ package consumer
 import (
 	"context"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 
@@ -136,35 +135,17 @@ func (e *Engine) MountedRootSpecs() []layeredfs.RootSpec {
 	return out
 }
 
-// DivergenceRelativePaths returns sorted relative (or root-prefixed when multi-root) divergence
-// paths for promotion preview and completion checks in O(changed) time.
-func (e *Engine) DivergenceRelativePaths(ctx context.Context, checkpointID string) ([]string, error) {
-	sum, err := e.ComputeDivergence(ctx, checkpointID)
+// DivergenceChanges preserves the journal's rename source when it is known.
+func (e *Engine) DivergenceChanges(ctx context.Context) ([]layeredfs.PathChange, error) {
+	sum, err := e.ComputeDivergence(ctx, "")
 	if err != nil {
 		return nil, err
 	}
-	multiRoot := len(e.rootOrder) > 1
-	seen := make(map[string]struct{}, len(sum.Entries)*2)
-	out := make([]string, 0, len(sum.Entries))
-	addQP := func(qp layeredfs.QualifiedPath) {
-		if qp.Rel == "" || qp.Rel == "." || IsInternalStoragePath(qp.Rel) {
-			return
-		}
-		p := qp.Rel
-		if multiRoot && qp.RootID != "" {
-			p = qp.RootID + "/" + qp.Rel
-		}
-		if _, exists := seen[p]; !exists {
-			seen[p] = struct{}{}
-			out = append(out, p)
-		}
-	}
+	changes := make([]layeredfs.PathChange, 0, len(sum.Entries))
 	for _, d := range sum.Entries {
-		if d.PreviousPath != nil {
-			addQP(*d.PreviousPath)
-		}
-		addQP(d.Path)
+		changes = append(changes, layeredfs.PathChange{
+			Path: d.Path, PreviousPath: d.PreviousPath, Kind: d.EntryKind, Deleted: d.Kind == DivergenceDeleted, Added: d.Kind == DivergenceAdded,
+		})
 	}
-	sort.Strings(out)
-	return out, nil
+	return changes, nil
 }

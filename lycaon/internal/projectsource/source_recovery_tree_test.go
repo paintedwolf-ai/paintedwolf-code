@@ -83,6 +83,7 @@ func TestRetainedTreeRenameFailureDistinguishesPublication(t *testing.T) {
 					if err := fseffect.RelocateGuarded(from, to, expected); err != nil {
 						return err
 					}
+					return &fseffect.PublicationError{Result: fseffect.Result{Publication: fseffect.PublicationReplaced}, Cause: syscall.EIO}
 				}
 				return syscall.EIO
 			}

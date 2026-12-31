@@ -138,8 +138,6 @@ export const APPROVALS_COPY = {
     /** Coverage and expiry of the face option, under the action row. */
     faceMeta: (coverage: string, expiresWhen: string) =>
       expiresWhen ? `${coverage} · ${expiresWhen}` : coverage,
-    /** How long a card has been waiting; shown from one minute on. */
-    waiting: (age: string) => `Waiting ${age}`,
     /** Minimize affordance on the docked card. */
     collapse: {
       minimizeLabel: "Minimize approval",

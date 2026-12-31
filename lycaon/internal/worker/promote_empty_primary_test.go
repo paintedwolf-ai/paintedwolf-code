@@ -29,7 +29,7 @@ func TestPromoteOverlayLandsNewFilesOnPrimary(t *testing.T) {
 		ParentSessionID:       "parent-1",
 		ProjectID:             testdbseed.DefaultProjectID,
 		WorkspacePath:         primary,
-		WorkspaceRoot:         overlay,
+		WorkerFolders:         testbaseline.Folders(t, overlay),
 		WorkspaceBaselinePath: baseline,
 		MergeStatus:           api.WorkerMergeStatusPending,
 		AgentType:             "implementer",

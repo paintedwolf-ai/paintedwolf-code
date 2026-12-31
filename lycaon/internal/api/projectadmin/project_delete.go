@@ -71,6 +71,8 @@ func (s *Removal) deleteProject(ctx context.Context, id string, force bool, repo
 	if err != nil {
 		return err
 	}
+	// Retiring a chat takes its lock, which a turn waiting for this project holds.
+	s.MutationGate.RefuseTurns(id)
 	if err := s.Sessions.Chats.RetireForProjectDelete(ctx, id, func(completed, total int) {
 		report(wire.ProjectRemovalProgress{Phase: "chats", Completed: completed, Total: total})
 	}); err != nil {

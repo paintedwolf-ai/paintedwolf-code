@@ -25,49 +25,54 @@ import (
 // fail as the only other producers, so publication is exercised end to end.
 type programDispatch struct{ h *harness }
 
+func (d programDispatch) Files() commandprogram.FrameFiles {
+	pub := d.h.publication()
+	return commandprogram.FrameFiles{Globs: noGlobs{}, FileIO: commandprogram.FileIO{Input: pub, Publication: pub, Sources: pub}}
+}
+
 func (d programDispatch) Fork(context.Context) (commandprogram.Dispatch, func(), error) {
 	return d, func() {}, nil
 }
 
-func (d programDispatch) Invoke(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+func (d programDispatch) Invoke(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (commandprogram.CallOutcome, error) {
 	if request.StreamPreparation != nil {
 		var err error
 		streams, err = request.StreamPreparation.PrepareStreams(ctx)
 		if err != nil {
 			var failure toolcontract.ProducerFailure
 			if errors.As(err, &failure) {
-				return failure.ProducerResult(), err
+				return commandprogram.Produced(failure.ProducerResult(), err)
 			}
-			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
+			return commandprogram.Produced(toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err)
 		}
 	}
 	argv := request.Argv.Values()
 	if argv[0] == "echo" {
 		_, err := io.WriteString(streams.Output, strings.Join(argv[1:], " ")+"\n")
-		return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, err
+		return commandprogram.Produced(toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, err)
 	}
 	prepared, err := d.h.owners.Prepare(d.h.program, request)
 	if err != nil {
-		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: policycode.CommandOptionUnsupported, EffectCertainty: toolcontract.EffectNone}, err
+		return commandprogram.Produced(toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: policycode.CommandOptionUnsupported, EffectCertainty: toolcontract.EffectNone}, err)
 	}
-	return prepared.InvokeOwner(ctx, d.h.tc, streams)
+	return commandprogram.Produced(prepared.InvokeOwner(ctx, d.h.tc, streams))
 }
 
 // Launch is an external producer that writes a prefix and then fails.
-func (d programDispatch) Launch(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+func (d programDispatch) Launch(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (commandprogram.CallOutcome, error) {
 	if request.StreamPreparation != nil {
 		var err error
 		streams, err = request.StreamPreparation.PrepareStreams(ctx)
 		if err != nil {
 			var failure toolcontract.ProducerFailure
 			if errors.As(err, &failure) {
-				return failure.ProducerResult(), err
+				return commandprogram.Produced(failure.ProducerResult(), err)
 			}
-			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
+			return commandprogram.Produced(toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err)
 		}
 	}
 	_, _ = io.WriteString(streams.Output, "partial prefix\n")
-	return toolcontract.ProducerResult{Status: 3, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectCompleted}, nil
+	return commandprogram.Produced(toolcontract.ProducerResult{Status: 3, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectCompleted}, nil)
 }
 
 func (h *harness) evaluate(program string) (commandprogram.ProgramOutcome, error) {
@@ -84,9 +89,8 @@ func (h *harness) evaluateTo(program string, stdout io.Writer) (commandprogram.P
 	testutil.FailErr(h.t, "memory limits", err)
 	memory, err := toolcontract.NewProgramMemory(limits)
 	testutil.FailErr(h.t, "memory", err)
-	publication := h.publication()
 	return commandprogram.Evaluate(h.t.Context(), parsed.View(h.t), commandprogram.EvaluationPorts{Invocation: h.invocation(), Dispatch: programDispatch{h}, Binder: commandprogram.CatalogBinder{},
-		Files: noGlobs{}, Publication: publication, Input: publication, Memory: memory, Streams: commandprogram.Streams{Output: stdout, Error: io.Discard}})
+		Memory: memory, Streams: commandprogram.Streams{Output: stdout, Error: io.Discard}})
 }
 
 type noGlobs struct{}
@@ -189,17 +193,19 @@ func TestProgramRedirectAndMutationUseSessionScratch(t *testing.T) {
 	}
 }
 
-func (d programDispatch) InvokeEvaluator(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams, body func(context.Context, commandprogram.Streams) (toolcontract.ProducerResult, error)) (toolcontract.ProducerResult, error) {
+func (d programDispatch) InvokeEvaluator(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams, body func(context.Context, commandprogram.Streams) (toolcontract.ProducerResult, error)) (commandprogram.CallOutcome, error) {
 	if request.StreamPreparation != nil {
 		var err error
 		streams, err = request.StreamPreparation.PrepareStreams(ctx)
 		if err != nil {
 			var failure toolcontract.ProducerFailure
 			if errors.As(err, &failure) {
-				return failure.ProducerResult(), err
+				return commandprogram.Produced(failure.ProducerResult(), err)
 			}
-			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
+			return commandprogram.Produced(toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err)
 		}
 	}
-	return body(ctx, streams)
+	return commandprogram.Produced(body(ctx, streams))
 }
+
+func (noGlobs) ReservedFolder(string) bool { return false }

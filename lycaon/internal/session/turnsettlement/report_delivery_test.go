@@ -309,3 +309,78 @@ func TestCommittedReportForPhase_InconsistentKindAndPayload(t *testing.T) {
 		t.Fatalf("valid completion report = (%+v, %v), want SurfaceID s-1", got, ok)
 	}
 }
+
+func TestSourceBlockerRevalidationAtDelivery(t *testing.T) {
+	verifyGateErr := &workflowfacts.IncompleteCloseoutError{
+		State: workflowfacts.WorkflowCloseoutGateState{Gated: true, Phase: "implement", OpenLeaves: []string{"evidence_passed:verify"}},
+	}
+	for _, tc := range []struct {
+		name      string
+		gateErr   error
+		admitted  func(*promptresult.EligibilityDisposition)
+		atCheck   func(*deliveryFixture)
+		successor bool
+	}{
+		{
+			name:    "unchanged genuine source failure delivers cleanly",
+			gateErr: verifyGateErr,
+			admitted: func(d *promptresult.EligibilityDisposition) {
+				d.SourceVerifyBlocked = true
+				d.SourceVerifyBlockerKey = "go test ./a|.|@rev-1/root-1:chk-a1=failed"
+			},
+			successor: false,
+		},
+		{
+			name:    "removed source blocker with unchanged progress row does not deliver",
+			gateErr: verifyGateErr,
+			admitted: func(d *promptresult.EligibilityDisposition) {
+				d.SourceVerifyBlocked = true
+				d.SourceVerifyBlockerKey = "go test ./a|.|@rev-1/root-1:chk-a1=failed"
+			},
+			atCheck: func(f *deliveryFixture) {
+				// Progress row and worker generation stay identical, but source blocker is gone.
+				f.candidate.SourceVerifyBlocked = false
+				f.candidate.SourceVerifyBlockerKey = ""
+			},
+			successor: true,
+		},
+		{
+			name:    "replaced source blocker A->B with unchanged progress and worker state does not deliver",
+			gateErr: verifyGateErr,
+			admitted: func(d *promptresult.EligibilityDisposition) {
+				d.SourceVerifyBlocked = true
+				d.SourceVerifyBlockerKey = "go test ./a|.|@rev-1/root-1:chk-a1=failed"
+			},
+			atCheck: func(f *deliveryFixture) {
+				f.candidate.SourceVerifyBlocked = true
+				f.candidate.SourceVerifyBlockerKey = "go test ./b|.|@rev-1/root-1:chk-b1=failed"
+			},
+			successor: true,
+		},
+		{
+			name: "unrelated open gate leaf stays blocked even with unchanged source blocker",
+			gateErr: &workflowfacts.IncompleteCloseoutError{
+				State: workflowfacts.WorkflowCloseoutGateState{Gated: true, Phase: "review", OpenLeaves: []string{"evidence_passed:verify", "verdict"}},
+			},
+			admitted: func(d *promptresult.EligibilityDisposition) {
+				d.SourceVerifyBlocked = true
+				d.SourceVerifyBlockerKey = "go test ./a|.|@rev-1/root-1:chk-a1=failed"
+			},
+			successor: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newDeliveryFixture(t)
+			f.gateFailure(tc.gateErr)
+			tc.admitted(&f.admitted)
+			f.candidate = f.admitted
+			if tc.atCheck != nil {
+				f.atCheck = tc.atCheck
+			}
+			f.finish(false)
+			if got := f.successors.Load() > 0; got != tc.successor {
+				t.Fatalf("successor=%v (count=%d), want %v", got, f.successors.Load(), tc.successor)
+			}
+		})
+	}
+}

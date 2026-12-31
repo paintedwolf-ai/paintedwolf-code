@@ -58,7 +58,9 @@ func (s StageRun) ExpectedConsumerClosure() bool { return s.expectedConsumerClos
 type PipelineResult struct {
 	Stages   []StageRun
 	ExitCode int
-	Output   []byte
+	// Signal names the signal behind ExitCode, when one ended the deciding stage.
+	Signal string
+	Output []byte
 	// Stderr is separate only when requested.
 	Stderr   []byte
 	TimedOut bool
@@ -532,12 +534,12 @@ func runPipeline(ctx context.Context, stages []Stage, opts ExecOpts, waitDelay t
 	}
 	defer cancel()
 
-	stdinReader, err := openStdin(opts.Stdin)
+	stdinReader, closeStdin, err := openStdin(opts.Stdin)
 	if err != nil {
 		return nil, err
 	}
-	if stdinReader != nil {
-		defer func() { _ = stdinReader.Close() }()
+	if closeStdin != nil {
+		defer closeStdin()
 	}
 
 	redirect, err := openRedirectFiles(opts.Redirect)

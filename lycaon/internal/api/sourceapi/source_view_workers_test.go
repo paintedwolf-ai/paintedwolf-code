@@ -208,7 +208,7 @@ func TestSecondChatEventsDoZeroDescriptorReadsAndZeroEnumerations(t *testing.T) 
 	}
 	wsSvc := workerworkspace.New(workerworkspace.Dependencies{
 		Sessions:     sessions,
-		Workers:      server.Workspace.Workers,
+		Tasks:        server.Workspace.Tasks,
 		Incarnations: incReg,
 	})
 	server.Workspace.WorkerWorkspaces = wsSvc
@@ -276,7 +276,7 @@ func TestRefreshTreeWorkersFailureMarksUnavailableAndNextSuccessClearsIt(t *test
 	}
 	server.Workspace.WorkerWorkspaces = workerworkspace.New(workerworkspace.Dependencies{
 		Sessions: sessions,
-		Workers:  server.Workspace.Workers,
+		Tasks:    server.Workspace.Tasks,
 	})
 
 	req := wire.SourceTreeViewCreate{

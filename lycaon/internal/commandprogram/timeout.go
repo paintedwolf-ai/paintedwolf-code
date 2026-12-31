@@ -97,9 +97,9 @@ func withTimeoutBound(ctx context.Context, clock Clock, d time.Duration) context
 // RunTimeout supervises one inner command. On expiry the plan's signal goes
 // to the process the inner command attached to the relay; an inner command
 // with no process (a native operation) is ended through its context. With
-// KillAfter, KILL follows the same way. sent observes each delivery. The
-// caller's context is the outer bound and always wins: its cancellation
-// returns the inner outcome unchanged.
+// KillAfter, KILL follows the same way. After the command returns, sent
+// reports each signal in order. The caller's cancellation returns the inner
+// outcome unchanged.
 func RunTimeout(ctx context.Context, clock Clock, plan TimeoutPlan, sent func(Signal), run func(context.Context, *SignalRelay) (toolcontract.ProducerResult, error)) (toolcontract.ProducerResult, error) {
 	inner, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -110,8 +110,8 @@ func RunTimeout(ctx context.Context, clock Clock, plan TimeoutPlan, sent func(Si
 	var (
 		mu       sync.Mutex
 		finished bool
-		expired  bool
-		last     Signal
+		signals  []Signal
+		sending  sync.WaitGroup
 		stops    []func() bool
 	)
 	schedule := func(d time.Duration, f func()) {
@@ -130,11 +130,10 @@ func RunTimeout(ctx context.Context, clock Clock, plan TimeoutPlan, sent func(Si
 			mu.Unlock()
 			return
 		}
-		expired, last = true, sig
+		signals = append(signals, sig)
+		sending.Add(1)
 		mu.Unlock()
-		if sent != nil {
-			sent(sig)
-		}
+		defer sending.Done()
 		if !relay.Deliver(sig) {
 			cancel(errTimedOut)
 		}
@@ -149,9 +148,16 @@ func RunTimeout(ctx context.Context, clock Clock, plan TimeoutPlan, sent func(Si
 	for _, stop := range stops {
 		stop()
 	}
-	fired, sig := expired, last
 	mu.Unlock()
-	if !fired || ctx.Err() != nil {
+	// Stopping an armed timer does not join a delivery already in progress.
+	// Report from here so a blocked stderr cannot hold up either signal.
+	sending.Wait()
+	if sent != nil {
+		for _, sig := range signals {
+			sent(sig)
+		}
+	}
+	if len(signals) == 0 || ctx.Err() != nil {
 		return result, err
 	}
 	// An expiry before the inner command attached a process cancels it, and
@@ -164,7 +170,7 @@ func RunTimeout(ctx context.Context, clock Clock, plan TimeoutPlan, sent func(Si
 		status = result.Status
 		if result.Terminal == toolcontract.ProducerInterrupted {
 			// A native operation ended by its context reports the signal it stood for.
-			status = 128 + sig.Number
+			status = 128 + signals[len(signals)-1].Number
 		}
 	}
 	certainty := result.EffectCertainty

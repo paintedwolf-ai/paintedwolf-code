@@ -106,7 +106,7 @@ describe("DraftRail", () => {
   });
 
   it("shows raw citation syntax verbatim in provisional text, with nothing navigable", () => {
-    const body = "The timeout starts in [read#3:42-58] and [src/a.go:12].\n[verify: targeted - ran the auth package] [command#4]";
+    const body = "The timeout starts in [read#3:42-58] and [src/a.go:12].\n[command#4]";
     render(() => (
       <DraftRail
         sessionId="sess-1"

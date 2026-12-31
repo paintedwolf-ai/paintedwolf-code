@@ -77,7 +77,7 @@ func TestAgentEffectRecordingFailureRecoversOriginalBytesAfterLaterEdit(t *testi
 	testutil.FailErr(t, "apply native effect", os.WriteFile(path, []byte("after"), 0o600))
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
-	err = journal.Finish(canceled, nil)
+	err = journal.Finish(canceled, nil, nil)
 	var applied *sourceeffect.AppliedError
 	if !errors.As(err, &applied) || applied.OperationID != journal.ID() {
 		t.Fatalf("landed effect error = %v", err)
@@ -119,14 +119,14 @@ func TestSourceEffectReadmissionRefusesFilesystemReplay(t *testing.T) {
 	testutil.FailErr(t, "read prepared effect", err)
 	original := *row.Plan.AgentEffect
 	testutil.FailErr(t, "apply prepared bytes", os.WriteFile(path, original.Record.After, 0o600))
-	testutil.FailErr(t, "finish first effect", pending.Finish(t.Context(), nil))
+	testutil.FailErr(t, "finish first effect", pending.Finish(t.Context(), nil, nil))
 	testutil.FailErr(t, "human edits after completion", os.WriteFile(path, []byte("human"), 0o600))
 	apply := func() error {
 		pending, err := service.PrepareEffect(t.Context(), original)
 		if err != nil {
 			return err
 		}
-		return pending.Finish(t.Context(), os.WriteFile(path, original.Record.After, 0o600))
+		return pending.Finish(t.Context(), nil, os.WriteFile(path, original.Record.After, 0o600))
 	}
 	for _, status := range []SourceMutationStatus{SourceMutationPrepared, SourceMutationFileApplied, SourceMutationDiverged, SourceMutationCommitted} {
 		row.Status = status

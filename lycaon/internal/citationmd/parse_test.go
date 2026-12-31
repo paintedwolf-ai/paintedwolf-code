@@ -4,8 +4,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-
-	"github.com/lycaon/lycaon/internal/verification"
 )
 
 func knownNames(names ...string) Options {
@@ -204,7 +202,7 @@ func TestParseLiteralZonesStayLiteral(t *testing.T) {
 			t.Parallel()
 			doc := Parse(tc.source, Options{})
 			for _, o := range doc.Occurrences {
-				if o.Kind == KindCitation || o.Kind == KindVerify {
+				if o.Kind == KindCitation {
 					t.Fatalf("extracted %+v from %q", o, tc.source)
 				}
 			}
@@ -321,25 +319,22 @@ func TestParseWebLinks(t *testing.T) {
 	}
 }
 
-// AC-AST-09: every separator yields the canonical assessment; the receipt is a
-// separate citation.
-func TestParseVerifyDirective(t *testing.T) {
+func TestVerifyBracketSyntaxStaysLiteral(t *testing.T) {
 	t.Parallel()
-	for _, sep := range []string{" - ", "-", " -- ", "--", " — ", "—", " – ", "–", ": ", ":", " : "} {
-		for _, method := range []string{verification.Inspection, verification.Targeted, verification.Project, verification.Blocked} {
-			source := "Done. [verify: " + method + sep + "checked auth [pkg]] [command#4]"
-			doc := Parse(source, Options{})
-			if len(doc.Issues) != 0 || len(doc.Occurrences) != 2 {
-				t.Fatalf("%q: occurrences = %+v, issues = %+v", source, doc.Occurrences, doc.Issues)
+	for _, tc := range []struct{ name, source, want string }{
+		{"bare text", "Done. [verify: targeted - checked auth [pkg]] [command#4]", "Done. [verify: targeted - checked auth [pkg]]"},
+		{"inline code", "Use `[verify: targeted - checked]` as an example.", "Use `[verify: targeted - checked]` as an example."},
+		{"fenced code", "```\n[verify: blocked - reason]\n```", "```\n[verify: blocked - reason]\n```"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			doc := Parse(tc.source, Options{})
+			if len(doc.Issues) != 0 {
+				t.Fatalf("%q: issues = %+v, want none", tc.source, doc.Issues)
 			}
-			got := doc.Occurrences[0]
-			want := verification.Assessment{Method: method, Reason: "checked auth [pkg]"}
-			if got.Kind != KindVerify || *got.Verify != want {
-				t.Fatalf("%q: verify = %+v", source, got.Verify)
+			if got := Project(doc); got != tc.want {
+				t.Fatalf("Project(%q) = %q, want %q", tc.source, got, tc.want)
 			}
-			if receipt := doc.Occurrences[1]; receipt.Citation == nil || receipt.Citation.Handle != "command#4" {
-				t.Fatalf("%q: receipt = %+v", source, receipt)
-			}
-		}
+		})
 	}
 }

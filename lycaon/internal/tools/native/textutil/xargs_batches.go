@@ -3,10 +3,13 @@ package textutil
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/errornode"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -39,44 +42,88 @@ func (plan xargsPlan) replaced(inv *invocation, command commandprogram.Fields, l
 type batchRun struct {
 	argv     commandprogram.Fields
 	out, err *meteredBuffer
-	result   toolcontract.ProducerResult
-	failure  error
+	traceErr error
+	outcome  batchOutcome
 	done     chan struct{}
 }
 
-func (x xargsRun) deliver(run *batchRun) error {
-	if _, err := x.inv.out.Write(run.out.Bytes()); err != nil {
-		return err
-	}
-	_, err := x.inv.streams.Error.Write(run.err.Bytes())
-	return err
+type batchOutcome struct {
+	status  int
+	stopped *toolcontract.ProducerResult
+	failure error
 }
 
-// settle applies one batch outcome; stop reports that no later batch runs.
-func (x xargsRun) settle(run *batchRun) (bool, error) {
-	result := run.result
-	if run.failure != nil || result.Terminal != toolcontract.ProducerCompleted || !result.StopCode.IsZero() {
-		x.inv.stoppedBatch = &result
-		return true, run.failure
+var errBatchDeliveryStopped = errors.New("batch output delivery stopped")
+
+// Closing the output cancels outstanding batches. Only the interruption
+// caused by that cleanup belongs to the delivery error already retained.
+func completedBatch(ctx context.Context, result toolcontract.ProducerResult, err error) batchOutcome {
+	if errornode.Same(context.Cause(ctx), errBatchDeliveryStopped) && errornode.Same(err, context.Canceled) &&
+		result.Terminal == toolcontract.ProducerInterrupted && result.StopCode == policycode.ToolOwnerInterrupted {
+		return batchOutcome{}
 	}
-	switch status := result.Status; {
-	case status == 255:
-		x.inv.status = 124
-		return true, nil
-	case status == 126 || status == 127:
-		x.inv.status = status
-		return true, nil
-	case status != 0:
-		x.inv.status = max(x.inv.status, 123)
+	return batchResult(result, err)
+}
+
+func batchResult(result toolcontract.ProducerResult, failure error) batchOutcome {
+	if failure != nil || result.Terminal != toolcontract.ProducerCompleted || !result.StopCode.IsZero() {
+		return batchOutcome{stopped: &result, failure: failure}
 	}
-	return false, nil
+	switch result.Status {
+	case 0, 126, 127:
+		return batchOutcome{status: result.Status}
+	case 255:
+		return batchOutcome{status: 124}
+	default:
+		return batchOutcome{status: 123}
+	}
+}
+
+func (b batchOutcome) stopsAdmission() bool {
+	return b.stopped != nil || b.status > 123
+}
+
+func (b batchOutcome) hostStop() bool {
+	return b.stopped != nil && !b.stopped.StopCode.IsZero()
+}
+
+// Keep the first early exit in input order unless a child reports a host stop.
+func (b *batchOutcome) include(next batchOutcome) {
+	if b.stopped != nil {
+		if !b.hostStop() && next.hostStop() {
+			*b = next
+		}
+		return
+	}
+	if next.stopped != nil || (!b.stopsAdmission() && next.status > b.status) {
+		*b = next
+	}
+}
+
+func (x xargsRun) deliver(run *batchRun) error {
+	_, outErr := x.inv.out.Write(run.out.Bytes())
+	_, err := x.inv.streams.Error.Write(run.err.Bytes())
+	return batchFailure(outErr, err)
+}
+
+// Only a direct pipe error identifies the consumer that closed it.
+func batchFailure(first, second error) error {
+	if first == nil {
+		return second
+	}
+	if second == nil {
+		return first
+	}
+	return errors.Join(first, second)
 }
 
 // trace writes the batch command line to stderr under -t.
-func (x xargsRun) trace(w io.Writer, argv commandprogram.Fields) {
-	if x.inv.flag("-t") {
-		_, _ = io.WriteString(w, strings.Join(argv.Values(), " ")+"\n")
+func (x xargsRun) trace(w io.Writer, argv commandprogram.Fields) error {
+	if !x.inv.flag("-t") {
+		return nil
 	}
+	_, err := io.WriteString(w, strings.Join(argv.Values(), " ")+"\n")
+	return err
 }
 
 func (x xargsRun) environment() map[string]string {

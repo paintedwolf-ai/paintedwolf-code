@@ -9,6 +9,9 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 )
 
 // RecordCheckpointLanded persists explicit ancestry and target digest facts when a checkpoint promotes to trunk.
@@ -34,10 +37,48 @@ func (c *Coordinator) LoadLandingReceipt(checkpointID string) (LandingReceipt, b
 	return loadLandingReceipt(c, checkpointID)
 }
 
+func (c *Coordinator) loadCheckpointLandingOutcome(checkpointID string) (bool, map[layeredfs.QualifiedPath]bool, bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.cfg.CheckpointStore == nil {
+		return false, nil, false, fmt.Errorf("recovery: checkpoint store is required")
+	}
+	receipt, hasReceipt, rErr := loadLandingReceiptFromDir(c.landingsDir, checkpointID)
+	if rErr != nil {
+		return false, nil, false, fmt.Errorf("read landing receipt for %s: %w", checkpointID, rErr)
+	}
+	promRec, hasProm, pErr := c.cfg.CheckpointStore.LoadPromotionRecord("tx-" + checkpointID)
+	if pErr != nil {
+		return false, nil, false, fmt.Errorf("read promotion record for %s: %w", checkpointID, pErr)
+	}
+	hasPromApplied := hasProm && promRec.State == checkpoint.PromotionStateApplied
+	if !hasReceipt && !hasPromApplied {
+		return false, nil, false, nil
+	}
+	var droppedList []layeredfs.QualifiedPath
+	if hasReceipt && (!hasPromApplied || receipt.IncludesDirectLanding) {
+		droppedList = receipt.DroppedPaths
+	} else {
+		droppedList = promRec.DroppedPaths
+	}
+	if len(droppedList) == 0 {
+		return true, nil, hasPromApplied, nil
+	}
+	dropped := make(map[layeredfs.QualifiedPath]bool, len(droppedList))
+	for _, p := range droppedList {
+		dropped[p] = true
+	}
+	return true, dropped, hasPromApplied, nil
+}
+
 func loadLandingReceipt(c *Coordinator, checkpointID string) (LandingReceipt, bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	raw, err := os.ReadFile(filepath.Join(c.landingsDir, checkpointID+".json"))
+	return loadLandingReceiptFromDir(c.landingsDir, checkpointID)
+}
+
+func loadLandingReceiptFromDir(landingsDir, checkpointID string) (LandingReceipt, bool, error) {
+	raw, err := os.ReadFile(filepath.Join(landingsDir, checkpointID+".json"))
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return LandingReceipt{}, false, nil

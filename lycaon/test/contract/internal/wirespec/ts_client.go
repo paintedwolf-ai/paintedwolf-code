@@ -12,8 +12,13 @@ import (
 	"github.com/odvcencio/gotreesitter/grammars"
 )
 
+type ClientMethod struct {
+	File string
+	Line int
+}
+
 type clientInterface struct {
-	methods map[string]struct{}
+	methods map[string]ClientMethod
 	bases   []string
 }
 
@@ -24,11 +29,11 @@ type ReadFile func(path string) ([]byte, error)
 
 // ParseTSClientMethods returns the methods of LycaonClient declared in path,
 // following local base interfaces.
-func ParseTSClientMethods(read ReadFile, path string) (map[string]struct{}, error) {
+func ParseTSClientMethods(read ReadFile, path string) (map[string]ClientMethod, error) {
 	return parseTSInterfaceMethods(read, path, "LycaonClient", make(map[string]bool))
 }
 
-func parseTSInterfaceMethods(read ReadFile, path, name string, visiting map[string]bool) (map[string]struct{}, error) {
+func parseTSInterfaceMethods(read ReadFile, path, name string, visiting map[string]bool) (map[string]ClientMethod, error) {
 	path = filepath.Clean(path)
 	key := path + ":" + name
 	if visiting[key] {
@@ -56,8 +61,8 @@ func parseTSInterfaceMethods(read ReadFile, path, name string, visiting map[stri
 		if err != nil {
 			return nil, err
 		}
-		for method := range methods {
-			declaration.methods[method] = struct{}{}
+		for method, site := range methods {
+			declaration.methods[method] = site
 		}
 	}
 	return declaration.methods, nil
@@ -84,12 +89,12 @@ func readClientInterfaces(read ReadFile, path string) (map[string]clientInterfac
 		switch node.Type(language) {
 		case "interface_declaration":
 			name := clientNodeText(node.ChildByFieldName("name", language), body)
-			declaration := clientInterface{methods: map[string]struct{}{}}
+			declaration := clientInterface{methods: map[string]ClientMethod{}}
 			if members := node.ChildByFieldName("body", language); members != nil {
 				for i := 0; i < members.NamedChildCount(); i++ {
 					member := members.NamedChild(i)
 					if member.Type(language) == "method_signature" {
-						declaration.methods[clientNodeText(member.ChildByFieldName("name", language), body)] = struct{}{}
+						declaration.methods[clientNodeText(member.ChildByFieldName("name", language), body)] = ClientMethod{filepath.ToSlash(path), int(member.StartPoint().Row) + 1}
 					}
 				}
 			}

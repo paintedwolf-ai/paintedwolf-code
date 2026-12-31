@@ -11,6 +11,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+const allocationOpenFlags = unix.O_EVTONLY | unix.O_SYMLINK | unix.O_NONBLOCK
+
 // EntryIdentity identifies an entry without following its final symbolic link.
 func EntryIdentity(path string) (string, error) { return EntryIdentityAt(unix.AT_FDCWD, path) }
 

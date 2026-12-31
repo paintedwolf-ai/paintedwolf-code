@@ -3,6 +3,7 @@ package search
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -248,8 +249,9 @@ func TestExportReportsTruncatedWhileSourceRootWarms(t *testing.T) {
 func holdDirectoryAdmission(t *testing.T) func() {
 	t.Helper()
 	var releases []func()
+	volume := t.TempDir()
 	for _, lane := range []string{"export-hold-a", "export-hold-b"} {
-		release, err := holdSearchDirectoryLane(t.Context(), lane)
+		release, err := holdSearchDirectoryLane(t.Context(), filepath.Join(volume, lane))
 		testutil.FailErr(t, "hold directory admission", err)
 		releases = append(releases, release)
 	}

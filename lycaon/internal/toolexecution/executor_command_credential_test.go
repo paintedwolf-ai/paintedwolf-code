@@ -53,14 +53,12 @@ func TestCommandJqCredentialDestinationWaitsForApproval(t *testing.T) {
 		scoped.Revisions.Memory = memory
 		scopedMutations := *mutations
 		scopedMutations.Revisions.Memory, scopedMutations.Admission = memory, admission
-		publication := &mutation.Publication{Owners: &scopedMutations, Program: mutation.Program{Paths: paths}, Tools: tc}
-		return command.ProgramOwners{Input: publication, Publication: func(admit tools.CommandOutputAdmission) commandprogram.OutputPublication {
-			copy := *publication
-			copy.Admission = admit
-			return &copy
+		return command.ProgramOwners{BindFileIO: func(frame *projectpaths.ProgramPaths, admit tools.CommandOutputAdmission) commandprogram.FileIO {
+			pub := &mutation.Publication{Owners: &scopedMutations, Program: mutation.Program{Paths: frame}, Tools: tc, Admission: admit}
+			return commandprogram.FileIO{Input: pub, Publication: pub, Sources: pub}
 		}, Natives: map[string]command.NativeOperation{
-			"jq": {Tool: "jq", Prepare: func(_ context.Context, paths *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
-				prepared, err := scoped.Prepare(query.Program{Paths: paths}, request)
+			"jq": {Tool: "jq", Prepare: func(ctx context.Context, paths *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
+				prepared, err := scoped.Prepare(ctx, query.Program{Paths: paths}, request)
 				return command.NativePrepared{Tool: prepared.Operation, Review: prepared.Review, Invoke: prepared.InvokeOwner}, err
 			}},
 		}}, nil

@@ -221,6 +221,7 @@ func TestKickTemplateVarsSubsetOfEnvelopeKeys(t *testing.T) {
 		// Envelope.Vars keys declared on the post-turn / landing-advisory anchors.
 		"tool": true, "pending": true, "workflow_id": true, "guidance": true, "llm_timeout": true,
 		"held_call_handle": true, "held_call_tool": true, "held_call_outcome": true,
+		"advance_held": true, "advance_held_phase": true,
 		// The worker message page counts the messages it carries.
 		"message_count": true,
 		// The worker round frame names its round, what it carries and, on a

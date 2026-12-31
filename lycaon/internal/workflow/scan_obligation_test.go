@@ -14,6 +14,7 @@ import (
 )
 
 type workflowScanLedger struct {
+	scan.WorkflowPassReader
 	status api.CodeScanStatus
 }
 
@@ -27,10 +28,13 @@ func (s *workflowScanLedger) ListByWorkflowRunID(context.Context, string) ([]api
 func (s *workflowScanLedger) FullPassesForWorkflowRun(context.Context, string) ([]scan.FullPass, error) {
 	return nil, nil
 }
+func (s *workflowScanLedger) FullPassesForWorkflowEntry(context.Context, string, int64) ([]scan.FullPass, error) {
+	return nil, nil
+}
 
 type workflowFindingHistory struct{}
 
-func (workflowFindingHistory) IntroducedSince(context.Context, string, time.Time, api.FindingLevel) (int, error) {
+func (workflowFindingHistory) IntroducedSince(context.Context, []string, time.Time, api.FindingLevel) (int, error) {
 	return 1, nil
 }
 

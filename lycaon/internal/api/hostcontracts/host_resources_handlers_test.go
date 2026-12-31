@@ -41,6 +41,7 @@ resources:
 	testutil.FailErr(t, "new service", err)
 	deps.Host.HostResources = service
 	server := hostapi.NewServer(deps, nil, hostapi.TestAPIToken)
+	contractfixture.StopBackgroundOnCleanup(t, server)
 
 	for _, route := range []struct{ method, path string }{
 		{http.MethodGet, "/v1/host-resources"},

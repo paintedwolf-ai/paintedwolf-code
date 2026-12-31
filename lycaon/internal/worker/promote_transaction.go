@@ -49,14 +49,20 @@ func (tx *promoteTransaction) apply(ctx context.Context, promote PromoteRoots, t
 	if len(tx.plans) == 0 {
 		return nil
 	}
-	if err := verifyPromoteOriginals(ctx, promote, task, tx.plans); err != nil {
-		return errors.Join(err, tx.txn.Rollback(context.WithoutCancel(ctx)))
-	}
 	roots, changes, err := promoteChanges(promote, task, tx.plans)
 	if err != nil {
 		return errors.Join(err, tx.txn.Rollback(context.WithoutCancel(ctx)))
 	}
-	return tx.txn.ApplyChanges(ctx, roots, changes)
+	verify := func() error {
+		return verifyPromoteOriginals(ctx, promote, task, tx.plans)
+	}
+	if len(changes) == 0 {
+		if err := verify(); err != nil {
+			return errors.Join(err, tx.txn.Rollback(context.WithoutCancel(ctx)))
+		}
+		return nil
+	}
+	return tx.txn.ApplyChanges(ctx, roots, changes, verify)
 }
 
 // promoteChanges states byte plans as the transaction's target changes.
@@ -64,6 +70,9 @@ func promoteChanges(promote PromoteRoots, task *api.WorkerTask, plans []promoteM
 	roots := map[string]string{}
 	changes := make([]checkpoint.PlannedChange, 0, len(plans))
 	for _, plan := range plans {
+		if plan.noop {
+			continue
+		}
 		if plan.notFile {
 			return nil, nil, fmt.Errorf("%q is a folder or a link, which this result cannot land by a choice", plan.path)
 		}
@@ -78,9 +87,10 @@ func promoteChanges(promote PromoteRoots, task *api.WorkerTask, plans []promoteM
 			if change.MergedBytes == nil {
 				change.MergedBytes = []byte{}
 			}
-			change.Mode = 0o600
-			if plan.originalExists {
-				change.Mode = plan.originalMode.Perm()
+			change.Mode = plan.originalMode.Perm()
+			if plan.live != nil {
+				change.Mode = plan.live.mode.Perm()
+				change.Xattrs = plan.live.project.attrs
 			}
 		}
 		changes = append(changes, change)
@@ -126,12 +136,70 @@ func verifyPromoteOriginal(promote PromoteRoots, task *api.WorkerTask, plan prom
 	if err != nil {
 		return err
 	}
-	content, exists, mode, err := readOptionalPromoteFile(identity.Primary)
+	if plan.live != nil && plan.live.entryOnly {
+		project, err := promote.observeProjectEntry(task, identity)
+		if err != nil {
+			return err
+		}
+		worker, err := observePromoteEntry(promote.BranchRoot, identity.Branch)
+		if err != nil {
+			return err
+		}
+		if !plan.live.workerEntry.matches(worker) || !plan.live.projectEntry.matches(project) {
+			return fmt.Errorf("file changed while promoting %q", plan.path)
+		}
+		return nil
+	}
+	project, err := promote.observeProject(task, identity)
 	if err != nil {
 		return err
 	}
-	if !promoteStateMatches(exists, mode, content, plan.originalExists, plan.originalMode, contentSHA256(plan.original)) {
+	if plan.live != nil {
+		worker, err := observePromoteFile(promote.BranchRoot, identity.Branch)
+		if err != nil {
+			return err
+		}
+		if !plan.live.worker.matches(worker) || !plan.live.project.matches(project) {
+			return fmt.Errorf("file changed while promoting %q", plan.path)
+		}
+		return nil
+	}
+	if !promoteStateMatches(project.exists, project.mode, project.content, plan.originalExists, plan.originalMode, contentSHA256(plan.original)) {
 		return fmt.Errorf("primary changed while promoting %q", plan.path)
+	}
+	return nil
+}
+
+// verifyPromoteWorker re-checks the worker side of every live path right before settlement.
+func verifyPromoteWorker(ctx context.Context, promote PromoteRoots, task *api.WorkerTask, plans []promoteMutation) error {
+	for _, plan := range plans {
+		if err := context.Cause(ctx); err != nil {
+			return err
+		}
+		if plan.live == nil {
+			continue
+		}
+		identity, err := promote.locateIdentity(task, plan.path)
+		if err != nil {
+			return err
+		}
+		if plan.live.entryOnly {
+			worker, err := observePromoteEntry(promote.BranchRoot, identity.Branch)
+			if err != nil {
+				return err
+			}
+			if !plan.live.workerEntry.matches(worker) {
+				return fmt.Errorf("file changed while promoting %q", plan.path)
+			}
+			continue
+		}
+		worker, err := observePromoteFile(promote.BranchRoot, identity.Branch)
+		if err != nil {
+			return err
+		}
+		if !plan.live.worker.matches(worker) {
+			return fmt.Errorf("file changed while promoting %q", plan.path)
+		}
 	}
 	return nil
 }

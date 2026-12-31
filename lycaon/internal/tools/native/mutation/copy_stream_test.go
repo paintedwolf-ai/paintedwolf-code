@@ -11,6 +11,24 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native"
 )
 
+func TestDirectoryDestinationRetainsItsOwnEntries(t *testing.T) {
+	for _, args := range [][]string{{"cp", "-r"}, {"mv"}} {
+		t.Run(args[0], func(t *testing.T) {
+			h := newHarness(t, map[string]string{"tree/item": "source", "dest/item": "keep"})
+			// Resolving each component under the held root still reaches dest
+			// when the complete spelling is too long for a single stat call.
+			dest := "dest" + strings.Repeat("/", 5000)
+			r := h.run("", append(args, "tree", dest)...)
+			if got := h.read("dest/item"); got != "keep" {
+				t.Fatalf("replaced destination entry with %q, result=%+v err=%v", got, r.result, r.err)
+			}
+			if r.err != nil || r.result.Status != 0 || h.read("dest/tree/item") != "source" {
+				t.Fatalf("directory destination result=%+v err=%v", r.result, r.err)
+			}
+		})
+	}
+}
+
 func TestRecursiveNewDestinationKeepsEveryFileAttributed(t *testing.T) {
 	h := newHarness(t, map[string]string{"tree/a": "first", "tree/dir/b": "second", "tree/empty/": ""})
 	r := h.run("", "cp", "-r", "tree", "copy")

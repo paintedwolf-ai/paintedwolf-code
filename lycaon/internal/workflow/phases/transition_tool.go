@@ -45,7 +45,7 @@ func RegisterTransitionTool(reg *tools.DefaultRegistry, runs *Service) error {
 			TransitionID string `json:"transition_id"`
 			Actor        string `json:"actor"`
 		}{TransitionID: transitionID, Actor: workflowdef.TransitionActorCoordinator}
-		if replayed, ok, replayErr := runs.Journal.ReplayOperation(ctx, tctx.Identity.ToolCallID, "fire_transition", payload); replayErr != nil || ok {
+		if replayed, ok, replayErr := runs.Journal.ReplayOperation(ctx, tctx.Identity.ToolCallID, runstate.FireTransitionCommandKind, payload); replayErr != nil || ok {
 			if replayErr != nil {
 				return "", replayErr
 			}

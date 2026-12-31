@@ -72,10 +72,8 @@ func TestWorkspaceRootsPromptMarksSessionFolderAndOmittedCount(t *testing.T) {
 				}
 			}
 
-			vars := map[string]any{"project_dir": activePath, "root_count": rootCount, "workspace_roots": rows, "workspace_roots_omitted_count": omitted}
-			if sibling := prompts.SiblingRootVariable(rows); sibling != "" {
-				vars["sibling_root_variable"] = sibling
-			}
+			vars := map[string]any{"project_dir": activePath, "root_count": rootCount}
+			prompts.SetWorkspaceRootRows(vars, rows, omitted)
 			block, err := engine.Render(ctx, "partials/workspace-roots.md", vars)
 			contractcheck.FailErr(t, "render workspace-roots", err)
 			assertNoHostPaths(t, "workspace-roots", block, refs)
@@ -115,8 +113,8 @@ func TestWorkspaceRootsPromptKeepsProtectedAttachmentQualified(t *testing.T) {
 	if len(rows) != 1 || rows[0]["is_active"] != true || rows[0]["requires_exact_approval"] != true {
 		t.Fatalf("protected attachment row = %+v, want is_active and requires_exact_approval both true", rows)
 	}
-	if _, ok := vars["sibling_root_variable"]; ok {
-		t.Fatalf("single protected attachment must not set sibling_root_variable: %v", vars["sibling_root_variable"])
+	if sibling := vars["sibling_root_variable"]; sibling != "" {
+		t.Fatalf("single protected attachment named a sibling: %v", sibling)
 	}
 	block, err := engine.Render(ctx, "partials/workspace-roots.md", vars)
 	contractcheck.FailErr(t, "render workspace roots", err)

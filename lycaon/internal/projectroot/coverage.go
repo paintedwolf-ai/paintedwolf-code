@@ -61,7 +61,6 @@ func (e *CoverageDenied) Message(label, consequence string) string {
 const (
 	CoverageReasonPermissionDenied    = "permission_denied"
 	CoverageReasonOversizedFile       = "oversized_file"
-	CoverageReasonCoverageLost        = "coverage_lost"
 	CoverageReasonCoverageUnavailable = "coverage_unavailable"
 	CoverageReasonStorageFailed       = "storage_failed"
 	// CoverageReasonScreeningIncomplete reports a failure with no typed cause.
@@ -69,8 +68,7 @@ const (
 )
 
 var (
-	ErrCoverageLost        = errors.New("credential watcher coverage lost")
-	ErrCoverageUnavailable = errors.New("credential watcher coverage unavailable")
+	ErrCoverageUnavailable = errors.New("project root unavailable for screening")
 	ErrCoverageOversized   = errors.New("credential file exceeds size limit")
 	ErrCoverageStorage     = errors.New("credential evidence storage unavailable")
 	ErrCoverageIncomplete  = errors.New("credential screening incomplete")

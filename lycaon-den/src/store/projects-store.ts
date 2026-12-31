@@ -168,6 +168,25 @@ export function createProjectsStore(
       }
       return state.projects;
     },
+    async refreshProject(id: string): Promise<Project | undefined> {
+      const client = getClient();
+      if (!client || !api.byId(id)) return api.byId(id);
+      if (registryClient !== client) {
+        registryClient = client;
+        holds.clear();
+        edits.clear();
+        registryVersion++;
+      }
+      while (getClient() === client && api.byId(id)) {
+        const version = registryVersion;
+        const project = await client.getProject(id);
+        if (getClient() !== client) return api.byId(id);
+        if (version !== registryVersion) continue;
+        upsert(project);
+        return api.byId(id);
+      }
+      return api.byId(id);
+    },
     load(projects: readonly Project[]) {
       registryRead = undefined;
       registryVersion++;

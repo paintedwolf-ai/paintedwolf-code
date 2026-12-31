@@ -220,7 +220,7 @@ func (c *factCheck) variable(site funcSite, obj types.Object) {
 					if len(s.Lhs) == len(s.Rhs) {
 						c.value(site, s.Rhs[i])
 					} else if tuple, ok := site.pkg.Info.TypeOf(s.Rhs[0]).(*types.Tuple); ok {
-						c.typed(lhs.Pos(), tuple.At(i).Type())
+						c.typed(site.file, lhs.Pos(), tuple.At(i).Type())
 					}
 					continue
 				}
@@ -263,11 +263,11 @@ func (c *factCheck) value(site funcSite, expr ast.Expr) {
 		c.literal(site, lit)
 		return
 	}
-	c.typed(expr.Pos(), site.pkg.Info.Types[expr].Type)
+	c.typed(site.file, expr.Pos(), site.pkg.Info.Types[expr].Type)
 }
 
 // typed checks one fact value's type.
-func (c *factCheck) typed(pos token.Pos, t types.Type) {
+func (c *factCheck) typed(file *invariants.GoFile, pos token.Pos, t types.Type) {
 	if t == nil || types.IsInterface(t) || isNil(t) {
 		return
 	}
@@ -279,5 +279,5 @@ func (c *factCheck) typed(pos token.Pos, t types.Type) {
 			return
 		}
 	}
-	c.r.ReportAt(pos, "fact value of type %s is not a type the rule evaluator reads; convert it (for example with String()) where the fact is written", t)
+	c.r.ReportAt(pos, file.Site(pos), "fact value of type %s is not a type the rule evaluator reads; convert it (for example with String()) where the fact is written", t)
 }

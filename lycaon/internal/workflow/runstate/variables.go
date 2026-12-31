@@ -16,6 +16,7 @@ type VarsReader interface {
 
 type VarsWriter interface {
 	UpdateVars(context.Context, *api.WorkflowRun, string, map[string]any) error
+	UpdateTopologyVars(context.Context, *api.WorkflowRun, string, map[string]any, map[string]string, map[string][]string, string) error
 }
 
 type Variables struct {
@@ -69,11 +70,101 @@ func (m *Variables) StampInProject(ctx context.Context, runID, projectDir string
 // loads the run and vars itself, so the caller cannot supply a stale revision
 // even when it loaded the run earlier for its own decisions.
 func (m *Variables) StampLocked(ctx context.Context, runID string, mutate VarsMutation) (*api.WorkflowRun, error) {
-	return m.stampLocked(ctx, runID, "", mutate)
+	run, _, err := m.stampLocked(ctx, runID, "", mutate)
+	return run, err
 }
 
 func (m *Variables) stamp(ctx context.Context, runID, projectDir string, mutate VarsMutation) (*api.WorkflowRun, error) {
+	run, _, err := m.stampWithStatus(ctx, runID, projectDir, mutate)
+	return run, err
+}
+
+func (m *Variables) stampWithStatus(ctx context.Context, runID, projectDir string, mutate VarsMutation) (*api.WorkflowRun, bool, error) {
 	if m == nil || m.reads == nil || m.writes == nil || mutate == nil {
+		return nil, false, nil
+	}
+	runID = strings.TrimSpace(runID)
+	if runID == "" {
+		return nil, false, nil
+	}
+	unlock := m.Lock(runID)
+	defer unlock()
+	return m.stampLocked(ctx, runID, projectDir, mutate)
+}
+
+func (m *Variables) stampLocked(ctx context.Context, runID, projectDir string, mutate VarsMutation) (*api.WorkflowRun, bool, error) {
+	if m == nil || m.reads == nil || m.writes == nil || mutate == nil {
+		return nil, false, nil
+	}
+	runID = strings.TrimSpace(runID)
+	if runID == "" {
+		return nil, false, nil
+	}
+	var lastConflict error
+	for attempt := 0; attempt < runVarsCommitAttempts; attempt++ {
+		run, err := m.reads.Get(ctx, runID)
+		if errors.Is(err, ErrNotFound) {
+			// A run canceled underneath a background stamp has no row to write.
+			return nil, false, nil
+		}
+		if err != nil || run == nil {
+			return nil, false, err
+		}
+		vars, err := m.reads.GetScaffoldVars(ctx, runID)
+		if err != nil {
+			return nil, false, err
+		}
+		next, changed, err := mutate(ctx, run, vars)
+		if err != nil {
+			return nil, false, err
+		}
+		if !changed {
+			return run, false, nil
+		}
+		dir := projectDir
+		if strings.TrimSpace(dir) == "" {
+			dir = m.projectDirForSession(ctx, run.SessionID)
+		}
+		err = m.writes.UpdateVars(ctx, run, dir, next)
+		if err == nil {
+			return run, true, nil
+		}
+		if !errors.Is(err, ErrRevisionConflict) {
+			return nil, false, err
+		}
+		lastConflict = err
+	}
+	return nil, false, lastConflict
+}
+
+// StampForPhaseEntry applies a phase-entry bookkeeping mutation while the
+// stored run still stands in expectedEntryID and expectedPhase, retrying
+// cleanly across unrelated variable writes in the same phase entry.
+// It reports committed == true only when this call actually committed a write.
+func (m *Variables) StampForPhaseEntry(ctx context.Context, runID string, expectedEntryID int64, expectedPhase string, mutate VarsMutation) (*api.WorkflowRun, bool, error) {
+	if m == nil || mutate == nil {
+		return nil, false, nil
+	}
+	phase := strings.TrimSpace(expectedPhase)
+	return m.stampWithStatus(ctx, runID, "", func(ctx context.Context, current *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
+		if current == nil || current.Status != api.WorkflowRunStatusRunning {
+			return vars, false, nil
+		}
+		if phase != "" && strings.TrimSpace(current.CurrentPhase) != phase {
+			return vars, false, nil
+		}
+		if expectedEntryID > 0 && PhaseWakeFromVars(vars, current).EntryID != expectedEntryID {
+			return vars, false, nil
+		}
+		return mutate(ctx, current, vars)
+	})
+}
+
+// StampTopologyStages records completed topology stages in one transaction,
+// requiring worker IDs for every stage and skipping any stage whose worker is
+// already closed or superseded.
+func (m *Variables) StampTopologyStages(ctx context.Context, runID string, outputs map[string]string, workerIDs map[string][]string, designForkCriterion string) (*api.WorkflowRun, error) {
+	if m == nil || m.reads == nil || m.writes == nil {
 		return nil, nil
 	}
 	runID = strings.TrimSpace(runID)
@@ -82,43 +173,24 @@ func (m *Variables) stamp(ctx context.Context, runID, projectDir string, mutate 
 	}
 	unlock := m.Lock(runID)
 	defer unlock()
-	return m.stampLocked(ctx, runID, projectDir, mutate)
-}
-
-func (m *Variables) stampLocked(ctx context.Context, runID, projectDir string, mutate VarsMutation) (*api.WorkflowRun, error) {
-	if m == nil || m.reads == nil || m.writes == nil || mutate == nil {
-		return nil, nil
-	}
-	runID = strings.TrimSpace(runID)
-	if runID == "" {
-		return nil, nil
-	}
 	var lastConflict error
 	for attempt := 0; attempt < runVarsCommitAttempts; attempt++ {
 		run, err := m.reads.Get(ctx, runID)
 		if errors.Is(err, ErrNotFound) {
-			// A run canceled underneath a background stamp has no row to write.
 			return nil, nil
 		}
 		if err != nil || run == nil {
+			return nil, err
+		}
+		if err := RefuseEnded(run); err != nil {
 			return nil, err
 		}
 		vars, err := m.reads.GetScaffoldVars(ctx, runID)
 		if err != nil {
 			return nil, err
 		}
-		next, changed, err := mutate(ctx, run, vars)
-		if err != nil {
-			return nil, err
-		}
-		if !changed {
-			return run, nil
-		}
-		dir := projectDir
-		if strings.TrimSpace(dir) == "" {
-			dir = m.projectDirForSession(ctx, run.SessionID)
-		}
-		err = m.writes.UpdateVars(ctx, run, dir, next)
+		dir := m.projectDirForSession(ctx, run.SessionID)
+		err = m.writes.UpdateTopologyVars(ctx, run, dir, vars, outputs, workerIDs, designForkCriterion)
 		if err == nil {
 			return run, nil
 		}

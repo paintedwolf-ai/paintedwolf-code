@@ -13,34 +13,6 @@ type ArithmeticPart struct {
 
 func (ArithmeticPart) wordNode() {}
 
-// Words lists the operand words of the expression in source order.
-func (p ArithmeticPart) Words() []DeferredWord {
-	return arithmeticWords(p.Expression)
-}
-
-// Words lists the operand words of the command expression in source order.
-func (c ArithmeticCommand) Words() []DeferredWord {
-	return arithmeticWords(c.Expression)
-}
-
-func arithmeticWords(root ArithmeticNode) []DeferredWord {
-	var out []DeferredWord
-	var visit func(ArithmeticNode)
-	visit = func(n ArithmeticNode) {
-		switch n := n.(type) {
-		case ArithmeticOperand:
-			out = append(out, n.Word)
-		case ArithmeticUnary:
-			visit(n.Operand)
-		case ArithmeticBinary:
-			visit(n.Left)
-			visit(n.Right)
-		}
-	}
-	visit(root)
-	return out
-}
-
 // ArithmeticNode is an operand, unary or binary arithmetic node. The ternary
 // a ? b : c is a binary "?" whose right side is a binary ":".
 type ArithmeticNode interface{ arithmeticNode() }

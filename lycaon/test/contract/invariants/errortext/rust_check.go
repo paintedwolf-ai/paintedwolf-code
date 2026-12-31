@@ -2,19 +2,13 @@ package errortext
 
 import (
 	"maps"
+	"path"
 	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/odvcencio/gotreesitter"
+	"github.com/paintedwolf-ai/snib"
 )
-
-var rustSourceDirs = []string{
-	"lycaon/internal/generation/native/src",
-	"lycaon/internal/decide/native/src",
-	"lycaon/internal/documentcore/native/src",
-	"lycaon-den/src-tauri/src",
-	"lycaon-den/src-tauri/crates",
-}
 
 var rustForbiddenMethods = map[string]bool{
 	"contains":     true,
@@ -39,9 +33,13 @@ var rustErrClosureMethods = map[string]bool{
 func checkRustErrorText(r *invariants.Run) {
 	checkedFiles := 0
 	checkedFuncs := 0
-	for _, dir := range rustSourceDirs {
+	dirs := []string{"lycaon-den/src-tauri"}
+	for _, manifest := range r.Glob("lycaon/internal/*/native/Cargo.toml") {
+		dirs = append(dirs, path.Dir(manifest))
+	}
+	for _, dir := range dirs {
 		for _, f := range r.Tree(dir, ".rs") {
-			if isRustTestFile(f.Rel) {
+			if isRustTestFile(f.Rel) || strings.HasPrefix(f.Rel, "vendor/") || strings.HasPrefix(f.Rel, "target/") {
 				continue
 			}
 			checkedFiles++
@@ -158,7 +156,7 @@ func inspectRustScope(
 				field := fnExpr.ChildByFieldName("field", lang)
 				recv := fnExpr.ChildByFieldName("value", lang)
 				if field != nil && recv != nil && rustForbiddenMethods[field.Text(src)] && isRustErrorTextExpr(recv, lang, src, errVars, textVars) {
-					reportRust(r, key, "."+field.Text(src)+"()", reported)
+					reportRust(r, key, "."+field.Text(src)+"()", node, reported)
 					return
 				}
 			}
@@ -169,14 +167,14 @@ func inspectRustScope(
 				right := node.ChildByFieldName("right", lang)
 				if left != nil && right != nil && !isEmptyRustString(left, lang, src) && !isEmptyRustString(right, lang, src) {
 					if isRustErrorTextExpr(left, lang, src, errVars, textVars) || isRustErrorTextExpr(right, lang, src, errVars, textVars) {
-						reportRust(r, key, op, reported)
+						reportRust(r, key, op, node, reported)
 						return
 					}
 				}
 			}
 		case "match_expression":
 			if val := node.ChildByFieldName("value", lang); val != nil && isRustErrorTextExpr(val, lang, src, errVars, textVars) {
-				reportRust(r, key, "match", reported)
+				reportRust(r, key, "match", node, reported)
 				return
 			}
 		}
@@ -188,12 +186,10 @@ func inspectRustScope(
 	walk(scopeNode)
 }
 
-func reportRust(r *invariants.Run, key, detail string, reported *bool) {
+func reportRust(r *invariants.Run, key, detail string, node *gotreesitter.Node, reported *bool) {
 	*reported = true
-	if r.Exempt(key) {
-		return
-	}
-	r.Report("%s branches on error text via %s", key, detail)
+	rel, _, _ := strings.Cut(key, ":")
+	r.ReportInput(snib.InputSite{File: rel, Line: int(node.StartPoint().Row) + 1, Key: key}, "%s branches on error text via %s", key, detail)
 }
 
 func isErrClosureArg(closure *gotreesitter.Node, lang *gotreesitter.Language, src []byte) bool {

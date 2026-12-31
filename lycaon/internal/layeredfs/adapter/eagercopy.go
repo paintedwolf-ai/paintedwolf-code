@@ -142,7 +142,7 @@ func (a *EagerCopyAdapter) Prepare(ctx context.Context, req PrepareRequest) (*Pr
 		manifestPath = filepath.Join(backingDir, "stat-manifest")
 	}
 
-	outcome, err := seedSelectedRoots(ctx, req, runtimeViewDir, pristineDir, narrowed, a.gitStores)
+	outcome, err := seedSelectedRoots(ctx, req, runtimeViewDir, backingDir, pristineDir, narrowed, a.gitStores)
 	if err != nil {
 		cleanupFailedPrepare(req, runtimeViewDir, pristineDir, manifestPath, outcome, nil)
 		return nil, err
@@ -251,6 +251,15 @@ func (a *EagerCopyAdapter) Reopen(ctx context.Context, req ReopenRequest) (*Prep
 	if err != nil {
 		return nil, err
 	}
+	state, err := a.reopenCopy(req, header, records)
+	if err != nil {
+		return nil, err
+	}
+	sharedEagerViews.Store(state.view.ViewID, state)
+	return state.view, nil
+}
+
+func (a *EagerCopyAdapter) reopenCopy(req ReopenRequest, header statManifestHeader, records []statRecord) (*eagerViewState, error) {
 	runtimeViewDir, backingDir, err := initViewDirs(req.ViewID, req.RuntimeDir, req.BackingDir)
 	if err != nil {
 		return nil, err
@@ -296,21 +305,23 @@ func (a *EagerCopyAdapter) Reopen(ctx context.Context, req ReopenRequest) (*Prep
 		PrimaryWorkPath: primaryPath, BackingDir: backingDir, RuntimeViewDir: runtimeViewDir, Core: core,
 	}
 	core.ParkBacking()
-	sharedEagerViews.Store(view.ViewID, &eagerViewState{view: view, capture: capture, denySourcePaths: deny})
-	return view, nil
-}
-
-// LoadedView returns a view this process already holds.
-func (a *EagerCopyAdapter) LoadedView(viewID string) (*PreparedView, bool) {
-	st, ok := lookupEagerViewState(viewID)
-	if !ok {
-		return nil, false
-	}
-	return st.view, true
+	return &eagerViewState{view: view, capture: capture, denySourcePaths: deny}, nil
 }
 
 // ChangedPaths lists what differs from the exact base now, reading only files whose stat differs.
 func (a *EagerCopyAdapter) ChangedPaths(ctx context.Context, viewID string) ([]layeredfs.QualifiedPath, CaptureStats, error) {
+	entries, stats, err := a.ChangedEntries(ctx, viewID)
+	if err != nil {
+		return nil, stats, err
+	}
+	paths := make([]layeredfs.QualifiedPath, len(entries))
+	for i, entry := range entries {
+		paths[i] = entry.Path
+	}
+	return paths, stats, nil
+}
+
+func (a *EagerCopyAdapter) ChangedEntries(ctx context.Context, viewID string) ([]layeredfs.PathChange, CaptureStats, error) {
 	st, ok := lookupEagerViewState(viewID)
 	if !ok {
 		return nil, CaptureStats{}, &AdapterError{AdapterID: AdapterEagerCopy, Op: "changed_paths", ReasonCode: ReasonViewNotFound, Diagnostic: viewID}
@@ -320,9 +331,9 @@ func (a *EagerCopyAdapter) ChangedPaths(ctx context.Context, viewID string) ([]l
 	if err := st.checkAdmission("changed_paths"); err != nil {
 		return nil, CaptureStats{}, err
 	}
-	paths, err := st.capture.changedPaths(ctx, st.view.Roots)
+	entries, err := st.capture.changedEntries(ctx, st.view.Roots)
 	st.view.Core.ParkBacking()
-	return paths, st.capture.stats, err
+	return entries, st.capture.stats, err
 }
 
 // IsDirectoryBase reports that the view's manifest names path as a directory.
@@ -335,17 +346,6 @@ func (a *EagerCopyAdapter) IsDirectoryBase(viewID string, path layeredfs.Qualifi
 	defer st.syncMu.Unlock()
 	rec, ok := st.capture.manifest[path]
 	return ok && rec.Kind == layeredfs.EntryDirectory
-}
-
-// LastCaptureStats reports what the view's most recent capture or change listing did.
-func (a *EagerCopyAdapter) LastCaptureStats(viewID string) (CaptureStats, bool) {
-	st, ok := lookupEagerViewState(viewID)
-	if !ok {
-		return CaptureStats{}, false
-	}
-	st.syncMu.Lock()
-	defer st.syncMu.Unlock()
-	return st.capture.stats, true
 }
 
 func lookupEagerViewState(viewID string) (*eagerViewState, bool) {

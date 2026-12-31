@@ -221,8 +221,12 @@ func (p *gitAwareLowerProvider) Readlink(rel string) (string, error) {
 	return link, nil
 }
 
-func (p *gitAwareLowerProvider) ListXattr(_ string) (map[string][]byte, error) {
-	return nil, nil
+func (p *gitAwareLowerProvider) ListXattr(rel string) (map[string][]byte, error) {
+	// Private Git metadata stays out of worker changes and landing.
+	if layeredfs.IsGitMetadataPath(rel) {
+		return nil, nil
+	}
+	return layeredfs.LowerXattrs(p.trunkDir, rel)
 }
 
 func fileInfoToLowerEntry(info fs.FileInfo) layeredfs.LowerEntry {

@@ -73,12 +73,12 @@ func (l *turnCloseout) handleAcceptedCloseoutReport(
 	draft := read.Draft
 	if current := l.checkReportEligibility(ctx, sess, history, surfaceID, st); current != nil {
 		if st != nil {
-			if !allowsCloseoutCommit(current, draft) || (st.closeoutRetry.admittedEligibility != nil && st.closeoutRetry.admittedEligibility.StaleAgainst(current)) {
+			if !allowsCloseoutCommit(current) || (st.closeoutRetry.admittedEligibility != nil && st.closeoutRetry.admittedEligibility.StaleAgainst(current)) {
 				st.eligibility = current
 				return l.invalidateCloseoutRepair(ctx, sessionID, st, history, assistantMsg.ID, current)
 			}
 			st.eligibility = current
-		} else if !allowsCloseoutCommit(current, draft) {
+		} else if !allowsCloseoutCommit(current) {
 			return l.invalidateCloseoutRepair(ctx, sessionID, st, history, assistantMsg.ID, current)
 		}
 	}
@@ -86,7 +86,7 @@ func (l *turnCloseout) handleAcceptedCloseoutReport(
 		st.closeoutRetry.prevKey = ""
 		st.closeoutRetry.codes = nil
 	}
-	observation, err := l.observeCloseoutReport(ctx, sess, history, surfaceID, read, completionReportBinding(st).PhaseDeliversRunReport)
+	observation, err := l.observeCloseoutReport(ctx, sess, history, surfaceID, read, completionReportBinding(st).PhaseDeliversRunReport, st.requestReach())
 	if err != nil {
 		return out, err
 	}
@@ -175,12 +175,12 @@ func (l *turnCloseout) commitValidatedCloseoutReport(
 	var admittedForCommit *promptresult.EligibilityDisposition
 	if rechecked := l.checkReportEligibility(ctx, sess, history, surfaceID, st); rechecked != nil {
 		if st != nil {
-			if !allowsCloseoutCommit(rechecked, draft) || (st.eligibility != nil && st.eligibility.StaleAgainst(rechecked)) {
+			if !allowsCloseoutCommit(rechecked) || (st.eligibility != nil && st.eligibility.StaleAgainst(rechecked)) {
 				st.eligibility = rechecked
 				return l.invalidateCloseoutRepair(ctx, sessionID, st, history, assistantMsg.ID, rechecked)
 			}
 			st.eligibility = rechecked
-		} else if !allowsCloseoutCommit(rechecked, draft) {
+		} else if !allowsCloseoutCommit(rechecked) {
 			return l.invalidateCloseoutRepair(ctx, sessionID, st, history, assistantMsg.ID, rechecked)
 		}
 		admittedForCommit = rechecked
@@ -193,7 +193,7 @@ func (l *turnCloseout) commitValidatedCloseoutReport(
 		if latest == nil {
 			return nil
 		}
-		if !allowsCloseoutCommit(latest, draft) || (admittedForCommit != nil && admittedForCommit.StaleAgainst(latest)) {
+		if !allowsCloseoutCommit(latest) || (admittedForCommit != nil && admittedForCommit.StaleAgainst(latest)) {
 			if st != nil {
 				st.eligibility = latest
 			}
@@ -213,7 +213,7 @@ func (l *turnCloseout) commitValidatedCloseoutReport(
 		}
 	}
 	barrierMode := promptresult.CompletionBarrierOrdinary
-	if admittedForCommit.AllowsBlockedReport() && draft.IsBlockedVerificationReport() {
+	if admittedForCommit.AllowsBlockedReport() {
 		barrierMode = promptresult.CompletionBarrierBlockedReport
 	}
 	committed, err := l.Projection.commitGuardedAssistantTurnWithCheck(ctx, sess, sessionID, history, surfaceID, assistantMsg, barrierMode, beforePromote, promoGuard)
@@ -335,11 +335,8 @@ func (l *turnCloseout) rejectCloseoutGrounding(
 	return out, nil
 }
 
-func allowsCloseoutCommit(disp *promptresult.EligibilityDisposition, draft guidance.CloseoutDraft) bool {
-	if disp.AllowsOrdinaryCompletion() {
-		return true
-	}
-	return disp.AllowsBlockedReport() && draft.IsBlockedVerificationReport()
+func allowsCloseoutCommit(disp *promptresult.EligibilityDisposition) bool {
+	return disp.AllowsOrdinaryCompletion() || disp.AllowsBlockedReport()
 }
 
 func (l *turnCloseout) checkReportEligibility(
@@ -355,6 +352,9 @@ func (l *turnCloseout) checkReportEligibility(
 	var turnTools []string
 	if st != nil {
 		turnTools = st.turnTools
+		if !toolreach.FromContext(ctx).Known() {
+			ctx = toolreach.WithRequest(ctx, st.requestReach())
+		}
 	}
 	return l.Deps.CheckReportEligibility(ctx, sess, history, surfaceID, turnTools)
 }

@@ -127,6 +127,12 @@ func (m *Loop) Build() loopwake.LoopDeps {
 				}
 				return m.ActiveRuns.ActiveBySession(ctx, sessionID)
 			},
+			ActiveRunVars: func(ctx context.Context, runID string) (map[string]any, error) {
+				if m == nil || m.Workflow == nil || m.Workflow.Runs == nil {
+					return nil, nil
+				}
+				return m.Workflow.Runs.GetScaffoldVars(ctx, runID)
+			},
 			WorkflowObligationsOpen: m.Guidance.WorkflowObligationsOpen,
 			HasRequest: func(ctx context.Context, sessionID string, history []api.Message) bool {
 				if m == nil || m.Loading == nil {

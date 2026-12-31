@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/desktoptrash"
+	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
@@ -22,7 +24,26 @@ import (
 )
 
 func agentRemoval(t *testing.T, p *Project, path, reviewed string) sourceeffect.Removal {
-	return sourceeffect.Removal{Memory: testSourceOperationMemory(t),
+	t.Helper()
+	abs := filepath.Join(p.Roots[0].Path, path)
+	info, err := os.Lstat(abs)
+	testutil.FailErr(t, "identify reviewed entry", err)
+	var identity string
+	kind := fseffect.RemoveFile
+	switch {
+	case info.IsDir():
+		kind = fseffect.RemoveFolder
+		identity, err = fspath.EntryIdentity(abs)
+		testutil.FailErr(t, "identify reviewed folder", err)
+	case info.Mode()&os.ModeSymlink != 0:
+		kind = fseffect.RemoveLink
+	}
+	if reviewed == "" && !info.IsDir() {
+		evidence, err := sourceHistoryEvidence(t.Context(), abs)
+		testutil.FailErr(t, "read reviewed entry", err)
+		reviewed = evidence.sha256
+	}
+	return sourceeffect.Removal{Memory: testSourceOperationMemory(t), ReviewedKind: kind, ReviewedIdentity: identity,
 		Record: sourceledger.RecordInput{
 			RecordLocation: sourceledger.RecordLocation{RootID: p.Roots[0].ID, Path: path},
 			ProjectID:      p.ID, Op: api.SourceChangeOpDelete,

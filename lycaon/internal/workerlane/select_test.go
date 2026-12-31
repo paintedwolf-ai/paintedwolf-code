@@ -19,7 +19,6 @@ func TestSelectFollowsTheWorkspaceTable(t *testing.T) {
 		{"rejected first result resets to source", Facts{Write: true, HasLane: true, LastChange: ChangeRejected}, Selection{Action: ActionReset}},
 		{"reviewer gets its subject", Facts{Write: true, HasLane: true, Reviewer: true, SubjectCheckpoint: "cp-r"}, Selection{Action: ActionSubject, FromCheckpoint: "cp-r"}},
 		{"recovery holds", Facts{Write: true, HasLane: true, RecoveryRequired: true, LastChange: ChangeLanded}, Selection{Action: ActionHold, Hold: HoldRecovery}},
-		{"live holders hold", Facts{Write: true, HasLane: true, HoldersUnresolved: true}, Selection{Action: ActionHold, Hold: HoldUnresolvedHolders}},
 		{"pending landing holds", Facts{Write: true, HasLane: true, PromotionUnsettled: true}, Selection{Action: ActionHold, Hold: HoldPromotion}},
 		{"holds apply to reviewers too", Facts{Reviewer: true, RecoveryRequired: true}, Selection{Action: ActionHold, Hold: HoldRecovery}},
 	} {

@@ -165,8 +165,6 @@ func (m *nodeMachine) finish() bool {
 // kind names a node's family for its issue.
 func (s *nodeScanner) kind() NodeKind {
 	switch s.mode {
-	case modeVerify:
-		return KindVerify
 	case modeArtifact:
 		return KindArtifact
 	case modeRepair:

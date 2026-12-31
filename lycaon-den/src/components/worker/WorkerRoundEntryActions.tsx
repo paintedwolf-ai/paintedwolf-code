@@ -18,7 +18,7 @@ import { openFilesSurface } from "../../platform/navigation/open-files-surface.t
 import { openSourceLocation } from "../../platform/navigation/open-source.ts";
 import { setProjectFilesRevealRequest } from "../../files/tree/project-files-reveal.ts";
 import { WorkerSummarySection } from "./WorkerSummarySection.tsx";
-import { TASK_SCOPE_MODE, WORKER_RESULT_DISPOSITION } from "../../api/vocab.generated.ts";
+import { TASK_SCOPE_MODE, WORKER_RESULT_DISPOSITION, WORKER_WORKSPACE_KIND } from "../../api/vocab.generated.ts";
 
 type ChangedPathEntry = {
   rawPath: string;
@@ -80,8 +80,18 @@ export function WorkerRoundEntryActions(props: Props) {
 
   const projectId = () => props.worker.project_id?.trim() || "";
 
-  // Write-scope workers get a private workspace; the rest read project files.
-  const hasPrivateWorkspace = () => props.worker.scope?.mode === TASK_SCOPE_MODE.WRITE;
+  const workspaceKind = () => props.worker.workspace_kind;
+
+  // The host reports where a job works; only project-reading jobs show
+  // "Uses project files" and reveal the primary root.
+  const usesProjectFiles = () => workspaceKind() === WORKER_WORKSPACE_KIND.PROJECT;
+
+  // Only write workers with their own folder have a Files entry to reveal;
+  // isolated read-only jobs, reviewers, and unreadable jobs omit both the line
+  // and the button.
+  const hasFilesWorkspace = () =>
+    workspaceKind() === WORKER_WORKSPACE_KIND.OWN_FOLDER &&
+    props.worker.scope?.mode === TASK_SCOPE_MODE.WRITE;
 
   const primaryRoot = () =>
     props.rootRefs?.find((root) => root.is_primary) ?? props.rootRefs?.[0];
@@ -91,15 +101,17 @@ export function WorkerRoundEntryActions(props: Props) {
   const showInFiles = () => {
     const pid = projectId();
     if (!pid) return;
-    if (hasPrivateWorkspace()) {
+    if (hasFilesWorkspace()) {
       setProjectFilesRevealRequest({
         projectId: pid,
         worker: { recordId: props.worker.worker_record_id, jobId: props.worker.id },
       });
-    } else {
+    } else if (usesProjectFiles()) {
       const root = primaryRoot();
       if (!root) return;
       setProjectFilesRevealRequest({ projectId: pid, rootId: root.id, path: ".", isDir: true });
+    } else {
+      return;
     }
     openFilesSurface({ kind: "stage", projectId: pid });
   };
@@ -108,7 +120,7 @@ export function WorkerRoundEntryActions(props: Props) {
   const canShowInFiles = () =>
     isDrawerJob() &&
     Boolean(projectId()) &&
-    (hasPrivateWorkspace() || (!reviewedHandle() && primaryRoot()));
+    (hasFilesWorkspace() || (usesProjectFiles() && Boolean(primaryRoot())));
 
   const isPromoted = () =>
     props.round.result_disposition === WORKER_RESULT_DISPOSITION.LANDED ||
@@ -129,7 +141,7 @@ export function WorkerRoundEntryActions(props: Props) {
         data-testid="worker-round-actions"
       >
         <Show when={canShowInFiles()}>
-          <Show when={!hasPrivateWorkspace()}>
+          <Show when={usesProjectFiles()}>
             <span class="den-worker-detail-scope" data-testid="worker-detail-uses-project-files">
               Uses project files
             </span>

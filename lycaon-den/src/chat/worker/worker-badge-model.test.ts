@@ -49,7 +49,6 @@ describe("worker-badge-model", () => {
         sessionId: "grandchild-1",
         kind: "tool_approval",
         status: "pending",
-        issuedAt: "2026-12-01T00:01:00Z",
         tool_approval: toolApprovalFixture({ command: "git status" }),
       },
     ];

@@ -50,7 +50,7 @@ func reservedHandoff(t *testing.T) handoffReservation {
 	taskA := wire.WorkerTask{
 		ID: "job-a", ParentSessionID: parent.ID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: dir,
 		AgentType: "implementer", Prompt: "Timer leg", Brief: "Timer leg", Status: wire.WorkerStatusRunning,
-		WorkspaceRoot: overlayA, Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"shellsim/**"}},
+		WorkerFolders: wire.WorkerFolders{WorkspaceRoot: overlayA}, Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"shellsim/**"}},
 		CreatedAt: spawnAt, LegID: "timer-leg",
 	}
 	taskB := wire.WorkerTask{
@@ -104,7 +104,8 @@ func TestHandoffReserveVisibleOnPackBoardAndPeerLegWiring(t *testing.T) {
 		t.Fatalf("pack_board missing reservation: %q", out)
 	}
 
-	peer := h.Sessions.Manager.Workers.Workspaces.PeerReservations(ctx, childB.ID)
+	peer, err := h.Sessions.Manager.Workers.Workspaces.PeerReservations(workercontext.WithJob(ctx, f.jobB), childB.ID)
+	testutil.FailErr(t, "peer reservations", err)
 	if len(peer) != 1 || peer[0].Path != reservedPath {
 		t.Fatalf("peer reservations = %+v", peer)
 	}
@@ -201,7 +202,7 @@ func TestPeerWorkerRequestCarriesReservationAndCatchesMissingDeliveryFault(t *te
 	taskA := wire.WorkerTask{
 		ID: "job-peer-a", ParentSessionID: parent.ID, ProjectID: parent.ProjectID, WorkspacePath: dir,
 		AgentType: "implementer", Prompt: "Timer leg", Brief: "Timer leg", Status: wire.WorkerStatusRunning,
-		WorkspaceRoot: overlayA, Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"shellsim/**"}},
+		WorkerFolders: wire.WorkerFolders{WorkspaceRoot: overlayA}, Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"shellsim/**"}},
 		CreatedAt: spawnAt, LegID: "timer-leg",
 	}
 	taskB := wire.WorkerTask{

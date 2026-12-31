@@ -20,16 +20,23 @@ type WakeDefect struct {
 	Attempt  WakeStep `json:"attempt"`
 	Problem  string   `json:"problem"`
 }
+type PhaseEntryTarget struct {
+	RunID   string `json:"run_id"`
+	PhaseID string `json:"phase_id"`
+	EntryID int64  `json:"entry_id"`
+}
+
 type WakeRecord struct {
-	ContinuationID string         `json:"continuation_id,omitempty"`
-	Steps          []WakeStep     `json:"steps"`
-	Sequence       uint64         `json:"sequence"`
-	SessionID      string         `json:"session_id"`
-	Anchor         string         `json:"anchor"`
-	State          api.WakeState  `json:"state"`
-	Reason         api.WakeReason `json:"reason,omitempty"`
-	TurnID         string         `json:"turn_id,omitempty"`
-	LeaseID        string         `json:"lease_id,omitempty"`
+	ContinuationID   string            `json:"continuation_id,omitempty"`
+	Steps            []WakeStep        `json:"steps"`
+	Sequence         uint64            `json:"sequence"`
+	SessionID        string            `json:"session_id"`
+	Anchor           string            `json:"anchor"`
+	State            api.WakeState     `json:"state"`
+	Reason           api.WakeReason    `json:"reason,omitempty"`
+	TurnID           string            `json:"turn_id,omitempty"`
+	LeaseID          string            `json:"lease_id,omitempty"`
+	PhaseEntryPrompt *PhaseEntryTarget `json:"phase_entry_prompt,omitempty"`
 }
 
 type Ticket struct {
@@ -69,6 +76,16 @@ func (t *Ticket) Await(ctx context.Context) (WakeRecord, error) {
 		return WakeRecord{}, ErrUnavailable
 	}
 	return t.history.Await(ctx, t.key)
+}
+
+func (t *Ticket) SetPhaseEntryPrompt(runID, phaseID string, entryID int64) {
+	if t == nil || runID == "" || phaseID == "" {
+		return
+	}
+	t.history.Change(t.key, func(r WakeRecord) (WakeRecord, bool) {
+		r.PhaseEntryPrompt = &PhaseEntryTarget{RunID: runID, PhaseID: phaseID, EntryID: entryID}
+		return r, false
+	})
 }
 
 func (t *Ticket) Record(state api.WakeState, reason api.WakeReason, turnID, leaseID string) {

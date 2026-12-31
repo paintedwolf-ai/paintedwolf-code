@@ -1,0 +1,140 @@
+package bgprocess
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/testutil"
+)
+
+// Whatever the stages observed, a read names each destination and refusal once
+// with every count kept, shows no protected value, and leaves the job's own
+// record as it was.
+func TestConfinementReadsAreScreenedDistinctAndComplete(t *testing.T) {
+	r := NewRegistry(DefaultConfig(), Hooks{})
+	r.Output.SetCaptureProjector(projectionProjector())
+	history := ProgramHistory{Boundary: confine.Boundary{Applied: true}, Report: confine.Report{Confined: true}, Settled: confine.SandboxRefusals{Witness: confine.WitnessKernel}}
+	attempts, refused := 0, 0
+	for _, host := range []string{"a.example", projectionSecret + ".example"} {
+		for _, path := range []string{"/", "/" + projectionSecret} {
+			for _, allowed := range []bool{true, false} {
+				for repeat := range 2 {
+					attempts += repeat + 1
+					history.Network = append(history.Network, confine.EgressHost{Host: host, Port: 443, RequestPath: path, Allowed: allowed, Attempts: repeat + 1})
+				}
+			}
+		}
+	}
+	for _, target := range []string{"/x/1", "/x/" + projectionSecret} {
+		for _, process := range []string{"sh", projectionSecret} {
+			refused += 3
+			history.Settled.Refusals = append(history.Settled.Refusals,
+				confine.SandboxRefusal{Operation: "file-write-create", Target: target, Process: process, Count: 1},
+				confine.SandboxRefusal{Operation: "file-write-create", Target: target, Process: process, Count: 2})
+		}
+	}
+	handle, _ := runningProgram(t, r, history)
+	before, err := r.Output.ReadRawOutput("session", handle, 0)
+	testutil.FailErr(t, "read job", err)
+	own := before.Confinement.Refusals().Refusals
+	ownBefore := append([]confine.SandboxRefusal(nil), own...)
+
+	tasks, err := r.Output.Confinements(t.Context(), "session")
+	testutil.FailErr(t, "read confinement", err)
+	if len(tasks) != 1 || tasks[0].TaskID != handle {
+		t.Fatalf("tasks = %+v", tasks)
+	}
+	seenHosts, seenRefusals := map[string]bool{}, map[string]bool{}
+	for _, host := range tasks[0].Network {
+		key := strings.Join([]string{host.Host, host.RequestPath, map[bool]string{true: "allowed"}[host.Allowed]}, " ")
+		if seenHosts[key] || strings.Contains(key, projectionSecret) {
+			t.Fatalf("destination %q is repeated or unscreened", key)
+		}
+		seenHosts[key] = true
+		attempts -= host.Attempts
+	}
+	for _, refusal := range tasks[0].Report.SandboxRefusals {
+		key := refusal.Target + " " + refusal.Process
+		if seenRefusals[key] || strings.Contains(key, projectionSecret) {
+			t.Fatalf("refusal %q is repeated or unscreened", key)
+		}
+		seenRefusals[key] = true
+		refused -= refusal.Count
+	}
+	if attempts != 0 || refused != 0 {
+		t.Fatalf("%d attempts and %d refusals are not in the read", attempts, refused)
+	}
+	if tasks[0].Report.BoundaryRefusal == "" {
+		t.Fatal("a refused destination names no boundary refusal")
+	}
+	after, err := r.Output.ReadRawOutput("session", handle, 0)
+	testutil.FailErr(t, "read job again", err)
+	if got := after.Confinement.Refusals().Refusals; !reflect.DeepEqual(got, ownBefore) {
+		t.Fatalf("the read changed the job's refusals to %+v", got)
+	}
+}
+
+// A read counts every connection of a job, whether its stage has settled, is
+// still running or ran before the job existed.
+func TestConfinementReadsCountConnectionsOfEveryStage(t *testing.T) {
+	r := NewRegistry(DefaultConfig(), Hooks{})
+	r.Output.SetCaptureProjector(projectionProjector())
+	stage := func(name string) *recordingLease {
+		return &recordingLease{hosts: []confine.EgressHost{{Host: name, Port: 443, Allowed: true, Attempts: 1}}, omitted: 2}
+	}
+	var history ProgramHistory
+	before := stage("before.example")
+	history.Settle(appliedStage(before), confine.SandboxRefusals{}, before.hosts)
+	handle, _ := runningProgram(t, r, history)
+	running := stage("running.example")
+	settle := r.AttachProgramStage(t.Context(), "session", handle, appliedStage(running))
+	read := func() TaskConfinement {
+		tasks, err := r.Output.Confinements(t.Context(), "session")
+		testutil.FailErr(t, "read confinement", err)
+		return tasks[0]
+	}
+	live := read()
+	settle(confine.SandboxRefusals{}, running.hosts)
+	if len(live.Network) != 2 || live.NetworkOmitted != 4 {
+		t.Fatalf("network = %+v and %d omitted, want two destinations and four connections", live.Network, live.NetworkOmitted)
+	}
+	if settled := read(); !reflect.DeepEqual(settled, live) {
+		t.Fatalf("settling the stage changed the read from %+v to %+v", live, settled)
+	}
+}
+
+// A destination that several stages reached shows the reply to the latest
+// attempt, in whichever order the stages end.
+func TestADestinationShowsTheReplyToItsLatestAttempt(t *testing.T) {
+	for _, latestEndsFirst := range []bool{false, true} {
+		r := NewRegistry(DefaultConfig(), Hooks{})
+		r.Output.SetCaptureProjector(projectionProjector())
+		handle, _ := runningProgram(t, r, ProgramHistory{})
+		var ends []func()
+		for _, host := range []confine.EgressHost{
+			{Host: "a.example", Port: 80, Allowed: true, Attempts: 2, Reply: 2, ResponseStatus: 500, Outcome: "response_received"},
+			{Host: "a.example", Port: 80, Allowed: true, Attempts: 1, Reply: 3, Outcome: "connect_failed", DialError: "timeout"},
+			{Host: "a.example", Port: 80, Allowed: true, Attempts: 1},
+		} {
+			lease := &recordingLease{hosts: []confine.EgressHost{host}}
+			settle := r.AttachProgramStage(t.Context(), "session", handle, appliedStage(lease))
+			ends = append(ends, func() { settle(confine.SandboxRefusals{}, lease.hosts) })
+		}
+		if latestEndsFirst {
+			ends[0], ends[1] = ends[1], ends[0]
+		}
+		for ended := range len(ends) + 1 {
+			tasks, err := r.Output.Confinements(t.Context(), "session")
+			testutil.FailErr(t, "read confinement", err)
+			got := tasks[0].Network
+			if len(got) != 1 || got[0].Attempts != 4 || got[0].ResponseStatus != 0 || got[0].Outcome != "connect_failed" || got[0].DialError != "timeout" {
+				t.Fatalf("latest ends first %t, %d stages ended: network = %+v", latestEndsFirst, ended, got)
+			}
+			if ended < len(ends) {
+				ends[ended]()
+			}
+		}
+	}
+}

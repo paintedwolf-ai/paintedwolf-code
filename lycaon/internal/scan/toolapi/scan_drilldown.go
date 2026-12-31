@@ -44,15 +44,41 @@ func rejectSuppliedProjectDir(args map[string]any, sessionProjectDir string) err
 	}
 }
 
-func runScanList(ctx context.Context, args map[string]any, tctx tools.ToolContext, coord scanbase.ScanCoordinator) (string, error) {
+func (v ResultViews) runScanList(ctx context.Context, args map[string]any, tctx tools.ToolContext, coord scanbase.ScanCoordinator) (string, error) {
 	projectDir := strings.TrimSpace(tctx.ActiveRootPath())
 	if err := rejectSuppliedProjectDir(args, projectDir); err != nil {
+		return "", err
+	}
+	scope, err := v.resolveCallerScope(ctx, tctx)
+	if err != nil {
 		return "", err
 	}
 	limit := drilldownIntArg(args, "limit", 20)
 	scans, err := coord.List(ctx, []string{projectDir}, limit)
 	if err != nil {
 		return "", err
+	}
+	if scope.Enforced {
+		visible := make([]api.CodeScan, 0, len(scans))
+		for _, sc := range scans {
+			folder, allowed, err := scope.AuthorizeScan(ctx, v.FullPasses, &sc)
+			if err != nil {
+				return "", err
+			}
+			if !allowed {
+				continue
+			}
+			fullRec, err := coord.Get(ctx, sc.ID)
+			if err != nil {
+				return "", err
+			}
+			if fullRec != nil {
+				sc = *fullRec
+			}
+			narrowed, _, _ := scope.NarrowScan(sc, folder)
+			visible = append(visible, narrowed)
+		}
+		scans = visible
 	}
 	return marshalDrilldownJSON(NewListScansResponse(ctx, scans))
 }
@@ -61,8 +87,14 @@ func (v ResultViews) runScanSummary(ctx context.Context, args map[string]any, tc
 	if err := rejectSuppliedProjectDir(args, tctx.ActiveRootPath()); err != nil {
 		return "", err
 	}
+	scope, err := v.resolveCallerScope(ctx, tctx)
+	if err != nil {
+		return "", err
+	}
 	scanIDs := drilldownStringSliceArg(args, "scan_ids")
-	tctx.SetDisplaySubject(scanDisplaySubject(ctx, tctx, coord, scanIDs))
+	if !scope.Enforced {
+		tctx.SetDisplaySubject(scanDisplaySubject(ctx, tctx, coord, scanIDs))
+	}
 	passID := strings.TrimSpace(drilldownStringArg(args, "pass_id"))
 	view, err := scanbase.ParseScanView(drilldownStringArg(args, "view"))
 	if err != nil {
@@ -72,22 +104,40 @@ func (v ResultViews) runScanSummary(ctx context.Context, args map[string]any, tc
 	case passID != "" && len(scanIDs) > 0:
 		return "", fmt.Errorf("give scan_ids or pass_id, not both")
 	case passID != "":
-		v.captureFullPassSubject(ctx, tctx, passID)
-		return v.SummarizeFullPass(ctx, passID, view, rejectFmt)
+		if !scope.Enforced {
+			v.captureFullPassSubject(ctx, tctx, passID)
+		}
+		return v.SummarizeFullPass(ctx, passID, view, rejectFmt, scope)
 	case len(scanIDs) == 0:
 		return "", fmt.Errorf("scan_ids or pass_id is required")
 	}
 	if len(scanIDs) > 1 {
-		return v.scanPackReceipt(ctx, scanIDs, ReceiptOptions{full: view == "full"})
+		out, err := v.scanPackReceipt(ctx, scanIDs, ReceiptOptions{full: view == "full", scope: scope})
+		return out, scanbase.MapDrilldownReject(err, rejectFmt)
 	}
 	scanID := scanIDs[0]
 	read := coord.Summary
-	if view == "full" {
+	if view == "full" || scope.Enforced {
 		read = coord.Get
 	}
 	rec, err := read(ctx, scanID)
 	if err != nil {
 		return "", err
+	}
+	if scope.Enforced {
+		folder, allowed, err := scope.AuthorizeScan(ctx, v.FullPasses, rec)
+		if err != nil {
+			return "", err
+		}
+		if !allowed {
+			return "", scanbase.FormatDrilldownReject(&scanbase.DrilldownReject{
+				Code: policycode.ScanNotFound,
+				Data: map[string]any{"scan_id": scanID},
+			}, rejectFmt)
+		}
+		narrowed, _, _ := scope.NarrowScan(*rec, folder)
+		rec = &narrowed
+		tctx.SetDisplaySubject(scanDisplaySubject(ctx, tctx, coord, scanIDs))
 	}
 	if rec == nil {
 		return "", scanbase.FormatDrilldownReject(&scanbase.DrilldownReject{
@@ -118,29 +168,40 @@ func stateFindings(tctx tools.ToolContext, scan api.CodeScan) {
 }
 
 // SummarizeFullPass reads a full pass by id, including members that have not started.
-func (v ResultViews) SummarizeFullPass(ctx context.Context, passID, view string, rejectFmt *guidance.StaticRejectFormatter) (string, error) {
+func (v ResultViews) SummarizeFullPass(ctx context.Context, passID, view string, rejectFmt *guidance.StaticRejectFormatter, scopes ...CallerScope) (string, error) {
 	if v.FullPasses == nil {
 		return "", fmt.Errorf("scan coordinator not configured")
 	}
-	pass, err := v.FullPasses.FullPass(ctx, passID)
+	snap, err := v.FullPasses.FullPassForReceipt(ctx, passID)
 	if err != nil {
 		return "", err
 	}
-	if pass == nil {
+	if snap == nil {
 		return "", scanbase.FormatDrilldownReject(&scanbase.DrilldownReject{
 			Code: policycode.ScanPassNotFound,
 			Data: map[string]any{"pass_id": passID},
 		}, rejectFmt)
 	}
-	return v.FullPassReceipt(ctx, *pass, ReceiptOptions{full: view == "full"})
+	var scope CallerScope
+	if len(scopes) > 0 {
+		scope = scopes[0]
+	}
+	out, err := v.FullPassReceipt(ctx, snap.Pass, ReceiptOptions{full: view == "full", scope: scope, scanPaths: snap.ScanPaths})
+	return out, scanbase.MapDrilldownReject(err, rejectFmt)
 }
 
 func (v ResultViews) runScanQuery(ctx context.Context, args map[string]any, tctx tools.ToolContext, coord scanbase.ScanCoordinator, rejectFmt *guidance.StaticRejectFormatter) (string, error) {
 	if err := rejectSuppliedProjectDir(args, tctx.ActiveRootPath()); err != nil {
 		return "", err
 	}
+	scope, err := v.resolveCallerScope(ctx, tctx)
+	if err != nil {
+		return "", err
+	}
 	scanIDs := drilldownStringSliceArg(args, "scan_ids")
-	tctx.SetDisplaySubject(scanDisplaySubject(ctx, tctx, coord, scanIDs))
+	if !scope.Enforced {
+		tctx.SetDisplaySubject(scanDisplaySubject(ctx, tctx, coord, scanIDs))
+	}
 	if len(scanIDs) == 0 {
 		return "", fmt.Errorf("scan_ids is required")
 	}
@@ -151,7 +212,7 @@ func (v ResultViews) runScanQuery(ctx context.Context, args map[string]any, tctx
 		return "", &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"tool": "scan_query", "field": "inventory_revision", "reason": "requires_inventory_view"}}
 	}
 	if drilldownStringArg(args, "view") == "coverage" {
-		out, err := queryCoverage(ctx, coord, scanIDs, args)
+		out, err := queryCoverage(ctx, coord, v.FullPasses, scope, scanIDs, args)
 		return out, scanbase.MapDrilldownReject(err, rejectFmt)
 	}
 	for _, field := range []string{"warning_kind", "construct"} {
@@ -180,31 +241,84 @@ func (v ResultViews) runScanQuery(ctx context.Context, args map[string]any, tctx
 		*target = &at
 	}
 	if view := drilldownStringArg(args, "view"); view == "groups" {
-		out, err := queryFindingGroups(ctx, coord, scanIDs, req, drilldownStringArg(args, "inventory_revision"))
+		out, err := queryFindingGroups(ctx, coord, v.FullPasses, scope, scanIDs, req, drilldownStringArg(args, "inventory_revision"))
 		return out, scanbase.MapDrilldownReject(err, rejectFmt)
 	} else if view != "" && view != "findings" {
 		return "", fmt.Errorf("view must be findings, groups, or coverage")
 	}
-	var resp *api.ScanQueryResponse
-	var err error
 	if len(scanIDs) > 1 {
-		resp, err = v.queryScanPack(ctx, scanIDs, req)
-	} else {
-		resp, err = coord.Query(ctx, req)
+		packResp, err := v.queryScanPack(ctx, scope, scanIDs, req)
+		if err != nil {
+			return "", scanbase.MapDrilldownReject(err, rejectFmt)
+		}
+		return marshalDrilldownJSON(packResp)
 	}
+	if scope.Enforced {
+		rec, err := coord.Get(ctx, scanID)
+		if err != nil {
+			return "", err
+		}
+		folder, allowed, err := scope.AuthorizeScan(ctx, v.FullPasses, rec)
+		if err != nil {
+			return "", err
+		}
+		if !allowed {
+			return "", scanbase.FormatDrilldownReject(&scanbase.DrilldownReject{
+				Code: policycode.ScanNotFound,
+				Data: map[string]any{"scan_id": scanID},
+			}, rejectFmt)
+		}
+		if rec.Status != api.CodeScanStatusComplete {
+			return "", scanbase.FormatDrilldownReject(&scanbase.DrilldownReject{
+				Code: policycode.ScanNotComplete,
+				Data: map[string]any{"scan_id": scanID, "status": string(rec.Status)},
+			}, rejectFmt)
+		}
+		narrowed, _, _ := scope.NarrowScan(*rec, folder)
+		tctx.SetDisplaySubject(scanDisplaySubject(ctx, tctx, coord, scanIDs))
+		resp, err := queryScopedScan(narrowed, req)
+		if err != nil {
+			return "", scanbase.MapDrilldownReject(err, rejectFmt)
+		}
+		return marshalDrilldownJSON(resp)
+	}
+	resp, err := coord.Query(ctx, req)
 	if err != nil {
 		return "", scanbase.MapDrilldownReject(err, rejectFmt)
 	}
 	return marshalDrilldownJSON(resp)
 }
 
-func queryFindingGroups(ctx context.Context, coord scanbase.ScanCoordinator, ids []string, req scanbase.QueryRequest, expected string) (string, error) {
+// ScanGroupsQueryResult is the typed result of scan_query's groups view.
+type ScanGroupsQueryResult struct {
+	PageContract      tooloutput.PageContract     `json:"page_contract"`
+	InventoryRevision string                      `json:"inventory_revision"`
+	ScanIDs           []string                    `json:"scan_ids"`
+	Groups            []scanfindings.FindingGroup `json:"groups"`
+	TotalMatch        int                         `json:"total_match"`
+	Offset            int                         `json:"offset"`
+	NextOffset        *int                        `json:"next_offset,omitempty"`
+	Truncated         bool                        `json:"truncated"`
+}
+
+func queryFindingGroups(ctx context.Context, coord scanbase.ScanCoordinator, passes *scanbase.FullPassStore, scope CallerScope, ids []string, req scanbase.QueryRequest, expected string) (string, error) {
 	var findings []api.SecurityFinding
 	var scans []api.CodeScan
 	for _, id := range ids {
 		rec, err := coord.Get(ctx, id)
 		if err != nil {
 			return "", err
+		}
+		if scope.Enforced {
+			folder, allowed, err := scope.AuthorizeScan(ctx, passes, rec)
+			if err != nil {
+				return "", err
+			}
+			if !allowed {
+				return "", &scanbase.DrilldownReject{Code: policycode.ScanNotFound, Data: map[string]any{"scan_id": id}}
+			}
+			narrowed, _, _ := scope.NarrowScan(*rec, folder)
+			rec = &narrowed
 		}
 		if rec == nil {
 			return "", &scanbase.DrilldownReject{Code: policycode.ScanNotFound, Data: map[string]any{"scan_id": id}}
@@ -234,29 +348,84 @@ func queryFindingGroups(ctx context.Context, coord scanbase.ScanCoordinator, ids
 	if end < len(groups) {
 		next = &end
 	}
-	return marshalDrilldownJSON(struct {
-		PageContract      tooloutput.PageContract     `json:"page_contract"`
-		InventoryRevision string                      `json:"inventory_revision"`
-		ScanIDs           []string                    `json:"scan_ids"`
-		Groups            []scanfindings.FindingGroup `json:"groups"`
-		TotalMatch        int                         `json:"total_match"`
-		Offset            int                         `json:"offset"`
-		NextOffset        *int                        `json:"next_offset,omitempty"`
-		Truncated         bool                        `json:"truncated"`
-	}{tooloutput.PageContract{Collection: "groups", Revision: revision}, revision, ids, groups[offset:end], len(groups), offset, next, next != nil})
+	return marshalDrilldownJSON(ScanGroupsQueryResult{
+		PageContract:      tooloutput.PageContract{Collection: "groups", Revision: revision},
+		InventoryRevision: revision,
+		ScanIDs:           ids,
+		Groups:            groups[offset:end],
+		TotalMatch:        len(groups),
+		Offset:            offset,
+		NextOffset:        next,
+		Truncated:         next != nil,
+	})
 }
 
-func (v ResultViews) queryScanPack(ctx context.Context, scanIDs []string, req scanbase.QueryRequest) (*api.ScanQueryResponse, error) {
+// ScanPackQueryResponse mirrors api.ScanQueryResponse with root_id on each finding.
+type ScanPackQueryResponse struct {
+	ScanID        string                `json:"scan_id"`
+	Findings      []ScanPackFinding     `json:"findings,omitempty"`
+	Guidance      []ScanPackGuidance    `json:"guidance"`
+	TotalMatch    int                   `json:"total_match"`
+	Truncated     bool                  `json:"truncated,omitempty"`
+	NextCursor    string                `json:"next_cursor,omitempty"`
+	FixedFindings []api.SecurityFinding `json:"fixed_findings,omitempty"`
+}
+
+func (v ResultViews) queryScanPack(ctx context.Context, scope CallerScope, scanIDs []string, req scanbase.QueryRequest) (*ScanPackQueryResponse, error) {
 	records, err := loadScanPackRecords(ctx, v.Reads, scanIDs)
 	if err != nil {
 		return nil, err
 	}
-	findings, guidance, err := aggregateScanPack(ctx, v.Reads, records)
+	if scope.Enforced {
+		for i, rec := range records {
+			folder, allowed, err := scope.AuthorizeScan(ctx, v.FullPasses, rec)
+			if err != nil {
+				return nil, err
+			}
+			if !allowed {
+				return nil, &scanbase.DrilldownReject{Code: policycode.ScanNotFound, Data: map[string]any{"scan_id": rec.ID}}
+			}
+			narrowed, _, _ := scope.NarrowScan(*rec, folder)
+			records[i] = &narrowed
+		}
+	}
+	rootIDs, err := resolvePackRootIDs(ctx, v.FullPasses, records)
 	if err != nil {
 		return nil, err
 	}
-	req.ScanID = scanPackIdentity(scanIDs)
-	return scanbase.QuerySecurityFindings(req.ScanID, findings, guidance, req)
+	folders, err := aggregateScanPackByRoot(ctx, v.Reads, records, rootIDs)
+	if err != nil {
+		return nil, err
+	}
+	packID := scanPackIdentity(scanIDs)
+	req.ScanID = packID
+
+	var allTagged []ScanPackFinding
+	for _, folder := range folders {
+		for _, f := range scanbase.FilterAndDedupeFindings(folder.Findings, req) {
+			allTagged = append(allTagged, ScanPackFinding{SecurityFinding: f, RootID: folder.RootID})
+		}
+	}
+	start, end, truncated, nextCursor, err := scanbase.ResolveQueryPage(req, len(allTagged))
+	if err != nil {
+		return nil, err
+	}
+	if len(allTagged) == 0 {
+		return &ScanPackQueryResponse{
+			ScanID:     packID,
+			Guidance:   []ScanPackGuidance{},
+			TotalMatch: 0,
+		}, nil
+	}
+	page := allTagged[start:end]
+	return &ScanPackQueryResponse{
+		ScanID:     packID,
+		Findings:   page,
+		Guidance:   guidanceForTaggedFindings(folders, page),
+		TotalMatch: len(allTagged),
+		Truncated:  truncated,
+		NextCursor: nextCursor,
+	}, nil
 }
 
 func marshalDrilldownJSON(v any) (string, error) {

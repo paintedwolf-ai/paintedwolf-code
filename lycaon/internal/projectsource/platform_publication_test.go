@@ -36,7 +36,8 @@ func TestPlatformPublicationPreservesHeldTargetAndAuthoritativeJournal(t *testin
 	}
 	// A caller failure after publication cannot erase the domain's actual effect.
 	completionErr := errors.New("fixture completion failure")
-	err = journal.Finish(t.Context(), completionErr)
+	testutil.FailErr(t, "publish later user edit", os.WriteFile(path, []byte("later"), 0o600))
+	err = journal.Finish(t.Context(), &result.Publication, completionErr)
 	var applied *sourceeffect.AppliedError
 	if !errors.As(err, &applied) || applied.OperationID != journal.ID() {
 		t.Fatalf("publication completion = %v", err)
@@ -51,5 +52,36 @@ func TestPlatformPublicationPreservesHeldTargetAndAuthoritativeJournal(t *testin
 		`SELECT count(*) FROM source_operations WHERE operation_key=?`, journal.ID()).Scan(&operations))
 	if operations != 1 {
 		t.Fatalf("source operations = %d", operations)
+	}
+}
+
+func TestFailedPublicationCannotClaimMatchingBytes(t *testing.T) {
+	service, journal, path := preparedAgentWrite(t)
+	blocked := errors.New("publication stopped")
+	result, err := fseffect.Replace(fseffect.ReplaceRequest{
+		Location: fseffect.PathLocation(path), Source: strings.NewReader("after"), Mode: 0o600,
+		BeforeCommit: func(fseffect.Target, fseffect.Result) error {
+			testutil.FailErr(t, "publish competing bytes", os.WriteFile(path, []byte("after"), 0o600))
+			return blocked
+		},
+	})
+	if result.Publication.Committed() || !errors.Is(err, blocked) {
+		t.Fatalf("unexpected publication result=%+v err=%v", result, err)
+	}
+	err = journal.Finish(t.Context(), &result.Publication, err)
+	var applied *sourceeffect.AppliedError
+	if !errors.Is(err, blocked) || errors.As(err, &applied) {
+		t.Fatalf("failed publication completion = %v", err)
+	}
+	row, found, err := service.Journal.load(t.Context(), journal.ID())
+	testutil.FailErr(t, "read failed publication", err)
+	if !found || row.Status != SourceMutationFailed {
+		t.Fatalf("publication found=%v row=%+v", found, row)
+	}
+	var operations int
+	testutil.FailErr(t, "count attributed changes", service.Journal.db.QueryRowContext(t.Context(),
+		"SELECT count(*) FROM source_operations WHERE operation_key=?", journal.ID()).Scan(&operations))
+	if operations != 0 {
+		t.Fatalf("attributed %d changes to an uncommitted publication", operations)
 	}
 }

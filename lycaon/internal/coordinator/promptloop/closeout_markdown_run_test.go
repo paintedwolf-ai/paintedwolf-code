@@ -171,12 +171,12 @@ func citedHistory() []api.Message {
 }
 
 func TestMarkdownRunCommitsDeliverableReport(t *testing.T) {
-	r := newMarkdownRun(t, &modelcall.Completion{Content: "The cause is here [read#1:2].\n[verify: targeted - Ran it]"})
+	r := newMarkdownRun(t, &modelcall.Completion{Content: "The cause is here [read#1:2]."})
 	_, message := r.run(t, citedHistory())
 	if message.Content != "The cause is here [a.go:2](a.go#L2)." {
 		t.Fatalf("display = %q", message.Content)
 	}
-	if message.Grounding == nil || !message.Grounding.Traced || message.Grounding.Verification == nil {
+	if message.Grounding == nil || !message.Grounding.Traced {
 		t.Fatalf("grounding = %+v", message.Grounding)
 	}
 	if !reportTopology(t, message) {
@@ -198,8 +198,8 @@ func TestMarkdownRunPublishesEvidenceOptionalReplyWithoutReporting(t *testing.T)
 
 // Citation offsets refer to the screened model output, before presentation.
 func TestModelOutputsKeepScreenedModelTextAndMessagesHoldPresentation(t *testing.T) {
-	const raw = "The key s3cret lives here [read#1:2].\n[verify: inspection - Read it]\n\n```\n[read#1:3]\n```"
-	const screened = "The key [REDACTED VALUE] lives here [read#1:2].\n[verify: inspection - Read it]\n\n```\n[read#1:3]\n```"
+	const raw = "The key s3cret lives here [read#1:2].\n\n```\n[read#1:3]\n```"
+	const screened = "The key [REDACTED VALUE] lives here [read#1:2].\n\n```\n[read#1:3]\n```"
 	r := newMarkdownRun(t, &modelcall.Completion{Content: raw})
 	_, message := r.run(t, citedHistory())
 	if len(r.outputs) != 1 || r.outputs[0] != screened {

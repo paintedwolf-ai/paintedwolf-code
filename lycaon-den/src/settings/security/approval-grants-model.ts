@@ -84,19 +84,24 @@ export function savedApprovalRowView(grant: ApprovalGrant): SavedApprovalRowView
   if (grant.category === APPROVAL_GRANT_CATEGORY.PATH) {
     const pathTarget = targets.find((t) => t.kind === APPROVAL_TARGET_KIND.PATH) ?? primary;
     const path = detailString(pathTarget?.details, "path") ?? grant.subject.title;
-    const tree =
-      detailBoolean(pathTarget?.details, "tree") ??
-      Boolean(grant.subject.summary?.startsWith("everything in"));
+    const resolvedPath = detailString(pathTarget?.details, "resolved_path");
+    const tree = detailBoolean(pathTarget?.details, "tree");
     const access =
       detailString(pathTarget?.details, "access") === "read"
         ? SAVED_APPROVALS_COPY.pathReadAccess
         : SAVED_APPROVALS_COPY.pathWriteAccess;
-    const reach = pathScopeLabel(path, tree);
+    const parts: string[] = [access];
+    if (tree !== undefined) {
+      parts.push(pathScopeLabel(path, tree));
+    }
+    if (resolvedPath && resolvedPath !== path) {
+      parts.push(`${SAVED_APPROVALS_COPY.pathAuthorizedScope} ${resolvedPath}`);
+    }
     return {
       subject: path,
       secondary,
       chips: [],
-      allows: withDeviceScope(`${access} · ${reach}`),
+      allows: withDeviceScope(parts.join(" · ")),
       scope,
       recipients: [],
       isActionSet: false,

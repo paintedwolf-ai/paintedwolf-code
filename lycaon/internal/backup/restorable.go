@@ -2,34 +2,53 @@ package backup
 
 import (
 	"encoding/hex"
+	"io/fs"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/localdata"
 )
 
+// storableArchivePath reports whether rel can be stored in an archive manifest
+// and restored safely as a relative path on this platform.
+//
+// It requires valid UTF-8 (because the manifest is JSON), a clean slash-separated
+// relative path without "." or ".." segments (fs.ValidPath, which treats '\' as
+// an ordinary filename character on Unix), and a safe platform-local path
+// (filepath.Localize, which rejects '\' and reserved names on Windows).
+func storableArchivePath(rel string) (string, bool) {
+	if rel == "" || rel == "." || !utf8.ValidString(rel) || !fs.ValidPath(rel) {
+		return "", false
+	}
+	local, err := filepath.Localize(rel)
+	if err != nil {
+		return "", false
+	}
+	return local, true
+}
+
 // RestorableRelPath accepts only paths emitted by archive creation: the flat
 // durable files and descendants of durable directories.
 func RestorableRelPath(rel string) bool {
-	cleaned := filepath.ToSlash(filepath.Clean(rel))
-	if cleaned == "" || cleaned == "." || cleaned != rel || strings.Contains(rel, "\\") {
+	if _, ok := storableArchivePath(rel); !ok {
 		return false
 	}
 	if strings.HasPrefix(rel, enginepaths.WorkerRecoveryDirName+"/") {
 		return durableWorkerRecoveryPath(rel, false)
 	}
 	if strings.HasPrefix(rel, enginepaths.WorkerBranchesDirName+"/") {
-		return durableWorkerAdapterPath(rel, false) || workerMetadataPath(rel, false) || materializedBaseJobID(rel) != ""
+		return durableWorkerAdapterPath(rel, false) || workerMetadataPath(rel, false) || materializedBaseJobID(rel, false) != ""
 	}
 	for _, allowed := range localdata.BackupRelPaths() {
-		if cleaned == filepath.ToSlash(filepath.Clean(allowed)) {
+		if rel == filepath.ToSlash(filepath.Clean(allowed)) {
 			return true
 		}
 	}
 	for _, dir := range localdata.BackupRelDirs() {
 		prefix := filepath.ToSlash(filepath.Clean(dir)) + "/"
-		if strings.HasPrefix(cleaned, prefix) && len(cleaned) > len(prefix) {
+		if strings.HasPrefix(rel, prefix) && len(rel) > len(prefix) {
 			return true
 		}
 	}
@@ -144,14 +163,20 @@ func workerMetadataPath(rel string, directory bool) bool {
 	if len(parts) == 3 {
 		return directory
 	}
-	return len(parts) == 4 && !directory && (parts[3] == "state.json" || parts[3] == "materialized-git.json")
+	if len(parts) != 4 {
+		return false
+	}
+	part, ok := enginepaths.WorkerMetadataAt(parts[3], directory)
+	return ok && part.Capture() == enginepaths.WorkerPinned
 }
 
 // RestorableRelDir accepts only the durable directories archived per file.
 func RestorableRelDir(rel string) bool {
-	cleaned := filepath.ToSlash(filepath.Clean(rel))
+	if _, ok := storableArchivePath(rel); !ok {
+		return false
+	}
 	for _, dir := range localdata.BackupRelDirs() {
-		if cleaned == dir {
+		if rel == dir {
 			return true
 		}
 	}

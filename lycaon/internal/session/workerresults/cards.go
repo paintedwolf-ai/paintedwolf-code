@@ -23,7 +23,7 @@ type TranscriptWriter interface {
 	Append(context.Context, string, ...api.Message) error
 }
 type TaskLookup interface {
-	Get(string) (*api.WorkerTask, bool)
+	ReadTask(context.Context, string) (*api.WorkerTask, bool, error)
 }
 type CloseoutRecovery interface {
 	ResumeWork(context.Context, string)
@@ -33,17 +33,17 @@ type Cards struct {
 	closeouts  CloseoutRecovery
 	messages   MessageReader
 	transcript TranscriptWriter
-	queue      TaskLookup
+	tasks      TaskLookup
 	names      workercompletion.WorkerNames
 }
 
 // SetWorkerNames names the worker a held job's round belongs to.
 func (m *Cards) SetWorkerNames(names workercompletion.WorkerNames) { m.names = names }
 
-func NewCards(messages MessageReader, transcript TranscriptWriter, queue TaskLookup, closeouts CloseoutRecovery) *Cards {
-	return &Cards{messages: messages, transcript: transcript, queue: queue, closeouts: closeouts}
+func NewCards(messages MessageReader, transcript TranscriptWriter, tasks TaskLookup, closeouts CloseoutRecovery) *Cards {
+	return &Cards{messages: messages, transcript: transcript, tasks: tasks, closeouts: closeouts}
 }
-func (m *Cards) SetQueue(queue TaskLookup) { m.queue = queue }
+func (m *Cards) SetTasks(tasks TaskLookup) { m.tasks = tasks }
 
 // HostTaskCallPrefix marks host-created worker cards.
 const HostTaskCallPrefix = "task:"
@@ -202,8 +202,12 @@ func (m *Cards) ProjectOccurrence(ctx context.Context, parentID, jobID, occurren
 		return fmt.Errorf("nonterminal worker summary (%s) requires producer occurrence_id", ws.Status)
 	}
 	var task *api.WorkerTask
-	if m.queue != nil {
-		if found, ok := m.queue.Get(jobID); ok && found != nil {
+	if m.tasks != nil {
+		found, ok, err := m.tasks.ReadTask(ctx, jobID)
+		if err != nil {
+			return fmt.Errorf("read worker job %s for its card: %w", jobID, err)
+		}
+		if ok {
 			task = found
 			populateSummaryRoundWire(ws, task)
 		}
@@ -220,7 +224,7 @@ func (m *Cards) ProjectOccurrence(ctx context.Context, parentID, jobID, occurren
 			in.Brief = task.Brief
 			in.ChildSessionID = task.ChildSessionID
 			// Terminal delivery retries until the original tool response is persisted.
-			in.ToolCallID = task.SourceToolCallID
+			in.ToolCallID = task.SourceCall.ID
 		}
 		if err := m.Ensure(ctx, parentID, in); err != nil {
 			return err

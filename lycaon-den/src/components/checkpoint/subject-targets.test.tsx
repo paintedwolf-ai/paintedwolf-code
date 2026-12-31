@@ -14,7 +14,6 @@ function destinationSetCheckpoint(hostCount: number): PendingCheckpoint {
     sessionId: "session-destinations",
     kind: "tool_approval",
     status: "pending",
-    issuedAt: "2026-08-06T00:00:00Z",
     tool_approval: toolApprovalFixture({
       tool: "network",
       subject: {
@@ -33,7 +32,6 @@ function packageCheckpoint(identityStatus: string | undefined): PendingCheckpoin
     sessionId: "session-package",
     kind: "tool_approval",
     status: "pending",
-    issuedAt: "2026-08-27T00:00:00Z",
     tool_approval: toolApprovalFixture({
       tool: "command",
       command: "npx create-vite@latest demo",
@@ -69,7 +67,6 @@ describe("set subjects stay answerable", () => {
       sessionId: "session-package",
       kind: "tool_approval",
       status: "pending",
-      issuedAt: "2026-08-27T00:00:00Z",
       tool_approval: toolApprovalFixture({
         tool: "command",
         command: "npx create-vite@latest demo",

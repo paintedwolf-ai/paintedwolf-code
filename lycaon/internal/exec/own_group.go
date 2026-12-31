@@ -25,7 +25,8 @@ type ProcessGroup struct {
 // StartInOwnGroup registers a prepared invocation's existing tree owner before
 // the helper releases payload execution. The caller retains its input cleanup.
 func StartInOwnGroup(ctx context.Context, cmd *exec.Cmd) (*ProcessGroup, error) {
-	if _, err := claimPrepared(cmd); err != nil {
+	state, err := claimPrepared(cmd)
+	if err != nil {
 		return nil, err
 	}
 	group, err := prepareProcessGroup(cmd)
@@ -38,7 +39,7 @@ func StartInOwnGroup(ctx context.Context, cmd *exec.Cmd) (*ProcessGroup, error) 
 	if err := group.start(); err != nil {
 		return nil, err
 	}
-	if err := confine.ConfirmProcessLaunch(ctx, group.command); err != nil {
+	if err := state.confirm(ctx, group.command, 0); err != nil {
 		return nil, group.abort(err)
 	}
 	return group, nil

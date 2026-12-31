@@ -99,6 +99,7 @@ func NewManager(store *runstate.Repository, sessions *sessionstore.Repositories,
 	scaffold := &workflowinputs.Scaffold{}
 	manager.Blueprints = &workflowblueprints.Service{Runs: store.Runs, Bindings: store.Blueprints, Vars: vars, TranscriptStore: sessions.Transcript, Scaffold: scaffold, Starts: manager.Starts, Controls: manager.Controls, Phases: manager.Phases, Publication: manager.Publication, Transcript: manager.Transcript}
 	manager.Approvals = &Approvals{Runs: store.Runs, State: store.State, Records: store.Blueprints, Vars: vars, Resolver: &manager.Resolver, Sessions: sessions.Sessions, Phases: manager.Phases}
+	manager.Blueprints.Approvals = manager.Approvals
 	cards := &workflowinputs.Cards{SessionStore: sessions.Sessions, TranscriptStore: sessions.Transcript, Transcript: manager.Transcript}
 	manager.Requests = &workflowinputs.Requests{Runs: store.Runs, SessionStore: sessions.Sessions, TranscriptStore: sessions.Transcript, Resolver: &manager.Resolver, Vars: vars, Phases: manager.Phases, Publication: manager.Publication, Cards: cards, Approvals: manager.Approvals}
 	manager.Feedback = &workflowinputs.Feedback{Runs: store.Runs, Resolver: &manager.Resolver, Vars: vars, Phases: manager.Phases, Cards: cards, Requests: manager.Requests, Controls: manager.Controls, Publication: manager.Publication}
@@ -114,7 +115,11 @@ func NewManager(store *runstate.Repository, sessions *sessionstore.Repositories,
 	manager.Controls.Asks = manager.Asks
 	manager.Recovery.Requests = manager.Requests
 	manager.Recovery.Approvals = manager.Approvals
-	manager.Children = &Children{Runs: store.Runs, Starts: store.Starts, Sessions: sessions.Sessions, Resolver: &manager.Resolver, Vars: vars, Journal: journal, Blueprints: manager.Blueprints, Approvals: manager.Approvals, Phases: manager.Phases, Entries: entries, Publication: manager.Publication}
+	manager.Children = &Children{Runs: store.Runs, Starts: store.Starts, Sessions: sessions.Sessions, Resolver: &manager.Resolver, Vars: vars, Journal: journal, Blueprints: manager.Blueprints, Approvals: manager.Approvals, Phases: manager.Phases, Entries: entries, Publication: manager.Publication, Cleanup: cleanup, Requests: manager.Requests}
+	journal.Reconcile = manager.Children.ReconcileCommandReplay
+	manager.Approvals.Settlement = manager.Children
+	manager.Starts.Settlement = manager.Children
+	manager.Requests.Settlement = manager.Children
 	manager.Reports = &Reports{Runs: store.Runs, TranscriptStore: sessions.Transcript, Resolver: &manager.Resolver, Vars: vars, Controls: manager.Controls, Phases: manager.Phases}
 	manager.Ambient = &Ambient{Runs: store.Runs, Sessions: sessions.Sessions, Resolver: &manager.Resolver, Starts: manager.Starts, Controls: manager.Controls}
 	explanations := &Explanations{Sessions: sessions.Sessions, Transcript: manager.Transcript, Obligations: manager.Obligations}
@@ -134,17 +139,16 @@ func NewManager(store *runstate.Repository, sessions *sessionstore.Repositories,
 	manager.Phases.Feedback = manager.Feedback
 	entries.Blueprints = manager.Blueprints
 
-	manager.Policy = &workflowruntime.SessionPolicy{Runs: store.Runs, Resolver: &manager.Resolver, Sessions: sessions.Sessions, Registry: nil, Gates: gates, Approvals: manager.Approvals}
+	manager.Policy = &workflowruntime.SessionPolicy{Runs: store.Runs, Resolver: &manager.Resolver, Sessions: sessions.Sessions, Checks: manager.Phases, Gates: gates, Approvals: manager.Approvals}
 	if sessions.Sessions != nil {
 		manager.Policy.ResolveEffectiveMode = sessions.Sessions.ResolveEffectiveMode
 	}
-	manager.Snapshots = &workflowruntime.Snapshots{Sessions: sessions.Sessions, Registry: nil, Approvals: manager.Approvals, Coverage: manager.Coverage, Verdicts: manager.Verdicts}
-	manager.Presentation = &workflowpresentation.Runs{Reader: store.Runs, Resolver: &manager.Resolver, Asks: manager.Asks, Scaffold: scaffold, Obligations: manager.Obligations, Choices: manager.Phases}
+	manager.Snapshots = &workflowruntime.Snapshots{Sessions: sessions.Sessions, Checks: manager.Phases, Approvals: manager.Approvals, Coverage: manager.Coverage, Verdicts: manager.Verdicts}
+	manager.Presentation = &workflowpresentation.Runs{Reader: store.Runs, Resolver: &manager.Resolver, Asks: manager.Asks, Scaffold: scaffold, Obligations: manager.Obligations, Choices: manager.Phases, Approvals: manager.Approvals}
 	manager.Fanout.Policy = manager.Policy
 	manager.Publication.Projector = manager.Presentation
 	manager.Reports.Coverage = manager.Coverage
 	manager.Reports.Verdicts = manager.Verdicts
-	manager.Obligations.Gates = gates
 
 	store.Transactions.SetSessionPersistence(sessions.Sessions, sessions.Transcript)
 
@@ -171,16 +175,12 @@ func (m *RunManager) SetConditionRegistry(reg *conditions.ConditionRegistry) {
 	if m == nil {
 		return
 	}
-	m.Policy.Registry = reg
-	m.Snapshots.Registry = reg
 	m.Phases.Registry = reg
 	m.Approvals.Registry = reg
-	m.Children.Registry = reg
 	if reg != nil {
 		gates := RegistryGateEvaluator{Registry: reg, Sessions: m.Policy.Sessions}
 		m.Phases.Gates = gates
 		m.Policy.Gates = gates
-		m.Obligations.Gates = m.Phases.Gates
 	}
 }
 

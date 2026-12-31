@@ -287,7 +287,7 @@ func TestPreviousCompleteDelegationPreferred(t *testing.T) {
 	latest, err := store.Reads.Get(context.Background(), second)
 	testutil.FailErr(t, "store.Get failed", err)
 
-	got, err := coord.PreviousComplete(context.Background(), *latest)
+	got, err := coord.PreviousComplete(context.Background(), *latest, nil)
 	testutil.FailErr(t, "coord.PreviousComplete failed", err)
 	if got == nil || got.ID != first {
 		t.Fatalf("previous = %#v want %s", got, first)
@@ -313,7 +313,7 @@ func TestPreviousCompleteProjectFallbackSkipsOtherCategories(t *testing.T) {
 	latest, err := store.Reads.Get(context.Background(), securityLatest)
 	testutil.FailErr(t, "store.Get failed", err)
 
-	got, err := coord.PreviousComplete(context.Background(), *latest)
+	got, err := coord.PreviousComplete(context.Background(), *latest, nil)
 	testutil.FailErr(t, "coord.PreviousComplete failed", err)
 	if got == nil || got.ID != securityOld {
 		t.Fatalf("previous = %#v want %s", got, securityOld)
@@ -327,7 +327,7 @@ func TestPreviousCompleteNilWhenOnlyScan(t *testing.T) {
 	latest, err := store.Reads.Get(context.Background(), only)
 	testutil.FailErr(t, "store.Get failed", err)
 
-	got, err := coord.PreviousComplete(context.Background(), *latest)
+	got, err := coord.PreviousComplete(context.Background(), *latest, nil)
 	testutil.FailErr(t, "coord.PreviousComplete failed", err)
 	if got != nil {
 		t.Fatalf("previous = %#v want nil", got)

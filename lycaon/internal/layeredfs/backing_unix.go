@@ -3,13 +3,11 @@
 package layeredfs
 
 import (
-	"bytes"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/fileclone"
@@ -110,7 +108,7 @@ func openBackingFileRO(dirFD int, name, fullPath string) (*os.File, error) {
 	if name == "" && fullPath != "" {
 		return os.Open(fullPath)
 	}
-	fd, err := unix.Openat(dirFD, name, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	fd, err := unix.Openat(dirFD, name, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -172,81 +170,6 @@ func listXattrAt(parentFD int, name string) (map[string][]byte, error) {
 		return nil, ErrSourceChangedDuringCapture
 	}
 	return listXattrFD(fd)
-}
-
-func listXattrFD(fd int) (map[string][]byte, error) {
-	size, err := unix.Flistxattr(fd, nil)
-	if err != nil {
-		if isIgnorableXattrErr(err) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	if size <= 0 {
-		return nil, nil
-	}
-	buf := make([]byte, size)
-	size, err = unix.Flistxattr(fd, buf)
-	if err != nil {
-		if isIgnorableXattrErr(err) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	if size <= 0 {
-		return nil, nil
-	}
-	out := make(map[string][]byte)
-	for _, raw := range bytes.Split(buf[:size], []byte{0}) {
-		if len(raw) == 0 {
-			continue
-		}
-		attr := string(raw)
-		val, ok, gErr := readOneXattrFD(fd, attr)
-		if gErr != nil {
-			return nil, gErr
-		}
-		if ok {
-			out[attr] = val
-		}
-	}
-	if len(out) == 0 {
-		return nil, nil
-	}
-	return out, nil
-}
-
-func readOneXattrFD(fd int, attr string) ([]byte, bool, error) {
-	vSize, err := unix.Fgetxattr(fd, attr, nil)
-	if err != nil {
-		if isIgnorableXattrErr(err) {
-			return nil, false, nil
-		}
-		return nil, false, err
-	}
-	if vSize < 0 {
-		return nil, false, nil
-	}
-	if vSize == 0 {
-		return []byte{}, true, nil
-	}
-	val := make([]byte, vSize)
-	vSize, err = unix.Fgetxattr(fd, attr, val)
-	if err != nil {
-		if isIgnorableXattrErr(err) {
-			return nil, false, nil
-		}
-		return nil, false, err
-	}
-	return val[:vSize], true, nil
-}
-
-func isIgnorableXattrErr(err error) bool {
-	return errors.Is(err, unix.ENOTSUP) ||
-		errors.Is(err, unix.EOPNOTSUPP) ||
-		errors.Is(err, unix.ENOSYS) ||
-		errors.Is(err, unix.ENODATA) ||
-		errors.Is(err, syscall.Errno(93))
 }
 
 func statToLowerEntry(st unix.Stat_t) LowerEntry {

@@ -165,7 +165,7 @@ func TestCF08_R01_PreviewStates(t *testing.T) {
 	states := []ReplacePreviewState{ReplacePreviewPreparing, ReplacePreviewReady, ReplacePreviewLimited}
 	var mu sync.Mutex
 	// holdSearchDirectoryLane claims 4 of the process broker's 8 ResourceDirectory
-	// slots; serialize barriers so concurrent Ready/Limited workers always retain capacity.
+	// slots of its volume; serialize barriers so concurrent Ready/Limited workers always retain capacity.
 	var barrierMu sync.Mutex
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 4)

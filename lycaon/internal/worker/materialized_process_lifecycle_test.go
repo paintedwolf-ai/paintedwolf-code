@@ -2,7 +2,6 @@ package worker
 
 import (
 	"errors"
-	"io/fs"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
@@ -51,7 +50,7 @@ func TestSmallMountedLifecyclePreservesSourceConflict(t *testing.T) {
 // Process restart does not establish power-loss durability.
 func runWorkerLifecycleAcrossProcessRestart(t *testing.T, mounted, sourceConflict bool) {
 	t.Helper()
-	runWorkerLifecycleOnSource(t, mounted, sourceConflict, func(root string) string { return filepath.Join(root, "source") })
+	runWorkerLifecycleOnSource(t, mounted, sourceConflict, func(string) string { return filepath.Join(t.TempDir(), "source") })
 }
 
 // runWorkerLifecycleOnSource runs the lifecycle phases as helper processes of
@@ -170,24 +169,14 @@ func runWorkerLifecyclePhase(t *testing.T, root, phase string, mounted, sourceCo
 	if recoveredCheckpoint == "" {
 		t.Fatalf("recovery did not report the recorded worker checkpoint: %+v", reports)
 	}
-	task, ok := queue.Get(fields[0])
-	if !ok {
-		t.Fatal("restart lost worker")
-	}
 	task, lease, _, err := queue.Branches.EnsureWorkerBranch(t.Context(), fields[0])
 	testutil.FailErr(t, "lease recovered worker branch", err)
-	cleaned := false
-	t.Cleanup(func() {
-		lease.Release()
-		if !cleaned {
-			testutil.FailErr(t, "cleanup failed lifecycle", manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot}))
-		}
-	})
+	t.Cleanup(lease.Release)
 	assertFileHolds(t, filepath.Join(task.WorkspaceRoot, "main.go"), "package worker\n")
 	if got := strings.TrimSpace(gittest.Run(t, task.WorkspaceRoot, "rev-parse", "HEAD")); got != fields[1] {
 		t.Fatalf("restart changed worker Git history: got %s want %s", got, fields[1])
 	}
-	store, manifest, published, err := session.OpenTaskCheckpointStore(task, "")
+	store, manifest, published, err := session.OpenTaskCheckpointStore(t.Context(), task, "")
 	testutil.FailErr(t, "reopen checkpoint", err)
 	if !published || manifest.CheckpointID != recoveredCheckpoint || len(manifest.Entries) != 1 {
 		t.Fatalf("restart lost checkpoint: %+v", manifest)
@@ -197,7 +186,7 @@ func runWorkerLifecyclePhase(t *testing.T, root, phase string, mounted, sourceCo
 	if string(base) != "package main\n" {
 		t.Fatalf("retained base = %q", base)
 	}
-	service := &MergeService{Queue: queue, Branches: queue.Branches, Store: queueServices.Promotions, DataDir: testbaseline.DataDir(t, database), Workspace: manager}
+	service := &MergeService{Queue: queue.reads, Branches: queue.Branches, Store: queueServices.Promotions, DataDir: testbaseline.DataDir(t, database), Workspace: manager}
 	testutil.FailErr(t, "recover merge transactions", service.RecoverOrphanedMergeApplies(t.Context()))
 	if sourceConflict {
 		assertRecoveredSourceConflict(t, service, task, source, manifest.CheckpointID, fields[1])
@@ -214,12 +203,13 @@ func runWorkerLifecyclePhase(t *testing.T, root, phase string, mounted, sourceCo
 	assertFileHolds(t, filepath.Join(source, "main.go"), "package worker\n")
 	trace("post-promote-source-verified")
 	lease.Release()
-	trace("cleanup-destroy-start")
-	testutil.FailErr(t, "cleanup worker", manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot}))
-	trace("cleanup-destroy-returned")
-	cleaned = true
-	if _, err := os.Stat(task.WorkspaceRoot); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("cleanup retained worker tree: %v", err)
+	if mounted {
+		testutil.FailErr(t, "cleanup worker", manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot}))
+		if _, err := os.Stat(task.WorkspaceRoot); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("cleanup retained mount: %v", err)
+		}
+	} else {
+		assertWorkerCopyRetained(t, manager, task)
 	}
 	assertFileHolds(t, filepath.Join(source, "main.go"), "package worker\n")
 	trace("complete")
@@ -235,7 +225,7 @@ func runPrepareLifecyclePhase(t *testing.T, fixture *layeredWorkerFixture, root 
 	trace("claim-start")
 	task := fixture.claim(t)
 	trace("claim-complete")
-	snap, _, ok := workspace.BranchWorkspaceState(task.WorkspaceRoot)
+	snap, ok := workspace.BranchWorkspaceState(task.WorkspaceRoot)
 	expected := adapter.PreparationMaterialized
 	if mounted {
 		expected = adapter.PreparationMounted
@@ -250,7 +240,7 @@ func runPrepareLifecyclePhase(t *testing.T, fixture *layeredWorkerFixture, root 
 	trace("git-commit-complete")
 	completed := fixture.completeWithChange(t, task, func() {})
 	trace("checkpoint-complete")
-	_, manifest, published, err := session.OpenTaskCheckpointStore(completed, "")
+	_, manifest, published, err := session.OpenTaskCheckpointStore(t.Context(), completed, "")
 	testutil.FailErr(t, "checkpoint", err)
 	if !published || manifest.WorkerID != task.ID {
 		t.Fatal("completion published no checkpoint")

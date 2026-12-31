@@ -108,13 +108,14 @@ func TestObservePromptStampsActualRequestWorkerJobIDsAfterFit(t *testing.T) {
 		}
 		st := &promptLoopTurnState{
 			turnStreamState: turnStreamState{
-				observePrompt: func(frame inject.CoordinatorTurnFrame) {
+				observePrompt: func(frame inject.CoordinatorTurnFrame) error {
 					for _, ref := range frame.ObservedWorkerResults {
 						if ref.ResultID != "result-"+ref.JobID {
 							t.Errorf("wrong result owner: %+v", ref)
 						}
 						observed = append(observed, ref.JobID)
 					}
+					return nil
 				},
 			},
 		}
@@ -155,13 +156,14 @@ func TestObservePromptStampsActualRequestWorkerJobIDsAfterFit(t *testing.T) {
 		}
 		st := &promptLoopTurnState{
 			turnStreamState: turnStreamState{
-				observePrompt: func(frame inject.CoordinatorTurnFrame) {
+				observePrompt: func(frame inject.CoordinatorTurnFrame) error {
 					for _, ref := range frame.ObservedWorkerResults {
 						if ref.ResultID != "result-"+ref.JobID {
 							t.Errorf("wrong result owner: %+v", ref)
 						}
 						observed = append(observed, ref.JobID)
 					}
+					return nil
 				},
 			},
 		}
@@ -209,13 +211,14 @@ func TestObservePromptStampsActualRequestWorkerJobIDsAfterRetryAndNonWait(t *tes
 		}
 		st := &promptLoopTurnState{
 			turnStreamState: turnStreamState{
-				observePrompt: func(frame inject.CoordinatorTurnFrame) {
+				observePrompt: func(frame inject.CoordinatorTurnFrame) error {
 					for _, ref := range frame.ObservedWorkerResults {
 						if ref.ResultID != "result-"+ref.JobID {
 							t.Errorf("wrong result owner: %+v", ref)
 						}
 						observed = append(observed, ref.JobID)
 					}
+					return nil
 				},
 			},
 		}
@@ -257,13 +260,14 @@ func TestObservePromptStampsActualRequestWorkerJobIDsAfterRetryAndNonWait(t *tes
 				ObservedWorkerResults: []api.WorkerResultRef{{JobID: "job-stale-from-prior-attempt"}},
 			},
 			turnStreamState: turnStreamState{
-				observePrompt: func(frame inject.CoordinatorTurnFrame) {
+				observePrompt: func(frame inject.CoordinatorTurnFrame) error {
 					for _, ref := range frame.ObservedWorkerResults {
 						if ref.ResultID != "result-"+ref.JobID {
 							t.Errorf("wrong result owner: %+v", ref)
 						}
 						observed = append(observed, ref.JobID)
 					}
+					return nil
 				},
 			},
 		}
@@ -374,7 +378,7 @@ func TestWakeTurnPresentsEachClaimedResultOnItsLease(t *testing.T) {
 				turnCtx := opening.open(ctx, records.For(sess.ID).Turns, sess.ID, lease)
 				st := &promptLoopTurnState{
 					attemptID:       execution.Attempt.ID,
-					turnStreamState: turnStreamState{observePrompt: func(inject.CoordinatorTurnFrame) {}},
+					turnStreamState: turnStreamState{observePrompt: func(inject.CoordinatorTurnFrame) error { return nil }},
 				}
 				if _, _, err := loop.Model.runAssistantStreamTurn(turnCtx, sess.ID, sess, history, st, "implement", 0, 3, true); err != nil {
 					t.Fatalf("runAssistantStreamTurn: %v", err)

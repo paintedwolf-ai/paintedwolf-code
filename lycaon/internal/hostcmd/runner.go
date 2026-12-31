@@ -158,24 +158,6 @@ type Result struct {
 	Observation confine.Observation `json:"-"`
 }
 
-// BackgroundStartResult describes a process started under supervision.
-type BackgroundStartResult struct {
-	Background bool          `json:"background"`
-	Handle     string        `json:"handle"`
-	Stages     []StageResult `json:"stages"`
-	// ExitedEarly marks a launch-grace failure.
-	ExitedEarly bool   `json:"exited_early,omitempty"`
-	ExitCode    *int   `json:"exit_code,omitempty"`
-	Tail        string `json:"tail,omitempty"`
-	// Network is the destinations observed during the grace window, each with its
-	// allow/deny verdict. Empty when the launch settled without dialing.
-	Network []confine.EgressHost `json:"network,omitempty"`
-	// SourceWindow is present when a window observes the command.
-	SourceWindow *SourceWindow `json:"source_window,omitempty"`
-	// Report is the confinement summary every process-spawning tool states.
-	confine.Report
-}
-
 // CommandRunningResult describes a command promoted to a background handle after its foreground deadline.
 type CommandRunningResult struct {
 	Running  bool          `json:"running"`

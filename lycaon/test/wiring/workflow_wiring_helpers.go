@@ -2,7 +2,6 @@ package wiring
 
 import (
 	"context"
-	"strings"
 	"testing"
 	"time"
 
@@ -83,7 +82,7 @@ func fanOutWorkersForRun(t *testing.T, h *Harness, runID string) []api.WorkerTas
 	if len(records) == 0 {
 		t.Fatal("expected topology workers for workflow run")
 	}
-	tasks, err := h.Workers.Queue.ListByWorkflowRunID(context.Background(), runID)
+	tasks, err := h.Workers.Tasks.ListByWorkflowRunID(context.Background(), runID)
 	testutil.FailErr(t, "ListByWorkflowRunID", err)
 	out := make([]api.WorkerTask, 0, len(tasks))
 	for _, task := range tasks {
@@ -159,10 +158,9 @@ func scaffoldTopologyOutput(t *testing.T, mgr *workflow.RunManager, runID, stage
 	t.Helper()
 	vars, err := mgr.Store.Runs.GetScaffoldVars(context.Background(), runID)
 	testutil.FailErr(t, "GetScaffoldVars", err)
-	outputs, _ := vars["topology_outputs"].(map[string]any)
-	text, _ := outputs[stage].(string)
-	if strings.TrimSpace(text) == "" {
-		t.Fatalf("topology_outputs.%s missing", stage)
+	text := runstate.TopologyStageOutput(vars, stage)
+	if text == "" {
+		t.Fatalf("topology_stages.%s.output missing", stage)
 	}
 	return text
 }
@@ -254,7 +252,7 @@ func appendSucceededReviewAgent(t *testing.T, h *Harness, ctx context.Context, s
 	t.Helper()
 	task := api.WorkerTask{
 		ID: uuid.NewString(), ParentSessionID: sess.ID, AgentType: agent, Prompt: "review " + agent, Brief: "review " + agent,
-		Status: api.WorkerStatusHeld, SpawnReason: api.SpawnReasonHumanRequest, Scope: &api.TaskScope{Mode: "read"},
+		Status: api.WorkerStatusPending, SpawnReason: api.SpawnReasonHumanRequest, Scope: &api.TaskScope{Mode: "read"},
 	}
 	testutil.FailErr(t, "bind reviewer "+agent, h.Workflows.Manager.Fanout.BindWorkflowTask(ctx, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID}}, workID, &task))
 	testutil.FailErr(t, "enqueue defaults "+agent, worker.ApplyEnqueueDefaults(&task,
@@ -275,7 +273,6 @@ func appendSucceededReviewAgent(t *testing.T, h *Harness, ctx context.Context, s
 		JobID: jobID, ExecutionTarget: string(api.ExecutionTargetLocal),
 	})
 	testutil.FailErr(t, "admit review round "+agent, err)
-	testutil.FailErr(t, "release review round "+agent, h.Workers.Queue.ReleaseAdmitted(ctx, jobID))
 	completeQueuedFixtureWork(t, h, ctx, sess.ProjectID, jobID)
 	testutil.FailErr(t, "AppendMessages "+agent, h.Store.Transcript.AppendMessages(ctx, sess.ID, api.Message{
 		Role: api.MessageRoleTool,
@@ -315,12 +312,6 @@ func satisfyWorkerCycleAndAdvance(t *testing.T, h *Harness, ctx context.Context,
 	testutil.FailErr(t, "GetScaffoldVars execute", err)
 	vars = workflow.SetWorkerCycleEvalVars(vars, "job-stub", "complete")
 	vars["fanout_settled"] = true
-	vars["topology_outputs"] = map[string]any{
-		orchestration.TopologyBindStageFanOut: "wiring stub fanout evidence",
-	}
-	vars["topology_stages"] = map[string]any{
-		orchestration.TopologyBindStageFanOut: map[string]any{"complete": true},
-	}
 	if err := h.Workflows.Manager.Store.State.UpdateVars(ctx, run, dir, vars); err != nil {
 		testutil.FailErr(t, "UpdateVars execute", err)
 	}

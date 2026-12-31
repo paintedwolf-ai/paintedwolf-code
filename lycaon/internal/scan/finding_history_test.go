@@ -80,7 +80,7 @@ func TestFindingHistoryRecordsIntroductionsAndFixes(t *testing.T) {
 	if len(fixed) != 1 || fixed[0].RuleID != "rule-b" {
 		t.Fatalf("fixed since = %+v", fixed)
 	}
-	if n, err := store.Findings.IntroducedSince(t.Context(), root, t0, api.FindingLevelHigh); err != nil || n != 1 {
+	if n, err := store.Findings.IntroducedSince(t.Context(), []string{root}, t0, api.FindingLevelHigh); err != nil || n != 1 {
 		t.Fatalf("introduced at or above high since t0 = %d, %v; want 1", n, err)
 	}
 

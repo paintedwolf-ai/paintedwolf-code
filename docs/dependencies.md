@@ -11,7 +11,7 @@ These carry a rule beyond "we use it":
 | Package | Constraint |
 |---------|------------|
 | [`github.com/getkin/kin-openapi`](https://github.com/getkin/kin-openapi) | **Test-only.** Imported from `lycaon/test/`, never `internal/`. Production handlers do not validate against OpenAPI at run time |
-| `modernc.org/sqlite` | The one SQL driver: pure Go, FTS5 built in, no CGO. Schema source is `schema.sql` ([SQL persistence](sql-persistence.md)) |
+| `modernc.org/sqlite` | The one SQL driver: pure Go, FTS5 built in, no CGO. Built from the patched copy in `third_party/sqlite`, which adds the statement checks and work limits that [chat databases](chat-databases.md) need; upgrades reapply [the patch](../third_party/README.md#sqlite-driver). The main store's schema source is `schema.sql` ([SQL persistence](sql-persistence.md)) |
 | `github.com/tiktoken-go/tokenizer` | Embedded vocabularies behind `internal/tokenest`; no network or Python at run time. Only declared model encodings use these counts; unknown models use the labeled estimate |
 | [sqlc](https://sqlc.dev) | Codegen CLI, not a runtime dependency. Typed queries from `schema.sql` plus hand-written `.sql`; no ORM |
 | [`github.com/flosch/pongo2/v6`](https://github.com/flosch/pongo2) | The one template engine. `internal/pongoplain` defines the bounded dialect; `internal/prompts` composes includes and layers |

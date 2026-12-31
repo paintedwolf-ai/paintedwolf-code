@@ -37,7 +37,7 @@ func TestWriteRejectsDirectoriesAndEscapes(t *testing.T) {
 			tctx.Source.EditorDocuments = adapter
 		}
 		write := func(p string) error {
-			_, err := (&native.WriteTool{Boundary: boundary}).Run(context.Background(), map[string]any{"path": p, "content": "x\n"}, tctx)
+			_, err := (&native.WriteTool{Boundary: boundary}).Apply(context.Background(), native.WriteInput{Path: p, Content: "x\n"}, tctx)
 			return err
 		}
 		for _, p := range []string{".", "src"} {

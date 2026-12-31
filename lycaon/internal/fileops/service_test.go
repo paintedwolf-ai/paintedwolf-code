@@ -31,11 +31,11 @@ func TestFileOperationDurableReceiptAndRestart(t *testing.T) {
 	testutil.FailErr(t, "persist admission", err)
 	run.Report(t.Context(), "copying", 1234, 8<<30)
 	restarted := NewService(NewStore(database))
-	testutil.FailErr(t, "reconcile after restart", restarted.Recover(t.Context(), func(_ context.Context, held Request) (Outcome, bool, error) {
+	testutil.FailErr(t, "reconcile after restart", restarted.Recover(t.Context(), func(_ context.Context, held Request) (Outcome, api.SourceOperationState, error) {
 		if held.EntriesProcessed != 1234 || held.BytesProcessed != 8<<30 || held.SessionID != request.SessionID || held.Turn != 17 {
 			t.Fatalf("lost durable request fields: %+v", held)
 		}
-		return Outcome{Status: 204}, true, nil
+		return Outcome{Status: 204}, api.SourceOperationStateCompleted, nil
 	}))
 	completed, created, err := restarted.Admit(t.Context(), request, true)
 	testutil.FailErr(t, "read completed request", err)
@@ -141,17 +141,20 @@ func TestFileOperationCancellationCommitBoundary(t *testing.T) {
 func TestFileOperationRecoveryReconcilesOnlyCommittedEffects(t *testing.T) {
 	store := NewStore(nil)
 	service := NewService(store)
-	for _, id := range []string{"applied", "prepared"} {
+	for _, id := range []string{"applied", "missing"} {
 		request := requestFixture()
 		request.ID = id
 		_, _, err := service.Admit(t.Context(), request, false)
 		testutil.FailErr(t, "admit", err)
 	}
 	restarted := NewService(store)
-	testutil.FailErr(t, "recover", restarted.Recover(t.Context(), func(_ context.Context, r Request) (Outcome, bool, error) {
-		return Outcome{Status: 204}, r.ID == "applied", nil
+	testutil.FailErr(t, "recover", restarted.Recover(t.Context(), func(_ context.Context, r Request) (Outcome, api.SourceOperationState, error) {
+		if r.ID == "applied" {
+			return Outcome{Status: 204}, api.SourceOperationStateCompleted, nil
+		}
+		return Outcome{}, api.SourceOperationStateInterrupted, nil
 	}))
-	for id, want := range map[string]api.SourceOperationState{"applied": api.SourceOperationStateCompleted, "prepared": api.SourceOperationStateInterrupted} {
+	for id, want := range map[string]api.SourceOperationState{"applied": api.SourceOperationStateCompleted, "missing": api.SourceOperationStateInterrupted} {
 		got, err := restarted.Get(t.Context(), id)
 		testutil.FailErr(t, "read recovered result", err)
 		if got.State != want {
@@ -159,7 +162,7 @@ func TestFileOperationRecoveryReconcilesOnlyCommittedEffects(t *testing.T) {
 		}
 	}
 	request := requestFixture()
-	request.ID = "prepared"
+	request.ID = "missing"
 	run, created, err := restarted.Admit(t.Context(), request, true)
 	testutil.FailErr(t, "explicit retry", err)
 	if !created {
@@ -177,16 +180,22 @@ func TestFileOperationRecoveryPagesUnsettledReceipts(t *testing.T) {
 	request.CreatedAt, request.UpdatedAt = time.Now().UTC(), time.Now().UTC()
 	request.CompletedAt = new(request.UpdatedAt)
 	for i := 0; i < 205; i++ {
-		request.ID, request.State = fmt.Sprintf("operation-%03d", i), "failed"
+		request.ID, request.State = fmt.Sprintf("operation-%03d", i), api.SourceOperationStateFailed
+		if i%4 >= 2 {
+			request.State = api.SourceOperationStateInterrupted
+		}
 		testutil.FailErr(t, "persist unsettled receipt", store.Insert(t.Context(), request))
 	}
 	seen := make(map[string]bool)
-	testutil.FailErr(t, "page recovery", store.Recover(t.Context(), func(_ context.Context, r Request) (Outcome, bool, error) {
+	testutil.FailErr(t, "page recovery", store.Recover(t.Context(), func(_ context.Context, r Request) (Outcome, api.SourceOperationState, error) {
 		if seen[r.ID] {
 			t.Fatalf("receipt revisited: %s", r.ID)
 		}
 		seen[r.ID] = true
-		return Outcome{Status: 204}, len(seen)%2 == 0, nil
+		if len(seen)%2 == 0 {
+			return Outcome{Status: 204}, api.SourceOperationStateCompleted, nil
+		}
+		return Outcome{}, api.SourceOperationStateInterrupted, nil
 	}))
 	if len(seen) != 205 {
 		t.Fatalf("recovered %d receipts", len(seen))
@@ -236,8 +245,8 @@ func TestFileOperationRecoveryDatesInterruptionAtLastProgress(t *testing.T) {
 	lastProgress := time.Date(2026, 9, 1, 8, 0, 0, 0, time.UTC)
 	request.State, request.CreatedAt, request.UpdatedAt = "running", lastProgress.Add(-time.Minute), lastProgress
 	testutil.FailErr(t, "insert", store.Insert(t.Context(), request))
-	testutil.FailErr(t, "recover", store.Recover(t.Context(), func(context.Context, Request) (Outcome, bool, error) {
-		return Outcome{}, false, nil
+	testutil.FailErr(t, "recover", store.Recover(t.Context(), func(context.Context, Request) (Outcome, api.SourceOperationState, error) {
+		return Outcome{}, api.SourceOperationStateInterrupted, nil
 	}))
 	got, err := store.Get(t.Context(), request.ID)
 	testutil.FailErr(t, "get", err)

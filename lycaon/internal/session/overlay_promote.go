@@ -3,7 +3,7 @@ package session
 import (
 	"context"
 	"errors"
-	"log/slog"
+	"fmt"
 	"os"
 	"strings"
 	"sync"
@@ -12,9 +12,9 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/session/promotionstate"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -29,74 +29,103 @@ func CheckpointStoreDirForTask(task *api.WorkerTask) string {
 	return dir
 }
 
-// taskBranchCheckpoint names the checkpoint a task's mounted branch published. A sealed overlay is
-// newer: a view rebuilt as a materialized tree after that checkpoint captures its result there. A
-// worker's rounds share one lane, whose record holds only its latest checkpoint, so a round's job
-// names the checkpoint its round published.
-func taskBranchCheckpoint(task *api.WorkerTask) (storeDir, checkpointID string, ok bool, err error) {
-	if task == nil || strings.TrimSpace(task.WorkspaceOverlayPath) != "" {
-		return "", "", false, nil
+// An unsettled round compares its live files to the inherited publication.
+// A settled round always reads its own result, even after the lane advances.
+type taskPublication struct {
+	meta      workspace.JobMeta
+	id, start string
+	capture   bool
+}
+
+func taskBranchCheckpoint(ctx context.Context, task *api.WorkerTask) (taskPublication, error) {
+	if task == nil || task.WorkspaceRoot == "" {
+		return taskPublication{}, nil
 	}
-	storeDir, checkpointID, ok = workspace.BranchCheckpoint(task.WorkspaceRoot)
-	if !ok || storeDir == "" {
-		return "", "", false, nil
+	if task.WorkspaceOverlayPath != "" {
+		return selectPublication(task, workerrecords.Round{}, false)
 	}
-	round, found, err := roundCheckpoint(task.ID)
+	roundCheckpointsMu.RLock()
+	read := roundCheckpoints
+	roundCheckpointsMu.RUnlock()
+	var round workerrecords.Round
+	var found bool
+	if read != nil {
+		var err error
+		round, found, err = read(ctx, task.ID)
+		if err != nil {
+			return taskPublication{}, fmt.Errorf("read round checkpoint for job %s: %w", task.ID, err)
+		}
+		if found && round.SettledAt == "" {
+			start, err := round.LiveStart()
+			return taskPublication{start: start}, err
+		}
+	}
+	return selectPublication(task, round, found)
+}
+
+func selectPublication(task *api.WorkerTask, round workerrecords.Round, found bool) (taskPublication, error) {
+	if task.WorkspaceOverlayPath != "" {
+		return taskPublication{id: workspace.SealedCheckpointID(task.WorkspaceOverlayPath), capture: true}, nil
+	}
+	meta, err := workspace.ReadBranchMeta(task.WorkspaceStateRoot, task.WorkspaceRoot)
+	id := meta.LastPublishedCheckpointID
 	if err != nil {
-		return storeDir, "", true, err
+		return taskPublication{}, err
 	}
 	if found {
-		checkpointID = round
+		if id == "" && round.SealedCheckpoint() != "" {
+			return taskPublication{}, fmt.Errorf("worker round %s has no folder publication", task.ID)
+		}
+		if id != "" || round.FileResult {
+			id, err = round.PublishedCheckpoint(id)
+		}
 	}
-	return storeDir, checkpointID, true, nil
+	return taskPublication{meta: meta, id: id}, err
 }
 
 var (
 	roundCheckpointsMu sync.RWMutex
-	roundCheckpoints   func(jobID string) (checkpointID string, ok bool, err error)
+	roundCheckpoints   func(context.Context, string) (workerrecords.Round, bool, error)
 )
 
-// SetRoundCheckpoints names the checkpoint each worker round published.
-func SetRoundCheckpoints(fn func(jobID string) (string, bool, error)) {
+// SetRoundCheckpoints supplies the round record for a job sharing a branch.
+func SetRoundCheckpoints(fn func(context.Context, string) (workerrecords.Round, bool, error)) {
 	roundCheckpointsMu.Lock()
 	defer roundCheckpointsMu.Unlock()
 	roundCheckpoints = fn
 }
 
-func roundCheckpoint(jobID string) (string, bool, error) {
-	roundCheckpointsMu.RLock()
-	fn := roundCheckpoints
-	roundCheckpointsMu.RUnlock()
-	if fn == nil {
-		return "", false, nil
-	}
-	checkpointID, ok, err := fn(jobID)
+// OpenTaskCheckpointStore loads the selected checkpoint or the current branch checkpoint.
+func OpenTaskCheckpointStore(ctx context.Context, task *api.WorkerTask, checkpointID string) (*checkpoint.Store, checkpoint.Manifest, bool, error) {
+	selected, err := selectTaskResult(ctx, task, checkpointID)
 	if err != nil {
-		return "", false, err
+		return nil, checkpoint.Manifest{}, true, err
 	}
-	return checkpointID, ok && checkpointID != "", nil
+	return selected.open(task, checkpointID)
 }
 
-// OpenTaskCheckpointStore loads the selected checkpoint or the current branch checkpoint.
-func OpenTaskCheckpointStore(task *api.WorkerTask, checkpointID string) (*checkpoint.Store, checkpoint.Manifest, bool, error) {
-	// Ask for store and checkpoint once: a failed round lookup must neither open
-	// another round's checkpoint nor change the job's unreadable-result mark.
-	dir, own, ok, err := taskBranchCheckpoint(task)
-	if !ok {
-		return nil, checkpoint.Manifest{}, false, nil
+func selectTaskResult(ctx context.Context, task *api.WorkerTask, checkpointID string) (taskPublication, error) {
+	selected, err := taskBranchCheckpoint(ctx, task)
+	if checkpointID != "" && errors.Is(err, os.ErrNotExist) {
+		err = errors.Join(checkpoint.ErrStalePreviewCheckpointChanged, err)
 	}
-	if err != nil {
-		return nil, checkpoint.Manifest{}, true, err
-	}
-	store, err := checkpoint.NewStore(dir)
-	if err != nil {
-		return nil, checkpoint.Manifest{}, true, err
-	}
+	return selected, err
+}
+
+func (selected taskPublication) open(task *api.WorkerTask, checkpointID string) (*checkpoint.Store, checkpoint.Manifest, bool, error) {
 	if checkpointID == "" {
-		checkpointID = own
+		if selected.id == "" {
+			return nil, checkpoint.Manifest{}, false, nil
+		}
+		checkpointID = selected.id
+	} else if selected.id == "" || selected.capture && checkpointID != selected.id {
+		return nil, checkpoint.Manifest{}, false, checkpoint.ErrStalePreviewCheckpointChanged
 	}
-	manifest, err := store.LoadManifest(checkpointID)
-	if checkpointID == own && own != "" {
+	store, manifest, err := selected.meta.OpenPublication(task.WorkspaceStateRoot, checkpointID)
+	if err == nil && selected.capture && (manifest.TaskID != task.ID || manifest.ProjectID != task.ProjectID) {
+		err = checkpoint.ErrInvalidManifest
+	}
+	if checkpointID == selected.id {
 		err = observeResult(task, err)
 	}
 	if err != nil {
@@ -105,75 +134,28 @@ func OpenTaskCheckpointStore(task *api.WorkerTask, checkpointID string) (*checkp
 	return store, manifest, true, nil
 }
 
-// OverlayWorkspaceChangedPaths returns overlay changes since the leg started.
-func OverlayWorkspaceChangedPaths(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string) []string {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	paths, err := InspectOverlayChanges(ctx, task, roots, checkpointID)
-	if err != nil {
-		slog.WarnContext(ctx, "workspace baseline changes unavailable", "error", err)
-	}
-	return paths
-}
-
 // InspectOverlayChanges returns overlay changes and any baseline or checkpoint read error.
 func InspectOverlayChanges(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string) ([]string, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if task == nil || !OverlayWorkspaceAvailable(task) {
-		return nil, nil
-	}
-	if _, manifest, hasCheckpoint, err := OpenTaskCheckpointStore(task, checkpointID); err != nil {
-		return nil, err
-	} else if hasCheckpoint {
-		return checkpointManifestChangedPaths(manifest, roots), nil
-	}
-	return inspectLiveOverlayChanges(ctx, task, roots)
+	changes, err := inspectWorkerResult(ctx, task, roots, checkpointID)
+	return changes.Paths(), err
 }
 
-func inspectLiveOverlayChanges(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) ([]string, error) {
-	if task.WorkspaceRoot == "" {
-		return nil, nil
-	}
-	if paths, handled, err := workspace.OverlayWorkspaceDivergencePaths(ctx, task.WorkspaceRoot); handled {
-		if err != nil {
-			return nil, err
-		}
-		if len(roots) > 0 {
-			return FilterOverlayPromoteCandidatePathsForRoots(roots, paths), nil
-		}
-		return promotionstate.FilterOverlayPromoteCandidatePaths(paths), nil
-	}
-	baseline, err := workspacebaseline.Open(ctx, task.WorkspaceBaselinePath, workspacebaseline.ContentStore(task.WorkspaceBaselinePath))
+func inspectWorkerResult(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string) (workspace.BranchChanges, error) {
+	result, err := OpenWorkerResult(ctx, task, roots, checkpointID)
 	if err != nil {
-		return nil, err
+		return workspace.BranchChanges{}, err
 	}
-	defer func() { _ = baseline.Close() }()
-	if len(roots) == 0 {
-		roots, err = workspace.LoadBranchRoots(task.WorkspaceRoot)
-		if err != nil {
-			return nil, err
-		}
-	}
-	changed, err := baseline.Changes(ctx, roots, task.WorkspaceRoot)
-	if err != nil {
-		return nil, err
-	}
-	if len(roots) > 0 {
-		return FilterOverlayPromoteCandidatePathsForRoots(roots, changed), nil
-	}
-	return promotionstate.FilterOverlayPromoteCandidatePaths(changed), nil
+	return result.Changes(ctx)
 }
 
 // OverlayTree compares a running worker's branch with its base for its own tools, over the paths
 // promotion would consider. A layered branch answers from its view; a branch of an earlier format
 // answers from the baseline sealed when its leg began.
-type OverlayTree struct{}
+type OverlayTree struct{ StateRoot string }
 
 // TreeChanges returns the promotion candidates and how each changed.
-func (OverlayTree) TreeChanges(ctx context.Context, tree tools.SourceTree) ([]workspacebaseline.Change, error) {
-	if changes, ok, err := workspace.BranchTreeChanges(ctx, tree.BranchRoot, tree.Roots); ok {
+func (o OverlayTree) TreeChanges(ctx context.Context, tree tools.SourceTree) ([]workspacebaseline.Change, error) {
+	if changes, ok, err := workspace.BranchTreeChanges(ctx, o.StateRoot, tree.BranchRoot, tree.Roots); ok {
 		if err != nil {
 			return nil, err
 		}
@@ -202,11 +184,11 @@ func admittedChanges(roots []projectroot.RootRef, changes []workspacebaseline.Ch
 }
 
 // TreePathChange compares one path. A path promotion omits reads as unchanged.
-func (OverlayTree) TreePathChange(ctx context.Context, tree tools.SourceTree, path string) (workspacebaseline.PathComparison, error) {
+func (o OverlayTree) TreePathChange(ctx context.Context, tree tools.SourceTree, path string) (workspacebaseline.PathComparison, error) {
 	if !overlayTreeAdmits(tree.Roots, path) {
 		return workspacebaseline.PathComparison{}, nil
 	}
-	if comparison, ok, err := workspace.BranchPathChange(ctx, tree.BranchRoot, tree.Roots, path); ok {
+	if comparison, ok, err := workspace.BranchPathChange(ctx, o.StateRoot, tree.BranchRoot, tree.Roots, path); ok {
 		return comparison, err
 	}
 	baseline, err := workspacebaseline.Open(ctx, tree.BaselinePath, workspacebaseline.ContentStore(tree.BaselinePath))
@@ -218,8 +200,8 @@ func (OverlayTree) TreePathChange(ctx context.Context, tree tools.SourceTree, pa
 }
 
 // TreeMovesUnchanged compares content hashes; a baseline stays open for all of them.
-func (OverlayTree) TreeMovesUnchanged(ctx context.Context, tree tools.SourceTree, moves []workspacebaseline.PathMove) (map[workspacebaseline.PathMove]bool, error) {
-	if unchanged, ok, err := workspace.BranchMovesUnchanged(ctx, tree.BranchRoot, tree.Roots, moves); ok {
+func (o OverlayTree) TreeMovesUnchanged(ctx context.Context, tree tools.SourceTree, moves []workspacebaseline.PathMove) (map[workspacebaseline.PathMove]bool, error) {
+	if unchanged, ok, err := workspace.BranchMovesUnchanged(ctx, o.StateRoot, tree.BranchRoot, tree.Roots, moves); ok {
 		return unchanged, err
 	}
 	baseline, err := workspacebaseline.Open(ctx, tree.BaselinePath, workspacebaseline.ContentStore(tree.BaselinePath))
@@ -269,6 +251,9 @@ func OverlayAwaitingPromote(ctx context.Context, task *api.WorkerTask) bool {
 	if task == nil || !task.EffectiveScope().IsWrite() {
 		return false
 	}
+	if task.Status.IsTerminal() {
+		return task.MergeStatus.IsInFlight()
+	}
 	if !OverlayWorkspaceAvailable(task) {
 		return false
 	}
@@ -276,56 +261,6 @@ func OverlayAwaitingPromote(ctx context.Context, task *api.WorkerTask) bool {
 	defer cancel()
 	paths, err := InspectOverlayChanges(ctx, task, nil, "")
 	return err != nil || len(paths) > 0
-}
-
-// OverlayWorkspaceDivergencePaths compares the overlay or published checkpoint with the live project.
-func OverlayWorkspaceDivergencePaths(task *api.WorkerTask, roots []projectroot.RootRef) []string {
-	if task == nil || !task.EffectiveScope().IsWrite() {
-		return nil
-	}
-	if _, manifest, hasCheckpoint, err := OpenTaskCheckpointStore(task, ""); err == nil && hasCheckpoint {
-		return checkpointManifestChangedPaths(manifest, roots)
-	}
-	overlay := strings.TrimSpace(task.WorkspaceRoot)
-	if overlay == "" || !OverlayWorkspaceAvailable(task) {
-		return nil
-	}
-	if paths, handled, err := workspace.OverlayWorkspaceDivergencePaths(context.Background(), overlay); handled && err == nil {
-		if len(roots) > 1 {
-			return FilterOverlayPromoteCandidatePathsForRoots(roots, paths)
-		}
-		return promotionstate.FilterOverlayPromoteCandidatePaths(paths)
-	}
-	if len(roots) > 1 {
-		projSnap, err := SnapshotWorkspaceFromRoots(roots)
-		if err != nil {
-			return nil
-		}
-		changed := DiffBranchWorkspaceSnapshot(roots, overlay, projSnap)
-		return FilterOverlayPromoteCandidatePathsForRoots(roots, changed)
-	}
-	projDir := task.WorkspacePath
-	if len(roots) == 1 {
-		projDir = roots[0].Path
-	}
-	projSnap, err := SnapshotWorkspace(projDir)
-	if err != nil {
-		return nil
-	}
-	var changed []string
-	if len(projSnap) == 0 {
-		overlaySnap, err := SnapshotWorkspace(overlay)
-		if err != nil {
-			return nil
-		}
-		changed = make([]string, 0, len(overlaySnap))
-		for rel := range overlaySnap {
-			changed = append(changed, rel)
-		}
-	} else {
-		changed = DiffWorkspaceSnapshot(overlay, projSnap)
-	}
-	return promotionstate.FilterOverlayPromoteCandidatePaths(changed)
 }
 
 // ResolveWorkerSummaryStatus keeps completed work open until its overlay is resolved.
@@ -348,86 +283,41 @@ func QualifyCheckpointPath(qpath layeredfs.QualifiedPath, roots []projectroot.Ro
 	return projectroot.BaselineDisplayPath(roots, qpath.RootID, rel)
 }
 
-// InspectOverlayChangedEntries returns overlay changed entries with their manifest kinds.
+// InspectOverlayChangedEntries uses the same observation as the preview paths.
 func InspectOverlayChangedEntries(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string) ([]workercompletion.ChangedEntry, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if !OverlayWorkspaceAvailable(task) {
-		return nil, errors.New("worker overlay unavailable")
-	}
-	if _, manifest, hasCheckpoint, err := OpenTaskCheckpointStore(task, checkpointID); err != nil {
-		return nil, err
-	} else if hasCheckpoint {
-		return checkpointManifestChangedEntries(manifest, roots), nil
-	}
-	if task.WorkspaceRoot == "" {
-		return nil, errors.New("worker checkpoint unavailable")
-	}
-	paths, err := inspectLiveOverlayChanges(ctx, task, roots)
+	changes, err := inspectWorkerResult(ctx, task, roots, checkpointID)
 	if err != nil {
 		return nil, err
 	}
-	entries := make([]workercompletion.ChangedEntry, 0, len(paths))
-	for _, p := range paths {
-		entries = append(entries, workercompletion.ChangedEntry{Path: p, Kind: workercompletion.ChangedEntryKindFile})
-	}
-	return entries, nil
+	return WorkerChangedEntries(changes.Entries)
 }
 
-func checkpointManifestChangedPaths(manifest checkpoint.Manifest, roots []projectroot.RootRef) []string {
-	changed := make([]string, 0, len(manifest.Entries))
-	for _, e := range manifest.Entries {
-		if rel := QualifyCheckpointPath(e.Path, roots); rel != "" {
-			changed = append(changed, rel)
-		}
+// InspectManifestChangedEntries translates one checkpoint manifest (standalone or composed)
+// into changed entries using the same root admission and path formatting as preview paths.
+func InspectManifestChangedEntries(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, store *checkpoint.Store, manifest checkpoint.Manifest) ([]workercompletion.ChangedEntry, error) {
+	changes, err := CheckpointResult(task, roots, store, manifest).Changes(ctx)
+	if err != nil {
+		return nil, err
 	}
-	if len(roots) > 0 {
-		return FilterOverlayPromoteCandidatePathsForRoots(roots, changed)
-	}
-	return promotionstate.FilterOverlayPromoteCandidatePaths(changed)
+	return WorkerChangedEntries(changes.Entries)
 }
 
-func checkpointManifestChangedEntries(manifest checkpoint.Manifest, roots []projectroot.RootRef) []workercompletion.ChangedEntry {
-	entries := make([]workercompletion.ChangedEntry, 0, len(manifest.Entries))
-	for _, e := range manifest.Entries {
-		rel := QualifyCheckpointPath(e.Path, roots)
-		if rel == "" {
-			continue
+// WorkerChangedEntries translates inspected kinds into the report vocabulary.
+func WorkerChangedEntries(entries []workspace.BranchEntry) ([]workercompletion.ChangedEntry, error) {
+	out := make([]workercompletion.ChangedEntry, 0, len(entries))
+	for _, entry := range entries {
+		change := workercompletion.ChangedEntry{Path: entry.Path, Deleted: entry.Deleted}
+		switch entry.Kind {
+		case layeredfs.EntryDirectory:
+			change.Kind = workercompletion.ChangedEntryKindDirectory
+		case layeredfs.EntrySymlink:
+			change.Kind = workercompletion.ChangedEntryKindSymlink
+		case layeredfs.EntryRegular:
+			change.Kind = workercompletion.ChangedEntryKindFile
+		default:
+			return nil, fmt.Errorf("unknown changed entry kind %q at %s", entry.Kind, entry.Path)
 		}
-		if len(roots) > 0 {
-			if len(FilterOverlayPromoteCandidatePathsForRoots(roots, []string{rel})) == 0 {
-				continue
-			}
-		} else if promotionstate.OmitOverlayPromotePath(rel) {
-			continue
-		}
-		kind, ok := changedEntryKindFromLayeredFS(e.Kind, e.Base.Kind, e.Deleted)
-		if !ok {
-			continue
-		}
-		entries = append(entries, workercompletion.ChangedEntry{
-			Path:    rel,
-			Kind:    kind,
-			Deleted: e.Deleted,
-		})
+		out = append(out, change)
 	}
-	return entries
-}
-
-func changedEntryKindFromLayeredFS(kind, baseKind layeredfs.EntryKind, deleted bool) (workercompletion.ChangedEntryKind, bool) {
-	k := kind
-	if deleted && (k == "" || k == layeredfs.EntryAbsent) {
-		k = baseKind
-	}
-	switch k {
-	case layeredfs.EntryDirectory:
-		return workercompletion.ChangedEntryKindDirectory, true
-	case layeredfs.EntrySymlink:
-		return workercompletion.ChangedEntryKindSymlink, true
-	case layeredfs.EntryRegular:
-		return workercompletion.ChangedEntryKindFile, true
-	default:
-		return "", false
-	}
+	return out, nil
 }

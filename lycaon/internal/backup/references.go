@@ -44,7 +44,7 @@ func snapshotHasTable(ctx context.Context, snapshot db.DBTX, name string) (bool,
 
 // validateArchiveReferences checks that files holds everything the captured store refers to. A
 // worker tree for which leftInPlace reports true stays where it is and is not required in files.
-func validateArchiveReferences(ctx context.Context, snapshot db.DBTX, files map[string]archiveSource, leftInPlace func(root string) bool) error {
+func validateArchiveReferences(ctx context.Context, snapshot db.DBTX, files map[string]archiveSource, retainedTrees []string, leftInPlace func(root string) bool) error {
 	query := retainedFilesQuery
 	hasPendingSpills, err := snapshotHasTable(ctx, snapshot, "pending_compaction_spill_refs")
 	if err != nil {
@@ -94,7 +94,7 @@ func validateArchiveReferences(ctx context.Context, snapshot db.DBTX, files map[
 	if err := validateWorkerManifests(ctx, snapshot, files); err != nil {
 		return err
 	}
-	if err := validateWorkerCheckpoints(ctx, snapshot, files, leftInPlace); err != nil {
+	if err := validateWorkerCheckpoints(ctx, snapshot, files, retainedTrees, leftInPlace); err != nil {
 		return err
 	}
 	if err := validateRewindJournals(ctx, snapshot, files); err != nil {
@@ -173,7 +173,7 @@ func validateStagedReferences(ctx context.Context, stagingDir string, manifest M
 	for _, file := range manifest.Files {
 		files[file.RelPath] = archiveSource{path: filepath.Join(stagingDir, filepath.FromSlash(file.RelPath)), kind: file.Kind}
 	}
-	return validateArchiveReferences(ctx, snapshot, files, placedOnDevice(configDir))
+	return validateArchiveReferences(ctx, snapshot, files, manifest.RetainedBranchTrees, placedOnDevice(configDir))
 }
 
 func validateWorkerManifests(ctx context.Context, snapshot db.DBTX, files map[string]archiveSource) error {

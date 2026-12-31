@@ -9,9 +9,47 @@ import (
 // PlanStubTitleLabel is the agent-facing requirement for a declared blueprint name.
 const PlanStubTitleLabel = "`title:` in frontmatter (a name, not the host placeholder)"
 
+// blueprintRequirement is one thing a blueprint must carry.
+type blueprintRequirement struct {
+	// name is what a reader sees it called in the document.
+	name string
+	// label is how the agent must write it.
+	label string
+	met   func(text string) bool
+}
+
+// blueprintRequirements holds what each blueprint condition requires, by
+// condition id.
+var blueprintRequirements = map[string]func() []blueprintRequirement{
+	"plan_stub_valid":         planStubRequirements,
+	"options_selection_valid": optionsSelectionRequirements,
+}
+
+// BlueprintMissing names what text still needs for a blueprint condition to
+// hold. It is empty for a condition that declares no requirements.
+func BlueprintMissing(conditionID, text string) []string {
+	requirements := blueprintRequirements[conditionID]
+	if requirements == nil {
+		return nil
+	}
+	var missing []string
+	for _, requirement := range requirements() {
+		if !requirement.met(text) {
+			missing = append(missing, requirement.name)
+		}
+	}
+	return missing
+}
+
+// blueprintValidText reports whether an authored draft meets every requirement
+// of a blueprint condition.
+func blueprintValidText(conditionID, text string) bool {
+	return BlueprintMaterializedText(text) && len(BlueprintMissing(conditionID, text)) == 0
+}
+
 // PlanStubValidText reports whether plan markdown satisfies plan_stub_valid.
 func PlanStubValidText(text string) bool {
-	return BlueprintMaterializedText(text) && len(PlanStubMissingRequired(text)) == 0
+	return blueprintValidText("plan_stub_valid", text)
 }
 
 // planStubHeadings is the ## sections plan_stub_valid enforces. The first entry
@@ -25,45 +63,51 @@ var planStubHeadings = [][]string{
 	{"## Approach", "## Expand", "## Expansion scope"},
 }
 
+func planStubRequirements() []blueprintRequirement {
+	out := make([]blueprintRequirement, 0, len(planStubHeadings)+1)
+	for _, row := range planStubHeadings {
+		out = append(out, blueprintRequirement{
+			name:  strings.TrimPrefix(row[0], "## "),
+			label: row[0],
+			met:   func(text string) bool { return !PlanSectionMissing(text, row...) },
+		})
+	}
+	out = append(out, blueprintRequirement{name: "title", label: PlanStubTitleLabel, met: func(text string) bool {
+		_, ok := blueprintfile.DeclaredTitle(text)
+		return ok
+	}})
+	fields, _ := PlanBlueprintFields()
+	for _, field := range fields {
+		out = append(out, blueprintRequirement{name: field.Key, label: field.Prompt(), met: func(text string) bool {
+			_, ok := PlanFieldDeclared(text, field.Key)
+			return ok
+		}})
+	}
+	return out
+}
+
 // PlanStubRequiredLabels is everything a valid stub must carry: the canonical ##
 // headings plus each structured frontmatter field, rendered the way the agent
 // must write it.
 func PlanStubRequiredLabels() []string {
-	out := make([]string, 0, len(planStubHeadings))
-	for _, row := range planStubHeadings {
-		out = append(out, row[0])
-	}
-	out = append(out, PlanStubTitleLabel)
-	fields, _ := PlanBlueprintFields()
-	for _, field := range fields {
-		out = append(out, field.Prompt())
-	}
-	return out
+	return planStubLabels(func(blueprintRequirement) bool { return true })
 }
 
 // PlanStubMissingRequired returns required stub labels that are still absent —
 // a heading missing or empty, or a structured field whose frontmatter value is
 // absent or outside its declared vocabulary.
 func PlanStubMissingRequired(text string) []string {
-	if strings.TrimSpace(text) == "" {
-		return PlanStubRequiredLabels()
-	}
-	var missing []string
-	for _, row := range planStubHeadings {
-		if PlanSectionMissing(text, row...) {
-			missing = append(missing, row[0])
+	return planStubLabels(func(requirement blueprintRequirement) bool { return !requirement.met(text) })
+}
+
+func planStubLabels(keep func(blueprintRequirement) bool) []string {
+	var labels []string
+	for _, requirement := range planStubRequirements() {
+		if keep(requirement) {
+			labels = append(labels, requirement.label)
 		}
 	}
-	if _, ok := blueprintfile.DeclaredTitle(text); !ok {
-		missing = append(missing, PlanStubTitleLabel)
-	}
-	fields, _ := PlanBlueprintFields()
-	for _, field := range fields {
-		if _, ok := PlanFieldDeclared(text, field.Key); !ok {
-			missing = append(missing, field.Prompt())
-		}
-	}
-	return missing
+	return labels
 }
 
 // MarkdownH2Headings returns non-empty ## headings present in markdown (ATX H2 only).

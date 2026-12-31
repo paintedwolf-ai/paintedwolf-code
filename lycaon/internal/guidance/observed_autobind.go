@@ -16,9 +16,6 @@ func BuildObservedAutobindGrounding(roots evidence.CitationRoots, ev evidence.Le
 	}
 	FillObservedSamples(g, ev)
 	StampEvidenceRecords(g, ev)
-	if report.Verification != nil && report.Verification.Valid() {
-		g.Verification = &api.CitationVerification{Method: report.Verification.Method, Reason: report.Verification.Reason}
-	}
 	return g
 }
 

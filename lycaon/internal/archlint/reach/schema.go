@@ -7,10 +7,11 @@ import (
 	"strings"
 )
 
-// Schema lists the tables a fresh store creates and the view and trigger
-// bodies that read tables inside the database.
+// Schema lists the tables a fresh store creates, their columns, and the view
+// and trigger bodies that read tables inside the database.
 type Schema struct {
 	Tables  []Table
+	Columns []Column
 	Readers []string
 }
 
@@ -54,6 +55,7 @@ func ParseSchema(path string) (Schema, error) {
 		}
 	}
 	s.flush(reader)
+	s.Columns = createdColumns(string(raw), linePos(path, string(raw)))
 	return s, nil
 }
 

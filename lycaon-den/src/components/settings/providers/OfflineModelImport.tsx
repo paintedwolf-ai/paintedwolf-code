@@ -30,7 +30,7 @@ export function OfflineModelImport(props: Props) {
             <label>Bundle file or folder
               <input value={path()} onInput={event => setPath(event.currentTarget.value)} />
             </label>
-            <DenButton variant="secondary" disabled={props.busy || !path().trim()} onClick={() => void props.onImport(path().trim())}>Import bundle</DenButton>
+            <DenButton variant="secondary" disabled={props.busy || !path().trim()} onClick={() => void props.onImport(path())}>Import bundle</DenButton>
           </>
         }>
           <DenButton variant="secondary" disabled={props.busy} onClick={() => void pick(false)}>Choose archive…</DenButton>

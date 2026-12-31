@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	workflow "github.com/lycaon/lycaon/internal/workflow"
+	workflowblueprintfiles "github.com/lycaon/lycaon/internal/workflow/blueprintfiles"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/workflowtest"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -34,7 +35,8 @@ func TestPlanCatalogHappyPathReachesExecutionSubroutine(t *testing.T) {
 	testutil.FailErr(t, "advance expand", err)
 	run, err = completePlanReviewAtDepthNone(ctx, mgr, run)
 	testutil.FailErr(t, "skip review", err)
-	run, err = mgr.Approvals.SyncHumanApproval(workflowCaller(t, repositories), run.ID, projectDir)
+	content, _ := workflowblueprintfiles.ResolveContent(ctx, run, projectDir, run.BlueprintPath)
+	run, err = mgr.Approvals.SyncHumanApproval(workflowCaller(t, repositories), run.ID, projectDir, workflowdef.HashBlueprintContent(content))
 	testutil.FailErr(t, "SyncHumanApproval", err)
 	if run.CurrentPhase != "execute" {
 		t.Fatalf("phase = %q want execute after approval", run.CurrentPhase)
@@ -81,7 +83,8 @@ func TestPlanResearchDepthNoneReachesExecutionSubroutine(t *testing.T) {
 	if parent.CurrentPhase != "approve" {
 		t.Fatalf("phase = %q want approve before human approval", parent.CurrentPhase)
 	}
-	parent, err = mgr.Approvals.SyncHumanApproval(workflowCaller(t, sessStore), parent.ID, dir)
+	parentContent, _ := workflowblueprintfiles.ResolveContent(ctx, parent, dir, parent.BlueprintPath)
+	parent, err = mgr.Approvals.SyncHumanApproval(workflowCaller(t, sessStore), parent.ID, dir, workflowdef.HashBlueprintContent(parentContent))
 	testutil.FailErr(t, "SyncHumanApproval", err)
 	if parent.CurrentPhase != "execute" {
 		t.Fatalf("phase = %q want execute", parent.CurrentPhase)

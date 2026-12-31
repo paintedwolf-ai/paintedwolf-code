@@ -44,7 +44,7 @@ type Turns interface {
 type WorkerStop interface {
 	CancelWorkersByRunID(context.Context, string, string) error
 	SettleWorkerCancellationsByRunID(context.Context, string, string) error
-	HoldPendingWorkersByRunID(context.Context, string, string) error
+	ReportWorkersHeldByPause(context.Context, string, string) error
 	WithdrawPlannedWorkersByRunID(context.Context, string) error
 }
 
@@ -71,7 +71,7 @@ type Approvals interface {
 
 type Phases interface {
 	InitializeVars(context.Context, *api.Session, *api.WorkflowRun, workflowdef.Manifest, map[string]any) (map[string]any, error)
-	ActivateInitial(context.Context, *api.WorkflowRun, workflowdef.Manifest, string, bool) (*api.WorkflowRun, error)
+	ActivateInitial(context.Context, *api.WorkflowRun, workflowdef.Manifest, string, bool, func()) (*api.WorkflowRun, error)
 	TryAutoAdvance(context.Context, string) (*api.WorkflowRun, error)
 }
 
@@ -93,8 +93,8 @@ type AskCancellation interface {
 }
 
 type Settlement interface {
-	ResumeParentAfterChildExit(context.Context, *api.WorkflowRun, string) (*api.WorkflowRun, error)
-	ReconcileTerminalRun(context.Context, *api.WorkflowRun) error
+	ReconcileRun(context.Context, string) (*api.WorkflowRun, error)
+	EntryOwesWork(context.Context, *api.WorkflowRun) (bool, error)
 }
 
 type Ambient interface {

@@ -58,9 +58,9 @@ func TestNativeCommandFileInputsCarryBytesWithoutSourceMetadata(t *testing.T) {
 
 	program.Runtime.Owners = func(tc tools.ToolContext, frame *projectpaths.ProgramPaths, memory *toolcontract.ProgramMemory, admission tooloutput.SpillAdmission) (command.ProgramOwners, error) {
 		owners := &mutation.Owners{Revisions: native.ExecutionRevisions{Boundary: program.Runtime.Boundary, Memory: memory}, Pins: program.Recorder, Admission: admission}
-		input := &mutation.Publication{Owners: owners, Program: mutation.Program{Paths: frame}, Tools: tc}
-		return command.ProgramOwners{Input: input, Redirections: func(paths *projectpaths.ProgramPaths, admit tools.CommandOutputAdmission) (commandprogram.InputRedirection, commandprogram.OutputPublication) {
-			return &mutation.Publication{Owners: owners, Program: mutation.Program{Paths: paths}, Tools: tc, Admission: admit}, nil
+		return command.ProgramOwners{BindFileIO: func(paths *projectpaths.ProgramPaths, admit tools.CommandOutputAdmission) commandprogram.FileIO {
+			input := &mutation.Publication{Owners: owners, Program: mutation.Program{Paths: paths}, Tools: tc, Admission: admit}
+			return commandprogram.FileIO{Input: input}
 		}}, nil
 	}
 	readRoot := t.TempDir()

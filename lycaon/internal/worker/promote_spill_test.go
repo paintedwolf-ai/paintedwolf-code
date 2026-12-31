@@ -37,7 +37,7 @@ func TestPreviewForSessionWritesSpillPathOnConflict(t *testing.T) {
 		ParentSessionID:       "parent-1",
 		ProjectID:             testdbseed.DefaultProjectID,
 		WorkspacePath:         dir,
-		WorkspaceRoot:         branch,
+		WorkerFolders:         testbaseline.Folders(t, branch),
 		MergeStatus:           api.WorkerMergeStatusPending,
 		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"d.go"}},
 		WorkspaceBaselinePath: testbaseline.FromFiles(t, "root", map[string]testbaseline.File{"d.go": {Content: "original\n"}}),
@@ -79,7 +79,7 @@ func TestPreviewForSessionPathFilter(t *testing.T) {
 		ParentSessionID:       "parent-1",
 		ProjectID:             testdbseed.DefaultProjectID,
 		WorkspacePath:         dir,
-		WorkspaceRoot:         branch,
+		WorkerFolders:         testbaseline.Folders(t, branch),
 		MergeStatus:           api.WorkerMergeStatusPending,
 		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"a.go", "b.go"}},
 		WorkspaceBaselinePath: testbaseline.FromFiles(t, "root", map[string]testbaseline.File{"a.go": {Content: "original-a\n"}, "b.go": {Content: "same-b\n"}}),
@@ -110,7 +110,7 @@ func TestPreviewForSessionRejectsUnchangedPath(t *testing.T) {
 		ParentSessionID:       "parent-1",
 		ProjectID:             testdbseed.DefaultProjectID,
 		WorkspacePath:         dir,
-		WorkspaceRoot:         branch,
+		WorkerFolders:         testbaseline.Folders(t, branch),
 		MergeStatus:           api.WorkerMergeStatusPending,
 		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"in.go"}},
 		WorkspaceBaselinePath: testbaseline.FromFiles(t, "root", map[string]testbaseline.File{"in.go": {Content: "x\n"}}),
@@ -599,7 +599,7 @@ func TestPromotePathsManifestRealFilesystemBoundaryDecision001(t *testing.T) {
 		ParentSessionID:       "parent-1",
 		ProjectID:             testdbseed.DefaultProjectID,
 		WorkspacePath:         dir,
-		WorkspaceRoot:         branch,
+		WorkerFolders:         testbaseline.Folders(t, branch),
 		MergeStatus:           api.WorkerMergeStatusPending,
 		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite},
 		WorkspaceBaselinePath: testbaseline.FromFiles(t, "root", map[string]testbaseline.File{}),
@@ -664,7 +664,7 @@ func TestPreviewOverlayDescendantSelectionAndPrefixNonMatch(t *testing.T) {
 		ParentSessionID:       "parent-1",
 		ProjectID:             testdbseed.DefaultProjectID,
 		WorkspacePath:         dir,
-		WorkspaceRoot:         branch,
+		WorkerFolders:         testbaseline.Folders(t, branch),
 		MergeStatus:           api.WorkerMergeStatusPending,
 		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"src/**"}},
 		WorkspaceBaselinePath: testbaseline.FromFiles(t, "root", map[string]testbaseline.File{}),
@@ -877,7 +877,7 @@ func TestTwoFilteredPreviewsOfSameOverlayDoNotOverwriteSpills(t *testing.T) {
 		ParentSessionID:       "parent-1",
 		ProjectID:             testdbseed.DefaultProjectID,
 		WorkspacePath:         dir,
-		WorkspaceRoot:         branch,
+		WorkerFolders:         testbaseline.Folders(t, branch),
 		MergeStatus:           api.WorkerMergeStatusPending,
 		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"alpha/**"}},
 		WorkspaceBaselinePath: testbaseline.FromFiles(t, "root", map[string]testbaseline.File{}),
@@ -1271,6 +1271,11 @@ func parsePromotePathsManifest(raw string) ([]worker.PromotePathManifestRow, err
 }
 
 func TestOverlayProjectionRefusesUndeclaredEntryKinds(t *testing.T) {
+	legacy := api.WorkerMergeResult{ResultHandle: "overlay-1", Mode: "preview", Paths: []string{"a"}, CleanPaths: []string{"a"}}
+	proj, err := worker.ProjectOverlayToolResult(legacy)
+	if err != nil || proj.StatusCounts[api.WorkerPromotePathOutcomeClean] != 1 || len(proj.FileStatusCounts)+len(proj.DirStatusCounts) != 0 || proj.Changed != nil {
+		t.Fatalf("path-only result lost its outcome or acquired a kind: %+v, %v", proj, err)
+	}
 	for _, kind := range []string{"", "socket"} {
 		out := api.WorkerMergeResult{ResultHandle: "overlay-1", Mode: "preview", Paths: []string{"a", "b"}}
 		appendChangedEntry(&out, "a", workercompletion.ChangedEntryKindFile)

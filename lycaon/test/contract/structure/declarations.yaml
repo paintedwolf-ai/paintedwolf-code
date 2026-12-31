@@ -58,6 +58,11 @@ internal/projectsource:
     description: Filesystem observation, navigation, search, and durable file
         operations over project sources.
 
+internal/testsetup:
+    kind: container
+    description: Shared setup for test processes and suites. Each member owns
+        installation and isolation for one subsystem or fixture catalog.
+
 internal/testutil:
     kind: container
     description: Shared test helpers and hermetic fixtures for tests and

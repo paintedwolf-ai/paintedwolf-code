@@ -46,8 +46,8 @@ func TestPresentCloseoutMarkdown(t *testing.T) {
 		{"search root is not a path", "No matches [grep#1] anywhere.", "No matches anywhere."},
 		{"group", "Both [read#3:1, task#1, internal/a.go:2] agree.", "Both [internal/a.go:1](internal/a.go#L1), [internal/a.go:2](internal/a.go#L2) agree."},
 		{"group of nothing", "Done [task#1, command#4].", "Done."},
-		{"verify line goes", "Fixed.\n[verify: targeted - Checked it] [command#4]\n", "Fixed."},
-		{"directive paragraph goes", "Fixed.\n\n[verify: targeted - Checked it]\n\nNext.", "Fixed.\n\nNext."},
+		{"verify bracket text stays literal", "Fixed.\n[verify: targeted - Checked it] [command#4]\n", "Fixed.\n[verify: targeted - Checked it]"},
+		{"artifact directive paragraph goes", "Fixed.\n\n[artifact:11111111-1111-1111-1111-111111111111]\n\nNext.", "Fixed.\n\nNext."},
 		{"artifact goes", "See it. [artifact: 11111111-1111-1111-1111-111111111111]", "See it."},
 		{"observed link stays", "Per [spec](https://example.test/seen).", "Per [spec](https://example.test/seen)."},
 		{"unobserved link keeps its label", "Per [spec](https://example.test/other).", "Per spec."},
@@ -57,7 +57,7 @@ func TestPresentCloseoutMarkdown(t *testing.T) {
 		{"AC-AST-07 unresolved reference goes", "Claim [read#99:2] stands.", "Claim stands."},
 		{"AC-AST-20 fence is the document", "```md\nAt [read#3:4] and [task#1].\n```\n", "At [internal/a.go:4](internal/a.go#L4)."},
 		{"unsupported range goes", "Claim [read#4:2-50] stands.", "Claim stands."},
-		{"damaged node goes", "Claim [read#x] stands [verify: nope].", "Claim stands."},
+		{"damaged node goes", "Claim [read#x] stands [artifact: nope].", "Claim stands."},
 		{"AC-AST-14 fence is byte for byte", "Syntax:\n\n" + fence + "\n\nEnd [task#1].", "Syntax:\n\n" + fence + "\n\nEnd."},
 		{"AC-AST-14 inline code", "Write `[read#1]` to cite.", "Write `[read#1]` to cite."},
 		{"AC-AST-05 prose brackets", "A [sic] and [draft] note.", "A [sic] and [draft] note."},
@@ -78,7 +78,7 @@ func TestPresentCloseoutMarkdown(t *testing.T) {
 // With nothing for the ledger to add, acceptance equals the structural projection.
 func TestPresentationAgreesWithProjection(t *testing.T) {
 	t.Parallel()
-	source := "Intro [task#1].\n\n```\n[read#1]\n```\n\nSee [internal/a.go:7] and [spec](https://example.test/seen) and `x`.\n[verify: targeted - y] [command#4]\n"
+	source := "Intro [task#1].\n\n```\n[read#1]\n```\n\nSee [internal/a.go:7] and [spec](https://example.test/seen) and `x`.\n[artifact:11111111-1111-1111-1111-111111111111] [command#4]\n"
 	projected := citationmd.Project(citationmd.Parse(source, citationmd.Options{}))
 	if accepted := present(source, presentationLedger()); accepted != projected {
 		t.Fatalf("accepted %q\nprojected %q", accepted, projected)

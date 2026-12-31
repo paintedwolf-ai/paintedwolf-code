@@ -8,7 +8,6 @@ import (
 	"unicode"
 
 	"github.com/lycaon/lycaon/internal/hostmarker"
-	"github.com/lycaon/lycaon/internal/verification"
 )
 
 var (
@@ -25,12 +24,11 @@ type parsedMember struct {
 	end      int
 	citation *Citation
 	artifact string
-	verify   *verification.Assessment
 	repair   *Repair
 }
 
 func (m parsedMember) occurrence() Occurrence {
-	return Occurrence{Kind: m.kind, Citation: m.citation, Artifact: m.artifact, Verify: m.verify, Repair: m.repair}
+	return Occurrence{Kind: m.kind, Citation: m.citation, Artifact: m.artifact, Repair: m.repair}
 }
 
 // parsedNode is a closed node's meaning. prose means the bracket turned out to
@@ -48,8 +46,6 @@ type parsedNode struct {
 func parseNode(token string, mode bodyMode, attempt, indexed bool, opts Options) parsedNode {
 	body := token[1 : len(token)-1]
 	switch mode {
-	case modeVerify:
-		return parseVerify(body)
 	case modeArtifact:
 		return parseArtifact(body)
 	case modeRepair:

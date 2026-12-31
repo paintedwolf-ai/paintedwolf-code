@@ -13,6 +13,7 @@ import (
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/snapshottest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -61,7 +62,7 @@ func TestScanAdmissionKeySeparatesDistinctWork(t *testing.T) {
 func TestScanFailsWhenTheBoundSnapshotIsNotResident(t *testing.T) {
 	database := testdbfixture.Open(t, "store.db")
 	sqlStore := scanbase.NewSQLStore(database)
-	snapshots := testSnapshots(t, sqlStore)
+	snapshots := snapshottest.Open(t, sqlStore.DB(), t.TempDir())
 	root := t.TempDir()
 	testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\n"), 0o644))
 
@@ -100,7 +101,7 @@ func TestScanFailsWhenTheBoundSnapshotIsNotResident(t *testing.T) {
 func TestScanUsesIsolatedSnapshotWhileLiveFilesMove(t *testing.T) {
 	database := testdbfixture.Open(t, "store.db")
 	sqlStore := scanbase.NewSQLStore(database)
-	snapshots := testSnapshots(t, sqlStore)
+	snapshots := snapshottest.Open(t, sqlStore.DB(), t.TempDir())
 	root := t.TempDir()
 	main := filepath.Join(root, "main.go")
 	testutil.FailErr(t, "write source", os.WriteFile(main, []byte("package main\n"), 0o644))
@@ -154,7 +155,7 @@ func TestScanUsesIsolatedSnapshotWhileLiveFilesMove(t *testing.T) {
 func TestScanAcceptsIdenticalContentWithNewMetadata(t *testing.T) {
 	database := testdbfixture.Open(t, "store.db")
 	sqlStore := scanbase.NewSQLStore(database)
-	snapshots := testSnapshots(t, sqlStore)
+	snapshots := snapshottest.Open(t, sqlStore.DB(), t.TempDir())
 	root := t.TempDir()
 	path := filepath.Join(root, "main.go")
 	testutil.FailErr(t, "write source", os.WriteFile(path, []byte("package main\n"), 0o644))

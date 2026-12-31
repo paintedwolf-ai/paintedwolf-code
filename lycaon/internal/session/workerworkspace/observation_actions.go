@@ -39,26 +39,6 @@ func (o *WorkspaceObservationOps) ObserveWorkerRead(ctx context.Context, tctx to
 	)
 }
 
-// ObserveWorkerWrite implements tools.WorkerObservationCoordinator for structured write facts.
-func (o *WorkspaceObservationOps) ObserveWorkerWrite(ctx context.Context, tctx tools.ToolContext, facts tools.WorkerFileObservationFacts) {
-	if o == nil || o.svc == nil {
-		return
-	}
-	jobID := firstNonEmpty(tctx.Identity.WorkerJobID, workercontext.Job(ctx))
-	sessionID := strings.TrimSpace(tctx.Identity.SessionID)
-	if jobID == "" && sessionID == "" && strings.TrimSpace(tctx.Source.WorkerBranchRoot) == "" {
-		return
-	}
-	o.RecordUpperWriteWithFacts(
-		jobID,
-		sessionID,
-		tctx.ActiveRootPath(),
-		tctx.Source.WorkerBranchRoot,
-		tctx.Source.Roots,
-		facts,
-	)
-}
-
 // ObserveReadWithFacts records a file read observation using structured facts from the read boundary
 // without performing a second file read. When digest facts are unavailable, it preserves explicit
 // unknown/partial evidence.
@@ -115,12 +95,6 @@ func (o *WorkspaceObservationOps) RecordUpperWriteWithFacts(
 	if !facts.Complete {
 		sha = ""
 	}
-	if sha == "" {
-		if latest, ok := tr.LatestObservationForPath(qpath); ok && latest.Layer == layeredfs.LayerPrivate && latest.SHA256 != "" {
-			tr.RecordWorkerMutation(qpath, observation.TrunkWriteInPlace)
-			return
-		}
-	}
 	modNS := facts.ModTimeNS
 	if modNS == 0 {
 		modNS = time.Now().UnixNano()
@@ -140,19 +114,6 @@ func (o *WorkspaceObservationOps) RecordUpperWriteWithFacts(
 	}
 	tr.RecordServerFSObservation(ev)
 	tr.RecordWorkerMutation(qpath, observation.TrunkWriteInPlace)
-}
-
-// RecordUpperWrite pins rawPath as LayerPrivate on the workspace's scoped tracker.
-func (o *WorkspaceObservationOps) RecordUpperWrite(
-	jobID, childSessionID, workspacePath, branchRoot string,
-	roots []projectroot.RootRef,
-	rawPath string,
-) {
-	o.RecordUpperWriteWithFacts(jobID, childSessionID, workspacePath, branchRoot, roots, tools.WorkerFileObservationFacts{
-		RelPath:  rawPath,
-		Layer:    "private",
-		Complete: false,
-	})
 }
 
 // BindVerificationReceipt snapshots and binds the current observed sources and scope generation

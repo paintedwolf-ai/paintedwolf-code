@@ -4,6 +4,7 @@ package workertopology
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -19,6 +20,7 @@ import (
 type Runtime struct {
 	Records *workerrecords.Store
 	Queue   worker.WorkerQueue
+	Tasks   worker.WorkerTasks
 
 	mu            sync.Mutex
 	batches       map[string]*orchestration.TopologyBatch
@@ -28,10 +30,14 @@ type Runtime struct {
 }
 
 // New constructs a durable worker-backed topology runtime.
-func New(records *workerrecords.Store, queue worker.WorkerQueue) *Runtime {
+func New(records *workerrecords.Store, queue worker.WorkerQueue, tasks worker.WorkerTasks) *Runtime {
+	if records == nil || queue == nil || tasks == nil {
+		panic("topology runtime requires worker records, a queue and its tasks")
+	}
 	return &Runtime{
 		Records:       records,
 		Queue:         queue,
+		Tasks:         tasks,
 		batches:       make(map[string]*orchestration.TopologyBatch),
 		units:         make(map[string][]orchestration.TopologyUnit),
 		bySession:     make(map[string]string),
@@ -44,9 +50,6 @@ func (r *Runtime) CreateBatch(
 	batch orchestration.TopologyBatch,
 	units []orchestration.TopologyUnit,
 ) (*orchestration.TopologyBatch, []orchestration.TopologyUnit, error) {
-	if r == nil || r.Records == nil {
-		return nil, nil, fmt.Errorf("topology worker records not configured")
-	}
 	if strings.TrimSpace(batch.ID) == "" {
 		batch.ID = uuid.NewString()
 	}
@@ -69,7 +72,7 @@ func (r *Runtime) CreateBatch(
 		} else if strings.TrimSpace(batch.BlueprintPath) != "" {
 			workflowWorkID = u.WorkID
 		}
-		op := workerrecords.Op{ID: "topology:" + batch.ID + ":worker:" + u.WorkID}
+		op := workerrecords.Op{ID: "topology:" + batch.ID + ":worker:" + u.WorkID + ":" + uuid.NewString()}
 		receipt, err := r.Records.CreateWorker(ctx, actor, op, workerrecords.WorkerSpec{
 			AgentType:      u.AgentType,
 			ScopeMode:      mode,
@@ -99,8 +102,32 @@ func (r *Runtime) CreateBatch(
 
 	r.mu.Lock()
 	stored := batch
-	r.batches[stored.ID] = &stored
-	r.units[stored.ID] = append([]orchestration.TopologyUnit(nil), createdUnits...)
+	if existing, ok := r.batches[stored.ID]; ok {
+		r.units[stored.ID] = append(r.units[stored.ID], createdUnits...)
+		if stored.WorkspacePath != "" {
+			existing.WorkspacePath = stored.WorkspacePath
+		}
+		if stored.WorkspaceMode != "" {
+			existing.WorkspaceMode = stored.WorkspaceMode
+		}
+		if stored.Task != "" {
+			existing.Task = stored.Task
+		}
+		if stored.Pattern != "" {
+			existing.Pattern = stored.Pattern
+		}
+		if stored.WorkflowID != "" {
+			existing.WorkflowID = stored.WorkflowID
+		}
+		if stored.WorkflowVersion != "" {
+			existing.WorkflowVersion = stored.WorkflowVersion
+		}
+		existing.Status = computeBatchStatus(r.units[stored.ID], existing.Status)
+		stored = *existing
+	} else {
+		r.batches[stored.ID] = &stored
+		r.units[stored.ID] = append([]orchestration.TopologyUnit(nil), createdUnits...)
+	}
 	if s := strings.TrimSpace(stored.SessionID); s != "" {
 		r.bySession[s] = stored.ID
 	}
@@ -114,9 +141,6 @@ func (r *Runtime) CreateBatch(
 }
 
 func (r *Runtime) BatchBySession(_ context.Context, sessionID string) (string, bool, error) {
-	if r == nil {
-		return "", false, nil
-	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	id, ok := r.bySession[strings.TrimSpace(sessionID)]
@@ -125,19 +149,51 @@ func (r *Runtime) BatchBySession(_ context.Context, sessionID string) (string, b
 
 func (r *Runtime) BatchByWorkflowRun(ctx context.Context, workflowRunID string) (string, bool, error) {
 	workflowRunID = strings.TrimSpace(workflowRunID)
-	if r == nil || r.Records == nil || workflowRunID == "" {
+	if workflowRunID == "" {
 		return "", false, nil
 	}
-	r.mu.Lock()
-	if id, ok := r.byWorkflowRun[workflowRunID]; ok {
-		r.mu.Unlock()
-		return id, true, nil
-	}
-	r.mu.Unlock()
-
-	workers, err := r.Records.ByWorkflowRun(ctx, workflowRunID)
+	units, bound, err := r.loadOpenWorkflowUnits(ctx, workflowRunID)
 	if err != nil {
 		return "", false, err
+	}
+	if len(bound) == 0 {
+		r.mu.Lock()
+		if oldID, ok := r.byWorkflowRun[workflowRunID]; ok {
+			delete(r.byWorkflowRun, workflowRunID)
+			delete(r.batches, oldID)
+			delete(r.units, oldID)
+		}
+		r.mu.Unlock()
+		return "", false, nil
+	}
+
+	r.mu.Lock()
+	batchID := r.byWorkflowRun[workflowRunID]
+	if batchID == "" {
+		batchID = "wf:" + workflowRunID
+	}
+	batch := orchestration.TopologyBatch{
+		ID:            batchID,
+		SessionID:     bound[0].SessionID,
+		ProjectID:     bound[0].ProjectID,
+		WorkflowRunID: workflowRunID,
+		BlueprintPath: bound[0].BlueprintPath,
+		Status:        computeBatchStatus(units, orchestration.TopologyBatchActive),
+	}
+	r.batches[batchID] = &batch
+	r.units[batchID] = units
+	r.byWorkflowRun[workflowRunID] = batchID
+	if batch.SessionID != "" {
+		r.bySession[batch.SessionID] = batchID
+	}
+	r.mu.Unlock()
+	return batchID, true, nil
+}
+
+func (r *Runtime) loadOpenWorkflowUnits(ctx context.Context, workflowRunID string) ([]orchestration.TopologyUnit, []workerrecords.Worker, error) {
+	workers, err := r.Records.ByWorkflowRun(ctx, workflowRunID)
+	if err != nil {
+		return nil, nil, err
 	}
 	var bound []workerrecords.Worker
 	for _, w := range workers {
@@ -146,14 +202,13 @@ func (r *Runtime) BatchByWorkflowRun(ctx context.Context, workflowRunID string) 
 		}
 	}
 	if len(bound) == 0 {
-		return "", false, nil
+		return nil, nil, nil
 	}
-	batchID := "wf:" + workflowRunID
 	units := make([]orchestration.TopologyUnit, len(bound))
 	for i, w := range bound {
 		status, summary, jobID, wsID, wsRoot, pErr := r.projectWorkerUnit(ctx, w)
 		if pErr != nil {
-			return "", false, pErr
+			return nil, nil, pErr
 		}
 		units[i] = orchestration.TopologyUnit{
 			ID:            w.ID,
@@ -169,42 +224,20 @@ func (r *Runtime) BatchByWorkflowRun(ctx context.Context, workflowRunID string) 
 			Summary:       summary,
 		}
 	}
-	batch := orchestration.TopologyBatch{
-		ID:            batchID,
-		SessionID:     bound[0].SessionID,
-		ProjectID:     bound[0].ProjectID,
-		WorkflowRunID: workflowRunID,
-		BlueprintPath: bound[0].BlueprintPath,
-		Status:        computeBatchStatus(units, orchestration.TopologyBatchActive),
-	}
-
-	r.mu.Lock()
-	if existing, ok := r.byWorkflowRun[workflowRunID]; ok {
-		r.mu.Unlock()
-		return existing, true, nil
-	}
-	r.batches[batchID] = &batch
-	r.units[batchID] = units
-	r.byWorkflowRun[workflowRunID] = batchID
-	if batch.SessionID != "" {
-		r.bySession[batch.SessionID] = batchID
-	}
-	r.mu.Unlock()
-	return batchID, true, nil
+	return units, bound, nil
 }
 
 func (r *Runtime) GetBatch(ctx context.Context, batchID string) (*orchestration.TopologyBatch, error) {
-	units, err := r.ListUnits(ctx, batchID)
-	if err != nil {
+	batchID = strings.TrimSpace(batchID)
+	if _, err := r.ListUnits(ctx, batchID); err != nil {
 		return nil, err
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	b, ok := r.batches[strings.TrimSpace(batchID)]
+	b, ok := r.batches[batchID]
 	if !ok {
 		return nil, fmt.Errorf("topology batch %q not found", batchID)
 	}
-	b.Status = computeBatchStatus(units, b.Status)
 	out := *b
 	return &out, nil
 }
@@ -220,21 +253,39 @@ func (r *Runtime) GetUnit(ctx context.Context, batchID, unitID string) (*orchest
 			return &out, nil
 		}
 	}
-	return nil, fmt.Errorf("topology unit %q not found in batch %q", unitID, batchID)
+	return nil, fmt.Errorf("%w: %q in batch %q", orchestration.ErrTopologyUnitNotFound, unitID, batchID)
 }
 
 func (r *Runtime) ListUnits(ctx context.Context, batchID string) ([]orchestration.TopologyUnit, error) {
+	batchID = strings.TrimSpace(batchID)
 	r.mu.Lock()
-	b, ok := r.batches[strings.TrimSpace(batchID)]
+	b, ok := r.batches[batchID]
+	var sessionID string
+	var workflowRunID string
 	var snapshot []orchestration.TopologyUnit
 	if ok {
+		sessionID = b.SessionID
+		workflowRunID = strings.TrimSpace(b.WorkflowRunID)
 		snapshot = append([]orchestration.TopologyUnit(nil), r.units[batchID]...)
 	}
 	r.mu.Unlock()
 	if !ok {
 		return nil, fmt.Errorf("topology batch %q not found", batchID)
 	}
-	actor := coordinatorActorForSession(b.SessionID)
+	if workflowRunID != "" {
+		units, _, err := r.loadOpenWorkflowUnits(ctx, workflowRunID)
+		if err != nil {
+			return nil, err
+		}
+		r.mu.Lock()
+		if cur, exists := r.batches[batchID]; exists {
+			r.units[batchID] = append([]orchestration.TopologyUnit(nil), units...)
+			cur.Status = computeBatchStatus(units, cur.Status)
+		}
+		r.mu.Unlock()
+		return units, nil
+	}
+	actor := coordinatorActorForSession(sessionID)
 	for i := range snapshot {
 		if snapshot[i].WorkerID == "" {
 			continue
@@ -261,6 +312,21 @@ func (r *Runtime) ListUnits(ctx context.Context, batchID string) ([]orchestratio
 	}
 	r.mu.Lock()
 	if cur, exists := r.batches[batchID]; exists {
+		existing := r.units[batchID]
+		for i := range snapshot {
+			if i >= len(existing) || existing[i].ID != snapshot[i].ID {
+				continue
+			}
+			if existing[i].Status.IsTerminal() && !snapshot[i].Status.IsTerminal() {
+				snapshot[i].Status = existing[i].Status
+				if snapshot[i].Summary == "" {
+					snapshot[i].Summary = existing[i].Summary
+				}
+			}
+			if snapshot[i].JobID == "" && existing[i].JobID != "" {
+				snapshot[i].JobID = existing[i].JobID
+			}
+		}
 		r.units[batchID] = append([]orchestration.TopologyUnit(nil), snapshot...)
 		cur.Status = computeBatchStatus(snapshot, cur.Status)
 	}
@@ -269,8 +335,9 @@ func (r *Runtime) ListUnits(ctx context.Context, batchID string) ([]orchestratio
 }
 
 func (r *Runtime) UpdateUnit(ctx context.Context, batchID string, unit orchestration.TopologyUnit) error {
+	batchID = strings.TrimSpace(batchID)
 	r.mu.Lock()
-	b, ok := r.batches[strings.TrimSpace(batchID)]
+	b, ok := r.batches[batchID]
 	list := r.units[batchID]
 	idx := -1
 	for i := range list {
@@ -287,17 +354,29 @@ func (r *Runtime) UpdateUnit(ctx context.Context, batchID string, unit orchestra
 	}
 	r.mu.Unlock()
 	if !ok || idx < 0 {
-		return fmt.Errorf("topology unit %q not found in batch %q", unit.ID, batchID)
+		return fmt.Errorf("topology unit %q not found in batch %q: %w", unit.ID, batchID, orchestration.ErrTopologyUnitNotFound)
 	}
 	if strings.TrimSpace(unit.Prompt) != "" && unit.Prompt != prevPrompt && unit.WorkerID != "" {
 		actor := coordinatorActorForSession(sessionID)
 		op := workerrecords.Op{ID: "topology:" + batchID + ":brief:" + unit.ID + ":" + uuid.NewString()}
 		if _, err := r.Records.SetCharter(ctx, actor, op, unit.WorkerID, api.WorkerTaskCharter{Goal: unit.Prompt}); err != nil {
+			if errors.Is(err, workerrecords.ErrWorkerClosed) {
+				return fmt.Errorf("topology unit %q closed in batch %q: %w: %w", unit.ID, batchID, orchestration.ErrTopologyUnitNotFound, err)
+			}
 			return err
 		}
 	}
 	r.mu.Lock()
 	if cur := r.units[batchID]; idx < len(cur) && cur[idx].ID == unit.ID {
+		if cur[idx].Status.IsTerminal() && !unit.Status.IsTerminal() {
+			unit.Status = cur[idx].Status
+			if unit.Summary == "" {
+				unit.Summary = cur[idx].Summary
+			}
+		}
+		if unit.JobID == "" && cur[idx].JobID != "" {
+			unit.JobID = cur[idx].JobID
+		}
 		cur[idx] = unit
 	}
 	r.mu.Unlock()

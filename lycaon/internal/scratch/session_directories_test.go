@@ -1,7 +1,6 @@
 package scratch_test
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,10 +36,11 @@ func TestSessionOutputHasIndependentStorageAndOneCleanupLifetime(t *testing.T) {
 	if !present || size != 6 {
 		t.Fatalf("inventory=%v/%d", present, size)
 	}
+	folders.BindNames(sessionNames{sessions: map[string]string{"chat": "id"}})
 	holds, releases := 0, 0
 	kept, err := folders.Reclaim(t.Context(), func(id string) (func(), bool) {
 		holds++
-		if id != "chat" {
+		if id != "id" {
 			t.Fatalf("wrong session %q", id)
 		}
 		return func() { releases++ }, true
@@ -79,26 +79,10 @@ func TestOutputPreparationRefusesLinkedFolderOrParent(t *testing.T) {
 	}
 }
 
-type staticNames map[string]string
-
-func (m staticNames) NameFor(_ context.Context, id string) (string, bool, error) {
-	name, ok := m[id]
-	return name, ok, nil
-}
-
-func (m staticNames) SessionFor(_ context.Context, name string) (string, bool, error) {
-	for id, candidate := range m {
-		if candidate == name {
-			return id, true, nil
-		}
-	}
-	return "", false, nil
-}
-
 func TestDirectoriesForReadsCanonicalPathsWithoutCreatingFolders(t *testing.T) {
 	state := t.TempDir()
 	folders := scratch.New(state)
-	folders.BindNames(staticNames{"sess-1": "sess-alpha"})
+	folders.BindNames(sessionNames{sessions: map[string]string{"sess-alpha": "sess-1"}})
 
 	areas, err := folders.SessionAreasFor(t.Context(), "sess-1")
 	testutil.FailErr(t, "lookup session areas", err)

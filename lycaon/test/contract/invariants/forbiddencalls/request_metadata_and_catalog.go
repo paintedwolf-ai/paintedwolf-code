@@ -14,11 +14,8 @@ const (
 )
 
 var requestMetadataAndCatalog = []invariants.Invariant{{
-	// Production process-wide catalog snapshots publish solely through
-	// providerprofile.PublishCatalogSnapshot so model namespaces, thinking rules,
-	// cutoffs, and prompt-cache rules stay coherent across every package
-	// including internal/llm/modelinfo itself.
-	Name: "catalog-snapshots-publish-through-providerprofile",
+	Name:  "catalog-snapshots-publish-through-providerprofile",
+	Claim: "Model catalog snapshots have one publisher, so every package reads the same rules.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/llm/providerprofile", "PublishCatalogSnapshot"),
 		invariants.Func("internal/llm/modelinfo", "StoreCatalogSnapshot"),
@@ -57,19 +54,18 @@ var requestMetadataAndCatalog = []invariants.Invariant{{
 						foundOwner = true
 						return true
 					}
-					r.ReportAt(call.Pos(), "direct modelinfo.StoreCatalogSnapshot call in production (%s); publish through providerprofile.PublishCatalogSnapshot", f.Rel)
+					r.ReportAt(call.Pos(), f.Site(call.Pos()), "direct modelinfo.StoreCatalogSnapshot call in production (%s); publish through providerprofile.PublishCatalogSnapshot", f.Rel)
 					return true
 				})
 			}
 		}
 		if !foundOwner {
-			r.Report("providerprofile.PublishCatalogSnapshot did not call modelinfo.StoreCatalogSnapshot")
+			r.ReportAt(r.FuncDecl("internal/llm/providerprofile", "PublishCatalogSnapshot").Pos(), "PublishCatalogSnapshot", "providerprofile.PublishCatalogSnapshot did not call modelinfo.StoreCatalogSnapshot")
 		}
 	},
 }, {
-	// Tests that mutate process-wide catalog rules must route through the shared
-	// providerprofiletest helper so the captured prior snapshot is always restored.
-	Name: "tests-publish-catalog-through-scoped-helper",
+	Name:  "tests-publish-catalog-through-scoped-helper",
+	Claim: "A test that changes the model catalog restores the previous one when it finishes.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/llm/providerprofile/providerprofiletest", "Publish"),
 		invariants.Func("internal/llm/providerprofile/providerprofiletest", "RestoreOnCleanup"),
@@ -86,13 +82,11 @@ var requestMetadataAndCatalog = []invariants.Invariant{{
 		files := r.GoFiles(invariants.Tests, testDirs...)
 		r.Expect(len(files), "Go test files")
 		for _, f := range files {
-			if strings.HasPrefix(f.Rel, "internal/llm/providerprofile/providerprofiletest/") {
+			if !canName(f, providerprofilePkgPath, modelinfoPkgPath) || strings.HasPrefix(f.Rel, "internal/llm/providerprofile/providerprofiletest/") {
 				continue
 			}
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				if !r.Exempt(f.Rel) {
-					r.ReportAt(ref.Pos, "direct %s in test; use providerprofiletest.Publish or providerprofiletest.RestoreOnCleanup", ref.Object)
-				}
+				r.ReportAt(ref.Pos, f.Rel, "direct %s in test; use providerprofiletest.Publish or providerprofiletest.RestoreOnCleanup", ref.Object)
 			}, invariants.Identity{Pkg: providerprofilePkgPath, Name: "PublishCatalogRules"},
 				invariants.Identity{Pkg: providerprofilePkgPath, Name: "PublishCatalogSnapshot"},
 				invariants.Identity{Pkg: modelinfoPkgPath, Name: "StoreCatalogSnapshot"})

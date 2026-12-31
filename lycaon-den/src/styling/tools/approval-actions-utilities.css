@@ -289,10 +289,6 @@
   line-height: 1.35;
 }
 
-@utility den-approval-card-chip--wait {
-  color: var(--den-text-muted);
-}
-
 @utility den-approval-grant-note {
   margin: 0;
   padding: 6px 12px 7px;

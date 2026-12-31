@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/indexwatch"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/processruns"
 )
 
 // JobMode describes how a command enters the process registry.
@@ -135,6 +136,8 @@ type Hooks struct {
 	Complete       CompletionPublisher
 	// Refused hears refusals the kernel made to a running visible job.
 	Refused RefusalPublisher
+	// Runs keeps the durable record of each command job. Terminals have none.
+	Runs processruns.Recorder
 }
 
 // CompletionPublisher receives one terminal result for every visible command job.
@@ -172,8 +175,9 @@ type JobSnapshot struct {
 	// Exited marks a job that ended on its own before the agent observed it.
 	Exited   bool
 	ExitCode int
-	// Refusals counts what the sandbox refused the job.
-	Refusals int
+	// Refusals counts what the sandbox refused an exited job, or is nil when
+	// reports were lost.
+	Refusals *int
 }
 
 // RootProcess identifies one live background process running under a workspace root.

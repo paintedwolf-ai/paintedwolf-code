@@ -22,7 +22,6 @@ const pending: PendingCheckpoint = {
   sessionId: "child-1",
   kind: "tool_approval",
   status: "pending",
-  issuedAt: "2026-01-01T00:00:01Z",
   tool_approval: toolApprovalFixture({ command: "git push origin main" }),
 };
 

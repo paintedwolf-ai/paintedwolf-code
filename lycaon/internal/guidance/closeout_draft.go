@@ -8,7 +8,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/citationmd"
 	"github.com/lycaon/lycaon/internal/evidence"
-	"github.com/lycaon/lycaon/internal/verification"
 )
 
 // DraftFieldSynthesis is the owner of an occurrence in the Markdown narrative.
@@ -44,7 +43,6 @@ type CloseoutDraft struct {
 	CitedEvidence []CoordinatorCitedEvidence
 	CitedURLs     []string
 	ArtifactIDs   []string
-	Verification  *verification.Assessment
 	Document      *WorkflowRunReportDocument
 	Issues        []citationmd.Issue
 	Parsed        citationmd.Document
@@ -54,12 +52,6 @@ type CloseoutDraft struct {
 // response that is only a JSON value states nothing the user can read as an answer.
 func (d CloseoutDraft) HasAnswer() bool {
 	return citationmd.Narrative(d.Parsed) != "" && !IsBareJSONResponse(d.Parsed.Source)
-}
-
-// IsBlockedVerificationReport reports whether the draft carries a valid
-// blocked verification assessment.
-func (d CloseoutDraft) IsBlockedVerificationReport() bool {
-	return d.Verification.Valid() && d.Verification.Method == verification.Blocked
 }
 
 // IsBareJSONResponse reports a response that is one JSON object or array and
@@ -79,7 +71,7 @@ func (d CloseoutDraft) CitationCount() int {
 		switch occurrence.Kind {
 		case citationmd.KindCitation, citationmd.KindWorkspaceLink, citationmd.KindWebLink:
 			count++
-		case citationmd.KindArtifact, citationmd.KindVerify, citationmd.KindRepair:
+		case citationmd.KindArtifact, citationmd.KindRepair:
 		}
 	}
 	return count
@@ -88,7 +80,6 @@ func (d CloseoutDraft) CitationCount() int {
 // Report is the draft's flat typed view. Synthesis keeps its citation nodes.
 func (d CloseoutDraft) Report() CoordinatorCompletionReport {
 	report := CoordinatorCompletionReport{
-		Verification:  d.Verification,
 		Synthesis:     d.Synthesis,
 		CitedEvidence: d.CitedEvidence,
 		CitedURLs:     d.CitedURLs,
@@ -156,10 +147,6 @@ func ParseCloseoutDraft(markdown string, opts citationmd.Options) CloseoutDraft 
 			urls = append(urls, occurrence.Link.Destination)
 		case citationmd.KindArtifact:
 			artifacts = append(artifacts, occurrence.Artifact)
-		case citationmd.KindVerify:
-			if draft.Verification == nil {
-				draft.Verification = occurrence.Verify
-			}
 		case citationmd.KindRepair:
 		}
 		draft.Occurrences = append(draft.Occurrences, item)

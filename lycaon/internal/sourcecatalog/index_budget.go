@@ -7,6 +7,7 @@ import (
 	"path"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/sandbox"
 )
 
@@ -168,14 +169,16 @@ type metadataWorkKey struct{}
 type metadataWork struct {
 	broker    *backgroundwork.Broker
 	request   backgroundwork.Request
+	volumes   fspath.Volumes
 	release   func()
 	remaining int
 }
 
-// admitMetadata makes long discoveries yield their lane between bounded batches.
-func admitMetadata(ctx context.Context, broker *backgroundwork.Broker, request backgroundwork.Request) (context.Context, func(), error) {
-	w := &metadataWork{broker: broker, request: request}
-	if err := w.next(ctx); err != nil {
+// admitMetadata admits a discovery of the tree at dir. A long one yields its lane
+// between bounded batches, and holds the capacity of the volume it is reading.
+func admitMetadata(ctx context.Context, broker *backgroundwork.Broker, request backgroundwork.Request, volumes fspath.Volumes, dir string) (context.Context, func(), error) {
+	w := &metadataWork{broker: broker, request: request, volumes: volumes}
+	if err := w.next(ctx, dir); err != nil {
 		return ctx, nil, err
 	}
 	return context.WithValue(ctx, metadataWorkKey{}, w), func() {
@@ -185,11 +188,12 @@ func admitMetadata(ctx context.Context, broker *backgroundwork.Broker, request b
 	}, nil
 }
 
-func (w *metadataWork) next(ctx context.Context) error {
+func (w *metadataWork) next(ctx context.Context, path string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if w.remaining > 0 {
+	volume := w.volumes.Of(path)
+	if w.remaining > 0 && volume == w.request.Volume {
 		w.remaining--
 		return nil
 	}
@@ -197,6 +201,7 @@ func (w *metadataWork) next(ctx context.Context) error {
 		w.release()
 		w.release = nil
 	}
+	w.request.Volume = volume
 	release, err := w.broker.Acquire(ctx, w.request)
 	if err != nil {
 		return err
@@ -206,9 +211,10 @@ func (w *metadataWork) next(ctx context.Context) error {
 	return nil
 }
 
-func nextMetadataEntry(ctx context.Context) error {
+// nextMetadataEntry goes before each read of path's metadata.
+func nextMetadataEntry(ctx context.Context, path string) error {
 	if w, ok := ctx.Value(metadataWorkKey{}).(*metadataWork); ok {
-		return w.next(ctx)
+		return w.next(ctx, path)
 	}
 	return ctx.Err()
 }

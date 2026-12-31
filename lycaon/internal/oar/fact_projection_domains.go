@@ -88,8 +88,13 @@ func publishRecoveryToolDefaultsAndLazy(pub *FactPublisher, gc *GuardContext, de
 			return err
 		}
 	}
-	lazyObs := gc.snapshotLazyObservations()
-	if len(lazyObs) == 0 {
+	return publishLazyObservations(pub, gc.snapshotLazyObservations(), decl)
+}
+
+// publishLazyObservations writes observations into pub. A newer value of a fact
+// replaces the one its producer wrote before.
+func publishLazyObservations(pub *FactPublisher, lazyObs map[string]lazyObservation, decl *EngineDeclaration) error {
+	if len(lazyObs) == 0 || !isPaintedWolfHost(decl) {
 		return nil
 	}
 	names := make([]string, 0, len(lazyObs))

@@ -7,11 +7,14 @@ import (
 	"math"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/citationmd"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/inspector"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/progress"
@@ -24,7 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/verification"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -106,13 +109,14 @@ func TestCheckReportEligibility_OutOfRangeProgressVersionFailsClosed(t *testing.
 
 type stubReportPhasePolicy struct {
 	WorkflowPolicy
-	state         workflowfacts.WorkflowPhaseGuardState
+	state         workflowfacts.ReportPhase
+	readErr       error
 	closeoutGate  workflowfacts.WorkflowCloseoutGateState
 	completionErr error
 }
 
-func (s stubReportPhasePolicy) ActivePhaseGuardState(context.Context, string) workflowfacts.WorkflowPhaseGuardState {
-	return s.state
+func (s stubReportPhasePolicy) ReportPhase(context.Context, string) (workflowfacts.ReportPhase, error) {
+	return s.state, s.readErr
 }
 
 func (s stubReportPhasePolicy) ActiveCloseoutGateState(context.Context, string) (workflowfacts.WorkflowCloseoutGateState, error) {
@@ -121,6 +125,10 @@ func (s stubReportPhasePolicy) ActiveCloseoutGateState(context.Context, string) 
 
 func (s stubReportPhasePolicy) AssertSessionCompletion(context.Context, string) error {
 	return s.completionErr
+}
+
+func (s stubReportPhasePolicy) ActiveReviewVerdictPending(context.Context, string) (bool, error) {
+	return false, nil
 }
 
 func TestCheckReportEligibility_AssignmentAdoptionUsesStructuredFacts(t *testing.T) {
@@ -295,19 +303,7 @@ func TestCheckReportEligibility_BlockedVerificationProgressRows(t *testing.T) {
 	history := []api.Message{
 		{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Run full gate"},
 	}
-	blockedDraft := guidance.CloseoutDraft{
-		Synthesis:    "Full gate failed.",
-		Verification: &verification.Assessment{Method: verification.Blocked, Reason: "Full gate exited 255"},
-	}
-	ordinaryDraft := guidance.CloseoutDraft{Synthesis: "All done."}
-	successDraft := guidance.CloseoutDraft{
-		Synthesis:    "All tests passed.",
-		Verification: &verification.Assessment{Method: verification.Project, Reason: "go test ./... passed"},
-	}
-	invalidBlockedDraft := guidance.CloseoutDraft{
-		Synthesis:    "Full gate failed.",
-		Verification: &verification.Assessment{Method: verification.Blocked},
-	}
+	blockedDraft := guidance.CloseoutDraft{Synthesis: "Full gate failed."}
 
 	currentRev, currentDigest := "rev-current", "digest-current"
 	verifSvc.SetRevisionSource(func(context.Context, string) (string, string) {
@@ -323,18 +319,8 @@ func TestCheckReportEligibility_BlockedVerificationProgressRows(t *testing.T) {
 		dispBlocked.AllowsOrdinaryCompletion() || !dispBlocked.AllowsBlockedReport() || dispBlocked.PendingProgressCount != 1 {
 		t.Fatalf("host-verified current failed-verification pending row must yield blocked_report (not ordinary completion), got %+v", dispBlocked)
 	}
-	if reject, blocked := svc.BeforeFinish(t.Context(), sess, history, "Full gate failed.\n[verify: blocked - Full gate exited 255]", blockedDraft, "implement_investigate", true, nil, true); blocked || reject != nil {
-		t.Fatalf("BeforeFinish must allow valid blocked verification closeout: blocked=%v reject=%v", blocked, reject)
-	}
-
-	if reject, blocked := svc.BeforeFinish(t.Context(), sess, history, "All done.", ordinaryDraft, "implement_investigate", true, nil, true); !blocked || reject == nil || reject.Code() != policycode.ProgressOpenBeforeCloseout {
-		t.Fatalf("ordinary draft on pending failed row must block with %s: blocked=%v reject=%v", policycode.ProgressOpenBeforeCloseout, blocked, reject)
-	}
-	if reject, blocked := svc.BeforeFinish(t.Context(), sess, history, "All tests passed.\n[verify: project - go test ./... passed]", successDraft, "implement_investigate", true, nil, true); !blocked || reject == nil || reject.Code() != policycode.ProgressOpenBeforeCloseout {
-		t.Fatalf("successful draft on pending failed row must block with %s: blocked=%v reject=%v", policycode.ProgressOpenBeforeCloseout, blocked, reject)
-	}
-	if reject, blocked := svc.BeforeFinish(t.Context(), sess, history, "Full gate failed.\n[verify: blocked]", invalidBlockedDraft, "implement_investigate", true, nil, true); !blocked || reject == nil || reject.Code() != policycode.ProgressOpenBeforeCloseout {
-		t.Fatalf("invalid blocked draft (missing reason) must block with %s: blocked=%v reject=%v", policycode.ProgressOpenBeforeCloseout, blocked, reject)
+	if reject, blocked := svc.BeforeFinish(t.Context(), sess, history, "Full gate failed.", blockedDraft, "implement_investigate", true, nil, true); blocked || reject != nil {
+		t.Fatalf("BeforeFinish must allow host-verified blocked verification closeout: blocked=%v reject=%v", blocked, reject)
 	}
 	if err := svc.AssertCompletion(t.Context(), sess, promptresult.CompletionBarrierOrdinary); !errors.Is(err, guidance.ErrCloseoutStopped) {
 		t.Fatalf("AssertCompletion on blocked_report pending row = %v, want ErrCloseoutStopped", err)
@@ -423,11 +409,7 @@ func TestCheckReportEligibility_WorkflowReportPhaseAccounting(t *testing.T) {
 	}.WithDocumentVersion(2)
 	reportPhasePolicy := &WorkflowDomains{
 		Policy: stubReportPhasePolicy{
-			state: workflowfacts.WorkflowPhaseGuardState{
-				Phase:                 "report",
-				ReportPhaseDeclared:   true,
-				ReportCloseoutPending: false,
-			},
+			state: workflowfacts.ReportPhase{Phase: "report", Declared: true},
 		},
 	}
 	history := []api.Message{
@@ -475,4 +457,121 @@ func TestCheckReportEligibility_WorkflowReportPhaseAccounting(t *testing.T) {
 	if dispUnacc == nil || dispUnacc.IsSideReply() || dispUnacc.Status != promptresult.EligibilityStatusBlocked {
 		t.Fatalf("unaccounted worker in report phase must still block (not side reply), got %+v", dispUnacc)
 	}
+	for _, unread := range []error{nil, errors.New("run unreadable")} {
+		svcUnacc.SetWorkflow(&WorkflowDomains{Policy: stubReportPhasePolicy{readErr: unread}})
+		got := svcUnacc.CheckReportEligibility(t.Context(), sessUnacc, history, "implement_investigate", nil)
+		if got == nil || got.IsSideReply() != (unread == nil) {
+			t.Fatalf("side reply with report phase read %v = %+v", unread, got)
+		}
+	}
+}
+
+type stubSourceVerifyWorkflow struct {
+	required bool
+	err      error
+}
+
+func (s stubSourceVerifyWorkflow) ActivePhaseRequiresEvidence(context.Context, string, string) (bool, error) {
+	return s.required, s.err
+}
+
+func TestCheckReportEligibility_SourceVerifyBlockerAndPhaseGuard(t *testing.T) {
+	idleState := stubParentState{
+		reading: workeroutcomes.ParentReading{Known: true, Generation: 1},
+	}
+	now := time.Now().UTC()
+	history := []api.Message{{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Verify changes", CreatedAt: now}}
+
+	newSvc := func(t *testing.T, snap progress.Snapshot, required bool, reqErr error, closeoutGate workflowfacts.WorkflowCloseoutGateState, reportAhead bool) (*Service, *api.Session, *sessionverification.Service, *inspector.JSONLStore) {
+		t.Helper()
+		svc, sess, _ := newEligibilityTestService(t, idleState, snap)
+		sess.ProjectID, sess.WorkspacePath = "proj-1", t.TempDir()
+		store := inspector.NewJSONLStore(inspector.DefaultEvidenceDir)
+		verif := sessionverification.New(nil, nil, nil, nil)
+		verif.SetDataDir(t.TempDir())
+		verif.SetEvidenceStore(store)
+		verif.SetWorkflow(stubSourceVerifyWorkflow{required: required, err: reqErr})
+		verif.SetRevisionSource(func(context.Context, string) (string, string) {
+			return "rev-1", "root-1"
+		})
+		svc.Verification = verif
+		svc.SetWorkflow(&WorkflowDomains{
+			Policy: stubReportPhasePolicy{
+				state:        workflowfacts.ReportPhase{Phase: "implement", Declared: reportAhead, Ahead: reportAhead},
+				closeoutGate: closeoutGate,
+			},
+		})
+		return svc, sess, verif, store
+	}
+
+	appendFailure := func(t *testing.T, verif *sessionverification.Service, store *inspector.JSONLStore, sess *api.Session) {
+		t.Helper()
+		rec := evidence.Record{
+			GateType:    string(evidence.GateTypeVerify),
+			RunID:       sess.ID,
+			Slot:        sessionverification.VerifySlot,
+			GateVerdict: string(evidence.GateVerdictFailed),
+			RecordedAt:  now.Add(time.Second).Format(time.RFC3339Nano),
+			Artifacts: map[string]any{
+				"check_id":           "chk-1",
+				"is_check":           true,
+				"producer":           sessionverification.ProducerVerify,
+				"command":            "go test ./...",
+				"cwd":                ".",
+				"source_revision":    "rev-1",
+				"source_root_digest": "root-1",
+			},
+		}
+		testutil.FailErr(t, "append failure", store.Append(t.Context(), verif.EvidenceRootFor(sess), rec))
+	}
+
+	t.Run("single current failure with zero progress rows yields blocked_report not ordinary completion", func(t *testing.T) {
+		emptySnap := progress.Snapshot{}.WithDocumentVersion(1)
+		verifyGate := workflowfacts.WorkflowCloseoutGateState{Gated: true, Phase: "implement", OpenLeaves: []string{"evidence_passed:verify"}}
+		svc, sess, verif, store := newSvc(t, emptySnap, true, nil, verifyGate, true)
+		appendFailure(t, verif, store, sess)
+
+		disp := svc.CheckReportEligibility(t.Context(), sess, history, "implement_investigate", nil)
+		if disp == nil || disp.Status != promptresult.EligibilityStatusBlockedReport || disp.AllowsOrdinaryCompletion() || !disp.AllowsBlockedReport() {
+			t.Fatalf("source verify failure with zero progress rows must yield blocked_report, got %+v", disp)
+		}
+		if reject, blocked := svc.BeforeFinish(t.Context(), sess, history, "Tests failed with exit 1.", guidance.ParseCloseoutDraft("Tests failed with exit 1.", citationmd.Options{}), "implement_investigate", true, nil, true); blocked || reject != nil {
+			t.Fatalf("BeforeFinish must allow blocked report in earlier phase on current failure: blocked=%v reject=%v", blocked, reject)
+		}
+		if err := svc.AssertCompletion(t.Context(), sess, promptresult.CompletionBarrierOrdinary); !errors.Is(err, guidance.ErrCloseoutStopped) {
+			t.Fatalf("ordinary barrier must refuse blocked report: %v", err)
+		}
+		if err := svc.AssertCompletion(t.Context(), sess, promptresult.CompletionBarrierBlockedReport); err != nil {
+			t.Fatalf("blocked-report barrier with only verify leaf must succeed: %v", err)
+		}
+	})
+
+	t.Run("unavailable execution with zero progress rows yields blocked_report", func(t *testing.T) {
+		emptySnap := progress.Snapshot{}.WithDocumentVersion(1)
+		svc, sess, _, _ := newSvc(t, emptySnap, true, nil, workflowfacts.WorkflowCloseoutGateState{}, false)
+		noExecCtx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"read"}))
+		disp := svc.CheckReportEligibility(noExecCtx, sess, history, "implement_investigate", nil)
+		if disp == nil || disp.Status != promptresult.EligibilityStatusBlockedReport || disp.AllowsOrdinaryCompletion() {
+			t.Fatalf("unavailable execution must yield blocked_report, got %+v", disp)
+		}
+	})
+
+	t.Run("unrelated open progress row stays blocked despite source failure", func(t *testing.T) {
+		openSnap := progress.Snapshot{Rows: []progress.Row{{ID: "p1", State: progress.ProgressStatePending, Label: "Implement feature"}}}.WithDocumentVersion(1)
+		svc, sess, verif, store := newSvc(t, openSnap, true, nil, workflowfacts.WorkflowCloseoutGateState{}, false)
+		appendFailure(t, verif, store, sess)
+		disp := svc.CheckReportEligibility(t.Context(), sess, history, "implement_investigate", nil)
+		if disp == nil || disp.Status != promptresult.EligibilityStatusBlocked || disp.AllowsBlockedReport() {
+			t.Fatalf("unrelated open progress must remain blocked, got %+v", disp)
+		}
+	})
+
+	t.Run("read failure keeps eligibility unknown", func(t *testing.T) {
+		emptySnap := progress.Snapshot{}.WithDocumentVersion(1)
+		svc, sess, _, _ := newSvc(t, emptySnap, true, errors.New("workflow store unreadable"), workflowfacts.WorkflowCloseoutGateState{}, false)
+		disp := svc.CheckReportEligibility(t.Context(), sess, history, "implement_investigate", nil)
+		if disp == nil || disp.Status != promptresult.EligibilityStatusUnknown {
+			t.Fatalf("read failure must yield unknown, got %+v", disp)
+		}
+	})
 }

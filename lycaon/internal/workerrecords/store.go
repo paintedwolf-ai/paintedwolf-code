@@ -28,7 +28,6 @@ type Role string
 const (
 	RoleCoordinator Role = "coordinator"
 	RoleWorker      Role = "worker"
-	RolePerson      Role = "person"
 )
 
 func (r Role) valid() bool {
@@ -126,6 +125,23 @@ func (a Actor) check() error {
 // and request returns the stored receipt without running fn or the hook.
 func run[R any](ctx context.Context, s *Store, actor Actor, op Op, kind string, request any, fn func(q *db.Queries, tx *sql.Tx) (R, error)) (R, error) {
 	var zero R
+	tx, err := s.handle.BeginTx(ctx, nil)
+	if err != nil {
+		return zero, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	receipt, err := runInTx(ctx, s.q.WithTx(tx), s.stamp(), actor, op, kind, request, tx, fn)
+	if err != nil {
+		return zero, err
+	}
+	if err := tx.Commit(); err != nil {
+		return zero, err
+	}
+	return receipt, nil
+}
+
+func runInTx[R any](ctx context.Context, q *db.Queries, stamp string, actor Actor, op Op, kind string, request any, tx *sql.Tx, fn func(q *db.Queries, tx *sql.Tx) (R, error)) (R, error) {
+	var zero R
 	if err := actor.check(); err != nil {
 		return zero, err
 	}
@@ -136,12 +152,6 @@ func run[R any](ctx context.Context, s *Store, actor Actor, op Op, kind string, 
 	if err != nil {
 		return zero, err
 	}
-	tx, err := s.handle.BeginTx(ctx, nil)
-	if err != nil {
-		return zero, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	q := s.q.WithTx(tx)
 	prior, err := q.GetWorkerOperation(ctx, op.ID)
 	switch {
 	case err == nil:
@@ -166,7 +176,7 @@ func run[R any](ctx context.Context, s *Store, actor Actor, op Op, kind string, 
 	}
 	if err := q.InsertWorkerOperation(ctx, db.InsertWorkerOperationParams{
 		OperationID: op.ID, SessionID: actor.SessionID, Kind: kind, RequestDigest: digest,
-		ReceiptJson: string(raw), CreatedAt: s.stamp(),
+		ReceiptJson: string(raw), CreatedAt: stamp,
 	}); err != nil {
 		return zero, err
 	}
@@ -174,9 +184,6 @@ func run[R any](ctx context.Context, s *Store, actor Actor, op Op, kind string, 
 		if err := op.Hook(ctx, tx, receipt); err != nil {
 			return zero, err
 		}
-	}
-	if err := tx.Commit(); err != nil {
-		return zero, err
 	}
 	return receipt, nil
 }

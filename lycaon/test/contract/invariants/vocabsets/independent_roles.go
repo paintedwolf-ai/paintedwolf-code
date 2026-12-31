@@ -52,7 +52,7 @@ func independentRoles() []invariants.Exemption {
 		{Key: duplicateIdentity([]string{"arguments", "id", "name"},
 			participant("scripts/bialy/custom_model/receipts.py", "response/return_statement/dictionary/tool_calls/dictionary", "dict"),
 			participant("scripts/coordinator-benchmark/grounding/suites/gb03_evidence/fixture_model.py", "_tool_turn/return_statement/ScriptedTurn()/tool_calls/tuple/dictionary", "dict"),
-		), Reason: "Training converts captured results after rejecting truncated or unsupported metadata. GB03 constructs a scripted tool turn with test-supplied arguments before execution."},
+		), Reason: "Training converts captured results after rejecting truncated or unsupported metadata. The evidence benchmark constructs a scripted tool turn with test-supplied arguments before execution."},
 		{Key: duplicateIdentity([]string{"content", "role", "tool_calls"},
 			participant("scripts/linux_release/installed_cases/terminal.py", "TerminalProvider/completion/=message/dictionary", "dict"),
 			participant("scripts/portable-python-qual/native-qual/qual_runtime.py", "start_provider/Handler/do_POST/=chunk/dictionary/message/dictionary", "dict"),

@@ -168,6 +168,9 @@
   line-height: 1.4;
   color: var(--den-text-muted);
 }
+.project-folders__hint--path {
+  overflow-wrap: anywhere;
+}
 .project-folders__promotion-actions {
   display: flex;
   gap: 6px;

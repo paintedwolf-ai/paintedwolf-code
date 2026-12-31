@@ -39,22 +39,15 @@ func (h *osFileReadHandle) Close() error {
 // MemoryParentLayer is an in-memory and backing-file ParentLayer implementation
 // for retained parent checkpoints.
 type MemoryParentLayer struct {
-	id      string
 	mu      sync.RWMutex
 	entries map[QualifiedPath]ParentEntry
 }
 
-// NewMemoryParentLayer creates a retained parent checkpoint layer with the given ID.
-func NewMemoryParentLayer(id string) *MemoryParentLayer {
+// NewMemoryParentLayer creates an empty retained parent layer.
+func NewMemoryParentLayer() *MemoryParentLayer {
 	return &MemoryParentLayer{
-		id:      id,
 		entries: make(map[QualifiedPath]ParentEntry),
 	}
-}
-
-// ID returns the parent checkpoint ID.
-func (l *MemoryParentLayer) ID() string {
-	return l.id
 }
 
 // SetEntry records or updates an entry in the parent layer.
@@ -94,7 +87,7 @@ func (l *MemoryParentLayer) OpenContent(qpath QualifiedPath) (*osFileReadHandle,
 		return nil, os.ErrNotExist
 	}
 	if entry.BackingAbs == "" {
-		return nil, fmt.Errorf("parent layer %s missing backing file for %v", l.id, qpath)
+		return nil, fmt.Errorf("parent layer missing backing file for %v", qpath)
 	}
 	f, err := os.Open(entry.BackingAbs)
 	if err != nil {
@@ -260,6 +253,8 @@ func ensurePrivateDirNodeLocked(c *Core, qpath QualifiedPath, attr EntryAttr) *p
 	c.state.noteNode(nid)
 	c.state.setPrivatePath(qpath, nid)
 	if attr.Layer != LayerPrivate {
+		node.flags.physicalCopyUp = true
+		node.initial = nodeInitialState{mode: attr.Mode, mtime: attr.ModTime, xattrs: cloneXattrs(attr.Xattrs), originPath: &qpath}
 		recordOriginLocked(c, node, attr.NodeID)
 	}
 	return node

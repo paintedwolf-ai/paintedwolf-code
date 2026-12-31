@@ -35,34 +35,34 @@ func TestJobAdmissionRefusalsStartNothing(t *testing.T) {
 		stopped bool
 	}{
 		{"supervisor without a registry", func() (commandprogram.StartedJob, error) {
-			return (&ProgramSupervisor{}).StartJob(t.Context(), toolcontract.OperationInvocation{SessionID: "s1"}, "sleep 1", noJobBody)
+			return (&ProgramSupervisor{}).StartJob(t.Context(), toolcontract.OperationInvocation{SessionID: "s1"}, "sleep 1", nil, noJobBody)
 		}, false},
 		{"no supervised program", func() (commandprogram.StartedJob, error) {
-			return (&ProgramSupervisor{Background: registry}).StartJob(t.Context(), toolcontract.OperationInvocation{SessionID: "s1"}, "sleep 1", noJobBody)
+			return (&ProgramSupervisor{Background: registry}).StartJob(t.Context(), toolcontract.OperationInvocation{SessionID: "s1"}, "sleep 1", nil, noJobBody)
 		}, true},
 		{"owner without a registry", func() (commandprogram.StartedJob, error) {
-			return (&SessionJobs{}).start(t.Context(), "sleep 1", noJobBody)
+			return (&SessionJobs{}).start(t.Context(), "sleep 1", nil, noJobBody)
 		}, false},
 		{"no body", func() (commandprogram.StartedJob, error) {
 			j := owner()
-			return j.start(bound(j, origin), "sleep 1", nil)
+			return j.start(bound(j, origin), "sleep 1", nil, nil)
 		}, false},
 		{"no initiating call", func() (commandprogram.StartedJob, error) {
-			return owner().start(t.Context(), "sleep 1", noJobBody)
+			return owner().start(t.Context(), "sleep 1", nil, noJobBody)
 		}, false},
 		{"another owner's binding", func() (commandprogram.StartedJob, error) {
-			return owner().start(bound(other, origin), "sleep 1", noJobBody)
+			return owner().start(bound(other, origin), "sleep 1", nil, noJobBody)
 		}, false},
 		{"incomplete origin", func() (commandprogram.StartedJob, error) {
 			j := owner()
-			return j.start(bound(j, ProgramJobOrigin{Tool: "command"}), "sleep 1", noJobBody)
+			return j.start(bound(j, ProgramJobOrigin{Tool: "command"}), "sleep 1", nil, noJobBody)
 		}, false},
 		{"closed owner", func() (commandprogram.StartedJob, error) {
-			return closed.start(bound(closed, origin), "sleep 1", noJobBody)
+			return closed.start(bound(closed, origin), "sleep 1", nil, noJobBody)
 		}, true},
 		{"outside supervision", func() (commandprogram.StartedJob, error) {
 			j := owner()
-			return j.start(bound(j, origin), "sleep 1", noJobBody)
+			return j.start(bound(j, origin), "sleep 1", nil, noJobBody)
 		}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

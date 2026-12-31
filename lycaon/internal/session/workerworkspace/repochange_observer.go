@@ -33,18 +33,17 @@ func handleWorkspaceRepoChange(s *Service, _ context.Context, ev repochange.Even
 	if len(matches) == 0 {
 		return
 	}
-	sourceReason := firstNonEmpty(string(ev.Source), "repochange")
 	for _, m := range matches {
 		switch ev.Kind {
 		case repochange.WorktreeChanged:
 			if len(ev.Changes) == 0 {
-				s.RecordWatcherOverflow(m.stateKey, m.rootID, sourceReason)
+				s.RecordWatcherOverflow(m.stateKey, m.rootID, firstNonEmpty(string(ev.Source), "repochange"))
 				continue
 			}
 			for _, change := range ev.Changes {
 				rel := filepath.ToSlash(filepath.Clean(strings.TrimPrefix(change.Path, "/")))
 				if change.Kind == repochange.WorktreeChangeResync || rel == "" || rel == "." {
-					s.RecordWatcherOverflow(m.stateKey, m.rootID, sourceReason)
+					s.RecordWatcherOverflow(m.stateKey, m.rootID, firstNonEmpty(string(change.Source), "repochange"))
 					continue
 				}
 				trunkEv := buildTrunkChangeFromRepoEvent(m.rootID, m.rootPath, rel, change.Kind)
@@ -198,7 +197,7 @@ func resolveObservationLayer(m *Service, tr *observation.Tracker, jobID string, 
 	case layeredfs.LayerGit:
 		// Git objects are not a file's source layer; the path's own state decides.
 	}
-	if isTouchedForJob(m, jobID, qpath.Rel) {
+	if m != nil && m.Touches.touched(jobID, qpath) {
 		return layeredfs.LayerPrivate
 	}
 	if tr != nil {
@@ -207,23 +206,6 @@ func resolveObservationLayer(m *Service, tr *observation.Tracker, jobID string, 
 		}
 	}
 	return layeredfs.LayerTrunk
-}
-
-func isTouchedForJob(m *Service, jobID, relPath string) bool {
-	if m == nil || m.Touches == nil {
-		return false
-	}
-	jobID = strings.TrimSpace(jobID)
-	relPath = filepath.ToSlash(filepath.Clean(relPath))
-	if jobID == "" || relPath == "" || relPath == "." {
-		return false
-	}
-	for _, p := range m.Touches.Paths(jobID) {
-		if p == relPath {
-			return true
-		}
-	}
-	return false
 }
 
 func resolveFactsPath(

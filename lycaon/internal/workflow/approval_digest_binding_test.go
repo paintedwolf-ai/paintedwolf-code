@@ -1,0 +1,118 @@
+package workflow
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/conditions"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
+	workflowblueprintfiles "github.com/lycaon/lycaon/internal/workflow/blueprintfiles"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+type mutatingBlueprintGetter struct {
+	workflowblueprintfiles.Getter
+	onGet func()
+	fired bool
+}
+
+func (g *mutatingBlueprintGetter) Get(ctx context.Context, projectID, path string) (*api.Blueprint, error) {
+	bp, err := g.Getter.Get(ctx, projectID, path)
+	if err == nil && !g.fired && g.onGet != nil {
+		g.fired = true
+		g.onGet()
+	}
+	return bp, err
+}
+
+func newApprovalDigestFixture(t *testing.T) (*RunManager, *sessionstore.Repositories, *api.WorkflowRun, string, string) {
+	t.Helper()
+	mgr, repositories, blueprintMgr, projectDir := testManagerWithRegistry(t)
+	ctx := t.Context()
+
+	run, err := startRun(ctx, mgr, "sess-1", "plan", "1.0.1")
+	testutil.FailErr(t, "startRun", err)
+	run = completePlanIntakeT(ctx, t, mgr, run)
+	seedValidPlanContent(t, blueprintMgr, run.BlueprintPath)
+	run, err = advancePlanToApprovePhase(ctx, mgr, run)
+	testutil.FailErr(t, "advancePlanToApprovePhase", err)
+	if run.CurrentPhase != "approve" {
+		t.Fatalf("phase = %q, want approve", run.CurrentPhase)
+	}
+	planFile := filepath.Join(projectDir, filepath.FromSlash(run.BlueprintPath))
+	return mgr, repositories, run, projectDir, planFile
+}
+
+func TestApprovePlanRejectsWhenFileChangesBetweenReads(t *testing.T) {
+	ctx := t.Context()
+	mgr, repositories, run, projectDir, planFile := newApprovalDigestFixture(t)
+	initialBytes, err := os.ReadFile(planFile)
+	testutil.FailErr(t, "read initial plan", err)
+	reviewedDigest := workflowdef.HashBlueprintContent(string(initialBytes))
+	modifiedContent := string(initialBytes) + "\n## Unreviewed change\n"
+
+	// Replace the file on disk right after ApprovePlan's first Getter.Get read,
+	// without changing the run revision.
+	mgr.Approvals.Getter = &mutatingBlueprintGetter{
+		Getter: mgr.Approvals.Getter,
+		onGet: func() {
+			testutil.FailErr(t, "replace plan file between reads", os.WriteFile(planFile, []byte(modifiedContent), 0o644))
+		},
+	}
+
+	callerCtx := workflowCaller(t, repositories)
+	_, err = mgr.Approvals.ApprovePlan(callerCtx, run.ProjectID, run.BlueprintPath, projectDir, run.ID, run.Revision, reviewedDigest)
+	if !errors.Is(err, runstate.ErrBlueprintApprovalConflict) {
+		t.Fatalf("ApprovePlan err = %v, want ErrBlueprintApprovalConflict", err)
+	}
+
+	got, err := mgr.Store.Runs.Get(ctx, run.ID)
+	testutil.FailErr(t, "reload run after conflict", err)
+	if got.CurrentPhase != "approve" || got.Status != api.WorkflowRunStatusRunning || got.Revision != run.Revision {
+		t.Fatalf("run after conflict = (%q, %q, rev %d), want (approve, running, rev %d)", got.CurrentPhase, got.Status, got.Revision, run.Revision)
+	}
+	vars, err := mgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
+	testutil.FailErr(t, "get vars after conflict", err)
+	if conditions.DotPathTruthy(vars, "human_approval.issued") {
+		t.Fatal("human_approval.issued must remain false after digest conflict")
+	}
+	if hash, _ := runstate.DotPathString(vars, "human_approval.blueprint_hash"); hash != "" {
+		t.Fatalf("human_approval.blueprint_hash = %q, want empty", hash)
+	}
+
+	// Empty digest is also rejected directly by SyncHumanApproval.
+	if _, err := mgr.Approvals.SyncHumanApproval(callerCtx, run.ID, projectDir, ""); !errors.Is(err, runstate.ErrBlueprintApprovalConflict) {
+		t.Fatalf("SyncHumanApproval empty digest err = %v, want ErrBlueprintApprovalConflict", err)
+	}
+}
+
+func TestApprovePlanPlainApprovalAndReplay(t *testing.T) {
+	mgr, repositories, run, projectDir, planFile := newApprovalDigestFixture(t)
+	initialBytes, err := os.ReadFile(planFile)
+	testutil.FailErr(t, "read initial plan", err)
+	reviewedDigest := workflowdef.HashBlueprintContent(string(initialBytes))
+	if reviewedDigest != workflowdef.HashBlueprintContent(conditionstest.PlanStub) && reviewedDigest == "" {
+		t.Fatal("expected non-empty plan digest")
+	}
+
+	callerCtx := workflowCaller(t, repositories)
+	approved, err := mgr.Approvals.ApprovePlan(callerCtx, run.ProjectID, run.BlueprintPath, projectDir, run.ID, run.Revision, reviewedDigest)
+	testutil.FailErr(t, "ApprovePlan", err)
+	if approved.CurrentPhase != "execute" {
+		t.Fatalf("approved run phase = %q, want execute", approved.CurrentPhase)
+	}
+
+	// Replay with the same reviewed revision and digest returns cleanly without advancing again.
+	replayed, err := mgr.Approvals.ApprovePlan(callerCtx, run.ProjectID, run.BlueprintPath, projectDir, run.ID, run.Revision, reviewedDigest)
+	testutil.FailErr(t, "ApprovePlan replay", err)
+	if replayed.ID != approved.ID || replayed.CurrentPhase != "execute" || replayed.Revision != approved.Revision {
+		t.Fatalf("replayed run = (%q, rev %d), want (execute, rev %d)", replayed.CurrentPhase, replayed.Revision, approved.Revision)
+	}
+}

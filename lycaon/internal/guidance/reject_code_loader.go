@@ -203,6 +203,7 @@ func scenarioTool(entry HintEntry, sc ScenarioEntry) string {
 // RenderUnifiedRejectBlock renders the single reject template for a code.
 func RenderUnifiedRejectBlock(ctx context.Context, code string, entry HintEntry, data map[string]any) (string, error) {
 	view := NormalizeRejectCodeView(code, entry)
+	data = withPackWords(entry, view, data)
 	payload := map[string]any{
 		"execution": commandRecoveryView(data),
 		"code":      view.ID,

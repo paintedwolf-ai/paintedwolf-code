@@ -18,9 +18,19 @@ import (
 
 func TestComputeWorkerTreeChangesUnsupportedAndHelpers(t *testing.T) {
 	unregistered := t.TempDir()
-	_, err := ComputeWorkerTreeChanges(t.Context(), unregistered, []projectroot.RootRef{{ID: "r1", Label: "repo", Path: unregistered, IsPrimary: true}})
-	if !errors.Is(err, ErrWorkerTreeChangesUnsupported) {
-		t.Fatalf("ComputeWorkerTreeChanges(unregistered) err = %v, want %v", err, ErrWorkerTreeChangesUnsupported)
+	_, err := ComputeWorkerTreeChanges(t.Context(), "", unregistered, []projectroot.RootRef{{ID: "r1", Label: "repo", Path: unregistered, IsPrimary: true}})
+	var unreadable *BranchUnreadableError
+	if !errors.As(err, &unreadable) || unreadable.Root != unregistered || errors.Is(err, ErrWorkerTreeChangesUnsupported) {
+		t.Fatalf("missing worker record: %v", err)
+	}
+	state := t.TempDir()
+	root := filepath.Join(state, "proj", "job")
+	testutil.FailErr(t, "create legacy worker", os.MkdirAll(root, 0o750))
+	testutil.FailErr(t, "record legacy worker", WriteJobMeta(enginepaths.MetaDirForBranchRoot(root), JobMeta{
+		Roots: []JobMetaRoot{{ID: "r1", Label: "repo", Path: unregistered, IsPrimary: true}}, SnapshotComplete: true,
+	}))
+	if _, err := ComputeWorkerTreeChanges(t.Context(), state, root, []projectroot.RootRef{{ID: "r1", Label: "repo", Path: unregistered, IsPrimary: true}}); !errors.Is(err, ErrWorkerTreeChangesUnsupported) {
+		t.Fatalf("worker with a separate baseline: %v", err)
 	}
 
 	// cleanWorkerRel edge cases.
@@ -84,14 +94,10 @@ func TestComputeWorkerTreeChangesMaterializedBranch(t *testing.T) {
 	roots := []projectroot.RootRef{{ID: rootID, Label: "primary", Path: binding.Root, IsPrimary: true}}
 
 	// 1. Clean branch reports zero files and zero deletions.
-	beforeCalls := workerChangedPathsCalls.Load()
-	cleanSet, err := ComputeWorkerTreeChanges(t.Context(), binding.Root, roots)
+	cleanSet, err := ComputeWorkerTreeChanges(t.Context(), state, binding.Root, roots)
 	testutil.FailErr(t, "clean changes", err)
 	if len(cleanSet.Files) != 0 || cleanSet.Deleted != 0 || cleanSet.UnmappedChanges != 0 {
 		t.Fatalf("clean materialized branch = %+v, want empty", cleanSet)
-	}
-	if workerChangedPathsCalls.Load() <= beforeCalls {
-		t.Fatal("expected ChangedPathsCalls counter to increment")
 	}
 
 	// 2. Edit, add, delete, and create a directory (directories must never be marked).
@@ -100,7 +106,7 @@ func TestComputeWorkerTreeChangesMaterializedBranch(t *testing.T) {
 	testutil.FailErr(t, "delete", os.Remove(filepath.Join(binding.Root, "gone.txt")))
 	testutil.FailErr(t, "mkdir", os.MkdirAll(filepath.Join(binding.Root, "empty-dir"), 0o755))
 
-	set, err := ComputeWorkerTreeChanges(t.Context(), binding.Root, roots)
+	set, err := ComputeWorkerTreeChanges(t.Context(), state, binding.Root, roots)
 	testutil.FailErr(t, "mutated changes", err)
 	if set.Deleted != 1 || set.UnmappedChanges != 0 {
 		t.Fatalf("mutated summary: deleted=%d unmapped=%d, want deleted=1 unmapped=0 (files=%+v)", set.Deleted, set.UnmappedChanges, set.Files)
@@ -113,7 +119,7 @@ func TestComputeWorkerTreeChangesMaterializedBranch(t *testing.T) {
 
 	// 3. Unmapped root IDs are counted in UnmappedChanges rather than guessed.
 	unmappedRoots := []projectroot.RootRef{{ID: "other-root", Label: "other", Path: binding.Root, IsPrimary: true}}
-	unmappedSet, err := ComputeWorkerTreeChanges(t.Context(), binding.Root, unmappedRoots)
+	unmappedSet, err := ComputeWorkerTreeChanges(t.Context(), state, binding.Root, unmappedRoots)
 	testutil.FailErr(t, "unmapped changes", err)
 	if len(unmappedSet.Files) != 0 || unmappedSet.UnmappedChanges == 0 {
 		t.Fatalf("unmapped set = %+v, want 0 files and unmapped_changes > 0", unmappedSet)
@@ -176,12 +182,9 @@ func TestComputeWorkerTreeChangesLayeredConsumerBranch(t *testing.T) {
 	testutil.FailErr(t, "mkdir", err)
 
 	roots := []projectroot.RootRef{{ID: rootID, Label: "primary", Path: cleanRoot, IsPrimary: true}}
-	beforeDiv := workerDivergenceCalls.Load()
-	set, err := ComputeWorkerTreeChanges(t.Context(), cleanRoot, roots)
+	set, err := ComputeWorkerTreeChanges(t.Context(), "", cleanRoot, roots)
 	testutil.FailErr(t, "layered changes", err)
-	if workerDivergenceCalls.Load() <= beforeDiv {
-		t.Fatal("expected ComputeDivergenceCalls counter to increment")
-	}
+
 	if set.Deleted != 1 || set.UnmappedChanges != 0 {
 		t.Fatalf("layered summary: deleted=%d unmapped=%d, want deleted=1 unmapped=0 (files=%+v)", set.Deleted, set.UnmappedChanges, set.Files)
 	}
@@ -208,7 +211,7 @@ func TestComputeWorkerTreeChangesLayeredConsumerBranch(t *testing.T) {
 	}
 
 	// Unmapped root IDs on layered branch are counted in UnmappedChanges.
-	unmapped, err := ComputeWorkerTreeChanges(t.Context(), cleanRoot, []projectroot.RootRef{{ID: "other", Label: "other", Path: cleanRoot, IsPrimary: true}})
+	unmapped, err := ComputeWorkerTreeChanges(t.Context(), "", cleanRoot, []projectroot.RootRef{{ID: "other", Label: "other", Path: cleanRoot, IsPrimary: true}})
 	testutil.FailErr(t, "layered unmapped", err)
 	if len(unmapped.Files) != 0 || unmapped.UnmappedChanges == 0 {
 		t.Fatalf("layered unmapped = %+v, want 0 files and unmapped_changes > 0", unmapped)

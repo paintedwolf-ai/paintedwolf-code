@@ -175,7 +175,6 @@ def generate_r04(base_seed: str, instance_index: int) -> GeneratedR04Case:
         ("[Unobserved Ref](https://example.test/unobserved)", "citation_http_link", True, True, False),
         ("[auth.go](internal/auth.go#L42)", "citation_workspace_link", True, True, None),
         ("[auth.go](source://root-id/internal/auth.go#L42)", "citation_workspace_link", True, True, None),
-        ("[verify: targeted - unit tests passed]", "citation_verify", True, True, None),
         ("[artifact:123e4567-e89b-12d3-a456-426614174000]", "citation_artifact", True, True, None),
     ]
 

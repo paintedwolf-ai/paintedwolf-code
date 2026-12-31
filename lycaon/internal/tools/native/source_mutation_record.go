@@ -55,19 +55,23 @@ func prepareAgentMutation(ctx context.Context, tctx tools.ToolContext, mutation 
 	return journal, err
 }
 
-func applyPreparedAgentMutation(ctx context.Context, tc tools.ToolContext, mutation agentMutation, journal sourceeffect.Pending, apply func() error) error {
+func applyPreparedAgentMutation(ctx context.Context, tc tools.ToolContext, mutation agentMutation, journal sourceeffect.Pending, apply func() (writeOutcome, error)) error {
 	err := checkAgentMutationPolicies(ctx, tc, mutation)
 	if err == nil {
-		err = apply()
+		err = applyWorkerEffect(ctx, tc, mutation, apply)
 	}
-	return finishAgentMutation(ctx, tc, mutation, journal, err)
+	return finishAgentMutation(ctx, tc, mutation, journal, nil, err)
 }
 
-func finishAgentMutation(ctx context.Context, tctx tools.ToolContext, mutation agentMutation, journal sourceeffect.Pending, effectErr error) error {
-	if effectErr == nil && !mutation.IsDir && !mutation.IsLink && mutation.Op != api.SourceChangeOpDelete {
+func finishAgentMutation(ctx context.Context, tctx tools.ToolContext, mutation agentMutation, journal sourceeffect.Pending, publication *fseffect.PublicationState, effectErr error) error {
+	applied := effectErr == nil
+	if publication != nil {
+		applied = publication.Committed()
+	}
+	if applied && !mutation.IsDir && !mutation.IsLink && mutation.Op != api.SourceChangeOpDelete {
 		tctx.RecordModelAuthoredCredentials(ctx, mutation.AbsPath, mutation.After)
 	}
-	if effectErr == nil {
+	if applied {
 		activityID := tctx.Identity.ToolCallID
 		if journal != nil && journal.ID() != "" {
 			activityID = journal.ID()
@@ -83,22 +87,23 @@ func finishAgentMutation(ctx context.Context, tctx tools.ToolContext, mutation a
 		}
 	}
 	if journal != nil {
-		err := journal.Finish(ctx, effectErr)
+		err := journal.Finish(ctx, publication, effectErr)
 		committed := recordCommittedOutsideMutation(context.WithoutCancel(ctx), tctx, mutation, journal.ID())
-		if !committed && effectErr == nil {
+		if !committed && applied {
 			recordAgentMutationPaths(context.WithoutCancel(ctx), tctx, mutation)
 		}
 		return err
 	}
-	if effectErr != nil {
+	if !applied {
 		return effectErr
 	}
-	return commitAgentMutation(context.WithoutCancel(ctx), tctx, mutation)
+	return errors.Join(effectErr, commitAgentMutation(context.WithoutCancel(ctx), tctx, mutation))
 }
 
 type agentMutation struct {
 	Memory          *toolcontract.ProgramMemory
 	MetadataChange  string
+	ChangeClass     string
 	Op              api.SourceChangeOp
 	AbsPath         string
 	FromAbsPath     string
@@ -113,6 +118,7 @@ type agentMutation struct {
 	Recursive       bool
 	Unrecoverable   bool
 	RemovalSnapshot *sourceeffect.RemovalSnapshot
+	RemovalIdentity string
 	ReviewedFiles   []sourceeffect.ReviewedFile
 }
 
@@ -223,7 +229,7 @@ func agentCommitInputsWithWorkspace(tctx tools.ToolContext, m agentMutation, wor
 		RecordLocation: sourceledger.RecordLocation{RootID: root.ID, Path: path, FromPath: fromPath, FromRootID: fromRootID, EntryKind: sourceledger.EntryKindFile},
 		ProjectID:      tctx.Identity.ProjectID,
 		BranchID:       branch,
-		Op:             m.Op, Origin: api.SourceChangeOriginAgent,
+		Op:             m.Op, ChangeClass: m.ChangeClass, Origin: api.SourceChangeOriginAgent,
 		SessionID: tctx.Identity.SessionID, JobID: tctx.Identity.WorkerJobID, ToolCallID: tctx.Identity.ToolCallID,
 		ToolName:     tctx.Invocation.ToolName,
 		Turn:         tctx.Identity.UserTurn,

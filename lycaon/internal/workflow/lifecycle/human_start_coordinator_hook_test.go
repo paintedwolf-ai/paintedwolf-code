@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workflow"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -15,13 +16,17 @@ func TestHumanWorkflowStartInvokesPhaseAutoAdvancedHook(t *testing.T) {
 	ctx := context.Background()
 
 	var hooked bool
-	var prevPhase, newPhase string
-	mgr.Publication.OnPhaseAutoAdvanced = func(_ context.Context, sid, _ string, previous, next string) {
-		if sid != sessionID {
-			t.Fatalf("session_id = %q", sid)
+	var newPhase string
+	mgr.Children.EnsurePhaseWork = func(_ context.Context, run *api.WorkflowRun, req workflow.PhaseWorkRequest) (workflow.WakeOutcome, error) {
+		if !req.NudgeCoordinator {
+			return workflow.WakeOutcomeHeld, nil
 		}
-		prevPhase, newPhase = previous, next
+		if run.SessionID != sessionID {
+			t.Fatalf("session_id = %q", run.SessionID)
+		}
+		newPhase = run.CurrentPhase
 		hooked = true
+		return workflow.WakeOutcomeWoken, nil
 	}
 
 	_, err := mgr.Starts.StartHuman(ctx, sessionID, api.StartWorkflowRunRequest{
@@ -31,10 +36,10 @@ func TestHumanWorkflowStartInvokesPhaseAutoAdvancedHook(t *testing.T) {
 	})
 	testutil.FailErr(t, "mgr.StartHuman failed", err)
 	if !hooked {
-		t.Fatal("expected OnPhaseAutoAdvanced on human workflow start")
+		t.Fatal("expected EnsurePhaseWork nudge on human workflow start")
 	}
-	if prevPhase != "" || newPhase != "research" {
-		t.Fatalf("phases %q -> %q, want \"\" -> research", prevPhase, newPhase)
+	if newPhase != "research" {
+		t.Fatalf("phase = %q, want research", newPhase)
 	}
 }
 
@@ -43,8 +48,11 @@ func TestRejectedCoordinatorWorkflowStartDoesNotInvokePhaseAutoAdvancedHook(t *t
 	ctx := context.Background()
 
 	hooked := false
-	mgr.Publication.OnPhaseAutoAdvanced = func(context.Context, string, string, string, string) {
-		hooked = true
+	mgr.Children.EnsurePhaseWork = func(_ context.Context, _ *api.WorkflowRun, req workflow.PhaseWorkRequest) (workflow.WakeOutcome, error) {
+		if req.NudgeCoordinator {
+			hooked = true
+		}
+		return workflow.WakeOutcomeWoken, nil
 	}
 
 	_, err := mgr.Starts.Start(ctx, sessionID, api.StartWorkflowRunRequest{

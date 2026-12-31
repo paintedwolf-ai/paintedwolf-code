@@ -37,7 +37,6 @@ function toolApproval(id: string): PendingCheckpoint {
     sessionId: "parent-1",
     kind: "tool_approval",
     status: "pending",
-    issuedAt: "t",
     tool_approval: toolApprovalFixture({
       tool: "request_tools",
       title: "Approve request_tools",

@@ -31,6 +31,7 @@ func TestSetModePublishesRootLifecycleAndRejectsWorkerChanges(t *testing.T) {
 	_, err = sessions.Turns.BeginTurn(ctx, store.TurnStart{SessionID: root.ID, ProjectID: root.ProjectID, Origin: store.TurnOriginUser})
 	testutil.FailErr(t, "begin Ask turn", err)
 	testutil.FailErr(t, "deliver setup events", outbox.Wait(ctx))
+	hub.FlushDebounced()
 
 	stream, unsubscribe, err := hub.Subscribe(ctx, events.Subscription{Project: root.ProjectID, Viewer: testutil.HostOwner()})
 	testutil.FailErr(t, "subscribe to chat updates", err)

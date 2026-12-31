@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // Settle projects one utility run onto the producer contract: a typed
@@ -46,19 +47,19 @@ func ArgvRejection(err error, spec toolcontract.CommandSpecification) error {
 	if !errors.As(err, &argvErr) {
 		return err
 	}
-	return errors.Join(err, toolrejection.RejectInvalidArguments(argvErr.Code, map[string]any{
-		"command": spec.Name, "word": argvErr.Word, "expected": argvErr.Expected, "expected_form": spec.Argv,
-		"supported_options": toolcontract.CommandSpellings(spec),
-		"source_start_byte": argvErr.Span.StartByte, "source_end_byte": argvErr.Span.EndByte, "source_line": argvErr.Span.Line, "source_column": argvErr.Span.Column,
-	}))
+	err = projectpaths.RefuseArgv(err, spec)
+	refused := toolrejection.AsToolReject(err)
+	refused.ArgumentValidation, refused.BeforeEffect = true, true
+	refused.Data["supported_options"] = toolcontract.CommandSpellings(spec)
+	return err
 }
 
 // Usage refuses a form the catalog admits syntactically but whose word is invalid.
 func Usage(spec toolcontract.CommandSpecification, word commandprogram.Field, expected string) error {
-	return toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{
-		"command": spec.Name, "word": word.Value, "expected": expected, "reason": expected, "expected_form": spec.Argv,
-		"source_start_byte": word.Span.StartByte, "source_end_byte": word.Span.EndByte, "source_line": word.Span.Line, "source_column": word.Span.Column,
-	})
+	refused := projectpaths.RefuseOperandEarly(spec.Name, spec.Argv, word.Value, expected)
+	refused.Data["source_start_byte"], refused.Data["source_end_byte"] = word.Span.StartByte, word.Span.EndByte
+	refused.Data["source_line"], refused.Data["source_column"] = word.Span.Line, word.Span.Column
+	return refused
 }
 
 const outputChunkBytes = 32 * 1024

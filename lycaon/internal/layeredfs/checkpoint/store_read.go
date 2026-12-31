@@ -14,6 +14,19 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
+// OpenStoredManifest checks a publication without initializing a missing store.
+func OpenStoredManifest(dir, id string) (*Store, Manifest, error) {
+	if dir == "" {
+		return nil, Manifest{}, ErrCheckpointNotFound
+	}
+	store := storeAt(dir)
+	manifest, err := store.LoadManifest(id)
+	if err != nil {
+		return nil, Manifest{}, err
+	}
+	return store, manifest, nil
+}
+
 // LoadManifest reads, parses, and validates a published checkpoint manifest and its blobs.
 func (s *Store) LoadManifest(checkpointID string) (Manifest, error) {
 	m, err := s.ReadManifest(checkpointID)
@@ -35,11 +48,18 @@ func (s *Store) ReadManifest(checkpointID string) (Manifest, error) {
 		return Manifest{}, fmt.Errorf("%w: invalid checkpoint id %q", ErrInvalidManifest, checkpointID)
 	}
 	manifestPath := filepath.Join(s.checkpointsDir, checkpointID, "manifest.json")
+	info, err := os.Lstat(manifestPath)
+	if errors.Is(err, fs.ErrNotExist) {
+		return Manifest{}, ErrCheckpointNotFound
+	}
+	if err != nil {
+		return Manifest{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return Manifest{}, fmt.Errorf("%w: checkpoint manifest %q is not a file", ErrInvalidManifest, manifestPath)
+	}
 	raw, err := os.ReadFile(manifestPath)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return Manifest{}, ErrCheckpointNotFound
-		}
 		return Manifest{}, err
 	}
 	var m Manifest
@@ -106,15 +126,6 @@ func (s *Store) LatestCheckpointID() (string, error) {
 		return "", ErrCheckpointNotFound
 	}
 	return id, nil
-}
-
-// LoadLatestManifest loads and validates the most recently published checkpoint manifest.
-func (s *Store) LoadLatestManifest() (Manifest, error) {
-	id, err := s.LatestCheckpointID()
-	if err != nil {
-		return Manifest{}, err
-	}
-	return s.LoadManifest(id)
 }
 
 // ReadEntryContent reads the immutable published content bytes for a regular file in checkpointID.

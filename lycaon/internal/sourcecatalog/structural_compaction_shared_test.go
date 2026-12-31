@@ -1,0 +1,276 @@
+package sourcecatalog
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/backgroundwork"
+	"github.com/lycaon/lycaon/internal/descriptors"
+	"github.com/lycaon/lycaon/internal/pagedview"
+	"github.com/lycaon/lycaon/internal/testutil"
+)
+
+func seedDummySegments(t *testing.T, dir string, dst map[uint32]*structuralSegment, count int) {
+	t.Helper()
+	for len(dst) < count {
+		seg, err := newStructuralSegments(dir, structuralMemoryLimit)
+		testutil.FailErr(t, "create structural segment", err)
+		id := structuralSegmentSerial.Add(1)
+		entry := &structuralSegment{bytes: seg}
+		entry.refs.Store(1)
+		dst[id] = entry
+	}
+}
+
+// holdAllButOneCatalogConnection reserves every Catalog descriptor slot except
+// a single connection so any second concurrent compaction temporary database is
+// immediately refused with descriptors.ErrCapacity.
+func holdAllButOneCatalogConnection(t *testing.T) {
+	t.Helper()
+	var held []*descriptors.Lease
+	t.Cleanup(func() {
+		for _, lease := range held {
+			lease.Release()
+		}
+	})
+	for {
+		lease, ok := descriptors.Process().TryAcquire(descriptors.Catalog, descriptors.PrimaryConnectionSlots)
+		if !ok {
+			break
+		}
+		held = append(held, lease)
+	}
+	if len(held) == 0 {
+		t.Fatal("no Catalog descriptor slots available to leave a single connection")
+	}
+	held[len(held)-1].Release()
+	held = held[:len(held)-1]
+}
+
+func TestConcurrentDirectoryReadsShareSingleCompactionAcrossSegmentBound(t *testing.T) {
+	t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
+	rootPath := t.TempDir()
+	const parallelDirs = 160
+	for i := range parallelDirs {
+		dir := filepath.Join(rootPath, fmt.Sprintf("par-%03d", i))
+		testutil.FailErr(t, "create directory", os.Mkdir(dir, 0o700))
+		testutil.FailErr(t, "write marker", os.WriteFile(filepath.Join(dir, "marker.txt"), []byte("ok"), 0o600))
+	}
+
+	catalog := New()
+	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", catalog.Drain(context.Background())) })
+	root := Root{ID: "root", Path: rootPath}
+	_, err := catalog.Directories.ObserveDirectory(t.Context(), "project", root, ".", DirectoryRead{Priority: backgroundwork.PriorityInteractive})
+	testutil.FailErr(t, "observe root", err)
+
+	store, err := catalog.Trees.indexStore(t.Context(), "project", root)
+	testutil.FailErr(t, "resolve index store", err)
+	store.mu.Lock()
+	seedDummySegments(t, filepath.Dir(store.structureFile), store.structure.segments, maxPublishedSegments)
+	store.mu.Unlock()
+
+	holdAllButOneCatalogConnection(t)
+
+	start := make(chan struct{})
+	errs := make(chan error, parallelDirs+1)
+	var wg sync.WaitGroup
+	for i := range parallelDirs {
+		dir := fmt.Sprintf("par-%03d", i)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, obsErr := catalog.Directories.ObserveDirectory(t.Context(), "project", root, dir, DirectoryRead{Priority: backgroundwork.PriorityInteractive})
+			if obsErr != nil {
+				errs <- fmt.Errorf("%s: %w", dir, obsErr)
+			}
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		<-start
+		if _, cpErr := store.checkpointStructure(t.Context()); cpErr != nil {
+			errs <- fmt.Errorf("checkpoint: %w", cpErr)
+		}
+	}()
+	close(start)
+	wg.Wait()
+	close(errs)
+
+	for runErr := range errs {
+		t.Errorf("concurrent read failed: %v", runErr)
+	}
+	if store.compaction.lastCompactedGen() == 0 {
+		t.Fatal("expected at least one shared compaction across segment bound")
+	}
+
+	nav, err := catalog.Directories.OpenNavigation(t.Context(), "project", root)
+	testutil.FailErr(t, "open navigation", err)
+	defer func() { _ = nav.Close() }()
+	for i := range parallelDirs {
+		dir := fmt.Sprintf("par-%03d", i)
+		state, stateErr := nav.State(t.Context(), dir)
+		testutil.FailErr(t, "read directory state "+dir, stateErr)
+		if !state.Complete || state.Failure != "" {
+			t.Fatalf("%s state = %+v, want complete without failure", dir, state)
+		}
+		entry, entryErr := nav.Entry(t.Context(), dir+"/marker.txt")
+		testutil.FailErr(t, "read marker entry "+dir, entryErr)
+		if entry.Path != dir+"/marker.txt" {
+			t.Fatalf("marker entry = %+v", entry)
+		}
+	}
+}
+
+func TestSharedCompactionWaiterAndStarterCancelDoNotAbortOtherWaiters(t *testing.T) {
+	t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
+	rootPath := t.TempDir()
+	for i := range 3 {
+		dir := filepath.Join(rootPath, fmt.Sprintf("dir-%d", i))
+		testutil.FailErr(t, "create directory", os.Mkdir(dir, 0o700))
+		testutil.FailErr(t, "write marker", os.WriteFile(filepath.Join(dir, "marker.txt"), []byte("ok"), 0o600))
+	}
+
+	catalog := New()
+	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", catalog.Drain(context.Background())) })
+	root := Root{ID: "root", Path: rootPath}
+	_, err := catalog.Directories.ObserveDirectory(t.Context(), "project", root, ".", DirectoryRead{Priority: backgroundwork.PriorityInteractive})
+	testutil.FailErr(t, "observe root", err)
+
+	store, err := catalog.Trees.indexStore(t.Context(), "project", root)
+	testutil.FailErr(t, "resolve index store", err)
+	store.mu.Lock()
+	seedDummySegments(t, filepath.Dir(store.structureFile), store.structure.segments, maxPublishedSegments)
+	store.mu.Unlock()
+
+	holdAllButOneCatalogConnection(t)
+
+	// Hold the publication freeze so the shared compaction starts and blocks
+	// before opening its temporary database.
+	thaw, err := store.freezeStructurePublication(t.Context())
+	testutil.FailErr(t, "freeze publication", err)
+	thawed := false
+	defer func() {
+		if !thawed {
+			thaw()
+		}
+	}()
+
+	ctx1, cancel1 := context.WithCancel(t.Context())
+	defer cancel1()
+	done1 := make(chan error, 1)
+	go func() {
+		_, obsErr := catalog.Directories.ObserveDirectory(ctx1, "project", root, "dir-0", DirectoryRead{Priority: backgroundwork.PriorityInteractive})
+		done1 <- obsErr
+	}()
+	testutil.WaitFor(t, "shared compaction flight starts", func() bool {
+		store.compaction.mu.Lock()
+		active := store.compaction.active != nil
+		store.compaction.mu.Unlock()
+		return active
+	})
+
+	ctx2, cancel2 := context.WithCancel(t.Context())
+	defer cancel2()
+	done2 := make(chan error, 1)
+	go func() {
+		_, obsErr := catalog.Directories.ObserveDirectory(ctx2, "project", root, "dir-1", DirectoryRead{Priority: backgroundwork.PriorityInteractive})
+		done2 <- obsErr
+	}()
+
+	done3 := make(chan error, 1)
+	go func() {
+		_, obsErr := catalog.Directories.ObserveDirectory(t.Context(), "project", root, "dir-2", DirectoryRead{Priority: backgroundwork.PriorityInteractive})
+		done3 <- obsErr
+	}()
+
+	// Cancel a joining waiter and the starting caller while compaction is blocked.
+	cancel2()
+	if err := <-done2; !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled waiter err = %v, want context.Canceled", err)
+	}
+	cancel1()
+	if err := <-done1; !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled starter err = %v, want context.Canceled", err)
+	}
+
+	// Release the freeze: the shared compaction completes and the remaining
+	// waiter lands its directory listing in the head.
+	thawed = true
+	thaw()
+	if err := <-done3; err != nil {
+		t.Fatalf("remaining waiter err = %v, want nil", err)
+	}
+
+	nav, err := catalog.Directories.OpenNavigation(t.Context(), "project", root)
+	testutil.FailErr(t, "open navigation", err)
+	defer func() { _ = nav.Close() }()
+	entry, err := nav.Entry(t.Context(), "dir-2/marker.txt")
+	testutil.FailErr(t, "read remaining waiter entry", err)
+	if entry.Path != "dir-2/marker.txt" {
+		t.Fatalf("entry = %+v", entry)
+	}
+}
+
+func TestOversizedBuilderTerminatesInsteadOfLooping(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		headSegments      int
+		markHeadCompacted bool
+	}{
+		{"head_below_48_segments", 10, false},
+		{"compacted_head_with_multiple_segments", 4, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
+			rootPath := t.TempDir()
+			testutil.FailErr(t, "create sub", os.Mkdir(filepath.Join(rootPath, "sub"), 0o700))
+
+			catalog := New()
+			t.Cleanup(func() { testutil.FailErr(t, "drain catalog", catalog.Drain(context.Background())) })
+			root := Root{ID: "root", Path: rootPath}
+			_, err := catalog.Directories.ObserveDirectory(t.Context(), "project", root, ".", DirectoryRead{Priority: backgroundwork.PriorityInteractive})
+			testutil.FailErr(t, "observe root", err)
+
+			store, err := catalog.Trees.indexStore(t.Context(), "project", root)
+			testutil.FailErr(t, "resolve index store", err)
+			store.mu.Lock()
+			seedDummySegments(t, filepath.Dir(store.structureFile), store.structure.segments, tc.headSegments)
+			expected := store.structure.id
+			base := store.structure
+			store.mu.Unlock()
+			if tc.markHeadCompacted {
+				store.compaction.mu.Lock()
+				store.compaction.lastCompacted = expected
+				store.compaction.mu.Unlock()
+			}
+
+			builder, err := newStructuralBuilder(store, base)
+			testutil.FailErr(t, "create structural builder", err)
+			defer builder.close()
+			testutil.FailErr(t, "observe sub", builder.observe(t.Context(), directoryDiscovery{
+				observation: DirectoryObservation{Path: "sub", Complete: true},
+			}))
+			builder.writer.mu.Lock()
+			seedDummySegments(t, filepath.Dir(store.structureFile), builder.writer.segments, maxPublishedSegments)
+			builder.writer.mu.Unlock()
+
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			err = store.publishStructure(ctx, builder, expected)
+			if err != nil && !errors.Is(err, pagedview.ErrBudget) {
+				t.Fatalf("publishStructure did not terminate cleanly: %v", err)
+			}
+			if tc.markHeadCompacted && store.compaction.lastCompactedGen() != expected {
+				t.Fatalf("compacted head triggered redundant head compaction: lastCompacted=%d want %d", store.compaction.lastCompactedGen(), expected)
+			}
+		})
+	}
+}

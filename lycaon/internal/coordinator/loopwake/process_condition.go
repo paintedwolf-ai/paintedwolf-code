@@ -84,7 +84,7 @@ func completionHandleError(ctx context.Context, loop *WaitSubscriptions, tc tool
 	if err := validateProfileConditions(tc.Identity.Agent, []awaitstore.Condition{suggestion}, profiles); err != nil {
 		return err
 	}
-	data := map[string]any{"tool": "wait", "argument_schema_tool": "wait", "field": "conditions", "reason": fmt.Sprintf("%q is a watch handle", handle), "available_condition": suggestion}
+	data := map[string]any{"tool": "wait", "argument_schema_tool": "wait", "field": "conditions", "reason": fmt.Sprintf("watch_handle=%s", handle), "available_condition": suggestion}
 	// Retain the original reason, citations and other subscriptions. For a mixed
 	// list, keep every other handle in the original process subscription.
 	if raw, ok := args["conditions"].([]any); ok && index < len(raw) {

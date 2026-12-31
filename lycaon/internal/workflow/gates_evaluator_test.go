@@ -43,9 +43,6 @@ func TestRegistryGateEvaluatorGatesList(t *testing.T) {
 	const planBody = conditionstest.PlanWithTasks
 	blueprintPath := settingsoverlay.Rel("blueprints/plan.md")
 	deps := conditionstest.DependenciesWithEvidence()
-	deps.BlueprintGet = func(_ context.Context, path string) (*api.Blueprint, error) {
-		return &api.Blueprint{Path: path, Content: planBody}, nil
-	}
 	deps.BlueprintContent = func(_ context.Context, _, relPath string) (string, error) {
 		if relPath != blueprintPath {
 			return "", os.ErrNotExist
@@ -56,7 +53,6 @@ func TestRegistryGateEvaluatorGatesList(t *testing.T) {
 	testutil.FailErr(t, "conditions.NewDefaultRegistry failed", err)
 	evalPass := RegistryGateEvaluator{Registry: regPass}
 	vars := runstate.SetHumanApprovalIssued(nil, true)
-	vars = runstate.SetHumanApprovalReady(vars, true)
 	vars = runstate.SetHostVar(vars, "human_approval.blueprint_path", blueprintPath)
 	vars = runstate.SetHumanApprovalHash(vars, workflowdef.HashBlueprintContent(planBody))
 	vars = runstate.SetGateSatisfied(vars, "delegation_closeout_complete", true)
@@ -87,11 +83,10 @@ func TestRegistryGateEvaluatorCompoundCompleteWhen(t *testing.T) {
 	}
 }
 
-func TestCollectFailedLeavesUnknownIgnored(t *testing.T) {
-	reg := conditions.NewRegistry()
-	ec := conditions.EvalContext{}
-	failed, err := collectFailedLeaves(reg, ec, []string{"missing_leaf"})
-	testutil.FailErr(t, "collectFailedLeaves failed", err)
+func TestUnregisteredGateIsUnmet(t *testing.T) {
+	leaves := evaluateLeaves(conditions.NewRegistry(), conditions.EvalContext{}, []string{"missing_leaf"})
+	failed, err := failedLeaves(leaves)
+	testutil.FailErr(t, "evaluate an unregistered gate", err)
 	if len(failed) != 1 || failed[0] != "missing_leaf" {
 		t.Fatalf("failed = %v", failed)
 	}

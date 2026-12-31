@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/hostos"
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
@@ -25,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/hostenv"
 	"github.com/lycaon/lycaon/internal/tools/native/literal"
 	"github.com/lycaon/lycaon/internal/tools/native/mutation"
+	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
 	"github.com/lycaon/lycaon/internal/tools/native/query"
 	"github.com/lycaon/lycaon/internal/tools/native/search"
 	"github.com/lycaon/lycaon/internal/tools/native/survey"
@@ -96,13 +98,33 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 	if textOwners.Regex, err = textsearch.NewPOSIXEngine(); err != nil {
 		return nil, err
 	}
-	hostenvOwners, err := hostenv.NewOwners(hostos.Host{}, time.Now, t.boundary)
-
+	gitNative, err := t.gitOperation()
 	if err != nil {
 		return nil, err
 	}
-	gitNative, err := t.gitOperation()
+	hostUtilities, err := hostenv.NewOwners(hostos.Host{}, time.Now, t.boundary)
 	if err != nil {
+		return nil, err
+	}
+	const database, http, gitCommand = "sqlite3", "curl", "git"
+	singletons := []string{database}
+	if t.http.Boundary != nil {
+		singletons = append(singletons, http)
+	}
+	if gitNative != nil {
+		singletons = append(singletons, gitCommand)
+	}
+	literals, searches := literalOwners.Commands(), searchOwners.Commands()
+	mutations, queries := mutationOwners.Commands(), queryOwners.Commands()
+	var pathsText, streamText []string
+	for _, name := range textOwners.Commands() {
+		if textutil.PathUtility(name) {
+			pathsText = append(pathsText, name)
+		} else {
+			streamText = append(streamText, name)
+		}
+	}
+	if err := command.CheckCommandFamilies(hostUtilities.Commands(), streamText, pathsText, literals, searches, mutations, queries, singletons); err != nil {
 		return nil, err
 	}
 	return func(tc tools.ToolContext, paths *projectpaths.ProgramPaths, memory *toolcontract.ProgramMemory, admission tooloutput.SpillAdmission) (command.ProgramOwners, error) {
@@ -130,37 +152,26 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 			PublishDocument: mutationOwners.Operations.Write.PublishAccepted,
 			DeclareLaunch:   mutationOwners.DeclareLaunchInputs,
 			Natives:         map[string]command.NativeOperation{},
-			Publication: func(admit tools.CommandOutputAdmission) commandprogram.OutputPublication {
-				return &mutation.Publication{Owners: mutationOwners, Program: program, Tools: tc, Admission: admit, ReviewRoot: t.reviewRoot, ReviewRead: t.reviewRead}
-			},
-			Input:   &mutation.Publication{Owners: mutationOwners, Program: program, Tools: tc, ReviewRead: t.reviewRead},
-			Sources: &mutation.Publication{Owners: mutationOwners, Program: program, Tools: tc, ReviewRead: t.reviewRead},
 			Builtins: func(ports command.BuiltinPorts) (map[string]commandprogram.OperationDispatcher, func(), error) {
 				builtinTC := ports.ToolContext
 				builtinPub := &mutation.Publication{Owners: mutationOwners, Program: program, Tools: builtinTC, Admission: directProgramOutputAdmission(&builtinTC), ReviewRoot: t.reviewRoot, ReviewRead: t.reviewRead}
-				text := textutil.Ports{ToolContext: ports.ToolContext, Memory: ports.Memory, Admission: ports.Admission, Nested: ports.Nested, Publication: builtinPub, Spills: spills}
+				text := textutil.Ports{ToolContext: ports.ToolContext, Memory: ports.Memory, Admission: ports.Admission, Publication: builtinPub, Spills: spills}
 				release := func() { _ = baseSpills.Close() }
-				builtins := textOwners.Builtins(text)
-				var bound hostenv.NativeBindings
-				if b, ok := ports.Nested.(hostenv.NativeBindings); ok {
-					bound = b
-				}
-				for name, builtin := range hostenvOwners.Builtins(ports.ToolContext, ports.Nested, bound) {
-					if _, taken := builtins[name]; !taken {
-						builtins[name] = builtin
-					}
+				builtins := hostUtilities.Builtins(ports.ToolContext, ports.Bindings)
+				utilities := textOwners.Builtins(text)
+				for _, name := range streamText {
+					builtins[name] = utilities[name]
 				}
 				return builtins, release, nil
 			},
-			Redirections: func(frame *projectpaths.ProgramPaths, admit tools.CommandOutputAdmission) (commandprogram.InputRedirection, commandprogram.OutputPublication) {
+			BindFileIO: func(frame *projectpaths.ProgramPaths, admit tools.CommandOutputAdmission) commandprogram.FileIO {
 				publication := &mutation.Publication{Owners: mutationOwners, Program: mutation.Program{Paths: frame}, Tools: frame.ToolContext(), Admission: admit, ReviewRoot: t.reviewRoot, ReviewRead: t.reviewRead}
-				return publication, publication
+				return commandprogram.FileIO{Input: publication, Publication: publication, Sources: publication}
 			},
 		}
-		for _, name := range textOwners.Commands() {
-			if !textutil.PathUtility(name) {
-				continue
-			}
+		// Every sqlite3 of one command shares it: what one read, none may save.
+		owners.Natives[database] = databaseOperation(t.boundary, t.catalog, memory, paths, shell.NewCopyState())
+		for _, name := range pathsText {
 			owners.Natives[name] = command.NativeOperation{Tool: name, ClosedForms: name == "sed", SelectMode: func(ctx context.Context, argv commandprogram.Fields) (string, bool) {
 				return textOwners.SelectMode(ctx, memory, argv)
 			}, Prepare: func(ctx context.Context, frame *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
@@ -178,7 +189,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 					Invoke: func(ctx context.Context, admitted tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 						admittedPaths, err := frame.Rebind(ctx, admitted)
 						if err != nil {
-							return toolcontract.ProducerResult{}, err
+							return nativeutility.Settle(err, 0, false), err
 						}
 						currentTC = admitted
 						publication.Program.Paths = admittedPaths
@@ -189,7 +200,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 				}, nil
 			}}
 		}
-		for _, name := range literalOwners.Commands() {
+		for _, name := range literals {
 			tool, _ := literalOwners.Operation(name)
 			owners.Natives[name] = command.NativeOperation{Tool: tool, ClosedForms: literalOwners.ClosedForms(name), Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
 				prepared, err := literalOwners.Prepare(frame, request)
@@ -199,7 +210,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 				return command.NativePrepared{Review: prepared.Review, CheckAdmission: prepared.CheckAdmission, Invoke: prepared.InvokeOwner}, nil
 			}}
 		}
-		for _, name := range searchOwners.Commands() {
+		for _, name := range searches {
 			tool, _ := searchOwners.Operation(name)
 			owners.Natives[name] = command.NativeOperation{Tool: tool, SelectMode: func(_ context.Context, argv commandprogram.Fields) (string, bool) {
 				return searchOwners.SelectMode(argv)
@@ -211,7 +222,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 				return command.NativePrepared{Mode: prepared.Mode(), Review: prepared.Review, Invoke: prepared.InvokeOwner}, nil
 			}}
 		}
-		for _, name := range mutationOwners.Commands() {
+		for _, name := range mutations {
 			tool, _ := mutationOwners.Operation(name)
 			owners.Natives[name] = command.NativeOperation{Tool: tool, SelectMode: func(_ context.Context, argv commandprogram.Fields) (string, bool) {
 				return mutationOwners.SelectMode(argv)
@@ -223,13 +234,12 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 				return command.NativePrepared{Mode: prepared.Mode, Review: prepared.Review, Invoke: prepared.InvokeOwner}, nil
 			}}
 		}
-		for _, name := range queryOwners.Commands() {
+		for _, name := range queries {
 			tool, _ := queryOwners.Operation(name)
 			owners.Natives[name] = command.NativeOperation{Tool: tool, SelectMode: func(_ context.Context, argv commandprogram.Fields) (string, bool) {
 				return queryOwners.SelectMode(argv)
-			}, Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
-				//nolint:contextcheck // Query target preparation uses the bound ProgramPaths frame context.
-				prepared, err := queryOwners.Prepare(query.Program{Paths: frame}, request)
+			}, Prepare: func(ctx context.Context, frame *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
+				prepared, err := queryOwners.Prepare(ctx, query.Program{Paths: frame}, request)
 				if err != nil {
 					return command.NativePrepared{}, err
 				}
@@ -237,10 +247,10 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 			}}
 		}
 		if httpNative.Prepare != nil {
-			owners.Natives["curl"] = httpNative
+			owners.Natives[http] = httpNative
 		}
 		if gitNative != nil {
-			owners.Natives["git"] = gitNative(mutationOwners)
+			owners.Natives[gitCommand] = gitNative(mutationOwners)
 		}
 		return owners, nil
 	}, nil
@@ -277,9 +287,8 @@ func (t programOwnerTools) gitOperation() (func(*mutation.Owners) command.Native
 		}
 	}
 	return func(filesystem *mutation.Owners) command.NativeOperation {
-		return command.NativeOperation{Tools: identities, DisallowGap: func(argv commandprogram.Fields) bool { return gitcmd.ValidateGlobalConfig(argv) != nil }, Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
-			nested, _ := dispatch.(commandprogram.NestedCommand)
-			prepared, err := owners.PrepareGit(frame, filesystem, nested, request)
+		return command.NativeOperation{Tools: identities, DisallowGap: func(argv commandprogram.Fields) bool { return gitcmd.ValidateGlobalConfig(argv) != nil }, Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
+			prepared, err := owners.PrepareGit(frame, filesystem, request)
 			if err != nil {
 				return command.NativePrepared{}, err
 			}

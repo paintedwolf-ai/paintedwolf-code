@@ -438,7 +438,7 @@ func (b *bisect) run(argv commandprogram.Fields) (toolcontract.ProducerResult, e
 	if !b.state.Active {
 		return b.settle(b.notBisecting(), nil)
 	}
-	if b.p.nested == nil {
+	if b.p.request.Nested == nil {
 		return b.settle(0, &toolrejection.ToolReject{Code: policycode.CommandNativeFormUnsupported, Data: map[string]any{"command": "git bisect run", "word": "run", "expected": "a program that can dispatch the check command"}})
 	}
 	if b.state.Bad == "" || len(b.state.Good) == 0 {
@@ -465,7 +465,7 @@ func (b *bisect) run(argv commandprogram.Fields) (toolcontract.ProducerResult, e
 			return b.settle(0, err)
 		}
 		fmt.Fprintf(b.out, "running %s\n", git.QuoteBisectWords(words))
-		result, err := b.p.nested.RunNested(b.ctx, b.p.request, argv, environment, commandprogram.Streams{Input: commandprogram.NullInput(), Output: b.out, Error: b.stderr})
+		result, err := b.p.request.Nested.RunNested(b.ctx, b.p.request, argv, environment, commandprogram.Streams{Input: commandprogram.NullInput(), Output: b.out, Error: b.stderr})
 		if err == nil {
 			err = b.ctx.Err()
 		}

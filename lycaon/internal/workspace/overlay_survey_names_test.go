@@ -94,7 +94,7 @@ func checkSurveyNames(t *testing.T, mode string, dirs []string) {
 
 func checkCatalogNames(t *testing.T, index *catalogSourceIndex, want map[string]bool) {
 	t.Helper()
-	snapshot, err := sourcecatalog.Process().Observe(t.Context(), index.projectID, index.roots)
+	snapshot, err := sourcecatalog.Process().Snapshot(t.Context(), index.projectID, index.roots)
 	testutil.FailErr(t, "observe folders", err)
 	if len(snapshot.Entries) != len(want) {
 		t.Fatalf("catalog recorded %d entries, want %d", len(snapshot.Entries), len(want))

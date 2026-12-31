@@ -38,7 +38,13 @@ type workflowManifestYAML struct {
 
 // errManifestRefMismatch marks a candidate whose body names another workflow, so
 // the scan moves on instead of failing the lookup.
-var errManifestRefMismatch = errors.New("workflow manifest id/version mismatch")
+var (
+	errManifestRefMismatch = errors.New("workflow manifest id/version mismatch")
+	// ErrWorkflowHasNoTopology reports that a workflow manifest declares no topology.
+	ErrWorkflowHasNoTopology = errors.New("topology required for orchestrated run")
+	// ErrWorkflowManifestNotFound reports that a workflow manifest is absent from the effective catalog.
+	ErrWorkflowManifestNotFound = errors.New("workflow manifest not found in the effective catalog")
+)
 
 // LoadWorkflowManifest resolves a workflow manifest by id and optional version
 // from the resolved catalog's captured unit bytes.
@@ -74,7 +80,7 @@ func LoadWorkflowManifest(catalog *extpacks.EffectiveCatalog, id, version string
 		}
 		return ref, nil
 	}
-	return WorkflowManifestRef{}, fmt.Errorf("workflow manifest %q@%s not found in the effective catalog", id, version)
+	return WorkflowManifestRef{}, fmt.Errorf("workflow manifest %q@%s: %w", id, version, ErrWorkflowManifestNotFound)
 }
 
 // workflowManifestUnitIDs returns the loaded workflow manifest unit ids.
@@ -111,7 +117,7 @@ func parseWorkflowManifestRef(at extpacks.Source, data []byte, wantID, wantVersi
 	}
 	topologyID := strings.TrimSpace(wf.Topology)
 	if topologyID == "" {
-		return WorkflowManifestRef{}, fmt.Errorf("workflow manifest %q: topology required for orchestrated run", gotID)
+		return WorkflowManifestRef{}, fmt.Errorf("workflow manifest %q: %w", gotID, ErrWorkflowHasNoTopology)
 	}
 	bound := map[string]bool{}
 	stagePhases := map[string]map[string]bool{}

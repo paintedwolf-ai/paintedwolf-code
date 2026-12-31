@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/wireschema"
+	"github.com/paintedwolf-ai/snib"
 	"gopkg.in/yaml.v3"
 )
 
@@ -24,6 +25,12 @@ type Vocabulary struct {
 	ToolSchemas  []string
 	Groups       map[string]map[string]bool
 	declarations map[string]map[string]bool
+	lines        map[string]int
+}
+
+// Site locates one declared value of a wire vocabulary.
+func (v *Vocabulary) Site(id string) snib.InputSite {
+	return snib.InputSite{File: v.Source, Line: v.lines[id], Key: id}
 }
 
 // DeclaresSequence recognizes only the YAML sequence that supplied the members.
@@ -63,6 +70,17 @@ func Vocabularies(c *Corpus) *VocabIndex {
 	})
 }
 
+// WireVocabularies returns the OpenAPI vocabularies without the host catalogs.
+func WireVocabularies(c *Corpus) *VocabIndex {
+	return Part(c, "declared wire vocabularies", func() (*VocabIndex, error) {
+		vocabs, err := loadWireVocabs(c)
+		if err != nil {
+			return nil, err
+		}
+		return indexVocabs(vocabs)
+	})
+}
+
 // All returns every declared vocabulary sorted by name.
 func (idx *VocabIndex) All() []*Vocabulary {
 	return idx.list
@@ -99,8 +117,10 @@ func loadVocabIndex(c *Corpus) (*VocabIndex, error) {
 	if err != nil {
 		return nil, err
 	}
-	vocabs = append(vocabs, catalogVocabs...)
+	return indexVocabs(append(vocabs, catalogVocabs...))
+}
 
+func indexVocabs(vocabs []*Vocabulary) (*VocabIndex, error) {
 	sort.Slice(vocabs, func(i, j int) bool { return vocabs[i].Name < vocabs[j].Name })
 	byName := make(map[string]*Vocabulary, len(vocabs))
 	for _, v := range vocabs {
@@ -113,18 +133,30 @@ func loadVocabIndex(c *Corpus) (*VocabIndex, error) {
 }
 
 type wireVocabFile struct {
-	Name        string   `yaml:"name"`
-	GoPackage   string   `yaml:"go_package"`
-	GoUntyped   bool     `yaml:"go_untyped"`
-	GoFile      string   `yaml:"go_file"`
-	GoPrefix    string   `yaml:"go_const_prefix"`
-	ToolSchemas []string `yaml:"tool_schemas"`
-	Values      []struct {
-		ID      string   `yaml:"id"`
-		Go      string   `yaml:"go"`
-		Retired bool     `yaml:"retired"`
-		Groups  []string `yaml:"groups"`
-	} `yaml:"values"`
+	Name        string           `yaml:"name"`
+	GoPackage   string           `yaml:"go_package"`
+	GoUntyped   bool             `yaml:"go_untyped"`
+	GoFile      string           `yaml:"go_file"`
+	GoPrefix    *string          `yaml:"go_const_prefix"`
+	ToolSchemas []string         `yaml:"tool_schemas"`
+	Values      []wireVocabValue `yaml:"values"`
+}
+
+type wireVocabValue struct {
+	ID      string   `yaml:"id"`
+	Go      string   `yaml:"go"`
+	Retired bool     `yaml:"retired"`
+	Groups  []string `yaml:"groups"`
+	line    int
+}
+
+func (v *wireVocabValue) UnmarshalYAML(n *yaml.Node) error {
+	type plain wireVocabValue
+	if err := n.Decode((*plain)(v)); err != nil {
+		return err
+	}
+	v.line = n.Line
+	return nil
 }
 
 func loadWireVocabs(c *Corpus) ([]*Vocabulary, error) {
@@ -142,6 +174,7 @@ func loadWireVocabs(c *Corpus) ([]*Vocabulary, error) {
 		vals := make(map[string]bool, len(doc.Values))
 		retired := map[string]bool{}
 		groups := map[string]map[string]bool{}
+		lines := map[string]int{}
 		var constants map[string]string
 		if doc.GoUntyped {
 			constants = make(map[string]string)
@@ -151,6 +184,7 @@ func loadWireVocabs(c *Corpus) ([]*Vocabulary, error) {
 			if entry.ID == "" {
 				continue
 			}
+			lines[entry.ID] = entry.line
 			if entry.Retired {
 				retired[entry.ID] = true
 			} else {
@@ -188,6 +222,7 @@ func loadWireVocabs(c *Corpus) ([]*Vocabulary, error) {
 			GoConstants: constants,
 			ToolSchemas: doc.ToolSchemas,
 			Groups:      groups,
+			lines:       lines,
 		})
 	}
 	return out, nil

@@ -31,6 +31,26 @@ func TestMatchRecursiveAndWholeRoot(t *testing.T) {
 	}
 }
 
+func TestScopeMatchesRecordedNames(t *testing.T) {
+	for _, tc := range []struct {
+		path          string
+		literal, glob bool
+	}{
+		{"a", true, true},
+		{"a ", false, true},
+		{" a", false, false},
+		{"a /b", false, false},
+		{"a/b", true, false},
+	} {
+		if got := pathglob.Covers(" a ", tc.path); got != tc.literal {
+			t.Errorf("literal scope for %q = %v", tc.path, got)
+		}
+		if got := pathglob.Covers(" a* ", tc.path); got != tc.glob {
+			t.Errorf("glob scope for %q = %v", tc.path, got)
+		}
+	}
+}
+
 func TestCoversDirectoryAndGlob(t *testing.T) {
 	if !pathglob.Covers("internal", "internal/ntp/client.go") {
 		t.Fatal("directory scope must cover descendants")

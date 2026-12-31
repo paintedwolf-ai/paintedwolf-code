@@ -12,13 +12,13 @@ func TestBuildOverlayMergePlanPromoteSequenceFromBlockedBy(t *testing.T) {
 	tasks := []api.WorkerTask{
 		{ID: "job-themes", ParentSessionID: "sess-1", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending,
 			Scope:  &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"suggested.py"}},
-			Result: &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{ChangedPaths: []string{"themes.py"}}}, WorkspaceRoot: "/tmp/o1"},
+			Result: &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{ChangedPaths: []string{"themes.py"}}}, WorkerFolders: api.WorkerFolders{WorkspaceRoot: "/tmp/o1"}},
 		{ID: "job-timing", ParentSessionID: "sess-1", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending,
-			Result: &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{ChangedPaths: []string{"prompt.py"}}}, WorkspaceRoot: "/tmp/o2"},
+			Result: &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{ChangedPaths: []string{"prompt.py"}}}, WorkerFolders: api.WorkerFolders{WorkspaceRoot: "/tmp/o2"}},
 		{ID: "job-history", ParentSessionID: "sess-1", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending,
-			Result: &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{ChangedPaths: []string{"history.py"}}}, WorkspaceRoot: "/tmp/o3"},
+			Result: &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{ChangedPaths: []string{"history.py"}}}, WorkerFolders: api.WorkerFolders{WorkspaceRoot: "/tmp/o3"}},
 		{ID: "job-alias", ParentSessionID: "sess-1", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending,
-			Result: &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{ChangedPaths: []string{"prompt.py", "history.py", "aliases.py"}}}, WorkspaceRoot: "/tmp/o4"},
+			Result: &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{ChangedPaths: []string{"prompt.py", "history.py", "aliases.py"}}}, WorkerFolders: api.WorkerFolders{WorkspaceRoot: "/tmp/o4"}},
 	}
 	preview := func(_ string, jobID string) (overlayplan.PreviewSnapshot, bool) {
 		switch jobID {
@@ -140,7 +140,7 @@ func TestBuildOverlayMergePlanExcludesUnfinishedLegsFromPromoteSequence(t *testi
 				CompletionReport: &api.WorkerCompletionReport{LegStatus: "partial"},
 				ChangeReport:     &api.WorkerChangeReport{ChangedPaths: []string{"status.py"}},
 			},
-			WorkspaceRoot: "/tmp/o-partial",
+			WorkerFolders: api.WorkerFolders{WorkspaceRoot: "/tmp/o-partial"},
 		},
 		{
 			ID: "job-blocked", ParentSessionID: "sess-1", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending,
@@ -148,7 +148,7 @@ func TestBuildOverlayMergePlanExcludesUnfinishedLegsFromPromoteSequence(t *testi
 				Status:       "blocked",
 				ChangeReport: &api.WorkerChangeReport{ChangedPaths: []string{"status.py"}},
 			},
-			WorkspaceRoot: "/tmp/o-blocked",
+			WorkerFolders: api.WorkerFolders{WorkspaceRoot: "/tmp/o-blocked"},
 		},
 	}
 	plan := overlayplan.Build("sess-1", tasks, func(string, string) (overlayplan.PreviewSnapshot, bool) {
@@ -170,7 +170,7 @@ func TestBuildOverlayMergePlanExcludesUnfinishedLegsFromPromoteSequence(t *testi
 func TestMergePlanCoversEachWorkersLatestResult(t *testing.T) {
 	pending := func(id string, paths ...string) api.WorkerTask {
 		return api.WorkerTask{ID: id, ParentSessionID: "s", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending,
-			Result: &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{ChangedPaths: paths}}, WorkspaceRoot: "/tmp/" + id}
+			Result: &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{ChangedPaths: paths}}, WorkerFolders: api.WorkerFolders{WorkspaceRoot: "/tmp/" + id}}
 	}
 	tasks := []api.WorkerTask{pending("fixer-1", "total.go"), pending("fixer-2", "total.go"), pending("docs-1", "total.go")}
 	plan := overlayplan.Build("s", tasks, func(_, jobID string) (overlayplan.PreviewSnapshot, bool) {

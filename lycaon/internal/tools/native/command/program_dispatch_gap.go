@@ -20,7 +20,7 @@ func (d *ProgramDispatcher) GapLaunchable(request commandprogram.OperationReques
 	if native.ClosedForms || (native.DisallowGap != nil && native.DisallowGap(request.Argv)) {
 		return false
 	}
-	return (ExternalStages{ToolContext: d.run.tc, Cwd: d.paths.Cwd(), BaseEnvironment: d.run.baseEnv}).Installed(request.Argv[0].Value, request.Environment)
+	return (ExternalStages{ToolContext: d.run.tc, Cwd: d.paths.Cwd(), BaseEnvironment: d.run.launch.environment}).Installed(request.Argv[0].Value, request.Environment)
 }
 
 // unsupportedForm is the native gap a typed unsupported-form refusal names;

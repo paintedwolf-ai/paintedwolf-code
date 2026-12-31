@@ -3,12 +3,16 @@ package guidance
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/citationmd"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -34,6 +38,45 @@ func TestCitationRepairNamesRejectedOccurrencesAndOffersExactToolReceipts(t *tes
 	testutil.FailErr(t, "decode repair choices", json.Unmarshal([]byte(data["repair_observations"].(string)), &choices))
 	if len(choices) != 1 || choices[0].Evidence != "git_receipt#1" {
 		t.Fatalf("repair choices = %+v", choices)
+	}
+}
+
+// An unverifiable citation names the file to open as a command word, whichever
+// attached folder holds it, and names none that cannot be opened.
+func TestUnverifiableCitationNamesItsFile(t *testing.T) {
+	app, docs := t.TempDir(), t.TempDir()
+	for _, file := range []string{filepath.Join(app, "main.go"), filepath.Join(docs, "guide $1.md")} {
+		testutil.FailErr(t, "write cited file", os.WriteFile(file, []byte("one\n"), 0o600))
+	}
+	roots := evidence.CitationRoots{ActiveRootID: "app", ProjectDir: app, Roots: []projectroot.RootRef{
+		{ID: "app", Label: "app", Variable: "app", Path: app, IsPrimary: true},
+		{ID: "docs", Label: "docs", Variable: "docs_folder", Path: docs},
+	}}
+	ev := evidence.AssembleLedger([]evidence.Record{
+		{Handle: "read#1", Kind: "read", Shape: evidence.ShapeFileRegion, Path: "main.go"},
+		{Handle: "read#2", Kind: "read", Shape: evidence.ShapeFileRegion, Path: "@docs/guide $1.md"},
+		{Handle: "read#3", Kind: "read", Shape: evidence.ShapeFileRegion, Path: "gone.go"},
+		{Handle: "command#1", Kind: "command", Shape: evidence.ShapeCommand},
+	})
+	for name, tc := range map[string]struct {
+		citation citationmd.Citation
+		want     string
+	}{
+		"session folder":         {citationmd.Citation{Path: "main.go", Line: 9}, `"$app/main.go"`},
+		"other attached folder":  {citationmd.Citation{Path: "@docs/guide $1.md", Line: 9}, `"$docs_folder/guide \$1.md"`},
+		"record of a file":       {citationmd.Citation{Handle: "read#1", Line: 9}, `"$app/main.go"`},
+		"file that is gone":      {citationmd.Citation{Path: "gone.go", Line: 9}, ""},
+		"folder nobody attached": {citationmd.Citation{Path: "@other/main.go", Line: 9}, ""},
+		"record of no file":      {citationmd.Citation{Handle: "command#1", Line: 9}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			draft := CloseoutDraft{Occurrences: []DraftOccurrence{{Occurrence: citationmd.Occurrence{Index: 1, Citation: &tc.citation}, Owner: DraftFieldSynthesis}}}
+			resolved := DraftCitationResolution{Occurrences: []OccurrenceResolution{{OccurrenceIndex: 1, Outcome: CitationUnverifiable}}}
+			got, _ := CloseoutRepairHintData(roots, draft, resolved, CloseoutEvidence{Ledger: ev}, nil)["citation_file"].(string)
+			if got != tc.want {
+				t.Fatalf("file = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -101,22 +144,20 @@ func TestPresentationRepairReplacesThePinnedBody(t *testing.T) {
 	const artifact = "33333333-3333-3333-3333-333333333333"
 	ev := CloseoutEvidence{Ledger: evidence.AssembleLedger([]evidence.Record{{Handle: "command#1", Kind: "command", Shape: evidence.ShapeCommand}})}
 	opts := DraftParseOptions(evidence.CitationRoots{}, ev.Ledger)
-	first, _ := repairDraft(t, "![x](https://placeholder.example/1.png)\n\nOriginal [command#1].\n[verify: inspection - Read it]\n[artifact:"+artifact+"]", ev)
+	first, _ := repairDraft(t, "![x](https://placeholder.example/1.png)\n\nOriginal [command#1].\n[artifact:"+artifact+"]", ev)
 	first.Document = &WorkflowRunReportDocument{Headline: "Original headline"}
 	for _, tc := range []struct {
 		name, reply string
 		bodyRepair  bool
 		want        string
 		reason      RepairDefectReason
-		verify      bool
 		artifacts   int
 	}{
-		{name: "the retry replaces the body", reply: "Described instead [command#1].\n[verify: targeted - Ran it]", bodyRepair: true, want: "Described instead [command#1]", verify: true},
-		{name: "the assessment survives when left out", reply: "Described instead.", bodyRepair: true, want: "Described instead.", verify: true},
-		{name: "artifacts are the retry's own", reply: "Described.\n[artifact:" + artifact + "]", bodyRepair: true, want: "Described.", verify: true, artifacts: 1},
-		{name: "a stray repair directive is refused", reply: "Described.\n[cite: c1 => command#1]", bodyRepair: true, want: "Original [command#1]", reason: RepairOutsideCycle, verify: true, artifacts: 1},
-		{name: "nothing to read keeps the refused body", reply: "[verify: targeted - Ran it]", bodyRepair: true, want: "Original [command#1]", verify: true, artifacts: 1},
-		{name: "narrative_changed still holds on any other refusal", reply: "Described instead.", want: "Original [command#1]", reason: RepairNarrativeChange, verify: true, artifacts: 1},
+		{name: "the retry replaces the body", reply: "Described instead [command#1].", bodyRepair: true, want: "Described instead [command#1]"},
+		{name: "artifacts are the retry's own", reply: "Described.\n[artifact:" + artifact + "]", bodyRepair: true, want: "Described.", artifacts: 1},
+		{name: "a stray repair directive is refused", reply: "Described.\n[cite: c1 => command#1]", bodyRepair: true, want: "Original [command#1]", reason: RepairOutsideCycle, artifacts: 1},
+		{name: "nothing to read keeps the refused body", reply: "[artifact:" + artifact + "]", bodyRepair: true, want: "Original [command#1]", artifacts: 1},
+		{name: "narrative_changed still holds on any other refusal", reply: "Described instead.", want: "Original [command#1]", reason: RepairNarrativeChange, artifacts: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			retained := RetainedCloseout{Active: true, BodyRepair: tc.bodyRepair}
@@ -131,8 +172,8 @@ func TestPresentationRepairReplacesThePinnedBody(t *testing.T) {
 			if tc.reason != "" && (len(read.RepairDefects) == 0 || read.RepairDefects[0].Reason != tc.reason) {
 				t.Fatalf("defects = %+v, want %s", read.RepairDefects, tc.reason)
 			}
-			if (read.Draft.Verification != nil) != tc.verify || len(read.Draft.ArtifactIDs) != tc.artifacts {
-				t.Fatalf("verification = %+v, artifacts = %v", read.Draft.Verification, read.Draft.ArtifactIDs)
+			if len(read.Draft.ArtifactIDs) != tc.artifacts {
+				t.Fatalf("artifacts = %v, want %d", read.Draft.ArtifactIDs, tc.artifacts)
 			}
 			if read.Draft.Document == nil || read.Draft.Document.Headline != "Original headline" {
 				t.Fatalf("a body repair must keep the document: %+v", read.Draft.Document)

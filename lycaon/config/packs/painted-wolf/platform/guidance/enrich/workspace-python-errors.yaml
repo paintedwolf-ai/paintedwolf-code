@@ -1,0 +1,18 @@
+# What each exception and warning of Python's sqlite3 module says when a session
+# database raises it. The module names them by key.
+uri: A session database takes no file address. Pass its name by itself.
+options: A session database takes no connection options. Pass its name by itself.
+request_cut: The request did not reach the host in full. Send a shorter statement or fewer parameters.
+no_answer: The host did not answer about this database. Run the statement again once. If it still fails, report the failed step.
+limit: The result is too large, or this program has read as much from session databases as one run may. Select fewer rows or columns.
+partial: The host could not read everything this query needs, so it gives no rows. Query the coverage and diagnostics tables for the reason.
+incomplete_rows: Some rows may be missing, so a row that is not here may still exist. Query the coverage table for the reason.
+operation: Session databases do not have this operation in Python. Run queries with execute and read their rows.
+closed_connection: This connection is closed. Open another one with sqlite3.connect.
+closed_cursor: This cursor is closed. Starting another statement on its connection also closes it.
+sql_text: The SQL must be a string.
+parameter: A parameter must be None, an integer of at most 64 bits, a finite float, a string or bytes.
+parameter_names: The keys of a parameter mapping must be strings.
+parameter_list: Parameters must be a tuple, a list or a mapping.
+batch_size: The number of rows must be an integer of zero or more.
+no_column: The row has no column with this name. Its keys method lists the names.

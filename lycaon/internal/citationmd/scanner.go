@@ -27,18 +27,17 @@ type bodyMode int
 const (
 	modeLexeme bodyMode = iota
 	modeCitation
-	modeVerify
 	modeArtifact
 	modeRepair
 )
 
 var (
 	// reservedHead names the directive a bracket reaches for, spaced or not.
-	reservedHead = regexp.MustCompile(`^\[(verify|artifact)[ \t]*:`)
+	reservedHead = regexp.MustCompile(`^\[artifact[ \t]*:`)
 	// repairHead is the only reserved cite form; `[cite: Smith 2020]` is prose.
 	repairHead = regexp.MustCompile(`^\[cite[ \t]*:[ \t]*\S+[ \t]*=>`)
 	// namespacedHandleHead is a handle whose namespace equals a reserved word.
-	namespacedHandleHead = regexp.MustCompile(`^\[(?:verify|artifact|cite):([a-z_]+)#[1-9][0-9]*(?:[\]:, \t]|$)`)
+	namespacedHandleHead = regexp.MustCompile(`^\[(?:artifact|cite):([a-z_]+)#[1-9][0-9]*(?:[\]:, \t]|$)`)
 	// malformedCoordinate is a path clearly reaching for a coordinate.
 	malformedCoordinate = regexp.MustCompile(`^[^:#]*[./][^:#]*(?::[0-9]+:[0-9].*|:L[0-9].*|:[0-9]+-$|:[0-9]+-[^0-9].*|#L[0-9]*(?:-L?[0-9]*)?)$`)
 )
@@ -63,8 +62,6 @@ type nodeScanner struct {
 	inQuote     bool
 	escaped     bool
 	inAngle     bool
-	depth       int
-	skipUntil   int
 }
 
 // begin opens a node at '['. window is the source from there, cut at the line's
@@ -74,12 +71,9 @@ func (s *nodeScanner) begin(window string, indexed bool, opts Options) {
 	if match := namespacedHandleHead.FindStringSubmatch(window); len(match) > 1 && opts.claimsHandle(match[1]) {
 		return
 	}
-	if match := reservedHead.FindStringSubmatch(window); match != nil {
+	if reservedHead.MatchString(window) {
 		s.confirmed = true
-		s.mode = modeVerify
-		if match[1] == "artifact" {
-			s.mode = modeArtifact
-		}
+		s.mode = modeArtifact
 		return
 	}
 	if repairHead.MatchString(window) {
@@ -297,9 +291,6 @@ func (s *nodeScanner) confirm(mode bodyMode, b byte) scanResult {
 // feedConfirmed finds the closing delimiter under the mode's rule.
 func (s *nodeScanner) feedConfirmed(b byte) scanResult {
 	s.buf = append(s.buf, b)
-	if len(s.buf) <= s.skipUntil {
-		return scanPending
-	}
 	if s.escaped {
 		s.escaped = false
 		return scanPending
@@ -309,20 +300,6 @@ func (s *nodeScanner) feedConfirmed(b byte) scanResult {
 		return scanPending
 	}
 	switch s.mode {
-	case modeVerify:
-		// A reason is prose, so its quotes mean nothing, but brackets nest and a
-		// closed code span is opaque.
-		switch b {
-		case '`':
-			s.skipCodeSpan()
-		case '[':
-			s.depth++
-		case ']':
-			if s.depth == 0 {
-				return scanClosed
-			}
-			s.depth--
-		}
 	case modeArtifact:
 		if b == ']' {
 			return scanClosed
@@ -331,34 +308,6 @@ func (s *nodeScanner) feedConfirmed(b byte) scanResult {
 		return s.feedQuoteAware(b)
 	}
 	return scanPending
-}
-
-// skipCodeSpan looks ahead for the closer of the backtick run just opened.
-func (s *nodeScanner) skipCodeSpan() {
-	if len(s.buf) <= s.skipUntil {
-		return
-	}
-	start := len(s.buf) - 1
-	run := start
-	for run < len(s.window) && s.window[run] == '`' {
-		run++
-	}
-	length := run - start
-	for at := run; at < len(s.window); at++ {
-		if s.window[at] != '`' {
-			continue
-		}
-		end := at
-		for end < len(s.window) && s.window[end] == '`' {
-			end++
-		}
-		if end-at == length {
-			s.skipUntil = end
-			return
-		}
-		at = end
-	}
-	s.skipUntil = run
 }
 
 func (s *nodeScanner) feedQuoteAware(b byte) scanResult {

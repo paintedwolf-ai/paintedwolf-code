@@ -30,7 +30,6 @@ type SurfaceInfo struct {
 type WorkerAgent struct {
 	ID          string
 	ToolProfile string
-	ExecMode    sandbox.ExecMode
 	Profile     agentdef.Profile
 }
 
@@ -206,7 +205,6 @@ func WorkerAgents(eff *extpacks.EffectiveCatalog) ([]WorkerAgent, error) {
 		out = append(out, WorkerAgent{
 			ID:          d.ID,
 			ToolProfile: d.ToolProfile,
-			ExecMode:    d.ExecMode,
 			Profile:     d,
 		})
 	}

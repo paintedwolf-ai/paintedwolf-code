@@ -104,9 +104,6 @@ func (a jqEditorAdapter) ApplyAgentEdit(ctx context.Context, projectID string, e
 	sha, _ := res.Document.DraftSHA256()
 	return tools.EditorDocumentApplied{Saved: res.Saved, Document: tools.EditorDocumentText{ID: res.Document.ID, FileID: res.Document.FileID, RootID: res.Document.RootID, Path: res.Document.Path, Revision: res.Document.Revision, Text: res.Document.Draft, SHA256: sha, BaseSHA256: res.Document.BaseSHA256, Encoding: res.Document.Encoding, EOL: res.Document.EOL, Dirty: res.Document.Dirty}}, nil
 }
-func (a jqEditorAdapter) ApplyAgentEdits(context.Context, string, []tools.EditorDocumentEdit) ([]tools.EditorDocumentApplied, error) {
-	return nil, nil
-}
 func (a jqEditorAdapter) VisitUnsavedDocuments(context.Context, string, sourcebranch.ID, string, string, bool, func(tools.EditorDocumentState) error) error {
 	return nil
 }

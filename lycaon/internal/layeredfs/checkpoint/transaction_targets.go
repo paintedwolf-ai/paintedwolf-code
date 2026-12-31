@@ -19,13 +19,21 @@ func (txn *Transaction) captureTarget(path layeredfs.QualifiedPath) (targetImage
 		return targetImage{}, err
 	}
 	defer func() { _ = root.Close() }()
-	if beneath, err := txn.beneathLink(root, path); err != nil || beneath {
-		return targetImage{Kind: layeredfs.EntryAbsent}, err
+	// Canonical targets have already resolved all project links. An old
+	// or new link above this name hides the entry on this side of the change.
+	entry, err := root.entry(path.Rel)
+	if err != nil {
+		return targetImage{}, err
+	}
+	defer entry.close()
+	if entry.parent == nil {
+		return targetImage{Kind: layeredfs.EntryAbsent}, nil
 	}
 	if other, err := txn.inOtherSpelling(root, path); err != nil || other {
 		return targetImage{Kind: layeredfs.EntryAbsent}, err
 	}
-	info, err := root.Lstat(path.Rel)
+	leaf, at := entry.name, entry.parent
+	info, err := at.Lstat(leaf)
 	if err != nil {
 		if isAbsent(err) {
 			return targetImage{Kind: layeredfs.EntryAbsent}, nil
@@ -33,7 +41,7 @@ func (txn *Transaction) captureTarget(path layeredfs.QualifiedPath) (targetImage
 		return targetImage{}, err
 	}
 	if info.Mode()&fs.ModeSymlink != 0 {
-		link, err := root.Readlink(path.Rel)
+		link, err := at.Readlink(leaf)
 		if err != nil {
 			return targetImage{}, err
 		}
@@ -42,7 +50,7 @@ func (txn *Transaction) captureTarget(path layeredfs.QualifiedPath) (targetImage
 	if !info.Mode().IsRegular() && !info.Mode().IsDir() {
 		return targetImage{}, fmt.Errorf("checkpoint: unsupported target entry type %s", info.Mode())
 	}
-	file, err := root.Open(path.Rel)
+	file, err := entry.open()
 	if err != nil {
 		return targetImage{}, err
 	}
@@ -55,11 +63,17 @@ func (txn *Transaction) captureTarget(path layeredfs.QualifiedPath) (targetImage
 		return targetImage{}, ErrStalePreviewTargetChanged
 	}
 	image := targetImage{Mode: held.Mode().Perm()}
-	image.Xattrs, err = readFileXattrs(file)
+	image.Xattrs, err = layeredfs.FileXattrs(file)
 	if err != nil {
 		return image, err
 	}
 	if held.IsDir() {
+		if managedFolder(held) {
+			image.identity, _, err = targetFileIdentityAndLinks(file, held)
+		}
+		if err != nil {
+			return image, err
+		}
 		if _, err := file.ReadDir(-1); err != nil {
 			return image, err
 		}
@@ -96,23 +110,6 @@ func (txn *Transaction) captureTarget(path layeredfs.QualifiedPath) (targetImage
 	return image, nil
 }
 
-// beneathLink reports that a link this transaction replaces is still in place above path.
-func (txn *Transaction) beneathLink(root *targetRoot, path layeredfs.QualifiedPath) (bool, error) {
-	for folder := range foldersAbove(path) {
-		if !txn.links[folder] {
-			continue
-		}
-		info, err := root.Lstat(folder.Rel)
-		if isAbsent(err) {
-			continue
-		}
-		if err != nil || info.Mode()&fs.ModeSymlink != 0 {
-			return err == nil, err
-		}
-	}
-	return false, nil
-}
-
 // inOtherSpelling reports that the project lists path, or a folder above it, in the spelling of
 // another target.
 func (txn *Transaction) inOtherSpelling(root *targetRoot, path layeredfs.QualifiedPath) (bool, error) {
@@ -123,7 +120,15 @@ func (txn *Transaction) inOtherSpelling(root *targetRoot, path layeredfs.Qualifi
 		if !txn.respelled[path] {
 			return false, nil
 		}
-		names, err := root.names(filepath.Dir(path.Rel))
+		at, err := root.entry(path.Rel)
+		if err != nil {
+			return false, err
+		}
+		defer at.close()
+		if at.parent == nil {
+			return true, nil
+		}
+		names, err := at.parent.names(".")
 		return !slices.Contains(names, filepath.Base(path.Rel)), err
 	}
 	for folder := range foldersAbove(path) {
@@ -134,26 +139,26 @@ func (txn *Transaction) inOtherSpelling(root *targetRoot, path layeredfs.Qualifi
 	return differs(path)
 }
 
-func (txn *Transaction) captureTree(path layeredfs.QualifiedPath, images map[layeredfs.QualifiedPath]targetImage) error {
-	if _, found := images[path]; found {
-		return nil
+// A metadata edit needs only the named entry. A replacement also needs
+// every descendant, even if the folder was recorded by an earlier edit.
+func (txn *Transaction) captureScope(path layeredfs.QualifiedPath, images map[layeredfs.QualifiedPath]targetImage, tree bool) error {
+	image, found := images[path]
+	if !found {
+		var err error
+		image, err = txn.captureTarget(path)
+		if err != nil {
+			return err
+		}
+		images[path] = image
 	}
-	image, err := txn.captureTarget(path)
-	if err != nil {
-		return err
-	}
-	images[path] = image
-	if image.Kind == layeredfs.EntrySymlink && txn.keepOriginals {
-		txn.links[path] = true
-	}
-	if image.Kind != layeredfs.EntryDirectory {
+	if !tree || image.Kind != layeredfs.EntryDirectory {
 		return nil
 	}
 	root, err := txn.targets.openTargetRoot(path.RootID)
 	if err != nil {
 		return err
 	}
-	entries, err := root.Open(path.Rel)
+	entries, err := root.openEntry(path.Rel)
 	if err != nil {
 		_ = root.Close()
 		return err
@@ -166,7 +171,7 @@ func (txn *Transaction) captureTree(path layeredfs.QualifiedPath, images map[lay
 	}
 	for _, child := range children {
 		next := layeredfs.QualifiedPath{RootID: path.RootID, Rel: filepath.Join(path.Rel, child.Name())}
-		if err := txn.captureTree(next, images); err != nil {
+		if err := txn.captureScope(next, images, true); err != nil {
 			return err
 		}
 	}
@@ -175,11 +180,15 @@ func (txn *Transaction) captureTree(path layeredfs.QualifiedPath, images map[lay
 
 // addTargets records undo for every path these changes touch, durably before any of them happens.
 func (txn *Transaction) addTargets(changes []PlannedChange, names *targetNames) error {
+	if err := txn.reach(StepRecordingTargets, ""); err != nil {
+		return err
+	}
 	txn.keepOriginals = true
 	defer func() { txn.keepOriginals = false }()
 	before := make(map[layeredfs.QualifiedPath]targetImage, len(changes))
+	parents := map[layeredfs.QualifiedPath]targetImage{}
 	for _, change := range changes {
-		if err := txn.captureTree(change.Path, before); err != nil {
+		if err := txn.captureScope(change.Path, before, removesTree(change.Action)); err != nil {
 			return err
 		}
 		if before[change.Path].Kind != layeredfs.EntryAbsent {
@@ -198,9 +207,19 @@ func (txn *Transaction) addTargets(changes []PlannedChange, names *targetNames) 
 				return err
 			}
 			if current.Kind != layeredfs.EntryAbsent {
+				if current.Kind == layeredfs.EntryDirectory && current.Mode&0700 != 0700 && current.identity != "" {
+					parents[path] = current
+				}
 				break
 			}
 			before[path] = targetImage{Kind: layeredfs.EntryAbsent}
+		}
+	}
+	for path, img := range parents {
+		if _, explicit := before[path]; explicit {
+			delete(parents, path)
+		} else {
+			before[path] = img
 		}
 	}
 	after := make(map[layeredfs.QualifiedPath]targetImage, len(before))
@@ -243,7 +262,10 @@ func (txn *Transaction) addTargets(changes []PlannedChange, names *targetNames) 
 			}
 		}
 		txn.index[path] = idx
-		txn.journal.Targets = append(txn.journal.Targets, targetUndo{Path: path, Before: image, After: after[path], Prior: prior(path)})
+		_, parent := parents[path]
+		target := targetUndo{Path: path, Before: image, After: after[path], Prior: prior(path), ParentOnly: parent}
+		target.recordOpenModes()
+		txn.journal.Targets = append(txn.journal.Targets, target)
 	}
 	txn.journal.PendingSlots = nil
 	return txn.saveJournal(txn.journal)
@@ -297,7 +319,7 @@ func (txn *Transaction) planTarget(images map[layeredfs.QualifiedPath]targetImag
 	if ch.Action == ActionNoop {
 		return nil
 	}
-	if ch.Action == ActionDelete || ch.Action == ActionReplaceWithDirectory || ch.Action == ActionReplaceDirWithRegular || ch.Action == ActionSymlink || ch.Action == ActionHardLink {
+	if removesTree(ch.Action) {
 		for path := range images {
 			if path.RootID == ch.Path.RootID && (path.Rel == ch.Path.Rel || strings.HasPrefix(path.Rel, ch.Path.Rel+string(filepath.Separator))) {
 				images[path] = targetImage{Kind: layeredfs.EntryAbsent}
@@ -312,12 +334,8 @@ func (txn *Transaction) planTarget(images map[layeredfs.QualifiedPath]targetImag
 		next = images[ch.Path]
 		next.Kind = layeredfs.EntryDirectory
 		next.Size = 0
-		next.Mode = pickMode(ch.Mode, 0755).Perm()
-		next.Xattrs = maps.Clone(next.Xattrs)
-		if next.Xattrs == nil {
-			next.Xattrs = map[string][]byte{}
-		}
-		maps.Copy(next.Xattrs, ch.Xattrs)
+		next.Mode = ch.Mode.Perm()
+		next.Xattrs = cloneXattrs(ch.Xattrs)
 	case ActionWriteRegular, ActionReplaceDirWithRegular:
 		body := ch.MergedBytes
 		if body == nil && ch.MergedSHA256 != "" {
@@ -327,7 +345,7 @@ func (txn *Transaction) planTarget(images map[layeredfs.QualifiedPath]targetImag
 				return err
 			}
 		}
-		next = targetImage{Kind: layeredfs.EntryRegular, Mode: pickMode(ch.Mode, 0644).Perm(), SHA256: sha256Hex(body), Size: int64(len(body)), Xattrs: cloneXattrs(ch.Xattrs)}
+		next = targetImage{Kind: layeredfs.EntryRegular, body: body, Mode: ch.Mode.Perm(), SHA256: sha256Hex(body), Size: int64(len(body)), Xattrs: cloneXattrs(ch.Xattrs)}
 	case ActionSymlink:
 		next = targetImage{Kind: layeredfs.EntrySymlink, LinkTarget: ch.LinkTarget}
 	case ActionHardLink:
