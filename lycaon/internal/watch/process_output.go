@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"strconv"
 	"strings"
 	"time"
@@ -86,15 +85,6 @@ func buildProcessOutputEvidence(handle string, fromCursor int64, state bgprocess
 		ev["exit_code"] = state.ExitCode
 	}
 	return ev
-}
-
-// DeliverProcessOutput evaluates retained-output advancement, exit, and handle
-// loss for process_output watches, scheduling KindProducerReplay internally on
-// any failure.
-func (s *Store) DeliverProcessOutput(ctx context.Context, sessionID, handle string) {
-	if err := s.NotifyProcessOutput(ctx, sessionID, handle); err != nil && isNonRetryableError(err) {
-		slog.WarnContext(ctx, "watch process output dropped on non-retryable error", "session_id", sessionID, "handle", handle, "error", err)
-	}
 }
 
 // NotifyProcessOutput evaluates retained-output advancement, exit, and handle loss for process_output watches.

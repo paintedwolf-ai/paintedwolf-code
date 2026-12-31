@@ -108,7 +108,7 @@ func wireStandingWatchHost(b *serveBuilder, watchStore *watch.Store) {
 		}
 		if mgr.Chats != nil {
 			mgr.Chats.SetOnSessionUnavailable(func(ctx context.Context, sessionID string) {
-				watchStore.DeliverOrRetry(ctx, "standing_session_closed:"+sessionID, func(retryCtx context.Context) error {
+				watchStore.Deliveries().RunOrRetry(ctx, "standing_session_closed:"+sessionID, func(retryCtx context.Context) error {
 					return engine.NotifySessionClosedOrDeleted(retryCtx, sessionID)
 				})
 			})

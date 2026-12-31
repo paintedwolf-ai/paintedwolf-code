@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"log/slog"
 	"strconv"
 	"strings"
 
@@ -310,16 +309,6 @@ func coordinatorSnapshotMatches(req RegisterRequest, snap WorkerWatchStateSnapsh
 	return out, cursors
 }
 
-// DeliverWorkerDecisionOpened delivers an open worker decision to matching
-// watches, scheduling KindProducerReplay internally on any failure.
-func (s *Store) DeliverWorkerDecisionOpened(ctx context.Context, parentSessionID, workerHandle, jobID string, req api.WorkerDecisionRequest) bool {
-	claimed, err := s.RecordWorkerDecisionOpened(ctx, parentSessionID, workerHandle, jobID, req)
-	if err != nil && isNonRetryableError(err) {
-		slog.WarnContext(ctx, "watch worker decision open dropped on non-retryable error", "session_id", parentSessionID, "error", err)
-	}
-	return claimed
-}
-
 // RecordWorkerDecisionOpened delivers an open worker decision to matching coordinator watches
 // without answering or clearing the underlying decision.
 func (s *Store) RecordWorkerDecisionOpened(ctx context.Context, parentSessionID, workerHandle, jobID string, req api.WorkerDecisionRequest) (bool, error) {
@@ -375,14 +364,6 @@ func (s *Store) RecordWorkerDecisionOpened(ctx context.Context, parentSessionID,
 	return claimedAny, errors.Join(errs...)
 }
 
-// DeliverWorkerDecisionClosed updates the observed decision status on matching
-// watches, scheduling session replay internally on any retryable failure.
-func (s *Store) DeliverWorkerDecisionClosed(ctx context.Context, parentSessionID, workerHandle, jobID, status string) {
-	if err := s.RecordWorkerDecisionClosed(ctx, parentSessionID, workerHandle, jobID, status); err != nil && isNonRetryableError(err) {
-		slog.WarnContext(ctx, "watch worker decision close dropped on non-retryable error", "session_id", parentSessionID, "error", err)
-	}
-}
-
 // RecordWorkerDecisionClosed updates the observed decision status (closed or retried) on matching watches
 // so Inspect and subsequent batch deliveries report the current status.
 func (s *Store) RecordWorkerDecisionClosed(ctx context.Context, parentSessionID, workerHandle, jobID, status string) error {
@@ -401,17 +382,6 @@ func recordWorkerDecisionClosed(ctx context.Context, s *Store, parentSessionID, 
 		return fmt.Errorf("%w: watch: worker decision close status required", ErrNonRetryable)
 	}
 	return closeDecisionStatus(ctx, s, strings.TrimSpace(parentSessionID), "", nonEmptyHandle(workerHandle, jobID), status)
-}
-
-// DeliverWorkerEvent delivers a worker watch event, scheduling per-watch
-// replay (or bounded retry for transient notices/messages) on failure and
-// returning whether any live watch waits for this event.
-func (s *Store) DeliverWorkerEvent(ctx context.Context, parentSessionID string, ev WorkerWatchEvent) bool {
-	claimed, err := s.RecordWorkerEvent(ctx, parentSessionID, ev)
-	if err != nil && isNonRetryableError(err) {
-		slog.WarnContext(ctx, "watch worker event dropped on non-retryable error", "session_id", parentSessionID, "error", err)
-	}
-	return claimed
 }
 
 // RecordWorkerEvent records worker completion, failure, notice, message, idle, and overlay transitions.
@@ -575,16 +545,6 @@ func evaluateLevelCondition(s *Store, ctx context.Context, reg Registration, alt
 func claimAndRecordSessionWatch(s *Store, ctx context.Context, watchID string, input MatchInput) (observationOutcome, error) {
 	_, outcome, err := recordObservationOutcome(ctx, s, watchID, input, nil, &PresentationDecision{})
 	return outcome, err
-}
-
-// DeliverScanDone delivers a finished code scan to matching live watches,
-// scheduling KindProducerReplay internally on any failure.
-func (s *Store) DeliverScanDone(ctx context.Context, sessionID string, scan ScanDoneFact) bool {
-	claimed, err := s.RecordScanDone(ctx, sessionID, scan)
-	if err != nil && isNonRetryableError(err) {
-		slog.WarnContext(ctx, "watch scan done dropped on non-retryable error", "session_id", sessionID, "error", err)
-	}
-	return claimed
 }
 
 // RecordScanDone delivers a finished code scan to matching live watches in sessionID.

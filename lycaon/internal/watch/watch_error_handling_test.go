@@ -552,7 +552,7 @@ func TestDeliverOrRetryPreservesNewerEntryAndRetriesOnDispatchDeferred(t *testin
 
 	// 1. A *dispatchDeferred returned from a KindEventRetry step must reschedule the step.
 	attempts := 0
-	store.DeliverOrRetry(ctx, "deferred-step", func(context.Context) error {
+	store.Deliveries().RunOrRetry(ctx, "deferred-step", func(context.Context) error {
 		attempts++
 		if attempts <= 2 {
 			return &dispatchDeferred{error: context.DeadlineExceeded}
@@ -576,13 +576,13 @@ func TestDeliverOrRetryPreservesNewerEntryAndRetriesOnDispatchDeferred(t *testin
 	// 2. A newer failed entry installed while an older retry is running must not be wiped on older success.
 	newerRan := false
 	olderRunning := false
-	store.DeliverOrRetry(ctx, "same-key", func(retryCtx context.Context) error {
+	store.Deliveries().RunOrRetry(ctx, "same-key", func(retryCtx context.Context) error {
 		if !olderRunning {
 			olderRunning = true
 			return context.DeadlineExceeded
 		}
 		// While older retry is running, a newer failed delivery arrives under the same key.
-		store.DeliverOrRetry(retryCtx, "same-key", func(context.Context) error {
+		store.Deliveries().RunOrRetry(retryCtx, "same-key", func(context.Context) error {
 			if !newerRan {
 				newerRan = true
 				return context.DeadlineExceeded
@@ -622,7 +622,7 @@ func TestRecordWorkerNoticeRetriesUntilRecordedOrExpired(t *testing.T) {
 		END`)
 	testutil.FailErr(t, "create fail_notice_match trigger", err)
 
-	claimed := store.DeliverWorkerEvent(ctx, owner.SessionID, WorkerWatchEvent{
+	claimed := store.Deliveries().WorkerEvent(ctx, owner.SessionID, WorkerWatchEvent{
 		Kind:         watchkind.WorkerEventNotice,
 		WorkerHandle: "worker-notice",
 		JobID:        "job-notice",
@@ -631,7 +631,7 @@ func TestRecordWorkerNoticeRetriesUntilRecordedOrExpired(t *testing.T) {
 		Summary:      "halfway",
 	})
 	if !claimed {
-		t.Fatal("DeliverWorkerEvent returned claimed = false for matching notice watch")
+		t.Fatal("WorkerEvent returned claimed = false for matching notice watch")
 	}
 
 	_, err = database.ExecContext(ctx, `DROP TRIGGER fail_notice_match`)
@@ -652,7 +652,7 @@ func TestRecordWorkerNoticeRetriesUntilRecordedOrExpired(t *testing.T) {
 			SELECT RAISE(ABORT, 'persistent message match failure');
 		END`)
 	testutil.FailErr(t, "create fail_msg_expire trigger", err)
-	store.DeliverWorkerEvent(ctx, owner.SessionID, WorkerWatchEvent{
+	store.Deliveries().WorkerEvent(ctx, owner.SessionID, WorkerWatchEvent{
 		Kind:         watchkind.WorkerEventMessage,
 		WorkerHandle: "worker-notice",
 		JobID:        "job-notice",
@@ -696,7 +696,7 @@ func TestDeliverOrRetryExpiresAfterOneHour(t *testing.T) {
 	ctx := t.Context()
 
 	attempts := 0
-	store.DeliverOrRetry(ctx, "expiring-step", func(context.Context) error {
+	store.Deliveries().RunOrRetry(ctx, "expiring-step", func(context.Context) error {
 		attempts++
 		return context.DeadlineExceeded
 	})
@@ -710,7 +710,7 @@ func TestDeliverOrRetryExpiresAfterOneHour(t *testing.T) {
 	clock.Advance(61 * time.Minute)
 	testutil.FailErr(t, "AdvanceDue expired step", store.AdvanceDue(ctx))
 	if store.heap.byKey[DeadlineKey{Kind: KindEventRetry, ID: "expiring-step"}] != nil {
-		t.Fatal("expired DeliverOrRetry entry still on deadline heap after 1 hour")
+		t.Fatal("expired RunOrRetry entry still on deadline heap after 1 hour")
 	}
 	if attempts != 1 {
 		t.Fatalf("attempts after 1-hour expiry = %d, want 1 (expired step must not run again)", attempts)

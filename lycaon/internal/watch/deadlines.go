@@ -87,17 +87,3 @@ func (e *StandingEngine) Store() *Store {
 	}
 	return e.store
 }
-
-// DeliverOrRetry runs a state-rechecking step once; on retryable failure it
-// schedules fn on the deadline heap under key and logs the error so callers
-// have no error left to drop.
-func (s *Store) DeliverOrRetry(ctx context.Context, key string, fn func(context.Context) error) {
-	if !s.Configured() || fn == nil {
-		return
-	}
-	err := fn(ctx)
-	if err == nil {
-		return
-	}
-	s.deadlines.scheduleEventRetry(ctx, key, err, fn)
-}
