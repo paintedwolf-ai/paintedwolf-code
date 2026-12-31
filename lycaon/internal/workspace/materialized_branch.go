@@ -605,9 +605,15 @@ func materializedChangedWorkingFiles(ctx context.Context, stateRoot, branchRoot 
 		if err != nil {
 			return nil, err
 		}
-		// A directory has no bytes to keep; its changed children are entries themselves.
+		// The changed children of a directory are entries themselves; only an empty one needs its own.
 		if info != nil && info.IsDir() {
-			continue
+			children, err := os.ReadDir(abs)
+			if err != nil && !errors.Is(err, os.ErrPermission) {
+				return nil, err
+			}
+			if len(children) > 0 {
+				continue
+			}
 		}
 		if info == nil && reader.IsDirectoryBase(view.ViewID, qp) {
 			continue
