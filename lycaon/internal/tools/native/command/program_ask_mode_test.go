@@ -404,17 +404,38 @@ func assertAskAlternativeRequiresReachableReadForm(t *testing.T, f *askComposedF
 	}
 }
 
-// A Git form the host does not run itself is refused where nothing may be
-// launched. The refusal offers forms that run there, and only those.
-func TestRefusedGitFormsNameTheFormsThatRun(t *testing.T) {
+// Where nothing may be launched, the host answers questions about files itself.
+// A Git form it does not run is refused with forms that run there, and only
+// those.
+func TestReadOnlyGitAnswersOrNamesTheFormsThatRun(t *testing.T) {
 	f := newAskComposedFixture(t)
 	bin, err := gitengine.BinaryPath()
 	testutil.FailErr(t, "bundled git", err)
 	runGitCLI(t, bin, f.Dir, "init", "-q", "-b", "main")
+	for name, text := range map[string]string{"tracked.txt": "tracked\n", "other.txt": "other\n", "build.log": "log\n", ".gitignore": "*.log\n"} {
+		testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(f.Dir, name), []byte(text), 0o600))
+	}
+	runGitCLI(t, bin, f.Dir, "add", "tracked.txt")
 	readOnly, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
 	testutil.FailErr(t, "read-only effects", err)
 	check := func(t *testing.T, code string) {
 		t.Helper()
+		for _, question := range []struct {
+			program, stdout string
+			status          int
+		}{
+			{"git ls-files --error-unmatch tracked.txt", "tracked.txt\n", 0},
+			{"git ls-files --error-unmatch other.txt", "", 1},
+			{"git check-ignore -v build.log", ".gitignore:1:*.log\tbuild.log\n", 0},
+			{"git check-ignore other.txt", "", 1},
+		} {
+			raw, err := f.Call(t, t.Context(), question.program)
+			testutil.FailErr(t, question.program, err)
+			out := decodeOutcome(t, raw)
+			if out.Refusal != nil || out.Status != question.status || out.Stdout != question.stdout {
+				t.Errorf("%s: %+v", question.program, out)
+			}
+		}
 		offered := func(program string) string {
 			raw, err := f.Call(t, t.Context(), program)
 			testutil.FailErr(t, program, err)
