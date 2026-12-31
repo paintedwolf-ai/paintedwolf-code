@@ -5,6 +5,7 @@ package grammars
 import (
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
 )
@@ -626,19 +627,19 @@ func rbyScanHeredocWord(lexer *gotreesitter.ExternalLexer, heredoc *rbyHeredoc) 
 		quote = lexer.Lookahead()
 		rbyAdvance(lexer)
 		for lexer.Lookahead() != quote && !rbyIsEOF(lexer) {
-			word = append(word, byte(lexer.Lookahead()))
+			word = utf8.AppendRune(word, lexer.Lookahead())
 			rbyAdvance(lexer)
 		}
 		rbyAdvance(lexer)
 	default:
 		la := lexer.Lookahead()
 		if unicode.IsLetter(la) || unicode.IsDigit(la) || la == '_' {
-			word = append(word, byte(la))
+			word = utf8.AppendRune(word, la)
 			rbyAdvance(lexer)
 			for {
 				la = lexer.Lookahead()
 				if unicode.IsLetter(la) || unicode.IsDigit(la) || la == '_' {
-					word = append(word, byte(la))
+					word = utf8.AppendRune(word, la)
 					rbyAdvance(lexer)
 				} else {
 					break
@@ -767,7 +768,7 @@ func rbyScanWhitespace(s *rbyScannerState, lexer *gotreesitter.ExternalLexer, va
 
 func rbyScanHeredocContent(s *rbyScannerState, lexer *gotreesitter.ExternalLexer) bool {
 	heredoc := &s.openHeredocs[0]
-	wordRunes := []rune(heredoc.word)
+	wordRunes := []rune(string(heredoc.word))
 	positionInWord := 0
 	lookForHeredocEnd := true
 	hasContent := false
