@@ -140,7 +140,7 @@ func TestCopyOverAVersionedFileStaysOneWrite(t *testing.T) {
 	}
 	assertFileBytes(t, filepath.Join(dir, "b.txt"), []byte("new"))
 	ledger := tctx.Source.SourceLedger.(*sourceledger.Store)
-	head, err := ledger.History.ResolveHead(t.Context(), p.ID, sourcebranch.Main, "r1", "b.txt")
+	head, err := ledger.History.ResolveHead(t.Context(), p.ID, sourcebranch.Trunk, "r1", "b.txt")
 	testutil.FailErr(t, "resolve copied head", err)
 	if head.SHA256 != textfile.SHA256([]byte("new")) {
 		t.Fatalf("head sha = %s, want %s", head.SHA256, textfile.SHA256([]byte("new")))
