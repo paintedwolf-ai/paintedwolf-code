@@ -716,7 +716,7 @@ func renameAgentEntryWithDrafts(ctx context.Context, tctx tools.ToolContext, fro
 			defer savedAfter.release()
 		}
 		if savedAfter.sha256 != fromDraftRev.ContentSHA256 {
-			return &ExecutionRevisionConflict{
+			return done, &ExecutionRevisionConflict{
 				Path:    srcResolved.DisplayPath,
 				Pinned:  fromDraftRev,
 				Current: currentDiskRevision(fromDraftRev.Role, fromDraftRev.RootID, fromDraftRev.Path, savedAfter.sha256, savedAfter.size),

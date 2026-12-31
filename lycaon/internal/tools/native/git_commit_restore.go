@@ -66,7 +66,7 @@ func (m GitMutations) Restore(ctx context.Context, tctx tools.ToolContext, opts 
 	}
 	if !reviewed && m.BeforeWorktree != nil {
 		if err := m.BeforeWorktree(ctx); err != nil {
-			return nil, err
+			return git.OperationResult{}, err
 		}
 	}
 	for _, path := range restored {
