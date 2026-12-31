@@ -141,6 +141,10 @@ func (s *SQLStore) settleWorkerRoundTx(
 		return settlementOutcome{}, err
 	}
 
+	withdrawal, err := stop.Withdrawal(ctx, q, w, jobID)
+	if err != nil {
+		return settlementOutcome{}, err
+	}
 	var opening workerrecords.OutstandingPage
 	var postStopCount int
 	if s.records != nil {
@@ -164,7 +168,7 @@ func (s *SQLStore) settleWorkerRoundTx(
 		LegStatus:               legStatus,
 		OutstandingInstructions: len(opening.Messages),
 		PostStopInstructions:    postStopCount,
-		WorkerClosed:            w.ClosedAt.Valid,
+		WorkerClosed:            w.ClosedAt.Valid || withdrawal != nil,
 		StopRequested:           stop != nil,
 		ChangedFiles:            changedFiles,
 		ResultSealed:            resultSealed,
@@ -199,6 +203,9 @@ func (s *SQLStore) settleWorkerRoundTx(
 			NextRefused:  string(decision.Refused),
 			JobID:        jobID,
 		}); err != nil {
+			return settlementOutcome{}, err
+		}
+		if err := withdrawal.Settle(ctx, q, completedAt); err != nil {
 			return settlementOutcome{}, err
 		}
 		// The coordinator knows how a round it stopped itself ended. A refused
@@ -281,14 +288,7 @@ func settleRoundRow(ctx context.Context, q *db.Queries, params db.SettleWorkerRo
 }
 
 func buildContinuationTask(settled *api.WorkerTask, nextJobID string) api.WorkerTask {
-	var scopeCopy *api.TaskScope
-	if settled.Scope != nil {
-		cp := *settled.Scope
-		cp.Paths = append([]string(nil), settled.Scope.Paths...)
-		// Only a worker's first round names what the worker starts on.
-		cp.BaseOverlayID = ""
-		scopeCopy = &cp
-	}
+	scope, files := roundFocus(api.TaskScope{Mode: settled.EffectiveScope().Mode}, nil, workerrecords.Worker{}, settled)
 	next := api.WorkerTask{
 		ID:              nextJobID,
 		ProjectID:       settled.ProjectID,
@@ -306,8 +306,8 @@ func buildContinuationTask(settled *api.WorkerTask, nextJobID string) api.Worker
 		AgentType:       settled.AgentType,
 		Status:          api.WorkerStatusPending,
 		Brief:           settled.Brief,
-		Files:           append([]string(nil), settled.Files...),
-		Scope:           scopeCopy,
+		Files:           files,
+		Scope:           &scope,
 	}
 	if next.EffectiveScope().IsWrite() {
 		next.OverlayID = nextJobID

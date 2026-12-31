@@ -1,6 +1,9 @@
 package migrations
 
-import _ "embed"
+import (
+	"context"
+	_ "embed"
+)
 
 // The statements revision 5 runs to extend the worker tables that
 // WorkerRecords creates. Revision5 fixes their order.
@@ -17,6 +20,8 @@ var (
 	workerReplyRequestsSQL []byte
 	//go:embed worker_assignment_state.sql
 	workerAssignmentStateSQL []byte
+	//go:embed worker_start_sources.sql
+	workerStartSourcesSQL []byte
 )
 
 // WorkerRoundBrief records each worker round's brief. Existing rounds keep an
@@ -44,3 +49,12 @@ func WorkerReplyRequests() Part { return sqlPart(workerReplyRequestsSQL, 0) }
 // each worker's assignment readiness inputs once for all queue and notice
 // readers.
 func WorkerAssignmentState() Part { return sqlPart(workerAssignmentStateSQL, 0) }
+
+// WorkerStartSources lets one tool call start several workers, and records for
+// each whether its assignment holds copied text.
+func WorkerStartSources() Part {
+	part := sqlPart(workerStartSourcesSQL, 0)
+	// The rebuilt index holds a few short keys of each job.
+	part.Writes = func(_ context.Context, _ DBTX, storeBytes uint64) (uint64, error) { return storeBytes, nil }
+	return part
+}

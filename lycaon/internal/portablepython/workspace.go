@@ -25,7 +25,8 @@ type Databases struct {
 	// Validate confirms that Python may still use session databases and that
 	// each named root is still the one this invocation was given. A change to a
 	// root the program never used is not its concern.
-	Validate    func(ctx context.Context, roots ...string) error
+	Validate func(ctx context.Context, roots ...string) error
+	// OperationID binds durable commits across connections of this invocation.
 	OperationID string
 	Close       func()
 	// Fault is why the databases could not be opened. Every request then gets
@@ -38,6 +39,16 @@ type Databases struct {
 	// CopyState optionally shares invocation copy-refusal and untrusted state
 	// with the host caller; when nil, workspaceSession creates a fresh one.
 	CopyState *shell.CopyState
+	// RecordRequests makes record relations writable for this run. Nil leaves
+	// them read-only.
+	RecordRequests *shell.RecordRequestHost
+	ToolCallID     string
+}
+
+// writesRecords reports whether this run may change record relations through
+// the authorized name.
+func (d Databases) writesRecords(name string) bool {
+	return d.RecordRequests.AdmitsWrites() && workspace.Name(workspace.RecordsName).Matches(name)
 }
 
 // DatabaseOutcome is what became of a program's changes.
@@ -162,6 +173,9 @@ func (b guestBroker) Open(ctx context.Context, public string, readonly bool) (*s
 		return nil, err
 	}
 	b.used[name] = true
+	if !readonly && b.access.writesRecords(name) {
+		return b.Broker.Open(ctx, operand, false)
+	}
 	if !readonly {
 		if b.stage == nil || operand != b.operand {
 			return nil, errWorkspace
