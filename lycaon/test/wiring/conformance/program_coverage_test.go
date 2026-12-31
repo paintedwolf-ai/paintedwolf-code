@@ -1,6 +1,9 @@
 package conformance_test
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -75,7 +78,7 @@ func collectObservedProgramCoverage(
 		t.Fatalf("empty program ID for observed coverage")
 	}
 	rows, err := runner.h.DB.QueryContext(t.Context(), `
-		SELECT e.native_command, e.canonical, o.inline_body
+		SELECT e.native_command, e.canonical, e.arguments_representation, o.inline_body
 		FROM invocation_program_executions e
 		LEFT JOIN invocation_program_outputs o
 		  ON o.program_id = e.program_id AND o.reference = e.arguments_ref AND o.stream = 'arguments'
@@ -86,10 +89,10 @@ func collectObservedProgramCoverage(
 	testutil.FailErr(t, "query executed commands for "+programID, err)
 	defer rows.Close()
 	for rows.Next() {
-		var nativeCommand, canonical string
+		var nativeCommand, canonical, representation string
 		var inlineBody []byte
-		testutil.FailErr(t, "scan executed command", rows.Scan(&nativeCommand, &canonical, &inlineBody))
-		recordObservedExecution(t, idx, nativeCommand, canonical, inlineBody, coveredCommands, coveredForms)
+		testutil.FailErr(t, "scan executed command", rows.Scan(&nativeCommand, &canonical, &representation, &inlineBody))
+		recordObservedExecution(t, idx, nativeCommand, canonical, recordedArguments(t, representation, inlineBody), coveredCommands, coveredForms)
 	}
 	testutil.FailErr(t, "iterate executed commands", rows.Err())
 
@@ -115,11 +118,46 @@ func collectObservedProgramCoverage(
 	walkReachedLocalStatements(admitted.View(t).Statements, reached, coveredCommands)
 }
 
+type executedArguments struct {
+	Argv    []string `json:"argv"`
+	Command string   `json:"command"`
+	Options []struct {
+		Option string `json:"option"`
+		Scope  string `json:"scope"`
+	} `json:"options"`
+}
+
+type unlimitedReviewState struct{}
+
+func (unlimitedReviewState) ReserveProgramState(context.Context, int64) (func(), error) {
+	return func() {}, nil
+}
+
+// recordedArguments decodes the canonical argument record of one execution. A
+// record kept outside the row decodes to nothing.
+func recordedArguments(t *testing.T, representation string, body []byte) (out executedArguments) {
+	t.Helper()
+	if len(body) == 0 {
+		return out
+	}
+	digest := sha256.Sum256(body)
+	reviewed, release, err := toolcontract.RestoreReviewedOperationInputs(t.Context(), unlimitedReviewState{}, representation, hex.EncodeToString(digest[:]), string(body))
+	testutil.FailErr(t, "restore recorded arguments", err)
+	defer release()
+	arguments, releaseArguments, err := reviewed.Arguments(t.Context(), unlimitedReviewState{})
+	testutil.FailErr(t, "read recorded arguments", err)
+	defer releaseArguments()
+	raw, err := json.Marshal(arguments)
+	testutil.FailErr(t, "encode recorded arguments", err)
+	testutil.FailErr(t, "decode recorded arguments", json.Unmarshal(raw, &out))
+	return out
+}
+
 func recordObservedExecution(
 	t *testing.T,
 	idx catalogIndex,
 	nativeCommand, canonical string,
-	inlineBody []byte,
+	args executedArguments,
 	coveredCommands, coveredForms map[string]bool,
 ) {
 	t.Helper()
@@ -130,17 +168,6 @@ func recordObservedExecution(
 		if strings.HasPrefix(nativeCommand, "git ") {
 			coveredCommands["git"] = true
 		}
-	}
-	var args struct {
-		Argv    []string `json:"argv"`
-		Command string   `json:"command"`
-		Options []struct {
-			Option string `json:"option"`
-			Scope  string `json:"scope"`
-		} `json:"options"`
-	}
-	if len(inlineBody) > 0 {
-		_ = json.Unmarshal(inlineBody, &args)
 	}
 	if len(args.Argv) > 0 {
 		recordInvocation(args.Argv, idx, coveredCommands, coveredForms)
@@ -385,7 +412,7 @@ func bindSpecForms(
 				continue
 			}
 			for _, sp := range form.Spellings {
-				if _, ok := bound.Last(sp); ok {
+				if _, ok := bound.Last(sp); ok || len(bound.Global(sp)) > 0 {
 					coveredForms[spec.Name+":"+form.Spellings[0]] = true
 					break
 				}
