@@ -409,9 +409,12 @@ func (d *ProgramDispatcher) BaseEnvironment() []string {
 	return d.run.launch.environment
 }
 
+// trackingWriter records what a statement's stderr already carries.
 type trackingWriter struct {
 	w     io.Writer
 	wrote bool
+	// reported is set once the statement's failure has its own line.
+	reported bool
 }
 
 func (t *trackingWriter) Write(p []byte) (int, error) {

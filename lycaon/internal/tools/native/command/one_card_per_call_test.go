@@ -798,29 +798,29 @@ func TestCardCoversOnlyTheStagesItShowed(t *testing.T) {
 	}
 }
 
-// reviewRemovals has rm put its removal through the review of file changes, as
-// the owner of a real removal does, and leaves the file.
-func reviewRemovals(af *askComposedFixture) {
+// reviewChanges has program put its change of its last operand through the review
+// of file changes, as the owner of a real change does, and leaves the file.
+func reviewChanges(af *askComposedFixture, program string, removes bool) {
 	inner := af.Runtime.Owners
 	af.Runtime.Owners = func(tc tools.ToolContext, paths *projectpaths.ProgramPaths, mem *toolcontract.ProgramMemory, spill tooloutput.SpillAdmission) (command.ProgramOwners, error) {
 		owners, err := inner(tc, paths, mem, spill)
 		if err != nil {
 			return owners, err
 		}
-		op := owners.Natives["rm"]
+		op := owners.Natives[program]
 		prepare := op.Prepare
 		op.Prepare = func(ctx context.Context, p *projectpaths.ProgramPaths, d commandprogram.Dispatch, req commandprogram.OperationRequest) (command.NativePrepared, error) {
 			prepared, err := prepare(ctx, p, d, req)
 			prepared.Invoke = func(ctx context.Context, tc tools.ToolContext, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
 				path := filepath.Join(p.Directory(), req.Argv[len(req.Argv)-1].Value)
-				if err := tc.ReviewFileChanges(ctx, tools.FileChange{Path: path, Removes: true}); err != nil {
+				if err := tc.ReviewFileChanges(ctx, tools.FileChange{Path: path, Removes: removes}); err != nil {
 					return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
 				}
 				return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
 			}
 			return prepared, err
 		}
-		owners.Natives["rm"] = op
+		owners.Natives[program] = op
 		return owners, nil
 	}
 }
@@ -852,7 +852,7 @@ func TestWholeCommandAnswerHoldsForFileChanges(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			af, mgr := newPipelineApprovalFixtureWith(t, tc.rules, []string{"delete"})
 			mgr.once = true
-			reviewRemovals(af)
+			reviewChanges(af, "rm", true)
 			testutil.FailErr(t, "make sub", os.Mkdir(filepath.Join(af.Dir, "sub"), 0o700))
 			for _, file := range []string{"a.txt", "b.txt", "sub/b.txt"} {
 				testutil.FailErr(t, "write "+file, os.WriteFile(filepath.Join(af.Dir, file), []byte("text\n"), 0o600))
@@ -880,11 +880,15 @@ func TestARuleOnACommandHoldsForItsInstalledProgram(t *testing.T) {
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	for line, rule := range map[string]string{
-		"rg text a.txt":                          "rg",
-		"rg --not-a-version-1-option text a.txt": "rg",
-		"external -- rg text a.txt":              "rg",
-		"git -P commit -m text":                  "git commit",
-		"external -- git --git-dir=.git push":    "git push",
+		"rg text a.txt":                                     "rg",
+		"rg --not-a-version-1-option text a.txt":            "rg",
+		"external -- rg text a.txt":                         "rg",
+		"git -P commit -m text":                             "git commit",
+		"external -- git --git-dir=.git push":               "git push",
+		"env rg --not-a-version-1-option text a.txt":        "rg",
+		"external -- env rg text a.txt":                     "rg",
+		"timeout 60 rg --not-a-version-1-option text a.txt": "rg",
+		"nohup git -P commit -m text":                       "git commit",
 	} {
 		for _, effect := range []settings.ApprovalEffect{settings.ApprovalEffectAsk, settings.ApprovalEffectDeny} {
 			t.Run(string(effect)+" "+line, func(t *testing.T) {
@@ -1004,21 +1008,22 @@ func TestWholeCommandAnswerHoldsForRecordWrites(t *testing.T) {
 }
 
 // Allowing a command once to run outside the sandbox covers the files its
-// stages change in that call. The next call asks again.
+// stages change in that call. The next call asks again. sed runs with what the
+// call was allowed; rm never does and cannot show this.
 func TestOneTimeExecutionAnswerHoldsForFileChanges(t *testing.T) {
 	for name, tc := range map[string]struct {
 		line  string
 		cards int
 	}{
-		"one change":      {"rm b.txt", 1},
-		"several changes": {"rm a.txt; rm b.txt; cd sub; rm b.txt", 1},
-		"found by a loop": {`for f in *.txt; do rm "$f"; done`, 1},
-		"policy file":     {"rm b.txt; rm AGENTS.md", 2},
+		"one change":      {"sed -i s/t/u/ b.txt", 1},
+		"several changes": {"sed -i s/t/u/ a.txt; sed -i s/t/u/ b.txt; cd sub; sed -i s/t/u/ b.txt", 1},
+		"found by a loop": {`for f in *.txt; do sed -i s/t/u/ "$f"; done`, 1},
+		"policy file":     {"sed -i s/t/u/ b.txt; sed -i s/t/u/ AGENTS.md", 2},
 	} {
 		t.Run(name, func(t *testing.T) {
 			af, mgr := newPipelineApprovalFixture(t)
 			mgr.once = true
-			reviewRemovals(af)
+			reviewChanges(af, "sed", false)
 			testutil.FailErr(t, "make sub", os.Mkdir(filepath.Join(af.Dir, "sub"), 0o700))
 			for _, file := range []string{"a.txt", "b.txt", "sub/b.txt", "AGENTS.md"} {
 				testutil.FailErr(t, "write "+file, os.WriteFile(filepath.Join(af.Dir, file), []byte("text\n"), 0o600))
@@ -1034,6 +1039,9 @@ func TestOneTimeExecutionAnswerHoldsForFileChanges(t *testing.T) {
 				}
 				if got := mgr.cardCount(); got != call*tc.cards {
 					t.Fatalf("call %d: cards = %d, want %d: %s", call, got, call*tc.cards, cardTitles(mgr))
+				}
+				if kind := mgr.plans[len(mgr.plans)-1].Subject.Kind; (kind == hitl.ApprovalSubjectHostExecution) != (tc.cards == 1) {
+					t.Fatalf("call %d: the last card asks about %s: %s", call, kind, cardTitles(mgr))
 				}
 			}
 		})

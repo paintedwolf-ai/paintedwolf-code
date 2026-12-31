@@ -25,6 +25,7 @@ type readerSourceExpectation struct {
 	hasGit                bool
 	hasAnyGitRoot         bool
 	onWorkerBranch        bool
+	workerLeg             bool
 	reviewsConfinedWrites bool
 	commandExternalHidden bool
 	vision                bool
@@ -43,6 +44,7 @@ var readerScalarBehavioralFamily = map[string]string{
 	"has_git":                 "session_observation",
 	"has_any_git_root":        "session_observation",
 	"on_worker_branch":        "session_observation",
+	"worker_leg":              "session_observation",
 	"reviews_confined_writes": "session_observation",
 	"command_external_hidden": "session_observation",
 	"session_mode":            "session_observation",
@@ -127,6 +129,8 @@ var readerScalarBehavioralFamily = map[string]string{
 	// Role-disjoint coordinator/worker scalars.
 	"read_globs":               "role_specific",
 	"write_globs":              "role_specific",
+	"read_scope_set":           "role_specific",
+	"write_scope_set":          "role_specific",
 	"lane_s_sync_tools":        "role_specific",
 	"visual_review_cadence":    "role_specific",
 	"requestable_capabilities": "role_specific",
@@ -182,10 +186,15 @@ func buildControlledObservation(
 	if exp.sessionMode == string(api.SessionModeAsk) {
 		mode = api.SessionModeAsk
 	}
+	parentID := ""
+	if exp.workerLeg {
+		parentID = sessionID + "-parent"
+	}
 	return readerfacts.Observation{
 		Session: &api.Session{
-			ID:   sessionID,
-			Mode: mode,
+			ID:              sessionID,
+			ParentSessionID: parentID,
+			Mode:            mode,
 		},
 		Catalog:               eff,
 		Profiles:              profiles,
@@ -206,6 +215,7 @@ func assertReaderExpectations(t *testing.T, label string, vars map[string]any, e
 	assertScalar(t, label, vars, prompts.ReaderFactHasGit, exp.hasGit)
 	assertScalar(t, label, vars, prompts.ReaderFactHasAnyGitRoot, exp.hasAnyGitRoot || exp.hasGit)
 	assertScalar(t, label, vars, prompts.ReaderFactOnWorkerBranch, exp.onWorkerBranch)
+	assertScalar(t, label, vars, prompts.ReaderFactWorkerLeg, exp.workerLeg)
 	assertScalar(t, label, vars, prompts.ReaderFactReviewsConfinedWrites, exp.reviewsConfinedWrites)
 	assertScalar(t, label, vars, prompts.ReaderFactCommandExternalHidden, exp.commandExternalHidden)
 	assertScalar(t, label, vars, prompts.ReaderFactCommandExternalShown, !exp.commandExternalHidden)
@@ -446,6 +456,7 @@ func TestReaderFactIndependentSourcesAndSiblingSwapPrevention(t *testing.T) {
 		{name: "only_primary_git", mutate: func(e *readerSourceExpectation) { e.hasGit = true }, basename: "gamma"},
 		{name: "only_secondary_git_root", mutate: func(e *readerSourceExpectation) { e.hasAnyGitRoot = true }, basename: "delta"},
 		{name: "only_worker_branch", mutate: func(e *readerSourceExpectation) { e.onWorkerBranch = true }, basename: "epsilon"},
+		{name: "only_worker_leg", mutate: func(e *readerSourceExpectation) { e.workerLeg = true }, basename: "nu"},
 		{name: "only_reviews_confined_writes", mutate: func(e *readerSourceExpectation) { e.reviewsConfinedWrites = true }, basename: "zeta"},
 		{name: "only_command_external_hidden", mutate: func(e *readerSourceExpectation) { e.commandExternalHidden = true }, basename: "eta"},
 		{name: "only_caps_vision", mutate: func(e *readerSourceExpectation) { e.vision = true }, basename: "theta"},
@@ -482,7 +493,7 @@ func TestReaderFactIndependentSourcesAndSiblingSwapPrevention(t *testing.T) {
 			assertReaderExpectations(t, tc.name, vars, exp)
 		})
 	}
-	t.Logf("exercised %d independent reader source variants over 16 derived/session scalars", len(variants))
+	t.Logf("exercised %d independent reader source variants over 17 derived/session scalars", len(variants))
 }
 
 // TestReaderCrossSessionAndCatalogReloadIsolation verifies that interleaved
@@ -514,6 +525,7 @@ func TestReaderCrossSessionAndCatalogReloadIsolation(t *testing.T) {
 		hasGit:                false,
 		hasAnyGitRoot:         false,
 		onWorkerBranch:        true,
+		workerLeg:             true,
 		reviewsConfinedWrites: false,
 		commandExternalHidden: true,
 		vision:                false,

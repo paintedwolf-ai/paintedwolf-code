@@ -23,7 +23,7 @@ func readTimeoutDuration(bound BoundArgv) (time.Duration, bool, bool) {
 
 // readWithin reads the record until the duration ends; what came by then is the
 // record.
-func (r recordReader) readWithin(ctx context.Context, clock Clock, wait *ExecutionWait, duration time.Duration, command Fields) (inputRecord, error) {
+func (reader recordReader) readWithin(ctx context.Context, duration time.Duration, command Fields, clock Clock, wait *ExecutionWait) (inputRecord, error) {
 	until := clock.Now().Add(duration)
 	readCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -31,7 +31,7 @@ func (r recordReader) readWithin(ctx context.Context, clock Clock, wait *Executi
 	defer restore()
 	stop := clock.AfterFunc(duration, func() { cancel(errReadTimedOut) })
 	defer stop()
-	record, err := r.read(readCtx)
+	record, err := reader.read(readCtx)
 	if errors.Is(context.Cause(readCtx), errReadTimedOut) {
 		record.timedOut, err = true, nil
 	}

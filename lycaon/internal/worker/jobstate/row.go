@@ -3,6 +3,7 @@ package jobstate
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -234,7 +235,7 @@ func readOutput(task *api.WorkerTask, scope, merge, result sql.NullString) error
 	if mergeErr != nil {
 		mergeErr = fmt.Errorf("%w: %w", errInvalidMerge, mergeErr)
 	}
-	resultErr := db.UnmarshalJSON(result, &task.Result)
+	_, resultErr := readUnambiguous(result, "status", &task.Result)
 	if resultErr != nil {
 		task.Result = nil
 	}
@@ -243,17 +244,56 @@ func readOutput(task *api.WorkerTask, scope, merge, result sql.NullString) error
 
 func storedScope(raw sql.NullString) (*api.TaskScope, error) {
 	var scope *api.TaskScope
-	if err := db.UnmarshalJSON(raw, &scope); err != nil {
+	present, err := readUnambiguous(raw, "mode", &scope)
+	if err != nil {
 		return nil, fmt.Errorf("%w: %w", workerrecords.ErrInvalidScope, err)
 	}
 	if scope == nil {
 		return nil, nil
+	}
+	// Only an omitted mode takes the default.
+	if present && scope.Mode == "" {
+		return nil, workerrecords.ErrInvalidScope
 	}
 	normalized := scope.Normalized()
 	if !normalized.Mode.Valid() {
 		return nil, workerrecords.ErrInvalidScope
 	}
 	return &normalized, nil
+}
+
+// readUnambiguous decodes a stored object whose field decides what other work
+// may start, and reports whether the field is present. SQL reads the first field
+// with exactly that name, a Go decode the last one in any case, so a value on
+// which they could differ is damage.
+func readUnambiguous(raw sql.NullString, field string, value any) (bool, error) {
+	if err := db.UnmarshalJSON(raw, value); err != nil || raw.String == "" {
+		return false, err
+	}
+	object := json.NewDecoder(strings.NewReader(raw.String))
+	if start, err := object.Token(); err != nil || start == nil {
+		return false, err
+	}
+	present := false
+	for object.More() {
+		name, err := object.Token()
+		if err != nil {
+			return false, err
+		}
+		var content json.RawMessage
+		if err := object.Decode(&content); err != nil {
+			return false, err
+		}
+		key, _ := name.(string)
+		if !strings.EqualFold(key, field) {
+			continue
+		}
+		if present || key != field {
+			return false, fmt.Errorf("%w: ambiguous %s", db.ErrDamaged, field)
+		}
+		present = true
+	}
+	return present, nil
 }
 
 func loadWorkerPrerequisites(ctx context.Context, database db.DBTX, task *api.WorkerTask, claiming bool) error {

@@ -137,6 +137,7 @@ type toolCallOutcome struct {
 	taskCommitted      bool
 	handleEligible     bool
 	deliveries         []tools.SourceDeliveryTag
+	shownEnds          []api.ShownEnd
 	taskMessageID      string
 	committed          bool
 	persistedStored    []api.Message
@@ -198,6 +199,7 @@ func (l *toolBatch) toolContextForCall(ctx context.Context, sess *api.Session, b
 	refreshed.Turn.UserIntentID = base.Turn.UserIntentID
 	refreshed.Turn.WorkflowRunID = base.Turn.WorkflowRunID
 	refreshed.Turn.TurnToolPlan = base.Turn.TurnToolPlan
+	refreshed.Turn.CitationRepair = base.Turn.CitationRepair
 	refreshed.Turn.TurnWorkerRoster = tools.TurnWorkerRoster{
 		Known:      base.Turn.TurnWorkerRoster.Known,
 		Unreadable: base.Turn.TurnWorkerRoster.Unreadable,
@@ -289,6 +291,7 @@ func applyTurnStateToToolContext(
 	frame := st.coordinatorFrame
 	baseToolCtx.Turn.WorkflowRunID = strings.TrimSpace(frame.RunContext.RunID)
 	baseToolCtx.Turn.TurnToolPlan = st.turnToolPlan
+	baseToolCtx.Turn.CitationRepair = st.citationRepair
 	baseToolCtx.Turn.TurnWorkerRoster = tools.TurnWorkerRoster{
 		Known:      st.turnWorkerRoster.Known,
 		Unreadable: st.turnWorkerRoster.Unreadable,
@@ -482,6 +485,7 @@ func (l *toolBatch) executeSingleToolCallInBatch(
 			presentation:   out.presentation,
 			handleEligible: out.handleEligible,
 			deliveries:     out.deliveries,
+			shownEnds:      out.shownEnds,
 		}, lastToolTS, st,
 	)
 	if err != nil {
@@ -625,6 +629,7 @@ func (l *toolBatch) runConcurrentToolBatch(
 				taskCommitted:     out.taskCommitted,
 				handleEligible:    out.handleEligible,
 				deliveries:        out.deliveries,
+				shownEnds:         out.shownEnds,
 				taskMessageID:     out.toolMsg.ID,
 				endTurn:           out.endTurn,
 				planItemCompleted: out.planItemCompleted,
@@ -707,7 +712,9 @@ type singleToolOutcome struct {
 	taskCommitted  bool
 	handleEligible bool
 	// deliveries states what each source read covered, for the row's tags.
-	deliveries    []tools.SourceDeliveryTag
+	deliveries []tools.SourceDeliveryTag
+	// shownEnds names the finished work whose end toolMsg shows.
+	shownEnds     []api.ShownEnd
 	breakToolLoop bool
 	// endTurn is a host fault or a failed read that ends the turn once toolMsg is
 	// durable.
@@ -801,6 +808,7 @@ func (l *toolBatch) executeOneToolCall(
 		taskCommitted:     taskSpawnCommitted(tc.Name, toolMsg.ToolResult, run.succeeded()),
 		handleEligible:    sess != nil && toolEvidenceEligible(run, tc.Name, tc.Args),
 		deliveries:        run.captures.sourceDeliveries,
+		shownEnds:         run.captures.shownEnds,
 		planItemCompleted: run.captures.planItemCompleted,
 	}
 }

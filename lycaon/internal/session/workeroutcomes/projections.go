@@ -104,7 +104,7 @@ type EligibilityInputs struct {
 
 // A damaged record with a settled or absent round needs no intervention to end a wait.
 func (w WorkerReading) blockedByInstructions() bool {
-	return w.State == api.WorkerStateRecovering && w.Reason == workerstate.ReasonUnreadable && (w.Queued || w.Prerequisite.Held)
+	return w.State == api.WorkerStateRecovering && w.Reason == workerstate.ReasonUnreadable && w.RoundOpen
 }
 
 // Work derives the work-state counts from r.

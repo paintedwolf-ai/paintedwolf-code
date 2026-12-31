@@ -76,9 +76,19 @@ func omittedIntervalsInRange(covered, oldest int64, retained []api.Message) []mo
 	return intervals
 }
 
-// History may have been rewound. Carry only ordinals backed by actual rows
-// or by a coverage notice from a previous cut of this same snapshot.
-func historySpans(rows []api.Message, earlier []store.MessageSpan) []modelcall.HistoryOmissionInterval {
+// historySource is the stored history a request's cuts are measured against.
+type historySource struct {
+	// spans are the ordinals of actual rows, since history may have been rewound.
+	spans []modelcall.HistoryOmissionInterval
+	// unsent are the ordinals of stored rows no request carries, such as a note
+	// published from an assistant message the request already holds. Leaving one
+	// out loses nothing, so it never needs a notice.
+	unsent []int64
+}
+
+// newHistorySource reads the ordinals behind rows, the spans stored before them,
+// and the rows of canonical that the request projection itself leaves out.
+func newHistorySource(rows []api.Message, earlier []store.MessageSpan, canonical []api.Message) historySource {
 	spans := disjointOmissionIntervals(rows, nil)
 	for _, span := range earlier {
 		spans = append(spans, modelcall.HistoryOmissionInterval{From: span.First, Through: span.Last})
@@ -88,20 +98,29 @@ func historySpans(rows []api.Message, earlier []store.MessageSpan) []modelcall.H
 			spans = append(spans, modelcall.HistoryOmissionInterval{From: from, Through: through})
 		}
 	}
-	return modelcall.MergeOmissionIntervals(spans)
+	unsentSpans := disjointOmissionIntervals(canonical, api.FilterProviderPromptHistory(canonical))
+	var unsent []int64
+	for _, span := range unsentSpans {
+		for ord := span.From; ord <= span.Through; ord++ {
+			unsent = append(unsent, ord)
+		}
+	}
+	return historySource{spans: modelcall.MergeOmissionIntervals(append(spans, unsentSpans...)), unsent: unsent}
 }
 
-// Both inputs are ordered and disjoint within themselves.
-func omittedFromSource(source, cuts []modelcall.HistoryOmissionInterval) []modelcall.HistoryOmissionInterval {
+// omitted intersects cuts with the stored rows and drops an interval that holds
+// only unsent ones. The cuts are ordered and disjoint.
+func (s historySource) omitted(cuts []modelcall.HistoryOmissionInterval) []modelcall.HistoryOmissionInterval {
 	var omitted []modelcall.HistoryOmissionInterval
-	for len(source) > 0 && len(cuts) > 0 {
-		row, cut := source[0], cuts[0]
+	stored := s.spans
+	for len(stored) > 0 && len(cuts) > 0 {
+		row, cut := stored[0], cuts[0]
 		from, through := max(row.From, cut.From), min(row.Through, cut.Through)
-		if from <= through {
+		if from <= through && !s.allUnsent(from, through) {
 			omitted = append(omitted, modelcall.HistoryOmissionInterval{From: from, Through: through})
 		}
 		if row.Through <= cut.Through {
-			source = source[1:]
+			stored = stored[1:]
 		} else {
 			cuts = cuts[1:]
 		}
@@ -109,12 +128,18 @@ func omittedFromSource(source, cuts []modelcall.HistoryOmissionInterval) []model
 	return omitted
 }
 
-func tailOmissionNotices(ctx context.Context, snap store.HistorySnapshot, covered, oldest int64, retained []api.Message) ([]api.Message, error) {
-	return omissionNoticesInSourceRange(ctx, historySpans(snap.Canonical, snap.Earlier), covered, oldest, retained)
+func (s historySource) allUnsent(from, through int64) bool {
+	first, _ := slices.BinarySearch(s.unsent, from)
+	next, _ := slices.BinarySearch(s.unsent, through+1)
+	return int64(next-first) == through-from+1
 }
 
-func omissionNoticesInSourceRange(ctx context.Context, source []modelcall.HistoryOmissionInterval, covered, oldest int64, retained []api.Message) ([]api.Message, error) {
-	intervals := omittedFromSource(source, omittedIntervalsInRange(covered, oldest, retained))
+func tailOmissionNotices(ctx context.Context, snap store.HistorySnapshot, covered, oldest int64, retained []api.Message) ([]api.Message, error) {
+	return omissionNoticesInSourceRange(ctx, newHistorySource(snap.Canonical, snap.Earlier, snap.Canonical), covered, oldest, retained)
+}
+
+func omissionNoticesInSourceRange(ctx context.Context, source historySource, covered, oldest int64, retained []api.Message) ([]api.Message, error) {
+	intervals := source.omitted(omittedIntervalsInRange(covered, oldest, retained))
 	return renderOmissionNoticesForIntervals(ctx, intervals, false)
 }
 

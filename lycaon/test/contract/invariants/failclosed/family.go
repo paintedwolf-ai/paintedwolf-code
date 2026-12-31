@@ -33,6 +33,17 @@ var Family = invariants.Family{Name: "fail-closed", Invariants: []invariants.Inv
 		Check:   bindingIdentitiesRefuseUnknownProviders,
 	},
 	{
+		Name:  "installed-commands-have-one-reading",
+		Claim: "A rule about a program or its subcommand holds however the installed program is called.",
+		Anchors: []invariants.Anchor{
+			invariants.Decl(commandProgramDir, "InstalledCommands"),
+			invariants.Decl(commandProgramDir, "ResolveCommand"),
+			invariants.Decl(approvalRuleDir, "ApprovalRule"),
+			invariants.Decl("internal/toolcontract", "ExecutionStage"),
+		},
+		Check: installedCommandsHaveOneReading,
+	},
+	{
 		Name:    "record-readers-can-report-gaps",
 		Claim:   "Every coordination record reader carries a gap channel so no reader can drop a row silently.",
 		Anchors: []invariants.Anchor{invariants.Package(coordinationRecordsDir)},

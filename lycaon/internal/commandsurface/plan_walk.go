@@ -101,6 +101,30 @@ func WalkPlan(statements []Statement, visitor PlanVisitor) {
 	planWalker{PlanVisitor: visitor}.statements(statements)
 }
 
+// WalkSimpleCommands visits every simple command of the statements, each after
+// the commands its own words hold.
+func WalkSimpleCommands(statements []Statement, visit func(SimpleCommand)) {
+	if visit == nil {
+		return
+	}
+	WalkPlan(statements, PlanVisitor{Command: func(command CommandNode) {
+		if simple, ok := command.(SimpleCommand); ok {
+			visit(simple)
+		}
+	}})
+}
+
+// WalkWordNodes visits every WordNode anywhere in stmts, including redirects,
+// here-documents, assignments, tests, arithmetic, and nested substitutions.
+func WalkWordNodes(stmts []Statement, visit func(WordNode)) {
+	if visit == nil {
+		return
+	}
+	WalkPlan(stmts, PlanVisitor{Part: func(node WordNode, _ Place) {
+		visit(node)
+	}})
+}
+
 // StaticWordText returns the literal text of word when it contains only
 // statically known literal/quoted parts (no expansions or substitutions).
 func StaticWordText(word DeferredWord) (string, bool) {

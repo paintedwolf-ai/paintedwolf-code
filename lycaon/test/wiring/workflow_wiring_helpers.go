@@ -367,9 +367,7 @@ func satisfyWorkerCycleAndAdvance(t *testing.T, h *Harness, ctx context.Context,
 	}
 	bridge := &worker.SessionOutcomeBridge{
 		Workers: h.Sessions.Manager.Coordinator.Workers,
-		Loop:    h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges,
 		Results: h.Sessions.Manager.Workers.Results,
-		State:   h.Sessions.Manager.Workers.State,
 		Closure: h.Sessions.Manager.Coordinator.ProgressClosure,
 	}
 	for i := range legs {

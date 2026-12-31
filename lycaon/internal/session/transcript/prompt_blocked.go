@@ -2,6 +2,7 @@ package transcript
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -14,8 +15,9 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// KeepUserMessage records a person's input without resolving feedback or advancing a workflow.
-func (m *Service) KeepUserMessage(ctx context.Context, sessionID string, in promptinput.Input) error {
+// KeepUserMessage records a person's input without resolving feedback or
+// advancing a workflow. settle, if there is one, runs in the same transaction.
+func (m *Service) KeepUserMessage(ctx context.Context, sessionID string, in promptinput.Input, settle func(*sql.Tx) error) error {
 	if in.IsHostTurn() || (strings.TrimSpace(in.Text) == "" && len(in.ArtifactIDs) == 0 && len(in.ContentParts) == 0) {
 		return nil
 	}
@@ -32,7 +34,13 @@ func KeepUserMessage(ctx context.Context, m *Service, sessionID string, in promp
 	if err != nil {
 		return err
 	}
-	return m.retainPrompt(ctx, sessionID, acceptedPrompt(in, author))
+	if settle == nil {
+		return m.retainPrompt(ctx, sessionID, acceptedPrompt(in, author))
+	}
+	if err := m.AppendWith(ctx, sessionID, settle, acceptedPrompt(in, author)); err != nil && !errors.Is(err, store.ErrDuplicateMessageID) {
+		return fmt.Errorf("retain accepted prompt: %w", err)
+	}
+	return nil
 }
 
 // PreserveStoppedPrompt stores what is left of a stopped message in its place:

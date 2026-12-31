@@ -2,8 +2,8 @@
 
 Multi-worker topology — delegate to workers; coordinator does not edit product paths directly.
 
-- **Read paths:** `{{ read_globs|join:"`, `" }}`
-- **Write paths:** `{{ write_globs|join:"`, `" }}`
+{% include "partials/coordinator-read-scope.md" %}
+{% include "partials/coordinator-write-scope.md" %}
 
 Follow orchestration rules for worker topology and path policy.
 

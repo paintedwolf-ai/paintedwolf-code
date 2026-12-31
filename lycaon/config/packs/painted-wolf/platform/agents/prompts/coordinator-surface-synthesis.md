@@ -3,7 +3,7 @@
 
 Read-only survey on the project tree — no product writes, no worker dispatch.
 
-- **Read:** `{{ read_globs|join:"`, `" }}`
+{% include "partials/coordinator-read-scope.md" %}
 
 ### Rules
 

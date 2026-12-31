@@ -57,6 +57,7 @@ func newGitProgramFixture(t *testing.T, workerBranch bool) *gitProgramFixture {
 		tc.Effects.Out = f.out
 		if workerBranch {
 			tc.Source.SourceWorkspaceKind, tc.Identity.WorkerJobID = api.SourceWorkspaceKindWorker, "job-1"
+			tc.Source.WorkerBranchID = "job-1"
 			tc.Source.WorkerBranchRoot, tc.Source.BranchWorkspace = f.Dir, programBranch{}
 		}
 	}
@@ -208,6 +209,8 @@ func (parkedGitLease) Promote(context.Context, func() (tools.PromotedProgram, er
 }
 
 func (parkedGitLease) LeaseID() string { return "lease" }
+
+func (parkedGitLease) KeepResume(context.Context, json.RawMessage) error { return nil }
 
 func (parkedGitLease) Settle(context.Context, string, error) {}
 

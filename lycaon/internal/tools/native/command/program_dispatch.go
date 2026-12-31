@@ -78,6 +78,9 @@ type NativePrepared struct {
 	// LaunchesConfined marks a form whose owner starts a confined process; it
 	// is admitted with the call's launch capabilities, as an external launch is.
 	LaunchesConfined bool
+	// ManagedWrite carries a validated deferred managed-secret file write
+	// request compiled by a restricted native sink (sed or yq).
+	ManagedWrite *tools.FileSecretWriteRequest
 }
 
 // BindFileIO captures one directory for source and redirection operations.
@@ -599,7 +602,7 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 	effect := toolexecution.NativeEffect{
 		Operation: bound, Streams: runStreams, Arguments: inputs, Argv: &review, Inspection: d.run.capture,
 		CheckOutputs: request.CheckOutputAdmission, Check: request.Check,
-		Stage: stage,
+		ManagedWrite: prepared.ManagedWrite, Stage: stage,
 		ValidateCandidate: func(ctx context.Context, argv []string) (toolcontract.BoundOperation, commandprogram.ArgvReview, []string, bool) {
 			return d.validateCandidateAlternative(ctx, request, argv)
 		},

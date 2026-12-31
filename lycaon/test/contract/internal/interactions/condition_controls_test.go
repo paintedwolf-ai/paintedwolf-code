@@ -207,8 +207,8 @@ func (fx *controlFixture) ledger(t *testing.T, site string, renders []map[string
 	}
 	tracker.AttributeTemplateRefs(func(ref string) (string, bool) { return TemplateIdentity(fx.eff, fx.templates, ref) })
 	tracker.ObserveConditions(
-		func(scope map[string]any) string {
-			if v, _ := scope["is_coordinator"].(bool); v {
+		func(scope pongoplain.ScopeLookup) string {
+			if v, _ := scope("is_coordinator").(bool); v {
 				return RecipientCoordinator
 			}
 			return RecipientWorker

@@ -4,15 +4,19 @@ import (
 	"context"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/textfile"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Preview describes one change of a program to files on disk, for the review of
-// all of them. It changes nothing.
+// all of them. It changes nothing. A project file left with broken syntax is
+// refused here, before anyone is asked and before anything is saved.
 func (d *PythonMutationDoor) Preview(ctx context.Context, change pythondocuments.StagedFileMutation) ([]tools.FileChange, error) {
 	root, err := d.rootFor(change.Target)
 	if err != nil {
@@ -21,7 +25,7 @@ func (d *PythonMutationDoor) Preview(ctx context.Context, change pythondocuments
 	target := d.mutationTargetFor(root, change.Target.RelPath)
 	switch change.Operation {
 	case pythonruntime.WorkspaceCreate, pythonruntime.WorkspaceWrite:
-		return d.previewWrite(ctx, target, change.Data)
+		return d.previewWrite(ctx, change.Target, target, nil, change.Data)
 	case pythonruntime.WorkspaceDelete:
 		return d.previewRemoval(ctx, target)
 	case pythonruntime.WorkspaceMkdir:
@@ -32,7 +36,7 @@ func (d *PythonMutationDoor) Preview(ctx context.Context, change pythondocuments
 		}
 		source := d.mutationTargetFor(root, change.Source.RelPath)
 		if change.HasModifiedBytes {
-			write, err := d.previewWrite(ctx, target, change.Data)
+			write, err := d.previewWrite(ctx, change.Target, target, &source, change.Data)
 			if err != nil {
 				return nil, err
 			}
@@ -56,10 +60,29 @@ func (d *PythonMutationDoor) describe(m agentMutation, target, from fseffect.Loc
 	return m.fileChange(preview, metadata)
 }
 
-func (d *PythonMutationDoor) previewWrite(ctx context.Context, target mutationTarget, data []byte) ([]tools.FileChange, error) {
+// previewWrite describes data at target. movedFrom is where the file was before
+// the program moved it there.
+func (d *PythonMutationDoor) previewWrite(ctx context.Context, at pythonruntime.CanonicalTarget, target mutationTarget, movedFrom *mutationTarget, data []byte) ([]tools.FileChange, error) {
 	before, err := captureAgentFileAt(target.Location, ctx, nil, true)
 	if err != nil {
 		return nil, err
+	}
+	if at.RootID != projectroot.VirtualScratchLabel {
+		earlier := before
+		if !before.exists && movedFrom != nil {
+			moved, err := captureAgentFileAt(movedFrom.Location, ctx, nil, true)
+			if err != nil {
+				return nil, err
+			}
+			// Under a name of another language the content is new.
+			if syntaxhealth.SameLanguage(ctx, movedFrom.Location.Rel, moved.content, target.Location.Rel, data) {
+				earlier = moved
+			}
+		}
+		_, path := d.editLocation(at, target)
+		if err := checkProgramSource(ctx, toolcontract.ToolPython, path, earlier, data); err != nil {
+			return nil, err
+		}
 	}
 	mutation := agentMutation{Op: api.SourceChangeOpWrite, AbsPath: target.Abs,
 		Before: before.content, BeforeSHA256: before.sha256, BeforeSize: before.size,

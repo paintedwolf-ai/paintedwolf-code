@@ -1,11 +1,14 @@
 package guidance
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestEvaluateFindingSummaryRefusesZeroAndOverflowLineNumbers(t *testing.T) {
@@ -60,7 +63,7 @@ func TestBindLooseCitationRequiresLineMatchOrUniqueReanchor(t *testing.T) {
 			Excerpt:  "return errUniqueQuoteMismatch",
 			Evidence: "read#99",
 		}
-		res := bindLooseCitation("", finding, ev, evidence.Resolution{
+		res := bindLooseCitation(evidence.CitationRoots{}, finding, ev, evidence.Resolution{
 			Path:    "pkg/service.go",
 			Line:    1,
 			Verdict: evidence.VerdictUnverifiable,
@@ -94,7 +97,7 @@ func TestBindLooseCitationRequiresLineMatchOrUniqueReanchor(t *testing.T) {
 			Excerpt:  "return errRepeatedQuoteHere",
 			Evidence: "read#99",
 		}
-		res := bindLooseCitation("", finding, ev, evidence.Resolution{
+		res := bindLooseCitation(evidence.CitationRoots{}, finding, ev, evidence.Resolution{
 			Path:    "pkg/service.go",
 			Line:    1,
 			Verdict: evidence.VerdictUnverifiable,
@@ -138,7 +141,7 @@ func TestBindLooseCitationRequiresLineMatchOrUniqueReanchor(t *testing.T) {
 			Excerpt:  "return errRepeatedAcrossHandles",
 			Evidence: "read#99",
 		}
-		res := bindLooseCitation("", finding, ev, evidence.Resolution{
+		res := bindLooseCitation(evidence.CitationRoots{}, finding, ev, evidence.Resolution{
 			Path:    "pkg/service.go",
 			Line:    1,
 			Verdict: evidence.VerdictUnverifiable,
@@ -218,5 +221,23 @@ func TestFormatOffenderReportRespectsTwoByteSeparatorLimit(t *testing.T) {
 	}
 	if report.Omitted == 0 {
 		t.Fatalf("expected at least one omitted token to stay within %d bytes, got %+v", MaxOffenderSampleChars, report)
+	}
+}
+
+// A quote is found in the record of its file in whichever attached folder the file is.
+func TestLooseCitationBindsInAnAttachedFolder(t *testing.T) {
+	first, second := t.TempDir(), t.TempDir()
+	roots := evidence.CitationRoots{ActiveRootID: "first", ProjectDir: first, Roots: []projectroot.RootRef{
+		{ID: "first", Label: "first", Path: first, IsPrimary: true}, {ID: "second", Label: "second", Path: second},
+	}}
+	window, err := evidence.ConfirmNumberedWindow("guide.md", "1\t# guide\n2\tthe limit is forty requests\n3\t", "resp", "deliv")
+	testutil.FailErr(t, "ConfirmNumberedWindow", err)
+	guide := window.Record()
+	guide.Handle, guide.RootID = "read#1", "second"
+	evidence.StampDisplayKeys(roots, &guide)
+	finding := WorkerFindingInput{Path: filepath.Join(second, "guide.md"), Line: 2, Excerpt: "the limit is forty requests", Evidence: "read#99"}
+	res := bindLooseCitation(roots, finding, evidence.AssembleLedger([]evidence.Record{guide}), evidence.Resolution{Verdict: evidence.VerdictUnverifiable})
+	if res.Verdict != evidence.VerdictBound || res.Handle != "read#1" {
+		t.Fatalf("resolution = %+v, want the record of the attached folder", res)
 	}
 }

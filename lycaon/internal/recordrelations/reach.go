@@ -44,7 +44,8 @@ func (e *NotAvailableError) Error() string {
 
 // Topology carries the actor's session position, lineage, sandbox, root
 // visibility and review assignment. Reach derives solely from these facts and
-// never from tool names. JobID is the worker's running round.
+// never from tool names. JobID is the worker's running round. A worker's call
+// always has a WorkerID, because a job is written together with its round.
 type Topology struct {
 	SessionID           string
 	RootSessionID       string
@@ -358,9 +359,6 @@ func (r Reach) FilterReadRows(rel Name, rows []ReadRow, req Request, scopeVal st
 		return rows, false
 	}
 	if r.Topology.withoutRows(meta) != "" {
-		return nil, false
-	}
-	if r.Topology.IsWorker && strings.TrimSpace(r.Topology.WorkerID) == "" && IsWorkerNarrowed(meta.Name) {
 		return nil, false
 	}
 	cols := authorityColumns{

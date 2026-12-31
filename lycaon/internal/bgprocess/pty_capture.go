@@ -49,12 +49,28 @@ func (r *Terminal) runPTYCapture(
 		return PTYCaptureResult{}, err
 	}
 	defer r.jobs.remove(strings.TrimSpace(sessionID), strings.TrimSpace(handle))
+	return r.finishPTYCapture(ctx, sessionID, handle, limit)
+}
+
+func (r *Terminal) finishPTYCapture(ctx context.Context, sessionID, handle string, limit time.Duration) (PTYCaptureResult, error) {
 	stopAndWait := func(reason TerminationReason) error {
 		proc, lookupErr := r.jobs.lookup(sessionID, handle)
 		if lookupErr != nil {
 			return nil //nolint:nilerr // A process that left the table has nothing to stop.
 		}
 		r.Lifecycle.killProcess(proc, reason)
+		r.jobs.mu.Lock()
+		draining := proc.settling && !proc.stopped
+		r.jobs.mu.Unlock()
+		if draining {
+			// Exit already won. Let waitPTY finish its bounded terminal drain.
+			select {
+			case <-proc.done:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
 		select {
 		case <-proc.done:
 			return nil
@@ -62,19 +78,20 @@ func (r *Terminal) runPTYCapture(
 			return fmt.Errorf("sealed pty did not stop after %s", reason)
 		}
 	}
-	stopReason := TerminationReasonFromContext(ctx, TerminationStoppedByAgent)
+	stopReason := TerminationReasonFromContext(ctx, TerminationStopped)
 	defer func() {
 		_ = stopAndWait(stopReason)
 	}()
 	finished, err := r.Lifecycle.Await(ctx, sessionID, handle, limit)
 	if err != nil {
-		_ = stopAndWait(TerminationReasonFromContext(ctx, TerminationStoppedByAgent))
+		_ = stopAndWait(TerminationReasonFromContext(ctx, TerminationStopped))
 		return PTYCaptureResult{}, err
 	}
 	var timedOutScreen *ScreenSnapshot
 	if !finished {
 		stopReason = TerminationTimedOut
-		if _, lookupErr := r.jobs.lookup(sessionID, handle); lookupErr != nil {
+		proc, lookupErr := r.jobs.lookup(sessionID, handle)
+		if lookupErr != nil {
 			return PTYCaptureResult{}, lookupErr
 		}
 		preStop, snapshotErr := r.SnapshotPTY(ctx, sessionID, handle, PTYReadOpts{
@@ -86,10 +103,15 @@ func (r *Terminal) runPTYCapture(
 			}
 			return PTYCaptureResult{}, fmt.Errorf("sealed pty did not stop after timeout")
 		}
-		if snapshotErr != nil {
-			return PTYCaptureResult{}, snapshotErr
+		r.jobs.mu.Lock()
+		timedOut := proc.reason == TerminationTimedOut
+		r.jobs.mu.Unlock()
+		if timedOut {
+			if snapshotErr != nil {
+				return PTYCaptureResult{}, snapshotErr
+			}
+			timedOutScreen = &preStop.Screen
 		}
-		timedOutScreen = &preStop.Screen
 	}
 	snapshot, err := r.SnapshotPTY(ctx, sessionID, handle, PTYReadOpts{
 		Idle: DefaultPTYIdle, Timeout: DefaultPTYReadTimeout,
@@ -105,7 +127,7 @@ func (r *Terminal) runPTYCapture(
 		exitCode = *snapshot.ExitCode
 	}
 	return PTYCaptureResult{
-		Screen: snapshot.Screen, ExitCode: exitCode, TimedOut: !finished,
-		Boundary: confine.BoundaryOf(req.Launch.Confinement),
+		Screen: snapshot.Screen, ExitCode: exitCode, TimedOut: timedOutScreen != nil,
+		Boundary: snapshot.Boundary,
 	}, nil
 }

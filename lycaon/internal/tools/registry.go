@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fileedit"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/packageexec"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -143,7 +144,7 @@ type ToolInvocationOut struct {
 	CommandDeliveryReject *toolrejection.ToolReject
 	// SourceDeliveries lists the source deliveries confirmed during the call.
 	SourceDeliveries []SourceDeliveryTag
-	// RecordDeliveries is what the call's record reads earned as evidence.
+	// RecordDeliveries is what the call showed of the host's records.
 	RecordDeliveries RecordDeliveries
 	// Listener is Den UI and wire metadata for loopback listener attribution on http_request.
 	Listener *api.LoopbackListenerFact
@@ -247,13 +248,16 @@ type SourceDeliveryTag struct {
 	Handle, Coverage string
 }
 
-// RecordDeliveries is what a call's record reads earned as evidence.
+// RecordDeliveries is what a call showed of the host's records: what its reads
+// earned as evidence, and the finished work it reported.
 type RecordDeliveries struct {
 	// Uncredited lists evidence relations read without earning credit.
 	Uncredited []UncreditedRecordRead
 	// Emitted lists the record pins sqlite3 emitted, before later pipeline
 	// stages, screening or redirection.
 	Emitted []EmittedRecordPin
+	// Ends names the finished work whose end the result shows.
+	Ends []api.ShownEnd
 }
 
 // UncreditedRecordRead records an evidence relation read that did not earn
@@ -338,12 +342,13 @@ type InvocationSource struct {
 	// WorkerBranchName is what the worker's folder is called over all its rounds. WorkerBranchRoot can
 	// narrow to one repository of it.
 	WorkerBranchName string
+	WorkerBranchID   string
 	// ReadOnly forbids this invocation to change project files: path
 	// resolution refuses writes and its processes may write only the session
 	// scratch. A reviewer reads its sealed subject's view this way.
 	ReadOnly bool
 	// RecordViewProcess durably names a process started in the worker's view, so recovery can settle it.
-	RecordViewProcess func(pid int) error
+	RecordViewProcess func(osprocess.Incarnation) error
 	// WorkerViewBoundary reads what a process of this worker must not reach, as of its launch.
 	WorkerViewBoundary func() confine.ViewBoundary
 	// WorkerBaselinePath is the manifest sealed when the branch was prepared.
@@ -402,6 +407,8 @@ type InvocationTurn struct {
 	// TurnToolPlan freezes availability for this model turn.
 	// Zero indicates a caller without a compiled model surface.
 	TurnToolPlan toolsurface.Plan
+	// CitationRepair marks a turn that only corrects the citations of a kept answer.
+	CitationRepair bool
 	// TurnWorkerRoster freezes the scoped worker observation captured when the
 	// model turn was compiled, for invocation-time round revalidation.
 	TurnWorkerRoster TurnWorkerRoster
@@ -622,8 +629,9 @@ type InvocationEffects struct {
 	CanonicalArgs map[string]any
 	// RequestedArgs are the arguments as sent, before the host expanded command
 	// globs into CanonicalArgs; nil when nothing expanded.
-	RequestedArgs map[string]any
-	Secrets       *secretcap.Resolution
+	RequestedArgs          map[string]any
+	Secrets                *secretcap.Resolution
+	ResolveFileSecretWrite FileSecretWriteResolver
 	// CredentialFiles receives credential-file reads and model-authored writes.
 	CredentialFiles CredentialFiles
 	Out             *ToolInvocationOut
@@ -808,15 +816,16 @@ type Invocation struct {
 	NativeOperation *toolcontract.BoundOperation
 	NativeStages    []toolcontract.ExecutionStage
 	hitl.ActionEntry
-	ID             string
-	ProjectID      string
-	SessionID      string
-	MessageID      string
-	ToolCallID     string
-	ToolName       string
-	ArgsDigest     string
-	ContractDigest string
-	Contract       toolcontract.Contract
+	ID                   string
+	ProjectID            string
+	SessionID            string
+	MessageID            string
+	ToolCallID           string
+	ToolName             string
+	ArgsDigest           string
+	ContractDigest       string
+	Contract             toolcontract.Contract
+	DeferredManagedWrite *FileSecretWriteRequest
 }
 
 // Definition is one atomically published registry entry.
@@ -836,6 +845,7 @@ type ToolRegistry interface {
 	List() []ToolMeta
 }
 
+// ProcessReviewer checks approval to list listeners outside the session.
 type ProcessReviewer func(context.Context) error
 
 // SetDisplaySubject retains the readable target for durable screening and presentation.

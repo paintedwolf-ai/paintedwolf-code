@@ -42,11 +42,25 @@ type Stock struct {
 
 // Engine renders the stock templates under the checkout's site overlay.
 func (s *Stock) Engine() *prompts.FileTemplateEngine {
-	return prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{
+	return templateEngine(s.Site, s.Catalog)
+}
+
+// templateEngine renders catalog under site. Without overlay files the engine
+// is a snapshot, whose revision lets renders reuse a compiled template instead
+// of compiling it for every render.
+func templateEngine(site string, catalog *extpacks.EffectiveCatalog) *prompts.FileTemplateEngine {
+	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{
 		ModuleRoot: configlayout.FindModuleRoot(),
-		Site:       s.Site,
-		Catalog:    s.Catalog,
+		Site:       site,
+		Catalog:    catalog,
 	})
+	if hasSiteOverlayFiles(site) {
+		return engine
+	}
+	if snapshot, err := engine.Snapshot(); err == nil {
+		return snapshot
+	}
+	return engine
 }
 
 // LoadStock resolves the stock catalog with no device choices.
@@ -172,7 +186,7 @@ var cachedStockSkillAudit = sync.OnceValues(func() (SkillSurfaceAudit, error) {
 
 // AuditStockSkillSurfaces evaluates skill admission, exclusion, discovery
 // listings, preloads, warm/cold projected-schema narrowing, and body/resource
-// renders across CoordinatorStates and WorkerStates.
+// renders across CoordinatorStates, WorkerStates and the editor turns.
 func AuditStockSkillSurfaces(ctx context.Context, stock *Stock, cache *hoststate.RenderCache) (SkillSurfaceAudit, error) {
 	if stock != nil && !hasSiteOverlayFiles(stock.Site) && pongoplain.ActiveBranchRecorder.Load() == nil {
 		if defaultStock, err := LoadStock(ctx); err == nil && defaultStock.Catalog.Revision == stock.Catalog.Revision {
@@ -276,10 +290,10 @@ func auditStockSkillSurfacesUncached(ctx context.Context, stock *Stock, cache *h
 			if len(parts) > 0 {
 				renderedBody[sk.Name] = parts[0].Text
 			}
-			pairKey := fmt.Sprintf("%s\x00%s\x00%s\x00%v/%v/%v/%v/%v/%v/%v/%v/%v",
+			pairKey := fmt.Sprintf("%s\x00%s\x00%s\x00%v/%v/%v/%v/%v/%v/%v/%v/%v/%v",
 				catalogRev, sk.Name, auth.Digest, vars["can_git_read"], vars["can_any_git_read"], vars["can_git_commit"],
 				vars["has_git"], vars["has_any_git_root"], vars["root_count"], vars["can_ask_user_secret"],
-				vars["session_scratch_dir"], vars["on_worker_branch"])
+				vars["session_scratch_dir"], vars["on_worker_branch"], vars["worker_leg"])
 			if !seenRenderAuth[pairKey] {
 				seenRenderAuth[pairKey] = true
 				audit.Renders = append(audit.Renders, SkillRender{
@@ -341,6 +355,15 @@ func auditStockSkillSurfacesUncached(ctx context.Context, stock *Stock, cache *h
 	workerPairs, err := cachedWorkerPairs()
 	if err != nil {
 		return audit, err
+	}
+	editors, err := editorTurnReps(ctx, workerPairs)
+	if err != nil {
+		return audit, err
+	}
+	for _, e := range editors {
+		if err := processState(e.ws.ID, "stock", stock.Catalog.Revision, e.ws.ToolProfile, stock.Profiles, e.ws.ParentSessionMode, e.ws.Posture, e.auth, nil, false); err != nil {
+			return audit, err
+		}
 	}
 	for _, wp := range workerPairs {
 		overlaySkills, catalogRev, err := effectiveSkillsOf(wp.ws.Overlay)

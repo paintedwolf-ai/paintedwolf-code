@@ -38,6 +38,10 @@ func evictTree(ctx context.Context, stateRoot, branchRoot string, prepare func(f
 		return err
 	}
 	return withExclusiveProject(stateRoot, branchRoot, func(project *os.Root) error {
+		// Its programs are ended before anyone else has to wait for the folder.
+		if err := endBranchWriters(ctx, branchRoot); err != nil {
+			return fmt.Errorf("%w: %w", ErrBranchRetained, err)
+		}
 		file, err := openBranchLock(project, BranchName(branchRoot)+provisionLockSuffix)
 		if err != nil {
 			return err

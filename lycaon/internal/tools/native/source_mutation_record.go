@@ -191,6 +191,14 @@ type agentFileEvidence struct {
 	size    int64
 }
 
+// text returns the file's text, and false when it was not kept or is not text.
+func (e agentFileEvidence) text() (string, bool) {
+	if e.isDir || e.isLink || (e.content == nil && e.size > 0) {
+		return "", false
+	}
+	return DecodeEditableText(e.content)
+}
+
 func captureAgentFileAt(loc fseffect.Location, ctx context.Context, memory *toolcontract.ProgramMemory, retainBody bool) (agentFileEvidence, error) {
 	f, err := fseffect.OpenRead(loc)
 	if os.IsNotExist(err) || errors.Is(err, os.ErrNotExist) {

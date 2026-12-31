@@ -210,18 +210,8 @@ func deriveFallbackSources(req modelcall.CompletionRequest) []modelcall.PromptSo
 		} else {
 			msgDig = sha256.Sum256(raw)
 		}
-		id := strings.TrimSpace(m.ID)
-		if id != "" {
-			id = fmt.Sprintf("%s:%s", tier, id)
-		} else if tier == modelcall.PromptSourceTierStanding && i == 0 {
-			id = "standing:system_prompt"
-		} else if m.Ord > 0 {
-			id = fmt.Sprintf("%s:ord:%d", tier, m.Ord)
-		} else {
-			id = fmt.Sprintf("%s:%s:%d", tier, m.Role, i)
-		}
 		entries = append(entries, modelcall.PromptSourceEntry{
-			SourceID:        id,
+			SourceID:        modelcall.MessageSourceID(tier, i, m),
 			Tier:            tier,
 			RowKind:         string(m.Role),
 			OrdFrom:         m.Ord,

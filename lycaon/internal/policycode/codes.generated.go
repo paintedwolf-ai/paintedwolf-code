@@ -20,6 +20,7 @@ var (
 	AskUserArtifactUnsupported                  = Code{"ASK_USER_ARTIFACT_UNSUPPORTED", api.ToolResultUiVisibilityBenign}
 	AskUserCompareArity                         = Code{"ASK_USER_COMPARE_ARITY", api.ToolResultUiVisibilityBenign}
 	AskUserCompareOptions                       = Code{"ASK_USER_COMPARE_OPTIONS", api.ToolResultUiVisibilityBenign}
+	AskUserDuringCitationRepair                 = Code{"ASK_USER_DURING_CITATION_REPAIR", api.ToolResultUiVisibilityBenign}
 	AskUserInheritedBlueprintForbidden          = Code{"ASK_USER_INHERITED_BLUEPRINT_FORBIDDEN", api.ToolResultUiVisibilityBenign}
 	AskUserMidBatch                             = Code{"ASK_USER_MID_BATCH", api.ToolResultUiVisibilityBenign}
 	AskUserNoActiveRun                          = Code{"ASK_USER_NO_ACTIVE_RUN", api.ToolResultUiVisibilityBenign}
@@ -314,9 +315,6 @@ var (
 	MidTurnNoteImageUnobserved                  = Code{"MID_TURN_NOTE_IMAGE_UNOBSERVED", api.ToolResultUiVisibilityBenign}
 	MidTurnNoteInvalidSyntax                    = Code{"MID_TURN_NOTE_INVALID_SYNTAX", api.ToolResultUiVisibilityBenign}
 	MidTurnNoteMarkdownEmbed                    = Code{"MID_TURN_NOTE_MARKDOWN_EMBED", api.ToolResultUiVisibilityBenign}
-	MidTurnNoteRepairInvalid                    = Code{"MID_TURN_NOTE_REPAIR_INVALID", api.ToolResultUiVisibilityBenign}
-	MidTurnNoteRepairPublished                  = Code{"MID_TURN_NOTE_REPAIR_PUBLISHED", api.ToolResultUiVisibilityBenign}
-	MidTurnNoteRepairStale                      = Code{"MID_TURN_NOTE_REPAIR_STALE", api.ToolResultUiVisibilityBenign}
 	MidTurnNoteUngrounded                       = Code{"MID_TURN_NOTE_UNGROUNDED", api.ToolResultUiVisibilityBenign}
 	MidTurnNoteUrlOnlyUnground                  = Code{"MID_TURN_NOTE_URL_ONLY_UNGROUND", api.ToolResultUiVisibilityBenign}
 	MidTurnNoteWaitFallback                     = Code{"MID_TURN_NOTE_WAIT_FALLBACK", api.ToolResultUiVisibilityBenign}
@@ -690,6 +688,7 @@ var (
 	WorkerImplementNoArtifact                   = Code{"WORKER_IMPLEMENT_NO_ARTIFACT", api.ToolResultUiVisibilityBenign}
 	WorkerMessageTooLarge                       = Code{"WORKER_MESSAGE_TOO_LARGE", api.ToolResultUiVisibilityBenign}
 	WorkerNameUnknown                           = Code{"WORKER_NAME_UNKNOWN", api.ToolResultUiVisibilityBenign}
+	WorkerProgramsLeftRunning                   = Code{"WORKER_PROGRAMS_LEFT_RUNNING", api.ToolResultUiVisibilityNormal}
 	WorkerReportRequired                        = Code{"WORKER_REPORT_REQUIRED", api.ToolResultUiVisibilityBenign}
 	WorkerResultStatusMissing                   = Code{"WORKER_RESULT_STATUS_MISSING", api.ToolResultUiVisibilityNormal}
 	WorkerRoundCanceled                         = Code{"WORKER_ROUND_CANCELED", api.ToolResultUiVisibilityBenign}

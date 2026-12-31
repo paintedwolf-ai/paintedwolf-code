@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/session/instructions"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
@@ -49,16 +50,16 @@ func TestWaitEndsPersistEachWaitOnceAcrossMidDeliveryFailure(t *testing.T) {
 	}
 	messages := transcript.New(repos.Sessions, flaky, repos.Turns, repos.People, nil)
 	service := instructions.New(repos.Sessions, repos.Transcript, messages, nil,
-		func(context.Context, string) error { return nil })
+		func(context.Context, string, map[owedresults.Kind][]string) error { return nil })
 
 	queued := []struct{ id, text string }{
 		{uuid.NewString(), "wait-1 ended"},
 		{uuid.NewString(), "wait-2 ended"},
 		{uuid.NewString(), "wait-3 ended"},
 	}
-	service.SetWaitEnds(func(_ context.Context, _ string, show func(messageID, text string) error) error {
+	service.SetWaitEnds(func(_ context.Context, _ string, show func(instructions.WaitEnd) error) error {
 		for len(queued) > 0 {
-			if err := show(queued[0].id, queued[0].text); err != nil {
+			if err := show(instructions.WaitEnd{MessageID: queued[0].id, Text: queued[0].text}); err != nil {
 				return err
 			}
 			queued = queued[1:]

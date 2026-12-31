@@ -2,7 +2,7 @@
 
 Governing blueprint paths — `${overlay_dir}/blueprints/**`.
 
-- **Read paths:** `{{ read_globs|join:"`, `" }}`
-- **Write paths:** `{{ write_globs|join:"`, `" }}`
+{% include "partials/coordinator-read-scope.md" %}
+{% include "partials/coordinator-write-scope.md" %}
 
 Plan phases gate which tools are callable — follow the mode instructions for the current phase.

@@ -21,8 +21,8 @@ const unscopedRecipient = oarproducers.RecipientUnscoped
 
 // renderRecipient names a render's recipient by its reader's is_coordinator
 // fact; a render with no reader is unscoped.
-func renderRecipient(scope map[string]any) string {
-	switch v, ok := scope["is_coordinator"].(bool); {
+func renderRecipient(scope pongoplain.ScopeLookup) string {
+	switch v, ok := scope("is_coordinator").(bool); {
 	case !ok:
 		return unscopedRecipient
 	case v:
@@ -71,6 +71,7 @@ var conditionConstraints = []interactions.AtomConstraint{
 	{Atom: "profile_can_request.source_history", Recipient: interactions.RecipientCoordinator, Fixed: true, Value: independence.False, Source: fmt.Sprintf(srcCoordinatorFloors, "source_history")},
 	{Atom: "profile_can_request.terminal_open", Recipient: interactions.RecipientCoordinator, Fixed: true, Value: independence.False, Source: fmt.Sprintf(srcCoordinatorFloors, "terminal_open")},
 	{Atom: "visual_show_terminal_needs_request", Recipient: interactions.RecipientCoordinator, Fixed: true, Value: independence.False, Source: fmt.Sprintf(srcCoordinatorFloors, "terminal_open")},
+	{Atom: "worker_leg", Recipient: interactions.RecipientCoordinator, Fixed: true, Value: independence.False, Source: srcCoordinatorNoParent},
 	{Atom: "worker_check_ins", Recipient: interactions.RecipientCoordinator, Fixed: true, Value: independence.False,
 		Source: "internal/prompts/reader_facts.go fills worker_check_ins only in fillWorkerReaderFacts; a coordinator reaches no coordinator"},
 	// Every runner tool's schema accepts capability_request.

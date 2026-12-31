@@ -30,8 +30,12 @@ func ExternalConsumerClosure(stage ExecutorClosure, producerID, consumerID strin
 // NativeConsumerClosure requires the immediate host witness for this exact
 // byte endpoint. Wrappers, joins and diagnostic sentinels carry no authority.
 func NativeConsumerClosure(pipe *BytePipe, cause error, producerID, consumerID string) ConsumerClosure {
+	return ConsumerClosure{producer: producerID, consumer: consumerID, recognized: pipe.rejected(cause)}
+}
+
+func (pipe *BytePipe) rejected(cause error) bool {
 	witness, direct := cause.(consumerClosureWitness)
-	return ConsumerClosure{producer: producerID, consumer: consumerID, recognized: direct && pipe != nil && pipe.identity != nil && witness.consumerClosedEndpoint() == pipe.identity && pipe.Completion().Termination == StreamConsumerClosed}
+	return direct && pipe != nil && pipe.identity != nil && witness.consumerClosedEndpoint() == pipe.identity && pipe.Completion().Termination == StreamConsumerClosed
 }
 
 // PipelineStageOutcome is original producer settlement plus input/pipe facts.

@@ -65,7 +65,7 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 	if declared == nil {
 		subject, err = genericApprovalSubject(displayAction, title)
 	} else {
-		if hasSpecializedExecutionSubject(action, req) {
+		if hasSpecializedExecutionSubject(action, req) || opensSandbox(action) {
 			return nil, fmt.Errorf("declared destinations cannot be combined with another approval subject")
 		}
 		subject, err = declared.approvalSubject(title, action)
@@ -93,6 +93,7 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 	}
 
 	options := coverFurtherStages(approvalOptionsFromOffers(req.GrantOffers, true), displayAction.Presentation.FurtherStages)
+	asksExecution := asksExecutionBoundary(action, req)
 	switch {
 	case action.Execution.PackageExecution != nil:
 		if subject, err = packageExecutionSubject(displayAction, title); err != nil {
@@ -120,7 +121,7 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 		default:
 			return nil, fmt.Errorf("%w: %T", errUndeclaredApprovalPayload, payload)
 		}
-	case action.Execution.Contained.HostExecution:
+	case asksExecution && action.Execution.Contained.HostExecution:
 		subject = ApprovalSubject{
 			Kind:    ApprovalSubjectHostExecution,
 			Title:   firstNonEmpty(title, HostExecutionTitle),
@@ -129,7 +130,7 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 		presentation.Impact = HostExecutionWhat
 		presentation.IfWrong = HostExecutionIfWrong
 		presentation.AllowLine = ExecutionAllowLine
-	case action.Execution.Contained.ProcessControl:
+	case asksExecution && action.Execution.Contained.ProcessControl:
 		subject = ApprovalSubject{
 			Kind:    ApprovalSubjectProcessControl,
 			Title:   firstNonEmpty(title, ProcessControlTitle),
@@ -138,7 +139,7 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 		presentation.Impact = ProcessControlWhat
 		presentation.IfWrong = ProcessControlIfWrong
 		presentation.AllowLine = ExecutionAllowLine
-	case action.Execution.Contained.CredentialStore:
+	case asksExecution && action.Execution.Contained.CredentialStore:
 		subject = ApprovalSubject{
 			Kind:    ApprovalSubjectCredentialStore,
 			Title:   firstNonEmpty(title, CredentialStoreTitle),
@@ -203,9 +204,18 @@ func presentSecretScreen(presentation *ApprovalPresentation, screen *SecretScree
 
 func hasSpecializedExecutionSubject(action ProposedAction, req CheckpointRequest) bool {
 	return PayloadAs[*SecretScreen](req.Payload) != nil || PayloadAs[*SocketCapability](req.Payload) != nil || PayloadAs[*DirectIPCapability](req.Payload) != nil ||
-		action.Execution.PackageExecution != nil ||
-		action.Execution.Contained.HostExecution || action.Execution.Contained.ProcessControl ||
-		action.Execution.Contained.CredentialStore
+		action.Execution.PackageExecution != nil || asksExecutionBoundary(action, req)
+}
+
+func opensSandbox(action ProposedAction) bool {
+	contained := action.Execution.Contained
+	return contained.HostExecution || contained.ProcessControl || contained.CredentialStore
+}
+
+// asksExecutionBoundary reports whether the card asks to open the sandbox. A
+// call that was already allowed to can still ask about a file it changes.
+func asksExecutionBoundary(action ProposedAction, req CheckpointRequest) bool {
+	return req.Decision.IsExecutionBoundary() && opensSandbox(action)
 }
 
 // filesystemPathSubjects returns the path subjects of a checkpoint that asks

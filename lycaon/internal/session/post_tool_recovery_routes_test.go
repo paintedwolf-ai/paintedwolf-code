@@ -142,7 +142,7 @@ func TestSandboxRecoveryPreservesRunningJobDependency(t *testing.T) {
 			if !facts.HasCode(policycode.SandboxTryReadPath) || !strings.Contains(out, "Do not start replacement work while this job is running") {
 				t.Fatalf("missing read refusal: %s", out)
 			}
-			assertJobControls(t, facts, tools.ToolOffered(ctx, "command_output"), stops)
+			assertJobControls(t, "command-1", facts, tools.ToolOffered(ctx, "command_output"), stops)
 		})
 	}
 }

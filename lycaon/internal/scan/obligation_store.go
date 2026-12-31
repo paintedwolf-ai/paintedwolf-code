@@ -118,10 +118,7 @@ func (s *RunStore) CancelPendingScans(ctx context.Context, reason string) ([]api
 		}
 		canceled = make([]api.CodeScan, 0, len(ids))
 		for _, id := range ids {
-			if err := qtx.SetScanRunFailure(ctx, db.SetScanRunFailureParams{
-				CoverageStatus: string(api.ScanCoverageUnavailable),
-				FailureCode:    "SCAN_CANCELED", ScanID: id,
-			}); err != nil {
+			if err := recordNoResult(ctx, qtx, id, api.CodeScanStatusCanceled, "SCAN_CANCELED", reason); err != nil {
 				return err
 			}
 			row, getErr := qtx.GetCodeScan(ctx, id)
@@ -129,7 +126,7 @@ func (s *RunStore) CancelPendingScans(ctx context.Context, reason string) ([]api
 				return getErr
 			}
 			canceled = append(canceled, *codeScanFromRow(row))
-			if err := s.tx.emitScanTx(ctx, tx, id); err != nil {
+			if err := s.tx.settleScanTx(ctx, tx, id); err != nil {
 				return err
 			}
 		}

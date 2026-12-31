@@ -201,8 +201,8 @@ func (c *programChecks) objectiveRuns() (exact, related []commandprogram.CheckRu
 }
 
 // objectiveOutcome is what the checks that answer the objective found.
-func (c *programChecks) objectiveOutcome(outcome ProgramOutcome) objective.TerminalOutcome {
-	out := toObjectiveOutcome(outcome)
+func (c *programChecks) objectiveOutcome(outcome ProgramOutcome, hasAdmittedActivity bool) objective.TerminalOutcome {
+	out := toObjectiveOutcome(outcome, hasAdmittedActivity)
 	exact, related := c.objectiveRuns()
 	ran := slices.Concat(exact, related)
 	out.Check = objective.CheckRuns{Verdict: commandprogram.FoldVerdicts(ran), Related: c.related()}

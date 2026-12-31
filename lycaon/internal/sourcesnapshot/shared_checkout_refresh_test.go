@@ -150,7 +150,7 @@ func TestMilestoneConcurrentRescope(t *testing.T) {
 	}
 }
 
-func TestDuplicateDemandDuringRepairIncompleteWatcherAndVerifyContent(t *testing.T) {
+func TestDuplicateDemandDuringRepairIncompleteWatcherAndReread(t *testing.T) {
 	repochangetest.Acquire(t)
 	store := openSnapshotStore(t)
 	var eventsMu sync.Mutex
@@ -186,7 +186,7 @@ func TestDuplicateDemandDuringRepairIncompleteWatcherAndVerifyContent(t *testing
 	}
 
 	// Under complete coverage, VerifyMetadata reuses covered manifest (0 surveys, 0 content reads),
-	// while explicit VerifyContent forces content rereading.
+	// while VerifyReread reads the content again even where the file system proves it.
 	watched := t.TempDir()
 	coverControlledRoots(t, watched)
 	writeSource(t, watched, "verified.go", "package verified\n")
@@ -201,14 +201,14 @@ func TestDuplicateDemandDuringRepairIncompleteWatcherAndVerifyContent(t *testing
 		t.Fatalf("watched repeat did physical work: %+v -> %+v", mBeforeMeta, mAfterMeta)
 	}
 
-	snapContent, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: watched}}, Verify: VerifyContent})
-	testutil.FailErr(t, "watched explicit VerifyContent", err)
+	snapContent, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: watched}}, Verify: VerifyReread})
+	testutil.FailErr(t, "watched reread", err)
 	mAfterContent := store.Metrics()
 	if snapContent.ID != snapMeta.ID {
-		t.Fatalf("VerifyContent changed unchanged snapshot ID: %s vs %s", snapContent.ID, snapMeta.ID)
+		t.Fatalf("VerifyReread changed unchanged snapshot ID: %s vs %s", snapContent.ID, snapMeta.ID)
 	}
 	if mAfterContent.Surveys <= mAfterMeta.Surveys || mAfterContent.ContentReads <= mAfterMeta.ContentReads {
-		t.Fatalf("VerifyContent skipped survey or content reread: %+v -> %+v", mAfterMeta, mAfterContent)
+		t.Fatalf("VerifyReread skipped survey or content reread: %+v -> %+v", mAfterMeta, mAfterContent)
 	}
 
 	eventsMu.Lock()

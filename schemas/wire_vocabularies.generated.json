@@ -228,6 +228,7 @@
         "project_approvals_need_repair",
         "root_not_found",
         "root_busy",
+        "local_data_in_use",
         "duplicate_root",
         "duplicate_root_label",
         "project_removal_assessment_changed",
@@ -3518,6 +3519,7 @@
       "groups": {
         "resumable": [
           "user",
+          "loop_wake",
           "worker"
         ]
       }
@@ -3744,12 +3746,6 @@
           "job"
         ]
       }
-    },
-    "WatchPresentationState": {
-      "values": [
-        "queued",
-        "admitted"
-      ]
     },
     "WatchReservationState": {
       "values": [

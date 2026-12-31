@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/requestframe"
 )
 
 const defaultCoordinatorPromptTemplate = "agents/coordinator-core.md"
@@ -260,6 +261,16 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 		return transcript.ProjectFor(contentAudience(sess, e.cache.LoadTurn(sess.ID).SurfaceID), llm.AppendHostSecretRedactionNotice(messages)), nil
 	}
 
+	// A notice for this one request is not history, so no cached prefix covers it.
+	var notices []api.Message
+	messages = slices.DeleteFunc(slices.Clone(messages), func(msg api.Message) bool {
+		notice := msg.RequestAssembly.Role == requestframe.RequestNotice
+		if notice {
+			notices = append(notices, msg)
+		}
+		return notice
+	})
+
 	turn := e.cache.LoadTurn(sess.ID)
 	if err := contextAssembler.prepareWatchDelivery(ctx, sess, turn); err != nil {
 		return nil, err
@@ -313,7 +324,7 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 		return nil, err
 	}
 
-	out := []api.Message{{Role: api.MessageRoleSystem, Content: rendered, ContextPinned: true}}
+	out := []api.Message{systemPrefixMessage(rendered, turn)}
 
 	// The standing prefix ends after the pre-history injects; its read point
 	// survives a rewritten history.
@@ -367,6 +378,7 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 	}
 
 	// Dynamic host state follows cached history.
+	out = append(out, notices...)
 	out = append(out, tailInjects...)
 	out = append(out, liveSignals...)
 

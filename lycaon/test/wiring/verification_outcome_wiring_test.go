@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -247,7 +248,7 @@ func TestVerificationMixedOutcomesSurviveProgressRenderAndReload(t *testing.T) {
 				},
 			},
 			{
-				// Uncited mid-turn note alongside the 2-file variant triggers note repair.
+				// The host attaches the failed gate's receipt to this uncited note.
 				text: func(modelcall.CompletionRequest) string { return "Full gate failed; running two-file variant." },
 				calls: func(modelcall.CompletionRequest) []wire.ToolCall {
 					return []wire.ToolCall{{
@@ -257,22 +258,6 @@ func TestVerificationMixedOutcomesSurviveProgressRenderAndReload(t *testing.T) {
 							"command": "TMPDIR=./tmp sh two_file_variant.sh | verify p2",
 						},
 					}}
-				},
-			},
-			{
-				// Citation-only repair using pre-dispatch handle named in MID_TURN_NOTE_UNGROUNDED.
-				text: func(req modelcall.CompletionRequest) string {
-					tok := extractRepairToken(req)
-					var preHandle string
-					for i := len(req.Messages) - 1; i >= 0; i-- {
-						if strings.Contains(req.Messages[i].Content, "MID_TURN_NOTE_UNGROUNDED") {
-							if m := observedHandlesRE.FindStringSubmatch(req.Messages[i].Content); len(m) == 2 {
-								preHandle = strings.TrimRight(m[1], ",.")
-							}
-							break
-						}
-					}
-					return "[repair-note: " + tok + "]\nFull gate failed [" + preHandle + "]; running two-file variant."
 				},
 			},
 			{
@@ -329,7 +314,7 @@ func TestVerificationMixedOutcomesSurviveProgressRenderAndReload(t *testing.T) {
 		msgs, err := h.Store.Transcript.GetMessages(t.Context(), sess.ID)
 		testutil.FailErr(t, "get messages", err)
 		if notes := countAgentNotes(msgs); notes != 1 {
-			t.Fatalf("combined mid-turn repair expected 1 published note, got %d", notes)
+			t.Fatalf("expected 1 published note, got %d", notes)
 		}
 		closeout := lastAssistantCloseout(msgs)
 		if closeout == nil || closeout.CompletionReport == nil || closeout.CompletionReport.VerificationSummary == nil {
@@ -1265,13 +1250,21 @@ func TestVerificationOwnerWakeAndExternalLauncherFailure(t *testing.T) {
 		var leaseCount int
 		_ = h.DB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM wait_leases WHERE session_id = ? AND status = 'armed'`, sess.ID).Scan(&leaseCount)
 		refusalWaitParked = leaseCount == 1 && h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Waits.IsSleeping(sess.ID)
+		h.Sessions.Manager.Processes.Background.AttachProgramStage(t.Context(), sess.ID, ownedHandle, bgprocess.ProgramStage{
+			Boundary: confine.Boundary{Applied: true},
+			Lease: staticStageRefusalLease{refusals: confine.SandboxRefusals{
+				Witness: confine.WitnessKernel,
+				Refusals: []confine.SandboxRefusal{{
+					Operation: "network-bind", Target: "/tmp/owner-wake.sock", Count: 1, Recovery: confine.RecoverHostExecution,
+				}},
+			}},
+		})
 		h.Sessions.Manager.Processes.HandleCommandRefusal(t.Context(), bgprocess.RefusalNotice{
 			SessionID:  sess.ID,
 			Handle:     ownedHandle,
 			OriginTool: "command",
 			Mode:       bgprocess.JobModeBackground,
 			StartedAt:  time.Now().UTC(),
-			Unshown:    1,
 		})
 	})
 
@@ -1356,3 +1349,13 @@ func TestVerificationOwnerWakeAndExternalLauncherFailure(t *testing.T) {
 	t.Logf("structured observations verified: handle=%q offeredWaitCond=%v refusalWaitParked=%v refusalWake=%v running->exited(9)=%v launcherStatus0=%v terminalRenderFail=%v",
 		ownedHandle, offeredWaitCond, refusalWaitParked, sawRefusalWake && sawRefusalHandle && sawWaitRefusalResult, sawRunningBeforeExit && sawExitedCode9, sawLauncherStatusZero, sawTerminalRenderFail)
 }
+
+type staticStageRefusalLease struct {
+	refusals confine.SandboxRefusals
+}
+
+func (l staticStageRefusalLease) Refusals() confine.SandboxRefusals { return l.refusals }
+func (staticStageRefusalLease) OnRefusal(func())                    {}
+func (staticStageRefusalLease) LineageID() string                   { return "" }
+func (staticStageRefusalLease) ObservedHosts() []confine.EgressHost { return nil }
+func (staticStageRefusalLease) HostsOmitted() int                   { return 0 }

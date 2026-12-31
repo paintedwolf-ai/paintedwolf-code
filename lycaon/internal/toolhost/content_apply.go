@@ -301,7 +301,7 @@ func (r *preparedContentReview) ApproveText(ctx context.Context, before *string,
 	}
 	if reviewedPath != "" {
 		if final, ok := tctx.ContentDecision(reviewedPath, stringOrEmpty(maskedBefore), maskedAfter); ok {
-			return tctx.Effects.Secrets.Substitute(final)
+			return tctx.Effects.Secrets.RestoreReviewed(final, stringOrEmpty(before), after)
 		}
 	}
 	final, err := r.requestApproval(ctx, fmt.Sprintf("Review edit: %s", path), maskedBefore, maskedAfter, false, tctx)
@@ -311,7 +311,7 @@ func (r *preparedContentReview) ApproveText(ctx context.Context, before *string,
 	if reviewedPath != "" {
 		tctx.RecordContentApproval(reviewedPath, stringOrEmpty(maskedBefore), maskedAfter, final.FinalAfter)
 	}
-	return tctx.Effects.Secrets.Substitute(final.FinalAfter)
+	return tctx.Effects.Secrets.RestoreReviewed(final.FinalAfter, stringOrEmpty(before), after)
 }
 
 func (r *preparedContentReview) ApproveRemoval(ctx context.Context, before *string, tctx tools.ToolContext) error {

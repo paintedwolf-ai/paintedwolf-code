@@ -109,7 +109,11 @@ func (b *serveBuilder) wireScan() error {
 		},
 	}
 	b.sessions.Manager.ToolContext.AddRootRecordReaderBinder(func(ctx context.Context, tctx tools.ToolContext, rootID, epoch string, readers *recordrelations.Readers) {
-		if scope, ok := roots.scope(ctx, tctx, rootID, epoch); ok {
+		scope, ok, err := roots.scope(ctx, tctx, rootID, epoch)
+		switch {
+		case err != nil:
+			scanProvider.BindUnreadRoot(readers, err)
+		case ok:
 			scanProvider.BindRoot(readers, scope, tctx.Identity.SessionID)
 		}
 	})

@@ -5,7 +5,7 @@ id: APPROVAL_RULE_DENIED
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.command, paintedwolf.rejection_code, paintedwolf.rule_category, paintedwolf.rule_pack_id, paintedwolf.rule_pattern, paintedwolf.rule_scope, paintedwolf.rule_unit_id]
+requires_facts: [paintedwolf.command, paintedwolf.rejection_code, paintedwolf.rule_category, paintedwolf.rule_pack_id, paintedwolf.rule_pattern, paintedwolf.rule_scope, paintedwolf.rule_unit_id, paintedwolf.worker_leg]
 when: paintedwolf.rejection_code == "APPROVAL_RULE_DENIED"
 effect: block
 x-paintedwolf-category: blocked
@@ -17,7 +17,7 @@ cause: >-
 why: >-
   A deny is enforcement, not a question. There is no card and no grant that clears it — the person who installed the rule decided this action does not run here.
 fix: >-
-  Do not retry this call, and do not reach for a different tool to do the same thing. Report that the action is denied by policy and name the rule. If the work genuinely needs it, ask the user to change the rule.
+  Do not retry this call, and do not reach for a different tool to do the same thing. Report that the action is denied by policy and name the rule. If the work genuinely needs it, ask the user{% if paintedwolf.worker_leg %} through your coordinator{% endif %} to change the rule.
 instead: >-
   Branch on Code APPROVAL_RULE_DENIED. Say what was denied and which rule denied it, then continue with the part of the task that does not need this action.
 x-paintedwolf-scenarios:
@@ -31,3 +31,14 @@ x-paintedwolf-scenarios:
       rule_scope: device
       rule_category: command
       rule_pattern: npm publish*
+  - id: worker_leg
+    vars:
+      tool: command
+      profile: implement
+      command: npm publish
+      rule_unit_id: approvals/rules/deny-npm-publish
+      rule_pack_id: foxden/watchdog
+      rule_scope: device
+      rule_category: command
+      rule_pattern: npm publish*
+      worker_leg: true

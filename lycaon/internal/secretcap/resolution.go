@@ -39,8 +39,11 @@ func quotesTerminalInput(tool string) bool {
 
 // Resolution owns one invocation's immutable version snapshot and private provenance.
 type Resolution struct {
-	Arguments       map[string]any `json:"-"`
-	values          map[string]resolvedValue
+	Arguments map[string]any `json:"-"`
+	values    map[string]resolvedValue
+	// spellings are texts that stand for a value in the file being changed,
+	// as the host found them by their place.
+	spellings       map[string][]string
 	bindings        []binding
 	sources         map[string]string
 	service         *Service
@@ -174,14 +177,9 @@ func (r *Resolution) ReferenceValues(text string) string {
 	}
 	type replacement struct{ from, to string }
 	var pairs []replacement
-	for id, v := range r.values {
-		if v.value == "" {
-			continue
-		}
-		token := secretmatch.ReferenceToken(id)
-		pairs = append(pairs, replacement{v.value, token})
-		for _, encoded := range secretmatch.EncodedForms(v.value) {
-			pairs = append(pairs, replacement{encoded, token})
+	for id := range r.values {
+		for _, spelling := range r.spelled(id) {
+			pairs = append(pairs, replacement{spelling, secretmatch.ReferenceToken(id)})
 		}
 	}
 	sort.Slice(pairs, func(i, j int) bool { return len(pairs[i].from) > len(pairs[j].from) })

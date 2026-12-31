@@ -35,7 +35,7 @@ const (
 	ContentSourceAgentPolicyDiagnostic      = "agent_policy_diagnostic"
 	// ContentSourceKickInstruction marks the one-decision instruction part of a host kick.
 	ContentSourceKickInstruction = "kick_instruction"
-	// ContentSourceWorkerResultData marks attributed worker result data retained across turns.
+	// ContentSourceWorkerResultData marks attributed result data of finished work retained across turns.
 	ContentSourceWorkerResultData = "worker_result_data"
 	// ContentSourceHistoricalWaitEvent marks a resolved wait replayed as historical data.
 	ContentSourceHistoricalWaitEvent = "historical_wait_event"
