@@ -15,7 +15,7 @@ import { readSourceText } from "../../test/stylesheet-source.ts";
 
 const { fileTabDragListeners } = filesViewTestFakes();
 
-/** Holds animation frames until the test runs them. Fake timers would also take the interval jsdom runs its own frames on, for the rest of the file. */
+/** Runs frames by hand: fake timers can stop jsdom's own frames for good. */
 function holdFrames() {
   const held = new Map<number, FrameRequestCallback>();
   let handle = 0;
