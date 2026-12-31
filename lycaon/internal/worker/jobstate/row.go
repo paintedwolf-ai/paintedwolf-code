@@ -161,7 +161,7 @@ func (reader Reader) fromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 	// An unknown phase cannot cross the wire or be omitted as if no overlay existed.
 	if errors.Is(assignmentErr, errInvalidMerge) {
 		damage = append(damage, fmt.Errorf("%w: %w", ErrUnreadableAssignment, assignmentErr))
-		task.MergeStatus = ""
+		task.MergeStatus, task.MergeStatusUnreadable = "", true
 	}
 	var failure api.WorkerFailure
 	if err := db.UnmarshalJSON(r.FailureJson, &failure); err == nil && r.FailureJson.Valid && r.FailureJson.String != "" && r.FailureJson.String != "null" {
