@@ -3,6 +3,7 @@ package gotreesitter
 import (
 	"crypto/sha256"
 	"testing"
+	"unsafe"
 )
 
 type recordingExternalScanner struct {
@@ -538,7 +539,7 @@ func TestExternalScannerOrderAdapterTranslatesFailedProposalSymbol(t *testing.T)
 }
 
 func TestReleaseForestReducerClearsRetainedSlices(t *testing.T) {
-	dummyEntry := stackEntry{node: &Node{}}
+	dummyEntry := stackEntry{node: unsafe.Pointer(&Node{})}
 	dummyPopTo := &gssForestNode{}
 	fr := &forestReducer{
 		path:         make([]stackEntry, 2, 4),
