@@ -57,3 +57,36 @@ func TestExchangeReportsSyncFailureWithoutLosingEitherFile(t *testing.T) {
 		})
 	}
 }
+
+func TestRelocateReportsTheMoveWhenItsSyncFails(t *testing.T) {
+	for _, tc := range []struct {
+		name, to string
+		syncs    int
+	}{{"same folder", "moved", 1}, {"other folder", "sub/moved", 2}} {
+		for failAt := 1; failAt <= tc.syncs; failAt++ {
+			t.Run(tc.name+" sync "+string(rune('0'+failAt)), func(t *testing.T) {
+				root := t.TempDir()
+				testutil.FailErr(t, "create folder", os.Mkdir(filepath.Join(root, "sub"), 0o700))
+				testutil.FailErr(t, "seed entry", os.WriteFile(filepath.Join(root, "entry"), []byte("body"), 0o600))
+				identity, err := fspath.EntryIdentity(filepath.Join(root, "entry"))
+				testutil.FailErr(t, "identify entry", err)
+				calls := 0
+				err = relocateEntryWithSync(Location{Root: root, Rel: "entry"}, Location{Root: root, Rel: tc.to}, false, identity, func(fd int) error {
+					if calls++; calls == failAt {
+						return syscall.EIO
+					}
+					return fsyncFD(fd)
+				})
+				var published *PublicationError
+				if !errors.Is(err, syscall.EIO) || !errors.As(err, &published) || !published.Publication.Committed() || calls != tc.syncs {
+					t.Fatalf("sync failure after the move = %v (%d syncs), want a committed publication error", err, calls)
+				}
+				moved, err := fspath.EntryIdentity(filepath.Join(root, tc.to))
+				testutil.FailErr(t, "find moved entry", err)
+				if _, err := os.Lstat(filepath.Join(root, "entry")); moved != identity || !os.IsNotExist(err) {
+					t.Fatalf("entry identity %q, source %v; want the moved %q alone", moved, err, identity)
+				}
+			})
+		}
+	}
+}
