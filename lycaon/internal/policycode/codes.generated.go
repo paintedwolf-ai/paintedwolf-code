@@ -335,6 +335,7 @@ var (
 	OverlayBaseNotPending                       = Code{"OVERLAY_BASE_NOT_PENDING", api.ToolResultUiVisibilityBenign}
 	OverlayDispositionRequiredBeforeCloseout    = Code{"OVERLAY_DISPOSITION_REQUIRED_BEFORE_CLOSEOUT", api.ToolResultUiVisibilityBenign}
 	OverlayParentRejected                       = Code{"OVERLAY_PARENT_REJECTED", api.ToolResultUiVisibilityBenign}
+	OverlayPromoteBaseUnavailable               = Code{"OVERLAY_PROMOTE_BASE_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteBlocked                       = Code{"OVERLAY_PROMOTE_BLOCKED", api.ToolResultUiVisibilityNormal}
 	OverlayPromoteCheckpointUnavailable         = Code{"OVERLAY_PROMOTE_CHECKPOINT_UNAVAILABLE", api.ToolResultUiVisibilityNormal}
 	OverlayPromoteConflict                      = Code{"OVERLAY_PROMOTE_CONFLICT", api.ToolResultUiVisibilityBenign}
@@ -351,6 +352,8 @@ var (
 	OverlayPromoteSessionMismatch               = Code{"OVERLAY_PROMOTE_SESSION_MISMATCH", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteSpill                         = Code{"OVERLAY_PROMOTE_SPILL", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteSyntaxUnhealthy               = Code{"OVERLAY_PROMOTE_SYNTAX_UNHEALTHY", api.ToolResultUiVisibilityBenign}
+	OverlayPromoteTargetMismatch                = Code{"OVERLAY_PROMOTE_TARGET_MISMATCH", api.ToolResultUiVisibilityBenign}
+	OverlayPromoteTargetUnavailable             = Code{"OVERLAY_PROMOTE_TARGET_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	OverlayRebaseConflict                       = Code{"OVERLAY_REBASE_CONFLICT", api.ToolResultUiVisibilityBenign}
 	OverlayRejectWorkerWorking                  = Code{"OVERLAY_REJECT_WORKER_WORKING", api.ToolResultUiVisibilityBenign}
 	OverlayResultUnreadable                     = Code{"OVERLAY_RESULT_UNREADABLE", api.ToolResultUiVisibilityBenign}
@@ -673,6 +676,7 @@ var (
 	WorkerEvidenceHandleUnknown                 = Code{"WORKER_EVIDENCE_HANDLE_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	WorkerExcerptHandleMismatch                 = Code{"WORKER_EXCERPT_HANDLE_MISMATCH", api.ToolResultUiVisibilityBenign}
 	WorkerImplementNoArtifact                   = Code{"WORKER_IMPLEMENT_NO_ARTIFACT", api.ToolResultUiVisibilityBenign}
+	WorkerLaneWorkspaceMismatch                 = Code{"WORKER_LANE_WORKSPACE_MISMATCH", api.ToolResultUiVisibilityBenign}
 	WorkerMessageTooLarge                       = Code{"WORKER_MESSAGE_TOO_LARGE", api.ToolResultUiVisibilityBenign}
 	WorkerNameUnknown                           = Code{"WORKER_NAME_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	WorkerReportRequired                        = Code{"WORKER_REPORT_REQUIRED", api.ToolResultUiVisibilityBenign}

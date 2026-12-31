@@ -546,7 +546,7 @@ func (q *Queries) GetLatestSettledWorkerResultRound(ctx context.Context, workerI
 }
 
 const getLatestWorkerWorkspacePreparation = `-- name: GetLatestWorkerWorkspacePreparation :one
-SELECT worker_id, generation, source_result_id, preparation_ref,
+SELECT worker_id, generation, source_result_id, base_result_id, preparation_ref,
        binding_generation, operation_id, created_at, start_left_out
 FROM worker_workspace_preparations WHERE worker_id = ? ORDER BY generation DESC LIMIT 1
 `
@@ -558,6 +558,7 @@ func (q *Queries) GetLatestWorkerWorkspacePreparation(ctx context.Context, worke
 		&i.WorkerID,
 		&i.Generation,
 		&i.SourceResultID,
+		&i.BaseResultID,
 		&i.PreparationRef,
 		&i.BindingGeneration,
 		&i.OperationID,
@@ -1470,15 +1471,16 @@ func (q *Queries) InsertWorkerStop(ctx context.Context, arg InsertWorkerStopPara
 
 const insertWorkerWorkspacePreparation = `-- name: InsertWorkerWorkspacePreparation :exec
 INSERT INTO worker_workspace_preparations (
-    worker_id, generation, source_result_id, preparation_ref,
+    worker_id, generation, source_result_id, base_result_id, preparation_ref,
     binding_generation, operation_id, created_at, start_left_out
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertWorkerWorkspacePreparationParams struct {
 	WorkerID          string         `json:"worker_id"`
 	Generation        int64          `json:"generation"`
 	SourceResultID    sql.NullString `json:"source_result_id"`
+	BaseResultID      string         `json:"base_result_id"`
 	PreparationRef    string         `json:"preparation_ref"`
 	BindingGeneration int64          `json:"binding_generation"`
 	OperationID       string         `json:"operation_id"`
@@ -1491,6 +1493,7 @@ func (q *Queries) InsertWorkerWorkspacePreparation(ctx context.Context, arg Inse
 		arg.WorkerID,
 		arg.Generation,
 		arg.SourceResultID,
+		arg.BaseResultID,
 		arg.PreparationRef,
 		arg.BindingGeneration,
 		arg.OperationID,
@@ -1545,6 +1548,39 @@ func (q *Queries) IsSettlementAdmittedRoundJob(ctx context.Context, jobID string
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const listOpenWorkerLaneRefs = `-- name: ListOpenWorkerLaneRefs :many
+SELECT p.preparation_ref
+FROM worker_workspace_preparations p
+JOIN workers w ON w.id = p.worker_id
+WHERE w.closed_at IS NULL
+  AND p.preparation_ref != ''
+  AND p.generation = (SELECT MAX(q.generation) FROM worker_workspace_preparations q WHERE q.worker_id = p.worker_id)
+`
+
+// The current lane of every open worker.
+func (q *Queries) ListOpenWorkerLaneRefs(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listOpenWorkerLaneRefs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var preparation_ref string
+		if err := rows.Scan(&preparation_ref); err != nil {
+			return nil, err
+		}
+		items = append(items, preparation_ref)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listOutstandingWorkerMessages = `-- name: ListOutstandingWorkerMessages :many
