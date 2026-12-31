@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/claim"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -51,16 +52,26 @@ func (s M14State) PromotionUnsettled(ctx context.Context, jobID string) (bool, e
 	}
 }
 
-// Readiness reports a lane that needs recovery.
-func (s M14State) Readiness(_ context.Context, root string) (bool, error) {
+// RecoveryCause classifies whether a lane needs recovery and whether its
+// branch metadata record is unavailable on disk.
+func (s M14State) RecoveryCause(_ context.Context, root string) (workerstate.RecoveryCause, error) {
 	snap, ok := s.BranchState(root)
 	if !ok {
 		if _, err := os.Lstat(root); err == nil || !errors.Is(err, os.ErrNotExist) {
-			return true, nil
+			return workerstate.RecordUnavailable, nil
 		}
-		return false, nil
+		return workerstate.NoRecovery, nil
 	}
-	return snap.Readiness == claim.StateRecoveryRequired || snap.Readiness == claim.StateFailedPreparation, nil
+	if snap.Readiness == claim.StateRecoveryRequired || snap.Readiness == claim.StateFailedPreparation {
+		return workerstate.RecoveryNeeded, nil
+	}
+	return workerstate.NoRecovery, nil
+}
+
+// Readiness reports a lane that needs recovery.
+func (s M14State) Readiness(ctx context.Context, root string) (bool, error) {
+	cause, err := s.RecoveryCause(ctx, root)
+	return cause != workerstate.NoRecovery, err
 }
 
 // Origin reads where a lane branch started from its own record.

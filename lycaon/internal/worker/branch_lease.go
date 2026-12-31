@@ -478,6 +478,24 @@ func (s *MergeService) teardownBranch(ctx context.Context, jobID string) error {
 	return err
 }
 
+// publishHeldOverlayCapture publishes a legacy sealed overlay into the checkpoint
+// store while the caller already holds the branch address lock.
+func (s *MergeService) publishHeldOverlayCapture(ctx context.Context, chat ChatResults, task *api.WorkerTask) error {
+	if task == nil || task.WorkspaceOverlayPath == "" || task.WorkspaceRoot == "" {
+		return nil
+	}
+	roots, err := workspace.LoadBranchRoots(task.WorkspaceRoot)
+	if err != nil {
+		return err
+	}
+	result, ok := chat.Result(task.ID)
+	if !ok {
+		return fmt.Errorf("worker result %s missing from lineage", task.ID)
+	}
+	_, err = publishCapture(ctx, task, roots, result, s.Workspace)
+	return err
+}
+
 // A published result needs its address held, never a copy in the worker tree.
 func (s *MergeService) holdBranch(ctx context.Context, chat ChatResults, task *api.WorkerTask) (*BranchLease, error) {
 	if s.Branches == nil {
@@ -488,20 +506,9 @@ func (s *MergeService) holdBranch(ctx context.Context, chat ChatResults, task *a
 		if err != nil {
 			return nil, err
 		}
-		if task.WorkspaceOverlayPath != "" {
-			roots, err := workspace.LoadBranchRoots(task.WorkspaceRoot)
-			if err == nil {
-				result, ok := chat.Result(task.ID)
-				if !ok {
-					release()
-					return nil, fmt.Errorf("worker result %s missing from lineage", task.ID)
-				}
-				_, err = publishCapture(ctx, task, roots, result, s.Workspace)
-			}
-			if err != nil {
-				release()
-				return nil, err
-			}
+		if err := s.publishHeldOverlayCapture(ctx, chat, task); err != nil {
+			release()
+			return nil, err
 		}
 		_, _, published, err := session.OpenTaskCheckpointStore(ctx, task, "")
 		if err != nil {

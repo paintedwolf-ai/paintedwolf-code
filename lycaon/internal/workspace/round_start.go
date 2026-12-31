@@ -140,7 +140,7 @@ func RoundStart(ctx context.Context, stateRoot, root string) (string, error) {
 	if len(changes.Entries) == 0 && !changes.RefsChanged {
 		return id, nil
 	}
-	id, err = PublishBranchCheckpoint(ctx, stateRoot, root)
+	id, err = PublishBranchCheckpoint(ctx, stateRoot, root, func(string) bool { return true })
 	if err == nil && id == "" {
 		err = fmt.Errorf("no publication for inherited changes in %s", root)
 	}
