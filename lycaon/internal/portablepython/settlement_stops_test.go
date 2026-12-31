@@ -895,10 +895,14 @@ func TestDamagedSettlementRecordOnlyBlocksItsOwnChat(t *testing.T) {
 	)
 	testutil.FailErr(t, "insert damaged settlement", err)
 
-	// Produce a healthy decided record in stopsSession and stop before finishing.
-	first := chat.start(t, &interruption{at: 2, stopped: true})
+	// Produce a healthy decided record in stopsSession and stop after Decide
+	// (step 1: hold, step 2: seal, step 3: save the record, step 4: place a database).
+	first := chat.start(t, &interruption{at: 4, stopped: true})
 	_, _ = first.runChange(t)
 	first.stop(t)
+	if n := chat.count(t, "SELECT count(*) FROM python_settlements WHERE session_id = ? AND outcome = 'decided'", stopsSession); n != 1 {
+		t.Fatalf("expected 1 healthy decided settlement before restart, got %d", n)
+	}
 
 	// Starting up resumes healthy records without failing app start.
 	again := chat.start(t, &interruption{})
@@ -906,7 +910,15 @@ func TestDamagedSettlementRecordOnlyBlocksItsOwnChat(t *testing.T) {
 	testutil.FailErr(t, "startup resume with damaged record", again.store.Resume(t.Context(), ""))
 
 	// The healthy chat finished its file & database changes and its databases open cleanly.
-	again.requireWhole(t, true)
+	if got := again.saved(t); !slices.Equal(got, []bool{true}) {
+		t.Fatalf("healthy chat databases hold the change: %v, want [true]", got)
+	}
+	if got := chat.contents(t); !maps.Equal(got, shape.after) {
+		t.Fatalf("healthy chat files = %v, want %v", got, shape.after)
+	}
+	if n := chat.count(t, "SELECT count(*) FROM python_settlements WHERE session_id = ? AND outcome = 'decided'", stopsSession); n != 0 {
+		t.Fatalf("expected healthy chat settlement to finish, got %d open", n)
+	}
 	testutil.FailErr(t, "healthy chat database finish", again.store.Finish(t.Context(), stopsSession, "root-0", again.directory))
 
 	// Only the damaged record's own chat has its databases refused and keeps its row.
