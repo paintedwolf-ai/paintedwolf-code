@@ -169,6 +169,7 @@ func TestCatalogStackedBaseUsesValidatedState(t *testing.T) {
 			}
 			id, err := resolver.Resolve(t.Context(), "parent", map[string]any{
 				"agent_type": cmp.Or(tc.agent, "implementer"),
+				"brief":      map[string]any{"goal": "Build on the result", "done_when": []string{"The change builds"}},
 				"scope":      map[string]any{"mode": "write", "base_overlay_id": "result"},
 			})
 			if tc.code == policycode.ResultHandleUnknown {
