@@ -85,7 +85,7 @@ func (s *Catalog) suggestionReferenceCounts(ctx context.Context) (map[string]int
 			if s.responses != nil && s.responses.Logger != nil {
 				logger = s.responses.Logger
 			}
-			logger.Warn("skip unreadable project extension suggestions", "project_id", p.ID, "path", desiredPath, "err", err)
+			logger.WarnContext(ctx, "skip unreadable project extension suggestions", "project_id", p.ID, "path", desiredPath, "err", err)
 			continue
 		}
 		seen := map[string]struct{}{}

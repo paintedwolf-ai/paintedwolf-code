@@ -261,7 +261,7 @@ func (p *parkedProgram) Promote(ctx context.Context, start func() (tools.Promote
 
 	if pending != nil {
 		if _, settleErr := p.finish(*pending); settleErr != nil {
-			p.deferSettleRetry(pending.ctx, settleErr)
+			p.deferSettleRetry(pending.ctx, settleErr) //nolint:contextcheck // The deferred event carries the detached context of its own caller.
 		}
 		return err
 	}

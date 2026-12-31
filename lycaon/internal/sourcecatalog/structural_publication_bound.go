@@ -189,7 +189,7 @@ func (c *sharedCompaction) startLocked(ctx context.Context, s *indexStore, pin *
 		defer cancel()
 		defer func() {
 			if r := recover(); r != nil {
-				slog.Error("shared compaction panicked", "panic", r, "stack", string(debug.Stack()))
+				slog.ErrorContext(flightCtx, "shared compaction panicked", "panic", r, "stack", string(debug.Stack()))
 				runErr = fmt.Errorf("shared compaction panicked: %v", r)
 			} else if !done && runErr == nil {
 				runErr = errors.New("shared compaction aborted")

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"path"
@@ -182,8 +183,8 @@ func PopulateBlueprintTasks(bp *api.Blueprint, stripTitle func(string) string) {
 	bp.DisplayContent = &display
 	if err != nil {
 		bp.Tasks = nil
-		ge, ok := err.(*GraphError)
-		if !ok {
+		var ge *GraphError
+		if !errors.As(err, &ge) {
 			bp.TasksError = &api.BlueprintTasksError{
 				Reason:  "tasks_invalid",
 				Message: err.Error(),

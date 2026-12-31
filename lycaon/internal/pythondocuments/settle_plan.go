@@ -419,7 +419,7 @@ func (a *OverlayAdapter) pickFreeStagingTarget(ctx context.Context, dir pythonru
 				continue
 			}
 			if errno != pythonruntime.ErrnoENOENT {
-				return pythonruntime.CanonicalTarget{}, CanonicalKey{}, fmt.Errorf("probe staging path %s: %v", cand.RelPath, errno)
+				return pythonruntime.CanonicalTarget{}, CanonicalKey{}, fmt.Errorf("probe staging path %s: %w", cand.RelPath, errno)
 			}
 		}
 		return cand, key, nil

@@ -177,7 +177,7 @@ func MeasureHeld(ctx context.Context, held *HeldPage, pageID string, req Measure
 			return MeasureResult{}, browserengine.Reject(policycode.CaptureNavigationDenied, map[string]any{"url": finalURL, "origin": held.Origin, "navigation_url": finalURL, "navigation_origin": held.Origin})
 		}
 	}
-	out, err := measureOpenPage(page, sels, styleKeys, held.Width, held.Height, finalURL, req)
+	out, err := measureOpenPage(page, sels, styleKeys, held.Width, held.Height, finalURL, req) //nolint:contextcheck // The page carries this call's context.
 	if err != nil {
 		return MeasureResult{}, err
 	}

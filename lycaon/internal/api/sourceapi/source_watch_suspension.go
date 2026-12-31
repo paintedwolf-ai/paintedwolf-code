@@ -182,7 +182,7 @@ func (s *Watch) forgetDrainingProjectWork(ctx context.Context, draining *drainin
 	}
 	s.watchBindingMu.Unlock()
 	if startPending {
-		s.enqueueSourceWatchForEpoch(context.Background(), draining.projectID, 0, pendingEpoch)
+		s.enqueueSourceWatchForEpoch(ctx, draining.projectID, 0, pendingEpoch)
 	}
 }
 
@@ -427,10 +427,12 @@ func (s *Watch) suspendProjectWatch(ctx context.Context, projectID string, park,
 		}
 	}
 	s.watchBindingMu.Unlock()
+	// The suspension can end after the request that began it.
+	detached := context.WithoutCancel(ctx)
 	resume := sync.OnceFunc(func() {
 		resumeRetired := retired
 		if !resumeRetired && s.ProjectRegistry != nil {
-			if _, err := s.ProjectRegistry.Get(context.Background(), projectID); projectDefinitelyDeleted(err) {
+			if _, err := s.ProjectRegistry.Get(detached, projectID); projectDefinitelyDeleted(err) {
 				resumeRetired = true
 			}
 		}
@@ -457,14 +459,13 @@ func (s *Watch) suspendProjectWatch(ctx context.Context, projectID string, park,
 		}
 		s.watchBindingMu.Unlock()
 		if startPending {
-			s.enqueueSourceWatchForEpoch(context.Background(), projectID, 0, pendingEpoch)
+			s.enqueueSourceWatchForEpoch(detached, projectID, 0, pendingEpoch)
 		}
 	})
 	var waitErr error
 	for _, item := range draining {
 		if err := item.group.Wait(ctx); err != nil {
 			waitErr = errors.Join(waitErr, err)
-			detached := context.WithoutCancel(ctx)
 			item.cleanup.Do(func() { go s.forgetDrainingProjectWork(detached, item) })
 			continue
 		}
