@@ -375,13 +375,43 @@ func TestBrokerRelayDistinguishesProcess125FromMissingDelivery(t *testing.T) {
 			testutil.FailErr(t, "supervisor reports", err)
 			enc := json.NewEncoder(write)
 			reportEnd(enc, nil)
-			testutil.FailErr(t, "encode receipt", enc.Encode(tc.receipt))
+			testutil.FailErr(t, "encode receipt", enc.Encode(supervisorLastReport{Delivery: &tc.receipt}))
 			testutil.FailErr(t, "close reports", write.Close())
 			start := supervisorStart{read: read}
 			cmd := &exec.Cmd{Args: []string{"host", relayCommand, supervisorCommand}}
 			end := start.takeEnd(cmd, json.NewDecoder(read)).err(tc.reaped)
 			if errors.Is(end, ErrBrokerExitUnknown) != tc.wantErr || (!tc.wantErr && end != nil) {
 				t.Fatalf("delivery error %v (want unknown=%t)", end, tc.wantErr)
+			}
+		})
+	}
+}
+
+// What the relay reports of a supervisor that ended before its own report says
+// nothing about the programs that the supervisor may have left.
+func TestARelayedSupervisorThatNeverReportedIsAnIncompleteStop(t *testing.T) {
+	for script, delivery := range map[string]*brokerExitReceipt{
+		"kill -KILL $$": {Delivered: true, Signal: int(syscall.SIGKILL)},
+		"exit 7":        {Delivered: true, Code: 7},
+	} {
+		t.Run(script, func(t *testing.T) {
+			read, write, err := os.Pipe()
+			testutil.FailErr(t, "supervisor reports", err)
+			testutil.FailErr(t, "report as the relay", json.NewEncoder(write).Encode(supervisorLastReport{Delivery: delivery}))
+			testutil.FailErr(t, "close reports", write.Close())
+			relay := &exec.Cmd{Args: []string{"host", relayCommand, supervisorCommand}}
+			raw, err := newRunGuard(ProcessPriorityNormal)
+			testutil.FailErr(t, "newRunGuard", err)
+			guard, end := raw.(*unixGuard), supervisorStart{read: read}.takeEnd(relay, json.NewDecoder(read))
+			guard.supervised, guard.supervisorEnd = true, end.err
+
+			mirror := exec.Command("sh", "-c", script)
+			testutil.FailErr(t, "start the relay's exit", mirror.Start())
+			if err := guard.wait(mirror); errors.Is(err, ErrBrokerExitUnknown) {
+				t.Errorf("the delivered exit is unknown: %v", err)
+			}
+			if err := guard.release(); !errors.Is(err, ErrStopIncomplete) {
+				t.Errorf("the stop returned %v", err)
 			}
 		})
 	}
