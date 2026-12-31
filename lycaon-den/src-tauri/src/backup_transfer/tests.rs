@@ -1,6 +1,10 @@
 use super::*;
 use std::io::{Read, Write};
 
+fn chosen(path: &Path) -> SaveTarget {
+    SaveTarget::observe(path).expect("choose destination")
+}
+
 #[tokio::test]
 async fn reports_the_engine_error_envelope_message() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("error listener");
@@ -74,7 +78,7 @@ async fn generated_large_transfer_has_bounded_buffers_and_verified_bytes() {
         .await
         .expect("scale response");
     let mut observed_saving = false;
-    receive_archive(response, &target, &dir, |phase, count, _| {
+    receive_archive(response, &chosen(&target), &dir, |phase, count, _| {
         if phase == "saving" {
             assert_eq!(count, length);
             assert_eq!(
@@ -187,7 +191,7 @@ async fn streamed_archive_replaces_destination_only_when_complete() {
     let body = vec![0x5a; 4 << 20];
     let response = response(body.len() as u64, body.clone(), None).await;
     let mut saved = false;
-    receive_archive(response, &target, &dir, |phase, count, total| {
+    receive_archive(response, &chosen(&target), &dir, |phase, count, total| {
         if phase == "saving" {
             assert_eq!(count, body.len() as u64);
             assert_eq!(total, Some(count));
@@ -206,12 +210,28 @@ async fn streamed_archive_replaces_destination_only_when_complete() {
 }
 
 #[tokio::test]
+async fn finished_download_keeps_a_file_created_after_the_choice() {
+    let dir = crate::test_support::TempDir::new("backup-new-name-taken");
+    let target = dir.join("backup.zip");
+    let response = response(17, vec![1; 17], None).await;
+    receive_archive(response, &chosen(&target), &dir, |phase, _, _| {
+        if phase == "saving" {
+            std::fs::write(&target, b"another program").expect("take the name");
+        }
+    })
+    .await
+    .expect_err("nobody agreed to replace this file");
+    assert_eq!(std::fs::read(&target).expect("kept"), b"another program");
+    assert_eq!(std::fs::read_dir(&dir).expect("directory").count(), 2);
+}
+
+#[tokio::test]
 async fn interrupted_download_keeps_previous_file() {
     let dir = crate::test_support::TempDir::new("backup-truncated");
     let target = dir.join("backup.zip");
     std::fs::write(&target, b"previous").expect("seed previous");
     let response = response(1024, vec![0; 17], None).await;
-    receive_archive(response, &target, &dir, |_, _, _| {})
+    receive_archive(response, &chosen(&target), &dir, |_, _, _| {})
         .await
         .expect_err("truncation refused");
     assert_eq!(std::fs::read(&target).expect("prior intact"), b"previous");
@@ -235,7 +255,7 @@ async fn corrupt_complete_download_keeps_previous_file() {
         .await
         .expect("integrity response");
     assert!(matches!(
-        receive_archive(response, &target, &dir, |_, _, _| {})
+        receive_archive(response, &chosen(&target), &dir, |_, _, _| {})
             .await
             .expect_err("digest mismatch"),
         ReceiveArchiveError::IntegrityMismatch
@@ -251,7 +271,8 @@ async fn cancelled_download_removes_partial_file() {
     std::fs::write(&target, b"previous").expect("seed previous");
     let (release, hold) = std::sync::mpsc::channel();
     let response = response(1024, vec![0; 1024], Some(hold)).await;
-    let mut receiving = Box::pin(receive_archive(response, &target, &dir, |_, _, _| {}));
+    let destination = chosen(&target);
+    let mut receiving = Box::pin(receive_archive(response, &destination, &dir, |_, _, _| {}));
     // The body is held, so the download is in flight once its partial file exists.
     let partial = async {
         while !std::fs::read_dir(&dir).expect("directory").any(|entry| {
@@ -277,7 +298,7 @@ async fn cancelled_download_removes_partial_file() {
 async fn oversized_archive_is_rejected_before_creating_a_file() {
     let dir = crate::test_support::TempDir::new("backup-size");
     let response = response(archive_limit() + 1, vec![], None).await;
-    receive_archive(response, &dir.join("backup.zip"), &dir, |_, _, _| {})
+    receive_archive(response, &chosen(&dir.join("backup.zip")), &dir, |_, _, _| {})
         .await
         .expect_err("size cap");
     assert_eq!(std::fs::read_dir(&dir).expect("directory").count(), 0);
@@ -353,7 +374,7 @@ async fn download_retries_503_and_mid_stream_truncation_preserving_bearer_auth()
         &client,
         &format!("http://{addr}/v1/backup"),
         "secret-token",
-        &target,
+        &chosen(&target),
         &dir,
         tokio::time::Instant::now() + crate::test_support::NO_DEADLINE,
         fast_policy(),
@@ -400,7 +421,7 @@ async fn download_fails_fast_on_409_and_checksum_mismatch() {
         &client,
         &format!("http://{addr}/v1/backup"),
         "secret-token",
-        &target,
+        &chosen(&target),
         &dir,
         tokio::time::Instant::now() + crate::test_support::NO_DEADLINE,
         fast_policy(),
@@ -439,7 +460,7 @@ async fn download_fails_fast_on_409_and_checksum_mismatch() {
         &client,
         &format!("http://{addr}/v1/backup"),
         "secret-token",
-        &target,
+        &chosen(&target),
         &dir,
         tokio::time::Instant::now() + crate::test_support::NO_DEADLINE,
         fast_policy(),
