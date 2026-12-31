@@ -13,6 +13,7 @@ type memoryBackend struct {
 	credential Credential
 	stored     Credential
 	erased     Credential
+	storeCalls int
 }
 
 func (b *memoryBackend) Get(Credential) (Credential, bool, error) {
@@ -20,6 +21,7 @@ func (b *memoryBackend) Get(Credential) (Credential, bool, error) {
 }
 
 func (b *memoryBackend) Store(credential Credential) error {
+	b.storeCalls++
 	b.stored = credential
 	return nil
 }
@@ -41,11 +43,30 @@ func TestGetWritesGitCredentialProtocol(t *testing.T) {
 }
 
 func TestStoreRequiresCompleteCredential(t *testing.T) {
-	Backend := &memoryBackend{}
+	for _, tc := range []struct {
+		name    string
+		request string
+	}{
+		{"missing protocol", "host=github.com\nusername=octocat\npassword=token\n\n"},
+		{"missing host", "protocol=https\nusername=octocat\npassword=token\n\n"},
+		{"missing username", "protocol=https\nhost=github.com\npassword=token\n\n"},
+		{"missing password", "protocol=https\nhost=github.com\nusername=octocat\n\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			backend := &memoryBackend{}
+			testutil.FailErr(t, "store "+tc.name, runWithBackend("store", strings.NewReader(tc.request), io.Discard, backend))
+			if backend.storeCalls != 0 {
+				t.Fatalf("storeCalls = %d, want 0 for %s (stored=%+v)", backend.storeCalls, tc.name, backend.stored)
+			}
+		})
+	}
+
+	backend := &memoryBackend{}
 	request := "protocol=https\nhost=github.com\nusername=octocat\npassword=token\n\n"
-	testutil.FailErr(t, "store", runWithBackend("store", strings.NewReader(request), io.Discard, Backend))
-	if Backend.stored.Host != "github.com" || Backend.stored.Password != "token" {
-		t.Fatalf("stored = %+v", Backend.stored)
+	testutil.FailErr(t, "store complete", runWithBackend("store", strings.NewReader(request), io.Discard, backend))
+	want := Credential{Protocol: "https", Host: "github.com", Username: "octocat", Password: "token"}
+	if backend.storeCalls != 1 || backend.stored != want {
+		t.Fatalf("storeCalls=%d stored=%+v, want 1 and %+v", backend.storeCalls, backend.stored, want)
 	}
 }
 

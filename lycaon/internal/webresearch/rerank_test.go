@@ -25,8 +25,8 @@ func TestVerifiedPagesBlendEngineRelevance(t *testing.T) {
 	if survivors[1].content != 1.25 || survivors[0].content != 0.5 {
 		t.Fatalf("contents = %+v", []float64{survivors[0].content, survivors[1].content})
 	}
-	if len(fake.Ranks) != 1 || fake.Ranks[0].Task != "sqlite write-ahead log" {
-		t.Fatalf("engine call = %+v", fake.Ranks)
+	if len(fake.Ranks) != 1 || fake.Ranks[0].Task != "sqlite write-ahead log" || fake.Ranks[0].Head != decide.HeadWebRank {
+		t.Fatalf("engine call = %+v, want HeadWebRank", fake.Ranks)
 	}
 	texts := fake.Ranks[0].Candidates
 	if !strings.HasPrefix(texts[1], "Page: https://b.example/wal\nTitle: WAL\nHeadings: Checkpoints\nDescription: How the log works") {

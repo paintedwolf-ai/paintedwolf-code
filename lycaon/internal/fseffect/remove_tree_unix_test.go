@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -122,7 +123,7 @@ func TestFileRemovalRestoresPipeWithoutAWriter(t *testing.T) {
 	testutil.FailErr(t, "create replacement pipe", unix.Mkfifo(path, 0600))
 	before, err := os.Lstat(path)
 	testutil.FailErr(t, "observe pipe", err)
-	if err := Remove(RemoveRequest{Location: Location{Root: root, Rel: "result"}, Kind: RemoveFile}); err == nil {
+	if _, err := Remove(RemoveRequest{Location: Location{Root: root, Rel: "result"}, Kind: RemoveFile}); err == nil {
 		t.Fatal("accepted pipe as file")
 	}
 	after, err := os.Lstat(path)
@@ -130,4 +131,172 @@ func TestFileRemovalRestoresPipeWithoutAWriter(t *testing.T) {
 	if !os.SameFile(before, after) {
 		t.Fatal("replacement pipe changed")
 	}
+}
+
+func TestPlannedRegularRemovalRestoresPipeWithoutAWriter(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "result")
+	testutil.FailErr(t, "create replacement pipe", unix.Mkfifo(path, 0600))
+	before, err := os.Lstat(path)
+	testutil.FailErr(t, "observe pipe", err)
+	dir, err := os.Open(root)
+	testutil.FailErr(t, "open parent", err)
+	defer func() { _ = dir.Close() }()
+
+	var removal TreeRemoval
+	entry := TreeEntry{Rel: "result", Kind: "file", Mode: 0o600}
+	err = removal.removePlannedRegular(&openedParent{fd: int(dir.Fd()), name: "result"}, "", "result", entry)
+	if !errors.Is(err, ErrPostcondition) {
+		t.Fatalf("removePlannedRegular on pipe = %v, want ErrPostcondition", err)
+	}
+	after, err := os.Lstat(path)
+	testutil.FailErr(t, "inspect restored pipe", err)
+	if !os.SameFile(before, after) {
+		t.Fatal("replacement pipe changed")
+	}
+}
+
+func TestTreeRemovalBeforeFirstUnlinkWithoutEntries(t *testing.T) {
+	t.Run("directory with child file", func(t *testing.T) {
+		dir := t.TempDir()
+		child := filepath.Join(dir, "keep.txt")
+		testutil.FailErr(t, "seed child file", os.WriteFile(child, []byte("precious"), 0o600))
+		id, err := fspath.EntryIdentity(dir)
+		testutil.FailErr(t, "identify dir", err)
+		refused := errors.New("copy not proven")
+		calls := 0
+		r := TreeRemoval{
+			BeforeFirstUnlink: func() error {
+				calls++
+				if _, statErr := os.Lstat(child); statErr != nil {
+					t.Errorf("child already deleted before hook ran: %v", statErr)
+				}
+				return refused
+			},
+		}
+		err = r.Remove(PathLocation(dir), id)
+		if !errors.Is(err, refused) {
+			t.Fatalf("Remove = %v, want %v", err, refused)
+		}
+		if calls != 1 {
+			t.Fatalf("BeforeFirstUnlink calls = %d, want 1", calls)
+		}
+		if body, readErr := os.ReadFile(child); readErr != nil || string(body) != "precious" {
+			t.Fatalf("child after refused removal = %q, %v", body, readErr)
+		}
+	})
+
+	t.Run("root leaf file", func(t *testing.T) {
+		root := t.TempDir()
+		leaf := filepath.Join(root, "leaf.txt")
+		testutil.FailErr(t, "seed leaf", os.WriteFile(leaf, []byte("precious"), 0o600))
+		id, err := fspath.EntryIdentity(leaf)
+		testutil.FailErr(t, "identify leaf", err)
+		refused := errors.New("copy not proven")
+		calls := 0
+		r := TreeRemoval{
+			BeforeFirstUnlink: func() error {
+				calls++
+				return refused
+			},
+		}
+		err = r.Remove(Location{Root: root, Rel: "leaf.txt"}, id)
+		if !errors.Is(err, refused) {
+			t.Fatalf("Remove = %v, want %v", err, refused)
+		}
+		if calls != 1 {
+			t.Fatalf("BeforeFirstUnlink calls = %d, want 1", calls)
+		}
+		if body, readErr := os.ReadFile(leaf); readErr != nil || string(body) != "precious" {
+			t.Fatalf("leaf after refused removal = %q, %v", body, readErr)
+		}
+	})
+}
+
+func TestRescueUnlinkedFile(t *testing.T) {
+	openUnlinked := func(t *testing.T, dir, content string) (*os.File, *os.File) {
+		t.Helper()
+		parent, err := os.Open(dir)
+		testutil.FailErr(t, "open parent dir", err)
+		t.Cleanup(func() { _ = parent.Close() })
+		seed := filepath.Join(dir, "seed.tmp")
+		testutil.FailErr(t, "write seed", os.WriteFile(seed, []byte(content), 0o600))
+		held, err := os.Open(seed)
+		testutil.FailErr(t, "open seed", err)
+		t.Cleanup(func() { _ = held.Close() })
+		testutil.FailErr(t, "unlink seed", os.Remove(seed))
+		return parent, held
+	}
+
+	t.Run("old_name_free", func(t *testing.T) {
+		dir := t.TempDir()
+		parent, held := openUnlinked(t, dir, "late-bytes")
+		err := rescueUnlinkedFile(int(parent.Fd()), "target.txt", held, 0o600)
+		if err == nil || !strings.Contains(err.Error(), "target.txt") {
+			t.Fatalf("rescueUnlinkedFile = %v, want error naming saved path target.txt", err)
+		}
+		got, readErr := os.ReadFile(filepath.Join(dir, "target.txt"))
+		testutil.FailErr(t, "read rescued target", readErr)
+		if string(got) != "late-bytes" {
+			t.Fatalf("rescued target = %q, want late-bytes", got)
+		}
+		leftovers, globErr := filepath.Glob(filepath.Join(dir, ".paintedwolf-remove-*"))
+		testutil.FailErr(t, "glob leftovers", globErr)
+		if len(leftovers) != 0 {
+			t.Fatalf("unexpected temp files left behind: %v", leftovers)
+		}
+	})
+
+	t.Run("old_name_taken", func(t *testing.T) {
+		dir := t.TempDir()
+		parent, held := openUnlinked(t, dir, "late-bytes")
+		testutil.FailErr(t, "create occupant", os.WriteFile(filepath.Join(dir, "target.txt"), []byte("occupant"), 0o600))
+		err := rescueUnlinkedFile(int(parent.Fd()), "target.txt", held, 0o600)
+		if err == nil {
+			t.Fatal("rescueUnlinkedFile returned nil when target was occupied")
+		}
+		gotOccupant, readErr := os.ReadFile(filepath.Join(dir, "target.txt"))
+		testutil.FailErr(t, "read occupant", readErr)
+		if string(gotOccupant) != "occupant" {
+			t.Fatalf("occupant overwritten: got %q, want occupant", gotOccupant)
+		}
+		saved, globErr := filepath.Glob(filepath.Join(dir, ".paintedwolf-remove-*"))
+		testutil.FailErr(t, "glob saved rescue", globErr)
+		if len(saved) != 1 {
+			t.Fatalf("expected 1 rescued file under unused name, got %v (err=%v)", saved, err)
+		}
+		if !strings.Contains(err.Error(), filepath.Base(saved[0])) {
+			t.Fatalf("error %q does not name saved copy %q", err.Error(), filepath.Base(saved[0]))
+		}
+		gotRescued, readErr := os.ReadFile(saved[0])
+		testutil.FailErr(t, "read rescued copy", readErr)
+		if string(gotRescued) != "late-bytes" {
+			t.Fatalf("rescued copy = %q, want late-bytes", gotRescued)
+		}
+	})
+
+	t.Run("copy_fails", func(t *testing.T) {
+		dir := t.TempDir()
+		parent, err := os.Open(dir)
+		testutil.FailErr(t, "open parent dir", err)
+		t.Cleanup(func() { _ = parent.Close() })
+		seed := filepath.Join(dir, "unreadable.tmp")
+		writeOnly, err := os.OpenFile(seed, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		testutil.FailErr(t, "open write-only seed", err)
+		t.Cleanup(func() { _ = writeOnly.Close() })
+		testutil.FailErr(t, "unlink seed", os.Remove(seed))
+
+		err = rescueUnlinkedFile(int(parent.Fd()), "target.txt", writeOnly, 0o600)
+		if err == nil {
+			t.Fatal("rescueUnlinkedFile succeeded on unreadable source")
+		}
+		if _, statErr := os.Lstat(filepath.Join(dir, "target.txt")); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("half file left under real name target.txt: statErr=%v", statErr)
+		}
+		leftovers, globErr := filepath.Glob(filepath.Join(dir, ".paintedwolf-remove-*"))
+		testutil.FailErr(t, "glob partial files", globErr)
+		if len(leftovers) != 0 {
+			t.Fatalf("partial temp file left behind after copy failure: %v", leftovers)
+		}
+	})
 }

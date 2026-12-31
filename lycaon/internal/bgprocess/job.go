@@ -216,23 +216,24 @@ type Completion struct {
 	ProgramStop     ProgramStop
 	ProgramReceipt  *ProgramReceipt
 	// ReleaseNotices returns admission after the completion consumer finishes.
-	ReleaseNotices   func()
-	IsCheck          bool
-	SourceRevision   string
-	SourceRootDigest string
-	Cwd              string
-	Handle           string
-	SessionID        string
-	RootSessionID    string
-	ProjectID        string
-	OriginTool       string
-	ToolCallID       string
-	RunID            string
-	UserIntentID     string
-	WorkflowRunID    string
-	Mode             JobMode
-	StartedAt        time.Time
-	FinishedAt       time.Time
+	ReleaseNotices    func()
+	IsCheck           bool
+	SourceRevision    string
+	SourceRootDigest  string
+	VerificationStart hostcmd.VerificationStartSnapshot
+	Cwd               string
+	Handle            string
+	SessionID         string
+	RootSessionID     string
+	ProjectID         string
+	OriginTool        string
+	ToolCallID        string
+	RunID             string
+	UserIntentID      string
+	WorkflowRunID     string
+	Mode              JobMode
+	StartedAt         time.Time
+	FinishedAt        time.Time
 	// PersonWait is the part of Elapsed spent waiting on a person.
 	PersonWait        time.Duration
 	TerminationReason TerminationReason

@@ -39,6 +39,9 @@ func coordinatorCloseoutCitationSurface() citationSurface {
 			if read.Draft.CitationCount() > 0 {
 				return rawClaimOutcome{ParsedCitations: read.Draft.CitationCount()}
 			}
+			if citationmd.Narrative(read.Draft.Parsed) == "" {
+				return rawClaimOutcome{ParsedCitations: 0, RefusalCode: ""}
+			}
 			return rawClaimOutcome{RefusalCode: guidance.CloseoutCitationsRequiredCode("implement_investigate")}
 		},
 	}
@@ -230,6 +233,9 @@ func workflowRunReportCitationSurface() citationSurface {
 			}
 			if read.Draft.CitationCount() > 0 {
 				return rawClaimOutcome{ParsedCitations: read.Draft.CitationCount()}
+			}
+			if citationmd.Narrative(read.Draft.Parsed) == "" {
+				return rawClaimOutcome{ParsedCitations: 0, RefusalCode: ""}
 			}
 			return rawClaimOutcome{RefusalCode: guidance.CloseoutCitationsRequiredCode("synthesis")}
 		},

@@ -141,8 +141,10 @@ func (l *CoordinatorFrames) BuildCoordinatorTurnFrame(
 	}
 	out.AdvanceWhenGateMet = string(workflowdef.EffectiveAdvancePolicy(manifest, phase))
 	var unreadHold error
-	if out.PhaseHostHeld, err = l.Obligations.HostObligationHeld(ctx, sessionID); err != nil {
-		unreadHold = &runstate.HostHoldUnreadError{Cause: err}
+	if l.Obligations != nil {
+		if out.PhaseHostHeld, err = l.Obligations.HostObligationHeldForRun(ctx, active); err != nil {
+			unreadHold = &runstate.HostHoldUnreadError{Cause: err}
+		}
 	}
 	if pending, ok := runstate.PendingFeedbackFromVars(vars); ok {
 		p := pending

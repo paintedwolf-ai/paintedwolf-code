@@ -27,7 +27,8 @@ const (
 	GapChangesPending Gap = "changes_pending"
 	// GapChangesShelved: the plan requires file changes that were shelved.
 	GapChangesShelved Gap = "changes_shelved"
-	// GapChangesRejected: the plan requires file changes that were rejected.
+	// GapChangesRejected: the plan requires file changes that were rejected or
+	// undone by a rewind.
 	GapChangesRejected Gap = "changes_rejected"
 	// GapScanPending: the landed change's scan obligation is still running.
 	GapScanPending Gap = "scan_pending"
@@ -167,11 +168,11 @@ func (s *Service) checkWorkerCloseout(ctx context.Context, actor workerrecords.A
 		return verdict, nil
 	}
 	if requiresFileChanges(w.Criteria) {
-		switch disp.ChangeState {
+		switch disp.Current() {
 		case workerrecords.ChangeShelved:
 			verdict.Gap = GapChangesShelved
 			return verdict, nil
-		case workerrecords.ChangeRejected:
+		case workerrecords.ChangeRejected, workerrecords.ChangeUndone:
 			verdict.Gap = GapChangesRejected
 			return verdict, nil
 		}

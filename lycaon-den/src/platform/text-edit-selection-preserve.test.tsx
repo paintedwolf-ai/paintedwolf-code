@@ -14,29 +14,50 @@ describe("select-all then right-click keeps selection", () => {
     cleanup();
     document.body.innerHTML = "";
     window.getSelection()?.removeAllRanges();
+    vi.unstubAllGlobals();
   });
 
-  it("keeps prose selection after Select all", async () => {
+  it("expands prose selection on Select all and keeps it for Copy", async () => {
+    const shell = document.createElement("div");
+    shell.style.userSelect = "none";
+    const chrome = document.createElement("span");
+    chrome.textContent = "outside chrome";
+    const proseBox = document.createElement("div");
+    proseBox.style.userSelect = "text";
     const prose = document.createElement("p");
     prose.dataset.testid = "prose";
-    prose.style.userSelect = "text";
-    prose.textContent = "keep me";
-    document.body.appendChild(prose);
+    prose.textContent = "keep me and more";
+    const second = document.createElement("p");
+    second.textContent = " second line";
+    proseBox.append(prose, second);
+    shell.append(chrome, proseBox);
+    document.body.appendChild(shell);
+
+    const textNode = prose.firstChild!;
     const range = document.createRange();
-    range.selectNodeContents(prose);
+    range.setStart(textNode, 5);
+    range.setEnd(textNode, 7);
     window.getSelection()?.removeAllRanges();
     window.getSelection()?.addRange(range);
+    expect(window.getSelection()?.toString()).toBe("me");
 
     render(() => <TextEditContextMenuHost />);
     fireEvent.contextMenu(prose, { clientX: 10, clientY: 10, button: 2 });
     fireEvent.click(await screen.findByTestId("text-edit-select-all"));
-    expect(window.getSelection()?.toString()).toBe("keep me");
+    const expectedExpanded = "keep me and more second line";
+    expect(window.getSelection()?.toString()).toBe(expectedExpanded);
+    expect(window.getSelection()?.toString()).not.toContain("outside chrome");
 
     fireEvent.contextMenu(prose, { clientX: 12, clientY: 12, button: 2 });
     await Promise.resolve();
     const copy = await screen.findByTestId("text-edit-copy");
     expect((copy as HTMLButtonElement).disabled).toBe(false);
-    expect(window.getSelection()?.toString()).toBe("keep me");
+    expect(window.getSelection()?.toString()).toBe(expectedExpanded);
+
+    const writeText = vi.fn(async () => undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    fireEvent.click(copy);
+    expect(writeText).toHaveBeenCalledWith(expectedExpanded);
   });
 
   it("selectAllEditable updates CodeMirror EditorSelection", () => {

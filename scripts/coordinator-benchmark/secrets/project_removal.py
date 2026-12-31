@@ -10,13 +10,13 @@ from backup_restore import transfer
 from checker import Grade
 from vault_recovery import recovery_result
 from wea.runner import _open_session
-from harness_requests import editor_open_request, project_removal_request, secret_create_request
+from harness_requests import editor_open_request, secret_create_request, settle_project_removal
 
 
 def evidence_visible(app, project, root, path, expected):
     route = f"/v1/projects/{project}/editor-documents"
     client = "removal-" + uuid4().hex
-    doc = _api(app, route, (200, 201), editor_open_request(root_id=root, path=path.name, client_id=client))
+    doc = _api(app, route + "?checkout_target=project", (200, 201), editor_open_request(root_id=root, path=path.name, client_id=client))
     observed = route + "/" + doc["id"] + "/observe"
     deadline = time.monotonic() + 20
     while time.monotonic() < deadline:
@@ -54,17 +54,10 @@ def project_removal(args, scratch, tokens):
         binding.unlink()
         data = transfer(app, "/v1/backup")
         review = _api(app, route + "/removal-assessment", (200,))
-        operation = str(uuid4())
-        removal = route + "/removals"
-        _api(app, removal, (202,), project_removal_request(
-            assessment_token=review["assessment_token"], operation_id=operation,
-        ))
-        deadline = time.monotonic() + 45
-        while time.monotonic() < deadline:
-            receipt = _api(app, removal + "/" + operation, (200,))
-            if receipt.get("project_state") == "deleted" or receipt.get("failure_code"):
-                break
-            time.sleep(0.2)
+        receipt = settle_project_removal(
+            lambda path, body: _api(app, path, (200,) if body is None else (202,), body),
+            route, assessment_token=review["assessment_token"],
+        )
         gone = _api(app, route, (404,))
         staged = json.loads(transfer(app, "/v1/backup/restore", data))
         if not Path(staged["recovery_copy_path"]).resolve().is_relative_to(profile.resolve()):

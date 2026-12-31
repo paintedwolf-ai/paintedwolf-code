@@ -71,7 +71,7 @@ SH
 chmod +x "$2/bin/git"
 export PATH="$2/bin:$PATH"
 rc=0
-bash "$fixture/scripts/test-source-snapshot.sh" run -- bash -c '
+bash "$fixture/scripts/test-source-snapshot.sh" run -- bash -eu -c '
   [[ "$(cat generated.txt)" == 2 ]]
   git rev-parse HEAD
 ' > "$2/output" 2> "$2/diagnostics" || rc=$?

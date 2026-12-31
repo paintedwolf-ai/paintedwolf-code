@@ -333,8 +333,7 @@ describe("version navigation", () => {
 
     // Late completion of superseded v3 must not overwrite v1.
     pending.get("v3")!(comparisonFor("v3"));
-    await Promise.resolve();
-    await Promise.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(nav.versionForBuffer(BUFFER)?.versionId).toBe("v1");
     expect(nav.versionForBuffer(BUFFER)?.sha256).toBe("sha-after-v1");
   });

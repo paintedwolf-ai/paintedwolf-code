@@ -21,6 +21,7 @@ func TestWazeroGuestSleepSettlement(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
 				ctx, cancel := context.WithTimeout(t.Context(), 400*time.Millisecond)
 				defer cancel()
 				latch := NewStopLatch(cancel)
@@ -33,6 +34,13 @@ func TestWazeroGuestSleepSettlement(t *testing.T) {
 					close(returned)
 				}()
 				<-returned
+				elapsed := time.Since(start)
+				if tc.expect.IsZero() && elapsed < tc.sleep {
+					t.Fatalf("ordinary sleep returned after %v, want >= %v", elapsed, tc.sleep)
+				}
+				if tc.expect == policycode.PythonCancelled && elapsed < 400*time.Millisecond {
+					t.Fatalf("expired sleep returned after %v, want >= 400ms", elapsed)
+				}
 				var result ExecutionResult
 				new(WazeroRuntime).classifyOutcome(ctx, latch, nil, &result)
 				workspace := new(stubWorkspaceAdapter)

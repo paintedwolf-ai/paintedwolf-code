@@ -104,6 +104,12 @@ describe("activityBriefingTarget", () => {
     expect(activityBriefingTarget(part, "s")).toEqual({ profileId: "tool_activity", ref: { session_id: "s", tool_call_ids: ["call-9"] } });
     expect(activityBriefingTarget(part, undefined)).toBeNull();
   });
+
+  it("changes the non-command target when a running card settles", () => {
+    const running = { id: "row:call-9", toolCallId: "call-9", status: "running" } as ToolPartView;
+    const completed = { id: "row:call-9", toolCallId: "call-9", status: "completed" } as ToolPartView;
+    expect(activityBriefingTarget(running, "s")).not.toEqual(activityBriefingTarget(completed, "s"));
+  });
 });
 
 describe("useActivityBriefingSlots", () => {

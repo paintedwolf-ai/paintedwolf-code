@@ -20,6 +20,10 @@ import (
 )
 
 func platformMove(path string) (Receipt, error) {
+	return platformMoveWithOps(path, subvolumeRelocateOps{})
+}
+
+func platformMoveWithOps(path string, ops subvolumeRelocateOps) (Receipt, error) {
 	identity, err := fspath.EntryIdentity(path)
 	if err != nil {
 		return Receipt{}, err
@@ -57,7 +61,7 @@ func platformMove(path string) (Receipt, error) {
 		return Receipt{}, syncErr
 	}
 	receipt := Receipt{Path: filepath.Join(files, name), Metadata: infoPath}
-	err = relocateLinuxEntry(fseffect.Location{Root: filepath.Dir(path), Rel: filepath.Base(path)}, fseffect.Location{Root: files, Rel: name}, identity)
+	err = relocateLinuxEntryWithOps(fseffect.Location{Root: filepath.Dir(path), Rel: filepath.Base(path)}, fseffect.Location{Root: files, Rel: name}, identity, ops)
 	if err != nil {
 		if !HasSourceLeftover(err) {
 			if _, statErr := os.Lstat(path); statErr == nil { // #nosec G703 -- This checks the caller's selected source after a guarded move failed.
@@ -70,7 +74,11 @@ func platformMove(path string) (Receipt, error) {
 }
 
 func restoreEntry(receipt Receipt, destination fseffect.Location) error {
-	return relocateLinuxEntry(fseffect.Location{Root: filepath.Dir(receipt.Path), Rel: filepath.Base(receipt.Path)}, destination, receipt.Identity)
+	return restoreEntryWithOps(receipt, destination, subvolumeRelocateOps{})
+}
+
+func restoreEntryWithOps(receipt Receipt, destination fseffect.Location, ops subvolumeRelocateOps) error {
+	return relocateLinuxEntryWithOps(fseffect.Location{Root: filepath.Dir(receipt.Path), Rel: filepath.Base(receipt.Path)}, destination, receipt.Identity, ops)
 }
 
 // File managers decode the recorded path as a URL, so every byte outside the

@@ -23,6 +23,7 @@ import { fileVersionFromComparison, type FileVersionView } from "../history/file
 import { resolveCheckoutRootPath, worktreeIdFromBranchId } from "./files-checkout-scope.ts";
 import { loadWorktreeInventory } from "../../components/git/worktree-inventory.ts";
 import { outsideHostPath } from "./outside-namespace.ts";
+import { slashPath } from "../../platform/files/reveal-in-file-manager.ts";
 
 type DiffSideKind = "before" | "after";
 type GitDiffStageKind = "working" | "staged" | "unstaged";
@@ -460,7 +461,7 @@ export function activityFileOpenTarget(args: {
   }
   if (locations.length > 1) {
     const requestedPath = args.path?.trim() ?? "";
-    const norm = requestedPath.replace(/\\/g, "/");
+    const norm = slashPath(requestedPath);
     const exact = requestedPath
       ? locations.filter((loc) => {
           if (loc.path === norm || norm.endsWith(`/${loc.path}`)) return true;

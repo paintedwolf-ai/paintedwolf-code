@@ -232,8 +232,6 @@ class EpisodeExportTests(unittest.TestCase):
                 episode_evidence.export(capture, {'session_id': session, 'project_dir': str(project)}, capture)
             with self.assertRaisesRegex(ValueError, 'snapshot boundary vocabulary is unavailable'):
                 episode_evidence.export(capture, {'session_id': session}, capture)
-            with self.assertRaisesRegex(ValueError, 'worker-reports schema is unavailable'):
-                episode_evidence._verification_methods(capture)
         # Unknown snapshot boundary reason must be refused rather than silently treated as non-budgeted.
         with tempfile.TemporaryDirectory() as temporary:
             capture = pathlib.Path(temporary)

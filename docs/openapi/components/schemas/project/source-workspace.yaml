@@ -1,5 +1,8 @@
 components:
   schemas:
+    SourceCheckoutTarget:
+      type: string
+      enum: [project]
     SourceWorkspaceKind:
       $ref: ../source-workspace-kind.generated.yaml#/components/schemas/SourceWorkspaceKind
     SourceWatchState:

@@ -1,7 +1,6 @@
 import { workerFileScope, isWorkerFileBuffer } from "./project-files-buffer-kind.ts";
-import { isOutsideRoot } from "../source/outside-namespace.ts";
-import { recoverPickRefusal } from "../../components/git/git-worktree-inspection.ts";
-import { activeProjectWorktreeIds, bufferCheckoutWorktreeId, linkedCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
+import { editorDocumentAddress } from "../source/outside-namespace.ts";
+import { linkedCheckoutWorktreeId, openByCheckout } from "../source/files-checkout-scope.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import type { EditorEditingBlock } from "./editor-draft.ts";
 import { applyFilesBufferDocumentStatus, projectFilesState, registerFilesBufferReplicaReader, suspendFilesBufferContent, type FileBuffer, type LoadedDocumentText } from "./files-buffer-state.ts";
@@ -258,15 +257,13 @@ async function openReplica(projectId: string, buffer: EditorDraft, connection: C
   const sessionId = connection?.sessionId();
   await prepareClientIdentity();
   const decodeAs = buffer.encoding === SOURCE_ENCODING.UTF_16LE || buffer.encoding === SOURCE_ENCODING.UTF_16BE ? buffer.encoding : undefined;
-  const worktreeId = bufferCheckoutWorktreeId(projectId, buffer, activeProjectWorktreeIds(projectId));
+  const address = editorDocumentAddress(projectId, buffer);
   const openByAddress = () => {
     const req = {
-      path: buffer.path, root_id: buffer.rootId,
-      ...(buffer.fileId && isOutsideRoot(projectId, buffer.rootId) ? { file_id: buffer.fileId } : {}),
+      ...address,
       client_id: clientIdentity(), ...(decodeAs ? { decode_as: decodeAs } : {}),
     };
-    return recoverPickRefusal("read", { projectId, worktreeIds: worktreeId }, (ids) =>
-      ids ? client.openEditorDocument(projectId, req, sessionId, ids) : client.openEditorDocument(projectId, req, sessionId));
+    return openByCheckout(projectId, buffer, address.file_id, target => client.openEditorDocument(projectId, req, sessionId, target));
   };
   let document: EditorDocument;
   if (buffer.documentId) {
@@ -594,8 +591,17 @@ export function editorDocumentRevisionFor(
 }
 
 /** Live participant client identities for a file's document; reactive. */
-export function editorDocumentParticipantsFor(projectId: string, rootId: string, path: string): readonly string[] {
-  return documents.values().find((d) => d.projectId === projectId && d.rootId === rootId && d.path === path)?.participantIds ?? [];
+export function editorDocumentParticipantsFor(
+  projectId: string,
+  rootId: string,
+  path: string,
+  branchId?: string,
+): readonly string[] {
+  return documents.values().find((d) => {
+    if (d.projectId !== projectId || d.rootId !== rootId || d.path !== path) return false;
+    if (branchId === undefined) return true;
+    return (d.branchId ?? "") === branchId;
+  })?.participantIds ?? [];
 }
 
 export function subscribeEditorDocuments(listener: EditorDocumentListener): () => void {

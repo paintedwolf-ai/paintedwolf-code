@@ -77,3 +77,27 @@ export function assertCanonicalOrder(
   }
   return { ok: true, diff: null };
 }
+
+/** Compare emitted projector order directly against expected order without re-sorting. */
+export function assertEmittedOrder(
+  actual: readonly OrderableItem[],
+  expected: readonly OrderableItem[],
+): CanonicalOrderResult {
+  if (actual.length !== expected.length) {
+    return {
+      ok: false,
+      diff: `length: actual ${actual.length} !== expected ${expected.length}`,
+    };
+  }
+  for (let i = 0; i < actual.length; i++) {
+    const a = actual[i]!;
+    const e = expected[i]!;
+    if (a.kind !== e.kind || a.key !== e.key || a.ord !== e.ord || a.sub !== e.sub) {
+      return {
+        ok: false,
+        diff: `index ${i}: actual {kind:${a.kind},key:${a.key},ord:${a.ord},sub:${a.sub}} !== expected {kind:${e.kind},key:${e.key},ord:${e.ord},sub:${e.sub}}`,
+      };
+    }
+  }
+  return { ok: true, diff: null };
+}

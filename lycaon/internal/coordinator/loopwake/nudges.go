@@ -535,7 +535,7 @@ func (l *Nudges) schedulePendingDrain(ctx context.Context, sessionID string, pos
 		return
 	}
 	if _, ready := l.Deliveries.waitWinner(sessionID); ready {
-		l.Waits.breakSleep(ctx, sessionID, "wait resolved", false)
+		l.Waits.BreakSleep(ctx, sessionID, "wait resolved", false)
 		l.Deliveries.runWaitResumeAsync(ctx, sessionID)
 		return
 	}
@@ -582,12 +582,9 @@ func (l *Nudges) drainPending(ctx context.Context, sessionID string, postTurnDra
 	if _, draining := l.pendingDrain.LoadOrStore(sessionID, struct{}{}); draining {
 		return
 	}
-	reschedule := true
 	defer func() {
 		l.pendingDrain.Delete(sessionID)
-		if reschedule || !l.HasPendingLoopWakes(sessionID) {
-			l.schedulePendingDrain(ctx, sessionID, postTurnDrain)
-		}
+		l.schedulePendingDrain(ctx, sessionID, postTurnDrain)
 	}()
 	for {
 		if l.Turns.hostTurnBlocked(ctx, sessionID) {
@@ -607,7 +604,6 @@ func (l *Nudges) drainPending(ctx context.Context, sessionID string, postTurnDra
 		}
 		pending.postTurnDrain = pending.postTurnDrain || postTurnDrain
 		if !l.Turns.runPromptSync(ctx, sessionID, pending) {
-			reschedule = false
 			return
 		}
 	}

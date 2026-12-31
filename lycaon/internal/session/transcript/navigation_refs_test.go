@@ -6,12 +6,14 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -71,7 +73,14 @@ func TestNavigationRefsResolvesWorkerSummaryQueueFallbackParentAndMissingAreas(t
 	}
 
 	branchDir := filepath.Join(t.TempDir(), "branch-ws")
-	testutil.FailErr(t, "mkdir branch", os.MkdirAll(branchDir, 0700))
+	branchFile := filepath.Join(branchDir, "src", "branch.go")
+	testutil.FailErr(t, "mkdir branch src", os.MkdirAll(filepath.Dir(branchFile), 0700))
+	testutil.FailErr(t, "write branch file", os.WriteFile(branchFile, []byte("package branch\n"), 0600))
+	testutil.FailErr(t, "write branch job meta", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(branchDir), workspace.JobMeta{
+		FormatVersion:    1,
+		SnapshotComplete: true,
+		Roots:            []workspace.JobMetaRoot{{ID: "branch-root", Path: branchDir, Label: "branch", IsPrimary: true}},
+	}))
 
 	svc := New(data.Sessions, data.Transcript, data.Turns, data.People, stubWorkspace{})
 	svc.SetScratch(folders)
@@ -85,12 +94,14 @@ func TestNavigationRefsResolvesWorkerSummaryQueueFallbackParentAndMissingAreas(t
 			ProjectID:      testdbseed.DefaultProjectID,
 			ChildSessionID: worker.ID,
 			Scope:          &api.TaskScope{Mode: api.TaskScopeModeWrite},
+			WorkspaceKind:  api.WorkerWorkspaceKindOwnFolder,
 			WorkerFolders:  api.WorkerFolders{WorkspaceRoot: branchDir},
 		},
 	}})
 
 	parentTarget := api.NavigationTarget{ProjectID: testdbseed.DefaultProjectID, RootID: "outside", Path: parentRel, EntryKind: api.NavigationEntryKindFile, FileID: "fid-parent"}
 	workerTarget := api.NavigationTarget{ProjectID: testdbseed.DefaultProjectID, RootID: "outside", Path: workerRel, EntryKind: api.NavigationEntryKindFile, FileID: "fid-worker"}
+	branchTarget := api.NavigationTarget{ProjectID: testdbseed.DefaultProjectID, RootID: "branch-root", Path: "src/branch.go", EntryKind: api.NavigationEntryKindFile, FileID: "fid-branch"}
 
 	msgs := []api.Message{
 		{
@@ -103,9 +114,9 @@ func TestNavigationRefsResolvesWorkerSummaryQueueFallbackParentAndMissingAreas(t
 		{
 			ID:            "m-queue-fallback",
 			Role:          api.MessageRoleAssistant,
-			Content:       "Queue fallback $scratch/x",
+			Content:       "Queue fallback $scratch/x and " + branchFile,
 			WorkerID:      "job-fallback",
-			SourceContext: &api.SourceContext{Locations: []api.NavigationTarget{workerTarget}},
+			SourceContext: &api.SourceContext{Locations: []api.NavigationTarget{workerTarget, branchTarget}},
 		},
 		{
 			ID:            "m-parent",
@@ -133,8 +144,14 @@ func TestNavigationRefsResolvesWorkerSummaryQueueFallbackParentAndMissingAreas(t
 		}
 	}
 
-	if len(msgs[1].NavigationRefs) != 1 || msgs[1].NavigationRefs[0].Status != api.NavigationResolved || msgs[1].NavigationRefs[0].FileID != workerTarget.FileID || msgs[1].NavigationRefs[0].Path != workerRel {
-		t.Fatalf("queue fallback refs = %+v, want worker %+v", msgs[1].NavigationRefs, workerTarget)
+	if len(msgs[1].NavigationRefs) != 2 {
+		t.Fatalf("queue fallback refs = %+v, want 2 (scratch + branch)", msgs[1].NavigationRefs)
+	}
+	if ref := msgs[1].NavigationRefs[0]; ref.Status != api.NavigationResolved || ref.FileID != workerTarget.FileID || ref.Path != workerRel {
+		t.Fatalf("queue fallback scratch ref = %+v, want worker %+v", ref, workerTarget)
+	}
+	if ref := msgs[1].NavigationRefs[1]; ref.Status != api.NavigationResolved || ref.FileID != branchTarget.FileID || ref.RootID != "branch-root" || ref.Path != "src/branch.go" {
+		t.Fatalf("queue fallback branch ref = %+v, want branch %+v", ref, branchTarget)
 	}
 
 	if len(msgs[2].NavigationRefs) != 1 || msgs[2].NavigationRefs[0].Status != api.NavigationResolved || msgs[2].NavigationRefs[0].FileID != parentTarget.FileID || msgs[2].NavigationRefs[0].Path != parentRel {

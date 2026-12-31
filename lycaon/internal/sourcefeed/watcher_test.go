@@ -122,25 +122,46 @@ func TestProjectWatchRoutesSharedWatcherEvent(t *testing.T) {
 		ProjectDir: root, Kind: repochange.WorktreeChanged,
 		Paths: []string{"changed.go"}, Source: repochange.SourceWatcher,
 	})
-	if got := <-seen; got != projectID {
+	if got := testutil.Receive(t, "routed project watch event", seen); got != projectID {
 		t.Fatalf("routed event = %q", got)
 	}
 }
 
 func TestProjectWatchIgnoresHostMutationEvent(t *testing.T) {
-	root := t.TempDir()
-	seen := false
-	const projectID = "project-mutation-watch"
-	EnsureProjectWatch(t.Context(), nil, projectID, "", []RootSpec{{ID: "r1", WorkspaceID: "ws", Path: root}}, func(context.Context, string, ExternalBatch) {
-		seen = true
-	})
-	t.Cleanup(func() { StopProjectWatch(t.Context(), projectID) })
-	repochange.Notify(t.Context(), repochange.Event{
-		ProjectDir: root, Kind: repochange.WorktreeChanged,
-		Paths: []string{"changed.go"}, Source: repochange.SourceMutation,
-	})
-	if seen {
-		t.Fatal("host mutation was classified as an external source edit")
+	for _, order := range [][]repochange.Source{
+		{repochange.SourceMutation, repochange.SourceWatcher},
+		{repochange.SourceWatcher, repochange.SourceMutation},
+	} {
+		t.Run(string(order[0])+"_first", func(t *testing.T) {
+			root := t.TempDir()
+			testutil.FailErr(t, "write host.go", os.WriteFile(filepath.Join(root, "host.go"), []byte("package p\n"), 0o644))
+			testutil.FailErr(t, "write ext.go", os.WriteFile(filepath.Join(root, "ext.go"), []byte("package p\n"), 0o644))
+			var got []Change
+			w := &projectWatch{
+				callbacks: &workscope.Group{},
+				projectID: "project-mutation-watch",
+				roots:     []RootSpec{{ID: "r1", WorkspaceID: "ws", Path: root}},
+				external: func(_ context.Context, _ string, batch ExternalBatch) {
+					got = append(got, batch.Changes...)
+				},
+			}
+			w.changes = newChangeConverger(time.Hour, time.Hour, w.flushExternalChanges)
+			for _, src := range order {
+				path := "ext.go"
+				if src == repochange.SourceMutation {
+					path = "host.go"
+				}
+				w.observe(t.Context(), repochange.Event{
+					ProjectDir: root,
+					Kind:       repochange.WorktreeChanged,
+					Changes:    []repochange.WorktreeChange{{Path: path, Source: src}},
+				})
+			}
+			w.changes.close(t.Context())
+			if len(got) != 1 || got[0].Path != "ext.go" {
+				t.Fatalf("flushed external changes = %+v, want only ext.go (SourceMutation must be filtered)", got)
+			}
+		})
 	}
 }
 

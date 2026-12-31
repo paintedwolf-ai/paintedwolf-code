@@ -41,11 +41,11 @@ type observation struct {
 
 // recordDetails is what a stored result says beside its columns.
 type recordDetails struct {
-	PathsTouched []string          `json:"paths_touched"`
-	PathRoots    map[string]string `json:"path_roots"`
-	MintedWith   string            `json:"minted_with"`
-	MintedIn     string            `json:"minted_in"`
-	Program      string            `json:"program"`
+	PathsTouched []string            `json:"paths_touched"`
+	PathRoots    map[string][]string `json:"path_roots"`
+	MintedWith   string              `json:"minted_with"`
+	MintedIn     string              `json:"minted_in"`
+	Program      string              `json:"program"`
 }
 
 func (o observation) resolution() string {

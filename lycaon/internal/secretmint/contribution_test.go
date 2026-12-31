@@ -71,32 +71,43 @@ env_keys: [SECOND_VALUE, next_token]
 	cases := []struct {
 		tool string
 		args map[string]any
-		want int
+		want map[string]string
 	}{
-		{"write", map[string]any{"content": "password=one", "extra": "ACCESS_VALUE=two"}, 2},
-		{"vendor", map[string]any{"body": "ACCESS_VALUE=one", "other": "password=two"}, 2},
-		{"vendor", map[string]any{"body": `{"nested": {"CONFIG_VALUE": "one"}, "ACCESS_VALUE": "two"}`}, 2},
-		{"unknown", map[string]any{"nested": map[string]any{"ACCESS_VALUE": "one", "SECOND_VALUE": "two", "loginMaterial": "three", "passcode": "four"}}, 4},
-		{"command", map[string]any{"command": "vendorcli --create -x one --access-value two"}, 2},
-		{"command", map[string]any{"command": "vendorcli -x one"}, 0},
-		{"vendor_run", map[string]any{"command": "vendorcli --create -x one"}, 1},
-		{"vendor_input", map[string]any{"text": "vendorcli --create -x one\n"}, 1},
-		{"command", map[string]any{"command": "casecli --Create -P one"}, 1},
-		{"command", map[string]any{"command": "casecli --Create -p one"}, 0},
-		{"command", map[string]any{"command": "casecli --create -P one"}, 0},
-		{"command", map[string]any{"command": "vendorcli -x one -- --create"}, 0},
-		{"unknown", map[string]any{"next_token": "one", "password": "${VALUE}", "ACCESS_VALUE": "{{paintedwolf-secret:123e4567-e89b-42d3-a456-426614174000}}"}, 0},
+		{"write", map[string]any{"content": "password=one", "extra": "ACCESS_VALUE=two"}, map[string]string{"password": "one", "ACCESS_VALUE": "two"}},
+		{"vendor", map[string]any{"body": "ACCESS_VALUE=one", "other": "password=two"}, map[string]string{"ACCESS_VALUE": "one", "password": "two"}},
+		{"vendor", map[string]any{"body": `{"nested": {"CONFIG_VALUE": "one"}, "ACCESS_VALUE": "two"}`}, map[string]string{"CONFIG_VALUE": "one", "ACCESS_VALUE": "two"}},
+		{"unknown", map[string]any{"nested": map[string]any{"ACCESS_VALUE": "one", "SECOND_VALUE": "two", "loginMaterial": "three", "passcode": "four"}}, map[string]string{"ACCESS_VALUE": "one", "SECOND_VALUE": "two", "loginMaterial": "three", "passcode": "four"}},
+		{"command", map[string]any{"command": "vendorcli --create -x one --access-value two"}, map[string]string{"-x": "one", "--access-value": "two"}},
+		{"command", map[string]any{"command": "vendorcli -x one"}, map[string]string{}},
+		{"vendor_run", map[string]any{"command": "vendorcli --create -x one"}, map[string]string{"-x": "one"}},
+		{"vendor_input", map[string]any{"text": "vendorcli --create -x one\n"}, map[string]string{"-x": "one"}},
+		{"command", map[string]any{"command": "casecli --Create -P one"}, map[string]string{"-P": "one"}},
+		{"command", map[string]any{"command": "casecli --Create -p one"}, map[string]string{}},
+		{"command", map[string]any{"command": "casecli --create -P one"}, map[string]string{}},
+		{"command", map[string]any{"command": "vendorcli -x one -- --create"}, map[string]string{}},
+		{"unknown", map[string]any{"next_token": "one", "password": "${VALUE}", "ACCESS_VALUE": "{{paintedwolf-secret:123e4567-e89b-42d3-a456-426614174000}}"}, map[string]string{}},
 	}
 	for _, tc := range cases {
-		if hits := ins.Inspect(tc.tool, tc.args); len(hits) != tc.want {
-			t.Errorf("%s: got assignments %v, want %d", tc.tool, assignments(hits), tc.want)
+		hits := ins.Inspect(tc.tool, tc.args)
+		got := make(map[string]string, len(hits))
+		for _, hit := range hits {
+			got[hit.Assignment] = hit.Value
+		}
+		if len(hits) != len(tc.want) || len(got) != len(tc.want) {
+			t.Errorf("%s: got candidates %v, want %v", tc.tool, got, tc.want)
+			continue
+		}
+		for assignment, wantVal := range tc.want {
+			if gotVal, ok := got[assignment]; !ok || gotVal != wantVal {
+				t.Errorf("%s: assignment %q = %q (ok=%v), want %q (all=%v)", tc.tool, assignment, gotVal, ok, wantVal, got)
+			}
 		}
 	}
 	// Compiled views own their inputs and remain usable after source mutation.
 	first.CommandImages[0].ValueFlags[0] = "-z"
 	first.Surfaces["vendor"] = Surface{Kind: "content", ContentArg: "absent"}
-	if hits := ins.Inspect("command", map[string]any{"command": "vendorcli --create -x one"}); len(hits) != 1 {
-		t.Fatal("source mutation changed compiled command recognition")
+	if hits := ins.Inspect("command", map[string]any{"command": "vendorcli --create -x one"}); len(hits) != 1 || hits[0].Assignment != "-x" || hits[0].Value != "one" {
+		t.Fatalf("source mutation changed compiled command recognition: %+v", hits)
 	}
 	if hits := ins.Inspect("vendor", map[string]any{"body": "password=one"}); len(hits) != 1 {
 		t.Fatal("source mutation changed compiled surface")

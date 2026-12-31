@@ -17,12 +17,12 @@ func TestFindingGroupsCountBeforeSamplingAndKeepPackagesSeparate(t *testing.T) {
 	for _, name := range []string{"a", "b"} {
 		findings = append(findings, BuildSecurityFinding(FindingBuildOpts{DriverID: "sca", RuleID: "CVE-2026-12345", Kind: api.FindingKindSCA, Level: api.FindingLevelUnknown, Advisory: &api.AdvisoryRef{OSVID: "CVE-2026-12345", Package: &api.AdvisoryPackageRef{Name: name, Version: "1", Ecosystem: "go"}}}))
 	}
-	groups := GroupFindings(findings, 3)
+	groups := GroupFindings([]FolderFindings{{Findings: findings}}, 3)
 	if len(groups) != 3 || groups[0].Count != 1000 || groups[0].LocationCount != 1000 || len(groups[0].Locations) != 3 {
 		t.Fatalf("groups = %#v", groups)
 	}
 	slices.Reverse(findings)
-	if got := GroupFindings(findings, 3); !reflect.DeepEqual(groups, got) {
+	if got := GroupFindings([]FolderFindings{{Findings: findings}}, 3); !reflect.DeepEqual(groups, got) {
 		t.Fatal("grouping depends on input order")
 	}
 }

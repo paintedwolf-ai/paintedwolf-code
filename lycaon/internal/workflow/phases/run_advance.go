@@ -330,10 +330,11 @@ func (m *Service) TryAutoAdvanceThroughCommittedGates(ctx context.Context, runID
 	}
 	for i := 0; i < maxHops; i++ {
 		prev := run.CurrentPhase
-		run, _, err = m.tryAutoAdvanceOne(ctx, run.ID, AdvanceOptions{})
+		nextRun, _, err := m.tryAutoAdvanceOne(ctx, run.ID, AdvanceOptions{})
 		if err != nil {
-			return nil, err
+			return run, err
 		}
+		run = nextRun
 		if run.CurrentPhase == prev {
 			break
 		}

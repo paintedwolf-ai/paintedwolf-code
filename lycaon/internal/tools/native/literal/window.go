@@ -123,13 +123,28 @@ func runHead(inv *invocation) error {
 
 var errWindowDone = errors.New("window complete")
 
-// runWindow runs one head or tail input. A line window of stdin copies whole
-// input lines, so the producer's mappings carry through it.
+// runWindow runs one head or tail input. A byte window may split a character,
+// so only a line window keeps the source of stdin.
 func (inv *invocation) runWindow(in *input, w window, run func(*invocation, *input, window) error) error {
-	if !in.stdin || w.bytes || in.stream == nil {
+	if w.bytes {
 		return run(inv, in, w)
 	}
-	return inv.out.mapStdin(inv.ctx, in.stream, inv.owners.Revisions.Memory, func() error { return run(inv, in, w) })
+	return inv.keepSource(in, func() error { return run(inv, in, w) })
+}
+
+// keepSource runs a stage that copies whole input lines. The producer's
+// mappings carry through the lines that it copies from stdin.
+func (inv *invocation) keepSource(in *input, run func() error) error {
+	if !in.stdin || in.stream == nil {
+		return run()
+	}
+	return inv.out.mapStdin(inv.ctx, in.stream, inv.owners.Revisions.Memory, run)
+}
+
+// copyLines visits an input's lines for a stage that copies them, possibly
+// beside a number.
+func (inv *invocation) copyLines(in *input, visit func(fragment) error) error {
+	return inv.keepSource(in, func() error { return eachLine(in, visit) })
 }
 
 func headInput(inv *invocation, in *input, w window) error {

@@ -75,7 +75,19 @@ func TestStageRunReportsSignalStatusAndProcessorTime(t *testing.T) {
 	if stage.ExitStatus() != 128+int(syscall.SIGINT) {
 		t.Fatalf("signaled stage status = %d, want %d", stage.ExitStatus(), 128+int(syscall.SIGINT))
 	}
+	if result.Signal != "SIGINT" {
+		t.Fatalf("signaled pipeline Signal = %q, want %q", result.Signal, "SIGINT")
+	}
 	if stage.UserTime+stage.SystemTime <= 0 {
 		t.Fatalf("reaped stage reported no processor time: %+v", stage)
+	}
+
+	plain, err := RunPipeline(context.Background(), []Stage{{Name: "sh", Args: []string{"-c", "exit 130"}}}, ExecOpts{Launch: HostLaunch("exec test"), Dir: t.TempDir()})
+	testutil.FailErr(t, "plain exit 130 pipeline", err)
+	if plain == nil || len(plain.Stages) != 1 || plain.Stages[0].ExitStatus() != 130 {
+		t.Fatalf("plain exit 130 result = %+v", plain)
+	}
+	if plain.Signal != "" {
+		t.Fatalf("ordinary exit 130 reported Signal = %q, want empty", plain.Signal)
 	}
 }

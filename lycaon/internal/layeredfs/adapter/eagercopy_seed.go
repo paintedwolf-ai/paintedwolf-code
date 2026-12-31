@@ -176,12 +176,6 @@ func (a *seedAccumulator) walkAndSeedRoot(g RootGrant, seedDir, pristineDir stri
 			return err
 		}
 		rel := filepath.ToSlash(relOS)
-		if d.Name() == ".lycaon" && d.IsDir() {
-			if err := leave(srcPath); err != nil {
-				return err
-			}
-			return filepath.SkipDir
-		}
 		if d.Name() == ".git" {
 			if err := leave(srcPath); err != nil {
 				return err

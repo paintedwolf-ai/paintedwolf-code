@@ -172,6 +172,16 @@ func apiSnippetFallbackEligible(c indexCandidate) bool {
 		strings.TrimSpace(c.Title) != ""
 }
 
+func apiSnippetFallbackHit(c indexCandidate, scorer *queryScorer) WebHit {
+	fallback := pageProbe{
+		live:        true,
+		title:       strings.TrimSpace(c.Title),
+		description: strings.TrimSpace(c.APISnippet),
+		mainContent: true,
+	}
+	return hitFromProbe(c, fallback, scorer)
+}
+
 func hitFromProbe(c indexCandidate, probe pageProbe, scorer *queryScorer) WebHit {
 	title := strings.TrimSpace(probe.title)
 	if title == "" {

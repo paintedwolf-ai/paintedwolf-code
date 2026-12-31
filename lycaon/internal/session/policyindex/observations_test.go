@@ -132,3 +132,48 @@ func TestUnavailableReadScopePreservesIndependentPolicyAndEffects(t *testing.T) 
 	}))
 	policyReject(t, check(t.Context(), []agentpolicy.Target{{RootID: first.ID, Path: "file.go", Mutation: true}}), "POLICY_CONTEXT_UNAVAILABLE")
 }
+
+func TestObservedScopesDeduplicatesBeforeLimitAndReportsOverflow(t *testing.T) {
+	m, sess, roots := policyFixture(t)
+	root := roots.roots[0]
+	writePolicy(t, root.Path, "older/AGENTS.md", "Older folder instructions")
+	writePolicy(t, root.Path, "repeated/AGENTS.md", "Repeated folder instructions")
+
+	history := []api.Message{
+		{ID: "request", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Authority: api.ContentAuthorityUser, Content: "Work across folders"},
+		observedPolicyMessage(sess.ProjectID, root.ID, "older/file.go"),
+	}
+	// More files of one folder than the limit are still one scope.
+	for i := range maxObservedScopes + 1 {
+		history = append(history, observedPolicyMessage(sess.ProjectID, root.ID, fmt.Sprintf("repeated/file-%d.go", i)))
+	}
+
+	delivery, err := m.ResolveCurrent(t.Context(), sess, history)
+	testutil.FailErr(t, "resolve deduplicated observed scopes", err)
+	if delivery.Status == StatusScopeLimit {
+		t.Fatalf("files of two folders hit the scope limit: status=%s", delivery.Status)
+	}
+	joined := ""
+	for _, msg := range delivery.Messages {
+		joined += msg.Content + "\n"
+	}
+	if !strings.Contains(joined, "Older folder instructions") {
+		t.Fatalf("many files of one folder hid the older folder's instructions:\n%s", joined)
+	}
+	if !strings.Contains(joined, "Repeated folder instructions") {
+		t.Fatalf("missing repeated folder instructions:\n%s", joined)
+	}
+
+	// Exceeding maxObservedScopes distinct folders emits the scope limit notice.
+	overflowHistory := []api.Message{
+		{ID: "request-overflow", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Authority: api.ContentAuthorityUser, Content: "Scan many folders"},
+	}
+	for i := range maxObservedScopes + 1 {
+		overflowHistory = append(overflowHistory, observedPolicyMessage(sess.ProjectID, root.ID, filepath.ToSlash(filepath.Join("dir", string(rune('a'+(i/26))), string(rune('a'+(i%26))), "file.go"))))
+	}
+	overflowDelivery, err := m.ResolveCurrent(t.Context(), sess, overflowHistory)
+	testutil.FailErr(t, "resolve overflowing distinct observed scopes", err)
+	if overflowDelivery.Status != StatusScopeLimit {
+		t.Fatalf("overflow status = %q, want %q", overflowDelivery.Status, StatusScopeLimit)
+	}
+}

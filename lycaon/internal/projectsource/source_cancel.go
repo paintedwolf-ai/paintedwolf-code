@@ -9,14 +9,16 @@ import (
 // A canceled preparation owns only its private stage and new recovery references.
 func (s *SourceMutationService) cancelSourcePreparation(ctx context.Context, row *sourceMutationRow) error {
 	plan := &row.Plan
-	if plan.EffectStarted {
-		return nil
-	}
-	if plan.StageIdentity != "" {
+	// The stage holds only this operation's own copy. A held source of a move
+	// between volumes still needs it.
+	if plan.StageIdentity != "" && !plan.HoldStarted {
 		if err := clearSourceStage(plan); err != nil && !os.IsNotExist(err) {
 			return err
 		}
 		plan.StageIdentity = ""
+	}
+	if plan.EffectStarted {
+		return nil
 	}
 	if plan.RecoveryID == row.ID {
 		if s.Journal.db == nil {

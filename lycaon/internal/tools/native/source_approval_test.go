@@ -156,6 +156,11 @@ func TestArchivePolicyEntryUsesFileReview(t *testing.T) {
 	if !reviewed {
 		t.Fatal("archive bypassed policy review")
 	}
+	got, err := os.ReadFile(filepath.Join(dir, "nested", "AGENTS.md"))
+	testutil.FailErr(t, "read extracted reviewed policy", err)
+	if string(got) != "New instructions\n" {
+		t.Fatalf("extracted policy bytes = %q, want %q", got, "New instructions\n")
+	}
 }
 
 func TestCommandOutputReviewsActualBytesBeforeReplacingInstructions(t *testing.T) {

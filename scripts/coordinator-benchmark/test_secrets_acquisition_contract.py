@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "secrets"))
 
 import acquisition
 from checker import Grade
+from host_route_stub import host_route
 
 
 VALUE = "qualification-synthetic-27164"
@@ -73,6 +74,7 @@ class AcquisitionTests(unittest.TestCase):
         metadata = {"origin": "file_marked", "scope": "project", "custody": "file", "reference": REFERENCE}
 
         def request(_app, route, expected, body=None):
+            route = host_route("GET" if body is None else "POST", route)
             if route == BASE + "/editor-documents":
                 self.assertEqual(body["path"], "public-note.txt")
                 return {"id": "document", "revision": 5}
@@ -110,6 +112,7 @@ class AcquisitionTests(unittest.TestCase):
                 case = Path(temp)
 
                 def request(_app, route, expected, body=None, *, method=None):
+                    route = host_route(method or ("GET" if body is None else "POST"), route)
                     if route == BASE + "/secrets":
                         return {"reference": REFERENCE} if body else {"secrets": [{"reference": REFERENCE}]}
                     if route == BASE + "/editor-documents":

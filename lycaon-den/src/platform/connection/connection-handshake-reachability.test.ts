@@ -106,6 +106,12 @@ describe("connection handshake gating, cached reconnect, and generation-scoped r
     subscribeEvents.mockClear();
     reconcileActiveScope.mockClear();
 
+    // Reconnecting with the same host_id and boot_id does not trigger reconciliation.
+    await mod.connectAppBackend(appStore);
+    expect(reconcileActiveScope).not.toHaveBeenCalled();
+    refreshPreflight.mockClear();
+    subscribeEvents.mockClear();
+
     // Restart on the same endpoint with a new boot_id (same host_id, same store_revision).
     hostReply = testHostInfo({ host_id: "host-stable", boot_id: "boot-2", contract_version: "1.0.0" });
     await mod.connectAppBackend(appStore);
@@ -291,10 +297,11 @@ describe("connection handshake gating, cached reconnect, and generation-scoped r
     const c1 = mod.attachKnownBackend(appStore, sharedConnection);
     const c1Ready = mod.waitForKnownBackendHandshake(c1);
 
+    let healthOk = true;
     // Response headers arriving during a pending handshake must not mark connected or fire preflight.
     vi.stubGlobal("fetch", vi.fn((url: string) => {
       if (url.endsWith("/v1/projects")) return Promise.resolve(new Response("bad gateway", { status: 502 }));
-      if (url.endsWith("/health")) return Promise.resolve(new Response(JSON.stringify({ status: "ok" }), { status: 200 }));
+      if (url.endsWith("/health")) return Promise.resolve(new Response(JSON.stringify({ status: "ok" }), { status: healthOk ? 200 : 503 }));
       return Promise.resolve(new Response("{}", { status: 200 }));
     }));
     await lycaonFetch(bound1, "/v1/providers");
@@ -321,6 +328,12 @@ describe("connection handshake gating, cached reconnect, and generation-scoped r
     const res502 = await lycaonFetch(bound1, "/v1/projects");
     expect(res502.status).toBe(502);
     expect(appStore.state.sidecarStatus).toBe("connected");
+
+    // Nor when the old connection's health check fails too: only its own request does.
+    healthOk = false;
+    await expect(lycaonFetch(bound1, "/v1/projects")).rejects.toMatchObject({ reachability: "unreachable", responseStatus: 502 });
+    expect(appStore.state.sidecarStatus).toBe("connected");
+    healthOk = true;
 
     // Stale reachability probe failure arriving while a newer probe is still active must not disconnect.
     const staleProbe = deferred<boolean>();

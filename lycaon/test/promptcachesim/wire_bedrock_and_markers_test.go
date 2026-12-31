@@ -65,3 +65,17 @@ func TestCheckNoRawCacheMarkersInspectsFieldNamesNotUserText(t *testing.T) {
 		t.Fatalf("forbidden field cache_control violations = %+v, want 1", parsedField.Violations)
 	}
 }
+
+func TestCheckNoRawCacheMarkersReportsUnreadableBody(t *testing.T) {
+	broken := &ParsedRequest{Grammar: GrammarOllamaChat}
+	checkNoRawCacheMarkers(broken, []byte(`{"messages":[{"role":"user",`))
+	if len(broken.Violations) != 1 || broken.Violations[0].Code != "unreadable_wire_body" || !broken.Violations[0].Blocking {
+		t.Fatalf("broken body violations = %+v, want 1 blocking unreadable_wire_body violation", broken.Violations)
+	}
+
+	clean := &ParsedRequest{Grammar: GrammarOllamaChat}
+	checkNoRawCacheMarkers(clean, []byte(`{"messages":[{"role":"user","content":"ok","count":9007199254740993}]}`))
+	if len(clean.Violations) != 0 {
+		t.Fatalf("clean body violations = %+v, want 0", clean.Violations)
+	}
+}

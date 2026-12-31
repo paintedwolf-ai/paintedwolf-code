@@ -24,6 +24,7 @@ import (
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/lycaon/lycaon/internal/api"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/mcp/mcptest"
 	"github.com/lycaon/lycaon/internal/presence"
 	"github.com/lycaon/lycaon/internal/programtest"
@@ -103,7 +104,7 @@ func TestAPIConformance(t *testing.T) {
 	h := wiring.BuildForTest(t, wiring.WithChangeDebounce(conformanceDebounce), wiring.WithFileOperationHold(sweep.hold.wait),
 		wiring.WithInstalledPack(filepath.Join("testdata", "conformance-pack")),
 		wiring.WithMCPConnector(conformanceMCP()), wiring.WithModelFeedFixture(),
-		wiring.WithPresenceClock(programtest.NewManualClock()))
+		wiring.WithUtilityCallsPolicy(llm.UtilityCallsEnabled), wiring.WithPresenceClock(programtest.NewManualClock()))
 	hub := h.MemoryHub()
 	if hub == nil {
 		t.Fatal("conformance sweep needs the in-memory event hub")
@@ -436,7 +437,7 @@ func (s *conformanceSweep) observe(ctx context.Context, ex *conformanceExchange)
 		}
 	}
 	valid := s.checkResponse(ctx, *ex)
-	s.recordOutcome(*ex, valid)
+	s.recordOutcome(ctx, *ex, valid)
 	s.checkErrorCopy(*ex)
 	s.secrets.scanExchange(s.findings, *ex)
 }
@@ -514,14 +515,28 @@ func (f *conformanceFindings) notes() []string {
 	return append([]string(nil), f.info...)
 }
 
-func (s *conformanceSweep) recordOutcome(ex conformanceExchange, valid bool) {
+func (s *conformanceSweep) recordOutcome(ctx context.Context, ex conformanceExchange, valid bool) {
+	// Only the success recipe owns completion. Other probes may deliberately
+	// cancel work or hold it open. A warming read needs a later ready response.
+	completed := valid && ex.status/100 == 2
+	if completed && ex.status == http.StatusAccepted {
+		completed = false
+		if ex.req.probe == "success" {
+			if err := s.checkAccepted(ctx, ex); err != nil {
+				s.findings.add(ruleOperationsSucceed, ex.req.op.ID, "completion", "%v", err)
+			} else {
+				completed = true
+			}
+		}
+	}
+
 	s.outcomes.mu.Lock()
 	defer s.outcomes.mu.Unlock()
 	id := ex.req.op.ID
 	if valid {
 		s.corpus.record(ex)
 	}
-	if valid && ex.status/100 == 2 {
+	if completed {
 		s.outcomes.succeeded[id] = true
 		return
 	}

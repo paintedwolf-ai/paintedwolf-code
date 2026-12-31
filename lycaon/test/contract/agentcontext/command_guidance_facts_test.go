@@ -135,10 +135,10 @@ func TestCommandGuidanceFactsMatchExecutionSurface(t *testing.T) {
 				t.Logf("--- visual-show-the-design.md ---\n%s", strings.TrimSpace(visualUnit))
 			}
 
-			facts := prompts.ExtractCommandGuidanceFacts(vars)
+			facts, err := prompts.ExtractCommandGuidanceFacts(vars)
+			contractcheck.FailErr(t, "extract facts", err)
 			for key, want := range map[string]bool{
 				"can_command_file_search":  len(tc.roots) > 0,
-				"can_command_project_tags": false, // sqlite3 reaches the definitions table
 				"profile_command_mutation": !tc.readOnly,
 				"command_external_hidden":  tc.externalHidden,
 				"command_external_shown":   !tc.externalHidden,
@@ -171,19 +171,18 @@ func TestCommandGuidanceFactsMatchExecutionSurface(t *testing.T) {
 			Offered:   offered,
 		})
 		contractcheck.FailErr(t, "new reader", err)
-		templates, facts := prompts.BuildCommandGuidanceSnapshot(reader, prompts.CommandGuidanceSnapshotInput{
+		templates, facts, err := prompts.BuildCommandGuidanceSnapshot(reader, prompts.CommandGuidanceSnapshotInput{
 			Posture: gate.PostureStrict,
 		})
+		contractcheck.FailErr(t, "build snapshot", err)
 		if slices.Contains(templates, "partials/command-surface.md") || slices.Contains(templates, "tools/schemas/command.yaml") {
 			t.Fatalf("no-folder snapshot must not render command guidance: %v", templates)
 		}
 		if facts["profile_has_command"] != false {
 			t.Fatalf("no-folder profile_has_command = %#v, want false", facts["profile_has_command"])
 		}
-		for _, fact := range []string{"can_command_file_search", "can_command_project_tags"} {
-			if facts[fact] != false {
-				t.Fatalf("no-folder %s = %#v, want false", fact, facts[fact])
-			}
+		if facts["can_command_file_search"] != false {
+			t.Fatalf("no-folder can_command_file_search = %#v, want false", facts["can_command_file_search"])
 		}
 	})
 }

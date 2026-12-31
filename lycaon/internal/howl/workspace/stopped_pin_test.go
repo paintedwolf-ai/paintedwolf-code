@@ -93,6 +93,7 @@ func TestStoppedSaveLeavesTheChatUsable(t *testing.T) {
 func stopSaveEverywhere(t *testing.T) {
 	for _, first := range []bool{true, false} {
 		stopped := true
+		stops := 0
 		for n := 1; stopped; n++ {
 			dir := filepath.Join(t.TempDir(), "private")
 			d := NewDirectory(dir, func() error { return os.Mkdir(dir, 0o700) })
@@ -107,6 +108,9 @@ func stopSaveEverywhere(t *testing.T) {
 				t.Errorf("first save %t, stop %d: %v does not say that it was stopped", first, n, err)
 			}
 			stopped = ctx.left == 0
+			if stopped {
+				stops++
+			}
 
 			var attached int
 			testutil.FailErr(t, "list databases", d.ledger.db.QueryRowContext(t.Context(), "SELECT count(*) FROM pragma_database_list WHERE name='durable'").Scan(&attached))
@@ -117,6 +121,9 @@ func stopSaveEverywhere(t *testing.T) {
 				t.Errorf("first save %t, stop %d: next save: %v", first, n, err)
 			}
 			testutil.FailErr(t, "close", d.Close())
+		}
+		if stops == 0 {
+			t.Fatalf("first save %t: exercised 0 stop points", first)
 		}
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -228,14 +229,7 @@ func validateFzfTerminalArgs(args []string) error {
 		fields = append(fields, commandprogram.Field{Value: a})
 	}
 	if _, err := (commandprogram.CatalogBinder{}).Bind(spec, fields); err != nil {
-		var bindErr *commandprogram.ArgvError
-		if errors.As(err, &bindErr) {
-			return &toolrejection.ToolReject{
-				Code: bindErr.Code,
-				Data: bindErr.Facts(spec),
-			}
-		}
-		return err
+		return nativeutility.ArgvRejection(err, spec)
 	}
 	return nil
 }

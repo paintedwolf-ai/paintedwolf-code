@@ -206,11 +206,19 @@ func TestPhaseReviewPolicyDecidesOnlyWhenRead(t *testing.T) {
 			}
 			current, err := os.ReadFile(target)
 			testutil.FailErr(t, "read source", err)
-			if landed := string(current) == "after\n"; landed != tc.landed {
-				t.Fatalf("file holds %q, want landed %v", current, tc.landed)
+			wantContent := "before\n"
+			if tc.landed {
+				wantContent = "after\n"
 			}
-			if reviewed := len(manager.requests) == 1; reviewed != tc.reviewed {
-				t.Fatalf("review requests = %+v, want reviewed %v", manager.requests, tc.reviewed)
+			if string(current) != wantContent {
+				t.Fatalf("file holds %q, want %q", current, wantContent)
+			}
+			wantRequests := 0
+			if tc.reviewed {
+				wantRequests = 1
+			}
+			if len(manager.requests) != wantRequests {
+				t.Fatalf("review requests = %d (%+v), want %d", len(manager.requests), manager.requests, wantRequests)
 			}
 		})
 	}

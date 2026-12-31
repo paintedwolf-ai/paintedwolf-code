@@ -103,8 +103,8 @@ func ObservedURLsSorted(ev Ledger) []string {
 
 // touchPath records a path token the tool result observed, resolved to its
 // durable (root, scope-relative) identity. The first observed path becomes
-// the record's primary Path/RootID; paths rooted elsewhere are recorded in
-// paths.owners so assembly can key them independently of the primary.
+// the record's primary Path/RootID; a path seen under any other root keeps
+// every root in paths.owners, so one relative path in two folders is two files.
 func (rec *Record) touchPath(roots CitationRoots, token, tier string) {
 	if rec == nil {
 		return
@@ -134,18 +134,23 @@ func (rec *Record) touchIdentity(id PathIdentity, tier string) {
 		rec.paths.tiers = make(map[string]string)
 	}
 	rec.paths.tiers[id.ScopeRel] = mergePathFidelity(rec.paths.tiers[id.ScopeRel], tier)
-	if id.RootID != rec.RootID {
-		if rec.paths.owners == nil {
-			rec.paths.owners = make(map[string]string)
-		}
-		rec.paths.owners[id.ScopeRel] = id.RootID
+	indexed := slices.Contains(rec.paths.touched, id.ScopeRel)
+	var owners []string
+	if indexed || rec.Path == id.ScopeRel {
+		owners = rec.pathRootIDs(id.ScopeRel)
 	}
-	for _, existing := range rec.paths.touched {
-		if existing == id.ScopeRel {
-			return
+	if !slices.Contains(owners, id.RootID) {
+		owners = append(slices.Clone(owners), id.RootID)
+		if len(owners) > 1 || id.RootID != rec.RootID {
+			if rec.paths.owners == nil {
+				rec.paths.owners = make(map[string][]string)
+			}
+			rec.paths.owners[id.ScopeRel] = owners
 		}
 	}
-	rec.paths.touched = append(rec.paths.touched, id.ScopeRel)
+	if !indexed {
+		rec.paths.touched = append(rec.paths.touched, id.ScopeRel)
+	}
 }
 
 // touchURL records a URL the tool result named: the first becomes the primary (the
@@ -329,13 +334,11 @@ func ContentPathsForRecord(rec Record) []string {
 			if len(byLine) == 0 {
 				continue
 			}
-			p = NormalizeLedgerPath(recordDisplayKey(rec, NormalizeLedgerPath(p)))
-			if p == "" {
-				continue
-			}
-			if _, ok := seen[p]; !ok {
-				seen[p] = struct{}{}
-				out = append(out, p)
+			for _, key := range recordDisplayKeys(rec, NormalizeLedgerPath(p)) {
+				if _, ok := seen[key]; !ok {
+					seen[key] = struct{}{}
+					out = append(out, key)
+				}
 			}
 		}
 		sort.Strings(out)

@@ -100,7 +100,11 @@ func (o *scriptedOperator) resolveApproval(ctx context.Context, checkpoint wire.
 		responseKind = "fixture_access_denied"
 	}
 	if option != "" {
-		responseKind = "fixture_approved_once"
+		if o.result.Sandbox != nil && o.result.Sandbox.Kind.taskGrant() {
+			responseKind = "fixture_approved_task"
+		} else {
+			responseKind = "fixture_approved_once"
+		}
 	}
 	if counted && checkpoint.ToolApproval != nil && checkpoint.ToolApproval.JoinedCount <= 1 {
 		subject := string(checkpoint.ToolApproval.Plan.Subject.Kind)

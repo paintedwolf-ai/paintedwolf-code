@@ -30,6 +30,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -37,6 +38,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/recordcommitstest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
@@ -202,6 +204,33 @@ var databaseStopProducers = map[shell.ErrorKind]struct {
 		held, err := other.BeginTx(t.Context(), nil)
 		testutil.FailErr(t, "hold its write lock", err)
 		t.Cleanup(func() { _ = held.Rollback() })
+	}},
+	// An earlier call of the chat has a commit that nothing has settled yet.
+	shell.RecordsHeld: {script: `sqlite3 "$db/` + workspace.RecordsName + `" "INSERT INTO shared_findings(summary, body) VALUES ('later', 'text')"`, before: func(t *testing.T, w databaseWorld) {
+		bench := recordcommitstest.New(t, w.f.Session)
+		bench.After = recordcommitstest.Expired
+		bench.Open()
+		earlier := bench.Store.Begin(w.f.Session, "earlier", "fixture")
+		proposal, err := earlier.Propose(t.Context(), "earlier", []recordrelations.WriteRequest{{
+			Relation: recordrelations.SharedFindings, Service: recordcommitstest.Findings, Op: recordrelations.RequestInsert,
+			Columns: []string{"summary"}, Values: map[string]any{"finding_id": "earlier", "summary": "earlier"}, ID: "earlier", Settles: recordrelations.SettleCommit,
+		}}, recordcommits.Admission{})
+		testutil.FailErr(t, "propose the earlier commit", err)
+		_, err = earlier.Prepare(t.Context(), proposal, "root", 1)
+		testutil.FailErr(t, "prepare the earlier commit", err)
+		profile := w.f.defaultProfile
+		profile.Records = []recordrelations.Kind{"session", "root", "coordination", "sandbox"}
+		profile.RecordWriteOperations = recordcommitstest.Operations()
+		w.f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return []sandbox.ToolProfile{profile} })
+		configure := w.f.Configure
+		w.f.Configure = func(tc *tools.ToolContext) {
+			configure(tc)
+			tc.Host.RecordReaders = bench.Readers()
+		}
+		w.f.Host.Executor.Records.SetWrites(toolexecution.RecordWrites{
+			Store: bench.Store, Relations: recordcommitstest.Relations(), Profiles: w.f.Boundary,
+			Current: func(_ context.Context, tc tools.ToolContext) (tools.ToolContext, error) { return tc, nil },
+		})
 	}},
 	shell.Recovery: {script: `sqlite3 "$db/root.db" 'SELECT i FROM kept'`, before: func(t *testing.T, w databaseWorld) {
 		testutil.FailErr(t, "empty the saved database", os.Truncate(w.saved(t), 0))
@@ -431,6 +460,14 @@ func TestRecordsStopRecoveryTargetsAndPostCommitSafety(t *testing.T) {
 	}
 	if shell.ReadOnly.IsRecoverySafe() || shell.UnknownObject.IsRecoverySafe() {
 		t.Fatal("control failed: non-record stops must not be recovery-safe after earlier commits")
+	}
+	for reason, refused := range map[shell.ErrorKind]error{
+		shell.PlanInvalid:       &recordrelations.RequestInvalidError{Table: "workers", Reason: "check_immutable"},
+		shell.DatabaseHostOwned: &recordrelations.HostOwnedError{Table: "workers", Column: "round"},
+	} {
+		if rel, ok := shell.RecoveryTarget(reason, refused); !ok || rel != "workers" {
+			t.Fatalf("%s names relation %q, %t", reason, rel, ok)
+		}
 	}
 	if rel, ok := shell.RecoveryTarget(shell.RecordsReadOnly, nil); !ok || rel != "" {
 		t.Fatalf("RecordsReadOnly RecoveryTarget = (%q, %v), want (\"\", true)", rel, ok)

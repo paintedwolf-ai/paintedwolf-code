@@ -52,6 +52,7 @@ jobs:
           ref: ${{ inputs.source-sha || github.sha }}
 
       - uses: ./.github/actions/setup-verification
+        timeout-minutes: 15
         with:
           ocr-engine: 'false'
           playwright: 'true'

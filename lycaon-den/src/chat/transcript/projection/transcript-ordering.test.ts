@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Message, ProgressStep } from "../../../api/types.ts";
 import { messagesToTranscriptItems } from "./transcript-items.ts";
 import { createTranscriptDisplayProjector } from "./transcript-display-projection.ts";
-import { sortTranscriptItemsByOrd } from "./transcript-item-order.ts";
+import { buildTranscriptOrder, sortItemsInOrder } from "./transcript-item-order.ts";
 
 describe("transcript-items", () => {
 
@@ -54,7 +54,7 @@ describe("transcript-items", () => {
     expect(createTranscriptDisplayProjector()([message], undefined)[0]!).toEqual([]);
   });
 
-  it("sortTranscriptItemsByOrd orders by immutable ord, not wire ts or arrival index", () => {
+  it("orders by immutable ord, not wire ts or arrival index", () => {
     const sharedTs = "2026-01-01T00:00:02.000Z";
     const messages = [
       { id: "u1", ord: 1, role: "user" as const, origin: "user" as const, authority: "user" as const, trust_tier: "trusted" as const, content: "go", created_at: "2026-01-01T00:00:09.000Z" },
@@ -88,7 +88,7 @@ describe("transcript-items", () => {
       },
     ];
     // The first row carries the latest timestamp and the rest tie, so only ord can order them.
-    const items = sortTranscriptItemsByOrd(messagesToTranscriptItems(messages), messages);
+    const items = sortItemsInOrder(messagesToTranscriptItems(messages), buildTranscriptOrder(messages));
     const keys = items.map((item) => item.key);
     expect(keys[0]).toBe("u1");
     expect(createTranscriptDisplayProjector()(messages, undefined, { verboseMode: true })[0]![0]!.key).toBe("u1");

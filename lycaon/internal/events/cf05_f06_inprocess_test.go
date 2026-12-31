@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/rand/v2"
@@ -16,6 +17,12 @@ import (
 func cf05F06RNG(idx int) *rand.Rand {
 	sum := sha256.Sum256([]byte(fmt.Sprintf("20261127:F06:%d", idx)))
 	return rand.New(rand.NewPCG(binary.BigEndian.Uint64(sum[0:8]), binary.BigEndian.Uint64(sum[8:16])))
+}
+
+func cf05F06Subscribers(hub *MemoryHub) int {
+	hub.mu.Lock()
+	defer hub.mu.Unlock()
+	return len(hub.subscribers)
 }
 
 // TestCF05_F06_SubscribersAndContinuityGapsInProcess runs 400 deterministically seeded F06 instances
@@ -54,10 +61,7 @@ func TestCF05_F06_SubscribersAndContinuityGapsInProcess(t *testing.T) {
 			clients[c] = &clientState{ch: ch, unsub: unsub}
 		}
 
-		hub.mu.Lock()
-		activeSubs := len(hub.subscribers)
-		hub.mu.Unlock()
-		if activeSubs != clientCount {
+		if activeSubs := cf05F06Subscribers(hub); activeSubs != clientCount {
 			t.Fatalf("instance %d active subscribers=%d want %d", i, activeSubs, clientCount)
 		}
 
@@ -72,7 +76,20 @@ func TestCF05_F06_SubscribersAndContinuityGapsInProcess(t *testing.T) {
 		for c, cs := range clients {
 			for b := 0; b < burstLen; b++ {
 				select {
-				case env := <-cs.ch:
+				case env, ok := <-cs.ch:
+					if !ok {
+						t.Fatalf("instance %d client %d channel closed at burst %d", i, c, b)
+					}
+					var payload struct {
+						Seq *int `json:"seq"`
+					}
+					testutil.FailErr(t, "decode burst payload", json.Unmarshal(env.Data, &payload))
+					if payload.Seq == nil || *payload.Seq != b {
+						t.Fatalf("instance %d client %d burst %d got payload %s", i, c, b, string(env.Data))
+					}
+					if env.Cursor == "" || env.Cursor == cs.cursor {
+						t.Fatalf("instance %d client %d burst %d cursor did not advance: %q", i, c, b, env.Cursor)
+					}
 					cs.cursor = env.Cursor
 					cs.wakes++
 				default:
@@ -91,10 +108,7 @@ func TestCF05_F06_SubscribersAndContinuityGapsInProcess(t *testing.T) {
 			victim.unsub()
 
 			// Hidden surface must NOT hold a subscription.
-			hub.mu.Lock()
-			gotSubs := len(hub.subscribers)
-			hub.mu.Unlock()
-			if gotSubs != clientCount-1 {
+			if gotSubs := cf05F06Subscribers(hub); gotSubs != clientCount-1 {
 				t.Fatalf("instance %d drop %d activeSubs=%d want %d", i, d, gotSubs, clientCount-1)
 			}
 
@@ -108,7 +122,20 @@ func TestCF05_F06_SubscribersAndContinuityGapsInProcess(t *testing.T) {
 					continue
 				}
 				select {
-				case env := <-cs.ch:
+				case env, ok := <-cs.ch:
+					if !ok {
+						t.Fatalf("instance %d survivor %d channel closed during drop %d", i, idx, d)
+					}
+					var payload struct {
+						Drop *int `json:"drop"`
+					}
+					testutil.FailErr(t, "decode survivor payload", json.Unmarshal(env.Data, &payload))
+					if payload.Drop == nil || *payload.Drop != d {
+						t.Fatalf("instance %d survivor %d drop %d got payload %s", i, idx, d, string(env.Data))
+					}
+					if env.Cursor == "" || env.Cursor == cs.cursor {
+						t.Fatalf("instance %d survivor %d drop %d cursor did not advance: %q", i, idx, d, env.Cursor)
+					}
 					cs.cursor = env.Cursor
 					cs.wakes++
 				default:
@@ -124,11 +151,29 @@ func TestCF05_F06_SubscribersAndContinuityGapsInProcess(t *testing.T) {
 			victim.ch = ch
 			victim.unsub = unsub
 			select {
-			case env := <-victim.ch:
+			case env, ok := <-victim.ch:
+				if !ok {
+					t.Fatalf("instance %d reconnected client channel closed on drop %d", i, d)
+				}
+				var payload struct {
+					Drop *int `json:"drop"`
+				}
+				testutil.FailErr(t, "decode replayed payload", json.Unmarshal(env.Data, &payload))
+				if payload.Drop == nil || *payload.Drop != d {
+					t.Fatalf("instance %d reconnected client drop %d got payload %s (savedCursor=%q, env.Cursor=%q)", i, d, string(env.Data), savedCursor, env.Cursor)
+				}
+				if env.Cursor == "" || env.Cursor == savedCursor {
+					t.Fatalf("instance %d reconnected client drop %d cursor did not progress past %q: got %q", i, d, savedCursor, env.Cursor)
+				}
 				victim.cursor = env.Cursor
 				victim.wakes++
 			default:
 				t.Fatalf("instance %d reconnected client missed replayed event on drop %d", i, d)
+			}
+			select {
+			case extra, ok := <-victim.ch:
+				t.Fatalf("instance %d reconnected client drop %d had unexpected extra buffered event (ok=%v): %+v", i, d, ok, extra)
+			default:
 			}
 		}
 
@@ -141,15 +186,15 @@ func TestCF05_F06_SubscribersAndContinuityGapsInProcess(t *testing.T) {
 		for _, cs := range clients {
 			cs.unsub()
 		}
-		hub.mu.Lock()
-		remaining := len(hub.subscribers)
-		hub.mu.Unlock()
-		if remaining != 0 {
+		if remaining := cf05F06Subscribers(hub); remaining != 0 {
 			t.Fatalf("instance %d leaked %d subscriptions after close", i, remaining)
 		}
 	}
+}
 
-	// Also verify ReplayCapacity eviction triggers ErrReplayUnavailable.
+// A cursor older than what the hub still holds cannot be resumed.
+func TestReplayEvictionMakesAnOldCursorUnavailable(t *testing.T) {
+	viewer := testutil.HostOwner()
 	hub := NewMemoryHub()
 	projID := "00000000-0000-4000-8000-000000009999"
 	ch, unsub, err := hub.Subscribe(context.Background(), Subscription{Project: projID, Viewer: viewer})

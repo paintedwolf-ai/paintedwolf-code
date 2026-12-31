@@ -66,7 +66,11 @@ func TestSocketPreflightWorkerChildFindsRootLease(t *testing.T) {
 	testutil.FailErr(t, "resolve socket", err)
 	grant = retainedTestSocket(t, grant)
 
-	rt := &memorySocketRuntime{task: []confine.SocketGrant{grant}}
+	rt := &memorySocketRuntime{
+		bySession: map[string][]confine.SocketGrant{
+			"root-chat-session": {grant},
+		},
+	}
 	executor := func() *Executor { e := NewExecutor(nil, nil, ""); e.Capabilities.socketRuntime = rt; return e }()
 
 	tc := httpRequestSocketContext(t, dir)
@@ -77,5 +81,13 @@ func TestSocketPreflightWorkerChildFindsRootLease(t *testing.T) {
 	testutil.FailErr(t, "preflight worker child", err)
 	if result == nil || len(result.SocketGrants) != 1 || result.SocketGrants[0] != grant {
 		t.Fatalf("worker child preflight = %+v, want the root's granted socket", result)
+	}
+
+	// Control: an unrelated chat session without a grant must not inherit root-chat-session's lease.
+	unrelated := httpRequestSocketContext(t, dir)
+	unrelated.Identity.SessionID = "other-child-session"
+	unrelated.Identity.RootSessionID = "other-root-session"
+	if _, err := executor.Capabilities.preflightSocketCapability(ctx, "http_request", map[string]any{"url": "http://localhost/", "unix_socket": sock}, unrelated); err == nil {
+		t.Fatal("unrelated session unexpectedly matched root-chat-session socket lease")
 	}
 }

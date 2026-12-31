@@ -70,7 +70,17 @@ export function createActivitySpanAccordion(): ActivitySpanAccordion {
           );
         },
       }),
-    open: (key) => { setActiveKey(key); queueMicrotask(() => accordion.open(key)); },
-    toggle: (key) => { setActiveKey(activeKey() === key ? null : key); accordion.toggle(key); },
+    open: (key) => {
+      setActiveKey(key);
+      queueMicrotask(() => {
+        accordion.open(key);
+        const actual = accordion.openKey?.();
+        if (actual !== undefined) setActiveKey(actual);
+      });
+    },
+    toggle: (key) => {
+      accordion.toggle(key);
+      setActiveKey(accordion.openKey?.() ?? null);
+    },
   };
 }

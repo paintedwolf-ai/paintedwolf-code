@@ -34,9 +34,11 @@ func (AgdaExternalScanner) Destroy(payload any) {}
 func (AgdaExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*agdaState)
 	n := 0
-	for i := 1; i < len(s.indents) && n < len(buf); i++ {
-		buf[n] = byte(s.indents[i])
-		n++
+	for i := 1; i < len(s.indents) && n+2 <= len(buf); i++ {
+		v := s.indents[i]
+		buf[n] = byte(v)
+		buf[n+1] = byte(v >> 8)
+		n += 2
 	}
 	return n
 }
@@ -45,8 +47,11 @@ func (AgdaExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*agdaState)
 	s.indents = s.indents[:0]
 	s.indents = append(s.indents, 0)
-	for i := 0; i < len(buf); i++ {
-		s.indents = append(s.indents, uint16(buf[i]))
+	if len(buf)%2 != 0 {
+		return
+	}
+	for i := 0; i+1 < len(buf); i += 2 {
+		s.indents = append(s.indents, uint16(buf[i])|uint16(buf[i+1])<<8)
 	}
 }
 

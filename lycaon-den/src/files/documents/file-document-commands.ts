@@ -7,10 +7,17 @@ import type { SourceEncoding } from "../../api/types.ts";
 import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 import { discardEditorDocument, editorReplica, publishEditorDocumentDraft } from "./editor-document.ts";
 import { recordInventoryOpen } from "../tree/file-inventory.ts";
-import { LatestOperation } from "./files-buffer-request-tracking.ts";
+import { LatestOperation } from "../../shared/latest-operation.ts";
 import { flushFilesDraftSyncFor } from "./files-draft-sync.ts";
 import { filesBufferText, type FileBuffer } from "./files-buffer-state.ts";
-import { activeProjectWorktreeIds, bufferCheckoutWorktreeId, workspaceRootCheckout } from "../source/files-checkout-scope.ts";
+import {
+  activeProjectWorktreeIds,
+  bufferCheckoutWorktreeId,
+  checkoutWriteTargetFor,
+  UNKNOWN_CHECKOUT_WRITE_ERROR,
+  workspaceRootCheckout,
+} from "../source/files-checkout-scope.ts";
+import { isOutsideRoot } from "../source/outside-namespace.ts";
 import { saveProjectFileDocument } from "./project-file-document-save.ts";
 import { applyFilesBufferEditorDocument, discardFilesBufferDraft, markFilesBufferLoading, setFilesBufferEol } from "./project-files-buffer-io.ts";
 import { closeFilesBuffer, openFilesBuffer } from "./project-files-buffer-lifecycle.ts";
@@ -29,13 +36,12 @@ export function createFileDocumentCommands({ projectId, client, sourceSessionId,
   const [changingEditorState, setChangingEditorState] = createSignal(false);
   const editorStateChanges = new LatestOperation();
   const beginEditorStateChange = () => {
-    const generation = editorStateChanges.begin();
+    const token = editorStateChanges.begin();
     setChangingEditorState(true);
     return {
-      isCurrent: () => editorStateChanges.isCurrent(generation),
+      isCurrent: () => token.isCurrent(),
       finish: () => {
-        if (!editorStateChanges.isCurrent(generation)) return;
-        editorStateChanges.finish(generation);
+        if (!token.finish()) return;
         setChangingEditorState(false);
       },
     };
@@ -142,6 +148,12 @@ export function createFileDocumentCommands({ projectId, client, sourceSessionId,
       rootId: buffer.rootId,
       rootLabel: buffer.rootLabel,
       path: buffer.path,
+      ...(rootMeta
+        ? {
+            branchId: rootMeta.branchId,
+            ...(rootMeta.worktreeId ? { worktreeId: rootMeta.worktreeId } : {}),
+          }
+        : {}),
       intent: "permanent",
     });
     recordInventoryOpen(projectId(), buffer);
@@ -155,10 +167,16 @@ export function createFileDocumentCommands({ projectId, client, sourceSessionId,
 
   const makeBufferEditable = (buffer: FileBuffer) => {
     const c = client();
-    if (!c || isWorkerFileBuffer(buffer) || !buffer.baseSha256 || !buffer.rootId) return;
+    if (!c || isWorkerFileBuffer(buffer) || isOutsideRoot(projectId(), buffer.rootId) || !buffer.baseSha256 || !buffer.rootId) return;
     const change = beginEditorStateChange();
     setSaveError(null);
     const worktreeId = bufferCheckoutWorktreeId(projectId(), buffer, activeProjectWorktreeIds(projectId()));
+    const target = checkoutWriteTargetFor(projectId(), buffer.rootId, worktreeId);
+    if (!target) {
+      setSaveError(UNKNOWN_CHECKOUT_WRITE_ERROR);
+      change.finish();
+      return;
+    }
     void c.makeProjectSourceEditable(
       projectId(),
       {
@@ -167,7 +185,7 @@ export function createFileDocumentCommands({ projectId, client, sourceSessionId,
         base_sha256: buffer.baseSha256,
       },
       sourceSessionId(),
-      worktreeId,
+      target,
     ).then(
       () => reloadBuffer(buffer.key),
       (err) => {
@@ -219,6 +237,15 @@ export function createFileDocumentCommands({ projectId, client, sourceSessionId,
     const initialLiveDestination = explicitDestinationWorktree ? undefined : resolveLiveDestination();
     const targetWorktreeId = explicitDestinationWorktree ?? initialLiveDestination?.worktreeId;
     const targetBranchId = targetWorktreeId ? undefined : initialLiveDestination?.branchId;
+    const writeTarget = targetWorktreeId
+      ? { worktreeId: targetWorktreeId }
+      : targetBranchId === ""
+        ? { checkoutTarget: "project" as const }
+        : null;
+    if (!writeTarget) {
+      setSaveError(UNKNOWN_CHECKOUT_WRITE_ERROR);
+      return null;
+    }
     const text = filesBufferText(buf);
     const isOriginContext = () =>
       projectId() === originProjectId &&
@@ -251,7 +278,7 @@ export function createFileDocumentCommands({ projectId, client, sourceSessionId,
         const existing = await originClient.getProjectSource(originProjectId, targetPath, {
           rootId: targetRootId,
           sessionId: originSessionId,
-          ...(targetWorktreeId ? { worktreeId: targetWorktreeId } : {}),
+          ...(targetWorktreeId ? { worktreeId: targetWorktreeId } : { checkoutTarget: "project" as const }),
         });
         baseSha256 = existing.sha256 ?? "";
         existingEncoding = existing.encoding;
@@ -259,8 +286,12 @@ export function createFileDocumentCommands({ projectId, client, sourceSessionId,
         if (readErr instanceof LycaonApiError && readErr.code === API_ERROR_CODE.SOURCE_NOT_FOUND) {
           if (!isSameOpening()) return null;
           const createReq = { operation_id: crypto.randomUUID(), path: targetPath, kind: "file" as const, root_id: targetRootId };
-          if (targetWorktreeId) await originClient.createProjectSourceEntry(originProjectId, createReq, originSessionId, targetWorktreeId);
-          else await originClient.createProjectSourceEntry(originProjectId, createReq, originSessionId);
+          await originClient.createProjectSourceEntry(
+            originProjectId,
+            createReq,
+            originSessionId,
+            writeTarget,
+          );
           baseSha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
         } else {
           throw readErr;
@@ -280,9 +311,12 @@ export function createFileDocumentCommands({ projectId, client, sourceSessionId,
         encoding,
         base_sha256: baseSha256,
       };
-      const written = targetWorktreeId
-        ? await originClient.replaceProjectSource(originProjectId, req, originSessionId, targetWorktreeId)
-        : await originClient.replaceProjectSource(originProjectId, req, originSessionId);
+      const written = await originClient.replaceProjectSource(
+        originProjectId,
+        req,
+        originSessionId,
+        writeTarget,
+      );
       // Preserve the committed write; avoid stale UI updates if context or implicit destination changed in flight.
       if (!isOriginContext() || !isSameDestination()) return null;
       void refreshScopeMarks();

@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/graphsql"
 	"github.com/lycaon/lycaon/internal/howl/schema"
+	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
@@ -66,6 +67,34 @@ func RecordsCopy(err error) (*CopyRefusedError, bool) {
 	return refused, ok
 }
 
+// DatabaseHostOwnedRefusal returns the table and host-owned column named by a
+// COMMAND_DATABASE_HOST_OWNED refusal.
+func DatabaseHostOwnedRefusal(err error) (*recordrelations.HostOwnedError, bool) {
+	var hostOwned *recordrelations.HostOwnedError
+	if errors.As(err, &hostOwned) {
+		return hostOwned, true
+	}
+	var refusal *admit.Refusal
+	if errors.As(err, &refusal) && refusal.HostOwned != nil {
+		return refusal.HostOwned, true
+	}
+	return nil, false
+}
+
+// PlanInvalidRefusal returns the structured reason, table, optional row ID,
+// and optional trigger name from a COMMAND_PLAN_INVALID refusal.
+func PlanInvalidRefusal(err error) (*recordrelations.RequestInvalidError, bool) {
+	var invalid *recordrelations.RequestInvalidError
+	if errors.As(err, &invalid) {
+		return invalid, true
+	}
+	var refusal *admit.Refusal
+	if errors.As(err, &refusal) && refusal.RequestInvalid != nil {
+		return refusal.RequestInvalid, true
+	}
+	return nil, false
+}
+
 // RecordsCodedReject returns a domain-typed coded error raised by a record
 // reader (such as SCAN_COMPARE_*, SCAN_PASS_NOT_FOUND, SCAN_NOT_FOUND,
 // SCAN_NOT_COMPLETE, SCAN_ACCOUNTING_NOT_IN_WORKFLOW).
@@ -108,6 +137,32 @@ func Classify(kind ErrorKind, err error) error { return classify(kind, err) }
 
 func fail(kind ErrorKind, msg string) error { return classify(kind, errors.New(msg)) }
 
+// reached ends an operation at a limit of the host and names it.
+func reached(bound hardening.Bound, most int64) error {
+	return classify(BudgetExceeded, &hardening.Limit{Bound: bound, Max: most})
+}
+
+// nameLimit names the limit behind a raw SQLite diagnostic, which gives no
+// size. A value of this connection holds at most valueBytes.
+func nameLimit(err error, valueBytes int64) error {
+	var named *hardening.Limit
+	if err == nil || errors.As(err, &named) || Kind(err) != BudgetExceeded {
+		return err
+	}
+	code := 0
+	var raw *sqlite.Error
+	if errors.As(err, &raw) {
+		code = raw.Code() & 255
+	}
+	switch {
+	case errors.Is(err, sqlite.ErrRowLimit), code == lib.SQLITE_TOOBIG:
+		return errors.Join(&hardening.Limit{Bound: hardening.BoundValue, Max: valueBytes}, err)
+	case code == lib.SQLITE_FULL:
+		return errors.Join(&hardening.Limit{Bound: hardening.BoundDatabase, Max: RootBytes}, err)
+	}
+	return err
+}
+
 // Decided reports whether an error already carries a meaning, rather than a
 // raw storage diagnostic that only the operation that met it can classify.
 func Decided(err error) bool { return decidedKind(err) != "" }
@@ -124,6 +179,9 @@ func Kind(err error) ErrorKind {
 func decidedKind(err error) ErrorKind {
 	if err == nil {
 		return ""
+	}
+	if errors.Is(err, recordcommits.ErrUncertain) {
+		return Uncertain
 	}
 	kind := causeKind(err)
 	var limit *hardening.Limit
@@ -167,6 +225,12 @@ func causeKind(err error) ErrorKind {
 	}
 	if _, ok := RecordsCopy(err); ok {
 		return RecordsCopyRefused
+	}
+	if _, ok := DatabaseHostOwnedRefusal(err); ok {
+		return DatabaseHostOwned
+	}
+	if _, ok := PlanInvalidRefusal(err); ok {
+		return PlanInvalid
 	}
 	if _, ok := RecordsCodedReject(err); ok {
 		return RecordsCoded
@@ -223,6 +287,12 @@ func prepareError(tokens []string, err error) error {
 	if errors.As(err, &denied) {
 		if denied.NotAvailable != nil {
 			return classify(RecordsNotAvailable, err)
+		}
+		if denied.HostOwned != nil {
+			return classify(DatabaseHostOwned, err)
+		}
+		if denied.RequestInvalid != nil {
+			return classify(PlanInvalid, err)
 		}
 		if denied.Records {
 			return classify(RecordsReadOnly, err)
@@ -353,6 +423,12 @@ func RecoveryTarget(reason ErrorKind, err error) (string, bool) {
 	}
 	if denied, ok := RecordsDenied(err); ok {
 		return string(denied.Relation), true
+	}
+	if owned, ok := DatabaseHostOwnedRefusal(err); ok {
+		return owned.Table, true
+	}
+	if invalid, ok := PlanInvalidRefusal(err); ok {
+		return invalid.Table, true
 	}
 	if coded, ok := RecordsCodedReject(err); ok {
 		relation, _ := coded.RejectData()["database_relation"].(string)

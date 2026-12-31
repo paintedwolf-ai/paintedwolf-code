@@ -1,6 +1,7 @@
 package editoradmin
 
 import (
+	"context"
 	"net/http"
 	"testing"
 
@@ -16,8 +17,13 @@ func folderView(client string) wire.ReplaceProjectViewRequest {
 
 func TestProjectViewRecordsAndWithdrawsTheCallersWindow(t *testing.T) {
 	f := newEditorFixture(t)
+	refreshed := 0
+	f.h.OnViewReplaced = func(context.Context) { refreshed++ }
 	if response := f.serve(t, http.MethodPut, f.viewPath(), folderView("window:main")); response.Code != http.StatusNoContent {
 		t.Fatalf("report = %d: %s", response.Code, response.Body.String())
+	}
+	if refreshed != 1 {
+		t.Fatalf("OnViewReplaced count after report = %d, want 1", refreshed)
 	}
 	reports := f.h.ProjectViews.Visible(f.project.ID, f.owner.ID)
 	if len(reports) != 1 || reports[0].ClientID != "window:main" || reports[0].View.Folder == nil || reports[0].View.Folder.Path != "src" {
@@ -27,6 +33,9 @@ func TestProjectViewRecordsAndWithdrawsTheCallersWindow(t *testing.T) {
 	if response := f.serve(t, http.MethodPut, f.viewPath(), empty); response.Code != http.StatusNoContent {
 		t.Fatalf("withdraw = %d: %s", response.Code, response.Body.String())
 	}
+	if refreshed != 2 {
+		t.Fatalf("OnViewReplaced count after withdraw = %d, want 2", refreshed)
+	}
 	if reports := f.h.ProjectViews.Visible(f.project.ID, f.owner.ID); len(reports) != 0 {
 		t.Fatalf("withdrawn window still reported: %+v", reports)
 	}
@@ -34,6 +43,8 @@ func TestProjectViewRecordsAndWithdrawsTheCallersWindow(t *testing.T) {
 
 func TestProjectViewRefusesAnotherPersonsWindowAndBadReports(t *testing.T) {
 	f := newEditorFixture(t)
+	refreshed := 0
+	f.h.OnViewReplaced = func(context.Context) { refreshed++ }
 	if err := f.h.ProjectViews.Replace(f.project.ID, uuid.NewString(), folderView("window:theirs")); err != nil {
 		t.Fatalf("seed another person's window: %v", err)
 	}
@@ -45,4 +56,7 @@ func TestProjectViewRefusesAnotherPersonsWindowAndBadReports(t *testing.T) {
 	expectCode(t, "path outside its root", f.serve(t, http.MethodPut, f.viewPath(), bad), wire.ApiErrorCodeInvalidRequest)
 	unknown := "/v1/projects/" + uuid.NewString() + "/view"
 	expectCode(t, "unknown project", f.serve(t, http.MethodPut, unknown, folderView("window:main")), wire.ApiErrorCodeProjectNotFound)
+	if refreshed != 0 {
+		t.Fatalf("refused view updates triggered OnViewReplaced %d times, want 0", refreshed)
+	}
 }

@@ -77,9 +77,9 @@ describe("Composer /exit with staged attachments", () => {
 
     const exitedRun: WorkflowRun = { ...activeRun, status: "canceled", revision: 4 };
     const exitWorkflowRun = vi.fn(async () => exitedRun);
-    const sendPrompt = vi.fn(async () => ({
+    const sendPrompt = vi.fn(async (_sessionId: string, request: { operation_id: string }) => ({
       status: "queued" as const,
-      operation_id: "op-next",
+      operation_id: request.operation_id,
       message_id: "msg-next",
       session_revision: 2,
     }));

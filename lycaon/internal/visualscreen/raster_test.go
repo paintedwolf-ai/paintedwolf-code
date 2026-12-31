@@ -115,19 +115,40 @@ func TestDecodeRasterAnimatedPNG(t *testing.T) {
 }
 
 func TestOrientTransformations(t *testing.T) {
-	// 2x3 image with distinct pixel at (0, 0)
+	// 2x3 image where every pixel has a unique color so no two orientations can swap.
 	src := image.NewRGBA(image.Rect(0, 0, 2, 3))
-	src.Set(0, 0, color.RGBA{R: 255, A: 255})
+	p := func(x, y int) color.RGBA {
+		return color.RGBA{R: uint8(40 + x*100), G: uint8(40 + y*80), B: uint8(80 + x*30 + y*20), A: 255}
+	}
+	for y := 0; y < 3; y++ {
+		for x := 0; x < 2; x++ {
+			src.SetRGBA(x, y, p(x, y))
+		}
+	}
+	// Expected pixel grids (row-major [y][x]) for EXIF orientations 1..8.
+	expected := map[int][][]color.RGBA{
+		1: {{p(0, 0), p(1, 0)}, {p(0, 1), p(1, 1)}, {p(0, 2), p(1, 2)}},
+		2: {{p(1, 0), p(0, 0)}, {p(1, 1), p(0, 1)}, {p(1, 2), p(0, 2)}},
+		3: {{p(1, 2), p(0, 2)}, {p(1, 1), p(0, 1)}, {p(1, 0), p(0, 0)}},
+		4: {{p(0, 2), p(1, 2)}, {p(0, 1), p(1, 1)}, {p(0, 0), p(1, 0)}},
+		5: {{p(0, 0), p(0, 1), p(0, 2)}, {p(1, 0), p(1, 1), p(1, 2)}},
+		6: {{p(0, 2), p(0, 1), p(0, 0)}, {p(1, 2), p(1, 1), p(1, 0)}},
+		7: {{p(1, 2), p(1, 1), p(1, 0)}, {p(0, 2), p(0, 1), p(0, 0)}},
+		8: {{p(1, 0), p(1, 1), p(1, 2)}, {p(0, 0), p(0, 1), p(0, 2)}},
+	}
 	for orientation := 1; orientation <= 8; orientation++ {
 		turned := orient(src, orientation)
+		want := expected[orientation]
 		b := turned.Bounds()
-		if orientation >= 5 {
-			if b.Dx() != 3 || b.Dy() != 2 {
-				t.Fatalf("orientation %d bounds = %v, want 3x2", orientation, b)
-			}
-		} else {
-			if b.Dx() != 2 || b.Dy() != 3 {
-				t.Fatalf("orientation %d bounds = %v, want 2x3", orientation, b)
+		if b.Dy() != len(want) || b.Dx() != len(want[0]) {
+			t.Fatalf("orientation %d bounds = %v, want %dx%d", orientation, b, len(want[0]), len(want))
+		}
+		for y := 0; y < len(want); y++ {
+			for x := 0; x < len(want[y]); x++ {
+				got := color.RGBAModel.Convert(turned.At(b.Min.X+x, b.Min.Y+y)).(color.RGBA)
+				if got != want[y][x] {
+					t.Fatalf("orientation %d pixel(%d,%d) = %v, want %v", orientation, x, y, got, want[y][x])
+				}
 			}
 		}
 	}

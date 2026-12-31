@@ -74,7 +74,15 @@ func assertCloseoutScoped(
 			t.Fatalf("%s: report cited path %q outside allowed set %v", label, ref.Path, allowedPaths)
 		}
 	}
+	for _, u := range report.CitedURLs {
+		if !allowedURLs[u] {
+			t.Fatalf("%s: report cited URL %q outside allowed set %v", label, u, allowedURLs)
+		}
+	}
 	if g == nil {
+		if len(allowedHandles) > 0 {
+			t.Fatalf("%s: expected non-nil grounding when allowed handles %v are present", label, allowedHandles)
+		}
 		return
 	}
 	for _, ref := range g.CitedEvidence {
@@ -83,6 +91,11 @@ func assertCloseoutScoped(
 		}
 		if ref.Path != "" && !allowedPaths[ref.Path] {
 			t.Fatalf("%s: grounding cited path %q outside allowed set %v", label, ref.Path, allowedPaths)
+		}
+	}
+	for _, u := range g.CitedURLs {
+		if !allowedURLs[u] {
+			t.Fatalf("%s: grounding cited URL %q outside allowed set %v", label, u, allowedURLs)
 		}
 	}
 	for _, rec := range g.EvidenceRecords {
@@ -170,6 +183,47 @@ func assertCloseoutHostAttached(
 	}
 	if fileReadCount > 0 && len(g.EvidenceRecords) == 0 {
 		t.Fatalf("%s: expected non-empty evidence_records when current turn has %d file read(s)", label, fileReadCount)
+	}
+}
+
+func assertCloseoutExplicitCitationsPreserved(
+	t *testing.T,
+	label string,
+	g *api.CitationGrounding,
+	citedHandles []string,
+	recordByHandle map[string]evidence.Record,
+) {
+	t.Helper()
+	if len(citedHandles) == 0 {
+		return
+	}
+	if g == nil {
+		t.Fatalf("%s: expected grounding for %d explicitly cited handle(s)", label, len(citedHandles))
+	}
+	citedByHandle := make(map[string]api.CitationGroundingCitedEvidence, len(g.CitedEvidence))
+	for _, ref := range g.CitedEvidence {
+		citedByHandle[ref.Handle] = ref
+	}
+	recordsByHandle := make(map[string]api.CitationGroundingEvidenceRecord, len(g.EvidenceRecords))
+	for _, rec := range g.EvidenceRecords {
+		recordsByHandle[rec.Handle] = rec
+	}
+	for _, h := range citedHandles {
+		wantRec := recordByHandle[h]
+		gotRef, ok := citedByHandle[h]
+		if !ok {
+			t.Fatalf("%s: explicitly cited handle %q missing from grounding cited_evidence (%+v)", label, h, g.CitedEvidence)
+		}
+		if gotRef.Path != wantRec.Path {
+			t.Fatalf("%s: grounding cited_evidence[%q].Path = %q, want %q", label, h, gotRef.Path, wantRec.Path)
+		}
+		gotRec, ok := recordsByHandle[h]
+		if !ok {
+			t.Fatalf("%s: explicitly cited handle %q missing from grounding evidence_records (%+v)", label, h, g.EvidenceRecords)
+		}
+		if gotRec.Path != wantRec.Path {
+			t.Fatalf("%s: grounding evidence_records[%q].Path = %q, want %q", label, h, gotRec.Path, wantRec.Path)
+		}
 	}
 }
 
@@ -316,37 +370,55 @@ func buildCloseoutScopeTrial(trial int) (closeoutScopeTrial, *rand.Rand) {
 func runCloseoutScopeLockfileScenario(t *testing.T) {
 	t.Helper()
 	lockRec := makeScopeReadRecord("read#1", "deps.lock")
+	priorURLRec := makeScopeFetchRecord("web_fetch#1", "https://prior.example.test/old")
 	curRec := makeScopeReadRecord("read#2", "logic.go")
+	curURLRec := makeScopeFetchRecord("web_fetch#2", "https://current.example.test/new")
 	history := []api.Message{
 		{ID: "u0", Role: api.MessageRoleUser, Content: "Check dependencies", CreatedAt: time.Unix(100, 0).UTC()},
-		{ID: "t0", Role: api.MessageRoleTool, EvidenceHandles: []string{"read#1"}, ToolResult: &api.ToolResult{Outcome: api.ToolResultOutcomeCompleted, Tool: "read"}},
+		{ID: "t0", Role: api.MessageRoleTool, EvidenceHandles: []string{"read#1", "web_fetch#1"}, ToolResult: &api.ToolResult{Outcome: api.ToolResultOutcomeCompleted, Tool: "read"}},
 		{ID: "u1", Role: api.MessageRoleUser, Content: "Walk through logic.go", CreatedAt: time.Unix(200, 0).UTC()},
-		{ID: "t1", Role: api.MessageRoleTool, EvidenceHandles: []string{"read#2"}, ToolResult: &api.ToolResult{Outcome: api.ToolResultOutcomeCompleted, Tool: "read"}},
+		{ID: "t1", Role: api.MessageRoleTool, EvidenceHandles: []string{"read#2", "web_fetch#2"}, ToolResult: &api.ToolResult{Outcome: api.ToolResultOutcomeCompleted, Tool: "read"}},
 	}
 	reader := staticCloseoutReader{
-		ledgers: map[string]evidence.Ledger{"parent": evidence.AssembleLedger([]evidence.Record{lockRec, curRec})},
+		ledgers: map[string]evidence.Ledger{"parent": evidence.AssembleLedger([]evidence.Record{lockRec, priorURLRec, curRec, curURLRec})},
 	}
 	ev, err := guidance.UnionCloseoutEvidence(context.Background(), reader, "parent", history)
 	testutil.FailErr(t, "union closeout evidence", err)
 
-	curOnlyHandles := map[string]bool{"read#2": true}
+	curOnlyHandles := map[string]bool{"read#2": true, "web_fetch#2": true}
 	curOnlyPaths := map[string]bool{"logic.go": true}
-	emptyURLs := map[string]bool{}
-	curRecords := map[string]evidence.Record{"read#2": curRec}
+	curOnlyURLs := map[string]bool{"https://current.example.test/new": true}
+	curRecords := map[string]evidence.Record{"read#2": curRec, "web_fetch#2": curURLRec}
 
 	attachedReport, attachedGrounding := ev.BindCurrentSample(
 		guidance.CoordinatorCompletionReport{Synthesis: "Walkthrough summary."},
 		evidence.CitationRoots{},
 	)
-	assertCloseoutScoped(t, "bind_current_sample", attachedGrounding, attachedReport, curOnlyHandles, curOnlyPaths, emptyURLs)
+	assertCloseoutScoped(t, "bind_current_sample", attachedGrounding, attachedReport, curOnlyHandles, curOnlyPaths, curOnlyURLs)
 	assertCloseoutHostAttached(t, "bind_current_sample", attachedGrounding, attachedReport, curOnlyHandles, curRecords)
 
 	draft := guidance.ParseCloseoutDraft("Walkthrough in [read#99:1].", guidance.DraftParseOptions(evidence.CitationRoots{}, ev.Ledger))
 	retainedReport, retainedGrounding := guidance.AssembleRetainedCloseout(
 		evidence.CitationRoots{}, "implement_synthesis", ev, draft, nil, policycode.SynthHandleNotInLegs.String(), 1,
 	)
-	assertCloseoutScoped(t, "retained_fallback", retainedGrounding, retainedReport, curOnlyHandles, curOnlyPaths, emptyURLs)
+	assertCloseoutScoped(t, "retained_fallback", retainedGrounding, retainedReport, curOnlyHandles, curOnlyPaths, curOnlyURLs)
 	assertCloseoutHostAttached(t, "retained_fallback", retainedGrounding, retainedReport, curOnlyHandles, curRecords)
+
+	// Explicitly citing the earlier lockfile and prior URL must preserve them in grounding.
+	explicitReport := guidance.CoordinatorCompletionReport{
+		Synthesis:     "Walkthrough referencing earlier lockfile and docs.",
+		CitedEvidence: []guidance.CoordinatorCitedEvidence{{Evidence: "read#1", Path: "deps.lock", Line: 1}},
+		CitedURLs:     []string{"https://prior.example.test/old"},
+	}
+	explicitEval := guidance.EvaluateCloseoutCitations(evidence.CitationRoots{}, "implement_synthesis", explicitReport, ev)
+	explicitGrounding := guidance.BuildCloseoutCitationGrounding(evidence.CitationRoots{}, "implement_synthesis", explicitReport, ev, explicitEval)
+	allRecords := map[string]evidence.Record{"read#1": lockRec, "web_fetch#1": priorURLRec, "read#2": curRec, "web_fetch#2": curURLRec}
+	explicitHandles, explicitPaths, explicitURLs := closeoutScopeAllowed(curOnlyHandles, allRecords, []string{"read#1", "web_fetch#1"})
+	assertCloseoutScoped(t, "explicit_prior_citation", explicitGrounding, explicitReport, explicitHandles, explicitPaths, explicitURLs)
+	assertCloseoutExplicitCitationsPreserved(t, "explicit_prior_citation", explicitGrounding, []string{"read#1"}, allRecords)
+	if !slices.Contains(explicitGrounding.CitedURLs, "https://prior.example.test/old") {
+		t.Fatalf("explicit prior URL missing from grounding.CitedURLs: %v", explicitGrounding.CitedURLs)
+	}
 }
 
 func runCloseoutScopeGeneratedTrial(t *testing.T, trial int) {
@@ -394,6 +466,7 @@ func runCloseoutScopeGeneratedTrial(t *testing.T, trial int) {
 	grounding := guidance.BuildCloseoutCitationGrounding(evidence.CitationRoots{}, "implement_synthesis", report, ev, eval)
 	allHandles, allPaths, allURLs := closeoutScopeAllowed(tc.currentHandles, tc.recordByHandle, citedHandles)
 	assertCloseoutScoped(t, "BuildCloseoutCitationGrounding", grounding, report, allHandles, allPaths, allURLs)
+	assertCloseoutExplicitCitationsPreserved(t, "BuildCloseoutCitationGrounding", grounding, citedHandles, tc.recordByHandle)
 
 	// 3. Retained closeout fallback with an unresolved citation: attaches only current turn.
 	draft := guidance.ParseCloseoutDraft("Fallback answer [read#9999:1].", guidance.DraftParseOptions(evidence.CitationRoots{}, ev.Ledger))

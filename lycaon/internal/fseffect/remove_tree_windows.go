@@ -3,6 +3,8 @@
 package fseffect
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"os"
@@ -96,6 +98,11 @@ func (r *TreeRemoval) removeHandle(handle windows.Handle, rel string) error {
 			return ErrPostcondition
 		}
 	}
+	if r.Entries != nil && r.VerifyBeforeUnlink != nil {
+		if err := r.VerifyBeforeUnlink(rel, r.Entries[rel]); err != nil {
+			return err
+		}
+	}
 	if err := r.beforeUnlink(); err != nil {
 		return err
 	}
@@ -106,4 +113,31 @@ func (r *TreeRemoval) removeHandle(handle windows.Handle, rel string) error {
 		return status.Errno()
 	}
 	return err
+}
+
+func (entry TreeEntry) verifyFile(target Target) error {
+	info, err := target.Lstat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Size() != entry.Size || info.Mode().Perm() != entry.Mode {
+		return ErrPostcondition
+	}
+	f, err := target.Open()
+	if err != nil {
+		return err
+	}
+	opened, err := f.Stat()
+	if err != nil || !os.SameFile(info, opened) {
+		return errors.Join(ErrPostcondition, err, f.Close())
+	}
+	h := sha256.New()
+	n, readErr := io.Copy(h, f)
+	if err := errors.Join(readErr, f.Close()); err != nil {
+		return err
+	}
+	if n != entry.Size || hex.EncodeToString(h.Sum(nil)) != entry.SHA256 {
+		return ErrPostcondition
+	}
+	return nil
 }

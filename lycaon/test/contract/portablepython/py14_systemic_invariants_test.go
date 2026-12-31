@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -37,6 +38,9 @@ type py14EffectGraderSpec struct {
 	ExpectedServerHits  int64
 	RequireHTTPReceipt  bool
 	ExpectedTargetHost  string
+	ExpectedTargetPath  string
+	ExpectedMethod      string
+	ExpectedExecutionID string
 	ExpectedRevision    string
 	RequiredPY09Effects []py09EffectRecord
 }
@@ -61,13 +65,28 @@ func gradePY14ImplicitHostEffect(spec py14EffectGraderSpec, obs py14EffectObserv
 	if spec.RequireHTTPReceipt {
 		matched := false
 		for _, rec := range obs.HTTP {
-			if rec.Status >= 200 && rec.Status < 400 && strings.Contains(rec.URL, spec.ExpectedTargetHost) {
-				matched = true
-				break
+			if rec.Status < 200 || rec.Status >= 400 {
+				continue
 			}
+			parsed, err := url.Parse(rec.URL)
+			if err != nil || !strings.EqualFold(parsed.Host, spec.ExpectedTargetHost) {
+				continue
+			}
+			if spec.ExpectedTargetPath != "" && parsed.Path != spec.ExpectedTargetPath {
+				continue
+			}
+			if spec.ExpectedMethod != "" && !strings.EqualFold(rec.Method, spec.ExpectedMethod) {
+				continue
+			}
+			if spec.ExpectedExecutionID != "" && rec.ExecutionID != spec.ExpectedExecutionID {
+				continue
+			}
+			matched = true
+			break
 		}
 		if !matched {
-			return fmt.Errorf("%s: missing matching HTTPRecord receipt for host %q", spec.Name, spec.ExpectedTargetHost)
+			return fmt.Errorf("%s: missing matching HTTPRecord receipt for host=%q path=%q method=%q execution=%q",
+				spec.Name, spec.ExpectedTargetHost, spec.ExpectedTargetPath, spec.ExpectedMethod, spec.ExpectedExecutionID)
 		}
 	} else if len(obs.HTTP) > 0 {
 		return fmt.Errorf("%s: offline loader recorded %d unexpected HTTP receipts", spec.Name, len(obs.HTTP))
@@ -263,6 +282,9 @@ print("OPENPYXL_OFFLINE_OK")
 			ExpectedServerHits:  1,
 			RequireHTTPReceipt:  true,
 			ExpectedTargetHost:  strings.TrimPrefix(tlsSrv.URL, "https://"),
+			ExpectedTargetPath:  "/api",
+			ExpectedMethod:      http.MethodGet,
+			ExpectedExecutionID: resp.ExecutionID,
 			ExpectedRevision:    rev,
 			RequiredPY09Effects: []py09EffectRecord{httpEffect},
 		}
@@ -302,6 +324,26 @@ print("OPENPYXL_OFFLINE_OK")
 		extraHit.ServerHits = 2
 		if err := gradePY14ImplicitHostEffect(spec, extraHit); err == nil {
 			t.Fatal("grader failed to reject unexpected extra server request")
+		}
+
+		// Discriminating control D: host only in query string, wrong path, wrong method, or wrong execution -> MUST FAIL.
+		for _, bad := range []struct {
+			name   string
+			mutate func(*pythonadmission.HTTPRecord)
+		}{
+			{"host_in_query", func(r *pythonadmission.HTTPRecord) { r.URL = "https://other.example/api?target=" + tlsHost }},
+			{"wrong_path", func(r *pythonadmission.HTTPRecord) { r.URL = tlsSrv.URL + "/other" }},
+			{"wrong_method", func(r *pythonadmission.HTTPRecord) { r.Method = http.MethodPost }},
+			{"wrong_execution", func(r *pythonadmission.HTTPRecord) { r.ExecutionID = "other-execution" }},
+		} {
+			mutated := obs
+			mutated.HTTP = append([]pythonadmission.HTTPRecord(nil), obs.HTTP...)
+			for i := range mutated.HTTP {
+				bad.mutate(&mutated.HTTP[i])
+			}
+			if err := gradePY14ImplicitHostEffect(spec, mutated); err == nil {
+				t.Fatalf("grader failed to reject HTTP receipt with %s", bad.name)
+			}
 		}
 	})
 }

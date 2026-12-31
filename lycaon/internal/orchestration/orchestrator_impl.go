@@ -680,6 +680,9 @@ func (o *OrchestratorImpl) executePipelineStage(
 		}
 		switch unit.Status {
 		case api.LegStatusPending:
+			if err := o.assertWorkflowRunnable(ctx, state.workflowRunID); err != nil {
+				return err
+			}
 			if err := o.dispatchUnit(ctx, state.workflowRunID, batchID, unitID); err != nil {
 				return err
 			}

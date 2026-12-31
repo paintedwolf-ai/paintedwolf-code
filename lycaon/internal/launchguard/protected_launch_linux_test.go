@@ -351,8 +351,8 @@ func TestProtectedLaunchSealsTheDesktopInARootOwnedNamespace(t *testing.T) {
 	if !errors.Is(err, unix.EACCES) {
 		t.Fatalf("opening protected memory: %v, want EACCES", err)
 	}
-	if err := sudoFixture(t, "lock-free", f.dir, fixtureHash+"="+f.digest); err == nil {
-		t.Error("the generation lifetime lock was free while the desktop ran")
+	if err := sudoFixture(t, "lock-held", f.dir, fixtureHash+"="+f.digest); err != nil {
+		t.Errorf("the generation lifetime lock was not held while the desktop ran: %v", err)
 	}
 	t.Logf("desktop_input_close_begin_monotonic_ns=%d", lifecycleMonotonicNS())
 	if err := launch.stdin.Close(); err != nil {

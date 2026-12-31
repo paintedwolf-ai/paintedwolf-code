@@ -2,6 +2,7 @@
 //! returns, which selections it refuses, and how it sizes and configures.
 
 use super::super::pick_path::{PickFilter, PickOptions, PickTarget};
+use super::super::picked_file::save_atomic;
 use super::{show, Selection, Shown};
 use crate::test_support::private_display::{
     fixture_command, mark_fixture_completed, run_fixture, start_xvfb,
@@ -9,7 +10,7 @@ use crate::test_support::private_display::{
 use crate::test_support::TempDir;
 use gtk::prelude::*;
 use gtk::ResponseType;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -64,6 +65,11 @@ fn open(parent: &gtk::Window, target: PickTarget) -> (Shown, mpsc::Receiver<Resu
     (shown, receive)
 }
 
+fn chosen_path(reply: &mpsc::Receiver<Result<Selection, String>>) -> Option<PathBuf> {
+    let choice = reply.try_recv().expect("an answer").expect("a choice");
+    choice.map(|choice| choice.path().to_path_buf())
+}
+
 fn folder_accepts_the_current_folder_without_byte_access(parent: &gtk::Window, root: &Path) {
     let (shown, reply) = open(parent, PickTarget::Folder);
     assert_eq!(shown.chooser.action(), gtk::FileChooserAction::SelectFolder);
@@ -76,7 +82,7 @@ fn folder_accepts_the_current_folder_without_byte_access(parent: &gtk::Window, r
     shown.chooser.set_current_folder(root);
     settle(|| shown.chooser.filename().as_deref() == Some(root));
     shown.dialog.response(ResponseType::Accept);
-    assert_eq!(reply.try_recv().unwrap(), Ok(Some(root.to_path_buf())));
+    assert_eq!(chosen_path(&reply).as_deref(), Some(root));
 }
 
 fn open_returns_read_access_and_refuses_a_folder(parent: &gtk::Window, root: &Path, file: &Path) {
@@ -98,7 +104,7 @@ fn open_returns_read_access_and_refuses_a_folder(parent: &gtk::Window, root: &Pa
     shown.chooser.select_filename(file);
     settle(|| shown.chooser.filename().as_deref() == Some(file));
     shown.dialog.response(ResponseType::Accept);
-    assert_eq!(reply.try_recv().unwrap(), Ok(Some(file.to_path_buf())));
+    assert_eq!(chosen_path(&reply).as_deref(), Some(file));
 }
 
 fn find_confirmation_dialog(parent: &gtk::Dialog) -> Option<gtk::Dialog> {
@@ -122,7 +128,12 @@ fn save_offers_the_name_confirms_overwrite_and_returns_write_access(parent: &gtk
         find_confirmation_dialog(&shown.dialog).is_none(),
         "a new file name should not show an overwrite prompt"
     );
-    assert_eq!(reply.try_recv().unwrap(), Ok(Some(target)));
+    // Nobody was asked about a file that takes the name right after the choice.
+    std::fs::write(&target, b"another program").unwrap();
+    let choice = reply.try_recv().unwrap().unwrap().expect("a choice");
+    assert_eq!(choice.path(), target);
+    save_atomic(&choice, &b"export"[..]).expect_err("an unconfirmed file");
+    assert_eq!(std::fs::read(&target).unwrap(), b"another program");
 }
 
 fn save_existing_file_prompts_for_overwrite_and_stays_usable_on_decline(parent: &gtk::Window, root: &Path) {
@@ -150,12 +161,26 @@ fn save_existing_file_prompts_for_overwrite_and_stays_usable_on_decline(parent: 
     assert!(reply.try_recv().is_err(), "declining overwrite returned a path");
     assert!(shown.dialog.is_visible(), "chooser closed after declining overwrite");
 
-    // Accepting again and confirming overwrite returns the path.
+    // Accepting again and confirming overwrite returns the file asked about.
     shown.dialog.response(ResponseType::Accept);
     settle(|| find_confirmation_dialog(&shown.dialog).is_some());
     let confirm = find_confirmation_dialog(&shown.dialog).expect("second overwrite confirmation dialog");
+    std::fs::write(&existing, b"changed while the question was open").unwrap();
     confirm.response(ResponseType::Accept);
-    assert_eq!(reply.try_recv().unwrap(), Ok(Some(existing)));
+    let choice = reply.try_recv().unwrap().unwrap().expect("a choice");
+    assert_eq!(choice.path(), existing);
+    save_atomic(&choice, &b"export"[..]).expect_err("a file changed after the question");
+    assert_eq!(std::fs::read(&existing).unwrap(), b"changed while the question was open");
+
+    // Without such a change the confirmed file is replaced.
+    let (shown, reply) = open(parent, PickTarget::Save { file_name: "existing.md".into() });
+    shown.chooser.set_current_folder(root);
+    settle(|| shown.chooser.filename().as_deref() == Some(existing.as_path()));
+    shown.dialog.response(ResponseType::Accept);
+    settle(|| find_confirmation_dialog(&shown.dialog).is_some());
+    find_confirmation_dialog(&shown.dialog).unwrap().response(ResponseType::Accept);
+    save_atomic(&reply.try_recv().unwrap().unwrap().expect("a choice"), &b"export"[..]).expect("a confirmed file");
+    assert_eq!(std::fs::read(&existing).unwrap(), b"export");
 }
 
 fn closing_the_chooser_is_a_cancellation(parent: &gtk::Window) {

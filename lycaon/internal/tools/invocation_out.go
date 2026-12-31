@@ -270,7 +270,7 @@ func (o *ToolInvocationOut) addEmittedRecordPin(pin EmittedRecordPin) {
 		return
 	}
 	for _, seen := range o.RecordDeliveries.Emitted {
-		if seen.SourceID == pin.SourceID && seen.RootID == pin.RootID {
+		if seen.SourceID == pin.SourceID && seen.RootID == pin.RootID && seen.Sink == pin.Sink && seen.Pipe == pin.Pipe {
 			return
 		}
 	}

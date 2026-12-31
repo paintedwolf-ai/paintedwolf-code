@@ -20,7 +20,6 @@ func enableDirtyWAL(t *testing.T, source string) {
 	t.Helper()
 	writer, err := openCounted(fileDSN(source, writerDSNQuery), nil)
 	testutil.FailErr(t, "open legacy WAL writer", err)
-	defer func() { _ = writer.Close() }()
 	var mode string
 	testutil.FailErr(t, "enable WAL mode", writer.QueryRowContext(t.Context(), `PRAGMA journal_mode=WAL`).Scan(&mode))
 	if mode != "wal" {
@@ -30,6 +29,22 @@ func enableDirtyWAL(t *testing.T, source string) {
 	testutil.FailErr(t, "disable autocheckpoint", err)
 	_, err = writer.ExecContext(t.Context(), `INSERT OR REPLACE INTO store_meta(key, value) VALUES('d244_wal_probe', '1')`)
 	testutil.FailErr(t, "write uncheckpointed WAL frame", err)
+	// Hold a read-only snapshot open while closing the writer so SQLite does
+	// not checkpoint and truncate the WAL when the writer exits.
+	reader, err := openCounted(fileDSN(source, readerDSNQuery), nil)
+	testutil.FailErr(t, "open WAL pin reader", err)
+	tx, err := reader.BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
+	testutil.FailErr(t, "pin WAL read snapshot", err)
+	var seen int
+	testutil.FailErr(t, "materialize WAL snapshot", tx.QueryRowContext(t.Context(), `SELECT count(*) FROM store_meta`).Scan(&seen))
+	testutil.FailErr(t, "close WAL writer", writer.Close())
+	testutil.FailErr(t, "release WAL pin tx", tx.Rollback())
+	testutil.FailErr(t, "close WAL pin reader", reader.Close())
+	info, err := os.Stat(source + "-wal")
+	testutil.FailErr(t, "stat uncheckpointed WAL", err)
+	if info.Size() == 0 {
+		t.Fatalf("expected nonempty WAL file after writer close, got 0 bytes")
+	}
 }
 
 func seedDirtyWALLegacyStore(t *testing.T) string {
@@ -190,12 +205,22 @@ func TestCheckpointRebuildSourceWaitsForTransientWriterLock(t *testing.T) {
 	holder := startWriteLockHolder(t, source)
 
 	var busyHits atomic.Int32
+	var finalResult WALCheckpoint
+	var hasFinal atomic.Bool
 	policy := &rebuildBusyPolicy{
 		onBusy: func(op string) {
 			if op == "checkpoint" {
 				busyHits.Add(1)
 				holder.release()
 			}
+		},
+		checkpoint: func(ctx context.Context, db DBTX, mode WALCheckpointMode) (WALCheckpoint, error) {
+			res, err := checkpointDatabase(ctx, db, mode)
+			if err == nil {
+				finalResult = res
+				hasFinal.Store(true)
+			}
+			return res, err
 		},
 	}
 
@@ -205,22 +230,43 @@ func TestCheckpointRebuildSourceWaitsForTransientWriterLock(t *testing.T) {
 	if got := busyHits.Load(); got < 1 {
 		t.Fatalf("checkpointRebuildSource busy observations = %d, want >= 1 under transient writer lock", got)
 	}
+	if !hasFinal.Load() || !finalResult.Complete() {
+		t.Fatalf("checkpointRebuildSource succeeded without a complete checkpoint: result=%+v", finalResult)
+	}
 	holder.releaseAndJoin(t, "release transient writer")
+
+	// A non-busy but incomplete checkpoint after contention must still be rejected.
+	attempts := 0
+	incompletePolicy := &rebuildBusyPolicy{
+		wait: func(context.Context, time.Duration) error { return nil },
+		checkpoint: func(context.Context, DBTX, WALCheckpointMode) (WALCheckpoint, error) {
+			attempts++
+			if attempts == 1 {
+				return WALCheckpoint{Busy: true, LogFrames: 4, CheckpointedFrames: 0}, nil
+			}
+			return WALCheckpoint{Busy: false, LogFrames: 4, CheckpointedFrames: 2}, nil
+		},
+	}
+	if err := checkpointRebuildSource(t.Context(), source, incompletePolicy); err == nil {
+		t.Fatal("checkpointRebuildSource accepted an incomplete non-busy checkpoint after busy contention")
+	}
+	if attempts != 2 {
+		t.Fatalf("incomplete checkpoint attempts = %d, want 2", attempts)
+	}
 }
 
 func TestUpgradeRetainedWaitsForTransientSourceLock(t *testing.T) {
 	source := seedDirtyWALLegacyStore(t)
 	holder := startReadLockHolder(t, source)
 
-	// A held WAL reader prevents sealRebuiltStore from switching the source
-	// store from WAL to DELETE journal mode (SQLITE_BUSY); release only after
-	// sealRebuiltStore observes that real contention.
+	// A held WAL reader keeps the uncheckpointed frames from being folded into
+	// the source store; release only after the upgrade observes that contention.
 	var busyHits atomic.Int32
 	hooks := UpgradeHooks{
 		Before: func(context.Context, UpgradeSource, migrations.Plan) error { return nil },
 		rebuildBusy: &rebuildBusyPolicy{
 			onBusy: func(op string) {
-				if op == "seal" {
+				if op == "checkpoint" {
 					busyHits.Add(1)
 					holder.release()
 				}
@@ -239,7 +285,7 @@ func TestUpgradeRetainedWaitsForTransientSourceLock(t *testing.T) {
 	}
 	defer func() { _ = store.Close() }()
 	if got := busyHits.Load(); got < 1 {
-		t.Fatalf("OpenWithOptions seal busy observations = %d, want >= 1 under transient source lock", got)
+		t.Fatalf("OpenWithOptions checkpoint busy observations = %d, want >= 1 under transient source lock", got)
 	}
 	holder.releaseAndJoin(t, "release transient reader")
 
@@ -265,15 +311,14 @@ func TestUpgradeReleased102StoreWaitsForTransientWALLock(t *testing.T) {
 	enableDirtyWAL(t, source)
 	holder := startReadLockHolder(t, source)
 
-	// A held WAL reader prevents sealRebuiltStore from switching the 1.0.2
-	// source store from WAL to DELETE journal mode (SQLITE_BUSY); release only
-	// after sealRebuiltStore observes that real contention.
+	// A held WAL reader keeps the uncheckpointed frames from being folded into
+	// the 1.0.2 store; release only after the upgrade observes that contention.
 	var busyHits atomic.Int32
 	hooks := UpgradeHooks{
 		Before: func(context.Context, UpgradeSource, migrations.Plan) error { return nil },
 		rebuildBusy: &rebuildBusyPolicy{
 			onBusy: func(op string) {
-				if op == "seal" {
+				if op == "checkpoint" {
 					busyHits.Add(1)
 					holder.release()
 				}
@@ -290,7 +335,7 @@ func TestUpgradeReleased102StoreWaitsForTransientWALLock(t *testing.T) {
 	testutil.FailErr(t, "upgrade 1.0.2 WAL store under transient lock", err)
 	defer func() { _ = store.Close() }()
 	if got := busyHits.Load(); got < 1 {
-		t.Fatalf("OpenWithOptions 1.0.2 seal busy observations = %d, want >= 1 under transient WAL lock", got)
+		t.Fatalf("OpenWithOptions 1.0.2 checkpoint busy observations = %d, want >= 1 under transient WAL lock", got)
 	}
 	holder.releaseAndJoin(t, "release transient reader")
 

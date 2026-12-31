@@ -30,7 +30,12 @@ func (e *LedgerExportLimitError) Error() string {
 	return fmt.Sprintf("export matches %d findings, which exceeds the limit of %d; narrow the filters and try again", e.TotalMatch, e.Limit)
 }
 
-var findingLedgerPages = pagecursor.For[int]("finding_ledger")
+type ledgerCursor struct {
+	Offset   int    `json:"o"`
+	AsOfDate string `json:"d,omitempty"`
+}
+
+var findingLedgerPages = pagecursor.For[ledgerCursor]("finding_ledger")
 
 func (s *IgnoreStore) FindingLedger(ctx context.Context, canonicalPath string, req api.FindingLedgerQueryRequest) (*api.FindingLedgerResponse, error) {
 	if s == nil {
@@ -202,7 +207,13 @@ func findingLedgerPageWithQueries(
 		if err != nil {
 			return nil, err
 		}
-		offset = dec
+		offset = dec.Offset
+		if dec.AsOfDate != "" {
+			if parsedDay, err := time.Parse(time.DateOnly, dec.AsOfDate); err == nil {
+				filter.AsOfDate = dec.AsOfDate
+				asOf = parsedDay
+			}
+		}
 	}
 	offset = max(offset, 0)
 	if limit <= 0 {
@@ -224,7 +235,10 @@ func findingLedgerPageWithQueries(
 		TotalMatch: total,
 	}
 	if offset+len(entries) < total {
-		nextCursor, err := findingLedgerPages.Encode(scope, offset+len(entries))
+		nextCursor, err := findingLedgerPages.Encode(scope, ledgerCursor{
+			Offset:   offset + len(entries),
+			AsOfDate: filter.AsOfDate,
+		})
 		if err != nil {
 			return nil, err
 		}

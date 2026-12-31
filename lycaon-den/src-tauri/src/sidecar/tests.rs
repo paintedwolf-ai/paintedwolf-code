@@ -184,14 +184,19 @@ fn startup_protocol_accepts_ordered_records_from_the_spawned_child() {
 
 #[test]
 fn startup_protocol_rejects_stale_pid_sequence_and_ready_without_port() {
-    let record: StartupRecord = serde_json::from_str(
-        r#"{"protocol":1,"sequence":4,"pid":4242,"kind":"ready","phase":"ready","elapsed_ms":10}"#,
+    let valid_ready: StartupRecord = serde_json::from_str(
+        r#"{"protocol":1,"sequence":4,"pid":4242,"kind":"ready","phase":"ready","elapsed_ms":10,"port":64421}"#,
     )
-    .expect("parse startup record");
+    .expect("parse valid ready startup record");
+    validate_startup_record(&valid_ready, 4242, 3).expect("valid ready record must pass");
 
-    assert!(validate_startup_record(&record, 9999, 3).is_err());
-    assert!(validate_startup_record(&record, 4242, 2).is_err());
-    assert!(validate_startup_record(&record, 4242, 3).is_err());
+    // Change one validation axis at a time from the valid ready record.
+    assert!(validate_startup_record(&valid_ready, 9999, 3).is_err(), "mismatched pid must fail");
+    assert!(validate_startup_record(&valid_ready, 4242, 2).is_err(), "non-consecutive sequence must fail");
+
+    let mut missing_port = valid_ready;
+    missing_port.port = 0;
+    assert!(validate_startup_record(&missing_port, 4242, 3).is_err(), "ready record without port must fail");
 }
 
 #[test]
@@ -396,9 +401,30 @@ fn stop_sidecar_clears_cached_token() {
 }
 
 #[cfg(unix)]
+struct SidecarGuard(std::sync::Arc<SidecarState>);
+
+#[cfg(unix)]
+impl Drop for SidecarGuard {
+    fn drop(&mut self) {
+        stop_sidecar(&self.0);
+    }
+}
+
+#[cfg(unix)]
+struct ChildGuard(Option<std::process::Child>);
+
+#[cfg(unix)]
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        kill_child(&mut self.0);
+    }
+}
+
+#[cfg(unix)]
 #[test]
 fn cached_info_never_mixes_port_token_and_generation_across_restarts() {
     let state = std::sync::Arc::new(SidecarState::new());
+    let _guard = SidecarGuard(state.clone());
     let child = Command::new("sleep")
         .arg("30")
         .spawn()
@@ -406,11 +432,14 @@ fn cached_info_never_mixes_port_token_and_generation_across_restarts() {
     *state.process.lock().unwrap() = Some(child);
 
     let done = std::sync::Arc::new(AtomicBool::new(false));
+    let observed = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let reader_state = state.clone();
     let reader_done = done.clone();
+    let reader_observed = observed.clone();
     let reader = std::thread::spawn(move || {
         while !reader_done.load(Ordering::Acquire) {
             if let Some(info) = reader_state.cached_info() {
+                reader_observed.fetch_add(1, Ordering::Relaxed);
                 let expected_port = 40_000u16.wrapping_add((info.generation % 10_000) as u16);
                 let expected_token = format!("tok-{}", info.generation);
                 assert_eq!(
@@ -432,10 +461,19 @@ fn cached_info_never_mixes_port_token_and_generation_across_restarts() {
         assert_eq!(published.generation, next_gen);
     }
 
+    // Ensure the reader observes at least one published connection before stopping;
+    // stop waiting if the reader panicked so join() surfaces its error.
+    while observed.load(Ordering::Acquire) == 0 && !reader.is_finished() {
+        std::thread::yield_now();
+    }
     done.store(true, Ordering::Release);
     let join_result = reader.join();
     stop_sidecar(&state);
     join_result.expect("reader observed a consistent connection snapshot");
+    assert!(
+        observed.load(Ordering::Acquire) > 0,
+        "reader must observe at least one published connection snapshot"
+    );
 }
 
 #[test]
@@ -495,15 +533,18 @@ fn api_token_frame_rejects_tokens_the_engine_refuses() {
 #[test]
 fn startup_diagnostics_child_takes_no_input_and_answers_on_stdout() {
     let dir = TempDir::new("startup-diagnostics-stdio");
-    let mut child = startup_diagnostics_command(Path::new("/usr/bin/true"), dir.path())
-        .spawn()
-        .expect("spawn diagnostics stand-in");
+    let mut guard = ChildGuard(Some(
+        startup_diagnostics_command(Path::new("/usr/bin/true"), dir.path())
+            .spawn()
+            .expect("spawn diagnostics stand-in"),
+    ));
+    let child = guard.0.as_mut().expect("diagnostics child");
 
     assert!(child.stdin.is_none(), "the child gets no input channel");
     assert!(child.stdout.is_some(), "the bundle arrives over stdout");
     assert!(child.stderr.is_none(), "engine chatter is discarded");
 
-    child.wait().expect("wait for diagnostics stand-in");
+    guard.0.take().expect("diagnostics child").wait().expect("wait for diagnostics stand-in");
 }
 
 #[test]
@@ -550,14 +591,17 @@ fn kill_child_reaps_the_spawned_process() {
 #[cfg(unix)]
 #[test]
 fn graceful_stop_writes_the_control_frame() {
-    let mut child = Command::new("sh")
-        .args(["-c", "read line; test \"$line\" = shutdown"])
-        .stdin(Stdio::piped())
-        .spawn()
-        .expect("spawn control fixture");
+    let mut guard = ChildGuard(Some(
+        Command::new("sh")
+            .args(["-c", "read line; test \"$line\" = shutdown"])
+            .stdin(Stdio::piped())
+            .spawn()
+            .expect("spawn control fixture"),
+    ));
+    let child = guard.0.as_mut().expect("control fixture");
 
-    assert!(request_graceful_stop(&mut child));
-    assert!(child.wait().expect("wait for control fixture").success());
+    assert!(request_graceful_stop(child));
+    assert!(guard.0.take().expect("control fixture").wait().expect("wait for control fixture").success());
 }
 
 /// Stands in for `launch_sidecar_locked`: a child whose output the shell holds
@@ -629,6 +673,7 @@ fn kill_engine(state: &SidecarState) -> i32 {
 #[test]
 fn an_engine_killed_mid_session_is_reaped_reported_and_replaced() {
     let state = std::sync::Arc::new(SidecarState::new());
+    let _guard = SidecarGuard(state.clone());
     let published = supervised(&state, |state| launch_fixture(state, "exec sleep 1000000"));
     launch_fixture(&state, "exec sleep 1000000").expect("first engine");
 
@@ -655,6 +700,7 @@ fn an_engine_killed_mid_session_is_reaped_reported_and_replaced() {
 #[test]
 fn an_intentional_stop_is_not_answered_as_a_crash() {
     let state = std::sync::Arc::new(SidecarState::new());
+    let _guard = SidecarGuard(state.clone());
     let relaunches = std::sync::Arc::new(AtomicU64::new(0));
     let counted = relaunches.clone();
     let published = supervised(&state, move |state| {
@@ -686,6 +732,7 @@ fn an_intentional_stop_is_not_answered_as_a_crash() {
 #[test]
 fn an_engine_that_keeps_exiting_stops_being_restarted() {
     let state = std::sync::Arc::new(SidecarState::new());
+    let _guard = SidecarGuard(state.clone());
     let published = supervised(&state, |state| launch_fixture(state, "exit 3"));
     launch_fixture(&state, "exit 3").expect("engine");
 
@@ -711,6 +758,7 @@ fn an_engine_that_keeps_exiting_stops_being_restarted() {
 #[test]
 fn a_replacement_that_cannot_start_stops_with_its_reason() {
     let state = std::sync::Arc::new(SidecarState::new());
+    let _guard = SidecarGuard(state.clone());
     supervised(&state, |_| {
         Err(SidecarStartError::StoreLocked("another engine is already serving this store".into()))
     });
@@ -815,6 +863,7 @@ fn the_engine_log_records_unexpected_exits_and_nothing_else() {
 #[test]
 fn a_package_replacement_stops_automatic_recovery_with_restart_required() {
     let state = std::sync::Arc::new(SidecarState::new());
+    let _guard = SidecarGuard(state.clone());
     supervised(&state, |_| Err(SidecarStartError::DesktopRestartRequired("package changed".into())));
     launch_fixture(&state, "exec sleep 1000000").expect("engine");
     kill_engine(&state);

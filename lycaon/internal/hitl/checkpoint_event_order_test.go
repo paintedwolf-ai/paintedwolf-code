@@ -2,6 +2,7 @@ package hitl_test
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/authzcontext"
@@ -83,6 +84,7 @@ func TestCheckpointMutationRollsBackWhenEventCannotBeCommitted(t *testing.T) {
 	store := hitl.NewSQLStore(database)
 	store.SetEventOutbox(eventoutbox.New(database, events.NewMemoryHub()))
 	manager := hitl.NewCheckpoints(store, nil, authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: authzcontext.NewSQLStore(database)}})
+	manager.Authority.SetApprovalAuthorityInstaller(noopApprovalInstaller{})
 	req := hitl.CheckpointRequest{SessionID: sid, Kind: api.CheckpointKindToolApproval, ProposedAction: &hitl.ProposedAction{
 		Invocation: hitl.ActionInvocation{
 			Tool: "command",
@@ -92,21 +94,26 @@ func TestCheckpointMutationRollsBackWhenEventCannotBeCommitted(t *testing.T) {
 	testutil.FailErr(t, "create initial checkpoint", err)
 	_, err = database.ExecContext(testdbseed.OwnerCaller(t, t.Context(), database), `CREATE TRIGGER fail_checkpoint_event BEFORE INSERT ON event_outbox BEGIN SELECT RAISE(ABORT, 'fixture event failure'); END`)
 	testutil.FailErr(t, "install event failure", err)
-	if _, err := requestExplicitApprovalCheckpoint(t, testdbseed.OwnerCaller(t, t.Context(), database), manager, req); err == nil {
-		t.Fatal("checkpoint creation survived failed event commit")
+	requireEventFailure := func(step string, err error) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), "fixture event failure") {
+			t.Fatalf("%s with a failing event commit: %v, want the event failure", step, err)
+		}
 	}
-	if _, err := manager.PatchPendingToolApprovalAIRationale(testdbseed.OwnerCaller(t, t.Context(), database), response.CheckpointID, "Uncommitted rationale", ""); err == nil {
-		t.Fatal("checkpoint update survived failed event commit")
-	}
-	if _, err := manager.ResolveCheckpoint(testdbseed.OwnerCaller(t, t.Context(), database), sid, response.CheckpointID, api.CheckpointKindToolApproval, &hitl.DecisionResult{Approved: false}, nil); err == nil {
-		t.Fatal("checkpoint resolution survived failed event commit")
-	}
-	if _, err := manager.Authority.ResolveApprovalOption(testdbseed.OwnerCaller(t, t.Context(), database), sid, response.CheckpointID, hitl.CurrentActionOption().ID); err == nil {
-		t.Fatal("checkpoint approval survived failed event commit")
-	}
+	_, err = requestExplicitApprovalCheckpoint(t, testdbseed.OwnerCaller(t, t.Context(), database), manager, req)
+	requireEventFailure("checkpoint creation", err)
+	_, err = manager.PatchPendingToolApprovalAIRationale(testdbseed.OwnerCaller(t, t.Context(), database), response.CheckpointID, "Uncommitted rationale", "")
+	requireEventFailure("checkpoint update", err)
+	_, err = manager.ResolveCheckpoint(testdbseed.OwnerCaller(t, t.Context(), database), sid, response.CheckpointID, api.CheckpointKindToolApproval, &hitl.DecisionResult{Approved: false}, nil)
+	requireEventFailure("checkpoint resolution", err)
+	_, err = manager.Authority.ResolveApprovalOption(testdbseed.OwnerCaller(t, t.Context(), database), sid, response.CheckpointID, hitl.CurrentActionOption().ID)
+	requireEventFailure("checkpoint approval", err)
 	pending, err := store.ListPending(testdbseed.OwnerCaller(t, t.Context(), database))
 	testutil.FailErr(t, "read pending checkpoint", err)
 	if len(pending) != 1 || pending[0].ID != response.CheckpointID || pending[0].Payload["ai_rationale"] != nil {
 		t.Fatalf("failed event commits changed checkpoints: %+v", pending)
 	}
+	_, err = database.ExecContext(testdbseed.OwnerCaller(t, t.Context(), database), `DROP TRIGGER fail_checkpoint_event`)
+	testutil.FailErr(t, "remove event failure", err)
+	approveCurrentOption(t, testdbseed.OwnerCaller(t, t.Context(), database), manager, sid, response.CheckpointID)
 }

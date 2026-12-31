@@ -104,7 +104,11 @@ func TestResultsFollowTheFoldersOfTheirProject(t *testing.T) {
 		t.Helper()
 		var paths []any
 		for _, folder := range folders {
-			paths = append(paths, "@"+folder+"/in-"+folder+".go")
+			folder, file, named := strings.Cut(folder, "/")
+			if !named {
+				file = "in-" + folder + ".go"
+			}
+			paths = append(paths, "@"+folder+"/"+file)
 		}
 		handle, patched, err := st.Evidence.CommitEvidenceToolOutput(ctx, session, dir, "code_rewrite", map[string]any{"paths": paths}, evidence.ToolOutput{Body: "rewritten"}, "", nil)
 		testutil.FailErr(t, "record result", err)
@@ -121,6 +125,10 @@ func TestResultsFollowTheFoldersOfTheirProject(t *testing.T) {
 	whole := func(folder string) seen { return seen{folder, "in-" + folder + ".go", true} }
 	part := func(folder string) seen { return seen{folder, "in-" + folder + ".go", false} }
 	own := map[string]seen{found("chat", shown): whole(shown), found("chat", hidden, shown): part(shown), found("chat", shown, hidden): part(shown)}
+	// One relative path in a shown and in a hidden folder is two files.
+	for _, folders := range [][]string{{shown + "/same.go", hidden + "/same.go"}, {hidden + "/same.go", shown + "/same.go"}} {
+		own[found("chat", folders...)] = seen{shown, "same.go", false}
+	}
 	found("chat", hidden)
 	near := maps.Clone(own)
 	near[found("neighbor", shown)] = whole(shown)

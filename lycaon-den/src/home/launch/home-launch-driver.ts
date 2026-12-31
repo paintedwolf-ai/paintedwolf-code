@@ -6,6 +6,7 @@ import { isApiErrorCodeHomePromptRefresh, isApiErrorCodeHomeReplacementRefresh }
 import type { HomeStart, PromptAttachmentPart, PromptReferencePart } from "../../api/types.ts";
 import { attachmentReceiptToPending, attachmentRejectCode, fileToComposerAttachment, isSendablePendingAttachment, mediaMimeFromPath, nativeProjectionMimeFromPath, rejectMessageForCode, type ComposerPendingAttachment } from "../../chat/composer/composer-attachments.ts";
 import { promptPartsFromPendingAttachments } from "../../chat/composer/prompt-parts.ts";
+import { PromptReceiptMismatchError, sendPromptWithReceiptRetry } from "../../chat/send/prompt-receipt-retry.ts";
 import { importExternalAttachment } from "../../platform/files/external-attachment-import.ts";
 import {
   boundChat,
@@ -157,6 +158,7 @@ function promptInputKey(record: LaunchRecord): string {
 /** Network failures and gateway refusals that a repeat can fix. */
 function transient(error: unknown): boolean {
   if (error instanceof LycaonApiError) return error.retryable === true;
+  if (error instanceof PromptReceiptMismatchError) return false;
   return !(error instanceof DOMException && error.name === "AbortError");
 }
 
@@ -339,13 +341,17 @@ async function runLaunch(
       updateLaunch(launchId, (r) => ({ ...r, sendAttempted: true }));
       const prompt = ready.firstPrompt;
       try {
-        await request((c) => c.sendPrompt(chat.sessionId, {
-          operation_id: ready.promptOperationId,
-          mode: ready.mode,
-          text: prompt.text,
-          ...(prompt.attachments.length ? { attachments: prompt.attachments as PromptAttachmentPart[] } : {}),
-          ...(prompt.references.length ? { references: prompt.references as PromptReferencePart[] } : {}),
-        }));
+        await request((c) => sendPromptWithReceiptRetry(
+          () => c.sendPrompt(chat.sessionId, {
+            operation_id: ready.promptOperationId,
+            mode: ready.mode,
+            text: prompt.text,
+            ...(prompt.attachments.length ? { attachments: prompt.attachments as PromptAttachmentPart[] } : {}),
+            ...(prompt.references.length ? { references: prompt.references as PromptReferencePart[] } : {}),
+          }),
+          ready.promptOperationId,
+          () => isCurrent() && deps.client() === c,
+        ));
       } catch (error) {
         if (!isCurrent() || error instanceof DriverCancelled) return;
         if (isApiErrorCode(error, ["session_preparing"])) { await sleep(POLL_START_MS); continue; }

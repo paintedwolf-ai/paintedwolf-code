@@ -47,6 +47,7 @@ paths:
     get:
       operationId: getWidget
       responses:
+        '202': {description: widget is still being prepared}
         '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/Widget'}}}}
         '401': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
@@ -147,6 +148,7 @@ const (
 
 // widgetFaults breaks one invariant each.
 type widgetFaults struct {
+	widgetPending       bool
 	undeclaredStatus    bool // a read answers a status it does not declare
 	genericNotFound     bool // an unknown widget answers `not_found`
 	childCodeWins       bool // an unknown widget under getPart answers the part's code
@@ -252,6 +254,10 @@ func (a *widgetAPI) getWidget(w http.ResponseWriter, r *http.Request) {
 	}
 	if a.faults.undeclaredStatus {
 		a.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "")
+		return
+	}
+	if a.faults.widgetPending {
+		w.WriteHeader(http.StatusAccepted)
 		return
 	}
 	widget := map[string]any{"id": fixtureWidgetID}

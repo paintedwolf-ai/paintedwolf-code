@@ -11,6 +11,7 @@ import (
 	"strconv"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -39,23 +40,27 @@ type applySection struct {
 	before           []byte
 	change           mutation.PatchResult
 	// stages records a three-way conflict: base, ours and theirs.
-	stages   *[3][]byte
-	indexMod string
+	stages         *[3][]byte
+	indexMod       string
+	indexOID       string
+	targetIndexMod string
+	targetIndexOID string
 }
 
 // applyRun is one git apply invocation.
 type applyRun struct {
-	ctx      context.Context
-	p        Prepared
-	tc       tools.ToolContext
-	stderr   io.Writer
-	dir      string
-	repo     gitrepo.Repo
-	cached   bool
-	index    bool
-	threeWay bool
-	status   int
-	effects  int
+	ctx        context.Context
+	p          Prepared
+	tc         tools.ToolContext
+	stderr     io.Writer
+	dir        string
+	repo       gitrepo.Repo
+	cached     bool
+	index      bool
+	threeWay   bool
+	status     int
+	effects    int
+	stageScope []git.ExpectedIndexEntry
 	// failures are the hunks that did not apply, for the receipt.
 	failures []patchapply.Failure
 }

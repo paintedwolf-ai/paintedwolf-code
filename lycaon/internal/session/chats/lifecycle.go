@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/pagecursor"
 	"github.com/lycaon/lycaon/internal/resourcelifecycle"
 	"github.com/lycaon/lycaon/internal/session/checkpointcontrol"
@@ -94,7 +95,7 @@ func sessionListScope(q store.SummaryQuery) string {
 		pinned = fmt.Sprintf("%t", *q.Pinned)
 	}
 	return pagecursor.Scope(strings.TrimSpace(q.ProjectID), fmt.Sprintf("%t", q.Archived), pinned,
-		strings.ToLower(strings.TrimSpace(q.TitleQuery)), string(q.Sort), string(q.Order))
+		db.TitleFold(strings.TrimSpace(q.TitleQuery)), string(q.Sort), string(q.Order))
 }
 
 // SetArchived changes session list membership.
@@ -246,7 +247,7 @@ func (m *Service) DeleteWithOptions(ctx context.Context, id string, opts DeleteO
 	if errors.Is(checkpointErr, checkpointcontrol.ErrCheckpointRootUnset) {
 		checkpointErr = nil
 	}
-	if err := m.sessionStore.Delete(ctx, id); errors.Is(err, workerrecords.ErrRoundUnsettled) {
+	if err := m.deleteStoredTree(ctx, id, deleteSet); errors.Is(err, workerrecords.ErrRoundUnsettled) {
 		return errors.Join(ErrSessionBusy, err)
 	} else if err != nil {
 		return err
@@ -272,6 +273,23 @@ func (m *Service) DeleteWithOptions(ctx context.Context, id string, opts DeleteO
 	}
 	if m.events != nil {
 		m.events.PublishAttention(ctx)
+	}
+	return nil
+}
+
+// deleteStoredTree releases command history only after the tree is gone.
+// A finished worker's runtime may have been disposed long before its parent.
+func (m *Service) deleteStoredTree(ctx context.Context, id string, deleteSet []string) error {
+	if err := m.sessionStore.Delete(ctx, id); err != nil {
+		return err
+	}
+	if m.processes != nil {
+		reason := bgprocess.TerminationReasonFromContext(ctx, bgprocess.TerminationChatDeleted)
+		for _, sessionID := range deleteSet {
+			if err := m.processes.Lifecycle.DisposeSession(ctx, sessionID, reason); err != nil {
+				slog.WarnContext(ctx, "release deleted chat output", "session_id", sessionID, "error", err)
+			}
+		}
 	}
 	return nil
 }

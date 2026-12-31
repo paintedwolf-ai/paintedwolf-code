@@ -21,12 +21,15 @@ export async function revertReplaceBatch(
   batchId: string,
   applied: readonly ReplaceRevertTarget[],
 ): Promise<FileBatchReport> {
+  // Search replacement always applies in the project folder, regardless of the Files tree pick.
+  const checkout = { checkoutTarget: "project" } as const;
   const members: FilePut[] = [];
   const skipped: FileBatchReport["skipped"] = [];
   for (const target of applied) {
     try {
       const live = await client.getProjectSource(projectId, target.path, {
         rootId: target.root_id || undefined,
+        ...checkout,
       });
       if (!live.file_id || !live.sha256 || !live.encoding || live.binary || live.over_limit) {
         skipped.push({ path: target.path, reason: "not editable" });
@@ -54,7 +57,7 @@ export async function revertReplaceBatch(
         encoding: live.encoding,
         baseSha256: endpoints.after.sha256.trim(),
         undoContent: live.content ?? "",
-        worktreeId: undefined,
+        checkout,
       });
     } catch (err) {
       const failure = fileMutationError(err, "Revert failed");

@@ -1,7 +1,7 @@
-import { render, screen } from "@solidjs/testing-library";
+import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { describe, expect, it, vi } from "vitest";
 import App from "./App.tsx";
-import { disconnectAppBackend, getRegisteredNoticeStore } from "./platform/connection/app-connection.ts";
+import { connectAppBackend, disconnectAppBackend, getRegisteredNoticeStore } from "./platform/connection/app-connection.ts";
 
 vi.mock("./platform/runtime.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./platform/runtime.ts")>()),
@@ -52,12 +52,27 @@ describe("App boot", () => {
     expect(getRegisteredNoticeStore()).toBeNull();
   });
 
-  it("renders den-shell UI even when the backend is offline", async () => {
-    render(() => <App />);
-    expect(await screen.findByTestId("home-view")).toBeTruthy();
-    expect(screen.getByTestId("home-nav")).toBeTruthy();
-    expect(
-      document.querySelector(".den-shell-stage .den-shell-header"),
-    ).toBeTruthy();
+  it("shows the critical stop screen with a retry action when the initial backend connection fails", async () => {
+    let rejectConnect!: (error: Error) => void;
+    const connectAttempt = new Promise<never>((_resolve, reject) => {
+      rejectConnect = reject;
+    });
+    vi.mocked(connectAppBackend).mockClear();
+    vi.mocked(connectAppBackend).mockReturnValueOnce(connectAttempt);
+
+    const view = render(() => <App />);
+    try {
+      await waitFor(() => expect(connectAppBackend).toHaveBeenCalledTimes(1));
+      rejectConnect(new Error("offline"));
+      await connectAttempt.catch(() => undefined);
+
+      expect(await screen.findByTestId("critical-stop")).toBeTruthy();
+      const retry = screen.getByTestId("critical-stop-primary");
+      expect(retry).toBeTruthy();
+      fireEvent.click(retry);
+      await waitFor(() => expect(connectAppBackend).toHaveBeenCalledTimes(2));
+    } finally {
+      view.unmount();
+    }
   });
 });

@@ -68,6 +68,7 @@ export function createSearchResultsController(options: Options) {
   ) => {
     if (!options.residentLive()) return;
     if (presentation === "foreground") {
+      scheduleSearch.cancel();
       searchRefresh.reset();
       setSymbolRefreshStopped(false);
     }
@@ -142,8 +143,12 @@ export function createSearchResultsController(options: Options) {
         if (!selected) setSelectedHitKey(null);
       }
       if (presentation === "foreground") {
-        recordRecentQuery(trimmed, options.originProjectId());
-        options.updateRecent();
+        try {
+          recordRecentQuery(trimmed, options.originProjectId());
+          options.updateRecent();
+        } catch {
+          // History persistence failures must not discard usable search results.
+        }
       }
       if (presentation === "foreground" && searchNeedsRefinement(result)) {
         setSymbolRefreshStopped(false);
@@ -164,8 +169,10 @@ export function createSearchResultsController(options: Options) {
         options.reportError(err);
         return;
       }
-      // Failed queries clear retained results.
+      // Failed queries clear retained results and prior selection.
       setSearchFrame({ pages: [], index: 0 });
+      setSelectedHit(null);
+      setSelectedHitKey(null);
       if (err instanceof LycaonApiError && isApiErrorCodeSearchQueryLint(err.code)) {
         setApiLint(lintFromApiError(err));
       } else {
@@ -277,12 +284,17 @@ export function createSearchResultsController(options: Options) {
   }, { defer: true });
 
   const scheduleSearch = createDebounced(() => void runSearch(options.query()));
+  const scopedMatchOptions = () => {
+    const match = options.matchOptions();
+    const sessionId = options.originSessionId?.()?.trim() || undefined;
+    return sessionId ? { ...match, sessionId } : match;
+  };
   // Debounce only material request changes.
   const searchRequestKey = createMemo(() =>
     JSON.stringify({
       query: options.query(),
       projectId: options.originProjectId() ?? undefined,
-      options: options.matchOptions(),
+      options: scopedMatchOptions(),
     }),
   );
   const presentedSearchKey = () => {

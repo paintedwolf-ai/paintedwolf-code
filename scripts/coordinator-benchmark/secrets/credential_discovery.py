@@ -30,7 +30,7 @@ def file_discovery(args, scratch, tokens, variant):
         if name != "public.txt":
             (directory / name).write_text(sample)
         prefix = f"/v1/projects/{project['id']}/editor-documents"
-        doc = _api(app, prefix, (200, 201), editor_open_request(
+        doc = _api(app, prefix + "?checkout_target=project", (200, 201), editor_open_request(
             root_id=project["roots"][0]["id"],
             path=name,
             client_id="discovery",

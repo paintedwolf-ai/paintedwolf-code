@@ -10,7 +10,7 @@ import { bindFilesCommands } from "./files-command-bindings.ts";
 import { invokeCommand, resetDispatcherForTests } from "../../shortcuts/dispatcher.ts";
 import { ResidentPresenceProvider } from "../../ui/resident-presence-context.tsx";
 import { applyFilesBufferDraft } from "../documents/project-files-buffer-io.ts";
-import { resetProjectFilesForTests } from "../documents/project-files-buffer-lifecycle.ts";
+import { openFilesBuffer, resetProjectFilesForTests } from "../documents/project-files-buffer-lifecycle.ts";
 import { setFilesStore } from "../documents/files-buffer-state.ts";
 import { focusRegion } from "../../shortcuts/focus-region.ts";
 import { requestScopePicker, toggleComparison, toggleDeletedLines, cycleSidebarScope } from "../review/review-pane.ts";
@@ -176,4 +176,25 @@ it("runs selection commands in read-only buffers while blocking mutating command
   mockEditorView = makeView(false);
   expect(invokeCommand("editor.toUpperCase")).toBe("ran");
   expect(mockEditorView.state.doc.toString()).toBe("ALPHA beta alpha");
+});
+
+it.each([
+  { id: "editor.convertIndentationToSpaces", before: "\tone\n", after: "    one\n" },
+  { id: "editor.convertIndentationToTabs", before: "    one\n", after: "\tone\n" },
+])("$id converts a project file and leaves a worker's file alone", ({ id, before, after }) => {
+  const f = fixture();
+  const workerKey = openFilesBuffer(f.projectId, {
+    rootId: f.root.id, rootLabel: f.root.label, path: "worker.ts", jobId: "job-1", workspaceKey: "ws-worker", intent: "permanent",
+  });
+  const run = (key: string) => {
+    setFilesStore(f.projectId, state => { state.activeKey = key; });
+    flush();
+    mockEditorView?.destroy();
+    mockEditorView = new EditorView({ state: EditorState.create({ doc: before }) });
+    invokeCommand(id);
+    const buffer = f.scope.state().byKey[key]!;
+    return { text: mockEditorView.state.doc.toString(), override: buffer.indentOverride ?? null, dirty: buffer.dirty };
+  };
+  expect(run(workerKey)).toEqual({ text: before, override: null, dirty: false });
+  expect(run(f.key)).toMatchObject({ text: after, dirty: true });
 });

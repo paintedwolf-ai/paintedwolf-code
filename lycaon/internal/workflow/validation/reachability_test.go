@@ -49,3 +49,22 @@ func TestValidatePhaseReachabilityChildNextCycle(t *testing.T) {
 		t.Fatalf("expected 1 phase_cycle for next-loop starting at child_next, got %d (%+v)", count, diags)
 	}
 }
+
+func TestValidatePhaseReachabilityAcceptsValidChildNextExit(t *testing.T) {
+	m := workflowdef.Manifest{
+		ID:      "valid-worker-child-exit",
+		Version: "1.0.0",
+		PhaseDefs: []workflowdef.PhaseDef{
+			{ID: "start", Next: "done", ChildNext: "child_work"},
+			{ID: "child_work", Next: "child_loop", ChildNext: "done"},
+			{ID: "child_loop", Next: "child_work"},
+			{ID: "done", Terminal: true},
+		},
+	}
+	diags := ValidatePhaseReachability(m)
+	for _, d := range diags {
+		if d.Code == "phase_cycle" {
+			t.Fatalf("valid child_next exit falsely flagged as phase_cycle: %+v", diags)
+		}
+	}
+}

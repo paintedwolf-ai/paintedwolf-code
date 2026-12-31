@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -14,7 +15,8 @@ import (
 // record as it was.
 func TestConfinementReadsAreScreenedDistinctAndComplete(t *testing.T) {
 	r := NewRegistry(DefaultConfig(), Hooks{})
-	r.Output.SetCaptureProjector(projectionProjector())
+	proj := projectionProjector()
+	r.Output.SetCaptureProjector(proj)
 	history := ProgramHistory{Boundary: confine.Boundary{Applied: true}, Report: confine.Report{Confined: true}, Settled: confine.SandboxRefusals{Witness: confine.WitnessKernel}}
 	attempts, refused := 0, 0
 	for _, host := range []string{"a.example", projectionSecret + ".example"} {
@@ -35,6 +37,13 @@ func TestConfinementReadsAreScreenedDistinctAndComplete(t *testing.T) {
 				confine.SandboxRefusal{Operation: "file-write-create", Target: target, Process: process, Count: 2})
 		}
 	}
+	// Also include an entry whose literal text already equals the masked token so
+	// masking-induced deduplication merges its count into the masked entry.
+	screened, err := proj.Text(t.Context(), captureprojection.Scope{}, "secret", projectionSecret)
+	testutil.FailErr(t, "screen secret token", err)
+	maskedToken := screened.Value
+	history.Network = append(history.Network, confine.EgressHost{Host: maskedToken + ".example", Port: 443, RequestPath: "/", Allowed: true, Attempts: 4})
+	history.Settled.Refusals = append(history.Settled.Refusals, confine.SandboxRefusal{Operation: "file-write-create", Target: "/x/" + maskedToken, Process: "sh", Count: 5})
 	handle, _ := runningProgram(t, r, history)
 	before, err := r.Output.ReadRawOutput("session", handle, 0)
 	testutil.FailErr(t, "read job", err)
@@ -46,26 +55,62 @@ func TestConfinementReadsAreScreenedDistinctAndComplete(t *testing.T) {
 	if len(tasks) != 1 || tasks[0].TaskID != handle {
 		t.Fatalf("tasks = %+v", tasks)
 	}
-	seenHosts, seenRefusals := map[string]bool{}, map[string]bool{}
+	type hostKey struct {
+		host, path string
+		allowed    bool
+	}
+	type refusalKey struct {
+		op, target, process string
+	}
+	gotHosts := map[hostKey]int{}
 	for _, host := range tasks[0].Network {
-		key := strings.Join([]string{host.Host, host.RequestPath, map[bool]string{true: "allowed"}[host.Allowed]}, " ")
-		if seenHosts[key] || strings.Contains(key, projectionSecret) {
-			t.Fatalf("destination %q is repeated or unscreened", key)
+		if strings.Contains(host.Host, projectionSecret) || strings.Contains(host.RequestPath, projectionSecret) {
+			t.Fatalf("destination %+v is unscreened", host)
 		}
-		seenHosts[key] = true
-		attempts -= host.Attempts
+		k := hostKey{host: host.Host, path: host.RequestPath, allowed: host.Allowed}
+		if _, dup := gotHosts[k]; dup {
+			t.Fatalf("destination %+v is repeated", k)
+		}
+		gotHosts[k] = host.Attempts
 	}
+	maskedHost := maskedToken + ".example"
+	maskedPath := "/" + maskedToken
+	wantHosts := map[hostKey]int{
+		{"a.example", "/", true}:         3,
+		{"a.example", "/", false}:        3,
+		{"a.example", maskedPath, true}:  3,
+		{"a.example", maskedPath, false}: 3,
+		{maskedHost, "/", true}:          7,
+		{maskedHost, "/", false}:         3,
+		{maskedHost, maskedPath, true}:   3,
+		{maskedHost, maskedPath, false}:  3,
+	}
+	if !reflect.DeepEqual(gotHosts, wantHosts) {
+		t.Fatalf("destinations = %+v, want %+v", gotHosts, wantHosts)
+	}
+
+	gotRefusals := map[refusalKey]int{}
 	for _, refusal := range tasks[0].Report.SandboxRefusals {
-		key := refusal.Target + " " + refusal.Process
-		if seenRefusals[key] || strings.Contains(key, projectionSecret) {
-			t.Fatalf("refusal %q is repeated or unscreened", key)
+		if strings.Contains(refusal.Target, projectionSecret) || strings.Contains(refusal.Process, projectionSecret) {
+			t.Fatalf("refusal %+v is unscreened", refusal)
 		}
-		seenRefusals[key] = true
-		refused -= refusal.Count
+		k := refusalKey{op: refusal.Operation, target: refusal.Target, process: refusal.Process}
+		if _, dup := gotRefusals[k]; dup {
+			t.Fatalf("refusal %+v is repeated", k)
+		}
+		gotRefusals[k] = refusal.Count
 	}
-	if attempts != 0 || refused != 0 {
-		t.Fatalf("%d attempts and %d refusals are not in the read", attempts, refused)
+	wantRefusals := map[refusalKey]int{
+		{"file-write-create", "/x/1", "sh"}:                     3,
+		{"file-write-create", "/x/1", maskedToken}:              3,
+		{"file-write-create", "/x/" + maskedToken, "sh"}:        8,
+		{"file-write-create", "/x/" + maskedToken, maskedToken}: 3,
 	}
+	if !reflect.DeepEqual(gotRefusals, wantRefusals) {
+		t.Fatalf("refusals = %+v, want %+v", gotRefusals, wantRefusals)
+	}
+	_ = attempts
+	_ = refused
 	if tasks[0].Report.BoundaryRefusal == "" {
 		t.Fatal("a refused destination names no boundary refusal")
 	}

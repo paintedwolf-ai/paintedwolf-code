@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/llm/policytest"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -35,13 +36,65 @@ func (s *stubKickWorkerContext) BuildWorkerPromptContext(_ context.Context, _ st
 	return s.ctx, nil
 }
 
+type recordingKickPromptEngine struct {
+	prompts.PromptTemplateEngine
+	kickName string
+	kickData map[string]any
+}
+
+func (r *recordingKickPromptEngine) RenderKick(ctx context.Context, reader prompts.Reader, name string, data map[string]any) (string, error) {
+	if name == "worker-task-started" {
+		r.kickName = name
+		r.kickData = make(map[string]any, len(data))
+		for k, v := range data {
+			r.kickData[k] = v
+		}
+	}
+	return r.PromptTemplateEngine.RenderKick(ctx, reader, name, data)
+}
+
+// A spawn first renders the task text for the worker it is about to create.
+// That text must not use up a turn of the pool.
+func TestSpawnedWorkersAlternateOverThePool(t *testing.T) {
+	policy := policytest.New(t, llm.ModelPolicy{
+		Coordinator: llm.ModelRef{ProviderID: "coordinator", Model: "coordinator-model"},
+		AgentPool: llm.AgentPool{Selection: llm.PoolSelectionRoundRobin, Models: []llm.ModelRef{
+			{ProviderID: "first-provider", Model: "first-model"},
+			{ProviderID: "second-provider", Model: "second-model"},
+		}},
+	})
+	repos := storetest.New(t, testdbseed.DefaultProjectID)
+	mgr := session.NewHost(repos, session.Models{
+		Client:   llm.NewMockProvider(&llm.MockConfig{}),
+		Provider: &llm.Service{Policy: policy, Registry: &llm.Registry{}, Router: llm.NewStaticModelRouter(policy)},
+		Limits:   settings.DefaultSessionLimits(),
+	}, toolstest.NewRegistry())
+	agents := orchestration.NewMemoryAgentRegistry()
+	testutil.FailErr(t, "load agents", orchestration.LoadRequiredAgentRegistry(t.Context(), agents))
+	mgr.Profiles.SetAgentRegistry(agents)
+	wirePromptTestManager(t, mgr)
+	mgr.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
+	parent, err := repos.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create parent", err)
+	for i, want := range []string{"first-model", "second-model", "first-model", "second-model"} {
+		_, err := mgr.Workers.WorkerRequestReader(t.Context(), parent.ID, "", orchestration.ProfileImplementer)
+		testutil.FailErr(t, "project the uncreated worker", err)
+		child, err := mgr.Workers.SpawnChild(t.Context(), parent.ID, api.SpawnChildRequest{AgentType: orchestration.ProfileImplementer, Prompt: "inspect the fixture"})
+		testutil.FailErr(t, "spawn worker", err)
+		if child.Model != want {
+			t.Fatalf("worker %d got model %q, want %q", i, child.Model, want)
+		}
+	}
+}
+
 func TestSpawnChildInjectsWorkerKick(t *testing.T) {
 	rec := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: ".", Text: "ok"}}}))
 	sessions := storetest.New(t, testdbseed.DefaultProjectID)
 	mgr := session.NewHost(sessions, session.Models{Client: rec, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
 	oartest.InstallCloseoutPolicy(t, mgr)
 	wirePromptTestManager(t, mgr)
-	mgr.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
+	engine := &recordingKickPromptEngine{PromptTemplateEngine: prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})}
+	mgr.SetPromptEngine(engine)
 	mgr.SetWorkerContextBuilder(&stubKickWorkerContext{ctx: inject.WorkerLegContext{
 		LegID:     "leg-99",
 		PhaseID:   "implement",
@@ -69,6 +122,12 @@ func TestSpawnChildInjectsWorkerKick(t *testing.T) {
 	if !found {
 		t.Fatalf("messages = %+v", rec.LastRequest().Messages)
 	}
+	if engine.kickName != "worker-task-started" {
+		t.Fatalf("recorded kick name = %q want worker-task-started", engine.kickName)
+	}
+	if engine.kickData["agent_type"] != orchestration.ProfileImplementer || engine.kickData["leg_id"] != "leg-99" || engine.kickData["phase_id"] != "implement" {
+		t.Fatalf("worker kick data = %+v, want agent_type=%q leg_id=leg-99 phase_id=implement", engine.kickData, orchestration.ProfileImplementer)
+	}
 }
 
 func TestSpawnChildInjectsImplementModeWorkerKick(t *testing.T) {
@@ -77,7 +136,8 @@ func TestSpawnChildInjectsImplementModeWorkerKick(t *testing.T) {
 	mgr := session.NewHost(sessions, session.Models{Client: rec, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
 	oartest.InstallCloseoutPolicy(t, mgr)
 	wirePromptTestManager(t, mgr)
-	mgr.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
+	engine := &recordingKickPromptEngine{PromptTemplateEngine: prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})}
+	mgr.SetPromptEngine(engine)
 	// No worker context builder — implement-mode task() spawn has empty leg_id.
 
 	ctx := context.Background()
@@ -105,6 +165,9 @@ func TestSpawnChildInjectsImplementModeWorkerKick(t *testing.T) {
 	}
 	if strings.Contains(kickText, "CompletionCriteria") || strings.Contains(kickText, "leg ``") {
 		t.Fatalf("implement-mode kick must not reference workflow leg metadata: %q", kickText)
+	}
+	if engine.kickData["agent_type"] != orchestration.ProfilePathExplorer || engine.kickData["leg_id"] != "" || engine.kickData["phase_id"] != "" {
+		t.Fatalf("no-builder worker kick data = %+v, want agent_type=%q with empty leg_id/phase_id", engine.kickData, orchestration.ProfilePathExplorer)
 	}
 }
 
@@ -199,6 +262,22 @@ func TestTranscriptPageProjectsToolStepWithoutChangingModelHistory(t *testing.T)
 	testutil.FailErr(t, "read model history", err)
 	if len(history) != 2 || history[0].Content != step.Content {
 		t.Fatalf("model history changed: %+v", history)
+	}
+}
+
+// A worker that is given copied text has read text this app did not author, also
+// when its coordinator's record does not say so yet.
+func TestAWorkerGivenCopiedTextHoldsUntrustedContent(t *testing.T) {
+	st := storetest.New(t, testdbseed.DefaultProjectID)
+	mgr := session.NewHost(st, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
+	parent, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create coordinator", err)
+	for _, copied := range []bool{false, true} {
+		child, err := mgr.Workers.SpawnChild(t.Context(), parent.ID, api.SpawnChildRequest{AgentType: orchestration.ProfileImplementer, Prompt: "look", Copied: copied})
+		testutil.FailErr(t, "spawn", err)
+		if got := st.Evidence.SessionUntrustedContent(child.ID); got != copied {
+			t.Errorf("copied = %t: the worker holds untrusted content = %t", copied, got)
+		}
 	}
 }
 

@@ -47,11 +47,11 @@ func TestProf10WorkerFinalizationGatesSuccessfulAndFailedEnvelopes(t *testing.T)
 					t.Fatalf("policy feedback missing: %s", body)
 				}
 				if effect == "block" {
-					if !delivery.Blocked || strings.Contains(body, "original-secret") || delivery.Envelope.State != "partial" {
-						t.Fatalf("blocked content delivered: %+v", delivery)
+					if !delivery.Blocked || strings.Contains(body, "original-secret") || delivery.Envelope.State != "partial" || len(delivery.Envelope.Proof.ChangedPaths) != 0 {
+						t.Fatalf("blocked content or proof delivered: %+v", delivery)
 					}
-				} else if delivery.Blocked || !strings.Contains(body, "original-secret-report") || delivery.Envelope.State != status {
-					t.Fatalf("[OAR-EVAL-6] advisory altered delivery: %+v", delivery)
+				} else if delivery.Blocked || !strings.Contains(body, "original-secret-report") || delivery.Envelope.State != status || len(delivery.Envelope.Proof.ChangedPaths) != 1 || delivery.Envelope.Proof.ChangedPaths[0] != "original-secret-path" {
+					t.Fatalf("[OAR-EVAL-6] advisory altered delivery or dropped visible proof: %+v", delivery)
 				}
 				if count := pipeline.Counters().Get("child", "DELIVERY_POLICY", oar.CounterFire); count != 1 {
 					t.Fatalf("[OAR-FIRE-5] finalization fired %d times", count)

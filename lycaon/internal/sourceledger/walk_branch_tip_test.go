@@ -111,4 +111,9 @@ func TestCurrentTurnBaselineGrammar(t *testing.T) {
 			t.Fatalf("String(ParseBaseline(%q)) = %q", raw, got)
 		}
 	}
+	for _, bad := range []string{"turn:s1,0", "turn:s1,-1", "turn:s1,3extra", "turn:s1,3,4", "turn:s1,"} {
+		if got, err := ParseBaseline(bad); err == nil {
+			t.Fatalf("ParseBaseline(%q) = %+v, want error", bad, got)
+		}
+	}
 }

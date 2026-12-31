@@ -43,8 +43,12 @@ func TestEagerCopyGitStoreReuseConfigSanitizationAndUnauthorizedGitlinks(t *test
 		t.Fatalf("expected sanitized git config, got:\n%s", string(cfgBytes))
 	}
 	altBytes, err := os.ReadFile(filepath.Join(rootRepo1.PrivateMetaDir, "objects", "info", "alternates"))
-	if err != nil || strings.TrimSpace(string(altBytes)) == "" {
-		t.Fatalf("expected rewritten alternates pointing to retained object store, err=%v content=%q", err, string(altBytes))
+	if err != nil {
+		t.Fatalf("read alternates: %v", err)
+	}
+	wantAlt := filepath.Join(tmp, "rt", "retained-git-store", "objects")
+	if gotAlt := strings.TrimSpace(string(altBytes)); gotAlt != wantAlt {
+		t.Fatalf("alternates = %q, want exact retained object store %q", gotAlt, wantAlt)
 	}
 
 	view2, err := adp.Prepare(ctx, PrepareRequest{
@@ -58,6 +62,16 @@ func TestEagerCopyGitStoreReuseConfigSanitizationAndUnauthorizedGitlinks(t *test
 	rootRepo2, ok := view2.SeededGitRepos["repo:."]
 	if !ok || rootRepo2.ObjectsReused == 0 || rootRepo2.BytesReused == 0 {
 		t.Fatalf("expected retained object store reuse on view2, got %+v", view2.SeededGitRepos)
+	}
+	alt2Bytes, err := os.ReadFile(filepath.Join(rootRepo2.PrivateMetaDir, "objects", "info", "alternates"))
+	if err != nil || strings.TrimSpace(string(alt2Bytes)) != wantAlt {
+		t.Fatalf("view2 alternates = %q err=%v, want %q", strings.TrimSpace(string(alt2Bytes)), err, wantAlt)
+	}
+	// Remove source repo and verify view2 still resolves the reused object through retained storage.
+	testutil.FailErr(t, "remove source repo", os.RemoveAll(srcRoot))
+	reusedObj, err := os.ReadFile(filepath.Join(wantAlt, "aa", "11223344556677889900112233445566778899"))
+	if err != nil || string(reusedObj) != "git-object-payload" {
+		t.Fatalf("reused object unavailable in retained store after source removal: %q err=%v", string(reusedObj), err)
 	}
 	_, _ = adp.Release(ctx, view1.ViewID)
 	_, _ = adp.Release(ctx, view2.ViewID)
@@ -124,17 +138,21 @@ func verifyGitlinkRejectionsAndLimits(t *testing.T, ctx context.Context, tmp str
 		t.Fatalf("expected unresolved gitlink to fail Prepare")
 	}
 
-	// 3. Git seeding counts against the copy budget, and passing it cleans up like any other overrun.
+	// 3. Git metadata bytes independently enforce the copy budget (EntryCost=0 isolates byte overrun),
+	// and passing it cleans up the failed view directory.
 	bigGitRepo := createFixtureRepoWithSubmodule(t, filepath.Join(tmp, "biggit-repo"))
 	_, err = adp.Prepare(ctx, PrepareRequest{
 		ViewID:     "git-byte-limit",
 		RuntimeDir: filepath.Join(tmp, "rt"),
 		Grants:     []RootGrant{{RootID: "repo", Label: "repo", SourcePath: bigGitRepo, IsPrimary: true}},
-		CopyBudget: &CopyBudget{Limit: 12, EntryCost: 1},
+		CopyBudget: &CopyBudget{Limit: 12, EntryCost: 0},
 	})
 	var overrun *BudgetOverrunError
 	if !errors.As(err, &overrun) {
 		t.Fatalf("expected a budget overrun on the git byte limit, got %v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(tmp, "rt", "git-byte-limit")); !os.IsNotExist(statErr) {
+		t.Fatalf("expected failed git-byte-limit runtime dir to be cleaned up, statErr=%v", statErr)
 	}
 }
 
@@ -296,6 +314,24 @@ func TestWorkspaceSelectionNarrowsMaterializedRootsWhileTaskPathHintsDoNot(t *te
 	}
 	if _, err := view.Core.ReadFile(layeredfs.QualifiedPath{RootID: "rootA", Rel: "excluded.go"}); !os.IsNotExist(err) {
 		t.Fatalf("excluded sibling subroot must not be materialized: %v", err)
+	}
+	if _, err := view.Core.ReadFile(layeredfs.QualifiedPath{RootID: "rootB", Rel: "docs/readme.md"}); err == nil {
+		t.Fatal("hinted file in unselected rootB must not be accessible in Core")
+	}
+	var diskFiles []string
+	testutil.FailErr(t, "walk materialized workspace", filepath.WalkDir(view.PrimaryWorkPath, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, relErr := filepath.Rel(view.PrimaryWorkPath, p)
+		if relErr != nil {
+			return relErr
+		}
+		diskFiles = append(diskFiles, filepath.ToSlash(rel))
+		return nil
+	}))
+	if len(diskFiles) != 1 || diskFiles[0] != "service.go" {
+		t.Fatalf("materialized workspace files = %v, want exact [service.go]", diskFiles)
 	}
 
 	_, unauthErr := adp.Prepare(ctx, PrepareRequest{

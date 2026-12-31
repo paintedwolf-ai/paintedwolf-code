@@ -699,6 +699,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--rg-bin", default="rg")
     parser.add_argument("--repo-root", default="")
     args = parser.parse_args(argv)
+    if args.instances <= 0:
+        parser.error("--instances must be positive")
 
     report = run_f07_suite(
         engine_bin=Path(args.engine_bin),

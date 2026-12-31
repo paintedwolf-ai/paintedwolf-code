@@ -92,7 +92,7 @@ func (p *operationPlan) add() error {
 	if err := validRepositoryPaths(r.Paths, true); err != nil {
 		return err
 	}
-	p.args = []string{"add"}
+	p.args = []string{"--literal-pathspecs", "add"}
 	switch r.Mode {
 	case "":
 	case "all":
@@ -125,7 +125,7 @@ func (p *operationPlan) reset(ctx context.Context, dir string) error {
 		if err := validRepositoryPaths(r.Paths, true); err != nil {
 			return err
 		}
-		p.args = append([]string{"reset", "--quiet", oid, "--"}, r.Paths...)
+		p.args = append([]string{"--literal-pathspecs", "reset", "--quiet", oid, "--"}, r.Paths...)
 		return nil
 	}
 	mode := r.Mode
@@ -148,7 +148,7 @@ func (p *operationPlan) clean() error {
 	if err := validRepositoryPaths(r.Paths, true); err != nil {
 		return err
 	}
-	p.args = []string{"clean", "-f"}
+	p.args = []string{"--literal-pathspecs", "clean", "-f"}
 	switch r.Mode {
 	case "":
 	case "dirs":
@@ -170,7 +170,7 @@ func (p *operationPlan) checkoutPaths(ctx context.Context, dir string) error {
 	if err := validRepositoryPaths(r.Paths, true); err != nil {
 		return err
 	}
-	p.args = []string{"checkout", "--no-recurse-submodules"}
+	p.args = []string{"--literal-pathspecs", "checkout", "--no-recurse-submodules"}
 	if r.Ref != "" {
 		oid, err := p.pin(ctx, dir, r.Ref)
 		if err != nil {

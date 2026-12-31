@@ -102,7 +102,7 @@ func BuildTypedChannel(projectDir string, ev evidence.Ledger, typed []TypedCitat
 		path := strings.TrimSpace(cite.Path)
 		if path == "" && strings.TrimSpace(cite.Handle) != "" {
 			if rec, ok := evidence.ResolveHandle(ev, cite.Handle); ok {
-				path = rec.Path
+				path = rec.PrimaryLedgerPath()
 			}
 		}
 		if path != "" {
@@ -117,8 +117,8 @@ func BuildTypedChannel(projectDir string, ev evidence.Ledger, typed []TypedCitat
 			}
 		}
 		if handle := strings.TrimSpace(cite.Handle); handle != "" {
-			if rec, ok := evidence.ResolveHandle(ev, handle); ok && strings.TrimSpace(rec.Path) != "" {
-				path = filepath.ToSlash(rec.Path)
+			if rec, ok := evidence.ResolveHandle(ev, handle); ok && rec.PrimaryLedgerPath() != "" {
+				path = rec.PrimaryLedgerPath()
 				ch.Paths[path] = struct{}{}
 				if cite.Line > 0 {
 					ch.PathLines[pathLineKey(path, cite.Line)] = struct{}{}
@@ -145,7 +145,7 @@ func typedCitationGrounded(projectDir string, cite TypedCitation, ev evidence.Le
 			p := path
 			if p == "" {
 				if rec, ok := evidence.ResolveHandle(ev, handle); ok {
-					p = rec.Path
+					p = rec.PrimaryLedgerPath()
 				}
 			}
 			return evidence.ExcerptMatchesHandle(ev, handle, p, line, excerpt)

@@ -44,41 +44,51 @@ func injectIntegrityViolation(t *testing.T, store *Store) {
 }
 
 func TestIntegrityFailureQuarantinesEveryWriterDoor(t *testing.T) {
-	path, store := uncleanAuditStore(t)
-	statement, err := store.PrepareContext(t.Context(), `INSERT INTO store_meta(key,value) VALUES('must-not-write','value')`)
-	testutil.FailErr(t, "prepare before audit", err)
-	defer func() { _ = statement.Close() }()
-	injectIntegrityViolation(t, store)
-	// Confirmed damage must survive even when SQLite cannot save its diagnosis.
-	_, err = store.writer.Exec(`PRAGMA query_only=ON`)
-	testutil.FailErr(t, "refuse diagnostic writes", err)
-	if err := AuditIntegrity(t.Context(), store); !errors.Is(err, ErrStoreIncompatible) {
-		t.Fatalf("audit = %v", err)
-	}
-	select {
-	case <-store.Failed():
-	default:
-		t.Fatal("integrity failure did not notify the host")
-	}
-	if _, err := store.ExecContext(t.Context(), `DELETE FROM store_meta WHERE key='anything'`); !errors.Is(err, ErrStoreIncompatible) {
-		t.Fatalf("execute = %v", err)
-	}
-	if _, err := store.BeginTx(t.Context(), nil); !errors.Is(err, ErrStoreIncompatible) {
-		t.Fatalf("transaction = %v", err)
-	}
-	rejected, err := store.PrepareContext(t.Context(), `SELECT 1`)
-	if rejected != nil {
-		defer func() { _ = rejected.Close() }()
-	}
-	if !errors.Is(err, ErrStoreIncompatible) {
-		t.Fatalf("prepare = %v", err)
-	}
-	if _, err := statement.ExecContext(t.Context()); err == nil {
-		t.Fatal("retained statement wrote after quarantine")
-	}
-	testutil.FailErr(t, "close quarantined store", store.Close())
-	if _, err := Open(path); !errors.Is(err, ErrStoreIncompatible) {
-		t.Fatalf("reopen = %v", err)
+	for _, queryOnly := range []bool{false, true} {
+		name := "writable"
+		if queryOnly {
+			name = "query_only"
+		}
+		t.Run(name, func(t *testing.T) {
+			path, store := uncleanAuditStore(t)
+			statement, err := store.PrepareContext(t.Context(), `INSERT INTO store_meta(key,value) VALUES('must-not-write','value')`)
+			testutil.FailErr(t, "prepare before audit", err)
+			defer func() { _ = statement.Close() }()
+			injectIntegrityViolation(t, store)
+			if queryOnly {
+				// Confirmed damage must survive even when SQLite cannot save its diagnosis.
+				_, err = store.writer.Exec(`PRAGMA query_only=ON`)
+				testutil.FailErr(t, "refuse diagnostic writes", err)
+			}
+			if err := AuditIntegrity(t.Context(), store); !errors.Is(err, ErrStoreIncompatible) {
+				t.Fatalf("audit = %v", err)
+			}
+			select {
+			case <-store.Failed():
+			default:
+				t.Fatal("integrity failure did not notify the host")
+			}
+			if _, err := store.ExecContext(t.Context(), `DELETE FROM store_meta WHERE key='anything'`); !errors.Is(err, ErrStoreIncompatible) {
+				t.Fatalf("execute = %v", err)
+			}
+			if _, err := store.BeginTx(t.Context(), nil); !errors.Is(err, ErrStoreIncompatible) {
+				t.Fatalf("transaction = %v", err)
+			}
+			rejected, err := store.PrepareContext(t.Context(), `SELECT 1`)
+			if rejected != nil {
+				defer func() { _ = rejected.Close() }()
+			}
+			if !errors.Is(err, ErrStoreIncompatible) {
+				t.Fatalf("prepare = %v", err)
+			}
+			if _, err := statement.ExecContext(t.Context()); err == nil {
+				t.Fatal("retained statement wrote after quarantine")
+			}
+			testutil.FailErr(t, "close quarantined store", store.Close())
+			if _, err := Open(path); !errors.Is(err, ErrStoreIncompatible) {
+				t.Fatalf("reopen = %v", err)
+			}
+		})
 	}
 }
 

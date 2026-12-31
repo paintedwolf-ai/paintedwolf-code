@@ -98,6 +98,39 @@ func TestConcurrentCrossProcessWritesShareStagingDir(t *testing.T) {
 			t.Errorf("worker %d failed: %v\n%s", res.id, res.err, string(res.output))
 		}
 	}
+
+	// Verify all four worker processes actually wrote every Put and PutAt entry.
+	seenAttachments := map[string]bool{}
+	attachmentsRoot := filepath.Join(root, "prompt-attachments")
+	testutil.FailErr(t, "walk prompt-attachments", filepath.WalkDir(attachmentsRoot, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() {
+			seenAttachments[d.Name()] = true
+		}
+		return nil
+	}))
+	for id := range workers {
+		for i := range iters {
+			wantPayload := fmt.Sprintf("worker-%d-iter-%d-payload", id, i)
+			wantName := fmt.Sprintf("w%d-%d.txt", id, i)
+			if !seenAttachments[wantName] {
+				t.Errorf("missing Put attachment %s from worker %d", wantName, id)
+			}
+			rel := filepath.Join(root, "model-content", fmt.Sprintf("w%d", id), fmt.Sprintf("%d.blob", i))
+			raw, err := os.ReadFile(rel)
+			testutil.FailErr(t, fmt.Sprintf("read PutAt worker %d iter %d", id, i), err)
+			decoded, err := zstdcodec.Decompress(raw)
+			testutil.FailErr(t, fmt.Sprintf("decompress PutAt worker %d iter %d", id, i), err)
+			if string(decoded) != wantPayload {
+				t.Fatalf("PutAt worker %d iter %d body = %q, want %q", id, i, string(decoded), wantPayload)
+			}
+		}
+	}
+	if len(seenAttachments) != workers*iters {
+		t.Fatalf("Put attachments count = %d, want %d", len(seenAttachments), workers*iters)
+	}
 }
 
 func TestStagingRaceWorkerHelper(t *testing.T) {
@@ -106,7 +139,7 @@ func TestStagingRaceWorkerHelper(t *testing.T) {
 	}
 	fx, ok := readParentStagingRaceFixture(os.Stdin, os.Getppid())
 	if !ok {
-		return
+		t.Fatal("staging race worker helper did not receive valid parent fixture")
 	}
 
 	putStore := blobstore.Store{Root: fx.Root, Dir: "prompt-attachments"}

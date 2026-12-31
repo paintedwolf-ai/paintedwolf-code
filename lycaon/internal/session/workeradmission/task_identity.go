@@ -18,7 +18,11 @@ type TaskIdentity struct {
 	AgentType       string
 	Scope           api.TaskScope
 	WorkflowWorkID  string
-	Charter         *api.WorkerTaskCharter
+	Charter         api.WorkerTaskCharter
+	Files           []string
+	AfterWorkers    []string
+	Name            string
+	ReviewOf        string
 	base            *api.WorkerTask
 }
 
@@ -46,8 +50,9 @@ func (r TaskIdentityResolver) Resolve(ctx context.Context, sessionID string, arg
 	if err != nil {
 		return id, err
 	}
+	var charter *api.WorkerTaskCharter
 	if planned {
-		id.Charter = leg.Charter
+		charter = leg.Charter
 		if id.AgentType == "" {
 			id.AgentType = leg.AgentType
 		}
@@ -66,6 +71,38 @@ func (r TaskIdentityResolver) Resolve(ctx context.Context, sessionID string, arg
 		return id, &toolrejection.ToolReject{Code: policycode.WorkerTypeUnavailable, Data: map[string]any{"agent_type": id.AgentType, "reason": "profile_unavailable"}}
 	}
 	id.MutationCapable = capable
+	id.Charter, err = plannedTaskCharter(charter, args)
+	if err != nil {
+		return id, err
+	}
+	id.AfterWorkers, err = parseAfterWorkers(args)
+	if err != nil {
+		return id, err
+	}
+	id.Files, err = parseTaskFilesArg(args)
+	if err != nil {
+		return id, err
+	}
+	id.Name, err = workerNameArg(args)
+	if err != nil {
+		return id, err
+	}
+	if raw, given := args["review_of"]; given {
+		id.ReviewOf, _ = raw.(string)
+		id.ReviewOf = strings.TrimSpace(id.ReviewOf)
+		switch {
+		case id.ReviewOf == "":
+			return id, InvalidTaskArgument("review_of", "result_handle_required")
+		case id.Scope.IsWrite():
+			return id, InvalidTaskArgument("review_of", "review_requires_read_scope")
+		case id.Scope.BaseOverlayID != "":
+			return id, InvalidTaskArgument("review_of", "review_excludes_base_overlay_id")
+		case len(id.AfterWorkers) != 0:
+			return id, InvalidTaskArgument("review_of", "review_excludes_after_workers")
+		case id.WorkflowWorkID != "":
+			return id, InvalidTaskArgument("review_of", "review_excludes_workflow_work_id")
+		}
+	}
 	id.base, err = r.stackedBase(ctx, sessionID, id.Scope.BaseOverlayID)
 	if err != nil {
 		return id, err

@@ -114,9 +114,17 @@ var testInfrastructure = []invariants.Invariant{{
 					uses[f.Dir] = ref.Pos
 				}
 			})
-			r.RefsTo(f, f.Syntax(), func(invariants.Reference) {
-				enables[f.Dir] = true
-			}, gitEnable)
+			for _, decl := range f.Syntax().Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Recv != nil || fn.Name.Name != "TestMain" || fn.Body == nil {
+					continue
+				}
+				r.RefsTo(f, fn.Body, func(ref invariants.Reference) {
+					if ref.Use == invariants.RefCall {
+						enables[f.Dir] = true
+					}
+				}, gitEnable)
+			}
 		}
 		for dir, pos := range uses {
 			if !enables[dir] {
@@ -139,7 +147,6 @@ var testInfrastructure = []invariants.Invariant{{
 		"internal/backup/fresh_start_test.go",
 		"internal/backup/restorable_test.go",
 		"internal/backup/restore_transaction_test.go",
-		"internal/db/search_global_scope_test.go",
 		"internal/db/search_projection_test.go",
 		"internal/db/search_sync_probe_test.go",
 		"internal/project/promotion_engine_test.go",

@@ -7,8 +7,9 @@ import (
 	"go/token"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
-	"regexp"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -20,10 +21,16 @@ import (
 )
 
 // TestEveryConfigRootFileIsClassified requires a registry entry for every name
-// production code joins onto the config root.
+// production code joins onto the config root, whether via literal, constant, or
+// typed enginepaths helper.
 func TestEveryConfigRootFileIsClassified(t *testing.T) {
 	t.Parallel()
-	found := configRootFileLiterals(t, filepath.Join("..", ".."))
+	found := configRootEntriesFromSource(t, filepath.Join("..", ".."))
+	for site, name := range typedEnginePathConfigRoots(t) {
+		if !slices.Contains(found[name], site) {
+			found[name] = append(found[name], site)
+		}
+	}
 	if len(found) == 0 {
 		t.Fatal("scan found no config-root files — the anchor stopped matching, so this guard is inert")
 	}
@@ -40,10 +47,6 @@ func TestEveryConfigRootFileIsClassified(t *testing.T) {
 	}
 
 	for _, name := range names {
-		// Joined onto subdirectories of the config root.
-		if name == "known_hosts" || name == enginepaths.SourceCatalogDirName {
-			continue
-		}
 		if _, ok := classified[name]; !ok {
 			t.Errorf("config-root entry %q (written in %s) is missing from configRootRegistry",
 				name, strings.Join(found[name], ", "))
@@ -105,45 +108,107 @@ func TestConfigRootRegistryIntegrity(t *testing.T) {
 	}
 }
 
-// TestDBWipeMatchesStoreCoupled requires scripts/db-wipe.sh to remove exactly
-// the store-coupled entries.
+// TestDBWipeMatchesStoreCoupled runs scripts/db-wipe.sh against an isolated
+// temporary store and verifies it removes every store-coupled file and
+// directory, preserves non-store-coupled entries, and refuses to wipe while a
+// process holds store.db open.
 func TestDBWipeMatchesStoreCoupled(t *testing.T) {
 	t.Parallel()
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "scripts", "db-wipe.sh"))
-	testutil.FailErr(t, "read scripts/db-wipe.sh", err)
-	script := string(data)
-
-	dirLoop := regexp.MustCompile(`for name in ([^;]+);\s*do\s*path="\$\{DATA_DIR\}/\$\{name\}"\s*if \[\[ -e "\$\{path\}" \]\];\s*then\s*rm -rf`).FindStringSubmatch(script)
-	if dirLoop == nil {
-		t.Fatal("could not find directory wipe loop in scripts/db-wipe.sh")
+	if runtime.GOOS == "windows" {
+		t.Skip("scripts/db-wipe.sh requires bash and lsof")
 	}
-	wipedDirs := strings.Fields(dirLoop[1])
-	sort.Strings(wipedDirs)
-	if !slices.Equal(wipedDirs, storeCoupledRelDirs) {
-		t.Errorf("scripts/db-wipe.sh wiped directories mismatch:\n  got:  %v\n  want: %v", wipedDirs, storeCoupledRelDirs)
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skipf("bash unavailable: %v", err)
+	}
+	if _, err := exec.LookPath("lsof"); err != nil {
+		t.Skipf("lsof unavailable: %v", err)
 	}
 
-	storeLoop := regexp.MustCompile(`for path in ((?:"\$\{DB_PATH\}[^"]*"\s*)+);`).FindStringSubmatch(script)
-	if storeLoop == nil {
-		t.Fatal("could not find store wipe loop in scripts/db-wipe.sh")
+	scriptPath, err := filepath.Abs(filepath.Join("..", "..", "..", "scripts", "db-wipe.sh"))
+	testutil.FailErr(t, "resolve scripts/db-wipe.sh", err)
+
+	dataDir := t.TempDir()
+	dbPath := filepath.Join(dataDir, storeFileName)
+
+	for _, rel := range storeCoupledRelPaths {
+		p := filepath.Join(dataDir, rel)
+		testutil.FailErr(t, "seed store-coupled file "+rel, os.WriteFile(p, []byte("coupled:"+rel), 0o600))
 	}
-	var wipedFiles []string
-	for _, quoted := range strings.Fields(storeLoop[1]) {
-		wipedFiles = append(wipedFiles, storeFileName+strings.TrimPrefix(strings.Trim(quoted, `"`), "${DB_PATH}"))
+	for _, rel := range storeCoupledRelDirs {
+		p := filepath.Join(dataDir, rel, "sentinel.txt")
+		testutil.FailErr(t, "mkdir store-coupled dir "+rel, os.MkdirAll(filepath.Dir(p), 0o700))
+		testutil.FailErr(t, "seed store-coupled dir "+rel, os.WriteFile(p, []byte("coupled:"+rel), 0o600))
 	}
 
-	dbLoop := regexp.MustCompile(`for name in ([^;]+);\s*do\s*for suffix in ([^;]+);`).FindStringSubmatch(script)
-	if dbLoop == nil {
-		t.Fatal("could not find secondary database wipe loop in scripts/db-wipe.sh")
+	type retainedControl struct {
+		rel   string
+		isDir bool
 	}
-	for _, name := range strings.Fields(dbLoop[1]) {
-		for _, suffix := range strings.Fields(dbLoop[2]) {
-			wipedFiles = append(wipedFiles, name+strings.Trim(suffix, `"`))
+	var retained []retainedControl
+	for _, entry := range configRootRegistry {
+		if entry.StoreCoupled {
+			continue
+		}
+		retained = append(retained, retainedControl{rel: entry.Name, isDir: entry.IsDir})
+		if entry.IsDir {
+			p := filepath.Join(dataDir, entry.Name, "keep.txt")
+			testutil.FailErr(t, "mkdir retained dir "+entry.Name, os.MkdirAll(filepath.Dir(p), 0o700))
+			testutil.FailErr(t, "seed retained dir "+entry.Name, os.WriteFile(p, []byte("keep:"+entry.Name), 0o600))
+		} else {
+			p := filepath.Join(dataDir, entry.Name)
+			testutil.FailErr(t, "seed retained file "+entry.Name, os.WriteFile(p, []byte("keep:"+entry.Name), 0o600))
 		}
 	}
-	sort.Strings(wipedFiles)
-	if !slices.Equal(wipedFiles, storeCoupledRelPaths) {
-		t.Errorf("scripts/db-wipe.sh wiped files mismatch:\n  got:  %v\n  want: %v", wipedFiles, storeCoupledRelPaths)
+
+	runWipe := func() ([]byte, error) {
+		cmd := exec.CommandContext(t.Context(), "bash", scriptPath)
+		cmd.Env = append(os.Environ(), "LYCAON_DB_PATH="+dbPath)
+		return cmd.CombinedOutput()
+	}
+
+	// Open-holder guard: holding store.db open must refuse the wipe and leave every path untouched.
+	holder, err := os.Open(dbPath)
+	testutil.FailErr(t, "open store.db holder", err)
+	out, err := runWipe()
+	testutil.FailErr(t, "close store.db holder", holder.Close())
+	if err == nil {
+		t.Fatalf("db-wipe.sh succeeded while store.db was open:\n%s", out)
+	}
+	for _, rel := range storeCoupledRelPaths {
+		if _, statErr := os.Stat(filepath.Join(dataDir, rel)); statErr != nil {
+			t.Fatalf("store-coupled file %q disappeared despite open-holder refusal: %v", rel, statErr)
+		}
+	}
+	for _, rel := range storeCoupledRelDirs {
+		if _, statErr := os.Stat(filepath.Join(dataDir, rel, "sentinel.txt")); statErr != nil {
+			t.Fatalf("store-coupled dir %q disappeared despite open-holder refusal: %v", rel, statErr)
+		}
+	}
+
+	// With no holder, db-wipe.sh removes every store-coupled file and directory and preserves controls.
+	out, err = runWipe()
+	if err != nil {
+		t.Fatalf("db-wipe.sh failed after holder closed: %v\n%s", err, out)
+	}
+	for _, rel := range storeCoupledRelPaths {
+		if _, statErr := os.Stat(filepath.Join(dataDir, rel)); !os.IsNotExist(statErr) {
+			t.Errorf("store-coupled file %q survived db-wipe.sh (stat err=%v)", rel, statErr)
+		}
+	}
+	for _, rel := range storeCoupledRelDirs {
+		if _, statErr := os.Stat(filepath.Join(dataDir, rel)); !os.IsNotExist(statErr) {
+			t.Errorf("store-coupled dir %q survived db-wipe.sh (stat err=%v)", rel, statErr)
+		}
+	}
+	for _, ctrl := range retained {
+		target := filepath.Join(dataDir, ctrl.rel)
+		if ctrl.isDir {
+			target = filepath.Join(target, "keep.txt")
+		}
+		got, readErr := os.ReadFile(target)
+		if readErr != nil || string(got) != "keep:"+ctrl.rel {
+			t.Errorf("retained control %q damaged by db-wipe.sh: content=%q err=%v", ctrl.rel, got, readErr)
+		}
 	}
 }
 
@@ -221,11 +286,70 @@ func TestLocalDataBucketsMatchRegistry(t *testing.T) {
 	}
 }
 
-// configRootFileLiterals maps a filename to the "file:function" sites that join
-// it onto a resolved config root.
-func configRootFileLiterals(t *testing.T, moduleRoot string) map[string][]string {
+func typedEnginePathConfigRoots(t *testing.T) map[string]string {
 	t.Helper()
-	found := map[string][]string{}
+	probe := filepath.Join(t.TempDir(), "state")
+	entries := []struct {
+		site string
+		path string
+	}{
+		{"enginepaths.SSHRootUnder", enginepaths.SSHRootUnder(probe)},
+		{"enginepaths.DraftsRootUnder", enginepaths.DraftsRootUnder(probe)},
+		{"enginepaths.BrowserCacheRootUnder", enginepaths.BrowserCacheRootUnder(probe)},
+		{"enginepaths.DecideModelsRootUnder", enginepaths.DecideModelsRootUnder(probe)},
+		{"enginepaths.DecideCacheRootUnder", enginepaths.DecideCacheRootUnder(probe)},
+		{"enginepaths.ModelfeedRootUnder", enginepaths.ModelfeedRootUnder(probe)},
+		{"enginepaths.FetchCacheRootUnder", enginepaths.FetchCacheRootUnder(probe)},
+		{"enginepaths.RepoOrientationRootUnder", enginepaths.RepoOrientationRootUnder(probe)},
+		{"enginepaths.SourceCatalogCacheRootUnder", enginepaths.SourceCatalogCacheRootUnder(probe)},
+		{"enginepaths.OpengrepRuntimeRootUnder", enginepaths.OpengrepRuntimeRootUnder(probe)},
+		{"enginepaths.PricingCacheRootUnder", enginepaths.PricingCacheRootUnder(probe)},
+		{"enginepaths.ExtensionsCacheRootUnder", enginepaths.ExtensionsCacheRootUnder(probe)},
+		{"enginepaths.ExtensionsMetaRootUnder", enginepaths.ExtensionsMetaRootUnder(probe)},
+		{"enginepaths.VerifyDetectPathUnder", enginepaths.VerifyDetectPathUnder(probe)},
+		{"enginepaths.SessionWorktreesRootUnder", enginepaths.SessionWorktreesRootUnder(probe)},
+		{"enginepaths.SessionCheckpointsRootUnder", enginepaths.SessionCheckpointsRootUnder(probe)},
+		{"enginepaths.ActionWorkRootUnder", enginepaths.ActionWorkRootUnder(probe)},
+		{"enginepaths.ScratchRootUnder", enginepaths.ScratchRootUnder(probe)},
+		{"enginepaths.SessionOutputRootUnder", enginepaths.SessionOutputRootUnder(probe)},
+		{"enginepaths.WorkerBranchesRootUnder", enginepaths.WorkerBranchesRootUnder(probe)},
+		{"enginepaths.WorkerRecoveryRootUnder", enginepaths.WorkerRecoveryRootUnder(probe)},
+		{"enginepaths.SourceContentDirName", filepath.Join(probe, enginepaths.SourceContentDirName)},
+		{"enginepaths.WorkerBaselinesDirName", filepath.Join(probe, enginepaths.WorkerBaselinesDirName)},
+		{"enginepaths.SessionDatabaseDirName", filepath.Join(probe, enginepaths.SessionDatabaseDirName)},
+		{"enginepaths.SourceObservationsDBName", filepath.Join(probe, enginepaths.SourceObservationsDBName)},
+		{"enginepaths.WorkerPlacementsFileName", filepath.Join(probe, enginepaths.WorkerPlacementsFileName)},
+	}
+	out := make(map[string]string, len(entries))
+	for _, item := range entries {
+		rel, err := filepath.Rel(probe, filepath.Clean(item.path))
+		if err != nil || rel == "" || rel == "." || strings.HasPrefix(rel, "..") {
+			t.Errorf("typed config-root helper %s returned unresolved path %q", item.site, item.path)
+			continue
+		}
+		top, _, _ := strings.Cut(filepath.ToSlash(rel), "/")
+		if top == "" {
+			t.Errorf("typed config-root helper %s resolved to empty top-level segment (%q)", item.site, item.path)
+			continue
+		}
+		out[item.site] = top
+	}
+	return out
+}
+
+// configRootEntriesFromSource maps a top-level filename to the "file:function"
+// sites that join it onto a resolved configdir.UserConfigDir root, resolving
+// string literals and constants and failing on unresolved dynamic joins.
+func configRootEntriesFromSource(t *testing.T, moduleRoot string) map[string][]string {
+	t.Helper()
+	type parsedFile struct {
+		rel  string
+		pkg  string
+		file *ast.File
+	}
+	var files []parsedFile
+	pkgConsts := map[string]map[string]string{}
+
 	err := filepath.WalkDir(moduleRoot, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -248,74 +372,152 @@ func configRootFileLiterals(t *testing.T, moduleRoot string) map[string][]string
 		if relErr != nil {
 			rel = path
 		}
+		pkg := parsed.Name.Name
+		if pkgConsts[pkg] == nil {
+			pkgConsts[pkg] = map[string]string{}
+		}
 		for _, decl := range parsed.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Body == nil || !resolvesConfigRoot(fn.Body) {
+			gen, ok := decl.(*ast.GenDecl)
+			if !ok || gen.Tok != token.CONST {
 				continue
 			}
-			for _, name := range joinedFilenames(fn.Body) {
-				site := filepath.ToSlash(rel) + ":" + fn.Name.Name
-				if !slices.Contains(found[name], site) {
-					found[name] = append(found[name], site)
+			for _, spec := range gen.Specs {
+				vs, ok := spec.(*ast.ValueSpec)
+				if !ok {
+					continue
+				}
+				for i, ident := range vs.Names {
+					if i >= len(vs.Values) {
+						continue
+					}
+					if lit, ok := vs.Values[i].(*ast.BasicLit); ok && lit.Kind == token.STRING {
+						if unquoted, uerr := strconv.Unquote(lit.Value); uerr == nil {
+							pkgConsts[pkg][ident.Name] = unquoted
+						}
+					}
 				}
 			}
 		}
+		files = append(files, parsedFile{rel: filepath.ToSlash(rel), pkg: pkg, file: parsed})
 		return nil
 	})
 	testutil.FailErr(t, "walk module", err)
+
+	found := map[string][]string{}
+	for _, pf := range files {
+		importNames := map[string]string{}
+		for _, imp := range pf.file.Imports {
+			importPath, uerr := strconv.Unquote(imp.Path.Value)
+			if uerr != nil {
+				continue
+			}
+			base := filepath.Base(importPath)
+			local := base
+			if imp.Name != nil && imp.Name.Name != "_" && imp.Name.Name != "." {
+				local = imp.Name.Name
+			}
+			importNames[local] = base
+		}
+		for _, decl := range pf.file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
+			}
+			rootVars := configRootVarNames(fn.Body)
+			if len(rootVars) == 0 {
+				continue
+			}
+			site := pf.rel + ":" + fn.Name.Name
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok || len(call.Args) < 2 {
+					return true
+				}
+				sel, ok := call.Fun.(*ast.SelectorExpr)
+				if !ok || sel.Sel.Name != "Join" {
+					return true
+				}
+				if pkg, ok := sel.X.(*ast.Ident); !ok || pkg.Name != "filepath" {
+					return true
+				}
+				first, ok := call.Args[0].(*ast.Ident)
+				if !ok || !rootVars[first.Name] {
+					return true
+				}
+				// Parameterized helper whose sole caller passes "web-research-config.yaml".
+				if site == "internal/webresearch/config.go:userConfigPath" {
+					if id, ok := call.Args[1].(*ast.Ident); ok && id.Name == "name" {
+						return true
+					}
+				}
+				name, resolved := resolveConfigRootSegment(call.Args[1], pf.pkg, importNames, pkgConsts)
+				if !resolved || name == "" {
+					t.Errorf("unresolved config-root filepath.Join argument in %s", site)
+					return true
+				}
+				top, _, _ := strings.Cut(filepath.ToSlash(strings.TrimPrefix(name, "/")), "/")
+				if !slices.Contains(found[top], site) {
+					found[top] = append(found[top], site)
+				}
+				return true
+			})
+		}
+	}
 	return found
 }
 
-// resolvesConfigRoot reports whether body calls configdir.UserConfigDir.
-func resolvesConfigRoot(body *ast.BlockStmt) bool {
-	anchored := false
+// configRootVarNames returns variable names assigned from configdir.UserConfigDir().
+func configRootVarNames(body *ast.BlockStmt) map[string]bool {
+	vars := map[string]bool{}
 	ast.Inspect(body, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
+		assign, ok := n.(*ast.AssignStmt)
+		if !ok || len(assign.Rhs) != 1 || len(assign.Lhs) == 0 {
+			return true
+		}
+		call, ok := assign.Rhs[0].(*ast.CallExpr)
 		if !ok {
 			return true
 		}
 		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok {
+		if !ok || sel.Sel.Name != "UserConfigDir" {
 			return true
 		}
-		if sel.Sel.Name == "UserConfigDir" {
-			if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == "configdir" {
-				anchored = true
-			}
+		if pkg, ok := sel.X.(*ast.Ident); !ok || pkg.Name != "configdir" {
+			return true
+		}
+		if ident, ok := assign.Lhs[0].(*ast.Ident); ok && ident.Name != "_" {
+			vars[ident.Name] = true
 		}
 		return true
 	})
-	return anchored
+	return vars
 }
 
-// joinedFilenames returns the literal second argument of every two-argument
-// filepath.Join in body — the filename placed directly under the joined root.
-func joinedFilenames(body *ast.BlockStmt) []string {
-	var out []string
-	ast.Inspect(body, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok || len(call.Args) != 2 {
-			return true
+func resolveConfigRootSegment(expr ast.Expr, currentPkg string, importNames map[string]string, pkgConsts map[string]map[string]string) (string, bool) {
+	switch e := expr.(type) {
+	case *ast.BasicLit:
+		if e.Kind != token.STRING {
+			return "", false
 		}
-		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok || sel.Sel.Name != "Join" {
-			return true
+		val, err := strconv.Unquote(e.Value)
+		return val, err == nil
+	case *ast.Ident:
+		val, ok := pkgConsts[currentPkg][e.Name]
+		return val, ok
+	case *ast.SelectorExpr:
+		pkgIdent, ok := e.X.(*ast.Ident)
+		if !ok {
+			return "", false
 		}
-		if pkg, ok := sel.X.(*ast.Ident); !ok || pkg.Name != "filepath" {
-			return true
+		pkgName := pkgIdent.Name
+		if mapped, found := importNames[pkgName]; found {
+			pkgName = mapped
 		}
-		lit, ok := call.Args[1].(*ast.BasicLit)
-		if !ok || lit.Kind != token.STRING {
-			return true
-		}
-		name, err := strconv.Unquote(lit.Value)
-		if err != nil || name == "" || strings.Contains(name, "/") {
-			return true
-		}
-		out = append(out, name)
-		return true
-	})
-	return out
+		val, ok := pkgConsts[pkgName][e.Sel.Name]
+		return val, ok
+	default:
+		return "", false
+	}
 }
 
 // Editor outbox data survives backup and store reset through the shared layout.

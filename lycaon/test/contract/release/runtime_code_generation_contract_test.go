@@ -28,14 +28,35 @@ func TestShippedGoBinariesLinkNoRuntimeCodeGenerator(t *testing.T) {
 	if len(staged) == 0 {
 		t.Fatal("scripts/stage-engine.sh: no `go build ./cmd/...` invocations found — the extraction pattern is stale")
 	}
-	// Some staged commands exist for one platform only, and go list refuses a
-	// package with no files for the platform it is asked about.
-	for _, goos := range []string{"darwin", "linux"} {
-		present := strings.Fields(goList(t, root, goos, append([]string{"-e", "-f", "{{if .GoFiles}}{{.ImportPath}}{{end}}"}, staged...)...))
-		if len(present) == 0 {
-			t.Fatalf("%s: none of the staged commands %v build here", goos, staged)
+	// Match the real build matrix in scripts/stage-engine.sh:
+	// - darwin/arm64 builds all staged commands with CGO_ENABLED=1.
+	// - linux/amd64 builds ./cmd/lycaon (sidecar) with CGO_ENABLED=1 and all
+	//   other staged commands statically with CGO_ENABLED=0.
+	type buildTarget struct {
+		goos, goarch, cgo string
+		packages          []string
+	}
+	var linuxStatic []string
+	for _, pkg := range staged {
+		if pkg != "./cmd/lycaon" {
+			linuxStatic = append(linuxStatic, pkg)
 		}
-		for pkg := range strings.SplitSeq(strings.TrimSpace(goList(t, root, goos, append([]string{"-deps"}, present...)...)), "\n") {
+	}
+	targets := []buildTarget{
+		{goos: "darwin", goarch: "arm64", cgo: "1", packages: staged},
+		{goos: "linux", goarch: "amd64", cgo: "1", packages: []string{"./cmd/lycaon"}},
+		{goos: "linux", goarch: "amd64", cgo: "0", packages: linuxStatic},
+	}
+	for _, target := range targets {
+		if len(target.packages) == 0 {
+			continue
+		}
+		label := target.goos + "/" + target.goarch + " CGO_ENABLED=" + target.cgo
+		present := strings.Fields(goList(t, root, target.goos, target.goarch, target.cgo, append([]string{"-e", "-f", "{{if .GoFiles}}{{.ImportPath}}{{end}}"}, target.packages...)...))
+		if len(present) == 0 {
+			t.Fatalf("%s: none of the staged commands %v build here", label, target.packages)
+		}
+		for pkg := range strings.SplitSeq(strings.TrimSpace(goList(t, root, target.goos, target.goarch, target.cgo, append([]string{"-deps"}, present...)...)), "\n") {
 			// The native WASI bridge uses these packages for filesystem interfaces
 			// and exit codes. The executor packages remain subject to the check.
 			if pkg == "github.com/tetratelabs/wazero/experimental/sys" || pkg == "github.com/tetratelabs/wazero/sys" {
@@ -44,23 +65,23 @@ func TestShippedGoBinariesLinkNoRuntimeCodeGenerator(t *testing.T) {
 			for _, generator := range runtimeCodeGenerators {
 				if strings.HasPrefix(pkg, generator) {
 					t.Errorf("%s release build links %s, which generates machine code at run time and is killed under the "+
-						"hardened runtime; run that work natively, as the document core does", goos, pkg)
+						"hardened runtime; run that work natively, as the document core does", label, pkg)
 				}
 			}
 		}
 	}
 }
 
-func goList(t *testing.T, root, goos string, args ...string) string {
+func goList(t *testing.T, root, goos, goarch, cgo string, args ...string) string {
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), "go", append([]string{"list", "-tags=paintedwolf_release"}, args...)...)
 	cmd.Dir = filepath.Join(root, "lycaon")
-	cmd.Env = append(os.Environ(), "GOOS="+goos)
+	cmd.Env = append(os.Environ(), "GOOS="+goos, "GOARCH="+goarch, "CGO_ENABLED="+cgo)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("go list release dependencies for %s: %v\n%s", goos, err, stderr.String())
+		t.Fatalf("go list release dependencies for %s/%s CGO_ENABLED=%s: %v\n%s", goos, goarch, cgo, err, stderr.String())
 	}
 	return string(out)
 }

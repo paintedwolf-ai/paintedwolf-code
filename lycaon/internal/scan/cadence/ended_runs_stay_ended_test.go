@@ -2,12 +2,16 @@ package cadence
 
 import (
 	"context"
+	"database/sql"
+	"os"
+	"path/filepath"
 	"testing"
-	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -419,31 +423,58 @@ func TestJoinAndWideningDoNotReusePassAfterTargetEnded(t *testing.T) {
 
 func TestUpgradeFromPublishedStoreKeepsHeldPassAndLeavesEndedPassDone(t *testing.T) {
 	ctx := t.Context()
-	f := newTwoFolderFixture(t)
-	f.registry.byPath = map[string][]string{
-		f.pathA: {"lycaon-sast"},
-	}
-	occupyRootScanner(t, f.store, f.pathA, "lycaon-sast")
+	raw, err := os.ReadFile("../../../testdata/upgrade-corpus/1.0.2/store.db")
+	testutil.FailErr(t, "read 1.0.2 corpus store", err)
+	dbPath := filepath.Join(t.TempDir(), "store.db")
+	testutil.FailErr(t, "copy 1.0.2 corpus store", os.WriteFile(dbPath, raw, 0o600))
 
-	// Simulate two legacy passes upgraded from a published store (start_order = 0, required_roots_json = '[]'):
-	// pass-held is explicitly held on scan_series; pass-ended is long-ended and not held.
-	now := f.clock.Now().UTC().Format(time.RFC3339)
+	dirA := t.TempDir()
+	seedNonEmptyProject(t, dirA)
+	pathA, err := scanbase.CanonicalPath(dirA)
+	testutil.FailErr(t, "canonical dirA", err)
+
+	clock := newTestClock()
+	now := timelayout.Format(clock.Now())
+
+	// Seed held and ended passes directly into the published 1.0.2 schema BEFORE upgrading.
+	legacyDB, err := sql.Open("sqlite", dbPath)
+	testutil.FailErr(t, "open 1.0.2 store", err)
+	testutil.FailErr(t, "ping 1.0.2 store", legacyDB.PingContext(ctx))
 	for _, id := range []string{"pass-ended", "pass-held"} {
-		_, err := f.database.ExecContext(ctx, `
-			INSERT INTO security_full_passes (id, canonical_path, scanners_json, trigger, requested_at, started_at, required_roots_json, start_order)
-			VALUES (?, ?, '["lycaon-sast"]', 'manual', ?, '', '[]', 0)
-		`, id, f.pathA, now)
-		testutil.FailErr(t, "insert legacy pass "+id, err)
+		_, err = legacyDB.ExecContext(ctx, `
+			INSERT INTO security_full_passes (id, canonical_path, scanners_json, trigger, requested_at, started_at)
+			VALUES (?, ?, '["lycaon-sast"]', 'manual', ?, '')
+		`, id, pathA, now)
+		testutil.FailErr(t, "insert 1.0.2 pass "+id, err)
 	}
-	testutil.FailErr(t, "seed series holding pass-held", f.store.Series.UpsertSeries(ctx, scanbase.SeriesRow{
-		CanonicalPath:  f.pathA,
-		ScannerID:      "lycaon-sast",
-		Categories:     []api.ScanCategory{api.ScanCategorySAST},
-		DesiredPassID:  "pass-held",
-		DesiredTrigger: api.ScanTriggerManual,
-		DueAt:          f.clock.Now(),
-		UpdatedAt:      f.clock.Now(),
-	}))
+	_, err = legacyDB.ExecContext(ctx, `
+		INSERT INTO code_scans (id, canonical_path, categories_json, scanner_id, status, created_at, source_snapshot_id, reuse_key)
+		VALUES ('busy-lycaon-sast', ?, '["sast"]', 'lycaon-sast', 'running', ?, 'snap-busy', 'reuse-busy')
+	`, pathA, now)
+	testutil.FailErr(t, "insert 1.0.2 busy scan", err)
+	_, err = legacyDB.ExecContext(ctx, `
+		INSERT INTO scan_series (canonical_path, scanner_id, categories_json, desired_pass_id, desired_trigger, due_at, updated_at)
+		VALUES (?, 'lycaon-sast', '["sast"]', 'pass-held', 'manual', ?, ?)
+	`, pathA, now, now)
+	testutil.FailErr(t, "insert 1.0.2 held series", err)
+	testutil.FailErr(t, "close 1.0.2 store", legacyDB.Close())
+
+	// Run the real staged upgrade from 1.0.2 to the current schema.
+	testutil.FailErr(t, "UpgradeStaged from 1.0.2", db.UpgradeStaged(ctx, dbPath))
+
+	f := &twoFolderFixture{
+		clock:  clock,
+		dbPath: dbPath,
+		dirA:   dirA,
+		pathA:  pathA,
+		registry: &perFolderRegistry{
+			MockRegistry: defaultTestRegistry(),
+			byPath: map[string][]string{
+				pathA: {"lycaon-sast"},
+			},
+		},
+	}
+	f.open(t)
 
 	owed, err := f.store.FullPasses.OwedPassesForPath(ctx, f.pathA)
 	testutil.FailErr(t, "OwedPassesForPath upgraded store", err)

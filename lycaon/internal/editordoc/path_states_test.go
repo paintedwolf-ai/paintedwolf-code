@@ -91,6 +91,7 @@ func TestUnsavedPathPagesMatchScopeModel(t *testing.T) {
 		testutil.FailErr(t, "seed path boundary", f.store.Insert(t.Context(), &d))
 		documents = append(documents, d)
 	}
+	maxVisited := 0
 	for _, root := range []string{"", f.rootID, otherRoot, "missing"} {
 		for _, branch := range branches {
 			for _, path := range []string{"", "scope", "scope/002", "scope/%_", "missing"} {
@@ -123,8 +124,33 @@ func TestUnsavedPathPagesMatchScopeModel(t *testing.T) {
 					if !slices.Equal(got, want) {
 						t.Fatalf("root=%q branch=%q path=%q descendants=%v: got %d identities, want %d", root, branch, path, descendants, len(got), len(want))
 					}
+					if branch == sourcebranch.Trunk {
+						var wantVisit, visited []string
+						for _, d := range documents {
+							if (!d.Dirty && !d.Diverged) || d.BranchID != branch || (root != "" && d.RootID != root) {
+								continue
+							}
+							if path == "" || d.Path == path || descendants && strings.HasPrefix(d.Path, path+"/") {
+								wantVisit = append(wantVisit, d.ID)
+							}
+						}
+						slices.Sort(wantVisit)
+						testutil.FailErr(t, "visit unsaved documents", f.service.VisitUnsavedDocuments(t.Context(), f.project.ID, branch, root, path, descendants, func(state DocumentPathState) error {
+							visited = append(visited, state.ID)
+							return nil
+						}))
+						if !slices.Equal(visited, wantVisit) {
+							t.Fatalf("VisitUnsavedDocuments root=%q path=%q descendants=%v: got %d identities, want %d", root, path, descendants, len(visited), len(wantVisit))
+						}
+						if len(visited) > maxVisited {
+							maxVisited = len(visited)
+						}
+					}
 				}
 			}
 		}
+	}
+	if maxVisited <= documentStatusPageSize {
+		t.Fatalf("VisitUnsavedDocuments maxVisited=%d, want > %d to exercise multi-page traversal", maxVisited, documentStatusPageSize)
 	}
 }

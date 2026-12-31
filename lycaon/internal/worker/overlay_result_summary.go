@@ -354,11 +354,7 @@ func refitOverlayToolResult(proj tooloutput.OverlayToolResult) tooloutput.Overla
 			proj.Changed = cp
 		}
 	}
-	proj = shrinkPriority1ToFit(proj, func(p tooloutput.OverlayToolResult) tooloutput.OverlayToolResult { return p })
-	for len(proj.Error) > 64 && !fits(proj) {
-		proj.Error = runeclamp.Clamp(proj.Error, len(proj.Error)/2)
-	}
-	return proj
+	return shrinkPriority1ToFit(proj, func(p tooloutput.OverlayToolResult) tooloutput.OverlayToolResult { return p })
 }
 
 func hasOverlayOmission(p tooloutput.OverlayToolResult) bool {
@@ -402,6 +398,9 @@ func shrinkPriority1ToFit(proj tooloutput.OverlayToolResult, applySpill func(too
 			proj.SourceEvidence.EvidenceRefs = proj.SourceEvidence.EvidenceRefs[:len(proj.SourceEvidence.EvidenceRefs)-1]
 			proj.SourceEvidenceRefsOmitted++
 		}
+	}
+	for len(proj.Error) > 64 && !fits(proj) {
+		proj.Error = runeclamp.CutBytes(proj.Error, len(proj.Error)/2)
 	}
 	return proj
 }

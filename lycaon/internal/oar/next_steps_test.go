@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/pkg/api"
 
+	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -171,21 +172,64 @@ func TestNextCallsDetailsLeavesOtherDetailsAlone(t *testing.T) {
 func TestValidateNextStepsRejectsDecisionReadsAcrossAllConditionSurfaces(t *testing.T) {
 	loader, err := NewLoader("")
 	testutil.FailErr(t, "load OAR", err)
-	for _, tc := range []struct {
-		name string
-		rule *Rule
-	}{
-		{"rule when", &Rule{ID: "R", When: `paintedwolf.next_steps != ""`}},
-		{"rule flow", &Rule{ID: "R", Flow: []string{`paintedwolf.next_steps != ""`}}},
-		{"step when", &Rule{ID: "R", RequiresFacts: []string{NextStepsFact}, NextSteps: &NextSteps{
-			Steps: []NextStep{{When: `paintedwolf.next_steps != ""`, Tool: "recall", Say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }}."}},
+
+	passages, err := oarcopy.LoadPassages()
+	testutil.FailErr(t, "LoadPassages", err)
+	var passageFact string
+	for k := range passages {
+		if passageFact == "" || k < passageFact {
+			passageFact = k
+		}
+	}
+	if passageFact == "" {
+		t.Fatal("expected at least one policy passage fact")
+	}
+
+	// Accepted control: normal decision fact across all condition surfaces.
+	accepted := &Rule{
+		ID:            "R",
+		RequiresFacts: []string{"paintedwolf.command"},
+		When:          `paintedwolf.command != ""`,
+		Flow:          []string{`paintedwolf.command != ""`},
+		NextSteps: &NextSteps{Steps: []NextStep{{
+			When: `paintedwolf.command != ""`,
+			Tool: "recall",
+			Say:  "Use {% if load %}{{ load }}, then {% endif %}{{ call }}.",
+			Or: []NextStep{{
+				When: `paintedwolf.command != ""`,
+				Tool: "recall",
+				Say:  "Use {% if load %}{{ load }}, then {% endif %}{{ call }}.",
+			}},
 		}}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if err := loader.validateNextSteps(tc.rule); err == nil {
-				t.Fatalf("accepted %s reading %s", tc.name, NextStepsFact)
-			}
-		})
+	}
+	if err := loader.validateNextSteps(accepted); err != nil {
+		t.Fatalf("accepted control rejected: %v", err)
+	}
+
+	for _, fact := range []string{NextStepsFact, oarcopy.ReasonCauseFact, oarcopy.ReasonFixFact, passageFact} {
+		expr := fact + ` != ""`
+		for _, tc := range []struct {
+			name string
+			rule *Rule
+		}{
+			{"rule when", &Rule{ID: "R", When: expr}},
+			{"rule flow", &Rule{ID: "R", Flow: []string{expr}}},
+			{"step when", &Rule{ID: "R", RequiresFacts: []string{fact}, NextSteps: &NextSteps{
+				Steps: []NextStep{{When: expr, Tool: "recall", Say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }}."}},
+			}}},
+			{"or step when", &Rule{ID: "R", RequiresFacts: []string{fact}, NextSteps: &NextSteps{
+				Steps: []NextStep{{Tool: "recall", Say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }}.", Or: []NextStep{
+					{When: expr, Tool: "recall", Say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }}."},
+				}}},
+			}}},
+		} {
+			t.Run(fact+"/"+tc.name, func(t *testing.T) {
+				err := loader.validateNextSteps(tc.rule)
+				if err == nil || !strings.Contains(err.Error(), "only copy may bind") {
+					t.Fatalf("err = %v, want copy-only refusal for %s in %s", err, fact, tc.name)
+				}
+			})
+		}
 	}
 }
 

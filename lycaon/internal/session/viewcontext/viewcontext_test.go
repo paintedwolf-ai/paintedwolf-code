@@ -210,13 +210,60 @@ func TestRecordKeepsEveryViewAndTheEndOfOne(t *testing.T) {
 
 func TestRecordBoundsEachList(t *testing.T) {
 	var findings []api.ViewReportFinding
-	for i := range MaxItems + 3 {
+	// Include duplicate of "0" before filling beyond MaxItems to confirm distinctness + order.
+	findings = append(findings,
+		api.ViewReportFinding{Fingerprint: "0", RuleID: "r", Level: api.FindingLevelInfo},
+		api.ViewReportFinding{Fingerprint: "0", RuleID: "r", Level: api.FindingLevelInfo},
+	)
+	for i := 1; i < MaxItems+3; i++ {
 		findings = append(findings, api.ViewReportFinding{Fingerprint: fmt.Sprint(i), RuleID: "r", Level: api.FindingLevelInfo})
 	}
-	f := newFixture(report("w", api.ReplaceProjectViewRequest{Findings: findings}))
+	var reports []viewstate.Report
+	reports = append(reports, report("w-findings", api.ReplaceProjectViewRequest{Findings: findings}))
+	// Include invalid root, duplicate, and >MaxItems distinct valid diffs.
+	reports = append(reports, report("w-diff-bad", api.ReplaceProjectViewRequest{Diff: &api.ViewReportPath{RootID: "unknown-root", Path: "bad.go"}}))
+	reports = append(reports, report("w-diff-0a", api.ReplaceProjectViewRequest{Diff: &api.ViewReportPath{RootID: primary, Path: "d0.go"}}))
+	reports = append(reports, report("w-diff-0b", api.ReplaceProjectViewRequest{Diff: &api.ViewReportPath{RootID: primary, Path: "d0.go"}}))
+	for i := 1; i < MaxItems+3; i++ {
+		reports = append(reports, report(fmt.Sprintf("w-diff-%d", i), api.ReplaceProjectViewRequest{Diff: &api.ViewReportPath{RootID: primary, Path: fmt.Sprintf("d%d.go", i)}}))
+	}
+	// The same for editors and worker files: one repeated, one of an unknown root or worker.
+	const workspace = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+	editors := map[string]api.ViewEditor{"bad": {RootID: "unknown-root", Path: "bad.go"}, "again": {RootID: primary, Path: "e0.go"}}
+	surface := func(client, document, key, path string) viewstate.Report {
+		return report(client, api.ReplaceProjectViewRequest{
+			Editor:  &api.ViewReportEditor{DocumentID: document},
+			Preview: &api.ViewReportPreview{WorkspaceKey: key, Incarnation: "inc", RootID: primary, Path: path},
+		})
+	}
+	reports = append(reports, surface("w-bad", "bad", "unknown-worker", "bad.go"))
+	for i := range MaxItems + 3 {
+		document := fmt.Sprintf("doc-%d", i)
+		editors[document] = api.ViewEditor{RootID: primary, Path: fmt.Sprintf("e%d.go", i)}
+		reports = append(reports, surface("w-"+document, document, workspace, fmt.Sprintf("p%d.go", i)))
+		if i == 0 {
+			reports = append(reports, surface("w-again", "again", workspace, "p0.go"))
+		}
+	}
+	f := newFixture(reports...)
+	f.editors.byDocument = editors
+	f.m.SetWorkerWorkspaces(&fakeWorkerWorkspaces{descs: []WorkerDescriptor{{
+		WorkspaceKey: workspace, WorkerName: "worker", Ready: true, Incarnation: "inc",
+		Roots: []projectroot.RootRef{{ID: primary, IsPrimary: true}},
+	}}})
 	f.m.Record(t.Context(), coordinator(), scope, "u1", []api.Message{prompt("u1", "alex", nil)})
-	if got := f.store.patched["u1"].Findings; len(got) != MaxItems || got[0].Fingerprint != "0" {
-		t.Fatalf("findings = %d; want the first %d", len(got), MaxItems)
+	patched := f.store.patched["u1"]
+	if got := patched.Editors; len(got) != MaxItems || got[0].Path != "e0.go" || got[MaxItems-1].Path != fmt.Sprintf("e%d.go", MaxItems-1) {
+		t.Fatalf("editors = %+v; want first %d distinct valid entries", got, MaxItems)
+	}
+	if got := patched.WorkerFiles; len(got) != MaxItems || got[0].Path != "p0.go" || got[MaxItems-1].Path != fmt.Sprintf("p%d.go", MaxItems-1) {
+		t.Fatalf("worker files = %+v; want first %d distinct valid entries", got, MaxItems)
+	}
+	if got := patched.Findings; len(got) != MaxItems || got[0].Fingerprint != "0" || got[MaxItems-1].Fingerprint != fmt.Sprint(MaxItems-1) {
+		t.Fatalf("findings = %+v; want first %d distinct entries", got, MaxItems)
+	}
+	if got := patched.Diffs; len(got) != MaxItems || got[0].Path != "d0.go" || got[MaxItems-1].Path != fmt.Sprintf("d%d.go", MaxItems-1) {
+		t.Fatalf("diffs = %+v; want first %d distinct valid entries", got, MaxItems)
 	}
 }
 

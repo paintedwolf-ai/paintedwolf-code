@@ -25,8 +25,8 @@ func TestGateStateWatcherLagInvariant(t *testing.T) {
 	sessions := storetest.New(t, testdbseed.DefaultProjectID)
 	sess, err := sessions.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
-	sess.ProjectID = testdbseed.DefaultProjectID
-	sess.WorkspacePath = t.TempDir()
+	sess, err = sessions.Sessions.Get(ctx, sess.ID)
+	testutil.FailErr(t, "read session with its stored workspace", err)
 
 	m := New(sessions.Sessions, sessions.Transcript, scope.New(sessions.Sessions), nil)
 	m.SetDataDir(t.TempDir())
@@ -50,10 +50,16 @@ func TestGateStateWatcherLagInvariant(t *testing.T) {
 	history := []api.Message{{Role: api.MessageRoleUser, Content: "Verify source", CreatedAt: when.Add(-time.Second)}}
 	testutil.FailErr(t, "append user message", sessions.Transcript.AppendMessages(ctx, sess.ID, history[0]))
 
-	// Baseline control: before external edit, GateState passes.
-	passed, repair, unverified, _ := m.GateState(ctx, sess, history)
+	// Baseline control: before external edit, both direct and workflow readings pass.
+	passed, repair, unverified, err := m.GateState(ctx, sess, history)
+	testutil.FailErr(t, "baseline GateState", err)
 	if !passed || repair || unverified {
 		t.Fatalf("baseline GateState = (passed=%v, repair=%v, unverified=%v), want (true, false, false)", passed, repair, unverified)
+	}
+	wfBaseline, err := m.WorkflowSourceVerifyPassed(ctx, sess.ID)
+	testutil.FailErr(t, "baseline WorkflowSourceVerifyPassed", err)
+	if !wfBaseline {
+		t.Fatal("baseline WorkflowSourceVerifyPassed = false, want true before external edit")
 	}
 
 	// 2. Hold back watcher delivery and edit the verified file externally.
@@ -63,21 +69,30 @@ func TestGateStateWatcherLagInvariant(t *testing.T) {
 
 	// 3. Evaluate authoritative gates while the watcher event is still held back:
 	// neither GateState nor WorkflowSourceVerifyPassed may pass the stale receipt.
-	lagPassed, lagRepair, lagUnverified, _ := m.GateState(ctx, sess, history)
+	lagPassed, lagRepair, lagUnverified, err := m.GateState(ctx, sess, history)
+	testutil.FailErr(t, "lag GateState", err)
 	if lagPassed {
 		t.Fatalf("GateState passed stale receipt while watcher delivery was held back (passed=%v, repair=%v, unverified=%v)",
 			lagPassed, lagRepair, lagUnverified)
 	}
-	if wfPassed, _ := m.WorkflowSourceVerifyPassed(ctx, sess.ID); wfPassed {
+	wfPassed, err := m.WorkflowSourceVerifyPassed(ctx, sess.ID)
+	testutil.FailErr(t, "lag WorkflowSourceVerifyPassed", err)
+	if wfPassed {
 		t.Fatalf("WorkflowSourceVerifyPassed returned true while watcher delivery was held back")
 	}
 
 	// 4. Release debounce and flush watcher: gate must now report stale/repair.
 	restore()
 	repochangetest.Touch(t, sess.WorkspacePath)
-	afterPassed, afterRepair, afterUnverified, _ := m.GateState(ctx, sess, history)
+	afterPassed, afterRepair, afterUnverified, err := m.GateState(ctx, sess, history)
+	testutil.FailErr(t, "post-flush GateState", err)
 	if afterPassed || !afterRepair {
 		t.Fatalf("post-flush GateState = (passed=%v, repair=%v, unverified=%v), want (false, true, false)",
 			afterPassed, afterRepair, afterUnverified)
+	}
+	wfAfter, err := m.WorkflowSourceVerifyPassed(ctx, sess.ID)
+	testutil.FailErr(t, "post-flush WorkflowSourceVerifyPassed", err)
+	if wfAfter {
+		t.Fatal("post-flush WorkflowSourceVerifyPassed = true, want false after external edit")
 	}
 }

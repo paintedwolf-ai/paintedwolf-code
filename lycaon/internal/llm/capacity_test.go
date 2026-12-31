@@ -250,11 +250,32 @@ func TestCapacityGateCooldown(t *testing.T) {
 }
 
 func TestCapacityGateResetClearsSlots(t *testing.T) {
-	g := NewCapacityGate(testCapacityPolicy())
+	t0 := time.Date(2026, 12, 13, 6, 0, 0, 0, time.UTC)
+	policy := testCapacityPolicy()
+	policy.Retry.WindowMs = 30000
+	policy.CooldownMs = 5000
+	g := NewCapacityGate(policy)
+	g.now = func() time.Time { return t0 }
+	waited := 0
+	g.wait = func(context.Context, time.Duration) error {
+		waited++
+		return nil
+	}
+	g.NoteFailure("p", "m", &failure.ProviderOverloadedError{Status: 503})
+	if err := g.Await(context.Background(), "p", "m"); err != nil {
+		t.Fatalf("Await before Reset: %v", err)
+	}
+	if waited != 1 {
+		t.Fatalf("waited before Reset = %d, want 1", waited)
+	}
 	g.NoteFailure("p", "m", &failure.ProviderOverloadedError{Status: 503})
 	g.Reset()
+	waited = 0
 	if err := g.Await(context.Background(), "p", "m"); err != nil {
 		t.Fatalf("Reset must clear cooldown: %v", err)
+	}
+	if waited != 0 {
+		t.Fatalf("Await waited %d times after Reset, want 0", waited)
 	}
 }
 

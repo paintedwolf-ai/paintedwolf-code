@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
@@ -515,6 +516,75 @@ func TestPromotionCancelInvariantEveryFolderState(t *testing.T) {
 			t.Fatalf("project after resumed cancel = %#v", p)
 		}
 	})
+
+	t.Run("replaced or unverified reservation refuses cancel and preserves both paths and intent", testCancelRefusesReplacedReservation)
+}
+
+// testCancelRefusesReplacedReservation: a cancel never guesses which folder it reserved.
+func testCancelRefusesReplacedReservation(t *testing.T) {
+	f, reg := newPromotionCrashFixture(t)
+	chosenID, err := fspath.EntryIdentity(f.destination)
+	testutil.FailErr(t, "identify chosen folder", err)
+	_, err = NewPromotionEngine(&promotionWrites{Registry: reg, around: at(string(PromotionInstalled), true, crash)}, nil).Run(t.Context(), f.projectID)
+	if !errors.Is(err, errPromotionCrash) {
+		t.Fatalf("run error = %v want crash", err)
+	}
+	_, reservation := promotionPaths(f.projectID, f.destination)
+	testutil.FailErr(t, "delete installed copy", os.RemoveAll(f.destination))
+
+	aside := reservation + ".original"
+	testutil.FailErr(t, "move original reservation aside", os.Rename(reservation, aside))
+	testutil.FailErr(t, "create stranger at reservation", os.MkdirAll(reservation, 0o700))
+	strangerFile := filepath.Join(reservation, "stranger.txt")
+	testutil.FailErr(t, "populate stranger", os.WriteFile(strangerFile, []byte("keep-stranger"), 0o600))
+
+	reg = f.reopen(t)
+	engine := NewPromotionEngine(reg, nil)
+	_, err = engine.Cancel(t.Context(), f.projectID)
+	if err == nil {
+		t.Fatal("cancel succeeded after reservation was replaced by another folder")
+	}
+	if !strings.Contains(err.Error(), reservation) || !strings.Contains(err.Error(), f.destination) {
+		t.Fatalf("cancel refusal error = %v, want both reservation %q and destination %q named", err, reservation, f.destination)
+	}
+	if got, readErr := os.ReadFile(strangerFile); readErr != nil || string(got) != "keep-stranger" {
+		t.Fatalf("stranger folder at reservation was disturbed: content=%q err=%v", got, readErr)
+	}
+	if _, statErr := os.Lstat(f.destination); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("destination %s unexpectedly exists after refused cancel: %v", f.destination, statErr)
+	}
+	p, err := reg.Get(t.Context(), f.projectID)
+	testutil.FailErr(t, "get project after refused cancel", err)
+	if !p.IsDraft || p.Promotion == nil {
+		t.Fatalf("intent was cleared after refused cancel: %#v", p)
+	}
+
+	// Restore the original folder to the reservation path, then verify a legacy
+	// record without DestinationIdentity also refuses rather than guessing.
+	testutil.FailErr(t, "remove stranger", os.RemoveAll(reservation))
+	testutil.FailErr(t, "restore original reservation", os.Rename(aside, reservation))
+	_, err = reg.db.ExecContext(t.Context(), `UPDATE project_promotions SET destination_identity = '' WHERE project_id = ?`, f.projectID)
+	testutil.FailErr(t, "clear destination_identity", err)
+	if _, err := engine.Cancel(t.Context(), f.projectID); err == nil {
+		t.Fatal("cancel succeeded without stored destination identity")
+	}
+	if _, statErr := os.Lstat(f.destination); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("destination %s unexpectedly exists after legacy-identity refusal: %v", f.destination, statErr)
+	}
+
+	// With the stored identity and original reservation intact, Cancel restores it.
+	_, err = reg.db.ExecContext(t.Context(), `UPDATE project_promotions SET destination_identity = ? WHERE project_id = ?`, chosenID, f.projectID)
+	testutil.FailErr(t, "restore destination_identity", err)
+	p, err = engine.Cancel(t.Context(), f.projectID)
+	testutil.FailErr(t, "cancel with original reservation", err)
+	if !p.IsDraft || p.Promotion != nil || p.LeftoverDraft != "" {
+		t.Fatalf("canceled project = %#v", p)
+	}
+	gotID, err := fspath.EntryIdentity(f.destination)
+	testutil.FailErr(t, "identify restored folder", err)
+	if !fspath.SameEntryAcrossRestart(chosenID, gotID) {
+		t.Fatalf("restored identity = %q want %q", gotID, chosenID)
+	}
 }
 
 func TestPromotionPathExistsReturnsInspectionError(t *testing.T) {

@@ -16,8 +16,10 @@ func verifyDeliveredSource(rec Record, claim Claim) (bool, string) {
 	if fact == nil || fact.ResponseID == "" || fact.DeliveryID == "" || fact.StartLine < 1 || fact.EndLine < fact.StartLine || fact.EndLine-fact.StartLine != len(rec.Body)-1 {
 		return false, VerifyReasonSourceWindow
 	}
-	if claim.Path != "" && NormalizeLedgerPath(claim.Path) != NormalizeLedgerPath(rec.Path) {
-		return false, VerifyReasonSourcePath
+	if claim.Path != "" {
+		if stored, ok := rec.storedPath(claim.Path); !ok || stored != NormalizeLedgerPath(rec.Path) {
+			return false, VerifyReasonSourcePath
+		}
 	}
 	excerpt := strings.TrimSpace(claim.Excerpt)
 	if claim.Line > 0 {
