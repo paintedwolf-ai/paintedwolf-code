@@ -643,9 +643,9 @@ func (l *programLifetime) settled() {
 // The run is what the program's verify commands judged, or the whole program
 // when it has none. A verdict of checks that did not all run on one source
 // version, and a pass of a program the host stopped, are unverifiable. A check
-// that started in another state is recorded as the whole program, because its
-// own text does not say what ran. A program whose & jobs outlive its
-// call is stamped once they settle.
+// that started in another state, or checks that ran in different folders, are
+// recorded as the whole program: one text and one folder would not say what ran.
+// A program whose & jobs outlive its call is stamped once they settle.
 func stampProgramRun(ctx context.Context, tc tools.ToolContext, source string, paths *projectpaths.ProgramPaths, outcome ProgramOutcome, sources *checkSources, checks *programChecks) {
 	if tc.Effects.Out == nil {
 		return
@@ -657,7 +657,7 @@ func stampProgramRun(ctx context.Context, tc tools.ToolContext, source string, p
 	stopped := outcome.Refusal != nil || outcome.State == api.CommandProgramStateInterrupted
 	if checked := checks.verdict(); checked != nil {
 		command, status, verdict = checked.Text, checked.Status, checked.Verdict
-		if checked.Altered {
+		if checked.Whole {
 			command = source
 		} else if checked.Directory != "" {
 			cwd = checkDirectory(ctx, paths, checked.Directory)

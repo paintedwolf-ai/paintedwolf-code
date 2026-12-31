@@ -54,12 +54,13 @@ type CheckObservation struct {
 type CheckVerdict struct {
 	// Text is the checked command text, one line for each different check.
 	Text string
-	// Directory is where the last check ran.
+	// Directory is where the checks ran.
 	Directory string
 	Status    int
 	Verdict   string
-	// Altered reports that a run started in another state than the program.
-	Altered bool
+	// Whole reports that only the whole program says what ran: a check started
+	// in another state than the program, or the checks ran in different folders.
+	Whole bool
 }
 
 // Checks holds the verify commands of one submitted program and their results.
@@ -178,11 +179,12 @@ func (c *Checks) Verdict() CheckVerdict {
 	ran := c.Ran()
 	out := CheckVerdict{Verdict: FoldVerdicts(ran)}
 	var texts []string
-	for _, run := range ran {
+	for i, run := range ran {
 		if !slices.Contains(texts, run.Check.Text) {
 			texts = append(texts, run.Check.Text)
 		}
-		out.Directory, out.Altered = run.Directory, out.Altered || run.Altered
+		out.Whole = out.Whole || run.Altered || i > 0 && run.Directory != out.Directory
+		out.Directory = run.Directory
 		if run.Verdict() == out.Verdict {
 			out.Status = run.Status
 		}

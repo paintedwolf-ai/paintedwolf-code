@@ -325,6 +325,26 @@ func TestOnlyTheDeclaredCheckDecidesItsRow(t *testing.T) {
 	}
 }
 
+// A record names one command, one folder and one verdict, so checks that ran in
+// different folders are recorded as the program that ran them all.
+func TestChecksInDifferentFoldersAreRecordedAsTheirWholeProgram(t *testing.T) {
+	const declared = "test -d sub"
+	for _, tc := range []struct{ source, command, cwd, verdict string }{
+		{declared + " | verify; verify", declared, ".", api.SourceVerdictPassed},
+		{"cd sub; " + declared + " | verify", declared, "sub", api.SourceVerdictFailed},
+		{"cd sub; " + declared + " | verify; cd ..; verify", "", ".", api.SourceVerdictFailed},
+		{"verify; cd sub; " + declared + " | verify", "", ".", api.SourceVerdictFailed},
+		{"cd sub; printf ok | verify; cd ..; printf ok | verify", "", ".", api.SourceVerdictPassed},
+	} {
+		f := newCheckFixture(t, declared)
+		testutil.FailErr(t, "make folder", os.Mkdir(filepath.Join(f.Dir, "sub"), 0o755))
+		f.check(t, tc.source)
+		if run := f.out.SourceRun; run == nil || run.Command != cmp.Or(tc.command, tc.source) || run.Cwd != tc.cwd || run.Verdict != tc.verdict {
+			t.Errorf("%s recorded %+v", tc.source, run)
+		}
+	}
+}
+
 // The project gate matches a run by its command, so a check that started in
 // another state must not pass for the declared command.
 func TestACheckInAnotherStateIsRecordedAsItsWholeProgram(t *testing.T) {
