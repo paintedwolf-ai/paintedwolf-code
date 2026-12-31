@@ -1,6 +1,7 @@
 package analyzers_test
 
 import (
+	"encoding/json"
 	"testing"
 
 	"golang.org/x/tools/go/analysis/analysistest"
@@ -19,6 +20,58 @@ func TestSelfEmbed(t *testing.T) {
 
 func TestMarshalEmbed(t *testing.T) {
 	analysistest.Run(t, analysistest.TestData(), analyzers.MarshalEmbed, "marshalembed")
+}
+
+type testMarshalWire struct {
+	Items []string `json:"items"`
+}
+
+func (w testMarshalWire) MarshalJSON() ([]byte, error) { return json.Marshal(w.Items) }
+
+type testMarshalOtherWire struct {
+	Values []string `json:"values"`
+}
+
+func (w testMarshalOtherWire) MarshalJSON() ([]byte, error) { return json.Marshal(w.Values) }
+
+type testMarshalSkipped struct {
+	testMarshalWire `json:"-"`
+	Extra           bool `json:"extra"`
+}
+
+type testMarshalDecided struct {
+	testMarshalWire
+	Extra bool `json:"extra"`
+}
+
+func (d testMarshalDecided) MarshalJSON() ([]byte, error) { return json.Marshal(d.Extra) }
+
+type testMarshalCanceled struct {
+	testMarshalWire
+	testMarshalOtherWire
+	Extra bool `json:"extra"`
+}
+
+func TestMarshalEmbedRealJSONBehavior(t *testing.T) {
+	skippedJSON, err := json.Marshal(testMarshalSkipped{Extra: true})
+	testutil.FailErr(t, "marshal skipped", err)
+	if string(skippedJSON) != "null" {
+		t.Fatalf("skipped JSON = %s, want null (promoted MarshalJSON hides Extra despite json:\"-\")", skippedJSON)
+	}
+
+	decidedJSON, err := json.Marshal(testMarshalDecided{Extra: true})
+	testutil.FailErr(t, "marshal decided", err)
+	if string(decidedJSON) != "true" {
+		t.Fatalf("decided JSON = %s, want true (own MarshalJSON decides encoding)", decidedJSON)
+	}
+
+	canceledJSON, err := json.Marshal(testMarshalCanceled{Extra: true})
+	testutil.FailErr(t, "marshal canceled", err)
+	var decoded map[string]any
+	testutil.FailErr(t, "decode canceled", json.Unmarshal(canceledJSON, &decoded))
+	if extra, ok := decoded["extra"].(bool); !ok || !extra {
+		t.Fatalf("canceled JSON = %s, want extra:true preserved when two MarshalJSON methods cancel out", canceledJSON)
+	}
 }
 
 func TestCopyDrop(t *testing.T) {
