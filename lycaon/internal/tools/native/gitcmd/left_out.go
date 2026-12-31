@@ -28,8 +28,8 @@ var nameListings = map[string]nameListing{
 	"ls-files": {add: []string{"-z", "--full-name"}, drop: []string{"-s", "--stage"}},
 	"ls-tree":  {add: []string{"--name-only", "-z", "--full-name"}, drop: []string{"-l", "--long", "--name-status", "--abbrev"}},
 	"diff":     {add: []string{"--name-only", "-z", "--no-renames"}, drop: []string{"--name-status", "--quiet", "--exit-code"}},
-	"log":      {add: []string{"--name-only", "-z", "--no-renames", "--format="}, drop: []string{"--name-status", "--graph", "--oneline", "--format", "--pretty"}},
-	"show":     {add: []string{"--name-only", "-z", "--no-renames", "--format="}, drop: []string{"--name-status", "--oneline", "--format", "--pretty"}},
+	"log":      {add: []string{"--name-only", "-z", "--no-renames", "--format=%x00"}, drop: []string{"--name-status", "--graph", "--oneline", "--format", "--pretty"}},
+	"show":     {add: []string{"--name-only", "-z", "--no-renames", "--format=%x00"}, drop: []string{"--name-status", "--oneline", "--format", "--pretty"}},
 }
 
 // leavingRead runs one read form without the files its call leaves out.
@@ -133,14 +133,11 @@ func (r leavingRead) excluded(ctx context.Context, args []string) ([]string, []b
 			return nil, diagnostics, status, err
 		}
 		before := len(excluded)
-		for _, name := range strings.Split(names.String(), "\x00") {
-			if args[0] == "log" || args[0] == "show" {
-				// Git may put an empty line between a commit and its files.
-				name = strings.TrimPrefix(name, "\n")
-			}
-			if args[0] == "status" && len(name) > 3 {
-				name = name[3:]
-			}
+		listed, err := listedNames(args[0], names.String())
+		if err != nil {
+			return nil, nil, 0, err
+		}
+		for _, name := range listed {
 			if held := r.held(name); held != "" {
 				if spec := ":(top,exclude,literal)" + held; !slices.Contains(excluded, spec) {
 					excluded = append(excluded, spec)
@@ -150,6 +147,73 @@ func (r leavingRead) excluded(ctx context.Context, args []string) ([]string, []b
 		if len(excluded) == before {
 			return excluded, nil, 0, nil
 		}
+	}
+}
+
+// listedNames extracts verbatim repository-relative paths from a -z listing.
+// For log and show with --format=%x00, each commit's file list begins after an
+// empty NUL record with a single separator newline before its first filename;
+// any further leading newline belongs to the filename itself. Unexpected record
+// shapes return an error so the read fails closed instead of dropping names.
+func listedNames(subcommand, raw string) ([]string, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	parts := strings.Split(raw, "\x00")
+	switch subcommand {
+	case "log", "show":
+		var out []string
+		inFiles, firstInCommit := false, false
+		for i, part := range parts {
+			if part == "" {
+				inFiles, firstInCommit = true, true
+				continue
+			}
+			isTagHeader := subcommand == "show" && strings.HasPrefix(part, "tag ") && i+1 < len(parts) && parts[i+1] == ""
+			if !inFiles {
+				if isTagHeader {
+					continue
+				}
+				return nil, fmt.Errorf("unexpected Git %s listing record before commit header", subcommand)
+			}
+			if firstInCommit {
+				rest, ok := strings.CutPrefix(part, "\n")
+				if !ok {
+					if isTagHeader {
+						inFiles = false
+						continue
+					}
+					return nil, fmt.Errorf("missing separator newline in Git %s listing", subcommand)
+				}
+				if rest == "" {
+					return nil, fmt.Errorf("empty Git %s filename record", subcommand)
+				}
+				part = rest
+				firstInCommit = false
+			}
+			out = append(out, part)
+		}
+		return out, nil
+	case "status":
+		var out []string
+		for _, part := range parts {
+			if part == "" {
+				continue
+			}
+			if len(part) <= 3 || part[2] != ' ' {
+				return nil, fmt.Errorf("unexpected Git status listing record")
+			}
+			out = append(out, part[3:])
+		}
+		return out, nil
+	default:
+		var out []string
+		for _, part := range parts {
+			if part != "" {
+				out = append(out, part)
+			}
+		}
+		return out, nil
 	}
 }
 
