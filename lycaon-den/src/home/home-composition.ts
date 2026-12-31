@@ -3,6 +3,7 @@ import type { SessionMode } from "../api/types.ts";
 import { afterPaint } from "../ui/surface-reveal.ts";
 import { launchChipsFromIdea, revokeHomeIdeaAttachment, type HomeIdeaAttachment } from "./idea-attachments.ts";
 import type { CompositionRecord } from "./launch/home-launch-model.ts";
+import type { CompositionContent } from "./launch/home-launch-state.ts";
 import {
   clearCompositionIfUnchanged,
   discardPendingCompositionSave,
@@ -10,7 +11,16 @@ import {
   saveComposition,
   stageLaunchBytes,
   sweepHomeOutbox,
+  type CompositionSaveOutcome,
 } from "./launch/home-launches.ts";
+
+function contentOf(record: CompositionRecord): CompositionContent {
+  return {
+    text: record.text,
+    ...(record.mode ? { mode: record.mode } : {}),
+    chips: record.chips,
+  };
+}
 
 /** What Enter hands to the launch: the frozen revision of one composition. */
 export type FrozenComposition = {
@@ -32,12 +42,63 @@ export function createHomeComposition(options: { mode: () => SessionMode | undef
   const [attachments, setAttachments] = createSignal<HomeIdeaAttachment[]>([]);
   /** Tracks which composition id has local content so an explicit clear only scopes to that draft. */
   let persistedId: string | null = null;
+  /** Last confirmed stored content for this draft (updated only on confirmed restore/save). */
+  let lastStoredContent: CompositionContent | null = null;
+  /** Latest in-flight save content so sequential saves in this window chain their base. */
+  let inFlightSave: { id: string; revision: number; content: CompositionContent } | null = null;
   let cancelPendingPaint: (() => void) | undefined;
   let generation = 0;
   const stagedByteIds = new Set<string>();
   const inFlightByteIds = new Set<string>();
   const transferredByteIds = new Set<string>();
   let skipNextEmptySave = false;
+
+  const currentBase = (draftId: string): CompositionContent | null =>
+    inFlightSave?.id === draftId ? inFlightSave.content : lastStoredContent;
+
+  const settleSaveOutcome = (
+    draftId: string,
+    savedRevision: number,
+    savedContent: CompositionContent | null,
+    outcome: CompositionSaveOutcome,
+  ) => {
+    if (inFlightSave?.id === draftId && inFlightSave.revision === savedRevision) {
+      inFlightSave = null;
+    }
+    if (outcome.status === "saved") {
+      if (untrack(id) === draftId) {
+        lastStoredContent = savedContent;
+      }
+    } else if (outcome.status === "refused" && untrack(id) === draftId && outcome.stored.id === draftId) {
+      setRevision((current) => Math.max(current, outcome.stored.revision));
+    }
+  };
+
+  const commitSave = (snapshot: CompositionRecord): Promise<CompositionSaveOutcome> => {
+    const base = currentBase(snapshot.id);
+    const savedContent = contentOf(snapshot);
+    inFlightSave = { id: snapshot.id, revision: snapshot.revision, content: savedContent };
+    return saveComposition(snapshot, base).then(
+      (outcome) => {
+        settleSaveOutcome(snapshot.id, snapshot.revision, savedContent, outcome);
+        return outcome;
+      },
+      (err) => {
+        if (inFlightSave?.id === snapshot.id && inFlightSave.revision === snapshot.revision) {
+          inFlightSave = null;
+        }
+        throw err;
+      },
+    );
+  };
+
+  const commitClear = (draftId: string, maxRevision: number): Promise<CompositionSaveOutcome> => {
+    const expected = currentBase(draftId);
+    return saveComposition(null, { id: draftId, maxRevision, expected }).then((outcome) => {
+      settleSaveOutcome(draftId, maxRevision, null, outcome);
+      return outcome;
+    });
+  };
 
   const record = (): CompositionRecord | null => {
     if (!text() && attachments().length === 0) return null;
@@ -83,7 +144,10 @@ export function createHomeComposition(options: { mode: () => SessionMode | undef
       const snapshotRecord = untrack(record);
       const savedId = snapshotRecord?.id ?? currentId;
       const savedRevision = snapshotRecord?.revision ?? nextRevision;
-      void saveComposition(snapshotRecord)
+      const savePromise = snapshotRecord
+        ? commitSave(snapshotRecord)
+        : commitClear(savedId, savedRevision);
+      void savePromise
         .then(async () => {
           for (const item of pendingFiles) {
             const stillAttached = untrack(attachments).some((current) => current.id === item.id);
@@ -100,11 +164,11 @@ export function createHomeComposition(options: { mode: () => SessionMode | undef
                 stagedByteIds.add(item.id);
               } else if (transferredAfterPut) {
                 transferredByteIds.delete(item.id);
-              } else {
+              } else if (snapshotRecord) {
                 // Attachment was genuinely removed while putBlob was in flight; clear only
                 // the stored composition if still at or below savedRevision without touching
                 // any newer draft waiting to save, then sweep unreferenced bytes.
-                void clearCompositionIfUnchanged(savedId, savedRevision, snapshotRecord ?? undefined)
+                void clearCompositionIfUnchanged(savedId, savedRevision, contentOf(snapshotRecord))
                   .then(() => sweepHomeOutbox())
                   .catch(() => undefined);
               }
@@ -125,10 +189,10 @@ export function createHomeComposition(options: { mode: () => SessionMode | undef
       if (generation !== effectGeneration) return;
       const snapshot = untrack(record);
       if (snapshot) {
-        void saveComposition(snapshot).catch(() => undefined);
+        void commitSave(snapshot).catch(() => undefined);
       } else if (persistedId === currentId) {
         persistedId = null;
-        void saveComposition(null, { id: currentId, maxRevision: untrack(revision) }).catch(() => undefined);
+        void commitClear(currentId, untrack(revision)).catch(() => undefined);
       }
     });
     cancelPendingPaint = cancel;
@@ -151,6 +215,8 @@ export function createHomeComposition(options: { mode: () => SessionMode | undef
     cancelPendingPaint?.();
     cancelPendingPaint = undefined;
     persistedId = null;
+    lastStoredContent = null;
+    inFlightSave = null;
     discardPendingCompositionSave(frozen.compositionId, frozen.compositionRevision);
     for (const item of currentAttachments) {
       if (item.kind === "web-file") transferredByteIds.add(item.id);
@@ -187,6 +253,8 @@ export function createHomeComposition(options: { mode: () => SessionMode | undef
     }
     if (text() || attachments().length > 0) return;
     persistedId = saved.id;
+    lastStoredContent = contentOf(saved);
+    inFlightSave = null;
     setId(saved.id);
     setText(saved.text);
     setAttachments(restored);

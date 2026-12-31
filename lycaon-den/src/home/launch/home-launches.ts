@@ -14,7 +14,7 @@ import {
   type LaunchChip,
   type LaunchRecord,
 } from "./home-launch-model.ts";
-import { launchStore, type LaunchRuntime } from "./home-launch-state.ts";
+import { launchStore, type CompositionContent, type LaunchRuntime } from "./home-launch-state.ts";
 import { markLaunch } from "./home-launch-diagnostics.ts";
 
 const { state, setState, removedHere, pendingSubmissions, heldBytes } = launchStore;
@@ -512,29 +512,73 @@ export function forgetLaunch(launchId: string): void {
   void writeManifest(() => undefined).then(() => outbox().sweep()).catch(() => undefined);
 }
 
+export type CompositionSaveOutcome =
+  | { status: "saved" }
+  | { status: "refused"; stored: CompositionRecord }
+  | { status: "superseded" };
+
 /** Saves the Home composition; the latest revision wins. */
 export function saveComposition(
-  composition: CompositionRecord | null,
-  clearScope?: {
-    id: string;
-    maxRevision: number;
-    expected?: Pick<CompositionRecord, "text" | "mode" | "chips">;
+  composition: CompositionRecord,
+  base: CompositionContent | null,
+): Promise<CompositionSaveOutcome>;
+export function saveComposition(
+  composition: null,
+  clearScope: {
+    id?: string;
+    maxRevision?: number;
+    expected: CompositionContent | null;
   },
-  base?: Pick<CompositionRecord, "text" | "mode" | "chips">,
-): Promise<void> {
-  launchStore.compositionToSave = composition
-    ? { kind: "save", composition: unwrap(composition), ...(base ? { base: unwrap(base) } : {}) }
-    : {
-        kind: "clear",
-        ...(clearScope
-          ? {
-              id: clearScope.id,
-              maxRevision: clearScope.maxRevision,
-              ...(clearScope.expected ? { expected: unwrap(clearScope.expected) } : {}),
-            }
-          : {}),
-      };
-  return writeManifest(() => undefined);
+): Promise<CompositionSaveOutcome>;
+export function saveComposition(
+  composition: CompositionRecord | null,
+  scopeOrBase:
+    | CompositionContent
+    | null
+    | {
+        id?: string;
+        maxRevision?: number;
+        expected: CompositionContent | null;
+      },
+): Promise<CompositionSaveOutcome> {
+  const entry = composition
+    ? ({
+        kind: "save" as const,
+        composition: unwrap(composition),
+        base: scopeOrBase ? unwrap(scopeOrBase as CompositionContent) : null,
+      })
+    : (() => {
+        const clearScope = scopeOrBase as {
+          id?: string;
+          maxRevision?: number;
+          expected: CompositionContent | null;
+        };
+        return {
+          kind: "clear" as const,
+          ...(clearScope.id !== undefined ? { id: clearScope.id } : {}),
+          ...(clearScope.maxRevision !== undefined ? { maxRevision: clearScope.maxRevision } : {}),
+          expected: clearScope.expected ? unwrap(clearScope.expected) : null,
+        };
+      })();
+  launchStore.compositionToSave = entry;
+  let outcome: CompositionSaveOutcome = { status: "saved" };
+  return writeManifest((next, stored) => {
+    if (launchStore.compositionToSave !== entry) {
+      outcome = { status: "superseded" };
+      return;
+    }
+    if (entry.kind === "save") {
+      outcome =
+        next.composition === entry.composition
+          ? { status: "saved" }
+          : { status: "refused", stored: unwrap(stored.composition!) };
+    } else {
+      outcome =
+        next.composition === undefined
+          ? { status: "saved" }
+          : { status: "refused", stored: unwrap(next.composition) };
+    }
+  }).then(() => outcome);
 }
 
 /**
@@ -544,14 +588,14 @@ export function saveComposition(
 export function clearCompositionIfUnchanged(
   id: string,
   maxRevision: number,
-  expected?: Pick<CompositionRecord, "text" | "mode" | "chips">,
+  expected: CompositionContent,
 ): Promise<void> {
   return writeManifest((next) => {
     if (
       next.composition?.id === id &&
       (next.composition.revision < maxRevision ||
         (next.composition.revision === maxRevision &&
-          (!expected || sameCompositionContent(next.composition, expected))))
+          sameCompositionContent(next.composition, expected)))
     ) {
       next.composition = undefined;
     }
@@ -694,23 +738,32 @@ function mergeManifest(stored: HomeOutboxManifest): HomeOutboxManifest {
   if (launchStore.compositionToSave !== undefined) {
     const pending = launchStore.compositionToSave;
     if (pending.kind === "save") {
+      const baseMatchesStored =
+        stored.composition !== undefined &&
+        pending.base !== null &&
+        sameCompositionContent(stored.composition, pending.base);
       const stale =
         stored.composition?.id === pending.composition.id &&
         (stored.composition.revision > pending.composition.revision ||
           (stored.composition.revision === pending.composition.revision &&
-            pending.base !== undefined &&
-            !sameCompositionContent(stored.composition, pending.base) &&
+            !baseMatchesStored &&
             !sameCompositionContent(stored.composition, pending.composition)));
       if (!stale) next.composition = pending.composition;
     } else if (pending.id === undefined) {
-      next.composition = undefined;
+      if (
+        pending.expected === null ||
+        stored.composition === undefined ||
+        sameCompositionContent(stored.composition, pending.expected)
+      ) {
+        next.composition = undefined;
+      }
     } else if (
       stored.composition?.id === pending.id &&
       (pending.maxRevision === undefined ||
         stored.composition.revision < pending.maxRevision ||
         (stored.composition.revision === pending.maxRevision &&
-          (pending.expected === undefined ||
-            sameCompositionContent(stored.composition, pending.expected))))
+          pending.expected !== null &&
+          sameCompositionContent(stored.composition, pending.expected)))
     ) {
       next.composition = undefined;
     }

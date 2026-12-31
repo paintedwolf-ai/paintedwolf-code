@@ -609,7 +609,7 @@ describe("atomic home launch replacement and intake sweep safety", () => {
     await flushMicrotasks();
 
     // Interleave a clear while restoreLaunchToComposition's read is delayed.
-    const clearPromise = saveComposition(null);
+    const clearPromise = saveComposition(null, { expected: null });
     releaseRead();
 
     await expect(restorePromise).resolves.toBe(true);
