@@ -185,6 +185,7 @@ func (c *countingExecutor) Execute(ctx context.Context, task api.WorkerTask, run
 
 func TestParentMessageCapAfterWorkers(t *testing.T) {
 	mgr, queue, _, poller := newExecutionStack(t)
+	poller.Outcomes = &SessionOutcomeBridge{Results: mgr.Workers.Results}
 	ctx := context.Background()
 	dir := t.TempDir()
 
@@ -225,33 +226,28 @@ func TestParentMessageCapAfterWorkers(t *testing.T) {
 	})
 
 	var msgs []api.Message
+	delivered := 0
 	testutil.WaitFor(t, "five worker deliveries reach parent transcript", func() bool {
 		var readErr error
 		msgs, readErr = mgr.Runner.Transcript.GetMessages(ctx, parent.ID)
 		testutil.FailErr(t, "mgr.GetMessages failed", readErr)
-		delivered := 0
+		delivered = 0
 		for _, m := range msgs {
-			if m.Role == api.MessageRoleTool && m.WorkerSummary != nil && strings.Contains(m.WorkerSummary.Envelope, "<task ") {
-				delivered++
+			if m.WorkerSummary == nil {
+				continue
 			}
+			if m.Role != api.MessageRoleUser || m.Origin != api.MessageOriginHost || !strings.Contains(m.WorkerSummary.Envelope, "<task ") {
+				t.Fatalf("worker delivery = %+v, want a host message with its completion envelope", m)
+			}
+			delivered++
 		}
-		return delivered == 5
+		return delivered >= 5
 	})
+	if delivered != 5 {
+		t.Fatalf("worker deliveries = %d, want 5", delivered)
+	}
 	if len(msgs) > 20 {
 		t.Fatalf("parent messages = %d, want <= 20", len(msgs))
-	}
-	delivered := 0
-	for _, m := range msgs {
-		if m.Role != api.MessageRoleTool {
-			continue
-		}
-		if m.WorkerSummary == nil || !strings.Contains(m.WorkerSummary.Envelope, "<task ") {
-			t.Fatalf("parent tool rows must carry a worker completion envelope: content=%q summary=%v", m.Content, m.WorkerSummary)
-		}
-		delivered++
-	}
-	if delivered != 5 {
-		t.Fatalf("delivered worker tool rows = %d, want 5", delivered)
 	}
 }
 
