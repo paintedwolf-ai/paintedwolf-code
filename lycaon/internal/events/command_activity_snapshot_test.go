@@ -22,3 +22,29 @@ func TestActivitySnapshotsDetachCommandMembershipAndOutcomes(t *testing.T) {
 		t.Fatal("nil snapshot acquired state")
 	}
 }
+
+func TestCloneCommandActivityProgramDeepCopiesOpener(t *testing.T) {
+	line := 42
+	original := &api.CommandProgramReceipt{
+		Activities: []api.CommandActivity{{
+			Action: &api.ActionDescriptor{
+				Label: "Read file",
+				Opener: &api.ActionOpener{
+					Kind: "file",
+					Path: "main.go",
+					Line: &line,
+				},
+			},
+		}},
+	}
+	copied := cloneCommandActivityProgram(original)
+	if copied.Activities[0].Action == nil || copied.Activities[0].Action.Opener == nil {
+		t.Fatal("copied action lost its Opener")
+	}
+	copied.Activities[0].Action.Opener.Path = "other.go"
+	*copied.Activities[0].Action.Opener.Line = 99
+	if original.Activities[0].Action.Opener.Path != "main.go" || *original.Activities[0].Action.Opener.Line != 42 {
+		t.Fatalf("clone shared Opener state: path=%q line=%d",
+			original.Activities[0].Action.Opener.Path, *original.Activities[0].Action.Opener.Line)
+	}
+}

@@ -24,7 +24,7 @@ func (p *Publisher) Close(ctx context.Context) error {
 	p.messagePatchesMu.Unlock()
 	done := make(chan struct{})
 	go func() {
-		p.waitAttentionIdle()
+		p.waitAttentionIdle(ctx)
 		if patches != nil {
 			patches.wg.Wait()
 		}

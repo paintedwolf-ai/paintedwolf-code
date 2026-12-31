@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -204,4 +206,43 @@ func TestSettleAttentionSurvivesConcurrentRebuilds(t *testing.T) {
 	if pub.attentionInFlight != 0 || pub.attentionTimer != nil {
 		t.Fatalf("after settle: in-flight = %d, timer pending = %t", pub.attentionInFlight, pub.attentionTimer != nil)
 	}
+}
+
+func TestSettleAttentionHonorsContextDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		hub := NewMemoryHub()
+		slow := &blockingAttention{release: make(chan struct{}), entered: make(chan struct{})}
+		pub := &Publisher{Hub: hub, Attention: slow}
+
+		doneFlush := make(chan struct{})
+		go func() {
+			defer close(doneFlush)
+			pub.FlushAttention(context.Background())
+		}()
+		<-slow.entered
+
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+		defer cancel()
+
+		settled := make(chan struct{})
+		go func() {
+			defer close(settled)
+			pub.SettleAttention(ctx)
+		}()
+
+		time.Sleep(25 * time.Millisecond)
+		synctest.Wait()
+
+		select {
+		case <-settled:
+		default:
+			close(slow.release)
+			<-doneFlush
+			<-settled
+			t.Fatal("SettleAttention stalled past its context deadline while a rebuild was in flight")
+		}
+
+		close(slow.release)
+		<-doneFlush
+	})
 }
