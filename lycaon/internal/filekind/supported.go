@@ -1,6 +1,7 @@
 package filekind
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -69,7 +70,7 @@ func SupportedLanguages() []string {
 }
 
 // EmbedsScripts reports whether documents in language carry inline scripts
-// that only a regex definition pass reads.
+// that are read with their own grammar.
 func EmbedsScripts(language string) bool {
 	return supportFor(language).EmbeddedScripts
 }
@@ -77,7 +78,44 @@ func EmbedsScripts(language string) bool {
 // LanguageForPath resolves a path to a supported grammar name, or "" when the
 // file maps to no supported language.
 func LanguageForPath(path string) string {
-	entry := GrammarForPath(path)
+	return supportedName(GrammarForPath(path))
+}
+
+// Language is Detect's answer as a supported grammar name, or "" when the file
+// is in no supported language.
+func Language(ctx context.Context, req DetectReq) string {
+	return supportedName(Detect(ctx, req).Grammar)
+}
+
+// NamesOther reports whether a file's name alone states a language that is not
+// supported.
+func NamesOther(name string) bool {
+	return GrammarForPath(name) != nil && LanguageForPath(name) == ""
+}
+
+// StatesLanguage reports whether a file's name or first line states a supported
+// language. head is called only when the name says nothing.
+func StatesLanguage(ctx context.Context, name string, head func() ([]byte, error)) (bool, error) {
+	if GrammarForPath(name) != nil {
+		return LanguageForPath(name) != "", nil
+	}
+	sample, err := head()
+	if err != nil {
+		return false, err
+	}
+	return Language(ctx, DetectReq{Filename: name, HeadSample: sample}) != "", nil
+}
+
+// SupportedGrammar returns the grammar of a supported language, or nil.
+func SupportedGrammar(language string) *grammars.LangEntry {
+	entry := grammars.DetectLanguageByName(language)
+	if language == "" || supportedName(entry) != language {
+		return nil
+	}
+	return entry
+}
+
+func supportedName(entry *grammars.LangEntry) string {
 	if entry == nil {
 		return ""
 	}

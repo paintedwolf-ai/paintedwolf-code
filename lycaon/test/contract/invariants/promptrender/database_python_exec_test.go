@@ -106,7 +106,7 @@ type fixtureView struct{ key string }
 func (v fixtureView) Identity() graph.Identity {
 	return graph.Identity{RootID: v.key, Label: "root", SnapshotID: "1", Visibility: "owner"}
 }
-func (fixtureView) Files(context.Context) ([]graph.File, error) {
+func (fixtureView) Files(_ context.Context, _ graph.Reads) ([]graph.File, error) {
 	return []graph.File{{Path: pythonFixturePath, Lang: filekind.LanguageForPath(pythonFixturePath), Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(pythonFixture))), Size: int64(len(pythonFixture))}}, nil
 }
 func (fixtureView) Read(_ context.Context, f graph.File) ([]byte, error) {
@@ -183,9 +183,7 @@ func runDatabaseProgram(t *testing.T, svc *portablepython.Service, p PythonProgr
 		}},
 	})
 	contractcheck.FailErr(t, "execute taught program", err)
-	for _, e := range entries {
-		cache.Revoke(e.Key)
-	}
+	contractcheck.FailErr(t, "close cache", cache.Close())
 	if held, kept := budget.held.Load(), retained.held.Load(); held != 0 || kept != 0 {
 		t.Fatalf("%d query and %d retained bytes still charged", held, kept)
 	}

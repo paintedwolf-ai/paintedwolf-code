@@ -18,7 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session/profiles"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workercontext"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -112,14 +111,19 @@ func (r *Runtime) wireWorkerContext(deps Dependencies) error {
 		return fmt.Errorf("playbooks: %w", err)
 	}
 	legToolLister := workercontext.LegToolListerFunc(func(ctx context.Context, sess *wire.Session, profileID string) ([]string, error) {
-		return listLegTools(
-			ctx,
-			deps.Sessions.Manager.Coordinator.Guards.Policy(),
-			deps.Sessions.Manager.Profiles,
-			deps.Sessions.Manager.Processes.HasActionableWatches,
-			sess,
-			profileID,
-		)
+		policy := deps.Sessions.Manager.Coordinator.Guards.Policy()
+		if sess == nil {
+			return nil, nil
+		}
+		listed, err := policy.ListForPrompt(ctx, sess, profileID)
+		if err != nil {
+			return nil, err
+		}
+		return offeredLegTools(
+			listed,
+			deps.Sessions.Manager.Profiles.ProjectMachine(ctx, sess, profileID),
+			deps.Sessions.Manager.Processes.HasActionableWatches(ctx, sess.ID),
+		), nil
 	})
 	agentsForSession := func(sess *wire.Session) profiles.AgentProfileResolver {
 		if view := deps.Sessions.Manager.Catalog.ViewForSession(context.Background(), sess); view != nil {
@@ -180,28 +184,6 @@ func reviewSubjectNames(ctx context.Context, records *workerrecords.Store, jobID
 		return "", "", false, err
 	}
 	return names.Worker, subject.ResultID, true, nil
-}
-
-func listLegTools(
-	ctx context.Context,
-	policy toolpolicy.Engine,
-	profilesSvc *profiles.Service,
-	hasWatches func(context.Context, string) bool,
-	sess *wire.Session,
-	profileID string,
-) ([]string, error) {
-	if sess == nil {
-		return nil, nil
-	}
-	metas, err := policy.ListForPrompt(ctx, sess, profileID)
-	if err != nil {
-		return nil, err
-	}
-	machine, err := profilesSvc.ProjectMachine(ctx, sess, profileID)
-	if err != nil {
-		return nil, err
-	}
-	return offeredLegTools(metas, machine, hasWatches(ctx, sess.ID)), nil
 }
 
 // offeredLegTools names the tools a worker's request offers: the profile's

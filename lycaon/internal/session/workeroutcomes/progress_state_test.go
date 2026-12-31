@@ -63,7 +63,7 @@ func TestCurrentProgressSnapshotUsesRootStoreIndependentlyOfHistory(t *testing.T
 	var previousLabel string
 	for _, historyErr := range []error{nil, errors.New("transcript unavailable")} {
 		sessions.historyErr = historyErr
-		current := state.ForSession(t.Context(), &api.Session{ID: "child", ParentSessionID: "root"})
+		current := state.ForSession(t.Context(), &api.Session{ID: "child", ParentSessionID: "root", RootSessionID: "root"})
 		var snapshot progress.RequestSnapshot
 		testutil.FailErr(t, "decode authoritative snapshot", json.Unmarshal([]byte(current.ProgressSnapshot), &snapshot))
 		expected, err := store.Snapshot(t.Context(), "root")
@@ -93,7 +93,7 @@ func TestEmptyProgressExplicitlyRequiresInitialization(t *testing.T) {
 		TranscriptStore: &progressSessions{},
 		Progress:        progresstest.New(t, "root", "child"),
 	})
-	current := state.ForSession(t.Context(), &api.Session{ID: "child", ParentSessionID: "root"})
+	current := state.ForSession(t.Context(), &api.Session{ID: "child", ParentSessionID: "root", RootSessionID: "root"})
 	var snapshot progress.RequestSnapshot
 	testutil.FailErr(t, "decode empty checklist", json.Unmarshal([]byte(current.ProgressSnapshot), &snapshot))
 	if snapshot.ScopeSessionID != "root" || !snapshot.InitializationRequired || !current.ProgressMissing || len(snapshot.Rows) != 0 {
@@ -222,13 +222,13 @@ func TestPendingPathsRequireEveryComparison(t *testing.T) {
 		},
 	})
 	first := state.ForSessionWithReading(ctx, sess)
-	if !errors.Is(first.ParentErr, failure) || first.Parent.Known || !first.State.WorkerReadUnknown || len(first.State.PendingOverlayPaths) != 0 {
+	if !errors.Is(first.State.WorkersUnread, failure) || first.Parent.Known || len(first.State.PendingOverlayPaths) != 0 {
 		t.Fatalf("partial comparison published: %+v", first)
 	}
 	readErr = nil
 	next := state.ForSessionWithReading(ctx, sess)
 	slices.Sort(next.State.PendingOverlayPaths)
-	if next.ParentErr != nil || !next.Parent.Known || next.State.WorkerReadUnknown || !slices.Equal(next.State.PendingOverlayPaths, []string{"a.go", "b.go"}) {
+	if next.State.WorkersUnread != nil || !next.Parent.Known || !slices.Equal(next.State.PendingOverlayPaths, []string{"a.go", "b.go"}) {
 		t.Fatalf("reconnected comparison: %+v", next)
 	}
 }
@@ -249,7 +249,7 @@ func TestSessionDecisionFollowsCurrentWorkerRound(t *testing.T) {
 	}{{"job", 1}, {"next", 0}} {
 		ledger.tasks[0].ID = check.job
 		got := state.ForSession(t.Context(), sess)
-		if got.WorkerReadUnknown || got.WorkersInFlight != 1 || got.WorkersAsking != check.want {
+		if got.WorkersUnread != nil || got.WorkersInFlight != 1 || got.WorkersAsking != check.want {
 			t.Fatalf("job %s decision state %+v", check.job, got)
 		}
 	}
@@ -306,7 +306,7 @@ func TestCountsForSessionAndDeliveredIDsErrors(t *testing.T) {
 		Workflows:     liveCountsBatch{"phase": batch.PhaseIntegrate, "seq": 9},
 	})
 	unknownCounts := unknownState.CountsForSession(t.Context(), sess)
-	if !unknownCounts.WorkerReadUnknown || unknownCounts.BatchPhase != batch.PhaseIntegrate || unknownCounts.BatchSeq != 9 {
-		t.Fatalf("CountsForSession on worker read failure = %+v, want WorkerReadUnknown=true with preserved batch facts", unknownCounts)
+	if unknownCounts.WorkersUnread == nil || unknownCounts.BatchPhase != batch.PhaseIntegrate || unknownCounts.BatchSeq != 9 {
+		t.Fatalf("CountsForSession on worker read failure = %+v, want WorkersUnread with preserved batch facts", unknownCounts)
 	}
 }

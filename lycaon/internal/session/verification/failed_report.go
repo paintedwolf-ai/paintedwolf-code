@@ -40,9 +40,9 @@ func (m *Service) CurrentFailedVerificationRowIDs(ctx context.Context, sess *api
 	if strings.TrimSpace(currentRev) == "" || strings.TrimSpace(currentRoot) == "" {
 		return nil
 	}
-	rootID := sessiontree.RootID(ctx, m.sessionStore, sess.ID)
-	if strings.TrimSpace(rootID) == "" {
-		rootID = sess.ID
+	rootID := sessiontree.Root(sess)
+	if rootID == "" {
+		return nil
 	}
 	settlements, err := m.settlements.ListVerificationSettlements(ctx, rootID)
 	if err != nil {

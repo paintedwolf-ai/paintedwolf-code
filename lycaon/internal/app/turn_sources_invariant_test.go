@@ -8,7 +8,6 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/decide/decidetest"
-	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/turnkind"
@@ -16,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/toolsurface"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -75,10 +73,7 @@ func TestBuildRegisteredTurnToolsUseSessionLoading(t *testing.T) {
 		t.Run(route.tool, func(t *testing.T) {
 			callID := uuid.NewString()
 			toolContext := tools.ToolContext{Identity: tools.InvocationIdentity{
-				SessionID: sess.ID, ProjectID: sess.ProjectID, Agent: prompts.CoordinatorProfileID, ToolCallID: callID,
-			}, Turn: tools.InvocationTurn{
-				TurnSurfaceID: loadingTestSurface,
-				TurnToolPlan:  toolsurface.Compile([]string{"request_tools", "skills_read"}, []string{"read", "command"}),
+				SessionID: sess.ID, ProjectID: sess.ProjectID, Agent: "implement", ToolCallID: callID,
 			}}
 			_, err := app.ToolRegistry.Run(t.Context(), route.tool, map[string]any{"need": "inspect fixture diagnostics"}, toolContext)
 			if err != nil && toolrejection.AsToolReject(err) == nil {
@@ -96,16 +91,14 @@ func TestBuildRegisteredTurnToolsUseSessionLoading(t *testing.T) {
 	}
 }
 
-const loadingTestSurface = "implement_investigate"
-
 func openTurnForLoading(t *testing.T, app *ServeApp, sess *wire.Session, text string) string {
 	t.Helper()
 	msg := wire.Message{ID: uuid.NewString(), Role: wire.MessageRoleUser, Origin: wire.MessageOriginUser, Content: text}
 	testutil.FailErr(t, "append opening", store.NewSQL(app.DB).Transcript.AppendMessages(t.Context(), sess.ID, msg))
 	rows := []wire.Message{msg}
 	loading := app.Sessions.Manager.Coordinator.Loading
-	decision, err := loading.Begin(t.Context(), sess, promptinput.Input{TurnKind: turnkind.User, Text: text}, rows, rows, loadingTestSurface, prompts.CoordinatorProfileID, msg.ID)
-	testutil.FailErr(t, "begin turn load", err)
+	decision, err := loading.Begin(t.Context(), sess, promptinput.Input{TurnKind: turnkind.User, Text: text}, rows, rows, "implement_investigate", "coordinator", msg.ID)
+	testutil.FailErr(t, "begin turn loading", err)
 	if decision == nil {
 		t.Fatal("expected a turn-load decision")
 	}

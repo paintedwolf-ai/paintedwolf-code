@@ -141,8 +141,8 @@ func TestScanReadSnapshotNeverMixesRunningAndComplete(t *testing.T) {
 			t0 := time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)
 
 			rec := api.CodeScan{
-				ScanSource: api.ScanSource{SourceSnapshotID: "snap-1", SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope)},
-				ID:         scanID, AssessmentID: passID, CanonicalPath: canonicalPath, ScannerID: "opengrep",
+				ID: scanID, AssessmentID: passID, CanonicalPath: canonicalPath,
+				SourceSnapshotID: "snap-1", ScannerID: "opengrep",
 				Categories: []api.ScanCategory{api.ScanCategorySAST}, Trigger: api.ScanTriggerManual,
 				Status: api.CodeScanStatusPending, TargetKind: api.ScanTargetFull,
 				ExecutionManifest: &api.ScanExecutionManifest{
@@ -151,6 +151,7 @@ func TestScanReadSnapshotNeverMixesRunningAndComplete(t *testing.T) {
 					FingerprintScheme: api.ScanFingerprintScheme,
 				},
 				ExecutionFingerprint: strings.Repeat("b", 64), FingerprintScheme: api.ScanFingerprintScheme,
+				SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope),
 				CreatedAt: t0,
 			}
 			testutil.FailErr(t, "insert scan", sqlStore.Runs.Insert(ctx, rec, nil, ""))

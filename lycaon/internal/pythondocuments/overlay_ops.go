@@ -7,6 +7,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
@@ -119,7 +120,7 @@ func (a *OverlayAdapter) openWorkspaceLocked(ctx context.Context, parentOpID str
 				return nil, errno
 			}
 		}
-		return a.openExistingOverlayNodeLocked(parentOpID, ov, req, isWrite)
+		return a.openExistingOverlayNodeLocked(ctx, parentOpID, ov, req, isWrite)
 	}
 
 	hostExists := false
@@ -127,7 +128,7 @@ func (a *OverlayAdapter) openWorkspaceLocked(ctx context.Context, parentOpID str
 	if _, isTombstone := a.overlay[k]; !isTombstone {
 		origin := PinOriginRead
 		truncate := req.Flags&pythonruntime.OpenTruncate != 0
-		if truncate || isWrite && req.Flags&pythonruntime.OpenRead == 0 {
+		if truncate || isWrite && !req.Flags.ReadsExistingContent() {
 			origin = PinOriginBlindWrite
 		}
 		if !truncate {
@@ -149,12 +150,12 @@ func (a *OverlayAdapter) openWorkspaceLocked(ctx context.Context, parentOpID str
 	}
 
 	if hostExists {
-		return openHostSnapshotLocked(a, parentOpID, k, snap, req, isWrite)
+		return openHostSnapshotLocked(ctx, a, parentOpID, k, snap, req, isWrite)
 	}
 	return a.createOverlayFileLocked(ctx, parentOpID, k, target, req)
 }
 
-func (a *OverlayAdapter) openExistingOverlayNodeLocked(parentOpID string, ov *overlayNode, req pythonruntime.OpenRequest, isWrite bool) (pythonruntime.GuestFile, pythonruntime.Errno) {
+func (a *OverlayAdapter) openExistingOverlayNodeLocked(ctx context.Context, parentOpID string, ov *overlayNode, req pythonruntime.OpenRequest, isWrite bool) (pythonruntime.GuestFile, pythonruntime.Errno) {
 	if req.Flags&(pythonruntime.OpenCreate|pythonruntime.OpenExclusive) == (pythonruntime.OpenCreate | pythonruntime.OpenExclusive) {
 		return nil, pythonruntime.ErrnoEEXIST
 	}
@@ -168,10 +169,16 @@ func (a *OverlayAdapter) openExistingOverlayNodeLocked(parentOpID string, ov *ov
 	if req.Flags&pythonruntime.OpenDirectory != 0 {
 		return nil, pythonruntime.ErrnoENOTDIR
 	}
+	if req.Flags.ReadsExistingContent() && ov.hostPath != "" && ov.keptHostContent {
+		evidence.ReportContentRead(ctx, ov.hostPath)
+	}
 	if req.Flags&pythonruntime.OpenTruncate != 0 {
 		ov.mu.Lock()
 		oldText, _ := ov.resizeLocked(0, nil)
 		ov.contentModified = true
+		ov.keptHostContent = false
+		ov.origin = evidence.CurrentContentOrigins(ctx).Clone()
+		ov.originTracked = true
 		ov.modTime = a.now().UTC()
 		if ov.writeOriginFrame == nil {
 			ov.writeOriginFrame = req.OriginFrame
@@ -191,7 +198,7 @@ func (a *OverlayAdapter) openExistingOverlayNodeLocked(parentOpID string, ov *ov
 		a.keepTextLocked(ov.text)
 	}
 	ov.openHandles++
-	return &overlayFile{adapter: a, node: ov, flags: req.Flags, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame}, pythonruntime.ErrnoSuccess
+	return &overlayFile{adapter: a, node: ov, flags: req.Flags, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame, currentOrigins: func() evidence.ExternalContent { return evidence.CurrentContentOrigins(ctx) }}, pythonruntime.ErrnoSuccess
 }
 
 func snapshotAccessTime(snap DocumentSnapshot, fallback time.Time) time.Time {
@@ -214,16 +221,18 @@ func newNodeFromSnapshot(snap DocumentSnapshot, kind nodeKind, fallbackTime time
 		inode = snap.Inode
 	}
 	return &overlayNode{
-		kind:       kind,
-		target:     snap.Target,
-		revision:   snap.Revision,
-		text:       text,
-		mode:       snap.Mode,
-		accessTime: baseAt,
-		modTime:    baseMt,
-		dev:        snap.Dev,
-		inode:      inode,
-		linkTarget: snap.LinkTarget,
+		kind:            kind,
+		target:          snap.Target,
+		revision:        snap.Revision,
+		text:            text,
+		mode:            snap.Mode,
+		accessTime:      baseAt,
+		modTime:         baseMt,
+		dev:             snap.Dev,
+		inode:           inode,
+		linkTarget:      snap.LinkTarget,
+		hostPath:        snap.HostPath,
+		keptHostContent: kind == nodeFile,
 	}
 }
 
@@ -247,7 +256,7 @@ func (a *OverlayAdapter) markKeyUnlinkedLocked(k CanonicalKey) {
 	}
 }
 
-func openHostSnapshotLocked(a *OverlayAdapter, parentOpID string, k CanonicalKey, snap DocumentSnapshot, req pythonruntime.OpenRequest, isWrite bool) (pythonruntime.GuestFile, pythonruntime.Errno) {
+func openHostSnapshotLocked(ctx context.Context, a *OverlayAdapter, parentOpID string, k CanonicalKey, snap DocumentSnapshot, req pythonruntime.OpenRequest, isWrite bool) (pythonruntime.GuestFile, pythonruntime.Errno) {
 	if req.Flags&(pythonruntime.OpenCreate|pythonruntime.OpenExclusive) == (pythonruntime.OpenCreate | pythonruntime.OpenExclusive) {
 		_ = snap.Text.Close()
 		return nil, pythonruntime.ErrnoEEXIST
@@ -280,7 +289,8 @@ func openHostSnapshotLocked(a *OverlayAdapter, parentOpID string, k CanonicalKey
 		return nil, pythonruntime.ErrnoENOTDIR
 	}
 	var readOpID string
-	if req.Flags&pythonruntime.OpenRead != 0 || !isWrite {
+	if req.Flags.ReadsExistingContent() {
+		evidence.ReportContentRead(ctx, snap.HostPath)
 		readOpID = a.recordDocumentReadWitnessLocked(parentOpID, snap, req.OriginFrame)
 	}
 	if !isWrite {
@@ -355,13 +365,23 @@ func openHostSnapshotLocked(a *OverlayAdapter, parentOpID string, k CanonicalKey
 		node.writeOriginFrame = req.OriginFrame
 		node.openHandles = 1
 	}
+	node.mu.Lock()
+	if req.Flags&pythonruntime.OpenTruncate != 0 {
+		node.keptHostContent = false
+		node.origin = evidence.CurrentContentOrigins(ctx).Clone()
+	} else {
+		node.keptHostContent = true
+		node.origin = evidence.ExternalContent{}
+	}
+	node.originTracked = true
+	node.mu.Unlock()
 	a.overlay[k] = node
 	if req.Flags&pythonruntime.OpenTruncate != 0 {
 		a.recordOverlayEventLocked(parentOpID, "truncate", node.target, nil, 0, req.OriginFrame)
 	} else {
 		a.recordOverlayEventLocked(parentOpID, "open", node.target, nil, node.size(), req.OriginFrame)
 	}
-	return &overlayFile{adapter: a, node: node, flags: req.Flags, readOpID: readOpID, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame}, pythonruntime.ErrnoSuccess
+	return &overlayFile{adapter: a, node: node, flags: req.Flags, readOpID: readOpID, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame, currentOrigins: func() evidence.ExternalContent { return evidence.CurrentContentOrigins(ctx) }}, pythonruntime.ErrnoSuccess
 }
 
 func (a *OverlayAdapter) createOverlayFileLocked(ctx context.Context, parentOpID string, k CanonicalKey, target pythonruntime.CanonicalTarget, req pythonruntime.OpenRequest) (pythonruntime.GuestFile, pythonruntime.Errno) {
@@ -388,11 +408,13 @@ func (a *OverlayAdapter) createOverlayFileLocked(ctx context.Context, parentOpID
 		parentOpID:       parentOpID,
 		writeOriginFrame: req.OriginFrame,
 		openHandles:      1,
+		origin:           evidence.CurrentContentOrigins(ctx).Clone(),
+		originTracked:    true,
 	}
 	a.overlay[k] = node
 	touchOverlayParentDir(ctx, a, target, now)
 	a.recordOverlayEventLocked(parentOpID, "open", target, nil, 0, req.OriginFrame)
-	return &overlayFile{adapter: a, node: node, flags: req.Flags, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame}, pythonruntime.ErrnoSuccess
+	return &overlayFile{adapter: a, node: node, flags: req.Flags, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame, currentOrigins: func() evidence.ExternalContent { return evidence.CurrentContentOrigins(ctx) }}, pythonruntime.ErrnoSuccess
 }
 
 func (a *OverlayAdapter) Stat(ctx context.Context, rawPath string) (pythonruntime.StatInfo, pythonruntime.Errno) {
@@ -774,6 +796,9 @@ func (a *OverlayAdapter) renameWorkspaceLocked(ctx context.Context, parentOpID s
 			ro.mu.Lock()
 			ro.originTarget = &orig
 			ro.parentOpID = parentOpID
+			if ro.hostPath == "" {
+				ro.hostPath = snap.HostPath
+			}
 			ro.mu.Unlock()
 			oldNode = ro
 		} else {

@@ -110,8 +110,8 @@ func NewDirectory(dir string, create func() error) *Directory {
 type Decisions interface {
 	// Waiting reports whether a decided change still needs image.
 	Waiting(ctx context.Context, image string) (bool, error)
-	// Finish places the decided changes to database key.
-	Finish(ctx context.Context, key string, databases Placer) error
+	// Finish places the decided changes to database key of sessionID.
+	Finish(ctx context.Context, sessionID, key string, databases Placer) error
 }
 
 // Placer puts prepared images in place once their program is gone.
@@ -132,11 +132,11 @@ func (d *Directory) needed(ctx context.Context, image string) (bool, error) {
 	return d.decisions.Waiting(ctx, image)
 }
 
-func (d *Directory) finishDecided(ctx context.Context, key string) error {
+func (d *Directory) finishDecided(ctx context.Context, sessionID, key string) error {
 	if d.decisions == nil {
 		return nil
 	}
-	return d.decisions.Finish(ctx, key, d)
+	return d.decisions.Finish(ctx, sessionID, key, d)
 }
 
 func (d *Directory) Capture(ctx context.Context, r Registry, scope Scope) (*Frame, error) {

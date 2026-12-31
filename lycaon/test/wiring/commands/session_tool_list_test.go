@@ -76,10 +76,8 @@ func (f *listingFixture) compare(t *testing.T, ctx context.Context, sess *api.Se
 	t.Helper()
 	f.metadata.SetListingProfile(nil)
 	f.profileCalls = 0
-	before, listErr := f.engine.ListForPrompt(ctx, sess, profile)
-	if listErr != nil {
-		t.Fatalf("ListForPrompt: %v", listErr)
-	}
+	before, err := f.engine.ListForPrompt(ctx, sess, profile)
+	testutil.FailErr(t, "list tools", err)
 	unpinnedCalls := f.profileCalls
 	if unpinnedCalls < len(f.host.h.ToolRegistry.List()) {
 		t.Fatalf("baseline read the profile %d times for %d tools", unpinnedCalls, len(f.host.h.ToolRegistry.List()))
@@ -88,10 +86,8 @@ func (f *listingFixture) compare(t *testing.T, ctx context.Context, sess *api.Se
 	f.boundary.checks = map[string]int{}
 	f.profileCalls, f.schemaCalls = 0, 0
 	f.metadata.SetListingProfile(f.boundary.WithListingProfile)
-	after, listErr := f.engine.ListForPrompt(ctx, sess, profile)
-	if listErr != nil {
-		t.Fatalf("ListForPrompt: %v", listErr)
-	}
+	after, err := f.engine.ListForPrompt(ctx, sess, profile)
+	testutil.FailErr(t, "list tools", err)
 	if f.profileCalls != 1 || f.schemaCalls != 0 {
 		t.Fatalf("listing read profile %d times and schema %d times", f.profileCalls, f.schemaCalls)
 	}
@@ -150,11 +146,10 @@ func TestSessionToolListProfileSnapshot(t *testing.T) {
 	})
 	t.Run("attached root", func(t *testing.T) {
 		roots := mgr.Coordinator.Guards.PolicyDependencies().ProjectRootCount
-		before, err := roots(ctx, sess)
-		testutil.FailErr(t, "root count before", err)
+		before := roots(ctx, sess)
 		testdbseed.InsertProjectRoot(t, h.h.DB, s.project, t.TempDir())
-		if got, err := roots(ctx, sess); err != nil || got != before+1 {
-			t.Fatalf("attached root count %d (%v), previously %d", got, err, before)
+		if got := roots(ctx, sess); got != before+1 {
+			t.Fatalf("attached root count %d, previously %d", got, before)
 		}
 		f.compare(t, ctx, sess, "coordinator")
 	})

@@ -126,9 +126,9 @@ func (m *Service) turnToolSets(ctx context.Context, sess *api.Session, profileID
 	if policy == nil {
 		return turnload.Surface{}, nil, nil
 	}
-	listCtx := toolpolicy.WithProjectRootCount(ctx, rootCount)
+	listCtx := ctx
 	if guard.IsCoordinatorProfile(profileID) && surfaceID != "" {
-		listCtx = toolpolicy.WithCoordinatorSurface(listCtx, surfaceID)
+		listCtx = toolpolicy.WithCoordinatorSurface(ctx, surfaceID)
 	}
 	metas, err := policy.ListForPrompt(listCtx, sess, profileID)
 	if err != nil {
@@ -219,10 +219,7 @@ func (m *Service) Begin(
 		return nil, err
 	}
 	sessionID := sess.ID
-	rootCount, rootErr := m.Workspace.RootCount(ctx, sess)
-	if rootErr != nil {
-		return nil, rootErr
-	}
+	rootCount := m.Workspace.RootCount(ctx, sess)
 	surf, cards, err := m.turnToolSets(ctx, sess, profileID, surfaceID, rootCount)
 	if err != nil {
 		return nil, err
@@ -250,7 +247,7 @@ func (m *Service) Begin(
 	if sess.IsWorkerChild() {
 		text, ok = m.WorkerRequest(sess, in.WorkerJobID, openingMessageID, source)
 		if !ok {
-			m.beginUndecidedTurn(ctx, sess, openingMessageID, surf)
+			m.beginUndecidedTurn(ctx, sess, surf, openingMessageID)
 			m.Ledger.ExposeCatalog(sessionID, availability)
 			return nil, nil
 		}

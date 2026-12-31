@@ -123,7 +123,7 @@ func (p conditionProbe) refuses(t *testing.T, eval rules.EvalContext, holds bool
 	testutil.FailErr(t, "create project rules", os.MkdirAll(dir, 0o755))
 	testutil.FailErr(t, "write project rule", os.WriteFile(filepath.Join(dir, path), fmt.Appendf(nil, "rules:\n  - when: %q\n    code: PROBE\n", when), 0o600))
 	eval.OverlayRootPaths = []string{root}
-	project, err := p.h.Workflows.ProjectRules.Evaluate(p.h.Workflows.Conditions, eval)
+	project, err := p.h.Workflows.ProjectRules.Evaluate(t.Context(), p.h.Workflows.Conditions, eval)
 	refused["project rule"] = err != nil || !project.Allowed
 	return refused
 }
@@ -295,9 +295,8 @@ func seedConditionSources(t *testing.T, h *wiring.Harness, dir string) rules.Eva
 		VALUES ('reads-job', ?, ?, ?, 'reads-child', 'implementer', 'fixture', 'fixture', 'local', 'complete', ?)`, testdbseed.DefaultProjectID, dir, sess.ID, now)
 	testutil.FailErr(t, "insert worker job", err)
 	testutil.FailErr(t, "insert scan", scan.NewSQLStore(h.DB).Runs.Insert(ctx, api.CodeScan{
-		ScanSource: api.ScanSource{SourceSnapshotID: "reads"},
-		ID:         "reads-scan", CanonicalPath: dir, SessionID: sess.ID, Categories: []api.ScanCategory{api.ScanCategorySecurity},
-		Status: api.CodeScanStatusComplete, CreatedAt: time.Now().UTC(), DelegationID: "reads", Trigger: api.ScanTriggerManual,
+		ID: "reads-scan", CanonicalPath: dir, SessionID: sess.ID, Categories: []api.ScanCategory{api.ScanCategorySecurity},
+		Status: api.CodeScanStatusComplete, CreatedAt: time.Now().UTC(), DelegationID: "reads", SourceSnapshotID: "reads", Trigger: api.ScanTriggerManual,
 	}, nil, ""))
 	_, err = h.DB.ExecContext(ctx, `INSERT INTO landed_changes (id, worker_job_id, canonical_path, scan_required, scan_id, created_at) VALUES ('reads-landed', 'reads-job', ?, 1, 'reads-scan', ?)`, dir, now)
 	testutil.FailErr(t, "insert landed change", err)

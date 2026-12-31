@@ -71,7 +71,7 @@ func (b *broker) Stage(ctx context.Context, operand string) (shell.Staging, erro
 		return nil, shell.ErrReadOnlyRoot
 	}
 	d := b.frame.area.directory
-	if err := d.finishDecided(ctx, e.Key); err != nil {
+	if err := d.finishDecided(ctx, b.frame.area.scope.Session, e.Key); err != nil {
 		return nil, err
 	}
 	var unpin func()

@@ -34,10 +34,8 @@ func TestToolProfilesListForPromptHaveProviderArgsSchema(t *testing.T) {
 	policy := h.Sessions.Manager.Coordinator.Guards.Policy()
 	for _, prof := range profiles {
 		t.Run(prof.ID, func(t *testing.T) {
-			metas, listErr := policy.ListForPrompt(ctx, sess, prof.ID)
-			if listErr != nil {
-				t.Fatalf("ListForPrompt: %v", listErr)
-			}
+			metas, err := policy.ListForPrompt(ctx, sess, prof.ID)
+			testutil.FailErr(t, "list tools", err)
 			if len(metas) == 0 {
 				t.Fatalf("profile %q listed no tools", prof.ID)
 			}
@@ -78,10 +76,8 @@ func TestBundledAgentProfilesHaveProviderArgsSchema(t *testing.T) {
 				Prompt:    "schema contract probe",
 			})
 			testutil.FailErr(t, "SpawnChild", err)
-			metas, listErr := h.Sessions.Manager.Coordinator.Guards.Policy().ListForPrompt(ctx, child, profileID)
-			if listErr != nil {
-				t.Fatalf("ListForPrompt: %v", listErr)
-			}
+			metas, err := h.Sessions.Manager.Coordinator.Guards.Policy().ListForPrompt(ctx, child, profileID)
+			testutil.FailErr(t, "list tools", err)
 			if len(metas) == 0 {
 				t.Fatalf("agent %q profile %q listed no tools", agentType, profileID)
 			}

@@ -104,7 +104,7 @@ func (b *broker) Open(ctx context.Context, operand string, readonly bool) (*shel
 	if e.records {
 		return b.openRecords(ctx, e)
 	}
-	if err := b.frame.area.directory.finishDecided(ctx, e.Key); err != nil {
+	if err := b.frame.area.directory.finishDecided(ctx, b.frame.area.scope.Session, e.Key); err != nil {
 		return nil, err
 	}
 	var lease *shell.Lease

@@ -27,7 +27,7 @@ const ScanSourceRegistry ScanSource = "registry"
 
 // IngestMeta carries context for evidence ingestion.
 type IngestMeta struct {
-	WorkerSource *api.ScanWorkerSource
+	WorkerSource *WorkerSource
 	ScanID       string
 	ProjectDir   string
 	// EvidenceRoot is the host data dir for JSONL (~/.config/paintedwolf/projects/...).

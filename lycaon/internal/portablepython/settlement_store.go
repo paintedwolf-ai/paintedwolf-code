@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -105,8 +107,12 @@ func (s *SettlementStore) Decide(ctx context.Context, record SettlementRecord, c
 	})
 	if err != nil {
 		// A commit can be saved and still report a failure.
-		if _, saved, readErr := s.Load(ctx, record.ExecutionID); readErr == nil && saved {
+		_, saved, readErr := s.Load(ctx, record.ExecutionID)
+		if readErr == nil && saved {
 			return nil
+		}
+		if readErr != nil {
+			return errors.Join(&pythondocuments.OperationOutcomeUnresolvedError{OperationID: record.ExecutionID}, err, readErr)
 		}
 	}
 	return err
@@ -209,19 +215,52 @@ func (s *SettlementStore) ForCall(ctx context.Context, sessionID, toolCallID str
 	return records, err
 }
 
-// decided lists the records that still have work, oldest first.
-func (s *SettlementStore) decided(ctx context.Context) ([]SettlementRecord, error) {
+type damagedSettlement struct {
+	executionID string
+	sessionID   string
+	err         error
+}
+
+// decided lists the records that still have work, oldest first. A damaged
+// record is logged and kept in damaged so healthy records in other chats still
+// recover while databases of the damaged record's chat stay refused.
+func (s *SettlementStore) decided(ctx context.Context) ([]SettlementRecord, []damagedSettlement, error) {
 	if s == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
-	return queryAll(ctx, s.db, scanRecord, recordColumns+`WHERE outcome = 'decided' ORDER BY rowid`)
+	rows, err := s.db.QueryContext(ctx, recordColumns+`WHERE outcome = 'decided' ORDER BY rowid`)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var records []SettlementRecord
+	var damaged []damagedSettlement
+	for rows.Next() {
+		var id, sessionID, outcome, raw string
+		if err := rows.Scan(&id, &sessionID, &outcome, &raw); err != nil {
+			return nil, nil, err
+		}
+		var r SettlementRecord
+		if err := json.Unmarshal([]byte(raw), &r); err != nil {
+			decodeErr := fmt.Errorf("decode settlement %s: %w", id, err)
+			slog.ErrorContext(ctx, "damaged Python settlement record", "execution_id", id, "session_id", sessionID, "error", decodeErr)
+			damaged = append(damaged, damagedSettlement{executionID: id, sessionID: sessionID, err: decodeErr})
+			continue
+		}
+		r.ExecutionID, r.Scope.SessionID, r.Outcome = id, sessionID, DatabaseOutcome(outcome)
+		records = append(records, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	return records, damaged, nil
 }
 
 // Stop ends the unfinished settlements of sessions, so that nothing changes a
 // file for them any more. A settlement that a call is working on finishes
 // first. Changes already made stay in the file and database history.
 func (s *SettlementStore) Stop(ctx context.Context, sessionIDs []string) error {
-	records, err := s.decided(ctx)
+	records, _, err := s.decided(ctx)
 	if err != nil {
 		return err
 	}

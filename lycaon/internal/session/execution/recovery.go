@@ -175,7 +175,8 @@ func (m *Recovery) unansweredToolMessage(ctx context.Context, item invocation.Un
 	rec := item.Receipt
 	var toolResult *api.ToolResult
 	if rec.Status == api.InvocationStatusInterrupted {
-		content, code := "The host stopped while this tool was in flight.", policycode.ToolOwnerInterrupted
+		code := policycode.ToolOwnerInterrupted
+		content := code.String()
 		if m.changes != nil {
 			changed, err := m.changes.InterruptedChanges(ctx, rec.Tool, item.SessionID, rec.ToolCallID)
 			if err != nil {

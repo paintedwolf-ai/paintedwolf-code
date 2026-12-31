@@ -137,18 +137,6 @@ func rowIDAlias(columns map[string]bool) string {
 	return ""
 }
 
-func observableRowIDAlias(ti tableInfo) (alias string, shadowed bool) {
-	if ti.WithoutRowID {
-		return "", false
-	}
-	used := make(map[string]bool, len(ti.Columns))
-	for _, col := range ti.Columns {
-		used[schema.Fold(col.Name)] = true
-	}
-	alias = rowIDAlias(used)
-	return alias, alias == ""
-}
-
 func wide(conns []*sql.Conn, work func() error) (err error) {
 	for _, c := range conns {
 		prior, err := sqlite.Limit(c, lib.SQLITE_LIMIT_COLUMN, hardening.MaxColumns+1)

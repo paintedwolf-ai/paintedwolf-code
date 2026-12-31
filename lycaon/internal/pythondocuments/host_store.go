@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -222,7 +223,9 @@ func (s *HostDocumentStore) lookAt(ctx context.Context, target pythonruntime.Can
 			return DocumentSnapshot{Target: target}, mapOSErrno(err)
 		}
 		if ok {
-			return snapshotFromEditorDraft(target, draft, linfo, lstatErr, read), pythonruntime.ErrnoSuccess
+			snap := snapshotFromEditorDraft(target, draft, linfo, lstatErr, read)
+			snap.HostPath = abs
+			return snap, pythonruntime.ErrnoSuccess
 		}
 	}
 
@@ -269,6 +272,7 @@ func (s *HostDocumentStore) lookAt(ctx context.Context, target pythonruntime.Can
 	dev, ino, backingID, atime := statBackingMeta(finfo)
 	return DocumentSnapshot{
 		Target:     target,
+		HostPath:   abs,
 		Text:       txt,
 		Size:       txt.Size(),
 		Mode:       finfo.Mode(),
@@ -587,6 +591,12 @@ func (s *HostDocumentStore) dispatchEditorWrite(
 	want.Owner = OperationOwnerEditor
 	want.DocumentID = base.ID()
 	return RunOperation(ctx, s.operationLedger(), want, nil, func(markEffectStarted func()) (PublishResult, error) {
+		root, _ := s.rootFor(req.Target)
+		change := req.FileChange(filepath.Join(root.Dir, filepath.FromSlash(rel)))
+		recordOrigin, err := evidence.BeginFileChanges(ctx, change)
+		if err != nil {
+			return PublishResult{}, err
+		}
 		rev, handled, err := s.editor.PublishDraft(ctx, req.OperationID, req.Target.RootID, req.Target.Branch, rel, base, req.Bytes, markEffectStarted)
 		if err != nil {
 			var conflictErr *RevisionConflictError
@@ -596,6 +606,8 @@ func (s *HostDocumentStore) dispatchEditorWrite(
 			}
 			var unsaved *UnsavedEditError
 			if errors.As(err, &unsaved) {
+				change.Kind = evidence.FileJoined
+				recordOrigin(change)
 				return PublishResult{CommittedRevision: rev, BytesWritten: int64(len(req.Bytes))}, err
 			}
 			return PublishResult{}, err
@@ -611,6 +623,10 @@ func (s *HostDocumentStore) dispatchEditorWrite(
 			}
 			return PublishResult{Conflict: &c}, &RevisionConflictError{Conflict: c}
 		}
+		if rev.UnsavedDraft { // The file on disk is still the old one.
+			change.Kind = evidence.FileJoined
+		}
+		recordOrigin(change)
 		return PublishResult{
 			CommittedRevision: rev,
 			BytesWritten:      int64(len(req.Bytes)),
@@ -730,4 +746,13 @@ func mapOSErrno(err error) pythonruntime.Errno {
 	default:
 		return pythonruntime.ErrnoEIO
 	}
+}
+
+// FileChange carries the origin captured by Python to the editor or disk write.
+func (req PublishWriteRequest) FileChange(path string) evidence.FileChange {
+	change := evidence.FileChange{Kind: evidence.FileWritten, Path: path, Program: !req.HasOriginURLs, External: req.OriginExternal, URLs: req.OriginURLs, HasURLs: req.HasOriginURLs}
+	if req.PreservedOriginPath != "" {
+		change.From = []string{req.PreservedOriginPath}
+	}
+	return change
 }

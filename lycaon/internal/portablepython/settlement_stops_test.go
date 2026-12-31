@@ -873,3 +873,50 @@ func TestResumePreservesDecidedFilesOnTransientReadFailure(t *testing.T) {
 		}
 	})
 }
+
+// A damaged settlement record in one chat must not fail startup or block
+// another chat's decided changes or databases; only databases of the damaged
+// record's own chat are refused, and the damaged row stays in place.
+func TestDamagedSettlementRecordOnlyBlocksItsOwnChat(t *testing.T) {
+	svc := newRealPortablePythonService(t)
+	shape := change{
+		databases: 1,
+		files:     "open('old.txt', 'w').write('after')",
+		before:    map[string]string{"old.txt": "before"},
+		after:     map[string]string{"old.txt": "after"},
+	}
+	chat := newChangedChat(t, svc, shape)
+
+	// Insert the damaged record before the healthy chat's record so it is read first.
+	const damagedSession = "chat-damaged"
+	_, err := settlementtest.Database(t, chat.sessions).ExecContext(t.Context(),
+		`INSERT INTO python_settlements (execution_id, session_id, tool_call_id, outcome, record_json) VALUES (?, ?, '', 'decided', ?)`,
+		"damaged-record", damagedSession, "{not valid json",
+	)
+	testutil.FailErr(t, "insert damaged settlement", err)
+
+	// Produce a healthy decided record in stopsSession and stop before finishing.
+	first := chat.start(t, &interruption{at: 2, stopped: true})
+	_, _ = first.runChange(t)
+	first.stop(t)
+
+	// Starting up resumes healthy records without failing app start.
+	again := chat.start(t, &interruption{})
+	defer again.stop(t)
+	testutil.FailErr(t, "startup resume with damaged record", again.store.Resume(t.Context(), ""))
+
+	// The healthy chat finished its file & database changes and its databases open cleanly.
+	again.requireWhole(t, true)
+	testutil.FailErr(t, "healthy chat database finish", again.store.Finish(t.Context(), stopsSession, "root-0", again.directory))
+
+	// Only the damaged record's own chat has its databases refused and keeps its row.
+	if err := again.store.Finish(t.Context(), damagedSession, "root-0", again.directory); err == nil {
+		t.Fatal("expected damaged chat's database finish to be refused, got nil")
+	}
+	if err := again.store.Resume(t.Context(), damagedSession); err == nil {
+		t.Fatal("expected damaged chat's targeted resume to report an error, got nil")
+	}
+	if n := chat.count(t, "SELECT count(*) FROM python_settlements WHERE execution_id = 'damaged-record' AND outcome = 'decided'"); n != 1 {
+		t.Fatalf("expected damaged record to remain in python_settlements, got count=%d", n)
+	}
+}

@@ -598,8 +598,8 @@ func TestPublishStagedDestructiveCheckpointAndRestore(t *testing.T) {
 		Stage: st,
 	})
 	testutil.FailErr(t, "publish destructive", err)
-	if !summary.Destructive || len(res.Commits) != 1 {
-		t.Fatalf("expected destructive commit: summary=%+v commits=%+v", summary, res.Commits)
+	if len(res.Commits) != 1 || summary.PriorRows["items"] != 2 || summary.ResultingRows["items"] != 1 {
+		t.Fatalf("expected delete commit: summary=%+v commits=%+v", summary, res.Commits)
 	}
 	if got := h.queryScalar(t, "SELECT count(*) FROM items").(int64); got != 1 {
 		t.Fatalf("expected 1 row after delete, got %d", got)

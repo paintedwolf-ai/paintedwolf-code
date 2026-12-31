@@ -19,11 +19,9 @@ func TestComposedPolicyPrunesWaitConditionsToTheProfile(t *testing.T) {
 	testutil.FailErr(t, "create session", err)
 	prof, err := h.AgentRegistry.Get("implementer")
 	testutil.FailErr(t, "agents.Get", err)
-	listedMetas, listErr := h.Sessions.Manager.Coordinator.Guards.Policy().ListForPrompt(ctx, sess, prof.ToolProfile)
-	if listErr != nil {
-		t.Fatalf("ListForPrompt: %v", listErr)
-	}
-	for _, meta := range listedMetas {
+	listed, err := h.Sessions.Manager.Coordinator.Guards.Policy().ListForPrompt(ctx, sess, prof.ToolProfile)
+	testutil.FailErr(t, "list tools", err)
+	for _, meta := range listed {
 		if meta.Name != "wait" {
 			continue
 		}

@@ -56,7 +56,6 @@ func newHeldFixture(t *testing.T, count int) *heldFixture {
 		req := shell.PublishStagedRequest{Stage: st, Invocation: shell.Invocation{Args: []string{db.operand}, Broker: base.broker, Budget: base.budget, OperationID: "program:" + e.Key}}
 		prepared, err := shell.PreflightStaged(t.Context(), req)
 		testutil.FailErr(t, "preflight", err)
-		t.Cleanup(prepared.Release)
 		fx.stages, fx.prepared, fx.requests = append(fx.stages, st), append(fx.prepared, prepared), append(fx.requests, req)
 	}
 	return fx
@@ -185,7 +184,7 @@ func (w *waitingImages) Waiting(_ context.Context, image string) (bool, error) {
 	return slices.ContainsFunc(w.images, func(i shell.PreparedImage) bool { return i.Image == image }), nil
 }
 
-func (w *waitingImages) Finish(ctx context.Context, key string, databases Placer) error {
+func (w *waitingImages) Finish(ctx context.Context, _, key string, databases Placer) error {
 	i := slices.IndexFunc(w.images, func(i shell.PreparedImage) bool { return i.RootID == key })
 	if i < 0 {
 		return nil

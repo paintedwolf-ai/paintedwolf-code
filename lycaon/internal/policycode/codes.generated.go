@@ -101,6 +101,7 @@ var (
 	CommandNotFound                             = Code{"COMMAND_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	CommandOperandInvalid                       = Code{"COMMAND_OPERAND_INVALID", api.ToolResultUiVisibilityBenign}
 	CommandOperationNotAllowed                  = Code{"COMMAND_OPERATION_NOT_ALLOWED", api.ToolResultUiVisibilityBenign}
+	CommandOptionFileChanged                    = Code{"COMMAND_OPTION_FILE_CHANGED", api.ToolResultUiVisibilityBenign}
 	CommandOptionUnsupported                    = Code{"COMMAND_OPTION_UNSUPPORTED", api.ToolResultUiVisibilityBenign}
 	CommandOutputNoLiveJob                      = Code{"COMMAND_OUTPUT_NO_LIVE_JOB", api.ToolResultUiVisibilityBenign}
 	CommandOutputScreenLimit                    = Code{"COMMAND_OUTPUT_SCREEN_LIMIT", api.ToolResultUiVisibilityBenign}
@@ -196,9 +197,12 @@ var (
 	FetchUrlSecretWithheld                      = Code{"FETCH_URL_SECRET_WITHHELD", api.ToolResultUiVisibilityBenign}
 	FetchUrlTypeUnsupported                     = Code{"FETCH_URL_TYPE_UNSUPPORTED", api.ToolResultUiVisibilityBenign}
 	FileChangeApprovalUnavailable               = Code{"FILE_CHANGE_APPROVAL_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
+	FileOriginUnreadable                        = Code{"FILE_ORIGIN_UNREADABLE", api.ToolResultUiVisibilityBenign}
 	FindInvalidType                             = Code{"FIND_INVALID_TYPE", api.ToolResultUiVisibilityBenign}
 	FindPathNotFound                            = Code{"FIND_PATH_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	FindingUngrounded                           = Code{"FINDING_UNGROUNDED", api.ToolResultUiVisibilityBenign}
+	FzfHistoryRefused                           = Code{"FZF_HISTORY_REFUSED", api.ToolResultUiVisibilityBenign}
+	FzfTerminalRequired                         = Code{"FZF_TERMINAL_REQUIRED", api.ToolResultUiVisibilityBenign}
 	GitBisectDirtyTree                          = Code{"GIT_BISECT_DIRTY_TREE", api.ToolResultUiVisibilityBenign}
 	GitChangeNotInHistory                       = Code{"GIT_CHANGE_NOT_IN_HISTORY", api.ToolResultUiVisibilityBenign}
 	GitCommitBulkDenied                         = Code{"GIT_COMMIT_BULK_DENIED", api.ToolResultUiVisibilityBenign}
@@ -333,10 +337,15 @@ var (
 	OverlayBaseNotPending                       = Code{"OVERLAY_BASE_NOT_PENDING", api.ToolResultUiVisibilityBenign}
 	OverlayDispositionRequiredBeforeCloseout    = Code{"OVERLAY_DISPOSITION_REQUIRED_BEFORE_CLOSEOUT", api.ToolResultUiVisibilityBenign}
 	OverlayParentRejected                       = Code{"OVERLAY_PARENT_REJECTED", api.ToolResultUiVisibilityBenign}
+	OverlayPromoteBlocked                       = Code{"OVERLAY_PROMOTE_BLOCKED", api.ToolResultUiVisibilityNormal}
+	OverlayPromoteCheckpointUnavailable         = Code{"OVERLAY_PROMOTE_CHECKPOINT_UNAVAILABLE", api.ToolResultUiVisibilityNormal}
 	OverlayPromoteConflict                      = Code{"OVERLAY_PROMOTE_CONFLICT", api.ToolResultUiVisibilityBenign}
+	OverlayPromoteGitDirUnauthorized            = Code{"OVERLAY_PROMOTE_GIT_DIR_UNAUTHORIZED", api.ToolResultUiVisibilityNormal}
+	OverlayPromoteGitRefConflict                = Code{"OVERLAY_PROMOTE_GIT_REF_CONFLICT", api.ToolResultUiVisibilityNormal}
 	OverlayPromoteNoPaths                       = Code{"OVERLAY_PROMOTE_NO_PATHS", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteNotFound                      = Code{"OVERLAY_PROMOTE_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteNotPending                    = Code{"OVERLAY_PROMOTE_NOT_PENDING", api.ToolResultUiVisibilityBenign}
+	OverlayPromotePreviewStale                  = Code{"OVERLAY_PROMOTE_PREVIEW_STALE", api.ToolResultUiVisibilityNormal}
 	OverlayPromoteResolutionsRequired           = Code{"OVERLAY_PROMOTE_RESOLUTIONS_REQUIRED", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteSessionMismatch               = Code{"OVERLAY_PROMOTE_SESSION_MISMATCH", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteSpill                         = Code{"OVERLAY_PROMOTE_SPILL", api.ToolResultUiVisibilityBenign}

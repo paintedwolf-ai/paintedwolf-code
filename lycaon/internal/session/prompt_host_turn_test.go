@@ -200,7 +200,7 @@ func TestRecoveryResolvesHostReceiptsWithoutReplay(t *testing.T) {
 
 	recovered, err := mgr.Submissions.RecoverPromptSubmissions(ctx)
 	testutil.FailErr(t, "recover submissions", err)
-	if len(recovered) != 1 || recovered[0] != userRow.ID {
+	if len(recovered) != 1 || recovered[0].ID != userRow.ID {
 		t.Fatalf("recovered = %v, want only the user receipt %s", recovered, userRow.ID)
 	}
 

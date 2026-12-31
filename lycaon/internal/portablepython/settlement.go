@@ -52,9 +52,6 @@ type stagedRoot struct {
 }
 
 func (p *settlementPlan) release(ctx context.Context) {
-	for i := range p.roots {
-		p.roots[i].prepared.Release()
-	}
 	if p.held != nil {
 		p.held.Release(ctx)
 		p.held = nil
@@ -93,6 +90,19 @@ func (s *settlement) settle(ctx context.Context, clean bool) (*DatabaseSettlemen
 	if err == nil {
 		record = s.record(plan)
 		err = s.store.Decide(ctx, record, plan.files)
+		if err != nil {
+			var unresolved *pythondocuments.OperationOutcomeUnresolvedError
+			if errors.As(err, &unresolved) {
+				plan.release(ctx)
+				s.overlay.ClearOverlay()
+				report := &pythonruntime.SettlementReport{
+					CleanCompletion:     true,
+					PartialFailure:      err,
+					PartialFailureError: err.Error(),
+				}
+				return record.Databases(), report, err
+			}
+		}
 	}
 	if err != nil {
 		plan.release(ctx)
@@ -306,10 +316,8 @@ func (s *workspaceSession) changedRootCount() int {
 	return n
 }
 
-// Ignore databases whose staged rows equal their saved ones. Each remaining
-// change must match the same set of generations and digests.
+// Ignore databases whose staged rows equal their saved ones.
 func (s *workspaceSession) preflightRoots(ctx context.Context, execution string, plan *settlementPlan) error {
-	bases, digests := map[string]int64{}, map[string]string{}
 	changed := plan.roots[:0]
 	for _, r := range plan.roots {
 		r.outcome = DatabaseRootOutcome{Root: r.name, OperationID: rootOperationID(execution, r.name, len(plan.roots))}
@@ -326,7 +334,6 @@ func (s *workspaceSession) preflightRoots(ctx context.Context, execution string,
 			return err
 		}
 		if !empty {
-			bases[summary.RootID], digests[summary.RootID] = summary.BaseGeneration, summary.Digest
 			changed = append(changed, r)
 		}
 	}
@@ -334,7 +341,6 @@ func (s *workspaceSession) preflightRoots(ctx context.Context, execution string,
 	plan.roots = changed
 	for i := range plan.roots {
 		r := &plan.roots[i]
-		r.request.InvocationBases, r.request.InvocationRootDigests = bases, digests
 		prepared, err := shell.PreflightStaged(ctx, r.request)
 		if err != nil {
 			var summary shell.StagedChangeSummary
@@ -393,7 +399,7 @@ func (s *workspaceSession) closeStages() {
 }
 
 func (o *DatabaseRootOutcome) describe(summary shell.StagedChangeSummary) {
-	o.PriorGeneration, o.Objects, o.Destructive, o.Digest = summary.BaseGeneration, summary.AllObjects(), summary.Destructive, summary.Digest
+	o.PriorGeneration, o.Objects, o.Digest = summary.BaseGeneration, summary.AllObjects(), summary.Digest
 }
 
 func (r *stagedRoot) fail(summary shell.StagedChangeSummary, err error) {

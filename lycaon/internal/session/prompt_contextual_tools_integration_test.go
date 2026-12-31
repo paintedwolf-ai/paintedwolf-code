@@ -183,10 +183,8 @@ func TestWorkerChildPromptUsesToolPolicy(t *testing.T) {
 	testutil.FailErr(t, "fix.Mgr.SpawnChild failed", err)
 	profile, err := fix.Mgr.Profiles.PromptToolProfile(ctx, child)
 	testutil.FailErr(t, "fix.Mgr.Profiles.PromptToolProfile failed", err)
-	listed, listErr := fix.Mgr.Coordinator.Guards.Policy().ListForPrompt(ctx, child, profile)
-	if listErr != nil {
-		t.Fatalf("ListForPrompt: %v", listErr)
-	}
+	listed, err := fix.Mgr.Coordinator.Guards.Policy().ListForPrompt(ctx, child, profile)
+	testutil.FailErr(t, "list tools", err)
 	for _, meta := range listed {
 		if meta.Name == "task" {
 			t.Fatal("worker child must not list task")
@@ -261,10 +259,8 @@ func TestMockLLMRecoversPersistedToolSchemas(t *testing.T) {
 func TestListedToolsPassRulesEvalWithEmptyArgs(t *testing.T) {
 	fix := setupContextualToolsFixture(t, api.SessionPostureBuild)
 	ctx := context.Background()
-	listed, listErr := fix.Mgr.Coordinator.Guards.Policy().ListForPrompt(ctx, fix.Sess, fix.ProfileID)
-	if listErr != nil {
-		t.Fatalf("ListForPrompt: %v", listErr)
-	}
+	listed, err := fix.Mgr.Coordinator.Guards.Policy().ListForPrompt(ctx, fix.Sess, fix.ProfileID)
+	testutil.FailErr(t, "list tools", err)
 	for _, meta := range listed {
 		if err := fix.Mgr.Coordinator.Guards.Policy().EvaluateInvoke(ctx, fix.Sess, meta.Name, nil); err != nil {
 			t.Fatalf("listed tool %q failed rules eval: %v", meta.Name, err)
@@ -276,16 +272,11 @@ func TestSpecPromptToolCountLessThanBuild(t *testing.T) {
 	specFix := setupContextualToolsFixture(t, api.SessionPostureSpec)
 	buildFix := setupContextualToolsFixture(t, api.SessionPostureBuild)
 	ctx := context.Background()
-	specListed, listErr := specFix.Mgr.Coordinator.Guards.Policy().ListForPrompt(ctx, specFix.Sess, specFix.ProfileID)
-	if listErr != nil {
-		t.Fatalf("ListForPrompt: %v", listErr)
-	}
-	specCount := len(specListed)
-	buildListed, listErr := buildFix.Mgr.Coordinator.Guards.Policy().ListForPrompt(ctx, buildFix.Sess, buildFix.ProfileID)
-	if listErr != nil {
-		t.Fatalf("ListForPrompt: %v", listErr)
-	}
-	buildCount := len(buildListed)
+	specTools, err := specFix.Mgr.Coordinator.Guards.Policy().ListForPrompt(ctx, specFix.Sess, specFix.ProfileID)
+	testutil.FailErr(t, "list spec tools", err)
+	buildTools, err := buildFix.Mgr.Coordinator.Guards.Policy().ListForPrompt(ctx, buildFix.Sess, buildFix.ProfileID)
+	testutil.FailErr(t, "list build tools", err)
+	specCount, buildCount := len(specTools), len(buildTools)
 	if specCount >= buildCount {
 		t.Fatalf("spec tool count = %d want < build %d", specCount, buildCount)
 	}
@@ -294,10 +285,8 @@ func TestSpecPromptToolCountLessThanBuild(t *testing.T) {
 func TestToolpolicyEngineListInvokeParityEmptyArgs(t *testing.T) {
 	fix := setupContextualToolsFixture(t, api.SessionPostureBuild)
 	ctx := context.Background()
-	listed, listErr := fix.Mgr.Coordinator.Guards.Policy().ListForPrompt(ctx, fix.Sess, fix.ProfileID)
-	if listErr != nil {
-		t.Fatalf("ListForPrompt: %v", listErr)
-	}
+	listed, err := fix.Mgr.Coordinator.Guards.Policy().ListForPrompt(ctx, fix.Sess, fix.ProfileID)
+	testutil.FailErr(t, "list tools", err)
 	for _, meta := range listed {
 		if err := fix.Mgr.Coordinator.Guards.Policy().EvaluateInvoke(ctx, fix.Sess, meta.Name, nil); err != nil {
 			t.Fatalf("listed tool %q failed empty-args invoke: %v", meta.Name, err)

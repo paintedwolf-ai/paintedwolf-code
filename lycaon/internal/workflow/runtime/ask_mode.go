@@ -11,12 +11,18 @@ import (
 
 func (m *SessionPolicy) activeRunForPolicy(ctx context.Context, id string) (*api.WorkflowRun, error) {
 	run, err := m.Runs.ActiveBySession(ctx, id)
-	if err != nil || !runstate.IsAmbientRun(run) {
-		return run, err
+	if err != nil {
+		return nil, runstate.Unread("active workflow run", err)
+	}
+	if !runstate.IsAmbientRun(run) {
+		return run, nil
 	}
 	mode, err := m.sessionMode(ctx, id)
-	if err != nil || mode == api.SessionModeAsk {
-		return nil, err
+	if err != nil {
+		return nil, runstate.Unread("chat mode", err)
+	}
+	if mode == api.SessionModeAsk {
+		return nil, nil
 	}
 	return run, nil
 }

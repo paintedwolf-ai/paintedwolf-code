@@ -13,7 +13,7 @@ import (
 // evaluateOrderedRules returns the first rule that denies the call. A rule that
 // could not be evaluated might have denied it, so without another denial its
 // error refuses the call.
-func evaluateOrderedRules(registry *conditions.ConditionRegistry, rules []RuleEntry, eval EvalContext) (*RuleOutcome, error) {
+func evaluateOrderedRules(ctx context.Context, registry *conditions.ConditionRegistry, rules []RuleEntry, eval EvalContext) (*RuleOutcome, error) {
 	var unread error
 	for _, rule := range rules {
 		ok, err := MatchWhen(registry, rule.When, eval)
@@ -26,7 +26,7 @@ func evaluateOrderedRules(registry *conditions.ConditionRegistry, rules []RuleEn
 		if !ok {
 			continue
 		}
-		return rule.Deny(eval)
+		return rule.Deny(ctx, eval)
 	}
 	if unread != nil {
 		return nil, unread
@@ -46,12 +46,8 @@ func denyCode(rule RuleEntry) string {
 }
 
 // Deny returns the denial the rule declares, its text filled for the call.
-func (rule RuleEntry) Deny(eval EvalContext) (*RuleOutcome, error) {
+func (rule RuleEntry) Deny(ctx context.Context, eval EvalContext) (*RuleOutcome, error) {
 	deny := rule.Then.Deny
-	ctx := eval.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	message, err := conditions.RenderPlanCopy(ctx, deny.Message, eval.BlueprintPath)
 	if err != nil {
 		return nil, fmt.Errorf("rule %s: %w", rule.ID, err)

@@ -68,7 +68,7 @@ func applyPreparedAgentMutation(ctx context.Context, tc tools.ToolContext, mutat
 		mutation.begin()
 		err = applyWorkerEffect(ctx, tc, mutation, apply)
 	}
-	return finishAgentMutation(ctx, tc, mutation, journal, nil, err)
+	return fseffect.WithOutcome(fseffect.OutcomeOf(err), finishAgentMutation(ctx, tc, mutation, journal, nil, err))
 }
 
 func finishAgentMutation(ctx context.Context, tctx tools.ToolContext, mutation agentMutation, journal sourceeffect.Pending, publication *fseffect.PublicationState, effectErr error) error {

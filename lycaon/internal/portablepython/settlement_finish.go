@@ -14,10 +14,16 @@ var _ workspace.Decisions = (*SettlementStore)(nil)
 
 // Waiting implements workspace.Decisions.
 func (s *SettlementStore) Waiting(ctx context.Context, image string) (bool, error) {
-	records, err := s.decided(ctx)
+	records, damaged, err := s.decided(ctx)
+	if err != nil {
+		return false, err
+	}
+	if len(damaged) > 0 {
+		return true, nil
+	}
 	return slices.ContainsFunc(records, func(record SettlementRecord) bool {
 		return record.waits(func(root RecordedRoot) bool { return root.Image.Image == image })
-	}), err
+	}), nil
 }
 
 func (r SettlementRecord) waits(selected func(RecordedRoot) bool) bool {
@@ -26,10 +32,19 @@ func (r SettlementRecord) waits(selected func(RecordedRoot) bool) bool {
 
 // Finish implements workspace.Decisions. A program that is still making its
 // changes is waited for.
-func (s *SettlementStore) Finish(ctx context.Context, key string, databases workspace.Placer) error {
-	records, err := s.decided(ctx)
+func (s *SettlementStore) Finish(ctx context.Context, sessionID, key string, databases workspace.Placer) error {
+	records, damaged, err := s.decided(ctx)
 	if err != nil {
 		return err
+	}
+	var damagedErr error
+	for _, bad := range damaged {
+		if sessionID == "" || bad.sessionID == sessionID {
+			damagedErr = errors.Join(damagedErr, bad.err)
+		}
+	}
+	if damagedErr != nil {
+		return damagedErr
 	}
 	selected := func(root RecordedRoot) bool { return root.Image.RootID == key }
 	for _, found := range records {
@@ -93,11 +108,18 @@ func (s *SettlementStore) Resume(ctx context.Context, sessionID string) error {
 	if places == nil {
 		return nil
 	}
-	records, err := s.decided(ctx)
+	records, damaged, err := s.decided(ctx)
 	if err != nil {
 		return err
 	}
 	var failed error
+	if sessionID != "" {
+		for _, bad := range damaged {
+			if bad.sessionID == sessionID {
+				failed = errors.Join(failed, bad.err)
+			}
+		}
+	}
 	for _, found := range records {
 		if sessionID != "" && found.Scope.SessionID != sessionID {
 			continue

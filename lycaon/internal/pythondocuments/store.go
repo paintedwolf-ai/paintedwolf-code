@@ -191,6 +191,7 @@ type RootSpec struct {
 // including unsaved editor bytes when present.
 type DocumentSnapshot struct {
 	Target     pythonruntime.CanonicalTarget
+	HostPath   string // where the content is on the host, when it is a file there
 	Revision   DocumentRevision
 	Size       int64
 	Text       *Text // only of a file, from ReadDocument; its reader closes it
@@ -212,9 +213,13 @@ type PublishWriteRequest struct {
 	OperationID   string
 	Target        pythonruntime.CanonicalTarget
 	BaseRevision  DocumentRevision
-	Bytes         []byte
-	Mode          fs.FileMode
-	Create        bool
+	Bytes               []byte
+	Mode                fs.FileMode
+	Create              bool
+	OriginExternal      bool
+	OriginURLs          []string
+	HasOriginURLs       bool
+	PreservedOriginPath string
 }
 
 // PublishDeleteRequest removes an existing file or directory through the host
@@ -238,9 +243,13 @@ type PublishMoveRequest struct {
 	SourceBaseRevision DocumentRevision
 	Target             pythonruntime.CanonicalTarget
 	TargetBaseRevision DocumentRevision
-	HasModifiedBytes   bool
-	Bytes              []byte
-	Mode               fs.FileMode
+	HasModifiedBytes    bool
+	Bytes               []byte
+	Mode                fs.FileMode
+	OriginExternal      bool
+	OriginURLs          []string
+	HasOriginURLs       bool
+	PreservedOriginPath string
 }
 
 // PublishMkdirRequest creates a directory through the host write door.

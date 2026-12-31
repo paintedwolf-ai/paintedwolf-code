@@ -65,7 +65,6 @@ type DatabaseRootOutcome struct {
 	Generation      int64           `json:"generation,omitempty"`
 	PriorGeneration int64           `json:"prior_generation,omitempty"`
 	Objects         []string        `json:"objects,omitempty"`
-	Destructive     bool            `json:"destructive,omitempty"`
 	Digest          string          `json:"digest,omitempty"`
 	Code            policycode.Code `json:"code,omitzero"`
 	Reason          string          `json:"reason,omitempty"`

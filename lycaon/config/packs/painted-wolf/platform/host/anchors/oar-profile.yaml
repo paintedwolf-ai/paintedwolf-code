@@ -775,6 +775,21 @@ host_facts:
  - name: paintedwolf.database_limited_prefix
    type: bool
    diagnostic: true
+ - name: paintedwolf.database_calls_needed
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_calls_limit
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_files_read
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_files_total
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_narrower_path
+   type: string
+   diagnostic: true
  - name: paintedwolf.version_not_retained
    type: bool
    diagnostic: true
@@ -2507,6 +2522,10 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.failure_source_unchanged
    type: bool
+   diagnostic: true
+ - name: paintedwolf.output_released
+   type: bool
+   observation: True when the unreadable output was removed to make room for newer output.
    diagnostic: true
  - name: paintedwolf.source_revision
    type: string

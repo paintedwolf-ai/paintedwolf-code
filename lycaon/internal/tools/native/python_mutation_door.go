@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -148,8 +149,16 @@ func (d *PythonMutationDoor) ApplyFile(ctx context.Context, req pythondocuments.
 		// aside an oversized existing file and rewrite stage.mutation.Op.
 		created := stage.mutation.Op == api.SourceChangeOpCreate
 		beforeRaw := stage.mutation.Before
+		change := req.FileChange(target.Abs)
+		recordOrigin, err := evidence.BeginFileChanges(ctx, change)
+		if err != nil {
+			return pythondocuments.PublishResult{}, err
+		}
 		markEffectStarted()
 		res, err := stage.Commit(ctx, d.decided(req.Unrecoverable))
+		if res.Publication.Committed() {
+			recordOrigin(change)
+		}
 		if err != nil {
 			return pythondocuments.PublishResult{Conflict: conflict}, err
 		}
@@ -173,6 +182,10 @@ func (d *PythonMutationDoor) RemovePath(ctx context.Context, req pythondocuments
 		if c := checkLocationRevision(ctx, root.Dir, req.Target, req.BaseRevision); c != nil {
 			return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
 		}
+		recordOrigin, err := evidence.BeginFileChanges(ctx)
+		if err != nil {
+			return pythondocuments.PublishResult{}, err
+		}
 		target := d.mutationTargetFor(root, req.Target.RelPath)
 		target.Begin = markEffectStarted
 		kind := fseffect.RemoveFile
@@ -181,9 +194,13 @@ func (d *PythonMutationDoor) RemovePath(ctx context.Context, req pythondocuments
 		} else if info, statErr := os.Lstat(target.Abs); statErr == nil && info.Mode()&os.ModeSymlink != 0 {
 			kind = fseffect.RemoveLink
 		}
-		if err := removeAgentPath(ctx, d.decided(req.Unrecoverable), target, kind, req.BaseRevision.DiskSHA256, nil, func(before agentFileEvidence) {
+		err = removeAgentPath(ctx, d.decided(req.Unrecoverable), target, kind, req.BaseRevision.DiskSHA256, nil, func(before agentFileEvidence) {
 			d.recordDeleteEdit(req.Target, target, before)
-		}); err != nil {
+		})
+		if fseffect.OutcomeOf(err) == fseffect.Made {
+			recordOrigin(evidence.FileChange{Kind: evidence.FileRemoved, Path: target.Abs, Folder: req.IsDir})
+		}
+		if err != nil {
 			return pythondocuments.PublishResult{}, err
 		}
 		return removedEntry(req.Target), nil
@@ -251,13 +268,17 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 		writeOpID := pythondocuments.StepOperationID(req.OperationID, "move_write")
 		deleteOpID := pythondocuments.StepOperationID(req.OperationID, "move_delete")
 		writeReq := pythondocuments.PublishWriteRequest{
-			OperationID:   writeOpID,
-			Unrecoverable: req.Unrecoverable,
-			Target:        req.Target,
-			BaseRevision:  req.TargetBaseRevision,
-			Bytes:         req.Bytes,
-			Mode:          req.Mode,
-			Create:        req.TargetBaseRevision.Absent,
+			OperationID:         writeOpID,
+			Unrecoverable:       req.Unrecoverable,
+			Target:              req.Target,
+			BaseRevision:        req.TargetBaseRevision,
+			Bytes:               req.Bytes,
+			Mode:                req.Mode,
+			Create:              req.TargetBaseRevision.Absent,
+			OriginExternal:      req.OriginExternal,
+			OriginURLs:          req.OriginURLs,
+			HasOriginURLs:       req.HasOriginURLs,
+			PreservedOriginPath: req.PreservedOriginPath,
 		}
 		writeDone, err := d.opMade(ctx, writeReq.Operation(), func() bool {
 			_, landed := d.writeLanded(ctx, writeReq)
@@ -325,7 +346,7 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 		from := d.mutationTargetFor(root, req.Source.RelPath)
 		to := d.mutationTargetFor(root, req.Target.RelPath)
 		to.Begin = markEffectStarted
-		if err := renameAgentEntry(ctx, d.decided(req.Unrecoverable), from, to, deleteTreeSummary{}, nil); err != nil {
+		if err := moveAgentEntry(ctx, d.decided(req.Unrecoverable), from, to, req.Mode.IsDir(), deleteTreeSummary{}, nil); err != nil {
 			return pythondocuments.PublishResult{}, err
 		}
 		// The rename has landed on disk. Compute the post-rename digest by

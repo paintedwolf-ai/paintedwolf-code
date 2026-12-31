@@ -5,6 +5,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 )
@@ -25,8 +26,11 @@ type survivingMutation struct {
 	accessTime       *time.Time
 	modifyTime       *time.Time
 	parentOpID       string
-	writeOriginFrame *pythonruntime.DeclaredFrame
-	flushCloseFrame  *pythonruntime.DeclaredFrame
+	writeOriginFrame    *pythonruntime.DeclaredFrame
+	flushCloseFrame     *pythonruntime.DeclaredFrame
+	origin              evidence.ExternalContent
+	originTracked       bool
+	preservedOriginPath string
 }
 
 // Discard drops every staged change and names the entries they concerned.
@@ -121,6 +125,12 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 		created := n.createdInOverlay
 		wFrame := n.writeOriginFrame
 		fcFrame := n.flushCloseFrame
+		originContent := n.origin.Clone()
+		originTracked := n.originTracked
+		var preservedOriginPath string
+		if n.keptHostContent && n.hostPath != "" {
+			preservedOriginPath = n.hostPath
+		}
 		n.mu.Unlock()
 
 		switch kind {
@@ -178,9 +188,12 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 					data:             data,
 					hasModifiedBytes: modified,
 					mode:             mode,
-					parentOpID:       parentOpID,
-					writeOriginFrame: wFrame,
-					flushCloseFrame:  fcFrame,
+					parentOpID:          parentOpID,
+					writeOriginFrame:    wFrame,
+					flushCloseFrame:     fcFrame,
+					origin:              originContent,
+					originTracked:       originTracked,
+					preservedOriginPath: preservedOriginPath,
 				})
 			} else if modified || created {
 				op := pythonruntime.WorkspaceWrite
@@ -188,16 +201,19 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 					op = pythonruntime.WorkspaceCreate
 				}
 				out = append(out, survivingMutation{
-					key:              k,
-					seq:              seq,
-					op:               op,
-					target:           target,
-					data:             data,
-					hasModifiedBytes: true,
-					mode:             mode,
-					parentOpID:       parentOpID,
-					writeOriginFrame: wFrame,
-					flushCloseFrame:  fcFrame,
+					key:                 k,
+					seq:                 seq,
+					op:                  op,
+					target:              target,
+					data:                data,
+					hasModifiedBytes:    true,
+					mode:                mode,
+					parentOpID:          parentOpID,
+					writeOriginFrame:    wFrame,
+					flushCloseFrame:     fcFrame,
+					origin:              originContent,
+					originTracked:       originTracked,
+					preservedOriginPath: preservedOriginPath,
 				})
 			}
 		}

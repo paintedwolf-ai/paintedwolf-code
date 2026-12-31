@@ -128,7 +128,7 @@ func (m *Service) RequestDecided(ctx context.Context, openingMessageID string) b
 }
 
 // beginUndecidedTurn preserves applicable guidance when no task can be resolved.
-func (m *Service) beginUndecidedTurn(ctx context.Context, sess *api.Session, openingMessageID string, surf turnload.Surface) {
+func (m *Service) beginUndecidedTurn(ctx context.Context, sess *api.Session, surf turnload.Surface, openingMessageID string) {
 	decidedBefore := m.DecidedBefore(ctx, sess.ID)
 	m.Ledger.BeginUndecidedTurn(sess.ID, turnload.TurnOpening{
 		OpeningMessageID: openingMessageID,

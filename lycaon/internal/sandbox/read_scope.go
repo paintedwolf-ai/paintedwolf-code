@@ -63,7 +63,7 @@ func (b *Boundary) CompileReadScope(ctx context.Context, projectDir, profileID s
 	}
 	scope, ok := b.resolveReadScope(ctx, profileID)
 	if !ok {
-		return CompiledReadScope{}, fmt.Errorf("unknown tool profile %q", profileID)
+		return CompiledReadScope{}, &UnknownProfileError{Profile: profileID}
 	}
 	filter := func(relSlash string, isDir bool) bool {
 		if strings.ContainsRune(relSlash, 0) {

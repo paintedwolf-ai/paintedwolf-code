@@ -18,7 +18,7 @@ import (
 )
 
 // StagedChangeSummary is the computed change set of one staged root against
-// its committed base, used for preflight, approval review, and receipts.
+// its committed base, used for preflight and receipts.
 type StagedChangeSummary struct {
 	RootID         string
 	BaseGeneration int64
@@ -27,9 +27,7 @@ type StagedChangeSummary struct {
 	Dropped        []string
 	PriorRows      map[string]int64
 	ResultingRows  map[string]int64
-	Destructive    bool
 	Sequences      map[string]int64
-	Recreated      map[string]bool
 	Digest         string
 	sources        proof
 }
@@ -48,21 +46,16 @@ func (s StagedChangeSummary) AllObjects() []string {
 // PublishStagedRequest configures publication of one staged root through the
 // existing import path.
 type PublishStagedRequest struct {
-	Invocation            Invocation
-	Stage                 Staging
-	InvocationBases       map[string]int64
-	InvocationRootDigests map[string]string
+	Invocation Invocation
+	Stage      Staging
 }
 
-// PreparedStagedPublish is the verified, approved plan produced by
-// PreflightStaged before any destination database is mutated.
+// PreparedStagedPublish is the verified plan produced by PreflightStaged
+// before any destination database is mutated.
 type PreparedStagedPublish struct {
 	Summary StagedChangeSummary
 	Empty   bool
 }
-
-// Release discharges any retained reservations held by p.
-func (p *PreparedStagedPublish) Release() {}
 
 // InspectStagedSummary computes the verified root identity, base generation,
 // and normalized root digest for one staged root without mutating or approving
@@ -110,8 +103,8 @@ func InspectStagedSummary(ctx context.Context, req PublishStagedRequest) (Staged
 	return summary, empty, err
 }
 
-// PreflightStaged computes, preflights, and obtains required write approvals
-// for one staged root without mutating the destination database.
+// PreflightStaged computes and verifies the staged change set for one staged
+// root without mutating the destination database.
 func PreflightStaged(ctx context.Context, req PublishStagedRequest) (*PreparedStagedPublish, error) {
 	if req.Stage == nil {
 		return nil, fail(Admission, "missing staged namespace")
@@ -161,11 +154,7 @@ func PreflightStaged(ctx context.Context, req PublishStagedRequest) (*PreparedSt
 		return s.store.authorize(ctx, summary.sources)
 	})
 	if err != nil {
-		prepared.Release()
 		return &prepared, err
-	}
-	if prepared.Empty {
-		prepared.Release()
 	}
 	return &prepared, nil
 }
@@ -177,7 +166,6 @@ func CommitStaged(ctx context.Context, req PublishStagedRequest, prepared *Prepa
 	if prepared == nil {
 		return Result{Status: 1}, StagedChangeSummary{}, fail(Admission, "missing prepared staged publish")
 	}
-	defer prepared.Release()
 	if prepared.Empty {
 		return Result{}, prepared.Summary, nil
 	}
@@ -293,14 +281,13 @@ func (p *stagedPublisher) verifyBase(ctx context.Context, objects []string) erro
 	return nil
 }
 
-func buildChangeSummary(ctx context.Context, rootID string, baseGen int64, in *stagedInspect) (StagedChangeSummary, error) {
+func buildChangeSummary(_ context.Context, rootID string, baseGen int64, in *stagedInspect) (StagedChangeSummary, error) {
 	summary := StagedChangeSummary{
 		RootID:         rootID,
 		BaseGeneration: baseGen,
 		PriorRows:      map[string]int64{},
 		ResultingRows:  map[string]int64{},
 		Sequences:      maps.Clone(in.stagedSeq),
-		Recreated:      map[string]bool{},
 	}
 	deps, err := in.evidence(rootID)
 	if err != nil {
@@ -328,31 +315,15 @@ func buildChangeSummary(ctx context.Context, rootID string, baseGen int64, in *s
 			if do.Type == "table" {
 				dt := in.destTables[schema.Fold(do.Name)]
 				summary.PriorRows[do.Name] = dt.RowCount
-				kept, err := in.keptUnderNewName(ctx, dt)
-				if err != nil {
-					return summary, err
-				}
-				summary.Destructive = summary.Destructive || !kept
 			}
 		case inDest && inStaged:
 			fold := schema.Fold(so.Name)
 			if so.Type == "table" {
 				dt, st := in.destTables[fold], in.stagedTables[fold]
-				recreated := in.droppedTables[fold]
-				if recreated {
-					summary.Recreated[fold] = true
-				}
 				if in.changedTables[fold] {
 					summary.Changed = append(summary.Changed, so.Name)
 					summary.PriorRows[so.Name] = dt.RowCount
 					summary.ResultingRows[so.Name] = st.RowCount
-					preserved, err := baseRowsPreserved(ctx, in, dt, st)
-					if err != nil {
-						return summary, err
-					}
-					if !preserved || recreated && dt.RowCount > 0 {
-						summary.Destructive = true
-					}
 				}
 			} else if do.SQL != so.SQL {
 				summary.Changed = append(summary.Changed, so.Name)
@@ -364,84 +335,6 @@ func buildChangeSummary(ctx context.Context, rootID string, baseGen int64, in *s
 	slices.Sort(summary.Dropped)
 
 	return summary, nil
-}
-
-// baseRowsPreserved reports whether every saved row survives with its row
-// identity and its saved values in the same leading columns. Added columns
-// and renames keep rows; only a removed or replaced value needs approval, the
-// same boundary the shell draws for one statement.
-func baseRowsPreserved(ctx context.Context, in *stagedInspect, dt, st tableInfo) (bool, error) {
-	if dt.RowCount == 0 {
-		return true, nil
-	}
-	if st.RowCount < dt.RowCount {
-		return false, nil
-	}
-	saved, savedID, err := orderedStoredColumns(ctx, in.dest, dt)
-	if err != nil {
-		return false, err
-	}
-	staged, stagedID, err := orderedStoredColumns(ctx, in.staged, st)
-	if err != nil {
-		return false, err
-	}
-	if len(staged) < len(saved) || (savedID == "") != (stagedID == "") {
-		return false, nil
-	}
-	staged = staged[:len(saved)]
-	if savedID != "" {
-		saved, staged = append(saved, savedID), append(staged, stagedID)
-	}
-	baseRows, err := rowDigests(ctx, in.dest, dt.Name, saved, "")
-	if err != nil {
-		return false, err
-	}
-	stagedRows, err := rowDigests(ctx, in.staged, st.Name, staged, "")
-	if err != nil {
-		return false, err
-	}
-	counts := make(map[string]int, len(stagedRows))
-	for _, r := range stagedRows {
-		counts[r]++
-	}
-	for _, r := range baseRows {
-		if counts[r] == 0 {
-			return false, nil
-		}
-		counts[r]--
-	}
-	return true, nil
-}
-
-// orderedStoredColumns separates the addressable rowid storedColumns appends
-// from the declared columns, so positions compare across an added column.
-func orderedStoredColumns(ctx context.Context, c *sql.Conn, ti tableInfo) ([]string, string, error) {
-	cols, err := storedColumns(ctx, c, ti.Name)
-	if err != nil {
-		return nil, "", err
-	}
-	if alias, _ := observableRowIDAlias(ti); alias != "" {
-		return cols.names, alias, nil
-	}
-	return cols.names, "", nil
-}
-
-// keptUnderNewName recognizes a renamed table by its rows. An empty table
-// has nothing to keep.
-func (in *stagedInspect) keptUnderNewName(ctx context.Context, dt tableInfo) (bool, error) {
-	if dt.RowCount == 0 {
-		return true, nil
-	}
-	for _, name := range slices.Sorted(maps.Keys(in.stagedTables)) {
-		if _, existed := in.destTables[name]; existed {
-			continue
-		}
-		kept, err := baseRowsPreserved(ctx, in, dt, in.stagedTables[name])
-		if err != nil || kept {
-			return kept, err
-		}
-	}
-	return false, nil
 }
 
 func (p *stagedPublisher) importStaged(ctx context.Context) error {

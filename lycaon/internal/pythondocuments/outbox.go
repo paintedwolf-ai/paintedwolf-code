@@ -224,8 +224,8 @@ func setTimesInputDigest(req PublishSetTimesRequest) string {
 }
 
 // OperationOutcomeUnresolvedError reports a step that began and whose result is
-// not known. The step stays pending: equal file content does not show who
-// wrote it.
+// not known. The step stays pending: in the editor case, equal file content
+// does not prove who wrote it (disk writes verify landing separately).
 type OperationOutcomeUnresolvedError struct {
 	OperationID string
 }
@@ -264,7 +264,11 @@ type StagedFileMutation struct {
 	FlushCloseFrame    *pythonruntime.DeclaredFrame   `json:"flush_close_frame,omitempty"`
 	// Unrecoverable says that a person accepted the loss of what the change
 	// replaces or removes.
-	Unrecoverable bool `json:"unrecoverable,omitempty"`
+	Unrecoverable       bool     `json:"unrecoverable,omitempty"`
+	OriginExternal      bool     `json:"origin_external,omitempty"`
+	OriginURLs          []string `json:"origin_urls,omitempty"`
+	HasOriginURLs       bool     `json:"has_origin_urls,omitempty"`
+	PreservedOriginPath string   `json:"preserved_origin_path,omitempty"`
 }
 
 // SnapshotMutations returns the program's net file changes, each with the
@@ -291,9 +295,13 @@ func (a *OverlayAdapter) SnapshotMutations() []StagedFileMutation {
 			IsDir:             m.isDir,
 			AccessTime:        m.accessTime,
 			ModifyTime:        m.modifyTime,
-			ParentOperationID: m.parentOpID,
-			WriteOriginFrame:  m.writeOriginFrame,
-			FlushCloseFrame:   m.flushCloseFrame,
+			ParentOperationID:   m.parentOpID,
+			WriteOriginFrame:    m.writeOriginFrame,
+			FlushCloseFrame:     m.flushCloseFrame,
+			OriginExternal:      m.origin.Held,
+			OriginURLs:          m.origin.URLs,
+			HasOriginURLs:       m.originTracked,
+			PreservedOriginPath: m.preservedOriginPath,
 		}
 		if m.source != nil {
 			src := *m.source
@@ -477,13 +485,17 @@ func publishMutation(ctx context.Context, store DocumentStore, m StagedFileMutat
 	switch m.Operation {
 	case pythonruntime.WorkspaceCreate, pythonruntime.WorkspaceWrite:
 		return store.PublishWrite(ctx, PublishWriteRequest{
-			Unrecoverable: m.Unrecoverable,
-			OperationID:   m.OperationID,
-			Target:        m.Target,
-			BaseRevision:  m.BaseRevision,
-			Bytes:         m.Data,
-			Mode:          m.Mode,
-			Create:        m.Operation == pythonruntime.WorkspaceCreate,
+			Unrecoverable:       m.Unrecoverable,
+			OperationID:         m.OperationID,
+			Target:              m.Target,
+			BaseRevision:        m.BaseRevision,
+			Bytes:               m.Data,
+			Mode:                m.Mode,
+			Create:              m.Operation == pythonruntime.WorkspaceCreate,
+			OriginExternal:      m.OriginExternal,
+			OriginURLs:          m.OriginURLs,
+			HasOriginURLs:       m.HasOriginURLs,
+			PreservedOriginPath: m.PreservedOriginPath,
 		})
 	case pythonruntime.WorkspaceDelete:
 		return store.PublishDelete(ctx, PublishDeleteRequest{
@@ -498,15 +510,19 @@ func publishMutation(ctx context.Context, store DocumentStore, m StagedFileMutat
 			return PublishResult{}, errors.New("missing move source in outbox mutation")
 		}
 		return store.PublishMove(ctx, PublishMoveRequest{
-			Unrecoverable:      m.Unrecoverable,
-			OperationID:        m.OperationID,
-			Source:             *m.Source,
-			SourceBaseRevision: *m.SourceBaseRevision,
-			Target:             m.Target,
-			TargetBaseRevision: m.BaseRevision,
-			HasModifiedBytes:   m.HasModifiedBytes,
-			Bytes:              m.Data,
-			Mode:               m.Mode,
+			Unrecoverable:       m.Unrecoverable,
+			OperationID:         m.OperationID,
+			Source:              *m.Source,
+			SourceBaseRevision:  *m.SourceBaseRevision,
+			Target:              m.Target,
+			TargetBaseRevision:  m.BaseRevision,
+			HasModifiedBytes:    m.HasModifiedBytes,
+			Bytes:               m.Data,
+			Mode:                m.Mode,
+			OriginExternal:      m.OriginExternal,
+			OriginURLs:          m.OriginURLs,
+			HasOriginURLs:       m.HasOriginURLs,
+			PreservedOriginPath: m.PreservedOriginPath,
 		})
 	case pythonruntime.WorkspaceMkdir:
 		return store.PublishMkdir(ctx, PublishMkdirRequest{
