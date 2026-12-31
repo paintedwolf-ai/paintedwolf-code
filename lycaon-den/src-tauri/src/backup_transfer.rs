@@ -230,10 +230,18 @@ async fn transfer(
         info.port,
         if restore { "/restore" } else { "" }
     );
+    let report = {
+        let window = window.clone();
+        let op = op.clone();
+        move |phase: &'static str, bytes: u64, total: Option<u64>| {
+            progress(&window, &op, phase, bytes, total);
+        }
+    };
     if restore {
-        upload(window, op, &client, &url, &info.api_token, target.path()).await
+        upload(op, &client, &url, &info.api_token, target.path(), report).await
     } else {
-        download(window, op, &client, &url, &info.api_token, &target).await
+        let config = crate::config_dir::host_config_dir()?;
+        download(op, &client, &url, &info.api_token, &target, &config, report).await
     }
 }
 
@@ -268,12 +276,12 @@ async fn response_json(mut response: reqwest::Response) -> Result<serde_json::Va
 }
 
 async fn upload(
-    window: &tauri::WebviewWindow,
     op: &Arc<Operation>,
     client: &reqwest::Client,
     url: &str,
     token: &str,
     path: &Path,
+    report: impl Fn(&'static str, u64, Option<u64>) + Clone + Send + Sync + 'static,
 ) -> Result<serde_json::Value, String> {
     let file = tokio::fs::File::open(path)
         .await
@@ -283,13 +291,12 @@ async fn upload(
     if !metadata.is_file() || total == 0 || total > archive_limit() {
         return Err(archive_limit_error());
     }
-    progress(window, op, "uploading", 0, Some(total));
-    let window_copy = window.clone();
+    report("uploading", 0, Some(total));
     let op_copy = op.clone();
     let stream = futures_util::stream::try_unfold(
         (file, 0u64, Instant::now()),
         move |(mut file, sent, mut last)| {
-            let window = window_copy.clone();
+            let report = report.clone();
             let op = op_copy.clone();
             async move {
                 if sent == total {
@@ -312,9 +319,9 @@ async fn upload(
                             "Backup upload cancelled",
                         ));
                     }
-                    progress(&window, &op, "validating", sent, Some(total));
+                    report("validating", sent, Some(total));
                 } else if last.elapsed() >= Duration::from_millis(150) {
-                    progress(&window, &op, "uploading", sent, Some(total));
+                    report("uploading", sent, Some(total));
                     last = Instant::now();
                 }
                 Ok(Some((buffer, (file, sent, last))))
@@ -334,28 +341,28 @@ async fn upload(
 }
 
 async fn download(
-    window: &tauri::WebviewWindow,
     op: &Operation,
     client: &reqwest::Client,
     url: &str,
     token: &str,
     target: &SaveTarget,
+    config: &Path,
+    report: impl Fn(&'static str, u64, Option<u64>),
 ) -> Result<serde_json::Value, String> {
-    progress(window, op, "preparing", 0, None);
-    let config = crate::config_dir::host_config_dir()?;
+    report("preparing", 0, None);
     download_archive_with_policy(
         client,
         url,
         token,
         target,
-        &config,
+        config,
         tokio::time::Instant::now() + BACKUP_DOWNLOAD_TIMEOUT,
         crate::http_transport::retry::RetryPolicy::default(),
         |phase, bytes, total| {
             if phase == "saving" && !op.close_cancel_window() {
                 return false;
             }
-            progress(window, op, phase, bytes, total);
+            report(phase, bytes, total);
             true
         },
     )

@@ -496,6 +496,72 @@ async fn accepted_cancel_is_not_ignored_when_cancel_window_closes_before_poll() 
 }
 
 #[tokio::test]
+async fn cancel_accepted_before_saving_keeps_the_previous_backup() {
+    let dir = crate::test_support::TempDir::new("backup-cancel-saving");
+    let target = dir.join("backup.zip");
+    std::fs::write(&target, b"previous").expect("seed previous");
+    let op = Operation::new("op-saving".into(), "main".into());
+    assert!(cancel_operation(&op));
+    // Without run_cancellable the finished download itself has to refuse.
+    let error = download(
+        &op,
+        &transfer_client().expect("cancel client"),
+        &server(17, vec![1; 17], None),
+        "secret-token",
+        &chosen(&target),
+        &dir,
+        |phase, _, _| assert_ne!(phase, "saving", "a cancelled backup reported saving"),
+    )
+    .await
+    .expect_err("cancelled before saving");
+    assert_eq!(error, "Backup download cancelled");
+    assert_eq!(std::fs::read(&target).expect("prior intact"), b"previous");
+    assert_eq!(std::fs::read_dir(&dir).expect("directory").count(), 2);
+}
+
+#[tokio::test]
+async fn cancel_accepted_before_the_last_chunk_never_completes_the_upload() {
+    let dir = crate::test_support::TempDir::new("backup-cancel-upload");
+    let archive = dir.join("backup.zip");
+    let total = BUFFER_BYTES + 17;
+    std::fs::write(&archive, vec![1; total]).expect("archive to restore");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/restore", listener.local_addr().unwrap());
+    // Answers a complete archive and returns how much of it arrived.
+    let engine = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut request = Vec::new();
+        let mut buffer = [0u8; 4096];
+        loop {
+            let count = socket.read(&mut buffer).await.unwrap_or(0);
+            request.extend_from_slice(&buffer[..count]);
+            let body = request
+                .windows(4)
+                .position(|bytes| bytes == b"\r\n\r\n")
+                .map_or(0, |end| request.len() - end - 4);
+            if count == 0 {
+                return body;
+            }
+            if body >= total {
+                let _ = socket
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
+                    .await;
+                return body;
+            }
+        }
+    });
+    let op = Arc::new(Operation::new("op-upload".into(), "main".into()));
+    assert!(cancel_operation(&op));
+    let client = transfer_client().expect("upload client");
+    upload(&op, &client, &url, "secret-token", &archive, |_, _, _| {})
+        .await
+        .expect_err("cancelled before the last chunk");
+    drop(client);
+    let received = engine.await.expect("engine");
+    assert!(received < total, "the engine received the whole archive");
+}
+
+#[tokio::test]
 async fn cancel_after_window_closes_returns_false_and_allows_completion() {
     let op = Operation::new("op-closed".into(), "main".into());
     assert!(op.close_cancel_window());
