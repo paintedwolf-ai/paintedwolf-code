@@ -184,14 +184,19 @@ fn startup_protocol_accepts_ordered_records_from_the_spawned_child() {
 
 #[test]
 fn startup_protocol_rejects_stale_pid_sequence_and_ready_without_port() {
-    let record: StartupRecord = serde_json::from_str(
-        r#"{"protocol":1,"sequence":4,"pid":4242,"kind":"ready","phase":"ready","elapsed_ms":10}"#,
+    let valid_ready: StartupRecord = serde_json::from_str(
+        r#"{"protocol":1,"sequence":4,"pid":4242,"kind":"ready","phase":"ready","elapsed_ms":10,"port":64421}"#,
     )
-    .expect("parse startup record");
+    .expect("parse valid ready startup record");
+    validate_startup_record(&valid_ready, 4242, 3).expect("valid ready record must pass");
 
-    assert!(validate_startup_record(&record, 9999, 3).is_err());
-    assert!(validate_startup_record(&record, 4242, 2).is_err());
-    assert!(validate_startup_record(&record, 4242, 3).is_err());
+    // Change one validation axis at a time from the valid ready record.
+    assert!(validate_startup_record(&valid_ready, 9999, 3).is_err(), "mismatched pid must fail");
+    assert!(validate_startup_record(&valid_ready, 4242, 2).is_err(), "non-consecutive sequence must fail");
+
+    let mut missing_port = valid_ready;
+    missing_port.port = 0;
+    assert!(validate_startup_record(&missing_port, 4242, 3).is_err(), "ready record without port must fail");
 }
 
 #[test]
