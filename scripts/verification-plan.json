@@ -424,6 +424,7 @@
         "./internal/tools/native/command",
         "./internal/webresearch",
         "./internal/worker",
+        "./internal/worker/promotion",
         "./internal/workspace",
         "./test/contract/security",
         "./test/wiring/commands"
