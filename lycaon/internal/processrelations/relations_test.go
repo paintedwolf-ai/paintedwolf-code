@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -663,7 +664,7 @@ func TestEveryBoundaryFactReachesItsRow(t *testing.T) {
 	} {
 		changed := base
 		set(&changed)
-		if confinementRow(changed)[0] == confinementRow(base)[0] {
+		if reflect.DeepEqual(confinementRow(changed)[0], confinementRow(base)[0]) {
 			t.Errorf("%s does not reach the confinement row", name)
 		}
 	}

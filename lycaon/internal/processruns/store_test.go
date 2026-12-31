@@ -91,6 +91,9 @@ func TestFirstTerminalRecordWinsInEveryReportOrder(t *testing.T) {
 			if (got.endedAt != "") != observed || got.refusals.Valid != counted {
 				t.Fatalf("%s: %+v, want its end known: %t, its refusals: %t", label, got, observed, counted)
 			}
+			if got.subState == string(processruns.SubStateLost) && got.reason != string(processruns.ReasonEndUnknown) {
+				t.Fatalf("%s: lost run reason = %q, want %q", label, got.reason, processruns.ReasonEndUnknown)
+			}
 		}
 		if len(order) == 3 {
 			return
