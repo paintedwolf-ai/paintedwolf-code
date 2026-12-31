@@ -159,6 +159,19 @@ func scanRootReadable(host *toolhost.Runtime, tctx tools.ToolContext, root proje
 	}
 }
 
+// folderScope says which folders of its project a session sees.
+type folderScope struct{ parentSessionID, folderID string }
+
+// sees reports whether the session may read the folder at all. A worker tied to
+// a folder sees only that one, and nobody sees a protected folder.
+func (s folderScope) sees(folder projectroot.RootRef) bool {
+	tied := strings.TrimSpace(s.folderID)
+	if s.parentSessionID != "" && tied != "" && folder.ID != tied {
+		return false
+	}
+	return !folder.Outside && strings.TrimSpace(folder.ID) != "" && strings.TrimSpace(folder.Path) != "" && !confine.PathObservationRestricted(folder.Path)
+}
+
 // visible reports whether a session may read the folder rootID at all.
 func (r scanRoots) visible(ctx context.Context, sessionID, rootID string) (bool, error) {
 	sessionID = strings.TrimSpace(sessionID)
@@ -173,19 +186,13 @@ func (r scanRoots) visible(ctx context.Context, sessionID, rootID string) (bool,
 	if err != nil {
 		return false, err
 	}
-	// Worker/child sessions pinned to a specific workspace root cannot
-	// claim visibility of sibling roots outside their assignment.
-	if sess.ParentSessionID != "" && strings.TrimSpace(sess.WorkspaceRootID) != "" && strings.TrimSpace(sess.WorkspaceRootID) != rootID {
-		return false, nil
-	}
 	refs, err := r.manager.Workspace.Roots(ctx, sess)
 	if err != nil {
 		return false, err
 	}
-	i := slices.IndexFunc(refs, func(ref projectroot.RootRef) bool {
-		return ref.ID == rootID && !ref.Outside && strings.TrimSpace(ref.Path) != ""
-	})
-	if i < 0 || confine.PathObservationRestricted(refs[i].Path) {
+	folders := folderScope{parentSessionID: sess.ParentSessionID, folderID: sess.WorkspaceRootID}
+	i := slices.IndexFunc(refs, func(ref projectroot.RootRef) bool { return ref.ID == rootID && folders.sees(ref) })
+	if i < 0 {
 		return false, nil
 	}
 	if r.host == nil || r.host.Boundary == nil {
@@ -252,11 +259,12 @@ func (r scanRoots) sessionScope(ctx context.Context, tctx tools.ToolContext) (sc
 		if err != nil {
 			return scope, err
 		}
-		for _, root := range p.Roots {
-			if root.Kind == project.RootKindOutside || strings.TrimSpace(root.Path) == "" {
+		folders := callFolders(tctx)
+		for _, root := range p.SourceRoots() {
+			if !folders.sees(root) {
 				continue
 			}
-			pathScope, err := scanRootReadable(r.host, tctx, projectroot.RootRef{ID: root.ID, Path: root.Path})(ctx)
+			pathScope, err := scanRootReadable(r.host, tctx, root)(ctx)
 			if err != nil {
 				return scope, err
 			}
@@ -271,6 +279,10 @@ func (r scanRoots) sessionScope(ctx context.Context, tctx tools.ToolContext) (sc
 	return scope, nil
 }
 
+func callFolders(tctx tools.ToolContext) folderScope {
+	return folderScope{parentSessionID: tctx.Identity.ParentSessionID, folderID: tctx.Source.ActiveRootID}
+}
+
 // toolScope resolves the invocation's authorized folders and compiled path
 // policies for scan tools from the same root and path authority as SQL record
 // relations.
@@ -279,11 +291,9 @@ func (r scanRoots) toolScope(ctx context.Context, tctx tools.ToolContext) (scant
 		Enforced:  true,
 		ProjectID: strings.TrimSpace(tctx.Identity.ProjectID),
 	}
+	folders := callFolders(tctx)
 	for _, ref := range tctx.Source.Roots {
-		if tctx.Identity.ParentSessionID != "" && tctx.Source.ActiveRootID != "" && ref.ID != tctx.Source.ActiveRootID {
-			continue
-		}
-		if ref.Outside || strings.TrimSpace(ref.ID) == "" {
+		if !folders.sees(ref) {
 			continue
 		}
 		rootScope, ok := r.scope(ctx, tctx, ref.ID, "")

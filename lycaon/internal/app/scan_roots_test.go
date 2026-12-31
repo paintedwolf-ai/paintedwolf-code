@@ -3,10 +3,14 @@ package app
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/catalogview"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session"
@@ -15,8 +19,10 @@ import (
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolhost"
+	"github.com/lycaon/lycaon/internal/tools"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -37,6 +43,80 @@ type failingProjectRegistry struct {
 
 func (r failingProjectRegistry) Get(context.Context, string) (*project.Project, error) {
 	return nil, r.err
+}
+
+// Proof readers, scan tools and the session's scan summary see the same folders.
+func TestScanReadersAgreeOnTheFoldersASessionSees(t *testing.T) {
+	ctx := t.Context()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	protected := filepath.Join(home, ".ssh")
+	testutil.FailErr(t, "create protected folder", os.Mkdir(protected, 0o700))
+	previous := confine.SetKeyMaterialSource(func() confine.KeyMaterial { return confine.KeyMaterial{Paths: []string{"~/.ssh"}} })
+	t.Cleanup(func() { confine.SetKeyMaterialSource(previous) })
+	sqlDB := testdbfixture.Open(t, "scan-folders")
+	projects := project.NewSQLRegistry(sqlDB)
+	proj, err := projects.Create(ctx, project.CreateParams{Name: "folders", Roots: []project.AttachRootParams{{Path: t.TempDir()}, {Path: t.TempDir()}, {Path: protected}}})
+	testutil.FailErr(t, "create project", err)
+	repos := sessionstore.NewSQL(sqlDB)
+	workspace := sessionscope.New(repos.Sessions)
+	workspace.SetProjects(projects)
+	refs := proj.SourceRoots()
+	r := scanRoots{
+		projects: projects, sessions: repos.Sessions,
+		manager: &session.Host{Workspace: workspace},
+		host: &toolhost.Runtime{Boundary: sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{
+			{ID: "coordinator", ReadGlobs: []string{"**"}},
+		})},
+	}
+	chat, err := repos.Sessions.Create(ctx, wire.CreateSessionRequest{ProjectID: proj.ID, Posture: wire.SessionPostureBuild}, proj.ID)
+	testutil.FailErr(t, "create chat", err)
+	for _, c := range []struct {
+		name, parent, tied string
+		want               []string
+	}{
+		{"chat", "", refs[0].ID, []string{refs[0].Path, refs[1].Path}},
+		{"worker tied to the first folder", chat.ID, refs[0].ID, []string{refs[0].Path}},
+		{"worker tied to the second folder", chat.ID, refs[1].ID, []string{refs[1].Path}},
+		{"worker tied to the protected folder", chat.ID, refs[2].ID, nil},
+	} {
+		sessionID := chat.ID
+		if c.parent != "" {
+			sessionID = c.name
+			testdbseed.InsertChildSession(t, sqlDB, sessionID, c.parent)
+		}
+		_, err = sqlDB.ExecContext(ctx, `UPDATE sessions SET workspace_root_id = ? WHERE id = ?`, c.tied, sessionID)
+		testutil.FailErr(t, "tie session", err)
+		call := tools.ToolContext{
+			Identity: tools.InvocationIdentity{ProjectID: proj.ID, SessionID: sessionID, ParentSessionID: c.parent, Agent: "coordinator"},
+			Source:   tools.InvocationSource{Roots: refs, ActiveRootID: c.tied},
+		}
+		var proofs, summary, scanTools []string
+		for _, ref := range refs {
+			ok, err := r.visible(ctx, sessionID, ref.ID)
+			testutil.FailErr(t, "visible", err)
+			if ok {
+				proofs = append(proofs, scanRootPath(ref.Path))
+			}
+		}
+		status, err := r.sessionScope(ctx, call)
+		testutil.FailErr(t, "session scope", err)
+		for _, folder := range status.Folders {
+			summary = append(summary, folder.RootPath)
+		}
+		caller, err := r.toolScope(ctx, call)
+		testutil.FailErr(t, "tool scope", err)
+		for _, folder := range caller.Folders {
+			scanTools = append(scanTools, folder.CanonicalPath)
+		}
+		var want []string
+		for _, path := range c.want {
+			want = append(want, scanRootPath(path))
+		}
+		if !slices.Equal(proofs, want) || !slices.Equal(summary, want) || !slices.Equal(scanTools, want) {
+			t.Errorf("%s: proofs %v, summary %v, tools %v; want %v", c.name, proofs, summary, scanTools, want)
+		}
+	}
 }
 
 func TestScanRootsVisibleUsesSessionToolProfile(t *testing.T) {
