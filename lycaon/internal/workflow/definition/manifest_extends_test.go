@@ -214,9 +214,11 @@ func TestReviewOfNoneNamesNothing(t *testing.T) {
 	if !m.Controls.ContentReview.None || !m.PhaseDefs[0].ContentReview.None {
 		t.Fatalf("workflow review = %+v, phase review = %+v", m.Controls.ContentReview, m.PhaseDefs[0].ContentReview)
 	}
-	for _, raw := range []string{fmt.Sprintf(manifest, "controls:\n  "+mixed, ""), fmt.Sprintf(manifest, "", "    controls:\n      "+mixed)} {
-		if _, err := ParseManifestYAML([]byte(raw)); err == nil {
-			t.Errorf("accepted a review of none that names paths:\n%s", raw)
+	for _, review := range []string{mixed, "content_review: {paths: ['']}\n", "content_review: {tools: [write, ' ']}\n"} {
+		for _, raw := range []string{fmt.Sprintf(manifest, "controls:\n  "+review, ""), fmt.Sprintf(manifest, "", "    controls:\n      "+review)} {
+			if _, err := ParseManifestYAML([]byte(raw)); err == nil {
+				t.Errorf("accepted a review that does not say what it covers:\n%s", raw)
+			}
 		}
 	}
 }
