@@ -579,12 +579,16 @@ func registerCommandToolsWithPython(
 	if pythonRunner != nil {
 		*pythonRunner = pyHandler
 	}
+	ports, err := hostprocess.New()
+	if err != nil {
+		return err
+	}
 	programs := &command.ProgramRuntime{
 		Registry:       reg,
 		Boundary:       boundary,
 		Supervisor:     &command.ProgramSupervisor{},
 		Evaluate:       commandprogram.Evaluate,
-		Ports:          hostprocess.New(),
+		Ports:          ports,
 		FailureTracker: ft,
 		PortablePython: pyHandler,
 	}

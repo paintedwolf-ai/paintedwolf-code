@@ -214,12 +214,16 @@ func New(t testing.TB, options Options) *Fixture {
 	if err := os.Mkdir(enginepaths.ProgramTempUnder(scratchDir), 0o700); err != nil {
 		t.Fatalf("prepare program temp: %v", err)
 	}
+	ports, err := hostprocess.New()
+	if err != nil {
+		t.Fatalf("prepare hostprocess: %v", err)
+	}
 	f = &Fixture{Recorder: recorder, Database: database, Session: session, Dir: dir, ScratchDir: scratchDir, OutputDir: t.TempDir(), Background: background, Boundary: boundary, progress: owner}
 	runtime := &command.ProgramRuntime{
 		Executor: executor, Registry: registry, Recorder: recorder, Blobs: blobstore.Store{Root: t.TempDir()},
 		Projector: captureprojection.New(&secretmatch.Matcher{}, nil), Boundary: boundary,
 		Progress: progressFacts{owner}, Supervisor: &command.ProgramSupervisor{Interrupter: recorder, Background: background}, Evaluate: commandprogram.Evaluate,
-		Sessions: sessions{}, Ports: hostprocess.New(),
+		Sessions: sessions{}, Ports: ports,
 		Provenance: store.NewSQL(database).Evidence, SourceObserver: sourceDeliveries{fixture: f},
 		Owners: func(tools.ToolContext, *projectpaths.ProgramPaths, *toolcontract.ProgramMemory, tooloutput.SpillAdmission) (command.ProgramOwners, error) {
 			return command.ProgramOwners{Natives: natives, BindFileIO: func(*projectpaths.ProgramPaths, tools.CommandOutputAdmission) commandprogram.FileIO {
