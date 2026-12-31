@@ -3,7 +3,9 @@ package sourceledger
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -467,6 +469,14 @@ func assertBlobAbsent(t *testing.T, store *Store, ctx context.Context, payload s
 		`SELECT COUNT(*) FROM source_versions WHERE content_sha256 = ?`, digest).Scan(&count))
 	if count != 0 {
 		t.Fatalf("protected digest %s retained in source_versions (%d rows)", digest, count)
+	}
+	if _, err := store.queries.GetSourceBlobObject(ctx, digest); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("protected digest %s retained in source_blob_objects (err=%v)", digest, err)
+	}
+	exists, err := store.Content.Exists(digest)
+	testutil.FailErr(t, "check protected digest in blob store", err)
+	if exists {
+		t.Fatalf("protected digest %s retained as physical blob object", digest)
 	}
 }
 
