@@ -32,7 +32,8 @@ type Observation struct {
 	SucceededStages []string
 	// Running reports an invocation observed before it ended.
 	Running bool
-	// RunningHandle names the session job of a running command; a terminal has none.
+	// RunningHandle names the session job of a running command; a terminal or parked
+	// program has none.
 	RunningHandle string
 	// TerminationReason is the executor-observed terminal state, if known.
 	TerminationReason string

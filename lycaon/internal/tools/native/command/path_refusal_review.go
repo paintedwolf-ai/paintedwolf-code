@@ -51,6 +51,8 @@ func reviewProgramPathRefusals(ctx context.Context, r *ProgramRuntime, run *prog
 	reviewPathRefusals(ctx, r, run.tc, run.tool, run.source, observation)
 }
 
+// observeRunningConfinement reports the program as running under its job's
+// handle; a parked program has no job.
 func (e *programEvaluation) observeRunningConfinement(handle string) {
 	if out := e.callTC.Effects.Out; out != nil {
 		e.run.tc.Effects.Out.WithLock(func(child *tools.ToolInvocationOut) {
