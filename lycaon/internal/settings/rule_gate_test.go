@@ -601,28 +601,76 @@ func TestRuleApprovalGateSubstrateInvariant(t *testing.T) {
 
 // Workers and coordinators share the same approval boundary.
 func TestRuleApprovalGateNoWorkerCarveOut(t *testing.T) {
-	tmp := t.TempDir()
-	stageBundledApprovals(t, []settings.ApprovalRule{
-		{Category: settings.ApprovalCategoryTool, Pattern: "write", Effect: settings.ApprovalEffectAsk},
-	})
-	store, err := settings.NewApprovalStoreAt(filepath.Join(tmp, "global.yaml"))
-	testutil.FailErr(t, "settings.NewApprovalStoreAt failed", err)
-	approvalGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
-	proj := filepath.Join(tmp, "project")
+	for _, tc := range []struct {
+		name   string
+		effect settings.ApprovalEffect
+		want   func(*hitl.ApprovalResult) bool
+	}{
+		{
+			name:   "ask",
+			effect: settings.ApprovalEffectAsk,
+			want:   func(d *hitl.ApprovalResult) bool { return d.Required() && !d.Denied },
+		},
+		{
+			name:   "deny",
+			effect: settings.ApprovalEffectDeny,
+			want:   func(d *hitl.ApprovalResult) bool { return d.Denied },
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tmp := t.TempDir()
+			stageBundledApprovals(t, []settings.ApprovalRule{
+				{Category: settings.ApprovalCategoryTool, Pattern: "write", Effect: tc.effect},
+			})
+			store, err := settings.NewApprovalStoreAt(filepath.Join(tmp, "global.yaml"))
+			testutil.FailErr(t, "settings.NewApprovalStoreAt failed", err)
+			approvalGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
+			proj := filepath.Join(tmp, "project")
+			branch := filepath.Join(tmp, "worker-branch")
 
-	// A write at Careful (write -> ask) requires approval — no worker exemption.
-	write, err := approvalGate.Evaluate(context.Background(), hitl.ProposedAction{
-		Invocation: hitl.ActionInvocation{
-			Tool:  "write",
-			Files: []string{filepath.Join(proj, "greet.go")},
-		},
-		Scope: hitl.ActionScope{
-			ProjectDir: proj,
-		},
-	})
-	testutil.FailErr(t, "gate.Evaluate write", err)
-	if !write.Required() {
-		t.Fatalf("write must ask at Careful (no worker carve-out): %+v", write)
+			coord, err := approvalGate.Evaluate(context.Background(), hitl.ProposedAction{
+				Invocation: hitl.ActionInvocation{
+					Tool:          "write",
+					Files:         []string{filepath.Join(proj, "greet.go")},
+					ResolvedFiles: []string{filepath.Join(proj, "greet.go")},
+				},
+				Scope: hitl.ActionScope{
+					ProjectID:     "project",
+					ProjectDir:    proj,
+					SessionID:     "chat-root",
+					RootSessionID: "chat-root",
+				},
+				Execution: hitl.ActionExecution{
+					Contained: hitl.Contained{FSJailed: true, Egress: hitl.ContainedEgressProxy, Roots: []string{proj}},
+				},
+			})
+			testutil.FailErr(t, "gate.Evaluate coordinator write", err)
+
+			worker, err := approvalGate.Evaluate(context.Background(), hitl.ProposedAction{
+				Invocation: hitl.ActionInvocation{
+					Tool:          "write",
+					Files:         []string{filepath.Join(branch, "greet.go")},
+					ResolvedFiles: []string{filepath.Join(branch, "greet.go")},
+				},
+				Scope: hitl.ActionScope{
+					ProjectID:     "project",
+					ProjectDir:    proj,
+					SessionID:     "worker-child",
+					RootSessionID: "chat-root",
+				},
+				Execution: hitl.ActionExecution{
+					Contained: hitl.Contained{FSJailed: true, Egress: hitl.ContainedEgressProxy, Roots: []string{branch}},
+				},
+			})
+			testutil.FailErr(t, "gate.Evaluate worker write", err)
+
+			if !tc.want(coord) || !tc.want(worker) {
+				t.Fatalf("rule %s: coord=%+v worker=%+v", tc.effect, coord, worker)
+			}
+			if coord.Required() != worker.Required() || coord.Denied != worker.Denied || coord.AutoApproved() != worker.AutoApproved() {
+				t.Fatalf("worker diverged from coordinator for %s: coord=%+v worker=%+v", tc.effect, coord, worker)
+			}
+		})
 	}
 }
 
