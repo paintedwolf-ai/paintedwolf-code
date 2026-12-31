@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
@@ -160,5 +161,6 @@ func registerCommandTools(
 	commandOutputTool **command.CommandOutputTool,
 ) error {
 	var pyRunner *portablePythonRunner
-	return registerCommandToolsWithPython(reg, runner, boundary, nil, commandTool, commandOutputTool, &pyRunner)
+	var checkObserver *native.CheckObserver
+	return registerCommandToolsWithPython(reg, runner, boundary, nil, commandTool, &checkObserver, commandOutputTool, &pyRunner)
 }

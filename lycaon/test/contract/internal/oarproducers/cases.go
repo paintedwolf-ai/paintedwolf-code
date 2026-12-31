@@ -919,7 +919,7 @@ func (p *CaseProducer) occurrence(rule *oar.Rule, recipient string, knobs []case
 			o.pythonOutsideRoute = v.(oar.PythonOutsideReadRoute)
 		case name == "reference_stream":
 			o.referenceStream = v.(string)
-		case "check_unverifiable":
+		case name == "check_unverifiable":
 			o.checkUnverifiable = v.(bool)
 		case name == "content":
 			o.content = v.(string)
