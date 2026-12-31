@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"path"
 	"slices"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	"github.com/lycaon/lycaon/internal/scan/lockfile"
 )
 
@@ -45,7 +47,7 @@ func (v *artifactView) file(ctx context.Context, path string) artifact {
 	load, _ := v.files.LoadOrStore(path, sync.OnceValue(func() artifact {
 		text, digest, err := v.read(ctx, path)
 		file := artifact{digest: digest, err: err}
-		if err == nil && lockfile.Reads(path) {
+		if err == nil {
 			file.graph = sync.OnceValues(func() (*lockfile.Graph, error) {
 				return lockfile.Parse(path, []byte(text))
 			})
@@ -103,7 +105,7 @@ func (v *artifactView) requirements(ctx context.Context, findings []recordrelati
 	var rows []recordrelations.FindingRequirementsRow
 	var missing fileGaps
 	for _, f := range findings {
-		if f.PackageName == nil || f.Path == nil || !lockfile.Reads(*f.Path) {
+		if f.PackageName == nil || f.Path == nil || !resolvesRequirements(*f.Path) {
 			continue
 		}
 		requirements, reason := v.lookup(ctx, f)
@@ -118,6 +120,12 @@ func (v *artifactView) requirements(ctx context.Context, findings []recordrelati
 		}
 	}
 	return rows, append(gaps, missing...)
+}
+
+// resolvesRequirements reports whether file records what the requirements were
+// resolved to. A go.mod and a plain manifest state the requirements themselves.
+func resolvesRequirements(file string) bool {
+	return path.Base(file) != "go.mod" && scanfindings.IsLockfileURI(file)
 }
 
 // lookup returns what brings a finding's package in, or why that is not known.

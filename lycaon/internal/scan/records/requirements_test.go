@@ -163,4 +163,25 @@ func TestDependencyFindingsLeadToRequirements(t *testing.T) {
 		}
 		slices.Reverse(known.Findings)
 	}
+
+	// A manifest states its requirements itself; a lock file that is not read does not.
+	unread := scan
+	unread.Findings = nil
+	for _, path := range []string{"requirements.txt", "go.mod", "yarn.lock", "Gemfile.lock"} {
+		scanned[path] = "shared 1.0.0\n"
+		write(path, scanned[path])
+		unread.Findings = append(unread.Findings, finding(path, path, "any", "shared", "1.0.0"))
+	}
+	unread.FindingsCount = len(unread.Findings)
+	store.passScans["pass-1"] = []api.CodeScan{unread}
+	rows, gaps, err := readers.FindingRequirements(t.Context(), recordrelations.Request{})
+	testutil.FailErr(t, "requirements of unread layouts", err)
+	var lacking []string
+	for _, gap := range gaps {
+		lacking = append(lacking, string(gap.Reason)+" "+gap.Subject)
+	}
+	slices.Sort(lacking)
+	if len(rows) != 0 || !slices.Equal(lacking, []string{"unreadable Gemfile.lock", "unreadable yarn.lock"}) {
+		t.Errorf("unread layouts gave %v and gaps %v", rows, lacking)
+	}
 }

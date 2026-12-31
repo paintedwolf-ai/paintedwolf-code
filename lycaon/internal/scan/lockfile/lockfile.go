@@ -24,10 +24,7 @@ var formats = map[string]func([]byte) (*Graph, error){
 	"Cargo.lock":          readCargo,
 }
 
-// Reads reports whether file is a lock file that Parse reads.
-func Reads(file string) bool { return formats[path.Base(file)] != nil }
-
-// Parse reads the lock file at file.
+// Parse reads the lock file at file, or returns ErrFormat for one it cannot read.
 func Parse(file string, text []byte) (*Graph, error) {
 	read := formats[path.Base(file)]
 	if read == nil {
