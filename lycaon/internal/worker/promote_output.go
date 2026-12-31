@@ -299,7 +299,11 @@ func (s *MergeService) assessChildRebases(ctx context.Context, chat ChatResults,
 func (s *MergeService) assessChildRebase(ctx context.Context, chat ChatResults, child api.WorkerTask, heldBranchRoot string) (PromoteAssessment, error) {
 	alreadyHeld := heldBranchRoot != "" && child.WorkspaceRoot != "" &&
 		filepath.Clean(child.WorkspaceRoot) == filepath.Clean(heldBranchRoot)
-	if !alreadyHeld {
+	if alreadyHeld {
+		if err := s.publishHeldOverlayCapture(ctx, chat, &child); err != nil {
+			return PromoteAssessment{}, err
+		}
+	} else {
 		lease, err := s.holdBranch(ctx, chat, &child)
 		if err != nil {
 			return PromoteAssessment{}, err

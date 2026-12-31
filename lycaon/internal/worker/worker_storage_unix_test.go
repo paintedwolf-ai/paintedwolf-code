@@ -762,21 +762,6 @@ func (h promoteCaptureHook) RecordPromotedPrimaryPaths(context.Context, string, 
 	}
 }
 
-type promoteSessionHook struct {
-	onListLive func()
-}
-
-func (h promoteSessionHook) ListPendingOverlayPromote(context.Context, string) ([]api.WorkerTask, error) {
-	return nil, nil
-}
-
-func (h promoteSessionHook) ListLiveOverlaysForSession(context.Context, string) ([]api.WorkerTask, error) {
-	if h.onListLive != nil {
-		h.onListLive()
-	}
-	return nil, nil
-}
-
 func TestLiveNoopAndDropObservedAcrossLanding(t *testing.T) {
 	type scenario struct {
 		name        string
