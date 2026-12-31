@@ -12,6 +12,7 @@ const BoardForensicNotice = "Full worker job records including workspace baselin
 
 // BoardReservationEntry is one active handoff_reserve hold surfaced in pack_board text.
 type BoardReservationEntry struct {
+	RootID   string `json:"root_id,omitempty"`
 	Path     string `json:"path"`
 	JobID    string `json:"job_id"`
 	LegLabel string `json:"leg_label,omitempty"`

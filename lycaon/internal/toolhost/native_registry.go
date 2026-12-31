@@ -74,7 +74,7 @@ func buildNativeRegistry(deps buildDeps) (*tools.DefaultRegistry, *nativeToolSer
 		Boundary: boundary, BaseCatalog: deps.surveyCatalog, Caps: survey.DefaultCaps(), SourceCatalog: catalog,
 	}
 	var commandTool *command.CommandTool
-	var verifyTool *native.VerifyTool
+	var checkObserver *native.CheckObserver
 	var commandOutputTool *command.CommandOutputTool
 	var pythonRunner *portablePythonRunner
 
@@ -86,11 +86,11 @@ func buildNativeRegistry(deps buildDeps) (*tools.DefaultRegistry, *nativeToolSer
 	}
 
 	if deps.command != nil {
-		if err := registerCommandToolsWithPython(reg, deps.command, boundary, deps.portablePython, &commandTool, &verifyTool, &commandOutputTool, &pythonRunner); err != nil {
+		if err := registerCommandToolsWithPython(reg, deps.command, boundary, deps.portablePython, &commandTool, &checkObserver, &commandOutputTool, &pythonRunner); err != nil {
 			return nil, nil, err
 		}
 		for _, form := range formTools {
-			tool := &native.FormTool{Name: form.name, Programs: verifyTool.Programs, Argv: form.argv}
+			tool := &native.FormTool{Name: form.name, Programs: commandTool.Programs, Argv: form.argv}
 			if err := register(form.name, tool.Run); err != nil {
 				return nil, nil, err
 			}
@@ -110,7 +110,7 @@ func buildNativeRegistry(deps buildDeps) (*tools.DefaultRegistry, *nativeToolSer
 	}
 	return reg, &nativeToolServices{
 		Mutations: &MutationServices{writeTool: write, restoreVersionTool: restoreVersion},
-		Commands: &CommandServices{commandTool: commandTool, verifyTool: verifyTool, commandOutputTool: commandOutputTool, pythonRunner: pythonRunner,
+		Commands: &CommandServices{commandTool: commandTool, checkObserver: checkObserver, commandOutputTool: commandOutputTool, pythonRunner: pythonRunner,
 			owners: programOwnerTools{boundary: boundary, summarize: summarizeTool, repo: surveyRepo, catalog: catalog, git: deps.git, privateGit: deps.privateGit, registry: reg,
 				operations: mutation.Operations{Write: write, Delete: deleteTool, Move: moveTool, Copy: copyTool, Mkdir: mkdirTool, Chmod: chmod,
 					Chown: chownTool, Times: &native.TimesTool{Boundary: boundary}, Extract: extractArchiveTool}}},

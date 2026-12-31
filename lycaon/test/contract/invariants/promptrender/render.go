@@ -265,7 +265,7 @@ func auditStockSkillSurfacesUncached(ctx context.Context, stock *Stock, cache *h
 					audit.StockImplementSkills[sk.Name] = true
 				}
 			}
-			if overlayID == "own-implement-deferred-command-with-verify" && profileID == "implement" {
+			if overlayID == "own-implement-full-deferred-command" && profileID == "implement" {
 				audit.DeferredCommandImplementSkills[sk.Name] = true
 			}
 

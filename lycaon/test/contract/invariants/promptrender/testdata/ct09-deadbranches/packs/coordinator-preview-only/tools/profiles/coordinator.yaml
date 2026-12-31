@@ -1,5 +1,5 @@
 id: coordinator
-description: Coordinator that runs checks and previews worker results; it never lands, instructs, dispatches or edits
+description: Coordinator that previews worker results; it never lands, instructs, dispatches or edits
 command_effects: [read_only]
 command_tokens: [session-owned-process-control]
 tools:
@@ -42,7 +42,6 @@ tools:
   command_output: true
   held_result: true
   held_stop: true
-  verify: sticky
   skills_read: sticky
   secret_generate: sticky
   secret_list: sticky

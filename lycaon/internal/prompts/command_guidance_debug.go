@@ -27,7 +27,7 @@ var commandGuidancePartials = []string{
 // commandRoutes are the reach marks by which a prompt unit attaches to
 // running commands.
 var commandRoutes = map[string]bool{
-	"command": true, "command_mutation": true, "verify": true, "terminal_open": true,
+	"command": true, "command_mutation": true, "terminal_open": true,
 }
 
 // commandGuidanceContextFacts are recorded for the reader of a snapshot, whether

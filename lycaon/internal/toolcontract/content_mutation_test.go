@@ -12,7 +12,7 @@ func TestMutatesContent(t *testing.T) {
 			t.Fatalf("%q should be a file mutation tool", name)
 		}
 	}
-	for _, name := range []string{"read", "grep", "command", "verify", ""} {
+	for _, name := range []string{"read", "grep", "command", ""} {
 		if toolcontract.MutatesContent(name) {
 			t.Fatalf("%q should not be a file mutation tool", name)
 		}

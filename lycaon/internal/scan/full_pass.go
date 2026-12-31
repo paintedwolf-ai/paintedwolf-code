@@ -501,7 +501,7 @@ func (s *FullPassStore) BindFullPassRequester(ctx context.Context, passID string
 			return err
 		}
 		for _, scan := range scans {
-			changed, err := bindScanContextsTx(ctx, qtx, scan.ID, "", workflowRunID, sessionID, now)
+			changed, err := bindScanContextsTx(ctx, qtx, tx, scan.ID, "", workflowRunID, sessionID, now)
 			if err != nil {
 				return err
 			}

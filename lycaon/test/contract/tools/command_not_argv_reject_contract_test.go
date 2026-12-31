@@ -155,7 +155,7 @@ func TestCommandArgvRequiredRejectObservation(t *testing.T) {
 func TestCommandArgvConflictRejectObservation(t *testing.T) {
 	t.Parallel()
 	exec := commandRejectExecutor(t)
-	_, err := exec.Invoke(context.Background(), "verify", map[string]any{
+	_, err := exec.Invoke(context.Background(), "command", map[string]any{
 		"command":  "go version",
 		"pipeline": []any{"echo hi"},
 	}, tools.ToolContext{

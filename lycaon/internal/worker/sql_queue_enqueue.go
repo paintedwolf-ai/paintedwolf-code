@@ -224,7 +224,7 @@ func (q *SQLQueue) CheckStart(ctx context.Context, task api.WorkerTask) error {
 
 // InsertTaskTx adds a prepared task to the caller's transaction.
 func (q *SQLQueue) InsertTaskTx(ctx context.Context, tx *sql.Tx, task api.WorkerTask) error {
-	return insertTask(ctx, q.store.queries.WithTx(tx), task, false)
+	return insertTask(ctx, tx, q.store.queries.WithTx(tx), task, false)
 }
 
 // AnnounceTaskTx stages the job's event in the caller's transaction, once its

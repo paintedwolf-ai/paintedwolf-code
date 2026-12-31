@@ -61,7 +61,7 @@ def preparation_checks(capture, case, spec):
                 raise ValueError('preparation result code differs')
             if step.get('json') and not required_fields(json.loads(HANDLE_TAG.sub('', result['content'], count=1)),step['json']):
                 raise ValueError('preparation result envelope differs')
-            if step['tool'] == 'verify':
+            if (step.get('json') or {}).get('outcome') == 'passed':
                 proof=next((r for r in ledger.invocations(db,case['session_id']) if r['tool_call_id']==call),None)
                 if not proof or proof['invoked'] != 1 or proof['status'] != 'completed' or proof['source_verdict'] != 'passed' or not proof['source_revision']:
                     raise ValueError('prepared verification has no successful source-bound invocation')

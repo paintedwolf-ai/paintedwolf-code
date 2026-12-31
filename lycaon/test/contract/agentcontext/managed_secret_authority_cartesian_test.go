@@ -331,8 +331,7 @@ func TestSecretUsageForTurnOfferedToolMatrix(t *testing.T) {
 		offered  []string
 		variable string
 	}{
-		{"verify_only", []string{"verify", "secret_generate"}, "API_TOKEN"},
-		{"command_and_verify", []string{"command", "verify", "secret_generate"}, "API_TOKEN"},
+		{"command_only", []string{"command", "secret_generate"}, "API_TOKEN"},
 		{"terminal_open_named", []string{"terminal_open", "secret_generate"}, "API_TOKEN"},
 		{"terminal_open_default_key", []string{"terminal_open", "secret_generate"}, ""},
 		{"terminal_send_only", []string{"terminal_send", "secret_generate"}, "API_TOKEN"},
@@ -425,28 +424,22 @@ func checkSecretUsageForOffered(label string, offered []string, variable, got st
 	if !strings.Contains(got, "after policy and approval checks.") {
 		return fmt.Errorf("%s: missing approval/policy footer in %q", label, got)
 	}
-	hasCmd, hasVerify := has("command"), has("verify")
+	hasCmd := has("command")
 	hasTermOpen, hasTermSend := has("terminal_open"), has("terminal_send")
 	hasArg := has("edit") || has("write") || has("replace_lines") || has("jq_edit") || has("http_request")
 
-	if variable != "" && (hasCmd || hasVerify) {
+	if variable != "" && hasCmd {
 		if !strings.Contains(got, fmt.Sprintf(`"$%s"`, variable)) {
-			return fmt.Errorf("%s: expected \"$%s\" when command/verify offered, got %q", label, variable, got)
+			return fmt.Errorf("%s: expected \"$%s\" when command offered, got %q", label, variable, got)
 		}
-		if hasCmd && !strings.Contains(got, "command") {
+		if !strings.Contains(got, "command") {
 			return fmt.Errorf("%s: expected command mention, got %q", label, got)
 		}
-		if hasVerify && !strings.Contains(got, "verify") {
-			return fmt.Errorf("%s: expected verify mention, got %q", label, got)
-		}
 	} else if !hasTermOpen && strings.Contains(got, `"$`+variable+`"`) && variable != "" {
-		return fmt.Errorf("%s: unexpected \"$%s\" when neither command nor verify offered: %q", label, variable, got)
+		return fmt.Errorf("%s: unexpected \"$%s\" without command offered: %q", label, variable, got)
 	}
 	if !hasCmd && strings.Contains(got, "In command") {
 		return fmt.Errorf("%s: named unoffered command: %q", label, got)
-	}
-	if !hasVerify && strings.Contains(got, "verify") {
-		return fmt.Errorf("%s: named unoffered verify: %q", label, got)
 	}
 	if hasTermOpen != strings.Contains(got, "terminal_open") {
 		return fmt.Errorf("%s: terminal_open mention=%t, want %t in %q", label, strings.Contains(got, "terminal_open"), hasTermOpen, got)
