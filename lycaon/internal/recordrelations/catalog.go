@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/lycaon/lycaon/config"
 )
@@ -182,6 +183,9 @@ type Entry struct {
 	// values name more than one record.
 	Disambiguates []Require `yaml:"disambiguates,omitempty"`
 	Fields        []Field   `yaml:"fields,omitempty"`
+	// OutcomeNotices is what a caller is told of an outcome that did not give
+	// it the record it asked for, keyed by outcome.
+	OutcomeNotices map[string]string `yaml:"outcome_notices,omitempty"`
 	// Reader is none for a relation that no current tool reads. Every entry
 	// states either fields or reader none.
 	Reader Reader `yaml:"reader,omitempty"`
@@ -290,6 +294,11 @@ func (e Entry) validate() error {
 	}
 	if (len(e.Fields) > 0) == (e.Reader != "") {
 		return errors.New("state either fields or reader none")
+	}
+	for outcome, notice := range e.OutcomeNotices {
+		if outcome == "" || strings.TrimSpace(notice) == "" {
+			return errors.New("an outcome notice needs its outcome and its words")
+		}
 	}
 	seen := map[string]bool{}
 	for _, f := range e.Fields {

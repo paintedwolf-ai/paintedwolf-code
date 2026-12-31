@@ -29,6 +29,8 @@
 #               and JSON name: mapped to a column of this relation (the
 #               fields below it are still accounted), or dropped with the reason
 #               derived | echo | paging | prose | receipt | related | unhomed
+# outcome_notices
+#               what a caller is told of an outcome that did not give it the record alone
 # reader        none: no current tool reads the relation
 # Every entry states either fields or reader.
 
@@ -405,6 +407,9 @@ relations:
     persistable: false
     completeness: retained_body
     subject: workers
+    outcome_notices:
+      blocked: "held by another worker; not reserved"
+      overlap_reserved: "reserved for you; another worker has changed this file in its own copy"
     reader: none
   overlay_paths:
     database: records

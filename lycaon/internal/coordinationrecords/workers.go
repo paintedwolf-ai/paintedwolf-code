@@ -300,14 +300,6 @@ func (d Deps) readPathReservations(ctx context.Context, req recordrelations.Requ
 	if err != nil {
 		return nil, nil, err
 	}
-	tasks, err := d.Workers.WorkerTasks(ctx, d.effectiveRootSession())
-	if err != nil {
-		return nil, nil, err
-	}
-	taskRoots := make(map[string]string, len(tasks))
-	for _, task := range tasks {
-		taskRoots[task.ID] = task.WorkspaceRootID
-	}
 	hidden := false
 	filterTaskID, _ := req.Equal["task_id"].(string)
 	out := make([]recordrelations.PathReservationsRow, 0, len(entries))
@@ -315,15 +307,13 @@ func (d Deps) readPathReservations(ctx context.Context, req recordrelations.Requ
 		if filterTaskID != "" && e.JobID != filterTaskID {
 			continue
 		}
-		folder := taskRoots[e.JobID]
-		if d.VisibleRoots != nil && !projectroot.WorkerPathInReach(d.Roots, d.VisibleRoots, folder, e.Path) {
+		if d.VisibleRoots != nil && !d.VisibleRoots[e.RootID] {
 			hidden = true
 			continue
 		}
-		rootID, _ := projectroot.BindWorkerPath(d.Roots, folder, e.Path)
 		out = append(out, recordrelations.PathReservationsRow{
 			Path:         e.Path,
-			RootId:       strPtr(rootID),
+			RootId:       strPtr(e.RootID),
 			TaskId:       e.JobID,
 			LegLabel:     strPtr(e.LegLabel),
 			RowUntrusted: true,

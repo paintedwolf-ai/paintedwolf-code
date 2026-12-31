@@ -9,10 +9,9 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
+	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-
-	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -90,6 +89,7 @@ func (e *ToolOutputEnricher) Enrich(ctx context.Context, in EnrichInput) EnrichR
 	toolSpecific = e.renderPeriodHintIfPresent(ctx, in, acc) || toolSpecific
 	acc.facts.HostNote += post
 	toolSpecific = e.appendRaisedBanners(ctx, in, acc) || toolSpecific
+	toolSpecific = e.renderRecordOutcomeNotices(in, acc) || toolSpecific
 	toolSpecific = e.appendTUINotDrivenIfNeeded(ctx, in, acc) || toolSpecific
 	if strings.TrimSpace(in.Session.ParentSessionID) == "" {
 		toolSpecific = e.appendToolSpecificBanners(ctx, in, acc) || toolSpecific
@@ -104,6 +104,14 @@ func (e *ToolOutputEnricher) Enrich(ctx context.Context, in EnrichInput) EnrichR
 		Facts:                     acc.facts,
 		ToolSpecificBannerApplied: toolSpecific,
 	}
+}
+
+func (e *ToolOutputEnricher) renderRecordOutcomeNotices(in EnrichInput, acc *enrichAccumulator) bool {
+	lines := RenderRecordOutcomeNotices(in.Facts.RecordOutcomeNotices)
+	for _, line := range lines {
+		acc.appendLine(line)
+	}
+	return len(lines) > 0
 }
 
 func (e *ToolOutputEnricher) appendRaisedBanners(ctx context.Context, in EnrichInput, acc *enrichAccumulator) bool {

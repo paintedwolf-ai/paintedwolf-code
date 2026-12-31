@@ -88,7 +88,7 @@ A next round the host does not start is recorded on the settled round with its r
 
 ### Worker scope coordination
 
-Path reservations bind to a worker across rounds until its changes resolve. They make intended scope visible; promotion stays authoritative for conflicts.
+Path reservations name a file by its folder and exact path, and bind to a worker across rounds until its changes resolve. They make intended scope visible; promotion stays authoritative for conflicts.
 
 ### Worker workspace, refresh, and dispositions
 

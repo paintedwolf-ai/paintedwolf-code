@@ -1,6 +1,7 @@
 package guidance
 
 import (
+	"fmt"
 	"reflect"
 	"slices"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/osrefusal"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -56,6 +58,43 @@ type ToolResultFacts struct {
 	// IndexWatch is the Git index a command started with; post-invoke guidance
 	// releases it.
 	IndexWatch indexwatch.Snapshot
+	// RecordOutcomeNotices are record outcomes that the relation's catalog entry
+	// has a notice for.
+	RecordOutcomeNotices []RecordOutcomeNotice
+}
+
+// RecordOutcomeNotice names the outcome that one record of a relation had.
+type RecordOutcomeNotice struct {
+	Relation recordrelations.Name
+	RowID    string
+	Outcome  string
+}
+
+// WithRecordOutcomeNotices appends unique record outcome notices in order.
+func (f ToolResultFacts) WithRecordOutcomeNotices(notices ...RecordOutcomeNotice) ToolResultFacts {
+	if len(notices) == 0 {
+		return f
+	}
+	out := slices.Clone(f.RecordOutcomeNotices)
+	for _, notice := range notices {
+		if !slices.Contains(out, notice) {
+			out = append(out, notice)
+		}
+	}
+	f.RecordOutcomeNotices = out
+	return f
+}
+
+// RenderRecordOutcomeNotices writes each notice in its relation's own words.
+func RenderRecordOutcomeNotices(notices []RecordOutcomeNotice) []string {
+	var lines []string
+	for _, n := range notices {
+		rel, ok := recordrelations.Lookup(string(n.Relation))
+		if text := rel.OutcomeNotices[n.Outcome]; ok && text != "" {
+			lines = append(lines, fmt.Sprintf("%s %s: %s", n.Relation, n.RowID, text))
+		}
+	}
+	return lines
 }
 
 // PythonReferencePlaces identifies one portable execution so repeated facts
@@ -275,6 +314,7 @@ func (f ToolResultFacts) Merge(other ToolResultFacts) ToolResultFacts {
 	next = next.WithPythonOutsidePaths(other.PythonOutsidePaths)
 	next = next.WithLostVersion(other.LostVersion)
 	next = next.WithSystemRefusal(other.SystemRefusal)
+	next = next.WithRecordOutcomeNotices(other.RecordOutcomeNotices...)
 	next.Confine = f.Confine.Merge(other.Confine)
 	next.CommandExitedZero = f.CommandExitedZero || other.CommandExitedZero
 	if other.IndexWatch.Active() {

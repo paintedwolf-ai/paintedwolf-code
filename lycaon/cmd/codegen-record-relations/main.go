@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"go/format"
 	"io"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -293,9 +294,9 @@ func render(relations []recordrelations.Relation, tables map[recordrelations.Nam
 	}
 	b.WriteString("}\n\nvar compiled = []Relation{\n")
 	for _, r := range relations {
-		fmt.Fprintf(&b, "\t{Name: %s, Database: %q, Kind: %q, Owner: %q, ExecutionCapability: %q, RequiresTool: %q, WorkerRows: %q, Evidence: Evidence{Kind: %q, Identity: %s, Content: %s}, Untrusted: %s, Persistable: %t, Completeness: %q, Subject: %q, Requires: %s, Disambiguates: %s, Columns: %s, Arguments: %s},\n",
+		fmt.Fprintf(&b, "\t{Name: %s, Database: %q, Kind: %q, Owner: %q, ExecutionCapability: %q, RequiresTool: %q, WorkerRows: %q, Evidence: Evidence{Kind: %q, Identity: %s, Content: %s}, Untrusted: %s, Persistable: %t, Completeness: %q, Subject: %q, Requires: %s, Disambiguates: %s, OutcomeNotices: %s, Columns: %s, Arguments: %s},\n",
 			ident(string(r.Name)), r.Database, r.Kind, r.Owner, r.ExecutionCapability, r.RequiresTool, r.WorkerRows, r.Evidence.Kind, strs(r.Evidence.Identity), strs(r.Evidence.Content),
-			strs(r.Untrusted), r.Persistable, r.Completeness, r.Subject, requires(r.Requires), requires(r.Disambiguates), strs(r.Columns), strs(r.Arguments))
+			strs(r.Untrusted), r.Persistable, r.Completeness, r.Subject, requires(r.Requires), requires(r.Disambiguates), notices(r.OutcomeNotices), strs(r.Columns), strs(r.Arguments))
 	}
 	b.WriteString("}\n")
 	for _, r := range relations {
@@ -409,6 +410,17 @@ func ident(snake string) string {
 		b.WriteString(strings.ToUpper(part[:1]) + part[1:])
 	}
 	return b.String()
+}
+
+func notices(byOutcome map[string]string) string {
+	if len(byOutcome) == 0 {
+		return "nil"
+	}
+	entries := make([]string, 0, len(byOutcome))
+	for _, outcome := range slices.Sorted(maps.Keys(byOutcome)) {
+		entries = append(entries, fmt.Sprintf("%q: %q", outcome, byOutcome[outcome]))
+	}
+	return "map[string]string{" + strings.Join(entries, ", ") + "}"
 }
 
 func strs(list []string) string {
