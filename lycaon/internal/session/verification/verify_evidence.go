@@ -409,7 +409,7 @@ func (m *Service) evaluateGateEvidence(ctx context.Context, sess *api.Session, h
 		if currentRevision == "" || currentRootDigest == "" || revision != currentRevision || rootDigest != currentRootDigest {
 			continue
 		}
-		if checkStaleByObservation(m, ctx, sess, checkID) {
+		if m.checkStaleByObservation(ctx, sess, m.SourceEvidenceRoot(ctx, sess), checkID) {
 			continue
 		}
 		cwd, _ := rec.Artifacts["cwd"].(string)

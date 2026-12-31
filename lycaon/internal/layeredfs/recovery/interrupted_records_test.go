@@ -83,7 +83,7 @@ func TestListInterruptedRecordsIsolatesDamagedWorkerRecord(t *testing.T) {
 	// salvageIfInterruptedOrUnsealed with nothing interrupted since restores
 	// without error even when the worker has a damaged earlier record.
 	journal := &WorkerLifecycleJournal{WorkerID: "worker-A"}
-	gotRec, err := salvageIfInterruptedOrUnsealed(coord, journal, "view-3", "", checkpoint.Manifest{})
+	gotRec, err := salvageIfInterruptedOrUnsealed(t.Context(), coord, journal, "view-3", "", checkpoint.Manifest{})
 	testutil.FailErr(t, "salvageIfInterruptedOrUnsealed with damaged earlier record", err)
 	if gotRec != nil {
 		t.Fatalf("expected nil record for clean view-3, got %+v", gotRec)

@@ -729,7 +729,7 @@ func TestHostWakeActionableNeverConsumesWakeOnUnknownStateRead(t *testing.T) {
 			return &api.Session{ID: id}, nil
 		},
 		ImplementSessionState: func(context.Context, *api.Session) surface.ImplementSessionState {
-			return surface.ImplementSessionState{WorkerReadUnknown: true}
+			return surface.ImplementSessionState{WorkersUnread: errors.New("worker read failed")}
 		},
 	})
 	got, _ := actionable(t.Context(), HostWakeActionableInput{

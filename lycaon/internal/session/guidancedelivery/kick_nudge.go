@@ -459,7 +459,11 @@ func (m *Service) GateObligations(ctx context.Context, sessionID string, frame i
 	}
 	fb := m.gateFeedback
 	if m.workflows != nil && m.workflows.Policy != nil {
-		if manifest, ok := m.workflows.Policy.ActiveManifest(ctx, sessionID); ok {
+		manifest, err := m.workflows.Policy.ActiveManifest(ctx, sessionID)
+		if err != nil {
+			return nil, err
+		}
+		if manifest != nil {
 			fb = fb.WithWorkflowArchive(manifest.Archive)
 		}
 	}
