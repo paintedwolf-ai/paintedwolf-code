@@ -1,7 +1,6 @@
 package docedit
 
 import (
-	"cmp"
 	"errors"
 	"slices"
 	"strconv"
@@ -27,40 +26,6 @@ type Document struct {
 	values []*Value
 	// Quote spells the texts that have to stay recognizable in the file.
 	Quote Quoter
-}
-
-// Quoter is the one spelling of a text that later readers have to find in the
-// file, a quoted string on one line. For any other text it is "".
-type Quoter func(text string) (string, error)
-
-// spell keeps the format's own spelling of a text unless that hides it.
-func (q Quoter) spell(text, own string) (string, error) {
-	if q == nil || strings.Contains(own, text) {
-		return own, nil
-	}
-	quoted, err := q(text)
-	if err != nil {
-		return "", &Unrepresentable{Detail: err.Error()}
-	}
-	return cmp.Or(quoted, own), nil
-}
-
-// keys refuses a new key that only an escaped spelling could state.
-func (q Quoter) keys(v *Value) error {
-	if q == nil {
-		return nil
-	}
-	for i := range v.size() {
-		m := v.child(i)
-		quoted, err := q(m.Key)
-		if err != nil || quoted != "" && quoted != `"`+m.Key+`"` {
-			return &Unsayable{Kind: "key"}
-		}
-		if err := q.keys(m.Value); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // Result is one value a program returned and the document it came from, or a
@@ -179,9 +144,12 @@ func (d *Document) Edit(was []*Value, results []Result, read Reader) (string, er
 			return "", err
 		}
 	}
+	was, err := d.Quote.restated(was, results)
+	if err != nil {
+		return "", err
+	}
 	e := &editor{source: d.source}
 	var text string
-	var err error
 	switch d.format {
 	case JSON:
 		w := newJSONWriter(d.source, d.json)
@@ -201,6 +169,20 @@ func (d *Document) Edit(was []*Value, results []Result, read Reader) (string, er
 		return "", err
 	}
 	return text, d.confirm(text, results, read, e)
+}
+
+// Respelled returns a text that a printer wrote with every recognizable text
+// in the quoter's spelling.
+func (d *Document) Respelled(read Reader) (string, error) {
+	was, results := make([]*Value, len(d.values)), make([]Result, len(d.values))
+	for i, v := range d.values {
+		var err error
+		if was[i], err = blanked(v, func(v *Value) (bool, error) { return d.Quote.escapes(v.Text) }); err != nil {
+			return "", err
+		}
+		results[i] = Result{Value: v, Input: i}
+	}
+	return d.Edit(was, results, read)
 }
 
 func (d *Document) unchanged(was []*Value, results []Result) bool {

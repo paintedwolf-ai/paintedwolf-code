@@ -89,7 +89,8 @@ const MaxChangedFiles = api.MaxSourceContextLocations
 
 // MergeChild moves a child's outputs onto o. Effects that already happened
 // always cross. Advisory facts cross by scope. Program settlement facts cross
-// only with the whole program.
+// only with the whole program. Shown ends stay with the child: only whoever
+// returns a result knows whether it shows them.
 func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocationOut, scope MergeScope) {
 	if o == nil || child == nil || o == child {
 		return
@@ -141,9 +142,6 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 	}
 	for _, pin := range child.RecordDeliveries.Emitted {
 		o.addEmittedRecordPin(pin)
-	}
-	for _, end := range child.ShownEnds {
-		o.addShownEnd(end)
 	}
 	if child.Listener != nil {
 		o.Listener = child.Listener
@@ -321,13 +319,25 @@ func (o *ToolInvocationOut) addSourceDelivery(tag SourceDeliveryTag) {
 // the result closes what the session is owed for it. Only a tool that returns
 // the end itself names it; listing a record of the work does not.
 func (o *ToolInvocationOut) AddShownEnd(end api.ShownEnd) {
-	o.WithLock(func(o *ToolInvocationOut) { o.addShownEnd(end) })
+	o.WithLock(func(o *ToolInvocationOut) {
+		if end.SourceID != "" && !slices.Contains(o.ShownEnds, end) {
+			o.ShownEnds = append(o.ShownEnds, end)
+		}
+	})
 }
 
-func (o *ToolInvocationOut) addShownEnd(end api.ShownEnd) {
-	if end.SourceID != "" && !slices.Contains(o.ShownEnds, end) {
-		o.ShownEnds = append(o.ShownEnds, end)
-	}
+type resultKey struct{}
+
+// WithResult names the result that shows what runs under ctx: a program's, or
+// that of a job the program started.
+func WithResult(ctx context.Context, result *ToolInvocationOut) context.Context {
+	return context.WithValue(ctx, resultKey{}, result)
+}
+
+// ResultOf is the result WithResult named, or nil.
+func ResultOf(ctx context.Context) *ToolInvocationOut {
+	result, _ := ctx.Value(resultKey{}).(*ToolInvocationOut)
+	return result
 }
 
 // TakeShownEnds drains the shown ends for the result that shows them.

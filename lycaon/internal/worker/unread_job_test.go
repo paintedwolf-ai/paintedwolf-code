@@ -943,6 +943,19 @@ func TestDamagedJobReturnsDamagedErrorWithReadableTask(t *testing.T) {
 	}
 }
 
+// A failure record that cannot be read is said beside the error stored with it.
+func TestAnUnreadableFailureIsShownOnItsJob(t *testing.T) {
+	q := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
+	id := enqueueCancellationWorker(t, q)
+	_, err := q.store.db.ExecContext(t.Context(), `UPDATE worker_jobs SET error='stopped early', failure_json='[]' WHERE id=?`, id)
+	testutil.FailErr(t, "damage failure", err)
+	task, ok, err := q.reads.ReadTask(t.Context(), id)
+	testutil.FailErr(t, "read job", err)
+	if !ok || task.Failure == nil || task.Error != task.Failure.Message || !strings.Contains(task.Error, "stopped early\n") {
+		t.Fatalf("job = %+v", task)
+	}
+}
+
 // When producer A's scope, result, or merge status cannot be read, dependent B
 // stays readable and listable with A marked unreadable, and cannot start until A is repaired.
 func TestDamagedPrerequisiteKeepsDependentReadableAndBlocksStart(t *testing.T) {

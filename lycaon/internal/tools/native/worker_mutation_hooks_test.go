@@ -89,7 +89,7 @@ func TestWorkerMutationHooksTrackOnlyTheWorkerBranch(t *testing.T) {
 			tc := tools.ToolContext{
 				Turn: tools.InvocationTurn{TurnSurfaceID: surface},
 				Source: tools.InvocationSource{
-					WorkerCoord: spy, WorkerBranchRoot: branch,
+					WorkerCoord: spy, WorkerBranchRoot: branch, BranchWorkspace: testutil.CompleteBranchWorkspace{},
 					Roots: []projectroot.RootRef{{ID: "primary", Path: branch, IsPrimary: true}},
 				},
 			}
@@ -123,7 +123,7 @@ func TestWorkerMutationHookMapsNativeAbsolutePaths(t *testing.T) {
 		},
 	}
 	testutil.FailErr(t, "reserve native worker path", beforeWorkerMutation(t.Context(), tc, filepath.Join(branch, "main.go")))
-	if spy.before != 1 || spy.target != (tools.WorkerWriteTarget{RootID: "primary", Path: "main.go"}) {
+	if spy.before != 1 || spy.target != (tools.WorkerWriteTarget{RootID: projectroot.WorkerBranchRootID, Path: "main.go"}) {
 		t.Fatalf("reservation = %d %+v", spy.before, spy.target)
 	}
 	if err := beforeWorkerMutation(t.Context(), tc, filepath.Join(filepath.Dir(branch), "outside.go")); err == nil {

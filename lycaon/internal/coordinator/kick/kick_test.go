@@ -518,8 +518,11 @@ func TestTakePendingKickIDUnlessSkipsStale(t *testing.T) {
 	k := &KickEngine{}
 	k.QueueDeferred("s1", "coordinator-feedback-pending")
 	k.QueueDeferred("s1", "coordinator-feedback-received")
-	id := k.TakePendingKickIDUnless("s1", func(kickID, _ string) bool {
-		return kickID == "coordinator-feedback-pending"
+	id := k.TakePendingKickIDUnless("s1", func(kickID, _ string) KickStanding {
+		if kickID == "coordinator-feedback-pending" {
+			return KickCleared
+		}
+		return KickDue
 	})
 	if id != "coordinator-feedback-received" {
 		t.Fatalf("TakePendingKickIDUnless = %q want %s", id, "coordinator-feedback-received")

@@ -3,6 +3,7 @@ package session_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -117,6 +118,74 @@ func TestTurnDeliversEveryQueuedKickAndDropsNoticesForFinishedRounds(t *testing.
 	}
 	if id, ok := mgr.Runner.Coordinator.Kicks().PeekPendingKickID(sess.ID); ok {
 		t.Fatalf("kick %q still queued after the turn", id)
+	}
+}
+
+// unreadJobs cannot read one job while broken is set.
+type unreadJobs struct {
+	fixedJobs
+	broken *string
+}
+
+func (q unreadJobs) ReadTask(ctx context.Context, id string) (*api.WorkerTask, bool, error) {
+	if id == *q.broken {
+		return nil, false, errors.New("the job cannot be read")
+	}
+	return q.fixedJobs.ReadTask(ctx, id)
+}
+
+// A notice whose round cannot be read waits for a later turn. It keeps back
+// neither the person's message nor the notices queued behind it.
+func TestAnUnreadNoticeWaitsWithoutKeepingBackAMessage(t *testing.T) {
+	t.Setenv("LYCAON_LLM_MOCK", "1")
+	for _, readable := range []bool{true, false} {
+		t.Run(fmt.Sprintf("readable neighbour=%t", readable), func(t *testing.T) {
+			ctx := t.Context()
+			st := storetest.New(t, testdbseed.DefaultProjectID)
+			rec := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: ".", Text: "ok"}}}))
+			mgr := session.NewHost(st, session.Models{Client: rec, Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
+			oartest.InstallCloseoutPolicy(t, mgr)
+			wirePromptTestManager(t, mgr)
+			testutil.FailErr(t, "install anchor registry", mgr.Coordinator.Guidance.InstallAnchorRegistry())
+			mgr.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
+			broken := "job-unread"
+			mgr.SetWorkerQueue(unreadJobs{broken: &broken, fixedJobs: fixedJobs{
+				"job-unread": {ID: "job-unread", Status: api.WorkerStatusRunning},
+				"job-other":  {ID: "job-other", Status: api.WorkerStatusRunning},
+			}}, nil, nil)
+			sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create session", err)
+			jobs, first := []string{"job-unread"}, []string(nil)
+			if readable {
+				jobs, first = append(jobs, "job-other"), []string{"job-other"}
+			}
+			for _, job := range jobs {
+				facts := kick.WorkerRoundNoticeFacts{JobID: job, Worker: job, AgentType: "implementer", Kind: kick.RoundNoticeConsumption, ModelCalls: 40}
+				mgr.Coordinator.Guidance.Emit(ctx, sess.ID, anchor.WorkerRoundNotice, anchor.Envelope{Subject: job, WorkerRoundNotice: &facts})
+			}
+
+			for turn, want := range [][]string{first, append(slices.Clone(first), "job-unread")} {
+				text := fmt.Sprintf("message %d", turn)
+				_, err = mgr.Submissions.Prompt(ctx, sess.ID, text)
+				testutil.FailErr(t, "prompt", err)
+				messages, err := st.Transcript.GetMessages(ctx, sess.ID)
+				testutil.FailErr(t, "read messages", err)
+				var told []string
+				accepted := false
+				for _, msg := range messages {
+					accepted = accepted || msg.Content == text
+					for _, job := range jobs {
+						if strings.Contains(msg.Content, "`"+job+"`") {
+							told = append(told, job)
+						}
+					}
+				}
+				if !accepted || !slices.Equal(told, want) {
+					t.Fatalf("turn %d: message accepted = %t, told %v, want %v", turn, accepted, told, want)
+				}
+				broken = ""
+			}
+		})
 	}
 }
 

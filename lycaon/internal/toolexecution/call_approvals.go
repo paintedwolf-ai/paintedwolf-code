@@ -187,23 +187,31 @@ func (c *callApprovals) runsIn(written, reached string) bool {
 	return written == reached
 }
 
-// wholeCallReview is what a person answered about the whole command, as it
-// stands for a change one of its stages makes. What asks about the change
-// itself is not in it.
-func (c *callApprovals) wholeCallReview(action hitl.ProposedAction) *hitl.CurrentActionReview {
+// wholeCallApprovals are what a person answered about the whole command, as it
+// stands for a change or a record write one of its stages makes. What asks
+// about the change or the write itself is not in it.
+func (c *callApprovals) wholeCallApprovals() []*hitl.ApprovalResult {
 	if c = c.outermost(); c == nil {
 		return nil
 	}
-	review := &hitl.CurrentActionReview{SessionID: action.Scope.SessionID, ActionID: action.Invocation.ActionID}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	var out []*hitl.ApprovalResult
 	for _, item := range c.card {
-		if item.words != "" || item.approval == nil || item.approval.Decision == nil {
-			continue
+		if item.words == "" && item.approval != nil && item.approval.Decision != nil {
+			out = append(out, wholeCallReasons(item.approval))
 		}
-		review.Cited = append(review.Cited, item.approval.Decision.Cited...)
-		review.ReasonSegments = append(review.ReasonSegments, item.approval.Decision.ReasonSegments()...)
-		review.MatchedRules = append(review.MatchedRules, item.approval.MatchedRules...)
+	}
+	return out
+}
+
+// wholeCallReview is the whole command's answer as a review of action.
+func (c *callApprovals) wholeCallReview(action hitl.ProposedAction) *hitl.CurrentActionReview {
+	review := &hitl.CurrentActionReview{SessionID: action.Scope.SessionID, ActionID: action.Invocation.ActionID}
+	for _, approval := range c.wholeCallApprovals() {
+		review.Cited = append(review.Cited, approval.Decision.Cited...)
+		review.ReasonSegments = append(review.ReasonSegments, approval.Decision.ReasonSegments()...)
+		review.MatchedRules = append(review.MatchedRules, approval.MatchedRules...)
 	}
 	if len(review.Cited) == 0 {
 		return nil

@@ -1,26 +1,32 @@
-id: explore_readonly
-description: Readonly reviewer that runs checks and changes no files
+id: implement
+description: Implementer that runs checks and changes no files
 command_effects: [read_only, external_exec]
 command_tokens: [session-owned-process-control]
 tools:
   survey_repo: sticky
   summarize: sticky
-  command: sticky
-  python: sticky
-  command_output: sticky
   recall: sticky
+  scan_pack: true
+  scan_list: true
+  scan_summary: true
+  scan_query: true
+  scan_compare: true
   record_finding: sticky
   pack_board: sticky
   read_findings: sticky
   read_review: sticky
   request_decision: sticky
   message_coordinator: sticky
+  web_search: true
+  fetch_url: true
+  source_history: sticky
+  command: sticky
+  python: sticky
   complete_leg: sticky
-  source_history: true
-  scan_list: true
-  scan_summary: true
-  scan_query: true
-  scan_compare: true
+  skills_read: sticky
+  secret_generate: true
+  secret_list: true
+  secret_revoke: true
   render_view: true
   view_image: true
   view_video: true
@@ -30,29 +36,19 @@ tools:
   page_act: true
   page_snapshot: true
   page_close: true
-  skills_read: sticky
+  terminal_open: sticky
+  terminal_send: true
+  terminal_read: true
+  terminal_snapshot: true
+  terminal_close: sticky
+  command_output: sticky
+  held_result: true
+  held_stop: true
   wait: sticky
   watch: sticky
   watch_control: true
-  held_result: true
-  held_stop: true
 deny_tools:
-  - write
-  - edit
-  - replace_lines
-  - code_rewrite
-  - jq_edit
-  - chmod
-  - delete
-  - chown
-  - git_commit
-  - git_restore
-  - git_checkout
-  - git_merge
-  - git_stash
-  - secret_*
   - plan_from_blueprint
   - state_*
-  - handoff_*
 wait_conditions: [process_done, watch_match, http_ready, port_ready]
 watch_conditions: [process_done, process_output, http_ready, port_ready, file_change, git_ref, timer]

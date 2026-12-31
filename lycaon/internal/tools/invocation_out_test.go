@@ -26,8 +26,8 @@ const (
 	wholeProgramFact
 	// outerEnvelope describes the child's own call and never crosses.
 	outerEnvelope
-	// shownByResult crosses every merge and stays when a program leaves its
-	// call: the result that shows it takes it.
+	// shownByResult crosses no merge and stays when a program leaves its call:
+	// whoever returns the result that shows it takes it.
 	shownByResult
 )
 
@@ -141,13 +141,13 @@ func TestMergeChildAppliesEachFieldRule(t *testing.T) {
 			for name, rule := range invocationOutRules {
 				merged := !value.FieldByName(name).IsZero()
 				switch rule {
-				case committedEffect, shownByResult:
+				case committedEffect:
 					if !merged {
 						t.Errorf("effect %s did not cross", name)
 					}
-				case outerEnvelope:
+				case outerEnvelope, shownByResult:
 					if merged {
-						t.Errorf("envelope field %s crossed", name)
+						t.Errorf("own field %s crossed", name)
 					}
 				case wholeProgramFact:
 					if merged != (scope == tools.MergeProgram) {

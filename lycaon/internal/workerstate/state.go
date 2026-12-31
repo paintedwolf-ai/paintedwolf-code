@@ -99,6 +99,8 @@ type Facts struct {
 	// UnaccountedComplete is a complete result the coordinator has not
 	// accounted for.
 	UnaccountedComplete bool
+	// ResultUnreadable is a result nobody accounted for whose job cannot be read.
+	ResultUnreadable bool
 	// OpenChanges are result changes neither landed, rejected nor shelved.
 	OpenChanges bool
 	// ShelvedChanges are result changes left unlanded on purpose.
@@ -194,6 +196,9 @@ func Derive(f Facts) View {
 			ops = append(ops, OpAccount)
 		}
 		return View{State: api.WorkerStateDelivered, Reason: reason, Ops: append(ops, OpHistory)}
+	}
+	if f.ResultUnreadable {
+		return View{State: api.WorkerStateRecovering, Reason: ReasonUnreadable, Ops: append(changes, OpWithdraw, OpHistory)}
 	}
 	return View{State: api.WorkerStateIdle, Ops: append([]Operation{OpInstruct}, append(changes, OpHistory)...)}
 }

@@ -221,13 +221,11 @@ type FailedChange struct {
 // SettlementReport summarizes clean-success publication or failure discard of
 // the per-program workspace overlay.
 type SettlementReport struct {
-	CleanCompletion bool              `json:"clean_completion"`
-	Published       []PublishedChange `json:"published,omitempty"`
-	Discarded       []CanonicalTarget `json:"discarded,omitempty"`
-	// Unsaved names the changes that a failed publication did not reach.
-	Unsaved   []CanonicalTarget  `json:"unsaved,omitempty"`
-	Conflicts []RevisionConflict `json:"conflicts,omitempty"`
-	Failed    []FailedChange     `json:"failed,omitempty"`
+	CleanCompletion bool               `json:"clean_completion"`
+	Published       []PublishedChange  `json:"published,omitempty"`
+	Discarded       []CanonicalTarget  `json:"discarded,omitempty"`
+	Conflicts       []RevisionConflict `json:"conflicts,omitempty"`
+	Failed          []FailedChange     `json:"failed,omitempty"`
 	// Waiting changes go through and are not made yet.
 	Waiting             []CanonicalTarget `json:"waiting,omitempty"`
 	PartialFailure      error             `json:"-"`

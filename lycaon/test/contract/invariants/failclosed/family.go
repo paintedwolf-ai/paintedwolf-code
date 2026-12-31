@@ -33,6 +33,17 @@ var Family = invariants.Family{Name: "fail-closed", Invariants: []invariants.Inv
 		Check:   bindingIdentitiesRefuseUnknownProviders,
 	},
 	{
+		Name:  "installed-commands-have-one-reading",
+		Claim: "A rule about a program or its subcommand holds however the installed program is called.",
+		Anchors: []invariants.Anchor{
+			invariants.Decl(commandProgramDir, "InstalledCommands"),
+			invariants.Decl(commandProgramDir, "ResolveCommand"),
+			invariants.Decl(approvalRuleDir, "ApprovalRule"),
+			invariants.Decl("internal/toolcontract", "ExecutionStage"),
+		},
+		Check: installedCommandsHaveOneReading,
+	},
+	{
 		Name:    "record-readers-can-report-gaps",
 		Claim:   "Every coordination record reader carries a gap channel so no reader can drop a row silently.",
 		Anchors: []invariants.Anchor{invariants.Package(coordinationRecordsDir)},
@@ -76,7 +87,6 @@ var Family = invariants.Family{Name: "fail-closed", Invariants: []invariants.Inv
 			{Call: "check", Finding: "violation", Key: "internal/scan/store_rows.go:codeScanFromRow", Reason: "pre-existing row reader tracked for follow-up outside PR #4132"},
 			{Call: "check", Finding: "violation", Key: "internal/session/store/sql_compaction.go:readCompactionView", Reason: "pre-existing row reader tracked for follow-up outside PR #4132"},
 			{Call: "check", Finding: "violation", Key: "internal/session/store/sql_transcript_write.go:updateMessageSQL", Reason: "pre-existing row reader tracked for follow-up outside PR #4132"},
-			{Call: "check", Finding: "violation", Key: "internal/sourcesnapshot/read.go:load", Reason: "pre-existing row reader tracked for follow-up outside PR #4132"},
 		},
 		Check: storedRowReadersKeepDecodeErrors,
 	}, {

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"log/slog"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -120,24 +119,24 @@ func scanRootPath(path string) string {
 
 // scope is what one invocation may read of a root's scans. epoch is the
 // project root set the invocation's databases were opened with; after a later
-// attach or detach it no longer names live roots, and the read gets nothing.
-func (r scanRoots) scope(ctx context.Context, tctx tools.ToolContext, rootID, epoch string) (scanrecords.RootScope, bool) {
+// attach or detach it no longer names live roots, and the read gets nothing. A
+// project that cannot be read is an error, never a folder left out.
+func (r scanRoots) scope(ctx context.Context, tctx tools.ToolContext, rootID, epoch string) (scanrecords.RootScope, bool, error) {
 	projectID := strings.TrimSpace(tctx.Identity.ProjectID)
 	if projectID == "" || strings.TrimSpace(rootID) == "" || r.projects == nil {
-		return scanrecords.RootScope{}, false
+		return scanrecords.RootScope{}, false, nil
 	}
 	p, err := r.projects.Get(ctx, projectID)
-	if err != nil {
-		slog.WarnContext(ctx, "scan records of a root are not served", "root_id", rootID, "error", err)
-		return scanrecords.RootScope{}, false
+	if err != nil && !errors.Is(err, project.ErrNotFound) {
+		return scanrecords.RootScope{}, false, err
 	}
 	if p == nil || epoch != "" && epoch != strconv.Itoa(p.RootsGeneration) {
-		return scanrecords.RootScope{}, false
+		return scanrecords.RootScope{}, false, nil
 	}
 	attached := slices.IndexFunc(p.Roots, func(root project.Root) bool { return root.ID == rootID && root.Kind != project.RootKindOutside })
 	bound := slices.IndexFunc(tctx.Source.Roots, func(ref projectroot.RootRef) bool { return ref.ID == rootID && folderVisible(ref) })
 	if attached < 0 || bound < 0 {
-		return scanrecords.RootScope{}, false
+		return scanrecords.RootScope{}, false, nil
 	}
 	root := tctx.Source.Roots[bound]
 	return scanrecords.RootScope{
@@ -160,7 +159,7 @@ func (r scanRoots) scope(ctx context.Context, tctx tools.ToolContext, rootID, ep
 			}
 			return readCurrentFile(ctx, tctx, resolved)
 		},
-	}, true
+	}, true, nil
 }
 
 // scanRootReadable returns the profile's compiled path predicate together with
@@ -295,7 +294,10 @@ func (r scanRoots) toolScope(ctx context.Context, tctx tools.ToolContext) (scant
 		ProjectID: strings.TrimSpace(tctx.Identity.ProjectID),
 	}
 	for _, ref := range tctx.Source.Roots {
-		rootScope, ok := r.scope(ctx, tctx, ref.ID, "")
+		rootScope, ok, err := r.scope(ctx, tctx, ref.ID, "")
+		if err != nil {
+			return scantoolapi.CallerScope{}, err
+		}
 		if !ok {
 			continue
 		}

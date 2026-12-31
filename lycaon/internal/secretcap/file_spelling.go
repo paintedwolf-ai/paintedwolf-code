@@ -1,7 +1,6 @@
 package secretcap
 
 import (
-	"cmp"
 	"errors"
 	"slices"
 	"strings"
@@ -51,16 +50,14 @@ func (r *Resolution) NoteSpelling(id, text string) {
 	r.spellings[id] = append(r.spellings[id], text)
 }
 
-// spelled lists every text that stands for a value, the longest first.
+// spelled lists every text that stands for a value.
 func (r *Resolution) spelled(id string) []string {
 	value := r.values[id].value
 	if value == "" {
 		return nil
 	}
 	out := append([]string{value}, secretmatch.EncodedForms(value)...)
-	out = append(out, r.spellings[id]...)
-	slices.SortStableFunc(out, func(a, b string) int { return cmp.Compare(len(b), len(a)) })
-	return out
+	return append(out, r.spellings[id]...)
 }
 
 // RestoreReviewed turns the text a person approved, in which references stand
@@ -75,12 +72,13 @@ func (r *Resolution) RestoreReviewed(approved string, shown ...string) (string, 
 			return text, nil
 		}
 	}
+	spellings := r.hiddenSpellings(shown)
 	for id := range r.values {
 		token := secretmatch.ReferenceToken(id)
 		if !strings.Contains(approved, token) {
 			continue
 		}
-		hidden := r.hiddenSpellings(id, shown)
+		hidden := spellings[id]
 		if len(hidden) > 1 {
 			return "", errSeveralSpelling
 		}
@@ -91,18 +89,15 @@ func (r *Resolution) RestoreReviewed(approved string, shown ...string) (string, 
 	return r.Substitute(approved)
 }
 
-// hiddenSpellings are the texts of one value that its reference replaced.
-func (r *Resolution) hiddenSpellings(id string, shown []string) []string {
-	var hidden []string
-	rest := slices.Clone(shown)
-	for _, spelling := range r.spelled(id) {
-		found := false
-		for i, text := range rest {
-			found = found || strings.Contains(text, spelling)
-			rest[i] = strings.ReplaceAll(text, spelling, "\x00")
-		}
-		if found {
-			hidden = append(hidden, spelling)
+// hiddenSpellings are, by value, the texts that references replaced in shown.
+func (r *Resolution) hiddenSpellings(shown []string) map[string][]string {
+	hidden := map[string][]string{}
+	for _, text := range shown {
+		_, replaced := r.replaceSpellings(text)
+		for _, s := range replaced {
+			if !slices.Contains(hidden[s.id], s.text) {
+				hidden[s.id] = append(hidden[s.id], s.text)
+			}
 		}
 	}
 	return hidden

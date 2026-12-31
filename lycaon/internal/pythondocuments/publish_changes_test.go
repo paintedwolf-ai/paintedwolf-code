@@ -13,20 +13,13 @@ func publishChanges(ctx context.Context, overlay *OverlayAdapter) (*pythonruntim
 	defer overlay.ClearOverlay()
 	changes := overlay.SnapshotMutations()
 	expected := ExpectRevisions(overlay.Store(), overlay, changes, nil)
-	for i, change := range changes {
+	for _, change := range changes {
 		change, landing := expected.Begin(ctx, change)
 		made, committed, err := PublishStagedMutation(ctx, overlay.Store(), overlay, change)
 		report.Published = append(report.Published, made.Published...)
 		report.Conflicts = append(report.Conflicts, made.Conflicts...)
 		if err != nil {
 			report.CleanCompletion, report.PartialFailure, report.PartialFailureError = false, err, err.Error()
-			unsavedStart := i
-			if len(made.Published) > 0 {
-				unsavedStart = i + 1
-			}
-			for _, rem := range changes[unsavedStart:] {
-				report.Unsaved = append(report.Unsaved, rem.Target)
-			}
 			return report, err
 		}
 		landing.Folders(ctx)

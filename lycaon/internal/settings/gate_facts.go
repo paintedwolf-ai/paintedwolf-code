@@ -1,6 +1,8 @@
 package settings
 
 import (
+	"cmp"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -143,6 +145,7 @@ func effectiveAskRulesForLayer(
 		matches = append(matches, rule)
 		fact := gate.UserRule{Category: string(rule.Category), Pattern: rule.Pattern, Subject: subject}
 		primary = &fact
+		matches = append(matches, asksBeside(rules, action, rule)...)
 	}
 	if !hostCovered {
 		if rule, ok := matchHostResourceRules(rules, action.Resources.HostResources, action.Resources.HostResourceFamilies); ok &&
@@ -158,6 +161,37 @@ func effectiveAskRulesForLayer(
 		}
 	}
 	return matches, primary
+}
+
+// asksBeside are the ask rules that an answer about first leaves open: those
+// about commands the action may run as that first does not cover.
+func asksBeside(rules []ApprovalRule, action hitl.ProposedAction, first ApprovalRule) []ApprovalRule {
+	var beside []ApprovalRule
+	for open := commandsLeftBy(first, action, launchCommands(action.Invocation)); len(open) > 0; {
+		var asks []ApprovalRule
+		for _, rule := range rules {
+			if rule.Category == ApprovalCategoryTool && rule.Effect == ApprovalEffectAsk && len(commandsLeftBy(rule, action, open)) < len(open) {
+				asks = append(asks, rule)
+			}
+		}
+		_, next, ok := matchGeneralRules(asks, action)
+		if !ok {
+			break
+		}
+		beside, open = append(beside, next), commandsLeftBy(next, action, open)
+	}
+	return beside
+}
+
+// commandsLeftBy are the commands that rule does not cover. A rule about the
+// tool that ran the action, or about anything but a tool, covers them all.
+func commandsLeftBy(rule ApprovalRule, action hitl.ProposedAction, commands []commandIdentity) []commandIdentity {
+	if rule.Category != ApprovalCategoryTool || matchedEntryName(rule.Pattern, action.Invocation) != "" {
+		return nil
+	}
+	return slices.DeleteFunc(slices.Clone(commands), func(command commandIdentity) bool {
+		return matchedToolName(rule.Pattern, hitl.ActionInvocation{Tool: command.tool, NativeCommand: command.command}) != ""
+	})
 }
 
 func containsApprovalRule(rules []ApprovalRule, candidate ApprovalRule) bool {
@@ -238,9 +272,11 @@ func askPolicyRuleFor(rules []ApprovalRule, action hitl.ProposedAction, actionLe
 	return ApprovalRule{}, "", false
 }
 
+// generalRuleSubject is what a rule asks about. A rule that covers the tool
+// that ran a stage asks about that tool, so one answer holds for its stages.
 func generalRuleSubject(rule ApprovalRule, action hitl.ProposedAction) string {
 	if rule.Category == ApprovalCategoryTool {
-		return matchedToolName(rule.Pattern, action.Invocation)
+		return cmp.Or(matchedEntryName(rule.Pattern, action.Invocation), matchedToolName(rule.Pattern, action.Invocation))
 	}
 	return action.Invocation.Tool
 }

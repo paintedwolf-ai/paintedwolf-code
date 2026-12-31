@@ -1,0 +1,1 @@
+- **Write:** {% if write_scope_set %}`{{ write_globs|join:"`, `" }}`{% else %}Every project path.{% endif %}

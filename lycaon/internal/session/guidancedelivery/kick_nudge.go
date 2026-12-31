@@ -113,62 +113,76 @@ func (m *Service) EmitEager(ctx context.Context, sessionID string, id anchor.ID,
 
 // DeliverPending records, for the turn being opened, every result the session
 // is owed but those shows names, then every queued kick, oldest first. A turn
-// opened for one fact so also sees the facts that waited before it. A result
-// that cannot be read stays owed; if nothing else was recorded, it is returned
+// opened for one fact so also sees the facts that waited before it. What cannot
+// be read waits for a later turn; if nothing else was recorded, it is returned
 // as owedresults.ErrUnread.
 func (m *Service) DeliverPending(ctx context.Context, sessionID string, shows map[owedresults.Kind][]string) error {
 	told, unread, err := m.deliverOwed(ctx, sessionID, shows)
 	if err != nil {
-		return err
+		return errors.Join(err, unread)
 	}
-	kicked, err := m.deliverKicks(ctx, sessionID)
-	if err != nil || unread == nil {
-		return err
+	kicked, unreadKicks, err := m.deliverKicks(ctx, sessionID)
+	unread = errors.Join(unread, unreadKicks)
+	if err != nil {
+		return errors.Join(err, unread)
+	}
+	if unread == nil {
+		return nil
 	}
 	if !told && !kicked {
-		return &noticeerr.UnreadError{Fact: "owed results", Cause: errors.Join(owedresults.ErrUnread, unread)}
+		return &noticeerr.UnreadError{Fact: "owed results and notices", Cause: errors.Join(owedresults.ErrUnread, unread)}
 	}
-	slog.WarnContext(ctx, "a turn opens without results that cannot be read", "session_id", sessionID, "error", unread)
+	slog.WarnContext(ctx, "a turn opens without results or notices that cannot be read", "session_id", sessionID, "error", unread)
 	return nil
 }
 
 // deliverKicks records the queued kicks and reports whether there was one.
-func (m *Service) deliverKicks(ctx context.Context, sessionID string) (kicked bool, err error) {
+// unread is why others stay queued.
+func (m *Service) deliverKicks(ctx context.Context, sessionID string) (kicked bool, unread, err error) {
 	kicks := m.kicks
+	type notice struct{ id, subject string }
+	unreadable := map[notice]bool{}
 	renderCtx, ok, err := m.renderContext(ctx, sessionID)
 	if err != nil {
-		return kicked, fmt.Errorf("build coordinator kick render context: %w", err)
+		return kicked, nil, fmt.Errorf("build coordinator kick render context: %w", err)
 	}
 	if !ok {
-		return kicked, nil
+		return kicked, nil, nil
 	}
 	for range kick.MaxQueuedGuidance + 1 {
-		var observeErr error
-		kickID := kicks.TakePendingKickIDUnless(sessionID, func(id, subject string) bool {
+		kickID := kicks.TakePendingKickIDUnless(sessionID, func(id, subject string) kick.KickStanding {
+			key := notice{id, subject}
+			if unreadable[key] {
+				return kick.KickUnread
+			}
 			cleared, err := m.cleared(ctx, sessionID, id, subject)
-			observeErr = err
-			return err == nil && cleared
+			switch {
+			case err != nil:
+				unreadable[key] = true
+				unread = errors.Join(unread, fmt.Errorf("read whether guidance %s %s still applies: %w", id, subject, err))
+				return kick.KickUnread
+			case cleared:
+				return kick.KickCleared
+			}
+			return kick.KickDue
 		})
-		if observeErr != nil {
-			return kicked, fmt.Errorf("observe guidance before delivery: %w", observeErr)
-		}
 		if kickID == "" {
-			return kicked, nil
+			return kicked, unread, nil
 		}
 		rendered, lease, ok, err := kicks.RenderPendingNudgeParts(ctx, sessionID, renderCtx)
 		if err != nil {
-			return kicked, fmt.Errorf("render pending coordinator kick: %w", err)
+			return kicked, unread, fmt.Errorf("render pending coordinator kick: %w", err)
 		}
 		if !ok {
 			continue
 		}
 		if _, err := m.appendHostKickMessage(ctx, sessionID, kickID, rendered.Text, rendered.Parts...); err != nil {
-			return kicked, err
+			return kicked, unread, err
 		}
 		kicks.AckPendingNudge(sessionID, lease)
 		kicked = true
 	}
-	return kicked, nil
+	return kicked, unread, nil
 }
 
 func (m *Service) appendHostKickMessage(ctx context.Context, sessionID, kickID, nudge string, parts ...api.MessageContentPart) (api.Message, error) {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -46,7 +47,7 @@ func TestARoundsNoticeOutlivesAFailedReadOfItsRound(t *testing.T) {
 		if pending := svc.PendingIDs(t.Context(), session); !slices.Contains(pending, anchor.InformRender(anchor.WorkerRoundNotice)) {
 			t.Fatalf("a round that could not be read lost its notice: %v", pending)
 		}
-		if err := svc.DeliverPending(t.Context(), session, nil); !errors.Is(err, reads.unread) || len(told) != 0 {
+		if err := svc.DeliverPending(t.Context(), session, nil); !errors.Is(err, reads.unread) || !errors.Is(err, owedresults.ErrUnread) || len(told) != 0 {
 			t.Fatalf("a turn opened on an unread round told %d notices with error %v", len(told), err)
 		}
 		reads.unread = nil

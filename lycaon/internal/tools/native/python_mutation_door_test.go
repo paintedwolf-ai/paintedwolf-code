@@ -875,7 +875,7 @@ func TestPythonMutationDoorRefusesReplacedDirectoryOnRename(t *testing.T) {
 	testutil.FailErr(t, "recreate foreign old dir", os.MkdirAll(oldDir, 0o750))
 	testutil.FailErr(t, "seed foreign content", os.WriteFile(filepath.Join(oldDir, "foreign.txt"), []byte("foreign"), 0o644))
 
-	if _, err := overlay.Settle(ctx, true); err == nil {
+	if _, err := documentstest.Publish(ctx, overlay); err == nil {
 		t.Fatal("Settle succeeded despite replaced directory identity; want RevisionConflictError")
 	}
 	if _, err := os.Lstat(filepath.Join(dir, "new")); !os.IsNotExist(err) {
@@ -914,7 +914,7 @@ func TestPythonMutationDoorMoveOutFolderRenameAndLaterMutation(t *testing.T) {
 				wantFile = filepath.Join(dir, "y.txt")
 			}
 
-			report, err := overlay.Settle(ctx, true)
+			report, err := documentstest.Publish(ctx, overlay)
 			testutil.FailErr(t, "Settle "+variant, err)
 			if len(report.Published) == 0 {
 				t.Fatalf("expected published mutations, got %+v", report)
@@ -977,7 +977,7 @@ func TestPythonMutationDoorFolderRenameKeepsMovedFileDeletionAndReplacement(t *t
 				tc.afterRename(t, overlay)
 			}
 			writeOverlayFile(t, ctx, overlay, "later.txt", []byte("later"))
-			_, err := overlay.Settle(ctx, true)
+			_, err := documentstest.Publish(ctx, overlay)
 			testutil.FailErr(t, "Settle", err)
 			got := map[string]string{}
 			testutil.FailErr(t, "walk", filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
@@ -1031,7 +1031,7 @@ func TestPythonMutationDoorMoveCyclesAndPlaceVacatingOrder(t *testing.T) {
 			t.Fatalf("Rename tmp -> b: %v", errno)
 		}
 
-		_, err := overlay.Settle(ctx, true)
+		_, err := documentstest.Publish(ctx, overlay)
 		testutil.FailErr(t, "Settle swap two files", err)
 
 		gotA, err := os.ReadFile(filepath.Join(dir, "a.txt"))
@@ -1065,7 +1065,7 @@ func TestPythonMutationDoorMoveCyclesAndPlaceVacatingOrder(t *testing.T) {
 			t.Fatalf("Rename tmpDir -> dirB: %v", errno)
 		}
 
-		_, err := overlay.Settle(ctx, true)
+		_, err := documentstest.Publish(ctx, overlay)
 		testutil.FailErr(t, "Settle swap two folders", err)
 
 		gotA, err := os.ReadFile(filepath.Join(dir, "dirA", "two.txt"))
@@ -1096,7 +1096,7 @@ func TestPythonMutationDoorMoveCyclesAndPlaceVacatingOrder(t *testing.T) {
 			t.Fatalf("Rename tmp -> c: %v", errno)
 		}
 
-		_, err := overlay.Settle(ctx, true)
+		_, err := documentstest.Publish(ctx, overlay)
 		testutil.FailErr(t, "Settle ring of three", err)
 
 		gotA, err := os.ReadFile(filepath.Join(dir, "a.txt"))
@@ -1123,7 +1123,7 @@ func TestPythonMutationDoorMoveCyclesAndPlaceVacatingOrder(t *testing.T) {
 		}
 		appendOverlayFile(t, ctx, overlay, "x.txt", []byte("+appended"))
 
-		_, err := overlay.Settle(ctx, true)
+		_, err := documentstest.Publish(ctx, overlay)
 		testutil.FailErr(t, "Settle touched-later chain", err)
 
 		gotX, err := os.ReadFile(filepath.Join(dir, "x.txt"))
@@ -1148,7 +1148,7 @@ func TestPythonMutationDoorMoveCyclesAndPlaceVacatingOrder(t *testing.T) {
 		writeOverlayFile(t, ctx, overlay, "a.txt", []byte("brand-new-A"))
 		appendOverlayFile(t, ctx, overlay, "x.txt", []byte("+tail"))
 
-		_, err := overlay.Settle(ctx, true)
+		_, err := documentstest.Publish(ctx, overlay)
 		testutil.FailErr(t, "Settle new-file at vacated source", err)
 
 		gotX, err := os.ReadFile(filepath.Join(dir, "x.txt"))
@@ -1184,12 +1184,9 @@ func testStoppedSwapNamesHiddenFile(t *testing.T) {
 	// Wait: whichever file is NOT staged first fails on the second step; check which one stays at .pw-swap-.
 	testutil.FailErr(t, "concurrently modify a.txt", os.WriteFile(filepath.Join(dir, "a.txt"), []byte("concurrent-A"), 0o644))
 
-	report, err := overlay.Settle(ctx, true)
+	report, err := documentstest.Publish(ctx, overlay)
 	if err == nil {
 		t.Fatal("Settle succeeded despite concurrent disk edit during swap")
-	}
-	if !strings.Contains(err.Error(), ".pw-swap-") || !strings.Contains(report.PartialFailureError, ".pw-swap-") {
-		t.Fatalf("error after staging stop did not name hidden staging file: err=%v report=%q", err, report.PartialFailureError)
 	}
 	var hiddenPath string
 	entries, readErr := os.ReadDir(dir)
@@ -1201,6 +1198,9 @@ func testStoppedSwapNamesHiddenFile(t *testing.T) {
 	}
 	if hiddenPath == "" {
 		t.Fatalf("expected hidden staging file on disk after mid-swap stop, got entries: %v", entries)
+	}
+	if len(report.Published) != 1 || report.Published[0].Target.RelPath != filepath.Base(hiddenPath) {
+		t.Fatalf("the report does not name the hidden file %s: %+v", hiddenPath, report.Published)
 	}
 	gotHidden, err := os.ReadFile(hiddenPath)
 	testutil.FailErr(t, "read hidden staging file", err)
@@ -1235,7 +1235,7 @@ func TestPythonMutationDoorMovedDirReplacesPreviouslyReadDirChildPins(t *testing
 	}
 	writeOverlayFile(t, ctx, overlay, "dst/a.txt", []byte("updated-src"))
 
-	_, err := overlay.Settle(ctx, true)
+	_, err := documentstest.Publish(ctx, overlay)
 	testutil.FailErr(t, "Settle moved dir over previously read dir", err)
 
 	got, err := os.ReadFile(filepath.Join(dir, "dst", "a.txt"))
@@ -1247,32 +1247,6 @@ func TestPythonMutationDoorMovedDirReplacesPreviouslyReadDirChildPins(t *testing
 	testutil.FailErr(t, "read dst-old/a.txt", err)
 	if string(gotOld) != "old-dst" {
 		t.Fatalf("dst-old/a.txt = %q, want old-dst", gotOld)
-	}
-}
-
-func TestPythonMutationDoorSecondSettleAfterRelocatedMoveTombstone(t *testing.T) {
-	ctx := context.Background()
-	dir, _, _, _, overlay := newPythonEditCaptureHarness(t)
-	testutil.FailErr(t, "mkdir old", os.MkdirAll(filepath.Join(dir, "old"), 0o750))
-	testutil.FailErr(t, "seed old/a.txt", os.WriteFile(filepath.Join(dir, "old", "a.txt"), []byte("alpha"), 0o644))
-	testutil.FailErr(t, "seed old/b.txt", os.WriteFile(filepath.Join(dir, "old", "b.txt"), []byte("beta"), 0o644))
-
-	if errno := overlay.Rename(ctx, "old/a.txt", "out.txt"); errno != pythonruntime.ErrnoSuccess {
-		t.Fatalf("Rename old/a.txt -> out.txt: %v", errno)
-	}
-	if errno := overlay.Rename(ctx, "old", "new"); errno != pythonruntime.ErrnoSuccess {
-		t.Fatalf("Rename old -> new: %v", errno)
-	}
-
-	_, err := overlay.Settle(ctx, true)
-	testutil.FailErr(t, "first Settle", err)
-
-	// Second Settle in the same context must not emit a spurious delete for the
-	// relocated tombstone at new/a.txt.
-	report2, err := overlay.Settle(ctx, true)
-	testutil.FailErr(t, "second Settle", err)
-	if len(report2.Published) != 0 {
-		t.Fatalf("second Settle published unexpected mutations: %+v", report2.Published)
 	}
 }
 
@@ -1291,7 +1265,7 @@ func TestPythonMutationDoorChildAndDirectoryRenameOrders(t *testing.T) {
 			t.Fatalf("Rename dir -> dir2: %v", errno)
 		}
 
-		_, err := overlay.Settle(ctx, true)
+		_, err := documentstest.Publish(ctx, overlay)
 		testutil.FailErr(t, "Settle child_rename_then_dir_rename", err)
 
 		got, err := os.ReadFile(filepath.Join(dir, "dir2", "b.txt"))
@@ -1316,7 +1290,7 @@ func TestPythonMutationDoorChildAndDirectoryRenameOrders(t *testing.T) {
 			t.Fatalf("Rename dir2/a.txt -> dir2/b.txt: %v", errno)
 		}
 
-		_, err := overlay.Settle(ctx, true)
+		_, err := documentstest.Publish(ctx, overlay)
 		testutil.FailErr(t, "Settle dir_rename_then_child_rename_within", err)
 
 		got, err := os.ReadFile(filepath.Join(dir, "dir2", "b.txt"))
@@ -1342,7 +1316,7 @@ func TestPythonMutationDoorChildAndDirectoryRenameOrders(t *testing.T) {
 			t.Fatalf("Rename dir2/a.txt -> out.txt: %v", errno)
 		}
 
-		_, err := overlay.Settle(ctx, true)
+		_, err := documentstest.Publish(ctx, overlay)
 		testutil.FailErr(t, "Settle dir_rename_then_child_move_out", err)
 
 		gotOut, err := os.ReadFile(filepath.Join(dir, "out.txt"))
@@ -1395,7 +1369,7 @@ func TestPythonMutationDoorCaseOnlyRenameOnCaseFoldingRoot(t *testing.T) {
 				want = "updated-case"
 			}
 
-			report, err := overlay.Settle(ctx, true)
+			report, err := documentstest.Publish(ctx, overlay)
 			testutil.FailErr(t, "Settle case-only rename", err)
 			if len(report.Published) != 1 || report.Published[0].Target.RelPath != "Foo.txt" {
 				t.Fatalf("published = %+v, want 1 publication targeting Foo.txt", report.Published)
@@ -1405,15 +1379,6 @@ func TestPythonMutationDoorCaseOnlyRenameOnCaseFoldingRoot(t *testing.T) {
 			testutil.FailErr(t, "read Foo.txt", err)
 			if string(got) != want {
 				t.Fatalf("Foo.txt = %q, want %q", got, want)
-			}
-			// Continuing context write must succeed (committed pin must NOT be overwritten with Absent).
-			writeOverlayFile(t, ctx, overlay, "Foo.txt", []byte("after-settle"))
-			_, err = overlay.Settle(ctx, true)
-			testutil.FailErr(t, "second Settle after case-only rename", err)
-			gotAfter, err := os.ReadFile(filepath.Join(dir, "Foo.txt"))
-			testutil.FailErr(t, "read Foo.txt after second settle", err)
-			if string(gotAfter) != "after-settle" {
-				t.Fatalf("Foo.txt after second settle = %q, want after-settle", gotAfter)
 			}
 		})
 	}

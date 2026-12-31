@@ -21,7 +21,7 @@ func settleParked(r *ProgramRuntime, ctx context.Context, run *programRun, endin
 	if !ending.continued.Load() {
 		parked.HoldUntilTold(func() { tools.ReleaseFires(ending.fires) })
 	}
-	parked.Settle(ctx, content, ending.shown, err)
+	parked.Settle(ctx, content, ending.shownEnds(run), err)
 }
 
 func (r *ProgramRuntime) renderParkedResult(ctx context.Context, run *programRun, content string, extra guidance.ToolResultFacts) string {
