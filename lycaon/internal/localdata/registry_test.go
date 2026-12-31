@@ -344,9 +344,15 @@ func TestSessionScratchStatusAndClear(t *testing.T) {
 	reg, err := New(base)
 	testutil.FailErr(t, "New", err)
 
+	control, err := reg.Status(t.Context(), BucketFetchCache)
+	testutil.FailErr(t, "control bucket status", err)
+	if !control.Rebuildable {
+		t.Fatalf("control bucket %q should be rebuildable: %+v", BucketFetchCache, control)
+	}
+
 	st, err := reg.Status(t.Context(), BucketSessionScratch)
 	testutil.FailErr(t, "status empty", err)
-	if st.Present || st.Bytes != 0 {
+	if st.Present || st.Bytes != 0 || st.Rebuildable {
 		t.Fatalf("empty status: %+v", st)
 	}
 
@@ -354,21 +360,21 @@ func TestSessionScratchStatusAndClear(t *testing.T) {
 	testutil.FailErr(t, "mkdir", os.MkdirAll(scratchDir, 0o700))
 	st, err = reg.Status(t.Context(), BucketSessionScratch)
 	testutil.FailErr(t, "status of an empty folder", err)
-	if st.Present {
-		t.Fatalf("an empty session folder reported content: %+v", st)
+	if st.Present || st.Rebuildable {
+		t.Fatalf("an empty session folder reported content or rebuildable: %+v", st)
 	}
 	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(scratchDir, "scratch.txt"), []byte("temporary data"), 0o600))
 
 	st, err = reg.Status(t.Context(), BucketSessionScratch)
 	testutil.FailErr(t, "status", err)
-	if !st.Present || st.Bytes < 10 {
-		t.Fatalf("want present with bytes: %+v", st)
+	if !st.Present || st.Bytes < 10 || st.Rebuildable {
+		t.Fatalf("want present non-rebuildable with bytes: %+v", st)
 	}
 
 	testutil.FailErr(t, "clear session scratch", reg.ClearOne(t.Context(), BucketSessionScratch))
 	st, err = reg.Status(t.Context(), BucketSessionScratch)
 	testutil.FailErr(t, "status after clear", err)
-	if st.Present || st.Bytes != 0 {
+	if st.Present || st.Bytes != 0 || st.Rebuildable {
 		t.Fatalf("status after clear: %+v", st)
 	}
 }
