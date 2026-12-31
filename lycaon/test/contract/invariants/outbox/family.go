@@ -33,7 +33,7 @@ var silentMutators = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "internal/workerrecords/messages.go:AppendMessage", Reason: "stores a message and advances its worker's sequence; recipients read their page on their next request"},
 	{Call: "check", Finding: "violation", Key: "internal/workerrecords/dispositions.go:AccountJobsTx", Reason: "marks results accounted inside the caller's transaction; the roster reads dispositions on each request and no event payload carries one"},
 	{Call: "check", Finding: "violation", Key: "internal/workerrecords/dispositions.go:accountResultRow", Reason: "marks one result accounted; the roster reads dispositions on each request and no event payload carries one"},
-	{Call: "check", Finding: "violation", Key: "internal/workerrecords/dispositions.go:SetChange", Reason: "records a result's change state; the roster reads dispositions on each request and no event payload carries one"},
+	{Call: "check", Finding: "violation", Key: "internal/workerrecords/dispositions.go:setChangeInTx", Reason: "records a result's change state; the roster reads dispositions on each request and no event payload carries one"},
 
 	// Path reservations.
 	{Call: "check", Finding: "violation", Key: "internal/call/manager_impl.go:Reserve", Reason: "records one path reservation; reservations are coordination state that worker promotion releases in its own transaction"},
@@ -114,6 +114,8 @@ var silentMutators = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "internal/worker/sql_merge_lease.go:RenewMergeApply", Reason: "extends a worker job's merge-apply lease deadline"},
 	{Call: "check", Finding: "violation", Key: "internal/worker/sql_query.go:MarkOutcomeDelivered", Reason: "records that a worker outcome reached its parent; the parent's transcript append announces the delivery"},
 	{Call: "check", Finding: "violation", Key: "internal/worker/sql_queue_enqueue.go:RequestCancellation", Reason: "fences a job's claims and outcomes before its runtime stops; the job announces when cancellation settles"},
+	{Call: "check", Finding: "violation", Key: "internal/worker/sql_queue_enqueue.go:RequestClaimCancellation", Reason: "fences one stopped attempt the same way; the job announces when cancellation settles"},
+	{Call: "check", Finding: "violation", Key: "internal/hitl/approval_operation_store.go:rollbackApprovalOperation", Reason: "takes back a prepared approval that never committed; the checkpoint keeps its state, and only the commit changes and announces it"},
 	{Call: "check", Finding: "violation", Key: "internal/workflow/persistence/verdicts.go:PrepareVerdictOperation", Reason: "prepares an internal replay/recovery receipt; the workflow transition announces atomically when the verdict commits"},
 	{Call: "check", Finding: "violation", Key: "internal/workflow/persistence/verdicts.go:MarkVerdictEvidencePublished", Reason: "marks the internal accepted receipt's evidence delivery; the verdict commit already announced the run projection"},
 	{Call: "check", Finding: "violation", Key: "internal/workflow/persistence/verdicts.go:ResolveVerdictOperationDiverged", Reason: "terminally resolves an internal recovery receipt without changing the run; diagnostic recovery state is not a workflow wire transition"},

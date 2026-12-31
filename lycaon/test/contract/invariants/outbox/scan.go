@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"go/types"
 	"maps"
+	"slices"
 	"sort"
 	"strings"
 
@@ -212,29 +213,7 @@ func (tree outboxTree) scan(r *invariants.Run) (*outboxScan, error) {
 			scan.writers[table] = append(scan.writers[table], fn.key)
 		}
 	}
-	// A tx-scoped helper that writes an event table and relies on its caller to
-	// announce (covered by one caller, e.g. a fixture path) must not hide another
-	// caller that reaches the same helper without announcing.
-	for changed := true; changed; {
-		changed = false
-		for _, fn := range scan.funcs {
-			if fn.queryLayer {
-				continue
-			}
-			for _, target := range fn.targets {
-				callee := byObj[target]
-				if callee == nil || !callee.txScoped || scan.announces[callee] || !scan.callerAnnounces[callee] {
-					continue
-				}
-				for table := range callee.tables {
-					if scan.eventTables[table] && !fn.tables[table] {
-						fn.tables[table] = true
-						changed = true
-					}
-				}
-			}
-		}
-	}
+	scan.charge(scan.announces, scan.callerAnnounces, func(fn *outboxFunc) map[string]bool { return fn.tables })
 	return scan, nil
 }
 
@@ -242,8 +221,9 @@ func (tree outboxTree) scan(r *invariants.Run) (*outboxScan, error) {
 // types.Func.FullName reports them. A function reaches a door when it calls
 // one, or calls a reaching function of its own package or hands it its
 // transaction; reaching a door anywhere else does not put it in this
-// function's transaction. A reaching function covers its own package's
-// helpers, and a covered function covers the helpers it hands its transaction.
+// function's transaction. A helper handed a transaction is covered by one
+// caller that reaches a door or is covered; charge then finds its other callers.
+// Any other helper is covered only when every caller in its package reaches one.
 func (scan *outboxScan) scopes(doors map[string]bool) (reaches, covered map[*outboxFunc]bool) {
 	reaches, covered = map[*outboxFunc]bool{}, map[*outboxFunc]bool{}
 	for changed := true; changed; {
@@ -261,38 +241,56 @@ func (scan *outboxScan) scopes(doors map[string]bool) (reaches, covered map[*out
 			}
 		}
 	}
-	// A helper is covered only if it has at least one in-scope caller AND every
-	// in-scope caller reaches a door or is itself covered (greatest fixed point).
-	inScopeCallers := map[*outboxFunc][]*outboxFunc{}
+	callers := map[*outboxFunc][]*outboxFunc{}
 	for _, fn := range scan.funcs {
 		for _, target := range fn.targets {
-			callee := scan.byObj[target]
-			if callee == nil || callee == fn {
-				continue
-			}
-			if callee.txScoped || callee.pkg == fn.pkg {
-				inScopeCallers[callee] = append(inScopeCallers[callee], fn)
+			if callee := scan.byObj[target]; callee != nil && callee != fn && fn.shares(callee) {
+				callers[callee] = append(callers[callee], fn)
 			}
 		}
 	}
-	for callee, callers := range inScopeCallers {
-		if len(callers) > 0 && !reaches[callee] {
-			covered[callee] = true
-		}
-	}
+	covers := func(caller *outboxFunc) bool { return reaches[caller] || covered[caller] }
 	for changed := true; changed; {
 		changed = false
-		for callee := range covered {
-			for _, caller := range inScopeCallers[callee] {
-				if !reaches[caller] && !covered[caller] {
-					delete(covered, callee)
-					changed = true
-					break
+		for callee, from := range callers {
+			if reaches[callee] || covered[callee] {
+				continue
+			}
+			if callee.txScoped {
+				covered[callee] = slices.ContainsFunc(from, covers)
+			} else {
+				covered[callee] = !slices.ContainsFunc(from, func(caller *outboxFunc) bool { return !reaches[caller] })
+			}
+			changed = changed || covered[callee]
+		}
+	}
+	return reaches, covered
+}
+
+// charge adds what a covered helper writes to every function that hands it a
+// transaction, so a caller that reaches no door answers for the write even
+// when another caller of the helper does.
+func (scan *outboxScan) charge(reaches, covered map[*outboxFunc]bool, writes func(*outboxFunc) map[string]bool) {
+	for changed := true; changed; {
+		changed = false
+		for _, fn := range scan.funcs {
+			if fn.queryLayer {
+				continue
+			}
+			for _, target := range fn.targets {
+				callee := scan.byObj[target]
+				if callee == nil || callee == fn || !callee.txScoped || reaches[callee] || !covered[callee] {
+					continue
+				}
+				for write := range writes(callee) {
+					if !writes(fn)[write] {
+						writes(fn)[write] = true
+						changed = true
+					}
 				}
 			}
 		}
 	}
-	return reaches, covered
 }
 
 // shares reports whether a call to callee runs in fn's transaction scope: the
