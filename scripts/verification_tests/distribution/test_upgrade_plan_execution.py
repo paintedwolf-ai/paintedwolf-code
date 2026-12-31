@@ -99,6 +99,16 @@ class UpgradePlanTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 plan(manifest("1.1.0"), self.registry, feeds)
 
+    def test_published_mode_only_plans_channels_already_serving_the_candidate(self):
+        # Preview is behind stable: release mode promotes preview, but published mode
+        # must only use channels that already serve 1.2.0 so it never needs signing keys.
+        feeds = [snapshot("stable", manifest("1.2.0")), snapshot("preview", manifest("1.1.0-rc.1"))]
+        anchors = [{"path": "anchors/1.0.2.json", "manifest": manifest("1.0.2")}]
+        published_result = plan(manifest("1.2.0"), self.registry, feeds, anchors, published=True)
+        self.assertEqual([case["channel"] for case in published_result["cases"]], ["stable"])
+        release_result = plan(manifest("1.2.0"), self.registry, feeds, anchors, published=False)
+        self.assertEqual(sorted(case["channel"] for case in release_result["cases"]), ["preview", "preview", "stable"])
+
 
 class FeedCaptureTests(unittest.TestCase):
     def test_capture_authenticates_original_bytes_and_channel_binding(self):
