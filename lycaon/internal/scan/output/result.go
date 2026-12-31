@@ -90,8 +90,7 @@ func NormalizeResultPaths(result *Result, scanRoot string) {
 }
 
 func normalizeResultPath(root, raw string) string {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
+	if strings.TrimSpace(raw) == "" {
 		return ""
 	}
 	if parsed, err := url.Parse(raw); err == nil && parsed.Scheme != "" {

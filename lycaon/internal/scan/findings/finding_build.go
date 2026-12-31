@@ -44,7 +44,7 @@ func BuildSecurityFinding(opts FindingBuildOpts) api.SecurityFinding {
 	if adv != nil {
 		osvID = adv.OSVID
 	}
-	uri := strings.TrimSpace(locs[0].URI)
+	uri := locs[0].URI
 	startLine := locs[0].StartLine
 	props := &api.SecurityFindingProperties{
 		Lycaon: &api.SecurityFindingLycaonProperties{

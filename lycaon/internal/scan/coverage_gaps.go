@@ -42,13 +42,13 @@ func RunCoverageGaps(scans []api.CodeScan) []ScanGaps {
 		standingFiles := map[string]bool{}
 		for _, w := range s.Warnings {
 			if WarningRetryable(w.Kind) {
-				if file := strings.TrimSpace(w.File); !movedFileCovered(s, file, scans) {
+				if file := w.File; !movedFileCovered(s, file, scans) {
 					gaps.Moved = append(gaps.Moved, file)
 				}
 				continue
 			}
 			gaps.Standing++
-			if file := strings.TrimSpace(w.File); file != "" {
+			if file := w.File; file != "" {
 				standingFiles[file] = true
 			}
 		}
@@ -116,7 +116,7 @@ func onlyStandingGaps(s api.CodeScan) bool {
 
 func movedAgain(s api.CodeScan, file string) bool {
 	for _, w := range s.Warnings {
-		if WarningRetryable(w.Kind) && (strings.TrimSpace(w.File) == "" || strings.TrimSpace(w.File) == file) {
+		if WarningRetryable(w.Kind) && (w.File == "" || w.File == file) {
 			return true
 		}
 	}
@@ -125,7 +125,7 @@ func movedAgain(s api.CodeScan, file string) bool {
 
 func containsPath(paths []string, file string) bool {
 	for _, p := range paths {
-		if strings.TrimSpace(p) == file {
+		if p == file {
 			return true
 		}
 	}
