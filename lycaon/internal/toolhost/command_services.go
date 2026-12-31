@@ -284,6 +284,7 @@ func (r *CommandServices) SetProgramServices(services ProgramServices) error {
 	}
 	programs.ExternalHidden = services.ExternalHidden
 	programs.Clock = services.Clock
+	r.owners.clock = services.Clock
 	r.owners.startSSH = services.GitStartSSH
 	if programs.Executor != nil {
 		programs.Executor.Metadata.SetCommandExternalHidden(services.ExternalHidden)
