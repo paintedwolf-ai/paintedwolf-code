@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 
 	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/proto"
@@ -24,6 +25,8 @@ type HeldPage struct {
 	drive        *pageDrive
 	Origin       string
 	TargetURL    string
+	urlMu        sync.RWMutex
+	liveURL      *string
 	RootDir      string
 	Width        int
 	Height       int
@@ -142,12 +145,62 @@ func OpenHeld(ctx context.Context, pool *Pool, opts OpenOpts) (*HeldPage, error)
 		_ = proxy.Close()
 		return nil, err
 	}
-	return &HeldPage{
+	held := &HeldPage{
 		Page: page, Mount: mount, proxy: proxy, Evidence: evidence, drive: drive,
 		Origin: target.Origin, TargetURL: target.URL, RootDir: target.RootDir,
 		Width: width, Height: height, WaitIdle: idle,
 		Projector: projector, CaptureScope: opts.CaptureScope, downloads: downloads,
-	}, nil
+	}
+	if _, err := held.captureURL(op); err != nil {
+		_ = held.Close(ctx)
+		return nil, err
+	}
+	return held, nil
+}
+
+// CurrentURL returns the live address observed on the page after navigation,
+// falling back to TargetURL before a live page address is available.
+func (h *HeldPage) CurrentURL() string {
+	if h == nil {
+		return ""
+	}
+	h.urlMu.RLock()
+	defer h.urlMu.RUnlock()
+	if h.liveURL == nil {
+		return h.TargetURL
+	}
+	return *h.liveURL
+}
+
+// syncLiveURL reads the live page address from CDP and updates h.liveURL.
+// It is the single writer for the held page's observed address.
+func (h *HeldPage) syncLiveURL(page *rod.Page) string {
+	if h == nil {
+		return ""
+	}
+	var address string
+	if page != nil {
+		if info, err := PageInfo(page); err == nil && info != nil {
+			address = strings.TrimSpace(info.URL)
+		}
+	}
+	h.urlMu.Lock()
+	h.liveURL = &address
+	h.urlMu.Unlock()
+	return address
+}
+
+func (h *HeldPage) captureURL(page *rod.Page) (string, error) {
+	address := h.syncLiveURL(page)
+	if address == "" {
+		return "", browserengine.Reject(policycode.BrowserUnavailable, map[string]any{"reason": "page_address"})
+	}
+	if !SameOrigin(h.Origin, address) && !strings.HasPrefix(address, "about:") && !strings.HasPrefix(address, "data:") {
+		return "", browserengine.Reject(policycode.CaptureNavigationDenied, map[string]any{
+			"url": address, "origin": h.Origin, "navigation_url": address, "navigation_origin": h.Origin,
+		})
+	}
+	return address, nil
 }
 
 // SetLoopbackPolicy updates the loopback port policy enforced on this held page.
@@ -199,6 +252,7 @@ func (h *HeldPage) Reload(ctx context.Context, width, height int, wait string, r
 		})
 	}
 	if err := navigateInject(ctx, page, h.TargetURL, h.Origin); err != nil {
+		h.syncLiveURL(page)
 		return err
 	}
 	waitMode := strings.TrimSpace(wait)
@@ -206,7 +260,12 @@ func (h *HeldPage) Reload(ctx context.Context, width, height int, wait string, r
 		waitMode = DefaultWaitIdle
 	}
 	waitIdleQuiet(page, h.Evidence, waitMode == "idle")
-	return page.GetContext().Err()
+	if err := page.GetContext().Err(); err != nil {
+		h.syncLiveURL(page)
+		return err
+	}
+	_, err := h.captureURL(page)
+	return err
 }
 
 // ActReport is what a drive did: each action's result and the page evidence recorded meanwhile.
@@ -228,7 +287,7 @@ func (h *HeldPage) Act(ctx context.Context, actions []CaptureAction, onAction fu
 	defer cancel()
 	page := h.Page.Context(ctx)
 	mark := h.Evidence.mark()
-	results, err := runCaptureActions(page, h.drive, actions, true, func(act CaptureAction, result json.RawMessage) error {
+	results, err := h.runCaptureActions(page, actions, true, func(act CaptureAction, result json.RawMessage) error {
 		if onAction != nil {
 			onAction(act, result)
 		}
@@ -265,7 +324,7 @@ func (h *HeldPage) Snapshot(ctx context.Context, opts SnapshotOpts) (CaptureResu
 		ctx,
 		page,
 		CaptureRequest{Caption: caption, Selector: opts.Selector},
-		h.Origin, h.TargetURL, h.Width, h.Height,
+		h, h.Width, h.Height,
 		h.Evidence.since(evidenceMark{}), nil, h.Projector, h.CaptureScope,
 	)
 	out.RoutesActive = h.drive.routes.len()
@@ -298,8 +357,7 @@ func (h *HeldPage) filmstripWithObserver(
 		Mode: CaptureModeFilmstrip, Width: h.Width, Height: h.Height,
 		CaptureScope: h.CaptureScope,
 	}
-	target := captureTarget{URL: h.TargetURL, Origin: h.Origin, RootDir: h.RootDir}
-	out, err := captureFilmstrip(ctx, page, req, target, h.Width, h.Height, h, h.WaitIdle, h.Projector, onAction)
+	out, err := captureFilmstrip(ctx, page, req, h.Width, h.Height, h, h.WaitIdle, h.Projector, onAction)
 	out.RoutesActive = h.drive.routes.len()
 	return out, err
 }
@@ -442,9 +500,9 @@ func (h *HeldPage) timelineCapture(ctx context.Context, req CaptureRequest) (Cap
 	if err != nil {
 		return CaptureResult{}, err
 	}
-	finalURL := h.TargetURL
-	if info, ierr := PageInfo(page); ierr == nil && info != nil {
-		finalURL = info.URL
+	finalURL, err := h.captureURL(page)
+	if err != nil {
+		return CaptureResult{}, err
 	}
 	caption, err := h.projectCaption(ctx, req.Caption)
 	if err != nil {

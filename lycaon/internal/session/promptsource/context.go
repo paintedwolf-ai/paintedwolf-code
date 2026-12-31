@@ -2,6 +2,7 @@ package promptsource
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -62,10 +63,9 @@ type Turns interface {
 }
 
 type Evidence interface {
-	CommitEvidenceToolResult(ctx context.Context, sessionID, projectDir, toolName string, args map[string]any, content string) (string, string, error)
 	CommitProgramHTTPProvenance(ctx context.Context, target evidence.ProgramProvenanceTarget, prov evidence.ProgramHTTPProvenance) (string, error)
-	CommitProgramObservation(ctx context.Context, sessionID, tool string, receipt *api.CommandProgramReceipt, content string) (string, error)
-	CommitVisualEvidenceToolResult(ctx context.Context, sessionID, projectDir, toolName string, args map[string]any, content, artifactID string) (string, string, error)
+	CommitProgramObservation(ctx context.Context, sessionID, tool string, receipt *api.CommandProgramReceipt, content string, check evidence.DeliveryCheck) (string, error)
+	CommitDeliveredToolResult(ctx context.Context, sessionID, projectDir, toolName string, args map[string]any, content, artifactID string, check evidence.DeliveryCheck) (string, string, error)
 }
 type Context struct {
 	ActivateAgentWorkflow func(context.Context, string) error
@@ -121,7 +121,7 @@ func (m *Context) Build() promptloop.ContextDeps {
 			if m == nil || m.Progress == nil || sess == nil {
 				return 0, false
 			}
-			root := sessiontree.RootID(ctx, m.Sessions, sess.ID)
+			root := sessiontree.Root(sess)
 			if strings.TrimSpace(root) == "" {
 				return 0, false
 			}
@@ -323,8 +323,9 @@ func (m *Context) AllowedAgents(ctx context.Context, sess *api.Session) ([]strin
 	return frame.RunContext.AllowedAgents, nil
 }
 
-// RunContext reports the chat's workflow run. A run that cannot continue is
-// reported as the run it is; only a failed read is an error.
+// RunContext reports the chat's workflow run. A run that cannot continue or
+// whose host hold is unread is reported as the run it is, so that a person can
+// open its chat and leave it; another failed read is an error.
 func (m *Context) RunContext(ctx context.Context, sessionID string) (api.CoordinatorRunContext, error) {
 	if m == nil || m.Sessions == nil {
 		return api.CoordinatorRunContext{}, fmt.Errorf("session store not configured")
@@ -337,7 +338,8 @@ func (m *Context) RunContext(ctx context.Context, sessionID string) (api.Coordin
 		return api.CoordinatorRunContext{}, nil
 	}
 	frame, err := m.Frame.BuildCoordinatorTurnFrame(ctx, sessionID, sess)
-	if err != nil && !runstate.RunCannotContinue(err) {
+	var unreadHold *runstate.HostHoldUnreadError
+	if err != nil && !runstate.RunCannotContinue(err) && !errors.As(err, &unreadHold) {
 		return api.CoordinatorRunContext{}, err
 	}
 	runCtx := frame.RunContext

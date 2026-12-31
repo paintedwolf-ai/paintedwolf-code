@@ -12,20 +12,20 @@ import (
 // CodeProgress is a bounded frontier, not a retained reader or a query job.
 // Its caller binds it to the query and root set, and serializes access.
 type CodeProgress struct {
-	Root      int
-	Selection int
-	After     string
-	Revision  uint64
-	Instance  uint64
-	Epoch     repochange.Epoch
-	watched   bool
-	finished  *finishedCandidateRoots
+	Root       int
+	Selection  int
+	After      string
+	Revision   uint64
+	Instance   uint64
+	Epoch      repochange.Epoch
+	continuity uint64
+	finished   *finishedCandidateRoots
 }
 
 type finishedCandidateRoot struct {
-	rootPath string
-	epoch    repochange.Epoch
-	watched  bool
+	rootPath   string
+	epoch      repochange.Epoch
+	continuity uint64
 }
 
 // finishedCandidateRoots is an immutable list of completed roots so
@@ -62,27 +62,30 @@ func appendUnprovenContinuationGap(report *ExecutorReport) {
 	})
 }
 
-func checkCandidateWatchFreshness(ctx context.Context, rootPath string, savedEpoch repochange.Epoch, wasWatched bool) (stale, provenOrdered bool, err error) {
+func checkCandidateWatchFreshness(ctx context.Context, rootPath string, savedEpoch repochange.Epoch, continuity uint64,
+	watch repochange.WatchCoverage,
+	settle func(context.Context, string, time.Duration) repochange.SettleStatus,
+) (stale, provenOrdered bool, err error) {
 	if ctx.Err() != nil {
 		return false, false, ctx.Err()
 	}
-	watch := repochange.Coverage(rootPath)
 	if repochange.CurrentEpoch(rootPath) != savedEpoch {
 		return true, false, nil
 	}
-	if wasWatched && !watch.Complete {
+	if continuity != 0 && (!watch.Complete || watch.Continuity() != continuity) {
 		return true, false, nil
 	}
-	if !wasWatched || !watch.Complete {
+	if continuity == 0 {
 		return false, false, nil
 	}
 	settleCtx, cancel := context.WithTimeout(ctx, completeCatalogFreshnessWait)
-	settled := repochange.SettleRootStatus(settleCtx, rootPath, completeCatalogFreshnessWait)
+	settled := settle(settleCtx, rootPath, completeCatalogFreshnessWait)
 	cancel()
 	if ctx.Err() != nil {
 		return false, false, ctx.Err()
 	}
-	if repochange.CurrentEpoch(rootPath) != savedEpoch {
+	after := repochange.Coverage(rootPath)
+	if !after.Complete || !watch.SameContinuity(after) || repochange.CurrentEpoch(rootPath) != savedEpoch {
 		return true, false, nil
 	}
 	return false, settled == repochange.SettleQuiet, nil
@@ -93,7 +96,11 @@ func validateFinishedCandidateRoots(ctx context.Context, finished *finishedCandi
 		return false, false, nil
 	}
 	for _, fr := range finished.roots {
-		rootStale, proven, err := checkCandidateWatchFreshness(ctx, fr.rootPath, fr.epoch, fr.watched)
+		if err := ctx.Err(); err != nil {
+			return false, false, err
+		}
+		rootStale, proven, err := checkCandidateWatchFreshness(ctx, fr.rootPath, fr.epoch, fr.continuity,
+			repochange.Coverage(fr.rootPath), repochange.SettleRootStatus)
 		if err != nil {
 			return false, false, err
 		}
@@ -171,13 +178,13 @@ func (e *CodeExecutor) discoverCandidates(ctx context.Context, leg *CodePlanLeg,
 		}
 		if progress.Selection+1 < len(selections) || progress.Root+1 < len(leg.PathRoots) {
 			progress.finished = appendFinishedCandidateRoot(progress.finished, finishedCandidateRoot{
-				rootPath: gen.rootPath,
-				epoch:    progress.Epoch,
-				watched:  progress.watched,
+				rootPath:   gen.rootPath,
+				epoch:      progress.Epoch,
+				continuity: progress.continuity,
 			})
 		}
 		progress.Selection++
-		progress.After, progress.Revision, progress.Instance, progress.Epoch, progress.watched = "", 0, 0, repochange.Epoch{}, false
+		progress.After, progress.Revision, progress.Instance, progress.Epoch, progress.continuity = "", 0, 0, repochange.Epoch{}, 0
 	}
 	if ctx.Err() != nil {
 		return report, ctx.Err()
@@ -204,7 +211,7 @@ func (e *CodeExecutor) candidatePageScan(ctx context.Context, gen codeGeneration
 			report.Issues = append(report.Issues, Issue{Executor: ExecutorCode, Reason: IssueCatalogRefreshing})
 			return false, nil
 		}
-		stale, provenOrdered, err := checkCandidateWatchFreshness(ctx, gen.rootPath, progress.Epoch, progress.watched)
+		stale, provenOrdered, err := checkCandidateWatchFreshness(ctx, gen.rootPath, progress.Epoch, progress.continuity, watch, repochange.SettleRootStatus)
 		if err != nil {
 			return false, err
 		}
@@ -219,7 +226,10 @@ func (e *CodeExecutor) candidatePageScan(ctx context.Context, gen codeGeneration
 		progress.Revision = gen.reader.Status.Revision
 		progress.Instance = gen.reader.Status.Instance
 		progress.Epoch = epoch
-		progress.watched = watch.Complete
+		progress.continuity = 0
+		if watch.Complete {
+			progress.continuity = watch.Continuity()
+		}
 	}
 	coverage, err := gen.reader.Coverage(ctx)
 	if err != nil {

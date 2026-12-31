@@ -7,7 +7,7 @@ registries:
   - id: npm
     title: npm registry
     hosts: [registry.npmjs.org, registry.yarnpkg.com]
-    languages: [javascript, typescript, vue, circom, solidity]
+    languages: [javascript, typescript, tsx, vue, circom, solidity]
 
   - id: pypi
     title: Python Package Index

@@ -78,7 +78,10 @@ func (a CaptureAction) kind() string {
 	return strings.ToLower(strings.TrimSpace(a.Type))
 }
 
-func runAction(page *rod.Page, drive *pageDrive, act CaptureAction) (json.RawMessage, error) {
+func (h *HeldPage) runAction(page *rod.Page, act CaptureAction) (json.RawMessage, error) {
+	// A failed settle can still have changed the page. Publish only after observing it.
+	defer h.syncLiveURL(page)
+	drive := h.drive
 	if !stepKinds[act.kind()].sendsInput {
 		res, err := dispatchAction(page, drive, act)
 		if err != nil {

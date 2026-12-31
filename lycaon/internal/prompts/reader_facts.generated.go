@@ -9,6 +9,8 @@ var declaredReaderFactScalarNames = []string{
 	"can_any_git_read",
 	"can_ask_user_secret",
 	"can_command_external_selector",
+	"can_command_file_search",
+	"can_command_project_tags",
 	"can_command_verify",
 	"can_git_bisect",
 	"can_git_commit",
@@ -23,7 +25,6 @@ var declaredReaderFactScalarNames = []string{
 	"can_spawn_web_research",
 	"can_spawn_workers",
 	"caps.vision",
-	"card_edit_deferred",
 	"card_may_dispatch",
 	"card_may_edit",
 	"card_may_run",
@@ -111,6 +112,8 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"can_any_git_read":                   {Name: "can_any_git_read", Type: "bool", States: "At least one workspace root has Git, is not a worker branch, and offers Git inspection forms through command."},
 	"can_ask_user_secret":                {Name: "can_ask_user_secret", Type: "bool", States: "Ask-user is offered and its projected schema accepts response_type secret and the secret object."},
 	"can_command_external_selector":      {Name: "can_command_external_selector", Type: "bool", States: "Command is offered with external execution and the explicit external selector is visible."},
+	"can_command_file_search":            {Name: "can_command_file_search", Type: "bool", States: "Attached workspace roots exist and command admits every program of rg --files -0 | fzf --read0 -f."},
+	"can_command_project_tags":           {Name: "can_command_project_tags", Type: "bool", States: "Attached workspace roots exist and command admits readtags --project-tags, but not sqlite3, whose definitions table is the taught way to find a declaration."},
 	"can_command_verify":                 {Name: "can_command_verify", Type: "bool", States: "Command is offered and admits external execution for verification checks."},
 	"can_git_bisect":                     {Name: "can_git_bisect", Type: "bool", States: "Primary workspace root has Git, is not a worker branch, and reaches Git bisect/worktree and external check execution through command."},
 	"can_git_commit":                     {Name: "can_git_commit", Type: "bool", States: "Primary workspace root has Git, is not a worker branch, and reaches Git inspection, staging, and commit forms through command."},
@@ -125,7 +128,6 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"can_spawn_web_research":             {Name: "can_spawn_web_research", Type: "bool", States: "The active spawn roster includes at least one external web-research worker."},
 	"can_spawn_workers":                  {Name: "can_spawn_workers", Type: "bool", States: "At least one worker agent is spawnable in the active roster."},
 	"caps.vision":                        {Name: "caps.vision", Type: "bool", States: "The active model accepts image inputs."},
-	"card_edit_deferred":                 {Name: "card_edit_deferred", Type: "bool", States: "The surface card holds edit tools as loadable rather than on the floor."},
 	"card_may_dispatch":                  {Name: "card_may_dispatch", Type: "bool", States: "The surface card can dispatch worker tasks."},
 	"card_may_edit":                      {Name: "card_may_edit", Type: "bool", States: "The surface card can reach edit tools."},
 	"card_may_run":                       {Name: "card_may_run", Type: "bool", States: "The surface card can reach command mutation or terminal execution."},
@@ -242,6 +244,8 @@ var (
 	ReaderFactCanAnyGitRead                  = ReaderScalarKey[bool]{Name: "can_any_git_read", Type: "bool"}
 	ReaderFactCanAskUserSecret               = ReaderScalarKey[bool]{Name: "can_ask_user_secret", Type: "bool"}
 	ReaderFactCanCommandExternalSelector     = ReaderScalarKey[bool]{Name: "can_command_external_selector", Type: "bool"}
+	ReaderFactCanCommandFileSearch           = ReaderScalarKey[bool]{Name: "can_command_file_search", Type: "bool"}
+	ReaderFactCanCommandProjectTags          = ReaderScalarKey[bool]{Name: "can_command_project_tags", Type: "bool"}
 	ReaderFactCanCommandVerify               = ReaderScalarKey[bool]{Name: "can_command_verify", Type: "bool"}
 	ReaderFactCanGitBisect                   = ReaderScalarKey[bool]{Name: "can_git_bisect", Type: "bool"}
 	ReaderFactCanGitCommit                   = ReaderScalarKey[bool]{Name: "can_git_commit", Type: "bool"}
@@ -256,7 +260,6 @@ var (
 	ReaderFactCanSpawnWebResearch            = ReaderScalarKey[bool]{Name: "can_spawn_web_research", Type: "bool"}
 	ReaderFactCanSpawnWorkers                = ReaderScalarKey[bool]{Name: "can_spawn_workers", Type: "bool"}
 	ReaderFactCapsVision                     = ReaderScalarKey[bool]{Name: "caps.vision", Type: "bool"}
-	ReaderFactCardEditDeferred               = ReaderScalarKey[bool]{Name: "card_edit_deferred", Type: "bool"}
 	ReaderFactCardMayDispatch                = ReaderScalarKey[bool]{Name: "card_may_dispatch", Type: "bool"}
 	ReaderFactCardMayEdit                    = ReaderScalarKey[bool]{Name: "card_may_edit", Type: "bool"}
 	ReaderFactCardMayRun                     = ReaderScalarKey[bool]{Name: "card_may_run", Type: "bool"}

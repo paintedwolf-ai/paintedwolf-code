@@ -616,7 +616,7 @@ func TestApplyViewDropsCoveredPreAdoptionNoticesAndPreservesPostViewGaps(t *test
 		canonical := seedTurn(t, sqlStore, sess.ID, 90, "body") // ord 1..182
 		// Simulate pre-adoption truncated canonical history containing notices for 1..31
 		// (opener ord 2 retained, tail starts at ord 32).
-		preNotices, err := tailOmissionNotices(t.Context(), svc.recallAvailable, sess, 0, 32, canonical[1:2])
+		preNotices, err := tailOmissionNotices(t.Context(), svc.recallAvailable, sess, store.HistorySnapshot{Canonical: canonical}, 0, 32, canonical[1:2])
 		testutil.FailErr(t, "render pre-adoption notices", err)
 		if len(preNotices) == 0 {
 			t.Fatal("expected pre-adoption omission notices")
@@ -658,7 +658,7 @@ func TestApplyViewDropsCoveredPreAdoptionNoticesAndPreservesPostViewGaps(t *test
 		svc, sqlStore, sess := newTurnSession(t, cfg)
 		canonical := seedTurn(t, sqlStore, sess.ID, 90, "body") // ord 1..182
 		// Pre-adoption history had notices for 1..99 (tail starts at ord 100).
-		preNotices, err := tailOmissionNotices(t.Context(), svc.recallAvailable, sess, 0, 100, canonical[1:2])
+		preNotices, err := tailOmissionNotices(t.Context(), svc.recallAvailable, sess, store.HistorySnapshot{Canonical: canonical}, 0, 100, canonical[1:2])
 		testutil.FailErr(t, "render pre-adoption notices", err)
 		preHistory := append([]api.Message{canonical[1]}, canonical[99:]...)
 		preHistory = insertHistoryCoverageNotices(preHistory, preNotices, 100)

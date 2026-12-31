@@ -387,9 +387,9 @@ func recordSinkForClass(cls outputStreamClass) tools.RecordSink {
 	switch {
 	case cls.topLevel:
 		return tools.RecordSinkStdout
-	case cls.redirectPath != "":
+	case cls.redirect != nil:
 		return tools.RecordSinkRedirected
-	case cls.piped:
+	case cls.pipe != nil:
 		return tools.RecordSinkPiped
 	default:
 		return tools.RecordSinkUnknown

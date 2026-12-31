@@ -40,8 +40,8 @@ func runNetworkCommand(ctx context.Context, dir string, args []string, stdout io
 	opts := networkOpts("", NetworkCommandTimeout)
 	opts.ExtraConfig = []string{"color.ui=false", "fetch.recurseSubmodules=false", "submodule.recurse=false"}
 	diagnostics, code, err := gitexec.RunTo(ctx, dir, args, opts, stdout)
-	if err == nil && args[0] == "fetch" {
-		notifyRepoChange(ctx, dir, repochange.HeadMoved)
+	if err == nil && args[0] != "ls-remote" {
+		notifyRepoChange(ctx, dir, repochange.RefsChanged)
 	}
 	return diagnostics, code, err
 }

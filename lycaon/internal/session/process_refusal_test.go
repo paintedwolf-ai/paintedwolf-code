@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -32,6 +33,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -199,6 +201,7 @@ func TestMixedPathRecoveryKeepsTerminalPathsOutsideRequestedGrants(t *testing.T)
 				}
 				ctx := toolreach.WithRequest(t.Context(), toolreach.Offered(names))
 				text, facts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: t.Name()}, "command", nil, "{}", 1, guidance.ToolResultFacts{Confine: obs})
+				text += facts.HostNote
 				if !facts.HasCode(access.code) || facts.HasCode(policycode.SandboxTerminalPathRefused) {
 					t.Fatalf("the requestable remedy did not decide mixed refusals: %s", text)
 				}
@@ -320,8 +323,12 @@ func TestInterruptedToolProjectionRetainsIdentityAcrossRecoveryPaths(t *testing.
 			for _, tool := range []string{"read", "command", "http_request"} {
 				seedInterruptedTool(t, st, recorder, sess.ID, tool)
 			}
-			_, err = recorder.InterruptRunning(t.Context())
-			testutil.FailErr(t, "interrupt tool owners", err)
+			if scoped {
+				testutil.FailErr(t, "stop session tools", manager.Stops.Recovery.InterruptTools(t.Context(), sess.ID))
+			} else {
+				_, err = recorder.InterruptRunning(t.Context())
+				testutil.FailErr(t, "interrupt tool owners", err)
+			}
 			for range 2 {
 				if scoped {
 					err = manager.Stops.Recovery.ReconcileToolResults(t.Context(), sess.ID)
@@ -385,6 +392,7 @@ func TestSeveralRequestableRefusalsShareOneCapabilityRequest(t *testing.T) {
 		{Operation: "file-write-data", Target: "/requestable/out", Grant: "/requestable/out", Layer: confine.FloorOutsideWriteRoots, Recovery: confine.RecoverWriteRoot},
 	}}}
 	text, facts := mgr.ToolPolicy.AfterTool(t.Context(), &api.Session{ID: t.Name()}, "command", map[string]any{"command": "make install"}, "{}", 1, guidance.ToolResultFacts{Confine: obs})
+	text += facts.HostNote
 	if !facts.HasCode(policycode.SandboxTryCapabilities) || facts.HasCode(policycode.SandboxTryReadPath) || facts.HasCode(policycode.SandboxTryWriteRoot) {
 		t.Fatalf("two requestable refusals did not resolve to one combined request: %s", text)
 	}
@@ -407,6 +415,7 @@ func TestEgressRefusalRidesWithTheCapabilityRemedy(t *testing.T) {
 		{Operation: "file-write-data", Target: "/requestable/out", Grant: "/requestable/out", Layer: confine.FloorOutsideWriteRoots, Recovery: confine.RecoverWriteRoot},
 	}}
 	text, facts := mgr.ToolPolicy.AfterTool(t.Context(), sess, "command", nil, "{}", 1, guidance.ToolResultFacts{Confine: obs})
+	text += facts.HostNote
 	if !facts.HasCode(policycode.SandboxTryWriteRoot) || facts.HasCode(policycode.SandboxBoundaryRefused) {
 		t.Fatalf("the remedy did not decide over the egress note: %s", text)
 	}
@@ -444,9 +453,33 @@ func TestHeldTerminalBuildRecovery(t *testing.T) {
 				Witness: confine.WitnessKernel, Refusals: tc.refusals,
 			}}
 			result, facts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: "native-build"}, tc.tool, map[string]any{"id": "held"}, output, 1, guidance.ToolResultFacts{Confine: obs})
+			result += facts.HostNote
 			if facts.HasCode(policycode.SandboxTerminalOperationRefused) != observed || strings.Contains(result, "only the failed step") != (observed && tc.external) {
 				t.Fatalf("unexpected terminal recovery: %s", result)
 			}
 		})
+	}
+}
+
+func TestSystemRefusalSurvivesCommandFeedbackDelivery(t *testing.T) {
+	mgr := newPostToolGuidanceManager(t)
+	for _, errno := range []syscall.Errno{syscall.EACCES, syscall.EROFS, syscall.EPERM, syscall.ENOENT} {
+		stage, call := &tools.ToolInvocationOut{}, &tools.ToolInvocationOut{}
+		path := "dir/file"
+		msg, ok := projectpaths.UtilityFailure(stage, path, errno)
+		if !ok {
+			t.Fatalf("ordinary error was not a command diagnostic: %v", errno)
+		}
+		call.MergeChild(t.Context(), stage, tools.MergeStageFailed)
+		delivered, facts := mgr.ToolPolicy.AfterTool(t.Context(), &api.Session{ID: t.Name()}, "command", nil, msg, 1, call.Facts)
+		if !strings.Contains(delivered, msg) || facts.HasCode(policycode.SystemPathRefused) != (errno != syscall.ENOENT) {
+			t.Fatalf("%v delivered %q with %+v", errno, delivered, facts)
+		}
+		if ref := call.Facts.SystemRefusal; ref != nil {
+			details := facts.FeedbackFor(policycode.SystemPathRefused).Details
+			if details["path"] != path || details["system_refusal_kind"] != string(ref.Kind) {
+				t.Fatalf("%v feedback lost path or classification: %+v", errno, details)
+			}
+		}
 	}
 }

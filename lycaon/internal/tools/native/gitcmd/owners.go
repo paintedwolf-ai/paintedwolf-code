@@ -34,6 +34,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/mutation"
+	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
@@ -280,7 +281,7 @@ func (o *Owners) Prepare(paths *projectpaths.ProgramPaths, filesystem *mutation.
 	}
 	bound, err := commandprogram.CatalogBinder{}.Bind(spec, request.Argv)
 	if err != nil {
-		return Prepared{}, projectpaths.RefuseArgv(err, spec)
+		return Prepared{}, nativeutility.ArgvRejection(err, spec)
 	}
 	parsed, err := parseCommand(spec, request.Argv, bound)
 	if err != nil {
@@ -355,7 +356,11 @@ func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, streams
 		ctx = gitexec.WithAgentLaunch(ctx, gitexec.AgentLaunch{Plan: plan, Workspace: tc.Host.ActionWorkspace})
 	}
 	p.bindWorktreeDrafts(tc)
-	ctx = reportRepositoryRead(ctx, p.commandDir())
+	followed, err := followObjects(ctx, p.command.spec.Name, p.commandDir())
+	if err != nil {
+		return settle(0, err, p.command.spec.Name)
+	}
+	ctx = followed
 	if _, ok := mutateForms[p.command.spec.Name]; ok {
 		return invokeMutation(ctx, p, tc, streams)
 	}
@@ -409,7 +414,7 @@ func (p Prepared) keepFacts(keepErr error) map[string]any {
 	}
 	facts["git_objects_not_copied"] = kept.Objects != nil
 	if dir := p.commandDir(); dir != "" {
-		if repo, found := gitrepo.Discover(dir); found && !sameFolder(repo.Root, kept.Worktree) {
+		if repo, err := gitrepo.Discover(dir); err == nil && !sameFolder(repo.Root, kept.Worktree) {
 			facts["git_repository"] = kept.Worktree
 		} else {
 			facts["git_head"] = kept.Head

@@ -121,7 +121,7 @@ func (f *frontier) admitLocked(cs ...indexCandidate) {
 func (f *frontier) strongHits() int {
 	n := 0
 	for _, h := range f.hits {
-		if !strings.Contains(h.Snippet, thinContentNote) {
+		if !h.thin {
 			n++
 		}
 	}
@@ -148,7 +148,7 @@ func (f *frontier) finalHits() []WebHit {
 	strong := make([]WebHit, 0, len(f.hits))
 	thin := make([]WebHit, 0, len(f.hits))
 	for _, h := range f.hits {
-		if strings.Contains(h.Snippet, thinContentNote) {
+		if h.thin {
 			thin = append(thin, h)
 		} else {
 			strong = append(strong, h)

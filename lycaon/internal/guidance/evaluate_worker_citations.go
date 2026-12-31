@@ -136,7 +136,6 @@ func EvaluateSurfaceClaimComplete(legStatus string, ev evidence.Ledger) (code st
 // PrependHandleTag prefixes captured tool output with its evidence handle tag.
 func PrependHandleTag(content, handle string) string {
 	handle = strings.TrimSpace(handle)
-	content = strings.TrimSpace(content)
 	if handle == "" {
 		return content
 	}

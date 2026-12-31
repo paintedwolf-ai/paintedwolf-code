@@ -34,6 +34,7 @@ var retirements = map[string][]Retirement{
 		promotionErrorTextRetirement,
 		sessionEntryResourceRetirement,
 		editorRetargetRetirement,
+		checkpointDecisionStampsRetirement,
 	},
 	"session-entry-slots": {
 		sessionEntryResourceRetirement,

@@ -82,7 +82,7 @@ func ReserveCollectBatch(ctx context.Context, s *Store, owner Owner, destination
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if stopped, err := isStoppedTx(ctx, tx, owner.SessionID); err != nil || stopped || isTreeStopping(s, owner.SessionID) {
+	if stopped, err := isStoppedOrStopping(ctx, tx, s, owner.SessionID); err != nil || stopped {
 		return CollectedBatch{}, false, err
 	}
 	if existing, ok, err := findRequestBatchTx(ctx, tx, owner, requestKey); err != nil || ok {
@@ -239,7 +239,7 @@ func CommitCollectBatch(ctx context.Context, s *Store, sessionID, deliveryID str
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if stopped, err := isStoppedTx(ctx, tx, sessionID); err != nil || stopped || isTreeStopping(s, sessionID) {
+	if stopped, err := isStoppedOrStopping(ctx, tx, s, sessionID); err != nil || stopped {
 		return err
 	}
 	var watchIDsJSON, payloadJSON, workerJobID, state string
