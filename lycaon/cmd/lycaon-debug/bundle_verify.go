@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"strings"
@@ -60,19 +61,22 @@ func runBundleVerify(args []string) error {
 		return exitCodeError{code: 2, err: err}
 	}
 
-	if err := printBundleReport(report, *asJSON); err != nil {
+	return finalizeBundleReport(os.Stdout, report, *asJSON)
+}
+
+func finalizeBundleReport(w io.Writer, report bundleverify.Report, asJSON bool) error {
+	if err := writeBundleReport(w, report, asJSON); err != nil {
 		return exitCodeError{code: 2, err: err}
 	}
-
 	if report.Failed() {
 		return exitCodeError{code: 1, err: fmt.Errorf("bundle verification failed")}
 	}
 	return nil
 }
 
-func printBundleReport(report bundleverify.Report, asJSON bool) error {
+func writeBundleReport(w io.Writer, report bundleverify.Report, asJSON bool) error {
 	if asJSON {
-		enc := json.NewEncoder(os.Stdout)
+		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
 		return enc.Encode(report)
 	}
@@ -88,10 +92,12 @@ func printBundleReport(report bundleverify.Report, asJSON bool) error {
 		if len(detail) > 0 {
 			line += " " + strings.Join(detail, " ")
 		}
-		fmt.Fprintln(os.Stdout, line)
+		if _, err := fmt.Fprintln(w, line); err != nil {
+			return err
+		}
 	}
 
 	errs, warns := report.Counts()
-	fmt.Fprintf(os.Stdout, "%d Mach-O files, %d errors, %d warnings\n", report.MachOCount, errs, warns)
-	return nil
+	_, err := fmt.Fprintf(w, "%d Mach-O files, %d errors, %d warnings\n", report.MachOCount, errs, warns)
+	return err
 }
