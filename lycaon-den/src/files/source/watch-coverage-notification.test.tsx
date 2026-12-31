@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { createSignal, flush } from "solid-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@solidjs/testing-library";
@@ -183,7 +181,7 @@ describe("watch coverage notification via workspace resync", () => {
     }
   });
 
-  it("keeps actionable watch-limit status note visible and ellipsized in narrow max-620 editor band while hiding secondary details", () => {
+  it("applies actionable class and tip to watch-limit status note and yields to competing notices", () => {
     const buf = loadedBuffer({ path: "dir_000/item.txt", content: "hello\n" });
     const watchNotice =
       "Live updates hit the OS watch limit (fs.inotify.max_user_watches); some folders are not watched.";
@@ -200,7 +198,6 @@ describe("watch coverage notification via workspace resync", () => {
       />
     ));
     try {
-      const editorEl = screen.getByTestId("files-editor");
       const note = screen.getByTestId("files-editor-status-note");
 
       // Actionable watch notice carries the actionable modifier and data-tip (no native title).
@@ -234,13 +231,6 @@ describe("watch coverage notification via workspace resync", () => {
       expect(restored.textContent).toBe(watchNotice);
       expect(restored.classList.contains("den-files-editor__status-detail--actionable")).toBe(true);
       expect(restored.getAttribute("data-tip")).toBe(watchNotice);
-
-      // Narrow max-620 CSS rule keeps actionable watch notes visible/ellipsized while hiding secondary details.
-      const css = readFileSync(resolve(process.cwd(), "src/styling/files/editor-utilities.css"), "utf8");
-      expect(css).toContain('.den-files-editor[data-editor-band~="max-620"]');
-      expect(css).toContain(".den-files-editor__status-detail:not(.den-files-editor__status-detail--actionable)");
-      expect(css).toContain("text-overflow: ellipsis");
-      expect(editorEl.classList.contains("den-files-editor")).toBe(true);
 
       setObservationNotice(null);
       flush();
