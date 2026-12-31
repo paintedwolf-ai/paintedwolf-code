@@ -23,13 +23,14 @@ func TestDevelopmentProjectsVerifyDeclaredSourceProvenance(t *testing.T) {
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			const source = "pass\r\n"
+			usedForTuning := true
 			project := projectCase{
 				Name: "ordinary", Language: "python", Framework: "flask", ReviewStatus: "pending",
 				Adjudication: "Development source used for rule tuning; whole-project review is incomplete.",
 				Files:        map[string]string{"app.py": source},
 				Provenance: &projectProvenance{
 					Origin: "https://example.com/ordinary", Revision: "0123456789abcdef0123456789abcdef01234567",
-					License: "MIT", SamplingUnit: "ordinary", Adjudicator: "source reviewer", UsedForTuning: true,
+					License: "MIT", SamplingUnit: "ordinary", Adjudicator: "source reviewer", UsedForTuning: &usedForTuning,
 					SourceSHA256: map[string]string{"app.py": fmt.Sprintf("%x", sha256.Sum256([]byte(source)))},
 				},
 			}

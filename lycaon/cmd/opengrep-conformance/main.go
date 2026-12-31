@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/scan/opengrep"
@@ -34,7 +35,15 @@ func cli(argv []string, stderr io.Writer) int {
 	if err := flags.Parse(argv); err != nil {
 		return 2
 	}
+	if flags.NArg() > 0 {
+		fmt.Fprintf(stderr, "unexpected positional arguments: %s\n", strings.Join(flags.Args(), " "))
+		return 2
+	}
 	if *projects != "" {
+		if *language != "" {
+			fmt.Fprintln(stderr, "-language cannot be used with -projects")
+			return 1
+		}
 		if err := evaluateProjects(*binary, *projects, *candidateRules, projectEvaluationOptions{Repeats: *repeats, Mode: opengrep.Mode(*mode), Admit: opengrep.Mode(*admit), Timeout: *projectTimeout}); err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
@@ -81,7 +90,7 @@ func run(binary, language, corpus string, mode opengrep.Mode) (err error) {
 	if err != nil {
 		return err
 	}
-	if err := validateCoverage(bundle, suites, corpus == shippingCorpus); err != nil {
+	if err := validateCoverage(bundle, suites, filepath.ToSlash(filepath.Clean(corpus)) == shippingCorpus); err != nil {
 		return err
 	}
 	dir, err := os.MkdirTemp("", "opengrep-conformance-")
