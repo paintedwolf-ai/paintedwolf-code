@@ -7,6 +7,7 @@ import (
 	"io"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -455,6 +456,27 @@ func TestReaderRowCeiling(t *testing.T) {
 		if h.holds != 0 || h.bytes != 0 {
 			t.Fatalf("n=%d leases %d bytes %d", n, h.holds, h.bytes)
 		}
+	}
+}
+
+// A reader names the size limit that a statement or a value passed.
+func TestReaderNamesTheSizeLimit(t *testing.T) {
+	for query, want := range map[string]hardening.Limit{
+		"SELECT 1 --" + strings.Repeat("x", sqlconn.MaxSQL):  {Bound: hardening.BoundStatement, Max: sqlconn.MaxSQL},
+		fmt.Sprintf("SELECT zeroblob(%d)", 2*ReaderRowLimit): {Bound: hardening.BoundValue, Max: ReaderRowLimit},
+	} {
+		h := graphHost(t)
+		r, err := OpenReader(t.Context(), Invocation{Broker: h, Budget: h, Args: []string{mainPath}})
+		testutil.FailErr(t, "open reader", err)
+		c, err := r.Execute(query, Parameters{})
+		if err == nil {
+			_, err = c.Next()
+		}
+		var got *hardening.Limit
+		if !errors.As(err, &got) || *got != want || Kind(err) != BudgetExceeded {
+			t.Fatalf("%.30s = %v, want %v", query, err, &want)
+		}
+		_ = r.Close()
 	}
 }
 

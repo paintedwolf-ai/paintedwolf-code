@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 )
@@ -114,7 +115,7 @@ func (s *session) dot(ctx context.Context, line string) error {
 	}
 	s.statements++
 	if s.statements > MaxStatements {
-		return fail(BudgetExceeded, "statement count exceeded")
+		return reached(hardening.BoundStatements, MaxStatements)
 	}
 	if err := s.store.leases["main"].Validate(ctx); err != nil {
 		return err
