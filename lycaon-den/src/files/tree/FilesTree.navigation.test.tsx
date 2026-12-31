@@ -66,14 +66,18 @@ async function mount(count = 200001) {
   return { ...mounted, fixture, scroll, navigate, selection, setVisible, setRevision, setActive };
 }
 
-function paintedRows(scroll: HTMLElement) {
-  flushScrollportFrameForTests(scroll);
+function paintedRowTop(scroll: HTMLElement, row: HTMLElement): number {
   const inner = scroll.querySelector<HTMLElement>(".den-files-tree-virtual__inner")!;
   const transform = inner.style.transform && (writtenTransforms.get(inner.style) ?? inner.style.transform);
   const shift = Number.parseFloat(transform.slice("translateY(".length)) || 0;
+  const offset = Number.parseFloat(row.style.getPropertyValue("--den-files-row-offset"));
+  return shift + offset - scroll.scrollTop;
+}
+
+function paintedRows(scroll: HTMLElement) {
+  flushScrollportFrameForTests(scroll);
   return [...scroll.querySelectorAll<HTMLElement>(".den-files-tree-virtual__row")].flatMap(row => {
-    const offset = Number.parseFloat(row.style.getPropertyValue("--den-files-row-offset"));
-    const top = shift + offset - scroll.scrollTop;
+    const top = paintedRowTop(scroll, row);
     const path = row.querySelector<HTMLElement>("[data-path]")?.dataset.path;
     return path && top + 26 > 0 && top < 300 ? [{ index: rank(path), top }] : [];
   }).sort((a, b) => a.top - b.top);
@@ -314,11 +318,15 @@ it("animates scroll to center a newly revealed file when disclosing a closed fol
     ),
   ).toBe(true);
   expect(samples.filter(s => s > 0).length).toBeGreaterThan(3);
-  const targetRow = scroll.querySelector<HTMLElement>('[data-path="folder/target.ts"]');
+  flushScrollportFrameForTests(scroll);
+  const targetRow = scroll
+    .querySelector<HTMLElement>('[data-path="folder/target.ts"]')
+    ?.closest<HTMLElement>(".den-files-tree-virtual__row");
   expect(targetRow).not.toBeNull();
-  const rowTop = Number.parseFloat(targetRow!.style.top);
-  expect(scroll.scrollTop).toBeLessThanOrEqual(rowTop);
-  expect(scroll.scrollTop + scroll.clientHeight).toBeGreaterThanOrEqual(rowTop);
+  const top = paintedRowTop(scroll, targetRow!);
+  expect(Number.isFinite(top)).toBe(true);
+  expect(top).toBeGreaterThanOrEqual(0);
+  expect(top + 26).toBeLessThanOrEqual(scroll.clientHeight);
 });
 
 it.each([0, 700])("keeps painted rows at the browser's landed offset when a reveal write is clamped to %s", async limit => {
