@@ -615,6 +615,10 @@ export function FilesTree(props: FilesTreeProps) {
     navigationGeneration: () => treeSource.navigationGeneration(),
     cancelTreeReveal, cancelScrollbarNavigation, setNavigatingViewport, cancelRebase,
     clearViewport: () => viewportReader()?.clear(), scrollToDisplayIndex, reportTreeError,
+    collapseFolder: (rootId, dir, workspaceKey) => {
+      beginSourceNavigation();
+      void disclose(rootId, dir, false, false, workspaceKey).catch(reportTreeError);
+    },
     openRowMenuAt,
   });
   const activateStickyFolder = (
