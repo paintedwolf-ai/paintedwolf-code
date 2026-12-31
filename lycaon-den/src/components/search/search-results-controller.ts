@@ -68,6 +68,7 @@ export function createSearchResultsController(options: Options) {
   ) => {
     if (!options.residentLive()) return;
     if (presentation === "foreground") {
+      scheduleSearch.cancel();
       searchRefresh.reset();
       setSymbolRefreshStopped(false);
     }
@@ -164,8 +165,10 @@ export function createSearchResultsController(options: Options) {
         options.reportError(err);
         return;
       }
-      // Failed queries clear retained results.
+      // Failed queries clear retained results and prior selection.
       setSearchFrame({ pages: [], index: 0 });
+      setSelectedHit(null);
+      setSelectedHitKey(null);
       if (err instanceof LycaonApiError && isApiErrorCodeSearchQueryLint(err.code)) {
         setApiLint(lintFromApiError(err));
       } else {
