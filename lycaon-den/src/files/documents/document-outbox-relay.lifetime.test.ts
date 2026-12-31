@@ -49,4 +49,77 @@ describe("outbox relay retirement boundaries", () => {
     await relayDocumentOutbox(undefined, client, () => false, outbox, () => false, publish);
     expect(host.text.toString()).toBe("Pending draft"); expect(publish).toHaveBeenCalledOnce();
   });
+
+  it.each(["read", "capacity", "snapshot", "flush"] as const)(
+    "continues delivering later documents in the same pass when an earlier document opens during %s",
+    async (boundary) => {
+      const first = new DocumentFixture("base-first", { id: "doc-first", path: "first.txt" });
+      const second = new DocumentFixture("base-second", { id: "doc-second", path: "second.txt" });
+      const hosts = new Map([
+        [first.wire.id, first],
+        [second.wire.id, second],
+      ]);
+      const outbox = memoryDocumentOutbox();
+      const client = stubClient({
+        syncEditorDocument: (projectId, documentId, input) => hosts.get(documentId)!.sync(projectId, documentId, input),
+        submitEditorDocumentUpdate: (projectId, documentId, input) => hosts.get(documentId)!.submit(projectId, documentId, input),
+        createEditorDocumentSnapshot: vi.fn(async (_projectId, documentId) => hosts.get(documentId)!.snapshot()),
+      });
+      for (const [host, text] of [[first, "Pending first"], [second, "Pending second"]] as const) {
+        const replica = new DocumentReplica(host.snapshot(), () => client, () => undefined, outbox);
+        await replica.initialize();
+        replica.replaceLocal(text);
+        await replica.close();
+      }
+
+      const residentIds = new Set<string>();
+      if (boundary === "read") {
+        const read = outbox.read.bind(outbox);
+        vi.spyOn(outbox, "read").mockImplementation(async (id) => {
+          const records = await read(id);
+          if (id === first.wire.id) residentIds.add(first.wire.id);
+          return records;
+        });
+      } else if (boundary === "capacity") {
+        const acquire = documentResidency.acquire.bind(documentResidency);
+        vi.spyOn(documentResidency, "acquire").mockImplementation(async (...args) => {
+          const reservation = await acquire(...args);
+          if (reservation && String(args[0]).includes(first.wire.id)) {
+            const expand = reservation.expand.bind(reservation);
+            vi.spyOn(reservation, "expand").mockImplementation(async (bytes) => {
+              await expand(bytes);
+              residentIds.add(first.wire.id);
+            });
+          }
+          return reservation;
+        });
+      } else if (boundary === "snapshot") {
+        vi.mocked(client.createEditorDocumentSnapshot).mockImplementation(async (_projectId, documentId) => {
+          if (documentId === first.wire.id) residentIds.add(first.wire.id);
+          return hosts.get(documentId)!.snapshot();
+        });
+      } else {
+        const submit = client.submitEditorDocumentUpdate;
+        vi.spyOn(client, "submitEditorDocumentUpdate").mockImplementation(async (projectId, documentId, input) => {
+          const res = await submit(projectId, documentId, input);
+          if (documentId === first.wire.id) residentIds.add(first.wire.id);
+          return res;
+        });
+      }
+
+      const publish = vi.fn();
+      try {
+        await relayDocumentOutbox(undefined, client, (id) => residentIds.has(id), outbox, () => false, publish);
+      } finally {
+        vi.restoreAllMocks();
+      }
+
+      if (boundary !== "flush") {
+        expect(first.text.toString()).toBe("base-first");
+      }
+      expect(second.text.toString()).toBe("Pending second");
+      expect(publish).toHaveBeenCalledTimes(1);
+      expect(publish.mock.calls[0]?.[0]?.id).toBe(second.wire.id);
+    },
+  );
 });
