@@ -73,13 +73,17 @@ var queueStatusTransitions = map[string]queueStatusTransition{
 }
 
 var queueMethodsWithoutStatusWrites = map[string]string{
-	"WithTaskAdmission":     "admission gate around a caller's transition",
-	"Enqueue":               "creates a new job",
-	"EnqueueWithTx":         "creates a new job inside a caller transaction",
-	"SetChildSessionID":     "binds the child session only",
-	"PublishWorkerProgress": "progress snapshot only",
-	"RenewClaim":            "extends a running lease only",
-	"MarkOutcomeDelivered":  "delivery ledger only",
+	"WithTaskAdmission":       "admission gate around a caller's transition",
+	"PrepareEnqueue":          "populates defaults on a new job before writing",
+	"CommitStart":             "creates a new job inside a caller transaction behind session admission",
+	"InsertTaskTx":            "inserts a new job inside a caller transaction",
+	"PublishEnqueued":         "publishes derived board state and wakes claimers",
+	"Enqueue":                 "creates a new job",
+	"EnqueueWithTx":           "creates a new job inside a caller transaction",
+	"SetChildSessionID":       "binds the child session only",
+	"PublishWorkerProgress":   "progress snapshot only",
+	"RenewClaim":              "extends a running lease only",
+	"MarkOutcomeDelivered":    "delivery ledger only",
 	"MarkOutcomeDeliveredFor": "delivery ledger only",
 }
 

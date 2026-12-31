@@ -182,6 +182,10 @@ func (s *WorkerStarts) Prepare(ctx context.Context, req StartRequest) (PreparedS
 	if err := s.completeTask(ctx, tctx, identity, home, &p); err != nil {
 		return PreparedStart{}, err
 	}
+	if p.Subject != nil {
+		p.Task.ReviewOf = p.Subject.ResultID
+	}
+	p.Task.WorkspaceKind = workerrecords.JobWorkPlace(workerrecords.JobWorkPlaceInput{Task: &p.Task}).Kind
 	if err := s.completeWorker(ctx, req, name, brief, planned, &p); err != nil {
 		return PreparedStart{}, err
 	}

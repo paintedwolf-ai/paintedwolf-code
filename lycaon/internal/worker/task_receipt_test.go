@@ -102,16 +102,9 @@ type endingQueue struct {
 	end func()
 }
 
-func (q endingQueue) EnqueueWithTx(
-	ctx context.Context,
-	projectID string,
-	task api.WorkerTask,
-	write func(ctx context.Context, prepared api.WorkerTask, hooks worker.TxJobHooks) (string, error),
-) (api.WorkerTask, error) {
-	return q.WorkerQueue.EnqueueWithTx(ctx, projectID, task, func(ctx context.Context, prepared api.WorkerTask, hooks worker.TxJobHooks) (string, error) {
-		q.end()
-		return write(ctx, prepared, hooks)
-	})
+func (q endingQueue) CommitStart(ctx context.Context, task api.WorkerTask, write func(tx *sql.Tx) error) error {
+	q.end()
+	return q.WorkerQueue.CommitStart(ctx, task, write)
 }
 
 // A run can end right before the atomic worker, job, and round transaction

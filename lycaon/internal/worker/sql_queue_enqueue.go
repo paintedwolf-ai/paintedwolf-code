@@ -211,7 +211,12 @@ func (q *SQLQueue) CommitStart(ctx context.Context, task api.WorkerTask, write f
 		if err := q.checkAdmission(ctx, &task); err != nil {
 			return err
 		}
-		if err := q.store.inTx(ctx, func(_ *db.Queries, tx *sql.Tx) error { return write(tx) }); err != nil {
+		if err := q.store.inTx(ctx, func(_ *db.Queries, tx *sql.Tx) error {
+			if err := write(tx); err != nil {
+				return err
+			}
+			return q.store.emitJobTx(ctx, tx, task.ID)
+		}); err != nil {
 			if prior := q.started(ctx, task); prior != nil {
 				return prior
 			}
@@ -231,10 +236,7 @@ func (q *SQLQueue) CheckStart(ctx context.Context, task api.WorkerTask) error {
 
 // InsertTaskTx adds a prepared task to the caller's transaction.
 func (q *SQLQueue) InsertTaskTx(ctx context.Context, tx *sql.Tx, task api.WorkerTask) error {
-	if err := insertTask(ctx, tx, q.store.queries.WithTx(tx), task, false); err != nil {
-		return err
-	}
-	return q.store.emitJobTx(ctx, tx, task.ID)
+	return insertTask(ctx, tx, q.store.queries.WithTx(tx), task, false)
 }
 
 // PublishEnqueued refreshes projections and wakes claimers.
