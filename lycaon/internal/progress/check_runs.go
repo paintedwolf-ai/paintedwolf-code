@@ -38,7 +38,10 @@ func RunVerificationID(programID string) string { return VerificationTask + ":" 
 type RunEnd struct {
 	Start RunStart `json:"-"`
 	// TurnID is the turn the run belongs to, when that is not its check's.
-	TurnID           string                          `json:"turn,omitempty"`
+	TurnID string `json:"turn,omitempty"`
+	// Disposition is how the run relates to its check, when it started as
+	// another one.
+	Disposition      api.VerificationRunDisposition  `json:"disposition,omitempty"`
 	ExecutionState   api.VerificationExecutionState  `json:"execution"`
 	ObservedVerdict  api.VerificationObservedVerdict `json:"verdict,omitempty"`
 	ExitCode         *int                            `json:"exit_code,omitempty"`
@@ -63,6 +66,17 @@ type Run struct {
 	Attempt *VerificationAttempt
 	// InForce is the check's decision after the run.
 	InForce VerificationDecision
+}
+
+// Disposition is how the run relates to its check, or "" when no program ran it.
+func (r Run) Disposition() api.VerificationRunDisposition {
+	switch {
+	case r.End != nil && r.End.Disposition != "":
+		return r.End.Disposition
+	case r.Start != nil:
+		return r.Start.Disposition
+	}
+	return ""
 }
 
 // RunsTx reads every run of the checks that a session declared, in the order in

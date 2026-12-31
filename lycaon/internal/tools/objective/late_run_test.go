@@ -65,7 +65,7 @@ func TestALateRunSettlesTheCheckItWasStartedFor(t *testing.T) {
 		CheckID: "call-late", ProgramID: "prog-late", IsCheck: true, Command: checker, Verdict: api.SourceVerdictPassed,
 		SourceRevision: revision, SourceRootDigest: root, UserIntentID: "turn-1",
 	}}
-	_, err = settler.SettleProgram(t.Context(), nil, tc, TerminalOutcome{ProgramID: "prog-late", State: "completed", Check: passedCheck(checker)})
+	_, err = settler.SettleProgram(t.Context(), nil, tc, TerminalOutcome{ProgramID: "prog-late", State: "completed", Check: passedCheck("child-late")})
 	testutil.FailErr(t, "settle the run", err)
 
 	_, checks, err := store.Plan(t.Context(), "sess-1")

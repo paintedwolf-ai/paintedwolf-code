@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sync"
 
 	"github.com/google/uuid"
@@ -61,6 +62,22 @@ type upstreamStages struct {
 	results []stageResult
 	scopes  []*checkScope
 	ended   []chan struct{}
+	// directory, moved and altered are how the stages started, and read ends
+	// the reading of the source opened for them.
+	directory      string
+	moved, altered bool
+	read           func(context.Context)
+}
+
+// started compares where this frame's next command starts with the state the
+// program started in, which a check's own text always runs from.
+func (f *frame) started() (moved, altered bool) {
+	start := f.e.pristine
+	moved = f.state.directory != start.state.directory
+	altered = len(f.state.functions) > 0 || len(f.prefix) > 0 || len(f.state.limits.pinned()) > 0 ||
+		f.state.options.nounset != start.state.options.nounset || !slices.Equal(f.positional, start.positional) ||
+		f.io.redirected(0) || !IsNullInput(f.io.streams.Input) || !f.state.vars.same(start.state.vars, moved)
+	return moved, altered
 }
 
 // settle waits for the stages and returns the pipeline status they have on
@@ -106,12 +123,12 @@ func (l *lastingWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func (c *Check) output(w io.Writer) io.Writer {
+func (r *CheckRun) output(w io.Writer) io.Writer {
 	lasting := &lastingWriter{w: w}
-	if c.Output == nil {
+	if r.Output == nil {
 		return lasting
 	}
-	return io.MultiWriter(lasting, c.Output)
+	return io.MultiWriter(lasting, r.Output)
 }
 
 // verify judges the stages before it, the text it was given to run, or an
@@ -137,20 +154,26 @@ func (f *frame) verify(ctx context.Context, s commandsurface.Statement, fields F
 		result, err := f.observeCheck(ctx, check)
 		return f.settle(ctx, run, CallOutcome{Producer: result}, err)
 	}
-	judged := f.e.ports.Checks.begin(check, f.state.directory)
+	checks := f.e.ports.Checks
+	began := CheckRun{Check: check, ExecutionID: run.inv.Identity.ExecutionID, Directory: f.e.pristine.state.directory, Altered: len(f.prefix) > 0}
+	if up := f.upstream; check.Piped && up != nil {
+		began.Directory, began.Moved, began.Altered = up.directory, up.moved, up.altered
+	}
+	judged := checks.begin(began)
 	var status int
 	var stopped bool
 	if check.Piped {
-		status, stopped, err = f.verifyUpstream(ctx, check)
+		status, stopped, err = f.verifyUpstream(ctx, judged)
 	} else {
-		judged.directory = f.e.pristine.state.directory
-		status, stopped, err = f.verifyText(ctx, run, s, check)
+		read := checks.read(ctx)
+		status, stopped, err = f.verifyText(ctx, run, s, judged)
+		read(ctx)
 	}
 	stopped = stopped || err != nil
 	if stopped && status == 0 {
 		status = 1
 	}
-	f.e.ports.Checks.settle(judged, status, stopped)
+	checks.settle(judged, status, stopped)
 	result := ordinaryResult(status)
 	if stop, ok := f.state.latch.Stop(); ok {
 		result = stop.Result
@@ -179,11 +202,11 @@ func (f *frame) observeCheck(ctx context.Context, check *Check) (toolcontract.Pr
 	return ordinaryResult(1), nil
 }
 
-func (f *frame) verifyUpstream(ctx context.Context, check *Check) (int, bool, error) {
-	if f.upstream == nil {
+func (f *frame) verifyUpstream(ctx context.Context, judged *CheckRun) (int, bool, error) {
+	if f.upstream == nil || f.upstream.read == nil {
 		return 2, true, errors.New("a piped check has no pipeline to judge")
 	}
-	output := check.output(f.io.streams.Output)
+	output := judged.output(f.io.streams.Output)
 	buffer := make([]byte, 32<<10)
 	for {
 		n, err := readContext(ctx, f.io.streams.Input, buffer)
@@ -208,13 +231,15 @@ func (f *frame) verifyUpstream(ctx context.Context, check *Check) (int, bool, er
 		return 1, true, err
 	}
 	defer unblock()
-	return f.upstream.settle(ctx)
+	status, stopped, err := f.upstream.settle(ctx)
+	f.upstream.read(ctx)
+	return status, stopped, err
 }
 
 // verifyText runs the check's own command text as a program of its own: from
 // the program's starting folder and variables, with this statement's prefix
 // assignments and output.
-func (f *frame) verifyText(ctx context.Context, run *childRun, s commandsurface.Statement, check *Check) (status int, stopped bool, err error) {
+func (f *frame) verifyText(ctx context.Context, run *childRun, s commandsurface.Statement, judged *CheckRun) (status int, stopped bool, err error) {
 	f.e.pristineMu.Lock()
 	g, release, err := f.e.pristine.isolate(ctx, f.state.latch)
 	f.e.pristineMu.Unlock()
@@ -235,8 +260,8 @@ func (f *frame) verifyText(ctx context.Context, run *childRun, s commandsurface.
 	g.sources, g.parent, g.check = f.sources, run.inv, scope
 	g.io = descriptorFrame{streams: f.io.streams, wait: f.io.wait}
 	g.io.setStdin(NullInput())
-	g.io.setWriter(1, check.output(f.io.streams.Output))
-	_, err = g.sourceText(ctx, run, s, CheckUnit(check), check.Text, CheckCommand)
+	g.io.setWriter(1, judged.output(f.io.streams.Output))
+	_, err = g.sourceText(ctx, run, s, checkUnit(judged.Check.Text), judged.Check.Text, CheckCommand)
 	if trapErr := runExitTrap(ctx, g, err); trapErr != nil && err == nil {
 		err = trapErr
 	}
@@ -248,12 +273,8 @@ func (f *frame) verifyText(ctx context.Context, run *childRun, s commandsurface.
 	return status, stopped || err != nil, err
 }
 
-// CheckUnit names the source unit that holds the checked commands: the
-// submitted one for a piped check, and otherwise the check's own text.
-func CheckUnit(check *Check) string {
-	if check.Piped {
-		return submittedUnit
-	}
-	sum := sha256.Sum256([]byte(check.Text))
+// checkUnit names the source unit that holds a check's own text.
+func checkUnit(text string) string {
+	sum := sha256.Sum256([]byte(text))
 	return CheckCommand + ":" + hex.EncodeToString(sum[:])
 }

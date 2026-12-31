@@ -288,7 +288,7 @@ func settlementOf(run VerificationRun) VerificationSettlement {
 	return VerificationSettlement{
 		ProgramID: run.Start.ProgramID, SessionID: run.Start.SessionID, RootSessionID: run.Objective.SessionID,
 		TurnID: run.Objective.TurnID, ObjectiveID: run.Objective.ItemID, CheckID: run.CheckID,
-		ToolCallID: run.Start.ToolCallID, RunDisposition: run.Start.Disposition,
+		ToolCallID: run.Start.ToolCallID, RunDisposition: run.Disposition(),
 		Subject: run.Objective.Artifact.Identity, DisplayName: run.Start.DisplayName,
 	}
 }

@@ -140,7 +140,7 @@ func bindObjectiveStep(callID, label, checker, selector string) scriptedTurnStep
 
 func listVerificationSettlements(t *testing.T, h *Harness, rootSessionID string) []invocation.VerificationSettlement {
 	t.Helper()
-	out, err := invocation.NewSQLRecorder(testdbfixture.OpenPath(t, h.DatabasePath())).VerificationBindings().ListVerificationSettlements(t.Context(), rootSessionID)
+	_, out, err := invocation.NewSQLRecorder(testdbfixture.OpenPath(t, h.DatabasePath())).VerificationBindings().ListCheckRuns(t.Context(), rootSessionID)
 	testutil.FailErr(t, "read verification settlements", err)
 	return out
 }

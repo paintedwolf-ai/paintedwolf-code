@@ -71,6 +71,18 @@ func TestAWorkerInANewChatWarnsOnItsInstruction(t *testing.T) {
 	}
 }
 
+func TestARelatedCheckNamesTheRowItDidNotDecide(t *testing.T) {
+	mgr := newPostToolGuidanceManager(t)
+	sess := &api.Session{ID: "sess-related-check"}
+	const output = `{"status":0}`
+	args := map[string]any{"command": "cd pkg && go test ./... | verify p1"}
+	raised := guidance.ToolResultFacts{}.WithFeedback(policycode.VerifyRunRelated, map[string]any{"check_row": "p1"}, nil)
+	out, facts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "command", args, output, 1, raised)
+	if out += facts.HostNote; !facts.HasCode(policycode.VerifyRunRelated) || out == output {
+		t.Fatalf("facts = %+v, out = %q", facts, out)
+	}
+}
+
 func TestDatabaseLimitedFilesWarnsOnACompletedCommand(t *testing.T) {
 	mgr := newPostToolGuidanceManager(t)
 	sess := &api.Session{ID: "sess-database-limited"}

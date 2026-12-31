@@ -70,7 +70,7 @@ func verificationDetails(ctx context.Context, rc ReaderContext, run invocation.V
 		Id: run.VerificationID, CheckId: int64(run.CheckID), RowUntrusted: true, //nolint:gosec // G115 — the store counts in int64.
 	}
 	if run.Start != nil {
-		row.ToolCallId, row.Disposition = optString(run.Start.ToolCallID), optString(string(run.Start.Disposition))
+		row.ToolCallId, row.Disposition = optString(run.Start.ToolCallID), optString(string(run.Disposition()))
 	}
 	if settled, ok := run.Outcome(); ok {
 		row.RefusalCode = optString(settled.RefusalCode)

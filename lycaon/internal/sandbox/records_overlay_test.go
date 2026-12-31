@@ -146,9 +146,10 @@ func TestReleasedV102SelectorExpansionAndCatalogJoin(t *testing.T) {
 		t.Fatalf("unmapped command successor err = %v, want *OverlayTranslationError(%s)", err, OverlayErrMissingSuccessor)
 	}
 
-	// An unknown selector must fail closed.
-	_, err = TranslateReleasedSelectors([]string{"nonexistent_glob_*"}, nil, catalog, toolcontract.Retired)
-	if !errors.As(err, &transErr) || transErr.Reason != OverlayErrUnknownSelector {
-		t.Fatalf("unknown glob err = %v, want *OverlayTranslationError(%s)", err, OverlayErrUnknownSelector)
+	// Denials of a program, a live tool or an MCP tool carry no record write.
+	none, err := TranslateReleasedSelectors([]string{"pytest", "command", "mcp_docs_*"}, nil, catalog, toolcontract.Retired)
+	testutil.FailErr(t, "translate other denials", err)
+	if len(none) != 0 {
+		t.Fatalf("other denials name the record writes %v", none)
 	}
 }

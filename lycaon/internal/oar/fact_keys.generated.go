@@ -150,6 +150,7 @@ var (
 	KeyChangesUnresolved                        = NewFactKey[[]string]("paintedwolf.changes_unresolved", oarcore.TypeListString)
 	KeyChangesUnsaved                           = NewFactKey[[]string]("paintedwolf.changes_unsaved", oarcore.TypeListString)
 	KeyChangesWaiting                           = NewFactKey[[]string]("paintedwolf.changes_waiting", oarcore.TypeListString)
+	KeyCheckRow                                 = NewFactKey[string]("paintedwolf.check_row", oarcore.TypeString)
 	KeyCheckUnverifiable                        = NewFactKey[bool]("paintedwolf.check_unverifiable", oarcore.TypeBool)
 	KeyChildSessionID                           = NewFactKey[string]("paintedwolf.child_session_id", oarcore.TypeString)
 	KeyChmodAllowedModes                        = NewFactKey[[]string]("paintedwolf.chmod_allowed_modes", oarcore.TypeListString)

@@ -40,17 +40,25 @@ type TerminalOutcome struct {
 	UncertainEffects    int
 	NonzeroCount        int
 	RefusalCode         string
-	Check               CheckRun
+	Check               CheckRuns
 }
 
-// CheckRun is how the check that answers the objective ran.
-type CheckRun struct {
-	// Text is the checked command text, stated in the source unit SourceUnitID
-	// whose whole text is UnitText.
-	Text, SourceUnitID, UnitText string
-	Status                       int
-	Verdict                      string
-	// Suite read the check's output when it is the declared test runner's.
+// CheckRuns is what the checks that answer the objective found together.
+type CheckRuns struct {
+	Status  int
+	Verdict string
+	// Related reports that the runs decide nothing about the objective.
+	Related bool
+	// Exact are the runs of the declared checker, every one of which must meet
+	// the objective.
+	Exact []ExactRun
+}
+
+// ExactRun is one run of the declared checker.
+type ExactRun struct {
+	// ExecutionID is the recorded execution whose status is the check's.
+	ExecutionID string
+	// Suite read the run's output when it is the declared test runner's.
 	Suite *SuiteStream
 }
 
@@ -201,7 +209,12 @@ func (s Settler) SettleProgram(
 			end.TurnID = sourceRun.UserIntentID
 		}
 	}
-	observation, exitCode, err := s.observeExact(settleCtx, *binding, outcome, sourceRun)
+	if outcome.Check.Related && binding.RunDisposition == api.VerificationRunDispositionExact {
+		end.Disposition = api.VerificationRunDispositionRelated
+	}
+	// The version the runs were read on, which later writes do not change.
+	ran := progress.VerificationArtifact{Kind: binding.Objective.Artifact.Kind, Identity: end.SourceRootDigest, Version: end.SourceRevision}
+	observation, exitCode, err := s.observeExact(settleCtx, *binding, ran, outcome, sourceRun)
 	if err != nil {
 		return "", err
 	}
@@ -209,20 +222,22 @@ func (s Settler) SettleProgram(
 		return "", bindings.EndRun(settleCtx, *binding, end)
 	}
 	end.ExitCode = &exitCode
-	return s.recordExact(settleCtx, tc, *observation, end)
+	return s.recordExact(settleCtx, ran, *observation, end)
 }
 
-// observeExact returns what the run observed of the exact check it was started
-// for and the checker's exit status, or nil when nothing the run did can decide
-// that check.
+// observeExact returns the observation that decides the exact check the program
+// was started for, and the checker's exit status: the first run of the check
+// that does not meet it, or else the last. It is nil when nothing the program
+// did can decide that check.
 func (s Settler) observeExact(
 	ctx context.Context,
 	binding invocation.ProgramObjectiveBinding,
+	ran progress.VerificationArtifact,
 	outcome TerminalOutcome,
 	sourceRun *tools.SourceRunCapture,
 ) (observed *progress.VerificationObservation, exitCode int, err error) {
 	o := binding.Objective
-	if binding.RunDisposition != api.VerificationRunDispositionExact || s.Recorder == nil || s.ProgressStore == nil {
+	if binding.RunDisposition != api.VerificationRunDispositionExact || outcome.Check.Related || s.Recorder == nil || s.ProgressStore == nil {
 		return nil, 0, nil
 	}
 	if sourceRun != nil && (!sourceRun.IsCheck ||
@@ -231,50 +246,43 @@ func (s Settler) observeExact(
 		return nil, 0, nil
 	}
 	receipts := s.Recorder.VerificationReceipts()
-	childID, err := receipts.MatchingChild(ctx, o.SessionID, outcome.ProgramID, outcome.Check.SourceUnitID, outcome.Check.UnitText, o.Predicate.Checker)
-	if errors.Is(err, invocation.ErrVerificationChildNotFound) || errors.Is(err, invocation.ErrVerificationChildAmbiguous) {
-		return nil, 0, nil
-	}
-	if err != nil {
-		return nil, 0, err
-	}
-	child, err := receipts.ReadChild(ctx, o.SessionID, o.TurnID, childID)
-	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, invocation.ErrVerificationChildNoStatus) {
-		return nil, 0, nil
-	}
-	if err != nil {
-		return nil, 0, err
-	}
-	if child.StartedAt.Before(binding.DeclaredAt) {
-		return nil, 0, nil
-	}
-	obs := &progress.VerificationObservation{
-		CheckID:   binding.CheckID,
-		ReceiptID: childID,
-		Objective: o,
-		Selector:  o.Predicate.Selector,
-		Method:    progress.VerificationMethodChildExit,
-		Observed:  strconv.Itoa(child.Status),
-		Executed:  true,
-	}
-	if o.Predicate.Kind == progress.VerificationPredicateSuite {
-		obs.Method, obs.Observed = progress.VerificationMethodTestSuite, ""
-		if outcome.Check.Suite != nil {
-			obs.Count, obs.Observed, obs.Skipped = outcome.Check.Suite.Observation()
+	for _, run := range outcome.Check.Exact {
+		child, err := receipts.ReadChild(ctx, o.SessionID, o.TurnID, run.ExecutionID)
+		if errors.Is(err, sql.ErrNoRows) || errors.Is(err, invocation.ErrVerificationChildNoStatus) {
+			return nil, 0, nil
+		}
+		if err != nil {
+			return nil, 0, err
+		}
+		if child.StartedAt.Before(binding.DeclaredAt) {
+			return nil, 0, nil
+		}
+		observed, exitCode = &progress.VerificationObservation{
+			CheckID:   binding.CheckID,
+			ReceiptID: run.ExecutionID,
+			Objective: o,
+			Selector:  o.Predicate.Selector,
+			Method:    progress.VerificationMethodChildExit,
+			Observed:  strconv.Itoa(child.Status),
+			Executed:  true,
+		}, child.Status
+		if o.Predicate.Kind == progress.VerificationPredicateSuite {
+			observed.Method, observed.Observed = progress.VerificationMethodTestSuite, ""
+			if run.Suite != nil {
+				observed.Count, observed.Observed, observed.Skipped = run.Suite.Observation()
+			}
+		}
+		if o.Evaluate(ran, *observed).Status != api.VerificationDecisionVerified {
+			break
 		}
 	}
-	return obs, child.Status, nil
+	return observed, exitCode, nil
 }
 
 // recordExact records the end of a run with what it observed, and the decision
 // that makes when it is the one in force.
-func (s Settler) recordExact(ctx context.Context, tc tools.ToolContext, obs progress.VerificationObservation, end progress.RunEnd) (api.VerificationDecision, error) {
+func (s Settler) recordExact(ctx context.Context, ran progress.VerificationArtifact, obs progress.VerificationObservation, end progress.RunEnd) (api.VerificationDecision, error) {
 	o := obs.Objective
-	// Fail closed on missing or mismatched source identity.
-	ran := progress.VerificationArtifact{Kind: o.Artifact.Kind, Identity: end.SourceRootDigest, Version: end.SourceRevision}
-	if ran == o.Artifact {
-		ran.Version, ran.Identity = sourceledger.VerificationState(ctx, tc.Source.Observations, tools.HostWriteRoot(tc))
-	}
 	if o.Predicate.Kind == progress.VerificationPredicateSuite {
 		switch decision := o.Evaluate(ran, obs); {
 		case decision.Status == api.VerificationDecisionSkipped:

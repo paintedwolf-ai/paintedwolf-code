@@ -312,16 +312,16 @@ func TestRecordsTransactionSharedRefusals(t *testing.T) {
 		})
 	}
 
-	// The shell stops a compound statement at its first embedded
-	// semicolon, before SQLite sees a trigger or its destination.
-	for _, write := range []string{
-		"INSERT INTO shared_findings(summary,body) VALUES(NEW.x,'b')",
-		"INSERT INTO t2 VALUES(NEW.x)",
-	} {
-		_, _, err := h.run("compound", base, recordsPath, "CREATE TEMP TABLE t1(x TEXT); CREATE TEMP TABLE t2(x TEXT); CREATE TEMP TRIGGER copy AFTER INSERT ON t1 BEGIN "+write+"; END; INSERT INTO t1 VALUES ('x')")
-		if Kind(err) != Unsupported || h.bench.Records("compound") != 0 {
-			t.Fatalf("compound statement %q: %v, persisted %d records", write, err, h.bench.Records("compound"))
-		}
+	// A trigger of the program may copy between its own tables and never writes a record.
+	trigger := func(write string) (string, error) {
+		_, out, err := h.run("trigger", base, recordsPath, "CREATE TEMP TABLE t1(x TEXT); CREATE TEMP TABLE t2(x TEXT); CREATE TEMP TRIGGER copy AFTER INSERT ON t1 BEGIN "+write+"; END; INSERT INTO t1 VALUES ('x'); SELECT x FROM t2")
+		return out, err
+	}
+	if _, err := trigger("INSERT INTO shared_findings(summary,body) VALUES(NEW.x,'b')"); Kind(err) != PlanInvalid || h.bench.Records("trigger") != 0 {
+		t.Fatalf("trigger that writes a record: %v, persisted %d records", err, h.bench.Records("trigger"))
+	}
+	if out, err := trigger("INSERT INTO t2 VALUES(NEW.x)"); err != nil || out != "x" {
+		t.Fatalf("trigger between the program's tables: %q, %v", out, err)
 	}
 	_, out, err := h.run("temp", base, recordsPath, "CREATE TEMP TABLE t1(x TEXT); CREATE TEMP TABLE t2(x TEXT); INSERT INTO t1 VALUES ('ok'); INSERT INTO t2 SELECT x FROM t1; SELECT x FROM t2")
 	if err != nil || out != "ok" {

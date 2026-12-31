@@ -26,6 +26,8 @@ func TestEveryWorkerWritesItsOwnRows(t *testing.T) {
 		testutil.FailErr(t, "load session", err)
 		host, err := f.h.Sessions.Manager.ReaderFacts.HostFacts(f.ctx, sess, profile)
 		testutil.FailErr(t, "host facts", err)
+		// The question is what the worker was told while it ran. An ended worker opens no database.
+		host.RecordsUnreadable = false
 		reader, err := prompts.NewReader(host, prompts.TurnProjection{ProfileID: profile, Declared: true, Offered: []string{"command"}})
 		testutil.FailErr(t, "reader", err)
 		return reader.CanWriteRecordRelation(name, recordrelations.WriteFormInsert, columns...)
