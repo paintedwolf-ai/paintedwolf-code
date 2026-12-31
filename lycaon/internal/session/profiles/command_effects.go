@@ -3,6 +3,7 @@ package profiles
 import (
 	"context"
 	"slices"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/hostctx"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -56,7 +57,7 @@ func (m *Service) ConstrainSessionProfiles(ctx context.Context, sess *api.Sessio
 	if m != nil && sess != nil {
 		if registry, err := m.EffectivePostures(ctx, sess); err == nil {
 			if posture, err := registry.Get(sess.Posture); err == nil {
-				if mode, ok := m.effectiveCommandMode(ctx, sess.ID); ok {
+				if mode, ok := m.sessionCommandMode(ctx, sess); ok {
 					allowed = posture.CommandEffects
 					if mode == api.SessionModeAsk {
 						allowed &= readOnlyCommandEffects
@@ -72,10 +73,24 @@ func (m *Service) ConstrainSessionProfiles(ctx context.Context, sess *api.Sessio
 	return output
 }
 
+// sessionCommandMode is the mode sess's commands run in. A worker the spawn has
+// not created yet has no ID; it takes its parent chain's recorded mode, as the
+// created worker will, and never the round binding of its parent.
+func (m *Service) sessionCommandMode(ctx context.Context, sess *api.Session) (api.SessionMode, bool) {
+	if sess.IsWorkerChild() && strings.TrimSpace(sess.ID) == "" {
+		return m.recordedCommandMode(ctx, strings.TrimSpace(sess.ParentSessionID))
+	}
+	return m.effectiveCommandMode(ctx, sess.ID)
+}
+
 func (m *Service) effectiveCommandMode(ctx context.Context, sessionID string) (api.SessionMode, bool) {
 	if mode, ok := hostctx.RoundMode(ctx, sessionID); ok {
 		return mode, mode == api.SessionModeAgent || mode == api.SessionModeAsk
 	}
+	return m.recordedCommandMode(ctx, sessionID)
+}
+
+func (m *Service) recordedCommandMode(ctx context.Context, sessionID string) (api.SessionMode, bool) {
 	if m == nil || m.store == nil {
 		return "", false
 	}

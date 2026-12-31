@@ -265,6 +265,60 @@ func TestConstrainCommandProfilesChildOfAskRootAndResolutionFailure(t *testing.T
 	}
 }
 
+// A worker is projected before its session exists. Its command surface must be
+// the one the created worker gets, whatever round its parent is running.
+func TestUncreatedWorkerProfilesMatchTheCreatedWorker(t *testing.T) {
+	registry, err := LoadPostureRegistry()
+	testutil.FailErr(t, "load actual postures", err)
+	shipped, err := sandbox.LoadToolProfiles()
+	testutil.FailErr(t, "load shipped profiles", err)
+	read, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
+	mem := storetest.New(t, "proj-1")
+	service := New(mem.Sessions, nil, nil)
+	service.SetPostureRegistry(registry)
+	effects := func(ctx context.Context, sess *api.Session) []toolcontract.CommandEffects {
+		var out []toolcontract.CommandEffects
+		for _, p := range service.ConstrainSessionProfiles(ctx, sess, shipped) {
+			out = append(out, p.CommandEffects)
+		}
+		return out
+	}
+	var allowed, readOnly, closed []toolcontract.CommandEffects
+	for _, p := range shipped {
+		allowed, readOnly, closed = append(allowed, p.CommandEffects), append(readOnly, p.CommandEffects&read), append(closed, 0)
+	}
+	for mode, want := range map[api.SessionMode][]toolcontract.CommandEffects{
+		api.SessionModeAgent: allowed,
+		api.SessionModeAsk:   readOnly,
+	} {
+		root, err := mem.Sessions.Create(t.Context(), api.CreateSessionRequest{Mode: &mode, Posture: api.SessionPostureBuild}, "proj-1")
+		testutil.FailErr(t, "create root", err)
+		worker, err := mem.Sessions.CreateChild(t.Context(), root, api.SpawnChildRequest{AgentType: "implementer"})
+		testutil.FailErr(t, "create worker", err)
+		uncreated := *worker
+		uncreated.ID = ""
+		otherMode := api.SessionModeAsk
+		if mode == api.SessionModeAsk {
+			otherMode = api.SessionModeAgent
+		}
+		for name, ctx := range map[string]context.Context{
+			"no round":     t.Context(),
+			"parent round": hostctx.WithRoundMode(t.Context(), root.ID, otherMode),
+		} {
+			if got := effects(ctx, worker); !slices.Equal(got, want) {
+				t.Errorf("%s chat, %s: created worker effects = %v, want %v", mode, name, got, want)
+			}
+			if got := effects(ctx, &uncreated); !slices.Equal(got, want) {
+				t.Errorf("%s chat, %s: uncreated worker effects = %v, want %v", mode, name, got, want)
+			}
+		}
+		uncreated.ParentSessionID = "unknown"
+		if got := effects(t.Context(), &uncreated); !slices.Equal(got, closed) {
+			t.Errorf("%s chat: worker of an unknown parent keeps %v, want no command effects", mode, got)
+		}
+	}
+}
+
 func TestConstrainCommandProfilesProjectsReadOnlyCommandSchema(t *testing.T) {
 	registry, err := LoadPostureRegistry()
 	testutil.FailErr(t, "load actual postures", err)
