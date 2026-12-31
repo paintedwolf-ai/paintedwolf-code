@@ -367,8 +367,9 @@ func (s *Service) CheckNextRoundWorkspace(
 	return workspaceMismatchForFacts(laneRoots, requested, facts)
 }
 
-// CheckResultWorkspace verifies that the job producing a base result belongs
-// to the same workspace folders as requested. Unknown or unreadable folder
+// CheckResultWorkspace verifies that the folders of the job producing a base
+// result are among the requested ones. A folder attached since then takes
+// nothing from the result. Unknown or unreadable folder
 // metadata is refused rather than treated as a match.
 func (s *Service) CheckResultWorkspace(
 	ctx context.Context,
@@ -393,8 +394,8 @@ func (s *Service) CheckResultWorkspace(
 	if rErr != nil {
 		return workspaceMismatchForCheckpointErr(resID, requested, rErr)
 	}
-	matched, _, _ := SameRootSet(cpRoots, requested)
-	if !matched {
+	matched, changed, _ := SameRootSet(cpRoots, requested)
+	if !matched && changed.ID != "" {
 		return workspaceMismatchForCheckpoint(resID, cpRoots, requested)
 	}
 	return nil

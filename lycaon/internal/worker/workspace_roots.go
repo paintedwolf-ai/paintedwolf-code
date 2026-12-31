@@ -171,15 +171,17 @@ func (o FolderOrigins) describe(ctx context.Context, projectID, chatID string, r
 	}
 }
 
-// nameMismatch describes the folder that cause names in reject, the refusal
-// made from it. Every other refusal stays as it is.
+// nameMismatch returns reject, the refusal made from cause, with the folder that
+// cause names described. Every other refusal is returned as it is.
 func (l *WorkerLanes) nameMismatch(ctx context.Context, tctx tools.ToolContext, cause, reject error) error {
 	mismatch, ok := errors.AsType[*workerlane.WorkspaceMismatchError](cause)
 	if l == nil || !ok || mismatch.Err != nil || mismatch.LaneRoot.Path == "" {
 		return reject
 	}
 	if refusal, ok := errors.AsType[*toolrejection.ToolReject](reject); ok {
+		refusal = refusal.Clone()
 		l.Folders.describe(ctx, tctx.Identity.ProjectID, tctx.Identity.SessionID, mismatch.LaneRoot, refusal.Data)
+		return refusal
 	}
 	return reject
 }

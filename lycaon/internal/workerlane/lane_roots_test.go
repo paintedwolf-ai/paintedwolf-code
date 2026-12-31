@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -472,6 +473,8 @@ func TestAnOlderRoundIsJudgedByItsOwnLane(t *testing.T) {
 
 	testutil.FailErr(t, "first round in its folder", f.lanes.CheckResultWorkspace(t.Context(), "job-1", "result-1", folderA))
 	testutil.FailErr(t, "second round in its folder", f.lanes.CheckResultWorkspace(t.Context(), "job-2", "", folderB))
+	withAnother := append(slices.Clone(folderA), projectroot.RootRef{ID: "r2", Label: "docs", Path: t.TempDir()})
+	testutil.FailErr(t, "first round beside a folder attached since", f.lanes.CheckResultWorkspace(t.Context(), "job-1", "result-1", withAnother))
 	if err := f.lanes.CheckResultWorkspace(t.Context(), "job-1", "result-1", folderB); !errors.Is(err, workerlane.ErrWorkspaceMismatch) {
 		t.Fatalf("the first round in the second's folder = %v, want a mismatch", err)
 	}

@@ -39,9 +39,8 @@ var projectRoots = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Worker code must not read registered project folders or re-run worktree
-	// substitution: chat jobs carry their resolved folders from tool context.
-	Name: "worker-reads-no-registered-project-roots",
+	Name:  "worker-reads-no-registered-project-roots",
+	Claim: "A worker's job runs in the folders recorded on it, so worker code neither reads the project's list for it nor maps worktrees again.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/worker", "TaskRootRefs"),
 		invariants.Func("internal/project", "RootRefsFrom"),
@@ -50,7 +49,9 @@ var projectRoots = []invariants.Invariant{{
 		invariants.Func("internal/project", "SubstituteWorktreeRoots"),
 	},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/worker/workspace_roots.go:TaskRootRefs", Reason: "legacy non-chat jobs without recorded roots fall back to project.RootRefsFrom inside TaskRootRefs"},
+		{Call: "check", Finding: "violation", Key: "internal/worker/workspace_roots.go:TaskRootRefs", Reason: "a job outside a chat without recorded folders runs in those of its project"},
+		{Call: "check", Finding: "violation", Key: "internal/worker/workspace_roots.go:FolderOrigins.describe", Reason: "tells whether a refused folder is one of the project's own"},
+		{Call: "check", Finding: "violation", Key: "internal/worker/workspace_roots.go:(*MergeService).currentFolders", Reason: "compares the recorded folders of a job outside a chat with where they are now"},
 	},
 	Check: func(r *invariants.Run) {
 		forbidden := map[string]bool{
@@ -74,20 +75,20 @@ var projectRoots = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Outside the start-request readers that validate and record the caller's
-	// initial base_overlay_id, nothing in internal/worker or internal/workerlane
-	// reads TaskScope.BaseOverlayID; worker_dependencies is the single source.
-	Name: "lane-base-from-worker-dependencies",
+	Name:  "lane-base-from-worker-dependencies",
+	Claim: "The base of a worker's lane is the one in worker_dependencies; only the checks of a start request read base_overlay_id.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/workerlane", "Service.FactsFor"),
 		invariants.GoPath("internal/worker/worker_lanes.go"),
 		invariants.GoPath("internal/worker/promote_output.go"),
 	},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/worker/task_worker.go:resolveTaskBaseResultID", Reason: "Start-request reader translating caller base_overlay_id into worker_dependencies"},
-		{Key: "internal/worker/task_worker.go:bindReviewSubject", Reason: "Start-request validation rejecting base_overlay_id on review workers"},
-		{Key: "internal/worker/task_worker.go:checkTaskBaseFolders", Reason: "Start-request check of the folders behind base_overlay_id"},
-		{Key: "internal/worker/session_page.go:validatePrerequisites", Reason: "Start-request validation rejecting after_workers alongside base_overlay_id"},
+		{Call: "check", Finding: "violation", Key: "internal/worker/task_worker.go:resolveTaskBaseResultID", Reason: "Start-request reader translating caller base_overlay_id into worker_dependencies"},
+		{Call: "check", Finding: "violation", Key: "internal/worker/task_worker.go:checkTaskBaseFolders", Reason: "Start-request check of the folders behind base_overlay_id"},
+		{Call: "check", Finding: "violation", Key: "internal/worker/session_page.go:validatePrerequisites", Reason: "Start-request validation rejecting after_workers alongside base_overlay_id"},
+		{Call: "check", Finding: "violation", Key: "internal/worker/task_worker.go:roundFocus", Reason: "carries the scope of the last round into the next one"},
+		{Call: "check", Finding: "violation", Key: "internal/worker/settlement_continuation.go:buildContinuationTask", Reason: "clears the base of a first round for the next one"},
+		{Call: "check", Finding: "violation", Key: "internal/worker/stacked_parent.go:(*BranchService).stackedParentCheckpoint", Reason: "a job outside a worker's rounds has no recorded dependency"},
 	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/workerlane", "internal/worker") {

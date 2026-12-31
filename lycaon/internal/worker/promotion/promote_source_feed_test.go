@@ -371,7 +371,10 @@ func newEditorSyncPromotion(t *testing.T, store *mergeStoreStub) editorSyncPromo
 			TextAfter:  &sourceledger.TextState{DocumentID: "doc-1", Revision: 2},
 		},
 	}
-	projects := &testProjectStore{p: &project.Project{ID: testdbseed.DefaultProjectID}}
+	projects := &testProjectStore{p: &project.Project{
+		ID:    testdbseed.DefaultProjectID,
+		Roots: []project.Root{{ID: rootID, ProjectID: testdbseed.DefaultProjectID, Label: "project", Path: primary, IsPrimary: true}},
+	}}
 	svc := &worker.MergeService{
 		Queue: &mergeQueueStub{task: task}, Branches: &mergeQueueStub{task: task},
 		Store:        store,
