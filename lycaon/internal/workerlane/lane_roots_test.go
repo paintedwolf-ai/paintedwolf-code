@@ -478,6 +478,14 @@ func TestAnOlderRoundIsJudgedByItsOwnLane(t *testing.T) {
 	if err := f.lanes.CheckResultWorkspace(t.Context(), "job-1", "result-1", folderB); !errors.Is(err, workerlane.ErrWorkspaceMismatch) {
 		t.Fatalf("the first round in the second's folder = %v, want a mismatch", err)
 	}
+	build := workerlane.Request{Actor: f.actor, WorkerID: f.workerID, ActiveRootID: "r1", Facts: workerlane.Facts{Write: true, BuildFrom: "cp-job-1", Generation: first.BindingGeneration + 1}}
+	build.Op, build.Roots = workerrecords.Op{ID: "build-elsewhere"}, folderB
+	if _, err := f.lanes.Admit(t.Context(), build); !errors.Is(err, workerlane.ErrWorkspaceMismatch) {
+		t.Fatalf("a lane on the first round in the second's folder = %v, want a mismatch", err)
+	}
+	build.Op, build.Roots = workerrecords.Op{ID: "build-beside"}, withAnother
+	_, err = f.lanes.Admit(t.Context(), build)
+	testutil.FailErr(t, "a lane on the first round beside a folder attached since", err)
 	source, _, err := workerrecords.JobsOf(f.records).CheckpointFolderSource(t.Context(), "cp-job-1")
 	testutil.FailErr(t, "read the checkpoint's folders", err)
 	if source.PreparationRef != first.PreparationRef {
