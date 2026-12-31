@@ -79,7 +79,10 @@ func TestMappingQuotaAndInvalidRangesReturnNoCandidateOutput(t *testing.T) {
 		t.Fatalf("mapping quota refusal=%v", err)
 	}
 	memory := mappingMemory(t, 1<<20)
+	// Keep source and output range lengths equal so source containment is
+	// rejected independently of length mismatch.
 	input[0].SourceEndByte = 101
+	input[0].OutputEndByte = input[0].OutputStartByte + (input[0].SourceEndByte - input[0].SourceStartByte)
 	if out, err := ProjectStreamMappings(t.Context(), memory, input, 10, 10, MappingExactSlice); out != nil || err == nil {
 		t.Fatal("mapping outside captured source accepted")
 	}

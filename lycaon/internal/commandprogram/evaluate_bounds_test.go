@@ -488,4 +488,16 @@ func TestReadTakesOneRecord(t *testing.T) {
 			t.Errorf("%q: %q complete %t, want %q %t", tc.input, record.text, record.complete, tc.text, tc.complete)
 		}
 	}
+
+	t.Run("escaped_separators_stay_inside_assigned_field", func(t *testing.T) {
+		f := newEvalFixture(t)
+		f.ports.Streams.Input = strings.NewReader("a\\ b c\n")
+		out, err := f.run(t, t.Context(), `read first second; echo "$first|$second"`)
+		if err != nil || out.Stop != nil || out.Status != 0 {
+			t.Fatalf("read escaped separator: outcome=%+v err=%v", out, err)
+		}
+		if got := f.stdout.String(); got != "a b|c\n" {
+			t.Fatalf("read escaped separator stdout = %q, want %q", got, "a b|c\n")
+		}
+	})
 }
