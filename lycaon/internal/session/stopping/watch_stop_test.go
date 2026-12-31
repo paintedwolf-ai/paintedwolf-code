@@ -54,13 +54,56 @@ func TestStopSessionTreeFencesAndReconcilesWatches(t *testing.T) {
 	lifetime := execution.NewLifetime(gate)
 	drafts := draftqueue.New(repos.Sessions, repos.Submissions, q, func(context.Context, string) {})
 	status := execution.NewStatus(repos.Sessions, repos.Transcript)
-	svc := New(repos.Sessions, repos.Submissions, nil, gate, lifetime, &chats.Service{}, q, drafts, &execution.Recovery{}, status)
+	recovery := execution.NewRecovery(repos.Sessions, repos.Turns, nil, status, nil, nil)
+	svc := New(repos.Sessions, repos.Submissions, nil, gate, lifetime, &chats.Service{}, q, drafts, recovery, status)
 
 	ws := &stubWatchStop{}
 	svc.SetWatchStop(ws)
 
+	// Seed a running turn on root and an interrupted-with-handoff turn on child
+	// so stop must clear/fence both durably.
+	rootTurn, err := repos.Turns.BeginTurn(t.Context(), store.TurnStart{
+		SessionID: root.ID, ProjectID: testdbseed.DefaultProjectID, Origin: store.TurnOriginUser, InputJSON: "{}",
+	})
+	testutil.FailErr(t, "begin root running turn", err)
+	childTurn, err := repos.Turns.BeginTurn(t.Context(), store.TurnStart{
+		SessionID: "child-stop-1", ProjectID: testdbseed.DefaultProjectID, Origin: store.TurnOriginUser, InputJSON: "{}",
+	})
+	testutil.FailErr(t, "begin child turn", err)
+	testutil.FailErr(t, "settle child handoff", repos.Turns.SettleTurnWithHandoff(t.Context(), childTurn.Turn.ID, childTurn.Attempt.ID, store.TurnStatusInterrupted, true, "", "", "paused"))
+
+	// Register a stopped callback that asserts the lifecycle gate is already
+	// released when notification fires.
+	stoppedCalled := false
+	stoppedGateBusy := true
+	svc.SetStopped(func(cbCtx context.Context, notifiedRoot string) {
+		if notifiedRoot == root.ID {
+			stoppedCalled = true
+			stoppedGateBusy = gate.InProgress(cbCtx, root.ID)
+		}
+	})
+
 	testutil.FailErr(t, "mark root busy", repos.Sessions.SetSessionStatus(t.Context(), root.ID, api.SessionStatusBusy))
 	testutil.FailErr(t, "abort session tree", svc.Abort(t.Context(), root.ID, "user stop"))
+
+	if !stoppedCalled {
+		t.Fatal("stopped callback did not fire")
+	}
+	if stoppedGateBusy {
+		t.Fatal("lifecycle gate was still in progress when stopped callback fired")
+	}
+	// Late settlement of the running root turn must be fenced from setting handoff.
+	testutil.FailErr(t, "late settle fenced root turn", repos.Turns.SettleTurnWithHandoff(t.Context(), rootTurn.Turn.ID, rootTurn.Attempt.ID, store.TurnStatusInterrupted, true, "", "", "paused"))
+	rootHead, err := store.NewSQL(db).Turns.LatestTurnHeadState(t.Context(), root.ID)
+	testutil.FailErr(t, "read root head state", err)
+	if rootHead.ContinuationHandoff {
+		t.Fatalf("root head retained continuation handoff after stop+late settle: %+v", rootHead)
+	}
+	childHead, err := store.NewSQL(db).Turns.LatestTurnHeadState(t.Context(), "child-stop-1")
+	testutil.FailErr(t, "read child head state", err)
+	if childHead.ContinuationHandoff {
+		t.Fatalf("child head retained continuation handoff after stop: %+v", childHead)
+	}
 
 	if len(ws.fenced) != 2 || len(ws.reconciled) != 1 {
 		t.Fatalf("watch stop calls fenced=%d reconciled=%d, want 2 and 1", len(ws.fenced), len(ws.reconciled))

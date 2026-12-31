@@ -35,12 +35,30 @@ func (s *stubKickWorkerContext) BuildWorkerPromptContext(_ context.Context, _ st
 	return s.ctx, nil
 }
 
+type recordingKickPromptEngine struct {
+	prompts.PromptTemplateEngine
+	kickName string
+	kickData map[string]any
+}
+
+func (r *recordingKickPromptEngine) RenderKick(ctx context.Context, reader prompts.Reader, name string, data map[string]any) (string, error) {
+	if name == "worker-task-started" {
+		r.kickName = name
+		r.kickData = make(map[string]any, len(data))
+		for k, v := range data {
+			r.kickData[k] = v
+		}
+	}
+	return r.PromptTemplateEngine.RenderKick(ctx, reader, name, data)
+}
+
 func TestSpawnChildInjectsWorkerKick(t *testing.T) {
 	rec := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: ".", Text: "ok"}}}))
 	mgr := session.NewHost(storetest.New(t, testdbseed.DefaultProjectID), session.Models{Client: rec, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
 	oartest.InstallCloseoutPolicy(t, mgr)
 	wirePromptTestManager(t, mgr)
-	mgr.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
+	engine := &recordingKickPromptEngine{PromptTemplateEngine: prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})}
+	mgr.SetPromptEngine(engine)
 	mgr.SetWorkerContextBuilder(&stubKickWorkerContext{ctx: inject.WorkerLegContext{
 		LegID:     "leg-99",
 		PhaseID:   "implement",
@@ -68,6 +86,12 @@ func TestSpawnChildInjectsWorkerKick(t *testing.T) {
 	if !found {
 		t.Fatalf("messages = %+v", rec.LastRequest().Messages)
 	}
+	if engine.kickName != "worker-task-started" {
+		t.Fatalf("recorded kick name = %q want worker-task-started", engine.kickName)
+	}
+	if engine.kickData["agent_type"] != orchestration.ProfileImplementer || engine.kickData["leg_id"] != "leg-99" || engine.kickData["phase_id"] != "implement" {
+		t.Fatalf("worker kick data = %+v, want agent_type=%q leg_id=leg-99 phase_id=implement", engine.kickData, orchestration.ProfileImplementer)
+	}
 }
 
 func TestSpawnChildInjectsImplementModeWorkerKick(t *testing.T) {
@@ -75,7 +99,8 @@ func TestSpawnChildInjectsImplementModeWorkerKick(t *testing.T) {
 	mgr := session.NewHost(storetest.New(t, testdbseed.DefaultProjectID), session.Models{Client: rec, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
 	oartest.InstallCloseoutPolicy(t, mgr)
 	wirePromptTestManager(t, mgr)
-	mgr.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
+	engine := &recordingKickPromptEngine{PromptTemplateEngine: prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})}
+	mgr.SetPromptEngine(engine)
 	// No worker context builder — implement-mode task() spawn has empty leg_id.
 
 	ctx := context.Background()
@@ -103,6 +128,9 @@ func TestSpawnChildInjectsImplementModeWorkerKick(t *testing.T) {
 	}
 	if strings.Contains(kickText, "CompletionCriteria") || strings.Contains(kickText, "leg ``") {
 		t.Fatalf("implement-mode kick must not reference workflow leg metadata: %q", kickText)
+	}
+	if engine.kickData["agent_type"] != orchestration.ProfilePathExplorer || engine.kickData["leg_id"] != "" || engine.kickData["phase_id"] != "" {
+		t.Fatalf("no-builder worker kick data = %+v, want agent_type=%q with empty leg_id/phase_id", engine.kickData, orchestration.ProfilePathExplorer)
 	}
 }
 

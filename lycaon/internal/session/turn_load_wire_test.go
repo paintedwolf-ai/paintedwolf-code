@@ -242,11 +242,11 @@ func TestBeforeFinishUsesHostSourceBlockerNotDraftTag(t *testing.T) {
 		t.Fatalf("prose verify marker must not waive SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT: code=%q blocked=%v", code, blocked)
 	}
 	noExecCtx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"read"}))
-	if code, blocked := finish(noExecCtx, "Changed it. No execution tool is offered."); code == "SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT" {
-		t.Fatalf("unavailable execution must permit reporting the limitation: code=%q blocked=%v", code, blocked)
+	if code, blocked := finish(noExecCtx, "Changed it. No execution tool is offered."); code != "" || blocked {
+		t.Fatalf("unavailable execution must permit reporting the limitation without rejection: code=%q blocked=%v", code, blocked)
 	}
 	recordVerify(t, mgr, sess, "go test ./...", 1)
-	if code, blocked := finish(t.Context(), "Changed it. The check failed."); code == "SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT" {
+	if code, blocked := finish(t.Context(), "Changed it. The check failed."); code != "" || blocked {
 		t.Fatalf("a current settled failure must permit reporting the blocker at one attempt: code=%q blocked=%v", code, blocked)
 	}
 }
