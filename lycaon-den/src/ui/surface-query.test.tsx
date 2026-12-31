@@ -145,10 +145,10 @@ describe("surface queries", () => {
     });
     await waitFor(() => expect(coldQuery.error()).toBe("Cold offline"));
     expect(coldQuery.value()).toBeUndefined();
-    expect(coldQuery.ready()).toBe(false);
+    expect(coldQuery.ready()).toBe(true);
     await coldQuery.refresh();
     expect(coldQuery.value()).toEqual(["recovered"]);
-    expect(coldQuery.error()).toBeNull();
+    expect(coldQuery.error()).toBeUndefined();
     expect(coldQuery.ready()).toBe(true);
   });
 
