@@ -160,8 +160,7 @@ func TestPrepareToolWireContentHandlePrefixedFind(t *testing.T) {
 func TestPrepareToolWireContentSummarizeSpillsFullPack(t *testing.T) {
 	store := storetest.New(t, testdbseed.DefaultProjectID)
 	mgr := NewHost(store, Models{Client: llm.NewMockProvider(testMockConfig(t)), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
-	hostDataDir := t.TempDir()
-	mgr.SetDataDir(hostDataDir)
+	mgr.SetDataDir(t.TempDir())
 	mgr.Runner.History.SetCompactor(compaction.NewSimpleCompactor(compaction.CompactionConfig{
 		Enabled:             true,
 		ChunkTokenThreshold: 800,
@@ -225,7 +224,7 @@ func TestPrepareToolWireContentSummarizeSpillsFullPack(t *testing.T) {
 	if spillPath == "" {
 		t.Fatalf("expected non-empty wire_spill_path in residue: %v", residueObj)
 	}
-	stored, err := os.ReadFile(tooloutput.DiskPath(hostDataDir, spillPath))
+	stored, err := os.ReadFile(tooloutput.DiskPath(mgr.Workspace.HostDataDir(sess.ProjectID), spillPath))
 	testutil.FailErr(t, "read spilled pack from wire_spill_path", err)
 	spilledBytes, err := zstdcodec.Decompress(stored)
 	testutil.FailErr(t, "decompress spilled pack", err)
