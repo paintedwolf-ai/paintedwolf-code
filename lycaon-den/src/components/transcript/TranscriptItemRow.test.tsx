@@ -171,6 +171,21 @@ it("blocks approval of hidden wire text through a failed initial read until retr
   row.expectSubmission(1, revised);
 });
 
+it("shows the message's title while the file is unavailable, then the title that belongs to the loaded text", async () => {
+  const row = mountPlan(initial);
+  const title = () => screen.getByRole("heading", { level: 3 }).textContent;
+  await waitFor(() => expect(row.getBlueprint).toHaveBeenCalledOnce());
+  row.load.reject(new Error("offline"));
+  const retry = await screen.findByTestId("blueprint-retry");
+  expect(title()).toBe("Plan");
+
+  row.plan.title = "Renamed plan";
+  row.plan.content = revised.replace("title: Plan", "title: Renamed plan");
+  retry.click();
+  await waitFor(() => expect(row.body()).toContain("Bravo"));
+  expect(title()).toBe("Renamed plan");
+});
+
 it("keeps a conflicted preview read-only through a failed reload and a held retry", async () => {
   const row = mountPlan(initial);
   row.load.resolve({ ...row.plan });

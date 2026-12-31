@@ -105,7 +105,7 @@ function TranscriptBlueprintRow(props: {
       sessionId={props.sessionId}
       entryKey={props.blueprintItem.key}
       view={props.blueprintItem.view}
-      blueprintName={props.blueprintItem.meta.blueprint_title}
+      blueprintName={props.blueprint?.blueprintTitleFor(blueprintPath()) ?? props.blueprintItem.meta.blueprint_title}
       content={content()}
       displayContent={props.blueprint?.blueprintDisplayContentFor(blueprintPath()) ?? null}
       tasks={props.blueprint?.blueprintTasksFor(blueprintPath()) ?? null}

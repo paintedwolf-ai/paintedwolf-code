@@ -142,6 +142,8 @@ export type ChatBlueprintState = {
   inlineApprovalDecisionFor: (blueprintPath: string) => BlueprintApprovalDecision;
   inlineApprovalFor: (blueprintPath: string) => "ready" | "failed" | "blocked";
   retryBlueprint: (blueprintPath: string) => void;
+  /** The title from the same read as the text; null while no read has a value. */
+  blueprintTitleFor: (blueprintPath: string) => string | null;
   blueprintContentFor: (blueprintPath: string) => string | null;
   blueprintDisplayContentFor: (blueprintPath: string) => string | null;
   blueprintTasksFor: (blueprintPath: string) => readonly BlueprintTask[] | null;
@@ -336,9 +338,13 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
     if (blueprintRun()) return undefined;
     return latestReadValue(projectId(), path, clientIdentity(getLycaonClient()));
   };
+  const blueprintTitleFor = (path: string) => {
+    const value = displayValueFor(path);
+    return value ? value.title.trim() || "Blueprint" : null;
+  };
   const name = () => {
     const path = activeBlueprintPath();
-    return path ? displayValueFor(path)?.title ?? null : null;
+    return path ? blueprintTitleFor(path) : null;
   };
 
   const blueprintContentFor = (path: string) => displayValueFor(path)?.content ?? null;
@@ -953,6 +959,7 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
     inlineApprovalDecisionFor,
     inlineApprovalFor,
     retryBlueprint,
+    blueprintTitleFor,
     blueprintContentFor,
     blueprintDisplayContentFor,
     blueprintTasksFor,
