@@ -417,8 +417,12 @@ describe("FileVersionPicker", () => {
     ));
     click(screen.getByTestId("file-version-trigger"));
     expect(screen.queryByRole("status")).toBeNull();
-    vi.advanceTimersByTime(PRESENTATION_LOADING_GRACE_MS);
+    vi.advanceTimersByTime(PRESENTATION_LOADING_GRACE_MS - 1);
     flush();
+    expect(screen.queryByRole("status")).toBeNull();
+    vi.advanceTimersByTime(1);
+    flush();
+    expect(screen.getByRole("status").textContent).toContain("Loading");
     unmount();
 
     mount({
