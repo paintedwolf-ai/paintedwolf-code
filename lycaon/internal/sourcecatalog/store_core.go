@@ -442,6 +442,10 @@ func (s *storeCore) awaitDelivery(ctx context.Context, wait time.Duration) (time
 		case <-delivered:
 		case <-timer.C:
 			s.mu.Lock()
+			if s.retired {
+				s.mu.Unlock()
+				return 0, pagedview.ErrExpired
+			}
 			return 0, nil
 		}
 		s.mu.Lock()
