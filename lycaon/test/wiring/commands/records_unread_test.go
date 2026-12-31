@@ -56,9 +56,9 @@ func TestTurnRunsWithUnreadableDatabases(t *testing.T) {
 	}
 
 	// Break only the session's own database directory so unrelated scratch work areas stay usable.
-	sessionName, found, err := run.h.Sessions.Sessions.NameFor(t.Context(), run.session)
-	testutil.FailErr(t, "read session work-area name", err)
-	if !found || sessionName == "" {
+	var sessionName string
+	testutil.FailErr(t, "read session work-area name", run.h.DB.QueryRowContext(t.Context(), "SELECT scratch_name FROM sessions WHERE id = ?", run.session).Scan(&sessionName))
+	if sessionName == "" {
 		t.Fatalf("session %s has no work-area name", run.session)
 	}
 	testutil.FailErr(t, "create session database root", os.MkdirAll(folder, 0o700))
