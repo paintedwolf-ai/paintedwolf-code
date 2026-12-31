@@ -3,6 +3,7 @@ package workspacebaseline_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -15,8 +16,6 @@ import (
 func TestCapturePropagatesUnexpectedJobLookupError(t *testing.T) {
 	root := t.TempDir()
 	sqlDB := testdbfixture.OpenPath(t, filepath.Join(root, "state.db"))
-	// Fail only the worker_jobs lookup while keeping the database open so
-	// subsequent store operations without a job lookup still succeed.
 	_, err := sqlDB.ExecContext(t.Context(), `DROP TABLE worker_jobs`)
 	testutil.FailErr(t, "drop worker_jobs", err)
 
@@ -26,13 +25,9 @@ func TestCapturePropagatesUnexpectedJobLookupError(t *testing.T) {
 
 	store := workspacebaseline.New(sqlDB, sourceblob.New(filepath.Join(root, "blobs")), filepath.Join(root, "manifests"))
 	roots := []projectroot.RootRef{{ID: "r1", Path: branch, IsPrimary: true}}
-	if _, err := store.Capture(t.Context(), "job-1", workspacebaseline.Branch(roots, branch)); err == nil {
-		t.Fatal("expected Capture to propagate unexpected worker_jobs lookup error, got nil")
-	}
-	// Control: the store itself still works when no worker_jobs lookup is needed.
-	manifest, err := store.Capture(t.Context(), "", workspacebaseline.Branch(roots, branch))
-	testutil.FailErr(t, "capture without job lookup", err)
-	if manifest == "" {
-		t.Fatal("expected manifest path when capture succeeds without job lookup")
+	// Recording the baseline would fail too, so only the lookup's own error proves it was not swallowed.
+	_, err = store.Capture(t.Context(), "job-1", workspacebaseline.Branch(roots, branch))
+	if err == nil || !strings.Contains(err.Error(), "lookup worker job job-1 project") {
+		t.Fatalf("Capture error = %v, want the worker job lookup's error", err)
 	}
 }
