@@ -3,12 +3,16 @@ package hitl_test
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/authzcontext"
 	"github.com/lycaon/lycaon/internal/authzcontext/authztest"
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -202,6 +206,139 @@ func TestManagerResolveExactReplayReturnsCommittedDecision(t *testing.T) {
 	testutil.FailErr(t, "replay approval option", err)
 	if replayed.Status != api.CheckpointStatusApproved || replayed.Result == nil || replayed.Result.OptionID != "approve_current_action" {
 		t.Fatalf("replayed = %+v", replayed)
+	}
+}
+
+type trackingApprovalInstaller struct {
+	installCalls  int
+	rollbackCalls int
+	activeGrants  map[string]hitl.ApprovalGrant
+}
+
+func (i *trackingApprovalInstaller) InstallApprovalOption(_ context.Context, _ string, option hitl.ApprovalOption) (func(), error) {
+	i.installCalls++
+	if i.activeGrants == nil {
+		i.activeGrants = map[string]hitl.ApprovalGrant{}
+	}
+	var installedIDs []string
+	for _, delta := range option.Authority {
+		if delta.Grant != nil {
+			i.activeGrants[delta.Grant.ID] = *delta.Grant
+			installedIDs = append(installedIDs, delta.Grant.ID)
+		}
+	}
+	return func() {
+		i.rollbackCalls++
+		for _, id := range installedIDs {
+			delete(i.activeGrants, id)
+		}
+	}, nil
+}
+
+func TestResolveApprovalOptionPathScopeReplay(t *testing.T) {
+	const sessionID = "sess-path-scope-replay"
+	storePath := filepath.Join(t.TempDir(), "path-scope-replay.db")
+	sqlDB := testdbfixture.OpenPath(t, storePath)
+	ctx := testdbseed.OwnerCaller(t, t.Context(), sqlDB)
+	insertSession(t, sqlDB, sessionID)
+	mgr := hitl.NewCheckpoints(hitl.NewSQLStore(sqlDB), &events.Publisher{Hub: events.NewMemoryHub()},
+		authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: authzcontext.NewSQLStore(sqlDB)}})
+	t.Cleanup(func() {
+		testutil.FailErr(t, "stop checkpoint expiries", mgr.StopExpiryTimers(context.Background()))
+	})
+
+	targetPath := pathgrant.Canonical("/workspace/dir/file.txt")
+	action := hitl.ProposedAction{
+		Invocation: hitl.ActionInvocation{Tool: "read_file", Args: map[string]any{"path": targetPath}},
+		Scope:      hitl.ActionScope{SessionID: sessionID, RootSessionID: sessionID, ProjectID: testdbseed.DefaultProjectID},
+	}
+	grant := hitl.ApprovalGrant{
+		ID: "grant_path_chat", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: sessionID, ProjectID: testdbseed.DefaultProjectID,
+		Predicate: hitl.ApprovalGrantPredicate{
+			Category: hitl.ApprovalGrantCategoryPath,
+			Pattern:  targetPath,
+			Path:     &pathgrant.Path{Path: targetPath, Access: pathgrant.AccessRead, Tree: false},
+		},
+		Title: hitl.TitleAllowForThisChat, Coverage: "read file", ExpiresWhen: hitl.ExpiresWhenChatDeleted, ReaskWhen: "a different path is requested",
+	}
+	widening := &gate.Decision{
+		Primary: api.GateCapabilityWidening,
+		Posture: gate.PostureBalanced,
+		Cited:   []gate.Fact{{Gate: api.GateCapabilityWidening, Key: "path", Value: targetPath, Source: "host"}},
+	}
+	primary, cited, reasons := hitl.PresentDecision(widening)
+	plan, err := hitl.NewApprovalPlanWithPathSubjects(action, hitl.ApprovalStagePreSpawn,
+		hitl.ApprovalSubject{
+			Kind:    hitl.ApprovalSubjectPathAccess,
+			Title:   "Allow path access",
+			Targets: []hitl.ApprovalTarget{{Kind: "path", Label: targetPath, Details: map[string]any{"access": "read"}}},
+		},
+		hitl.ApprovalPresentation{Action: "Access path", Impact: "Read the requested file.", Gate: primary, Cited: cited},
+		reasons,
+		[]hitl.ApprovalOption{hitl.GrantOption(hitl.ApprovalGrantOffer{
+			ID: grant.ID, Rung: hitl.ApprovalRungChat, Scope: grant.Scope, Title: grant.Title, Coverage: grant.Coverage,
+			ExpiresWhen: grant.ExpiresWhen, ReaskWhen: grant.ReaskWhen, Grant: grant,
+			Authority: []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &grant}},
+		})},
+		[]hitl.ApprovalPathSubject{{Path: targetPath, Access: pathgrant.AccessRead}},
+		hitl.FaceContext{},
+	)
+	testutil.FailErr(t, "NewApprovalPlanWithPathSubjects", err)
+
+	resp, err := mgr.RequestCheckpoint(ctx, hitl.CheckpointRequest{
+		SessionID: sessionID, Kind: api.CheckpointKindToolApproval,
+		ProposedAction: &action, ApprovalPlan: plan, Decision: widening,
+	})
+	testutil.FailErr(t, "RequestCheckpoint", err)
+
+	installer := &trackingApprovalInstaller{}
+	mgr.Authority.SetApprovalAuthorityInstaller(installer)
+
+	first, err := mgr.Authority.ResolveApprovalOptionBy(ctx, sessionID, resp.CheckpointID, grant.ID, hitl.HumanApproval().WithPathRungs([]int{0}))
+	testutil.FailErr(t, "initial resolve", err)
+	if first.Status != api.CheckpointStatusApproved || installer.installCalls != 1 {
+		t.Fatalf("initial resolve = (%s, installs=%d), want approved and 1 install", first.Status, installer.installCalls)
+	}
+
+	// Identical retry returns the stored decision without reinstalling authority.
+	identical, err := mgr.Authority.ResolveApprovalOptionBy(ctx, sessionID, resp.CheckpointID, grant.ID, hitl.HumanApproval().WithPathRungs([]int{0}))
+	testutil.FailErr(t, "identical retry", err)
+	if identical.Status != api.CheckpointStatusApproved || identical.Result == nil || identical.Result.OptionID != grant.ID {
+		t.Fatalf("identical retry = %+v, want stored approved decision", identical)
+	}
+	if installer.installCalls != 1 {
+		t.Fatalf("identical retry installed authority again: installs=%d", installer.installCalls)
+	}
+
+	// A different folder scope for the same option reports a conflict and never installs again.
+	if _, err := mgr.Authority.ResolveApprovalOptionBy(ctx, sessionID, resp.CheckpointID, grant.ID, hitl.HumanApproval().WithPathRungs([]int{1})); !errors.Is(err, hitl.ErrCheckpointNotPending) {
+		t.Fatalf("different scope error = %v, want ErrCheckpointNotPending", err)
+	}
+	if installer.installCalls != 1 {
+		t.Fatalf("different scope installed authority again: installs=%d", installer.installCalls)
+	}
+
+	// After a restart, the persisted folder scope still distinguishes exact retries from conflicts.
+	restartedDB := testdbfixture.OpenPath(t, storePath)
+	restartedCtx := testdbseed.OwnerCaller(t, t.Context(), restartedDB)
+	restartedMgr := hitl.NewCheckpoints(hitl.NewSQLStore(restartedDB), &events.Publisher{Hub: events.NewMemoryHub()},
+		authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: authzcontext.NewSQLStore(restartedDB)}})
+	t.Cleanup(func() {
+		testutil.FailErr(t, "stop restarted checkpoint expiries", restartedMgr.StopExpiryTimers(context.Background()))
+	})
+	restartedInstaller := &trackingApprovalInstaller{}
+	restartedMgr.Authority.SetApprovalAuthorityInstaller(restartedInstaller)
+
+	afterRestart, err := restartedMgr.Authority.ResolveApprovalOptionBy(restartedCtx, sessionID, resp.CheckpointID, grant.ID, hitl.HumanApproval().WithPathRungs([]int{0}))
+	testutil.FailErr(t, "identical retry after restart", err)
+	if afterRestart.Status != api.CheckpointStatusApproved || afterRestart.Result == nil || afterRestart.Result.OptionID != grant.ID {
+		t.Fatalf("identical retry after restart = %+v, want stored approved decision", afterRestart)
+	}
+	if _, err := restartedMgr.Authority.ResolveApprovalOptionBy(restartedCtx, sessionID, resp.CheckpointID, grant.ID, hitl.HumanApproval().WithPathRungs([]int{1})); !errors.Is(err, hitl.ErrCheckpointNotPending) {
+		t.Fatalf("different scope after restart error = %v, want ErrCheckpointNotPending", err)
+	}
+	if restartedInstaller.installCalls != 0 {
+		t.Fatalf("restarted retries installed authority: installs=%d", restartedInstaller.installCalls)
 	}
 }
 

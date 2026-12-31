@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -130,7 +131,17 @@ func (m *ApprovalAuthority) resolveApprovalOptionAdmitted(ctx context.Context, s
 	}
 	if row.Status != api.CheckpointStatusPending {
 		if row.Status == api.CheckpointStatusApproved && row.Result != nil && row.Result.OptionID == optionID {
-			return storedToCheckpointResponse(row), nil
+			rungs := resolver.pathRungs
+			if resolver.exactPaths && rungs == nil {
+				if raw, ok := row.Payload["approval_plan"].(map[string]any); ok {
+					if plan, err := approvalPlanFromMap(raw); err == nil && len(plan.PathSubjects) > 0 {
+						rungs = make([]int, len(plan.PathSubjects))
+					}
+				}
+			}
+			if slices.Equal(row.Result.PathRungs, rungs) {
+				return storedToCheckpointResponse(row), nil
+			}
 		}
 		return nil, ErrCheckpointNotPending
 	}
@@ -193,6 +204,9 @@ func (m *ApprovalAuthority) resolveApprovalOptionAdmitted(ctx context.Context, s
 	}
 
 	result := &DecisionResult{Approved: plan.OptionContinues(option), OptionID: option.ID}
+	if len(plan.PathSubjects) > 0 {
+		result.PathRungs = append([]int(nil), resolver.pathRungs...)
+	}
 	if option.DecisionAction == ApprovalOptionRedact {
 		result.RedactSecrets = true
 	}
