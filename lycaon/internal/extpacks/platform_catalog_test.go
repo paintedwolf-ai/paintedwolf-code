@@ -43,7 +43,7 @@ func TestRecordRelationCatalogIsPlatformOnly(t *testing.T) {
 		t.Fatalf("refused catalog resolved as a unit: %+v", eff.Units[id])
 	}
 	winner, ok := eff.Units[platformID]
-	if !ok || winner.PackID != extpacks.PlatformPackID {
+	if !ok || winner.WinnerPackID != extpacks.PlatformPackID {
 		t.Fatalf("platform relation catalog winner was not retained: ok=%v winner=%+v", ok, winner)
 	}
 	if _, ok := eff.Units[control]; !ok {
