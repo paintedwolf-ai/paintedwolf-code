@@ -3,6 +3,7 @@
 import type { MessageContentPart, Project } from "../../../api/types.ts";
 import { MESSAGE_ORIGIN } from "../../../api/vocab.generated.ts";
 import type { ComposerPendingAttachment } from "../../composer/composer-attachments.ts";
+import { referenceBasename } from "../../composer/path-file-ref.ts";
 import {
   projectUserMessageParts,
   type TranscriptAttachmentChip,
@@ -31,14 +32,14 @@ function chipToPending(
   const { projectId, roots } = args;
   switch (chip.kind) {
     case "path-file": {
-      const path = chip.path?.trim();
+      const path = chip.path;
       if (!path) return null;
       const rootId = chipRootId(chip, roots);
       if (!rootId) return null;
       return {
         id: newId(),
         kind: "path-file",
-        name: chip.label,
+        name: referenceBasename(path),
         projectId,
         rootId,
         path,
@@ -49,7 +50,7 @@ function chipToPending(
       };
     }
     case "path-folder": {
-      const path = chip.path?.trim();
+      const path = chip.path;
       if (!path) return null;
       const rootId = chipRootId(chip, roots);
       if (!rootId) return null;
@@ -65,10 +66,10 @@ function chipToPending(
     }
     case "external-file":
     case "external-folder": {
-      const path = chip.path?.trim();
+      const path = chip.path;
       if (!path) return null;
       return chip.kind === "external-folder" ? { id: newId(), kind: "external-folder", name: chip.label, projectId, path }
-        : { id: newId(), kind: "external-file", name: chip.label, projectId, path, mediaType: chip.mime, startLine: chip.startLine, endLine: chip.endLine };
+        : { id: newId(), kind: "external-file", name: referenceBasename(path, true), projectId, path, mediaType: chip.mime, startLine: chip.startLine, endLine: chip.endLine };
     }
     case "search-hit": {
       const sourceRef = chip.sourceRef?.trim();

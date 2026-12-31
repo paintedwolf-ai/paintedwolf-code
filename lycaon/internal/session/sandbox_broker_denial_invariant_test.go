@@ -15,7 +15,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/authzcontext"
 	"github.com/lycaon/lycaon/internal/authzledger"
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
@@ -136,7 +135,7 @@ func denialInvariantCases(t *testing.T) []denialInvariantCase {
 	t.Helper()
 	strict := func(string) gate.Posture { return gate.PostureStrict }
 	projectDir := t.TempDir()
-	outsideWriteRoot := denialInvariantOutsideWriteRoot(t, projectDir)
+	outsideWriteRoot := filepath.Join(brokerOutsideDirectory(t), "outside")
 	outsidePath := filepath.Join(t.TempDir(), "outside")
 	ports := []uint16{8000}
 	return []denialInvariantCase{
@@ -171,22 +170,6 @@ func denialInvariantCases(t *testing.T) []denialInvariantCase {
 			return denialInvariantOutcome{res.Raised, res.Authorized, res.Denied}, err
 		}},
 	}
-}
-
-// denialInvariantOutsideWriteRoot is a path no default write root covers
-// (temporary, cache, and home-relative roots all are); nothing is created there.
-func denialInvariantOutsideWriteRoot(t *testing.T, projectDir string) string {
-	t.Helper()
-	roots, err := confine.WriteRootsForBoundary([]string{projectDir}, nil, "")
-	testutil.FailErr(t, "admit write roots", err)
-	for _, base := range []string{"/opt", "/srv", "/usr/local", "/Users/Shared"} {
-		candidate := filepath.Join(base, "paintedwolf-denial-invariant-probe")
-		if !confine.PathWithinRoots(candidate, roots) {
-			return candidate
-		}
-	}
-	t.Fatalf("every write-root probe candidate is inside a default write root %v; add a candidate outside them", roots)
-	return ""
 }
 
 func TestSandboxBrokerDenialLeavesNoAuthority(t *testing.T) {

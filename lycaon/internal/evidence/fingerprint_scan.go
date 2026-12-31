@@ -16,7 +16,7 @@ var (
 
 // captureRecordBody retains bounded tool output without trailing host feedback.
 func captureRecordBody(rec *Record, content string) string {
-	body := stripToolHostSuffix(content)
+	body := content
 	if len(body) > EvidenceCaptureBodyCapBytes {
 		body = body[:EvidenceCaptureBodyCapBytes]
 		rec.Truncated = true
@@ -42,7 +42,7 @@ func populateSearchRecord(rec *Record, content string) {
 	if rec == nil {
 		return
 	}
-	body := stripToolHostSuffix(content)
+	body := content
 	for _, url := range urlsInToolBody(body) {
 		rec.touchURL(url)
 	}

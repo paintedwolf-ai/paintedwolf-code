@@ -38,7 +38,9 @@ func TestStockPackSkillsRenderWithPolicyVars(t *testing.T) {
 		if _, xerr := pongoplain.Execute(t.Context(), tpl, vars); xerr != nil {
 			failed = append(failed, fmt.Sprintf("%s: execute: %v", sk.Name, xerr))
 		}
-		for _, resource := range sk.MarkdownResources() {
+		refs, walkErr := sk.MarkdownResources()
+		contractcheck.FailErr(t, "list skill references", walkErr)
+		for _, resource := range refs {
 			references++
 			body, err := sk.ReadResource(resource)
 			if err != nil {

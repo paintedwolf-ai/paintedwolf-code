@@ -160,9 +160,10 @@ type Provider struct {
 	// Selected names the scanners a new pass of a folder would use.
 	Selected func(ctx context.Context, canonicalPath string) ([]string, error)
 	// ScannedDigest returns the SHA-256 of one file as a scan's source revision
-	// held it, or "" when that content can no longer be identified. It is never
-	// the file's digest today: a finding joins current facts only when equal.
-	ScannedDigest func(ctx context.Context, revision, rootPath, path string) string
+	// held it, ("", nil) when those historical bytes are unavailable, or an error
+	// when the lookup itself failed. It is never the file's digest today: a
+	// finding joins current facts only when equal.
+	ScannedDigest func(ctx context.Context, revision, rootPath, path string) (string, error)
 	// ScopedScanLimit caps the number of authorized scans returned by one
 	// unfiltered root scan listing before marking incomplete evidence. Zero
 	// defaults to 500.
@@ -338,37 +339,7 @@ func marshalJSONPtr(v any) *string {
 }
 
 func normalizeSeverity(level api.FindingLevel) string {
-	switch strings.ToLower(strings.TrimSpace(string(level))) {
-	case "critical":
-		return "critical"
-	case "high", "error":
-		return "high"
-	case "medium", "warning":
-		return "medium"
-	case "low", "note":
-		return "low"
-	case "info":
-		return "info"
-	default:
-		return "unknown"
-	}
-}
-
-func severityRank(sev string) int64 {
-	switch sev {
-	case "critical":
-		return 0
-	case "high":
-		return 1
-	case "medium":
-		return 2
-	case "low":
-		return 3
-	case "info":
-		return 4
-	default:
-		return 5
-	}
+	return string(scanfindings.NormalizeVendorSeverity(string(level)))
 }
 
 func reqString(req recordrelations.Request, key string) string {

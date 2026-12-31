@@ -32,6 +32,7 @@ type RegisteredCheckout struct {
 }
 
 // CommonRepository resolves the canonical Repo.RegistryDir for a working tree or bare repository.
+// ok is false when there is none and when it is not known.
 func CommonRepository(dir string) (commonDir, primaryRoot string, bare, ok bool) {
 	if strings.TrimSpace(dir) == "" {
 		return "", "", false, false
@@ -40,7 +41,7 @@ func CommonRepository(dir string) (commonDir, primaryRoot string, bare, ok bool)
 	if canon == "" {
 		return "", "", false, false
 	}
-	if repo, found := Discover(canon); found && repo.RegistryDir != "" {
+	if repo, err := Discover(canon); err == nil && repo.RegistryDir != "" {
 		commonCanon := CanonicalDir(repo.RegistryDir)
 		if commonCanon == "" {
 			return "", "", false, false
@@ -89,7 +90,10 @@ func VerifyRegisteredCheckout(commonDir, candidateDir string) (RegisteredCheckou
 		if !os.SameFile(dotInfo, commonInfo) || isMarkedBare(commonCanon) {
 			return RegisteredCheckout{}, false
 		}
-		resolvedCommon := readRegistryDir(commonCanon)
+		resolvedCommon, err := readRegistryDir(commonCanon)
+		if err != nil {
+			return RegisteredCheckout{}, false
+		}
 		resolvedCommonInfo, commonErr := os.Stat(resolvedCommon)
 		if commonErr != nil || !os.SameFile(resolvedCommonInfo, commonInfo) {
 			return RegisteredCheckout{}, false
@@ -145,7 +149,10 @@ func VerifyRegisteredCheckout(commonDir, candidateDir string) (RegisteredCheckou
 	if info, lstatErr := os.Lstat(commondirFile); lstatErr != nil || !info.Mode().IsRegular() {
 		return RegisteredCheckout{}, false
 	}
-	resolvedCommon := readRegistryDir(adminCanon)
+	resolvedCommon, err := readRegistryDir(adminCanon)
+	if err != nil {
+		return RegisteredCheckout{}, false
+	}
 	resolvedCommonInfo, err := os.Stat(resolvedCommon)
 	if err != nil || !os.SameFile(resolvedCommonInfo, commonInfo) {
 		return RegisteredCheckout{}, false
@@ -267,7 +274,10 @@ func matchAdminDirByReversePointer(commonCanon, listedPath string) (string, bool
 		if info, lstatErr := os.Lstat(commondirFile); lstatErr != nil || !info.Mode().IsRegular() {
 			continue
 		}
-		resolvedCommon := readRegistryDir(adminDir)
+		resolvedCommon, err := readRegistryDir(adminDir)
+		if err != nil {
+			continue
+		}
 		resolvedInfo, statErr := os.Stat(resolvedCommon)
 		if statErr != nil || !os.SameFile(resolvedInfo, commonInfo) {
 			continue
@@ -385,14 +395,15 @@ func canonicalOrClean(path string) string {
 }
 
 // ContainingRegisteredCheckout resolves the nearest enclosing Git working tree
-// for path and verifies its forward and reverse registration metadata.
+// for path and verifies its forward and reverse registration metadata. It is
+// false when there is none and when it is not known.
 func ContainingRegisteredCheckout(path string) (RegisteredCheckout, bool) {
 	dir := existingAncestorDir(path)
 	if dir == "" {
 		return RegisteredCheckout{}, false
 	}
-	repo, ok := Discover(dir)
-	if !ok || repo.Root == "" || repo.RegistryDir == "" {
+	repo, err := Discover(dir)
+	if err != nil || repo.Root == "" || repo.RegistryDir == "" {
 		return RegisteredCheckout{}, false
 	}
 	commonCanon := CanonicalDir(repo.RegistryDir)

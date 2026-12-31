@@ -1,7 +1,12 @@
 package rules
 
 import (
+	"cmp"
+	"context"
+	"fmt"
+
 	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/policycode/registered"
 )
 
@@ -21,7 +26,7 @@ func evaluateOrderedRules(registry *conditions.ConditionRegistry, rules []RuleEn
 		if !ok {
 			continue
 		}
-		return outcomeFromThen(rule), nil
+		return rule.Deny(eval)
 	}
 	if unread != nil {
 		return nil, unread
@@ -40,18 +45,34 @@ func denyCode(rule RuleEntry) string {
 	return rule.Then.Deny.Code
 }
 
-func outcomeFromThen(rule RuleEntry) *RuleOutcome {
+// Deny returns the denial the rule declares, its text filled for the call.
+func (rule RuleEntry) Deny(eval EvalContext) (*RuleOutcome, error) {
 	deny := rule.Then.Deny
+	ctx := eval.Ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	message, err := conditions.RenderPlanCopy(ctx, deny.Message, eval.BlueprintPath)
+	if err != nil {
+		return nil, fmt.Errorf("rule %s: %w", rule.ID, err)
+	}
+	required, err := conditions.RenderPlanCopy(ctx, deny.MinRequired, eval.BlueprintPath)
+	if err != nil {
+		return nil, fmt.Errorf("rule %s: %w", rule.ID, err)
+	}
 	// A rule names its code in YAML; posture loading refuses one with no row.
 	code, _ := registered.Lookup(deny.Code)
-	return &RuleOutcome{
-		Allowed:           false,
-		Code:              code,
-		RejectCode:        code,
-		Message:           deny.Message,
-		PhaseRequired:     deny.PhaseRequired,
-		PhaseRequiredName: deny.PhaseRequiredName,
-		MinRequired:       deny.MinRequired,
-		MaxPlaybook:       deny.MaxPlaybook,
+	phase, label, err := deny.phase()
+	if err != nil {
+		return nil, fmt.Errorf("rule %s: %w", rule.ID, err)
 	}
+	out := refusal(code, message, phase)
+	out.PhaseRequiredName = label
+	out.MinRequired = cmp.Or(required, message)
+	out.MaxPlaybook = deny.MaxPlaybook
+	return out, nil
+}
+
+func refusal(code policycode.Code, message, phase string) *RuleOutcome {
+	return &RuleOutcome{Code: code, Message: message, PhaseRequired: phase}
 }

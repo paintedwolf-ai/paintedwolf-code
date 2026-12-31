@@ -133,9 +133,9 @@ The source ledger records every project change with its actor, read through one 
 
 Promotion checks current evidence, conflicts and the syntax health of the prepared bytes, then lands the overlay atomically. What a model sees of a worker's changes is a bounded summary; the overlay manifest stays the complete record, and a spill manifest lists anything the summary omits ([Changed paths](worker-result-contract.md#changed-paths)). A folder `path` selects everything below it, to preview or drop. Dropped paths report `dropped` and leave the project unchanged. `shelve_overlay` keeps a result unlanded with a reason; `reject_overlay` discards it.
 
-### Scan visibility (host inject)
+### Scans
 
-The host projects scan summary and freshness into the board and workflow; findings stay behind the scan tools, so prompts never grow with the repository ([Scan findings](scan-findings.md)).
+Workers receive [scan summaries](scan-findings.md) within their tool permissions.
 
 ## Authority declared up front
 
