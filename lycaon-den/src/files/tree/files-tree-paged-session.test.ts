@@ -681,18 +681,28 @@ it("ignores stale frames arriving after reconnect to a fresh view", async () => 
   let markStaleStarted!: () => void;
   const staleStarted = new Promise<void>(resolve => { markStaleStarted = resolve; });
   let blockNext = false;
-  host.read(async () => {
-    if (blockNext) {
-      blockNext = false;
-      markStaleStarted();
-      await staleGate;
-    }
-  });
-  const session = new FilesTreeSession(host.client, "project", "ws1", undefined, {});
+  let staleDelivered: SourceTreeFrame | undefined;
+  const client = {
+    ...host.client,
+    getSourceViewRows: async (...args: Parameters<typeof host.client.getSourceViewRows>) => {
+      if (blockNext) {
+        blockNext = false;
+        // Fetch the real pre-reconnect frame before expiry, then hold it past
+        // reconnect/cancellation and still resolve successfully.
+        const staleFrame = await host.client.getSourceViewRows(args[0], args[1], args[2]) as SourceTreeFrame;
+        markStaleStarted();
+        await staleGate;
+        staleDelivered = staleFrame;
+        return staleFrame;
+      }
+      return host.client.getSourceViewRows(...args);
+    },
+  };
+  const session = new FilesTreeSession(client, "project", "ws1", undefined, {});
   const detach = session.attach();
   try {
     const initialState = await session.ready();
-    // Start an uncached frame read on the old view and hold it in flight.
+    // Start an uncached frame read on the old view and hold its successful reply in flight.
     blockNext = true;
     const inflight = session.frame(0).catch(() => undefined);
     await staleStarted;
@@ -702,14 +712,21 @@ it("ignores stale frames arriving after reconnect to a fresh view", async () => 
     await session.refresh();
     const fresh = await session.frame(0);
     expect(fresh.view_id).not.toBe(initialState.id);
-    // Now release the superseded pre-reconnect frame read.
+    // Now deliver the superseded successful pre-reconnect frame reply.
     releaseStale();
     await inflight;
-    // Retained frames must reflect only the fresh post-reconnect view.
+    expect(staleDelivered?.view_id).toBe(initialState.id);
+    expect(staleDelivered?.rows.some(r => r.address.path === "before.ts")).toBe(true);
+    // Retained frames and presentation must reflect only the fresh post-reconnect view.
     const retained = session.frames.frames();
     expect(retained.length).toBeGreaterThan(0);
     expect(retained.every(f => f.view_id === fresh.view_id)).toBe(true);
     expect(retained[0]?.rows.some(r => r.address.path === "after-reconnect.ts")).toBe(true);
     expect(retained[0]?.rows.some(r => r.address.path === "before.ts")).toBe(false);
+    const presentation = session.presentation();
+    expect(presentation.frames.length).toBeGreaterThan(0);
+    expect(presentation.frames.every(f => f.view_id === fresh.view_id)).toBe(true);
+    expect(presentation.frames[0]?.rows.some(r => r.address.path === "after-reconnect.ts")).toBe(true);
+    expect(presentation.frames[0]?.rows.some(r => r.address.path === "before.ts")).toBe(false);
   } finally { releaseStale(); detach(); await session.close(); }
 });
