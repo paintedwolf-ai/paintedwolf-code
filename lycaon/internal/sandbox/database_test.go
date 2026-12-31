@@ -147,3 +147,57 @@ func TestToolProfileSnapshotClonesAllMutableSlices(t *testing.T) {
 		t.Fatalf("mutated RootRelations leaked into frozen snapshot: %+v", reach.RootRelations)
 	}
 }
+
+func TestProfileRecordsReachIntersectsReadinessAcrossCommandAndProbe(t *testing.T) {
+	extExec, err := toolcontract.NewCommandEffects(toolcontract.CommandExternalExec)
+	testutil.FailErr(t, "external exec effects", err)
+	byCommand := sandbox.ToolProfile{
+		ID:             "agent",
+		Tools:          map[string]bool{"command": true},
+		CommandEffects: extExec,
+	}
+	byProbe := sandbox.ToolProfile{
+		ID:             "agent",
+		Tools:          map[string]bool{"wait": true},
+		WaitConditions: []string{"http_ready"},
+	}
+	neither := sandbox.ToolProfile{
+		ID:    "agent",
+		Tools: map[string]bool{"read": true},
+	}
+
+	for _, tc := range []struct {
+		name        string
+		frozen      sandbox.ToolProfile
+		live        sandbox.ToolProfile
+		wantCmdExec bool
+		wantProbe   bool
+	}{
+		{"command_then_probe", byCommand, byProbe, false, true},
+		{"probe_then_command", byProbe, byCommand, false, true},
+		{"command_then_neither", byCommand, neither, false, false},
+		{"neither_then_probe", neither, byProbe, false, false},
+		{"command_then_command", byCommand, byCommand, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{tc.frozen})
+			current := tc.frozen
+			b.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
+				return []sandbox.ToolProfile{current}
+			})
+			ctx := sandbox.WithSessionID(t.Context(), "worker")
+			frozenCtx, err := b.WithToolProfileSnapshot(ctx, tc.frozen.ID)
+			testutil.FailErr(t, "freeze profile", err)
+			current = tc.live
+
+			reach, ok := b.ProfileRecordsReach(frozenCtx, "worker", tc.live.ID, recordrelations.Topology{})
+			if !ok {
+				t.Fatal("ProfileRecordsReach returned ok=false")
+			}
+			if reach.CommandExecution != tc.wantCmdExec || reach.LoopbackProbe != tc.wantProbe {
+				t.Fatalf("reach = {cmd:%v probe:%v}, want {cmd:%v probe:%v}",
+					reach.CommandExecution, reach.LoopbackProbe, tc.wantCmdExec, tc.wantProbe)
+			}
+		})
+	}
+}
