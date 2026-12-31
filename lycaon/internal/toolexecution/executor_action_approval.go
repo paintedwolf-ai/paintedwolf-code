@@ -106,7 +106,10 @@ func (e *Approvals) awaitApproval(
 			action.Presentation.Jobs = e.stoppedJobs(tc.Identity.SessionID, stopOperands(args))
 		}
 	}
-	return e.awaitActionApproval(ctx, action, args, tc, approvalResult)
+	if _, err := e.awaitActionApproval(ctx, action, args, tc, approvalResult); err != nil {
+		return nil, err
+	}
+	return args, nil
 }
 
 // The binder supplies the same reviewed operands at preflight and execution.
@@ -124,14 +127,14 @@ func stopOperands(args map[string]any) []string {
 	return words
 }
 
-func (e *Approvals) awaitActionApproval(ctx context.Context, action hitl.ProposedAction, args map[string]any, tc tools.ToolContext, approvalResult *hitl.ApprovalResult) (map[string]any, error) {
+func (e *Approvals) awaitActionApproval(ctx context.Context, action hitl.ProposedAction, args map[string]any, tc tools.ToolContext, approvalResult *hitl.ApprovalResult) (*hitl.CheckpointResponse, error) {
 	final, err := e.answerForAction(ctx, action, args, tc, approvalResult)
 	if err != nil {
 		return nil, err
 	}
 	switch {
 	case hitl.CheckpointAuthorizes(final):
-		return args, nil
+		return final, nil
 	case final.Status == api.CheckpointStatusRejected || final.Status == api.CheckpointStatusApproved:
 		return nil, e.approvalRefusal(policycode.ApprovalDenied)
 	case final.Status == api.CheckpointStatusExpired:
