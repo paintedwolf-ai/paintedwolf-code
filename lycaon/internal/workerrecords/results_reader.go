@@ -32,7 +32,7 @@ type WorkerResultRow struct {
 	ShelveReason    string
 	Disposition     string
 	Brief           string
-	ExecutionTarget string
+	ExecutionTarget api.ExecutionTarget
 	StartedAt       string
 	CompletedAt     string
 	ReviewOf        string // the result this round reviews

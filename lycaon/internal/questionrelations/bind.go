@@ -135,7 +135,7 @@ func stringFilter(req recordrelations.Request, col string) string {
 	return strings.TrimSpace(s)
 }
 
-func optString(s string) *string {
+func optString[T ~string](s T) *T {
 	if s == "" {
 		return nil
 	}
