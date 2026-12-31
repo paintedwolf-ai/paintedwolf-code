@@ -146,9 +146,12 @@ func TestSessionToolListProfileSnapshot(t *testing.T) {
 	})
 	t.Run("attached root", func(t *testing.T) {
 		roots := mgr.Coordinator.Guards.PolicyDependencies().ProjectRootCount
-		before := roots(ctx, sess)
+		before, err := roots(ctx, sess)
+		testutil.FailErr(t, "initial root count", err)
 		testdbseed.InsertProjectRoot(t, h.h.DB, s.project, t.TempDir())
-		if got := roots(ctx, sess); got != before+1 {
+		got, err := roots(ctx, sess)
+		testutil.FailErr(t, "updated root count", err)
+		if got != before+1 {
 			t.Fatalf("attached root count %d, previously %d", got, before)
 		}
 		f.compare(t, ctx, sess, "coordinator")

@@ -128,20 +128,29 @@ func (m *Tools) Build() promptloop.ToolsDeps {
 // files later knows where their content came from. The chat did not read the
 // content itself, so this is custody, not ingestion. source names the result.
 func (m *Tools) shareCustodyWithChat(ctx context.Context, sessionID, projectDir, toolName string, args map[string]any, output evidence.ToolOutput, source evidence.Origin) error {
-	chatID := sessiontree.RootID(ctx, m.SessionStore, sessionID)
+	chatID, err := sessiontree.RootOf(ctx, m.SessionStore, sessionID)
+	if err != nil {
+		return err
+	}
 	if chatID == "" || chatID == sessionID {
 		return nil
 	}
 	rec := evidence.BuildEvidenceRecord(evidence.CitationRoots{ProjectDir: projectDir}, toolName, args, output)
-	urls := evidence.ObservedURLsForRecord(rec)
-	if !rec.Custody.External || len(urls) == 0 {
+	if !rec.Custody.External {
 		return nil
+	}
+	urls := evidence.ObservedURLsForRecord(rec)
+	if urls == nil {
+		urls = []string{}
 	}
 	var origins []evidence.FileOrigin
 	for _, path := range evidence.IndexedPathsForRecord(rec) {
-		origins = append(origins, evidence.FileOrigin{Path: path, URLs: urls})
+		origins = append(origins, evidence.FileOrigin{Path: path, External: true, URLs: urls})
 	}
-	_, err := m.EvidenceStore.CommitProgramHTTPProvenance(ctx, evidence.ProgramProvenanceTarget{SessionID: chatID, ProjectDir: projectDir}, evidence.ProgramHTTPProvenance{
+	if len(origins) == 0 {
+		return nil
+	}
+	_, err = m.EvidenceStore.CommitProgramHTTPProvenance(ctx, evidence.ProgramProvenanceTarget{SessionID: chatID, ProjectDir: projectDir}, evidence.ProgramHTTPProvenance{
 		Origins: origins,
 		Origin:  source,
 	})

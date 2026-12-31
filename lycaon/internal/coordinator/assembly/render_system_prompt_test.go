@@ -120,7 +120,7 @@ func TestWorkerPromptRendersTheBriefLimitReportsAreCheckedAgainst(t *testing.T) 
 	engine.SetDeps(withTestTurnReader(AssemblyDeps{
 		Prompts: pe,
 		WorkerSummaryMaxChars: func(ctx context.Context, child *api.Session) (int, error) {
-			return limits.WorkerSummaryMaxChars(ctx, parents[child.ParentSessionID]), nil
+			return limits.WorkerSummaryMaxChars(ctx, parents[child.ParentSessionID])
 		},
 	}))
 	surface := testPromptSurface(engine)
@@ -137,7 +137,10 @@ func TestWorkerPromptRendersTheBriefLimitReportsAreCheckedAgainst(t *testing.T) 
 	reporting := 0
 	for _, agent := range contract.WorkerAgentIDs() {
 		for id, parent := range parents {
-			enforced := limits.WorkerSummaryMaxChars(t.Context(), parent)
+			enforced, lookupErr := limits.WorkerSummaryMaxChars(t.Context(), parent)
+			if lookupErr != nil {
+				t.Fatal(lookupErr)
+			}
 			distinct[enforced] = true
 			sess := &api.Session{ID: agent + "-" + id, ParentSessionID: id, AgentType: agent, Posture: api.SessionPostureBuild, WorkspacePath: t.TempDir()}
 			reader, err := surface.workerTurnReader(t.Context(), sess, inject.CoordinatorTurnFrame{}, nil)

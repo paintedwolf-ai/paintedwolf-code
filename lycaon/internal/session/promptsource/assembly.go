@@ -102,10 +102,16 @@ func (m *Assembly) Build() assembly.AssemblyDeps {
 			}
 			return toolpresentation.EnrichHistory(sessionID, history, m.Stash)
 		},
-		ReadMessageWindow:       m.Messages,
-		Selection:               m.Loading,
-		Skills:                  m.Loading,
-		WorkspaceRoots:          m.Workspace.PromptRootRows,
+		ReadMessageWindow: m.Messages,
+		Selection:         m.Loading,
+		Skills:            m.Loading,
+		WorkspaceRoots: func(ctx context.Context, sess *api.Session) ([]map[string]any, int, string, int) {
+			roots, count, activePath, omitted, err := m.Workspace.PromptRootRows(ctx, sess)
+			if err != nil {
+				return nil, -1, "", 0
+			}
+			return roots, count, activePath, omitted
+		},
 		ProjectDatabases:        m.Workspace.ProjectDatabases,
 		ProjectOverlayRootPaths: m.Workspace.PromptRoots,
 		SessionView:             m.sessionView,
@@ -142,17 +148,24 @@ func (m *Assembly) Build() assembly.AssemblyDeps {
 		EffectivePromptSurface: m.PromptSurface,
 	}
 }
-func (m *Assembly) PromptSurface(ctx context.Context, sess *api.Session) prompts.AgentPromptSurface {
+func (m *Assembly) PromptSurface(ctx context.Context, sess *api.Session) (prompts.AgentPromptSurface, error) {
 	if m == nil || sess == nil {
-		return prompts.AgentPromptSurface{}
+		return prompts.AgentPromptSurface{}, nil
 	}
-	profileID, _ := m.Profiles.PromptToolProfile(ctx, sess)
-	surface := m.Profiles.CompileMachine(ctx, sess, profileID).Surface
+	profileID, err := m.Profiles.PromptToolProfile(ctx, sess)
+	if err != nil {
+		return prompts.AgentPromptSurface{}, err
+	}
+	machine, err := m.Profiles.CompileMachine(ctx, sess, profileID)
+	if err != nil {
+		return prompts.AgentPromptSurface{}, err
+	}
+	surface := machine.Surface
 	if m.ToolContext != nil {
 		surface.SessionScratchDir = m.ToolContext.ScratchDir(ctx, sess)
 		surface.Fingerprint = surface.CacheFingerprint()
 	}
-	return surface
+	return surface, nil
 }
 
 func (m *Assembly) WebSearchEnabled() bool {

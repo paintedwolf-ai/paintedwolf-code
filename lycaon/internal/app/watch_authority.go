@@ -81,7 +81,7 @@ func currentWatchRoots(ctx context.Context, b *serveBuilder, sess *api.Session, 
 			return watch.Authority{}, err
 		}
 		if err := git.NewManager().ValidateWorktree(ctx, binding.Toplevel, binding.WorktreePath, binding.Branch); err != nil {
-			if errors.Is(err, fs.ErrNotExist) || errors.Is(err, git.ErrWorktreeMismatch) {
+			if errors.Is(err, git.ErrWorktreeMismatch) {
 				return watch.Authority{}, nil
 			}
 			return watch.Authority{}, err

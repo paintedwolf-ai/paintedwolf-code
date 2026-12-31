@@ -477,8 +477,8 @@ func TestPhaseAdvancedWakeRetriesOnLookupFailureAndDeliversTurn(t *testing.T) {
 		GetSession: func(_ context.Context, id string) (*api.Session, error) {
 			return &api.Session{ID: id}, nil
 		},
-		Limits: func(context.Context, *api.Session) settings.SessionLimits {
-			return settings.DefaultSessionLimits()
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
 		},
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
 		ParentWorkerReading: func(_ context.Context, s *api.Session) (workeroutcomes.ParentReading, error) {

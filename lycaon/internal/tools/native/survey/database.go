@@ -51,11 +51,11 @@ type DatabaseView struct {
 	markers     map[string]graph.PackageMarker
 	draftsAtPin map[string]tools.EditorDocumentState
 	pinned      pinnedRoot
-	history      *historyView
-	index        []graph.File
-	indexErr     error
-	ignored      *sourcescope.Scope
-	meta         *graph.SnapshotMeta
+	history     *historyView
+	index       []graph.File
+	indexErr    error
+	ignored     *sourcescope.Scope
+	meta        *graph.SnapshotMeta
 }
 
 type prefixListing struct {

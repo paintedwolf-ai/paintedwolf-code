@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -79,9 +80,9 @@ func planRowCredit(p *admit.Plan, cols []sqlite.ColumnInfo, servedBy func(name s
 	// Namesakes in schemas that do not serve the relation are ignored.
 	unmodified := map[dbTableKey]map[string]int{}
 	for i, col := range cols {
-		db := admit.Fold(col.DatabaseName)
-		table := admit.Fold(col.TableName)
-		origin := admit.Fold(col.OriginName)
+		db := schema.Fold(col.DatabaseName)
+		table := schema.Fold(col.TableName)
+		origin := schema.Fold(col.OriginName)
 		if table == "" || origin == "" || !slices.Contains(servedBy(table), db) {
 			continue
 		}
@@ -102,7 +103,7 @@ func planRowCredit(p *admit.Plan, cols []sqlite.ColumnInfo, servedBy func(name s
 	var candidates []candidate
 	for _, read := range readEvidence {
 		rel := read.relation
-		tableKey := admit.Fold(string(rel.Name))
+		tableKey := schema.Fold(string(rel.Name))
 		for _, db := range servedBy(tableKey) {
 			byCol := unmodified[dbTableKey{db: db, table: tableKey}]
 			if len(byCol) == 0 {
@@ -110,7 +111,7 @@ func planRowCredit(p *admit.Plan, cols []sqlite.ColumnInfo, servedBy func(name s
 			}
 			var contentIdx []int
 			for _, contentCol := range rel.Evidence.Content {
-				if idx, ok := byCol[admit.Fold(contentCol)]; ok {
+				if idx, ok := byCol[schema.Fold(contentCol)]; ok {
 					contentIdx = append(contentIdx, idx)
 				}
 			}
@@ -136,7 +137,7 @@ func planRowCredit(p *admit.Plan, cols []sqlite.ColumnInfo, servedBy func(name s
 	unidentified := func() rowCreditPlan {
 		return uncreditedPlan([]evidenceRead{{relation: rel, servedBy: cand.db}}, UncreditedNotIdentified)
 	}
-	tableKey := admit.Fold(string(rel.Name))
+	tableKey := schema.Fold(string(rel.Name))
 	ref, ok := shape.Tables[tableKey]
 	count, nullable := ref.CountForSchema(cand.db, p.Unqualified(tableKey) == cand.db)
 	// A view hides how often it reads the relation, so its identity and content
@@ -152,7 +153,7 @@ func planRowCredit(p *admit.Plan, cols []sqlite.ColumnInfo, servedBy func(name s
 	}
 	idCols := make([]int, len(rel.Evidence.Identity))
 	for i, idCol := range rel.Evidence.Identity {
-		idx, ok := byCol[admit.Fold(idCol)]
+		idx, ok := byCol[schema.Fold(idCol)]
 		if !ok {
 			return unidentified()
 		}
@@ -220,21 +221,6 @@ func DirectRecordQuery(rel recordrelations.Relation, kind recordrelations.Databa
 		q += " WHERE " + strings.Join(preds, " AND ")
 	}
 	return "sqlite3 -readonly " + operand + ` "` + q + `"`
-}
-
-func evidenceRelationsRead(p *admit.Plan, servedBy func(name string) []string) []evidenceRead {
-	var out []evidenceRead
-	for obj := range p.Reads {
-		db := admit.Fold(obj.DB)
-		rel, ok := recordrelations.Lookup(obj.Name)
-		if ok && rel.Evidence.Kind != "" && rel.Evidence.Kind != "none" && slices.Contains(servedBy(obj.Name), db) {
-			out = addEvidenceRead(out, rel, db)
-		}
-	}
-	slices.SortFunc(out, func(a, b evidenceRead) int {
-		return strings.Compare(string(a.relation.Name), string(b.relation.Name))
-	})
-	return out
 }
 
 func newUncreditedRead(rel recordrelations.Relation, servedBy, reason string) UncreditedRecordRead {

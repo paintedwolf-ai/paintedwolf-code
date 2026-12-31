@@ -32,7 +32,8 @@ func (w wireRequest) render(t *testing.T) ([]api.Message, []string) {
 	ctx := t.Context()
 	loaded, err := w.svc.Load(ctx, w.sess)
 	testutil.FailErr(t, "load", err)
-	assembled, _ := w.svc.Assemble(ctx, w.sess, loaded, "")
+	assembled, _, err := w.svc.Assemble(ctx, w.sess, loaded, "")
+	testutil.FailErr(t, "assemble", err)
 	req := requestFor(w.sess, w.frame, transcript.Project(api.FilterPromptHistory(assembled)))
 	if w.svc != nil && w.svc.recordsReadable != nil && w.svc.recordsReadable(ctx, w.sess) {
 		ctx = recordsReachCtx(t)

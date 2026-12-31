@@ -97,7 +97,11 @@ func (m *Notes) PrepareSiblingNotes(ctx context.Context, child string, limit int
 	}
 	notes = append(retained, notes...)
 	if m.peers != nil {
-		for _, note := range m.peers.RecentForRoot(sessiontree.RootID(ctx, m.sessionStore, child), limit-len(notes)) {
+		root, err := sessiontree.RootOf(ctx, m.sessionStore, child)
+		if err != nil {
+			return inject.SiblingNotePage{}, err
+		}
+		for _, note := range m.peers.RecentForRoot(root, limit-len(notes)) {
 			size := len(note.Summary) + len(note.Ref) + len(note.Agent) + 128
 			if used+size > 4096 {
 				break
@@ -130,9 +134,9 @@ func (m *Notes) RecentSiblingNotes(ctx context.Context, childSessionID string, a
 	if m == nil || m.findings == nil || strings.TrimSpace(childSessionID) == "" {
 		return nil, afterID, nil
 	}
-	root := sessiontree.RootID(ctx, m.sessionStore, childSessionID)
-	if strings.TrimSpace(root) == "" {
-		return nil, afterID, nil
+	root, err := sessiontree.RootOf(ctx, m.sessionStore, childSessionID)
+	if err != nil {
+		return nil, afterID, err
 	}
 	ownJob := ""
 	batchStart := time.Time{}

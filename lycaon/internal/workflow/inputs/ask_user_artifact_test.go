@@ -23,9 +23,7 @@ func TestAskUserArtifactReviewAttach(t *testing.T) {
 	fx := setupAskUserIntegration(t)
 	ctx := context.Background()
 	store := visual.NewMemoryStore()
-	fx.wfMgr.SetVisualArtifacts(store, func(_ context.Context, sessionID string) string {
-		return sessionID
-	})
+	fx.wfMgr.SetVisualArtifacts(store)
 	run, err := fx.wfMgr.Starts.StartHuman(ctx, fx.sess.ID, wire.StartWorkflowRunRequest{
 		WorkflowID: "ask-user-int", WorkflowVersion: "1.0.0",
 	})
@@ -93,9 +91,7 @@ func TestAskUserArtifactRejects(t *testing.T) {
 	fx := setupAskUserIntegration(t)
 	ctx := context.Background()
 	store := visual.NewMemoryStore()
-	fx.wfMgr.SetVisualArtifacts(store, func(_ context.Context, sessionID string) string {
-		return sessionID
-	})
+	fx.wfMgr.SetVisualArtifacts(store)
 	_, err := fx.wfMgr.Starts.StartHuman(ctx, fx.sess.ID, wire.StartWorkflowRunRequest{
 		WorkflowID: "ask-user-int", WorkflowVersion: "1.0.0",
 	})
@@ -159,9 +155,7 @@ func startWorkspaceAsk(t *testing.T) (*askUserFixture, *visual.MemoryStore) {
 	t.Helper()
 	fx := setupAskUserIntegration(t)
 	store := visual.NewMemoryStore()
-	fx.wfMgr.SetVisualArtifacts(store, func(_ context.Context, sessionID string) string {
-		return sessionID
-	})
+	fx.wfMgr.SetVisualArtifacts(store)
 	_, err := fx.wfMgr.Starts.StartHuman(context.Background(), fx.sess.ID, wire.StartWorkflowRunRequest{
 		WorkflowID: "ask-user-int", WorkflowVersion: "1.0.0",
 	})
