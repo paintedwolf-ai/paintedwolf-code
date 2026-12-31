@@ -71,7 +71,7 @@ func newClockedSessionOn(t *testing.T, database *db.Store, id string) *clockedSe
 	progress.ForgetClock(id)
 	s := &clockedSession{
 		id: id, loop: NewLoopEngine(), store: &awaitstore.Store{DB: database}, database: database,
-		clocks: turnclock.New(nil, nil), edges: &clockEdges{}, successors: make(chan []bool, 4),
+		clocks: turnclock.New(testutil.StandaloneChats{}, nil), edges: &clockEdges{}, successors: make(chan []bool, 4),
 	}
 	s.clocks.Publisher = &events.Publisher{TurnClockObserver: s.edges}
 	s.loop.Subscriptions.SetWaitStore(s.store)

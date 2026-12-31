@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/findings/findingstest"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -37,7 +38,7 @@ func TestRecentSiblingNotesExcludesOwnAndAdvancesCursor(t *testing.T) {
 		t.Fatalf("append own finding: %v", err)
 	}
 
-	m := NewNotes(nil, nil, store, &stubSiblingQueue{byChild: map[string]string{"child-self": "job-self"}}, nil)
+	m := NewNotes(testutil.StandaloneChats{}, nil, store, &stubSiblingQueue{byChild: map[string]string{"child-self": "job-self"}}, nil)
 
 	ctx := workercontext.WithJob(context.Background(), "job-self")
 	notes, cursor, err := m.RecentSiblingNotes(ctx, "child-self", 0, 5)

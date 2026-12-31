@@ -30,7 +30,7 @@ func TestIngestPromptImagesReturnsFailingArtifactID(t *testing.T) {
 		operationID = "operation-1"
 		group       = "attached"
 	)
-	srv := &Handler{Submission: &Submission{Caps: promptattach.Active(), VisualStore: failingVisualStore{}}}
+	srv := &Handler{Submission: &Submission{Caps: promptattach.Active(), SessionQueries: testutil.StandaloneChats{}, VisualStore: failingVisualStore{}}}
 	ids, err := srv.Submission.ingestPromptImages(t.Context(), "session-1", operationID, group, []promptattach.InlineImage{{
 		Mime:  "image/png",
 		Bytes: visual.TestPNG1x1Bytes(),
