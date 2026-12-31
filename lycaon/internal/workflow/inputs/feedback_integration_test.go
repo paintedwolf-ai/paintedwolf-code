@@ -166,20 +166,19 @@ func TestClarifyThenImplementTemplateOverridesPlanStub(t *testing.T) {
 	if !ok {
 		t.Fatal("missing clarify-then-implement-template")
 	}
-	manifest, err := workflowdef.ParseManifestYAML([]byte(tpl.ManifestRaw))
-	testutil.FailErr(t, "parse template manifest", err)
-	research, ok := manifest.PhaseByID("research")
-	if !ok {
-		t.Fatalf("parsed template manifest missing research phase: %+v", manifest.PhaseDefs)
+	const question = "REST or GraphQL?"
+	expanded, err := tpl.Expand(map[string]any{"workflow_id": "clarify-first", "question": question})
+	testutil.FailErr(t, "expand template", err)
+	manifest, err := workflowdef.ParseManifestYAML(expanded)
+	testutil.FailErr(t, "parse expanded manifest", err)
+	if research, ok := manifest.PhaseByID("research"); !ok || research.Next != "clarify" {
+		t.Fatalf("research phase = %+v (ok=%v), want it to lead to clarify", research, ok)
 	}
-	hasClarifyGate := false
-	for _, g := range research.Gates {
-		if g == "user_feedback_received:clarify" {
-			hasClarifyGate = true
-			break
-		}
+	clarify, ok := manifest.PhaseByID("clarify")
+	if !ok || clarify.CompleteWhen != "user_feedback_received:clarify" || clarify.Next != "build" {
+		t.Fatalf("clarify phase = %+v (ok=%v), want it to wait for the answer before build", clarify, ok)
 	}
-	if !hasClarifyGate {
-		t.Fatalf("research phase gates = %v, want user_feedback_received:clarify", research.Gates)
+	if ask := clarify.OnEnter.RequestUserFeedback; ask == nil || ask.Prompt != question {
+		t.Fatalf("clarify asks %+v, want %q", ask, question)
 	}
 }
