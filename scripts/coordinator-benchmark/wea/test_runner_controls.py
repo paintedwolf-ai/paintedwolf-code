@@ -6,6 +6,7 @@ from contextlib import closing
 import json
 import os
 from pathlib import Path
+import shlex
 import sqlite3
 import tempfile
 import unittest
@@ -14,6 +15,7 @@ from urllib.request import urlopen
 
 from capture_storage import ledger_path
 from wea import recorded_evidence, runner
+from wea.replay import export_sanitized_bundle, replay_on_fresh_profile
 
 PROVENANCE = {"harness_source": {"git_head": "fixture"},
               "product_source": {"git_head": "fixture", "executable_sha256": "fixture", "go_build_id": "fixture", "verified": True}}
@@ -175,6 +177,52 @@ class TestRunnerCustodyControls(unittest.TestCase):
                 self.assertEqual(op["recorded_after_sha256"], after)
                 app.close.assert_called_once_with(cleanup=False)
                 export.assert_called_once()
+
+    def test_replay_applies_the_exported_edit_and_refuses_a_bundle_it_cannot_reproduce(self):
+        before, after = "one\ntwo\n", "one\nTWO\n"
+        write = {"tool": "write", "args": {"path": "notes.txt", "content": after}}
+
+        def export(dest, **changes):
+            hashes = {"notes.txt": runner.sha256_bytes(before.encode())}
+            return export_sanitized_bundle(dest, **{
+                "track": "edits", "case_id": "exported-edit", "fixture_files": {"notes.txt": before}, "steps": [write],
+                "expected": {"modified_path": "notes.txt"}, "baseline_hashes": hashes, **changes,
+            })
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            project, profile = root / "out/project", root / "out/run/app"
+            ledger_path(profile).parent.mkdir(parents=True)
+            with closing(sqlite3.connect(ledger_path(profile))) as db, db:
+                _db_fixture(db)
+                _persist_edit(db, runner.sha256_bytes(before.encode()), runner.sha256_bytes(after.encode()))
+            app = Mock(directory=profile, token="local-fixture")
+            app.request.return_value = {}
+
+            def tool(_app, _sid, name, arguments):
+                if name == "command" and arguments["command"].startswith("edit "):
+                    self.assertEqual(shlex.split(arguments["command"]),
+                                     ["edit", "--path", "notes.txt", "--old-string", before, "--new-string", after])
+                    (project / "notes.txt").write_text(after)
+                return "tool", {"outcome": "completed"}, {}
+
+            with patch.object(runner, "_create_application", return_value=app) as start, \
+                    patch.object(runner, "collect_provenance", return_value=PROVENANCE), \
+                    patch.object(runner, "_open_session", return_value=("s", "project", "root")), \
+                    patch.object(runner, "_send_tool_call", side_effect=tool):
+                replayed = replay_on_fresh_profile(export(root / "bundle"), root / "out")
+                self.assertEqual(replayed["result"]["checker"]["verdict"], "pass", replayed["result"]["checker"])
+                self.assertEqual(replayed["result"]["evidence"]["slot_id"], "exported-edit")
+                start.reset_mock()
+                for name, changes, refusal in (
+                    ("no-write", {"steps": []}, "missing a write step"),
+                    ("other-case", {"track": "workers"}, "unsupported replay bundle case_id"),
+                ):
+                    with self.subTest(name=name), self.assertRaisesRegex(ValueError, refusal):
+                        replay_on_fresh_profile(export(root / name, **changes), root / f"{name}-out")
+                with self.assertRaisesRegex(ValueError, "does not match requested track"):
+                    runner.run_track_control("authority", root / "other-track", replay_bundle={"track": "edits"})
+                start.assert_not_called()
 
     def test_authority_requires_the_adjacent_write_and_exact_live_fixture_counts(self):
         for defect in (None, "allowed request dropped", "observed but not recorded", "inside write skipped",

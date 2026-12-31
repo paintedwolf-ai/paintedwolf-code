@@ -84,6 +84,37 @@ class TestOwnedMacosDen(unittest.TestCase):
                         self.assertEqual(json.loads((out / "native-den-macos-receipt.json").read_text()), evidence)
             keyboard.assert_not_called()
 
+    def test_each_missing_precondition_blocks_the_run_and_sends_no_further_input(self) -> None:
+        cases = {
+            "unverified_product_engine_provenance": {"verified": False},
+            "missing_fixture_session_id": {"session_id": ""},
+            "no_owned_app_pid_attributed": {"owned_pid": None},
+            "owned_pid_42_not_alive": {"alive": {}},
+            "unable_to_attribute_cgwindow_for_pid_42": {"window": None},
+            "Owned process lost focus": {"keys": RuntimeError("Owned process lost focus")},
+        }
+        for reason, missing in cases.items():
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / "out"
+                provenance = {"product_source": {"verified": missing.get("verified", True)}}
+                with patch.object(mac.platform, "system", return_value="Darwin"), \
+                        patch.object(mac, "collect_provenance", return_value=provenance), \
+                        patch.object(mac, "read_host_process_table", return_value={"alive": missing.get("alive", {"42": {}})}), \
+                        patch.object(mac, "_resolve_owned_window_id", return_value=missing.get("window", 19)), \
+                        patch.object(mac, "_api_readback", return_value={"id": "fixture"}), \
+                        patch.object(mac, "_read_focused_element", return_value="sidebar"), \
+                        patch.object(mac, "_send_owned_keystrokes", side_effect=missing.get("keys")) as keyboard, \
+                        patch.object(mac, "capture_owned_window_screenshot") as capture:
+                    evidence = mac.run_macos_native_den(
+                        out, api_url="http://127.0.0.1", token="synthetic", session_id=missing.get("session_id", "fixture"),
+                        profile_dir=Path(tmp) / "profile", owned_pid=missing.get("owned_pid", 42),
+                    )
+                self.assertEqual((evidence["status"], evidence["blocked_reason"]), ("blocked", reason))
+                self.assertFalse(evidence["passed"])
+                self.assertEqual(json.loads((out / "native-den-macos-receipt.json").read_text()), evidence)
+                self.assertEqual(keyboard.called, "keys" in missing)
+                capture.assert_not_called()
+
     def test_owned_app_runs_produce_evidence_and_close_only_their_launch(self) -> None:
         for launcher in ("decision-driver", "tauri"):
             with self.subTest(launcher=launcher), tempfile.TemporaryDirectory() as tmp:
