@@ -199,17 +199,15 @@ func applySourceCreate(ctx context.Context, effects *SourceEffects, row *sourceM
 	if plan.DestinationIdentity, err = fspath.EntryIdentity(staged); err != nil {
 		return err
 	}
-	if err := effects.publishSourceStage(ctx, row, filepath.FromSlash(plan.Path)); err != nil {
-		if errors.Is(err, os.ErrExist) {
-			err = ErrSourceExists
-		}
-		if !sourceMutationPathExists(staged) {
-			return err
-		}
-		plan.DestinationIdentity = ""
-		return errors.Join(err, clearSourceStage(plan))
+	err = publishAndRemoveStage(ctx, effects, row, filepath.FromSlash(plan.Path))
+	if err == nil || !sourceMutationPathExists(staged) {
+		return err
 	}
-	return effects.removeSourceStage(plan)
+	if errors.Is(err, os.ErrExist) {
+		err = ErrSourceExists
+	}
+	plan.DestinationIdentity = ""
+	return errors.Join(err, clearSourceStage(plan))
 }
 
 func applySourceRename(plan *sourceMutationPlan) error {
