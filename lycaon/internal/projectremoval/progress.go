@@ -65,13 +65,14 @@ func (o *Owner) commitOperation(operationID string, commitCtx context.Context) (
 	persisted, hasActive := o.active[operationID]
 	if hasActive {
 		persisted.Progress = &wire.ProjectRemovalProgress{Phase: "chats"}
-		o.active[operationID] = persisted
 	}
 	o.activeMu.Unlock()
 	if o.Store != nil && hasActive {
 		if err := o.Store.save(context.WithoutCancel(commitCtx), persisted, false); err != nil {
 			return nil, fmt.Errorf("record deletion point of no return: %w", err)
 		}
+		// Shown only once stored, so a restart never contradicts what was shown.
+		o.progress(operationID, *persisted.Progress)
 	}
 	return commitCtx, nil
 }
