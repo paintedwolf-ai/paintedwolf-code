@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -13,35 +14,50 @@ import (
 // of a program, so that a run is recorded for the version it ran on whatever
 // the program writes around it.
 type checkSources struct {
-	tc   tools.ToolContext
-	mu   sync.Mutex
-	runs []checkedSource
+	tc     tools.ToolContext
+	stated *commandprogram.Checks
+	// program is the reading around a program that is a check itself.
+	program commandprogram.SourceReading
+	mu      sync.Mutex
 }
 
 type checkedSource struct {
+	sources       *checkSources
 	before, after commandSourceIdentity
 	start         tools.VerificationStartSnapshot
+	ended         bool
 }
 
-// read opens the reading of one check; what it returns ends it.
-func (s *checkSources) read(ctx context.Context) (ended func(context.Context)) {
-	if s == nil {
-		return func(context.Context) {}
-	}
-	var run checkedSource
+// read opens the reading of one check.
+func (s *checkSources) read(ctx context.Context) commandprogram.SourceReading {
+	run := &checkedSource{sources: s}
 	// A launch in the check publishes open drafts. Saving them first keeps that
 	// from looking like a change the check made.
 	if _, err := tools.SaveLaunchDrafts(ctx, s.tc); err == nil {
 		run.start = captureVerificationStart(ctx, s.tc)
 		run.before = settledCheckSource(ctx, s.tc)
 	}
-	return func(ctx context.Context) {
-		run := run
-		run.after = settledCheckSource(ctx, s.tc)
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		s.runs = append(s.runs, run)
+	return run
+}
+
+// End reads the source once more, after the check.
+func (r *checkedSource) End(ctx context.Context) {
+	after := settledCheckSource(ctx, r.sources.tc)
+	r.sources.mu.Lock()
+	defer r.sources.mu.Unlock()
+	r.after, r.ended = after, true
+}
+
+// readings lists the readings of the checks that count.
+func (s *checkSources) readings() []commandprogram.SourceReading {
+	if s.program != nil {
+		return []commandprogram.SourceReading{s.program}
 	}
+	var out []commandprogram.SourceReading
+	for _, run := range s.stated.Ran() {
+		out = append(out, run.Reading)
+	}
+	return out
 }
 
 // version is the source version every check ran on, unknown when one of them
@@ -50,12 +66,17 @@ func (s *checkSources) version() (identity commandSourceIdentity, start tools.Ve
 	if s == nil {
 		return identity, start, false
 	}
+	readings := s.readings()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	unread := false
-	for i, run := range s.runs {
-		if i == 0 {
-			start = run.start
+	unread, first := false, true
+	for _, reading := range readings {
+		run, ok := reading.(*checkedSource)
+		if !ok || !run.ended {
+			continue
+		}
+		if first {
+			start, first = run.start, false
 		}
 		for _, seen := range []commandSourceIdentity{run.before, run.after} {
 			switch {

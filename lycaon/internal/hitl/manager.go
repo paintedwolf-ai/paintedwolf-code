@@ -44,6 +44,7 @@ type ActionInvocation struct {
 	Tool          string
 	NativeCommand string // The bound form of Tool, independent of display arguments.
 	EntryTool     string // the program entry that reached Tool; tool rules match either
+	Check         bool   // a verify judges Tool; rules saved for the verify tool match it
 	Args          map[string]any
 	Files         []string
 	ResolvedFiles []string

@@ -12,7 +12,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 |---|---:|
 | OAR core facts | 6 |
 | OAR standard profile facts | 18 |
-| OAR host facts | 993 |
+| OAR host facts | 994 |
 | OAR observation functions | 7 |
 | Reader scalar facts | 101 |
 | Reader fact families | 7 |
@@ -673,6 +673,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 | `paintedwolf.phase` | `string` | `internal/oar.SessionFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `SESSION_ASK_MODE_WORKFLOW_REQUIRES_AGENT (copy)`, `WORKFLOW_GATES_OPEN_BEFORE_CLOSEOUT (copy)`, `WORKFLOW_OBLIGATION_PENDING (copy)`, `WORKFLOW_REPORT_PHASE_REQUIRED_BEFORE_CLOSEOUT (copy)` |
 | `paintedwolf.phase_obligation_kinds` | `string` | `internal/oar.WorkflowFacts` (`lycaon/internal/oar/context_facts.go`, `ledger_record`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `WORKFLOW_OBLIGATION_PENDING (copy)` |
 | `paintedwolf.phase_obligation_pending` | `bool` | `internal/oar.WorkflowFacts` (`lycaon/internal/oar/context_facts.go`, `ledger_record`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `WORKFLOW_OBLIGATION_PENDING` |
+| `paintedwolf.pipe_started` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_SYNTAX_UNSUPPORTED (copy)` |
 | `paintedwolf.plan_reason` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_PLAN_INVALID (copy)` |
 | `paintedwolf.plan_row_id` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_PLAN_INVALID (copy)` |
 | `paintedwolf.policy_denied` | `bool` | `internal/oar.RejectionFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | 0 shipped consumers; available to extensions |

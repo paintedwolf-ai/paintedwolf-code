@@ -659,7 +659,8 @@ func stampProgramRun(ctx context.Context, tc tools.ToolContext, source string, p
 		command, status, verdict = checked.Text, checked.Status, checked.Verdict
 		if checked.Whole {
 			command = source
-		} else if checked.Directory != "" {
+		}
+		if checked.Directory != "" {
 			cwd = checkDirectory(ctx, paths, checked.Directory)
 		}
 		stopped = stopped && verdict != api.SourceVerdictFailed

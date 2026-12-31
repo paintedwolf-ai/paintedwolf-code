@@ -24,6 +24,7 @@ type PolicyContext struct {
 	NativeOperation      *toolcontract.BoundOperation
 	BoundStages          []toolcontract.ExecutionStage
 	EntryTool            string
+	Check                bool
 	ProfileID            string
 	ToolAccess           sandbox.ToolAccess
 	ToolName             string
