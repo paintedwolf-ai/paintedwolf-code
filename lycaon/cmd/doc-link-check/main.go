@@ -145,6 +145,26 @@ func markdownUnder(dir string) ([]string, error) {
 	return files, err
 }
 
+// fenceRun returns the leading fence delimiter character and run length when
+// trimmed begins with at least three backticks or tildes.
+func fenceRun(trimmed string) (byte, int) {
+	if len(trimmed) < 3 {
+		return 0, 0
+	}
+	ch := trimmed[0]
+	if ch != '`' && ch != '~' {
+		return 0, 0
+	}
+	n := 0
+	for n < len(trimmed) && trimmed[n] == ch {
+		n++
+	}
+	if n < 3 {
+		return 0, 0
+	}
+	return ch, n
+}
+
 // prunedLines returns the file's lines with fenced code blocks blanked so link
 // and heading syntax inside examples never registers.
 func prunedLines(path string) []string {
@@ -154,16 +174,23 @@ func prunedLines(path string) []string {
 		os.Exit(2)
 	}
 	lines := strings.Split(string(raw), "\n")
-	inFence := false
+	var fenceChar byte
+	fenceLen := 0
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
-			inFence = !inFence
-			lines[i] = ""
+		ch, n := fenceRun(trimmed)
+		if fenceLen == 0 {
+			if n >= 3 && (ch != '`' || !strings.ContainsRune(trimmed[n:], '`')) {
+				fenceChar = ch
+				fenceLen = n
+				lines[i] = ""
+			}
 			continue
 		}
-		if inFence {
-			lines[i] = ""
+		lines[i] = ""
+		if ch == fenceChar && n >= fenceLen && trimmed[n:] == "" {
+			fenceChar = 0
+			fenceLen = 0
 		}
 	}
 	return lines
