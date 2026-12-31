@@ -404,4 +404,9 @@ export const cases = [
   { code: "function f() { outer: switch (status) { case IDLE: return 1; default: for (const x of [0]) { if (x > 0) break outer; } throw new Error('bad'); } }", errors: 1 },
   { code: "function f() { outer: for (const y of [0]) { switch (status) { case IDLE: return 1; default: for (const x of [0]) { if (x > 0) continue outer; } throw new Error('bad'); } } }", errors: 1 },
   { code: "function f() { switch (status) { case IDLE: return 1; default: inner: for (const x of [0]) { if (x > 0) break inner; } throw new Error('bad'); } }", errors: 0 },
+  { code: "function f() { switch (status) { case IDLE: return 1; default: inner: { if (debug) break inner; } throw new Error('bad'); } }", errors: 0 },
+  { code: "function f() { switch (status) { case IDLE: return 1; default: inner: { for (const x of [0]) { if (x > 0) break inner; } } throw new Error('bad'); } }", errors: 0 },
+  { code: "function f() { switch (status) { case IDLE: return 1; default: switch (Number(debug)) { case 0: break; default: break; } throw new Error('bad'); } }", errors: 0 },
+  { code: "function f() { switch (status) { case IDLE: return 1; default: inner: { if (debug) break inner; throw new Error('bad'); } } }", errors: 1 },
+  { code: "function f() { outer: { switch (status) { case IDLE: return 1; default: inner: { if (debug) break outer; } throw new Error('bad'); } } }", errors: 1 },
 ].map((entry) => ({ ...entry, file: "src/api/http.ts", code: DECLARATIONS + entry.code }));
