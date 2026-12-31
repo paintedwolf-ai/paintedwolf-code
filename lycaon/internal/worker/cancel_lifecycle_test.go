@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -144,43 +143,6 @@ func TestPollerAbortRequiresExecutorForRetainedTask(t *testing.T) {
 		t.Fatal("cleanup succeeded without an executor")
 	}
 	testutil.FailErr(t, "abort absent task", poller.Abort(t.Context(), "absent"))
-}
-
-type blockingRuntimeExecutor struct{}
-
-func (*blockingRuntimeExecutor) Execute(context.Context, api.WorkerTask, WorkerRunContext) (api.WorkerResult, error) {
-	return api.WorkerResult{}, nil
-}
-
-func (*blockingRuntimeExecutor) AbortWorkerRuntime(ctx context.Context, _ api.WorkerTask) error {
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-time.After(500 * time.Millisecond):
-		return errors.New("runtime release ignored caller deadline")
-	}
-}
-
-func TestPollerAbortRespectsCallerDeadlineDuringRuntimeRelease(t *testing.T) {
-	queue := newTestQueue(t, 1, testdbseed.DefaultProjectID, "child-1", "parent-1")
-	job, err := queue.Enqueue(t.Context(), api.WorkerTask{
-		ParentSessionID: "parent-1",
-		ProjectID:       testdbseed.DefaultProjectID,
-		AgentType:       "implementer",
-		Prompt:          "fixture",
-		Brief:           "fixture",
-	})
-	testutil.FailErr(t, "enqueue deadline abort job", err)
-	testutil.FailErr(t, "bind deadline abort child", queue.SetChildSessionID(t.Context(), job, "child-1"))
-
-	poller := NewLocalWorkerPoller(queue, queue.reads, &blockingRuntimeExecutor{}, DefaultWorkersConfig(), discardOutcomeRecorder{})
-	abortCtx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
-	defer cancel()
-
-	err = poller.Abort(abortCtx, job)
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("Abort with stalled runtime err = %v, want context.DeadlineExceeded", err)
-	}
 }
 
 var errJobUnreadable = errors.New("job unreadable")

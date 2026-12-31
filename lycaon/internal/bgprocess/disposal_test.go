@@ -352,3 +352,31 @@ func TestBeginSessionDeletionSeesAdmittedCommandBeforeProjectIndex(t *testing.T)
 		t.Fatalf("BeginSessionDeletion before project index error = %v, want ErrSessionBackgroundChanged", err)
 	}
 }
+
+func TestWithDefaultCloseTimeoutBoundsOnlyUnboundedContexts(t *testing.T) {
+	t.Run("no_deadline_bounded", func(t *testing.T) {
+		before := time.Now()
+		ctx, cancel := withDefaultCloseTimeout(context.Background())
+		defer cancel()
+		deadline, ok := ctx.Deadline()
+		if !ok {
+			t.Fatal("unbounded context was not given a default close deadline")
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 || deadline.After(before.Add(processCloseTimeout+time.Second)) {
+			t.Fatalf("default close deadline = %v (remaining %v), want within %v", deadline, remaining, processCloseTimeout)
+		}
+	})
+
+	t.Run("longer_caller_deadline_preserved", func(t *testing.T) {
+		want := time.Now().Add(processCloseTimeout + time.Minute)
+		parent, parentCancel := context.WithDeadline(context.Background(), want)
+		defer parentCancel()
+		ctx, cancel := withDefaultCloseTimeout(parent)
+		defer cancel()
+		got, ok := ctx.Deadline()
+		if !ok || !got.Equal(want) {
+			t.Fatalf("caller deadline = %v (ok=%v), want preserved %v", got, ok, want)
+		}
+	})
+}

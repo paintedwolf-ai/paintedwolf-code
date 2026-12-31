@@ -163,7 +163,18 @@ func (r *ProcessLifecycle) DrainSession(ctx context.Context, sessionID string, r
 	return r.drainSession(ctx, sessionID, reason, false)
 }
 
+// withDefaultCloseTimeout bounds shutdown when the caller supplied no deadline,
+// while preserving any caller-supplied deadline (including a longer one).
+func withDefaultCloseTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
+	if _, hasDeadline := ctx.Deadline(); hasDeadline {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, processCloseTimeout)
+}
+
 func (r *ProcessLifecycle) drainSession(ctx context.Context, sessionID string, reason TerminationReason, forgetSeq bool) error {
+	ctx, cancel := withDefaultCloseTimeout(ctx)
+	defer cancel()
 	if r == nil {
 		return nil
 	}

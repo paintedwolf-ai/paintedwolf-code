@@ -231,6 +231,8 @@ func (r *ProcessLifecycle) StopTurnProcesses(ctx context.Context, sessionID stri
 }
 
 func (r *ProcessLifecycle) settleTurnProcesses(ctx context.Context, sessionID string, reason TerminationReason, stopPromoted bool) error {
+	ctx, cancel := withDefaultCloseTimeout(ctx)
+	defer cancel()
 	if r == nil {
 		return nil
 	}
@@ -274,6 +276,8 @@ func (r *ProcessLifecycle) StopUnderRoot(
 	handles []RootProcess,
 	reason TerminationReason,
 ) error {
+	ctx, cancel := withDefaultCloseTimeout(ctx)
+	defer cancel()
 	if r == nil || r.jobs == nil {
 		return nil
 	}
