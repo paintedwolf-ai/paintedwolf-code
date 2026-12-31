@@ -808,7 +808,19 @@ func TestConformanceEffectsWaitForHeldBackgroundCommitBeforeRead(t *testing.T) {
 	var settleOnce sync.Once
 	baseSettle := effects.settle
 	effects.settle = func(qctx context.Context) error {
-		settleOnce.Do(func() { close(waitingOnSettle) })
+		var probeErr error
+		settleOnce.Do(func() {
+			probeCtx, probeCancel := context.WithTimeout(qctx, 50*time.Millisecond)
+			defer probeCancel()
+			if err := baseSettle(probeCtx); err == nil {
+				probeErr = errors.New("settle returned while background file operation commit was still held")
+				return
+			}
+			close(waitingOnSettle)
+		})
+		if probeErr != nil {
+			return probeErr
+		}
 		return baseSettle(qctx)
 	}
 	marked := make(chan markResult, 1)
@@ -820,9 +832,9 @@ func TestConformanceEffectsWaitForHeldBackgroundCommitBeforeRead(t *testing.T) {
 	select {
 	case <-waitingOnSettle:
 	case res := <-marked:
-		t.Fatalf("mark returned before background settlement started: version=%d err=%v", res.version, res.err)
+		t.Fatalf("mark returned before background settlement blocked on the held commit: version=%d err=%v", res.version, res.err)
 	case <-ctx.Done():
-		t.Fatalf("waiting for background settlement to start: %v", ctx.Err())
+		t.Fatalf("waiting for background settlement to block on the held commit: %v", ctx.Err())
 	}
 	select {
 	case res := <-marked:
@@ -838,6 +850,9 @@ func TestConformanceEffectsWaitForHeldBackgroundCommitBeforeRead(t *testing.T) {
 		t.Fatalf("waiting for mark after releasing the file operation: %v", ctx.Err())
 	}
 	testutil.FailErr(t, "mark host state", res.err)
+	if _, err := os.Stat(filepath.Join(projectDir, "deferred-commit.txt")); err != nil {
+		t.Fatalf("held file deferred-commit.txt was not written before mark returned: %v", err)
+	}
 
 	readRec := httptest.NewRecorder()
 	h.Server.ServeHTTP(readRec, security.AuthedRequest(t, http.MethodGet, "/v1/sessions/"+sess.ID+"/vault", nil))
