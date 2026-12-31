@@ -313,7 +313,12 @@ x-paintedwolf-scenarios:
       program_completed_effects: 1
       program_uncertain_effects: 0
     expect_contains:
-      - "`BEGIN`"
+      - "Confirmed database commits in this invocation: 1, saved as generation 47."
+      - "Continue from `BEGIN` on line 3, the first statement whose effect is not saved."
+      - "Attach its databases again first."
+      - "Create and fill its temporary tables again first."
+      - "Set its parameters again first."
+      - "changes() = 1"
   - id: continue-after-saved-statement
     vars:
       tool: command
@@ -329,3 +334,7 @@ x-paintedwolf-scenarios:
       program_effects_final: true
       program_completed_effects: 1
       program_uncertain_effects: 0
+    expect_contains:
+      - "Confirmed database commits in this invocation: 2, saved as generation 47."
+      - "Everything through `INSERT INTO notes VALUES(1)` on line 2 is saved. Continue with the statement after it."
+      - "Skip the 1 earlier copies of it on that line."
