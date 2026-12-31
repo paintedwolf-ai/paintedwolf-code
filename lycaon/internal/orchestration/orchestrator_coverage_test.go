@@ -186,6 +186,9 @@ func TestSetupPipelineBatchBranches(t *testing.T) {
 	if state.stageUnits["research"] != seededUnits[0].ID {
 		t.Fatalf("stage units = %v", state.stageUnits)
 	}
+	if len(state.stageUnits) != len(stages) {
+		t.Fatalf("recovered batch created extra units: %v", state.stageUnits)
+	}
 
 	state = &runState{stageUnits: make(map[string]string), completed: make(map[string]bool), outputs: make(map[string]string)}
 	_, err = orch.ensurePipelineBatch(ctx, RunRequest{}, "", "sess-dep", projectDir, allStages, state)
