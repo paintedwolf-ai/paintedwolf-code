@@ -62,12 +62,23 @@ func (e *Boundary) leftOutFiles(ctx context.Context, tool string, args map[strin
 	if e.Approvals.approvalGate == nil {
 		return nil
 	}
-	var changes []string
+	var changes, reads []string
 	for _, target := range nativePathTargetsFromArgs(tool, args, tc.Invocation.NativeOperation) {
-		if path, err := tools.ApprovalFilePath(tc, target.Path); err == nil && target.Write {
+		path, err := tools.ApprovalFilePath(tc, target.Path)
+		if err != nil {
+			continue
+		}
+		if target.Write {
 			changes = append(changes, path)
+		} else {
+			reads = append(reads, path)
 		}
 	}
+	changes = slices.DeleteFunc(changes, func(changed string) bool {
+		return slices.ContainsFunc(reads, func(read string) bool {
+			return read != changed && confine.PathAtOrUnder(read, changed)
+		})
+	})
 	// Stored listings outlive the call that asked for them.
 	ctx = context.WithoutCancel(ctx)
 	placer := sync.OnceValue(func() tools.FilePlacer { return tools.NewFilePlacer(tc) })
