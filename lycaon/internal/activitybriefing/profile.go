@@ -66,10 +66,16 @@ func decodeTarget(raw json.RawMessage) (wire.ToolActivityBriefingTarget, error) 
 			return target, fmt.Errorf("%w: tool_call_ids must not be empty", briefing.ErrInvalidTarget)
 		}
 	}
+	seenMembers := make(map[string]struct{}, len(target.Members))
 	for _, member := range target.Members {
 		if strings.TrimSpace(member.ProgramID) == "" || strings.TrimSpace(member.ActivityID) == "" {
 			return target, fmt.Errorf("%w: members need program_id and activity_id", briefing.ErrInvalidTarget)
 		}
+		key := member.ProgramID + "\x00" + member.ActivityID
+		if _, dup := seenMembers[key]; dup {
+			return target, fmt.Errorf("%w: duplicate member %s/%s", briefing.ErrInvalidTarget, member.ProgramID, member.ActivityID)
+		}
+		seenMembers[key] = struct{}{}
 	}
 	if len(target.ToolCallIds) > maxMembers || len(target.Members) > maxMembers {
 		return target, fmt.Errorf("%w: at most %d members and calls", briefing.ErrTargetUnavailable, maxMembers)
@@ -153,16 +159,20 @@ func (p *Profile) read(ctx context.Context, target wire.ToolActivityBriefingTarg
 	for program, total := range programs {
 		out.partial = out.partial || covered[program] < total
 	}
-	read, err := p.cause.ReadActionCause(ctx, briefing.ActionRef{SessionID: target.SessionID, ToolCallID: target.ToolCallIds[0]})
-	if err != nil {
-		return out, err
+	for i, callID := range target.ToolCallIds {
+		read, err := p.cause.ReadActionCause(ctx, briefing.ActionRef{SessionID: target.SessionID, ToolCallID: callID})
+		if err != nil {
+			return out, err
+		}
+		// A call the transcript does not hold would leave the model nothing to
+		// explain, so the target is refused instead of summarized.
+		if !read.Found {
+			return out, fmt.Errorf("%w: call %s is not in the session", briefing.ErrTargetUnavailable, callID)
+		}
+		if i == 0 {
+			out.cause = read
+		}
 	}
-	// A call the transcript does not hold would leave the model nothing to
-	// explain, so the target is refused instead of summarized.
-	if !read.Found {
-		return out, fmt.Errorf("%w: call %s is not in the session", briefing.ErrTargetUnavailable, target.ToolCallIds[0])
-	}
-	out.cause = read
 	out.facts.settled = settled(out)
 	return out, nil
 }

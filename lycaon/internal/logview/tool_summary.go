@@ -29,7 +29,7 @@ func toolSummary(name string, args json.RawMessage, result string) (summary stri
 		return s, false
 	case "command":
 		cmd := truncate(argStr(a, "command"), 48)
-		code := objInt(r, "ExitCode", "exit_code")
+		code, _ := toolExitCode(result)
 		return "`" + cmd + "`" + dimDot(fmt.Sprintf("exit %d", code)), code != 0
 	case "grep":
 		return quoteArg(a, "pattern", "query") + dimDot(countLabel(r, "matches")), false
@@ -86,8 +86,16 @@ func normalizeToolName(name string) string {
 	return n
 }
 
-func parseObj(s string) map[string]any {
+func stripCaptureBodyTag(s string) string {
 	s = strings.TrimSpace(s)
+	if idx := strings.LastIndex(s, "\n[capture-body "); idx >= 0 && strings.HasSuffix(s, "]") {
+		return strings.TrimSpace(s[:idx])
+	}
+	return s
+}
+
+func parseObj(s string) map[string]any {
+	s = stripCaptureBodyTag(s)
 	if !strings.HasPrefix(s, "{") {
 		return nil
 	}
@@ -125,13 +133,80 @@ func quoteArg(m map[string]any, keys ...string) string {
 	return "—"
 }
 
-func objInt(m map[string]any, keys ...string) int {
-	for _, k := range keys {
+func exitCodeFromObj(m map[string]any) (int, bool) {
+	for _, k := range []string{"ExitCode", "exit_code"} {
 		if v, ok := m[k].(float64); ok {
-			return int(v)
+			return int(v), true
 		}
 	}
-	return 0
+	return 0, false
+}
+
+func toolExitCode(result string) (int, bool) {
+	cleaned := stripCaptureBodyTag(stripToolTag(result))
+	if m := parseObj(cleaned); m != nil {
+		return exitCodeFromObj(m)
+	}
+	return scanTopLevelExitCode(cleaned)
+}
+
+// scanTopLevelExitCode reads a top-level "ExitCode" or "exit_code" integer from
+// a JSON object that was shortened before its closing brace.
+func scanTopLevelExitCode(s string) (int, bool) {
+	s = strings.TrimSpace(s)
+	if !strings.HasPrefix(s, "{") {
+		return 0, false
+	}
+	dec := json.NewDecoder(strings.NewReader(s))
+	tok, err := dec.Token()
+	if err != nil || tok != json.Delim('{') {
+		return 0, false
+	}
+	depth := 1
+	expectKey := true
+	var pendingKey string
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return 0, false
+		}
+		if d, ok := tok.(json.Delim); ok {
+			switch d {
+			case '{', '[':
+				depth++
+				if depth == 2 {
+					pendingKey = ""
+					expectKey = false
+				}
+			case '}', ']':
+				depth--
+				if depth == 0 {
+					return 0, false
+				}
+				if depth == 1 {
+					expectKey = true
+				}
+			}
+			continue
+		}
+		if depth != 1 {
+			continue
+		}
+		if expectKey {
+			if key, ok := tok.(string); ok {
+				pendingKey = key
+			}
+			expectKey = false
+			continue
+		}
+		if pendingKey == "ExitCode" || pendingKey == "exit_code" {
+			if v, ok := tok.(float64); ok {
+				return int(v), true
+			}
+		}
+		pendingKey = ""
+		expectKey = true
+	}
 }
 
 func arrLen(m map[string]any, key string) (int, bool) {

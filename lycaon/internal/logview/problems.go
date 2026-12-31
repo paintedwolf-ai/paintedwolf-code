@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -126,27 +127,17 @@ func isBadOutcome(s OutcomeStatus) bool {
 // placeholder session id before the session exists, so those 404s are a bootstrap
 // race, not a failure worth flagging.
 func isBenignHTTPError(r HTTPRecord) bool {
-	return strings.Contains(r.Path, "__session_create_pending__")
+	return r.Status == 404 && strings.Contains(r.Path, "__session_create_pending__")
 }
 
 // toolExitFailure reports a non-zero command exit (the clean, high-signal tool
 // error; benign signals like git "available":false are ignored).
 func toolExitFailure(result string) (string, bool) {
-	const key = `"ExitCode":`
-	idx := strings.Index(result, key)
-	if idx < 0 {
+	code, ok := toolExitCode(result)
+	if !ok || code == 0 {
 		return "", false
 	}
-	rest := result[idx+len(key):]
-	end := 0
-	for end < len(rest) && rest[end] >= '0' && rest[end] <= '9' {
-		end++
-	}
-	code := rest[:end]
-	if code == "" || code == "0" {
-		return "", false
-	}
-	return code, true
+	return strconv.Itoa(code), true
 }
 
 // rejectSummary pulls the structured Code (or first line) out of a rejection turn.

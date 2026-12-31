@@ -737,3 +737,106 @@ func TestTurnDetailSystemToggle(t *testing.T) {
 		t.Error("toggling s should hide the system prompt")
 	}
 }
+
+func TestBackspaceDeletesWholeMultibyteRuneInSearchAndPipe(t *testing.T) {
+	m := newSized(t)
+
+	m.searching = true
+	m.search = "aé"
+	_, _ = m.filter().handleSearchKey(tea.KeyMsg{Type: tea.KeyBackspace})
+	if m.search != "a" {
+		t.Fatalf("search after backspace = %q (%x), want %q", m.search, m.search, "a")
+	}
+
+	m.piping = true
+	m.pipeCmd = "aé"
+	_, _ = m.pipe().handlePipeKey(tea.KeyMsg{Type: tea.KeyBackspace})
+	if m.pipeCmd != "a" {
+		t.Fatalf("pipeCmd after backspace = %q (%x), want %q", m.pipeCmd, m.pipeCmd, "a")
+	}
+}
+
+func TestDetailSiblingSyncsParentCursorOnPop(t *testing.T) {
+	m := newSized(t)
+	m.list.Select(0) // coordinator (has 2 turns)
+	enter(m)
+	m.list.Select(0)
+	enter(m) // turn 0 detail
+	m.nav().detailSibling(1)
+	if m.turnIdx != 1 {
+		t.Fatalf("turnIdx = %d, want 1", m.turnIdx)
+	}
+	m.nav().pop()
+	if m.list.Index() != 1 {
+		t.Fatalf("parent list cursor after pop = %d, want 1", m.list.Index())
+	}
+}
+
+func TestLiveCaptureSwitchClearsPriorCaptureEventsAndShowsNewFromStart(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	debug := filepath.Join(home, ".config", "paintedwolf", "debug")
+	dir1 := filepath.Join(debug, "sessions", "20260622T203110Z")
+	dir2 := filepath.Join(debug, "sessions", "20260622T203210Z")
+	testutil.FailErr(t, "mkdir dir1", os.MkdirAll(dir1, 0o755))
+	testutil.FailErr(t, "mkdir dir2", os.MkdirAll(dir2, 0o755))
+
+	testutil.FailErr(t, "write dir1 sessions", os.WriteFile(filepath.Join(dir1, "sessions.jsonl"),
+		[]byte(`{"session_id":"old-c","agent_type":"coordinator","task":"Old"}`+"\n"), 0o600))
+	testutil.FailErr(t, "write dir1 llm", os.WriteFile(filepath.Join(dir1, "llm-requests.jsonl"),
+		[]byte(`{"session_id":"old-c","agent_type":"coordinator","iteration":1,"messages":[{"id":"u0","role":"user","content":"old"}]}`+"\n"), 0o600))
+
+	latest := filepath.Join(debug, "latest")
+	testutil.FailErr(t, "symlink dir1", os.Symlink(dir1, latest))
+
+	m, err := New(logview.DefaultConfig(), "")
+	testutil.FailErr(t, "new model", err)
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
+	m = next.(*Model)
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("f")}) // first attach: primes dir1, does not emit backlog
+	if len(m.liveEvents) != 0 {
+		t.Fatalf("first attach should not emit pre-attach backlog, got %d events", len(m.liveEvents))
+	}
+
+	// Seed an event on the old capture so we verify switching clears it.
+	f, err := os.OpenFile(filepath.Join(dir1, "llm-requests.jsonl"), os.O_APPEND|os.O_WRONLY, 0o600)
+	testutil.FailErr(t, "open dir1 llm", err)
+	_, err = f.WriteString(`{"session_id":"old-c","agent_type":"coordinator","iteration":2,"messages":[{"id":"u0","role":"user","content":"old"},{"id":"a0","role":"assistant","content":"old step"}]}` + "\n")
+	testutil.FailErr(t, "append dir1 llm", err)
+	testutil.FailErr(t, "close dir1 llm", f.Close())
+	m.livePoll()
+	if len(m.liveEvents) != 1 {
+		t.Fatalf("expected 1 live event from old capture, got %d", len(m.liveEvents))
+	}
+
+	// New capture already has two events written before the switch.
+	testutil.FailErr(t, "write dir2 sessions", os.WriteFile(filepath.Join(dir2, "sessions.jsonl"),
+		[]byte(`{"session_id":"new-c","agent_type":"coordinator","task":"New task"}`+"\n"), 0o600))
+	testutil.FailErr(t, "write dir2 llm", os.WriteFile(filepath.Join(dir2, "llm-requests.jsonl"),
+		[]byte(`{"session_id":"new-c","agent_type":"coordinator","iteration":1,"messages":[{"id":"u1","role":"user","content":"first prompt"},{"id":"a1","role":"assistant","content":"first reply"}]}`+"\n"), 0o600))
+
+	testutil.FailErr(t, "remove old symlink", os.Remove(latest))
+	testutil.FailErr(t, "symlink dir2", os.Symlink(dir2, latest))
+
+	m.livePoll()
+	if m.liveDir != dir2 {
+		t.Fatalf("liveDir = %q, want %q", m.liveDir, dir2)
+	}
+	for _, ev := range m.liveEvents {
+		if ev.SessionID == "old-c" {
+			t.Fatalf("prior capture event leaked after switch: %+v", ev)
+		}
+	}
+	var sawPrompt, sawReply bool
+	for _, ev := range m.liveEvents {
+		if strings.Contains(ev.Summary, "first prompt") {
+			sawPrompt = true
+		}
+		if strings.Contains(ev.Summary, "first reply") {
+			sawReply = true
+		}
+	}
+	if !sawPrompt || !sawReply {
+		t.Fatalf("new capture pre-switch events missing after switch: sawPrompt=%v sawReply=%v events=%+v", sawPrompt, sawReply, m.liveEvents)
+	}
+}
