@@ -260,10 +260,10 @@ export async function clearShortcutOverride(
   entryId: string,
 ): Promise<ShortcutSaveResult> {
   if (!(entryId in currentOverrides)) return { ok: true };
+  const platform = shortcutPlatform();
+  const source = liveKeymapSource(platform);
   let next = { ...currentOverrides };
   if (entryId === NAV_LEADER_ID) {
-    const platform = shortcutPlatform();
-    const source = liveKeymapSource(platform);
     const defaultLeader = DEFAULT_NAV_LEADER_CHORDS[platform];
     const previous = resolveKeymap(next, source).leaderChord;
     next = rebindLeaderOverrides(next, defaultLeader, previous);
@@ -272,6 +272,27 @@ export async function clearShortcutOverride(
     if (conflict) return conflict;
   } else {
     delete next[entryId];
+    const resolved = resolveKeymap(next, source);
+    const restored = resolved.byDeclaration.get(entryId) ?? [];
+    for (const binding of restored) {
+      const parsed = parseBinding(binding);
+      if (parsed?.kind === "chord" && parsed.chord === resolved.leaderChord) {
+        return refuse(
+          `${displayBinding(parsed.chord, platform)} is the leader key. Change the leader first, or pick another combination.`,
+        );
+      }
+    }
+    const other = conflictFor(entryId, resolved);
+    if (other !== undefined) {
+      const shown = restored[0]
+        ? displayBinding(restored[0], platform)
+        : "That default shortcut";
+      return refuse(
+        other
+          ? `${shown} is already used by ${labelForBinding(other)}.`
+          : `${shown} is already used by another shortcut.`,
+      );
+    }
   }
   applyOverrides(next);
   await persistAppStateInBackground({
