@@ -55,9 +55,15 @@ func (m *Service) decisionReader(ctx context.Context, sess *api.Session, profile
 	if profileID == "" {
 		return prompts.Reader{}, fmt.Errorf("skill preload: profile id required")
 	}
-	host, err := m.hostFacts(ctx, sess, profileID)
-	if err != nil {
-		return prompts.Reader{}, err
+	var host prompts.HostFacts
+	if decision.workerHost != nil {
+		host = *decision.workerHost
+	} else {
+		var err error
+		host, err = m.hostFacts(ctx, sess, profileID)
+		if err != nil {
+			return prompts.Reader{}, err
+		}
 	}
 	loaded := nameSet(decision.loadable)
 	if m.Ledger != nil && sess != nil {

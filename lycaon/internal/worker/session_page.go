@@ -84,52 +84,73 @@ func (r *TaskReads) ListSessionPage(ctx context.Context, query SessionPageQuery)
 	if err != nil {
 		return SessionPage{}, err
 	}
-	var (
-		rows          []db.WorkerJobs
-		rootSessionID string
-	)
+	var rootSessionID string
 	if query.Family {
 		rootSessionID, err = resolveRootSessionID(ctx, r.store.queries, query.SessionID)
 		if err != nil {
 			return SessionPage{}, err
 		}
-		rows, err = r.store.queries.ListSessionFamilyWorkerPage(ctx, db.ListSessionFamilyWorkerPageParams{
-			ProjectID: query.ProjectID, RootSessionID: rootSessionID,
-			Status: string(query.Status), BeforeCreatedAt: timelayout.Format(p.Before),
-			AfterCreatedAt: timelayout.Format(p.CreatedAt), AfterID: p.ID, PageLimit: int64(query.Limit + 1),
-		})
-	} else {
-		rows, err = r.store.queries.ListSessionWorkerPage(ctx, db.ListSessionWorkerPageParams{
-			ProjectID: query.ProjectID, ParentSessionID: db.NullString(query.SessionID),
-			Status: string(query.Status), BeforeCreatedAt: timelayout.Format(p.Before),
-			AfterCreatedAt: timelayout.Format(p.CreatedAt), AfterID: p.ID, PageLimit: int64(query.Limit + 1),
-		})
 	}
-	if err != nil {
-		return SessionPage{}, err
-	}
-	tasks := make([]api.WorkerTask, 0, len(rows))
+	fetchLimit := query.Limit + 1
+	beforeCreatedAt := timelayout.Format(p.Before)
+	afterCreatedAt := timelayout.Format(p.CreatedAt)
+	afterID := p.ID
+	tasks := make([]api.WorkerTask, 0, fetchLimit)
 	var parentNames map[string]string
-	for _, row := range rows {
-		task, err := r.store.jobs.FromRow(ctx, r.store.db, row)
+	for len(tasks) < fetchLimit {
+		var rows []db.WorkerJobs
+		if query.Family {
+			rows, err = r.store.queries.ListSessionFamilyWorkerPage(ctx, db.ListSessionFamilyWorkerPageParams{
+				ProjectID: query.ProjectID, RootSessionID: rootSessionID,
+				Status: string(query.Status), BeforeCreatedAt: beforeCreatedAt,
+				AfterCreatedAt: afterCreatedAt, AfterID: afterID, PageLimit: int64(fetchLimit),
+			})
+		} else {
+			rows, err = r.store.queries.ListSessionWorkerPage(ctx, db.ListSessionWorkerPageParams{
+				ProjectID: query.ProjectID, ParentSessionID: db.NullString(query.SessionID),
+				Status: string(query.Status), BeforeCreatedAt: beforeCreatedAt,
+				AfterCreatedAt: afterCreatedAt, AfterID: afterID, PageLimit: int64(fetchLimit),
+			})
+		}
 		if err != nil {
 			return SessionPage{}, err
 		}
-		if query.Family && task.ParentSessionID != "" && task.ParentSessionID != rootSessionID {
-			if parentNames == nil {
-				parentNames = make(map[string]string)
+		for _, row := range rows {
+			task, err := r.store.jobs.FromRow(ctx, r.store.db, row)
+			if db.IsDamaged(err) {
+				r.store.damaged.LeaveOut(ctx, row.ID, "a worker job on the session page cannot be read and is left out until it is repaired",
+					"job_id", row.ID, "error", err)
+				continue
 			}
-			name, ok := parentNames[task.ParentSessionID]
-			if !ok {
-				name, err = lookupParentWorkerName(ctx, r.store.queries, task.ParentSessionID)
-				if err != nil {
-					return SessionPage{}, err
+			if err != nil {
+				return SessionPage{}, err
+			}
+			r.store.damaged.Read(row.ID)
+			if query.Family && task.ParentSessionID != "" && task.ParentSessionID != rootSessionID {
+				if parentNames == nil {
+					parentNames = make(map[string]string)
 				}
-				parentNames[task.ParentSessionID] = name
+				name, ok := parentNames[task.ParentSessionID]
+				if !ok {
+					name, err = lookupParentWorkerName(ctx, r.store.queries, task.ParentSessionID)
+					if err != nil {
+						return SessionPage{}, err
+					}
+					parentNames[task.ParentSessionID] = name
+				}
+				task.ParentWorkerName = name
 			}
-			task.ParentWorkerName = name
+			tasks = append(tasks, *task)
+			if len(tasks) >= fetchLimit {
+				break
+			}
 		}
-		tasks = append(tasks, *task)
+		if len(rows) < fetchLimit {
+			break
+		}
+		lastRow := rows[len(rows)-1]
+		afterCreatedAt = lastRow.CreatedAt
+		afterID = lastRow.ID
 	}
 	r.branches.decorateWorkspacePreparations(tasks)
 	return query.page(tasks, p)

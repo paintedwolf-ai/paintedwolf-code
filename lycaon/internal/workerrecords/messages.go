@@ -42,19 +42,19 @@ func checkMessageSize(m Message, workerName string) error {
 
 // Message is one stored message.
 type Message struct {
-	ID            string     `json:"id"`
-	WorkerID      string     `json:"worker_id"`
-	Seq           int64      `json:"seq"`
-	SenderRole    Role       `json:"sender_role"`
-	SenderID      string     `json:"sender_id"`
-	RecipientRole Role       `json:"recipient_role"`
-	RoundOrdinal  int64      `json:"round_ordinal,omitempty"`
-	Body          string     `json:"body,omitempty"`
-	ArtifactRef   string     `json:"artifact_ref,omitempty"`
-	ReplyTo       []int64    `json:"reply_to,omitempty"`
-	NeedsReply    bool       `json:"needs_reply"`
+	ID            string               `json:"id"`
+	WorkerID      string               `json:"worker_id"`
+	Seq           int64                `json:"seq"`
+	SenderRole    Role                 `json:"sender_role"`
+	SenderID      string               `json:"sender_id"`
+	RecipientRole Role                 `json:"recipient_role"`
+	RoundOrdinal  int64                `json:"round_ordinal,omitempty"`
+	Body          string               `json:"body,omitempty"`
+	ArtifactRef   string               `json:"artifact_ref,omitempty"`
+	ReplyTo       []int64              `json:"reply_to,omitempty"`
+	NeedsReply    bool                 `json:"needs_reply"`
 	ReplyState    api.WorkerReplyState `json:"reply_state,omitempty"`
-	CreatedAt     string     `json:"created_at"`
+	CreatedAt     string               `json:"created_at"`
 }
 
 func messageFromRow(m db.WorkerMessages) Message {
@@ -109,6 +109,11 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 		w, sd, err := loadWorker(ctx, q, actor, workerID)
 		if err != nil {
 			return MessageReceipt{}, err
+		}
+		if sd == sideCoordinator {
+			if _, err := workerFromRow(w); err != nil {
+				return MessageReceipt{}, err
+			}
 		}
 		if w.ClosedAt.Valid {
 			return MessageReceipt{}, ErrWorkerClosed

@@ -24,7 +24,7 @@ type ToolDeps struct {
 	Store               *Store
 	ProfileConditions   map[string]map[string]bool
 	SecretMatcher       *secretmatch.Matcher
-	WorkerKnown         func(sessionID, handle string) bool
+	WorkerKnown         func(ctx context.Context, sessionID, handle string) (bool, error)
 	ProcessKnown        func(sessionID, handle string) bool
 	ProjectChat         func(ctx context.Context, projectID string) bool
 	StandingWatchExists func(projectID, watchID string) bool
@@ -89,7 +89,7 @@ func executeWatchTool(ctx context.Context, deps ToolDeps, args map[string]any, t
 			Data: map[string]any{"reason": "worker watches cannot request ambient wake"},
 		}
 	}
-	conditions, err := parseConditionsArg(args["conditions"], now, effectiveExpiry, deps, profileID, tctx.Identity.SessionID, tctx.Source.Roots)
+	conditions, err := parseConditionsArg(ctx, args["conditions"], now, effectiveExpiry, deps, profileID, tctx.Identity.SessionID, tctx.Source.Roots)
 	if err != nil {
 		return "", mapToolReject(err)
 	}

@@ -288,7 +288,7 @@ func TestWorkerResultPublishedBytesReadsEffectiveEndState(t *testing.T) {
 	result := &WorkerResult{
 		task: &api.WorkerTask{
 			WorkspaceBaselinePath: baselinePath,
-			WorkspaceOverlayPath:  capture.Path,
+			WorkerFolders:         api.WorkerFolders{WorkspaceOverlayPath: capture.Path},
 		},
 		evidence: workspace.BranchEvidence{Roots: roots},
 		capture:  true,
@@ -369,7 +369,7 @@ func TestWorkerResultPublishedBytesIgnoresRawRowsBelowReplacedParent(t *testing.
 	result := &WorkerResult{
 		task: &api.WorkerTask{
 			WorkspaceBaselinePath: baselinePath,
-			WorkspaceOverlayPath:  capture.Path,
+			WorkerFolders:         api.WorkerFolders{WorkspaceOverlayPath: capture.Path},
 		},
 		evidence: workspace.BranchEvidence{Roots: roots},
 		capture:  true,
@@ -418,10 +418,9 @@ func TestWorkerResultCapturedComputesEndStateOnce(t *testing.T) {
 	result := &WorkerResult{
 		task: &api.WorkerTask{
 			WorkerFolders: api.WorkerFolders{
-				WorkspaceRoot: branch,
+				WorkspaceRoot: branch, WorkspaceOverlayPath: capture.Path,
 			},
 			WorkspaceBaselinePath: baselinePath,
-			WorkspaceOverlayPath:  capture.Path,
 		},
 		evidence: workspace.BranchEvidence{Roots: roots},
 		capture:  true,

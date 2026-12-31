@@ -30,25 +30,52 @@ func (s *SQLStore) ListCancellationRequestsByRunID(ctx context.Context, runID st
 		api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusWaiting, api.WorkerStatusHeld, api.WorkerStatusCanceled)
 }
 
+const defaultPendingOutcomePageLimit = 256
+
 // ListPendingOutcomes returns terminal or suspended jobs whose side effects are
-// unacknowledged. The error names each one that could not be read; the others
-// are returned with it.
+// unacknowledged. It paginates through all pages so unreadable jobs at the front
+// never hide later ones; the next pass begins at the front again so repaired
+// jobs are picked up. The error names each job that could not be read; the
+// others are returned with it.
 func (s *SQLStore) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, error) {
-	ids, err := s.queries.ListPendingWorkerOutcomeIDs(ctx)
-	if err != nil {
-		return nil, err
+	limit := s.outcomePageLimit
+	if limit <= 0 {
+		limit = defaultPendingOutcomePageLimit
 	}
-	out := make([]api.WorkerTask, 0, len(ids))
-	var unread unreadOutcomesError
-	for _, id := range ids {
-		task, ok, err := s.readTask(ctx, id)
+	var (
+		out      []api.WorkerTask
+		unread   unreadOutcomesError
+		afterID  string
+		afterCmp string
+		afterCrt string
+	)
+	for {
+		page, err := s.queries.ListPendingWorkerOutcomeIDs(ctx, db.ListPendingWorkerOutcomeIDsParams{
+			AfterID:          afterID,
+			AfterCompletedAt: afterCmp,
+			AfterCreatedAt:   afterCrt,
+			PageLimit:        int64(limit),
+		})
 		if err != nil {
-			unread = append(unread, unreadOutcome{jobID: id, cause: err})
-		} else if ok {
-			out = append(out, *task)
+			return out, errors.Join(unread, err)
 		}
+		for _, row := range page {
+			task, found, err := s.readTask(ctx, row.ID)
+			if err != nil {
+				unread = append(unread, unreadOutcome{jobID: row.ID, cause: err})
+			} else if found {
+				out = append(out, *task)
+			}
+		}
+		if len(page) < limit {
+			break
+		}
+		last := page[len(page)-1]
+		afterID = last.ID
+		afterCmp = last.CompletedAtKey
+		afterCrt = last.CreatedAt
 	}
-	if len(unread) > 0 {
+	if len(unread) != 0 {
 		return out, unread
 	}
 	return out, nil
@@ -98,21 +125,8 @@ type PendingOutcome struct {
 // unreadable store while unwrapping DamagedError into its readable identity,
 // state, claim, and workspace.
 func readTaskForStop(ctx context.Context, tasks WorkerTasks, jobID string) (*jobstate.StoppableTask, bool, error) {
-	task, ok, err := tasks.ReadTask(ctx, jobID)
-	if err == nil {
-		if !ok {
-			return nil, false, nil
-		}
-		return jobstate.StoppableFromTask(task), true, nil
-	}
-	readable, damaged, readErr := jobstate.ReadableForStop(nil, err)
-	if readErr != nil {
-		return nil, false, readErr
-	}
-	if damaged {
-		return readable, true, nil
-	}
-	return nil, false, nil
+	task, ok, err := readTaskForCancel(ctx, tasks, jobID)
+	return jobstate.StoppableFromTask(task), ok, err
 }
 
 type workerListScope struct {
@@ -156,12 +170,20 @@ func (s *SQLStore) list(ctx context.Context, scope workerListScope, statuses ...
 		if (scope.projectID != "" && r.ProjectID != scope.projectID) || (scope.workflowRunID != "" && r.WorkflowRunID.String != scope.workflowRunID) || (scope.workspaceKey != "" && r.WorkspaceKey != scope.workspaceKey) {
 			continue
 		}
-		task, err := s.jobs.FromRow(ctx, s.db, r)
+		read, readErr := s.jobs.FromRow(ctx, s.db, r)
+		// A damaged job still has to be seen and stopped, so its readable part stays in the list,
+		// marked as unreadable.
+		task, damaged, err := jobstate.ReadableTask(read, readErr)
 		if err != nil {
 			if scope.readableOnly && db.IsDamaged(err) {
 				continue
 			}
 			return nil, err
+		}
+		if damaged {
+			s.damaged.LeaveOut(ctx, r.ID, "a worker job cannot be read in full and is listed as unreadable until it is repaired", "job_id", r.ID, "error", readErr)
+		} else {
+			s.damaged.Read(r.ID)
 		}
 		out = append(out, *task)
 	}
@@ -175,6 +197,10 @@ func (s *SQLStore) getTask(ctx context.Context, id string) (*api.WorkerTask, boo
 
 func (s *SQLStore) readTask(ctx context.Context, id string) (*api.WorkerTask, bool, error) {
 	row, err := s.queries.GetWorkerJob(ctx, id)
+	return s.taskFromLookup(ctx, row, err)
+}
+
+func (s *SQLStore) taskFromLookup(ctx context.Context, row db.WorkerJobs, err error) (*api.WorkerTask, bool, error) {
 	if db.IsNoRows(err) {
 		return nil, false, nil
 	}
@@ -189,18 +215,11 @@ func (s *SQLStore) readTask(ctx context.Context, id string) (*api.WorkerTask, bo
 }
 
 // GetLatestByChildSessionID returns the newest run for a child session.
-func (s *SQLStore) GetLatestByChildSessionID(ctx context.Context, childSessionID string) (*api.WorkerTask, bool) {
+func (s *SQLStore) GetLatestByChildSessionID(ctx context.Context, childSessionID string) (*api.WorkerTask, bool, error) {
 	childSessionID = strings.TrimSpace(childSessionID)
 	if childSessionID == "" {
-		return nil, false
+		return nil, false, errors.New("worker child session required")
 	}
 	row, err := s.queries.GetLatestWorkerJobByChildSession(ctx, db.NullString(childSessionID))
-	if err != nil {
-		return nil, false
-	}
-	task, err := s.jobs.FromRow(ctx, s.db, row)
-	if err != nil {
-		return nil, false
-	}
-	return task, true
+	return s.taskFromLookup(ctx, row, err)
 }

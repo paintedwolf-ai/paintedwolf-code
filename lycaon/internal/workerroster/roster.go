@@ -95,8 +95,9 @@ type Touches interface {
 
 // Source gathers rows for a coordinator session.
 type Source struct {
-	Reader  workerops.Reader
-	Touches Touches
+	Reader      workerops.Reader
+	Touches     Touches
+	Preparation func(jobID string) *api.WorkspacePreparation
 	// Shown records the questions each request frame shows.
 	Shown          *ShownQuestions
 	ChangedSummary func(jobID string) (*api.ChangedPathSummary, bool)
@@ -283,18 +284,8 @@ func priority(s workerstate.State) int {
 
 func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workerops.Snapshot) (Row, error) {
 	w := snap.Worker
-	var latestJob *api.WorkerTask
 	latest, hasLatest := snap.Latest()
-	if hasLatest && s.Reader.Jobs != nil {
-		job, found, readErr := s.Reader.Jobs.ReadTask(ctx, latest.JobID)
-		if readErr != nil {
-			return Row{}, readErr
-		}
-		if found {
-			latestJob = job
-		}
-	}
-	wsState, err := s.workspaceState(ctx, actor, snap, latestJob)
+	wsState, err := s.workspaceState(ctx, actor, snap)
 	if err != nil {
 		return Row{}, err
 	}
@@ -311,9 +302,9 @@ func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workero
 	if hasLatest {
 		row.LatestJobID = latest.JobID
 		row.Round = int(latest.Ordinal)
-		if latestJob != nil {
-			row.ParkedReason = latestJob.ParkedReason
-			row.ParkedUntilAt = latestJob.ParkedUntilAt
+		if job := snap.LatestJob; job != nil {
+			row.ParkedReason = job.ParkedReason
+			row.ParkedUntilAt = job.ParkedUntilAt
 		}
 	}
 	unread, err := s.Reader.Records.Messages.UnreadCoordinatorCount(ctx, actor, w.ID)
@@ -361,10 +352,8 @@ func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workero
 		d := snap.Dispositions[round.ResultID]
 		disp := workerrecords.ResultDisposition(d.Current(), round.FileResult, d.AccountedAt)
 		status := ""
-		if s.Reader.Jobs != nil {
-			if job, found := s.Reader.Jobs.Get(round.JobID); found && job != nil {
-				status = string(api.WorkerTaskLegStatus(*job))
-			}
+		if job := snap.LatestResultJob; job != nil {
+			status = string(api.WorkerTaskLegStatus(*job))
 		}
 		row.Result = &Result{Handle: round.ResultID, Status: status, Disposition: disp}
 		row.DispositionLabel = dispositionLabel(disp)
@@ -385,20 +374,25 @@ func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workero
 		if s.Touches != nil {
 			read = append(read, s.Touches.Paths(round.JobID)...)
 		}
-		changed = append(changed, s.changedPaths(round.JobID)...)
+		paths, err := s.changedPaths(ctx, snap, round.JobID)
+		if err != nil {
+			return Row{}, err
+		}
+		changed = append(changed, paths...)
 	}
 	row.Read, row.Changed = bound(read), bound(changed)
 	return row, nil
 }
 
-func (s Source) workspaceState(ctx context.Context, actor workerrecords.Actor, snap workerops.Snapshot, latestJob *api.WorkerTask) (api.WorkerRosterWorkspaceState, error) {
-	if snap.Facts.Recovery != workerstate.NoRecovery || snap.View.State == workerstate.Recovering {
+func (s Source) workspaceState(ctx context.Context, actor workerrecords.Actor, snap workerops.Snapshot) (api.WorkerRosterWorkspaceState, error) {
+	if snap.Facts.Recovery != workerstate.NoRecovery {
 		return api.WorkerRosterWorkspaceStateRecovering, nil
 	}
 	prep, hadPrep, err := s.Reader.Records.LatestPreparation(ctx, actor, snap.Worker.ID)
 	if err != nil {
 		return "", err
 	}
+	latestJob := snap.LatestJob
 	latest, hasLatest := snap.Latest()
 	if hasLatest {
 		switch workerrecords.WorkspaceKindOf(latestJob) {
@@ -524,15 +518,30 @@ func (s Source) about(ctx context.Context, actor workerrecords.Actor, snap worke
 	return clip(snap.Worker.Charter.Goal), nil
 }
 
-func (s Source) changedPaths(jobID string) []string {
+func (s Source) changedPaths(ctx context.Context, snap workerops.Snapshot, jobID string) ([]string, error) {
 	if s.Reader.Jobs == nil {
-		return nil
+		return nil, nil
 	}
-	job, ok := s.Reader.Jobs.Get(jobID)
-	if !ok || job == nil || job.Result == nil || job.Result.ChangeReport == nil {
-		return nil
+	var job *api.WorkerTask
+	switch {
+	case snap.LatestJob != nil && snap.LatestJob.ID == jobID:
+		job = snap.LatestJob
+	case snap.LatestResultJob != nil && snap.LatestResultJob.ID == jobID:
+		job = snap.LatestResultJob
+	default:
+		earlier, ok, err := s.Reader.Jobs.ReadTask(ctx, jobID)
+		if ctx.Err() == nil && db.IsDamaged(err) {
+			return nil, nil
+		}
+		if err != nil || !ok {
+			return nil, err
+		}
+		job = earlier
 	}
-	return job.Result.ChangeReport.ChangedPaths
+	if job == nil || job.Result == nil || job.Result.ChangeReport == nil {
+		return nil, nil
+	}
+	return job.Result.ChangeReport.ChangedPaths, nil
 }
 
 // bound dedupes paths in first-seen order and keeps MaxPaths of them.

@@ -331,6 +331,9 @@ type WorkerFolders struct {
 	WorkspaceStateRoot string `json:"-"`
 	WorkspaceRoot      string `json:"-"`
 	IsolatedWorkspace  bool   `json:"-"`
+	// WorkspaceOverlayPath is the sealed record of a completed write worker's
+	// changes; with the baseline it rebuilds the branch tree on demand.
+	WorkspaceOverlayPath string `json:"-"`
 }
 
 type WorkerTask struct {
@@ -379,15 +382,14 @@ type WorkerTask struct {
 	Files []string   `json:"files,omitempty"`
 
 	WorkerFolders `json:"-"`
+	// KeptWorkspace is the folder that still holds a failed or stopped round's changes.
+	KeptWorkspace string `json:"kept_workspace,omitempty"`
 
 	MergeStatus           WorkerMergeStatus `json:"merge_status,omitempty"`
 	Result                *WorkerResult     `json:"result,omitempty"`
 	Failure               *WorkerFailure    `json:"failure,omitempty"`
 	Error                 string            `json:"error,omitempty"`
 	WorkspaceBaselinePath string            `json:"-"`
-	// WorkspaceOverlayPath is the sealed record of a completed write worker's
-	// changes; with the baseline it rebuilds the branch tree on demand.
-	WorkspaceOverlayPath string `json:"-"`
 	// OverlayID identifies a write overlay and its stacked children.
 	OverlayID     string `json:"overlay_id,omitempty"`
 	ToolLoopsUsed int    `json:"tool_loops_used,omitempty"`

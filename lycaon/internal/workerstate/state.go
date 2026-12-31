@@ -35,6 +35,7 @@ const (
 	ReasonUnaccounted     Reason = "result_unaccounted"
 	ReasonChangesOpen     Reason = "changes_unresolved"
 	ReasonNoReport        Reason = "no_report"
+	ReasonUnreadable      Reason = "instructions_unreadable"
 	ReasonRecovery        Reason = "recovery_required"
 	ReasonWithdrawn       Reason = "withdrawn"
 	ReasonSessionUnusable Reason = "session_unusable"
@@ -98,9 +99,9 @@ const (
 
 // Facts are the host facts a worker's state is derived from.
 type Facts struct {
-	Closed bool
-	// SessionUnusable says why a closed worker is closed: its chat was deleted.
-	SessionUnusable bool
+	InstructionsUnreadable bool
+	Closed                 bool
+	SessionUnusable        bool
 	// Planned is a plan leg that has not started.
 	Planned  bool
 	Role     Role
@@ -130,7 +131,7 @@ func (v View) Admits(op Operation) bool { return slices.Contains(v.Ops, op) }
 // else, and a live round outranks what earlier results left behind.
 func Derive(f Facts) View {
 	switch {
-	case f.Closed:
+	case f.Closed || f.SessionUnusable && !f.InstructionsUnreadable:
 		reason := ReasonWithdrawn
 		if f.SessionUnusable {
 			reason = ReasonSessionUnusable
@@ -141,6 +142,22 @@ func Derive(f Facts) View {
 		}
 		ops = append(ops, OpHistory)
 		return View{State: Closed, Reason: reason, Ops: ops}
+	case f.InstructionsUnreadable:
+		v := View{State: Recovering, Reason: ReasonUnreadable, Ops: []Operation{OpWithdraw, OpHistory}}
+		if r := f.Latest; r != nil && !r.Settled {
+			switch {
+			case r.DecisionPending:
+				v.State = Asking
+				v.Ops = []Operation{OpAnswer, OpCancel, OpHistory}
+			case r.Held:
+			case r.Queued:
+				v.Ops = []Operation{OpCancel, OpHistory}
+			default:
+				v.State = Working
+				v.Ops = []Operation{OpCancel, OpHistory}
+			}
+		}
+		return v
 	case f.Recovery != NoRecovery:
 		return View{State: Recovering, Reason: ReasonRecovery, Ops: []Operation{OpRecover, OpHistory}}
 	case f.Planned:

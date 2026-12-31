@@ -164,11 +164,17 @@ func (l *Nudges) nudgeNow(ctx context.Context, sessionID string, pending pending
 	return ticket
 }
 
-func buildWakeDedupKey(sessionID, runID string, wake anchor.ID, legID, completingJobID, leaseID string, env anchor.Envelope) wakeDedupKey {
-	jobID := strings.TrimSpace(completingJobID)
-	if jobID == "" && anchor.AboutRunningWorker(wake) {
-		jobID = strings.TrimSpace(legID)
+func wakeWorkerJob(wake anchor.ID, subject, completingJobID string) string {
+	if id := strings.TrimSpace(completingJobID); id != "" {
+		return id
 	}
+	if anchor.AboutRunningWorker(wake) {
+		return strings.TrimSpace(subject)
+	}
+	return ""
+}
+
+func buildWakeDedupKey(sessionID, runID string, wake anchor.ID, legID, completingJobID, leaseID string, env anchor.Envelope) wakeDedupKey {
 	outcome := string(wake)
 	if env.HasWorkerDecision() {
 		outcome += ":decision"
@@ -176,7 +182,7 @@ func buildWakeDedupKey(sessionID, runID string, wake anchor.ID, legID, completin
 	return wakeDedupKey{
 		owner:   strings.TrimSpace(sessionID),
 		runID:   strings.TrimSpace(runID),
-		jobID:   jobID,
+		jobID:   wakeWorkerJob(wake, legID, completingJobID),
 		attempt: env.WorkerAttempt,
 		outcome: outcome,
 		leaseID: strings.TrimSpace(leaseID),
@@ -233,7 +239,7 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 	deps := l.loopDeps()
 	// A wait that a worker notice resumes reports only that it ended, so the
 	// notice itself is queued before any route can consume the wake.
-	if (wake == anchor.WorkerRoundNotice || wake == anchor.WorkerPrerequisiteBlocked) && !pending.informHandled && deps.QueueInform != nil {
+	if anchor.AboutRunningWorker(wake) && inform != "" && !pending.informHandled && deps.QueueInform != nil {
 		noticeEnv := env
 		noticeEnv.Subject = legID
 		deps.QueueInform(ctx, sessionID, inform, noticeEnv)
@@ -263,7 +269,7 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 		return
 	}
 	blocked := l.Turns.hostTurnBlocked(ctx, sessionID)
-	// A wake about a running worker is actionable while its job runs.
+	// A worker can need attention even before its job starts.
 	perJobWake := strings.TrimSpace(completingJobID) != "" || anchor.AboutRunningWorker(wake)
 	if !perJobWake {
 		if admissible, readErr := l.Cycles.wakeAdmissionState(ctx, sessionID, completingJobID); readErr != nil {

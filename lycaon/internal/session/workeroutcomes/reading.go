@@ -198,20 +198,23 @@ func readParentOnce(
 	sort.Strings(reading.NonTerminalDeliveryJobs)
 	reading.PendingOverlayJobs = sortedMapKeys(pendingOverlayByJob)
 
-	// Any worker requiring recovery marks the parent reading unknown.
+	// Keep the observed workers available even when they cannot establish idleness.
 	for _, w := range reading.Workers {
-		if w.RecoveryRequired {
-			uerr := &ReadUnknownError{
-				Kind:      ReadUnknownRecoveryRequired,
-				ProjectID: projectID,
-				SessionID: parentID,
-				WorkerID:  w.Key.WorkerID,
-				Detail:    "worker requires recovery before state can be treated as satisfied",
-			}
-			reading.Known = false
-			reading.Unknown = uerr
-			return reading, uerr
+		var kind ReadUnknownKind
+		var detail string
+		switch {
+		case w.Prerequisite.Unreadable:
+			kind, detail = ReadUnknownReadFailed, "worker prerequisite is unreadable"
+		case w.RecoveryRequired:
+			kind, detail = ReadUnknownRecoveryRequired, "worker requires recovery before state can be treated as satisfied"
+		default:
+			continue
 		}
+		reading.Known = false
+		reading.Unknown = &ReadUnknownError{
+			Kind: kind, ProjectID: projectID, SessionID: parentID, WorkerID: w.Key.WorkerID, Detail: detail,
+		}
+		return reading, reading.Unknown
 	}
 
 	return reading, nil

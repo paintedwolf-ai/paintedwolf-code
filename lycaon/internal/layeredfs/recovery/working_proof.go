@@ -58,7 +58,7 @@ func (c *Coordinator) inspectWorkingStorage(ctx context.Context, j WorkerLifecyc
 	}
 	working, err := layeredfs.ReadWorkingChanges(backing)
 	if err != nil {
-		return storageInspection{}, err
+		return storageInspection{paths: working.Touched}, err
 	}
 	changes := working.Changes
 	result := storageInspection{paths: working.Touched, specials: working.Specials}

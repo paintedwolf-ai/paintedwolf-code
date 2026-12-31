@@ -5,7 +5,6 @@ import (
 	"log/slog"
 
 	"github.com/lycaon/lycaon/internal/platform"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
@@ -81,7 +80,6 @@ type PlanCloseoutChecker interface {
 }
 
 type Service struct {
-	PythonSource        func(context.Context, *api.Session) toolcontract.PythonSource
 	RecordTopology      func(context.Context, *api.Session) (recordrelations.Topology, error)
 	store               Sessions
 	progress            Progress

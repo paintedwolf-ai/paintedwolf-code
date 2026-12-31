@@ -3,7 +3,6 @@ package worker
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -31,9 +30,9 @@ func NewTaskReads(database db.Handle) *TaskReads {
 }
 
 // GetLatestByChildSessionID returns the newest run for a child session.
-func (r *TaskReads) GetLatestByChildSessionID(ctx context.Context, childSessionID string) (*api.WorkerTask, bool) {
+func (r *TaskReads) GetLatestByChildSessionID(ctx context.Context, childSessionID string) (*api.WorkerTask, bool, error) {
 	if r == nil || r.store == nil {
-		return nil, false
+		return nil, false, errors.New("worker queue not configured")
 	}
 	return r.store.GetLatestByChildSessionID(ctx, childSessionID)
 }
@@ -186,14 +185,16 @@ func latestAcceptedReport(ctx context.Context, q *db.Queries, jobID string) (*ap
 	if err != nil {
 		return nil, "", err
 	}
-	var acceptance api.WorkerReportAcceptance
-	if err := json.Unmarshal([]byte(row.Acceptance), &acceptance); err != nil {
-		return nil, "", err
+	var result api.ToolResult
+	if err := db.UnmarshalJSON(row.ToolResultJson, &result); err != nil {
+		return nil, "", fmt.Errorf("%w: worker %s report: %w", db.ErrDamaged, jobID, err)
 	}
-	if acceptance.WorkerID != jobID || acceptance.Report == nil || acceptance.Grounding == nil {
-		return nil, "", nil
+	acceptance := result.WorkerReport
+	if result.Tool != "complete_leg" || result.Outcome != api.ToolResultOutcomeCompleted ||
+		acceptance == nil || acceptance.WorkerID != jobID || acceptance.Report == nil || acceptance.Grounding == nil {
+		return nil, "", fmt.Errorf("%w: incomplete report for worker %s", db.ErrDamaged, jobID)
 	}
-	return &acceptance, row.AcceptedAt, nil
+	return acceptance, row.AcceptedAt, nil
 }
 
 // failedAttemptResult reads only findings committed to this job's root worklog

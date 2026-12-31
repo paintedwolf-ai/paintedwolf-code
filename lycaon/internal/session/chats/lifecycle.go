@@ -232,16 +232,13 @@ func (m *Service) DeleteWithOptions(ctx context.Context, id string, opts DeleteO
 			return fmt.Errorf("dispose session workers: %w", err)
 		}
 	}
-	if err := m.DisposeRuntime(ctx, id); err != nil {
-		return fmt.Errorf("dispose session runtime: %w", err)
+	if err := m.disposeTree(ctx, deleteSet, func() {}); err != nil {
+		return err
 	}
 	if m.settlements != nil {
 		if err := m.settlements.StopSettlements(ctx, deleteSet); err != nil {
 			return fmt.Errorf("stop unfinished file changes: %w", err)
 		}
-	}
-	if m.queue != nil {
-		m.queue.Clear(id)
 	}
 	checkpointStore, checkpointErr := m.Captures.ForSession(ctx, id)
 	if errors.Is(checkpointErr, checkpointcontrol.ErrCheckpointRootUnset) {
@@ -252,19 +249,13 @@ func (m *Service) DeleteWithOptions(ctx context.Context, id string, opts DeleteO
 	} else if err != nil {
 		return err
 	}
-	if m.resources != nil {
-		if err := m.resources.ForgetDisposed(resourcelifecycle.SessionScope(id)); err != nil {
-			slog.WarnContext(ctx, "forget deleted session resource scope", "session_id", id, "error", err)
-		}
-	}
 	if checkpointErr == nil && checkpointStore != nil {
 		checkpointErr = m.Captures.Capture.DropSession(ctx, checkpointStore, id)
 	}
 	if checkpointErr != nil {
 		slog.WarnContext(ctx, "remove deleted session checkpoints", "session_id", id, "error", checkpointErr)
 	}
-	m.removeScratch(ctx, scratchNames)
-	m.Gate.Forget(id)
+	m.forgetTree(ctx, deleteSet, scratchNames)
 	if m.onUnavailable != nil {
 		m.onUnavailable(ctx, id)
 	}
@@ -277,9 +268,39 @@ func (m *Service) DeleteWithOptions(ctx context.Context, id string, opts DeleteO
 	return nil
 }
 
+// disposeTree ends the runtime of every session of a tree that is being deleted,
+// while the sessions can still be read. disposed is called after each one.
+func (m *Service) disposeTree(ctx context.Context, tree []string, disposed func()) error {
+	for _, id := range tree {
+		if err := m.DisposeRuntime(ctx, id); err != nil {
+			return fmt.Errorf("dispose session runtime: %w", err)
+		}
+		disposed()
+	}
+	return nil
+}
+
+// forgetTree drops what the host still holds of sessions that are gone.
+func (m *Service) forgetTree(ctx context.Context, tree, scratchNames []string) {
+	m.removeScratch(ctx, scratchNames)
+	for _, id := range tree {
+		if m.resources != nil {
+			if err := m.resources.ForgetDisposed(resourcelifecycle.SessionScope(id)); err != nil {
+				slog.WarnContext(ctx, "forget deleted session resource scope", "session_id", id, "error", err)
+			}
+		}
+		m.Gate.Forget(id)
+	}
+}
+
 // deleteStoredTree releases command history only after the tree is gone.
 // A finished worker's runtime may have been disposed long before its parent.
 func (m *Service) deleteStoredTree(ctx context.Context, id string, deleteSet []string) error {
+	if m.queue != nil {
+		for _, sessionID := range deleteSet {
+			m.queue.Clear(sessionID)
+		}
+	}
 	if err := m.sessionStore.Delete(ctx, id); err != nil {
 		return err
 	}

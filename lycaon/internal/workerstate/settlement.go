@@ -30,7 +30,7 @@ type SettlementFacts struct {
 	// published or an overlay was captured.
 	ResultSealed bool
 	// Refusal is any pre-checked policy refusal (spend_limit, workflow_stopped,
-	// approval_withdrawn, write_overlap).
+	// approval_withdrawn, write_overlap, instructions_unreadable).
 	Refusal api.WorkerRoundNextRefused
 	// ResultsAhead is the worker's configured bound on unhandled results.
 	ResultsAhead int

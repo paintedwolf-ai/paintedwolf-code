@@ -184,6 +184,14 @@ func (s *Service) resolve(ctx context.Context, actor workerrecords.Actor, name s
 	return s.Reader.Read(ctx, actor, w)
 }
 
+func (s *Service) resolveIdentity(ctx context.Context, actor workerrecords.Actor, name string) (Snapshot, error) {
+	w, err := s.Reader.Records.ResolveIdentity(ctx, actor, strings.TrimSpace(name))
+	if err != nil {
+		return Snapshot{}, err
+	}
+	return s.Reader.Read(ctx, actor, w)
+}
+
 // Instruct queues an instruction for a running round, or starts a new round
 // for a worker between rounds. An instruction to a delivered worker accounts
 // for its latest complete result: the deliverable stays open on the checklist.
@@ -519,7 +527,7 @@ type HistoryPage struct {
 // HistoryPaged reads a bounded page of rounds and messages without scanning
 // full round or message history. Reading resolves and acknowledges nothing.
 func (s *Service) HistoryPaged(ctx context.Context, actor workerrecords.Actor, name string, q HistoryQuery) (HistoryPage, error) {
-	w, err := s.Reader.Records.Resolve(ctx, actor, strings.TrimSpace(name))
+	w, err := s.Reader.Records.ResolveIdentity(ctx, actor, name)
 	if err != nil {
 		return HistoryPage{}, err
 	}
@@ -594,11 +602,11 @@ func (s *Service) historyResultOps(ctx context.Context, actor workerrecords.Acto
 		if r.ResultID == "" {
 			continue
 		}
-		rf, err := s.Reader.ResultFacts(ctx, evalSnap, r.ResultID)
+		ops, err := s.Reader.ResultOps(ctx, evalSnap, r.ResultID)
 		if err != nil {
 			return nil, err
 		}
-		opsOut[r.ResultID] = workerstate.DeriveResult(evalSnap.Facts, rf)
+		opsOut[r.ResultID] = ops
 	}
 	return opsOut, nil
 }
@@ -649,12 +657,12 @@ type Stop struct {
 // withdrawn: it closes with the settlement of the round that cancel ends, or
 // at once without one. Repeating an operation finishes what it asked for.
 func (s *Service) Stop(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, name, reason string, cancel func(ctx context.Context, jobID string) error) (Stop, error) {
-	snap, err := s.resolve(ctx, actor, name)
+	snap, err := s.resolveIdentity(ctx, actor, name)
 	if err != nil {
 		return Stop{}, err
 	}
 	defer s.lockWorker(snap.Worker.ID)()
-	if snap, err = s.resolve(ctx, actor, name); err != nil {
+	if snap, err = s.resolveIdentity(ctx, actor, name); err != nil {
 		return Stop{}, err
 	}
 	records := s.Reader.Records
@@ -674,7 +682,7 @@ func (s *Service) Stop(ctx context.Context, actor workerrecords.Actor, op worker
 		}
 	}
 	if out.Withdrawn {
-		current, err := records.Worker(ctx, actor, snap.Worker.ID)
+		current, err := records.WorkerIdentity(ctx, actor, snap.Worker.ID)
 		if err != nil {
 			return Stop{}, err
 		}
@@ -689,7 +697,7 @@ func (s *Service) Stop(ctx context.Context, actor workerrecords.Actor, op worker
 func (s *Service) StopTx(ctx context.Context, tx *sql.Tx, actor workerrecords.Actor, op workerrecords.Op, workerID, reason string) (Stop, error) {
 	reader := s.Reader
 	reader.Records = reader.Records.Within(tx)
-	w, err := reader.Records.Worker(ctx, actor, workerID)
+	w, err := reader.Records.WorkerIdentity(ctx, actor, workerID)
 	if err != nil {
 		return Stop{}, err
 	}
@@ -753,12 +761,12 @@ func (s *Service) SetResultsAhead(ctx context.Context, actor workerrecords.Actor
 // Asking returns the job of the round a worker's pending question suspended
 // while holding the worker's lock; a worker that is not asking is refused.
 func (s *Service) Asking(ctx context.Context, actor workerrecords.Actor, name string) (string, func(), error) {
-	snap, err := s.resolve(ctx, actor, name)
+	snap, err := s.resolveIdentity(ctx, actor, name)
 	if err != nil {
 		return "", nil, err
 	}
 	unlock := s.lockWorker(snap.Worker.ID)
-	if snap, err = s.resolve(ctx, actor, name); err != nil {
+	if snap, err = s.resolveIdentity(ctx, actor, name); err != nil {
 		unlock()
 		return "", nil, err
 	}

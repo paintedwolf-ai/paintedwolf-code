@@ -71,7 +71,8 @@ func salvageIfInterruptedOrUnsealed(
 	hasUnsealed := inspection.proof == nil
 	if j.ActivePhase == "" && inspection.leavesNothing() && !j.ActiveUnknownScope {
 		existing, err := c.ListInterruptedRecords(j.WorkerID)
-		if err != nil {
+		var unread *UnreadInterruptedRecordsError
+		if err != nil && !errors.As(err, &unread) {
 			return nil, err
 		}
 		if len(existing) > 0 {
@@ -109,7 +110,7 @@ func salvageIfInterruptedOrUnsealed(
 		diagnostic, unknownScope = inspectionErr.Error(), true
 	}
 	rec, err := c.PreserveInterruptedWorkingStorage(
-		j.WorkerID, prevViewID, manifest.CheckpointID, salvageFrom,
+		WorkspaceID(j.WorkerID), j.ActiveRoundID, prevViewID, manifest.CheckpointID, salvageFrom,
 		phase, j.ActiveOperation, paths, inspection.specials, unknownScope,
 		diagnostic,
 	)

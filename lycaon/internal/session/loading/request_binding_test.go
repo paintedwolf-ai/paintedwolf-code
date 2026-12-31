@@ -26,9 +26,15 @@ func (r requestReceipts) ListTurnLoadReceiptsForTurns(context.Context, []string)
 	return r.rows, r.err
 }
 
-type requestWorker struct{ task *api.WorkerTask }
+type requestWorker struct {
+	task *api.WorkerTask
+	err  error
+}
 
 func (w requestWorker) Get(string) (*api.WorkerTask, bool) { return w.task, w.task != nil }
+func (w requestWorker) ReadTask(context.Context, string) (*api.WorkerTask, bool, error) {
+	return w.task, w.task != nil, w.err
+}
 
 func TestTurnRequestRetainsResolvedWorkflowAndRecordedDecision(t *testing.T) {
 	history := []api.Message{{ID: "opening", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "/build", WorkflowRunID: "run"}, {ID: "foreign", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "unrelated", WorkflowRunID: "other"}}
@@ -52,39 +58,43 @@ func TestTurnRequestRetainsResolvedWorkflowAndRecordedDecision(t *testing.T) {
 			}
 		})
 	}
-	s := &Service{workerQueue: requestWorker{&api.WorkerTask{ID: "job", ParentSessionID: "parent", ChildSessionID: "child", AgentType: "implementer", Brief: "Original charter", LegID: "leg", Prompt: "Scoped follow-up"}}}
+	s := &Service{workerQueue: requestWorker{task: &api.WorkerTask{ID: "job", ParentSessionID: "parent", ChildSessionID: "child", AgentType: "implementer", Brief: "Original charter", LegID: "leg", Prompt: "Scoped follow-up"}}}
 	child := &api.Session{ID: "child", ParentSessionID: "parent", AgentType: "implementer"}
-	text, ok := s.WorkerRequest(child, "", "opening", []api.Message{{ID: "opening", WorkerID: "job"}})
+	text, ok, err := s.WorkerRequest(t.Context(), child, "", "opening", []api.Message{{ID: "opening", WorkerID: "job"}})
+	testutil.FailErr(t, "worker request", err)
 	if !ok || text != "Scoped follow-up" {
 		t.Fatalf("worker request=%q ok=%v", text, ok)
 	}
 	child.ParentSessionID = "foreign"
-	if _, ok = s.WorkerRequest(child, "job", "", nil); ok {
-		t.Fatal("assignment crossed parent session")
+	if _, ok, err = s.WorkerRequest(t.Context(), child, "job", "", nil); err != nil || ok {
+		t.Fatalf("assignment crossed parent session: ok=%v err=%v", ok, err)
 	}
 
 	// Continuation jobs leave Prompt empty; WorkerRequest returns the worker's
 	// standing brief from its records even when job.Brief holds a work ID or
 	// LegID is set.
 	child.ParentSessionID = "parent"
-	cont := &Service{workerQueue: requestWorker{&api.WorkerTask{
+	cont := &Service{workerQueue: requestWorker{task: &api.WorkerTask{
 		ID: "job-cont", ParentSessionID: "parent", ChildSessionID: "child",
 		AgentType: "implementer", Brief: "work-unit-42", LegID: "leg-1", Prompt: "",
 	}}}
-	cont.SetWorkerBriefs(func(jobID string) (string, bool) {
+	cont.SetWorkerBriefs(func(_ context.Context, jobID string) (string, bool, error) {
 		if jobID == "job-cont" {
-			return "Implement the parser cleanly", true
+			return "Implement the parser cleanly", true, nil
 		}
-		return "", false
+		return "", false, nil
 	})
-	text, ok = cont.WorkerRequest(child, "job-cont", "", nil)
+	text, ok, err = cont.WorkerRequest(t.Context(), child, "job-cont", "", nil)
+	testutil.FailErr(t, "continuation worker request", err)
 	if !ok || text != "Implement the parser cleanly" {
 		t.Fatalf("continuation worker request = (%q, %v), want standing brief", text, ok)
 	}
 	// If records lookup fails or returns no brief for a continuation job,
 	// WorkerRequest returns no request rather than falling back to job.Brief.
-	cont.SetWorkerBriefs(func(string) (string, bool) { return "", false })
-	if text, ok = cont.WorkerRequest(child, "job-cont", "", nil); ok || text != "" {
+	cont.SetWorkerBriefs(func(context.Context, string) (string, bool, error) { return "", false, nil })
+	text, ok, err = cont.WorkerRequest(t.Context(), child, "job-cont", "", nil)
+	testutil.FailErr(t, "continuation worker request on brief miss", err)
+	if ok || text != "" {
 		t.Fatalf("continuation worker request on brief miss = (%q, %v), want empty/false", text, ok)
 	}
 }
