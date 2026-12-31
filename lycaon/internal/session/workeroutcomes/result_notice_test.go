@@ -249,6 +249,13 @@ func (s *stubJobReader) ReadTask(_ context.Context, id string) (*api.WorkerTask,
 	return t, ok, nil
 }
 
+func (s *stubJobReader) ParentGeneration(context.Context, string) (int64, error) {
+	if s.err != nil {
+		return 0, s.err
+	}
+	return 1, nil
+}
+
 func TestRoundRunningAndCompletionOwedPropagateJobReadErrors(t *testing.T) {
 	readErr := errors.New("sqlite busy")
 	jobs := &stubJobReader{

@@ -301,6 +301,10 @@ func (l overlayTestLedger) ListPendingOutcomesForParent(_ context.Context, paren
 	return out, nil
 }
 
+func (l overlayTestLedger) ListPendingOverlaysForParent(_ context.Context, parentSessionID string) ([]api.WorkerTask, error) {
+	return l.ListPendingOverlays(parentSessionID), nil
+}
+
 func TestLoopHostWakeOverlayPromoteDueReflectsSessionAndOverlayState(t *testing.T) {
 	st := storetest.New(t, testdbseed.DefaultProjectID)
 	sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)

@@ -489,7 +489,7 @@ func TestDamagedWorkerJSONFieldsAreNotTickedOffUntilRepaired(t *testing.T) {
 			poller, view := tellingPoller(q)
 			entries := errorEntries(t, id)
 			for range 3 {
-				testutil.FailErr(t, "deliver while damaged", poller.deliverPendingOutcomes(t.Context()))
+				testutil.FailErr(t, "deliver while damaged", poller.Outcomes.DeliverPending(t.Context()))
 			}
 			if len(view.told) != 0 {
 				t.Fatalf("damaged %s was delivered: %v", tc.column, view.told)
@@ -507,7 +507,7 @@ func TestDamagedWorkerJSONFieldsAreNotTickedOffUntilRepaired(t *testing.T) {
 			// Repair and run another pass: outcome is delivered and ticked off.
 			_, err = q.store.db.ExecContext(t.Context(), `UPDATE worker_jobs SET `+tc.column+` = ? WHERE id = ?`, tc.repaired, id)
 			testutil.FailErr(t, "repair "+tc.column, err)
-			testutil.FailErr(t, "deliver after repair", poller.deliverPendingOutcomes(t.Context()))
+			testutil.FailErr(t, "deliver after repair", poller.Outcomes.DeliverPending(t.Context()))
 			if !slices.Equal(view.told, []string{id}) {
 				t.Fatalf("after repair told=%v, want [%s]", view.told, id)
 			}
@@ -562,17 +562,17 @@ func TestPendingOutcomesPaginatePastUnreadableFirstPage(t *testing.T) {
 	pages := &testdbfixture.FailOnce{Handle: database}
 	q.store.queries = db.New(pages)
 	pages.ArmAny(1 + q.store.outcomePageLimit + 1)
-	pageErr := poller.deliverPendingOutcomes(t.Context())
+	pageErr := poller.Outcomes.DeliverPending(t.Context())
 	if !testdbfixture.IsArmedFailure(pageErr) || len(view.told) != 0 {
 		t.Fatalf("page after damaged jobs: error=%v delivered=%v", pageErr, view.told)
 	}
-	testutil.FailErr(t, "pass 1 across pages", poller.deliverPendingOutcomes(t.Context()))
+	testutil.FailErr(t, "pass 1 across pages", poller.Outcomes.DeliverPending(t.Context()))
 	if !slices.Equal(view.told, ids[2:]) {
 		t.Fatalf("pass 1 told=%v, want later pages %v", view.told, ids[2:])
 	}
 
 	// Pass 2 while first page is still damaged: nothing more delivered.
-	testutil.FailErr(t, "pass 2 while damaged", poller.deliverPendingOutcomes(t.Context()))
+	testutil.FailErr(t, "pass 2 while damaged", poller.Outcomes.DeliverPending(t.Context()))
 	if !slices.Equal(view.told, ids[2:]) {
 		t.Fatalf("pass 2 told=%v, want unchanged %v", view.told, ids[2:])
 	}
@@ -583,7 +583,7 @@ func TestPendingOutcomesPaginatePastUnreadableFirstPage(t *testing.T) {
 			fmt.Sprintf(`{"status":"complete","summary":"repaired-%d"}`, i), id)
 		testutil.FailErr(t, "repair first page", err)
 	}
-	testutil.FailErr(t, "pass 3 after repair", poller.deliverPendingOutcomes(t.Context()))
+	testutil.FailErr(t, "pass 3 after repair", poller.Outcomes.DeliverPending(t.Context()))
 	wantAll := append(slices.Clone(ids[2:]), ids[:2]...)
 	if !slices.Equal(view.told, wantAll) {
 		t.Fatalf("pass 3 told=%v, want %v", view.told, wantAll)
@@ -881,7 +881,7 @@ func TestOnlyKnownHeldQuestionsAreDelivered(t *testing.T) {
 				t.Errorf("parent list = %+v, %v", listed, err)
 			}
 			for range 2 {
-				testutil.FailErr(t, "deliver known question", poller.deliverPendingOutcomes(ctx))
+				testutil.FailErr(t, "deliver known question", poller.Outcomes.DeliverPending(ctx))
 			}
 			if raw != "null" && entries() != 1 {
 				t.Fatalf("logged %d times for the same damage", entries())
@@ -897,7 +897,7 @@ func TestOnlyKnownHeldQuestionsAreDelivered(t *testing.T) {
 				t.Fatalf("parent after repair = %+v", listed)
 			}
 			for range 2 {
-				testutil.FailErr(t, "deliver repaired question", poller.deliverPendingOutcomes(ctx))
+				testutil.FailErr(t, "deliver repaired question", poller.Outcomes.DeliverPending(ctx))
 			}
 			if !slices.Equal(view.told, []string{healthy, id}) {
 				t.Fatalf("delivered after repair = %v", view.told)

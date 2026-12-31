@@ -23,19 +23,36 @@ func (o *ObservationBindings) RegisterCheckBinding(checkID string, binding obser
 	o.obsBindings[strings.TrimSpace(checkID)] = binding
 }
 
+// EvaluateCheckFreshness evaluates whether a bound verification check receipt is stale due to
+// observed dependency changes across directories/roots, watcher overflow, or incomplete attribution.
+func (m *Service) EvaluateCheckFreshness(
+	ctx context.Context,
+	sess *api.Session,
+	checkID string,
+) (observation.ReceiptFreshnessResult, observation.VerificationBinding, bool) {
+	if m == nil || sess == nil {
+		return observation.ReceiptFreshnessResult{}, observation.VerificationBinding{}, false
+	}
+	root, err := m.sourceEvidenceRoot(ctx, sess)
+	if err != nil {
+		return observation.ReceiptFreshnessResult{}, observation.VerificationBinding{}, false
+	}
+	return m.evaluateCheckFreshness(ctx, sess, root, checkID)
+}
+
 // evaluateCheckFreshness evaluates whether a bound verification check receipt is stale due to
 // observed dependency changes across directories/roots, watcher overflow, or incomplete attribution.
 func (o *ObservationBindings) evaluateCheckFreshness(
 	ctx context.Context,
 	sess *api.Session,
 	root, checkID string,
-) (observation.ReceiptFreshnessResult, bool) {
+) (observation.ReceiptFreshnessResult, observation.VerificationBinding, bool) {
 	if o == nil || o.workspaceTrackers == nil || sess == nil {
-		return observation.ReceiptFreshnessResult{}, false
+		return observation.ReceiptFreshnessResult{}, observation.VerificationBinding{}, false
 	}
 	tracker, checkpointID := o.workspaceTrackers.TrackerForSession(workercontext.Job(ctx), sess.ID, root, sess.WorkspacePath)
 	if tracker == nil {
-		return observation.ReceiptFreshnessResult{}, false
+		return observation.ReceiptFreshnessResult{}, observation.VerificationBinding{}, false
 	}
 	o.obsMu.RLock()
 	binding, ok := o.obsBindings[strings.TrimSpace(checkID)]
@@ -44,13 +61,13 @@ func (o *ObservationBindings) evaluateCheckFreshness(
 		binding, ok = o.workspaceTrackers.BindingForCheck(workercontext.Job(ctx), sess.ID, root, checkID)
 	}
 	if !ok {
-		return observation.ReceiptFreshnessResult{}, false
+		return observation.ReceiptFreshnessResult{}, observation.VerificationBinding{}, false
 	}
-	return tracker.EvaluateReceiptFreshness(binding, checkpointID), true
+	return tracker.EvaluateReceiptFreshness(binding, checkpointID), binding, true
 }
 
 func (o *ObservationBindings) checkStaleByObservation(ctx context.Context, sess *api.Session, root, checkID string) bool {
-	res, ok := o.evaluateCheckFreshness(ctx, sess, root, checkID)
+	res, _, ok := o.evaluateCheckFreshness(ctx, sess, root, checkID)
 	return ok && res.Stale
 }
 

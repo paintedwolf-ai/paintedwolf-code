@@ -940,7 +940,7 @@ func TestWorkerJobFileListIntegrity(t *testing.T) {
 	task.Files = []string{" good "}
 	id, err := q.Enqueue(ctx, task)
 	testutil.FailErr(t, "enqueue good files", err)
-	if row, ok, err := q.ReadTask(ctx, id); err != nil || !ok || !slices.Equal(row.Files, []string{"good"}) {
+	if row, ok, err := q.reads.ReadTask(ctx, id); err != nil || !ok || !slices.Equal(row.Files, []string{"good"}) {
 		t.Errorf("files after admission %+v %v", row, err)
 	}
 	store := func(raw any) {
@@ -950,7 +950,7 @@ func TestWorkerJobFileListIntegrity(t *testing.T) {
 	}
 	for _, raw := range []any{nil, "", "null", "[]"} {
 		store(raw)
-		if row, ok, err := q.ReadTask(ctx, id); err != nil || !ok || len(row.Files) != 0 {
+		if row, ok, err := q.reads.ReadTask(ctx, id); err != nil || !ok || len(row.Files) != 0 {
 			t.Fatalf("read absent %v: %+v %v", raw, row, err)
 		}
 	}

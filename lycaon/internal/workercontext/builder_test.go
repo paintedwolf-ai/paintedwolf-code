@@ -159,7 +159,9 @@ func TestCompositeWorkerContextWorkspaceKindMatrix(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			c := &workercontext.CompositeWorkerContext{Tasks: contextTaskLookup{task: tc.task}}
+			c := &workercontext.CompositeWorkerContext{
+				PromptJob: func(context.Context, *api.Session) (*api.WorkerTask, error) { return tc.task, nil },
+			}
 			sess := &api.Session{ID: "c1", ParentSessionID: "p1", AgentType: "explorer"}
 			got, err := c.BuildWorkerPromptContext(t.Context(), sess.ID, sess)
 			testutil.FailErr(t, "BuildWorkerPromptContext", err)
@@ -342,19 +344,20 @@ func TestCompositeWorkerContextPlanReviewPlaybooksInReviewPhase(t *testing.T) {
 			buildForPhase := func(phase string) []string {
 				t.Helper()
 				sess := &api.Session{ID: "child-" + tc.agentType + "-" + phase, ParentSessionID: "parent-1", AgentType: tc.agentType}
+				task := &api.WorkerTask{
+					ID:              "job-" + tc.agentType + "-" + phase,
+					ChildSessionID:  sess.ID,
+					ParentSessionID: sess.ParentSessionID,
+					AgentType:       tc.agentType,
+					WorkflowRunID:   "run-plan-1",
+					WorkflowPhase:   phase,
+				}
 				c := &workercontext.CompositeWorkerContext{
-					Tasks: contextTaskLookup{task: &api.WorkerTask{
-						ID:              "job-" + tc.agentType + "-" + phase,
-						ChildSessionID:  sess.ID,
-						ParentSessionID: sess.ParentSessionID,
-						AgentType:       tc.agentType,
-						WorkflowRunID:   "run-plan-1",
-						WorkflowPhase:   phase,
-					}},
-					WorkflowIDForRun: func(context.Context, string) string { return "plan" },
-					Topology:         func(string) string { return "pipeline" },
-					AgentsFor:        func(*api.Session) profiles.AgentProfileResolver { return agents },
-					MatcherFor:       func(*api.Session) workercontext.PlaybookMatcherInterface { return matcher },
+					PromptJob:  func(context.Context, *api.Session) (*api.WorkerTask, error) { return task, nil },
+					Runs:       stubWorkflowRun("plan"),
+					Topology:   func(string) string { return "pipeline" },
+					AgentsFor:  func(*api.Session) profiles.AgentProfileResolver { return agents },
+					MatcherFor: func(*api.Session) workercontext.PlaybookMatcherInterface { return matcher },
 				}
 				got, err := c.BuildWorkerPromptContext(t.Context(), sess.ID, sess)
 				testutil.FailErr(t, "build worker context", err)
@@ -372,4 +375,10 @@ func TestCompositeWorkerContextPlanReviewPlaybooksInReviewPhase(t *testing.T) {
 			}
 		})
 	}
+}
+
+type stubWorkflowRun string
+
+func (s stubWorkflowRun) Get(context.Context, string) (*api.WorkflowRun, error) {
+	return &api.WorkflowRun{WorkflowID: string(s)}, nil
 }

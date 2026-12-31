@@ -36,7 +36,8 @@ func TestJobFilesSelectPolicyAcrossRestart(t *testing.T) {
 					ctx := t.Context()
 					database := testdbfixture.OpenPath(t, path)
 					records := workerrecords.New(database)
-					q := worker.NewSQLServices(database, 1).Queue
+					svc := worker.NewSQLServices(database, 1)
+					q := svc.Queue
 					agent := "repo-researcher"
 					if phase == "initial" {
 						testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
@@ -64,7 +65,7 @@ func TestJobFilesSelectPolicyAcrossRestart(t *testing.T) {
 					}
 					workspace := workerworkspace.New(nil, nil, nil)
 					defer workspace.Close()
-					workspace.SetTasks(q)
+					workspace.SetTasks(svc.Tasks)
 					paths := []string{"not called"}
 					builder := workercontext.CompositeWorkerContext{
 						Records: records, PromptJob: workspace.PromptJob,

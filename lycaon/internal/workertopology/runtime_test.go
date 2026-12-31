@@ -212,9 +212,10 @@ func TestDamagedWorkflowUnitLeavesPeerDispatchable(t *testing.T) {
 	testdbseed.InsertSession(t, sqlDB, sessionID, testdbseed.DefaultProjectID)
 	insertWorkflowRun(t, sqlDB, runID, sessionID)
 	records := workerrecords.New(sqlDB)
-	queue := worker.NewSQLServices(sqlDB, 8).Queue
+	svc := worker.NewSQLServices(sqlDB, 8)
+	queue := svc.Queue
 	queue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: allowWorkflow{}, Tasks: allowWorkflow{}})
-	rt := workertopology.New(records, queue)
+	rt := workertopology.New(records, queue, svc.Tasks)
 	batch, units, err := rt.CreateBatch(ctx, orchestration.TopologyBatch{
 		SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: t.TempDir(),
 		WorkflowRunID: runID, Pattern: orchestration.TopologyPipeline,

@@ -645,7 +645,7 @@ func TestRosterShowsOnlyTheLiveLanePreparation(t *testing.T) {
 			q := lane.queue
 			source := func(queue *SQLQueue) workerroster.Source {
 				return workerroster.Source{
-					Reader:      workerops.NewReader(lane.records, queue.reads, nil, nil),
+					Reader:      workerops.NewReader(lane.records, queue.reads, nil, nil, nil),
 					Preparation: queue.Branches.WorkspacePreparation,
 					Shown:       workerroster.NewShownQuestions(),
 				}

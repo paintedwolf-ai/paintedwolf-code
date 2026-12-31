@@ -635,7 +635,12 @@ func TestWorkspaceRecoveryIsIndependentOfInstructions(t *testing.T) {
 				_, err = f.db.ExecContext(t.Context(), "UPDATE workers SET files_json='[null]' WHERE id=?", id)
 				testutil.FailErr(t, "damage files", err)
 			}
-			f.source.Reader.Readiness = func(context.Context, workerrecords.Actor, string) (bool, error) { return tc.recovery, nil }
+			f.source.Reader.Readiness = func(context.Context, workerrecords.Actor, string) (workerstate.RecoveryCause, error) {
+				if tc.recovery {
+					return workerstate.RecoveryWorkspace, nil
+				}
+				return workerstate.RecoveryNone, nil
+			}
 			board, err := f.source.Board(t.Context(), "coord")
 			testutil.FailErr(t, "board", err)
 			reason := api.WorkerStateReasonRecoveryRequired
@@ -649,20 +654,11 @@ func TestWorkspaceRecoveryIsIndependentOfInstructions(t *testing.T) {
 			testutil.FailErr(t, "worker", err)
 			snap, err := f.source.Reader.Read(t.Context(), f.coord, w)
 			testutil.FailErr(t, "facts", err)
-			if snap.Facts.Recovery != tc.recovery {
+			if (snap.Facts.Recovery != workerstate.RecoveryNone) != tc.recovery {
 				t.Fatalf("workspace recovery=%v", snap.Facts.Recovery)
 			}
 		})
 	}
-}
-
-type failingJobs struct {
-	err error
-}
-
-func (f failingJobs) Get(string) (*api.WorkerTask, bool) { return nil, false }
-func (f failingJobs) ReadTask(context.Context, string) (*api.WorkerTask, bool, error) {
-	return nil, false, f.err
 }
 
 func TestRosterWorkspaceStateReadFailureAndReleasedIsolatedReader(t *testing.T) {

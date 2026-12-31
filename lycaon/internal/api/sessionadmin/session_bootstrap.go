@@ -52,7 +52,7 @@ func (s *Bootstrap) HandleSessionBootstrap(w http.ResponseWriter, r *http.Reques
 		}
 	}
 	progressDigest := progress.BuildDigest(progressSnapshot)
-	rows, err := s.Sessions.Tasks.Notes.ListFindings(r.Context(), root, findings.DefaultListCap)
+	rows, err := s.Sessions.Workers.Notes.ListFindings(r.Context(), root, findings.DefaultListCap)
 	if err != nil {
 		s.responses.InternalError(w, r, err)
 		return

@@ -481,7 +481,7 @@ func TestUnreadableReportCannotExposeOlderAcceptance(t *testing.T) {
 	} {
 		_, err = q.store.db.ExecContext(ctx, `UPDATE messages SET tool_result_json=? WHERE id='later'`, raw)
 		testutil.FailErr(t, "damage report discriminator", err)
-		if _, accepted, err := q.AttemptsSpent(ctx, id); !db.IsDamaged(err) || accepted {
+		if _, accepted, err := q.reads.AttemptsSpent(ctx, id); !db.IsDamaged(err) || accepted {
 			t.Errorf("attempts after %s: accepted=%v err=%v", raw, accepted, err)
 		}
 	}
