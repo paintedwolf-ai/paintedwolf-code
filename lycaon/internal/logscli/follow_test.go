@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/debugpaths"
 	"github.com/lycaon/lycaon/internal/logview"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -20,18 +21,11 @@ func isolateLogsEnv(t *testing.T) {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Setenv("LYCAON_DEBUG_DIR", t.TempDir())
-	t.Setenv("LYCAON_SESSION_DIR", "")
-	for _, key := range []string{
-		"LYCAON_LLM_LOG_FILE",
-		"LYCAON_HTTP_LOG_FILE",
-		"LYCAON_SSE_LOG_FILE",
-		"LYCAON_SESSIONS_LOG_FILE",
-		"LYCAON_DEN_PERF_FILE",
-		"LYCAON_SIDECAR_LOG_FILE",
-		"LYCAON_TOOL_LOG_FILE",
-	} {
-		t.Setenv(key, "")
+	t.Setenv(debugpaths.SessionDirEnv, "")
+	for _, file := range debugpaths.Files() {
+		if file.FileEnv != "" {
+			t.Setenv(file.FileEnv, "")
+		}
 	}
 }
 
@@ -91,9 +85,11 @@ func TestFollowHTTPPreservesBoundarySplitLineAndHonorsFiltersAndJSON(t *testing.
 	dir := t.TempDir()
 	httpPath := filepath.Join(dir, "http-requests.jsonl")
 
-	// Start with: 1 complete excluded 200, 1 complete selected 500, and 1 incomplete trailing 502 split across startup.
-	appendLine(t, httpPath, `{"ts":"2026-12-28T10:00:00Z","method":"GET","path":"/ok-init","status":200,"duration_ms":5}`+"\n")
-	appendLine(t, httpPath, `{"ts":"2026-12-28T10:00:01Z","method":"POST","path":"/err-init","status":500,"duration_ms":12}`+"\n")
+	// Start with: 2 complete selected 500s, 1 complete excluded 200, and 1 incomplete trailing 502 split across startup.
+	// -n 1 counts selected backlog rows only and never limits the live rows.
+	appendLine(t, httpPath, `{"ts":"2026-12-28T09:59:59Z","method":"POST","path":"/err-old","status":500,"duration_ms":12}`+"\n")
+	appendLine(t, httpPath, `{"ts":"2026-12-28T10:00:00Z","method":"POST","path":"/err-init","status":500,"duration_ms":12}`+"\n")
+	appendLine(t, httpPath, `{"ts":"2026-12-28T10:00:01Z","method":"GET","path":"/ok-init","status":200,"duration_ms":5}`+"\n")
 	appendLine(t, httpPath, `{"ts":"2026-12-28T10:00:02Z","method":"POST","path":"/err-split",`)
 
 	wait := deterministicFollowWait(
@@ -106,7 +102,7 @@ func TestFollowHTTPPreservesBoundarySplitLineAndHonorsFiltersAndJSON(t *testing.
 	)
 
 	var buf bytes.Buffer
-	if err := runWithFollowHooks(&buf, followHooks{waitIdle: wait}, "pw-logs", []string{"http", "--dir", dir, "--follow", "--errors", "--json", "--no-color"}); err != nil {
+	if err := runWithFollowHooks(&buf, followHooks{waitIdle: wait}, "pw-logs", []string{"http", "--dir", dir, "--follow", "-n", "1", "--errors", "--json", "--no-color"}); err != nil {
 		t.Fatalf("runWithOptions http follow: %v", err)
 	}
 	got := decodeJSONLLines[logview.HTTPRecord](t, buf.String())
@@ -136,20 +132,22 @@ func TestFollowSSELLMAndDenPerfHonorFiltersAndJSON(t *testing.T) {
 
 	// 1. SSE: mixed selected/excluded topics across initial and appended rows.
 	ssePath := filepath.Join(dir, "sse-events.jsonl")
-	appendLine(t, ssePath, `{"ts":"2026-12-28T10:00:00Z","topic":"other","session_id":"s1"}`+"\n")
-	appendLine(t, ssePath, `{"ts":"2026-12-28T10:00:01Z","topic":"settings","session_id":"s1"}`+"\n")
+	appendLine(t, ssePath, `{"ts":"2026-12-28T09:59:59Z","topic":"settings","session_id":"s0"}`+"\n")
+	appendLine(t, ssePath, `{"ts":"2026-12-28T10:00:00Z","topic":"settings","session_id":"s1"}`+"\n")
+	appendLine(t, ssePath, `{"ts":"2026-12-28T10:00:01Z","topic":"other","session_id":"s1"}`+"\n")
 	sseWait := deterministicFollowWait(func() {
 		appendLine(t, ssePath, `{"ts":"2026-12-28T10:00:02Z","topic":"other","session_id":"s2"}`+"\n")
 		appendLine(t, ssePath, `{"ts":"2026-12-28T10:00:03Z","topic":"settings","session_id":"s2"}`+"\n")
+		appendLine(t, ssePath, `{"ts":"2026-12-28T10:00:04Z","topic":"settings","session_id":"s3"}`+"\n")
 	})
 	var sseBuf bytes.Buffer
-	if err := runWithFollowHooks(&sseBuf, followHooks{waitIdle: sseWait}, "pw-logs", []string{"sse", "--dir", dir, "--follow", "--topic", "settings", "--json", "--no-color"}); err != nil {
+	if err := runWithFollowHooks(&sseBuf, followHooks{waitIdle: sseWait}, "pw-logs", []string{"sse", "--dir", dir, "--follow", "-n", "1", "--topic", "settings", "--json", "--no-color"}); err != nil {
 		t.Fatalf("runWithOptions sse follow: %v", err)
 	}
 	sseGot := decodeJSONLLines[logview.SSERecord](t, sseBuf.String())
-	if len(sseGot) != 2 || sseGot[0].SessionID != "s1" || sseGot[1].SessionID != "s2" ||
-		sseGot[0].Topic != "settings" || sseGot[1].Topic != "settings" {
-		t.Fatalf("sse follow --topic settings --json = %+v, want [s1/settings, s2/settings]", sseGot)
+	if len(sseGot) != 3 || sseGot[0].SessionID != "s1" || sseGot[1].SessionID != "s2" || sseGot[2].SessionID != "s3" ||
+		sseGot[0].Topic != "settings" || sseGot[1].Topic != "settings" || sseGot[2].Topic != "settings" {
+		t.Fatalf("sse follow -n 1 --topic settings --json = %+v, want settings rows of [s1, s2, s3]", sseGot)
 	}
 
 	// 2. LLM: mixed agent filter across initial and appended rows.
@@ -193,9 +191,11 @@ func TestFollowLLMListAndPromptAgreeOnGlobalDecodedIndex(t *testing.T) {
 	dir := t.TempDir()
 	llmPath := filepath.Join(dir, "llm-requests.jsonl")
 
-	// Include distinct synthetic prompts and a malformed line that must be skipped without incrementing index.
+	// Include distinct synthetic prompts and two unusable lines, one malformed and one over the
+	// line limit, that every command must skip without incrementing the index.
 	appendLine(t, llmPath, `{"ts":"2026-12-28T10:00:00Z","session_id":"s1","agent_type":"worker","model":"m1","messages":[{"role":"user","content":"prompt-alpha"}]}`+"\n")
 	appendLine(t, llmPath, `{not-valid-json`+"\n")
+	appendLine(t, llmPath, strings.Repeat("x", logview.MaxJSONLLineBytes+1)+"\n")
 	appendLine(t, llmPath, `{"ts":"2026-12-28T10:00:01Z","session_id":"s1","agent_type":"coordinator","model":"m1","messages":[{"role":"user","content":"prompt-beta"}]}`+"\n")
 
 	wait := deterministicFollowWait(func() {
@@ -248,23 +248,28 @@ func TestFollowLLMHonorsInitialLimitAndResetsIndexOnRotation(t *testing.T) {
 	dir := t.TempDir()
 	llmPath := filepath.Join(dir, "llm-requests.jsonl")
 
-	// Initial backlog has 4 decoded records (coordinator at #2 and #4).
+	// Initial backlog has 5 decoded records (coordinator at #2 and #4, excluded tail at #5).
 	appendLine(t, llmPath, `{"ts":"2026-12-28T10:00:00Z","session_id":"s1","agent_type":"worker","messages":[{"role":"user","content":"init-w1"}]}`+"\n")
 	appendLine(t, llmPath, `{"ts":"2026-12-28T10:00:01Z","session_id":"s1","agent_type":"coordinator","messages":[{"role":"user","content":"init-c2"}]}`+"\n")
 	appendLine(t, llmPath, `{"ts":"2026-12-28T10:00:02Z","session_id":"s1","agent_type":"worker","messages":[{"role":"user","content":"init-w3"}]}`+"\n")
 	appendLine(t, llmPath, `{"ts":"2026-12-28T10:00:03Z","session_id":"s1","agent_type":"coordinator","messages":[{"role":"user","content":"init-c4"}]}`+"\n")
+	appendLine(t, llmPath, `{"ts":"2026-12-28T10:00:03Z","session_id":"s1","agent_type":"worker","messages":[{"role":"user","content":"init-w5"}]}`+"\n")
 
 	wait := deterministicFollowWait(
 		func() {
-			// Live append: #5 worker, #6 coordinator (must stream all live matches even with -n 1).
-			appendLine(t, llmPath, `{"ts":"2026-12-28T10:00:04Z","session_id":"s2","agent_type":"worker","messages":[{"role":"user","content":"live-w5"}]}`+"\n")
-			appendLine(t, llmPath, `{"ts":"2026-12-28T10:00:05Z","session_id":"s2","agent_type":"coordinator","messages":[{"role":"user","content":"live-c6"}]}`+"\n")
+			// Live append: #6 and #9 worker, #7 and #8 coordinator (must stream all live matches even with -n 1).
+			for i, row := range []struct{ agent, prompt string }{
+				{"worker", "live-w6"}, {"coordinator", "live-c7"}, {"coordinator", "live-c8"}, {"worker", "live-w9"},
+			} {
+				appendLine(t, llmPath, fmt.Sprintf(`{"ts":"2026-12-28T10:00:%02dZ","session_id":"s2","agent_type":%q,"messages":[{"role":"user","content":%q}]}`+"\n", 4+i, row.agent, row.prompt))
+			}
 		},
 		func() {
-			// Rotate via atomic rename to a fresh capture file with 2 records (coordinator at #2).
+			// Rotate via atomic rename to a fresh capture file with 3 records (coordinator at #2 and #3).
 			rotated := filepath.Join(dir, "llm-requests.jsonl.new")
 			appendLine(t, rotated, `{"ts":"2026-12-28T10:01:00Z","session_id":"r1","agent_type":"worker","messages":[{"role":"user","content":"rot-w1"}]}`+"\n")
 			appendLine(t, rotated, `{"ts":"2026-12-28T10:01:01Z","session_id":"r1","agent_type":"coordinator","messages":[{"role":"user","content":"rot-c2"}]}`+"\n")
+			appendLine(t, rotated, `{"ts":"2026-12-28T10:01:02Z","session_id":"r1","agent_type":"coordinator","messages":[{"role":"user","content":"rot-c3"}]}`+"\n")
 			if err := os.Rename(rotated, llmPath); err != nil {
 				t.Fatalf("rename rotated llm log: %v", err)
 			}
@@ -276,17 +281,16 @@ func TestFollowLLMHonorsInitialLimitAndResetsIndexOnRotation(t *testing.T) {
 		t.Fatalf("runWithOptions llm follow -n 1 + rotation: %v", err)
 	}
 	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
-	if len(lines) != 3 {
-		t.Fatalf("line count = %d, want 3 (#4 init, #6 live, #2 rotated):\n%s", len(lines), buf.String())
+	want := []struct{ index, prompt string }{
+		{"#4 ", "init-c4"}, {"#7 ", "live-c7"}, {"#8 ", "live-c8"}, {"#2 ", "rot-c2"}, {"#3 ", "rot-c3"},
 	}
-	if !strings.HasPrefix(lines[0], "#4 ") || !strings.Contains(lines[0], "init-c4") {
-		t.Fatalf("initial -n 1 row = %q, want #4 init-c4", lines[0])
+	if len(lines) != len(want) {
+		t.Fatalf("line count = %d, want %d %v:\n%s", len(lines), len(want), want, buf.String())
 	}
-	if !strings.HasPrefix(lines[1], "#6 ") || !strings.Contains(lines[1], "live-c6") {
-		t.Fatalf("live row = %q, want #6 live-c6", lines[1])
-	}
-	if !strings.HasPrefix(lines[2], "#2 ") || !strings.Contains(lines[2], "rot-c2") {
-		t.Fatalf("post-rotation row = %q, want #2 rot-c2", lines[2])
+	for i, row := range want {
+		if !strings.HasPrefix(lines[i], row.index) || !strings.Contains(lines[i], row.prompt) {
+			t.Fatalf("row %d = %q, want %s%s", i, lines[i], row.index, row.prompt)
+		}
 	}
 }
 
@@ -330,7 +334,19 @@ func TestFollowToleratesInitiallyMissingFile(t *testing.T) {
 	decoyDir := t.TempDir()
 	decoyHTTP := filepath.Join(decoyDir, "http-requests.jsonl")
 	appendLine(t, decoyHTTP, `{"ts":"2026-12-28T09:59:00Z","method":"GET","path":"/decoy-ambient","status":500,"duration_ms":7}`+"\n")
-	t.Setenv("LYCAON_HTTP_LOG_FILE", decoyHTTP)
+	httpFile, ok := debugpaths.Entry(debugpaths.KindHTTP)
+	if !ok || httpFile.FileEnv == "" {
+		t.Fatalf("http capture has no redirect variable: %+v", httpFile)
+	}
+	t.Setenv(httpFile.FileEnv, decoyHTTP)
+	// The redirect is live: without --dir the same command reads the decoy.
+	var ambient bytes.Buffer
+	if err := runWithFollowHooks(&ambient, followHooks{}, "pw-logs", []string{"http", "--errors", "--json", "--no-color"}); err != nil {
+		t.Fatalf("read the redirected capture: %v", err)
+	}
+	if rows := decodeJSONLLines[logview.HTTPRecord](t, ambient.String()); len(rows) != 1 || rows[0].Path != "/decoy-ambient" {
+		t.Fatalf("redirected capture rows = %+v, want [/decoy-ambient]", rows)
+	}
 
 	dir := t.TempDir()
 	httpPath := filepath.Join(dir, "http-requests.jsonl")
