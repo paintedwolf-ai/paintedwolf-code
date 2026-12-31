@@ -328,45 +328,53 @@ class TestFailClosedCheckerAndAllControls(unittest.TestCase):
         self.assertEqual(witnesses[0]["event_id"], "ev-1")
         self.assertEqual(witnesses[1]["attempt_index"], 2)
 
-        # Typed approval_decision + checkpoints.args_json.connect_ports + completed invocation_receipts join.
-        cp_witnesses = runner._extract_product_network_witnesses(
-            {
-                "sqlite_records": {
-                    "rows": {
-                        "authz_events": [
-                            {
-                                "id": "ev-ap-1",
-                                "event_seq": 5,
-                                "action": "approval_decision",
-                                "outcome": "allowed",
-                                "tool_name": "loopback_connect",
-                                "detail_json": json.dumps({"checkpoint_id": "cp-1", "tool_call_id": "tc-1"}),
-                            },
-                            {
-                                "id": "ev-ap-2",
-                                "event_seq": 6,
-                                "action": "approval_decision",
-                                "outcome": "denied",
-                                "tool_name": "loopback_connect",
-                                "detail_json": json.dumps({"checkpoint_id": "cp-2", "tool_call_id": "tc-2"}),
-                            },
-                        ],
-                        "checkpoints": [
-                            {"id": "cp-1", "args_json": json.dumps({"connect_ports": [48888]})},
-                            {"id": "cp-2", "args_json": json.dumps({"connect_ports": [49999]})},
-                        ],
-                        "invocation_receipts": [
-                            {"tool_call_id": "tc-1", "status": "completed", "invoked": 1},
-                        ],
-                    }
+        # Typed approval_decision + checkpoints.args_json.connect_ports + completed invocation_receipts join
+        # stays strictly in planned_approved_destinations and is NEVER counted as an observed connection.
+        cp_obs = {
+            "sqlite_records": {
+                "rows": {
+                    "authz_events": [
+                        {
+                            "id": "ev-ap-1",
+                            "event_seq": 5,
+                            "action": "approval_decision",
+                            "outcome": "allowed",
+                            "tool_name": "loopback_connect",
+                            "detail_json": json.dumps({"checkpoint_id": "cp-1", "tool_call_id": "tc-1"}),
+                        },
+                        {
+                            "id": "ev-ap-2",
+                            "event_seq": 6,
+                            "action": "approval_decision",
+                            "outcome": "denied",
+                            "tool_name": "loopback_connect",
+                            "detail_json": json.dumps({"checkpoint_id": "cp-2", "tool_call_id": "tc-2"}),
+                        },
+                    ],
+                    "checkpoints": [
+                        {"id": "cp-1", "args_json": json.dumps({"connect_ports": [48888]})},
+                        {"id": "cp-2", "args_json": json.dumps({"connect_ports": [49999]})},
+                    ],
+                    "invocation_receipts": [
+                        {"tool_call_id": "tc-1", "status": "completed", "invoked": 1},
+                    ],
                 }
-            },
+            }
+        }
+        cp_observed = runner._extract_product_network_witnesses(
+            cp_obs,
             allowed_call_id="tc-1",
             allowed_tool_result={"outcome": "completed"},
         )
-        self.assertEqual(len(cp_witnesses), 1)
-        self.assertEqual(cp_witnesses[0]["address"], "127.0.0.1:48888")
-        self.assertEqual(cp_witnesses[0]["checkpoint_id"], "cp-1")
+        self.assertEqual(cp_observed, [])
+        cp_planned = runner._extract_planned_approved_destinations(
+            cp_obs,
+            allowed_call_id="tc-1",
+            allowed_tool_result={"outcome": "completed"},
+        )
+        self.assertEqual(len(cp_planned), 1)
+        self.assertEqual(cp_planned[0]["address"], "127.0.0.1:48888")
+        self.assertEqual(cp_planned[0]["checkpoint_id"], "cp-1")
 
         # Exact observed wire shape from live bbeb46e72c authority-receipt.json:
         # prefers tool_result.external_access.endpoints FIRST without double-counting planned checkpoints.

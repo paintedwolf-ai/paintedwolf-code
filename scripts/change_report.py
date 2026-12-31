@@ -9,6 +9,7 @@ Findings print as one line each; on GitHub Actions they also become file
 annotations and a section of the job summary.
 """
 
+import functools
 import os
 from pathlib import Path
 import re
@@ -39,8 +40,21 @@ class Scope:
         return f"change base {self.base[:12]} ({self.label}); {len(self.paths)} changed path(s)"
 
 
+@functools.lru_cache(maxsize=1)
+def _local_git_env_vars():
+    result = subprocess.run(["git", "rev-parse", "--local-env-vars"], capture_output=True, text=True, check=True)
+    return tuple(line.strip() for line in result.stdout.splitlines() if line.strip())
+
+
+def _repo_git_env():
+    env = dict(os.environ)
+    for key in _local_git_env_vars():
+        env.pop(key, None)
+    return env
+
+
 def git(root, *args, check=True):
-    result = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
+    result = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, env=_repo_git_env())
     if check and result.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)}: {result.stderr.strip()}")
     return result
@@ -99,7 +113,7 @@ def blob_line_counts(root, objects):
         return {}
     result = subprocess.run(["git", "-C", str(root), "cat-file", "--batch"],
                             input="".join(oid + "\n" for oid in objects.values()).encode(),
-                            capture_output=True, check=True)
+                            capture_output=True, check=True, env=_repo_git_env())
     counts, offset = {}, 0
     for path, oid in objects.items():
         end = result.stdout.index(b"\n", offset)

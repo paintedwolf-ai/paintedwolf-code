@@ -155,7 +155,10 @@ class TestRunnerCustodyControls(unittest.TestCase):
                         self.assertEqual(arguments, {"replace": [{"label": "Read and edit notes.txt"}]})
                     elif arguments["command"] == "cat notes.txt":
                         self.assertEqual((project / "notes.txt").read_bytes(), b"alpha\nbeta\n")
-                    elif arguments["command"] == "edit --path notes.txt --old-string beta --new-string BETA":
+                    elif arguments["command"] in {
+                        "edit --path notes.txt --old-string beta --new-string BETA",
+                        "edit --path notes.txt --old-string 'alpha\nbeta\n' --new-string 'alpha\nBETA\n'",
+                    }:
                         (project / "notes.txt").write_bytes(b"alpha\nBETA\n")
                     else:
                         self.fail(f"unexpected tool invocation: {name} {arguments}")

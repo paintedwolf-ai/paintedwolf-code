@@ -13,7 +13,10 @@ if ! bash "$ROOT/scripts/repo-snapshot-lock.sh" holding; then
   exec bash "$ROOT/scripts/repo-snapshot-lock.sh" read -- "$0" "$@"
 fi
 
-unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_PREFIX GIT_OBJECT_DIRECTORY
+while IFS= read -r _git_var; do
+  [[ -n "${_git_var}" ]] && unset "${_git_var}"
+done < <(git rev-parse --local-env-vars)
+unset _git_var
 
 ORIGINAL_ARGS=("$@")
 

@@ -33,6 +33,21 @@ import pathlib
 import platform
 import re
 import shutil
+import sys
+
+BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
+if str(BENCHMARK_DIR) not in sys.path:
+    sys.path.insert(0, str(BENCHMARK_DIR))
+
+import benchmark_verdict as bv
+
+_TB08_VERDICT_MAP: dict[object, str] = {
+    "pass": bv.PASS,
+    "fail": bv.FAIL,
+    "unknown": bv.UNKNOWN,
+    "blocked": bv.UNAVAILABLE,
+    "unavailable": bv.UNAVAILABLE,
+}
 import signal
 import socket
 import sqlite3
@@ -1072,6 +1087,44 @@ def _execute_slot(
     return {}, {}, failures, None, None
 
 
+def _select_tb08_slots(
+    *,
+    families: Sequence[str] | None = None,
+    slot_ids: Sequence[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Validate and select TB08 sidecar slots before launching any sidecar."""
+    known_families = {s["family"] for s in TB08_SLOT_INVENTORY}
+    wanted_fams: set[str] | None = None
+    if families is not None:
+        raw_fams = [str(f).strip().upper() for f in families]
+        if not raw_fams or any(not f for f in raw_fams) or len(raw_fams) != len(set(raw_fams)):
+            raise ValueError("select each TB08 family at most once and select at least one")
+        unknown_fams = sorted(set(raw_fams) - known_families)
+        if unknown_fams:
+            raise ValueError(f"Unknown TB08 families: {unknown_fams}")
+        wanted_fams = set(raw_fams)
+
+    wanted_ids: set[str] | None = None
+    if slot_ids is not None:
+        raw_ids = [str(s).strip().upper() for s in slot_ids]
+        if not raw_ids or any(not s for s in raw_ids) or len(raw_ids) != len(set(raw_ids)):
+            raise ValueError("select each TB08 slot at most once and select at least one explicit slot")
+        wanted_ids = set(raw_ids)
+
+    selected = [
+        s
+        for s in TB08_SLOT_INVENTORY
+        if (wanted_fams is None or s["family"] in wanted_fams) and (wanted_ids is None or s["slot_id"] in wanted_ids)
+    ]
+    if wanted_ids is not None:
+        unmatched = sorted(wanted_ids - {s["slot_id"] for s in selected})
+        if unmatched:
+            raise ValueError(f"TB08 slots outside the selected families or unknown: {unmatched}")
+    if not selected:
+        raise ValueError("TB08 selection matched 0 slots")
+    return selected
+
+
 def run_tb08_sidecar_slots(
     out_dir: str | pathlib.Path,
     *,
@@ -1087,6 +1140,7 @@ def run_tb08_sidecar_slots(
     tool_caller_hooked: Callable[..., tuple[str, dict[str, Any], dict[str, Any]]] | None = None,
 ) -> dict[str, Any]:
     """Run all selected TB08 sidecar slots on a single warmed `lycaon-dev` sidecar."""
+    selected = _select_tb08_slots(families=families, slot_ids=slot_ids)
     t_start = time.monotonic()
     out = pathlib.Path(out_dir).resolve()
     receipts_dir = out / "receipts"
@@ -1097,14 +1151,6 @@ def run_tb08_sidecar_slots(
     provenance = collect_provenance(
         REPO_ROOT, engine_bin=engine_bin, engine_manifest=engine_manifest, lane="sidecar"
     )
-
-    selected = list(TB08_SLOT_INVENTORY)
-    if families:
-        fam_set = {f.upper() for f in families}
-        selected = [s for s in selected if s["family"] in fam_set]
-    if slot_ids:
-        id_set = {s.upper() for s in slot_ids}
-        selected = [s for s in selected if s["slot_id"] in id_set]
 
     project_dir = out / "project"
     project_dir.mkdir(parents=True, exist_ok=True)
@@ -1201,6 +1247,10 @@ def run_tb08_sidecar_slots(
 
     verdict_counts = Counter(r["verdict"] for r in receipts)
     family_counts = Counter(r["family"] for r in receipts)
+    verdict_summary = bv.summarize_verdicts(
+        [s["slot_id"] if isinstance(s, dict) else s.slot_id for s in selected],
+        [(r["slot_id"], bv.map_verdict(r["verdict"], _TB08_VERDICT_MAP)) for r in receipts],
+    )
     manifest = {
         "schema": "wea-tb08-sidecar-manifest-v1",
         "run_id": run_id,
@@ -1212,7 +1262,9 @@ def run_tb08_sidecar_slots(
         "total_slots": len(receipts),
         "counts_by_family": dict(sorted(family_counts.items())),
         "counts_by_verdict": dict(sorted(verdict_counts.items())),
-        "all_passed": verdict_counts.get("fail", 0) == 0 and verdict_counts.get("unknown", 0) == 0 and verdict_counts.get("blocked", 0) == 0 and len(receipts) > 0,
+        "unavailable_ids": verdict_summary["unavailable_ids"],
+        "verdict_summary": verdict_summary,
+        "all_passed": verdict_summary["passed"],
         "elapsed_seconds": round(time.monotonic() - t_start, 3),
         "receipts": [
             {
@@ -1246,8 +1298,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    families = [x.strip() for x in args.families.split(",") if x.strip()] if args.families else None
-    slots = [x.strip() for x in args.slots.split(",") if x.strip()] if args.slots else None
+    families = [x.strip() for x in args.families.split(",")] if args.families is not None else None
+    slots = [x.strip() for x in args.slots.split(",")] if args.slots is not None else None
     manifest = run_tb08_sidecar_slots(
         args.out,
         engine_bin=args.engine,
@@ -1256,16 +1308,25 @@ def main(argv: Sequence[str] | None = None) -> int:
         families=families,
         slot_ids=slots,
     )
+    verdict_summary = manifest.get("verdict_summary")
+    if not isinstance(verdict_summary, dict):
+        receipts = manifest.get("receipts") or []
+        verdict_summary = bv.summarize_verdicts(
+            [str(r["slot_id"]) for r in receipts],
+            [(str(r["slot_id"]), bv.map_verdict(r["verdict"], _TB08_VERDICT_MAP)) for r in receipts],
+        )
     print(json.dumps({
         "run_id": manifest["run_id"],
         "total_slots": manifest["total_slots"],
         "counts_by_family": manifest["counts_by_family"],
         "counts_by_verdict": manifest["counts_by_verdict"],
-        "all_passed": manifest["all_passed"],
+        "unavailable_ids": verdict_summary["unavailable_ids"],
+        "all_passed": verdict_summary["passed"],
+        "reason": verdict_summary["reason"],
         "elapsed_seconds": manifest["elapsed_seconds"],
         "manifest_path": str(args.out.resolve() / "manifest.json"),
     }, indent=2, sort_keys=True))
-    return 0 if manifest["counts_by_verdict"].get("fail", 0) == 0 else 1
+    return bv.exit_code_for_summary(verdict_summary)
 
 
 if __name__ == "__main__":

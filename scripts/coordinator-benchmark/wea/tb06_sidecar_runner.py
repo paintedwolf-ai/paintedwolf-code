@@ -29,11 +29,13 @@ import urllib.error
 import urllib.parse
 import uuid
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 
 BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
+
+import benchmark_verdict as bv
 
 from capture_storage import config_directory, ledger_path
 from vocab_catalog import worker_unsuccessful
@@ -194,7 +196,15 @@ def _http_call(app: Any, path: str, body: dict[str, Any] | None = None, *, metho
 
 
 def _git(cwd: pathlib.Path, *args: str) -> str:
-    proc = subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True, check=True)
+    from git_fixture import fixture_git_env
+    env = {
+        **fixture_git_env(),
+        "GIT_AUTHOR_NAME": "TB06 Fixture",
+        "GIT_AUTHOR_EMAIL": "tb06@example.invalid",
+        "GIT_COMMITTER_NAME": "TB06 Fixture",
+        "GIT_COMMITTER_EMAIL": "tb06@example.invalid",
+    }
+    proc = subprocess.run(["git", *args], cwd=str(cwd), env=env, capture_output=True, text=True, check=True)
     return proc.stdout.strip()
 
 
@@ -1868,27 +1878,61 @@ def _drive_e09_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
     return typed_result, {"before": before_ver, "after": after_ver}, failures
 
 
+def _select_tb06_slots(
+    *,
+    families: Sequence[str] | set[str] | None = None,
+    slot_ids: Sequence[str] | set[str] | None = None,
+) -> list[TB06SlotSpec]:
+    """Validate and select TB06 sidecar slots before launching any sidecar."""
+    known_families = {s.family for s in TB06_SIDECAR_SLOTS}
+    wanted_fams: set[str] | None = None
+    if families is not None:
+        raw_fams = [str(f).strip().upper() for f in families]
+        if not raw_fams or any(not f for f in raw_fams) or len(raw_fams) != len(set(raw_fams)):
+            raise ValueError("select each TB06 family at most once and select at least one")
+        unknown_fams = sorted(set(raw_fams) - known_families)
+        if unknown_fams:
+            raise ValueError(f"Unknown TB06 families: {unknown_fams}")
+        wanted_fams = set(raw_fams)
+
+    wanted_ids: set[str] | None = None
+    if slot_ids is not None:
+        raw_ids = [str(s).strip() for s in slot_ids]
+        if not raw_ids or any(not s for s in raw_ids) or len(raw_ids) != len(set(raw_ids)):
+            raise ValueError("select each TB06 slot at most once and select at least one explicit slot")
+        wanted_ids = set(raw_ids)
+
+    selected = [
+        s
+        for s in TB06_SIDECAR_SLOTS
+        if (wanted_fams is None or s.family in wanted_fams) and (wanted_ids is None or s.slot_id in wanted_ids)
+    ]
+    if wanted_ids is not None:
+        unmatched = sorted(wanted_ids - {s.slot_id for s in selected})
+        if unmatched:
+            raise ValueError(f"TB06 slots outside the selected families or unknown: {unmatched}")
+    if not selected:
+        raise ValueError("TB06 selection matched 0 slots")
+    return selected
+
+
 def run_tb06_sidecar_batch(
     out_dir: str | pathlib.Path,
     *,
     engine_bin: str | pathlib.Path | None = None,
     engine_manifest: str | pathlib.Path | None = None,
     engine_root: str | pathlib.Path | None = None,
-    families: set[str] | None = None,
-    slot_ids: set[str] | None = None,
+    families: Sequence[str] | set[str] | None = None,
+    slot_ids: Sequence[str] | set[str] | None = None,
 ) -> dict[str, Any]:
     """Execute scheduled TB06 sidecar slots against the real `lycaon-dev` binary and emit 1 receipt per slot."""
+    selected = _select_tb06_slots(families=families, slot_ids=slot_ids)
     out_path = pathlib.Path(out_dir).resolve()
     slots_dir = out_path / "slots"
     work_dir = out_path / "work"
     slots_dir.mkdir(parents=True, exist_ok=True)
     work_dir.mkdir(parents=True, exist_ok=True)
 
-    selected = [
-        s
-        for s in TB06_SIDECAR_SLOTS
-        if (not families or s.family in families) and (not slot_ids or s.slot_id in slot_ids)
-    ]
     prov = collect_provenance(REPO_ROOT, engine_bin=engine_bin, engine_manifest=engine_manifest, lane="sidecar")
 
     warmed_app = None
@@ -1964,14 +2008,22 @@ def run_tb06_sidecar_batch(
     for r in receipts:
         record_family_verdict(by_family, r["family"], r["verdict"])
 
+    verdict_summary = bv.summarize_verdicts(
+        [s.slot_id for s in selected],
+        [(r["slot_id"], bv.map_verdict(r["verdict"], bv.CANONICAL_VERDICT_MAP)) for r in receipts],
+    )
     summary = {
         "schema": "wea-tb06-sidecar-summary-v1",
         "card": "TB06",
         "lane": "sidecar",
         "total_slots": len(receipts),
-        "passed": sum(1 for r in receipts if r["verdict"] == "pass"),
-        "failed": sum(1 for r in receipts if r["verdict"] == "fail"),
-        "unknown": sum(1 for r in receipts if r["verdict"] == "unknown"),
+        "passed": verdict_summary["pass"],
+        "failed": verdict_summary["fail"],
+        "unknown": verdict_summary["unknown"],
+        "unavailable": verdict_summary["unavailable"],
+        "unavailable_ids": verdict_summary["unavailable_ids"],
+        "all_passed": verdict_summary["passed"],
+        "verdict_summary": verdict_summary,
         "by_family": by_family,
         "product_source": prov["product_source"],
         "harness_source": prov["harness_source"],
@@ -2012,8 +2064,8 @@ def main(argv: list[str] | None = None) -> int:
     if not args.out_dir:
         parser.error("--out-dir is required unless --list-slots is set")
 
-    fams = {f.strip().upper() for f in args.family.split(",") if f.strip()} or None
-    sids = {s.strip() for s in args.slot.split(",") if s.strip()} or None
+    fams = [f.strip().upper() for f in args.family.split(",")] if args.family else None
+    sids = [s.strip() for s in args.slot.split(",")] if args.slot else None
     summary = run_tb06_sidecar_batch(
         args.out_dir,
         engine_bin=args.engine,
@@ -2022,8 +2074,23 @@ def main(argv: list[str] | None = None) -> int:
         families=fams,
         slot_ids=sids,
     )
+    verdict_summary = summary.get("verdict_summary")
+    if not isinstance(verdict_summary, dict):
+        passed_n = int(summary.get("passed", 0))
+        failed_n = int(summary.get("failed", 0))
+        unknown_n = int(summary.get("unknown", 0))
+        unavail_n = int(summary.get("unavailable", 0))
+        total_n = max(int(summary.get("total_slots", 0)), passed_n + failed_n + unknown_n + unavail_n)
+        planned = [f"slot-{i}" for i in range(total_n)]
+        results = (
+            [(f"slot-{i}", bv.PASS) for i in range(passed_n)]
+            + [(f"slot-{passed_n + i}", bv.FAIL) for i in range(failed_n)]
+            + [(f"slot-{passed_n + failed_n + i}", bv.UNKNOWN) for i in range(unknown_n)]
+            + [(f"slot-{passed_n + failed_n + unknown_n + i}", bv.UNAVAILABLE) for i in range(unavail_n)]
+        )
+        verdict_summary = bv.summarize_verdicts(planned, results)
     print(json.dumps(summary, indent=2, sort_keys=True))
-    return 0 if summary["failed"] == 0 and summary["unknown"] == 0 else 1
+    return bv.exit_code_for_summary(verdict_summary)
 
 
 if __name__ == "__main__":

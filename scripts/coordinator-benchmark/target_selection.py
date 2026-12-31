@@ -9,6 +9,7 @@ import tempfile
 import uuid
 from snapshot import ROOT, file_hash, identity
 from built_runtime import verify_application
+from git_fixture import repo_git_env
 from release_policy import decision
 
 CONTRACT = 'lycaon/internal/harnessfixture/contract.json'
@@ -30,14 +31,14 @@ def selected_operations(manifest, mode='exploration', tier='all', cases=None):
 
 
 def git(root, *args):
-    return subprocess.check_output(['git', *args], cwd=root)
+    return subprocess.check_output(['git', *args], cwd=root, env=repo_git_env())
 
 
 def resolve(root, ref):
     if not ref or ref.startswith('-'):
         raise ValueError('select an application tag or full commit identity')
     tag = 'refs/tags/' + ref.removeprefix('refs/tags/')
-    tagged = subprocess.run(['git', 'show-ref', '--verify', '--quiet', tag], cwd=root).returncode
+    tagged = subprocess.run(['git', 'show-ref', '--verify', '--quiet', tag], cwd=root, env=repo_git_env()).returncode
     if tagged not in (0, 1):
         raise ValueError('could not inspect the selected tag')
     if tagged and not re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', ref):
@@ -83,7 +84,7 @@ def export(root, revision, destination):
     names = git(root, 'ls-tree', '-r', '--name-only', '-z', revision['tree'])
     destination.mkdir(parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory() as temporary:
-        environment = {**os.environ, 'GIT_INDEX_FILE': str(pathlib.Path(temporary) / 'index')}
+        environment = {**repo_git_env(), 'GIT_INDEX_FILE': str(pathlib.Path(temporary) / 'index')}
         subprocess.run(['git', 'read-tree', revision['tree']], cwd=root, env=environment, check=True)
         subprocess.run(['git', 'checkout-index', '--stdin', '-z', '--prefix=' + str(destination) + '/'],
                        cwd=root, env=environment, input=names, check=True)
