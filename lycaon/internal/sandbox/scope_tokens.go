@@ -76,9 +76,13 @@ type resolvedScope struct {
 	patterns   []string
 }
 
+// ScopeSet reports whether a profile's declared globs limit paths. A profile
+// that declares none reaches every project path.
+func ScopeSet(declared []string) bool { return len(declared) != 0 }
+
 func resolveScope(ctx context.Context, declared []string) resolvedScope {
 	return resolvedScope{
-		configured: len(declared) != 0,
+		configured: ScopeSet(declared),
 		patterns:   SubstituteScopeGlobs(declared, ScopeTokensFromContext(ctx)),
 	}
 }

@@ -635,15 +635,7 @@ func publishCoordinatorReaderFacts(
 	schemas *toolschema.Config,
 	deps *factToolRecorder,
 ) error {
-	var (
-		scopeData CoordinatorPathScopeData
-		err       error
-	)
-	if surfaceID == "implement_investigate" {
-		scopeData, err = LoadInvestigatePathScopes()
-	} else {
-		scopeData, err = CoordinatorPathScopesFromProfiles(profiles)
-	}
+	scopeData, err := coordinatorPathScopes(profiles, surfaceID)
 	if err != nil {
 		return err
 	}
@@ -666,6 +658,8 @@ func publishCoordinatorReaderFacts(
 	return firstErr(
 		PublishReaderScalar(coordPub, ReaderFactReadGlobs, scopeData.ReadGlobs),
 		PublishReaderScalar(coordPub, ReaderFactWriteGlobs, scopeData.WriteGlobs),
+		PublishReaderScalar(coordPub, ReaderFactReadScopeSet, sandbox.ScopeSet(scopeData.ReadGlobs)),
+		PublishReaderScalar(coordPub, ReaderFactWriteScopeSet, sandbox.ScopeSet(scopeData.WriteGlobs)),
 		PublishReaderScalar(coordPub, ReaderFactLaneSSyncTools, deps.tools("lane_s_sync_tools", LaneSyncTools(offered))),
 		PublishReaderScalar(coordPub, ReaderFactVisualReviewCadence, "on_request"),
 		PublishReaderScalar(coordPub, ReaderFactRequestableCapabilities, reqCaps),
@@ -721,6 +715,8 @@ func publishWorkerReaderFacts(
 	return firstErr(
 		PublishReaderScalar(workerPub, ReaderFactReadGlobs, []string(nil)),
 		PublishReaderScalar(workerPub, ReaderFactWriteGlobs, slices.Clone(profile.WriteGlobs)),
+		PublishReaderScalar(workerPub, ReaderFactReadScopeSet, sandbox.ScopeSet(profile.ReadGlobs)),
+		PublishReaderScalar(workerPub, ReaderFactWriteScopeSet, sandbox.ScopeSet(profile.WriteGlobs)),
 		PublishReaderScalar(workerPub, ReaderFactLaneSSyncTools, []string(nil)),
 		PublishReaderScalar(workerPub, ReaderFactVisualReviewCadence, ""),
 		PublishReaderScalar(workerPub, ReaderFactRequestableCapabilities, reqCaps),
