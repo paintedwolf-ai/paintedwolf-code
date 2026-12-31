@@ -349,7 +349,6 @@ describe("createVerifyTestSuggestion", () => {
 
   it("reports a write failure even when an unrelated settings event fires mid-flight", async () => {
     const noticeStore = createNoticeStore();
-    const publishSpy = vi.spyOn(noticeStore, "publish");
     registerNoticePublisher(noticeStore);
     try {
       let rejectWrite!: (err: Error) => void;

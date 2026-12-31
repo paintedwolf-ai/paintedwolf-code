@@ -61,9 +61,11 @@ describe("ProjectFilesView stage chrome", () => {
 
     resetShellLayoutBusyForTests();
     beginShellLayoutBusy();
+    vi.useFakeTimers();
     window.dispatchEvent(new Event("resize"));
     // Flush queued rAF/timers while layout is still busy to prove no measurement runs.
-    await new Promise((resolve) => setTimeout(resolve, 60));
+    await vi.advanceTimersByTimeAsync(60);
+    vi.useRealTimers();
     expect(getRect).not.toHaveBeenCalled();
     expect(updateTarget).not.toHaveBeenCalled();
 
