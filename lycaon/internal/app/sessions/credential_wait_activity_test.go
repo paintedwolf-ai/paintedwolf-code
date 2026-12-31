@@ -289,15 +289,16 @@ func TestCredentialWaitClosesLeaseOnRootWithdrawalAndSimultaneousRoots(t *testin
 		t.Fatalf("expected active lease on r1, got %+v", active)
 	}
 
-	// Remove r1 from project_roots and withdraw it while the waiter is blocked,
+	// Remove r1 from project_roots and reconcile while the waiter is blocked,
 	// then release the root lock WITHOUT cancelling the waiter: Await must close
-	// r1's lease and detach its anchor on withdrawal and finish on r2.
-	err = files.index.files.queries.DeleteProjectRoot(t.Context(), db.DeleteProjectRootParams{ProjectID: "proj-1", ID: "r1"})
-	testutil.FailErr(t, "delete r1 project root", err)
+	// r1's lease and finish on r2, and the withdrawal closes r1's anchor.
 	files.index.mu.Lock()
 	r1 := files.index.roots[credentialRootKey("proj-1", "r1")]
-	files.index.withdraw(t.Context(), r1)
 	files.index.mu.Unlock()
+	err = files.index.files.queries.DeleteProjectRoot(t.Context(), db.DeleteProjectRootParams{ProjectID: "proj-1", ID: "r1"})
+	testutil.FailErr(t, "delete r1 project root", err)
+	_, err = files.index.admit(t.Context(), "proj-1")
+	testutil.FailErr(t, "reconcile the removed root", err)
 	release()
 
 	testutil.FailErr(t, "await after r1 withdrawal", testutil.Receive(t, "await completion after r1 withdrawal", result))
