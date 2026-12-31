@@ -97,15 +97,22 @@ func collectCheckpoints(c *Coordinator, referenced map[string]bool, report *Garb
 		}
 	}
 	slices.Sort(ready)
+	// An ancestor of a checkpoint that could not be removed stays for the next collection, and
+	// is still visited so that only a real ring is left over.
+	held := make(map[string]bool)
 	for len(ready) > 0 {
 		id := ready[0]
 		ready = ready[1:]
-		if err := c.cfg.CheckpointStore.RemoveCheckpoint(id); err != nil {
-			errs = append(errs, err)
-			continue
+		if !held[id] {
+			if err := c.cfg.CheckpointStore.RemoveCheckpoint(id); err != nil {
+				errs = append(errs, err)
+				held[id] = true
+			} else {
+				report.CollectedCheckpoints = append(report.CollectedCheckpoints, id)
+			}
 		}
-		report.CollectedCheckpoints = append(report.CollectedCheckpoints, id)
 		for _, p := range parents[id] {
+			held[p] = held[p] || held[id]
 			childCount[p]--
 			if childCount[p] == 0 {
 				ready = append(ready, p)
