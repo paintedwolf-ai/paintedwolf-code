@@ -111,7 +111,7 @@ func (inv *invocation) pythonYqResult(args *jqArgs, file commandprogram.Field, d
 	if err := doc.Admit(args.query, edit.results); err != nil {
 		return "", err
 	}
-	return string(printed.Bytes), nil
+	return inv.respelled(displayPath, doc.Format(), string(printed.Bytes))
 }
 
 // refuseOtherOutput refuses an option whose output would leave the file in

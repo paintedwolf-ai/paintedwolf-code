@@ -154,6 +154,20 @@ func (d *Document) CandidateValues(text string) ([]*docedit.Value, error) {
 	return again.Values(), nil
 }
 
+// SpellWith sets how an edit spells the texts that have to stay recognizable
+// in the file; nil leaves every text to the format.
+func (d *Document) SpellWith(quote docedit.Quoter) { d.doc.Quote = quote }
+
+// Respelled is the text of a printed document with every recognizable text in
+// the quoter's spelling.
+func (d *Document) Respelled() (string, error) {
+	text, err := d.doc.Respelled(d.CandidateValues)
+	if err != nil {
+		return "", d.Reject(err)
+	}
+	return text, nil
+}
+
 // Format returns the resolved source format ("json", "yaml", or "toml").
 func (d *Document) Format() string { return d.format }
 
@@ -333,7 +347,7 @@ func (d *Document) AssignScalar(steps []ScalarPathStep, newValue string, oldValu
 	for n := len(steps) - 1; n >= 0; n-- {
 		now = replaced(trail[n], steps[n], now)
 	}
-	d.doc.Quote = quote
+	d.SpellWith(quote)
 	text, err = d.Edit("", source, []docedit.Result{{Value: now}}, d.CandidateValues)
 	return text, err == nil, err
 }
