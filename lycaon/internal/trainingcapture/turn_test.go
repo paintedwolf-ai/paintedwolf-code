@@ -24,18 +24,35 @@ func configure(t *testing.T, root string) {
 }
 
 func TestCollectionRequiresExplicitConfiguration(t *testing.T) {
-	configure(t, t.TempDir())
-	t.Setenv("PW_TRAINING_STUDENTS", "")
-	ctx, capture := Begin(context.Background(), "s", "m", "o")
-	req := Prepare(ctx, modelcall.CompletionRequest{}, Policy{})
-	if capture != nil || req.ControlCapture != nil {
-		t.Fatal("a collection without a declared student must not collect")
-	}
-	Observe(ctx, nil, false, "", "")
-	Settled(ctx, "", api.Message{})
-	TurnCommitted(ctx, "s", "m")
-	if err := capture.Finish(); err != nil {
-		testutil.FailErr(t, "disabled capture", err)
+	for _, tc := range []struct {
+		name  string
+		unset func(t *testing.T)
+	}{
+		{name: "missing students", unset: func(t *testing.T) { t.Setenv("PW_TRAINING_STUDENTS", "") }},
+		{name: "missing epoch", unset: func(t *testing.T) { t.Setenv("PW_TRAINING_EPOCH", "") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			configure(t, root)
+			tc.unset(t)
+			ctx, capture := Begin(context.Background(), "s", "m", "o")
+			req := Prepare(ctx, modelcall.CompletionRequest{}, Policy{})
+			if capture != nil || req.ControlCapture != nil {
+				t.Fatalf("disabled collection (%s) must not collect", tc.name)
+			}
+			Observe(ctx, nil, false, "", "")
+			Settled(ctx, "", api.Message{})
+			TurnCommitted(ctx, "s", "m")
+			ObserveUtility(ctx, "compaction", nil)
+			if err := capture.Finish(); err != nil {
+				testutil.FailErr(t, "disabled capture", err)
+			}
+			entries, err := os.ReadDir(root)
+			testutil.FailErr(t, "read capture root", err)
+			if len(entries) != 0 {
+				t.Fatalf("disabled collection wrote %d entries to %s", len(entries), root)
+			}
+		})
 	}
 }
 
