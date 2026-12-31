@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/inspector"
@@ -69,6 +70,7 @@ func (m *Service) RecordSourceRunEvidence(
 }
 
 const (
+	// ProducerVerify names records made while verify was a tool.
 	ProducerVerify  = "verify"
 	ProducerCommand = "command"
 )
@@ -120,6 +122,9 @@ func (m *Service) RecordSourceRunTerminal(
 	}
 	if run.ProgramID != "" {
 		rec.Artifacts["verdict_scope"] = "program"
+		if run.IsCheck {
+			rec.Artifacts["verdict_scope"] = "check"
+		}
 		rec.Artifacts["program_id"] = run.ProgramID
 	}
 	rec.Artifacts["source_revision"] = run.SourceRevision
@@ -335,15 +340,7 @@ func verificationExecutionUnavailable(reach toolreach.Request) bool {
 	if !reach.Known() {
 		return false
 	}
-	if reach.Status(ProducerVerify) != toolreach.Absent {
-		return false
-	}
-	if reach.Status(ProducerCommand) != toolreach.Absent {
-		if _, hasSchema := reach.ToolSchema(ProducerCommand); !hasSchema || reach.AcceptsField(ProducerCommand, "verification") {
-			return false
-		}
-	}
-	return true
+	return reach.Status(ProducerCommand) == toolreach.Absent || !reach.ProgramMode(commandprogram.CheckCommand, "always")
 }
 
 // GateState evaluates source-run evidence for the current run. An error means

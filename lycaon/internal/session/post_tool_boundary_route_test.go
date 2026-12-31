@@ -138,7 +138,7 @@ func TestWorktreeBehindIndexRoutesToNativeTools(t *testing.T) {
 
 func TestUnsuccessfulCommandWithoutRefusalAddsNoSandboxGuidance(t *testing.T) {
 	mgr := newPostToolGuidanceManager(t)
-	for _, tool := range []string{"command", "verify", "command_output"} {
+	for _, tool := range []string{"command", "command_output"} {
 		for _, reason := range []string{"timed_out", "stopped", "stopped_by_user", "exited", "", "future_reason"} {
 			t.Run(tool+"/"+reason, func(t *testing.T) {
 				for _, running := range []bool{false, true} {

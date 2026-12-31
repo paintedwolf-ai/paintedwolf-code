@@ -23,6 +23,12 @@ type TaskReads struct {
 	branches *BranchService
 }
 
+// NewTaskReads reads the jobs of database without a queue that runs them, so no
+// job shows the preparation of its workspace.
+func NewTaskReads(database db.Handle) *TaskReads {
+	return &TaskReads{store: NewSQLStore(database)}
+}
+
 // GetLatestByChildSessionID returns the newest run for a child session.
 func (r *TaskReads) GetLatestByChildSessionID(ctx context.Context, childSessionID string) (*api.WorkerTask, bool, error) {
 	if r == nil || r.store == nil {

@@ -16,7 +16,7 @@ type controlFlow struct {
 func (cf controlFlow) condition(ctx context.Context, list []commandsurface.Statement) (bool, signal, error) {
 	f := cf.frame
 	test := *f
-	test.errexitIgnored = true
+	test.errexitIgnored, test.failureHandled = true, true
 	sig, err := test.statements(ctx, list)
 	if err != nil || sig.kind != signalNext || f.state.control.Exited() {
 		return false, sig, err

@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
@@ -21,10 +22,11 @@ func TestBlockedPrerequisitesNotifyOncePerJob(t *testing.T) {
 		AgentType: "repo-researcher", Status: api.WorkerStatusPending, ExecutionTarget: api.ExecutionTargetLocal,
 		Prompt: "consume", Brief: "consume", AfterWorkers: []string{"original"},
 	}))
-	type notice struct{ parent, consumer, producer, reason string }
+	type notice struct{ parent, consumer, producer, blocking, reason string }
 	var got []notice
 	queries := db.New(f.db)
 	unavailable := true
+	refused := true
 	b := &BlockedPrerequisites{
 		List: func(ctx context.Context, params db.WorkerPrerequisiteStatesParams) ([]db.WorkerPrerequisiteStatesRow, error) {
 			if unavailable {
@@ -33,8 +35,13 @@ func TestBlockedPrerequisitesNotifyOncePerJob(t *testing.T) {
 			}
 			return queries.WorkerPrerequisiteStates(ctx, params)
 		},
-		Notify: func(_ context.Context, parent, consumer, producer, reason string) {
-			got = append(got, notice{parent, consumer, producer, reason})
+		Notify: func(_ context.Context, parent, consumer, producer, blocking, reason string) error {
+			if refused {
+				refused = false
+				return errors.New("not recorded")
+			}
+			got = append(got, notice{parent, consumer, producer, blocking, reason})
+			return nil
 		},
 	}
 	entries := errorEntries(t, "latest")
@@ -76,7 +83,49 @@ func TestBlockedPrerequisitesNotifyOncePerJob(t *testing.T) {
 	for range 2 {
 		b.Check(ctx)
 	}
-	if len(got) != 1 || got[0] != (notice{"coord", "consumer", "latest", "rejected"}) {
+	if len(got) != 1 || got[0] != (notice{"coord", "consumer", "original", "latest", "rejected"}) {
 		t.Fatalf("notices = %+v", got)
+	}
+}
+
+// A block that clears, moves to a later round of the producer, or changes its reason raises a
+// notice of its own.
+func TestBlockedPrerequisitesNotifyAgainForEachNewBlock(t *testing.T) {
+	type notice struct{ consumer, blocking, reason string }
+	var got []notice
+	var current []db.WorkerPrerequisiteStatesRow
+	b := &BlockedPrerequisites{
+		List: func(context.Context, db.WorkerPrerequisiteStatesParams) ([]db.WorkerPrerequisiteStatesRow, error) {
+			return current, nil
+		},
+		Notify: func(_ context.Context, _, consumer, _, blocking, reason string) error {
+			got = append(got, notice{consumer, blocking, reason})
+			return nil
+		},
+	}
+	row := func(consumer, blocking string, closed bool) db.WorkerPrerequisiteStatesRow {
+		out := db.WorkerPrerequisiteStatesRow{
+			ConsumerID: consumer, ParentSessionID: db.NullString("coord"), WorkerID: "worker", ID: "producer", CurrentJobID: blocking,
+			Status: string(api.WorkerStatusComplete), ResultJson: db.NullString(`{"status":"complete"}`), LatestChangedState: "rejected",
+		}
+		if closed {
+			out.ClosedAt = db.NullString("2026-01-02T03:04:05Z")
+		}
+		return out
+	}
+	for _, rows := range [][]db.WorkerPrerequisiteStatesRow{
+		{row("consumer-1", "round-1", false)},
+		{row("consumer-1", "round-2", false)},
+		nil,
+		{row("consumer-1", "round-2", true), row("consumer-2", "round-2", true)},
+	} {
+		current = rows
+		for range 2 {
+			b.Check(t.Context())
+		}
+	}
+	want := []notice{{"consumer-1", "round-1", "rejected"}, {"consumer-1", "round-2", "rejected"}, {"consumer-1", "round-2", "closed"}, {"consumer-2", "round-2", "closed"}}
+	if !slices.Equal(got, want) {
+		t.Fatalf("notices = %+v, want %+v", got, want)
 	}
 }

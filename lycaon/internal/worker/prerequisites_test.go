@@ -510,8 +510,9 @@ func TestShelvedResultNotifiesOnceAndLandingReleasesDependent(t *testing.T) {
 	var notices []string
 	bp := &BlockedPrerequisites{
 		List: queries.WorkerPrerequisiteStates,
-		Notify: func(_ context.Context, _, consumer, _, reason string) {
+		Notify: func(_ context.Context, _, consumer, _, _, reason string) error {
 			notices = append(notices, consumer+":"+reason)
+			return nil
 		},
 	}
 	bp.Check(t.Context())

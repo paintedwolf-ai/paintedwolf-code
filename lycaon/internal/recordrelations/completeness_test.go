@@ -29,6 +29,21 @@ func TestCompletenessRulesValidateClosedReasons(t *testing.T) {
 		}
 	}
 
+	// A mixed relation can report gaps by kind in addition to every gap its
+	// underlying reader could report before filtering.
+	for _, rel := range All() {
+		for _, reason := range want[rel.Completeness] {
+			gaps, err := validateIncomplete(rel, []Incomplete{{Reason: reason, Count: 1}})
+			if err != nil || len(gaps) != 1 || gaps[0].Reason != reason {
+				t.Errorf("%s lost its %s gap: %v, %v", rel.Name, reason, gaps, err)
+			}
+		}
+		_, err := validateIncomplete(rel, []Incomplete{{Reason: ReasonWithheldKind, Count: 1}})
+		if (err == nil) != (len(rel.Kinds()) > 1) {
+			t.Errorf("%s kinds %v: withheld kind returned %v", rel.Name, rel.Kinds(), err)
+		}
+	}
+
 	readers := &Readers{
 		GitCommits: func(context.Context, Request) ([]GitCommitsRow, []Incomplete, error) {
 			return nil, []Incomplete{{Reason: ReasonShallowHistory, Subject: "main", Count: 1}}, nil

@@ -88,15 +88,6 @@ func (m *Service) beforeTool(
 	closureArmed = closureArmed && !m.accountsLatchedResult(ctx, sess, tool, args, closureBaseline)
 	guardDeps := m.WorkerAdmission()
 	guardDeps.Starting = starting
-	declaredVerify := ""
-	if tool == "verify" {
-		projectDir, err := m.Workspace.SettingsPath(ctx, sess)
-		if err != nil {
-			return "", false, err
-		}
-		declaredVerify = m.Verification.SourceVerifyCommand(ctx, projectDir)
-		guard.PrepareVerifyCall(tool, declaredVerify, args)
-	}
 	if reject, skip, err := m.ToolPolicy.Block(ctx, oar.AnchorCoordinatorPreInvoke, sess, tool, args, func(gc *oar.GuardContext) error {
 		guard.ObserveWaitVisibility(sess, history, tool, surface.PublishesMidTurnText(surfaceID), gc)
 		if gc.Session.UnpublishedToolTextPending {
@@ -108,7 +99,6 @@ func (m *Service) beforeTool(
 		guard.ObserveProgressReconciliationBeforeDispatch(sess, progressState.OpenSteps, tool, closureBaseline, closureArmed, gc)
 		guard.ObserveCoordinatorBatchPhaseTool(sess, tool, implState, m.Batch.TurnGuard(sess.ID), gc)
 		guard.ObserveCoordinatorSynthesisWrapupTool(surfaceID, tool, tools.ToolOffered(ctx, tool), gc)
-		guard.ObserveVerifyCommandUndeclared(tool, declaredVerify, args, gc)
 		guard.ObserveProgressReconcileOnSynthesis(surfaceID, currentProgress, args, gc)
 		return workeradmission.ObserveTaskDispatch(ctx, guardDeps, sess, identity, gc)
 	}); skip || err != nil {

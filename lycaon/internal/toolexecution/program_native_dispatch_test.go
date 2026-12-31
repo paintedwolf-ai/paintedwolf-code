@@ -57,7 +57,7 @@ func (nativeStartFunc) BeforeNativeApprovalWait(context.Context, toolcontract.Bo
 }
 
 func TestNativeEntryFreezesInputsUsesActualReadDoorAndRecordsInvokedNoMutation(t *testing.T) {
-	for _, tool := range []string{"command", "verify"} {
+	for _, tool := range []string{"command"} {
 		t.Run(tool, func(t *testing.T) { nativeReadAdmissionFixture(t, "input", tool) })
 	}
 }

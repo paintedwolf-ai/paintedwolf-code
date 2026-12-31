@@ -73,7 +73,7 @@ func hostCancellationResult(ctx context.Context, task api.WorkerTask, reason str
 	// happens only the receipts are known.
 	var report api.WorkerChangeReport
 	if inspect, err := needsRoundInspection(&task); err != nil || inspect {
-		proof := workercompletion.BuildWorkerCompletionProof(deps.messages(ctx, task.ChildSessionID), workercompletion.SourceRevision{})
+		proof := workercompletion.BuildWorkerCompletionProof(ctx, deps.messages(ctx, task.ChildSessionID), workercompletion.SourceRevision{})
 		report = api.WorkerChangeReport{
 			MutationTools: proof.MutationTools, SurveyTools: proof.SurveyTools,
 			ReceiptCount: proof.ReceiptCount, WorkspaceDirty: true,
@@ -100,7 +100,7 @@ func (deps ChangeReportDeps) messages(ctx context.Context, sessionID string) []a
 func BuildChangeReport(ctx context.Context, task api.WorkerTask, deps ChangeReportDeps) api.WorkerChangeReport {
 	childMessages := deps.messages(ctx, task.ChildSessionID)
 	entries, inspectErr := session.InspectOverlayChangedEntries(ctx, &task, nil, "")
-	proof, summaryErr := workercompletion.BuildWorkerCompletionProofWithEntries(
+	proof, summaryErr := workercompletion.BuildWorkerCompletionProofWithEntries(ctx,
 		childMessages,
 		entries,
 		workercompletion.SuggestedPaths(&task),

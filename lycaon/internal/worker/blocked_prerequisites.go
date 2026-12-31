@@ -12,14 +12,17 @@ type blockedNoticeKey struct {
 	consumer string
 	producer string
 	reason   string
+	// blocking is the latest round of the producer, whose end blocks.
+	blocking string
 }
 
 // BlockedPrerequisites tells a coordinator, once per active block, that a
 // prerequisite it waits on can no longer be met. The job keeps waiting until
 // the coordinator starts a replacement or withdraws it.
 type BlockedPrerequisites struct {
-	List   func(context.Context, db.WorkerPrerequisiteStatesParams) ([]db.WorkerPrerequisiteStatesRow, error)
-	Notify func(ctx context.Context, parentID, consumerJobID, producerJobID, reason string)
+	List func(context.Context, db.WorkerPrerequisiteStatesParams) ([]db.WorkerPrerequisiteStatesRow, error)
+	// Notify records and delivers the notice. One that fails is raised again.
+	Notify func(ctx context.Context, parentID, consumerJobID, producerJobID, blockingJobID, reason string) error
 
 	mu      sync.Mutex
 	raised  map[blockedNoticeKey]bool
@@ -50,10 +53,13 @@ func (b *BlockedPrerequisites) Check(ctx context.Context) {
 		if fact.Reason == "" || parent == "" {
 			continue
 		}
-		key := blockedNoticeKey{consumer: row.ConsumerID, producer: row.CurrentJobID, reason: fact.Reason}
+		key := blockedNoticeKey{consumer: row.ConsumerID, producer: row.ID, blocking: row.CurrentJobID, reason: fact.Reason}
 		active[key] = true
 		if b.first(key) {
-			b.Notify(ctx, parent, key.consumer, key.producer, key.reason)
+			if err := b.Notify(ctx, parent, key.consumer, key.producer, key.blocking, key.reason); err != nil {
+				workerPollerLog.Warn("raise blocked prerequisite", "worker_job_id", key.consumer, "error", err)
+				b.forget(key)
+			}
 		}
 	}
 	b.mu.Lock()
@@ -65,6 +71,7 @@ func (b *BlockedPrerequisites) Check(ctx context.Context) {
 	}
 }
 
+// first reports whether this process has not yet raised the notice for key.
 func (b *BlockedPrerequisites) first(key blockedNoticeKey) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -76,4 +83,11 @@ func (b *BlockedPrerequisites) first(key blockedNoticeKey) bool {
 	}
 	b.raised[key] = true
 	return true
+}
+
+// forget lets a later check raise the notice for key.
+func (b *BlockedPrerequisites) forget(key blockedNoticeKey) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.raised, key)
 }

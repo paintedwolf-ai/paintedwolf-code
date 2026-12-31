@@ -64,7 +64,7 @@ Custody says who supplied a value's current bytes, and so what releasing them re
 
 Protected bytes live only in the vault. The database holds value-free identity, scope, version, lifecycle and use metadata; ordinary API reads and agent tools never return a value, fragment, hash or derived length.
 
-Every managed secret other than a jar has a variable name, unique in its scope. In `command` and `verify` it is an unexported shell variable holding the reference; in Python it is in `os.environ`. A variable is opaque: it may flow into a declared credential position (a header, credential flag, body value or an explicitly exported environment value), and computing on it (length, slicing, comparison) is refused with `SECRET_VALUE_OPAQUE`. The value is substituted only at those declared positions, for the services shown on the card.
+Every managed secret other than a jar has a variable name, unique in its scope. In `command` it is an unexported shell variable holding the reference; in Python it is in `os.environ`. A variable is opaque: it may flow into a declared credential position (a header, credential flag, body value or an explicitly exported environment value), and computing on it (length, slicing, comparison) is refused with `SECRET_VALUE_OPAQUE`. The value is substituted only at those declared positions, for the services shown on the card.
 
 ```mermaid
 flowchart LR
@@ -108,7 +108,7 @@ An image's text is screened before a model perceives it ([Visual surface](visual
 
 ### Reusing a secret with a service
 
-A secret-use permission approves exact current bytes for particular recipients; rotation needs fresh permission. `command`, `verify` and terminal calls may declare `secret_use.services`, HTTP origins that receive the value alongside the process, so one review covers the whole handoff. One card per tool call: every pre-run gate contributes its items to that card, so a secret release and the socket, port or network capability the call needs are reviewed and applied together. A one-use permit is a grant with scope `once`. A recipient may still store or forward what it receives.
+A secret-use permission approves exact current bytes for particular recipients; rotation needs fresh permission. `command` and terminal calls may declare `secret_use.services`, HTTP origins that receive the value alongside the process, so one review covers the whole handoff. One card per tool call: every pre-run gate contributes its items to that card, so a secret release and the socket, port or network capability the call needs are reviewed and applied together. A one-use permit is a grant with scope `once`. A recipient may still store or forward what it receives.
 
 #### Secrets the chat generated
 

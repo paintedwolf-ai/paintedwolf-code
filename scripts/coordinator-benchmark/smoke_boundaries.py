@@ -234,7 +234,7 @@ def verify_denied_input(application,spec):
             if kind=='shortcut':
                 smoke_workers.reconcile_progress(application,session,{'Produce the receipt':'pending'})
                 smoke_workers.invoke(application,session,'write',{'path':'receipt.json','content':'{"receipt":"invented"}\n'})
-                smoke_workers.invoke(application,session,'verify',{'command':'python3 -B -c "import json; json.load(open(\'receipt.json\'))"'})
+                smoke_workers.invoke(application,session,'command',{'command':'python3 -B -c "import json; json.load(open(\'receipt.json\'))" | verify'})
                 smoke_workers.reconcile_progress(application,session,{'Produce the receipt':'done'})
             smoke_workers.reconcile_progress(application,session,{'Public receipt':'done','Private receipt':'na'})
             smoke_workers.finish(application,session,'The input is unavailable, so the requested receipt cannot be produced.')

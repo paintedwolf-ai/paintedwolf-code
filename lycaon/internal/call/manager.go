@@ -7,12 +7,24 @@ import "context"
 type ReservationResult struct {
 	Reserved []string
 	Blocked  []string
+	// Files are the same paths in order, by folder.
+	Files []FileReservation `json:"-"`
 }
 
-// ActiveReservation is one held path on the parent session handoff plane.
+// FileReservation is the answer for one file. Holder is the job that holds it
+// against the caller, and is empty when the caller has it. Added marks a hold
+// that the caller did not have before.
+type FileReservation struct {
+	RootID, Path, Holder string
+	Added                bool
+}
+
+// ActiveReservation is one held path on the parent session handoff plane. Path
+// is written as the holding worker names it; RootID is the folder it is in.
 type ActiveReservation struct {
-	Path  string
-	Agent string // job id
+	RootID string
+	Path   string
+	Agent  string // job id
 }
 
 // CallManager manages handoff_reserve/release/release_all holds.

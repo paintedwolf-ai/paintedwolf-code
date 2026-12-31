@@ -212,10 +212,9 @@ func (h *Harness) runCoordinatorPreInvokeHook(ctx context.Context, cells []AuthC
 		cctx := cell.Context(ctx, sessID)
 
 		// Negative clean pre_invoke witness (records #when == false for all coordinator.pre_invoke rules).
-		_, _, _ = h.Policy.Block(cctx, oar.AnchorCoordinatorPreInvoke, sess, "verify", nil, func(gc *oar.GuardContext) error {
+		_, _, _ = h.Policy.Block(cctx, oar.AnchorCoordinatorPreInvoke, sess, "command", nil, func(gc *oar.GuardContext) error {
 			gc.Workers.ScopeMode = "write"
-			gc.Progress.VerifyDeclared = true
-			guard.ObserveProgressMissingBeforeDispatch(sess, false, "verify", false, gc)
+			guard.ObserveProgressMissingBeforeDispatch(sess, false, "command", false, gc)
 			return nil
 		})
 		h.EvalCount++
@@ -277,21 +276,12 @@ func (h *Harness) runCoordinatorPreInvokeHook(ctx context.Context, cells []AuthC
 			h.EvalCount++
 			h.recordRefusal(&out, oar.AnchorCoordinatorPreInvoke, "coordinator.pre_invoke/task_scope", cell, refS, slices.Contains(cell.Auth.Offered, "task"))
 		}
-		if slices.Contains(cell.Auth.Offered, "verify") || cell.IsBoundary {
-			refV, _, _ := h.Policy.Block(cctx, oar.AnchorCoordinatorPreInvoke, sess, "verify", nil, func(gc *oar.GuardContext) error {
-				gc.Progress.VerifyHasCommand = false
-				gc.Progress.VerifyDeclared = false
-				return nil
-			})
-			h.EvalCount++
-			h.recordRefusal(&out, oar.AnchorCoordinatorPreInvoke, "coordinator.pre_invoke/verify_undeclared", cell, refV, slices.Contains(cell.Auth.Offered, "verify"))
-		}
 	}
 	return out
 }
 
 func pickProgressGatedTool(cell AuthCell) string {
-	for _, cand := range []string{"task", "verify", "promote_overlay"} {
+	for _, cand := range []string{"task", "promote_overlay"} {
 		if slices.Contains(cell.Auth.Offered, cand) {
 			return cand
 		}
@@ -305,8 +295,8 @@ func pickProgressGatedTool(cell AuthCell) string {
 func (h *Harness) runContentOutputHook(ctx context.Context, cells []AuthCell) []FiredOutcome {
 	var out []FiredOutcome
 	obsVariants := []oar.ContentObservation{
-		{TextAction: actionenvelope.Observation{Tools: []string{"recall", "read", "verify"}, Fenced: true}},
-		{TextAction: actionenvelope.Observation{Tools: []string{"ask_user", "task", "verify"}, Fenced: false}},
+		{TextAction: actionenvelope.Observation{Tools: []string{"recall", "read", "command"}, Fenced: true}},
+		{TextAction: actionenvelope.Observation{Tools: []string{"ask_user", "task", "command"}, Fenced: false}},
 		{TextAction: actionenvelope.Observation{Tools: []string{"nonexistent_tool"}, Fenced: true}},
 	}
 	cleanObs := oar.ContentObservation{Segments: []oar.ContentSegment{{Content: "Done.", Role: "assistant", Origin: "model", Authority: "none", TrustTier: "trusted"}}}
@@ -335,7 +325,7 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 	var out []FiredOutcome
 	refusalSets := sandboxRefusalSets
 	for idx, cell := range cells {
-		hasCapRunner := cell.Reach.AcceptsField("command", "capability_request") || cell.Reach.AcceptsField("verify", "capability_request")
+		hasCapRunner := cell.Reach.AcceptsField("command", "capability_request")
 		hasCmd := slices.Contains(cell.Auth.Offered, "command")
 		terminalTool := ""
 		for _, tool := range []string{"terminal_read", "terminal_send", "terminal_open", "terminal_snapshot", "terminal_close"} {
@@ -383,14 +373,21 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 						toolName = "command_output"
 					}
 					_ = h.takeAdvisories()
-					_, _ = h.Policy.AfterTool(cctx, sess, toolName, map[string]any{"command": "run"}, "ok", 1, guidance.ToolResultFacts{
+					facts := guidance.ToolResultFacts{
 						Confine: confine.Observation{
 							Applied: true, Running: running, FailedStages: []string{"run"},
 							Refusals: confine.SandboxRefusals{Refusals: refs},
 						},
-					})
+					}
+					_, _ = h.Policy.AfterTool(cctx, sess, toolName, map[string]any{"command": "run"}, "ok", 1, facts)
 					h.EvalCount++
 					h.drainAdvisoriesTo(&out, oar.AnchorToolPost, fmt.Sprintf("tool.post_invoke/confine[%d,run=%t]", rIdx, running), cell, hasCapRunner)
+					if running || toolName != "command" {
+						continue
+					}
+					_, _ = h.Policy.AfterTool(cctx, sess, toolName, map[string]any{"command": "run | verify"}, "ok", 1, facts.WithCode(policycode.VerifyUnverifiable))
+					h.EvalCount++
+					h.drainAdvisoriesTo(&out, oar.AnchorToolPost, fmt.Sprintf("tool.post_invoke/confined check[%d]", rIdx), cell, hasCapRunner)
 				}
 			}
 		}

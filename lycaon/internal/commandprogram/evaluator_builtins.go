@@ -64,6 +64,9 @@ func init() {
 		"source": {run: func(ctx context.Context, f *frame, s commandsurface.Statement, _ string, fields Fields) (signal, error) {
 			return signal{}, f.source(ctx, s, fields)
 		}},
+		CheckCommand: {run: func(ctx context.Context, f *frame, s commandsurface.Statement, _ string, fields Fields) (signal, error) {
+			return signal{}, f.verify(ctx, s, fields)
+		}},
 		"unset": {local: always, run: func(_ context.Context, f *frame, s commandsurface.Statement, _ string, fields Fields) (signal, error) {
 			return signal{}, f.unset(s, fields)
 		}},

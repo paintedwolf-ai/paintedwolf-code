@@ -27,6 +27,9 @@ type BranchService struct {
 
 // WorkspacePreparation returns a copy of this process's live progress for display.
 func (b *BranchService) WorkspacePreparation(jobID string) *api.WorkspacePreparation {
+	if b == nil {
+		return nil
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	progress, ok := b.preparations[jobID]

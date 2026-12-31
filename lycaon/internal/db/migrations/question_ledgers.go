@@ -97,20 +97,17 @@ func logReleasedDecisionTx(ctx context.Context, tx *sql.Tx, it releasedDecision)
 		value, _ := payload[key].(string)
 		return strings.TrimSpace(value)
 	}
-	decisionID := text("decision_id")
-	if decisionID == "" {
-		decisionID = uuid.NewString()
-		payload["decision_id"] = decisionID
-		upgraded, err := json.Marshal(payload)
-		if err != nil {
-			return fmt.Errorf("encode: %w", err)
-		}
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE worker_decisions SET decision_json = ?, id = ? WHERE child_session_id = ?`,
-			string(upgraded), decisionID, it.childSessionID,
-		); err != nil {
-			return fmt.Errorf("store decision_id: %w", err)
-		}
+	decisionID := uuid.NewString()
+	payload["decision_id"] = decisionID
+	upgraded, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("encode: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE worker_decisions SET decision_json = ?, id = ? WHERE child_session_id = ?`,
+		string(upgraded), decisionID, it.childSessionID,
+	); err != nil {
+		return fmt.Errorf("store decision_id: %w", err)
 	}
 	artifactIDs := extractStringSlice(payload["artifact_ids"])
 	if single := text("artifact_id"); single != "" {
