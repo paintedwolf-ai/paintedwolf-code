@@ -39,7 +39,7 @@ const (
 	// PartsInstruction delivers the whole kick as a host instruction.
 	PartsInstruction PartLayout = iota
 	// PartsInstructionThenWorkerData renders a host instruction, the part
-	// boundary, then attributed worker result data.
+	// boundary, then attributed result data of finished work.
 	PartsInstructionThenWorkerData
 )
 

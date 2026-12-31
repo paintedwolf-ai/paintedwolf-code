@@ -361,7 +361,7 @@ func TestNextTurnShowsEveryEndedCommandInOneMessage(t *testing.T) {
 				}
 			}
 			if compose == aborted {
-				t.Fatalf("the interrupted turn's own guidance was kept: %t; the request read:\n%+v", compose, rec.LastRequest().Messages)
+				t.Fatalf("the interrupted turn's own guidance was kept: %t", compose)
 			}
 			if len(reports) != 1 {
 				t.Fatalf("ended commands reported in %d messages: %q", len(reports), reports)
@@ -374,6 +374,12 @@ func TestNextTurnShowsEveryEndedCommandInOneMessage(t *testing.T) {
 				if !strings.Contains(reports[0], want) {
 					t.Fatalf("report missing %q:\n%s", want, reports[0])
 				}
+			}
+			stored, err := st.Transcript.GetMessages(ctx, sess.ID)
+			testutil.FailErr(t, "read messages", err)
+			told := slices.DeleteFunc(stored, func(msg api.Message) bool { return !strings.Contains(msg.Content, "handle=bg-") })
+			if len(told) != 1 {
+				t.Fatalf("two turns told the ended commands %d times", len(told))
 			}
 			if owed, err := owedresults.Open(ctx, st.DB(), sess.ID); err != nil || len(owed) != 0 {
 				t.Fatalf("still owed after the report: %+v, %v", owed, err)
