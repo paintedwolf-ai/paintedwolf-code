@@ -1,6 +1,7 @@
 package extpacks
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"strings"
@@ -53,5 +54,13 @@ func fileStamp(path string) string {
 	if err != nil {
 		return "-"
 	}
-	return fmt.Sprintf("%d:%d", fi.Size(), fi.ModTime().UnixNano())
+	if fi.IsDir() {
+		return fmt.Sprintf("dir:%d:%d", fi.Size(), fi.ModTime().UnixNano())
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "-"
+	}
+	sum := sha256.Sum256(data)
+	return fmt.Sprintf("%d:%x", len(data), sum)
 }
