@@ -49,11 +49,7 @@ func (a *OverlayAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pyt
 		report := &pythonruntime.SettlementReport{
 			CleanCompletion: false,
 		}
-		for _, m := range mutations {
-			if !m.stagingMove {
-				report.Discarded = append(report.Discarded, m.target)
-			}
-		}
+		report.Discarded = changedTargets(mutations)
 		clear(a.overlay)
 		a.removed = nil
 		a.mu.Unlock()
@@ -71,6 +67,7 @@ func (a *OverlayAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pyt
 		return report, err
 	}
 	if err != nil {
+		report.Unsaved = changedTargets(mutations)
 		return fail(err)
 	}
 	if a.store == nil {
@@ -80,7 +77,7 @@ func (a *OverlayAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pyt
 	s := &settlement{a: a, revisions: make(map[*planEntry]DocumentRevision), staged: make(map[*planEntry]string)}
 	directories := trackDirectoryTimes(a.store, s.revision, mutations)
 	settleParentOpID := pythonruntime.ParentOperationID(ctx)
-	for _, m := range mutations {
+	for i, m := range mutations {
 		parents := directories.pendingParents(ctx, m)
 		res, baseRev, err := s.publish(ctx, m)
 		parentOpID := settleParentOpID
@@ -88,11 +85,13 @@ func (a *OverlayAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pyt
 			parentOpID = m.parentOpID
 		}
 		if err != nil {
+			report.Unsaved = changedTargets(mutations[i:])
 			// If a two-step operation (such as a modified-bytes move) committed
 			// the destination before failing on source cleanup, record the
 			// committed destination change so reported effects match disk state.
 			if res.CommittedRevision.HasIdentity() {
 				committed := res.CommittedRevision
+				report.Unsaved = changedTargets(mutations[i+1:])
 				partial := m
 				partial.source, partial.parents = nil, nil
 				if partial.op == pythonruntime.WorkspaceMove {
@@ -139,11 +138,24 @@ func (a *OverlayAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pyt
 		s.commit(m, committed)
 		if !m.stagingMove && !committed.HasIdentity() {
 			s.finish(false)
+			report.Unsaved = changedTargets(mutations[i+1:])
 			return fail(s.wrapStaged(errors.New("cannot advance revision pin without authoritative committed revision identity")))
 		}
 	}
 	s.finish(true)
 	return report, nil
+}
+
+// changedTargets names what the mutations change, without the host's own
+// staging steps.
+func changedTargets(mutations []survivingMutation) []pythonruntime.CanonicalTarget {
+	var out []pythonruntime.CanonicalTarget
+	for _, m := range mutations {
+		if !m.stagingMove {
+			out = append(out, m.target)
+		}
+	}
+	return out
 }
 
 // settlement carries the committed state of one Settle call.
