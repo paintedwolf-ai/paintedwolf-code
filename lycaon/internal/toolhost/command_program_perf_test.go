@@ -358,6 +358,9 @@ func checkResourceCeilings(t *testing.T, f *perfFixture, cases []resourceCeiling
 			go func() {
 				var localPeak uint64
 				var sample runtime.MemStats
+				// Each reading stops the program under test, so space them.
+				pause := time.NewTicker(10 * time.Millisecond)
+				defer pause.Stop()
 				for {
 					runtime.ReadMemStats(&sample)
 					if sample.HeapInuse > localPeak {
@@ -367,8 +370,7 @@ func checkResourceCeilings(t *testing.T, f *perfFixture, cases []resourceCeiling
 					case <-stopSample:
 						sampleDone <- localPeak
 						return
-					default:
-						runtime.Gosched()
+					case <-pause.C:
 					}
 				}
 			}()
