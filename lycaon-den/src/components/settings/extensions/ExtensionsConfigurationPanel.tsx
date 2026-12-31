@@ -181,7 +181,17 @@ export function ExtensionsConfigurationPanel(props: Props) {
           }),
         onSuccess: (response) => {
           const nextRevision = response?.view?.revision?.trim() ?? "";
-          if (nextRevision && nextRevision !== baseRevision) {
+          const seenRevision = untrack(() => props.expectedRevision());
+          // The catalog already shows a change made after this save; its values win.
+          const catalogMovedOn = nextRevision !== "" &&
+            seenRevision !== nextRevision &&
+            seenRevision !== baseRevision &&
+            !supersededRevisions.has(seenRevision);
+          if (catalogMovedOn) {
+            supersededRevisions.clear();
+            setAcceptedRevision("");
+            setAcceptedPacksRevision("");
+          } else if (nextRevision && nextRevision !== baseRevision) {
             if (untrack(() => props.expectedRevision()) === nextRevision) {
               supersededRevisions.clear();
               setAcceptedRevision("");
@@ -192,7 +202,7 @@ export function ExtensionsConfigurationPanel(props: Props) {
             setAcceptedPacksRevision(nextRevision);
           }
           committedSeq = ++saveSeq;
-          setAcceptedPacks((prev) => ({ ...prev, ...replacements }));
+          setAcceptedPacks((prev) => (catalogMovedOn ? {} : { ...prev, ...replacements }));
           setPending((current) => Object.fromEntries(Object.entries(current).filter(([id, value]) =>
             !(id in edits) || JSON.stringify(value) !== JSON.stringify(edits[id]))));
           props.onCommitted();
