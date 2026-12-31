@@ -44,7 +44,7 @@ func (l *WaitSubscriptions) AdmitWakeTurn(ctx context.Context, sessionID, turnID
 	}
 	won, err := store.SettleLease(ctx, p.leaseID, "interrupted", awaitstore.Condition{Kind: "host_turn", Outcome: awaitstore.OutcomeInterrupted, Code: string(p.wake), Handle: turnID})
 	if won {
-		l.Waits.breakSleep(ctx, sessionID, string(p.wake), true)
+		l.Waits.BreakSleep(ctx, sessionID, string(p.wake), true)
 	}
 	return err
 }

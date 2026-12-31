@@ -444,14 +444,9 @@ func programWinner(programID string, outcome awaitstore.Outcome, report string) 
 
 // interruptParkedProgram ends the session's parked program at its waiting
 // statement and settles its lease as interrupted with the program's result.
-// With deliver set, the session's next turn opens with that result. It reports
-// whether a parked program was live.
-func (l *WaitSubscriptions) interruptParkedProgram(ctx context.Context, sessionID string, deliver bool) (bool, error) {
-	res, err := l.interruptParkedProgramResult(ctx, sessionID, deliver, false)
-	return res != parkAcceptIgnored, err
-}
-
-func (l *WaitSubscriptions) interruptParkedProgramResult(ctx context.Context, sessionID string, deliver, wakeOwed bool) (parkAcceptResult, error) {
+// With deliver set, the session's next turn opens with that result. The result
+// is parkAcceptIgnored when no parked program was live.
+func (l *WaitSubscriptions) interruptParkedProgram(ctx context.Context, sessionID string, deliver bool) (parkAcceptResult, error) {
 	if l == nil {
 		return parkAcceptIgnored, nil
 	}
@@ -460,7 +455,7 @@ func (l *WaitSubscriptions) interruptParkedProgramResult(ctx context.Context, se
 		return parkAcceptIgnored, nil
 	}
 	return value.(*parkedProgram).acceptEvent(parkedEvent{
-		ctx: context.WithoutCancel(ctx), interrupt: true, deliver: deliver, wakeOwed: wakeOwed,
+		ctx: context.WithoutCancel(ctx), interrupt: true, deliver: deliver,
 	})
 }
 
@@ -583,7 +578,7 @@ func (l *WaitSubscriptions) resumeResolvedLease(ctx context.Context, lease await
 			l.Nudges.routeProgramRefusal(ctx, lease.SessionID, lease.ID, &delivery.handoff)
 		}
 	}
-	l.Waits.breakSleep(ctx, lease.SessionID, winner.Kind, false)
+	l.Waits.BreakSleep(ctx, lease.SessionID, winner.Kind, false)
 	if coordinator {
 		l.Deliveries.runWaitResumeAsync(ctx, lease.SessionID)
 	}

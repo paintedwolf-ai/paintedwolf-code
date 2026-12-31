@@ -171,7 +171,7 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 			}
 			l.settleRefreshLease(lease)
 			pending.ticket.Record(api.WakeStateHeld, api.WakeReasonActiveHold, "", lease.ID)
-			l.Waits.breakSleep(ctx, sessionID, string(wake), true)
+			l.Waits.BreakSleep(ctx, sessionID, string(wake), true)
 			return true, false
 		}
 		if !matched {
@@ -197,7 +197,7 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 						return true, true
 					}
 				}
-				res, err := l.interruptParkedProgramResult(ctx, sessionID, true, false)
+				res, err := l.interruptParkedProgram(ctx, sessionID, true)
 				if err != nil {
 					l.Nudges.deferForReadRetry(ctx, sessionID, pending, err)
 					return true, true
@@ -248,7 +248,7 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 		activity := l.Waits.beginWaitDelivery(ctx, sessionID, lease.ToolCallID)
 		winner := l.Deliveries.rememberWaitDelivery(ctx, sessionID, lease.ProjectID, lease.ID, condition, activity, pending)
 		pending.ticket.Routed(lease.ID, &winner.handoff)
-		l.Waits.breakSleep(ctx, sessionID, string(wake), false)
+		l.Waits.BreakSleep(ctx, sessionID, string(wake), false)
 		l.Deliveries.runWaitResumeAsync(ctx, sessionID)
 		return true, false
 	}
@@ -491,7 +491,7 @@ func (l *WaitSubscriptions) routeWaitWake(ctx context.Context, sessionID string,
 	// leases never classify as stale idle-after-host.
 	if isOwedParentWorkerWake(wake, completingJobID) && l.Waits.isStaleIdleAfterHostSleep(ctx, sessionID) {
 		if l.completionAdmittedNow(ctx, sessionID, wake, completingJobID) {
-			l.Waits.breakSleep(ctx, sessionID, "stale_idle_yield:"+string(wake), false)
+			l.Waits.BreakSleep(ctx, sessionID, "stale_idle_yield:"+string(wake), false)
 			return false
 		}
 	}
@@ -521,7 +521,7 @@ func (l *WaitSubscriptions) routeWaitWake(ctx context.Context, sessionID string,
 			return true
 		}
 		if !preserveSleep {
-			l.Waits.breakSleep(ctx, sessionID, string(wake), true)
+			l.Waits.BreakSleep(ctx, sessionID, string(wake), true)
 		}
 	}
 	return false
@@ -537,7 +537,7 @@ func (l *WaitSubscriptions) resumePendingWait(ctx context.Context, sessionID str
 		return false
 	}
 	pending.ticket.Routed(winner.LeaseID, &winner.handoff)
-	l.Waits.breakSleep(ctx, sessionID, string(pending.wake), false)
+	l.Waits.BreakSleep(ctx, sessionID, string(pending.wake), false)
 	l.Deliveries.runWaitResumeAsync(ctx, sessionID)
 	return true
 }

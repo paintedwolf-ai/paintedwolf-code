@@ -520,7 +520,7 @@ func (l *Nudges) schedulePendingDrain(ctx context.Context, sessionID string, pos
 		return
 	}
 	if _, ready := l.Deliveries.waitWinner(sessionID); ready {
-		l.Waits.breakSleep(ctx, sessionID, "wait resolved", false)
+		l.Waits.BreakSleep(ctx, sessionID, "wait resolved", false)
 		l.Deliveries.runWaitResumeAsync(ctx, sessionID)
 		return
 	}
