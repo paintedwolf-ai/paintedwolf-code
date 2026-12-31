@@ -39,7 +39,6 @@ func TestSessionPublicationBoundary(t *testing.T) {
 	}
 	entered, proceed := make(chan struct{}), make(chan struct{})
 	leftDone := make(chan error, 1)
-	rightStarted := make(chan struct{})
 	rightDone := make(chan error, 1)
 	go func() {
 		leftDone <- publish(t.Context(), "left", shell.RootBytes, func() error {
@@ -48,12 +47,16 @@ func TestSessionPublicationBoundary(t *testing.T) {
 			return grow("left", shell.RootBytes)
 		})
 	}()
-	<-entered
+	select {
+	case <-entered:
+	case err := <-leftDone:
+		t.Fatalf("first publication ended before its commit: %v", err)
+	}
+	// The second writer asks for its bytes while the first still commits.
 	go func() {
-		close(rightStarted)
 		rightDone <- publish(t.Context(), "right", 1, func() error { return errors.New("stale admission") })
 	}()
-	<-rightStarted
+	testutil.WaitForMutexWaiter(t, "second writer waits for the first", "(*Directory).acquire(", func() bool { return len(rightDone) > 0 })
 	close(proceed)
 	a, b := <-leftDone, <-rightDone
 	if a != nil && b != nil || !errors.Is(errors.Join(a, b), shell.ErrQuota) {
