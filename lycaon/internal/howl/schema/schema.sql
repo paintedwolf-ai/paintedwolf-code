@@ -182,7 +182,7 @@ CREATE TABLE records.worker_rounds(worker_id TEXT NOT NULL, round INTEGER, seq I
 -- codegen:TaskScopeMode:end
 )), from_actor TEXT, text TEXT, settled INTEGER, changed INTEGER, overlay_id TEXT, needs_reply INTEGER NOT NULL, reply_to TEXT /* JSON array of the seq of every message this one answers, NULL for none; answers to 4: EXISTS (SELECT 1 FROM json_each(reply_to) WHERE value=4) */, reply_state TEXT, unread INTEGER, read_at TEXT, read_state TEXT, opened_round INTEGER, started_by TEXT, next_round INTEGER, next_refused TEXT CHECK(next_refused IN (
 -- codegen:WorkerRoundNextRefused:start
-'spend_limit', 'workflow_stopped', 'approval_withdrawn', 'results_waiting', 'result_unsealed', 'write_overlap'
+'spend_limit', 'workflow_stopped', 'approval_withdrawn', 'results_waiting', 'result_unsealed', 'write_overlap', 'coordination_profile_required'
 -- codegen:WorkerRoundNextRefused:end
 )), result_handle TEXT, created_at TEXT NOT NULL, PRIMARY KEY(worker_id,round,seq));
 CREATE TABLE records.worker_reports(task_id TEXT NOT NULL PRIMARY KEY, leg_status TEXT NOT NULL, declared_leg_status TEXT CHECK(declared_leg_status IN (
