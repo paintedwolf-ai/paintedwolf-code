@@ -175,7 +175,18 @@ func TestWatchProducersAuthorityAndStateLookup(t *testing.T) {
 	if gotParent != parent.ID || gotJob != "job-p1" {
 		t.Fatalf("resolveChildWorkerIdentity = (%q, %q), want (%q, job-p1)", gotParent, gotJob, parent.ID)
 	}
-	// Verify task lookup resolves a missing child independently of the seeded job.
+	// The task names the parent that owns the job, also when the child's chat has another one.
+	owner, err := repos.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create owning session", err)
+	testdbseed.InsertChildSession(t, database, "child-prod-2", parent.ID)
+	_, err = database.ExecContext(t.Context(), `INSERT INTO worker_jobs
+		(id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
+		VALUES ('job-p2', ?, ?, 'child-prod-2', 'implementer', 'complete', 'work', 'work', '2026-05-01T10:00:00Z')`,
+		testdbseed.DefaultProjectID, owner.ID)
+	testutil.FailErr(t, "insert job of another parent", err)
+	if gotParent, _, gotJob := resolveChildWorkerIdentity(b, t.Context(), "child-prod-2"); gotParent != owner.ID || gotJob != "job-p2" {
+		t.Fatalf("resolveChildWorkerIdentity(child-prod-2) = (%q, %q), want (%q, job-p2)", gotParent, gotJob, owner.ID)
+	}
 	if missingParent, _, missingJob := resolveChildWorkerIdentity(b, t.Context(), "child-missing"); missingParent != "" || missingJob != "" {
 		t.Fatalf("resolveChildWorkerIdentity(missing) = (%q, %q), want empty", missingParent, missingJob)
 	}
