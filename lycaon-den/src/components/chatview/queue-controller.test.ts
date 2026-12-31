@@ -141,9 +141,9 @@ describe("createQueueController", () => {
   it("routes item actions to the queue API", async () => {
     const queue = makeController(false);
     queue.fireNow("a");
-    queue.remove("a");
+    void queue.remove("a");
     queue.reorder(["b", "a"]);
-    queue.update("a", "edited");
+    void queue.update("a", "edited");
     queue.send();
     queue.cancelSend();
     await vi.waitFor(() => expect(mocks.cancelQueueSend).toHaveBeenCalledWith(

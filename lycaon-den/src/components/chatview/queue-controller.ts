@@ -151,7 +151,7 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
       return;
     }
     pendingReleases.set(cycle.sessionId, (pendingReleases.get(cycle.sessionId) ?? 0) + 1);
-    runQueueAction(
+    void runQueueAction(
       (s, c, sid, rev) => callWithRevision(setQueueHold, rev, s, c, sid, false),
       {
         sessionId: cycle.sessionId,
@@ -199,7 +199,7 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
     activeArrange = cycle;
     setArranging(true);
     if (!holdBeforeArrange) {
-      runQueueAction(
+      void runQueueAction(
         (s, c, sId, rev) => callWithRevision(setQueueHold, rev, s, c, sId, true),
         {
           sessionId: cycle.sessionId,
@@ -269,27 +269,27 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
         activeArrange.holdBeforeArrange = paused;
       }
       if (paused) pendingReleases.delete(sid);
-      runQueueAction(
+      void runQueueAction(
         (s, c, sId, rev) => callWithRevision(setQueueHold, rev, s, c, sId, paused),
         { sessionId: sid },
       );
     },
     fireNow: (id) => {
       deps.onSend?.();
-      runQueueAction((s, c, sid, rev) => callWithRevision(fireQueueItemNow, rev, s, c, sid, id));
+      void runQueueAction((s, c, sid, rev) => callWithRevision(fireQueueItemNow, rev, s, c, sid, id));
     },
     remove: (id) => runArrangeMutation((s, c, sid, rev) =>
       callWithRevision(removeQueueItems, rev, s, c, sid, [id]),
     ),
-    link: (ids) => runArrangeMutation((s, c, sid, rev) =>
-      callWithRevision(linkQueueItems, rev, s, c, sid, ids),
-    ),
-    unlink: (ids) => runArrangeMutation((s, c, sid, rev) =>
-      callWithRevision(unlinkQueueItems, rev, s, c, sid, ids),
-    ),
-    reorder: (ids) => runArrangeMutation((s, c, sid, rev) =>
-      callWithRevision(reorderQueue, rev, s, c, sid, ids),
-    ),
+    link: (ids) => {
+      void runArrangeMutation((s, c, sid, rev) => callWithRevision(linkQueueItems, rev, s, c, sid, ids));
+    },
+    unlink: (ids) => {
+      void runArrangeMutation((s, c, sid, rev) => callWithRevision(unlinkQueueItems, rev, s, c, sid, ids));
+    },
+    reorder: (ids) => {
+      void runArrangeMutation((s, c, sid, rev) => callWithRevision(reorderQueue, rev, s, c, sid, ids));
+    },
     update: (id, text) => runArrangeMutation((s, c, sid, rev) =>
       callWithRevision(updateQueueItem, rev, s, c, sid, id, text),
     ),
@@ -298,10 +298,10 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
       arrangeDepth = 0;
       activeArrange = undefined;
       setArranging(false);
-      runQueueAction((s, c, sid, rev) => callWithRevision(sendQueue, rev, s, c, sid));
+      void runQueueAction((s, c, sid, rev) => callWithRevision(sendQueue, rev, s, c, sid));
     },
-    cancelSend: () => runQueueAction((s, c, sid, rev) =>
-      callWithRevision(cancelQueueSend, rev, s, c, sid),
-    ),
+    cancelSend: () => {
+      void runQueueAction((s, c, sid, rev) => callWithRevision(cancelQueueSend, rev, s, c, sid));
+    },
   };
 }

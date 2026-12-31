@@ -455,7 +455,7 @@ export function QueuePopover(props: Props) {
                             aria-label="Remove from queue"
                             data-testid="queue-remove"
                             disabled={props.sending}
-                            onClick={() => { const next = props.items[i() + 1]?.id ?? props.items[i() - 1]?.id ?? null; props.onRemove(item().id); restoreRow(next); }}
+                            onClick={() => { const next = props.items[i() + 1]?.id ?? props.items[i() - 1]?.id ?? null; void props.onRemove(item().id); restoreRow(next); }}
                           >
                             <ThemeIcon slot="delete" size={14} />
                           </button>
