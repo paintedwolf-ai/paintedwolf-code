@@ -376,6 +376,8 @@ func TestResolveAllManifestsRejectsDuplicateTopologyStageAcrossExtends(t *testin
 	child := Manifest{
 		ID: "child-stage", Version: "1.0.0", Extends: "base-stage@1.0.0",
 		PhaseDefs: []PhaseDef{
+			// Unreachable phases are pruned before the check, so p1 must lead here.
+			{ID: "p1", Next: "p2"},
 			{ID: "p2", ActivityLabel: "P2", BindTopologyStage: "s1", Next: "done"},
 		},
 	}

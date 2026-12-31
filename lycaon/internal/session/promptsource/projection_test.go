@@ -112,7 +112,7 @@ func TestModelBuildWiresContextOverflowAndTokenObservationCallbacks(t *testing.T
 		ID: "m1", Role: api.MessageRoleUser, Content: "hello",
 	}))
 	lim := sessionlimits.New(settings.DefaultSessionLimits(), nil)
-	hist := history.New(sessionStore.Sessions, sessionStore.Transcript, sessionStore.Compaction, &lifecycle.State{}, nil, lim, nil, nil)
+	hist := history.New(sessionStore.Sessions, sessionStore.Transcript, sessionStore.Compaction, &lifecycle.State{}, nil, lim, nil, func(context.Context, *api.Session) bool { return false })
 	hist.SetCompactor(compaction.NewSimpleCompactor(compaction.DefaultCompactionConfig(), nil))
 	m := &Model{History: hist, Limits: lim}
 	deps := m.Build()
