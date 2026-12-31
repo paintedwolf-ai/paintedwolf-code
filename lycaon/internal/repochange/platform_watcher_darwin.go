@@ -79,7 +79,7 @@ func newPlatformWatcher(root string) (PlatformWatcher, error) {
 		wake:    make(chan struct{}, 1),
 		watched: make(map[string]struct{}),
 	}
-	stream, lease, err := admitFSEventStream([]string{resolved})
+	stream, lease, err := admitFSEventStream([]string{resolved}, (*fsevents.EventStream).Start)
 	if err != nil {
 		return nil, fmt.Errorf("start FSEvents stream: %w", err)
 	}
@@ -143,7 +143,7 @@ func (w *fseventsPlatformWatcher) Add(path string) error {
 	}
 	w.mu.Unlock()
 
-	stream, lease, err := admitFSEventStream([]string{resolved})
+	stream, lease, err := admitFSEventStream([]string{resolved}, (*fsevents.EventStream).Start)
 	if err != nil {
 		return fmt.Errorf("extend FSEvents stream: %w", err)
 	}
@@ -378,7 +378,7 @@ func relativeToRoot(root, path string) (string, bool) {
 	return rel, err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-func admitFSEventStream(paths []string) (*fsevents.EventStream, *descriptors.Lease, error) {
+func admitFSEventStream(paths []string, start func(*fsevents.EventStream) error) (*fsevents.EventStream, *descriptors.Lease, error) {
 	cost := 32
 	for _, path := range paths {
 		cost += len(strings.Split(filepath.Clean(path), string(os.PathSeparator)))
@@ -387,7 +387,7 @@ func admitFSEventStream(paths []string) (*fsevents.EventStream, *descriptors.Lea
 	if !ok {
 		return nil, nil, descriptors.ErrCapacity
 	}
-	stream, err := startFSEventStreamPaths(paths, (*fsevents.EventStream).Start)
+	stream, err := startFSEventStreamPaths(paths, start)
 	if err != nil {
 		lease.Release()
 		descriptors.Process().NoteError(err)
