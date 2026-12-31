@@ -17786,7 +17786,10 @@ export interface components {
             next_cursor?: string;
             workers: components["schemas"]["WorkerTask"][];
         };
-        /** @enum {string} */
+        /**
+         * @description What caused a worker round to start.
+         * @enum {string}
+         */
         WorkerRoundStartedBy: "dispatch" | "instruction" | "continuation";
         /**
          * @description Lifecycle state of a message's reply request.
