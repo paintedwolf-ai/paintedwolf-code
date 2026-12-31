@@ -43,9 +43,13 @@ func (b *BranchService) inspectRound(ctx context.Context, task *api.WorkerTask, 
 		return RoundChanges{Err: err}
 	}
 	if found {
-		evidence.StartCheckpointID, err = round.LiveStart()
-		if err != nil {
-			return RoundChanges{Err: err}
+		uses, useErr := workspace.BranchUsesCheckpoints(root)
+		legacy := task.WorkspaceBaselinePath != "" && ((useErr == nil && !uses) || errors.Is(useErr, os.ErrNotExist))
+		if !legacy {
+			evidence.StartCheckpointID, err = round.LiveStart()
+			if err != nil {
+				return RoundChanges{Err: err}
+			}
 		}
 	}
 	changes, err := workspace.InspectBranch(ctx, root, workspace.SettleBranch, evidence)
