@@ -59,6 +59,16 @@ echo $! > "$REPORTED.tmp" && mv "$REPORTED.tmp" "$REPORTED"; `+rest)
 	return cmd, writer
 }
 
+// programsWriteTo names where a program of the worker writes. The mounted view has no
+// kernel mount here, so what it writes does not appear at the mount point.
+func programsWriteTo(t *testing.T, kind string, task *api.WorkerTask) string {
+	t.Helper()
+	if kind == "mounted" {
+		return t.TempDir()
+	}
+	return task.WorkspaceRoot
+}
+
 // A worker's folder goes only when every program started there has ended, not only
 // the command that started it, whatever kind of folder it is. Until then releasing
 // it fails, and releasing it again finds the program. The mounted view has no
@@ -80,7 +90,7 @@ func TestAWorkersFolderOutlivesEveryProgramStartedThere(t *testing.T) {
 					fixture := newLayeredWorkerFixture(t, selector())
 					task := fixture.claim(t)
 					record := workspace.BranchProcessRecorder(task.WorkspaceRoot)
-					cmd, writer := startWriter(t, task.WorkspaceRoot, tc.rest)
+					cmd, writer := startWriter(t, programsWriteTo(t, kind, task), tc.rest)
 					testutil.FailErr(t, "record command", record(incarnationOf(t, cmd)))
 					waited := make(chan struct{})
 					go func() { _ = cmd.Wait(); close(waited) }()
@@ -94,7 +104,7 @@ func TestAWorkersFolderOutlivesEveryProgramStartedThere(t *testing.T) {
 						testutil.FailErr(t, "wait for another command", next.Wait())
 					}
 					destroy := func() error {
-						return fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{Root: task.WorkspaceRoot})
+						return fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{Root: task.WorkspaceRoot, RetainedInRecovery: true})
 					}
 					err := destroy()
 					if err == nil && writer.Phase().MayRun() {
@@ -254,7 +264,7 @@ func TestTheNextEngineEndsProgramsLeftInEveryWorkersFolder(t *testing.T) {
 					slices.SortFunc(tasks, func(a, b *api.WorkerTask) int { return strings.Compare(a.ID, b.ID) })
 					writers := map[string]osprocess.Incarnation{}
 					for _, task := range tasks {
-						cmd, writer := startWriter(t, task.WorkspaceRoot, "wait")
+						cmd, writer := startWriter(t, programsWriteTo(t, kind, task), "wait")
 						testutil.FailErr(t, "record command", workspace.BranchProcessRecorder(task.WorkspaceRoot)(incarnationOf(t, cmd)))
 						go func() { _ = cmd.Wait() }()
 						writers[task.ID] = writer
@@ -340,8 +350,8 @@ func TestAFolderIsKnownByItsOwnName(t *testing.T) {
 }
 
 // A folder that a program of an earlier engine may still write into takes no later
-// round of its worker either. It is offered again once the programs are known to
-// have ended, by the same engine.
+// round of its worker. It is offered again once the programs are known to have
+// ended, by the same engine.
 func TestAHeldFolderTakesTheNextRoundOnceItsProgramsHaveEnded(t *testing.T) {
 	for kind, selector := range map[string]func() *adapter.Selector{
 		"mounted": fixtureMountedSelector, "copied": func() *adapter.Selector { return nil },
@@ -350,7 +360,7 @@ func TestAHeldFolderTakesTheNextRoundOnceItsProgramsHaveEnded(t *testing.T) {
 			fixture := newLayeredWorkerFixture(t, selector())
 			worker := fixture.newRoundWorker(t)
 			first := fixture.claimEnqueued(t, worker.enqueue(t))
-			cmd, writer := startWriter(t, first.WorkspaceRoot, "exit 0")
+			cmd, writer := startWriter(t, programsWriteTo(t, kind, first), "exit 0")
 			testutil.FailErr(t, "record command", workspace.BranchProcessRecorder(first.WorkspaceRoot)(incarnationOf(t, cmd)))
 			_ = cmd.Wait()
 			record := programsRecord(t, fixture, kind, first)
@@ -359,32 +369,17 @@ func TestAHeldFolderTakesTheNextRoundOnceItsProgramsHaveEnded(t *testing.T) {
 			testutil.FailErr(t, "damage the record", os.WriteFile(record, []byte("{"), 0o600))
 			testutil.FailErr(t, "start the next engine", SettleWorkerViewsAtStartup(t.Context(), fixture.queue, fixture.manager))
 
-			end := func(task *api.WorkerTask) {
-				t.Helper()
-				if won, err := fixture.queue.Fail(t.Context(), task, os.ErrDeadlineExceeded); err != nil || !won {
-					t.Fatalf("end the round: won=%t err=%v", won, err)
-				}
+			// The round is stopped. The worker takes no other round before the stop has
+			// finished, and that waits for the program.
+			if err := fixture.queue.Cancel(t.Context(), first.ID, nil); err == nil {
+				t.Error("the stopped round ended while a program may write into its folder")
 			}
-			next := func() (*api.WorkerTask, string, error) {
-				t.Helper()
-				job := worker.enqueue(t)
-				claimed, err := fixture.queue.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
-				testutil.FailErr(t, "claim the next round", err)
-				branch, err := fixture.queue.Branches.ClaimWorkerBranch(t.Context(), job)
-				if err != nil {
-					return claimed, "", err
-				}
-				return claimed, branch.WorkspaceRoot, nil
-			}
-			end(first)
-			second, root, err := next()
-			if err == nil {
-				t.Errorf("the next round runs in %s while a program may write there", root)
+			if current, known := fixture.queue.reads.Get(first.ID); !known || current.Status.IsTerminal() {
+				t.Error("the stopped round counts as ended while a program may write into its folder")
 			}
 			if !writer.Phase().MayRun() {
 				t.Error("the program ended, so the refusal shows nothing")
 			}
-			end(second)
 
 			testutil.FailErr(t, "end the program", syscall.Kill(writer.PID, syscall.SIGKILL))
 			testutil.FailErr(t, "mend the record", os.WriteFile(record, raw, 0o600))
@@ -402,8 +397,10 @@ func TestAHeldFolderTakesTheNextRoundOnceItsProgramsHaveEnded(t *testing.T) {
 			if recovering, err := state.Readiness(t.Context(), first.WorkspaceRoot); err != nil || recovering {
 				t.Errorf("the folder reads as recovering %t with %v after its recovery", recovering, err)
 			}
-			if _, root, err := next(); err != nil || root != first.WorkspaceRoot {
-				t.Errorf("after the program ended the next round runs in %q with %v, want %s", root, err, first.WorkspaceRoot)
+			testutil.FailErr(t, "finish the stop", fixture.queue.Cancel(t.Context(), first.ID, nil))
+			branch := fixture.claimEnqueued(t, worker.enqueue(t))
+			if branch.WorkspaceRoot != first.WorkspaceRoot {
+				t.Errorf("the next round runs in %s, want %s", branch.WorkspaceRoot, first.WorkspaceRoot)
 			}
 		})
 	}
@@ -458,7 +455,7 @@ func TestEveryStopOfAWorkersJobsSaysWhatItLeft(t *testing.T) {
 					t.Fatalf("the stop returned %v, want it complete: %t", err, complete)
 				}
 				release := func() error {
-					return fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{Root: task.WorkspaceRoot})
+					return fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{Root: task.WorkspaceRoot, RetainedInRecovery: true})
 				}
 				if !complete {
 					err := release()

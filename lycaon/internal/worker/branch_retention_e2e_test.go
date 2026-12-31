@@ -606,7 +606,7 @@ func openEngineRecovery(t *testing.T, stateRoot string, privateGit *privategit.M
 	testutil.FailErr(t, "open checkpoint store", err)
 	coordinator, err := recovery.NewCoordinator(recovery.CoordinatorConfig{
 		RootDir: filepath.Join(root, "state"), CheckpointStore: store, GitStore: privateGit.Store(), GitManager: privateGit,
-		ProcessCtrl: recovery.RecordedProcessController{},
+		ProcessCtrl: recovery.RecordedProcessController{}, MountReconciler: recovery.ConnectionReconciler{},
 	})
 	testutil.FailErr(t, "open coordinator", err)
 	return coordinator
