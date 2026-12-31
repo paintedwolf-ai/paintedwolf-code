@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workflow"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
@@ -18,14 +19,25 @@ import (
 
 func TestPauseBetweenPipelineStepsPreservesPauseAndResumesOnce(t *testing.T) {
 	f := newTopologyAdvanceFixture(t, "")
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-	defer cancel()
+	ctx := t.Context()
 	wfMgr := f.handler.RunControl.Workflows
 	sess := f.sess
 	rec := f.rec
 
-	paused := make(chan struct{})
-	var pauseOnce sync.Once
+	firstRunExited := make(chan struct{})
+	var (
+		pauseOnce     sync.Once
+		firstExitOnce sync.Once
+	)
+	inner := f.handler.Topology.Orchestrator
+	f.handler.Topology.Orchestrator = runFuncOrchestrator{
+		Orchestrator: inner,
+		run: func(runCtx context.Context, req orchestration.RunRequest) (*orchestration.RunResult, error) {
+			res, err := inner.Run(runCtx, req)
+			firstExitOnce.Do(func() { close(firstRunExited) })
+			return res, err
+		},
+	}
 
 	wfMgr.Phases.PhaseEnterHook = func(enterCtx context.Context, rc *workflowphases.RunContext, phase workflowdef.PhaseDef) error {
 		if rc == nil || phase.ID != "triage" {
@@ -35,7 +47,6 @@ func TestPauseBetweenPipelineStepsPreservesPauseAndResumesOnce(t *testing.T) {
 			if _, err := wfMgr.Controls.Pause(enterCtx, rc.RunID, "pause before triage"); err != nil {
 				t.Errorf("Pause run before triage: %v", err)
 			}
-			close(paused)
 		})
 		return nil
 	}
@@ -54,9 +65,9 @@ func TestPauseBetweenPipelineStepsPreservesPauseAndResumesOnce(t *testing.T) {
 	f.handler.Topology.StartOrchestratedTopologyForRun(ctx, sess.ID, run)
 
 	select {
-	case <-paused:
+	case <-firstRunExited:
 	case <-time.After(10 * time.Second):
-		t.Fatal("timed out waiting for the pipeline to pause")
+		t.Fatal("timed out waiting for paused pipeline goroutine to exit")
 	}
 
 	pausedRun, err := wfMgr.Store.Runs.Get(ctx, run.ID)
@@ -89,15 +100,27 @@ func TestPauseBetweenPipelineStepsPreservesPauseAndResumesOnce(t *testing.T) {
 
 func TestPauseWhilePipelineWaitsForPhasePreservesPauseAndResumes(t *testing.T) {
 	f := newTopologyAdvanceFixture(t, "")
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-	defer cancel()
+	ctx := t.Context()
 	wfMgr := f.handler.RunControl.Workflows
 	sess := f.sess
 	rec := f.rec
 
 	// Hold hunt's advance so triage waits in waitForWorkflowStagePhase while hunt is still current.
 	waiting := make(chan struct{})
-	var waitOnce sync.Once
+	firstRunExited := make(chan struct{})
+	var (
+		waitOnce      sync.Once
+		firstExitOnce sync.Once
+	)
+	inner := f.handler.Topology.Orchestrator
+	f.handler.Topology.Orchestrator = runFuncOrchestrator{
+		Orchestrator: inner,
+		run: func(runCtx context.Context, req orchestration.RunRequest) (*orchestration.RunResult, error) {
+			res, err := inner.Run(runCtx, req)
+			firstExitOnce.Do(func() { close(firstRunExited) })
+			return res, err
+		},
+	}
 
 	run, err := wfMgr.Starts.StartHuman(ctx, sess.ID, wire.StartWorkflowRunRequest{
 		WorkflowID: "bugbash", WorkflowVersion: "1.1.1", Request: "check bugs",
@@ -151,6 +174,11 @@ func TestPauseWhilePipelineWaitsForPhasePreservesPauseAndResumes(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("timed out waiting for pause during pipeline phase wait")
 	}
+	select {
+	case <-firstRunExited:
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for paused pipeline goroutine to exit")
+	}
 
 	pausedRun, err := wfMgr.Store.Runs.Get(ctx, run.ID)
 	testutil.FailErr(t, "Get paused run", err)
@@ -176,14 +204,11 @@ func TestPauseWhilePipelineWaitsForPhasePreservesPauseAndResumes(t *testing.T) {
 
 func TestResumeBetweenPauseErrorAndMarkReleaseContinuesPipeline(t *testing.T) {
 	f := newTopologyAdvanceFixture(t, "")
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-	defer cancel()
+	ctx := t.Context()
 	wfMgr := f.handler.RunControl.Workflows
 	sess := f.sess
 	rec := f.rec
 
-	before, stop := context.WithCancel(ctx)
-	defer stop()
 	var (
 		pauseOnce sync.Once
 		resumedCh = make(chan struct{})
@@ -196,7 +221,6 @@ func TestResumeBetweenPauseErrorAndMarkReleaseContinuesPipeline(t *testing.T) {
 			if _, err := wfMgr.Controls.Pause(enterCtx, rc.RunID, "pause before triage"); err != nil {
 				t.Errorf("Pause run: %v", err)
 			}
-			stop()
 		})
 		return nil
 	}
@@ -217,20 +241,21 @@ func TestResumeBetweenPauseErrorAndMarkReleaseContinuesPipeline(t *testing.T) {
 			callNum++
 			n := callNum
 			mu.Unlock()
+			res, err := inner.Run(runCtx, req)
 			if n == 1 {
-				_, err := inner.Run(before, req)
-				if !errors.Is(err, context.Canceled) {
-					return nil, err
+				nr, ok := runstate.IsNotRunnable(err)
+				if !ok || nr.Status != wire.WorkflowRunStatusPaused {
+					t.Errorf("first round err = %v, want paused NotRunnableError", err)
 				}
-				// Model an interrupted runner handing back a paused run. Resume
-				// under its active mark so only a remembered start can finish.
+				// Resume while the first goroutine STILL holds its activeTopologyRuns mark,
+				// so EnsurePhaseWork's StartOrchestratedTopologyForRun marks restart and
+				// the leaving round takes it up under the same lock.
 				if _, resumeErr := wfMgr.Controls.Resume(runCtx, req.Input["workflow_run_id"].(string)); resumeErr != nil {
 					t.Errorf("Resume between pause error and mark release: %v", resumeErr)
 				}
 				close(resumedCh)
-				return nil, &runstate.NotRunnableError{RunID: req.Input["workflow_run_id"].(string), Status: wire.WorkflowRunStatusPaused}
 			}
-			return inner.Run(runCtx, req)
+			return res, err
 		},
 	}
 
@@ -252,22 +277,162 @@ func TestResumeBetweenPauseErrorAndMarkReleaseContinuesPipeline(t *testing.T) {
 		return getErr == nil && cur != nil && cur.CurrentPhase == "expand"
 	})
 
-	if got := rec.dispatched(); len(got) != 4 {
-		t.Fatalf("dispatched stages = %d (%v), want 4", len(got), got)
+	mu.Lock()
+	rounds := callNum
+	mu.Unlock()
+	if rounds != 2 {
+		t.Fatalf("orchestrator rounds = %d, want 2 (restart mark should take up resume)", rounds)
+	}
+	assertEachStageDispatchedOnce(t, rec.dispatched(), []string{"hunt_correctness", "hunt_edges", "hunt_races", "triage"})
+}
+
+func TestPauseWhileFirstWorkerIsRunningThenResumeStartsEachWorkerOnce(t *testing.T) {
+	f := newTopologyAdvanceFixture(t, "")
+	ctx := t.Context()
+	wfMgr := f.handler.RunControl.Workflows
+	sess := f.sess
+	rec := f.rec
+
+	firstStarted := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	firstRunExited := make(chan error, 1)
+	var (
+		firstWorkerOnce sync.Once
+		firstExitOnce   sync.Once
+	)
+	origDispatch := rec.dispatchAndSettle
+	rec.dispatchAndSettle = func(dCtx context.Context, batchID, unitID string, result wire.WorkerResult) (*orchestration.TopologyUnit, error) {
+		isFirst := false
+		firstWorkerOnce.Do(func() { isFirst = true })
+		if isFirst {
+			if _, err := rec.TopologyWorkers.DispatchUnit(dCtx, batchID, unitID); err != nil {
+				return nil, err
+			}
+			claimed, err := f.queue.ClaimNext(dCtx, worker.ClaimRequest{
+				ProjectID:       f.project.ID,
+				ClaimedBy:       "pause-test-worker",
+				ExecutionTarget: wire.ExecutionTargetLocal,
+			})
+			if err != nil || claimed == nil {
+				return nil, errors.New("claim first worker failed")
+			}
+			// The first worker is now running in worker_jobs. Hold it open until
+			// Pause commits, then complete it using the test context (independent
+			// of waveCtx cancellation, like a real worker process).
+			close(firstStarted)
+			select {
+			case <-releaseFirst:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+			if settled, err := f.queue.Complete(ctx, claimed, result); err != nil || !settled {
+				return nil, errors.New("complete first worker after pause failed")
+			}
+			return rec.TopologyWorkers.GetUnit(ctx, batchID, unitID)
+		}
+		return origDispatch(dCtx, batchID, unitID, result)
+	}
+
+	inner := f.handler.Topology.Orchestrator
+	f.handler.Topology.Orchestrator = runFuncOrchestrator{
+		Orchestrator: inner,
+		run: func(runCtx context.Context, req orchestration.RunRequest) (*orchestration.RunResult, error) {
+			res, err := inner.Run(runCtx, req)
+			firstExitOnce.Do(func() { firstRunExited <- err })
+			return res, err
+		},
+	}
+	wfMgr.Children.EnsurePhaseWork = func(resumeCtx context.Context, resumed *wire.WorkflowRun, _ workflow.PhaseWorkRequest) (workflow.WakeOutcome, error) {
+		if err := f.handler.Topology.StartOrchestratedTopologyForRun(resumeCtx, resumed.SessionID, resumed); err != nil {
+			return workflow.WakeOutcomeError, err
+		}
+		return workflow.WakeOutcomeHeld, nil
+	}
+
+	run, err := wfMgr.Starts.StartHuman(ctx, sess.ID, wire.StartWorkflowRunRequest{
+		WorkflowID: "bugbash", WorkflowVersion: "1.1.1", Request: "check bugs",
+	})
+	testutil.FailErr(t, "StartHuman bugbash", err)
+
+	f.handler.Topology.StartOrchestratedTopologyForRun(ctx, sess.ID, run)
+
+	select {
+	case <-firstStarted:
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for first worker to start")
+	}
+
+	_, err = wfMgr.Controls.Pause(ctx, run.ID, "pause while first worker is running")
+	testutil.FailErr(t, "Pause while first worker is running", err)
+	close(releaseFirst)
+
+	select {
+	case firstErr := <-firstRunExited:
+		nr, ok := runstate.IsNotRunnable(firstErr)
+		if !ok || nr.Status != wire.WorkflowRunStatusPaused {
+			t.Fatalf("first topology round err = %v, want paused NotRunnableError", firstErr)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for paused topology round to exit")
+	}
+
+	pausedRun, err := wfMgr.Store.Runs.Get(ctx, run.ID)
+	testutil.FailErr(t, "Get paused run", err)
+	if pausedRun.Status != wire.WorkflowRunStatusPaused {
+		t.Fatalf("run status after pause = %q, want %q", pausedRun.Status, wire.WorkflowRunStatusPaused)
+	}
+
+	resumed, err := wfMgr.Controls.Resume(ctx, run.ID)
+	testutil.FailErr(t, "Resume paused run", err)
+	if resumed.Status != wire.WorkflowRunStatusRunning {
+		t.Fatalf("resumed status = %q, want running", resumed.Status)
+	}
+
+	testutil.WaitFor(t, "workflow completes after resume from in-flight worker pause", func() bool {
+		cur, getErr := wfMgr.Store.Runs.Get(ctx, run.ID)
+		return getErr == nil && cur != nil && cur.CurrentPhase == "expand"
+	})
+
+	assertEachStageDispatchedOnce(t, rec.dispatched(), []string{"hunt_correctness", "hunt_edges", "hunt_races", "triage"})
+}
+
+func assertEachStageDispatchedOnce(t *testing.T, dispatched, want []string) {
+	t.Helper()
+	counts := make(map[string]int, len(want))
+	for _, stage := range dispatched {
+		counts[stage]++
+	}
+	if len(dispatched) != len(want) {
+		t.Fatalf("dispatched stages = %d (%v), want %d (%v)", len(dispatched), dispatched, len(want), want)
+	}
+	for _, stage := range want {
+		if counts[stage] != 1 {
+			t.Fatalf("stage %q dispatched %d times (%v), want 1", stage, counts[stage], dispatched)
+		}
 	}
 }
 
 func TestEngineRestartWhilePausedThenResumeContinuesPipeline(t *testing.T) {
 	f := newTopologyAdvanceFixture(t, "")
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-	defer cancel()
+	ctx := t.Context()
 	wfMgr := f.handler.RunControl.Workflows
 	sess := f.sess
 	rec := f.rec
 
-	before, stop := context.WithCancel(ctx)
-	defer stop()
-	var pauseOnce sync.Once
+	firstRunExited := make(chan struct{})
+	var (
+		pauseOnce     sync.Once
+		firstExitOnce sync.Once
+	)
+	inner := f.handler.Topology.Orchestrator
+	f.handler.Topology.Orchestrator = runFuncOrchestrator{
+		Orchestrator: inner,
+		run: func(runCtx context.Context, req orchestration.RunRequest) (*orchestration.RunResult, error) {
+			res, err := inner.Run(runCtx, req)
+			firstExitOnce.Do(func() { close(firstRunExited) })
+			return res, err
+		},
+	}
 
 	wfMgr.Phases.PhaseEnterHook = func(enterCtx context.Context, rc *workflowphases.RunContext, phase workflowdef.PhaseDef) error {
 		if rc == nil || phase.ID != "triage" {
@@ -277,7 +442,6 @@ func TestEngineRestartWhilePausedThenResumeContinuesPipeline(t *testing.T) {
 			if _, err := wfMgr.Controls.Pause(enterCtx, rc.RunID, "pause before restart"); err != nil {
 				t.Errorf("Pause run: %v", err)
 			}
-			stop()
 		})
 		return nil
 	}
@@ -287,16 +451,12 @@ func TestEngineRestartWhilePausedThenResumeContinuesPipeline(t *testing.T) {
 	})
 	testutil.FailErr(t, "StartHuman bugbash", err)
 
-	_, err = f.handler.Topology.Orchestrator.Run(before, orchestration.RunRequest{
-		SessionID: sess.ID, WorkflowID: run.WorkflowID, WorkflowVersion: run.WorkflowVersion,
-		Input: map[string]any{
-			"project_id": sess.ProjectID, "project_dir": sess.WorkspacePath,
-			"workflow_run_id": run.ID, "workflow_id": run.WorkflowID, "workflow_version": run.WorkflowVersion,
-			"blueprint_path": run.BlueprintPath,
-		},
-	})
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("pipeline at shutdown: %v", err)
+	f.handler.Topology.StartOrchestratedTopologyForRun(ctx, sess.ID, run)
+
+	select {
+	case <-firstRunExited:
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for paused pipeline to exit before restart")
 	}
 
 	// Simulate engine restart: boot recovery runs while paused and must leave the run paused.
@@ -316,6 +476,13 @@ func TestEngineRestartWhilePausedThenResumeContinuesPipeline(t *testing.T) {
 		t.Fatalf("dispatched stages after restart while paused = %d (%v), want 3", len(got), got)
 	}
 
+	// Now wire EnsurePhaseWork on the restarted runtime and resume.
+	wfMgr.Children.EnsurePhaseWork = func(resumeCtx context.Context, resumed *wire.WorkflowRun, _ workflow.PhaseWorkRequest) (workflow.WakeOutcome, error) {
+		if err := f.handler.Topology.StartOrchestratedTopologyForRun(resumeCtx, resumed.SessionID, resumed); err != nil {
+			return workflow.WakeOutcomeError, err
+		}
+		return workflow.WakeOutcomeHeld, nil
+	}
 	resumed, err := wfMgr.Controls.Resume(ctx, run.ID)
 	testutil.FailErr(t, "Resume after restart", err)
 	if resumed.Status != wire.WorkflowRunStatusRunning {

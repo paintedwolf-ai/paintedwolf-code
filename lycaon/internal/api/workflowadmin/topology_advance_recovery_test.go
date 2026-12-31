@@ -105,8 +105,9 @@ func (noHumanApproval) HumanApprovalAwaiting(context.Context, string) (bool, err
 
 type topologyAdvanceFixture struct {
 	*routesFixture
-	sess *wire.Session
-	rec  *recordingTopologyWorkers
+	sess  *wire.Session
+	rec   *recordingTopologyWorkers
+	queue worker.WorkerQueue
 }
 
 func newTopologyAdvanceFixture(t *testing.T, rawErrText string) *topologyAdvanceFixture {
@@ -159,7 +160,7 @@ func newTopologyAdvanceFixture(t *testing.T, rawErrText string) *topologyAdvance
 		},
 		Catalog: func() (*extpacks.EffectiveCatalog, error) { return stock, nil },
 	})
-	return &topologyAdvanceFixture{routesFixture: f, sess: sess, rec: rec}
+	return &topologyAdvanceFixture{routesFixture: f, sess: sess, rec: rec, queue: queue}
 }
 
 func TestBugbashWaveAdvanceFailureWakesCoordinatorAndContinuesToTriage(t *testing.T) {
