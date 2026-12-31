@@ -43,26 +43,24 @@ describe("files tree window state", () => {
   it("keeps an explicit Show claim until the next resize clears it", () => {
     setLayoutViewportWidth(1200);
     flush();
-    createRoot((dispose) => {
-      try {
-        const layout = createFilesTreeLayout(() => undefined);
-        flush();
-        expect(filesTreeClaimed()).toBe(false);
-        layout.showFilesTree();
-        flush();
-        expect(filesTreeCollapsed()).toBe(false);
-        expect(filesTreeClaimed()).toBe(true);
-        // Same viewport width keeps the claim active.
-        setLayoutViewportWidth(1200);
-        flush();
-        expect(filesTreeClaimed()).toBe(true);
-        // Transitioning viewport width through layout releases the claim.
-        setLayoutViewportWidth(960);
-        flush();
-        expect(filesTreeClaimed()).toBe(false);
-      } finally {
-        dispose();
-      }
-    });
+    const { layout, dispose } = createRoot((dispose) => ({ layout: createFilesTreeLayout(() => undefined), dispose }));
+    try {
+      flush();
+      expect(filesTreeClaimed()).toBe(false);
+      layout.showFilesTree();
+      flush();
+      expect(filesTreeCollapsed()).toBe(false);
+      expect(filesTreeClaimed()).toBe(true);
+      // Same viewport width keeps the claim active.
+      setLayoutViewportWidth(1200);
+      flush();
+      expect(filesTreeClaimed()).toBe(true);
+      // Transitioning viewport width through layout releases the claim.
+      setLayoutViewportWidth(960);
+      flush();
+      expect(filesTreeClaimed()).toBe(false);
+    } finally {
+      dispose();
+    }
   });
 });
