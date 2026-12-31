@@ -35,11 +35,11 @@ func TestListsFolders(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			engine := archiveTestEngine(t)
 			deps := engine.deps()
-			deps.ProjectOverlayRootPaths = func(context.Context, *api.Session) []string {
+			deps.ProjectOverlayRootPaths = func(context.Context, *api.Session) ([]string, error) {
 				if tc.project == "" {
-					return nil
+					return nil, nil
 				}
-				return []string{tc.project}
+				return []string{tc.project}, nil
 			}
 			engine.SetDeps(deps)
 			for _, agent := range []string{"", "coordinator"} {

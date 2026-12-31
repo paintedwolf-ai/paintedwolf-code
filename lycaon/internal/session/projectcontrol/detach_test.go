@@ -154,7 +154,7 @@ func TestEveryKindOfDependentCountsEverywhere(t *testing.T) {
 // show the folders hears of the folder too, also when no work ended.
 func TestChatsHearWhatTheRemovalOfAFolderDid(t *testing.T) {
 	sessions := &detachSessions{sessions: []*api.Session{
-		{ID: "had work", ProjectID: "project", WorkspaceRootID: "two"}, {ID: "its worker", ProjectID: "project", ParentSessionID: "had work"},
+		{ID: "had work", ProjectID: "project", WorkspaceRootID: "two"}, {ID: "its worker", ProjectID: "project", ParentSessionID: "had work", RootSessionID: "had work"},
 		{ID: "had none", ProjectID: "project", WorkspaceRootID: "two"}, {ID: "foreign", ProjectID: "foreign"},
 	}}
 	actions := &detachActions{sessions: sessions}

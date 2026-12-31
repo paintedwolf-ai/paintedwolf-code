@@ -28,7 +28,7 @@ import (
 
 // TaskToolDeps wires the native task spawn tool.
 type TaskToolDeps struct {
-	Lanes *WorkerLanes
+	Lanes            *WorkerLanes
 	Queue            WorkerQueue
 	Agents           orchestration.AgentRegistry
 	Workers          WorkersConfig

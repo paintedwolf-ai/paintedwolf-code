@@ -65,8 +65,8 @@ func TestAdmitChecksLaneWorkspaceFolders(t *testing.T) {
 			Op:       workerrecords.Op{ID: "admit-zero-edit-b"},
 			WorkerID: f.workerID,
 			Facts: workerlane.Facts{
-				Write:      true,
-				HasLane:    true,
+				Write:   true,
+				HasLane: true,
 			},
 			Roots:        rootsB,
 			ActiveRootID: "r1",
@@ -93,7 +93,7 @@ func TestAdmitChecksLaneWorkspaceFolders(t *testing.T) {
 			Facts: workerlane.Facts{
 				Write:        true,
 				HasLane:      true,
-				BuildFrom: "cp-1",
+				BuildFrom:    "cp-1",
 				LastResultID: "result-1",
 			},
 			Roots:        rootsB,
@@ -146,7 +146,7 @@ func TestAdmitChecksLaneWorkspaceFolders(t *testing.T) {
 			Facts: workerlane.Facts{
 				Write:        true,
 				HasLane:      true,
-				BuildFrom: "cp-1",
+				BuildFrom:    "cp-1",
 				LastResultID: "result-1",
 			},
 			Roots:        reqRoots,

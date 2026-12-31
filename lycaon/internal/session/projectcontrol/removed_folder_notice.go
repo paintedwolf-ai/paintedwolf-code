@@ -41,8 +41,11 @@ func (m *Service) ChatsToTell(ctx context.Context, projectID string, ended RootD
 		return nil, err
 	}
 	var notices []projectremoval.ChatNotice
-	place := map[string]int{}
+	place, chats := map[string]int{}, map[string]string{}
 	for _, sess := range sessions {
+		if sess != nil {
+			chats[sess.ID] = sessiontree.Root(sess)
+		}
 		if sess != nil && sess.ProjectID == projectID && !sess.IsWorkerChild() {
 			place[sess.ID] = len(notices)
 			notices = append(notices, projectremoval.ChatNotice{ChatID: sess.ID})
@@ -50,7 +53,7 @@ func (m *Service) ChatsToTell(ctx context.Context, projectID string, ended RootD
 	}
 	// The work of a deleted chat has no chat to go to.
 	chatOf := func(sessionID string) (*projectremoval.ChatNotice, bool) {
-		at, ok := place[sessiontree.RootID(ctx, m.sessionStore, sessionID)]
+		at, ok := place[chats[sessionID]]
 		if !ok {
 			return nil, false
 		}
