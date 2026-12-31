@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -654,6 +655,72 @@ func TestDamagedWorkerAndPeerShareBoard(t *testing.T) {
 	damaged := states[workerID]
 	if damaged.State != api.WorkerStateWorking || damaged.Reason != api.WorkerStateReasonInstructionsUnreadable || damaged.LatestJobID != "active" || states[peer].State != api.WorkerStateIdle {
 		t.Fatalf("board = %+v", rows)
+	}
+}
+
+// damagedJobs answers for the listed jobs as the store does for a stored value it cannot use.
+type damagedJobs struct {
+	jobs
+	damaged map[string]bool
+}
+
+func (j damagedJobs) ReadTask(ctx context.Context, id string) (*api.WorkerTask, bool, error) {
+	task, found, err := j.jobs.ReadTask(ctx, id)
+	if !j.damaged[id] {
+		return task, found, err
+	}
+	readable := *task
+	readable.WorkspaceKind = api.WorkerWorkspaceKindUnreadable
+	return nil, false, &jobstate.DamagedError{Task: &readable, Err: errors.New("unknown merge status")}
+}
+
+// A damaged job says so on its own worker, and leaves every other worker listed and usable.
+func TestADamagedJobLeavesOtherWorkersListed(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		settled bool
+		earlier bool
+		want    workerstate.View
+	}{
+		{name: "running", want: workerstate.View{State: workerstate.Working, Reason: workerstate.ReasonUnreadable}},
+		{name: "settled", settled: true, want: workerstate.View{State: workerstate.Recovering, Reason: workerstate.ReasonUnreadable}},
+		{name: "earlier round", settled: true, earlier: true, want: workerstate.View{State: workerstate.Working}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			for _, name := range []string{"first", "second", "third"} {
+				id, job := f.worker(t, name, "implementer"), "job-"+name
+				f.admit(t, id, job, api.WorkerStatusRunning)
+				if name != "second" || tc.settled {
+					f.settle(t, id, job, "checkpoint-"+name, []string{name + ".go"})
+				}
+				if name == "second" && tc.earlier {
+					f.admit(t, id, "job-second-next", api.WorkerStatusRunning)
+				}
+			}
+			f.source.Reader.Jobs = damagedJobs{jobs: f.jobs, damaged: map[string]bool{"job-second": true}}
+
+			roster, err := f.source.Build(t.Context(), "coord")
+			testutil.FailErr(t, "build roster", err)
+			if got := rowByName(t, roster, "second"); got.State != tc.want.State || got.Reason != tc.want.Reason {
+				t.Errorf("damaged worker = %s (%s), want %s (%s)", got.State, got.Reason, tc.want.State, tc.want.Reason)
+			}
+			for _, name := range []string{"first", "third"} {
+				if got := rowByName(t, roster, name); got.State != workerstate.Delivered || !slices.Equal(got.Changed.Shown, []string{name + ".go"}) || len(got.ResultOps) == 0 {
+					t.Errorf("worker beside a damaged one = %+v", got)
+				}
+			}
+			board, err := f.source.Board(t.Context(), "coord")
+			testutil.FailErr(t, "read board", err)
+			if len(board) != 3 {
+				t.Errorf("board lists %d workers, want 3", len(board))
+			}
+			tools, err := f.source.Reader.SessionAffordances(t.Context(), f.coord, workerops.AffordanceScope{})
+			testutil.FailErr(t, "read the coordinator's worker tools", err)
+			if !tools.InstructWorker || !tools.WorkerCancel || len(tools.ObservedRounds) != 3 {
+				t.Errorf("worker tools = %+v", tools)
+			}
+		})
 	}
 }
 

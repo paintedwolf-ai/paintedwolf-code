@@ -189,6 +189,10 @@ func (s *SQLStore) settleWorkerRoundTx(
 		UnhandledResults:        int(unhandled),
 	}
 
+	// The next round takes its scope and files from this job.
+	if settledTask.WorkspaceKind == api.WorkerWorkspaceKindUnreadable {
+		facts.Refusal = api.WorkerRoundNextRefusedInstructionsUnreadable
+	}
 	pre := workerstate.DecideSettlement(facts)
 	if pre.AdmitNext && s.settlementCheck != nil {
 		scope := settledTask.EffectiveScope()

@@ -539,6 +539,7 @@ func TestNextWorkerDoneWatchMatchesBeforeOrAfterAcrossGeneratedHistories(t *test
 		api.WorkerRoundNextRefusedWorkflowStopped,
 		api.WorkerRoundNextRefusedApprovalWithdrawn,
 		api.WorkerRoundNextRefusedWriteOverlap,
+		api.WorkerRoundNextRefusedInstructionsUnreadable,
 	}
 
 	database := testdbfixture.Open(t, "watch_histories.db")

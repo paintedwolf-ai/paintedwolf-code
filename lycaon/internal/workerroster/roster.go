@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -257,18 +258,8 @@ func priority(s workerstate.State) int {
 
 func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workerops.Snapshot) (Row, error) {
 	w := snap.Worker
-	var latestJob *api.WorkerTask
 	latest, hasLatest := snap.Latest()
-	if hasLatest && s.Reader.Jobs != nil {
-		job, found, readErr := s.Reader.Jobs.ReadTask(ctx, latest.JobID)
-		if readErr != nil {
-			return Row{}, readErr
-		}
-		if found {
-			latestJob = job
-		}
-	}
-	wsState, err := s.workspaceState(ctx, actor, snap, latestJob)
+	wsState, err := s.workspaceState(ctx, actor, snap)
 	if err != nil {
 		return Row{}, err
 	}
@@ -367,7 +358,7 @@ func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workero
 	return row, nil
 }
 
-func (s Source) workspaceState(ctx context.Context, actor workerrecords.Actor, snap workerops.Snapshot, latestJob *api.WorkerTask) (api.WorkerRosterWorkspaceState, error) {
+func (s Source) workspaceState(ctx context.Context, actor workerrecords.Actor, snap workerops.Snapshot) (api.WorkerRosterWorkspaceState, error) {
 	if snap.Facts.Recovery != workerstate.NoRecovery {
 		return api.WorkerRosterWorkspaceStateRecovering, nil
 	}
@@ -375,6 +366,7 @@ func (s Source) workspaceState(ctx context.Context, actor workerrecords.Actor, s
 	if err != nil {
 		return "", err
 	}
+	latestJob := snap.LatestJob
 	latest, hasLatest := snap.Latest()
 	if hasLatest {
 		switch workerrecords.WorkspaceKindOf(latestJob) {
@@ -512,6 +504,9 @@ func (s Source) changedPaths(ctx context.Context, snap workerops.Snapshot, jobID
 		job = snap.LatestResultJob
 	default:
 		earlier, ok, err := s.Reader.Jobs.ReadTask(ctx, jobID)
+		if ctx.Err() == nil && db.IsDamaged(err) {
+			return nil, nil
+		}
 		if err != nil || !ok {
 			return nil, err
 		}

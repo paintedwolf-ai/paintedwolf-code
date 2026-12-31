@@ -602,11 +602,11 @@ func (s *Service) historyResultOps(ctx context.Context, actor workerrecords.Acto
 		if r.ResultID == "" {
 			continue
 		}
-		rf, err := s.Reader.ResultFacts(ctx, evalSnap, r.ResultID)
+		ops, err := s.Reader.ResultOps(ctx, evalSnap, r.ResultID)
 		if err != nil {
 			return nil, err
 		}
-		opsOut[r.ResultID] = workerstate.DeriveResult(evalSnap.Facts, rf)
+		opsOut[r.ResultID] = ops
 	}
 	return opsOut, nil
 }

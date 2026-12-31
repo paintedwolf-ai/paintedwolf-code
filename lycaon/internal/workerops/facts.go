@@ -10,7 +10,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -142,11 +144,11 @@ func (r Reader) Read(ctx context.Context, actor workerrecords.Actor, w workerrec
 			continue
 		}
 		if _, seen := snap.RoundChanges[round.ResultID]; !seen {
-			job, _, err := r.readJob(ctx, round.JobID)
+			job, _, err := r.readable().ReadTask(ctx, round.JobID)
 			if err != nil {
 				return Snapshot{}, err
 			}
-			snap.RoundChanges[round.ResultID] = RoundChangeForJob(round, job, snap.Dispositions[round.ResultID])
+			snap.RoundChanges[round.ResultID] = RoundChangeForJob(round, jobOrNone(job), snap.Dispositions[round.ResultID])
 		}
 	}
 	return snap, nil
@@ -154,13 +156,15 @@ func (r Reader) Read(ctx context.Context, actor workerrecords.Actor, w workerrec
 
 // ReadBounded derives one worker's state and loads at most recentLimit newest
 // rounds (zero loads only the latest round when present), keeping query work
-// independent of total round history.
+// independent of total round history. A damaged job never fails the read: when
+// it is the latest round's, the state says that it cannot be read.
 func (r Reader) ReadBounded(ctx context.Context, actor workerrecords.Actor, w workerrecords.Worker, recentLimit int) (Snapshot, error) {
 	summary, err := r.Records.ReadStateSummary(ctx, actor, w.ID)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	reader := workeroutcomes.StateReader{Jobs: r.Jobs, Decisions: r.Decisions, ApprovalWait: r.ApprovalWait, Readiness: r.Readiness}
+	jobs := r.readable()
+	reader := workeroutcomes.StateReader{Jobs: jobs, Decisions: r.Decisions, ApprovalWait: r.ApprovalWait, Readiness: r.Readiness}
 	state, err := reader.Observe(ctx, actor, w, summary, nil)
 	if err != nil {
 		return Snapshot{}, err
@@ -181,6 +185,10 @@ func (r Reader) ReadBounded(ctx context.Context, actor workerrecords.Actor, w wo
 		}
 	}
 	snap.Facts, snap.View = state.Facts, state.View
+	if latest := summary.LatestRound; latest != nil && jobs.unreadable[latest.JobID] {
+		snap.Facts.InstructionsUnreadable = true
+		snap.View = workerstate.Derive(snap.Facts)
+	}
 	snap.LatestJob, snap.LatestResultJob = state.LatestJob, state.LatestResultJob
 	if latest := summary.LatestRound; latest != nil {
 		if recentLimit > 1 && latest.Ordinal > 1 {
@@ -207,11 +215,11 @@ func (r Reader) ReadBounded(ctx context.Context, actor workerrecords.Actor, w wo
 		case snap.LatestResultJob != nil && snap.LatestResultJob.ID == round.JobID:
 			job = *snap.LatestResultJob
 		default:
-			var err error
-			job, _, err = r.readJob(ctx, round.JobID)
+			read, _, err := jobs.ReadTask(ctx, round.JobID)
 			if err != nil {
 				return err
 			}
+			job = jobOrNone(read)
 		}
 		snap.RoundChanges[round.ResultID] = RoundChangeForJob(round, job, snap.Dispositions[round.ResultID])
 		return nil
@@ -351,6 +359,43 @@ func (r Reader) readJob(ctx context.Context, jobID string) (api.WorkerTask, bool
 	return *job, true, nil
 }
 
+// readableJobs reads what a damaged job still holds and notes which jobs could
+// not be read whole. Any other failure stays an error.
+type readableJobs struct {
+	jobs       Jobs
+	unreadable map[string]bool
+}
+
+func (r Reader) readable() readableJobs {
+	return readableJobs{jobs: r.Jobs, unreadable: map[string]bool{}}
+}
+
+func (j readableJobs) ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error) {
+	if j.jobs == nil {
+		return nil, false, nil
+	}
+	stored, found, err := j.jobs.ReadTask(ctx, jobID)
+	job, damaged, err := jobstate.ReadableTask(stored, err)
+	if db.IsDamaged(err) {
+		j.unreadable[jobID] = true
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if damaged || job != nil && job.WorkspaceKind == api.WorkerWorkspaceKindUnreadable {
+		j.unreadable[jobID] = true
+	}
+	return job, found || damaged, nil
+}
+
+func jobOrNone(job *api.WorkerTask) api.WorkerTask {
+	if job == nil {
+		return api.WorkerTask{}
+	}
+	return *job
+}
+
 // ResultFacts gathers the host facts for one result of snap.
 func (r Reader) ResultFacts(ctx context.Context, snap Snapshot, resultID string) (workerstate.ResultFacts, error) {
 	idx := -1
@@ -420,9 +465,13 @@ func (r Reader) resultFactsForRound(
 	return rf, nil
 }
 
-// ResultOps derives the operations admitted on one result of snap.
+// ResultOps derives the operations admitted on one result of snap. A result
+// that depends on a damaged job admits none.
 func (r Reader) ResultOps(ctx context.Context, snap Snapshot, resultID string) ([]workerstate.Operation, error) {
 	rf, err := r.ResultFacts(ctx, snap, resultID)
+	if ctx.Err() == nil && db.IsDamaged(err) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}

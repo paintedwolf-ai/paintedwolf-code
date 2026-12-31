@@ -795,10 +795,6 @@ WITH RECURSIVE chain(ordinal, next_round) AS (
 SELECT CAST(COALESCE((SELECT MAX(live.ordinal) FROM worker_rounds live WHERE live.worker_id = sqlc.arg(worker_id)), 0) AS INTEGER) AS live,
        CAST(COALESCE((SELECT MAX(chain.ordinal) FROM chain), 0) AS INTEGER) AS reached;
 
--- name: SetSettledWorkerRoundCheckpoint :execrows
-UPDATE worker_rounds SET checkpoint_id = CAST(sqlc.arg(checkpoint_id) AS TEXT)
-WHERE job_id = sqlc.arg(job_id) AND settled_at IS NOT NULL AND checkpoint_id = '';
-
 -- All intervening losses matter, including generations no round ever used.
 -- name: ListWorkerRoundLosses :many
 SELECT p.generation, p.lost_lane_ref, p.lost_round_job_id
