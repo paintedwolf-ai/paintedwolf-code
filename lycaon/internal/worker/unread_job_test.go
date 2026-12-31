@@ -286,6 +286,39 @@ func TestARoundWhoseClaimCannotBeRenewedAtItsStartIsNotEnded(t *testing.T) {
 	}
 }
 
+// A machine that sleeps past a lease, or a renewal that fails, leaves the claim
+// with the execution that still runs. Only one left by an ended execution is
+// given back.
+func TestAnExpiredClaimStaysWithItsRunningExecution(t *testing.T) {
+	q, database := queueThatFailsOnce(t)
+	id := enqueueCancellationWorker(t, q)
+	task := claimCancellationWorker(t, q)
+	executor := &steppedExecutor{}
+	poller := NewLocalWorkerPoller(q, q.reads, executor, DefaultWorkersConfig(), discardOutcomeRecorder{})
+	executor.step = func() {
+		for range 2 {
+			expireCancellationClaim(t, q, id)
+			database.Arm(claimRenewal, 1)
+			testutil.FailErr(t, "maintain", poller.maintain(t.Context()))
+			if !database.Fired() {
+				t.Fatal("the renewal did not fail")
+			}
+			held, _, err := q.reads.ReadTask(t.Context(), id)
+			testutil.FailErr(t, "read the running worker", err)
+			if held.Status != api.WorkerStatusRunning || held.ClaimToken != task.ClaimToken {
+				t.Fatalf("a running worker lost its claim: %+v", held)
+			}
+			if again, err := q.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "fixture"}); err == nil {
+				t.Fatalf("claimed %+v beside the running worker", again)
+			}
+		}
+	}
+	executeClaimed(t, poller, task)
+	if got := jobStatus(t, q, id); got != api.WorkerStatusComplete || executor.runs != 1 {
+		t.Fatalf("status=%s runs=%d", got, executor.runs)
+	}
+}
+
 // coordinatorView is what a coordinator learns of its workers' results.
 type coordinatorView struct{ told, proved []string }
 
