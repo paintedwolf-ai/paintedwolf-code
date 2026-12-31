@@ -83,7 +83,9 @@ function WorkerTranscriptListScope(props: WorkerTranscriptListProps) {
   } | null>(null);
   createEffect(
     () => [findController.isOpen(), findController.query()] as const,
-    () => setPendingFindReveal(null),
+    () => {
+      setPendingFindReveal(null);
+    },
   );
   const dispatchFindReveal = (
     key: string,

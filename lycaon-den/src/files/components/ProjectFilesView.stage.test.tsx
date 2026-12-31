@@ -590,7 +590,7 @@ describe("ProjectFilesView stage chrome", () => {
     appStore.actions.setSidecarStatus("connected");
     const base = getLycaonClient()!;
     const getSourceWorkspace = vi.fn(async () => {
-      throw new BackendTransportError("connection reset");
+      throw new BackendTransportError(new Error("connection reset"), "unreachable");
     });
     const client = stubFilesClient({ ...base, getSourceWorkspace });
     const [presence, setPresence] = createSignal<ResidentPresence>("idle");
