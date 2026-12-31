@@ -57,6 +57,8 @@ type restoreReview struct {
 	files                      []RestoreFile
 	inputs                     map[string]RestoreContent
 	previewBytes               int64
+	// replacedLink is the last linked folder listed; files are visited in order.
+	replacedLink string
 }
 
 func (r *restoreReview) close() { _ = os.RemoveAll(r.scratch) }
@@ -154,7 +156,6 @@ func (r *restoreReview) prepareFiles(ctx context.Context, dir string, staged, wo
 		ordered = append(ordered, path)
 	}
 	sort.Strings(ordered)
-	replaced := make(map[string]bool)
 	for _, path := range ordered {
 		rel, err := filepath.Rel(prefix, filepath.FromSlash(path))
 		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
@@ -169,8 +170,7 @@ func (r *restoreReview) prepareFiles(ctx context.Context, dir string, staged, wo
 			if err != nil {
 				return err
 			}
-			if link != "" && after.Exists && !replaced[link] {
-				replaced[link] = true
+			if link != "" && link != r.replacedLink && after.Exists {
 				if err := r.appendReplacedLink(top, prefix, link); err != nil {
 					return err
 				}
@@ -203,6 +203,7 @@ func (r *restoreReview) appendReplacedLink(top, prefix, link string) error {
 	if err != nil {
 		return err
 	}
+	r.replacedLink = link
 	r.appendFile(RestoreFile{Path: filepath.ToSlash(rel), Before: before})
 	return nil
 }
