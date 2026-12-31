@@ -141,12 +141,17 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 			return delivery, nil
 		}
 	}
+	leave, err := programstages.Enter(ctx, commandFolder(tctx, cwd))
+	if err != nil {
+		return externalLaunchFailure(err, toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone})
+	}
+	defer leave()
 	opts.Started = func(pid int) { noteJobProcess(ctx, pid, launchArgv) }
 	async, err := lycexec.StartPipelineAsync(ctx, []lycexec.Stage{{Name: launchArgv[0], Args: launchArgv[1:]}}, opts, nonNilWriter(streams.Output), nonNilWriter(streams.Error))
 	if err != nil {
 		return l.startFailure(ctx, err, argv[0], nonNilWriter(streams.Error))
 	}
-	stage := bgprocess.ProgramStage{Folder: commandFolder(tctx, cwd), Boundary: boundary, Report: report}
+	stage := bgprocess.ProgramStage{Boundary: boundary, Report: report}
 	if bound.lease != nil {
 		stage.Lease = bound.lease
 	}

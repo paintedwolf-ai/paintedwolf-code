@@ -258,9 +258,7 @@ func (j *SessionJobs) start(ctx context.Context, dir, commandLine string, rest *
 		job.process = process
 		j.mu.Unlock()
 	}
-	stages = programstages.Bound(func(stage bgprocess.ProgramStage) programstages.Settler {
-		return j.Registry.AttachProgramStage(context.WithoutCancel(jobCtx), j.SessionID, handle, stage)
-	})
+	stages = programstages.Bound(programstages.JobOf(context.WithoutCancel(jobCtx), j.Registry, j.SessionID, handle))
 	if beforeSetStop != nil {
 		beforeSetStop(handle)
 	}

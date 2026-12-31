@@ -106,10 +106,8 @@ func (r *ProgramRuntime) startProgramJob(ctx context.Context, e *programEvaluati
 				return settled, errors.Join(ending.err, attachErr)
 			},
 		})
-	}, func(handle string) func(bgprocess.ProgramStage) programstages.Settler {
-		return func(stage bgprocess.ProgramStage) programstages.Settler {
-			return registry.AttachProgramStage(context.WithoutCancel(ctx), session, handle, stage)
-		}
+	}, func(handle string) *programstages.Job {
+		return programstages.JobOf(context.WithoutCancel(ctx), registry, session, handle)
 	})
 	if err != nil {
 		return "", confine.StampedRefusal{}, err

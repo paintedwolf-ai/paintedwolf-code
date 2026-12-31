@@ -7,10 +7,9 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 )
 
-// ProgramStage is the place and confinement of one external process a program
-// job launched.
+// ProgramStage is the confinement of one external process a program job
+// launched.
 type ProgramStage struct {
-	Folder   Folder
 	Boundary confine.Boundary
 	Report   confine.Report
 	Lease    StageLease
@@ -36,6 +35,8 @@ type ProgramHistory struct {
 	NetworkOmitted int
 	GitTransports  []confine.GitTransportObservation
 	RefusalsShown  int
+	// Stays are the folders in which its processes work.
+	Stays []*ProgramStay
 }
 
 // Settle records one stage that settled before the job existed.
@@ -63,6 +64,7 @@ func (proc *Process) seed(history ProgramHistory) {
 	for _, transport := range history.GitTransports {
 		proc.program.transports = append(proc.program.transports, transport.Clone())
 	}
+	proc.program.stays = append(proc.program.stays, history.Stays...)
 	proc.refusals.advance(history.RefusalsShown)
 }
 
@@ -70,8 +72,8 @@ func (proc *Process) seed(history ProgramHistory) {
 // their processes run, then each stage's settled reports.
 type programStages struct {
 	live []StageLease
-	// places holds where each running stage works.
-	places []*Folder
+	// stays holds where each running stage works.
+	stays []*ProgramStay
 	// lineages names every stage's launch, which can outlive the stage.
 	lineages       []string
 	settled        confine.SandboxRefusals
@@ -89,7 +91,7 @@ func (p *programStages) endLocked() {
 		p.network = append(p.network, lease.ObservedHosts()...)
 		p.networkOmitted += lease.HostsOmitted()
 	}
-	p.live, p.places = nil, nil
+	p.live, p.stays = nil, nil
 }
 
 // JobConfinement is a job's confinement facts captured at one moment. A pipeline
@@ -213,28 +215,13 @@ func (r *Registry) AttachProgramStage(ctx context.Context, sessionID, handle str
 		return none
 	}
 	proc, err := r.jobs.lookup(sessionID, handle)
-	if err != nil || proc.kind != processKindProgram {
+	if err != nil || proc.kind != processKindProgram || stage.Lease == nil {
 		return none
 	}
 	r.jobs.mu.Lock()
 	if !proc.running {
 		r.jobs.mu.Unlock()
 		return none
-	}
-	place := &stage.Folder
-	proc.program.places = append(proc.program.places, place)
-	leave := func() {
-		if i := slices.Index(proc.program.places, place); i >= 0 {
-			proc.program.places = slices.Delete(proc.program.places, i, i+1)
-		}
-	}
-	if stage.Lease == nil {
-		r.jobs.mu.Unlock()
-		return func(confine.SandboxRefusals, []confine.EgressHost, ...confine.GitTransportObservation) {
-			r.jobs.mu.Lock()
-			defer r.jobs.mu.Unlock()
-			leave()
-		}
 	}
 	if !proc.boundary.Applied && stage.Boundary.Applied {
 		proc.boundary, proc.facts.Report = stage.Boundary, stage.Report
@@ -252,7 +239,6 @@ func (r *Registry) AttachProgramStage(ctx context.Context, sessionID, handle str
 	return func(refusals confine.SandboxRefusals, network []confine.EgressHost, transports ...confine.GitTransportObservation) {
 		r.jobs.mu.Lock()
 		defer r.jobs.mu.Unlock()
-		leave()
 		i := slices.Index(proc.program.live, stage.Lease)
 		if i < 0 {
 			return

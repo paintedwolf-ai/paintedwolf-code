@@ -54,14 +54,30 @@ func (r *Registry) admit(ctx context.Context, proc *Process, workDir string, cap
 
 // refusalLocked reports why a job cannot enter the table now.
 func (r *processTable) refusalLocked(proc *Process, workDir string, capacity func() error) error {
-	if r.closed || r.drains[proc.SessionID] != nil {
-		return ErrRegistryClosed
+	if err := r.admissionLocked(proc, Folder{RootID: proc.rootID, Dir: workDir}); err != nil {
+		return err
 	}
-	if reason, ok := r.checkAdmissionLocked(proc.ProjectID, proc.SessionID, proc.RootSessionID, Folder{RootID: proc.rootID, Dir: workDir}); !ok {
-		return r.teardownErrorLocked(proc.ProjectID, reason)
+	for _, stay := range proc.program.stays {
+		if stay.Ended() {
+			continue
+		}
+		if err := r.admissionLocked(proc, stay.folder); err != nil {
+			return err
+		}
 	}
 	r.pruneCompletedLocked(proc.SessionID)
 	return capacity()
+}
+
+// admissionLocked reports why proc cannot start work in place now.
+func (r *processTable) admissionLocked(proc *Process, place Folder) error {
+	if r.closed || r.drains[proc.SessionID] != nil {
+		return ErrRegistryClosed
+	}
+	if reason, ok := r.checkAdmissionLocked(proc.ProjectID, proc.SessionID, proc.RootSessionID, place); !ok {
+		return r.teardownErrorLocked(proc.ProjectID, reason)
+	}
+	return nil
 }
 
 // teardownErrorLocked words the refusal checkAdmissionLocked gave.
