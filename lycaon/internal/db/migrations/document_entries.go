@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	_ "embed"
 	"fmt"
+	"strings"
 )
 
 //go:embed document_entries.go
@@ -64,20 +65,78 @@ func settleEditorRetargets(ctx context.Context, tx *sql.Tx) error {
 	if err := rows.Close(); err != nil {
 		return err
 	}
-	for _, r := range retargets {
-		if _, err := tx.ExecContext(ctx, `UPDATE editor_documents AS d
- SET path=?1 || substr(d.path, length(?2)+1), revision=d.revision+1
- WHERE d.project_id=?3 AND d.branch_id=?4 AND d.root_id=?5
- AND (d.path=?2 OR substr(d.path, 1, length(?2)+1)=?2 || '/')
- AND rtrim(d.created_at,'Z') <= rtrim(?6,'Z')
- AND NOT EXISTS (SELECT 1 FROM editor_documents o WHERE o.project_id=d.project_id AND o.branch_id=d.branch_id
-  AND o.root_id=d.root_id AND o.path=?1 || substr(d.path, length(?2)+1))`,
-			r.to, r.from, r.project, r.branch, r.root, r.at); err != nil {
-			return fmt.Errorf("settle a renamed editor document: %w", err)
-		}
-	}
 	if len(retargets) == 0 {
 		return nil
+	}
+
+	type docKey struct{ project, branch, root, path string }
+	type docRow struct {
+		id, project, branch, root, origPath, curPath, createdAt string
+		moved                                                   int
+	}
+	docRows, err := tx.QueryContext(ctx, `SELECT id, project_id, branch_id, root_id, path, created_at FROM editor_documents ORDER BY rowid`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = docRows.Close() }()
+	var docs []docRow
+	for docRows.Next() {
+		var d docRow
+		if err := docRows.Scan(&d.id, &d.project, &d.branch, &d.root, &d.origPath, &d.createdAt); err != nil {
+			return err
+		}
+		d.curPath = d.origPath
+		docs = append(docs, d)
+	}
+	if err := docRows.Err(); err != nil {
+		return err
+	}
+	if err := docRows.Close(); err != nil {
+		return err
+	}
+
+	// Advance each document across chained committed renames before checking
+	// final occupancy, so a document opened later at an intermediate path does
+	// not block an earlier document from reaching its final destination.
+	for i := range docs {
+		d := &docs[i]
+		dCreated := strings.TrimRight(d.createdAt, "Z")
+		for _, r := range retargets {
+			if d.project != r.project || d.branch != r.branch || d.root != r.root {
+				continue
+			}
+			if dCreated > strings.TrimRight(r.at, "Z") {
+				continue
+			}
+			if d.curPath == r.from {
+				d.curPath = r.to
+				d.moved++
+			} else if strings.HasPrefix(d.curPath, r.from+"/") {
+				d.curPath = r.to + d.curPath[len(r.from):]
+				d.moved++
+			}
+		}
+	}
+
+	occupied := make(map[docKey]int, len(docs))
+	for _, d := range docs {
+		occupied[docKey{d.project, d.branch, d.root, d.origPath}]++
+	}
+	for i := range docs {
+		d := &docs[i]
+		if d.moved == 0 || d.curPath == d.origPath {
+			continue
+		}
+		dst := docKey{d.project, d.branch, d.root, d.curPath}
+		if occupied[dst] > 0 {
+			continue
+		}
+		src := docKey{d.project, d.branch, d.root, d.origPath}
+		occupied[src]--
+		occupied[dst]++
+		if _, err := tx.ExecContext(ctx, `UPDATE editor_documents SET path=?, revision=revision+? WHERE id=?`, d.curPath, d.moved, d.id); err != nil {
+			return fmt.Errorf("settle a renamed editor document: %w", err)
+		}
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE editor_mutations SET path=(SELECT path FROM editor_documents WHERE id=document_id)
  WHERE status IN ('prepared','file_applied')`)

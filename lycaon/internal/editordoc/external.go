@@ -155,7 +155,16 @@ func (r externalReconciler) reconcileObservedDocument(ctx context.Context, d *Do
 	previous := d.Revision
 	reappeared := d.Absent
 	rebound := fileID != "" && fileID != d.FileID
-	if rebound {
+	foreignFile := false
+	if rebound && d.HoldsDraft() && s.store != nil && s.store.db != nil {
+		var other int
+		if err := s.store.db.QueryRowContext(ctx,
+			`SELECT 1 FROM editor_documents WHERE project_id=? AND branch_id=? AND file_id=? AND id!=? LIMIT 1`,
+			d.ProjectID, d.BranchID.String(), fileID, d.ID).Scan(&other); err == nil {
+			foreignFile = true
+		}
+	}
+	if rebound && !foreignFile {
 		d.FileID = fileID
 	}
 	d.Absent = false
@@ -167,7 +176,7 @@ func (r externalReconciler) reconcileObservedDocument(ctx context.Context, d *Do
 		}
 		d.Diverged = true
 	case d.BaseSHA256 != read.SHA256:
-		if read.Binary || read.OverLimit || read.Encoding == "" {
+		if read.Binary || read.OverLimit || read.Encoding == "" || foreignFile {
 			if d.Diverged && settled {
 				return nil
 			}
