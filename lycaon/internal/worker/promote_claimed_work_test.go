@@ -292,6 +292,9 @@ func TestPromotionFinishesOnlyTheClaimedWork(t *testing.T) {
 				}
 				dirs := &promotionFolders{}
 				svc := &worker.MergeService{Queue: jobs, Branches: jobs, Sessions: jobs, Store: store, Workspace: dirs, Reject: mergeRejectFmt(t), DataDir: t.TempDir()}
+				if jobs.afterApply != nil {
+					svc.SetBeforeSettleForTest(func(context.Context) { jobs.afterApply() })
+				}
 				input := api.PromoteOverlayInput{}
 				if action == "drop" {
 					input.Resolutions = []api.WorkerPromoteResolution{{Path: "edit.txt", Action: api.WorkerPromoteResolutionActionDrop}}
@@ -385,6 +388,9 @@ func TestPromoteProjectEntries(t *testing.T) {
 				}
 			}
 			svc := &worker.MergeService{Queue: jobs, Branches: jobs, Sessions: jobs, Store: store, Reject: mergeRejectFmt(t), DataDir: t.TempDir()}
+			if jobs.afterApply != nil {
+				svc.SetBeforeSettleForTest(func(context.Context) { jobs.afterApply() })
+			}
 			in := api.PromoteOverlayInput{}
 			if scenario == "changed drop" || scenario == "changed after drop" || scenario == "replaced link" {
 				in.Resolutions = []api.WorkerPromoteResolution{{Path: "edit.txt", Action: api.WorkerPromoteResolutionActionDrop}}
