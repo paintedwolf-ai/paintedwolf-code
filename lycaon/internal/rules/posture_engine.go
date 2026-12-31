@@ -113,7 +113,7 @@ func (e *PostureRuleEngine) Evaluate(ctx context.Context, eval EvalContext) (*Ru
 	if err != nil {
 		return nil, err
 	}
-	outcome, err := evaluateOrderedRules(e.Registry, rules, eval)
+	outcome, err := evaluateOrderedRules(ctx, e.Registry, rules, eval)
 	if err != nil {
 		return nil, err
 	}
@@ -123,7 +123,7 @@ func (e *PostureRuleEngine) Evaluate(ctx context.Context, eval EvalContext) (*Ru
 	if e.Overlay != nil && e.projectSettingsApply(ctx, eval) {
 		hasOverlay := len(eval.OverlayRootPaths) > 0 || strings.TrimSpace(eval.ProjectDir) != ""
 		if hasOverlay {
-			overlayOutcome, err := e.Overlay.Evaluate(e.Registry, eval)
+			overlayOutcome, err := e.Overlay.Evaluate(ctx, e.Registry, eval)
 			if err != nil {
 				return nil, err
 			}

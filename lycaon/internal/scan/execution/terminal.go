@@ -179,9 +179,23 @@ func (r *Runner) notifyTerminal(ctx context.Context, job *api.CodeScan) {
 	}
 	callbackCtx, cancel := terminalCallbackContext(ctx)
 	defer cancel()
-	if worker, err := r.workerSource(callbackCtx, job); err != nil || worker != nil {
+	worker, err := r.workerSource(callbackCtx, job)
+	if err != nil {
+		slog.WarnContext(callbackCtx, "read scan worker source before terminal notification", "scan_id", job.ID, "error", err)
 		return
 	}
+	if worker != nil {
+		return
+	}
+	r.OnTerminal(callbackCtx, *job)
+}
+
+func (r *Runner) notifyTerminalForWorker(ctx context.Context, job *api.CodeScan, worker *scanbase.WorkerSource) {
+	if r == nil || r.OnTerminal == nil || job == nil || worker != nil {
+		return
+	}
+	callbackCtx, cancel := terminalCallbackContext(ctx)
+	defer cancel()
 	r.OnTerminal(callbackCtx, *job)
 }
 

@@ -182,8 +182,8 @@ func (r *Runner) execute(ctx context.Context, job *api.CodeScan) {
 		}
 		updated = job
 	}
-	r.recordFindingHistoryWithBase(ctx, updated, baseDelta)
-	r.notifyTerminal(ctx, updated)
+	r.recordFindingHistoryWithBase(ctx, updated, worker, baseDelta)
+	r.notifyTerminalForWorker(ctx, updated, worker)
 }
 
 func runtimePolicyAPI(policy scancatalog.RuntimePolicy) *api.ScanRuntimePolicy {
