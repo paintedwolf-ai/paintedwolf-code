@@ -944,7 +944,7 @@ func runOARTwoTurnFuzzCheck(
 				}
 			}
 			if invoked == "" {
-				return oarFuzzTurnResult{outcome: "omitted"}, "", nil
+				return oarFuzzTurnResult{outcome: "tool_unavailable"}, "", nil
 			}
 		} else if len(auth.Offered) > 0 {
 			invoked = auth.Offered[0]
@@ -966,7 +966,7 @@ func runOARTwoTurnFuzzCheck(
 				}
 			}
 			if mcpTool == "" {
-				return oarFuzzTurnResult{outcome: "omitted"}, "", nil
+				return oarFuzzTurnResult{outcome: "tool_unavailable"}, "", nil
 			}
 			invoked = mcpTool
 		}
@@ -1019,7 +1019,7 @@ func runOARTwoTurnFuzzCheck(
 					admissible = hasCmd && auth.Reader.Held()[toolcontract.ReachCommandMutation]
 				}
 				if !admissible {
-					return oarFuzzTurnResult{outcome: "omitted"}, "", nil
+					return oarFuzzTurnResult{outcome: "tool_unavailable"}, "", nil
 				}
 				invoked = op
 			}
@@ -1029,13 +1029,13 @@ func runOARTwoTurnFuzzCheck(
 		if len(natOps) > 0 {
 			natOp := natOps[0]
 			if !slices.Contains(auth.Offered, "command") {
-				return oarFuzzTurnResult{outcome: "omitted"}, "", nil
+				return oarFuzzTurnResult{outcome: "tool_unavailable"}, "", nil
 			}
 			if (natOp == "edit" || natOp == "jq_edit") && !auth.Reader.Held()[toolcontract.ReachCommandMutation] {
-				return oarFuzzTurnResult{outcome: "omitted"}, "", nil
+				return oarFuzzTurnResult{outcome: "tool_unavailable"}, "", nil
 			}
 			if natOp == "http_request" && !auth.Reader.Held()[toolcontract.ReachCommandNetworkEgress] {
-				return oarFuzzTurnResult{outcome: "omitted"}, "", nil
+				return oarFuzzTurnResult{outcome: "tool_unavailable"}, "", nil
 			}
 			data["native_operation"] = natOp
 			invoked = "command"
@@ -1051,7 +1051,7 @@ func runOARTwoTurnFuzzCheck(
 			case oarproducers.NativeHTTPAvailable(auth):
 				invoked = "command"
 			default:
-				return oarFuzzTurnResult{outcome: "omitted"}, "", nil
+				return oarFuzzTurnResult{outcome: "tool_unavailable"}, "", nil
 			}
 		}
 		stepObs.Clear()
