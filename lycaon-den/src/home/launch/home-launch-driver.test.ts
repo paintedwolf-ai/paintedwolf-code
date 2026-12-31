@@ -1505,8 +1505,15 @@ describe("home launch persistence", () => {
       setForegroundLaunch(id);
       await flushRejected();
       expect(unhandled).toEqual([]);
-      expect(notices.index().get(noticeScopeKey(APP_SCOPE)) ?? []).toHaveLength(0);
+      // Saving foregroundLaunchId does not clear the notice while knownHost still needs to be saved.
+      expect(notices.index().get(noticeScopeKey(APP_SCOPE)) ?? []).toHaveLength(1);
       expect(outbox.manifest().foregroundLaunchId).toBe(id);
+
+      rememberHost({ storeId: "store-a", personId: "person-a" });
+      await flushRejected();
+      expect(unhandled).toEqual([]);
+      expect(notices.index().get(noticeScopeKey(APP_SCOPE)) ?? []).toHaveLength(0);
+      expect(outbox.manifest().knownHost).toEqual({ storeId: "store-a", personId: "person-a" });
     } finally {
       process.off("unhandledRejection", onUnhandled);
       registerNoticePublisher(null);

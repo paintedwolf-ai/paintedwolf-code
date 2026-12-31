@@ -439,7 +439,7 @@ describe("atomic home launch replacement and intake sweep safety", () => {
 
       // Wait for manifest commit + putBlob to complete even while afterPaint is held.
       await launchStore.writeChain;
-      await flushMicrotasks();
+      await vi.waitFor(() => expect(bridge.hasBlob(intakeItemId)).toBe(true));
 
       // Another window's sweep sees intakeItemId in manifest.composition and preserves its bytes.
       await outbox.sweep();
