@@ -2,6 +2,7 @@ package settings_test
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/llm"
@@ -160,7 +161,7 @@ func TestProjectSpendPatchTakesEffectOrIsRefused(t *testing.T) {
 							overlay, refusal := settings.ProjectSpendOverlay(request, device, fields)
 							if refusal != nil {
 								seen[refusal.Code()]++
-								requireRefusalReason(t, name, refusal, request, device)
+								requireRefusalReason(t, name, refusal, request, device, fields)
 								continue
 							}
 							seen[""]++
@@ -178,12 +179,15 @@ func TestProjectSpendPatchTakesEffectOrIsRefused(t *testing.T) {
 	}
 }
 
-func requireRefusalReason(t *testing.T, name string, refusal *settings.ProjectSpendRefusal, request, device settings.SessionLimits) {
+func requireRefusalReason(t *testing.T, name string, refusal *settings.ProjectSpendRefusal, request, device settings.SessionLimits, fields []string) {
 	t.Helper()
+	if !slices.Contains(fields, refusal.Field) {
+		t.Fatalf("%s: refused unpatched field %q (patched %v)", name, refusal.Field, fields)
+	}
 	deviceCeiling, deviceArmed := armed(device)
 	requestCeiling, requestArmed := armed(request)
 	loosens := map[string]bool{
-		"spend_ceiling_enabled":          deviceArmed,
+		"spend_ceiling_enabled":          deviceArmed && !request.SpendCeilingEnabled,
 		"session_spend_ceiling_nano_usd": deviceArmed && (!requestArmed || requestCeiling > deviceCeiling),
 		"spend_warning_ratio":            false,
 		"spend_soft_stop":                request.SpendSoftStopEnabled() && !device.SpendSoftStopEnabled(),
