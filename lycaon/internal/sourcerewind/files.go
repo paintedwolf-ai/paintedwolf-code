@@ -157,14 +157,8 @@ func matchState(root string, v sourceledger.RestorableVersion) error {
 	if statErr == nil && info.Mode()&os.ModeSymlink != 0 {
 		return fmt.Errorf("rewind refuses a replaced symlink: %s", v.Path)
 	}
-	if v.State == api.SourceVersionStateAbsent {
-		if errors.Is(statErr, os.ErrNotExist) {
-			return nil
-		}
-		exists, dirErr := exactEntryExists(root, v.Path)
-		if dirErr == nil && !exists {
-			return nil
-		}
+	if v.State == api.SourceVersionStateAbsent && errors.Is(statErr, os.ErrNotExist) {
+		return nil
 	}
 	if statErr != nil {
 		return statErr
@@ -312,17 +306,46 @@ func transition(f File, before, after sourceledger.RestorableVersion) (*fseffect
 		if err != nil {
 			return pubStatePtr(fseffect.PublicationNotCommitted), err
 		}
-		if afterExists && !beforeExists {
-			if err := matchState(f.RootPath, after); err != nil {
-				return pubStatePtr(fseffect.PublicationNotCommitted), err
+		if beforeExists && afterExists {
+			// Two distinct exact directory entries (for example hard links on a
+			// case-sensitive filesystem) must take the ordinary rename path.
+		} else if afterExists && !beforeExists {
+			if err := matchState(f.RootPath, after); err == nil {
+				return pubStatePtr(fseffect.PublicationDurable), nil
 			}
-			return pubStatePtr(fseffect.PublicationDurable), nil
-		}
-		if beforeExists {
+			// A stop between the case-only rename and writing new content
+			// leaves after.Path holding before's content; finish by replacing
+			// after.Path with after's content.
+			renamedBefore := before
+			renamedBefore.Path = after.Path
+			if before.SHA256 != after.SHA256 && matchState(f.RootPath, renamedBefore) == nil {
+				return replaceState(f.RootPath, renamedBefore, after, f.Mode, f.AllowedRoots)
+			}
+			return pubStatePtr(fseffect.PublicationNotCommitted), matchState(f.RootPath, after)
+		} else if beforeExists {
 			if err := matchState(f.RootPath, before); err != nil {
 				return pubStatePtr(fseffect.PublicationNotCommitted), err
 			}
-			return renameCaseOnly(f.RootPath, before.Path, after.Path)
+			pub, err := renameCaseOnly(f.RootPath, before.Path, after.Path)
+			if err != nil {
+				return pub, err
+			}
+			if before.SHA256 == after.SHA256 {
+				return pub, nil
+			}
+			renamedBefore := before
+			renamedBefore.Path = after.Path
+			repPub, repErr := replaceState(f.RootPath, renamedBefore, after, f.Mode, f.AllowedRoots)
+			if repErr == nil {
+				return repPub, nil
+			}
+			if repPub != nil && repPub.Committed() {
+				return repPub, repErr
+			}
+			if _, undoErr := renameCaseOnly(f.RootPath, after.Path, before.Path); undoErr != nil {
+				return pubStatePtr(fseffect.PublicationUnknown), fmt.Errorf("rewind rename diverged between %s and %s: %w", before.Path, after.Path, errors.Join(repErr, undoErr))
+			}
+			return pubStatePtr(fseffect.PublicationNotCommitted), repErr
 		}
 	}
 	absent := after

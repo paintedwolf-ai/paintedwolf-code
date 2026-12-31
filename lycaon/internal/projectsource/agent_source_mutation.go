@@ -228,7 +228,23 @@ func observeAgentEffect(effect *sourceeffect.Plan) error {
 	if effect.MetadataOnly {
 		return fmt.Errorf("metadata effect has no durable completion marker")
 	}
-	if effect.Record.EntryKind == sourceledger.EntryKindLink && effect.Record.Op != api.SourceChangeOpDelete {
+	if effect.Record.Op == api.SourceChangeOpDelete {
+		file, err := fseffect.OpenRead(effect.Target)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err == nil {
+			_ = file.Close()
+			return fmt.Errorf("deleted path still exists")
+		}
+		return err
+	}
+	if effect.Record.Op == api.SourceChangeOpRename {
+		if err := ensureRenameSourceAbsent(effect.From); err != nil {
+			return err
+		}
+	}
+	if effect.Record.EntryKind == sourceledger.EntryKindLink {
 		root, err := os.OpenRoot(effect.Target.Root)
 		if err != nil {
 			return err
@@ -243,27 +259,6 @@ func observeAgentEffect(effect *sourceeffect.Plan) error {
 			return fmt.Errorf("link target differs from the prepared effect")
 		}
 		return nil
-	}
-	if effect.Record.Op == api.SourceChangeOpDelete {
-		file, err := fseffect.OpenRead(effect.Target)
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		if err == nil {
-			_ = file.Close()
-			return fmt.Errorf("deleted path still exists")
-		}
-		return err
-	}
-	if effect.Record.Op == api.SourceChangeOpRename {
-		file, err := fseffect.OpenRead(effect.From)
-		if err == nil {
-			_ = file.Close()
-			return fmt.Errorf("rename source still exists")
-		}
-		if !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
 	}
 	file, err := fseffect.OpenRead(effect.Target)
 	if err != nil {
@@ -288,6 +283,22 @@ func observeAgentEffect(effect *sourceeffect.Plan) error {
 		return fmt.Errorf("file content differs from the prepared effect")
 	}
 	return nil
+}
+
+func ensureRenameSourceAbsent(from fseffect.Location) error {
+	root, err := os.OpenRoot(from.Root)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	_, err = root.Lstat(from.Rel)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err == nil {
+		return fmt.Errorf("rename source still exists")
+	}
+	return err
 }
 
 // Attribution and removal of duplicate journal bodies commit in one transaction.

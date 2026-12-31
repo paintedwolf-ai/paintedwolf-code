@@ -158,3 +158,68 @@ func TestCaseOnlyRenameRecoveryAndVerification(t *testing.T) {
 		t.Fatalf("outside File.txt was unexpectedly modified: %v", statErr)
 	}
 }
+
+func TestCaseOnlyRenameWithContentChangeForwardAndBack(t *testing.T) {
+	root := t.TempDir()
+	beforeBody := []byte("old-content\n")
+	afterBody := []byte("new-content\n")
+	before := sourceledger.RestorableVersion{
+		RootID: "r", Path: "readme.md", State: api.SourceVersionStateContent,
+		SHA256: textfile.SHA256(beforeBody), Content: beforeBody,
+	}
+	after := sourceledger.RestorableVersion{
+		RootID: "r", Path: "README.md", State: api.SourceVersionStateContent,
+		SHA256: textfile.SHA256(afterBody), Content: afterBody,
+	}
+	file := File{RootPath: root, Expected: before, Target: after, Mode: 0o600}
+	testutil.FailErr(t, "seed readme.md", os.WriteFile(filepath.Join(root, "readme.md"), beforeBody, 0o600))
+
+	// Forward: rename readme.md -> README.md AND update content to afterBody.
+	pub, err := transition(file, before, after)
+	if err != nil || pub == nil || !pub.Committed() {
+		t.Fatalf("forward case+content transition = (%v, %v), want committed", pub, err)
+	}
+	got, err := os.ReadFile(filepath.Join(root, "README.md"))
+	testutil.FailErr(t, "read README.md", err)
+	if string(got) != string(afterBody) {
+		t.Fatalf("README.md = %q, want %q", got, afterBody)
+	}
+	if err := matchEffectResult(file, before, after); err != nil {
+		t.Fatalf("matchEffectResult forward = %v", err)
+	}
+
+	// Backward: rename README.md -> readme.md AND restore content to beforeBody.
+	pub, err = transition(file, after, before)
+	if err != nil || pub == nil || !pub.Committed() {
+		t.Fatalf("backward case+content transition = (%v, %v), want committed", pub, err)
+	}
+	got, err = os.ReadFile(filepath.Join(root, "readme.md"))
+	testutil.FailErr(t, "read readme.md", err)
+	if string(got) != string(beforeBody) {
+		t.Fatalf("readme.md = %q, want %q", got, beforeBody)
+	}
+	if err := matchEffectBefore(file, before, after); err != nil {
+		t.Fatalf("matchEffectBefore backward = %v", err)
+	}
+}
+
+func TestHardLinkedCaseVariantsTakeOrdinaryPathAndRefuseExistingTarget(t *testing.T) {
+	root := t.TempDir()
+	body := []byte("shared-inode\n")
+	sha := textfile.SHA256(body)
+	lower := filepath.Join(root, "readme.md")
+	upper := filepath.Join(root, "README.md")
+	testutil.FailErr(t, "seed lower", os.WriteFile(lower, body, 0o600))
+	if err := os.Link(lower, upper); err != nil {
+		// Case-insensitive filesystems return EEXIST when hard-linking two case variants.
+		t.Skipf("filesystem does not allow distinct case-variant hard links: %v", err)
+	}
+	before := sourceledger.RestorableVersion{RootID: "r", Path: "readme.md", State: api.SourceVersionStateContent, SHA256: sha, Content: body}
+	after := sourceledger.RestorableVersion{RootID: "r", Path: "README.md", State: api.SourceVersionStateContent, SHA256: sha, Content: body}
+	file := File{RootPath: root, Expected: before, Target: after, Mode: 0o600}
+
+	pub, err := transition(file, before, after)
+	if err == nil || pub == nil || *pub != fseffect.PublicationNotCommitted {
+		t.Fatalf("hard-linked case-variant transition = (%v, %v), want (PublicationNotCommitted, err)", pub, err)
+	}
+}

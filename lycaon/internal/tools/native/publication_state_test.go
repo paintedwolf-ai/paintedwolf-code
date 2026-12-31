@@ -69,4 +69,21 @@ func TestApplyPreparedAgentMutationForwardsPublicationStateToFinish(t *testing.T
 			t.Fatalf("Finish publication = %v (seen=%v), want committed", journal.pub, journal.finishSeen)
 		}
 	})
+
+	t.Run("entryOutcome_extracts_publication_error", func(t *testing.T) {
+		journal := &publicationRecordingPending{id: "op-pub-err"}
+		syncErr := &fseffect.PublicationError{
+			Result: fseffect.Result{Publication: fseffect.PublicationReplaced},
+			Cause:  errors.New("dir fsync failed"),
+		}
+		err := applyPreparedAgentMutation(t.Context(), tools.ToolContext{}, agentMutation{AbsPath: "/tmp/a.txt", IsLink: true}, journal, func() (writeOutcome, error) {
+			return entryOutcome(syncErr)
+		})
+		if !errors.Is(err, syncErr) {
+			t.Fatalf("err = %v, want %v", err, syncErr)
+		}
+		if !journal.finishSeen || journal.pub == nil || *journal.pub != fseffect.PublicationReplaced {
+			t.Fatalf("Finish publication = %v (seen=%v), want PublicationReplaced", journal.pub, journal.finishSeen)
+		}
+	})
 }

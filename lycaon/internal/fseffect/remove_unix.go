@@ -123,14 +123,14 @@ func removeAtQuarantine(parent *openedParent, quarantine string, verify func(*op
 	stagedParent := *parent
 	stagedParent.name = quarantine
 	if err := verify(&stagedParent); err != nil {
-		if restoreErr := restoreStagedEntry(parentFD, quarantine, parent.name); restoreErr != nil {
+		if restoreErr := restoreStagedEntry(parent, quarantine); restoreErr != nil {
 			return PublicationUnknown, errors.Join(err, restoreErr)
 		}
 		return PublicationNotCommitted, err
 	}
 	if err := unix.Unlinkat(parentFD, quarantine, 0); err != nil {
 		commitErr := fmt.Errorf("commit removal: %w", err)
-		if restoreErr := restoreStagedEntry(parentFD, quarantine, parent.name); restoreErr != nil {
+		if restoreErr := restoreStagedEntry(parent, quarantine); restoreErr != nil {
 			return PublicationUnknown, errors.Join(commitErr, restoreErr)
 		}
 		return PublicationNotCommitted, commitErr
@@ -141,24 +141,29 @@ func removeAtQuarantine(parent *openedParent, quarantine string, verify func(*op
 	return PublicationDurable, nil
 }
 
-func restoreStagedEntry(parentFD int, quarantine, name string) error {
+func restoreStagedEntry(parent *openedParent, quarantine string) error {
+	parentFD, name := parent.fd, parent.name
+	dest := parent.rel
+	if dest == "" {
+		dest = name
+	}
 	var st unix.Stat_t
 	if err := unix.Fstatat(parentFD, quarantine, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-		return fmt.Errorf("preserve refused removal at %q: %w", quarantine, err)
+		return fmt.Errorf("preserve refused removal of %q at %q: %w", dest, quarantine, err)
 	}
 	if st.Mode&unix.S_IFMT == unix.S_IFDIR {
 		// Directories cannot be hard-linked; restore atomically only if name is still unoccupied.
 		if restoreErr := renameNoReplace(parentFD, quarantine, parentFD, name); restoreErr != nil {
-			return fmt.Errorf("preserve refused removal at %q: %w", quarantine, restoreErr)
+			return fmt.Errorf("preserve refused removal of %q at %q: %w", dest, quarantine, restoreErr)
 		}
 		return fsyncFD(parentFD)
 	}
 	// A hard-link restore cannot replace a concurrent writer's entry.
 	if restoreErr := unix.Linkat(parentFD, quarantine, parentFD, name, 0); restoreErr != nil {
-		return fmt.Errorf("preserve refused removal at %q: %w", quarantine, restoreErr)
+		return fmt.Errorf("preserve refused removal of %q at %q: %w", dest, quarantine, restoreErr)
 	}
 	if unlinkErr := unix.Unlinkat(parentFD, quarantine, 0); unlinkErr != nil {
-		return fmt.Errorf("finish refused removal restore at %q: %w", quarantine, unlinkErr)
+		return fmt.Errorf("finish refused removal restore of %q at %q: %w", dest, quarantine, unlinkErr)
 	}
 	return fsyncFD(parentFD)
 }

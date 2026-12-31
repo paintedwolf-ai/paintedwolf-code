@@ -38,6 +38,7 @@ const (
 	EffectReceiptNotFound  EffectReceiptStatus = "not_found"
 	EffectReceiptCommitted EffectReceiptStatus = "committed"
 	EffectReceiptUnapplied EffectReceiptStatus = "unapplied"
+	EffectReceiptFailed    EffectReceiptStatus = "failed"
 )
 
 // RemovalSnapshot names the exact tree measured before removal review.

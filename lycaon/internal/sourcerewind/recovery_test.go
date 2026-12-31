@@ -1415,8 +1415,8 @@ func TestRemoveRestoreFailureStaysPendingAndNamesQuarantine(t *testing.T) {
 	if quarantineName == "" {
 		t.Fatal("expected quarantined .paintedwolf-remove-* file on disk")
 	}
-	if !strings.Contains(err.Error(), quarantineName) {
-		t.Fatalf("Apply error = %q, want exact quarantine filename %q", err.Error(), quarantineName)
+	if !strings.Contains(err.Error(), quarantineName) || !strings.Contains(err.Error(), "alpha.txt") {
+		t.Fatalf("Apply error = %q, want both destination alpha.txt and quarantine filename %q", err.Error(), quarantineName)
 	}
 	if got := fix.readDisk(t, quarantineName); got != origContent {
 		t.Fatalf("quarantined file %s = %q, want original %q", quarantineName, got, origContent)
@@ -1431,5 +1431,78 @@ func TestRemoveRestoreFailureStaysPendingAndNamesQuarantine(t *testing.T) {
 	}
 	if fix.op.Phase == sourcerewind.PhaseRolledBack {
 		t.Fatalf("op.Phase = %s after Rollback, must not end as rolled back", fix.op.Phase)
+	}
+}
+
+func TestRefusedRollbackFollowedBySecondRollbackDoesNotAdoptExternalFile(t *testing.T) {
+	fix := newRecoveryFixture(t)
+	fix.op.Files = fix.op.Files[:1]
+	content := string(fix.op.Files[0].Expected.Content)
+	fix.op.Files[0].Target.Path = "renamed.txt"
+	fix.op.Files[0].Target.Content = fix.op.Files[0].Expected.Content
+	fix.op.Files[0].Target.SHA256 = fix.op.Files[0].Expected.SHA256
+
+	// Apply succeeds: alpha.txt is renamed to renamed.txt.
+	testutil.FailErr(t, "apply rename", fix.service.Apply(t.Context(), fix.proj, fix.op, func() error { return nil }))
+	if got := fix.readDisk(t, "renamed.txt"); got != content {
+		t.Fatalf("renamed.txt = %q, want %q", got, content)
+	}
+
+	// An external writer creates alpha.txt with the exact same content before rollback.
+	testutil.FailErr(t, "external write at alpha.txt",
+		os.WriteFile(filepath.Join(fix.rootDir, "alpha.txt"), []byte(content), 0o644))
+
+	// First rollback is refused (records SourceMutationFailed in journal).
+	if err := fix.service.Rollback(t.Context(), fix.op, func() error { return nil }); err == nil {
+		t.Fatal("first Rollback succeeded despite external file at alpha.txt")
+	}
+
+	// Second rollback (recoveringRollback == true) sees EffectReceiptFailed and
+	// must NOT remove renamed.txt or adopt external alpha.txt.
+	restarted := fix.restart(t)
+	if err := restarted.Rollback(t.Context(), fix.op, func() error { return nil }); err == nil {
+		t.Fatal("second Rollback succeeded despite external file at alpha.txt")
+	}
+	if got := fix.readDisk(t, "renamed.txt"); got != content {
+		t.Fatalf("renamed.txt = %q, want ours preserved", got)
+	}
+	if got := fix.readDisk(t, "alpha.txt"); got != content {
+		t.Fatalf("alpha.txt = %q, want external file preserved", got)
+	}
+}
+
+func TestStopBetweenFinishAndSaveDoesNotRemoveOrAdoptExternalFile(t *testing.T) {
+	fix := newRecoveryFixture(t)
+	fix.op.Files = fix.op.Files[:1]
+	content := string(fix.op.Files[0].Expected.Content)
+	fix.op.Files[0].Target.Path = "renamed.txt"
+	fix.op.Files[0].Target.Content = fix.op.Files[0].Expected.Content
+	fix.op.Files[0].Target.SHA256 = fix.op.Files[0].Expected.SHA256
+
+	// Simulate: PrepareEffect ran, external file with equal content occupied
+	// renamed.txt, transition returned PublicationNotCommitted, Finish recorded
+	// SourceMutationFailed, and process stopped BEFORE o.Pending=false was saved.
+	fix.op.Phase = sourcerewind.PhaseApplying
+	fix.op.Pending = true
+	fix.op.Applied = 0
+	effect, err := sourcerewind.BuildFileEffectForTest(fix.op, 0, false, 0)
+	testutil.FailErr(t, "build rename effect", err)
+	pending, err := fix.mutations.PrepareEffect(t.Context(), effect)
+	testutil.FailErr(t, "prepare rename effect", err)
+	testutil.FailErr(t, "external write at renamed.txt",
+		os.WriteFile(filepath.Join(fix.rootDir, "renamed.txt"), []byte(content), 0o644))
+	notCommitted := fseffect.PublicationNotCommitted
+	_ = pending.Finish(t.Context(), &notCommitted, os.ErrExist)
+
+	// Restarted Apply must NOT remove alpha.txt or adopt external renamed.txt.
+	restarted := fix.restart(t)
+	if err := restarted.Apply(t.Context(), fix.proj, fix.op, func() error { return nil }); err == nil {
+		t.Fatal("restarted Apply succeeded despite failed receipt and external renamed.txt")
+	}
+	if got := fix.readDisk(t, "alpha.txt"); got != content {
+		t.Fatalf("alpha.txt = %q, want ours preserved", got)
+	}
+	if got := fix.readDisk(t, "renamed.txt"); got != content {
+		t.Fatalf("renamed.txt = %q, want external file preserved", got)
 	}
 }
