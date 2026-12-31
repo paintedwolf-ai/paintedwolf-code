@@ -481,6 +481,7 @@ export function createProviderActions(options: ProviderActionsOptions) {
           ) {
             const refreshed = list.providers.find((p) => p.id === provider.id);
             if (refreshed) {
+              catalogVersion += 1;
               settingsStore().actions.setProviders({
                 providers: providers().map((p) => (p.id === refreshed.id ? refreshed : p)),
               });
@@ -500,6 +501,7 @@ export function createProviderActions(options: ProviderActionsOptions) {
   };
 
   const refreshModels = async (provider: ProviderMeta) => {
+    const startClient = client();
     const version = invalidateValidation(provider.id);
     patchCard(provider.id, {
       refreshing: true,
@@ -507,8 +509,8 @@ export function createProviderActions(options: ProviderActionsOptions) {
       refreshFailure: undefined,
     });
     try {
-      const updated = await client().refreshProviderModels(provider.id);
-      if (validationVersions.get(provider.id) !== version) return;
+      const updated = await startClient.refreshProviderModels(provider.id);
+      if (validationVersions.get(provider.id) !== version || !sameClient(client(), startClient)) return;
       catalogVersion += 1;
       settingsStore().actions.setProviders({
         providers: providers().map((p) => (p.id === updated.id ? updated : p)),
@@ -518,7 +520,7 @@ export function createProviderActions(options: ProviderActionsOptions) {
         testMessage: MODELS_SETTINGS_COPY.modelsFound(updated.models.length),
       });
     } catch (err) {
-      if (validationVersions.get(provider.id) !== version) return;
+      if (validationVersions.get(provider.id) !== version || !sameClient(client(), startClient)) return;
       // Keep the last model list when refresh fails.
       patchCard(provider.id, {
         refreshing: false,
@@ -556,7 +558,13 @@ export function createProviderActions(options: ProviderActionsOptions) {
   const observeProviders = () => {
     createEffect(
       () => client(),
-      (current) => {
+      (current, previous) => {
+        if (previous && !sameClient(previous, current)) {
+          // The old connection's answers are ignored, so its busy cards must be released here.
+          for (const [id, draft] of cards) {
+            if (draft.testing || draft.refreshing) invalidateValidation(id);
+          }
+        }
         if (pendingAdd && !sameClient(pendingAdd.client, current)) {
           resetPendingAdd();
         }
