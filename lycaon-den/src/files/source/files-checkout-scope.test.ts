@@ -128,7 +128,7 @@ describe("picked worktree ids for requests", () => {
 
   it("openSymbolJumpBuffer preserves linked checkout and worker workspace identity", async () => {
     resetProjectFilesForTests();
-    const { openSymbolJumpBuffer } = await import("../components/FilesPaneDeck.tsx");
+    const { openSymbolJumpBuffer } = await import("../components/project-files-open.ts");
     const wtKey = openFilesBuffer("proj-sym", {
       rootId: "r1",
       rootLabel: "repo",

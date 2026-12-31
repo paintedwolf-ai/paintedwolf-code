@@ -183,14 +183,6 @@ export function compareTranscriptOrdSortKeys(
   return a.ord - b.ord || a.tier - b.tier || a.index - b.index;
 }
 
-export function sortTranscriptItemsByOrd<T extends RawTranscriptItem>(
-  items: readonly T[],
-  messages: readonly Message[],
-  opts?: TranscriptBuildOptions,
-): T[] {
-  return sortItemsInOrder(items, buildTranscriptOrder(messages, opts));
-}
-
 /**
  * A row whose message is outside the order shares its neighbor's key, so the stable sort keeps
  * it where the span placed it instead of sending it to the tail.

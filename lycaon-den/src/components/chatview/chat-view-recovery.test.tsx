@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { resetUnfinishedRewinds } from "../../test/unfinished-rewind-fixture.ts";
 import { createRoot, createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LycaonApiError } from "../../api/http.ts";
@@ -6,7 +7,6 @@ import type { Message, Project, RewindSessionResponse } from "../../api/types.ts
 import {
   clearUnfinishedRewind,
   reconcileUnfinishedRewindsFromSnapshot,
-  resetUnfinishedRewindsForTests,
   setUnfinishedRewind,
   syncUnfinishedRewindsFromSnapshot,
   unfinishedRewindForSession,
@@ -15,7 +15,6 @@ import { createAppStore } from "../../store/app-state.ts";
 import {
   flushAppState,
   getAppStateSnapshot,
-  resetAppStateSnapshotForTests,
   setAppStateSnapshot,
 } from "../../store/app-state-snapshot.ts";
 import { appStateStorageSliceKey } from "../../../shared/app-state-storage.ts";
@@ -165,8 +164,7 @@ describe("createChatViewRecovery end-to-end recovery contracts", () => {
 
   afterEach(() => {
     setLycaonClientForTest(null);
-    resetUnfinishedRewindsForTests();
-    resetAppStateSnapshotForTests();
+    resetUnfinishedRewinds();
     sharedHook.failSharedMutation = false;
     sharedHook.failSharedClear = false;
   });
@@ -1681,7 +1679,6 @@ describe("createChatViewRecovery end-to-end recovery contracts", () => {
       expect(JSON.stringify(persisted)).not.toContain("SECRET_PROMPT_TEXT");
 
       // Simulate app reload within 24h: never running, dialog closed, banner shown.
-      resetUnfinishedRewindsForTests();
       syncUnfinishedRewindsFromSnapshot(persisted!.savedAt + 60_000);
       flush();
 

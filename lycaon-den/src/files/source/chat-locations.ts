@@ -96,7 +96,7 @@ function locationLedgerPath(location: SourceChatLocation, path: string): string 
 }
 
 /** The row under a location that names an outside path, or undefined when it is not covered. */
-export function locationRowPath(location: SourceChatLocation, outsidePath: string): string | undefined {
+function locationRowPath(location: SourceChatLocation, outsidePath: string): string | undefined {
   if (location.kind === "file") return outsidePath === location.anchor ? baseName(location.anchor) : undefined;
   if (outsidePath === location.anchor) return ".";
   return outsidePath.startsWith(`${location.anchor}/`) ? outsidePath.slice(location.anchor.length + 1) : undefined;

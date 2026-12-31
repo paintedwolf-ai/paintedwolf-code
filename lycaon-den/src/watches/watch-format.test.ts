@@ -6,7 +6,6 @@ import { parseAppState } from "../platform/persistence/app-state-parse.ts";
 import {
   formatActivitySpendHeader,
   formatFirstPromptLine,
-  formatPromptPreview,
   formatHostWatchError,
   formatNanoUsdShort,
   formatStandingStateLabel,
@@ -372,17 +371,8 @@ describe("watch formatting and schedule preview", () => {
     expect(promptPreviewOmitsContent("Short prompt", 40)).toBe(false);
 
     // Whole-character counting never splits surrogate-pair emojis and keeps text/shortened in sync.
-    expect(formatPromptPreview("🚀🔥🎉✅", 4)).toEqual({
-      text: "🚀🔥🎉✅",
-      shortened: false,
-    });
-    const cutEmoji = formatPromptPreview("🚀🔥🎉✅✨", 4);
-    expect(cutEmoji).toEqual({
-      text: "🚀🔥🎉…",
-      shortened: true,
-    });
-    // encodeURIComponent throws URIError on any lone surrogate.
-    expect(() => encodeURIComponent(cutEmoji.text)).not.toThrow();
+    expect(formatFirstPromptLine("🚀🔥🎉✅", 4)).toBe("🚀🔥🎉✅");
+    expect(promptPreviewOmitsContent("🚀🔥🎉✅", 4)).toBe(false);
     expect(formatFirstPromptLine("🚀🔥🎉✅✨", 4)).toBe("🚀🔥🎉…");
     expect(promptPreviewOmitsContent("🚀🔥🎉✅✨", 4)).toBe(true);
 

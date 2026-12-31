@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Message, BlueprintMeta } from "../../../api/types.ts";
 import { messagesToTranscriptItems } from "./transcript-items.ts";
-import { sortTranscriptItemsByOrd } from "./transcript-item-order.ts";
+import { buildTranscriptOrder, sortItemsInOrder } from "./transcript-item-order.ts";
 import { createTranscriptDisplayProjector, sameTranscriptItem } from "./transcript-display-projection.ts";
 import { blueprintCardViewFromMeta } from "../../../blueprint/blueprint-card-view.ts";
 
@@ -77,9 +77,9 @@ describe("plan card invariant", () => {
       expect(cards[0]!.key).toBe("m-plan");
       expect(items.findIndex((i) => i.kind === "blueprint_card")).toBe(baselineIndex);
       expect(items.map((i) => i.key)).toEqual(["m-before", "m-plan", "m-after"]);
-      const sorted = sortTranscriptItemsByOrd(
+      const sorted = sortItemsInOrder(
         messagesToTranscriptItems([beforeMsg, patch, afterMsg]),
-        [beforeMsg, patch, afterMsg],
+        buildTranscriptOrder([beforeMsg, patch, afterMsg]),
       );
       expect(sorted.findIndex((i) => i.kind === "blueprint_card")).toBe(baselineIndex);
     }

@@ -1,7 +1,7 @@
 import { stubClient } from "../test/client-fixture.ts";
 import { applyFileUndo } from "../files/commands/file-mutations.ts";
 import { resetProjectFilesForTests } from "../files/documents/project-files-buffer-lifecycle.ts";
-import { publishLinkedFolder } from "../files/source/project-checkout-test-fixture.ts";
+import { publishLinkedFolder } from "../test/project-checkout-fixture.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LycaonApiError } from "../api/http.ts";
 import { revertReplaceBatch } from "./replace-revert.ts";

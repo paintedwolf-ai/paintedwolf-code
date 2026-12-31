@@ -13,7 +13,6 @@ import {
   setComposerDraft,
 } from "../chat/composer/composer-drafts.ts";
 import {
-  resetUnfinishedRewindsForTests,
   setUnfinishedRewind,
   unfinishedRewindForSession,
 } from "../chat/recovery/session-recovery.ts";
@@ -239,7 +238,6 @@ describe("entity retire", () => {
   });
 
   it("clears unfinished rewind records when a chat or its project is deleted", () => {
-    resetUnfinishedRewindsForTests();
     const retire = createEntityRetire({
       notices: { clearSession: vi.fn(), clearProject: vi.fn() } as never,
       attention: { state: { rows: [] }, dropSession: vi.fn(), dropProject: vi.fn() } as never,
@@ -274,7 +272,6 @@ describe("entity retire", () => {
 
     retire.project("p2");
     expect(unfinishedRewindForSession("s-proj-del")).toBeNull();
-    resetUnfinishedRewindsForTests();
   });
 });
 

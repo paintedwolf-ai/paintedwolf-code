@@ -79,7 +79,7 @@ function latestReplayTokensFor(appStore: AppStore): Map<string, number> {
 }
 
 /** Install store-backed bootstrap slices and return the resulting view epoch. */
-export function installSessionBootstrapChrome(
+function installSessionBootstrapChrome(
   appStore: AppStore,
   bootstrap: SessionBootstrap,
   session = bootstrap.session,

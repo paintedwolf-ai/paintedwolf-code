@@ -17,7 +17,6 @@ import type { createFileDocumentCommands } from "../documents/file-document-comm
 import type { createFileMergeCommands } from "../documents/file-merge-commands.ts";
 import { filesBufferNeedsBody, projectFilesState, type FileBuffer } from "../documents/files-buffer-state.ts";
 import { isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
-import { openFilesBuffer } from "../documents/project-files-buffer-lifecycle.ts";
 import { BufferMergeView } from "../editor/BufferMergeView.tsx";
 import type { createDefinitionNavigation } from "../editor/definition-navigation.ts";
 import type { createFilesEditorActions } from "../editor/files-editor-actions.ts";
@@ -39,6 +38,7 @@ import { WalkStepPage } from "../walk/WalkStepPage.tsx";
 import { ChatContentPage } from "./ChatContentPage.tsx";
 import { parseFilesPaneKey } from "./files-pane-key.ts";
 import { FilesInfoCard } from "./FilesInfoCard.tsx";
+import { openSymbolJumpBuffer } from "./project-files-open.ts";
 import { pushProjectJump } from "./project-files-jump-bridge.ts";
 import type { FileBufferKey } from "./project-files-model.ts";
 
@@ -375,32 +375,4 @@ export function FilesPaneDeck(props: {
       </div>
     </div>
   );
-}
-
-/** Jumps to a symbol line while preserving the buffer's checkout and worker scope. */
-export function openSymbolJumpBuffer(
-  projectId: string,
-  bufferKey: FileBufferKey,
-  buf: Pick<FileBuffer, "rootId" | "rootLabel" | "path" | "jobId" | "workspaceKey" | "branchId" | "worktreeId">,
-  line: number,
-): FileBufferKey {
-  pushProjectJump(projectId, {
-    bufferKey,
-    rootId: buf.rootId,
-    path: buf.path,
-    ...(buf.jobId ? { jobId: buf.jobId } : {}),
-    workspaceKey: buf.workspaceKey,
-    line,
-  });
-  return openFilesBuffer(projectId, {
-    rootId: buf.rootId,
-    rootLabel: buf.rootLabel,
-    path: buf.path,
-    jobId: buf.jobId,
-    ...(buf.workspaceKey ? { workspaceKey: buf.workspaceKey } : {}),
-    ...(buf.branchId !== undefined ? { branchId: buf.branchId } : {}),
-    ...(buf.worktreeId ? { worktreeId: buf.worktreeId } : {}),
-    intent: "permanent",
-    revealLine: line,
-  });
 }

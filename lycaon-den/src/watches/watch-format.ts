@@ -236,7 +236,7 @@ export function formatWatchRunStatus(status: WatchRun["status"], reservedAt?: st
   }
 }
 
-export function formatPromptPreview(
+function formatPromptPreview(
   prompt: string,
   maxChars = 96,
 ): { text: string; shortened: boolean } {

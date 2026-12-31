@@ -192,7 +192,7 @@ export function selectRefusedPendingUpdates(
  * build on them via updateDependencies, leaving independent work intact.
  * Unreadable updates count as not removable and are reported.
  */
-export function selectForeignOutboxRemovals(
+function selectForeignOutboxRemovals(
   stored: OutboxRecord[],
   clientId: string,
   refusedRecords: ReadonlyMap<string, PendingDocumentUpdate>,
@@ -280,7 +280,7 @@ export function selectForeignOutboxRemovals(
  * Returns the subset of refusedRecords keys whose refused operations still
  * have matching foreign records in storage.
  */
-export function remainingRefusedRecordIds(
+function remainingRefusedRecordIds(
   stored: OutboxRecord[],
   clientId: string,
   refusedRecords: ReadonlyMap<string, PendingDocumentUpdate>,

@@ -1,5 +1,5 @@
-import type { EditorDocument } from "../../api/types.ts";
-import { adoptFilesWorkspaceRoots } from "./adopt-files-workspace-roots.ts";
+import type { EditorDocument } from "../api/types.ts";
+import { adoptFilesWorkspaceRoots } from "../files/source/adopt-files-workspace-roots.ts";
 
 /** Publish the project folders before exercising commands that require a known checkout. */
 export function publishProjectFolders(projectId: string, ...rootIds: string[]): void {

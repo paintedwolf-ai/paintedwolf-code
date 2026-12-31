@@ -19,9 +19,9 @@ import { setLycaonClientForTest } from "../../platform/connection/app-connection
 import { stubClient, type ClientStubs } from "../../test/client-fixture.ts";
 import { toolApprovalFixture } from "../../chat/checkpoint/approval-test-fixtures.ts";
 import type { PendingCheckpoint } from "../../chat/checkpoint/checkpoint-model.ts";
-import { noticeActions, resetNoticeActionSinksForTest } from "../../notices/notice-actions.ts";
+import { resolvedNoticeActions, resetNoticeActionSinksForTest } from "../../notices/notice-actions.ts";
 import { applyTurnOutcome, resetTurnOutcomesForTests } from "../../chat/recovery/turn-outcome.ts";
-import { resetUnfinishedRewindsForTests } from "../../chat/recovery/session-recovery.ts";
+import { resetUnfinishedRewinds } from "../../test/unfinished-rewind-fixture.ts";
 import { focusRegion } from "../../shortcuts/focus-region.ts";
 import {
   pendingAttachmentsForSession,
@@ -186,12 +186,12 @@ beforeEach(() => {
   runRewind.mockClear();
   alignRevealTarget.mockClear();
   resetTurnOutcomesForTests();
-  resetUnfinishedRewindsForTests();
+  resetUnfinishedRewinds();
   resetNoticeActionSinksForTest();
 });
 
 afterEach(() => {
-  resetUnfinishedRewindsForTests();
+  resetUnfinishedRewinds();
   setLycaonClientForTest(null);
 });
 
@@ -548,8 +548,8 @@ describe("ChatView recovery", () => {
   it("serves prompt notice actions for this chat", async () => {
     const { appStore, onSend } = mountChat();
     seedTranscript(appStore);
-    const [retry] = noticeActions({ actions: ["prompt_retry"], scope: SESSION_SCOPE });
-    retry?.run();
+    const [retry] = resolvedNoticeActions({ actions: ["prompt_retry"], scope: SESSION_SCOPE });
+    retry?.run?.();
     await waitFor(() => expect(onSend).toHaveBeenCalledWith(expect.objectContaining({
       text: "Summarize the release notes",
       recovery: { action: "retry", after_message_id: "reply-1" },
@@ -562,8 +562,8 @@ describe("ChatView recovery", () => {
       .mockResolvedValue({ plan_digest: "digest-1", files: [], issues: [], truncated_message_count: 1 });
     const { appStore } = mountChat({ client: { previewSessionRewind } });
     seedTranscript(appStore);
-    const [rewind] = noticeActions({ actions: ["prompt_rewind_and_retry"], scope: SESSION_SCOPE });
-    rewind?.run();
+    const [rewind] = resolvedNoticeActions({ actions: ["prompt_rewind_and_retry"], scope: SESSION_SCOPE });
+    rewind?.run?.();
 
     expect(await screen.findByTestId("session-recover-dialog")).toBeTruthy();
     const confirm = screen.getByTestId("session-recover-confirm") as HTMLButtonElement;
@@ -585,7 +585,7 @@ describe("ChatView recovery", () => {
     runRewind.mockRejectedValueOnce(new Error("The session moved on."));
     const { appStore } = mountChat({ client: { previewSessionRewind } });
     seedTranscript(appStore);
-    noticeActions({ actions: ["prompt_rewind_and_retry"], scope: SESSION_SCOPE })[0]?.run();
+    resolvedNoticeActions({ actions: ["prompt_rewind_and_retry"], scope: SESSION_SCOPE })[0]?.run?.();
 
     const confirm = await screen.findByTestId("session-recover-confirm") as HTMLButtonElement;
     await waitFor(() => expect(confirm.disabled).toBe(false));

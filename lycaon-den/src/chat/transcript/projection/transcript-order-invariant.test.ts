@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Message, WorkflowRun } from "../../../api/types.ts";
 import { messagesToTranscriptItems } from "./transcript-items.ts";
-import { compareTranscriptOrdSortKeys, sortTranscriptItemsByOrd, transcriptItemOrdSortKey, type TranscriptOrdSortKey } from "./transcript-item-order.ts";
+import { buildTranscriptOrder, compareTranscriptOrdSortKeys, sortItemsInOrder, transcriptItemOrdSortKey, type TranscriptOrdSortKey } from "./transcript-item-order.ts";
 import type { DisplayTranscriptItem, RawTranscriptItem, TranscriptBuildOptions } from "./transcript-item-model.ts";
 import { createTranscriptDisplayProjector } from "./transcript-display-projection.ts";
 import { buildChatTranscriptBlocks } from "../../workflow/workflow-spans.ts";
@@ -129,17 +129,18 @@ describe("transcript ord-order invariant", () => {
     expect(drawnKinds.has("workflow_boundary")).toBe(true);
   });
 
-  it("sortTranscriptItemsByOrd is idempotent and arrival-invariant", () => {
+  it("sorting rows is idempotent and arrival-invariant", () => {
     const built = messagesToTranscriptItems(fixtureMessages, {
       verboseMode: true,
     });
-    const baseline = sortTranscriptItemsByOrd(built, fixtureMessages, verbose);
+    const order = buildTranscriptOrder(fixtureMessages, verbose);
+    const baseline = sortItemsInOrder(built, order);
     expectOrderedByOrd(baseline, fixtureMessages);
-    expect(itemKeys(sortTranscriptItemsByOrd(baseline, fixtureMessages, verbose))).toEqual(
+    expect(itemKeys(sortItemsInOrder(baseline, order))).toEqual(
       itemKeys(baseline),
     );
     for (const perm of permutations(built)) {
-      expect(itemKeys(sortTranscriptItemsByOrd(perm, fixtureMessages, verbose))).toEqual(
+      expect(itemKeys(sortItemsInOrder(perm, order))).toEqual(
         itemKeys(baseline),
       );
     }
