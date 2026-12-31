@@ -9,10 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/db/migrations"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
@@ -24,81 +21,21 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/scan/obligation"
 	"github.com/lycaon/lycaon/internal/session"
-	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
-	"github.com/lycaon/lycaon/internal/timelayout"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/workerlane"
-	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func (f *layeredWorkerFixture) enqueueStacked(t *testing.T, baseID string) (string, error) {
 	t.Helper()
-	ctx := t.Context()
-	id, err := f.queue.Enqueue(ctx, api.WorkerTask{ProjectID: testdbseed.DefaultProjectID, WorkspacePath: f.source, WorkspaceRootID: "root-id",
+	id, err := f.queue.Enqueue(t.Context(), api.WorkerTask{ProjectID: testdbseed.DefaultProjectID, WorkspacePath: f.source, WorkspaceRootID: "root-id",
 		Scope:     &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"main.go", "child.go"}, BaseOverlayID: baseID},
 		AgentType: "implementer", Prompt: "Extend main.go", Brief: "Extend main.go",
 	})
 	testutil.FailErr(t, "enqueue stacked", err)
-	if baseID != "" {
-		baseTask, hasBase := f.queue.reads.Get(baseID)
-		if hasBase && baseTask != nil && baseTask.Status == api.WorkerStatusComplete {
-			records := workerrecords.New(f.db)
-			cp, err := f.manager.CheckpointCoordinator()
-			testutil.FailErr(t, "checkpoint coordinator", err)
-			f.queue.Branches.SetWorkerLanes(&WorkerLanes{
-				Records:     records,
-				Lanes:       workerlane.New(f.manager, records),
-				Checkpoints: cp,
-				State:       workerlane.NewM14State(f.queue.reads),
-			})
-			if f.db != nil {
-				testdbseed.InsertSession(t, f.db, "stacked-coord", testdbseed.DefaultProjectID)
-				_, _ = f.db.ExecContext(ctx, `UPDATE worker_jobs SET parent_session_id = 'stacked-coord' WHERE id IN (?, ?) AND COALESCE(parent_session_id, '') = ''`, baseID, id)
-			}
-			actor := workerrecords.Actor{SessionID: "stacked-coord", Role: workerrecords.RoleCoordinator, PrincipalID: "stacked-coord"}
-			baseHandle := "res-" + baseID
-			var existingRes string
-			if err := f.db.QueryRowContext(ctx, `SELECT id FROM worker_results WHERE worker_job_id = ?`, baseID).Scan(&existingRes); err == nil && existingRes != "" {
-				baseHandle = existingRes
-			}
-			if names, ok, _ := records.NamesByJob(ctx, baseID); ok && names.Handle != "" {
-				baseHandle = names.Handle
-			} else {
-				bw, err := records.CreateWorker(ctx, actor, workerrecords.Op{ID: "base-w-" + baseID}, workerrecords.WorkerSpec{
-					AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite,
-				})
-				testutil.FailErr(t, "create base worker", err)
-				_, err = records.AdmitRound(ctx, actor, workerrecords.Op{ID: "base-r-" + baseID}, bw.WorkerID, workerrecords.RoundSpec{
-					JobID: baseID, ExecutionTarget: "local",
-				})
-				testutil.FailErr(t, "admit base round", err)
-				_, cpID, _ := workspace.BranchCheckpoint(baseTask.WorkspaceRoot)
-				now := timelayout.Format(time.Now().UTC())
-				if existingRes == "" {
-					_, err = f.db.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, baseHandle, baseID, now)
-					testutil.FailErr(t, "insert base result", err)
-				}
-				_, err = db.New(f.db).SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{
-					SettledAt: db.NullString(now), CheckpointID: cpID, JobID: baseID,
-				})
-				testutil.FailErr(t, "settle base round", err)
-			}
-			cw, err := records.CreateWorker(ctx, actor, workerrecords.Op{ID: "child-w-" + id}, workerrecords.WorkerSpec{
-				AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, BaseResultID: baseHandle,
-			})
-			testutil.FailErr(t, "create child worker", err)
-			_, err = records.AdmitRound(ctx, actor, workerrecords.Op{ID: "child-r-" + id}, cw.WorkerID, workerrecords.RoundSpec{
-				JobID: id, ExecutionTarget: "local", BaseResultID: baseHandle,
-			})
-			testutil.FailErr(t, "admit child round", err)
-		}
-	}
-	if _, err := f.queue.ClaimNext(ctx, ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal}); err != nil {
+	if _, err := f.queue.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal}); err != nil {
 		return id, err
 	}
 	return id, nil
@@ -123,16 +60,11 @@ func (f *layeredWorkerFixture) claimChild(t *testing.T, baseID string) *api.Work
 	testutil.FailErr(t, "claim next stacked", err)
 	child, err := f.queue.Branches.ClaimWorkerBranch(t.Context(), id)
 	testutil.FailErr(t, "claim stacked branch", err)
-	if f.db != nil {
-		_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET parent_session_id = NULL WHERE id IN (?, ?) AND parent_session_id = 'stacked-coord'`, baseID, id)
-		testutil.FailErr(t, "restore parent_session_id", err)
-	}
 	next, ok := f.queue.reads.Get(id)
 	if !ok {
 		t.Fatal("stacked job not found")
 	}
 	child.ClaimToken = next.ClaimToken
-	child.ParentSessionID = next.ParentSessionID
 	return child
 }
 
@@ -181,15 +113,9 @@ func TestMaterializedStackedWorkerStartsFromItsParentsSealedResult(t *testing.T)
 	testutil.FailErr(t, "coordinator", err)
 	claims, err := coordinator.ListClaims()
 	testutil.FailErr(t, "claims", err)
-	childRound, hasChildRound, err := workerrecords.New(fixture.db).RoundByJob(t.Context(), child.ID)
-	testutil.FailErr(t, "lookup child round", err)
-	childViewID := filepath.Base(child.WorkspaceRoot)
-	isChildHolder := func(workerID string) bool {
-		return workerID == child.ID || workerID == childViewID || (hasChildRound && workerID == childRound.WorkerID)
-	}
 	pinned := false
 	for _, claim := range claims {
-		pinned = pinned || (claim.Kind == recovery.ClaimStackedChild && isChildHolder(claim.WorkerID))
+		pinned = pinned || (claim.Kind == recovery.ClaimStackedChild && claim.WorkerID == child.ID)
 	}
 	if !pinned {
 		t.Fatalf("child holds no retention on its parent: %+v", claims)
@@ -197,20 +123,8 @@ func TestMaterializedStackedWorkerStartsFromItsParentsSealedResult(t *testing.T)
 	unchanged := child
 	poller := NewLocalWorkerPoller(fixture.queue, fixture.queue.reads, completeExecutor{}, DefaultWorkersConfig(), discardOutcomeRecorder{})
 	poller.execute(t.Context(), unchanged)
-	if hasChildRound {
-		now := timelayout.Format(time.Now().UTC())
-		_, err := db.New(fixture.db).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{
-			SettledAt: db.NullString(now), CheckpointID: "", JobID: unchanged.ID,
-		})
-		testutil.FailErr(t, "settle unchanged child round", err)
-		actor := workerrecords.Actor{SessionID: "stacked-coord", Role: workerrecords.RoleCoordinator, PrincipalID: "stacked-coord"}
-		_, err = workerrecords.New(fixture.db).Close(t.Context(), actor, workerrecords.Op{ID: "close-" + unchanged.ID}, childRound.WorkerID, "unchanged")
-		testutil.FailErr(t, "close unchanged child worker", err)
-		_, err = fixture.queue.Branches.ReleaseDisposedBranches(t.Context())
-		testutil.FailErr(t, "release unchanged child lane", err)
-	}
 	got, ok, err := fixture.queue.reads.ReadTask(t.Context(), unchanged.ID)
-	if err != nil || !ok || got.Status != api.WorkerStatusComplete || (!hasChildRound && got.WorkspaceRoot != "") {
+	if err != nil || !ok || got.Status != api.WorkerStatusComplete || got.WorkspaceRoot != "" {
 		t.Fatalf("unchanged child: found=%v err=%v job=%+v", ok, err, got)
 	}
 	if _, err := os.Lstat(unchanged.WorkspaceRoot); !errors.Is(err, fs.ErrNotExist) {
@@ -219,7 +133,7 @@ func TestMaterializedStackedWorkerStartsFromItsParentsSealedResult(t *testing.T)
 	claims, err = coordinator.ListClaims()
 	testutil.FailErr(t, "released claims", err)
 	for _, claim := range claims {
-		if claim.Kind == recovery.ClaimStackedChild && isChildHolder(claim.WorkerID) {
+		if claim.Kind == recovery.ClaimStackedChild && claim.WorkerID == unchanged.ID {
 			t.Fatalf("unchanged child kept its parent claim: %+v", claim)
 		}
 	}
@@ -254,9 +168,8 @@ func TestMaterializedStackedWorkerStartsFromItsParentsSealedResult(t *testing.T)
 	assertFileHolds(t, filepath.Join(child.WorkspaceRoot, "main.go"), "package child\n")
 	claims, err = coordinator.ListClaims()
 	testutil.FailErr(t, "claims after refused release", err)
-	secondViewID := filepath.Base(child.WorkspaceRoot)
 	for _, claim := range claims {
-		if claim.Kind == recovery.ClaimStackedChild && (claim.WorkerID == child.ID || claim.WorkerID == secondViewID) {
+		if claim.Kind == recovery.ClaimStackedChild && claim.WorkerID == child.ID {
 			return
 		}
 	}
@@ -351,7 +264,7 @@ func testStackedWorkerPromotion(t *testing.T, selector *adapter.Selector, write 
 
 	hook := &stackedPromotionHook{}
 	dataDir := t.TempDir()
-	svc := &MergeService{Queue: fixture.queue.reads, Branches: fixture.queue.Branches, Store: fixture.promotions, Lanes: &WorkerLanes{Records: workerrecords.New(fixture.db)}, DataDir: dataDir, Workspace: fixture.manager, Scans: hook}
+	svc := &MergeService{Queue: fixture.queue.reads, Branches: fixture.queue.Branches, Store: fixture.promotions, DataDir: dataDir, Workspace: fixture.manager, Scans: hook}
 	coordinator, err := fixture.manager.CheckpointCoordinator()
 	testutil.FailErr(t, "coordinator", err)
 	assertOriginalTarget := func(t *testing.T) {
@@ -368,7 +281,7 @@ func testStackedWorkerPromotion(t *testing.T, selector *adapter.Selector, write 
 	// A failed commit restores the target before PromoteOverlay returns.
 	_, err = fixture.db.ExecContext(t.Context(), `CREATE TRIGGER reject_stacked_completion BEFORE UPDATE OF merge_status ON worker_jobs WHEN NEW.merge_status='merged' BEGIN SELECT RAISE(ABORT, 'injected'); END`)
 	testutil.FailErr(t, "install commit fault", err)
-	if _, err := svc.PromoteOverlay(t.Context(), child.ParentSessionID, child.ID, api.PromoteOverlayInput{}); err == nil {
+	if _, err := svc.PromoteOverlay(t.Context(), "", child.ID, api.PromoteOverlayInput{}); err == nil {
 		t.Fatal("promotion ignored its commit failure")
 	}
 	assertOriginalTarget(t)
@@ -380,18 +293,16 @@ func testStackedWorkerPromotion(t *testing.T, selector *adapter.Selector, write 
 
 	// A crash after every effect leaves a record that startup rolls back; nothing waits on a retry.
 	hook.crash = true
-	crashDuring(t, func() {
-		_, _ = svc.PromoteOverlay(t.Context(), child.ParentSessionID, child.ID, api.PromoteOverlayInput{})
-	})
+	crashDuring(t, func() { _, _ = svc.PromoteOverlay(t.Context(), "", child.ID, api.PromoteOverlayInput{}) })
 	assertFileHolds(t, filepath.Join(fixture.source, "child.go"), "package child\n")
 	hook.crash = false
 	_, err = fixture.db.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_lease_expires_at = '2000-01-01T00:00:00Z' WHERE id = ?`, child.ID)
 	testutil.FailErr(t, "expire crashed lease", err)
-	restarted := &MergeService{Queue: fixture.queue.reads, Branches: fixture.queue.Branches, Store: fixture.promotions, Lanes: &WorkerLanes{Records: workerrecords.New(fixture.db)}, DataDir: dataDir, Workspace: fixture.manager, Scans: hook}
+	restarted := &MergeService{Queue: fixture.queue.reads, Branches: fixture.queue.Branches, Store: fixture.promotions, DataDir: dataDir, Workspace: fixture.manager, Scans: hook}
 	testutil.FailErr(t, "startup recovery", restarted.RecoverOrphanedMergeApplies(t.Context()))
 	assertOriginalTarget(t)
 
-	result, err := restarted.PromoteOverlay(t.Context(), child.ParentSessionID, child.ID, api.PromoteOverlayInput{})
+	result, err := restarted.PromoteOverlay(t.Context(), "", child.ID, api.PromoteOverlayInput{})
 	testutil.FailErr(t, "promote after recovery", err)
 	if result.Status != api.WorkerMergeStatusMerged {
 		t.Fatalf("status = %s", result.Status)
@@ -576,11 +487,9 @@ func TestClosedParentFolderRollsBackWhenChildCannotBeRead(t *testing.T) {
 		testutil.FailErr(t, "open child's folder", err)
 		cw.writeBytes("before/child", []byte("later"))
 	})
-	_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET parent_session_id = 'stacked-coord' WHERE id IN (?, ?)`, task.ID, child.ID)
-	testutil.FailErr(t, "bind parent session for child rebase", err)
 	svc := newMergeServiceForFixture(t, f)
 	svc.Sessions = overlayPendingSessionLister{queue: f.queue, ids: []string{child.ID}}
-	_, err = svc.PromoteOverlay(t.Context(), "stacked-coord", task.ID, api.PromoteOverlayInput{})
+	_, err := svc.PromoteOverlay(t.Context(), "", task.ID, api.PromoteOverlayInput{})
 	if !errors.Is(err, fs.ErrPermission) || !strings.Contains(err.Error(), child.ID) {
 		t.Errorf("expected unreadable child %s, got %v", child.ID, err)
 	}
@@ -1203,136 +1112,4 @@ func TestStackedMultiAncestorUndoDropPersistsAcrossAllContributors(t *testing.T)
 		assertFileHolds(t, filepath.Join(f.source, "a.txt"), "original\n")
 		assertFileHolds(t, filepath.Join(f.source, next.file), next.want)
 	}
-}
-
-func TestOpenLiveOverlayPredicateMatchesFilterLiveOverlays(t *testing.T) {
-	ctx := t.Context()
-	sqlDB := testdbfixture.Open(t, "store.db")
-	testdbseed.InsertSession(t, sqlDB, "pred-sess", testdbseed.DefaultProjectID)
-
-	scopes := []struct {
-		name  string
-		raw   any
-		scope *api.TaskScope
-	}{
-		{name: "write", raw: `{"mode":"write"}`, scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}},
-		{name: "read", raw: `{"mode":"read"}`, scope: &api.TaskScope{Mode: api.TaskScopeModeRead}},
-		{name: "empty", raw: "", scope: nil},
-		{name: "null", raw: nil, scope: nil},
-	}
-	statuses := []api.WorkerStatus{
-		api.WorkerStatusPending, api.WorkerStatusHeld, api.WorkerStatusRunning, api.WorkerStatusWaiting,
-		api.WorkerStatusComplete, api.WorkerStatusFailed, api.WorkerStatusCanceled,
-	}
-	merges := []api.WorkerMergeStatus{
-		"", api.WorkerMergeStatusPending, api.WorkerMergeStatusApplying,
-		api.WorkerMergeStatusRebasing, api.WorkerMergeStatusMerged,
-		api.WorkerMergeStatusRejected, api.WorkerMergeStatusAborted, api.WorkerMergeStatusOrphaned,
-	}
-	relpaths := []string{"", "worker-branches/lane-1"}
-
-	idx := 0
-	for _, sc := range scopes {
-		for _, st := range statuses {
-			for _, ms := range merges {
-				for _, rel := range relpaths {
-					idx++
-					id := "job-" + string(st) + "-" + sc.name + "-" + string(ms) + "-" + string(rune('a'+idx%26))
-					if rel != "" {
-						id += "-ws"
-					}
-					holdReason := ""
-					if st == api.WorkerStatusHeld {
-						holdReason = "pause"
-					}
-					_, err := sqlDB.ExecContext(ctx, `
-						INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, status, hold_reason, scope_json, workspace_relpath, merge_status, prompt, brief, created_at)
-						VALUES (?, ?, 'pred-sess', 'implementer', ?, ?, ?, ?, ?, 'p', 'b', '2026-01-01T00:00:00Z')`,
-						id, testdbseed.DefaultProjectID, string(st), holdReason, sc.raw, rel, string(ms),
-					)
-					testutil.FailErr(t, "seed "+id, err)
-
-					var sqlMatch int
-					err = sqlDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM worker_jobs c WHERE c.id = ? AND `+migrations.OpenLiveOverlayPredicateSQL, id).Scan(&sqlMatch)
-					testutil.FailErr(t, "query "+id, err)
-
-					goMatch := len(filterLiveOverlays([]api.WorkerTask{{
-						ID:            id,
-						Status:        st,
-						Scope:         sc.scope,
-						WorkspaceRoot: rel,
-						MergeStatus:   ms,
-					}}))
-					if sqlMatch != goMatch {
-						t.Fatalf("%s (scope=%s status=%s merge=%q rel=%q): SQL=%d Go=%d", id, sc.name, st, ms, rel, sqlMatch, goMatch)
-					}
-				}
-			}
-		}
-	}
-}
-
-func TestFinishedChildWithUnknownBaseRefusesPromoteAndOffersWorkingWayOut(t *testing.T) {
-	ctx := t.Context()
-	fixture := newLayeredWorkerFixture(t, nil)
-	t.Setenv("LYCAON_CONFIG_DIR", filepath.Dir(fixture.branches))
-
-	// Create a completed write worker with a real change, then simulate an upgraded
-	// finished child whose scope_json names a missing base and has no base dependency.
-	child := fixture.claim(t)
-	t.Cleanup(func() {
-		_ = fixture.manager.DestroyWorkerWorkspace(ctx, &workspace.Binding{ID: child.ID, Root: child.WorkspaceRoot})
-	})
-	childDone := fixture.completeWithChange(t, child, func() {
-		testutil.FailErr(t, "write child.go", os.WriteFile(filepath.Join(child.WorkspaceRoot, "child.go"), []byte("package child\n"), 0o644))
-	})
-	_, err := fixture.db.ExecContext(ctx, `UPDATE worker_jobs SET scope_json = '{"mode":"write","base_overlay_id":"missing-base-job"}' WHERE id = ?`, childDone.ID)
-	testutil.FailErr(t, "set unknown base_overlay_id", err)
-
-	svc := newMergeServiceForFixture(t, fixture)
-	svc.Lanes = &WorkerLanes{Records: workerrecords.New(fixture.db)}
-
-	// Preview stays readable so the coordinator/person can inspect the child's changes.
-	preview, err := svc.PreviewForSession(ctx, childDone.ParentSessionID, childDone.ID, "", nil)
-	testutil.FailErr(t, "PreviewForSession on unknown-base child", err)
-	if len(preview.Paths) == 0 {
-		t.Fatalf("expected readable preview paths, got %+v", preview)
-	}
-
-	checkRefused := func() {
-		t.Helper()
-		_, err := svc.PromoteOverlay(ctx, childDone.ParentSessionID, childDone.ID, api.PromoteOverlayInput{})
-		var refused *toolrejection.ToolReject
-		if !errors.As(err, &refused) || refused.Code != policycode.OverlayPromoteBaseUnavailable {
-			t.Fatalf("PromoteOverlay = %v, want %s", err, policycode.OverlayPromoteBaseUnavailable)
-		}
-		if _, err := os.Stat(filepath.Join(fixture.source, "child.go")); !errors.Is(err, fs.ErrNotExist) {
-			t.Fatalf("refused landing touched child.go: %v", err)
-		}
-	}
-	checkRefused()
-
-	// A landed job in another chat is not proof that this base landed.
-	testdbseed.InsertSession(t, fixture.db, "other-chat", testdbseed.DefaultProjectID)
-	_, err = fixture.db.ExecContext(ctx, `INSERT INTO worker_jobs (
-		id, project_id, parent_session_id, agent_type, status, merge_status, prompt, brief, created_at
-	) VALUES ('missing-base-job', ?, 'other-chat', 'implementer', 'complete', 'merged', 'p', 'b', '2026-01-01T00:00:00Z')`, testdbseed.DefaultProjectID)
-	testutil.FailErr(t, "record another chat's landing", err)
-	checkRefused()
-
-	fresh := fixture.claim(t)
-	t.Cleanup(func() {
-		_ = fixture.manager.DestroyWorkerWorkspace(ctx, &workspace.Binding{ID: fresh.ID, Root: fresh.WorkspaceRoot})
-	})
-	freshDone := fixture.completeWithChange(t, fresh, func() {
-		testutil.FailErr(t, "write child.go in fresh worker", os.WriteFile(filepath.Join(fresh.WorkspaceRoot, "child.go"), []byte("package child\n"), 0o644))
-	})
-	_, err = svc.RejectOverlay(ctx, childDone.ParentSessionID, childDone.ID, "replaced from current source")
-	testutil.FailErr(t, "RejectOverlay on unknown-base child", err)
-	promoted, err := svc.PromoteOverlay(ctx, freshDone.ParentSessionID, freshDone.ID, api.PromoteOverlayInput{})
-	testutil.FailErr(t, "PromoteOverlay on fresh worker", err)
-	if promoted.Status != api.WorkerMergeStatusMerged {
-		t.Fatalf("fresh worker promote status = %q, want merged", promoted.Status)
-	}
-	assertFileHolds(t, filepath.Join(fixture.source, "child.go"), "package child\n")
 }

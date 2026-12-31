@@ -988,14 +988,14 @@ func (f laneRounds) reviewStack(t *testing.T, writer *api.WorkerTask, mounted bo
 				t.Fatalf("missing result handle for base job %s", writer.ID)
 			}
 			w, err := f.records.CreateWorker(ctx, f.coord, workerrecords.Op{ID: name}, workerrecords.WorkerSpec{
-				Name: name, AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, ChildSessionID: child, BaseResultID: baseNames.Handle,
+				Name: name, AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, ChildSessionID: child,
 			})
 			testutil.FailErr(t, "create writer", err)
 			f.workerID = w.WorkerID
 			scope := api.TaskScope{Mode: api.TaskScopeModeWrite, BaseOverlayID: writer.ID}
 			writer = f.claimAs(t, name, child, "implementer", scope, func() {
 				_, err := f.records.AdmitRound(ctx, f.coord, workerrecords.Op{ID: name + "-admit"}, w.WorkerID, workerrecords.RoundSpec{
-					JobID: name, ExecutionTarget: "local", BaseResultID: baseNames.Handle,
+					JobID: name, ExecutionTarget: "local",
 				})
 				testutil.FailErr(t, "admit writer", err)
 			})

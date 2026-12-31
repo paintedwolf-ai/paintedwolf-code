@@ -601,7 +601,7 @@ func testWorktreeChatRemovedWorktree(t *testing.T) {
 	if fileExists(filepath.Join(f.repoDir, "rmwt-edit.txt")) {
 		t.Errorf("rmwt-edit.txt wrongly landed in project folder %s", f.repoDir)
 	}
-	kept, ok := f.app.Workers.Queue.Get(claimed.ID)
+	kept, ok := f.app.Workers.Tasks.Get(claimed.ID)
 	if !ok || kept == nil || kept.MergeStatus != wire.WorkerMergeStatusPending {
 		t.Errorf("worker result was not kept pending: ok=%v task=%+v", ok, kept)
 	}
@@ -686,7 +686,7 @@ func testWorktreeChatPreRepairFinished(t *testing.T) {
 	if fileExists(filepath.Join(wt2, "prerep-finished.txt")) {
 		t.Errorf("prerep-finished.txt unexpectedly landed in %s", wt2)
 	}
-	kept, ok := f.app.Workers.Queue.Get(claimed.ID)
+	kept, ok := f.app.Workers.Tasks.Get(claimed.ID)
 	if !ok || kept == nil || kept.MergeStatus != wire.WorkerMergeStatusPending {
 		t.Errorf("pre-repair finished result was not kept pending: ok=%v task=%+v", ok, kept)
 	}
@@ -776,7 +776,7 @@ func testWorktreeChatTwoFolderTouchedMissingRefuses(t *testing.T) {
 	if fileExists(f.foreignDir) {
 		t.Errorf("promote_overlay recreated missing foreign folder %s", f.foreignDir)
 	}
-	kept, ok := f.app.Workers.Queue.Get(claimed.ID)
+	kept, ok := f.app.Workers.Tasks.Get(claimed.ID)
 	if !ok || kept == nil || kept.MergeStatus != wire.WorkerMergeStatusPending {
 		t.Errorf("worker result was not kept pending: ok=%v task=%+v", ok, kept)
 	}
@@ -841,7 +841,7 @@ func testWorktreeChatTwoFolderLegacyTouchedChangedRefuses(t *testing.T) {
 	if fileExists(filepath.Join(foreign2, "legacy-foreign.txt")) {
 		t.Errorf("legacy-foreign.txt unexpectedly landed in new foreign folder %s", foreign2)
 	}
-	kept, ok := f.app.Workers.Queue.Get(claimed.ID)
+	kept, ok := f.app.Workers.Tasks.Get(claimed.ID)
 	if !ok || kept == nil || kept.MergeStatus != wire.WorkerMergeStatusPending {
 		t.Errorf("worker result was not kept pending: ok=%v task=%+v", ok, kept)
 	}
@@ -1000,7 +1000,7 @@ func testWorktreeChatStackedOpenParentValidatesParentFolder(t *testing.T) {
 	if fileExists(filepath.Join(f.wtPath, "child-primary.txt")) {
 		t.Errorf("child-primary.txt partially landed when parent folder was missing")
 	}
-	kept, ok := f.app.Workers.Queue.Get(cChild.ID)
+	kept, ok := f.app.Workers.Tasks.Get(cChild.ID)
 	if !ok || kept == nil || kept.MergeStatus != wire.WorkerMergeStatusPending {
 		t.Errorf("child result was not kept pending: ok=%v task=%+v", ok, kept)
 	}
@@ -1376,7 +1376,7 @@ func testWorktreeChatStackedRound2TracksBaseOnReject(t *testing.T) {
 	if _, _, rejErr := f.runTool(t, "reject_overlay", "call-sr2-rej-base", map[string]any{"overlay_id": baseHandle, "reason": "drop base"}); rejErr != nil {
 		t.Fatalf("reject base failed: %v", rejErr)
 	}
-	b2Task, ok := f.app.Workers.Queue.Get(c2.ID)
+	b2Task, ok := f.app.Workers.Tasks.Get(c2.ID)
 	if !ok || b2Task == nil {
 		t.Fatalf("read b2 task: ok=%v", ok)
 	}

@@ -176,7 +176,7 @@ func TestAProjectChangeCostsAWorkerNoAttempt(t *testing.T) {
 		job := p.startReader()
 		p.h.Start(t)
 		testutil.AwaitClosed(t, "the worker works", working)
-		testutil.FailErr(t, "ask for the closing report", p.h.Sessions.Manager.Workers.Cancel.Register(p.task(job).ChildSessionID, job, "scope changed"))
+		testutil.FailErr(t, "ask for the closing report", p.h.Sessions.Manager.Workers.Cancellations.Register(p.task(job).ChildSessionID, job, "scope changed"))
 		p.change()
 		close(proceed)
 		p.awaitTurnAtGate(job)

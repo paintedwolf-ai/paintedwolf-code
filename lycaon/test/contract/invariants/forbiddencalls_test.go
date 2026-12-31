@@ -1091,7 +1091,9 @@ func TestWorkerReadsNoRegisteredProjectRootsInvariant(t *testing.T) {
 			t.Parallel()
 			res := invariants.Evaluate(invariantstest.Fixture(t, tc.files), rule)
 			invariantstest.Expect(t, res, invariantstest.Violates, 1)
-			invariantstest.ExpectSite(t, res.Violations, tc.file, tc.line, "")
+			if len(res.Violations) != 1 || res.Violations[0].File != "lycaon/"+tc.file || res.Violations[0].Line != tc.line {
+				t.Fatalf("violations = %+v, want lycaon/%s:%d", res.Violations, tc.file, tc.line)
+			}
 		})
 	}
 }
@@ -1117,7 +1119,9 @@ func TestLaneBaseFromWorkerDependenciesInvariant(t *testing.T) {
 		})
 		res := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
 		invariantstest.Expect(t, res, invariantstest.Violates, 1)
-		invariantstest.ExpectSite(t, res.Violations, "internal/worker/promote_output.go", 3, "")
+		if len(res.Violations) != 1 || res.Violations[0].File != "lycaon/internal/worker/promote_output.go" || res.Violations[0].Line != 3 {
+			t.Fatalf("violations = %+v, want lycaon/internal/worker/promote_output.go:3", res.Violations)
+		}
 	})
 }
 

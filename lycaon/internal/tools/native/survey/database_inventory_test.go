@@ -238,9 +238,9 @@ func TestDatabaseInventoryScanAttemptAccountingAndRetry(t *testing.T) {
 		tc.Identity.ProjectID = "p"
 		docs := &databaseDrafts{drafts: map[string]tools.EditorDocumentText{
 			"pkg/dirty.py":   {ID: "d1", Path: "pkg/dirty.py", RootID: "r1", Revision: 2, Text: "draft"},
-			"pkg/new.py":     {ID: "d2", Path: "pkg/new.py", RootID: "r1", Revision: 2, Text: "draft", Dirty: true, Absent: true},
-			"ignored/new.py": {ID: "d3", Path: "ignored/new.py", RootID: "r1", Revision: 2, Text: "excluded", Dirty: true, Absent: true},
-			"pkg/off.py":     {ID: "d4", Path: "pkg/off.py", RootID: "r1", Revision: 2, Text: "excluded", Dirty: true},
+			"pkg/new.py":     {ID: "d2", Path: "pkg/new.py", RootID: "r1", Revision: 2, Text: "draft", Absent: true},
+			"ignored/new.py": {ID: "d3", Path: "ignored/new.py", RootID: "r1", Revision: 2, Text: "excluded", Absent: true},
+			"pkg/off.py":     {ID: "d4", Path: "pkg/off.py", RootID: "r1", Revision: 2, Text: "excluded"},
 		}}
 		tc.Source.EditorDocuments = docs
 		v, _, _ := scopedSource(t, root, tc)

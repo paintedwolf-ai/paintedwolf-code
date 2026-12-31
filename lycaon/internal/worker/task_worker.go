@@ -152,7 +152,7 @@ func buildTaskWorkerSpec(ctx context.Context, deps TaskToolDeps, task api.Worker
 	}
 }
 
-func buildTaskRoundSpec(task api.WorkerTask, subject *workerrecords.ReviewSubject, baseResultID string) (workerrecords.RoundSpec, error) {
+func buildTaskRoundSpec(task api.WorkerTask, subject *workerrecords.ReviewSubject) (workerrecords.RoundSpec, error) {
 	target := string(task.ExecutionTarget)
 	if target == "" {
 		target = string(api.ExecutionTargetLocal)
@@ -213,7 +213,7 @@ func startAtomicTask(
 		wrote   bool
 	)
 	stored, err := deps.Queue.EnqueueWithTx(ctx, "", task, func(ctx context.Context, prepared api.WorkerTask, hooks TxJobHooks) (string, error) {
-		roundSpec, err := buildTaskRoundSpec(prepared, subject, baseResultID)
+		roundSpec, err := buildTaskRoundSpec(prepared, subject)
 		if err != nil {
 			return "", err
 		}

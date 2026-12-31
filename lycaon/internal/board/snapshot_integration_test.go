@@ -26,7 +26,8 @@ func TestSnapshotBuilderRepoFromProvider(t *testing.T) {
 
 	builder := &SnapshotBuilder{Repo: repotest.NewProvider(t)}
 	p := builder.Repo
-	repotest.AwaitBrief(t, p, dir)
+	_, err := repotest.AwaitBrief(t.Context(), p, dir)
+	testutil.FailErr(t, "AwaitBrief", err)
 	snap, err := builder.Build(context.Background(), testdbseed.DefaultProjectID, dir, "sess-1", "", nil)
 	testutil.FailErr(t, "builder.Build failed", err)
 	if snap.Repo.FileCount == 0 {
@@ -61,7 +62,8 @@ func TestSnapshotBuilderGitSlice(t *testing.T) {
 func TestSnapshotBuilderGitNotRepository(t *testing.T) {
 	dir := t.TempDir()
 	builder := &SnapshotBuilder{Repo: repotest.NewProvider(t), Git: git.NewManager()}
-	repotest.AwaitBrief(t, builder.Repo, dir)
+	_, err := repotest.AwaitBrief(t.Context(), builder.Repo, dir)
+	testutil.FailErr(t, "AwaitBrief", err)
 	snap, err := builder.Build(context.Background(), testdbseed.DefaultProjectID, dir, "sess-1", api.BoardDetailLevelCompact, nil)
 	testutil.FailErr(t, "builder.Build failed", err)
 	if snap.Git == nil {

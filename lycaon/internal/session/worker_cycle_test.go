@@ -519,7 +519,7 @@ func TestWorktreeReach_workerInheritance(t *testing.T) {
 	}
 
 	mergeSvc := &worker.MergeService{
-		Queue:     q,
+		Queue:     services.Tasks,
 		Branches:  q.Branches,
 		Store:     services.Promotions,
 		Workspace: ws,

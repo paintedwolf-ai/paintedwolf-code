@@ -45,7 +45,7 @@ func newWorkerFlow(t *testing.T, name string, beforeSession ...func(dir string))
 }
 
 // workerFlowOn is newWorkerFlow on a host whose model the test answers for.
-func workerFlowOn(t *testing.T, h *wiring.Harness, name string) *workerFlow {
+func workerFlowOn(t *testing.T, h *wiring.Harness, name string, beforeSession ...func(string)) *workerFlow {
 	t.Helper()
 	off := false
 	testutil.FailErr(t, "disable scanners", h.Boards.Snapshot.SecurityScanners.PutGlobal(settings.SecurityScannersUserOverlay{Enabled: &off}))

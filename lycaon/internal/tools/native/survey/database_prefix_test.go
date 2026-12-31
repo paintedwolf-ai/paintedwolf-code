@@ -225,8 +225,8 @@ func TestDatabaseViewPrefixMatchesSQLPrefixSemantics(t *testing.T) {
 	tc.Identity.ProjectID = "p"
 	docs := &databaseDrafts{drafts: map[string]tools.EditorDocumentText{
 		"src/alpha.py":        {ID: "d-alpha", RootID: "r1", Path: "src/alpha.py", Revision: 2, Text: "def draft_alpha(): return 100\n", Absent: false},
-		"src/draft_only.py":   {ID: "d-only", RootID: "r1", Path: "src/draft_only.py", Revision: 1, Text: "def draft_only(): return 200\n", Dirty: true, Absent: true},
-		"src/blocked/open.py": {ID: "d-block", RootID: "r1", Path: "src/blocked/open.py", Revision: 1, Text: "def blocked(): return 0\n", Dirty: true, Absent: true},
+		"src/draft_only.py":   {ID: "d-only", RootID: "r1", Path: "src/draft_only.py", Revision: 1, Text: "def draft_only(): return 200\n", Absent: true},
+		"src/blocked/open.py": {ID: "d-block", RootID: "r1", Path: "src/blocked/open.py", Revision: 1, Text: "def blocked(): return 0\n", Absent: true},
 	}}
 	tc.Source.EditorDocuments = docs
 

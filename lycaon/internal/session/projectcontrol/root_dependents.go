@@ -49,8 +49,8 @@ type RootDependentDocument struct {
 
 // RootDependentBackgroundProcess is a live command that the removal would stop.
 type RootDependentBackgroundProcess struct {
-	api.ProjectBackgroundProcess
-	Cwd string `json:"cwd"`
+	ProjectBackgroundProcess api.ProjectBackgroundProcess `json:"process"`
+	Cwd                      string                       `json:"cwd"`
 }
 
 // RootDependents inventories project-scoped sandbox-bound work that breaks when a folder vanishes.
@@ -77,7 +77,7 @@ func (d RootDependents) uses() []use {
 	// Deletion stops every project command. A move only affects a command
 	// running in a folder that moves.
 	commandWait := project.PromotionWaitNone
-	if slices.ContainsFunc(d.BackgroundProcesses, func(p RootDependentBackgroundProcess) bool { return p.RootID != "" }) {
+	if slices.ContainsFunc(d.BackgroundProcesses, func(p RootDependentBackgroundProcess) bool { return p.ProjectBackgroundProcess.RootID != "" }) {
 		commandWait = project.PromotionWaitCommand
 	}
 	return []use{
@@ -127,7 +127,7 @@ func (d RootDependents) Digest() (string, error) {
 		Sessions:  uniqueSortedStrings(len(d.Sessions), func(i int) string { return d.Sessions[i].SessionID }),
 		Documents: uniqueSortedStrings(len(d.Documents), func(i int) string { return d.Documents[i].DocumentID + "\x00" + d.Documents[i].Path }),
 		BackgroundProcesses: uniqueSortedStrings(len(d.BackgroundProcesses), func(i int) string {
-			p := d.BackgroundProcesses[i]
+			p := d.BackgroundProcesses[i].ProjectBackgroundProcess
 			return p.SessionID + "\x00" + p.ProcessID
 		}),
 	}
@@ -209,7 +209,8 @@ func (d RootDependents) Details() map[string]any {
 		})
 	}
 	backgroundProcesses := make([]map[string]any, 0, len(d.BackgroundProcesses))
-	for _, p := range d.BackgroundProcesses {
+	for _, item := range d.BackgroundProcesses {
+		p := item.ProjectBackgroundProcess
 		entry := map[string]any{
 			"handle":           p.ProcessID,
 			"process_id":       p.ProcessID,
@@ -219,7 +220,7 @@ func (d RootDependents) Details() map[string]any {
 			"command":          p.Command,
 			"root_id":          p.RootID,
 			"working_dir":      p.WorkingDir,
-			"cwd":              p.Cwd,
+			"cwd":              item.Cwd,
 		}
 		if len(p.Ports) > 0 {
 			entry["ports"] = append([]string(nil), p.Ports...)
