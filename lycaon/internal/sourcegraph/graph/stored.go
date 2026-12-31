@@ -87,9 +87,9 @@ func (src *Source) NewStored(ctx context.Context, facts *filefacts.Reader, files
 		}
 	}
 	files = sources(files)
-	id, version, visible := src.id, src.version, src.visible()
+	visible := src.visible()
 	s := &Stored{
-		facts: facts, root: fingerprint(id.RootID, id.Visibility, id.SnapshotID, version), partial: partial, layout: layout,
+		facts: facts, root: src.rowRoot(), partial: partial, layout: layout,
 		byPath: make(map[string]*storedFile, len(files)), byID: make(map[int64]*storedFile, len(files)), modules: make(map[namespace][]*storedFile, len(files)),
 		members: map[memberKey][]decl{}, forwards: map[memberKey]*filefacts.Forward{}, packages: map[string][]decl{}, goFuncs: map[string][]storedFunction{},
 		goFiles: map[string][]goFile{}, swift: map[string][]decl{},

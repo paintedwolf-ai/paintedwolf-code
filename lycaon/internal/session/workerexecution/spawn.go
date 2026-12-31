@@ -33,6 +33,14 @@ func (m *Service) SpawnChild(ctx context.Context, parentID string, req api.Spawn
 		if exposureErr != nil {
 			return fmt.Errorf("read parent secret-exposure state: %w", exposureErr)
 		}
+		var roots []string
+		if m.router != nil {
+			var err error
+			roots, err = m.workspace.SettingsRoots(ctx, parent)
+			if err != nil {
+				return err
+			}
+		}
 		var createErr error
 		child, createErr = m.sessionStore.CreateChild(ctx, parent, req)
 		if createErr != nil {
@@ -46,7 +54,7 @@ func (m *Service) SpawnChild(ctx context.Context, parentID string, req api.Spawn
 			}
 			return cause
 		}
-		if err := m.assignWorkerModel(ctx, parent, child); err != nil {
+		if err := m.assignWorkerModel(ctx, roots, child); err != nil {
 			return rollbackChild(err)
 		}
 		if parentUntrusted {
@@ -71,11 +79,11 @@ func (m *Service) SpawnChild(ctx context.Context, parentID string, req api.Spawn
 }
 
 // A worker keeps one pool assignment across completions and host restarts.
-func (m *Service) assignWorkerModel(ctx context.Context, parent, child *api.Session) error {
+func (m *Service) assignWorkerModel(ctx context.Context, overlayRoots []string, child *api.Session) error {
 	if m.router == nil {
 		return nil
 	}
-	selection, err := m.router.WithOverlayRoots(m.workspace.SettingsRoots(ctx, parent)).Select(ctx)
+	selection, err := m.router.WithOverlayRoots(overlayRoots).Select(ctx)
 	if err != nil {
 		return fmt.Errorf("select worker model: %w", err)
 	}
@@ -108,7 +116,7 @@ func (m *Service) WorkerSummaryMaxChars(ctx context.Context, child *api.Session)
 	if err != nil {
 		return 0, fmt.Errorf("worker brief limit: load parent of %s: %w", child.ID, err)
 	}
-	return m.limits.WorkerSummaryMaxChars(ctx, parent), nil
+	return m.limits.WorkerSummaryMaxChars(ctx, parent)
 }
 
 // WorkerSummaryFinalizeOpts returns host limits for worker survey bounding after child runs.

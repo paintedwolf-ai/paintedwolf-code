@@ -118,8 +118,8 @@ func (f *fakePromptRunner) WorkerSummaryFinalizeOpts(context.Context, *api.Sessi
 	return workercloseout.WorkerSummaryFinalizeOpts{}, nil
 }
 
-func (f *fakePromptRunner) ProjectRoots(context.Context, string) []projectroot.RootRef {
-	return nil
+func (f *fakePromptRunner) ProjectRoots(context.Context, string) ([]projectroot.RootRef, error) {
+	return nil, nil
 }
 
 func (f *fakePromptRunner) RequestedStop(context.Context, string) (string, bool, error) {

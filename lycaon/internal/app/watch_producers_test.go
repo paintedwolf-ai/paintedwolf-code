@@ -75,8 +75,10 @@ func TestWatchProducersAuthorityAndStateLookup(t *testing.T) {
 			return loopwake.LoopDeps{
 				GetSession:           repos.Sessions.Get,
 				IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
-				Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
-				ParentWorkerReading:  watchParentReader(database),
+				Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+					return settings.DefaultSessionLimits(), nil
+				},
+				ParentWorkerReading: watchParentReader(database),
 			}
 		},
 	})
@@ -386,8 +388,10 @@ func TestWorkerWatchesClassifyEveryStatusAlikeLiveAndOnReplay(t *testing.T) {
 			return loopwake.LoopDeps{
 				GetSession:           repos.Sessions.Get,
 				IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
-				Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
-				ParentWorkerReading:  watchParentReader(database),
+				Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+					return settings.DefaultSessionLimits(), nil
+				},
+				ParentWorkerReading: watchParentReader(database),
 			}
 		},
 	})

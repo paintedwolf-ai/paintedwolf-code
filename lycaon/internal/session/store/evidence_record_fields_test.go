@@ -16,7 +16,7 @@ import (
 // superseded only after it was stored, and display names follow the folders
 // that are attached when it is read.
 var fieldsKeptElsewhere = []string{
-	"RecordID", "SupersededBy", "recordPathIndex.rooted.display", "sourceRowIndex", "hasSourceRowIndex",
+	"RecordID", "SupersededBy", "recordPathIndex.rooted.display", "paths.display", "sourceRowIndex", "hasSourceRowIndex",
 	"GateType", "Slot", "RunID", "GateVerdict", "Summary", "Artifacts", "InspectorAgent", "GateModel", "Attempt", "HeadSHA", "RecordedAt",
 }
 

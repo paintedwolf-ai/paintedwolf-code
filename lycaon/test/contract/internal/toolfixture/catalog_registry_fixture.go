@@ -95,9 +95,7 @@ func registerCatalogToolsOnto(t *testing.T, reg *tools.DefaultRegistry, sqlDB *d
 		contractcheck.FailErr(t, "board.RegisterBoardTools failed", err)
 	}
 	findingsScope := t.TempDir()
-	if err := native.RegisterRecordFindingTool(reg, reporttools.RecordFindingGates{}, findingstest.New(t, findingsScope), func(_ context.Context, _ string) string {
-		return findingsScope
-	}); err != nil {
+	if err := native.RegisterRecordFindingTool(reg, reporttools.RecordFindingGates{}, findingstest.New(t, findingsScope)); err != nil {
 		contractcheck.FailErr(t, "native.RegisterRecordFindingTool failed", err)
 	}
 	if err := native.RegisterMessageCoordinatorTool(reg, workertools.MessageCoordinatorDeps{}); err != nil {
@@ -115,9 +113,7 @@ func registerCatalogToolsOnto(t *testing.T, reg *tools.DefaultRegistry, sqlDB *d
 	}); err != nil {
 		contractcheck.FailErr(t, "worker.RegisterWorkerTools failed", err)
 	}
-	if err := native.RegisterUpdateProgressTool(reg, progress.NewSQLStore(sqlDB, store.NewSQL(sqlDB)), func(_ context.Context, id string) string {
-		return id
-	}, nil); err != nil {
+	if err := native.RegisterUpdateProgressTool(reg, progress.NewSQLStore(sqlDB, store.NewSQL(sqlDB)), nil); err != nil {
 		contractcheck.FailErr(t, "native.RegisterUpdateProgressTool failed", err)
 	}
 	if err := native.RegisterCompleteLegTool(reg, func(_ context.Context, args map[string]any, tc tools.ToolContext) (*api.WorkerReportAcceptance, error) {

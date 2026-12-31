@@ -20,7 +20,7 @@ type PathRefusalReviewer interface {
 	ReviewPathRefusals(context.Context, PathRefusalReview)
 }
 
-func (r *ProgramRuntime) reviewPathRefusals(ctx context.Context, tc tools.ToolContext, tool, source string, obs confine.Observation) {
+func reviewPathRefusals(ctx context.Context, r *ProgramRuntime, tc tools.ToolContext, tool, source string, obs confine.Observation) {
 	if r != nil {
 		reviewSettledPathRefusals(ctx, r.PathRefusals, tc, tool, source, tc.EffectActionID(), obs)
 	}
@@ -42,13 +42,13 @@ func reviewSettledPathRefusals(ctx context.Context, reviewer PathRefusalReviewer
 	})
 }
 
-func (r *ProgramRuntime) reviewProgramPathRefusals(ctx context.Context, run *programRun) {
+func reviewProgramPathRefusals(ctx context.Context, r *ProgramRuntime, run *programRun) {
 	if run.tc.Effects.Out == nil {
 		return
 	}
 	var observation confine.Observation
 	run.tc.Effects.Out.WithLock(func(result *tools.ToolInvocationOut) { observation = result.Facts.Confine })
-	r.reviewPathRefusals(ctx, run.tc, run.tool, run.source, observation)
+	reviewPathRefusals(ctx, r, run.tc, run.tool, run.source, observation)
 }
 
 func (e *programEvaluation) observeRunningConfinement() {

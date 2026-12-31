@@ -188,9 +188,7 @@ func TestVerifyObjectiveCheckerWithRuntimeProgressStoreInlineAndFallback(t *test
 		t.Fatal("fixture source identity unavailable")
 	}
 
-	rootFn := func(context.Context, string) string { return f.Session }
 	f.Runtime.ProgressStore = store
-	f.Runtime.RootSession = rootFn
 
 	const turnID, asstID = "turn-verify", "asst-verify"
 	now := time.Now().UTC().Format(time.RFC3339Nano)
@@ -229,7 +227,6 @@ func TestVerifyObjectiveCheckerWithRuntimeProgressStoreInlineAndFallback(t *test
 	tool := &native.VerifyTool{
 		Programs:      f.Runtime,
 		Progress:      store,
-		RootSession:   rootFn,
 		ChildReceipt:  receipts.ReadChild,
 		MatchingChild: receipts.MatchingChild,
 	}

@@ -80,11 +80,17 @@ type Relation struct {
 	Kind                Kind
 	Owner               string
 	ExecutionCapability ExecutionCapability
+	RequiresTool        string
+	WorkerRows          WorkerRows
 	Evidence            Evidence
 	Untrusted           []string
 	Persistable         bool
 	Completeness        Completeness
-	Requires            []Require
+	// Subject is the word a list of databases uses for what the relation holds,
+	// or empty for a root relation and for one that only qualifies others.
+	Subject       string
+	Requires      []Require
+	Disambiguates []Require
 	// Columns are the visible DDL columns in order; Arguments are the hidden
 	// columns that carry table-valued arguments, after them.
 	Columns   []string
@@ -95,6 +101,18 @@ type Relation struct {
 func All() []Relation {
 	out := make([]Relation, len(compiled))
 	copy(out, compiled)
+	return out
+}
+
+// Subjects lists what the named relations hold, each once, in word order.
+func Subjects(names []string) []string {
+	var out []string
+	for _, r := range compiled {
+		if r.Subject != "" && slices.Contains(names, string(r.Name)) && !slices.Contains(out, r.Subject) {
+			out = append(out, r.Subject)
+		}
+	}
+	slices.Sort(out)
 	return out
 }
 
@@ -131,15 +149,13 @@ type Request struct {
 	// contains, instead of only taking it from another relation's row.
 	Stated []string
 	// Columns names the columns the statement reads, or is nil when they are
-	// not known. A reader may leave any other column empty.
+	// not known. A reader may leave any other column empty, and reports a
+	// missing fact only where it was asked for.
 	Columns map[string]bool
 	// First is set when the statement needs only the first rows of an order.
 	// SQLite still orders and limits the rows, so a reader may ignore it.
 	First *First
 }
-
-// Reads reports whether the statement may read a column.
-func (r Request) Reads(column string) bool { return r.Columns == nil || r.Columns[column] }
 
 // States reports whether the statement itself contains a column's value.
 func (r Request) States(column string) bool { return slices.Contains(r.Stated, column) }
@@ -155,6 +171,11 @@ type First struct {
 type Order struct {
 	Column string
 	Desc   bool
+}
+
+// Reads reports whether the statement may read any of these columns.
+func (r Request) Reads(columns ...string) bool {
+	return r.Columns == nil || slices.ContainsFunc(columns, func(c string) bool { return r.Columns[c] })
 }
 
 // FilterRequiredError reports a read without a value it requires, or with an
@@ -196,11 +217,15 @@ type CodedError interface {
 	RejectData() map[string]any
 }
 
+// Pins lists the columns that together name one record of the relation.
+func (r Relation) Pins() []Require { return slices.Concat(r.Requires, r.Disambiguates) }
+
 // Example is a query of the right shape for a relation that requires a value:
-// each required value comes from the newest row of its declared source.
+// each value that names the record comes from the newest row of its declared source.
 // Names are catalog identifiers, never model text.
 func (r Relation) Example() string {
-	if len(r.Requires) == 0 {
+	pins := r.Pins()
+	if len(pins) == 0 {
 		return ""
 	}
 	type group struct {
@@ -210,8 +235,8 @@ func (r Relation) Example() string {
 		as      []string
 	}
 	var groups []*group
-	pin := make([]string, 0, len(r.Requires))
-	for _, q := range r.Requires {
+	pin := make([]string, 0, len(pins))
+	for _, q := range pins {
 		var g *group
 		for _, candidate := range groups {
 			if candidate.source == q.From.Relation && candidate.order == q.From.Order {
@@ -290,11 +315,11 @@ func (r *Readers) Read(ctx context.Context, name Name, req Request) ([][]any, []
 	return out, cov, nil
 }
 
-func text(v *string) any {
+func text[T ~string](v *T) any {
 	if v == nil {
 		return nil
 	}
-	return *v
+	return string(*v)
 }
 
 func integer(v *int64) any {
@@ -310,6 +335,10 @@ type row interface {
 
 type untrustedRow interface {
 	isUntrusted() bool
+}
+
+type validatingRow interface {
+	validate() error
 }
 
 func adapt[T row](name Name, read func(context.Context, Request) ([]T, []Incomplete, error)) reader {
@@ -331,6 +360,11 @@ func adapt[T row](name Name, read func(context.Context, Request) ([]T, []Incompl
 		}
 		out := make([]ReadRow, len(rows))
 		for i, r := range rows {
+			if v, ok := any(r).(validatingRow); ok {
+				if err := v.validate(); err != nil {
+					return nil, nil, err
+				}
+			}
 			var untrusted bool
 			if u, ok := any(r).(untrustedRow); ok {
 				untrusted = u.isUntrusted()

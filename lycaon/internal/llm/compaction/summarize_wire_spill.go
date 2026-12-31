@@ -55,7 +55,7 @@ func (c *ChunkCompactor) compactSpillSummarize(ctx context.Context, chunk Conten
 	}
 	var b strings.Builder
 	b.WriteString(hostmarker.CompactionBanner(fmt.Sprintf(
-		"tool_result — summarize pack ~%d tokens; full pack at wire_spill_path%s", originalTokens, chunk.recallPointer())) + "\n")
+		"tool_result — summarize pack ~%d tokens; full pack at wire_spill_path%s", originalTokens, chunk.evidencePointer())) + "\n")
 	b.WriteString(pointer)
 	return b.String(), string(summarizeWireSpillStrategy), true
 }

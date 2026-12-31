@@ -70,7 +70,14 @@ func TestFlowShelvedChangesWaitForALaterLanding(t *testing.T) {
 	f.drain()
 	r1 := f.result("parser-fix", 1)
 
+	closure := f.h.Sessions.Manager.Coordinator.ProgressClosure
+	if pending := closure.Reconciliation(f.sess.ID); pending == nil || len(pending.Jobs) != 1 || pending.Jobs[0] != r1.JobID {
+		t.Fatalf("expected pending result before shelving, got %+v", pending)
+	}
 	f.run("shelve_overlay", map[string]any{"overlay_id": r1.ResultID, "reason": reason})
+	if pending := closure.Reconciliation(f.sess.ID); pending != nil {
+		t.Fatalf("shelved result still pending on its parent: %+v", pending)
+	}
 	shelved := f.disposition("parser-fix", r1.ResultID)
 	if shelved.ChangeState != workerrecords.ChangeShelved || shelved.ShelveReason != reason || shelved.AccountedAt == "" {
 		t.Fatalf("disposition = %+v, want shelved, accounted, with its reason", shelved)

@@ -45,7 +45,7 @@ func (f *fakeProvenanceStore) seed(sessionID, path string, urls ...string) {
 	f.custodySeq++
 }
 
-func (f *fakeProvenanceStore) EvidenceVersion(_ context.Context, _ string) (evidence.CustodyVersion, error) {
+func (f *fakeProvenanceStore) EvidenceVersion(_ context.Context, _, _ string) (evidence.CustodyVersion, error) {
 	f.mu.Lock()
 	err := f.custodyErr
 	seq := f.custodySeq
@@ -709,11 +709,11 @@ func (c *cancelCheckingProvenance) ExternalCustody(ctx context.Context, sessionI
 	return c.fakeProvenanceStore.ExternalCustody(ctx, sessionID, projectDir, excludeWrite)
 }
 
-func (c *cancelCheckingProvenance) EvidenceVersion(ctx context.Context, sessionID string) (evidence.CustodyVersion, error) {
+func (c *cancelCheckingProvenance) EvidenceVersion(ctx context.Context, sessionID, excludeWrite string) (evidence.CustodyVersion, error) {
 	if err := ctx.Err(); err != nil {
 		return evidence.CustodyVersion{}, err
 	}
-	return c.fakeProvenanceStore.EvidenceVersion(ctx, sessionID)
+	return c.fakeProvenanceStore.EvidenceVersion(ctx, sessionID, excludeWrite)
 }
 
 func (c *cancelCheckingProvenance) CommitProgramHTTPProvenance(ctx context.Context, _ evidence.ProgramProvenanceTarget, prov evidence.ProgramHTTPProvenance) (string, error) {
@@ -1088,7 +1088,7 @@ func TestDirectWriteOriginsAcrossInterruption(t *testing.T) {
 			for range 2 {
 				testutil.FailErr(t, "recover direct writes", rt.RecoverProgramPublications(ctx, nil))
 				check(outcome != "refused")
-				version, err := rt.Provenance.EvidenceVersion(ctx, "chat")
+				version, err := rt.Provenance.EvidenceVersion(ctx, "chat", "")
 				testutil.FailErr(t, "read settled version", err)
 				if version.HasStaged {
 					t.Fatal("write intent survived settlement")
@@ -1175,5 +1175,72 @@ func TestARedirectCannotClearAnotherWritersLaterContent(t *testing.T) {
 				t.Fatalf("later local redirect still has outside content: %+v", content)
 			}
 		})
+	}
+}
+
+type countingCustodyStore struct {
+	loads    int
+	versions int
+	records  int
+	pending  map[string]int
+}
+
+func (c *countingCustodyStore) ExternalCustody(_ context.Context, _, _, _ string) (evidence.RecordedOrigins, error) {
+	c.loads++
+	return fakeOrigins{store: &fakeProvenanceStore{}, session: "sess-1", seq: 1}, nil
+}
+
+func (c *countingCustodyStore) EvidenceVersion(_ context.Context, _, excludeWrite string) (evidence.CustodyVersion, error) {
+	c.versions++
+	hasOther := false
+	for w, n := range c.pending {
+		if w != excludeWrite && n > 0 {
+			hasOther = true
+			break
+		}
+	}
+	return evidence.CustodyVersion{MaxCustodySeq: 1, HasStaged: hasOther}, nil
+}
+
+func (c *countingCustodyStore) RecordProgramPublicationFallback(_ context.Context, _ evidence.ProgramProvenanceTarget, prov evidence.ProgramHTTPProvenance) error {
+	c.records++
+	if c.pending == nil {
+		c.pending = map[string]int{}
+	}
+	id := prov.DirectWriteID
+	if id == "" {
+		id = prov.ProgramID
+	}
+	c.pending[id]++
+	return nil
+}
+
+func TestRepeatedWritesToOneFileMakeOneRecordAndOneLoad(t *testing.T) {
+	store := &countingCustodyStore{}
+	dir := t.TempDir()
+	run := &programRun{
+		tc:      tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "sess-1", RootSessionID: "sess-1"}, Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Path: dir, IsPrimary: true}}, ActiveRootID: "r1"}},
+		custody: store,
+		provenance: programProvenanceState{
+			fallback:      store,
+			directWriteID: "write-1",
+		},
+	}
+	tracker := &opProvenanceTracker{}
+	tracker.origins.Add(evidence.ExternalContent{Held: true, URLs: []string{"https://example.test/feed"}})
+	observe := run.fileChangeObserver(t.Context(), tracker)
+	target := filepath.Join(dir, "out.txt")
+	for range 10 {
+		finish, err := observe(evidence.FileChange{Kind: evidence.FileJoined, Path: target, Program: true})
+		if err != nil {
+			t.Fatalf("observe write: %v", err)
+		}
+		finish(evidence.FileChange{Kind: evidence.FileJoined, Path: target, Program: true})
+	}
+	if store.loads != 1 {
+		t.Fatalf("ExternalCustody loads = %d, want 1", store.loads)
+	}
+	if store.records != 1 {
+		t.Fatalf("fallback records = %d, want 1", store.records)
 	}
 }

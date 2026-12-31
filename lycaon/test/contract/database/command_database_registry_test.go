@@ -7,9 +7,9 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/howl/shell"
-	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/execution"
 	"github.com/lycaon/lycaon/internal/session/limits"
@@ -235,9 +235,12 @@ func (j *databaseJourney) render(t *testing.T, ctx context.Context, sess *api.Se
 		offered = []string{"recall"}
 	}
 	plan := toolsurface.Compile(offered, nil)
-	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: []sandbox.ToolProfile{{ID: "fixture", Tools: map[string]bool{offered[0]: true, "python": route != "hidden"}, CommandEffects: effects}}, RootCount: 2, SessionMode: string(sess.Mode)}, prompts.TurnProjection{ProfileID: "fixture", Plan: plan, Offered: plan.ImmediateNames()})
+	frame, err := service.DatabaseFrame(ctx, sess, "fixture")
+	testutil.FailErr(t, "database frame", err)
+	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: []sandbox.ToolProfile{{ID: "fixture", Tools: map[string]bool{offered[0]: true, "python": route != "hidden"}, CommandEffects: effects}}, RootCount: 2, FolderDatabase: frame.ListsFolder(), SessionMode: string(sess.Mode)}, prompts.TurnProjection{ProfileID: "fixture", Plan: plan, Offered: plan.ImmediateNames()})
 	testutil.FailErr(t, "reader", err)
-	rows, _, _, omitted := service.PromptRootRows(ctx, sess)
+	rows, _, _, omitted, err := service.PromptRootRows(ctx, sess)
+	testutil.FailErr(t, "PromptRootRows", err)
 	rows = service.ProjectDatabases(ctx, sess.ID, "fixture", rows)
 	if len(rows) != 2 {
 		t.Fatalf("missing roots: %#v", rows)
@@ -248,6 +251,9 @@ func (j *databaseJourney) render(t *testing.T, ctx context.Context, sess *api.Se
 	claim, shown := projected[0]["database"].(prompts.DatabaseClaim)
 	if shown != (route != "hidden") || claim.Index != shown || claim.Writable != (route == "agent") {
 		t.Fatalf("%s: wrong claims %#v", route, projected)
+	}
+	if route != "hidden" && reader.CanQueryTable("definitions") != shown {
+		t.Fatalf("%s: a folder's database is listed %t and its tables readable %t", route, shown, !shown)
 	}
 	rendered, err := engine.Render(ctx, "partials/workspace-roots.md", vars)
 	testutil.FailErr(t, "render", err)
@@ -306,7 +312,7 @@ func (j *databaseJourney) executeRoute(t *testing.T, ctx context.Context, sess *
 	testutil.FailErr(t, "list root entries", err)
 	var names command.ProgramOutcome
 	testutil.FailErr(t, "list names", json.Unmarshal([]byte(rawList), &names))
-	if names.Status != 0 || !slices.Equal(strings.Fields(names.Stdout), []string{other.Name, workspace.RecordsName, primary.Name}) {
+	if names.Status != 0 || !slices.Equal(strings.Fields(names.Stdout), []string{other.Name, recordrelations.RecordsName, primary.Name}) {
 		t.Fatalf("listing %s", rawList)
 	}
 	checkIdentity := func() {

@@ -135,9 +135,9 @@ const parkedWorkerJob = "parked-job"
 // parkedWorkerFixture is one worker round whose session parks its calls.
 type parkedWorkerFixture struct {
 	*parkFixture
-	records  *workerrecords.Store
-	coord    workerrecords.Actor
-	workerID string
+	records     *workerrecords.Store
+	coord       workerrecords.Actor
+	workerID    string
 	workerJobID string
 }
 

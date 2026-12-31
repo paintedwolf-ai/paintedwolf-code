@@ -116,7 +116,7 @@ One ordered rule list, `confine.FilesystemRules`, renders the macOS profile, com
 
 ### Host processes and exceptional execution
 
-Native process tools inspect and signal the session's own descendants without a sandbox, rechecked before delivery so PID reuse cannot redirect a signal. For anything else, `command` and `verify` accept `process_control`, `credential_store` (read-only OS credential store, never the app vault) or `host_execution` (no sandbox). Each asks once per chat at every posture. Revocation applies from the next decision; a running process keeps what the kernel already admitted.
+Native process tools inspect and signal the session's own descendants without a sandbox, rechecked before delivery so PID reuse cannot redirect a signal. Otherwise, `command` and `verify` accept `process_control`, which also lists other programs' names, owners, resource use and open ports, for `lsof` too; `credential_store` (read-only OS credential store, never the app vault); or `host_execution` (no sandbox). Each asks once per chat at every posture. Revocation applies from the next decision; a running process keeps what the kernel already admitted.
 
 ### Egress
 
@@ -141,7 +141,7 @@ Linux and macOS enforce the same policy. A capability a platform cannot represen
 
 ### Newly downloaded package code
 
-Actions that run newly fetched code are recognized from a [manager catalog](../lycaon/config/packs/painted-wolf/security/host/package-execution-managers.yaml). The card shows the resolved coordinate; a `package_coordinate` grant binds manager, name and version, so a changed version asks again. Each action runs in a fresh reduced boundary with egress limited to registries. This is a safer boundary, not provenance verification.
+Actions that run newly fetched code are recognized from a [manager catalog](../lycaon/config/packs/painted-wolf/security/host/package-execution-managers.yaml). The card shows the resolved coordinate; a `package_coordinate` grant binds manager, name and version, so a changed version asks again. Each action runs in a fresh reduced boundary with egress limited to registries. This is a safer boundary, not provenance verification. Packages started inside a script or Makefile keep the script's access, including project secret files, because the host does not recognize them.
 
 ---
 

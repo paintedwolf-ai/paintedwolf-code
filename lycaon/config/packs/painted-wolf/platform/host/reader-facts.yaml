@@ -77,6 +77,9 @@ facts:
   - name: command_on_floor
     type: bool
     states: Command is immediately offered on the floor without request_tools.
+  - name: coordination_records
+    type: string
+    states: Quoted sqlite3 operand of the session records when this reader can query worker and board relations there; empty otherwise.
   - name: execution_mode
     type: string
     states: Active coordinator execution mode family.
@@ -128,6 +131,9 @@ facts:
   - name: profile_command_network_egress
     type: bool
     states: The executor admits command programs that make outbound network requests.
+  - name: token_session_owned_process_control
+    type: bool
+    states: The executor admits command programs that stop the session's own jobs and processes.
   - name: profile_has_code_rewrite
     type: bool
     states: Structural code rewrite is offered directly or through command.
@@ -242,6 +248,9 @@ facts:
   - name: session_mode
     type: string
     states: Active session mode (agent or ask).
+  - name: session_records
+    type: string
+    states: Quoted sqlite3 operand of the session records when this reader can query messages and observations there; empty otherwise.
   - name: session_scratch_dir
     type: string
     states: Session-private scratch directory path when allocated.
@@ -325,6 +334,10 @@ families:
     over: command_programs
     type: bool
     states: Reader can run the named program under command on this turn.
+  - pattern: can_read.{table}
+    over: database_tables
+    type: bool
+    states: Reader can query the named table with sqlite3 on this turn, in the session records or in at least one attached folder.
 
 reserved_prefixes:
   - profile_
@@ -338,6 +351,7 @@ reserved_prefixes:
   - can_git_
   - can_spawn_
   - can_run
+  - can_read
 
 # Template {% set %} names under these prefixes read as capability predicates,
 # so a template may not bind them even when no fact of that name is declared.

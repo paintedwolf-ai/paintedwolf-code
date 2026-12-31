@@ -127,7 +127,6 @@ func (c *captureQueue) EnqueueWithTx(
 	return c.WorkerQueue.EnqueueWithTx(ctx, projectID, task, write)
 }
 
-
 func TestTaskToolDraftScratchSpawnsImplementerWithWorkspacePath(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

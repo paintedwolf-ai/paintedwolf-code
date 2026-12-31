@@ -37,7 +37,8 @@ func RecoveryFormat() Part { return sqlPart(recoveryFormatSQL, recoveryStorageWr
 // ProgressVerification adds progress verification storage.
 func ProgressVerification() Part { return sqlPart(progressVerificationSQL, recoveryStorageWriteBytes) }
 
-// PythonReceipts adds the python_receipts table.
+// PythonReceipts adds the records of Python programs: their receipts, and the
+// changes they settle.
 func PythonReceipts() Part { return sqlPart(pythonReceiptsSQL, recoveryStorageWriteBytes) }
 
 // CheckpointDecisionStamps keeps every waiting decision of a call, not only

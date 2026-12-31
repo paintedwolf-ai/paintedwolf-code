@@ -308,7 +308,7 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{
 		ProviderID: "mock",
-		Model:      "mock",
+		Model:      "claude-sonnet-4-5",
 		Posture:    wire.SessionPostureBuild,
 	}, workspace)
 	testutil.FailErr(t, "create harness session", err)
@@ -369,7 +369,8 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 	testutil.FailErr(t, "build coordinator frame", err)
 	profileID, err := coord.Profiles.PromptToolProfile(ownerCtx, reloadedSess)
 	testutil.FailErr(t, "resolve prompt tool profile", err)
-	frame.Machine = coord.Profiles.ProjectMachine(ownerCtx, reloadedSess, profileID)
+	frame.Machine, err = coord.Profiles.ProjectMachine(ownerCtx, reloadedSess, profileID)
+	testutil.FailErr(t, "project prompt machine", err)
 	if coord.Assembly.ToolContext != nil {
 		frame.Machine.Surface.SessionScratchDir = coord.Assembly.ToolContext.ScratchDir(ownerCtx, reloadedSess)
 		frame.Machine.Surface.Fingerprint = frame.Machine.Surface.CacheFingerprint()
@@ -403,6 +404,13 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 			t.Fatalf("idle BuildKnownPrefix diverged from live completion at %d:\nknown=%+v\nfull=%+v", i, knownMsgs[i], fullMsgs[i])
 		}
 	}
+
+	// Phase 2+ exercises compaction under the smaller mock window; Phase 1 used a
+	// wide model window so same-scope cache-key parity does not depend on tool-list size.
+	testutil.FailErr(t, "switch session to mock window for compaction phase", h.Store.Sessions.UpdateSession(ownerCtx, sess.ID, func(s *wire.Session) {
+		s.Model = "mock"
+	}))
+	sess.Model = "mock"
 
 	// Phase 2: Seed long history with tool receipts/handles so continuation exceeds 1,800-token chunk threshold,
 	// run full compaction + local synthesis enrichment, then exercise generic chunk passes.
@@ -723,7 +731,11 @@ waitPark:
 	}
 
 	// The stored view may have advanced since this request was fitted.
-	window := histSvc.Limits.Compaction(ownerCtx, sess).ModelContextWindow
+	resolvedBudget, lookupErr := histSvc.Limits.Compaction(ownerCtx, sess)
+	if lookupErr != nil {
+		t.Fatal(lookupErr)
+	}
+	window := resolvedBudget.ModelContextWindow
 	if got, cap := tokenest.EstimateDefault(resumedContinuation.Content), compaction.ContinuationRenderBudget(window); got > cap {
 		t.Fatalf("resumed continuation exceeded receiver budget: got=%d cap=%d", got, cap)
 	}

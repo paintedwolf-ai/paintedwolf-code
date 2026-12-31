@@ -17,7 +17,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/app/localmodels"
 	"github.com/lycaon/lycaon/internal/decide/bialy"
-	"github.com/lycaon/lycaon/internal/hostprocess"
+	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/inference"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/providers/nativegen"
@@ -42,10 +42,14 @@ func main() {
 func run(report io.Writer, root, bundle, model string, window int) (resultErr error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Minute)
 	defer cancel()
+	memory, err := hostos.Host{}.PhysicalMemory(ctx)
+	if err != nil {
+		return err
+	}
 	r, err := localmodels.Build(ctx, localmodels.Options{
 		Binary: filepath.Join(root, "observer"), MetalLibrary: filepath.Join(root, "mlx.metallib"),
 		Authority: filepath.Join(root, "release-keys.json"), StoreRoot: filepath.Join(root, "store"),
-		PhysicalRAM: hostprocess.PhysicalMemoryBytes(), Decision: bialy.ConfigFromEnvironment(),
+		PhysicalRAM: memory, Decision: bialy.ConfigFromEnvironment(),
 	})
 	if err != nil {
 		return err
@@ -71,7 +75,7 @@ func run(report io.Writer, root, bundle, model string, window int) (resultErr er
 	r.Generation = nativegen.NewRuntime(nativegen.RuntimeConfig{
 		BinaryPath: filepath.Join(root, "observer"), MetalLibrary: filepath.Join(root, "mlx.metallib"),
 		ModelStore: r.Store, Backend: r.Backend, Devices: resources.Devices, PhysicalDevice: device.PhysicalDevice,
-		PhysicalBytes: hostprocess.PhysicalMemoryBytes(), UnifiedMemory: device.UnifiedMemory,
+		PhysicalBytes: memory, UnifiedMemory: device.UnifiedMemory,
 		HostMemory: resources.GenerationHost, DeviceMemory: resources.GenerationDevice,
 		DecisionDeviceBytes: device.DeviceBytes, SharedWorkspaceBytes: resources.SharedWorkspaceBytes,
 		ContextLimit: window, PrefillChunk: 128,

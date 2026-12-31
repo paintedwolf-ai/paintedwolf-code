@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -171,6 +172,7 @@ func collectBatch9AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		t.Fatalf("write protected file: %v", err)
 	}
 	broker := &session.WriteRootCheckpointBroker{
+		Store:       testutil.StandaloneChats{},
 		Checkpoints: batch9StubCheckpointManager{final: approvedResp},
 		ReadRuntime: approvalstate.NewSandboxPathGrantRuntime(),
 	}

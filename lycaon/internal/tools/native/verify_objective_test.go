@@ -39,7 +39,7 @@ func TestVerifyProgressObjectiveOnCompressedPDF(t *testing.T) {
 	db := testdbfixture.Open(t, "verification.db")
 	testdbseed.InsertWorkflowRun(t, db, "run", "session", testdbseed.DefaultProjectID)
 	store := progress.NewSQLStore(db)
-	tool := VerifyTool{Progress: store, Inputs: f.revisions, RootSession: func(context.Context, string) string { return "session" }}
+	tool := VerifyTool{Progress: store, Inputs: f.revisions}
 	for i, max := range []int{2, 1} {
 		o := map[string]any{"artifact": map[string]any{"kind": "file", "identity": "document.pdf", "version": textfile.SHA256(data)}, "predicate": map[string]any{"kind": "page_count", "minimum": 1, "maximum": max}}
 		mutation, err := progress.PrepareMutation(map[string]any{"add": []any{map[string]any{"label": "Verify report"}}, "objective": o})
@@ -94,7 +94,6 @@ func TestVerifyProgressObjectiveUsesOnlyMatchingChildEvidence(t *testing.T) {
 	receiptID := "inspection-child"
 	tool := VerifyTool{
 		Progress: store, Inputs: f.revisions,
-		RootSession: func(_ context.Context, session string) string { return session },
 		ChildReceipt: func(_ context.Context, session, turn, execution string) (invocation.VerificationChild, error) {
 			if session != "session" || turn != "turn" || execution != receiptID {
 				t.Fatalf("receipt scope = %s/%s/%s", session, turn, execution)

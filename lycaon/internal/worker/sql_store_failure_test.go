@@ -93,7 +93,7 @@ func TestTerminalWorkerFailureRetainsCommittedFindings(t *testing.T) {
 	id, err := q.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{Prompt: "review", Brief: "fixture", ParentSessionID: parent.ID, AgentType: "reviewer", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "enqueue", err)
 	store := findings.NewSQLStore(q.store.db)
-	handler := reporting.FindingsHandler(reporting.RecordFindingGates{}, store, func(context.Context, string) string { return parent.ID })
+	handler := reporting.FindingsHandler(reporting.RecordFindingGates{}, store)
 	child, err := repos.Sessions.CreateChild(t.Context(), parent, api.SpawnChildRequest{WorkerJobID: id, AgentType: "reviewer", Prompt: "review"})
 	testutil.FailErr(t, "create real worker child", err)
 	testutil.FailErr(t, "bind worker to child", q.SetChildSessionID(t.Context(), id, child.ID))
@@ -125,7 +125,7 @@ func TestTerminalWorkerFailureRetainsCommittedFindings(t *testing.T) {
 			}
 		}
 		for _, note := range []string{"first committed observation", "second committed observation"} {
-			_, err := handler(t.Context(), map[string]any{"summary": note, "ref": "fixture.go:2"}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: child.ID, WorkerJobID: id}})
+			_, err := handler(t.Context(), map[string]any{"summary": note, "ref": "fixture.go:2"}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: child.ID, RootSessionID: parent.ID, WorkerJobID: id}})
 			testutil.FailErr(t, "commit finding", err)
 		}
 		before := providerCalls.Load()

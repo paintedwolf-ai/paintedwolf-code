@@ -28,8 +28,10 @@ func TestWorkerRoundNoticeAndMessageNeedsReplyWakeWaitingCoordinator(t *testing.
 					return &api.Session{ID: sessionID, Status: api.SessionStatusIdle}, nil
 				},
 				IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
-				Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
-				WorkerName:           func(context.Context, string) (string, error) { return "fixer", nil },
+				Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+					return settings.DefaultSessionLimits(), nil
+				},
+				WorkerName: func(context.Context, string) (string, error) { return "fixer", nil },
 				ParentWorkerReading: func(_ context.Context, sess *api.Session) (workeroutcomes.ParentReading, error) {
 					job := jobs[sess.ID]
 					if job == "" {

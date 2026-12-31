@@ -233,7 +233,11 @@ func (r *ToolDiscovery) buildToolDefinition(entry MCPProviderEntry, tool *sdkmcp
 			ToolCallID:    tctx.Identity.ToolCallID,
 		})
 		// Invocation scope selects the project overlay and confinement roots.
-		return r.Calls.callTool(ctx, ScopeFromToolContext(tctx), providerIDCopy, toolNameCopy, cloneToolArgs(args), tctx.Effects.Out)
+		text, ev, err := r.Calls.callTool(ctx, ScopeFromToolContext(tctx), providerIDCopy, toolNameCopy, cloneToolArgs(args), tctx.Effects.Out)
+		if err == nil && tctx.Effects.Out != nil && ev != nil {
+			tctx.Effects.Out.Retrieval.MCP = ev
+		}
+		return text, err
 	}
 	contract := toolcontract.External("mcp:" + providerID)
 	contract.SecretReferenceSurface = toolcontract.SecretSurfaceMCP
@@ -270,14 +274,6 @@ func cloneToolArgs(args map[string]any) map[string]any {
 
 // Resync closes every MCP session and re-registers tools.
 func (r *ToolDiscovery) Resync(ctx context.Context) error {
-	r.mu.RLock()
-	refs := make([]sessionRef, 0, len(r.Connections.sessions))
-	for ref := range r.Connections.sessions {
-		refs = append(refs, ref)
-	}
-	r.mu.RUnlock()
-	for _, ref := range refs {
-		r.Connections.closeSessionRef(ref)
-	}
+	r.Connections.closeSessions(func(sessionRef) bool { return true })
 	return r.SyncTools(ctx)
 }

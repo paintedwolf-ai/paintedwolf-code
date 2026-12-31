@@ -30,8 +30,8 @@ func (s stubWorkflowRuns) AssertRunnable(context.Context, string) error { return
 
 type fixedSpendLimits struct{ ceilingUSD float64 }
 
-func (l fixedSpendLimits) Effective(context.Context, *wire.Session) settings.SessionLimits {
-	return settings.SessionLimits{SpendCeilingEnabled: true, SessionSpendCeilingUSD: l.ceilingUSD}
+func (l fixedSpendLimits) Effective(context.Context, *wire.Session) (settings.SessionLimits, error) {
+	return settings.SessionLimits{SpendCeilingEnabled: true, SessionSpendCeilingUSD: l.ceilingUSD}, nil
 }
 
 type fixedSpendCosts struct{ spentUSD float64 }

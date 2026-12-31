@@ -52,6 +52,8 @@ type DeleteInput struct {
 	DirectoriesOnly bool
 	Recursive       bool
 	Force           bool
+	// movedTo is where the one selected entry was copied before its removal.
+	movedTo string
 }
 
 // DeleteResult lists removed entries in removal order, including the entries
@@ -90,6 +92,8 @@ func (t *DeleteTool) deletePath(ctx context.Context, in DeleteInput, tctx tools.
 	if err != nil {
 		return err
 	}
+	target := resolvedMutationTarget(resolved)
+	target.MovedTo = in.movedTo
 	recordOrigins, err := evidence.BeginFileChanges(ctx)
 	if err != nil {
 		return fmt.Errorf("delete %s: %w", path, err)
@@ -136,7 +140,7 @@ func (t *DeleteTool) deletePath(ctx context.Context, in DeleteInput, tctx tools.
 			} else if resolved.ScopeRel != "" {
 				displayPath = filepath.ToSlash(resolved.ScopeRel)
 			}
-			err := removeAgentTree(ctx, tctx, resolvedMutationTarget(resolved), displayPath, summary, in.Memory)
+			err := removeAgentTree(ctx, tctx, target, displayPath, summary, in.Memory)
 			recordRemoval(err)
 			if err != nil {
 				return fmt.Errorf("delete %s: %w", relSlash, err)
@@ -154,7 +158,7 @@ func (t *DeleteTool) deletePath(ctx context.Context, in DeleteInput, tctx tools.
 	} else if info.Mode()&os.ModeSymlink != 0 {
 		kind = fseffect.RemoveLink
 	}
-	err = removeAgentPath(ctx, tctx, resolvedMutationTarget(resolved), kind, "", in.Memory, nil)
+	err = removeAgentPath(ctx, tctx, target, kind, "", in.Memory, nil)
 	recordRemoval(err)
 	if err != nil {
 		return fmt.Errorf("delete %s: %w", relSlash, err)

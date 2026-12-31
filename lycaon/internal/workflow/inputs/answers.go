@@ -37,47 +37,72 @@ type AskUserAnswerBody struct {
 
 // answeredAsks holds each chat's answered asks. The asks in the workflow runs
 // are the record; a chat is read from there once, so an answer outlives the
-// host that received it.
+// host that received it. Locking is per chat so a slow read in one chat does
+// not delay another.
 type answeredAsks struct {
 	mu    sync.Mutex
-	chats map[string][]runstate.CoordinatorAsk
+	chats map[string]*chatAnsweredAsks
+}
+
+type chatAnsweredAsks struct {
+	mu   sync.Mutex
+	read bool
+	asks []runstate.CoordinatorAsk
+}
+
+func (a *answeredAsks) chat(sessionID string) *chatAnsweredAsks {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.chats == nil {
+		a.chats = make(map[string]*chatAnsweredAsks)
+	}
+	entry := a.chats[sessionID]
+	if entry == nil {
+		entry = &chatAnsweredAsks{}
+		a.chats[sessionID] = entry
+	}
+	return entry
 }
 
 func (a *answeredAsks) add(sessionID string, ask runstate.CoordinatorAsk) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	asks, read := a.chats[sessionID]
-	if read && !slices.ContainsFunc(asks, func(known runstate.CoordinatorAsk) bool { return answerMessageID(known) == answerMessageID(ask) }) {
-		a.chats[sessionID] = append(asks, ask)
+	entry := a.chat(sessionID)
+	entry.mu.Lock()
+	defer entry.mu.Unlock()
+	if entry.read && !slices.ContainsFunc(entry.asks, func(known runstate.CoordinatorAsk) bool { return answerMessageID(known) == answerMessageID(ask) }) {
+		entry.asks = append(entry.asks, ask)
 	}
 }
 
 func (a *answeredAsks) forget(sessionID string) {
 	a.mu.Lock()
-	defer a.mu.Unlock()
+	entry := a.chats[sessionID]
 	delete(a.chats, sessionID)
+	a.mu.Unlock()
+	if entry != nil {
+		entry.mu.Lock()
+		entry.read = false
+		entry.asks = nil
+		entry.mu.Unlock()
+	}
 }
 
 // UndeliveredAnswers returns the message for each answer the model has not
 // been given, created when the person answered. An answer stays undelivered
 // while the chat holds its question and no message with it.
 func (m *Asks) UndeliveredAnswers(ctx context.Context, sessionID string) ([]api.Message, error) {
-	answers := &m.Cards.answered
-	answers.mu.Lock()
-	defer answers.mu.Unlock()
-	asks, read := answers.chats[sessionID]
-	if !read {
-		var err error
-		if asks, err = m.answeredInRuns(ctx, sessionID); err != nil {
+	entry := m.Cards.answered.chat(sessionID)
+	entry.mu.Lock()
+	defer entry.mu.Unlock()
+	if !entry.read {
+		asks, err := m.answeredInRuns(ctx, sessionID)
+		if err != nil {
 			return nil, err
 		}
-		if answers.chats == nil {
-			answers.chats = make(map[string][]runstate.CoordinatorAsk)
-		}
-		answers.chats[sessionID] = asks
+		entry.asks = asks
+		entry.read = true
 	}
 	var messages []api.Message
-	for _, ask := range asks {
+	for _, ask := range entry.asks {
 		waits, err := m.answerWaits(ctx, sessionID, ask)
 		if err != nil {
 			return nil, err

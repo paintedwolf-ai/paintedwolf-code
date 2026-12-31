@@ -15,6 +15,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -63,7 +64,7 @@ type VersionMeta struct {
 	SHA256    string
 }
 
-// VersionNotRetainedError reports that a requested @output/versions/ file has no
+// VersionNotRetainedError reports that a requested version file has no
 // retained bytes in the source ledger (evicted, absent, directory, or withheld).
 type VersionNotRetainedError struct {
 	VersionPath string
@@ -79,8 +80,15 @@ func (e *VersionNotRetainedError) Error() string {
 // Is reports the version's file as absent.
 func (e *VersionNotRetainedError) Is(target error) bool { return target == fs.ErrNotExist }
 
+// Report tells the caller of tctx's call, whose program sees a missing file.
+func (e *VersionNotRetainedError) Report(tctx tools.ToolContext) {
+	tctx.Effects.Out.WithLock(func(o *tools.ToolInvocationOut) {
+		o.Facts = o.Facts.WithLostVersion(&guidance.LostVersion{Path: e.SourcePath, VersionPath: e.VersionPath})
+	})
+}
+
 // ToolReject builds the structured READ_PATH_NOT_FOUND rejection carrying the
-// version_not_retained fact for host utilities and Python.
+// version_not_retained fact for host utilities.
 func (e *VersionNotRetainedError) ToolReject(tool string) *toolrejection.ToolReject {
 	return &toolrejection.ToolReject{
 		Code: policycode.ReadPathNotFound,
@@ -93,11 +101,18 @@ func (e *VersionNotRetainedError) ToolReject(tool string) *toolrejection.ToolRej
 	}
 }
 
-// MaterializeVersionFile resolves and writes an @output/versions/<version>/<label>/<path>
+// MaterializeVersionFile resolves and writes a versions/<version>/<label>/<path>
 // file on first use as a confined, regular, read-only file verified by digest.
 //
-// A visible root and a permitted path are both required, even for a cached
-// version. A hidden path looks like a missing file.
+// Authority rules (fail-closed):
+//   - A nil auth.Reach or a failed profile resolution fails closed with COMMAND_RECORDS_NOT_AVAILABLE.
+//   - If Reach.CanReadObject(source_changes, true) denies access,
+//     returns COMMAND_RECORDS_NOT_AVAILABLE.
+//   - The root must be positively present in BOTH tctx.Source.Roots and
+//     auth.Reach.Topology.VisibleRoots (an explicit empty set withholds all roots).
+//   - The path inside the visible root must pass auth.AssertReadScope; its refusal is returned.
+//   - Explicit version_id lookups prove actual branch lineage through the source owner.
+//   - Unretained or withheld versions create no file and return *VersionNotRetainedError.
 func MaterializeVersionFile(
 	ctx context.Context,
 	tctx tools.ToolContext,
@@ -109,11 +124,8 @@ func MaterializeVersionFile(
 	if !ok {
 		return "", VersionMeta{}, os.ErrNotExist
 	}
-	allowed := false
-	if auth.Reach != nil && auth.AssertReadScope != nil {
-		allowed, _ = auth.Reach.CanReadObject(string(recordrelations.SourceChanges), true)
-	}
-	if !allowed {
+	display := VersionPath(tctx.Host.SessionOutputDir, ref.Version, ref.Label, ref.RelPath)
+	if auth.Reach == nil || auth.AssertReadScope == nil {
 		reach := auth.Reach
 		if reach == nil {
 			reach = &recordrelations.Reach{Topology: recordaccess.Topology(tctx)}
@@ -121,9 +133,20 @@ func MaterializeVersionFile(
 		return "", VersionMeta{}, &toolrejection.ToolReject{
 			Code: policycode.CommandRecordsNotAvailable,
 			Data: map[string]any{
-				"path":           ref.Display,
+				"path":           display,
 				"records_kind":   string(recordrelations.RootKind),
 				"records_reader": reach.ReaderRole(),
+			},
+		}
+	}
+	allowed, _ := auth.Reach.CanReadObject(string(recordrelations.SourceChanges), true)
+	if !allowed {
+		return "", VersionMeta{}, &toolrejection.ToolReject{
+			Code: policycode.CommandRecordsNotAvailable,
+			Data: map[string]any{
+				"path":           display,
+				"records_kind":   string(recordrelations.RootKind),
+				"records_reader": auth.Reach.ReaderRole(),
 			},
 		}
 	}
@@ -136,19 +159,20 @@ func MaterializeVersionFile(
 	if !auth.Reach.Topology.VisibleRoots[root.ID] {
 		return "", VersionMeta{}, os.ErrNotExist
 	}
-	// Enforce path read-scope inside the visible root (denylist / ignore / scope).
-	// Missing root directory or read-scope denial fails closed.
+	// The source file's own read rules decide, and their refusal is the answer.
 	if root.Path == "" {
 		return "", VersionMeta{}, os.ErrNotExist
 	}
 	if err := auth.AssertReadScope(ctx, root.Path, ref.RelPath, tctx.ProfileID()); err != nil {
-		return "", VersionMeta{}, os.ErrNotExist
+		return "", VersionMeta{}, errors.Join(err, &toolrejection.ToolReject{
+			Code: policycode.SurveyPathEscape, Data: map[string]any{"path": ref.RelPath, "reason": err.Error()},
+		})
 	}
 
 	ledger := tctx.Source.History
 	if ledger.Files == nil {
 		return "", VersionMeta{}, &VersionNotRetainedError{
-			VersionPath: ref.Display, SourcePath: ref.RelPath, Version: ref.Version, RootLabel: ref.Label,
+			VersionPath: display, SourcePath: ref.RelPath, Version: ref.Version, RootLabel: ref.Label,
 		}
 	}
 	branch, err := tctx.SourceBranch(root.ID)
@@ -164,7 +188,7 @@ func MaterializeVersionFile(
 	if err != nil {
 		if isHistoryMissing(err) {
 			return "", VersionMeta{}, &VersionNotRetainedError{
-				VersionPath: ref.Display, SourcePath: ref.RelPath, Version: ref.Version, RootLabel: ref.Label,
+				VersionPath: display, SourcePath: ref.RelPath, Version: ref.Version, RootLabel: ref.Label,
 			}
 		}
 		return "", VersionMeta{}, err
@@ -182,7 +206,7 @@ func MaterializeVersionFile(
 	}
 	if !visibleOnBranch || ver.State != api.SourceVersionStateContent {
 		return "", VersionMeta{}, &VersionNotRetainedError{
-			VersionPath: ref.Display, SourcePath: ref.RelPath, Version: ref.Version, RootLabel: ref.Label,
+			VersionPath: display, SourcePath: ref.RelPath, Version: ref.Version, RootLabel: ref.Label,
 		}
 	}
 	sum := sha256.Sum256(ver.Content)
@@ -213,10 +237,10 @@ func MaterializeVersionFile(
 		DirMode:  0o750,
 	})
 	if err != nil {
-		return "", VersionMeta{}, fmt.Errorf("materialize version file %s: %w", ref.Display, err)
+		return "", VersionMeta{}, fmt.Errorf("materialize version file %s: %w", display, err)
 	}
 	if res.SHA256 != "" && !strings.EqualFold(res.SHA256, gotSHA) {
-		return "", VersionMeta{}, fmt.Errorf("materialized version file %s digest mismatch", ref.Display)
+		return "", VersionMeta{}, fmt.Errorf("materialized version file %s digest mismatch", display)
 	}
 	return absTarget, meta, nil
 }
@@ -272,7 +296,7 @@ func checkConfinedReadOnlyVersion(cleanOutput, relPath, expectedSHA string) (val
 	return true, false
 }
 
-// StageExternalVersionArgs materializes ONLY the @output/versions/ paths
+// StageExternalVersionArgs materializes ONLY the version files
 // explicitly named in an installed program's expanded arguments into a fresh
 // per-launch read-only directory, rewriting those arguments to the staged files.
 // Cleanup delegates to fseffect.RemoveTreeGuarded pinned to the originally
@@ -325,7 +349,11 @@ func StageExternalVersionArgs(
 	}
 
 	for i := 1; i < len(argv); i++ {
-		ref, cleanRel, kind := extractOutputVersion(cleanOutput, argv[i])
+		rel, ok := StoredVersionRel(outputDir, argv[i])
+		if !ok {
+			continue
+		}
+		ref, cleanRel, kind := ClassifyVersionPath(rel)
 		if kind == VersionPathOutside {
 			continue
 		}
@@ -346,7 +374,9 @@ func StageExternalVersionArgs(
 		}
 		absStaged, _, err := MaterializeVersionFile(ctx, tctx, auth, stageDir, canonicalRel)
 		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
+			if lost, ok := IsVersionNotRetained(err); ok {
+				err = lost.ToolReject(filepath.Base(argv[0]))
+			} else if errors.Is(err, os.ErrNotExist) {
 				if rewritten == nil {
 					rewritten = append([]string(nil), argv...)
 				}
@@ -367,18 +397,18 @@ func StageExternalVersionArgs(
 	return rewritten, cleanupStage, nil
 }
 
-func extractOutputVersion(cleanOutputDir, arg string) (VersionRef, string, VersionPathKind) {
-	if area, rel, ok := projectroot.SessionAddress(arg); ok && area == projectroot.VirtualOutputLabel {
-		return ClassifyVersionPath(rel)
+// VersionSource names the source file whose version is at abs.
+func VersionSource(tctx tools.ToolContext, abs string) (root projectroot.RootRef, relPath string, ok bool) {
+	rel, stored := StoredVersionRel(tctx.Host.SessionOutputDir, abs)
+	if !stored {
+		return projectroot.RootRef{}, "", false
 	}
-	if !filepath.IsAbs(arg) {
-		return VersionRef{}, "", VersionPathOutside
+	ref, ok := ParseVersionPath(rel)
+	if !ok {
+		return projectroot.RootRef{}, "", false
 	}
-	rel, err := filepath.Rel(cleanOutputDir, filepath.Clean(arg))
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return VersionRef{}, "", VersionPathOutside
-	}
-	return ClassifyVersionPath(filepath.ToSlash(rel))
+	root, ok = findVisibleRootByLabel(tctx.Source.Roots, ref.Label)
+	return root, ref.RelPath, ok
 }
 
 // findVisibleRootByLabel finds the root a version path names, spelled as

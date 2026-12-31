@@ -36,9 +36,8 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 	}
 	filterID, _ := req.Equal["worker_id"].(string)
 	out := make([]recordrelations.WorkersRow, 0, len(boardWorkers))
-	top := d.topology()
-	hidden := false
 	unreadable := false
+	excludedByID := false
 	for _, bw := range boardWorkers {
 		wid := strings.TrimSpace(bw.WorkerID)
 		if wid == "" && bw.ChildSessionID != "" {
@@ -52,8 +51,10 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 		if filterID != "" && wid != filterID {
 			continue
 		}
-		if !top.CanSeeCoordinationRow(recordrelations.Workers, wid, "") {
-			hidden = true
+		if d.IsWorker && wid != d.WorkerID {
+			if recordrelations.MatchesRequestedWorkerRecordID(recordrelations.Workers, req, wid, bw.LatestJobID, bw.ChildSessionID) {
+				excludedByID = true
+			}
 			continue
 		}
 		rec := recByID[wid]
@@ -78,9 +79,9 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 			Name:           bw.Name,
 			AgentType:      strPtr(bw.AgentType),
 			Role:           role,
-			State:          string(bw.State),
+			State:          bw.State,
 			Reason:         strPtr(string(bw.Reason)),
-			WorkspaceState: strPtr(string(bw.WorkspaceState)),
+			WorkspaceState: strPtr(bw.WorkspaceState),
 			About:          strPtr(about),
 			ParkedReason:   strPtr(bw.ParkedReason),
 			ParkedUntil:    strPtr(bw.ParkedUntilAt),
@@ -97,7 +98,7 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 		out = append(out, row)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].WorkerId < out[j].WorkerId })
-	gaps := append(d.gap(recordrelations.ReasonWithheld, hidden), d.gap(recordrelations.ReasonUnreadable, unreadable)...)
+	gaps := append(recordrelations.WithheldWorkerRecord(recordrelations.Workers, req, excludedByID), d.gap(recordrelations.ReasonUnreadable, unreadable)...)
 	return out, gaps, nil
 }
 
@@ -112,15 +113,18 @@ func (d Deps) readWorkerReports(ctx context.Context, req recordrelations.Request
 	}
 	filterTaskID, _ := req.Equal["task_id"].(string)
 	var out []recordrelations.WorkerReportsRow
-	top := d.topology()
+	excludedByID := false
 	for _, task := range tasks {
 		if filterTaskID != "" && task.ID != filterTaskID {
 			continue
 		}
-		if !top.CanSeeCoordinationRow(recordrelations.WorkerReports, task.WorkerRecordID, "") {
+		if task.Result == nil && task.Failure == nil && task.Error == "" {
 			continue
 		}
-		if task.Result == nil && task.Failure == nil && task.Error == "" {
+		if d.IsWorker && strings.TrimSpace(task.WorkerRecordID) != workerID {
+			if recordrelations.MatchesRequestedWorkerRecordID(recordrelations.WorkerReports, req, task.ID) {
+				excludedByID = true
+			}
 			continue
 		}
 		row := recordrelations.WorkerReportsRow{
@@ -135,7 +139,7 @@ func (d Deps) readWorkerReports(ctx context.Context, req recordrelations.Request
 			row.Grounding = jsonPtr(task.Result.Grounding)
 			row.PolicyFeedback = jsonPtr(task.Result.PolicyFeedback)
 			if cr := task.Result.CompletionReport; cr != nil {
-				row.DeclaredLegStatus = strPtr(string(cr.DeclaredLegStatus))
+				row.DeclaredLegStatus = strPtr(cr.DeclaredLegStatus)
 				row.Brief = strPtr(cr.Brief)
 				row.SuggestedNextTask = strPtr(cr.SuggestedNextTask)
 				row.ObjectivesMet = jsonPtr(cr.ObjectivesMet)
@@ -160,7 +164,7 @@ func (d Deps) readWorkerReports(ctx context.Context, req recordrelations.Request
 		out = append(out, row)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].TaskId < out[j].TaskId })
-	return out, nil, nil
+	return out, recordrelations.WithheldWorkerRecord(recordrelations.WorkerReports, req, excludedByID), nil
 }
 
 func workerReportHasUntrustedText(row recordrelations.WorkerReportsRow) bool {
@@ -226,20 +230,22 @@ func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) 
 			addRow(taskID, rootID, rel, kind)
 		}
 	}
-	top := d.topology()
+	excludedByID := false
 	for _, task := range tasks {
 		if filterTaskID != "" && task.ID != filterTaskID {
 			continue
 		}
-		if !top.CanSeeCoordinationRow(recordrelations.WorkerPaths, task.WorkerRecordID, "") {
-			hidden = true
+		if d.IsWorker && strings.TrimSpace(task.WorkerRecordID) != workerID {
+			if recordrelations.MatchesRequestedWorkerRecordID(recordrelations.WorkerPaths, req, task.ID) {
+				excludedByID = true
+			}
 			continue
 		}
 		rootID := strings.TrimSpace(task.WorkspaceRootID)
 		if task.Scope != nil {
-			add(task.ID, rootID, "scope", task.Scope.Paths)
+			add(task.ID, rootID, WorkerPathKindScope, task.Scope.Paths)
 		}
-		add(task.ID, rootID, "file", task.Files)
+		add(task.ID, rootID, WorkerPathKindFile, task.Files)
 		touchedPaths, complete, err := d.Workers.WorkerTouchedPaths(ctx, task.ID)
 		if err != nil {
 			return nil, nil, err
@@ -257,10 +263,10 @@ func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) 
 				hidden = true
 				continue
 			}
-			addRow(task.ID, path.RootID, path.Rel, "touched")
+			addRow(task.ID, path.RootID, path.Rel, WorkerPathKindTouched)
 		}
 		if task.Result != nil && task.Result.CompletionReport != nil {
-			add(task.ID, rootID, "reported", task.Result.CompletionReport.FilesModified)
+			add(task.ID, rootID, WorkerPathKindReported, task.Result.CompletionReport.FilesModified)
 		}
 	}
 	rootOf := func(row recordrelations.WorkerPathsRow) string {
@@ -281,7 +287,9 @@ func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) 
 		}
 		return out[i].Kind < out[j].Kind
 	})
-	if hidden {
+	if withheld := recordrelations.WithheldWorkerRecord(recordrelations.WorkerPaths, req, excludedByID); len(withheld) > 0 {
+		gaps = append(gaps, withheld...)
+	} else if hidden {
 		gaps = append(gaps, d.gap(recordrelations.ReasonWithheld, true)...)
 	}
 	return out, gaps, nil

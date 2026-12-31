@@ -402,6 +402,11 @@
       "emit": "guard:command_composition_redirect",
       "summary": "`{{ tool }}` requires explicit `command` text."
     },
+    "COMMAND_CHANGES_INCOMPLETE": {
+      "category": "recoverable",
+      "emit": "guard:command_composition_redirect",
+      "summary": "The program finished, but {% if paintedwolf.changes_saved %}only part of its changes is saved. Files and databases saved: {{ paintedwolf.changes_saved }}.{% else %}none of its changes is saved.{% endif %}"
+    },
     "COMMAND_CONCURRENCY_CAP_REACHED": {
       "branch_instruction": "Wait for an active command to finish or stop unneeded work before launching another",
       "category": "recoverable",
@@ -427,6 +432,11 @@
       "category": "recoverable",
       "emit": "guard:command_composition_redirect",
       "summary": "The path is inside the host's private database storage."
+    },
+    "COMMAND_DATABASE_SHAPE_UNSUPPORTED": {
+      "category": "recoverable",
+      "emit": "guard:command_composition_redirect",
+      "summary": "The change to {% if paintedwolf.database_objects %}table {{ paintedwolf.database_objects }}{% else %}one of the tables{% endif %} cannot be saved."
     },
     "COMMAND_DATABASE_STATE_UNVERIFIED": {
       "category": "recoverable",
@@ -2313,6 +2323,11 @@
       "emit": "guard:recall",
       "summary": "The recorded index could not be read."
     },
+    "RECORDS_VALUE_UNKNOWN": {
+      "category": "informational",
+      "emit": "guard:records_value_unknown",
+      "summary": "A query returned no rows because `{{ paintedwolf.database_column }}` in `{{ paintedwolf.database_relation }}` never holds the value it was compared with."
+    },
     "REMOTE_PACKAGE_EXECUTION_CAPABILITY_DENIED": {
       "branch_instruction": "Separate package acquisition from the later local-tool action that needs the extra capability",
       "category": "recoverable",
@@ -3635,7 +3650,7 @@
     "TOOL_OWNER_INTERRUPTED": {
       "category": "recoverable",
       "emit": "guard:tool_owner",
-      "summary": "The operation was interrupted.{% if paintedwolf.jobs_stopped %} Background jobs it started ended with it: {{ paintedwolf.jobs_stopped }}.{% endif %}"
+      "summary": "{% if paintedwolf.changes_saved %}The operation was interrupted after a program in it had saved its changes. Files and databases saved: {{ paintedwolf.changes_saved }}.{% else %}The operation was interrupted.{% endif %}{% if paintedwolf.jobs_stopped %} Background jobs it started ended with it: {{ paintedwolf.jobs_stopped }}.{% endif %}"
     },
     "TOOL_PROFILE_DENIED": {
       "branch_instruction": "Preserve the profile boundary and report unavailable work",
@@ -3688,6 +3703,12 @@
       "category": "recoverable",
       "emit": "guard:verify",
       "summary": "verify settled as unverifiable. Confinement stopped the check, so the host has no verdict about the work."
+    },
+    "VERSION_FILE_NOT_RETAINED": {
+      "branch_instruction": "List retained versions in source_changes for this path",
+      "category": "informational",
+      "emit": "guard:version_file",
+      "summary": "The program could not open {{ paintedwolf.version_path }} — the source ledger did not retain bytes for that version of {{ paintedwolf.path }}."
     },
     "VET_POSTURE_DELEGATION_FORBIDDEN": {
       "branch_instruction": "Review and report; delegate changes from a build session.",

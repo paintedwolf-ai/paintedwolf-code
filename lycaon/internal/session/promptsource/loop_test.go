@@ -38,7 +38,7 @@ import (
 func TestPublishedWaitLeaseEdgesDriveTheTurnClock(t *testing.T) {
 	sessionID := uuid.NewString()
 	t.Cleanup(func() { progress.ForgetClock(sessionID) })
-	clocks := turnclock.New(nil, nil)
+	clocks := turnclock.New(testutil.StandaloneChats{}, nil)
 	loop := &Loop{Clocks: clocks}
 	lease := loopwake.WaitLease{ActivityID: uuid.NewString(), SessionID: sessionID, Active: true}
 

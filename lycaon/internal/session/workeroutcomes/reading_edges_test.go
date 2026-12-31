@@ -398,7 +398,8 @@ func TestAnUnreadJobMakesTheReadingUnknown(t *testing.T) {
 		database := &testdbfixture.FailOnce{Handle: f.db}
 		req := workeroutcomes.ReadParentRequest{
 			ProjectID: f.projectID, CoordinatorSessionID: f.parentID, WorkerEnabled: true,
-			Ledger: worker.NewSQLServices(database, 1).Tasks, Facts: workeroutcomes.WorkerFactsPort{Records: f.records, Decisions: f.decisions},
+			Ledger: worker.NewSQLServices(database, 1).Tasks,
+			Facts:  workeroutcomes.WorkerFactsPort{Records: f.records, Decisions: f.decisions},
 		}
 		var reading workeroutcomes.ParentReading
 		var err error

@@ -3,11 +3,14 @@ package shell
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // Invocation carries the fully expanded argv excluding the command name.
@@ -57,9 +60,97 @@ type Lease struct {
 	// publication lock, calls commit at most once and returns its result.
 	Publish     func(context.Context, int64, func() error) error
 	Initialized func(context.Context) error
-	Validate    func(context.Context) error
-	Close       func() error
+	// Staged marks a writable invocation's private copy of a committed root.
+	// Commits stay in the copy. Staged receives the opening schema baseline,
+	// committed changes at every commit, final close state, or capture failure.
+	Staged    func(StagedClose) error
+	Validate  func(context.Context) error
+	Authorize func(context.Context, string) error
+	Close     func() error
 }
+
+// Stager is a broker that can give a writable invocation a staged image of
+// a committed root. Read-only roots and views refuse with ErrReadOnlyRoot.
+type Stager interface {
+	Stage(ctx context.Context, operand string) (Staging, error)
+}
+
+// Staging owns one invocation's staged image of one root. Each connection
+// takes a Lease in turn. Close discards the image.
+type Staging interface {
+	Lease(context.Context) (*Lease, error)
+	Changes() (StagedChanges, error)
+	Path() string
+	Close() error
+}
+
+// Holder is a broker that can save changes to several databases together. Every
+// change is complete in a prepared image before any database changes.
+type Holder interface {
+	Hold(ctx context.Context, stages []Staging) (Held, error)
+}
+
+// Held owns the writers of the databases one program changed. As a Broker it
+// opens their prepared images, so CommitStaged imports into those. Once Seal
+// has returned, no other work can keep a prepared image from being placed.
+type Held interface {
+	Broker
+	// Seal takes the operation that CommitStaged used for each root.
+	Seal(ctx context.Context, operations map[string]string) ([]PreparedImage, error)
+	Place(ctx context.Context, image PreparedImage) error
+	// Release gives the writers back. An image stays if a decided change still
+	// needs it.
+	Release(ctx context.Context)
+}
+
+// PreparedImage is a database as one program leaves it. Prior is the
+// generation it replaces, or -1 for a database that has no file yet.
+type PreparedImage struct {
+	RootID    string `json:"root_id"`
+	Image     string `json:"image"`
+	Operation string `json:"operation"`
+	Prior     int64  `json:"prior"`
+}
+
+// ErrReplaced reports that a prepared image or the database it was made for is
+// gone, so the change can never be placed.
+var ErrReplaced = classify(Recovery, errors.New("the database this change was made for is gone"))
+
+// StagedClose is one staged connection's contribution. Opened and Closed
+// digest the agent-writable schema when the connection opened and closed.
+type StagedClose struct {
+	Changeset       []byte
+	Opened, Closed  [32]byte
+	Committed       bool
+	Failed          bool
+	DroppedTables   []string
+	SequenceChanged bool
+	Written         bool
+	// Inputs names each other root the committed statements read and the
+	// generation it held then, or -1 for evidence without a live lease.
+	Inputs map[string]int64
+}
+
+// StagedChanges is everything an invocation staged. Generation is the base
+// generation read with the copy, or -1 when the root had no image yet.
+type StagedChanges struct {
+	Changeset       []byte
+	BaseSchema      [32]byte
+	SchemaChanged   bool
+	SequenceChanged bool
+	DroppedTables   []string
+	Written         bool
+	Generation      int64
+	Inputs          map[string]int64
+}
+
+// Empty reports whether nothing would change on publication.
+func (c StagedChanges) Empty() bool {
+	return len(c.Changeset) == 0 && !c.SchemaChanged && !c.SequenceChanged && len(c.DroppedTables) == 0 && !c.Written
+}
+
+// ErrReadOnlyRoot is the refusal to stage a root the view may only read.
+var ErrReadOnlyRoot = classify(ReadOnly, errors.New("read-only database root"))
 
 type Result struct {
 	Status             int
@@ -87,16 +178,42 @@ type Result struct {
 	// resource-limit attribution before stderr formatting.
 	Statements []StatementResult
 	// Coverage holds typed incompleteness entries reported by record readers.
-	Coverage              []recordrelations.CoverageEntry
+	Coverage []recordrelations.CoverageEntry
+	// CoverageTable names the table a later statement of the invocation can read
+	// Coverage from, or is empty when no records database is attached.
+	CoverageTable         string
 	UncreditedRecordReads []UncreditedRecordRead
+	// RecordPins lists the records whose rows were written to stdout.
+	RecordPins []RecordPin
+	// UnlistedValues names the closed columns whose compared value left a
+	// completed statement without rows.
+	UnlistedValues []UnlistedValue
+}
+
+// UnlistedValue is one closed column with the values it can hold. The compared
+// value itself is not carried.
+type UnlistedValue struct {
+	Relation, Column string
+	Allowed          []string
+}
+
+// RecordPin names one delivered record and the key of the root whose database
+// served it.
+type RecordPin struct {
+	Source toolcontract.SourcePin
+	Root   string
 }
 
 // UncreditedRecordRead records an evidence relation read that did not earn
-// delivery credit and the typed reason why.
+// delivery credit and the typed reason why. Root is the key of the root whose
+// database served it, or empty when several did.
 type UncreditedRecordRead struct {
 	Relation     string
 	EvidenceKind string
 	Reason       string
+	Root         string
+
+	servedBy string
 }
 
 // StatementResult holds one completed statement's typed identity, status,
@@ -114,6 +231,18 @@ type StatementResult struct {
 // of relations that a path LIKE 'dir/%' statement analyzes for dir alone.
 func (r Result) PrefixNarrows() bool {
 	return r.LimitedFiles > 0 && !r.LimitedUnscoped
+}
+
+// CoverageGaps lists each relation and reason of Coverage once, in order.
+func (r Result) CoverageGaps() []recordrelations.CoverageEntry {
+	var gaps []recordrelations.CoverageEntry
+	for _, entry := range r.Coverage {
+		gap := recordrelations.CoverageEntry{Relation: entry.Relation, Reason: entry.Reason}
+		if !slices.Contains(gaps, gap) {
+			gaps = append(gaps, gap)
+		}
+	}
+	return gaps
 }
 
 // Partial describes delivery completeness independently of exit status. A

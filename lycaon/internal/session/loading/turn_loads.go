@@ -230,7 +230,10 @@ func (m *Service) Begin(
 		ctx = toolpolicy.WithPythonSource(ctx, facts.PythonSession.Source)
 	}
 	sessionID := sess.ID
-	rootCount := m.Workspace.RootCount(ctx, sess)
+	rootCount, err := m.Workspace.RootCount(ctx, sess)
+	if err != nil {
+		return nil, err
+	}
 	surf, cards, err := m.turnToolSets(ctx, sess, profileID, surfaceID, rootCount)
 	if err != nil {
 		return nil, err

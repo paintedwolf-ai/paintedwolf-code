@@ -1,12 +1,12 @@
 package projectcontrib
 
 import (
-	"bytes"
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/governance"
 	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
+	"github.com/lycaon/lycaon/internal/textfile"
 )
 
 const skillFileName = "SKILL.md"
@@ -22,7 +22,7 @@ func scanGuidanceIndex(roots []string, indices map[string][]governance.ResolvedA
 				continue
 			}
 			retainFile(&out, root, full, data)
-			item := Item{Name: rel, RootPath: root, Path: rel, Lines: countLines(data)}
+			item := Item{Name: rel, RootPath: root, Path: rel, Lines: textfile.CountLines(data)}
 			out.Items = append(out.Items, item)
 		}
 		rel := settingsoverlay.Rel(protectedpath.AgentsMDFileName)
@@ -32,7 +32,7 @@ func scanGuidanceIndex(roots []string, indices map[string][]governance.ResolvedA
 			retainFile(&out, root, full, data)
 			rel = filepath.ToSlash(rel)
 			out.Items = append(out.Items, Item{
-				Name: rel, RootPath: root, Path: rel, Lines: countLines(data),
+				Name: rel, RootPath: root, Path: rel, Lines: textfile.CountLines(data),
 			})
 		}
 	}
@@ -75,15 +75,4 @@ func relFrom(root, full string) string {
 		return filepath.ToSlash(rel)
 	}
 	return filepath.ToSlash(full)
-}
-
-func countLines(data []byte) int {
-	if len(data) == 0 {
-		return 0
-	}
-	n := bytes.Count(data, []byte{'\n'})
-	if !bytes.HasSuffix(data, []byte{'\n'}) {
-		n++
-	}
-	return n
 }

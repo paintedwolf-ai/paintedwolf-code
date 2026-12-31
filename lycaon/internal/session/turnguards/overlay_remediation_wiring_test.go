@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/session/policyfacts"
@@ -42,19 +43,23 @@ func (w overlayWiringWorkspace) ActivePath(_ context.Context, _ *api.Session) (s
 	return w.roots[0].Path, nil
 }
 
-func (w overlayWiringWorkspace) SettingsPath(_ context.Context, _ *api.Session) string {
+func (w overlayWiringWorkspace) SettingsPath(_ context.Context, _ *api.Session) (string, error) {
 	if len(w.settingsRoots) == 0 {
-		return ""
+		return "", nil
 	}
-	return w.settingsRoots[0]
+	return w.settingsRoots[0], nil
 }
 
-func (w overlayWiringWorkspace) RootCount(_ context.Context, _ *api.Session) int {
-	return len(w.roots)
+func (w overlayWiringWorkspace) RootCount(_ context.Context, _ *api.Session) (int, error) {
+	return len(w.roots), nil
 }
 
-func (w overlayWiringWorkspace) SettingsRoots(_ context.Context, _ *api.Session) []string {
-	return append([]string(nil), w.settingsRoots...)
+func (w overlayWiringWorkspace) DatabaseFrame(context.Context, *api.Session, string) (*workspace.Frame, error) {
+	return nil, nil
+}
+
+func (w overlayWiringWorkspace) SettingsRoots(_ context.Context, _ *api.Session) ([]string, error) {
+	return append([]string(nil), w.settingsRoots...), nil
 }
 
 func (w overlayWiringWorkspace) Roots(_ context.Context, _ *api.Session) ([]projectroot.RootRef, error) {
@@ -72,19 +77,23 @@ func (w overlayAuthoritylessWorkspace) ActivePath(context.Context, *api.Session)
 	return "", nil
 }
 
-func (w overlayAuthoritylessWorkspace) SettingsPath(context.Context, *api.Session) string {
+func (w overlayAuthoritylessWorkspace) SettingsPath(context.Context, *api.Session) (string, error) {
 	if len(w.settingsRoots) == 0 {
-		return ""
+		return "", nil
 	}
-	return w.settingsRoots[0]
+	return w.settingsRoots[0], nil
 }
 
-func (w overlayAuthoritylessWorkspace) RootCount(context.Context, *api.Session) int {
-	return len(w.settingsRoots)
+func (w overlayAuthoritylessWorkspace) RootCount(context.Context, *api.Session) (int, error) {
+	return len(w.settingsRoots), nil
 }
 
-func (w overlayAuthoritylessWorkspace) SettingsRoots(context.Context, *api.Session) []string {
-	return append([]string(nil), w.settingsRoots...)
+func (w overlayAuthoritylessWorkspace) DatabaseFrame(context.Context, *api.Session, string) (*workspace.Frame, error) {
+	return nil, nil
+}
+
+func (w overlayAuthoritylessWorkspace) SettingsRoots(context.Context, *api.Session) ([]string, error) {
+	return append([]string(nil), w.settingsRoots...), nil
 }
 
 func newRealOverlayMetadata(t *testing.T) (*toolexecution.Metadata, *toolschema.Config) {

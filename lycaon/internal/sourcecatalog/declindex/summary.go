@@ -98,7 +98,7 @@ func (m *Manager) QueryWarmWithSummary(
 	if err != nil {
 		return WarmDeclarationPrefixResult{}, false, err
 	}
-	if store.IsRetired() || store.isWarming() || m.isRootFenced(req.ProjectID, store.rootPath) {
+	if store.IsRetired() || store.currentFill() != nil || m.isRootFenced(req.ProjectID, store.rootPath) {
 		return WarmDeclarationPrefixResult{}, false, nil
 	}
 

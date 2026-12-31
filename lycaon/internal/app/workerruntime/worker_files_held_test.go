@@ -534,38 +534,38 @@ func TestLandingAndEvictionDoNotWaitForEachOther(t *testing.T) {
 		for _, decide := range []byte{'L', 'R'} {
 			t.Run(kind.name+"/"+string(decide), func(t *testing.T) {
 				w := newKeptWorker(t, kind)
-			w.step('W')
-			contested := 0
-			w.merge.Workspace = &contestedWorkspaces{Manager: w.engine.Workspace,
-				before: func(root string) error {
-					contested++
-					release, err := workspace.HoldBranchAddress(t.Context(), w.stateRoot, root)
-					if err == nil {
-						release()
-					}
-					return err
-				},
-				during: func(root string) error {
-					contested++
-					if err := workspace.EvictJobTree(t.Context(), w.stateRoot, root, nil); !errors.Is(err, workspace.ErrBranchInUse) {
-						t.Errorf("evict a workspace that is being removed: %v", err)
-					}
-					return nil
-				},
-			}
-			task, _ := w.engine.Tasks.Get(w.results[0])
-			w.step(decide)
-			_, statErr := os.Lstat(task.WorkspaceRoot)
-			if contested != 2 {
-				t.Fatalf("asked %d times, want 2 (workspace err: %v)", contested, statErr)
-			}
-			if kind.mounted {
-				if !errors.Is(statErr, fs.ErrNotExist) {
-					t.Fatalf("mounted workspace remained after %c: %v", decide, statErr)
+				w.step('W')
+				contested := 0
+				w.merge.Workspace = &contestedWorkspaces{Manager: w.engine.Workspace,
+					before: func(root string) error {
+						contested++
+						release, err := workspace.HoldBranchAddress(t.Context(), w.stateRoot, root)
+						if err == nil {
+							release()
+						}
+						return err
+					},
+					during: func(root string) error {
+						contested++
+						if err := workspace.EvictJobTree(t.Context(), w.stateRoot, root, nil); !errors.Is(err, workspace.ErrBranchInUse) {
+							t.Errorf("evict a workspace that is being removed: %v", err)
+						}
+						return nil
+					},
 				}
-			} else if statErr != nil {
-				t.Fatalf("published copy vanished after %c: %v", decide, statErr)
-			}
+				task, _ := w.engine.Tasks.Get(w.results[0])
+				w.step(decide)
+				_, statErr := os.Lstat(task.WorkspaceRoot)
+				if contested != 2 {
+					t.Fatalf("asked %d times, want 2 (workspace err: %v)", contested, statErr)
+				}
+				if kind.mounted {
+					if !errors.Is(statErr, fs.ErrNotExist) {
+						t.Fatalf("mounted workspace remained after %c: %v", decide, statErr)
+					}
+				} else if statErr != nil {
+					t.Fatalf("published copy vanished after %c: %v", decide, statErr)
+				}
 			})
 		}
 	}

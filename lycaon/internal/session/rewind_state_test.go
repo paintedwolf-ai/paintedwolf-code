@@ -221,7 +221,7 @@ func TestHostRewindRefusesPreviewAndApplyWhenWorkerStateReadFails(t *testing.T) 
 	testutil.FailErr(t, "append anchor", repos.Transcript.AppendMessages(ctx, sessionID, anchor))
 
 	// Wire an unreadable worker ledger through the production worker port so
-	// workerState.ForSession returns WorkersInFlight==0 with WorkerReadUnknown==true.
+	// workerState.ForSession returns WorkersInFlight==0 with WorkersUnread set.
 	mgr.Workers.State.SetWorkers(unreadableWorkerLedger{})
 
 	if _, err := mgr.Chats.Rewinds.PreviewRewind(ctx, sessionID, anchor.ID); !errors.Is(err, checkpointcontrol.ErrSessionNotIdle) {

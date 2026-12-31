@@ -65,7 +65,7 @@ type BoardOrientReadyRecorder interface {
 type WorkspaceRootsLoader func(ctx context.Context, sess *api.Session) (roots []map[string]any, rootCount int, activePath string, omittedCount int)
 
 // ProjectOverlayRootPaths resolves ordered overlay root paths for prompt/rules warm.
-type ProjectOverlayRootPaths func(ctx context.Context, sess *api.Session) []string
+type ProjectOverlayRootPaths func(ctx context.Context, sess *api.Session) ([]string, error)
 
 // SessionView resolves the catalog-derived registries for a session turn.
 // When wired its answer is authoritative; unwired means device (Active) loaders.
@@ -140,7 +140,7 @@ type AssemblyDeps struct {
 	ProjectOverlayRootPaths ProjectOverlayRootPaths
 	SessionView             SessionView
 	AgentsMD                AgentsMD
-	Limits                  func(context.Context, *api.Session) settings.SessionLimits
+	Limits                  func(context.Context, *api.Session) (settings.SessionLimits, error)
 	WorkerSummaryMaxChars   func(context.Context, *api.Session) (int, error)
 	Agents                  AgentProfileResolver
 	Workflows               WorkflowManifestSource
@@ -177,7 +177,7 @@ type AssemblyDeps struct {
 	// message that opened the turn.
 	TurnSourceBriefs func(ctx context.Context, sess *api.Session) map[string]inject.SourceChangeBrief
 	// EffectivePromptSurface supplies one project-gated skill/environment view.
-	EffectivePromptSurface func(ctx context.Context, sess *api.Session) prompts.AgentPromptSurface
+	EffectivePromptSurface func(ctx context.Context, sess *api.Session) (prompts.AgentPromptSurface, error)
 }
 
 // SynthesisEvidenceSource supplies evidence_digest blocks and closeout

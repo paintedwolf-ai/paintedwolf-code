@@ -1,6 +1,7 @@
 id: implement
 description: Implementer with write tools and deferred command without verify
 command_effects: [read_only, mutation, external_exec, network_egress]
+command_tokens: [session-owned-process-control]
 tools:
   survey_repo: sticky
   summarize: sticky
@@ -17,7 +18,6 @@ tools:
   source_history: sticky
   command: true
   command_output: true
-  command_stop: true
   complete_leg: sticky
   skills_read: sticky
   wait: sticky

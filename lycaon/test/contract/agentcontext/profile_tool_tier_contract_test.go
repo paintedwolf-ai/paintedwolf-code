@@ -59,7 +59,7 @@ func TestProfileToolTier_readOnlyProfilesDenyMutations(t *testing.T) {
 			}
 			continue
 		}
-		if !prof.Tools["command"] || !prof.ToolSticky("command") || prof.CommandEffects != readOnly {
+		if !prof.Tools["command"] || !prof.ToolSticky("command") || prof.CommandEffects&toolcontract.AllCommandEffects() != readOnly {
 			t.Fatalf("%s must grant sticky read_only command; got allowed=%v sticky=%v effects=%v", id, prof.Tools["command"], prof.ToolSticky("command"), prof.CommandEffects.Classes())
 		}
 		for _, tool := range readOnlyNativeSurvey {
