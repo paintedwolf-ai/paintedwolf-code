@@ -17,6 +17,7 @@ var refusalRecoveryRule = invariants.Invariant{
 	Exempt: []invariants.Exemption{
 		{Call: "check", Finding: "violation", Key: "RecoverNone", Reason: "a floor no approval opens"},
 		{Call: "check", Finding: "violation", Key: "RecoverOutboundPort", Reason: "the kernel reports a port without its address, so no exact request is known"},
+		{Call: "check", Finding: "violation", Key: "RecoverNestedSandbox", Reason: "macOS forbids nested sandbox initialization; SANDBOX_TRY_HOST_EXECUTION recovers it via capability_request.host_execution"},
 	},
 	Check: refusalRecoveriesNameTheirRequest,
 }
