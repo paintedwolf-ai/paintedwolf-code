@@ -120,7 +120,6 @@ export function Crossbar(props: CrossbarProps) {
     projectId,
     hits,
     hitsResultsCurrent,
-    hitsResultsFailed,
     searchBusy,
     indexPage,
     symbolRows,
@@ -563,9 +562,6 @@ export function Crossbar(props: CrossbarProps) {
       if (!localRow) {
         if (searchBusy() || !hitsResultsCurrent()) {
           setAwaitingActivation(true);
-          return;
-        }
-        if (hitsResultsFailed() && row?.kind !== "escalate") {
           return;
         }
       }

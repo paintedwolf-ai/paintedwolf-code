@@ -169,9 +169,6 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
     return hitsPage().key === currentHitsRequestKey();
   };
 
-  const hitsResultsFailed = () =>
-    hitsPage().key === currentHitsRequestKey() && hitsPage().failed;
-
   const { runSearch, scheduleSearch, cancelWhenClosed, dispose: disposeSearchRequests } = createCrossbarRequests({
     open: options.open,
     originProjectId: options.originProjectId,
@@ -555,7 +552,6 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
     projectId,
     hits,
     hitsResultsCurrent,
-    hitsResultsFailed,
     searchBusy,
     indexPage,
     symbolRows,
