@@ -1,9 +1,11 @@
 """Shared evidence for repeated grounding sidecar runs."""
 from __future__ import annotations
 
-from typing import Any, Mapping, Sequence, TypedDict
+from typing import Any, Iterable, Mapping, Sequence, TypedDict, TypeVar
 
 from grounding.slot_selectors import WORDING_VARIANTS
+
+_Row = TypeVar("_Row", bound=Mapping[str, Any])
 
 
 class SidecarResult(TypedDict):
@@ -124,27 +126,44 @@ def select_validated_values(
     return selected
 
 
+def split_unavailable(
+    unavailable: Iterable[_Row], slots_by_selector: Mapping[str, Any],
+) -> tuple[list[_Row], list[_Row]]:
+    """Separate slots the catalog declares this runner can never observe from slots that were expected."""
+    not_observable: list[_Row] = []
+    expected: list[_Row] = []
+    for row in unavailable:
+        spec = slots_by_selector.get(str(row["selector"]))
+        (expected if spec is None or spec.observable else not_observable).append(row)
+    return not_observable, expected
+
+
 def evaluate_run_result(
     *,
     slot_count: int,
     passed_count: int | None = None,
     divergence_count: int = 0,
     unavailable_count: int = 0,
+    not_observable_count: int = 0,
     wording_invariance_failures: int = 0,
     inprocess: Mapping[str, Any] | None = None,
     dry_run: bool = False,
 ) -> tuple[bool, int]:
-    """Compute (passed, exit_code) for a benchmark runner summary."""
+    """Compute (passed, exit_code) for a benchmark runner summary.
+
+    Slots declared not observable by this runner count neither as passed nor as failed.
+    """
+    expected_count = slot_count - not_observable_count
     inprocess_ok = True if inprocess is None else bool(inprocess.get("passed") is True)
     if dry_run:
         passed = inprocess_ok
     else:
         passed = (
-            slot_count > 0
+            expected_count > 0
             and unavailable_count == 0
             and divergence_count == 0
             and wording_invariance_failures == 0
-            and (passed_count is None or passed_count == slot_count)
+            and (passed_count is None or passed_count == expected_count)
             and inprocess_ok
         )
     return passed, (0 if passed else 1)

@@ -890,11 +890,13 @@ class BenchmarkCaseOracleControls(unittest.TestCase):
             (gb03_full_runner, "run_gb03_full_sidecar", "executed_slots", "passed_slots"),
             (gb06_full_runner, "run_gb06_full_sidecar", "run_count", "passed_count"),
         ):
-            healthy = {slots: 2, passed: 2, "unavailable_count": 0, "divergence_count": 0, "wording_invariance_failures": 0}
+            healthy = {slots: 2, passed: 2, "unavailable_count": 0, "not_observable_count": 0,
+                       "divergence_count": 0, "wording_invariance_failures": 0}
             for outcome, observed, expected in (
                 ("every slot passed", {}, 0),
                 ("nothing selected", {slots: 0, passed: 0}, 1),
-                ("one slot not observable", {passed: 1, "unavailable_count": 1}, 1),
+                ("one declared gap", {passed: 1, "not_observable_count": 1}, 0),
+                ("an expected slot unavailable", {passed: 1, "unavailable_count": 1}, 1),
                 ("one slot diverged", {passed: 1, "divergence_count": 1}, 1),
             ):
                 with (
