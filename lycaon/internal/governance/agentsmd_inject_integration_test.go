@@ -43,7 +43,7 @@ func TestCoordinatorTurnIncludesChainOnWritePath(t *testing.T) {
 	}
 	asm := &assembly.AssemblyEngine{}
 	asm.SetDeps(deps)
-	sess := &api.Session{ID: "sess-chain", ProjectID: "project", WorkspaceRootID: "root", WorkspacePath: root}
+	sess := &api.Session{ID: "sess-chain", ProjectID: "project", WorkspaceRootID: "root", WorkspacePath: root, AgentType: prompts.CoordinatorProfileID}
 	policies.Warm(context.Background(), sess)
 	history := []api.Message{
 		{Role: api.MessageRoleUser, Content: "edit backend"},
@@ -85,7 +85,7 @@ func TestCoordinatorTurnIncludesRootChainBeforeAnyPathTool(t *testing.T) {
 			},
 		},
 	})
-	sess := &api.Session{ID: "sess-root", ProjectID: "project", WorkspaceRootID: "root", WorkspacePath: root}
+	sess := &api.Session{ID: "sess-root", ProjectID: "project", WorkspaceRootID: "root", WorkspacePath: root, AgentType: prompts.CoordinatorProfileID}
 	msgs, err := asm.BuildCompletionMessages(context.Background(), sess, []api.Message{{Role: api.MessageRoleUser, Content: "start work"}}, nil)
 	testutil.FailErr(t, "BuildCompletionMessages", err)
 	combined := strings.Builder{}
