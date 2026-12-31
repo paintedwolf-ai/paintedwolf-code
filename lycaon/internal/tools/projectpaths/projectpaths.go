@@ -168,8 +168,8 @@ func ResolveWriteRootRelative(
 func appendUnfollowedChild(tctx tools.ToolContext, writeRoot string, parent Resolved, writtenRel string) Resolved {
 	cleanRel := filepath.ToSlash(filepath.Clean(writtenRel))
 	baseRoot := writeRoot
-	if evalRoot, err := filepath.EvalSymlinks(writeRoot); err == nil {
-		baseRoot = evalRoot
+	if canonical := fspath.CanonicalPath(writeRoot); canonical != "" {
+		baseRoot = filepath.FromSlash(canonical)
 	}
 	abs := filepath.Join(baseRoot, filepath.FromSlash(cleanRel))
 	scopeRel := cleanRel
