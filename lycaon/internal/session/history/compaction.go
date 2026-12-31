@@ -156,7 +156,7 @@ func (m *Service) runBackgroundCompactionPage(ctx context.Context, sessionID str
 		attempts.settlePage(ctx, sc, info, attempt, needed, report, compactErr, coveredThroughOrd)
 	}
 	return hasMore, changed, func() {
-		if m.scheduleProjectionSynthesis(ctx, sc, info, originals, working, report, snapshot, attempt) {
+		if m.reductionSynthesis().scheduleProjection(ctx, sc, info, originals, working, report, snapshot, attempt) {
 			return
 		}
 		if info.PriorContinuation != nil {

@@ -95,7 +95,7 @@ func (m *Service) forceCompact(ctx context.Context, sessionID string) (compactio
 	}
 	if !report.SessionCompacted && report.ChunksCompacted == 0 {
 		if synth != nil {
-			m.scheduleProjectionSynthesis(ctx, synth, info, originals, ctxMsgs, report, store.CompactionView{Generation: sess.CompactionGeneration,
+			m.reductionSynthesis().scheduleProjection(ctx, synth, info, originals, ctxMsgs, report, store.CompactionView{Generation: sess.CompactionGeneration,
 				CoveredThroughOrd: coveredThroughOrd, CoveredThroughID: coveredThroughID, SourceSeq: sourceSeq}, attempt)
 		}
 		return report, nil
@@ -105,7 +105,7 @@ func (m *Service) forceCompact(ctx context.Context, sessionID string) (compactio
 	}
 	report.CompactionGeneration = sess.CompactionGeneration + 1
 	if synth != nil {
-		m.scheduleProjectionSynthesis(ctx, synth, info, originals, compact, report, store.CompactionView{Generation: report.CompactionGeneration, Continuation: report.Continuation,
+		m.reductionSynthesis().scheduleProjection(ctx, synth, info, originals, compact, report, store.CompactionView{Generation: report.CompactionGeneration, Continuation: report.Continuation,
 			CoveredThroughOrd: coveredThroughOrd, CoveredThroughID: coveredThroughID, SourceSeq: sourceSeq}, attempt)
 	}
 	return report, nil

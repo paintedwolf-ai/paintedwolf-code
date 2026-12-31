@@ -48,7 +48,7 @@ func TestPreparedReductionPublicationRequiresItsCapturedState(t *testing.T) {
 				report.SessionCompacted, report.ChunksCompacted, report.Continuation = false, 1, nil
 			}
 			svc := &Service{sessionStore: sessionStore.Sessions, transcriptStore: sessionStore.Transcript, compactionStore: sessionStore.Compaction}
-			_, err = svc.publishReductionSynthesis(ctx, compaction.SessionInfo{ID: sess.ID}, rows, snapshot,
+			_, err = svc.reductionSynthesis().publish(ctx, compaction.SessionInfo{ID: sess.ID}, rows, snapshot,
 				[]compaction.ContextMessage{{ID: "summary", Role: "assistant", Content: "A concise observation."}}, report)
 			if changed == "cancellation" {
 				if !errors.Is(err, context.Canceled) {
