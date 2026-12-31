@@ -51,57 +51,17 @@ func (s *stubWindowEditorDocs) RememberAgentRead(_ string, _ string, doc tools.E
 	s.remembered = append(s.remembered, doc)
 }
 
+const windowDocText = "alpha\nbeta\ngamma\n"
+
 func TestCommitProgramWindowsReadBasis(t *testing.T) {
-	rootDir := t.TempDir()
-	docText := "alpha\nbeta\ngamma\n"
-	lines := toolkit.SplitLines(docText)
+	lines := toolkit.SplitLines(windowDocText)
 	fullBody := hostmarker.FormatNumberedLines(lines, 1)
 	partialBody := hostmarker.FormatNumberedLines(lines[1:], 2)
 	staleBody := hostmarker.FormatNumberedLines(toolkit.SplitLines("alpha\nold\ngamma\n"), 1)
 
-	makeCases := func(ws []tools.ProgramWindow, openDocs map[string]tools.EditorDocumentText, delivered string) (*stubWindowEditorDocs, *stubWindowSourceObserver) {
-		docs := &stubWindowEditorDocs{
-			doc: tools.EditorDocumentText{
-				ID:       "doc-1",
-				Revision: 3,
-				Text:     docText,
-			},
-			docs: openDocs,
-		}
-		obs := &stubWindowSourceObserver{}
-		rt := &ProgramRuntime{SourceObserver: obs}
-		tc := tools.ToolContext{
-			Identity: tools.InvocationIdentity{
-				ProjectID: "proj-1",
-				SessionID: "sess-1",
-			},
-			Source: tools.InvocationSource{
-				ActiveRootID:        "root-1",
-				SourceWorkspaceKind: api.SourceWorkspaceKindProject,
-				Roots: []projectroot.RootRef{
-					{ID: "root-1", Path: rootDir},
-				},
-				EditorDocuments: docs,
-			},
-			Effects: tools.InvocationEffects{
-				Out: &tools.ToolInvocationOut{},
-			},
-		}
-		windows := &tools.ProgramWindows{}
-		ctx := tools.WithProgramWindows(t.Context(), windows)
-		for _, w := range ws {
-			tools.RecordProgramWindow(ctx, w)
-		}
-		run := &programRun{
-			tc:            tc,
-			parentReceipt: "resp-1",
-			windows:       windows,
-		}
-		commitProgramWindows(ctx, rt.SourceObserver, run, "prog-1", "output:program:prog-1:stdout", []deliveredOutputPart{{data: []byte(delivered)}})
-		return docs, obs
-	}
 	makeCase := func(w tools.ProgramWindow, delivered string) (*stubWindowEditorDocs, *stubWindowSourceObserver) {
-		return makeCases([]tools.ProgramWindow{w}, nil, delivered)
+		t.Helper()
+		return commitWindows(t, []tools.ProgramWindow{w}, nil, delivered)
 	}
 
 	encodedFull, err := literaljson.Marshal(fullBody)
@@ -224,9 +184,15 @@ func TestCommitProgramWindowsReadBasis(t *testing.T) {
 	if len(docs.remembered) != 0 {
 		t.Fatalf("stale revision with identical bytes must not credit read basis, got %+v", docs.remembered)
 	}
+}
 
-	// 8. Multi-path: two distinct files recorded in one ProgramWindows both credit
-	// when delivered in full, and only the complete file credits when one is partial.
+// Two distinct files recorded in one ProgramWindows both credit when delivered in
+// full, and only the complete file credits when one is partial.
+func TestCommitProgramWindowsCreditsEachCompleteFile(t *testing.T) {
+	lines := toolkit.SplitLines(windowDocText)
+	fullBody := hostmarker.FormatNumberedLines(lines, 1)
+	encodedFull, err := literaljson.Marshal(fullBody)
+	testutil.FailErr(t, "marshal full body", err)
 	secondText := "delta\nepsilon\n"
 	secondLines := toolkit.SplitLines(secondText)
 	secondFull := hostmarker.FormatNumberedLines(secondLines, 1)
@@ -236,7 +202,7 @@ func TestCommitProgramWindowsReadBasis(t *testing.T) {
 	encodedSecondPartial, err := literaljson.Marshal(secondPartial)
 	testutil.FailErr(t, "marshal second partial body", err)
 	multiDocs := map[string]tools.EditorDocumentText{
-		"a.txt": {ID: "doc-a", Revision: 3, Text: docText},
+		"a.txt": {ID: "doc-a", Revision: 3, Text: windowDocText},
 		"b.txt": {ID: "doc-b", Revision: 5, Text: secondText},
 	}
 	winA := tools.ProgramWindow{
@@ -249,7 +215,7 @@ func TestCommitProgramWindowsReadBasis(t *testing.T) {
 		DocumentID: "doc-b", DocumentRevision: 5,
 		StartLine: 1, EndLine: len(secondLines), Body: secondFull,
 	}
-	docs, obs = makeCases([]tools.ProgramWindow{winA, winB}, multiDocs, `{"a":`+string(encodedFull)+`,"b":`+string(encodedSecondFull)+`}`)
+	docs, obs := commitWindows(t, []tools.ProgramWindow{winA, winB}, multiDocs, `{"a":`+string(encodedFull)+`,"b":`+string(encodedSecondFull)+`}`)
 	if obs.commits != 2 {
 		t.Fatalf("multi-path commits = %d, want 2", obs.commits)
 	}
@@ -260,10 +226,54 @@ func TestCommitProgramWindowsReadBasis(t *testing.T) {
 	winBPartial := winB
 	winBPartial.StartLine = 2
 	winBPartial.Body = secondPartial
-	docs, _ = makeCases([]tools.ProgramWindow{winA, winBPartial}, multiDocs, `{"a":`+string(encodedFull)+`,"b":`+string(encodedSecondPartial)+`}`)
+	docs, _ = commitWindows(t, []tools.ProgramWindow{winA, winBPartial}, multiDocs, `{"a":`+string(encodedFull)+`,"b":`+string(encodedSecondPartial)+`}`)
 	if len(docs.remembered) != 1 || docs.remembered[0].ID != "doc-a" {
 		t.Fatalf("mixed multi-path remembered = %+v, want only doc-a", docs.remembered)
 	}
+}
+
+// commitWindows commits the read basis of the windows of one program whose output was delivered.
+func commitWindows(t *testing.T, ws []tools.ProgramWindow, openDocs map[string]tools.EditorDocumentText, delivered string) (*stubWindowEditorDocs, *stubWindowSourceObserver) {
+	t.Helper()
+	docs := &stubWindowEditorDocs{
+		doc: tools.EditorDocumentText{
+			ID:       "doc-1",
+			Revision: 3,
+			Text:     windowDocText,
+		},
+		docs: openDocs,
+	}
+	obs := &stubWindowSourceObserver{}
+	rt := &ProgramRuntime{SourceObserver: obs}
+	tc := tools.ToolContext{
+		Identity: tools.InvocationIdentity{
+			ProjectID: "proj-1",
+			SessionID: "sess-1",
+		},
+		Source: tools.InvocationSource{
+			ActiveRootID:        "root-1",
+			SourceWorkspaceKind: api.SourceWorkspaceKindProject,
+			Roots: []projectroot.RootRef{
+				{ID: "root-1", Path: t.TempDir()},
+			},
+			EditorDocuments: docs,
+		},
+		Effects: tools.InvocationEffects{
+			Out: &tools.ToolInvocationOut{},
+		},
+	}
+	windows := &tools.ProgramWindows{}
+	ctx := tools.WithProgramWindows(t.Context(), windows)
+	for _, w := range ws {
+		tools.RecordProgramWindow(ctx, w)
+	}
+	run := &programRun{
+		tc:            tc,
+		parentReceipt: "resp-1",
+		windows:       windows,
+	}
+	commitProgramWindows(ctx, rt.SourceObserver, run, "prog-1", "output:program:prog-1:stdout", []deliveredOutputPart{{data: []byte(delivered)}})
+	return docs, obs
 }
 
 type failAfterReader struct {

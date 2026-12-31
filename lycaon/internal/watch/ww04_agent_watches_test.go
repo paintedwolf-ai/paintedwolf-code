@@ -318,44 +318,7 @@ func TestWW04_C08_RaceCollectWaitWake(t *testing.T) {
 	base := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
 	store, _, owner := openWW04ManualStore(t, base)
 
-	// 1. Immediate match at registration when process is already finished.
-	store.SetProcessLookup(func(_ context.Context, sessionID, handle string) (ProcessCompletionFact, bool, error) {
-		if sessionID == owner.SessionID && handle == "cmd-already-done" {
-			return ProcessCompletionFact{
-				OccurrenceID: "occ-immediate-1",
-				Handle:       "cmd-already-done",
-				Outcome:      "satisfied",
-				Report:       "exit_code=0",
-			}, true, nil
-		}
-		return ProcessCompletionFact{}, false, nil
-	})
-	imm, err := store.Register(t.Context(), RegisterRequest{
-		Owner:      owner,
-		Delivery:   DeliveryCollect,
-		Conditions: []awaitstore.Condition{{Kind: ConditionProcessDone, Handles: []string{"cmd-already-done"}}},
-	})
-	testutil.FailErr(t, "register immediate watch", err)
-	if imm.State != "matched" || imm.PendingMatches != 1 {
-		t.Fatalf("expected immediate matched receipt, got %+v", imm)
-	}
-	// Inspect must NOT consume the pending match.
-	inspBefore, err := store.Inspect(t.Context(), owner, imm.Handle)
-	testutil.FailErr(t, "inspect immediate before drain", err)
-	if inspBefore.PendingMatches != 1 {
-		t.Fatalf("inspect consumed immediate match: %+v", inspBefore)
-	}
-	batchImm, okImm, err := ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req:imm:1"})
-	testutil.FailErr(t, "reserve immediate batch", err)
-	if !okImm || len(batchImm.Matches) != 1 || batchImm.Matches[0].OccurrenceID != "occ-immediate-1" {
-		t.Fatalf("expected immediate match in collect batch, got ok=%v batch=%+v", okImm, batchImm)
-	}
-	testutil.FailErr(t, "commit immediate batch", CommitCollectBatch(t.Context(), store, owner.SessionID, batchImm.DeliveryID))
-	inspAfter, err := store.Inspect(t.Context(), owner, imm.Handle)
-	testutil.FailErr(t, "inspect immediate after commit", err)
-	if inspAfter.PendingMatches != 0 || inspAfter.LastDeliveryRef != batchImm.DeliveryID {
-		t.Fatalf("inspect after commit = %+v, want PendingMatches=0 LastDeliveryRef=%s", inspAfter, batchImm.DeliveryID)
-	}
+	assertImmediateMatchAtRegistration(t, store, owner)
 
 	// 2. 3-way race of normal-turn collection, explicit wait, and idle ambient wake for ONE occurrence.
 	for trial := range 6 {
@@ -501,6 +464,49 @@ func TestWW04_C08_RaceCollectWaitWake(t *testing.T) {
 		if postView.PendingMatches != 0 || postView.LastDeliveryRef == "" {
 			t.Fatalf("trial %d: post-race inspect = %+v, want PendingMatches=0 and non-empty LastDeliveryRef", trial, postView)
 		}
+	}
+}
+
+// assertImmediateMatchAtRegistration watches a process that has already ended: the match is
+// there at once, and only a collection consumes it.
+func assertImmediateMatchAtRegistration(t *testing.T, store *Store, owner Owner) {
+	t.Helper()
+	store.SetProcessLookup(func(_ context.Context, sessionID, handle string) (ProcessCompletionFact, bool, error) {
+		if sessionID == owner.SessionID && handle == "cmd-already-done" {
+			return ProcessCompletionFact{
+				OccurrenceID: "occ-immediate-1",
+				Handle:       "cmd-already-done",
+				Outcome:      "satisfied",
+				Report:       "exit_code=0",
+			}, true, nil
+		}
+		return ProcessCompletionFact{}, false, nil
+	})
+	imm, err := store.Register(t.Context(), RegisterRequest{
+		Owner:      owner,
+		Delivery:   DeliveryCollect,
+		Conditions: []awaitstore.Condition{{Kind: ConditionProcessDone, Handles: []string{"cmd-already-done"}}},
+	})
+	testutil.FailErr(t, "register immediate watch", err)
+	if imm.State != "matched" || imm.PendingMatches != 1 {
+		t.Fatalf("expected immediate matched receipt, got %+v", imm)
+	}
+	// Inspect must NOT consume the pending match.
+	inspBefore, err := store.Inspect(t.Context(), owner, imm.Handle)
+	testutil.FailErr(t, "inspect immediate before drain", err)
+	if inspBefore.PendingMatches != 1 {
+		t.Fatalf("inspect consumed immediate match: %+v", inspBefore)
+	}
+	batchImm, okImm, err := ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req:imm:1"})
+	testutil.FailErr(t, "reserve immediate batch", err)
+	if !okImm || len(batchImm.Matches) != 1 || batchImm.Matches[0].OccurrenceID != "occ-immediate-1" {
+		t.Fatalf("expected immediate match in collect batch, got ok=%v batch=%+v", okImm, batchImm)
+	}
+	testutil.FailErr(t, "commit immediate batch", CommitCollectBatch(t.Context(), store, owner.SessionID, batchImm.DeliveryID))
+	inspAfter, err := store.Inspect(t.Context(), owner, imm.Handle)
+	testutil.FailErr(t, "inspect immediate after commit", err)
+	if inspAfter.PendingMatches != 0 || inspAfter.LastDeliveryRef != batchImm.DeliveryID {
+		t.Fatalf("inspect after commit = %+v, want PendingMatches=0 LastDeliveryRef=%s", inspAfter, batchImm.DeliveryID)
 	}
 }
 

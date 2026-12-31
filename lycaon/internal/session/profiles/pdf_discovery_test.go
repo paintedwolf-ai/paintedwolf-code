@@ -467,22 +467,10 @@ func TestPDF01PromptBudgetDeltas(t *testing.T) {
 
 		// Also render the actual delivered skill listing through agentSkillViews
 		// and verify the delivered token cost matches the per-profile listing budget.
-		var deliveredSkills []skills.Skill
-		if strings.Contains(p.afterListing, convertDocs.Name) {
-			deliveredSkills = append(deliveredSkills, convertDocs)
-		}
-		if strings.Contains(p.afterListing, writePDF.Name) {
-			deliveredSkills = append(deliveredSkills, writePDF)
-		}
-		views := agentSkillViews(deliveredSkills)
-		var renderedLines []string
-		for _, v := range views {
-			renderedLines = append(renderedLines, "- `"+v.Name+"`: "+v.Description)
-		}
-		renderedListing := strings.Join(renderedLines, "\n")
+		renderedListing := renderedSkillListing(p.afterListing, convertDocs, writePDF)
 		renderedDeltaO := count(o200k, renderedListing) - count(o200k, p.beforeListing)
 		if renderedDeltaO != listingDeltaO {
-			t.Errorf("profile %s rendered skill view delta = %+d, want %+d (delivered views=%+v)", p.name, renderedDeltaO, listingDeltaO, views)
+			t.Errorf("profile %s rendered skill view delta = %+d, want %+d (delivered listing=%q)", p.name, renderedDeltaO, listingDeltaO, renderedListing)
 		}
 
 		t.Logf("BUDGET profile=%s o200k(schema=%+d listing=%+d total=%+d) cl100k(schema=%+d listing=%+d total=%+d)",
@@ -516,4 +504,19 @@ func TestPDF01PromptBudgetDeltas(t *testing.T) {
 		count(o200k, helpReport), count(cl100k, helpReport),
 		count(o200k, helpMerge), count(cl100k, helpMerge),
 	)
+}
+
+// renderedSkillListing renders the skills a listing names as an agent receives them.
+func renderedSkillListing(listing string, offered ...skills.Skill) string {
+	var delivered []skills.Skill
+	for _, skill := range offered {
+		if strings.Contains(listing, skill.Name) {
+			delivered = append(delivered, skill)
+		}
+	}
+	var lines []string
+	for _, v := range agentSkillViews(delivered) {
+		lines = append(lines, "- `"+v.Name+"`: "+v.Description)
+	}
+	return strings.Join(lines, "\n")
 }

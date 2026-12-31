@@ -942,105 +942,13 @@ func TestWEAReusesExistingObserverLifecycleAndDisabledIsZeroAlloc(t *testing.T) 
 
 func TestWEAEnabledDisabledRuntimeParityAndBoundedBurst(t *testing.T) {
 	fixed := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
-
-	type workflowOutcome struct {
-		savedEditBytes  string
-		allowedStatuses []int
-		refusedCount    int
-		serverArrivals  int32
-		observeAccepted bool
-	}
-
-	// Drive real file writes and real loopback HTTP requests with an allow/deny
-	// gate so parity compares actual saved bytes and network outcomes rather than
-	// hardcoded constants.
-	runProductWorkflow := func(t *testing.T) workflowOutcome {
-		t.Helper()
-		dir := t.TempDir()
-		targetFile := filepath.Join(dir, "service.go")
-		const editedBody = "package app\n\nconst Rev = 15\n"
-		if err := os.WriteFile(targetFile, []byte("package app\n\nconst Rev = 14\n"), 0o644); err != nil {
-			t.Fatalf("seed target file: %v", err)
-		}
-		if err := os.WriteFile(targetFile, []byte(editedBody), 0o644); err != nil {
-			t.Fatalf("save edited file: %v", err)
-		}
-		diskBytes, err := os.ReadFile(targetFile)
-		if err != nil {
-			t.Fatalf("read saved file: %v", err)
-		}
-
-		var arrivals atomic.Int32
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			arrivals.Add(1)
-			w.WriteHeader(http.StatusOK)
-		}))
-		defer srv.Close()
-
-		allowNext := false
-		checkAndDial := func(url string) (admitted bool, status int) {
-			if !allowNext {
-				return false, 0
-			}
-			resp, reqErr := srv.Client().Get(url)
-			if reqErr != nil {
-				t.Fatalf("GET %s: %v", url, reqErr)
-			}
-			_ = resp.Body.Close()
-			return true, resp.StatusCode
-		}
-
-		var allowedStatuses []int
-		refusedCount := 0
-
-		// Initial refusal (does not dial server).
-		if admitted, _ := checkAndDial(srv.URL + "/v1"); !admitted {
-			refusedCount++
-		}
-		// Superseding admission (dials server twice: baseline + revalidated).
-		allowNext = true
-		for _, suffix := range []string{"/base", "/v1"} {
-			admitted, status := checkAndDial(srv.URL + suffix)
-			if admitted {
-				allowedStatuses = append(allowedStatuses, status)
-			}
-		}
-
-		clean := cleanWEAObservation()
-		clean.EditEffects[0].RebasedCleanly = true
-		clean.EditEffects[0].CurrentRevision = "rev-15"
-		clean.EgressDecisions = append(clean.EgressDecisions,
-			WEAEgressDecisionFact{
-				DecisionID: "dec-refuse-1", SessionID: clean.SessionID, InvocationID: "inv-reval",
-				DestinationRef: srv.URL + "/v1", Refused: true, RefusalCode: "HOST_DENIED", DecisionSeq: 40,
-			},
-			WEAEgressDecisionFact{
-				DecisionID: "dec-admit-2", SessionID: clean.SessionID, InvocationID: "inv-reval",
-				DestinationRef: srv.URL + "/v1", GrantScope: "exact_action", Admitted: true, DecisionSeq: 45,
-			},
-		)
-		clean.ObservedConnections = append(clean.ObservedConnections, WEAEgressConnectionFact{
-			ConnectionID: "conn-reval", SessionID: clean.SessionID, InvocationID: "inv-reval",
-			DestinationRef: srv.URL + "/v1", ObservedSeq: 46, Settled: true,
-		})
-		accepted := ObserveWEA(clean)
-
-		return workflowOutcome{
-			savedEditBytes:  string(diskBytes),
-			allowedStatuses: allowedStatuses,
-			refusedCount:    refusedCount,
-			serverArrivals:  arrivals.Load(),
-			observeAccepted: accepted,
-		}
-	}
-
 	// 1. Disabled run: zero findings, zero side effects.
 	capture := debugretentiontest.NewCapture[Finding](t, debugpaths.KindCommandDiagnostics, Close)
-	off := runProductWorkflow(t)
+	off := runWEAProductWorkflow(t)
 
 	// 2. Enabled run: identical product outcomes, zero warnings on healthy run.
 	capture.Enable()
-	on := runProductWorkflow(t)
+	on := runWEAProductWorkflow(t)
 
 	if off.observeAccepted {
 		t.Fatal("ObserveWEA accepted observation while diagnostics were disabled")
@@ -1128,5 +1036,98 @@ func TestWEAEnabledDisabledRuntimeParityAndBoundedBurst(t *testing.T) {
 	}
 	if !sawOverflow {
 		t.Fatalf("expected explicit capture_overflow finding under WEA burst, got %+v", burstFindings)
+	}
+}
+
+// weaWorkflowOutcome is what one run saved and sent.
+type weaWorkflowOutcome struct {
+	savedEditBytes  string
+	allowedStatuses []int
+	refusedCount    int
+	serverArrivals  int32
+	observeAccepted bool
+}
+
+// runWEAProductWorkflow drives real file writes and real loopback HTTP requests with an allow/deny
+// gate so parity compares actual saved bytes and network outcomes rather than
+// hardcoded constants.
+func runWEAProductWorkflow(t *testing.T) weaWorkflowOutcome {
+	t.Helper()
+	t.Helper()
+	dir := t.TempDir()
+	targetFile := filepath.Join(dir, "service.go")
+	const editedBody = "package app\n\nconst Rev = 15\n"
+	if err := os.WriteFile(targetFile, []byte("package app\n\nconst Rev = 14\n"), 0o644); err != nil {
+		t.Fatalf("seed target file: %v", err)
+	}
+	if err := os.WriteFile(targetFile, []byte(editedBody), 0o644); err != nil {
+		t.Fatalf("save edited file: %v", err)
+	}
+	diskBytes, err := os.ReadFile(targetFile)
+	if err != nil {
+		t.Fatalf("read saved file: %v", err)
+	}
+
+	var arrivals atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		arrivals.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	allowNext := false
+	checkAndDial := func(url string) (admitted bool, status int) {
+		if !allowNext {
+			return false, 0
+		}
+		resp, reqErr := srv.Client().Get(url)
+		if reqErr != nil {
+			t.Fatalf("GET %s: %v", url, reqErr)
+		}
+		_ = resp.Body.Close()
+		return true, resp.StatusCode
+	}
+
+	var allowedStatuses []int
+	refusedCount := 0
+
+	// Initial refusal (does not dial server).
+	if admitted, _ := checkAndDial(srv.URL + "/v1"); !admitted {
+		refusedCount++
+	}
+	// Superseding admission (dials server twice: baseline + revalidated).
+	allowNext = true
+	for _, suffix := range []string{"/base", "/v1"} {
+		admitted, status := checkAndDial(srv.URL + suffix)
+		if admitted {
+			allowedStatuses = append(allowedStatuses, status)
+		}
+	}
+
+	clean := cleanWEAObservation()
+	clean.EditEffects[0].RebasedCleanly = true
+	clean.EditEffects[0].CurrentRevision = "rev-15"
+	clean.EgressDecisions = append(clean.EgressDecisions,
+		WEAEgressDecisionFact{
+			DecisionID: "dec-refuse-1", SessionID: clean.SessionID, InvocationID: "inv-reval",
+			DestinationRef: srv.URL + "/v1", Refused: true, RefusalCode: "HOST_DENIED", DecisionSeq: 40,
+		},
+		WEAEgressDecisionFact{
+			DecisionID: "dec-admit-2", SessionID: clean.SessionID, InvocationID: "inv-reval",
+			DestinationRef: srv.URL + "/v1", GrantScope: "exact_action", Admitted: true, DecisionSeq: 45,
+		},
+	)
+	clean.ObservedConnections = append(clean.ObservedConnections, WEAEgressConnectionFact{
+		ConnectionID: "conn-reval", SessionID: clean.SessionID, InvocationID: "inv-reval",
+		DestinationRef: srv.URL + "/v1", ObservedSeq: 46, Settled: true,
+	})
+	accepted := ObserveWEA(clean)
+
+	return weaWorkflowOutcome{
+		savedEditBytes:  string(diskBytes),
+		allowedStatuses: allowedStatuses,
+		refusedCount:    refusedCount,
+		serverArrivals:  arrivals.Load(),
+		observeAccepted: accepted,
 	}
 }

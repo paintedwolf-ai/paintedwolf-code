@@ -167,28 +167,7 @@ func TestCF07G01InProcessFreshnessAndColdWarming(t *testing.T) {
 
 		if cmd == "summarize" && mode == "cold_warming" {
 			coldSummarizeCases++
-			caps := summarize.DefaultCaps()
-			caps.Gather.IndexWaitMs = 0
-			tool := &SummarizeTool{
-				Boundary: nativefixture.Boundary(t),
-				Caps:     caps,
-				Catalog:  realCatalog,
-			}
-			tctx := nativefixture.Context(dir)
-			raw, err := briefingJSON(ctx, tool, SummarizeRequest{Task: "inspect cold tree", Path: "."}, tctx)
-			if err != nil {
-				t.Fatalf("instance %d cold summarize returned unexpected error: %v", i, err)
-			}
-			resp := decodeSummarizeResponse(t, raw)
-			switch {
-			case resp.Coverage.CatalogState == "warming" || resp.Coverage.CatalogRefreshing:
-				summary.ColdSummarizeWarmingSubtree++
-			case resp.Coverage.CatalogState == "ready" && !resp.Coverage.CatalogRefreshing && resp.Gather.Candidates > 0:
-				summary.ColdSummarizeReadySubtree++
-			default:
-				t.Fatalf("instance %d cold summarize returned invalid state=%q refreshing=%v candidates=%d",
-					i, resp.Coverage.CatalogState, resp.Coverage.CatalogRefreshing, resp.Gather.Candidates)
-			}
+			checkCF07G01ColdSummarize(t, ctx, i, dir, realCatalog, &summary)
 			continue
 		}
 
@@ -285,6 +264,33 @@ func TestCF07G01InProcessFreshnessAndColdWarming(t *testing.T) {
 	encoded, err := json.Marshal(summary)
 	testutil.FailErr(t, "marshal summary", err)
 	t.Logf("CF07_G01_INPROCESS_SUMMARY: %s", string(encoded))
+}
+
+// checkCF07G01ColdSummarize summarizes a tree that no index covers yet and counts what the briefing said of it.
+func checkCF07G01ColdSummarize(t *testing.T, ctx context.Context, i int, dir string, catalog *sourcecatalog.Catalog, summary *cf07G01Summary) {
+	t.Helper()
+	caps := summarize.DefaultCaps()
+	caps.Gather.IndexWaitMs = 0
+	tool := &SummarizeTool{
+		Boundary: nativefixture.Boundary(t),
+		Caps:     caps,
+		Catalog:  catalog,
+	}
+	tctx := nativefixture.Context(dir)
+	raw, err := briefingJSON(ctx, tool, SummarizeRequest{Task: "inspect cold tree", Path: "."}, tctx)
+	if err != nil {
+		t.Fatalf("instance %d cold summarize returned unexpected error: %v", i, err)
+	}
+	resp := decodeSummarizeResponse(t, raw)
+	switch {
+	case resp.Coverage.CatalogState == "warming" || resp.Coverage.CatalogRefreshing:
+		summary.ColdSummarizeWarmingSubtree++
+	case resp.Coverage.CatalogState == "ready" && !resp.Coverage.CatalogRefreshing && resp.Gather.Candidates > 0:
+		summary.ColdSummarizeReadySubtree++
+	default:
+		t.Fatalf("instance %d cold summarize returned invalid state=%q refreshing=%v candidates=%d",
+			i, resp.Coverage.CatalogState, resp.Coverage.CatalogRefreshing, resp.Gather.Candidates)
+	}
 }
 
 func assertCF07G01DiscoveryRoutes(t *testing.T, ctx context.Context, summary *cf07G01Summary) {

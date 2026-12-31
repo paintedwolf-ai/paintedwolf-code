@@ -91,20 +91,7 @@ func TestPassAndScansReadFromOneSnapshot(t *testing.T) {
 		coord := scanbase.NewCoordinator(sqlStore, nil, nil)
 		t0 := time.Date(2026, 4, 2, 12, 0, 0, 0, time.UTC)
 
-		rec := api.CodeScan{
-			ID: scanID, AssessmentID: passID, CanonicalPath: rootPath,
-			SourceSnapshotID: "snap-1", ScannerID: "opengrep",
-			Categories: []api.ScanCategory{api.ScanCategorySAST}, Trigger: api.ScanTriggerManual,
-			Status: api.CodeScanStatusPending, TargetKind: api.ScanTargetFull,
-			ExecutionManifest: &api.ScanExecutionManifest{
-				SchemaVersion: "v1", ScannerID: "opengrep", Engine: "test", Driver: "test",
-				ScopeKind: string(scancatalog.ScopeSourceDriver), DefinitionFingerprint: strings.Repeat("a", 64),
-				FingerprintScheme: api.ScanFingerprintScheme,
-			},
-			ExecutionFingerprint: strings.Repeat("b", 64), FingerprintScheme: api.ScanFingerprintScheme,
-			SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope),
-			CreatedAt: t0,
-		}
+		rec := snapshotTestScan(scanID, passID, rootPath, "opengrep", t0)
 		testutil.FailErr(t, "insert scan", sqlStore.Runs.Insert(ctx, rec, nil, ""))
 		claimed, err := sqlStore.Runs.ClaimNext(ctx)
 		testutil.FailErr(t, "claim scan", err)

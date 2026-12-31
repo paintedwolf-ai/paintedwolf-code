@@ -902,49 +902,53 @@ func TestPythonMutationDoorMoveCyclesAndPlaceVacatingOrder(t *testing.T) {
 		}
 	})
 
-	t.Run("stop_after_staging_step_names_hidden_file", func(t *testing.T) {
-		dir, _, _, _, overlay := newPythonEditCaptureHarness(t)
-		testutil.FailErr(t, "seed a", os.WriteFile(filepath.Join(dir, "a.txt"), []byte("content-A"), 0o644))
-		testutil.FailErr(t, "seed b", os.WriteFile(filepath.Join(dir, "b.txt"), []byte("content-B"), 0o644))
+	t.Run("stop_after_staging_step_names_hidden_file", testStoppedSwapNamesHiddenFile)
+}
 
-		if errno := overlay.Rename(ctx, "a.txt", "tmp.txt"); errno != pythonruntime.ErrnoSuccess {
-			t.Fatalf("Rename a -> tmp: %v", errno)
-		}
-		if errno := overlay.Rename(ctx, "b.txt", "a.txt"); errno != pythonruntime.ErrnoSuccess {
-			t.Fatalf("Rename b -> a: %v", errno)
-		}
-		if errno := overlay.Rename(ctx, "tmp.txt", "b.txt"); errno != pythonruntime.ErrnoSuccess {
-			t.Fatalf("Rename tmp -> b: %v", errno)
-		}
+// testStoppedSwapNamesHiddenFile stops a swap between its two steps.
+func testStoppedSwapNamesHiddenFile(t *testing.T) {
+	ctx := context.Background()
+	dir, _, _, _, overlay := newPythonEditCaptureHarness(t)
+	testutil.FailErr(t, "seed a", os.WriteFile(filepath.Join(dir, "a.txt"), []byte("content-A"), 0o644))
+	testutil.FailErr(t, "seed b", os.WriteFile(filepath.Join(dir, "b.txt"), []byte("content-B"), 0o644))
 
-		// Modify a.txt concurrently on disk while b.txt is staged first (b->a has lower seq than a->b).
-		// Wait: whichever file is NOT staged first fails on the second step; check which one stays at .pw-swap-.
-		testutil.FailErr(t, "concurrently modify a.txt", os.WriteFile(filepath.Join(dir, "a.txt"), []byte("concurrent-A"), 0o644))
+	if errno := overlay.Rename(ctx, "a.txt", "tmp.txt"); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Rename a -> tmp: %v", errno)
+	}
+	if errno := overlay.Rename(ctx, "b.txt", "a.txt"); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Rename b -> a: %v", errno)
+	}
+	if errno := overlay.Rename(ctx, "tmp.txt", "b.txt"); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Rename tmp -> b: %v", errno)
+	}
 
-		report, err := overlay.Settle(ctx, true)
-		if err == nil {
-			t.Fatal("Settle succeeded despite concurrent disk edit during swap")
+	// Modify a.txt concurrently on disk while b.txt is staged first (b->a has lower seq than a->b).
+	// Wait: whichever file is NOT staged first fails on the second step; check which one stays at .pw-swap-.
+	testutil.FailErr(t, "concurrently modify a.txt", os.WriteFile(filepath.Join(dir, "a.txt"), []byte("concurrent-A"), 0o644))
+
+	report, err := overlay.Settle(ctx, true)
+	if err == nil {
+		t.Fatal("Settle succeeded despite concurrent disk edit during swap")
+	}
+	if !strings.Contains(err.Error(), ".pw-swap-") || !strings.Contains(report.PartialFailureError, ".pw-swap-") {
+		t.Fatalf("error after staging stop did not name hidden staging file: err=%v report=%q", err, report.PartialFailureError)
+	}
+	var hiddenPath string
+	entries, readErr := os.ReadDir(dir)
+	testutil.FailErr(t, "readdir", readErr)
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".pw-swap-") {
+			hiddenPath = filepath.Join(dir, e.Name())
 		}
-		if !strings.Contains(err.Error(), ".pw-swap-") || !strings.Contains(report.PartialFailureError, ".pw-swap-") {
-			t.Fatalf("error after staging stop did not name hidden staging file: err=%v report=%q", err, report.PartialFailureError)
-		}
-		var hiddenPath string
-		entries, readErr := os.ReadDir(dir)
-		testutil.FailErr(t, "readdir", readErr)
-		for _, e := range entries {
-			if strings.HasPrefix(e.Name(), ".pw-swap-") {
-				hiddenPath = filepath.Join(dir, e.Name())
-			}
-		}
-		if hiddenPath == "" {
-			t.Fatalf("expected hidden staging file on disk after mid-swap stop, got entries: %v", entries)
-		}
-		gotHidden, err := os.ReadFile(hiddenPath)
-		testutil.FailErr(t, "read hidden staging file", err)
-		if string(gotHidden) != "content-B" {
-			t.Fatalf("hidden staging file content = %q, want content-B", gotHidden)
-		}
-	})
+	}
+	if hiddenPath == "" {
+		t.Fatalf("expected hidden staging file on disk after mid-swap stop, got entries: %v", entries)
+	}
+	gotHidden, err := os.ReadFile(hiddenPath)
+	testutil.FailErr(t, "read hidden staging file", err)
+	if string(gotHidden) != "content-B" {
+		t.Fatalf("hidden staging file content = %q, want content-B", gotHidden)
+	}
 }
 
 func TestPythonMutationDoorMovedDirReplacesPreviouslyReadDirChildPins(t *testing.T) {

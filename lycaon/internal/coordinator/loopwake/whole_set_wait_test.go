@@ -532,13 +532,7 @@ func TestRecoverWaitLeasesWholeSetBoundedRecheck(t *testing.T) {
 			}
 		}
 		h.mu.Unlock()
-		lease, err := h.awaitDB.Arm(t.Context(), awaitstore.Lease{
-			SessionID: h.sessionID, ProjectID: h.projectID, ProfileID: "coordinator",
-			Deadline:   time.Now().UTC().Add(10 * time.Minute),
-			Conditions: []awaitstore.Condition{{Kind: "all_workers_idle"}},
-			Reason:     "wait",
-		})
-		testutil.FailErr(t, "Arm", err)
+		lease := h.armWholeSetWait(t)
 
 		testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(t.Context(), h.loop.Subscriptions, h.awaitDB))
 		delivery := testutil.Receive(t, "bounded recheck delivery", h.resumeCh)
@@ -571,13 +565,7 @@ func TestRecoverWaitLeasesWholeSetBoundedRecheck(t *testing.T) {
 		h.loop.Subscriptions.recoveredRecheckBaseDelay = 5 * time.Millisecond
 		unk := &workeroutcomes.ReadUnknownError{Kind: workeroutcomes.ReadUnknownReadFailed, SessionID: h.sessionID, Detail: "db busy"}
 		h.setReading(workeroutcomes.ParentReading{Known: false, Unknown: unk}, unk)
-		lease, err := h.awaitDB.Arm(t.Context(), awaitstore.Lease{
-			SessionID: h.sessionID, ProjectID: h.projectID, ProfileID: "coordinator",
-			Deadline:   time.Now().UTC().Add(10 * time.Minute),
-			Conditions: []awaitstore.Condition{{Kind: "all_workers_idle"}},
-			Reason:     "wait",
-		})
-		testutil.FailErr(t, "Arm", err)
+		lease := h.armWholeSetWait(t)
 
 		testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(t.Context(), h.loop.Subscriptions, h.awaitDB))
 		select {
@@ -638,13 +626,7 @@ func TestRecoverWaitLeasesWholeSetBoundedRecheck(t *testing.T) {
 			}
 		}
 		h.mu.Unlock()
-		lease, err := h.awaitDB.Arm(t.Context(), awaitstore.Lease{
-			SessionID: h.sessionID, ProjectID: h.projectID, ProfileID: "coordinator",
-			Deadline:   time.Now().UTC().Add(10 * time.Minute),
-			Conditions: []awaitstore.Condition{{Kind: "all_workers_idle"}},
-			Reason:     "wait",
-		})
-		testutil.FailErr(t, "Arm", err)
+		lease := h.armWholeSetWait(t)
 
 		testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(t.Context(), h.loop.Subscriptions, h.awaitDB))
 		select {
@@ -682,6 +664,19 @@ func TestRecoverWaitLeasesWholeSetBoundedRecheck(t *testing.T) {
 			t.Fatalf("WholeSetWait reads = %d, want 0 for unrelated timer lease", reads)
 		}
 	})
+}
+
+// armWholeSetWait arms a wait for every worker of the session.
+func (h *wholeSetHarness) armWholeSetWait(t *testing.T) awaitstore.Lease {
+	t.Helper()
+	lease, err := h.awaitDB.Arm(t.Context(), awaitstore.Lease{
+		SessionID: h.sessionID, ProjectID: h.projectID, ProfileID: "coordinator",
+		Deadline:   time.Now().UTC().Add(10 * time.Minute),
+		Conditions: []awaitstore.Condition{{Kind: "all_workers_idle"}},
+		Reason:     "wait",
+	})
+	testutil.FailErr(t, "Arm", err)
+	return lease
 }
 
 func TestWatchSelectionAndAllWorkersIdleAgreement(t *testing.T) {

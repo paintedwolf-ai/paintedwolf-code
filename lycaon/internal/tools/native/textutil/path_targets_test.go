@@ -40,13 +40,7 @@ func TestFileOperandsAreDeclaredTargets(t *testing.T) {
 	frame, err := projectpaths.NewProgramPaths(t.Context(), h.owners.Revisions.Boundary, h.tc, "")
 	testutil.FailErr(t, "program paths", err)
 
-	cases := []struct {
-		name        string
-		source      string
-		wantTargets []commandprogram.PathTarget
-		unreached   []string
-		wantWrites  map[string]string
-	}{
+	cases := []fileOperandCase{
 		{
 			name:        "cut",
 			source:      "cut -d , -f 1 a.csv b.csv",
@@ -150,77 +144,7 @@ func TestFileOperandsAreDeclaredTargets(t *testing.T) {
 	covered := map[string]bool{}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			request, release := h.bind(tc.source)
-			defer release()
-			covered[request.OperationID] = true
-
-			prepared, err := h.owners.PrepareNative(t.Context(), frame, h.ports(), request)
-			testutil.FailErr(t, tc.source+" PrepareNative", err)
-			if !slices.Equal(prepared.Review.PathTargets, tc.wantTargets) {
-				prepared.Close()
-				t.Fatalf("%s: targets %+v, want %+v", tc.source, prepared.Review.PathTargets, tc.wantTargets)
-			}
-
-			var stdout, stderr bytes.Buffer
-			result, err := prepared.InvokeOwner(t.Context(), h.ports(), commandprogram.Streams{
-				Input:  io.NopCloser(strings.NewReader("")),
-				Output: &stdout,
-				Error:  &stderr,
-			})
-			testutil.FailErr(t, tc.source+" InvokeOwner", err)
-			if result.Status != 0 {
-				t.Fatalf("%s: status=%d stderr=%q", tc.source, result.Status, stderr.String())
-			}
-
-			declared := map[string]bool{}
-			declaredWrite := map[string]bool{}
-			for _, target := range prepared.Review.PathTargets {
-				declared[target.Path] = true
-				if target.Write {
-					declaredWrite[target.Path] = true
-				}
-			}
-			sourcePins := map[string]bool{}
-			destPins := map[string]bool{}
-			for _, pin := range h.pins.executions[request.Invocation.Identity.ExecutionID] {
-				switch pin.Role {
-				case toolcontract.SourceRevision:
-					sourcePins[pin.Path] = true
-					if !declared[pin.Path] {
-						t.Errorf("%s: undeclared source pin %q", tc.source, pin.Path)
-					}
-				case toolcontract.DestinationRevision:
-					destPins[pin.Path] = true
-					if !declaredWrite[pin.Path] {
-						t.Errorf("%s: undeclared write pin %q", tc.source, pin.Path)
-					}
-				}
-			}
-			unreachedSet := map[string]bool{}
-			for _, path := range tc.unreached {
-				unreachedSet[path] = true
-				if sourcePins[path] {
-					t.Errorf("%s: conditional unreached read %q was pinned", tc.source, path)
-				}
-			}
-			for _, target := range prepared.Review.PathTargets {
-				if !target.Write && !unreachedSet[target.Path] && !sourcePins[target.Path] {
-					t.Errorf("%s: declared read %q was not pinned (pins=%v)", tc.source, target.Path, sourcePins)
-				}
-			}
-			for path, wantBody := range tc.wantWrites {
-				if !declaredWrite[path] {
-					t.Errorf("%s: written file %q was not declared as write target", tc.source, path)
-				}
-				if !destPins[path] {
-					t.Errorf("%s: written file %q lacked destination pin", tc.source, path)
-				}
-				data, err := os.ReadFile(filepath.Join(h.root, path))
-				testutil.FailErr(t, tc.source+" read "+path, err)
-				if string(data) != wantBody {
-					t.Errorf("%s: %s = %q, want %q", tc.source, path, string(data), wantBody)
-				}
-			}
+			covered[assertOperandsDeclared(t, h, frame, tc)] = true
 		})
 	}
 	for name := range fileUtilities {
@@ -229,83 +153,171 @@ func TestFileOperandsAreDeclaredTargets(t *testing.T) {
 		}
 	}
 
-	t.Run("unresolved database namespace and process substitution flags", func(t *testing.T) {
-		request, release := h.bind(`uniq "$db/in.txt" "$db/out.txt"`)
-		defer release()
-		prepared, err := h.owners.PrepareNative(t.Context(), frame, h.ports(), request)
-		testutil.FailErr(t, "uniq unresolved", err)
-		defer prepared.Close()
-		wantUnresolved := []commandprogram.PathTarget{
-			{Path: "/in.txt", Write: false, Unresolved: true},
-			{Path: "/out.txt", Write: true, Unresolved: true},
-		}
-		if !slices.Equal(prepared.Review.PathTargets, wantUnresolved) {
-			t.Fatalf("uniq unresolved targets = %+v, want %+v", prepared.Review.PathTargets, wantUnresolved)
-		}
+	t.Run("unresolved database namespace and process substitution flags", func(t *testing.T) { assertUnresolvedOperands(t, h, frame) })
+}
 
-		sedReq, sedRelease := h.bind(`sed -f "$db/script.sed" in.txt`)
-		defer sedRelease()
-		if _, err := h.owners.PrepareNative(t.Context(), frame, h.ports(), sedReq); toolrejection.AsToolReject(err) == nil {
-			t.Fatalf("sed -f unresolved should be refused, got err=%v", err)
-		}
+type fileOperandCase struct {
+	name        string
+	source      string
+	wantTargets []commandprogram.PathTarget
+	unreached   []string
+	wantWrites  map[string]string
+}
 
-		inSub := commandprogram.Field{
-			Value:        "/dev/fd/63",
-			Substitution: commandprogram.NewProcessSubstitution("/dev/fd/63", "<(", nil, nil),
-		}
-		outSub := commandprogram.Field{
-			Value:        "/dev/fd/62",
-			Substitution: commandprogram.NewProcessSubstitution("/dev/fd/62", ">(", nil, nil),
-		}
-		for _, tc := range []struct {
-			name   string
-			source string
-			patch  func(commandprogram.Fields)
-			want   []commandprogram.PathTarget
-		}{
-			{
-				name:   "paste omits input process substitution",
-				source: "paste /dev/fd/63 p1.txt",
-				patch:  func(argv commandprogram.Fields) { argv[1] = inSub },
-				want:   []commandprogram.PathTarget{{Path: "p1.txt"}},
-			},
-			{
-				name:   "uniq omits input process substitution and keeps write operand",
-				source: "uniq /dev/fd/63 uniq-sub-out.txt",
-				patch:  func(argv commandprogram.Fields) { argv[1] = inSub },
-				want:   []commandprogram.PathTarget{{Path: "uniq-sub-out.txt", Write: true}},
-			},
-			{
-				name:   "uniq retains write process substitution",
-				source: "uniq in.txt /dev/fd/62",
-				patch:  func(argv commandprogram.Fields) { argv[2] = outSub },
-				want:   []commandprogram.PathTarget{{Path: "in.txt"}, {Path: "/dev/fd/62", Write: true}},
-			},
-			{
-				name:   "sort -o retains write process substitution",
-				source: "sort -o /dev/fd/62 raw.txt",
-				patch:  func(argv commandprogram.Fields) { argv[2] = outSub },
-				want:   []commandprogram.PathTarget{{Path: "/dev/fd/62", Write: true}, {Path: "raw.txt"}},
-			},
-			{
-				name:   "uniq omits stdin dash and keeps write operand",
-				source: "uniq - uniq-stdin-out.txt",
-				want:   []commandprogram.PathTarget{{Path: "uniq-stdin-out.txt", Write: true}},
-			},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				req, rel := h.bind(tc.source)
-				defer rel()
-				if tc.patch != nil {
-					tc.patch(req.Argv)
-				}
-				prep, err := h.owners.PrepareNative(t.Context(), frame, h.ports(), req)
-				testutil.FailErr(t, tc.name, err)
-				defer prep.Close()
-				if !slices.Equal(prep.Review.PathTargets, tc.want) {
-					t.Fatalf("%s: targets = %+v, want %+v", tc.name, prep.Review.PathTargets, tc.want)
-				}
-			})
-		}
+// assertOperandsDeclared runs one utility: every file it reads or writes was declared before.
+// It returns the operation that ran.
+func assertOperandsDeclared(t *testing.T, h *harness, frame *projectpaths.ProgramPaths, tc fileOperandCase) string {
+	t.Helper()
+	request, release := h.bind(tc.source)
+	defer release()
+	prepared, err := h.owners.PrepareNative(t.Context(), frame, h.ports(), request)
+	testutil.FailErr(t, tc.source+" PrepareNative", err)
+	if !slices.Equal(prepared.Review.PathTargets, tc.wantTargets) {
+		prepared.Close()
+		t.Fatalf("%s: targets %+v, want %+v", tc.source, prepared.Review.PathTargets, tc.wantTargets)
+	}
+
+	var stdout, stderr bytes.Buffer
+	result, err := prepared.InvokeOwner(t.Context(), h.ports(), commandprogram.Streams{
+		Input:  io.NopCloser(strings.NewReader("")),
+		Output: &stdout,
+		Error:  &stderr,
 	})
+	testutil.FailErr(t, tc.source+" InvokeOwner", err)
+	if result.Status != 0 {
+		t.Fatalf("%s: status=%d stderr=%q", tc.source, result.Status, stderr.String())
+	}
+
+	declared := map[string]bool{}
+	declaredWrite := map[string]bool{}
+	for _, target := range prepared.Review.PathTargets {
+		declared[target.Path] = true
+		if target.Write {
+			declaredWrite[target.Path] = true
+		}
+	}
+	sourcePins := map[string]bool{}
+	destPins := map[string]bool{}
+	for _, pin := range h.pins.executions[request.Invocation.Identity.ExecutionID] {
+		switch pin.Role {
+		case toolcontract.SourceRevision:
+			sourcePins[pin.Path] = true
+			if !declared[pin.Path] {
+				t.Errorf("%s: undeclared source pin %q", tc.source, pin.Path)
+			}
+		case toolcontract.DestinationRevision:
+			destPins[pin.Path] = true
+			if !declaredWrite[pin.Path] {
+				t.Errorf("%s: undeclared write pin %q", tc.source, pin.Path)
+			}
+		}
+	}
+	unreachedSet := map[string]bool{}
+	for _, path := range tc.unreached {
+		unreachedSet[path] = true
+		if sourcePins[path] {
+			t.Errorf("%s: conditional unreached read %q was pinned", tc.source, path)
+		}
+	}
+	for _, target := range prepared.Review.PathTargets {
+		if !target.Write && !unreachedSet[target.Path] && !sourcePins[target.Path] {
+			t.Errorf("%s: declared read %q was not pinned (pins=%v)", tc.source, target.Path, sourcePins)
+		}
+	}
+	for path, wantBody := range tc.wantWrites {
+		if !declaredWrite[path] {
+			t.Errorf("%s: written file %q was not declared as write target", tc.source, path)
+		}
+		if !destPins[path] {
+			t.Errorf("%s: written file %q lacked destination pin", tc.source, path)
+		}
+		data, err := os.ReadFile(filepath.Join(h.root, path))
+		testutil.FailErr(t, tc.source+" read "+path, err)
+		if string(data) != wantBody {
+			t.Errorf("%s: %s = %q, want %q", tc.source, path, string(data), wantBody)
+		}
+	}
+	return request.OperationID
+}
+
+// assertUnresolvedOperands covers operands that name no project file.
+func assertUnresolvedOperands(t *testing.T, h *harness, frame *projectpaths.ProgramPaths) {
+	t.Helper()
+	request, release := h.bind(`uniq "$db/in.txt" "$db/out.txt"`)
+	defer release()
+	prepared, err := h.owners.PrepareNative(t.Context(), frame, h.ports(), request)
+	testutil.FailErr(t, "uniq unresolved", err)
+	defer prepared.Close()
+	wantUnresolved := []commandprogram.PathTarget{
+		{Path: "/in.txt", Write: false, Unresolved: true},
+		{Path: "/out.txt", Write: true, Unresolved: true},
+	}
+	if !slices.Equal(prepared.Review.PathTargets, wantUnresolved) {
+		t.Fatalf("uniq unresolved targets = %+v, want %+v", prepared.Review.PathTargets, wantUnresolved)
+	}
+
+	sedReq, sedRelease := h.bind(`sed -f "$db/script.sed" in.txt`)
+	defer sedRelease()
+	if _, err := h.owners.PrepareNative(t.Context(), frame, h.ports(), sedReq); toolrejection.AsToolReject(err) == nil {
+		t.Fatalf("sed -f unresolved should be refused, got err=%v", err)
+	}
+
+	inSub := commandprogram.Field{
+		Value:        "/dev/fd/63",
+		Substitution: commandprogram.NewProcessSubstitution("/dev/fd/63", "<(", nil, nil),
+	}
+	outSub := commandprogram.Field{
+		Value:        "/dev/fd/62",
+		Substitution: commandprogram.NewProcessSubstitution("/dev/fd/62", ">(", nil, nil),
+	}
+	for _, tc := range []struct {
+		name   string
+		source string
+		patch  func(commandprogram.Fields)
+		want   []commandprogram.PathTarget
+	}{
+		{
+			name:   "paste omits input process substitution",
+			source: "paste /dev/fd/63 p1.txt",
+			patch:  func(argv commandprogram.Fields) { argv[1] = inSub },
+			want:   []commandprogram.PathTarget{{Path: "p1.txt"}},
+		},
+		{
+			name:   "uniq omits input process substitution and keeps write operand",
+			source: "uniq /dev/fd/63 uniq-sub-out.txt",
+			patch:  func(argv commandprogram.Fields) { argv[1] = inSub },
+			want:   []commandprogram.PathTarget{{Path: "uniq-sub-out.txt", Write: true}},
+		},
+		{
+			name:   "uniq retains write process substitution",
+			source: "uniq in.txt /dev/fd/62",
+			patch:  func(argv commandprogram.Fields) { argv[2] = outSub },
+			want:   []commandprogram.PathTarget{{Path: "in.txt"}, {Path: "/dev/fd/62", Write: true}},
+		},
+		{
+			name:   "sort -o retains write process substitution",
+			source: "sort -o /dev/fd/62 raw.txt",
+			patch:  func(argv commandprogram.Fields) { argv[2] = outSub },
+			want:   []commandprogram.PathTarget{{Path: "/dev/fd/62", Write: true}, {Path: "raw.txt"}},
+		},
+		{
+			name:   "uniq omits stdin dash and keeps write operand",
+			source: "uniq - uniq-stdin-out.txt",
+			want:   []commandprogram.PathTarget{{Path: "uniq-stdin-out.txt", Write: true}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req, rel := h.bind(tc.source)
+			defer rel()
+			if tc.patch != nil {
+				tc.patch(req.Argv)
+			}
+			prep, err := h.owners.PrepareNative(t.Context(), frame, h.ports(), req)
+			testutil.FailErr(t, tc.name, err)
+			defer prep.Close()
+			if !slices.Equal(prep.Review.PathTargets, tc.want) {
+				t.Fatalf("%s: targets = %+v, want %+v", tc.name, prep.Review.PathTargets, tc.want)
+			}
+		})
+	}
 }
