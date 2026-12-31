@@ -10,12 +10,12 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Prune inaccessible administrative mounts through a pinned local parent.
-// LOOKUP_MOUNTPOINT in umount2 suppresses terminal weak revalidation; no
-// terminal descriptor or metadata operation enters the mounted filesystem.
-// Filesystem teardown may still run when the detached tree is released.
-func pruneAdministrativeMount(expected mountEntry, entries []mountEntry) error {
-	if expected.mountPoint == "/" || (expected.filesystem != "nsfs" && expected.filesystem != "overlay") {
+// Prune an inaccessible non-structural mount through a pinned, root-controlled
+// parent on structural mounts. LOOKUP_MOUNTPOINT in umount2 suppresses terminal
+// weak revalidation; no terminal descriptor or metadata operation enters the
+// mounted filesystem.
+func pruneAdministrativeMount(expected mountEntry, entries []mountEntry, structural map[int]bool) error {
+	if expected.mountPoint == "/" || structural[expected.id] {
 		return errors.New("inaccessible mount has no proven prune-only boundary")
 	}
 	hidden, err := hiddenMountRoots(entries)
@@ -36,8 +36,8 @@ func pruneAdministrativeMount(expected mountEntry, entries []mountEntry) error {
 		return errors.New("prune-only target is not the visible mount root")
 	}
 	root, exists := byAlias["/"]
-	if !exists || !pruneParentFilesystem(root.filesystem) {
-		return errors.New("unproved prune-only root filesystem")
+	if !exists || !structural[root.id] {
+		return errors.New("unproved prune-only root mount")
 	}
 	current, err := unix.Open("/", unix.O_PATH|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -61,8 +61,8 @@ func pruneAdministrativeMount(expected mountEntry, entries []mountEntry) error {
 		if !crossing {
 			boundary = root
 		}
-		if !pruneParentFilesystem(boundary.filesystem) {
-			return errors.New("unproved filesystem before prune-only target")
+		if !structural[boundary.id] {
+			return errors.New("unproved mount before prune-only target")
 		}
 		resolve := uint64(unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS)
 		if !crossing {
@@ -84,18 +84,9 @@ func pruneAdministrativeMount(expected mountEntry, entries []mountEntry) error {
 	return unix.Unmount(mountDescriptorPath(current)+"/"+leaf, unix.MNT_DETACH|unix.UMOUNT_NOFOLLOW)
 }
 
-func pruneParentFilesystem(kind string) bool {
-	switch kind {
-	case "ext4", "xfs", "btrfs", "tmpfs", "ramfs":
-		return true
-	default:
-		return false
-	}
-}
-
 func validatePruneParent(fd int, expected mountEntry) error {
-	if expected.id <= 0 || !pruneParentFilesystem(expected.filesystem) {
-		return errors.New("unproved prune-only parent filesystem")
+	if expected.id <= 0 {
+		return errors.New("unproved prune-only parent mount")
 	}
 	id, _, err := mountDescriptorIdentity(fd)
 	if err != nil || id != uint64(expected.id) {

@@ -182,6 +182,14 @@ func (view *preparedModuleView) prepareInitialLeases(opener *mountSourceOpener, 
 		return err
 	}
 	removed := make(map[int]bool)
+	deferred := make(map[int][]int)
+	markDetached := func(id int) {
+		removed[id] = true
+		for _, child := range deferred[id] {
+			removed[child] = true
+		}
+		delete(deferred, id)
+	}
 	stable := func(stage string) ([]mountEntry, error) {
 		_, current, err := readCurrentMountTopology()
 		if err != nil {
@@ -192,7 +200,8 @@ func (view *preparedModuleView) prepareInitialLeases(opener *mountSourceOpener, 
 		}
 		return current, nil
 	}
-	for _, mount := range volumeDetachOrder(staging, structural) {
+	volumes := volumeDetachOrder(staging, structural)
+	for _, mount := range volumes {
 		fd, err := opener.open(mount)
 		if errors.Is(err, unix.ENOENT) {
 			// Only a mount the kernel has already detached may be missing.
@@ -202,6 +211,7 @@ func (view *preparedModuleView) prepareInitialLeases(opener *mountSourceOpener, 
 			if !removed[mount.id] {
 				return fmt.Errorf("open initial mount %q (%d) for private view: %w", mount.mountPoint, mount.id, unix.ENOENT)
 			}
+			delete(deferred, mount.id)
 			continue
 		}
 		if errors.Is(err, unix.EACCES) {
@@ -210,12 +220,21 @@ func (view *preparedModuleView) prepareInitialLeases(opener *mountSourceOpener, 
 				return err
 			}
 			if removed[mount.id] {
+				delete(deferred, mount.id)
 				continue
 			}
-			if err := pruneAdministrativeMount(mount, current); err != nil {
+			if !structural[mount.parent] {
+				// Detaching the non-structural parent with MNT_DETACH cuts off
+				// this unreachable subtree without traversing into it as root.
+				deferred[mount.parent] = append(deferred[mount.parent], mount.id)
+				deferred[mount.parent] = append(deferred[mount.parent], deferred[mount.id]...)
+				delete(deferred, mount.id)
+				continue
+			}
+			if err := pruneAdministrativeMount(mount, current, structural); err != nil {
 				return fmt.Errorf("prune administrative mount: %w", err)
 			}
-			removed[mount.id] = true
+			markDetached(mount.id)
 			if _, err := stable("by administrative pruning"); err != nil {
 				return err
 			}
@@ -237,6 +256,7 @@ func (view *preparedModuleView) prepareInitialLeases(opener *mountSourceOpener, 
 		if removed[mount.id] {
 			// Detached while prepared; the writer prunes its lease at attachment.
 			_ = unix.Close(fd)
+			delete(deferred, mount.id)
 			continue
 		}
 		if err := verifyMountSourceRoot(fd, mount); err != nil {
@@ -248,10 +268,17 @@ func (view *preparedModuleView) prepareInitialLeases(opener *mountSourceOpener, 
 		if err != nil {
 			return fmt.Errorf("prune inherited volume: %w", err)
 		}
-		removed[mount.id] = true
+		markDetached(mount.id)
 	}
-	_, err = stable("after preparation")
-	return err
+	if _, err := stable("after preparation"); err != nil {
+		return err
+	}
+	for _, mount := range volumes {
+		if !removed[mount.id] {
+			return fmt.Errorf("non-structural mount %q (%d) remained after preparation", mount.mountPoint, mount.id)
+		}
+	}
+	return nil
 }
 
 // acceptVanishedMounts adds to removed each non-structural staging mount that
