@@ -85,7 +85,7 @@ func TestWriteCSVStableColumns(t *testing.T) {
 	}
 	for col, want := range map[string]string{
 		"hit_id":       "24ad5ac9-3279-8302-853e-5d7976f9ab44",
-		"hit_kind":     HitKindFinding,
+		"kind":         HitKindFinding,
 		"source":       SourceFinding,
 		"project_id":   "proj-a",
 		"root_id":      "root-a",
