@@ -117,7 +117,7 @@ func (s *SourceMutationService) settleStoppedMoves(ctx context.Context, projectI
 		return err
 	}
 	for _, row := range rows {
-		if !row.Status.IsInFlight() || !row.Plan.moves() || s.Paths.running(row.Plan) {
+		if row.Status != SourceMutationFileApplied || !row.Plan.moves() || s.Paths.running(row.Plan) {
 			continue
 		}
 		if err := s.recoverOne(ctx, row, memory); err != nil {

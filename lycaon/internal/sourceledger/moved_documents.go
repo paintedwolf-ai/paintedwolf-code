@@ -46,9 +46,12 @@ func (d *movedDocuments) follow(ctx context.Context, q *db.Queries, in RecordInp
 	}
 	root, err := q.GetProjectRootByID(ctx, db.GetProjectRootByIDParams{ID: move.To.RootID, ProjectID: in.ProjectID})
 	if err != nil {
-		return err
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+	} else {
+		move.To.FoldsCase = confine.FoldsCase(root.Path)
 	}
-	move.To.FoldsCase = confine.FoldsCase(root.Path)
 	documents, err := db.MoveEditorDocuments(ctx, q, move)
 	if err != nil || d == nil || len(documents) == 0 {
 		return err

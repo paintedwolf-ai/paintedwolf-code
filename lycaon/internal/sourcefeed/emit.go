@@ -231,6 +231,9 @@ func EmitBatchTx(ctx context.Context, tx *sql.Tx, changes []Change) (*StagedDeli
 // withStayingDocuments names the open documents that a recorded rename left at
 // their old path.
 func withStayingDocuments(ctx context.Context, tx *sql.Tx, changes []Change) ([]Change, error) {
+	if tx == nil {
+		return changes, nil
+	}
 	out := slices.Clone(changes)
 	for i, change := range out {
 		if change.Op != api.SourceChangeOpRename || change.FromPath == "" {
