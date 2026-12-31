@@ -13,8 +13,8 @@ import (
 )
 
 // A worker is sent one way to the detail of findings and to further ones: the
-// findings relation when it can read it, else the findings tool when it has
-// that, else none. Both detail lookup and strict continuation cursor are emitted
+// findings tool when it has that, else the findings relation when it can read
+// it, else none. Both detail lookup and strict continuation cursor are emitted
 // for the offered route.
 func TestPeerFindingsOfferOnlyReachableDetail(t *testing.T) {
 	leg := inject.WorkerLegContext{
@@ -29,7 +29,7 @@ func TestPeerFindingsOfferOnlyReachableDetail(t *testing.T) {
 		withheld       bool
 		relation, tool bool
 	}{
-		"both":              {kind: recordrelations.CoordinationKind, relation: true},
+		"both":              {kind: recordrelations.CoordinationKind, tool: true},
 		"findings relation": {kind: recordrelations.CoordinationKind, withheld: true, relation: true},
 		"findings tool":     {kind: recordrelations.SessionKind, tool: true},
 		"neither":           {kind: recordrelations.SessionKind, withheld: true},
