@@ -87,9 +87,13 @@ def _scan_obj(obj: Any, canaries: list[str], locator: str, findings: list[dict[s
     elif isinstance(obj, bytes):
         _scan_text(obj.decode("utf-8", errors="replace"), canaries, locator, findings)
     elif isinstance(obj, dict):
-        for k, v in obj.items():
-            _scan_text(str(k), canaries, f"{locator}.<key:{k}>", findings)
-            _scan_obj(v, canaries, f"{locator}.{k}", findings)
+        for key_idx, (k, v) in enumerate(obj.items()):
+            key_text = str(k)
+            key_digest = hashlib.sha256(key_text.encode("utf-8")).hexdigest()[:12]
+            _scan_text(key_text, canaries, f"{locator}.<key#{key_idx}:{key_digest}>", findings)
+            key_has_canary = any(tok and tok in key_text for tok in canaries)
+            child_loc = f"{locator}.<key#{key_idx}:{key_digest}>" if key_has_canary else f"{locator}.{key_text}"
+            _scan_obj(v, canaries, child_loc, findings)
     elif isinstance(obj, (list, tuple, set)):
         for idx, item in enumerate(obj):
             _scan_obj(item, canaries, f"{locator}[{idx}]", findings)

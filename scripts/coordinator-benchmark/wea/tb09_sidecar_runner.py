@@ -994,12 +994,32 @@ def run_tb09_sidecar_slots(
     slots_dir = out_dir / "slots"
     slots_dir.mkdir(parents=True, exist_ok=True)
 
-    wanted_families = {f.upper() for f in families} if families else {slot.family for slot in TB09_SIDECAR_SLOTS}
-    wanted_slots = set(slot_filter) if slot_filter else None
+    known_families = {slot.family for slot in TB09_SIDECAR_SLOTS}
+    known_slots = {slot.slot_id for slot in TB09_SIDECAR_SLOTS}
+    if families is not None:
+        wanted_families = {f.upper() for f in families}
+        if not wanted_families:
+            raise ValueError("select at least one TB09 family")
+        unknown_families = sorted(wanted_families - known_families)
+        if unknown_families:
+            raise ValueError(f"unknown TB09 families: {unknown_families}")
+    else:
+        wanted_families = known_families
+    if slot_filter is not None:
+        wanted_slots: set[str] | None = set(slot_filter)
+        if not wanted_slots:
+            raise ValueError("select at least one TB09 slot")
+        unknown_slots = sorted(wanted_slots - known_slots)
+        if unknown_slots:
+            raise ValueError(f"unknown TB09 slots: {unknown_slots}")
+    else:
+        wanted_slots = None
     selected = [
         s for s in TB09_SIDECAR_SLOTS
         if s.family in wanted_families and (wanted_slots is None or s.slot_id in wanted_slots)
     ]
+    if not selected:
+        raise ValueError("no TB09 sidecar slots matched the requested selection")
 
     run_id = f"tb09-sc-{uuid.uuid4().hex[:8]}"
     # Keep managed vault canaries strictly separate from unmanaged A10 user-typed prompt probes:

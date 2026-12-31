@@ -23,6 +23,31 @@ BASE = "pre-landing line\n"
 LANDED = "worker landed line\n"
 LATER = "later human line\n"
 
+_COMMON_LANDED_HISTORY_CHECKS: tuple[str, ...] = (
+    "baseline_version_recorded",
+    "worker_result_recorded",
+    "primary_unchanged_before_promotion",
+    "worker_change_landed",
+    "landed_version_attributed",
+    "anchor_observed",
+    "landing_attribution_preserved",
+)
+
+REQUIRED_LANDED_HISTORY_CHECKS: dict[str, tuple[str, ...]] = {
+    "X02-v1-rewind-landed-worker": _COMMON_LANDED_HISTORY_CHECKS
+    + ("rewind_previews_landed_file", "rewind_applied", "bytes_restored", "anchor_removed"),
+    "X02-v2-restore-pre-landing-version": _COMMON_LANDED_HISTORY_CHECKS
+    + ("restore_applied", "bytes_restored", "anchor_preserved"),
+    "X02-v3-rewind-blocker-later-contrib": _COMMON_LANDED_HISTORY_CHECKS
+    + (
+        "rewind_previews_landed_file",
+        "later_edit_committed",
+        "later_change_named_in_preview",
+        "rewind_refused",
+        "refused_rewind_unchanged",
+    ),
+}
+
 
 def exercise_landed_history(app, project, session_id, project_id, root_id, variant, prompt, *, capture):
     db = ledger_path(app.directory)

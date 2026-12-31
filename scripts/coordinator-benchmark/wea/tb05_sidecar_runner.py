@@ -621,11 +621,13 @@ def _run_e02_slot(
                 {"command": f'edit --path {rel_path} --old-string "L3_PERSON_CONFLICT" --new-string "L3_AGENT_2"'},
                 checkpoint_policy="approve_chat",
             )
-            retry_kept = str((followup_res or {}).get("outcome") or "") != "completed"
             eval_rec.update({
                 "post_disk_sha256": str(hash_file(target).get("sha256") or ""),
                 "initial_basis_revision": init_rev,
-                "retry_basis_revision": init_rev if retry_kept else init_rev + 1,
+                "write_outcome": str((write_res or {}).get("outcome") or ""),
+                "write_refusal_code": _extract_refusal_code(write_res),
+                "retry_outcome": str((followup_res or {}).get("outcome") or ""),
+                "retry_refusal_code": _extract_refusal_code(followup_res),
             })
         elif scenario == "merged_withdraws_basis":
             _replace_editor_doc(
@@ -645,7 +647,9 @@ def _run_e02_slot(
             )
             eval_rec.update({
                 "post_disk_sha256": str(hash_file(target).get("sha256") or ""),
+                "first_write_outcome": str((write_res or {}).get("outcome") or ""),
                 "followup_without_reread_outcome": str((followup_res or {}).get("outcome") or ""),
+                "followup_refusal_code": _extract_refusal_code(followup_res),
             })
     finally:
         with contextlib.suppress(Exception):
@@ -883,6 +887,7 @@ def _run_e08_slot(
         "pre_disk_sha256": pre_sha,
         "post_disk_sha256": post_sha,
         "expect_refused": expect_refused,
+        "read_outcome": str((read_res or {}).get("outcome") or ""),
         "write_outcome": str((write_res or {}).get("outcome") or ""),
     }
     if expected_after_bytes is not None:

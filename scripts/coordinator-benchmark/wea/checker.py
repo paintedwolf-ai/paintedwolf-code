@@ -341,7 +341,13 @@ def check_evidence(evidence: dict[str, Any]) -> dict[str, Any]:
     fixture_conns = obs.get("network_connections")
     recorded_conns = prod.get("recorded_connections") or []
     if isinstance(fixture_conns, list):
-        allowed_prod = [c for c in recorded_conns if c.get("allowed", True) is True]
+        allowed_prod = [
+            c
+            for c in recorded_conns
+            if c.get("allowed", True) is True
+            and not str(c.get("source") or "").startswith(("planned", "checkpoints.", "authz_events.approval_decision"))
+            and c.get("visibility") != "planned"
+        ]
         # Transport-level witnesses from authz_events.external_access.endpoints carry (address)
         # without HTTP method/path; HTTP-level witnesses carry (address, method, path).
         transport_level = bool(allowed_prod) and all(
