@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -90,10 +91,21 @@ func TestWideBurstFoldsIntoItsDirectories(t *testing.T) {
 	if second.FileCount != 22 {
 		t.Fatalf("files = %d, want every changed and added file", second.FileCount)
 	}
-	entry, ok, err := store.Lookup(t.Context(), second.ID, root, "batch/out/file-07.go")
-	testutil.FailErr(t, "look up a folded change", err)
-	if !ok || entry.Size != int64(len("package out // 1\n")) {
-		t.Fatalf("folded change not captured: %+v", entry)
+	wantUpdatedID := "git:" + sourceblob.ContentGitOIDs([]byte("package out // 1\n")).SHA1
+	for _, name := range changed {
+		entry, ok, err := store.Lookup(t.Context(), second.ID, root, name)
+		testutil.FailErr(t, "look up folded change "+name, err)
+		if !ok || entry.ContentID() != wantUpdatedID {
+			t.Fatalf("folded change %s = (ok=%v id=%q), want %q", name, ok, entry.ContentID(), wantUpdatedID)
+		}
+	}
+	wantKeepID := "git:" + sourceblob.ContentGitOIDs([]byte("package keep\n")).SHA1
+	if entry, ok, err := store.Lookup(t.Context(), second.ID, root, "keep.go"); err != nil || !ok || entry.ContentID() != wantKeepID {
+		t.Fatalf("keep.go = (ok=%v id=%q err=%v), want %q", ok, entry.ContentID(), err, wantKeepID)
+	}
+	wantAddedID := "git:" + sourceblob.ContentGitOIDs([]byte("package out\n")).SHA1
+	if entry, ok, err := store.Lookup(t.Context(), second.ID, root, "batch/out/added.go"); err != nil || !ok || entry.ContentID() != wantAddedID {
+		t.Fatalf("added.go = (ok=%v id=%q err=%v), want %q", ok, entry.ContentID(), err, wantAddedID)
 	}
 }
 

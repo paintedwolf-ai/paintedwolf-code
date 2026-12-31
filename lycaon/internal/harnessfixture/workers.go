@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/hostmarker"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -56,6 +57,8 @@ type childPlan struct {
 	Mode            string              `json:"mode"`
 	Stages          []WorkerStage       `json:"stages"`
 	Executed        int                 `json:"executed"`
+	PendingQuestion string              `json:"pending_question,omitempty"`
+	PendingAfterSeq int64               `json:"pending_after_seq,omitempty"`
 	PendingOutcomes map[string]Delivery `json:"pending_outcomes,omitempty"`
 	Committed       *executionCommit    `json:"committed,omitempty"`
 }
@@ -289,7 +292,7 @@ func (w *Workers) runStage(ctx context.Context, task api.WorkerTask, run worker.
 	receipt := Outcome{JobID: task.ID, ChildSessionID: child.ID}
 	var result api.WorkerResult
 	if plan.PendingOutcomes != nil {
-		option, ok, optionErr := w.answeredOption(ctx, child.ID)
+		option, ok, optionErr := w.answeredOption(ctx, child.ID, plan.PendingQuestion, plan.PendingAfterSeq)
 		if optionErr != nil {
 			return api.WorkerResult{}, optionErr
 		}
@@ -299,15 +302,27 @@ func (w *Workers) runStage(ctx context.Context, task api.WorkerTask, run worker.
 		}
 		result, err = w.deliverWrite(ctx, child, task, delivery)
 		plan.PendingOutcomes = nil
+		plan.PendingQuestion = ""
+		plan.PendingAfterSeq = 0
 		receipt.Kind, receipt.Option = "delivered", option
 	} else {
 		if plan.Executed >= len(plan.Stages) {
 			return api.WorkerResult{}, w.fail(task, FailureScriptExhausted)
 		}
 		stage := plan.Stages[plan.Executed]
+		var beforeSeq int64
+		if stage.Kind == StageNeedsDecision {
+			var seqErr error
+			beforeSeq, seqErr = w.latestTranscriptSeq(ctx, child.ID)
+			if seqErr != nil {
+				return api.WorkerResult{}, seqErr
+			}
+		}
 		result, err = w.executeStage(ctx, child, task, run, plan.Mode, stage)
 		plan.Executed++
 		if stage.Kind == StageNeedsDecision {
+			plan.PendingQuestion = stage.Question
+			plan.PendingAfterSeq = beforeSeq
 			plan.PendingOutcomes = stage.Outcomes
 		}
 		receipt.Kind, receipt.Code = string(stage.Kind), stage.Code
@@ -336,7 +351,7 @@ func (w *Workers) replayCommitted(ctx context.Context, task api.WorkerTask, plan
 		return false, api.WorkerResult{}, nil
 	}
 	if plan.PendingOutcomes != nil {
-		_, answered, err := w.answeredOption(ctx, task.ChildSessionID)
+		_, answered, err := w.answeredOption(ctx, task.ChildSessionID, plan.PendingQuestion, plan.PendingAfterSeq)
 		if err != nil {
 			return false, api.WorkerResult{}, err
 		}
@@ -372,15 +387,37 @@ func (w *Workers) executeStage(ctx context.Context, child *api.Session, task api
 	return api.WorkerResult{}, fmt.Errorf("unknown worker stage kind %q", stage.Kind)
 }
 
-func (w *Workers) answeredOption(ctx context.Context, childID string) (string, bool, error) {
+func (w *Workers) latestTranscriptSeq(ctx context.Context, childID string) (int64, error) {
+	messages, err := w.transcript.GetMessages(ctx, childID)
+	if err != nil {
+		return 0, err
+	}
+	var seq int64
+	for _, msg := range messages {
+		if msg.Seq > seq {
+			seq = msg.Seq
+		}
+	}
+	return seq, nil
+}
+
+func (w *Workers) answeredOption(ctx context.Context, childID, question string, afterSeq int64) (string, bool, error) {
 	messages, err := w.transcript.GetMessages(ctx, childID)
 	if err != nil {
 		return "", false, err
 	}
 	for i := len(messages) - 1; i >= 0; i-- {
-		if answer, ok := worker.DecisionAnswerFromMessage(messages[i]); ok {
-			return answer.Answer, true, nil
+		if afterSeq > 0 && messages[i].Seq > 0 && messages[i].Seq <= afterSeq {
+			continue
 		}
+		answer, ok := worker.DecisionAnswerFromMessage(messages[i])
+		if !ok {
+			continue
+		}
+		if question != "" && answer.Prompt != question {
+			continue
+		}
+		return answer.Answer, true, nil
 	}
 	return "", false, nil
 }
@@ -410,14 +447,14 @@ func (w *Workers) deliverWrite(ctx context.Context, child *api.Session, task api
 		CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusComplete, FilesModified: sortedPaths(delivery.Files), RemainingRisk: []string{"Changes have not been integrated."}}}, nil
 }
 
-func (w *Workers) deliverRead(ctx context.Context, child *api.Session, task api.WorkerTask, run worker.WorkerRunContext, findings []Finding) (api.WorkerResult, error) {
+func (w *Workers) deliverRead(ctx context.Context, child *api.Session, task api.WorkerTask, _ worker.WorkerRunContext, findings []Finding) (api.WorkerResult, error) {
 	report := &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusComplete}
 	for _, finding := range findings {
 		_, content, err := w.read(ctx, child, &task, finding.Path)
 		if err != nil {
 			return api.WorkerResult{}, err
 		}
-		excerpt, err := excerptLine(run.ProjectDir, finding.Path, finding.Line, content)
+		excerpt, err := excerptLine(finding.Path, finding.Line, content)
 		if err != nil {
 			return api.WorkerResult{}, err
 		}
@@ -426,24 +463,44 @@ func (w *Workers) deliverRead(ctx context.Context, child *api.Session, task api.
 	return api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete), Summary: "The survey is complete; findings cite the observed lines.", CompletionReport: report}, nil
 }
 
-// excerptLine reads the cited line from file bytes, not the JSON tool envelope.
-func excerptLine(projectDir, path string, line int, observed string) (string, error) {
-	if strings.TrimSpace(observed) == "" {
+// excerptLine extracts the cited line from the worker's own read observation,
+// never re-reading the file from disk.
+func excerptLine(path string, line int, observed string) (string, error) {
+	if line < 1 {
+		return "", fmt.Errorf("finding %s:%d has invalid line number", path, line)
+	}
+	text := observedText(observed)
+	if strings.TrimSpace(text) == "" {
 		return "", fmt.Errorf("finding %s:%d has no read observation", path, line)
 	}
-	body, err := os.ReadFile(filepath.Join(projectDir, filepath.FromSlash(path))) // #nosec G304 -- fixture-declared project path.
-	if err != nil {
-		return "", err
-	}
-	lines := strings.Split(strings.TrimRight(string(body), "\n"), "\n")
+	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
 	if line > len(lines) {
-		return "", fmt.Errorf("finding %s:%d is beyond the file", path, line)
+		return "", fmt.Errorf("finding %s:%d is beyond the observed lines", path, line)
 	}
 	excerpt := strings.TrimSpace(lines[line-1])
 	if excerpt == "" {
 		return "", fmt.Errorf("finding %s:%d is blank", path, line)
 	}
 	return excerpt, nil
+}
+
+func observedText(observed string) string {
+	_, body := hostmarker.SplitEvidenceHandleTag(observed)
+	if strings.HasPrefix(strings.TrimSpace(body), "{") {
+		var envelope struct {
+			Stdout  *string `json:"stdout"`
+			Content *string `json:"content"`
+		}
+		if json.Unmarshal([]byte(body), &envelope) == nil {
+			if envelope.Stdout != nil {
+				return *envelope.Stdout
+			}
+			if envelope.Content != nil {
+				return *envelope.Content
+			}
+		}
+	}
+	return body
 }
 
 // fail retains the fixture code for the graders and returns the neutral failure.

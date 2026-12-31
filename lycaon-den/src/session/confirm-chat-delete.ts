@@ -83,7 +83,7 @@ export function runningCommandSignature(
     .join("|");
 }
 
-export function sameRunningCommandList(
+function sameRunningCommandList(
   a: readonly RunningCommandSummary[],
   b: readonly RunningCommandSummary[],
 ): boolean {

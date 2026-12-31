@@ -102,11 +102,16 @@ func verifyUpgradedPathGrantStore(t *testing.T, dbPath string) {
 	if after["grant"] < 3 {
 		t.Fatalf("expected rewritten grant rows, got %v", after)
 	}
-	// Duplicate cp-wr-1 grant must be deduplicated to 1 row.
+	// Duplicate cp-wr-1 grant must be deduplicated to 1 row, and quiet checkpoint cp-q-1 must be preserved.
 	var dupCount int
 	testutil.FailErr(t, "count cp-wr-1", conn.QueryRow(`SELECT COUNT(*) FROM chat_grants WHERE checkpoint_id = 'cp-wr-1'`).Scan(&dupCount))
 	if dupCount != 1 {
 		t.Fatalf("cp-wr-1 rows = %d, want 1", dupCount)
+	}
+	var quietCount int
+	testutil.FailErr(t, "count cp-q-1", conn.QueryRow(`SELECT COUNT(*) FROM chat_grants WHERE checkpoint_id = 'cp-q-1' AND json_extract(delta_json, '$.kind') = 'ask_quiet'`).Scan(&quietCount))
+	if quietCount != 1 {
+		t.Fatalf("cp-q-1 ask_quiet rows = %d, want 1", quietCount)
 	}
 	// Retired kind written afterwards must be refused by CHECK.
 	var sessionID string

@@ -1,7 +1,7 @@
 import { flush } from "solid-js";
 import { stubClient } from "../../test/client-fixture.ts";
 import { describe, expect, it, vi, afterEach } from "vitest";
-import { cleanup, render, screen } from "@solidjs/testing-library";
+import { cleanup, render, screen, within } from "@solidjs/testing-library";
 import type { LycaonClient } from "../../api/client.ts";
 import { clearDraftVersionCache } from "../../chat/draft/draft-version-cache.ts";
 import { clearTranscriptEntryMemory } from "../../chat/transcript/presentation/transcript-entry.ts";
@@ -273,5 +273,29 @@ describe("DraftRail", () => {
       />
     ));
     expect(screen.getByTestId("draft-rail-toggle")).toBeTruthy();
+  });
+
+  it("offers a retry when the versions cannot be loaded", async () => {
+    const listDraftVersions = vi.fn()
+      .mockRejectedValueOnce(new Error("connection lost"))
+      .mockResolvedValue({ versions: [{ version_index: 1, body: "first draft", outcome_code: "superseded" }] });
+    render(() => (
+      <DraftRail
+        sessionId="sess-1"
+        slotId="slot-1"
+        body="final"
+        versionCount={2}
+        live={false}
+        client={stubClient({ listDraftVersions })}
+      />
+    ));
+    expandRail();
+    const failure = await screen.findByRole("alert");
+    expect(screen.queryByTestId("draft-rail-loading")).toBeNull();
+
+    within(failure).getByRole("button").click();
+    expect(await screen.findByTestId("draft-rail-tab-v1")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByTestId("draft-rail-expanded-body").textContent).toBe("first draft");
   });
 });

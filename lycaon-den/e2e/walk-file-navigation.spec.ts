@@ -32,7 +32,7 @@ modelIndependentWebE2e("Walk publishes a delayed file selection and can reselect
     const response = await request.get(base, { headers, params: { root_id: rootId, path: name } });
     expect(response.ok(), await response.text()).toBeTruthy();
     const source = await response.json() as ProjectSourceReadResponse;
-    const saved = await request.put(base, { headers, data: {
+    const saved = await request.put(base, { headers, params: { checkout_target: "project" }, data: {
       operation_id: randomUUID(), root_id: rootId, path: name,
       base_sha256: source.sha256, encoding: source.encoding,
       content: `export const updated = "${name}";\n`,

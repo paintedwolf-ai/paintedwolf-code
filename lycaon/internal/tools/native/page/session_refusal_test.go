@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/contactsheet"
@@ -234,5 +235,19 @@ func TestPageToolsRefuseMissingStaticEntryBeforeBrowserAccess(t *testing.T) {
 				t.Fatalf("out=%q err=%v want CAPTURE_STATIC_ENTRY_MISSING entry=%q", out, err, item.wantEntry)
 			}
 		})
+	}
+}
+
+// A capture that breaks without a refusal code still names the files it saved.
+func TestCapturePageNamesSavedFilesWhenTheBrowserBreaks(t *testing.T) {
+	broken := errors.New("browser went away")
+	out := browser.CaptureResult{Downloads: []browser.DownloadRecord{
+		{SuggestedFilename: "saved.csv", State: browser.DownloadCompleted, Path: "/tmp/downloads/saved.csv"},
+		{SuggestedFilename: "named-only.csv", State: browser.DownloadCompleted},
+	}}
+	handler := captureHandlerWith(stubCapturer{out: out, err: broken}, nil, nil)
+	_, err := handler(t.Context(), map[string]any{"url": "https://example.com"}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "session"}})
+	if !errors.Is(err, broken) || !strings.Contains(err.Error(), "/tmp/downloads/saved.csv") || !strings.Contains(err.Error(), "named-only.csv") {
+		t.Fatalf("error = %v, want the cause and both files", err)
 	}
 }

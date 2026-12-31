@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -324,7 +325,6 @@ func TestRootDetachAdmissionBoundaryBlocksConcurrentLaunchAndPromotion(t *testin
 	runner := hostcmd.NewRunner()
 	rootA := t.TempDir()
 
-	// Start one background job and one awaited job under rootA before detach begins.
 	bgHandle, err := reg.StartPipeline(t.Context(), bgprocess.PipelineSpec{
 		SessionID: "sess-1", ProjectID: "proj-1", Runner: runner, Mode: bgprocess.JobModeBackground,
 		Request: hostcmd.Request{
@@ -346,42 +346,42 @@ func TestRootDetachAdmissionBoundaryBlocksConcurrentLaunchAndPromotion(t *testin
 	})
 	testutil.FailErr(t, "start awaitedHandle", err)
 
-	// Race StopUnderRoot against promoting awaitedHandle and launching a new background job under rootA.
-	var wg sync.WaitGroup
-	wg.Add(3)
-	go func() {
-		defer wg.Done()
-		_ = reg.Lifecycle.StopUnderRoot(t.Context(), "proj-1", nil, rootA, nil, bgprocess.TerminationRootDetached)
-	}()
-	go func() {
-		defer wg.Done()
-		_ = reg.Output.Promote(t.Context(), "sess-1", awaitedHandle)
-	}()
-	var racedHandle string
-	var racedErr error
-	go func() {
-		defer wg.Done()
-		racedHandle, racedErr = reg.StartPipeline(t.Context(), bgprocess.PipelineSpec{
-			SessionID: "sess-2", ProjectID: "proj-1", Runner: runner, Mode: bgprocess.JobModeBackground,
-			Request: hostcmd.Request{
-				Launch:     exec.HostLaunch("raced bg under rootA"),
-				ProjectDir: rootA,
-				Stages:     []exec.Stage{{Name: "sleep", Args: []string{"28"}}},
-			},
+	// StopUnderRoot asks one job after the other to stop, in any order. Hold it
+	// at the first, before any signal, so both jobs still run during the detach.
+	stopping := make(chan struct{}, 2)
+	held := make(chan struct{})
+	release := sync.OnceFunc(func() { close(held) })
+	t.Cleanup(release)
+	for _, h := range []string{bgHandle, awaitedHandle} {
+		reg.OnStop("sess-1", h, func(bgprocess.TerminationReason) {
+			stopping <- struct{}{}
+			<-held
 		})
+	}
+	stopErrCh := make(chan error, 1)
+	go func() {
+		stopErrCh <- reg.Lifecycle.StopUnderRoot(t.Context(), "proj-1", nil, rootA, nil, bgprocess.TerminationRootDetached)
 	}()
-	wg.Wait()
+	testutil.Receive(t, "StopUnderRoot requests the first stop", stopping)
 
-	// If racedHandle started before StopUnderRoot finished, stop it if it started after StopUnderRoot returned,
-	// or verify that nothing launched during StopUnderRoot escaped teardown.
-	if racedErr != nil && !errors.Is(racedErr, bgprocess.ErrTeardownInProgress) {
-		t.Fatalf("unexpected raced start error: %v", racedErr)
+	// While StopUnderRoot is actively detaching rootA, both promoting awaitedHandle
+	// and launching a new background job under rootA must be refused.
+	if promoteErr := reg.Output.Promote(t.Context(), "sess-1", awaitedHandle); !errors.Is(promoteErr, bgprocess.ErrTeardownInProgress) {
+		t.Fatalf("Promote during StopUnderRoot = %v, want ErrTeardownInProgress", promoteErr)
 	}
-	if racedHandle != "" {
-		// If racedHandle entered before StopUnderRoot acquired the lock, it must have been stopped by StopUnderRoot.
-		// Clean up in case it entered after StopUnderRoot completed.
-		_, _ = reg.Lifecycle.StopProjectProcess("proj-1", racedHandle, bgprocess.TerminationRootDetached)
+	racedHandle, racedErr := reg.StartPipeline(t.Context(), bgprocess.PipelineSpec{
+		SessionID: "sess-2", ProjectID: "proj-1", Runner: runner, Mode: bgprocess.JobModeBackground,
+		Request: hostcmd.Request{
+			Launch:     exec.HostLaunch("raced bg under rootA"),
+			ProjectDir: rootA,
+			Stages:     []exec.Stage{{Name: "sleep", Args: []string{"28"}}},
+		},
+	})
+	if !errors.Is(racedErr, bgprocess.ErrTeardownInProgress) || racedHandle != "" {
+		t.Fatalf("StartPipeline during StopUnderRoot = (%q, %v), want (\"\", ErrTeardownInProgress)", racedHandle, racedErr)
 	}
+	release()
+	testutil.FailErr(t, "StopUnderRoot", <-stopErrCh)
 
 	for _, h := range []string{bgHandle, awaitedHandle} {
 		finished, err := reg.Lifecycle.Await(t.Context(), "sess-1", h, 5*time.Second)
@@ -395,4 +395,38 @@ func TestRootDetachAdmissionBoundaryBlocksConcurrentLaunchAndPromotion(t *testin
 			t.Fatalf("handle %s termination reason = %q, want root_detached", h, snap.TerminationReason)
 		}
 	}
+}
+
+func TestFenceProjectRefusesCommandsWithProjectBeingDeletedReason(t *testing.T) {
+	reg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
+	runner := hostcmd.NewRunner()
+	dir := t.TempDir()
+
+	unfence := reg.Lifecycle.FenceProject("proj-fence")
+	_, err := reg.StartPipeline(t.Context(), bgprocess.PipelineSpec{
+		SessionID: "sess-1", ProjectID: "proj-fence", Runner: runner, Mode: bgprocess.JobModeBackground,
+		Request: hostcmd.Request{
+			Launch:     exec.HostLaunch("fenced start"),
+			ProjectDir: dir,
+			Stages:     []exec.Stage{{Name: "sleep", Args: []string{"10"}}},
+		},
+	})
+	if !errors.Is(err, bgprocess.ErrTeardownInProgress) {
+		t.Fatalf("StartPipeline while fenced err = %v, want ErrTeardownInProgress", err)
+	}
+	if err == nil || !strings.Contains(err.Error(), "the project is being deleted") {
+		t.Fatalf("StartPipeline while fenced err = %v, want message mentioning 'the project is being deleted'", err)
+	}
+	unfence()
+
+	handle, err := reg.StartPipeline(t.Context(), bgprocess.PipelineSpec{
+		SessionID: "sess-1", ProjectID: "proj-fence", Runner: runner, Mode: bgprocess.JobModeBackground,
+		Request: hostcmd.Request{
+			Launch:     exec.HostLaunch("after unfence"),
+			ProjectDir: dir,
+			Stages:     []exec.Stage{{Name: "sleep", Args: []string{"10"}}},
+		},
+	})
+	testutil.FailErr(t, "StartPipeline after unfence", err)
+	_, _ = reg.Lifecycle.StopProjectProcess("proj-fence", handle, bgprocess.TerminationStoppedByUser)
 }

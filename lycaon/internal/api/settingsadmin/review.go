@@ -56,7 +56,8 @@ func (s *Handler) HandleUpdateReview(w http.ResponseWriter, r *http.Request) {
 			cfg = settings.ReviewFromDTO(req)
 		}
 	}
-	if err := s.Service.Review.PutScoped(scope, projectDir, cfg, req.ExpectedRevision); err != nil {
+	snapAfter, err := s.Service.Review.PutScoped(scope, projectDir, cfg, req.ExpectedRevision)
+	if err != nil {
 		if ProjectSettingsWriteError(s.responses, w, err) {
 			return
 		}
@@ -68,11 +69,6 @@ func (s *Handler) HandleUpdateReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	projectview.PublishSettings(s.Events, s.Projects, r.Context(), wire.SettingsAreaReview, string(scope), projectDir, "updated")
-	snapAfter, err := s.Service.Review.Snapshot(scope, projectDir)
-	if err != nil {
-		s.responses.InternalError(w, r, err)
-		return
-	}
 	httpio.WriteJSON(w, http.StatusOK, settings.ReviewSnapshotToDTO(
 		wire.SettingsScope(string(scope)),
 		snapAfter,

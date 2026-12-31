@@ -53,4 +53,19 @@ func TestSessionUsageSinceFlagsUnpricedCalls(t *testing.T) {
 	if got.Calls != 1 || got.Priced {
 		t.Fatalf("usage = %+v, want one unpriced call", got)
 	}
+
+	// Partly priced call (known subtotal with Unpriced=true) must not be reported as fully priced.
+	partialTracker, _ := newTestTracker(t, nil)
+	nano := int64(500)
+	partial := UsageEvent{
+		ID: "partial", SessionID: "child-partial", Caller: CallerWorker, StartedAt: start,
+		PromptTokens: 10, CompletionTokens: 5, EstimatedNanoUSD: &nano, Unpriced: true,
+	}
+	testutil.FailErr(t, "begin partial call", partialTracker.BeginCall(t.Context(), partial))
+	testutil.FailErr(t, "record partial usage", partialTracker.RecordUsage(t.Context(), partial))
+	gotPartial, err := partialTracker.SessionUsageSince(t.Context(), "child-partial", start)
+	testutil.FailErr(t, "session usage partial", err)
+	if gotPartial.Calls != 1 || gotPartial.SpendNanoUSD != 500 || gotPartial.Priced {
+		t.Fatalf("partial usage = %+v, want Calls=1 SpendNanoUSD=500 Priced=false", gotPartial)
+	}
 }

@@ -77,6 +77,15 @@ func TestHostReceiptSurvivesUpgradeAndRetriesExactlyOnce(t *testing.T) {
 		if !restored.IsHostTurn() || restored.HostSignalID() != signal.ID || restored.SubmissionID != id {
 			t.Error("restored turn lost its host or operation identity")
 		}
+		if len(restored.WritePinGlobs) != len(in.WritePinGlobs) {
+			t.Errorf("restored write scope = %q, want %q", restored.WritePinGlobs, in.WritePinGlobs)
+		} else {
+			for i := range in.WritePinGlobs {
+				if restored.WritePinGlobs[i] != in.WritePinGlobs[i] {
+					t.Errorf("restored WritePinGlobs[%d] = %q, want %q", i, restored.WritePinGlobs[i], in.WritePinGlobs[i])
+				}
+			}
+		}
 		return execute(ctx, turn, session, restored, lock)
 	}
 	retry := func(input promptinput.Input) error {

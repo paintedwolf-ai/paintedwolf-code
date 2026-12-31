@@ -2,7 +2,10 @@ import { For, Show, createEffect, createSignal, untrack } from "solid-js";
 import {
   blueprintIsTitleOnly,
   blueprintPreviewSource,
+  revealInvisibleBlueprintChars,
 } from "../../blueprint/blueprint-workspace-modal.ts";
+import type { BlueprintTask, BlueprintTasksError } from "../../api/types.ts";
+import { BlueprintTasksPanel } from "./BlueprintTasksPanel.tsx";
 import {
   BLUEPRINT_CARD_COPY,
   blueprintCardDecision,
@@ -25,6 +28,10 @@ type Props = {
   view: BlueprintInlineCardView;
   blueprintName: string | null;
   content: string | null;
+  displayContent?: string | null;
+  tasks?: readonly BlueprintTask[] | null;
+  tasksError?: BlueprintTasksError | null;
+  tasksMissing?: boolean;
   loading: boolean;
   warning: string | null;
   choiceTransitions?: readonly BlueprintChoiceTransition[];
@@ -72,6 +79,7 @@ export function BlueprintCard(props: Props) {
   );
   const canApprove = () =>
     props.view.canApprove && !props.loading && props.onApprove &&
+    !props.tasksError && !props.tasksMissing &&
     props.content !== null && props.content === shownContent();
 
   const submitRevision = () => {
@@ -86,9 +94,16 @@ export function BlueprintCard(props: Props) {
     setExpanded((open) => !open);
   };
 
-  // Title-only blueprints have no expandable body.
+  const previewText = () => props.displayContent ?? props.content ?? "";
+
+  // Title-only blueprints without a task list or server-stripped tasks block have no expandable body.
   const hasBody = () =>
-    props.loading || !blueprintIsTitleOnly(props.content ?? "");
+    props.loading ||
+    !blueprintIsTitleOnly(previewText(), props.blueprintName) ||
+    Boolean(props.tasksError) ||
+    Boolean(props.tasksMissing) ||
+    Boolean(props.tasks?.some((task) => !task.default)) ||
+    (props.displayContent != null && props.content != null && props.displayContent !== props.content);
 
   return (
     <article
@@ -107,7 +122,9 @@ export function BlueprintCard(props: Props) {
     >
       <header class="den-blueprint-inline-card__head">
         <div class="den-blueprint-inline-card__title-row">
-          <h3 class="den-blueprint-inline-card__title">{props.blueprintName ?? "Blueprint"}</h3>
+          <h3 class="den-blueprint-inline-card__title">
+            {revealInvisibleBlueprintChars(props.blueprintName ?? "Blueprint")}
+          </h3>
         </div>
         <Show when={hasBody()}>
           <button
@@ -129,10 +146,18 @@ export function BlueprintCard(props: Props) {
           <Show
             when={props.loading}
             fallback={
-              <MarkdownBody
-                source={blueprintPreviewSource(props.content ?? "")}
-                projectId={props.projectId}
-              />
+              <>
+                <MarkdownBody
+                  source={blueprintPreviewSource(previewText())}
+                  projectId={props.projectId}
+                  literalHtml="all"
+                />
+                <BlueprintTasksPanel
+                  tasks={props.tasks}
+                  tasksError={props.tasksError}
+                  tasksMissing={props.tasksMissing}
+                />
+              </>
             }
           >
             <p class="den-blueprint-inline-card__loading">Loading blueprint…</p>

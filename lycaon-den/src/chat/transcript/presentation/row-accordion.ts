@@ -14,6 +14,8 @@ export interface RowAccordion {
   toggle: (key: string) => void;
   /** Retains each row’s state across virtual unmounts. */
   heldOpen?: (key: string) => boolean | undefined;
+  /** Returns the currently open row key, if any. */
+  openKey?: () => string | null;
   /** A row reports each state it commits. */
   recordOpen?: (key: string, open: boolean) => void;
 }
@@ -103,6 +105,7 @@ export function createRowAccordion(): RowAccordion {
     open,
     toggle,
     heldOpen: (key) => (openKey ? openKey === key : undefined),
+    openKey: () => openKey,
     recordOpen: (key, open) => {
       if (open) {
         openKey = key;

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EMPTY_APP_STATE_V1 } from "../../../shared/app-state-types.ts";
+import { parseAppState } from "../../platform/persistence/app-state-parse.ts";
 import {
   resetAppStateSnapshotForTests,
   getAppStateSnapshot,
@@ -312,6 +313,13 @@ describe("editor-prefs", () => {
     await saveEditorVersionComparison("current");
     await saveEditorScrollbarTicks(true);
     await saveEditorScrollbarTickKind("changes", true);
+    await flushAppState();
+
+    // Roundtrip the persisted snapshot through the real app-state parser.
+    const parsed = parseAppState(JSON.parse(JSON.stringify(getAppStateSnapshot())));
+    resetEditorPrefsForTests();
+    setAppStateSnapshot(parsed);
+    syncEditorPrefsFromSnapshot();
 
     expect(editorScrollbarTicksPref()).toBe(true);
     expect(editorScrollbarTickKindsPref().changes).toBe(true);

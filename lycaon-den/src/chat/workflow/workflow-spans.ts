@@ -5,7 +5,7 @@ import {
   runsByIdMap,
 } from "../../workflow/workflow-run-stack.ts";
 import { messagesToTranscriptItems } from "../transcript/projection/transcript-items.ts";
-import { sortTranscriptItemsByOrd } from "../transcript/projection/transcript-item-order.ts";
+import { buildTranscriptOrder, messageOrd, sortItemsInOrder, transcriptItemOrdKey } from "../transcript/projection/transcript-item-order.ts";
 import { type RawTranscriptItem } from "../transcript/projection/transcript-item-model.ts";
 import {
   checkpointToolCallId,
@@ -17,6 +17,9 @@ import { MESSAGE_ROLE } from "../../api/vocab.generated.ts";
 export type ChatSpanBlock = {
   kind: "run";
   runId: string;
+  /** Stable stretch identity, independent of run hydration and row visibility. */
+  firstMessageId?: string;
+  /** The run scroll target belongs only to its first visible stretch. */
   startMessageId?: string;
   items: RawTranscriptItem[];
   /** Ambient run; drawn with minimal transcript chrome. */
@@ -48,65 +51,68 @@ function runsByIdWithLeaf(
   return map;
 }
 
-/** Returns the first message ordinal in a span. */
-function bucketMinOrd(messages: readonly Message[]): number {
-  let min = Number.MAX_SAFE_INTEGER;
-  for (const msg of messages) {
-    const ord = msg.ord ?? 0;
-    if (ord < min) min = ord;
-  }
-  return min === Number.MAX_SAFE_INTEGER ? 0 : min;
-}
-
-function spanBlockForRun(
-  runId: string,
-  items: RawTranscriptItem[],
-  runsById: ReadonlyMap<string, WorkflowRun>,
-): ChatSpanBlock {
-  const run = runsById.get(runId);
-  return {
-    kind: "run",
-    runId,
-    startMessageId: run?.start_message_id,
-    items,
-    ambientSpan: isAmbientRootRun(run),
-  };
-}
-
-/** Groups messages by workflow run and orders spans by message ordinal. */
+/** Pair calls and results across a child run, then place each row in its own stretch. */
 function buildSpanBlocks(
   messages: readonly Message[],
   runsById: ReadonlyMap<string, WorkflowRun>,
   options?: ChatSpanBuildOptions,
 ): ChatSpanBlock[] {
-  const bucketsByRun = new Map<string, Message[]>();
-
-  for (let i = 0; i < messages.length; i++) {
-    const msg = messages[i];
-    if (!msg) continue;
-    const runId = msg.workflow_run_id?.trim() ?? "";
-    const bucket = bucketsByRun.get(runId);
+  const blocks: ChatSpanBlock[] = [];
+  const indexByMessage = new Map<string, number>();
+  const messagesByRun = new Map<string, { messages: Message[]; first: ChatSpanBlock; resumed: boolean }>();
+  for (const message of messages) {
+    const runId = message.workflow_run_id?.trim() ?? "";
+    let block = blocks.at(-1);
+    if (!block || block.runId !== runId) {
+      block = {
+        kind: "run",
+        runId,
+        firstMessageId: message.id,
+        items: [],
+        ambientSpan: isAmbientRootRun(runsById.get(runId)),
+      };
+      blocks.push(block);
+    }
+    indexByMessage.set(message.id, blocks.length - 1);
+    const bucket = messagesByRun.get(runId);
     if (bucket) {
-      bucket.push(msg);
+      bucket.messages.push(message);
+      if (bucket.first !== block) bucket.resumed = true;
     } else {
-      bucketsByRun.set(runId, [msg]);
+      messagesByRun.set(runId, { messages: [message], first: block, resumed: false });
     }
   }
 
-  const orderedRunIds = [...bucketsByRun.keys()].sort((a, b) => {
-    const aMin = bucketMinOrd(bucketsByRun.get(a) ?? []);
-    const bMin = bucketMinOrd(bucketsByRun.get(b) ?? []);
-    return aMin - bMin;
-  });
-
-  return orderedRunIds.map((runId) => {
-    const bucket = bucketsByRun.get(runId) ?? [];
-    return spanBlockForRun(
-      runId,
-      transcriptItemsForMessages(bucket, options),
-      runsById,
-    );
-  });
+  for (const { messages: bucket, first, resumed } of messagesByRun.values()) {
+    const items = transcriptItemsForMessages(bucket, options);
+    if (!resumed) {
+      first.items = items;
+      continue;
+    }
+    // Use the same anchors as row ordering, with a coarser position per stretch.
+    const order = buildTranscriptOrder(bucket, options, (message) => indexByMessage.get(message.id) ?? 0);
+    for (const item of items) {
+      let block = blocks[transcriptItemOrdKey(item, order).ord];
+      // A paged history can contain a result without its assistant.
+      if (!block) {
+        const resultId = item.kind === "tool" ? item.part.messageId
+          : item.kind === "checkpoint" ? item.call?.resultMessageId : undefined;
+        if (resultId) block = blocks[indexByMessage.get(resultId) ?? -1];
+      }
+      (block ?? first).items.push(item);
+    }
+  }
+  if (options?.pendingCheckpoints?.length) {
+    injectCheckpointItemsIntoSpanBlocks(blocks, indexByMessage, messages, options);
+  }
+  const visible = blocks.filter((block) => block.items.length > 0);
+  const seen = new Set<string>();
+  for (const block of visible) {
+    if (seen.has(block.runId)) continue;
+    block.startMessageId = runsById.get(block.runId)?.start_message_id;
+    seen.add(block.runId);
+  }
+  return visible;
 }
 
 export type ChatSpanBuildOptions = {
@@ -230,51 +236,26 @@ function pendingCheckpointItems(
 
 function injectCheckpointItemsIntoSpanBlocks(
   blocks: readonly ChatSpanBlock[],
+  indexByMessage: ReadonlyMap<string, number>,
   messages: readonly Message[],
-  workers: readonly WorkerTask[],
-  checkpoints: readonly PendingCheckpoint[],
-  verboseMode: boolean,
-  parentSessionId?: string,
-): ChatSpanBlock[] {
-  if (blocks.length === 0) return [...blocks];
-  const existingKeys = new Set(
-    blocks.flatMap((block) => block.items.map((item) => item.key)),
+  options: ChatSpanBuildOptions,
+): void {
+  const existingKeys = new Set(blocks.flatMap((block) => block.items.map((item) => item.key)));
+  const candidates = pendingCheckpointItems(
+    messages, options.workers ?? [], options.pendingCheckpoints ?? [], options.sessionId,
   );
-  const additionsByRun = new Map<string, RawTranscriptItem[]>();
-  const unassignedAdditions: RawTranscriptItem[] = [];
-  const candidates = pendingCheckpointItems(messages, workers, checkpoints, parentSessionId);
-  const blockRunIds = new Set(blocks.map((b) => b.runId));
-
+  const changed = new Set<ChatSpanBlock>();
   for (const item of candidates) {
-    if (existingKeys.has(item.key) || item.kind !== "checkpoint") continue;
-    const anchor = messages.find((msg) => msg.id === item.parentMessageId);
-    const runId = anchor?.workflow_run_id?.trim() ?? "";
-    if (blockRunIds.has(runId)) {
-      const additions = additionsByRun.get(runId) ?? [];
-      additions.push(item);
-      additionsByRun.set(runId, additions);
-    } else {
-      unassignedAdditions.push(item);
-    }
+    if (item.kind !== "checkpoint" || existingKeys.has(item.key)) continue;
+    const block = blocks[indexByMessage.get(item.parentMessageId) ?? -1];
+    if (!block) continue;
+    block.items.push(item);
+    changed.add(block);
     existingKeys.add(item.key);
   }
-
-  if (additionsByRun.size === 0 && unassignedAdditions.length === 0) {
-    return [...blocks];
-  }
-
-  return blocks.map((block, index) => {
-    const runAdditions = additionsByRun.get(block.runId) ?? [];
-    const isLastBlock = index === blocks.length - 1;
-    const additions = isLastBlock
-      ? [...runAdditions, ...unassignedAdditions]
-      : runAdditions;
-    if (additions.length === 0) return block;
-    return {
-      ...block,
-      items: sortTranscriptItemsByOrd([...block.items, ...additions], messages, { verboseMode }),
-    };
-  });
+  if (!changed.size) return;
+  const order = buildTranscriptOrder(messages, options);
+  for (const block of changed) block.items = sortItemsInOrder(block.items, order);
 }
 
 /** Builds spans from row run ids without waiting for run hydration. */
@@ -289,23 +270,8 @@ export function buildChatTranscriptBlocks(
     runsByIdMap(runs),
     resolveLeafRun(activeRun, runs),
   );
-  let blocks = buildSpanBlocks(
-    messages,
-    runMap,
-    options,
-  );
-  if (options?.pendingCheckpoints?.length) {
-    blocks = injectCheckpointItemsIntoSpanBlocks(
-      blocks,
-      messages,
-      options.workers ?? [],
-      options.pendingCheckpoints ?? [],
-      options.verboseMode ?? false,
-      options.sessionId,
-    );
-  }
-  // Empty buckets have no span chrome.
-  return blocks.filter((block) => block.items.length > 0);
+  const ordered = [...messages].sort((a, b) => messageOrd(a) - messageOrd(b));
+  return buildSpanBlocks(ordered, runMap, options);
 }
 
 export function scrollTargetForRun(run: WorkflowRun): string | undefined {

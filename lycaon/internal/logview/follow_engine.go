@@ -132,15 +132,6 @@ func AttachFollow(llmPath, sessionsPath string, maxPrimeBytes int64) (*FollowEng
 	return eng, llmTail, sessTail
 }
 
-// AttachFollowFromStart opens live tailers for llmPath and sessionsPath at byte 0
-// with an engine configured to emit all records from the start of the capture,
-// used when a running live feed rotates to a newly created capture.
-func AttachFollowFromStart(llmPath, sessionsPath string) (*FollowEngine, *Tailer[LLMRecord], *Tailer[SessionRecord]) {
-	eng := NewFollowEngine()
-	eng.PrimeLLM(nil, true, time.Time{})
-	return eng, NewTailer[LLMRecord](llmPath, true), NewTailer[SessionRecord](sessionsPath, true)
-}
-
 // PrimeSessions marks pre-attach session IDs as already seen without emitting
 // session/spawn events.
 func (e *FollowEngine) PrimeSessions(recs []SessionRecord) {
@@ -165,6 +156,7 @@ func (e *FollowEngine) PrimeLLM(recs []LLMRecord, completeScan bool, attachTime 
 	for _, rec := range recs {
 		e.primed[rec.SessionID] = true
 		for _, m := range rec.Messages {
+			e.bodies.resolve(messageText(m.Content))
 			if m.ID != "" {
 				e.seenMsg[m.ID] = true
 			}
@@ -216,12 +208,12 @@ func (e *FollowEngine) LLMEvents(recs []LLMRecord) []Event {
 		e.primed[sid] = true
 
 		// Legacy unprimed engines baseline the first record per session.
-		// Primed engines with a complete pre-attach scan never drop the first
-		// post-attach record; under a bounded cap fallback (!primedComplete) for an
-		// unseen session, only pre-attach or untimestamped messages are baselined.
+		// Primed engines with a complete pre-attach scan know every pre-attach
+		// message ID, so any unseen message is genuinely new. Under partial
+		// history (!primedComplete), track what is known per message (seenMsg)
+		// and judge unseen messages by their message time against attachTime.
 		baselineAll := !e.emitAll && !e.primeConfigured && !wasPrimed
-		capFallback := !e.emitAll && e.primeConfigured && !e.primedComplete && !wasPrimed &&
-			!(rec.Iteration == 1 && !rec.TS.IsZero() && !rec.TS.Before(e.attachTime))
+		partialHistory := !e.emitAll && e.primeConfigured && !e.primedComplete
 
 		var pending []LLMToolCall // calls seen in this walk, awaiting their result
 		for _, m := range rec.Messages {
@@ -229,7 +221,7 @@ func (e *FollowEngine) LLMEvents(recs []LLMRecord) []Event {
 			if ts.IsZero() {
 				ts = rec.TS
 			}
-			suppress := baselineAll || (capFallback && (m.TS.IsZero() || m.TS.Before(e.attachTime)))
+			suppress := baselineAll || (partialHistory && (m.TS.IsZero() || m.TS.Before(e.attachTime)))
 			content := e.bodies.resolve(messageText(m.Content))
 			switch m.Role {
 			case "assistant":

@@ -33,9 +33,10 @@ DNF_SIGNATURE_REFUSAL_MARKERS = (
 class PackageManagerRefusal(subprocess.CalledProcessError):
     """Typed refusal raised only when apt or dnf rejects repository metadata or package signatures."""
 
-    def __init__(self, returncode: int, cmd, *, detail: str, output=None, stderr=None):
+    def __init__(self, returncode: int, cmd, *, detail: str, reason: str = "signature_refused", output=None, stderr=None):
         super().__init__(returncode, cmd, output=output, stderr=stderr)
         self.detail = detail
+        self.reason = reason
 
     def __str__(self) -> str:
         return f"{super().__str__()}: {self.detail}"

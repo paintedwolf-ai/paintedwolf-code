@@ -1,6 +1,8 @@
 package projectsource
 
 import (
+	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -9,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
+	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -121,5 +124,87 @@ func TestAgentEffectBatchRecordRefusesUncommittedMatchingWriteAndMissingDelete(t
 		if count != 0 {
 			t.Fatalf("uncommitted entry %s credited %d operations, want 0", id, count)
 		}
+	}
+}
+
+// stagedFeed counts what a settlement stages and delivers. stage runs inside
+// the settlement's transaction.
+type stagedFeed struct {
+	staged     []api.SourceChangesEvent
+	deliveries int
+	stage      func(context.Context, *sql.Tx) error
+}
+
+func (f *stagedFeed) SourceChanged(context.Context, api.SourceChangesEvent) error {
+	return errors.New("event published outside the settlement's transaction")
+}
+
+func (f *stagedFeed) SourceChangedTx(ctx context.Context, tx *sql.Tx, ev api.SourceChangesEvent) error {
+	f.staged = append(f.staged, ev)
+	return f.stage(ctx, tx)
+}
+
+func (f *stagedFeed) Deliver() { f.deliveries++ }
+
+func TestAgentEffectBatchSourceFeedCombinedDeliveryAndRollback(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		commitFails    bool
+		wantDeliveries int
+		wantStatus     SourceMutationStatus
+	}{
+		{"commit", false, 1, SourceMutationCommitted},
+		{"failed commit", true, 0, SourceMutationFileApplied},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			service, p, root, _ := sourceMutationFixture(t)
+			_, err := service.Journal.db.ExecContext(t.Context(), `CREATE TABLE feed_parent (id INTEGER PRIMARY KEY);
+				CREATE TABLE feed_guard (parent_id INTEGER REFERENCES feed_parent(id) DEFERRABLE INITIALLY DEFERRED)`)
+			testutil.FailErr(t, "create commit guard", err)
+			feed := &stagedFeed{}
+			feed.stage = func(ctx context.Context, tx *sql.Tx) error {
+				if feed.deliveries != 0 {
+					t.Error("event delivered before the commit")
+				}
+				if !tc.commitFails {
+					return nil
+				}
+				// The missing parent is refused at the commit, after everything is staged.
+				_, err := tx.ExecContext(ctx, `INSERT INTO feed_guard(parent_id) VALUES (1)`)
+				testutil.FailErr(t, "stage guard row", err)
+				return nil
+			}
+			t.Cleanup(sourcefeed.Bind(feed))
+
+			memory := testSourceOperationMemory(t)
+			var pages []sourceeffect.PendingEffects
+			for _, name := range []string{"a.txt", "b.txt"} {
+				plan := batchFilePlan(p, root, name, name)
+				page, err := service.PrepareEffects(t.Context(), memory, []sourceeffect.Plan{plan})
+				testutil.FailErr(t, "prepare page", err)
+				result, err := fseffect.Replace(fseffect.ReplaceRequest{Location: plan.Target, Source: strings.NewReader(name), Mode: 0o644})
+				testutil.FailErr(t, "publish file", err)
+				testutil.FailErr(t, "record page", page.Record(t.Context(), []sourceeffect.Completion{{Attempted: true, Result: result}}))
+				pages = append(pages, page)
+			}
+			ids := []string{pages[0].IDs()[0], pages[1].IDs()[0]}
+
+			if err := service.SettleEffects(t.Context(), pages); (err != nil) != tc.commitFails {
+				t.Fatalf("settle pages: %v", err)
+			}
+			if len(feed.staged) != 1 || feed.deliveries != tc.wantDeliveries {
+				t.Fatalf("staged %d events and delivered %d times, want 1 and %d", len(feed.staged), feed.deliveries, tc.wantDeliveries)
+			}
+			if changes := feed.staged[0].Changes; len(changes) != 2 || changes[0].Path != "a.txt" || changes[1].Path != "b.txt" {
+				t.Fatalf("combined event = %+v, want a.txt and b.txt", changes)
+			}
+			for _, id := range ids {
+				row, _, err := service.Journal.load(t.Context(), id)
+				testutil.FailErr(t, "load journal", err)
+				if row.Status != tc.wantStatus {
+					t.Fatalf("status = %s, want %s", row.Status, tc.wantStatus)
+				}
+			}
+		})
 	}
 }

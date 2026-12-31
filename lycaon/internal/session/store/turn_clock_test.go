@@ -64,18 +64,22 @@ func TestAbandonedTurnClockSettlesAtLastTurnActivity(t *testing.T) {
 	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
 	opening := appendUserPrompt(t, st, sess.ID, "run")
-	since := time.Now().UTC().Add(-time.Minute).Truncate(time.Millisecond)
+	since := time.Now().UTC().Add(-2 * time.Minute).Truncate(time.Millisecond)
+	lastActivity := since.Add(20 * time.Second)
 	testutil.FailErr(t, "put running clock", st.Turns.PutTurnClock(ctx, TurnClock{
 		SessionID: sess.ID, OpeningMessageID: opening, ActiveMs: 2000, WorkMs: 1000, RunningAt: &since,
 	}))
+	turnID := uuid.NewString()
 	_, err = st.Turns.BeginTurn(ctx, TurnStart{
-		ID: uuid.NewString(), SessionID: sess.ID, ProjectID: sess.ProjectID,
+		ID: turnID, SessionID: sess.ID, ProjectID: sess.ProjectID,
 		Origin: TurnOriginUser, InputJSON: `{"text":"run"}`,
 	})
 	testutil.FailErr(t, "begin turn", err)
+	ts := lastActivity.Format(time.RFC3339Nano)
+	_, err = st.DB().ExecContext(ctx, `UPDATE turns SET created_at = ?, updated_at = ?, progressed_at = ? WHERE id = ?`, ts, ts, ts, turnID)
+	testutil.FailErr(t, "backdate turn activity", err)
 
 	settled, err := st.Turns.SettleAbandonedTurnClocks(ctx)
-	after := time.Now().UTC().Add(time.Second)
 	testutil.FailErr(t, "settle abandoned clocks", err)
 	if settled != 1 {
 		t.Fatalf("settled = %d, want 1", settled)
@@ -85,10 +89,10 @@ func TestAbandonedTurnClockSettlesAtLastTurnActivity(t *testing.T) {
 	if !ok || clock.RunningAt != nil || clock.SettledAt == nil {
 		t.Fatalf("recovered clock = %+v, want paused and settled", clock)
 	}
-	if clock.SettledAt.Before(since) || clock.SettledAt.After(after) {
-		t.Fatalf("settled at %s, want within [%s, %s]", clock.SettledAt, since, after)
+	if !clock.SettledAt.Equal(lastActivity) {
+		t.Fatalf("settled at %s, want exact last turn activity %s", clock.SettledAt, lastActivity)
 	}
-	elapsed := clock.SettledAt.Sub(since).Milliseconds()
+	elapsed := lastActivity.Sub(since).Milliseconds()
 	if clock.ActiveMs != 2000+elapsed || clock.WorkMs != 1000+elapsed {
 		t.Fatalf("recovered clock = %+v, want %d ms of running time added", clock, elapsed)
 	}

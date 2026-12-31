@@ -161,6 +161,26 @@ func TestReserveAndReleaseAreAtomicAcrossPaths(t *testing.T) {
 		t.Fatalf("partial reservation leaked after error: %+v", active)
 	}
 
+	// A write failure on the second path must roll back the first inserted row.
+	_, err = sqlDB.ExecContext(ctx, `
+		CREATE TRIGGER fail_second_reserve BEFORE INSERT ON call_reservations
+		WHEN NEW.path = 'src/fail.go'
+		BEGIN
+			SELECT RAISE(ABORT, 'inject reserve failure');
+		END
+	`)
+	testutil.FailErr(t, "install reserve failure trigger", err)
+	if _, err := mgr.Reserve(ctx, "sess-a", []string{"src/first.go", "src/fail.go"}, "job-a"); err == nil {
+		t.Fatal("expected error when second reservation insert fails")
+	}
+	_, err = sqlDB.ExecContext(ctx, `DROP TRIGGER fail_second_reserve`)
+	testutil.FailErr(t, "drop reserve failure trigger", err)
+	active, err = mgr.ListActiveReservations(ctx, "sess-a")
+	testutil.FailErr(t, "list after mid-tx failed reserve", err)
+	if len(active) != 0 {
+		t.Fatalf("first reservation was not rolled back after second write failed: %+v", active)
+	}
+
 	// Seed two valid reservations, then fail a multi-path release on a later invalid path.
 	out, err := mgr.Reserve(ctx, "sess-a", []string{"src/a.go", "src/b.go"}, "job-a")
 	testutil.FailErr(t, "seed reservations", err)
@@ -174,6 +194,26 @@ func TestReserveAndReleaseAreAtomicAcrossPaths(t *testing.T) {
 	testutil.FailErr(t, "list after failed release", err)
 	if len(active) != 2 {
 		t.Fatalf("partial release leaked after error: %+v", active)
+	}
+
+	// A delete failure on the second path must roll back the first delete.
+	_, err = sqlDB.ExecContext(ctx, `
+		CREATE TRIGGER fail_second_release BEFORE DELETE ON call_reservations
+		WHEN OLD.path = 'src/b.go'
+		BEGIN
+			SELECT RAISE(ABORT, 'inject release failure');
+		END
+	`)
+	testutil.FailErr(t, "install release failure trigger", err)
+	if err := mgr.Release(ctx, "sess-a", []string{"src/a.go", "src/b.go"}, "job-a"); err == nil {
+		t.Fatal("expected error when second reservation delete fails")
+	}
+	_, err = sqlDB.ExecContext(ctx, `DROP TRIGGER fail_second_release`)
+	testutil.FailErr(t, "drop release failure trigger", err)
+	active, err = mgr.ListActiveReservations(ctx, "sess-a")
+	testutil.FailErr(t, "list after mid-tx failed release", err)
+	if len(active) != 2 {
+		t.Fatalf("first release was not rolled back after second delete failed: %+v", active)
 	}
 }
 

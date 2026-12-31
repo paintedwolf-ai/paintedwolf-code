@@ -331,6 +331,10 @@ def run_slot_c07(
     )
 
 
+def _delivered_to_watch(delivery: dict[str, Any], watch_id: str) -> bool:
+    return watch_id in json.loads(delivery["watch_ids_json"])
+
+
 def run_slot_c08(
     out_root: pathlib.Path,
     *,
@@ -423,7 +427,7 @@ def run_slot_c08(
         b_unsel.wait_child_exited(timeout_s=min(8.0, timeout_s))
         source_obs.record_event("unselected_released", handle=h_unsel)
 
-        unsel_watch_id = str(w_unsel.get("watch_id") or "")
+        unsel_watch_id = w_unsel["watch_id"]
         mid_guard = TimerGuard(min(8.0, timeout_s), phase="c08.observe_unselected_pending", verdict="incomplete", dump_state=driver._dump_state)
 
         def _check_unselected_state() -> dict[str, Any] | None:
@@ -434,7 +438,7 @@ def run_slot_c08(
             matches = tables.get("watch_matches") or []
             unsel_matches = [
                 m for m in matches
-                if (unsel_watch_id and m.get("watch_id") == unsel_watch_id)
+                if m.get("watch_id") == unsel_watch_id
                 or h_unsel in str(m.get("evidence_json") or "")
             ]
             if unsel_matches:
@@ -452,7 +456,7 @@ def run_slot_c08(
 
         unsel_lease_deliveries = [
             d for d in (mid_state.get("deliveries") or [])
-            if d.get("destination_kind") == "lease" and unsel_watch_handle in str(d.get("payload_json") or "")
+            if d.get("destination_kind") == "lease" and _delivered_to_watch(d, unsel_watch_id)
         ]
         unsel_pending_matches = [
             m for m in (mid_state.get("unsel_matches") or [])
@@ -487,16 +491,13 @@ def run_slot_c08(
         driver.finish_turn(resumed_req, "C08 selected vs unselected verified.")
 
         # Check durable storage for exact single admission (== 1) of selected watch.
-        sel_watch_id = str(w_sel.get("watch_id") or "")
+        sel_watch_id = w_sel["watch_id"]
         snap = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id)
         deliveries = snap.get("tables", {}).get("watch_deliveries") or []
         sel_deliveries = [
             d for d in deliveries
             if d.get("destination_kind") != "final_receipt"
-            and (
-                (sel_watch_handle and sel_watch_handle in str(d.get("payload_json") or ""))
-                or (sel_watch_id and sel_watch_id in str(d.get("watch_ids_json") or ""))
-            )
+            and _delivered_to_watch(d, sel_watch_id)
         ]
         details["selected_delivery_count"] = len(sel_deliveries)
         checks["single_durable_admission"] = len(sel_deliveries) == 1

@@ -3,10 +3,12 @@
 package fspath
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -25,6 +27,8 @@ func TestKernelPathDoesNotRequireContentAccess(t *testing.T) {
 			got, ok := kernelPath(path)
 			if !ok || got != path {
 				t.Errorf("kernelPath(%q) = %q, %v", path, got, ok)
+			} else {
+				fmt.Printf("verified:%s\n", got)
 			}
 		}
 		return
@@ -36,10 +40,16 @@ func TestKernelPathDoesNotRequireContentAccess(t *testing.T) {
 	executable, err := os.Executable()
 	testutil.FailErr(t, "locate test executable", err)
 	profile := "(version 1)(allow default)(deny file-read-data (subpath " + strconv.Quote(root) + "))"
-	cmd := exec.CommandContext(t.Context(), "/usr/bin/sandbox-exec", "-p", profile, executable, "-test.run=^TestKernelPathDoesNotRequireContentAccess$")
+	cmd := exec.CommandContext(t.Context(), "/usr/bin/sandbox-exec", "-p", profile, executable, "-test.v", "-test.run=^TestKernelPathDoesNotRequireContentAccess$")
 	cmd.Env = append(os.Environ(), "PW_PATH_IDENTITY_FIXTURE="+root)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("check metadata-only identity: %v\n%s", err, output)
+	}
+	text := string(output)
+	for _, want := range []string{"verified:" + root + "\n", "verified:" + filepath.Join(root, "file") + "\n"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("child output missing %q:\n%s", want, text)
+		}
 	}
 }

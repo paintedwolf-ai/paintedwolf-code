@@ -2,30 +2,6 @@ import { workerFileScope } from "./project-files-buffer-kind.ts";
 import type { FileBufferKey } from "../components/project-files-model.ts";
 import type { FileBuffer } from "./files-buffer-state.ts";
 
-/** Tracks the newest operation across changing targets. */
-export class LatestOperation {
-  #generation = 0;
-  #current = 0;
-
-  begin(): number {
-    const generation = ++this.#generation;
-    this.#current = generation;
-    return generation;
-  }
-
-  isCurrent(generation: number): boolean {
-    return this.#current === generation;
-  }
-
-  finish(generation: number): void {
-    if (this.isCurrent(generation)) this.#current = 0;
-  }
-
-  invalidate(): void {
-    this.#current = 0;
-  }
-}
-
 /** Coalesces loads within one opening; reopening replaces its pending work. */
 export class FilesBufferExclusiveRequests {
   readonly #activeTokens = new Map<FileBufferKey, { token: number; opening: object }>();

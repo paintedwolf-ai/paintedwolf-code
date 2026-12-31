@@ -69,6 +69,15 @@ func checkRecordedVersions(t *testing.T, fx *testFixture, rel, name string, step
 			writeTrunkAtomicReplace(t, fx.trunkA, rel, []byte(content))
 			current = &content
 			changed(TrunkAtomicReplace)
+			// Verify an already-open handle still reads its original object after atomic replacement.
+			if len(held) > 0 && held[0].object != current {
+				buf := make([]byte, len(*held[0].object))
+				n, rErr := fx.core.ReadHandle(held[0].handle, buf, 0)
+				testutil.FailErr(t, name+": read old handle after replace", rErr)
+				if string(buf[:n]) != *held[0].object {
+					t.Fatalf("%s: old handle after replace read %q, want original %q", name, string(buf[:n]), *held[0].object)
+				}
+			}
 		case "rewrite":
 			writeTrunkInPlace(t, fx.trunkA, rel, []byte(content))
 			if current == nil {

@@ -135,9 +135,20 @@ func TestReadersJoinTheRecordWithWhatTheHostKnows(t *testing.T) {
 	details := inTransaction(t, database, func(tx *sql.Tx) ([]processruns.Details, error) {
 		return processruns.ReadDetails(t.Context(), tx, "session", live, 9*time.Second)
 	})
-	for _, detail := range details {
-		if detail.Reason == processruns.ReasonEndUnknown && (detail.Quiet != nil || detail.Refusals != nil || detail.EndedAt != nil) {
-			t.Fatalf("lost run reports what nobody saw: %+v", detail)
+	lostDetails := 0
+	for i, detail := range details {
+		unrecorded := wantTasks[i].State == processruns.TaskRunning || live[detail.ID].End != nil
+		if unrecorded {
+			lostDetails++
+			if detail.Reason != processruns.ReasonEndUnknown {
+				t.Fatalf("lost run %s reason = %q, want %q", detail.ID, detail.Reason, processruns.ReasonEndUnknown)
+			}
+			if detail.Quiet != nil || detail.Refusals != nil || detail.EndedAt != nil {
+				t.Fatalf("lost run reports what nobody saw: %+v", detail)
+			}
 		}
+	}
+	if lostDetails == 0 {
+		t.Fatal("expected at least one lost run detail after recovery")
 	}
 }

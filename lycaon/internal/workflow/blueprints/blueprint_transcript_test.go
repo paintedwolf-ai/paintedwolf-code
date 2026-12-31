@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -25,6 +26,25 @@ func TestSyncBlueprintTranscriptPreservesOrdOnPatch(t *testing.T) {
 	run, err = completePlanResearchAtDepthNone(ctx, mgr, run)
 	testutil.FailErr(t, "completePlanResearchAtDepthNone", err)
 	seedValidPlanContent(t, blueprintMgr, run.BlueprintPath)
+	// Before the approval phase (when CanApprove is false), patching the card
+	// must NOT mark it revised.
+	testutil.FailErr(t, "SyncBlueprintTranscript pre-approval append", mgr.Blueprints.SyncBlueprintTranscript(ctx, run.ProjectID, run.BlueprintPath, false))
+	preBody := conditionstest.PlanWithTasks + "\nDraft edit.\n"
+	preCur, err := blueprintMgr.Get(ctx, run.ProjectID, run.BlueprintPath)
+	testutil.FailErr(t, "Get before pre-approval patch", err)
+	_, err = blueprintMgr.Store.UpdateContent(ctx, run.ProjectID, run.BlueprintPath, preBody, blueprint.ContentDigest(preCur.Content))
+	testutil.FailErr(t, "Update pre-approval blueprint", err)
+	testutil.FailErr(t, "SyncBlueprintTranscript pre-approval patch", mgr.Blueprints.SyncBlueprintTranscript(ctx, run.ProjectID, run.BlueprintPath, true))
+	preMsgs, err := sessStore.Transcript.GetMessages(ctx, run.SessionID)
+	testutil.FailErr(t, "GetMessages after pre-approval patch", err)
+	prePatched, ok := findBlueprintTranscriptMessage(preMsgs, run.BlueprintPath)
+	if !ok || prePatched.Blueprint == nil {
+		t.Fatal("expected blueprint transcript row after pre-approval patch")
+	}
+	if prePatched.Blueprint.CanApprove || prePatched.Blueprint.Status == api.BlueprintTranscriptStatusRevised {
+		t.Fatalf("pre-approval patch marked card revised or approvable: %+v", prePatched.Blueprint)
+	}
+
 	run, err = advancePlanThroughExpand(ctx, mgr, run)
 	testutil.FailErr(t, "advancePlanThroughExpand", err)
 	run, err = completePlanReviewAtDepthNone(ctx, mgr, run)
@@ -264,5 +284,42 @@ func TestRunSyncSelfHealsBlueprintCardAfterFailedRetargetUpdate(t *testing.T) {
 	}
 	if healed.Ord != initialCard.Ord {
 		t.Fatalf("healed card Ord = %d, want %d", healed.Ord, initialCard.Ord)
+	}
+	if healed.WorkflowRunID != run.ID {
+		t.Fatalf("healed card WorkflowRunID = %q, want %q", healed.WorkflowRunID, run.ID)
+	}
+
+	// Another run's card at the same path stays as it is while this run repairs its own.
+	stale := healed
+	stale.Blueprint = initialCard.Blueprint
+	_, err = sessStore.Transcript.UpdateMessage(ctx, run.SessionID, healed.ID, stale)
+	testutil.FailErr(t, "return the card to its old path", err)
+	ended := time.Now().UTC()
+	earlier := &api.WorkflowRun{
+		ID: "earlier-run", SessionID: run.SessionID, ProjectID: run.ProjectID, WorkflowID: run.WorkflowID,
+		WorkflowVersion: run.WorkflowVersion, Status: api.WorkflowRunStatusComplete, CurrentPhase: run.CurrentPhase,
+		Revision: 1, CreatedAt: ended, UpdatedAt: ended, CompletedAt: &ended,
+	}
+	testutil.FailErr(t, "create the earlier run", runstatetest.Start(ctx, mgr.Store, earlier, "", nil))
+	foreignMeta := *healed.Blueprint
+	foreign := api.Message{
+		ID: "foreign-card", Role: api.MessageRoleAssistant, Kind: api.MessageKindBlueprint, Visibility: api.MessageVisibilityTranscript,
+		Content: "earlier run", WorkflowRunID: earlier.ID, Blueprint: &foreignMeta, CreatedAt: healed.CreatedAt,
+	}
+	testutil.FailErr(t, "add another run's card", sessStore.Transcript.AppendMessages(ctx, run.SessionID, foreign))
+	testutil.FailErr(t, "sync beside another run's card", mgr.Blueprints.SyncBlueprintTranscript(ctx, run.ProjectID, reboundRun.BlueprintPath, false))
+	msgs, err = sessStore.Transcript.GetMessages(ctx, run.SessionID)
+	testutil.FailErr(t, "GetMessages beside another run's card", err)
+	for _, msg := range msgs {
+		switch msg.ID {
+		case healed.ID:
+			if msg.Blueprint == nil || msg.Blueprint.BlueprintPath != reboundRun.BlueprintPath {
+				t.Errorf("own card = %+v, want path %q", msg.Blueprint, reboundRun.BlueprintPath)
+			}
+		case foreign.ID:
+			if msg.Content != foreign.Content {
+				t.Errorf("another run's card was rewritten to %q", msg.Content)
+			}
+		}
 	}
 }

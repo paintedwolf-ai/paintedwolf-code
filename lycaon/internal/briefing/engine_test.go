@@ -573,8 +573,10 @@ func TestEngineConcurrentIdenticalRequestsDoNotInterruptEachOther(t *testing.T) 
 		secondDone:   make(chan struct{}),
 	}
 	gen := &countingGenerator{text: "ok", release: make(chan struct{})}
+	log := &snapshotLog{seen: make(chan Snapshot, 16)}
 	sched := NewScheduler(context.Background())
-	engine := NewEngine(sched, store, gen, nil, slog.New(slog.DiscardHandler))
+	t.Cleanup(func() { sched.Stop(); sched.Wait(context.Background()) })
+	engine := NewEngine(sched, store, gen, log, slog.New(slog.DiscardHandler))
 	req := request("same-target", false, purposeSection("prompt", Generated))
 
 	var snap1, snap2 Snapshot
@@ -593,11 +595,16 @@ func TestEngineConcurrentIdenticalRequestsDoNotInterruptEachOther(t *testing.T) 
 	}()
 	wg.Wait()
 	close(gen.release)
-	sched.Stop()
-	sched.Wait(context.Background())
 
 	testutil.FailErr(t, "request 1", err1)
 	testutil.FailErr(t, "request 2", err2)
+	done := receive(t, log.seen)
+	if done.Status != StatusComplete {
+		t.Fatalf("settled snapshot status = %s, want %s", done.Status, StatusComplete)
+	}
+	sched.Stop()
+	sched.Wait(context.Background())
+
 	if store.starts.Load() != 1 || store.fails.Load() != 0 {
 		t.Fatalf("starts=%d fails=%d, want 1 start and 0 interruptions", store.starts.Load(), store.fails.Load())
 	}

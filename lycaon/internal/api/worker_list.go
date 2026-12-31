@@ -283,7 +283,6 @@ func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.A
 	if review {
 		out.ReviewOf = subject.ResultID
 	}
-
 	parentSessionID := actor.SessionID
 	sourceCallID := ""
 	var job wire.WorkerTask
@@ -312,7 +311,7 @@ func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.A
 		out.ShelveReason = d.ShelveReason
 		switch change := workerops.RoundChangeForJob(r, job, d); change {
 		case workerstate.ResultChangeLanded:
-			out.ResultDisposition = wire.WorkerResultLanded
+			out.ResultDisposition = wire.WorkerResultDisposition(workerrecords.CurrentChange(workerrecords.ChangeLanded, d.UndoneAt))
 		case workerstate.ResultChangeRejected:
 			out.ResultDisposition = wire.WorkerResultRejected
 		case workerstate.ResultChangeShelved:

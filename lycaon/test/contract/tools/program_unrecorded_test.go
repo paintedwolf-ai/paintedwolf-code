@@ -24,31 +24,46 @@ func TestCommandWithAnUnrecordedResult(t *testing.T) {
 		name, body, operation string
 		redirect              string
 		written               bool
+		wantStatus            int
 	}{
-		{"simple", "cat input > out", "read", "", false},
-		{"group_first", "{ cat input; head input; } > out", "read", "", false},
-		{"group_last", "{ echo first; cat input; } > out", "read", "", false},
-		{"subshell_inner", "(cat input) > out", "read", "", false},
-		{"subshell", "(cat input) > out", subshell, "", false},
-		{"loop", "for x in a b; do cat input; done > out", "read", "", false},
-		{"first_stage", "cat input | head > out", "read", "", false},
-		{"last_stage", "echo replacement | cat > out", "read", "", false},
-		{"pipeline", "cat input | head > out", pipeline, "", false},
-		{"batch_child", "echo input | xargs cat > out", "read", "", false},
-		{"batch", "echo input | xargs cat > out", "xargs", "", false},
-		{"batch_pipeline", "echo input | xargs cat > out", pipeline, "", false},
-		{"two_destinations", "cat input > out 2> other", "write", "written", true},
-		{"written", "cat input > out", "write", "written", true},
-		{"withheld", "false > out", "write", "withheld", false},
-		{"inner_write", "(cat input > out; cat out)", subshell, "", true},
+		{"simple", "cat input > out", "read", "", false, 0},
+		{"nonzero", "grep no-such-pattern input > out", "grep", "", false, 1},
+		{"group_first", "{ cat input; head input; } > out", "read", "", false, 0},
+		{"group_last", "{ echo first; cat input; } > out", "read", "", false, 0},
+		{"subshell_inner", "(cat input) > out", "read", "", false, 0},
+		{"subshell", "(cat input) > out", subshell, "", false, 0},
+		{"loop", "for x in a b; do cat input; done > out", "read", "", false, 0},
+		{"first_stage", "cat input | head > out", "read", "", false, 0},
+		{"last_stage", "echo replacement | cat > out", "read", "", false, 0},
+		{"pipeline", "cat input | head > out", pipeline, "", false, 0},
+		{"batch_child", "echo input | xargs cat > out", "read", "", false, 0},
+		{"batch", "echo input | xargs cat > out", "xargs", "", false, 0},
+		{"batch_pipeline", "echo input | xargs cat > out", pipeline, "", false, 0},
+		{"two_destinations", "cat input > out 2> other", "write", "written", true, 0},
+		{"written", "cat input > out", "write", "written", true, 0},
+		{"withheld", "false > out", "write", "withheld", false, 0},
+		{"unknown_redirect", "cat input > ro/out", "write", "unknown", false, 0},
+		{"inner_write", "(cat input > out; cat out)", subshell, "", true, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.name == "unknown_redirect" && os.Geteuid() == 0 {
+				t.Skip("root bypasses read-only directory mode 0500")
+			}
 			f := toolfixture.NewProgramFixture(t)
 			db, root := f.Seed.Database, f.Seed.Dir
 			ctx := t.Context()
 			in, dest, later := filepath.Join(root, "input"), filepath.Join(root, "out"), filepath.Join(root, "later")
+			if tc.name == "unknown_redirect" {
+				roDir := filepath.Join(root, "ro")
+				contractcheck.FailErr(t, "mkdir ro", os.Mkdir(roDir, 0o700))
+				dest = filepath.Join(roDir, "out")
+				t.Cleanup(func() { _ = os.Chmod(roDir, 0o700) })
+			}
 			contractcheck.FailErr(t, "prepare source", os.WriteFile(in, []byte("replacement\n"), 0o600))
 			contractcheck.FailErr(t, "prepare destination", os.WriteFile(dest, []byte("original\n"), 0o600))
+			if tc.name == "unknown_redirect" {
+				contractcheck.FailErr(t, "lock ro dir", os.Chmod(filepath.Dir(dest), 0o500))
+			}
 			other := filepath.Join(root, "other")
 			if tc.name == "two_destinations" {
 				contractcheck.FailErr(t, "prepare second destination", os.WriteFile(other, []byte("untouched"), 0o600))
@@ -75,8 +90,8 @@ func TestCommandWithAnUnrecordedResult(t *testing.T) {
 				if reject.Data["command_redirect_outcome"] != tc.redirect {
 					t.Errorf("wrong destination outcome: %+v", reject.Data)
 				}
-			} else if reject.Data["command_exit_recorded"] != true || reject.Data["command_exit_status"] != 0 {
-				t.Errorf("missing command status on recording failure: %+v", reject.Data)
+			} else if reject.Data["command_exit_recorded"] != true || reject.Data["command_exit_status"] != tc.wantStatus {
+				t.Errorf("missing command status %d on recording failure: %+v", tc.wantStatus, reject.Data)
 			}
 			want := "original\n"
 			if tc.written {

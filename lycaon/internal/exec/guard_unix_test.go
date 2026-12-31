@@ -248,7 +248,9 @@ func TestRunPipelineTimeoutKillsDescendants(t *testing.T) {
 	}()
 
 	grandchild := waitForPIDFile(t, pidFile)
-	t.Cleanup(func() { _ = syscall.Kill(grandchild, syscall.SIGKILL) })
+	if grandchildInc, ok := osprocess.IncarnationOf(grandchild); ok {
+		t.Cleanup(func() { _ = osprocess.Signal(grandchildInc, syscall.SIGKILL) })
+	}
 	testutil.AwaitClosed(t, "the pipeline returns at its timeout", done)
 	waitForProcessGone(t, grandchild)
 }
@@ -281,7 +283,9 @@ func TestRunPipelineReturnsWhenDescendantEscapesProcessGroup(t *testing.T) {
 	}()
 
 	detached := waitForPIDFile(t, pidFile)
-	t.Cleanup(func() { _ = syscall.Kill(detached, syscall.SIGKILL) })
+	if detachedInc, ok := osprocess.IncarnationOf(detached); ok {
+		t.Cleanup(func() { _ = osprocess.Signal(detachedInc, syscall.SIGKILL) })
+	}
 
 	select {
 	case <-done:

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -111,7 +112,11 @@ func scopesOfChange(place changedRoots, projects []project.Project) []observedSt
 	found := 0
 	for _, root := range projects[i].Roots {
 		if len(place.roots) == 0 || slices.Contains(place.roots, root.ID) {
-			changed = append(changed, rootLocations(root.Path)...)
+			locations, known := rootLocations(root.Path)
+			if !known {
+				return everything
+			}
+			changed = append(changed, locations...)
 			found++
 		}
 	}
@@ -127,7 +132,7 @@ func scopesOfChange(place changedRoots, projects []project.Project) []observedSt
 			continue
 		}
 		for _, root := range p.Roots {
-			if locationsMeet(changed, rootLocations(root.Path)) {
+			if locations, known := rootLocations(root.Path); !known || locationsMeet(changed, locations) {
 				scopes = append(scopes, observedStore{project: p.ID, root: root.ID})
 			}
 		}
@@ -136,13 +141,16 @@ func scopesOfChange(place changedRoots, projects []project.Project) []observedSt
 }
 
 // rootLocations lists the directories whose content a root's relations read:
-// the root itself and the repository it lies in.
-func rootLocations(path string) []string {
-	locations := []string{gitrepo.CanonicalDir(path)}
-	if repo, ok := gitrepo.Discover(path); ok {
-		locations = append(locations, repo.Root, repo.GitDir, repo.CommonDir)
+// the root itself and the repository it lies in. known is false when that
+// repository could not be read.
+func rootLocations(path string) (locations []string, known bool) {
+	locations = []string{gitrepo.CanonicalDir(path)}
+	repo, err := gitrepo.Discover(path)
+	if err != nil {
+		return locations, errors.Is(err, gitrepo.ErrNotRepository)
 	}
-	return slices.DeleteFunc(locations, func(location string) bool { return location == "" })
+	locations = append(locations, repo.Root, repo.GitDir, repo.CommonDir)
+	return slices.DeleteFunc(locations, func(location string) bool { return location == "" }), true
 }
 
 func locationsMeet(a, b []string) bool {

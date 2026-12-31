@@ -124,8 +124,8 @@ export function findIncompleteInfiniteSpinKeyframes(denSrc: string): string[] {
       const keyframes = /^@keyframes\s+([\w-]+spin[\w-]*)$/.exec(rule.selector);
       if (!keyframes) continue;
       const name = keyframes[1] ?? "";
-      const hasStart = /\b(from|0%)\b/.test(rule.body);
-      const hasEnd = /\b(to|100%)\b/.test(rule.body);
+      const hasStart = /(?:^|[\s,{])(?:from\b|0%(?![\w-]))/.test(rule.body);
+      const hasEnd = /(?:^|[\s,{])(?:to\b|100%(?![\w-]))/.test(rule.body);
       if (!hasStart || !hasEnd) {
         hits.push(
           `${rel}: @keyframes ${name} missing ${!hasStart ? "start" : "end"} frame`,

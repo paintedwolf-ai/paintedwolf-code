@@ -191,6 +191,21 @@ func TestCredentialSingleRootPostCutRotationAfterObserveBlocksBothRecipients(t *
 	// Rotate deep/.env AFTER it was already observed by baseline, before the baseline settles.
 	testutil.FailErr(t, "rotate deep/.env v2", os.WriteFile(filepath.Join(rootA, "deep", ".env"), []byte("API_SECRET=single-new-v2-8822\n"), 0o600))
 
+	// Neither recipient may dispatch before the held reread is released.
+	if sent.Load() != 0 || cmdInvoked.Load() != 0 {
+		t.Fatalf("recipient dispatched before reread released: http=%d cmd=%d", sent.Load(), cmdInvoked.Load())
+	}
+	select {
+	case err := <-provDone:
+		t.Fatalf("provider returned before reread released: %v", err)
+	default:
+	}
+	select {
+	case err := <-cmdDone:
+		t.Fatalf("command returned before reread released: %v", err)
+	default:
+	}
+
 	// Both callers asked for what is on disk, so neither may use the first read.
 	releaseObsOnce()
 	testutil.FailErr(t, "provider completion after the rotation", testutil.Receive(t, "provider done", provDone))

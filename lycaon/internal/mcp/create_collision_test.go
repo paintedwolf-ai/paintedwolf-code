@@ -68,23 +68,28 @@ func TestCreateProviderRejectsIDClaimedByRejectedRow(t *testing.T) {
 // retry is not blocked by the id the failed attempt would otherwise claim.
 func TestCreateProviderRollsBackRejectedWrite(t *testing.T) {
 	globalPath := filepath.Join(t.TempDir(), "mcp.yaml")
+	projectDir := t.TempDir()
 	reg := newCreateRegistry(t, "providers: []\n", globalPath)
+	reg.Catalog.SetProjectOverlayGate(func(context.Context, string) bool { return true })
 
-	_, err := reg.Administration.CreateProvider(context.Background(), mcp.CallScope{}, api.CreateMcpProviderRequest{
+	// A project-scoped remote HTTPS create passes overlayFromCreate, writes the
+	// project overlay, and is then refused by catalog merge, exercising rollback.
+	_, err := reg.Administration.CreateProvider(context.Background(), mcp.CallScope{ProjectDir: projectDir}, api.CreateMcpProviderRequest{
 		Source: "custom",
 		ID:     "team",
-		URL:    "http://intel.example/mcp",
-	}, "")
-	if !mcp.IsAdminCode(err, mcp.RejectRemoteRequiresHTTPS) {
-		t.Fatalf("remote http create must be refused, got %v", err)
+		URL:    "https://intel.example/mcp",
+	}, projectDir)
+	if !mcp.IsAdminCode(err, mcp.RejectProjectRemoteForbidden) {
+		t.Fatalf("project remote create must be refused post-write, got %v", err)
 	}
-	for _, row := range reg.Catalog.ListProviders(context.Background(), mcp.CallScope{}) {
+	for _, row := range reg.Catalog.ListProviders(context.Background(), mcp.CallScope{ProjectDir: projectDir}) {
 		if row.ID == "team" {
 			t.Fatalf("refused create left a row behind: %+v", row)
 		}
 	}
-	if data, readErr := os.ReadFile(globalPath); readErr == nil && strings.Contains(string(data), "team") {
-		t.Fatalf("refused create left an overlay row on disk: %s", data)
+	projectOverlayPath := filepath.Join(projectDir, ".paintedwolf", "mcp.yaml")
+	if data, readErr := os.ReadFile(projectOverlayPath); readErr == nil && strings.Contains(string(data), "team") {
+		t.Fatalf("refused create left a project overlay row on disk: %s", data)
 	}
 
 	row, err := reg.Administration.CreateProvider(context.Background(), mcp.CallScope{}, api.CreateMcpProviderRequest{

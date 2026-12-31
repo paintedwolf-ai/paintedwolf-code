@@ -80,28 +80,33 @@ func TestLastAssistantAuditSkipsAgentNotes(t *testing.T) {
 }
 
 func TestAmbientGroundingDeliversOnceWithoutBlockingAndResetsCounters(t *testing.T) {
-	cfg := grounding.DefaultGroundingConfig()
-	coord := NewAmbientGroundingCoordinator(nil, nil, cfg, nil, nil)
-	coord.Pipeline = groundingTestPipeline(t)
-	const sessionID = "ambient-lifecycle"
-	var notices []*oar.Decision
-	coord.Pipeline.SetAdvisorySink(func(_ context.Context, _ string, anchor string, d *oar.Decision) error {
-		if anchor != oar.AnchorCoordinatorPostTurn || d.Effect != oarcore.EffectNudge {
-			t.Fatalf("ambient decision changed boundary or effect: %s %+v", anchor, d)
-		}
-		notices = append(notices, d)
-		return nil
-	})
-	in := AmbientGroundingInput{SessionID: sessionID, Jobs: []api.WorkerTask{{ID: "finished-job", Status: api.WorkerStatusComplete}}}
-	for range 8 {
-		testutil.FailErr(t, "ambient advisory", coord.applyOARAmbientGrounding(t.Context(), sessionID, ambientStateKey(sessionID), in, grounding.GroundingVerdict{Code: policycode.AmbientUngroundedCompletion.String()}))
-	}
-	if len(notices) != 8 || coord.IsEscalated(sessionID) {
-		t.Fatalf("ambient delivery count=%d blocked=%v", len(notices), coord.IsEscalated(sessionID))
-	}
-	testutil.FailErr(t, "task resets counters", coord.AfterPrompt(t.Context(), sessionID, []string{"task"}))
-	if coord.Pipeline.Counters().Get(sessionID, policycode.AmbientUngroundedCompletion.String(), oar.CounterBreaker) != 0 || grounding.Flagged(coord.State.Get(ambientStateKey(sessionID)), cfg) {
-		t.Fatal("grounded task retained advisory counters")
+	for _, mode := range []grounding.EscalateMode{grounding.EscalateFlag, grounding.EscalateBlock} {
+		t.Run(string(mode), func(t *testing.T) {
+			cfg := grounding.DefaultGroundingConfig()
+			cfg.CircuitBreaker.EscalateMode = mode
+			coord := NewAmbientGroundingCoordinator(nil, nil, cfg, nil, nil)
+			coord.Pipeline = groundingTestPipeline(t)
+			const sessionID = "ambient-lifecycle"
+			var notices []*oar.Decision
+			coord.Pipeline.SetAdvisorySink(func(_ context.Context, _ string, anchor string, d *oar.Decision) error {
+				if anchor != oar.AnchorCoordinatorPostTurn || d.Effect != oarcore.EffectNudge {
+					t.Fatalf("ambient decision changed boundary or effect: %s %+v", anchor, d)
+				}
+				notices = append(notices, d)
+				return nil
+			})
+			in := AmbientGroundingInput{SessionID: sessionID, Jobs: []api.WorkerTask{{ID: "finished-job", Status: api.WorkerStatusComplete}}}
+			for range 8 {
+				testutil.FailErr(t, "ambient advisory", coord.applyOARAmbientGrounding(t.Context(), sessionID, ambientStateKey(sessionID), in, grounding.GroundingVerdict{Code: policycode.AmbientUngroundedCompletion.String()}))
+			}
+			if len(notices) != 8 || coord.IsTripped(sessionID) || coord.IsEscalated(sessionID) {
+				t.Fatalf("ambient delivery count=%d tripped=%v blocked=%v", len(notices), coord.IsTripped(sessionID), coord.IsEscalated(sessionID))
+			}
+			testutil.FailErr(t, "task resets counters", coord.AfterPrompt(t.Context(), sessionID, []string{"task"}))
+			if coord.Pipeline.Counters().Get(sessionID, policycode.AmbientUngroundedCompletion.String(), oar.CounterBreaker) != 0 || grounding.Flagged(coord.State.Get(ambientStateKey(sessionID)), cfg) {
+				t.Fatal("grounded task retained advisory counters")
+			}
+		})
 	}
 }
 
@@ -277,6 +282,48 @@ func TestCloseoutBreakerCountsRepairExhaustedCloseoutsInFlagAndBlockModes(t *tes
 		}
 		if coord.IsTripped(sid) || coord.IsEscalated(sid) || len(notices) != 0 {
 			t.Fatalf("S01-02 immediate host attach should not trip breaker: tripped=%v escalated=%v notices=%d", coord.IsTripped(sid), coord.IsEscalated(sid), len(notices))
+		}
+	})
+}
+
+func TestAmbientGroundingStreakAndTotalAreSeparateCounts(t *testing.T) {
+	cfg := grounding.DefaultGroundingConfig()
+	cfg.CircuitBreaker.MaxConsecutiveUngrounded = 2
+	cfg.CircuitBreaker.MaxUngroundedWarnings = 3
+	gapIn := AmbientGroundingInput{Jobs: []api.WorkerTask{{ID: "finished-job", Status: api.WorkerStatusComplete}}}
+	gapVerdict := grounding.GroundingVerdict{OK: false, Code: policycode.AmbientUngroundedCompletion.String()}
+	cleanVerdict := grounding.GroundingVerdict{OK: true}
+
+	t.Run("gap clean gap does not trip consecutive limit", func(t *testing.T) {
+		coord := NewAmbientGroundingCoordinator(nil, nil, cfg, nil, nil)
+		coord.Pipeline = groundingTestPipeline(t)
+		const sid = "ambient-gap-clean-gap"
+		key := ambientStateKey(sid)
+		testutil.FailErr(t, "gap 1", coord.applyOARAmbientGrounding(t.Context(), sid, key, gapIn, gapVerdict))
+		testutil.FailErr(t, "clean", coord.applyOARAmbientGrounding(t.Context(), sid, key, AmbientGroundingInput{}, cleanVerdict))
+		testutil.FailErr(t, "gap 2", coord.applyOARAmbientGrounding(t.Context(), sid, key, gapIn, gapVerdict))
+		st := coord.State.Get(key)
+		if st.ConsecutiveWarnings != 1 || st.TotalWarnings != 2 {
+			t.Fatalf("state after gap-clean-gap = %+v, want consecutive=1 total=2", st)
+		}
+		if grounding.Flagged(st, cfg) {
+			t.Fatalf("gap-clean-gap flagged early: %+v", st)
+		}
+	})
+
+	t.Run("gap gap trips consecutive limit", func(t *testing.T) {
+		coord := NewAmbientGroundingCoordinator(nil, nil, cfg, nil, nil)
+		coord.Pipeline = groundingTestPipeline(t)
+		const sid = "ambient-gap-gap"
+		key := ambientStateKey(sid)
+		testutil.FailErr(t, "gap 1", coord.applyOARAmbientGrounding(t.Context(), sid, key, gapIn, gapVerdict))
+		testutil.FailErr(t, "gap 2", coord.applyOARAmbientGrounding(t.Context(), sid, key, gapIn, gapVerdict))
+		st := coord.State.Get(key)
+		if st.ConsecutiveWarnings != 2 || st.TotalWarnings != 2 {
+			t.Fatalf("state after gap-gap = %+v, want consecutive=2 total=2", st)
+		}
+		if !grounding.Flagged(st, cfg) {
+			t.Fatalf("gap-gap should be flagged: %+v", st)
 		}
 	})
 }

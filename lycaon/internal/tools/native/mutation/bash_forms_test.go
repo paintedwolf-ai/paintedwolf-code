@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -16,8 +17,10 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 func modTime(t *testing.T, h *harness, rel string) time.Time {
@@ -92,10 +95,11 @@ func TestTouchReadsTimesInTheProgramTimeZone(t *testing.T) {
 
 func TestTouchRelativeDatesAndReference(t *testing.T) {
 	h := newHarness(t, map[string]string{"ref.txt": "r", "a.txt": "a", "m.txt": "m"})
+	h.env = []string{"TZ=UTC"}
 	stamp := time.Date(2020, 5, 6, 7, 8, 9, 0, time.UTC)
 	testutil.FailErr(t, "stamp reference", os.Chtimes(h.path("ref.txt"), stamp.Add(time.Hour), stamp))
-	if r := h.run("", "touch", "-r", "ref.txt", "a.txt"); r.err != nil {
-		t.Fatalf("touch -r: %v", r.err)
+	if r := h.run("", "touch", "-r", "ref.txt", "a.txt"); r.err != nil || r.result.Status != 0 {
+		t.Fatalf("touch -r: status=%d err=%v stderr=%q", r.result.Status, r.err, r.stderr)
 	}
 	if got := modTime(t, h, "a.txt"); !got.Equal(stamp) {
 		t.Fatalf("reference mtime %v", got)
@@ -105,10 +109,11 @@ func TestTouchRelativeDatesAndReference(t *testing.T) {
 	}
 	old := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
 	testutil.FailErr(t, "age m.txt", os.Chtimes(h.path("m.txt"), old, old))
-	if r := h.run("", "touch", "-m", "-d", "2 days ago", "m.txt"); r.err != nil {
-		t.Fatalf("touch -m -d: %v", r.err)
+	if r := h.run("", "touch", "-m", "-d", "2 days ago", "m.txt"); r.err != nil || r.result.Status != 0 {
+		t.Fatalf("touch -m -d: status=%d err=%v stderr=%q", r.result.Status, r.err, r.stderr)
 	}
-	if got := time.Since(modTime(t, h, "m.txt")); got < 47*time.Hour || got > 49*time.Hour {
+	mtimeTwoDaysAgo := modTime(t, h, "m.txt")
+	if got := time.Since(mtimeTwoDaysAgo); got < 47*time.Hour || got > 49*time.Hour {
 		t.Fatalf("relative mtime is %v ago", got)
 	}
 	// Reading the file for its revision may refresh the access time; -m must
@@ -116,11 +121,21 @@ func TestTouchRelativeDatesAndReference(t *testing.T) {
 	if got := time.Since(accessTime(t, h, "m.txt")); got > 47*time.Hour && got < 49*time.Hour {
 		t.Fatal("-m set the access time")
 	}
-	if r := h.run("", "touch", "-a", "-t", "202001020304", "m.txt"); r.err != nil || time.Since(modTime(t, h, "m.txt")) < 47*time.Hour {
-		t.Fatalf("touch -a -t changed the modification time: %v", r.err)
+	wantAtime := time.Date(2020, 1, 2, 3, 4, 0, 0, time.UTC)
+	if r := h.run("", "touch", "-a", "-t", "202001020304", "m.txt"); r.err != nil || r.result.Status != 0 {
+		t.Fatalf("touch -a -t: status=%d err=%v stderr=%q", r.result.Status, r.err, r.stderr)
 	}
-	if r := h.run("", "touch", "-d", "yesterday", "m.txt"); r.err != nil || time.Since(modTime(t, h, "m.txt")) < 23*time.Hour {
-		t.Fatalf("touch -d yesterday: %v", r.err)
+	if got := modTime(t, h, "m.txt"); !got.Equal(mtimeTwoDaysAgo) {
+		t.Fatalf("touch -a -t changed modification time: got %v, want %v", got, mtimeTwoDaysAgo)
+	}
+	if got := accessTime(t, h, "m.txt"); !got.Equal(wantAtime) {
+		t.Fatalf("touch -a -t access time = %v, want %v", got.UTC(), wantAtime)
+	}
+	if r := h.run("", "touch", "-d", "yesterday", "m.txt"); r.err != nil || r.result.Status != 0 {
+		t.Fatalf("touch -d yesterday: status=%d err=%v stderr=%q", r.result.Status, r.err, r.stderr)
+	}
+	if got := time.Since(modTime(t, h, "m.txt")); got < 23*time.Hour || got > 25*time.Hour {
+		t.Fatalf("touch -d yesterday mtime is %v ago, want [23h, 25h]", got)
 	}
 	for _, args := range [][]string{{"-t", "10201200", "-d", "now"}, {"-r", "missing.txt"}} {
 		r := h.run("", append(append([]string{"touch"}, args...), "a.txt")...)
@@ -136,6 +151,56 @@ func TestTouchRelativeDatesAndReference(t *testing.T) {
 	}
 	if got := modTime(t, h, "a.txt"); !got.Equal(stamp) {
 		t.Fatal("refused touch changed the file")
+	}
+}
+
+type createOnCaptureDocs struct {
+	heldOverOutsideChange
+	targetRel string
+	absPath   string
+	body      string
+	created   bool
+}
+
+func (d *createOnCaptureDocs) OpenDocument(_ context.Context, _ string, _ sourcebranch.ID, _ string, rel string) (tools.EditorDocumentText, bool, error) {
+	if rel == d.targetRel && !d.created {
+		d.created = true
+		if err := os.WriteFile(d.absPath, []byte(d.body), 0o644); err != nil {
+			return tools.EditorDocumentText{}, false, err
+		}
+	}
+	return tools.EditorDocumentText{}, false, nil
+}
+
+func TestTouchNeverEmptiesFileThatAppearsBeforeCapture(t *testing.T) {
+	h := newHarness(t, nil)
+	h.env = []string{"TZ=UTC"}
+	docs := &createOnCaptureDocs{
+		targetRel: "raced.txt",
+		absPath:   h.path("raced.txt"),
+		body:      "important\n",
+	}
+	h.tc.Source.EditorDocuments = docs
+
+	r := h.run("", "touch", "-t", "202005060708", "raced.txt")
+	if r.err != nil || r.result.Status != 0 {
+		t.Fatalf("touch raced.txt: status=%d err=%v stderr=%q", r.result.Status, r.err, r.stderr)
+	}
+	if !docs.created {
+		t.Fatal("test fixture did not trigger race during capture")
+	}
+	if got := h.read("raced.txt"); got != "important\n" {
+		t.Fatalf("touch emptied raced file: got %q, want %q", got, "important\n")
+	}
+	wantTime := time.Date(2020, 5, 6, 7, 8, 0, 0, time.UTC)
+	if got := modTime(t, h, "raced.txt"); !got.Equal(wantTime) {
+		t.Fatalf("raced.txt mtime = %v, want %v", got.UTC(), wantTime)
+	}
+
+	// Contrast: a genuinely absent file is still created empty.
+	r = h.run("", "touch", "fresh.txt")
+	if r.err != nil || r.result.Status != 0 || h.read("fresh.txt") != "" {
+		t.Fatalf("touch fresh.txt: status=%d err=%v content=%q", r.result.Status, r.err, h.read("fresh.txt"))
 	}
 }
 

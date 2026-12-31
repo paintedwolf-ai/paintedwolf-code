@@ -24,7 +24,10 @@ import (
 )
 
 // fakeEngineEnv makes the test binary serve as the engine a scale run starts.
-const fakeEngineEnv = "LYCAON_PERF_FAKE_ENGINE"
+const (
+	fakeEngineEnv              = "LYCAON_PERF_FAKE_ENGINE"
+	fakeOmitUpgradeStepRowsEnv = "LYCAON_PERF_FAKE_OMIT_UPGRADE_STEP_ROWS"
+)
 
 func TestMain(m *testing.M) {
 	if os.Getenv(fakeEngineEnv) == "1" {
@@ -41,13 +44,16 @@ func TestScaleRunMeasuresEveryOperationAndReportsItsBounds(t *testing.T) {
 	var stdout bytes.Buffer
 	code := scaleMain([]string{"--binary", binary, "--output", output, "--work", t.TempDir(),
 		"--corpus", filepath.Join("..", "..", corpusRoot, "1.0.2"), "--divisor", "400"}, &stdout)
-	if code > 1 {
-		t.Fatalf("scale run exited %d:\n%s", code, stdout.String())
+	if code != 0 {
+		t.Fatalf("healthy scale run exited %d, want 0:\n%s", code, stdout.String())
 	}
 	raw, err := os.ReadFile(output)
 	testutil.FailErr(t, "read report", err)
 	var report scaleReport
 	testutil.FailErr(t, "decode report", json.Unmarshal(raw, &report))
+	if len(report.Violations) != 0 {
+		t.Fatalf("healthy scale run reported violations: %+v", report.Violations)
+	}
 	if len(report.Sizes) != 2 || report.UpgradeBase.Work["pages_fetched"] <= 0 {
 		t.Fatalf("report = %+v", report)
 	}
@@ -68,6 +74,32 @@ func TestScaleRunMeasuresEveryOperationAndReportsItsBounds(t *testing.T) {
 	if !strings.Contains(stdout.String(), "Scale large") {
 		t.Fatalf("summary = %s", stdout.String())
 	}
+
+	t.Run("missing measurement fails by name with exit 1", func(t *testing.T) {
+		t.Setenv(fakeOmitUpgradeStepRowsEnv, "1")
+		failOutput := filepath.Join(t.TempDir(), "scale-fail.json")
+		var failStdout bytes.Buffer
+		failCode := scaleMain([]string{"--binary", binary, "--output", failOutput, "--work", t.TempDir(),
+			"--corpus", filepath.Join("..", "..", corpusRoot, "1.0.2"), "--divisor", "400"}, &failStdout)
+		if failCode != 1 {
+			t.Fatalf("scale run with missing counter exited %d, want 1:\n%s", failCode, failStdout.String())
+		}
+		failRaw, err := os.ReadFile(failOutput)
+		testutil.FailErr(t, "read failure report", err)
+		var failReport scaleReport
+		testutil.FailErr(t, "decode failure report", json.Unmarshal(failRaw, &failReport))
+		if len(failReport.Violations) != 2 {
+			t.Fatalf("violations = %+v, want 2 (small and large missing peak_statement_rows_returned)", failReport.Violations)
+		}
+		for _, v := range failReport.Violations {
+			if v.Bound != boundUpgradeStepRows || !strings.Contains(v.Detail, "peak_statement_rows_returned") {
+				t.Fatalf("unexpected violation %+v, want %s naming peak_statement_rows_returned", v, boundUpgradeStepRows)
+			}
+		}
+		if !strings.Contains(failStdout.String(), "Bound violations:") || !strings.Contains(failStdout.String(), "peak_statement_rows_returned") {
+			t.Fatalf("failure stdout missing named violation:\n%s", failStdout.String())
+		}
+	})
 }
 
 func TestScaleRunNeedsItsEngineAndReport(t *testing.T) {
@@ -95,7 +127,14 @@ func fakeEngine(args []string) int {
 		return 1
 	} else if released {
 		// An upgrade's own work is the engine's; its record is all a run reads.
-		observability.RecordWork("store.upgrade", map[string]int64{"pages_fetched": 1_000 + fileBytes(path)/1_024, "peak_resident_bytes": 64 << 20})
+		upgradeWork := map[string]int64{
+			"pages_fetched":       1_000 + fileBytes(path)/1_024,
+			"peak_resident_bytes": 64 << 20,
+		}
+		if os.Getenv(fakeOmitUpgradeStepRowsEnv) != "1" {
+			upgradeWork["peak_statement_rows_returned"] = 256
+		}
+		observability.RecordWork("store.upgrade", upgradeWork)
 		return serveFake(ctx, http.NewServeMux())
 	}
 	// The engine stand-in opens its store the way the engine does.

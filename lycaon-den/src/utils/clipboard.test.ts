@@ -14,8 +14,10 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: (...args: unknown[]) => invoke(...args),
 }));
 
+import { createRoot } from "solid-js";
 import {
   copyToClipboard,
+  createCopyFeedback,
   readClipboardImage,
   readClipboardText,
   writeClipboardText,
@@ -109,6 +111,10 @@ describe("clipboard", () => {
     const image = await readClipboardImage();
     expect(invoke).toHaveBeenCalledWith("read_clipboard_image");
     expect([image?.name, image?.type, image?.size]).toEqual(["Pasted image.png", "image/png", 4]);
+    expect(Array.from(new Uint8Array(await image!.arrayBuffer()))).toEqual([0x89, 0x50, 0x4e, 0x47]);
+    invoke.mockResolvedValue(new Uint8Array([0x01, 0x02, 0x03]).buffer);
+    const replaced = await readClipboardImage();
+    expect(Array.from(new Uint8Array(await replaced!.arrayBuffer()))).toEqual([0x01, 0x02, 0x03]);
     invoke.mockResolvedValue(new ArrayBuffer(0));
     expect(await readClipboardImage()).toBeNull();
     tauriPlatform.mockReturnValue("macos");
@@ -124,5 +130,38 @@ describe("clipboard", () => {
     await expect(readClipboardImage()).rejects.toThrow("The clipboard image is too large to paste.");
     invoke.mockRejectedValueOnce({ code: "timeout" });
     await expect(readClipboardImage()).rejects.toThrow("The clipboard image could not be read.");
+  });
+
+  it("binds createCopyFeedback to the newest press so a late success cannot light the tick after a newer failure", async () => {
+    let resolveFirst: (() => void) | undefined;
+    let rejectSecond: ((err: Error) => void) | undefined;
+    let calls = 0;
+    const writeText = vi.fn(() => {
+      calls += 1;
+      if (calls === 1) return new Promise<void>((r) => { resolveFirst = r; });
+      return new Promise<void>((_r, rej) => { rejectSecond = rej; });
+    });
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+
+    let dispose!: () => void;
+    const feedback = createRoot((d) => {
+      dispose = d;
+      return createCopyFeedback(1000);
+    });
+    try {
+      const first = feedback.copy("first", { label: "path" });
+      const second = feedback.copy("second", { label: "path" });
+
+      await vi.waitFor(() => expect(writeText).toHaveBeenCalledTimes(2));
+      rejectSecond!(new Error("denied"));
+      await expect(second).resolves.toBe(false);
+      expect(feedback.copied()).toBe(false);
+
+      resolveFirst!();
+      await expect(first).resolves.toBe(true);
+      expect(feedback.copied()).toBe(false);
+    } finally {
+      dispose();
+    }
   });
 });

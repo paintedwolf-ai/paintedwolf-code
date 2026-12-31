@@ -95,10 +95,23 @@ func TestServiceAnswersOnlyTheBoundInvocation(t *testing.T) {
 		t.Fatalf("helper connecting before the bind = %q", out)
 	}
 
+	// A fresh service binding an exited process records the error and refuses retries.
 	exited := exec.Command("true")
 	testutil.FailErr(t, "run exited process", exited.Run())
-	if err := late.Bind(exited.Process.Pid); err == nil {
-		t.Fatal("bound an exited process")
+	forExited, err := Serve(t.Context(), ServeOptions{GitBinary: self, Store: store})
+	testutil.FailErr(t, "serve for exited pid", err)
+	defer func() { _ = forExited.Close() }()
+	if err := forExited.Bind(exited.Process.Pid); err == nil || !strings.Contains(err.Error(), "is not running") {
+		t.Fatalf("first bind of exited process = %v, want not-running error", err)
+	}
+	if bindErr := forExited.binding.BindError(); bindErr == nil || !strings.Contains(bindErr.Error(), "is not running") {
+		t.Fatalf("recorded BindError = %v, want not-running error", bindErr)
+	}
+	if err := forExited.Bind(os.Getpid()); err == nil || !strings.Contains(err.Error(), "already bound") {
+		t.Fatalf("retry bind after failed first bind = %v, want already-bound error", err)
+	}
+	if out := helperChild(t, forExited.Path(), "bound.example"); strings.Contains(out, "password=") {
+		t.Fatalf("service bound to exited process answered: %q", out)
 	}
 }
 
@@ -208,31 +221,46 @@ func TestScopedServiceAnswersOnlyAdmittedRecipients(t *testing.T) {
 	t.Cleanup(func() { _ = service.Close() })
 	testutil.FailErr(t, "bind", service.Bind(os.Getpid()))
 
-	if out := helperChild(t, service.Path(), "admitted.example"); strings.Contains(out, "password=") {
+	scopedGet := func(label, host string) string {
+		t.Helper()
+		out, err := helperOperation(t, service.Path(), "get", "protocol=https\nhost="+host+"\n\n")
+		testutil.FailErr(t, label, err)
+		return out
+	}
+
+	if out := scopedGet("get before admission", "admitted.example"); strings.Contains(out, "password=") {
 		t.Fatalf("answered before admission: %q", out)
 	}
 	scope.Admit(Recipient{Protocol: "https", Host: "admitted.example", Username: "alice"})
-	if out := helperChild(t, service.Path(), "admitted.example"); strings.Contains(out, "password=") || len(scope.Declined()) != 1 {
+	if out := scopedGet("get declined recipient", "admitted.example"); strings.Contains(out, "password=") || len(scope.Declined()) != 1 {
 		t.Fatalf("answered an admitted recipient its release declined: %q, declined %v", out, scope.Declined())
 	}
 	release = true
 	for range 2 {
-		if out := helperChild(t, service.Path(), "admitted.example"); !strings.Contains(out, "password=secret-admitted.example") {
+		if out := scopedGet("get admitted recipient", "admitted.example"); !strings.Contains(out, "password=secret-admitted.example") {
 			t.Fatalf("admitted recipient = %q", out)
 		}
 	}
 	scope.Admit(Recipient{Protocol: "https", Host: "unsaved.example"})
-	if out := helperChild(t, service.Path(), "unsaved.example"); strings.Contains(out, "password=") {
+	if out := scopedGet("get unsaved recipient", "unsaved.example"); strings.Contains(out, "password=") {
 		t.Fatalf("answered a recipient with nothing saved: %q", out)
 	}
 	if asked != 2 {
 		t.Fatalf("release asked %d times; want one decline and one release reused by the retry, none for nothing saved", asked)
 	}
-	if out := helperChild(t, service.Path(), "other.example"); strings.Contains(out, "password=") {
+	if out := scopedGet("get outside scope", "other.example"); strings.Contains(out, "password=") {
 		t.Fatalf("recipient outside the scope answered: %q", out)
 	}
-	_, _ = helperOperation(t, service.Path(), "erase", "protocol=https\nhost=admitted.example\n\n")
-	_, _ = helperOperation(t, service.Path(), "store", "protocol=https\nhost=admitted.example\nusername=mallory\npassword=planted\n\n")
+	eraseOut, err := helperOperation(t, service.Path(), "erase", "protocol=https\nhost=admitted.example\n\n")
+	testutil.FailErr(t, "scoped erase", err)
+	if strings.Contains(eraseOut, "password=") {
+		t.Fatalf("scoped erase returned credential output: %q", eraseOut)
+	}
+	storeOut, err := helperOperation(t, service.Path(), "store", "protocol=https\nhost=admitted.example\nusername=mallory\npassword=planted\n\n")
+	testutil.FailErr(t, "scoped store", err)
+	if strings.Contains(storeOut, "password=") {
+		t.Fatalf("scoped store returned credential output: %q", storeOut)
+	}
 	if got, ok, err := store.Get(Credential{Protocol: "https", Host: "admitted.example"}); err != nil || !ok || got.Password != "secret-admitted.example" {
 		t.Fatalf("scoped helper changed the store: %+v %v %v", got, ok, err)
 	}

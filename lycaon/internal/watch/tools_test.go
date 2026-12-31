@@ -144,12 +144,27 @@ func TestWatchAndWatchControlCanonicalLifecycleAndStandingDraft(t *testing.T) {
 		t.Fatalf("set_delivery = %+v, rej = %+v", updated, rej)
 	}
 	canceled1, rej := h.call(t, "watch_control", map[string]any{"handle": "watch-1", "operation": "cancel"}, h.coordCtx("inv-4"))
-	if rej != nil || canceled1["outcome"] != "canceled" || canceled1["receipt_id"] == "" {
-		t.Fatalf("cancel 1 = %+v, rej = %+v", canceled1, rej)
+	rcpt1, ok1 := canceled1["receipt_id"].(string)
+	if rej != nil || canceled1["outcome"] != "canceled" || !ok1 || strings.TrimSpace(rcpt1) == "" {
+		t.Fatalf("cancel 1 = %+v, rej = %+v, want nonblank string receipt_id", canceled1, rej)
 	}
 	canceled2, rej := h.call(t, "watch_control", map[string]any{"handle": "watch-1", "operation": "cancel"}, h.coordCtx("inv-5"))
-	if rej != nil || canceled2["receipt_id"] != canceled1["receipt_id"] {
-		t.Fatalf("cancel 2 = %+v, want idempotent receipt_id %v", canceled2, canceled1["receipt_id"])
+	rcpt2, ok2 := canceled2["receipt_id"].(string)
+	if rej != nil || canceled2["outcome"] != "canceled" || !ok2 || rcpt2 != rcpt1 {
+		t.Fatalf("cancel 2 = %+v, want idempotent receipt_id %q", canceled2, rcpt1)
+	}
+
+	// Distinct watch cancel control: a second watch produces its own nonblank receipt_id.
+	otherWatch, rej := h.call(t, "watch", map[string]any{
+		"conditions": []any{map[string]any{"kind": "process_done", "handles": []any{"cmd-18"}}},
+	}, h.coordCtx("inv-5b"))
+	if rej != nil {
+		t.Fatalf("register distinct watch rejected: %+v", rej)
+	}
+	otherCanceled, rej := h.call(t, "watch_control", map[string]any{"handle": otherWatch["handle"], "operation": "cancel"}, h.coordCtx("inv-5c"))
+	otherRcpt, okOther := otherCanceled["receipt_id"].(string)
+	if rej != nil || otherCanceled["outcome"] != "canceled" || !okOther || strings.TrimSpace(otherRcpt) == "" || otherRcpt == rcpt1 {
+		t.Fatalf("distinct watch cancel = %+v, want distinct nonblank receipt_id != %q", otherCanceled, rcpt1)
 	}
 
 	// Standing draft forces delivery=collect and returns standing_draft=true + empty overlapping_standing slice.

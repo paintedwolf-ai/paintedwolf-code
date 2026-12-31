@@ -112,8 +112,11 @@ def render_markdown(receipts: list[dict[str, Any]]) -> str:
     ])
 
     def _is_clean_receipt(r: dict) -> bool:
-        runs = list(r.get("cold_runs") or []) + list(r.get("warm_runs") or [])
-        if not runs or not all(x.get("clean_completion") is True for x in runs):
+        cold_runs = list(r.get("cold_runs") or [])
+        warm_runs = list(r.get("warm_runs") or [])
+        if not cold_runs or not warm_runs:
+            return False
+        if not all(x.get("clean_completion") is True for x in cold_runs + warm_runs):
             return False
         if not isinstance(r.get("host_id"), str) or not r.get("host_id").strip():
             return False

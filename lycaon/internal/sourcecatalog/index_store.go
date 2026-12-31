@@ -89,7 +89,11 @@ type indexStore struct {
 	checkpoint         structuralCheckpoint
 	compaction         sharedCompaction
 	invalidation       observationInvalidation
-	stores             *TreeStores
+	// unread means every listing was marked stale after the last whole-tree pass
+	// began, so the next one reads them all.
+	unread  bool
+	recheck missedRecheck
+	stores  *TreeStores
 	// volumes are the mounts below the root as the last pass found them.
 	volumes    rootVolumes
 	inventory  inventoryWork

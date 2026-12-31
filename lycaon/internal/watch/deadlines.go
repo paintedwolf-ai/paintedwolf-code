@@ -95,3 +95,11 @@ func dispatchStandingOrRetry(ctx context.Context, e *StandingEngine, projectID s
 	}
 	return nil
 }
+
+// Store returns the backing watch store for this standing engine.
+func (e *StandingEngine) Store() *Store {
+	if e == nil {
+		return nil
+	}
+	return e.store
+}

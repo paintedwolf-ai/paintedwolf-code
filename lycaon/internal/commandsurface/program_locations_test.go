@@ -60,18 +60,30 @@ echo {$(echo brace),plain}
 // line and column of a location are those of its first byte.
 func TestLocationsPointIntoTheSource(t *testing.T) {
 	source := "echo one\ntrap 'echo two; echo three\n  echo $(echo four)' EXIT\ntrap \"trap 'echo five; echo six' 0\" 0\ntrap \"echo \\\"seven\\\"; echo eight\" 0\n"
-	texts := map[string]bool{}
+	texts := map[string]int{}
+	seenIDs := map[commandsurface.NodeID]bool{}
 	for _, location := range commandsurface.ExecutionLocations(parseProgram(t, source).Statements) {
+		if location.ID == "" || seenIDs[location.ID] {
+			t.Errorf("duplicate or empty statement ID %q at %+v", location.ID, location.Span)
+		}
+		seenIDs[location.ID] = true
 		span := location.Span
 		before := source[:span.StartByte]
 		if line, column := 1+strings.Count(before, "\n"), span.StartByte-strings.LastIndex(before, "\n"); span.Line != line || span.Column != column {
 			t.Errorf("%q is placed at %d:%d, want %d:%d", source[span.StartByte:span.EndByte], span.Line, span.Column, line, column)
 		}
-		texts[source[span.StartByte:span.EndByte]] = true
+		texts[source[span.StartByte:span.EndByte]]++
 	}
-	for _, want := range []string{"echo two;", "echo three", "echo four", "echo five;", "echo six", `"echo \"seven\"; echo eight"`} {
-		if !texts[want] {
-			t.Errorf("no location for %q in %v", want, texts)
+	for want, wantCount := range map[string]int{
+		"echo two;":                    1,
+		"echo three":                   1,
+		"echo four":                    1,
+		"echo five;":                   1,
+		"echo six":                     1,
+		`"echo \"seven\"; echo eight"`: 2,
+	} {
+		if texts[want] != wantCount {
+			t.Errorf("location count for %q = %d, want %d (all: %v)", want, texts[want], wantCount, texts)
 		}
 	}
 }

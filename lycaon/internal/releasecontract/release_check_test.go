@@ -73,8 +73,9 @@ func TestReleasedWorkflowRequiresPreservedBytesAndAdvancingVersions(t *testing.T
 func TestCheckAllDiscoversStableWorkflowBaselines(t *testing.T) {
 	repo := t.TempDir()
 	files := committedRelease(t)
+	const migrationRegistry = "package migrations\n\ntype Step struct{ ID, Checksum string }\n\nvar Registry = []Step{\n\t{ID: \"20260101_init\", Checksum: \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"},\n}\n"
 	files["VERSION"] = []byte("1.0.1\n")
-	files["lycaon/internal/db/migrations/registry.go"] = []byte("package migrations\n")
+	files["lycaon/internal/db/migrations/registry.go"] = []byte(migrationRegistry)
 	files["lycaon/internal/extpacks/manifest.go"] = []byte(`package extpacks; const ExtensionAPIVersion="1.1.0"`)
 	facts, err := os.ReadFile(filepath.Join(configlayout.FindModuleRoot(), "config/packs/painted-wolf/platform/host/anchors/oar-profile.yaml"))
 	testutil.FailErr(t, "read valid host fact vocabulary", err)
@@ -105,6 +106,12 @@ func TestCheckAllDiscoversStableWorkflowBaselines(t *testing.T) {
 		t.Fatalf("released versions = %q", versions)
 	}
 	testutil.FailErr(t, "published migration check", CheckPublishedMigrations(t.Context(), repo, versions))
+	registryPath := filepath.Join(repo, "lycaon", "internal", "db", "migrations", "registry.go")
+	testutil.FailErr(t, "drop published migration", os.WriteFile(registryPath, []byte("package migrations\n"), 0o600))
+	if err := CheckPublishedMigrations(t.Context(), repo, versions); err == nil || !strings.Contains(err.Error(), "20260101_init") {
+		t.Fatalf("missing published migration err = %v, want error naming 20260101_init", err)
+	}
+	testutil.FailErr(t, "restore published migration", os.WriteFile(registryPath, []byte(migrationRegistry), 0o600))
 	for _, invalid := range [][]string{{"0.9.0"}, {"invalid"}, {"1.0.2"}} {
 		if err := CheckPublishedMigrations(t.Context(), repo, invalid); err == nil {
 			t.Fatalf("accepted published sources %q", invalid)
@@ -138,5 +145,21 @@ func TestCheckBundledReleaseCompatibilityFromStablePatch(t *testing.T) {
 	testutil.FailErr(t, "check bundled release contracts", CheckCompatibility(t.Context(), filepath.Dir(root), "v1.0.1", &report))
 	if !strings.Contains(report.String(), "Stable baseline: v1.0.1 ") {
 		t.Fatalf("missing released baseline: %s", &report)
+	}
+}
+
+func TestMigrationChecksumsKeepsFirstErrorAcrossLaterValidSteps(t *testing.T) {
+	source := treeRelease{
+		"lycaon/internal/db/migrations/steps.go": []byte(`package migrations
+
+type Step struct{ ID, Checksum string }
+
+var first = Step{ID: "dup_step", Checksum: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
+var second = Step{ID: "dup_step", Checksum: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
+var third = Step{ID: "valid_later", Checksum: "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"}
+`),
+	}
+	if _, err := migrationChecksums(source); err == nil || !strings.Contains(err.Error(), "duplicate migration identity dup_step") {
+		t.Fatalf("migrationChecksums err = %v, want duplicate migration identity dup_step", err)
 	}
 }

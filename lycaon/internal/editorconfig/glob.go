@@ -1,6 +1,7 @@
 package editorconfig
 
 import (
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -10,7 +11,7 @@ import (
 // config directory. Slash-free patterns match basenames; a leading slash or
 // any other slash anchors the pattern to the config directory.
 func MatchPattern(pattern, rel string) bool {
-	path := strings.ReplaceAll(rel, "\\", "/")
+	path := filepath.ToSlash(rel)
 	name := path
 	if i := strings.LastIndexByte(path, '/'); i >= 0 {
 		name = path[i+1:]
@@ -147,10 +148,10 @@ func braceAlternatives(inner string) ([]string, bool) {
 			lo, errLo := strconv.Atoi(m[1])
 			hi, errHi := strconv.Atoi(m[2])
 			if errLo == nil && errHi == nil && lo < hi {
-				span := uint64(hi) - uint64(lo)
-				if span <= maxBraceRange {
-					for step := uint64(0); step <= span; step++ {
-						out = append(out, strconv.Itoa(int(uint64(lo)+step)))
+				// A span too wide for an int wraps to a negative one.
+				if span := hi - lo; span > 0 && span <= maxBraceRange {
+					for step := range span + 1 {
+						out = append(out, strconv.Itoa(lo+step))
 					}
 					continue
 				}

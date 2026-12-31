@@ -62,10 +62,10 @@ func TestAgentPathSpansNeverOpenADocument(t *testing.T) {
 	f := newAgentFixture(t, map[string]string{"a.txt": "a\n", "b.txt": "b\n"})
 	doc := f.open(t, "a.txt")
 	root := doc.RootID
-	if _, ok, err := f.service.AnchorPathSpans(t.Context(), doc.ProjectID, root, "b.txt", []TextSpan{{StartLine: 1, EndLine: 1}}); err != nil || ok {
+	if _, ok, err := f.service.AnchorPathSpans(t.Context(), doc.ProjectID, root, "b.txt", "", []TextSpan{{StartLine: 1, EndLine: 1}}); err != nil || ok {
 		t.Fatalf("unopened path anchored: ok=%v err=%v", ok, err)
 	}
-	anchored, ok, err := f.service.AnchorPathSpans(t.Context(), doc.ProjectID, root, "a.txt", []TextSpan{{StartLine: 1, EndLine: 1}})
+	anchored, ok, err := f.service.AnchorPathSpans(t.Context(), doc.ProjectID, root, "a.txt", "", []TextSpan{{StartLine: 1, EndLine: 1}})
 	testutil.FailErr(t, "anchor an existing document", err)
 	if !ok || anchored.DocumentID != doc.ID {
 		t.Fatalf("existing document anchor = %+v ok=%v", anchored, ok)

@@ -18,6 +18,33 @@ type trackedEntry struct {
 	unmerged        string
 }
 
+const maxRefusalGuidancePaths = 10
+
+func shellQuotePath(p string) string {
+	return "'" + strings.ReplaceAll(p, "'", `'"'"'`) + "'"
+}
+
+func worktreeWrittenIndexRefusedMessage(paths []string) string {
+	if len(paths) == 0 {
+		return "error: working tree files were written, but the index was not updated; stage the affected paths with: git add -A"
+	}
+	shown := paths
+	extra := 0
+	if len(shown) > maxRefusalGuidancePaths {
+		extra = len(shown) - maxRefusalGuidancePaths
+		shown = shown[:maxRefusalGuidancePaths]
+	}
+	quoted := make([]string, len(shown))
+	for i, p := range shown {
+		quoted[i] = shellQuotePath(p)
+	}
+	msg := "error: working tree files were written, but the index was not updated; stage them with: git add -A -- " + strings.Join(quoted, " ")
+	if extra > 0 {
+		msg += fmt.Sprintf(" (and %d more)", extra)
+	}
+	return msg
+}
+
 // trackedEntries reads the exact index records, including paths containing
 // whitespace. Conflict records remain scoped to their paths.
 func trackedEntries(ctx context.Context, p Prepared, root string, paths []string, literal bool) ([]trackedEntry, error) {

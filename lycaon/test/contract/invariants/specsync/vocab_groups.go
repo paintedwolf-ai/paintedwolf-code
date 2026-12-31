@@ -423,7 +423,7 @@ func switchCaseConstValues(body *ast.BlockStmt, constVals map[string]string) ([]
 	found := false
 	ast.Inspect(body, func(n ast.Node) bool {
 		cc, ok := n.(*ast.CaseClause)
-		if !ok || len(cc.List) == 0 {
+		if !ok || len(cc.List) == 0 || !returnsTrue(cc.Body) {
 			return true
 		}
 		found = true
@@ -439,6 +439,15 @@ func switchCaseConstValues(body *ast.BlockStmt, constVals map[string]string) ([]
 	}
 	slices.Sort(vals)
 	return vals, true
+}
+
+// returnsTrue reports whether a case answers yes; only those values are members.
+func returnsTrue(body []ast.Stmt) bool {
+	if len(body) != 1 {
+		return false
+	}
+	ret, ok := body[0].(*ast.ReturnStmt)
+	return ok && len(ret.Results) == 1 && identName(ret.Results[0]) == "true"
 }
 
 func returnSliceConstValues(body *ast.BlockStmt, constVals map[string]string) (string, []string, bool) {

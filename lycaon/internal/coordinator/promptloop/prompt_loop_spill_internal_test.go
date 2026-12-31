@@ -73,7 +73,7 @@ func TestTruncateToolResultForSessionOverlaySpillsUnderProject(t *testing.T) {
 			ProjectID: "proj-spill",
 		})
 		if !strings.Contains((got.content + got.facts.HostNote), "Code: OVERLAY_PROMOTE_SPILL") {
-			t.Fatalf("expected overlay spill banner, got tail=%q", (got.content + got.facts.HostNote)[len((got.content + got.facts.HostNote))-120:])
+			t.Fatalf("expected overlay spill banner, got tail=%q", (got.content + got.facts.HostNote)[len((got.content+got.facts.HostNote))-120:])
 		}
 		spillRel := tooloutput.ToolOutputSpillRelPath(payload)
 		if addresses[spillRel] {
@@ -81,7 +81,7 @@ func TestTruncateToolResultForSessionOverlaySpillsUnderProject(t *testing.T) {
 		}
 		addresses[spillRel] = true
 		if !strings.Contains((got.content + got.facts.HostNote), spillRel) {
-			t.Fatalf("expected spill hint naming %s, got tail=%q", spillRel, (got.content + got.facts.HostNote)[len((got.content + got.facts.HostNote))-200:])
+			t.Fatalf("expected spill hint naming %s, got tail=%q", spillRel, (got.content + got.facts.HostNote)[len((got.content+got.facts.HostNote))-200:])
 		}
 		raw, err := os.ReadFile(filepath.Join(host, filepath.FromSlash(spillRel)))
 		testutil.FailErr(t, "read spill "+job, err)
@@ -117,16 +117,16 @@ func TestTruncateToolResultForSessionGenericSpillsInHostData(t *testing.T) {
 		ProjectID: "proj-spill",
 	})
 	if !strings.Contains((got.content + got.facts.HostNote), "Code: TOOL_OUTPUT_TRUNCATED") {
-		t.Fatalf("expected truncation banner, got tail=%q", (got.content + got.facts.HostNote)[max(0, len((got.content + got.facts.HostNote))-200):])
+		t.Fatalf("expected truncation banner, got tail=%q", (got.content + got.facts.HostNote)[max(0, len((got.content+got.facts.HostNote))-200):])
 	}
 	// Spill hints expose only host-data-relative paths.
-	if !strings.Contains((got.content + got.facts.HostNote), tooloutput.ToolOutputSpillDir+"/") || !strings.Contains((got.content + got.facts.HostNote), "sed -n") {
-		t.Fatalf("expected spill read hint, got tail=%q", (got.content + got.facts.HostNote)[max(0, len((got.content + got.facts.HostNote))-200):])
+	if !strings.Contains((got.content+got.facts.HostNote), tooloutput.ToolOutputSpillDir+"/") || !strings.Contains((got.content+got.facts.HostNote), "sed -n") {
+		t.Fatalf("expected spill read hint, got tail=%q", (got.content + got.facts.HostNote)[max(0, len((got.content+got.facts.HostNote))-200):])
 	}
 	if strings.Contains((got.content + got.facts.HostNote), ".config/paintedwolf") {
 		t.Fatalf("banner must advertise only a relative spill path, got %q", (got.content + got.facts.HostNote))
 	}
-	if strings.Contains((got.content + got.facts.HostNote), dataDir) || strings.Contains((got.content + got.facts.HostNote), "projects/proj-spill") {
+	if strings.Contains((got.content+got.facts.HostNote), dataDir) || strings.Contains((got.content+got.facts.HostNote), "projects/proj-spill") {
 		t.Fatalf("banner must advertise relative wire path only, got %q", (got.content + got.facts.HostNote))
 	}
 	host := project.HostDataDir(dataDir, "proj-spill")
@@ -217,7 +217,7 @@ func TestCompactSpillBannerUsesStructuredReachabilityAndResolvesStoredPayload(t 
 		if len((got.content + got.facts.HostNote)) > 512 {
 			t.Fatalf("len=%d exceeds 512 cap", len((got.content + got.facts.HostNote)))
 		}
-		if strings.Contains((got.content + got.facts.HostNote), "SECRET_RAW") || !strings.Contains((got.content + got.facts.HostNote), "[REDACTED]") {
+		if strings.Contains((got.content+got.facts.HostNote), "SECRET_RAW") || !strings.Contains((got.content+got.facts.HostNote), "[REDACTED]") {
 			t.Fatalf("must preserve screened projection without raw secret: %q", (got.content + got.facts.HostNote))
 		}
 		if strings.Contains((got.content + got.facts.HostNote), "sed -n") {

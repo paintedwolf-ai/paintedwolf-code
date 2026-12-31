@@ -4,7 +4,7 @@ import { flush } from "solid-js";
 import { render, screen } from "@solidjs/testing-library";
 import { ActivityLiveSection } from "./ActivityLiveSection.tsx";
 import type { ActivityActions } from "./activity-actions.ts";
-import type { ProjectBackgroundChatGroup } from "../../project/project-background-store.ts";
+import type { ProjectBackgroundChatGroup } from "../../project/project-background-view.ts";
 
 afterEach(() => {
   vi.useRealTimers();

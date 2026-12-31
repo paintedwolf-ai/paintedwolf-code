@@ -10,14 +10,18 @@ PATHS = ['docs/operations/dependency-inventory.md', 'dependencies/upstream.json'
          'lycaon/vulndb', 'lycaon/vulndb-provenance.json']
 
 
-def _dispatch_missing_checks(branch, pull_number):
+def _dispatch_missing_checks(branch, pull_number, head_sha=''):
     dispatches = [
         ('ci.yml', {'ref': branch, 'inputs': {'profile': 'fast'}}),
         ('dco.yml', {'ref': branch, 'inputs': {'pull_request': str(pull_number)}}),
     ]
+    sha_query = f'&head_sha={head_sha}' if head_sha else ''
     for workflow, payload in dispatches:
-        runs = api(f'{repository()}/actions/workflows/{workflow}/runs?branch={branch}&per_page=1')
-        if not (runs or {}).get('workflow_runs'):
+        runs = api(f'{repository()}/actions/workflows/{workflow}/runs?branch={branch}{sha_query}&per_page=1')
+        workflow_runs = (runs or {}).get('workflow_runs') or []
+        if head_sha:
+            workflow_runs = [run for run in workflow_runs if run.get('head_sha') == head_sha]
+        if not workflow_runs:
             api(f'{repository()}/actions/workflows/{workflow}/dispatches', 'POST', payload)
 
 
@@ -32,7 +36,7 @@ def publish():
     if existing:
         pull = existing[0]
         if pull.get('state') == 'open':
-            _dispatch_missing_checks(branch, pull['number'])
+            _dispatch_missing_checks(branch, pull['number'], (pull.get('head') or {}).get('sha', ''))
         print(pull['html_url'])
         return
     subprocess.run(['git', 'switch', '-c', branch], check=True)

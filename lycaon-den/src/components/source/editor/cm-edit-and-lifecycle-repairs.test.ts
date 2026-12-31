@@ -240,6 +240,8 @@ describe("CodeMirror editing, indentation, and save hygiene", () => {
 describe("CodeMirror lifecycle and language lookup", () => {
   const views: EditorView[] = [];
   afterEach(() => {
+    // The editor's own listeners predate a test's spies, so it is destroyed without them.
+    vi.restoreAllMocks();
     while (views.length) {
       const v = views.pop()!;
       v.destroy();
@@ -247,7 +249,6 @@ describe("CodeMirror lifecycle and language lookup", () => {
     }
     resetProjectFilesForTests();
     resetFormatConfigNamesForTests();
-    vi.restoreAllMocks();
   });
 
   it("rebuilds indentGuides on stationary indentUnit and tabSize compartment reconfigures", () => {
@@ -287,31 +288,69 @@ describe("CodeMirror lifecycle and language lookup", () => {
     });
     views.push(view);
 
-    let added = 0;
-    let removed = 0;
+    const captureOf = (options?: boolean | EventListenerOptions): boolean =>
+      typeof options === "boolean" ? options : Boolean(options?.capture);
+    const active = new Map<string, Set<EventListenerOrEventListenerObject>>();
+    const addedBatches: Array<Array<{ key: string; listener: EventListenerOrEventListenerObject }>> = [];
+    let currentBatch: Array<{ key: string; listener: EventListenerOrEventListenerObject }> = [];
     const origAdd = view.scrollDOM.addEventListener.bind(view.scrollDOM);
     const origRemove = view.scrollDOM.removeEventListener.bind(view.scrollDOM);
-    vi.spyOn(view.scrollDOM, "addEventListener").mockImplementation((...args: Parameters<typeof origAdd>) => {
-      added++;
-      return origAdd(...args);
+    vi.spyOn(view.scrollDOM, "addEventListener").mockImplementation((type, listener, options) => {
+      if (listener) {
+        const key = `${type}:${captureOf(options)}`;
+        let set = active.get(key);
+        if (!set) {
+          set = new Set();
+          active.set(key, set);
+        }
+        set.add(listener);
+        currentBatch.push({ key, listener });
+      }
+      return origAdd(type, listener, options);
     });
-    vi.spyOn(view.scrollDOM, "removeEventListener").mockImplementation((...args: Parameters<typeof origRemove>) => {
-      removed++;
-      return origRemove(...args);
+    vi.spyOn(view.scrollDOM, "removeEventListener").mockImplementation((type, listener, options) => {
+      if (listener) {
+        const key = `${type}:${captureOf(options)}`;
+        const set = active.get(key);
+        expect(set?.has(listener), `removing unregistered listener for ${key}`).toBe(true);
+        set!.delete(listener);
+        if (set!.size === 0) active.delete(key);
+      }
+      return origRemove(type, listener, options);
     });
+    const remainingEntries = () =>
+      [...active.entries()]
+        .flatMap(([key, listeners]) => [...listeners].map((listener) => ({ key, listener })))
+        .sort((a, b) => a.key.localeCompare(b.key));
+    const expectedKeys = ["keydown:true", "pointerdown:true", "touchstart:true", "wheel:true"];
 
-    // Superseding restores immediately remove prior listeners
+    // Superseding restores immediately remove the prior listener identities and retain only the active ones
+    currentBatch = [];
     restoreScrollAnchor(view, { pos: 0, offset: 0, left: 0 });
-    expect(added).toBe(4);
-    expect(removed).toBe(0);
+    addedBatches.push(currentBatch);
+    expect(remainingEntries().map((e) => e.key)).toEqual(expectedKeys);
+    expect(remainingEntries()).toEqual(
+      [...addedBatches[0]!].sort((a, b) => a.key.localeCompare(b.key)),
+    );
+
+    currentBatch = [];
     restoreScrollAnchor(view, { pos: 2, offset: 0, left: 0 });
-    expect(added).toBe(8);
-    expect(removed).toBe(4);
+    addedBatches.push(currentBatch);
+    expect(remainingEntries()).toEqual(
+      [...addedBatches[1]!].sort((a, b) => a.key.localeCompare(b.key)),
+    );
+    expect(addedBatches[1]![0]!.listener).not.toBe(addedBatches[0]![0]!.listener);
+
+    currentBatch = [];
     const releaseLast = restoreScrollAnchor(view, { pos: 4, offset: 0, left: 0 });
-    expect(added).toBe(12);
-    expect(removed).toBe(8);
+    addedBatches.push(currentBatch);
+    expect(remainingEntries()).toEqual(
+      [...addedBatches[2]!].sort((a, b) => a.key.localeCompare(b.key)),
+    );
+    expect(addedBatches[2]![0]!.listener).not.toBe(addedBatches[1]![0]!.listener);
+
     releaseLast();
-    expect(removed).toBe(12);
+    expect(remainingEntries()).toEqual([]);
 
     // Explicit navigation (keepPositionInView) clears prior reflow heldAnchor
     restoreScrollAnchor(view, { pos: 0, offset: 10, left: 0 });

@@ -1,9 +1,9 @@
 package forbiddencalls
 
 import (
-	"bytes"
 	"go/ast"
 	"go/token"
+	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -49,15 +49,31 @@ var prompts = []invariants.Invariant{{
 	Name:    "retrieval-marker-has-one-implementation",
 	Claim:   "The retrieval delimiter has one implementation; a second would be a second boundary for the model to learn.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/datamark", "Frame")},
-	Exempt: []invariants.Exemption{
-		{Call: "check", Finding: "violation", Key: "internal/datamark/datamark.go:Frame", Reason: "constructs the shared retrieval frame"},
-	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
-			if offset := bytes.IndexAny(f.Bytes(), "⟪⟫"); offset >= 0 {
-				pos := f.Syntax().FileStart + token.Pos(offset)
-				r.ReportAt(pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(pos)}, "%s writes the retrieval delimiter outside internal/datamark", f.Rel)
+			// This package is the one implementation: it frames, recognizes and
+			// strips the delimiter.
+			if f.Dir == "internal/datamark" {
+				continue
 			}
+			reported := map[token.Pos]bool{}
+			invariants.StringLits(f.Syntax(), func(lit *ast.BasicLit, value string) {
+				if strings.ContainsAny(value, "⟪⟫") {
+					reported[lit.Pos()] = true
+					r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(lit.Pos())}, "%s writes the retrieval delimiter outside internal/datamark", f.Rel)
+				}
+			})
+			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
+				lit, ok := n.(*ast.BasicLit)
+				if !ok || lit.Kind != token.CHAR || reported[lit.Pos()] {
+					return true
+				}
+				if unquoted, err := strconv.Unquote(lit.Value); err == nil && strings.ContainsAny(unquoted, "⟪⟫") {
+					reported[lit.Pos()] = true
+					r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(lit.Pos())}, "%s writes the retrieval delimiter outside internal/datamark", f.Rel)
+				}
+				return true
+			})
 		}
 	},
 }, {
@@ -201,7 +217,7 @@ var workflowVersion = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Package("internal/workflow/definition"), invariants.Package("internal/coordinator/anchor")},
 	Exempt: []invariants.Exemption{
 		{Call: "check", Finding: "violation", Key: "internal/eval/toolusage/generate.go:(*liveClient).startWorkflowRequest", Reason: "checks that the harness started the requested workflow"},
-		{Call: "check", Finding: "violation", Key: "internal/eval/toolusage/suite_workflow_execution.go:(*liveClient).runWorkflowScenario", Reason: "checks that the scenario ran the requested workflow"},
+		{Call: "check", Finding: "violation", Key: "internal/eval/toolusage/suite_workflow_execution.go:boundTo", Reason: "checks that a scenario ran the requested workflow"},
 		{Call: "check", Finding: "violation", Key: "internal/releasecontract/pack_versions.go:checkPackFactFloor", Reason: "validates release version floors"},
 		{Call: "check", Finding: "violation", Key: "internal/releasecontract/release_check.go:checkReleasedWorkflow", Reason: "validates changes to released workflow manifests"},
 		{Call: "check", Finding: "violation", Key: "internal/timelinearchive/timelinearchivetest/archive.go:Unpack", Reason: "validates a timeline archive format version"},

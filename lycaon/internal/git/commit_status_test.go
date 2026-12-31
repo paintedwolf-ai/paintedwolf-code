@@ -86,3 +86,23 @@ func TestOperationStatusIgnoresUnchangedPreexistingConflictsOnFailure(t *testing
 		t.Fatalf("operationStatus with changed conflict entry in same file = %v, want %v", got, OperationConflicts)
 	}
 }
+
+func TestOperationStatusSucceededContract(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		status OperationStatus
+		want   bool
+	}{
+		{OperationCompleted, true},
+		{OperationNoOp, true},
+		{OperationConflicts, false},
+		{OperationFailed, false},
+		{OperationStatus(""), false},
+		{OperationStatus("undeclared"), false},
+	}
+	for _, tc := range cases {
+		if got := tc.status.Succeeded(); got != tc.want {
+			t.Errorf("OperationStatus(%q).Succeeded() = %v, want %v", tc.status, got, tc.want)
+		}
+	}
+}

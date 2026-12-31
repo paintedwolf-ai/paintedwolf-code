@@ -1,5 +1,5 @@
 import type { LycaonClient } from "../../api/client.ts";
-import { LycaonApiError } from "../../api/http.ts";
+import { LycaonApiError, type CheckoutWriteTarget } from "../../api/http.ts";
 import { isApiErrorCodeFileChanged } from "../../api/vocab-groups.generated.ts";
 import type {
   SourceCommitRestoreResponse,
@@ -16,6 +16,7 @@ export type FileVersionTarget = {
   rootId: string;
   path: string;
   base: SourceTip;
+  checkout: CheckoutWriteTarget;
 };
 
 export type FileUndo =
@@ -27,7 +28,7 @@ export type FileUndo =
       content: string;
       encoding: SourceEncoding;
       baseSha256: string;
-      worktreeId: string | readonly string[] | undefined;
+      checkout: CheckoutWriteTarget;
     }
   | {
       kind: "create";
@@ -35,21 +36,21 @@ export type FileUndo =
       path: string;
       content: string;
       encoding: SourceEncoding;
-      worktreeId: string | readonly string[] | undefined;
+      checkout: CheckoutWriteTarget;
     }
   | {
       kind: "delete";
       rootId: string;
       path: string;
       baseSha256: string;
-      worktreeId: string | readonly string[] | undefined;
+      checkout: CheckoutWriteTarget;
       undoCreate?: {
         kind: "create";
         rootId: string;
         path: string;
         content: string;
         encoding: SourceEncoding;
-        worktreeId: string | readonly string[] | undefined;
+        checkout: CheckoutWriteTarget;
       };
     };
 
@@ -74,7 +75,7 @@ export async function writeFileContent(
     content: string;
     encoding: SourceEncoding;
     baseSha256: string;
-    worktreeId?: string | readonly string[];
+    checkout: CheckoutWriteTarget;
   },
   sessionId?: string,
 ): Promise<FilePutResult> {
@@ -90,7 +91,7 @@ export async function writeFileContent(
         base_sha256: args.baseSha256,
       },
       sessionId,
-      ...(args.worktreeId !== undefined ? [args.worktreeId] : []),
+      args.checkout,
     );
     return { ok: true, sha256: res.sha256 };
   } catch (err) {
@@ -111,7 +112,7 @@ export type FilePut = {
   encoding: SourceEncoding;
   baseSha256: string;
   undoContent: string;
-  worktreeId: string | readonly string[] | undefined;
+  checkout: CheckoutWriteTarget;
 };
 
 export async function applyFilePutBatch(
@@ -137,7 +138,7 @@ export async function applyFilePutBatch(
         content: m.undoContent,
         encoding: m.encoding,
         baseSha256: res.sha256,
-        worktreeId: m.worktreeId,
+        checkout: m.checkout,
       });
     } else if (res.conflict) {
       report.skipped.push({ path: m.path, reason: "changed since" });
@@ -182,6 +183,7 @@ export async function restoreFileVersion(
         base: target.base,
       },
       sessionId,
+      target.checkout,
     );
     return { ok: true, response };
   } catch (err) {
@@ -197,6 +199,7 @@ export type CommitRestoreTarget = {
   sourcePath: string;
   blobOid: string;
   base: SourceTip;
+  checkout: CheckoutWriteTarget;
 };
 
 export type CommitRestoreResult =
@@ -225,6 +228,7 @@ export async function restoreCommitState(
         base: target.base,
       },
       sessionId,
+      target.checkout,
     );
     return { ok: true, response };
   } catch (err) {
@@ -253,7 +257,7 @@ async function applyCreate(
         encoding: member.encoding,
       },
       sessionId,
-      ...(member.worktreeId !== undefined ? [member.worktreeId] : []),
+      member.checkout,
     );
   } catch (err) {
     return fileMutationError(err, "Could not recreate the file.");
@@ -275,7 +279,7 @@ async function applyCreate(
             rootId: member.rootId,
             path: member.path,
             baseSha256: createdSha,
-            worktreeId: member.worktreeId,
+            checkout: member.checkout,
             undoCreate: member,
           },
         }
@@ -308,7 +312,7 @@ async function applyDelete(
       const live = await client.getProjectSource(projectId, member.path, {
         rootId: member.rootId || undefined,
         sessionId,
-        ...(member.worktreeId !== undefined ? { worktreeId: member.worktreeId } : {}),
+        ...member.checkout,
       });
       const liveSha = live.sha256?.trim() || "";
       if (!liveSha || liveSha !== expectedSha) {
@@ -323,7 +327,7 @@ async function applyDelete(
         path: member.path,
         content: live.content ?? "",
         encoding: live.encoding,
-        worktreeId: member.worktreeId,
+        checkout: member.checkout,
       };
     } catch (err) {
       return fileMutationError(err, "Could not read the file.");
@@ -335,7 +339,7 @@ async function applyDelete(
       rootId: member.rootId || undefined,
       baseSha256: expectedSha,
       sessionId,
-      ...(member.worktreeId !== undefined ? { worktreeId: member.worktreeId } : {}),
+      ...member.checkout,
     });
   } catch (err) {
     return fileMutationError(err, "Could not delete the file.");
@@ -366,7 +370,7 @@ async function applyPut(
       content: undoContent,
       encoding: member.encoding,
       baseSha256: put.sha256,
-      worktreeId: member.worktreeId,
+      checkout: member.checkout,
     },
     label,
   };
@@ -416,6 +420,7 @@ export async function applyFileUndo(
         ? {
             kind: "version",
             versionId: response.previous_version_id,
+            checkout: member.checkout,
             fileId: response.file_id,
             rootId: response.root_id,
             path: response.path,

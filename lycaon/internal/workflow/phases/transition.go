@@ -55,7 +55,7 @@ func (m *Service) FireTransition(ctx context.Context, runID, transitionID, actor
 		return nil, check.refusal
 	}
 	manifest, vars, next := evaluation.manifest, evaluation.vars, evaluation.way.target
-	target, _ := manifest.PhaseByID(next)
+	target, _ := manifest.PhaseForRun(run, next)
 
 	prevPhase := run.CurrentPhase
 	projectDir := m.Resolver.ProjectDirForRun(ctx, run)
@@ -141,6 +141,7 @@ func clearChoiceEntryProofs(vars map[string]any, target workflowdef.PhaseDef) ma
 		vars = runstate.SetGateSatisfied(vars, gate, false)
 	}
 	conditions.DeleteDotPath(vars, "phase_skipped."+target.ID)
+	vars = clearHostAutoAdvancedMarker(vars)
 	vars = runstate.SetHostVar(vars, runstate.ReviewLoopAttemptPath(target.ID), "0")
 	return vars
 }

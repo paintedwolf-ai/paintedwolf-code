@@ -257,6 +257,36 @@ describe("Security ledger", () => {
     expect(screen.getByTestId("ledger-selection").textContent).toContain("2 selected");
   });
 
+  it("carries selected findings across two pages in one action payload", async () => {
+    const page1 = [entry({ rule: "page1-rule" })];
+    const page2 = [entry({ rule: "page2-rule" })];
+    client.queryProjectFindings.mockImplementation(async (_projectId: string, query?: { cursor?: string }) =>
+      query?.cursor === "cursor-page-2"
+        ? { ...ledgerPage(page2), total_match: 26, next_cursor: "" }
+        : { ...ledgerPage(page1), total_match: 26, next_cursor: "cursor-page-2" },
+    );
+    addFindingsToChat.mockResolvedValue({ ok: true });
+    renderStage();
+    await screen.findByTestId("ledger-rows");
+
+    // Select page 1 finding.
+    fireEvent.click(screen.getByTestId("ledger-select-all"));
+    expect((await screen.findByTestId("ledger-selection")).textContent).toContain("1 selected");
+
+    // Advance to page 2 and select page 2 finding as well.
+    fireEvent.click(screen.getByTestId("ledger-pager-next"));
+    await vi.waitFor(() => expect(screen.getByTestId("ledger-rows").textContent).toContain("page2-rule"));
+    fireEvent.click(screen.getByTestId("ledger-select-all"));
+    await vi.waitFor(() =>
+      expect(screen.getByTestId("ledger-selection").textContent).toContain("2 selected"),
+    );
+
+    fireEvent.click(await screen.findByTestId("ledger-selection-add-to-chat"));
+    await vi.waitFor(() =>
+      expect(addFindingsToChat).toHaveBeenCalledWith("proj-1", [page1[0], page2[0]]),
+    );
+  });
+
   it("opens on the project rather than a run", async () => {
     renderStage();
     await screen.findByTestId("ledger-rows");
@@ -385,6 +415,33 @@ describe("Security ledger", () => {
     await vi.waitFor(() =>
       expect(client.queryProjectFindings.mock.calls.length).toBeGreaterThan(1),
     );
+  });
+
+  it("shows a partly failed ignore and keeps only the findings still to write", async () => {
+    client.queryProjectFindings.mockImplementation(async () =>
+      ledgerPage([entry({ rule: "rule-a" }), entry({ rule: "rule-b" })]));
+    client.createProjectFindingIgnore.mockImplementation(async (_projectId, written) => {
+      if (written.fingerprint === "fp-rule-b") throw new Error("ignore file is locked");
+      return { project_id: "proj-1", path: "/tmp/proj/.paintedwolf/ignores.yaml", rules: [] };
+    });
+    renderStage();
+    await screen.findByTestId("ledger-rows");
+    fireEvent.click(screen.getByTestId("ledger-select-all"));
+    fireEvent.click(await screen.findByTestId("ledger-selection-ignore"));
+    fireEvent.input(await screen.findByTestId("ignore-reason"), { target: { value: "reviewed" } });
+    await vi.waitFor(() => expect(screen.getByTestId("ignore-commit").hasAttribute("disabled")).toBe(false));
+    const reads = client.queryProjectFindings.mock.calls.length;
+    fireEvent.click(screen.getByTestId("ignore-commit"));
+
+    expect((await screen.findByTestId("ignore-error")).textContent).toContain("ignore file is locked");
+    // The stored half is on screen again only after a new read.
+    expect(client.queryProjectFindings.mock.calls.length).toBeGreaterThan(reads);
+    expect(screen.getByTestId("ledger-selection").textContent).toContain("1 selected");
+
+    client.createProjectFindingIgnore.mockClear();
+    fireEvent.click(screen.getByTestId("ignore-commit"));
+    await vi.waitFor(() => expect(client.createProjectFindingIgnore).toHaveBeenCalled());
+    expect(client.createProjectFindingIgnore.mock.calls.map(([, written]) => written.fingerprint)).toEqual(["fp-rule-b"]);
   });
 
   // The catalog lists entries that match nothing.

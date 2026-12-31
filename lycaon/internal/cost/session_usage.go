@@ -30,7 +30,7 @@ func (t *SQLTracker) SessionUsageSince(ctx context.Context, sessionID string, si
 		SELECT COUNT(*),
 		       COALESCE(SUM(prompt_tokens + completion_tokens), 0),
 		       COALESCE(SUM(estimated_nano_usd), 0),
-		       COALESCE(SUM(estimated_nano_usd IS NULL), 0)
+		       COALESCE(SUM(estimated_nano_usd IS NULL OR unpriced != 0), 0)
 		FROM llm_calls
 		WHERE session_id = ? AND started_at >= ?`,
 		sessionID, timelayout.Format(since.UTC()),

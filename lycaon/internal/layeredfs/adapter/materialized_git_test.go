@@ -1,6 +1,7 @@
 package adapter
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -63,11 +64,13 @@ func TestMaterializedViewCarriesTheProjectsRepositoriesWithoutTouchingThem(t *te
 	mgr, err := privategit.NewManager(privategit.ManagerConfig{BackingDir: filepath.Join(t.TempDir(), "private-git")})
 	testutil.FailErr(t, "new private Git manager", err)
 	runtimeDir := t.TempDir()
-	view, err := NewEagerCopyAdapter().Prepare(t.Context(), PrepareRequest{
+	adp := NewEagerCopyAdapter()
+	view, err := adp.Prepare(t.Context(), PrepareRequest{
 		ViewID: "materialized", RuntimeDir: runtimeDir,
 		Grants: []RootGrant{{RootID: "repo", Label: "repo", SourcePath: trunk, IsPrimary: true}},
 	})
 	testutil.FailErr(t, "prepare", err)
+	t.Cleanup(func() { _, _ = adp.Release(context.Background(), view.ViewID) })
 	adoptPreparedView(t, mgr, view, trunk)
 	executor := privategit.NewGitExecutor(mgr, view.ViewID)
 	git := func(repo string, args ...string) string {
@@ -96,7 +99,17 @@ func TestMaterializedViewCarriesTheProjectsRepositoriesWithoutTouchingThem(t *te
 
 	git(".", "commit", "-m", "worker commit")
 	git(".", "stash", "push")
+	afterPush, err := os.ReadFile(filepath.Join(view.PrimaryWorkPath, "unstaged.txt"))
+	testutil.FailErr(t, "read unstaged.txt after stash push", err)
+	if string(afterPush) != "unstaged base\n" {
+		t.Fatalf("unstaged.txt after stash push = %q, want %q", string(afterPush), "unstaged base\n")
+	}
 	git(".", "stash", "pop")
+	afterPop, err := os.ReadFile(filepath.Join(view.PrimaryWorkPath, "unstaged.txt"))
+	testutil.FailErr(t, "read unstaged.txt after stash pop", err)
+	if string(afterPop) != "unstaged edit\n" {
+		t.Fatalf("unstaged.txt after stash pop = %q, want %q", string(afterPop), "unstaged edit\n")
+	}
 	git(".", "revert", "--no-edit", "HEAD")
 	reverted, err := os.ReadFile(filepath.Join(view.PrimaryWorkPath, "staged.txt"))
 	testutil.FailErr(t, "read reverted file", err)

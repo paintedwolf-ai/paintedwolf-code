@@ -11,7 +11,7 @@ function context(error: unknown): EditorActionContext {
   return {
     client: stubClient({ getProjectSource: vi.fn().mockRejectedValue(error) }),
     projectId: "project", sessionId: "session", rootId: "root", path: "sample.go",
-    bufferKey: "sample", rootLabel: "root", multiRoot: false,
+    checkoutTarget: "project", bufferKey: "sample", rootLabel: "root", multiRoot: false,
     view: { state: EditorState.create({ doc: "func Sample() {}\n" }), dispatch: vi.fn() } as unknown as EditorView,
     hostEl: null, contentSha256: null, dirty: false,
     ensureCleanDisk: vi.fn().mockResolvedValue("proceed"),

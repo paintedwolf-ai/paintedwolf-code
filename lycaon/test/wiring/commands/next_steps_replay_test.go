@@ -35,16 +35,17 @@ func (p *programHost) replay(t *testing.T) *replaySession {
 func (s *replaySession) call(t *testing.T, tool string, args map[string]any) *wire.ToolResult {
 	t.Helper()
 	s.calls++
-	s.config.Responses[0].ToolCalls = []llm.MockToolCall{{ID: fmt.Sprintf("%s%s%d", t.Name(), tool, s.calls), Name: tool, Args: args}}
+	callID := fmt.Sprintf("%s%s%d", t.Name(), tool, s.calls)
+	s.config.Responses[0].ToolCalls = []llm.MockToolCall{{ID: callID, Name: tool, Args: args}}
 	runCommandWithApprovals(t, s.commandProgramSession)
 	msgs, err := s.h.Store.Transcript.GetMessages(t.Context(), s.session)
 	testutil.FailErr(t, "read transcript", err)
 	for i := len(msgs) - 1; i >= 0; i-- {
-		if msgs[i].Role == wire.MessageRoleTool && msgs[i].ToolResult != nil && msgs[i].ToolResult.Tool == tool {
+		if msgs[i].Role == wire.MessageRoleTool && msgs[i].ToolResult != nil && msgs[i].ToolResult.ToolCallID == callID && msgs[i].ToolResult.Tool == tool {
 			return msgs[i].ToolResult
 		}
 	}
-	t.Fatalf("no result for %s", tool)
+	t.Fatalf("no result for %s (%s)", tool, callID)
 	return nil
 }
 
@@ -83,10 +84,23 @@ func TestOfferedCallsWorkWhenFollowed(t *testing.T) {
 		s := p.replay(t)
 		result := s.call(t, "restore_version", map[string]any{"path": "notes.txt"})
 		calls := nextCalls(t, result)
-		if len(calls) != 1 || calls[0].Tool != "source_history" {
-			t.Fatalf("next calls = %+v, feedback %+v", calls, result.Feedback)
+		if len(calls) != 1 || calls[0].Tool != "source_history" || !calls[0].Partial {
+			t.Fatalf("next calls = %+v, want one partial source_history call; feedback %+v", calls, result.Feedback)
 		}
-		args := calls[0].Args
+		if calls[0].Args["mode"] != "effects" {
+			t.Fatalf("offered history call args = %+v, want mode=effects", calls[0].Args)
+		}
+		if _, hasPath := calls[0].Args["path"]; hasPath {
+			t.Fatalf("partial effects offer unexpectedly supplied path: %+v", calls[0].Args)
+		}
+		// Calling the partial effects offer unchanged (without path) must be rejected.
+		if incomplete := s.call(t, calls[0].Tool, calls[0].Args); incomplete.Outcome != wire.ToolResultOutcomeRejected {
+			t.Fatalf("uncompleted partial effects call outcome = %s, want rejected: %+v", incomplete.Outcome, incomplete.Feedback)
+		}
+		args := map[string]any{}
+		for k, v := range calls[0].Args {
+			args[k] = v
+		}
 		args["path"] = "notes.txt"
 		if ran := s.call(t, calls[0].Tool, args); ran.Outcome != wire.ToolResultOutcomeCompleted {
 			t.Fatalf("offered history call outcome = %s, want completed: %+v", ran.Outcome, ran.Feedback)

@@ -2,12 +2,15 @@ package app
 
 import (
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 // These recoveries can launch turns and require the completed service graph.
@@ -74,16 +77,54 @@ func TestBuiltRecoveryRegistryShape(t *testing.T) {
 }
 
 func TestWorkflowScanInventoryDelegatesToReadStore(t *testing.T) {
-	inv := workflowScanInventory{store: scan.NewSQLStore(testdbfixture.Open(t, "workflow-scan-inv.db"))}
-	scans, err := inv.RunScans(t.Context(), "run-missing")
-	testutil.FailErr(t, "RunScans failed", err)
+	database := testdbfixture.Open(t, "workflow-scan-inv.db")
+	testdbseed.InsertWorkflowRun(t, database, "run-1", "session-1", testdbseed.DefaultProjectID)
+	testdbseed.InsertWorkflowRun(t, database, "run-2", "session-2", testdbseed.DefaultProjectID)
+	store := scan.NewSQLStore(database)
+	inv := workflowScanInventory{store: store}
+	ctx := t.Context()
+
+	now := time.Now().UTC()
+	for _, sc := range []wire.CodeScan{
+		{ID: "scan-r1-a", WorkflowRunID: "run-1", CanonicalPath: "/tmp/p1", ScannerID: "opengrep", Categories: []wire.ScanCategory{wire.ScanCategorySAST}, Status: wire.CodeScanStatusComplete, CreatedAt: now},
+		{ID: "scan-r1-b", WorkflowRunID: "run-1", CanonicalPath: "/tmp/p1", ScannerID: "gitleaks", Categories: []wire.ScanCategory{wire.ScanCategorySecret}, Status: wire.CodeScanStatusComplete, CreatedAt: now.Add(time.Second)},
+		{ID: "scan-r2-a", WorkflowRunID: "run-2", CanonicalPath: "/tmp/p1", ScannerID: "opengrep", Categories: []wire.ScanCategory{wire.ScanCategorySAST}, Status: wire.CodeScanStatusComplete, CreatedAt: now.Add(2 * time.Second)},
+	} {
+		testutil.FailErr(t, "insert "+sc.ID, store.Runs.Insert(ctx, sc, nil, ""))
+	}
+
+	run1Scans, err := inv.RunScans(ctx, "run-1")
+	testutil.FailErr(t, "RunScans run-1", err)
+	gotRun1 := map[string]bool{}
+	for _, sc := range run1Scans {
+		gotRun1[sc.ID] = true
+	}
+	if len(run1Scans) != 2 || !gotRun1["scan-r1-a"] || !gotRun1["scan-r1-b"] || gotRun1["scan-r2-a"] {
+		t.Fatalf("RunScans(run-1) = %+v, want exact {scan-r1-a, scan-r1-b}", run1Scans)
+	}
+
+	run2Scans, err := inv.RunScans(ctx, "run-2")
+	testutil.FailErr(t, "RunScans run-2", err)
+	if len(run2Scans) != 1 || run2Scans[0].ID != "scan-r2-a" {
+		t.Fatalf("RunScans(run-2) = %+v, want [scan-r2-a]", run2Scans)
+	}
+
+	scans, err := inv.RunScans(ctx, "run-missing")
+	testutil.FailErr(t, "RunScans missing", err)
 	if len(scans) != 0 {
-		t.Fatalf("RunScans = %v, want empty", scans)
+		t.Fatalf("RunScans(run-missing) = %v, want empty", scans)
 	}
-	rec, err := inv.Scan(t.Context(), "scan-missing")
-	testutil.FailErr(t, "Scan failed", err)
+
+	found, err := inv.Scan(ctx, "scan-r1-a")
+	testutil.FailErr(t, "Scan scan-r1-a", err)
+	if found == nil || found.ID != "scan-r1-a" {
+		t.Fatalf("Scan(scan-r1-a) = %+v, want scan-r1-a", found)
+	}
+
+	rec, err := inv.Scan(ctx, "scan-missing")
+	testutil.FailErr(t, "Scan missing", err)
 	if rec != nil {
-		t.Fatalf("Scan = %v, want nil", rec)
+		t.Fatalf("Scan(scan-missing) = %v, want nil", rec)
 	}
-	testutil.FailErr(t, "restoreWorkerDrafts empty builder", restoreWorkerDrafts(&serveBuilder{}, t.Context()))
+	testutil.FailErr(t, "restoreWorkerDrafts empty builder", restoreWorkerDrafts(&serveBuilder{}, ctx))
 }

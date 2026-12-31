@@ -205,3 +205,23 @@ func TestJournalAcceptsProjectOperationWithoutRegistryID(t *testing.T) {
 		t.Fatalf("project operation keyed by directory was refused: %v", err)
 	}
 }
+
+func TestRecoverKeepsJournalOpenWhenLockUnreadableDespiteDesiredConflict(t *testing.T) {
+	sqlDB := journalDB(t)
+	journal := NewSQLJournal(sqlDB)
+	dir := t.TempDir()
+	op := journalOp(t, dir)
+
+	id, err := journal.Begin(t.Context(), op)
+	testutil.FailErr(t, "begin", err)
+	// Desired file was edited by hand (neither prev nor next), while lock path is unreadable (directory).
+	testutil.FailErr(t, "write edited desired", os.WriteFile(op.DesiredPath, []byte("format: 1\npacks: [hand-edited]\n"), 0o600))
+	testutil.FailErr(t, "make lock path unreadable dir", os.Mkdir(op.LockPath, 0o700))
+
+	if err := journal.Recover(t.Context(), nil, nil); err == nil {
+		t.Fatal("Recover succeeded when lock file was unreadable")
+	}
+	if !journalPresent(t, sqlDB, id) {
+		t.Fatal("journal entry was closed as a conflict instead of staying open on lock read error")
+	}
+}

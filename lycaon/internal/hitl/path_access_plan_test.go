@@ -382,11 +382,21 @@ func TestPathAccessPlanPreservesRequestedSpellingAtRungZeroAndClearsOnWiden(t *t
 			testutil.FailErr(t, "RequestCheckpoint", err)
 
 			var lease string
+			var offeredGrant *hitl.ApprovalGrant
 			for _, option := range plan.Options {
 				if option.Kind == hitl.ApprovalOptionLease && !option.Disabled {
 					lease = option.ID
+					if len(option.Authority) == 1 {
+						offeredGrant = option.Authority[0].Grant
+					}
 					break
 				}
+			}
+			// Verify the offered lease template retains the requested symlink spelling
+			// before ResolveApprovalOptionBy runs its rung-0 restoration.
+			if offeredGrant == nil || offeredGrant.Predicate.Path == nil ||
+				offeredGrant.Predicate.Path.Path != wantCanonical || offeredGrant.ApprovedPath != aliasedFile {
+				t.Fatalf("offered lease grant = %+v, want path=%q approved=%q", offeredGrant, wantCanonical, aliasedFile)
 			}
 			_, err = mgr.Authority.ResolveApprovalOptionBy(ctx, sessionID, resp.CheckpointID, lease, hitl.HumanApproval().WithPathRungs([]int{tc.rung}))
 			testutil.FailErr(t, "ResolveApprovalOptionBy", err)

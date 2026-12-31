@@ -29,6 +29,12 @@ func TestPendingSupersededScanHasExplicitTerminalStatus(t *testing.T) {
 	})
 	testutil.FailErr(t, "winner enqueue", err)
 
+	// Clear the snapshot head pointer so the second Enqueue inserts a real
+	// pending warming row, publishes the same content-addressed snapshot, and
+	// supersedes the losing row in favor of winner.
+	_, err = sqlDB.ExecContext(ctx, `DELETE FROM source_snapshot_heads`)
+	testutil.FailErr(t, "clear snapshot head", err)
+
 	loser, err := coord.Enqueue(ctx, scan.EnqueueRequest{
 		ProjectDir: dir,
 		Categories: []api.ScanCategory{api.ScanCategorySAST},
@@ -42,10 +48,12 @@ func TestPendingSupersededScanHasExplicitTerminalStatus(t *testing.T) {
 
 	all, err := store.Reads.ListByCanonicalPath(ctx, winner.CanonicalPath)
 	testutil.FailErr(t, "list", err)
+	supersededCount := 0
 	for _, s := range all {
 		if s.ID == winner.ID {
 			continue
 		}
+		supersededCount++
 		if s.Status == api.CodeScanStatusFailed {
 			t.Fatalf("superseded scan %s recorded as failed: %q", s.ID, s.Error)
 		}
@@ -55,6 +63,9 @@ func TestPendingSupersededScanHasExplicitTerminalStatus(t *testing.T) {
 		if s.ReplacementScanID != winner.ID {
 			t.Fatalf("superseded scan %s replacement = %q, want %q", s.ID, s.ReplacementScanID, winner.ID)
 		}
+	}
+	if supersededCount != 1 {
+		t.Fatalf("observed %d superseded scan rows, want 1", supersededCount)
 	}
 }
 

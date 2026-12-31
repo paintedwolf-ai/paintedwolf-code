@@ -2,6 +2,7 @@ package toolexecution
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -9,9 +10,11 @@ import (
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -267,7 +270,7 @@ func TestAwaitDirectIPCapabilityTerminalLifecycleEvents(t *testing.T) {
 			name: "canceled by user emits user stop lifecycle",
 			resp: hitl.CheckpointResponse{
 				Status:     api.CheckpointStatusCanceled,
-				ResolvedBy: "user",
+				ResolvedBy: authzledger.ResolvedByUserStop,
 			},
 			wantCode:   policycode.SandboxApprovalUnavailable,
 			wantSource: authzledger.AuthorizationSourceUserStop,
@@ -335,6 +338,30 @@ func TestAwaitDirectIPCapabilityTerminalLifecycleEvents(t *testing.T) {
 			if events[0].Phase != tools.DirectIPLifecycleDenied || events[0].AuthorizationSource != tc.wantSource {
 				t.Fatalf("event = %+v, want phase=%q source=%q", events[0], tools.DirectIPLifecycleDenied, tc.wantSource)
 			}
+			if events[0].SessionID != "sess-direct-ip" || events[0].ToolCallID != "tc-direct-ip" || !slices.Equal(events[0].DeclaredDestinations, []string{"1.1.1.1:443"}) {
+				t.Fatalf("event identity/destinations = %+v, want session=sess-direct-ip toolCall=tc-direct-ip destinations=[1.1.1.1:443]", events[0])
+			}
 		})
+	}
+}
+
+// With networking turned off no person can grant direct IP, so the refusal says so instead of
+// reporting a card the host could not build.
+func TestDirectIPRefusalNamesTheNetworkTheHostTurnedOff(t *testing.T) {
+	admissiontest.Enable(t)
+	t.Setenv("LYCAON_SANDBOX", "")
+	t.Setenv("LYCAON_SANDBOX_NETWORK", "deny")
+	root := t.TempDir()
+	tctx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "sess", ToolCallID: "call-1"},
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: root, IsPrimary: true}}, ActiveRootID: "root"},
+	}
+	caps := NewExecutor(nil, nil, "implement").Capabilities
+	review := caps.buildDirectIPApprovalReview(t.Context(), "command", map[string]any{"command": "curl 1.1.1.1"}, tctx, nil)
+
+	err := caps.awaitDirectIPCapability(t.Context(), review.Action, review.Lease, tctx, nil)
+	var reject *toolrejection.ToolReject
+	if !errors.As(err, &reject) || reject.Code != policycode.SandboxDirectIpDenied || reject.Data["reason"] == nil {
+		t.Fatalf("err = %v, want %s with its reason", err, policycode.SandboxDirectIpDenied)
 	}
 }

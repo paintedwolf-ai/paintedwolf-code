@@ -66,6 +66,18 @@ func TestCreateWorkerBranchMultiRoot(t *testing.T) {
 		}
 		start, err = workspace.PublishBranchCheckpoint(t.Context(), base, binding.Root)
 		testutil.FailErr(t, "publish secondary change", err)
+		// Immediately after publishing, inspecting since start must report zero changes, while
+		// inspecting from the branch baseline (empty StartCheckpointID) still reports @b/b.txt.
+		sinceStart, err := workspace.InspectBranch(t.Context(), binding.Root, workspace.SettleBranch, workspace.BranchEvidence{StateRoot: binding.StateRoot, StartCheckpointID: start})
+		testutil.FailErr(t, "inspect since published start", err)
+		if len(sinceStart.Paths()) != 0 {
+			t.Errorf("expected 0 changes right after publish %q, got %v", start, sinceStart.Paths())
+		}
+		fromBase, err := workspace.InspectBranch(t.Context(), binding.Root, workspace.SettleBranch, workspace.BranchEvidence{StateRoot: binding.StateRoot})
+		testutil.FailErr(t, "inspect from baseline", err)
+		if len(fromBase.Paths()) != 1 || fromBase.Paths()[0] != "@b/b.txt" {
+			t.Errorf("expected [@b/b.txt] from baseline after publish %q, got %v", start, fromBase.Paths())
+		}
 	}
 	testutil.FailErr(t, "remove branch file", os.Remove(filepath.Join(binding.Root, primaryDir, "a.txt")))
 	if _, err := os.Stat(filepath.Join(binding.Root, primaryDir, "a.txt")); !os.IsNotExist(err) {

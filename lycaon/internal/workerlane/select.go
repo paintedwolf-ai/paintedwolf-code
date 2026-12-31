@@ -15,7 +15,7 @@ const (
 	// ActionPrepare creates the worker's first lane, from FromCheckpoint
 	// when the worker starts on an earlier result.
 	ActionPrepare Action = "prepare"
-	// ActionRefresh rebuilds the lane from current source after a landing.
+	// ActionRefresh rebuilds the lane from current source after a landing or its rewind.
 	ActionRefresh Action = "refresh"
 	// ActionReset rebuilds the lane from FromCheckpoint, or from source when
 	// it is empty, after a rejection.
@@ -61,6 +61,11 @@ type Facts struct {
 	// LastResultID names the latest settled result that has changes, which a
 	// refresh or reset follows.
 	LastResultID string
+	// UndoneAt is when a rewind last undid a landing of this worker.
+	UndoneAt string
+	// LaneUndone reports a lane prepared before that rewind which holds no
+	// result of its own, so its files still show the undone landing.
+	LaneUndone bool
 	// PromotionUnsettled reports a landing that is applying or failed
 	// without its recovery finishing.
 	PromotionUnsettled bool
@@ -96,7 +101,7 @@ func Select(f Facts) Selection {
 		return Selection{Action: ActionPrepare, FromCheckpoint: f.BuildFrom}
 	case f.LaneRefused:
 		return Selection{Action: ActionReset, FromCheckpoint: f.BuildFrom}
-	case f.LaneLanded:
+	case f.LaneLanded, f.LaneUndone:
 		return Selection{Action: ActionRefresh}
 	default:
 		return Selection{Action: ActionKeep}

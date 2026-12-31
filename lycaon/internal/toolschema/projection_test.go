@@ -274,4 +274,36 @@ func TestStringAdmissionCoversCombinatorsAndStringBounds(t *testing.T) {
 	if !SchemaAcceptsEnumValue(leafBounds, "tag", "abc") || SchemaAdmitsStringValue(leafBounds, "tag", "a") || SchemaAdmitsStringValue(leafBounds, "num", "1") || SchemaAdmitsStringValue(leafBounds, "undeclared", "x") {
 		t.Fatal("scalar string bounds or additionalProperties=false mismatch")
 	}
+
+	minOnly := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"tag": map[string]any{"type": "string", "minLength": float64(2)},
+		},
+	}
+	if SchemaAdmitsStringValue(minOnly, "tag", "a") || SchemaAdmitsStringValue(minOnly, "tag", "é") ||
+		!SchemaAdmitsStringValue(minOnly, "tag", "ab") || !SchemaAdmitsStringValue(minOnly, "tag", "éé") {
+		t.Fatal("standalone minLength bound mismatch")
+	}
+
+	maxOnly := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"tag": map[string]any{"type": "string", "maxLength": 5},
+		},
+	}
+	if !SchemaAdmitsStringValue(maxOnly, "tag", "abcde") || SchemaAdmitsStringValue(maxOnly, "tag", "abcdef") ||
+		!SchemaAdmitsStringValue(maxOnly, "tag", "ééééé") || SchemaAdmitsStringValue(maxOnly, "tag", "éééééé") {
+		t.Fatal("standalone maxLength bound mismatch")
+	}
+
+	patternOnly := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"tag": map[string]any{"type": "string", "pattern": "^[a-z]+$"},
+		},
+	}
+	if !SchemaAdmitsStringValue(patternOnly, "tag", "abc") || SchemaAdmitsStringValue(patternOnly, "tag", "abc1") {
+		t.Fatal("standalone pattern bound mismatch")
+	}
 }

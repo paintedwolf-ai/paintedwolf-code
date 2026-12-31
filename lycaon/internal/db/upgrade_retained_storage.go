@@ -23,6 +23,8 @@ func executeRetainedRoute(ctx context.Context, path string, plan migrations.Plan
 
 // Only the unpublished replacement disables its journal. Activation opens
 // the sealed, atomically published database with the ordinary WAL writer.
+var retainedUpgradeAvailableBytes = rebuildAvailableBytes
+
 func executeRetainedUpgrade(ctx context.Context, path string, plan migrations.Plan, progress func(migrations.Phase), registry *migrations.Registry, staged, sharedOriginal bool) (err error) {
 	writer, err := openRetainedUpgradeWriter(ctx, path)
 	if err != nil {
@@ -33,7 +35,7 @@ func executeRetainedUpgrade(ctx context.Context, path string, plan migrations.Pl
 	if err != nil {
 		return err
 	}
-	available, known, err := rebuildAvailableBytes(filepath.Dir(path))
+	available, known, err := retainedUpgradeAvailableBytes(filepath.Dir(path))
 	if err != nil {
 		return err
 	}

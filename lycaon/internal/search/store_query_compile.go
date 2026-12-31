@@ -151,7 +151,7 @@ func (b *storeQueryBuilder) compileNode(n Node, negated bool) (string, storePost
 		if b.postFilter {
 			post = postNotExpr{child: post}
 		}
-		return "NOT (" + part + ")", post, nil
+		return "NOT COALESCE((" + part + "), 0)", post, nil
 	case FilterExpr:
 		return b.compileFilterNode(v)
 	case TextExpr:
@@ -252,7 +252,7 @@ func (b *storeQueryBuilder) addTextTable(match string) string {
 func (b *storeQueryBuilder) probeCols() string {
 	var sb strings.Builder
 	for i, pred := range b.probes {
-		fmt.Fprintf(&sb, ", (%s) AS probe_%d", pred, i)
+		fmt.Fprintf(&sb, ", COALESCE((%s), 0) AS probe_%d", pred, i)
 	}
 	return sb.String()
 }

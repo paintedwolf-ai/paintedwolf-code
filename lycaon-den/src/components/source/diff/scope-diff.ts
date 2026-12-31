@@ -33,12 +33,21 @@ const HIGHLIGHT_DELETIONS_MAX = 3000;
 /** How removed lines appear: a mark on the edge, or rows above their replacement. */
 export type DeletedLines = "folded" | "inplace";
 
+/** Checkout identity recorded when the comparison was read. */
+export type ScopeComparisonCheckout =
+  | { kind: "worktree"; worktreeId: string; sessionId?: string; rootPath?: string }
+  | { kind: "main-checkout"; rootId: string; repoId: string; path: string; sessionId?: string }
+  | { kind: "plain-folder"; rootId: string; path: string; sessionId?: string }
+  | { kind: "unknown" };
+
 export type ScopeComparisonInput = {
   attribution?: SourceComparisonAttribution | null;
   /** Text at the start of the range. */
   original: string;
   /** The saved text the host compared against; unsaved typing is measured from it. */
   tip?: string | null;
+  /** Checkout the comparison was read from. */
+  checkout?: ScopeComparisonCheckout;
 };
 
 type Comparison = {
@@ -529,6 +538,12 @@ export function editorScopeDiffOriginal(state: EditorState): string | null {
   return text;
 }
 
+export function editorScopeDiffCheckout(state: EditorState): ScopeComparisonCheckout | null {
+  const comparison = state.field(comparisonField, false);
+  if (!comparison) return null;
+  return comparison.input.checkout ?? { kind: "unknown" };
+}
+
 /** Original document identity stays stable until its text changes. */
 export function editorScopeDiffOriginalDoc(state: EditorState): Text | null {
   return state.field(comparisonField, false)?.original ?? null;
@@ -541,11 +556,30 @@ export function editorScopeDiffChunks(state: EditorState): ScopeDiffChunks {
   return state.field(comparisonField, false)?.chunks ?? null;
 }
 
+export function sameScopeComparisonCheckout(
+  a?: ScopeComparisonCheckout | null,
+  b?: ScopeComparisonCheckout | null,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.kind !== b.kind) return false;
+  if (a.kind === "worktree" && b.kind === "worktree") {
+    return a.worktreeId === b.worktreeId && a.sessionId === b.sessionId && a.rootPath === b.rootPath;
+  }
+  if (a.kind === "main-checkout" && b.kind === "main-checkout") {
+    return a.rootId === b.rootId && a.repoId === b.repoId && a.path === b.path && a.sessionId === b.sessionId;
+  }
+  if (a.kind === "plain-folder" && b.kind === "plain-folder") {
+    return a.rootId === b.rootId && a.path === b.path && a.sessionId === b.sessionId;
+  }
+  return true;
+}
+
 function sameInput(a: ScopeComparisonInput, b: ScopeComparisonInput): boolean {
   return (
     sameComparisonAttribution(a.attribution, b.attribution) &&
     a.original === b.original &&
-    (a.tip ?? null) === (b.tip ?? null)
+    (a.tip ?? null) === (b.tip ?? null) &&
+    sameScopeComparisonCheckout(a.checkout, b.checkout)
   );
 }
 

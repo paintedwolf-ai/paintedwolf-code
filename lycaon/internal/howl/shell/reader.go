@@ -10,6 +10,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
+	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/recordsql"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
@@ -179,7 +180,7 @@ func (p Parameters) bind(plan *admit.Plan) ([]any, map[string]any, error) {
 			}
 		case []byte:
 			if len(x) > ReaderRowLimit {
-				return nil, nil, fail(BudgetExceeded, "blob limit")
+				return nil, nil, reached(hardening.BoundValue, ReaderRowLimit)
 			}
 		case float64:
 			if math.IsNaN(x) || math.IsInf(x, 0) {
@@ -237,7 +238,7 @@ func (r *Reader) Execute(text string, params Parameters) (*Cursor, error) {
 
 func (r *Reader) statementText(text string) (string, []string, error) {
 	if len(text) > sqlconn.MaxSQL {
-		return "", nil, fail(BudgetExceeded, "oversized SQL")
+		return "", nil, reached(hardening.BoundStatement, sqlconn.MaxSQL)
 	}
 	// SQLite stops at the first terminator. Permit trailing SQLite space
 	// from multiline inputs without relaxing the single-statement check.
@@ -268,6 +269,7 @@ func (r *Reader) execute(text string, toks []string, plan *admit.Plan, params Pa
 		s.params = params
 		defer func() { s.reader = nil; s.params = Parameters{}; s.bindings = nil; s.arguments = nil }()
 		if err := s.statement(r.ctx, text, toks, plan); err != nil {
+			err = nameLimit(err, ReaderRowLimit)
 			report(r.ctx, &err)
 			cur.err = &diagnostic{err}
 			return
@@ -303,7 +305,7 @@ func (c *Cursor) scanNext(ctx context.Context, rows *sql.Rows, deps proof, ncols
 		return nil, false, rows.Err()
 	}
 	if s.output.rowsLeft() <= 0 {
-		return nil, false, fail(BudgetExceeded, "row limit")
+		return nil, false, reached(hardening.BoundRows, maxRows)
 	}
 	values := make([]any, ncols)
 	args := make([]any, ncols)

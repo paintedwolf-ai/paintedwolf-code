@@ -16,7 +16,10 @@ from unittest.mock import patch
 
 def _ordered_messages(cli, fixture, manifest, expected):
     order = cli.expected_chronological_message_ids(fixture, manifest)
-    by_id = {item['id']: item for item in expected['messages']}
+    by_id = {item['id']: dict(item) for item in expected['messages']}
+    want_tr = cli.expected_tool_result(fixture, manifest)
+    if want_tr is not None and manifest['tool_result_message_id'] in by_id:
+        by_id[manifest['tool_result_message_id']]['tool_result'] = want_tr
     return [by_id[msg_id] for msg_id in order]
 
 
@@ -107,9 +110,28 @@ class CorpusCredentialTests(unittest.TestCase):
         self.manifest = json.loads((self.fixture / 'MANIFEST.json').read_text())
         self.expected = json.loads((self.fixture / 'SEMANTICS.json').read_text())
         self.ordered = _ordered_messages(self.cli, self.fixture, self.manifest, self.expected)
-        self.expected_ordered = {**self.expected, 'messages': self.ordered}
+        self.expected_tool_result = self.cli.expected_tool_result(self.fixture, self.manifest)
+        self.expected_ordered = {
+            **self.expected,
+            'messages': [{k: m.get(k) for k in ('id', 'role', 'content')} for m in self.ordered],
+            'tool_result': self.expected_tool_result,
+        }
+        self._config_tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._config_tmp.cleanup)
+        self.config_dir = Path(self._config_tmp.name)
+        shutil.copytree(self.fixture / 'app-state-v1', self.config_dir / 'app-state-v1')
         self.args = [str(self.script), 'verify', '--base', 'http://127.0.0.1:7777',
-                     '--fixture', str(self.fixture), '--config-dir', str(self.fixture)]
+                     '--fixture', str(self.fixture), '--config-dir', str(self.config_dir)]
+
+    def test_changed_restored_preference_fails_against_pristine_fixture(self):
+        pref = self.config_dir / 'app-state-v1' / '6465627567.json'
+        pref.write_text('{"tampered": true}\n')
+        with patch.object(sys, 'argv', self.args + ['--token-stdin']), \
+                patch.object(sys, 'stdin', io.StringIO('credential\n')), \
+                patch.object(self.cli, 'facts', return_value=self.expected_ordered), \
+                patch.object(self.cli.subprocess, 'run'):
+            with self.assertRaisesRegex(ValueError, 'retained application preference changed'):
+                self.cli.main()
 
     def test_memory_and_file_credentials_each_reach_both_readers(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -278,25 +300,39 @@ class CorpusCredentialTests(unittest.TestCase):
             (fdir / 'app-state-v1' / '6465627567.json').write_text('{"ok": true}\n')
 
             # Chronological order is m-zzz (ord=10) -> m-aaa (ord=20) -> m-mmm (ord=30), deliberately nonlexical.
+            tool_result = {
+                'tool_call_id': 'call_synth',
+                'tool': 'read',
+                'content': '[read#1] synthetic result',
+                'outcome': 'ok',
+            }
             chronological = [
                 {'id': 'm-zzz', 'role': 'user', 'content': 'first'},
-                {'id': 'm-aaa', 'role': 'tool', 'content': 'second'},
+                {'id': 'm-aaa', 'role': 'tool', 'content': '', 'tool_result': tool_result},
                 {'id': 'm-mmm', 'role': 'assistant', 'content': 'third'},
             ]
             store_db = fdir / 'store.db'
             conn = sqlite3.connect(store_db)
             try:
-                conn.execute('CREATE TABLE messages (id TEXT PRIMARY KEY, session_id TEXT, ord INTEGER)')
-                for idx, msg in enumerate(chronological, start=1):
-                    conn.execute('INSERT INTO messages (id, session_id, ord) VALUES (?, ?, ?)',
-                                 (msg['id'], 'sess-1', idx * 10))
+                conn.execute('CREATE TABLE messages (id TEXT PRIMARY KEY, session_id TEXT, ord INTEGER, tool_result_json TEXT)')
+                # Insert rows in non-ord insertion order (ord=30, 10, 20) so rowid order differs from ord order.
+                insert_rows = [
+                    (chronological[2]['id'], 'sess-1', 30, None),
+                    (chronological[0]['id'], 'sess-1', 10, None),
+                    (chronological[1]['id'], 'sess-1', 20, json.dumps(tool_result)),
+                ]
+                for row in insert_rows:
+                    conn.execute('INSERT INTO messages (id, session_id, ord, tool_result_json) VALUES (?, ?, ?, ?)', row)
                 conn.commit()
             finally:
                 conn.close()
 
             semantics = {
                 **self.expected,
-                'messages': sorted(chronological, key=lambda m: m['id']),
+                'messages': sorted(
+                    ({k: m.get(k) for k in ('id', 'role', 'content')} for m in chronological),
+                    key=lambda m: m['id'],
+                ),
             }
             semantics_bytes = (json.dumps(semantics, indent=2, sort_keys=True) + '\n').encode('utf-8')
             (fdir / 'SEMANTICS.json').write_bytes(semantics_bytes)
@@ -314,6 +350,14 @@ class CorpusCredentialTests(unittest.TestCase):
                 fdir, fdir, manifest, semantics,
                 [chronological[0], {'id': 'm-new', 'role': 'assistant', 'content': 'inserted'}, *chronological[1:]],
             )
+            # Dropping or corrupting tool_result fails even when id/role/content match.
+            corrupted_tr = [
+                chronological[0],
+                {'id': 'm-aaa', 'role': 'tool', 'content': ''},
+                chronological[2],
+            ]
+            with self.assertRaisesRegex(ValueError, 'tool_result'):
+                self._run_http_verify(fdir, fdir, manifest, semantics, corrupted_tr)
             # Lexical ID order fails even though every message's {id, role, content} is identical.
             with self.assertRaisesRegex(ValueError, 'chronological order changed'):
                 self._run_http_verify(fdir, fdir, manifest, semantics, sorted(chronological, key=lambda m: m['id']))

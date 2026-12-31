@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/datamark"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostmarker"
+	"github.com/lycaon/lycaon/internal/jsonvalue"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/runeclamp"
@@ -75,7 +76,7 @@ func (l *toolInvocations) composeToolResultMessage(
 		result.Tool = call.Name
 		result.ToolCallID = call.ID
 		result.AssistantMessageID = strings.TrimSpace(assistantMessageID)
-		result.ToolArgs = call.Args
+		result.ToolArgs = jsonvalue.CloneMap(call.Args)
 		projectID := ""
 		if sess != nil {
 			projectID = sess.ProjectID

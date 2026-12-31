@@ -2,8 +2,8 @@ import { createSignal } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { ProjectTrust, UpdateProjectTrustRequest } from "../../api/types.ts";
 
-type TrustView = { projectId: string; value: ProjectTrust | null; error: string | null };
-let currentView: TrustView = { projectId: "", value: null, error: null };
+type TrustView = { projectId: string; value: ProjectTrust | null; error: string | null; mutationError: string | null };
+let currentView: TrustView = { projectId: "", value: null, error: null, mutationError: null };
 const [view, setView] = createSignal(currentView);
 function publishView(next: TrustView): void {
   currentView = next;
@@ -28,12 +28,12 @@ function queueMapForClient(client: LycaonClient): Map<string, Promise<void>> {
 
 export function projectTrustView(projectId: string): TrustView {
   const current = view();
-  return current.projectId === projectId ? current : { projectId, value: null, error: null };
+  return current.projectId === projectId ? current : { projectId, value: null, error: null, mutationError: null };
 }
 
 function publishProjectTrust(trust: ProjectTrust): void {
   generation++;
-  publishView({ projectId: trust.project_id, value: trust, error: null });
+  publishView({ projectId: trust.project_id, value: trust, error: null, mutationError: null });
 }
 
 function begin(client: LycaonClient, projectId: string): number {
@@ -42,7 +42,7 @@ function begin(client: LycaonClient, projectId: string): number {
     scopeGeneration++;
     currentClient = client;
     if (projectChanged) {
-      publishView({ projectId, value: null, error: null });
+      publishView({ projectId, value: null, error: null, mutationError: null });
     }
   }
   return ++generation;
@@ -54,6 +54,7 @@ function failed(projectId: string, mine: number, error: unknown): void {
       projectId,
       value: currentView.projectId === projectId ? currentView.value : null,
       error: error instanceof Error ? error.message : "Could not load project trust.",
+      mutationError: null,
     });
   }
 }
@@ -123,7 +124,7 @@ async function runScopedMutation(scope: number, request: () => Promise<ProjectTr
     return trust;
   } catch (error) {
     if (scope === scopeGeneration && latestMutation === mine) {
-      publishView({ ...currentView, error: error instanceof Error ? error.message : errorMessage });
+      publishView({ ...currentView, mutationError: error instanceof Error ? error.message : errorMessage });
     }
     throw error;
   }
@@ -135,5 +136,5 @@ export function resetProjectTrustForTests(): void {
   latestMutation = 0;
   currentClient = null;
   mutationQueues = new WeakMap();
-  publishView({ projectId: "", value: null, error: null });
+  publishView({ projectId: "", value: null, error: null, mutationError: null });
 }

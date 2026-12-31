@@ -117,10 +117,15 @@ func (e *Engine) ListDirectory(ctx context.Context, qpath layeredfs.QualifiedPat
 
 func (e *Engine) listLiveDirectory(nq layeredfs.QualifiedPath) ([]InventoryEntry, error) {
 	if e.core != nil {
+		var startBoot string
+		var startVal uint64
+		if e.tracker != nil {
+			startBoot, startVal = e.tracker.WatchEpochForRoot(nq.RootID)
+		}
 		dirEntries, err := e.core.ReadDir(nq)
 		if err != nil {
 			if e.tracker != nil {
-				e.tracker.ObserveLookupResult(nq, layeredfs.EntryAttr{}, err)
+				e.tracker.ObserveLookupResultWithEpoch(nq, layeredfs.EntryAttr{}, err, startBoot, startVal, true)
 			}
 			return nil, err
 		}

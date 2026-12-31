@@ -181,20 +181,44 @@ it("drops the held comparison when its replacement has nothing to show or fails"
   const thirdSelection = vi.spyOn(third.access, "selection");
   select(third.access);
   await waitFor(() => expect(screen.getByTestId("source-reader").textContent).toContain("third"));
-  const failing = fixture("old\n", "boom\n");
-  failing.rows.mockRejectedValue(new Error("replacement failed"));
-  const failingSelection = vi.spyOn(failing.access, "selection");
-  const failingContent = vi.spyOn(failing.access, "content");
-  select(failing.access);
-  await waitFor(() => expect(screen.getByTestId("source-reader").textContent).not.toContain("third"));
-  const view = EditorView.findFromDOM(document.querySelector(".cm-editor")!);
-  if (view) {
+
+  // Positive control: establish a real selection and confirm copy works on the painted comparison.
+  const view = EditorView.findFromDOM(document.querySelector(".cm-editor")!)!;
+  expect(view).toBeTruthy();
+  const thirdStart = view.state.doc.toString().indexOf("third");
+  expect(thirdStart).toBeGreaterThanOrEqual(0);
+  view.dispatch({ selection: { anchor: thirdStart, head: thirdStart + "third".length } });
+  expect(view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to)).toBe("third");
+  const writeText = vi.fn(async (_text: string) => undefined);
+  const originalClipboard = navigator.clipboard;
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  try {
     view.contentDOM.dispatchEvent(new Event("copy", { bubbles: true, cancelable: true }));
+    await waitFor(() => expect(thirdSelection).toHaveBeenCalledOnce());
+    await waitFor(() => expect(writeText).toHaveBeenCalledOnce());
+    thirdSelection.mockClear();
+    writeText.mockClear();
+
+    const failing = fixture("old\n", "boom\n");
+    failing.rows.mockRejectedValue(new Error("replacement failed"));
+    const failingSelection = vi.spyOn(failing.access, "selection");
+    const failingContent = vi.spyOn(failing.access, "content");
+    select(failing.access);
+    await waitFor(() => expect(screen.getByTestId("source-reader").textContent).not.toContain("third"));
+
+    const afterView = EditorView.findFromDOM(document.querySelector(".cm-editor")!)!;
+    expect(afterView).toBeTruthy();
+    expect(afterView.state.doc.toString()).toBe("");
+    afterView.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "a", ctrlKey: true, metaKey: true, bubbles: true, cancelable: true }));
+    afterView.contentDOM.dispatchEvent(new Event("copy", { bubbles: true, cancelable: true }));
     await Promise.resolve();
+    expect(thirdSelection).not.toHaveBeenCalled();
+    expect(failingSelection).not.toHaveBeenCalled();
+    expect(failingContent).not.toHaveBeenCalled();
+    expect(writeText).not.toHaveBeenCalled();
+  } finally {
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: originalClipboard });
   }
-  expect(thirdSelection).not.toHaveBeenCalled();
-  expect(failingSelection).not.toHaveBeenCalled();
-  expect(failingContent).not.toHaveBeenCalled();
 });
 
 it("expands only the chosen unchanged range through host intent", async () => {
@@ -559,21 +583,50 @@ it("keeps select-all copy and handle.content aligned with the still-painted dele
 
   const editor = EditorView.findFromDOM(document.querySelector(".cm-editor")!)!;
   editor.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "a", ctrlKey: true, metaKey: true, bubbles: true, cancelable: true }));
-  let copied = "";
-  const copyEvent = new Event("copy", { bubbles: true, cancelable: true }) as ClipboardEvent;
-  Object.defineProperty(copyEvent, "clipboardData", {
-    value: { setData: (_type: string, value: string) => { copied = value; } },
-  });
-  editor.contentDOM.dispatchEvent(copyEvent);
-  await waitFor(() => expect(firstContent).toHaveBeenCalledTimes(2));
+  const writeText = vi.fn(async (_text: string) => undefined);
+  const originalClipboard = navigator.clipboard;
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  try {
+    const copyEvent = new Event("copy", { bubbles: true, cancelable: true }) as ClipboardEvent;
+    editor.contentDOM.dispatchEvent(copyEvent);
+    await waitFor(() => expect(firstContent).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith("before-only\n"));
+  } finally {
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: originalClipboard });
+  }
   expect(firstContent).toHaveBeenLastCalledWith("before");
   expect(secondContent).not.toHaveBeenCalled();
-  expect(copied === "" || copied === "before-only\n").toBe(true);
 
   releaseSecondPresentation();
   await waitFor(() => expect(screen.getByTestId("source-reader").textContent).toContain("second-after"));
   expect(await handle!.content()).toBe("second-after\n");
   expect(secondContent).toHaveBeenLastCalledWith("after");
+});
+
+it("reports a refused clipboard copy as a notice without poisoning the reader comparison error", async () => {
+  const store = createNoticeStore();
+  registerNoticePublisher(store);
+  const f = fixture("line one\nline two\n", "line one\nline two\n");
+  render(() => <SourceReader projectId="project" access={f.access} path="example.ts" />);
+  await waitFor(() => expect(screen.getByTestId("source-reader").textContent).toContain("line one"));
+
+  const editor = EditorView.findFromDOM(document.querySelector(".cm-editor")!)!;
+  editor.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "a", ctrlKey: true, metaKey: true, bubbles: true, cancelable: true }));
+  const writeText = vi.fn(async () => { throw new Error("clipboard denied"); });
+  const originalClipboard = navigator.clipboard;
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  try {
+    editor.contentDOM.dispatchEvent(new Event("copy", { bubbles: true, cancelable: true }) as ClipboardEvent);
+    await waitFor(() => {
+      const notices = [...store.index().values()].flat();
+      expect(notices.some((n) => n.code === "clipboard_write_failed")).toBe(true);
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByTestId("source-reader").textContent).toContain("line one");
+  } finally {
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: originalClipboard });
+    registerNoticePublisher(null);
+  }
 });
 
 it("clears painted source on failed replacement after a real selection and positive copy control", async () => {

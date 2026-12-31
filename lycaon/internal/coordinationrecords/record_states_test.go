@@ -314,4 +314,136 @@ func TestEveryCoordinationRelationTellsUnreadFromEmpty(t *testing.T) {
 		})
 		return readers
 	})
+
+	// git_worktree is owned by filesystem (outside the coordination owners list)
+	// and must also distinguish an empty main checkout from a failed read.
+	for _, tc := range []struct {
+		state string
+		err   error
+		fails bool
+	}{
+		{state: nothing, err: nil, fails: false},
+		{state: unread, err: errors.New("worktree unread"), fails: true},
+	} {
+		readers := &recordrelations.Readers{}
+		err := tc.err
+		coordinationrecords.Bind(readers, coordinationrecords.Deps{
+			SessionID: "s1",
+			GitWorktree: func(context.Context) (*api.BoardGitWorktree, error) {
+				return nil, err
+			},
+		})
+		recordtest.CheckAnswers(t, readers, false, []recordtest.Answer{
+			{State: tc.state, SQL: "SELECT * FROM git_worktree", Fails: tc.fails},
+		})
+	}
+
+	// Second-read failures: when the first read returns records and only the
+	// follow-up read fails, each relation must return an error, never empty.
+	secondErr := errors.New("second read failed")
+	for _, tc := range []struct {
+		name string
+		sql  string
+		deps coordinationrecords.Deps
+	}{
+		{
+			name: "workflow_phases second read",
+			sql:  "SELECT * FROM workflow_phases",
+			deps: coordinationrecords.Deps{
+				SessionID: "s1",
+				WorkflowRuns: secondReadFailingRuns{
+					runs: []api.WorkflowRun{{ID: "run-1", WorkflowID: "review"}},
+					err:  secondErr,
+				},
+			},
+		},
+		{
+			name: "worker_rounds second read",
+			sql:  "SELECT * FROM worker_rounds",
+			deps: coordinationrecords.Deps{
+				SessionID: "s1",
+				Workers: secondReadFailingWorkers{
+					records:   []workerrecords.Worker{{ID: "w-1", AgentType: "implementer"}},
+					roundsErr: secondErr,
+				},
+			},
+		},
+		{
+			name: "worker_paths second read",
+			sql:  "SELECT * FROM worker_paths",
+			deps: coordinationrecords.Deps{
+				SessionID: "s1",
+				Workers: secondReadFailingWorkers{
+					tasks:      []api.WorkerTask{{ID: "job-1", WorkerRecordID: "w-1"}},
+					touchedErr: secondErr,
+				},
+			},
+		},
+		{
+			name: "workers second read",
+			sql:  "SELECT * FROM workers",
+			deps: coordinationrecords.Deps{
+				SessionID: "s1",
+				Workers: secondReadFailingWorkers{
+					board:      []api.BoardWorker{{WorkerID: "w-1", Name: "alpha", State: api.WorkerStateWorking}},
+					recordsErr: secondErr,
+				},
+			},
+		},
+	} {
+		readers := &recordrelations.Readers{}
+		coordinationrecords.Bind(readers, tc.deps)
+		recordtest.CheckAnswers(t, readers, true, []recordtest.Answer{
+			{State: tc.name, SQL: tc.sql, Fails: true},
+		})
+	}
+}
+
+type secondReadFailingRuns struct {
+	runs []api.WorkflowRun
+	err  error
+}
+
+func (s secondReadFailingRuns) Runs(context.Context, string) ([]api.WorkflowRun, error) {
+	return s.runs, nil
+}
+
+func (s secondReadFailingRuns) Phases(context.Context, string) ([]coordinationrecords.WorkflowPhaseRecord, error) {
+	return nil, s.err
+}
+
+type secondReadFailingWorkers struct {
+	board      []api.BoardWorker
+	tasks      []api.WorkerTask
+	records    []workerrecords.Worker
+	recordsErr error
+	roundsErr  error
+	touchedErr error
+}
+
+func (s secondReadFailingWorkers) BoardWorkers(context.Context, string) ([]api.BoardWorker, error) {
+	return s.board, nil
+}
+
+func (s secondReadFailingWorkers) WorkerTasks(context.Context, string) ([]api.WorkerTask, error) {
+	return s.tasks, nil
+}
+
+func (s secondReadFailingWorkers) WorkerRecords(context.Context, string) ([]workerrecords.Worker, error) {
+	if s.recordsErr != nil {
+		return nil, s.recordsErr
+	}
+	return s.records, nil
+}
+
+func (s secondReadFailingWorkers) WorkerRounds(context.Context, string) ([]workerrecords.Round, []workerrecords.Message, error) {
+	return nil, nil, s.roundsErr
+}
+
+func (s secondReadFailingWorkers) WorkerTouchedPaths(context.Context, string) ([]layeredfs.QualifiedPath, bool, error) {
+	return nil, false, s.touchedErr
+}
+
+func (s secondReadFailingWorkers) Reservations(context.Context, string) ([]api.BoardReservationEntry, error) {
+	return nil, nil
 }

@@ -370,7 +370,7 @@ func apiErrorSourceMutationRows(f apiErrorMatrixFixture) []apiErrorMatrixRow {
 		{
 			name:       "source create file outside root",
 			method:     http.MethodPost,
-			path:       "/v1/projects/" + project.ID + "/source",
+			path:       "/v1/projects/" + project.ID + "/source?checkout_target=project",
 			body:       `{"path":"../escape.ts","kind":"file"}`,
 			wantStatus: http.StatusForbidden,
 			wantCode:   "source_path_denied",
@@ -378,7 +378,7 @@ func apiErrorSourceMutationRows(f apiErrorMatrixFixture) []apiErrorMatrixRow {
 		{
 			name:       "source create folder outside root",
 			method:     http.MethodPost,
-			path:       "/v1/projects/" + project.ID + "/source",
+			path:       "/v1/projects/" + project.ID + "/source?checkout_target=project",
 			body:       `{"path":"../escape","kind":"folder"}`,
 			wantStatus: http.StatusForbidden,
 			wantCode:   "source_path_denied",
@@ -386,7 +386,7 @@ func apiErrorSourceMutationRows(f apiErrorMatrixFixture) []apiErrorMatrixRow {
 		{
 			name:       "source create rejects unknown kind",
 			method:     http.MethodPost,
-			path:       "/v1/projects/" + project.ID + "/source",
+			path:       "/v1/projects/" + project.ID + "/source?checkout_target=project",
 			body:       `{"path":"new.ts","kind":"symlink"}`,
 			wantStatus: http.StatusBadRequest,
 			wantCode:   "invalid_request",
@@ -402,7 +402,7 @@ func apiErrorSourceMutationRows(f apiErrorMatrixFixture) []apiErrorMatrixRow {
 		{
 			name:       "source rename outside root",
 			method:     http.MethodPost,
-			path:       "/v1/projects/" + project.ID + "/source/rename",
+			path:       "/v1/projects/" + project.ID + "/source/rename?checkout_target=project",
 			body:       `{"from":"../escape.ts","to":"b.ts"}`,
 			wantStatus: http.StatusForbidden,
 			wantCode:   "source_path_denied",
@@ -418,7 +418,7 @@ func apiErrorSourceMutationRows(f apiErrorMatrixFixture) []apiErrorMatrixRow {
 		{
 			name:       "source copy outside root",
 			method:     http.MethodPost,
-			path:       "/v1/projects/" + project.ID + "/source/copy",
+			path:       "/v1/projects/" + project.ID + "/source/copy?checkout_target=project",
 			body:       `{"from":"../escape.ts","to":"b.ts"}`,
 			wantStatus: http.StatusForbidden,
 			wantCode:   "source_path_denied",
@@ -433,7 +433,7 @@ func apiErrorSourceMutationRows(f apiErrorMatrixFixture) []apiErrorMatrixRow {
 		{
 			name:       "source delete outside root",
 			method:     http.MethodDelete,
-			path:       "/v1/projects/" + project.ID + "/source?path=../escape.ts&operation_id=" + uuid.NewString(),
+			path:       "/v1/projects/" + project.ID + "/source?checkout_target=project&path=../escape.ts&operation_id=" + uuid.NewString(),
 			wantStatus: http.StatusForbidden,
 			wantCode:   "source_path_denied",
 		},

@@ -69,11 +69,11 @@ func NewStore(database db.Handle, clock Clock, authority AuthorityChecker) *Stor
 		clock:       clock,
 		authority:   authority,
 		heap:        NewDeadlineHeap(),
-		wakes:       newWakeWorkers(),
 		sampler:     newSampler(),
 		manifests:   newManifestStore(),
 		diagnostics: defaultDiagnostics{},
 	}
+	s.wakes = newWakeWorkers(s)
 	s.standing = newStandingEngine(s)
 	return s
 }

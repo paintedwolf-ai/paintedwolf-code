@@ -44,6 +44,7 @@ function makeBuffer(rootId: string, path: string, content: string): FileBuffer {
   return {
     key,
     kind: "file",
+    branchId: "",
     rootId,
     rootLabel: "root",
     fileId: `file-${path}`,
@@ -371,7 +372,7 @@ describe("FilesStageDialogs owned inline cancellation", () => {
       projectId: "proj-1",
       sessionId: "session-A",
       rootId: "root-1",
-      worktreeId: undefined,
+      checkout: { checkoutTarget: "project" },
       path: "src/alpha.ts",
       before: "const alpha = 1;\n",
       after: "const alpha = 9;\n",

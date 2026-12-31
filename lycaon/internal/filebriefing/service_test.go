@@ -3,6 +3,8 @@ package filebriefing
 import (
 	"context"
 	"errors"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -125,11 +127,14 @@ func TestDisablePurgesAndFencesLateGenerationAcrossReenable(t *testing.T) {
 	t.Parallel()
 	started := make(chan context.Context, 1)
 	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseGen := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseGen)
 	service, store, _ := serviceFixture(t, generationFunc(func(ctx context.Context, _ GenerationRequest, emit func(llm.StreamEvent)) (string, error) {
 		started <- ctx
 		<-release
-		emit(llm.StreamEvent{Delta: "Late model output."})
-		return "Late model output.", nil
+		emit(llm.StreamEvent{Delta: "Purpose: Late model output."})
+		return "Purpose: Late model output.", nil
 	}))
 	target := serviceTarget("main.go")
 	projectID := target.ProjectID
@@ -146,14 +151,17 @@ func TestDisablePurgesAndFencesLateGenerationAcrossReenable(t *testing.T) {
 		t.Fatal("disable did not cancel generation")
 	}
 	testutil.FailErr(t, "reenable", service.SetEnabled(t.Context(), true))
-	close(release)
+	releaseGen()
 	service.Wait(t.Context())
 	if _, err := store.Get(t.Context(), first.ProjectID, first.RootID, first.Path, first.TargetKey); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("late generation recreated purged record: %v", err)
 	}
 	// Re-enabling summaries does not admit results from canceled jobs.
 	select {
-	case <-stream:
+	case ev := <-stream:
+		if !strings.Contains(string(ev.Data), `"pending"`) {
+			t.Fatalf("first event = %s, want pending payload", ev.Data)
+		}
 	default:
 		t.Fatal("missing pending event")
 	}

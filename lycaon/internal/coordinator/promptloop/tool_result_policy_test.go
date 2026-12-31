@@ -173,6 +173,11 @@ func TestCappedToolResultLeavesNoSecretFragmentAnywhere(t *testing.T) {
 		}
 	}
 
+	var storedRows int
+	testutil.FailErr(t, "count stored messages", sqlDB.QueryRowContext(context.Background(), `SELECT count(*) FROM messages`).Scan(&storedRows))
+	if storedRows == 0 {
+		t.Fatal("expected stored transcript row in messages table before checking secret absence")
+	}
 	for _, fragment := range secretFragments(storageBoundarySecret) {
 		var rows int
 		testutil.FailErr(t, "query transcript and FTS", sqlDB.QueryRowContext(context.Background(), `

@@ -261,14 +261,18 @@ WHERE worker_id = sqlc.arg(worker_id) AND seq < sqlc.arg(before_seq)
 ORDER BY seq DESC LIMIT sqlc.arg(page_limit);
 
 -- name: GetWorkerResultDisposition :one
-SELECT result_id, worker_id, accounted_operation_id, accounted_at, change_state,
-       change_operation_id, landed_change_id, shelve_reason, changed_at, criteria_outcomes_json
-FROM worker_result_dispositions WHERE result_id = ?;
+SELECT d.result_id, d.worker_id, d.accounted_operation_id, d.accounted_at, d.change_state,
+       d.change_operation_id, d.landed_change_id, d.shelve_reason, d.changed_at, d.criteria_outcomes_json,
+       CAST(COALESCE(l.undone_at, '') AS TEXT) AS undone_at
+FROM worker_result_dispositions d LEFT JOIN landed_changes l ON l.id = d.landed_change_id
+WHERE d.result_id = ?;
 
 -- name: ListWorkerResultDispositions :many
-SELECT result_id, worker_id, accounted_operation_id, accounted_at, change_state,
-       change_operation_id, landed_change_id, shelve_reason, changed_at, criteria_outcomes_json
-FROM worker_result_dispositions WHERE worker_id = ? ORDER BY result_id;
+SELECT d.result_id, d.worker_id, d.accounted_operation_id, d.accounted_at, d.change_state,
+       d.change_operation_id, d.landed_change_id, d.shelve_reason, d.changed_at, d.criteria_outcomes_json,
+       CAST(COALESCE(l.undone_at, '') AS TEXT) AS undone_at
+FROM worker_result_dispositions d LEFT JOIN landed_changes l ON l.id = d.landed_change_id
+WHERE d.worker_id = ? ORDER BY d.result_id;
 
 -- name: RecordWorkerResultCriteriaOutcomes :execrows
 INSERT INTO worker_result_dispositions (result_id, worker_id, criteria_outcomes_json)
@@ -479,11 +483,13 @@ WHERE worker_id = ? AND generation = ? AND preparation_ref = ?;
 SELECT w.name,
        CAST(CASE WHEN r.settled_at IS NOT NULL THEN COALESCE(res.id, '') ELSE '' END AS TEXT) AS result_id,
        CAST(COALESCE(d.change_state, '') AS TEXT) AS change_state,
+       CAST(COALESCE(l.undone_at, '') AS TEXT) AS undone_at,
        CAST(COALESCE(d.accounted_at, '') AS TEXT) AS accounted_at
 FROM worker_rounds r
 JOIN workers w ON w.id = r.worker_id
 LEFT JOIN worker_results res ON res.worker_job_id = r.job_id
 LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
+LEFT JOIN landed_changes l ON l.id = d.landed_change_id
 WHERE r.job_id = ?;
 
 -- name: ProducerAssignmentStateForJob :one
@@ -518,6 +524,7 @@ SELECT r.changed, r.file_result,
        r.started_by, r.next_round, r.next_refused,
        CAST(COALESCE(r.result_id, '') AS TEXT) AS result_id,
        CAST(COALESCE(r.change_state, '') AS TEXT) AS change_state,
+       CAST(COALESCE(r.undone_at, '') AS TEXT) AS undone_at,
        CAST(COALESCE(r.accounted_at, '') AS TEXT) AS accounted_at
 FROM worker_round_changes r
 WHERE r.worker_id = sqlc.arg(worker_id) AND r.settled_at IS NOT NULL AND r.result_id IS NOT NULL
@@ -528,7 +535,8 @@ SELECT r.changed, r.file_result,
        r.ordinal, r.job_id, r.checkpoint_id, r.legacy_folder_holders,
        CAST(COALESCE(r.result_id, '') AS TEXT) AS result_id,
        CAST(COALESCE(r.settled_at, '') AS TEXT) AS settled_at,
-       CAST(COALESCE(r.change_state, '') AS TEXT) AS change_state
+       CAST(COALESCE(r.change_state, '') AS TEXT) AS change_state,
+       CAST(COALESCE(r.undone_at, '') AS TEXT) AS undone_at
 FROM worker_round_changes r
 WHERE r.worker_id = sqlc.arg(worker_id) AND r.ordinal < sqlc.arg(before_ordinal)
   AND r.file_result
@@ -604,6 +612,7 @@ SELECT r.file_result,
        CAST(COALESCE(r.settled_at, '') AS TEXT) AS settled_at,
        CAST(COALESCE(r.accounted_at, '') AS TEXT) AS accounted_at,
        CAST(COALESCE(r.change_state, '') AS TEXT) AS change_state,
+       CAST(COALESCE(r.undone_at, '') AS TEXT) AS undone_at,
        CAST(COALESCE(r.shelve_reason, '') AS TEXT) AS shelve_reason
 FROM worker_round_changes r
 JOIN workers w ON w.id = r.worker_id

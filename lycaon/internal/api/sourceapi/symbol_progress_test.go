@@ -104,13 +104,19 @@ func requirePendingSymbols(t *testing.T, got, want int, issues []search.Issue) {
 	t.Fatalf("got %d hits, issues=%+v; want %d hits and a pending slice", got, issues, want)
 }
 
+// prepareSymbolRoot indexes root and keeps the index resident for the test, so
+// stores of other tests in the shared catalog cannot push it out.
 func prepareSymbolRoot(t *testing.T, projectID string, root project.Root) {
 	t.Helper()
 	catalog := sourcecatalog.Process()
+	catalogRoot := sourcecatalog.Root{ID: root.ID, Path: root.Path}
+	release, err := catalog.Trees.HoldRoot(t.Context(), projectID, catalogRoot)
+	testutil.FailErr(t, "hold symbol root", err)
 	t.Cleanup(func() {
+		release()
 		testutil.FailErr(t, "release symbol root", catalog.Trees.ReleaseTreeRoot(context.Background(), root.Path))
 	})
-	testutil.FailErr(t, "prepare index", catalogtest.AwaitIndex(t.Context(), catalog, projectID, sourcecatalog.Root{ID: root.ID, Path: root.Path}))
+	testutil.FailErr(t, "prepare index", catalogtest.AwaitIndex(t.Context(), catalog, projectID, catalogRoot))
 }
 
 func symbolProgressFixture(t *testing.T, count int) (*SymbolExecutor, *project.Project, *search.SymbolPlanLeg) {

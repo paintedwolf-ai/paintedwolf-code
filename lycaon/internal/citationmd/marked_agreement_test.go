@@ -55,7 +55,13 @@ func TestMarkedAgreement(t *testing.T) {
 			if !reflect.DeepEqual(links, want) {
 				t.Fatalf("candidate links = %q, want %q", links, want)
 			}
+			for _, o := range doc.Occurrences {
+				if o.Kind == KindCitation && overlapsLiteralZone(doc, o.Node) {
+					t.Fatalf("citation %q (%+v) overlaps a literal zone %+v", o.Token, o.Node, doc.Zones)
+				}
+			}
 			if fixture.KnownDivergence != "" {
+				assertDivergentHostCitation(t, fixture, doc)
 				return
 			}
 			for _, code := range fixture.Code {
@@ -63,12 +69,78 @@ func TestMarkedAgreement(t *testing.T) {
 					t.Fatalf("code %q is outside the literal zones %+v", code, doc.Zones)
 				}
 			}
-			for _, o := range doc.Occurrences {
-				if o.Kind == KindCitation && strings.Contains(strings.Join(fixture.Code, "\n"), o.Token) {
-					t.Fatalf("citation %q taken from code", o.Token)
-				}
-			}
 		})
+	}
+}
+
+func assertDivergentHostCitation(t *testing.T, fixture markedFixture, doc Document) {
+	t.Helper()
+	const wantBracketed = "[read#9]"
+	idx := strings.Index(fixture.Source, wantBracketed)
+	if idx < 0 {
+		t.Fatalf("divergent fixture %q has no expected host citation %s", fixture.Name, wantBracketed)
+	}
+	wantNode := Span{Start: idx, End: idx + len(wantBracketed)}
+	wantSpan := Span{Start: idx + 1, End: idx + len(wantBracketed) - 1}
+	var citations []Occurrence
+	for _, o := range doc.Occurrences {
+		if o.Kind == KindCitation {
+			citations = append(citations, o)
+		}
+	}
+	if len(citations) != 1 {
+		t.Fatalf("divergent fixture %q citations = %+v, want 1 (%s at %+v)", fixture.Name, citations, wantBracketed, wantSpan)
+	}
+	got := citations[0]
+	if got.Token != "read#9" || got.Span != wantSpan || got.Node != wantNode {
+		t.Fatalf("divergent fixture %q citation = (token=%q span=%+v node=%+v), want (token=%q span=%+v node=%+v)",
+			fixture.Name, got.Token, got.Span, got.Node, "read#9", wantSpan, wantNode)
+	}
+	if fixture.Name == "list fence, line outside the item" {
+		for _, code := range []string{"code", "a"} {
+			if !inLiteralZone(doc, code) {
+				t.Fatalf("code %q is outside the literal zones %+v", code, doc.Zones)
+			}
+		}
+	}
+}
+
+func overlapsLiteralZone(doc Document, span Span) bool {
+	for _, zone := range doc.Zones {
+		if zone.Kind == ZoneLink || zone.Kind == ZoneAutolink {
+			continue
+		}
+		if span.Start < zone.Span.End && zone.Span.Start < span.End {
+			return true
+		}
+	}
+	return false
+}
+
+func TestMarkedAgreementSameTokenInCodeAndProse(t *testing.T) {
+	t.Parallel()
+
+	source := "```\n[read#9]\n```\noutside [read#9]\n"
+	doc := Parse(source, Options{})
+	proseIdx := strings.LastIndex(source, "[read#9]")
+	wantNode := Span{Start: proseIdx, End: proseIdx + len("[read#9]")}
+	wantSpan := Span{Start: proseIdx + 1, End: proseIdx + len("[read#9]") - 1}
+
+	var citations []Occurrence
+	for _, o := range doc.Occurrences {
+		if o.Kind == KindCitation {
+			citations = append(citations, o)
+		}
+	}
+	if len(citations) != 1 {
+		t.Fatalf("citations = %+v, want 1 prose occurrence", citations)
+	}
+	if citations[0].Token != "read#9" || citations[0].Span != wantSpan || citations[0].Node != wantNode {
+		t.Fatalf("citation = (token=%q span=%+v node=%+v), want prose (token=%q span=%+v node=%+v)",
+			citations[0].Token, citations[0].Span, citations[0].Node, "read#9", wantSpan, wantNode)
+	}
+	if overlapsLiteralZone(doc, citations[0].Node) {
+		t.Fatalf("prose citation %+v overlaps literal zones %+v", citations[0].Node, doc.Zones)
 	}
 }
 

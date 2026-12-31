@@ -116,10 +116,10 @@ func (s *History) queryAttributionSnapshot(
 		if stateErr != nil || state == nil {
 			return AttributionResult{}, false, stateErr
 		}
-		out, savedErr := comp.savedTextAttribution(ctx, projectID, wantVersionID, AttributionResult{
+		out, known, savedErr := comp.savedTextAttribution(ctx, projectID, wantVersionID, AttributionResult{
 			FileID: version.FileID, VersionID: wantVersionID, HeadSHA256: version.ContentSha256,
 		})
-		return out, savedErr == nil, savedErr
+		return out, known, savedErr
 	}
 	if !headFound {
 		return empty, false, nil
@@ -167,6 +167,6 @@ func (s *History) queryAttributionSnapshot(
 	if comp == nil {
 		return out, true, nil
 	}
-	out, err = comp.savedTextAttribution(ctx, projectID, head.VersionID, out)
+	out, _, err = comp.savedTextAttribution(ctx, projectID, head.VersionID, out)
 	return out, err == nil, err
 }

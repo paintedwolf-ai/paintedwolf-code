@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/textfile"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -98,6 +99,9 @@ func (s *Handler) resolveVersionBriefing(ctx context.Context, p *project.Project
 	}
 	text, err := version.Text()
 	if err != nil {
+		if errors.Is(err, textfile.ErrUnsupported) {
+			return resolvedFileBriefing{}, projectsource.ErrSourceUnsupportedEncoding
+		}
 		return resolvedFileBriefing{}, projectsource.ErrSourceBinary
 	}
 	return resolvedFileBriefing{rootID: version.RootID, path: version.Path, input: filebriefing.Input{

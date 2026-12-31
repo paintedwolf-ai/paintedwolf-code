@@ -570,6 +570,10 @@ func (s extractSink) entry(name string, isDir, isLink bool, budget *extractBudge
 	_, err = writeExtractFile(s, rel, target, rc, budget)
 	_ = rc.Close()
 	if err != nil {
+		if !s.overwrite && (errors.Is(err, os.ErrExist) || errors.Is(err, errMutationSnapshotMoved)) {
+			budget.skipped = append(budget.skipped, rel)
+			return nil
+		}
 		return err
 	}
 	return nil
@@ -578,7 +582,7 @@ func (s extractSink) entry(name string, isDir, isLink bool, budget *extractBudge
 func writeExtractFile(sink extractSink, rel string, target mutationTarget, r io.Reader, budget *extractBudget) (int64, error) {
 	remaining := budget.byteLimit() - budget.bytes
 	result, err := applyAgentStream(sink.ctx, sink.tctx, agentStreamRequest{
-		Target: target, Source: io.LimitReader(r, remaining+1),
+		Target: target, Source: io.LimitReader(r, remaining+1), KnownAbsent: !sink.overwrite,
 		BeforeCommit: func(_ fseffect.Target, staged fseffect.Result) error {
 			if staged.Bytes <= remaining {
 				return nil

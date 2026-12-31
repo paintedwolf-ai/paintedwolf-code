@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/sensitivepath"
@@ -204,11 +205,20 @@ func TestSandboxPreparationCleansUpOnFailure(t *testing.T) {
 	t.Setenv("HOME", home)
 	fixture := t.TempDir()
 	testutil.FailErr(t, "write empty fallback", os.WriteFile(filepath.Join(fixture, "fallback.json"), []byte(`{}`), 0o600))
+	var hits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer server.Close()
 	opts := SuiteOptions{LiveOptions: LiveOptions{CaptureDir: t.TempDir()}, Suite: &Suite{root: fixture}}
 	spec := SuiteCase{CorpusTask: CorpusTask{ID: "case"}, Project: ".", Sandbox: "deny_read"}
-	result := runSuiteCase(t.Context(), newLiveClient("http://127.0.0.1:1", "fixture"), opts, spec, t.TempDir(), 1, nil)
-	if result.Status != "error" {
+	result := runSuiteCase(t.Context(), newLiveClient(server.URL, "fixture"), opts, spec, t.TempDir(), 1, nil)
+	if result.Status != "error" || result.Error == "" {
 		t.Fatalf("accepted invalid fallback receipt: %+v", result)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("invalid fallback receipt contacted server %d times instead of failing during sandbox preparation", hits.Load())
 	}
 	if _, err := os.Stat(filepath.Join(home, "Documents")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("failed sandbox preparation left Documents behind: %v", err)
