@@ -64,7 +64,6 @@ multi_root:
     - terminal_open
   none:
     - command_output
-    - command_stop
     - held_result
     - held_stop
     - request_tools
@@ -261,7 +260,6 @@ families:
     - fetch_url
   command_job:
     - command_output
-    - command_stop
   held_call:
     - held_result
     - held_stop
@@ -280,7 +278,6 @@ families:
 resource_implied:
   command_jobs:
     - command_output
-    - command_stop
     - wait
   held_calls:
     - held_result
@@ -450,7 +447,6 @@ tool_classes:
   # Process-control tools whose target authorization is reviewed inside the owner.
   process_control:
     - process_list
-    - process_signal
   # Worker tools whose completed call ends the current worker round.
   ends_worker_cycle:
     - complete_leg
@@ -564,7 +560,6 @@ approval_reversibility:
   held_result: reversible
   held_stop: reversible
   complete_leg: reversible
-  command_stop: recoverable
   capture_page: recoverable
   fetch_url: recoverable
   fanout_plan: reversible
@@ -640,7 +635,6 @@ owner:
   held_result: held_calls
   held_stop: held_calls
   complete_leg: workers
-  command_stop: processes
   capture_page: browser
   fanout_plan: blueprints
   fetch_url: web_research
@@ -716,7 +710,6 @@ batch_policy:
   held_result: serial
   held_stop: serial
   complete_leg: serial
-  command_stop: serial
   capture_page: serial
   fetch_url: same_tool
   fanout_plan: serial
@@ -814,7 +807,6 @@ lifecycle:
   held_result: ephemeral_control
   held_stop: ephemeral_control
   complete_leg: db_transaction
-  command_stop: ephemeral_control
   capture_page: effect_attempt
   fetch_url: effect_attempt
   fanout_plan: db_transaction
@@ -887,7 +879,6 @@ ask_allowed:
   - ask_user
   - command
   - command_output
-  - command_stop
   - complete_leg
   - fanout_plan
   - fetch_url
