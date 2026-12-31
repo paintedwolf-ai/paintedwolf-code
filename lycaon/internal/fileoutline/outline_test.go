@@ -226,7 +226,7 @@ func TestBuildCSSOutlineAndSyntaxHealth(t *testing.T) {
 }
 
 func TestPageUsesOneDiagnosticLimitAcrossEmbeddedScripts(t *testing.T) {
-	const broken = "<script>const x = ;</script>\n"
+	const broken = "<script>let = = lost(;</script>\n"
 	for _, count := range []int{1, 19, 20, 27} {
 		got := fileoutline.AnalyzeText(t.Context(), "page.html", []byte(strings.Repeat(broken, count)))
 		if got.Parses == nil || *got.Parses || len(got.Errors) != min(count, 20) {
