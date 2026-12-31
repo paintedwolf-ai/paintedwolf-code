@@ -41,6 +41,7 @@ describe("attention ranking", () => {
 
   it("treats only needs_you as an obligation", () => {
     expect(isBlocking("needs_you")).toBe(true);
+    expect(isBlocking("error")).toBe(false);
     expect(isBlocking("finished")).toBe(false);
     expect(isBlocking("running")).toBe(false);
     expect(isBlocking(undefined)).toBe(false);
@@ -92,8 +93,17 @@ describe("indexing", () => {
   });
 
   it("keeps only the rows that are asking something of the human", () => {
-    const rows = [row({ class: "needs_you" }), row({ class: "running" })];
-    expect(blockingRows(rows)).toHaveLength(1);
+    const rows = [
+      row({ session_id: "blocked-1", class: "needs_you" }),
+      row({ session_id: "failed", class: "error" }),
+      row({ session_id: "done", class: "finished" }),
+      row({ session_id: "running", class: "running" }),
+      row({ session_id: "blocked-2", class: "needs_you" }),
+    ];
+    expect(blockingRows(rows).map((r) => r.session_id)).toEqual([
+      "blocked-1",
+      "blocked-2",
+    ]);
   });
 });
 
