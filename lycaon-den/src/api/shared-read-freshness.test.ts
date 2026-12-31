@@ -10,11 +10,16 @@ import { noticeScopeKey } from "../notices/notice-scope.ts";
 import { createProjectsStore } from "../store/projects-store.ts";
 import { connectionServicesFixture } from "../test/connection-services-fixture.ts";
 import {
+  attachKnownBackend,
   bindAppConnection,
   disconnectAppBackend,
+  onSessionEvent,
   subscribeProjectEvents,
+  waitForKnownBackendHandshake,
+  waitForProjectEvents,
 } from "../platform/connection/app-connection.ts";
 import { setBackendConnection } from "../platform/connection/backend.ts";
+import { TEST_HOST_INFO } from "../platform/connection/host-identity-test.ts";
 import { bindCreatedSession, enrichCreatedSession, resumeChatSession } from "../chat/session/session-lifecycle.ts";
 import { applySessionBootstrapWithReplay } from "../chat/session/session-chrome.ts";
 import { clearSessionChatCacheForTests } from "../chat/session/session-chat-cache.ts";
@@ -102,6 +107,62 @@ describe("connection-scoped shared read freshness", () => {
     await preDetachGet;
 
     expect(store.byId("p1")?.roots).toEqual([]);
+  });
+
+  it("reads the chat list anew after an event on an attached connection", async () => {
+    const encoder = new TextEncoder();
+    const json = (value: unknown) => new Response(JSON.stringify(value), {
+      status: 200, headers: { "Content-Type": "application/json" },
+    });
+    let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
+    const lists: ((response: Response) => void)[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/v1/host") return json(TEST_HOST_INFO);
+      if (url.pathname === "/v1/projects/p1/sessions") {
+        return new Promise<Response>((resolve) => { lists.push(resolve); });
+      }
+      if (url.pathname !== "/v1/events") return json([]);
+      return new Response(new ReadableStream<Uint8Array>({
+        start(controller) {
+          stream = controller;
+          controller.enqueue(encoder.encode(": connected\n\n"));
+          init?.signal?.addEventListener("abort", () => {
+            try { controller.close(); } catch { /* closed */ }
+          }, { once: true });
+        },
+      }), { status: 200, headers: { "Content-Type": "text/event-stream" } });
+    }));
+
+    const appStore = createAppStore();
+    const binding = bindAppConnection(connectionServicesFixture({ app: appStore }));
+    const applied = vi.fn();
+    const stopListening = onSessionEvent(applied);
+    try {
+      const client = attachKnownBackend(appStore, { baseUrl: "http://127.0.0.1:8787", apiToken: "token" });
+      expect(await waitForKnownBackendHandshake(client)).toBe(true);
+      subscribeProjectEvents(appStore, "p1");
+      expect(await waitForProjectEvents("p1")).toBe(true);
+
+      const before = client.listProjectSessions("p1");
+      await vi.waitFor(() => expect(lists).toHaveLength(1));
+      stream!.enqueue(encoder.encode(`data: ${JSON.stringify({
+        v: 1, event_id: "evt-1", cursor: "cur-1", entity_revision: 2, topic: "session",
+        published_at: "2026-12-26T00:00:02Z",
+        scope: { kind: "session", project_id: "p1", session_id: "s1" },
+        data: { id: "s1", project_id: "p1", action: "updated", status: "busy" },
+      })}\n\n`));
+      await vi.waitFor(() => expect(applied).toHaveBeenCalled());
+
+      const after = client.listProjectSessions("p1");
+      await vi.waitFor(() => expect(lists).toHaveLength(2));
+      for (const answer of lists) answer(json([]));
+      await Promise.all([before, after]);
+    } finally {
+      stopListening();
+      disconnectAppBackend();
+      binding.dispose();
+    }
   });
 
   it("prevents stale pre-cancel GET from clobbering promotion (same roots_generation) under reverse layering (B reads, A mutates, B refreshes)", async () => {

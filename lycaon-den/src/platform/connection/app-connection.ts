@@ -186,6 +186,13 @@ export function waitForKnownBackendHandshake(client: LycaonClient): Promise<bool
   return attachedHandshakes.get(client) ?? Promise.resolve(true);
 }
 
+/** Requests and events share one connection object, because running reads are tracked by it. */
+function bindConnection(connection: BackendConnection): LycaonClient {
+  const client = host.bind(connection);
+  if (host.connection) setBackendConnection(host.connection);
+  return client;
+}
+
 /** Attaches a known backend without managing its lifecycle. */
 export function attachKnownBackend(
   appStore: AppStore,
@@ -196,8 +203,7 @@ export function attachKnownBackend(
   connectInFlight = null;
   connectFailureNotices = false;
   resetBackendEventStream(appStore);
-  setBackendConnection(connection);
-  const client = host.bind(connection);
+  const client = bindConnection(connection);
   appStore.actions.setSidecarStatus("connecting");
   const generation = host.generation;
   const verified = host.handshake(client, generation).then((hostInfo) => {
@@ -329,8 +335,7 @@ async function connectAppBackendInner(
     const connection = await discover();
     host.assertCurrent(generation);
     resetBackendEventStream(appStore);
-    setBackendConnection(connection);
-    const client = host.bind(connection);
+    const client = bindConnection(connection);
     // Client discovery may finish after hydration begins.
     void invalidateContributionFrame();
     appStore.actions.setLoading(true);
