@@ -36,33 +36,43 @@ func (s CallerScope) workerFolder(source *api.ScanWorkerSource) (AuthorizedFolde
 // The path resolver addresses a branch as a single synthetic root. Recover
 // the project root ID from its layout, never from a display label.
 func (s CallerScope) branchTarget(tc tools.ToolContext, resolved projectpaths.Resolved, modelPath string) (scanFolder, string, error) {
-	denied := &toolrejection.ToolReject{Code: policycode.SandboxReadPathDenied, Data: map[string]any{"path": modelPath}}
-	if resolved.Root.ID != projectroot.WorkerBranchRootID || tc.Identity.WorkerJobID == "" ||
-		s.workerID == "" || s.parentID == "" || s.ProjectID == "" {
-		return scanFolder{}, "", denied
-	}
-	refs, err := workspace.BranchRootRefs(tc.Source.WorkerBranchRoot)
+	folder, rel, ok, err := s.resolveBranchTarget(tc, resolved)
 	if err != nil {
 		return scanFolder{}, "", err
 	}
+	if !ok {
+		return scanFolder{}, "", &toolrejection.ToolReject{Code: policycode.SandboxReadPathDenied, Data: map[string]any{"path": modelPath}}
+	}
+	return folder, rel, nil
+}
+
+func (s CallerScope) resolveBranchTarget(tc tools.ToolContext, resolved projectpaths.Resolved) (scanFolder, string, bool, error) {
+	if resolved.Root.ID != projectroot.WorkerBranchRootID || tc.Identity.WorkerJobID == "" ||
+		s.workerID == "" || s.parentID == "" || s.ProjectID == "" {
+		return scanFolder{}, "", false, nil
+	}
+	refs, err := workspace.BranchRootRefs(tc.Source.WorkerBranchRoot)
+	if err != nil {
+		return scanFolder{}, "", false, err
+	}
 	if len(refs) == 0 {
-		return scanFolder{}, "", denied
+		return scanFolder{}, "", false, nil
 	}
 	root := refs[0]
 	if len(refs) > 1 {
 		var ok bool
 		root, ok = projectroot.RootForBranchRel(refs, resolved.ScopeRel)
 		if !ok {
-			return scanFolder{}, "", denied
+			return scanFolder{}, "", false, nil
 		}
 	}
 	active, err := projectroot.ActiveRoot(tc.Source.Roots, tc.Source.ActiveRootID)
 	if err != nil || root.ID != active.ID || root.Outside {
-		return scanFolder{}, "", denied
+		return scanFolder{}, "", false, nil
 	}
 	rel := projectroot.ScopeRel(root, resolved.Abs)
 	if !filepath.IsLocal(rel) {
-		return scanFolder{}, "", denied
+		return scanFolder{}, "", false, nil
 	}
 	for _, folder := range s.Folders {
 		if folder.RootID != root.ID || folder.Incarnation == "" {
@@ -70,19 +80,19 @@ func (s CallerScope) branchTarget(tc tools.ToolContext, resolved projectpaths.Re
 		}
 		dir, err := scanbase.CanonicalPath(root.Path)
 		if err != nil {
-			return scanFolder{}, "", err
+			return scanFolder{}, "", false, err
 		}
 		if dir == folder.CanonicalPath {
-			return scanFolder{}, "", fmt.Errorf("worker scan requires an isolated folder")
+			return scanFolder{}, "", false, fmt.Errorf("worker scan requires an isolated folder")
 		}
 		owner := &api.ScanWorkerSource{
 			WorkerID: s.workerID, JobID: tc.Identity.WorkerJobID, ParentSessionID: s.parentID,
 			ProjectID: s.ProjectID, RootID: root.ID, Incarnation: folder.Incarnation, ProjectRoot: folder.CanonicalPath,
 		}
 		root.Path = dir
-		return scanFolder{root: root, worker: owner, authority: folder}, rel, nil
+		return scanFolder{root: root, worker: owner, authority: folder}, rel, true, nil
 	}
-	return scanFolder{}, "", denied
+	return scanFolder{}, "", false, nil
 }
 
 // Only materialize permitted files from a private directory target.

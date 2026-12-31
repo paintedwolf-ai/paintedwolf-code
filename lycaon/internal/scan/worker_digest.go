@@ -35,23 +35,7 @@ func WorkerScanDigest(ctx context.Context, list ScanLister, projectDir string) (
 		return nil, err
 	}
 	s := scans[0]
-	summary := &api.BoardScanSummary{
-		AssessmentID:     s.AssessmentID,
-		SourceSnapshotID: s.SourceSnapshotID,
-		ScannerCount:     1,
-		Status:           s.Status,
-		CoverageStatus:   s.CoverageStatus,
-		WarningSummary:   s.WarningSummary,
-		Categories:       s.Categories,
-		FindingsCount:    s.FindingsCount,
-		Error:            strings.TrimSpace(s.Error),
-		Trigger:          s.Trigger,
-		CreatedAt:        s.CreatedAt,
-		CompletedAt:      s.CompletedAt,
-		StartedAt:        s.StartedAt,
-		LongRunning:      s.LongRunning,
-	}
-	ApplyBoardRollup(summary, &s)
+	summary := buildScanSummary(s.AssessmentID, scans[:1])
 	locations := summary.TopLocations
 	summary.TopLocations = nil
 	digest := struct {
