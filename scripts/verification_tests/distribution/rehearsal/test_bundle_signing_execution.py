@@ -22,4 +22,6 @@ class BundleSigningTests(unittest.TestCase):
                                      "PATH": str(tools) + os.pathsep + os.environ["PATH"]},
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 2)
+        self.assertIn("APPLE_SIGNING_IDENTITY", result.stderr)
+        self.assertIn("APPLE_ENGINE_PROVISIONING_PROFILE", result.stderr)
         self.assertFalse(ran.exists())
