@@ -20,13 +20,19 @@ var versionPattern = regexp.MustCompile(`^[0-9]{3}\.[0-9]{1,3}(\.[0-9]{1,3})?$`)
 
 // Prepare returns child-only variables and cleanup to retain until the child exits.
 func Prepare(root string) ([]string, func(), error) {
+	return prepare(root, "/run/opengl-driver")
+}
+
+func prepare(root, openglDriverMarker string) ([]string, func(), error) {
 	noop := func() {}
 	config, err := readConfiguration(root)
 	if err != nil || config == nil {
 		return nil, noop, err
 	}
-	if _, err := os.Stat("/run/opengl-driver"); err == nil {
-		return nil, noop, nil
+	if openglDriverMarker != "" {
+		if _, err := os.Stat(openglDriverMarker); err == nil {
+			return nil, noop, nil
+		}
 	}
 	defaults := strings.Join(config.MesaICDs, ":")
 	if explicit := os.Getenv("VK_DRIVER_FILES"); explicit != "" && explicit != defaults {
