@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
+	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -473,7 +474,9 @@ func assertBlobAbsent(t *testing.T, store *Store, ctx context.Context, payload s
 	if _, err := store.queries.GetSourceBlobObject(ctx, digest); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("protected digest %s retained in source_blob_objects (err=%v)", digest, err)
 	}
-	exists, err := store.Content.Exists(digest)
+	rel, err := sourceblob.RelPath(digest)
+	testutil.FailErr(t, "path of protected digest", err)
+	exists, err := store.Content.Exists(rel)
 	testutil.FailErr(t, "check protected digest in blob store", err)
 	if exists {
 		t.Fatalf("protected digest %s retained as physical blob object", digest)

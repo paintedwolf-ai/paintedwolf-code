@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sync"
 	"testing"
 
@@ -135,6 +136,9 @@ func TestDeclWatchProofTransitionsLossReattachIncompleteAndFault(t *testing.T) {
 			testutil.FailErr(t, "post-transition enumerate", err)
 			if res.TreeWalks != 1 || res.FilesScanned != 0 {
 				t.Fatalf("post-transition enumerate = walks=%d scanned=%d, want 1/0", res.TreeWalks, res.FilesScanned)
+			}
+			if len(res.Rows) == 0 || !reflect.DeepEqual(res.Rows, before.Rows) {
+				t.Fatalf("post-transition rows = %+v, want %+v", res.Rows, before.Rows)
 			}
 
 			// If the new state is valid, the next call hits the warm fast path;

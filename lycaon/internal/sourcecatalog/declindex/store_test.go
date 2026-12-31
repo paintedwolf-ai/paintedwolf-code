@@ -443,19 +443,19 @@ func TestApplyUpdatesOverlappingScansBothOrdersAndCancel(t *testing.T) {
 		t.Fatalf("order2 rows = %+v, want single [NewSym]", rows2)
 	}
 
-	// Cancellation mid-transaction must roll back cleanly without leaving partial rows.
+	// The parser of the index is compared last, after the rows were written, so a
+	// scan of another parser must be rolled back whole.
 	store3, db3 := makeStore()
 	cGen := store3.nextGeneration()
-	cancelCtx, cancel := context.WithCancel(ctx)
-	cancel()
-	_, _, cancelErr := applyUpdates(cancelCtx, db3, "test-v1", cGen, []fileUpdate{makeUpdate("c.go", "rev-c", "CancelSym", cGen)}, nil, true)
-	if cancelErr == nil {
-		t.Fatal("expected error for canceled context")
+	_, _, otherErr := applyUpdates(ctx, db3, "other-parser", cGen, []fileUpdate{makeUpdate("c.go", "rev-c", "OtherSym", cGen)}, nil, true)
+	if otherErr == nil {
+		t.Fatal("a scan of another parser was published")
 	}
-	rows3, _, _, err := queryPersisted(ctx, db3, Query{}, nil, ".", nil)
-	testutil.FailErr(t, "cancel query", err)
-	if len(rows3) != 0 {
-		t.Fatalf("canceled scan left rows = %+v, want empty", rows3)
+	var left int
+	testutil.FailErr(t, "count rows after the rollback", db3.QueryRowContext(ctx,
+		"SELECT (SELECT COUNT(*) FROM decl_files) + (SELECT COUNT(*) FROM decl_rows)").Scan(&left))
+	if left != 0 {
+		t.Fatalf("the failed publication left %d rows, want none", left)
 	}
 }
 
@@ -575,8 +575,12 @@ func TestApplyUpdatesBatchDisjointnessLaterChunkOverlapAndDuplicates(t *testing.
 	batch2 = append(batch2, makeUpd("b2/f001.go", "B2DupSym001", g1))
 	_, pub2, err := applyUpdates(ctx, db, "v1", g1, batch2, nil, true)
 	testutil.FailErr(t, "batch2 overlap", err)
-	if len(pub2) != 298 {
-		t.Fatalf("batch2 published = %d, want 298 (b2/f010.go and b2/f280.go guarded by g2)", len(pub2))
+	published := make(map[string]bool, len(pub2))
+	for _, path := range pub2 {
+		published[path] = true
+	}
+	if len(published) != 298 || published["b2/f010.go"] || published["b2/f280.go"] {
+		t.Fatalf("batch2 published %d paths, want 298 without b2/f010.go and b2/f280.go, which g2 guards", len(published))
 	}
 
 	rows, _, _, err := queryPersisted(ctx, db, Query{Name: "NewerG2Sym"}, nil, ".", nil)

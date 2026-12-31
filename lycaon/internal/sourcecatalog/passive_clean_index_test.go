@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -476,6 +477,10 @@ func TestPassiveOpenReadyIndexIgnoreAndBoundaryChangesWithoutSourceEdits(t *test
 		testutil.FailErr(t, "enumerate after gitignore edit", err)
 		if after.TreeWalks != 1 {
 			t.Fatalf("after .gitignore edit TreeWalks = %d, want 1", after.TreeWalks)
+		}
+		// The catalog keeps ignored files, so the fresh walk names the same declarations.
+		if len(warm.Rows) != 2 || !slices.Equal(after.Rows, warm.Rows) {
+			t.Fatalf("rows before and after the .gitignore edit = %+v, %+v, want the same two", warm.Rows, after.Rows)
 		}
 		if got := indexStoreCount(cat); got != 0 {
 			t.Fatalf("gitignore invalidation created %d tree stores, want 0", got)
