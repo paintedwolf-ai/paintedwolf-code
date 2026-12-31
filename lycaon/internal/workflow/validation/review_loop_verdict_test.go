@@ -484,9 +484,11 @@ func TestOfferedVerdictAcceptsHostFactIDsAndNestedCitations(t *testing.T) {
 	schema := offeredVerdictSchema(t, f)
 	facts := reviewcoverage.Facts{Obligations: []reviewcoverage.Fact{{ID: "execute/leg-1"}, {ID: "ingest/scans"}}, Gaps: []reviewcoverage.Fact{{ID: "gap/123"}, {ID: "question/claim-1"}, {ID: "worker/job-1/scope"}}}
 	testutil.FailErr(t, "host ids fit offered schema", verdictcall.CheckCoverageIDs(schema, loop, facts))
-	badFacts := reviewcoverage.Facts{Obligations: []reviewcoverage.Fact{{ID: ""}}}
-	if err := verdictcall.CheckCoverageIDs(schema, loop, badFacts); err == nil {
-		t.Fatal("CheckCoverageIDs accepted a fact ID the offered schema refuses")
+	bad := []reviewcoverage.Fact{{ID: ""}}
+	for name, facts := range map[string]reviewcoverage.Facts{"obligation": {Obligations: bad}, "gap": {Gaps: bad}} {
+		if err := verdictcall.CheckCoverageIDs(schema, loop, facts); err == nil {
+			t.Fatalf("CheckCoverageIDs accepted a bad %s ID", name)
+		}
 	}
 	call := verdictCall(t, loop, loadVerdictFixture(t, f.fixture))
 	verdict := call["verdict"].(map[string]any)
