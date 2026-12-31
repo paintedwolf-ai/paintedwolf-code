@@ -2087,7 +2087,7 @@ func TestAppWiringHonorsHostTurnBlockerInRecovery(t *testing.T) {
 	}
 
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	_, err = h.App.DB.ExecContext(ctx, `
+	_, err = h.DB.ExecContext(ctx, `
 		INSERT INTO turns (id, session_id, project_id, origin, status, input_json, created_at, updated_at, progressed_at)
 		VALUES ('turn-failed-blocker', ?, ?, 'user', 'failed', '{}', ?, ?, ?)`,
 		sess.ID, sess.ProjectID, now, now, now)

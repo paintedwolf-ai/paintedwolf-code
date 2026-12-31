@@ -83,7 +83,7 @@ func TestWorkflowScanInventoryDelegatesToReadStore(t *testing.T) {
 	now := time.Now().UTC()
 	for _, sc := range []wire.CodeScan{
 		{ID: "scan-r1-a", WorkflowRunID: "run-1", CanonicalPath: "/tmp/p1", ScannerID: "opengrep", Categories: []wire.ScanCategory{wire.ScanCategorySAST}, Status: wire.CodeScanStatusComplete, CreatedAt: now},
-		{ID: "scan-r1-b", WorkflowRunID: "run-1", CanonicalPath: "/tmp/p1", ScannerID: "gitleaks", Categories: []wire.ScanCategory{wire.ScanCategorySecrets}, Status: wire.CodeScanStatusComplete, CreatedAt: now.Add(time.Second)},
+		{ID: "scan-r1-b", WorkflowRunID: "run-1", CanonicalPath: "/tmp/p1", ScannerID: "gitleaks", Categories: []wire.ScanCategory{wire.ScanCategorySecret}, Status: wire.CodeScanStatusComplete, CreatedAt: now.Add(time.Second)},
 		{ID: "scan-r2-a", WorkflowRunID: "run-2", CanonicalPath: "/tmp/p1", ScannerID: "opengrep", Categories: []wire.ScanCategory{wire.ScanCategorySAST}, Status: wire.CodeScanStatusComplete, CreatedAt: now.Add(2 * time.Second)},
 	} {
 		testutil.FailErr(t, "insert "+sc.ID, store.Runs.Insert(ctx, sc, nil, ""))

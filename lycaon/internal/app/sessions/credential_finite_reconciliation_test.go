@@ -712,8 +712,7 @@ func TestCredentialRootIdentityRevalidationAndConcurrentRootAddition(t *testing.
 
 		// Reverse membership check: detaching root B while root A remains stable
 		// must make Current report false until Await reconciles the removal.
-		_, err = files.db.ExecContext(t.Context(), `DELETE FROM project_roots WHERE id = 'r2'`)
-		testutil.FailErr(t, "detach root B", err)
+		testutil.FailErr(t, "detach root B", files.queries.DeleteProjectRoot(t.Context(), db.DeleteProjectRootParams{ID: "r2", ProjectID: "proj-1"}))
 		curAfterDetach, err := files.Current(t.Context(), "proj-1")
 		testutil.FailErr(t, "current after detaching root B", err)
 		if curAfterDetach {

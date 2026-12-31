@@ -850,7 +850,7 @@ func TestDurableSourceOperationsRetryAllSixKindsAndExcludeSynchronousReplace(t *
 		t.Fatalf("durable operations count = %d, want at least %d", len(listed.Operations), len(cases))
 	}
 	for _, op := range listed.Operations {
-		if op.ID == syncOpID || op.Operation == "replaceProjectSource" {
+		if op.OperationID == syncOpID || op.Operation == "replaceProjectSource" {
 			t.Fatalf("synchronous replaceProjectSource unexpectedly appeared in durable operation list: %+v", op)
 		}
 	}

@@ -1,6 +1,9 @@
 package api
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
 
 func TestFilterProviderPromptHistoryProjectsHistoricalKicksAndWaitsWithoutMutation(t *testing.T) {
 	kickMsg := Message{

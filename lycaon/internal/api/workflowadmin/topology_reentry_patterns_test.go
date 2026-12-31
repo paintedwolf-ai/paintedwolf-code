@@ -346,9 +346,11 @@ func runReentryPatternCase(t *testing.T, tc reentryPatternCase, timing string) {
 	if out := runstate.TopologyStageOutput(vars, tc.stage); !strings.Contains(out, "visit-2:") {
 		t.Fatalf("final stage output = %q, want visit-2 result", out)
 	}
-	finalWake, hasWake := runstate.PhaseWakeFromVars(vars)
-	if !hasWake || finalWake.EntryID <= 0 {
-		t.Fatalf("expected stamped phase_wake entry ID on final review phase, got %+v (has=%v)", finalWake, hasWake)
+	curRun, err := wfMgr.Store.Runs.Get(ctx, run.ID)
+	testutil.FailErr(t, "get final run", err)
+	finalWake := runstate.PhaseWakeFromVars(vars, curRun)
+	if finalWake.EntryID <= 0 {
+		t.Fatalf("expected stamped phase_wake entry ID on final review phase, got %+v", finalWake)
 	}
 	topoHook.mu.Lock()
 	gotEntries := append([]int64(nil), topoHook.advanceEntryIDs...)
