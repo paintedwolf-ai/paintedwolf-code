@@ -370,10 +370,6 @@ func (r *Runtime) UpdateUnit(ctx context.Context, operationID, batchID string, u
 			if errors.As(err, &refusal) {
 				return fmt.Errorf("%w: %w", orchestration.ErrTopologyChangeRefused, err)
 			}
-			var refusal workerrecords.RefusalError
-			if errors.As(err, &refusal) {
-				return fmt.Errorf("%w: %w", orchestration.ErrTopologyChangeRefused, err)
-			}
 			return err
 		}
 	}
