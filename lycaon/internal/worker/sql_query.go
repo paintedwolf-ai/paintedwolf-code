@@ -241,14 +241,18 @@ func (s *SQLStore) getTask(ctx context.Context, id string) (*api.WorkerTask, boo
 }
 
 func (s *SQLStore) readTask(ctx context.Context, id string) (*api.WorkerTask, bool, error) {
-	row, err := s.queries.GetWorkerJob(ctx, id)
+	return s.readTaskFrom(ctx, s.db, id)
+}
+
+func (s *SQLStore) readTaskFrom(ctx context.Context, source db.DBTX, id string) (*api.WorkerTask, bool, error) {
+	row, err := db.New(source).GetWorkerJob(ctx, id)
 	if db.IsNoRows(err) {
 		return nil, false, nil
 	}
 	if err != nil {
 		return nil, false, err
 	}
-	task, err := s.jobs.FromRow(ctx, s.db, row)
+	task, err := s.jobs.FromRow(ctx, source, row)
 	if err != nil {
 		return nil, false, err
 	}

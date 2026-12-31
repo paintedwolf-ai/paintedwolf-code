@@ -64,7 +64,8 @@ type PreparedStart struct {
 	// Copied says that the assignment holds text the coordinator copied.
 	Copied bool
 
-	opID string
+	baseResult string
+	opID       string
 }
 
 // actor is the coordinator that starts the worker.
@@ -132,7 +133,10 @@ func (s *WorkerStarts) Prepare(ctx context.Context, req StartRequest) (PreparedS
 	}
 	brief, after, files, name := identity.Charter, identity.AfterWorkers, identity.Files, identity.Name
 	home := project.ScopeFromToolContext(tctx.Identity.ProjectID, tctx.Source.ActiveRootID, tctx.Source.Roots, tctx.ActiveRootPath())
-	scope := identity.Scope
+	scope, reject := identity.JobScope(tctx.Identity.SessionID)
+	if reject != nil {
+		return PreparedStart{}, reject
+	}
 	planned, after, files, err := applyPlannedWorkerTask(ctx, s.deps, tctx, home.ProjectID, identity.WorkflowWorkID, name, &scope, files, after)
 	if err != nil {
 		return PreparedStart{}, err
@@ -141,7 +145,7 @@ func (s *WorkerStarts) Prepare(ctx context.Context, req StartRequest) (PreparedS
 	if err != nil {
 		return PreparedStart{}, err
 	}
-	if after, err = resolveTaskAddresses(ctx, s.deps, tctx, after, &scope); err != nil {
+	if after, err = resolveTaskPrerequisites(ctx, s.deps, tctx, after); err != nil {
 		return PreparedStart{}, err
 	}
 	if err := s.checkWorkspace(identity.AgentType, home); err != nil {
@@ -169,6 +173,7 @@ func (s *WorkerStarts) Prepare(ctx context.Context, req StartRequest) (PreparedS
 			SourceCall:      api.WorkerSourceCall{ID: call, ArgsDigest: req.digest},
 		},
 		Subject: subject,
+		baseResult: identity.Scope.BaseOverlayID,
 		opID:    "task:" + strings.TrimSpace(tctx.Identity.SessionID) + ":" + call,
 	}
 	if req.row != "" {
@@ -306,6 +311,18 @@ type StartedRound struct {
 // StartTx writes a prepared start in the caller's transaction.
 func (s *WorkerStarts) StartTx(ctx context.Context, tx *sql.Tx, p PreparedStart) (StartedRound, error) {
 	records := s.deps.WorkerRecords.Within(tx)
+	scope := p.Task.EffectiveScope()
+	if scope.BaseOverlayID != "" || p.baseResult != "" {
+		reader := workeradmission.TaskIdentityResolver{
+			Result: records.Result,
+			ReadTask: func(ctx context.Context, id string) (*api.WorkerTask, bool, error) {
+				return s.deps.Tasks.store.readTaskFrom(ctx, tx, id)
+			},
+		}
+		if err := reader.CheckPreparedBase(ctx, p.Task.ParentSessionID, p.baseResult, scope); err != nil {
+			return StartedRound{}, err
+		}
+	}
 	req := workerrecords.StartWorkerRequest{
 		Actor: p.actor(), WorkerOp: p.op("worker"), RoundOp: p.op("round"), ReviewOp: p.op("review"), BriefOp: p.op("brief"),
 		WorkerSpec: p.New, RoundSpec: workerrecords.RoundSpec{JobID: p.Task.ID, ExecutionTarget: string(p.Task.ExecutionTarget), Copied: p.Copied, StartedBy: api.WorkerRoundStartedByDispatch},

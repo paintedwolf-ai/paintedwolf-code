@@ -137,3 +137,52 @@ func TestWorkerRowStacksOnTheNamedResult(t *testing.T) {
 	f.run("promote_overlay", map[string]any{"overlay_id": second.ResultID})
 	f.wantPrimary("copy.txt", "pending\n")
 }
+
+func TestClosedWorkerAdviceStartsAWorker(t *testing.T) {
+	for _, action := range []string{"pending", "promote_overlay", "reject_overlay", "shelve_overlay"} {
+		t.Run(action, func(t *testing.T) {
+			f, first := pendingSource(t, "closed-producer")
+			if action != "pending" {
+				change := map[string]any{"overlay_id": first.ResultID}
+				if action != "promote_overlay" {
+					change["reason"] = "Set this result aside."
+				}
+				f.run(action, change)
+			}
+			_, err := f.h.Workers.Records.Close(f.ctx, f.actor, workerrecords.Op{ID: "close"}, first.WorkerID, workerrecords.CloseWithdrawn)
+			testutil.FailErr(t, "close producer", err)
+			rej := f.refused("instruct_worker", map[string]any{"worker": "producer", "instructions": "Copy the source."}, policycode.InstructWorkerClosed.String())
+			base, _ := rej.Data["overlay_id"].(string)
+			wantBase := ""
+			if action == "pending" {
+				wantBase = first.ResultID
+			}
+			if base != wantBase {
+				t.Fatalf("closed worker offered %q, want %q", base, wantBase)
+			}
+
+			args := wiring.TaskToolArgs("implementer", "Copy the source.", "copy.txt")
+			args["name"] = "consumer"
+			if base != "" {
+				args["scope"].(map[string]any)["base_overlay_id"] = base
+			}
+			_, blocked, err := f.h.Sessions.Manager.Coordinator.Guards.BeforeTool(f.ctx, f.sess, nil, "task", args)
+			if err != nil || blocked {
+				t.Fatalf("replacement worker blocked %v, error %v", blocked, err)
+			}
+			f.scripts.Push("implementer", commandCall(uuid.NewString(), "cat source.txt > copy.txt"), delivers("complete", "Copied source."))
+			f.run("task", args)
+			f.drain()
+			second := f.result("consumer", 1)
+			if action == "pending" {
+				f.run("promote_overlay", map[string]any{"overlay_id": first.ResultID})
+			}
+			f.run("promote_overlay", map[string]any{"overlay_id": second.ResultID})
+			want := "original\n"
+			if action == "pending" || action == "promote_overlay" {
+				want = "pending\n"
+			}
+			f.wantPrimary("copy.txt", want)
+		})
+	}
+}
