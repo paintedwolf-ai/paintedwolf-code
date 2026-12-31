@@ -123,10 +123,10 @@ describe("project trust publication", () => {
     const recoverySave = saveProjectTrust(client2, "project", { enabled: { agents_md: true } });
     rejectOpen(new Error("open failed"));
     await expect(failingOpen).rejects.toThrow("open failed");
-    expect(projectTrustView("project")).toMatchObject({ value: afterOpen, error: "open failed" });
+    expect(projectTrustView("project")).toMatchObject({ value: afterOpen, error: null, mutationError: "open failed" });
     resolveSave(committed);
     await recoverySave;
-    expect(projectTrustView("project")).toMatchObject({ value: committed, error: null });
+    expect(projectTrustView("project")).toMatchObject({ value: committed, error: null, mutationError: null });
   });
 
   it("does not let a save restore an abandoned project", async () => {
@@ -172,7 +172,7 @@ describe("project trust publication", () => {
 
     rejectSecond(new Error("suggestions save rejected"));
     await expect(second).rejects.toThrow("suggestions save rejected");
-    expect(projectTrustView("project")).toMatchObject({ value: firstTrust, error: "suggestions save rejected" });
+    expect(projectTrustView("project")).toMatchObject({ value: firstTrust, error: null, mutationError: "suggestions save rejected" });
   });
 
   it("recovers the per-project queue after a rejected save and publishes the next committed record", async () => {
@@ -192,11 +192,12 @@ describe("project trust publication", () => {
 
     rejectFirst(new Error("agents save rejected"));
     await expect(first).rejects.toThrow("agents save rejected");
-    expect(projectTrustView("project").error).toBe("agents save rejected");
+    expect(projectTrustView("project").error).toBeNull();
+    expect(projectTrustView("project").mutationError).toBe("agents save rejected");
 
     resolveSecond(recovered);
     await second;
-    expect(projectTrustView("project")).toMatchObject({ value: recovered, error: null });
+    expect(projectTrustView("project")).toMatchObject({ value: recovered, error: null, mutationError: null });
   });
 
   it("prevents queued saves from crossing a scope reset and keeps independent projects responsive", async () => {
