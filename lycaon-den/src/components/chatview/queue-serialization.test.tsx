@@ -491,11 +491,11 @@ describe("QueuePopover arrangement mutation serialization", () => {
     flush(() => controller.beginArrange());
     flush(() => controller.setPaused(true));
     flush(() => controller.endArrange());
-    while (fixture.pending.length > 0) {
-      fixture.pending.shift()!.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
-    }
+    await waitFor(() => {
+      for (const request of fixture.pending.splice(0)) request.resolve();
+      expect(fixture.calls.filter((c) => c.sessionId === "sess-2" && c.body.transient && c.body.hold === false)).toHaveLength(1);
+      expect(isArranging(fixture.state("sess-2"))).toBe(false);
+    });
     expect(fixture.state("sess-2").hold).toBe(true);
     expect(fixture.calls.filter((c) => c.sessionId === "sess-2" && c.body.op === "hold" && c.body.hold === false && !c.body.transient)).toHaveLength(0);
   });
