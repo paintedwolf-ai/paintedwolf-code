@@ -30,7 +30,7 @@ type ParsedBuiltin struct {
 	Handle    string
 	ControlOp string // stop | pause | resume | deliver
 	// Query wait / subscribe fields.
-	Database string // empty means default "$db/records.db" for wait when records row exists
+	Database string // empty when the program named none: RecordsDatabase
 	SQL      string
 	Mode     sqlshape.Mode
 	On       []sqlshape.Transition
@@ -88,14 +88,13 @@ func ParseWaitArgs(args []string, hasRecordsDB bool) (ParsedBuiltin, *sqlshape.R
 			}
 			return parsed, nil, nil
 		}
-		// Single SELECT without explicit database operand -> default "$db/records.db"
+		// A single SELECT names no database.
 		if len(args) == 1 && looksLikeSQL(args[0]) {
 			if !hasRecordsDB {
 				return ParsedBuiltin{}, nil, fmt.Errorf("database operand is required when session has no records database")
 			}
 			return ParsedBuiltin{
 				Kind:     BuiltinQueryWait,
-				Database: RecordsDatabase,
 				SQL:      args[0],
 				Mode:     sqlshape.ModeSatisfied,
 				Attached: map[string]string{},

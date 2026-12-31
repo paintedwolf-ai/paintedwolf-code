@@ -168,6 +168,27 @@ func run(ctx context.Context, port Port, limit time.Duration, streams commandpro
 	return builtins.Wait(ctx, parsed, nil, limit, streams)
 }
 
+// A wait that names no database reads the session's records. Their address is no
+// operand, which a program would have to be able to write.
+func TestAWaitWithoutADatabaseReadsTheRecords(t *testing.T) {
+	port, _, _ := newTestWatchPort(t, queryengine.EvalSnapshot{
+		Columns: []string{"finding_id"}, Complete: true, Rows: []queryengine.Row{{Values: []sqlshape.ParamValue{sqlshape.TextParam("f1")}, Persistable: true}},
+		Position: queryengine.PositionVector{Entries: map[queryengine.StoreKey]int64{{Store: "main", Table: "scan_findings"}: 1}},
+	})
+	builtins := Builtins{Port: port, Databases: func(operand string) (string, *toolrejection.ToolReject) {
+		return "", toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": "wait", "reason": operand})
+	}}
+	const query = "SELECT finding_id FROM scan_findings"
+	for _, words := range [][]string{{query}, {"--preview", query}, {"--change", query}} {
+		parsed, refusal, err := queryengine.ParseWaitArgs(words, true)
+		testutil.FailErr(t, "parse", Refused(t.Context(), "wait", refusal, err))
+		parsed.Preview = parsed.Preview || parsed.Mode == sqlshape.ModeChange
+		if _, err := builtins.Wait(t.Context(), parsed, nil, 0, commandprogram.Streams{}); err != nil {
+			t.Errorf("wait %q: %v", words, err)
+		}
+	}
+}
+
 func TestWaitAndSubscribeBuiltinsEndToEnd(t *testing.T) {
 	ctx := context.Background()
 
