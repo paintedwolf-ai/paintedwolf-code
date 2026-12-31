@@ -529,6 +529,7 @@ func TestAnsweredPathsReachTheAgentBesideItsOtherObservations(t *testing.T) {
 			}
 			out, facts := mgr.ToolPolicy.AfterTool(toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"})),
 				&api.Session{ID: t.Name()}, "command", map[string]any{}, "{}", 1, raised)
+			out += facts.HostNote
 			for _, code := range []policycode.Code{tc.code, policycode.SandboxTrySocketPath, policycode.SnapshotPending} {
 				if !facts.HasCode(code) {
 					t.Errorf("the result lost %s: %s", code, out)
@@ -569,6 +570,7 @@ func TestSnapshotPendingRendersAllFileStates(t *testing.T) {
 			}, nil)
 			out, facts := mgr.ToolPolicy.AfterTool(toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"})),
 				&api.Session{ID: t.Name()}, "command", map[string]any{}, "{}", 1, raised)
+			out += facts.HostNote
 			if !facts.HasCode(policycode.SnapshotPending) {
 				t.Fatalf("missing SNAPSHOT_PENDING for state %q: %s", tc.state, out)
 			}
