@@ -19,11 +19,15 @@ type ApprovalRuleMatch struct {
 	UnitID   string `json:"unit_id,omitempty"`
 	PackID   string `json:"pack_id,omitempty"`
 	Scope    string `json:"scope,omitempty"`
+	// CalledTool is set when a tool rule names the tool that was called, not
+	// only one that the call reached.
+	CalledTool bool `json:"-"`
 }
 
 // SameRule reports whether two matches cite one rule, whatever they matched.
 func (m ApprovalRuleMatch) SameRule(other ApprovalRuleMatch) bool {
 	m.Command, other.Command = "", ""
+	m.CalledTool, other.CalledTool = false, false
 	return m == other
 }
 

@@ -162,7 +162,7 @@ func (tc *ToolContext) RecordCurrentActionReview(
 	matchedRules := uniqueCompactSlice(nil, result.MatchedRules)
 	var commandRules []hitl.ApprovalRuleMatch
 	if result.WholeCommand {
-		commandRules = matchedRules
+		commandRules = slices.DeleteFunc(slices.Clone(matchedRules), func(match hitl.ApprovalRuleMatch) bool { return !match.CalledTool })
 	}
 	shown := result.Shown
 	if !slices.Contains(result.Decision.Gates(), api.GateAgentPolicyChange) {

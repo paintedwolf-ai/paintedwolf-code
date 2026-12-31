@@ -527,7 +527,8 @@ type CurrentActionReview struct {
 	ReasonSegments []string
 	Detections     []DetectionMatch
 	MatchedRules   []ApprovalRuleMatch
-	// CommandRules are the rules answered for the command as a whole.
+	// CommandRules are the rules about the command itself that an answer about
+	// the whole command settled.
 	CommandRules []ApprovalRuleMatch
 	// Shown is what the approvals of this invocation showed, never what a later
 	// step turned out to do.
@@ -605,13 +606,14 @@ func (review *CurrentActionReview) coversReasons(result *ApprovalResult) bool {
 	return true
 }
 
-// coversCommand reports whether only rules answered for the whole command ask.
-// Such a rule concerns no file, so its answer holds for each one a stage changes.
+// coversCommand reports whether only rules about the command itself ask, and it
+// was answered. They concern no file, so the answer holds for each one a stage
+// changes; a rule about a program holds for the files its card showed.
 func (review *CurrentActionReview) coversCommand(result *ApprovalResult) bool {
 	return len(result.MatchedRules) > 0 &&
 		!slices.ContainsFunc(result.Decision.Gates(), func(gate api.ApprovalGate) bool { return gate != api.GateUserRule }) &&
 		!slices.ContainsFunc(result.MatchedRules, func(match ApprovalRuleMatch) bool {
-			return match.Category == string(ApprovalGrantCategoryPath) || !slices.Contains(review.CommandRules, match)
+			return !slices.Contains(review.CommandRules, match)
 		})
 }
 

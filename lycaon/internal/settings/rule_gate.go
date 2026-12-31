@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"cmp"
 	"context"
 	"path/filepath"
 	"slices"
@@ -84,6 +85,10 @@ func (g *RuleApprovalGate) evaluate(ctx context.Context, action hitl.ProposedAct
 	verdict, decision := gate.Evaluate(facts, cfg.Posture)
 	res := &hitl.ApprovalResult{Detections: detections}
 	matches := approvalRuleMatches(matchedRules, commandTextForAction(action))
+	called := hitl.ActionInvocation{Tool: cmp.Or(action.Invocation.EntryTool, action.Invocation.Tool)}
+	for i, rule := range matchedRules {
+		matches[i].CalledTool = rule.Category == ApprovalCategoryTool && matchedToolName(rule.Pattern, called) != ""
+	}
 	if verdict != gate.Ask {
 		return res
 	}
