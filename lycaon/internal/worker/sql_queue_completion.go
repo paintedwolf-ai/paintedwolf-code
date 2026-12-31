@@ -149,6 +149,11 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 	if !won {
 		return false, nil
 	}
+	if !missing && kept.checkpointID == "" && kept.unsaved != nil && !kept.held && !kept.inRecoveryFolder && task.WorkspaceRoot != "" {
+		if err := q.Branches.settleFailedMountedRuntime(ctx, task); err != nil {
+			workerWorkspaceLog.Warn("failed to settle mounted runtime after failure", "job_id", task.ID, "error", err)
+		}
+	}
 	if !kept.any() {
 		q.Branches.destroyWorkerWorkspace(ctx, task)
 	}

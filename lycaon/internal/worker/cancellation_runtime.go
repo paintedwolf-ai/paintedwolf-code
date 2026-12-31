@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"database/sql"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -138,27 +139,49 @@ func (b *BranchService) retainUnpublishedEnd(ctx context.Context, task *api.Work
 	}
 	if rec != nil {
 		applyRecoveryRecord(kept, rec)
+	}
+	return nil
+}
+
+// settleFailedMountedRuntime unmounts a failed mounted round after FailJob has
+// committed and, only if settling actually wrote a recovery record, amends the
+// committed result to name the recovery folder.
+func (b *BranchService) settleFailedMountedRuntime(ctx context.Context, task *api.WorkerTask) error {
+	if task == nil || strings.TrimSpace(task.WorkspaceRoot) == "" {
 		return nil
 	}
-	// Mounted views are skipped by RetainCanceledWork; settle the mounted
-	// runtime so its own salvage writes a recovery record if anything changed.
 	b.mu.Lock()
 	ws := b.workerWorkspace
 	b.mu.Unlock()
-	if settler, ok := ws.(WorkerRuntimeSettler); ok {
-		if err := settler.SettleBranchRuntime(ctx, task.WorkspaceRoot, nil); err != nil {
-			return err
-		}
-		if paths, ok := b.recoveredWorkPaths(task.ID); ok {
-			kept.inRecoveryFolder = true
+	settler, ok := ws.(WorkerRuntimeSettler)
+	if !ok {
+		return nil
+	}
+	if err := settler.SettleBranchRuntime(ctx, task.WorkspaceRoot, nil); err != nil {
+		return err
+	}
+	paths, ok := b.recoveredWorkPaths(task.ID)
+	if !ok {
+		return nil
+	}
+	return b.store.inTx(ctx, func(q *db.Queries, tx *sql.Tx) error {
+		amended, err := amendResultTx(ctx, q, task.ID, func(result *api.WorkerResult) bool {
+			if result.ChangeReport == nil {
+				result.ChangeReport = &api.WorkerChangeReport{}
+			}
+			result.ChangeReport.ChangesInRecoveryFolder = true
 			for _, p := range paths {
-				if p != "" && !slices.Contains(kept.changes.Paths, p) {
-					kept.changes.Paths = append(kept.changes.Paths, p)
+				if p != "" && !slices.Contains(result.ChangeReport.ChangedPaths, p) {
+					result.ChangeReport.ChangedPaths = append(result.ChangeReport.ChangedPaths, p)
 				}
 			}
+			return true
+		})
+		if err != nil || !amended {
+			return err
 		}
-	}
-	return nil
+		return b.store.emitJobTx(ctx, tx, task.ID)
+	})
 }
 
 func applyRecoveryRecord(kept *keptChanges, rec *recovery.InterruptedWorkingRecord) {

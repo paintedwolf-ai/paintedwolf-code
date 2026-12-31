@@ -543,8 +543,11 @@ func TestEarlierCheckpointIsNotOfferedAsStoppedSecondRoundResult(t *testing.T) {
 
 	second := w.startRound("job-2", "go on")
 	writeTreeFile(t, second.WorkspaceRoot, "second.txt", "second round edit\n")
-	// Settle the runtime before Cancel so FinishCanceled runs without inspecting the view.
-	testutil.FailErr(t, "settle view before cancel", f.engine.Workspace.SettleBranchRuntime(t.Context(), second.WorkspaceRoot, nil))
+	// Release the space reserve so FinishCanceled skips optional inspection and
+	// runs the uninspected branch-checkpoint path.
+	if !f.engine.Workspace.ReleaseSpaceReserve() {
+		t.Fatal("expected space reserve to be available")
+	}
 	w.stop("job-2")
 
 	got, _ := f.engine.Tasks.Get("job-2")

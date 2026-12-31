@@ -186,10 +186,11 @@ func (s *SQLStore) releaseFolder(ctx context.Context, manager WorkerWorkspaceMan
 		}
 		if len(wsJobs) > 0 {
 			ownerTask, ok := s.getTask(ctx, wsJobs[0])
-			if ok && ownerTask != nil && ownerTask.WorkspaceRoot != "" {
+			if ok && ownerTask != nil {
+				ownerTask.WorkspaceRoot = ref.Folder
 				if retainer, ok := manager.(CanceledWorkRetainer); ok {
 					primary := projectroot.RootRef{ID: ownerTask.WorkspaceRootID, Path: ownerTask.WorkspacePath, IsPrimary: true}
-					rec, rErr := retainer.RetainCanceledWork(ctx, ownerTask.ID, ownerTask.WorkspaceRoot, ownerTask.WorkspaceBaselinePath, primary)
+					rec, rErr := retainer.RetainCanceledWork(ctx, ownerTask.ID, ref.Folder, ownerTask.WorkspaceBaselinePath, primary)
 					if rErr != nil {
 						return false, rErr
 					}
