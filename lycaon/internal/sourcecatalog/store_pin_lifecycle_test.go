@@ -419,4 +419,7 @@ func testTreeStoresUnconditionalRetirement(t *testing.T) {
 	if got := (&storeCore{retired: true}).retiredReadErr(ioErr); !errors.Is(got, pagedview.ErrExpired) {
 		t.Fatalf("retiredReadErr on retired store = %v, want pagedview.ErrExpired", got)
 	}
+	if db, tx, _, err := sC.readTx(t.Context(), TreeStatus{}); !errors.Is(err, pagedview.ErrExpired) || db != nil || tx != nil {
+		t.Fatalf("readTx on retired store = (db=%v tx=%v err=%v), want pagedview.ErrExpired", db, tx, err)
+	}
 }
