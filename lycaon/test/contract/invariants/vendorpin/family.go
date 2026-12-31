@@ -31,6 +31,8 @@ var Family = invariants.Family{Name: "vendor-pin", Invariants: []invariants.Inva
 	{Name: "scan-rule-trees-hold-only-regular-files", Claim: "Vendored rule trees contain only directories and regular files without nested Git metadata.", Anchors: []invariants.Anchor{invariants.Dir(rulesDir + "/vendor")}, Check: scanRuleTreesHoldOnlyRegularFiles},
 	{Name: "scan-rule-files-are-tracked", Claim: "Git tracks every vendored rule file as an ordinary file.", Anchors: []invariants.Anchor{invariants.Dir(rulesDir + "/vendor")}, Check: scanRuleFilesAreTracked},
 	{Name: "zxcvbn-passwords-are-pinned", Claim: "Password dictionary provenance names a pinned HTTPS source, tree digest and included paths.", Anchors: []invariants.Anchor{invariants.Decl("config", "SecretMintProvenance")}, Check: zxcvbnPasswordsArePinned},
+	{Name: "third-party-copies-are-recorded", Claim: "Every folder and patch below third_party has one ledger entry that names its release, and every entry has its folder and patches.", Anchors: []invariants.Anchor{invariants.File(thirdPartyLedger)}, Check: thirdPartyCopiesAreRecorded},
+	{Name: "third-party-copies-are-release-plus-patch", Claim: "Taking our patches back from a folder below third_party leaves exactly the recorded release files; the MLX archives and patches match their own pins.", Anchors: []invariants.Anchor{invariants.File(thirdPartyLedger)}, Check: thirdPartyCopiesAreReleasePlusPatch},
 }}
 
 var (
@@ -70,8 +72,8 @@ func vendors(r *invariants.Run) []vendor {
 }
 
 // pinned reports what a vendoring ledger entry lacks: an immutable commit,
-// the digest of the tree it produced, an https upstream, include paths.
-func pinned(r *invariants.Run, site snib.InputSite, commit, tree, upstream string, include []string, script string) {
+// the digest of the tree it produced, an https upstream.
+func pinned(r *invariants.Run, site snib.InputSite, commit, tree, upstream, script string) {
 	if !commitSHA.MatchString(commit) {
 		r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "%s: commit %q is not a 40-hex SHA; a ref alone is whatever upstream pushed last", site.Key, commit)
 	}
@@ -81,6 +83,9 @@ func pinned(r *invariants.Run, site snib.InputSite, commit, tree, upstream strin
 	if !strings.HasPrefix(upstream, "https://") {
 		r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "%s: upstream %q is not https", site.Key, upstream)
 	}
+}
+
+func includesPaths(r *invariants.Run, site snib.InputSite, include []string) {
 	if len(include) == 0 {
 		r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "%s: no include paths", site.Key)
 	}
@@ -88,7 +93,8 @@ func pinned(r *invariants.Run, site snib.InputSite, commit, tree, upstream strin
 
 func scanRuleVendorsArePinned(r *invariants.Run) {
 	for _, v := range vendors(r) {
-		pinned(r, v.site, v.Commit, v.TreeSHA256, v.Upstream, v.Include, "scripts/vendor-scan-rules.sh --only "+v.ID)
+		pinned(r, v.site, v.Commit, v.TreeSHA256, v.Upstream, "scripts/vendor-scan-rules.sh --only "+v.ID)
+		includesPaths(r, v.site, v.Include)
 		if len(v.Paths) == 0 {
 			r.ReportInput(v.site, invariants.ID{Call: "check", Finding: "violation",
 
@@ -203,6 +209,7 @@ func zxcvbnPasswordsArePinned(r *invariants.Run) {
 	rows := vendorSites(r, secretLedger, &file)
 	for i, v := range file.Vendors {
 		site := snib.InputSite{File: secretLedger, Line: rows[i].Line, Key: v.ID}
-		pinned(r, site, v.Commit, v.TreeSHA256, v.Upstream, v.Include, "scripts/vendor-zxcvbn-passwords.sh")
+		pinned(r, site, v.Commit, v.TreeSHA256, v.Upstream, "scripts/vendor-zxcvbn-passwords.sh")
+		includesPaths(r, site, v.Include)
 	}
 }

@@ -1,5 +1,29 @@
 # Vendored dependencies
 
+Every folder here is a named release plus our patches.
+[provenance.yaml](provenance.yaml) names both, and `./task test:contract` takes
+the patches back and compares the rest with the digest of the release. A change
+in a folder therefore needs its patch written again. From the repository root,
+with the unpacked release (`go mod download` leaves it in the module cache):
+
+```sh
+name=gotreesitter
+release="$(go env GOMODCACHE)/github.com/odvcencio/gotreesitter@v0.52.0"
+work="$(mktemp -d)" && cp -R "third_party/$name" "$work/b"
+(cd "$work/b" && find . -type f) | while read -r f; do
+  if [ -f "$release/$f" ]; then
+    mkdir -p "$(dirname "$work/a/$f")" && cat "$release/$f" >"$work/a/$f"
+  fi
+done
+(cd "$work" && git diff --no-index --no-prefix --no-renames --full-index a b) >"third_party/$name.patch"
+```
+
+After a change in `gotreesitter/` also run `./task codegen:parser-version`.
+`regexp2/` has two patches: `go-posix.patch` holds `syntax/posix/parse.go`
+against the Go release, `regexp2.patch` everything else. After a change to a
+patch in `mlx/`, renew its digest in `mlx/pin.json`. `tree_sha256` changes only
+with the release or the selection of files; a failed check prints the new value.
+
 ## Parser dependency
 
 `gotreesitter/` contains the complete Go module source for
@@ -154,12 +178,11 @@ The module metadata checksum is
 `h1:rTDwxRjufMKAkhTI/Mijd07nday1yOhf9qywjwz5Irw=`.
 The upstream license and source notices remain in the module directory.
 
-The [upstream manifest](gitleaks.upstream.json) records each archive member's
-digest and the files omitted from the runtime selection. The selection keeps the
-runtime packages, embedded default configuration, module metadata and license.
+The selection keeps the runtime packages, embedded default configuration, module
+metadata and license.
 The [zero-context patch](gitleaks.patch) records the local changes and additions.
-To reconstruct the fork, extract the selected files with the manifest's paths
-and apply the patch from that directory using `git apply --unidiff-zero`.
+To reconstruct the fork, extract the files that are present here and apply the
+patch from that directory using `git apply --unidiff-zero`.
 
 `DetectContext` and `DetectBounded` share the rule, decoding, allowlist and
 keyword implementations. Each decode pass folds the fragment using the same
@@ -204,8 +227,7 @@ catalog permits two decode passes.
 The complete release archive was verified before extraction against
 `h1:E5Ug7Dh264W1ymdySmiHNcDG7fmsR307APCE5R07a20=`; its module metadata is
 `h1:avUrQvPaLz2DrFNHJF0taWAFFX2C1GMSSoeiqFjcBmU=`.
-The upstream license remains included. `UPSTREAM-MANIFEST.json` records every
-verified archive member, its SHA-256 and whether it is included. The subset keeps
+The upstream license remains included. The subset keeps
 root runtime Go sources, `syntax/`, `helpers/`, module metadata and license;
 upstream tests, test data, code generation, benchmarks, CI and documentation are
 omitted. Synthetic host fixtures exercise the selected bounded entry point.
@@ -244,8 +266,8 @@ VM. The former `regex_cpu_ms` wall-clock deadline is retired in favor of
 
 The predicate grammar adapter also retains the selected Go1.26.4
 `regexp/syntax/parse.go` and generated `perl_groups.go`, with the Go BSD license,
-under `regexp2/syntax/posix/`. Their exact upstream hashes and tag are recorded
-there. Parser nodes use the standard exported AST types; the grammar algorithm
+under `regexp2/syntax/posix/`. [provenance.yaml](provenance.yaml) names
+the tag and commit. Parser nodes use the standard exported AST types; the grammar algorithm
 is unchanged. The narrow patch threads the operation meter through the existing
 parser/helper loops, class sort comparisons and growth sites, and reserves
 source-bounded recursive scratch before parser entry. This closes the otherwise
@@ -260,8 +282,8 @@ module-static storage is separate from per-operation scratch reservations.
 The POSIX source subset also retains the selected `Regexp.Equal` routine from
 that same Go release. The parser's existing alternation factoring invokes its
 metered form, including scalar and recursive comparisons; it does not escape to
-an uncancelable standard-library tree walk. The source manifest identifies the
-original file and selected excerpt. The equality algorithm is unchanged.
+an uncancelable standard-library tree walk. It is the excerpt `Regexp.Equal` of
+`src/regexp/syntax/regexp.go`. The equality algorithm is unchanged.
 
 P08 also adds opt-in `ScalarCollation` to the existing shell glob translator and
 selected POSIX parser. A collating/equivalence atom names exactly one Unicode
@@ -330,7 +352,7 @@ github.com/benhoyt/goawk/parser ./internal/tools/native/textutil/`.
 ## jq engine
 
 `gojq/` contains the library source of `github.com/itchyny/gojq` v0.12.19,
-the engine behind the structured `jq` and `jq_edit` tools and the `jq`
+commit `b7ebffbfc038677520df0bae4c8c2d877f88ffea`, the engine behind the structured `jq` and `jq_edit` tools and the `jq`
 command. Upstream module checksum:
 `h1:ttXA0XCLEMoaLOz5lSeFOZ6u6Q3QxmG46vfgI4O0DEs=`; module metadata checksum:
 `h1:5galtVPDywX8SPSOrqjGxkBeDhSxEW1gSxoy7tn1iZY=`. The upstream license
@@ -388,7 +410,8 @@ uses the complete `mlx-sys` 0.7.0 crate in
 crates.io archive hashes are recorded in `mlx/pin.json`. Upstream notices
 and both Rust crate licenses remain beside each fork.
 
-`mlx/mlx-sys.patch` records the native generation fork's changes. The
+`mlx/mlx-sys.patch` records the native generation fork's changes against the
+published crate. The
 Bialy fork keeps its corresponding changes in `paintedwolf.patch`.
 Cargo tracks the repository inputs and stages the CMake source and
 toolchain in the crate's persistent output directory. The shared
@@ -400,7 +423,7 @@ mismatched-pin refusal for the affected crate through the existing checks.
 
 ## NFSv3 protocol dependency
 
-`go-nfs/` contains the complete Go module source for
+`go-nfs/` contains the Go module source, without `.github/`, for
 `github.com/willscott/go-nfs` v0.0.4, commit
 `209a01f82ba9283bb36ec312d3908210b0b1cc89` (Apache-2.0).
 
@@ -408,6 +431,12 @@ Upstream module checksum: `h1:1vpOPAdECmoT2KmZ8u+ukO/jfvDjMEUNYhA2F1jGJtI=`.
 The upstream `LICENSE` and source notices remain in the module directory.
 `lycaon/internal/layeredfs/nfsserver` translates NFSv3 and MOUNTv3 RPCs against
 `lycaon/internal/layeredfs` using this pinned module.
+
+[go-nfs.patch](go-nfs.patch) makes RPC errors big-endian, names the missing
+program-mismatch reply code so that later codes have their RFC 5531 values, reads
+the arguments of `LINK` in the order of RFC 1813 and answers as it describes, and
+supports exclusive `CREATE`: the client's verifier is kept in the file times, so
+a repeated request succeeds and a second creator is refused.
 
 
 ## SQLite driver
