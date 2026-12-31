@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -163,10 +164,12 @@ func applyCheckpointToView(ctx context.Context, c *Coordinator, view *adapter.Pr
 		}
 	}
 
-	w := newEntryWriter(c, view, view.Core)
-	for _, e := range w.begin(m) {
+	entries := slices.Clone(m.Entries)
+	slices.SortFunc(entries, compareEntriesForReconstruction)
+	w := newEntryWriter(c.cfg.CheckpointStore, view, entries)
+	for _, e := range entries {
 		if err := applySingleEntryToView(w, e); err != nil {
-			return err
+			return errors.Join(err, w.finish())
 		}
 	}
 	if err := w.finish(); err != nil {

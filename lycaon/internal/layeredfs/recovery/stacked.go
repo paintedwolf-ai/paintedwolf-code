@@ -207,18 +207,3 @@ func (c *Coordinator) recordStackedWorker(req StackedViewRequest, parents Stacke
 	}
 	return c.SaveWorkerJournal(journal)
 }
-
-// OverlayParentChainOnMaterializedView writes a parent chain into a materialized view's own tree,
-// oldest first, reading only immutable checkpoint content. The view's Core reads the same chain as
-// parent layers, so nothing is written there: it would count as the child's own change.
-func (c *Coordinator) OverlayParentChainOnMaterializedView(view *adapter.PreparedView, newestToOldest []checkpoint.Manifest) error {
-	w := newEntryWriter(c, view, nil)
-	for _, m := range slices.Backward(newestToOldest) {
-		for _, e := range w.begin(m) {
-			if err := applySingleEntryToView(w, e); err != nil {
-				return fmt.Errorf("overlay parent entry %s: %w", e.Path.Rel, err)
-			}
-		}
-	}
-	return w.finish()
-}

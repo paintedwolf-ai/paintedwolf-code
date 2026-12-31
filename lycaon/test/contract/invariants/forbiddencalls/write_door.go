@@ -219,9 +219,7 @@ var doorExemptions = []invariants.Exemption{
 
 	// Worker branches are unpublished until snapshot completion names them complete.
 	{Call: "check", Finding: "violation", Key: "internal/layeredfs/adapter/eagercopy_content.go", Reason: "O_EXCL file in an unpublished worker tree; SnapshotComplete publishes the assembled tree"},
-	{Call: "check", Finding: "violation", Key: "internal/layeredfs/adapter/eagercopy_lower.go", Reason: "applies a parent layer to an unpublished worker tree; SnapshotComplete publishes the assembled tree"},
-	{Call: "check", Finding: "violation", Key: "internal/layeredfs/recovery/reconstruct.go", Reason: "reconstructs an unpublished branch under its provision lock; SnapshotComplete publishes it"},
-	{Call: "check", Finding: "violation", Key: "internal/layeredfs/recovery/stacked.go", Reason: "reconstructs an unpublished branch under its provision lock; SnapshotComplete publishes it"},
+	{Call: "check", Finding: "violation", Key: "internal/layeredfs/adapter/tree_writer.go", Reason: "writes checkpoint entries into an unpublished worker tree; SnapshotComplete publishes the assembled tree"},
 
 	// Copies into a staging tree the caller promotes or discards whole.
 	{Call: "check", Finding: "violation", Key: "internal/backup/stage.go", Reason: "streams into an exclusive staging tree the caller promotes"},

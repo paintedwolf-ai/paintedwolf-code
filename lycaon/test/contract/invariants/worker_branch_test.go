@@ -166,7 +166,7 @@ func (*Manager) reopenMaterializedBranch() { _ = os.RemoveAll("backing") }`,
 	} {
 		files["lycaon/internal/workspace/"+name+".go"] = "package workspace\n" + body
 	}
-	files["lycaon/internal/layeredfs/recovery/stacked.go"] = "package recovery\nfunc (c *Coordinator) stackedParents() { c.OpenCheckpointChainLayers() }\nfunc (*Coordinator) OverlayParentChainOnMaterializedView() { applySingleEntryToView() }"
+	files["lycaon/internal/layeredfs/recovery/stacked.go"] = "package recovery\nfunc (c *Coordinator) stackedParents() { c.OpenCheckpointChainLayers() }"
 	files["lycaon/internal/layeredfs/recovery/stacked_promote.go"] = "package recovery\nfunc resolveStackedPromotionPlan(c *Coordinator) { c.OpenCheckpointChainLayers() }"
 	rule := invariantstest.Rule(t, forbiddencalls.Family, "worker-folder-references")
 	result := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
