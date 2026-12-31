@@ -109,8 +109,8 @@ func (f *Folders) KeepInUse(names ...string) {
 	}
 }
 
-// KeptInUse reports whether KeepInUse marked the folder.
-func (f *Folders) KeptInUse(name string) bool {
+// keptInUse reports whether KeepInUse marked the folder.
+func (f *Folders) keptInUse(name string) bool {
 	f.inUseMu.Lock()
 	defer f.inUseMu.Unlock()
 	return f.inUse[name]
