@@ -1,11 +1,13 @@
 package sourcecatalog
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -333,6 +335,16 @@ func (p compactionPublication) startPublisher(t *testing.T) <-chan error {
 	return done
 }
 
+// awaitJoined returns once the publisher waits for the running compaction, or has ended without it.
+func (p compactionPublication) awaitJoined(t *testing.T, publisher <-chan error) {
+	t.Helper()
+	stacks := make([]byte, 4<<20)
+	testutil.WaitFor(t, "publisher joins the running compaction", func() bool {
+		return len(publisher) > 0 ||
+			bytes.Contains(stacks[:runtime.Stack(stacks, true)], []byte("(*sharedCompaction).compactHead("))
+	})
+}
+
 func (p compactionPublication) requirePublishedMarker(t *testing.T) {
 	t.Helper()
 	nav, err := p.catalog.Directories.OpenNavigation(t.Context(), "project", p.root)
@@ -400,7 +412,7 @@ func TestSharedCompactionCandidateIsolationAndSharedFailure(t *testing.T) {
 		candDone := publication.startCandidate(t.Context())
 		pubDone := publication.startPublisher(t)
 
-		time.Sleep(20 * time.Millisecond)
+		testutil.WaitForMutexWaiter(t, "publisher waits for the store", "(*Directories).", func() bool { return len(pubDone) > 0 })
 		publication.store.mu.Unlock()
 
 		if cerr := <-candDone; !errors.Is(cerr, descriptors.ErrCapacity) {
@@ -442,7 +454,7 @@ func TestSharedCompactionCandidateIsolationAndSharedFailure(t *testing.T) {
 		}()
 		pubDone := publication.startPublisher(t)
 
-		time.Sleep(25 * time.Millisecond)
+		publication.awaitJoined(t, pubDone)
 		thawed = true
 		thaw()
 

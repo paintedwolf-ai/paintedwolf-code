@@ -339,12 +339,13 @@ func TestWorkflowDeferredRecoveryRunnerStopsBeforeDatabaseClose(t *testing.T) {
 	}, sess.WorkspacePath, nil))
 
 	var dbClosed, readAfterClose, runnerStillActiveAtDBClose atomic.Bool
-	mgr.Children.Runs = &transientChildReadFault{
+	childReads := &transientChildReadFault{
 		RunsRepository: mgr.Children.Runs,
 		childID:        childID,
 		dbClosed:       &dbClosed,
 		readAfterDrop:  &readAfterClose,
 	}
+	mgr.Children.Runs = childReads
 
 	b := &serveBuilder{
 		security:  &security.Runtime{},
@@ -370,8 +371,9 @@ func TestWorkflowDeferredRecoveryRunnerStopsBeforeDatabaseClose(t *testing.T) {
 	})
 
 	testutil.FailErr(t, "startRunners", app.startRunners(context.Background()))
-	// Let the deferred recovery runner enter its backoff wait before shutting down.
-	time.Sleep(25 * time.Millisecond)
+	// A read after startup is the deferred runner's: it then waits in its backoff, where Close must reach it.
+	startupReads := childReads.calls.Load()
+	testutil.WaitFor(t, "deferred recovery retries the child read", func() bool { return childReads.calls.Load() > startupReads })
 	testutil.FailErr(t, "Close", app.Close())
 
 	if !dbClosed.Load() {

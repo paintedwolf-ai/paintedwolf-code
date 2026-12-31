@@ -3,6 +3,7 @@ package pythonruntime
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -200,6 +201,18 @@ func (c *controlledCompiler) CompileModule(ctx context.Context, wasm []byte) (wa
 	return c.Runtime.CompileModule(ctx, wasm)
 }
 
+// waitingContext reports when a call first waits for its end.
+type waitingContext struct {
+	context.Context
+	once    sync.Once
+	waiting chan struct{}
+}
+
+func (c *waitingContext) Done() <-chan struct{} {
+	c.once.Do(func() { close(c.waiting) })
+	return c.Context.Done()
+}
+
 func TestWazeroRuntimePrepareSharedRuntimeFlight(t *testing.T) {
 	t.Run("caller_leaves_compile_finishes_and_is_reused_once", func(t *testing.T) {
 		rt, err := NewWazeroRuntime(t.Context(), RuntimeConfig{WasmBytes: wasmCountedLoopModule(5)})
@@ -222,8 +235,9 @@ func TestWazeroRuntimePrepareSharedRuntimeFlight(t *testing.T) {
 
 		// Caller B joins the still-running runtime compile, then compile finishes.
 		doneB := make(chan error, 1)
-		go func() { doneB <- rt.Prepare(t.Context(), false) }()
-		time.Sleep(20 * time.Millisecond)
+		joined := &waitingContext{Context: t.Context(), waiting: make(chan struct{})}
+		go func() { doneB <- rt.Prepare(joined, false) }()
+		testutil.AwaitClosed(t, "caller B waits for the compile", joined.waiting)
 		close(ctrl.release)
 		testutil.FailErr(t, "caller B gets finished module", <-doneB)
 
@@ -248,8 +262,9 @@ func TestWazeroRuntimePrepareSharedRuntimeFlight(t *testing.T) {
 		doneB := make(chan error, 1)
 		go func() { doneA <- rt.Prepare(t.Context(), false) }()
 		<-ctrl.entered
-		go func() { doneB <- rt.Prepare(t.Context(), false) }()
-		time.Sleep(20 * time.Millisecond)
+		joined := &waitingContext{Context: t.Context(), waiting: make(chan struct{})}
+		go func() { doneB <- rt.Prepare(joined, false) }()
+		testutil.AwaitClosed(t, "caller B waits for the compile", joined.waiting)
 		close(ctrl.release)
 
 		testutil.FailErr(t, "caller A Prepare", <-doneA)
