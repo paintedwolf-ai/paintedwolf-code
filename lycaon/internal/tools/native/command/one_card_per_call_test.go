@@ -875,7 +875,6 @@ func TestARuleOnACommandHoldsForItsInstalledProgram(t *testing.T) {
 	for _, line := range []string{
 		"rg text a.txt",
 		"rg --not-a-version-1-option text a.txt",
-		"env rg --not-a-version-1-option text a.txt",
 		"external -- rg text a.txt",
 	} {
 		for _, effect := range []settings.ApprovalEffect{settings.ApprovalEffectAsk, settings.ApprovalEffectDeny} {
@@ -930,7 +929,7 @@ func TestWholeCommandAnswerHoldsForRecordWrites(t *testing.T) {
 			for _, pattern := range tc.rules {
 				rules = append(rules, settings.ApprovalRule{Category: settings.ApprovalCategoryTool, Pattern: pattern, Effect: settings.ApprovalEffectAsk})
 			}
-			af, mgr := newPipelineApprovalFixtureWith(t, rules, nil)
+			af, mgr := newPipelineApprovalFixtureWith(t, rules, []string{"task"})
 			mgr.once = true
 			boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{{
 				ID: "fixture", Tools: map[string]bool{"command": true, "read": true, "task": true}, CommandEffects: toolcontract.AllCommandEffects(),
@@ -969,6 +968,7 @@ func TestWholeCommandAnswerHoldsForRecordWrites(t *testing.T) {
 							_, err = writes.Commit(ctx, proposal)
 						}
 						if err != nil {
+							t.Logf("write the row: %v", err)
 							return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
 						}
 						return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil

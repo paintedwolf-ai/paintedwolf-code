@@ -1,9 +1,11 @@
 package workers
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -40,8 +42,35 @@ func TestImplementerReservesAndReleasesPathsAsRows(t *testing.T) {
 		commandCall(uuid.NewString(), deleteSQL("src/b.go")),
 		delivers("complete", "Reserved src/a.go"),
 	)
+	// A round has its databases only while it runs.
+	var writable []bool
+	f.scripts.DuringRound = func(ctx context.Context, jobID string) {
+		task, _, err := f.h.Workers.Tasks.ReadTask(ctx, jobID)
+		if err != nil {
+			t.Errorf("read the running task: %v", err)
+			return
+		}
+		child, err := f.h.Store.Sessions.Get(ctx, task.ChildSessionID)
+		if err != nil {
+			t.Errorf("load the running worker: %v", err)
+			return
+		}
+		host, err := f.h.Sessions.Manager.ReaderFacts.HostFacts(ctx, child, "implement")
+		if err != nil {
+			t.Errorf("read the running worker's facts: %v", err)
+			return
+		}
+		reader, err := prompts.NewReader(host, prompts.TurnProjection{ProfileID: "implement", Declared: true, Offered: []string{"command"}})
+		if err != nil {
+			t.Errorf("project the running worker's reader: %v", err)
+			return
+		}
+		writable = append(writable, reader.CanWriteRecordRelation(recordrelations.PathReservations, recordrelations.WriteFormInsert, "path") &&
+			reader.CanWriteRecordRelation(recordrelations.PathReservations, recordrelations.WriteFormDelete))
+	}
 	f.start("worker-a", "implementer", "Reserve src/a.go")
 	f.drain()
+	f.scripts.DuringRound = nil
 
 	jobA := f.worker("worker-a").Rounds[0].JobID
 	taskA, found, err := f.h.Workers.Tasks.ReadTask(f.ctx, jobA)
@@ -57,17 +86,11 @@ func TestImplementerReservesAndReleasesPathsAsRows(t *testing.T) {
 		t.Fatalf("active reservations = %+v, want [{Path: src/a.go, Agent: %s}]", held, jobA)
 	}
 
-	// Verify the reader for worker A knows it can write path_reservations, while coordinator cannot.
+	if len(writable) == 0 || slices.Contains(writable, false) {
+		t.Fatalf("the running implementer may insert and delete path_reservations: %v, want every time", writable)
+	}
 	childA, err := f.h.Store.Sessions.Get(f.ctx, taskA.ChildSessionID)
 	testutil.FailErr(t, "load child A", err)
-	hostA, err := f.h.Sessions.Manager.ReaderFacts.HostFacts(f.ctx, childA, "implement")
-	testutil.FailErr(t, "host facts A", err)
-	readerA, err := prompts.NewReader(hostA, prompts.TurnProjection{ProfileID: "implement", Declared: true, Offered: []string{"command"}})
-	testutil.FailErr(t, "reader A", err)
-	if !readerA.CanWriteRecordRelation(recordrelations.PathReservations, recordrelations.WriteFormInsert, "path") ||
-		!readerA.CanWriteRecordRelation(recordrelations.PathReservations, recordrelations.WriteFormDelete) {
-		t.Fatal("implementer reader must be able to insert and delete path_reservations")
-	}
 
 	// Worker B tries to delete worker A's reservation and must leave src/a.go intact.
 	f.scripts.Push("implementer",
