@@ -592,6 +592,7 @@ func TestAFinishedWorkerWakesAChatWhoseWaitWasTakenOver(t *testing.T) {
 		deps.RunPrompt = func(_ context.Context, wake loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
 			if wake.CompletingJobID == "job-1" {
 				turns++
+				f.owed = nil
 			}
 			return &promptresult.Result{}, nil
 		}
@@ -601,7 +602,7 @@ func TestAFinishedWorkerWakesAChatWhoseWaitWasTakenOver(t *testing.T) {
 	f.finished = true
 	f.refused(func() {
 		f.loop.Waits.InterruptSleep(t.Context(), endingSession)
-		f.loop.Nudges.NudgeAfterWorkerJobTerminal(t.Context(), endingSession, "job-1", anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{WorkerAttempt: 1})
+		f.finish(anchor.WorkerTaskFinished, "job-1")
 		f.join()
 	})
 	f.pass()

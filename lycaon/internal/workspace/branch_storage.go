@@ -187,6 +187,9 @@ func releaseFolder(ctx context.Context, stateRoot string, project *os.Root, sett
 	if err := checkProject(project); err != nil {
 		return metadataKept, err
 	}
+	if err := endBranchWriters(ctx, root); err != nil {
+		return metadataKept, err
+	}
 	var release FolderRelease
 	if settle != nil {
 		var err error
