@@ -77,20 +77,27 @@ func (d *document) callSite(i int) bool {
 	}
 	return forms(d.unit).site(i)
 }
+func isLiteralNode(kind string) bool {
+	return has("string string_literal interpreted_string_literal raw_string_literal template_string concatenated_string string_content char_literal character_literal bytes number integer float integer_literal float_literal", kind)
+}
+
 func (u *unit) target(i int) string {
 	if u.file.Lang == "dart" && u.nodes[i].Kind == "selector" {
 		return dartTarget(u, i)
 	}
 
 	j := u.callee(i)
+	if j >= 0 && isLiteralNode(u.nodes[j].Kind) {
+		return ""
+	}
 	target := strings.TrimPrefix(u.name(j), "new ")
 	if u.nodes[i].Kind == "macrocall_expression" {
 		target = strings.TrimPrefix(target, "@")
-		if _, module := macroCallee(u, i); module > 0 {
+		if _, module := macroCallee(u, i); module > 0 && !isLiteralNode(u.nodes[module].Kind) {
 			target = u.name(module) + "." + target
 		}
 	}
-	if obj := u.field(i, "object", "receiver"); obj >= 0 && obj != j {
+	if obj := u.field(i, "object", "receiver"); obj >= 0 && obj != j && !isLiteralNode(u.nodes[obj].Kind) {
 		target = u.name(obj) + "." + target
 	}
 	switch u.file.Lang {

@@ -104,28 +104,28 @@ type PrefixSource interface {
 // MatchesPrefix reports whether SQL LIKE prefix||'%' can match path. As in
 // SQLite's built-in LIKE, _ is any one character and only ASCII letters fold.
 func MatchesPrefix(path, prefix string) bool {
-	_, rest, ok := match(path, prefix)
+	rest, ok := match(path, prefix)
 	return ok && rest == ""
 }
 
 // OnWayToPrefix reports whether SQL LIKE prefix||'%' can match a path below dir.
 func OnWayToPrefix(dir, prefix string) bool {
-	_, _, ok := match(dir+"/", prefix)
+	_, ok := match(dir+"/", prefix)
 	return ok
 }
 
-// match compares until one side ends and returns what is left of both.
-func match(path, prefix string) (string, string, bool) {
+// match compares until one side ends and returns what is left of prefix.
+func match(path, prefix string) (string, bool) {
 	for path != "" && prefix != "" {
 		size := 1
 		if prefix[0] == '_' {
 			_, size = utf8.DecodeRuneInString(path)
 		} else if lower(path[0]) != lower(prefix[0]) {
-			return path, prefix, false
+			return prefix, false
 		}
 		path, prefix = path[size:], prefix[1:]
 	}
-	return path, prefix, true
+	return prefix, true
 }
 
 // FoldCase gives prefixes that differ only in the case of ASCII letters one spelling.

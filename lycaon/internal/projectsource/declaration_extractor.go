@@ -210,16 +210,6 @@ func (e fileOutlineDeclarationExtractor) ExtractDeclarations(ctx context.Context
 	return out
 }
 
-// contentDeclarations lists the declarations of one file, or none when it does
-// not say what it is. broken says that a part of it could not be read, so that
-// more of them can be missing.
-func contentDeclarations(ctx context.Context, relPath string, content []byte) (symbols []SourceSymbol, broken, err error) {
-	if !fileoutline.StatesFormat(ctx, relPath, content) {
-		return nil, nil, nil
-	}
-	return declarationsOf(fileoutline.AnalyzeText(ctx, relPath, content))
-}
-
 func declarationsOf(analysis fileoutline.Result) (symbols []SourceSymbol, broken, err error) {
 	symbols, err = sourceSymbolsFromAnalysis(analysis)
 	switch {

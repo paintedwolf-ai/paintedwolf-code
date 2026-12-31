@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/pagedview"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 )
 
 const (
@@ -29,13 +30,14 @@ const (
 // Manager owns per-root declaration stores, default extractor registration, and
 // coordinated lifecycle/invalidation operations.
 type Manager struct {
-	host         Host
-	mu           sync.Mutex
-	stores       map[string]*Store
-	extractor    DeclarationExtractor
-	openDBCount  atomic.Int64
-	beforeOpen   func(fsPath string) error
-	readMetaHook func(context.Context, *sql.DB) (metaRecord, error)
+	host          Host
+	mu            sync.Mutex
+	stores        map[string]*Store
+	extractor     DeclarationExtractor
+	openDBCount   atomic.Int64
+	secretMatcher atomic.Pointer[secretmatch.Matcher]
+	beforeOpen    func(fsPath string) error
+	readMetaHook  func(context.Context, *sql.DB) (metaRecord, error)
 }
 
 // NewManager constructs a declaration store manager bound to host callbacks.

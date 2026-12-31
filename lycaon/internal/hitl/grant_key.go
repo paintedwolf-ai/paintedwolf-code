@@ -28,7 +28,9 @@ func GrantKey(action ProposedAction) identitykey.Key {
 	}
 	roots := append([]string(nil), action.Execution.Contained.Roots...)
 	for i := range roots {
-		roots[i] = strings.TrimSpace(roots[i])
+		if strings.TrimSpace(roots[i]) == "" {
+			roots[i] = ""
+		}
 	}
 	sort.Strings(roots)
 	hostResources := canonicalIDs(action.Resources.HostResources)
@@ -50,7 +52,11 @@ func GrantKey(action ProposedAction) identitykey.Key {
 	if err != nil {
 		return ""
 	}
-	identity := tool.With(strings.TrimSpace(action.Scope.ProjectDir), string(args),
+	projectDir := action.Scope.ProjectDir
+	if strings.TrimSpace(projectDir) == "" {
+		projectDir = ""
+	}
+	identity := tool.With(projectDir, string(args),
 		strings.Join(hostResources, "\x1f"), strings.Join(families, "\x1f"), string(boundary),
 		packageIdentity)
 	// Bind reviewed socket authority independently of applied profile overlays.

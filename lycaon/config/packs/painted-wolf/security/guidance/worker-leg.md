@@ -27,7 +27,6 @@ Top-level paths in canonical display form — search and file-read paths must ex
 {% endif %}
 
 {% if scan_digest %}
-## Scan evidence
 {% for line in scan_digest %}{{ line }}
 {% endfor %}
 {% endif %}{% if has_peer_findings %}## Peer findings

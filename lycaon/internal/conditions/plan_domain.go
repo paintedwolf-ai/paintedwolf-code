@@ -76,13 +76,13 @@ func RegisterPlanDomain(reg *ConditionRegistry, deps RegistryDeps) error {
 			return ctx.ReviewLoopActive, nil
 		}},
 		{"scope_missing", func(ctx EvalContext) (bool, error) {
-			return planSectionMissingEval(ctx, deps, "## Scope", "## Plan implementation scope")
+			return planSectionMissingEval(ctx, deps, PlanScope)
 		}},
 		{"breaking_missing", func(ctx EvalContext) (bool, error) {
-			return planSectionMissingEval(ctx, deps, "## Breaking changes", "## Breaking", "## Plan breaking changes")
+			return planSectionMissingEval(ctx, deps, PlanBreaking)
 		}},
 		{"review_depth_missing", func(ctx EvalContext) (bool, error) {
-			return planSectionMissingEval(ctx, deps, "## Plan review depth")
+			return planSectionMissingEval(ctx, deps, PlanReviewDepth)
 		}},
 		{"implement_workflow_ready", func(ctx EvalContext) (bool, error) {
 			return implementWorkflowReady(ctx, deps)
@@ -99,12 +99,12 @@ func RegisterPlanDomain(reg *ConditionRegistry, deps RegistryDeps) error {
 	return nil
 }
 
-func planSectionMissingEval(ctx EvalContext, deps RegistryDeps, headings ...string) (bool, error) {
+func planSectionMissingEval(ctx EvalContext, deps RegistryDeps, section PlanSection) (bool, error) {
 	text, ok, err := planContent(ctx, deps)
 	if err != nil || !ok {
 		return err == nil, err
 	}
-	return PlanSectionMissing(text, headings...), nil
+	return section.Missing(text), nil
 }
 
 // planContent returns the run's plan text, false when it has none, or an error
@@ -140,9 +140,6 @@ func validatePlanTasks(content string) bool {
 }
 
 func planTechnicallyReady(ctx EvalContext, deps RegistryDeps) (bool, error) {
-	if BoolVar(ctx.Vars, "decomposition_validated") {
-		return true, nil
-	}
 	text, ok, err := planContent(ctx, deps)
 	if err != nil || !ok {
 		return false, err

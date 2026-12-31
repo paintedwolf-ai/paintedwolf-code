@@ -6,6 +6,8 @@ import (
 	"path"
 	"strings"
 	"unicode"
+
+	"github.com/lycaon/lycaon/internal/sourcegraph/filefacts"
 )
 
 // NearView names files before reading them, so that a question about one place
@@ -21,7 +23,7 @@ type NearView interface {
 // reach answers origin questions as a whole-inventory analysis does, reading
 // each file when the first question that it can decide is asked.
 type reach struct {
-	*analysis
+	a         *analysis
 	inventory []File
 	root      string
 	releases  []func()
@@ -57,7 +59,7 @@ func (s *Source) newReach(ctx context.Context) (*reach, error) {
 	a.goFiles = map[string][]goFile{}
 	a.packages = map[namespace][]decl{}
 	r := &reach{
-		analysis:  a,
+		a:         a,
 		inventory: sources(listed),
 		root:      fingerprint(s.id.RootID, s.id.Visibility, s.id.SnapshotID, s.version),
 		ctx:       ctx,
@@ -114,7 +116,7 @@ func (r *reach) pin(paths ...string) ([]File, error) {
 	}
 	files, err := r.near.FilesAt(r.ctx, ReadsPath, paths...)
 	if errors.Is(err, ErrInventoryPartial) {
-		r.leftOut.partial = true
+		r.a.leftOut.partial = true
 		err = nil
 	}
 	return files, err
@@ -153,40 +155,40 @@ func (r *reach) need(files []File) {
 
 func (r *reach) indexFile(f File) error {
 	if _, ok := providers[f.Lang]; !ok {
-		return r.leftOut.add(r.ctx, r.source, r.layout, omission{file: f, reason: "missing_grammar"})
+		return r.a.leftOut.add(r.ctx, r.source, r.a.layout, omission{file: f, reason: "missing_grammar"})
 	}
 	if f.Size > MaxFileBytes {
-		return r.leftOut.add(r.ctx, r.source, r.layout, omission{file: f, reason: "oversized"})
+		return r.a.leftOut.add(r.ctx, r.source, r.a.layout, omission{file: f, reason: "oversized"})
 	}
 	e, err := r.source.cache.get(r.ctx, key{r.source.version, f}, r.source.parser, r.source.view, r.source.transient)
 	switch {
 	case errors.Is(err, errParse), errors.Is(err, ErrSyntax):
-		return r.leftOut.add(r.ctx, r.source, r.layout, omission{file: f, reason: "parse_error"})
+		return r.a.leftOut.add(r.ctx, r.source, r.a.layout, omission{file: f, reason: "parse_error"})
 	case errors.Is(err, ErrSourceChanged):
-		return r.leftOut.add(r.ctx, r.source, r.layout, omission{file: f, reason: "source_changed"})
+		return r.a.leftOut.add(r.ctx, r.source, r.a.layout, omission{file: f, reason: "source_changed"})
 	case errors.Is(err, ErrLimit):
-		return r.leftOut.add(r.ctx, r.source, r.layout, omission{file: f, reason: "resource_limit"})
+		return r.a.leftOut.add(r.ctx, r.source, r.a.layout, omission{file: f, reason: "resource_limit"})
 	case err != nil:
 		return err
 	}
 	if err := r.source.chargeTo(r.ctx, &r.releases, demand{"calls": true}.estimate(e.data)); err != nil {
 		r.source.cache.unpin(e)
 		if errors.Is(err, ErrLimit) {
-			return r.leftOut.add(r.ctx, r.source, r.layout, omission{file: f, reason: "resource_limit"})
+			return r.a.leftOut.add(r.ctx, r.source, r.a.layout, omission{file: f, reason: "resource_limit"})
 		}
 		return err
 	}
 	r.releases = append(r.releases, func() { r.source.cache.unpin(e) })
-	before := len(r.docs)
-	if err := r.analysis.index(r.ctx, r.root, e.data); err != nil {
+	before := len(r.a.docs)
+	if err := r.a.index(r.ctx, r.root, e.data); err != nil {
 		return err
 	}
-	if len(r.docs) == before {
+	if len(r.a.docs) == before {
 		return nil
 	}
-	d := r.docs[len(r.docs)-1]
+	d := r.a.docs[len(r.a.docs)-1]
 	if d.unit.malformed {
-		if err := r.leftOut.add(r.ctx, r.source, r.layout, omission{file: f, reason: "parse_recovery", loss: d.unit.loss}); err != nil {
+		if err := r.a.leftOut.add(r.ctx, r.source, r.a.layout, omission{file: f, reason: "parse_recovery", loss: d.unit.loss}); err != nil {
 			return err
 		}
 	}
@@ -194,15 +196,15 @@ func (r *reach) indexFile(f File) error {
 	pkgs, goFns := extractDocNamespaces(d)
 	if d.unit.file.Lang == "go" && pkg != "" {
 		dir := path.Dir(d.unit.file.Path)
-		r.goFiles[dir] = append(r.goFiles[dir], goFile{d.unit.file.Path, pkg, d.ids[0]})
+		r.a.goFiles[dir] = append(r.a.goFiles[dir], goFile{d.unit.file.Path, pkg, d.ids[0]})
 		for _, g := range goFns {
 			key := goFunction{dir, pkg, g.name}
-			r.goFunctions[key] = append(r.goFunctions[key], d.decls[g.index])
+			r.a.goFunctions[key] = append(r.a.goFunctions[key], d.decls[g.index])
 		}
 	}
 	for _, p := range pkgs {
 		k := namespace{d.unit.file.Lang, p.name}
-		r.packages[k] = append(r.packages[k], d.decls[p.index])
+		r.a.packages[k] = append(r.a.packages[k], d.decls[p.index])
 	}
 	for i := range d.unit.nodes {
 		if d.unit.fault(i) {
@@ -224,7 +226,7 @@ func (r *reach) needModule(lang, module string) {
 			if moduleKey(f.Lang, "").lang != family {
 				continue
 			}
-			for _, name := range r.layout.moduleKeys(f) {
+			for _, name := range r.a.layout.moduleKeys(f) {
 				names[name] = append(names[name], f)
 			}
 		}
@@ -242,7 +244,7 @@ func (r *reach) needPackage(lang, pkg string) {
 	}
 	var files []File
 	for _, f := range r.inventory {
-		if f.Lang == lang && (lang != "swift" || r.layout.swiftTarget(f.Path) == pkg) {
+		if f.Lang == lang && (lang != "swift" || r.a.layout.swiftTarget(f.Path) == pkg) {
 			files = append(files, f)
 		}
 	}
@@ -268,30 +270,48 @@ func lastWord(name string) string {
 	return name[strings.LastIndexFunc(name, func(c rune) bool { return !word(c) })+1:]
 }
 
+func (r *reach) crateOf(file File) cratePlace { return r.a.crateOf(file) }
+
+func (r *reach) locate(lang, from, written string) importTarget {
+	return r.a.locate(lang, from, written)
+}
+
+func (r *reach) originDecls(origin decl, name string) []decl {
+	return r.a.originDecls(origin, name)
+}
+
+func (r *reach) originReexport(origin decl, name string) (reexport, bool) {
+	return r.a.originReexport(origin, name)
+}
+
+func (r *reach) originStars(origin decl) []filefacts.Star {
+	return r.a.originStars(origin)
+}
+
 func (r *reach) moduleOrigins(lang, module, name string) ([]decl, certainty, string) {
 	r.needModule(lang, module)
-	return r.analysis.moduleOrigins(lang, module, name)
+	return r.a.moduleOrigins(lang, module, name)
 }
 
 func (r *reach) packageOrigins(lang, pkg, name string) ([]decl, certainty, string) {
 	r.needPackage(lang, pkg)
-	return r.analysis.packageOrigins(lang, pkg, name)
+	return r.a.packageOrigins(lang, pkg, name)
 }
 
 func (r *reach) goPackage(dir string) ([]goFile, certainty, string) {
 	r.needGoDir(dir)
-	return r.analysis.goPackage(dir)
+	return r.a.goPackage(dir)
 }
 
 func (r *reach) goPackageFunctions(dir, pkg, name string) ([]decl, certainty, string) {
 	r.needGoDir(dir)
-	return r.analysis.goPackageFunctions(dir, pkg, name)
+	return r.a.goPackageFunctions(dir, pkg, name)
 }
 
 // A write from another file changes what runs, not what a name refers to, so
 // no file is read to look for one.
 func (r *reach) pythonModuleKind(module string) (pythonModule, certainty, string) {
 	r.needModule("python", module)
-	r.writes = nil
-	return r.analysis.pythonModuleKind(module)
+	r.a.writes = nil
+	return r.a.pythonModuleKind(module)
 }

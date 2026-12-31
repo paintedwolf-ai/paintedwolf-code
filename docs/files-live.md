@@ -74,7 +74,7 @@ Every project has an **outside namespace**, a root with no folder that addresses
 
 **What is on screen has its own notice.** The open file and the open folders among the rows a Files pane shows are also followed one by one through the kernel (kqueue on macOS, inotify on Linux), which reports each change to them even when file events are lost ([`internal/pathnotice`](../lycaon/internal/pathnotice)). Up to 512 are followed at once; beyond that, a path depends on file events alone.
 
-**Git and files land together.** Ref surfaces are watched, and the watcher waits while Git holds the index lock, so a checkout's files and its ref movement arrive in one batch.
+**Git and files land together.** Ref surfaces are watched, and the watcher waits while Git holds the index lock, so a checkout's files and its ref movement arrive in one batch. All open checkouts of a repository share one watch of its branches, tags and remote branches. What no watch covers is compared whenever Git status is read. Refs in Git's `reftable` format are not followed.
 
 Worker workspaces refresh only on typed triggers: disclosure, a worker change event, a finished round or a new incarnation. Reading a worker's files never renews its retention or rebuilds it.
 

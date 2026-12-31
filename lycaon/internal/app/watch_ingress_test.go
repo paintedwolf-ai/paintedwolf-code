@@ -130,9 +130,10 @@ func assertBuiltWatchScanProducer(t *testing.T, built *ServeApp, probe watchIngr
 	t.Helper()
 	ctx := t.Context()
 	scanRow := api.CodeScan{
-		ID: "watch-ingress-scan", SessionID: probe.owner.SessionID, CanonicalPath: root,
+		ScanSource: api.ScanSource{HeadSHA: "test-head"},
+		ID:         "watch-ingress-scan", SessionID: probe.owner.SessionID, CanonicalPath: root,
 		Categories: []api.ScanCategory{api.ScanCategorySecurity}, Status: api.CodeScanStatusPending,
-		CreatedAt: time.Now().UTC(), HeadSHA: "test-head", Trigger: api.ScanTriggerManual,
+		CreatedAt: time.Now().UTC(), Trigger: api.ScanTriggerManual,
 	}
 	testutil.FailErr(t, "seed requested scan", scan.NewSQLStore(built.DB).Runs.Insert(ctx, scanRow, nil, ""))
 	receipt := probe.register(t, awaitstore.Condition{Kind: "scan_done"}, watch.Authority{})

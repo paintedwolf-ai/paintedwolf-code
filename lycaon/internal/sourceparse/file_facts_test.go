@@ -522,6 +522,83 @@ func TestNeighboursAreReadTogether(t *testing.T) {
 	}
 }
 
+func loadFileFacts(t *testing.T, db *sql.DB, target string) *filefacts.File {
+	t.Helper()
+	tx, err := db.BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
+	testutil.FailErr(t, "begin read tx", err)
+	defer func() { _ = tx.Rollback() }()
+	r := filefacts.NewReader(t.Context(), tx)
+	defer func() { _ = r.Close() }()
+	heads, err := r.Heads()
+	testutil.FailErr(t, "read heads", err)
+	var found *filefacts.Head
+	for i := range heads {
+		if heads[i].Path == target {
+			found = &heads[i]
+			break
+		}
+	}
+	if found == nil {
+		return nil
+	}
+	id, f := found.ID, found.File
+	placed, err := r.Decls(id)
+	testutil.FailErr(t, "read decls", err)
+	for _, p := range placed {
+		f.Decls = append(f.Decls, p.Decl)
+	}
+	f.Sites, err = r.Sites(id)
+	testutil.FailErr(t, "read sites", err)
+	f.References, err = r.References(id)
+	testutil.FailErr(t, "read references", err)
+	f.Imports, err = r.Imports(id)
+	testutil.FailErr(t, "read imports", err)
+	scan := func(query string, each func(*sql.Rows) error) {
+		t.Helper()
+		rows, err := r.QueryContext(t.Context(), query, id)
+		testutil.FailErr(t, "query", err)
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			testutil.FailErr(t, "scan", each(rows))
+		}
+		testutil.FailErr(t, "rows err", rows.Err())
+	}
+	scan(`SELECT r.scope, a.name, m.name, n.name, r.invalid, r.reach FROM fact_forwards r
+ JOIN fact_names a ON a.id=r.alias JOIN fact_names m ON m.id=r.module JOIN fact_names n ON n.id=r.name WHERE r.file=? ORDER BY r.ord`, func(rows *sql.Rows) error {
+		var fw filefacts.Forward
+		if err := rows.Scan(&fw.Scope, &fw.Alias, &fw.Module, &fw.Name, &fw.Invalid, &fw.Reach); err != nil {
+			return err
+		}
+		f.Forwards = append(f.Forwards, fw)
+		return nil
+	})
+	scan("SELECT n.name, p.slot FROM fact_packages p JOIN fact_names n ON n.id=p.name WHERE p.file=? ORDER BY p.ord", func(rows *sql.Rows) error {
+		var p filefacts.Package
+		if err := rows.Scan(&p.Name, &p.Decl); err != nil {
+			return err
+		}
+		f.Packages = append(f.Packages, p)
+		return nil
+	})
+	scan("SELECT n.name, p.name, g.slot FROM fact_go_functions g JOIN fact_names n ON n.id=g.name JOIN fact_names p ON p.id=g.package WHERE g.file=? ORDER BY g.ord", func(rows *sql.Rows) error {
+		var g filefacts.GoFunction
+		if err := rows.Scan(&g.Name, &g.Package, &g.Decl); err != nil {
+			return err
+		}
+		f.GoFunctions = append(f.GoFunctions, g)
+		return nil
+	})
+	scan("SELECT n.name, c.anchor, c.own FROM fact_changed_modules c JOIN fact_names n ON n.id=c.module WHERE c.file=? ORDER BY c.ord", func(rows *sql.Rows) error {
+		var m filefacts.Module
+		if err := rows.Scan(&m.Name, &m.From, &m.Own); err != nil {
+			return err
+		}
+		f.Changed = append(f.Changed, m)
+		return nil
+	})
+	return &f
+}
+
 func TestFileFactsSurviveTheDatabase(t *testing.T) {
 	t.Parallel()
 	db := factDatabase(t)
@@ -537,8 +614,7 @@ func TestFileFactsSurviveTheDatabase(t *testing.T) {
 	}
 	check := func(path string, want *filefacts.File) {
 		t.Helper()
-		got, err := filefacts.Load(t.Context(), db, path)
-		testutil.FailErr(t, "load "+path, err)
+		got := loadFileFacts(t, db, path)
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("%s came back as\n%+v\nwant\n%+v", path, got, want)
 		}

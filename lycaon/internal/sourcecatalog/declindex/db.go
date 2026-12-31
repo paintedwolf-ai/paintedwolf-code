@@ -229,6 +229,10 @@ func loadFilesForPaths(ctx context.Context, db *sql.DB, paths []string) (map[str
 // older scan finishing last can never overwrite newer rows. The revision
 // advances only when an answer changes, not when a scan confirms one.
 func applyUpdates(ctx context.Context, db *sql.DB, parserVersion string, scanGen uint64, updates []fileUpdate, tombstones []string, fastInsert bool) (uint64, []string, error) {
+	return applyUpdatesScreened(ctx, db, parserVersion, scanGen, updates, tombstones, fastInsert, defaultScreenFunc(ctx))
+}
+
+func applyUpdatesScreened(ctx context.Context, db *sql.DB, parserVersion string, scanGen uint64, updates []fileUpdate, tombstones []string, fastInsert bool, screen func(string) string) (uint64, []string, error) {
 	if len(updates) == 0 && len(tombstones) == 0 {
 		var rev uint64
 		_ = db.QueryRowContext(ctx, "SELECT revision FROM decl_meta WHERE id=1").Scan(&rev)
@@ -241,6 +245,7 @@ func applyUpdates(ctx context.Context, db *sql.DB, parserVersion string, scanGen
 	defer func() { _ = tx.Rollback() }()
 
 	facts := filefacts.NewWriter(ctx, tx)
+	facts.SetScreen(screen)
 	defer func() { _ = facts.Close() }()
 
 	var publishedPaths []string
@@ -255,11 +260,11 @@ func applyUpdates(ctx context.Context, db *sql.DB, parserVersion string, scanGen
 
 	if useFastInsert {
 		changed = true
-		publishedPaths, err = insertFilesFast(ctx, tx, parserVersion, updates)
+		publishedPaths, err = insertFilesFast(ctx, tx, parserVersion, updates, screen)
 		if err != nil {
 			return 0, nil, err
 		}
-		batcher := newDeclRowBatcher(ctx, tx)
+		batcher := newDeclRowBatcher(ctx, tx, screen)
 		for _, u := range updates {
 			if err := putFacts(facts, u); err != nil {
 				return 0, nil, err
@@ -324,7 +329,7 @@ func applyUpdates(ctx context.Context, db *sql.DB, parserVersion string, scanGen
 			}
 			defer func() { _ = upsertFile.Close() }()
 
-			batcher := newDeclRowBatcher(ctx, tx)
+			batcher := newDeclRowBatcher(ctx, tx, screen)
 			for _, u := range updates {
 				rec, err := scanFileRecord(current.QueryRowContext(ctx, u.path))
 				existed := err == nil
@@ -341,7 +346,7 @@ func applyUpdates(ctx context.Context, db *sql.DB, parserVersion string, scanGen
 						return 0, nil, err
 					}
 				}
-				if _, err := upsertFile.ExecContext(ctx, u.path, u.revisionKey, u.contentSHA256, u.settled, parserVersion, string(u.state), u.errorMsg, u.writeGen); err != nil {
+				if _, err := upsertFile.ExecContext(ctx, u.path, u.revisionKey, u.contentSHA256, u.settled, parserVersion, string(u.state), screenString(screen, u.errorMsg), u.writeGen); err != nil {
 					return 0, nil, err
 				}
 				publishedPaths = append(publishedPaths, u.path)

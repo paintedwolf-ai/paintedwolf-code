@@ -49,8 +49,6 @@ func selectPaths(names []string) scanSelection {
 	return scanSelection{exact: exact}
 }
 
-func (s scanSelection) full() bool { return len(s.exact) == 0 && s.prefix == "" }
-
 // spells reports whether the selection contains name itself or a path below it.
 func (s scanSelection) spells(name string) bool {
 	if _, ok := s.exact[name]; ok {

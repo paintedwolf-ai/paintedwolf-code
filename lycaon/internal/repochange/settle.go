@@ -16,11 +16,6 @@ func SettleRootStatus(ctx context.Context, root string, maxWait time.Duration) S
 	return processWatchers().SettleStatus(ctx, root, maxWait)
 }
 
-// SettleProvesOrder reports whether a quiet settle also proves that every
-// earlier local change under the root has been delivered. A platform whose
-// stream can deliver the settle marker ahead of older changes does not.
-func SettleProvesOrder() bool { return settleMarkerOrdered }
-
 // SettleStatus flushes any live watcher for root into the debouncer, expedites
 // pending bursts, and waits for every pending or running delivery for root to
 // finish under one maxWait deadline.
@@ -52,6 +47,9 @@ func (r *watcherRegistry) SettleStatus(ctx context.Context, root string, maxWait
 		status = w.flushStatus(settleCtx)
 		if status == SettleUnsettled {
 			return SettleUnsettled
+		}
+		if repository, ok := w.refs.watched(); ok {
+			repository.settle(settleCtx)
 		}
 	}
 	for _, done := range r.debounce.expedite(key) {
@@ -144,8 +142,7 @@ func (w *worktreeWatcher) drainPending(ctx context.Context) SettleStatus {
 			if !ok {
 				return SettleUnsettled
 			}
-			w.debounce.NotifyWorktreeChangesWithCause(ctx, w.root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher, CauseWatcherResync)
-			w.refs.reconcile(ctx, w.addRefDir)
+			w.handleWatcherResync(ctx)
 		default:
 			return status
 		}

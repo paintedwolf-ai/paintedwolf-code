@@ -44,19 +44,6 @@ func joinDots(parts ...string) string {
 	return strings.Join(out, ".")
 }
 
-func (m moduleRef) member(name string) moduleRef {
-	m.name = joinDots(m.name, name)
-	return m
-}
-
-// parent splits off the last part of the name.
-func (m moduleRef) parent() (moduleRef, string) {
-	cut := strings.LastIndexByte(m.name, '.')
-	last := m.name[cut+1:]
-	m.name = m.name[:max(cut, 0)]
-	return m, last
-}
-
 // place is the name that a reference in f is looked up by. A reference that
 // leaves its package or crate has none.
 func (l sourceLayout) place(f File, m moduleRef) (string, bool) {

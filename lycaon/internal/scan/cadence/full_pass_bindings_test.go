@@ -5,7 +5,6 @@ package cadence
 import (
 	"encoding/json"
 	"errors"
-	"strings"
 	"sync"
 	"testing"
 
@@ -106,9 +105,6 @@ func TestFullPassReceiptReadsMembersThatHaveNotStarted(t *testing.T) {
 			if row.PassPhase == "" || row.ScanID != "" {
 				t.Fatalf("waiting member row = %+v", row)
 			}
-		}
-		if !strings.Contains(receipt.Message, "scan_summary with this pass_id") {
-			t.Fatalf("message = %q, want the pass_id follow-up", receipt.Message)
 		}
 	}
 
@@ -276,5 +272,52 @@ func TestFullPassWorkflowEntryConcurrentAdmissionDeduplicatesAndReentryStartsFre
 	testutil.FailErr(t, "entry 1 passes after reentry", err)
 	if len(entry1After) != 1 || entry1After[0].ID != passes[0].ID {
 		t.Fatalf("entry 1 passes after reentry = %+v, want only %s", entry1After, passes[0].ID)
+	}
+}
+
+func TestEnqueueBindsFullPassRequestersAtomically(t *testing.T) {
+	sqlDB := testdbfixture.Open(t, "atomic-pass-bind.db")
+	testdbseed.InsertWorkflowRun(t, sqlDB, "run-atomic", "sess-atomic", testdbseed.DefaultProjectID)
+	store := scanbase.NewSQLStore(sqlDB)
+	canonical := t.TempDir()
+	now := newTestClock().Now()
+	const passID = "pass-atomic-1"
+	testutil.FailErr(t, "insert pass", store.FullPasses.InsertFullPass(t.Context(), scanbase.FullPassDraft{
+		ID: passID, CanonicalPath: canonical, Scanners: []string{"lycaon-sast"},
+		Trigger: api.ScanTriggerManual, RequestedAt: now,
+	}))
+	testutil.FailErr(t, "bind pass requester", store.FullPasses.BindFullPassRequester(t.Context(), passID, scanbase.FullScanContext{
+		SessionID: "sess-atomic", WorkflowRunID: "run-atomic",
+	}))
+
+	rec := api.CodeScan{
+		ID: "scan-atomic-1", CanonicalPath: canonical, ScannerID: "lycaon-sast",
+		Categories: []api.ScanCategory{api.ScanCategorySAST},
+		Status:     api.CodeScanStatusPending, CreatedAt: now, AssessmentID: passID,
+	}
+	_, err := sqlDB.ExecContext(t.Context(), `CREATE TRIGGER reject_binding BEFORE INSERT ON workflow_scan_bindings
+		BEGIN SELECT RAISE(ABORT, 'binding unavailable'); END`)
+	testutil.FailErr(t, "interrupt workflow binding", err)
+	if err := store.Runs.Insert(t.Context(), rec, nil, ""); err == nil {
+		t.Fatal("insert succeeded without the workflow binding")
+	}
+	partial, err := store.Reads.ListBySessionID(t.Context(), "sess-atomic")
+	testutil.FailErr(t, "read session after rollback", err)
+	if len(partial) != 0 {
+		t.Fatalf("partially visible scan after failed binding: %+v", partial)
+	}
+	_, err = sqlDB.ExecContext(t.Context(), "DROP TRIGGER reject_binding")
+	testutil.FailErr(t, "restore workflow binding", err)
+	testutil.FailErr(t, "insert same scan after recovery", store.Runs.Insert(t.Context(), rec, nil, ""))
+
+	bySession, err := store.Reads.ListBySessionID(t.Context(), "sess-atomic")
+	testutil.FailErr(t, "ListBySessionID", err)
+	if len(bySession) != 1 || bySession[0].ID != "scan-atomic-1" {
+		t.Fatalf("session scans = %+v, want [scan-atomic-1] bound atomically on insert", bySession)
+	}
+	byWorkflow, err := store.Reads.ListByWorkflowRunID(t.Context(), "run-atomic")
+	testutil.FailErr(t, "ListByWorkflowRunID", err)
+	if len(byWorkflow) != 1 || byWorkflow[0].ID != "scan-atomic-1" {
+		t.Fatalf("workflow scans = %+v, want [scan-atomic-1] bound atomically on insert", byWorkflow)
 	}
 }

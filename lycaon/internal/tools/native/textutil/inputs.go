@@ -3,12 +3,9 @@ package textutil
 import (
 	"errors"
 	"io"
-	"io/fs"
 	"strings"
-	"syscall"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
-	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -70,7 +67,7 @@ func (r *operandReader) Read(p []byte) (int, error) {
 		reader, revision, err := r.inv.capture(r.paths, r.operand)
 		if err != nil {
 			r.closed = true
-			if reason, ok := ordinary(err); ok {
+			if reason, ok := projectpaths.UtilityFailure(r.inv.ports.ToolContext.Effects.Out, r.operand.Value, err); ok {
 				status := 1
 				if r.inv.spec.Name == "sort" || r.inv.spec.Name == "sed" {
 					status = 2
@@ -165,31 +162,4 @@ func closeSources(sources []source) {
 	for _, s := range sources {
 		_ = s.reader.Close()
 	}
-}
-
-// ordinary classifies an input failure the utility reports and survives.
-func ordinary(err error) (string, bool) {
-	if reject := toolrejection.AsToolReject(err); reject != nil {
-		switch reject.Code {
-		case policycode.ReadPathNotFound:
-			return projectpaths.UtilityMessage(syscall.ENOENT), true
-		case policycode.ReadIsDirectory:
-			return projectpaths.UtilityMessage(syscall.EISDIR), true
-		}
-		return "", false
-	}
-	var pathErr *projectpaths.PathError
-	if errors.As(err, &pathErr) {
-		return "", false
-	}
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return projectpaths.UtilityMessage(syscall.ENOENT), true
-	case errors.Is(err, fs.ErrPermission):
-		return projectpaths.UtilityMessage(syscall.EACCES), true
-	}
-	if errors.Is(err, syscall.EISDIR) {
-		return projectpaths.UtilityMessage(syscall.EISDIR), true
-	}
-	return "", false
 }

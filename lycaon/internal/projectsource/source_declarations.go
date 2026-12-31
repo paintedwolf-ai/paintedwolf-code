@@ -4,11 +4,8 @@ import (
 	"context"
 	"fmt"
 	"path"
-	"runtime"
 	"slices"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
@@ -103,46 +100,6 @@ func DeclarationFilesFromHits(hits []DeclarationSearchHit) []DeclarationFile {
 		files[at].Snippets = append(files[at].Snippets, hit.Snippet)
 	}
 	return files
-}
-
-// declarationParseWorkers bounds concurrent per-file parsing.
-func declarationParseWorkers(files int) int {
-	n := min(runtime.NumCPU(), 8)
-	return max(1, min(n, files))
-}
-
-// parseDeclarations outlines files concurrently; pick projects each file's
-// declarations, and results keep file order. incomplete reports files whose
-// declarations are not all known.
-func parseDeclarations[T any](
-	ctx context.Context,
-	p ProjectSource,
-	files []DeclarationFile,
-	pick func(file DeclarationFile, symbols []SourceSymbol, content string) []T,
-) (perFile [][]T, incomplete bool) {
-	perFile = make([][]T, len(files))
-	var wg sync.WaitGroup
-	var sawIncomplete atomic.Bool
-	sem := make(chan struct{}, declarationParseWorkers(len(files)))
-	for i, file := range files {
-		if ctx.Err() != nil {
-			sawIncomplete.Store(true)
-			break
-		}
-		wg.Add(1)
-		sem <- struct{}{}
-		go func() {
-			defer wg.Done()
-			defer func() { <-sem }()
-			found := ReadSourceDeclarations(ctx, p, file.RootID, file.Path)
-			if found.Problem != "" {
-				sawIncomplete.Store(true)
-			}
-			perFile[i] = pick(file, found.Symbols, found.Content)
-		}()
-	}
-	wg.Wait()
-	return perFile, sawIncomplete.Load()
 }
 
 // FileDeclarations are the declarations of one file at one exact read.

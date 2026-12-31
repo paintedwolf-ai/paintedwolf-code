@@ -628,7 +628,7 @@ func (s *Stored) bind(a *analysis, file *storedFile, stored filefacts.Reference)
 }
 
 func storedNodeID(file *storedFile, n filefacts.Node) string {
-	return nodeID(file.prefix, n.Index, Node{Kind: n.Kind, Parent: n.Parent, Start: n.Start, End: n.End})
+	return nodeID(file.prefix, n.Index, Node{Kind: n.Kind, Parent: n.Parent, Start: n.Start, End: n.End, Line: n.Line, Column: n.Column})
 }
 
 func (s *Stored) goDeclares(file *storedFile, name string) bool {

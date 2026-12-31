@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/sourcegraph/filefacts"
@@ -404,11 +403,6 @@ func FormatRevisionKey(info os.FileInfo, stamp FileStamp) string {
 		stamp.Device, stamp.Inode, _ = fspath.StatDevIno(info)
 	}
 	return fmt.Sprintf("%d:%d:%d:%x:%d:%d", info.Size(), stamp.Modified, stamp.Changed, uint32(info.Mode()), stamp.Device, stamp.Inode)
-}
-
-// CatalogMetaPrefix formats the (size:mtime:) prefix used by index-discovered files.
-func CatalogMetaPrefix(size int64, modTime time.Time) string {
-	return fmt.Sprintf("%d:%d:", size, modTime.UnixNano())
 }
 
 // PathInSubtree reports whether rel is equal to or nested under subtree.

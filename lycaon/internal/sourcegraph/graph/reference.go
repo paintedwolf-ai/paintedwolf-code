@@ -93,7 +93,7 @@ func (s *Source) refers(ctx context.Context, r *reach, f File, at Place) ([]Decl
 	if err := s.chargeTo(ctx, &r.releases, demand{"calls": true}.estimate(u)); err != nil {
 		return nil, err
 	}
-	d, err := bindAlone(ctx, u, r.layout)
+	d, err := bindAlone(ctx, u, r.a.layout)
 	if err != nil {
 		return nil, err
 	}
@@ -102,7 +102,7 @@ func (s *Source) refers(ctx context.Context, r *reach, f File, at Place) ([]Decl
 		var text string
 		if dec.file == u.file.Path {
 			text = u.text
-		} else if target := r.docByPath[dec.file]; target != nil {
+		} else if target := r.a.docByPath[dec.file]; target != nil {
 			text = target.unit.text
 		}
 		out = append(out, Declared{dec.file, dec.name, dec.kind, dec.node.Start, dec.node.End, dec.node.Line, dec.node.Column, text})
@@ -443,7 +443,7 @@ func (s *Source) linked(ctx context.Context, r *reach, u *unit, i int) ([]Declar
 		return nil, err
 	}
 	a := newAnalysis(rows{}, demand{"refs": true})
-	a.layout = r.layout
+	a.layout = r.a.layout
 	for _, f := range files {
 		e, err := s.cache.get(ctx, key{s.version, f}, s.parser, s.view, s.transient)
 		if unreadable(err) {

@@ -41,7 +41,7 @@ func TestHardLinkSyncsInodeBeforeNameAndParentAfter(t *testing.T) {
 			}
 			order = append(order, "parent")
 		}
-		return fsyncFD(fd)
+		return syncParentFD(fd)
 	})
 	testutil.FailErr(t, "hard link", err)
 	if !slices.Equal(order, []string{"inode", "parent"}) {
