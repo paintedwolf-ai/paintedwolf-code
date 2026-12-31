@@ -2,7 +2,6 @@ package harnessfixture
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"os"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/project"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
@@ -56,7 +56,7 @@ func TestHarnessPreservesWorkerRuntimeCancellation(t *testing.T) {
 
 type scriptedHarness struct {
 	t         *testing.T
-	database  *sql.DB
+	database  *db.Store
 	root      string
 	projects  *project.SQLRegistry
 	attached  *project.Project
