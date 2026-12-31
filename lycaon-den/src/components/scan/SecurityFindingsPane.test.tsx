@@ -691,6 +691,7 @@ describe("SecurityFindingsPane", () => {
       const nextHistoryScan: CodeScan = {
         ...summaryScan,
         id: "scan-polled-2",
+        scanner_id: "lycaon-sca",
         categories: ["sca"],
         created_at: "2026-01-01T12:00:00Z",
         findings_count: 4,
@@ -760,7 +761,9 @@ describe("SecurityFindingsPane", () => {
       expect(listCodeScans.mock.calls.length).toBeGreaterThan(listCallsBefore);
       expect(getProjectSecurity.mock.calls.length).toBeGreaterThan(overviewCallsBefore);
       click(screen.getByTestId("scans-run-picker"));
-      expect(document.body.textContent).toContain("Supply chain");
+      await waitFor(() => {
+        expect(screen.getAllByTestId("scans-run-card").some((card) => card.textContent?.includes("Supply chain"))).toBe(true);
+      });
       setTimeoutSpy.mockRestore();
     } finally {
       vi.useRealTimers();
@@ -779,6 +782,7 @@ describe("SecurityFindingsPane", () => {
     const historyOnlyScan: CodeScan = {
       ...summaryScan,
       id: "scan-history-only",
+      scanner_id: "lycaon-sca",
       categories: ["sca"],
       created_at: "2026-01-01T09:00:00Z",
       findings_count: 5,
@@ -839,7 +843,9 @@ describe("SecurityFindingsPane", () => {
       expect(listCodeScans.mock.calls.length).toBeGreaterThan(callsBefore);
     });
     click(screen.getByTestId("scans-run-picker"));
-    expect(document.body.textContent).toContain("Supply chain");
+    await waitFor(() => {
+      expect(screen.getAllByTestId("scans-run-card").some((card) => card.textContent?.includes("Supply chain"))).toBe(true);
+    });
   });
 
   it("treats an empty completed findings query as loaded", async () => {
