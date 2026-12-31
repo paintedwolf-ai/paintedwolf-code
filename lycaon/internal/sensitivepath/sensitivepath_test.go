@@ -246,9 +246,12 @@ func TestMissingOverlayIsNotAnError(t *testing.T) {
 // Malformed entries fail the whole catalog load.
 func TestMalformedEntryFailsTheLoad(t *testing.T) {
 	for name, body := range map[string]string{
-		"no id":      "version: 1\nlocations:\n  - title: x\n    mode: read\n    paths: [\"/tmp\"]\n",
-		"bad mode":   "version: 1\nlocations:\n  - id: x\n    title: x\n    mode: sideways\n    paths: [\"/tmp\"]\n",
-		"no subject": "version: 1\nlocations:\n  - id: x\n    title: x\n    mode: read\n",
+		"no id":               "version: 1\nlocations:\n  - title: x\n    mode: read\n    paths: [\"/tmp\"]\n",
+		"bad mode":            "version: 1\nlocations:\n  - id: x\n    title: x\n    mode: sideways\n    paths: [\"/tmp\"]\n",
+		"no subject":          "version: 1\nlocations:\n  - id: x\n    title: x\n    mode: read\n",
+		"blank name":          "version: 1\nlocations:\n  - id: x\n    title: x\n    mode: read\n    names: [\"   \"]\n",
+		"blank path":          "version: 1\nlocations:\n  - id: x\n    title: x\n    mode: read\n    paths: [\"\\t \"]\n",
+		"blank path and name": "version: 1\nlocations:\n  - id: x\n    title: x\n    mode: read\n    paths: [\"\"]\n    names: [\"  \"]\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
