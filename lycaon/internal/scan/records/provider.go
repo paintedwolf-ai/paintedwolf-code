@@ -64,6 +64,10 @@ type SessionSummaryScope struct {
 	Folders []scanfindings.InventoryScope
 }
 
+// admits reports whether the reader may read the session's summary at all. An
+// answer to anyone else is withheld, because no rows would mean no scans.
+func (s SessionSummaryScope) admits() bool { return s.Authorized && s.ProjectID != "" }
+
 type scopedScan struct {
 	scan   api.CodeScan
 	counts scanfindings.ScanCounts

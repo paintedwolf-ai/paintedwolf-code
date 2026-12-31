@@ -12,7 +12,10 @@ import (
 	"github.com/lycaon/lycaon/internal/catalogview"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	scanbase "github.com/lycaon/lycaon/internal/scan"
+	scanrecords "github.com/lycaon/lycaon/internal/scan/records"
 	"github.com/lycaon/lycaon/internal/session"
 	sessioncatalog "github.com/lycaon/lycaon/internal/session/catalog"
 	"github.com/lycaon/lycaon/internal/session/profiles"
@@ -119,6 +122,48 @@ func TestScanReadersAgreeOnTheFoldersASessionSees(t *testing.T) {
 		}
 		if !slices.Equal(files, want) || !slices.Equal(proofs, want) || !slices.Equal(summary, want) || !slices.Equal(scanTools, want) {
 			t.Errorf("%s: files %v, proofs %v, summary %v, tools %v; want %v", c.name, files, proofs, summary, scanTools, want)
+		}
+	}
+}
+
+// A session without authority over the project it names learns that the scan
+// summary is withheld; no rows alone would read as no scans.
+func TestScanSummaryWithoutAuthorityIsWithheld(t *testing.T) {
+	sqlDB := testdbfixture.Open(t, "scan-authority")
+	projects := project.NewSQLRegistry(sqlDB)
+	proj, err := projects.Create(t.Context(), project.CreateParams{Name: "named", Roots: []project.AttachRootParams{{Path: t.TempDir()}}})
+	testutil.FailErr(t, "create project", err)
+	other, err := projects.Create(t.Context(), project.CreateParams{Name: "other", Roots: []project.AttachRootParams{{Path: t.TempDir()}}})
+	testutil.FailErr(t, "create other project", err)
+	sessions := sessionstore.NewSQL(sqlDB).Sessions
+	chat, err := sessions.Create(t.Context(), wire.CreateSessionRequest{ProjectID: proj.ID, Posture: wire.SessionPostureBuild}, proj.ID)
+	testutil.FailErr(t, "create chat", err)
+	provider := &scanrecords.Provider{Passes: scanbase.NewSQLStore(sqlDB).FullPasses}
+	for _, c := range []struct {
+		name, project, session string
+		projects               *project.SQLRegistry
+		withheld               bool
+	}{
+		{"its own project", proj.ID, chat.ID, projects, false},
+		{"no project", "", chat.ID, projects, true},
+		{"no session", proj.ID, "", projects, true},
+		{"session gone", proj.ID, "gone", projects, true},
+		{"another project", other.ID, chat.ID, projects, true},
+		{"project gone", proj.ID, chat.ID, project.NewSQLRegistry(testdbfixture.Open(t, "without-projects")), true},
+	} {
+		roots := scanRoots{projects: c.projects, sessions: sessions}
+		call := tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: c.project, SessionID: c.session}}
+		readers := &recordrelations.Readers{}
+		provider.BindSession(readers, func(ctx context.Context) (scanrecords.SessionSummaryScope, error) {
+			return roots.sessionScope(ctx, call)
+		})
+		status, statusGaps, err := readers.ScanStatus(t.Context(), recordrelations.Request{})
+		testutil.FailErr(t, c.name+": scan_status", err)
+		details, detailGaps, err := readers.ScanDetails(t.Context(), recordrelations.Request{})
+		testutil.FailErr(t, c.name+": scan_details", err)
+		isWithheld := func(gap recordrelations.Incomplete) bool { return gap.Reason == recordrelations.ReasonWithheld }
+		if len(status) != 0 || len(details) != 0 || slices.ContainsFunc(statusGaps, isWithheld) != c.withheld || slices.ContainsFunc(detailGaps, isWithheld) != c.withheld {
+			t.Errorf("%s: status %v with gaps %v, details %v with gaps %v; want withheld %v", c.name, status, statusGaps, details, detailGaps, c.withheld)
 		}
 	}
 }
