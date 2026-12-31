@@ -206,29 +206,118 @@ class ReleaseRetryRecoveryTests(unittest.TestCase):
                     second_gen = identity(second_receipt)
                     self.assertEqual(second["generation"], second_gen)
                     self.assertEqual(second["previous"], first_gen)
+                    self.assertEqual(transport.current(state_key)["generation"], second["generation"])
                     pending = transport.current(pending_key)
                     self.assertEqual(pending["state"], "completed")
                     self.assertEqual(pending["plan"]["generation"], second_gen)
                     self.assertEqual(pending["plan"]["expected"], first_gen)
 
+    def run_publish_with_real_companion(self, family: str, version: str, transport: RehearsalOrigin, tag: str,
+                                        catalog: Path, private: Path, inputs_dir: Path):
+        root = self.work / f"staged-real-{family}-{tag}"
+        offer_dir = root / "preview" / family
+        withdrawal_dir = root / "preview" / f"{family}-withdrawal"
+        selected = manifest(family, inputs_dir, version=version)
+        receipt = native_repositories.assemble(
+            family, selected, inputs_dir, offer_dir, "preview",
+            catalog, private, rehearsal=True, package=PACKAGE,
+        )
+        (offer_dir / "generation.json").write_bytes(encoded(receipt))
+        empty_manifest = {**selected, "packages": []}
+        withdrawal_receipt = native_repositories.assemble(
+            family, empty_manifest, inputs_dir, withdrawal_dir, "preview",
+            catalog, private, rehearsal=True, package=PACKAGE, architectures=["amd64"],
+        )
+        (withdrawal_dir / "generation.json").write_bytes(encoded(withdrawal_receipt))
+        index = [
+            {"name": f"preview/{family}", "family": family},
+            {"name": f"preview/{family}-withdrawal", "family": family},
+        ]
+        (root / "generations.json").write_text(json.dumps(index, indent=2) + "\n")
+        artifacts = self.work / f"artifacts-real-{family}-{tag}"
+        artifacts.mkdir(exist_ok=True)
+
+        def fake_public_packages(art_dir, ver, fam, plat=None):
+            if fam != family:
+                return {}
+            result = {}
+            for pkg in receipt["packages"]:
+                name = Path(pkg["file"]).name
+                result[name] = {
+                    "path": offer_dir / pkg["file"],
+                    "sha256": pkg["sha256"],
+                    "goarch": "amd64",
+                    "architecture": "x86_64",
+                }
+            return result
+
+        real_plan = release_repositories.plan
+
+        def single_family_plan(art_dir, ver, src, plat=None, *, read_version=None, families=None):
+            return real_plan(art_dir, ver, src, plat, read_version=read_version, families={family})
+
+        with patch.object(release_repositories, "public_packages", side_effect=fake_public_packages), \
+                patch.object(release_repositories, "plan", side_effect=single_family_plan):
+            return release_repositories.publish(
+                [root],
+                artifacts,
+                version,
+                SOURCE,
+                ["preview"],
+                ORIGIN,
+                lambda _source: None,
+                rehearsal=True,
+                catalog=catalog,
+                storage_prefix=PREFIX,
+                transport=transport,
+            ), receipt, withdrawal_receipt
+
     def test_publish_refuses_foreign_pending_plan_after_current_upload(self):
-        native_tools("rpm", "rpmkeys", "gpg")
+        native_tools("dpkg-deb", "apt-ftparchive", "rpm", "rpmsign", "rpmkeys", "createrepo_c", "gpg", "gpgv")
+        catalog = ephemeral(self.work / "real-trust")
+        private = catalog.parent / "rehearsal-secret.asc"
+        inputs_dir = inputs(self.work / "real-inputs")
         for family in ("deb", "rpm", "pacman"):
             state_key = (f"{PREFIX}/channels/pacman/preview/x86_64/current.json"
                          if family == "pacman" else f"{PREFIX}/channels/{family}/preview/current.json")
             pending_key = state_key.removesuffix("current.json") + "pending.json"
+            channel_prefix = f"{PREFIX}/channels/"
             with self.subTest(family=family):
                 transport = RehearsalOrigin()
                 transport.fail_readback = "/current.json"
                 with self.assertRaises(OSError):
-                    self.run_publish(family, "0.0.1", transport, "foreign-v1-fail")
+                    if family == "pacman":
+                        self.run_publish(family, "0.0.1", transport, "foreign-v1-fail")
+                    else:
+                        self.run_publish_with_real_companion(
+                            family, "0.0.1", transport, "foreign-v1-fail", catalog, private, inputs_dir
+                        )
                 self.assertEqual(transport.current(pending_key)["state"], "pending")
                 self.assertIsNotNone(transport.current(state_key))
                 transport.fail_readback = None
-                before = dict(transport.objects)
+                before_keys = set(transport.objects)
+                before_channels = {k: v for k, v in transport.objects.items() if k.startswith(channel_prefix)}
                 with self.assertRaisesRegex(ValueError, "requires exact operation recovery"):
-                    self.run_publish(family, "0.0.2", transport, "foreign-v2-refused")
-                self.assertEqual(transport.objects, before)
+                    if family == "pacman":
+                        self.run_publish(family, "0.0.2", transport, "foreign-v2-refused")
+                    else:
+                        self.run_publish_with_real_companion(
+                            family, "0.0.2", transport, "foreign-v2-refused", catalog, private, inputs_dir
+                        )
+                after_channels = {k: v for k, v in transport.objects.items() if k.startswith(channel_prefix)}
+                self.assertEqual(after_channels, before_channels)
+                added = set(transport.objects) - before_keys
+                if family == "pacman":
+                    self.assertEqual(added, set())
+                else:
+                    # Immutable companion retention precedes channel activation refusal,
+                    # leaving every protected channel object byte-for-byte unchanged.
+                    self.assertTrue(added)
+                    self.assertTrue(any(k.startswith(f"{PREFIX}/generations/") for k in added))
+                    self.assertTrue(any(k.startswith(f"{PREFIX}/withdrawal-generations/") for k in added))
+                    self.assertTrue(
+                        all(k.startswith((f"{PREFIX}/generations/", f"{PREFIX}/withdrawal-generations/")) for k in added)
+                    )
 
 
 class WithdrawalRetryRecoveryTests(unittest.TestCase):
