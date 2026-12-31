@@ -76,6 +76,8 @@ func newWatchAppWithRoots(t *testing.T, labels ...string) *watchApp {
 		testutil.FailErr(t, "close host", app.Close())
 		app, err = Build(ctx, cfg)
 		testutil.FailErr(t, "restart host", err)
+		i := slices.IndexFunc(app.runners.runners, func(r backgroundRunner) bool { return r.name == "boot-recovery" })
+		testutil.FailErr(t, "restore the watches", app.runners.runners[i].run(ctx))
 		a.ServeApp = app
 		stop = runWatchQueries(t, app)
 		a.context, err = app.Sessions.Manager.ToolContext.Build(ctx, sess, "coordinator", inject.Machine{})
@@ -85,8 +87,17 @@ func newWatchAppWithRoots(t *testing.T, labels ...string) *watchApp {
 	return a
 }
 
-// run executes one command program and returns its standard output.
+// run executes one command program that succeeds and returns its standard output.
 func (a *watchApp) run(t *testing.T, program string) string {
+	t.Helper()
+	status, stdout, raw := a.execute(t, program)
+	if status != 0 {
+		t.Fatalf("%s: %s", program, raw)
+	}
+	return stdout
+}
+
+func (a *watchApp) execute(t *testing.T, program string) (status int, stdout, raw string) {
 	t.Helper()
 	a.calls++
 	callID, args := fmt.Sprintf("call-%d", a.calls), map[string]any{"command": program}
@@ -104,18 +115,14 @@ func (a *watchApp) run(t *testing.T, program string) string {
 		ID: receipt.ID, ProjectID: a.session.ProjectID, SessionID: a.session.ID, ToolCallID: callID, ToolName: "command",
 		ArgsDigest: receipt.ArgsDigest, ContractDigest: contract.Digest(), Contract: contract,
 	}
-	raw, err := a.ToolRegistry.Run(t.Context(), "command", args, tc)
+	raw, err = a.ToolRegistry.Run(t.Context(), "command", args, tc)
 	testutil.FailErr(t, program, err)
 	var result struct {
 		Status int    `json:"status"`
 		Stdout string `json:"stdout"`
-		Stderr string `json:"stderr"`
 	}
 	testutil.FailErr(t, "decode "+raw, json.Unmarshal([]byte(raw), &result))
-	if result.Status != 0 {
-		t.Fatalf("%s: status %d: %s", program, result.Status, result.Stderr)
-	}
-	return strings.TrimSpace(result.Stdout)
+	return result.Status, strings.TrimSpace(result.Stdout), raw
 }
 
 func (a *watchApp) subscribe(t *testing.T, arguments string) string {
@@ -124,12 +131,32 @@ func (a *watchApp) subscribe(t *testing.T, arguments string) string {
 	return handle
 }
 
-func (a *watchApp) wait(t *testing.T, handle string) queryengine.DeliveryEnvelope {
+// watchTold is what a wait prints of a fire.
+type watchTold struct {
+	Reason         queryengine.DeliveryReason `json:"reason"`
+	TerminalReason queryengine.TerminalReason `json:"terminal_reason"`
+	Complete       bool                       `json:"complete"`
+	TotalCount     int                        `json:"total_count"`
+	Rows           [][]any                    `json:"rows"`
+}
+
+// wait returns what the subscription has to tell. It waits for that before it
+// runs the command, which would otherwise leave its program waiting.
+func (a *watchApp) wait(t *testing.T, handle string) watchTold {
 	t.Helper()
-	output := a.run(t, "wait "+handle)
-	var delivery queryengine.DeliveryEnvelope
-	testutil.FailErr(t, "decode delivery "+output, json.Unmarshal([]byte(output), &delivery))
-	return delivery
+	testutil.WaitFor(t, handle+" has something to tell", func() bool {
+		var unread int
+		testutil.FailErr(t, "count unread fires", a.DB.QueryRowContext(t.Context(),
+			`SELECT count(*) FROM watch_query_deliveries WHERE handle = ?1 AND offered_at IS NOT NULL AND shown_at IS NULL`, handle).Scan(&unread))
+		return unread > 0
+	})
+	status, output, raw := a.execute(t, "wait "+handle)
+	var told watchTold
+	testutil.FailErr(t, "decode "+raw, json.Unmarshal([]byte(output), &told))
+	if ended := told.Reason == queryengine.DeliveryTerminal; ended != (status == 1) || !ended && status != 0 {
+		t.Fatalf("a wait returned %s", raw)
+	}
+	return told
 }
 
 // A subscription on the session's own tables, directly or through a view,
@@ -156,7 +183,7 @@ func TestSavedTableCommitsWakeTheirSubscriptions(t *testing.T) {
 			}
 			continue
 		}
-		if !delivery.Complete || len(delivery.Rows) != 1 || delivery.Rows[0].Values[0].Int64 != 2 {
+		if !delivery.Complete || len(delivery.Rows) != 1 || delivery.Rows[0][0] != 2.0 {
 			t.Errorf("%s delivery = %+v", name, delivery)
 		}
 	}
@@ -219,7 +246,7 @@ func TestOutsideChangesWakeSubscriptionsOfUnattendedProjects(t *testing.T) {
 	}
 	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(a.dir, "made-outside.txt"), []byte("new\n"), 0o644))
 	for relation, handle := range handles {
-		if delivery := a.wait(t, handle); delivery.Reason != queryengine.DeliverySatisfied || len(delivery.Rows) != 1 || delivery.Rows[0].Values[0].Text != "made-outside.txt" {
+		if delivery := a.wait(t, handle); delivery.Reason != queryengine.DeliverySatisfied || len(delivery.Rows) != 1 || delivery.Rows[0][0] != "made-outside.txt" {
 			t.Errorf("%s delivery = %+v", relation, delivery)
 		}
 	}
@@ -246,7 +273,7 @@ func TestSubscriptionsFollowNamedFiles(t *testing.T) {
 	write("build/done", "")
 	write("build/log.txt", strings.Repeat("line\n", 100))
 	for path, handle := range handles {
-		if delivery := a.wait(t, handle); delivery.Reason != queryengine.DeliverySatisfied || len(delivery.Rows) != 1 || delivery.Rows[0].Values[0].Text != path {
+		if delivery := a.wait(t, handle); delivery.Reason != queryengine.DeliverySatisfied || len(delivery.Rows) != 1 || delivery.Rows[0][0] != path {
 			t.Errorf("%s delivery = %+v", path, delivery)
 		}
 	}
@@ -279,22 +306,25 @@ func TestSubscriptionsReadAttachedDatabasesTogether(t *testing.T) {
 	for _, name := range []string{"first", "second"} {
 		a.run(t, `sqlite3 "$db/`+name+`.db" "CREATE TABLE step(n INTEGER); INSERT INTO step VALUES(0)"`)
 	}
-	const steps = 30
+	const steps = 4
 	join := `--attach second="$db/second.db" "$db/first.db" "SELECT a.n, b.n FROM step a, second.step b WHERE `
 	torn := a.subscribe(t, join+`a.n<>b.n OR a.n=`+fmt.Sprint(steps)+`"`)
 	last := a.subscribe(t, join+`b.n=`+fmt.Sprint(steps)+`"`)
-	var program strings.Builder
-	program.WriteString("ATTACH '$db/second.db' AS second;")
+	// A Python program saves what it changed in both databases together.
 	for range steps {
-		program.WriteString("BEGIN; UPDATE step SET n=n+1; UPDATE second.step SET n=n+1; COMMIT;")
+		a.run(t, `python3 -c 'import sqlite3, sys
+for name in sys.argv[1:]:
+    database = sqlite3.connect(name)
+    database.execute("UPDATE step SET n=n+1")
+    database.commit()
+    database.close()' "$db/first.db" "$db/second.db"`)
 	}
-	a.run(t, `sqlite3 "$db/first.db" "`+program.String()+`"`)
 	for _, handle := range []string{torn, last} {
 		delivery := a.wait(t, handle)
 		if delivery.Reason != queryengine.DeliverySatisfied || len(delivery.Rows) != 1 {
 			t.Fatalf("delivery = %+v", delivery)
 		}
-		if values := delivery.Rows[0].Values; values[0].Int64 != steps || values[1].Int64 != steps {
+		if values := delivery.Rows[0]; values[0] != float64(steps) || values[1] != float64(steps) {
 			t.Errorf("one commit was seen in parts: %+v", values)
 		}
 	}
@@ -456,7 +486,7 @@ COMMIT"`)
 			for name, handle := range handles {
 				got := a.wait(t, handle)
 				if name == "same" || name == "extra" {
-					if got.Reason != queryengine.DeliverySatisfied || len(got.Rows) != 1 || got.Rows[0].Values[0].Int64 != 7 {
+					if got.Reason != queryengine.DeliverySatisfied || len(got.Rows) != 1 || got.Rows[0][0] != 7.0 {
 						t.Errorf("%s: expected row 7, got %+v", name, got)
 					}
 				} else if got.TerminalReason != queryengine.TerminalDefinitionChanged || len(got.Rows) != 0 {

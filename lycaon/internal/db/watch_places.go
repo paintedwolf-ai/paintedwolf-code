@@ -11,8 +11,8 @@ import (
 )
 
 // watchPlace says which projects can see a changed row of a watched table. A
-// table without one reaches every project, as history_pruned_bodies does: it
-// names one project for a scan that others may show.
+// table without one reaches every project: history_pruned_bodies names one
+// project for a scan that others may show, and the event log names none.
 type watchPlace struct {
 	// column identifies the place: a project, a folder, or the row that
 	// resolve reads it from.
@@ -25,23 +25,56 @@ type watchPlace struct {
 	unreferenced bool
 }
 
-var watchPlaces = map[string]watchPlace{
-	"source_command_windows": {column: "project_id"},
-	"source_effects":         {column: "project_id"},
-	"source_git_transitions": {column: "project_id"},
-	"source_operations":      {column: "project_id"},
-	"source_versions":        {column: "project_id"},
-	"worker_jobs":            {column: "project_id"},
-	"workers":                {column: "project_id"},
-	"workflow_runs":          {column: "project_id"},
+const (
+	projectOfJob     = `SELECT project_id FROM worker_jobs WHERE id = ?1`
+	projectOfRun     = `SELECT project_id FROM workflow_runs WHERE id = ?1`
+	projectOfSession = `SELECT project_id FROM sessions WHERE id = ?1`
+	projectOfWorker  = `SELECT project_id FROM workers WHERE id = ?1`
+)
 
-	"findings":                    {column: "session_id", resolve: `SELECT project_id FROM sessions WHERE id = ?1`},
+var watchPlaces = map[string]watchPlace{
+	"checkpoints":               {column: "project_id"},
+	"project_promotions":        {column: "project_id"},
+	"source_command_windows":    {column: "project_id"},
+	"source_effects":            {column: "project_id"},
+	"source_git_transitions":    {column: "project_id"},
+	"source_operations":         {column: "project_id"},
+	"source_text_contributions": {column: "project_id"},
+	"source_versions":           {column: "project_id"},
+	"wait_leases":               {column: "project_id"},
+	"worker_jobs":               {column: "project_id"},
+	"workers":                   {column: "project_id"},
+	"workflow_runs":             {column: "project_id"},
+
+	"findings":              {column: "session_id", resolve: projectOfSession},
+	"session_scan_bindings": {column: "session_id", resolve: projectOfSession},
+	"session_source_turns":  {column: "session_id", resolve: projectOfSession},
+	"session_workflows":     {column: "session_id", resolve: projectOfSession},
+	"task_event_watermarks": {column: "session_id", resolve: projectOfSession},
+
+	"worker_message_blocks":         {column: "worker_id", resolve: projectOfWorker},
+	"worker_message_reads":          {column: "worker_id", resolve: projectOfWorker},
+	"worker_message_replies":        {column: "worker_id", resolve: projectOfWorker},
+	"worker_messages":               {column: "worker_id", resolve: projectOfWorker},
+	"worker_reply_requests":         {column: "worker_id", resolve: projectOfWorker},
+	"worker_result_dispositions":    {column: "worker_id", resolve: projectOfWorker},
+	"worker_round_openings":         {column: "worker_id", resolve: projectOfWorker},
+	"worker_rounds":                 {column: "worker_id", resolve: projectOfWorker},
+	"worker_workspace_preparations": {column: "worker_id", resolve: projectOfWorker},
+
+	"landed_changes":       {column: "worker_job_id", resolve: projectOfJob},
+	"worker_decision_log":  {column: "job_id", resolve: projectOfJob},
+	"worker_decisions":     {column: "job_id", resolve: projectOfJob},
+	"worker_prerequisites": {column: "worker_job_id", resolve: projectOfJob},
+	"worker_results":       {column: "worker_job_id", resolve: projectOfJob},
+	"worker_stops":         {column: "worker_job_id", resolve: projectOfJob},
+
+	"workflow_review_assignments": {column: "run_id", resolve: projectOfRun},
+	"workflow_review_subjects":    {column: "run_id", resolve: projectOfRun},
+	"workflow_run_manifests":      {column: "run_id", resolve: projectOfRun},
+	"workflow_scan_bindings":      {column: "workflow_run_id", resolve: projectOfRun},
+
 	"source_effect_contributions": {column: "effect_id", resolve: `SELECT project_id FROM source_effects WHERE id = ?1`},
-	"worker_message_replies":      {column: "worker_id", resolve: `SELECT project_id FROM workers WHERE id = ?1`},
-	"worker_messages":             {column: "worker_id", resolve: `SELECT project_id FROM workers WHERE id = ?1`},
-	"worker_reply_requests":       {column: "worker_id", resolve: `SELECT project_id FROM workers WHERE id = ?1`},
-	"worker_rounds":               {column: "worker_id", resolve: `SELECT project_id FROM workers WHERE id = ?1`},
-	"workflow_review_assignments": {column: "run_id", resolve: `SELECT project_id FROM workflow_runs WHERE id = ?1`},
 	"source_blob_objects": {
 		column: "sha256", unreferenced: true,
 		resolve: `SELECT DISTINCT project_id FROM source_versions WHERE content_sha256 = ?1 AND content_sha256 != ''`,
@@ -53,6 +86,7 @@ var watchPlaces = map[string]watchPlace{
 	"security_full_passes":     {column: "canonical_path", folder: true},
 	"assessment_scan_bindings": {column: "scan_id", folder: true, resolve: `SELECT canonical_path FROM code_scans WHERE id = ?1`},
 	"scan_run_facts":           {column: "scan_id", folder: true, resolve: `SELECT canonical_path FROM code_scans WHERE id = ?1`},
+	"scan_finding_rollups":     {column: "finding_set_id", folder: true, resolve: `SELECT canonical_path FROM scan_finding_sets WHERE id = ?1`},
 	"scan_finding_entries":     {column: "finding_set_id", folder: true, resolve: `SELECT canonical_path FROM scan_finding_sets WHERE id = ?1`},
 }
 

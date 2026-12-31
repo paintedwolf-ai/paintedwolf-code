@@ -333,6 +333,9 @@ func reviewedPhase(t *testing.T) (workflowdef.Manifest, string) {
 	return workflowdef.Manifest{}, ""
 }
 
+// placeless are the tables whose changes reach every project.
+var placeless = []string{"history_pruned_bodies", "event_log", "event_log_state", "event_log_visible_seq", "event_log_visibility_epochs"}
+
 func TestWatchedChangesNameTheirPlace(t *testing.T) {
 	app, proj, _ := newWatchedApp(t, &tableReads{})
 	exec := func(statement string, args ...any) {
@@ -357,6 +360,39 @@ func TestWatchedChangesNameTheirPlace(t *testing.T) {
 	}
 	const at = "2026-12-23T11:00:00Z"
 	folder := proj.Roots[0].Path
+	// The first write of a connection reaches everybody, and the seeds write to
+	// another project too.
+	places()
+	var inputs []string
+	for _, relation := range subscribableRelations() {
+		for _, input := range relation.Watch.RevisionInputs {
+			if input.Contract == recordrelations.WatchContractTransactional && !slices.Contains(placeless, input.Table) && !slices.Contains(inputs, input.Table) {
+				inputs = append(inputs, input.Table)
+			}
+		}
+	}
+	for _, table := range inputs {
+		var column string
+		testutil.FailErr(t, "find a column of "+table, app.DB.QueryRowContext(t.Context(), `SELECT name FROM pragma_table_info(?1) WHERE cid = 0`, table).Scan(&column))
+		exec(fmt.Sprintf(`UPDATE %q SET %q = %q`, table, column, column))
+	}
+	exec(`INSERT INTO worker_result_dispositions (result_id, worker_id) VALUES ('watched-result', 'worker-watched-job')`)
+	exec(`INSERT INTO worker_round_openings (worker_id, round, seq) VALUES ('worker-watched-job', 2, 1)`)
+	exec(`INSERT INTO worker_message_reads (worker_id, seq, reader_session_id, read_at, source) VALUES ('worker-watched-job', 1, 'watched-child', ?1, 'presented')`, at)
+	exec(`INSERT INTO worker_message_blocks (worker_id, seq, reader_session_id, reason, at) VALUES ('worker-watched-job', 1, 'watched-child', 'screened', ?1)`, at)
+	exec(`INSERT INTO worker_prerequisites (worker_job_id, prerequisite_id) VALUES ('watched-next', 'watched-job')`)
+	exec(`INSERT INTO worker_workspace_preparations (worker_id, generation, binding_generation, operation_id, created_at) VALUES ('worker-watched-job', 1, 0, 'prepare', ?1)`, at)
+	exec(`INSERT INTO worker_stops (worker_job_id, id, requested_by, message_seq, requested_at) VALUES ('watched-next', 'stop', 'person', 0, ?1)`, at)
+	exec(`INSERT INTO landed_changes (id, worker_job_id, canonical_path, created_at) VALUES ('watched-landing', 'watched-job', ?1, ?2)`, folder, at)
+	exec(`INSERT INTO wait_leases (id, session_id, project_id, tool_call_id, profile_id, status, until_complete, conditions_json, created_at, updated_at)
+		VALUES ('watched-wait', 'watched-child', ?1, 'call', 'implementer', 'armed', 1, '[]', ?2, ?2)`, proj.ID, at)
+	exec(`INSERT INTO checkpoints (id, session_id, project_id, kind, status, created_at) VALUES ('watched-approval', 'watched-child', ?1, 'tool_approval', 'pending', ?2)`, proj.ID, at)
+	exec(`INSERT INTO session_source_turns (session_id, opening_message_id, turn) VALUES ('watched-child', 'watched-opening', 1)`)
+	exec(`INSERT INTO session_workflows (session_id, workflow_id, version, manifest_yaml, created_at, created_by) VALUES ('watched-child', 'watched', '1', 'id: watched', ?1, 'coordinator')`, at)
+	exec(`INSERT INTO workflow_run_manifests (run_id, manifest_yaml) VALUES ('watched-run', 'id: watched')`)
+	exec(`INSERT INTO workflow_scan_bindings (workflow_run_id, scan_id, created_at) VALUES ('watched-run', 'watched-scan', ?1)`, at)
+	exec(`INSERT INTO project_promotions (project_id, root_id, source_path, destination_path, stage_path, reservation_path, phase, created_at, updated_at)
+		VALUES (?1, ?2, 'from', 'to', 'stage', 'reserved', 'queued', ?3, ?3)`, proj.ID, proj.Roots[0].ID, at)
 	exec(`INSERT INTO source_command_windows (id, project_id, session_id, tool_name, command_line, state, ordinal, started_ts) VALUES ('watched-window', ?1, 's', 'command', 'make', 'running', 1, ?2)`, proj.ID, at)
 	exec(`INSERT INTO worker_reply_requests (worker_id, seq) VALUES ('worker-watched-job', 1)`)
 	exec(`INSERT INTO worker_message_replies (worker_id, message_seq, reply_to_seq) VALUES ('worker-watched-job', 2, 1)`)
@@ -365,18 +401,13 @@ func TestWatchedChangesNameTheirPlace(t *testing.T) {
 	exec(`INSERT INTO assessment_scan_bindings (assessment_id, scan_id, created_at) VALUES ('watched-assessment', 'watched-scan', ?1)`, at)
 	exec(`INSERT INTO scan_finding_events (canonical_path, scanner_id, fingerprint, event, snapshot_id, scan_id, observed_at, finding_json) VALUES (?1, 'lycaon-sast', 'finding-2', 'introduced', 'snapshot', 'watched-scan', ?2, '{}')`, folder, at)
 	changed := places()
-	for _, relation := range subscribableRelations() {
-		for _, input := range relation.Watch.RevisionInputs {
-			if input.Contract != recordrelations.WatchContractTransactional || input.Table == "history_pruned_bodies" {
-				continue
-			}
-			if len(changed[input.Table]) == 0 {
-				t.Errorf("%s: no change of it was seen", input.Table)
-			}
-			for _, place := range changed[input.Table] {
-				if place != proj.ID && place != folder {
-					t.Errorf("%s: a change in %s names %q", input.Table, proj.ID, place)
-				}
+	for _, table := range inputs {
+		if len(changed[table]) == 0 {
+			t.Errorf("%s: no change of it was seen", table)
+		}
+		for _, place := range changed[table] {
+			if place != proj.ID && place != folder {
+				t.Errorf("%s: a change in %s names %q", table, proj.ID, place)
 			}
 		}
 	}
