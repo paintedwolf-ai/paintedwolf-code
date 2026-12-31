@@ -220,19 +220,28 @@ func TestDynamicRegistryDiscoveryAndEmissionCoverage(t *testing.T) {
 func discoverSessionProducerKinds(t *testing.T) []modelcall.SessionProducerKind {
 	t.Helper()
 	dir := filepath.Join(configlayout.FindModuleRoot(), "internal", "llm", "modelcall")
+	entries, err := os.ReadDir(dir)
+	testutil.FailErr(t, "read modelcall package dir", err)
 	fset := token.NewFileSet()
-	pkgs, err := parser.ParseDir(fset, dir, func(info os.FileInfo) bool {
-		return !strings.HasSuffix(info.Name(), "_test.go")
-	}, 0)
-	testutil.FailErr(t, "parse modelcall package", err)
-	pkg, ok := pkgs["modelcall"]
-	if !ok {
-		t.Fatalf("modelcall package not found in %s", dir)
+	var files []*ast.File
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(fset, filepath.Join(dir, name), nil, 0)
+		testutil.FailErr(t, "parse "+name, err)
+		if file.Name != nil && file.Name.Name == "modelcall" {
+			files = append(files, file)
+		}
+	}
+	if len(files) == 0 {
+		t.Fatalf("no modelcall package files parsed in %s", dir)
 	}
 
 	constExprs := map[string]ast.Expr{}
 	var registryLit *ast.CompositeLit
-	for _, file := range pkg.Files {
+	for _, file := range files {
 		for _, decl := range file.Decls {
 			gen, ok := decl.(*ast.GenDecl)
 			if !ok {
