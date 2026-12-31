@@ -82,7 +82,7 @@ func (s *MergeService) validatePromoteTargets(
 ) error {
 	folders := ChatFolders{Projects: s.Projects, Sessions: s.SessionRoots, DataDir: s.DataDir}
 	refusal, err := folders.refuseTargets(ctx, task, touchedPromoteRoots(roots, effective, hasEffective, paths))
-	if err != nil || refusal.code == "" {
+	if err != nil || refusal.data == nil {
 		return err
 	}
 	refusal.data["job_id"] = overlayID

@@ -76,7 +76,7 @@ func (c ChatFolders) current(ctx context.Context, task *api.WorkerTask) ([]proje
 	return project.RootRefsFrom(p), true, nil
 }
 
-// folderRefusal is why a result cannot land in a folder. Without a code it can.
+// folderRefusal is why a result cannot land in a folder. Without data it can.
 type folderRefusal struct {
 	code policycode.Code
 	data map[string]any

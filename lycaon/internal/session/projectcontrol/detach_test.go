@@ -276,7 +276,7 @@ func TestRemovalNamesTheCommandsItStopsEvenWithoutAttachedFolders(t *testing.T) 
 	})
 	start := func(projectID, dir string) string {
 		handle, err := reg.StartProgram(ctx, bgprocess.ProgramJobSpec{
-			SessionID: projectID + "-chat", ProjectID: projectID, Cwd: dir, CommandLine: "watch",
+			SessionID: projectID + "-chat", ProjectID: projectID, Cwd: dir, Folder: bgprocess.Folder{Dir: dir}, CommandLine: "watch",
 			Run: func(ctx context.Context, _, _ io.Writer) (bgprocess.ProgramJobResult, error) {
 				<-ctx.Done()
 				return bgprocess.ProgramJobResult{ExitCode: 130}, ctx.Err()

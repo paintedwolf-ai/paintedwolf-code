@@ -455,7 +455,7 @@ func TestUpgradeFailedStackedJobHasResultAndClearsQuestionAndReceiptOn102Store(t
 	testutil.FailErr(t, "count bad decisions", reader.QueryRowContext(t.Context(),
 		`SELECT COUNT(*) FROM worker_decisions WHERE job_id = 'job-388-missing-base'`).Scan(&badDecisions))
 	testutil.FailErr(t, "count bad deliveries", reader.QueryRowContext(t.Context(),
-		`SELECT COUNT(*) FROM worker_outcome_deliveries WHERE worker_job_id = 'job-388-missing-base'`).Scan(&badDeliveries))
+		`SELECT COUNT(*) FROM worker_results WHERE worker_job_id = 'job-388-missing-base' AND delivered_at IS NOT NULL`).Scan(&badDeliveries))
 	if badDecisions != 0 || badDeliveries != 0 {
 		t.Fatalf("bad job after upgrade: decisions=%d deliveries=%d, want 0 and 0", badDecisions, badDeliveries)
 	}
