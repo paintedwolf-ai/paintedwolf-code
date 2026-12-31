@@ -129,7 +129,7 @@ func (v ResultViews) runScanSummary(ctx context.Context, args map[string]any, tc
 	if trimmed := scanbase.ApplyScanView(rec, view); trimmed != nil {
 		rec = trimmed
 	}
-	if rec.WorkerSource != nil {
+	if worker, err := v.FullPasses.WorkerSource(ctx, rec.ID); err == nil && worker != nil {
 		rec.CanonicalPath = ""
 	}
 	return marshalDrilldownJSON(rec)
