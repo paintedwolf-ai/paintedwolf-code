@@ -139,7 +139,6 @@ func TestInspectCoversEveryContentAuthoringTool(t *testing.T) {
 		"write":         "content",
 		"edit":          "new_string",
 		"replace_lines": "new_content",
-		"code_rewrite":  "rewrite",
 	} {
 		t.Run(tool, func(t *testing.T) {
 			hits := ins.Inspect(tool, map[string]any{

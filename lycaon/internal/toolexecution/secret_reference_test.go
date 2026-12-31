@@ -292,17 +292,6 @@ func TestSecretFileMutationToolsDeclareFileReferenceSurface(t *testing.T) {
 	}
 }
 
-// code_rewrite keeps a reference as literal text in the slot where write
-// resolves it.
-func TestCodeRewriteExcludesSecretReferenceSurface(t *testing.T) {
-	if !resolves(t, "write", map[string]any{"path": "a.txt", "content": slotReference}) {
-		t.Fatal("control: write did not resolve its reference")
-	}
-	if resolves(t, "code_rewrite", map[string]any{"path": "a.go", "content": slotReference, "rewrite": slotReference}) {
-		t.Fatal("code_rewrite resolved a secret reference")
-	}
-}
-
 // command resolves a reference wherever it appears in its arguments.
 func TestProcessToolsRetainUnrestrictedResolution(t *testing.T) {
 	for name, args := range map[string]map[string]any{

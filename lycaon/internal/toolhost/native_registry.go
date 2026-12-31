@@ -76,12 +76,6 @@ func buildNativeRegistry(deps buildDeps) (*tools.DefaultRegistry, *nativeToolSer
 		if err := registerCommandToolsWithPython(reg, deps.command, boundary, deps.portablePython, &commandTool, &checkObserver, &commandOutputTool, &pythonRunner); err != nil {
 			return nil, nil, err
 		}
-		for _, form := range formTools {
-			tool := &native.FormTool{Name: form.name, Programs: commandTool.Programs, Argv: form.argv}
-			if err := register(form.name, tool.Run); err != nil {
-				return nil, nil, err
-			}
-		}
 	}
 
 	skillsRead := &skilltools.SkillsReadTool{}

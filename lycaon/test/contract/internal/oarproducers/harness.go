@@ -850,7 +850,7 @@ func resolveRejectedInvocation(
 		switch op {
 		case "http_request":
 			admissible = hasCmd && cell.Auth.Reader.Held()[toolcontract.ReachCommandNetworkEgress]
-		case "write", "edit", "replace_lines", "code_rewrite", "jq_edit", "restore_version":
+		case "write", "edit", "replace_lines", "jq_edit", "restore_version":
 			admissible = hasCmd && cell.Auth.Reader.Held()[toolcontract.ReachCommandMutation]
 		}
 		if !admissible && !cell.IsBoundary {

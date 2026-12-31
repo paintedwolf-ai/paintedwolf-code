@@ -146,12 +146,12 @@ func TestReadOnlyRemedyNeverIncludesMixedMutationArgv(t *testing.T) {
 	}
 }
 
-func TestCommandFormToolsAndProgramEntriesHonorProfileAndSurfaceAdmission(t *testing.T) {
+func TestProgramsAndEntriesHonorProfileAndSurfaceAdmission(t *testing.T) {
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "load stock profiles", err)
 	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, profiles)
 	registry := tools.NewDefaultRegistry()
-	for _, name := range []string{"code_rewrite", "command"} {
+	for _, name := range []string{"command"} {
 		contract, _ := toolcontract.Lookup(name)
 		testutil.FailErr(t, "register "+name, registry.RegisterDefinition(tools.Definition{
 			Meta:     tools.ToolMeta{Name: name, ArgsSchema: map[string]any{"type": "object"}},
@@ -175,14 +175,14 @@ func TestCommandFormToolsAndProgramEntriesHonorProfileAndSurfaceAdmission(t *tes
 		profile, surface, program string
 		want                      bool
 	}{
-		{"implement", "", "code-rewrite", true},
-		{"explore_readonly", "", "code-rewrite", false},
-		{"editor_file", "", "code-rewrite", true},
-		{"plan_write_only", "", "code-rewrite", false},
-		{"coordinator", "implement_investigate", "code-rewrite", true},
-		{"coordinator", "implement_routing", "code-rewrite", false},
-		{"coordinator", "recon_reconcile", "code-rewrite", false},
-		{"coordinator", "implement_synthesis", "code-rewrite", false},
+		{"implement", "", "sed -i", true},
+		{"explore_readonly", "", "sed -i", false},
+		{"editor_file", "", "sed -i", true},
+		{"plan_write_only", "", "sed -i", false},
+		{"coordinator", "implement_investigate", "sed -i", true},
+		{"coordinator", "implement_routing", "sed -i", false},
+		{"coordinator", "recon_reconcile", "sed -i", false},
+		{"coordinator", "implement_synthesis", "sed -i", false},
 	} {
 		if got := reach(tc.profile, tc.surface)(tc.program); got != tc.want {
 			t.Errorf("ProgramReach(%s, %s)(%s) = %v, want %v", tc.profile, tc.surface, tc.program, got, tc.want)

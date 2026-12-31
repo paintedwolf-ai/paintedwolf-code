@@ -1,13 +1,10 @@
 package mutation
 
 import (
-	"context"
-	"os"
 	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -116,84 +113,6 @@ func runReplaceLines(inv *invocation) error {
 	return nil
 }
 
-func runCodeRewrite(inv *invocation) error {
-	if operands := inv.operands(); len(operands) > 0 {
-		return inv.usage(operands[0], "no operands")
-	}
-	pattern, ok := inv.value("--pattern")
-	if !ok || strings.TrimSpace(pattern) == "" {
-		return inv.usage(inv.name(), "--pattern PATTERN")
-	}
-	rewrite, ok := inv.value("--rewrite")
-	if !ok || strings.TrimSpace(rewrite) == "" {
-		return inv.usage(inv.name(), "--rewrite TEXT")
-	}
-	var paths []string
-	for _, option := range inv.argv.Options("--path") {
-		for _, value := range option.Values {
-			if strings.TrimSpace(value.Value) != "" {
-				paths = append(paths, value.Value)
-			}
-		}
-	}
-	if len(paths) == 0 {
-		return inv.usage(inv.name(), "--path PATH")
-	}
-	lang, _ := inv.value("--lang")
-	dryRun := inv.flag("--dry-run")
-	recursive := inv.flag("--recursive")
-	ctx := inv.ctx
-	var targets []string
-	for _, path := range paths {
-		var bound projectpaths.BoundPath
-		var err error
-		if dryRun {
-			bound, err = inv.bind(path, false)
-		} else {
-			bound, err = inv.bindStructured(path)
-		}
-		if err != nil {
-			return err
-		}
-		if info, statErr := os.Stat(bound.Resolved.Abs); statErr != nil || !info.IsDir() {
-			targets = append(targets, bound.Resolved.Abs)
-			continue
-		}
-		if !recursive {
-			return inv.usage(path, "a file path, or pass --recursive for a directory")
-		}
-		if walkErr := sandbox.SurveyWalk(inv.ctx, bound.Resolved.Abs, sandbox.SurveyOptions{}, func(entry sandbox.SurveyEntry) (sandbox.SurveyAction, error) {
-			if entry.DirEntry.Type().IsRegular() && (lang != "" || native.SupportsRewriteLanguage(entry.Abs)) {
-				targets = append(targets, entry.Abs)
-			}
-			return sandbox.SurveyContinue, nil
-		}); walkErr != nil {
-			return walkErr
-		}
-	}
-	for _, abs := range targets {
-		if dryRun {
-			if err := inv.dryRunRewrite(ctx, abs, lang, pattern, rewrite); err != nil {
-				return err
-			}
-			continue
-		}
-		result, err := inv.applyStructuredEdit(
-			abs,
-			func(resolved projectpaths.Resolved, source string, _ *tools.EditorDocumentText) (string, bool, error) {
-				return native.RewriteSource(ctx, resolved.DisplayPath, lang, pattern, rewrite, source)
-			},
-		)
-		if err != nil {
-			return err
-		}
-		if result.Accepted || result.Saved {
-			inv.effects++
-		}
-	}
-	return nil
-}
-
 // applyStructuredEdit runs a structured edit and records the pre-effect source
 // revision pin from the single basis reading before landing any change.
 func (inv *invocation) applyStructuredEdit(
@@ -223,20 +142,4 @@ func (inv *invocation) applyStructuredEdit(
 		inv.tc,
 		transform,
 	)
-}
-
-func (inv *invocation) dryRunRewrite(ctx context.Context, abs, lang, pattern, rewrite string) error {
-	source, err := inv.owners.Revisions.CaptureSource(ctx, inv.tc, abs)
-	if err != nil {
-		return err
-	}
-	defer source.Close()
-	if err := inv.recordPin(source.Revision); err != nil {
-		return err
-	}
-	rewritten, changed, err := native.RewriteSource(ctx, source.Path, lang, pattern, rewrite, source.Content)
-	if err != nil || !changed {
-		return err
-	}
-	return inv.previewRewrite(source.Path, source.Content, rewritten)
 }

@@ -3,9 +3,6 @@ description: Coordinator that restores files, reaches the network read-only and 
 command_effects: [read_only, network_egress]
 command_tokens: [session-owned-process-control]
 tools:
-  code_rewrite: true
-  survey_repo: sticky
-  summarize: sticky
   inspect_source: sticky
   recall: sticky
   pack_board: sticky

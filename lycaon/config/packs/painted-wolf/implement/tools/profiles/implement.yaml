@@ -4,7 +4,6 @@ command_effects: [read_only, mutation, external_exec, network_egress]
 command_tokens: [session-owned-process-control]
 record_write_operations: [path_reservations.reserve, path_reservations.release]
 tools:
-  code_rewrite: sticky
   recall: sticky
   restore_version: sticky
   scan_pack: true

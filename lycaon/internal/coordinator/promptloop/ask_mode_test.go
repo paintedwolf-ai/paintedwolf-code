@@ -26,7 +26,7 @@ import (
 func TestAskFinalPlanClampsLoadedAndImpliedCalls(t *testing.T) {
 	metas := []tools.ToolMeta{
 		{Name: "command"}, {Name: "command_output"}, {Name: "request_tools"},
-		{Name: "verify"}, {Name: "code_rewrite"}, {Name: "promote_overlay"},
+		{Name: "terminal_open"}, {Name: "restore_version"}, {Name: "promote_overlay"},
 		{Name: "mcp_doc_lookup", Source: tools.ToolSourceMCP, SourceID: "docs", ReadOnlyHint: true},
 		{Name: "mcp_doc_update", Source: tools.ToolSourceMCP, SourceID: "docs"},
 		{Name: "workflow_advance"}, {Name: "unknown_dynamic"},
@@ -36,7 +36,7 @@ func TestAskFinalPlanClampsLoadedAndImpliedCalls(t *testing.T) {
 		ContextSurfaceDeps: ContextSurfaceDeps{MCPAlwaysLoad: func(context.Context, *api.Session) map[string]bool { return map[string]bool{"docs": false} }},
 		LoadedTools: func(string) map[string]bool {
 			return map[string]bool{
-				"verify": true, "code_rewrite": true, "promote_overlay": true,
+				"terminal_open": true, "restore_version": true, "promote_overlay": true,
 				"mcp_doc_lookup": true, "mcp_doc_update": true, "unknown_dynamic": true,
 			}
 		},
@@ -53,7 +53,7 @@ func TestAskFinalPlanClampsLoadedAndImpliedCalls(t *testing.T) {
 				t.Errorf("%s: missing %s", posture, name)
 			}
 		}
-		for _, name := range []string{"verify", "code_rewrite", "promote_overlay", "mcp_doc_update", "unknown_dynamic"} {
+		for _, name := range []string{"terminal_open", "restore_version", "promote_overlay", "mcp_doc_update", "unknown_dynamic"} {
 			if plan.Addressable(name) {
 				t.Errorf("%s: prohibited %s is addressable", posture, name)
 			}

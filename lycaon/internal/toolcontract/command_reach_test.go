@@ -10,9 +10,9 @@ import (
 )
 
 func TestHyphenatedCommandFormsInListsDeclaredForms(t *testing.T) {
-	corpus := "Run `replace-lines` or `code-rewrite`; `not-a-form` is undeclared."
+	corpus := "Run `replace-lines` or `jq-edit`; `not-a-form` is undeclared."
 	got := HyphenatedCommandFormsIn(corpus)
-	want := []string{"replace-lines", "code-rewrite"}
+	want := []string{"replace-lines", "jq-edit"}
 	if len(got) != len(want) {
 		t.Fatalf("HyphenatedCommandFormsIn(%q) = %v, want %v", corpus, got, want)
 	}
@@ -23,15 +23,7 @@ func TestHyphenatedCommandFormsInListsDeclaredForms(t *testing.T) {
 	}
 }
 
-func TestCommandLanguageReachableFollowsHeldTools(t *testing.T) {
-	held := map[string]bool{"command": true, ReachCommandMutation: true, "code_rewrite": true}
-	if !CommandLanguageReachable("code-rewrite", held) {
-		t.Fatal("code-rewrite should be reachable with command, mutation, and code_rewrite held")
-	}
-	if CommandLanguageReachable("code-rewrite", map[string]bool{"command": true, ReachCommandMutation: true}) {
-		t.Fatal("code-rewrite must require the code_rewrite tool")
-	}
-
+func TestCommandAliasesFollowTheirCommand(t *testing.T) {
 	catalog, err := LanguageV1()
 	testutil.FailErr(t, "load command catalog", err)
 	lang, err := loadCommandReachTables()
@@ -54,9 +46,6 @@ func TestCommandLanguageReachableFollowsHeldTools(t *testing.T) {
 			continue
 		}
 		admitted := maps.Clone(baseAdmitted)
-		if tool := CommandFormToolOf(spec.Name); tool != "" {
-			admitted[tool] = true
-		}
 		denied := maps.Clone(admitted)
 		for _, id := range lang.identities[spec.Name] {
 			denied[ReachCommandDeniedPrefix+id] = true
@@ -79,26 +68,10 @@ func TestCommandLanguageReachableFollowsHeldTools(t *testing.T) {
 			if CommandLanguageReachable(spec.Name, noCommand) || CommandLanguageReachable(alias, noCommand) {
 				t.Fatalf("alias %q (canonical %q) must not be reachable without command", alias, spec.Name)
 			}
-			if tool := CommandFormToolOf(spec.Name); tool != "" {
-				missingTool := maps.Clone(admitted)
-				delete(missingTool, tool)
-				if CommandLanguageReachable(alias, missingTool) {
-					t.Fatalf("alias %q must require dual-state tool %q", alias, tool)
-				}
-			}
 		}
 	}
 	if hyphenated == 0 || nonHyphenated == 0 {
 		t.Fatalf("expected both hyphenated and non-hyphenated catalog aliases, got hyphenated=%d nonHyphenated=%d", hyphenated, nonHyphenated)
-	}
-}
-
-func TestCommandFormToolOf(t *testing.T) {
-	if got := CommandFormToolOf("code-rewrite"); got != "code_rewrite" {
-		t.Fatalf("CommandFormToolOf(code-rewrite) = %q, want code_rewrite", got)
-	}
-	if got := CommandFormToolOf("not-a-form"); got != "" {
-		t.Fatalf("CommandFormToolOf(not-a-form) = %q, want empty", got)
 	}
 }
 

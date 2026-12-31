@@ -30,7 +30,7 @@ var profileRows = []profileRow{
 		Grants:   []string{"command"},
 		Eager:    []string{"command", "record_finding", "complete_leg", "request_tools", "skills_read"},
 		Deferred: []string{"page_open", "page_act", "page_close", "capture_page", "scan_query", "source_history"},
-		Denied:   []string{"edit", "replace_lines", "code_rewrite", "jq_edit", "write", "git_commit", "secret_generate", "read", "grep", "find", "list_dir", "jq", "git_status", "git_diff", "git_log", "git_show"},
+		Denied:   []string{"edit", "replace_lines", "jq_edit", "write", "git_commit", "secret_generate", "read", "grep", "find", "list_dir", "jq", "git_status", "git_diff", "git_log", "git_show"},
 		Effects:  []toolcontract.CommandEffectClass{toolcontract.CommandReadOnly},
 	},
 	{ID: "coordinator", Grants: []string{"restore_version", "source_history", "command"}},
@@ -39,7 +39,7 @@ var profileRows = []profileRow{
 	{ID: "plan_write_only", Grants: []string{"command"}},
 	{
 		ID:      "editor_file",
-		Grants:  []string{"command", "code_rewrite"},
+		Grants:  []string{"command"},
 		Denied:  []string{"task", "web_search", "fetch_url", "terminal_open", "page_open"},
 		Effects: []toolcontract.CommandEffectClass{toolcontract.CommandReadOnly, toolcontract.CommandMutation},
 	},

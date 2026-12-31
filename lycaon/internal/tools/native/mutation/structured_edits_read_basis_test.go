@@ -204,15 +204,13 @@ func TestStructuredEditsEnforceConversationalReadBasisAndRebaseWithoutAutosaveOn
 	initial := "L1_alpha\nL2_beta\nL3_gamma\nL4_delta\nL5_epsilon\n"
 	h := newHarness(t, map[string]string{
 		"doc.txt": initial,
-		"main.go": "package main\n\nfunc calc() int {\n\treturn 1 + 2\n}\n",
 	})
 	svc, _ := wireRealEditorDocs(t, h)
 
-	// 1. Without any prior read, edit / replace-lines / code-rewrite / tee MUST refuse
+	// 1. Without any prior read, edit / replace-lines / tee MUST refuse
 	// with EDITOR_DOCUMENT_READ_REQUIRED and leave disk untouched.
 	requireRejectCode(t, h.run("", "edit", "--path", "doc.txt", "--old-string", "L2_beta", "--new-string", "L2_NEW"), "EDITOR_DOCUMENT_READ_REQUIRED")
 	requireRejectCode(t, h.run("", "replace-lines", "--path", "doc.txt", "--start", "2", "--end", "2", "--content", "L2_NEW"), "EDITOR_DOCUMENT_READ_REQUIRED")
-	requireRejectCode(t, h.run("", "code-rewrite", "--path", "main.go", "--pattern", "return 1 + 2", "--rewrite", "return 3"), "EDITOR_DOCUMENT_READ_REQUIRED")
 	requireRejectCode(t, h.run("rewritten\n", "tee", "doc.txt"), "EDITOR_DOCUMENT_READ_REQUIRED")
 	if h.read("doc.txt") != initial {
 		t.Fatalf("refused edits mutated doc.txt: %q", h.read("doc.txt"))
@@ -237,20 +235,6 @@ func TestStructuredEditsEnforceConversationalReadBasisAndRebaseWithoutAutosaveOn
 	requireRejectCode(t, h.run("rewritten\n", "tee", "doc.txt"), "EDITOR_DOCUMENT_READ_REQUIRED")
 	if got := h.read("doc.txt"); got != initial {
 		t.Fatalf("refused partial-read edits mutated disk: got=%q want=%q", got, initial)
-	}
-	goDoc, goOK, err := svc.OpenText(t.Context(), h.project.ID, sourcebranch.Trunk, h.project.Roots[0].ID, "main.go")
-	testutil.FailErr(t, "open main.go", err)
-	if !goOK {
-		t.Fatal("expected main.go")
-	}
-	svc.RememberAgentReadSpans(h.project.ID, h.tc.Identity.SessionID, goDoc.ID, goDoc.Revision, []documentcore.LineSpan{{StartLine: 1, EndLine: 1}})
-	requireRejectCode(t, h.run("", "code-rewrite", "--path", "main.go", "--pattern", "return 1 + 2", "--rewrite", "return 3"), "EDITOR_DOCUMENT_READ_REQUIRED")
-	svc.RememberAgentRead(h.project.ID, h.tc.Identity.SessionID, goDoc.ID, goDoc.Revision)
-	if cr := h.run("", "code-rewrite", "--path", "main.go", "--pattern", "return 1 + 2", "--rewrite", "return 3"); cr.err != nil || cr.result.Status != 0 {
-		t.Fatalf("full-read code-rewrite failed: err=%v result=%+v", cr.err, cr.result)
-	}
-	if got := h.read("main.go"); !strings.Contains(got, "return 3") {
-		t.Fatalf("full-read code-rewrite disk = %q, want return 3", got)
 	}
 
 	// 3. Full read + overlapping person unsaved draft on line 3:
@@ -368,7 +352,7 @@ func (a *editorMoveRetryAdapter) ApplyAgentEdit(ctx context.Context, projectID s
 	return a.testEditorAdapter.ApplyAgentEdit(ctx, projectID, edit)
 }
 
-func TestCodeRewriteEditorMoveRetryAlignsPinWithAppliedBasis(t *testing.T) {
+func TestEditorMoveRetryAlignsPinWithAppliedBasis(t *testing.T) {
 	initial := "package main\n\n// header v1\nfunc calc() int {\n\treturn 1 + 2\n}\n"
 	moved := "package main\n\n// header v2 moved\nfunc calc() int {\n\treturn 1 + 2\n}\n"
 	wantAfter := "package main\n\n// header v2 moved\nfunc calc() int {\n\treturn 3\n}\n"
@@ -403,9 +387,9 @@ func TestCodeRewriteEditorMoveRetryAlignsPinWithAppliedBasis(t *testing.T) {
 	}
 	h.tc.Source.EditorDocuments = adapter
 
-	r := h.run("", "code-rewrite", "--path", "main.go", "--pattern", "return 1 + 2", "--rewrite", "return 3")
+	r := h.run("", "edit", "--path", "main.go", "--old-string", "return 1 + 2", "--new-string", "return 3")
 	if r.err != nil || r.result.Status != 0 {
-		t.Fatalf("code-rewrite retry failed: err=%v result=%+v", r.err, r.result)
+		t.Fatalf("edit retry failed: err=%v result=%+v", r.err, r.result)
 	}
 	if adapter.attempts != 2 {
 		t.Fatalf("ApplyAgentEdit attempts = %d, want 2 (1 editor-moved retry)", adapter.attempts)
@@ -461,7 +445,7 @@ func (r *failingPinRecorder) AppendRevisionPin(context.Context, string, toolcont
 	return r.err
 }
 
-func TestCodeRewriteRecorderFailureAbortsBeforeEffect(t *testing.T) {
+func TestRecorderFailureAbortsBeforeEffect(t *testing.T) {
 	initial := "package main\n\nfunc calc() int {\n\treturn 1 + 2\n}\n"
 	h := newHarness(t, map[string]string{
 		"main.go": initial,
@@ -478,7 +462,7 @@ func TestCodeRewriteRecorderFailureAbortsBeforeEffect(t *testing.T) {
 	rec := &failingPinRecorder{err: recorderErr}
 	h.owners.Pins = rec
 
-	r := h.run("", "code-rewrite", "--path", "main.go", "--pattern", "return 1 + 2", "--rewrite", "return 3")
+	r := h.run("", "edit", "--path", "main.go", "--old-string", "return 1 + 2", "--new-string", "return 3")
 	if !errors.Is(r.err, recorderErr) {
 		t.Fatalf("err = %v, want %v", r.err, recorderErr)
 	}
@@ -573,14 +557,6 @@ func TestStructuredEditsPinAgentReadBasisWhenDocumentMoved(t *testing.T) {
 			argv:    []string{"replace-lines", "--path", "doc.txt", "--start", "5", "--end", "5", "--content", "L5_AGENT"},
 			want:    "L1_PERSON_MOVED\nL2_beta\nL3_gamma\nL4_delta\nL5_AGENT\n",
 		},
-		{
-			name:    "code-rewrite",
-			path:    "main.go",
-			initial: "package main\n\n// header v1\nfunc calc() int {\n\treturn 1 + 2\n}\n",
-			moved:   "package main\n\n// header v2 moved\nfunc calc() int {\n\treturn 1 + 2\n}\n",
-			argv:    []string{"code-rewrite", "--path", "main.go", "--pattern", "return 1 + 2", "--rewrite", "return 3"},
-			want:    "package main\n\n// header v2 moved\nfunc calc() int {\n\treturn 3\n}\n",
-		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t, map[string]string{tc.path: tc.initial})
@@ -640,8 +616,6 @@ func TestStructuredEditsSucceedAboveCommandReadCaptureLimitWithinMutationLimit(t
 	pad := strings.Repeat("// padding line for size check\n", 300)
 	textInitial := pad + "target_before\n"
 	textWant := pad + "target_after\n"
-	goInitial := "package main\n\n" + pad + "func calc() int {\n\treturn 1 + 2\n}\n"
-	goWant := "package main\n\n" + pad + "func calc() int {\n\treturn 3\n}\n"
 
 	for _, tc := range []struct {
 		name    string
@@ -663,13 +637,6 @@ func TestStructuredEditsSucceedAboveCommandReadCaptureLimitWithinMutationLimit(t
 			initial: textInitial,
 			argv:    []string{"replace-lines", "--path", "large.txt", "--start", "301", "--end", "301", "--content", "target_after"},
 			want:    textWant,
-		},
-		{
-			name:    "code-rewrite",
-			path:    "large.go",
-			initial: goInitial,
-			argv:    []string{"code-rewrite", "--path", "large.go", "--pattern", "return 1 + 2", "--rewrite", "return 3"},
-			want:    goWant,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

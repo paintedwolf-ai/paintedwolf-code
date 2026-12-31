@@ -156,7 +156,6 @@ implement_investigate:
     - request_tools
   loadable:
     # project utilities
-    - code_rewrite
     - restore_version
     # process and terminal
     - command_output

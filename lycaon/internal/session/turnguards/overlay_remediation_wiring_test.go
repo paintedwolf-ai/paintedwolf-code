@@ -155,9 +155,6 @@ func TestOverlayRemediationRealCatalogAndSessionWiring(t *testing.T) {
 
 	relFormat := settingsoverlay.Rel(settingsoverlay.FormatFileName)
 	relIgnores := settingsoverlay.Rel(settingsoverlay.BasenameIgnores)
-	if err := eng.EvaluateInvoke(t.Context(), sess, toolcontract.ToolCodeRewrite, map[string]any{"paths": []any{relFormat, relIgnores}}); err != nil {
-		t.Fatalf("real wiring denied multi-target code_rewrite on gated overlay files: %v", err)
-	}
 
 	// Multi-target, ungated, outside, leaf-symlink, and parent-symlink targets must deny,
 	// and symlinks must never redefine the allowlist to admit direct writes to their destinations.
@@ -195,8 +192,6 @@ func TestOverlayRemediationRealCatalogAndSessionWiring(t *testing.T) {
 		args map[string]any
 	}{
 		{"jq_edit mixed dest", eng, sess, toolcontract.ToolJqEdit, map[string]any{"path": relIgnores, "dest": "src/main.go"}},
-		{"code_rewrite mixed targets", eng, sess, toolcontract.ToolCodeRewrite, map[string]any{"paths": []any{relIgnores, "src/main.go"}}},
-		{"code_rewrite empty paths", eng, sess, toolcontract.ToolCodeRewrite, map[string]any{"paths": []any{}}},
 		{"ungated overlay file", eng, sess, toolcontract.ToolEdit, map[string]any{"path": settingsoverlay.Rel(settingsoverlay.BasenameLimits)}},
 		{"outside root overlay file", eng, sess, toolcontract.ToolWrite, map[string]any{"path": settingsoverlay.ProjectOverlayPath(outside, settingsoverlay.BasenameIgnores)}},
 		{"nested overlay file", eng, sess, toolcontract.ToolWrite, map[string]any{"path": "vendor/" + relIgnores}},

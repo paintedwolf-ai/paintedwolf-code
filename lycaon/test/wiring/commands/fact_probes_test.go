@@ -48,11 +48,6 @@ var programProbes = []programProbe{
 	{program: "cat", source: "cat notes.txt", effect: stdoutIs(probeNotes)},
 	{program: "grep", source: "grep note notes.txt", effect: stdoutIs(probeNotes)},
 	{program: "stat", source: "stat notes.txt", effect: stdoutHas("notes.txt")},
-	{program: "code-rewrite", source: "code-rewrite --path rewrite-probe.go --pattern 'package $A' --rewrite 'package rewritten' --dry-run",
-		seed: map[string]string{"rewrite-probe.go": "package probe\n"},
-		effect: func(dir string, out command.ProgramOutcome) bool {
-			return strings.Contains(out.Stdout, "package rewritten") && fileIs(dir, "rewrite-probe.go", "package probe\n")
-		}},
 	{program: "mkdir", source: "mkdir {w}/made", effect: func(dir string, _ command.ProgramOutcome) bool {
 		info, err := os.Stat(filepath.Join(dir, "made"))
 		return err == nil && info.IsDir()

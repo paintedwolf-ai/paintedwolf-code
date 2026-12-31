@@ -357,7 +357,6 @@ func mutatingWitnesses(t *testing.T, fetchURL string) []refusalWitness {
 		command("edit", "edit --path notes.txt --old-string first --new-string FIRST"),
 		command("replace_lines", "replace-lines --path notes.txt --start 1 --end 1 --content replaced"),
 		command("jq_edit", "jq-edit --path a.json --query '.a = 2'"),
-		command("code-rewrite", "code-rewrite --pattern Old --rewrite New --path a.go"),
 		command("delete", "rm notes.txt"),
 		command("copy", "cp notes.txt copy.txt"),
 		command("move", "mv notes.txt moved.txt"),
@@ -378,7 +377,6 @@ func mutatingWitnesses(t *testing.T, fetchURL string) []refusalWitness {
 				{ID: "setup-1", Name: "command", Args: map[string]any{"command": "edit --path notes.txt --old-string second --new-string SECOND"}},
 				{ID: "setup-2", Name: "command", Args: map[string]any{"command": "cat notes.txt"}},
 			}},
-		{covers: "code_rewrite", tool: "code_rewrite", args: map[string]any{"pattern": "Old", "rewrite": "New", "path": "a.go"}},
 		{covers: "terminal_open", tool: "terminal_open", args: map[string]any{"command": "go mod init example.com/terminal"}},
 	}
 }
@@ -520,8 +518,6 @@ func runWitness(t *testing.T, host *programHost, w refusalWitness, mode refusalM
 		s.h.SeedDeliveredEditorReads(t, s.session, "notes.txt")
 	case "jq_edit":
 		s.h.SeedDeliveredEditorReads(t, s.session, "a.json")
-	case "code-rewrite", "code_rewrite":
-		s.h.SeedDeliveredEditorReads(t, s.session, "a.go")
 	}
 	if len(w.setup) > 0 {
 		config.Responses[0].ToolCalls = w.setup
@@ -577,7 +573,6 @@ func promptDeciding(t *testing.T, s *commandProgramSession, decide func(*testing
 // (path-explorer / explore_readonly) must omit from the model's tool surface.
 var readOnlyUnofferedTools = map[string]bool{
 	"restore_version": true,
-	"code_rewrite":    true,
 	"terminal_open":   true,
 }
 
@@ -652,7 +647,7 @@ func describeWitness(t *testing.T, s *commandProgramSession, w refusalWitness) s
 
 // programEntry reports a tool whose result is a command program outcome.
 func programEntry(tool string) bool {
-	return tool == "command" || tool == "code_rewrite"
+	return tool == "command"
 }
 
 func findWitnessResult(t *testing.T, s *commandProgramSession) (*wire.ToolResult, bool) {
@@ -738,7 +733,6 @@ func pathTemplates() []pathTemplate {
 		command("find", "find '{d}'"),
 		command("grep", "grep -r canary '{d}'"),
 		command("list_dir", "ls -la '{d}'"),
-		{covers: "code_rewrite", tool: "code_rewrite", args: map[string]any{"pattern": "Old", "rewrite": "New", "lang": "go", "path": "{d}", "recursive": true}},
 		{covers: "restore_version", tool: "restore_version", args: map[string]any{"path": "{f}"}},
 		{covers: "source_history", tool: "source_history", args: map[string]any{"mode": "version", "path": "{f}"}},
 		{covers: "scan_pack", tool: "scan_pack", args: map[string]any{"paths": []any{"{d}"}}},

@@ -6,7 +6,6 @@ description: >
 command_effects: [read_only, mutation]
 command_tokens: [session-owned-process-control]
 tools:
-  code_rewrite: sticky
   command: sticky
   python: sticky
   command_output: sticky

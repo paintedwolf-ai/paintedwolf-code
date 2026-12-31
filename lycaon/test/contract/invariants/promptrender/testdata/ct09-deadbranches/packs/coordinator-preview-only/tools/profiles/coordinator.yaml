@@ -3,9 +3,6 @@ description: Coordinator that previews worker results; it never lands, instructs
 command_effects: [read_only]
 command_tokens: [session-owned-process-control]
 tools:
-  code_rewrite: true
-  survey_repo: sticky
-  summarize: sticky
   inspect_source: sticky
   recall: sticky
   pack_board: sticky

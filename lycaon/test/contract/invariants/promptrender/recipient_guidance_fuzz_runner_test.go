@@ -1016,7 +1016,7 @@ func runOARTwoTurnFuzzCheck(
 				switch op {
 				case "http_request":
 					admissible = hasCmd && auth.Reader.Held()[toolcontract.ReachCommandNetworkEgress]
-				case "write", "edit", "replace_lines", "code_rewrite", "jq_edit", "restore_version":
+				case "write", "edit", "replace_lines", "jq_edit", "restore_version":
 					admissible = hasCmd && auth.Reader.Held()[toolcontract.ReachCommandMutation]
 				}
 				if !admissible {

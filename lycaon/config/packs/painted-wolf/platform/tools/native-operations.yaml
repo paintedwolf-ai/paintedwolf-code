@@ -437,8 +437,6 @@ command_activity:
     git_stash_list:
       - {when: not_read_only, group: "Recording Git changes", headline_tier: 1, label: "Change Git state", phase: mutate}
       - {when: always, group: "Inspecting Git", headline_tier: 1, label: "List Git refs", phase: inspect}
-    code_rewrite:
-      - {when: mutation, group: "Editing files", headline_tier: 1, label: "Rewrite code", phase: mutate}
     jq_edit:
       - {when: mutation, group: "Editing files", headline_tier: 1, label: "Update data file", phase: mutate}
     replace_lines:
@@ -465,11 +463,17 @@ command_activity:
   # Stored executions of forms nothing can run any more keep the row they had.
   retired:
     operations:
+      code_rewrite:
+        owner: filesystem
+        entries:
+          - {when: mutation, group: "Editing files", headline_tier: 1, label: "Rewrite code", phase: mutate}
       survey_repo:
         owner: survey
         entries:
           - {when: always, group: "Mapping codebase", headline_tier: 2, label: "Map repository", phase: inspect, subject: bundle}
     commands:
+      code-rewrite:
+        - {when: mutation, group: "Editing files", headline_tier: 1, label: "Rewrite code", phase: mutate}
       repo-map: &repo_map
         - {when: always, group: "Mapping codebase", headline_tier: 2, label: "Map repository", phase: inspect, subject: bundle}
       survey-repo: *repo_map

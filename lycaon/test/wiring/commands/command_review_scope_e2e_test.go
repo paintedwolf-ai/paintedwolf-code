@@ -20,8 +20,7 @@ func TestReviewRuleScopedToAToolHoldsItsCommandForm(t *testing.T) {
 	forms := []struct{ tool, other, file, seed, command string }{
 		{"edit", "replace_lines", "a.txt", "old\n", "edit --path a.txt --old-string old --new-string new"},
 		{"replace_lines", "edit", "a.txt", "old\n", "replace-lines --path a.txt --start 1 --end 1 --content new"},
-		{"code_rewrite", "jq_edit", "a.go", "package a\n\nfunc Old() {}\n", "code-rewrite --pattern Old --rewrite New --path a.go"},
-		{"jq_edit", "code_rewrite", "a.json", "{\"a\":1}\n", "jq-edit --path a.json --query '.a = 2'"},
+		{"jq_edit", "edit", "a.json", "{\"a\":1}\n", "jq-edit --path a.json --query '.a = 2'"},
 	}
 	for _, form := range forms {
 		t.Run(form.tool+"/held", func(t *testing.T) {

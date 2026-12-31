@@ -197,7 +197,7 @@ func TestPathArgumentOpensInFiles(t *testing.T) {
 
 func TestStoredCallsToRetiredToolsKeepTheirOwnCard(t *testing.T) {
 	activity := api.CommandActivity{ID: "a", State: api.CommandActivityStateCompleted, Subject: "src"}
-	for _, tool := range []string{"summarize", "survey_repo"} {
+	for _, tool := range []string{"summarize", "survey_repo", "code_rewrite"} {
 		result := api.ToolResult{Tool: tool, ToolArgs: map[string]any{"path": "src"}}
 		d := ForActivity(program(time.Now(), nil, activity), activity, result, nil)
 		if d.Label != toolpresentation.Label(tool) || d.Label == toolpresentation.Label("command") || d.Ran.Text != "src" {

@@ -182,7 +182,7 @@ requires_facts:
   - mcp_call_ok
 when: >-
   tool == "command"
-  && paintedwolf.operation == "code_rewrite"
+  && paintedwolf.operation == "git_commit"
   && paintedwolf.batch_phase == "dispatch"
   && paintedwolf.scope_mode == "write"
   && paintedwolf.network_mode == "isolated"
@@ -244,7 +244,7 @@ func TestTypedDomainProjectionSameTypeSourceSwapAndCompiledRules(t *testing.T) {
 		{
 			name:               "run-a-distinct-sibling-values",
 			tool:               "command",
-			nativeOp:           "code_rewrite",
+			nativeOp:           "git_commit",
 			batchPhase:         batch.PhaseDispatch,
 			scopeMode:          string(api.TaskScopeModeWrite),
 			networkMode:        "isolated",
@@ -338,8 +338,8 @@ func TestTypedDomainProjectionSameTypeSourceSwapAndCompiledRules(t *testing.T) {
 			if fired != tc.wantFire {
 				t.Fatalf("fired = %v, want %v (trace=%+v)", fired, tc.wantFire, res.Trace)
 			}
-			if tc.wantFire && res.Decision.Copy["cause"] != "phase=dispatch op=code_rewrite mcp=srv-alpha" {
-				t.Fatalf("copy[cause] = %q, want phase=dispatch op=code_rewrite mcp=srv-alpha", res.Decision.Copy["cause"])
+			if tc.wantFire && res.Decision.Copy["cause"] != "phase=dispatch op=git_commit mcp=srv-alpha" {
+				t.Fatalf("copy[cause] = %q, want phase=dispatch op=git_commit mcp=srv-alpha", res.Decision.Copy["cause"])
 			}
 		})
 	}
@@ -352,7 +352,7 @@ func TestSiblingSameTypeFieldSwapBreaksCompiledRule(t *testing.T) {
 	gcSwapped.Session.SessionID = "sess-swapped"
 	gcSwapped.ObserveCoordinatorSessionRole()
 	gcSwapped.Invocation.Tool = "command"
-	gcSwapped.Invocation.NativeOperation = "code_rewrite"
+	gcSwapped.Invocation.NativeOperation = "git_commit"
 	gcSwapped.DeriveToolClassFacts()
 	gcSwapped.Workflow.BatchPhase = batch.PhaseDispatch
 	gcSwapped.Workers.ScopeMode = string(api.TaskScopeModeWrite)
@@ -780,11 +780,11 @@ func TestPresenceAndAuthorityPrecedenceDistinguishesZeroValuesFromAbsent(t *test
 	gcPresentWithFixture := NewGuardContext()
 	gcPresentWithFixture.Anchor = AnchorToolPreInvoke
 	gcPresentWithFixture.FromScenario = true
-	gcPresentWithFixture.Invocation.NativeOperation = "code_rewrite"
+	gcPresentWithFixture.Invocation.NativeOperation = "git_commit"
 	gcPresentWithFixture.fixtureInputs = map[string]any{
 		"paintedwolf.command_form": "spoofed_form",
 	}
-	resPresent, err := compileRule("PRESENT_PROTECTED", "paintedwolf.command_form", `paintedwolf.command_form == "repo-map"`).EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcPresentWithFixture)
+	resPresent, err := compileRule("PRESENT_PROTECTED", "paintedwolf.command_form", `paintedwolf.command_form == "git commit"`).EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcPresentWithFixture)
 	testutil.FailErr(t, "present protected from fixture", err)
 	if resPresent.Decision == nil || resPresent.Decision.Rule != "PRESENT_PROTECTED" {
 		t.Fatalf("present authoritative optional fact must not be overwritten by fixture, got %+v", resPresent.Decision)

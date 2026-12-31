@@ -7,7 +7,7 @@ import (
 
 func TestSyntaxRecoveryTracksTheCommandCatalog(t *testing.T) {
 	got := syntaxOverrideCommands("command")
-	for _, name := range []string{"tee", "edit", "replace-lines", "code-rewrite"} {
+	for _, name := range []string{"tee", "edit", "replace-lines"} {
 		if !slices.Contains(got, name) {
 			t.Fatalf("missing executable remedy %s: %v", name, got)
 		}

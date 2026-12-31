@@ -95,6 +95,13 @@ fallback_title_keys:
   - refs
 
 retired_tools:
+  code_rewrite:
+    label: "Rewrite code"
+    running_label: "Rewriting code…"
+    title_keys: [pattern, paths, path]
+    program_activity: form
+    activity: {headline: "editing files", salience: defining, role: mutation}
+    noun: pattern
   handoff_release:
     label: "Release files"
     title_keys: [paths]
@@ -223,13 +230,6 @@ tools:
     title_keys: [paths, owner]
     activity: {headline: "managing files", salience: defining, role: mutation}
     noun: path
-  code_rewrite:
-    label: "Rewrite code"
-    running_label: "Rewriting code…"
-    title_keys: [pattern, paths, path]
-    program_activity: form
-    activity: {headline: "editing files", salience: defining, role: mutation}
-    noun: pattern
   copy:
     label: "Copy"
     title_keys: [copies]

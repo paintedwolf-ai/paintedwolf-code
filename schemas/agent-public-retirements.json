@@ -940,6 +940,10 @@
       "survey_repo": [
         "command"
       ],
+      "code_rewrite": [
+        "command",
+        "python"
+      ],
       "held_result": [
         "command"
       ],

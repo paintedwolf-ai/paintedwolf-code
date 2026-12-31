@@ -122,15 +122,14 @@ var baseContractCases = []contractCase{
 	{
 		Case: commandconformance.Case{
 			ID:          "mutation-domain-builtins",
-			Description: "The edit, replace-lines, code-rewrite and jq-edit built-ins change files.",
-			Commands:    []string{"edit", "replace-lines", "code-rewrite", "jq-edit"},
+			Description: "The edit, replace-lines and jq-edit built-ins change files.",
+			Commands:    []string{"edit", "replace-lines", "jq-edit"},
 			Forms: []string{
 				"edit:--path", "edit:--old-string", "edit:--new-string", "edit:--replace-all",
 				"replace-lines:--path", "replace-lines:--start", "replace-lines:--end", "replace-lines:--content",
-				"code-rewrite:--pattern", "code-rewrite:--rewrite", "code-rewrite:--path", "code-rewrite:--dry-run", "code-rewrite:--lang", "code-rewrite:--syntax-override-reason",
 				"jq-edit:--path", "jq-edit:--query", "jq-edit:--format", "jq-edit:--arg",
 			},
-			Program: `edit --path sub/a.txt --old-string first --new-string EDITED --replace-all && replace-lines --path sub/b.txt --start 1 --end 1 --content REPLACED && code-rewrite --pattern 'OldName' --rewrite 'NewName' --path sub/nested/deep.go --lang go --syntax-override-reason fixture --dry-run >/dev/null && jq-edit --path config.json --query '.enabled = ($on == "yes")' --format json --arg on yes`,
+			Program: `edit --path sub/a.txt --old-string first --new-string EDITED --replace-all && replace-lines --path sub/b.txt --start 1 --end 1 --content REPLACED && jq-edit --path config.json --query '.enabled = ($on == "yes")' --format json --arg on yes`,
 			Tracked: []string{"sub/a.txt", "sub/b.txt", "config.json"},
 		},
 		ReadBefore: []string{"sub/a.txt", "sub/b.txt", "config.json"},

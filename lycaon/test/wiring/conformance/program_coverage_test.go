@@ -655,7 +655,6 @@ var knownUncoveredForms = map[string]bool{
 	"awk:-f":                              true,
 	"cd:-L":                               true,
 	"cd:-P":                               true,
-	"code-rewrite:--recursive":            true,
 	"column:-c":                           true,
 	"column:-o":                           true,
 	"column:-s":                           true,

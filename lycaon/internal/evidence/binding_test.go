@@ -167,23 +167,13 @@ func TestMintedKindsCountOperationsOnlyThroughCommand(t *testing.T) {
 	}
 }
 
-func TestFormToolDoorMintsItsProgramsKinds(t *testing.T) {
+func TestRemovedToolsKeepTheirRecordedKinds(t *testing.T) {
 	b, err := evidence.LoadBinding()
 	testutil.FailErr(t, "load binding", err)
-	receipt := b.ReceiptKind("code_rewrite")
-	if receipt != b.ToolKind("command") {
-		t.Fatalf("code_rewrite runs as its command form; receipt kind = %q", receipt)
-	}
-	minted, err := b.MintedKinds(map[string]bool{"code_rewrite": true})
-	testutil.FailErr(t, "minted", err)
-	if !minted[receipt] {
-		t.Fatalf("code_rewrite alone must mint command receipt %q: %v", receipt, minted)
-	}
-	if b.ToolKind("summarize") != "summarize" || b.ToolKind("survey_repo") != "survey" {
-		t.Fatalf("historical tool kinds lost: summarize=%q survey_repo=%q", b.ToolKind("summarize"), b.ToolKind("survey_repo"))
-	}
-	if b.ReceiptKind("terminal_open") != b.ToolKind("terminal_open") {
-		t.Fatal("a tool without a command form keeps its own kind")
+	for tool, want := range map[string]evidence.Kind{"summarize": "summarize", "survey_repo": "survey", "code_rewrite": "rewrite"} {
+		if got := b.ToolKind(tool); got != want {
+			t.Errorf("ToolKind(%s) = %q, want %q", tool, got, want)
+		}
 	}
 }
 

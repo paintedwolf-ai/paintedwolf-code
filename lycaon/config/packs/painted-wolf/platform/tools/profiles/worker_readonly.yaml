@@ -24,7 +24,6 @@ deny_tools:
   - write
   - edit
   - replace_lines
-  - code_rewrite
   - jq_edit
   - chmod
   - delete

@@ -107,20 +107,20 @@ func TestSkillToolsOfferedResolvesCoordinatorBranches(t *testing.T) {
 func TestSkillToolsOfferedAnyOfToolsDisjunction(t *testing.T) {
 	stock := skills.Skill{
 		Name: "mutate-a-tree",
-		Body: "Apply the change with `code_rewrite` or `jq_edit`.",
+		Body: "Apply the change with `restore_version` or `terminal_open`.",
 		Metadata: map[string]string{
-			"paintedwolf.any_of_tools": "code_rewrite, jq_edit",
+			"paintedwolf.any_of_tools": "restore_version, terminal_open",
 		},
 	}
 	if skillOffered(t, stock, map[string]bool{"command": true}) {
 		t.Fatal("disjunctive skill with no any_of member offered was accepted")
 	}
-	if !skillOffered(t, stock, map[string]bool{"command": true, "jq_edit": true}) {
+	if !skillOffered(t, stock, map[string]bool{"command": true, "terminal_open": true}) {
 		t.Fatal("disjunctive skill with one any_of member offered was rejected")
 	}
 	// any_of members are individually optional in the body scan: one offered
 	// member admits the skill even though the other is absent.
-	if !skillOffered(t, stock, map[string]bool{"code_rewrite": true}) {
+	if !skillOffered(t, stock, map[string]bool{"restore_version": true}) {
 		t.Fatal("disjunctive skill admitted by its only offered member was rejected")
 	}
 	empty := stock
@@ -269,17 +269,17 @@ func TestSkillMutatingCommandFormsNeedCommandMutation(t *testing.T) {
 func TestUnreachableNamesCommandForms(t *testing.T) {
 	catalog, err := toolvocab.NewCatalog(&toolschema.Config{}, []sandbox.ToolProfile{{ID: "stock"}}, toolvocab.Provenance{})
 	testutil.FailErr(t, "build tool catalog", err)
-	corpus := "Run `edit`, `replace-lines`, `code-rewrite`, and `code_rewrite`."
+	corpus := "Run `sed -i`, `replace-lines`, and `restore_version`."
 	for _, tc := range []struct {
 		name      string
 		reachable map[string]bool
 		want      []string
 	}{
-		{"nothing", nil, []string{"code-rewrite", "code_rewrite", "edit", "replace-lines"}},
-		{"command only", map[string]bool{"command": true}, []string{"code-rewrite", "code_rewrite", "edit", "replace-lines"}},
-		{"command mutation", map[string]bool{"command": true, toolcontract.ReachCommandMutation: true}, []string{"code-rewrite", "code_rewrite"}},
-		{"rewrite tool", map[string]bool{"command": true, toolcontract.ReachCommandMutation: true, "code_rewrite": true}, nil},
-		{"rewrite tool without command", map[string]bool{"code_rewrite": true}, []string{"code-rewrite", "edit", "replace-lines"}},
+		{"nothing", nil, []string{"replace-lines", "restore_version", "sed"}},
+		{"command only", map[string]bool{"command": true}, []string{"replace-lines", "restore_version"}},
+		{"command mutation", map[string]bool{"command": true, toolcontract.ReachCommandMutation: true}, []string{"restore_version"}},
+		{"restore tool", map[string]bool{"command": true, toolcontract.ReachCommandMutation: true, "restore_version": true}, nil},
+		{"restore tool without command", map[string]bool{"restore_version": true}, []string{"replace-lines", "sed"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := toolvocab.UnreachableNames(catalog, corpus, tc.reachable)

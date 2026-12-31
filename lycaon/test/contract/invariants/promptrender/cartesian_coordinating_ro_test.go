@@ -145,7 +145,7 @@ func TestCheckCoordinatingReadOnlyCellRender(t *testing.T) {
 	}
 
 	croBad := oarproducers.AuthCell{CoordinatingReadOnly: true, Auth: hoststate.TurnAuthority{Reader: mutReader}}
-	got := checkCoordinatingReadOnlyCellRender("lbl", "call `code_rewrite`", croBad, []string{"claim-err"})
+	got := checkCoordinatingReadOnlyCellRender("lbl", "call `replace_lines`", croBad, []string{"claim-err"})
 	joined := strings.Join(got, "\n")
 	if !strings.Contains(joined, "holds command_mutation") || !strings.Contains(joined, "claim-err") || !strings.Contains(joined, "names a mutating command") {
 		t.Fatalf("expected mutation+claim+mention violations, got %v", got)

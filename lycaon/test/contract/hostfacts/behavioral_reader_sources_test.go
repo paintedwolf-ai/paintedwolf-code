@@ -93,7 +93,6 @@ var readerScalarBehavioralFamily = map[string]string{
 	"profile_command_external_exec":    "catalog_and_runner",
 	"profile_command_mutation":         "catalog_and_runner",
 	"profile_command_network_egress":   "catalog_and_runner",
-	"profile_has_code_rewrite":         "catalog_and_runner",
 	"profile_has_managed_secrets":      "catalog_and_runner",
 	"profile_has_page_controls":        "catalog_and_runner",
 	"profile_has_retrieval":            "catalog_and_runner",
