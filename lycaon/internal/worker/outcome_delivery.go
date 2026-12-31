@@ -279,11 +279,9 @@ func (d *OutcomeDelivery) leaveOutDamaged(ctx context.Context, err error) error 
 		return err
 	}
 	var unanswered []error
-	for _, cause := range joined.Unwrap() {
-		var outcome unreadOutcome
-		if errors.As(cause, &outcome) && db.IsDamaged(outcome.cause) {
-			p.damaged.LeaveOut(ctx, outcome.jobID, "a worker's result cannot be read and is left out until its job is repaired",
-				"job_id", outcome.jobID, "error", outcome.cause)
+	for _, outcome := range unread {
+		if !db.IsDamaged(outcome.cause) {
+			unanswered = append(unanswered, outcome.cause)
 			continue
 		}
 		d.damaged.LeaveOut(ctx, outcome.jobID, "a worker's result cannot be read and is left out until its job is repaired",
