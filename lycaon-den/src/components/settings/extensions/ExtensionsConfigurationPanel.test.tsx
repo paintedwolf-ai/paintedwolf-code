@@ -3,7 +3,7 @@ import { createSignal, Show } from "solid-js";
 import { SurfaceDeck } from "../../primitives/SurfaceDeck.tsx";
 import { stubClient } from "../../../test/client-fixture.ts";
 import { describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@solidjs/testing-library";
+import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import type { LycaonClient } from "../../../api/client.ts";
 import type {
   ContributionConfigurationProperty,
@@ -793,5 +793,90 @@ describe("ExtensionsConfigurationPanel", () => {
       expected_revision: "A",
       packs: { "acme/a": { two: true } },
     });
+  });
+
+  it("does not write our undone value back when the next save starts before the reload answers", async () => {
+    let remoteOne = false;
+    let holdReads = false;
+    const [catalogRevision, setCatalogRevision] = createSignal("A");
+    const read = () => frameWith([
+      property({ id: "acme/a:one", value: remoteOne, is_default: false }),
+      property({ id: "acme/a:two", value: false, is_default: false }),
+    ]);
+    const held: Array<() => void> = [];
+    const getContributions = vi.fn(() => holdReads
+      ? new Promise<ContributionFrameResponse>((resolve) => { held.push(() => resolve(read())); })
+      : Promise.resolve(read()));
+    const updateExtensionConfiguration = vi.fn(async () => {
+      if (updateExtensionConfiguration.mock.calls.length > 1) return { view: { revision: "C" } };
+      remoteOne = true;
+      return { view: { revision: "B" } };
+    });
+    mount(stubClient({ getContributions, updateExtensionConfiguration }), {
+      expectedRevision: catalogRevision,
+      onCommitted: () => { if (catalogRevision() === "A") setCatalogRevision("B"); },
+      onError: vi.fn(),
+    });
+    (await screen.findByTestId("extensions-configuration-input-acme/a:one")).click();
+    flush();
+    screen.getByTestId("extensions-configuration-save").click();
+    flush();
+    await waitFor(() => expect(getContributions).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByTestId("extensions-configuration-save")).toBeNull());
+
+    // Another window undoes the save; the reload for it has not answered yet.
+    remoteOne = false;
+    holdReads = true;
+    setCatalogRevision("A");
+    flush();
+    await waitFor(() => expect(getContributions).toHaveBeenCalledTimes(3));
+    screen.getByTestId("extensions-configuration-input-acme/a:two").click();
+    flush();
+    screen.getByTestId("extensions-configuration-save").click();
+    flush();
+    await waitFor(() => {
+      held.forEach((release) => release());
+      expect(updateExtensionConfiguration).toHaveBeenCalledTimes(2);
+    });
+    expect(updateExtensionConfiguration).toHaveBeenLastCalledWith({
+      expected_revision: "A",
+      packs: { "acme/a": { one: false, two: true } },
+    });
+  });
+
+  it("keeps a newer outside value when our own save answers after it", async () => {
+    let remote = "initial";
+    let answerSave!: (value: { view: { revision: string } }) => void;
+    const [catalogRevision, setCatalogRevision] = createSignal("A");
+    const getContributions = vi.fn(async () => frameWith([
+      property({ id: "acme/a:name", type: "string", value: remote, is_default: false }),
+    ]));
+    const updateExtensionConfiguration = vi.fn(
+      () => new Promise<{ view: { revision: string } }>((resolve) => { answerSave = resolve; }),
+    );
+    mount(stubClient({ getContributions, updateExtensionConfiguration }), {
+      expectedRevision: catalogRevision,
+      onCommitted: vi.fn(),
+      onError: vi.fn(),
+    });
+    const input = () =>
+      screen.getByTestId("extensions-configuration-input-acme/a:name") as HTMLInputElement;
+    await screen.findByTestId("extensions-configuration-input-acme/a:name");
+    fireEvent.change(input(), { target: { value: "ours" } });
+    flush();
+    screen.getByTestId("extensions-configuration-save").click();
+    flush();
+    await waitFor(() => expect(updateExtensionConfiguration).toHaveBeenCalledTimes(1));
+
+    // Another window writes on top of our save before its answer arrives here.
+    remote = "theirs";
+    setCatalogRevision("C");
+    flush();
+    await waitFor(() => expect(getContributions).toHaveBeenCalledTimes(2));
+    getContributions.mockRejectedValueOnce(new Error("reload failed"));
+    answerSave({ view: { revision: "B" } });
+
+    await waitFor(() => expect(getContributions).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(input().value).toBe("theirs"));
   });
 });
