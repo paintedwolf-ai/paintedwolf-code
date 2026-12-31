@@ -151,7 +151,8 @@ func TestAParkedCommandsResultNamesTheJobEndsItShows(t *testing.T) {
 	testutil.FailErr(t, "wait for the short job", err)
 	done := make(chan callResult, 1)
 	go func() {
-		content, err := f.call(t, t.Context(), "wait %2; wait %1")
+		// A finished job's %N is released when the next command starts.
+		content, err := f.call(t, t.Context(), "wait "+ended+"; wait %1")
 		done <- callResult{content, err}
 	}()
 	testutil.WaitFor(t, "the wait can park", func() bool {
