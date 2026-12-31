@@ -1,10 +1,11 @@
-import { flush } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
 import { describe, expect, it, vi } from "vitest";
 import { createSettingsStore } from "../../../store/settings-store.ts";
 import { assertNamedControl } from "../../../test/controls.ts";
 import { createAppStore } from "../../../store/app-state.ts";
 import { mockProjectsStore } from "../../../test/projects-fixture.ts";
+import { wireProject } from "../../../api/mocks/project-fixture.ts";
 import { EditReviewSettingsPanel } from "./EditReviewSettingsPanel.tsx";
 
 describe("edit review drafts", () => {
@@ -144,6 +145,91 @@ describe("edit review drafts", () => {
       await Promise.resolve();
       flush();
       expect(input.value).toBe("src/**");
+      view.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows project B's rules and does not save to B when switching from A while A's save is in flight", async () => {
+    vi.useFakeTimers();
+    try {
+      const projectA = wireProject("/tmp/project-a", "proj-a", "project-a");
+      const projectB = wireProject("/tmp/project-b", "proj-b", "project-b");
+      const reviewA = {
+        scope: "project" as const,
+        revision: "rev-a1",
+        review_paths: [{ path: "a/**", tool: "" }],
+        owned_review_paths: [{ path: "a/**", tool: "" }],
+        inherited_review_paths: [],
+        merged_from: [],
+      };
+      const reviewB = {
+        scope: "project" as const,
+        revision: "rev-b1",
+        review_paths: [{ path: "b/**", tool: "" }],
+        owned_review_paths: [{ path: "b/**", tool: "" }],
+        inherited_review_paths: [],
+        merged_from: [],
+      };
+      const store = createSettingsStore();
+      store.actions.setReview(reviewA);
+
+      let resolveSaveA!: (value: typeof reviewA) => void;
+      const updateReviewSettings = vi.fn().mockImplementation(
+        (_payload: unknown, projectId?: string) => {
+          if (projectId === projectA.id) {
+            return new Promise((resolve) => { resolveSaveA = resolve; });
+          }
+          return Promise.resolve(reviewB);
+        },
+      );
+
+      const [projectId, setProjectId] = createSignal(projectA.id);
+      const view = render(() => (
+        <EditReviewSettingsPanel
+          client={{ updateReviewSettings } as never}
+          settingsStore={store}
+          appStore={createAppStore()}
+          projects={mockProjectsStore([projectA, projectB])}
+          projectId={projectId()}
+          alwaysProjectScope
+        />
+      ));
+
+      const input = assertNamedControl(screen.getByTestId("edit-review-path-0"), "textbox") as HTMLInputElement;
+      expect(input.value).toBe("a/**");
+
+      // Edit project A and start A's save (held in flight).
+      fireEvent.input(input, { target: { value: "a-edited/**" } });
+      await vi.advanceTimersByTimeAsync(450);
+      expect(updateReviewSettings).toHaveBeenCalledTimes(1);
+      expect(updateReviewSettings).toHaveBeenLastCalledWith(
+        { review_paths: [{ path: "a-edited/**", tool: "" }], expected_revision: "rev-a1" },
+        projectA.id,
+      );
+
+      // Switch to project B before B's review has arrived, then deliver B's review.
+      setProjectId(projectB.id);
+      flush();
+      store.actions.setReview(reviewB);
+      flush();
+
+      // Finish A's save and advance past autosave debounce.
+      resolveSaveA({
+        ...reviewA,
+        revision: "rev-a2",
+        review_paths: [{ path: "a-edited/**", tool: "" }],
+        owned_review_paths: [{ path: "a-edited/**", tool: "" }],
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+      flush();
+      await vi.advanceTimersByTimeAsync(450);
+
+      const inputB = assertNamedControl(screen.getByTestId("edit-review-path-0"), "textbox") as HTMLInputElement;
+      expect(inputB.value).toBe("b/**");
+      expect(updateReviewSettings).toHaveBeenCalledTimes(1);
       view.unmount();
     } finally {
       vi.useRealTimers();

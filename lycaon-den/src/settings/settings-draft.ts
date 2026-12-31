@@ -2,12 +2,14 @@ import { createSignal } from "solid-js";
 
 export type SettingsDraftSaveToken = {
   readonly version: number;
+  readonly generation: number;
 };
 
 /** A JSON settings draft advances its baseline without replacing unacknowledged edits. */
 export function createSettingsDraft<T>(initial: T) {
   let current = { value: initial, baseline: JSON.stringify(initial) };
   let version = 0;
+  let generation = 0;
   let activeSaves = 0;
   const [state, setState] = createSignal(current);
   const publish = (next: typeof current) => {
@@ -30,9 +32,10 @@ export function createSettingsDraft<T>(initial: T) {
     },
     beginSave(): SettingsDraftSaveToken {
       activeSaves += 1;
-      return { version };
+      return { version, generation };
     },
-    endSave(_token: SettingsDraftSaveToken) {
+    endSave(token: SettingsDraftSaveToken) {
+      if (token.generation !== generation) return;
       if (activeSaves > 0) activeSaves -= 1;
     },
     acknowledgeSave(
@@ -40,6 +43,7 @@ export function createSettingsDraft<T>(initial: T) {
       token: SettingsDraftSaveToken,
       synchronize: (apply: () => void) => void,
     ): boolean {
+      if (token.generation !== generation) return false;
       const baseline = JSON.stringify(next);
       if (version !== token.version) {
         publish({ ...current, baseline });
@@ -49,6 +53,8 @@ export function createSettingsDraft<T>(initial: T) {
       return true;
     },
     reset(next: T, synchronize: (apply: () => void) => void) {
+      generation += 1;
+      activeSaves = 0;
       const baseline = JSON.stringify(next);
       synchronize(() => publish({ value: JSON.parse(baseline) as T, baseline }));
     },

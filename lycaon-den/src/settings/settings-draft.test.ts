@@ -48,4 +48,25 @@ describe("settings drafts", () => {
     expect(draft.value().command).toBe("C");
     expect(draft.dirty()).toBe(true);
   });
+
+  it("resets active save tracking across scope generations so older saves cannot block or overwrite a new scope", () => {
+    const draft = createSettingsDraft({ command: "A" });
+    const sync = (apply: () => void) => apply();
+
+    draft.set({ command: "A-edited" });
+    const oldToken = draft.beginSave();
+
+    // Switching scopes starts a new generation and clears activeSaves.
+    draft.reset({ command: "" }, sync);
+    expect(draft.receive({ command: "B" }, sync)).toBe(true);
+    flush();
+    expect(draft.value().command).toBe("B");
+
+    // A late save completion from the older generation must be ignored.
+    expect(draft.acknowledgeSave({ command: "A-edited" }, oldToken, sync)).toBe(false);
+    draft.endSave(oldToken);
+    flush();
+    expect(draft.value().command).toBe("B");
+    expect(draft.dirty()).toBe(false);
+  });
 });
