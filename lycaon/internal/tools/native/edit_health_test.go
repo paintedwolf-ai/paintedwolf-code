@@ -130,7 +130,7 @@ func TestMutationHealthPythonRejectIncludesSourceDiagnostic(t *testing.T) {
 	}
 }
 
-// A clean edit on a clean file stays quiet.
+// A clean edit on a clean file reports the change and no health warning.
 func TestMutationHealthSilentOnCleanEdit(t *testing.T) {
 	tmpDir := t.TempDir()
 	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(tmpDir, "a.go"), []byte(cleanGoFixture), 0o644))
@@ -141,8 +141,8 @@ func TestMutationHealthSilentOnCleanEdit(t *testing.T) {
 	if !out.Accepted || !out.Saved || out.PublicationError != nil || out.ResultBytes != len(want) {
 		t.Fatalf("clean edit result = %+v", out)
 	}
-	if out.Note != "" {
-		t.Fatalf("clean edit should not emit a note, got:\n%s", out.Note)
+	if out.Note != mutationContext(cleanGoFixture, want) {
+		t.Fatalf("clean edit should report only the accepted change, got:\n%s", out.Note)
 	}
 	got, err := os.ReadFile(filepath.Join(tmpDir, "a.go"))
 	testutil.FailErr(t, "read clean edit", err)
@@ -154,7 +154,8 @@ func TestMutationHealthSilentOnCleanEdit(t *testing.T) {
 // Non-grammar files (no parser) make no health claim.
 func TestMutationHealthSilentForNonCode(t *testing.T) {
 	tmpDir := t.TempDir()
-	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(tmpDir, "notes.txt"), []byte("one\ntwo\nthree\n"), 0o644))
+	seed := "one\ntwo\nthree\n"
+	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(tmpDir, "notes.txt"), []byte(seed), 0o644))
 	tool := &WriteTool{Boundary: nativefixture.Boundary(t)}
 	want := "one\nTWO ((\nthree\n"
 	out, err := tool.Apply(context.Background(), WriteInput{Path: "notes.txt", Content: want}, nativefixture.Context(tmpDir))
@@ -162,8 +163,8 @@ func TestMutationHealthSilentForNonCode(t *testing.T) {
 	if !out.Accepted || !out.Saved || out.PublicationError != nil || out.ResultBytes != len(want) {
 		t.Fatalf("non-code write result = %+v", out)
 	}
-	if out.Note != "" {
-		t.Fatalf("text file should not emit a note, got:\n%s", out.Note)
+	if out.Note != mutationContext(seed, want) {
+		t.Fatalf("text file should report only the accepted change, got:\n%s", out.Note)
 	}
 	got, err := os.ReadFile(filepath.Join(tmpDir, "notes.txt"))
 	testutil.FailErr(t, "read non-code write", err)
