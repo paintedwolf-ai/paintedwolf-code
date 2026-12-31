@@ -22,6 +22,8 @@ type messagePatchCoalescer struct {
 	// trailing idle event can overtake a patch.
 	inFlight     map[string]int
 	inFlightCond *sync.Cond
+	// onTimerFire is an optional test hook run by timer callbacks before flush acquires mu.
+	onTimerFire func()
 }
 
 type patchPending struct {
@@ -64,15 +66,25 @@ func (c *messagePatchCoalescer) schedule(ctx context.Context, key PublishKey, ev
 	}
 	// Deferred patches remain deliverable after the turn is canceled.
 	flushCtx := context.WithoutCancel(ctx)
+	onFire := c.onTimerFire
 	c.wg.Add(1)
-	c.timers[patchKey] = time.AfterFunc(DebounceMessagePatch, func() {
+	var timer *time.Timer
+	timer = time.AfterFunc(DebounceMessagePatch, func() {
 		defer c.wg.Done()
-		c.flush(flushCtx, patchKey)
+		if onFire != nil {
+			onFire()
+		}
+		c.flush(flushCtx, patchKey, timer)
 	})
+	c.timers[patchKey] = timer
 }
 
-func (c *messagePatchCoalescer) flush(ctx context.Context, patchKey string) {
+func (c *messagePatchCoalescer) flush(ctx context.Context, patchKey string, timer *time.Timer) {
 	c.mu.Lock()
+	if current, ok := c.timers[patchKey]; !ok || current != timer {
+		c.mu.Unlock()
+		return
+	}
 	entry, ok := c.pending[patchKey]
 	if !ok {
 		delete(c.timers, patchKey)
