@@ -140,12 +140,13 @@ func (c *callApprovals) coversFurther(approval *hitl.ApprovalResult) bool {
 }
 
 // furtherStages names the program of a reached stage whose card can cover the
-// program's further stages too: only the person's own rules ask about it, and
-// it stops no other program.
+// program's further stages too: only the person's own rules ask about it, and it
+// neither stops a program nor changes files. Those are reviewed one by one.
 func (c *callApprovals) furtherStages(tc tools.ToolContext, args map[string]any, approval *hitl.ApprovalResult) string {
 	if c == nil || c.action == tc.EffectActionID() || approval == nil || approval.Decision == nil || len(approval.MatchedRules) == 0 ||
 		len(tc.Invocation.NativeStages) != 1 || len(tc.Invocation.NativeStages[0].Argv) == 0 ||
-		len(approval.FileAccess) > 0 || approval.HostResourceApproval || len(approval.Detections) > 0 {
+		len(approval.FileAccess) > 0 || approval.HostResourceApproval || len(approval.Detections) > 0 ||
+		tc.Invocation.Contract.Supports(toolcontract.CapabilityFileChange) || tc.Invocation.Contract.LandsWorkerFiles {
 		return ""
 	}
 	if _, stops := commandprogram.StopTargetLines(args); stops {
