@@ -102,7 +102,7 @@ func (g *RuleApprovalGate) factsForAction(
 	facts.AgentPolicyLeased = agentPolicyGrantCovers(g, action, cfg.Posture)
 	var matchedRules []ApprovalRule
 	for _, rules := range [][]ApprovalRule{layers.Device, layers.Project} {
-		matches, primary := effectiveAskRulesForLayer(g.unansweredRules(rules, cfg, action, actionLeased), action, hostCovered)
+		matches, primary := effectiveAskRulesForLayer(savedAnswers{g, cfg, action}.unanswered(rules, actionLeased), action, hostCovered)
 		matchedRules = append(matchedRules, matches...)
 		switch {
 		case primary == nil:

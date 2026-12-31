@@ -30,6 +30,7 @@ func (r *ProgramRuntime) renderParkedResult(ctx context.Context, run *programRun
 	}
 	var facts guidance.ToolResultFacts
 	run.tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
+		run.tc.Effects.LeftOut.State(out)
 		facts = out.Facts
 		if extra.Confine.Applied {
 			facts.Confine = facts.Confine.WithoutStageReports()
