@@ -12,6 +12,7 @@ import (
 
 	"github.com/fsnotify/fsevents"
 	"github.com/fsnotify/fsnotify"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -48,6 +49,67 @@ func TestFSEventsRegistrationReturnsStartFailure(t *testing.T) {
 	if stream != nil || !errors.Is(err, want) {
 		t.Fatalf("stream=%v error=%v, want registration failure", stream, err)
 	}
+}
+
+func TestFSEventsAdmissionCapacityFailureAndCloseRelease(t *testing.T) {
+	controller := descriptors.Process()
+	watching := func() int { return controller.Snapshot().ByClass[descriptors.Watch] }
+
+	t.Run("exhausted capacity refuses before the stream starts", func(t *testing.T) {
+		var held []*descriptors.Lease
+		defer func() {
+			for _, lease := range held {
+				lease.Release()
+			}
+		}()
+		for {
+			lease, ok := controller.TryAcquire(descriptors.Watch, 4)
+			if !ok {
+				break
+			}
+			held = append(held, lease)
+		}
+		if len(held) == 0 {
+			t.Fatal("no watch capacity to use up")
+		}
+		started := false
+		stream, lease, err := admitFSEventStream([]string{"/project"}, func(*fsevents.EventStream) error {
+			started = true
+			return nil
+		})
+		if !errors.Is(err, descriptors.ErrCapacity) || stream != nil || lease != nil || started {
+			t.Fatalf("stream=%v lease=%v started=%v error=%v, want ErrCapacity before the start", stream, lease, started, err)
+		}
+	})
+
+	t.Run("a failed start returns its capacity", func(t *testing.T) {
+		before, refused := watching(), errors.New("start refused")
+		during := before
+		stream, lease, err := admitFSEventStream([]string{"/project"}, func(*fsevents.EventStream) error {
+			during = watching()
+			return refused
+		})
+		if !errors.Is(err, refused) || stream != nil || lease != nil {
+			t.Fatalf("stream=%v lease=%v error=%v, want the start failure", stream, lease, err)
+		}
+		if after := watching(); during <= before || after != before {
+			t.Fatalf("watch capacity in use: before=%d during=%d after=%d", before, during, after)
+		}
+	})
+
+	t.Run("closing a watcher returns the capacity of every stream", func(t *testing.T) {
+		before := watching()
+		w, err := newPlatformWatcher(t.TempDir())
+		testutil.FailErr(t, "new watcher", err)
+		t.Cleanup(func() { _ = w.Close() })
+		one := watching()
+		testutil.FailErr(t, "add external root", w.Add(t.TempDir()))
+		two := watching()
+		testutil.FailErr(t, "close watcher", w.Close())
+		if after := watching(); one <= before || two <= one || after != before {
+			t.Fatalf("watch capacity in use: before=%d one stream=%d two streams=%d after close=%d", before, one, two, after)
+		}
+	})
 }
 
 func TestFSEventsExtendedRootEmitsRegistrationResyncAndDeliversLiveWrites(t *testing.T) {
