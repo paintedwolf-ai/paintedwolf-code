@@ -325,9 +325,18 @@ func TestRootDetachAdmissionBoundaryBlocksConcurrentLaunchAndPromotion(t *testin
 	runner := hostcmd.NewRunner()
 	rootA := t.TempDir()
 
-	// Start one background job that ignores SIGTERM so StopUnderRoot stays active
-	// long enough to deterministically test concurrent launch and promotion refusal,
-	// plus one awaited job under rootA.
+	// Both jobs ignore SIGTERM, so they still run while StopUnderRoot waits for
+	// them: a concurrent launch and promotion meet the detach.
+	ready := func(handle string) {
+		t.Helper()
+		testutil.WaitFor(t, handle+" installs its SIGTERM trap", func() bool {
+			snap, readErr := reg.Output.ReadRawOutput("sess-1", handle, 0)
+			if readErr != nil {
+				return false
+			}
+			return slices.ContainsFunc(snap.Output.Chunks, func(c bgprocess.OutputChunk) bool { return strings.Contains(c.Text, "ready") })
+		})
+	}
 	bgHandle, err := reg.StartPipeline(t.Context(), bgprocess.PipelineSpec{
 		SessionID: "sess-1", ProjectID: "proj-1", Runner: runner, Mode: bgprocess.JobModeBackground,
 		Request: hostcmd.Request{
@@ -337,18 +346,7 @@ func TestRootDetachAdmissionBoundaryBlocksConcurrentLaunchAndPromotion(t *testin
 		},
 	})
 	testutil.FailErr(t, "start bgHandle", err)
-	testutil.WaitFor(t, "bgHandle installs SIGTERM trap", func() bool {
-		snap, readErr := reg.Output.ReadRawOutput("sess-1", bgHandle, 0)
-		if readErr != nil {
-			return false
-		}
-		for _, c := range snap.Output.Chunks {
-			if strings.Contains(c.Text, "ready") {
-				return true
-			}
-		}
-		return false
-	})
+	ready(bgHandle)
 
 	awaitedHandle, err := reg.StartPipeline(t.Context(), bgprocess.PipelineSpec{
 		SessionID: "sess-1", ProjectID: "proj-1", Runner: runner, Mode: bgprocess.JobModeAwaited,
@@ -356,10 +354,11 @@ func TestRootDetachAdmissionBoundaryBlocksConcurrentLaunchAndPromotion(t *testin
 		Request: hostcmd.Request{
 			Launch:     exec.HostLaunch("awaited under rootA"),
 			ProjectDir: rootA,
-			Stages:     []exec.Stage{{Name: "sleep", Args: []string{"29"}}},
+			Stages:     []exec.Stage{{Name: "sh", Args: []string{"-c", "trap '' TERM; printf ready; sleep 29"}}},
 		},
 	})
 	testutil.FailErr(t, "start awaitedHandle", err)
+	ready(awaitedHandle)
 
 	// Start StopUnderRoot and wait until it has marked rootA as detaching and
 	// requested stop on bgHandle.

@@ -48,7 +48,7 @@ func TestCheckpointResolutionStaysWithinItsSession(t *testing.T) {
 	// Create a second existing session and verify it cannot resolve or unlock
 	// the first session's pending checkpoint.
 	createResp := request(http.MethodPost, "", `{"posture":"build","project_id":"`+session.ProjectID+`"}`)
-	if createResp.Code != http.StatusCreated && createResp.Code != http.StatusOK {
+	if createResp.Code != http.StatusAccepted {
 		t.Fatalf("create second session: %d %s", createResp.Code, createResp.Body.String())
 	}
 	var otherSession wire.Session
