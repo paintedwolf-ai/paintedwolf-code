@@ -31,20 +31,20 @@ func TestFlowReadFanOutNeedsNothingPerWorkerAfterDispatch(t *testing.T) {
 		f.start(names[i], "path-explorer", "Survey one auth subsystem.")
 	}
 	for _, name := range names {
-		f.wantState(name, workerstate.Working, workerstate.ReasonQueued)
+		f.wantState(name, api.WorkerStateWorking, workerstate.ReasonQueued)
 	}
 	f.run("wait", map[string]any{"conditions": []any{map[string]any{"kind": "all_workers_idle"}}})
 	f.drain()
 
 	for _, name := range names {
-		snap := f.wantState(name, workerstate.Delivered, workerstate.ReasonUnaccounted)
+		snap := f.wantState(name, api.WorkerStateDelivered, workerstate.ReasonUnaccounted)
 		if round := f.result(name, 1); len(snap.Rounds) != 1 || round.CheckpointID != "" {
 			t.Fatalf("read worker %s: rounds %+v, want one result without changes", name, snap.Rounds)
 		}
 	}
 	f.account("all six subsystems surveyed")
 	for _, name := range names {
-		if snap := f.wantState(name, workerstate.Idle, workerstate.ReasonNone); len(snap.Rounds) != 1 {
+		if snap := f.wantState(name, api.WorkerStateIdle, workerstate.ReasonNone); len(snap.Rounds) != 1 {
 			t.Fatalf("worker %s ran %d rounds, want the one it was dispatched for", name, len(snap.Rounds))
 		}
 	}
@@ -62,7 +62,7 @@ func TestFlowOneWriteWorkerCorrectedOnce(t *testing.T) {
 	f.scripts.Push("implementer", writes("parser.go", first), delivers("complete", "Fixed the parser."))
 	f.start("parser-fix", "implementer", "Fix the parser failure.", "parser.go")
 	f.drain()
-	delivered := f.wantState("parser-fix", workerstate.Delivered, workerstate.ReasonUnaccounted)
+	delivered := f.wantState("parser-fix", api.WorkerStateDelivered, workerstate.ReasonUnaccounted)
 	r1 := f.result("parser-fix", 1)
 	if r1.CheckpointID == "" {
 		t.Fatalf("round 1 has no checkpoint for its changes: %+v", r1)
@@ -90,7 +90,7 @@ func TestFlowOneWriteWorkerCorrectedOnce(t *testing.T) {
 	f.wantChange("parser-fix", r2.ResultID, workerrecords.ChangeLanded)
 	f.wantChange("parser-fix", r1.ResultID, workerrecords.ChangeLanded)
 	f.account("parser fix landed")
-	f.wantState("parser-fix", workerstate.Idle, workerstate.ReasonNone)
+	f.wantState("parser-fix", api.WorkerStateIdle, workerstate.ReasonNone)
 }
 
 // Flow 3. Three write workers land one at a time. The second conflicts with
@@ -115,8 +115,8 @@ func TestFlowThreeWriteWorkersLandWithOneConflict(t *testing.T) {
 	f.run("promote_overlay", map[string]any{"overlay_id": a.ResultID})
 	f.wantPrimary("shared.go", fromA)
 	// Landing one result freezes no other worker.
-	f.wantState("store", workerstate.Delivered, workerstate.ReasonUnaccounted)
-	f.wantState("cli", workerstate.Delivered, workerstate.ReasonUnaccounted)
+	f.wantState("store", api.WorkerStateDelivered, workerstate.ReasonUnaccounted)
+	f.wantState("cli", api.WorkerStateDelivered, workerstate.ReasonUnaccounted)
 
 	var preview tooloutput.OverlayToolResult
 	testutil.FailErr(t, "decode preview", json.Unmarshal([]byte(f.run("preview_overlay", map[string]any{"overlay_id": b.ResultID})), &preview))
@@ -150,7 +150,7 @@ func TestFlowBlockingQuestionSuspendsUntilAnswered(t *testing.T) {
 		delivers("complete", "Used a project-local fixture."))
 	f.start("fixture", "implementer", "Configure the host fixture.", "main.go")
 	f.drain()
-	asking := f.wantState("fixture", workerstate.Asking, workerstate.ReasonNone)
+	asking := f.wantState("fixture", api.WorkerStateAsking, workerstate.ReasonNone)
 
 	rej := f.refused("instruct_worker", map[string]any{"worker": "fixture", "instructions": "Proceed anyway."}, "INSTRUCT_WORKER_ASKING")
 	if rej.Data["worker"] != "fixture" {
@@ -162,7 +162,7 @@ func TestFlowBlockingQuestionSuspendsUntilAnswered(t *testing.T) {
 	testutil.FailErr(t, "render roster", err)
 	f.run("answer_decision", map[string]any{"worker": "fixture", "answer": "Use a project-local hosts file.", "resolved_by": "user"})
 	f.drain()
-	answered := f.wantState("fixture", workerstate.Delivered, workerstate.ReasonUnaccounted)
+	answered := f.wantState("fixture", api.WorkerStateDelivered, workerstate.ReasonUnaccounted)
 	if len(answered.Rounds) != 1 || answered.Rounds[0].JobID != asking.Rounds[0].JobID {
 		t.Fatalf("the answer started another round: %+v", answered.Rounds)
 	}
@@ -170,11 +170,11 @@ func TestFlowBlockingQuestionSuspendsUntilAnswered(t *testing.T) {
 	f.scripts.Push("implementer", asks("Should the fixture cover IPv6?", "decision"))
 	f.start("fixture-v6", "implementer", "Extend the fixture.", "main.go")
 	f.drain()
-	f.wantState("fixture-v6", workerstate.Asking, workerstate.ReasonNone)
+	f.wantState("fixture-v6", api.WorkerStateAsking, workerstate.ReasonNone)
 	f.run("worker_cancel", map[string]any{"worker": "fixture-v6", "reason": "No longer needed."})
 	f.drain()
 	stopped := f.worker("fixture-v6")
-	if stopped.View.State != workerstate.Failed || stopped.Rounds[0].SettledAt == "" {
+	if stopped.View.State != api.WorkerStateFailed || stopped.Rounds[0].SettledAt == "" {
 		t.Fatalf("a stopped asking worker is %s with rounds %+v, want a failed, settled round", stopped.View.State, stopped.Rounds)
 	}
 	f.refused("answer_decision", map[string]any{"worker": "fixture-v6", "answer": "Yes.", "resolved_by": "user"}, "DECISION_NOT_FOUND")
@@ -279,11 +279,11 @@ func TestFlowStoppedWorkerIsRedirected(t *testing.T) {
 	started := f.worker("runner")
 
 	f.run("instruct_worker", map[string]any{"worker": "runner", "instructions": "Run the slow path for step two."})
-	f.wantState("runner", workerstate.Working, workerstate.ReasonQueued)
+	f.wantState("runner", api.WorkerStateWorking, workerstate.ReasonQueued)
 	f.run("worker_cancel", map[string]any{"worker": "runner", "reason": "Wrong approach."})
 	f.drain()
 	stopped := f.worker("runner")
-	if stopped.View.State != workerstate.Failed || len(stopped.Rounds) != 2 || stopped.Rounds[1].SettledAt == "" {
+	if stopped.View.State != api.WorkerStateFailed || len(stopped.Rounds) != 2 || stopped.Rounds[1].SettledAt == "" {
 		t.Fatalf("a stopped worker is %s with rounds %+v, want a failed, settled second round", stopped.View.State, stopped.Rounds)
 	}
 
@@ -315,11 +315,11 @@ func TestFlowDependentWorkerStartsWhenItsProducerLands(t *testing.T) {
 	args := wiring.TaskToolArgs("implementer", "Update the caller.", "caller.go")
 	args["name"], args["after_workers"] = "caller", []any{"schema"}
 	f.run("task", args)
-	f.wantState("caller", workerstate.Waiting, workerstate.ReasonPrerequisite)
+	f.wantState("caller", api.WorkerStateWaiting, workerstate.ReasonPrerequisite)
 
 	f.drain()
 	r1 := f.result("schema", 1)
-	f.wantState("caller", workerstate.Waiting, workerstate.ReasonPrerequisite)
+	f.wantState("caller", api.WorkerStateWaiting, workerstate.ReasonPrerequisite)
 
 	// Stacked on the unlanded first result, this consumer does not wait.
 	stacked := wiring.TaskToolArgs("implementer", "Report on the new schema.", "report.go")
@@ -327,15 +327,15 @@ func TestFlowDependentWorkerStartsWhenItsProducerLands(t *testing.T) {
 	stacked["scope"].(map[string]any)["base_overlay_id"] = r1.ResultID
 	f.scripts.Push("implementer", writes("report.go", "package db\n\nvar Reported = Schema\n"), delivers("complete", "Reported."))
 	f.run("task", stacked)
-	f.wantState("report", workerstate.Working, workerstate.ReasonQueued)
+	f.wantState("report", api.WorkerStateWorking, workerstate.ReasonQueued)
 	f.drain()
-	f.wantState("report", workerstate.Delivered, workerstate.ReasonUnaccounted)
+	f.wantState("report", api.WorkerStateDelivered, workerstate.ReasonUnaccounted)
 
 	f.scripts.Push("implementer", writes("schema.go", schemaV2), delivers("complete", "Corrected the schema."))
 	f.run("instruct_worker", map[string]any{"worker": "schema", "instructions": "Use version 2."})
 	f.drain()
 	r2 := f.result("schema", 2)
-	if waiting := f.wantState("caller", workerstate.Waiting, workerstate.ReasonPrerequisite); waiting.Rounds[0].SettledAt != "" {
+	if waiting := f.wantState("caller", api.WorkerStateWaiting, workerstate.ReasonPrerequisite); waiting.Rounds[0].SettledAt != "" {
 		t.Fatal("the consumer ran before its producer's changes landed")
 	}
 
@@ -343,7 +343,7 @@ func TestFlowDependentWorkerStartsWhenItsProducerLands(t *testing.T) {
 	f.run("promote_overlay", map[string]any{"overlay_id": r2.ResultID})
 	f.wantPrimary("schema.go", schemaV2)
 	f.drain()
-	f.wantState("caller", workerstate.Delivered, workerstate.ReasonUnaccounted)
+	f.wantState("caller", api.WorkerStateDelivered, workerstate.ReasonUnaccounted)
 	f.run("promote_overlay", map[string]any{"overlay_id": f.result("caller", 1).ResultID})
 	f.wantPrimary("caller.go", caller)
 }

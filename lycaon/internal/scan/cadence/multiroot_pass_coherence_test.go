@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/recordtest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -524,15 +525,15 @@ func TestOwedProofsRecoverAfterRestartWithoutNewScan(t *testing.T) {
 			}, nil
 		})
 
-		curRows, curGaps, err := readers.ScanCurrentAssessment(t.Context(), recordrelations.Request{})
-		testutil.FailErr(t, label+" ScanCurrentAssessment", err)
-		if len(curRows) != 1 || curRows[0].PassId != p1.ID {
-			t.Fatalf("%s: current assessment = %+v, want earlier pass %s", label, curRows, p1.ID)
+		current, answer, err := recordtest.Query(t.Context(), readers, false, "SELECT pass_id FROM scan_current_assessment")
+		testutil.FailErr(t, label+" scan_current_assessment", err)
+		if current != p1.ID {
+			t.Fatalf("%s: current assessment = %q, want earlier pass %s", label, current, p1.ID)
 		}
-		if !slices.ContainsFunc(curGaps, func(g recordrelations.Incomplete) bool {
+		if !slices.ContainsFunc(answer.Coverage, func(g recordrelations.CoverageEntry) bool {
 			return g.Reason == recordrelations.ReasonSettling && g.Subject == p2.ID
 		}) {
-			t.Fatalf("%s: current assessment gaps = %+v, want settling gap for %s", label, curGaps, p2.ID)
+			t.Fatalf("%s: current assessment gaps = %+v, want settling gap for %s", label, answer.Coverage, p2.ID)
 		}
 
 		_, statusGaps, err := readers.ScanStatus(t.Context(), recordrelations.Request{

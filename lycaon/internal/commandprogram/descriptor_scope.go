@@ -65,6 +65,16 @@ func (d descriptorFrame) PrepareStreams(ctx context.Context) (Streams, error) {
 	return streams.WithActivity(d.wait), nil
 }
 
+// redirected reports that a redirect around this place replaces fd.
+func (d descriptorFrame) redirected(fd int) bool {
+	for scope := d.scope; scope != nil; scope = scope.base.scope {
+		if scope.changed[fd] && d.generations[fd] == scope.base.generations[fd] {
+			return true
+		}
+	}
+	return false
+}
+
 // settled reports that every file redirected around this place is open.
 func (d descriptorFrame) settled() bool {
 	for scope := d.scope; scope != nil; scope = scope.base.scope {
@@ -330,7 +340,7 @@ func (s *descriptorScope) checkOutputs(ctx context.Context) error {
 					continue
 				}
 				inv := NextExecution(s.frame.parent, string(plan.redirect.ID), plan.redirect.Span)
-				s.admissionErr = checker.CheckOutput(ctx, OutputDestination{Invocation: inv, Redirect: plan.redirect, Target: plan.target})
+				s.admissionErr = checker.CheckOutput(ctx, OutputDestination{Invocation: inv, Redirect: plan.redirect, Target: plan.target, Check: s.frame.judged})
 				if s.admissionErr != nil {
 					s.refused.Store(true)
 					s.admissionErr = errors.Join(s.admissionErr, s.frame.reachPart(ctx, plan.redirect.SyntaxLocation))

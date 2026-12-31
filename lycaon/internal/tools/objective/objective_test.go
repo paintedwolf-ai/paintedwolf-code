@@ -167,7 +167,7 @@ func TestExactSettlementDoesNotInheritEarlierFailedDecision(t *testing.T) {
 		t.Fatalf("expected failed decision, got %+v", failedSnap.Snapshot.Rows[0].Verification.Decision)
 	}
 
-	// A later exact attempt whose current source identity is unavailable evaluates to
+	// A later exact attempt whose source identity is unavailable evaluates to
 	// unverified; progress preserves the earlier failed decision for child-fail-1, so
 	// this attempt's settlement must record an empty ObjectiveDecision.
 	seedMatchedChildForTest(t, storeDB, declared, checkerSrc, "prog-unverified", "rec-unverified", "call-unverified", "child-unverified")
@@ -185,10 +185,10 @@ func TestExactSettlementDoesNotInheritEarlierFailedDecision(t *testing.T) {
 		SourceRun: &tools.SourceRunCapture{
 			CheckID: "call-unverified", ProgramID: "prog-unverified", IsCheck: true,
 			Command: checkerSrc, ExitCode: 0, Verdict: api.SourceVerdictPassed,
-			SourceRevision: "rev-1", SourceRootDigest: "root-digest", UserIntentID: "turn-1",
+			UserIntentID: "turn-1",
 		},
 	}
-	_, err = settler.SettleProgram(t.Context(), &binding, tc, TerminalOutcome{ProgramID: "prog-unverified", State: "completed", Check: passedCheck(checkerSrc)})
+	_, err = settler.SettleProgram(t.Context(), &binding, tc, TerminalOutcome{ProgramID: "prog-unverified", State: "completed", Check: passedCheck("child-unverified")})
 	testutil.FailErr(t, "settle unverified attempt", err)
 
 	reloaded, err := store.Snapshot(t.Context(), "sess-1")
@@ -245,9 +245,9 @@ func TestSettlementScreensSecretsBeforePersistence(t *testing.T) {
 	}
 }
 
-// passedCheck is a submitted program that is the check itself, and passed.
-func passedCheck(source string) CheckRun {
-	return CheckRun{Text: source, SourceUnitID: "submitted", UnitText: source, Verdict: api.SourceVerdictPassed}
+// passedCheck is one run of the declared checker that passed.
+func passedCheck(execution string) CheckRuns {
+	return CheckRuns{Verdict: api.SourceVerdictPassed, Exact: []ExactRun{{ExecutionID: execution}}}
 }
 
 func seedMatchedChildForTest(
@@ -299,7 +299,7 @@ func seedMatchedChildForTest(
 	testutil.FailErr(t, "seed matched child execution", err)
 }
 
-func TestSettlementCrossIntentAndMissingCurrentIdentityFailClosed(t *testing.T) {
+func TestSettlementCrossIntentAndMissingIdentityFailClosed(t *testing.T) {
 	storeDB := testdbfixture.Open(t, "settlement-cross-intent.db")
 	testdbseed.InsertWorkflowRun(t, storeDB, "run-1", "sess-1", testdbseed.DefaultProjectID)
 	store := progress.NewSQLStore(storeDB)
@@ -353,7 +353,7 @@ func TestSettlementCrossIntentAndMissingCurrentIdentityFailClosed(t *testing.T) 
 			SourceRevision: liveRev, SourceRootDigest: liveRoot, UserIntentID: "turn-1",
 		},
 	}
-	_, err := settler.SettleProgram(t.Context(), &posBinding, posTC, TerminalOutcome{ProgramID: "prog-pos", State: "completed", Check: passedCheck(checkerSrc)})
+	_, err := settler.SettleProgram(t.Context(), &posBinding, posTC, TerminalOutcome{ProgramID: "prog-pos", State: "completed", Check: passedCheck("child-pos")})
 	testutil.FailErr(t, "settle positive control run", err)
 	snapPos, err := store.Snapshot(t.Context(), "sess-1")
 	testutil.FailErr(t, "reload progress after positive control", err)
@@ -378,7 +378,7 @@ func TestSettlementCrossIntentAndMissingCurrentIdentityFailClosed(t *testing.T) 
 			SourceRevision: liveRev, SourceRootDigest: liveRoot, UserIntentID: "turn-other",
 		},
 	}
-	_, err = settler.SettleProgram(t.Context(), &crossBinding, crossTC, TerminalOutcome{ProgramID: "prog-cross", State: "completed", Check: passedCheck(checkerSrc)})
+	_, err = settler.SettleProgram(t.Context(), &crossBinding, crossTC, TerminalOutcome{ProgramID: "prog-cross", State: "completed", Check: passedCheck("child-cross")})
 	testutil.FailErr(t, "settle cross-intent run", err)
 	snapCross, err := store.Snapshot(t.Context(), "sess-1")
 	testutil.FailErr(t, "reload progress after cross-intent", err)
@@ -386,7 +386,7 @@ func TestSettlementCrossIntentAndMissingCurrentIdentityFailClosed(t *testing.T) 
 		t.Fatalf("cross-intent delivery mutated target objective: %+v", snapCross.Rows[crossIdx].Verification)
 	}
 
-	// (c) Fail closed when current source identity is unavailable (tc.Source.Observations == nil).
+	// (c) Fail closed when the source the run was read on is unknown.
 	fcObj, fcDeclared, fcIdx := addLiveObjective("Run live fail-closed gate")
 	seedMatchedChildForTest(t, storeDB, fcDeclared, checkerSrc, "prog-failclosed", "rec-fc", "call-fc", "child-fc")
 	fcBinding := invocation.ProgramObjectiveBinding{
@@ -396,20 +396,19 @@ func TestSettlementCrossIntentAndMissingCurrentIdentityFailClosed(t *testing.T) 
 	}
 	fcTC := posTC
 	fcTC.Identity.ToolCallID = "call-fc"
-	fcTC.Source.Observations = nil
 	fcTC.Effects.Out = &tools.ToolInvocationOut{
 		SourceRun: &tools.SourceRunCapture{
 			CheckID: "call-fc", ProgramID: "prog-failclosed", IsCheck: true,
 			Command: checkerSrc, ExitCode: 0, Verdict: api.SourceVerdictPassed,
-			SourceRevision: liveRev, SourceRootDigest: liveRoot, UserIntentID: "turn-1",
+			UserIntentID: "turn-1",
 		},
 	}
-	_, err = settler.SettleProgram(t.Context(), &fcBinding, fcTC, TerminalOutcome{ProgramID: "prog-failclosed", State: "completed", Check: passedCheck(checkerSrc)})
+	_, err = settler.SettleProgram(t.Context(), &fcBinding, fcTC, TerminalOutcome{ProgramID: "prog-failclosed", State: "completed", Check: passedCheck("child-fc")})
 	testutil.FailErr(t, "settle fail-closed run", err)
 	snapFC, err := store.Snapshot(t.Context(), "sess-1")
 	testutil.FailErr(t, "reload progress after fail-closed", err)
 	if snapFC.Rows[fcIdx].Verification.Decision.Status != "unverified" || snapFC.Rows[fcIdx].Verification.Decision.Reason != "unavailable_or_stale_subject" {
-		t.Fatalf("missing current source identity did not fail closed: %+v", snapFC.Rows[fcIdx].Verification.Decision)
+		t.Fatalf("missing source identity did not fail closed: %+v", snapFC.Rows[fcIdx].Verification.Decision)
 	}
 
 	settlements, err := bindings.ListVerificationSettlements(t.Context(), "sess-1")
@@ -500,7 +499,7 @@ func TestSettlementProvisionalAndAuthoritativeOrdering(t *testing.T) {
 			SourceRevision: liveRev, SourceRootDigest: liveRoot, UserIntentID: "turn-1",
 		},
 	}
-	_, err = settler.SettleProgram(t.Context(), &interleaveBinding, interleaveTC, TerminalOutcome{ProgramID: "prog-interleave", State: "completed", Check: passedCheck(checkerSrc)})
+	_, err = settler.SettleProgram(t.Context(), &interleaveBinding, interleaveTC, TerminalOutcome{ProgramID: "prog-interleave", State: "completed", Check: passedCheck("child-interleave")})
 	testutil.FailErr(t, "authoritative settle after gap", err)
 
 	afterSettlements, err := bindings.ListVerificationSettlements(t.Context(), "sess-1")

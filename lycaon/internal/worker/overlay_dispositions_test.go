@@ -43,7 +43,6 @@ import (
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerroster"
-	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -1172,7 +1171,7 @@ func verifySupersededRosterAndDecision(t *testing.T, h *overlayDispositionHarnes
 	testutil.FailErr(t, "build roster", err)
 	foundOnRoster := false
 	for _, row := range roster.Rows {
-		if row.Name == "builder" && row.State == workerstate.Closed && row.Result != nil && row.Result.Handle == handle {
+		if row.Name == "builder" && row.State == api.WorkerStateClosed && row.Result != nil && row.Result.Handle == handle {
 			foundOnRoster = true
 		}
 	}

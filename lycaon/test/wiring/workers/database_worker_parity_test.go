@@ -159,7 +159,7 @@ func TestSingleSessionAndStackedWorkersReachIdenticalDurableOutcomes(t *testing.
 	stackedFlow.scripts.Push("implementer", writes("origin.go", afterOrigin), delivers("complete", "Added Helper to origin.go."))
 	stackedFlow.start("lower", "implementer", "Add Helper to origin.go.", "origin.go")
 	stackedFlow.drain()
-	stackedFlow.wantState("lower", workerstate.Delivered, workerstate.ReasonUnaccounted)
+	stackedFlow.wantState("lower", api.WorkerStateDelivered, workerstate.ReasonUnaccounted)
 	r1 := stackedFlow.result("lower", 1)
 	if r1.CheckpointID == "" {
 		t.Fatalf("lower worker produced no checkpoint: %+v", r1)
@@ -175,7 +175,7 @@ func TestSingleSessionAndStackedWorkersReachIdenticalDurableOutcomes(t *testing.
 	stackedFlow.scripts.Push("implementer", reads("origin.go"), writes("caller.go", afterCaller), delivers("complete", "Updated caller.go to call Helper."))
 	stackedFlow.run("task", stackedArgs)
 	stackedFlow.drain()
-	stackedFlow.wantState("upper", workerstate.Delivered, workerstate.ReasonUnaccounted)
+	stackedFlow.wantState("upper", api.WorkerStateDelivered, workerstate.ReasonUnaccounted)
 	r2 := stackedFlow.result("upper", 1)
 	if r2.CheckpointID == "" {
 		t.Fatalf("stacked upper worker produced no checkpoint: %+v", r2)

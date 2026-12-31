@@ -5,6 +5,7 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -135,9 +136,7 @@ func TestAWaitKeepsOnlyTheGrantedPortsItNeeds(t *testing.T) {
 		{LoopbackConnectGranted: true, LoopbackConnectPorts: []uint16{80, 8000, 443}},
 	} {
 		ports, err := validatedProbePorts(conditions, tools.ToolContext{Local: grant})
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.FailErr(t, "validatedProbePorts failed", err)
 		access := leaseAccess(awaitstore.Lease{LoopbackPorts: ports})
 		if !access.Loopback(80) || !access.Loopback(8000) || access.Loopback(443) {
 			t.Fatalf("lease retained ports %v from %+v", ports, grant)

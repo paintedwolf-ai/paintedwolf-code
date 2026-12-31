@@ -157,7 +157,7 @@ func (f *workerFlow) workerCount() int {
 	return len(workers)
 }
 
-func (f *workerFlow) wantState(name string, state workerstate.State, reason workerstate.Reason) workerops.Snapshot {
+func (f *workerFlow) wantState(name string, state api.WorkerState, reason workerstate.Reason) workerops.Snapshot {
 	f.t.Helper()
 	snap := f.worker(name)
 	if snap.View.State != state || snap.View.Reason != reason {

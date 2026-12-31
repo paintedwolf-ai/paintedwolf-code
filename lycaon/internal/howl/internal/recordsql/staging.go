@@ -282,8 +282,8 @@ func (t *table) refuse(err error) error {
 func (t *table) authorize(rel recordrelations.Relation, a recordrelations.WriteAttempt) (recordrelations.WriteOperation, error) {
 	a.Context, a.Mode = t.m.staging.host.Context, t.m.staging.host.Mode
 	var reach recordrelations.Reach
-	if bound := t.m.reach[t.alias]; bound != nil {
-		reach = *bound
+	if bound, limited := t.m.reach[t.alias]; limited {
+		reach = *bound.Reach
 	}
 	dec := reach.AuthorizeWrite(rel, a)
 	if !dec.Allowed {

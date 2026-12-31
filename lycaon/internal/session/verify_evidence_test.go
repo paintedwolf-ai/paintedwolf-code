@@ -2,7 +2,6 @@ package session
 
 import (
 	"context"
-	"fmt"
 	"testing"
 	"time"
 
@@ -385,31 +384,27 @@ func TestVerifyGateRejectsIncompleteSourceEvidence(t *testing.T) {
 }
 
 func TestProgramVerificationEvidenceRetainsVerdictScope(t *testing.T) {
-	const program = "019af176-8bc7-7000-8000-000000000001"
-	for _, tc := range []struct {
-		program string
-		isCheck bool
-		scope   any
-	}{
-		{program: "", isCheck: true, scope: nil},
-		{program: program, isCheck: true, scope: "check"},
-		{program: program, isCheck: false, scope: "program"},
-	} {
-		t.Run(fmt.Sprintf("%s check %v", tc.program, tc.isCheck), func(t *testing.T) {
+	for _, program := range []string{"", "019af176-8bc7-7000-8000-000000000001"} {
+		t.Run(program, func(t *testing.T) {
 			mgr, sess, _, _ := verifyGateHarness(t, "")
 			evidenceStore := inspector.NewJSONLStore(inspector.DefaultEvidenceDir)
 			mgr.Verification.SetEvidenceStore(evidenceStore)
 			run := statedRun("false; printf reported", 0)
-			run.ProgramID, run.IsCheck = tc.program, tc.isCheck
+			run.ProgramID = program
 			mgr.Verification.RecordSourceRunEvidence(t.Context(), sess.ID, sess, verification.ProducerCommand, run)
 			records, err := evidenceStore.ReadAll(t.Context(), mgr.Workspace.HostDataDir(sess.ProjectID), sess.ID, verification.VerifySlot, evidence.GateTypeVerify)
 			testutil.FailErr(t, "read scoped verdict", err)
 			if len(records) != 1 || records[0].TypedGateVerdict() != evidence.GateVerdictPassed {
 				t.Fatalf("verification records = %+v", records)
 			}
-			id, named := records[0].Artifacts["program_id"]
-			if scope := records[0].Artifacts["verdict_scope"]; named != (tc.program != "") || named && id != tc.program || scope != tc.scope {
-				t.Fatalf("program = %v, scope = %v, want %q, %v", id, scope, tc.program, tc.scope)
+			id, idPresent := records[0].Artifacts["program_id"]
+			scope, scopePresent := records[0].Artifacts["verdict_scope"]
+			if program == "" {
+				if idPresent || scopePresent {
+					t.Fatal("non-program evidence acquired program scope")
+				}
+			} else if id != program || scope != "check" {
+				t.Fatalf("program binding = %v scope = %v", id, scope)
 			}
 		})
 	}

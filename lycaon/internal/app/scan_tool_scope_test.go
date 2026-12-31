@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -92,6 +93,7 @@ type scopedToolFixture struct {
 	views    scantoolapi.ResultViews
 	coord    scanbase.ScanCoordinator
 	worker   tools.ToolContext
+	folderB  projectroot.RootRef
 	store    *db.Store
 	sqlStore *scanbase.SQLStore
 	proj     *project.Project
@@ -225,10 +227,10 @@ func setupScopedToolFixture(t *testing.T) scopedToolFixture {
 	worker := tctx
 	worker.Identity.ParentSessionID = "parent"
 	worker.Source.ActiveRootID = rootA.ID
-	worker.Source.Roots = append(worker.Source.Roots, projectroot.RootRef{ID: rootB.ID, Label: "folder-b", Path: dirB})
 	return scopedToolFixture{
 		views: views, coord: coord, worker: worker,
-		store: store, sqlStore: sqlStore, proj: proj, canonA: canonA, t0: t0,
+		folderB: projectroot.RootRef{ID: rootB.ID, Label: "folder-b", Path: dirB},
+		store:   store, sqlStore: sqlStore, proj: proj, canonA: canonA, t0: t0,
 		callTool: func(name string, args map[string]any) (string, error) {
 			return reg.Run(ctx, name, args, tctx)
 		},
@@ -513,7 +515,7 @@ func TestWorkerDigestsUseScanToolScope(t *testing.T) {
 		len(evidence.Paths) != 1 || evidence.Paths[0] != "pkg/main.go" || evidence.Summary.CoverageStatus != api.ScanCoveragePartial {
 		t.Fatalf("ambient evidence crossed scope: %+v", evidence)
 	}
-	hidden, err := scanbase.WorkerScanDigest(ctx, reader, f.worker.Source.Roots[1].Path)
+	hidden, err := scanbase.WorkerScanDigest(ctx, reader, f.folderB.Path)
 	testutil.FailErr(t, "other folder", err)
 	if len(hidden) != 0 {
 		t.Fatalf("ambient evidence from a different folder = %v", hidden)
@@ -551,6 +553,20 @@ func TestWorkerDigestsUseScanToolScope(t *testing.T) {
 	testutil.FailErr(t, "decode unfiltered evidence", json.Unmarshal([]byte(unfiltered[0]), &exact))
 	if len(exact.IDs) != 1 || exact.IDs[0] != "scan-spaced" || len(exact.Paths) != 1 || exact.Paths[0] != other {
 		t.Fatalf("unrestricted worker lost the exact path: %+v", exact)
+	}
+	// A worker reads the scans of every folder in its workspace, not only of its own.
+	both := f.worker
+	both.Source.Roots = append(slices.Clone(both.Source.Roots), f.folderB)
+	reader, err = f.views.WorkerScans(ctx, both, f.coord)
+	testutil.FailErr(t, "resolve worker with both folders", err)
+	sibling, err := scanbase.WorkerScanDigest(ctx, reader, f.folderB.Path)
+	testutil.FailErr(t, "sibling folder", err)
+	if len(sibling) != 1 {
+		t.Fatalf("sibling evidence = %v", sibling)
+	}
+	testutil.FailErr(t, "decode sibling evidence", json.Unmarshal([]byte(sibling[0]), &exact))
+	if len(exact.IDs) != 1 || exact.IDs[0] != "scan-b" || len(exact.Paths) != 1 || exact.Paths[0] != "other/secret.go" {
+		t.Fatalf("worker lost the scan of a folder it reads: %+v", exact)
 	}
 	f.views.ResolveScope = nil
 	if reader, err := f.views.WorkerScans(ctx, f.worker, f.coord); err != nil || reader != nil {

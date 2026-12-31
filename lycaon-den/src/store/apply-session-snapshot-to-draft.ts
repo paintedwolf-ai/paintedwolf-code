@@ -1,4 +1,5 @@
 import type { AppState } from "./app-state-model.ts";
+import { enterGitProject } from "./git-cache-actions.ts";
 
 export function applySessionSnapshotToDraft(
   draft: AppState,
@@ -22,6 +23,7 @@ export function applySessionSnapshotToDraft(
     workerTranscriptEntries: readonly (readonly [string, AppState["workerTranscripts"][string]])[];
   },
 ): void {
+  enterGitProject(draft, params.nextSession?.project_id);
   draft.currentSession = params.nextSession;
   draft.queueDraft = params.queueDraft;
   draft.transcript = params.transcript;

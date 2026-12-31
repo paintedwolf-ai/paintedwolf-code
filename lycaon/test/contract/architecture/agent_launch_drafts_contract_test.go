@@ -212,7 +212,7 @@ func (s *launchDraftSaveStub) SaveForAgentLaunch(_ context.Context, _ string, _ 
 			return tools.EditorLaunchSave{}, err
 		}
 	}
-	return tools.EditorLaunchSave{Published: true}, nil
+	return tools.EditorLaunchSave{}, nil
 }
 
 // Starting an external process through the command tool must fail without

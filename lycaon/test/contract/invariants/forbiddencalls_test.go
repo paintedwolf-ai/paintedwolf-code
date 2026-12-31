@@ -1140,34 +1140,34 @@ func (r Reader) duplicateBuilder() workerstate.ResultFacts {
 	invariantstest.ExpectSite(t, res.Violations, "lycaon/internal/workerops/facts.go", 16, res.Violations[0].Column, invariants.ID{Call: "check", Finding: "violation", Key: "internal/workerops/facts.go:duplicateBuilder"})
 }
 
-func TestWorkerResultFilesBuiltInOnePlaceInvariant(t *testing.T) {
+func TestWorkerResultRoundsGroupedInOnePlace(t *testing.T) {
 	files := map[string]string{
 		"lycaon/internal/overlayplan/plan.go": `package overlayplan
 
-type ResultFiles struct {
-	Paths []string
+type LatestResult struct {
+	Worker string
 }
 `,
-		"lycaon/internal/worker/promote_paths.go": `package worker
+		"lycaon/internal/workerroster/roster.go": `package workerroster
 
 import "github.com/lycaon/lycaon/internal/overlayplan"
 
-type MergeService struct{}
+type Source struct{}
 
-func (s *MergeService) ResultFiles() overlayplan.ResultFiles {
-	return overlayplan.ResultFiles{Paths: []string{"a.go"}}
+func (s Source) LatestResults() overlayplan.LatestResult {
+	return overlayplan.LatestResult{Worker: "a"}
 }
 
-func (s *MergeService) zeroReturn() overlayplan.ResultFiles {
-	return overlayplan.ResultFiles{}
+func (s Source) zeroReturn() overlayplan.LatestResult {
+	return overlayplan.LatestResult{}
 }
 
-func (s *MergeService) duplicateBuilder() overlayplan.ResultFiles {
-	return overlayplan.ResultFiles{Paths: []string{"b.go"}}
+func (s Source) duplicateBuilder() overlayplan.LatestResult {
+	return overlayplan.LatestResult{Worker: "b"}
 }
 `,
 	}
-	res := invariants.Evaluate(invariantstest.Fixture(t, files), invariantstest.Rule(t, forbiddencalls.Family, "worker-result-files-built-in-one-place"))
+	res := invariants.Evaluate(invariantstest.Fixture(t, files), invariantstest.Rule(t, forbiddencalls.Family, "worker-result-rounds-grouped-in-one-place"))
 	invariantstest.Expect(t, res, invariantstest.Violates, 1)
-	invariantstest.ExpectSite(t, res.Violations, "lycaon/internal/worker/promote_paths.go", 16, 9, invariants.ID{Call: "check", Finding: "violation", Key: "internal/worker/promote_paths.go:duplicateBuilder"})
+	invariantstest.ExpectSite(t, res.Violations, "lycaon/internal/workerroster/roster.go", 16, 9, invariants.ID{Call: "check", Finding: "violation", Key: "internal/workerroster/roster.go:duplicateBuilder"})
 }

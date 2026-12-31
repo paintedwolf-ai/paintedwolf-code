@@ -151,8 +151,8 @@ func TestStreamCRemediationCommandEffectsFailClosedProtectedPathsEditorAndEviden
 	})
 
 	// Finding 6 & 8: Secret screening, bounded inline output + RetainedArtifactStore overflow,
-	// and non-nil EvidenceSummary on ToolResponse.
-	t.Run("secret screening bounded inline output retained overflow and evidence summary", func(t *testing.T) {
+	// and a saved record of the run.
+	t.Run("secret screening bounded inline output retained overflow and saved record", func(t *testing.T) {
 		checkPythonScreenedOutputEvidence(t)
 	})
 }
@@ -417,8 +417,12 @@ func checkPythonScreenedOutputEvidence(t *testing.T) {
 	if secretResp.RedactedCount <= 0 {
 		t.Fatalf("expected RedactedCount > 0, got %d", secretResp.RedactedCount)
 	}
-	if secretResp.EvidenceSummary == nil || !secretResp.EvidenceSummary.Visible {
-		t.Fatalf("expected non-nil visible EvidenceSummary, got %+v", secretResp.EvidenceSummary)
+	recorded, err := svc.DenProjectionForSession(secretResp.ExecutionID, pythonevidence.ViewerScope{
+		Role: pythonevidence.RoleCoordinator, SessionID: "sess-evidence", Actor: "agent:coder", View: "workspace",
+	})
+	testutil.FailErr(t, "project the screened run", err)
+	if !recorded.Visible || recorded.CallID != "call-secret-screen" {
+		t.Fatalf("saved record = %+v, want the screened run", recorded)
 	}
 
 	// (b) Output exceeding 65536-byte inline budget is truncated inline and
