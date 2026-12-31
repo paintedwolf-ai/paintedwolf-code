@@ -2502,9 +2502,13 @@ host_facts:
  - name: paintedwolf.root_status
    type: string
    diagnostic: true
- - name: paintedwolf.folder_kind
-   type: string
-   observation: Set to project for the project's own folder and to chat_worktree for the place of this chat's worktree. Empty for any other folder.
+ - name: paintedwolf.project_folder
+   type: bool
+   observation: The refused folder is the project's own folder.
+   diagnostic: true
+ - name: paintedwolf.chat_worktree
+   type: bool
+   observation: The refused folder is the place of this chat's worktree, also after that worktree was removed.
    diagnostic: true
  - name: paintedwolf.attached_folders
    type: list<string>

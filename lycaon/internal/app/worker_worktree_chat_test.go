@@ -676,7 +676,7 @@ func testWorktreeChatBoundAfterFinish(t *testing.T) {
 
 	_, _, promErr := f.runTool(t, "promote_overlay", "call-prerep-fin-prom", map[string]any{"overlay_id": handle})
 	rej := requireWorktreeRejectCode(t, promErr, policycode.OverlayPromoteTargetMismatch)
-	if rej.Data["path"] != f.repoDir || rej.Data["requested_path"] != wt2 || rej.Data["folder_kind"] != "project" {
+	if rej.Data["path"] != f.repoDir || rej.Data["requested_path"] != wt2 || rej.Data["project_folder"] != true {
 		t.Errorf("refusal = %+v, want the result's folder %s and the chat's %s", rej.Data, f.repoDir, wt2)
 	}
 	if fileExists(filepath.Join(f.repoDir, "prerep-finished.txt")) {
@@ -735,7 +735,7 @@ func testWorktreeChatResultOutlivesWorktree(t *testing.T) {
 	for _, tool := range []string{"preview_overlay", "promote_overlay"} {
 		_, _, err := f.runTool(t, tool, "call-outlive-"+tool, map[string]any{"overlay_id": handle})
 		rej := requireWorktreeRejectCode(t, err, policycode.OverlayPromoteTargetUnavailable)
-		if rej.Data["path"] != place || rej.Data["root_status"] != "missing" || rej.Data["folder_kind"] != "chat_worktree" || rej.Data["requested_path"] != f.repoDir {
+		if rej.Data["path"] != place || rej.Data["root_status"] != "missing" || rej.Data["chat_worktree"] != true || rej.Data["requested_path"] != f.repoDir {
 			t.Errorf("%s: refusal = %+v, want the missing worktree %s and the chat's folder", tool, rej.Data, place)
 		}
 	}

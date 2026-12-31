@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -98,18 +97,15 @@ func (s *MergeService) validatePromoteTargets(
 		}
 		data := map[string]any{
 			"job_id":      overlayID,
-			"path":        root.Path,
-			"root_label":  workerlane.RootLabel(root),
 			"root_status": status,
 			"reason":      reason,
-			"folder_kind": s.landingFolderKind(ctx, task, root),
 		}
 		if current, _, err := s.currentFolders(ctx, task); err == nil {
 			if equal, recorded, now := workerlane.SameRootSet([]projectroot.RootRef{root}, current); !equal && recorded.ID != "" {
 				data["requested_path"] = now.Path
 			}
 		}
-		return s.reject(ctx, policycode.OverlayPromoteTargetUnavailable, data)
+		return s.reject(ctx, policycode.OverlayPromoteTargetUnavailable, s.nameRefusedFolder(ctx, task, root, data))
 	}
 	current, known, err := s.currentFolders(ctx, task)
 	if err != nil {
@@ -119,60 +115,48 @@ func (s *MergeService) validatePromoteTargets(
 		return nil
 	}
 	if len(current) == 0 {
-		path, label := workerlane.FirstNonOutsideRoot(touched)
-		first := touched[slices.IndexFunc(touched, func(r projectroot.RootRef) bool { return !r.Outside && r.Path != "" })]
-		return s.reject(ctx, policycode.OverlayPromoteTargetUnavailable, map[string]any{
+		return s.reject(ctx, policycode.OverlayPromoteTargetUnavailable, s.nameRefusedFolder(ctx, task, touched[0], map[string]any{
 			"job_id":      overlayID,
-			"path":        path,
-			"root_label":  label,
 			"root_status": "unavailable",
-			"folder_kind": s.landingFolderKind(ctx, task, first),
-		})
+		}))
 	}
 	// Other folders do not affect this result. Only a changed or detached
 	// target blocks landing.
 	if equal, recorded, now := workerlane.SameRootSet(touched, current); !equal && recorded.ID != "" {
-		return s.reject(ctx, policycode.OverlayPromoteTargetMismatch, map[string]any{
+		return s.reject(ctx, policycode.OverlayPromoteTargetMismatch, s.nameRefusedFolder(ctx, task, recorded, map[string]any{
 			"job_id":         overlayID,
-			"path":           filepath.Clean(recorded.Path),
-			"root_label":     workerlane.RootLabel(recorded),
 			"requested_path": now.Path,
-			"folder_kind":    s.landingFolderKind(ctx, task, recorded),
-		})
+		}))
 	}
 	return nil
 }
 
-// The folders a chat can be taken back to from the Git tab.
-const (
-	projectFolder = "project"
-	chatWorktree  = "chat_worktree"
-)
-
-// landingFolderKind says whether root is the project's own folder or the place
-// of the chat's worktree, which a new worktree of the same chat takes again.
-// It is empty for any other folder.
-func (s *MergeService) landingFolderKind(ctx context.Context, task *api.WorkerTask, root projectroot.RootRef) string {
+// nameRefusedFolder adds the folder of a refused landing to data, and whether
+// it is the project's own or the place of the chat's worktree, which a new
+// worktree of the same chat takes again.
+func (s *MergeService) nameRefusedFolder(ctx context.Context, task *api.WorkerTask, root projectroot.RootRef, data map[string]any) map[string]any {
+	data["path"], data["root_label"] = filepath.Clean(root.Path), workerlane.RootLabel(root)
 	if s.Projects == nil || strings.TrimSpace(task.ProjectID) == "" {
-		return ""
+		return data
 	}
 	p, err := s.Projects.Get(ctx, task.ProjectID)
 	if err != nil || p == nil {
 		slog.WarnContext(ctx, "read the project of a result", "job_id", task.ID, "err", err)
-		return ""
+		return data
 	}
 	if _, other, _ := workerlane.SameRootSet([]projectroot.RootRef{root}, project.RootRefsFrom(p)); root.ID != "" && other.ID == "" {
-		return projectFolder
+		data["project_folder"] = true
+		return data
 	}
 	chat := strings.TrimSpace(task.ParentSessionID)
 	if chat == "" || strings.TrimSpace(s.DataDir) == "" {
-		return ""
+		return data
 	}
 	dir := enginepaths.SessionWorktreeDir(enginepaths.SessionWorktreesRootUnder(s.DataDir), project.PrimaryRootPath(p), chat)
 	if projectroot.PathWithinRoot(dir, root.Path) {
-		return chatWorktree
+		data["chat_worktree"] = true
 	}
-	return ""
+	return data
 }
 
 // goneTarget names a folder the result can no longer land in as the reason for
