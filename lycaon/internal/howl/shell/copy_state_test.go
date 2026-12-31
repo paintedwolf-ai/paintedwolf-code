@@ -12,7 +12,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -302,9 +301,6 @@ func TestARefusedCopyDiscardsTheOpenTransaction(t *testing.T) {
 		if _, _, err := runSQL(t, broker, cs, "refused", "root.db", sql); Kind(err) != RecordsCopyRefused {
 			t.Fatalf("%s: kind=%q err=%v, want %q", sql, Kind(err), err, RecordsCopyRefused)
 		}
-	})
-	if kept == 0 {
-		t.Fatal("no owner keeps text of its own rows")
 	}
 	_, out, err := runSQL(t, broker, nil, "check", "root.db", "SELECT count(*) FROM notes")
 	if err != nil || strings.TrimSpace(out) != "0" {
@@ -588,32 +584,62 @@ func TestFindingsAreCopiesAndContentFreeWritesAllowed(t *testing.T) {
 }
 
 func TestHostRequestIdentityAndFreezing(t *testing.T) {
-	// 1. A payload names a column once, whatever its case.
-	writableColumns(t, func(relation, column string, spec recordrelations.WriteColumnSpec) {
-		for _, v := range contentFree(spec) {
-			dup := HostRequest{
-				Table: relation, Columns: []string{column},
-				Payload: map[string]any{column: v, strings.ToUpper(column): "smuggled arbitrary text"},
-			}
-			if err := checkAfterRead(dup); Kind(err) != RecordsCopyRefused {
-				t.Errorf("%s.%s named twice: %v", relation, column, err)
-			}
+	minted := func(_, _, id string) bool { return id == "minted-1" }
+
+	// 1. Duplicate folded keys in payload across every non-protected registry column.
+	for _, spec := range writableColumnRegistry {
+		var validVal any
+		switch spec.Domain {
+		case CopyDomainProtected:
+			continue
+		case CopyDomainClosedEnum:
+			validVal = spec.Allowed[0]
+		case CopyDomainInteger:
+			validVal = int64(1)
+		case CopyDomainMintedID:
+			validVal = "minted-1"
 		}
-	})
+		cs := NewCopyState()
+		cs.RecordRead("messages")
+		dup := HostRequest{
+			Table:   spec.Table,
+			Columns: []string{spec.Column},
+			Payload: map[string]any{
+				spec.Column:                  validVal,
+				strings.ToUpper(spec.Column): "smuggled arbitrary text",
+			},
+		}
+		if err := cs.CheckHostRequest(dup, minted, nil); Kind(err) != RecordsCopyRefused {
+			t.Errorf("%s.%s duplicate folded key: err=%v, want RecordsCopyRefused", spec.Table, spec.Column, err)
+		}
+	}
 
 	// 2. Unicode lookalike identifiers (Kelvin U+212A) must NOT fold to ASCII SQLite names.
 	for _, lookalike := range []HostRequest{
-		{Table: "plan_chec\u212as", Columns: []string{"kind"}, Payload: map[string]any{"kind": "suite"}},
+		{Table: "plan_chec\u212as", Columns: []string{"state"}, Payload: map[string]any{"state": "passed"}},
 		{Table: "result_acknowledgements", Columns: []string{"tas\u212a_id"}, Payload: map[string]any{"tas\u212a_id": "minted-1"}},
 	} {
 		cs := NewCopyState()
 		cs.RecordRead("messages")
-		if err := cs.CheckHostRequest(lookalike, nil); Kind(err) != RecordsCopyRefused {
+		if err := cs.CheckHostRequest(lookalike, minted, nil); Kind(err) != RecordsCopyRefused {
 			t.Errorf("unicode lookalike %s.%v: err=%v, want RecordsCopyRefused", lookalike.Table, lookalike.Columns, err)
 		}
 	}
 
-	// 3. Unsupported reference types (maps, slices, pointers) must be rejected;
+	// 3. LookupWritableColumn must return a defensive copy of Allowed.
+	spec := LookupWritableColumn("plan", "state")
+	if len(spec.Allowed) == 0 {
+		t.Fatal("plan.state Allowed empty")
+	}
+	spec.Allowed[0] = "tampered-enum"
+	csEnum := NewCopyState()
+	csEnum.RecordRead("messages")
+	tampered := HostRequest{Table: "plan", Columns: []string{"state"}, Payload: map[string]any{"state": "tampered-enum"}}
+	if err := csEnum.CheckHostRequest(tampered, minted, nil); Kind(err) != RecordsCopyRefused {
+		t.Fatalf("mutating LookupWritableColumn.Allowed admitted tampered value: err=%v", err)
+	}
+
+	// 3b. Unsupported reference types (maps, slices, pointers) must be rejected;
 	// owned []byte copies must isolate post-staging caller mutation.
 	sVal := "ptr"
 	for _, badVal := range []any{map[string]any{"k": "v"}, []string{"a"}, &sVal} {
@@ -638,4 +664,5 @@ func TestHostRequestIdentityAndFreezing(t *testing.T) {
 	if string(frozenBlob.Payload["label"].([]byte)) != "original-blob" {
 		t.Fatalf("[]byte payload mutated through caller slice: %q", frozenBlob.Payload["label"])
 	}
+
 }

@@ -315,5 +315,5 @@ func Expired(time.Duration) (<-chan time.Time, func()) {
 func Admit(preparers map[string]recordcommits.Preparer) recordcommits.Admission {
 	return func(context.Context, []recordrelations.WriteRequest) (map[string]recordcommits.Preparer, error) {
 		return preparers, nil
-	}
+	}}
 }
