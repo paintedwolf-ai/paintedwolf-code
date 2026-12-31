@@ -50,43 +50,43 @@ func (s *statementPlan) read(ctx context.Context) (planState, error) {
 // about now.
 func Bind(target *recordrelations.Readers, source Source, sessionID string, content progress.ContentNow) {
 	plan := &statementPlan{Source: source, sessionID: sessionID}
-	target.Plan = recordrelations.CompleteReader(func(ctx context.Context, _ recordrelations.Request) ([]recordrelations.PlanRow, error) {
+	target.Plan = func(ctx context.Context, _ recordrelations.Request) ([]recordrelations.PlanRow, []recordrelations.Incomplete, error) {
 		state, err := plan.read(ctx)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		out := make([]recordrelations.PlanRow, len(state.snapshot.Rows))
 		for i, item := range state.snapshot.Rows {
 			id, err := itemNumber(item.ID)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			at := int64(i + 1)
 			out[i] = recordrelations.PlanRow{Id: id, Label: item.Label, State: item.State, Position: &at}
 		}
-		return out, nil
-	})
-	target.PlanChecks = recordrelations.CompleteReader(func(ctx context.Context, _ recordrelations.Request) ([]recordrelations.PlanChecksRow, error) {
+		return out, nil, nil
+	}
+	target.PlanChecks = func(ctx context.Context, _ recordrelations.Request) ([]recordrelations.PlanChecksRow, []recordrelations.Incomplete, error) {
 		state, err := plan.read(ctx)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		out := make([]recordrelations.PlanChecksRow, len(state.checks))
 		for i, check := range state.checks {
 			same, err := check.Record.SameContent(ctx, content)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			if out[i], err = checkRow(check, same); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		}
-		return out, nil
-	})
+		return out, nil, nil
+	}
 	// An acknowledgement is read back from tasks.accounted.
-	target.ResultAcknowledgements = recordrelations.CompleteReader(func(context.Context, recordrelations.Request) ([]recordrelations.ResultAcknowledgementsRow, error) {
-		return nil, nil
-	})
+	target.ResultAcknowledgements = func(context.Context, recordrelations.Request) ([]recordrelations.ResultAcknowledgementsRow, []recordrelations.Incomplete, error) {
+		return nil, nil, nil
+	}
 }
 
 func itemNumber(id string) (int64, error) {

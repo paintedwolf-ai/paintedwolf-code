@@ -11,7 +11,8 @@ import (
 )
 
 // CurrentFailedVerificationRowIDs requires a matching failed settlement on the
-// current source. An error means that the settlements could not be read.
+// current source. An error means that the settlements
+// or the source they must match could not be read.
 func (m *Service) CurrentFailedVerificationRowIDs(ctx context.Context, sess *api.Session, snap progress.Snapshot) (map[string]struct{}, error) {
 	if m == nil || sess == nil || m.settlements == nil || len(snap.Rows) == 0 {
 		return nil, nil
@@ -39,7 +40,7 @@ func (m *Service) CurrentFailedVerificationRowIDs(ctx context.Context, sess *api
 	}
 	root, err := m.sourceEvidenceRoot(ctx, sess)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	currentRev, currentRoot := m.SettledRevision(ctx, root)
 	if strings.TrimSpace(currentRev) == "" || strings.TrimSpace(currentRoot) == "" {
