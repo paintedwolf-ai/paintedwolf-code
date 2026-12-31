@@ -4,7 +4,7 @@ import { isApiErrorCodeDocumentTooLarge } from "../../api/vocab-groups.generated
 import type { EditorDocument, EditorReplicaFrame, RetainedReplica } from "../../api/types.ts";
 import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 import { updateDependencies } from "./document-causality.ts";
-import { decodeUpdate, encodeUpdate, type OutboxRecord, type PendingDocumentUpdate, type ReplicaCheckpoint } from "./document-outbox.ts";
+import { decodeUpdate, encodeUpdate, type DocumentOutbox, type OutboxRecord, type PendingDocumentUpdate, type ReplicaCheckpoint } from "./document-outbox.ts";
 
 export const REMOTE = Symbol("accepted document update");
 export const HUMAN_COMMAND = Symbol("accepted human document command");
@@ -312,16 +312,12 @@ export function clearReplicaTimers(timers: {
   preservation?: ReturnType<typeof setTimeout>;
   send?: ReturnType<typeof setTimeout>;
   checkpoint?: ReturnType<typeof setTimeout>;
-  presence?: ReturnType<typeof setTimeout>;
   recovery?: ReturnType<typeof setTimeout>;
-  heartbeat?: ReturnType<typeof setInterval>;
 }): void {
   clearTimeout(timers.preservation);
   clearTimeout(timers.send);
   clearTimeout(timers.checkpoint);
-  clearTimeout(timers.presence);
   clearTimeout(timers.recovery);
-  clearInterval(timers.heartbeat);
 }
 
 export function buildRefusalCommitPlan(params: {
@@ -349,4 +345,54 @@ export function buildRefusalCommitPlan(params: {
     ? { document: params.outboxAddress, clientId: params.clientId, retained: false }
     : undefined;
   return { replacement, writes, removals, retention };
+}
+
+/** Joins consecutive undelivered edits of one author into one update, oldest first. */
+export function mergePendingUpdates(records: readonly PendingDocumentUpdate[]): PendingDocumentUpdate {
+  const mergedOperationIds = [...new Set(
+    records.flatMap((record) =>
+      record.mergedOperationIds?.length
+        ? [record.operationId, ...record.mergedOperationIds]
+        : [record.operationId],
+    ),
+  )];
+  return {
+    ...records[records.length - 1]!,
+    operationId: crypto.randomUUID(),
+    mergedOperationIds,
+    mergedEditCount: records.reduce((sum, record) => sum + (record.mergedEditCount ?? 1), 0),
+    update: encodeUpdate(Y.mergeUpdates(records.map((record) => decodeUpdate(record.update)))),
+  };
+}
+
+/**
+ * Removes other windows' stored edits that depend on a refused one. A record that
+ * changed meanwhile is read again; what still remains after three rounds is left
+ * in `refused` for the next recovery.
+ */
+export async function retireForeignRefusals({ outbox, documentId, clientId, refused, pending, unreadable }: {
+  outbox: DocumentOutbox;
+  documentId: string;
+  clientId: string;
+  refused: Map<string, PendingDocumentUpdate>;
+  pending: ReadonlyMap<string, PendingDocumentUpdate>;
+  unreadable: (entries: ReadonlyArray<UnreadableOutboxEntry>) => void;
+}): Promise<{ hasForeignRemovals: boolean; complete: boolean }> {
+  let hasForeignRemovals = false;
+  for (let attempt = 0; refused.size > 0 && attempt < 3; attempt++) {
+    const found = selectForeignOutboxRemovals(await outbox.read(documentId), clientId, refused, pending);
+    unreadable(found.unreadable);
+    if (found.removals.length === 0) {
+      refused.clear();
+      break;
+    }
+    hasForeignRemovals = true;
+    if (await outbox.retireUnchanged(documentId, found.removals) === 0) {
+      refused.clear();
+      break;
+    }
+    const stillNeeded = remainingRefusedRecordIds(await outbox.read(documentId), clientId, refused, pending);
+    for (const id of [...refused.keys()]) if (!stillNeeded.has(id)) refused.delete(id);
+  }
+  return { hasForeignRemovals, complete: refused.size === 0 };
 }
