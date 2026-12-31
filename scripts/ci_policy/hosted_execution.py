@@ -183,6 +183,12 @@ def run_lane(name, shard="", clock=time.monotonic, profile=hosted_plan.GATE):
             record["packages"] = packages
         # Every phase runs, so one run reports every failure and repairs need not rediscover them one at a time.
         environment["PW_TEST_KEEP_GOING"] = "1"
+        # Each phase deals its own packages, so the shards carry their loads from one phase to the next.
+        # Every shard derives the same loads; only a phase that failed before its selection lacks them.
+        loads = [0.0] * int(shard.partition("/")[2]) if shard and not by_selection and len(commands) > 1 else None
+        loads_path = directory / "shard-loads.json"
+        if loads is not None:
+            environment["PW_GO_SHARD_LOADS"] = str(loads_path)
         for command in commands:
             # A signal is the job being torn down, not a check's result, so nothing further can report.
             if code < 0:
@@ -190,11 +196,15 @@ def run_lane(name, shard="", clock=time.monotonic, profile=hosted_plan.GATE):
             phase = {"command": command, "started_at": time.time()}
             record["phases"].append(phase)
             path.write_text(json.dumps(record, indent=2) + "\n")
+            if loads is not None:
+                loads_path.write_text(json.dumps({"before": loads}) + "\n")
             # Each phase's watchdog gets what is left, so it reports a hang before the job limit does.
             left = str(max(1, math.ceil(deadline - clock())))
             result = subprocess.call(command, cwd=ROOT, env={"PW_GO_TEST_TIMEOUT_SECONDS": left,
                                                              "PW_VITEST_TIMEOUT_SECONDS": left, **environment})
             phase.update(exit_code=result, finished_at=time.time())
+            if loads is not None:
+                loads = json.loads(loads_path.read_text()).get("after", loads)
             code = combined_exit(code, result)
             if result < 0:
                 break

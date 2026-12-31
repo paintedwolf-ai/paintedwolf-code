@@ -55,9 +55,9 @@ func BuildSSA(typed *Program, chosen func(*TypedPackage) bool) (*ssa.Program, []
 }
 
 // ssaSyntax is a package's syntax and type information for the SSA builder.
-// The checker leaves C untyped, so a function whose body reaches C is built
-// as an external function and a package variable whose initializer reaches C
-// starts zero. The corpus syntax itself is not changed.
+// The checker leaves C and every value made from it untyped, so a function that
+// holds such a value is built as an external function and a package variable
+// whose initializer holds one starts zero. The corpus syntax itself is not changed.
 func ssaSyntax(pkg *TypedPackage) ([]*ast.File, *types.Info) {
 	if !slices.ContainsFunc(pkg.Files, func(f *GoFile) bool { return f.Imports("C") }) {
 		return pkg.Syntax(), pkg.Info
@@ -67,7 +67,7 @@ func ssaSyntax(pkg *TypedPackage) ([]*ast.File, *types.Info) {
 		file := *astFile
 		file.Decls = slices.Clone(astFile.Decls)
 		for i, decl := range file.Decls {
-			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Body != nil && reachesC(fn.Body) {
+			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Body != nil && holdsUntyped(pkg.Info, fn) {
 				external := *fn
 				external.Body = nil
 				file.Decls[i] = &external
@@ -76,15 +76,19 @@ func ssaSyntax(pkg *TypedPackage) ([]*ast.File, *types.Info) {
 		files = append(files, &file)
 	}
 	info := *pkg.Info
-	info.InitOrder = slices.DeleteFunc(slices.Clone(info.InitOrder), func(init *types.Initializer) bool { return reachesC(init.Rhs) })
+	info.InitOrder = slices.DeleteFunc(slices.Clone(info.InitOrder), func(init *types.Initializer) bool { return holdsUntyped(pkg.Info, init.Rhs) })
 	return files, &info
 }
 
-func reachesC(node ast.Node) bool {
+// holdsUntyped reports a name in node that the checker could not resolve or type.
+func holdsUntyped(info *types.Info, node ast.Node) bool {
 	found := false
 	ast.Inspect(node, func(n ast.Node) bool {
-		if sel, ok := n.(*ast.SelectorExpr); ok {
-			if id, ok := sel.X.(*ast.Ident); ok && id.Name == "C" {
+		switch n := n.(type) {
+		case *ast.SelectorExpr:
+			found = found || info.Selections[n] == nil && info.Uses[n.Sel] == nil
+		case *ast.Ident:
+			if v, ok := info.ObjectOf(n).(*types.Var); ok && v.Type() == types.Typ[types.Invalid] {
 				found = true
 			}
 		}

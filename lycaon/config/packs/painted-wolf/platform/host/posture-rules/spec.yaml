@@ -138,6 +138,6 @@ rules:
       deny:
         code: SPEC_POSTURE_RESEARCH_REQUIRED
         plan_milestone: research
-        min_required: "Dispatch task(repo-researcher|path-explorer), then leave research per Phase exit when facts are enough."
-        max_playbook: one research dispatch is enough; parallel scouts optional
+        min_required: "Gather the facts the plan still needs, then leave research per Phase exit when facts are enough."
+        max_playbook: one pass over the open questions is enough
         message: "Research is still open — finish research and leave research per Phase exit before other milestones."

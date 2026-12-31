@@ -19,6 +19,7 @@ func awaitOutcomeProjection(domain string) invariants.Exemption {
 // that strictly contain a declared vocabulary alongside additional entries.
 // A stale row fails the contract.
 var paddedVocabExemptions = []invariants.Exemption{
+	{Call: "check", Finding: "violation", Key: copyIdentity("lycaon/internal/questionledgers/catalog.go", "RequirementStates", "slice", "TransitionCheckState", []string{"blocked", "met", "open", "unknown", "void"}), Reason: "Requirements also cover questions and promotions, which end as void when they are withdrawn. A transition check is never withdrawn."},
 	{Call: "check", Finding: "violation", Key: copyIdentity(
 		"lycaon/config/packs/painted-wolf/platform/tools/schemas/scan_pack.yaml",
 		"/schema/properties/categories/items/enum",

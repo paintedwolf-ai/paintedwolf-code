@@ -149,6 +149,7 @@ func (c *LiteralSearch) prepareIndexLiterals(ctx context.Context, reader *IndexR
 		build.finished = time.Now()
 		close(build.done)
 		s.mu.Unlock()
+		s.stores.reapStore(s.treeKey, s)
 	}()
 	return true
 }

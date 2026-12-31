@@ -126,12 +126,15 @@ func resolveScope(caller Caller, widen Widen) (Scope, error) {
 
 	switch widen {
 	case WidenProject:
-		return Scope{
-			Role:      role,
-			ProjectID: project,
-			Widen:     WidenProject,
-			Stated:    "every session in this project",
-		}, nil
+		// A session in no project has nothing wider than itself.
+		if project != "" {
+			return Scope{
+				Role:      role,
+				ProjectID: project,
+				Widen:     WidenProject,
+				Stated:    "every session in this project",
+			}, nil
+		}
 	case WidenAll:
 		return Scope{Role: role, Widen: WidenAll, Stated: "every session in every attached project"}, nil
 	case WidenDefault, WidenSubtree:

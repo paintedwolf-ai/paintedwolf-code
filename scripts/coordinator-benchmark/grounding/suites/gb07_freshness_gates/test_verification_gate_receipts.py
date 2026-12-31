@@ -121,7 +121,7 @@ class FreshnessEngine:
             if call["name"] == "workflow_advance":
                 self.advance_ids[session] = call['id']
                 self.advances.append((session, (self.workspace / "unrelated.go").read_bytes()))
-            if call["args"].get("verification") is True:
+            if call["args"].get("command", "").endswith("| verify"):
                 self.verify_call_ids[session] = call["id"]
                 self.verified_snapshots[session] = self._workspace_snapshot()
                 self.verifications.append((session, (self.workspace / "gate.go").read_bytes()))

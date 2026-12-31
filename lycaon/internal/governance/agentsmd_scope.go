@@ -25,16 +25,17 @@ func ResolveScopes(ctx context.Context, scopes []agentpolicy.Scope, maxBodyBytes
 	seen := map[agentpolicy.Revision]bool{}
 	failedReads := map[agentpolicy.Revision]error{}
 	var failures []error
+	chains := chainResolver{}
 	for _, scope := range scopes {
 		if err := ctx.Err(); err != nil {
 			return files, err
 		}
-		root, path, err := policyLocation(scope)
+		root, path, err := chains.location(scope)
 		if err != nil {
 			failures = append(failures, &agentpolicy.ScopeError{Scope: scope, Cause: err})
 			continue
 		}
-		chain, err := ResolveChainMetadata(root, path)
+		chain, err := chains.resolve(root, path)
 		if err != nil {
 			failures = append(failures, &agentpolicy.ScopeError{Scope: scope, Cause: err})
 			continue
@@ -61,14 +62,14 @@ func ResolveScopes(ctx context.Context, scopes []agentpolicy.Scope, maxBodyBytes
 	return files, errors.Join(failures...)
 }
 
-func policyLocation(scope agentpolicy.Scope) (string, string, error) {
+func (c *chainResolver) location(scope agentpolicy.Scope) (string, string, error) {
 	if strings.TrimSpace(scope.RootID) == "" {
 		return "", "", fmt.Errorf("policy root identity required")
 	}
 	if !filepath.IsAbs(scope.RootPath) {
 		return "", "", fmt.Errorf("policy workspace must be absolute")
 	}
-	root, err := canonicalRoot(scope.RootPath)
+	root, err := c.root(scope.RootPath)
 	if err != nil {
 		return "", "", err
 	}
