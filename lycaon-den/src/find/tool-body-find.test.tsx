@@ -286,6 +286,7 @@ describe("tool body find + collapsed reveal", () => {
                 scroller = el;
                 Object.defineProperty(el, "clientHeight", { configurable: true, value: 400 });
                 Object.defineProperty(el, "clientWidth", { configurable: true, value: 640 });
+                Object.defineProperty(el, "scrollHeight", { configurable: true, value: items.length * 120 });
                 el.scrollTo = ((options?: ScrollToOptions | number, y?: number) => {
                   const top =
                     typeof options === "number" ? (y ?? 0) : (options?.top ?? el.scrollTop);
