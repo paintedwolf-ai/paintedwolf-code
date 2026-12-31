@@ -550,6 +550,7 @@ func runOneProcWorkflow(t *testing.T) {
 	if got, err := os.ReadFile(filepath.Join(v.mnt, "sub", "deep", "h")); err != nil || string(got) != "shell\n" {
 		t.Fatalf("read shell output: %q err=%v", got, err)
 	}
+	startChildOverMountedDescriptors(t, v.mnt)
 	_, release, err := v.adp.CheckpointBarrier(t.Context(), v.viewID)
 	if err != nil {
 		t.Fatalf("barrier: %v", err)
@@ -560,6 +561,38 @@ func runOneProcWorkflow(t *testing.T) {
 	}
 	if got := runtime.GOMAXPROCS(0); got != 1 {
 		t.Fatalf("GOMAXPROCS changed to %d", got)
+	}
+}
+
+// startChildOverMountedDescriptors starts a child whose passed files take the numbers of files this
+// process holds open on its own mount. The start replaces those numbers before exec, while the only
+// scheduler slot is held by the fork, so nothing may need an answer from the mount's server.
+func startChildOverMountedDescriptors(t *testing.T, mnt string) {
+	t.Helper()
+	opened, err := os.Open(filepath.Join(mnt, "f"))
+	if err != nil {
+		t.Fatalf("open mounted file: %v", err)
+	}
+	defer func() { _ = opened.Close() }()
+	created, err := os.Create(filepath.Join(mnt, "held"))
+	if err != nil {
+		t.Fatalf("create mounted file: %v", err)
+	}
+	defer func() { _ = created.Close() }()
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatalf("open %s: %v", os.DevNull, err)
+	}
+	defer func() { _ = null.Close() }()
+	cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", "exit 0")
+	for number := 3; number <= int(max(opened.Fd(), created.Fd())); number++ {
+		cmd.ExtraFiles = append(cmd.ExtraFiles, null)
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("child over mounted descriptors: %v\n%s", err, out)
+	}
+	if _, err := created.WriteString("still open\n"); err != nil {
+		t.Fatalf("write after the start: %v", err)
 	}
 }
 
