@@ -62,7 +62,7 @@ type resumeFixture struct {
 func newResumeFixture(t *testing.T) *resumeFixture {
 	t.Helper()
 	f := &resumeFixture{parkFixture: &parkFixture{Fixture: programtest.New(t, programtest.Options{
-		Publication: func(string) commandprogram.OutputPublication { return nullPublication{} },
+		Publication: func(dir string) commandprogram.OutputPublication { return fileOutputPublication{dir: dir} },
 	}), clock: programtest.NewManualClock(), parking: newRecordingParking()}}
 	f.Runtime.Clock, f.Runtime.Parking = f.clock, f.parking
 	f.Runtime.Evaluate = func(ctx context.Context, plan commandsurface.ProgramSnapshot, ports commandprogram.EvaluationPorts) (commandprogram.ProgramOutcome, error) {
