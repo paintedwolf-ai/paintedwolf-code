@@ -423,9 +423,6 @@ func TestEnsureInventoryPreservesNewerCompletedGenerationState(t *testing.T) {
 func TestEnsureInventoryInvalidatesSameGenerationWhenEpochAdvances(t *testing.T) {
 	st, ctx := openLedger(t)
 	root := t.TempDir()
-	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
-	st.Inventory.inventoryNow = func() time.Time { return now }
-
 	var calls atomic.Int32
 	st.Inventory.inventoryReconcile = func(_ context.Context, _ string, _ []RootSpec) (int, error) {
 		calls.Add(1)
@@ -444,6 +441,7 @@ func TestEnsureInventoryInvalidatesSameGenerationWhenEpochAdvances(t *testing.T)
 	}
 	firstState, err := st.Inventory.InventoryState(ctx, "p1", "", 1)
 	testutil.FailErr(t, "first inventory state", err)
+	st.Inventory.inventoryNow = func() time.Time { return firstState.CompletedAt }
 
 	// Within the reuse window with unchanged epoch, EnsureInventory reuses the state.
 	testutil.FailErr(t, "unchanged epoch reuse", st.Inventory.EnsureInventory(ctx, req))
