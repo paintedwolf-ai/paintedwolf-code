@@ -2,8 +2,8 @@ package workeroutcomes
 
 import (
 	"context"
-	"errors"
 	"encoding/json"
+	"errors"
 	"slices"
 	"sort"
 	"strings"

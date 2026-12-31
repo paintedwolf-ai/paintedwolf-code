@@ -383,6 +383,7 @@ func (l *PromptLoop) preparePromptLoop(ctx context.Context, in PromptRunInput) (
 			return nil, err
 		}
 	}
+	setup.state.limits = setup.limits
 	err = l.Context.refreshCoordinatorSurface(
 		ctx, setup.sess, setup.sessionID, setup.profileID, setup.state)
 	if err != nil {
@@ -435,7 +436,11 @@ func (l *promptContext) refreshCoordinatorSurface(
 		}
 		st.coordinatorFrame.PostureRules = append([]string(nil), paths...)
 	}
-	st.coordinatorFrame.ProjectRootCount = l.projectRootCount(ctx, sess)
+	rootCount, err := l.projectRootCount(ctx, sess)
+	if err != nil {
+		return err
+	}
+	st.coordinatorFrame.ProjectRootCount = rootCount
 	if l.Deps.OverlayRootPaths != nil {
 		paths, err := l.Deps.OverlayRootPaths(ctx, sess)
 		if err != nil {

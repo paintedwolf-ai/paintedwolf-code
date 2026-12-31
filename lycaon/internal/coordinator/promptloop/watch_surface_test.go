@@ -74,7 +74,7 @@ func TestCoordinatorSurfacesWatchPlacementAndPromotionMatrix(t *testing.T) {
 	loop := NewPromptLoop(PromptLoopDeps{
 		Context: ContextDeps{
 			Policy:           policyEngine,
-			ProjectRootCount: func(context.Context, *api.Session) int { return rootCount },
+			ProjectRootCount: func(context.Context, *api.Session) (int, error) { return rootCount, nil },
 			LiveResources: func(context.Context, string) toolcontract.ResourcePresence {
 				return toolcontract.ResourcePresence{Watches: activeWatches > 0}
 			},

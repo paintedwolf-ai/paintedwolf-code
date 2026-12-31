@@ -70,7 +70,7 @@ type ContextDeps struct {
 	// WorkerAffordances derives transient worker-control tools and observed
 	// worker round ordinals from the coordinator session's current workers.
 	WorkerAffordances func(ctx context.Context, sess *api.Session, history []api.Message) WorkerToolAffordances
-	ProjectRootCount  func(ctx context.Context, sess *api.Session) int
+	ProjectRootCount  func(ctx context.Context, sess *api.Session) (int, error)
 	// HostFacts resolves the session facts every request Reader derives from.
 	HostFacts func(ctx context.Context, sess *api.Session) (prompts.HostFacts, error)
 
@@ -172,7 +172,7 @@ type CloseoutTrackingDeps struct {
 	RenderRepairKick                    func(ctx context.Context, reader prompts.Reader, kickID string, data map[string]any) (string, error)
 	RenderHostKick                      func(ctx context.Context, reader prompts.Reader, kickID string, data map[string]any) (string, error)
 	BeginCloseoutIntent                 func(ctx context.Context, sessionID string)
-	RecordGroundingFriction             func(ctx context.Context, sessionID string) guidance.GroundingFriction
+	RecordGroundingFriction             func(ctx context.Context, sessionID string) (guidance.GroundingFriction, error)
 	NoteCloseoutGroundingReject         func(ctx context.Context, sessionID, code, offenderKey string, draft guidance.CloseoutDraft, unread []jsonshape.Issue) (attempt int, prevKey string)
 	ResumeCloseoutWork                  func(ctx context.Context, sessionID string)
 	ClearCloseoutStall                  func(ctx context.Context, sessionID string)

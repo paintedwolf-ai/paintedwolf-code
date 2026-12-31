@@ -19,7 +19,7 @@ import (
 )
 
 func (t *VerifyTool) verifyObjective(ctx context.Context, id string, args map[string]any, tc tools.ToolContext) (string, error) {
-	resolved, err := objective.Resolve(ctx, t.Progress, t.RootSession, tc, "verify", id)
+	resolved, err := objective.Resolve(ctx, t.Progress, tc, "verify", id)
 	if err != nil {
 		return "", err
 	}

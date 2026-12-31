@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	storepkg "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -57,7 +58,7 @@ func TestOps8ToolResultPolicyControlsEveryDeliveredCapture(t *testing.T) {
 				tools.ToolContext{
 					Identity: tools.InvocationIdentity{SessionID: "session",
 						Agent: "coordinator"},
-				}, nil, "", api.CoordinatorRunContext{}, false)
+				}, nil, "", api.CoordinatorRunContext{}, settings.DefaultSessionLimits(), false)
 			testutil.FailErr(t, "execute tool delivery", out.endTurn)
 			encoded, err := json.Marshal(out.toolMsg)
 			testutil.FailErr(t, "encode delivered result", err)

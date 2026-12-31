@@ -106,10 +106,10 @@ func (m *Context) Build() promptloop.ContextDeps {
 		},
 		ActivateAgentWorkflow: m.ActivateAgentWorkflow,
 		RefreshRoundMachine:   m.Profiles.CompileMachine,
-		Policy: m.Guards.Policy(),
-		ProjectRootCount: func(ctx context.Context, sess *api.Session) int {
-			_, count, _, _ := m.Workspace.PromptRootRows(ctx, sess)
-			return count
+		Policy:                m.Guards.Policy(),
+		ProjectRootCount: func(ctx context.Context, sess *api.Session) (int, error) {
+			_, count, _, _, err := m.Workspace.PromptRootRows(ctx, sess)
+			return count, err
 		},
 		CompletionCues: rt.CompletionCues(),
 		CompletionCueRules: func(ctx context.Context, sessionID string) *oar.RuleSet {

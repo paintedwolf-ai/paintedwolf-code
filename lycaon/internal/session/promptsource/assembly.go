@@ -102,10 +102,16 @@ func (m *Assembly) Build() assembly.AssemblyDeps {
 			}
 			return toolpresentation.EnrichHistory(sessionID, history, m.Stash)
 		},
-		ReadMessageWindow:       m.Messages,
-		Selection:               m.Loading,
-		Skills:                  m.Loading,
-		WorkspaceRoots:          m.Workspace.PromptRootRows,
+		ReadMessageWindow: m.Messages,
+		Selection:         m.Loading,
+		Skills:            m.Loading,
+		WorkspaceRoots: func(ctx context.Context, sess *api.Session) ([]map[string]any, int, string, int) {
+			roots, count, activePath, omitted, err := m.Workspace.PromptRootRows(ctx, sess)
+			if err != nil {
+				return nil, -1, "", 0
+			}
+			return roots, count, activePath, omitted
+		},
 		ProjectDatabases:        m.Workspace.ProjectDatabases,
 		ProjectOverlayRootPaths: m.Workspace.PromptRoots,
 		SessionView:             m.sessionView,

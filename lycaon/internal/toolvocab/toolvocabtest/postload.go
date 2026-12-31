@@ -163,7 +163,7 @@ func ResolveCoordinatorTurnAuthority(ctx context.Context, spec CoordinatorTurnSp
 		Tools:              reg,
 		Policy:             policy,
 		LoadedTools:        func(string) map[string]bool { return maps.Clone(spec.Loaded) },
-		ProjectRootCount:   func(context.Context, *api.Session) int { return spec.RootCount },
+		ProjectRootCount:   func(context.Context, *api.Session) (int, error) { return spec.RootCount, nil },
 		HostFacts:          func(context.Context, *api.Session) (prompts.HostFacts, error) { return host, nil },
 		ContextSurfaceDeps: promptloop.ContextSurfaceDeps{WebSearchEnabled: func() bool { return spec.WebSearch }},
 	}
@@ -260,7 +260,7 @@ func ResolveWorkerAuthorityForSession(
 		Tools:              reg,
 		Policy:             policy,
 		LoadedTools:        func(string) map[string]bool { return map[string]bool{} },
-		ProjectRootCount:   func(context.Context, *api.Session) int { return rc },
+		ProjectRootCount:   func(context.Context, *api.Session) (int, error) { return rc, nil },
 		HostFacts:          func(context.Context, *api.Session) (prompts.HostFacts, error) { return host, nil },
 		ContextSurfaceDeps: promptloop.ContextSurfaceDeps{WebSearchEnabled: func() bool { return webSearch }},
 	}

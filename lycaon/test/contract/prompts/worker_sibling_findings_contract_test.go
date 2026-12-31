@@ -46,7 +46,7 @@ func TestRootSessionKeyedFindingsAppendRecentParityContract(t *testing.T) {
 		return root
 	}
 	reg := tools.NewDefaultRegistry()
-	contractcheck.FailErr(t, "register record_finding", native.RegisterRecordFindingTool(reg, reporttools.RecordFindingGates{}, findingsStore, scopeKey))
+	contractcheck.FailErr(t, "register record_finding", native.RegisterRecordFindingTool(reg, reporttools.RecordFindingGates{}, findingsStore))
 	// Findings use the root session key.
 	_, err = reg.Run(ctx, "record_finding", map[string]any{"summary": "parity note", "ref": "AGENTS.md:1"},
 		toolContext(overlay, child.ID, "job-a"))

@@ -22,7 +22,7 @@ func TestFindingPagesAndDetailsAreRootScoped(t *testing.T) {
 	}
 	_, err := store.Append(t.Context(), "other", "peer", "unrelated", "other.go", "unrelated detail")
 	testutil.FailErr(t, "append unrelated finding", err)
-	deps := ToolDeps{Findings: func() findings.Store { return store }, RootSession: func(context.Context, string) string { return "root" }}
+	deps := ToolDeps{Findings: func() findings.Store { return store }}
 	after := int64(0)
 	total := 0
 	for {
@@ -72,13 +72,12 @@ func TestReadFindingsToolRegistrationAndValidation(t *testing.T) {
 
 	reg := tools.NewDefaultRegistry()
 	deps := ToolDeps{
-		Builder:     &SnapshotBuilder{},
-		Findings:    func() findings.Store { return store },
-		RootSession: func(_ context.Context, s string) string { return s },
+		Builder:  &SnapshotBuilder{},
+		Findings: func() findings.Store { return store },
 	}
 	testutil.FailErr(t, "register board tools", RegisterBoardTools(reg, deps))
 
-	tctx := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "root"}}
+	tctx := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "root", RootSessionID: "root"}}
 	raw, err := reg.Run(t.Context(), "read_findings", map[string]any{"finding_id": float64(1)}, tctx)
 	testutil.FailErr(t, "run read_findings by id", err)
 	var item api.Finding

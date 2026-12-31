@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
@@ -107,15 +108,11 @@ func (l *toolBatch) settleToolResult(
 	return l.Tools.settleInvocation(ctx, run, status, evidenceKind, toolMsg.ID, ownerRef)
 }
 
-func (l *toolBatch) toolResultLimits(ctx context.Context, sess *api.Session) (int, int) {
-	if l.Context.Deps.Limits == nil {
-		return 0, 0
+func turnResultLimits(st *promptLoopTurnState) settings.SessionLimits {
+	if st != nil {
+		return st.limits
 	}
-	limits, err := l.Context.Deps.Limits(ctx, sess)
-	if err != nil {
-		return 0, 0
-	}
-	return limits.MaxToolResultBytes, limits.MaxToolSpillBytes
+	return settings.SessionLimits{}
 }
 
 func (l *toolBatch) preflightToolCall(

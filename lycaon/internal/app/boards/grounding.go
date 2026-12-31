@@ -108,15 +108,15 @@ func (r *Runtime) wireFindingAndProgressTools() error {
 	}
 	if err := native.RegisterRecordFindingTool(r.deps.Execution.Host.Registry, reporttools.RecordFindingGates{
 		Grounding: r.Grounding,
-	}, r.Findings, r.rootSessionKey); err != nil {
+	}, r.Findings); err != nil {
 		return fmt.Errorf("record_finding tool: %w", err)
 	}
 	r.Progress = progress.NewSQLStore(r.deps.Storage.Database, r.deps.Storage.Sessions)
 	r.deps.Workflows.Manager.Fanout.Progress = r.Progress
 	r.deps.Sessions.Manager.SetProgressStore(r.Progress)
 	r.deps.Sessions.Manager.Verification.SetProgressStore(r.Progress)
-	r.deps.Execution.Host.Commands.SetVerificationProgress(r.Progress, r.rootSessionKey)
-	if err := native.RegisterUpdateProgressTool(r.deps.Execution.Host.Registry, r.Progress, r.rootSessionKey, r.deps.Sessions.Manager.Coordinator.ProgressClosure); err != nil {
+	r.deps.Execution.Host.Commands.SetVerificationProgress(r.Progress)
+	if err := native.RegisterUpdateProgressTool(r.deps.Execution.Host.Registry, r.Progress, r.deps.Sessions.Manager.Coordinator.ProgressClosure); err != nil {
 		return fmt.Errorf("update_progress tool: %w", err)
 	}
 	if err := native.RegisterCompleteLegTool(r.deps.Execution.Host.Registry, r.deps.DecodeCompleteLeg); err != nil {
@@ -351,7 +351,6 @@ func (r *Runtime) wireApprovalRationaleAttacher() {
 		Cause:       briefingstore.NewCausal(r.deps.Storage.Database),
 		Workers:     r.deps.Workers.Tasks,
 		Progress:    r.Progress,
-		Root:        sessionRootResolver{store: r.deps.Storage.Sessions.Sessions},
 		Engine:      briefings.Engine,
 		Router:      briefings.Router,
 		Pins:        briefings.Store,
@@ -359,15 +358,6 @@ func (r *Runtime) wireApprovalRationaleAttacher() {
 		EnabledFn:   enabledFn,
 	})
 	r.deps.Execution.Host.Executor.Approvals.SetAIRationaleAttacher(attacher)
-}
-
-type sessionRootResolver struct {
-	store sessiontree.Reader
-}
-
-func (s sessionRootResolver) RootSessionID(ctx context.Context, sessionID string) string {
-	root, _ := sessiontree.RootOf(ctx, s.store, sessionID)
-	return root
 }
 
 func (r *Runtime) bindRoundCheckpoints() {

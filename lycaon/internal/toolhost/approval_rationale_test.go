@@ -41,10 +41,6 @@ func (m memProgress) Snapshot(_ context.Context, _ string) (progress.Snapshot, e
 	return progress.Snapshot{Rows: m.rows}, nil
 }
 
-type rootID struct{}
-
-func (rootID) RootSessionID(_ context.Context, sessionID string) string { return sessionID }
-
 type scriptedGenerator struct {
 	mu          sync.Mutex
 	out         string
@@ -186,7 +182,7 @@ func TestApprovalRationalePatchesOneSentenceFromLiveEvidence(t *testing.T) {
 	generator := &scriptedGenerator{out: "Pushes the branch the user asked to ship. This advances the goal."}
 	h := newHarness(t, generator)
 	h.deps.Cause = memCause{read: cause(), refs: refs}
-	h.deps.Workers, h.deps.Progress, h.deps.Root = memWorkers{task: &api.WorkerTask{Brief: "SUPPLIED_BRIEF"}}, memProgress{rows: []progress.Row{{ID: "p1", State: progress.ProgressStatePending, Label: "SUPPLIED_STEP"}}}, rootID{}
+	h.deps.Workers, h.deps.Progress = memWorkers{task: &api.WorkerTask{Brief: "SUPPLIED_BRIEF"}}, memProgress{rows: []progress.Row{{ID: "p1", State: progress.ProgressStatePending, Label: "SUPPLIED_STEP"}}}
 	toolhost.NewApprovalRationaleAttacher(h.deps).AttachAsync(context.Background(), attachRequest("chk"))
 	if got := h.caps.next(t).text; got != "Pushes the branch the user asked to ship." {
 		t.Fatalf("patched %q", got)

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -32,7 +33,7 @@ func TestApplyToolResultSidecars_autoDesignatesCover(t *testing.T) {
 		loop.Tools.Deps.VisualStore = store
 		loop.Tools.Deps.DesignateProjectCover = designate
 		run := toolInvocation{content: `{"mime":"image/png"}`, captures: toolCaptures{visual: capture}}
-		_, refused := loop.Batch.fitToolOutputToProjectedWire(t.Context(), sess, sess.ID, call, "assistant", api.MessageOriginTool, tools.ToolContext{}, &run)
+		_, refused := loop.Batch.fitToolOutputToProjectedWire(t.Context(), sess, sess.ID, call, "assistant", api.MessageOriginTool, tools.ToolContext{}, settings.SessionLimits{MaxToolResultBytes: maxBytes, MaxToolSpillBytes: capPropertySpillBytes}, &run)
 		items, err := store.ListTree(t.Context(), sess.ID)
 		if err != nil || len(items) != 0 || designated != 0 || refused != (maxBytes == 16) {
 			t.Fatalf("fit cap=%d refused=%v artifacts=%d covers=%d err=%v", maxBytes, refused, len(items), designated, err)

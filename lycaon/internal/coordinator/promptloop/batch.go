@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -54,11 +55,20 @@ func (l *PromptLoop) ExecuteBatchForContract(
 	if l == nil || sess == nil {
 		return nil, fmt.Errorf("prompt loop and session required")
 	}
+	turnLimits := settings.DefaultSessionLimits()
+	if l.Context != nil && l.Context.Deps.Limits != nil {
+		var err error
+		turnLimits, err = l.Context.Deps.Limits(ctx, sess)
+		if err != nil {
+			return nil, err
+		}
+	}
 	st := &promptLoopTurnState{
 		coordinatorFrame: inject.CoordinatorTurnFrame{RunContext: runCtx},
 		turnToolPlan:     turn.Plan,
 		offeredToolNames: turn.OfferedTools,
 		proseFinish:      turn.ProseFinish,
+		limits:           turnLimits,
 	}
 	if l.Context != nil && l.Context.Deps.ImplementSessionState != nil {
 		st.turnImplState = l.Context.Deps.ImplementSessionState(ctx, sess)
@@ -402,7 +412,7 @@ func (l *toolBatch) executeToolCallsInTurn(
 			result.history, run, &lastToolTS, result.turnTools, result.taskEnqueuedThisTurn, st, sess, sessionID,
 		)
 		l.refreshOrchestrateTurnState(ctx, sess, frame.RunContext, result.history, baseImpl, baseImplLoaded, &baseToolCtx)
-		outcomes := l.runConcurrentToolBatch(ctx, sess, sessionID, userPrompt, result.history, run, baseToolCtx, taskAllowlist, assistantMessageID, frame.RunContext, machine, commit, st != nil && st.proseFinish)
+		outcomes := l.runConcurrentToolBatch(ctx, sess, sessionID, userPrompt, result.history, run, baseToolCtx, taskAllowlist, assistantMessageID, frame.RunContext, machine, commit, turnResultLimits(st), st != nil && st.proseFinish)
 
 		for _, out := range outcomes {
 			result.progress.observe(out.advanced, out.toolMsg.ToolResult)
@@ -458,7 +468,7 @@ func (l *toolBatch) executeSingleToolCallInBatch(
 		return true, err
 	}
 	l.refreshOrchestrateTurnState(ctx, sess, frame.RunContext, result.history, baseImpl, baseImplLoaded, &tctx)
-	out := l.executeOneToolCall(ctx, sess, sessionID, userPrompt, result.history, call, tctx, taskAllowlist, assistantMessageID, frame.RunContext, st != nil && st.proseFinish)
+	out := l.executeOneToolCall(ctx, sess, sessionID, userPrompt, result.history, call, tctx, taskAllowlist, assistantMessageID, frame.RunContext, turnResultLimits(st), st != nil && st.proseFinish)
 	result.progress.observe(out.advanced, out.toolMsg.ToolResult)
 	if out.planItemCompleted {
 		result.planItemCompleted = true
@@ -571,6 +581,7 @@ func (l *toolBatch) runConcurrentToolBatch(
 	runCtx api.CoordinatorRunContext,
 	machine inject.Machine,
 	commit *parallelBatchCommit,
+	limits settings.SessionLimits,
 	proseTurn bool,
 ) []toolCallOutcome {
 	outcomes := make([]toolCallOutcome, len(run))
@@ -604,7 +615,7 @@ func (l *toolBatch) runConcurrentToolBatch(
 			tctx.Turn.ResultsPending = baseToolCtx.Turn.ResultsPending
 			tctx.Turn.DirectWorkReturns = baseToolCtx.Turn.DirectWorkReturns
 			tctx.Effects.Out = &tools.ToolInvocationOut{}
-			out := l.executeOneToolCall(ctx, sess, sessionID, userPrompt, history, call, tctx, taskAllowlist, assistantMessageID, runCtx, proseTurn)
+			out := l.executeOneToolCall(ctx, sess, sessionID, userPrompt, history, call, tctx, taskAllowlist, assistantMessageID, runCtx, limits, proseTurn)
 			outcomes[i] = toolCallOutcome{
 				index:             i,
 				advanced:          out.advanced,
@@ -715,6 +726,7 @@ func (l *toolBatch) executeOneToolCall(
 	taskAllowlist []string,
 	assistantMessageID string,
 	runCtx api.CoordinatorRunContext,
+	limits settings.SessionLimits,
 	proseTurn bool,
 ) singleToolOutcome {
 	ctx, _ = withToolOccurrenceContext(ctx, sess, toolCtx)
@@ -743,7 +755,7 @@ func (l *toolBatch) executeOneToolCall(
 	if ingestion.IsRetrievalTool(tc.Name) {
 		toolOrigin = api.MessageOriginRetrieval
 	}
-	if refused, ok := l.fitToolOutputToProjectedWire(ctx, sess, sessionID, tc, assistantMessageID, toolOrigin, toolCtx, &run); ok {
+	if refused, ok := l.fitToolOutputToProjectedWire(ctx, sess, sessionID, tc, assistantMessageID, toolOrigin, toolCtx, limits, &run); ok {
 		return refused
 	}
 	if reject, blocked := l.Closeout.evaluateContentAnchor(ctx, sess, oar.AnchorContentToolResult, oar.ContentObservation{Segments: []oar.ContentSegment{

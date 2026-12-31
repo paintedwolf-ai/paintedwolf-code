@@ -19,7 +19,6 @@ type VerifyTool struct {
 	MatchingChild   func(context.Context, string, string, string, string) (string, error)
 	ChildReceipt    func(context.Context, string, string, string) (invocation.VerificationChild, error)
 	Progress        progress.Store
-	RootSession     func(context.Context, string) string
 	Inputs          ExecutionRevisions
 	Programs        *command.ProgramRuntime
 	DeclaredCommand command.DeclaredVerifyCommand

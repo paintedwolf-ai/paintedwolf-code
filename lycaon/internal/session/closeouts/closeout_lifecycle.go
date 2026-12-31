@@ -210,15 +210,15 @@ func (m *Service) BeginWorkflowPhase(ctx context.Context, sessionID string) {
 }
 
 // RecordGroundingFriction shares cycle exhaustion across coordinator and worker rejects.
-func (m *Service) RecordGroundingFriction(ctx context.Context, sessionID string) guidance.GroundingFriction {
+func (m *Service) RecordGroundingFriction(ctx context.Context, sessionID string) (guidance.GroundingFriction, error) {
 	if m == nil {
-		return guidance.GroundingFriction{Remaining: limits.DefaultGroundingRejectsPerCycle}
+		return guidance.GroundingFriction{Remaining: limits.DefaultGroundingRejectsPerCycle}, nil
 	}
 	root, err := sessiontree.RootOf(ctx, m.store, sessionID)
 	if err != nil {
-		return guidance.GroundingFriction{}
+		return guidance.GroundingFriction{}, err
 	}
-	return m.recordFriction(sessionID, root)
+	return m.recordFriction(sessionID, root), nil
 }
 
 func New(store Store) *Service { return &Service{store: store} }

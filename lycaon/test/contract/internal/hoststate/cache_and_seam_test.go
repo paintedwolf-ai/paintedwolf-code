@@ -371,7 +371,7 @@ func coordinatorSeam(t *testing.T, st hoststate.CoordinatorState, recorder *reco
 				return st.ImplementState
 			},
 			LoadedTools:        func(string) map[string]bool { return maps.Clone(st.Loaded) },
-			ProjectRootCount:   func(context.Context, *api.Session) int { return st.RootCount },
+			ProjectRootCount:   func(context.Context, *api.Session) (int, error) { return st.RootCount, nil },
 			ContextSurfaceDeps: promptloop.ContextSurfaceDeps{WebSearchEnabled: func() bool { return st.WebSearch }},
 		},
 		Projection: promptloop.ProjectionDeps{
