@@ -54,7 +54,7 @@ func TestRouteInputs(t *testing.T) {
 		},
 		{
 			name: "query-parameters-follow-conventions", input: spec,
-			valid:   "paths: {/v1/workers: {get: {parameters: [{name: project_id, in: query}]}}}\n",
+			valid:   "paths: {/v1/workers: {get: {parameters: [{name: project_id, in: query, required: true}]}}}\n",
 			invalid: "paths: {/v1/workers: {get: {parameters: []}}}\n",
 			sites:   []invariants.Finding{{File: spec, Line: 1, Key: "GET /v1/workers"}},
 		},

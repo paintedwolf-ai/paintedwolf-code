@@ -135,25 +135,36 @@ func (frame) settle(c CallOutcome, x other) bool { return c.OutputPublishable() 
 	for _, test := range []struct {
 		name     string
 		decision string
-		want     invariantstest.Outcome
-		count    int
+		// at starts at the reported name, inside fn. Empty means no violation.
+		at, fn string
 	}{
-		{"uses checked OutputPublishable", "return c.OutputPublishable()", invariantstest.Passes, 0},
-		{"ignores OutputPublishable with unrelated field", "return x.PublicationEligible", invariantstest.Violates, 1},
-		{"reads Producer.PublicationEligible directly", "p := c.Producer; return p.PublicationEligible && c.OutputPublishable()", invariantstest.Violates, 1},
-		{"reads Producer.PublicationEligible via helper", "return helper(c) && c.OutputPublishable()", invariantstest.Violates, 1},
-		{"sets OutputPublishable outside Settlement", "var s tc.ProgramChildSettlement; s.OutputPublishable = true; return c.OutputPublishable()", invariantstest.Violates, 1},
-		{"constructs HostStopCode outside Settlement", "_ = tc.ProgramChildSettlement{HostStopCode: c.Stop}; return c.OutputPublishable()", invariantstest.Violates, 1},
+		{"uses checked OutputPublishable", "return c.OutputPublishable()", "", ""},
+		{"ignores OutputPublishable with unrelated field", "return x.PublicationEligible", "settle(c", "frame.settle"},
+		{"reads Producer.PublicationEligible directly", "p := c.Producer; return p.PublicationEligible && c.OutputPublishable()", "PublicationEligible &&", "frame.settle"},
+		{"reads Producer.PublicationEligible via helper", "return helper(c) && c.OutputPublishable()", "PublicationEligible }\nfunc (frame)", "helper"},
+		{"sets OutputPublishable outside Settlement", "var s tc.ProgramChildSettlement; s.OutputPublishable = true; return c.OutputPublishable()", "OutputPublishable = true", "frame.settle"},
+		{"constructs HostStopCode outside Settlement", "_ = tc.ProgramChildSettlement{HostStopCode: c.Stop}; return c.OutputPublishable()", "HostStopCode: c.Stop};", "frame.settle"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			text := strings.Replace(source, "return c.OutputPublishable() }\n", test.decision+" }\n", 1)
 			result := invariants.Evaluate(invariantstest.Fixture(t, map[string]string{
-				"lycaon/" + file: strings.Replace(source, "return c.OutputPublishable()", test.decision, 1),
+				"lycaon/" + file: text,
 				"lycaon/internal/toolcontract/receipt.go": contract,
 				"lycaon/internal/tools/native/command/receipt.go": `package command
 import tc "github.com/lycaon/lycaon/internal/toolcontract"
 func record(r tc.ProgramChildSettlement) tc.ProgramChildSettlement { return r }`,
 			}), rule)
-			invariantstest.Expect(t, result, test.want, test.count)
+			if test.at == "" {
+				invariantstest.Expect(t, result, invariantstest.Passes, 0)
+				return
+			}
+			invariantstest.Expect(t, result, invariantstest.Violates, 1)
+			before, _, found := strings.Cut(text, test.at)
+			if !found {
+				t.Fatalf("the fixture has no %q", test.at)
+			}
+			line, column := strings.Count(before, "\n")+1, len(before)-strings.LastIndex(before, "\n")
+			invariantstest.ExpectSite(t, result.Violations, "lycaon/"+file, line, column, invariants.ID{Call: "check", Finding: "violation", Key: file + ":" + test.fn})
 		})
 	}
 }

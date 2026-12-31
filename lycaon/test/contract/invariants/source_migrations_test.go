@@ -181,6 +181,7 @@ func EmitBatchTx() {}
 		"lycaon/internal/projectsource/commit.go": "package projectsource" + importFeed + `
 type sourceSettlement struct{}
 func commitSourceMutationTxWithCache() { feed.EmitBatchTx() }
+func (s *sourceSettlement) commitPreparedRows() { feed.EmitBatchTx() }
 func (s *sourceSettlement) commitWithoutStore() { feed.EmitBatch() }
 `,
 		"lycaon/internal/tools/native/record.go": "package native" + importFeed + `

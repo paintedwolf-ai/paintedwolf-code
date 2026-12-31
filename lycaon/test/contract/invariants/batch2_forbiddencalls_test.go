@@ -197,6 +197,7 @@ func TestWorkerPathCopyTrimViolates(t *testing.T) {
 		"lycaon/internal/sourcefeed/change.go":         "package sourcefeed\ntype Change struct{ Path, FromPath string }\n",
 		"lycaon/internal/sourceledger/loc.go":          "package sourceledger\ntype RecordLocation struct{ Path, FromPath string }\ntype TrackInput struct{ Path string }\ntype HeldEdit struct{ Path string }\n",
 		"lycaon/internal/editordoc/path.go":            "package editordoc\ntype PathRef struct{ Path string }\ntype PromotedDocumentSync struct{ Path string }\n",
+		"lycaon/pkg/pathglob/rel.go":                   "package pathglob\nfunc NormalizeRel(rel string) string { return rel }\n",
 		"lycaon/internal/worker/trim_copy.go": `package worker
 import "strings"
 func bad(m promoteMutation) string {

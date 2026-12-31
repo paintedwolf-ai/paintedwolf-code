@@ -16,7 +16,7 @@ import (
 func TestMirrorInputs(t *testing.T) {
 	const spec = "docs/openapi.yaml"
 	const types = "lycaon-den/src/api/types.ts"
-	const alias = "export type Session = components[\"schemas\"][\"Session\"];\n"
+	const alias = "export interface components {\n    schemas: {\n        Session: {};\n    };\n}\nexport type Session = components[\"schemas\"][\"Session\"];\n"
 	const config = "lycaon-den/shared/brand.ts"
 	const configNames = "const CONFIG_DIR_NAME = \"paintedwolf\";\n"
 	const client = "lycaon-den/src/notices/client-notices.generated.ts"
