@@ -4,13 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"path/filepath"
-	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
-	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -138,12 +136,7 @@ func (f *SourceLedger) SessionAuthoredPaths(_ context.Context, _, _, rootID stri
 func WriteFile(t *testing.T, dir, name, content string) (abs, sha string) {
 	t.Helper()
 	abs = filepath.Join(dir, name)
-	_, err := fseffect.Replace(fseffect.ReplaceRequest{
-		Location: fseffect.Location{Root: dir, Rel: name},
-		Source:   strings.NewReader(content),
-		Mode:     0o644,
-	})
-	testutil.FailErr(t, "write fixture", err)
+	extpackstest.MustWrite(t, abs, content)
 	return abs, textfile.SHA256([]byte(content))
 }
 
