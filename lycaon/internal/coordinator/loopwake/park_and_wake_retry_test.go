@@ -27,8 +27,8 @@ func TestInterruptedWaitRetainedWhenSettleSaveFails(t *testing.T) {
 		t.Fatalf("close db: %v", err)
 	}
 
-	if accepted, err := f.loop.Subscriptions.interruptParkedProgram(t.Context(), parkSession, true); accepted || err == nil {
-		t.Fatalf("interruptParkedProgram = (%v, %v), want (false, error) on SettleLease failure", accepted, err)
+	if accepted, err := f.loop.Subscriptions.interruptParkedProgram(t.Context(), parkSession, true); accepted != parkAcceptIgnored || err == nil {
+		t.Fatalf("interruptParkedProgram = (%v, %v), want (ignored, error) on SettleLease failure", accepted, err)
 	}
 	if _, stillParked := f.loop.Subscriptions.parkedPrograms.Load(parkSession); !stillParked {
 		t.Fatal("parked program was removed from parkedPrograms even though saving the interrupted wait failed")
@@ -265,8 +265,8 @@ func TestInterruptedProgramSettlesOnceAsInterruptedAfterSettleFailure(t *testing
 	testutil.FailErr(t, "create fail trigger", err)
 
 	// Interrupt runs the program's interrupt hook once, then fails to persist the lease.
-	if accepted, err := f.loop.Subscriptions.interruptParkedProgram(ctx, parkSession, true); accepted || err == nil {
-		t.Fatalf("interruptParkedProgram = (%v, %v), want (false, error) on SettleLease failure", accepted, err)
+	if accepted, err := f.loop.Subscriptions.interruptParkedProgram(ctx, parkSession, true); accepted != parkAcceptIgnored || err == nil {
+		t.Fatalf("interruptParkedProgram = (%v, %v), want (ignored, error) on SettleLease failure", accepted, err)
 	}
 	<-call.interrupted
 

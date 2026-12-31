@@ -335,7 +335,7 @@ func TestWW03C03DeadlinesResume(t *testing.T) {
 			"conditions":     []any{map[string]any{"kind": "process_done", "handles": []any{"cmd-1"}}},
 		}, tctx)
 		testutil.FailErr(t, "arm initial wait", err)
-		loop.Waits.breakSleep(t.Context(), "s1", "nudge", true)
+		loop.Waits.BreakSleep(t.Context(), "s1", "nudge", true)
 
 		// Override 1: explicit conditions + explicit until_complete=false.
 		out1, err := reg.Run(t.Context(), "wait", map[string]any{
@@ -355,7 +355,7 @@ func TestWW03C03DeadlinesResume(t *testing.T) {
 		}
 
 		// Override 2: explicit timeout_ms override replaces deadline.
-		loop.Waits.breakSleep(t.Context(), "s1", "nudge", true)
+		loop.Waits.BreakSleep(t.Context(), "s1", "nudge", true)
 		before := time.Now().UTC()
 		out2, err := reg.Run(t.Context(), "wait", map[string]any{
 			"resume":     true,

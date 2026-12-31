@@ -185,7 +185,7 @@ func TestWaitResumeRearmsInterruptedSleep(t *testing.T) {
 	loop.SetDeps(busyWaitLoopDeps())
 	interrupted := time.Now().UTC().Add(7 * time.Minute)
 	loop.Waits.EnterSleep(context.Background(), "s1", interrupted, "waiting for workers", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost, SleepHoldExplicitWait)
-	loop.Waits.breakSleep(t.Context(), "s1", "worker_task_finished", true)
+	loop.Waits.BreakSleep(t.Context(), "s1", "worker_task_finished", true)
 
 	reg := tools.NewDefaultRegistry()
 	if err := RegisterWaitTool(reg, loop.Subscriptions, WaitToolDeps{WorkerKnown: func(context.Context, string, string) bool { return true }}); err != nil {
@@ -298,12 +298,12 @@ func TestBreakSleepStashesDeadlineOnlyForNudge(t *testing.T) {
 	t.Cleanup(func() { loop.ForgetSession(context.Background(), "s1") })
 	deadline := time.Now().UTC().Add(4 * time.Minute)
 	loop.Waits.EnterSleep(context.Background(), "s1", deadline, "host cycle complete", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost, SleepHoldExplicitWait)
-	loop.Waits.breakSleep(t.Context(), "s1", "user_prompt", false)
+	loop.Waits.BreakSleep(t.Context(), "s1", "user_prompt", false)
 	if !interruptedUntilForTest(loop.Waits, "s1").IsZero() {
 		t.Fatal("user prompt must not stash a deadline")
 	}
 	loop.Waits.EnterSleep(context.Background(), "s1", deadline, "host cycle complete", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost, SleepHoldExplicitWait)
-	loop.Waits.breakSleep(t.Context(), "s1", "worker_task_finished", true)
+	loop.Waits.BreakSleep(t.Context(), "s1", "worker_task_finished", true)
 	if got := interruptedUntilForTest(loop.Waits, "s1"); !got.Equal(deadline) {
 		t.Fatalf("stashed deadline = %v want %v", got, deadline)
 	}
