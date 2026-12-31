@@ -351,6 +351,25 @@ func (a *EagerCopyAdapter) IsDirectoryBase(viewID string, path layeredfs.Qualifi
 	return ok && rec.Kind == layeredfs.EntryDirectory
 }
 
+// StartCaptureFromView makes the next capture of a copied view compare with what its Core holds
+// now. Whoever writes the same changes into Core and tree outside a capture calls it afterwards.
+func StartCaptureFromView(viewID string) error {
+	st, ok := lookupEagerViewState(viewID)
+	if !ok {
+		return &AdapterError{AdapterID: AdapterEagerCopy, Op: "start_capture", ReasonCode: ReasonViewNotFound, Diagnostic: viewID}
+	}
+	st.syncMu.Lock()
+	defer st.syncMu.Unlock()
+	if err := st.checkAdmission("start_capture"); err != nil {
+		return err
+	}
+	changes, err := st.view.Core.EnumerateChanges(false)
+	if err != nil {
+		return err
+	}
+	return st.capture.startFrom(changes)
+}
+
 func lookupEagerViewState(viewID string) (*eagerViewState, bool) {
 	if v, ok := sharedEagerViews.Load(viewID); ok {
 		return v.(*eagerViewState), true

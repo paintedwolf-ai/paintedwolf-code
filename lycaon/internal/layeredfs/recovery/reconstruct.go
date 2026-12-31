@@ -175,5 +175,10 @@ func applyCheckpointToView(ctx context.Context, c *Coordinator, view *adapter.Pr
 	if err := w.finish(); err != nil {
 		return err
 	}
+	if view.Facts.PreparationKind == adapter.PreparationMaterialized {
+		if err := adapter.StartCaptureFromView(view.ViewID); err != nil {
+			return err
+		}
+	}
 	return restorePrivateGitToView(ctx, c, view, m)
 }

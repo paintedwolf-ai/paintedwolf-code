@@ -23,8 +23,9 @@ import (
 type rebuiltView struct {
 	core *layeredfs.Core
 	tree string
-	// copied is set for a copied tree, whose later work is saved by reading it again.
-	copied *adapter.PreparedView
+	// copied is set for a copied tree, whose later work is saved by reading it again on top of parents.
+	copied  *adapter.PreparedView
+	parents []string
 }
 
 // Every case records a real worker's checkpoint, optionally changes the project afterwards, and
@@ -86,8 +87,9 @@ func TestRecordedCheckpointRebuildsTheSameInEveryView(t *testing.T) {
 		later   func(t *testing.T, trunk, target string)
 		want    map[string]string
 		refuses string
-		// captures also saves a copied tree again after the rebuild.
-		captures bool
+		// next is the worker's later work in a copied tree, and wantNext what it leaves.
+		next     func(t *testing.T, tree string)
+		wantNext map[string]string
 	}{
 		{
 			name: "link replaced by folder",
@@ -142,7 +144,12 @@ func TestRecordedCheckpointRebuildsTheSameInEveryView(t *testing.T) {
 			later: func(t *testing.T, trunk, _ string) {
 				writeFile(t, filepath.Join(trunk, "name", "inner.txt"), "inner\n")
 			},
-			want: map[string]string{"name": "file 0644 file\n"},
+			want: map[string]string{"name": "file 0644 file\n", "name/inner.txt": "absent"},
+			next: func(t *testing.T, tree string) {
+				testutil.FailErr(t, "remove file", os.Remove(filepath.Join(tree, "name")))
+				writeFile(t, filepath.Join(tree, "name", "inner.txt"), "inner\n")
+			},
+			wantNext: map[string]string{"name": "folder 0755", "name/inner.txt": "file 0644 inner\n"},
 		},
 		{
 			name: "changed modes",
@@ -168,6 +175,11 @@ func TestRecordedCheckpointRebuildsTheSameInEveryView(t *testing.T) {
 				write(t, core, "dir", "file\n")
 			},
 			want: map[string]string{"dir": "file 0644 file\n", "dir/old.txt": "absent"},
+			next: func(t *testing.T, tree string) {
+				testutil.FailErr(t, "remove file", os.Remove(filepath.Join(tree, "dir")))
+				writeFile(t, filepath.Join(tree, "dir", "old.txt"), "old\n")
+			},
+			wantNext: map[string]string{"dir": "folder 0755", "dir/old.txt": "file 0644 old\n", "dir/stay.txt": "absent"},
 		},
 		{
 			name: "work inside folders the project keeps read-only",
@@ -208,7 +220,7 @@ func TestRecordedCheckpointRebuildsTheSameInEveryView(t *testing.T) {
 			},
 		},
 		{
-			name: "removed attributes", captures: true,
+			name: "removed attributes",
 			project: func(t *testing.T, trunk, target string) {
 				folderWithFiles(t, trunk, target)
 				for _, rel := range []string{"dir", "dir/old.txt", "dir/stay.txt"} {
@@ -223,7 +235,7 @@ func TestRecordedCheckpointRebuildsTheSameInEveryView(t *testing.T) {
 			want: map[string]string{"dir": "folder 0755", "dir/old.txt": "file 0644 old\n", "dir/stay.txt": "file 0644 (noted) stay\n"},
 		},
 		{
-			name: "modes that shut everyone out", captures: true,
+			name: "modes that shut everyone out",
 			project: func(t *testing.T, trunk, target string) {
 				folderWithFiles(t, trunk, target)
 				writeFile(t, filepath.Join(trunk, "closed", "a.txt"), "a\n")
@@ -273,8 +285,20 @@ func TestRecordedCheckpointRebuildsTheSameInEveryView(t *testing.T) {
 						for rel, want := range tc.want {
 							got.expect(t, rel, strings.ReplaceAll(want, "{target}", target))
 						}
-						if tc.captures {
-							got.expectCaptures(t, tc.want, target)
+						if got.copied == nil {
+							return
+						}
+						id := strings.ReplaceAll(name, " ", "-")
+						saved := got.expectSaved(t, fx, id, tc.want, target)
+						if len(got.parents) > 0 && len(saved.Entries) > 0 {
+							t.Errorf("a stacked copy nobody worked in saved %+v", saved.Entries)
+						}
+						if tc.next != nil {
+							tc.next(t, got.tree)
+							got.expectSaved(t, fx, id+"-next", tc.wantNext, target)
+						}
+						if body, err := os.ReadFile(targetFile); err != nil || string(body) != "kept\n" {
+							t.Errorf("saving changed the link's target: %q, %v", body, err)
 						}
 					})
 				}
@@ -290,48 +314,59 @@ func recordWork(t *testing.T, fx *recoveryFixture, work func(*layeredfs.Core)) c
 	testutil.FailErr(t, "prepare worker view", err)
 	defer func() { _, _ = fx.mountedAdp.Release(context.Background(), view.ViewID) }()
 	work(view.Core)
-	publisher, err := checkpoint.NewPublisher(checkpoint.PublisherConfig{
-		Core: view.Core, Store: fx.cpStore, WorkerID: "worker-recorded", TaskID: "task", ProjectID: "project", SourceGeneration: "1",
-		SelectedRoots: []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: fx.trunkDir, IsPrimary: true}},
-	})
+	return publishView(t, fx, "cp-recorded", checkpoint.PublisherConfig{Core: view.Core})
+}
+
+func publishView(t *testing.T, fx *recoveryFixture, id string, cfg checkpoint.PublisherConfig) checkpoint.Manifest {
+	t.Helper()
+	cfg.Store, cfg.WorkerID, cfg.TaskID, cfg.ProjectID, cfg.SourceGeneration = fx.cpStore, "worker-recorded", "task", "project", "1"
+	cfg.SelectedRoots = []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: fx.trunkDir, IsPrimary: true}}
+	publisher, err := checkpoint.NewPublisher(cfg)
 	testutil.FailErr(t, "new publisher", err)
-	_, err = publisher.Publish(t.Context(), checkpoint.PublishRequest{CheckpointID: "cp-recorded"})
-	testutil.FailErr(t, "publish", err)
-	manifest, err := fx.cpStore.LoadManifest("cp-recorded")
-	testutil.FailErr(t, "load manifest", err)
+	_, err = publisher.Publish(t.Context(), checkpoint.PublishRequest{CheckpointID: id})
+	testutil.FailErr(t, "publish "+id, err)
+	manifest, err := fx.cpStore.LoadManifest(id)
+	testutil.FailErr(t, "load manifest "+id, err)
 	return manifest
 }
 
-func (fx *recoveryFixture) rebuilds(manifest checkpoint.Manifest) map[string]func(*testing.T) (rebuiltView, error) {
-	prepare := func(t *testing.T, adp adapter.Adapter, viewID string, parents []layeredfs.ParentLayer) (*adapter.PreparedView, error) {
-		t.Helper()
-		req := fx.prepareRequest(viewID)
-		req.WorkerID, req.ParentLayers = viewID, parents
-		view, err := adp.Prepare(t.Context(), req)
-		if err == nil {
-			t.Cleanup(func() { _, _ = adp.Release(context.Background(), viewID) })
-		}
-		return view, err
+// prepareView builds a new view and releases it with the test.
+func (fx *recoveryFixture) prepareView(t *testing.T, adp adapter.Adapter, viewID string, parents []layeredfs.ParentLayer) (*adapter.PreparedView, error) {
+	t.Helper()
+	req := fx.prepareRequest(viewID)
+	req.WorkerID, req.ParentLayers = viewID, parents
+	view, err := adp.Prepare(t.Context(), req)
+	if err == nil {
+		t.Cleanup(func() { _, _ = adp.Release(context.Background(), viewID) })
 	}
+	return view, err
+}
+
+func (fx *recoveryFixture) stackedCopy(t *testing.T, viewID, checkpointID string) (rebuiltView, error) {
+	t.Helper()
+	layers, _, err := fx.coord.OpenCheckpointChainLayers(t.Context(), []string{checkpointID})
+	testutil.FailErr(t, "open parent", err)
+	view, err := fx.prepareView(t, adapter.NewEagerCopyAdapter(), viewID, layers)
+	if err != nil {
+		return rebuiltView{}, err
+	}
+	return rebuiltView{tree: view.PrimaryWorkPath, copied: view, parents: []string{checkpointID}}, nil
+}
+
+func (fx *recoveryFixture) rebuilds(manifest checkpoint.Manifest) map[string]func(*testing.T) (rebuiltView, error) {
 	return map[string]func(*testing.T) (rebuiltView, error){
 		"recovered mounted view": func(t *testing.T) (rebuiltView, error) {
-			view, err := prepare(t, fx.mountedAdp, "view-mounted", nil)
+			view, err := fx.prepareView(t, fx.mountedAdp, "view-mounted", nil)
 			testutil.FailErr(t, "prepare", err)
 			return rebuiltView{core: view.Core}, fx.coord.ApplyCheckpointToView(t.Context(), view, manifest)
 		},
 		"recovered copied view": func(t *testing.T) (rebuiltView, error) {
-			view, err := prepare(t, adapter.NewEagerCopyAdapter(), "view-copied", nil)
+			view, err := fx.prepareView(t, adapter.NewEagerCopyAdapter(), "view-copied", nil)
 			testutil.FailErr(t, "prepare", err)
 			return rebuiltView{core: view.Core, tree: view.PrimaryWorkPath, copied: view}, fx.coord.ApplyCheckpointToView(t.Context(), view, manifest)
 		},
 		"stacked copied view": func(t *testing.T) (rebuiltView, error) {
-			layers, _, err := fx.coord.OpenCheckpointChainLayers(t.Context(), []string{manifest.CheckpointID})
-			testutil.FailErr(t, "open parent", err)
-			view, err := prepare(t, adapter.NewEagerCopyAdapter(), "view-stacked", layers)
-			if err != nil {
-				return rebuiltView{}, err
-			}
-			return rebuiltView{tree: view.PrimaryWorkPath, copied: view}, nil
+			return fx.stackedCopy(t, "view-stacked", manifest.CheckpointID)
 		},
 	}
 }
@@ -350,23 +385,28 @@ func (v rebuiltView) expect(t *testing.T, rel, want string) {
 	}
 }
 
-// expectCaptures saves the copied tree's state the way a checkpoint does. That must work, and
-// must leave the tree and the view as recorded.
-func (v rebuiltView) expectCaptures(t *testing.T, want map[string]string, target string) {
+// expectSaved saves the copied tree the way a checkpoint does and builds another copy from the
+// result. The view and the new copy must have what the worker had. It returns what was saved.
+func (v rebuiltView) expectSaved(t *testing.T, fx *recoveryFixture, id string, want map[string]string, target string) checkpoint.Manifest {
 	t.Helper()
-	if v.copied == nil {
-		return
-	}
 	adp := adapter.NewEagerCopyAdapter()
 	_, _, err := adp.ChangedPaths(t.Context(), v.copied.ViewID)
 	testutil.FailErr(t, "list changes of the rebuilt copy", err)
-	_, release, err := adp.CheckpointBarrier(t.Context(), v.copied.ViewID)
-	testutil.FailErr(t, "capture the rebuilt copy", err)
-	testutil.FailErr(t, "release barrier", release())
-	captured := rebuiltView{core: v.copied.Core, tree: v.tree}
+	saved := publishView(t, fx, "cp-"+id, checkpoint.PublisherConfig{
+		Core: v.copied.Core, ParentCheckpoints: v.parents,
+		Callbacks: checkpoint.BarrierCallbacks{AcquireAdapterBarrier: func(ctx context.Context) (layeredfs.BarrierToken, func() error, error) {
+			receipt, release, err := adp.CheckpointBarrier(ctx, v.copied.ViewID)
+			return receipt.Token, release, err
+		}},
+	})
+	next, err := fx.stackedCopy(t, "view-"+id, saved.CheckpointID)
+	testutil.FailErr(t, "build a copy from the saved work", err)
 	for rel, entry := range want {
-		captured.expect(t, rel, strings.ReplaceAll(entry, "{target}", target))
+		entry = strings.ReplaceAll(entry, "{target}", target)
+		rebuiltView{core: v.copied.Core, tree: v.tree}.expect(t, rel, entry)
+		next.expect(t, rel, entry)
 	}
+	return saved
 }
 
 func coreEntry(t *testing.T, core *layeredfs.Core, rel string) string {
