@@ -233,7 +233,7 @@ func newFittedSessionHarness(t *testing.T, limits settings.SessionLimits, steps 
 			})
 			testutil.FailErr(t, "register "+n, err)
 		}
-		err = dreg.Register("update_progress", reporting.ProgressHandler(prog, func(_ context.Context, id string) string { return id }, nil))
+		err = dreg.Register("update_progress", reporting.ProgressHandler(prog, nil))
 		testutil.FailErr(t, "register update_progress", err)
 		reg = dreg
 		rtMeta = func(m *session.Host) {

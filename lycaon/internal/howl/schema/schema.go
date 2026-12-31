@@ -242,3 +242,19 @@ func isRootRecord(name string) bool {
 	r, ok := recordrelations.Lookup(name)
 	return ok && r.Database == recordrelations.RootDatabase
 }
+
+// Fold implements SQLite's ASCII case-insensitive identifier comparison.
+func Fold(s string) string {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 'A' && s[i] <= 'Z' {
+			b := []byte(s)
+			for j := i; j < len(b); j++ {
+				if b[j] >= 'A' && b[j] <= 'Z' {
+					b[j] += 'a' - 'A'
+				}
+			}
+			return string(b)
+		}
+	}
+	return s
+}

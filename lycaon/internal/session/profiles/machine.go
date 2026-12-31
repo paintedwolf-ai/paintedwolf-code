@@ -16,27 +16,34 @@ import (
 )
 
 // CompileMachine builds one turn's host-resource snapshot, gated skills, and prompt surface.
-func (m *Service) CompileMachine(ctx context.Context, sess *api.Session, profileID string) inject.Machine {
+func (m *Service) CompileMachine(ctx context.Context, sess *api.Session, profileID string) (inject.Machine, error) {
 	return m.compileMachine(ctx, sess, profileID, true)
 }
 
 // ProjectMachine reads the prompt surface without delivering posture changes.
-func (m *Service) ProjectMachine(ctx context.Context, sess *api.Session, profileID string) inject.Machine {
+func (m *Service) ProjectMachine(ctx context.Context, sess *api.Session, profileID string) (inject.Machine, error) {
 	return m.compileMachine(ctx, sess, profileID, false)
 }
 
-func (m *Service) compileMachine(ctx context.Context, sess *api.Session, profileID string, observe bool) inject.Machine {
+func (m *Service) compileMachine(ctx context.Context, sess *api.Session, profileID string, observe bool) (inject.Machine, error) {
 	if m == nil || sess == nil {
-		return inject.Machine{}
+		return inject.Machine{}, nil
 	}
 	profileID = strings.TrimSpace(profileID)
 	roots, err := m.workspace.Paths(ctx, sess)
 	if err != nil {
-		return inject.Machine{ProfileID: profileID}
+		return inject.Machine{}, err
 	}
-	projectDir, _ := m.workspace.ActivePath(ctx, sess)
+	projectDir, err := m.workspace.ActivePath(ctx, sess)
+	if err != nil {
+		return inject.Machine{}, err
+	}
 	project := hostresources.ProjectContext{ID: sess.ProjectID, Dir: projectDir}
-	snapshot := m.hostResourceSnapshot(ctx, project, m.workspace.SettingsRoots(ctx, sess))
+	overlayRoots, err := m.workspace.SettingsRoots(ctx, sess)
+	if err != nil {
+		return inject.Machine{}, err
+	}
+	snapshot := m.hostResourceSnapshot(ctx, project, overlayRoots)
 	reach := m.hostResourceReach(ctx, sess, profileID, snapshot.Routes)
 	loaded, _ := m.effectiveSkillsForReach(ctx, sess.ProjectID, roots, reach, snapshot)
 	loaded = m.SkillSelector(ctx, sess).Select(loaded)
@@ -45,7 +52,7 @@ func (m *Service) compileMachine(ctx context.Context, sess *api.Session, profile
 		SkillCount: len(loaded),
 		Surface:    m.promptSurface(ctx, sess, loaded, snapshot, reach, m.MutationCapable(ctx, sess, profileID), observe),
 		ReadRoots:  SkillReadRoots(loaded),
-	}
+	}, nil
 }
 
 func (m *Service) hostResourceSnapshot(
@@ -79,7 +86,11 @@ func (m *Service) EffectiveSkillsForProfile(
 	project := hostresources.ProjectContext{ID: projectID, Dir: projectDir}
 	var overlayRoots []string
 	if sess != nil {
-		overlayRoots = m.workspace.SettingsRoots(ctx, sess)
+		var err error
+		overlayRoots, err = m.workspace.SettingsRoots(ctx, sess)
+		if err != nil {
+			return nil, nil
+		}
 	}
 	snapshot := m.hostResourceSnapshot(ctx, project, overlayRoots)
 	reach := m.hostResourceReach(ctx, sess, profileID, snapshot.Routes)

@@ -205,12 +205,12 @@ func newMidTurnHarness(t *testing.T, surfaceID string) *midTurnHarness {
 			EvaluateMidTurnNote: func(_ context.Context, _ *api.Session, gc *oar.GuardContext) error {
 				h.notices = append(h.notices, gc.Rejection.RejectObservation)
 				return nil
-			}, CloseoutTrackingDeps: CloseoutTrackingDeps{RecordGroundingFriction: func(context.Context, string) guidance.GroundingFriction {
+			}, CloseoutTrackingDeps: CloseoutTrackingDeps{RecordGroundingFriction: func(context.Context, string) (guidance.GroundingFriction, error) {
 				h.friction++
 				if h.budget != nil {
 					return h.budget.RecordGroundingFriction(context.Background(), h.sess.ID)
 				}
-				return guidance.GroundingFriction{Remaining: 3}
+				return guidance.GroundingFriction{Remaining: 3}, nil
 			},
 
 				RenderHostKick: func(_ context.Context, _ prompts.Reader, id string, data map[string]any) (string, error) {
@@ -746,7 +746,8 @@ func TestMidTurnTextAgainstTheCloseoutRepairBudget(t *testing.T) {
 				t.Fatalf("charged %d, want %d", h.friction, tc.charged)
 			}
 			// The closeout's own first rejection sees whatever the note audit left.
-			got := h.budget.RecordGroundingFriction(context.Background(), h.sess.ID).Remaining
+			friction, _ := h.budget.RecordGroundingFriction(context.Background(), h.sess.ID)
+			got := friction.Remaining
 			if want := limits.DefaultGroundingRejectsPerCycle - tc.charged - 1; got != want {
 				t.Fatalf("closeout budget remaining = %d, want %d", got, want)
 			}

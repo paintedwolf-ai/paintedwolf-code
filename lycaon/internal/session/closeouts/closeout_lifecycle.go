@@ -185,7 +185,10 @@ func (m *Service) BeginPrompt(ctx context.Context, sess *api.Session, in prompti
 }
 
 func (m *Service) BeginIntent(ctx context.Context, sessionID string) {
-	rootID := sessiontree.RootID(ctx, m.store, sessionID)
+	rootID, err := sessiontree.RootOf(ctx, m.store, sessionID)
+	if err != nil {
+		return
+	}
 	if rootID == sessionID {
 		m.beginIntent(rootID)
 	} else {
@@ -199,15 +202,23 @@ func (m *Service) BeginWorkflowPhase(ctx context.Context, sessionID string) {
 	if m == nil {
 		return
 	}
-	m.beginPhase(sessiontree.RootID(ctx, m.store, sessionID))
+	root, err := sessiontree.RootOf(ctx, m.store, sessionID)
+	if err != nil {
+		return
+	}
+	m.beginPhase(root)
 }
 
 // RecordGroundingFriction shares cycle exhaustion across coordinator and worker rejects.
-func (m *Service) RecordGroundingFriction(ctx context.Context, sessionID string) guidance.GroundingFriction {
+func (m *Service) RecordGroundingFriction(ctx context.Context, sessionID string) (guidance.GroundingFriction, error) {
 	if m == nil {
-		return guidance.GroundingFriction{Remaining: limits.DefaultGroundingRejectsPerCycle}
+		return guidance.GroundingFriction{Remaining: limits.DefaultGroundingRejectsPerCycle}, nil
 	}
-	return m.recordFriction(sessionID, sessiontree.RootID(ctx, m.store, sessionID))
+	root, err := sessiontree.RootOf(ctx, m.store, sessionID)
+	if err != nil {
+		return guidance.GroundingFriction{}, err
+	}
+	return m.recordFriction(sessionID, root), nil
 }
 
 func New(store Store) *Service { return &Service{store: store} }

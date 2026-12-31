@@ -48,7 +48,7 @@ func TestCloseoutStallSeedsAndPersists(t *testing.T) {
 func TestCloseoutWorkRetiresDraftWithoutReplenishingBudgets(t *testing.T) {
 	mgr, sess, _ := newSynthesisDelayManager(t)
 	ctx := t.Context()
-	mgr.RecordGroundingFriction(ctx, sess.ID)
+	_, _ = mgr.RecordGroundingFriction(ctx, sess.ID)
 	mgr.NoteCloseoutGroundingReject(ctx, sess.ID, policycode.InvestHandleNotObserved.String(), "old", draftOf("old conclusion"), nil)
 	mgr.NoteCloseoutGroundingReject(ctx, sess.ID, policycode.ReportClaimUnreported.String(), "document", draftOf("old conclusion"), nil)
 	promptBefore, cycleBefore := closeoutState(mgr, sess.ID, sess.ID)

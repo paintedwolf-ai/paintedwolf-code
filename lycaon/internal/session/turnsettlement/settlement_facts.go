@@ -68,7 +68,11 @@ func (m *Service) progressFacts(ctx context.Context, sessionID string) loopwake.
 	}
 	rootID := sessionID
 	if m.store != nil {
-		rootID = sessiontree.RootID(ctx, m.store, sessionID)
+		var err error
+		rootID, err = sessiontree.RootOf(ctx, m.store, sessionID)
+		if err != nil {
+			return loopwake.TurnSettlementFacts{ProgressReadUnknown: true}
+		}
 	}
 	snap, err := m.progress.Snapshot(ctx, rootID)
 	if err != nil {

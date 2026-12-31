@@ -16,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
-	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -41,14 +40,12 @@ func TestRootSessionKeyedFindingsAppendRecentParityContract(t *testing.T) {
 	contractcheck.FailErr(t, "create child", err)
 
 	findingsStore := findingstest.New(t, parent.ID)
-	scopeKey := func(c context.Context, sessionID string) string {
-		return sessiontree.RootID(c, store.Sessions, sessionID)
-	}
 	reg := tools.NewDefaultRegistry()
-	contractcheck.FailErr(t, "register record_finding", native.RegisterRecordFindingTool(reg, reporttools.RecordFindingGates{}, findingsStore, scopeKey))
+	contractcheck.FailErr(t, "register record_finding", native.RegisterRecordFindingTool(reg, reporttools.RecordFindingGates{}, findingsStore))
 	// Findings use the root session key.
-	_, err = reg.Run(ctx, "record_finding", map[string]any{"summary": "parity note", "ref": "AGENTS.md:1"},
-		toolContext(overlay, child.ID, "job-a"))
+	tc := toolContext(overlay, child.ID, "job-a")
+	tc.Identity.RootSessionID = parent.ID
+	_, err = reg.Run(ctx, "record_finding", map[string]any{"summary": "parity note", "ref": "AGENTS.md:1"}, tc)
 	contractcheck.FailErr(t, "record_finding", err)
 
 	recent, _, err := findingsStore.Recent(ctx, parent.ID, "", 0, 5, time.Time{})

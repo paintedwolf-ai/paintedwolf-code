@@ -36,7 +36,10 @@ func (b *WriteRootCheckpointBroker) authorizeControlPlaneRead(
 	binding confine.ControlPlaneAccessBinding,
 	review sandboxPathReview,
 ) (command.SandboxReadPathResult, error) {
-	sessionID, chatID := askSessionIDs(ctx, b.Store, in.SessionID, in.ParentSessionID)
+	sessionID, chatID, err := askSessionIDs(ctx, b.Store, in.SessionID, in.ParentSessionID)
+	if err != nil {
+		return command.SandboxReadPathResult{}, err
+	}
 	result, err := b.reviewControlPlane(ctx, b.ReadRuntime, controlPlaneReviewInput{
 		identity: confine.ControlPlaneInvocation{
 			ProjectID: in.ProjectID, SessionID: sessionID, ToolCallID: in.ToolCallID, ExecutionID: in.ExecutionID, NativeRead: in.NativeRead,
@@ -56,7 +59,10 @@ func (b *WriteRootCheckpointBroker) authorizeControlPlaneWrite(
 	binding confine.ControlPlaneAccessBinding,
 	review sandboxPathReview,
 ) (command.SandboxWriteRootResult, error) {
-	sessionID, chatID := askSessionIDs(ctx, b.Store, in.SessionID, in.ParentSessionID)
+	sessionID, chatID, err := askSessionIDs(ctx, b.Store, in.SessionID, in.ParentSessionID)
+	if err != nil {
+		return command.SandboxWriteRootResult{}, err
+	}
 	result, err := b.reviewControlPlane(ctx, b.Runtime, controlPlaneReviewInput{
 		identity: confine.ControlPlaneInvocation{
 			ProjectID: in.ProjectID, SessionID: sessionID, ToolCallID: in.ToolCallID, ExecutionID: in.ExecutionID,

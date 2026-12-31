@@ -3,17 +3,23 @@ package native
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/agentpolicy"
 	"github.com/lycaon/lycaon/internal/credentialstore"
 	"github.com/lycaon/lycaon/internal/credentialstore/credentialstoretest"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
+	"github.com/lycaon/lycaon/internal/pythondocuments/documentstest"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -97,7 +103,7 @@ func TestPythonMutationDoorAttributesSingleAgentHistoryEntry(t *testing.T) {
 	}
 	_ = f.Close()
 
-	report, err := overlay.Settle(ctx, true)
+	report, err := documentstest.Publish(ctx, overlay)
 	testutil.FailErr(t, "settle attributed python write", err)
 	if len(report.Published) != 1 {
 		t.Fatalf("expected 1 published change, got %+v", report.Published)
@@ -158,7 +164,7 @@ func TestPythonMutationDoorModifiedBytesRenameConcurrentSourceEdit(t *testing.T)
 		externalBytes := []byte("concurrent-external-edit\n")
 		testutil.FailErr(t, "concurrent edit src.txt", os.WriteFile(filepath.Join(dir, "src.txt"), externalBytes, 0o644))
 
-		report, err := overlay.Settle(ctx, true)
+		report, err := documentstest.Publish(ctx, overlay)
 		if err == nil {
 			t.Fatal("expected settlement conflict error on concurrent source edit")
 		}
@@ -215,7 +221,7 @@ func TestPythonMutationDoorModifiedBytesRenameConcurrentSourceEdit(t *testing.T)
 			t.Fatalf("overlay rename: %v", rerr)
 		}
 
-		report, err := overlay.Settle(ctx, true)
+		report, err := documentstest.Publish(ctx, overlay)
 		if err == nil {
 			t.Fatal("expected partial failure error when source changes mid-rename")
 		}
@@ -305,7 +311,7 @@ func TestPythonMutationDoorFileEditCapture(t *testing.T) {
 			t.Fatalf("recorded edits before settlement: %+v", out.FileEdits)
 		}
 
-		report, err := overlay.Settle(ctx, true)
+		report, err := documentstest.Publish(ctx, overlay)
 		testutil.FailErr(t, "settle", err)
 		if len(report.Published) != 6 {
 			t.Fatalf("published = %d, want 6 (%+v)", len(report.Published), report.Published)
@@ -334,8 +340,7 @@ func TestPythonMutationDoorFileEditCapture(t *testing.T) {
 		testutil.FailErr(t, "seed a.txt", os.WriteFile(filepath.Join(dir, "a.txt"), []byte("orig\n"), 0o644))
 		writeOverlayFile(t, ctx, overlay, "a.txt", []byte("discarded\n"))
 
-		report, err := overlay.Settle(ctx, false)
-		testutil.FailErr(t, "discard settle", err)
+		report := overlay.Discard()
 		if len(report.Discarded) != 1 || len(out.FileEdits) != 0 {
 			t.Fatalf("discarded=%+v fileEdits=%+v, want 1 discarded and 0 edits", report.Discarded, out.FileEdits)
 		}
@@ -347,7 +352,7 @@ func TestPythonMutationDoorFileEditCapture(t *testing.T) {
 		writeOverlayFile(t, ctx, overlay, "a.txt", []byte("guest\n"))
 		testutil.FailErr(t, "external edit", os.WriteFile(filepath.Join(dir, "a.txt"), []byte("external\n"), 0o644))
 
-		if _, err := overlay.Settle(ctx, true); err == nil {
+		if _, err := documentstest.Publish(ctx, overlay); err == nil {
 			t.Fatal("expected conflict error")
 		}
 		if len(out.FileEdits) != 0 {
@@ -366,7 +371,7 @@ func TestPythonMutationDoorMovesAndSecretBounds(t *testing.T) {
 			t.Fatalf("rename: %v", errno)
 		}
 
-		report, err := overlay.Settle(ctx, true)
+		report, err := documentstest.Publish(ctx, overlay)
 		testutil.FailErr(t, "settle rename", err)
 		if len(report.Published) != 1 || len(out.FileEdits) != 0 {
 			t.Fatalf("published=%+v fileEdits=%+v, want 1 published and 0 edits", report.Published, out.FileEdits)
@@ -381,7 +386,7 @@ func TestPythonMutationDoorMovesAndSecretBounds(t *testing.T) {
 			t.Fatalf("rename: %v", errno)
 		}
 
-		_, err := overlay.Settle(ctx, true)
+		_, err := documentstest.Publish(ctx, overlay)
 		testutil.FailErr(t, "settle modified move", err)
 		if len(out.FileEdits) != 2 {
 			t.Fatalf("file edits = %+v, want 2 (destination then source delete)", out.FileEdits)
@@ -403,7 +408,7 @@ func TestPythonMutationDoorMovesAndSecretBounds(t *testing.T) {
 			t.Fatalf("rename: %v", errno)
 		}
 
-		if _, err := overlay.Settle(ctx, true); err == nil {
+		if _, err := documentstest.Publish(ctx, overlay); err == nil {
 			t.Fatal("expected partial move error")
 		}
 		if len(out.FileEdits) != 1 {
@@ -499,7 +504,7 @@ func TestPythonMutationDoorPreimageCreationSemantics(t *testing.T) {
 		testutil.FailErr(t, "seed blob.bin", os.WriteFile(filepath.Join(dir, "blob.bin"), []byte{0x00, 0x01, 0xff, 0x02}, 0o644))
 		writeOverlayFile(t, ctx, overlay, "blob.bin", []byte("now plain text\n"))
 
-		report, err := overlay.Settle(ctx, true)
+		report, err := documentstest.Publish(ctx, overlay)
 		testutil.FailErr(t, "settle binary-to-text", err)
 		if len(report.Published) != 1 || report.Published[0].CommittedRevision == "" {
 			t.Fatalf("published = %+v, want 1 landed change", report.Published)
@@ -515,7 +520,7 @@ func TestPythonMutationDoorPreimageCreationSemantics(t *testing.T) {
 		testutil.FailErr(t, "seed huge.txt", os.WriteFile(filepath.Join(dir, "huge.txt"), oversized, 0o644))
 		writeOverlayFile(t, ctx, overlay, "huge.txt", []byte("small replacement\n"))
 
-		report, err := overlay.Settle(ctx, true)
+		report, err := documentstest.Publish(ctx, overlay)
 		testutil.FailErr(t, "settle oversized-to-text", err)
 		if len(report.Published) != 1 || report.Published[0].CommittedRevision == "" {
 			t.Fatalf("published = %+v, want 1 landed change", report.Published)
@@ -530,7 +535,7 @@ func TestPythonMutationDoorPreimageCreationSemantics(t *testing.T) {
 		testutil.FailErr(t, "seed empty.txt", os.WriteFile(filepath.Join(dir, "empty.txt"), []byte{}, 0o644))
 		writeOverlayFile(t, ctx, overlay, "empty.txt", []byte("filled\n"))
 
-		report, err := overlay.Settle(ctx, true)
+		report, err := documentstest.Publish(ctx, overlay)
 		testutil.FailErr(t, "settle empty-to-text", err)
 		if len(report.Published) != 1 {
 			t.Fatalf("published = %+v, want 1", report.Published)
@@ -552,7 +557,7 @@ func TestPythonMutationDoorPreimageCreationSemantics(t *testing.T) {
 		_, _, out, _, overlay := newPythonEditCaptureHarness(t)
 		writeOverlayFile(t, ctx, overlay, "new.txt", []byte("brand new\n"))
 
-		report, err := overlay.Settle(ctx, true)
+		report, err := documentstest.Publish(ctx, overlay)
 		testutil.FailErr(t, "settle create", err)
 		if len(report.Published) != 1 {
 			t.Fatalf("published = %+v, want 1", report.Published)
@@ -568,6 +573,258 @@ func TestPythonMutationDoorPreimageCreationSemantics(t *testing.T) {
 			t.Fatalf("previews = %+v, want Created=true Deleted=false", previews)
 		}
 	})
+}
+
+type memoryOperations map[string]pythondocuments.OperationRecord
+
+func (m memoryOperations) LoadOperation(_ context.Context, id string) (pythondocuments.OperationRecord, bool, error) {
+	rec, ok := m[id]
+	return rec, ok, nil
+}
+
+func (m memoryOperations) SaveOperation(_ context.Context, rec pythondocuments.OperationRecord) error {
+	m[rec.OperationID] = rec
+	return nil
+}
+
+// A change refused before it touches the disk is known not to have happened,
+// so the same step can run later.
+func TestPythonMutationRefusedBeforeItsEffectCanRunLater(t *testing.T) {
+	target := func(rel string) pythonruntime.CanonicalTarget {
+		return pythonruntime.CanonicalTarget{RootID: "r1", RelPath: rel}
+	}
+	disk := func(content string) pythondocuments.DocumentRevision {
+		return pythondocuments.DocumentRevision{RootID: "r1", DiskSHA256: pythondocuments.SHA256Hex([]byte(content))}
+	}
+	absent := pythondocuments.DocumentRevision{RootID: "r1", Absent: true}
+	for _, tc := range []struct {
+		name          string
+		apply         func(context.Context, *PythonMutationDoor) error
+		gone, present string
+	}{
+		{"delete", func(ctx context.Context, d *PythonMutationDoor) error {
+			_, err := d.RemovePath(ctx, pythondocuments.PublishDeleteRequest{OperationID: "op", Target: target("a.txt"), BaseRevision: disk("a")})
+			return err
+		}, "a.txt", ""},
+		{"move", func(ctx context.Context, d *PythonMutationDoor) error {
+			_, err := d.RenamePath(ctx, pythondocuments.PublishMoveRequest{OperationID: "op", Source: target("a.txt"), Target: target("b.txt"), SourceBaseRevision: disk("a"), TargetBaseRevision: absent})
+			return err
+		}, "a.txt", "b.txt"},
+		{"new folder", func(ctx context.Context, d *PythonMutationDoor) error {
+			_, err := d.MkdirPath(ctx, pythondocuments.PublishMkdirRequest{OperationID: "op", Target: target("folder")})
+			return err
+		}, "", "folder"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			testutil.FailErr(t, "seed file", os.WriteFile(filepath.Join(dir, "a.txt"), []byte("a"), 0o600))
+			refusal := errors.New("not now")
+			policy := refusal
+			ctx := tools.WithAgentPolicy(t.Context(), func(context.Context, []agentpolicy.Target) error { return policy })
+			tctx := provenanceCtx(dir, &fakeSourceLedger{})
+			door := NewPythonMutationDoor(tctx, []pythondocuments.HostRootConfig{{ID: "r1", Dir: dir}})
+			operations := memoryOperations{}
+			door.SetOperationLedger(operations)
+
+			if err := tc.apply(ctx, door); !errors.Is(err, refusal) {
+				t.Fatalf("first attempt = %v, want the refusal", err)
+			}
+			if got := operations["op"].Status; got != pythondocuments.OperationNotApplied {
+				t.Fatalf("recorded status %q, want %q", got, pythondocuments.OperationNotApplied)
+			}
+			policy = nil
+			testutil.FailErr(t, "second attempt", tc.apply(ctx, door))
+			if got := operations["op"].Status; got != pythondocuments.OperationCommitted {
+				t.Fatalf("recorded status %q, want %q", got, pythondocuments.OperationCommitted)
+			}
+			for name, want := range map[string]bool{tc.gone: false, tc.present: true} {
+				if name == "" {
+					continue
+				}
+				if _, err := os.Lstat(filepath.Join(dir, name)); (err == nil) != want {
+					t.Fatalf("%s exists = %t, want %t", name, err == nil, want)
+				}
+			}
+		})
+	}
+}
+
+func TestPythonMutationDoorStreamedMoveLargeFileAndPostRenameReadFailure(t *testing.T) {
+	t.Run("unchanged move of file larger than mutation allowance streams in blocks with zero BytesWritten", func(t *testing.T) {
+		dir := t.TempDir()
+		const size = readcaps.MaxMutationBytes + (4 << 20)
+		srcPath := filepath.Join(dir, "huge.bin")
+		f, err := os.Create(srcPath)
+		testutil.FailErr(t, "create huge.bin", err)
+		chunk := bytes.Repeat([]byte("M"), 1<<20)
+		for written := 0; written < size; written += len(chunk) {
+			_, err = f.Write(chunk)
+			testutil.FailErr(t, "write huge.bin", err)
+		}
+		testutil.FailErr(t, "close huge.bin", f.Close())
+
+		rf, err := os.Open(srcPath)
+		testutil.FailErr(t, "open huge.bin", err)
+		wantSHA, err := streamFileSHA256(t.Context(), rf)
+		_ = rf.Close()
+		testutil.FailErr(t, "stream digest", err)
+
+		tctx := provenanceCtx(dir, &fakeSourceLedger{})
+		door := NewPythonMutationDoor(tctx, []pythondocuments.HostRootConfig{{ID: "r1", Dir: dir}})
+		operations := memoryOperations{}
+		door.SetOperationLedger(operations)
+
+		runtime.GC()
+		var before runtime.MemStats
+		runtime.ReadMemStats(&before)
+
+		res, err := door.RenamePath(t.Context(), pythondocuments.PublishMoveRequest{
+			OperationID:        "op-huge-move",
+			Source:             pythonruntime.CanonicalTarget{RootID: "r1", RelPath: "huge.bin"},
+			Target:             pythonruntime.CanonicalTarget{RootID: "r1", RelPath: "moved.bin"},
+			SourceBaseRevision: pythondocuments.DocumentRevision{RootID: "r1", DiskSHA256: wantSHA},
+			TargetBaseRevision: pythondocuments.DocumentRevision{RootID: "r1", Absent: true},
+		})
+		testutil.FailErr(t, "RenamePath huge.bin", err)
+
+		var after runtime.MemStats
+		runtime.ReadMemStats(&after)
+		if allocDelta := after.TotalAlloc - before.TotalAlloc; allocDelta >= size {
+			t.Fatalf("RenamePath allocated %d bytes for a %d-byte file; expected block-bounded streaming", allocDelta, size)
+		}
+		if res.BytesWritten != 0 {
+			t.Fatalf("unchanged move BytesWritten = %d, want 0", res.BytesWritten)
+		}
+		if res.CommittedRevision.DiskSHA256 != wantSHA {
+			t.Fatalf("committed SHA256 = %q, want %q", res.CommittedRevision.DiskSHA256, wantSHA)
+		}
+		if got := operations["op-huge-move"].Status; got != pythondocuments.OperationCommitted {
+			t.Fatalf("operation status = %q, want committed", got)
+		}
+	})
+
+	t.Run("post-rename read failure still reports landed move to both caller and ledger", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("chmod 000 does not deny open as root")
+		}
+		dir := t.TempDir()
+		srcPath := filepath.Join(dir, "secret.bin")
+		dstPath := filepath.Join(dir, "moved.bin")
+		body := []byte("payload-after-rename\n")
+		testutil.FailErr(t, "seed secret.bin", os.WriteFile(srcPath, body, 0o600))
+		wantSHA := pythondocuments.SHA256Hex(body)
+
+		ledger := &fakeSourceLedger{}
+		tctx := provenanceCtx(dir, ledger)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		tctx.Source.SourceLedger = &postCommitHookLedger{
+			fakeSourceLedger: ledger,
+			afterCommit: func() {
+				_ = os.Chmod(dstPath, 0o000)
+				cancel()
+			},
+		}
+		t.Cleanup(func() { _ = os.Chmod(dstPath, 0o600) })
+
+		door := NewPythonMutationDoor(tctx, []pythondocuments.HostRootConfig{{ID: "r1", Dir: dir}})
+		operations := memoryOperations{}
+		door.SetOperationLedger(operations)
+
+		res, err := door.RenamePath(ctx, pythondocuments.PublishMoveRequest{
+			OperationID:        "op-post-read-fail",
+			Source:             pythonruntime.CanonicalTarget{RootID: "r1", RelPath: "secret.bin"},
+			Target:             pythonruntime.CanonicalTarget{RootID: "r1", RelPath: "moved.bin"},
+			SourceBaseRevision: pythondocuments.DocumentRevision{RootID: "r1", DiskSHA256: wantSHA},
+			TargetBaseRevision: pythondocuments.DocumentRevision{RootID: "r1", Absent: true},
+		})
+		testutil.FailErr(t, "RenamePath should report landed move even when post-rename read fails", err)
+		if res.CommittedRevision.DiskSHA256 != wantSHA {
+			t.Fatalf("committed SHA256 = %q, want %q", res.CommittedRevision.DiskSHA256, wantSHA)
+		}
+		if res.BytesWritten != 0 {
+			t.Fatalf("BytesWritten = %d, want 0", res.BytesWritten)
+		}
+		if got := operations["op-post-read-fail"].Status; got != pythondocuments.OperationCommitted {
+			t.Fatalf("operation ledger status = %q, want committed", got)
+		}
+	})
+}
+
+type postCommitHookLedger struct {
+	*fakeSourceLedger
+	afterCommit func()
+}
+
+func (l *postCommitHookLedger) Record(ctx context.Context, input sourceledger.RecordInput) error {
+	err := l.fakeSourceLedger.Record(ctx, input)
+	if l.afterCommit != nil {
+		l.afterCommit()
+	}
+	return err
+}
+
+func TestPythonMutationDoorSymlinkRenameAndRemove(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks require elevated privileges on Windows")
+	}
+	dir := t.TempDir()
+	targetA := filepath.Join(dir, "a.txt")
+	targetB := filepath.Join(dir, "b.txt")
+	testutil.FailErr(t, "write a.txt", os.WriteFile(targetA, []byte("alpha"), 0o644))
+	testutil.FailErr(t, "write b.txt", os.WriteFile(targetB, []byte("beta"), 0o644))
+	linkPath := filepath.Join(dir, "link")
+	testutil.FailErr(t, "create symlink", os.Symlink("a.txt", linkPath))
+
+	tctx := provenanceCtx(dir, &fakeSourceLedger{})
+	roots := []pythondocuments.HostRootConfig{{ID: "r1", Dir: dir}}
+	door := NewPythonMutationDoor(tctx, roots)
+
+	sum := sha256.Sum256([]byte("a.txt"))
+	baseRev := pythondocuments.DocumentRevision{
+		DiskSHA256: hex.EncodeToString(sum[:]),
+	}
+
+	// Retarget the symlink externally before Python tries to remove it: must conflict.
+	testutil.FailErr(t, "remove link", os.Remove(linkPath))
+	testutil.FailErr(t, "retarget link", os.Symlink("b.txt", linkPath))
+
+	_, err := door.RemovePath(t.Context(), pythondocuments.PublishDeleteRequest{
+		Target:       pythonruntime.CanonicalTarget{RootID: "r1", RelPath: "link"},
+		BaseRevision: baseRev,
+	})
+	var conflictErr *pythondocuments.RevisionConflictError
+	if !errors.As(err, &conflictErr) {
+		t.Fatalf("RemovePath after external symlink retarget: err = %v, want RevisionConflictError", err)
+	}
+
+	// Retargeting back to matching base revision allows RenamePath to succeed.
+	testutil.FailErr(t, "remove retargeted link", os.Remove(linkPath))
+	testutil.FailErr(t, "restore link", os.Symlink("a.txt", linkPath))
+
+	_, err = door.RenamePath(t.Context(), pythondocuments.PublishMoveRequest{
+		Source:             pythonruntime.CanonicalTarget{RootID: "r1", RelPath: "link"},
+		SourceBaseRevision: baseRev,
+		Target:             pythonruntime.CanonicalTarget{RootID: "r1", RelPath: "link-moved"},
+		TargetBaseRevision: pythondocuments.DocumentRevision{Absent: true},
+	})
+	testutil.FailErr(t, "RenamePath symlink", err)
+
+	movedTarget, err := os.Readlink(filepath.Join(dir, "link-moved"))
+	testutil.FailErr(t, "readlink moved", err)
+	if movedTarget != "a.txt" {
+		t.Fatalf("moved symlink target = %q, want a.txt", movedTarget)
+	}
+
+	// RemovePath with matching symlink base revision succeeds via RemoveLink.
+	_, err = door.RemovePath(t.Context(), pythondocuments.PublishDeleteRequest{
+		Target:       pythonruntime.CanonicalTarget{RootID: "r1", RelPath: "link-moved"},
+		BaseRevision: baseRev,
+	})
+	testutil.FailErr(t, "RemovePath symlink", err)
+	if _, err := os.Lstat(filepath.Join(dir, "link-moved")); !os.IsNotExist(err) {
+		t.Fatalf("link-moved still exists after RemovePath: %v", err)
+	}
 }
 
 func TestPythonMutationDoorKeepsReplacementKind(t *testing.T) {
@@ -593,5 +850,32 @@ func TestPythonMutationDoorKeepsReplacementKind(t *testing.T) {
 				t.Fatalf("replacement changed or attributed: %v, %v", err, ledger.Records())
 			}
 		})
+	}
+}
+
+func TestPythonMutationDoorRecoversTheSameRevision(t *testing.T) {
+	dir := t.TempDir()
+	ledger := &recordingPythonLedger{fakeSourceLedger: &fakeSourceLedger{}}
+	tc := provenanceCtx(dir, ledger.fakeSourceLedger)
+	tc.Source.SourceLedger = ledger
+	roots := []pythondocuments.HostRootConfig{{ID: "project", Dir: dir}}
+	req := pythondocuments.PublishWriteRequest{
+		Target:       pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "project", DocumentID: "notes", RelPath: "notes.txt"},
+		BaseRevision: pythondocuments.DocumentRevision{RootID: "project", DocumentID: "notes", Absent: true},
+		Create:       true,
+		Bytes:        []byte("notes"),
+	}
+	saved, err := NewPythonMutationDoor(tc, roots).ApplyFile(t.Context(), req)
+	testutil.FailErr(t, "save notes", err)
+	reopened := NewPythonMutationDoor(tc, roots)
+	recovered, ok := reopened.WriteLanded(req)
+	rev := recovered.CommittedRevision
+	if !ok || rev != saved.CommittedRevision || rev.DocumentID != req.Target.DocumentID || rev.DiskSHA256 != pythondocuments.SHA256Hex(req.Bytes) {
+		t.Fatalf("saved %+v, recovered %+v, found %t", saved, recovered, ok)
+	}
+	removed, err := reopened.RemovePath(t.Context(), pythondocuments.PublishDeleteRequest{Target: req.Target, BaseRevision: rev})
+	testutil.FailErr(t, "remove notes", err)
+	if _, ok := reopened.WriteLanded(req); ok || removed.CommittedRevision != req.BaseRevision || len(ledger.Records()) != 2 {
+		t.Fatalf("removed %+v, still present %t, records %d", removed, ok, len(ledger.Records()))
 	}
 }

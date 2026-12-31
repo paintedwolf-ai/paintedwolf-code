@@ -81,11 +81,13 @@ var (
 	CodeRewritePatternTooBroad                  = Code{"CODE_REWRITE_PATTERN_TOO_BROAD", api.ToolResultUiVisibilityBenign}
 	CommandArgvConflict                         = Code{"COMMAND_ARGV_CONFLICT", api.ToolResultUiVisibilityBenign}
 	CommandArgvRequired                         = Code{"COMMAND_ARGV_REQUIRED", api.ToolResultUiVisibilityBenign}
+	CommandChangesIncomplete                    = Code{"COMMAND_CHANGES_INCOMPLETE", api.ToolResultUiVisibilityBenign}
 	CommandConcurrencyCapReached                = Code{"COMMAND_CONCURRENCY_CAP_REACHED", api.ToolResultUiVisibilityBenign}
 	CommandDatabaseLimitedFiles                 = Code{"COMMAND_DATABASE_LIMITED_FILES", api.ToolResultUiVisibilityBenign}
 	CommandDatabaseNameUnknown                  = Code{"COMMAND_DATABASE_NAME_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	CommandDatabaseOperandProtected             = Code{"COMMAND_DATABASE_OPERAND_PROTECTED", api.ToolResultUiVisibilityBenign}
 	CommandDatabasePrivatePath                  = Code{"COMMAND_DATABASE_PRIVATE_PATH", api.ToolResultUiVisibilityBenign}
+	CommandDatabaseShapeUnsupported             = Code{"COMMAND_DATABASE_SHAPE_UNSUPPORTED", api.ToolResultUiVisibilityBenign}
 	CommandDatabaseStateUnverified              = Code{"COMMAND_DATABASE_STATE_UNVERIFIED", api.ToolResultUiVisibilityNormal}
 	CommandDatabaseStopped                      = Code{"COMMAND_DATABASE_STOPPED", api.ToolResultUiVisibilityBenign}
 	CommandDuplicateRunning                     = Code{"COMMAND_DUPLICATE_RUNNING", api.ToolResultUiVisibilityBenign}

@@ -274,7 +274,11 @@ func (m *Service) verificationSummary(ctx context.Context, sess *api.Session, hi
 	}
 	configured := ""
 	if m.verifyConfig != nil && m.workspace != nil {
-		configured = strings.TrimSpace(m.verifyConfig.VerifyTestCommand(m.workspace.SettingsPath(ctx, sess)))
+		projectDir, err := m.workspace.SettingsPath(ctx, sess)
+		if err != nil {
+			return nil
+		}
+		configured = strings.TrimSpace(m.verifyConfig.VerifyTestCommand(projectDir))
 	}
 	var rev, rootDigest string
 	if readRevision != nil {

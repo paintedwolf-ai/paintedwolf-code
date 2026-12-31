@@ -121,12 +121,10 @@ def shared_peers(ready):
 
 
 def json_stream(text):
-    decoder = json.JSONDecoder()
-    while text.strip():
-        text = text.lstrip()
-        value, end = decoder.raw_decode(text)
+    decoder, position = json.JSONDecoder(), 0
+    while start := re.compile(r"\S").search(text, position):
+        value, position = decoder.raw_decode(text, start.start())
         yield value
-        text = text[end:]
 
 
 def list_arguments(stage):

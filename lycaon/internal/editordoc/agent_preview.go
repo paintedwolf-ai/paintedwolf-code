@@ -12,6 +12,9 @@ type AgentPreview struct {
 	After                   string
 	AfterSHA256             string
 	BeforeBytes, AfterBytes int64
+	// Accepted reports that the document already holds this operation's edit;
+	// applying it again returns that result, so there is nothing to preview.
+	Accepted bool
 }
 
 // PreviewAgentEdits resolves the complete edit set against one accepted head per
@@ -31,6 +34,14 @@ func (a *AgentService) PreviewAgentEdits(ctx context.Context, inputs []AgentEdit
 		d, err := s.checked(ctx, in.DocumentID, in.ProjectID)
 		if err != nil {
 			return nil, err
+		}
+		accepted, err := s.acceptedAgentEdit(ctx, d, in)
+		if err != nil {
+			return nil, err
+		}
+		if accepted {
+			out[i] = AgentPreview{Before: d, Accepted: true}
+			continue
 		}
 		if err := s.admitExecutionPin(ctx, d, in); err != nil {
 			return nil, err

@@ -317,7 +317,7 @@ func TestExtractEntryLimitPrecedesCommit(t *testing.T) {
 			testutil.FailErr(t, "prepare destination", err)
 			sink := extractSink{ctx: t.Context(), tctx: tctx, dest: resolvedMutationTarget(dest)}
 			budget := &extractBudget{entries: int(archiveLimit("archive_extract_entries")) - 1}
-			err = tc.extract(sink, resolvedMutationTarget(archive), budget, protectedEntryGuard)
+			err = tc.extract(sink, resolvedMutationTarget(archive).Location, budget, protectedEntryGuard)
 			var reject *toolrejection.ToolReject
 			if !errors.As(err, &reject) || reject.Code != policycode.ExtractEntryLimit {
 				t.Fatalf("over-limit extraction: %v", err)

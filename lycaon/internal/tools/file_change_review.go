@@ -31,9 +31,11 @@ const FileChangeTargetIndex = "index"
 type FileChange struct {
 	// RecoveryLoss requires consent for a removal the host cannot undo.
 	RecoveryLoss bool
-	Preview      api.ApprovalFileChange
-	Path         string
-	FromPath     string
+	// Removes marks a change that only takes an entry away.
+	Removes  bool
+	Preview  api.ApprovalFileChange
+	Path     string
+	FromPath string
 	// Folder marks a change of a whole folder at Path.
 	Folder bool
 	// Kind says what happens to the files. Empty means the preview's content.
@@ -115,11 +117,43 @@ func filterApprovedFileChanges(ctx context.Context, changes []FileChange) []File
 	return remaining
 }
 
-// ReviewFileChanges authorizes prepared changes before they reach their destinations.
+// ReviewFileChanges authorizes prepared changes before they reach their
+// destinations. It is the only place that decides review and progress, so every
+// write calls it, whoever owns the file. A review can wait for a person, so
+// progress is checked again after it. A refusal is a *toolrejection.ChangeRefused.
 func (tc ToolContext) ReviewFileChanges(ctx context.Context, changes ...FileChange) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	err := tc.checkMutationProgress(ctx, changes)
+	if err == nil {
+		err = tc.reviewFileChanges(ctx, changes)
+	}
+	if err == nil {
+		err = tc.checkMutationProgress(ctx, changes)
+	}
+	if err == nil || ctx.Err() != nil {
+		return err
+	}
+	return &toolrejection.ChangeRefused{Err: err}
+}
+
+func (tc ToolContext) checkMutationProgress(ctx context.Context, changes []FileChange) error {
+	if tc.Effects.CheckMutationProgress == nil {
+		return nil
+	}
+	for _, change := range changes {
+		if change.Removes || change.Preview.RootID == "" || change.Preview.Target == FileChangeTargetIndex {
+			continue
+		}
+		if err := tc.Effects.CheckMutationProgress(ctx, change.Preview.RootID, change.Path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (tc ToolContext) reviewFileChanges(ctx context.Context, changes []FileChange) error {
 	if err := tc.checkChangeTargets(ctx, changes...); err != nil {
 		return err
 	}

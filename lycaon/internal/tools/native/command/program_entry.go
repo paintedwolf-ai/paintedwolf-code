@@ -53,7 +53,6 @@ type ProgramRuntime struct {
 	Projector     *captureprojection.Projector
 	Progress      toolexecution.ProgramProgressFacts
 	ProgressStore progress.Store
-	RootSession   func(context.Context, string) string
 	Supervisor    *ProgramSupervisor
 	// Evaluate is the statement scheduler, commandprogram.Evaluate in production.
 	Evaluate func(context.Context, commandsurface.ProgramSnapshot, commandprogram.EvaluationPorts) (commandprogram.ProgramOutcome, error)
@@ -651,7 +650,7 @@ func admitProgramCall(
 	args map[string]any,
 	tc tools.ToolContext,
 ) (context.Context, map[string]any, tools.ToolContext, []string, *invocation.ProgramObjectiveBinding, *toolexecution.ProgramProgressUpdate, error) {
-	pendingBinding, err := objective.BindAdmission(ctx, r.ProgressStore, r.RootSession, tc, tool, source, args)
+	pendingBinding, err := objective.BindAdmission(ctx, r.ProgressStore, tc, tool, source, args)
 	if err != nil {
 		return ctx, args, tc, nil, nil, nil, err
 	}

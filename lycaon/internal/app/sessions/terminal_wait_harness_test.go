@@ -191,7 +191,9 @@ func (h *terminalWaitHarness) newLoopEngine() *loopwake.LoopEngine {
 		ParentWorkerReading: func(ctx context.Context, s *api.Session) (workeroutcomes.ParentReading, error) {
 			return workeroutcomes.ReadParent(ctx, workeroutcomes.ReadParentRequest{ProjectID: s.ProjectID, CoordinatorSessionID: s.ID})
 		},
-		Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		PublishWaitLease: func(context.Context, string, loopwake.WaitLease) {
 			h.parkCalls.Add(1)
 		},
@@ -244,7 +246,9 @@ func (h *terminalWaitHarness) runAgentToolTurn(ctx context.Context, call api.Too
 	}}
 	pl := promptloop.NewPromptLoop(promptloop.PromptLoopDeps{
 		Context: promptloop.ContextDeps{
-			Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+				return settings.DefaultSessionLimits(), nil
+			},
 			Tools:                h.execReg,
 			Policy:               &noopTurnPolicy{metas: h.execReg.List()},
 			LoadedTools:          func(string) map[string]bool { return map[string]bool{"wait": true, "command_output": true} },
@@ -252,7 +256,7 @@ func (h *terminalWaitHarness) runAgentToolTurn(ctx context.Context, call api.Too
 			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return history, nil
 			},
-			ProjectRootCount: func(context.Context, *api.Session) int { return 1 },
+			ProjectRootCount: func(context.Context, *api.Session) (int, error) { return 1, nil },
 		},
 		Model: promptloop.ModelDeps{LLM: llmClient},
 		Projection: promptloop.ProjectionDeps{

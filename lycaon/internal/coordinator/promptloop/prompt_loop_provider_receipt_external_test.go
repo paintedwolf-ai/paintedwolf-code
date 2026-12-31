@@ -28,8 +28,8 @@ func (fixedTurnPricer) NoCharge(string, string) bool { return false }
 
 type fixedTurnLimits struct{}
 
-func (fixedTurnLimits) Effective(context.Context, *api.Session) settings.SessionLimits {
-	return settings.SessionLimits{SpendCeilingEnabled: true, SessionSpendCeilingUSD: 10}
+func (fixedTurnLimits) Effective(context.Context, *api.Session) (settings.SessionLimits, error) {
+	return settings.SessionLimits{SpendCeilingEnabled: true, SessionSpendCeilingUSD: 10}, nil
 }
 
 type scriptedTurnStreamClient struct {

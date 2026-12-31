@@ -56,8 +56,8 @@ func TestOverlayRepairWritesAreTheFormatGatedFiles(t *testing.T) {
 		WorkspaceRoots: func(context.Context, *api.Session) ([]projectroot.RootRef, error) {
 			return []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}, nil
 		},
-		OverlayRootPaths: func(context.Context, *api.Session) []string {
-			return []string{root}
+		OverlayRootPaths: func(context.Context, *api.Session) ([]string, error) {
+			return []string{root}, nil
 		},
 	})
 	sess := &api.Session{ID: "s-repair", WorkspacePath: root, WorkspaceRootID: "r1"}
@@ -127,8 +127,8 @@ func TestOverlayRepairRespectsMultiRootAndFailsClosedOnUnresolvedAuthority(t *te
 		WorkspaceRoots: func(context.Context, *api.Session) ([]projectroot.RootRef, error) {
 			return roots, nil
 		},
-		OverlayRootPaths: func(context.Context, *api.Session) []string {
-			return []string{primary, secondary}
+		OverlayRootPaths: func(context.Context, *api.Session) ([]string, error) {
+			return []string{primary, secondary}, nil
 		},
 	})
 	sess := &api.Session{ID: "s-multi", WorkspacePath: primary, WorkspaceRootID: "r-primary"}
@@ -144,8 +144,8 @@ func TestOverlayRepairRespectsMultiRootAndFailsClosedOnUnresolvedAuthority(t *te
 	nilRootsEng := NewEngine(EngineDeps{
 		ToolLister: overlayTestToolLister(),
 		Rules:      staticRuleEvaluator{err: settingsoverlay.ErrFormatInvalid},
-		OverlayRootPaths: func(context.Context, *api.Session) []string {
-			return []string{primary}
+		OverlayRootPaths: func(context.Context, *api.Session) ([]string, error) {
+			return []string{primary}, nil
 		},
 	})
 	if err := nilRootsEng.EvaluateInvoke(t.Context(), sess, toolcontract.ToolWrite, map[string]any{"path": relFormat}); !errors.Is(err, settingsoverlay.ErrFormatInvalid) {
@@ -158,8 +158,8 @@ func TestOverlayRepairRespectsMultiRootAndFailsClosedOnUnresolvedAuthority(t *te
 		WorkspaceRoots: func(context.Context, *api.Session) ([]projectroot.RootRef, error) {
 			return roots, nil
 		},
-		OverlayRootPaths: func(context.Context, *api.Session) []string {
-			return []string{primary}
+		OverlayRootPaths: func(context.Context, *api.Session) ([]string, error) {
+			return []string{primary}, nil
 		},
 	})
 	if err := nilListerEng.EvaluateInvoke(t.Context(), sess, toolcontract.ToolWrite, map[string]any{"path": relFormat}); !errors.Is(err, settingsoverlay.ErrFormatInvalid) {
@@ -173,8 +173,8 @@ func TestOverlayRepairRespectsMultiRootAndFailsClosedOnUnresolvedAuthority(t *te
 		WorkspaceRoots: func(context.Context, *api.Session) ([]projectroot.RootRef, error) {
 			return nil, errors.New("stale worktree")
 		},
-		OverlayRootPaths: func(context.Context, *api.Session) []string {
-			return []string{primary}
+		OverlayRootPaths: func(context.Context, *api.Session) ([]string, error) {
+			return []string{primary}, nil
 		},
 	})
 	if err := errEng.EvaluateInvoke(t.Context(), sess, toolcontract.ToolWrite, map[string]any{"path": relFormat}); !errors.Is(err, settingsoverlay.ErrFormatInvalid) {
@@ -189,8 +189,8 @@ func TestOverlayRepairRespectsMultiRootAndFailsClosedOnUnresolvedAuthority(t *te
 		WorkspaceRoots: func(context.Context, *api.Session) ([]projectroot.RootRef, error) {
 			return []projectroot.RootRef{{ID: "r-missing", Path: missingRoot, IsPrimary: true}}, nil
 		},
-		OverlayRootPaths: func(context.Context, *api.Session) []string {
-			return []string{missingRoot}
+		OverlayRootPaths: func(context.Context, *api.Session) ([]string, error) {
+			return []string{missingRoot}, nil
 		},
 	})
 	if err := missingEng.EvaluateInvoke(t.Context(), &api.Session{ID: "s-missing", WorkspaceRootID: "r-missing"}, toolcontract.ToolWrite, map[string]any{"path": relFormat}); !errors.Is(err, settingsoverlay.ErrFormatInvalid) {

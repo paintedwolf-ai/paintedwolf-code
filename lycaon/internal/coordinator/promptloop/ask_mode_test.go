@@ -202,11 +202,13 @@ func TestBetweenTurnUpgradeNoticeSurvivesSQLReopenAndFailedAppendRetry(t *testin
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Context: ContextDeps{
 			ResolveEffectiveMode: st2.Sessions.ResolveEffectiveMode,
-			Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+				return settings.DefaultSessionLimits(), nil
+			},
 			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return append([]api.Message(nil), history...), nil
 			},
-			ProjectRootCount: func(context.Context, *api.Session) int { return 1 },
+			ProjectRootCount: func(context.Context, *api.Session) (int, error) { return 1, nil },
 		},
 		Model: ModelDeps{
 			LLM: &askModeTestLLMClient{requests: &requests},
@@ -298,10 +300,11 @@ func TestBetweenTurnUpgradeNoticeSurvivesSQLReopenAndFailedAppendRetry(t *testin
 	// 6. After context compaction removes the delivered signal from the model window,
 	// another eligible round (including after another reopen) must not duplicate it.
 	turnState := &promptLoopTurnState{history: append([]api.Message(nil), historyAfterSecond...)}
-	compactedWindow := loop.Model.recoverFromContextOverflow(
+	compactedWindow, err := loop.Model.recoverFromContextOverflow(
 		ctx, reopenedSess, reopenedSess.ID, turnState.history, turnState, "", "test-provider", "test-model", 1000,
 		&failure.ProviderContextTooSmallError{MaxContext: 100000},
 	)
+	testutil.FailErr(t, "recover from context overflow", err)
 	if got := countAgentEnabledSignals(compactedWindow); got != 0 || countAgentEnabledSignals(turnState.history) != 0 {
 		t.Fatalf("compacted window still contains notice: %d", got)
 	}

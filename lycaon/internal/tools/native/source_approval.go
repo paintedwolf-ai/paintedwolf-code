@@ -17,19 +17,7 @@ func reviewAgentMutation(ctx context.Context, tc tools.ToolContext, m agentMutat
 	if metadata {
 		preview.PreviewNote = m.MetadataChange
 	}
-	checkProgress := func() error {
-		if tc.Effects.CheckMutationProgress == nil || preview.RootID == "" || m.Op == api.SourceChangeOpDelete {
-			return nil
-		}
-		return tc.Effects.CheckMutationProgress(ctx, preview.RootID, m.AbsPath)
-	}
-	if err := checkProgress(); err != nil {
-		return err
-	}
 	if err := tc.ReviewFileChanges(ctx, m.fileChange(preview, metadata)); err != nil {
-		return err
-	}
-	if err := checkProgress(); err != nil {
 		return err
 	}
 	verifyTarget := verifyMutationSnapshot
@@ -50,7 +38,7 @@ func reviewAgentMutation(ctx context.Context, tc tools.ToolContext, m agentMutat
 
 // fileChange is the mutation as a person reviews it.
 func (m agentMutation) fileChange(preview api.ApprovalFileChange, metadata bool) tools.FileChange {
-	change := tools.FileChange{Preview: preview, Path: m.AbsPath, FromPath: m.FromAbsPath, RecoveryLoss: m.Unrecoverable, Folder: m.IsDir}
+	change := tools.FileChange{Preview: preview, Path: m.AbsPath, FromPath: m.FromAbsPath, RecoveryLoss: m.Unrecoverable, Removes: m.Op == api.SourceChangeOpDelete, Folder: m.IsDir}
 	switch {
 	case m.Op == api.SourceChangeOpDelete:
 		change.Kind = hitl.FileRemoval
@@ -66,19 +54,7 @@ func (m agentMutation) fileChange(preview api.ApprovalFileChange, metadata bool)
 
 func reviewHeldAgentMutation(ctx context.Context, tc tools.ToolContext, m agentMutation, target fseffect.Location, held fseffect.Target) error {
 	preview := agentMutationPreview(tc, m, target, fseffect.Location{})
-	checkProgress := func() error {
-		if tc.Effects.CheckMutationProgress == nil || preview.RootID == "" {
-			return nil
-		}
-		return tc.Effects.CheckMutationProgress(ctx, preview.RootID, m.AbsPath)
-	}
-	if err := checkProgress(); err != nil {
-		return err
-	}
 	if err := tc.ReviewFileChanges(ctx, m.fileChange(preview, false)); err != nil {
-		return err
-	}
-	if err := checkProgress(); err != nil {
 		return err
 	}
 	return verifyHeldMutationSnapshot(ctx, target, held, m.BeforeSHA256)
