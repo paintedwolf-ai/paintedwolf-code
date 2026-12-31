@@ -31,7 +31,7 @@ func (c *liveClient) runWorkflowScenario(ctx context.Context, result *CaseReport
 	if err != nil {
 		return err
 	}
-	if run.SessionID != result.SessionID || run.WorkflowID != spec.WorkflowID || run.WorkflowVersion != spec.WorkflowVersion || run.ID == "" {
+	if run.ID == "" || !boundTo(run, result.SessionID, spec.WorkflowID, spec.WorkflowVersion) {
 		return &ExecutionFailure{Kind: "harness", Code: "workflow_binding"}
 	}
 	result.WorkflowRunID = run.ID
@@ -42,6 +42,11 @@ func (c *liveClient) runWorkflowScenario(ctx context.Context, result *CaseReport
 	return c.waitScenarioCompletion(ctx, result.SessionID, func(ctx context.Context) (bool, error) {
 		return c.observeWorkflow(ctx, *result)
 	})
+}
+
+// boundTo reports whether run executes the requested workflow in the session.
+func boundTo(run api.WorkflowRun, sessionID, workflowID, version string) bool {
+	return run.SessionID == sessionID && run.WorkflowID == workflowID && run.WorkflowVersion == version
 }
 
 func (c *liveClient) observeWorkflow(ctx context.Context, result CaseReport) (bool, error) {
@@ -74,9 +79,13 @@ func (c *liveClient) observeWorkflow(ctx context.Context, result CaseReport) (bo
 }
 
 func validateWorkflowObservation(observation sessionobservation.WorkflowExecutionObservation, result CaseReport) error {
-	if observation.Run.ID != result.WorkflowRunID || observation.Run.WorkflowID != result.WorkflowID ||
-		(result.WorkflowVersion != "" && observation.Run.WorkflowVersion != result.WorkflowVersion) ||
-		observation.Run.SessionID != result.SessionID || observation.Execution.SessionID != result.SessionID {
+	version := result.WorkflowVersion
+	if version == "" {
+		// Reports from before the version was recorded do not name one.
+		version = observation.Run.WorkflowVersion
+	}
+	if observation.Run.ID != result.WorkflowRunID || observation.Execution.SessionID != result.SessionID ||
+		!boundTo(observation.Run, result.SessionID, result.WorkflowID, version) {
 		return &ExecutionFailure{Kind: "harness", Code: "workflow_binding"}
 	}
 	if observation.Execution.Settled && len(observation.Execution.Blockers) != 0 {
