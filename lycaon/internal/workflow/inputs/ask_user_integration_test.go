@@ -165,22 +165,9 @@ func TestAskUserTextResolveAndKick(t *testing.T) {
 	if _, still := vars["last_user_ask_response"]; still {
 		t.Fatal("last_user_ask_response latch must not be stamped")
 	}
-	msgs, err := fx.repositories.Transcript.GetMessages(ctx, fx.sess.ID)
-	testutil.FailErr(t, "GetMessages after", err)
-	var answered bool
-	for _, m := range msgs {
-		if m.Role != wire.MessageRoleTool || m.ToolResult == nil || m.ToolResult.ToolCallID != "call_text" {
-			continue
-		}
-		var got map[string]any
-		testutil.FailErr(t, "unmarshal answer", json.Unmarshal([]byte(m.Content), &got))
-		if got["status"] != "answered" || got["response"] != "GraphQL please" || got["resolved_by"] != "user" {
-			t.Fatalf("answered body = %v", got)
-		}
-		answered = true
-	}
-	if !answered {
-		t.Fatal("ask_user tool row not rewritten")
+	got := takeAnswer(t, fx.wfMgr, fx.repositories, fx.sess.ID, "call_text")
+	if got.Response != "GraphQL please" || got.ResolvedBy != "user" {
+		t.Fatalf("answered body = %+v", got)
 	}
 	gotPending, gotReceived := false, false
 	for _, id := range fx.kicks {

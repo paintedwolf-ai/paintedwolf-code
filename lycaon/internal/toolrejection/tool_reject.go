@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostfact"
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/httpevidence"
@@ -35,6 +36,8 @@ type ToolReject struct {
 	// NoFallback marks a policy refusal that stays terminal instead of falling
 	// back to an installed external binary as a native gap.
 	NoFallback bool `json:"-"`
+	// MCPServerID identifies the MCP server that produced or handled this call.
+	MCPServerID string `json:"-"`
 	// MCPServerCode is the namespaced code an MCP server declared for its
 	// error. It is diagnostic: Code is the policy code the error raises.
 	MCPServerCode string `json:"-"`
@@ -44,6 +47,7 @@ type ToolReject struct {
 	FailureClass  string
 	Retryable     bool
 	OwnerRef      string
+	cause         error
 }
 
 // DatabaseRecoveryResolver projects live database recovery for a recipient's
@@ -224,9 +228,21 @@ func HostRefusal(err error) error {
 	return nil
 }
 
+func (e *ToolReject) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.cause
+}
+
 // FormatDecisionReject formats an OAR Decision code with template data.
 func FormatDecisionReject(code policycode.Code, data map[string]any, formatter *guidance.StaticRejectFormatter) error {
+	return FormatDecisionRejectWithCause(code, data, nil, formatter)
+}
 
+// FormatDecisionRejectWithCause formats an OAR Decision code while preserving
+// the underlying typed cause for errors.Is / errors.As callers.
+func FormatDecisionRejectWithCause(code policycode.Code, data map[string]any, cause error, formatter *guidance.StaticRejectFormatter) error {
 	if code.IsZero() {
 		return fmt.Errorf("tool rejected")
 	}
@@ -234,7 +250,7 @@ func FormatDecisionReject(code policycode.Code, data map[string]any, formatter *
 		data = map[string]any{}
 	}
 	// Preserve structured failure facts through rendering.
-	return RenderRejectBlock(code, data, &ToolReject{Code: code, Data: data}, formatter)
+	return RenderRejectBlock(code, data, &ToolReject{Code: code, Data: data, cause: cause}, formatter)
 }
 
 // RenderReject formats a ToolReject and preserves it as the cause.
@@ -336,6 +352,12 @@ func AsToolReject(err error) *ToolReject {
 	var tr *ToolReject
 	if errors.As(err, &tr) && tr != nil {
 		return tr
+	}
+	var creation *hitl.CreationError
+	if errors.As(err, &creation) && creation != nil {
+		data := creation.Parent.Facts()
+		data["creation_required"] = true
+		return &ToolReject{Code: policycode.SystemPathUnavailable, Data: data, BeforeEffect: true}
 	}
 	var coded interface{ RejectionCode() policycode.Code }
 	if errors.As(err, &coded) && coded != nil {

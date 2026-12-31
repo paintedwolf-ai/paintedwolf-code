@@ -63,9 +63,9 @@ func (s *Store) SelectOrPark(ctx context.Context, req SelectRequest) (SelectResu
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if stopped, err := isStoppedTx(ctx, tx, req.Owner.SessionID); err != nil {
+	if stopped, err := isStoppedOrStopping(ctx, tx, s, req.Owner.SessionID); err != nil {
 		return SelectResult{}, err
-	} else if stopped || isTreeStopping(s, req.Owner.SessionID) {
+	} else if stopped {
 		return SelectResult{}, ErrSessionStopped
 	}
 	regs, err := resolveSelectedHandlesTx(ctx, tx, req.Owner, req.Handles)

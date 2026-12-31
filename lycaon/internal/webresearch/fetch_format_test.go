@@ -372,3 +372,75 @@ func TestFetchURLToolReportsPagingUnavailableWhenCacheWriteFails(t *testing.T) {
 		t.Fatalf("output did not state paging is not available: %s", out)
 	}
 }
+
+func TestClassifyFetchMIMEPrefersContentTypeOverExtension(t *testing.T) {
+	if got, _ := classifyFetchMIME("text/html; charset=utf-8", "/report.pdf", nil); got != mimeTextual {
+		t.Fatalf("text/html at .pdf URL classified as %v, want mimeTextual", got)
+	}
+	if got, _ := classifyFetchMIME("text/plain", "/bundle.zip", nil); got != mimeTextual {
+		t.Fatalf("text/plain at .zip URL classified as %v, want mimeTextual", got)
+	}
+	if got, _ := classifyFetchMIME("application/octet-stream", "/report.pdf", nil); got != mimeUnsupported {
+		t.Fatalf("octet-stream at .pdf URL classified as %v, want mimeUnsupported", got)
+	}
+	if got, _ := classifyFetchMIME("", "/archive.zip", nil); got != mimeUnsupported {
+		t.Fatalf("empty Content-Type at .zip URL classified as %v, want mimeUnsupported", got)
+	}
+}
+
+func TestShouldExtractHTMLRespectsExplicitContentType(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		contentType string
+		body        string
+		want        bool
+	}{
+		{"plain text with angle bracket", "text/plain; charset=utf-8", "<note>verbatim</note>", false},
+		{"xml body", "application/xml", "<root><item>1</item></root>", false},
+		{"markdown with html tag", "text/markdown", "<details><summary>more</summary></details>", false},
+		{"svg body", "image/svg+xml", "<svg><text>diagram</text></svg>", false},
+		{"explicit html", "text/html; charset=utf-8", "plain words", true},
+		{"undeclared html doctype", "", "<!DOCTYPE html><html><body>hi</body></html>", true},
+		{"undeclared html comment", "", "<!-- banner --><div>hi</div>", true},
+		{"undeclared html div", "", "<div><p>hi</p></div>", true},
+		{"octet-stream html div", "application/octet-stream", "<div><p>hi</p></div>", true},
+		{"undeclared non-html angle bracket", "", "<note>not html</note>", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := shouldExtractHTML(tc.contentType, tc.body); got != tc.want {
+				t.Fatalf("shouldExtractHTML(%q, %q) = %v, want %v", tc.contentType, tc.body, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestFetchURLPreservesPlainTextStartingWithAngleBracketAndHTMLAtPDFPath(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/plain":
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			_, _ = w.Write([]byte("<note>keep tags verbatim</note>"))
+		case "/report.pdf":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte("<html><head><title>Report</title></head><body><p>HTML body</p></body></html>"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	crawler := newTestCrawler()
+	plainRaw, err := crawler.fetchBytes(context.Background(), FetchOptions{URL: srv.URL + "/plain"})
+	testutil.FailErr(t, "fetch plain text", err)
+	plainRes := fetchTextResult(plainRaw)
+	if plainRes.Markdown || plainRes.Text != "<note>keep tags verbatim</note>" {
+		t.Fatalf("plain text altered: markdown=%v text=%q", plainRes.Markdown, plainRes.Text)
+	}
+
+	htmlRaw, err := crawler.fetchBytes(context.Background(), FetchOptions{URL: srv.URL + "/report.pdf"})
+	testutil.FailErr(t, "fetch text/html at .pdf URL", err)
+	htmlRes := fetchTextResult(htmlRaw)
+	if !htmlRes.Markdown || !strings.Contains(htmlRes.Text, "HTML body") {
+		t.Fatalf("html at .pdf URL not extracted: markdown=%v text=%q", htmlRes.Markdown, htmlRes.Text)
+	}
+}

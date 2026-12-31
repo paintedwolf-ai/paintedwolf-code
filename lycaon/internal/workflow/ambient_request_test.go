@@ -205,3 +205,19 @@ func TestAChatWithAnUnusableRunStillTakesMessages(t *testing.T) {
 		}
 	}
 }
+
+// Nobody chose the ambient run, so one its workflow does not describe makes way.
+func TestAnAmbientRunInAMissingPhaseMakesWay(t *testing.T) {
+	mgr, sessions, _, _ := testManagerWithRegistry(t)
+	stray, err := mgr.Ambient.EnsureSessionWorkflow(t.Context(), "sess-1")
+	testutil.FailErr(t, "start ambient run", err)
+	stray.CurrentPhase = "gone"
+	_, err = sessions.DB().ExecContext(t.Context(), `UPDATE workflow_runs SET current_phase = 'gone' WHERE id = ?`, stray.ID)
+	testutil.FailErr(t, "put the run into another phase", err)
+	next, err := mgr.Ambient.EnsureSessionWorkflow(t.Context(), "sess-1")
+	testutil.FailErr(t, "write in the chat", err)
+	testutil.FailErr(t, "run the chat's turn", mgr.Policy.AssertSessionRunnable(t.Context(), "sess-1"))
+	if next.ID == stray.ID || !runstate.IsAmbientRun(next) {
+		t.Fatalf("active run = %+v, want a new ambient run", next)
+	}
+}

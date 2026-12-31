@@ -142,7 +142,7 @@ func verifyContentAndPostToolHooks(t *testing.T, ctx context.Context, h *hookPro
 			}}},
 		},
 	})
-	if !postFacts.HasCode(policycode.SandboxTryWriteRoot) || postOut == "ok" {
+	if !postFacts.HasCode(policycode.SandboxTryWriteRoot) || postOut != "ok" || postFacts.HostNote == "" {
 		t.Fatalf("tool.post_invoke positive witness facts=%+v out=%q", postFacts, postOut)
 	}
 	for _, stream := range []string{"stdout", "stderr"} {

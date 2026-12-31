@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
@@ -47,6 +48,10 @@ type overlayNode struct {
 	parentOpID         string
 	writeOriginFrame   *pythonruntime.DeclaredFrame
 	flushCloseFrame    *pythonruntime.DeclaredFrame
+	hostPath           string
+	keptHostContent    bool
+	origin             evidence.ExternalContent
+	originTracked      bool
 }
 
 // OverlayConfig configures an OverlayAdapter for one Portable Python execution.

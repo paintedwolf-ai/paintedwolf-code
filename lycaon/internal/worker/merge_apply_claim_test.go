@@ -11,13 +11,16 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -467,5 +470,37 @@ func TestPromotionMutationsRequirePersistence(t *testing.T) {
 		if err := store.ReleaseDisposedBranch(t.Context(), "job", nil); err == nil {
 			t.Fatal("workspace metadata mutation accepted absent persistence")
 		}
+	}
+}
+
+func TestPromoteOverlayReturnsCodedRejectionOnStalePreview(t *testing.T) {
+	ctx := t.Context()
+	fixture := newPublishedCheckpointWorker(t)
+	q, primary, jobID := fixture.queue, fixture.primary, fixture.jobID
+	svc := &MergeService{Queue: q.reads, Branches: q.Branches, Store: fixture.promotions, DataDir: t.TempDir()}
+
+	_, err := svc.PreviewForSession(ctx, "parent-cp", jobID, "summary", nil)
+	testutil.FailErr(t, "PreviewForSession", err)
+
+	trunkStale := "package app\n\nfunc A() int { return 99 }\n\nfunc B() int { return 2 }\n"
+	testutil.FailErr(t, "write stale trunk", os.WriteFile(filepath.Join(primary, "app.go"), []byte(trunkStale), 0o644))
+
+	_, err = svc.PromoteOverlay(ctx, "parent-cp", jobID, api.PromoteOverlayInput{})
+	if err == nil {
+		t.Fatal("PromoteOverlay succeeded after project target changed")
+	}
+	if !errors.Is(err, checkpoint.ErrStalePreviewTargetChanged) {
+		t.Fatalf("PromoteOverlay err = %v, want ErrStalePreviewTargetChanged", err)
+	}
+	tr := toolrejection.AsToolReject(err)
+	if tr == nil {
+		t.Fatalf("PromoteOverlay returned bare text without a ToolReject code: %v", err)
+	}
+	if tr.Code != policycode.OverlayPromotePreviewStale {
+		t.Fatalf("ToolReject.Code = %q, want %q", tr.Code, policycode.OverlayPromotePreviewStale)
+	}
+	ref, ok := guidance.RefusalFromError(err)
+	if !ok || ref.Code() != policycode.OverlayPromotePreviewStale {
+		t.Fatalf("RefusalFromError = (%+v, %v), want %q", ref, ok, policycode.OverlayPromotePreviewStale)
 	}
 }

@@ -96,7 +96,8 @@ func TestCoordinatorSurfacesWatchPlacementAndPromotionMatrix(t *testing.T) {
 			waitAddressableOnBase := basePlan.Addressable("wait")
 
 			listCtx := toolpolicy.WithCoordinatorSurface(t.Context(), surfaceID)
-			all := policyEngine.ListForPrompt(listCtx, sess, prompts.CoordinatorProfileID)
+			all, err := policyEngine.ListForPrompt(listCtx, sess, prompts.CoordinatorProfileID)
+			testutil.FailErr(t, "list tools", err)
 			compiled := loop.Context.compileRuntimeToolPlanForSurface(listCtx, newOfferSelection(), basePlan, surfaceID, api.CoordinatorRunContext{}, all, nil, tools.MCPToolPlan{}, basePlan.Immediate("request_tools"), sess)
 			compiled = filterToolPlanForRootCount(compiled, rootCount)
 			offered := trimCoordinatorToolMetasForPlan(newOfferSelection(), compiled, surfaceID, all, nil, nil, nil)
@@ -149,7 +150,8 @@ func TestCoordinatorSurfacesWatchPlacementAndPromotionMatrix(t *testing.T) {
 	sess := &api.Session{ID: "sess-draft", ProjectID: "draft-proj", Posture: api.SessionPostureBuild}
 	basePlan, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: "implement_investigate"}, 0)
 	testutil.FailErr(t, "CompileToolPlan rootless", err)
-	all := policyEngine.ListForPrompt(toolpolicy.WithCoordinatorSurface(t.Context(), "implement_investigate"), sess, prompts.CoordinatorProfileID)
+	all, err := policyEngine.ListForPrompt(toolpolicy.WithCoordinatorSurface(t.Context(), "implement_investigate"), sess, prompts.CoordinatorProfileID)
+	testutil.FailErr(t, "list tools", err)
 	compiled := filterToolPlanForRootCount(loop.Context.compileRuntimeToolPlanForSurface(t.Context(), newOfferSelection(), basePlan, "implement_investigate", api.CoordinatorRunContext{}, all, nil, tools.MCPToolPlan{}, true, sess), 0)
 	offered := trimCoordinatorToolMetasForPlan(newOfferSelection(), compiled, "implement_investigate", all, nil, nil, nil)
 

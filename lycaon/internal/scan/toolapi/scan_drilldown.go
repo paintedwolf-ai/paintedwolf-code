@@ -129,6 +129,15 @@ func (v ResultViews) runScanSummary(ctx context.Context, args map[string]any, tc
 	if trimmed := scanbase.ApplyScanView(rec, view); trimmed != nil {
 		rec = trimmed
 	}
+	if v.FullPasses != nil {
+		worker, err := v.FullPasses.WorkerSource(ctx, rec.ID)
+		if err != nil {
+			return "", err
+		}
+		if worker != nil {
+			rec.CanonicalPath = ""
+		}
+	}
 	return marshalDrilldownJSON(rec)
 }
 
@@ -420,7 +429,7 @@ func (v ResultViews) queryScanPack(ctx context.Context, scope CallerScope, scanI
 			authorizedFolders[i] = folder
 		}
 	}
-	rootIDs, err := resolvePackRootIDs(ctx, v.FullPasses, records)
+	rootIDs, err := scope.resolvePackRootIDs(ctx, v.FullPasses, records)
 	if err != nil {
 		return nil, err
 	}

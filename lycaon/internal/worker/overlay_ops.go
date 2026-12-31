@@ -17,8 +17,13 @@ import (
 )
 
 // PromoteOverlay lands an overlay's changes.
-func (s *MergeService) PromoteOverlay(ctx context.Context, sessionID, overlayID string, in api.PromoteOverlayInput) (result api.WorkerMergeResult, resultErr error) {
+func (s *MergeService) PromoteOverlay(ctx context.Context, sessionID, overlayID string, in api.PromoteOverlayInput) (api.WorkerMergeResult, error) {
 	ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
+	out, err := s.promoteOverlay(ctx, sessionID, overlayID, in)
+	return out, translateCheckpointError(ctx, s, overlayID, err)
+}
+
+func (s *MergeService) promoteOverlay(ctx context.Context, sessionID, overlayID string, in api.PromoteOverlayInput) (result api.WorkerMergeResult, resultErr error) {
 	overlayID = strings.TrimSpace(overlayID)
 	sessionID = strings.TrimSpace(sessionID)
 	if s == nil || s.Queue == nil {
@@ -448,7 +453,7 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 		},
 	})
 	if err != nil {
-		return api.WorkerMergeResult{}, errors.Join(err, revertPending())
+		return api.WorkerMergeResult{}, s.failedTransactionStart(ctx, claim, err)
 	}
 	if err := s.applyPromoteEffects(claimCtx, tx, promote, work, plans); err != nil {
 		return api.WorkerMergeResult{}, failPromoteTransaction(ctx, tx, revertPending, err)
@@ -594,7 +599,7 @@ func (s *MergeService) finalizeEmptyPromote(ctx context.Context, work promoteWor
 		AuthorizedRootGitDirs: authorizedPromoteGitDirs(work.task, work.roots),
 	})
 	if err != nil {
-		return out, errors.Join(err, s.releaseMergeClaim(ctx, claim))
+		return out, s.failedTransactionStart(ctx, claim, err)
 	}
 	revertPending := func() error { return s.releaseMergeClaim(ctx, claim) }
 	if work.checkpointID != "" {

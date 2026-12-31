@@ -58,7 +58,7 @@ func TestScanPackToolReturnsEnqueueReceipt(t *testing.T) {
 			Result:       &scanoutput.Result{FindingsCount: 0},
 		},
 	}}
-	if err := scantoolapi.RegisterScanTools(toolReg, coord, scantoolapi.ResultViews{Reads: store.Reads, FullPasses: store.FullPasses}, scannerReg, scancadence.New(store, coord, scannerReg, nil, scancfg.DefaultGatesConfig(), nil), nil, nil, nil); err != nil {
+	if err := scantoolapi.RegisterScanTools(toolReg, coord, scantoolapi.ResultViews{Reads: store.Reads, FullPasses: store.FullPasses, ResolveScope: attachedPackScope}, scannerReg, scancadence.New(store, coord, scannerReg, nil, scancfg.DefaultGatesConfig(), nil), nil, nil, nil); err != nil {
 		testutil.FailErr(t, "scan.RegisterScanTools failed", err)
 	}
 
@@ -193,7 +193,7 @@ func TestScanPackAsksTheProjectsSelection(t *testing.T) {
 				&scantest.MockScanner{IDVal: "project-sast", CategoryList: []api.ScanCategory{api.ScanCategorySAST}},
 			}
 			toolReg := tools.NewDefaultRegistry()
-			testutil.FailErr(t, "RegisterScanTools", scantoolapi.RegisterScanTools(toolReg, coord, scantoolapi.ResultViews{Reads: store.Reads, FullPasses: store.FullPasses}, registry, scancadence.New(store, coord, registry, nil, scancfg.DefaultGatesConfig(), nil), nil, nil, nil))
+			testutil.FailErr(t, "RegisterScanTools", scantoolapi.RegisterScanTools(toolReg, coord, scantoolapi.ResultViews{Reads: store.Reads, FullPasses: store.FullPasses, ResolveScope: attachedPackScope}, registry, scancadence.New(store, coord, registry, nil, scancfg.DefaultGatesConfig(), nil), nil, nil, nil))
 			for form, extra := range map[string]map[string]any{"full pass": nil, "paths": {"paths": []any{"main.go"}}} {
 				args := map[string]any{"categories": []any{string(api.ScanCategorySAST)}}
 				maps.Copy(args, extra)

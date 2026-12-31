@@ -14,9 +14,9 @@ const (
 
 // insertFilesFast inserts a batch of file records into a transactionally verified
 // empty store, avoiding per-file SELECT write_gen round-trips.
-func insertFilesFast(ctx context.Context, tx *sql.Tx, parserVersion string, updates []fileUpdate) ([]string, error) {
+func insertFilesFast(ctx context.Context, tx *sql.Tx, parserVersion string, updates []fileUpdate, screen func(string) string) ([]string, error) {
 	published := make([]string, 0, len(updates))
-	const cols = 6
+	const cols = 8
 	args := make([]any, 0, declFileInsertBatchSize*cols)
 	var b strings.Builder
 
@@ -25,14 +25,14 @@ func insertFilesFast(ctx context.Context, tx *sql.Tx, parserVersion string, upda
 		chunk := updates[start:end]
 
 		b.Reset()
-		b.WriteString("INSERT INTO decl_files(path, revision_key, parser_version, state, error_msg, write_gen) VALUES ")
+		b.WriteString("INSERT INTO decl_files(path, revision_key, content_sha256, settled, parser_version, state, error_msg, write_gen) VALUES ")
 		args = args[:0]
 		for i, u := range chunk {
 			if i > 0 {
 				b.WriteByte(',')
 			}
-			b.WriteString("(?,?,?,?,?,?)")
-			args = append(args, u.path, u.revisionKey, parserVersion, string(u.state), u.errorMsg, u.writeGen)
+			b.WriteString("(?,?,?,?,?,?,?,?)")
+			args = append(args, u.path, u.revisionKey, u.contentSHA256, u.settled, parserVersion, string(u.state), screenString(screen, u.errorMsg), u.writeGen)
 			published = append(published, u.path)
 		}
 		if _, err := tx.ExecContext(ctx, b.String(), args...); err != nil {
@@ -45,19 +45,21 @@ func insertFilesFast(ctx context.Context, tx *sql.Tx, parserVersion string, upda
 // declRowBatcher streams declaration rows into multi-row INSERT statements
 // using a fixed-size buffer without duplicating the caller's row slices.
 type declRowBatcher struct {
-	ctx  context.Context
-	tx   *sql.Tx
-	buf  [declRowInsertBatchSize]DeclarationRow
-	n    int
-	args []any
-	sql  strings.Builder
+	ctx    context.Context
+	tx     *sql.Tx
+	screen func(string) string
+	buf    [declRowInsertBatchSize]DeclarationRow
+	n      int
+	args   []any
+	sql    strings.Builder
 }
 
-func newDeclRowBatcher(ctx context.Context, tx *sql.Tx) *declRowBatcher {
+func newDeclRowBatcher(ctx context.Context, tx *sql.Tx, screen func(string) string) *declRowBatcher {
 	return &declRowBatcher{
-		ctx:  ctx,
-		tx:   tx,
-		args: make([]any, 0, declRowInsertBatchSize*7),
+		ctx:    ctx,
+		tx:     tx,
+		screen: screen,
+		args:   make([]any, 0, declRowInsertBatchSize*7),
 	}
 }
 
@@ -87,7 +89,14 @@ func (w *declRowBatcher) Flush() error {
 		}
 		w.sql.WriteString("(?,?,?,?,?,?,?)")
 		r := w.buf[i]
-		w.args = append(w.args, r.Name, r.FoldKey, r.Kind, r.Path, r.Line, r.Ordinal, r.RevisionKey)
+		name := screenString(w.screen, r.Name)
+		foldKey := r.FoldKey
+		if name != r.Name {
+			foldKey = strings.ToLower(name)
+		} else {
+			foldKey = screenString(w.screen, foldKey)
+		}
+		w.args = append(w.args, name, foldKey, screenString(w.screen, r.Kind), r.Path, r.Line, r.Ordinal, r.RevisionKey)
 	}
 	w.n = 0
 	_, err := w.tx.ExecContext(w.ctx, w.sql.String(), w.args...)

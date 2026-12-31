@@ -69,7 +69,7 @@ func (m *Service) openGatesWithDisposition(ctx context.Context, sess *api.Sessio
 	if sessionverification.AllowsBlockedSourceVerifyLeaves(disp, state.OpenLeaves) {
 		return nil, false
 	}
-	root := sessiontree.RootID(ctx, m.store, sess.ID)
+	root := sessiontree.Root(sess)
 	leaves := strings.Join(state.OpenLeaves, ", ")
 	count, retry := m.closeouts.Delay(sess.ID, root, closeouts.GateDelay, invokeAllowed, closeoutGateDelayMaxPerPrompt)
 	reject, blocked := m.ToolPolicy.FinishBlock(ctx, sess, func(gc *oar.GuardContext) error {
@@ -120,7 +120,7 @@ func (m *Service) PlanCloseout(ctx context.Context, sess *api.Session, workersId
 		return nil, false
 	}
 	code := verdict.Code
-	root := sessiontree.RootID(ctx, m.store, sess.ID)
+	root := sessiontree.Root(sess)
 	count, retry := m.closeouts.Delay(sess.ID, root, closeouts.GateDelay, invokeAllowed, closeoutGateDelayMaxPerPrompt)
 	reject, blocked := m.ToolPolicy.FinishBlock(ctx, sess, func(gc *oar.GuardContext) error {
 		gc.Workers.WorkersIdle = workersIdle
@@ -167,7 +167,7 @@ func (m *Service) AssertCompletion(ctx context.Context, sess *api.Session, mode 
 		return nil
 	}
 	decision, implState, _, _ := m.evaluateFinishEligibility(ctx, sess, nil, "", nil)
-	if decision.Status == promptresult.EligibilityStatusUnknown || implState.WorkerReadUnknown {
+	if decision.Status == promptresult.EligibilityStatusUnknown || implState.WorkersUnread != nil {
 		cause := guidance.ErrCloseoutStopped
 		if decision.Inputs.Unknown != nil {
 			cause = errors.Join(cause, decision.Inputs.Unknown)

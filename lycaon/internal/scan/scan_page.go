@@ -120,7 +120,7 @@ func (s *FindingStore) scanRootPage(ctx context.Context, path, expression, order
 	if order == "asc" {
 		direction, comparison = "ASC", ">"
 	}
-	where := "canonical_path = ?"
+	where := "canonical_path = ? AND NOT EXISTS (SELECT 1 FROM scan_run_facts f WHERE f.scan_id = code_scans.id AND f.worker_source_json != '')"
 	args := []any{path}
 	orderFields := expression + " " + direction + ", created_at " + direction + ", id " + direction
 	if expression == "created_at" {

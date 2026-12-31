@@ -2,6 +2,7 @@ package verification
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 
@@ -87,11 +88,17 @@ func (m *Service) SetWorkspaceTrackers(p WorkspaceTrackerProvider) { m.workspace
 func (m *Service) SetSourceRunObserver(fn func(ctx context.Context, sess *api.Session, producer string, run tools.SourceRunCapture)) {
 	m.onSourceRun = fn
 }
+
+var errChatUnknown = errors.New("verification session has no chat")
+
 func (m *Service) ReadSourceRecords(ctx context.Context, sess *api.Session) ([]evidence.Record, error) {
 	if m == nil || m.evidenceStore == nil || sess == nil {
 		return nil, nil
 	}
-	runID := sessiontree.RootID(ctx, m.sessionStore, sess.ID)
+	runID := sessiontree.Root(sess)
+	if runID == "" {
+		return nil, errChatUnknown
+	}
 	return m.evidenceStore.ReadAll(ctx, m.EvidenceRootFor(sess), runID, VerifySlot, evidence.GateTypeVerify)
 }
 func (m *Service) RequiresPhaseVerify(ctx context.Context, sessionID string) (bool, error) {

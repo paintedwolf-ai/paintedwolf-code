@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"modernc.org/sqlite"
 	lib "modernc.org/sqlite/lib"
 )
@@ -127,7 +128,7 @@ func decidedKind(err error) ErrorKind {
 	kind := causeKind(err)
 	var limit *hardening.Limit
 	switch {
-	case kind == Uncertain:
+	case kind == Uncertain, kind == Filling && (errors.As(err, &limit) || errors.Is(err, context.DeadlineExceeded)):
 		return kind
 	case errors.As(err, &limit):
 		return BudgetExceeded
@@ -138,6 +139,14 @@ func decidedKind(err error) ErrorKind {
 }
 
 func causeKind(err error) ErrorKind {
+	var filling *relation.Filling
+	if errors.As(err, &filling) {
+		return Filling
+	}
+	var large *relation.TooLarge
+	if errors.As(err, &large) {
+		return BudgetExceeded
+	}
 	if errors.Is(err, sqlite.ErrRowLimit) || errors.Is(err, ErrQuota) || errors.Is(err, graph.ErrLimit) {
 		return BudgetExceeded
 	}

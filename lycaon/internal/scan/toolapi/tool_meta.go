@@ -45,15 +45,3 @@ func packCategoryHintList(scanners []scanbase.ScannerMeta) string {
 	sort.Strings(cats)
 	return strings.Join(cats, ", ")
 }
-
-// RegistryPackCategories returns sorted category names that have at least one host engine.
-func RegistryPackCategories(reg scanbase.CodeScannerRegistry) []string {
-	if reg == nil {
-		return nil
-	}
-	scanners, err := reg.List()
-	if err != nil {
-		return nil
-	}
-	return PackCategories(scanners)
-}

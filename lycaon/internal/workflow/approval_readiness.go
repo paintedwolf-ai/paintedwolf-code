@@ -26,8 +26,11 @@ func (m *Approvals) CurrentApproval(ctx context.Context, run *api.WorkflowRun, v
 	if err != nil {
 		return workflowgates.HumanApproval{}, err
 	}
-	phase, ok := manifest.PhaseByID(run.CurrentPhase)
-	if !ok || phase.HumanApproval == nil {
+	phase, err := manifest.CurrentPhase(run)
+	if err != nil {
+		return workflowgates.HumanApproval{}, err
+	}
+	if phase.HumanApproval == nil {
 		return workflowgates.HumanApproval{}, nil
 	}
 	projectDir := ""

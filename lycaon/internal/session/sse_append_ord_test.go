@@ -160,8 +160,8 @@ func appendSSEOrdCases() []sseOrdCase {
 		case wire.MessageKindCompletionReport, wire.MessageKindIterationCapCloseout, wire.MessageKindHostKick,
 			wire.MessageKindCoordinatorGuidance, wire.MessageKindHostNudge, wire.MessageKindHostLoopWake,
 			wire.MessageKindHostSecretRedactionNotice, wire.MessageKindUserContinuation, wire.MessageKindStandingWatchPrompt,
-			wire.MessageKindWorkerAssignment, wire.MessageKindWorkerDecisionAnswer, wire.MessageKindCloseoutBlocked,
-			wire.MessageKindPromptNotRestored:
+			wire.MessageKindWorkerAssignment, wire.MessageKindWorkerDecisionAnswer, wire.MessageKindPersonDecision,
+			wire.MessageKindCloseoutBlocked, wire.MessageKindPromptNotRestored:
 		}
 		cases = append(cases, sseOrdCase{name: "kind_" + string(kind), msg: msg})
 	}
