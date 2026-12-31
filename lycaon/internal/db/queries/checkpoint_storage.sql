@@ -7,7 +7,7 @@ SELECT sqlc.arg(session_id), sqlc.arg(anchor_id), project_id,
        sqlc.arg(root_key), sqlc.arg(sealed_at), sqlc.arg(manifest_json)
 FROM sessions WHERE id = sqlc.arg(session_id)
 ON CONFLICT(session_id, anchor_id) DO UPDATE SET manifest_json = excluded.manifest_json
-WHERE checkpoint_anchors.root_key = excluded.root_key;
+WHERE checkpoint_anchors.root_key IN (excluded.root_key, sqlc.arg(prior_root_key));
 
 -- name: InsertCheckpointSourceObject :exec
 INSERT INTO source_blob_objects(sha256, size, stored_size, storage_relpath, git_oid_sha1, git_oid_sha256)

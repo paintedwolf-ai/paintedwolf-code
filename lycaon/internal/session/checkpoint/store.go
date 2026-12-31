@@ -71,7 +71,7 @@ type Manifest struct {
 // References publishes, reads and drops checkpoint manifests and their
 // content references.
 type References interface {
-	PutCheckpoint(ctx context.Context, root, session, anchor, sealed, manifest string, objects []checkpointrefs.Object) error
+	PutCheckpoint(ctx context.Context, root, priorRoot, session, anchor, sealed, manifest string, objects []checkpointrefs.Object) error
 	ReadCheckpoint(ctx context.Context, root, session, anchor string) (string, error)
 	ReadCheckpointForRewind(ctx context.Context, session, anchor string) (string, error)
 	DropCheckpoint(ctx context.Context, session, anchor string) error
@@ -286,7 +286,8 @@ func (s *Store) write(ctx context.Context, man *Manifest) error {
 		}
 		objects = append(objects, object)
 	}
-	return s.references.PutCheckpoint(ctx, enginepaths.SavedRootKey(s.projectDir), man.SessionID, man.AnchorMessageID, man.SealedAt.UTC().Format(time.RFC3339Nano), string(raw), objects)
+	saved, prior := s.rootKeys()
+	return s.references.PutCheckpoint(ctx, saved, prior, man.SessionID, man.AnchorMessageID, man.SealedAt.UTC().Format(time.RFC3339Nano), string(raw), objects)
 }
 
 func (s *Store) captureLimit() int64 {
@@ -377,7 +378,11 @@ func (s *Store) Load(ctx context.Context, sessionID, anchorMessageID string) (*M
 	if _, ok := s.anchorDir(sessionID, anchorMessageID); !ok {
 		return nil, checkpointrefs.ErrMissing
 	}
-	raw, err := s.references.ReadCheckpoint(ctx, enginepaths.SavedRootKey(s.projectDir), sessionID, anchorMessageID)
+	saved, prior := s.rootKeys()
+	raw, err := s.references.ReadCheckpoint(ctx, saved, sessionID, anchorMessageID)
+	if errors.Is(err, checkpointrefs.ErrMissing) && prior != saved {
+		raw, err = s.references.ReadCheckpoint(ctx, prior, sessionID, anchorMessageID)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -445,6 +450,10 @@ func (s *Store) DropSession(ctx context.Context, sessionID string) error {
 		return err
 	}
 	return bloblifecycle.RemoveTree(s.stateRoot, dir)
+}
+
+func (s *Store) rootKeys() (saved, prior string) {
+	return enginepaths.SavedRootKey(s.projectDir), enginepaths.ProjectKey(s.projectDir)
 }
 
 // RootKeys names what the checkpoints of a root may be saved under: the key of
