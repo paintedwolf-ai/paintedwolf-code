@@ -734,9 +734,9 @@ func CoordinatorHostFacts(state CoordinatorState, profiles []sandbox.ToolProfile
 		ApprovalPosture:       state.ApprovalPosture,
 		CommandExternalHidden: state.CommandExternalHidden,
 
-		SessionScratchDir:     state.SessionScratchDir,
-		AllowedAgents:         state.RunContext.AllowedAgents,
-		IsRepo:                rootRepoProbe(roots),
+		SessionScratchDir: state.SessionScratchDir,
+		AllowedAgents:     state.RunContext.AllowedAgents,
+		IsRepo:            rootRepoProbe(roots),
 	})
 	if err != nil {
 		return prompts.HostFacts{}, err

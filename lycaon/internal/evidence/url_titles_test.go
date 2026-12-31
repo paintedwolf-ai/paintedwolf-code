@@ -6,8 +6,8 @@ import "testing"
 // of that URL can name the page.
 func TestBuildEvidenceRecord_CarriesObservedPageTitles(t *testing.T) {
 	search := BuildEvidenceRecord(CitationRoots{}, "web_search", map[string]any{"query": "pytorch pickle"},
-		ToolOutput{Body: `{"ok":true,"query":"pytorch pickle","results":[`+
-			`{"title":"Serialization semantics","url":"https://docs.pytorch.org/notes/serialization.html"},`+
+		ToolOutput{Body: `{"ok":true,"query":"pytorch pickle","results":[` +
+			`{"title":"Serialization semantics","url":"https://docs.pytorch.org/notes/serialization.html"},` +
 			`{"title":"","url":"https://example.test/untitled"}]}`})
 
 	titles := search.URLTitles()
@@ -37,9 +37,9 @@ func TestBuildEvidenceRecord_FetchTitleCoversRedirects(t *testing.T) {
 // appendix states these in place of a path and line.
 func TestGrepMatchStats_CountsLinesAndFiles(t *testing.T) {
 	rec := BuildEvidenceRecord(CitationRoots{ProjectDir: t.TempDir()}, "grep", map[string]any{"pattern": "torch.load"},
-		ToolOutput{Body: `{"matches":[`+
-			`{"path":"a.py","line":3,"content":"torch.load(p)"},`+
-			`{"path":"a.py","line":9,"content":"torch.load(q)"},`+
+		ToolOutput{Body: `{"matches":[` +
+			`{"path":"a.py","line":3,"content":"torch.load(p)"},` +
+			`{"path":"a.py","line":9,"content":"torch.load(q)"},` +
 			`{"path":"b.py","line":1,"content":"torch.load(r)"}]}`})
 
 	lines, paths := GrepMatchStats(rec)
