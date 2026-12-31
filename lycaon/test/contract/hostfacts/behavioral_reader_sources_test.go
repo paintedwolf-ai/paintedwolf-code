@@ -350,7 +350,7 @@ func assertRecordFactsFollowTheirKind(t *testing.T, host prompts.HostFacts, role
 		host.Profiles = slices.Clone(host.Profiles)
 		for i := range host.Profiles {
 			if host.Profiles[i].ID == role.ProfileID {
-				host.Profiles[i].Records = slices.DeleteFunc(recordrelations.Kinds(), func(k recordrelations.Kind) bool { return k == withheld })
+				host.Profiles[i].Records = slices.DeleteFunc(slices.Sorted(maps.Keys(recordrelations.AllKinds())), func(k recordrelations.Kind) bool { return k == withheld })
 			}
 		}
 		reader, err := prompts.NewReader(host, role)

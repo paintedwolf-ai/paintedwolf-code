@@ -1,7 +1,9 @@
 package prompts
 
 import (
+	"maps"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -18,11 +20,11 @@ func TestReadersSharingAFingerprintRenderAlike(t *testing.T) {
 	for _, profile := range profiles {
 		seen := map[string]Reader{}
 		var open int
-		for _, denied := range append([]recordrelations.Kind{""}, recordrelations.Kinds()...) {
+		for _, denied := range append([]recordrelations.Kind{""}, slices.Sorted(maps.Keys(recordrelations.AllKinds()))...) {
 			grant := profile
 			if denied != "" {
 				grant.Records = []recordrelations.Kind{}
-				for _, kind := range recordrelations.Kinds() {
+				for _, kind := range slices.Sorted(maps.Keys(recordrelations.AllKinds())) {
 					if kind != denied && sandbox.ProfileRecordKinds(profile)[kind] {
 						grant.Records = append(grant.Records, kind)
 					}

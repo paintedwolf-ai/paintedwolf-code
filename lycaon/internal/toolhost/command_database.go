@@ -56,10 +56,6 @@ func frameRecordTarget(frame *workspace.Frame, key string) recordTarget {
 	return recordTarget{kind: kind, operand: operand, rootID: entry.RootID()}
 }
 
-func (t recordTarget) directQuery(rel recordrelations.Relation) string {
-	return shell.DirectRecordQuery(rel, t.kind, t.operand)
-}
-
 // recordDatabaseReads records which records reached stdout and which reads
 // earned no credit, each against the database that served it.
 func recordDatabaseReads(out *tools.ToolInvocationOut, frame *workspace.Frame, result shell.Result, sink tools.RecordSink, pipe any) {

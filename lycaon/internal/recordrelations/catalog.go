@@ -37,9 +37,6 @@ const (
 
 var allKinds = []Kind{SessionKind, SandboxKind, RootKind, CoordinationKind, ReviewKind}
 
-// Kinds returns the closed set of record kinds.
-func Kinds() []Kind { return slices.Clone(allKinds) }
-
 // ValidKind reports whether k is one of the five closed record kinds.
 func ValidKind(k Kind) bool { return slices.Contains(allKinds, k) }
 

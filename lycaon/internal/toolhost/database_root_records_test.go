@@ -11,7 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/gitexec"
-	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -220,7 +219,7 @@ func TestAttachedRootsRecordsAreTheirOwnRoots(t *testing.T) {
 	if root != "r2" {
 		t.Fatalf("uncredited read belongs to root %q, want r2", root)
 	}
-	direct := shell.DirectRecordQuery(scRel, scRel.Database, got.Database)
+	direct := directRecordQuery(scRel, scRel.Database, got.Database)
 	if _, delivered := runRecordsCommand(t, f, direct); len(delivered) != 1 || delivered[0].SourceDelivery.Source.SourceID != "record:source_changes/e-r2/1" {
 		t.Fatalf("offered query %q delivered %+v, want the second root's change", direct, delivered)
 	}
@@ -280,7 +279,7 @@ func TestAttachedRootsRecordsAreTheirOwnRoots(t *testing.T) {
 			if !ok || got.Reason != "aggregated" || remainingRoot != tc.wantRoot || got.Database == "" {
 				t.Fatalf("after crediting one folder: got %+v root=%q ok=%v, want %s", got, remainingRoot, ok, tc.wantRoot)
 			}
-			remQuery := shell.DirectRecordQuery(scRel, scRel.Database, got.Database)
+			remQuery := directRecordQuery(scRel, scRel.Database, got.Database)
 			if _, delivered := runRecordsCommand(t, f, remQuery); len(delivered) != 1 || delivered[0].SourceDelivery == nil || delivered[0].SourceDelivery.Source.SourceID != tc.wantPin {
 				t.Fatalf("offered query %q delivered %+v, want %s", remQuery, delivered, tc.wantPin)
 			}

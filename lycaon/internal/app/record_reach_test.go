@@ -1,6 +1,8 @@
 package app
 
 import (
+	"maps"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
@@ -75,7 +77,7 @@ func checkProfileRecordReach(t *testing.T, app *ServeApp, sess *wire.Session, ho
 
 	granted := profile.Records
 	if granted == nil {
-		granted = recordrelations.Kinds()
+		granted = slices.Sorted(maps.Keys(recordrelations.AllKinds()))
 	}
 	for _, kind := range []recordrelations.Kind{recordrelations.SessionKind, recordrelations.CoordinationKind} {
 		relation := map[recordrelations.Kind]recordrelations.Name{

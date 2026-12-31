@@ -40,23 +40,6 @@ func formatOmissionSignal(from, through int64) string {
 	return omissionSignalPrefix + strconv.FormatInt(from, 10) + ":" + strconv.FormatInt(through, 10)
 }
 
-func parseOmissionSignal(signalID string) (int64, int64, bool) {
-	rest, ok := strings.CutPrefix(signalID, omissionSignalPrefix)
-	if !ok {
-		return 0, 0, false
-	}
-	fromStr, throughStr, ok := strings.Cut(rest, ":")
-	if !ok {
-		return 0, 0, false
-	}
-	from, err1 := strconv.ParseInt(fromStr, 10, 64)
-	through, err2 := strconv.ParseInt(throughStr, 10, 64)
-	if err1 != nil || err2 != nil || from <= 0 || through < from {
-		return 0, 0, false
-	}
-	return from, through, true
-}
-
 func historyCoverageNoticeIDForInterval(iv modelcall.HistoryOmissionInterval, isLast bool) string {
 	if isLast {
 		return historyCoverageNoticeID

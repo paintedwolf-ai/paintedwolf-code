@@ -402,7 +402,7 @@ func TestCitationUncreditedProvenanceAndExecutableRecovery(t *testing.T) {
 			// Executing the direct query against the returned serving database actually credits
 			// the record and clears the uncredited attribution.
 			msgRel, _ := recordrelations.Lookup("messages")
-			direct := shell.DirectRecordQuery(msgRel, msgRel.Database, auth.Database)
+			direct := directRecordQuery(msgRel, msgRel.Database, auth.Database)
 			_, recovered := runRecordsCommand(t, f, direct)
 			if len(recovered) != 1 || recovered[0].Kind != "recall" {
 				t.Fatalf("executing DirectQuery %q delivered %+v, want 1 recall", direct, recovered)
@@ -421,7 +421,7 @@ func TestCitationUncreditedProvenanceAndExecutableRecovery(t *testing.T) {
 		if !ok {
 			t.Fatal("scan_findings missing from catalog")
 		}
-		scanQuery := shell.DirectRecordQuery(scanRel, scanRel.Database, `"$db/root.db"`)
+		scanQuery := directRecordQuery(scanRel, scanRel.Database, `"$db/root.db"`)
 		if scanQuery == "" {
 			t.Fatal("DirectRecordQuery(scan_findings) returned empty query")
 		}
@@ -676,7 +676,7 @@ func TestOfferedRecordQueriesOpenTheDatabaseThatServed(t *testing.T) {
 			return "sqlite3 -readonly " + got.Database + ` "` + got.Query + `"`, root
 		}
 		rel, _ := recordrelations.Lookup(got.Relation)
-		return shell.DirectRecordQuery(rel, rel.Database, got.Database), root
+		return directRecordQuery(rel, rel.Database, got.Database), root
 	}
 	for _, rel := range recordrelations.All() {
 		if rel.Evidence.Kind == "" || rel.Evidence.Kind == "none" {
@@ -797,4 +797,39 @@ func TestCitationRecoveryReadsTheCitedRow(t *testing.T) {
 			}
 		})
 	}
+}
+
+// DirectRecordQuery returns an executable read-only sqlite3 query for rel's
+// identity and content columns, or "" if a database of the given kind does not
+// serve rel or rel needs function arguments. operand is the quoted command word
+// for that database.
+func directRecordQuery(rel recordrelations.Relation, kind recordrelations.Database, operand string) string {
+	if rel.Name == "" || operand == "" || rel.Database != kind || len(rel.Arguments) > 0 || len(rel.Evidence.Identity) == 0 || len(rel.Evidence.Content) == 0 {
+		return ""
+	}
+	cols := make([]string, 0, len(rel.Evidence.Identity)+len(rel.Evidence.Content))
+	seen := map[string]bool{}
+	for _, c := range append(append([]string(nil), rel.Evidence.Identity...), rel.Evidence.Content...) {
+		if !seen[c] {
+			seen[c] = true
+			cols = append(cols, c)
+		}
+	}
+	q := "SELECT " + strings.Join(cols, ", ") + " FROM " + string(rel.Name)
+	if len(rel.Requires) > 0 {
+		preds := make([]string, 0, len(rel.Requires))
+		for _, req := range rel.Requires {
+			if req.Column == "" || req.From.Relation == "" || req.From.Column == "" {
+				return ""
+			}
+			sub := "SELECT " + req.From.Column + " FROM " + string(req.From.Relation)
+			if req.From.Order != "" {
+				sub += " ORDER BY " + req.From.Order + " DESC"
+			}
+			sub += " LIMIT 1"
+			preds = append(preds, req.Column+" = ("+sub+")")
+		}
+		q += " WHERE " + strings.Join(preds, " AND ")
+	}
+	return "sqlite3 -readonly " + operand + ` "` + q + `"`
 }

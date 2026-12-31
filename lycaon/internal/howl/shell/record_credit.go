@@ -198,41 +198,6 @@ func evidenceRelationsRead(p *admit.Plan, servedBy func(name string) []string) [
 	return out
 }
 
-// DirectRecordQuery returns an executable read-only sqlite3 query for rel's
-// identity and content columns, or "" if a database of the given kind does not
-// serve rel or rel needs function arguments. operand is the quoted command word
-// for that database.
-func DirectRecordQuery(rel recordrelations.Relation, kind recordrelations.Database, operand string) string {
-	if rel.Name == "" || operand == "" || rel.Database != kind || len(rel.Arguments) > 0 || len(rel.Evidence.Identity) == 0 || len(rel.Evidence.Content) == 0 {
-		return ""
-	}
-	cols := make([]string, 0, len(rel.Evidence.Identity)+len(rel.Evidence.Content))
-	seen := map[string]bool{}
-	for _, c := range append(append([]string(nil), rel.Evidence.Identity...), rel.Evidence.Content...) {
-		if !seen[c] {
-			seen[c] = true
-			cols = append(cols, c)
-		}
-	}
-	q := "SELECT " + strings.Join(cols, ", ") + " FROM " + string(rel.Name)
-	if len(rel.Requires) > 0 {
-		preds := make([]string, 0, len(rel.Requires))
-		for _, req := range rel.Requires {
-			if req.Column == "" || req.From.Relation == "" || req.From.Column == "" {
-				return ""
-			}
-			sub := "SELECT " + req.From.Column + " FROM " + string(req.From.Relation)
-			if req.From.Order != "" {
-				sub += " ORDER BY " + req.From.Order + " DESC"
-			}
-			sub += " LIMIT 1"
-			preds = append(preds, req.Column+" = ("+sub+")")
-		}
-		q += " WHERE " + strings.Join(preds, " AND ")
-	}
-	return "sqlite3 -readonly " + operand + ` "` + q + `"`
-}
-
 func newUncreditedRead(rel recordrelations.Relation, servedBy, reason string) UncreditedRecordRead {
 	return UncreditedRecordRead{
 		Relation:     string(rel.Name),
