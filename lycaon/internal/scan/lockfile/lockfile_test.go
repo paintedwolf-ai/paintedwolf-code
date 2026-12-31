@@ -148,11 +148,11 @@ func TestLockedPackagesNameTheRequirementsThatBringThemIn(t *testing.T) {
 			graph, err := Parse(file, []byte(text))
 			testutil.FailErr(t, "parse", err)
 			for p, requirements := range want {
-				if got, locked := graph.BroughtInBy(p); !locked || !slices.Equal(got, requirements) {
-					t.Errorf("%v is brought in by %v (locked %v), want %v", p, got, locked, requirements)
+				if got := graph.BroughtInBy(p); !slices.Equal(got, requirements) {
+					t.Errorf("%v is brought in by %v, want %v", p, got, requirements)
 				}
 			}
-			if got, locked := graph.BroughtInBy(Package{"shared", "3.0.0"}); locked {
+			if got := graph.BroughtInBy(Package{"shared", "3.0.0"}); len(got) != 0 {
 				t.Errorf("a version that is not locked is brought in by %v", got)
 			}
 		})
@@ -243,8 +243,8 @@ source = { registry = "a" }`,
 				"leaf":   {{"left", "1"}},
 				"bridge": {{"left", "1"}, {"right", "1"}},
 			} {
-				got, locked := graph.BroughtInBy(Package{name, "1"})
-				if !locked || !slices.Equal(got, want) {
+				got := graph.BroughtInBy(Package{name, "1"})
+				if !slices.Equal(got, want) {
 					t.Errorf("%s: got %v, want %v", name, got, want)
 				}
 			}
@@ -274,8 +274,8 @@ snapshots:
 			graph, err := Parse(file, []byte(lock))
 			testutil.FailErr(t, "parse", err)
 			for _, name := range []string{"long", "leaf"} {
-				got, locked := graph.BroughtInBy(Package{name, "1"})
-				if !locked || !slices.Equal(got, []Package{{"other", "1"}, {"short", "1"}}) {
+				got := graph.BroughtInBy(Package{name, "1"})
+				if !slices.Equal(got, []Package{{"other", "1"}, {"short", "1"}}) {
 					t.Errorf("%s: got %v, want both aliases", name, got)
 				}
 			}
@@ -311,8 +311,8 @@ snapshots:
 			graph, err := Parse(file, []byte(text))
 			testutil.FailErr(t, "parse", err)
 			for version, want := range map[string][]Package{"1": {{"left", "1"}}, "2": {}} {
-				got, locked := graph.BroughtInBy(Package{"leaf", version})
-				if !locked || !slices.Equal(got, want) {
+				got := graph.BroughtInBy(Package{"leaf", version})
+				if !slices.Equal(got, want) {
 					t.Errorf("leaf %s: got %v, want %v", version, got, want)
 				}
 			}
