@@ -153,7 +153,8 @@ func (p *Prepared) Facts() (PlanFacts, error) {
 			seenSchema[sc] = true
 			out.Schemas = append(out.Schemas, sc)
 		}
-		if p.owner.s.records.Unserved(sc, rel) {
+		// A saved table can have the name of a relation of another database.
+		if !found && p.owner.s.records.Unserved(sc, rel) {
 			out.Unserved = append(out.Unserved, rel)
 		}
 		if len(cols) == 0 {

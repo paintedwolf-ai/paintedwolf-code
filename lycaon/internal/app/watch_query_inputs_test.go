@@ -372,10 +372,24 @@ func TestWatchedChangesNameTheirPlace(t *testing.T) {
 		}
 	}
 	for _, table := range inputs {
-		var column string
-		testutil.FailErr(t, "find a column of "+table, app.DB.QueryRowContext(t.Context(), `SELECT name FROM pragma_table_info(?1) WHERE cid = 0`, table).Scan(&column))
-		exec(fmt.Sprintf(`UPDATE %q SET %q = %q`, table, column, column))
+		var statement string
+		switch table {
+		case "worker_messages":
+			// A sent message never changes.
+			continue
+		case "worker_rounds":
+			statement = `UPDATE worker_rounds SET brief = brief WHERE settled_at IS NULL`
+		case "workers":
+			statement = `UPDATE workers SET updated_at = updated_at`
+		default:
+			var column string
+			testutil.FailErr(t, "find a column of "+table, app.DB.QueryRowContext(t.Context(), `SELECT name FROM pragma_table_info(?1) WHERE cid = 0`, table).Scan(&column))
+			statement = fmt.Sprintf(`UPDATE %q SET %q = %q`, table, column, column)
+		}
+		exec(statement)
 	}
+	exec(`INSERT INTO worker_messages (id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal, body, needs_reply, operation_id, created_at)
+		VALUES ('watched-message-3', 'worker-watched-job', 3, 'coordinator', 'sender', 'worker', 2, 'text', 0, 'message-3', ?1)`, at)
 	exec(`INSERT INTO worker_result_dispositions (result_id, worker_id) VALUES ('watched-result', 'worker-watched-job')`)
 	exec(`INSERT INTO worker_round_openings (worker_id, round, seq) VALUES ('worker-watched-job', 2, 1)`)
 	exec(`INSERT INTO worker_message_reads (worker_id, seq, reader_session_id, read_at, source) VALUES ('worker-watched-job', 1, 'watched-child', ?1, 'presented')`, at)
