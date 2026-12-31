@@ -552,10 +552,7 @@ func (r Reader) CanWriteRecordRelation(name recordrelations.Name, form recordrel
 	if !r.CanQueryTable(string(name)) {
 		return false
 	}
-	mode := recordrelations.WriteModeNormal
-	if r.origin.host.SessionMode == string(api.SessionModeAsk) {
-		mode = recordrelations.WriteModeAsk
-	}
+	mode := recordrelations.WriteModeFor(r.origin.host.SessionMode == string(api.SessionModeAsk))
 	rel, _ := recordrelations.Lookup(string(name))
 	return r.view.RecordReach.MayState(rel, form, columns, mode, func(service string) bool {
 		return slices.Contains(r.view.RecordServices, service)

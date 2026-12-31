@@ -16,7 +16,9 @@ import (
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/workercloseout"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/worker/taskbrief"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -149,7 +151,7 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 	if parked, err := e.isWaiting(ctx, task.ID, task.ChildSessionID); err != nil || parked {
 		return parkedResult, err
 	}
-	preambleReader, err := e.Sessions.WorkerRequestReader(ctx, parentID, task.ChildSessionID, agentType)
+	preambleReader, err := e.Sessions.WorkerRequestReader(workercontext.WithJob(ctx, task.ID), parentID, task.ChildSessionID, agentType)
 	if err != nil {
 		return api.WorkerResult{}, fmt.Errorf("worker task preamble reader: %w", err)
 	}
@@ -171,11 +173,11 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 		}
 		var touchPaths []string
 		if e.TouchPaths != nil {
-			paths, err := e.TouchPaths.PhaseTouchPaths(ctx, parentID)
+			var err error
+			touchPaths, err = e.TouchPaths.PhaseTouchPaths(ctx, parentID)
 			if err != nil {
-				return api.WorkerResult{}, fmt.Errorf("worker task phase paths: %w", err)
+				return api.WorkerResult{}, fmt.Errorf("worker task phase touch paths: %w", err)
 			}
-			touchPaths = paths
 		}
 		builtPrompt, err := taskbrief.BuildPrompt(ctx, e.Injects, preambleReader, parentID, run.ProjectDir, touchPaths, task.Scope, prompt)
 		if err != nil {
@@ -459,5 +461,10 @@ func normalizeWorkerInstructions(task *api.WorkerTask, allowEmptyPrompt bool) er
 	if task.Brief == "" {
 		return fmt.Errorf("worker brief required")
 	}
+	files, err := workerrecords.TextList(task.Files)
+	if err != nil {
+		return fmt.Errorf("worker files: %w", err)
+	}
+	task.Files = files
 	return nil
 }

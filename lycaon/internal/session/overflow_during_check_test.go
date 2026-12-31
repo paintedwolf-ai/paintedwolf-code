@@ -47,18 +47,19 @@ func TestOverflowDuringCheckRemainsStale(t *testing.T) {
 	bindWorkerFixture(t, sessionStore.DB(), jobID, overlay, primary, "")
 
 	workerCtx := workercontext.WithJob(ctx, jobID)
-	// Start a real verification program and pause it while running using deterministic channels (no sleeping).
-	program := programtest.NewWaitingProgram(programtest.NewManualClock(), func(now time.Time) commandprogram.WaitState {
-		return commandprogram.WaitState{Statement: "verify", Until: now.Add(200 * time.Millisecond)}
-	})
+	// Hold the check open from right after it reads its source.
+	began, resume := make(chan struct{}), make(chan struct{})
 	pf := programtest.New(t, programtest.Options{Session: child.ID})
 	pf.Runtime.Evaluate = func(ctx context.Context, snapshot commandsurface.ProgramSnapshot, ports commandprogram.EvaluationPorts) (commandprogram.ProgramOutcome, error) {
-		if outcome, err := program.Evaluate(ctx, snapshot, ports); err != nil {
-			return outcome, err
+		read := ports.Checks.Reading
+		ports.Checks.Reading = func(ctx context.Context) commandprogram.SourceReading {
+			reading := read(ctx)
+			close(began)
+			<-resume
+			return reading
 		}
 		return commandprogram.Evaluate(ctx, snapshot, ports)
 	}
-	pf.Runtime.Clock = program.Clock
 	out := &tools.ToolInvocationOut{}
 
 	// Perform fixture setup (which may call t.Fatalf) on the test goroutine before launching the worker goroutine.
@@ -86,12 +87,12 @@ func TestOverflowDuringCheckRemainsStale(t *testing.T) {
 
 	// Wait until the verification check is actively running, then deliver a watcher overflow.
 	select {
-	case <-program.Blocked:
+	case <-began:
 	case runErr := <-done:
-		t.Fatalf("verify program exited before blocking: %v", runErr)
+		t.Fatalf("verify program ended before its check began: %v", runErr)
 	}
 	mgr.Workers.Workspaces.RecordWatcherOverflow(jobID, "", "overflow_during_check")
-	program.EndWait()
+	close(resume)
 
 	testutil.FailErr(t, "verify run", <-done)
 	if out.SourceRun == nil {

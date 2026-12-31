@@ -1,4 +1,4 @@
-package command
+package programstages
 
 import (
 	"context"
@@ -50,11 +50,11 @@ func confinedStage(lease bgprocess.StageLease) bgprocess.ProgramStage {
 }
 
 // continueAsJob binds tracker to a program job that runs until the test ends.
-func continueAsJob(t *testing.T, registry *bgprocess.Registry, tracker *stageTracker) string {
+func continueAsJob(t *testing.T, registry *bgprocess.Registry, tracker *Tracker) string {
 	t.Helper()
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
-	handle, err := tracker.bind(func(history bgprocess.ProgramHistory, _ confine.SandboxRefusals) (string, error) {
+	handle, err := tracker.Bind(func(history bgprocess.ProgramHistory, _ confine.SandboxRefusals) (string, error) {
 		return registry.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
 			SessionID: "session", CommandLine: "colima start", OriginTool: "command", ToolCallID: "call", History: history,
 			Run: func(ctx context.Context, _, _ io.Writer) (bgprocess.ProgramJobResult, error) {
@@ -65,8 +65,8 @@ func continueAsJob(t *testing.T, registry *bgprocess.Registry, tracker *stageTra
 				return bgprocess.ProgramJobResult{}, nil
 			},
 		})
-	}, func(handle string) func(bgprocess.ProgramStage) stageSettler {
-		return func(stage bgprocess.ProgramStage) stageSettler {
+	}, func(handle string) func(bgprocess.ProgramStage) Settler {
+		return func(stage bgprocess.ProgramStage) Settler {
 			return registry.AttachProgramStage(context.WithoutCancel(t.Context()), "session", handle, stage)
 		}
 	})
@@ -93,16 +93,16 @@ func nextNotice(t *testing.T, notices chan bgprocess.RefusalNotice) bgprocess.Re
 func TestContinuedProgramCarriesItsForegroundStages(t *testing.T) {
 	hooks, _ := refusalNotices()
 	registry := bgprocess.NewRegistry(bgprocess.DefaultConfig(), hooks)
-	tracker := &stageTracker{}
-	ctx := withStageTracker(t.Context(), tracker)
+	tracker := &Tracker{}
+	ctx := WithTracker(t.Context(), tracker)
 
 	settled := &stageLease{}
-	settleFirst := attachProgramStage(ctx, confinedStage(settled))
+	settleFirst := Attach(ctx, confinedStage(settled))
 	settled.refuse("/Users/person/.lima/colima/lima.sock")
 	settleFirst(settled.Refusals(), []confine.EgressHost{{Host: "github.com", Port: 443}})
 
 	running := &stageLease{}
-	settleRunning := attachProgramStage(ctx, confinedStage(running))
+	settleRunning := Attach(ctx, confinedStage(running))
 	running.refuse("/Users/person/.lima/colima/ha.sock")
 
 	handle := continueAsJob(t, registry, tracker)
@@ -134,12 +134,12 @@ func TestContinuedProgramCarriesItsForegroundStages(t *testing.T) {
 func TestStagesAfterContinuationAttachToTheJob(t *testing.T) {
 	hooks, notices := refusalNotices()
 	registry := bgprocess.NewRegistry(bgprocess.DefaultConfig(), hooks)
-	tracker := &stageTracker{}
-	ctx := withStageTracker(t.Context(), tracker)
+	tracker := &Tracker{}
+	ctx := WithTracker(t.Context(), tracker)
 	handle := continueAsJob(t, registry, tracker)
 
 	later := &stageLease{}
-	attachProgramStage(ctx, confinedStage(later))
+	Attach(ctx, confinedStage(later))
 	later.refuse("/dev/bpf0")
 	if notice := nextNotice(t, notices); notice.Handle != handle || notice.Unshown != 1 {
 		t.Fatalf("later stage notice = %+v", notice)
@@ -149,10 +149,10 @@ func TestStagesAfterContinuationAttachToTheJob(t *testing.T) {
 func TestSettledStagesBeforeContinuationAreNotNoticedAgain(t *testing.T) {
 	hooks, _ := refusalNotices()
 	registry := bgprocess.NewRegistry(bgprocess.DefaultConfig(), hooks)
-	tracker := &stageTracker{}
-	ctx := withStageTracker(t.Context(), tracker)
+	tracker := &Tracker{}
+	ctx := WithTracker(t.Context(), tracker)
 	lease := &stageLease{}
-	settle := attachProgramStage(ctx, confinedStage(lease))
+	settle := Attach(ctx, confinedStage(lease))
 	lease.refuse("/Users/person/.lima/colima/ha.sock")
 	settle(lease.Refusals(), nil)
 
@@ -162,10 +162,10 @@ func TestSettledStagesBeforeContinuationAreNotNoticedAgain(t *testing.T) {
 	}
 }
 
-func heldRefusalSignal(t *testing.T, tracker *stageTracker) chan struct{} {
+func heldRefusalSignal(t *testing.T, tracker *Tracker) chan struct{} {
 	t.Helper()
 	signal := make(chan struct{}, 4)
-	tracker.onHeldRefusal(func() { signal <- struct{}{} })
+	tracker.OnHeldRefusal(func() { signal <- struct{}{} })
 	return signal
 }
 
@@ -179,17 +179,17 @@ func awaitSignal(t *testing.T, signal chan struct{}) {
 }
 
 func TestHeldStageRefusalSignalsOnceForAParkedProgram(t *testing.T) {
-	tracker := &stageTracker{}
-	ctx := withStageTracker(t.Context(), tracker)
+	tracker := &Tracker{}
+	ctx := WithTracker(t.Context(), tracker)
 	lease := &stageLease{}
-	attachProgramStage(ctx, confinedStage(lease))
+	Attach(ctx, confinedStage(lease))
 	signal := heldRefusalSignal(t, tracker)
 
 	lease.refuse("/Users/person/.lima/colima/ha.sock")
 	awaitSignal(t, signal)
 	lease.refuse("/Users/person/.lima/colima/ssh.sock")
 	later := &stageLease{}
-	attachProgramStage(ctx, confinedStage(later))
+	Attach(ctx, confinedStage(later))
 	later.refuse("/dev/bpf0")
 	if len(signal) != 0 {
 		t.Fatalf("held refusals signalled %d more times", len(signal))
@@ -197,31 +197,31 @@ func TestHeldStageRefusalSignalsOnceForAParkedProgram(t *testing.T) {
 }
 
 func TestHeldStageRefusedBeforeTheParkSignals(t *testing.T) {
-	tracker := &stageTracker{}
-	ctx := withStageTracker(t.Context(), tracker)
+	tracker := &Tracker{}
+	ctx := WithTracker(t.Context(), tracker)
 	lease := &stageLease{}
-	attachProgramStage(ctx, confinedStage(lease))
+	Attach(ctx, confinedStage(lease))
 	lease.refuse("/Users/person/.lima/colima/ha.sock")
 	awaitSignal(t, heldRefusalSignal(t, tracker))
 }
 
 func TestStageHeldAfterTheParkSignalsWhenRefused(t *testing.T) {
-	tracker := &stageTracker{}
-	ctx := withStageTracker(t.Context(), tracker)
+	tracker := &Tracker{}
+	ctx := WithTracker(t.Context(), tracker)
 	signal := heldRefusalSignal(t, tracker)
 	lease := &stageLease{}
 	lease.refuse("/Users/person/.lima/colima/ha.sock")
-	attachProgramStage(ctx, confinedStage(lease))
+	Attach(ctx, confinedStage(lease))
 	awaitSignal(t, signal)
 }
 
 func TestHeldRefusalsAfterContinuationBelongToTheJob(t *testing.T) {
 	hooks, notices := refusalNotices()
 	registry := bgprocess.NewRegistry(bgprocess.DefaultConfig(), hooks)
-	tracker := &stageTracker{}
-	ctx := withStageTracker(t.Context(), tracker)
+	tracker := &Tracker{}
+	ctx := WithTracker(t.Context(), tracker)
 	lease := &stageLease{}
-	attachProgramStage(ctx, confinedStage(lease))
+	Attach(ctx, confinedStage(lease))
 	continueAsJob(t, registry, tracker)
 	signal := heldRefusalSignal(t, tracker)
 
@@ -233,11 +233,11 @@ func TestHeldRefusalsAfterContinuationBelongToTheJob(t *testing.T) {
 }
 
 func TestFloorRefusalOnAHeldStageSignals(t *testing.T) {
-	tracker := &stageTracker{}
-	ctx := withStageTracker(t.Context(), tracker)
+	tracker := &Tracker{}
+	ctx := WithTracker(t.Context(), tracker)
 	signal := heldRefusalSignal(t, tracker)
 	lease := &stageLease{}
-	attachProgramStage(ctx, confinedStage(lease))
+	Attach(ctx, confinedStage(lease))
 	lease.mu.Lock()
 	lease.refusals = append(lease.refusals, confine.SandboxRefusal{Operation: "file-read-data", Target: "/proc/kcore", Count: 1, Recovery: confine.RecoverNone})
 	listeners := append([]func(){}, lease.listeners...)

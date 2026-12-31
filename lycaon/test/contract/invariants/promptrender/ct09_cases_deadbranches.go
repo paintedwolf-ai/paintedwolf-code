@@ -28,6 +28,9 @@ func deadBranchCases() []hoststate.CustomizationCase {
 		// Restores files and dispatches without a mutating command: a
 		// surface card that may edit and dispatch without running commands.
 		ownCoordinatorProfile("coordinator-edit-and-dispatch", investigateAllLoadedSeed()),
+		// Restores files and runs a mutating command without dispatch: a
+		// surface card that may edit and run commands.
+		ownCoordinatorProfile("coordinator-edit-and-run", investigateAllLoadedSeed()),
 		// Holds scan_pack without scan_summary on a vet surface: witnesses
 		// coordinator-surface-vet's else arm with scan_pack offered.
 		ownCoordinatorProfile("coordinator-scan-pack-only", vetAllLoadedSeed()),

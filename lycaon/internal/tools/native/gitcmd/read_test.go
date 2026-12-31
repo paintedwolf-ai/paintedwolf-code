@@ -336,7 +336,13 @@ var readCases = []string{
 	"git config --get no.such",
 	"git stash list", "git worktree list", "git worktree list --porcelain",
 	"git ls-files", "git ls-files -m", "git ls-files -o --exclude-standard", "git ls-files -s", "git ls-files --cached -- sub",
-	"git ls-files -z",
+	"git ls-files -z", "git ls-files --error-unmatch a.txt", "git ls-files --error-unmatch new.txt", "git ls-files -u",
+	"git ls-files -o -i --exclude-standard", "git ls-files -o --directory", "git -C sub ls-files --full-name",
+	"git check-ignore a.txt", "git check-ignore -v ignored/build.log", "git check-ignore -v -n a.txt ignored/build.log",
+	"git check-ignore -q ignored/build.log", "git check-ignore --no-index a.txt", "git -C sub check-ignore b.txt",
+	"git log --follow --oneline -- a.txt", "git log -S one --oneline", "git log -Gone --oneline", "git log --numstat --oneline",
+	"git log --shortstat --oneline", "git log --date=iso -n 1", "git log --diff-filter=A --oneline", "git log -i --grep=SECOND --oneline",
+	"git show -p --date=iso", "git show --numstat", "git show --shortstat",
 	"git --no-pager log --oneline", "git -c core.quotepath=false status -s", "git -C sub log --oneline",
 	"git -C sub rev-parse --show-prefix", "git -C sub ls-files",
 	"git log --oneline nope", "git show nope",
@@ -345,6 +351,8 @@ var readCases = []string{
 func TestReadFormsMatchBundledGit(t *testing.T) {
 	t.Parallel()
 	base := newHarness(t)
+	base.write(".git/info/exclude", "ignored/\n")
+	base.write("ignored/build.log", "log\n")
 	for _, line := range readCases {
 		t.Run(line, func(t *testing.T) {
 			t.Parallel()
@@ -406,9 +414,11 @@ func TestEverydayFormsGolden(t *testing.T) {
 			t.Fatalf("%s:\nstdout %q\nwant   %q\nresult %+v err %v", c.argv, r.stdout, c.stdout, r.result, r.err)
 		}
 	}
-	diff := h.exec("git", "diff", "--exit-code", "--quiet")
-	if diff.result.Status != 1 || !diff.result.PublicationEligible || diff.result.PublicationBasis != toolcontract.NativeComparisonPublication {
-		t.Fatalf("diff --exit-code: %+v", diff.result)
+	for _, argv := range [][]string{{"git", "diff", "--exit-code", "--quiet"}, {"git", "check-ignore", "a.txt"}} {
+		answer := h.exec(argv...)
+		if answer.result.Status != 1 || !answer.result.PublicationEligible || answer.result.PublicationBasis != toolcontract.NativeComparisonPublication {
+			t.Fatalf("%v: %+v", argv, answer.result)
+		}
 	}
 }
 

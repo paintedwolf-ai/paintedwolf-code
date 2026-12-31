@@ -1,6 +1,7 @@
 package projectcontrol
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -201,25 +202,24 @@ func (m *Service) forceCancelDependents(ctx context.Context, projectID, rootID s
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		sessionID := strings.TrimSpace(overlay.SessionID)
-		overlayID := strings.TrimSpace(overlay.OverlayID)
-		if sessionID == "" || overlayID == "" {
-			continue
-		}
-		if _, err := m.RejectOverlay(ctx, sessionID, overlayID, reason); err != nil {
+		discarded, err := m.discardOverlay(ctx, overlay, reason)
+		if err != nil {
 			after, recheckErr := m.recheckDependents(ctx, projectID, rootID, hooks.ReadDocuments)
 			if recheckErr != nil {
 				return recheckErr
 			}
-			if containsOverlay(after.Overlays, overlayID) {
+			if hasUnconfirmedDependents(dependents, after) {
+				return &DependentsChangedError{Dependents: after}
+			}
+			if containsOverlay(after.Overlays, overlay.OverlayID) {
 				return &ForceStopError{
-					Message: fmt.Sprintf("could not discard unmerged worker result %s: %v", overlayID, err),
+					Message: fmt.Sprintf("could not discard unmerged worker result %s: %v", cmp.Or(overlay.Worker, overlay.OverlayID), err),
 					Err:     err,
 				}
 			}
 			continue
 		}
-		if hooks.OnOverlayDiscarded != nil {
+		if discarded && hooks.OnOverlayDiscarded != nil {
 			hooks.OnOverlayDiscarded()
 		}
 	}
@@ -227,6 +227,23 @@ func (m *Service) forceCancelDependents(ctx context.Context, projectID, rootID s
 		m.enqueueRootDetachCanceledKick(ctx, projectID, rootID, detachedLabel, dependents)
 	}
 	return nil
+}
+
+// discardOverlay rejects a change, or gives it up without a review when its job
+// cannot be read. discarded is false for a change that belongs to no chat.
+func (m *Service) discardOverlay(ctx context.Context, overlay RootDependentOverlay, reason string) (discarded bool, err error) {
+	if overlay.Unreadable {
+		if m.overlayPromoter == nil {
+			return false, errors.New("worker results are not configured")
+		}
+		return true, m.overlayPromoter.DiscardUnreadable(ctx, overlay.SessionID, overlay.JobID)
+	}
+	sessionID, overlayID := strings.TrimSpace(overlay.SessionID), strings.TrimSpace(overlay.OverlayID)
+	if sessionID == "" || overlayID == "" {
+		return false, nil
+	}
+	_, err = m.RejectOverlay(ctx, sessionID, overlayID, reason)
+	return true, err
 }
 
 // RecheckProjectDependents reads live dependents across the whole project,
@@ -294,10 +311,10 @@ func hasUnconfirmedDependents(confirmed, live RootDependents) bool {
 	}
 	overlays := make(map[string]struct{}, len(confirmed.Overlays))
 	for _, o := range confirmed.Overlays {
-		overlays[o.OverlayID] = struct{}{}
+		overlays[o.identity()] = struct{}{}
 	}
 	for _, o := range live.Overlays {
-		if _, ok := overlays[o.OverlayID]; !ok {
+		if _, ok := overlays[o.identity()]; !ok {
 			return true
 		}
 	}

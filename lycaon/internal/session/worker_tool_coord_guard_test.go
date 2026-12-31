@@ -44,7 +44,7 @@ func TestBeforeWorkerWriteRejectsReadScopedMutation(t *testing.T) {
 	})
 	testutil.FailErr(t, "enqueue read worker", err)
 	tctx := tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: "job-read"}, Turn: tools.InvocationTurn{TurnSurfaceID: "implement_dispatch"}}
-	err = mgr.Workers.Workspaces.BeforeWorkerWrite(context.Background(), tctx, "src/foo.go")
+	err = mgr.Workers.Workspaces.BeforeWorkerWrite(context.Background(), tctx, tools.WorkerWriteTarget{RootID: "root", Path: "src/foo.go"})
 	if err == nil {
 		t.Fatal("expected read-scoped mutation reject")
 	}
@@ -70,7 +70,7 @@ func TestBeforeWorkerWriteAllowsPathOutsideSuggestion(t *testing.T) {
 		Scope: &writeScope, Status: api.WorkerStatusRunning,
 	})
 	testutil.FailErr(t, "enqueue write worker", err)
-	err = mgr.Workers.Workspaces.BeforeWorkerWrite(context.Background(), tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: "job-write"}}, "src/outside.go")
+	err = mgr.Workers.Workspaces.BeforeWorkerWrite(context.Background(), tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: "job-write"}}, tools.WorkerWriteTarget{RootID: "root", Path: "src/outside.go"})
 	testutil.FailErr(t, "write outside suggested path", err)
 }
 

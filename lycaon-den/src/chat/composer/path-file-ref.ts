@@ -53,13 +53,16 @@ export function pathFileChipLabel(args: {
   return label;
 }
 
+/** A path the host reads as an attached folder: @label/… or $variable/…. */
+const FOLDER_ADDRESS = /^(@|\$([A-Za-z_]\w*|\{[A-Za-z_]\w*\})(\/|$))/;
+
 /** Effective wire path for a root-relative path-file/path-folder reference. */
 export function effectiveRootRelativeWirePath(
   path: string,
   preserveWirePath?: boolean,
 ): string {
   if (preserveWirePath) return path;
-  return path.startsWith("@") ? `./${path}` : path;
+  return FOLDER_ADDRESS.test(path) ? `./${path}` : path;
 }
 
 export function samePathFileRange(

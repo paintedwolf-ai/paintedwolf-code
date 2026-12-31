@@ -7,7 +7,7 @@ Application errors are clues, not host decisions. Read {% if profile_has_command
 | Observed need or boundary | Next move |
 |---------------------------|-----------|
 | Client resolves locally under mediation | Check proxy support and configuration; the broker resolves proxied hostnames. Use direct IP only when the required client cannot use the mediated route. |
-| UDP or a confirmed raw-network requirement | `command` with `capability_request.direct_ip` and declared destinations. SOCKS carries TCP only. |
+| UDP or a confirmed raw-network requirement | {% if runner_direct_ip_tools %}Request `capability_request.direct_ip` on `{{ runner_direct_ip_tools|join:"` or `" }}` with declared destinations.{% else %}No offered tool accepts a direct IP request.{% endif %} SOCKS carries TCP only. |
 | TCP listener | {% if runner_local_listen_tools %}Declare `capability_request.local_listen` with its ports.{% else %}No offered tool accepts a local listener request.{% endif %} An `EPERM` string alone does not prove this boundary. |
 | Unix socket path | Request that exact `capability_request.socket_paths` route or the matching host resource. |
 | Loopback connection | {% if runner_loopback_connect_tools %}Declare `capability_request.loopback_connect` for its ports{% else %}No offered tool accepts a loopback connect request{% endif %}; listening is separate. |

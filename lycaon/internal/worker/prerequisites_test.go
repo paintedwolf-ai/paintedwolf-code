@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,8 +20,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/worker/jobstate"
-	"github.com/lycaon/lycaon/internal/workerops"
-	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -250,12 +249,12 @@ func TestWorkerMergeStatusBoundaryReadsAndWrites(t *testing.T) {
 	waiting, err := (jobstate.Reader{}).FromRow(ctx, database, consumerRow)
 	testutil.FailErr(t, "read waiting job", err)
 	if waiting.Failure == nil || waiting.Failure.Message == "" || len(waiting.Dependencies) != 1 ||
-		waiting.Dependencies[0].WorkerID != producerID || waiting.Dependencies[0].State != api.WorkerDependencyStateBlocked {
+		waiting.Dependencies[0].WorkerID != producerID || waiting.Dependencies[0].State != api.WorkerDependencyStateUnreadable {
 		t.Fatalf("missing refusal for unknown prerequisite merge status: %+v", waiting)
 	}
 }
 
-func TestDamagedEventRollsBackOnlyTheAffectedClaim(t *testing.T) {
+func TestDamagedJobBlocksOnlyItsOwnClaim(t *testing.T) {
 	for _, damage := range []string{"candidate", "dependent"} {
 		t.Run(damage, func(t *testing.T) {
 			ctx := t.Context()
@@ -276,6 +275,13 @@ func TestDamagedEventRollsBackOnlyTheAffectedClaim(t *testing.T) {
 			}
 			_, err := database.ExecContext(ctx, `UPDATE worker_jobs SET merge_status='typo' WHERE id=?`, bad)
 			testutil.FailErr(t, "damage event source", err)
+			if damage == "dependent" {
+				// The waiting job's damage does not hold back the job it waits for.
+				if job, err := q.ClaimNext(ctx, ClaimRequest{}); err != nil || job == nil || job.ID != first {
+					t.Fatalf("predecessor claim: %+v %v", job, err)
+				}
+				return
+			}
 			if job, err := q.ClaimNext(ctx, ClaimRequest{}); job != nil || !errors.Is(err, jobstate.ErrUnreadableAssignment) {
 				t.Fatalf("unreported event failure: %+v %v", job, err)
 			}
@@ -305,7 +311,6 @@ func TestDependentReleasesWhenFinalCompleteRoundChangedNothing(t *testing.T) {
 	svc := NewSQLServices(database, 2)
 	q := svc.Queue
 	q.SetEventOutbox(eventoutbox.New(database, nil))
-	records := workerrecords.New(database)
 	queries := db.New(database)
 	now := timelayout.Format(time.Now().UTC())
 
@@ -343,7 +348,7 @@ func TestDependentReleasesWhenFinalCompleteRoundChangedNothing(t *testing.T) {
 	testutil.FailErr(t, "enqueue dependent", err)
 
 	// Round 1 still has open changes: dependent must stay held (waiting), never blocked.
-	assertDependentState(t, q, queries, records, depID, false, "waiting", false)
+	assertDependentState(t, q, queries, depID, false, "waiting", false)
 
 	// Shelving Round 1 still holds the dependent and raises a shelved notice.
 	_, err = queries.SetWorkerResultChangeState(t.Context(), db.SetWorkerResultChangeStateParams{
@@ -351,9 +356,13 @@ func TestDependentReleasesWhenFinalCompleteRoundChangedNothing(t *testing.T) {
 		OperationID: "shelve-r1", ShelveReason: "hold for review", ChangedAt: db.NullString(now),
 	})
 	testutil.FailErr(t, "shelve r1", err)
-	assertDependentState(t, q, queries, records, depID, false, "waiting", true)
+	assertDependentState(t, q, queries, depID, false, "waiting", true)
 
 	// Landing Round 1 satisfies the producer's assignment even though Round 2 is aborted.
+	_, err = queries.DisposeWorkerResultsByJob(t.Context(), db.DisposeWorkerResultsByJobParams{
+		JobID: r1ID, ChangeState: "landed", OperationID: "land-r1", ChangedAt: db.NullString(now),
+	})
+	testutil.FailErr(t, "dispose r1 landed", err)
 	testutil.FailErr(t, "mark r1 merged", svc.Promotions.SetMergeStatuses(t.Context(), []MergeStatusUpdate{{JobID: r1ID, Status: api.WorkerMergeStatusMerged}}))
 
 	var eventState string
@@ -363,7 +372,7 @@ func TestDependentReleasesWhenFinalCompleteRoundChangedNothing(t *testing.T) {
 		t.Fatalf("dependent outbox event state = %q, want ready", eventState)
 	}
 
-	assertDependentState(t, q, queries, records, depID, true, "ready", false)
+	assertDependentState(t, q, queries, depID, true, "ready", false)
 	claimed, err := q.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "claim released dependent", err)
 	if claimed.ID != depID {
@@ -380,7 +389,6 @@ func TestRejectedEarlierRoundDoesNotReleaseDependentAfterNoChangeFinalRound(t *t
 	testdbseed.InsertChildSession(t, database, "child-p", "coord")
 	svc := NewSQLServices(database, 2)
 	q := svc.Queue
-	records := workerrecords.New(database)
 	queries := db.New(database)
 	now := timelayout.Format(time.Now().UTC())
 
@@ -420,13 +428,13 @@ func TestRejectedEarlierRoundDoesNotReleaseDependentAfterNoChangeFinalRound(t *t
 	})
 	testutil.FailErr(t, "enqueue dependent", err)
 
-	assertDependentState(t, q, queries, records, depID, false, "blocked", true)
-	blocked, err := queries.ListBlockedWorkerPrerequisites(t.Context())
-	testutil.FailErr(t, "ListBlockedWorkerPrerequisites", err)
+	assertDependentState(t, q, queries, depID, false, "blocked", true)
+	blocked, err := queries.WorkerPrerequisiteStates(t.Context(), "")
+	testutil.FailErr(t, "WorkerPrerequisiteStates", err)
 	gotReason := ""
 	for _, b := range blocked {
 		if b.ConsumerID == depID {
-			gotReason = b.Reason
+			gotReason = jobstate.Prerequisite(b).Reason
 		}
 	}
 	if gotReason != "rejected" {
@@ -459,7 +467,7 @@ func TestRejectedEarlierRoundDoesNotReleaseDependentAfterNoChangeFinalRound(t *t
 	setJobState(t, database, r4ID, api.WorkerStatusComplete, "complete", api.WorkerMergeStatusAborted, now)
 	seedResultRow(t, database, "res-r4", r4ID, "complete", now)
 
-	assertDependentState(t, q, queries, records, depID, true, "ready", false)
+	assertDependentState(t, q, queries, depID, true, "ready", false)
 }
 
 // A shelved result raises a one-time "shelved" notice
@@ -502,15 +510,7 @@ func TestShelvedResultNotifiesOnceAndLandingReleasesDependent(t *testing.T) {
 
 	var notices []string
 	bp := &BlockedPrerequisites{
-		List: func(ctx context.Context) ([]BlockedPrerequisite, error) {
-			rows, err := queries.ListBlockedWorkerPrerequisites(ctx)
-			out := make([]BlockedPrerequisite, 0, len(rows))
-			for _, r := range rows {
-				out = append(out, BlockedPrerequisite{ConsumerJobID: r.ConsumerID, ProducerJobID: r.ProducerJobID, BlockingJobID: r.BlockingJobID, Reason: r.Reason})
-			}
-			return out, err
-		},
-		Jobs: svc.Tasks,
+		List: queries.WorkerPrerequisiteStates,
 		Notify: func(_ context.Context, _, consumer, _, _, reason string) error {
 			notices = append(notices, consumer+":"+reason)
 			return nil
@@ -523,6 +523,10 @@ func TestShelvedResultNotifiesOnceAndLandingReleasesDependent(t *testing.T) {
 	}
 
 	// Landing the shelved result clears the block and releases the dependent.
+	_, err = queries.DisposeWorkerResultsByJob(t.Context(), db.DisposeWorkerResultsByJobParams{
+		JobID: r1ID, ChangeState: "landed", OperationID: "land-r1", ChangedAt: db.NullString(now),
+	})
+	testutil.FailErr(t, "land r1", err)
 	testutil.FailErr(t, "mark r1 merged", svc.Promotions.SetMergeStatuses(t.Context(), []MergeStatusUpdate{{JobID: r1ID, Status: api.WorkerMergeStatusMerged}}))
 
 	bp.Check(t.Context())
@@ -682,7 +686,6 @@ func assertReadinessParityScenario(t *testing.T, sc readinessParityScenario) {
 	svc := NewSQLServices(database, 4)
 	q := svc.Queue
 	queries := db.New(database)
-	records := workerrecords.New(database)
 	now := timelayout.Format(time.Now().UTC())
 
 	var workerID string
@@ -740,21 +743,6 @@ func assertReadinessParityScenario(t *testing.T, sc readinessParityScenario) {
 	wantReady := api.WorkerAssignmentReady(facts)
 	wantState := api.WorkerAssignmentState(facts)
 
-	// 1. NextPendingWorkerJob
-	nextRow, nextErr := queries.NextPendingWorkerJob(t.Context(), db.NextPendingWorkerJobParams{ExecutionTarget: "local", ProjectID: ""})
-	gotNextDep := nextErr == nil && nextRow.ID == depID
-	if gotNextDep != wantReady {
-		t.Fatalf("NextPendingWorkerJob selected dep=%v (id=%q err=%v), want ready=%v", gotNextDep, nextRow.ID, nextErr, wantReady)
-	}
-
-	// 2. PrerequisitePending
-	pending, err := workerops.PrerequisitePending(t.Context(), records.ProducerStateForJob, q.reads.ReadTask, api.WorkerTask{AfterWorkers: []string{firstJobID}})
-	testutil.FailErr(t, "PrerequisitePending", err)
-	if pending != !wantReady {
-		t.Fatalf("PrerequisitePending = %v, want %v", pending, !wantReady)
-	}
-
-	// 3. WorkerPrerequisiteStates via Queue.reads.Get (jobstate.Reader.FromRow)
 	depTask, ok := q.reads.Get(depID)
 	if !ok || len(depTask.Dependencies) != 1 {
 		t.Fatalf("dependent task = %+v, ok=%v", depTask, ok)
@@ -763,36 +751,30 @@ func assertReadinessParityScenario(t *testing.T, sc readinessParityScenario) {
 		t.Fatalf("Dependencies[0].State = %q, want %q", depTask.Dependencies[0].State, wantState)
 	}
 
-	// 4. ListBlockedWorkerPrerequisites
-	blockedRows, err := queries.ListBlockedWorkerPrerequisites(t.Context())
-	testutil.FailErr(t, "ListBlockedWorkerPrerequisites", err)
+	blockedRows, err := queries.WorkerPrerequisiteStates(t.Context(), "")
+	testutil.FailErr(t, "WorkerPrerequisiteStates", err)
 	gotBlock := ""
 	for _, row := range blockedRows {
 		if row.ConsumerID == depID {
-			gotBlock = row.Reason
+			gotBlock = jobstate.Prerequisite(row).Reason
 		}
 	}
 	if gotBlock != sc.wantBlock {
-		t.Fatalf("ListBlockedWorkerPrerequisites reason = %q, want %q", gotBlock, sc.wantBlock)
+		t.Fatalf("WorkerPrerequisiteStates reason = %q, want %q", gotBlock, sc.wantBlock)
 	}
 	if wantReady && gotBlock != "" {
 		t.Fatalf("ready producer reported as blocked (%q)", gotBlock)
 	}
 
-	// 5. ClaimWorkerJob (UPDATE ... RETURNING runs on a write transaction)
-	tx, txErr := database.BeginTx(t.Context(), nil)
-	testutil.FailErr(t, "begin claim tx", txErr)
-	defer func() { _ = tx.Rollback() }()
-	_, claimErr := db.New(tx).ClaimWorkerJob(t.Context(), db.ClaimWorkerJobParams{
-		ID: depID, StartedAt: db.NullString(now), ClaimedBy: db.NullString("test"),
-		ClaimToken: db.NullString("tok-1"), HeartbeatAt: db.NullString(now),
-		LeaseExpiresAt: db.NullString(now), EligibleMs: time.Now().UnixMilli(), MaxRunning: 4,
-	})
-	gotClaimed := claimErr == nil
-	if gotClaimed != wantReady {
-		t.Fatalf("ClaimWorkerJob claimed=%v (err=%v), want ready=%v", gotClaimed, claimErr, wantReady)
+	// Readiness is checked in the transaction that claims the job.
+	claimed, claimErr := q.store.claimJob(t.Context(), depID, ClaimRequest{ClaimedBy: "test"}, 4)
+	if wantReady {
+		if claimErr != nil || claimed == nil || claimed.ID != depID {
+			t.Fatalf("claim = %+v, %v", claimed, claimErr)
+		}
+	} else if claimed != nil || !errors.Is(claimErr, ErrWorkerPrerequisitesPending) {
+		t.Fatalf("unexpected claim of held dependent = %+v, %v", claimed, claimErr)
 	}
-	_ = tx.Rollback()
 
 	// Property: whenever a producer raises a "shelved" notice, landing that
 	// shelved result (with any earlier unlanded results in its lineage) must
@@ -801,19 +783,23 @@ func assertReadinessParityScenario(t *testing.T, sc readinessParityScenario) {
 		for idx, r := range sc.rounds {
 			if r.settled && r.checkpoint != "" && (r.changeDisp == "shelved" || r.changeDisp == "") {
 				jobID := fmt.Sprintf("p-job-%d", idx+1)
+				_, err := queries.DisposeWorkerResultsByJob(t.Context(), db.DisposeWorkerResultsByJobParams{
+					JobID: jobID, ChangeState: "landed", OperationID: "land-" + jobID, ChangedAt: db.NullString(now),
+				})
+				testutil.FailErr(t, "land shelved lineage "+jobID, err)
 				testutil.FailErr(t, "mark merged "+jobID, svc.Promotions.SetMergeStatuses(t.Context(), []MergeStatusUpdate{{JobID: jobID, Status: api.WorkerMergeStatusMerged}}))
 			}
 		}
-		afterNext, afterErr := queries.NextPendingWorkerJob(t.Context(), db.NextPendingWorkerJobParams{ExecutionTarget: "local", ProjectID: ""})
-		if afterErr != nil || afterNext.ID != depID {
-			t.Fatalf("after landing shelved result, NextPendingWorkerJob = (%q, %v), want ready dependent %q", afterNext.ID, afterErr, depID)
+		after, afterErr := q.store.claimJob(t.Context(), depID, ClaimRequest{ClaimedBy: "test"}, 4)
+		if afterErr != nil || after == nil || after.ID != depID {
+			t.Fatalf("after landing shelved result, claim = (%+v, %v), want ready dependent %q", after, afterErr, depID)
 		}
 	}
 }
 
 // Invariant I11: across generated producer histories, every reader
-// (NextPendingWorkerJob, ClaimWorkerJob, PrerequisitePending,
-// WorkerPrerequisiteStates, and ListBlockedWorkerPrerequisites) agrees with
+// (transactional claims,
+// job reads, and blocked notices) agrees with
 // api.WorkerAssignmentReady and api.WorkerAssignmentState.
 func TestAllReadinessReadersAgreeWithCanonicalRuleAcrossHistories(t *testing.T) {
 	for _, sc := range buildReadinessParityScenarios() {
@@ -967,13 +953,8 @@ func setJobState(t *testing.T, database *db.Store, jobID string, status api.Work
 	testutil.FailErr(t, "update job state", err)
 }
 
-func assertDependentState(t *testing.T, q *SQLQueue, queries *db.Queries, records *workerrecords.Store, depID string, wantReady bool, wantDepState api.WorkerDependencyState, wantBlocked bool) {
+func assertDependentState(t *testing.T, q *SQLQueue, queries *db.Queries, depID string, wantReady bool, wantDepState api.WorkerDependencyState, wantBlocked bool) {
 	t.Helper()
-	row, err := queries.NextPendingWorkerJob(t.Context(), db.NextPendingWorkerJobParams{ExecutionTarget: "local", ProjectID: ""})
-	gotReady := err == nil && row.ID == depID
-	if gotReady != wantReady {
-		t.Fatalf("NextPendingWorkerJob ready=%v (id=%q err=%v), want %v", gotReady, row.ID, err, wantReady)
-	}
 	dep, ok := q.reads.Get(depID)
 	if !ok || len(dep.Dependencies) != 1 {
 		t.Fatalf("dep = %+v, ok=%v", dep, ok)
@@ -981,10 +962,8 @@ func assertDependentState(t *testing.T, q *SQLQueue, queries *db.Queries, record
 	if dep.Dependencies[0].State != wantDepState {
 		t.Fatalf("dep.Dependencies[0].State = %q, want %q", dep.Dependencies[0].State, wantDepState)
 	}
-	pending, err := workerops.PrerequisitePending(t.Context(), records.ProducerStateForJob, q.reads.ReadTask, *dep)
-	testutil.FailErr(t, "PrerequisitePending", err)
-	if pending != !wantReady {
-		t.Fatalf("PrerequisitePending = %v, want %v", pending, !wantReady)
+	if got := api.PrerequisitesReady(dep); got != wantReady {
+		t.Fatalf("prerequisites ready = %v, want %v", got, wantReady)
 	}
 	_, branchErr := q.Branches.ClaimWorkerBranch(t.Context(), depID)
 	if wantReady && branchErr != nil {
@@ -993,15 +972,129 @@ func assertDependentState(t *testing.T, q *SQLQueue, queries *db.Queries, record
 	if !wantReady && !errors.Is(branchErr, ErrWorkerPrerequisitesPending) {
 		t.Fatalf("ClaimWorkerBranch when held: err=%v, want ErrWorkerPrerequisitesPending", branchErr)
 	}
-	blocked, err := queries.ListBlockedWorkerPrerequisites(t.Context())
-	testutil.FailErr(t, "ListBlockedWorkerPrerequisites", err)
+	blocked, err := queries.WorkerPrerequisiteStates(t.Context(), "")
+	testutil.FailErr(t, "WorkerPrerequisiteStates", err)
 	gotBlocked := false
 	for _, b := range blocked {
 		if b.ConsumerID == depID {
-			gotBlocked = true
+			gotBlocked = jobstate.Prerequisite(b).Reason != ""
 		}
 	}
 	if gotBlocked != wantBlocked {
 		t.Fatalf("blocked = %v, want %v (%+v)", gotBlocked, wantBlocked, blocked)
+	}
+}
+
+func TestStoredPrerequisiteProof(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		scope  any
+		result string
+		ready  bool
+	}{
+		{"duplicate mode", `{"mode":"write","mode":"read"}`, `{"status":"complete"}`, false},
+		{"aliased mode", `{"mode":"write","MODE":"read"}`, `{"status":"complete"}`, false},
+		{"noncanonical mode", `{"Mode":"read"}`, `{"status":"complete"}`, false},
+		{"escaped duplicate mode", `{"m\u006fde":"read","mode":"write"}`, `{"status":"complete"}`, false},
+		{"duplicate status", `{"mode":"read"}`, `{"status":"failed","status":"complete"}`, false},
+		{"aliased status", `{"mode":"read"}`, `{"status":"failed","Status":"complete"}`, false},
+		{"noncanonical status", `{"mode":"read"}`, `{"STATUS":"complete"}`, false},
+		{"escaped duplicate status", `{"mode":"read"}`, `{"status":"complete","\u0073tatus":"failed"}`, false},
+		{"escaped names", `{"m\u006fde":"read"}`, `{"\u0073tatus":"complete"}`, true},
+		{"null mode", `{"mode":null}`, `{"status":"complete"}`, false},
+		{"blank mode", `{"mode":""}`, `{"status":"complete"}`, false},
+		{"null result", `{"mode":"read"}`, "null", false},
+		{"absent mode", `{}`, `{"status":"complete"}`, true},
+		{"absent scope", nil, `{"status":"complete"}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			q := newTestQueue(t, 4, testdbseed.DefaultProjectID, "parent", "other")
+			producer := enqueueCancellationWorker(t, q)
+			_, err := q.Complete(ctx, claimCancellationWorker(t, q), api.WorkerResult{Status: "complete"})
+			testutil.FailErr(t, "complete", err)
+			job := api.WorkerTask{ID: "consumer", ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID,
+				AgentType: "implementer", Status: api.WorkerStatusPending, Prompt: "work", Brief: "work",
+				ExecutionTarget: api.ExecutionTargetLocal, AfterWorkers: []string{producer}}
+			testutil.FailErr(t, "insert consumer", q.store.InsertTask(ctx, job))
+			_, err = q.store.db.ExecContext(ctx, `UPDATE worker_jobs SET scope_json=?, result_json=?, merge_status='pending' WHERE id=?`, tc.scope, tc.result, producer)
+			testutil.FailErr(t, "set producer", err)
+			q.SetEventOutbox(eventoutbox.New(q.store.db, nil))
+			testutil.FailErr(t, "publish observation", q.store.inTx(ctx, func(_ *db.Queries, tx *sql.Tx) error {
+				return q.store.emitJobTx(ctx, tx, job.ID)
+			}))
+			var eventState string
+			testutil.FailErr(t, "read published dependency", q.store.db.QueryRowContext(ctx, `SELECT json_extract(data_json,'$.dependencies[0].state') FROM event_outbox WHERE topic='worker' AND facet=?`, job.ID).Scan(&eventState))
+			want := api.WorkerDependencyStateUnreadable
+			if tc.ready {
+				want = api.WorkerDependencyStateReady
+			}
+			list, err := q.reads.ListBySession(ctx, job.ProjectID, job.ParentSessionID, api.WorkerStatusPending)
+			if err != nil || len(list) != 1 || len(list[0].Dependencies) != 1 || list[0].Dependencies[0].State != want || api.PrerequisitesReady(&list[0]) != tc.ready || eventState != string(want) {
+				t.Errorf("list=%+v, event=%s, error=%v", list, eventState, err)
+			}
+			check := &BlockedPrerequisites{
+				List: db.New(q.store.db).WorkerPrerequisiteStates,
+				Notify: func(_ context.Context, _, _, _, _, reason string) error {
+					t.Errorf("unexpected notice %s", reason)
+					return nil
+				},
+			}
+			check.Check(ctx)
+			_, err = q.Branches.ClaimWorkerBranch(ctx, job.ID)
+			if (tc.ready && err != nil) || (!tc.ready && !errors.Is(err, ErrWorkerPrerequisitesPending)) {
+				t.Errorf("branch claim = %v", err)
+			}
+			if !tc.ready {
+				if _, err := q.ClaimNext(ctx, ClaimRequest{}); !errors.Is(err, jobstate.ErrUnreadableAssignment) {
+					t.Fatalf("claim before repair = %v", err)
+				}
+				job.ID, job.ParentSessionID, job.AfterWorkers = "other-job", "other", nil
+				testutil.FailErr(t, "insert unrelated job", q.store.InsertTask(ctx, job))
+				if got := claimCancellationWorker(t, q); got.ID != job.ID {
+					t.Fatalf("claimed %s before repair", got.ID)
+				}
+				_, err = q.store.db.ExecContext(ctx, `UPDATE worker_jobs SET scope_json='{"mode":"write"}',result_json='{"status":"complete"}' WHERE id=?`, producer)
+				testutil.FailErr(t, "repair producer", err)
+				if _, err := q.ClaimNext(ctx, ClaimRequest{}); !errors.Is(err, ErrNoPendingJobs) {
+					t.Fatalf("claim before landing = %v", err)
+				}
+				if _, err := q.Branches.ClaimWorkerBranch(ctx, "consumer"); !errors.Is(err, ErrWorkerPrerequisitesPending) {
+					t.Fatalf("branch claim before landing = %v", err)
+				}
+				testutil.FailErr(t, "land producer", q.store.SetMergeStatuses(ctx, []MergeStatusUpdate{{JobID: producer, Status: api.WorkerMergeStatusMerged}}))
+				_, err = q.Branches.ClaimWorkerBranch(ctx, "consumer")
+				testutil.FailErr(t, "branch claim after landing", err)
+			}
+			if got := claimCancellationWorker(t, q); got.ID != "consumer" {
+				t.Fatalf("claimed %s", got.ID)
+			}
+		})
+	}
+}
+
+func TestLaterRoundPublishesDeclaredDependency(t *testing.T) {
+	f := newWorkerToolsFixture(t)
+	ctx := t.Context()
+	f.deliver(t, "original")
+	insert := func(id string, after ...string) {
+		testutil.FailErr(t, "insert job", f.queue.store.InsertTask(ctx, api.WorkerTask{
+			ID: id, ParentSessionID: "coord", ProjectID: testdbseed.DefaultProjectID, Status: api.WorkerStatusPending,
+			AgentType: "implementer", Prompt: "work", Brief: "work", ExecutionTarget: api.ExecutionTargetLocal, AfterWorkers: after,
+		}))
+	}
+	insert("second")
+	insert("consumer", "original", "second")
+	insert("unrelated", "second")
+	f.deliverWith(t, "later", "checkpoint")
+	_, err := f.db.ExecContext(ctx, `UPDATE worker_jobs SET scope_json='{"mode":"write"}' WHERE id='later'`)
+	testutil.FailErr(t, "mark write", err)
+	f.queue.SetEventOutbox(eventoutbox.New(f.db, nil))
+	testutil.FailErr(t, "reject later round", f.queue.store.SetMergeStatuses(ctx, []MergeStatusUpdate{{JobID: "later", Status: api.WorkerMergeStatusRejected}}))
+	var facet, firstID, first, second string
+	var count int
+	testutil.FailErr(t, "read changed dependents", f.db.QueryRowContext(ctx, `SELECT count(*),facet,json_extract(data_json,'$.dependencies[0].worker_id'),json_extract(data_json,'$.dependencies[0].state'),json_extract(data_json,'$.dependencies[1].state') FROM event_outbox WHERE topic='worker' AND facet!='later'`).Scan(&count, &facet, &firstID, &first, &second))
+	if count != 1 || facet != "consumer" || firstID != "original" || first != "blocked" || second != "waiting" {
+		t.Fatalf("events=%d dependent=%s producer=%s states=%s,%s", count, facet, firstID, first, second)
 	}
 }

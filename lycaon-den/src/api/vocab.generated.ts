@@ -3130,6 +3130,7 @@ export const WORKER_DEPENDENCY_STATE = {
   READY: "ready",
   WAITING: "waiting",
   BLOCKED: "blocked",
+  UNREADABLE: "unreadable",
 } as const satisfies Record<string, WorkerDependencyState>;
 
 export const WORKER_INSTRUCT_OUTCOME = {
@@ -3226,6 +3227,7 @@ export const WORKER_ROUND_NEXT_REFUSED = {
   RESULTS_WAITING: "results_waiting",
   RESULT_UNSEALED: "result_unsealed",
   WRITE_OVERLAP: "write_overlap",
+  INSTRUCTIONS_UNREADABLE: "instructions_unreadable",
 } as const satisfies Record<string, WorkerRoundNextRefused>;
 
 export const WORKER_ROUND_STARTED_BY = {
@@ -3256,6 +3258,7 @@ export const WORKER_STATE_REASON = {
   CHANGES_UNRESOLVED: "changes_unresolved",
   NO_REPORT: "no_report",
   RECOVERY_REQUIRED: "recovery_required",
+  INSTRUCTIONS_UNREADABLE: "instructions_unreadable",
   WITHDRAWN: "withdrawn",
   SESSION_UNUSABLE: "session_unusable",
 } as const satisfies Record<string, WorkerStateReason>;

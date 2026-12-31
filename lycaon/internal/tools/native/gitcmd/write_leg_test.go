@@ -31,6 +31,7 @@ var gitReadSpellings = map[string][]string{
 	"git stash list":      {"git", "stash", "list"},
 	"git worktree list":   {"git", "worktree", "list"},
 	"git ls-files":        {"git", "ls-files"},
+	"git check-ignore":    {"git", "check-ignore", "src/main.go"},
 	"git grep":            {"git", "grep", "needle"},
 	"git describe":        {"git", "describe"},
 	"git reflog":          {"git", "reflog"},

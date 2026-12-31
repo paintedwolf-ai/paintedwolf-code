@@ -343,7 +343,9 @@ func buildOARBoundaryCells(s *Stock, existing []oarproducers.AuthCell) []oarprod
 	denied := recordrelations.Reach{Kinds: map[recordrelations.Kind]bool{}}
 	noRecords.ProgramTable = base.ProgramTable.
 		WithRecordRelations(func(relation, _ string) bool { return denied.CanRead(recordrelations.Name(relation)) }).
-		WithDatabaseCommands(func(ctx context.Context, words []string) bool { return shell.CanRun(ctx, words, denied) })
+		WithDatabaseCommands(func(ctx context.Context, words []string) bool {
+			return shell.CanRun(ctx, words, denied, shell.TurnWrites{})
+		})
 	noRecords.Reach = cmdOnly.Reach.WithProgramTable(noRecords.ProgramTable)
 	noRecords.Digest = "oar-cmd-only-no-records"
 	for _, surf := range []string{"implement_investigate", "implement_synthesis"} {

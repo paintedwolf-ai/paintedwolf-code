@@ -2,6 +2,7 @@ package guidance
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -30,6 +31,9 @@ type CloseoutEvidence struct {
 type EvidenceLeg struct {
 	ChildSessionID string
 	LegID          string
+	// Undated marks a leg whose dispatch date cannot be read. It may be cited,
+	// but does not count as an observation of the current intent.
+	Undated bool
 }
 
 // Namespace is the prefix the leg's handles carry in a merged ledger.
@@ -66,7 +70,8 @@ func UnionCloseoutEvidence(ctx context.Context, reader CloseoutEvidenceReader, p
 	if err != nil {
 		return CloseoutEvidence{}, err
 	}
-	out, err = UnionLegEvidence(ctx, reader, legs)
+	undated := func(l EvidenceLeg) bool { return l.Undated }
+	out, err = UnionLegEvidence(ctx, reader, slices.DeleteFunc(slices.Clone(legs), undated))
 	if err != nil {
 		return CloseoutEvidence{}, err
 	}
@@ -81,6 +86,13 @@ func UnionCloseoutEvidence(ctx context.Context, reader CloseoutEvidenceReader, p
 				out.currentHandles[handle] = true
 			}
 		}
+	}
+	if slices.ContainsFunc(legs, undated) {
+		all, err := UnionLegEvidence(ctx, reader, legs)
+		if err != nil {
+			return CloseoutEvidence{}, err
+		}
+		out.Ledger = all.Ledger
 	}
 	out.handleToolCalls = handleToolCallMap(history)
 	watchMatches, err := reader.WatchMatches(ctx, parentSessionID, intentTime)

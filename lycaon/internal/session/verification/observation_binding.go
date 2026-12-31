@@ -25,23 +25,40 @@ func (o *ObservationBindings) RegisterCheckBinding(checkID string, binding obser
 
 // EvaluateCheckFreshness evaluates whether a bound verification check receipt is stale due to
 // observed dependency changes across directories/roots, watcher overflow, or incomplete attribution.
-func (o *ObservationBindings) EvaluateCheckFreshness(
+func (m *Service) EvaluateCheckFreshness(
 	ctx context.Context,
 	sess *api.Session,
 	checkID string,
 ) (observation.ReceiptFreshnessResult, observation.VerificationBinding, bool) {
-	if o == nil || o.svc == nil {
+	if m == nil || sess == nil {
 		return observation.ReceiptFreshnessResult{}, observation.VerificationBinding{}, false
 	}
-	tracker, checkpointID := resolveSessionTracker(o.svc, ctx, sess)
+	root, err := m.sourceEvidenceRoot(ctx, sess)
+	if err != nil {
+		return observation.ReceiptFreshnessResult{}, observation.VerificationBinding{}, false
+	}
+	return m.evaluateCheckFreshness(ctx, sess, root, checkID)
+}
+
+// evaluateCheckFreshness evaluates whether a bound verification check receipt is stale due to
+// observed dependency changes across directories/roots, watcher overflow, or incomplete attribution.
+func (o *ObservationBindings) evaluateCheckFreshness(
+	ctx context.Context,
+	sess *api.Session,
+	root, checkID string,
+) (observation.ReceiptFreshnessResult, observation.VerificationBinding, bool) {
+	if o == nil || o.workspaceTrackers == nil || sess == nil {
+		return observation.ReceiptFreshnessResult{}, observation.VerificationBinding{}, false
+	}
+	tracker, checkpointID := o.workspaceTrackers.TrackerForSession(workercontext.Job(ctx), sess.ID, root, sess.WorkspacePath)
 	if tracker == nil {
 		return observation.ReceiptFreshnessResult{}, observation.VerificationBinding{}, false
 	}
 	o.obsMu.RLock()
 	binding, ok := o.obsBindings[strings.TrimSpace(checkID)]
 	o.obsMu.RUnlock()
-	if !ok && o.workspaceTrackers != nil && sess != nil {
-		binding, ok = o.workspaceTrackers.BindingForCheck(workercontext.Job(ctx), sess.ID, o.svc.SourceEvidenceRoot(ctx, sess), checkID)
+	if !ok {
+		binding, ok = o.workspaceTrackers.BindingForCheck(workercontext.Job(ctx), sess.ID, root, checkID)
 	}
 	if !ok {
 		return observation.ReceiptFreshnessResult{}, observation.VerificationBinding{}, false
@@ -49,19 +66,9 @@ func (o *ObservationBindings) EvaluateCheckFreshness(
 	return tracker.EvaluateReceiptFreshness(binding, checkpointID), binding, true
 }
 
-func checkStaleByObservation(m *Service, ctx context.Context, sess *api.Session, checkID string) bool {
-	res, _, ok := m.EvaluateCheckFreshness(ctx, sess, checkID)
+func (o *ObservationBindings) checkStaleByObservation(ctx context.Context, sess *api.Session, root, checkID string) bool {
+	res, _, ok := o.evaluateCheckFreshness(ctx, sess, root, checkID)
 	return ok && res.Stale
-}
-
-func resolveSessionTracker(m *Service, ctx context.Context, sess *api.Session) (*observation.Tracker, string) {
-	if m == nil || sess == nil {
-		return nil, ""
-	}
-	if m.workspaceTrackers == nil {
-		return nil, ""
-	}
-	return m.workspaceTrackers.TrackerForSession(workercontext.Job(ctx), sess.ID, m.SourceEvidenceRoot(ctx, sess), sess.WorkspacePath)
 }
 
 type startBoundWorkspaceTrackers interface {
@@ -70,10 +77,14 @@ type startBoundWorkspaceTrackers interface {
 
 func autoBindPassingRun(m *Service, ctx context.Context, sess *api.Session, checkID, revision string, start tools.VerificationStartSnapshot) {
 	checkID = strings.TrimSpace(checkID)
-	if m == nil || sess == nil || checkID == "" {
+	if m == nil || m.workspaceTrackers == nil || sess == nil || checkID == "" {
 		return
 	}
-	tracker, ckpt := resolveSessionTracker(m, ctx, sess)
+	root, err := m.sourceEvidenceRoot(ctx, sess)
+	if err != nil {
+		return
+	}
+	tracker, ckpt := m.workspaceTrackers.TrackerForSession(workercontext.Job(ctx), sess.ID, root, sess.WorkspacePath)
 	if tracker == nil {
 		return
 	}
@@ -82,7 +93,6 @@ func autoBindPassingRun(m *Service, ctx context.Context, sess *api.Session, chec
 	}
 	// Both readers must assess the same snapshot even if a change arrives
 	// while the terminal result is being recorded.
-	root := m.SourceEvidenceRoot(ctx, sess)
 	var binding observation.VerificationBinding
 	var ok bool
 	if binder, hasAt := m.workspaceTrackers.(startBoundWorkspaceTrackers); hasAt && start.ScopeSourceGeneration > 0 {

@@ -24,15 +24,14 @@ func promoteTask(t *testing.T, primary, branch string, baseline map[string]testb
 	raw := testbaseline.FromFiles(t, "root", baseline)
 	testbaseline.RecordBranch(t, "root", primary, branch)
 	return &api.WorkerTask{
-		ID:                    "job-1",
-		ParentSessionID:       "sess-1",
-		ProjectID:             testdbseed.DefaultProjectID,
-		WorkspacePath:         primary,
-		WorkerFolders:         testbaseline.Folders(t, branch),
-		MergeStatus:           api.WorkerMergeStatusPending,
-		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: paths},
-		WorkspaceBaselinePath: raw,
-		Status:                api.WorkerStatusComplete,
+		ID:              "job-1",
+		ParentSessionID: "sess-1",
+		ProjectID:       testdbseed.DefaultProjectID,
+		WorkspacePath:   primary,
+		WorkerFolders:   testbaseline.BranchWithBaseline(t, branch, raw),
+		MergeStatus:     api.WorkerMergeStatusPending,
+		Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: paths},
+		Status:          api.WorkerStatusComplete,
 	}
 }
 
@@ -235,7 +234,7 @@ func TestPromotionOverlapReadsQualifiedSecondaryRoot(t *testing.T) {
 		baseline, err := baselines.Capture(t.Context(), id, workspacebaseline.Branch(roots, branch))
 		testutil.FailErr(t, "capture baseline", err)
 		testutil.FailErr(t, "write branch change", os.WriteFile(file, []byte(after), 0600))
-		return api.WorkerTask{ID: id, ParentSessionID: "parent", WorkspaceRootID: "secondary", WorkspacePath: primary, WorkerFolders: testbaseline.Folders(t, branch), WorkspaceBaselinePath: baseline, Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"shared.txt"}}}
+		return api.WorkerTask{ID: id, ParentSessionID: "parent", WorkspaceRootID: "secondary", WorkspacePath: primary, WorkerFolders: testbaseline.BranchWithBaseline(t, branch, baseline), Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"shared.txt"}}}
 	}
 	task := makeTask("job", "base\n", "worker\n", roots)
 	other := append([]projectroot.RootRef(nil), roots...)

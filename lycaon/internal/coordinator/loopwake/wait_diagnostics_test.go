@@ -41,7 +41,7 @@ func TestWaitDiagnosticsAndInjectedClockRecordPhasesWithoutTimerTicks(t *testing
 	testutil.FailErr(t, "register wait with clock", RegisterWaitTool(reg, loop.Subscriptions, WaitToolDeps{
 		Store:       store,
 		Clock:       clock,
-		WorkerKnown: func(context.Context, string, string) bool { return true },
+		WorkerKnown: func(context.Context, string, string) (bool, error) { return true, nil },
 	}))
 
 	var mu sync.Mutex

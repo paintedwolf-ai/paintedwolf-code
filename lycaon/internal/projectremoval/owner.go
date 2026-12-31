@@ -191,6 +191,7 @@ type Failure struct {
 	Documents, Sessions, Workers, Overlays int
 	DocumentPaths                          []string
 	SessionTitles                          []string
+	UnreadableWorkers                      []string
 	BackgroundProcesses                    []wire.ProjectBackgroundProcess
 	DependentsDigest                       string
 }
@@ -418,6 +419,9 @@ func (o *Owner) deletionFailure(ctx context.Context, result wire.ProjectRemovalR
 			}
 			if len(failure.SessionTitles) > 0 {
 				result.SessionTitles = append([]string(nil), failure.SessionTitles...)
+			}
+			if len(failure.UnreadableWorkers) > 0 {
+				result.UnreadableWorkers = append([]string(nil), failure.UnreadableWorkers...)
 			}
 			if len(failure.BackgroundProcesses) > 0 {
 				result.BackgroundProcesses = append([]wire.ProjectBackgroundProcess(nil), failure.BackgroundProcesses...)
