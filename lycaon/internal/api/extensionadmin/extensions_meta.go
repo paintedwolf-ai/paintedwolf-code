@@ -47,25 +47,29 @@ func packSummaryWire(p extpacks.PackSummary) wire.ExtensionPackSummary {
 	}
 }
 
-func (s *Catalog) annotatePackProvenance(ctx context.Context, view *wire.ExtensionsCatalogView) {
+func (s *Catalog) annotatePackProvenance(ctx context.Context, view *wire.ExtensionsCatalogView) error {
 	from := map[string]string{}
 	for _, pack := range view.Desired.Packs {
 		if pack.InstalledFrom != "" {
 			from[pack.ID] = pack.InstalledFrom
 		}
 	}
-	refs := s.suggestionReferenceCounts(ctx)
+	refs, err := s.suggestionReferenceCounts(ctx)
+	if err != nil {
+		return err
+	}
 	for i := range view.Packs {
 		view.Packs[i].InstalledFrom = from[view.Packs[i].ID]
 		view.Packs[i].ReferencedBy = refs[view.Packs[i].ID]
 	}
+	return nil
 }
 
-func (s *Catalog) suggestionReferenceCounts(ctx context.Context) map[string]int {
+func (s *Catalog) suggestionReferenceCounts(ctx context.Context) (map[string]int, error) {
 	out := map[string]int{}
 	projects, err := s.Projects.List(ctx)
 	if err != nil {
-		return out
+		return nil, err
 	}
 	for i := range projects {
 		p := projects[i]
@@ -75,7 +79,7 @@ func (s *Catalog) suggestionReferenceCounts(ctx context.Context) map[string]int 
 		}
 		manifest, err := extpacks.LoadSuggestionFile(extpacks.ProjectDesiredPath(dir))
 		if err != nil {
-			continue
+			return nil, err
 		}
 		seen := map[string]struct{}{}
 		for _, row := range manifest.Suggest {
@@ -90,7 +94,7 @@ func (s *Catalog) suggestionReferenceCounts(ctx context.Context) map[string]int 
 			out[id]++
 		}
 	}
-	return out
+	return out, nil
 }
 
 func metaPackSummaryWire(m extpacks.MetaPackSummary) wire.ExtensionMetaPackSummary {
@@ -120,7 +124,9 @@ func (s *Catalog) buildExtensionsCatalogView(r *http.Request) (wire.ExtensionsCa
 	}
 	if cached, ok := s.extensionsOverview.get(projectDir); ok {
 		cached.Packs = append([]wire.ExtensionPackSummary(nil), cached.Packs...)
-		s.annotatePackProvenance(r.Context(), &cached)
+		if err := s.annotatePackProvenance(r.Context(), &cached); err != nil {
+			return wire.ExtensionsCatalogView{}, err
+		}
 		return cached, nil
 	}
 	return s.buildExtensionsCatalogViewFresh(r)
@@ -176,7 +182,9 @@ func (s *Catalog) buildExtensionsCatalogViewFresh(r *http.Request) (wire.Extensi
 		}
 	}
 	out.OK = !extpacks.HasErrorDiagnostic(catalogDiags)
-	s.annotatePackProvenance(r.Context(), &out)
+	if err := s.annotatePackProvenance(r.Context(), &out); err != nil {
+		return wire.ExtensionsCatalogView{}, err
+	}
 	s.extensionsOverview.put(projectDir, out)
 	return out, nil
 }
