@@ -21,10 +21,10 @@ func credentialPlacesHaveOneList(r *invariants.Run) {
 	places := map[string]bool{}
 	doc := invariants.YAML(r, credentialFiles)
 	for _, item := range doc.Child(r, "folders").Items(r) {
-		places[strings.TrimPrefix(item.Key, "**/")] = true
+		places[strings.TrimPrefix(item.Key(), "**/")] = true
 	}
 	for _, item := range doc.Child(r, "files").Items(r) {
-		if folder, name := path.Split(strings.TrimPrefix(item.Key, "**/")); folder != "" && strings.Trim(name, "*") == "" {
+		if folder, name := path.Split(strings.TrimPrefix(item.Key(), "**/")); folder != "" && strings.Trim(name, "*") == "" {
 			places[strings.TrimSuffix(folder, "/")] = true
 		}
 	}
