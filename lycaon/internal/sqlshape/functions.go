@@ -119,10 +119,11 @@ func LookupFunction(name string) (FunctionSpec, bool) {
 }
 
 // aggregates reports whether the call combines rows. With several arguments max and
-// min compare these instead.
+// min compare these instead, and over a
+// window each row keeps its own result.
 func (fn FuncCallExpr) aggregates() bool {
 	spec, ok := LookupFunction(fn.Name)
-	return ok && spec.Aggregate && (len(fn.Args) < 2 || spec.Name != "max" && spec.Name != "min")
+	return ok && spec.Aggregate && fn.Over == nil && (len(fn.Args) < 2 || spec.Name != "max" && spec.Name != "min")
 }
 
 // deterministicTemporalModifiers is the closed set of deterministic SQLite

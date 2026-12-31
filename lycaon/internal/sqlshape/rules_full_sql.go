@@ -22,7 +22,7 @@ func checkFullSQL(req AnalyzeRequest, tokens []Token, specs map[string]RelationS
 			rc.add(Refusal{Reason: RefusalKindRequired, Relation: rel})
 		}
 	}
-	checkFullSQLOrder(tokens, specs, rc)
+	checkFullSQLRows(tokens, specs, rc)
 	if req.Mode == ModeChange {
 		top := topLevelTokens(tokens)
 		limited := slices.ContainsFunc(top, func(tok Token) bool { return tok.Upper == "LIMIT" })
@@ -32,200 +32,134 @@ func checkFullSQL(req AnalyzeRequest, tokens []Token, specs map[string]RelationS
 	}
 }
 
-// checkFullSQLOrder refuses a call whose result depends on the order of rows that
-// its ORDER BY leaves equal.
-func checkFullSQLOrder(tokens []Token, specs map[string]RelationSpec, rc *refusalCollector) {
-	named := namedQueries(tokens, specs)
+// checkFullSQLRows applies the rules of checkRowChoice to every SELECT of a
+// statement. One that cannot be read here is refused when it combines rows.
+func checkFullSQLRows(tokens []Token, specs map[string]RelationSpec, rc *refusalCollector) {
+	ast, err := ParseFull(tokens)
+	if err == nil {
+		checkQueryRows(ast, specs, rc)
+		return
+	}
 	for i, tok := range tokens {
+		if tok.Kind == TokIdent && slices.Contains([]string{"GROUP", "HAVING", "ROWS"}, tok.Upper) {
+			rc.add(Refusal{Reason: RefusalOrderSensitive})
+		}
 		spec, ok := LookupFunction(tok.Value)
-		if !ok || tok.Kind != TokIdent && tok.Kind != TokQuotedIdent || i+1 == len(tokens) || tokens[i+1].Raw != "(" {
-			continue
-		}
-		args, next := parenthesized(tokens, i+1)
-		order, sensitive := args, spec.OrderSensitive
-		integer := len(args) == 1 && args[0].Kind == TokInt || len(args) > 1 && args[0].Upper == "COUNT" && callEnds(args, 1)
-		if spec.OrderInsensitiveIfInt && integer {
-			sensitive = false
-		}
-		if next < len(tokens) && tokens[next].Upper == "FILTER" {
-			_, next = parenthesized(tokens, next+1)
-		}
-		if next+1 < len(tokens) && tokens[next].Upper == "OVER" {
-			frame := tokens
-			if tokens[next+1].Raw == "(" {
-				frame, _ = parenthesized(tokens, next+1)
-				order = frame
-			}
-			// A frame counted in rows cuts between equal ones.
-			sensitive = sensitive || slices.ContainsFunc(frame, func(t Token) bool { return t.Kind == TokIdent && t.Upper == "ROWS" })
-		}
-		if sensitive && !orderNamesKeys(order, enclosingSelect(tokens, i), named) {
+		if ok && (spec.Aggregate || spec.OrderSensitive) && i+1 < len(tokens) && tokens[i+1].Raw == "(" {
 			rc.add(Refusal{Reason: RefusalOrderSensitive, Function: spec.Name})
 		}
 	}
 }
 
-// parenthesized returns what stands between the parenthesis at open and the one
-// that closes it, and the index after that.
-func parenthesized(tokens []Token, open int) ([]Token, int) {
-	depth := 0
-	for i := open; i < len(tokens); i++ {
-		switch tokens[i].Raw {
-		case "(":
-			depth++
-		case ")":
-			depth--
-		}
-		if depth == 0 {
-			return tokens[min(open+1, i):i], i + 1
-		}
-	}
-	return nil, len(tokens)
-}
-
-func callEnds(tokens []Token, open int) bool {
-	_, next := parenthesized(tokens, open)
-	return next == len(tokens)
-}
-
-// orderNamesKeys reports whether an ORDER BY names a unique key of every table that
-// the SELECT around it joins, so that no two rows are equal in it.
-func orderNamesKeys(tokens, around []Token, specs map[string]RelationSpec) bool {
-	top := topLevelTokens(tokens)
-	order := slices.IndexFunc(top, func(tok Token) bool { return tok.Kind == TokIdent && tok.Upper == "ORDER" })
-	from := slices.IndexFunc(topLevelTokens(around), func(tok Token) bool { return tok.Kind == TokIdent && tok.Upper == "FROM" })
-	if order < 0 || from < 0 {
-		return false
-	}
-	terms := top[order+2:]
-	if frame := slices.IndexFunc(terms, func(tok Token) bool {
-		return tok.Kind == TokIdent && slices.Contains([]string{"ROWS", "RANGE", "GROUPS"}, tok.Upper)
-	}); frame >= 0 {
-		terms = terms[:frame]
-	}
-	var columns []ColumnRef
-	for _, term := range splitCommas(terms) {
-		if c, ok := orderedColumn(term); ok {
-			columns = append(columns, c)
-		}
-	}
-	var br SelectBranch
-	sources := parser{tokens: around, pos: slices.Index(around, topLevelTokens(around)[from]) + 1, anyJoin: true}
-	if err := sources.parseSources(&br); err != nil {
-		return false
-	}
-	// Any other way to join tables is not read here.
-	if next := sources.peek(); next.Kind != TokEOF && next.Raw != ";" && !slices.Contains([]string{"WHERE", "GROUP", "HAVING", "WINDOW", "ORDER", "LIMIT"}, next.Upper) {
-		return false
-	}
-	return branchScope(&br, specs).ordersEveryRow(columns)
-}
-
-// withoutDirection leaves out how a term of an ORDER BY sorts.
-func withoutDirection(term []Token) []Token {
-	for len(term) > 1 && slices.Contains([]string{"ASC", "DESC", "NULLS", "FIRST", "LAST"}, term[len(term)-1].Upper) {
-		term = term[:len(term)-1]
-	}
-	return term
-}
-
-// orderedColumn returns the column that a term of an ORDER BY names. A collation or
-// an expression can make different values equal.
-func orderedColumn(term []Token) (ColumnRef, bool) {
-	term = withoutDirection(term)
-	p := parser{tokens: term}
-	e, err := p.parsePrimary()
-	c, ok := e.(ColumnRef)
-	return c, err == nil && ok && p.pos == len(term)
-}
-
-// enclosingSelect returns the innermost SELECT around the token at i.
-func enclosingSelect(tokens []Token, i int) []Token {
-	depth, outermost, end := 0, 0, len(tokens)
-	for j := i; j >= 0; j-- {
-		switch tokens[j].Raw {
-		case ")":
-			depth++
-		case "(":
-			depth--
-			outermost = min(outermost, depth)
-		}
-		if tokens[j].Kind != TokIdent || tokens[j].Upper != "SELECT" || depth > outermost {
-			continue
-		}
-		depth = 0
-		for k := j; k < len(tokens); k++ {
-			switch tokens[k].Raw {
-			case "(":
-				depth++
-			case ")":
-				depth--
-			}
-			if depth < 0 || depth == 0 && tokens[k].Kind == TokIdent && slices.Contains([]string{"UNION", "INTERSECT", "EXCEPT"}, tokens[k].Upper) {
-				end = k
-				break
+// checkQueryRows checks a query and those inside it, and describes its result as a
+// table for the query around it.
+func checkQueryRows(query *QueryAST, around map[string]RelationSpec, rc *refusalCollector) RelationSpec {
+	specs := maps.Clone(around)
+	for _, named := range query.With {
+		key := qualifiedReadKey("", named.Name)
+		// A recursive query reads its own rows, which have no known key.
+		specs[key] = RelationSpec{}
+		result := checkQueryRows(named.Query, specs, rc)
+		if len(named.Columns) > 0 {
+			result = RelationSpec{}
+			for _, column := range named.Columns {
+				result.Columns = append(result.Columns, strings.ToLower(column))
 			}
 		}
-		return tokens[j:end]
+		specs[key] = result
 	}
-	return nil
+	inner := func(exprs []Expr) {
+		for _, e := range exprs {
+			walk(e, func(node Expr) bool {
+				sub, ok := node.(SubqueryExpr)
+				if ok {
+					checkQueryRows(sub.Query, specs, rc)
+				}
+				return !ok
+			})
+		}
+	}
+	for _, br := range query.Branches {
+		for _, tr := range branchTables(br) {
+			if tr.Query != nil {
+				specs[qualifiedReadKey(tr.Schema, tr.Name)] = checkQueryRows(tr.Query, specs, rc)
+			}
+		}
+		checkRowChoice(br, branchAliases(br), specs, rc)
+		inner(slices.Concat(branchExprs(br), br.GroupExprs))
+	}
+	if len(query.Branches) > 1 {
+		inner(query.exprs())
+	}
+	return queryResult(query, specs)
 }
 
-// namedQueries adds the queries of WITH to the relations. One that only picks rows
-// of a table keeps the keys that it shows.
-func namedQueries(tokens []Token, specs map[string]RelationSpec) map[string]RelationSpec {
-	all := maps.Clone(specs)
-	defined := map[string]bool{}
-	for i, tok := range tokens {
-		if i == 0 || tok.Kind != TokIdent || tok.Upper != "AS" {
-			continue
-		}
-		open := i + 1
-		for open < len(tokens) && (tokens[open].Upper == "NOT" || tokens[open].Upper == "MATERIALIZED") {
-			open++
-		}
-		if open+1 >= len(tokens) || tokens[open].Raw != "(" || !slices.Contains([]string{"SELECT", "WITH", "VALUES"}, tokens[open+1].Upper) {
-			continue
-		}
-		body, _ := parenthesized(tokens, open)
-		name, renamed := i-1, tokens[i-1].Raw == ")"
-		for renamed && name > 0 && tokens[name].Raw != "(" {
-			name--
-		}
-		if renamed {
-			name--
-		}
-		key := qualifiedReadKey("", tokens[max(name, 0)].Value)
-		spec := RelationSpec{}
-		if !renamed && !defined[key] {
-			spec = pickedRows(body, all)
-		}
-		all[key], defined[key] = spec, true
-	}
-	return all
-}
-
-// pickedRows describes the result of a query. It has keys only when each row is
-// one row of a single table.
-func pickedRows(query []Token, specs map[string]RelationSpec) RelationSpec {
-	ast, err := ParseStrict(query)
-	if err != nil || len(ast.Branches) > 1 {
-		return RelationSpec{}
-	}
-	br := ast.Branches[0]
-	if br.From == nil || len(br.Joins) > 0 {
-		return RelationSpec{}
-	}
-	source := branchScope(br, specs).spec(*br.From)
+// queryResult describes the columns that a query shows. It knows a key when each
+// row is one row of a single table, or one group.
+func queryResult(query *QueryAST, specs map[string]RelationSpec) RelationSpec {
+	br := query.Branches[0]
+	scope := branchScope(br, specs)
 	var out RelationSpec
-	for _, column := range source.Columns {
-		if projectsColumn(br, column) {
-			out.Columns = append(out.Columns, column)
+	shown := map[ColumnRef]string{}
+	show := func(c ColumnRef, name string) {
+		out.Columns = append(out.Columns, strings.ToLower(name))
+		shown[scope.resolve(c)] = strings.ToLower(name)
+	}
+	for _, item := range br.Columns {
+		c, column := item.Expr.(ColumnRef)
+		switch {
+		case item.Star:
+			for _, tr := range scope.tables {
+				if item.TableStar != "" && !strings.EqualFold(item.TableStar, tr.EffectiveName()) {
+					continue
+				}
+				if len(scope.spec(tr).Columns) == 0 {
+					return RelationSpec{}
+				}
+				for _, name := range scope.spec(tr).Columns {
+					show(ColumnRef{Table: tr.EffectiveName(), Column: name}, name)
+				}
+			}
+		case item.Alias != "" && !column:
+			out.Columns = append(out.Columns, strings.ToLower(item.Alias))
+		case item.Alias != "":
+			show(c, item.Alias)
+		case column:
+			show(c, c.Column)
 		}
 	}
-	for _, key := range source.Keys {
-		if !slices.ContainsFunc(key.Columns, func(column string) bool { return !projectsColumn(br, column) }) {
+	if len(query.Branches) > 1 {
+		return out
+	}
+	named := map[string]int{}
+	for _, name := range out.Columns {
+		named[name]++
+	}
+	keep := func(columns []ColumnRef) {
+		key := KeySpec{Stability: KeyStable, Disclosure: KeyDisclosureHashed}
+		for _, c := range columns {
+			name := shown[scope.resolve(c)]
+			// Of two columns with one name, only one can be read by it.
+			if name == "" || named[name] > 1 {
+				return
+			}
+			key.Columns = append(key.Columns, name)
+		}
+		if len(key.Columns) > 0 {
 			out.Keys = append(out.Keys, key)
+		}
+	}
+	switch {
+	case len(br.GroupExprs) > 0:
+	case len(br.GroupBy) > 0:
+		keep(br.GroupBy)
+	case len(scope.tables) == 1:
+		for _, key := range scope.spec(scope.tables[0]).Keys {
+			columns := make([]ColumnRef, len(key.Columns))
+			for i, column := range key.Columns {
+				columns[i] = ColumnRef{Table: scope.tables[0].EffectiveName(), Column: column}
+			}
+			keep(columns)
 		}
 	}
 	return out
@@ -266,7 +200,9 @@ func fullSQLOrderIsTotal(top []Token) bool {
 	}
 	ordered := map[string]bool{}
 	for _, term := range splitCommas(top[order:word(order, "LIMIT")]) {
-		term = withoutDirection(term)
+		for len(term) > 1 && slices.Contains([]string{"ASC", "DESC", "NULLS", "FIRST", "LAST"}, term[len(term)-1].Upper) {
+			term = term[:len(term)-1]
+		}
 		// A collation or an expression can make different values equal.
 		if !slices.ContainsFunc(term, func(tok Token) bool {
 			return tok.Kind != TokIdent && tok.Kind != TokQuotedIdent && tok.Kind != TokInt && tok.Raw != "."

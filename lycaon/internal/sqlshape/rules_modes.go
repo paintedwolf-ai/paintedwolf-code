@@ -572,6 +572,22 @@ func walk(e Expr, visit func(Expr) bool) {
 		for _, oi := range n.OrderBy {
 			walk(oi.Expr, visit)
 		}
+		walk(n.Filter, visit)
+		if n.Over != nil {
+			for _, e := range n.Over.exprs() {
+				walk(e, visit)
+			}
+		}
+	case PartsExpr:
+		for _, part := range n.Parts {
+			walk(part, visit)
+		}
+	case SubqueryExpr:
+		for _, br := range n.Query.Branches {
+			for _, inner := range branchExprs(br) {
+				walk(inner, visit)
+			}
+		}
 	case ExistsExpr:
 		for _, inner := range branchExprs(n.Query) {
 			walk(inner, visit)
@@ -595,7 +611,14 @@ func branchExprs(br *SelectBranch) []Expr {
 	for _, j := range br.Joins {
 		out = append(out, j.On)
 	}
+	for _, w := range br.Windows {
+		out = append(out, w.exprs()...)
+	}
 	return append(append(out, br.Where, br.Having), br.exprs()...)
+}
+
+func (w *Window) exprs() []Expr {
+	return append(slices.Clone(w.Partition), RowOrder{OrderBy: w.OrderBy}.exprs()...)
 }
 
 func (o RowOrder) exprs() []Expr {
