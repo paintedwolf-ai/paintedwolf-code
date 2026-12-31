@@ -54,10 +54,23 @@ func TestLocalDataGetAndClear(t *testing.T) {
 		t.Fatalf("buckets=%d want %d", len(status.Buckets), len(localdata.Catalog()))
 	}
 	var fetchPresent bool
+	var sawRebuildableTrue, sawRebuildableFalse bool
 	for _, b := range status.Buckets {
+		wantRebuildable := b.ID.IsRebuildable()
+		if b.Rebuildable != wantRebuildable {
+			t.Errorf("bucket %q rebuildable = %t, want %t", b.ID, b.Rebuildable, wantRebuildable)
+		}
+		if b.Rebuildable {
+			sawRebuildableTrue = true
+		} else {
+			sawRebuildableFalse = true
+		}
 		if b.ID == wire.LocalDataBucketFetchCache {
 			fetchPresent = b.Present
 		}
+	}
+	if !sawRebuildableTrue || !sawRebuildableFalse {
+		t.Fatalf("expected both rebuildable and non-rebuildable buckets in catalog (true=%t false=%t)", sawRebuildableTrue, sawRebuildableFalse)
 	}
 	if !fetchPresent {
 		t.Fatal("fetch_cache should be present")

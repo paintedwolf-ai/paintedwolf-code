@@ -2,13 +2,16 @@ package sessionadmin
 
 import (
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -57,11 +60,12 @@ func readAllAndSearchReceiptDocument(t *testing.T, router chi.Router, sessID, re
 	t.Helper()
 	var rows []wire.CommandReceiptRow
 	var rev string
-	for offset := 0; ; {
-		q := url.Values{"scopes": {receiptScope}, "offset": {json.Number(string(rune('0' + offset))).String()}, "limit": {"2"}}
-		if offset >= 10 {
-			t.Fatalf("unexpected large offset %d", offset)
+	const maxPages = 20
+	for offset, pages := 0, 0; ; pages++ {
+		if pages >= maxPages {
+			t.Fatalf("receipt document paging exceeded %d pages without completing (offset=%d)", maxPages, offset)
 		}
+		q := url.Values{"scopes": {receiptScope}, "offset": {fmt.Sprintf("%d", offset)}, "limit": {"2"}}
 		if rev != "" {
 			q.Set("revision", rev)
 		}
@@ -84,12 +88,19 @@ func readAllAndSearchReceiptDocument(t *testing.T, router chi.Router, sessID, re
 		if page.Complete {
 			break
 		}
+		if page.EndOffset <= offset {
+			t.Fatalf("receipt document paging stalled: end_offset=%d <= offset=%d", page.EndOffset, offset)
+		}
 		offset = page.EndOffset
 	}
 
 	var matches []wire.CommandReceiptMatch
+	seenCursors := map[string]bool{}
 	cursor := ""
-	for {
+	for pages := 0; ; pages++ {
+		if pages >= maxPages {
+			t.Fatalf("receipt search paging exceeded %d pages without completing", maxPages)
+		}
 		q := url.Values{"scopes": {receiptScope}, "revision": {rev}, "q": {"needle"}, "limit": {"1"}}
 		if cursor != "" {
 			q.Set("cursor", cursor)
@@ -105,6 +116,10 @@ func readAllAndSearchReceiptDocument(t *testing.T, router chi.Router, sessID, re
 		if sp.NextCursor == "" {
 			break
 		}
+		if seenCursors[sp.NextCursor] {
+			t.Fatalf("receipt search repeated cursor %q", sp.NextCursor)
+		}
+		seenCursors[sp.NextCursor] = true
 		cursor = sp.NextCursor
 	}
 	return rev, rows, matches
@@ -197,16 +212,42 @@ func TestPythonReceiptDocumentA20OpenFromCardPageSearchAndReopen(t *testing.T) {
 		t.Fatalf("card receipt link scope = %q, want %q (links=%+v)", receiptScope, execID, card.Links)
 	}
 
+	assertOrderedMatches := func(label string, rows []wire.CommandReceiptRow, matches []wire.CommandReceiptMatch) {
+		t.Helper()
+		wantSubstrs := []string{"alpha-needle.csv", "report-needle.md"}
+		if len(matches) != len(wantSubstrs) {
+			t.Fatalf("%s: matches = %+v, want %d matches", label, matches, len(wantSubstrs))
+		}
+		wantLen := utf8.RuneCountInString("needle")
+		for i, substr := range wantSubstrs {
+			wantRow := -1
+			for idx, row := range rows {
+				if strings.Contains(row.Text, substr) {
+					wantRow = idx
+					break
+				}
+			}
+			if wantRow < 0 {
+				t.Fatalf("%s: missing row containing %q", label, substr)
+			}
+			byteIdx := strings.Index(rows[wantRow].Text, "needle")
+			wantCol := utf8.RuneCountInString(rows[wantRow].Text[:byteIdx])
+			got := matches[i]
+			if got.Row != wantRow || got.Column != wantCol || got.Length != wantLen {
+				t.Fatalf("%s: match[%d] = (row=%d col=%d len=%d), want (row=%d col=%d len=%d) in %q",
+					label, i, got.Row, got.Column, got.Length, wantRow, wantCol, wantLen, rows[wantRow].Text)
+			}
+		}
+	}
+
 	rev1, rows1, matches1 := readAllAndSearchReceiptDocument(t, newReceiptDocumentRouter(t, store, nil), sess.ID, receiptScope)
 	if len(rows1) != 5 { // 1 program + 2 reads + 1 change + 1 network
 		t.Fatalf("rows1 = %d, want 5", len(rows1))
 	}
-	if len(matches1) != 2 {
-		t.Fatalf("matches1 = %+v, want 2 matches for 'needle'", matches1)
-	}
+	assertOrderedMatches("initial", rows1, matches1)
 	testutil.FailErr(t, "close db before reopen", store.Close())
 
-	// Reopen DB and repeat paging + search -> identical revision, rows, and matches.
+	// Reopen DB and repeat paging + search -> identical revision, rows, and ordered match coordinates.
 	reopened := testdbfixture.OpenPath(t, dbPath)
 
 	rev2, rows2, matches2 := readAllAndSearchReceiptDocument(t, newReceiptDocumentRouter(t, reopened, nil), sess.ID, receiptScope)
@@ -221,8 +262,11 @@ func TestPythonReceiptDocumentA20OpenFromCardPageSearchAndReopen(t *testing.T) {
 			t.Fatalf("row[%d] mismatch after reopen:\ngot:  %+v\nwant: %+v", i, rows2[i], rows1[i])
 		}
 	}
-	if len(matches2) != len(matches1) {
-		t.Fatalf("matches after reopen = %+v, want %+v", matches2, matches1)
+	assertOrderedMatches("reopened", rows2, matches2)
+	for i := range matches1 {
+		if matches2[i] != matches1[i] {
+			t.Fatalf("match[%d] mismatch after reopen: got %+v, want %+v", i, matches2[i], matches1[i])
+		}
 	}
 }
 

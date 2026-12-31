@@ -170,9 +170,15 @@ func (s *Removal) deleteProject(ctx context.Context, id string, force bool, expe
 		return err
 	}
 	deleted = true
-	s.removeProjectCredentials(commitCtx, id, removeSecretValues)
+	secretCleanupErr := s.removeProjectCredentials(commitCtx, id, removeSecretValues)
 	report(wire.ProjectRemovalProgress{Phase: "files"})
 	s.finishProjectDeletion(commitCtx, p, finalDependents, removedRootPaths)
+	if secretCleanupErr != nil {
+		return &projectremoval.Failure{
+			Code:    projectremoval.FailureCodeProjectRemovalFailed,
+			Message: "Project removed, but some managed secrets could not be deleted: " + secretCleanupErr.Error(),
+		}
+	}
 	return nil
 }
 
@@ -201,17 +207,20 @@ func (s *Removal) deleteProjectData(commitCtx context.Context, id string, force 
 	return removeSecretValues, nil
 }
 
-func (s *Removal) removeProjectCredentials(commitCtx context.Context, id string, removeSecretValues func() error) {
+func (s *Removal) removeProjectCredentials(commitCtx context.Context, id string, removeSecretValues func() error) error {
 	if files := s.Sessions.ToolContext.CredentialFiles; files != nil {
 		if err := files.ForgetProject(context.WithoutCancel(commitCtx), id); err != nil {
 			slog.WarnContext(commitCtx, "remove credential-file evidence after project delete", "project_id", id, "error", err)
 		}
 	}
+	var secretCleanupErr error
 	if removeSecretValues != nil {
 		if err := removeSecretValues(); err != nil {
 			slog.WarnContext(commitCtx, "remove managed secrets after project delete", "project_id", id, "err", err)
+			secretCleanupErr = err
 		}
 	}
+	return secretCleanupErr
 }
 
 func projectRemovalBusyFailure(

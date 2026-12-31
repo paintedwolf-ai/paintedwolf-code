@@ -181,20 +181,36 @@ func TestRenderPromptHostErrorHidesProviderServerDetail(t *testing.T) {
 
 func TestRenderPromptHostErrorWithProgress(t *testing.T) {
 	catalog := testUserNoticeCatalog(t)
-	host := renderPromptHostError(catalog, &failure.ProviderServerError{
+	err := &failure.ProviderServerError{
 		ProviderID: "together-ai-1",
 		Model:      "zai-org/GLM-5.3-Flash",
 		Status:     500,
 		Attempts:   4,
-	}, true)
-	if len(host.Actions) < 2 {
-		t.Fatalf("expected at least 2 actions with progress, got %#v", host.Actions)
 	}
-	if host.Actions[0] != wire.NoticeActionPromptKeepGoing || host.Actions[1] != wire.NoticeActionPromptRewindAndRetry {
-		t.Fatalf("expected [prompt_keep_going, prompt_rewind_and_retry...], got %#v", host.Actions)
+	wantWithProgress := []wire.NoticeAction{
+		wire.NoticeActionPromptKeepGoing,
+		wire.NoticeActionPromptRewindAndRetry,
+		wire.NoticeActionOpenAiProviders,
 	}
-	if len(host.Actions) >= 3 && host.Actions[2] != wire.NoticeActionOpenAiProviders {
-		t.Fatalf("expected 3rd action to be open_ai_providers, got %#v", host.Actions)
+	wantWithoutProgress := []wire.NoticeAction{
+		wire.NoticeActionPromptRetry,
+		wire.NoticeActionOpenAiProviders,
+	}
+	for _, tc := range []struct {
+		name     string
+		progress bool
+		want     []wire.NoticeAction
+	}{
+		{"made", true, wantWithProgress},
+		{"none", false, wantWithoutProgress},
+		{"unknown", failedTurnProgress(t.Context(), unreadableTranscript{}, "s1"), wantWithProgress},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			host := renderPromptHostError(catalog, err, tc.progress)
+			if fmt.Sprint(host.Actions) != fmt.Sprint(tc.want) {
+				t.Fatalf("%s actions = %#v, want exact %#v", tc.name, host.Actions, tc.want)
+			}
+		})
 	}
 }
 

@@ -2,6 +2,7 @@ package sourceapi
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
@@ -279,17 +280,14 @@ func TestWatchReplacementReturnsWhileDeliveryHeldAndStopWaits(t *testing.T) {
 	testutil.FailErr(t, "get project after detach", err)
 	testutil.FailErr(t, "rebind during held delivery", server.Watch.RebindProjectWatch(t.Context(), pRemaining))
 
-	// A subsequent stop must wait for the held delivery to finish.
-	stopErrCh := make(chan error, 1)
-	go func() {
-		stopErrCh <- server.Watch.StopProjectWatch(t.Context(), p.ID)
-	}()
-	select {
-	case stopErr := <-stopErrCh:
+	// While the delivery is held, a stop with a short limit ends with the limit's error.
+	stopCtx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	if err := server.Watch.StopProjectWatch(stopCtx, p.ID); !errors.Is(err, context.DeadlineExceeded) {
 		close(release)
-		t.Fatalf("StopProjectWatch returned while delivery was still held (err=%v)", stopErr)
-	default:
+		t.Fatalf("StopProjectWatch with short deadline while delivery held = %v, want context.DeadlineExceeded", err)
 	}
+	// After the delivery is released, a new stop succeeds.
 	close(release)
-	testutil.FailErr(t, "stop project watch after delivery released", <-stopErrCh)
+	testutil.FailErr(t, "stop project watch after delivery released", server.Watch.StopProjectWatch(t.Context(), p.ID))
 }

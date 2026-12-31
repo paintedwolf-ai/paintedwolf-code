@@ -144,10 +144,45 @@ func (s *Service) ResetPlanes() {
 	providerwire.ClearCommittedHistoryBoundaries()
 }
 
+// ErrProviderNotFound reports that a provider instance does not exist.
+var ErrProviderNotFound = errors.New("provider not found")
+
 // PutProvider replaces one provider atomically.
 func (s *Service) PutProvider(ctx context.Context, entry ProviderEntry) error {
 	s.mutationMu.Lock()
 	defer s.mutationMu.Unlock()
+	return s.putProviderLocked(ctx, entry)
+}
+
+// UpdateProvider reads the current catalog and stored local entry under the
+// service mutation lock, applies mutate, and persists the result atomically.
+func (s *Service) UpdateProvider(
+	ctx context.Context,
+	id string,
+	mutate func(existing CatalogEntry, stored *ProviderEntry) (ProviderEntry, error),
+) error {
+	s.mutationMu.Lock()
+	defer s.mutationMu.Unlock()
+	existing, ok := s.Catalog.Get(id)
+	if !ok {
+		return ErrProviderNotFound
+	}
+	stored, hasStored, err := s.Catalog.StoredEntry(id)
+	if err != nil {
+		return err
+	}
+	var storedPtr *ProviderEntry
+	if hasStored {
+		storedPtr = &stored
+	}
+	entry, err := mutate(existing, storedPtr)
+	if err != nil {
+		return err
+	}
+	return s.putProviderLocked(ctx, entry)
+}
+
+func (s *Service) putProviderLocked(ctx context.Context, entry ProviderEntry) error {
 	previous, existed := s.Catalog.Get(entry.ID)
 	if err := s.Catalog.Put(entry); err != nil {
 		return err
