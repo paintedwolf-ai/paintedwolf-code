@@ -205,6 +205,7 @@ func (s *Store) survey(ctx context.Context, req Request, root Root, phase Survey
 		boundaries: make(map[string]Boundary), surveyed: true,
 		build: newBuildID(), pin: s.pins.holdManifests(),
 	}
+	c.pin.addBuild(c.build)
 	files := 0
 	boundaries, err := admittedFiles(ctx, root, c.scope, func(ref fileRef) error {
 		files++

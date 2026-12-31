@@ -5,7 +5,6 @@ import (
 	"errors"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"log/slog"
-	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
@@ -220,7 +219,7 @@ func (s *snapshotCollector) sweepStaleBuilds(ctx context.Context, _ string) (boo
 		removed := int64(0)
 		if err := s.inTx(ctx, func(q *db.Queries) error {
 			for _, row := range rows {
-				if strings.HasPrefix(row.BuildID, buildPrefix+"-") {
+				if s.pins.buildActive(row.BuildID) {
 					continue
 				}
 				if err := q.DeleteSourceManifestStagingPath(ctx, db.DeleteSourceManifestStagingPathParams(row)); err != nil {

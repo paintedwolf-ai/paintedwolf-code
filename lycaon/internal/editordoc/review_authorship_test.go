@@ -170,3 +170,47 @@ func TestComparisonAcrossSnapshotHistoryKeepsMixedPublicationAuthors(t *testing.
 		t.Fatalf("snapshot replay misattributed mixed publication: %q", visible)
 	}
 }
+
+func TestReopenAfterManySingleLineUpdatesDoesNotGrowIntervals(t *testing.T) {
+	f, ledger := newLedgerAgentFixture(t, map[string]string{"a.txt": "base\n"})
+	doc := f.open(t, "a.txt")
+	content := "base"
+	for i := range 6 {
+		content += " " + string(rune('a'+i))
+		var err error
+		doc, err = f.service.ReplaceSnapshot(t.Context(), doc.ID, f.project.ID, SnapshotReplacement{
+			DocumentCommand: DocumentCommand{
+				ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: doc.Revision,
+			},
+			Content: content + "\n", EOL: "lf",
+		})
+		testutil.FailErr(t, "type update on line 1", err)
+	}
+	_, err := f.service.Save(t.Context(), f.project, doc.ID, "window", uuid.NewString(), "", 0, doc.Revision)
+	testutil.FailErr(t, "save updates", err)
+
+	before, err := ledger.History.QueryAttribution(t.Context(), f.project.ID, sourcebranch.Trunk, f.rootID, "a.txt")
+	testutil.FailErr(t, "query attribution before reopen", err)
+	if len(before.Intervals) != 1 {
+		t.Fatalf("before reopen: got %d intervals for one line, want 1: %+v", len(before.Intervals), before.Intervals)
+	}
+
+	// Delete the closed document row so reopening runs initialAuthorship from QueryAttribution.
+	_, err = f.store.db.ExecContext(t.Context(), `DELETE FROM editor_documents WHERE id = ?`, doc.ID)
+	testutil.FailErr(t, "close document", err)
+	reopened := f.open(t, "a.txt")
+	var seeded int
+	testutil.FailErr(t, "count seeded contributions", f.store.db.QueryRowContext(
+		t.Context(),
+		`SELECT COUNT(*) FROM source_text_contributions WHERE document_id = ?`,
+		reopened.ID,
+	).Scan(&seeded))
+	if seeded != 1 {
+		t.Fatalf("reopen seeded %d contributions for one line, want 1", seeded)
+	}
+	after, err := ledger.History.QueryAttribution(t.Context(), f.project.ID, sourcebranch.Trunk, f.rootID, "a.txt")
+	testutil.FailErr(t, "query attribution after reopen", err)
+	if len(after.Intervals) != len(before.Intervals) {
+		t.Fatalf("intervals grew on reopen: before=%d after=%d (%+v)", len(before.Intervals), len(after.Intervals), after.Intervals)
+	}
+}
