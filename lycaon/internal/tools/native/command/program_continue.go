@@ -55,6 +55,7 @@ func (r *ProgramRuntime) continueProgram(ctx context.Context, e *programEvaluati
 		}
 		out.Facts = tools.ApplyRefusalFacts(out.Facts, stamped)
 	}
+	run.tc.Effects.LeftOut.State(e.callTC.Effects.Out)
 	return r.runningProgramResult(ctx, e, handle)
 }
 
