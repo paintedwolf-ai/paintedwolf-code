@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/resourcelifecycle"
 	"github.com/lycaon/lycaon/internal/session/checkpointcontrol"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -206,18 +207,18 @@ func (m *Service) DeleteWithOptions(ctx context.Context, id string, opts DeleteO
 	} else if bound {
 		return ErrSessionWorktreeBound
 	}
-	tree, err := m.sessionStore.SessionTreeIDs(ctx, id)
+	deleteSet, err := m.sessionStore.SessionDeleteSet(ctx, id)
 	if err != nil {
 		return err
 	}
-	scratchNames, err := m.scratchNames(ctx, tree)
+	scratchNames, err := m.scratchNames(ctx, deleteSet)
 	if err != nil {
 		return err
 	}
 	if m.processes != nil {
-		scopeIDs := make([]string, 0, len(tree)+1)
+		scopeIDs := make([]string, 0, len(deleteSet)+1)
 		scopeIDs = append(scopeIDs, id)
-		scopeIDs = append(scopeIDs, tree...)
+		scopeIDs = append(scopeIDs, deleteSet...)
 		releaseFence, err := m.processes.BeginSessionDeletion(scopeIDs, mode == DeleteAdmissionReviewed, expected)
 		if err != nil {
 			return err
@@ -240,7 +241,9 @@ func (m *Service) DeleteWithOptions(ctx context.Context, id string, opts DeleteO
 	if errors.Is(checkpointErr, checkpointcontrol.ErrCheckpointRootUnset) {
 		checkpointErr = nil
 	}
-	if err := m.sessionStore.Delete(ctx, id); err != nil {
+	if err := m.sessionStore.Delete(ctx, id); errors.Is(err, workerrecords.ErrRoundUnsettled) {
+		return errors.Join(ErrSessionBusy, err)
+	} else if err != nil {
 		return err
 	}
 	if m.resources != nil {
@@ -273,6 +276,13 @@ func (m *Service) DisposeRuntime(ctx context.Context, id string) error {
 		return nil
 	}
 	return m.resources.Dispose(ctx, resourcelifecycle.SessionScope(id))
+}
+
+func (m *Service) ResetRuntime(ctx context.Context, id string) error {
+	if m == nil || m.resources == nil {
+		return nil
+	}
+	return m.resources.Reset(ctx, resourcelifecycle.SessionScope(id))
 }
 
 func (m *Service) ReleaseRuntime(ctx context.Context, id string) error {

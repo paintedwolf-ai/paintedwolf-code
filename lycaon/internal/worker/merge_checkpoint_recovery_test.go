@@ -54,6 +54,8 @@ func TestEmptyCheckpointPromotionRollsBackRefsOnCommitFailure(t *testing.T) {
 	bindRecoveryCheckpoint(t, overlay, primary, cpStore, "refs-only")
 	_, err = store.SetWorkerWorkspace(ctx, id, overlay, baseline)
 	testutil.FailErr(t, "bind worker", err)
+	_, err = sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete' WHERE id = ?`, id)
+	testutil.FailErr(t, "mark complete", err)
 	testdbseed.SetWorkerMergeStatus(t, sqlDB, id, api.WorkerMergeStatusPending)
 	svc := &MergeService{Queue: queue.reads, Branches: queue.Branches, Store: queueServices.Promotions, DataDir: t.TempDir()}
 	_, err = sqlDB.ExecContext(ctx, `CREATE TRIGGER reject_refs_completion BEFORE UPDATE OF merge_status ON worker_jobs WHEN NEW.merge_status='merged' BEGIN SELECT RAISE(ABORT,'reject refs completion'); END`)
@@ -167,6 +169,8 @@ func TestCheckpointPromotionSingleStageCleanAndStage1Resolutions(t *testing.T) {
 	testutil.FailErr(t, "write job meta", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(filepath.Clean(overlay)), meta))
 	_, err = store.SetWorkerWorkspace(ctx, jobID, overlay, baseline)
 	testutil.FailErr(t, "bind worker", err)
+	_, err = sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete' WHERE id = ?`, jobID)
+	testutil.FailErr(t, "mark complete", err)
 	testdbseed.SetWorkerMergeStatus(t, sqlDB, jobID, api.WorkerMergeStatusPending)
 
 	// Advance trunk on app.go (clean 3-way merge) and conflict.txt (overlapping conflict).
@@ -519,7 +523,7 @@ func TestFailedCheckpointListingKeepsTheResult(t *testing.T) {
 			if when == "plan" {
 				fail()
 			} else {
-				result.service.Sessions = interruptAfterWrite{MergeSessionLister: result.queue.reads, interrupt: func(context.Context) { fail() }}
+				result.service.beforeSettle = func(context.Context) { fail() }
 			}
 			out, err := result.service.PromoteOverlay(t.Context(), "parent", result.jobID, api.PromoteOverlayInput{})
 			if !broken || err == nil || out.Status == api.WorkerMergeStatusMerged || out.OverlayPromotion != nil {
@@ -571,8 +575,10 @@ func TestCheckpointDistinguishesLiteralAndQualifiedPaths(t *testing.T) {
 			testutil.FailErr(t, "publish", err)
 			meta := workspace.JobMeta{Roots: []workspace.JobMetaRoot{{ID: "primary", Label: "primary", Path: f.primary, IsPrimary: true}, {ID: "library", Label: "library", Path: library}}, SnapshotComplete: true, LastPublishedCheckpointID: "paired", CheckpointStoreDir: store.RootDir()}
 			testutil.FailErr(t, "record checkpoint", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(branch), meta))
-			_, err = NewSQLStore(f.sqlDB).SetWorkerWorkspace(ctx, id, branch, baseline)
+			_, err = f.svcs.Queue.store.SetWorkerWorkspace(ctx, id, branch, baseline)
 			testutil.FailErr(t, "bind worker", err)
+			_, err = f.sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete' WHERE id = ?`, id)
+			testutil.FailErr(t, "mark complete", err)
 			testdbseed.SetWorkerMergeStatus(t, f.sqlDB, id, api.WorkerMergeStatusPending)
 			testutil.FailErr(t, "diverge primary", os.WriteFile(primaryFile, []byte("trunk\n"), 0644))
 			if _, err := f.merge.PreviewForSession(ctx, f.parent, id, "summary", []string{qualified + " "}); err == nil {
@@ -653,15 +659,17 @@ func TestKeepTheirsChecksTheSourceItLands(t *testing.T) {
 					_, err = pub.Publish(ctx, checkpoint.PublishRequest{CheckpointID: "sealed", Trigger: checkpoint.TriggerWorkerCompletion})
 					testutil.FailErr(t, "publish", err)
 					bindRecoveryCheckpoint(t, branch, f.primary, store, "sealed")
-					_, err = NewSQLStore(f.sqlDB).SetWorkerWorkspace(ctx, id, branch, baseline)
+					_, err = f.svcs.Queue.store.SetWorkerWorkspace(ctx, id, branch, baseline)
 					testutil.FailErr(t, "bind worker", err)
+					_, err = f.sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete' WHERE id = ?`, id)
+					testutil.FailErr(t, "mark complete", err)
 					testdbseed.SetWorkerMergeStatus(t, f.sqlDB, id, api.WorkerMergeStatusPending)
 					if syntax == "superseded" {
 						_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: path}, []byte("package app\nfunc Later() {}\n"), 0644)
 						testutil.FailErr(t, "later work", err)
 						_, err = pub.Publish(ctx, checkpoint.PublishRequest{CheckpointID: "new-result", Trigger: checkpoint.TriggerWorkerCompletion})
 						testutil.FailErr(t, "publish later result", err)
-						f.merge.Sessions = interruptAfterWrite{MergeSessionLister: f.svcs.Tasks, interrupt: func(context.Context) { bindRecoveryCheckpoint(t, branch, f.primary, store, "new-result") }}
+						f.merge.beforeSettle = func(context.Context) { bindRecoveryCheckpoint(t, branch, f.primary, store, "new-result") }
 					}
 					testutil.FailErr(t, "change live file", os.WriteFile(filepath.Join(branch, path), []byte(other), 0644))
 				}

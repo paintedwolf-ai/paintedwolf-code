@@ -37,20 +37,16 @@ func replayProducerFacts(ctx context.Context, s *Store, reg Registration) error 
 		if len(extractDecisionStatusMap(reg.Cursors)) == 0 {
 			return nil
 		}
-		snap, ok, err := lookupCoordinatorState(s, ctx, reg.Owner.SessionID)
-		if err != nil || !ok {
-			return err
-		}
-		return reconcileDecisionStatus(ctx, s, reg, snap)
+		return closeAnsweredDecisions(ctx, s, reg.Owner.SessionID, reg.WatchID)
 	}
 	if expiredAgent(reg, s.clock.Now()) {
 		return expireWatch(ctx, s, reg.WatchID, s.clock.Now())
 	}
 	req := RegisterRequest{Owner: reg.Owner, Conditions: reg.Conditions, Cursors: reg.Cursors, Repeat: reg.Lifecycle.Repeat}
+	// A producer that cannot answer keeps nothing from the others.
+	var failed []error
 	facts, err := collectInitialProcessMatches(ctx, s, req)
-	if err != nil {
-		return err
-	}
+	failed = append(failed, err)
 	for _, fact := range facts {
 		handle, _ := fact.Evidence["handle"].(string)
 		var decision PresentationDecision
@@ -70,26 +66,21 @@ func replayProducerFacts(ctx context.Context, s *Store, reg Registration) error 
 	}
 	for _, condition := range reg.Conditions {
 		if condition.Kind == "process_output" {
-			if err := reconcileOutput(ctx, s, reg, strings.TrimSpace(condition.Handle)); err != nil {
-				return err
-			}
+			failed = append(failed, reconcileOutput(ctx, s, reg, strings.TrimSpace(condition.Handle)))
 		}
 	}
 	if reg.Owner.Kind == OwnerSession && needsCoordinatorFacts(reg.Conditions) {
 		snap, ok, err := lookupCoordinatorState(s, ctx, reg.Owner.SessionID)
-		if err != nil {
-			return err
+		if err == nil && ok {
+			err = replayCoordinatorFacts(ctx, s, reg, snap)
 		}
-		if ok {
-			if err := replayCoordinatorFacts(ctx, s, reg, snap); err != nil {
-				return err
-			}
-		}
+		failed = append(failed, err)
 	}
 	if hasStandingSourceCondition(reg.Conditions) {
-		_, err = reconcileSourceWatchByID(s, ctx, reg.WatchID)
+		_, err := reconcileSourceWatchByID(s, ctx, reg.WatchID)
+		failed = append(failed, err)
 	}
-	return err
+	return errors.Join(failed...)
 }
 
 func replayCoordinatorFacts(ctx context.Context, s *Store, reg Registration, snap WorkerWatchStateSnapshot) error {
@@ -128,22 +119,7 @@ func replayCoordinatorFacts(ctx context.Context, s *Store, reg Registration, sna
 			}
 		}
 	}
-	return reconcileDecisionStatus(ctx, s, reg, snap)
-}
-
-func reconcileDecisionStatus(ctx context.Context, s *Store, reg Registration, snap WorkerWatchStateSnapshot) error {
-	open := make(map[string]bool)
-	for _, decision := range snap.OpenDecisions {
-		open[nonEmptyHandle(decision.WorkerHandle, decision.JobID)] = true
-	}
-	for handle, status := range extractDecisionStatusMap(reg.Cursors) {
-		if status == decisionStatusOpen && !open[handle] {
-			if err := closeDecisionStatus(ctx, s, reg.Owner.SessionID, reg.WatchID, handle, decisionStatusClosed); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
+	return closeAnsweredDecisions(ctx, s, reg.Owner.SessionID, reg.WatchID)
 }
 
 func readRegistrationReceipt(ctx context.Context, s *Store, watchID string) (RegisterReceipt, error) {

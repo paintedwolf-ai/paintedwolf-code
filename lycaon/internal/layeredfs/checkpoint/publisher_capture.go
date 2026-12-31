@@ -50,6 +50,11 @@ func (p *Publisher) captureAndStageManifest(
 		entries = append(entries, me)
 	}
 
+	parentCheckpoints := append([]string(nil), p.cfg.ParentCheckpoints...)
+	if len(req.ParentCheckpoints) > 0 {
+		parentCheckpoints = append([]string(nil), req.ParentCheckpoints...)
+	}
+
 	if err := inject(FaultAfterBlobWrite); err != nil {
 		return Manifest{}, nil, err
 	}
@@ -82,7 +87,7 @@ func (p *Publisher) captureAndStageManifest(
 		ProjectID:          p.cfg.ProjectID,
 		SourceGeneration:   p.cfg.SourceGeneration,
 		SelectedRoots:      append([]layeredfs.RootSpec(nil), p.cfg.SelectedRoots...),
-		ParentCheckpoints:  append([]string(nil), p.cfg.ParentCheckpoints...),
+		ParentCheckpoints:  parentCheckpoints,
 		Trigger:            req.Trigger,
 		CoalescedTriggers:  triggers,
 		Entries:            entries,
@@ -242,6 +247,12 @@ func mergeBatchRequests(p *Publisher, batch []*pendingPublish) PublishRequest {
 				first.CandidateBases = make(map[layeredfs.QualifiedPath][]layeredfs.BaseCapture)
 			}
 			first.CandidateBases[k] = v
+		}
+		if len(r.ParentCheckpoints) > 0 && len(first.ParentCheckpoints) == 0 {
+			first.ParentCheckpoints = append([]string(nil), r.ParentCheckpoints...)
+		}
+		if r.CommitRetention != nil && first.CommitRetention == nil {
+			first.CommitRetention = r.CommitRetention
 		}
 		if r.FaultInjector != nil {
 			first.FaultInjector = r.FaultInjector

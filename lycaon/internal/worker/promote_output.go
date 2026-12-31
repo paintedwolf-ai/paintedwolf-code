@@ -3,12 +3,15 @@ package worker
 import (
 	"context"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/workerrecords"
+	"log/slog"
+	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -113,7 +116,7 @@ func buildPathStatus(assessment PromoteAssessment, applied []string, dropped []s
 	return out
 }
 
-// RejectOverlay closes an overlay and orphans its stacked children.
+// RejectOverlay closes an overlay and every open result that carries its changes.
 func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, reason string) (api.OverlayRejectOutcome, error) {
 	ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
 	overlayID = strings.TrimSpace(overlayID)
@@ -144,40 +147,41 @@ func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, 
 			"job_id": overlayID, "merge_status": string(task.MergeStatus),
 		})
 	}
-	var later []string
 	if s.Store != nil {
-		pending, working, err := s.Store.LaterRounds(ctx, overlayID)
+		busy, err := s.Store.WorkerBusy(ctx, overlayID)
 		if err != nil {
 			return api.OverlayRejectOutcome{}, err
 		}
-		if working {
+		if busy {
 			return api.OverlayRejectOutcome{}, s.reject(ctx, policycode.OverlayRejectWorkerWorking, map[string]any{"job_id": overlayID})
 		}
-		later = pending
+	}
+	chat, err := s.readResults(ctx, task)
+	if err != nil {
+		return api.OverlayRejectOutcome{}, err
 	}
 	out := api.OverlayRejectOutcome{
 		OverlayID: overlayID,
 		Reason:    strings.TrimSpace(reason),
 	}
-	children, err := s.childOverlaysOf(ctx, sessionID, overlayID)
-	if err != nil {
-		return out, err
-	}
 	updates := []MergeStatusUpdate{{JobID: overlayID, Status: api.WorkerMergeStatusRejected}}
-	seen := map[string]bool{overlayID: true}
-	// Later rounds of the worker carried these changes in its lane.
-	for _, id := range later {
-		seen[id] = true
-		updates = append(updates, MergeStatusUpdate{JobID: id, Status: api.WorkerMergeStatusRejected})
-		out.Later = append(out.Later, id)
+	carriers, unread := chat.CarriedBy(overlayID)
+	if len(unread) > 0 {
+		// None of them can land either: a landing reads the same lineage first.
+		slog.WarnContext(ctx, "results left open by a rejection have no readable lineage", "overlay_id", overlayID, "job_ids", unread)
+		sort.Strings(unread)
+		out.Unchecked = unread
 	}
-	for _, child := range children {
-		if seen[child.ID] {
-			continue
+	rejected, _ := chat.Result(overlayID)
+	for _, carrier := range carriers {
+		status := api.WorkerMergeStatusOrphaned
+		if rejected.WorkerID != "" && carrier.WorkerID == rejected.WorkerID {
+			status = api.WorkerMergeStatusRejected
+			out.Later = append(out.Later, carrier.JobID)
+		} else {
+			out.Orphaned = append(out.Orphaned, carrier.JobID)
 		}
-		seen[child.ID] = true
-		updates = append(updates, MergeStatusUpdate{JobID: child.ID, Status: api.WorkerMergeStatusOrphaned})
-		out.Orphaned = append(out.Orphaned, child.ID)
+		updates = append(updates, MergeStatusUpdate{JobID: carrier.JobID, Status: status})
 	}
 	if s.Store != nil {
 		commitCtx, cancel := promoteCleanupContext(ctx)
@@ -187,21 +191,20 @@ func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, 
 			return api.OverlayRejectOutcome{}, fmt.Errorf("persist rejected overlay tree: %w", err)
 		}
 	}
+	postCtx, cancel := promoteCleanupContext(ctx)
+	defer cancel()
 	for _, update := range updates {
 		s.reviews.replace(update.JobID, nil, nil)
 		if s.Reconcile != nil {
 			s.Reconcile.SetMergeReconcilePaths(sessionID, update.JobID, nil)
 		}
+		if s.Coord != nil {
+			_ = s.Coord.ReleaseReservations(postCtx, sessionID, update.JobID)
+		}
 	}
 	for _, update := range updates {
 		if err := s.teardownBranch(context.WithoutCancel(ctx), update.JobID); err != nil {
 			out.CleanupPending = true
-		}
-	}
-	if s.Coord != nil {
-		_ = s.Coord.ReleaseReservations(ctx, sessionID, overlayID)
-		for _, childID := range out.Orphaned {
-			_ = s.Coord.ReleaseReservations(ctx, sessionID, childID)
 		}
 	}
 	sort.Strings(out.Orphaned)
@@ -219,16 +222,40 @@ func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, 
 	return out, nil
 }
 
-func (s *MergeService) assessChildRebases(ctx context.Context, sessionID string, children []api.WorkerTask) ([]api.OverlayRebaseOutcome, []MergeStatusUpdate, error) {
+// assessChildRebases re-reads every open result that carries one of the landed
+// jobs, as it stands once they are in the project. heldBranchRoot, when non-empty,
+// is the lane root already held by the active promotion so later rounds on the
+// same lane do not re-acquire the same branch address lock.
+func (s *MergeService) assessChildRebases(ctx context.Context, chat ChatResults, landed []string, heldBranchRoot string) ([]api.OverlayRebaseOutcome, []MergeStatusUpdate, error) {
+	carriers, unread := chat.CarriedBy(landed...)
+	if len(unread) > 0 {
+		slog.WarnContext(ctx, "results not checked against a landing have no readable lineage", "job_ids", unread)
+	}
+	after := chat.landed(landed...)
+	var children []api.WorkerTask
+	for _, carrier := range carriers {
+		if !carrier.Status.IsUnclaimed() {
+			continue
+		}
+		if line, err := after.Of(carrier.JobID); err != nil || line.Obstacle != nil {
+			// It could not land whatever the comparison said.
+			continue
+		}
+		task, ok := s.Queue.Get(carrier.JobID)
+		if !ok || task == nil {
+			return nil, nil, fmt.Errorf("read carrying result %s before rebase", carrier.JobID)
+		}
+		children = append(children, *task)
+	}
 	var outs []api.OverlayRebaseOutcome
 	var updates []MergeStatusUpdate
 	for _, child := range children {
 		outcome := api.OverlayRebaseOutcome{
 			OverlayID: child.ID,
 		}
-		assessment, aerr := s.assessChildRebase(ctx, sessionID, child)
+		assessment, aerr := s.assessChildRebase(ctx, after, child, heldBranchRoot)
 		if aerr != nil {
-			return nil, nil, fmt.Errorf("assess child %s: %w", child.ID, aerr)
+			return nil, nil, fmt.Errorf("rebase carrying result %s: %w", child.ID, aerr)
 		}
 		if len(assessment.Conflicts) > 0 {
 			outcome.Status = api.WorkerMergeStatusRebasing
@@ -246,37 +273,88 @@ func (s *MergeService) assessChildRebases(ctx context.Context, sessionID string,
 	return outs, updates, nil
 }
 
-// assessChildRebase re-reads one stacked child against the moved primary,
-// holding its branch for the read.
-func (s *MergeService) assessChildRebase(ctx context.Context, sessionID string, child api.WorkerTask) (PromoteAssessment, error) {
-	lease, err := s.holdBranch(ctx, &child)
+// assessChildRebase re-reads one carrying result against the moved project,
+// holding its branch for the read unless the promotion already holds it.
+func (s *MergeService) assessChildRebase(ctx context.Context, chat ChatResults, child api.WorkerTask, heldBranchRoot string) (PromoteAssessment, error) {
+	alreadyHeld := heldBranchRoot != "" && child.WorkspaceRoot != "" &&
+		filepath.Clean(child.WorkspaceRoot) == filepath.Clean(heldBranchRoot)
+	if alreadyHeld {
+		if err := publishHeldOverlayCapture(ctx, chat, &child, s.Workspace); err != nil {
+			return PromoteAssessment{}, err
+		}
+	} else {
+		lease, err := s.holdBranch(ctx, chat, &child)
+		if err != nil {
+			return PromoteAssessment{}, err
+		}
+		defer lease.Release()
+	}
+	paths, err := s.jobPromotePaths(ctx, chat, &child, "")
 	if err != nil {
 		return PromoteAssessment{}, err
 	}
-	defer lease.Release()
-	paths, err := session.InspectOverlayChanges(ctx, &child, s.taskRootRefs(ctx, &child), "")
-	if err != nil {
-		return PromoteAssessment{}, err
-	}
-	return s.assessMerge(ctx, sessionID, &child, paths, "", nil)
+	return s.assessMerge(ctx, chat, &child, paths, "", nil)
 }
 
-func (s *MergeService) childOverlaysOf(ctx context.Context, sessionID, parentOverlayID string) ([]api.WorkerTask, error) {
-	if s == nil || s.Sessions == nil {
-		return nil, nil
+// JobNamer names the worker and result a job belongs to.
+type JobNamer interface {
+	NamesByJob(ctx context.Context, jobID string) (workerrecords.JobNames, bool, error)
+}
+
+// withResultRef replaces the refusal's job with its worker and result handle,
+// the names a coordinator addresses them by.
+func withResultRef(ctx context.Context, refs JobNamer, data map[string]any) map[string]any {
+	if data == nil {
+		return nil
 	}
-	all, err := s.Sessions.ListLiveOverlaysForSession(ctx, sessionID)
+	jobID, _ := data["job_id"].(string)
+	delete(data, "job_id")
+	if refs == nil || strings.TrimSpace(jobID) == "" {
+		return data
+	}
+	ref, ok, err := refs.NamesByJob(ctx, jobID)
 	if err != nil {
-		return nil, err
+		slog.WarnContext(ctx, "name the worker of a refused job", "job_id", jobID, "error", err)
+		return data
 	}
-	var out []api.WorkerTask
-	for _, t := range all {
-		if t.Scope == nil {
+	if !ok {
+		return data
+	}
+	data["worker"] = ref.Worker
+	if ref.Handle != "" {
+		data["overlay_id"] = ref.Handle
+	}
+	return data
+}
+
+// overlayHandles maps jobs to their result handles; a job without a settled
+// worker result has none and is left out.
+func overlayHandles(ctx context.Context, refs JobNamer, jobIDs []string) []string {
+	if refs == nil {
+		return nil
+	}
+	var out []string
+	for _, id := range jobIDs {
+		names, ok, err := refs.NamesByJob(ctx, id)
+		if err != nil {
+			slog.WarnContext(ctx, "name an overlapping job", "job_id", id, "error", err)
 			continue
 		}
-		if strings.TrimSpace(t.Scope.BaseOverlayID) == parentOverlayID {
-			out = append(out, t)
+		if ok && names.Handle != "" {
+			out = append(out, names.Handle)
 		}
 	}
-	return out, nil
+	return out
+}
+
+func nameRebasedChildren(s *MergeService, ctx context.Context, out *api.WorkerMergeResult) {
+	if s == nil || out == nil {
+		return
+	}
+	out.Rebased = slices.Clone(out.Rebased)
+	for i := range out.Rebased {
+		if handles := overlayHandles(ctx, s.Names, []string{out.Rebased[i].OverlayID}); len(handles) == 1 {
+			out.Rebased[i].OverlayID = handles[0]
+		}
+	}
 }

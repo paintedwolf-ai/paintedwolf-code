@@ -10,7 +10,7 @@ import (
 )
 
 func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscriptions, store *awaitstore.Store) error {
-	subscriptions.SetUnreadInstruction(b.boards.WorkerRecords.HasUnreadInstruction)
+	b.workerRuntime.Queue.SetWaitLoop(subscriptions)
 	leases := bootrecovery.Entry{
 		Name: "agent-wait-leases", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
 		Run: func(ctx context.Context) error { return loopwake.RecoverWaitLeases(ctx, subscriptions, store) },
@@ -18,7 +18,7 @@ func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscription
 	if commands := b.execution.Host.Commands; commands != nil {
 		commands.SetProgramParking(loopwake.ProgramParking{Subscriptions: subscriptions})
 		commands.SetProgramEffects(b.sessions.Manager.Runner.Transcript)
-		commands.SetProgramPostTool(b.sessions.Manager.ToolPolicy.AfterTool)
+		commands.SetProgramPostTool(b.sessions.Manager.ToolPolicy.AfterToolMessage)
 		subscriptions.SetLostProgramResult(commands.ProgramReceiptResult)
 		publications := bootrecovery.Entry{
 			Name: "command-output-publications", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,

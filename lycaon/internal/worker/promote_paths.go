@@ -16,12 +16,25 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/pathglob"
 )
+
+func (s *MergeService) jobPromotePaths(ctx context.Context, chat ChatResults, task *api.WorkerTask, checkpointID string) ([]string, error) {
+	if s == nil || task == nil {
+		return nil, nil
+	}
+	roots := s.taskRootRefs(ctx, task)
+	entries, _, err := s.inspectPromotePlan(ctx, chat, task, roots, checkpointID)
+	if err != nil {
+		return nil, err
+	}
+	return workercompletion.EntryPaths(entries), nil
+}
 
 type promoteScope uint8
 
@@ -322,16 +335,17 @@ func (l *promoteFileLock) release() {
 
 func projectConflictForSpill(c PromoteConflict) api.WorkerMergeConflict {
 	return api.WorkerMergeConflict{
-		Path:         c.Path,
-		Reason:       c.Reason,
-		Base:         c.Base,
-		Primary:      c.Primary,
-		Branch:       c.Branch,
-		Summary:      append([]string(nil), c.Summary...),
-		Hunks:        append([]api.WorkerMergeHunk(nil), c.Hunks...),
-		BranchDelta:  BranchDelta(c.Primary, c.Branch),
-		BaseDelta:    c.baseDelta(),
-		ConflictTier: ClassifyConflictTier(c),
+		Path:              c.Path,
+		Reason:            c.Reason,
+		Base:              c.Base,
+		Primary:           c.Primary,
+		Branch:            c.Branch,
+		Summary:           append([]string(nil), c.Summary...),
+		Hunks:             append([]api.WorkerMergeHunk(nil), c.Hunks...),
+		BranchDelta:       BranchDelta(c.Primary, c.Branch),
+		BaseDelta:         c.baseDelta(),
+		ConflictTier:      ClassifyConflictTier(c),
+		OverlapOverlayIDs: append([]string(nil), c.OverlapOverlayIDs...),
 	}
 }
 
@@ -378,7 +392,7 @@ func WritePromoteSpillWithCap(hostDataDir, overlayID string, result api.WorkerMe
 	return rel, nil
 }
 
-func (s *MergeService) attachPromoteSpill(hostDataDir, overlayID string, out *api.WorkerMergeResult, assessment PromoteAssessment) {
+func attachPromoteSpill(hostDataDir, overlayID string, out *api.WorkerMergeResult, assessment PromoteAssessment) {
 	if out == nil || len(assessment.Conflicts) == 0 {
 		return
 	}

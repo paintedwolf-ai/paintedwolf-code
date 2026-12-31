@@ -41,6 +41,7 @@ type PromotionJournalRecord struct {
 	ImportedRefs        map[string]string         `json:"imported_refs,omitempty"`
 	AppliedPaths        []layeredfs.QualifiedPath `json:"applied_paths,omitempty"`
 	DroppedPaths        []layeredfs.QualifiedPath `json:"dropped_paths,omitempty"`
+	TargetRoots         map[string]string         `json:"target_roots,omitempty"`
 	UpdatedAt           time.Time                 `json:"updated_at"`
 }
 
@@ -50,6 +51,9 @@ type ApplyRequest struct {
 	Preview       *PromotionPreview
 	ImportGitRefs bool
 	FaultInjector func(stage ApplyFaultStage) error
+	// IndexDrops joins ancestor references to a new landing. A replay never
+	// derives fresh references from a different plan.
+	IndexDrops func(*PromotionJournalRecord) error
 }
 
 // ApplyCheckpoint revalidates the preview's target observations and applies its file and ref effects.
@@ -105,8 +109,11 @@ func (txn *Transaction) applyCheckpoint(ctx context.Context, pr *Promoter, req A
 	txn.journal.Checkpoint = &journalCheckpoint{StoreDir: storeDir, ID: m.CheckpointID, WorkerID: m.WorkerID}
 	refStatus := EffectSkipped
 	if req.ImportGitRefs && m.PrivateGit.HasRefs() {
+		if err := pr.cfg.Store.bindPriorRefs(&m, txn.journal.Roots, pr.cfg.PrimaryRoot); err != nil {
+			return nil, err
+		}
 		refStatus = EffectCompleted
-		if txn.journal.Refs, err = txn.prepareRefs(m, pr.cfg.TargetRoots, pr.cfg.PrimaryRoot); err != nil {
+		if txn.journal.Refs, err = txn.prepareRefs(ctx, m, pr.cfg.TargetRoots, pr.cfg.PrimaryRoot); err != nil {
 			return nil, err
 		}
 	}
@@ -145,7 +152,7 @@ func (txn *Transaction) applyCheckpoint(ctx context.Context, pr *Promoter, req A
 	rec := PromotionJournalRecord{
 		TransactionID: txID, CheckpointID: m.CheckpointID, PreviewID: req.Preview.PreviewID, State: PromotionStateApplied,
 		FilePromotionStatus: EffectCompleted, RefImportStatus: refStatus,
-		DroppedPaths: slices.Clone(req.Preview.DroppedPaths), UpdatedAt: time.Now().UTC(),
+		DroppedPaths: slices.Clone(req.Preview.DroppedPaths), TargetRoots: NormalizeTargetRoots(pr.cfg.TargetRoots), UpdatedAt: time.Now().UTC(),
 	}
 	for _, change := range req.Preview.PlannedChanges {
 		rec.AppliedPaths = append(rec.AppliedPaths, change.Path)
@@ -153,6 +160,11 @@ func (txn *Transaction) applyCheckpoint(ctx context.Context, pr *Promoter, req A
 	if refStatus == EffectCompleted {
 		rec.ImportedRefs, err = ImportAndValidateCheckpointGitRefs(ctx, GitObjectSources{StoreDir: pr.cfg.Store.RootDir(), Retained: pr.cfg.RetainedGitObjects, resolveGitDirs: txn.verifyRecordedRootGitDirs}, m.CheckpointID, m.WorkerID, m.PrivateGit, pr.cfg.TargetRoots, pr.cfg.PrimaryRoot, txn.cfg.AuthorizedGitDirs...)
 		if err != nil {
+			return nil, err
+		}
+	}
+	if req.IndexDrops != nil && len(rec.DroppedPaths) != 0 {
+		if err := req.IndexDrops(&rec); err != nil {
 			return nil, err
 		}
 	}
@@ -248,4 +260,25 @@ func sameTargetObservation(a, b TargetObservation) bool {
 	default:
 	}
 	return false
+}
+
+// NormalizeTargetRoots canonicalizes target root paths to cleaned absolute paths.
+func NormalizeTargetRoots(roots map[string]string) map[string]string {
+	if len(roots) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(roots))
+	for id, dir := range roots {
+		id = strings.TrimSpace(id)
+		dir = strings.TrimSpace(dir)
+		if id == "" || dir == "" {
+			continue
+		}
+		if abs, err := filepath.Abs(dir); err == nil {
+			out[id] = filepath.Clean(abs)
+		} else {
+			out[id] = filepath.Clean(dir)
+		}
+	}
+	return out
 }

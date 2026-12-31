@@ -173,6 +173,7 @@ func TestEditorConfigMismatchCardAnnotatesTheLandedWrite(t *testing.T) {
 
 	out, facts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "write",
 		map[string]any{"path": "tests/test_image.py"}, "Wrote 1200 bytes to tests/test_image.py", 1, raised)
+	out += facts.HostNote
 	for _, want := range []string{
 		"Wrote 1200 bytes to tests/test_image.py",
 		"Code: EDITORCONFIG_MISMATCH",
@@ -187,8 +188,9 @@ func TestEditorConfigMismatchCardAnnotatesTheLandedWrite(t *testing.T) {
 		t.Fatalf("facts = %#v, want the mismatch code", facts)
 	}
 
-	plain, _ := mgr.ToolPolicy.AfterTool(context.Background(), sess, "write",
+	plain, plainFacts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "write",
 		map[string]any{"path": "tests/test_image.py"}, "Wrote 1200 bytes", 1, guidance.ToolResultFacts{})
+	plain += plainFacts.HostNote
 	if strings.Contains(plain, "EDITORCONFIG_MISMATCH") {
 		t.Fatalf("a write with no stated mismatch carried the card:\n%s", plain)
 	}
@@ -340,10 +342,6 @@ func TestValidateStackedBaseRebasingAccepts(t *testing.T) {
 	if err != nil || r.Code != "" {
 		t.Fatalf("rebasing base must accept; got code=%q err=%v", r.Code, err)
 	}
-}
-
-func (*stubWorkerCycleLister) ListPendingOutcomes(context.Context) ([]api.WorkerTask, error) {
-	return nil, nil
 }
 
 func TestValidateStackedBaseRefusesARunningWorker(t *testing.T) {

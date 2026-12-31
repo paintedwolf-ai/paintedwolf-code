@@ -15,7 +15,7 @@ type promotionSiblings struct {
 	descendants map[layeredfs.QualifiedPath][]string
 }
 
-func (s *MergeService) promotionSiblings(ctx context.Context, projectID, sessionID, skip string, excluded map[string]bool) (promotionSiblings, error) {
+func loadPromotionSiblings(s *MergeService, ctx context.Context, projectID, sessionID, skip string, excluded map[string]bool) (promotionSiblings, error) {
 	if s == nil || s.Sessions == nil {
 		return promotionSiblings{}, nil
 	}
@@ -34,7 +34,7 @@ func (s *MergeService) promotionSiblings(ctx context.Context, projectID, session
 			if excluded[result.Jobs[i].ID] {
 				continue
 			}
-			readErr = s.readSiblingChanges(ctx, &result.Jobs[i], func(q layeredfs.QualifiedPath) { paths = append(paths, q) })
+			readErr = readSiblingChanges(s, ctx, &result.Jobs[i], func(q layeredfs.QualifiedPath) { paths = append(paths, q) })
 			if readErr != nil {
 				break
 			}
@@ -67,7 +67,7 @@ func (s *MergeService) promotionSiblings(ctx context.Context, projectID, session
 	return out, nil
 }
 
-func (s *MergeService) readSiblingChanges(ctx context.Context, task *api.WorkerTask, add func(layeredfs.QualifiedPath)) error {
+func readSiblingChanges(s *MergeService, ctx context.Context, task *api.WorkerTask, add func(layeredfs.QualifiedPath)) error {
 	result, err := OpenPromoteResult(ctx, task, s.taskRootRefs(ctx, task))
 	if err != nil {
 		return err
@@ -107,11 +107,11 @@ func (a PromoteAssessment) overlapHandles() []string {
 	return idset.UnionSorted(handles)
 }
 
-func (s *MergeService) assessOverlaps(ctx context.Context, sessionID string, task *api.WorkerTask, promote PromoteRoots, a *PromoteAssessment, excluded map[string]bool) error {
+func assessOverlaps(s *MergeService, ctx context.Context, sessionID string, task *api.WorkerTask, promote PromoteRoots, a *PromoteAssessment, excluded map[string]bool) error {
 	if len(a.CleanPaths) == 0 && len(a.Conflicts) == 0 {
 		return nil
 	}
-	pending, err := s.promotionSiblings(ctx, task.ProjectID, sessionID, task.ID, excluded)
+	pending, err := loadPromotionSiblings(s, ctx, task.ProjectID, sessionID, task.ID, excluded)
 	if err != nil {
 		return err
 	}

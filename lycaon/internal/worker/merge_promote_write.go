@@ -151,6 +151,9 @@ type promoteFinishInput struct {
 	roots         []projectroot.RootRef
 	tx            *promoteTransaction
 	bound         *boundCheckpointPlan
+	chat          ChatResults
+	carried       []string
+	lease         *BranchLease
 	sessionID     string
 	task          *api.WorkerTask
 	checkpointID  string
@@ -169,6 +172,9 @@ type promoteFinishInput struct {
 }
 
 func (s *MergeService) finishPromoteState(ctx context.Context, in promoteFinishInput) error {
+	if s.beforeSettle != nil {
+		s.beforeSettle(ctx)
+	}
 	roots := s.taskRootRefs(ctx, in.task)
 	fullPaths := in.expectedPaths
 	if in.checkpointID == "" {
@@ -181,7 +187,7 @@ func (s *MergeService) finishPromoteState(ctx context.Context, in promoteFinishI
 	settled := unionPromotePaths(in.resolved, in.dropped)
 	if in.checkpointID == "" && len(settled) == 0 && len(fullPaths) > 0 && len(in.expectedPaths) == 0 {
 		// An empty result gained changes while it was being settled.
-		pending, err := s.assessMerge(ctx, in.sessionID, in.task, fullPaths, in.checkpointID, nil)
+		pending, err := s.assessMerge(ctx, in.chat, in.task, fullPaths, in.checkpointID, nil)
 		if err != nil {
 			return err
 		}
@@ -228,7 +234,11 @@ func (s *MergeService) commitCompletedPromotion(ctx context.Context, in promoteF
 		return err
 	}
 	// Children must see the final project permissions, including closed directories.
-	rebased, statuses, err := s.assessChildRebases(ctx, in.sessionID, in.children)
+	var heldRoot string
+	if in.lease != nil {
+		heldRoot = in.lease.Root
+	}
+	rebased, statuses, err := s.assessChildRebases(ctx, in.chat, append([]string{in.jobID}, in.carried...), heldRoot)
 	if err != nil {
 		return err
 	}
@@ -239,17 +249,33 @@ func (s *MergeService) commitCompletedPromotion(ctx context.Context, in promoteF
 	err = s.Store.CommitPromotion(commitCtx, in.jobID, in.claim.token, PromotionCommit{
 		Plan: plan, Recorder: s.SourceLedger, Documents: in.facts.documentWriter(),
 		Records: in.facts.records, Changes: in.facts.changes, ChildStatuses: statuses,
+		Carried: in.carried,
 	})
 	cancel()
 	if err != nil {
 		return fmt.Errorf("commit merged overlay: %w", err)
 	}
 	postCtx := context.WithoutCancel(ctx)
+	if len(in.carried) > 0 {
+		in.out.CarriedJobIDs = in.carried
+		in.out.CarriedResults = overlayHandles(postCtx, s.Names, in.carried)
+	}
 	in.facts.documents.release(postCtx, true)
 	if s.Reconcile != nil {
 		s.Reconcile.SetMergeReconcilePaths(in.sessionID, in.jobID, nil)
 	}
+	in.lease.Release()
 	s.finalizeMergedOverlay(postCtx, in.task, in.jobID, plan)
+	for _, carried := range in.carried {
+		s.reviews.replace(carried, nil, nil)
+		if s.Reconcile != nil {
+			s.Reconcile.SetMergeReconcilePaths(in.sessionID, carried, nil)
+		}
+		if s.Coord != nil {
+			_ = s.Coord.ReleaseReservations(postCtx, in.sessionID, carried)
+		}
+		_ = s.teardownBranch(postCtx, carried)
+	}
 	if _, refreshErr := s.Lanes.Refresh(postCtx, in.task, s.taskRootRefs(postCtx, in.task)); refreshErr != nil {
 		slog.WarnContext(postCtx, "lane refresh after promotion deferred", "job_id", in.jobID, "err", refreshErr)
 		in.out.Error = refreshErr.Error()
@@ -271,6 +297,7 @@ func (s *MergeService) finalizeMergedOverlay(ctx context.Context, task *api.Work
 	if s.OnPromoted != nil && task != nil {
 		s.OnPromoted(ctx, *task)
 	}
+	_ = s.teardownBranch(ctx, jobID)
 }
 
 func deletedPromotionPaths(changes []sourcefeed.Change) []string {
@@ -318,9 +345,9 @@ func (b *boundCheckpointPlan) includedAncestorJobIDs() map[string]bool {
 	return out
 }
 
-func (s *MergeService) inspectPromotePlan(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string) ([]workercompletion.ChangedEntry, *boundCheckpointPlan, error) {
+func (s *MergeService) inspectPromotePlan(ctx context.Context, chat ChatResults, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string) ([]workercompletion.ChangedEntry, *boundCheckpointPlan, error) {
 	if checkpointID != "" {
-		bound, ok, err := s.buildBoundCheckpointPlan(ctx, task, roots, checkpointID, nil)
+		bound, ok, err := s.buildBoundCheckpointPlan(ctx, chat, task, roots, checkpointID, nil)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -333,7 +360,7 @@ func (s *MergeService) inspectPromotePlan(ctx context.Context, task *api.WorkerT
 	return entries, nil, err
 }
 
-func (s *MergeService) buildBoundCheckpointPlan(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string, choices map[string]checkpoint.ConflictResolution) (*boundCheckpointPlan, bool, error) {
+func (s *MergeService) buildBoundCheckpointPlan(ctx context.Context, chat ChatResults, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string, choices map[string]checkpoint.ConflictResolution) (*boundCheckpointPlan, bool, error) {
 	store, manifest, promoter, ok, err := session.NewTaskCheckpointPromoter(ctx, task, roots, checkpointID)
 	if err != nil || !ok {
 		return nil, ok, err
@@ -347,7 +374,7 @@ func (s *MergeService) buildBoundCheckpointPlan(ctx context.Context, task *api.W
 		bound.coordinator = coordinator
 	}
 	if len(manifest.ParentCheckpoints) > 0 {
-		plan, coordinator, err := s.stackedPromotionPlan(ctx, task, roots, manifest, promoter, choices)
+		plan, coordinator, err := s.stackedPromotionPlan(ctx, chat, task, roots, manifest, promoter, choices)
 		if err != nil {
 			return nil, true, err
 		}
@@ -365,16 +392,16 @@ func (s *MergeService) buildBoundCheckpointPlan(ctx context.Context, task *api.W
 	return bound, true, nil
 }
 
-func assessCheckpointTask(ctx context.Context, svc *MergeService, sessionID string, task *api.WorkerTask, mergePaths []string, checkpointID string, choices map[string]checkpoint.ConflictResolution) (PromoteAssessment, bool, error) {
+func assessCheckpointTask(ctx context.Context, svc *MergeService, chat ChatResults, task *api.WorkerTask, mergePaths []string, checkpointID string, choices map[string]checkpoint.ConflictResolution) (PromoteAssessment, bool, error) {
 	var roots []projectroot.RootRef
 	if svc != nil {
 		roots = svc.taskRootRefs(ctx, task)
 	}
-	bound, ok, err := svc.buildBoundCheckpointPlan(ctx, task, roots, checkpointID, choices)
+	bound, ok, err := svc.buildBoundCheckpointPlan(ctx, chat, task, roots, checkpointID, choices)
 	if err != nil || !ok {
 		return PromoteAssessment{}, ok, err
 	}
-	out, err := assessBoundCheckpointTask(ctx, svc, sessionID, task, mergePaths, bound)
+	out, err := assessBoundCheckpointTask(ctx, svc, chat.SessionID, task, mergePaths, bound)
 	return out, true, err
 }
 
@@ -459,7 +486,7 @@ func assessBoundCheckpointTask(ctx context.Context, svc *MergeService, sessionID
 			out.CleanPaths = append(out.CleanPaths, rel)
 		}
 	}
-	if err := svc.assessOverlaps(ctx, sessionID, task, promote, &out, bound.includedAncestorJobIDs()); err != nil {
+	if err := assessOverlaps(svc, ctx, sessionID, task, promote, &out, bound.includedAncestorJobIDs()); err != nil {
 		return PromoteAssessment{}, err
 	}
 	return out, nil
@@ -538,9 +565,13 @@ func convertCheckpointConflict(store *checkpoint.Store, prim promotePrimarySnaps
 	return out
 }
 
-func (s *MergeService) stackedPromotionRequest(task *api.WorkerTask, roots []projectroot.RootRef, manifest checkpoint.Manifest, promoter *checkpoint.Promoter, choices map[string]checkpoint.ConflictResolution) (*recovery.Coordinator, recovery.StackedPromotionRequest, error) {
+func (s *MergeService) stackedPromotionRequest(chat ChatResults, task *api.WorkerTask, roots []projectroot.RootRef, manifest checkpoint.Manifest, promoter *checkpoint.Promoter, choices map[string]checkpoint.ConflictResolution) (*recovery.Coordinator, recovery.StackedPromotionRequest, error) {
 	if s == nil || s.Workspace == nil {
 		return nil, recovery.StackedPromotionRequest{}, fmt.Errorf("stacked promotion requires the recovery coordinator")
+	}
+	line, err := chat.Of(task.ID)
+	if err != nil {
+		return nil, recovery.StackedPromotionRequest{}, err
 	}
 	coordinator, err := s.Workspace.CheckpointCoordinator()
 	if err != nil {
@@ -556,11 +587,12 @@ func (s *MergeService) stackedPromotionRequest(task *api.WorkerTask, roots []pro
 		Promoter:          promoter,
 		Resolutions:       session.CheckpointResolutions(task, manifest, roots, choices),
 		ImportGitRefs:     true,
+		Unlanded:          line.Checkpoints,
 	}, nil
 }
 
-func (s *MergeService) stackedPromotionPlan(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, manifest checkpoint.Manifest, promoter *checkpoint.Promoter, choices map[string]checkpoint.ConflictResolution) (*recovery.StackedPromotionPlan, *recovery.Coordinator, error) {
-	coordinator, request, err := s.stackedPromotionRequest(task, roots, manifest, promoter, choices)
+func (s *MergeService) stackedPromotionPlan(ctx context.Context, chat ChatResults, task *api.WorkerTask, roots []projectroot.RootRef, manifest checkpoint.Manifest, promoter *checkpoint.Promoter, choices map[string]checkpoint.ConflictResolution) (*recovery.StackedPromotionPlan, *recovery.Coordinator, error) {
+	coordinator, request, err := s.stackedPromotionRequest(chat, task, roots, manifest, promoter, choices)
 	if err != nil {
 		return nil, nil, err
 	}

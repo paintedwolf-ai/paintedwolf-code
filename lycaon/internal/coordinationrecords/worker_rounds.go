@@ -3,6 +3,7 @@ package coordinationrecords
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -94,8 +95,14 @@ func messageRow(row recordrelations.WorkerRoundsRow, m workerrecords.Message) re
 	row.FromActor = strPtr(string(m.SenderRole))
 	row.Text = strPtr(m.Body)
 	row.NeedsReply = boolInt64(m.NeedsReply)
-	if m.ReplyToSeq > 0 {
-		row.ReplyTo = strPtr(fmt.Sprintf("[%d]", m.ReplyToSeq))
+	if len(m.ReplyTo) > 0 {
+		if raw, err := json.Marshal(m.ReplyTo); err == nil {
+			s := string(raw)
+			row.ReplyTo = &s
+		}
+	}
+	if m.ReplyState != "" {
+		row.ReplyState = strPtr(string(m.ReplyState))
 	}
 	row.CreatedAt = m.CreatedAt
 	row.RowUntrusted = m.Body != ""

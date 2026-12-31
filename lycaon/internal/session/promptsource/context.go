@@ -49,6 +49,7 @@ type Sessions interface {
 type Transcript interface {
 	AppendDraftVersion(ctx context.Context, sessionID, slotID, body, outcomeCode string) (int, error)
 	CountDraftVersions(ctx context.Context, sessionID, slotID string) (int, error)
+	GetMessage(ctx context.Context, sessionID, messageID string) (api.Message, error)
 	GetMessages(ctx context.Context, id string) ([]api.Message, error)
 }
 
@@ -62,10 +63,9 @@ type Turns interface {
 }
 
 type Evidence interface {
-	CommitEvidenceToolResult(ctx context.Context, sessionID, projectDir, toolName string, args map[string]any, content string) (string, string, error)
 	CommitProgramHTTPProvenance(ctx context.Context, target evidence.ProgramProvenanceTarget, prov evidence.ProgramHTTPProvenance) (string, error)
-	CommitProgramObservation(ctx context.Context, sessionID, tool string, receipt *api.CommandProgramReceipt, content string) (string, error)
-	CommitVisualEvidenceToolResult(ctx context.Context, sessionID, projectDir, toolName string, args map[string]any, content, artifactID string) (string, string, error)
+	CommitProgramObservation(ctx context.Context, sessionID, tool string, receipt *api.CommandProgramReceipt, content string, check evidence.DeliveryCheck) (string, error)
+	CommitDeliveredToolResult(ctx context.Context, sessionID, projectDir, toolName string, args map[string]any, content, artifactID string, check evidence.DeliveryCheck) (string, string, error)
 }
 type Context struct {
 	ActivateAgentWorkflow func(context.Context, string) error

@@ -58,8 +58,8 @@ func TestNamedWorkerWaitEndsOnRunningWorkerWakesLiveAndAfterRestart(t *testing.T
 		deps.GetSession = func(_ context.Context, sessionID string) (*api.Session, error) {
 			return &api.Session{ID: sessionID, Status: api.SessionStatusIdle}, nil
 		}
-		deps.WorkerName = func(_ context.Context, jobID string) string {
-			return workerNames[jobID]
+		deps.WorkerName = func(_ context.Context, jobID string) (string, error) {
+			return workerNames[jobID], nil
 		}
 		loop.SetDeps(deps)
 		loop.Subscriptions.SetWaitStore(store)
@@ -215,7 +215,7 @@ func TestMixedUnscopedAndScopedConditionsMatchIndependently(t *testing.T) {
 					deps.GetSession = func(_ context.Context, sessionID string) (*api.Session, error) {
 						return &api.Session{ID: sessionID, Status: api.SessionStatusIdle}, nil
 					}
-					deps.WorkerName = func(_ context.Context, jobID string) string { return workerNames[jobID] }
+					deps.WorkerName = func(_ context.Context, jobID string) (string, error) { return workerNames[jobID], nil }
 					target.SetDeps(deps)
 					target.Subscriptions.SetWaitStore(store)
 				}

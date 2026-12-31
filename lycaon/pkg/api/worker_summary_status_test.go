@@ -6,16 +6,13 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestWorkerResultStatusReactable(t *testing.T) {
-	if !api.WorkerResultStatusReactable("") || !api.WorkerResultStatusReactable(" partial ") {
-		t.Fatal("empty and padded reactable statuses must wake")
-	}
-	if api.WorkerResultStatusReactable("running") {
-		t.Fatal("a status outside the vocabulary must not wake")
-	}
-	for _, status := range api.AllWorkerSummaryStatusValues() {
-		if api.WorkerResultStatusReactable(string(status)) != status.IsReactable() {
-			t.Fatalf("status %q wakes against its declared group", status)
+// A worker carries on exactly when a next round was admitted and not refused.
+func TestWorkerCarriesOnOnlyIntoAnAdmittedRound(t *testing.T) {
+	for _, round := range []int{0, 1, 2} {
+		for _, refused := range append(api.AllWorkerRoundNextRefusedValues(), "") {
+			if got, want := api.WorkerCarriesOn(round, refused), round > 0 && refused == ""; got != want {
+				t.Fatalf("next round %d refused %q: carries on = %v", round, refused, got)
+			}
 		}
 	}
 }

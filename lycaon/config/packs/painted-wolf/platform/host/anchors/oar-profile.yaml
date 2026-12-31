@@ -334,12 +334,31 @@ host_facts:
  - name: paintedwolf.refused_listen_ports
    type: list<string>
    observation: Ports the kernel refused the invocation's processes a listener on; empty when none.
+ - name: paintedwolf.refused_listen_any_port
+   type: bool
+   observation: True when the kernel refused a listener on port 0 (any free port), which local_listen with no ports admits.
  - name: paintedwolf.refused_signals
    type: list<string>
    observation: Signal deliveries the kernel refused the invocation's processes to processes outside their boundary; empty when none.
  - name: paintedwolf.unsandboxed_refusals
    type: list<string>
    observation: Operations the kernel refused the invocation's processes that no sandbox capability admits, as operation, target, and process; empty when none.
+ - name: paintedwolf.creation_required
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.refused_by_file_permissions
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.refused_by_system_protection
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.system_refusal_kind
+   type: string
+   observation: Operating system refusal of a filesystem operation, classified by errno and filesystem metadata.
+   diagnostic: true
+ - name: paintedwolf.refused_nested_sandbox_processes
+   type: list<string>
+   observation: Process names whose attempt to initialize a sandbox inside the host sandbox was refused by the kernel (forbidden-sandbox-reinit); empty when none.
  - name: paintedwolf.refused_capability_families
    type: int
    observation: How many capability families the sandbox refused on this call (read grants, write grants, the credential store, unsandboxed execution, ports, signals, sockets); each family has its own capability request.
@@ -958,6 +977,39 @@ host_facts:
  - name: paintedwolf.scan_no_engines
    type: bool
    diagnostic: true
+ - name: paintedwolf.scan_active
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.scan_wait_ended
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.scan_failed
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.scan_not_started
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.scan_incomplete
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.scan_has_findings
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.scan_uncovered
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.scan_wait
+   type: string
+   diagnostic: true
+ - name: paintedwolf.scan_read
+   type: string
+   diagnostic: true
+ - name: paintedwolf.scan_inspection_tools
+   type: string
+   diagnostic: true
+ - name: paintedwolf.scan_selection_fault
+   type: string
+   diagnostic: true
  - name: paintedwolf.redirect_secret_references
    type: list<string>
    diagnostic: true
@@ -1190,6 +1242,9 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.can_page_close
    type: bool
+ - name: paintedwolf.mcp_outcome_unknown
+   type: bool
+   diagnostic: true
  - name: paintedwolf.mcp_probe_in_flight
    type: bool
    diagnostic: true
@@ -1382,6 +1437,10 @@ host_facts:
    type: string
    observation: Object of the entry of another command that Git dropped and that is listed again.
    diagnostic: true
+ - name: paintedwolf.git_stash_rehearsal
+   type: bool
+   observation: The stash rehearsal failed before changing the checkout.
+   diagnostic: true
  - name: paintedwolf.git_stash_restore
    type: list<string>
    observation: Commands that list again the stash entries that a drop took or may have taken.
@@ -1389,6 +1448,10 @@ host_facts:
  - name: paintedwolf.git_stash_still_listed
    type: bool
    observation: The entry of the stash command is still listed after the drop.
+   diagnostic: true
+ - name: paintedwolf.git_stash_unobserved
+   type: bool
+   observation: Git attempted the operation but the final repository state could not be read.
    diagnostic: true
  - name: paintedwolf.git_stash_unfinished
    type: bool
@@ -2446,6 +2509,10 @@ host_facts:
  - name: paintedwolf.unused_fields
    type: string
    diagnostic: true
+ - name: paintedwolf.unseen_rounds
+   type: int
+   observation: Earlier rounds of a worker whose new round starts in a new chat; zero when the worker keeps its chat.
+   diagnostic: true
  - name: paintedwolf.user_guidance
    type: string
    diagnostic: true
@@ -2457,6 +2524,9 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.worker
    type: string
+   diagnostic: true
+ - name: paintedwolf.worker_workspace_unreadable
+   type: bool
    diagnostic: true
  - name: paintedwolf.worker_run_paused
    type: bool
@@ -2646,4 +2716,16 @@ host_facts:
  - name: paintedwolf.direct_work_returns
    type: bool
    observation: True when the coordinator flow table selects a surface admitting product writes once all workers finish and all results settle.
+   diagnostic: true
+ - name: paintedwolf.result_change
+   type: string
+   observation: Change disposition of the named worker result (none, open, landed, rejected, or shelved).
+   diagnostic: true
+ - name: paintedwolf.later_round_unsettled
+   type: bool
+   observation: True when a later round of the worker has not settled.
+   diagnostic: true
+ - name: paintedwolf.promotion_in_flight
+   type: bool
+   observation: True when a promotion or recovery is in flight on the named result's lineage.
    diagnostic: true

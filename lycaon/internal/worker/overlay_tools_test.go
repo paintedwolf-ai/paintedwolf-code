@@ -11,8 +11,36 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+type stoppedWorkerRead struct {
+	name    string
+	stopped bool
+	err     error
+}
+
+func (r stoppedWorkerRead) WorkerStoppedWithWorkLeft(context.Context, workerrecords.Actor, string) (string, bool, error) {
+	return r.name, r.stopped, r.err
+}
+
+// A reply distinguishes a worker with nothing to report from one that could not be read.
+func TestResultWorkerStateKeepsAFailedRead(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		read stoppedWorkerRead
+		want api.ResultWorkerState
+	}{
+		"stopped with work left": {stoppedWorkerRead{name: "fixer", stopped: true}, api.ResultWorkerState{Worker: "fixer", WorkerStoppedWithWorkLeft: true}},
+		"nothing left":           {stoppedWorkerRead{name: "fixer"}, api.ResultWorkerState{}},
+		"unreadable":             {stoppedWorkerRead{err: errors.New("database read failed")}, api.ResultWorkerState{WorkerStateUnavailable: true}},
+	} {
+		if got := resultWorkerState(t.Context(), tc.read, workerrecords.Actor{}, "result-1"); got != tc.want {
+			t.Errorf("%s: state = %+v, want %+v", name, got, tc.want)
+		}
+	}
+}
 
 func TestFormatOverlayPromoteHostContentPrefix(t *testing.T) {
 	out := api.WorkerMergeResult{
@@ -21,7 +49,7 @@ func TestFormatOverlayPromoteHostContentPrefix(t *testing.T) {
 		Mode:         "merge",
 		Status:       api.WorkerMergeStatusMerged,
 	}
-	content, err := formatOverlayPromoteHostContent(context.Background(), "job-a", out, nil)
+	content, err := formatOverlayPromoteHostContent(context.Background(), "job-a", out, api.ResultWorkerState{}, nil)
 	if err != nil {
 		t.Fatalf("formatOverlayPromoteHostContent: %v", err)
 	}
@@ -39,7 +67,7 @@ func TestFormatOverlayPromoteHostContentRejectPayload(t *testing.T) {
 		ResultHandle: "result-conflict",
 		Conflicts:    []api.WorkerMergeConflict{{Path: "a.go"}},
 	}
-	content, err := formatOverlayPromoteHostContent(context.Background(), "job-conflict", out,
+	content, err := formatOverlayPromoteHostContent(context.Background(), "job-conflict", out, api.ResultWorkerState{},
 		errors.New("Rejected: overlay\nCode: OVERLAY_PROMOTE_CONFLICT"))
 	if err == nil {
 		t.Fatal("expected error")
@@ -53,7 +81,7 @@ func TestFormatOverlayPromoteHostContentRejectPayload(t *testing.T) {
 }
 
 func TestFormatOverlayPromoteHostContentEmptyPayloadOnBareReject(t *testing.T) {
-	content, err := formatOverlayPromoteHostContent(context.Background(), "", api.WorkerMergeResult{},
+	content, err := formatOverlayPromoteHostContent(context.Background(), "", api.WorkerMergeResult{}, api.ResultWorkerState{},
 		errors.New("Rejected: missing\nCode: OVERLAY_PROMOTE_NOT_FOUND"))
 	if err == nil {
 		t.Fatal("expected error")
@@ -75,7 +103,7 @@ func TestFormatOverlayPromoteHostContentRecipientAuthority(t *testing.T) {
 		}},
 	}
 
-	withoutReach, err := formatOverlayPromoteHostContent(context.Background(), "result-a", out, nil)
+	withoutReach, err := formatOverlayPromoteHostContent(context.Background(), "result-a", out, api.ResultWorkerState{}, nil)
 	if err != nil {
 		t.Fatalf("formatOverlayPromoteHostContent without reach: %v", err)
 	}
@@ -87,7 +115,7 @@ func TestFormatOverlayPromoteHostContentRecipientAuthority(t *testing.T) {
 	}
 
 	admittedCtx := toolreach.WithRequest(t.Context(), promptstest.StockToolReach(t, "preview_overlay"))
-	withPreview, err := formatOverlayPromoteHostContent(admittedCtx, "result-a", out, nil)
+	withPreview, err := formatOverlayPromoteHostContent(admittedCtx, "result-a", out, api.ResultWorkerState{}, nil)
 	if err != nil {
 		t.Fatalf("formatOverlayPromoteHostContent with preview reach: %v", err)
 	}

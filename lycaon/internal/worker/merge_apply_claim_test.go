@@ -47,6 +47,8 @@ func TestBeginMergeApplyClaimsPendingOnce(t *testing.T) {
 	if !bound {
 		t.Fatal("expected workspace root CAS to win on an unbound job")
 	}
+	_, err = sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete' WHERE id = ?`, id)
+	testutil.FailErr(t, "mark complete", err)
 	testdbseed.SetWorkerMergeStatus(t, sqlDB, id, api.WorkerMergeStatusPending)
 
 	token, ok, err := qServices.Promotions.BeginMergeApply(ctx, id)
@@ -454,6 +456,8 @@ func newPublishedCheckpointWorker(t *testing.T) publishedCheckpointWorker {
 
 	_, err = sqlStore.SetWorkerWorkspace(ctx, jobID, overlay, baselinePath)
 	testutil.FailErr(t, "SetWorkerWorkspace", err)
+	_, err = sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete' WHERE id = ?`, jobID)
+	testutil.FailErr(t, "mark complete", err)
 	testdbseed.SetWorkerMergeStatus(t, sqlDB, jobID, api.WorkerMergeStatusPending)
 
 	// Tear down the active worker view directory completely after checkpoint publication.
@@ -532,7 +536,7 @@ func TestInterruptedPromotionReturnsToPendingOnlyAfterRestoration(t *testing.T) 
 				}
 			}
 			var claim context.Context
-			f.merge.Sessions = interruptAfterWrite{MergeSessionLister: f.svcs.Tasks, interrupt: func(c context.Context) {
+			f.merge.beforeSettle = func(c context.Context) {
 				claim = c
 				check("new")
 				if stop == "panic" {
@@ -540,7 +544,7 @@ func TestInterruptedPromotionReturnsToPendingOnlyAfterRestoration(t *testing.T) 
 				}
 				testutil.FailErr(t, "make rollback unsafe", os.WriteFile(primary, []byte("outside"), 0644))
 				testutil.FailErr(t, "leave new work", os.WriteFile(filepath.Join(branch, "b"), []byte("later"), 0644))
-			}}
+			}
 			land := func() {
 				if _, err := f.merge.PromoteOverlay(ctx, f.parent, id, api.PromoteOverlayInput{}); err == nil {
 					t.Fatal("interrupted promotion succeeded")

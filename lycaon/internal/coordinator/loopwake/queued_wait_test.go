@@ -34,7 +34,7 @@ func newQueuedWaitFixture(t *testing.T) *queuedWaitFixture {
 	f.loop.Subscriptions.SetWaitStore(f.store)
 	f.deps.GetSession = func(context.Context, string) (*api.Session, error) { return &api.Session{ID: "session"}, nil }
 	f.deps.WorkflowSource = workflowFixturePorts(StubLoopWF{run: &api.WorkflowRun{ID: "run", Revision: 5, CurrentPhase: "work", Status: api.WorkflowRunStatusRunning}})
-	f.deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return "" }
+	f.deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) (api.WakeReason, error) { return "", nil }
 	f.deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		f.prompts.Add(1)
 		return &promptresult.Result{}, nil
@@ -130,7 +130,9 @@ func TestQueuedProcessEventsRetainHandlesAndSettleOnlyMatchingWait(t *testing.T)
 	// Observed completions still require wait-result delivery.
 	f.loop.Observations.ObservePrompt(t.Context(), "session")(inject.CoordinatorTurnFrame{})
 	f.arm(t)
-	f.deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return api.WakeReasonNonActionable }
+	f.deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) (api.WakeReason, error) {
+		return api.WakeReasonNonActionable, nil
+	}
 	f.deps.WorkflowSource = workflowFixturePorts(closedBatchLoopWF(3))
 	f.deps.ParentWorkerReading = busyParentReading
 	var resumes atomic.Int32
@@ -256,7 +258,9 @@ func TestMatchingWaitResultBypassesStaleBatchFilter(t *testing.T) {
 	f := newQueuedWaitFixture(t)
 	f.arm(t)
 	f.deps.WorkflowSource = workflowFixturePorts(closedBatchLoopWF(3))
-	f.deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return api.WakeReasonNonActionable }
+	f.deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) (api.WakeReason, error) {
+		return api.WakeReasonNonActionable, nil
+	}
 	var resumes atomic.Int32
 	f.deps.RunWaitResume = func(_ context.Context, _ string, delivery WaitDelivery) (*promptresult.Result, error) {
 		if delivery.LeaseID != f.lease.ID || delivery.Condition.Kind != "process_done" {
@@ -288,4 +292,146 @@ func TestRefusedFreshPhaseLeavesParkedDeadline(t *testing.T) {
 	if f.prompts.Load() != 1 || err != nil || !active || current.ID != f.lease.ID || !current.Deadline.Equal(f.lease.Deadline) || !f.loop.Waits.IsSleeping("session") {
 		t.Fatalf("refused wake lost deadline: active=%v calls=%d err=%v", active, f.prompts.Load(), err)
 	}
+}
+
+// refuse makes the store fail an operation on waits until the returned call.
+func (f *queuedWaitFixture) refuse(t *testing.T) (allow func()) {
+	t.Helper()
+	exec := func(ddl string) {
+		_, err := f.store.DB.ExecContext(t.Context(), ddl)
+		testutil.FailErr(t, "change what the store refuses", err)
+	}
+	exec(`CREATE TRIGGER refuse BEFORE UPDATE ON wait_leases BEGIN SELECT RAISE(ABORT, 'refused'); END`)
+	return func() { exec(`DROP TRIGGER refuse`) }
+}
+
+func (f *queuedWaitFixture) status(t *testing.T) string {
+	t.Helper()
+	var status string
+	testutil.FailErr(t, "read the wait", f.store.DB.QueryRowContext(t.Context(), "SELECT status FROM wait_leases WHERE id=?", f.lease.ID).Scan(&status))
+	return status
+}
+
+// An event that ends a chat's wait arrives once, however often the store refused it.
+func TestAnEventReachesItsWaitAfterTheStoreRefusedIt(t *testing.T) {
+	f := newQueuedWaitFixture(t)
+	var resumes atomic.Int32
+	f.deps.RunWaitResume = func(_ context.Context, _ string, delivery WaitDelivery) (*promptresult.Result, error) {
+		if delivery.LeaseID != f.lease.ID || delivery.Condition.Kind != "process_done" {
+			t.Errorf("wrong delivery: %+v", delivery)
+		}
+		resumes.Add(1)
+		return &promptresult.Result{}, delivery.Admitted()
+	}
+	f.loop.SetDeps(f.deps)
+	f.arm(t)
+	allow := f.refuse(t)
+	f.loop.Nudges.Nudge(t.Context(), "session", anchor.ProcessFinished, "", "target", anchor.Envelope{})
+	f.loop.Subscriptions.AskAgain(t.Context())
+	if f.status(t) != "armed" || resumes.Load() != 0 {
+		t.Fatal("the chat resumed on a wait the store still holds open")
+	}
+	allow()
+	for range 2 {
+		f.loop.Subscriptions.AskAgain(t.Context())
+		f.loop.Turns.WaitForAsyncTurns(t.Context())
+	}
+	if f.status(t) != "resolved" || resumes.Load() != 1 {
+		t.Fatalf("the wait is %s after %d resumes", f.status(t), resumes.Load())
+	}
+}
+
+// A wait that cannot be read is not a wait that is not there.
+func TestAnEventReachesItsWaitAfterTheStoreCouldNotReadIt(t *testing.T) {
+	f := newQueuedWaitFixture(t)
+	var resumes atomic.Int32
+	f.deps.RunWaitResume = func(_ context.Context, _ string, delivery WaitDelivery) (*promptresult.Result, error) {
+		resumes.Add(1)
+		return &promptresult.Result{}, delivery.Admitted()
+	}
+	f.loop.SetDeps(f.deps)
+	f.arm(t)
+	rename := func(from, to string) {
+		_, err := f.store.DB.ExecContext(t.Context(), "ALTER TABLE "+from+" RENAME TO "+to)
+		testutil.FailErr(t, "move the waits", err)
+	}
+	rename("wait_leases", "unreadable_waits")
+	f.loop.Nudges.Nudge(t.Context(), "session", anchor.ProcessFinished, "", "target", anchor.Envelope{})
+	f.loop.Subscriptions.AskAgain(t.Context())
+	rename("unreadable_waits", "wait_leases")
+	f.loop.Subscriptions.AskAgain(t.Context())
+	f.loop.Turns.WaitForAsyncTurns(t.Context())
+	if f.status(t) != "resolved" || resumes.Load() != 1 || f.prompts.Load() != 0 {
+		t.Fatalf("the wait is %s after %d resumes and %d other turns", f.status(t), resumes.Load(), f.prompts.Load())
+	}
+}
+
+// A turn that overtakes a wait runs although the store refuses to close the
+// wait, and is not held by it when it ends.
+func TestATurnOvertakesAWaitTheStoreCannotClose(t *testing.T) {
+	f := newQueuedWaitFixture(t)
+	finish := f.loop.Admission.BeginPromptExecution(t.Context(), "session")
+	f.loop.Nudges.Nudge(t.Context(), "session", anchor.PhaseAdvanced, "", "", anchor.Envelope{})
+	f.arm(t)
+	allow := f.refuse(t)
+	f.deps.RunPrompt = func(ctx context.Context, _ HostWakeActionableInput) (*promptresult.Result, error) {
+		testutil.FailErr(t, "admit the turn", f.loop.Subscriptions.AdmitWakeTurn(ctx, "session", "turn"))
+		f.prompts.Add(1)
+		return &promptresult.Result{}, nil
+	}
+	f.loop.SetDeps(f.deps)
+	f.drain(t, finish)
+	held, err := f.loop.Waits.hasActiveCoordinatorLease(t.Context(), "session")
+	testutil.FailErr(t, "read the session's wait", err)
+	if f.prompts.Load() != 1 || held || f.status(t) != "armed" {
+		t.Fatalf("%d turns ran, the overtaken wait holds the session: %v", f.prompts.Load(), held)
+	}
+	allow()
+	f.loop.Subscriptions.AskAgain(t.Context())
+	if f.status(t) != "interrupted" || f.loop.Waits.IsSleeping("session") {
+		t.Fatalf("the overtaken wait is %s", f.status(t))
+	}
+}
+
+// An ending read from the state of all workers holds only while they stay so.
+func TestAHeldEndingIsDroppedOnceTheWorkersMovedOn(t *testing.T) {
+	for _, moved := range []bool{false, true} {
+		t.Run(map[bool]string{false: "unchanged", true: "moved on"}[moved], func(t *testing.T) {
+			f := newQueuedWaitFixture(t)
+			f.arm(t)
+			var answers []waitAnswer
+			allow := f.refuse(t)
+			_, held := f.loop.Subscriptions.end(t.Context(), &waitEnding{
+				lease: f.lease, status: "resolved", winner: awaitstore.Condition{Kind: string(WaitTriggerAllWorkersIdle)},
+				guard:   &awaitstore.ParentGenerationGuard{ParentSessionID: "session", Expected: parentGeneration(t, f.store)},
+				settled: func(_ context.Context, answer waitAnswer) { answers = append(answers, answer) },
+			})
+			if !held || len(answers) != 0 {
+				t.Fatalf("a refused ending was answered: %+v", answers)
+			}
+			if moved {
+				_, err := f.store.DB.ExecContext(t.Context(), `UPDATE sessions SET worker_generation = worker_generation + 1 WHERE id = 'session'`)
+				testutil.FailErr(t, "start another worker", err)
+			}
+			allow()
+			f.loop.Subscriptions.AskAgain(t.Context())
+			f.loop.Subscriptions.AskAgain(t.Context())
+			if len(answers) != 1 || answers[0].won == moved || answers[0].stale != moved || !answers[0].late {
+				t.Fatalf("answers = %+v", answers)
+			}
+			if want := map[bool]string{false: "resolved", true: "armed"}[moved]; f.status(t) != want {
+				t.Fatalf("the wait is %s, want %s", f.status(t), want)
+			}
+		})
+	}
+}
+
+func parentGeneration(t *testing.T, store *awaitstore.Store) int64 {
+	t.Helper()
+	tx, err := store.DB.BeginTx(t.Context(), nil)
+	testutil.FailErr(t, "begin", err)
+	defer func() { _ = tx.Rollback() }()
+	generation, err := awaitstore.ParentGenerationFromTx(t.Context(), tx, "session")
+	testutil.FailErr(t, "read the workers' generation", err)
+	return generation
 }

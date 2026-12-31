@@ -20,12 +20,11 @@ func codeScansFromRows(rows []db.CodeScans) []api.CodeScan {
 // codeScanFromRow maps a generated code_scans row onto the wire type.
 func codeScanFromRow(r db.CodeScans) *api.CodeScan {
 	scan := api.CodeScan{
+		ScanSource:        api.ScanSource{HeadSHA: r.HeadSha, SourceSnapshotID: r.SourceSnapshotID},
 		ID:                r.ID,
 		CanonicalPath:     r.CanonicalPath,
 		Status:            api.CodeScanStatus(r.Status),
 		DelegationID:      r.DelegationID,
-		HeadSHA:           r.HeadSha,
-		SourceSnapshotID:  r.SourceSnapshotID,
 		ReplacementScanID: r.ReplacementScanID,
 		ScannerID:         db.StringFromNull(r.ScannerID),
 		ClaimedBy:         db.StringFromNull(r.ClaimedBy),

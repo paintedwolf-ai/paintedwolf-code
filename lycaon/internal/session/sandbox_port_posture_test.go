@@ -487,8 +487,8 @@ func TestNudgeCoordinatorScanDoneWakesOnlyTheSessionThatRequestedTheScan(t *test
 	testutil.FailErr(t, "create same-project session", err)
 
 	mgr.Coordinator.Scans.Wait = coordinatorcontrol.ScanWaitState{
-		Requested: func(_ context.Context, sessionID, scanID string) bool {
-			return sessionID == requester.ID && scanID == "scan-1"
+		Requested: func(_ context.Context, sessionID, scanID string) (bool, error) {
+			return sessionID == requester.ID && scanID == "scan-1", nil
 		},
 	}
 	loop := mgr.Coordinator.Runtime.CoordinatorLoop()

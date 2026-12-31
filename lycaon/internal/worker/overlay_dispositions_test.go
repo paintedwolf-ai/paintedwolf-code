@@ -18,6 +18,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -41,6 +42,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerroster"
 	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -269,7 +271,7 @@ func TestChangedPathProofMatchesOutsideDiffAcrossMutations(t *testing.T) {
 	beforeHash := overlayHashTree(t, f.primary)
 	missingBaselineTask := *task
 	missingBaselineTask.WorkspaceBaselinePath = ""
-	if _, err := AssessPromotePaths3Way(ctx, f.merge, f.parent, &missingBaselineTask, []string{"edit.go"}); err == nil {
+	if _, err := AssessPromotePaths3Way(ctx, f.merge, ChatResults{SessionID: f.parent}, &missingBaselineTask, []string{"edit.go"}); err == nil {
 		t.Fatal("AssessPromotePaths3Way accepted absent baseline")
 	}
 
@@ -277,7 +279,7 @@ func TestChangedPathProofMatchesOutsideDiffAcrossMutations(t *testing.T) {
 	testutil.FailErr(t, "write corrupt baseline", os.WriteFile(corruptBaseline, []byte("not-a-sqlite-manifest"), 0o600))
 	unreadableBaselineTask := *task
 	unreadableBaselineTask.WorkspaceBaselinePath = corruptBaseline
-	if _, err := AssessPromotePaths3Way(ctx, f.merge, f.parent, &unreadableBaselineTask, []string{"edit.go"}); err == nil {
+	if _, err := AssessPromotePaths3Way(ctx, f.merge, ChatResults{SessionID: f.parent}, &unreadableBaselineTask, []string{"edit.go"}); err == nil {
 		t.Fatal("AssessPromotePaths3Way accepted unreadable baseline")
 	}
 	// Work remains pending and primary tree is untouched.
@@ -367,6 +369,7 @@ func TestOverlayGroundingSourceVersionsSHA256AndScopeRejection(t *testing.T) {
 // =============================================================================
 
 type overlayDispositionHarness struct {
+	checkpoints *checkpoint.Store
 	*overlaySQLFixture
 	rootID    string
 	records   *workerrecords.Store
@@ -387,20 +390,25 @@ func overlayNewDispositionHarness(t *testing.T, initialFiles map[string][]byte) 
 	records := workerrecords.New(f.sqlDB)
 	decisions := sessiondecisions.NewSQL(f.sqlDB)
 	ops := &workerops.Service{
-		Reader:     workerops.Reader{Records: records, Jobs: f.svcs.Queue.reads, Decisions: decisions},
-		Agents:     prompts.AgentMutationCapable,
-		WakeParked: func(context.Context, string) error { return nil },
+		Reader:           workerops.Reader{Records: records, Jobs: f.svcs.Queue.reads, Decisions: decisions},
+		Agents:           prompts.AgentMutationCapable,
+		ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
 	}
 	f.merge.Names = records
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "RegisterWorkerTools", RegisterWorkerTools(reg, WorkerToolDeps{
-		Ops: ops, Queue: f.svcs.Queue, Tasks: f.svcs.Queue.reads, Plan: plantest.New(t, plantest.Deps(records)),
+		Ops: ops, Queue: f.svcs.Queue, Tasks: f.svcs.Queue.reads, Plan: plantest.New(t, plantest.Deps(records)), ComposePrompt: testComposePrompt,
 	}))
 	testutil.FailErr(t, "RegisterOverlayTools", RegisterOverlayTools(reg, OverlayToolDeps{
 		Merge: f.merge, Results: ops,
 	}))
+	mgr := workspace.NewManager(filepath.Join(f.dataDir, "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+	f.svcs.Queue.Branches.SetWorkerWorkspaceManager(mgr)
+	coord, err := mgr.CheckpointCoordinator()
+	testutil.FailErr(t, "open checkpoint coordinator", err)
 	return &overlayDispositionHarness{
 		overlaySQLFixture: f,
+		checkpoints:       coord.CheckpointStore(),
 		rootID:            rootID,
 		records:           records,
 		decisions:         decisions,
@@ -465,9 +473,12 @@ func (h *overlayDispositionHarness) createWorkerAndRound(
 	}
 
 	if scopeMode == string(api.TaskScopeModeWrite) && len(branchEdits) > 0 {
+		testutil.FailErr(t, "publish result", h.checkpoints.PublishComposedManifest(ctx, checkpoint.Manifest{
+			CheckpointID: "chk-" + jobID, FormatVersion: checkpoint.FormatVersion, WorkerID: jobID, TaskID: jobID, ProjectID: testdbseed.DefaultProjectID,
+		}, nil))
 		report := BuildChangeReport(ctx, *claimed, ChangeReportDeps{})
 		comp, err := h.svcs.Queue.store.CompleteJob(
-			ctx, jobID, api.WorkerResult{Status: "complete", Summary: "done " + jobID, ChangeReport: &report},
+			ctx, deliveryPending, jobID, api.WorkerResult{Status: "complete", Summary: "done " + jobID, ChangeReport: &report},
 			claimed.ClaimToken, api.WorkerMergeStatusPending, "", "chk-"+jobID, "",
 		)
 		testutil.FailErr(t, "CompleteJob "+jobID, err)
@@ -1078,12 +1089,15 @@ func TestSupersededPhaseWorkerKeepsChangesDecidable(t *testing.T) {
 					t.Fatal("SetWorkerWorkspace returned false")
 				}
 				overlayWriteFiles(t, branch, map[string][]byte{"main.go": []byte(editedMain)})
+				testutil.FailErr(t, "publish result", h.checkpoints.PublishComposedManifest(ctx, checkpoint.Manifest{
+					CheckpointID: "chk-" + jobID, FormatVersion: checkpoint.FormatVersion, WorkerID: jobID, TaskID: jobID, ProjectID: testdbseed.DefaultProjectID,
+				}, nil))
 				claimed.WorkspaceRoot = branch
 				claimed.WorkspaceBaselinePath = baseline
 
 				settleWithChanges := func() {
 					comp, err := h.svcs.Queue.store.CompleteJob(
-						ctx, jobID, api.WorkerResult{Status: "complete", Summary: "edited main.go"},
+						ctx, deliveryPending, jobID, api.WorkerResult{Status: "complete", Summary: "edited main.go"},
 						claimed.ClaimToken, api.WorkerMergeStatusPending, "", "chk-"+jobID, "",
 					)
 					testutil.FailErr(t, "CompleteJob", err)

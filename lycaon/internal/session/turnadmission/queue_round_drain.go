@@ -126,12 +126,13 @@ func (m *Service) RoundEnd(ctx context.Context, sessionID string) {
 	queued, err := m.submissionStore.ListQueuedUserPromptSubmissions(ctx, sessionID)
 	if err != nil {
 		slog.ErrorContext(ctx, "read queued prompts at round end", "session_id", sessionID, "error", err)
-		return
 	}
 	if !m.RoundComplete(ctx, sessionID) {
 		return
 	}
-	if len(queued) == 0 {
+	// A partial list cannot start a drain. The save checks for pending
+	// submissions independently before it can run.
+	if err != nil || len(queued) == 0 {
 		m.MaybePromote(ctx, sessionID)
 		return
 	}

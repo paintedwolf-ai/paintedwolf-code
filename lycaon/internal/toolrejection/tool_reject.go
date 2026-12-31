@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostfact"
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/httpevidence"
@@ -18,6 +19,20 @@ import (
 	"github.com/lycaon/lycaon/internal/workflow/review/reviewdetails"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// WorkerMessageTooLarge builds the typed rejection for a worker message whose
+// framed UTF-8 byte length exceeds limit.
+func WorkerMessageTooLarge(tool, field string, bytes, limit int) *ToolReject {
+	return &ToolReject{
+		Code: policycode.WorkerMessageTooLarge,
+		Data: map[string]any{
+			"tool":            tool,
+			"rejection_field": field,
+			"bytes":           bytes,
+			"cap":             limit,
+		},
+	}
+}
 
 // ToolReject carries a structured tool-failure observation.
 type ToolReject struct {
@@ -35,6 +50,8 @@ type ToolReject struct {
 	// NoFallback marks a policy refusal that stays terminal instead of falling
 	// back to an installed external binary as a native gap.
 	NoFallback bool `json:"-"`
+	// MCPServerID identifies the MCP server that produced or handled this call.
+	MCPServerID string `json:"-"`
 	// MCPServerCode is the namespaced code an MCP server declared for its
 	// error. It is diagnostic: Code is the policy code the error raises.
 	MCPServerCode string `json:"-"`
@@ -349,6 +366,12 @@ func AsToolReject(err error) *ToolReject {
 	var tr *ToolReject
 	if errors.As(err, &tr) && tr != nil {
 		return tr
+	}
+	var creation *hitl.CreationError
+	if errors.As(err, &creation) && creation != nil {
+		data := creation.Parent.Facts()
+		data["creation_required"] = true
+		return &ToolReject{Code: policycode.SystemPathUnavailable, Data: data, BeforeEffect: true}
 	}
 	var coded interface{ RejectionCode() policycode.Code }
 	if errors.As(err, &coded) && coded != nil {

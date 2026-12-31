@@ -14,6 +14,7 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
@@ -130,9 +131,10 @@ func assertBuiltWatchScanProducer(t *testing.T, built *ServeApp, probe watchIngr
 	t.Helper()
 	ctx := t.Context()
 	scanRow := api.CodeScan{
-		ID: "watch-ingress-scan", SessionID: probe.owner.SessionID, CanonicalPath: root,
+		ScanSource: api.ScanSource{HeadSHA: "test-head"},
+		ID:         "watch-ingress-scan", SessionID: probe.owner.SessionID, CanonicalPath: root,
 		Categories: []api.ScanCategory{api.ScanCategorySecurity}, Status: api.CodeScanStatusPending,
-		CreatedAt: time.Now().UTC(), HeadSHA: "test-head", Trigger: api.ScanTriggerManual,
+		CreatedAt: time.Now().UTC(), Trigger: api.ScanTriggerManual,
 	}
 	testutil.FailErr(t, "seed requested scan", scan.NewSQLStore(built.DB).Runs.Insert(ctx, scanRow, nil, ""))
 	receipt := probe.register(t, awaitstore.Condition{Kind: "scan_done"}, watch.Authority{})
@@ -146,7 +148,10 @@ func assertBuiltWatchScanProducer(t *testing.T, built *ServeApp, probe watchIngr
 			}
 			continue
 		}
-		if ok || scans.OnWatchScanFinished(ctx, scanRow.SessionID, scanRow) {
+		testutil.FailErr(t, "tell of scan status "+string(status), scans.OnWatchScanFinished(ctx, scanRow.SessionID, scanRow))
+		view, err := probe.store.Inspect(ctx, probe.owner, receipt.Handle)
+		testutil.FailErr(t, "inspect the scan watch", err)
+		if ok || view.LatestMatch != nil {
 			t.Fatalf("scan status %q produced completion evidence", status)
 		}
 	}
@@ -165,13 +170,13 @@ func assertBuiltWatchScanProducer(t *testing.T, built *ServeApp, probe watchIngr
 func assertBuiltWatchWorkerProducers(t *testing.T, built *ServeApp, probe watchIngressProbe) {
 	t.Helper()
 	ctx := t.Context()
+	store, ok := built.DB.(*db.Store)
+	if !ok {
+		t.Fatalf("built.DB = %T, want *db.Store", built.DB)
+	}
 	const child, job = "watch-ingress-child", "watch-ingress-job"
 	testdbseed.InsertChildSession(t, built.DB, child, probe.owner.SessionID)
-	_, err := built.DB.ExecContext(ctx, `INSERT INTO worker_jobs
-		(id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
-		VALUES (?, ?, ?, ?, 'implementer', 'running', 'work', 'work', '2026-05-01T10:00:00Z')`,
-		job, probe.owner.ProjectID, probe.owner.SessionID, child)
-	testutil.FailErr(t, "seed running worker", err)
+	startWatchWorker(t, store, probe.owner.SessionID, child, job)
 	receipt := probe.register(t, awaitstore.Condition{Kind: "worker_decision_needed"}, watch.Authority{})
 	testutil.FailErr(t, "publish worker decision", built.Sessions.Decisions.Put(ctx, api.WorkerDecisionRequest{
 		ChildSessionID: child, WorkerID: job, Question: "Choose an option", Options: []string{"continue", "stop"},
@@ -218,10 +223,14 @@ func assertBuiltWatchWorkerProducers(t *testing.T, built *ServeApp, probe watchI
 
 	idle := probe.register(t, awaitstore.Condition{Kind: "all_workers_idle"}, watch.Authority{})
 	overlay := probe.register(t, awaitstore.Condition{Kind: "overlay_promote_pending"}, watch.Authority{})
+	finishWatchWorker(t, store, job, api.WorkerStatusComplete)
 	_, err = built.DB.ExecContext(ctx, `UPDATE worker_jobs
-		SET status = 'complete', merge_status = 'pending', workspace_relpath = ?, scope_json = '{"mode":"write"}'
+		SET merge_status = 'pending', workspace_relpath = ?, scope_json = '{"mode":"write"}'
 		WHERE id = ?`, enginepaths.WorkerBranchesDirName+"/"+job, job)
 	testutil.FailErr(t, "publish worker outcome state", err)
+	_, err = built.DB.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, created_at)
+		SELECT 'watch-ingress-result', id, status, created_at FROM worker_jobs WHERE id = ?`, job)
+	testutil.FailErr(t, "record worker result", err)
 	testutil.FailErr(t, "acknowledge worker outcome", built.Workers.Queue.MarkOutcomeDelivered(ctx, job))
 	built.Sessions.Manager.Coordinator.Workers.Terminal(ctx, probe.owner.SessionID, job)
 	probe.expectMatch(t, idle, "all_workers_idle")

@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -409,4 +410,15 @@ func TestPromoteProjectEntries(t *testing.T) {
 			}
 		})
 	}
+}
+
+func (j promotionJobs) Lineage(context.Context, string, string) (*resultlineage.Lineage, error) {
+	var results []resultlineage.Result
+	if j.chosen != nil {
+		results = append(results, resultlineage.Result{JobID: j.chosen.ID, CheckpointID: j.chosen.ID, Status: j.chosen.MergeStatus})
+	}
+	if j.other != nil && j.other.Scope != nil && j.other.Scope.BaseOverlayID != "" {
+		results = append(results, resultlineage.Result{JobID: j.other.ID, StartsFrom: []string{j.other.Scope.BaseOverlayID}, Status: j.other.MergeStatus})
+	}
+	return resultlineage.New(results, nil), nil
 }

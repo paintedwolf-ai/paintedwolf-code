@@ -372,7 +372,7 @@ func TestRecoverPromoteTransactionOnRegisteredLinkedWorktree(t *testing.T) {
 		AuthorizedRootGitDirs: authorizedPromoteGitDirs(f.task, f.roots),
 	})
 	testutil.FailErr(t, "beginPromoteTransactionWith", err)
-	bound, ok, err := f.service.buildBoundCheckpointPlan(ctx, f.task, f.roots, "", nil)
+	bound, ok, err := f.service.buildBoundCheckpointPlan(ctx, ChatResults{}, f.task, f.roots, "", nil)
 	testutil.FailErr(t, "buildBoundCheckpointPlan", err)
 	if !ok {
 		t.Fatal("expected checkpoint plan")
@@ -426,7 +426,7 @@ func TestRecoverPromoteTransactionRefusesChangedGitMetadataAcrossRestart(t *test
 		AuthorizedRootGitDirs: authorizedPromoteGitDirs(f.task, f.roots),
 	})
 	testutil.FailErr(t, "beginPromoteTransactionWith", err)
-	bound, ok, err := f.service.buildBoundCheckpointPlan(ctx, f.task, f.roots, "", nil)
+	bound, ok, err := f.service.buildBoundCheckpointPlan(ctx, ChatResults{}, f.task, f.roots, "", nil)
 	testutil.FailErr(t, "buildBoundCheckpointPlan", err)
 	if !ok {
 		t.Fatal("expected checkpoint plan")
@@ -953,7 +953,7 @@ func TestPromoteRechecksTheSelectedDestination(t *testing.T) {
 				if when == "claim" {
 					svc.Store = redirectOnClaim{MergeStore: svc.Store, redirect: redirect}
 				} else {
-					svc.Sessions = redirectAfterApply{redirect: redirect}
+					svc.beforeSettle = func(context.Context) { redirect() }
 				}
 				out, err := svc.PromoteOverlay(t.Context(), "parent", id, api.PromoteOverlayInput{Resolutions: []api.WorkerPromoteResolution{{Action: action, Path: "selected/file.txt"}}})
 				if !claimed || !errors.Is(err, checkpoint.ErrStalePreviewTargetChanged) || out.Status == api.WorkerMergeStatusMerged {
@@ -985,7 +985,7 @@ func TestPromoteRequiresTheProjectToHoldARecordedLanding(t *testing.T) {
 	testutil.FailErr(t, "find roots", err)
 	cp, err := promotionCheckpointID(t.Context(), task, nil)
 	testutil.FailErr(t, "select checkpoint", err)
-	_, bound, err := svc.inspectPromotePlan(t.Context(), task, roots, cp)
+	_, bound, err := svc.inspectPromotePlan(t.Context(), ChatResults{}, task, roots, cp)
 	testutil.FailErr(t, "bind landing", err)
 	tx, err := checkpoint.BeginTransaction(checkpoint.TransactionConfig{Dir: filepath.Join(t.TempDir(), "prior"), ID: "prior"})
 	testutil.FailErr(t, "begin", err)

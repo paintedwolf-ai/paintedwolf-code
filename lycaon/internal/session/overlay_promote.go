@@ -56,6 +56,11 @@ func taskBranchCheckpoint(ctx context.Context, task *api.WorkerTask) (taskPublic
 			return taskPublication{}, fmt.Errorf("read round checkpoint for job %s: %w", task.ID, err)
 		}
 		if found && round.SettledAt == "" {
+			if task.WorkspaceBaselinePath != "" {
+				if uses, useErr := workspace.BranchUsesCheckpoints(task.WorkspaceRoot); (useErr == nil && !uses) || errors.Is(useErr, os.ErrNotExist) {
+					return taskPublication{}, nil
+				}
+			}
 			start, err := round.LiveStart()
 			return taskPublication{start: start}, err
 		}

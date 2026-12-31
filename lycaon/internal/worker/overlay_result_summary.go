@@ -455,11 +455,12 @@ func effectivePathStatuses(out api.WorkerMergeResult) []api.WorkerPromotePathSta
 	for _, c := range out.Conflicts {
 		if c.Path != "" {
 			byPath[c.Path] = api.WorkerPromotePathStatus{
-				Path:         c.Path,
-				Status:       api.WorkerPromotePathOutcomeConflict,
-				Reason:       c.Reason,
-				HunkCount:    len(c.Hunks),
-				ConflictTier: c.ConflictTier,
+				Path:              c.Path,
+				Status:            api.WorkerPromotePathOutcomeConflict,
+				Reason:            c.Reason,
+				HunkCount:         len(c.Hunks),
+				ConflictTier:      c.ConflictTier,
+				OverlapOverlayIDs: append([]string(nil), c.OverlapOverlayIDs...),
 			}
 		}
 	}

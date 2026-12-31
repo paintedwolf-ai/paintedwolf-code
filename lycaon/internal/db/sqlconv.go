@@ -1,8 +1,12 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/timelayout"
@@ -82,3 +86,28 @@ func INPlaceholders(n int) string {
 	}
 	return string(b)
 }
+
+// ErrDamaged marks a stored value that was read and that no reader can use.
+var ErrDamaged = errors.New("damaged stored value")
+
+// IsDamaged reports whether a read failed on what is stored rather than on the
+// store: reading it again gives the same answer until the value is repaired.
+func IsDamaged(err error) bool {
+	var syntax *json.SyntaxError
+	var kind *json.UnmarshalTypeError
+	var at *time.ParseError
+	return errors.Is(err, ErrDamaged) || isCorrupt(err) || errors.As(err, &syntax) || errors.As(err, &kind) || errors.As(err, &at)
+}
+
+// DamagedRows are the stored rows that readers leave out until they are repaired.
+type DamagedRows struct{ named sync.Map }
+
+// LeaveOut logs that the row with this key is left out, once until it is read again.
+func (d *DamagedRows) LeaveOut(ctx context.Context, key any, message string, args ...any) {
+	if _, named := d.named.LoadOrStore(key, true); !named {
+		slog.ErrorContext(ctx, message, args...)
+	}
+}
+
+// Read records that the row with this key could be read.
+func (d *DamagedRows) Read(key any) { d.named.Delete(key) }

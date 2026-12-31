@@ -234,7 +234,7 @@ func TestTaskToolPlannedWorkerDispatchNameValidationAndReplay(t *testing.T) {
 	ops := &workerops.Service{
 		Reader:     workerops.Reader{Records: records, Jobs: services.Tasks},
 		Agents:     prompts.AgentMutationCapable,
-		WakeParked: func(context.Context, string) error { return nil },
+		ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
 	}
 	now := timelayout.Format(time.Now().UTC())
 	_, err = sqlDB.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
@@ -260,6 +260,9 @@ func TestTaskToolPlannedWorkerDispatchNameValidationAndReplay(t *testing.T) {
 		Queue: q,
 		Tasks: services.Tasks,
 		Plan:  planSvc,
+		ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, charter api.WorkerTaskCharter, _ *api.WorkerTask) (string, error) {
+			return charter.Goal, nil
+		},
 		BindWorkflowTask: func(_ context.Context, _ tools.ToolContext, workID string, task *api.WorkerTask) error {
 			boundInstruct = workID == "leg-1"
 			task.WorkflowRunID = "run-plan"

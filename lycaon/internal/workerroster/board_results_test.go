@@ -46,7 +46,7 @@ func TestBoardSummaryCoversOnlyTheSelectedChanges(t *testing.T) {
 	_, err = f.db.ExecContext(ctx, `INSERT INTO worker_jobs(id,project_id,parent_session_id,child_session_id,agent_type,status,prompt,brief,created_at)
  VALUES ('second',?,'coord','child-builder','implementer','running','p','b',?)`, testdbseed.DefaultProjectID, now())
 	testutil.FailErr(t, "insert second", err)
-	_, err = f.records.StartRound(ctx, f.coord, workerrecords.Op{ID: "start-second"}, id, workerrecords.RoundStart{JobID: "second", ExecutionTarget: "local", Instruction: "more"})
+	_, err = f.records.AdmitRound(ctx, f.coord, workerrecords.Op{ID: "start-second"}, id, workerrecords.RoundSpec{JobID: "second", ExecutionTarget: "local", Instruction: "more"})
 	testutil.FailErr(t, "start second", err)
 	settle("second", workercompletion.ChangedEntry{Kind: workercompletion.ChangedEntryKindFile, Path: "edit.go"})
 	builder := &board.SnapshotBuilder{Tasks: reader, Repo: repotest.NewProvider(t), NamedWorkers: f.source.Board, OverlayMergePlan: f.source.MergePlan}

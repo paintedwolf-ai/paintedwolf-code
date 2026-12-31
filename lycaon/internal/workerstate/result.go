@@ -42,3 +42,68 @@ func RoundChange(f RoundChangeFacts) ResultChange {
 		return ResultChangeNone
 	}
 }
+
+// ResultFacts are the host facts one result's admitted operations derive from.
+type ResultFacts struct {
+	// Settled is true when the result's round has settled.
+	Settled bool
+	// Change is the declared change state of the result's file changes,
+	// derived from RoundChange. ResultChangeNone means no changes.
+	Change ResultChange
+	// Reviewable is true when the result has a sealed checkpoint that a review
+	// worker can inspect.
+	Reviewable bool
+	// Accounted is true when the coordinator has accounted for this result.
+	Accounted bool
+	// LaterRoundUnsettled is true when a later round of the worker has not
+	// settled (running, queued, parked, waiting, or asking).
+	LaterRoundUnsettled bool
+	// PromotionInFlight is true when a promotion or recovery is in flight on
+	// this result's lineage.
+	PromotionInFlight bool
+}
+
+// DeriveResult returns the operations admitted on one result given the
+// worker's facts and that result's own facts.
+//
+// A recovering worker or an unsettled round admits no result operations.
+// Closing a worker ends further work on it, not operations on its settled
+// results: those follow the result's own facts (checkpoint, change disposition,
+// later unsettled round, and promotion in flight). Accounting is admitted
+// whenever the result is unaccounted, with or without changes.
+func DeriveResult(w Facts, r ResultFacts) []Operation {
+	if w.Recovery != NoRecovery || !r.Settled {
+		return nil
+	}
+	laterUnsettled := r.LaterRoundUnsettled || (w.Latest != nil && !w.Latest.Settled)
+	var ops []Operation
+	switch r.Change {
+	case ResultChangeOpen:
+		ops = append(ops, OpPreview)
+		if !r.PromotionInFlight {
+			ops = append(ops, OpPromote)
+		}
+		if !laterUnsettled && !r.PromotionInFlight {
+			ops = append(ops, OpReject, OpShelve)
+		}
+		if r.Reviewable {
+			ops = append(ops, OpReview)
+		}
+	case ResultChangeShelved:
+		ops = append(ops, OpPreview)
+		if !r.PromotionInFlight {
+			ops = append(ops, OpPromote)
+		}
+		if !laterUnsettled && !r.PromotionInFlight {
+			ops = append(ops, OpReject)
+		}
+		if r.Reviewable {
+			ops = append(ops, OpReview)
+		}
+	case ResultChangeNone, ResultChangeLanded, ResultChangeRejected:
+	}
+	if !r.Accounted {
+		ops = append(ops, OpAccount)
+	}
+	return ops
+}

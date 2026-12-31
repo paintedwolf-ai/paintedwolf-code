@@ -89,6 +89,7 @@
     "ApiErrorCode": {
       "values": [
         "approval_capacity_exceeded",
+        "approval_setup_failed",
         "source_view_not_found",
         "source_view_revision_changed",
         "source_view_capacity",
@@ -2374,6 +2375,7 @@
         "host_secret_redaction_notice",
         "user_continuation",
         "worker_assignment",
+        "worker_continuation",
         "worker_decision_answer",
         "person_decision",
         "closeout_blocked",
@@ -3789,6 +3791,10 @@
         "aborted"
       ],
       "groups": {
+        "available": [
+          "merged",
+          "aborted"
+        ],
         "in_flight": [
           "pending",
           "applying",
@@ -3801,11 +3807,6 @@
         "unclaimed": [
           "pending",
           "rebasing"
-        ],
-        "unlanded": [
-          "orphaned",
-          "rejected",
-          "aborted"
         ]
       }
     },
@@ -3818,6 +3819,16 @@
         "reset",
         "recovering",
         "unreadable"
+      ]
+    },
+    "WorkerRoundNextRefused": {
+      "values": [
+        "spend_limit",
+        "workflow_stopped",
+        "approval_withdrawn",
+        "results_waiting",
+        "result_unsealed",
+        "write_overlap"
       ]
     },
     "WorkerStatus": {
@@ -3891,13 +3902,6 @@
           "failed",
           "canceled",
           "open"
-        ],
-        "reactable": [
-          "complete",
-          "partial",
-          "failed",
-          "open",
-          "needs_decision"
         ],
         "resumable": [
           "held",

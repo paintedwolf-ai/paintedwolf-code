@@ -34,7 +34,7 @@ func TestCurrentScanCacheSurvivesUnavailableBaseBytes(t *testing.T) {
 	finding := findingstest.Finding("rule", api.FindingLevelHigh, "found", "a.go", 1)
 	runner := &Runner{reads: store.Reads, runs: store.Runs, findings: store.Findings, ignores: store.Ignores, database: store.DB(), Snapshots: snapshots}
 	result := &scanoutput.Result{ScannedPaths: []string{"a.go"}, Findings: []api.SecurityFinding{finding}}
-	runner.cacheCurrentFindings(t.Context(), &api.CodeScan{CanonicalPath: root, SourceSnapshotID: base.ID, SourceCaptureQuality: string(base.Quality), ExecutionFingerprint: "execution"}, scancatalog.ScannerContract{}, result)
+	runner.cacheCurrentFindings(t.Context(), &api.CodeScan{ScanSource: api.ScanSource{SourceSnapshotID: base.ID, SourceCaptureQuality: string(base.Quality)}, CanonicalPath: root, ExecutionFingerprint: "execution"}, scancatalog.ScannerContract{}, result)
 	testutil.FailErr(t, "remove old source", os.Remove(filepath.Join(root, "a.go")))
 	cached, err := runner.baseFindings(t.Context(), &api.CodeScan{ExecutionFingerprint: "execution"}, entries)
 	testutil.FailErr(t, "compare without source bytes or engine", err)

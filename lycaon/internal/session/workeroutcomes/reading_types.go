@@ -113,11 +113,13 @@ type WorkerReading struct {
 	ChildSessionID      string
 	AgentType           string
 	ScopeMode           api.TaskScopeMode
+	Isolated            bool
 	Role                workerstate.Role
 	State               workerstate.State
 	Reason              workerstate.Reason
 	Ops                 []workerstate.Operation
 	JobStatus           api.WorkerStatus
+	OpenDecision        *api.WorkerDecisionRequest
 	OutcomeStatus       string
 	ResultID            string
 	LatestResultJobID   string
@@ -138,6 +140,8 @@ type WorkerReading struct {
 	Reusable            bool
 	Closed              bool
 	Planned             bool
+	// Need is what the latest round asks of the coordinator.
+	Need CoordinatorNeed
 	// job is retained internally for capacity projection compatibility.
 	job *api.WorkerTask
 }
@@ -162,16 +166,11 @@ type ParentReading struct {
 // snapshot could be observed.
 var ErrTornWorkerRead = errors.New("parent worker generation changed during read")
 
-// BoundedParentLedger exposes parent-scoped, unresolved-only queries so parent
-// readings never hydrate unrelated parents' pending outcomes or historical
-// completed jobs.
-type BoundedParentLedger interface {
-	ListPendingOutcomesForParent(ctx context.Context, projectID, parentSessionID string) ([]api.WorkerTask, error)
-	ListPendingOverlaysForParent(ctx context.Context, projectID, parentSessionID string) ([]api.WorkerTask, error)
-}
-
-// ParentGenerationReader exposes the durable monotonic parent generation.
-type ParentGenerationReader interface {
+// FencedTasks reads jobs together with their parent's durable generation, so a
+// reader can tell whether its reads describe one moment.
+type FencedTasks interface {
+	TaskReader
+	ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error)
 	ParentGeneration(ctx context.Context, parentSessionID string) (int64, error)
 }
 
@@ -181,7 +180,7 @@ type ChildDecisions interface {
 }
 
 // WorkerReadiness reports whether a worker's lane or latest landing requires recovery.
-type WorkerReadiness func(ctx context.Context, actor workerrecords.Actor, workerID string) (recovery bool, err error)
+type WorkerReadiness func(ctx context.Context, actor workerrecords.Actor, workerID string) (workerstate.RecoveryCause, error)
 
 // WorkerFactsPort supplies the durable worker records, decision, approval, and
 // recovery facts for parent-scoped reading without coupling workeroutcomes to
@@ -190,7 +189,7 @@ type WorkerFactsPort struct {
 	Records      *workerrecords.Store
 	Decisions    ChildDecisions
 	Readiness    WorkerReadiness
-	ApprovalWait func(ctx context.Context, childSessionID string) bool
+	ApprovalWait func(ctx context.Context, childSessionID string) (bool, error)
 	// RoundByJob overrides Records.RoundByJob when set (used by tests to inject lookup errors).
 	RoundByJob func(ctx context.Context, jobID string) (workerrecords.Round, bool, error)
 }
@@ -204,7 +203,5 @@ type ReadParentRequest struct {
 	// session without worker support (which yields an empty Known reading).
 	WorkerEnabled bool
 	Ledger        CycleLedger
-	BoundedLedger BoundedParentLedger
 	Facts         WorkerFactsPort
-	Generations   ParentGenerationReader
 }

@@ -325,7 +325,7 @@ function WorkspaceEntryRow(props: {
           </span>
         </Show>
       </button>
-      <Show when={!sticky() && readyIdle() && !hasRestoreReport() && !changesUnavailable() && (changeSummary()?.changed ?? 0) === 0 && (changeSummary()?.deleted ?? 0) > 0}>
+      <Show when={!sticky() && bindingJobId() && readyIdle() && !hasRestoreReport() && !changesUnavailable() && (changeSummary()?.changed ?? 0) === 0 && (changeSummary()?.deleted ?? 0) > 0}>
         <button
           type="button"
           class="den-files-tree__worker-link"
@@ -334,13 +334,13 @@ function WorkspaceEntryRow(props: {
           data-tip={`${changeSummary()?.deleted ?? 0} deleted`}
           onClick={(e) => {
             e.stopPropagation();
-            if (bindingJobId()) ctx.openWorkerDetail(bindingJobId(), "changed-paths");
+            ctx.openWorkerDetail(bindingJobId(), "changed-paths");
           }}
         >
           {changeSummary()?.deleted ?? 0} deleted
         </button>
       </Show>
-      <Show when={!sticky() && readyIdle() && unavailableCount() > 0}>
+      <Show when={!sticky() && bindingJobId() && readyIdle() && unavailableCount() > 0}>
         <button
           type="button"
           class="den-files-tree__worker-link"
@@ -350,13 +350,13 @@ function WorkspaceEntryRow(props: {
           data-tip={restoreUnavailableCountCopy(unavailableCount())}
           onClick={(e) => {
             e.stopPropagation();
-            if (bindingJobId()) ctx.openWorkerDetail(bindingJobId(), "restore-report");
+            ctx.openWorkerDetail(bindingJobId(), "restore-report");
           }}
         >
           {restoreUnavailableShortCountCopy(unavailableCount())}
         </button>
       </Show>
-      <Show when={!sticky() && readyIdle() && unavailableCount() === 0 && substitutedCount() > 0}>
+      <Show when={!sticky() && bindingJobId() && readyIdle() && unavailableCount() === 0 && substitutedCount() > 0}>
         <button
           type="button"
           class="den-files-tree__worker-link"
@@ -366,7 +366,7 @@ function WorkspaceEntryRow(props: {
           data-tip={restoreSubstitutedCountCopy(substitutedCount())}
           onClick={(e) => {
             e.stopPropagation();
-            if (bindingJobId()) ctx.openWorkerDetail(bindingJobId(), "restore-report");
+            ctx.openWorkerDetail(bindingJobId(), "restore-report");
           }}
         >
           {restoreSubstitutedShortCountCopy(substitutedCount())}

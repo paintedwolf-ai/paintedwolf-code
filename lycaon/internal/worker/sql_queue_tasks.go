@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
@@ -18,9 +19,6 @@ import (
 // durable identity projections admission checks. It never changes a task;
 // settlement and its delivery marks stay with SQLQueue.
 type TaskReads struct {
-	// ParentReads serves the bounded reads scoped to one parent session.
-	ParentReads *ParentReadStore
-
 	store    *SQLStore
 	branches *BranchService
 }
@@ -42,6 +40,35 @@ func (r *TaskReads) List(ctx context.Context, projectID string, status ...api.Wo
 
 func (r *TaskReads) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, error) {
 	return r.store.ListPendingOutcomes(ctx)
+}
+
+func (r *TaskReads) GetPendingOutcome(ctx context.Context, jobID string) (PendingOutcome, bool, error) {
+	// The outcome identity and the projected task must describe the same instant.
+	var pending PendingOutcome
+	err := db.InReadSnapshot(ctx, r.store.db, func(tx *sql.Tx) error {
+		q := r.store.queries.WithTx(tx)
+		row, err := q.GetPendingWorkerOutcome(ctx, jobID)
+		if db.IsNoRows(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !row.OutcomeID.Valid || strings.TrimSpace(row.OutcomeID.String) == "" {
+			return fmt.Errorf("%w: worker job %s missing %s outcome row", db.ErrDamaged, jobID, row.OutcomeKind)
+		}
+		job, err := q.GetWorkerJob(ctx, jobID)
+		if err != nil {
+			return err
+		}
+		task, err := r.store.jobs.FromRow(ctx, tx, job)
+		if err != nil {
+			return err
+		}
+		pending = PendingOutcome{Task: *task, Kind: OutcomeKind(row.OutcomeKind), ID: row.OutcomeID.String}
+		return nil
+	})
+	return pending, err == nil && pending.ID != "", err
 }
 
 // ListBySession returns tasks for a project scoped to a coordinator session.
@@ -141,4 +168,21 @@ func (r *TaskReads) TaskReceipt(ctx context.Context, sessionID, callID string) (
 		return nil, err
 	}
 	return r.store.jobs.FromRow(ctx, r.store.db, row)
+}
+
+func filterLiveOverlays(tasks []api.WorkerTask) []api.WorkerTask {
+	out := make([]api.WorkerTask, 0, len(tasks))
+	for _, task := range tasks {
+		if !task.EffectiveScope().IsWrite() {
+			continue
+		}
+		if strings.TrimSpace(task.WorkspaceRoot) == "" && task.Status == api.WorkerStatusComplete {
+			continue
+		}
+		if task.MergeStatus != "" && !task.MergeStatus.IsInFlight() {
+			continue
+		}
+		out = append(out, task)
+	}
+	return out
 }

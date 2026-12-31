@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -64,13 +65,18 @@ func SettleWorkerViewsAtStartup(ctx context.Context, queue *SQLQueue, views Work
 		if report.Reason == recovery.ReasonVolumeUnavailable {
 			continue
 		}
+		if report.Deletable() && !report.HadRuntime {
+			continue
+		}
 		id := active[report.WorkerID]
 		if id == "" {
 			continue
 		}
 		task, ok, err := queue.store.readTask(ctx, id)
 		if err != nil {
-			errs = append(errs, err)
+			if stopped, stopErr := stopByHost(ctx, queue, id); !stopped || stopErr != nil {
+				errs = append(errs, fmt.Errorf("recover job %s in worker view %s: %w", id, report.WorkerID, errors.Join(err, stopErr)))
+			}
 			continue
 		}
 		if !ok || task.Status.IsTerminal() || branchName(task.WorkspaceRoot) != report.WorkerID {
@@ -88,13 +94,13 @@ func settleRecoveredTask(ctx context.Context, queue WorkerQueue, branches Worker
 	if !report.Deletable() {
 		return fenceUnresolvedTask(ctx, queue, task.ID)
 	}
-	if !report.HadRuntime {
-		return nil
-	}
 	if report.Reason != recovery.ReasonRecovered {
 		return failRecoveredTask(ctx, queue, task, &ViewRecoveryError{WorkerID: task.ID, Reason: report.Reason, Cause: report.Err})
 	}
 	_, lease, _, err := branches.EnsureWorkerBranch(ctx, task.ID)
+	if errors.Is(err, ErrWorkerBranchUnread) {
+		return fenceUnresolvedTask(ctx, queue, task.ID)
+	}
 	if err != nil {
 		return failRecoveredTask(ctx, queue, task, &ViewRecoveryError{WorkerID: task.ID, Reason: recovery.ReasonCheckpointUnusable, Cause: err})
 	}
@@ -105,8 +111,12 @@ func settleRecoveredTask(ctx context.Context, queue WorkerQueue, branches Worker
 // fenceUnresolvedTask stops any claim. Cancellation recovery then retries settlement until the
 // job can finish without deleting what custody still protects.
 func fenceUnresolvedTask(ctx context.Context, queue WorkerQueue, jobID string) error {
-	_, err := queue.RequestCancellation(ctx, jobID)
+	_, err := stopByHost(ctx, queue, jobID)
 	return err
+}
+
+func stopByHost(ctx context.Context, queue WorkerQueue, jobID string) (bool, error) {
+	return queue.RequestCancellation(ctx, jobID, workerrecords.NewStop(workerrecords.StopByHost, ""))
 }
 
 func failRecoveredTask(ctx context.Context, queue WorkerQueue, task *api.WorkerTask, failure *ViewRecoveryError) error {

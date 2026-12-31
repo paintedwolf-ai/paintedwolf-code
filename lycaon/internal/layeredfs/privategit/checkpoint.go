@@ -306,7 +306,7 @@ func (m *Manager) ExportCheckpointObjects(ctx context.Context, viewID string, st
 		return err
 	}
 	defer check.close()
-	for _, oid := range exportBoundary(ctx, view, check, state.InitialRefs) {
+	for _, oid := range exportBoundary(ctx, view, check) {
 		fmt.Fprintf(&revisions, "^%s\n", oid)
 	}
 	args := []string{"pack-objects", "--revs", "--quiet", filepath.Join(check.dir, "objects", "pack", "pack")}
@@ -321,15 +321,11 @@ func (m *Manager) ExportCheckpointObjects(ctx context.Context, viewID string, st
 
 // exportBoundary is what the destination already holds: its current ref tips that the retained
 // objects include. History the destination has since deleted travels with the checkpoint. A
-// destination that cannot be read leaves the tips the view started from.
-func exportBoundary(ctx context.Context, view *managedView, check *checkRepo, initial map[string]string) []string {
-	fallback := make([]string, 0, len(initial))
-	for _, oid := range initial {
-		fallback = append(fallback, oid)
-	}
+// destination that cannot be read proves no history is already present.
+func exportBoundary(ctx context.Context, view *managedView, check *checkRepo) []string {
 	out, code, err := gitexec.Run(ctx, view.trunkDir, []string{"for-each-ref", "--format=%(objectname)"}, gitexec.Opts{Profile: gitexec.ProfileHermetic})
 	if err != nil || code != 0 {
-		return fallback
+		return nil
 	}
 	var query bytes.Buffer
 	seen := map[string]bool{}
@@ -342,9 +338,18 @@ func exportBoundary(ctx context.Context, view *managedView, check *checkRepo, in
 	if query.Len() == 0 {
 		return nil
 	}
+	// A readable tip alone does not prove that the destination still
+	// holds the trees and commits the pack would omit with it.
+	_, code, err = gitexec.RunTo(ctx, view.trunkDir,
+		[]string{"rev-list", "--objects", "--no-object-names", "--missing=error", "--stdin"},
+		gitexec.Opts{Profile: gitexec.ProfileHermetic, Input: query.Bytes()}, io.Discard)
+	if err != nil || code != 0 {
+		return nil
+	}
+	args := []string{"cat-file", "--batch-check=%(objectname)"}
 	var present bytes.Buffer
-	if err := check.run(ctx, []string{"cat-file", "--batch-check=%(objectname)"}, gitexec.Opts{Input: query.Bytes()}, &present); err != nil {
-		return fallback
+	if err := check.run(ctx, args, gitexec.Opts{Input: query.Bytes()}, &present); err != nil {
+		return nil
 	}
 	var boundary []string
 	for line := range strings.SplitSeq(present.String(), "\n") {

@@ -19,6 +19,15 @@ func (b *Boundary) ProfileRecordsReach(
 	if !ok {
 		return recordrelations.Reach{}, false
 	}
+	return ProfileReach(live, frozen, topology), true
+}
+
+// ProfileReach narrows the live profile by the frozen one.
+func ProfileReach(
+	live ToolProfile,
+	frozen *ToolProfile,
+	topology recordrelations.Topology,
+) recordrelations.Reach {
 	kinds := ProfileRecordKinds(live)
 	if frozen != nil {
 		frozenKinds := ProfileRecordKinds(*frozen)
@@ -56,9 +65,9 @@ func (b *Boundary) ProfileRecordsReach(
 		CommandScope:     scope,
 		RootRelations:    rootRelations,
 		CommandExecution: cmdExec,
-		LoopbackProbe:    loopbackProbe,
+		LoopbackProbe:    len(kinds) > 0 && loopbackProbe,
 		Topology:         topology,
-	}, true
+	}
 }
 
 // ProfileRecordKinds returns the effective record kinds allowed by p.

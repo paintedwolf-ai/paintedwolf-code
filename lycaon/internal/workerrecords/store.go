@@ -28,6 +28,7 @@ type Role string
 const (
 	RoleCoordinator Role = "coordinator"
 	RoleWorker      Role = "worker"
+	RoleHost        Role = "host"
 )
 
 func (r Role) valid() bool {
@@ -51,11 +52,19 @@ type Actor struct {
 	PrincipalID string
 }
 
+// InstructionRequest identifies a send across retries. The observed round,
+// assigned job and delivery route can change after the first send.
+type InstructionRequest struct {
+	WorkerID, Body, Goal, AgentType string
+	AskMode                         bool
+}
+
 // Op identifies one mutation. Hook runs inside the transaction after the
 // state change, so its writes commit or roll back with it.
 type Op struct {
-	ID   string
-	Hook func(ctx context.Context, tx *sql.Tx, receipt any) error
+	ID          string
+	Instruction *InstructionRequest
+	Hook        func(ctx context.Context, tx *sql.Tx, receipt any) error
 }
 
 var (
@@ -70,6 +79,7 @@ var (
 	ErrInvalidName         = errors.New("worker name must be 1 to 64 characters without surrounding space")
 	ErrInvalidAgent        = errors.New("worker agent required")
 	ErrInvalidScope        = errors.New("worker scope mode must be read or write")
+	ErrInvalidResultsAhead = errors.New("results_ahead must be zero or greater")
 	ErrBindingTaken        = errors.New("workflow work already bound to another worker")
 	ErrBindingInvalid      = errors.New("binding belongs to another session")
 	ErrWorkerClosed        = errors.New("worker is closed")
@@ -77,9 +87,14 @@ var (
 	ErrRoundNotFound       = errors.New("round not found")
 	ErrInvalidRound        = errors.New("round needs a job, an execution target and a valid instruction range")
 	ErrJobBinding          = errors.New("job belongs to another worker")
+	ErrJobHasRound         = errors.New("job already has a round")
+	ErrJobEnded            = errors.New("the worker's job was stopped before its round began")
 	ErrInvalidMessage      = errors.New("message needs a body or an artifact and valid roles")
+	ErrMessageTooLarge     = errors.New("message exceeds size limit")
 	ErrReplyUnknown        = errors.New("reply names no earlier message of this worker")
-	ErrPageStale           = errors.New("delivery page is not the outstanding page")
+	ErrMessageNotFound     = errors.New("message not found")
+	ErrNotRecipient        = errors.New("reader session is not the message recipient")
+	ErrInvalidRead         = errors.New("read requires a valid message identity and source")
 	ErrNoRunningRound      = errors.New("worker has no running round to instruct")
 	ErrInvalidProfile      = errors.New("worker agent and scope mode must both be set")
 	ErrResultNotFound      = errors.New("result not found")
@@ -96,6 +111,9 @@ var (
 
 // Store reads and writes worker records.
 type Store struct {
+	// Messages holds each side's delivery state and the stored history.
+	Messages *Messages
+
 	handle     db.Handle
 	q          *db.Queries
 	now        func() time.Time
@@ -104,10 +122,13 @@ type Store struct {
 
 // New returns a store over handle.
 func New(handle db.Handle) *Store {
+	q := db.New(handle)
+	now := func() time.Time { return time.Now().UTC() }
 	return &Store{
+		Messages:   &Messages{handle: handle, q: q, now: now},
 		handle:     handle,
-		q:          db.New(handle),
-		now:        func() time.Time { return time.Now().UTC() },
+		q:          q,
+		now:        now,
 		frameCache: newRoundFrameCache(MaxCachedRoundFrames),
 	}
 }
@@ -147,6 +168,9 @@ func runInTx[R any](ctx context.Context, q *db.Queries, stamp string, actor Acto
 	}
 	if strings.TrimSpace(op.ID) == "" {
 		return zero, ErrOperationRequired
+	}
+	if op.Instruction != nil {
+		request = op.Instruction
 	}
 	digest, err := requestDigest(kind, actor, request)
 	if err != nil {
@@ -276,11 +300,11 @@ func nullInt(v int64) sql.NullInt64 { return sql.NullInt64{Int64: v, Valid: v > 
 // Operation returns the receipt an operation identity already recorded for
 // this session, so a caller composing several operations can replay its
 // first outcome. ok is false for an identity not used yet.
-func (s *Store) Operation(ctx context.Context, actor Actor, opID string) (kind string, receipt json.RawMessage, ok bool, err error) {
+func (s *Store) Operation(ctx context.Context, actor Actor, op Op) (kind string, receipt json.RawMessage, ok bool, err error) {
 	if err := actor.check(); err != nil {
 		return "", nil, false, err
 	}
-	prior, err := s.q.GetWorkerOperation(ctx, strings.TrimSpace(opID))
+	prior, err := s.q.GetWorkerOperation(ctx, strings.TrimSpace(op.ID))
 	if db.IsNoRows(err) {
 		return "", nil, false, nil
 	}
@@ -289,6 +313,15 @@ func (s *Store) Operation(ctx context.Context, actor Actor, opID string) (kind s
 	}
 	if prior.SessionID != actor.SessionID {
 		return "", nil, false, ErrOperationConflict
+	}
+	if op.Instruction != nil {
+		digest, err := requestDigest(prior.Kind, actor, op.Instruction)
+		if err != nil {
+			return "", nil, false, err
+		}
+		if digest != prior.RequestDigest {
+			return "", nil, false, ErrOperationConflict
+		}
 	}
 	return prior.Kind, json.RawMessage(prior.ReceiptJson), true, nil
 }

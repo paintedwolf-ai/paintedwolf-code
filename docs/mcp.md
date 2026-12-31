@@ -82,6 +82,7 @@ A tool's description and schema steer which tool the model picks and define what
 | Binary and referenced content | Described by kind, MIME type, and URI; bytes stay out of the transcript |
 | Server-declared codes | Namespaced under `MCP_SERVER_`, so a peer cannot mint a host rejection code |
 | Peer evidence kinds | Namespaced under `mcp_server_`, so a peer naming a host kind lands beside it, not on top of it |
+| Lost response | A call with an uncertain outcome is never repeated automatically. The host can reconnect once before dispatch or after that request’s session was explicitly rejected. |
 | Provider unavailable | Repeated transport faults open a per-provider circuit breaker that rejects with `MCP_TRANSPORT_UNAVAILABLE` |
 
 ## Protocol surface

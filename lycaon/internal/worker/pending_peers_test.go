@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -103,13 +104,14 @@ func TestPendingPeersMatchTheResultsOnTheBoard(t *testing.T) {
 			}
 			_, err := h.runTool(t, InstructWorkerTool, "continue", map[string]any{"worker": "editor", "instructions": "revise the edit", "agent_type": "implementer"})
 			testutil.FailErr(t, "instruct", err)
+			testutil.FailErr(t, "deliver prior round", q.MarkOutcomeDelivered(ctx, "b"))
 			claimed, err := q.ClaimNext(ctx, ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "overlay-poller", ExecutionTarget: api.ExecutionTargetLocal})
 			testutil.FailErr(t, "claim", err)
 			if claimed == nil {
 				t.Fatal("continuation did not run")
 			}
 			if variant == "unchanged" {
-				comp, err := q.store.CompleteJob(ctx, claimed.ID, api.WorkerResult{Status: "complete", Summary: "unchanged"}, claimed.ClaimToken, "", "", "", "")
+				comp, err := q.store.CompleteJob(ctx, deliveryPending, claimed.ID, api.WorkerResult{Status: "complete", Summary: "unchanged"}, claimed.ClaimToken, "", "", "", "")
 				testutil.FailErr(t, "complete unchanged", err)
 				if !comp.Committed {
 					t.Fatal("continuation did not commit")
@@ -138,7 +140,10 @@ func TestPendingPeersMatchTheResultsOnTheBoard(t *testing.T) {
 			claimed = readBoundWorker(t, h.svcs.Tasks, claimed.ID)
 			overlayWriteFiles(t, claimed.WorkspaceRoot, nextFiles)
 			report := BuildChangeReport(ctx, *claimed, ChangeReportDeps{})
-			comp, err := q.store.CompleteJob(ctx, claimed.ID, api.WorkerResult{Status: "complete", Summary: "revised", ChangeReport: &report}, claimed.ClaimToken, api.WorkerMergeStatusPending, "", "chk-b2", "")
+			testutil.FailErr(t, "publish result", h.checkpoints.PublishComposedManifest(ctx, checkpoint.Manifest{
+				CheckpointID: "chk-b2", FormatVersion: checkpoint.FormatVersion, WorkerID: claimed.ID, TaskID: claimed.ID, ProjectID: testdbseed.DefaultProjectID,
+			}, nil))
+			comp, err := q.store.CompleteJob(ctx, deliveryPending, claimed.ID, api.WorkerResult{Status: "complete", Summary: "revised", ChangeReport: &report}, claimed.ClaimToken, api.WorkerMergeStatusPending, "", "chk-b2", "")
 			testutil.FailErr(t, "complete", err)
 			if !comp.Committed {
 				t.Fatal("not committed")

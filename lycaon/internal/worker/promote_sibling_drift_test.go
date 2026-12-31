@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/textfile"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/session"
@@ -68,7 +71,7 @@ func TestPromoteExcludesUnchangedSiblingPath(t *testing.T) {
 		t.Fatalf("ChangedPaths = %v, want [space_pacifism/main.py]", report.ChangedPaths)
 	}
 
-	assessment, err := AssessPromotePaths3Way(ctx, nil, "sess", task, report.ChangedPaths)
+	assessment, err := AssessPromotePaths3Way(ctx, nil, ChatResults{SessionID: "sess"}, task, report.ChangedPaths)
 	testutil.FailErr(t, "AssessPromotePaths3Way", err)
 	if len(assessment.Conflicts) != 0 {
 		t.Fatalf("expected no conflicts, got %+v", assessment.Conflicts)
@@ -132,9 +135,30 @@ func TestLandingRechecksUnsettledWorkerPaths(t *testing.T) {
 // completeUnsealed stores the pending result left by ErrOverlayBudgetExceeded.
 func (f *layeredWorkerFixture) completeUnsealed(t *testing.T, task *api.WorkerTask) {
 	t.Helper()
-	done, err := f.queue.store.CompleteJob(t.Context(), task.ID, api.WorkerResult{Status: "complete"}, task.ClaimToken, api.WorkerMergeStatusPending, "", "", "")
+	done, err := f.queue.store.CompleteJob(t.Context(), deliveryPending, task.ID, api.WorkerResult{Status: "complete"}, task.ClaimToken, api.WorkerMergeStatusPending, "", "", "")
 	testutil.FailErr(t, "store unsealed result", err)
 	if !done.Committed || done.Suspended {
 		t.Fatal("unsealed result not pending")
 	}
+}
+
+func (p PromoteRoots) WritePrimaryBytes(task *api.WorkerTask, qualifiedPath string, content []byte) error {
+	qualifiedPath = filepath.ToSlash(strings.TrimSpace(qualifiedPath))
+	if qualifiedPath == "" || qualifiedPath == "." || sandbox.HasParentTraversal(qualifiedPath) {
+		return nil
+	}
+	id, err := p.locateIdentity(task, qualifiedPath)
+	if err != nil {
+		return err
+	}
+	return p.writePrimaryBytesAt(task, id.RootID, id.ScopeRel, content, nil, nil)
+}
+
+func (p PromoteRoots) WritePrimaryText(task *api.WorkerTask, qualifiedPath, content, encoding string) error {
+	raw, err := textfile.EncodeBounded(content, encoding,
+		textfile.LimitsForRaw(promoteConflictMaxFileBytes))
+	if err != nil {
+		return err
+	}
+	return p.WritePrimaryBytes(task, qualifiedPath, raw)
 }

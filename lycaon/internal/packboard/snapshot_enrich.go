@@ -36,6 +36,12 @@ func OverlayMergePlanFromSnapshot(snap api.BoardSnapshot) *overlayplan.Plan {
 	return raw
 }
 
+// OverlayMergePlanUnread reports that the board could not read the overlay merge plan.
+func OverlayMergePlanUnread(snap api.BoardSnapshot) bool {
+	plan := OverlayMergePlanFromSnapshot(snap)
+	return plan != nil && plan.Unreadable != ""
+}
+
 // ChangedSummariesFromSnapshot returns stored changed-path summaries keyed by job ID.
 func ChangedSummariesFromSnapshot(snap api.BoardSnapshot) map[string]api.ChangedPathSummary {
 	if snap.Workers == nil {

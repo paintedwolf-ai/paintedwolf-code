@@ -3,11 +3,13 @@ package worker
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 
+	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -17,11 +19,19 @@ import (
 // Complete commits the result only while the claim remains current.
 func (q *SQLQueue) Complete(ctx context.Context, claimed *api.WorkerTask, result api.WorkerResult) (bool, error) {
 	return admitWorkerTransition(ctx, q, claimed, func() (bool, error) {
-		return q.completeAdmitted(ctx, claimed, result)
+		return q.completeAdmitted(ctx, claimed, result, deliveryPending)
 	})
 }
 
-func (q *SQLQueue) completeAdmitted(ctx context.Context, claimed *api.WorkerTask, result api.WorkerResult) (bool, error) {
+// CompleteDelivered settles a result supplied in the initial prompt. It must
+// never be visible to the poller as an outstanding notification.
+func (q *SQLQueue) CompleteDelivered(ctx context.Context, claimed *api.WorkerTask, result api.WorkerResult) (bool, error) {
+	return admitWorkerTransition(ctx, q, claimed, func() (bool, error) {
+		return q.completeAdmitted(ctx, claimed, result, deliveryIncluded)
+	})
+}
+
+func (q *SQLQueue) completeAdmitted(ctx context.Context, claimed *api.WorkerTask, result api.WorkerResult, delivery resultDelivery) (bool, error) {
 	if claimed == nil || strings.TrimSpace(claimed.ID) == "" || strings.TrimSpace(claimed.ClaimToken) == "" {
 		return false, fmt.Errorf("claimed worker task required")
 	}
@@ -41,7 +51,7 @@ func (q *SQLQueue) completeAdmitted(ctx context.Context, claimed *api.WorkerTask
 	}
 	jobID := claimed.ID
 	criteriaJSON := q.evaluateRoundCriteria(ctx, task, prepared.changes, jobComplete, result.Summary, result.ChangeReport)
-	completion, err := q.store.CompleteJob(ctx, jobID, result, claimed.ClaimToken, mergeStatus, overlayPath, checkpointID, criteriaJSON)
+	completion, err := q.store.CompleteJob(ctx, delivery, jobID, result, claimed.ClaimToken, mergeStatus, overlayPath, checkpointID, criteriaJSON)
 	if err != nil || !completion.Committed || completion.Suspended {
 		q.Branches.discardOverlay(ctx, overlayPath)
 	}
@@ -52,9 +62,13 @@ func (q *SQLQueue) completeAdmitted(ctx context.Context, claimed *api.WorkerTask
 		q.Branches.destroyWorkerWorkspace(ctx, task)
 	}
 	q.changes.byID(ctx, jobID)
+	if completion.NextJobID != "" {
+		q.changes.byID(ctx, completion.NextJobID)
+	}
 	if !completion.Suspended {
 		notifyRoundSettled(ctx, q, task)
 	}
+	q.outcomes.raise()
 	return true, nil
 }
 
@@ -84,6 +98,16 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 	if claimed == nil || strings.TrimSpace(claimed.ID) == "" || strings.TrimSpace(claimed.ClaimToken) == "" {
 		return false, fmt.Errorf("claimed worker task required")
 	}
+	// An attempt that lost its claim shares its workspace with the one that replaced it, so it must not
+	// publish from it. Renewing asks and holds the claim until the failure commits.
+	var current bool
+	err := q.Branches.retryOnFullDisk(func() (err error) {
+		current, err = q.store.RenewClaim(ctx, claimed.ID, claimed.ClaimToken)
+		return err
+	})
+	if err != nil || !current {
+		return false, err
+	}
 	task, err := q.Branches.settlementTask(ctx, claimed)
 	if err != nil {
 		return false, err
@@ -105,7 +129,12 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 	}
 	report := kept.changes.report(nil, kept.checkpointID != "")
 	criteriaJSON := q.evaluateRoundCriteria(ctx, task, kept.changes, false, "", report)
-	won, err := q.store.FailJob(ctx, claimed, msg, failure, kept, criteriaJSON)
+	var won bool
+	var next settlementOutcome
+	err = q.Branches.retryOnFullDisk(func() (err error) {
+		won, next, err = q.store.FailJob(ctx, claimed, msg, failure, kept, criteriaJSON)
+		return err
+	})
 	if err != nil {
 		return false, err
 	}
@@ -116,7 +145,11 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 		q.Branches.destroyWorkerWorkspace(ctx, task)
 	}
 	q.changes.byID(ctx, claimed.ID)
+	if next.nextJobID != "" {
+		q.changes.byID(ctx, next.nextJobID)
+	}
 	notifyRoundSettled(ctx, q, task)
+	q.outcomes.raise()
 	return true, nil
 }
 
@@ -151,20 +184,44 @@ func (q *SQLQueue) retryAdmitted(ctx context.Context, claimed *api.WorkerTask, r
 
 func (q *SQLQueue) Park(ctx context.Context, claimed *api.WorkerTask) (bool, error) {
 	return admitWorkerTransition(ctx, q, claimed, func() (bool, error) {
-		return q.parkAdmitted(ctx, claimed)
+		won, err := q.store.ParkJob(ctx, claimed)
+		if err == nil && won {
+			q.changes.byID(ctx, claimed.ID)
+		}
+		return won, err
 	})
 }
 
-func (q *SQLQueue) parkAdmitted(ctx context.Context, claimed *api.WorkerTask) (bool, error) {
-	won, err := q.store.ParkJob(ctx, claimed)
-	if err == nil && won {
-		q.changes.byID(ctx, claimed.ID)
-	}
-	return won, err
+// WaitLoop is what holds the endings of waits and the commands parked on them.
+type WaitLoop interface {
+	// AskAgain asks the store for all it could not take or answer: the endings
+	// of waits, and the wakes whose state could not be read.
+	AskAgain(ctx context.Context)
+	// StopCommands begins to stop the commands these sessions wait for. How
+	// each one ended is recorded once it has stopped.
+	StopCommands(ctx context.Context, sessionIDs []string)
+	// Resumed hears of sessions whose waits are over and whose jobs can run.
+	Resumed(ctx context.Context, sessionIDs []string)
 }
 
-// ResumeReadyWaits atomically expires deadlines and makes every resolved worker runnable.
+// SetWaitLoop installs what holds the endings of the waits this queue parks on.
+func (q *SQLQueue) SetWaitLoop(loop WaitLoop) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.waitLoop = loop
+}
+
+// ResumeReadyWaits asks which waits are over and makes their workers runnable.
+// Everything that ends a wait is a state it can read: an ending the wait loop
+// holds, a deadline that has passed, an instruction the worker has not been
+// shown. A caller that knows of such an event only asks sooner.
 func (q *SQLQueue) ResumeReadyWaits(ctx context.Context) (int, error) {
+	q.mu.Lock()
+	loop := q.waitLoop
+	q.mu.Unlock()
+	if loop != nil {
+		loop.AskAgain(ctx)
+	}
 	now := timelayout.Format(time.Now().UTC())
 	tx, err := q.store.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -177,23 +234,23 @@ func (q *SQLQueue) ResumeReadyWaits(ctx context.Context) (int, error) {
 	}); err != nil {
 		return 0, err
 	}
-	ready, err := queries.ListReadyWaitingWorkerJobIDs(ctx)
+	stop, err := endInstructedWaits(ctx, tx, queries)
 	if err != nil {
 		return 0, err
 	}
-	jobIDs := make([]string, 0, len(ready))
-	for _, value := range ready {
-		if jobID := db.StringFromNull(value); jobID != "" {
-			jobIDs = append(jobIDs, jobID)
-		}
+	ready, err := queries.ListReadyWaitingWorkerJobs(ctx)
+	if err != nil {
+		return 0, err
 	}
-	for _, jobID := range jobIDs {
-		changed, err := queries.ResumeWaitingWorkerJob(ctx, jobID)
+	resumed := make([]string, 0, len(ready))
+	for _, job := range ready {
+		changed, err := queries.ResumeWaitingWorkerJob(ctx, job.WorkerJobID)
 		if err != nil {
 			return 0, err
 		}
 		if changed == 1 {
-			if err := q.store.jobs.EnqueueJobEventTx(ctx, tx, q.store.outbox, jobID); err != nil {
+			resumed = append(resumed, job.SessionID)
+			if err := q.store.jobs.EnqueueJobEventTx(ctx, tx, q.store.outbox, job.WorkerJobID); err != nil {
 				return 0, err
 			}
 		}
@@ -201,14 +258,53 @@ func (q *SQLQueue) ResumeReadyWaits(ctx context.Context) (int, error) {
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
-	if len(jobIDs) > 0 {
+	if loop != nil {
+		loop.StopCommands(ctx, stop)
+		loop.Resumed(ctx, resumed)
+	}
+	if len(ready) > 0 {
 		q.NotifyRunnable()
-		for _, jobID := range jobIDs {
-			q.notifyHeldByPause(ctx, jobID)
+		for _, job := range ready {
+			q.notifyHeldByPause(ctx, job.WorkerJobID)
 		}
 	}
-	return len(jobIDs), nil
+	return len(ready), nil
 }
+
+// endInstructedWaits ends the wait of each parked worker whose round holds an
+// instruction it has not been shown. A command has to stop before its wait can
+// end, so the sessions parked on one are returned.
+func endInstructedWaits(ctx context.Context, tx *sql.Tx, queries *db.Queries) ([]string, error) {
+	parked, err := queries.ListParkedWorkerWaits(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var stop []string
+	for _, wait := range parked {
+		unread, err := queries.HasUnreadRoundInstruction(ctx, wait.WorkerJobID)
+		if err != nil {
+			return nil, err
+		}
+		if unread == 0 {
+			continue
+		}
+		lease := awaitstore.Lease{ID: wait.ID}
+		if err := json.Unmarshal([]byte(wait.ConditionsJson), &lease.Conditions); err != nil {
+			// The other waits are still asked; this one stays as it is.
+			workerPollerLog.Warn("a parked wait's conditions cannot be read", "lease_id", wait.ID, "job_id", wait.WorkerJobID, "error", err)
+			continue
+		}
+		if _, command := lease.Program(); command {
+			stop = append(stop, wait.SessionID)
+			continue
+		}
+		if _, err := awaitstore.SettleLeaseIn(ctx, tx, wait.ID, "resolved", awaitstore.Condition{Kind: "instruction", Outcome: "received"}); err != nil {
+			return nil, err
+		}
+	}
+	return stop, nil
+}
+
 
 func (q *SQLQueue) evaluateRoundCriteria(
 	ctx context.Context,
@@ -227,6 +323,7 @@ func (q *SQLQueue) evaluateRoundCriteria(
 	if eval == nil {
 		return ""
 	}
+
 	projectDir := strings.TrimSpace(task.WorkspacePath)
 	if projectDir == "" {
 		if refs := q.Branches.rootRefs(ctx, task); len(refs) > 0 {
@@ -248,8 +345,40 @@ func notifyRoundSettled(ctx context.Context, q *SQLQueue, task *api.WorkerTask) 
 	}
 }
 
-// MarkOutcomeDelivered records that a settled round's outcome reached its
-// coordinator.
+// MarkOutcomeDelivered records the current outcome for a fixture.
 func (q *SQLQueue) MarkOutcomeDelivered(ctx context.Context, jobID string) error {
-	return q.store.MarkOutcomeDelivered(ctx, jobID)
+	pending, ok, err := q.reads.GetPendingOutcome(ctx, jobID)
+	if err != nil || !ok {
+		return err
+	}
+	_, err = q.MarkOutcomeDeliveredFor(ctx, jobID, pending.Kind, pending.ID)
+	return err
+}
+
+// MarkOutcomeDeliveredFor acknowledges one specific outcome row if it is still
+// the undelivered outcome for jobID. Zero rows affected returns (false, nil).
+func (q *SQLQueue) MarkOutcomeDeliveredFor(ctx context.Context, jobID string, kind OutcomeKind, outcomeID string) (bool, error) {
+	now := sql.NullString{String: timelayout.Format(time.Now().UTC()), Valid: true}
+	var n int64
+	var err error
+	switch kind {
+	case OutcomeKindResult:
+		n, err = q.store.queries.MarkWorkerResultDelivered(ctx, db.MarkWorkerResultDeliveredParams{
+			WorkerJobID: jobID,
+			OutcomeID:   outcomeID,
+			DeliveredAt: now,
+		})
+	case OutcomeKindDecision:
+		n, err = q.store.queries.MarkWorkerDecisionDelivered(ctx, db.MarkWorkerDecisionDeliveredParams{
+			WorkerJobID: jobID,
+			OutcomeID:   outcomeID,
+			DeliveredAt: now,
+		})
+	default:
+		return false, fmt.Errorf("mark outcome delivered for %s: unknown outcome kind %q", jobID, kind)
+	}
+	if err == nil && n > 0 {
+		q.NotifyRunnable()
+	}
+	return n > 0, err
 }

@@ -655,7 +655,7 @@ func (r *ProviderAdministration) Check(ctx context.Context, scope CallScope) []a
 			continue
 		}
 		if _, err := sess.ListTools(ctx); err != nil {
-			r.Connections.evictDeadSession(scope, s.ID, err)
+			r.Connections.evictDeadSession(scope, s.ID, sess, err)
 			row.Status = api.McpCheckRowStatusError
 			row.Code = string(SyncFailureCode(err))
 			out = append(out, row)

@@ -6,7 +6,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/actionoutcome"
@@ -38,16 +37,14 @@ func openLeaseTurn(t *testing.T, loop *LoopEngine, sessionID, leaseID string, ha
 	return beginExecutorTurn(actionoutcome.WithLease(t.Context(), leaseID, handoff), loop, sessionID)
 }
 
-func TestAllWorkersIdleBatchResumeAdmissionRetryControls(t *testing.T) {
+func TestAllWorkersIdleBatchResumeAdmissionControls(t *testing.T) {
 	t.Run("failed_admission_never_activates_batch_resume", func(t *testing.T) {
 		bf := newBatchResumeBarrierFixture(t)
 		var attempts atomic.Int32
-		var activeAtRetryBoundary atomic.Bool
-		retryEntered := make(chan struct{})
+		var activeBeforeAdmission atomic.Bool
 		bf.deps.RunWaitResume = func(ctx context.Context, _ string, delivery WaitDelivery) (*promptresult.Result, error) {
 			if attempts.Add(1) > 1 {
-				activeAtRetryBoundary.Store(bf.batchResumeActive())
-				close(retryEntered)
+				activeBeforeAdmission.Store(bf.batchResumeActive())
 				if err := delivery.Admitted(); err != nil {
 					return nil, err
 				}
@@ -71,24 +68,24 @@ func TestAllWorkersIdleBatchResumeAdmissionRetryControls(t *testing.T) {
 			t.Fatal("batchResumes must not activate before delivery.Admitted() succeeds")
 		}
 		bf.release()
-		select {
-		case <-retryEntered:
-		case <-time.After(5 * time.Second):
-			t.Fatal("timed out waiting for scheduled retry attempt")
+		bf.loop.Turns.WaitForAsyncTurns(t.Context())
+		if got := attempts.Load(); got != 1 {
+			t.Fatalf("the held result was delivered before the next pass: %d attempts", got)
 		}
+		bf.loop.Subscriptions.AskAgain(t.Context())
 		bf.drain(t)
 		if got := attempts.Load(); got != 2 {
-			t.Fatalf("expected initial failure plus scheduled retry (2 attempts), got %d", got)
+			t.Fatalf("expected one failed admission and one in the next pass, got %d", got)
 		}
-		if activeAtRetryBoundary.Load() {
-			t.Fatal("batchResumes was active at retry boundary before attempt 2 called Admitted()")
+		if activeBeforeAdmission.Load() {
+			t.Fatal("batchResumes was active before the second attempt called Admitted()")
 		}
 		if bf.batchResumeActive() {
-			t.Fatal("batchResumes must remain inactive after retry completion")
+			t.Fatal("batchResumes must remain inactive after the delivery")
 		}
 	})
 
-	t.Run("cancellation_while_admission_in_flight_stops_retry", func(t *testing.T) {
+	t.Run("cancellation_while_admission_in_flight_ends_the_delivery", func(t *testing.T) {
 		bf := newBatchResumeBarrierFixture(t)
 		var attempts atomic.Int32
 		bf.deps.RunWaitResume = func(ctx context.Context, _ string, _ WaitDelivery) (*promptresult.Result, error) {
@@ -119,7 +116,7 @@ func TestAllWorkersIdleBatchResumeAdmissionRetryControls(t *testing.T) {
 			t.Fatal("expected promptActive released after cancellation")
 		}
 		if got := attempts.Load(); got != 1 {
-			t.Fatalf("expected cancellation to stop retry loop at 1 attempt, got %d", got)
+			t.Fatalf("expected no attempt after the cancellation, got %d", got)
 		}
 	})
 }
