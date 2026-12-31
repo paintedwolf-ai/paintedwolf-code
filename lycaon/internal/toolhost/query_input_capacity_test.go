@@ -46,8 +46,9 @@ func TestCommandWholeFileQueryEditsUseDeclaredCapacity(t *testing.T) {
 			t.Fatalf("%d MiB query %+v refusal %+v", size, result, result.Refusal)
 		}
 		actual, err := os.ReadFile(path)
-		if err != nil || string(actual) != "{\"x\":2}\n" {
-			t.Fatalf("query publication %q err %v", actual, err)
+		blank, edited := actual[:max(len(actual)-len(body), 0)], actual[max(len(actual)-len(body), 0):]
+		if err != nil || len(actual) != size<<20 || len(bytes.Trim(blank, " ")) != 0 || string(edited) != "{\"x\":2}\n" {
+			t.Fatalf("query publication: %d bytes ending %q, err %v", len(actual), edited, err)
 		}
 		if held := memory().InUse(); held.Working != 0 || held.State > 64<<10 {
 			t.Fatalf("query leases remain %+v", held)
