@@ -46,10 +46,11 @@ describe("message navigation", () => {
     const view = render(() => <AssistantProseBody client={client} sessionId="s" messageId="m" projectId="p" source={source()} navigation={buildProseNavigationIndex([pending])} />);
     await waitFor(() => expect(resolve).toHaveBeenCalledTimes(1));
     const complete = finish;
-    setSource("Replaced answer.");
+    // The new text names the same path, so an accepted late answer would link it.
+    setSource("Replaced answer: see `same.go`.");
     complete({ content_sha256: await navigationContentHash("See `same.go`."), references: [{ ...pending, status: "resolved", root_id: "r", path: "old/same.go", entry_kind: "file" }] });
     await Promise.resolve();
-    expect(view.container.textContent).toContain("Replaced answer.");
+    expect(view.container.textContent).toContain("Replaced answer: see same.go.");
     expect(view.container.querySelector("[data-den-source-path]")).toBeNull();
   });
 });

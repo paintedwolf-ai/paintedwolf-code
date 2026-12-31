@@ -33,9 +33,10 @@ describe("createSearchResultsController", () => {
     const search = vi.fn().mockResolvedValue(sampleResponse);
     connection.client = stubClient({ search });
 
-    await createRoot(async (dispose) => {
-      const [sessionId, setSessionId] = createSignal<string | null>("sess-1");
-      const controller = createSearchResultsController({
+    const [sessionId, setSessionId] = createSignal<string | null>("sess-1");
+    const { controller, dispose } = createRoot((dispose) => ({
+      dispose,
+      controller: createSearchResultsController({
         originProjectId: () => "proj-1",
         originSessionId: sessionId,
         residentLive: () => true,
@@ -49,22 +50,23 @@ describe("createSearchResultsController", () => {
         replaceMode: () => false,
         previewCurrent: () => false,
         runReplacePreview: vi.fn(),
-      });
+      }),
+    }));
+    // The controller's first effects run before the first search, as in the mounted page.
+    flush();
+    await controller.runSearch("needle", "foreground");
+    expect(search).toHaveBeenCalledWith(
+      "needle",
+      "proj-1",
+      expect.objectContaining({ sessionId: "sess-1" }),
+      expect.any(AbortSignal),
+    );
+    expect(controller.searchRequestChanged()).toBe(false);
 
-      await controller.runSearch("needle", "foreground");
-      expect(search).toHaveBeenCalledWith(
-        "needle",
-        "proj-1",
-        expect.objectContaining({ sessionId: "sess-1" }),
-        expect.any(AbortSignal),
-      );
-      expect(controller.searchRequestChanged()).toBe(false);
-
-      setSessionId("sess-2");
-      flush();
-      expect(controller.searchRequestChanged()).toBe(true);
-      dispose();
-    });
+    setSessionId("sess-2");
+    flush();
+    expect(controller.searchRequestChanged()).toBe(true);
+    dispose();
   });
 
   it("keeps search results usable when updating recent history throws", async () => {
@@ -72,8 +74,9 @@ describe("createSearchResultsController", () => {
     const reportError = vi.fn();
     connection.client = stubClient({ search });
 
-    await createRoot(async (dispose) => {
-      const controller = createSearchResultsController({
+    const { controller, dispose } = createRoot((dispose) => ({
+      dispose,
+      controller: createSearchResultsController({
         originProjectId: () => "proj-1",
         residentLive: () => true,
         query: () => "needle",
@@ -88,13 +91,14 @@ describe("createSearchResultsController", () => {
         replaceMode: () => false,
         previewCurrent: () => false,
         runReplacePreview: vi.fn(),
-      });
-
-      await controller.runSearch("needle", "foreground");
-      expect(controller.response()?.hits).toHaveLength(1);
-      expect(controller.searchFailed()).toBe(false);
-      expect(reportError).not.toHaveBeenCalled();
-      dispose();
-    });
+      }),
+    }));
+    // The controller's first effects run before the first search, as in the mounted page.
+    flush();
+    await controller.runSearch("needle", "foreground");
+    expect(controller.response()?.hits).toHaveLength(1);
+    expect(controller.searchFailed()).toBe(false);
+    expect(reportError).not.toHaveBeenCalled();
+    dispose();
   });
 });
