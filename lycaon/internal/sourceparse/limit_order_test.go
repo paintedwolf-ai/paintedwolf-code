@@ -186,6 +186,7 @@ func fileCost(t *testing.T, seen map[int64]int, files int) int64 {
 // in earlier ones that left syntax cached. This holds for every relation a
 // path prefix can scope, over the whole tree and under a prefix.
 func TestRelationsIndependentOfEarlierStatements(t *testing.T) {
+	t.Parallel()
 	// An omitted file still publishes its omission, so partial answers with
 	// rows need this many files.
 	const files, inside = 24, 12
@@ -291,6 +292,7 @@ func prefixTables(t *testing.T) []string {
 // omitted. The statement delivers one line, so output never competes with
 // the files for room; listing the same rows must then fit too.
 func TestCallsKeepFilesThatFit(t *testing.T) {
+	t.Parallel()
 	const tally = "SELECT count(*), count(DISTINCT path) FROM calls;"
 	// call_candidates has no path of its own, so no path prefix narrows it.
 	const candidates = "SELECT count(*) FROM call_candidates;"
