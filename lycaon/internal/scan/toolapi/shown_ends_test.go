@@ -33,7 +33,7 @@ func TestEveryScanToolNamesTheEndsItShows(t *testing.T) {
 	cadence := scancadence.New(store, coord, scanners, nil, scancfg.DefaultGatesConfig(), nil)
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register", scantoolapi.RegisterScanTools(reg, coord,
-		scantoolapi.ResultViews{Reads: store.Reads, FullPasses: store.FullPasses}, scanners, cadence, nil, nil, nil))
+		scantoolapi.ResultViews{Reads: store.Reads, FullPasses: store.FullPasses, ResolveScope: attachedPackScope}, scanners, cadence, nil, nil, nil))
 
 	packArgs := map[string]any{"categories": []any{"security"}, "paths": []any{"main.go"}}
 	run := func(tool string, args map[string]any) (string, *tools.ToolInvocationOut, error) {
@@ -84,8 +84,9 @@ func TestEveryScanToolNamesTheEndsItShows(t *testing.T) {
 	}
 	for _, ended := range []bool{false, true} {
 		if ended {
-			finish(scan)
+			// The catalog has the scans of the pack's scanner claimed last.
 			finish(later)
+			finish(scan)
 		}
 		for _, tool := range reg.List() {
 			call, known := calls[tool.Name]
@@ -97,7 +98,7 @@ func TestEveryScanToolNamesTheEndsItShows(t *testing.T) {
 			if ended {
 				testutil.FailErr(t, tool.Name, err)
 			}
-			if named := slices.Contains(out.RecordDeliveries.Ends, owedresults.KindScan.End(call.reads)); named != ended {
+			if named := slices.Contains(out.ShownEnds, owedresults.KindScan.End(call.reads)); named != ended {
 				t.Errorf("%s names the end of the scan: %t, ended: %t", tool.Name, named, ended)
 			}
 		}

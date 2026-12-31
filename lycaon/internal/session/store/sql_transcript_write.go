@@ -144,12 +144,7 @@ func appendMessagesTx(ctx context.Context, s *sqlCore, tx *sql.Tx, id string, ms
 			return err
 		}
 		if len(msg.ShownEnds) > 0 {
-			shown := make(map[owedresults.Kind][]string)
-			for _, end := range msg.ShownEnds {
-				kind := owedresults.Kind(end.Kind)
-				shown[kind] = append(shown[kind], end.SourceID)
-			}
-			if _, err := owedresults.CloseSourcesTx(ctx, tx, id, owedresults.ClosedByRead, msg.ID, shown); err != nil {
+			if err := owedresults.CloseShownTx(ctx, tx, id, msg.ID, msg.ShownEnds); err != nil {
 				return err
 			}
 		}

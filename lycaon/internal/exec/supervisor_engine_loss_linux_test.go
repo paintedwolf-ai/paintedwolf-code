@@ -147,7 +147,7 @@ func TestSupervisorOutlivesEveryProgramOnceTheEngineIsGone(t *testing.T) {
 
 				if fault.reported {
 					testutil.FailErr(t, "tell the supervisor to end", cmd.Process.Signal(syscall.SIGUSR2))
-					if left := supervisorLeft(reports); !slices.Contains(leftPrograms(left), inc) {
+					if _, left := supervisorLeft(reports); !slices.Contains(leftPrograms(left), inc) {
 						t.Fatalf("the supervisor reported %v", left)
 					}
 				}

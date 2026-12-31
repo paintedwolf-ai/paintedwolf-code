@@ -24,7 +24,7 @@ Choose the route for the protocol and declare it on the call that uses it.
 
 ## Requesting access
 
-HTTP clients receive proxy variables by default.{% if runner_socks_proxy_tools %} Other TCP clients opt in to SOCKS with `socks_proxy: true`.{% endif %}{% if runner_direct_ip_tools %} For UDP or a client that cannot use either proxy, request direct IP on `{{ runner_direct_ip_tools|join:"` or `" }}`. Declare destinations as `host:port` (optional `tcp://` or `udp://`); one malformed entry drops narrowing for the whole request.{% endif %} [Direct IP and SOCKS](references/direct-ip-and-socks.md)
+HTTP clients receive proxy variables by default.{% if runner_socks_proxy_tools %} Other TCP clients opt in to SOCKS with `socks_proxy: true`.{% endif %}{% if runner_direct_ip_tools %} For UDP or a client that cannot use either proxy, request direct IP on `{{ runner_direct_ip_tools|join:"` or `" }}` and declare its destinations.{% endif %} [Direct IP and SOCKS](references/direct-ip-and-socks.md)
 
 Building and running a program are separate calls; declare access where the program runs.{% if profile_has_terminal_capture %} For a direct-IP run needing a screen, add `terminal_capture: {}` to that `command`.{% endif %} A held `terminal_open` supports the other network fields.
 

@@ -915,6 +915,33 @@ func TestARuleOnACommandHoldsForItsInstalledProgram(t *testing.T) {
 	}
 }
 
+// The answer to one command covers the program's further stages only where they
+// can run nothing another rule asks about.
+func TestAnAnswerDoesNotCoverACommandAnotherRuleAsksAbout(t *testing.T) {
+	bin := t.TempDir()
+	testutil.FailErr(t, "write the installed git", os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\necho installed\n"), 0o755))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	for line, cards := range map[string]int{
+		`S=status; git -P "$S"; git -P "$S" -s`:                1,
+		`S=status; P=push; git -P "$S"; git --new-option "$P"`: 2,
+	} {
+		t.Run(line, func(t *testing.T) {
+			ask := func(pattern string) settings.ApprovalRule {
+				return settings.ApprovalRule{Category: settings.ApprovalCategoryTool, Pattern: pattern, Effect: settings.ApprovalEffectAsk}
+			}
+			af, mgr := newPipelineApprovalFixtureWith(t, []settings.ApprovalRule{ask("git status"), ask("git push")}, nil)
+			mgr.once = true
+			out, err := af.Invoke(t, t.Context(), "command", map[string]any{"command": line}, func(ctx context.Context, args map[string]any, call tools.ToolContext) (string, error) {
+				return af.Runtime.Executor.Invoke(ctx, "command", args, call)
+			})
+			testutil.FailErr(t, "run "+line, err)
+			if got := decodeOutcome(t, out); got.Status != 0 || mgr.cardCount() != cards {
+				t.Fatalf("%d cards, want %d: %+v, %s", mgr.cardCount(), cards, got, cardTitles(mgr))
+			}
+		})
+	}
+}
+
 // taskRecords is a record service whose requests stand for the task tool.
 type taskRecords struct{ recordcommits.Service }
 

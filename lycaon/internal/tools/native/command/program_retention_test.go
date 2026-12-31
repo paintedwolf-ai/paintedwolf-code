@@ -277,8 +277,8 @@ func TestShellJoinPreservesDeliveryUntilWaitAndWatchSucceed(t *testing.T) {
 	checkPending := func() {
 		t.Helper()
 		pending := jobs.UnjoinedFromCall(ctx)
-		if len(pending) != 1 || pending[0] != handle || !numbered() || len(out.RecordDeliveries.Ends) != 0 {
-			t.Fatalf("premature join: pending=%v numbered=%t shown=%v", pending, numbered(), out.RecordDeliveries.Ends)
+		if len(pending) != 1 || pending[0] != handle || !numbered() || len(out.ShownEnds) != 0 {
+			t.Fatalf("premature join: pending=%v numbered=%t shown=%v", pending, numbered(), out.ShownEnds)
 		}
 	}
 	cancelled, cancel := context.WithCancel(ctx)
@@ -296,7 +296,7 @@ func TestShellJoinPreservesDeliveryUntilWaitAndWatchSucceed(t *testing.T) {
 	for _, ref := range []string{"%1", handle} {
 		result, err := jobs.Wait(ctx, ref, nil, "wait")
 		testutil.FailErr(t, "join retained job", err)
-		shown := out.RecordDeliveries.Ends
+		shown := out.ShownEnds
 		if result.Status != 23 || numbered() || len(jobs.UnjoinedFromCall(ctx)) != 0 ||
 			len(shown) != 1 || shown[0] != owedresults.KindProcess.End(handle) {
 			t.Fatalf("join %s: status=%d numbered=%t pending=%v shown=%v", ref, result.Status, numbered(), jobs.UnjoinedFromCall(ctx), shown)
@@ -324,7 +324,7 @@ func TestContinuedJobJoinsOnlyAfterReconciliationAndKeepsItsStatus(t *testing.T)
 		ctx, err := jobs.BeginProgram(t.Context(), origin)
 		testutil.FailErr(t, "begin wait", err)
 		result, err := jobs.Wait(ctx, handle, nil, "wait")
-		shown := out.RecordDeliveries.Ends
+		shown := out.ShownEnds
 		if registrar.err != nil {
 			if !errors.Is(err, registrar.err) || len(shown) != 0 {
 				t.Fatalf("rolled-back join: err=%v shown=%v", err, shown)

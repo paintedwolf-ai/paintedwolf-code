@@ -254,13 +254,20 @@ func CloseShownTx(ctx context.Context, tx *sql.Tx, sessionID, messageID string, 
 	if len(ends) == 0 {
 		return nil
 	}
+	_, err := CloseSourcesTx(ctx, tx, sessionID, ClosedByRead, messageID, Sources(ends))
+	return err
+}
+
+// Sources lists the sources of ends by kind.
+func Sources(ends []api.ShownEnd) map[Kind][]string {
+	if len(ends) == 0 {
+		return nil
+	}
 	sources := map[Kind][]string{}
 	for _, end := range ends {
-		kind := Kind(end.Kind)
-		sources[kind] = append(sources[kind], end.SourceID)
+		sources[Kind(end.Kind)] = append(sources[Kind(end.Kind)], end.SourceID)
 	}
-	_, err := CloseSourcesTx(ctx, tx, sessionID, ClosedByRead, messageID, sources)
-	return err
+	return sources
 }
 
 // ErrUnread reports that every result and notice there is to show could not be read.

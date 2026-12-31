@@ -58,6 +58,9 @@ func WaitShows(winner awaitstore.Condition) map[owedresults.Kind][]string {
 		}
 		return nil
 	}
+	if winner.Kind == string(WaitTriggerProgramDone) {
+		return owedresults.Sources(winner.Shown)
+	}
 	if winner.Kind != string(WaitTriggerProcessDone) || winner.Outcome != awaitstore.OutcomeSatisfied || winner.Report == "" {
 		return nil
 	}

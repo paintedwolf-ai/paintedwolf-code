@@ -105,5 +105,5 @@ func (inv *invocation) jqEdited(displayPath, format, query, text string) (string
 	if err := work.resize(2*int64(len(text)) + (64 << 10)); err != nil {
 		return "", err
 	}
-	return nativejq.Edit(inv.ctx, nativejq.EditRequest{Path: displayPath, Format: format, Query: query, Text: text, Variables: inv.editVars()}, inv.tc.Effects.Secrets.QuoteForFile)
+	return nativejq.Edit(inv.ctx, nativejq.EditRequest{Path: displayPath, Format: format, Query: query, Text: text, Variables: inv.editVars()}, inv.fileQuoter())
 }

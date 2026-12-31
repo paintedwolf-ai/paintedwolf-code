@@ -47,6 +47,7 @@ type recordedPark struct {
 
 type settledProgram struct {
 	result string
+	shown  []api.ShownEnd
 	err    error
 }
 
@@ -93,7 +94,7 @@ func (p *recordingParking) count() int {
 func (p *recordedPark) Promote(ctx context.Context, start func() (tools.PromotedProgram, error)) error {
 	promoted, err := start()
 	if err == nil {
-		p.Settle(ctx, promoted.Result, nil)
+		p.Settle(ctx, promoted.Result, nil, nil)
 		if promoted.Delivery != nil {
 			promoted.Delivery(true)
 		}
@@ -115,8 +116,8 @@ func (p *recordedPark) kept() json.RawMessage {
 }
 
 func (p *recordedPark) LeaseID() string { return "lease-" + p.park.ProgramID }
-func (p *recordedPark) Settle(_ context.Context, result string, err error) {
-	p.settled <- settledProgram{result: result, err: err}
+func (p *recordedPark) Settle(_ context.Context, result string, shown []api.ShownEnd, err error) {
+	p.settled <- settledProgram{result: result, shown: shown, err: err}
 }
 
 type recordedRuns struct {

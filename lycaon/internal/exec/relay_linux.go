@@ -197,8 +197,8 @@ func relayEvents(channel *os.File, signals <-chan os.Signal, delivery *os.File) 
 				held = nil
 			case event.Exited:
 				if delivery != nil {
-					receipt := brokerExitReceipt{Delivered: true, Code: event.Code, Signal: event.Signal}
-					if err := json.NewEncoder(delivery).Encode(receipt); err != nil {
+					receipt := &brokerExitReceipt{Delivered: true, Code: event.Code, Signal: event.Signal}
+					if err := json.NewEncoder(delivery).Encode(supervisorLastReport{Delivery: receipt}); err != nil {
 						return 125
 					}
 				}

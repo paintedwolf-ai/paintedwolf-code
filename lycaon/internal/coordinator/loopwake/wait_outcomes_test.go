@@ -133,7 +133,7 @@ func waitKinds() map[loopwake.WaitTrigger]waitKind {
 			}
 			f.program = f.park()
 			return f.program.LeaseID()
-		}, happens: func(t *testing.T, f *endingFixture) { f.program.Settle(t.Context(), endingResult, nil) }},
+		}, happens: func(t *testing.T, f *endingFixture) { f.program.Settle(t.Context(), endingResult, nil, nil) }},
 	}
 }
 

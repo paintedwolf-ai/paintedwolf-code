@@ -26,6 +26,9 @@ const (
 	wholeProgramFact
 	// outerEnvelope describes the child's own call and never crosses.
 	outerEnvelope
+	// shownByResult crosses no merge and stays when a program leaves its call:
+	// whoever returns the result that shows it takes it.
+	shownByResult
 )
 
 // Every exported field of ToolInvocationOut has exactly one merge rule.
@@ -37,6 +40,7 @@ var invocationOutRules = map[string]mergeRule{
 	"SourceReads":           committedEffect,
 	"SourceDeliveries":      committedEffect,
 	"RecordDeliveries":      committedEffect,
+	"ShownEnds":             shownByResult,
 	"Listener":              committedEffect,
 	"ExternalAccess":        committedEffect,
 	"Facts":                 advisoryFact,
@@ -97,8 +101,8 @@ func filledOut(t *testing.T) *tools.ToolInvocationOut {
 	out.ChangedFiles = tools.ChangedFilesState{Paths: []string{"/workspace/a.go"}, Omitted: 1, Incomplete: true}
 	out.SourceDeliveries = []tools.SourceDeliveryTag{{Handle: "delivery-1"}}
 	out.Facts = guidance.ToolResultFacts{ProviderErrorCode: "provider"}.WithFeedback(policycode.ToolOutputTruncated, nil, nil)
+	out.ShownEnds = []api.ShownEnd{{Kind: "scan", SourceID: "scan-1"}}
 	out.RecordDeliveries = tools.RecordDeliveries{
-		Ends:       []api.ShownEnd{{Kind: "scan", SourceID: "scan-1"}},
 		Uncredited: []tools.UncreditedRecordRead{{Relation: "messages", EvidenceKind: "recall", Reason: "cut"}},
 		Emitted:    []tools.EmittedRecordPin{{SourceID: "record:messages/m1", Relation: "messages", EvidenceKind: "recall", RecordID: "m1"}},
 	}
@@ -137,11 +141,11 @@ func TestMergeChildAppliesEachFieldRule(t *testing.T) {
 				switch rule {
 				case committedEffect:
 					if !merged {
-						t.Errorf("committed effect %s did not cross", name)
+						t.Errorf("effect %s did not cross", name)
 					}
-				case outerEnvelope:
+				case outerEnvelope, shownByResult:
 					if merged {
-						t.Errorf("envelope field %s crossed", name)
+						t.Errorf("own field %s crossed", name)
 					}
 				case wholeProgramFact:
 					if merged != (scope == tools.MergeProgram) {

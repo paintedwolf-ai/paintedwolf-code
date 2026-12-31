@@ -1862,7 +1862,7 @@
       "targets": [
         "coverage:changes"
       ],
-      "minutes": 180,
+      "minutes": 240,
       "profiles": [
         "fast"
       ],
