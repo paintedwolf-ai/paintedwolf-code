@@ -330,6 +330,7 @@ func (p *Provider) readScanFindings(ctx context.Context, scope RootScope, req re
 		return nil, nil, err
 	}
 	var rows []recordrelations.ScanFindingsRow
+	fingerprint, _ := req.Equal["fingerprint"].(string)
 	for _, s := range targetScans {
 		scanRev := s.SourceSnapshotID
 		if scanRev == "" {
@@ -337,16 +338,23 @@ func (p *Provider) readScanFindings(ctx context.Context, scope RootScope, req re
 		}
 		digests := map[string]string{}
 		for _, f := range s.Findings {
+			if fingerprint != "" && f.Fingerprints.Primary != fingerprint {
+				continue
+			}
 			sev := normalizeSeverity(f.Level)
 			state := "open"
 			kind := scanfindings.FindingKind(f)
 			var code, advisoryID string
+			var pkg api.AdvisoryPackageRef
 			if f.Properties != nil && f.Properties.Lycaon != nil {
 				if f.Properties.Lycaon.HintCode != "" {
 					code = f.Properties.Lycaon.HintCode
 				}
-				if f.Properties.Lycaon.Advisory != nil {
-					advisoryID = f.Properties.Lycaon.Advisory.OSVID
+				if a := scanfindings.Advisory(f); a != nil {
+					advisoryID = a.OSVID
+					if a.Package != nil {
+						pkg = *a.Package
+					}
 				}
 				if f.Properties.Lycaon.Disposition != "" {
 					state = string(f.Properties.Lycaon.Disposition)
@@ -393,6 +401,9 @@ func (p *Provider) readScanFindings(ctx context.Context, scope RootScope, req re
 				RuleId:           f.RuleID,
 				Code:             stringPtr(code),
 				AdvisoryId:       stringPtr(advisoryID),
+				Ecosystem:        stringPtr(pkg.Ecosystem),
+				PackageName:      stringPtr(pkg.Name),
+				PackageVersion:   stringPtr(pkg.Version),
 				Level:            string(f.Level),
 				Severity:         sev,
 				SeverityRank:     int64(api.FindingLevelRank(api.FindingLevel(sev))),

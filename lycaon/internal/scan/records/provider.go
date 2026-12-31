@@ -34,6 +34,8 @@ type RootScope struct {
 	// Readable is required: findings, warnings and paths it hides are dropped
 	// before anything is counted, and answers say only that some are withheld.
 	Readable Readable
+	// CurrentFile returns the served text and digest of the file's original bytes.
+	CurrentFile func(context.Context, string) (string, string, error)
 }
 
 func (s RootScope) inventory(ctx context.Context) (scanfindings.InventoryScope, error) {
@@ -242,7 +244,7 @@ func (p *Provider) inView(ctx context.Context, fn func(PassReadSession) error) e
 	return fn(view)
 }
 
-// BindRoot attaches all 11 per-root scan relation readers scoped to scope,
+// BindRoot attaches the per-root scan relation readers scoped to scope,
 // sharing one pinned read snapshot per SQL statement.
 func (p *Provider) BindRoot(readers *recordrelations.Readers, scope RootScope, sessionID string) {
 	if readers == nil || p == nil || scope.Readable == nil {
@@ -254,8 +256,25 @@ func (p *Provider) BindRoot(readers *recordrelations.Readers, scope RootScope, s
 	readers.ScanRuns = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanRunsRow, []recordrelations.Incomplete, error) {
 		return p.readScanRuns(ctx, scope, req)
 	}
+	artifacts := &artifactViews{read: scope.CurrentFile}
 	readers.ScanFindings = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanFindingsRow, []recordrelations.Incomplete, error) {
-		return p.readScanFindings(ctx, scope, req)
+		rows, gaps, err := p.readScanFindings(ctx, scope, req)
+		if err == nil && req.Reads("artifact_current") {
+			files := artifacts.view(ctx)
+			for i := range rows {
+				rows[i].ArtifactCurrent = files.current(ctx, rows[i])
+			}
+		}
+		return rows, gaps, err
+	}
+	readers.FindingRequirements = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.FindingRequirementsRow, []recordrelations.Incomplete, error) {
+		files := artifacts.view(ctx)
+		findings, gaps, err := p.readScanFindings(ctx, scope, req)
+		if err != nil {
+			return nil, nil, err
+		}
+		rows, gaps := files.requirements(ctx, findings, gaps)
+		return rows, gaps, nil
 	}
 	readers.ScanGroups = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanGroupsRow, []recordrelations.Incomplete, error) {
 		return p.readScanGroups(ctx, scope, sessionID, req)

@@ -606,12 +606,16 @@ func TestEveryScanRelationAnswersInEveryState(t *testing.T) {
 		return "SELECT status FROM scan_accounting('', '" + run.Revision + "')"
 	}
 	table := map[recordrelations.Name]map[string]recordtest.Answer{}
-	for _, relation := range []recordrelations.Name{recordrelations.ScanFindings, recordrelations.ScanGroups, recordrelations.ScanCoverage} {
+	for _, relation := range []recordrelations.Name{recordrelations.ScanFindings, recordrelations.ScanGroups, recordrelations.ScanCoverage, recordrelations.FindingRequirements} {
 		sql := "SELECT scan_id FROM " + string(relation)
+		visibleRows := 1
+		if relation == recordrelations.FindingRequirements {
+			visibleRows = 0 // The visible finding names no package.
+		}
 		table[relation] = map[string]recordtest.Answer{
 			nothing: {SQL: sql, Lacks: unscanned}, waiting: {SQL: sql, Lacks: settling}, never: {SQL: sql, Lacks: noResult},
 			running: {SQL: sql, Lacks: settling}, failed: {SQL: sql, Lacks: noResult}, canceled: {SQL: sql, Lacks: noResult},
-			pruned: {SQL: sql, Lacks: gone}, hidden: {SQL: sql, Rows: 1, Lacks: withheld},
+			pruned: {SQL: sql, Lacks: gone}, hidden: {SQL: sql, Rows: visibleRows, Lacks: withheld},
 		}
 	}
 	const (
