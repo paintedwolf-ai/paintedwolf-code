@@ -312,7 +312,7 @@ Path(os.environ["TEST_BUN_INSTALL"]).write_text(json.dumps([sys.argv[1:], Path("
                 "arch-lint": lambda: arch_lint_changes.checks(silent, self.repo, POLICY, go=False),
                 "golangci-lint": lambda: arch_lint_changes.unparam(self.repo, self.base, silent, ["./internal/store"]),
                 "knip": lambda: arch_lint_changes.knip(self.repo, den),
-                "go list": lambda: arch_lint_changes.host_packages(self.repo, ["./internal/store"]),
+                "go list": lambda: arch_lint_changes.host_packages(self.repo, ["./internal/store"], env=dict(os.environ)),
             }
             for tool, check in tools.items():
                 with self.subTest(tool=tool, ending=ending), \
