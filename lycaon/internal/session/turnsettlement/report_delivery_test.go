@@ -378,17 +378,18 @@ func TestSourceBlockerRevalidationAtDelivery(t *testing.T) {
 				f.atCheck = tc.atCheck
 			}
 			f.finish(false)
-			wantSuccessors := int32(0)
+			// The stub successor begins a turn and never finishes it.
+			wantSuccessors, wantStatus := int32(0), api.SessionStatusIdle
 			if tc.successor {
-				wantSuccessors = 1
+				wantSuccessors, wantStatus = 1, api.SessionStatusBusy
 			}
 			if got := f.successors.Load(); got != wantSuccessors {
 				t.Fatalf("successors = %d, want %d", got, wantSuccessors)
 			}
 			sess, err := f.store.Sessions.Get(t.Context(), f.sess.ID)
 			testutil.FailErr(t, "reload session after delivery", err)
-			if sess.Status != api.SessionStatusIdle {
-				t.Fatalf("final session status = %q, want idle", sess.Status)
+			if sess.Status != wantStatus {
+				t.Fatalf("final session status = %q, want %q", sess.Status, wantStatus)
 			}
 		})
 	}
