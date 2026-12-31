@@ -2,6 +2,7 @@ package settings
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -79,42 +80,37 @@ func TestChatSecretGrantCoversOnlyItsChat(t *testing.T) {
 	}
 }
 
-func TestSecretGrantRejectsPatternDrift(t *testing.T) {
+func TestDurableSecretGrantBindsProjectAndExactFingerprints(t *testing.T) {
 	expires := time.Now().UTC().Add(time.Hour)
-	err := validateApprovalConfig(ApprovalConfig{Grants: []ApprovalGrant{{
-		ID: "grant-drift", Scope: hitl.ApprovalGrantScopeProject,
-		Category: ApprovalCategorySecret, Pattern: "wrong", ProjectID: "project-id", ProjectDir: "/project",
-		Title: "Allow for 1 hour", ExpiresAt: &expires,
-		SecretFingerprints: []string{"sf1_one"},
-	}}})
-	if err == nil {
-		t.Fatal("fingerprint-set digest drift was accepted")
+	valid := func() ApprovalGrant {
+		return ApprovalGrant{
+			ID: "grant", Scope: hitl.ApprovalGrantScopeProject,
+			Category: ApprovalCategorySecret, Pattern: secretmatch.FingerprintDigest([]secretmatch.SecretFingerprint{"sf1_one"}),
+			ProjectID: "project-id", ProjectDir: "/project", Title: "Allow for 1 hour", ExpiresAt: &expires,
+			SecretRecipients: testSecretRecipients(), Witness: hitl.SecretReleaseWitness(testSecretRecipients()),
+			SecretFingerprints: []string{"sf1_one"},
+		}
 	}
-}
-
-func TestSecretGrantRequiresCanonicalProjectID(t *testing.T) {
-	expires := time.Now().UTC().Add(time.Hour)
-	fingerprints := []secretmatch.SecretFingerprint{"sf1_one"}
-	err := validateApprovalConfig(ApprovalConfig{Grants: []ApprovalGrant{{
-		ID: "grant-no-project", Scope: hitl.ApprovalGrantScopeProject,
-		Category: ApprovalCategorySecret, Pattern: secretmatch.FingerprintDigest(fingerprints), ProjectDir: "/project",
-		Title: "Allow for 1 hour", ExpiresAt: &expires,
-		SecretFingerprints: []string{"sf1_one"},
-	}}})
-	if err == nil {
-		t.Fatal("secret grant without canonical project identity was accepted")
-	}
-}
-
-func TestSecretGrantRejectsNonCanonicalFingerprint(t *testing.T) {
-	expires := time.Now().UTC().Add(time.Hour)
-	err := validateApprovalConfig(ApprovalConfig{Grants: []ApprovalGrant{{
-		ID: "grant-bad-fingerprint", Scope: hitl.ApprovalGrantScopeProject,
-		Category: ApprovalCategorySecret, ProjectID: "project-id", ProjectDir: "/project", Title: "Allow for 1 hour", ExpiresAt: &expires,
-		SecretFingerprints: []string{"sf1_one", " "},
-	}}})
-	if err == nil {
-		t.Fatal("secret grant with non-canonical fingerprint was accepted")
+	testutil.FailErr(t, "validate complete secret grant", validateApprovalConfig(ApprovalConfig{Grants: []ApprovalGrant{valid()}}))
+	for name, tc := range map[string]struct {
+		change func(*ApprovalGrant)
+		want   string
+	}{
+		"pattern of another set": {func(g *ApprovalGrant) { g.Pattern = "wrong" }, "fingerprint set disagrees"},
+		"no project identity":    {func(g *ApprovalGrant) { g.ProjectID = "" }, "requires project_id"},
+		"blank fingerprint": {func(g *ApprovalGrant) {
+			g.SecretFingerprints = []string{"sf1_one", " "}
+			g.Pattern = secretmatch.FingerprintDigest([]secretmatch.SecretFingerprint{"sf1_one", " "})
+		}, "canonical fingerprints"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			grant := valid()
+			tc.change(&grant)
+			err := validateApprovalConfig(ApprovalConfig{Grants: []ApprovalGrant{grant}})
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("validate = %v, want refusal %q", err, tc.want)
+			}
+		})
 	}
 }
 

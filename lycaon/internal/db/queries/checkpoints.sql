@@ -26,6 +26,12 @@ WHERE session_id = sqlc.arg(session_id)
   AND (sqlc.narg(kind) IS NULL OR kind = sqlc.narg(kind))
 ORDER BY created_at ASC, id ASC;
 
+-- name: HasPendingCheckpoint :one
+SELECT EXISTS (
+    SELECT 1 FROM checkpoints
+    WHERE session_id = sqlc.arg(session_id) AND kind = sqlc.arg(kind) AND status = 'pending'
+);
+
 -- name: ListPendingCheckpoints :many
 SELECT id, session_id, project_dir, kind, status, type, title, description,
        tool_name, path, args_json, files_json, payload_json, result_json, created_at, resolved_at, resolved_by, resolved_by_person_id,

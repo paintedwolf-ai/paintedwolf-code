@@ -14,6 +14,7 @@ import unittest
 from unittest.mock import patch
 
 from verification_lifecycle import backstop
+from verification_plan import backstop_seconds, catalog
 
 SCRIPTS = Path(__file__).resolve().parents[2]
 TESTUTIL = SCRIPTS.parent / "lycaon" / "internal" / "testutil"
@@ -63,6 +64,13 @@ func TestGood(t *testing.T) {}
 '''
 
 
+class RunLimitTests(unittest.TestCase):
+    def test_a_target_for_any_package_has_the_longest_lane_limit(self):
+        longest = max(lane["minutes"] for lane in catalog()["ci"].values()
+                      if isinstance(lane, dict) and "minutes" in lane)
+        self.assertEqual(backstop_seconds("test:digest"), 60 * longest)
+
+
 @unittest.skipIf(os.name == "nt", "the wait report is a POSIX signal")
 class HungTestBackstopTests(unittest.TestCase):
     def setUp(self):
@@ -109,9 +117,10 @@ class HungTestBackstopTests(unittest.TestCase):
                                  "--process-rc", "124"], input=log, capture_output=True, text=True)
         self.assertEqual(digest.returncode, 1, digest.stdout + digest.stderr)
         self.assertIn("pending wait: TestHung: the fixture channel closes", digest.stdout)
-        # The hang fails its package; no test that ran or never started is reported failed.
+        # The hung test alone stays open; no test that finished or never started is reported failed.
         self.assertIn("2 passed, 0 failed", digest.stdout)
-        self.assertIn("0 failing tests across 1 package", digest.stdout)
+        self.assertIn("1 failing test across 1 package", digest.stdout)
+        self.assertNotIn("TestNeverStarts", digest.stdout.partition("SIGQUIT")[0])
 
     def test_hung_go_process_without_a_test_binary_still_dumps_its_stacks(self):
         holder = self.root / "holder"

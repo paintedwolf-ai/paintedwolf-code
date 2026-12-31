@@ -55,6 +55,13 @@ type WorkerQueue interface {
 	TaskAdmission
 	Enqueue(ctx context.Context, task api.WorkerTask) (string, error)
 	EnqueueWithTx(ctx context.Context, projectID string, task api.WorkerTask, write func(ctx context.Context, prepared api.WorkerTask, hooks TxJobHooks) (string, error)) (api.WorkerTask, error)
+	PrepareEnqueue(ctx context.Context, projectID string, task *api.WorkerTask) error
+	PublishEnqueued(ctx context.Context, jobID string)
+	// CommitStart runs write in one transaction behind the session's admission
+	// gate and wakes claimers after it commits.
+	CommitStart(ctx context.Context, task api.WorkerTask, write func(tx *sql.Tx) error) error
+	InsertTaskTx(ctx context.Context, tx *sql.Tx, task api.WorkerTask) error
+	AnnounceTaskTx(ctx context.Context, tx *sql.Tx, jobID string) error
 	ClaimNext(ctx context.Context, req ClaimRequest) (*api.WorkerTask, error)
 	Complete(ctx context.Context, claimed *api.WorkerTask, result api.WorkerResult) (bool, error)
 	CompleteDelivered(ctx context.Context, claimed *api.WorkerTask, result api.WorkerResult) (bool, error)
@@ -83,6 +90,8 @@ type WorkerTasks interface {
 	List(ctx context.Context, projectID string, status ...api.WorkerStatus) ([]api.WorkerTask, error)
 	ListSessionPage(ctx context.Context, query SessionPageQuery) (SessionPage, error)
 	ListBySession(ctx context.Context, projectID, sessionID string, status ...api.WorkerStatus) ([]api.WorkerTask, error)
+	// ReadableBySession leaves out the jobs whose stored values are damaged.
+	ReadableBySession(ctx context.Context, projectID, sessionID string) ([]api.WorkerTask, error)
 	ListByWorkflowRunID(ctx context.Context, runID string, status ...api.WorkerStatus) ([]api.WorkerTask, error)
 	ListCancellationRequestsByRunID(ctx context.Context, runID string) ([]api.WorkerTask, error)
 	Get(jobID string) (*api.WorkerTask, bool)
@@ -160,7 +169,7 @@ func ExecuteFailureCode(err error) string {
 		return "worker_workspace_unavailable"
 	}
 	var unreadable *workspace.BranchUnreadableError
-	if _, missing := errors.AsType[*workspace.MissingRepositoryError](err); missing || errors.As(err, &unreadable) || errors.Is(err, ErrWorkerBranchClaimFailed) || errors.Is(err, workerworkspace.ErrTaskUnavailable) {
+	if _, missing := errors.AsType[*workspace.MissingRepositoryError](err); missing || errors.As(err, &unreadable) || errors.Is(err, ErrWorkerBranchClaimFailed) || errors.Is(err, errRoundStartUnread) || errors.Is(err, workerworkspace.ErrTaskUnavailable) || errors.Is(err, workerworkspace.ErrTaskUnread) {
 		return "worker_workspace_unavailable"
 	}
 	if errors.Is(err, promptloop.ErrOwnerUnsettled) {
@@ -298,7 +307,9 @@ func executionErrorRetryable(err error) bool {
 
 // WorkersConfig configures the local worker poller and executor instance.
 type WorkersConfig struct {
-	Poller struct {
+	UnreadableChanges string `yaml:"unreadable_changes"`
+	OverlapGuidance   string `yaml:"overlap_guidance"`
+	Poller            struct {
 		MaxConcurrency        int `yaml:"max_concurrency"`
 		MaintenanceIntervalMs int `yaml:"maintenance_interval_ms"`
 	} `yaml:"poller"`
@@ -351,6 +362,12 @@ func LoadWorkersConfig() (WorkersConfig, error) {
 	var cfg WorkersConfig
 	if err := config.DecodeYAML(data, &cfg); err != nil {
 		return WorkersConfig{}, fmt.Errorf("parse workers config: %w", err)
+	}
+	if strings.TrimSpace(cfg.UnreadableChanges) == "" {
+		return WorkersConfig{}, fmt.Errorf("missing unreadable_changes in workers config")
+	}
+	if strings.TrimSpace(cfg.OverlapGuidance) == "" {
+		return WorkersConfig{}, fmt.Errorf("missing overlap_guidance in workers config")
 	}
 	if cfg.Poller.MaxConcurrency <= 0 {
 		cfg.Poller.MaxConcurrency = spawn.MaxInFlightTaskWorkers

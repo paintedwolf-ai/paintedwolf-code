@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/secretharvest"
 	"github.com/lycaon/lycaon/internal/testutil/enumvalues"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -71,7 +72,7 @@ var caseEntries = map[string]caseEntry{
 	oar.AnchorReferencePublication:     {entryPublication, []string{RecipientCoordinator, RecipientUnscoped}, "python"},
 	oar.AnchorCredentialAssignment:     {entryCredential, []string{RecipientCoordinator, RecipientUnscoped}, "write"},
 	oar.AnchorSessionPreInvoke:         {entryBlock, []string{RecipientCoordinator, RecipientUnscoped}, "task"},
-	oar.AnchorCoordinatorPreInvoke:     {entryBlock, []string{RecipientCoordinator}, "verify"},
+	oar.AnchorCoordinatorPreInvoke:     {entryBlock, []string{RecipientCoordinator}, "command"},
 	oar.AnchorCoordinatorCloseoutCheck: {entryBlock, []string{RecipientCoordinator}, ""},
 	oar.AnchorCoordinatorMidTurnNote:   {entryBlock, []string{RecipientCoordinator}, ""},
 	oar.AnchorCoordinatorPostTurn:      {entryBlock, []string{RecipientCoordinator}, ""},
@@ -126,6 +127,9 @@ var producerFacts = map[string]bool{
 // unloaded deferred tools by ObserveDeferredUnactivated.
 var DoomFacts = []string{"paintedwolf.repeat_count", "paintedwolf.repeated_rejection_code", "paintedwolf.deferred_unactivated"}
 
+// fruitlessSearchFact counts the searches for one question that found nothing.
+const fruitlessSearchFact = "paintedwolf.fruitless_search_run"
+
 // confineFacts are the execution facts ObserveConfine publishes from a
 // confined invocation's observation.
 var confineFacts = []string{
@@ -146,6 +150,9 @@ var confineFacts = []string{
 	"paintedwolf.approved_write_paths", "paintedwolf.approved_read_paths",
 	"paintedwolf.declined_write_paths", "paintedwolf.declined_read_paths",
 }
+
+// runningJob is the session job of an invocation observed while it runs.
+const runningJob = "cmd-1"
 
 // ConfineFacts lists the facts ObserveConfine publishes only for a confined
 // invocation.
@@ -521,6 +528,8 @@ func (p *CaseProducer) Knobs(site, recipient string) []casegen.Knob {
 	case entryAfterTool:
 		knobs = append(knobs, confineKnobs(sources, p.sshCauses)...)
 		knobs = append(knobs,
+			casegen.Knob{Name: "check_unverifiable", Facts: []string{"paintedwolf.check_unverifiable"}, Values: []any{false, true}},
+			casegen.Knob{Name: "fruitless_searches", Facts: []string{fruitlessSearchFact}, Values: []any{0, 3}},
 			casegen.Knob{Name: "count", Facts: []string{"paintedwolf.repeat_count", casegen.AnyFact}, Values: []any{1, 4, 9}},
 			casegen.Knob{
 				Name: "worktree", Facts: []string{"paintedwolf.worktree_stale_paths", "paintedwolf.worktree_leftover_paths", "paintedwolf.worktree_conflict_paths"},
@@ -585,7 +594,11 @@ func (p *CaseProducer) toolKnob(rule *oar.Rule, fallback string, sources []strin
 	add(firstOf(rule.Tools())...)
 	add(firstOf(oarcore.ConjunctValues(rule.When, "tool"))...)
 	add(firstOf(rule.Operations())...)
-	add(fallback, "command", "recall", "task", "verify")
+	if slices.Contains(p.references(sources...), fruitlessSearchFact) {
+		// Only a search tool has a run of searches that found nothing.
+		add(toolcontract.ToolGrep)
+	}
+	add(fallback, "command", "recall", "task")
 	add(rule.Tools()...)
 	add(literals("tool", sources...)...)
 	add(literals("paintedwolf.operation", sources...)...)
@@ -892,7 +905,9 @@ type occurrence struct {
 	pythonOutsideRoute    oar.PythonOutsideReadRoute
 	referenceStream       string
 	snapshot              string
+	checkUnverifiable     bool
 	count                 int
+	fruitlessSearches     int
 	content               string
 	harvested             bool
 	ignored               bool
@@ -944,7 +959,9 @@ func (p *CaseProducer) occurrence(rule *oar.Rule, recipient string, knobs []case
 		case name == "confine.applied":
 			o.confine.Applied = v.(bool)
 		case name == "confine.running":
-			o.confine.Running = v.(bool)
+			if o.confine.Running = v.(bool); o.confine.Running {
+				o.confine.RunningHandle = runningJob
+			}
 		case name == "confine.settled_processes":
 			o.confine.SettledProcesses = v.(int)
 		case name == "confine.failed":
@@ -984,6 +1001,8 @@ func (p *CaseProducer) occurrence(rule *oar.Rule, recipient string, knobs []case
 		case name == "session":
 			o.noSession = !v.(bool)
 
+		case name == "fruitless_searches":
+			o.fruitlessSearches = v.(int)
 		case name == "count":
 			o.count = v.(int)
 		case name == "args":
@@ -996,6 +1015,8 @@ func (p *CaseProducer) occurrence(rule *oar.Rule, recipient string, knobs []case
 			o.pythonOutsideRoute = v.(oar.PythonOutsideReadRoute)
 		case name == "reference_stream":
 			o.referenceStream = v.(string)
+		case name == "check_unverifiable":
+			o.checkUnverifiable = v.(bool)
 		case name == "content":
 			o.content = v.(string)
 		case name == "harvested":
@@ -1148,6 +1169,9 @@ func (p *CaseProducer) deliver(ctx context.Context, entry caseEntry, o *occurren
 		facts := SnapshotFacts(o.snapshot)
 		facts.Confine = o.confine
 		facts.SystemRefusal = o.system
+		if o.checkUnverifiable {
+			facts = facts.WithCode(policycode.VerifyUnverifiable)
+		}
 		if o.pythonOutsideAttempts > 0 {
 			facts = facts.WithPythonOutsidePaths(&guidance.PythonOutsidePaths{
 				Summary: &pythonruntime.OutsidePathSummary{
@@ -1168,7 +1192,14 @@ func (p *CaseProducer) deliver(ctx context.Context, entry caseEntry, o *occurren
 			}
 			facts.IndexWatch = snap
 		}
-		_, _ = h.Policy.AfterTool(cctx, sess, o.tool, maps.Clone(o.args), "ok", o.count, facts)
+		args := maps.Clone(o.args)
+		for range o.fruitlessSearches {
+			args["query"], args["pattern"] = "x", "x"
+			if _, err := h.DoomLoop.RecordSearchOutcome(cctx, o.sessID, o.tool, args, false); err != nil {
+				return err
+			}
+		}
+		_, _ = h.Policy.AfterTool(cctx, sess, o.tool, args, "ok", o.count, facts)
 	case entryPublication:
 		_, _ = h.Policy.AfterTool(cctx, sess, o.tool, maps.Clone(o.args), "ok", 1, PublicationFacts(o.referenceStream))
 	case entryCredential:

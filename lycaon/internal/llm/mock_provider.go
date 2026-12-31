@@ -191,19 +191,20 @@ func perceiveImageDigest(messages []api.Message) string {
 }
 
 func mockVerifyForSourceEvidenceHold(messages []api.Message, available []tools.ToolMeta) *modelcall.Completion {
-	if !toolNamed(available, "verify") {
+	const callID = "mock-source-evidence-verify"
+	if !toolNamed(available, "command") {
 		return nil
 	}
 	for i := len(messages) - 1; i >= 0; i-- {
 		msg := messages[i]
 		if msg.Role == api.MessageRoleTool && msg.ToolResult != nil &&
-			strings.TrimSpace(msg.ToolResult.Tool) == "verify" {
+			strings.TrimSpace(msg.ToolResult.ToolCallID) == callID {
 			return nil
 		}
 		if hasSourceEvidenceHoldEvidence(msg) {
 			return &modelcall.Completion{ToolCalls: []api.ToolCall{{
-				ID: "mock-source-evidence-verify", Name: "verify",
-				Args: map[string]any{"command": "true"},
+				ID: callID, Name: "command",
+				Args: map[string]any{"command": "true | verify"},
 			}}}
 		}
 		if isMockUserPrompt(msg) {

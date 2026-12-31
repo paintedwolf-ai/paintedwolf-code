@@ -176,10 +176,12 @@ func TestToolListChangedTriggersResync(t *testing.T) {
 	if len(notifiers) == 0 {
 		t.Fatal("no session was given a tools/list_changed callback")
 	}
-	// Drive the sync directly: the notifier hands work to a background drain, and this
-	// asserts the re-list itself rather than the goroutine's timing.
+	// Notify only — drainResync must re-list tools without a manual SyncTools call.
 	notifiers[0]()
-	testutil.FailErr(t, "resync", reg.Tools.SyncTools(context.Background()))
+	testutil.WaitFor(t, "tool-list notification refreshes registered tools", func() bool {
+		names := reg.Catalog.RegisteredMCPTools()
+		return !hasTool(names, "mcp_svc_query") && hasTool(names, "mcp_svc_search")
+	})
 
 	if hasTool(reg.Catalog.RegisteredMCPTools(), "mcp_svc_query") {
 		t.Fatalf("withdrawn tool still registered: %v", reg.Catalog.RegisteredMCPTools())

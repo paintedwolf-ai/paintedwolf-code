@@ -63,6 +63,12 @@ func TestUseRetentionBreaksTimestampTiesByAdmission(t *testing.T) {
 		err = service.repository.queries.TrimManagedSecretUses(t.Context(), db.TrimManagedSecretUsesParams{SecretID: secretID, Keep: maxUseHistory})
 		testutil.FailErr(t, "trim equal-time uses", err)
 	}
+	var persisted int
+	err = service.repository.handle.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM managed_secret_uses WHERE secret_id = ?`, secretID).Scan(&persisted)
+	testutil.FailErr(t, "count persisted uses", err)
+	if persisted != maxUseHistory {
+		t.Fatalf("persisted %d uses in sqlite, want %d", persisted, maxUseHistory)
+	}
 	history, err := service.Uses(t.Context(), testdbseed.DefaultProjectID, meta.Reference, 0)
 	testutil.FailErr(t, "read retained uses", err)
 	if history.Count != maxUseHistory {

@@ -85,10 +85,10 @@ func TestClaimSubjectsEvaluateAgainstTargetActorReader(t *testing.T) {
 		valid := toolvocabtest.EvaluateClaimBlock(baseCtx, toolvocabtest.ClaimBlock{
 			Label:   "valid-loader",
 			Subject: toolvocabtest.SubjectSelfNow(),
-			Text:    "Load verification with `request_tools(need=\"verify\")`.",
+			Text:    "Load the page tools with `request_tools(need=\"page_open\")`.",
 		})
 		if len(valid) > 0 {
-			t.Fatalf("expected valid request_tools(need=\"verify\") to pass, got %+v", valid)
+			t.Fatalf("expected valid request_tools(need=\"page_open\") to pass, got %+v", valid)
 		}
 
 		invalid := toolvocabtest.EvaluateClaimBlock(baseCtx, toolvocabtest.ClaimBlock{
@@ -107,7 +107,7 @@ func TestClaimSubjectsEvaluateAgainstTargetActorReader(t *testing.T) {
 			unoffered := toolvocabtest.EvaluateClaimBlock(noLoaderCtx, toolvocabtest.ClaimBlock{
 				Label:   "loader-unoffered",
 				Subject: toolvocabtest.SubjectSelfNow(),
-				Text:    "Call `request_tools(need=\"verify\")`.",
+				Text:    "Call `request_tools(need=\"page_open\")`.",
 			})
 			if len(unoffered) == 0 {
 				t.Fatal("expected a request_tools call to fail when request_tools is not offered")
@@ -320,12 +320,12 @@ func TestClaimGrammarReadsMentionsAndLoaderCalls(t *testing.T) {
 	testutil.FailErr(t, "merge edit schema", err)
 	customProfiles := []sandbox.ToolProfile{{
 		ID:    "test_floor",
-		Tools: map[string]bool{"command": true, "request_tools": true, "edit": true, "verify": true},
+		Tools: map[string]bool{"command": true, "request_tools": true, "edit": true, "page_open": true},
 	}}
 	catalog, err := toolvocab.NewCatalog(mergedSchemas, customProfiles, toolvocab.Provenance{})
 	testutil.FailErr(t, "catalog with edit", err)
 
-	planWithEditAndVerifyDeferred := toolsurface.Compile([]string{"command", "request_tools"}, []string{"edit", "verify"})
+	planWithEditAndPageDeferred := toolsurface.Compile([]string{"command", "request_tools"}, []string{"edit", "page_open"})
 	readerWithEditReq, err := prompts.NewReader(prompts.HostFacts{
 		Profiles:  customProfiles,
 		Schemas:   mergedSchemas,
@@ -333,8 +333,8 @@ func TestClaimGrammarReadsMentionsAndLoaderCalls(t *testing.T) {
 		HasGit:    true,
 	}, prompts.TurnProjection{
 		ProfileID: "test_floor",
-		Plan:      planWithEditAndVerifyDeferred,
-		Offered:   (planWithEditAndVerifyDeferred).ImmediateNames(),
+		Plan:      planWithEditAndPageDeferred,
+		Offered:   (planWithEditAndPageDeferred).ImmediateNames(),
 	})
 	testutil.FailErr(t, "reader with edit requestable", err)
 
@@ -399,7 +399,7 @@ func TestClaimGrammarReadsMentionsAndLoaderCalls(t *testing.T) {
 		for _, text := range []string{
 			"Call `edit(path=\"a.go\")`.",
 			"Call `edit(path=\"a.go\")` after `request_tools(need=\"edit\")`.",
-			"Call `request_tools(need=\"verify\")`, then `edit(path=\"a.go\")`.",
+			"Call `request_tools(need=\"page_open\")`, then `edit(path=\"a.go\")`.",
 			"Call `request_tools(need=\"edit file contents\")`, then `edit(path=\"a.go\")`.",
 			"Call `request_tools(need=\"edit\")`.\n\nThen `edit(path=\"a.go\")`.",
 			"- `request_tools(need=\"edit\")`\n- `edit(path=\"a.go\")`",
@@ -411,7 +411,7 @@ func TestClaimGrammarReadsMentionsAndLoaderCalls(t *testing.T) {
 	})
 
 	t.Run("request_tools must name a requestable tool", func(t *testing.T) {
-		planWithoutEdit := toolsurface.Compile([]string{"command", "request_tools"}, []string{"verify"})
+		planWithoutEdit := toolsurface.Compile([]string{"command", "request_tools"}, []string{"page_open"})
 		readerWithoutEdit, rErr := prompts.NewReader(prompts.HostFacts{
 			Profiles:  customProfiles,
 			Schemas:   mergedSchemas,
@@ -427,7 +427,7 @@ func TestClaimGrammarReadsMentionsAndLoaderCalls(t *testing.T) {
 		if got := eval(noEditCtx, "Call `request_tools(need=\"edit\")`."); len(got) == 0 {
 			t.Fatal("loading an unrequestable tool passed")
 		}
-		if got := eval(noEditCtx, "Call `request_tools(need=\"verify\")`."); len(got) > 0 {
+		if got := eval(noEditCtx, "Call `request_tools(need=\"page_open\")`."); len(got) > 0 {
 			t.Fatalf("loading a requestable tool failed: %+v", got)
 		}
 	})

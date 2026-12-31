@@ -58,7 +58,11 @@ func ObserveFruitlessSearch(gc *oar.GuardContext, run int, tool, pattern string)
 	gc.Invocation.Tool = tool
 	gc.DeriveToolClassFacts()
 	gc.SetFruitlessSearchRun(int64(run))
-	gc.PutRejectData(policycode.DoomLoopFruitlessSearch.String(), map[string]any{
+	code := policycode.DoomLoopFruitlessSearch.String()
+	if strings.TrimSpace(tool) == toolcontract.ToolRecall {
+		code = policycode.DoomLoopFruitlessRecall.String()
+	}
+	gc.PutRejectData(code, map[string]any{
 		"tool":    tool,
 		"pattern": pattern,
 		"count":   run,

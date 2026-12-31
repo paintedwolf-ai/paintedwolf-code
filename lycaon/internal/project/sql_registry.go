@@ -8,7 +8,6 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -25,9 +24,8 @@ type SQLRegistry struct {
 	rootsChangedObserver RootsChangedObserver
 	folders              folderLocks
 	databases            databaseNames
-	retired              retiredVariableSet
-	// promotionOutcomes maps a project ID to its PromotionOutcome.
-	promotionOutcomes sync.Map
+	retired              retiredVariables
+	outcomes             promotionOutcomes
 	// leftoverDraftFn overrides leftoverDraft inspection in tests.
 	leftoverDraftFn func(context.Context, *Project) (string, error)
 }
@@ -39,62 +37,34 @@ func (r *SQLRegistry) inspectLeftoverDraft(ctx context.Context, p *Project) (str
 	return leftoverDraft(ctx, p)
 }
 
-// retiredVariableSet tracks folder variable names retired by committed
-// registry mutations alongside the engine's in-memory root history.
-type retiredVariableSet struct {
-	mu      sync.Mutex
-	history *projectroot.History
-	vars    map[string]map[string]struct{}
-}
-
-func (s *retiredVariableSet) setHistory(history *projectroot.History) {
-	s.mu.Lock()
-	s.history = history
-	s.mu.Unlock()
-}
-
-func (s *retiredVariableSet) forProject(projectID string) map[string]struct{} {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var out map[string]struct{}
-	if s.history != nil {
-		out = s.history.RetiredVariables(projectID)
-	}
-	if local := s.vars[projectID]; len(local) > 0 {
-		if out == nil {
-			out = make(map[string]struct{}, len(local))
+// leftoverDraftForProject reads the project's leftover-draft notice before a
+// write transaction begins so disk lookups never block an open transaction.
+func (r *SQLRegistry) leftoverDraftForProject(ctx context.Context, id string) (string, error) {
+	p, err := r.loadProject(ctx, r.queries, id)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return "", nil
 		}
-		for name := range local {
-			out[name] = struct{}{}
-		}
+		return "", err
 	}
-	return out
-}
-
-func (s *retiredVariableSet) record(projectID, name string) {
-	if projectID == "" || name == "" {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.vars == nil {
-		s.vars = map[string]map[string]struct{}{}
-	}
-	set := s.vars[projectID]
-	if set == nil {
-		set = map[string]struct{}{}
-		s.vars[projectID] = set
-	}
-	set[name] = struct{}{}
+	return r.inspectLeftoverDraft(ctx, p)
 }
 
 // SetRootHistory binds the engine's in-memory root history so new attaches and
 // renames never reuse a folder variable name retired in this engine run.
 func (r *SQLRegistry) SetRootHistory(history *projectroot.History) {
-	if r == nil {
-		return
+	if r != nil {
+		r.retired.bind(history)
 	}
-	r.retired.setHistory(history)
+}
+
+// RetiredVariables returns the union of variables retired by committed
+// registry mutations and any recorded in the root history for projectID.
+func (r *SQLRegistry) RetiredVariables(projectID string) map[string]struct{} {
+	if r == nil {
+		return nil
+	}
+	return r.retired.names(projectID)
 }
 
 func NewSQLRegistry(database db.Handle) *SQLRegistry {
@@ -307,7 +277,7 @@ func (r *SQLRegistry) List(ctx context.Context) ([]Project, error) {
 		if parseErr != nil {
 			return nil, parseErr
 		}
-		promotion.Outcome = r.promotionOutcomeFor(promotion)
+		promotion.Outcome = r.outcomes.of(promotion)
 		promotions[promotion.ProjectID] = promotion
 	}
 	out := make([]Project, 0, len(rows))
@@ -347,6 +317,10 @@ func (r *SQLRegistry) Patch(ctx context.Context, id string, params PatchParams) 
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	leftover, err := r.leftoverDraftForProject(ctx, id)
+	if err != nil {
+		return nil, err
+	}
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -373,6 +347,7 @@ func (r *SQLRegistry) Patch(ctx context.Context, id string, params PatchParams) 
 	if err != nil {
 		return nil, err
 	}
+	after.LeftoverDraft = leftover
 	if err := r.enqueueProjectEventTx(ctx, tx, api.ProjectEventUpdated, after); err != nil {
 		return nil, err
 	}

@@ -334,8 +334,12 @@ func TestWorkflowReviewPolicyDecidesOnlyWhenRead(t *testing.T) {
 			if string(current) != want {
 				t.Fatalf("file holds %q, want %q", current, want)
 			}
-			if asked := len(manager.requests) == 1; asked != tc.asks {
-				t.Fatalf("review requests = %+v, want asked %v", manager.requests, tc.asks)
+			wantRequests := 0
+			if tc.asks {
+				wantRequests = 1
+			}
+			if len(manager.requests) != wantRequests {
+				t.Fatalf("review requests = %d (%+v), want %d", len(manager.requests), manager.requests, wantRequests)
 			}
 			if tc.asks && manager.requests[0].ContentApply.Workflow != tc.named {
 				t.Fatalf("review names %q as the workflow that asks, want %q", manager.requests[0].ContentApply.Workflow, tc.named)

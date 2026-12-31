@@ -110,10 +110,13 @@ type CommandSpecification struct {
 
 // RejectionFixture specifies a real refused operand/form, rather than treating all dash words as flags.
 type RejectionFixture struct {
-	Kind     string   `json:"kind"`
-	Words    []string `json:"words"`
-	Code     string   `json:"code"`
-	Fallback bool     `json:"fallback"`
+	Kind  string   `json:"kind"`
+	Words []string `json:"words"`
+	Code  string   `json:"code"`
+	// Fallback runs the installed program for a form the native command does
+	// not support. False refuses it: the host's evidence, records or shell
+	// state decide what the command may do, or no such program exists.
+	Fallback bool `json:"fallback"`
 }
 
 // OptionForm freezes spelling and consumption: -1 optional, -2 a value list

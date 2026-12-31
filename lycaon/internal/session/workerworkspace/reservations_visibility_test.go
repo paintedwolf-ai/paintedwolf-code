@@ -49,7 +49,7 @@ func (reservationSessions) Get(context.Context, string) (*api.Session, error) {
 }
 
 func TestPeerReservationsHideOwnHoldsAndRetainSiblingLabels(t *testing.T) {
-	rows := &reservationRows{rows: []call.ActiveReservation{{Path: " own.txt ", Agent: " own "}, {Path: "peer.txt ", Agent: "peer"}, {Path: "other.txt", Agent: "elsewhere"}, {Path: "brief.txt", Agent: "brief"}, {Path: "invalid.txt"}, {Agent: "peer"}, {Path: "orphan.txt", Agent: "gone"}, {Path: "rootless.txt", Agent: "rootless"}}}
+	rows := &reservationRows{rows: []call.ActiveReservation{{RootID: "app", Path: " own.txt ", Agent: " own "}, {RootID: "app", Path: "peer.txt ", Agent: "peer"}, {RootID: "docs", Path: "other.txt", Agent: "elsewhere"}, {RootID: "app", Path: "brief.txt", Agent: "brief"}, {RootID: "app", Path: "invalid.txt"}, {RootID: "app", Agent: "peer"}, {RootID: "app", Path: "orphan.txt", Agent: "gone"}, {RootID: "app", Path: "rootless.txt", Agent: "rootless"}}}
 	jobs := reservationJobs{jobs: map[string]*api.WorkerTask{"own": {ID: "own", LegID: "local", WorkspaceRootID: "app", WorkspaceKind: api.WorkerWorkspaceKindProject}, "peer": {ID: "peer", LegID: "review", WorkspaceRootID: "app", WorkspaceKind: api.WorkerWorkspaceKindProject}, "elsewhere": {ID: "elsewhere", WorkspaceRootID: "docs", WorkspaceKind: api.WorkerWorkspaceKindProject}, "rootless": {ID: "rootless", WorkspaceKind: api.WorkerWorkspaceKindProject}, "brief": {ID: "brief", WorkspaceRootID: "app", Brief: "inspect changed bytes\nmore details", WorkspaceKind: api.WorkerWorkspaceKindProject}}}
 	service := New(reservationSessions{}, reservationRoots{{ID: "app", Label: "app", Path: t.TempDir()}}, nil)
 	service.calls = rows
@@ -65,7 +65,7 @@ func TestPeerReservationsHideOwnHoldsAndRetainSiblingLabels(t *testing.T) {
 	}
 	board, err := service.Reservations(ctx, " parent ")
 	testutil.FailErr(t, "board holds", err)
-	if rows.session != "parent" || len(board) != 6 || board[0].Path != " own.txt " || board[0].JobID != "own" || board[0].LegLabel != "local" || board[1].Path != "peer.txt " {
+	if rows.session != "parent" || len(board) != 6 || board[0].RootID != "app" || board[0].Path != " own.txt " || board[0].JobID != "own" || board[0].LegLabel != "local" || board[1].Path != "peer.txt " {
 		t.Fatalf("board holds=%+v lookup=%q", board, rows.session)
 	}
 

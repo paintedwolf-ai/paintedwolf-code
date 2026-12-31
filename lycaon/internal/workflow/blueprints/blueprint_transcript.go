@@ -101,13 +101,13 @@ func findBlueprintTranscriptMessage(msgs []api.Message, blueprintPath string) (a
 	return api.Message{}, false
 }
 
+// findBlueprintTranscriptMessageForRun prefers the run's own card, so a card that
+// another run left at the same path keeps its content.
 func findBlueprintTranscriptMessageForRun(msgs []api.Message, blueprintPath, runID string) (api.Message, bool) {
-	if existing, ok := findBlueprintTranscriptMessage(msgs, blueprintPath); ok {
-		return existing, true
-	}
+	atPath, found := findBlueprintTranscriptMessage(msgs, blueprintPath)
 	runID = strings.TrimSpace(runID)
-	if runID == "" {
-		return api.Message{}, false
+	if runID == "" || found && strings.TrimSpace(atPath.WorkflowRunID) == runID {
+		return atPath, found
 	}
 	for i := len(msgs) - 1; i >= 0; i-- {
 		if !api.IsBlueprintMessage(msgs[i]) || msgs[i].Blueprint == nil {
@@ -117,7 +117,7 @@ func findBlueprintTranscriptMessageForRun(msgs []api.Message, blueprintPath, run
 			return msgs[i], true
 		}
 	}
-	return api.Message{}, false
+	return atPath, found
 }
 
 // SyncBlueprintTranscript updates the blueprint proposal message. written

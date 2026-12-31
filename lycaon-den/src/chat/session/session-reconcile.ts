@@ -10,10 +10,9 @@ import { completeChatHydrationAndReplay } from "../transcript/projection/message
 import type { AppStore } from "../../store/app-state-model.ts";
 import {
   applySessionBootstrapAuxiliaryChrome,
-  installSessionBootstrapChrome,
+  applySessionBootstrapWithReplay,
 } from "./session-chrome.ts";
 import { beginContinuationSnapshotFetch } from "../../notices/continuation-notices.ts";
-import { resumeProjectEventsAfter } from "../../platform/connection/app-connection.ts";
 
 export type RecentsReconcileResult = {
   kept: RecentSession[];
@@ -167,30 +166,35 @@ export async function reconcileActiveScope(
     if (projectId && actualProjectId && actualProjectId !== projectId) {
       throw new Error(`reconcile session ${sessionId} belongs to project ${actualProjectId}, expected ${projectId}`);
     }
-    epoch = installSessionBootstrapChrome(appStore, bootstrap, bootstrap.session, continuationFetch);
-    if (opts?.resumeEvents !== false) {
-      resumeProjectEventsAfter(bootstrap.event_cursor);
-    }
-    if (!shouldApply()) return;
-    await applySessionTranscriptSnapshot(
-      appStore,
-      client,
-      sessionId,
-      projectDir,
-      transcript,
-      projects,
-    );
-    if (!shouldApply()) return;
-    applySessionBootstrapAuxiliaryChrome(appStore, bootstrap);
-    if (resumeVisible && hydrationLockAllows(appStore, sessionId)) {
-      completeChatHydrationAndReplay(appStore);
-    }
-    rememberSessionChatFromStore(appStore);
-    if (projectDir) void refreshBoard(appStore, client, projectDir, projects, sessionId, {
-      includeGit: true,
-    }).catch(() => undefined);
-    void refreshCodeScanCache(appStore, client);
-    return bootstrap.event_cursor;
+    return await applySessionBootstrapWithReplay(appStore, bootstrap, {
+      session: bootstrap.session,
+      continuationFetch,
+      resumeEvents: opts?.resumeEvents,
+      hydrate: async (nextEpoch) => {
+        epoch = nextEpoch;
+        if (!shouldApply()) return undefined;
+        await applySessionTranscriptSnapshot(
+          appStore,
+          client,
+          sessionId,
+          projectDir,
+          transcript,
+          projects,
+          shouldApply,
+        );
+        if (!shouldApply()) return undefined;
+        applySessionBootstrapAuxiliaryChrome(appStore, bootstrap);
+        if (resumeVisible && hydrationLockAllows(appStore, sessionId)) {
+          completeChatHydrationAndReplay(appStore);
+        }
+        rememberSessionChatFromStore(appStore);
+        if (projectDir) void refreshBoard(appStore, client, projectDir, projects, sessionId, {
+          includeGit: true,
+        }).catch(() => undefined);
+        void refreshCodeScanCache(appStore, client);
+        return bootstrap.event_cursor;
+      },
+    });
   } catch (err) {
     if (!shouldApply()) return;
     if (isSessionNotFoundError(err)) {

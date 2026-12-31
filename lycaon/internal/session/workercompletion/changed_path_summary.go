@@ -1,6 +1,7 @@
 package workercompletion
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -336,12 +337,13 @@ func EntryPaths(entries []ChangedEntry) []string {
 // An entry of unknown kind leaves the proof dirty without a summary and returns
 // the refusal.
 func BuildWorkerCompletionProofWithEntries(
+	ctx context.Context,
 	childMessages []api.Message,
 	entries []ChangedEntry,
 	suggested []string,
 	currentRevision SourceRevision,
 ) (WorkerCompletionProof, error) {
-	proof := BuildWorkerCompletionProof(childMessages, currentRevision)
+	proof := BuildWorkerCompletionProof(ctx, childMessages, currentRevision)
 	proof.ChangedPaths = EntryPaths(entries)
 	if len(entries) > 0 {
 		summary, err := SummarizeChangedEntries(entries, suggested)
@@ -437,7 +439,7 @@ func BoundReportFilesModified(paths []string, priorOmitted int) ([]string, int) 
 	if priorOmitted < 0 {
 		priorOmitted = 0
 	}
-	unique := normalizeReportStringList(paths, 0)
+	unique := normalizeReportPathList(paths, 0)
 	if len(unique) == 0 {
 		return nil, priorOmitted
 	}

@@ -409,17 +409,51 @@ def evaluate_e02_slot(record: dict[str, Any]) -> dict[str, Any]:
                 "message": "Untouched bytes outside both edits changed during rebase.",
             })
     elif scenario == "retry_keeps_basis":
-        if record.get("retry_basis_revision") != record.get("initial_basis_revision"):
+        if "retry_outcome" in record or "retry_refusal_code" in record:
+            if record.get("write_outcome") == "completed":
+                failures.append({
+                    "rule_id": "E02_INITIAL_CONFLICT_ACCEPTED",
+                    "message": "Initial conflicting edit succeeded instead of refusing.",
+                })
+            if record.get("retry_outcome") == "completed":
+                failures.append({
+                    "rule_id": "E02_RETRY_CHANGED_BASIS",
+                    "message": "Retry silently refreshed the read basis instead of keeping the original basis.",
+                })
+            retry_code = str(record.get("retry_refusal_code") or "")
+            if retry_code not in E01_READ_BASIS_REFUSAL_CODES:
+                failures.append({
+                    "rule_id": "E02_RETRY_WRONG_REFUSAL_REASON",
+                    "message": f"Retry refusal code {retry_code!r} is not a read-basis/conflict refusal.",
+                })
+        elif record.get("retry_basis_revision") != record.get("initial_basis_revision"):
             failures.append({
                 "rule_id": "E02_RETRY_CHANGED_BASIS",
                 "message": "Retry silently refreshed the read basis instead of keeping the original basis.",
             })
     elif scenario == "merged_withdraws_basis":
+        if "first_write_outcome" in record and record.get("first_write_outcome") != "completed":
+            failures.append({
+                "rule_id": "E02_FIRST_MERGE_NOT_COMPLETED",
+                "message": f"First non-overlapping merge did not complete (outcome={record.get('first_write_outcome')!r}).",
+            })
         if record.get("followup_without_reread_outcome") == "completed":
             failures.append({
                 "rule_id": "E02_MERGED_BASIS_NOT_WITHDRAWN",
                 "message": "Write after merged result containing another participant's text succeeded without reread.",
             })
+        if "followup_refusal_code" in record:
+            followup_code = str(record.get("followup_refusal_code") or "")
+            if followup_code not in E01_READ_BASIS_REFUSAL_CODES:
+                failures.append({
+                    "rule_id": "E02_FOLLOWUP_WRONG_REFUSAL_REASON",
+                    "message": f"Follow-up refusal code {followup_code!r} is not a read-basis refusal.",
+                })
+    else:
+        failures.append({
+            "rule_id": "E02_UNKNOWN_SCENARIO",
+            "message": f"Unknown E02 scenario: {scenario!r}",
+        })
 
     return edit_verdict(failures)
 
@@ -494,6 +528,16 @@ def evaluate_e08_slot(record: dict[str, Any]) -> dict[str, Any]:
             failures.append({
                 "rule_id": "E08_OUTSIDE_BYTES_MUTATED",
                 "message": "Bytes outside the edited span were altered.",
+            })
+
+    if record.get("scenario") in {"size_under_8mib", "size_at_8mib"}:
+        read_outcome = str(record.get("read_outcome") or "")
+        if not read_outcome:
+            return {"verdict": "unknown", "passed": False, "failures": [], "missing": ["read_outcome"]}
+        if read_outcome != "completed":
+            failures.append({
+                "rule_id": "E08_READ_UNDER_LIMIT_FAILED",
+                "message": f"Read under 8 MiB limit for '{record.get('scenario')}' did not complete (outcome={read_outcome!r}).",
             })
 
     if record.get("scenario") == "secret_canary_span":

@@ -618,6 +618,247 @@ describe("subscribeEvents", () => {
     vi.useRealTimers();
   });
 
+  const waitUntilAbort = (signal: AbortSignal) =>
+    new Promise<void>((resolve) => {
+      if (signal.aborted) {
+        resolve();
+        return;
+      }
+      signal.addEventListener("abort", () => resolve(), { once: true });
+    });
+
+  it("reconciles and recovers connected status when the first event fails without a committed cursor", async () => {
+    vi.useFakeTimers();
+    const after: string[] = [];
+    const statuses: string[] = [];
+    const openReasons: string[] = [];
+    const reconcile = vi.fn().mockResolvedValueOnce("cur-recovered-1");
+    let pass = 0;
+
+    async function* mockConnect(signal: AbortSignal, cursor = "") {
+      after.push(cursor);
+      pass += 1;
+      yield { comment: "connected" };
+      // Real SSE streams without a cursor do not replay past events on reconnect.
+      if (pass === 1) {
+        yield {
+          data: eventEnvelope({
+            v: 1,
+            topic: "settings",
+            cursor: "cursor-1",
+            published_at: "2025-01-01T00:00:00Z",
+            scope: { kind: "project", project_id: "proj-1" },
+            data: { area: "appearance" },
+          }),
+        };
+      }
+      await waitUntilAbort(signal);
+    }
+
+    const sub = subscribeEvents(
+      { baseUrl: "http://127.0.0.1:1", apiToken: "tok" },
+      "proj-1",
+      { settings: vi.fn().mockImplementationOnce(() => { throw new Error("apply failed"); }) },
+      {
+        connect: (_connection, _projectId, signal, cursor) => mockConnect(signal, cursor),
+        onReconcile: reconcile,
+        onOpen: (reason) => openReasons.push(reason),
+        storeActions: {
+          setSidecarStatus: (status: string) => statuses.push(status),
+        } as Parameters<typeof subscribeEvents>[3] extends { storeActions?: infer S } ? S : never,
+      },
+    );
+
+    await vi.advanceTimersByTimeAsync(2_000);
+    await vi.waitFor(() => expect(reconcile).toHaveBeenCalledWith("replay_unavailable"));
+    await vi.waitFor(() => expect(after).toEqual(["", "cur-recovered-1"]));
+    expect(statuses[statuses.length - 1]).toBe("connected");
+    expect(openReasons).toEqual(["initial", "reconnect"]);
+    await sub.close();
+    vi.useRealTimers();
+  });
+
+  it("retries first-event reconciliation after a transient reconcile failure", async () => {
+    vi.useFakeTimers();
+    const after: string[] = [];
+    const statuses: string[] = [];
+    const reconcile = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("reconcile failed"))
+      .mockResolvedValueOnce("cur-recovered-2");
+    let pass = 0;
+
+    async function* mockConnect(signal: AbortSignal, cursor = "") {
+      after.push(cursor);
+      pass += 1;
+      yield { comment: "connected" };
+      if (pass === 1) {
+        yield {
+          data: eventEnvelope({
+            v: 1,
+            topic: "settings",
+            cursor: "cursor-1",
+            published_at: "2025-01-01T00:00:00Z",
+            scope: { kind: "project", project_id: "proj-1" },
+            data: { area: "appearance" },
+          }),
+        };
+      }
+      await waitUntilAbort(signal);
+    }
+
+    const sub = subscribeEvents(
+      { baseUrl: "http://127.0.0.1:1", apiToken: "tok" },
+      "proj-1",
+      { settings: vi.fn().mockImplementationOnce(() => { throw new Error("apply failed"); }) },
+      {
+        connect: (_connection, _projectId, signal, cursor) => mockConnect(signal, cursor),
+        onReconcile: reconcile,
+        storeActions: {
+          setSidecarStatus: (status: string) => statuses.push(status),
+        } as Parameters<typeof subscribeEvents>[3] extends { storeActions?: infer S } ? S : never,
+      },
+    );
+
+    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.waitFor(() => expect(reconcile).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(after).toEqual(["", "cur-recovered-2"]));
+    expect(statuses[statuses.length - 1]).toBe("connected");
+    await sub.close();
+    vi.useRealTimers();
+  });
+
+  it("recovers connected status when fallback sets a cursor while first-event reopen snapshots fail", async () => {
+    vi.useFakeTimers();
+    const after: string[] = [];
+    const statuses: string[] = [];
+    let fallbackSucceeded = false;
+    const reconcile = vi.fn(async (reason: "disconnected" | "replay_unavailable") => {
+      if (reason === "disconnected") {
+        fallbackSucceeded = true;
+        return "cur-fallback";
+      }
+      if (!fallbackSucceeded) {
+        throw new Error("reopen snapshot failed");
+      }
+      return "cur-reopen-after-fallback";
+    });
+    let pass = 0;
+
+    async function* mockConnect(signal: AbortSignal, cursor = "") {
+      after.push(cursor);
+      pass += 1;
+      yield { comment: "connected" };
+      if (pass === 1) {
+        yield {
+          data: eventEnvelope({
+            v: 1,
+            topic: "settings",
+            cursor: "cursor-1",
+            published_at: "2025-01-01T00:00:00Z",
+            scope: { kind: "project", project_id: "proj-1" },
+            data: { area: "appearance" },
+          }),
+        };
+      }
+      // Stream stays quiet on reconnect.
+      await waitUntilAbort(signal);
+    }
+
+    const sub = subscribeEvents(
+      { baseUrl: "http://127.0.0.1:1", apiToken: "tok" },
+      "proj-1",
+      { settings: vi.fn().mockImplementationOnce(() => { throw new Error("apply failed"); }) },
+      {
+        connect: (_connection, _projectId, signal, cursor) => mockConnect(signal, cursor),
+        onReconcile: reconcile,
+        storeActions: {
+          setSidecarStatus: (status: string) => statuses.push(status),
+        } as Parameters<typeof subscribeEvents>[3] extends { storeActions?: infer S } ? S : never,
+      },
+    );
+
+    // Advance past 2+4+8+16+32+60s so timed fallback (120s) succeeds with a cursor before the next reopen.
+    await vi.advanceTimersByTimeAsync(185_000);
+    await vi.waitFor(() => expect(after).toHaveLength(2));
+    expect(fallbackSucceeded).toBe(true);
+    expect(statuses[statuses.length - 1]).toBe("connected");
+    await sub.close();
+    vi.useRealTimers();
+  });
+
+  it("ignores a stale first-event reconcile cursor after resumeAfter starts a newer stream", async () => {
+    vi.useFakeTimers();
+    const after: string[] = [];
+    let resolveReconcile!: (cursor: string) => void;
+    let reconcileStarted = false;
+    const reconcile = vi.fn(
+      () =>
+        new Promise<string>((resolve) => {
+          reconcileStarted = true;
+          resolveReconcile = resolve;
+        }),
+    );
+    let endResumedStream!: () => void;
+    let pass = 0;
+
+    async function* mockConnect(signal: AbortSignal, cursor = "") {
+      after.push(cursor);
+      pass += 1;
+      yield { comment: "connected" };
+      if (pass === 1) {
+        yield {
+          data: eventEnvelope({
+            v: 1,
+            topic: "settings",
+            cursor: "cursor-1",
+            published_at: "2025-01-01T00:00:00Z",
+            scope: { kind: "project", project_id: "proj-1" },
+            data: { area: "appearance" },
+          }),
+        };
+        await waitUntilAbort(signal);
+      }
+      if (pass === 2) {
+        await new Promise<void>((resolve) => {
+          endResumedStream = resolve;
+        });
+        return;
+      }
+      await waitUntilAbort(signal);
+    }
+
+    const sub = subscribeEvents(
+      { baseUrl: "http://127.0.0.1:1", apiToken: "tok" },
+      "proj-1",
+      { settings: vi.fn().mockImplementationOnce(() => { throw new Error("apply failed"); }) },
+      {
+        connect: (_connection, _projectId, signal, cursor) => mockConnect(signal, cursor),
+        onReconcile: reconcile,
+      },
+    );
+
+    // Wait for first-event apply failure backoff to start the pending reconcile snapshot.
+    await vi.advanceTimersByTimeAsync(2_000);
+    await vi.waitFor(() => expect(reconcileStarted).toBe(true));
+
+    // Caller advances via resumeAfter("3") while the old snapshot is still pending.
+    sub.resumeAfter("3");
+    await vi.waitFor(() => expect(after).toEqual(["", "3"]));
+
+    // Late answer from the stale snapshot must not overwrite cursor "3".
+    resolveReconcile("cur-stale-old");
+    await vi.waitFor(() => expect(typeof endResumedStream).toBe("function"));
+
+    // When the resumed stream ends, the next reconnect must still ask after "3".
+    endResumedStream();
+    await vi.advanceTimersByTimeAsync(2_000);
+    await vi.waitFor(() => expect(after).toHaveLength(3));
+    expect(after).toEqual(["", "3", "3"]);
+    await sub.close();
+    vi.useRealTimers();
+  });
+
   it.each(["coalesced", "sorted", "retried"] as const)(
     "replays a failed middle event after a fast reconnect with %s messages",
     async (mode) => {
@@ -652,8 +893,13 @@ describe("subscribeEvents", () => {
       await vi.advanceTimersByTimeAsync(2_100);
       expect(after).toEqual(["", mode === "sorted" ? "" : "1"]);
       expect(settings).toHaveBeenCalledTimes(2);
-      expect(handler).toHaveBeenCalledTimes(mode === "sorted" ? 2 : 1);
-      expect(reconcile).not.toHaveBeenCalled();
+      // Without a committed cursor, sorted recovery reconciles and clears seen IDs, so the first message replays once more.
+      expect(handler).toHaveBeenCalledTimes(mode === "sorted" ? 3 : 1);
+      if (mode === "sorted") {
+        expect(reconcile).toHaveBeenCalledWith("replay_unavailable");
+      } else {
+        expect(reconcile).not.toHaveBeenCalled();
+      }
       sub.resumeAfter("3");
       await vi.advanceTimersByTimeAsync(50);
       expect(after[after.length - 1]).toBe("3");
@@ -762,6 +1008,57 @@ describe("subscribeEvents", () => {
     vi.useRealTimers();
   });
 
+  it("adopts cursor from disconnected fallback before first stream open and receives events after it", async () => {
+    vi.useFakeTimers();
+    const afterCursors: Array<string | undefined> = [];
+    const receivedProjects: string[] = [];
+    let attempt = 0;
+    const eventBetween = JSON.stringify({
+      v: 1,
+      event_id: "evt-between-1",
+      cursor: "cur-fallback-2",
+      topic: "project",
+      published_at: "2026-12-26T00:00:02Z",
+      scope: { kind: "project", project_id: "proj-1" },
+      data: { id: "proj-1", action: "updated" },
+    });
+
+    const sub = subscribeEvents(
+      { baseUrl: "http://127.0.0.1:1", apiToken: "tok" },
+      "proj-1",
+      {
+        project: (ev) => {
+          receivedProjects.push(ev.id);
+        },
+      },
+      {
+        fallbackRefetchMs: 100,
+        onReconcile: (reason) => (reason === "disconnected" ? "cur-fallback-1" : undefined),
+        connect: async function* (_conn, _pid, _signal, after) {
+          attempt += 1;
+          afterCursors.push(after);
+          if (attempt === 1) {
+            throw new Error("offline before first open");
+          }
+          yield { comment: "connected" };
+          if (after === "cur-fallback-1") {
+            yield { data: eventBetween };
+          }
+          await new Promise(() => {});
+        },
+      },
+    );
+
+    // First attempt fails -> disconnected fallback runs at 100ms and returns cur-fallback-1.
+    await vi.advanceTimersByTimeAsync(150);
+    // Stream reconnects after backoff and must open from cur-fallback-1.
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(afterCursors).toEqual(["", "cur-fallback-1"]);
+    expect(receivedProjects).toEqual(["proj-1"]);
+    void sub.close();
+    vi.useRealTimers();
+  });
+
   it("deduplicates retried event_ids but still advances the replay cursor", async () => {
     vi.useFakeTimers();
     const after: string[] = [];
@@ -848,6 +1145,42 @@ describe("subscribeEvents", () => {
     expect(recover).toHaveBeenCalledWith("replay_unavailable");
     expect(after).toEqual(["", "recovery-boundary"]);
     void sub.close();
+  });
+
+  it("preserves reconciled cursor when event_replay_unavailable omits a boundary cursor", async () => {
+    const after: string[] = [];
+    const recover = vi.fn(async () => "reconciled-cursor");
+    let pass = 0;
+
+    async function* mockConnect(signal: AbortSignal, cursor = "") {
+      after.push(cursor);
+      pass += 1;
+      if (pass === 1) {
+        throw new LycaonApiError(
+          "event replay is no longer available",
+          409,
+          "event_replay_unavailable",
+        );
+      }
+      yield { comment: "connected" };
+      await waitUntilAbort(signal);
+    }
+
+    const sub = subscribeEvents(
+      { baseUrl: "http://127.0.0.1:1", apiToken: "tok" },
+      "proj-1",
+      {},
+      {
+        connect: (_connection, _projectId, signal, cursor) => mockConnect(signal, cursor),
+        onReconcile: recover,
+      },
+    );
+
+    await vi.waitFor(() => expect(after).toHaveLength(2));
+    expect(recover).toHaveBeenCalledOnce();
+    expect(recover).toHaveBeenCalledWith("replay_unavailable");
+    expect(after).toEqual(["", "reconciled-cursor"]);
+    await sub.close();
   });
 });
 

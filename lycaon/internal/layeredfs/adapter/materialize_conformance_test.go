@@ -148,6 +148,15 @@ func TestPreparedTreeConformsToItsSource(t *testing.T) {
 				if want.Mode().IsRegular() && got.Sys().(*syscall.Stat_t).Blocks > want.Sys().(*syscall.Stat_t).Blocks {
 					t.Fatalf("%s grew from %d to %d blocks", rel, want.Sys().(*syscall.Stat_t).Blocks, got.Sys().(*syscall.Stat_t).Blocks)
 				}
+				if want.Mode().IsRegular() {
+					wantBytes, rErr := os.ReadFile(path)
+					testutil.FailErr(t, "read source "+rel, rErr)
+					gotBytes, gErr := os.ReadFile(filepath.Join(seed, rel))
+					testutil.FailErr(t, "read seeded "+rel, gErr)
+					if string(gotBytes) != string(wantBytes) {
+						t.Fatalf("%s content mismatch (len got=%d want=%d)", rel, len(gotBytes), len(wantBytes))
+					}
+				}
 				if acls && aclText(t, filepath.Join(seed, rel)) != aclText(t, path) {
 					t.Fatalf("%s ACL %q, want %q", rel, aclText(t, filepath.Join(seed, rel)), aclText(t, path))
 				}
@@ -171,4 +180,37 @@ func TestPreparedTreeConformsToItsSource(t *testing.T) {
 			}
 		})
 	}
+
+	// Exercise copyData directly on a sparse file with non-zero extents at non-zero offsets
+	// so file cloning cannot silently bypass sparse fallback verification.
+	t.Run("copyData_sparse_fallback_preserves_offsets", func(t *testing.T) {
+		tmp := t.TempDir()
+		srcPath := filepath.Join(tmp, "sparse-src.bin")
+		dstPath := filepath.Join(tmp, "sparse-dst.bin")
+		srcFile, err := os.OpenFile(srcPath, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o600)
+		testutil.FailErr(t, "create sparse src", err)
+		const off1, off2 = 64 * 1024, 256 * 1024
+		mark1, mark2 := []byte("extent-one"), []byte("extent-two")
+		_, err = srcFile.WriteAt(mark1, off1)
+		testutil.FailErr(t, "write mark1", err)
+		_, err = srcFile.WriteAt(mark2, off2)
+		testutil.FailErr(t, "write mark2", err)
+		testutil.FailErr(t, "truncate sparse src", srcFile.Truncate(off2+64*1024))
+		_, err = srcFile.Seek(0, 0)
+		testutil.FailErr(t, "seek src", err)
+		dstFile, err := os.OpenFile(dstPath, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o600)
+		testutil.FailErr(t, "create sparse dst", err)
+		_, err = copyData(t.Context(), srcFile, dstFile, off2+64*1024)
+		testutil.FailErr(t, "copyData sparse", err)
+		testutil.FailErr(t, "close src", srcFile.Close())
+		testutil.FailErr(t, "close dst", dstFile.Close())
+
+		got, err := os.ReadFile(dstPath)
+		testutil.FailErr(t, "read sparse dst", err)
+		want, err := os.ReadFile(srcPath)
+		testutil.FailErr(t, "read sparse src", err)
+		if len(got) != len(want) || string(got[off1:off1+len(mark1)]) != string(mark1) || string(got[off2:off2+len(mark2)]) != string(mark2) || string(got) != string(want) {
+			t.Fatalf("sparse fallback corrupted offsets or bytes (len got=%d want=%d)", len(got), len(want))
+		}
+	})
 }

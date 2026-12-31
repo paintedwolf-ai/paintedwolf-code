@@ -6,6 +6,7 @@ package adapter
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -349,7 +350,28 @@ type ReleaseReceipt struct {
 	Settled      bool       `json:"settled"`
 	ReasonCode   ReasonCode `json:"reason_code,omitempty"`
 	Diagnostic   string     `json:"diagnostic,omitempty"`
+	LostWrites   []string   `json:"lost_writes,omitempty"`
 	CleanedPaths []string   `json:"cleaned_paths,omitempty"`
+}
+
+// ReleaseWriteLossError reports unstable writes that could not be flushed
+// during an otherwise settled view release.
+type ReleaseWriteLossError struct {
+	AdapterID AdapterID
+	ViewID    string
+	Details   []string
+}
+
+func (e *ReleaseWriteLossError) Error() string {
+	return fmt.Sprintf("adapter %s view %s released with lost unstable writes: %s", e.AdapterID, e.ViewID, strings.Join(e.Details, "; "))
+}
+
+// WriteLoss reports data lost by a settled release independently of cleanup errors.
+func (r ReleaseReceipt) WriteLoss() error {
+	if !r.Settled || len(r.LostWrites) == 0 {
+		return nil
+	}
+	return &ReleaseWriteLossError{AdapterID: r.AdapterID, ViewID: r.ViewID, Details: append([]string(nil), r.LostWrites...)}
 }
 
 // AdapterError is a structured error with a machine-readable ReasonCode and diagnostic message.

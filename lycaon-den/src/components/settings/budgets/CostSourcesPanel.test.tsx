@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import type { SettingsPricing, SettingsPricingResponse } from "../../../api/types.ts";
+import { APP_SCOPE, noticeScopeKey } from "../../../notices/notice-scope.ts";
+import { createNoticeStore, registerNoticePublisher } from "../../../notices/notice-store.ts";
 import { COST_SETTINGS_COPY } from "../../../settings/budgets/cost-settings-copy.ts";
 import { createSettingsStore } from "../../../store/settings-store.ts";
 import { CostSourcesPanel } from "./CostSourcesPanel.tsx";
@@ -229,5 +231,144 @@ describe("CostSourcesPanel", () => {
     await waitFor(() => expect(store.state.error).toContain("save failed"));
     await waitFor(() => expect(toggle.checked).toBe(false));
     expect(store.state.pricing?.cost_tracking_enabled).toBe(false);
+  });
+
+  it("clears an earlier superseded failure when the latest save succeeds", async () => {
+    let rejectFirst!: (reason?: unknown) => void;
+    let resolveSecond!: (value: SettingsPricingResponse) => void;
+    const client = mockClient({
+      updatePricingSettings: vi
+        .fn()
+        .mockImplementationOnce(
+          () =>
+            new Promise<SettingsPricingResponse>((_resolve, reject) => {
+              rejectFirst = reject;
+            }),
+        )
+        .mockImplementationOnce(
+          (body: SettingsPricing) =>
+            new Promise<SettingsPricingResponse>((resolve) => {
+              resolveSecond = () => resolve(echo(body));
+            }),
+        ),
+    });
+    const { getByTestId, store } = renderPanel(trackingOn, client);
+
+    fireEvent.click(getByTestId("cost-source-select-litellm"));
+    fireEvent.click(getByTestId("cost-source-select-models-dev"));
+
+    await waitFor(() => expect(rejectFirst).toBeDefined());
+    rejectFirst(new Error("earlier save failed"));
+    await waitFor(() => expect(resolveSecond).toBeDefined());
+    resolveSecond(trackingOn);
+
+    await waitFor(() => expect(client.updatePricingSettings).toHaveBeenCalledTimes(2));
+    await Promise.resolve();
+    expect(store.state.error).toBeUndefined();
+    expect(store.state.pricing?.sources.find((s) => s.enabled)?.id).toBe("models-dev");
+  });
+
+  it("reverts to the confirmed setting and publishes a notice when a save fails after leaving the panel", async () => {
+    const notices = createNoticeStore();
+    registerNoticePublisher(notices);
+    try {
+      let rejectPut!: (reason?: unknown) => void;
+      const client = mockClient({
+        updatePricingSettings: vi.fn().mockImplementation(
+          () =>
+            new Promise<SettingsPricingResponse>((_resolve, reject) => {
+              rejectPut = reject;
+            }),
+        ),
+      });
+      const { getByTestId, store, unmount } = renderPanel(trackingOn, client);
+
+      fireEvent.click(getByTestId("cost-source-select-litellm"));
+      expect(store.state.pricing?.sources.find((s) => s.enabled)?.id).toBe("litellm");
+
+      await waitFor(() => expect(rejectPut).toBeDefined());
+      unmount();
+
+      rejectPut(new Error("save failed after leaving"));
+
+      await waitFor(() => {
+        const list = notices.index().get(noticeScopeKey(APP_SCOPE)) ?? [];
+        expect(list.some((n) => (n.message || n.title).includes("save failed after leaving"))).toBe(true);
+      });
+      expect(store.state.pricing?.sources.find((s) => s.enabled)?.id).toBe("models-dev");
+    } finally {
+      registerNoticePublisher(null);
+    }
+  });
+
+  it("does not clear an unrelated refresh error when a price save succeeds", async () => {
+    let resolvePut!: (value: SettingsPricingResponse) => void;
+    const client = mockClient({
+      updatePricingSettings: vi.fn().mockImplementation(
+        () => new Promise<SettingsPricingResponse>((resolve) => { resolvePut = resolve; }),
+      ),
+    });
+    const { getByTestId, store } = renderPanel(trackingOn, client);
+
+    fireEvent.click(getByTestId("cost-source-select-litellm"));
+    await waitFor(() => expect(resolvePut).toBeDefined());
+
+    // An unrelated error (e.g. a refresh failure) arrives while the save is in flight.
+    store.actions.setError("refresh failed in between");
+    resolvePut(echo({
+      cost_tracking_enabled: true,
+      sources: [
+        { id: "models-dev", enabled: false },
+        { id: "litellm", enabled: true },
+      ],
+    }));
+
+    await waitFor(() => expect(store.state.pricing?.sources.find((s) => s.enabled)?.id).toBe("litellm"));
+    expect(store.state.error).toBe("refresh failed in between");
+  });
+
+  it("keeps a feed refresh failure when a later choice saves", async () => {
+    const client = mockClient({
+      refreshPricingSource: vi.fn().mockRejectedValue(new Error("feed unreachable")),
+    });
+    const { getByTestId, store } = renderPanel(trackingOn, client);
+    fireEvent.click(getByTestId("cost-source-refresh-models-dev"));
+    await waitFor(() => expect(store.state.error).toContain("feed unreachable"));
+
+    fireEvent.click(getByTestId("cost-source-select-litellm"));
+    await waitFor(() => expect(client.updatePricingSettings).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(store.state.error).toContain("feed unreachable");
+  });
+
+  it.each(["saves", "fails"])("keeps the refreshed feed status when a choice made meanwhile %s", async (outcome) => {
+    let answerRefresh!: () => void;
+    let host = trackingOn;
+    const refreshed = { ...basePricing.available_sources[0]!, status: "ok" as const, model_count: 3 };
+    const client = mockClient({
+      refreshPricingSource: vi.fn(() => new Promise((resolve) => {
+        answerRefresh = () => {
+          host = { ...host, available_sources: [refreshed, host.available_sources[1]!] };
+          resolve(refreshed);
+        };
+      })),
+      updatePricingSettings: vi.fn(async (body: SettingsPricing) => {
+        if (outcome === "fails") throw new Error("save failed");
+        host = { ...host, ...body } as SettingsPricingResponse;
+        return structuredClone(host);
+      }),
+    });
+    const { getByTestId, store } = renderPanel(trackingOn, client);
+    fireEvent.click(getByTestId("cost-source-refresh-models-dev"));
+    await waitFor(() => expect(client.refreshPricingSource).toHaveBeenCalledTimes(1));
+    fireEvent.click(getByTestId("cost-source-select-litellm"));
+    answerRefresh();
+
+    await waitFor(() => expect(client.updatePricingSettings).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const pricing = store.state.pricing;
+    expect(pricing?.available_sources.find((s) => s.id === "models-dev")?.status).toBe("ok");
+    expect(pricing?.sources.find((s) => s.enabled)?.id)
+      .toBe(outcome === "saves" ? "litellm" : "models-dev");
   });
 });

@@ -198,6 +198,18 @@ func (r *stubPassReadSession) ScanByID(_ context.Context, scanID string) (*api.C
 	return nil, nil
 }
 
+func (r *stubPassReadSession) SessionScans(_ context.Context, _, scanID string, _ func(string) bool) ([]api.CodeScan, error) {
+	var out []api.CodeScan
+	for _, pass := range r.store.passes {
+		for _, sc := range r.store.passScans[pass.PassID] {
+			if scanID == "" || sc.ID == scanID {
+				out = append(out, sc)
+			}
+		}
+	}
+	return out, nil
+}
+
 func (r *stubPassReadSession) ResolveScanPass(ctx context.Context, projectID, rootID, incarnation, canonicalPath, scanID string) (string, bool, error) {
 	return r.store.ResolveScanPassForScope(ctx, projectID, rootID, incarnation, canonicalPath, scanID)
 }
@@ -428,7 +440,7 @@ func TestScanRelationsParityAndCodedErrors(t *testing.T) {
 		testutil.FailErr(t, tc.name+" pushed", pErr)
 		unpushedOut, uErr := runSQL(ctx, readers, false, tc.unpushed)
 		testutil.FailErr(t, tc.name+" unpushed", uErr)
-		if pushedOut != unpushedOut {
+		if pushedOut == "" || pushedOut != unpushedOut {
 			t.Fatalf("%s pushdown mismatch:\npushed:\n%s\nunpushed:\n%s", tc.name, pushedOut, unpushedOut)
 		}
 	}

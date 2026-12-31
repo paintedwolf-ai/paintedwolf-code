@@ -64,6 +64,7 @@ func TestEnqueueJobEventTxProjectsPublicResultThroughOutboxAndPreservesDurableSe
 		ExecutionTarget: "local",
 		Attempt:         1,
 		AgentType:       "reviewer",
+		ScopeJson:       db.NullString(`{"mode":"write","paths":["pkg/sample.go"]}`),
 		Status:          string(api.WorkerStatusComplete),
 		Prompt:          "verify report projection",
 		Brief:           "verify report projection",
@@ -91,6 +92,12 @@ func TestEnqueueJobEventTxProjectsPublicResultThroughOutboxAndPreservesDurableSe
 
 	var decoded api.WorkerEvent
 	testutil.FailErr(t, "decode outbox WorkerEvent", json.Unmarshal([]byte(rawJSON), &decoded))
+	if decoded.Scope == nil || decoded.Scope.Mode != api.TaskScopeModeWrite || !slices.Equal(decoded.Scope.Paths, []string{"pkg/sample.go"}) {
+		t.Fatalf("decoded outbox event missing folder scope: %+v", decoded.Scope)
+	}
+	if decoded.WorkspaceKind != api.WorkerWorkspaceKindOwnFolder {
+		t.Fatalf("decoded outbox event workspace_kind = %q, want %q", decoded.WorkspaceKind, api.WorkerWorkspaceKindOwnFolder)
+	}
 	if decoded.Result == nil || decoded.Result.ChangeReport == nil {
 		t.Fatalf("decoded event missing result/change_report: %+v", decoded)
 	}

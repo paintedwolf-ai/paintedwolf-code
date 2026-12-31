@@ -133,6 +133,23 @@ describe("surface queries", () => {
     expect(query.value()).toEqual(["first"]);
     expect(query.error()).toBe("Unavailable");
     expect(query.ready()).toBe(true);
+
+    // Cold failure leaves value undefined and ready true so the surface can show the error.
+    const coldLoad = vi.fn<() => Promise<string[]>>()
+      .mockRejectedValueOnce(new Error("Cold offline"))
+      .mockResolvedValueOnce(["recovered"]);
+    let coldQuery!: ReturnType<typeof createSurfaceQuery<{ client: object; key: string }, string[]>>;
+    render(() => {
+      coldQuery = createSurfaceQuery({ name: "cold-rows", source: () => ({ client, key: "b" }), load: coldLoad });
+      return null;
+    });
+    await waitFor(() => expect(coldQuery.error()).toBe("Cold offline"));
+    expect(coldQuery.value()).toBeUndefined();
+    expect(coldQuery.ready()).toBe(true);
+    await coldQuery.refresh();
+    expect(coldQuery.value()).toEqual(["recovered"]);
+    expect(coldQuery.error()).toBeUndefined();
+    expect(coldQuery.ready()).toBe(true);
   });
 
   it("stops idle acquisition and revalidates a retained view once on activation", async () => {

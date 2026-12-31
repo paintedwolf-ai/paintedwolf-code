@@ -102,6 +102,9 @@ type ExchangeOptions struct {
 	// Dial replaces the resolve argument: address and connect-to overrides
 	// pass the same loopback authority and destination policy as the URL.
 	Dial []outboundhttp.ResolveMapping
+
+	// do replaces the transport in tests that need a remote host. Nil sends the request.
+	do func(context.Context, outboundhttp.Request) (outboundhttp.Response, error)
 }
 
 // Exchange is a command frontend's unmodified response. Presentation and
@@ -578,20 +581,22 @@ func send(
 	}
 	req.PreserveHeaderValues = opts.PreserveHeaderValues
 	req.ConnectTimeout, req.WireHeaders, req.TLS = opts.ConnectTimeout, opts.WireHeaders, opts.TLS
-	resp, err := outboundhttp.Do(ctx, req)
+	do := outboundhttp.Do
+	if opts.do != nil {
+		do = opts.do
+	}
+	resp, err := do(ctx, req)
 	if err != nil {
 		return resp, nil, err
 	}
 	return resp, loopbackObs.settle(ctx, tctx, spec, resp), nil
 }
 
-// withExchangeFacts records on reject how far the exchange got before err.
+// withExchangeFacts returns reject with how far the exchange got before err.
 func withExchangeFacts(err error, reject *toolrejection.ToolReject) *toolrejection.ToolReject {
+	reject = reject.Clone()
 	var exchange *outboundhttp.ExchangeError
 	if errors.As(err, &exchange) {
-		if reject.Data == nil {
-			reject.Data = map[string]any{}
-		}
 		reject.Data["http_method"] = exchange.Method
 		reject.Data["http_requests_started"] = exchange.RequestsStarted
 		reject.Data["http_responses_received"] = exchange.ResponsesReceived
@@ -602,9 +607,6 @@ func withExchangeFacts(err error, reject *toolrejection.ToolReject) *toolrejecti
 	}
 	var tlsFault *outboundhttp.TLSFault
 	if errors.As(err, &tlsFault) {
-		if reject.Data == nil {
-			reject.Data = map[string]any{}
-		}
 		reject.Data["tls_fault"] = tlsFault.Type
 		detail := tlsFault.Detail
 		if detail == "" {

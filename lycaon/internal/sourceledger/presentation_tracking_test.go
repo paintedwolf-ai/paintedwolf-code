@@ -313,3 +313,38 @@ func TestPresentationRefusesAnEffectOutsideVisibleHistory(t *testing.T) {
 		t.Fatalf("internal effect acknowledgment = %v", err)
 	}
 }
+
+func TestPresentationRefusesEffectOfAnotherRealFileAndLeavesBothUnchanged(t *testing.T) {
+	f := newLookFixture(t)
+	_, _ = f.write(api.SourceChangeOriginAgent, api.SourceChangeOpCreate, "a-one\n")
+	fileA := f.fileID()
+
+	mustRecord(t, f.store, f.ctx, RecordInput{
+		RecordLocation: RecordLocation{RootID: "r1", Path: "b.go"},
+		ProjectID:      "p1", Op: api.SourceChangeOpCreate, Origin: api.SourceChangeOriginAgent, After: []byte("b-one\n"),
+	})
+	effectB := latestEffectID(t, f.store, f.ctx)
+	rowB, err := f.store.queries.GetSourceEffect(f.ctx, effectB)
+	testutil.FailErr(t, "read b.go effect", err)
+	fileB, _ := mustResolve(t, f.store, f.ctx, "b.go")
+
+	// Acknowledging file A with file B's valid visible effect and true ordinal must fail.
+	err = f.store.Checkpoints.CompletePresentation(f.ctx, "p1", fileA, effectB, rowB.Ordinal)
+	if !errors.Is(err, ErrPresentationMismatch) {
+		t.Fatalf("cross-file CompletePresentation = %v, want ErrPresentationMismatch", err)
+	}
+
+	// Both files' pending agent presentations must remain intact.
+	var pendingA, pendingB int
+	testutil.FailErr(t, "count pending A", f.store.sqlDB.QueryRowContext(f.ctx,
+		`SELECT count(*) FROM source_agent_presentations WHERE file_id = ?`, fileA).Scan(&pendingA))
+	testutil.FailErr(t, "count pending B", f.store.sqlDB.QueryRowContext(f.ctx,
+		`SELECT count(*) FROM source_agent_presentations WHERE file_id = ?`, fileB).Scan(&pendingB))
+	if pendingA != 1 || pendingB != 1 {
+		t.Fatalf("pending counts after mismatch = (A:%d, B:%d), want (1, 1)", pendingA, pendingB)
+	}
+
+	// Acknowledging file B with its own effect succeeds.
+	testutil.FailErr(t, "complete presentation for file B",
+		f.store.Checkpoints.CompletePresentation(f.ctx, "p1", fileB, effectB, rowB.Ordinal))
+}

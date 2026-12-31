@@ -69,7 +69,7 @@ func newDeviceProbe(t *testing.T) (*workspaceDevice, *deviceProbe) {
 	s := newWorkspaceSession(t.Context(), Databases{Namespace: "db", Order: []string{"src.db"}, Roots: map[string]string{"src.db": "private"}, Broker: p, Budget: p, Validate: func(ctx context.Context, _ ...string) error { return ctx.Err() }, Refusal: testRefusal}, pythonruntime.NewStopLatch(nil), p)
 	d := &workspaceDevice{session: s}
 	t.Cleanup(func() {
-		_ = d.end()
+		_ = d.end(t.Context())
 		d.session.closeStages()
 		d.session.cancel()
 		if p.held.Load() != 0 || p.leases.Load() != 0 {
@@ -156,7 +156,7 @@ func TestWorkspaceDeviceRevocation(t *testing.T) {
 	if _, errno := f.Stat(); errno == 0 {
 		t.Fatal("stale length")
 	}
-	if d.end() == nil {
+	if d.end(t.Context()) == nil {
 		t.Fatal("accepted stale delivery")
 	}
 }
@@ -181,7 +181,7 @@ func TestWorkspaceDeviceStop(t *testing.T) {
 	if n, errno := f.Read(make([]byte, 256)); n != 0 || errno == 0 {
 		t.Fatal("published after stop")
 	}
-	if d.end() == nil {
+	if d.end(t.Context()) == nil {
 		t.Fatal("cancelled query settled cleanly")
 	}
 }

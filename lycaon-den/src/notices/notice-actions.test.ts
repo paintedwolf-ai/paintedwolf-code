@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   noticeAction,
-  noticeActions,
+  resolvedNoticeActions,
   registerSessionPromptActions,
   resetNoticeActionSinksForTest,
   setShellNoticeActionSinks,
@@ -71,11 +71,11 @@ describe("noticeAction", () => {
     expect(h.rewindAndRetry).toHaveBeenCalledOnce();
   });
 
-  it("resolves multiple actions via noticeActions", () => {
+  it("offers every action a notice declares", () => {
     registerSessionPromptActions("s1", promptHandlers());
     setShellNoticeActionSinks({ openAIProviders: vi.fn() });
 
-    const actions = noticeActions(
+    const actions = resolvedNoticeActions(
       scoped(
         sessionScope("p1", "s1"),
         "prompt_keep_going",

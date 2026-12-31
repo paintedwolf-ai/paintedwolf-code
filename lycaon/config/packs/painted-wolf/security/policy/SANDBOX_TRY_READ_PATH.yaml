@@ -3,7 +3,7 @@ id: SANDBOX_TRY_READ_PATH
 kind: policy
 on: tool.post_invoke
 # command_output cannot carry a capability request; the retry is a fresh
-# command or verify call.
+# command call.
 selector:
   x-paintedwolf-tools:
     - {class: program_execution}

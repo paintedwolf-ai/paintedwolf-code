@@ -33,11 +33,11 @@ func TestTranscriptRelationsAnswerThroughSQL(t *testing.T) {
 	st := store.NewSQL(sqlDB)
 	st.SetDataDir(dir)
 
-	handle, content, err := st.Evidence.CommitEvidenceToolOutput(ctx, "sess-coord", dir, "verify", map[string]any{"pattern": "s"}, evidence.ToolOutput{Body: "first\nsecond"}, "", nil)
+	handle, content, err := st.Evidence.CommitEvidenceToolOutput(ctx, "sess-coord", dir, "render_view", map[string]any{"pattern": "s"}, evidence.ToolOutput{Body: "first\nsecond"}, "", nil)
 	testutil.FailErr(t, "record result", err)
 	testutil.FailErr(t, "append result", st.Transcript.AppendMessages(ctx, "sess-coord", api.Message{
 		ID: uuid.NewString(), Role: api.MessageRoleTool, Origin: api.MessageOriginTool, Content: content, EvidenceHandles: []string{handle},
-		ToolResult: &api.ToolResult{Tool: "verify", ToolCallID: "call-1", Content: content, Outcome: api.ToolResultOutcomeCompleted},
+		ToolResult: &api.ToolResult{Tool: "render_view", ToolCallID: "call-1", Content: content, Outcome: api.ToolResultOutcomeCompleted},
 	}))
 
 	b := &serveBuilder{boards: &boards.Runtime{Recall: recall.NewService(sqlDB, dir)}}
@@ -68,7 +68,7 @@ func TestTranscriptRelationsAnswerThroughSQL(t *testing.T) {
 		t.Errorf("host example returned %v", row)
 	}
 	joined := `SELECT count(*) FROM observations o JOIN observation_lines l
-		ON l.handle_id = o.handle_id AND l.session_id = o.session_id WHERE o.tool = 'verify'`
+		ON l.handle_id = o.handle_id AND l.session_id = o.session_id WHERE o.tool = 'render_view'`
 	if row := first(joined); row[0] != int64(2) {
 		t.Errorf("joined lines = %v, want 2", row)
 	}
@@ -104,7 +104,11 @@ func TestResultsFollowTheFoldersOfTheirProject(t *testing.T) {
 		t.Helper()
 		var paths []any
 		for _, folder := range folders {
-			paths = append(paths, "@"+folder+"/in-"+folder+".go")
+			folder, file, named := strings.Cut(folder, "/")
+			if !named {
+				file = "in-" + folder + ".go"
+			}
+			paths = append(paths, "@"+folder+"/"+file)
 		}
 		handle, patched, err := st.Evidence.CommitEvidenceToolOutput(ctx, session, dir, "code_rewrite", map[string]any{"paths": paths}, evidence.ToolOutput{Body: "rewritten"}, "", nil)
 		testutil.FailErr(t, "record result", err)
@@ -121,6 +125,10 @@ func TestResultsFollowTheFoldersOfTheirProject(t *testing.T) {
 	whole := func(folder string) seen { return seen{folder, "in-" + folder + ".go", true} }
 	part := func(folder string) seen { return seen{folder, "in-" + folder + ".go", false} }
 	own := map[string]seen{found("chat", shown): whole(shown), found("chat", hidden, shown): part(shown), found("chat", shown, hidden): part(shown)}
+	// One relative path in a shown and in a hidden folder is two files.
+	for _, folders := range [][]string{{shown + "/same.go", hidden + "/same.go"}, {hidden + "/same.go", shown + "/same.go"}} {
+		own[found("chat", folders...)] = seen{shown, "same.go", false}
+	}
 	found("chat", hidden)
 	near := maps.Clone(own)
 	near[found("neighbor", shown)] = whole(shown)

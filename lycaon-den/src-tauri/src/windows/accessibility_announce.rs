@@ -122,9 +122,25 @@ mod tests {
 
     #[test]
     fn long_text_is_cut_at_a_char_boundary() {
-        let long = "é".repeat(MAX_ANNOUNCEMENT_BYTES);
-        let cut = announcement_text(&long).expect("text");
-        assert!(cut.len() <= MAX_ANNOUNCEMENT_BYTES);
-        assert!(cut.chars().all(|c| c == 'é'));
+        // Exact boundary and mid-codepoint cuts across 2-, 3-, and 4-byte UTF-8 characters
+        // retain the maximal valid UTF-8 prefix without splitting any scalar value.
+        for (prefix, ch) in [("", 'é'), ("a", 'é'), ("a", '€'), ("ab", '🚀')] {
+            let mut long = String::from(prefix);
+            while long.len() <= MAX_ANNOUNCEMENT_BYTES + 8 {
+                long.push(ch);
+            }
+            let cut = announcement_text(&long).expect("text");
+            assert!(cut.len() <= MAX_ANNOUNCEMENT_BYTES);
+            assert!(
+                MAX_ANNOUNCEMENT_BYTES - cut.len() < ch.len_utf8(),
+                "retained prefix for {ch:?} lost a full character"
+            );
+            let expected_chars = (MAX_ANNOUNCEMENT_BYTES - prefix.len()) / ch.len_utf8();
+            let mut expected = String::from(prefix);
+            for _ in 0..expected_chars {
+                expected.push(ch);
+            }
+            assert_eq!(cut, expected);
+        }
     }
 }

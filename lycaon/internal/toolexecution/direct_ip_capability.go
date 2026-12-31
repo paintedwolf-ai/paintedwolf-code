@@ -357,6 +357,13 @@ func (e *Capabilities) awaitDirectIPCapability(
 		Detection: detectionOf(approval),
 	}, reasons, options, hitl.FaceContext{})
 	if err != nil {
+		// With networking turned off the action stays contained, so no gate asks and no card can be built.
+		if primaryGate == "" && action.Execution.Contained.Egress == hitl.ContainedEgressDeny {
+			return &toolrejection.ToolReject{
+				Code: policycode.SandboxDirectIpDenied,
+				Data: map[string]any{"reason": "outbound networking is turned off for this action"},
+			}
+		}
 		reject := toolrejection.ApprovalPlanInvalid()
 		reject.Data = map[string]any{"reason": err.Error()}
 		return reject

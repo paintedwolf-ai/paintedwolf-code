@@ -125,6 +125,11 @@ const RunClosed WorkflowRunStatus = "closed"
 			"", ".State", 6, nil,
 		}, untypedboundary.Family, "internal/db/lease.go:probe"},
 		{argumentCase{
+			"sql-arguments-are-driver-values", "internal/db/read.go",
+			"package db\nimport \"database/sql\"\ntype shape struct{ N int }\ntype column struct{ into any }\nfunc (column) Scan(any) error { return nil }\nfunc probe(rows *sql.Rows, s shape) error { return rows.Scan($) }\n",
+			"&s", "column{&s}", 6, nil,
+		}, untypedboundary.Family, "internal/db/read.go:probe"},
+		{argumentCase{
 			"host-content-sources-are-declared", "internal/session/notice.go",
 			"package session\nimport \"" + module + "pkg/api\"\nfunc probe() api.MessageContentPart { return api.MessageContentPart{Origin: api.MessageOriginHost, Source: $} }\n",
 			`"notice"`, "api.ContentSourceNotice", 3, renderedTypes,
@@ -150,6 +155,13 @@ const RunClosed WorkflowRunStatus = "closed"
 				"func label(r row) (string, error) { switch r.Status { case api.WorkerIdle: return \"Idle\", nil; default: return \"\", errors.New(\"unknown status\") } }\n" +
 				"func probe() row { return row{Status: $} }\n",
 			"api.WorkerBusy", "api.WorkerIdle", 5, vocabTypes,
+		}, vocabtype.Family, "worker.row.Status=busy"},
+		{argumentCase{
+			"vocab-field-producers-meet-fail-closed-consumers", "internal/worker/alias.go",
+			"package worker\nimport (\"errors\"; \"" + module + "pkg/api\")\ntype status = api.WorkerStatus\ntype row struct{ Status status }\n" +
+				"func label(r row) (string, error) { switch r.Status { case api.WorkerIdle: return \"Idle\", nil; default: return \"\", errors.New(\"unknown status\") } }\n" +
+				"func probe() row { return row{Status: $} }\n",
+			"api.WorkerBusy", "api.WorkerIdle", 6, vocabTypes,
 		}, vocabtype.Family, "worker.row.Status=busy"},
 	} {
 		t.Run(tc.rule, func(t *testing.T) {

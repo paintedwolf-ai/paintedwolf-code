@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinationrecords"
 	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
@@ -79,6 +80,13 @@ func (s appWorkerRosterSource) WorkerTasks(ctx context.Context, sessionID string
 	return s.tasks.ListBySession(ctx, s.projectID, sessionID)
 }
 
+func (s appWorkerRosterSource) JobStop(ctx context.Context, jobID string) (*workerrecords.JobStop, error) {
+	if s.records == nil || strings.TrimSpace(jobID) == "" {
+		return nil, nil
+	}
+	return s.records.JobStop(ctx, jobID)
+}
+
 func (s appWorkerRosterSource) WorkerRecords(ctx context.Context, sessionID string) ([]workerrecords.Worker, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	if s.records == nil || sessionID == "" {
@@ -107,6 +115,14 @@ func (s appWorkerRosterSource) WorkerTouchedPaths(_ context.Context, jobID strin
 	return paths, complete, nil
 }
 
+func (s appWorkerRosterSource) MessageStates(ctx context.Context, workerID string) (map[int64]workerrecords.MessageState, error) {
+	if s.records == nil || strings.TrimSpace(workerID) == "" || s.rootSession == "" {
+		return nil, nil
+	}
+	actor := workerrecords.Actor{SessionID: s.rootSession, Role: workerrecords.RoleCoordinator, PrincipalID: s.rootSession}
+	return s.records.Messages.MessageStates(ctx, actor, workerID)
+}
+
 func (s appWorkerRosterSource) Reservations(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error) {
 	if s.reservations == nil || strings.TrimSpace(sessionID) == "" {
 		return nil, nil
@@ -119,14 +135,14 @@ type appOverlaySource struct {
 	isWorker       bool
 	workerID       string
 	childSessionID string
-	mergePlan      func(ctx context.Context, sessionID string, tasks []api.WorkerTask) (*api.OverlayMergePlan, error)
+	mergePlan      func(ctx context.Context, sessionID string, tasks []api.WorkerTask) (overlayplan.Plan, error)
 	tasks          *worker.TaskReads
 	records        *workerrecords.Store
 	paths          func(context.Context, *api.WorkerTask, workerrecords.Round) ([]workspacebaseline.Change, error)
 }
 
 func (r recordReaders) newOverlaySource(tctx tools.ToolContext, top recordrelations.Topology) coordinationrecords.OverlaySource {
-	if r.sessions == nil || r.sessions.Manager == nil || r.sessions.Manager.Promotion == nil {
+	if r.boards == nil || r.boards.Snapshot == nil {
 		return nil
 	}
 	if r.workers == nil || r.workers.Tasks == nil || r.workers.Records == nil {
@@ -137,7 +153,7 @@ func (r recordReaders) newOverlaySource(tctx tools.ToolContext, top recordrelati
 		isWorker:       top.IsWorker,
 		workerID:       top.WorkerID,
 		childSessionID: top.SessionID,
-		mergePlan:      r.sessions.Manager.Promotion.MergePlan(),
+		mergePlan:      r.boards.Snapshot.OverlayMergePlan,
 		tasks:          r.workers.Tasks,
 		records:        r.workers.Records,
 		paths:          session.ResultPaths,
@@ -161,7 +177,7 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID, filterOve
 	if s.isWorker && s.workerID == "" {
 		return nil, nil, nil
 	}
-	tasks, err := s.tasks.ListBySession(ctx, s.projectID, sessionID)
+	tasks, err := s.tasks.ReadableBySession(ctx, s.projectID, sessionID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -180,7 +196,7 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID, filterOve
 			Cause:     err,
 		}
 	}
-	if plan == nil || len(plan.Entries) == 0 {
+	if len(plan.Entries) == 0 && len(plan.UnreadableWorkers) == 0 {
 		return nil, nil, nil
 	}
 	actor := workerrecords.Actor{
@@ -248,6 +264,24 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID, filterOve
 	var gaps []recordrelations.Incomplete
 	top := recordrelations.Topology{IsWorker: s.isWorker, WorkerID: s.workerID}
 	hidden := false
+	named := slices.ContainsFunc(plan.Entries, func(entry api.OverlayMergePlanEntry) bool { return entry.OverlayID == filterOverlay })
+	for _, name := range plan.UnreadableWorkers {
+		if filterOverlay != "" && named {
+			break
+		}
+		w, err := s.records.Resolve(ctx, actor, name)
+		if err != nil {
+			return nil, nil, err
+		}
+		if filterWorker != "" && w.ID != filterWorker {
+			continue
+		}
+		if !top.CanSeeCoordinationRow(recordrelations.OverlayPaths, w.ID, "") {
+			hidden = true
+			continue
+		}
+		gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonUnreadable, Subject: name, Count: 1})
+	}
 	for _, entry := range plan.Entries {
 		id := entry.OverlayID
 		if id == "" || (filterOverlay != "" && id != filterOverlay) {
@@ -289,7 +323,7 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID, filterOve
 			}
 			out = append(out, coordinationrecords.OverlayPathEntry{
 				OverlayID: id, WorkerID: ref.WorkerID, RootID: change.RootID,
-				Path: change.ScopeRel, ChangeKind: kind, Complete: !entry.PreviewStale,
+				Path: change.ScopeRel, ChangeKind: kind, Complete: true,
 			})
 		}
 	}

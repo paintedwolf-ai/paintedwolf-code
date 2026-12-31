@@ -3,6 +3,7 @@ import { For, Show, createEffect, createSignal, flush } from "solid-js";
 import type { ComponentProps } from "@solidjs/web";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatWorkspace } from "./ChatWorkspace.tsx";
+import { upsertAgentWatchInStore } from "../../watches/watches-store.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { createShellStore } from "../../store/shell-store.ts";
 import { createSettingsStore } from "../../store/settings-store.ts";
@@ -133,6 +134,37 @@ describe("chat workspace composition", () => {
     } finally {
       seams.chatThrows = false;
       logged.mockRestore();
+    }
+  });
+
+  it("mounts pending watch proposals in the real ChatWorkspace top chrome", () => {
+    const proposalWatch = {
+      watch_id: "00000000-0000-4000-8000-000000000801",
+      handle: "watch-cw-1",
+      owner_kind: "session" as const,
+      project_id: "project",
+      session_id: "session",
+      state: "live" as const,
+      delivery: "collect" as const,
+      repeat: true,
+      keepable: true,
+      derived: false,
+      conditions: [{ kind: "timer" as const, every_minutes: 90 }],
+      condition_summary: "Every 90 minutes",
+      revision: 1,
+      created_at: "2026-04-20T10:00:00Z",
+      updated_at: "2026-04-20T10:00:00Z",
+      expires_at: "2099-04-20T10:00:00Z",
+      standing_draft: { name: "Build check", prompt: "Check build" },
+    };
+    try {
+      mountChat();
+      expect(seams.stack.proposal?.present()).toBe(false);
+      flush(() => upsertAgentWatchInStore(proposalWatch));
+      expect(seams.stack.proposal?.present()).toBe(true);
+      expect(document.querySelector('[data-testid="watch-proposal-card-watch-cw-1"]')).toBeTruthy();
+    } finally {
+      flush(() => upsertAgentWatchInStore({ ...proposalWatch, state: "terminal", revision: 2 }));
     }
   });
 });

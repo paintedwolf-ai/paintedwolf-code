@@ -11,11 +11,13 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/google/uuid"
@@ -759,13 +761,23 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	}
 	if execCtx.Err() != nil {
 		startedAt := s.clock.Now().UTC()
-		stop := pythonruntime.TerminalStop{
-			Code:   policycode.PythonCancelled,
-			Reason: context.Cause(execCtx).Error(),
-		}
+		var stop pythonruntime.TerminalStop
 		if stopLatch != nil {
 			if existing := stopLatch.Stop(); existing != nil {
 				stop = *existing
+			}
+		}
+		if stop.Code.IsZero() {
+			cause := context.Cause(execCtx)
+			code := policycode.PythonCancelled
+			reason := cause.Error()
+			if errors.Is(cause, errRuntimePrepareTimedOut) {
+				code = policycode.PythonWorkLimitExceeded
+				reason = errRuntimePrepareTimedOut.Error()
+			}
+			stop = pythonruntime.TerminalStop{
+				Code:   code,
+				Reason: reason,
 			}
 		}
 		resp := &ToolResponse{
@@ -874,6 +886,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	}
 	resp.Databases = workspace.databases
 	applyWorkspaceOutcome(resp, workspace.device)
+	stateUnsavedChanges(resp, workspace.device, rootSpecs)
 	s.finalizeResponse(ctx, req, resp, startedAt, memAdm, memDoc)
 	return resp, nil
 }
@@ -897,6 +910,75 @@ func applyWorkspaceOutcome(resp *ToolResponse, workspace *workspaceDevice) {
 			}
 		}
 	}
+}
+
+// stateUnsavedChanges fails a run whose program ended well but whose file
+// changes did not all reach the project, and says so where the program's own
+// errors are read. A stop already has its explanation.
+func stateUnsavedChanges(resp *ToolResponse, workspace *workspaceDevice, roots []pythondocuments.RootSpec) {
+	report := resp.Settlement
+	if resp.Stop != nil || resp.ExitCode != 0 || report == nil {
+		return
+	}
+	unsaved, reason := missingChanges(report), ""
+	switch {
+	case report.PartialFailure != nil:
+		reason = report.PartialFailure.Error()
+		// The operating system's own words, without the host's file steps.
+		var errno syscall.Errno
+		if errors.As(report.PartialFailure, &errno) {
+			reason = errno.Error()
+		}
+	case workspace == nil || !workspace.unsettled || len(unsaved) == 0:
+		return
+	}
+	saved := make([]pythonruntime.CanonicalTarget, len(report.Published))
+	for i, change := range report.Published {
+		saved[i] = change.Target
+	}
+	resp.ExitCode = 1
+	if resp.Stderr != "" && !strings.HasSuffix(resp.Stderr, "\n") {
+		resp.Stderr += "\n"
+	}
+	resp.Stderr += pythoncatalog.ChangesNotSaved(changedNames(unsaved, roots), changedNames(saved, roots), reason) + "\n"
+}
+
+// missingChanges names every change that is not on disk now: dropped with the
+// whole settlement, failed, or still owed.
+func missingChanges(report *pythonruntime.SettlementReport) []pythonruntime.CanonicalTarget {
+	missing := slices.Clone(report.Discarded)
+	for _, failed := range report.Failed {
+		// A move can write its destination and then fail to remove its source.
+		written := failed.Operation == pythonruntime.WorkspaceMove && slices.ContainsFunc(report.Published, func(change pythonruntime.PublishedChange) bool {
+			return change.Target == failed.Target
+		})
+		if !written {
+			missing = append(missing, failed.Target)
+		}
+	}
+	return append(missing, report.Waiting...)
+}
+
+// changedNames lists changed files as the program can open them: relative in
+// its default folder, in full elsewhere. A long list ends with a count.
+func changedNames(targets []pythonruntime.CanonicalTarget, roots []pythondocuments.RootSpec) []string {
+	const most = 20
+	var names []string
+	for _, target := range targets {
+		name := target.RelPath
+		for _, root := range roots {
+			if root.ID == target.RootID && root.Branch == target.Branch && !root.Default && root.GuestPath != "" {
+				name = path.Join(root.GuestPath, name)
+			}
+		}
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	if len(names) > most {
+		names = append(names[:most:most], fmt.Sprintf("and %d more", len(names)-most))
+	}
+	return names
 }
 
 func (s *Service) newDurableExecutionID() string {

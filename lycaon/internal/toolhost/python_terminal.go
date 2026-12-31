@@ -2,7 +2,6 @@ package toolhost
 
 import (
 	"errors"
-	"maps"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
@@ -32,13 +31,9 @@ func refusedPythonFileChange(resp *portablepython.ToolResponse) *toolrejection.T
 	if reject == nil {
 		return nil
 	}
-	out := *reject
-	out.Data = maps.Clone(reject.Data)
-	if out.Data == nil {
-		out.Data = map[string]any{}
-	}
+	out := reject.Clone()
 	out.Data["tool"] = "python"
-	return &out
+	return out
 }
 
 // pythonTerminalRejectionForTurn answers for a program that did not end well,

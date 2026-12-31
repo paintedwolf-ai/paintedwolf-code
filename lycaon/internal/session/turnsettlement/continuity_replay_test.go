@@ -600,6 +600,17 @@ func TestParkedWorkerKeepsEveryConsumerOutstanding(t *testing.T) {
 func TestDirectAssignmentWithoutWorkersReportsAndSettlesOnce(t *testing.T) {
 	ctx := t.Context()
 	f := newReplayFixture(t, "direct-assignment")
+	hub := events.NewMemoryHub()
+	status := execution.NewStatus(f.sessionStore.Sessions, f.sessionStore.Transcript)
+	status.SetPublisher(&events.Publisher{Hub: hub})
+	f.settlement = turnsettlement.New(f.sessionStore.Sessions, replayGate{}, &promptstate.MutexRegistry{}, status, nil, &batchcontrol.Service{})
+	f.settlement.SetRuntime(f.rt)
+	f.settlement.SetProgress(f.progressStore)
+
+	eventsCh, unsubscribe, err := hub.Subscribe(ctx, events.Subscription{Project: f.projectID, Viewer: testutil.HostOwner()})
+	testutil.FailErr(t, "subscribe hub", err)
+	defer unsubscribe()
+
 	history := []api.Message{
 		{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Explain the layout."},
 	}
@@ -614,7 +625,48 @@ func TestDirectAssignmentWithoutWorkersReportsAndSettlesOnce(t *testing.T) {
 	f.settlement.Begin(f.sess.ID)
 	f.settlement.NoteEligibility(f.sess.ID, disp)
 	testutil.FailErr(t, "finish direct turn", f.settlement.Finish(ctx, f.sess.ID, false, false, ""))
+	if !f.settlement.Pending(f.sess.ID) {
+		t.Fatal("expected direct eligible turn to register pending settlement before SettlePending")
+	}
 	testutil.FailErr(t, "settle direct turn", f.settlement.SettlePending(ctx, f.sess.ID))
+	testutil.FailErr(t, "repeat settle direct turn", f.settlement.SettlePending(ctx, f.sess.ID))
+
+	gotSess, err := f.sessionStore.Sessions.Get(ctx, f.sess.ID)
+	testutil.FailErr(t, "get settled session", err)
+	if gotSess.Status != api.SessionStatusIdle {
+		t.Fatalf("session status = %q, want idle", gotSess.Status)
+	}
+	if f.settlement.Pending(f.sess.ID) {
+		t.Fatal("pending settlement was not cleared after SettlePending")
+	}
+	if got := f.countPublishedReports(); got != 1 {
+		t.Fatalf("published reports after repeat settle = %d, want 1", got)
+	}
+	var idleDispositions []api.SessionIdleDisposition
+	for {
+		select {
+		case env := <-eventsCh:
+			raw, marshalErr := json.Marshal(env.Data)
+			testutil.FailErr(t, "marshal event data", marshalErr)
+			var ev api.SessionEvent
+			if json.Unmarshal(raw, &ev) == nil && ev.IdleDisposition != "" {
+				idleDispositions = append(idleDispositions, ev.IdleDisposition)
+			}
+		default:
+			goto doneDrain
+		}
+	}
+doneDrain:
+	if len(idleDispositions) != 1 || idleDispositions[0] != api.SessionIdleDispositionCompleted {
+		t.Fatalf("idle dispositions = %v, want [completed]", idleDispositions)
+	}
+
+	// Contrast: a live open progress obligation must prevent idle settlement.
+	progresstest.SeedRows(t, f.progressStore, f.sess.ID, progress.RowSpec{Label: "Still open"})
+	blockedDisp := f.guards.CheckReportEligibility(ctx, f.sess, history, "implement_investigate", nil)
+	if blockedDisp == nil || blockedDisp.Status != promptresult.EligibilityStatusBlocked {
+		t.Fatalf("open progress row must block direct eligibility, got %+v", blockedDisp)
+	}
 }
 
 func TestContinuityReplay_ColdRestartCompactionAndGenuineHold(t *testing.T) {

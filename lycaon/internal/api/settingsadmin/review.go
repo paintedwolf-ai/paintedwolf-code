@@ -21,15 +21,15 @@ func (s *Handler) HandleGetReview(w http.ResponseWriter, r *http.Request) {
 		requestscope.ScopeError(s.responses, w, r, err)
 		return
 	}
-	s.writeReview(w, r, scope, ref)
-}
-
-func (s *Handler) writeReview(w http.ResponseWriter, r *http.Request, scope llm.SettingsScope, ref settings.ProjectRef) {
 	snap, err := s.Service.Review.Snapshot(scope, ref.Dir)
 	if err != nil {
 		s.responses.InternalError(w, r, err)
 		return
 	}
+	s.writeReview(w, r, scope, ref, snap)
+}
+
+func (s *Handler) writeReview(w http.ResponseWriter, r *http.Request, scope llm.SettingsScope, ref settings.ProjectRef, snap settings.ReviewSnapshot) {
 	skips, err := s.reviewSkips(r, scope, ref)
 	if err != nil {
 		s.responses.InternalError(w, r, err)
@@ -108,7 +108,8 @@ func (s *Handler) HandleUpdateReview(w http.ResponseWriter, r *http.Request) {
 			cfg = settings.ReviewFromDTO(req)
 		}
 	}
-	if err := s.Service.Review.PutScoped(scope, projectDir, cfg, req.ExpectedRevision); err != nil {
+	snapAfter, err := s.Service.Review.PutScoped(scope, projectDir, cfg, req.ExpectedRevision)
+	if err != nil {
 		if ProjectSettingsWriteError(s.responses, w, err) {
 			return
 		}
@@ -120,5 +121,5 @@ func (s *Handler) HandleUpdateReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	projectview.PublishSettings(s.Events, s.Projects, r.Context(), wire.SettingsAreaReview, string(scope), projectDir, "updated")
-	s.writeReview(w, r, scope, ref)
+	s.writeReview(w, r, scope, ref, snapAfter)
 }

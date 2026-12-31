@@ -38,6 +38,11 @@ func TestExpandFieldsQuotingSplittingAndParameters(t *testing.T) {
 		{"quoted at-sign with none", `: "$@"`, nil, []string{}},
 		{"quoted at-sign with empty quotes", `: "$@"""`, nil, []string{""}},
 		{"quoted at-sign keeps operands", `: "$@"`, []string{"a b", ""}, []string{"a b", ""}},
+		{"quoted at-sign empty offset slice", `: "${@:2}"`, []string{"x"}, []string{}},
+		{"quoted at-sign zero length slice", `: "${@:1:0}"`, []string{"x"}, []string{}},
+		{"quoted at-sign slice keeps one empty element", `: "${@:1:1}"`, []string{""}, []string{""}},
+		{"quoted at-sign slice with literal neighbor", `: "x${@:2}"`, []string{"x"}, []string{"x"}},
+		{"quoted at-sign slice with explicit empty quotes", `: "${@:2}"""`, []string{"x"}, []string{""}},
 		{"quoted at-sign joins neighbours", `: "x$@y"`, []string{"1", "2"}, []string{"x1", "2y"}},
 		{"unquoted at-sign splits", `: $@ $*`, []string{"a b", "c"}, []string{"a", "b", "c", "a", "b", "c"}},
 		{"quoted star joins", `: "$*"`, []string{"a", "b c"}, []string{"a b c"}},
@@ -87,6 +92,16 @@ func TestTildeWithoutHomeStaysLiteral(t *testing.T) {
 	got := fieldValues(t, expander, testScope(t, memory, nil), parsedWords(t, `: ~/x`)[1:])
 	if !reflect.DeepEqual(got, []string{"~/x"}) {
 		t.Fatalf("tilde without HOME = %q", got)
+	}
+}
+
+func TestReservedFolderGlobStaysLiteralInMemoryFixture(t *testing.T) {
+	memory := testMemory(t)
+	files := memoryFiles{"": namedEntries("a", 2)}
+	expander, _ := fixtureExpander(t, files, memory)
+	got := fieldValues(t, expander, testScope(t, memory, nil), parsedWords(t, `: $RESERVED_DIR/*`)[1:])
+	if !reflect.DeepEqual(got, []string{"/*"}) {
+		t.Fatalf("unset reserved folder glob = %q, want [\"/*\"]", got)
 	}
 }
 

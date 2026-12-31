@@ -57,17 +57,17 @@ export function SummaryLine(props: {
         setClamped(false);
         return;
       }
-      if (!sectionEl || !measureEl || isExpanded || typeof ResizeObserver === "undefined") return;
+      if (!sectionEl || !measureEl || isExpanded) return;
       const check = () => {
         const style = getComputedStyle(sectionEl);
         const lines = Number.parseFloat(style.getPropertyValue("--den-activity-summary-lines")) || 3;
         const lineHeight = Number.parseFloat(getComputedStyle(measureEl).lineHeight) || 0;
         setClamped(lineHeight > 0 && measureEl.getBoundingClientRect().height > lines * lineHeight + 1);
       };
-      const observer = new ResizeObserver(check);
-      observer.observe(measureEl);
+      const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(check);
+      observer?.observe(measureEl);
       check();
-      return () => observer.disconnect();
+      return () => observer?.disconnect();
     },
   );
   return (

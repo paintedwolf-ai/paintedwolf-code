@@ -94,8 +94,11 @@ func UnacceptedArgs(c *toolvocab.Catalog, text string, schema func(tool string) 
 		if !ok {
 			continue
 		}
-		for _, issue := range validateCallAgainstSchema(ex, s) {
+		for _, issue := range ValidateCallExample(ex, s) {
 			arg := issue.Path
+			if arg == "" {
+				arg = issue.Span
+			}
 			if issue.Kind == ClaimIssueEnumRejected && issue.Value != "" {
 				arg = issue.Path + "=" + issue.Value
 			}
@@ -144,7 +147,7 @@ func ValidateAttributedClaims(
 			continue
 		}
 		if s, ok := schema(ex.Tool); ok {
-			issues = append(issues, validateCallAgainstSchema(ex, s)...)
+			issues = append(issues, ValidateCallExample(ex, s)...)
 		}
 	}
 	for _, bs := range ExtractInlineBackticks(text) {
@@ -194,24 +197,10 @@ func validateToolPath(tool string, s map[string]any, rest, span string, line int
 
 // ValidateCallExample validates one parsed CallExample against a projected schema.
 func ValidateCallExample(ex CallExample, projSchema map[string]any) []AttributedClaimIssue {
-	if issues := validateCallAgainstSchema(ex, projSchema); len(issues) > 0 {
-		return issues
-	}
-	if !ex.HasEllipsis && !ex.HasPlaceholder && len(ex.BareIdents) == 0 && len(ex.Args) == 0 {
-		if err := tools.ValidateToolArgs(projSchema, map[string]any{}); err != nil {
-			return []AttributedClaimIssue{{
-				Kind: ClaimIssueSchemaValidate, Tool: ex.Tool, AttributedTools: []string{ex.Tool}, Span: ex.Raw, Line: ex.Line,
-				Reason: fmt.Sprintf("complete call fails %s schema: %v", ex.Tool, err),
-			}}
-		}
-	}
-	return nil
+	return validateCallAgainstSchema(ex, projSchema)
 }
 
 func validateCallAgainstSchema(ex CallExample, projSchema map[string]any) []AttributedClaimIssue {
-	if len(ex.Args) == 0 && len(ex.BareIdents) == 0 {
-		return nil
-	}
 	var issues []AttributedClaimIssue
 	for _, bare := range ex.BareIdents {
 		if !schemaAcceptsBareIdent(ex.Tool, projSchema, bare) {
@@ -250,7 +239,7 @@ func isCompleteCallExample(ex CallExample, projSchema map[string]any) bool {
 		return true
 	}
 	if len(ex.Args) == 0 {
-		return false
+		return !ex.HasPlaceholder
 	}
 	req := requiredSet(projSchema)
 	for name := range req {

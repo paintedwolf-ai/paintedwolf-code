@@ -36,7 +36,7 @@ func TestOpenEditorDocumentValidatesRequestFields(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			failure := expectCode(t, "open "+tc.name, f.serve(t, http.MethodPost, f.projectPath(""), tc.body), tc.code)
+			failure := expectCode(t, "open "+tc.name, f.serve(t, http.MethodPost, f.projectPath("?checkout_target=project"), tc.body), tc.code)
 			if tc.field != "" && failure.Details["field"] != tc.field {
 				t.Fatalf("refused field = %v, want %s", failure.Details["field"], tc.field)
 			}
@@ -51,11 +51,11 @@ func TestOpenEditorDocumentRefusesUnavailableTargets(t *testing.T) {
 		return f.serve(t, http.MethodPost, target, wire.OpenEditorDocumentRequest{Path: path, RootID: f.project.Roots[0].ID, ClientID: "window"})
 	}
 	expectCode(t, "unknown project", open("/v1/projects/"+uuid.NewString()+"/editor-documents", "a.txt"), wire.ApiErrorCodeProjectNotFound)
-	expectCode(t, "unplaced chat", open(f.projectPath("?session_id="+uuid.NewString()), "a.txt"), wire.ApiErrorCodeSessionNotFound)
-	expectCode(t, "binary file", open(f.projectPath(""), "blob.bin"), wire.ApiErrorCodeSourceBinary)
+	expectCode(t, "unplaced chat", open(f.projectPath("?session_id="+uuid.NewString()+"&checkout_target=project"), "a.txt"), wire.ApiErrorCodeSessionNotFound)
+	expectCode(t, "binary file", open(f.projectPath("?checkout_target=project"), "blob.bin"), wire.ApiErrorCodeSourceBinary)
 
 	testutil.FailErr(t, "begin project mutation", f.h.MutationGate.BeginMutation(f.project.ID))
-	expectCode(t, "changing project", open(f.projectPath(""), "a.txt"), wire.ApiErrorCodeProjectMutationInProgress)
+	expectCode(t, "changing project", open(f.projectPath("?checkout_target=project"), "a.txt"), wire.ApiErrorCodeProjectMutationInProgress)
 	f.h.MutationGate.EndMutation(f.project.ID)
 	f.open(t, "a.txt", "window")
 }
@@ -67,12 +67,12 @@ func TestReopenOmitsBaseTheRetainedReplicaAlreadyHolds(t *testing.T) {
 		t.Fatalf("dirty draft = %+v, want the disk base carried", dirty)
 	}
 	request := wire.OpenEditorDocumentRequest{Path: "a.txt", RootID: f.project.Roots[0].ID, ClientID: "window"}
-	fresh := decodeStatus[wire.EditorDocument](t, "reopen without replica", f.serve(t, http.MethodPost, f.projectPath(""), request), http.StatusCreated)
+	fresh := decodeStatus[wire.EditorDocument](t, "reopen without replica", f.serve(t, http.MethodPost, f.projectPath("?checkout_target=project"), request), http.StatusCreated)
 	if fresh.ID != dirty.ID || fresh.BaseContent == nil {
 		t.Fatalf("reopen without replica = %+v, want the same document with its base", fresh)
 	}
 	request.Replica = &wire.RetainedReplica{DocumentID: fresh.ID, Epoch: fresh.Epoch, StateVector: fresh.StateVector, BaseSHA256: fresh.BaseSHA256}
-	retained := decodeStatus[wire.EditorDocument](t, "reopen with replica", f.serve(t, http.MethodPost, f.projectPath(""), request), http.StatusCreated)
+	retained := decodeStatus[wire.EditorDocument](t, "reopen with replica", f.serve(t, http.MethodPost, f.projectPath("?checkout_target=project"), request), http.StatusCreated)
 	if retained.BaseContent != nil {
 		t.Fatal("reopen resent the base a retained replica already holds")
 	}

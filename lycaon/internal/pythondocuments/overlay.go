@@ -30,6 +30,7 @@ type overlayNode struct {
 	data               []byte
 	text               *Text // instead of data until the first change
 	mode               fs.FileMode
+	modeExplicit       bool
 	accessTime         time.Time
 	modTime            time.Time
 	atimeExplicit      bool
@@ -44,15 +45,21 @@ type overlayNode struct {
 	contentModified    bool
 	unlinked           bool
 	openHandles        int
-	originTarget       *pythonruntime.CanonicalTarget
-	mutationSeq        uint64
-	parentOpID         string
-	writeOriginFrame   *pythonruntime.DeclaredFrame
-	flushCloseFrame    *pythonruntime.DeclaredFrame
-	hostPath           string
-	keptHostContent    bool
-	origin             evidence.ExternalContent
-	originTracked      bool
+	lazyHostTarget     *pythonruntime.CanonicalTarget
+	// host is where this file or folder stood when the program found it, and
+	// stays the same through every rename. Nil means the program created it.
+	host *pythonruntime.CanonicalTarget
+	// materialized marks a folder whose whole content is in the overlay, so
+	// what stands at its path on the host no longer shows through.
+	materialized     bool
+	mutationSeq      uint64
+	parentOpID       string
+	writeOriginFrame *pythonruntime.DeclaredFrame
+	flushCloseFrame  *pythonruntime.DeclaredFrame
+	hostPath         string
+	keptHostContent  bool
+	origin           evidence.ExternalContent
+	originTracked    bool
 }
 
 func (n *overlayNode) size() int64 {
@@ -110,14 +117,9 @@ type OverlayAdapter struct {
 	hostContent hostContent
 	now         func() time.Time
 
-	defaultRoot    RootSpec
-	rootsByID      map[string]RootSpec
-	rootsByLbl     map[string]RootSpec
-	mountList      []RootSpec
-	blockedPaths   []string
-	sharedTempPath string
-	cwd            string
-	roFiles        map[CanonicalKey][]byte
+	mounts  *mountTable
+	cwd     string
+	roFiles map[CanonicalKey][]byte
 
 	pins *RevisionPinTable
 
@@ -125,6 +127,7 @@ type OverlayAdapter struct {
 	overlay     map[CanonicalKey]*overlayNode
 	readObjects map[CanonicalKey]*overlayNode
 	scratch     map[CanonicalKey]*overlayNode
+	removed     []*overlayNode // what the program found and deleted or replaced
 	dirModTime  map[CanonicalKey]time.Time
 	texts       map[*Text]struct{} // may be open files
 	nextSeq     uint64
@@ -140,66 +143,28 @@ func NewOverlayAdapter(cfg OverlayConfig) *OverlayAdapter {
 	if now == nil {
 		now = time.Now
 	}
-	rootsByID := make(map[string]RootSpec, len(cfg.Roots))
-	rootsByLbl := make(map[string]RootSpec, len(cfg.Roots))
-	var defaultRoot RootSpec
-	hasDefault := false
-	for _, r := range cfg.Roots {
-		if r.ID == "" {
-			r.ID = "default"
-		}
-		if r.Label == "" {
-			r.Label = r.ID
-		}
-		rootsByID[r.ID] = r
-		rootsByLbl[r.Label] = r
-		if r.Default || !hasDefault {
-			defaultRoot = r
-			hasDefault = true
-		}
-	}
-	if !hasDefault {
-		defaultRoot = RootSpec{ID: "default", Label: "workspace", Default: true}
-		rootsByID[defaultRoot.ID] = defaultRoot
-		rootsByLbl[defaultRoot.Label] = defaultRoot
-	}
 	roFiles := make(map[CanonicalKey][]byte, len(cfg.ReadOnlyFiles))
 	for k, v := range cfg.ReadOnlyFiles {
 		roFiles[k] = append([]byte(nil), v...)
 	}
 	a := &OverlayAdapter{
-		executionID:    cfg.ExecutionID,
-		store:          cfg.Store,
-		evidence:       cfg.Evidence,
-		hostContent:    hostContent{rules: cfg.ReadRules},
-		now:            now,
-		defaultRoot:    defaultRoot,
-		rootsByID:      rootsByID,
-		rootsByLbl:     rootsByLbl,
-		mountList:      append([]RootSpec(nil), cfg.Roots...),
-		blockedPaths:   append([]string(nil), cfg.BlockedPaths...),
-		sharedTempPath: cfg.SharedTempPath,
-		cwd:            cleanRelPath(cfg.CWD),
-		roFiles:        roFiles,
-		overlay:        make(map[CanonicalKey]*overlayNode),
-		readObjects:    make(map[CanonicalKey]*overlayNode),
-		scratch:        make(map[CanonicalKey]*overlayNode),
-		dirModTime:     make(map[CanonicalKey]time.Time),
-		texts:          make(map[*Text]struct{}),
-		nextInode:      100_000,
+		executionID: cfg.ExecutionID,
+		store:       cfg.Store,
+		evidence:    cfg.Evidence,
+		hostContent: hostContent{rules: cfg.ReadRules},
+		now:         now,
+		mounts:      newMountTable(cfg),
+		cwd:         cleanRelPath(cfg.CWD),
+		roFiles:     roFiles,
+		overlay:     make(map[CanonicalKey]*overlayNode),
+		readObjects: make(map[CanonicalKey]*overlayNode),
+		scratch:     make(map[CanonicalKey]*overlayNode),
+		dirModTime:  make(map[CanonicalKey]time.Time),
+		texts:       make(map[*Text]struct{}),
+		nextInode:   100_000,
 	}
-	a.pins = NewRevisionPinTableWithKeyFn(now, a.canonicalKey)
+	a.pins = NewRevisionPinTableWithKeyFn(now, a.mounts.canonicalKey)
 	return a
-}
-
-func (a *OverlayAdapter) canonicalKey(target pythonruntime.CanonicalTarget) CanonicalKey {
-	k := CanonicalKeyOf(target)
-	if k.Namespace == pythonruntime.NamespaceWorkspace && k.RelPath != "" {
-		if r, ok := a.rootsByID[k.RootID]; ok && r.Folding.Folds() {
-			k.RelPath = r.Folding.RelKey(k.RelPath)
-		}
-	}
-	return k
 }
 
 // Pins returns the adapter's canonical earliest-base revision pin table.
@@ -349,7 +314,7 @@ func (a *OverlayAdapter) pinHostRevisionLocked(ctx context.Context, target pytho
 // changed. If it found nothing and another program then makes the file, the
 // program may not replace that file.
 func (a *OverlayAdapter) lookedLocked(target pythonruntime.CanonicalTarget, errno pythonruntime.Errno) {
-	if _, changed := a.overlay[a.canonicalKey(target)]; changed || target.Namespace != pythonruntime.NamespaceWorkspace {
+	if _, changed := a.overlay[a.mounts.canonicalKey(target)]; changed || target.Namespace != pythonruntime.NamespaceWorkspace {
 		return
 	}
 	if errno == pythonruntime.ErrnoENOENT {

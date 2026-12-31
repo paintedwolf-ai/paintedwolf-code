@@ -82,6 +82,7 @@ type processTable struct {
 	pids             map[string][]int
 	detachingRoots   map[string][]string
 	deletingProjects map[string]bool
+	fencedProjects   map[string]int
 	deletingSessions map[string]bool
 	sequences        map[string]*outputSequence
 	closed           bool
@@ -164,6 +165,7 @@ func NewRegistry(cfg Config, hooks Hooks) *Registry {
 		pids:             make(map[string][]int),
 		detachingRoots:   make(map[string][]string),
 		deletingProjects: make(map[string]bool),
+		fencedProjects:   make(map[string]int),
 		deletingSessions: make(map[string]bool),
 		sequences:        make(map[string]*outputSequence),
 		maxBackground:    cfg.MaxBackground,

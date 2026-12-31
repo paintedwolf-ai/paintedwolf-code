@@ -360,7 +360,7 @@ func TestParseCapabilityRequestCredentialStore(t *testing.T) {
 			t.Fatalf("credential_store: %#v reject = %+v, want SANDBOX_CAPABILITY_REQUEST_INVALID", invalid, reject)
 		}
 	}
-	for _, toolName := range []string{"command", "verify"} {
+	for _, toolName := range []string{"command"} {
 		contract, ok := toolcontract.Lookup(toolName)
 		if !ok {
 			t.Fatalf("missing contract %q", toolName)

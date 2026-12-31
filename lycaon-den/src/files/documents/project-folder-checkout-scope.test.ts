@@ -443,7 +443,7 @@ describe("project folder checkout scope with host worktree_id", () => {
       tabDrag.onTabPointerDown(projectKey, downPrimary);
       window.dispatchEvent(makePointer("pointermove", 20, 120));
       window.dispatchEvent(makePointer("pointerup", 20, 120));
-      expect(openInNewWindow).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => expect(openInNewWindow).toHaveBeenCalledTimes(1));
       expect(openInNewWindow).toHaveBeenCalledWith(projectKey, expect.anything());
 
       // Pull off linked-worktree tab -> opens in new window carrying its checkout identity.
@@ -453,7 +453,7 @@ describe("project folder checkout scope with host worktree_id", () => {
       tabDrag.onTabPointerDown(linkedKey, downLinked);
       window.dispatchEvent(makePointer("pointermove", 20, 120));
       window.dispatchEvent(makePointer("pointerup", 20, 120));
-      expect(openInNewWindow).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => expect(openInNewWindow).toHaveBeenCalledTimes(1));
       expect(openInNewWindow).toHaveBeenCalledWith(linkedKey, expect.anything());
 
       // Pull off worker overlay tab -> blocked.
@@ -463,6 +463,8 @@ describe("project folder checkout scope with host worktree_id", () => {
       tabDrag.onTabPointerDown(workerKey, downWorker);
       window.dispatchEvent(makePointer("pointermove", 20, 120));
       window.dispatchEvent(makePointer("pointerup", 20, 120));
+      // Allow the same clean-draft publication turn as the two allowed transfers.
+      await Promise.resolve();
       expect(openInNewWindow).not.toHaveBeenCalled();
     } finally {
       disposeDrag();

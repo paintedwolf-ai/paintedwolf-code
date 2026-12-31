@@ -19,6 +19,7 @@ import { createSessionCreation } from "./session-creation.ts";
 
 const connection = vi.hoisted(() => ({
   getLycaonClient: vi.fn(),
+  connectAppBackend: vi.fn(),
   projectEventsAreSubscribed: vi.fn(() => true),
   subscribeProjectEvents: vi.fn(),
   waitForProjectEvents: vi.fn(async () => true),
@@ -69,7 +70,7 @@ function setup() {
       conversationInLayout: () => true,
       sessionSwitchDeps,
     });
-    return { shell, start, observed, resolveProject, createProject, projects, sessionSwitchDeps };
+    return { shell, start, client, observed, resolveProject, createProject, projects, sessionSwitchDeps };
   });
 }
 
@@ -87,6 +88,23 @@ describe("session creation presentation", () => {
     await request;
     expect(creation.projects.byId("p1")).toBeUndefined();
     expect(creation.sessionSwitchDeps).not.toHaveBeenCalled();
+  });
+
+  it("creates nothing for an opening that was replaced while the app was still connecting", async () => {
+    const creation = setup();
+    connection.getLycaonClient.mockReturnValue(null);
+    const connecting: ((client: unknown) => void)[] = [];
+    connection.connectAppBackend.mockImplementation(() => new Promise((resolve) => { connecting.push(resolve); }));
+    const replaced = creation.start({ kind: "new-project" });
+    void creation.start({ kind: "new-project" });
+    expect(connecting).toHaveLength(2);
+
+    creation.resolveProject(wireProject("/repo", "p1"));
+    connecting[0]!(creation.client);
+    expect(await replaced).toBe(false);
+    expect(creation.createProject).not.toHaveBeenCalled();
+    expect(creation.projects.byId("p1")).toBeUndefined();
+    expect(creation.shell.state.opening).not.toBeNull();
   });
 });
 

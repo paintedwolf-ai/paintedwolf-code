@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -153,10 +154,13 @@ func TestSQLQueueDecisionSuspendsWithoutTerminalResult(t *testing.T) {
 	})
 	testutil.FailErr(t, "claim worker", err)
 
-	testdbseed.InsertSession(t, database, "child-1", testdbseed.DefaultProjectID)
+	testdbseed.InsertChildSession(t, database, "child-1", "parent-1")
 	_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET child_session_id = ? WHERE id = ?`, "child-1", id)
 	testutil.FailErr(t, "bind child", err)
-	testutil.FailErr(t, "record decision", sessiondecisions.NewSQL(database).Put(t.Context(), api.WorkerDecisionRequest{ChildSessionID: "child-1", WorkerID: id, Question: "Choose", Options: []string{"A", "B"}}))
+	testdbseed.InsertWorkerRound(t, database, id)
+	if _, putErr := sessiondecisions.NewSQL(database).Put(t.Context(), api.WorkerDecisionRequest{ChildSessionID: "child-1", WorkerID: id, Question: "Choose", Options: []string{"A", "B"}}); putErr != nil {
+		testutil.FailErr(t, "record decision", putErr)
+	}
 	won, err := queue.Complete(t.Context(), claimed, api.WorkerResult{Status: "needs_decision", Summary: "choose"})
 	testutil.FailErr(t, "suspend worker", err)
 	if !won {
@@ -898,8 +902,8 @@ func assertOutboxFailureRollsBackStarts(
 		"scope":      map[string]any{"mode": "read"},
 	}, false)
 	outbox.failNext.Store(false)
-	if err == nil {
-		t.Fatal("task succeeded despite outbox staging failure")
+	if err == nil || !strings.Contains(err.Error(), "simulated outbox staging failure") {
+		t.Fatalf("task err = %v, want simulated outbox staging failure", err)
 	}
 
 	outbox.failNext.Store(true)
@@ -908,8 +912,8 @@ func assertOutboxFailureRollsBackStarts(
 		"instructions": "should roll back round 3",
 	}, false)
 	outbox.failNext.Store(false)
-	if err == nil {
-		t.Fatal("instruct_worker succeeded despite outbox staging failure")
+	if err == nil || !strings.Contains(err.Error(), "simulated outbox staging failure") {
+		t.Fatalf("instruct_worker err = %v, want simulated outbox staging failure", err)
 	}
 
 	var workersAfter, jobsAfter, roundsAfter int

@@ -351,6 +351,9 @@ func TestPreexistingUntouchedRenameUsesInventorySnapshotDigest(t *testing.T) {
 	seedContent := "preexisting\n"
 	seedSHA := sourceblob.ContentSHA([]byte(seedContent))
 	writeRootFile(t, root, "seed.txt", seedContent)
+	olderTrackedContent := "older snapshot bytes\n"
+	olderTrackedSHA := sourceblob.ContentSHA([]byte(olderTrackedContent))
+	writeRootFile(t, root, "tracked.txt", olderTrackedContent)
 
 	// Initial inventory captures seed.txt in the immutable snapshot manifest without
 	// creating a sparse source_branch_heads row.
@@ -404,6 +407,9 @@ func TestPreexistingUntouchedRenameUsesInventorySnapshotDigest(t *testing.T) {
 	// Tracked file rename must ALWAYS prefer its newer ledger head digest over an older snapshot.
 	trackRootFile(t, store, ctx, root, "tracked.txt", "newer tracked bytes\n")
 	newerSHA := sourceblob.ContentSHA([]byte("newer tracked bytes\n"))
+	if olderTrackedSHA == newerSHA {
+		t.Fatal("test setup requires distinct snapshot and tracked digests")
+	}
 	testutil.FailErr(t, "rename tracked", os.Rename(filepath.Join(root, "tracked.txt"), filepath.Join(root, "tracked_moved.txt")))
 	prepTracked, err := store.Prepare(ctx, []RecordInput{{
 		RecordLocation: RecordLocation{RootID: "r1", Path: "tracked_moved.txt", FromRootID: "r1", FromPath: "tracked.txt", EntryKind: EntryKindFile},

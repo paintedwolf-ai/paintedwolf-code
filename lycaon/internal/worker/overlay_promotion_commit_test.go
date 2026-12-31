@@ -711,7 +711,7 @@ func TestPromotionLeaseExpiryReclaimPreventsDuplicateLanding(t *testing.T) {
 		t.Fatal("missing overlay-lease-job")
 	}
 	promote := PromoteRootsForTask(task, f.merge.taskRootRefs(ctx, task))
-	tx, err := beginPromoteTransaction(f.merge.hostDataDirFor(task), task.ID, []promoteMutation{{
+	tx, err := beginPromoteTransaction(promoteTestDir(t, f.merge, task), task.ID, []promoteMutation{{
 		path:           "app.go",
 		original:       []byte("package app\nconst Ver = 1\n"),
 		originalExists: true,
@@ -1168,6 +1168,8 @@ func assertOverlayReportRestartBeforeCommit(t *testing.T, ctx context.Context,
 	bridge := &SessionOutcomeBridge{Workers: tracker, Loop: tracker, Results: tracker, State: tracker, Closure: tracker}
 	poller := NewLocalWorkerPoller(f.svcs.Queue, f.svcs.Queue.reads, exec, DefaultWorkersConfig(), bridge)
 	testutil.FailErr(t, "maintain after restart", poller.maintain(ctx))
+	poller.claimAvailable(ctx)
+	poller.inflight.Wait()
 
 	if exec.calls != 0 {
 		t.Fatalf("executor re-ran %d times after committed validated report", exec.calls)
@@ -1351,7 +1353,7 @@ func TestRestartBoundaryAroundPromotionCommit(t *testing.T) {
 			t.Fatal("missing job")
 		}
 		promote := PromoteRootsForTask(task, f.merge.taskRootRefs(ctx, task))
-		tx, err := beginPromoteTransaction(f.merge.hostDataDirFor(task), task.ID, []promoteMutation{{
+		tx, err := beginPromoteTransaction(promoteTestDir(t, f.merge, task), task.ID, []promoteMutation{{
 			path:           "service.go",
 			original:       []byte("package svc\nconst State = \"before\"\n"),
 			originalExists: true,
@@ -1410,7 +1412,7 @@ func TestRestartBoundaryAroundPromotionCommit(t *testing.T) {
 		if !ok {
 			t.Fatal("missing job")
 		}
-		hostDataDir := f.merge.hostDataDirFor(task)
+		hostDataDir := promoteTestDir(t, f.merge, task)
 		promote := PromoteRootsForTask(task, f.merge.taskRootRefs(ctx, task))
 		tx, err := beginPromoteTransaction(hostDataDir, task.ID, []promoteMutation{{
 			path:           "service.go",

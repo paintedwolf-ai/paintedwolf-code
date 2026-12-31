@@ -21,6 +21,9 @@ type WorkerCycleGuardDeps struct {
 	PendingObligations func(ctx context.Context, sessionID string) (workflowfacts.PendingObligations, error)
 	// RepoKnownEmpty reports whether the session workspace is empty.
 	RepoKnownEmpty func(ctx context.Context, workspacePath string) bool
+	// Starting are the workers that the same request starts before this one. One
+	// that waits for another worker takes no slot.
+	Starting []api.WorkerTask
 }
 
 // ObserveTaskDispatch publishes the requested worker's guard facts for any
@@ -67,9 +70,7 @@ func ObserveTaskDispatch(
 		observeCoordinatorTaskScope(gc, policycode.RepoEmptyReadOnlyWorker.String(), scope, nil, caps, agentType, "")
 		return nil
 	}
-	if rejection, vErr := ValidateStackedBase(ctx, deps.Workers, sess.ID, sess.WorkspacePath, scope); vErr != nil {
-		return vErr
-	} else if rejection.Code != "" {
+	if _, rejection := identity.JobScope(sess.ID); rejection != nil {
 		data := map[string]any{
 			"scope_mode":  string(scope.Normalized().Mode),
 			"scope_paths": scope.Normalized().Paths,
@@ -80,11 +81,11 @@ func ObserveTaskDispatch(
 		for k, v := range rejection.Data {
 			data[k] = v
 		}
-		publishOverlayBaseFacts(gc, scope, rejection.Code)
-		gc.PutRejectData(rejection.Code, data)
+		publishOverlayBaseFacts(gc, rejection.Code)
+		gc.PutRejectData(rejection.Code.String(), data)
 		return nil
 	}
-	publishOverlayBaseFacts(gc, scope, "")
+	publishOverlayBaseFacts(gc, policycode.Code{})
 	reading, err := workeroutcomes.ReadParent(ctx, workeroutcomes.ReadParentRequest{
 		ProjectID:            sess.ProjectID,
 		CoordinatorSessionID: sess.ID,
@@ -94,6 +95,18 @@ func ObserveTaskDispatch(
 		return err
 	}
 	capacity := reading.Capacity()
+	for _, task := range deps.Starting {
+		if len(task.AfterWorkers) > 0 {
+			continue
+		}
+		capacity.OccupiedSlots++
+		if task.EffectiveScope().IsWrite() {
+			capacity.OccupiedWriteSlots++
+		} else {
+			capacity.OccupiedReadSlots++
+		}
+		capacity.OccupiedJobs = append(capacity.OccupiedJobs, task)
+	}
 	active := capacity.OccupiedJobs
 	gc.Workers.ActiveWorkerCount = int64(capacity.OccupiedSlots)
 	gc.Workers.WorkersIdle = reading.WholeSetWait("").Satisfied
@@ -135,20 +148,10 @@ func publishTaskScopeFacts(gc *oar.GuardContext, scope api.TaskScope, caps Paral
 	gc.Workers.BaseOverlayID = strings.TrimSpace(n.BaseOverlayID)
 }
 
-func publishOverlayBaseFacts(gc *oar.GuardContext, scope api.TaskScope, code string) {
+func publishOverlayBaseFacts(gc *oar.GuardContext, code policycode.Code) {
 	gc.Workers.BaseOverlayChecked = true
-	gc.Workers.BaseOverlayID = strings.TrimSpace(scope.Normalized().BaseOverlayID)
-	switch code {
-	case "":
-		gc.Workers.BaseOverlayResolves = gc.Workers.BaseOverlayID != ""
-		gc.Workers.BaseOverlayPending = gc.Workers.BaseOverlayID != ""
-	case policycode.OverlayBaseMissing.String():
-		gc.Workers.BaseOverlayResolves = false
-		gc.Workers.BaseOverlayPending = false
-	case policycode.OverlayBaseNotPending.String():
-		gc.Workers.BaseOverlayResolves = true
-		gc.Workers.BaseOverlayPending = false
-	}
+	gc.Workers.BaseOverlayResolves = gc.Workers.BaseOverlayID != "" && code != policycode.OverlayBaseMissing
+	gc.Workers.BaseOverlayPending = gc.Workers.BaseOverlayID != "" && code.IsZero()
 }
 
 // observeCoordinatorTaskScope publishes one task rejection.

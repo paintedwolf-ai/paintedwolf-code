@@ -73,11 +73,12 @@ func TestFindVisibleLabelsDoesNotExpandFolders(t *testing.T) {
 	testutil.FailErr(t, "observe root", err)
 	revision, _, err := view.Revision(t.Context())
 	testutil.FailErr(t, "read search basis", err)
-	offset, count := int64(0), 0
+	offset := int64(0)
+	var collected []SearchMatch
 	for {
 		page, err := findForTest(t, view, t.Context(), revision.Projection, "match", offset, 5, false)
 		testutil.FailErr(t, "find visible labels", err)
-		count += len(page.Matches)
+		collected = append(collected, page.Matches...)
 		if page.Revision != revision || len(page.Matches) > 5 {
 			t.Fatalf("incoherent search page=%+v", page)
 		}
@@ -89,13 +90,68 @@ func TestFindVisibleLabelsDoesNotExpandFolders(t *testing.T) {
 		}
 		offset = page.Next
 	}
-	if count != 12 {
-		t.Fatalf("visible matches=%d", count)
+	if len(collected) != 12 {
+		t.Fatalf("visible matches=%d", len(collected))
+	}
+	for i, m := range collected {
+		wantPath := fmt.Sprintf("match-%02d", i)
+		if m.Address.Path != wantPath {
+			t.Fatalf("match[%d].Address.Path = %q, want %q", i, m.Address.Path, wantPath)
+		}
+		if m.Index != int64(i+1) {
+			t.Fatalf("match[%d].Index = %d, want %d", i, m.Index, i+1)
+		}
+		if m.From != 0 || m.To != 5 {
+			t.Fatalf("match[%d] span = [%d,%d], want [0,5]", i, m.From, m.To)
+		}
+	}
+	// Verify UTF-16 code unit spans for astral Unicode prefix (😀 is 2 UTF-16 units, 4 UTF-8 bytes).
+	astralDir := filepath.Join(root.Path, "\U0001F600-match")
+	testutil.FailErr(t, "create astral dir", os.Mkdir(astralDir, 0700))
+	view.catalog.InvalidateRoot(root.Path, "\U0001F600-match")
+	_, err = view.catalog.Directories.ObserveDirectory(t.Context(), "project", root, ".", sourcecatalog.DirectoryRead{Priority: backgroundwork.PriorityInteractive})
+	testutil.FailErr(t, "re-observe root with astral dir", err)
+	rev2, _, err := view.Revision(t.Context())
+	testutil.FailErr(t, "read astral revision", err)
+	astralPage, err := findForTest(t, view, t.Context(), rev2.Projection, "\U0001F600-match", 0, 5, false)
+	testutil.FailErr(t, "find astral label", err)
+	if len(astralPage.Matches) != 1 || astralPage.Matches[0].From != 0 || astralPage.Matches[0].To != 8 {
+		t.Fatalf("astral UTF-16 spans = %+v, want 1 match with [0,8]", astralPage.Matches)
+	}
+	subPage, err := findForTest(t, view, t.Context(), rev2.Projection, "match", 0, 20, false)
+	testutil.FailErr(t, "find match after astral prefix", err)
+	var sawAstralSub bool
+	for _, m := range subPage.Matches {
+		if m.Address.Path == "\U0001F600-match" {
+			sawAstralSub = true
+			if m.From != 3 || m.To != 8 {
+				t.Fatalf("astral prefix UTF-16 span = [%d,%d], want [3,8] (not byte offset 5)", m.From, m.To)
+			}
+		}
+	}
+	if !sawAstralSub {
+		t.Fatalf("astral directory missing from match results: %+v", subPage.Matches)
 	}
 	location, after, err := locateForTest(t, view, t.Context(), Address{Root: root.ID, Path: "match-00/match-child.txt"})
 	testutil.FailErr(t, "read unchanged disclosure", err)
-	if location.Visible || after != revision {
+	if location.Visible || after != rev2 {
 		t.Fatal("search changed folder disclosure")
+	}
+}
+
+func TestLoadLockedQueuesRelistWhileReading(t *testing.T) {
+	view, root := viewFixture(t)
+	<-view.Prepare()
+	addr := Address{Root: root.ID, Path: "."}
+	view.mu.Lock()
+	view.loading[addr] = struct{}{}
+	view.loadLocked(root, ".", true)
+	pending := view.relistPending[addr]
+	delete(view.loading, addr)
+	delete(view.relistPending, addr)
+	view.mu.Unlock()
+	if !pending {
+		t.Fatal("relist requested while loading was dropped instead of queued")
 	}
 }
 

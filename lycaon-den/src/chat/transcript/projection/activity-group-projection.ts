@@ -96,7 +96,7 @@ function resolveGroupLeadKey(
       key: approvalFirstVisibilityKey(a, allCandidates, order),
     })),
     ...fileSteps.map(({ step, key }) => ({ id: step.key, key })),
-    ...omitted.map((entry) => ({ id: entry.partId, key: entry.key })),
+    ...omitted.map((entry) => ({ id: `${entry.partId}:omitted:${entry.messageId}`, key: entry.key })),
   ];
   leads.sort((a, b) => compareTranscriptOrdSortKeys(a.key, b.key));
   return leads[0]?.id ?? "empty";

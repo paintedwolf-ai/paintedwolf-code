@@ -232,6 +232,14 @@ func (s *Workers) projectWorkerHistory(ctx context.Context, actor workerrecords.
 	if err != nil {
 		return wire.WorkerHistoryResponse{}, err
 	}
+	coordBlocks, err := records.Messages.Blocks(ctx, actor, page.Worker.ID, actor.SessionID)
+	if err != nil {
+		return wire.WorkerHistoryResponse{}, err
+	}
+	workerBlocks, err := records.Messages.Blocks(ctx, actor, page.Worker.ID, page.Worker.ChildSessionID)
+	if err != nil {
+		return wire.WorkerHistoryResponse{}, err
+	}
 	roundOpenings, err := records.Messages.LatestRoundOpenings(ctx, actor, page.Worker.ID)
 	if err != nil {
 		return wire.WorkerHistoryResponse{}, err
@@ -247,7 +255,7 @@ func (s *Workers) projectWorkerHistory(ctx context.Context, actor workerrecords.
 	messages := make([]wire.WorkerHistoryMessage, 0, len(page.Messages))
 	for i := len(page.Messages) - 1; i >= 0; i-- {
 		m := page.Messages[i]
-		messages = append(messages, projectHistoryMessage(m, coordReads, workerReads, roundOpenings))
+		messages = append(messages, projectHistoryMessage(m, coordReads, workerReads, coordBlocks, workerBlocks, roundOpenings))
 	}
 	return wire.WorkerHistoryResponse{
 		WorkerID:       page.Worker.ID,
@@ -255,7 +263,7 @@ func (s *Workers) projectWorkerHistory(ctx context.Context, actor workerrecords.
 		AgentType:      page.Worker.AgentType,
 		Brief:          page.Worker.Charter.Goal,
 		ChildSessionID: page.Worker.ChildSessionID,
-		State:          wire.WorkerState(page.State.State),
+		State:          page.State.State,
 		Reason:         wire.WorkerStateReason(page.State.Reason),
 		Rounds:         rounds,
 		Messages:       messages,
@@ -283,7 +291,6 @@ func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.A
 	if review {
 		out.ReviewOf = subject.ResultID
 	}
-
 	parentSessionID := actor.SessionID
 	sourceCallID := ""
 	var job wire.WorkerTask
@@ -312,7 +319,7 @@ func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.A
 		out.ShelveReason = d.ShelveReason
 		switch change := workerops.RoundChangeForJob(r, job, d); change {
 		case workerstate.ResultChangeLanded:
-			out.ResultDisposition = wire.WorkerResultLanded
+			out.ResultDisposition = wire.WorkerResultDisposition(workerrecords.CurrentChange(workerrecords.ChangeLanded, d.UndoneAt))
 		case workerstate.ResultChangeRejected:
 			out.ResultDisposition = wire.WorkerResultRejected
 		case workerstate.ResultChangeShelved:
@@ -383,6 +390,7 @@ func (s *Workers) loadRoundWorkerSummary(ctx context.Context, parentSessionID, j
 func projectHistoryMessage(
 	m workerrecords.Message,
 	coordReads, workerReads map[int64]workerrecords.MessageRead,
+	coordBlocks, workerBlocks map[int64]workerrecords.MessageBlock,
 	roundOpenings map[int64]int64,
 ) wire.WorkerHistoryMessage {
 	var replyTo []int
@@ -400,17 +408,23 @@ func projectHistoryMessage(
 		ArtifactRef:  m.ArtifactRef,
 		NeedsReply:   m.NeedsReply,
 		ReplyTo:      replyTo,
-		ReplyState:   wire.WorkerReplyState(m.ReplyState),
+		ReplyState:   m.ReplyState,
 		CreatedAt:    m.CreatedAt,
 	}
 	reads := coordReads
+	blocks := coordBlocks
 	if m.RecipientRole == workerrecords.RoleWorker {
 		reads = workerReads
+		blocks = workerBlocks
 	}
 	if read, ok := reads[m.Seq]; ok && read.ReadAt != "" {
 		out.Read = true
 		out.ReadState = wire.WorkerMessageReadStateRead
 		out.ReadAt = read.ReadAt
+	} else if block, ok := blocks[m.Seq]; ok {
+		out.Read = false
+		out.ReadState = wire.WorkerMessageReadStateBlocked
+		out.BlockedReason = wire.WorkerMessageBlockReason(block.Reason)
 	} else {
 		out.Read = false
 		out.ReadState = wire.WorkerMessageReadStateUnread

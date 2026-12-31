@@ -150,6 +150,7 @@ func workerRoundCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, er
 		{"retained-shelved", "retained", "shelved", false},
 		{"retained-landed", "retained", "landed", false},
 		{"refreshed", "refreshed", "landed", false},
+		{"refreshed-undone", "refreshed", "undone", false},
 		{"refreshed-start-rejected", "refreshed", "landed", true},
 		{"reset", "reset", "rejected", false},
 		{"reset-start-rejected", "reset", "rejected", true},
@@ -802,7 +803,9 @@ func workerTaskAssignmentCases(_ context.Context, e *guidanceCaseEnv) ([]guidanc
 func workerLegCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
 	reps := workerRepsBy(e.wReps, func(workerRep) bool { return true },
 		func(wr workerRep) string {
-			return offers(wr.auth, "record_finding", "read_findings") + fmt.Sprint(wr.auth.Reader.Facts()["coordination_records"])
+			return offers(wr.auth, "record_finding", "read_findings") + fmt.Sprint(wr.auth.Reader.Facts()["coordination_records"]) +
+				fmt.Sprintf("|res=%v", wr.auth.Reader.CanWriteRecordRelation(recordrelations.PathReservations, recordrelations.WriteFormInsert, "path") &&
+					wr.auth.Reader.CanWriteRecordRelation(recordrelations.PathReservations, recordrelations.WriteFormDelete))
 		})
 	knobs := []casegen.Knob{
 		repKnob([]string{"coordination_records", casegen.AnyFact}, len(reps), func(i int) string { return reps[i].ws.ID }),
@@ -815,6 +818,7 @@ func workerLegCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, erro
 		}},
 		indexKnob("holds", []string{"reserved_paths_unread"}, []string{"read", "unread"}),
 		{Name: "view", Facts: []string{"view_kind"}, Values: []any{"materialized", "mounted"}},
+		indexKnob("reserved", []string{"reserved_paths"}, []string{"none", "held"}),
 		indexKnob("partial", []string{"partial_collections", "item.list"}, []string{"none", "cut"}),
 	}
 	return []guidanceCase{{
@@ -831,6 +835,9 @@ func workerLegCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, erro
 			}
 			if knobValue[int](knobs, set, "review") == 1 {
 				lc.ReviewHandle = "rev-1"
+			}
+			if knobValue[int](knobs, set, "reserved") == 1 {
+				lc.ReservedPaths = []inject.ReservedPath{{Path: "pkg/a.go", Worker: "w-1", LegLabel: "leg-a"}}
 			}
 			if knobValue[int](knobs, set, "partial") == 1 {
 				over := pongoplain.MaxCollectionItems + 1

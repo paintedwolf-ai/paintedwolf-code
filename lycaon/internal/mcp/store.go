@@ -243,7 +243,7 @@ func removeProviderOverlayRow(cfg *UserMCPConfig, providerID string) {
 
 func writeOrRemoveUserMCPConfig(path fseffect.Location, cfg UserMCPConfig) error {
 	if len(cfg.Providers) == 0 {
-		if err := fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveFile, Location: path}); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if _, err := fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveFile, Location: path}); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 		return nil

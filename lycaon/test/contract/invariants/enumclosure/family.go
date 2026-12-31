@@ -17,6 +17,7 @@ import (
 // Family is the enum-closure rule table.
 var Family = invariants.Family{Name: "enum-closure", Invariants: []invariants.Invariant{
 	discoveryRule,
+	discoveryDispatchRule,
 	emitDoorRule,
 	{Name: "extension-diagnostics-are-registered-and-graded", Claim: "Every extension diagnostic has a registration and severity so clients can display it consistently.", Anchors: []invariants.Anchor{invariants.Decl("internal/extpacks", "allDiagnosticCodes"), invariants.Decl("internal/extpacks", "diagnosticSeverity")}, Check: extensionDiagnosticsRegisteredAndGraded},
 	{Name: "worker-promote-outcomes-are-emitted", Claim: "Workers emit each declared promotion outcome so clients handle only reachable results.", Anchors: []invariants.Anchor{invariants.Decl("pkg/api", "WorkerPromotePathOutcome")}, Check: workerPromoteOutcomesAreEmitted},

@@ -239,9 +239,11 @@ describe("live file references", () => {
       { id: "root-a", path: "/repo-a" },
       { id: "root-b", path: "/repo-b" },
     ];
+    const bytesA = new TextEncoder().encode("PK\x03\x04root-a-deck");
+    const bytesB = new TextEncoder().encode("PK\x03\x04root-b-deck");
     vi.mocked(readPathBytes)
-      .mockResolvedValueOnce(new TextEncoder().encode("PK\x03\x04root-a-deck"))
-      .mockResolvedValueOnce(new TextEncoder().encode("PK\x03\x04root-b-deck"));
+      .mockResolvedValueOnce(bytesA)
+      .mockResolvedValueOnce(bytesB);
     upload
       .mockResolvedValueOnce({
         blob_id: "1".repeat(64),
@@ -269,6 +271,13 @@ describe("live file references", () => {
 
     expect(readPathBytes).toHaveBeenNthCalledWith(1, "/repo-a/slides/deck.pptx", "project", mockAttachmentCapabilities.max_upload_bytes);
     expect(readPathBytes).toHaveBeenNthCalledWith(2, "/repo-b/slides/deck.pptx", "project", mockAttachmentCapabilities.max_upload_bytes);
+    expect(upload).toHaveBeenCalledTimes(2);
+    const uploadedBytes = async (callIndex: number): Promise<Uint8Array> => {
+      const body = upload.mock.calls[callIndex]![3];
+      return body instanceof Uint8Array ? body : new Uint8Array(await (body as Blob).arrayBuffer());
+    };
+    expect(Array.from(await uploadedBytes(0))).toEqual(Array.from(bytesA));
+    expect(Array.from(await uploadedBytes(1))).toEqual(Array.from(bytesB));
     expect(promptPartsFromPendingAttachments(pendingAttachmentsForSession("chat"))).toEqual({
       attachments: [{ blob_id: "1".repeat(64) }, { blob_id: "2".repeat(64) }],
       references: [
@@ -454,6 +463,24 @@ describe("live file references", () => {
       { kind: "path-file", project_id: "project", root_id: "root-b", path: "@assets/notes.txt" },
       { kind: "path-file", project_id: "project", root_id: "root-b", path: "@assets/@assets/notes.txt" },
       { kind: "path-file", project_id: "project", root_id: "root-a", path: "./@assets/notes.txt" },
+    ]);
+  });
+
+  it("adds a file whose name holds a backslash under its own name", async () => {
+    vi.mocked(readPathBytes).mockResolvedValue(new TextEncoder().encode("%PDF-1.4\n"));
+    upload.mockImplementation(async (_projectId, filename, _mime, body: File) => ({
+      blob_id: "a".repeat(64), filename, kind: "document", mime: "application/pdf", bytes: body.size,
+    }));
+    const added = await addToChat(
+      { kind: "path-file", projectId: "project", rootId: "root-a", path: "docs/a\\b.pdf", name: "" },
+      { destination, roots: [{ id: "root-a", path: "/repo" }] },
+    );
+    expect(added).toEqual({ ok: true, destination });
+    expect(readPathBytes).toHaveBeenCalledWith("/repo/docs/a\\b.pdf", "project", mockAttachmentCapabilities.max_upload_bytes);
+    const staged = pendingAttachmentsForSession("chat");
+    expect(staged.find((item) => item.kind === "path-file")).toMatchObject({ path: "docs/a\\b.pdf", name: "a\\b.pdf" });
+    expect(promptPartsFromPendingAttachments(staged).references).toEqual([
+      { kind: "path-file", project_id: "project", root_id: "root-a", path: "docs/a\\b.pdf" },
     ]);
   });
 

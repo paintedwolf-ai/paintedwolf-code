@@ -7,7 +7,7 @@ import { recordOutsideRoot } from "./outside-namespace.ts";
 import { setBufferLiveHandlers } from "../documents/buffer-live.ts";
 import { applyFilesBufferLoad, applyFilesBufferDraft } from "../documents/project-files-buffer-io.ts";
 import { openFilesBuffer, resetProjectFilesForTests } from "../documents/project-files-buffer-lifecycle.ts";
-import { setSourceRefresh, SOURCE_REFRESH_IDLE_MS } from "./source-refresh.ts";
+import { setSourceRefresh, SOURCE_REFRESH_IDLE_MS, SOURCE_REFRESH_MAX_WAIT_MS } from "./source-refresh.ts";
 import {
   connectSourceTreeWorkspace,
   resetSourceTreeStoreForTests,
@@ -175,6 +175,7 @@ describe("source-events", () => {
   });
 
   it("routes a worker overlay batch away from root projections", async () => {
+    vi.useFakeTimers();
     const projectId = "proj-overlay";
     const connection = connectSourceTreeWorkspace({
       projectId,
@@ -187,18 +188,23 @@ describe("source-events", () => {
     const sourceRefresh = vi.fn().mockResolvedValue(undefined);
     setSourceRefresh(projectId, sourceRefresh);
 
-    applySourceChangesEvent({
-      project_id: projectId,
-      workspace_id: "workspace-overlay",
-      workspace_kind: "worker",
-      resync: false,
-      changes: [change("pkg/a.go", { worker_id: "job-1" })],
-    });
+    try {
+      applySourceChangesEvent({
+        project_id: projectId,
+        workspace_id: "workspace-overlay",
+        workspace_kind: "worker",
+        resync: false,
+        changes: [change("pkg/a.go", { worker_id: "job-1" })],
+      });
 
-    expect(projectionListener).not.toHaveBeenCalled();
-    expect(sourceRefresh).not.toHaveBeenCalled();
-    setSourceRefresh(projectId, null);
-    connection.disconnect();
+      await vi.advanceTimersByTimeAsync(SOURCE_REFRESH_IDLE_MS);
+      await vi.advanceTimersByTimeAsync(SOURCE_REFRESH_MAX_WAIT_MS);
+      expect(projectionListener).not.toHaveBeenCalled();
+      expect(sourceRefresh).not.toHaveBeenCalled();
+    } finally {
+      setSourceRefresh(projectId, null);
+      connection.disconnect();
+    }
   });
 
   it("refreshes outside locations even when a change uses a known anchor", () => {

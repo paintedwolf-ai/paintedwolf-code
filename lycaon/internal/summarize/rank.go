@@ -2,6 +2,7 @@ package summarize
 
 import (
 	"context"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -64,7 +65,7 @@ func LeadingComment(lines []string, line int) string {
 }
 
 func pathClean(rel string) string {
-	return strings.TrimPrefix(strings.ReplaceAll(rel, "\\", "/"), "./")
+	return strings.TrimPrefix(filepath.ToSlash(rel), "./")
 }
 
 // rerank blends engine relevance into lexical scores when the site is active.

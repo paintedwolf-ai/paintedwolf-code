@@ -1,8 +1,10 @@
 package promptcachesim
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 )
 
 type vertexWireRequest struct {
@@ -195,8 +197,25 @@ func ParseOllamaRequest(rawJSON []byte, profile ResolvedProfile, counter UnitCou
 }
 
 func checkNoRawCacheMarkers(parsed *ParsedRequest, rawJSON []byte) {
+	dec := json.NewDecoder(bytes.NewReader(rawJSON))
+	dec.UseNumber()
 	var root any
-	if err := json.Unmarshal(rawJSON, &root); err != nil {
+	if err := dec.Decode(&root); err != nil {
+		parsed.Violations = append(parsed.Violations, WireViolation{
+			Code:     "unreadable_wire_body",
+			Message:  fmt.Sprintf("marker-free grammar %s wire body could not be decoded: %v", parsed.Grammar, err),
+			Position: -1,
+			Blocking: true,
+		})
+		return
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		parsed.Violations = append(parsed.Violations, WireViolation{
+			Code:     "unreadable_wire_body",
+			Message:  fmt.Sprintf("marker-free grammar %s wire body has trailing data after JSON root", parsed.Grammar),
+			Position: -1,
+			Blocking: true,
+		})
 		return
 	}
 	forbidden := map[string]bool{

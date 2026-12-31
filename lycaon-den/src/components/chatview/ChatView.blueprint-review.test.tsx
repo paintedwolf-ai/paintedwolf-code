@@ -154,8 +154,8 @@ describe("ChatView blueprint review request changes", () => {
   });
 
   it("closes only the review modal instance the accepted request came from", async () => {
-    let resolveFirst!: (accepted: boolean) => void;
-    const onSend = vi.fn(() => new Promise<boolean>((resolve) => { resolveFirst = resolve; }));
+    const resolvers: Array<(accepted: boolean) => void> = [];
+    const onSend = vi.fn(() => new Promise<boolean>((resolve) => { resolvers.push(resolve); }));
     const { openFreshRevision, unmount } = mountBlueprintChat(onSend);
 
     expect(screen.getByTestId("blueprint-review-modal")).toBeTruthy();
@@ -163,7 +163,7 @@ describe("ChatView blueprint review request changes", () => {
     const input = (await screen.findByTestId("blueprint-review-changes-input")) as HTMLTextAreaElement;
     flush(() => fireEvent.input(input, { target: { value: "First review edit" } }));
     fireEvent.click(screen.getByTestId("blueprint-review-changes-send"));
-    await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
 
     // Close the first review window and open a fresh one before the first send resolves.
     fireEvent.click(screen.getByTestId("blueprint-review-close"));
@@ -172,12 +172,23 @@ describe("ChatView blueprint review request changes", () => {
     openFreshRevision();
     expect(screen.getByTestId("blueprint-review-modal")).toBeTruthy();
 
-    resolveFirst(true);
-    await Promise.resolve();
-    await Promise.resolve();
+    // Resolve the stale first request and let the outer callback settle completely.
+    resolvers[0]!(true);
+    for (let i = 0; i < 8; i++) await Promise.resolve();
     flush();
-
     expect(screen.getByTestId("blueprint-review-modal")).toBeTruthy();
+
+    // Deferred same-instance control: a request from the fresh instance keeps it open while pending
+    // and closes it once its own deferred send resolves.
+    fireEvent.click(screen.getByTestId("blueprint-review-request-changes"));
+    const freshInput = (await screen.findByTestId("blueprint-review-changes-input")) as HTMLTextAreaElement;
+    flush(() => fireEvent.input(freshInput, { target: { value: "Fresh review edit" } }));
+    fireEvent.click(screen.getByTestId("blueprint-review-changes-send"));
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
+    expect(screen.getByTestId("blueprint-review-modal")).toBeTruthy();
+
+    resolvers[1]!(true);
+    await waitFor(() => expect(screen.queryByTestId("blueprint-review-modal")).toBeNull());
     unmount();
   });
 

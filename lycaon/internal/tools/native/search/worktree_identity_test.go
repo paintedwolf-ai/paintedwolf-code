@@ -2,7 +2,6 @@ package search
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -10,15 +9,13 @@ import (
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
 )
 
+// gitCmd leaves out the caller's Git settings and selected repository.
 func gitCmd(t *testing.T, dir string, args ...string) {
 	t.Helper()
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("git %v in %s: %v\n%s", args, dir, err, string(out))
-	}
+	gittest.Run(t, dir, args...)
 }
 
 func initGitCheckout(t *testing.T, dir string, files map[string]string) {
@@ -26,7 +23,7 @@ func initGitCheckout(t *testing.T, dir string, files map[string]string) {
 	seed(t, dir, files)
 	gitCmd(t, dir, "init", "-q")
 	gitCmd(t, dir, "add", ".")
-	gitCmd(t, dir, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-qm", "fixture")
+	gitCmd(t, dir, "commit", "--allow-empty", "-qm", "fixture")
 }
 
 func installTreeGrants(t *testing.T, h *harness, dirs ...string) {

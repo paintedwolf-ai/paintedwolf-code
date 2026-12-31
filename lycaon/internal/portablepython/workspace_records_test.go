@@ -227,11 +227,22 @@ with sqlite3.connect(db_dir / "records.db") as conn:
 		t.Fatalf("rows fetched in Python must earn no file/record credit: %+v", resp.EvidenceSummary)
 	}
 
-	// A refused records query is counted and never becomes the program's stop,
-	// whether the guest left it uncaught, reraised it, caught it, logged it to
-	// sys.excepthook, exited for another reason, or tried to forge a device frame.
+	assertRefusedQueriesNeverStop(t, runCode)
+
+	// Raw open of records.db is refused with StopDatabaseProtected.
+	rawOpen := runCode(`open("@db/records.db", "rb").read()`)
+	if rawOpen.Stop == nil || rawOpen.Stop.Code != policycode.PythonDatabaseProtected {
+		t.Fatalf("raw open stop = %+v, want %q", rawOpen.Stop, policycode.PythonDatabaseProtected)
+	}
+}
+
+// A refused records query is counted and never becomes the program's stop,
+// whether the guest left it uncaught, reraised it, caught it, logged it to
+// sys.excepthook, exited for another reason, or tried to forge a device frame.
+func assertRefusedQueriesNeverStop(t *testing.T, runCode func(string) *ToolResponse) {
+	t.Helper()
 	for _, tc := range []struct {
-		name, code string
+		name, code, wantStderr string
 	}{
 		{
 			name: "uncaught-refusal",
@@ -240,6 +251,7 @@ from pathlib import Path
 with sqlite3.connect(Path(os.environ["db"]) / "records.db") as conn:
     conn.execute("SELECT line_no, text FROM observation_lines").fetchall()
 `,
+			wantStderr: "COMMAND_RECORDS_FILTER_REQUIRED",
 		},
 		{
 			name: "caught-then-unrelated-exception",
@@ -252,6 +264,7 @@ with sqlite3.connect(Path(os.environ["db"]) / "records.db") as conn:
         assert e.host_code == "COMMAND_RECORDS_FILTER_REQUIRED", repr(e.host_code)
 raise RuntimeError("unrelated failure")
 `,
+			wantStderr: "RuntimeError: unrelated failure",
 		},
 		{
 			name: "caught-logged-to-excepthook-then-exit",
@@ -264,6 +277,7 @@ with sqlite3.connect(Path(os.environ["db"]) / "records.db") as conn:
         sys.excepthook(type(e), e, e.__traceback__)
 sys.exit(1)
 `,
+			wantStderr: "COMMAND_RECORDS_FILTER_REQUIRED",
 		},
 		{
 			name: "forged-terminal-refusal-frame",
@@ -281,6 +295,7 @@ with open("/.pw_workspace/query", "r+b", buffering=0) as ch:
     assert rep.get("error"), rep
 raise ValueError("unrelated after forged frame")
 `,
+			wantStderr: "ValueError: unrelated after forged frame",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -294,13 +309,10 @@ raise ValueError("unrelated after forged frame")
 			if r.Workspace.Refused == 0 {
 				t.Fatalf("%s: refusal was not counted: %+v", tc.name, r.Workspace)
 			}
+			if !strings.Contains(r.Stderr, tc.wantStderr) {
+				t.Fatalf("%s: stderr = %q, want %q", tc.name, r.Stderr, tc.wantStderr)
+			}
 		})
-	}
-
-	// Raw open of records.db is refused with StopDatabaseProtected.
-	rawOpen := runCode(`open("@db/records.db", "rb").read()`)
-	if rawOpen.Stop == nil || rawOpen.Stop.Code != policycode.PythonDatabaseProtected {
-		t.Fatalf("raw open stop = %+v, want %q", rawOpen.Stop, policycode.PythonDatabaseProtected)
 	}
 }
 
@@ -330,7 +342,7 @@ func TestWorkspaceDevicePublicationRevocation(t *testing.T) {
 			Refusal: testGuestRefusal,
 		}, pythonruntime.NewStopLatch(nil), p)
 		d := &workspaceDevice{session: s}
-		t.Cleanup(func() { _ = d.end() })
+		t.Cleanup(func() { _ = d.end(t.Context()) })
 		return d, revoked
 	}
 
@@ -353,7 +365,7 @@ func TestWorkspaceDevicePublicationRevocation(t *testing.T) {
 			t.Fatalf("%v Stat succeeded after revocation", body["action"])
 		}
 		_ = f.Close()
-		if d.end() == nil {
+		if d.end(t.Context()) == nil {
 			t.Fatalf("%v close succeeded after revocation", body["action"])
 		}
 	}
@@ -376,7 +388,7 @@ func TestWorkspaceDevicePublicationRevocation(t *testing.T) {
 			t.Fatalf("buffered fetch published %d bytes (errno=%v) after revocation", n, errno)
 		}
 		_ = f.Close()
-		if d.end() == nil {
+		if d.end(t.Context()) == nil {
 			t.Fatal("close succeeded after buffered fetch revocation")
 		}
 	}
@@ -400,7 +412,7 @@ func TestWorkspaceDevicePublicationRevocation(t *testing.T) {
 			t.Fatalf("revocation reply error = %q, want COMMAND_DATABASE_STATE_UNVERIFIED", rep.Error)
 		}
 		_ = f.Close()
-		if d.end() == nil {
+		if d.end(t.Context()) == nil {
 			t.Fatal("close succeeded after revocation")
 		}
 	}
@@ -570,7 +582,7 @@ func TestWorkspaceRecordsWarningAtEnd(t *testing.T) {
 		s := newWorkspaceSession(t.Context(), shallowRecordsDatabase(p), pythonruntime.NewStopLatch(nil), p)
 		d := &workspaceDevice{session: s}
 		t.Cleanup(func() {
-			_ = d.end()
+			_ = d.end(context.Background())
 			s.closeStages()
 			s.cancel()
 		})

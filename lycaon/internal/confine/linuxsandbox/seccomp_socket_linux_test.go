@@ -7,6 +7,8 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"regexp"
 	"testing"
 	"time"
 
@@ -15,15 +17,28 @@ import (
 
 func TestAppliedSocketCreationFloor(t *testing.T) {
 	if os.Getenv("PW_TEST_APPLIED_SOCKET_FILTER") != "1" {
+		ackPath := filepath.Join(t.TempDir(), "applied-socket-ack")
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestAppliedSocketCreationFloor$")
-		cmd.Env = append(os.Environ(), "PW_TEST_APPLIED_SOCKET_FILTER=1")
+		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^"+regexp.QuoteMeta(t.Name())+"$")
+		cmd.Env = append(os.Environ(),
+			"PW_TEST_APPLIED_SOCKET_FILTER=1",
+			"PW_TEST_APPLIED_SOCKET_ACK="+ackPath,
+		)
 		output, err := cmd.CombinedOutput()
 		cancel()
 		if err != nil {
 			t.Fatalf("applied filter subprocess: %v\n%s", err, output)
 		}
+		ack, readErr := os.ReadFile(ackPath)
+		if readErr != nil || string(ack) != "completed" {
+			t.Fatalf("applied filter subprocess did not record completion ack: err=%v ack=%q\n%s", readErr, string(ack), output)
+		}
 		return
+	}
+	// Opened before the filter: a filtered open waits for the supervisor this test does not run.
+	ack, err := os.OpenFile(os.Getenv("PW_TEST_APPLIED_SOCKET_ACK"), os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatalf("open completion ack: %v", err)
 	}
 	// This child owns its filter; no restriction touches the test runner.
 	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
@@ -82,5 +97,8 @@ func TestAppliedSocketCreationFloor(t *testing.T) {
 		_ = unix.Close(pair[1])
 	}
 	_ = unix.Close(listener)
+	if _, err := ack.WriteString("completed"); err != nil {
+		t.Fatalf("write completion ack: %v", err)
+	}
 	os.Exit(0)
 }

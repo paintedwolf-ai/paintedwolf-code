@@ -42,6 +42,7 @@ echo data > "$LYCAON_E2E_STATE_DIR/snapshot/source"
 chmod 500 "$LYCAON_E2E_STATE_DIR/snapshot"
 nohup "$TEST_PYTHON" "$PROBE/worker.py" "$PROBE/sidecar.json" >/dev/null 2>&1 &
 "$TEST_PYTHON" "$PROBE/worker.py" "$PROBE/vite.json" "$PROBE/grandchild.json" &
+printf '%s\n%s\n' "${LYCAON_E2E_SOCKET_DIR:-}" "${HARNESS_SUPERVISOR_TOKEN:-}" > "$PROBE/socket.info"
 echo "$$" > "$PROBE/runner.pid"
 while [[ ! -f "$PROBE/finish" ]]; do sleep 0.1; done
 exit 7
@@ -191,10 +192,18 @@ class HarnessSupervisorTest(unittest.TestCase):
     def test_keep_state_releases_lease_after_stopping(self) -> None:
         child = self.launch(HARNESS_KEEP_STATE="1")
         self.await_ready()
-        child.terminate()
-        self.assert_stopped(child, 143)
-        self.assertEqual((self.state / "snapshot/source").read_text(), "data\n")
-        self.assertFalse((self.state / ".harness-lease").exists())
+        socket_dir_raw, owner_token = (self.root / "socket.info").read_text().splitlines()[:2]
+        socket_dir = Path(socket_dir_raw)
+        try:
+            child.terminate()
+            self.assert_stopped(child, 143)
+            self.assertEqual((self.state / "snapshot/source").read_text(), "data\n")
+            self.assertFalse((self.state / ".harness-lease").exists())
+            self.assertTrue(socket_dir.is_dir())
+        finally:
+            if socket_dir.exists():
+                supervise.remove_socket_dir(socket_dir, owner_token)
+        self.assertFalse(socket_dir.exists())
 
     def test_socket_dir_is_exported_and_cleaned_up_unless_kept(self) -> None:
         probe = self.root / "socket-probe.sh"
@@ -225,16 +234,19 @@ class HarnessSupervisorTest(unittest.TestCase):
                 self.assertTrue(raw, "probe produced empty LYCAON_E2E_SOCKET_DIR")
                 self.assertTrue(owner_token, "probe produced empty HARNESS_SUPERVISOR_TOKEN")
                 sock_dir = Path(raw)
-                self.assertTrue(sock_dir.is_absolute(), raw)
-                self.assertEqual(sock_dir.parent, socket_root)
-                self.assertTrue(sock_dir.name.startswith("pw-s."), sock_dir.name)
-                self.assertFalse(sock_dir.is_symlink())
-                self.assertNotEqual(sock_dir, inherited.resolve())
-                self.assertTrue(inherited.is_dir())
-                self.assertLessEqual(len(os.fsencode(sock_dir / "recovery-link.sock")), 103)
-                self.assertEqual(sock_dir.exists(), expect_exists)
+                try:
+                    self.assertTrue(sock_dir.is_absolute(), raw)
+                    self.assertEqual(sock_dir.parent, socket_root)
+                    self.assertTrue(sock_dir.name.startswith("pw-s."), sock_dir.name)
+                    self.assertFalse(sock_dir.is_symlink())
+                    self.assertNotEqual(sock_dir, inherited.resolve())
+                    self.assertTrue(inherited.is_dir())
+                    self.assertLessEqual(len(os.fsencode(sock_dir / "recovery-link.sock")), 103)
+                    self.assertEqual(sock_dir.exists(), expect_exists)
+                finally:
+                    if expect_exists and sock_dir.exists():
+                        supervise.remove_socket_dir(sock_dir, owner_token)
                 if expect_exists:
-                    supervise.remove_socket_dir(sock_dir, owner_token)
                     self.assertFalse(sock_dir.exists())
 
     def test_remove_socket_dir_rejects_unsafe_targets_and_surfaces_errors(self) -> None:
@@ -331,8 +343,13 @@ while True: time.sleep(1)
         self.await_ready()
         child.kill()
         child.wait()
+        # The lifetime limit also removes the state, so the log tells which check stopped the stack.
         while self.state.exists():
             time.sleep(0.1)
+        self.log.flush()
+        log_text = (self.root / "supervisor.log").read_text()
+        self.assertIn("harness: launcher exited; stopping the stack", log_text)
+        self.assertNotIn("lifetime limit", log_text)
         self.assert_stopped(child, -signal.SIGKILL)
 
 

@@ -23,6 +23,7 @@ const (
 
 // parkRequest is one call parking its turn on the session's wait lease.
 type parkRequest struct {
+	probePorts      []uint16
 	operation       string
 	reason          string
 	until           time.Time
@@ -46,7 +47,7 @@ func (l *WaitSubscriptions) park(ctx context.Context, tctx tools.ToolContext, re
 			SessionID: sessionID, RootSessionID: rootSessionID(tctx), ProjectID: tctx.Identity.ProjectID,
 			ProjectDir: tctx.ActiveRootPath(), ToolCallID: tctx.Identity.ToolCallID, WorkerJobID: tctx.Identity.WorkerJobID,
 			ProfileID: tctx.Identity.Agent, Deadline: request.until, UntilComplete: request.untilComplete, Conditions: request.conditions,
-			LoopbackPorts: append([]uint16(nil), tctx.Local.LoopbackConnectPorts...), Reason: request.reason,
+			LoopbackPorts: request.probePorts, Reason: request.reason,
 		}
 		err := l.endings.arm(sessionID, func() (armed bool, err error) {
 			if request.generationGuard != nil {
@@ -179,6 +180,29 @@ func (p *parkedProgram) LeaseID() string {
 	return p.leaseID
 }
 
+// parkedLeaseID names the wait of the session's parked program, if one is parked.
+func (l *WaitSubscriptions) parkedLeaseID(sessionID string) string {
+	value, ok := l.parkedPrograms.Load(strings.TrimSpace(sessionID))
+	if !ok {
+		return ""
+	}
+	return value.(*parkedProgram).LeaseID()
+}
+
+// parkAnswer is what an event did to a parked program's wait.
+type parkAnswer uint8
+
+const (
+	// parkIgnored holds if the wait was already over.
+	parkIgnored parkAnswer = iota
+	// parkEnded holds if the event ended the wait, whether or not the store has
+	// recorded it yet.
+	parkEnded
+	// parkDeferred holds while a job is starting from the program: Promote ends
+	// the wait with the event once the start is over.
+	parkDeferred
+)
+
 type parkedEvent struct {
 	winner    awaitstore.Condition
 	interrupt bool
@@ -232,13 +256,17 @@ func (p *parkedProgram) Promote(ctx context.Context, start func() (tools.Promote
 	return err
 }
 
-// acceptEvent ends the wait on its first event and reports whether this is it.
-func (p *parkedProgram) acceptEvent(ctx context.Context, event parkedEvent) bool {
+// acceptEvent ends the wait on its first event.
+func (p *parkedProgram) acceptEvent(ctx context.Context, event parkedEvent) parkAnswer {
 	accepted, decided := p.claim(event)
-	if decided {
-		p.finish(ctx, event)
+	switch {
+	case !accepted, decided && !p.finish(ctx, event):
+		return parkIgnored
+	case !decided:
+		return parkDeferred
+	default:
+		return parkEnded
 	}
-	return accepted
 }
 
 // claim takes an event and reports whether it decides how the wait ends. While
@@ -287,7 +315,7 @@ func (p *parkedProgram) finish(ctx context.Context, event parkedEvent) bool {
 		}
 	}
 	answer, held := p.loop.end(context.WithoutCancel(ctx), ending)
-	if event.interrupt && event.deliver {
+	if (answer.won || held) && event.interrupt && event.deliver {
 		p.loop.Deliveries.rememberEndedWait(p.sessionID, EndedWait{MessageID: lease.ID, Condition: ending.winner})
 	}
 	return answer.won || held
@@ -393,42 +421,44 @@ func receiptWinner(ctx context.Context, programID string, receipt tools.ProgramR
 
 // interruptParkedProgram ends the session's parked program at its waiting
 // statement and settles its lease as interrupted with the program's result.
-// With deliver set, the session's next turn opens with that result. It reports
-// whether a parked program was live.
-func (l *WaitSubscriptions) interruptParkedProgram(ctx context.Context, sessionID string, deliver bool) bool {
+// With deliver set, the session's next turn opens with that result.
+func (l *WaitSubscriptions) interruptParkedProgram(ctx context.Context, sessionID string, deliver bool) parkAnswer {
 	if l == nil {
-		return false
+		return parkIgnored
 	}
 	value, ok := l.parkedPrograms.Load(strings.TrimSpace(sessionID))
 	if !ok {
-		return false
+		return parkIgnored
 	}
-	parked := value.(*parkedProgram)
-	if parked.acceptEvent(context.WithoutCancel(ctx), parkedEvent{interrupt: true, deliver: deliver}) {
-		return true
+	return l.interruptParked(ctx, value.(*parkedProgram), deliver)
+}
+
+// interruptParkedProgramForLease interrupts the session's parked program for its
+// next turn if the program waits on this lease.
+func (l *WaitSubscriptions) interruptParkedProgramForLease(ctx context.Context, sessionID, leaseID string) parkAnswer {
+	value, ok := l.parkedPrograms.Load(strings.TrimSpace(sessionID))
+	if !ok || leaseID == "" || value.(*parkedProgram).LeaseID() != leaseID {
+		return parkIgnored
+	}
+	return l.interruptParked(ctx, value.(*parkedProgram), true)
+}
+
+func (l *WaitSubscriptions) interruptParked(ctx context.Context, parked *parkedProgram, deliver bool) parkAnswer {
+	if answer := parked.acceptEvent(context.WithoutCancel(ctx), parkedEvent{interrupt: true, deliver: deliver}); answer != parkIgnored {
+		return answer
 	}
 	leaseID := parked.LeaseID()
 	winner, held := l.endings.takeOver(leaseID)
-	if held && deliver {
+	if !held {
+		return parkIgnored
+	}
+	if deliver {
 		l.Deliveries.rememberEndedWait(parked.sessionID, EndedWait{MessageID: leaseID, Condition: winner})
 	}
-	return held
+	return parkEnded
 }
 
-// resolveLease settles a lease on the condition that ended it and starts its
-// delivery: a coordinator resume turn, or the worker queue's own wake.
-func (l *WaitSubscriptions) resolveLease(ctx context.Context, store *awaitstore.Store, lease awaitstore.Lease, winner awaitstore.Condition) (bool, error) {
-	if store == nil || strings.TrimSpace(lease.ID) == "" {
-		return false, nil
-	}
-	won, err := store.SettleLease(ctx, lease.ID, "resolved", winner)
-	if err != nil || !won {
-		return won, err
-	}
-	l.resumeResolvedLease(ctx, lease, winner)
-	return true, nil
-}
-
+// resumeResolvedLease starts delivery once the store has recorded the winner.
 func (l *WaitSubscriptions) resumeResolvedLease(ctx context.Context, lease awaitstore.Lease, winner awaitstore.Condition) {
 	l.settleRefreshLease(lease)
 	coordinator := strings.TrimSpace(lease.WorkerJobID) == ""
@@ -439,7 +469,7 @@ func (l *WaitSubscriptions) resumeResolvedLease(ctx context.Context, lease await
 			l.Nudges.routeProgramRefusal(ctx, lease.SessionID, lease.ID, &delivery.handoff)
 		}
 	}
-	l.Waits.breakSleep(ctx, lease.SessionID, winner.Kind, false)
+	l.Waits.BreakSleep(ctx, lease.SessionID, winner.Kind, false)
 	if coordinator {
 		l.Deliveries.runWaitResumeAsync(ctx, lease.SessionID)
 	}

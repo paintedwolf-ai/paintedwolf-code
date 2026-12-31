@@ -127,26 +127,38 @@ func TestNoProxyUsesOriginalDestinationAndExplicitPolicyDoesNotReadDesktop(t *te
 	}
 	t.Setenv("HTTPS_PROXY", "invalid://proxy-secret")
 	t.Setenv("NO_PROXY", "approval.invalid")
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	testutil.FailErr(t, "listen direct fixture", err)
-	defer func() { _ = listener.Close() }()
-	go func() {
-		connection, err := listener.Accept()
-		if err == nil {
-			_, _ = io.WriteString(connection, "direct")
-			_ = connection.Close()
-		}
-	}()
-	address := netip.MustParseAddrPort(listener.Addr().String())
-	connection, err := policy.dialPinned(t.Context(), mustURL(t, "https://approval.invalid/"), "tcp", address)
+
+	remote := netip.MustParseAddrPort("192.0.2.1:443")
+	var dialedNetwork, dialedAddress string
+	previousDial := dialDirect
+	t.Cleanup(func() { dialDirect = previousDial })
+	dialDirect = func(_ context.Context, network, address string) (net.Conn, error) {
+		dialedNetwork, dialedAddress = network, address
+		client, server := net.Pipe()
+		go func() {
+			_, _ = io.WriteString(server, "direct")
+			_ = server.Close()
+		}()
+		return client, nil
+	}
+
+	connection, err := policy.dialPinned(t.Context(), mustURL(t, "https://approval.invalid/"), "tcp", remote)
 	testutil.FailErr(t, "dial explicit exception", err)
 	defer func() { _ = connection.Close() }()
+	if dialedNetwork != "tcp" || dialedAddress != remote.String() {
+		t.Fatalf("direct dial = (%q, %q), want (tcp, %q)", dialedNetwork, dialedAddress, remote.String())
+	}
 	line, err := bufio.NewReader(connection).ReadString('\n')
 	if line != "direct" || !errors.Is(err, io.EOF) {
 		t.Fatalf("direct reply = %q, %v", line, err)
 	}
-	if _, err := Resolve(mustURL(t, "https://other.invalid/")); err == nil {
-		t.Fatal("invalid explicit proxy was ignored")
+
+	dialedAddress = ""
+	if _, err := policy.dialPinned(t.Context(), mustURL(t, "https://other.invalid/"), "tcp", remote); !errors.Is(err, PolicyUnavailable) {
+		t.Fatalf("non-exempt target error = %v, want PolicyUnavailable", err)
+	}
+	if dialedAddress != "" {
+		t.Fatalf("non-exempt target dialed direct to %q", dialedAddress)
 	}
 }
 

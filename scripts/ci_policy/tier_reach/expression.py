@@ -141,7 +141,8 @@ class Expression:
             key = self.nested(arguments[0])
             if key[0] != "str":
                 return UNKNOWN
-            return ("env", key[1]) if name == "Getenv" else ("lookup", key[1])
+            in_child = key[1] in self.index.child_environment(self.file.directory)
+            return ("env" if name == "Getenv" else "lookup", key[1], in_child)
         if path == "strings" and name in STRING_FUNCTIONS and len(arguments) == 1:
             return ("apply", name, self.nested(arguments[0]))
         return self.postfix(self.helper(alias, name, arguments))
@@ -207,14 +208,14 @@ def evaluate(tree, lane):
     if kind == "short":
         return lane.short
     if kind == "env":
-        value = lane.environment.get(tree[1], "")
-        return value
+        # A test process that the package starts itself may see a variable that no lane sets.
+        return lane.environment.get(tree[1], None if tree[2] else "")
     if kind == "lookup":
-        return tree[1] in lane.environment
+        return True if tree[1] in lane.environment else None if tree[2] else False
     if kind == "index":
         inner = tree[2]
         if inner[0] == "lookup":
-            return evaluate(("env", inner[1]), lane) if tree[1] == 0 else tree[1] == 1 and inner[1] in lane.environment
+            return evaluate(("env", *inner[1:]), lane) if tree[1] == 0 else tree[1] == 1 and evaluate(inner, lane)
         return None
     if kind == "apply":
         value = evaluate(tree[2], lane)

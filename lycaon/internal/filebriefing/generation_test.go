@@ -127,8 +127,8 @@ func TestFileBriefingResetsCollectedTextAndClampOnStreamRetry(t *testing.T) {
 		service.jobs.scheduler.Wait(t.Context())
 		got, err := store.Get(t.Context(), target.ProjectID, target.RootID, target.Input.Path, started.TargetKey)
 		testutil.FailErr(t, "get", err)
-		if got.Status != StatusFailed {
-			t.Fatalf("got status=%q fallback=%q, want failed with abandoned text cleared", got.Status, got.FallbackText)
+		if got.Status != StatusFailed || got.FallbackText != "" || len(got.Sections) != 0 {
+			t.Fatalf("got status=%q fallback=%q sections=%d, want failed with no salvaged fallback or sections", got.Status, got.FallbackText, len(got.Sections))
 		}
 	})
 

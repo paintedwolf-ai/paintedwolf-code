@@ -2,6 +2,8 @@ package forbiddencalls
 
 import (
 	"go/ast"
+	"go/constant"
+	"go/token"
 	"go/types"
 	"strings"
 
@@ -170,31 +172,56 @@ var isolation = []invariants.Invariant{{
 			snib.Side{Name: "gate.Verdict constants", Items: verdicts},
 		)
 		minted := map[string]bool{}
-		for _, f := range r.GoFiles(invariants.Production, "internal") {
-			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
-				lit, ok := n.(*ast.CompositeLit)
-				if !ok || invariants.TypeName(lit.Type) != "ApprovalResult" || !trueField(lit, "Denied") {
+		reportDeny := func(f *invariants.GoFile, pos token.Pos) {
+			site := f.Site(pos)
+			if minted[site] {
+				r.ReportAt(pos, invariants.ID{Call: "check", Finding: "violation", Key: site + ":duplicate"}, "more than one hard deny")
+			}
+			minted[site] = true
+			r.ReportAt(pos, invariants.ID{Call: "check", Finding: "violation", Key: site}, "ApprovalResult{Denied: true} outside human policy and control-plane enforcement")
+		}
+		for _, pkg := range r.TypedPackages("internal") {
+			syntax := pkg.Syntax()
+			for i, f := range pkg.Files {
+				ast.Inspect(syntax[i], func(n ast.Node) bool {
+					switch node := n.(type) {
+					case *ast.CompositeLit:
+						if isModuleType(pkg.Info.TypeOf(node), "internal/hitl", "ApprovalResult") && trueField(pkg.Info, node, "Denied") {
+							reportDeny(f, node.Pos())
+						}
+					case *ast.AssignStmt:
+						for idx, lhs := range node.Lhs {
+							sel, ok := ast.Unparen(lhs).(*ast.SelectorExpr)
+							if !ok || sel.Sel.Name != "Denied" || idx >= len(node.Rhs) {
+								continue
+							}
+							s := pkg.Info.Selections[sel]
+							if s != nil && isModuleType(s.Recv(), "internal/hitl", "ApprovalResult") && isConstTrue(pkg.Info, node.Rhs[idx]) {
+								reportDeny(f, node.Pos())
+							}
+						}
+					}
 					return true
-				}
-				site := f.Site(lit.Pos())
-				if minted[site] {
-					r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: site + ":duplicate"}, "more than one hard deny")
-				}
-				minted[site] = true
-				r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: site}, "ApprovalResult{Denied: true} outside human policy and control-plane enforcement")
-				return true
-			})
+				})
+			}
 		}
 	},
 }}
 
-// trueField reports a composite literal setting field to true.
-func trueField(lit *ast.CompositeLit, field string) bool {
+func isConstTrue(info *types.Info, expr ast.Expr) bool {
+	if tv, ok := info.Types[expr]; ok && tv.Value != nil && tv.Value.Kind() == constant.Bool {
+		return constant.BoolVal(tv.Value)
+	}
+	id, ok := ast.Unparen(expr).(*ast.Ident)
+	return ok && id.Name == "true"
+}
+
+// trueField reports a composite literal setting field to true (including constant-folded booleans).
+func trueField(info *types.Info, lit *ast.CompositeLit, field string) bool {
 	for _, elt := range lit.Elts {
 		if kv, ok := elt.(*ast.KeyValueExpr); ok {
 			if key, ok := kv.Key.(*ast.Ident); ok && key.Name == field {
-				value, ok := kv.Value.(*ast.Ident)
-				return ok && value.Name == "true"
+				return isConstTrue(info, kv.Value)
 			}
 		}
 	}

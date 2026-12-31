@@ -27,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/secretmint"
 	"github.com/lycaon/lycaon/internal/session/chats"
+	"github.com/lycaon/lycaon/internal/session/loopguard"
 	"github.com/lycaon/lycaon/internal/session/policyfacts"
 	"github.com/lycaon/lycaon/internal/session/policyfeedback"
 	"github.com/lycaon/lycaon/internal/session/turnguards"
@@ -78,14 +79,17 @@ func (c AuthCell) Context(base context.Context, sessionID string) context.Contex
 // Session builds an *api.Session matching c's role, posture, and mode.
 func (c AuthCell) Session(sessionID string) *api.Session {
 	sess := &api.Session{
-		ID:        sessionID,
-		ProjectID: "proj-oar-prod",
-		Posture:   c.Posture,
-		Mode:      c.Mode,
-		AgentType: c.AgentType,
+		ID:            sessionID,
+		RootSessionID: sessionID,
+		ProjectID:     "proj-oar-prod",
+		Posture:       c.Posture,
+		Mode:          c.Mode,
+		AgentType:     c.AgentType,
 	}
 	if c.Role == oar.SessionRoleWorker {
-		sess.ParentSessionID = "coord-parent-" + sessionID
+		rootID := "coord-parent-" + sessionID
+		sess.ParentSessionID = rootID
+		sess.RootSessionID = rootID
 		if sess.AgentType == "" {
 			sess.AgentType = "implementer"
 		}
@@ -203,6 +207,7 @@ type Harness struct {
 	Renderer          *oar.Renderer
 	BlockPlane        *toolfeedback.BlockPlane
 	Policy            *policyfacts.Service
+	DoomLoop          loopguard.DoomLoopGuard
 	Feedback          *policyfeedback.Service
 	TurnGuards        *turnguards.Service
 	Harvest           *secretharvest.Runtime
@@ -315,6 +320,8 @@ func NewHarness(eff *extpacks.EffectiveCatalog, schemas *toolschema.Config, engi
 	policy.SetPipeline(pipeline)
 	policy.SetCredentialSlotProvider(func(context.Context, *api.Session) *secretmint.Inspector { return inspector })
 	policy.SetSecretFingerprinter(fp)
+	doomLoop := loopguard.NewMemoryDoomLoopGuard()
+	policy.SetDoomLoopGuard(doomLoop)
 
 	rulePtrs := make(map[*oar.Rule]bool, len(rs.All()))
 	for _, r := range rs.All() {
@@ -330,6 +337,7 @@ func NewHarness(eff *extpacks.EffectiveCatalog, schemas *toolschema.Config, engi
 		Renderer:          renderer,
 		BlockPlane:        bp,
 		Policy:            policy,
+		DoomLoop:          doomLoop,
 		Feedback:          fb,
 		TurnGuards:        &turnguards.Service{ToolPolicy: policy, Feedback: fb},
 		Harvest:           harvest,
@@ -502,7 +510,7 @@ func (h *Harness) RunToolRejectedProducers(ctx context.Context, cells []AuthCell
 
 	// Negative witness across distinct tool selectors so every tool.rejected rule records #when == false.
 	negCell := cells[0]
-	negTools := map[string]bool{"recall": true, "command": true, "verify": true}
+	negTools := map[string]bool{"recall": true, "command": true}
 	for _, r := range h.Rules.All() {
 		if r != nil && r.Anchor == oar.AnchorToolRejected {
 			for _, t := range r.Tools() {

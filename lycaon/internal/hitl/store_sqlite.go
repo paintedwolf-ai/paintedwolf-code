@@ -229,6 +229,12 @@ func (s *SQLStore) ListBySession(ctx context.Context, sessionID string, status a
 	return out, nil
 }
 
+// HasPending reports whether a session has a pending checkpoint of a kind.
+func (s *SQLStore) HasPending(ctx context.Context, sessionID string, kind api.CheckpointKind) (bool, error) {
+	pending, err := s.queries.HasPendingCheckpoint(ctx, db.HasPendingCheckpointParams{SessionID: sessionID, Kind: string(kind)})
+	return pending != 0, err
+}
+
 // ListPending returns pending checkpoints across sessions.
 func (s *SQLStore) ListPending(ctx context.Context) ([]StoredCheckpoint, error) {
 	if err := ctx.Err(); err != nil {

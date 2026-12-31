@@ -46,10 +46,10 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         ],
         owned_review_paths: [{ tool: "write", path: "src/a.ts" }],
         inherited_review_paths: [{ rule: { tool: "write", path: "infra/**" }, origin: "global" }],
-          skips: [],
+        skips: [],
         revision: "rev-1",
         merged_from: ["bundled", "global", "project"],
-      });
+      }, "proj-1");
       const projects = mockProjectsStore([
         { id: "proj-1", roots: [{ id: "root-1", path: "/repo", is_primary: true }] },
       ] as never);
@@ -104,7 +104,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
       review_paths: [{ tool: "write", path: "src/a.ts", disabled_until_at: "2026-12-29T10:00:00Z" }],
       owned_review_paths: [{ tool: "write", path: "src/a.ts", disabled_until_at: "2026-12-29T10:00:00Z" }],
       inherited_review_paths: [],
-        skips: [],
+      skips: [],
       revision: "rev-after-skip",
       merged_from: ["bundled", "project"],
     };
@@ -120,10 +120,10 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
       review_paths: [{ tool: "write", path: "src/a.ts" }],
       owned_review_paths: [{ tool: "write", path: "src/a.ts" }],
       inherited_review_paths: [],
-        skips: [],
+      skips: [],
       revision: "rev-stale",
       merged_from: ["bundled", "project"],
-    });
+    }, "proj-1");
     const projects = mockProjectsStore([
       { id: "proj-1", roots: [{ id: "root-1", path: "/repo", is_primary: true }] },
     ] as never);
@@ -143,9 +143,14 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
     fireEvent.input(screen.getByTestId("edit-review-path-0"), { target: { value: "src/edited.ts" } });
     flush();
 
-    await waitFor(() => expect(getReviewSettings).toHaveBeenCalledWith("proj-1"));
-    expect(settingsStore.state.review?.revision).toBe("rev-after-skip");
-    expect(settingsStore.state.error).toContain("review settings changed");
+    await waitFor(() => {
+      expect(getReviewSettings).toHaveBeenCalledWith("proj-1");
+      expect(settingsStore.state.review?.revision).toBe("rev-after-skip");
+      expect(settingsStore.state.error).toContain("review settings changed");
+    });
+    // The other window's rules do not replace the typed text; the person decides.
+    expect(screen.getByTestId("edit-review-changed-elsewhere")).toBeTruthy();
+    expect((screen.getByTestId("edit-review-path-0") as HTMLInputElement).value).toBe("src/edited.ts");
   });
 
   it("does not carry drafts across scope switches", async () => {
@@ -166,7 +171,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         skips: [],
         revision: "rev-p",
         merged_from: ["bundled", "project"],
-      });
+      }, "proj-1");
       const projects = mockProjectsStore([
         { id: "proj-1", roots: [{ id: "root-1", path: "/repo", is_primary: true }] },
       ] as never);
@@ -195,7 +200,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         skips: [],
         revision: "rev-g",
         merged_from: ["bundled", "global"],
-      });
+      }, undefined);
       flush();
 
       expect((screen.getByTestId("edit-review-path-0") as HTMLInputElement).value).toBe("global/**");
@@ -220,7 +225,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
           review_paths: req.review_paths ?? [],
           owned_review_paths: req.review_paths ?? [],
           inherited_review_paths: [],
-        skips: [],
+          skips: [],
           revision: "rev-3",
           merged_from: ["bundled", "project"],
         }),
@@ -233,10 +238,10 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
       review_paths: [{ tool: "write", path: "src/a.ts" }],
       owned_review_paths: [{ tool: "write", path: "src/a.ts" }],
       inherited_review_paths: [],
-        skips: [],
+      skips: [],
       revision: "rev-1",
       merged_from: ["bundled", "project"],
-    });
+    }, "proj-1");
     const projects = mockProjectsStore([
       { id: "proj-1", roots: [{ id: "root-1", path: "/repo", is_primary: true }] },
     ] as never);
@@ -274,7 +279,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
       review_paths: [{ tool: "write", path: "src/b.ts" }],
       owned_review_paths: [{ tool: "write", path: "src/b.ts" }],
       inherited_review_paths: [],
-        skips: [],
+      skips: [],
       revision: "rev-2",
       merged_from: ["bundled", "project"],
     });
@@ -309,7 +314,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         skips: [],
         revision: "rev-1",
         merged_from: ["bundled", "project"],
-      });
+      }, "proj-1");
       const projects = mockProjectsStore([
         { id: "proj-1", roots: [{ id: "root-1", path: "/repo", is_primary: true }] },
       ] as never);
@@ -369,7 +374,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         skips: [],
         revision: "rev-a",
         merged_from: ["bundled", "global", "project"],
-      });
+      }, "proj-a");
       const projects = mockProjectsStore([
         { id: "proj-a", roots: [{ id: "root-a", path: "/repo-a", is_primary: true }] },
         { id: "proj-b", roots: [{ id: "root-b", path: "/repo-b", is_primary: true }] },
@@ -407,7 +412,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         skips: [],
         revision: "rev-b",
         merged_from: ["bundled", "project"],
-      });
+      }, "proj-b");
       flush();
 
       expect((screen.getByTestId("edit-review-path-0") as HTMLInputElement).value).toBe("src/project-b.ts");
@@ -429,7 +434,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
           review_paths: [{ tool: "write", path: "src/c.ts" }],
           owned_review_paths: [{ tool: "write", path: "src/c.ts" }],
           inherited_review_paths: [],
-        skips: [],
+          skips: [],
           revision: "rev-2",
           merged_from: ["bundled", "project"],
         });
@@ -444,7 +449,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         skips: [],
         revision: "rev-1",
         merged_from: ["bundled", "project"],
-      });
+      }, "proj-1");
       const projects = mockProjectsStore([
         { id: "proj-1", roots: [{ id: "root-1", path: "/repo", is_primary: true }] },
       ] as never);
@@ -513,7 +518,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
           review_paths: [{ tool: "write", path: "src/c.ts" }],
           owned_review_paths: [{ tool: "write", path: "src/c.ts" }],
           inherited_review_paths: [],
-        skips: [],
+          skips: [],
           revision: "rev-2",
           merged_from: ["bundled", "project"],
         });
@@ -528,7 +533,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         skips: [],
         revision: "rev-1",
         merged_from: ["bundled", "project"],
-      });
+      }, "proj-1");
       const projects = mockProjectsStore([
         { id: "proj-1", roots: [{ id: "root-1", path: "/repo", is_primary: true }] },
       ] as never);
@@ -587,7 +592,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
           review_paths: [{ tool: "write", path: "src/c.ts" }],
           owned_review_paths: [{ tool: "write", path: "src/c.ts" }],
           inherited_review_paths: [],
-        skips: [],
+          skips: [],
           revision: "rev-3",
           merged_from: ["bundled", "project"],
         });
@@ -603,7 +608,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         skips: [],
         revision: "rev-1",
         merged_from: ["bundled", "project"],
-      });
+      }, "proj-1");
       const projects = mockProjectsStore([
         { id: "proj-1", roots: [{ id: "root-1", path: "/repo", is_primary: true }] },
       ] as never);
@@ -663,7 +668,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         skips: [],
         revision: "rev-1",
         merged_from: ["bundled", "project"],
-      });
+      }, "proj-1");
       const projects = mockProjectsStore([
         { id: "proj-1", roots: [{ id: "root-1", path: "/repo", is_primary: true }] },
       ] as never);
@@ -702,7 +707,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         skips: [],
         revision: "rev-2",
         merged_from: ["bundled", "project"],
-      });
+      }, "proj-1");
       flush();
 
       await vi.advanceTimersByTimeAsync(900);
@@ -737,7 +742,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         skips: [],
         revision: "rev-a1",
         merged_from: ["bundled", "project"],
-      });
+      }, "proj-a");
       const projects = mockProjectsStore([
         { id: "proj-a", roots: [{ id: "root-a", path: "/repo-a", is_primary: true }] },
         { id: "proj-b", roots: [{ id: "root-b", path: "/repo-b", is_primary: true }] },
@@ -796,7 +801,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
           review_paths: [{ tool: "write", path: "src/second.ts" }],
           owned_review_paths: [{ tool: "write", path: "src/second.ts" }],
           inherited_review_paths: [],
-        skips: [],
+          skips: [],
           revision: "rev-3",
           merged_from: ["bundled", "project"],
         });
@@ -811,7 +816,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         skips: [],
         revision: "rev-1",
         merged_from: ["bundled", "project"],
-      });
+      }, "proj-1");
       const projects = mockProjectsStore([
         { id: "proj-1", roots: [{ id: "root-1", path: "/repo", is_primary: true }] },
       ] as never);
@@ -856,9 +861,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         revision: "rev-2",
         merged_from: ["bundled", "project"],
       });
-      await Promise.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(0);
 
       expect(updateReviewSettings).toHaveBeenCalledTimes(2);
       expect(updateReviewSettings).toHaveBeenNthCalledWith(
@@ -880,7 +883,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
       review_paths: [{ tool: "write", path: "src/updated.ts" }],
       owned_review_paths: [{ tool: "write", path: "src/updated.ts" }],
       inherited_review_paths: [],
-        skips: [],
+      skips: [],
       revision: "rev-2",
       merged_from: ["bundled", "project"],
     });
@@ -921,10 +924,10 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
       review_paths: [{ tool: "write", path: "src/late.ts" }],
       owned_review_paths: [{ tool: "write", path: "src/late.ts" }],
       inherited_review_paths: [],
-        skips: [],
+      skips: [],
       revision: "rev-1",
       merged_from: ["bundled", "project"],
-    });
+    }, "proj-late");
     flush();
 
     expect((screen.getByTestId("edit-review-path-0") as HTMLInputElement).value).toBe("src/late.ts");
@@ -962,7 +965,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
             review_paths: hostRules,
             owned_review_paths: hostRules,
             inherited_review_paths: [],
-        skips: [],
+            skips: [],
             revision: hostRev,
             merged_from: ["bundled", "project"],
           };
@@ -988,7 +991,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         skips: [],
         revision: hostRev,
         merged_from: ["bundled", "project"],
-      });
+      }, "proj-1");
       const projects = mockProjectsStore([
         { id: "proj-1", roots: [{ id: "root-1", path: "/repo", is_primary: true }] },
       ] as never);
@@ -1035,13 +1038,14 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         skips: [],
         revision: hostRev,
         merged_from: ["bundled", "project"],
-      });
+      }, "proj-1");
       flush();
       await vi.advanceTimersByTimeAsync(1000);
 
       expect(updateReviewSettings).toHaveBeenCalledTimes(1);
       expect(hostRules).toContainEqual({ tool: "write", path: "src/foreign.ts" });
       expect(hostRules).toContainEqual({ tool: "write", path: "src/foreign-2.ts" });
+      expect(screen.getByTestId("edit-review-changed-elsewhere")).toBeTruthy();
     } finally {
       vi.useRealTimers();
     }
@@ -1073,7 +1077,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         skips: [],
         revision: "rev-empty",
         merged_from: ["bundled", "global"],
-      });
+      }, "proj-1");
       const projects = mockProjectsStore([
         { id: "proj-1", roots: [{ id: "root-1", path: "/repo", is_primary: true }] },
       ] as never);
@@ -1136,7 +1140,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
             review_paths: req.review_paths ?? [],
             owned_review_paths: req.review_paths ?? [],
             inherited_review_paths: [],
-        skips: [],
+            skips: [],
             revision: "rev-3",
             merged_from: ["bundled", "project"],
           }),
@@ -1152,7 +1156,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         skips: [],
         revision: "rev-1",
         merged_from: ["bundled", "project"],
-      });
+      }, "proj-1");
       const projects = mockProjectsStore([
         { id: "proj-1", roots: [{ id: "root-1", path: "/repo-1", is_primary: true }] },
         { id: "proj-2", roots: [{ id: "root-2", path: "/repo-2", is_primary: true }] },
@@ -1200,6 +1204,233 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         2,
         { review_paths: [{ tool: "write", path: "src/a.ts" }], expected_revision: "rev-2" },
         "proj-1",
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps conflict refresh counted as part of the in-flight save so the next save uses the refreshed revision", async () => {
+    vi.useFakeTimers();
+    try {
+      let releaseRefresh!: (res: ReviewSettingsResponse) => void;
+      const getReviewSettings = vi.fn().mockImplementationOnce(
+        () =>
+          new Promise<ReviewSettingsResponse>((resolve) => {
+            releaseRefresh = resolve;
+          }),
+      );
+      const updateReviewSettings = vi
+        .fn()
+        .mockRejectedValueOnce(
+          new LycaonApiError("conflict", 409, API_ERROR_CODE.SOURCE_WRITE_CONFLICT),
+        )
+        .mockResolvedValueOnce({
+          scope: "project",
+          review_paths: [{ tool: "write", path: "src/c.ts" }],
+          owned_review_paths: [{ tool: "write", path: "src/c.ts" }],
+          inherited_review_paths: [],
+          skips: [],
+          revision: "rev-3",
+          merged_from: ["bundled", "project"],
+        });
+      const client = stubClient({ updateReviewSettings, getReviewSettings });
+      const appStore = createAppStore();
+      const settingsStore = createSettingsStore();
+      settingsStore.actions.setReview({
+        scope: "project",
+        review_paths: [{ tool: "write", path: "src/a.ts" }],
+        owned_review_paths: [{ tool: "write", path: "src/a.ts" }],
+        inherited_review_paths: [],
+        skips: [],
+        revision: "rev-1",
+        merged_from: ["bundled", "project"],
+      }, "proj-1");
+      const projects = mockProjectsStore([
+        { id: "proj-1", roots: [{ id: "root-1", path: "/repo", is_primary: true }] },
+      ] as never);
+
+      render(() => (
+        <EditReviewSettingsPanel
+          client={client}
+          appStore={appStore}
+          settingsStore={settingsStore}
+          projects={projects}
+          projectId="proj-1"
+          alwaysProjectScope
+        />
+      ));
+      flush();
+
+      // Trigger first edit -> conflicts on rev-1 and starts conflict refresh.
+      fireEvent.input(screen.getByTestId("edit-review-path-0"), { target: { value: "src/b.ts" } });
+      flush();
+      await vi.advanceTimersByTimeAsync(450);
+      expect(updateReviewSettings).toHaveBeenCalledTimes(1);
+      expect(getReviewSettings).toHaveBeenCalledTimes(1);
+
+      // While conflict refresh is pending, autoSave must still treat the save as in-flight (no second save).
+      await vi.advanceTimersByTimeAsync(450);
+      expect(updateReviewSettings).toHaveBeenCalledTimes(1);
+
+      // Conflict refresh finishes with rev-2 -> the person's rules replace rev-2 (not stale rev-1).
+      releaseRefresh({
+        scope: "project",
+        review_paths: [{ tool: "write", path: "src/remote.ts" }],
+        owned_review_paths: [{ tool: "write", path: "src/remote.ts" }],
+        inherited_review_paths: [],
+        skips: [],
+        revision: "rev-2",
+        merged_from: ["bundled", "project"],
+      });
+      await vi.advanceTimersByTimeAsync(50);
+
+      fireEvent.input(screen.getByTestId("edit-review-path-0"), { target: { value: "src/c.ts" } });
+      flush();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(updateReviewSettings).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getByTestId("edit-review-save-mine"));
+      flush();
+      await vi.advanceTimersByTimeAsync(500);
+
+      expect(updateReviewSettings).toHaveBeenCalledTimes(2);
+      expect(updateReviewSettings).toHaveBeenNthCalledWith(
+        2,
+        { review_paths: [{ tool: "write", path: "src/c.ts" }], expected_revision: "rev-2" },
+        "proj-1",
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    { choice: "edit-review-use-saved", kept: "src/foreign.ts", noticed: "refresh" },
+    { choice: "edit-review-save-mine", kept: "src/mine.ts", noticed: "refresh" },
+    { choice: "edit-review-use-saved", kept: "src/foreign.ts", noticed: "refused save" },
+    { choice: "edit-review-save-mine", kept: "src/mine.ts", noticed: "refused save" },
+  ])("says when rules changed under a draft and lets the person decide ($choice after a $noticed)", async ({ choice, kept, noticed }) => {
+    vi.useFakeTimers();
+    try {
+      const review = (path: string, revision: string): ReviewSettingsResponse => ({
+        scope: "project",
+        review_paths: [{ tool: "write", path }],
+        owned_review_paths: [{ tool: "write", path }],
+        inherited_review_paths: [],
+        skips: [],
+        revision,
+        merged_from: ["bundled", "project"],
+      });
+      let host = review("src/a.ts", "rev-1");
+      const updateReviewSettings = vi.fn(
+        async (req: { review_paths?: ReviewSettingsResponse["review_paths"]; expected_revision?: string }) => {
+          if (req.expected_revision !== host.revision) {
+            throw new LycaonApiError("conflict", 409, API_ERROR_CODE.SOURCE_WRITE_CONFLICT);
+          }
+          host = review(req.review_paths?.[0]?.path ?? "", `${host.revision}+`);
+          return host;
+        },
+      );
+      const settingsStore = createSettingsStore();
+      settingsStore.actions.setReview(host, "proj-1");
+      render(() => (
+        <EditReviewSettingsPanel
+          client={stubClient({ updateReviewSettings, getReviewSettings: vi.fn(async () => host) })}
+          appStore={createAppStore()}
+          settingsStore={settingsStore}
+          projects={mockProjectsStore([
+            { id: "proj-1", roots: [{ id: "root-1", path: "/repo", is_primary: true }] },
+          ] as never)}
+          projectId="proj-1"
+          alwaysProjectScope
+        />
+      ));
+      flush();
+      const path = () => (screen.getByTestId("edit-review-path-0") as HTMLInputElement).value;
+      fireEvent.input(screen.getByTestId("edit-review-path-0"), { target: { value: "src/mine.ts" } });
+      flush();
+      expect(screen.queryByTestId("edit-review-changed-elsewhere")).toBeNull();
+
+      host = review("src/foreign.ts", "rev-2");
+      if (noticed === "refresh") settingsStore.actions.setReview(host, "proj-1");
+      flush();
+      await vi.advanceTimersByTimeAsync(1000);
+      flush();
+      expect(updateReviewSettings).toHaveBeenCalledTimes(noticed === "refresh" ? 0 : 1);
+      expect(screen.getByTestId("edit-review-changed-elsewhere")).toBeTruthy();
+      expect(path()).toBe("src/mine.ts");
+
+      fireEvent.click(screen.getByTestId(choice));
+      flush();
+      await vi.advanceTimersByTimeAsync(1000);
+      flush();
+      expect(screen.queryByTestId("edit-review-changed-elsewhere")).toBeNull();
+      expect(path()).toBe(kept);
+      expect(host.owned_review_paths?.[0]?.path).toBe(kept);
+
+      // Later edits save by themselves again.
+      fireEvent.input(screen.getByTestId("edit-review-path-0"), { target: { value: "src/next.ts" } });
+      flush();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(host.owned_review_paths?.[0]?.path).toBe("src/next.ts");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["opening another project", "closing the panel"])("saves an edit left by %s while another project's save is still running", async (leaving) => {
+    vi.useFakeTimers();
+    try {
+      const review = (path: string, revision: string): ReviewSettingsResponse => ({
+        scope: "project",
+        review_paths: [{ tool: "write", path }],
+        owned_review_paths: [{ tool: "write", path }],
+        inherited_review_paths: [],
+        skips: [],
+        revision,
+        merged_from: ["bundled", "project"],
+      });
+      const updateReviewSettings = vi.fn((_req: unknown, projectId?: string) =>
+        projectId === "proj-a"
+          ? new Promise<ReviewSettingsResponse>(() => undefined)
+          : Promise.resolve(review("src/b2.ts", "rev-b2")));
+      const settingsStore = createSettingsStore();
+      settingsStore.actions.setReview(review("src/a.ts", "rev-a"), "proj-a");
+      const [projectId, setProjectId] = createSignal("proj-a");
+      const open = (id: string, path: string) => {
+        setProjectId(id);
+        flush();
+        settingsStore.actions.setReview(review(path, `rev-${id}`), id);
+        flush();
+      };
+      const view = render(() => (
+        <EditReviewSettingsPanel
+          client={stubClient({ updateReviewSettings })}
+          appStore={createAppStore()}
+          settingsStore={settingsStore}
+          projects={mockProjectsStore(["proj-a", "proj-b", "proj-c"].map((id) => (
+            { id, roots: [{ id: `root-${id}`, path: `/${id}`, is_primary: true }] })) as never)}
+          projectId={projectId()}
+          alwaysProjectScope
+        />
+      ));
+      flush();
+      fireEvent.input(screen.getByTestId("edit-review-path-0"), { target: { value: "src/a2.ts" } });
+      flush();
+      await vi.advanceTimersByTimeAsync(450);
+      expect(updateReviewSettings).toHaveBeenCalledTimes(1);
+
+      open("proj-b", "src/b.ts");
+      fireEvent.input(screen.getByTestId("edit-review-path-0"), { target: { value: "src/b2.ts" } });
+      flush();
+      if (leaving === "closing the panel") view.unmount();
+      else open("proj-c", "src/c.ts");
+      await vi.advanceTimersByTimeAsync(1000);
+
+      expect(updateReviewSettings).toHaveBeenCalledTimes(2);
+      expect(updateReviewSettings).toHaveBeenLastCalledWith(
+        { review_paths: [{ tool: "write", path: "src/b2.ts" }], expected_revision: "rev-proj-b" },
+        "proj-b",
       );
     } finally {
       vi.useRealTimers();

@@ -62,20 +62,6 @@ func TestCoordinatorBatchTurn_oneSynthesisPerTurnLatch(t *testing.T) {
 	}
 }
 
-func TestCoordinatorBatchTurn_groundingRetryDoesNotSetLatch(t *testing.T) {
-	store := storetest.New(t, "coordinator")
-	mgr := session.NewHost(store, session.Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
-
-	ctx := context.Background()
-	sess, err := store.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: "coordinator"}, "coordinator")
-	testutil.FailErr(t, "create session", err)
-
-	mgr.Runner.Settlement.Begin(sess.ID, "")
-	if mgr.Coordinator.Batch.TurnGuard(sess.ID).SynthesisAcceptedThisTurn {
-		t.Fatal("fresh turn should not have synthesis latch")
-	}
-}
-
 type executionCheckpoints struct{ pending []api.CheckpointEvent }
 
 func (c *executionCheckpoints) ListPending(_ context.Context, id string, _ *api.CheckpointKind) ([]api.CheckpointEvent, error) {
@@ -158,9 +144,12 @@ func TestExecutionObservationUsesApplicationOwners(t *testing.T) {
 	job, err := q.ClaimNext(t.Context(), worker.ClaimRequest{ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "claim worker", err)
 	testutil.FailErr(t, "bind child", q.SetChildSessionID(t.Context(), jobID, child.ID))
-	testutil.FailErr(t, "request decision", sessiondecisions.NewSQL(database).Put(t.Context(), api.WorkerDecisionRequest{
+	testdbseed.InsertWorkerRound(t, database, jobID)
+	if _, putErr := sessiondecisions.NewSQL(database).Put(t.Context(), api.WorkerDecisionRequest{
 		ChildSessionID: child.ID, WorkerID: jobID, Question: "Choose the implementation", Options: []string{"A", "B"},
-	}))
+	}); putErr != nil {
+		testutil.FailErr(t, "request decision", putErr)
+	}
 	_, err = q.Complete(t.Context(), job, api.WorkerResult{Status: "needs_decision"})
 	testutil.FailErr(t, "return decision", err)
 	check(false)

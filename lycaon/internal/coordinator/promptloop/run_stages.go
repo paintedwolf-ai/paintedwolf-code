@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -106,7 +107,10 @@ type turnBatchState struct {
 	turnWorkerRoster       tools.TurnWorkerRoster
 	turnPrograms           *toolreach.ProgramTable
 	deliveryCoverage       map[string]string
-	midTurnRepairPending   bool
+	// deliveredRequest holds the messages of the last answered request until
+	// their deliveries commit.
+	deliveredRequest     []api.Message
+	midTurnRepairPending bool
 }
 
 type turnCloseoutState struct {
@@ -133,6 +137,9 @@ type turnProvenanceState struct {
 	// workerProgress tracks durable rounds and the active batch.
 	workerProgress *workerprogress.Tracker
 	workerJobID    string
+	// consumptionTold is the last consumption threshold this run knows the
+	// coordinator was told of.
+	consumptionTold int64
 	// secretStorageOverlays retain raw fields until their approval decision.
 	secretStorageOverlays map[string]secretStorageOverlay
 	// secretWithheldRetries bounds repeated credential approval requests.
@@ -398,7 +405,7 @@ func (l *PromptLoop) processPromptLoopToolTurn(
 	}
 	// Close the slot; the next model turn opens a fresh one.
 	st.closeCoordinatorDraftSlot(assistantMsg.ID)
-	if sess != nil && sess.IsWorkerChild() && batchHasUnsettledOwner(st.history, assistantMsg.ID) {
+	if sess != nil && sess.IsWorkerChild() && messageview.BatchHasUnsettledOwner(st.history, assistantMsg.ID) {
 		return out, ErrOwnerUnsettled
 	}
 	st.turnTools = append(st.turnTools, batchTurnTools...)

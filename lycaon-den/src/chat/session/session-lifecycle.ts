@@ -15,6 +15,7 @@ import type { AppStore } from "../../store/app-state-model.ts";
 import type { RecentsStore } from "../../store/recents-store.ts";
 import type { ProjectsStore } from "../../store/projects-store.ts";
 import {
+  applySessionChatSnapshot,
   getSessionChatCache,
   rememberSessionChatFromStore,
   dropSessionChatCache,
@@ -30,9 +31,18 @@ import {
 import { applySessionTranscriptSnapshot } from "./session-transcript-hydrate.ts";
 import {
   applySessionBootstrapAuxiliaryChrome,
-  installSessionBootstrapChrome,
+  applySessionBootstrapWithReplay,
 } from "./session-chrome.ts";
 import { cancelPromptSubmissions, reservePromptSubmission } from "../send/prompt-submission-order.ts";
+import {
+  finishInFlightPrompt,
+  hasPromptArrived,
+  isClearPromptRefusal,
+  retainPromptRetry,
+  sendPromptWithReceiptRetry,
+  takeRetainedPromptRetry,
+  trackInFlightPrompt,
+} from "../send/prompt-receipt-retry.ts";
 import { beginSessionModeAdmission } from "./session-mode-state.ts";
 import { pendingPromptKind } from "../send/pending-sends.ts";
 import { PROMPT_REFERENCE_KIND, SESSION_STATUS } from "../../api/vocab.generated.ts";
@@ -171,13 +181,15 @@ export async function enrichCreatedSession(
   const scope: SessionChatScope | null =
     projectId && sid ? { projectId, sessionId: sid } : null;
   const shouldApply = opts.shouldApply ?? (() => true);
+  let epoch = appStore.state.sessionViewEpoch;
+  const isCurrent = () => appStore.state.sessionViewEpoch === epoch && shouldApply();
 
   // Start created sessions from an empty cache.
   if (scope) dropSessionChatCache(scope);
 
   const snapshotRead = beginSessionSnapshotRead(appStore, sid);
   const initialTurnClock = appStore.state.turnClock;
-  const canApply = () => snapshotRead.isSameBackend() && shouldApply();
+  const canApply = () => snapshotRead.isSameBackend() && isCurrent();
   const matchesCurrentSession = () => {
     const current = appStore.state.currentSession;
     return !current || current.id.trim() === sid;
@@ -185,58 +197,64 @@ export async function enrichCreatedSession(
   try {
     const continuationFetch = beginContinuationSnapshotFetch(sid);
     let bootstrap;
-    let installedSession;
     try {
       bootstrap = await client.getSessionBootstrap(sid);
-      if (!canApply() || !matchesCurrentSession()) return;
-
-      const live = appStore.state.currentSession;
-      const session = bootstrap.session;
-      const preserveLive = snapshotRead.hasAppliedUpdate();
-      installedSession = session;
-      if (live?.id?.trim() === session.id.trim()) {
-        installedSession = mergeCreatedSessionBootstrap(live, session, {
-          preserveLive,
-        });
-      }
-      const liveTurnClock = appStore.state.turnClock;
-      const effectiveBootstrap =
-        liveTurnClock &&
-        liveTurnClock.session_id.trim() === sid &&
-        (preserveLive || liveTurnClock !== initialTurnClock)
-          ? { ...bootstrap, turn_clock: liveTurnClock }
-          : bootstrap;
-      installSessionBootstrapChrome(
-        appStore,
-        effectiveBootstrap,
-        installedSession,
-        continuationFetch,
-      );
-    } finally {
+    } catch (err) {
       continuationFetch.finish();
+      throw err;
     }
-    if (recents) registerRecentTitle(recents, installedSession);
+    if (!canApply() || !matchesCurrentSession()) {
+      continuationFetch.finish();
+      return;
+    }
 
-    const { transcript } = bootstrap;
-    const projectDir = installedSession.workspace_path?.trim() ?? "";
-    await yieldUiThreadIfNeeded(transcript.messages);
-    if (!canApply() || !matchesCurrentSession()) return;
-    await applySessionTranscriptSnapshot(
-      appStore,
-      client,
-      sid,
-      projectDir,
-      transcript,
-      projects,
-    );
-    if (!canApply() || !matchesCurrentSession()) return;
-    const currentAfterTranscript = appStore.state.currentSession;
-    const auxiliarySession =
-      currentAfterTranscript?.id?.trim() === sid
-        ? currentAfterTranscript
-        : installedSession;
-    applySessionBootstrapAuxiliaryChrome(appStore, bootstrap, auxiliarySession);
-    if (scope) rememberSessionChatFromStore(appStore, scope);
+    const live = appStore.state.currentSession;
+    const session = bootstrap.session;
+    const preserveLive = snapshotRead.hasAppliedUpdate();
+    const installedSession =
+      live?.id?.trim() === session.id.trim()
+        ? mergeCreatedSessionBootstrap(live, session, { preserveLive })
+        : session;
+    const liveTurnClock = appStore.state.turnClock;
+    const effectiveBootstrap =
+      liveTurnClock &&
+      liveTurnClock.session_id.trim() === sid &&
+      (preserveLive || liveTurnClock !== initialTurnClock)
+        ? { ...bootstrap, turn_clock: liveTurnClock }
+        : bootstrap;
+    await applySessionBootstrapWithReplay(appStore, effectiveBootstrap, {
+      session: installedSession,
+      continuationFetch,
+      resumeAfter: resumeProjectEventsAfter,
+      hydrate: async (nextEpoch) => {
+        epoch = nextEpoch;
+        if (recents) registerRecentTitle(recents, installedSession);
+        const { transcript } = bootstrap;
+        const projectDir = installedSession.workspace_path?.trim() ?? "";
+        await yieldUiThreadIfNeeded(transcript.messages);
+        if (!canApply() || !matchesCurrentSession()) return;
+        await applySessionTranscriptSnapshot(
+          appStore,
+          client,
+          sid,
+          projectDir,
+          transcript,
+          projects,
+        );
+        if (!canApply() || !matchesCurrentSession()) return;
+        const currentAfterTranscript = appStore.state.currentSession;
+        const auxiliarySession =
+          currentAfterTranscript?.id?.trim() === sid
+            ? currentAfterTranscript
+            : installedSession;
+        applySessionBootstrapAuxiliaryChrome(
+          appStore,
+          bootstrap,
+          auxiliarySession,
+        );
+        if (scope) rememberSessionChatFromStore(appStore, scope);
+      },
+    });
   } finally {
     snapshotRead.finish();
   }
@@ -372,31 +390,37 @@ export async function resumeChatSession(
     if (!shouldApply()) return;
     if (opts?.projectId?.trim() && cached.session.project_id?.trim() !== opts.projectId.trim()) {
       if (scope) dropSessionChatCache(scope);
-    } else {
-      appStore.actions.restoreSessionChatSnapshot(cached);
+    } else if (
+      applySessionChatSnapshot(appStore, cached) &&
+      appStore.state.currentSession?.id?.trim() === sid
+    ) {
       // Cached data retains the requested session identity.
-      if (appStore.state.currentSession?.id?.trim() === sid) {
-        if (recents) registerRecentTitle(recents, cached.session);
-        const reconciled = await reconcileActiveScope(appStore, client, projects, {
-          resumeVisible: true,
-          fromSessionSwitch: true,
-          shouldApply,
-          signal: opts?.signal,
-        });
-        if (reconciled === undefined || !shouldApply()) return;
-        if (scope) rememberSessionChatFromStore(appStore, scope);
-        return;
-      }
-      if (scope) dropSessionChatCache(scope);
+      if (recents) registerRecentTitle(recents, cached.session);
+      const reconciled = await reconcileActiveScope(appStore, client, projects, {
+        resumeVisible: true,
+        fromSessionSwitch: true,
+        shouldApply,
+        signal: opts?.signal,
+      });
+      if (reconciled === undefined || !shouldApply()) return;
+      if (scope) rememberSessionChatFromStore(appStore, scope);
+      return;
+    } else if (scope) {
+      dropSessionChatCache(scope);
     }
   }
 
+  let epoch = appStore.state.sessionViewEpoch;
+  const isCurrent = () => appStore.state.sessionViewEpoch === epoch && shouldApply();
   const continuationFetch = beginContinuationSnapshotFetch(sid);
   let bootstrap;
   try {
     bootstrap = await client.getSessionBootstrap(sid, { signal: opts?.signal });
     const { session } = bootstrap;
-    if (!shouldApply()) return;
+    if (!isCurrent()) {
+      continuationFetch.finish();
+      return;
+    }
     const actualSessionId = session.id?.trim();
     if (actualSessionId && actualSessionId !== sid) {
       throw new Error(`bootstrap returned session ${actualSessionId}, expected ${sid}`);
@@ -406,28 +430,35 @@ export async function resumeChatSession(
     if (expectedProjectId && actualProjectId && actualProjectId !== expectedProjectId) {
       throw new Error(`session ${sid} belongs to project ${actualProjectId}, expected ${expectedProjectId}`);
     }
-    installSessionBootstrapChrome(appStore, bootstrap, session, continuationFetch);
-  } finally {
+  } catch (err) {
     continuationFetch.finish();
+    throw err;
   }
   const { session, transcript } = bootstrap;
-  const projectDir = session.workspace_path?.trim() ?? "";
-  resumeProjectEventsAfter(bootstrap.event_cursor);
-  // Registration preserves recent ordering.
-  if (recents) registerRecentTitle(recents, session);
-  await yieldUiThreadIfNeeded(transcript.messages);
-  if (!shouldApply()) return;
-  await applySessionTranscriptSnapshot(
-    appStore,
-    client,
-    sessionId,
-    projectDir,
-    transcript,
-    projects,
-  );
-  if (!shouldApply()) return;
-  applySessionBootstrapAuxiliaryChrome(appStore, bootstrap);
-  if (scope) rememberSessionChatFromStore(appStore, scope);
+  await applySessionBootstrapWithReplay(appStore, bootstrap, {
+    session,
+    continuationFetch,
+    resumeAfter: resumeProjectEventsAfter,
+    hydrate: async (nextEpoch) => {
+      epoch = nextEpoch;
+      const projectDir = session.workspace_path?.trim() ?? "";
+      // Registration preserves recent ordering.
+      if (recents) registerRecentTitle(recents, session);
+      await yieldUiThreadIfNeeded(transcript.messages);
+      if (!isCurrent()) return;
+      await applySessionTranscriptSnapshot(
+        appStore,
+        client,
+        sessionId,
+        projectDir,
+        transcript,
+        projects,
+      );
+      if (!isCurrent()) return;
+      applySessionBootstrapAuxiliaryChrome(appStore, bootstrap);
+      if (scope) rememberSessionChatFromStore(appStore, scope);
+    },
+  });
 }
 
 type SendChatPromptOpts = {
@@ -537,8 +568,38 @@ export async function sendChatPrompt(
     return { consumed: "text-only" };
   }
 
+  const draftContent = {
+    text: trimmed,
+    attachments: attachmentParts.length > 0 ? attachmentParts : undefined,
+    references: referenceParts.length > 0 ? referenceParts : undefined,
+    secrets: secretParts.length > 0 ? secretParts : undefined,
+  };
+  const draftFingerprint = JSON.stringify(draftContent);
+  // Compare only what the person authored; mode is preserved on the kept request.
+  const promptFingerprint = JSON.stringify({
+    ...draftContent,
+    recovery: opts?.recovery,
+    recovery_continuation_id: opts?.recoveryContinuationId,
+  });
+  const retainedRetry = takeRetainedPromptRetry(appStore, sessionId, promptFingerprint);
+  const reused = Boolean(retainedRetry);
+  const admission = beginSessionModeAdmission(
+    appStore,
+    sessionId,
+    retainedRetry ? retainedRetry.request.mode : opts?.mode,
+  );
+  const promptRequest = retainedRetry
+    ? retainedRetry.request
+    : {
+      operation_id: crypto.randomUUID(),
+      ...(admission.mode && { mode: admission.mode }),
+      recovery: opts?.recovery,
+      recovery_continuation_id: opts?.recoveryContinuationId,
+      ...draftContent,
+    };
   // The host echoes the operation id as the user message id.
-  const operationId = crypto.randomUUID();
+  const operationId = promptRequest.operation_id;
+  trackInFlightPrompt(appStore, sessionId, operationId);
   let settleObserved: ((outcome: PromptSubmissionOutcome) => void) | null = null;
   if (currentSubmissionListener) {
     let settled = false;
@@ -553,7 +614,6 @@ export async function sendChatPrompt(
     };
     currentSubmissionListener({ sessionId, operationId, outcome });
   }
-  const admission = beginSessionModeAdmission(appStore, sessionId, opts?.mode);
   const kind = pendingPromptKind(appStore, sessionId);
   appStore.actions.addPendingSend(sessionId, {
     kind,
@@ -566,17 +626,40 @@ export async function sendChatPrompt(
     state: "sending",
   });
   const submission = reservePromptSubmission(appStore, sessionId);
-  const requirePendingSubmission = () => {
+  const checkPendingSubmission = (): "ready" | "arrived" => {
+    if (hasPromptArrived(appStore, sessionId, operationId)) return "arrived";
     if (submission.canceled() || !appStore.state.pendingSends[sessionId]?.some(
       (entry) => entry.operationId === operationId,
     )) throw new DOMException("Prompt was canceled before submission.", "AbortError");
+    return "ready";
   };
 
   let client: LycaonClient | undefined;
+  let reachedSendPrompt = false;
+  let definiteHostOutcome = false;
+  const completeAsArrived = () => {
+    admission.confirm();
+    appStore.actions.removePendingSends(sessionId, [operationId]);
+    if (isSameBackend()) appStore.actions.releasePromptSubmission(sessionId, operationId);
+    settleObserved?.({
+      kind: "accepted",
+      sessionId,
+      operationId,
+      messageId: operationId,
+    });
+    if (client && isSameBackend()) {
+      void refreshWorkflowState(appStore, client, sessionId, projectDir, projects).catch(
+        () => undefined,
+      );
+    }
+  };
   try {
     opts?.onPendingSend?.(kind === "queued_prompt" ? "queue" : "transcript");
     await submission.ready;
-    requirePendingSubmission();
+    if (checkPendingSubmission() === "arrived") {
+      completeAsArrived();
+      return;
+    }
     client = await prepareSend();
     requirePreparedClient(client);
     backendRead = beginSessionSnapshotRead(appStore, sessionId);
@@ -584,24 +667,36 @@ export async function sendChatPrompt(
       shouldApply: () => isSameBackend() && opts?.shouldSend?.(client!) !== false,
     });
     requirePreparedClient(client);
-    requirePendingSubmission();
+    if (checkPendingSubmission() === "arrived") {
+      completeAsArrived();
+      return;
+    }
     if (!isSameBackend()) throw new DOMException("Backend connection changed.", "AbortError");
     appStore.actions.holdPromptSubmission(sessionId, operationId);
 
     // Recents persistence does not block prompts.
     void recents.recordSessionActivity({ projectId, sessionId }).catch(() => undefined);
 
-    const accepted = await client.sendPrompt(sessionId, {
-      operation_id: operationId,
-      ...(admission.mode && { mode: admission.mode }),
-      recovery: opts?.recovery,
-      recovery_continuation_id: opts?.recoveryContinuationId,
-      text: trimmed,
-      attachments: attachmentParts.length > 0 ? attachmentParts : undefined,
-      references: referenceParts.length > 0 ? referenceParts : undefined,
-      secrets: secretParts.length > 0 ? secretParts : undefined,
-    });
+    reachedSendPrompt = true;
+    const accepted = await sendPromptWithReceiptRetry(
+      () => client!.sendPrompt(sessionId, promptRequest),
+      operationId,
+      () =>
+        isSameBackend() &&
+        opts?.shouldSend?.(client!) !== false &&
+        !hasPromptArrived(appStore, sessionId, operationId),
+    );
     if (!isSameBackend()) {
+      if (hasPromptArrived(appStore, sessionId, operationId)) {
+        completeAsArrived();
+        return;
+      }
+      retainPromptRetry(appStore, sessionId, {
+        projectId,
+        fingerprint: promptFingerprint,
+        draftFingerprint,
+        request: promptRequest,
+      });
       appStore.actions.removePendingSends(sessionId, [operationId]);
       settleObserved?.({
         kind: "rejected",
@@ -611,9 +706,7 @@ export async function sendChatPrompt(
       });
       return;
     }
-    if (accepted.operation_id !== operationId) {
-      throw new Error("Prompt receipt operation_id does not match the submitted operation.");
-    }
+    definiteHostOutcome = true;
     // A replayed terminal submission remains a failure.
     const retryHint = {
       queued: null,
@@ -634,6 +727,20 @@ export async function sendChatPrompt(
     // Completed receipts require no admission hold.
     if (accepted.status === "complete") {
       appStore.actions.releasePromptSubmission(sessionId, operationId);
+      if (reused) {
+        appStore.actions.removePendingSends(sessionId, [operationId]);
+        reporter.publish({ message: "This message had already arrived" });
+        settleObserved?.({
+          kind: "accepted",
+          sessionId,
+          operationId,
+          messageId: accepted.message_id,
+        });
+        void refreshWorkflowState(appStore, client, sessionId, projectDir, projects).catch(
+          () => undefined,
+        );
+        return;
+      }
     } else {
       appStore.actions.admitPromptSubmission(
         sessionId,
@@ -656,6 +763,21 @@ export async function sendChatPrompt(
       () => undefined,
     );
   } catch (err) {
+    if (hasPromptArrived(appStore, sessionId, operationId)) {
+      completeAsArrived();
+      return;
+    }
+    if (
+      (reachedSendPrompt && !definiteHostOutcome && !isClearPromptRefusal(err)) ||
+      (!reachedSendPrompt && reused)
+    ) {
+      retainPromptRetry(appStore, sessionId, {
+        projectId,
+        fingerprint: promptFingerprint,
+        draftFingerprint,
+        request: promptRequest,
+      });
+    }
     settleObserved?.({
       kind: "rejected",
       sessionId,
@@ -669,6 +791,7 @@ export async function sendChatPrompt(
     }
     throw err;
   } finally {
+    finishInFlightPrompt(appStore, sessionId, operationId);
     settleObserved?.({
       kind: "rejected",
       sessionId,

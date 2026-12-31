@@ -44,7 +44,6 @@ func TestReviewRequiresCurrentEvidenceForEveryObligationAndGap(t *testing.T) {
 		"stale":                   func(r *api.CoverageReview) { r.Revision = "old" },
 		"missing":                 func(r *api.CoverageReview) { r.Assessments = r.Assessments[:1] },
 		"unknown":                 func(r *api.CoverageReview) { r.Assessments[1].ID = "unknown" },
-		"duplicate":               func(r *api.CoverageReview) { r.Assessments[1] = r.Assessments[0] },
 		"unsupported disposition": func(r *api.CoverageReview) { r.Assessments[1].Disposition = "ignored" },
 		"unanchored":              func(r *api.CoverageReview) { r.Assessments[1].CitedEvidence = nil },
 		"line without path": func(r *api.CoverageReview) {
@@ -62,6 +61,14 @@ func TestReviewRequiresCurrentEvidenceForEveryObligationAndGap(t *testing.T) {
 				t.Fatal("invalid assessment accepted")
 			}
 		})
+	}
+	// A repeated fact is the only defect of an otherwise complete review.
+	repeated := review
+	repeated.Assessments = append(slices.Clone(review.Assessments), review.Assessments[0])
+	var invalid *ValidationError
+	if err := Validate(facts, repeated); !errors.As(err, &invalid) || len(invalid.Issues) != 1 ||
+		invalid.Issues[0].Kind != "duplicate_fact" || invalid.Issues[0].FieldPath != "assessments[2].id" || invalid.Issues[0].FactID != "auth" {
+		t.Fatalf("repeated assessment = %v, want one duplicate_fact for auth", err)
 	}
 }
 

@@ -15,7 +15,7 @@ const (
 	// ActionPrepare creates the worker's first lane, from FromCheckpoint
 	// when the worker starts on an earlier result.
 	ActionPrepare Action = "prepare"
-	// ActionRefresh rebuilds the lane from current source after a landing.
+	// ActionRefresh rebuilds the lane from current source after a landing or its rewind.
 	ActionRefresh Action = "refresh"
 	// ActionReset rebuilds the lane from FromCheckpoint, or from source when
 	// it is empty, after a rejection.
@@ -43,8 +43,8 @@ type Facts struct {
 	SubjectCheckpoint string
 	// HasLane reports a lane branch the worker already holds.
 	HasLane bool
-	// LaneLost reports a held lane whose tree is gone and that nothing can
-	// rebuild, as a mounted one stopped before it published is.
+	// LaneLost reports a held lane whose tree is gone, as a mounted one is
+	// after its round stops. The next round gets a new lane from what it held.
 	LaneLost bool
 	// Generation is the lane binding these facts were read at.
 	Generation int64
@@ -61,6 +61,9 @@ type Facts struct {
 	// LastResultID names the latest settled result that has changes, which a
 	// refresh or reset follows.
 	LastResultID string
+	// LaneUndone reports a lane that holds no result of its own and was
+	// prepared before a rewind undid a landing, which its files still show.
+	LaneUndone bool
 	// PromotionUnsettled reports a landing that is applying or failed
 	// without its recovery finishing.
 	PromotionUnsettled bool
@@ -96,7 +99,7 @@ func Select(f Facts) Selection {
 		return Selection{Action: ActionPrepare, FromCheckpoint: f.BuildFrom}
 	case f.LaneRefused:
 		return Selection{Action: ActionReset, FromCheckpoint: f.BuildFrom}
-	case f.LaneLanded:
+	case f.LaneLanded, f.LaneUndone:
 		return Selection{Action: ActionRefresh}
 	default:
 		return Selection{Action: ActionKeep}

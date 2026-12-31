@@ -2,6 +2,7 @@ import { currentContinuationId } from "./continuation-notices.ts";
 import { createSignal } from "solid-js";
 import { invalidateContributionFrame } from "../contributions/contribution-store.ts";
 import type { NoticeAction } from "../api/types.ts";
+import type { NoticeInteraction } from "./notice-model.ts";
 import type { NoticeScope } from "./notice-scope.ts";
 import { NOTICE_ACTION } from "../api/vocab.generated.ts";
 
@@ -130,7 +131,7 @@ type ActionableNotice = {
 };
 
 /** Returns all in-app actions for catalog-declared destinations on a notice. */
-export function noticeActions(notice: ActionableNotice): readonly NoticeActionButton[] {
+function noticeActions(notice: ActionableNotice): readonly NoticeActionButton[] {
   if (!notice.actions || notice.actions.length === 0) {
     return [];
   }
@@ -152,4 +153,22 @@ export function noticeActions(notice: ActionableNotice): readonly NoticeActionBu
 /** Returns the primary in-app action for a catalog-declared destination. */
 export function noticeAction(notice: ActionableNotice): NoticeActionButton | null {
   return noticeActions(notice)[0] ?? null;
+}
+
+export type ResolvedNoticeAction = {
+  id: string;
+  label: string;
+  variant?: "primary" | "secondary";
+  dismiss?: boolean;
+  run?: () => void;
+};
+
+/** Returns interactive notice actions when present, otherwise catalog-declared actions that dismiss on click. */
+export function resolvedNoticeActions(
+  notice: ActionableNotice & { interaction?: NoticeInteraction },
+): readonly ResolvedNoticeAction[] {
+  return (
+    notice.interaction?.actions ??
+    noticeActions(notice).map((action) => ({ ...action, dismiss: true }))
+  );
 }

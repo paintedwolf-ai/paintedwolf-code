@@ -765,7 +765,11 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '503':
-          description: Worker workspace volume unavailable or transient acquisition failure
+          description: Worker workspace volume is not connected (worker_workspace_volume_unavailable), the workspace is busy or temporarily unreadable (source_unavailable), or required process confinement is unavailable on this host (confinement_unavailable)
+          x-error-codes:
+            - worker_workspace_volume_unavailable
+            - source_unavailable
+            - confinement_unavailable
           content:
             application/json:
               schema:
@@ -2170,8 +2174,11 @@ paths:
         - name: status
           in: query
           required: false
+          description: Only `pending` (or omitted) is accepted; terminal checkpoints are not listed on this endpoint.
           schema:
-            $ref: '#/components/schemas/CheckpointStatus'
+            type: string
+            enum:
+              - pending
             default: pending
         - name: include_children
           in: query
@@ -2677,6 +2684,35 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      tags:
+        - projects
+      operationId: cancelProjectRemoval
+      x-person-action: record
+      summary: Cancel an in-flight project removal before deletion commits
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - name: operation_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '202':
+          description: Current or settled project removal outcome after cancellation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectRemovalResult'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/sessions:
@@ -3558,7 +3594,7 @@ paths:
           schema:
             type: string
             minLength: 1
-          description: Optional canonical digest of the reviewed dependents from a prior root_busy response. When supplied with force=true, the detach proceeds only if the live dependents under admission still match this digest; otherwise the host returns 409 root_busy with the refreshed dependents before any cancellation.
+          description: Canonical digest of the reviewed dependents from a prior root_busy response. Required when force=true and dependents are present; if omitted or stale under admission, the host returns 409 root_busy with the refreshed dependents before any cancellation.
       responses:
         '204':
           description: Root detached
@@ -3873,6 +3909,7 @@ paths:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
         - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - $ref: '#/components/parameters/SourceCheckoutTargetQuery'
         - name: file_id
           in: query
           description: Recorded file ID. Required for outside files. Use without path, root_id or workspace_key.
@@ -3991,6 +4028,7 @@ paths:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
         - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - $ref: '#/components/parameters/SourceCheckoutTargetQuery'
       requestBody:
         required: true
         content:
@@ -4073,6 +4111,7 @@ paths:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
         - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - $ref: '#/components/parameters/SourceCheckoutTargetQuery'
         - $ref: '#/components/parameters/SourceReadOnlyWorkspaceKeyQuery'
       requestBody:
         required: true
@@ -4157,6 +4196,7 @@ paths:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
         - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - $ref: '#/components/parameters/SourceCheckoutTargetQuery'
         - name: path
           in: query
           required: true
@@ -4254,9 +4294,10 @@ paths:
       tags:
         - projects
       operationId: getSourceWorkspace
+      x-read-starts-work: source_watch_recovery
       summary: Resolve the physical source workspace for a project and chat
       description: |
-        Identity and physical roots of the tree the Files surfaces enumerate, derived from the project's session-resolved root set. The root map is authoritative for both file reads and human path actions such as Copy path, Reveal, and Open in editor. The identity addresses a tree for listings, events, and watcher coverage; it is not a history identity, and nothing durable is keyed by it. Editor documents follow the logical file and need no workspace.
+        Identity and physical roots of the tree the Files surfaces enumerate, derived from the project's session-resolved root set. The root map is authoritative for both file reads and human path actions such as Copy path, Reveal, and Open in editor. The identity addresses a tree for listings, events, and watcher coverage; it is not a history identity, and nothing durable is keyed by it. Editor documents follow the logical file and need no workspace. When a root's file watch is degraded, the read retries it, and a change in coverage is announced as a source_changed resync.
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
@@ -4492,6 +4533,7 @@ paths:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
         - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - $ref: '#/components/parameters/SourceCheckoutTargetQuery'
       requestBody:
         required: true
         content:
@@ -5053,6 +5095,7 @@ paths:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
         - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - $ref: '#/components/parameters/SourceCheckoutTargetQuery'
         - name: document_id
           in: path
           required: true
@@ -5389,6 +5432,7 @@ paths:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
         - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - $ref: '#/components/parameters/SourceCheckoutTargetQuery'
         - name: document_id
           in: path
           required: true
@@ -5510,6 +5554,7 @@ paths:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
         - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - $ref: '#/components/parameters/SourceCheckoutTargetQuery'
         - name: document_id
           in: path
           required: true
@@ -5782,6 +5827,7 @@ paths:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
         - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - $ref: '#/components/parameters/SourceCheckoutTargetQuery'
         - name: file_id
           in: query
           description: Recorded file ID. Required for outside files. Use without path, root_id or workspace_key.
@@ -5918,6 +5964,7 @@ paths:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
         - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - $ref: '#/components/parameters/SourceCheckoutTargetQuery'
         - name: path
           in: query
           required: true
@@ -5985,6 +6032,7 @@ paths:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
         - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - $ref: '#/components/parameters/SourceCheckoutTargetQuery'
       requestBody:
         required: true
         content:
@@ -6068,6 +6116,7 @@ paths:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
         - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - $ref: '#/components/parameters/SourceCheckoutTargetQuery'
         - $ref: '#/components/parameters/SourceRootIdQuery'
         - $ref: '#/components/parameters/SourceDirQuery'
         - $ref: '#/components/parameters/WorkerWorkspaceKeyQuery'
@@ -6170,6 +6219,8 @@ paths:
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
+        - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - $ref: '#/components/parameters/SourceCheckoutTargetQuery'
       requestBody:
         required: true
         content:
@@ -6230,6 +6281,8 @@ paths:
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
+        - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - $ref: '#/components/parameters/SourceCheckoutTargetQuery'
       requestBody:
         required: true
         content:
@@ -6298,6 +6351,7 @@ paths:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
         - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - $ref: '#/components/parameters/SourceCheckoutTargetQuery'
       requestBody:
         required: true
         content:
@@ -6376,6 +6430,7 @@ paths:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
         - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - $ref: '#/components/parameters/SourceCheckoutTargetQuery'
       requestBody:
         required: true
         content:
@@ -7104,6 +7159,7 @@ paths:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
         - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - $ref: '#/components/parameters/SourceCheckoutTargetQuery'
         - name: file_id
           in: query
           required: true
@@ -7179,6 +7235,7 @@ paths:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
         - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - $ref: '#/components/parameters/SourceCheckoutTargetQuery'
         - name: version_id
           in: path
           required: true
@@ -7259,6 +7316,7 @@ paths:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
         - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - $ref: '#/components/parameters/SourceCheckoutTargetQuery'
         - name: commit_sha
           in: path
           required: true
@@ -7331,7 +7389,7 @@ paths:
       operationId: getFileBriefing
       x-read-starts-work: file_briefing
       summary: Get the AI briefing for one exact source presentation
-      description: current accepts workspace_key and expected_incarnation, with the session_id query parameter, to brief a worker's own copy, resolved like a worker source read with no fallback to the project's copy; document requires document_id and document_revision; version requires version_id. Fields for other presentation kinds are rejected.
+      description: current accepts workspace_key and expected_incarnation, with the session_id query parameter, to brief a worker's own copy, resolved like a worker source read with no fallback to the project's copy. worktree_id or checkout_target selects the project checkout it reads; document requires document_id and document_revision; version requires version_id. Fields for other presentation kinds are rejected.
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - name: root_id
@@ -7355,6 +7413,8 @@ paths:
               - document
               - version
         - $ref: '#/components/parameters/SourceSessionIdQuery'
+        - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - $ref: '#/components/parameters/SourceCheckoutTargetQuery'
         - $ref: '#/components/parameters/WorkerWorkspaceKeyQuery'
         - $ref: '#/components/parameters/WorkerExpectedIncarnationQuery'
         - name: document_id
@@ -7419,6 +7479,8 @@ paths:
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
+        - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - $ref: '#/components/parameters/SourceCheckoutTargetQuery'
       requestBody:
         required: true
         content:
@@ -14454,6 +14516,10 @@ paths:
         caller's frame_revision with subgraph equality, resolves the command
         from the captured frame, revalidates observables and authority, and
         executes against that same frame.
+        Editor actions use the session's checkout by default. To inspect
+        a selection from another checkout of the same project, supply
+        worktree_id or checkout_target=project. Edits require the
+        selection to match the session's checkout.
       parameters:
         - name: id
           in: path
@@ -14467,6 +14533,8 @@ paths:
           schema:
             type: string
             pattern: ^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*(/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)+:[a-z0-9]+(-[a-z0-9]+)*$
+        - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - $ref: '#/components/parameters/SourceCheckoutTargetQuery'
       requestBody:
         required: true
         content:
@@ -16690,6 +16758,13 @@ components:
           type: string
           format: uuid
       description: Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations
+    SourceCheckoutTargetQuery:
+      name: checkout_target
+      in: query
+      required: false
+      schema:
+        $ref: '#/components/schemas/SourceCheckoutTarget'
+      description: Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding
     WorkerWorkspaceKeyQuery:
       name: workspace_key
       in: query
@@ -17600,10 +17675,6 @@ components:
         workers_omitted:
           type: integer
           minimum: 0
-        promote_paths:
-          type: array
-          items:
-            $ref: '#/components/schemas/WorkerPromoteJobPathStatus'
         overlay_merge_plan:
           x-go-pointer: true
           $ref: '#/components/schemas/OverlayMergePlan'
@@ -17744,7 +17815,7 @@ components:
           type: array
           items:
             type: string
-          description: Repo-relative paths the worker's live round holds with handoff_reserve.
+          description: Repo-relative paths held in path_reservations by the worker's live round.
     RepoBrief:
       x-go-generate: true
       x-go-field-order:
@@ -19846,6 +19917,51 @@ components:
         source_workflow_id:
           type: string
           pattern: ^[a-z0-9_-]+$
+    BlueprintTask:
+      x-go-generate: true
+      type: object
+      required:
+        - id
+        - title
+        - default
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          pattern: ^\S(?:[\s\S]{0,62}\S)?$
+        title:
+          type: string
+        files:
+          type: array
+          items:
+            type: string
+        depends_on:
+          type: array
+          items:
+            type: string
+        verify:
+          type: array
+          items:
+            type: string
+        default:
+          type: boolean
+          description: True when synthesized because the blueprint declared no explicit task list.
+    BlueprintTasksError:
+      x-go-generate: true
+      type: object
+      required:
+        - reason
+        - message
+      additionalProperties: false
+      properties:
+        reason:
+          type: string
+        task:
+          type: string
+        other_task:
+          type: string
+        message:
+          type: string
     Blueprint:
       x-go-generate: true
       type: object
@@ -19880,6 +19996,22 @@ components:
           pattern: ^[a-z0-9_-]+$
         content:
           type: string
+        display_content:
+          x-go-pointer: true
+          type: string
+          description: Blueprint content with the server-read tasks block removed for preview rendering.
+        content_digest:
+          type: string
+          description: SHA-256 hex digest of content, matching the digest approval binds to.
+        tasks:
+          type: array
+          items:
+            $ref: '#/components/schemas/BlueprintTask'
+          description: Parsed and validated task list from content. Omitted when task parsing was refused.
+        tasks_error:
+          x-go-pointer: true
+          $ref: '#/components/schemas/BlueprintTasksError'
+          description: Reason the server refused the task block in content.
         status:
           $ref: '#/components/schemas/BlueprintStatus'
         version:
@@ -21259,6 +21391,9 @@ components:
           type: string
           format: date-time
           description: Historical result bodies were removed by an explicit retention policy at this time.
+        details_unavailable:
+          type: boolean
+          description: True when finding details or counts for this scan are unavailable to the caller, so zero counts do not mean zero findings.
         canonical_path:
           type: string
         categories:
@@ -21886,6 +22021,9 @@ components:
           type: boolean
         next_cursor:
           type: string
+        details_unavailable:
+          type: boolean
+          description: True when finding details for the scan were removed by retention or are otherwise unavailable, so an empty match list does not mean zero findings.
         fixed_findings:
           type: array
           description: Findings fixed since the requested time, as they were last observed.
@@ -22183,6 +22321,7 @@ components:
     SearchResponse:
       x-go-generate: true
       type: object
+      additionalProperties: false
       required:
         - hits
         - status
@@ -25403,6 +25542,11 @@ components:
         - options
         - blocker_class
       properties:
+        decision_id:
+          x-go-name: DecisionID
+          type: string
+          format: uuid
+          description: Host-assigned durable identifier for this worker decision request
         worker_id:
           type: string
           format: uuid
@@ -29151,12 +29295,15 @@ components:
         - session_unusable
     WorkerResultDisposition:
       type: string
-      description: What became of a worker's latest result.
+      description: |
+        What became of a worker's latest result. undone is a landing whose files
+        a rewind took back.
       enum:
         - unaccounted
         - accounted
         - open
         - landed
+        - undone
         - rejected
         - shelved
     WorkerMergeStatus:
@@ -29180,19 +29327,6 @@ components:
         - conflict
         - applied
         - dropped
-    WorkerPromoteOrderKind:
-      type: string
-      description: |
-        How a clean overlay path relates to pending sibling overlays on shared
-        files. independent — 3-way clean; sibling order does not change outcome.
-        sequential — promote one at a time and re-preview when changes overlap or advice is incomplete.
-        clean_if_first — clean now but conflicts if listed siblings land first.
-        clean_after — not clean now; becomes clean after listed siblings promote.
-      enum:
-        - independent
-        - sequential
-        - clean_if_first
-        - clean_after
     WorkerPromoteConflictTier:
       type: string
       description: |
@@ -29308,7 +29442,7 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/WorkerMergeHunk'
-        overlap_worker_ids:
+        overlap_overlay_ids:
           type: array
           items:
             type: string
@@ -29401,23 +29535,10 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/WorkerPromotePathStatus'
-        siblings_unread:
-          $ref: '#/components/schemas/WorkerSiblingsUnread'
+        unknown_overlap:
+          $ref: '#/components/schemas/WorkerUnknownOverlap'
           x-go-pointer: true
-          description: Present when ordering advice is incomplete. Promote sequentially.
         overlap_overlay_ids:
-          type: array
-          items:
-            type: string
-        promote_order:
-          $ref: '#/components/schemas/WorkerPromoteOrderKind'
-        promote_after:
-          description: Handles of results that must land before these changes are clean.
-          type: array
-          items:
-            type: string
-        blocked_by:
-          description: Handles of results these changes must land before.
           type: array
           items:
             type: string
@@ -29493,36 +29614,14 @@ components:
         hunk_count:
           type: integer
           minimum: 0
-        promote_order:
-          $ref: '#/components/schemas/WorkerPromoteOrderKind'
-        promote_after:
-          description: Handles of results that must land before this path is clean.
+        overlap_overlay_ids:
+          x-go-name: OverlapOverlayIDs
+          description: Handles of pending results that also change this path or a containing or contained entry.
           type: array
           items:
             type: string
-        blocked_by:
-          description: Handles of results this path must land before.
-          type: array
-          items:
-            type: string
-        promote_order_note:
-          type: string
         conflict_tier:
           $ref: '#/components/schemas/WorkerPromoteConflictTier'
-    WorkerPromoteJobPathStatus:
-      x-go-generate: true
-      type: object
-      required:
-        - worker_id
-      additionalProperties: false
-      properties:
-        worker_id:
-          type: string
-          format: uuid
-        paths:
-          type: array
-          items:
-            $ref: '#/components/schemas/WorkerPromotePathStatus'
     WorkerTask:
       type: object
       required:
@@ -29621,9 +29720,8 @@ components:
           type: string
           pattern: ^[a-zA-Z0-9_-]+$
           description: |
-            Stable identifier for this write overlay; other dispatches may stack
-            on it by setting scope.base_overlay_id to this value. Empty for read
-            scopes.
+            Job ID of this write overlay. Empty for read scopes. To stack a
+            task on this round, use its result_handle as scope.base_overlay_id.
         tool_loops_used:
           type: integer
           minimum: 0
@@ -29824,6 +29922,9 @@ components:
           type: string
           format: date-time
           description: When the recipient's model read the complete body; absent until read.
+        blocked_reason:
+          $ref: '#/components/schemas/WorkerMessageBlockReason'
+          description: Why the message could not be shown whole when read_state is blocked.
         created_at:
           x-go-type: string
           type: string
@@ -32010,6 +32111,8 @@ components:
         - extension_profile_not_found
         - extension_suggestion_not_found
         - project_removal_not_found
+        - project_removal_failed
+        - project_removal_canceled
         - chat_content_not_found
         - manual_llm_request_not_found
         - preparation_receipt_not_found
@@ -32681,6 +32784,66 @@ components:
       enum:
         - active
         - done
+    SourceWindowCoverage:
+      type: string
+      enum:
+        - complete
+        - partial
+        - not_observed
+    SourceWindowGapReason:
+      type: string
+      enum:
+        - unconfined
+        - baseline_incomplete
+        - canceled
+        - io_error
+        - settlement_failed
+        - time_budget
+        - shared_temp
+    SourceWindowBoundaryReason:
+      type: string
+      enum:
+        - scope
+        - directory_cap
+        - subtree_cap
+        - walk_budget
+        - unreadable
+    SourceWindowBoundary:
+      x-go-generate: true
+      type: object
+      required:
+        - path
+        - reason
+      additionalProperties: false
+      description: One folder a partial observation did not enter.
+      properties:
+        path:
+          type: string
+          description: Slash-separated, relative to the covered folder; "." is the folder itself.
+        reason:
+          $ref: '#/components/schemas/SourceWindowBoundaryReason'
+    CommandFolderCoverage:
+      x-go-generate: true
+      type: object
+      required:
+        - folder
+        - coverage
+      additionalProperties: false
+      properties:
+        folder:
+          type: string
+          description: The covered folder's host path. A slash alone with unconfined coverage denotes all folders outside the project.
+        coverage:
+          $ref: '#/components/schemas/SourceWindowCoverage'
+        reason:
+          $ref: '#/components/schemas/SourceWindowGapReason'
+        boundaries:
+          type: array
+          items:
+            $ref: '#/components/schemas/SourceWindowBoundary'
+        omitted_boundaries:
+          type: integer
+          minimum: 0
     CommandActivityStep:
       x-go-generate: true
       type: object
@@ -32799,66 +32962,6 @@ components:
           minItems: 1
           items:
             $ref: '#/components/schemas/RedactedSpan'
-    SourceWindowCoverage:
-      type: string
-      enum:
-        - complete
-        - partial
-        - not_observed
-    SourceWindowGapReason:
-      type: string
-      enum:
-        - unconfined
-        - baseline_incomplete
-        - canceled
-        - io_error
-        - settlement_failed
-        - time_budget
-        - shared_temp
-    SourceWindowBoundaryReason:
-      type: string
-      enum:
-        - scope
-        - directory_cap
-        - subtree_cap
-        - walk_budget
-        - unreadable
-    SourceWindowBoundary:
-      x-go-generate: true
-      type: object
-      required:
-        - path
-        - reason
-      additionalProperties: false
-      description: One folder a partial observation did not enter.
-      properties:
-        path:
-          type: string
-          description: Slash-separated, relative to the covered folder; "." is the folder itself.
-        reason:
-          $ref: '#/components/schemas/SourceWindowBoundaryReason'
-    CommandFolderCoverage:
-      x-go-generate: true
-      type: object
-      required:
-        - folder
-        - coverage
-      additionalProperties: false
-      properties:
-        folder:
-          type: string
-          description: The covered folder's host path. A slash alone with unconfined coverage denotes all folders outside the project.
-        coverage:
-          $ref: '#/components/schemas/SourceWindowCoverage'
-        reason:
-          $ref: '#/components/schemas/SourceWindowGapReason'
-        boundaries:
-          type: array
-          items:
-            $ref: '#/components/schemas/SourceWindowBoundary'
-        omitted_boundaries:
-          type: integer
-          minimum: 0
     ChatContentRow:
       x-go-generate: true
       type: object
@@ -32971,6 +33074,10 @@ components:
           description: Executions reporting failure, refusal or interruption, independent of the enclosing outcome.
         waiting_count:
           type: integer
+        found:
+          x-go-pointer: true
+          $ref: '#/components/schemas/ActionFact'
+          description: What one complete read of records found. Absent when the read was partial or repeated.
         uncertain_effects:
           type: integer
         completed_effects:
@@ -33089,6 +33196,48 @@ components:
         limit:
           x-go-pointer: true
           $ref: '#/components/schemas/CommandProgramOutputLimit'
+    CommandMessageRead:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - worker_id
+        - seq
+        - state
+      properties:
+        worker_id:
+          type: string
+          format: uuid
+        seq:
+          type: integer
+          format: int64
+          minimum: 1
+        state:
+          type: string
+          enum:
+            - read_complete
+            - read_incomplete
+            - read_blocked
+          description: Whether the message body arrived whole, was cut, or had text replaced by a screening notice.
+        read_command:
+          type: string
+          description: Command that reads this one message whole. Present when the body was cut and fits one result.
+    CommandMessageReads:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      description: Unread worker messages in the delivered stdout. A message counts as read once a model answers a request that still carries this stdout unchanged.
+      required:
+        - stdout_digest
+        - messages
+      properties:
+        stdout_digest:
+          type: string
+          description: SHA-256 of the stdout text delivered with this result.
+        messages:
+          type: array
+          items:
+            $ref: '#/components/schemas/CommandMessageRead'
     CommandProgramReceipt:
       x-go-generate: true
       type: object
@@ -33156,6 +33305,9 @@ components:
           description: Model delivery windows and full retained stream references. Window positions refer to the screened stream; omitted bytes are not delivered evidence.
           items:
             $ref: '#/components/schemas/CommandProgramOutputWindow'
+        message_reads:
+          x-go-pointer: true
+          $ref: '#/components/schemas/CommandMessageReads'
     ToolProgress:
       x-go-generate: true
       type: object
@@ -35674,10 +35826,9 @@ components:
       description: |
         Job metadata describing one worker dispatch. Paths are optional focus
         guidance and never an access, mutation, or promotion boundary.
-        BaseOverlayID, when set, declares this dispatch as a stacked overlay
-        based on another pending write overlay rather than primary. Stacked
-        overlays rebase when their parent is promoted, and are orphaned when
-        their parent is rejected.
+        A stacked overlay starts from another worker's pending changes.
+        It rebases when its parent lands and becomes orphaned when its
+        parent is rejected.
       properties:
         mode:
           $ref: '#/components/schemas/TaskScopeMode'
@@ -35690,10 +35841,11 @@ components:
           type: string
           pattern: ^[a-zA-Z0-9_-]+$
           description: |
-            Optional. Names the parent write overlay this dispatch stacks on.
-            Empty means "based on primary." Must be a non-terminal overlay
-            (pending, applying, rebasing) on the same parent session, else
-            spawn rejects with OVERLAY_BASE_MISSING or OVERLAY_BASE_NOT_PENDING.
+            On a stored task, the job ID of the parent write overlay.
+            An empty value selects the primary workspace. To stack a new task,
+            pass the parent round's result_handle in the task tool's scope.
+            The result must belong to this session and its merge must still
+            be in flight.
     ChangedPathGroup:
       x-go-generate: true
       type: object
@@ -36901,6 +37053,87 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/CommandExecutionTransportAttempt'
+    CommandRelationGap:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - relation
+        - reason
+      properties:
+        relation:
+          type: string
+        reason:
+          type: string
+        count:
+          type: integer
+          format: int64
+          minimum: 0
+          description: How much is missing; absent when the source does not know.
+    CommandDatabaseStatement:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - index
+        - rows
+      properties:
+        index:
+          type: integer
+          minimum: 1
+        relations:
+          type: array
+          description: Host record relations the statement read, in name order.
+          items:
+            type: string
+        other_tables:
+          type: boolean
+          description: The statement also read a table that is not a record relation.
+        reshaped:
+          type: boolean
+          description: The rows are not the rows of one relation read once, as in an aggregate, a DISTINCT, a compound query or a join.
+        limited:
+          type: boolean
+          description: The query has a LIMIT on the rows it delivers.
+        uncredited:
+          type: array
+          description: Relations that can be cited but whose rows earned no credit here.
+          items:
+            $ref: '#/components/schemas/CommandRelationGap'
+        missing:
+          type: array
+          description: Evidence the statement could not read. Its rows are then not all there are.
+          items:
+            $ref: '#/components/schemas/CommandRelationGap'
+        output_cut:
+          type: boolean
+          description: The output limit left out rows.
+        rows:
+          type: integer
+          minimum: 0
+          description: Rows delivered.
+        totals:
+          type: object
+          additionalProperties:
+            type: integer
+            format: int64
+          description: Sums of a counting relation by its level. Absent unless every row counts its whole scope.
+    CommandDatabaseReads:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      description: What each completed statement of a sqlite3 execution read. Absent when it was not recorded; empty when no statement completed.
+      required:
+        - statements
+      properties:
+        statements:
+          type: array
+          items:
+            $ref: '#/components/schemas/CommandDatabaseStatement'
+        omitted:
+          type: integer
+          minimum: 0
+          description: Later statements left out at the receipt's size ceiling.
     CommandExecutionReceipt:
       x-go-generate: true
       type: object
@@ -37038,6 +37271,9 @@ components:
         transport:
           x-go-pointer: true
           $ref: '#/components/schemas/CommandExecutionTransport'
+        database_reads:
+          x-go-pointer: true
+          $ref: '#/components/schemas/CommandDatabaseReads'
     InvocationProgramNodeState:
       type: string
       description: Whether a command program came to a statement, including one it was then refused.
@@ -37127,7 +37363,7 @@ components:
           minimum: 0
         text:
           type: string
-          description: One JSON record without its line break. type is program, execution or node. A program record holds program, progress when recorded, activity for an activity scope, execution_count and node_count. An execution record holds program_id, activity_id for an activity scope, and execution. A node record holds program_id and node.
+          description: One JSON record without its line break. type is program, execution, node or credited. A program record holds program, progress when recorded, activity for an activity scope, execution_count, node_count and credited_count. An execution record holds program_id, activity_id for an activity scope, and execution. A node record holds program_id and node. A credited record holds program_id and one credited range.
     CommandReceiptDocumentPage:
       x-go-generate: true
       type: object
@@ -37587,7 +37823,7 @@ components:
         variable:
           type: string
           maxLength: 64
-          description: Shell variable name bound in `command` and `verify` programs for this secret. Absent for cookie and token jars.
+          description: Shell variable name bound in `command` programs for this secret. Absent for cookie and token jars.
         purpose:
           type: string
         scope:
@@ -38125,6 +38361,9 @@ components:
           description: Active background commands running in this project that removing the project will terminate.
           items:
             $ref: '#/components/schemas/ProjectBackgroundProcess'
+        background_processes_state:
+          description: Whether the running background commands could be read. When unknown, background_processes is absent and commands may still be running.
+          $ref: '#/components/schemas/ProjectRemovalCheckState'
     ProjectRemovalRequest:
       x-go-generate: true
       type: object
@@ -38148,6 +38387,9 @@ components:
             type: string
         force:
           type: boolean
+        dependents_digest:
+          type: string
+          description: Canonical digest of reviewed in-flight dependents from a prior root_busy result; required when force=true and dependents are present.
     ProjectRemovalProgress:
       x-go-generate: true
       type: object
@@ -38248,11 +38490,24 @@ components:
         overlays:
           type: integer
           minimum: 0
+        document_paths:
+          type: array
+          description: Paths or identifiers of open or unsaved documents that blocked an unforced removal.
+          items:
+            type: string
+        session_titles:
+          type: array
+          description: Titles or identifiers of active or preparing chats that blocked an unforced removal.
+          items:
+            type: string
         background_processes:
           type: array
           description: Running background commands in this project that blocked an unforced removal.
           items:
             $ref: '#/components/schemas/ProjectBackgroundProcess'
+        dependents_digest:
+          type: string
+          description: Canonical digest of the enumerated in-flight dependents when failure_code is root_busy.
     AgentContextInstruction:
       x-go-generate: true
       type: object
@@ -38776,6 +39031,41 @@ components:
           type: string
           format: date-time
           description: When the request reached its terminal state; present exactly when complete.
+      allOf:
+        - if:
+            properties:
+              state:
+                enum:
+                  - queued
+                  - running
+          then:
+            properties:
+              complete:
+                const: false
+            not:
+              required:
+                - completed_at
+        - if:
+            properties:
+              state:
+                enum:
+                  - completed
+                  - failed
+                  - canceled
+                  - interrupted
+          then:
+            properties:
+              complete:
+                const: true
+            required:
+              - completed_at
+        - if:
+            properties:
+              state:
+                const: failed
+          then:
+            required:
+              - error
     SourceOperationList:
       x-go-generate: true
       type: object
@@ -38789,6 +39079,10 @@ components:
             $ref: '#/components/schemas/SourceOperationStatus'
         next_cursor:
           type: string
+    SourceCheckoutTarget:
+      type: string
+      enum:
+        - project
     SourceEncoding:
       type: string
       enum:
@@ -39491,6 +39785,10 @@ components:
           type: string
           minLength: 1
           description: Root-relative path.
+        branch_id:
+          type: string
+          pattern: ^[a-zA-Z0-9:._-]*$
+          description: Source branch identity of the checkout this activity targets; empty or omitted for the project folder trunk.
         kind:
           $ref: '#/components/schemas/AgentActivityKind'
     AgentPresenceExtent:
@@ -39575,6 +39873,10 @@ components:
           type: string
           minLength: 1
           description: Root-relative path.
+        branch_id:
+          type: string
+          pattern: ^[a-zA-Z0-9:._-]*$
+          description: Source branch identity of the checkout this read came from; empty or omitted for the project folder trunk.
         document_id:
           type: string
           format: uuid
@@ -39658,6 +39960,10 @@ components:
           type: string
           minLength: 1
           description: Root-relative target path.
+        branch_id:
+          type: string
+          pattern: ^[a-zA-Z0-9:._-]*$
+          description: Source branch identity of the checkout this intent targets; empty or omitted for the project folder trunk.
         to_path:
           type: string
           description: Root-relative destination for move and copy.
@@ -39708,6 +40014,10 @@ components:
           type: string
           minLength: 1
           description: Root-relative path.
+        branch_id:
+          type: string
+          pattern: ^[a-zA-Z0-9:._-]*$
+          description: Source branch identity of the checkout this read came from; empty or omitted for the project folder trunk.
         document_id:
           type: string
           format: uuid
@@ -44245,6 +44555,7 @@ components:
             $ref: '#/components/schemas/WorkerTask'
     WorkerRoundStartedBy:
       type: string
+      description: What caused a worker round to start.
       enum:
         - dispatch
         - instruction
@@ -44262,6 +44573,12 @@ components:
       enum:
         - read
         - unread
+        - blocked
+    WorkerMessageBlockReason:
+      type: string
+      description: Why a message could not be shown whole to its recipient.
+      enum:
+        - screened
     WorkerRosterWorkspaceState:
       type: string
       description: Derived workspace state for this worker.
@@ -44313,55 +44630,26 @@ components:
           type: array
           items:
             type: string
-        clean_paths:
-          type: array
-          items:
-            type: string
-        conflict_paths:
-          type: array
-          items:
-            type: string
-        promote_order:
-          $ref: '#/components/schemas/WorkerPromoteOrderKind'
-        promote_after:
-          description: Handles of results that must land before this one is clean.
-          type: array
-          items:
-            type: string
-            format: uuid
-        blocked_by:
-          description: Handles of results this one must land before.
-          type: array
-          items:
-            type: string
-            format: uuid
-        preview_stale:
-          type: boolean
-        files_unread:
-          description: True when this result's changed files could not be read; overlaps with it are unknown and it is omitted from promote_sequence.
-          type: boolean
     OverlayMergePlan:
       x-go-generate: true
       type: object
-      required:
-        - pending_count
       additionalProperties: false
       properties:
+        unreadable:
+          type: string
+          description: Reason the pending results are unavailable. No counts or paths accompany it.
+        unreadable_workers:
+          type: array
+          description: Names of workers whose pending results could not be read. The counts and paths cover the others.
+          items:
+            type: string
         pending_count:
           type: integer
           minimum: 0
-        promote_sequence:
-          description: Result handles in landing order.
-          type: array
-          items:
-            type: string
         shared_paths:
           type: array
           items:
             $ref: '#/components/schemas/OverlayMergeSharedPath'
-        overlaps_unknown:
-          description: True when one or more entries have unread files, so overlaps with them are unknown.
-          type: boolean
         entries:
           type: array
           items:
@@ -50538,21 +50826,24 @@ components:
                 type: string
               why:
                 type: string
-    WorkerSiblingsUnread:
-      x-go-generate: true
+    WorkerUnknownOverlap:
       type: object
+      x-go-generate: true
       additionalProperties: false
-      description: Pending results whose changes or handles could not be read for ordering.
+      description: Pending results whose changes or handles could not be determined.
       properties:
-        results:
-          type: array
-          description: Known result handles with incomplete information.
-          items:
-            type: string
-        omitted:
-          type: integer
-          minimum: 0
-          description: Number left unnamed, including results whose handles could not be read.
         list_unread:
           type: boolean
-          description: True when the pending list itself was unavailable. No count is given.
+          description: The pending results could not be listed. No count is available.
+        workers:
+          type: array
+          items:
+            type: string
+        workers_omitted:
+          type: integer
+          minimum: 0
+          description: Worker names in the full result that were left out of this summary.
+        unnamed_count:
+          type: integer
+          minimum: 0
+          description: Results without an available name or handle.

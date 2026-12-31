@@ -141,8 +141,8 @@ export function estimateView(summary: CostSummary | undefined): CostEstimateView
     };
   }
   const nano = summary.estimated_nano_usd ?? 0;
-  const amount = formatNanoUsd(nano);
   if (summary.estimate_coverage === COST_ESTIMATE_COVERAGE.COMPLETE) {
+    const amount = formatNanoUsd(nano);
     return { coverage: "complete", amount, phrase: amount, reasons: [] };
   }
   const reasons: string[] = [];
@@ -151,9 +151,28 @@ export function estimateView(summary: CostSummary | undefined): CostEstimateView
   }
   const charged = unreportedChargedCalls(summary);
   if (charged > 0) reasons.push(callCount(charged, "provider"));
-  // Below display precision the figure says nothing; the sentence says what is known.
-  const phrase = nano < NANO_PER_USD / 200 ? "less than $0.01 in priced usage" : `at least ${amount}`;
-  return { coverage: "lower_bound", amount, qualifier: "Lower bound", phrase, reasons };
+  // Round lower bounds down to whole cents so the reported bound never exceeds
+  // the known priced amount.
+  const nanoPerCent = NANO_PER_USD / 100;
+  if (nano < nanoPerCent) {
+    const amount = nano > 0 ? formatNanoUsd(1) : formatNanoUsd(0);
+    return {
+      coverage: "lower_bound",
+      amount,
+      qualifier: "Lower bound",
+      phrase: `less than ${formatNanoUsd(nanoPerCent)} in priced usage`,
+      reasons,
+    };
+  }
+  const flooredNano = Math.floor(nano / nanoPerCent) * nanoPerCent;
+  const amount = formatNanoUsd(flooredNano);
+  return {
+    coverage: "lower_bound",
+    amount,
+    qualifier: "Lower bound",
+    phrase: `at least ${amount}`,
+    reasons,
+  };
 }
 
 /** Joins lower-bound reasons for prose. */

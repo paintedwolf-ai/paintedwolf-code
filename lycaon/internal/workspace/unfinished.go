@@ -56,7 +56,9 @@ func (m *Manager) checkVacancy(logical *os.Root, jobID string) error {
 
 // rollbackPreparation runs under the logical provision lock. A failed
 // settlement or leftover files keep the registration for recovery.
-func (m *Manager) rollbackPreparation(ctx context.Context, decision workerplacement.Decision, logical, physical *provisionLock, mirror *os.Root, binding *Binding, jobID string) error {
+func (m *Manager) rollbackPreparation(ctx context.Context, decision workerplacement.Decision, logical, physical *provisionLock, mirror *os.Root, binding *Binding, jobID string) (resultErr error) {
+	var losses releaseLosses
+	defer losses.finish(&resultErr)
 	if err := checkHeldLock(logical.project, logical.file); err != nil {
 		return err
 	}
@@ -65,7 +67,7 @@ func (m *Manager) rollbackPreparation(ctx context.Context, decision workerplacem
 			return err
 		}
 		if binding != nil {
-			if result, err := m.releaseWorkerFiles(ctx, physical.project, binding); err != nil {
+			if result, err := m.releaseWorkerFiles(ctx, physical.project, binding, &losses); err != nil {
 				return err
 			} else if result != metadataGone {
 				return ErrBranchRetained
@@ -98,7 +100,9 @@ func (m *Manager) rollbackPreparation(ctx context.Context, decision workerplacem
 
 // DiscardUnboundBranch runs under the job or lane claim lock. Only the
 // publisher can prove that no binding was recorded before the interruption.
-func (m *Manager) DiscardUnboundBranch(ctx context.Context, roots []projectroot.RootRef, activeID, jobID string, confirm func(context.Context) error) error {
+func (m *Manager) DiscardUnboundBranch(ctx context.Context, roots []projectroot.RootRef, activeID, jobID string, confirm func(context.Context) error) (resultErr error) {
+	var losses releaseLosses
+	defer losses.finish(&resultErr)
 	if !validBranchName(jobID) {
 		return ErrBranchInUse
 	}
@@ -168,7 +172,7 @@ func (m *Manager) DiscardUnboundBranch(ctx context.Context, roots []projectroot.
 		}
 		binding.preparing = meta.Preparing
 	}
-	if result, err := m.releaseWorkerFiles(ctx, project, binding); err != nil {
+	if result, err := m.releaseWorkerFiles(ctx, project, binding, &losses); err != nil {
 		return err
 	} else if result != metadataGone {
 		return ErrBranchRetained

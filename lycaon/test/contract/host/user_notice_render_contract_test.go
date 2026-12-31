@@ -135,7 +135,12 @@ func TestPreflightDetailFixturesIsolateFromHome(t *testing.T) {
 	for _, name := range []string{"first", "second"} {
 		var tempDir string
 		t.Run(name, func(t *testing.T) {
-			tempDir = t.TempDir()
+			rec := &recordingTempDirT{t: t}
+			fixtures := preflightDetailFixtures(rec)
+			if len(rec.dirs) != 1 {
+				t.Fatalf("%s: preflightDetailFixtures requested %d temp dirs (%v), want 1", name, len(rec.dirs), rec.dirs)
+			}
+			tempDir = rec.dirs[0]
 			rel, relErr := filepath.Rel(synthHome, tempDir)
 			if relErr == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 				t.Fatalf("%s: fixture TempDir %q resides inside synthetic HOME %q", name, tempDir, synthHome)
@@ -152,7 +157,6 @@ func TestPreflightDetailFixturesIsolateFromHome(t *testing.T) {
 				}
 			}
 
-			fixtures := preflightDetailFixturesInRoot(tempDir)
 			fixtureConfigDir := envs[0].ConfigDir
 			if info, err := os.Stat(fixtureConfigDir); err != nil || !info.IsDir() {
 				t.Fatalf("%s: real configDirProbe did not create private dir %q (err=%v)", name, fixtureConfigDir, err)
@@ -182,6 +186,19 @@ func TestPreflightDetailFixturesIsolateFromHome(t *testing.T) {
 	if dirs[0] == dirs[1] {
 		t.Fatalf("distinct invocations reused temp dir %q", dirs[0])
 	}
+}
+
+type recordingTempDirT struct {
+	t    *testing.T
+	dirs []string
+}
+
+func (r *recordingTempDirT) Helper() { r.t.Helper() }
+
+func (r *recordingTempDirT) TempDir() string {
+	dir := r.t.TempDir()
+	r.dirs = append(r.dirs, dir)
+	return dir
 }
 
 func TestUserNoticeDefaultsRender(t *testing.T) {

@@ -10,7 +10,7 @@ import (
 
 func TestCleanupInterruptedTransfersPreservesConfiguredDBAndNonTransferFiles(t *testing.T) {
 	dir := t.TempDir()
-	dbPath := filepath.Join(dir, ".backup-snapshot-configured.db")
+	dbPath := filepath.Join(dir, ".backup-export-db.zip")
 	dbWal := dbPath + "-wal"
 	dbShm := dbPath + "-shm"
 	nonTransferFile := filepath.Join(dir, ".backup-snapshot-notes.txt")

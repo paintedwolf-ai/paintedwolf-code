@@ -76,7 +76,7 @@ func StampHitlConsulted(vars map[string]any, currentPhase string) map[string]any
 	return vars
 }
 
-func SetDecisionChoice(vars map[string]any, phaseID, choice string) map[string]any {
+func SetDecisionChoice(vars map[string]any, phaseID, choice, comment string) map[string]any {
 	vars = CloneVars(vars)
 	bucket, _ := vars["user_decision"].(map[string]any)
 	if bucket == nil {
@@ -88,6 +88,7 @@ func SetDecisionChoice(vars map[string]any, phaseID, choice string) map[string]a
 		entry = map[string]any{}
 	}
 	entry["choice"] = choice
+	entry["comment"] = strings.TrimSpace(comment)
 	entry["pending"] = false
 	bucket[phaseID] = entry
 	return vars
@@ -182,6 +183,7 @@ func InitializeRequestVars(vars map[string]any, request *workflowdef.ManifestReq
 }
 
 func SetFeedbackPending(vars map[string]any, phaseID, prompt string) map[string]any {
+	clearFeedbackAnnouncement(vars, phaseID)
 	bucket, _ := vars["user_feedback"].(map[string]any)
 	if bucket == nil {
 		bucket = map[string]any{}
@@ -193,6 +195,17 @@ func SetFeedbackPending(vars map[string]any, phaseID, prompt string) map[string]
 		"requested_at": time.Now().UTC().Format(time.RFC3339Nano),
 	}
 	return vars
+}
+
+func clearFeedbackAnnouncement(vars map[string]any, key string) {
+	delete(vars, "feedback_announced:"+key)
+	delete(vars, "feedback_message_id:"+key)
+}
+
+// FeedbackMessageID identifies the card issued for this instance of a question.
+func FeedbackMessageID(vars map[string]any, key string) string {
+	id, _ := vars["feedback_message_id:"+key].(string)
+	return id
 }
 
 func BuildFeedbackAnnouncement(run *api.WorkflowRun, phaseID string, fb *workflowdef.UserFeedbackPrompt, vars map[string]any, messageID string) (map[string]any, *api.Message) {
@@ -232,6 +245,7 @@ func BuildFeedbackAnnouncement(run *api.WorkflowRun, phaseID string, fb *workflo
 	if messageID != "" {
 		vars[announcementMessageIDVar(phaseID)] = messageID
 	}
+	vars["feedback_message_id:"+phaseID] = msg.ID
 	return vars, &msg
 }
 

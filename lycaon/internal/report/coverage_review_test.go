@@ -37,9 +37,19 @@ func TestReviewedCoverageKeepsHardFailuresAndDisclosesLimits(t *testing.T) {
 	if input.Completeness() != CompletenessIncomplete || completenessReason(input, input.Completeness()) == "" || len(notCoveredItems(input)) == 0 {
 		t.Fatal("essential coverage work lacks an incomplete explanation")
 	}
+	// Restore the otherwise-complete review before testing stale and missing revisions.
+	review.Assessments[1].Disposition = reviewcoverage.Immaterial
+	input.Gaps = []ReportGap{{Kind: GapScansMoved, Count: 3, Detail: 1}}
+	if input.Completeness() != CompletenessComplete {
+		t.Fatal("restored review must be complete before testing stale revision")
+	}
 	review.Revision = "stale"
 	if input.Completeness() != CompletenessIncomplete {
 		t.Fatal("stale review accepted")
+	}
+	review.Revision = facts.Revision
+	if input.Completeness() != CompletenessComplete {
+		t.Fatal("matching revision must restore complete status")
 	}
 	input.CoverageReview = nil
 	if input.Completeness() != CompletenessIncomplete {

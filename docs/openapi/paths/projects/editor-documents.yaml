@@ -11,6 +11,7 @@ paths:
       - $ref: ../../components/parameters.yaml#/components/parameters/ProjectId
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceSessionIdQuery
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceWorktreeIdQuery
+      - $ref: ../../components/parameters.yaml#/components/parameters/SourceCheckoutTargetQuery
       requestBody:
         required: true
         content: {application/json: {schema: {$ref:
@@ -261,6 +262,7 @@ paths:
       - $ref: ../../components/parameters.yaml#/components/parameters/ProjectId
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceSessionIdQuery
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceWorktreeIdQuery
+      - $ref: ../../components/parameters.yaml#/components/parameters/SourceCheckoutTargetQuery
       - {name: document_id, in: path, required: true, schema: {type: string, format: uuid}}
       requestBody:
         required: true
@@ -466,6 +468,7 @@ paths:
       - $ref: ../../components/parameters.yaml#/components/parameters/ProjectId
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceSessionIdQuery
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceWorktreeIdQuery
+      - $ref: ../../components/parameters.yaml#/components/parameters/SourceCheckoutTargetQuery
       - {name: document_id, in: path, required: true, schema: {type: string, format: uuid}}
       requestBody:
         required: true
@@ -545,6 +548,7 @@ paths:
       - $ref: ../../components/parameters.yaml#/components/parameters/ProjectId
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceSessionIdQuery
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceWorktreeIdQuery
+      - $ref: ../../components/parameters.yaml#/components/parameters/SourceCheckoutTargetQuery
       - {name: document_id, in: path, required: true, schema: {type: string, format: uuid}}
       requestBody:
         required: true

@@ -109,6 +109,20 @@ fn sampling_masks_orphan_close_without_an_extra_forward_or_dense_mask() {
 fn schema_mask_and_envelope_support_intersect() {
     let env = llguidance::toktrie::ApproximateTokEnv::single_byte_env();
     let grammars = crate::constraints::Grammars::from_environment(env).unwrap();
+
+    let mut logits = vec![0.0; 256];
+    // Use an ordinary byte ('a' = 97) that the envelope allows in State::Structured,
+    // so only the schema mask can forbid it.
+    logits[usize::from(b'a')] = 1000.0;
+    logits[usize::from(b'{')] = 2.0;
+
+    // Accepted control without schema constraint: ordinary high-logit 'a' is selected.
+    let mut unconstrained_env = Envelope::fixture();
+    unconstrained_env.state = State::Structured;
+    let mut unconstrained = sampling(unconstrained_env);
+    assert_eq!(unconstrained.sample(&logits).unwrap(), u32::from(b'a'));
+
+    // With object schema constraint: schema mask independently forbids 'a' and selects '{'.
     let mut envelope = Envelope::fixture();
     envelope.state = State::Structured;
     let mut sampling = sampling(envelope);
@@ -117,9 +131,6 @@ fn schema_mask_and_envelope_support_intersect() {
             .create(&serde_json::json!({"type":"object"}))
             .unwrap(),
     );
-    let mut logits = vec![0.0; 256];
-    logits[100] = 1000.0;
-    logits[usize::from(b'{')] = 2.0;
     assert_eq!(sampling.sample(&logits).unwrap(), u32::from(b'{'));
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -113,26 +114,31 @@ func attentionHasSession(view api.AttentionView, sessionID string) bool {
 	return false
 }
 
-func TestChatDeleteDisposesItsResourceScope(t *testing.T) {
+// Deleting a chat ends the runtime of its workers' sessions too, while they can still be read.
+func TestChatDeleteDisposesEverySessionOfItsTree(t *testing.T) {
 	database := testdbfixture.Open(t, "session.db")
 	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
 	st := store.NewSQL(database)
 	mgr := newTestManagerWithStore(t, st)
 	var disposed []string
-	testutil.FailErr(t, "register cleanup", mgr.Resources.RegisterCleanup("disposal-probe", 99, func(_ context.Context, id string) error {
+	testutil.FailErr(t, "register cleanup", mgr.Resources.RegisterCleanup("disposal-probe", 99, func(ctx context.Context, id string) error {
 		disposed = append(disposed, id)
-		return nil
+		_, err := st.Sessions.Get(ctx, id)
+		return err
 	}))
 	ctx := context.Background()
 	kept, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create kept chat", err)
 	deleted, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create deleted chat", err)
+	worker, err := st.Sessions.CreateChild(ctx, deleted, api.SpawnChildRequest{AgentType: "implementer"})
+	testutil.FailErr(t, "create worker session", err)
 
 	testutil.FailErr(t, "delete chat", mgr.Chats.Delete(ctx, deleted.ID))
 
-	if len(disposed) != 1 || disposed[0] != deleted.ID {
-		t.Fatalf("disposed scopes = %v, want [%s]", disposed, deleted.ID)
+	slices.Sort(disposed)
+	if want := slices.Sorted(slices.Values([]string{deleted.ID, worker.ID})); !slices.Equal(disposed, want) {
+		t.Fatalf("disposed scopes = %v, want %v", disposed, want)
 	}
 	if _, err := st.Sessions.Get(ctx, deleted.ID); !errors.Is(err, store.ErrSessionNotFound) {
 		t.Fatalf("deleted chat lookup err = %v, want ErrSessionNotFound", err)

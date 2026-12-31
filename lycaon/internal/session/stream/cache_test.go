@@ -1,7 +1,6 @@
 package stream
 
 import (
-	"strings"
 	"testing"
 )
 
@@ -59,8 +58,9 @@ func TestCacheLiveStreamPreservesExactChunks(t *testing.T) {
 		t.Fatalf("StreamContent = %q ok=%v", content, ok)
 	}
 	tokens, ok := m.Tokens("msg-1")
-	if !ok || strings.Join(tokens, "") != content {
-		t.Fatalf("StreamTokens = %v ok=%v", tokens, ok)
+	wantChunks := []string{"hello  ", "world"}
+	if !ok || len(tokens) != len(wantChunks) || tokens[0] != wantChunks[0] || tokens[1] != wantChunks[1] {
+		t.Fatalf("StreamTokens = %q ok=%v, want exact chunks %q", tokens, ok, wantChunks)
 	}
 	m.CacheReplay("msg-2", "solo", nil)
 	tokens, ok = m.Tokens("msg-2")

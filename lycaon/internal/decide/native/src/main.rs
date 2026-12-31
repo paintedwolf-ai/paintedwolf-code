@@ -32,8 +32,8 @@ struct LoadArgs {
     device: String,
 
     /// Under auto, the slowest reference batch a device may take; 0 keeps the fastest device.
-    #[arg(long, default_value_t = 0)]
-    qualify_ms: u64,
+    #[arg(long, default_value_t = 0.0)]
+    qualify_ms: f64,
 
     /// Where device verdicts and compiled GPU kernels persist across launches.
     #[arg(long, default_value = "")]
@@ -138,7 +138,8 @@ fn options(args: &LoadArgs) -> Result<EngineOptions, String> {
         dtype: args.dtype.clone(),
         head_max_len: args.head_max_len,
         metallib: optional_path(&args.metallib),
-        qualify: (args.qualify_ms > 0).then(|| Duration::from_millis(args.qualify_ms)),
+        qualify: (args.qualify_ms.is_finite() && args.qualify_ms > 0.0)
+            .then(|| Duration::from_secs_f64(args.qualify_ms / 1000.0)),
         cache_dir: optional_path(&args.cache_dir),
         probe_exe: match device {
             DeviceChoice::Auto => std::env::current_exe().ok(),

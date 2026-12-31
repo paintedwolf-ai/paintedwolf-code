@@ -13,7 +13,7 @@ import urllib.parse
 
 from .app_api import EngineAPI
 from .products import require_owned_guest
-from .records import CaseUnavailable, CaseFailed
+from .records import CaseUnavailable, CaseFailed, capture_observation
 from ..installed_evidence import ProcessIdentity
 from ..campaign.environment import graphical_session
 from ..campaign.runtime import SETUID_LAUNCHER, file_identity
@@ -436,8 +436,8 @@ class InstalledApp:
         stop_stack(self.process)
         for reader in self._readers:
             reader.join(timeout=3)
-        self.observations.update({"exit_code": self.process.poll(), "output_limit": self._overflow.is_set(),
-                                  "capture_complete": not any(reader.is_alive() for reader in self._readers)})
+        self.observations.update(capture_observation(
+            self.process.poll(), self._overflow.is_set(), not any(reader.is_alive() for reader in self._readers)))
         self.api = None
 
     def streams(self) -> dict[str, bytes]:

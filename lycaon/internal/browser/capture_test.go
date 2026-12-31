@@ -426,6 +426,7 @@ func TestCaptureAbsoluteAssetPathFulfill(t *testing.T) {
 	})
 	testutil.FailErr(t, "capture absolute asset home", err)
 	assertNoFailedRequests(t, "home", home.Network)
+	assertAssetServedByProject(t, "home", home.Network, "/css/app.css")
 
 	talks, err := cap.Capture(context.Background(), CaptureRequest{
 		ProjectDir: fixtureDir(t, "absolute-assets"),
@@ -438,12 +439,27 @@ func TestCaptureAbsoluteAssetPathFulfill(t *testing.T) {
 		t.Fatalf("final_url=%q", talks.FinalURL)
 	}
 	assertNoFailedRequests(t, "talks", talks.Network)
+	assertAssetServedByProject(t, "talks", talks.Network, "/css/app.css")
 	var state map[string]any
 	err = json.Unmarshal(talks.State, &state)
 	testutil.FailErr(t, "unmarshal talks state", err)
 	if title, _ := state["title"].(string); title != "Absolute talks" {
 		t.Fatalf("title=%q state=%#v", title, state)
 	}
+}
+
+func assertAssetServedByProject(t *testing.T, label string, network []NetworkRecord, pathSubstr string) {
+	t.Helper()
+	for _, r := range network {
+		if !strings.Contains(r.URL, pathSubstr) {
+			continue
+		}
+		if r.failed() || r.Status != http.StatusOK || r.ServedBy != networkServedByProject {
+			t.Fatalf("%s: asset %s was not served from project with 200: %+v", label, r.URL, r)
+		}
+		return
+	}
+	t.Fatalf("%s: expected project asset request containing %q; network=%+v", label, pathSubstr, network)
 }
 
 func TestCaptureRejectsFileURL(t *testing.T) {

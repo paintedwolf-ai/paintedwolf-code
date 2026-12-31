@@ -221,15 +221,15 @@ func (l *Waits) clearStaleGenuineHoldSleep(ctx context.Context, sessionID string
 	switch kind {
 	case SleepHoldPendingAsk:
 		if !l.Facts.sessionHasPendingUserInput(ctx, sessionID) {
-			l.breakSleep(ctx, sessionID, "pending_ask_released", false)
+			l.BreakSleep(ctx, sessionID, "pending_ask_released", false)
 		}
 	case SleepHoldHumanApproval:
 		if !l.Facts.sessionHumanApprovalAwaiting(ctx, sessionID) {
-			l.breakSleep(ctx, sessionID, "human_approval_released", false)
+			l.BreakSleep(ctx, sessionID, "human_approval_released", false)
 		}
 	case SleepHoldHostObligation:
 		if !l.Facts.sessionHostObligationHeld(ctx, sessionID) {
-			l.breakSleep(ctx, sessionID, "host_obligation_released", false)
+			l.BreakSleep(ctx, sessionID, "host_obligation_released", false)
 		}
 	default:
 	}
@@ -248,7 +248,7 @@ func (l *Waits) cancelIdleAfterHostSleep(ctx context.Context, sessionID, reason 
 	isIdle := st.armed && st.holdKind == SleepHoldIdleAfterHost
 	st.mu.Unlock()
 	if isIdle {
-		l.breakSleep(ctx, sessionID, reason, false)
+		l.BreakSleep(ctx, sessionID, reason, false)
 	}
 }
 
@@ -323,15 +323,8 @@ func idleSettlementGuard(sessionID string, facts TurnSettlementFacts, elig worke
 }
 
 func (l *Waits) hasActiveCoordinatorLease(ctx context.Context, sessionID string) (active bool, err error) {
-	store := l.Subscriptions.durableWaitStore()
-	if store == nil {
-		return false, nil
-	}
-	lease, found, err := store.ForSession(ctx, sessionID)
-	if err != nil {
-		return false, err
-	}
-	return found && strings.TrimSpace(lease.WorkerJobID) == "" && !l.Subscriptions.endings.overtaken(lease), nil
+	lease, holds, err := l.Subscriptions.sessionWait(ctx, sessionID)
+	return holds && strings.TrimSpace(lease.WorkerJobID) == "", err
 }
 
 // OnTurnComplete decides whether the completed turn settles or continues based

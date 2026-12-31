@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"maps"
 	"slices"
 	"strconv"
@@ -27,7 +26,6 @@ import (
 
 type capabilityReviewRootsKey struct{}
 type capabilityReviewSecretKey struct{}
-type preInvokeToolPolicyApprovedKey struct{}
 type preInvokeToolPolicyCaptureKey struct{}
 
 // Secret targets remain available until every capability replays the held subject.
@@ -37,69 +35,11 @@ func approveCapabilitySecretPermission(ctx context.Context, tc tools.ToolContext
 	}
 }
 
-// preInvokeToolPolicyApproved is one command's part of the call's card. nodes
-// places the command in the submitted source; the entry's own part has none.
-type preInvokeToolPolicyApproved struct {
-	tool     string
-	nodes    []string
-	final    *hitl.CheckpointResponse
-	approval *hitl.ApprovalResult
-}
-
-// shownTo returns what the card showed for the command now starting. Its reasons
-// hold for the whole call, the files it named only for the command naming them.
-func (p preInvokeToolPolicyApproved) shownTo(tool string, tc tools.ToolContext) *hitl.ApprovalResult {
-	if p.isAbout(tool, tc) {
-		return p.approval
-	}
-	approval := *p.approval
-	approval.Shown.Files = nil
-	return &approval
-}
-
-// shownToRedirect returns what the card showed for an input redirect or
-// sourced script. The entry command's card carries the static redirect files
-// shown at preflight, so those files stay visible to the redirect check.
-func (p preInvokeToolPolicyApproved) shownToRedirect(tool string, tc tools.ToolContext) *hitl.ApprovalResult {
-	if p.isAbout(tool, tc) || (len(p.nodes) == 0 && p.tool == toolcontract.ToolCommand) {
-		return p.approval
-	}
-	return p.shownTo(tool, tc)
-}
-
-func (p preInvokeToolPolicyApproved) isAbout(tool string, tc tools.ToolContext) bool {
-	op := tc.Invocation.NativeOperation
-	if op == nil {
-		return tool == p.tool && len(p.nodes) == 0
-	}
-	in := op.Invocation()
-	return in.SourceUnitID == commandprogram.SubmittedSourceUnit && slices.Contains(p.nodes, in.Identity.NodeID)
-}
-
-// accessFor returns the file access this part of the card gives the command now
-// starting. Another command takes over only the reading that the card named,
-// through the program's reads.
-func (p preInvokeToolPolicyApproved) accessFor(tool string, tc tools.ToolContext) []pathgrant.Path {
-	if p.isAbout(tool, tc) {
-		return p.approval.FileAccess
-	}
-	op := tc.Invocation.NativeOperation
-	if op == nil || len(p.nodes) > 0 || op.ReadUse().MaySend {
-		return nil
-	}
-	if !op.OnlyReads() {
-		return p.approval.FileAccess
-	}
-	return slices.DeleteFunc(slices.Clone(p.approval.FileAccess), func(access pathgrant.Path) bool {
-		return access.Access != pathgrant.AccessRead
-	})
-}
-
 // namedFiles records the files a command's own words can name, as they are while
 // its card is still being prepared. A command with a word known only when it is
 // reached names none, and what it changes is asked then.
 func namedFiles(op commandprogram.ResolvedNativeOperation, tc tools.ToolContext) []hitl.ShownFile {
-	if op.Dynamic || len(op.Argv) == 0 {
+	if op.Undecided || len(op.Argv) == 0 {
 		return nil
 	}
 	var files []hitl.ShownFile
@@ -130,7 +70,7 @@ type preparedPreInvokeCollection struct {
 	reviews             []*hitl.PreparedApproval
 	pendingEgress       []preRunEgressApproval
 	toolPolicyReviews   []*hitl.PreparedApproval
-	toolPolicyApprovals []preInvokeToolPolicyApproved
+	toolPolicyApprovals []toolPolicyApproval
 	secretPermission    *hitl.SecretPermission
 }
 
@@ -202,7 +142,7 @@ func reviewPreInvokeApprovals(
 	e.Capabilities.recordComposedSocketDecisions(ctx, tc, tool, collected.reviews, hitl.CheckpointAuthorizes(final))
 	if !hitl.CheckpointAuthorizes(final) {
 		if len(collected.reviews) > 0 && len(collected.reviews) == len(collected.toolPolicyReviews) {
-			return ctx, toolPolicyDeclineErr(e, final)
+			return ctx, e.Approvals.declineErr(final)
 		}
 		denialCode, denialPath := capabilityReviewDenialCodeAndPath(plan)
 		reject := reviewedAccessReject(denialCode, final)
@@ -222,11 +162,15 @@ func reviewPreInvokeApprovals(
 		tc.Files.ProgramReads.Open(named)
 	}
 	if len(collected.toolPolicyApprovals) > 0 {
-		approved := slices.Clone(collected.toolPolicyApprovals)
-		for i := range approved {
-			approved[i].final = final
+		var record *callApprovals
+		ctx, record = withCallApprovals(tools.WithOwnRevisions(ctx), tc)
+		record.addCard(final, collected.toolPolicyApprovals)
+		reached := reachedActionKey(e.Boundary.preInvokePolicyContext(tool, profileID, inspectArgs, tc, confReq))
+		for _, item := range collected.toolPolicyApprovals {
+			if item.words == "" {
+				record.addReached(reached, item.approval)
+			}
 		}
-		ctx = tools.WithOwnRevisions(context.WithValue(ctx, preInvokeToolPolicyApprovedKey{}, approved))
 	}
 	if raise.SecretScreenHit && collected.secretPermission != nil {
 		ctx = context.WithValue(ctx, capabilityReviewSecretKey{}, collected.secretPermission)
@@ -297,22 +241,6 @@ func buildComposedApprovalRaise(
 		CoalesceKey:            hitl.CapabilityApprovalKey(action, plan).String(),
 		SecretScreenHit:        secretIncluded,
 		Presence:               tc.Effects.Presence,
-	}
-}
-
-func toolPolicyDeclineErr(e *Executor, final *hitl.CheckpointResponse) error {
-	if final == nil {
-		return e.Approvals.approvalRefusal(policycode.ApprovalDenied)
-	}
-	switch final.Status {
-	case api.CheckpointStatusRejected, api.CheckpointStatusApproved:
-		return e.Approvals.approvalRefusal(policycode.ApprovalDenied)
-	case api.CheckpointStatusExpired:
-		return e.Approvals.approvalRefusal(policycode.ApprovalExpired)
-	case api.CheckpointStatusCanceled:
-		return e.Approvals.approvalRefusal(policycode.ApprovalCanceled)
-	default:
-		return fmt.Errorf("approval decision unresolved: %s", final.Status)
 	}
 }
 
@@ -506,8 +434,10 @@ func collectToolPolicyReviews(
 			executionPrepared
 
 		// stage is the reached command a stage evaluation decides; the entry's
-		// own evaluation has none.
-		evalPolicy := func(evalTool string, stage toolcontract.CommandSpecification, evalArgs map[string]any, named []hitl.ShownFile, nodes ...string) error {
+		// own evaluation has none. A stage whose words the run still decides is
+		// asked about when reached; here only a deny rule answers for it.
+		reachedAsks := false
+		evalPolicy := func(evalTool string, stage toolcontract.CommandSpecification, words, directory string, undecided bool, evalArgs map[string]any, named []hitl.ShownFile) error {
 			evalTC := prepTC
 			reached := stage.Name != ""
 			unbound := false
@@ -537,8 +467,8 @@ func collectToolPolicyReviews(
 				// Deny rules depend on identity alone and still refuse now.
 				return e.stageDenyRule(prepCtx, evalTool, profileID, evalArgs, evalTC, evalConfReq)
 			}
-			var capturedApproval *hitl.ApprovalResult
-			captureCtx := context.WithValue(prepCtx, preInvokeToolPolicyCaptureKey{}, &capturedApproval)
+			capture := &toolPolicyCapture{command: line}
+			captureCtx := context.WithValue(prepCtx, preInvokeToolPolicyCaptureKey{}, capture)
 			_, policyErr := e.applyPreInvokePolicy(captureCtx, evalTool, profileID, evalArgs, &evalTC, evalConfReq, prepBoundaryApproved)
 			// A stage bound to a native operation is bound here with
 			// placeholder scope and the form's first effect, so its operation
@@ -551,27 +481,27 @@ func collectToolPolicyReviews(
 					return e.stageDenyRule(prepCtx, evalTool, profileID, evalArgs, evalTC, evalConfReq)
 				}
 			}
+			if undecided {
+				var review *hitl.PreparedApproval
+				if errors.As(policyErr, &review) {
+					reachedAsks = true
+					return nil
+				}
+			}
 			review, cErr := collect(policyErr)
 			if cErr != nil {
 				return cErr
 			}
 			if review != nil {
 				out.toolPolicyReviews = append(out.toolPolicyReviews, review)
-				if capturedApproval != nil {
-					capturedApproval.Shown.Files = append(capturedApproval.Shown.Files, named...)
-					out.toolPolicyApprovals = append(out.toolPolicyApprovals, preInvokeToolPolicyApproved{tool: evalTool, nodes: nodes, approval: capturedApproval})
+				if capture.approval != nil {
+					capture.approval.Shown.Files = append(capture.approval.Shown.Files, named...)
 				}
+				out.toolPolicyApprovals = append(out.toolPolicyApprovals, toolPolicyApproval{words: words, directory: directory, approval: capture.approval})
 			}
 			return nil
 		}
 
-		sameForm := func(op commandprogram.ResolvedNativeOperation) string {
-			return e.Metadata.registry.ProgramStageTool(op.Tool, op.Command) + "\x00" + strconv.FormatBool(op.Dynamic) + "\x00" + strings.Join(op.Argv, "\x00") + "\x00<\x00" + strings.Join(op.Inputs, "\x00")
-		}
-		nodes := map[string][]string{}
-		for _, op := range resolvedOps {
-			nodes[sameForm(op)] = append(nodes[sameForm(op)], op.Node)
-		}
 		evaluatedLowered := map[string]bool{}
 		for _, op := range resolvedOps {
 			// A reached stage runs as its own native operation: the catalog
@@ -581,22 +511,42 @@ func collectToolPolicyReviews(
 			stageTool := e.Metadata.registry.ProgramStageTool(op.Tool, op.Command)
 			review := op.Review
 			review.OperationID = stageTool
-			opKey := sameForm(op)
+			if !op.Undecided && stopsPrograms(op.Spec) {
+				review.StopTargets = e.Approvals.heldJobs(tc.Identity.SessionID, op)
+				op.Undecided = review.StopTargets == nil
+			}
+			opKey := stageTool + "\x00" + strconv.FormatBool(op.Undecided) + "\x00" + op.Directory + "\x00" + strings.Join(op.Argv, "\x00") + "\x00<\x00" + strings.Join(op.Inputs, "\x00")
 			if evaluatedLowered[opKey] {
 				continue
 			}
 			evaluatedLowered[opKey] = true
-			if err := evalPolicy(stageTool, op.Spec, review.Arguments(), namedFiles(op, prepTC), nodes[opKey]...); err != nil {
+			if err := evalPolicy(stageTool, op.Spec, stageWords(op.Argv), op.Directory, op.Undecided, review.Arguments(), namedFiles(op, prepTC)); err != nil {
 				return err
 			}
 		}
-		if len(out.reviews) > 0 {
-			if err := evalPolicy(tool, toolcontract.CommandSpecification{}, inspectArgs, nil); err != nil {
+		if len(out.reviews) > 0 || reachedAsks {
+			if err := evalPolicy(tool, toolcontract.CommandSpecification{}, "", "", false, inspectArgs, nil); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+// stopsPrograms reports whether a command stops programs of the session.
+func stopsPrograms(spec toolcontract.CommandSpecification) bool {
+	return slices.ContainsFunc(spec.Effects, func(effect toolcontract.EffectRequirement) bool {
+		return slices.Contains(effect.Requires, string(toolcontract.TokenSessionProcessControl))
+	})
+}
+
+// heldJobs are the jobs a stop names whatever else happens before it runs, or
+// nil when only the reached stage can tell what it stops.
+func (e *Approvals) heldJobs(sessionID string, op commandprogram.ResolvedNativeOperation) []commandprogram.StopTarget {
+	if e.stoppedJobs == nil || op.Command != "kill" {
+		return nil
+	}
+	return e.stoppedJobs(sessionID, op.Review.Operands)
 }
 
 // collectFileAccessReviews prepares the write-root, read-path and control-plane

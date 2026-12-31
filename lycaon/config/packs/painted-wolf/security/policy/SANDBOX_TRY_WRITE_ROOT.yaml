@@ -3,7 +3,7 @@ id: SANDBOX_TRY_WRITE_ROOT
 kind: policy
 on: tool.post_invoke
 # command_output cannot carry a capability request; the retry is a fresh
-# command or verify call.
+# command call.
 selector:
   x-paintedwolf-tools:
     - {class: program_execution}
@@ -44,7 +44,7 @@ x-paintedwolf-scenarios:
       tool_args: {}
   - id: outside_roots
     vars:
-      tool: verify
+      tool: command
       failed_stages:
         - ./task check
       ordinary_write_paths:

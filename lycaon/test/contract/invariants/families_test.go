@@ -23,16 +23,18 @@ import (
 	"github.com/lycaon/lycaon/test/contract/invariants/vocabtype"
 )
 
-// Families that read the typed program come first, so the catalog families
+// Refusal writes come first: their call graph is the largest temporary, and it
+// has to fit beside the syntax and types that the later families keep. The
+// other families that read the typed program follow, so the catalog families
 // reuse it. The prompt-render family runs in its own package's binary; see
 // promptrender.TestPromptRenderInvariants.
 var families = []invariants.Family{
+	refusalwrites.Family,
 	forbiddencalls.Family,
 	specsync.Family,
 	sqlschema.Family,
 	outbox.Family,
 	outbox.RunFamily,
-	refusalwrites.Family,
 	enumclosure.Family,
 	closure.Family,
 	failclosed.Family,

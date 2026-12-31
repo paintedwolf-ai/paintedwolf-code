@@ -310,16 +310,21 @@ func generalRulePrecedenceLess(a, b ApprovalRule, action hitl.ProposedAction) bo
 	return rulePrecedenceLess(a, b)
 }
 
+// toolMatchRank ranks exact names above globs and tool classes, and a rule
+// about a program's stage above one that also covers the tool that ran it.
 func toolMatchRank(r ApprovalRule, action hitl.ProposedAction) int {
 	pattern, tool := strings.TrimSpace(r.Pattern), matchedToolName(r.Pattern, action.Invocation)
+	rank := 0
 	switch {
 	case pattern == tool:
-		return 2
+		rank = 2
 	case matchGlob(pattern, tool):
-		return 1
-	default:
-		return 0
+		rank = 1
 	}
+	if matchedToolName(pattern, hitl.ActionInvocation{Tool: action.Invocation.EntryTool}) == "" {
+		rank += 3
+	}
+	return rank
 }
 
 // EvaluateHostResourceSubjects resolves policy across resource IDs and families.

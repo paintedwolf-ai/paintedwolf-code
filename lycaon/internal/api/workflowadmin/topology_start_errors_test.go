@@ -34,11 +34,21 @@ func TestStartOrchestratedTopologyErrorsAndHoldBehavior(t *testing.T) {
 	t.Run("unbound_phase_returns_nil_without_starting", func(t *testing.T) {
 		f := newTopologyAdvanceFixture(t, "")
 		ctx := t.Context()
-		run := &wire.WorkflowRun{
-			ID: "run-unbound", SessionID: f.sess.ID, WorkflowID: "bugbash",
-			WorkflowVersion: "1.1.1", CurrentPhase: "expand", Status: wire.WorkflowRunStatusRunning,
+		wfMgr := f.handler.RunControl.Workflows
+		run, err := wfMgr.Starts.StartHuman(ctx, f.sess.ID, wire.StartWorkflowRunRequest{
+			WorkflowID: "bugbash", WorkflowVersion: "1.1.1", Request: "check bugs",
+		})
+		testutil.FailErr(t, "StartHuman bugbash", err)
+		// Phases "hunt" and "triage" are gated on their stages; "expand" has no topology.
+		_, err = f.sessions.DB().ExecContext(ctx, "UPDATE workflow_runs SET current_phase = 'expand' WHERE id = ?", run.ID)
+		testutil.FailErr(t, "move run to expand", err)
+		unbound, err := wfMgr.Store.Runs.Get(ctx, run.ID)
+		testutil.FailErr(t, "reload unbound run", err)
+		if unbound.CurrentPhase != "expand" {
+			t.Fatalf("CurrentPhase = %q, want expand", unbound.CurrentPhase)
 		}
-		testutil.FailErr(t, "unbound phase start", f.handler.Topology.StartOrchestratedTopologyForRun(ctx, f.sess.ID, run))
+		testutil.FailErr(t, "unbound phase start", f.handler.Topology.StartOrchestratedTopologyForRun(ctx, f.sess.ID, unbound))
+		testutil.FailErr(t, "wait for the started work", f.server.WaitForBackground(ctx))
 		if got := f.rec.dispatched(); len(got) != 0 {
 			t.Fatalf("dispatched stages for unbound phase = %v, want none", got)
 		}
@@ -63,6 +73,10 @@ func TestStartOrchestratedTopologyErrorsAndHoldBehavior(t *testing.T) {
 		testutil.FailErr(t, "reload run with open request", err)
 		if got.Status != wire.WorkflowRunStatusRunning {
 			t.Fatalf("status with open request = %q, want running (not held)", got.Status)
+		}
+		testutil.FailErr(t, "wait for the started work", f.server.WaitForBackground(ctx))
+		if dispatched := f.rec.dispatched(); len(dispatched) != 0 {
+			t.Fatalf("dispatched stages while request open = %v, want none", dispatched)
 		}
 	})
 

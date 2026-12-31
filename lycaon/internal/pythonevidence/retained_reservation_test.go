@@ -54,6 +54,7 @@ func TestRetainedArtifactStoreReservesCountDuringWaitingWriteAndReleasesOnFailur
 	t.Parallel()
 
 	t.Run("releases reservation on write failure", func(t *testing.T) {
+		t.Parallel()
 		port := &blockingStreamPort{
 			started: make(chan struct{}),
 			release: make(chan struct{}),
@@ -97,6 +98,7 @@ func TestRetainedArtifactStoreReservesCountDuringWaitingWriteAndReleasesOnFailur
 	})
 
 	t.Run("enforces count limit when waiting write succeeds", func(t *testing.T) {
+		t.Parallel()
 		port := &blockingStreamPort{
 			started: make(chan struct{}),
 			release: make(chan struct{}),

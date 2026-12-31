@@ -26,6 +26,16 @@ function pointerEvent(type: string, init: { pointerId: number; button?: number; 
 describe("dragWindowOnMove", () => {
   afterEach(() => {
     startDragging.mockClear();
+    vi.restoreAllMocks();
+  });
+
+  it("handles a refused native drag start", async () => {
+    const debug = vi.spyOn(console, "debug").mockImplementation(() => {});
+    const refused = new Error("native drag unavailable");
+    startDragging.mockRejectedValueOnce(refused);
+    dragWindowOnMove(pointerEvent("pointerdown", { pointerId: 1, clientX: 10, clientY: 10 }), vi.fn());
+    window.dispatchEvent(pointerEvent("pointermove", { pointerId: 1, clientX: 40, clientY: 40 }));
+    await vi.waitFor(() => expect(debug).toHaveBeenCalledWith(expect.any(String), refused));
   });
 
   it("ignores moves and ends from a second pointer while tracking the initiating pointerId", async () => {

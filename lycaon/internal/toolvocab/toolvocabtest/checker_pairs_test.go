@@ -45,7 +45,7 @@ func buildCheckerPairFixture(t *testing.T) checkerPairFixture {
 	waitMeta, _ := schemas.ToolMeta("wait")
 	recallMeta, _ := schemas.ToolMeta("recall")
 	reqMeta, _ := schemas.ToolMeta("request_tools")
-	verifyMeta, _ := schemas.ToolMeta("verify")
+	pageMeta, _ := schemas.ToolMeta("page_open")
 
 	roEffects, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
 	roProfiles := make([]sandbox.ToolProfile, len(profiles))
@@ -148,7 +148,7 @@ func buildCheckerPairFixture(t *testing.T) checkerPairFixture {
 	return checkerPairFixture{
 		profiles:   profiles,
 		vocab:      vocab,
-		buildCtx:   makeCtx(profiles, buildOffered, []string{"verify"}, buildSchemas, map[string]map[string]any{"verify": verifyMeta.ArgsSchema}, gitProgTable, true),
+		buildCtx:   makeCtx(profiles, buildOffered, []string{"page_open"}, buildSchemas, map[string]map[string]any{"page_open": pageMeta.ArgsSchema}, gitProgTable, true),
 		roGitCtx:   makeCtx(roProfiles, buildOffered, nil, roSchemas, nil, gitProgTable, true),
 		roNoGitCtx: makeCtx(roProfiles, buildOffered, nil, roSchemas, nil, noGitProgTable, false),
 	}
@@ -218,22 +218,22 @@ func TestCheckerRefinementsValidAndNearbyInvalidPairs(t *testing.T) {
 			name:    "loader_before_call_requestable_vs_unrequestable",
 			ctxVal:  buildCtx,
 			ctxInv:  roGitCtx,
-			valid:   "Call `request_tools(need=\"verify\")`, then `verify(…)`.",
-			invalid: "Call `request_tools(need=\"verify\")`, then `verify(…)`.",
+			valid:   "Call `request_tools(need=\"page_open\")`, then `page_open(…)`.",
+			invalid: "Call `request_tools(need=\"page_open\")`, then `page_open(…)`.",
 		},
 		{
 			name:    "loader_must_precede_the_call_in_its_block",
 			ctxVal:  buildCtx,
 			ctxInv:  buildCtx,
-			valid:   "- `request_tools(need=\"verify\")` then `verify(…)`",
-			invalid: "- `verify(…)` after `request_tools(need=\"verify\")`",
+			valid:   "- `request_tools(need=\"page_open\")` then `page_open(…)`",
+			invalid: "- `page_open(…)` after `request_tools(need=\"page_open\")`",
 		},
 		{
 			name:    "loader_in_another_block_does_not_hold_the_tool",
 			ctxVal:  buildCtx,
 			ctxInv:  buildCtx,
-			valid:   "Mention `verify` freely.\n\nCall `request_tools(need=\"verify\")` and `verify(…)`.",
-			invalid: "Call `request_tools(need=\"verify\")`.\n\nCall `verify(…)`.",
+			valid:   "Mention `page_open` freely.\n\nCall `request_tools(need=\"page_open\")` and `page_open(…)`.",
+			invalid: "Call `request_tools(need=\"page_open\")`.\n\nCall `page_open(…)`.",
 		},
 	}
 

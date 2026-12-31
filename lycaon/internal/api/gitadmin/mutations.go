@@ -2,7 +2,6 @@ package gitadmin
 
 import (
 	"errors"
-	"maps"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -71,7 +70,33 @@ func (s *Handler) gitCommandFailedDetails(w http.ResponseWriter, r *http.Request
 			return
 		}
 		if code == wire.ApiErrorCodeGitStashFailed {
-			maps.Copy(opDetails, details)
+			if v, ok := details["action"]; ok {
+				opDetails["action"] = v
+			}
+			if v, ok := details["stash_step"]; ok {
+				opDetails["stash_step"] = v
+			}
+			if v, ok := details["observation"]; ok {
+				opDetails["observation"] = v
+			}
+			if v, ok := details["put_back"]; ok {
+				opDetails["put_back"] = v
+			}
+			if v, ok := details["not_put_back"]; ok {
+				opDetails["not_put_back"] = v
+			}
+			if v, ok := details["restore"]; ok {
+				opDetails["restore"] = v
+			}
+			if v, ok := details["status"]; ok {
+				opDetails["status"] = v
+			}
+			if v, ok := details["conflicts"]; ok {
+				opDetails["conflicts"] = v
+			}
+			if v, ok := details["completed_step"]; ok {
+				opDetails["completed_step"] = v
+			}
 			s.responses.FailDetails(w, wire.ApiErrorCodeGitStashFailed, opDetails, message)
 			return
 		}
@@ -343,9 +368,16 @@ func (s *Handler) HandleGitCommit(w http.ResponseWriter, r *http.Request) {
 	httpio.WriteJSON(w, http.StatusOK, s.gitMutationResult(r.Context(), target.Repo, target.Checkout.ID))
 }
 
+func (s *Handler) stashManager() stashOperator {
+	if s.stashOps != nil {
+		return s.stashOps
+	}
+	return s.git
+}
+
 // HandleGitStash saves, applies, pops, or drops stash entries in the target checkout.
 func (s *Handler) HandleGitStash(w http.ResponseWriter, r *http.Request) {
-	mgr := s.git
+	mgr := s.stashManager()
 	var req wire.GitStashRequest
 	if err := httpio.DecodeJSON(w, r, &req); err != nil {
 		s.responses.DecodeError(w, r, err)

@@ -62,11 +62,12 @@ func (s *SourceMutationService) recoverOne(ctx context.Context, row *sourceMutat
 		return s.recoverAgentEffect(ctx, current)
 	}
 	if err := restoreSourcePublicationMode(&current.Plan); err != nil {
-		current.Status, current.Error = SourceMutationFailed, err.Error()
+		current.Status, current.Error = SourceMutationFailed, s.finishSourcePreparationFailure(ctx, current, err).Error()
 		return s.Journal.update(ctx, current)
 	}
 	if current.Status == SourceMutationPrepared && current.Plan.CrossVolume && current.Plan.HoldStarted && sourceMutationPathExists(current.Plan.HoldAbs) {
-		if err := s.Effects.publishSourceMove(ctx, current); err != nil {
+		var applied *sourceeffect.AppliedError
+		if err := s.Effects.publishSourceMove(ctx, current); err != nil && !errors.As(err, &applied) {
 			current.Status, current.Error = SourceMutationFailed, err.Error()
 			return s.Journal.update(ctx, current)
 		}
@@ -78,7 +79,8 @@ func (s *SourceMutationService) recoverOne(ctx context.Context, row *sourceMutat
 			if usesRecoveryMove(&current.Plan) && verifyErr != nil && !errors.Is(verifyErr, ErrSourceMutationDiverged) {
 				return verifyErr
 			}
-			applied = verifyErr == nil
+			// Without the identity of its entry, a create cannot claim the one it finds.
+			applied = verifyErr == nil && (current.Plan.Kind != "create" || current.Plan.DestinationIdentity != "")
 		}
 		if current.Plan.Kind == "delete" {
 			identity, statErr := fspath.EntryIdentity(current.Plan.AbsPath)
@@ -123,9 +125,12 @@ func (s *SourceMutationService) recoverOne(ctx context.Context, row *sourceMutat
 	return nil
 }
 
+// startedRecoveryMove reports a deletion that only its two names can settle: a
+// started move into the recovery area, or the return of a changed file.
 func (row *sourceMutationRow) startedRecoveryMove() bool {
 	plan := &row.Plan
-	return plan.Kind == "delete" && plan.Disposal == sourceDisposalDiscard && plan.NativeTrash != nil && plan.DeleteStarted
+	return plan.Kind == "delete" && plan.NativeTrash != nil && plan.DeleteStarted &&
+		(plan.Disposal == sourceDisposalDiscard || plan.NativeTrash.Returning)
 }
 
 // verifyRecoveryMove checks the two names without repeating the rename.

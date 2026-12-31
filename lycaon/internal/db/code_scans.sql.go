@@ -250,6 +250,17 @@ func (q *Queries) CountRunningScans(ctx context.Context) (int64, error) {
 	return count, err
 }
 
+const countScanSessions = `-- name: CountScanSessions :one
+SELECT COUNT(*) FROM session_scan_bindings WHERE scan_id = ?
+`
+
+func (q *Queries) CountScanSessions(ctx context.Context, scanID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countScanSessions, scanID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const deleteAssessmentScanBindings = `-- name: DeleteAssessmentScanBindings :exec
 DELETE FROM assessment_scan_bindings WHERE scan_id = ?
 `
@@ -564,7 +575,7 @@ func (q *Queries) GetCodeScan(ctx context.Context, id string) (CodeScans, error)
 
 const getLandedChangeForScan = `-- name: GetLandedChangeForScan :one
 SELECT id, worker_job_id, canonical_path, delegation_id, workflow_run_id,
-       changed_paths_json, deleted_paths_json, scan_required, scan_id, created_at
+       changed_paths_json, deleted_paths_json, scan_required, scan_id, created_at, undone_at
 FROM landed_changes
 WHERE scan_id = ?
 `
@@ -583,6 +594,7 @@ func (q *Queries) GetLandedChangeForScan(ctx context.Context, scanID sql.NullStr
 		&i.ScanRequired,
 		&i.ScanID,
 		&i.CreatedAt,
+		&i.UndoneAt,
 	)
 	return i, err
 }
@@ -1082,10 +1094,10 @@ func (q *Queries) LatestCoveringFindingSetBase(ctx context.Context, arg LatestCo
 
 const latestRequiredLandedChangeForSession = `-- name: LatestRequiredLandedChangeForSession :one
 SELECT lc.id, lc.worker_job_id, lc.canonical_path, lc.delegation_id, lc.workflow_run_id,
-       lc.changed_paths_json, lc.deleted_paths_json, lc.scan_required, lc.scan_id, lc.created_at
+       lc.changed_paths_json, lc.deleted_paths_json, lc.scan_required, lc.scan_id, lc.created_at, lc.undone_at
 FROM landed_changes lc
 JOIN worker_jobs wj ON wj.id = lc.worker_job_id
-WHERE wj.parent_session_id = ? AND lc.scan_required = 1
+WHERE wj.parent_session_id = ? AND lc.scan_required = 1 AND lc.undone_at IS NULL
 ORDER BY lc.rowid DESC
 LIMIT 1
 `
@@ -1104,6 +1116,7 @@ func (q *Queries) LatestRequiredLandedChangeForSession(ctx context.Context, pare
 		&i.ScanRequired,
 		&i.ScanID,
 		&i.CreatedAt,
+		&i.UndoneAt,
 	)
 	return i, err
 }
@@ -1286,6 +1299,33 @@ func (q *Queries) ListPendingTerminalWorkflowScanBindings(ctx context.Context, a
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listScanSessionIDs = `-- name: ListScanSessionIDs :many
+SELECT session_id FROM session_scan_bindings WHERE scan_id = ? ORDER BY session_id
+`
+
+func (q *Queries) ListScanSessionIDs(ctx context.Context, scanID string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listScanSessionIDs, scanID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var session_id string
+		if err := rows.Scan(&session_id); err != nil {
+			return nil, err
+		}
+		items = append(items, session_id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

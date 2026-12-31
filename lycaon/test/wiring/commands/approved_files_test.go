@@ -396,7 +396,7 @@ func TestAProgramReadEndsWhereItsCardSays(t *testing.T) {
 		testutil.FailErr(t, "enqueue the job", err)
 		testutil.FailErr(t, "link the job", s.h.Workers.Queue.SetChildSessionID(t.Context(), task.ID, child.ID))
 		of := *s
-		of.session, of.job = child.ID, task.ID
+		of.session, of.jobID = child.ID, task.ID
 		if plans := allowEveryCard(t, &of); len(plans) != 1 {
 			t.Errorf("%d approvals for the worker, want its own", len(plans))
 		}

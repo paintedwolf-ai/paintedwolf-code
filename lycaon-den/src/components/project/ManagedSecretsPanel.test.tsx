@@ -133,6 +133,12 @@ async function revealValue() {
   await screen.findByText(REVEALED);
 }
 
+/** Lets the panel handle every settled copy and render the outcome. Needs the elapsable clock. */
+async function settleCopies() {
+  await vi.advanceTimersByTimeAsync(0);
+  flush();
+}
+
 describe("ManagedSecretsPanel", () => {
   it.each(["blur", "hidden"])("discards a reveal completed after %s", async (event) => {
     let complete!: (value: unknown) => void;
@@ -370,6 +376,7 @@ describe("ManagedSecretsPanel", () => {
   });
 
   it("does not attribute an old clipboard completion to a newer reveal", async () => {
+    startElapsableClock();
     revealResolves();
     let finishCopy: () => void = () => { throw new Error("copy promise is not initialized"); };
     clipboard.write.mockReturnValueOnce(new Promise<number>((resolve) => { finishCopy = () => resolve(1); }));
@@ -382,7 +389,7 @@ describe("ManagedSecretsPanel", () => {
     flush();
     await screen.findByText(REVEALED);
     finishCopy();
-    await Promise.resolve();
+    await settleCopies();
     expect(screen.getByTestId("managed-secret-copy-value").textContent).toBe("Copy value");
   });
 
@@ -438,9 +445,8 @@ describe("ManagedSecretsPanel", () => {
     await waitFor(() => expect(copyBtn.textContent).toBe("Value copied"));
 
     rejectFirst(new Error("stale refusal"));
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(copyBtn.textContent).toBe("Value copied");
+    await settleCopies();
+    expect(screen.getByTestId("managed-secret-copy-value").textContent).toBe("Value copied");
 
     // Teardown/remask still expires receipt 2 without reading clipboard contents.
     fireEvent.click(screen.getByTestId("managed-secret-hide-value"));
@@ -892,6 +898,21 @@ describe("ManagedSecretsPanel", () => {
     expect(screen.getAllByText("Revoked webhook key").length).toBeGreaterThan(0);
   });
 
+  it("cancels revocation when confirmation is declined", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(false);
+    const client = clientWith([secret], {
+      revokeProjectManagedSecret: vi.fn(),
+    });
+
+    renderPanel(client);
+    await openDetail(SECRET_ID);
+    const revokeBtn = await screen.findByTestId(`managed-secret-revoke-${SECRET_ID}`);
+    fireEvent.click(revokeBtn);
+
+    expect(client.revokeProjectManagedSecret).not.toHaveBeenCalled();
+    expect(screen.getByTestId(`managed-secret-revoke-${SECRET_ID}`)).toBeTruthy();
+  });
+
   it("shows what the host did with a reference, refusals included", async () => {
     const client = clientWith([secret], {
       listProjectManagedSecretUses: vi.fn(async () => ({
@@ -920,6 +941,8 @@ describe("ManagedSecretsPanel", () => {
 
     expect(await screen.findByText("http_request")).toBeTruthy();
     expect(screen.getByText("call-history")).toBeTruthy();
+    // Assert both history outcomes: the resolved delivery and the refused/expired attempt.
+    expect(screen.getByText("command")).toBeTruthy();
     expect(client.listProjectManagedSecretUses).toHaveBeenCalledWith(
       "project-1",
       SECRET_ID,

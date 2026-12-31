@@ -84,6 +84,29 @@ func postStashRequest(t *testing.T, h *Handler, projID, repoID string, payload w
 	return w
 }
 
+type interleavingStashManager struct {
+	*git.Manager
+	afterApply func()
+	dropErr    error
+}
+
+func (m *interleavingStashManager) Operate(ctx context.Context, dir string, req git.OperationRequest) (git.OperationResult, error) {
+	if req.Kind == "stash" && req.Action == "pop" && m.dropErr != nil {
+		return git.OperationResult{
+			Status: git.OperationFailed,
+			Stash:  git.StashResult{Step: git.StashApplied},
+		}, m.dropErr
+	}
+	if req.Kind == "stash" && req.Action == "drop" && m.dropErr != nil {
+		return git.OperationResult{Status: git.OperationFailed}, m.dropErr
+	}
+	res, err := m.Manager.Operate(ctx, dir, req)
+	if err == nil && res.Status.Succeeded() && req.Kind == "stash" && req.Action == "apply" && m.afterApply != nil {
+		m.afterApply()
+	}
+	return res, err
+}
+
 func TestHandleGitStashPopAppliesAndRemovesDefaultEntry(t *testing.T) {
 	dir, mgr := initRealGitRepoForTest(t)
 	proj := &project.Project{
@@ -208,6 +231,39 @@ func TestHandleGitStashFailureCarriesActionAndCompletedStep(t *testing.T) {
 	}
 }
 
+func TestHandleGitStashPopPreservesCompletedStepOnGuardError(t *testing.T) {
+	dir, mgr := initRealGitRepoForTest(t)
+	proj := &project.Project{
+		ID:    "proj-pop-guard",
+		Name:  "PopGuard",
+		Roots: []project.Root{{ID: "root-1", Label: "main", Path: dir}},
+	}
+	repos := git.DiscoverRepos(t.Context(), proj.SourceRoots())
+	if len(repos) != 1 {
+		t.Fatalf("expected 1 repo, got %d", len(repos))
+	}
+	testutil.FailErr(t, "write stashed change", os.WriteFile(filepath.Join(dir, "base.txt"), []byte("popped-content\n"), 0o644))
+	testutil.FailErr(t, "create stash", mgr.Stash(t.Context(), dir, "pop-guard"))
+
+	h := &Handler{
+		ProjectRegistry: &stubProjectRegistry{project: proj},
+		Board:           &board.SnapshotBuilder{Git: mgr},
+		git:             mgr,
+		stashOps:        &interleavingStashManager{Manager: mgr, dropErr: git.ErrExpectedHeadMismatch},
+		responses:       &httpio.Responder{Notices: loadNoticeCatalogForTest(t), Logger: slog.Default()},
+	}
+
+	w := postStashRequest(t, h, proj.ID, repos[0].ID, wire.GitStashRequest{Action: "pop"})
+	if w.Code != wire.ApiErrorCodeGitStateChanged.HTTPStatus() {
+		t.Fatalf("HandleGitStash pop guard error status = %d, want %d (body=%s)", w.Code, wire.ApiErrorCodeGitStateChanged.HTTPStatus(), w.Body.String())
+	}
+	var body wire.ErrorResponse
+	testutil.FailErr(t, "decode guard error", json.Unmarshal(w.Body.Bytes(), &body))
+	if body.Details["action"] != "pop" || body.Details["completed_step"] != "apply" {
+		t.Fatalf("pop guard error details = %#v, want action=pop and completed_step=apply", body.Details)
+	}
+}
+
 func TestHandleGitStashPopPreservesStashAndReportsConflict(t *testing.T) {
 	dir, mgr := initRealGitRepoForTest(t)
 	proj := &project.Project{
@@ -276,8 +332,16 @@ func TestHandleGitStashApplyReportsConflict(t *testing.T) {
 		t.Fatalf("expected 1 repo, got %d", len(repos))
 	}
 
+	// Create a stash that edits base.txt.
 	testutil.FailErr(t, "write stashed change", os.WriteFile(filepath.Join(dir, "base.txt"), []byte("stashed-version\n"), 0o644))
 	testutil.FailErr(t, "push stash", mgr.Stash(t.Context(), dir, "conflict-stash"))
+	wantOID, err := git.ResolveOptionalObject(t.Context(), dir, "stash@{0}")
+	testutil.FailErr(t, "resolve stash OID", err)
+	if wantOID == "" {
+		t.Fatal("expected stash OID before apply")
+	}
+
+	// Commit a conflicting change to base.txt so applying the stash conflicts.
 	testutil.FailErr(t, "write conflicting commit", os.WriteFile(filepath.Join(dir, "base.txt"), []byte("committed-conflict\n"), 0o644))
 	runGitCmd(t, dir, "add", "base.txt")
 	runGitCmd(t, dir, "commit", "-m", "conflicting base.txt change")
@@ -291,19 +355,67 @@ func TestHandleGitStashApplyReportsConflict(t *testing.T) {
 
 	w := postStashRequest(t, h, proj.ID, repos[0].ID, wire.GitStashRequest{Action: "apply", Ref: "stash@{0}"})
 	if w.Code == http.StatusOK {
-		t.Fatalf("conflicting apply returned HTTP 200, want error with conflict details (body=%s)", w.Body.String())
+		t.Fatalf("conflicting apply returned HTTP 200, want error with visible conflict status (body=%s)", w.Body.String())
 	}
+
 	var body wire.ErrorResponse
-	testutil.FailErr(t, "decode apply conflict response", json.Unmarshal(w.Body.Bytes(), &body))
+	testutil.FailErr(t, "decode conflict response", json.Unmarshal(w.Body.Bytes(), &body))
 	if body.Code != wire.ApiErrorCodeGitStashFailed {
-		t.Fatalf("code = %q, want %q", body.Code, wire.ApiErrorCodeGitStashFailed)
+		t.Fatalf("code = %q, want %q (status=%d body=%s)", body.Code, wire.ApiErrorCodeGitStashFailed, w.Code, w.Body.String())
 	}
 	if body.Details["action"] != "apply" || body.Details["status"] != string(git.OperationConflicts) {
-		t.Fatalf("apply conflict details = %#v, want action=apply and status=conflicts", body.Details)
+		t.Fatalf("conflict details = %#v, want action=apply and status=conflicts", body.Details)
 	}
 	rawConflicts, ok := body.Details["conflicts"].([]any)
 	if !ok || len(rawConflicts) == 0 || rawConflicts[0] != "base.txt" {
-		t.Fatalf("apply conflict paths = %#v, want [base.txt]", body.Details["conflicts"])
+		t.Fatalf("conflict paths = %#v, want [base.txt]", body.Details["conflicts"])
+	}
+	if !strings.Contains(strings.ToLower(body.Message), "conflict") {
+		t.Fatalf("response message %q does not surface conflict", body.Message)
+	}
+
+	remaining, err := mgr.ListStashes(t.Context(), dir, 0, 10)
+	testutil.FailErr(t, "list stashes after conflicting apply", err)
+	if len(remaining) != 1 || remaining[0].OID != wantOID {
+		t.Fatalf("remaining stashes = %+v, want conflicting stash %q preserved", remaining, wantOID)
+	}
+}
+
+type stubStashStatusManager struct {
+	*git.Manager
+	status git.OperationStatus
+}
+
+func (m *stubStashStatusManager) Operate(context.Context, string, git.OperationRequest) (git.OperationResult, error) {
+	return git.OperationResult{Available: true, Attempted: true, Status: m.status}, nil
+}
+
+func TestHandleGitStashRejectsNonSucceededStatus(t *testing.T) {
+	dir, mgr := initRealGitRepoForTest(t)
+	proj := &project.Project{
+		ID:    "proj-stash-undeclared",
+		Name:  "StashUndeclared",
+		Roots: []project.Root{{ID: "root-1", Label: "main", Path: dir}},
+	}
+	repos := git.DiscoverRepos(t.Context(), proj.SourceRoots())
+	if len(repos) != 1 {
+		t.Fatalf("expected 1 repo, got %d", len(repos))
+	}
+
+	for _, action := range []string{"apply", "drop"} {
+		t.Run(action, func(t *testing.T) {
+			h := &Handler{
+				ProjectRegistry: &stubProjectRegistry{project: proj},
+				Board:           &board.SnapshotBuilder{Git: mgr},
+				git:             mgr,
+				stashOps:        &stubStashStatusManager{Manager: mgr, status: git.OperationStatus("undeclared")},
+				responses:       &httpio.Responder{Notices: loadNoticeCatalogForTest(t), Logger: slog.Default()},
+			}
+			w := postStashRequest(t, h, proj.ID, repos[0].ID, wire.GitStashRequest{Action: action})
+			if w.Code == http.StatusOK {
+				t.Fatalf("%s with undeclared status returned HTTP 200, want error (body=%s)", action, w.Body.String())
+			}
+		})
 	}
 }
 

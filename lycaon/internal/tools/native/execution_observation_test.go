@@ -22,7 +22,7 @@ func TestExecutionCapturesLearnCompleteLiteralFacts(t *testing.T) {
 	for _, kind := range []string{"stream", "opened", "bytes", "decoded-source"} {
 		t.Run(kind, func(t *testing.T) {
 			f := newPinnedDiskFixture(t, nil)
-			content := "NeedleToken\n" + strings.Repeat("tail-token\n", sourceBlockBytes)
+			content := "NeedleToken\n" + strings.Repeat("x", sourceBlockBytes+1024) + "\ntail-token\n"
 			path := filepath.Join(f.dir, "capture.txt")
 			testutil.FailErr(t, "write captured file", os.WriteFile(path, []byte(content), 0o644))
 			catalog := sourcecatalog.New()

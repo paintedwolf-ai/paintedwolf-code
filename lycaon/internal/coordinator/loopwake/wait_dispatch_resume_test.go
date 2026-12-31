@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -39,7 +40,7 @@ func TestDurableWaitResumePreservesWorkerSubscription(t *testing.T) {
 			t.Cleanup(func() { loop.ForgetSession(context.Background(), id) })
 			deadline := time.Now().UTC().Add(7 * time.Minute)
 			loop.Waits.EnterSleep(t.Context(), id, deadline, "waiting for workers", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost, SleepHoldExplicitWait)
-			loop.Waits.breakSleep(t.Context(), id, "worker.budget.requested", !expired)
+			loop.Waits.BreakSleep(t.Context(), id, "worker.budget.requested", !expired)
 			registry := tools.NewDefaultRegistry()
 			testutil.FailErr(t, "register durable wait", RegisterWaitTool(registry, loop.Subscriptions, WaitToolDeps{Store: store, RuntimeContext: t.Context(), WorkerKnown: func(context.Context, string, string) bool { return true }}))
 			before := time.Now().UTC()
@@ -103,7 +104,10 @@ func TestWaitResumeRechecksLoopbackAuthority(t *testing.T) {
 
 func advisedWaitArgs(t *testing.T, workerName, jobID string) map[string]any {
 	t.Helper()
-	reader, err := prompts.DeclaredReader(nil, prompts.CoordinatorProfileID)
+	profiles, err := sandbox.LoadToolProfiles()
+	testutil.FailErr(t, "load tool profiles", err)
+	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1},
+		prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID, Declared: true})
 	testutil.FailErr(t, "load coordinator profile", err)
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
 	advice, err := engine.Render(t.Context(), "partials/coordinator-needs-decision-resume.md", reader.Facts())

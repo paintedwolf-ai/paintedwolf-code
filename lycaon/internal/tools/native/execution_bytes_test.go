@@ -51,6 +51,16 @@ func TestPinOpenedNamesTheOpenedObject(t *testing.T) {
 	file, err := os.Open(resolved.Abs)
 	testutil.FailErr(t, "open", err)
 	defer file.Close()
+	prefix := make([]byte, 5)
+	if _, err := io.ReadFull(file, prefix); err != nil || string(prefix) != "seen " {
+		t.Fatalf("read prefix = %q %v", prefix, err)
+	}
+	// Replace the pathname with distinct same-length bytes after opening so
+	// reopening by path would hash a different object.
+	replacement := filepath.Join(f.dir, "seen.txt.replacement")
+	testutil.FailErr(t, "write replacement", os.WriteFile(replacement, []byte("other data\n"), 0o644))
+	testutil.FailErr(t, "replace path", os.Rename(replacement, resolved.Abs))
+
 	revision, ok, err := f.revisions.PinOpened(t.Context(), resolved, file)
 	testutil.FailErr(t, "pin opened", err)
 	sum := textfile.SHA256([]byte("seen bytes\n"))
@@ -58,7 +68,7 @@ func TestPinOpenedNamesTheOpenedObject(t *testing.T) {
 		t.Fatalf("revision = %+v", revision)
 	}
 	rest, err := io.ReadAll(file)
-	if err != nil || string(rest) != "seen bytes\n" {
+	if err != nil || string(rest) != "bytes\n" {
 		t.Fatalf("pin moved the owner's offset: %q %v", rest, err)
 	}
 	dir, err := os.Open(f.dir)

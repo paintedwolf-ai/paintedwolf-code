@@ -36,6 +36,7 @@ type Executor struct {
 	Process        *ProcessAuthority
 	Metadata       *Metadata
 	Network        *Network
+	Records        *Records
 	Rejections     *Rejections
 	Secrets        *Secrets
 	defaultProfile string
@@ -143,6 +144,13 @@ type ProcessAuthority struct {
 	Secrets      *Secrets
 }
 
+// Records owns what a tool call's record writes may do and who approves them.
+type Records struct {
+	Approvals *Approvals
+	Boundary  *Boundary
+	writes    RecordWrites
+}
+
 // Boundary owns the confinement request and path review.
 type Boundary struct {
 	Approvals            *Approvals
@@ -211,6 +219,7 @@ func NewExecutor(policy platform.PolicyEngine, registry *tools.DefaultRegistry, 
 	executor.Boundary = boundary
 	executor.Capabilities = capabilities
 	executor.Process = process
+	executor.Records = &Records{Approvals: approvals, Boundary: boundary}
 	process.Approvals = approvals
 	process.Boundary = boundary
 	process.Capabilities = capabilities

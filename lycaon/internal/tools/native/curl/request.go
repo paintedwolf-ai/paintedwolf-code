@@ -145,7 +145,11 @@ func (inv *invocation) buildRequestArgs(cookieHeader string) (map[string]any, er
 		args["redirects"] = "none"
 	}
 	if o.maxTime > 0 {
-		args["timeout_ms"] = float64(o.maxTime.Milliseconds())
+		ms := o.maxTime.Milliseconds()
+		if ms < 1 {
+			ms = 1
+		}
+		args["timeout_ms"] = float64(ms)
 	}
 	if o.unixSocket != "" {
 		args["unix_socket"] = o.unixSocket

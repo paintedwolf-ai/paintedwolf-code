@@ -26,20 +26,30 @@ const wantZeroCapHex = "0000000000000000"
 
 func TestProtectedLaunchBinariesBuildWithoutCgo(t *testing.T) {
 	t.Parallel()
-	stageScript, err := os.ReadFile(filepath.Join("..", "..", "..", "scripts", "stage-engine.sh"))
+	stagePath := filepath.Join("..", "..", "..", "scripts", "stage-engine.sh")
+	stageScript, err := os.ReadFile(stagePath)
 	if err != nil {
 		t.Fatalf("read scripts/stage-engine.sh: %v", err)
 	}
-	for _, want := range []string{
-		`if [[ "${HOST_KIND}" == "linux" ]]; then`,
-		"export CGO_ENABLED=0",
-		"assert_static()",
-		"INTERP\\|Requesting program interpreter",
-	} {
-		if !bytes.Contains(stageScript, []byte(want)) {
-			t.Fatalf("scripts/stage-engine.sh missing %q required to keep Linux launch binaries static and cgo-free", want)
+	// Verify the Linux staging block checks both launch binaries with assert_static.
+	stageText := string(stageScript)
+	if !strings.Contains(stageText, "export CGO_ENABLED=0") {
+		t.Fatal("scripts/stage-engine.sh missing CGO_ENABLED=0 for Linux launch binaries")
+	}
+	assertLoopIdx := strings.Index(stageText, `for bin in "${VAULT_IDENTITY_BIN}"`)
+	if assertLoopIdx < 0 {
+		t.Fatal("scripts/stage-engine.sh missing Linux assert_static loop")
+	}
+	assertLoop := stageText[assertLoopIdx:]
+	if end := strings.Index(assertLoop, "\nfi"); end > 0 {
+		assertLoop = assertLoop[:end]
+	}
+	for _, wantVar := range []string{`"${LAUNCH_BIN}"`, `"${LAUNCH_ENTRY_BIN}"`, `assert_static "${bin}"`} {
+		if !strings.Contains(assertLoop, wantVar) {
+			t.Fatalf("scripts/stage-engine.sh Linux static-check loop missing %s", wantVar)
 		}
 	}
+
 	pkgs := []string{
 		"github.com/lycaon/lycaon/cmd/pw-launch",
 		"github.com/lycaon/lycaon/cmd/pw-launch-entry",
@@ -53,6 +63,10 @@ func TestProtectedLaunchBinariesBuildWithoutCgo(t *testing.T) {
 	}
 	if slices.Contains(strings.Fields(string(out)), "runtime/cgo") {
 		t.Fatalf("protected launch packages or tests import runtime/cgo, which makes syscall.AllThreadsSyscall fail with ENOTSUP")
+	}
+	runAssertStatic := func(target string) ([]byte, error) {
+		script := fmt.Sprintf("set -euo pipefail; HOST_KIND=linux; eval \"$(sed -n '/^assert_static()/,/^}/p' %q)\"; assert_static %q", stagePath, target)
+		return exec.Command("bash", "-c", script).CombinedOutput()
 	}
 	for _, pkg := range pkgs {
 		bin := fixtureBinary(t, filepath.Base(pkg))
@@ -83,6 +97,39 @@ func TestProtectedLaunchBinariesBuildWithoutCgo(t *testing.T) {
 			}
 		}
 		_ = elfFile.Close()
+		if guardOut, err := runAssertStatic(bin); err != nil {
+			t.Fatalf("assert_static rejected static %s: %v\n%s", pkg, err, guardOut)
+		}
+	}
+	// Prove assert_static rejects a dynamically linked ELF executable.
+	var dynamicBin string
+	for _, candidate := range []string{"/bin/sh", "/usr/bin/env"} {
+		resolved, err := filepath.EvalSymlinks(candidate)
+		if err != nil {
+			continue
+		}
+		ef, err := elf.Open(resolved)
+		if err != nil {
+			continue
+		}
+		hasInterp := false
+		for _, prog := range ef.Progs {
+			if prog.Type == elf.PT_INTERP {
+				hasInterp = true
+				break
+			}
+		}
+		_ = ef.Close()
+		if hasInterp {
+			dynamicBin = resolved
+			break
+		}
+	}
+	if dynamicBin == "" {
+		t.Fatal("could not find a dynamically linked system ELF binary to exercise assert_static rejection")
+	}
+	if guardOut, err := runAssertStatic(dynamicBin); err == nil {
+		t.Fatalf("assert_static accepted dynamic binary %s:\n%s", dynamicBin, guardOut)
 	}
 }
 

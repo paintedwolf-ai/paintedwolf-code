@@ -114,6 +114,29 @@ func TestResolveExistingDirAdmitsAnyExistingDirectory(t *testing.T) {
 	}
 }
 
+func TestFolderPathThroughLinkNamesTheTargetsParent(t *testing.T) {
+	work := t.TempDir()
+	target := filepath.Join(work, "real", "repo", "inner")
+	testutil.FailErr(t, "create target", os.MkdirAll(target, 0o700))
+	testutil.FailErr(t, "link target", os.Symlink(target, filepath.Join(work, "link")))
+	want, err := filepath.EvalSymlinks(filepath.Dir(target))
+	testutil.FailErr(t, "resolve target parent", err)
+	wantKey, err := attachmentKey(want)
+	testutil.FailErr(t, "key target parent", err)
+
+	t.Chdir(work)
+	up := "link" + string(filepath.Separator) + ".."
+	for _, spelling := range []string{up, work + string(filepath.Separator) + up} {
+		got, err := ResolveExistingDir(spelling)
+		testutil.FailErr(t, "resolve "+spelling, err)
+		key, err := attachmentKey(spelling)
+		testutil.FailErr(t, "key "+spelling, err)
+		if got != want || key != wantKey {
+			t.Fatalf("%s resolved to %q with key %q, want %q with key %q", spelling, got, key, want, wantKey)
+		}
+	}
+}
+
 func TestResolveExistingDirRejectsInvalidMissingAndFilePaths(t *testing.T) {
 	if _, err := ResolveExistingDir("   "); !errors.Is(err, ErrInvalidPath) {
 		t.Fatalf("empty path err = %v, want ErrInvalidPath", err)

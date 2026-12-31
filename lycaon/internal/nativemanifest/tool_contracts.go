@@ -219,7 +219,6 @@ func (c Config) ToolContractRows() []ToolContractRow {
 			PaginatedArguments:     append([]string(nil), c.Properties.PaginatedArguments[tool]...),
 			KeystrokeArg:           strings.TrimSpace(c.Properties.KeystrokeArg[tool]),
 			DisplayOnlyArgs:        append([]string(nil), c.Properties.DisplayOnlyArgs[tool]...),
-			ProgramResultVersion:   c.Properties.ProgramResultVersion[tool],
 		})
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Tool < rows[j].Tool })
@@ -267,8 +266,6 @@ type ToolContractRow struct {
 	KeystrokeArg string
 	// DisplayOnlyArgs names arguments omitted from invocation argument digests.
 	DisplayOnlyArgs []string
-	// ProgramResultVersion names a non-default command-program result version emitted by a tool.
-	ProgramResultVersion int
 }
 
 // ValidateToolClasses checks each tool_classes list: a snake_case class name

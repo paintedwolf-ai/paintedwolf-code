@@ -93,8 +93,12 @@ func (l *Waits) interruptSleep(ctx context.Context, sessionID, cause string, wak
 	}
 	l.Subscriptions.interruptParkedProgram(ctx, sessionID, deliver)
 	l.Subscriptions.retireWaits(ctx, sessionID, "interrupted", cause)
-	l.Deliveries.closeWinner(ctx, strings.TrimSpace(sessionID), wakeReason)
-	l.breakSleep(ctx, sessionID, cause, false)
+	if deliver {
+		l.Deliveries.stopWinner(ctx, strings.TrimSpace(sessionID), wakeReason)
+	} else {
+		l.Deliveries.closeWinner(ctx, strings.TrimSpace(sessionID), wakeReason)
+	}
+	l.BreakSleep(ctx, sessionID, cause, false)
 	l.Nudges.ClearPending(sessionID, wakeReason)
 }
 func (l *Waits) EnterSleep(ctx context.Context, sessionID string, until time.Time, reason string, triggers []WaitTrigger, processHandles []string, mover SleepMover, kind SleepHoldKind) {
@@ -148,7 +152,9 @@ func (l *Waits) parkForActiveHoldWithMeta(ctx context.Context, sessionID string,
 	}
 	return false
 }
-func (l *Waits) breakSleep(ctx context.Context, sessionID, reason string, preserveDeadline bool) {
+
+// BreakSleep clears the runtime sleep projection for a session.
+func (l *Waits) BreakSleep(ctx context.Context, sessionID, reason string, preserveDeadline bool) {
 	if l == nil {
 		return
 	}
@@ -234,7 +240,7 @@ func (l *Waits) HasInterruptedWait(sessionID string) bool {
 	return !st.interruptedUntil.IsZero() && st.interruptedUntil.After(time.Now().UTC())
 }
 func (l *Waits) clearCompletedWorkflowWait(ctx context.Context, sessionID string) {
-	l.breakSleep(ctx, sessionID, "workflow_complete", false)
+	l.BreakSleep(ctx, sessionID, "workflow_complete", false)
 	st := l.sleep.state(sessionID)
 	st.mu.Lock()
 	st.waitThisTurn = false
@@ -360,6 +366,17 @@ func (l *Waits) SessionSleepingOnProcess(sessionID, handle string) bool {
 		return false
 	}
 	return handleMatches(l.ActiveProcessHandles(sessionID), handle)
+}
+
+// sleepsUnstored reports whether the session sleeps without a stored wait.
+func (l *Waits) sleepsUnstored(sessionID string) bool {
+	if !l.IsSleeping(sessionID) {
+		return false
+	}
+	st := l.sleep.state(sessionID)
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.leaseID == ""
 }
 
 // SessionSleepingOnRefusal reports whether a refusal by handle ends the

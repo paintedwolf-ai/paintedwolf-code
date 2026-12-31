@@ -413,17 +413,6 @@ func KeepSpawnAgentOnEmptyRepo(agentType string) bool {
 	return !entry.ok || entry.mutationCapable || !entry.surveysProjectTree
 }
 
-func verifyToolsForCheck(enabled map[string]bool, commandRuns bool) []string {
-	var out []string
-	if commandRuns {
-		out = append(out, "command")
-	}
-	if enabled["verify"] {
-		out = append(out, "verify")
-	}
-	return out
-}
-
 func scanDrilldownToolsForCheck(enabled map[string]bool) []string {
 	var out []string
 	for _, name := range toolcontract.ClassMembers(toolcontract.ClassScanDrilldown) {

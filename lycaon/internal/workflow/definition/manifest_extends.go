@@ -59,7 +59,11 @@ func resolveManifest(m Manifest, catalog map[string]Manifest, depth int, visited
 	}
 	merged := mergeManifest(parentResolved, m)
 	merged.Extends = ""
-	return finalize(merged), nil
+	finalized := finalize(merged)
+	if err := validateTopologyStageBindings(finalized); err != nil {
+		return Manifest{}, err
+	}
+	return finalized, nil
 }
 
 func mergeManifest(parent, child Manifest) Manifest {

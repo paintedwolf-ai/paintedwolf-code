@@ -13,7 +13,8 @@ func TestRefusalLinesWriteOneJSONLineEach(t *testing.T) {
 	t.Parallel()
 	var buf bytes.Buffer
 	lines := &refusalLines{w: &buf}
-	lines.report(Refusal{Operation: "network-outbound", Target: "remote:192.0.2.1:53", Process: "dig"})
+	wantFirst := Refusal{Operation: "network-outbound", Target: "remote:192.0.2.1:53", Process: "dig"}
+	lines.report(wantFirst)
 	lines.report(Refusal{Unexamined: true})
 	got := strings.Split(strings.TrimSuffix(buf.String(), "\n"), "\n")
 	if len(got) != 2 {
@@ -21,8 +22,8 @@ func TestRefusalLinesWriteOneJSONLineEach(t *testing.T) {
 	}
 	var first Refusal
 	testutil.FailErr(t, "decode", json.Unmarshal([]byte(got[0]), &first))
-	if first.Target != "remote:192.0.2.1:53" || first.Process != "dig" || first.Unexamined {
-		t.Fatalf("decoded %+v", first)
+	if first != wantFirst {
+		t.Fatalf("decoded %+v, want %+v", first, wantFirst)
 	}
 	if got[1] != `{"unexamined":true}` {
 		t.Fatalf("unexamined line %q", got[1])
