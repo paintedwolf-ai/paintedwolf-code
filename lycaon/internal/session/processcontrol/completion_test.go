@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/actionoutcome"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/captureprojection"
@@ -59,8 +60,15 @@ func (f *completionFixture) SessionSleepingOnRefusal(sessionID, handle string) b
 func (f *completionFixture) NudgeProcessFinished(context.Context, string, string, anchor.Envelope) {
 	f.wakes = append(f.wakes, anchor.ProcessFinished)
 }
-func (f *completionFixture) NudgeProcessRefused(context.Context, string, string, anchor.Envelope) {
+func (f *completionFixture) NudgeProcessRefused(ctx context.Context, sessionID, handle string, _ anchor.Envelope) *actionoutcome.Ticket {
+	if !f.SessionSleepingOnRefusal(sessionID, handle) {
+		return nil
+	}
 	f.wakes = append(f.wakes, anchor.ProcessRefused)
+	session := &actionoutcome.Session{Wakes: actionoutcome.NewHistory[actionoutcome.WakeRecord](1)}
+	ticket := session.Receive(ctx, sessionID, 1, string(anchor.ProcessRefused))
+	ticket.Record(api.WakeStateRoutedToWait, "", "", "lease")
+	return ticket
 }
 
 func newCompletionFixtureService(t *testing.T, f *completionFixture) *Service {
@@ -92,7 +100,7 @@ func TestCommandSettlementRetainsReportAndWakesOnlySubscribedWait(t *testing.T) 
 	if len(f.wakes) != 1 || len(f.emitted) != 0 {
 		t.Fatalf("unsubscribed completion wake=%v emit=%v", f.wakes, f.emitted)
 	}
-	service.HandleCommandRefusal(t.Context(), bgprocess.RefusalNotice{SessionID: "session", Handle: "handle", OriginTool: "command", StartedAt: now, Unshown: 2})
+	service.HandleCommandRefusal(t.Context(), bgprocess.RefusalNotice{SessionID: "session", Handle: "handle", OriginTool: "command", StartedAt: now})
 	if len(f.emitted) != 1 {
 		t.Fatalf("unsubscribed refusal=%v", f.emitted)
 	}
@@ -214,7 +222,7 @@ func TestWatchedProcessRefusalWakesTheWaitButItsExitDoesNot(t *testing.T) {
 	service := newCompletionFixtureService(t, f)
 	service.SetLoop(f, f)
 	now := time.Now()
-	service.HandleCommandRefusal(t.Context(), bgprocess.RefusalNotice{SessionID: "session", Handle: "watched", OriginTool: "command", StartedAt: now, Unshown: 1})
+	service.HandleCommandRefusal(t.Context(), bgprocess.RefusalNotice{SessionID: "session", Handle: "watched", OriginTool: "command", StartedAt: now})
 	if len(f.wakes) != 1 || f.wakes[0] != anchor.ProcessRefused || len(f.emitted) != 0 {
 		t.Fatalf("watched refusal wakes=%v emitted=%v, want one refusal wake", f.wakes, f.emitted)
 	}

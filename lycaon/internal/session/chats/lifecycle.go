@@ -263,7 +263,7 @@ func (m *Service) DeleteWithOptions(ctx context.Context, id string, opts DeleteO
 	if checkpointErr != nil {
 		slog.WarnContext(ctx, "remove deleted session checkpoints", "session_id", id, "error", checkpointErr)
 	}
-	m.removeScratch(ctx, tree, scratchNames)
+	m.removeScratch(ctx, deleteSet, scratchNames)
 	m.Gate.Forget(id)
 	if m.onUnavailable != nil {
 		m.onUnavailable(ctx, id)

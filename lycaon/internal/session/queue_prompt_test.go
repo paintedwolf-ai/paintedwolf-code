@@ -862,7 +862,7 @@ func TestStopKeepsPauseWhenListReadFails(t *testing.T) {
 			testutil.FailErr(t, "place the draft", mgr.Submissions.RouteDraft(ctx, row, "Read main.go."))
 
 			// Take the prompt out of the draft to start, before its turn opens.
-			_, ok, err := mgr.Resources.Queue.TakeNextTurn(sess.ID, func(items []api.QueueItem) error {
+			_, ok, err := mgr.RewindRuntime.Queue.TakeNextTurn(sess.ID, func(items []api.QueueItem) error {
 				_, claimed, claimErr := repos.Submissions.ClaimPromptSubmissions(ctx, []string{items[0].ID})
 				if claimErr != nil {
 					return claimErr
@@ -1150,7 +1150,7 @@ func TestStopDoesNotRestorePauseEndedBeforeTakeBack(t *testing.T) {
 	testutil.FailErr(t, "admit the prompt", err)
 	testutil.FailErr(t, "place the draft", mgr.Submissions.RouteDraft(ctx, row, "Read main.go."))
 
-	_, ok, err := mgr.Resources.Queue.TakeNextTurn(sess.ID, func(items []api.QueueItem) error {
+	_, ok, err := mgr.RewindRuntime.Queue.TakeNextTurn(sess.ID, func(items []api.QueueItem) error {
 		_, claimed, claimErr := repos.Submissions.ClaimPromptSubmissions(ctx, []string{items[0].ID})
 		if claimErr != nil {
 			return claimErr
@@ -1206,7 +1206,7 @@ func TestRemovingLastVisiblePromptKeepsPauseWhenAnotherWaitsOnDisk(t *testing.T)
 	testutil.FailErr(t, "route B", mgr.Submissions.RouteDraft(ctx, promptB, "Prompt B."))
 
 	// Claim A to start before its turn opens; only B remains in memory.
-	_, ok, err := mgr.Resources.Queue.TakeNextTurn(sess.ID, func(items []api.QueueItem) error {
+	_, ok, err := mgr.RewindRuntime.Queue.TakeNextTurn(sess.ID, func(items []api.QueueItem) error {
 		_, claimed, claimErr := repos.Submissions.ClaimPromptSubmissions(ctx, []string{items[0].ID})
 		if claimErr != nil {
 			return claimErr

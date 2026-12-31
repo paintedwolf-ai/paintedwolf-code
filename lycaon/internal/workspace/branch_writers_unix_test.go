@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
-	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
@@ -45,21 +44,22 @@ func recordCommand(t *testing.T, root string) {
 // Ending the programs of one folder can take as long as they like. Commands start in
 // every folder meanwhile, and nobody else waits for the device.
 func TestNobodyWaitsForAnotherFoldersPrograms(t *testing.T) {
-	for end, call := range map[string]func(context.Context, string) error{
-		"its programs are ended": endBranchWriters, "it is evicted": EvictJobTree,
+	for end, call := range map[string]func(ctx context.Context, state, folder string) error{
+		"its programs are ended": func(ctx context.Context, _, folder string) error { return endBranchWriters(ctx, folder) },
+		"it is evicted":          func(ctx context.Context, state, folder string) error { return EvictJobTree(ctx, state, folder, nil) },
 	} {
-		for name, other := range map[string]func(t *testing.T, used, another string){
-			"a command starts in another folder":  func(t *testing.T, _, another string) { recordCommand(t, another) },
-			"a command starts in the same folder": func(t *testing.T, used, _ string) { recordCommand(t, used) },
-			"somebody needs the device": func(_ *testing.T, used, _ string) {
-				device := bloblifecycle.ForDevice(branchLifecycleDataDir(used))
+		for name, other := range map[string]func(t *testing.T, state, used, another string){
+			"a command starts in another folder":  func(t *testing.T, _, _, another string) { recordCommand(t, another) },
+			"a command starts in the same folder": func(t *testing.T, _, used, _ string) { recordCommand(t, used) },
+			"somebody needs the device": func(_ *testing.T, state, _, _ string) {
+				device := bloblifecycle.ForDevice(state)
 				device.Lock()
 				defer device.Unlock()
 			},
 		} {
 			t.Run(end+"/"+name, func(t *testing.T) {
 				manager := newMaterializedManager(t, t.TempDir(), platform.NewSelector(platform.Config{}), nil)
-				folder := func(name enginepaths.BranchName) string {
+				folder := func(name string) string {
 					binding, err := manager.CreateWorkerWorkspace(t.Context(), materializedSource(t), name)
 					testutil.FailErr(t, "create a folder", err)
 					return filepath.Clean(binding.Root)
@@ -72,12 +72,12 @@ func TestNobodyWaitsForAnotherFoldersPrograms(t *testing.T) {
 				before := branchPrograms
 				branchPrograms = held
 				ended := make(chan struct{})
-				go func() { _ = call(t.Context(), used); close(ended) }()
+				go func() { _ = call(t.Context(), manager.stateRoot, used); close(ended) }()
 				defer func() { release(); <-ended; branchPrograms = before }()
 				testutil.AwaitClosed(t, "the end of its programs begins", held.asked)
 
 				done := make(chan struct{})
-				go func() { defer close(done); other(t, used, another) }()
+				go func() { defer close(done); other(t, manager.stateRoot, used, another) }()
 				testutil.AwaitClosed(t, name, done)
 			})
 		}

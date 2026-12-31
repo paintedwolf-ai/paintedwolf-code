@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
@@ -166,7 +167,7 @@ func recordsFixture(t *testing.T, labels []string) (*databaseFixture, string, *w
 		if len(sources) > 0 {
 			tc.Source.Roots = sources
 		}
-		tc.Source.RecordViewProcess = func(int) error { launches.Add(1); return nil }
+		tc.Source.RecordViewProcess = func(osprocess.Incarnation) error { launches.Add(1); return nil }
 	}
 	return f, private, frame, &launches
 }

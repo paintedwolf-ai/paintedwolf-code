@@ -149,11 +149,6 @@ func (f *fakeCycleLedger) ListPendingOverlaysForParent(ctx context.Context, proj
 
 func (f *fakeCycleLedger) ParentGeneration(context.Context, string) (int64, error) { return 0, nil }
 
-func (f *fakeCycleLedger) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
-	task, found := f.Get(id)
-	return task, found, nil
-}
-
 func (f *fakeCycleLedger) Get(id string) (*api.WorkerTask, bool) {
 	t, ok := f.tasks[id]
 	return t, ok

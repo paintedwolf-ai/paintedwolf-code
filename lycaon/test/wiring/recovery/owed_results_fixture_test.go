@@ -362,7 +362,7 @@ func requireTurnsToRun(t *testing.T, h *wiring.Harness, sessionID string) {
 func owedBeforeStart(t *testing.T, h *wiring.Harness, sessionID string) []string {
 	t.Helper()
 	return openOwed(t, h, sessionID, `AND starts_turn = 1 AND (kind = 'scan' OR EXISTS (
-		SELECT 1 FROM worker_outcome_deliveries d WHERE d.worker_job_id = owed_results.source_id))`)
+		SELECT 1 FROM worker_current_outcomes o WHERE o.worker_job_id = owed_results.source_id AND o.delivered_at IS NOT NULL))`)
 }
 
 func openAmong(t *testing.T, h *wiring.Harness, sessionID string, names []string) []string {

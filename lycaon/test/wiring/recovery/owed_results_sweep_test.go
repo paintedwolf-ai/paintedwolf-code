@@ -45,7 +45,7 @@ func owedScenarios() []owedScenario {
 
 // owedTables are the tables whose commits carry a finish to its session. A
 // kill at another commit leaves the same facts as one at its neighbour.
-var owedTables = []string{"owed_results", "worker_jobs", "worker_outcome_deliveries", "code_scans", "wait_leases", "prompt_submissions", "turns", "session_entries"}
+var owedTables = []string{"owed_results", "worker_jobs", "worker_results", "worker_decisions", "code_scans", "wait_leases", "prompt_submissions", "turns", "session_entries"}
 
 func writesTo(point string, tables ...string) bool {
 	return slices.ContainsFunc(strings.Fields(point), func(op string) bool {

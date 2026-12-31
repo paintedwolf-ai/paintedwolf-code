@@ -242,7 +242,7 @@ func TestAcceptedPromptsSurviveCeilingReachedBeforeExecution(t *testing.T) {
 					in.SubmissionID = row.ID
 					rows, ids, inputs = append(rows, row), append(ids, row.ID), append(inputs, in)
 					if mode != "direct" && refused != runAgain {
-						manager.Resources.Queue.AppendOrdered(sess.ID, row.ID, row.SubmittedBy, text, row.AdmissionSeq, row.CreatedAt, nil)
+						manager.RewindRuntime.Queue.AppendOrdered(sess.ID, row.ID, row.SubmittedBy, text, row.AdmissionSeq, row.CreatedAt, nil)
 					}
 				}
 				switch {
@@ -255,7 +255,7 @@ func TestAcceptedPromptsSurviveCeilingReachedBeforeExecution(t *testing.T) {
 					testutil.FailErr(t, "recover the turn", err)
 					waiting, err := sqlStore.Submissions.RecoverPromptSubmissions(ctx)
 					testutil.FailErr(t, "recover the prompts", err)
-					if !slices.Equal(waiting, ids) {
+					if !slices.Equal(queuedIDs(waiting), ids) {
 						t.Fatalf("recovered %v, want %v", waiting, ids)
 					}
 				case mode == "linked":
@@ -540,7 +540,7 @@ func (c crash) restart(t *testing.T, texts []string, unreadable ...int) *restart
 			after.want = append(after.want, opening.Text)
 		}
 		if c.end != "" {
-			testutil.FailErr(t, "end the turn", repos.Turns.SettleTurnWithHandoff(ctx, turn.Turn.ID, turn.Attempt.ID, c.end, false, "", "", ""))
+			testutil.FailErr(t, "end the turn", repos.Turns.SettleTurnWithHandoff(ctx, turn.Turn.ID, turn.Attempt.ID, c.end, false, "", "", "", ""))
 			for _, claim := range claims[:c.closed] {
 				testutil.FailErr(t, "close a prompt", repos.Submissions.FinishPromptSubmission(ctx, claim.ID, claim.ClaimToken,
 					store.PromptSubmissionStatus(c.end), "", store.PromptSubmissionFailure{}))
@@ -1193,7 +1193,7 @@ func TestRefusedLinkedPairStaysPendingWhenMessageInsertFails(t *testing.T) {
 			after := NewHost(repos, Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Limits: lim, Cost: tracker}, toolstest.NewRegistry())
 			recoveredIDs, err := after.Submissions.RecoverPromptSubmissions(ctx)
 			testutil.FailErr(t, "recover after restart", err)
-			if !slices.Equal(recoveredIDs, []string{row1.ID, row2.ID}) {
+			if !slices.Equal(queuedIDs(recoveredIDs), []string{row1.ID, row2.ID}) {
 				t.Fatalf("recovered IDs = %v, want [%s %s]", recoveredIDs, row1.ID, row2.ID)
 			}
 			for i, id := range []string{row1.ID, row2.ID} {
@@ -1386,4 +1386,12 @@ func TestARecoveredHostTurnRunsWithinTheOpenRound(t *testing.T) {
 			})
 		}
 	}
+}
+
+func queuedIDs(prompts []store.QueuedPrompt) []string {
+	var ids []string
+	for _, prompt := range prompts {
+		ids = append(ids, prompt.ID)
+	}
+	return ids
 }

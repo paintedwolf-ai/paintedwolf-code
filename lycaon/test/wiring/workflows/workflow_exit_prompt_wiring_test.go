@@ -189,7 +189,7 @@ func TestRestartBetweenExitAndNextPrompt(t *testing.T) {
 				watchExit   bool
 				cancelDrain context.CancelFunc
 			)
-			h := BuildForTestAt(t, storeDir, wiring.WithAutoCompleteLegs(), wiring.WithoutCoordinatorLoop(), wiring.WithStoreCommitObserver(func(writes []db.TableWrite) {
+			h := wiring.BuildForTestAt(t, storeDir, wiring.WithAutoCompleteLegs(), wiring.WithoutCoordinatorLoop(), wiring.WithStoreCommitObserver(func(writes []db.TableWrite) {
 				watchMu.Lock()
 				active, cancel := watchExit, cancelDrain
 				watchMu.Unlock()
@@ -248,7 +248,7 @@ func TestRestartBetweenExitAndNextPrompt(t *testing.T) {
 			}
 			testutil.FailErr(t, "close before restart", h.Close())
 
-			after := BuildForTestAt(t, storeDir, wiring.WithAutoCompleteLegs(), wiring.WithoutCoordinatorLoop())
+			after := wiring.BuildForTestAt(t, storeDir, wiring.WithAutoCompleteLegs(), wiring.WithoutCoordinatorLoop())
 			afterCtx := after.OwnerCtx(t, context.Background())
 			_, err = after.Sessions.Manager.Submissions.RecoverPromptSubmissions(afterCtx)
 			testutil.FailErr(t, "recover after restart", err)

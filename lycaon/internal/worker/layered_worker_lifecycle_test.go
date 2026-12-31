@@ -30,6 +30,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/consumer"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -49,6 +50,16 @@ type fixtureConfinement struct{}
 
 func (fixtureConfinement) Available(context.Context, adapter.ProbeConfig) error    { return nil }
 func (fixtureConfinement) VerifyView(context.Context, *adapter.PreparedView) error { return nil }
+
+// incarnationOf names the program that cmd started.
+func incarnationOf(t *testing.T, cmd *osexec.Cmd) osprocess.Incarnation {
+	t.Helper()
+	started, ok := osprocess.IncarnationOf(cmd.Process.Pid)
+	if !ok {
+		t.Fatal("the started program has no identity")
+	}
+	return started
+}
 
 func differentDevice(path string) (bool, error) {
 	self, err := os.Stat(path)
@@ -613,7 +624,7 @@ func TestDestroySettlesARecordedWriterByItsIdentity(t *testing.T) {
 	go func() { waited <- writer.Wait() }()
 	t.Cleanup(func() { _ = writer.Process.Kill() })
 
-	testutil.FailErr(t, "record writer", workspace.BranchProcessRecorder(task.WorkspaceRoot)(writer.Process.Pid))
+	testutil.FailErr(t, "record writer", workspace.BranchProcessRecorder(task.WorkspaceRoot)(incarnationOf(t, writer)))
 	coordinator := fixture.recovery
 	identity, ok, err := coordinator.LoadMountIdentity(task.ID, task.ID)
 	testutil.FailErr(t, "load identity", err)
@@ -638,7 +649,7 @@ func TestRecordingARepeatedWriterDropsTheOnesThatEnded(t *testing.T) {
 	for range 3 {
 		ended := osexec.Command("/usr/bin/true")
 		testutil.FailErr(t, "start", ended.Start())
-		testutil.FailErr(t, "record", record(ended.Process.Pid))
+		testutil.FailErr(t, "record", record(incarnationOf(t, ended)))
 		testutil.FailErr(t, "wait", ended.Wait())
 	}
 	identity, _, err := fixture.recovery.LoadMountIdentity(task.ID, task.ID)

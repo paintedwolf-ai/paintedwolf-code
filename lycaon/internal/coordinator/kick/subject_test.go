@@ -1,6 +1,7 @@
 package kick
 
 import (
+	"context"
 	"slices"
 	"testing"
 )
@@ -69,7 +70,7 @@ func TestAckReturnsTheSubjectOfItsOwnLease(t *testing.T) {
 	if got := kicks.AckPendingNudge("s1", 0); got != "" {
 		t.Fatalf("zero lease AckPendingNudge = %q, want empty", got)
 	}
-	kicks.QueueDeferred("s1", "coordinator-process-refused", WithSubject("bg-3"), WithCommandRefusal("handle=bg-3"))
+	kicks.QueueDeferred("s1", "coordinator-process-refused", WithSubject("bg-3"), WithCommandRefusal(func(context.Context) string { return "handle=bg-3" }))
 	_ = kicks.TakePendingKickIDUnless("s1", nil)
 	_, lease, ok, err := kicks.RenderPendingNudge(t.Context(), "s1", CoordinatorKickRenderContext{})
 	if err != nil || !ok {

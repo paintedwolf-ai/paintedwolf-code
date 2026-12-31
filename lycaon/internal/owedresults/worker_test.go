@@ -87,7 +87,7 @@ func TestJobEndsLeaveTheirSessionOwed(t *testing.T) {
 				stopped := end != "complete" && end != "failed"
 				if asks {
 					decisions := sessiondecisions.NewSQL(database)
-					_, err := decisions.Put(ctx, api.WorkerDecisionRequest{ChildSessionID: child, WorkerID: jobID, Question: "Which?", Options: []string{"A", "B"}})
+					err := decisions.Put(ctx, api.WorkerDecisionRequest{ChildSessionID: child, WorkerID: jobID, Question: "Which?", Options: []string{"A", "B"}})
 					testutil.FailErr(t, "ask", err)
 					_, err = queue.Complete(ctx, claimed, api.WorkerResult{Status: "needs_decision", Summary: "Waiting"})
 					testutil.FailErr(t, "park job", err)
@@ -154,7 +154,7 @@ func TestJobEndAndOwedRowAreOneWrite(t *testing.T) {
 				database, queue := owedParentQueue(t, parent, child)
 				claimed := claimChildJob(t, database, queue, parent, child)
 				if name == "asking" {
-					_, err := sessiondecisions.NewSQL(database).Put(ctx, api.WorkerDecisionRequest{ChildSessionID: child, WorkerID: claimed.ID, Question: "Which?", Options: []string{"A", "B"}})
+					err := sessiondecisions.NewSQL(database).Put(ctx, api.WorkerDecisionRequest{ChildSessionID: child, WorkerID: claimed.ID, Question: "Which?", Options: []string{"A", "B"}})
 					testutil.FailErr(t, "ask", err)
 				}
 				state := func() (status string, owed int) {

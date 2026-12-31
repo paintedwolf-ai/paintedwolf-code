@@ -306,39 +306,27 @@ func (q *Queries) GetLatestCompletedTurnOutcome(ctx context.Context, sessionID s
 }
 
 const getLatestTurnHeadState = `-- name: GetLatestTurnHeadState :one
-SELECT turn.status, turn.continuation_handoff FROM session_turn_heads head
+SELECT turn.status, turn.origin, turn.stopped_by, turn.continuation_handoff FROM session_turn_heads head
 JOIN turns turn ON turn.id = head.turn_id
 WHERE head.session_id = ?
 `
 
 type GetLatestTurnHeadStateRow struct {
 	Status              string `json:"status"`
+	Origin              string `json:"origin"`
+	StoppedBy           string `json:"stopped_by"`
 	ContinuationHandoff int64  `json:"continuation_handoff"`
 }
 
 func (q *Queries) GetLatestTurnHeadState(ctx context.Context, sessionID string) (GetLatestTurnHeadStateRow, error) {
 	row := q.db.QueryRowContext(ctx, getLatestTurnHeadState, sessionID)
 	var i GetLatestTurnHeadStateRow
-	err := row.Scan(&i.Status, &i.ContinuationHandoff)
-	return i, err
-}
-
-const getLatestTurnState = `-- name: GetLatestTurnState :one
-SELECT turn.status, turn.origin, turn.stopped_by FROM session_turn_heads head
-JOIN turns turn ON turn.id = head.turn_id
-WHERE head.session_id = ?
-`
-
-type GetLatestTurnStateRow struct {
-	Status    string `json:"status"`
-	Origin    string `json:"origin"`
-	StoppedBy string `json:"stopped_by"`
-}
-
-func (q *Queries) GetLatestTurnState(ctx context.Context, sessionID string) (GetLatestTurnStateRow, error) {
-	row := q.db.QueryRowContext(ctx, getLatestTurnState, sessionID)
-	var i GetLatestTurnStateRow
-	err := row.Scan(&i.Status, &i.Origin, &i.StoppedBy)
+	err := row.Scan(
+		&i.Status,
+		&i.Origin,
+		&i.StoppedBy,
+		&i.ContinuationHandoff,
+	)
 	return i, err
 }
 

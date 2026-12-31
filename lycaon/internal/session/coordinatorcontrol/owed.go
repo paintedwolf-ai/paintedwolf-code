@@ -52,12 +52,13 @@ func (o *Owed) Ask(ctx context.Context, sessionID string) {
 }
 
 // List says what each open row of the session does now. A row whose source is
-// gone closes; one that could not be read is reported beside the others.
+// gone closes; one that could not be read stays owed and is reported beside the
+// others. Only an error of the whole read stops the list.
 func (o *Owed) List(ctx context.Context, sessionID string) ([]loopwake.OwedResult, error) {
 	if o == nil {
 		return nil, nil
 	}
-	rows, standings, err := o.Guidance.OwedStandings(ctx, sessionID)
+	rows, err := o.Guidance.OwedStandings(ctx, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -67,11 +68,18 @@ func (o *Owed) List(ctx context.Context, sessionID string) ([]loopwake.OwedResul
 		var result loopwake.OwedResult
 		switch row.Kind {
 		case owedresults.KindWorkerQuestion:
-			result, err = o.questionStands(ctx, sessionID, row)
+			result, err = o.questionStands(ctx, sessionID, row.Row)
 		case owedresults.KindWorkerResult:
-			result, err = o.workerStands(ctx, sessionID, row, standings[row.SourceID])
+			switch row.StandingState.Kind {
+			case workeroutcomes.StandingGone:
+				err = owedresults.ErrSourceGone
+			case workeroutcomes.StandingUnreadable:
+				err = row.StandingState.Err
+			default:
+				result, err = o.workerStands(ctx, sessionID, row.Row, row.StandingState.Standing)
+			}
 		case owedresults.KindScan:
-			result, err = o.scanStands(ctx, row)
+			result, err = o.scanStands(ctx, row.Row)
 		case owedresults.KindProcess:
 			// Its end wakes only a wait that names it, and starts no turn.
 			continue
@@ -80,7 +88,7 @@ func (o *Owed) List(ctx context.Context, sessionID string) ([]loopwake.OwedResul
 		case err == nil:
 			owed = append(owed, result)
 		case errors.Is(err, owedresults.ErrSourceGone):
-			unread = errors.Join(unread, o.Guidance.CloseGone(ctx, sessionID, row))
+			unread = errors.Join(unread, o.Guidance.CloseGone(ctx, sessionID, row.Row))
 		default:
 			unread = errors.Join(unread, err)
 		}

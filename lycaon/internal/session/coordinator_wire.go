@@ -128,7 +128,8 @@ func bindCoordinatorRuntime(m *Host, store *sessionstore.Repositories) {
 		if err != nil || sess == nil {
 			return 0, err
 		}
-		return m.Limits.Effective(ctx, sess).MaxToolResultBytes, nil
+		limits, err := m.Limits.Effective(ctx, sess)
+		return limits.MaxToolResultBytes, err
 	})
 	m.Coordinator.Loop.Owed = m.Coordinator.Owed.List
 	m.Coordinator.Loop.JobOwed = m.Coordinator.Guidance.JobOwed

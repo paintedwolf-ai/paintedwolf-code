@@ -115,12 +115,6 @@ func readTaskForStop(ctx context.Context, tasks WorkerTasks, jobID string) (*job
 	return nil, false, nil
 }
 
-// HasOutcomeDelivery reports whether post-terminal side effects for jobID have been acknowledged.
-func (s *SQLStore) HasOutcomeDelivery(ctx context.Context, jobID string) (bool, error) {
-	n, err := s.queries.HasWorkerOutcomeDelivery(ctx, jobID)
-	return n > 0, err
-}
-
 type workerListScope struct {
 	projectID, sessionID, workflowRunID, workspaceKey string
 	cancellationRequestedOnly                         bool

@@ -14,20 +14,16 @@ import (
 // OpenSnapshot attaches live command facts to the same database read as
 // other relations. Only a reader outside a read scope owns its transaction.
 func OpenSnapshot(ctx context.Context, database db.Handle, jobs *bgprocess.Registry) (processruns.Moment, func(), error) {
-	var owned bool
+	var view db.ReadSnapshot
 	at, err := jobs.Moment(ctx, func() (*sql.Tx, error) {
-		tx, own, err := db.PinReadSnapshot(ctx, database)
-		owned = own
-		return tx, err
+		var err error
+		view, err = db.OpenReadSnapshot(ctx, database)
+		return view.Tx, err
 	})
 	if err != nil {
 		return processruns.Moment{}, nil, err
 	}
-	return at, func() {
-		if owned {
-			_ = at.Tx.Rollback()
-		}
-	}, nil
+	return at, func() { _ = view.Release() }, nil
 }
 
 // look is what one statement knows of the session's commands. SQLite reads the

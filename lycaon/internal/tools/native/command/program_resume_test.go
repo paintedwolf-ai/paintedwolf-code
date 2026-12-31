@@ -163,7 +163,7 @@ func (f *resumeFixture) interruptedIn(t *testing.T, source, cwd string, after ti
 	t.Helper()
 	parked, state := f.parkIn(t, source, cwd)
 	f.clock.Advance(after)
-	outcome := decodeOutcome(t, parked.park.Interrupt(t.Context()))
+	outcome := decodeOutcome(t, parked.park.Interrupt(t.Context()).Result)
 	if (outcome.State != "interrupted" && outcome.State != "running") || outcome.Resume == nil || (outcome.Resume.Command == "") == (outcome.Resume.Unavailable == "") {
 		t.Fatalf("interrupting %q (cwd=%q) gave %+v with resume %+v", source, cwd, outcome.State, outcome.Resume)
 	}
@@ -378,9 +378,9 @@ func (f *resumeFixture) lost(t *testing.T, parked *recordedPark, stored json.Raw
 	t.Helper()
 	_, err := f.Recorder.InterruptRunning(t.Context())
 	testutil.FailErr(t, "end the program as a restart does", err)
-	raw, err := f.Runtime.LostResult(t.Context(), f.Session, parked.park.ProgramID, stored)
+	receipt, err := f.Runtime.LostResult(t.Context(), f.Session, parked.park.ProgramID, stored)
 	testutil.FailErr(t, "report the lost program", err)
-	return decodeOutcome(t, raw).Resume
+	return decodeOutcome(t, receipt.Result).Resume
 }
 
 // Generated job and directory programs either resume with output and status
@@ -399,7 +399,7 @@ func TestGeneratedJobProgramsResumeOrRefuseSafely(t *testing.T) {
 			parked, _ := f.park(t, waitCmd)
 			kept := parked.kept()
 			f.clock.Advance(100 * time.Second)
-			interrupted := decodeOutcome(t, parked.park.Interrupt(t.Context()))
+			interrupted := decodeOutcome(t, parked.park.Interrupt(t.Context()).Result)
 			if interrupted.Resume == nil || interrupted.Resume.Command == "" {
 				t.Fatalf("earlier-call %q has no resume command: %+v", waitCmd, interrupted.Resume)
 			}
@@ -488,7 +488,7 @@ func TestGeneratedJobProgramsResumeOrRefuseSafely(t *testing.T) {
 			parked, _ := f.parkIn(t, source, cwd)
 			kept := parked.kept()
 			f.clock.Advance(100 * time.Second)
-			first := decodeOutcome(t, parked.park.Interrupt(t.Context()))
+			first := decodeOutcome(t, parked.park.Interrupt(t.Context()).Result)
 			if first.Resume == nil {
 				t.Fatalf("%q: nil resume", source)
 			}
@@ -590,7 +590,7 @@ func TestRestatedWaitOptionMatchesThroughBinder(t *testing.T) {
 
 			origFix, origParked, origRec := bindRun(tc.source, "")
 			origFix.clock.Advance(100 * time.Second)
-			outcome := decodeOutcome(t, origParked.park.Interrupt(t.Context()))
+			outcome := decodeOutcome(t, origParked.park.Interrupt(t.Context()).Result)
 			if outcome.Resume == nil {
 				t.Fatalf("%q: nil resume", tc.source)
 			}

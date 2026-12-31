@@ -194,7 +194,7 @@ func TestObserveConfinePublishesSSHGitTransportAndGHCredentialStoreFacts(t *test
 			},
 		},
 	})
-	ObserveConfine(gc, stamped.Observation)
+	ObserveConfine(gc, "", stamped.Observation)
 	if !gc.Execution.GHCredentialStoreRefused {
 		t.Fatal("expected GHCredentialStoreRefused for failed gh stage with credential store refusal")
 	}
@@ -228,13 +228,13 @@ func TestObserveConfineKeepsCredentialRefusalsWithTheirStage(t *testing.T) {
 		failed("gh", "child"),
 	} {
 		gc := oar.NewGuardContext()
-		ObserveConfine(gc, obs)
+		ObserveConfine(gc, "", obs)
 		if gc.Execution.GHCredentialStoreRefused || len(gc.Refusals.RefusedCredentialStorePaths) == 0 {
 			t.Fatalf("cross-stage attribution or missing refusal: %+v", obs)
 		}
 	}
 	gc := oar.NewGuardContext()
-	ObserveConfine(gc, other.Merge(failed("/path with spaces/gh", "gh")))
+	ObserveConfine(gc, "", other.Merge(failed("/path with spaces/gh", "gh")))
 	if !gc.Execution.GHCredentialStoreRefused {
 		t.Fatal("lost matching credential refusal during merge")
 	}

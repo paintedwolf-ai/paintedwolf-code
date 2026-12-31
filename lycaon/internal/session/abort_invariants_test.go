@@ -690,7 +690,7 @@ func TestAStopEndsAWaitingHostTurnWithoutText(t *testing.T) {
 					testutil.FailErr(t, "recover the turn", err)
 					recovered, err := before.Submissions.RecoverPromptSubmissions(ctx)
 					testutil.FailErr(t, "recover the receipts", err)
-					if !slices.Equal(recovered, []string{in.SubmissionID}) {
+					if len(recovered) != 1 || recovered[0].ID != in.SubmissionID {
 						t.Fatalf("recovered %v, want the host turn", recovered)
 					}
 				}

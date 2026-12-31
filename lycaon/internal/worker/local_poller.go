@@ -756,21 +756,6 @@ func terminalOutcomeContext(ctx context.Context) (context.Context, context.Cance
 	return context.WithTimeout(context.WithoutCancel(ctx), workerOutcomeDeliveryLimit)
 }
 
-func (p *LocalWorkerPoller) outcomeDelivery() *OutcomeDelivery {
-	p.deliveriesOnce.Do(func() {
-		p.deliveries = NewOutcomeDelivery(p.Queue, p.Tasks, p.Outcomes)
-	})
-	return p.deliveries
-}
-
-func (p *LocalWorkerPoller) deliverPendingOutcomes(ctx context.Context) error {
-	return p.outcomeDelivery().DeliverPending(ctx)
-}
-
-func (p *LocalWorkerPoller) deliverOutcome(ctx context.Context, task api.WorkerTask) error {
-	return p.outcomeDelivery().deliver(ctx, task)
-}
-
 func (p *LocalWorkerPoller) publishCommittedOutcome(ctx context.Context, jobID string) {
 	task, ok, err := p.Tasks.ReadTask(ctx, jobID)
 	if err != nil {

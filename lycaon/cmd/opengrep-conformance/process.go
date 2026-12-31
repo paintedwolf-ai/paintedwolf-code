@@ -25,7 +25,12 @@ func runEvaluationProcess(cmd *exec.Cmd) (processResources, error) {
 		return processResources{}, err
 	}
 	defer process.close()
-	if err := process.start(); err != nil {
+	if err := cmd.Start(); err != nil {
+		return processResources{}, err
+	}
+	if err := process.started(cmd.Process.Pid); err != nil {
+		process.kill()
+		_ = cmd.Wait()
 		return processResources{}, err
 	}
 	var resources processResources
@@ -50,9 +55,10 @@ func runEvaluationProcess(cmd *exec.Cmd) (processResources, error) {
 			}
 		}
 	})
-	runErr := process.wait()
+	runErr := cmd.Wait()
 	close(stop)
 	sampled.Wait()
+	process.kill()
 	if resources.Samples == 0 && resources.Failure == "" {
 		resources.Failure = "no process memory samples"
 	}

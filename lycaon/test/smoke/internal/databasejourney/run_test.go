@@ -45,16 +45,30 @@ func waitForReadyPIDs(t *testing.T, readyPath string, onTimeout func()) probePID
 	}
 }
 
+// kill ends the recorded process, and killGroupOf its group, unless its PID now
+// names another process.
+func kill(inc osprocess.Incarnation) {
+	if inc.Phase().Reserves() {
+		_ = syscall.Kill(inc.PID, syscall.SIGKILL)
+	}
+}
+
+func killGroupOf(leader osprocess.Incarnation) {
+	if leader.Phase().Reserves() {
+		_ = syscall.Kill(-leader.PID, syscall.SIGKILL)
+	}
+}
+
 func assertReparentedDescendantGone(t *testing.T, inc osprocess.Incarnation, label string) {
 	t.Helper()
 	reapDeadline := time.Now().Add(5 * time.Second)
 	for {
-		err := osprocess.Signal(inc, 0)
-		if errors.Is(err, syscall.ESRCH) {
+		phase := inc.Phase()
+		if phase == osprocess.PhaseGone {
 			return
 		}
 		if time.Now().After(reapDeadline) {
-			t.Fatalf("%s incarnation %+v survived cleanup: %v", label, inc, err)
+			t.Fatalf("%s incarnation %+v survived cleanup: %v", label, inc, phase)
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
@@ -120,9 +134,9 @@ finally:
 		t.Fatalf("descendant pid %d not alive before cancel", pids.Descendant)
 	}
 	t.Cleanup(func() {
-		_ = osprocess.SignalGroup(sidecarInc, syscall.SIGKILL)
-		_ = osprocess.Signal(descendantInc, syscall.SIGKILL)
-		_ = osprocess.SignalGroup(scriptInc, syscall.SIGKILL)
+		killGroupOf(sidecarInc)
+		kill(descendantInc)
+		killGroupOf(scriptInc)
 	})
 
 	// Cancel the outer context while the script is blocked and ignoring SIGTERM.
@@ -138,11 +152,11 @@ finally:
 
 	// Decisive process-lifetime observation: by the time runScript returns,
 	// Go has killed and reaped both the script and every Go-owned sidecar group.
-	if err := osprocess.Signal(scriptInc, 0); !errors.Is(err, syscall.ESRCH) {
-		t.Fatalf("script incarnation %+v survived outer cancellation: %v", scriptInc, err)
+	if phase := scriptInc.Phase(); phase != osprocess.PhaseGone {
+		t.Fatalf("script incarnation %+v survived outer cancellation: %v", scriptInc, phase)
 	}
-	if err := osprocess.Signal(sidecarInc, 0); !errors.Is(err, syscall.ESRCH) {
-		t.Fatalf("detached sidecar incarnation %+v survived outer cancellation: %v", sidecarInc, err)
+	if phase := sidecarInc.Phase(); phase != osprocess.PhaseGone {
+		t.Fatalf("detached sidecar incarnation %+v survived outer cancellation: %v", sidecarInc, phase)
 	}
 	assertReparentedDescendantGone(t, descendantInc, "sidecar descendant")
 }
@@ -180,7 +194,7 @@ func TestLeaderExitStillCleansUpTermIgnoringDescendant(t *testing.T) {
 		t.Fatalf("descendant pid %d not alive before leader exit cleanup", pids.Descendant)
 	}
 	t.Cleanup(func() {
-		_ = osprocess.Signal(descendantInc, syscall.SIGKILL)
+		kill(descendantInc)
 		_ = sup.killAll()
 	})
 
@@ -194,8 +208,8 @@ func TestLeaderExitStillCleansUpTermIgnoringDescendant(t *testing.T) {
 
 	// Descendant must still be alive before cleanup, proving this test exercises
 	// post-leader-exit group cleanup rather than an already-dead child.
-	if err := osprocess.Signal(descendantInc, 0); err != nil {
-		t.Fatalf("descendant exited before cleanup: %v", err)
+	if descendantInc.Phase() == osprocess.PhaseGone {
+		t.Fatalf("descendant exited before cleanup")
 	}
 
 	testutil.FailErr(t, "killAll after leader exit", sup.killAll())
@@ -237,8 +251,8 @@ func TestFailedCustodyAfterSpawnKillsGroupAndRejects(t *testing.T) {
 	})
 	t.Cleanup(func() {
 		if captured {
-			_ = osprocess.SignalGroup(sidecarInc, syscall.SIGKILL)
-			_ = osprocess.Signal(descendantInc, syscall.SIGKILL)
+			killGroupOf(sidecarInc)
+			kill(descendantInc)
 		}
 	})
 
@@ -251,8 +265,8 @@ func TestFailedCustodyAfterSpawnKillsGroupAndRejects(t *testing.T) {
 	if len(sup.procs) != 0 {
 		t.Fatalf("failed custody left %d tracked sidecars", len(sup.procs))
 	}
-	if err := osprocess.Signal(sidecarInc, 0); !errors.Is(err, syscall.ESRCH) {
-		t.Fatalf("sidecar incarnation %+v survived failed custody cleanup: %v", sidecarInc, err)
+	if phase := sidecarInc.Phase(); phase != osprocess.PhaseGone {
+		t.Fatalf("sidecar incarnation %+v survived failed custody cleanup: %v", sidecarInc, phase)
 	}
 	assertReparentedDescendantGone(t, descendantInc, "descendant after failed custody")
 }
@@ -401,7 +415,7 @@ func TestObservationErrorNotTreatedAsExit(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		_ = sup.killAll()
-		_ = osprocess.SignalGroup(sidecarInc, syscall.SIGKILL)
+		killGroupOf(sidecarInc)
 	})
 
 	sc := sup.procs[resp.ID]
@@ -417,13 +431,13 @@ func TestObservationErrorNotTreatedAsExit(t *testing.T) {
 	if st.OK || st.Exited || st.Code != codeObserveFailed {
 		t.Fatalf("expected structured observe_failed without Exited, got %+v", st)
 	}
-	if err := osprocess.Signal(sidecarInc, 0); err != nil {
-		t.Fatalf("sidecar died on observation error: %v", err)
+	if sidecarInc.Phase() == osprocess.PhaseGone {
+		t.Fatalf("sidecar died on observation error")
 	}
 
 	testutil.FailErr(t, "killAll after observation error", sup.killAll())
-	if err := osprocess.Signal(sidecarInc, 0); !errors.Is(err, syscall.ESRCH) {
-		t.Fatalf("sidecar survived killAll: %v", err)
+	if phase := sidecarInc.Phase(); phase != osprocess.PhaseGone {
+		t.Fatalf("sidecar survived killAll: %v", phase)
 	}
 }
 
@@ -450,7 +464,7 @@ func TestKillGroupAndReapSurfacesSignalFailureWithoutBlocking(t *testing.T) {
 		sup.signalGroup = signalOwnedGroupIgnoreDone
 		sup.mu.Unlock()
 		_ = sup.killAll()
-		_ = osprocess.SignalGroup(sidecarInc, syscall.SIGKILL)
+		killGroupOf(sidecarInc)
 	})
 
 	// Inject a signal failure; killAll must return the error immediately without
@@ -479,8 +493,8 @@ func TestKillGroupAndReapSurfacesSignalFailureWithoutBlocking(t *testing.T) {
 	sup.signalGroup = signalOwnedGroupIgnoreDone
 	sup.mu.Unlock()
 	testutil.FailErr(t, "killAll after restoring signalGroup", sup.killAll())
-	if err := osprocess.Signal(sidecarInc, 0); !errors.Is(err, syscall.ESRCH) {
-		t.Fatalf("sidecar survived restored killAll: %v", err)
+	if phase := sidecarInc.Phase(); phase != osprocess.PhaseGone {
+		t.Fatalf("sidecar survived restored killAll: %v", phase)
 	}
 }
 
@@ -532,7 +546,7 @@ func TestReapTimeoutSharesSingleWaitAndForbidsResignaling(t *testing.T) {
 		sup.waitTimeout = defaultReapTimeout
 		sup.mu.Unlock()
 		_ = sup.killAll()
-		_ = osprocess.SignalGroup(sidecarInc, syscall.SIGKILL)
+		killGroupOf(sidecarInc)
 	})
 
 	// First killAll sends SIGKILL once, publishes reapStarted, and times out
@@ -586,8 +600,8 @@ func TestReapTimeoutSharesSingleWaitAndForbidsResignaling(t *testing.T) {
 	if got := waitCalls.Load(); got != 1 {
 		t.Fatalf("waitCalls after late completion = %d, want 1", got)
 	}
-	if err := osprocess.Signal(sidecarInc, 0); !errors.Is(err, syscall.ESRCH) {
-		t.Fatalf("sidecar survived late reap completion: %v", err)
+	if phase := sidecarInc.Phase(); phase != osprocess.PhaseGone {
+		t.Fatalf("sidecar survived late reap completion: %v", phase)
 	}
 }
 
@@ -637,8 +651,8 @@ func TestFailedStartupSignalingRetainsCustodyUntilLaterCleanup(t *testing.T) {
 		sup.mu.Unlock()
 		_ = sup.killAll()
 		if captured {
-			_ = osprocess.SignalGroup(sidecarInc, syscall.SIGKILL)
-			_ = osprocess.Signal(descendantInc, syscall.SIGKILL)
+			killGroupOf(sidecarInc)
+			kill(descendantInc)
 		}
 	})
 
@@ -650,18 +664,18 @@ func TestFailedStartupSignalingRetainsCustodyUntilLaterCleanup(t *testing.T) {
 	}
 	// Both sidecar and descendant survived the injected EPERM, so the
 	// supervisor must retain cleanup custody in sup.procs.
-	if err := osprocess.Signal(sidecarInc, 0); err != nil {
-		t.Fatalf("sidecar died despite injected EPERM: %v", err)
+	if sidecarInc.Phase() == osprocess.PhaseGone {
+		t.Fatalf("sidecar died despite injected EPERM")
 	}
-	if err := osprocess.Signal(descendantInc, 0); err != nil {
-		t.Fatalf("descendant died despite injected EPERM: %v", err)
+	if descendantInc.Phase() == osprocess.PhaseGone {
+		t.Fatalf("descendant died despite injected EPERM")
 	}
 
 	// A subsequent killAll() (now with working signalGroup) must clean up both
 	// the retained sidecar and its live descendant.
 	testutil.FailErr(t, "killAll after failed startup signaling", sup.killAll())
-	if err := osprocess.Signal(sidecarInc, 0); !errors.Is(err, syscall.ESRCH) {
-		t.Fatalf("retained sidecar survived killAll: %v", err)
+	if phase := sidecarInc.Phase(); phase != osprocess.PhaseGone {
+		t.Fatalf("retained sidecar survived killAll: %v", phase)
 	}
 	assertReparentedDescendantGone(t, descendantInc, "retained descendant after failed startup signaling")
 }

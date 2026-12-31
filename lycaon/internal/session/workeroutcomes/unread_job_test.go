@@ -11,7 +11,10 @@ import (
 
 var errUnreadJob = errors.New("sqlite busy")
 
-type unreadJobs struct{ err error }
+type unreadJobs struct {
+	workeroutcomes.FencedTasks
+	err error
+}
 
 func (j unreadJobs) ReadTask(context.Context, string) (*api.WorkerTask, bool, error) {
 	return nil, false, j.err

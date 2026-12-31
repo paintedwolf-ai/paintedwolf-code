@@ -18,7 +18,10 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type settledJob struct{ task *api.WorkerTask }
+type settledJob struct {
+	workeroutcomes.FencedTasks
+	task *api.WorkerTask
+}
 
 func (j settledJob) ReadTask(context.Context, string) (*api.WorkerTask, bool, error) {
 	return j.task, true, nil
@@ -45,12 +48,12 @@ func TestAWorkerNoticeNamesItsStandingAndEarlierRounds(t *testing.T) {
 		"a leg":                 {ID: "job", Status: api.WorkerStatusComplete, LegID: "review"},
 		"a leg without a round": {ID: "job", Status: api.WorkerStatusComplete, LegID: "review", Round: 74},
 	} {
-		results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Digests: workeroutcomes.NewDigests(), Tasks: settledJob{&task}})
-		results.SetResultNotices(func(context.Context, string) (*anchor.FinishedWorker, int, error) {
+		results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Digests: workeroutcomes.NewDigests(), Tasks: settledJob{task: &task}})
+		results.SetResultNotices(func(context.Context, string) (map[string]any, int, error) {
 			if task.Round != 0 {
 				return nil, 0, nil
 			}
-			return &anchor.FinishedWorker{Worker: "fixer", Round: 74, LegID: task.LegID, LegStatus: "complete"}, 1, nil
+			return map[string]any{"worker": "fixer", "round": 74, "leg_id": task.LegID, "leg_status": "complete"}, 1, nil
 		})
 		owed := &Owed{Results: results, Digests: workeroutcomes.NewDigests(), Task: func(context.Context, string) (*api.WorkerTask, bool, error) { return &task, true, nil }}
 		for kind, standing := range map[owedresults.Kind]workeroutcomes.ResultStanding{

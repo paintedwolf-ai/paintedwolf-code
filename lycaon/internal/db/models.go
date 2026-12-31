@@ -1517,6 +1517,11 @@ type PythonSettlements struct {
 	RecordJson  string `json:"record_json"`
 }
 
+type QueueHolds struct {
+	SessionID string `json:"session_id"`
+	Holder    string `json:"holder"`
+}
+
 type RecoveryStorage struct {
 	Owner string `json:"owner"`
 	State string `json:"state"`

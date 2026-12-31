@@ -135,7 +135,7 @@ func (f *fakeDesktop) start(ctx context.Context, timeout time.Duration) (net.Con
 		start, err := startDesktop(f.launch)
 		if start != nil {
 			started = start.(*hostexec.Detached)
-			f.t.Cleanup(started.Stop)
+			f.t.Cleanup(func() { started.Stop() })
 			if f.started != nil {
 				f.started()
 			}

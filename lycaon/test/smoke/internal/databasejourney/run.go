@@ -444,7 +444,7 @@ func runScript(ctx context.Context, workDir, scriptPath string, args ...string) 
 	// start returns and holds the leader unreaped until group cleanup completes.
 	cmd.Cancel = func() error {
 		addCleanupEr(sup.killAll())
-		if inc := leader.Load(); inc != nil {
+		if inc := leader.Load(); inc != nil && inc.Phase().Reserves() {
 			_ = syscall.Kill(-inc.PID, syscall.SIGKILL)
 		}
 		return cmd.Process.Kill()

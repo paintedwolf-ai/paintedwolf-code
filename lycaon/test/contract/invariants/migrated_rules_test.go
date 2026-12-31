@@ -367,11 +367,12 @@ func TestPrivateGitUsesTheRecordedBranch(t *testing.T) {
 	const file = "internal/tools/git.go"
 	for _, tc := range []struct {
 		name, input, extra string
-		line               int
+		line, col          int
+		site               string
 	}{
-		{"branch", "tc.WorkerBranchID", "", 0},
-		{"job", "tc.WorkerJobID", "", 4},
-		{"second entrance", "tc.WorkerBranchID", "var other = git.PrepareViewGitOperation", 5},
+		{"branch", "tc.WorkerBranchID", "", 0, 0, ""},
+		{"job", "tc.WorkerJobID", "", 4, 35, "PrepareGitView"},
+		{"second entrance", "tc.WorkerBranchID", "var other = git.PrepareViewGitOperation", 5, 13, "<package>"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			files := map[string]string{
@@ -384,7 +385,7 @@ func TestPrivateGitUsesTheRecordedBranch(t *testing.T) {
 				return
 			}
 			invariantstest.Expect(t, res, invariantstest.Violates, 1)
-			invariantstest.ExpectSite(t, res.Violations, file, tc.line, "")
+			invariantstest.ExpectSite(t, res.Violations, "lycaon/"+file, tc.line, tc.col, invariants.ID{Call: "check", Finding: "violation", Key: file + ":" + tc.site})
 		})
 	}
 }
@@ -395,12 +396,13 @@ func TestPrivateGitEffects(t *testing.T) {
 	const file = "internal/layeredfs/privategit/view_registry.go"
 	for _, tc := range []struct {
 		name, body string
+		col        int
 	}{
-		{"binding", "c.RegisterSeedBase()"},
-		{"second writer", "c.WriteFile()"},
-		{"method value", "_ = c.Apply"},
-		{"launch", "git.WithHostPurpose()"},
-		{"launch alias", "_ = git.WithHostPurpose"},
+		{"binding", "c.RegisterSeedBase()", 0},
+		{"second writer", "c.WriteFile()", 28},
+		{"method value", "_ = c.Apply", 32},
+		{"launch", "git.WithHostPurpose()", 28},
+		{"launch alias", "_ = git.WithHostPurpose", 32},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			files := map[string]string{
@@ -418,7 +420,7 @@ func command(c *fs.Core) { ` + tc.body + " }",
 				return
 			}
 			invariantstest.Expect(t, res, invariantstest.Violates, 1)
-			invariantstest.ExpectSite(t, res.Violations, file, 5, "")
+			invariantstest.ExpectSite(t, res.Violations, "lycaon/"+file, 5, tc.col, invariants.ID{Call: "check", Finding: "violation", Key: file + ":command"})
 		})
 	}
 }

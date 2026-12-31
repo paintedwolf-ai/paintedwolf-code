@@ -90,7 +90,7 @@ var agentDoors = []invariants.Invariant{{
 		invariants.Decl("internal/layeredfs", "Core"),
 	},
 	Exempt: []invariants.Exemption{{
-		Key:    "internal/layeredfs/privategit/view_registry.go:prepareManagedViewOperation",
+		Call: "check", Finding: "violation", Key: "internal/layeredfs/privategit/view_registry.go:prepareManagedViewOperation",
 		Reason: "the host opens and retains private refs and index objects before and after the separate command launch",
 	}},
 	Check: func(r *invariants.Run) {

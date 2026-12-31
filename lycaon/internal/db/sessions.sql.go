@@ -1974,42 +1974,6 @@ func (q *Queries) ListQueuedUserPromptSubmissionsBySession(ctx context.Context, 
 	return items, nil
 }
 
-const listQueuedUserPrompts = `-- name: ListQueuedUserPrompts :many
-SELECT p.id, p.session_id, s.root_session_id FROM prompt_submissions p
-JOIN sessions s ON s.id = p.session_id
-WHERE p.status = 'queued' AND p.origin = 'user'
-ORDER BY p.session_id, p.admission_seq
-`
-
-type ListQueuedUserPromptsRow struct {
-	ID            string `json:"id"`
-	SessionID     string `json:"session_id"`
-	RootSessionID string `json:"root_session_id"`
-}
-
-func (q *Queries) ListQueuedUserPrompts(ctx context.Context) ([]ListQueuedUserPromptsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listQueuedUserPrompts)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListQueuedUserPromptsRow
-	for rows.Next() {
-		var i ListQueuedUserPromptsRow
-		if err := rows.Scan(&i.ID, &i.SessionID, &i.RootSessionID); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listRewindOperationsForRecovery = `-- name: ListRewindOperationsForRecovery :many
 SELECT id, session_id, anchor_message_id, input_digest, project_dir, status, error,
        COALESCE(response_json, '') AS response_json, checkpoint_anchor_ids_json
@@ -2126,30 +2090,112 @@ func (q *Queries) ListRewindOperationsForRecoverySession(ctx context.Context, se
 	return items, nil
 }
 
-const listRunnablePromptSubmissionIDs = `-- name: ListRunnablePromptSubmissionIDs :many
-SELECT id FROM prompt_submissions
-WHERE status = 'queued' AND origin IN (
+const listRunnablePromptSubmissionsBySession = `-- name: ListRunnablePromptSubmissionsBySession :many
+SELECT id, session_id, admission_seq, project_id, input_digest, input_json, status,
+       COALESCE(claim_token, '') AS claim_token,
+       COALESCE(result_json, '') AS result_json,
+       error, error_code, created_at, started_at, completed_at, origin,
+       COALESCE(submitted_by, '') AS submitted_by
+FROM prompt_submissions
+WHERE session_id = ? AND status = 'queued' AND origin IN (
     -- codegen:TurnOrigin.resumable:start
     'user', 'loop_wake', 'worker'
     -- codegen:TurnOrigin.resumable:end
 )
-ORDER BY session_id, admission_seq
+ORDER BY admission_seq
 `
 
-// Person prompts and host wakes that wait to run.
-func (q *Queries) ListRunnablePromptSubmissionIDs(ctx context.Context) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listRunnablePromptSubmissionIDs)
+type ListRunnablePromptSubmissionsBySessionRow struct {
+	ID           string         `json:"id"`
+	SessionID    string         `json:"session_id"`
+	AdmissionSeq int64          `json:"admission_seq"`
+	ProjectID    string         `json:"project_id"`
+	InputDigest  string         `json:"input_digest"`
+	InputJson    string         `json:"input_json"`
+	Status       string         `json:"status"`
+	ClaimToken   string         `json:"claim_token"`
+	ResultJson   string         `json:"result_json"`
+	Error        string         `json:"error"`
+	ErrorCode    string         `json:"error_code"`
+	CreatedAt    string         `json:"created_at"`
+	StartedAt    sql.NullString `json:"started_at"`
+	CompletedAt  sql.NullString `json:"completed_at"`
+	Origin       string         `json:"origin"`
+	SubmittedBy  string         `json:"submitted_by"`
+}
+
+// What the session's queue runs next: person prompts and host wakes.
+func (q *Queries) ListRunnablePromptSubmissionsBySession(ctx context.Context, sessionID string) ([]ListRunnablePromptSubmissionsBySessionRow, error) {
+	rows, err := q.db.QueryContext(ctx, listRunnablePromptSubmissionsBySession, sessionID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []string
+	var items []ListRunnablePromptSubmissionsBySessionRow
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var i ListRunnablePromptSubmissionsBySessionRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SessionID,
+			&i.AdmissionSeq,
+			&i.ProjectID,
+			&i.InputDigest,
+			&i.InputJson,
+			&i.Status,
+			&i.ClaimToken,
+			&i.ResultJson,
+			&i.Error,
+			&i.ErrorCode,
+			&i.CreatedAt,
+			&i.StartedAt,
+			&i.CompletedAt,
+			&i.Origin,
+			&i.SubmittedBy,
+		); err != nil {
 			return nil, err
 		}
-		items = append(items, id)
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRunnablePrompts = `-- name: ListRunnablePrompts :many
+SELECT p.id, p.session_id, s.root_session_id FROM prompt_submissions p
+JOIN sessions s ON s.id = p.session_id
+WHERE p.status = 'queued' AND p.origin IN (
+    -- codegen:TurnOrigin.resumable:start
+    'user', 'loop_wake', 'worker'
+    -- codegen:TurnOrigin.resumable:end
+)
+ORDER BY p.session_id, p.admission_seq
+`
+
+type ListRunnablePromptsRow struct {
+	ID            string `json:"id"`
+	SessionID     string `json:"session_id"`
+	RootSessionID string `json:"root_session_id"`
+}
+
+// Person prompts and host wakes that wait to run, each with its chat.
+func (q *Queries) ListRunnablePrompts(ctx context.Context) ([]ListRunnablePromptsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listRunnablePrompts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRunnablePromptsRow
+	for rows.Next() {
+		var i ListRunnablePromptsRow
+		if err := rows.Scan(&i.ID, &i.SessionID, &i.RootSessionID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -3657,18 +3703,6 @@ WHERE status = 'running' OR (origin = 'loop_wake' AND status = 'interrupted' AND
 // host turn whose receipt had already ended.
 func (q *Queries) RequeueRecoveredPromptSubmissions(ctx context.Context) error {
 	_, err := q.db.ExecContext(ctx, requeueRecoveredPromptSubmissions)
-	return err
-}
-
-const requeueRunningUserPromptSubmissions = `-- name: RequeueRunningUserPromptSubmissions :exec
-UPDATE prompt_submissions
-SET status = 'queued', claim_token = NULL, started_at = NULL,
-    error = '', completed_at = NULL
-WHERE status = 'running' AND origin = 'user'
-`
-
-func (q *Queries) RequeueRunningUserPromptSubmissions(ctx context.Context) error {
-	_, err := q.db.ExecContext(ctx, requeueRunningUserPromptSubmissions)
 	return err
 }
 

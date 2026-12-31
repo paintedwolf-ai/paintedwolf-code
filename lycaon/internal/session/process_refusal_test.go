@@ -527,7 +527,7 @@ func TestQueuedRefusalReflectsLiveCommandExitAtWorkerDelivery(t *testing.T) {
 			waitTookEnd := make(chan anchor.Envelope, 1)
 			if tc.waitTakesFinish {
 				deps := mgr.Coordinator.Loop.Build()
-				deps.HostWakeActionable = func(context.Context, loopwake.HostWakeActionableInput) api.WakeReason { return "" }
+				deps.HostWakeActionable = func(context.Context, loopwake.HostWakeActionableInput) (api.WakeReason, error) { return "", nil }
 				deps.QueueInform = func(_ context.Context, _ string, inform anchor.ID, env anchor.Envelope) {
 					if inform == anchor.ProcessFinished {
 						waitTookEnd <- env
@@ -556,7 +556,7 @@ func TestQueuedRefusalReflectsLiveCommandExitAtWorkerDelivery(t *testing.T) {
 			}
 
 			// Deliver queued guidance at the worker's next turn and inspect what the worker receives.
-			testutil.FailErr(t, "DeliverPending", mgr.Coordinator.Guidance.DeliverPending(ctx, worker.ID))
+			testutil.FailErr(t, "DeliverPending", mgr.Coordinator.Guidance.DeliverPending(ctx, worker.ID, nil))
 			msgs, err := sessionStore.Transcript.GetMessages(ctx, worker.ID)
 			testutil.FailErr(t, "get worker transcript", err)
 			var refusalMsg string
@@ -654,7 +654,7 @@ func TestHandleCommandRefusalWaitEndingInBetweenQueuesRefusal(t *testing.T) {
 	if pending := mgr.Coordinator.Guidance.PendingIDs(ctx, sess.ID); len(pending) != 1 {
 		t.Fatalf("pending guidance after wait ended = %v, want 1", pending)
 	}
-	testutil.FailErr(t, "DeliverPending", mgr.Coordinator.Guidance.DeliverPending(ctx, sess.ID))
+	testutil.FailErr(t, "DeliverPending", mgr.Coordinator.Guidance.DeliverPending(ctx, sess.ID, nil))
 	msgs, err := sessionStore.Transcript.GetMessages(ctx, sess.ID)
 	testutil.FailErr(t, "get transcript", err)
 	found := false
@@ -685,6 +685,10 @@ func (l *testStageLease) Refusals() confine.SandboxRefusals {
 	out.Refusals = append([]confine.SandboxRefusal(nil), l.refusals.Refusals...)
 	return out
 }
+
+func (*testStageLease) LineageID() string                   { return "" }
+func (*testStageLease) ObservedHosts() []confine.EgressHost { return nil }
+func (*testStageLease) HostsOmitted() int                   { return 0 }
 
 func (l *testStageLease) OnRefusal(fn func()) {
 	l.mu.Lock()
@@ -771,7 +775,7 @@ func TestQueuedRefusalClearedBeforeDeliveryIsToldAtCommandEnd(t *testing.T) {
 	testutil.FailErr(t, "stop program", stopErr)
 	testutil.WaitFor(t, "completion handled", func() bool { return completed.Load() >= 1 })
 
-	testutil.FailErr(t, "DeliverPending", mgr.Coordinator.Guidance.DeliverPending(ctx, sess.ID))
+	testutil.FailErr(t, "DeliverPending", mgr.Coordinator.Guidance.DeliverPending(ctx, sess.ID, nil))
 	msgs, err := sessionStore.Transcript.GetMessages(ctx, sess.ID)
 	testutil.FailErr(t, "get transcript", err)
 	for _, m := range msgs {
@@ -808,7 +812,7 @@ func TestTwoRefusalsBeforeQueueDeliveryAreBothToldOnce(t *testing.T) {
 	lease.refuse("file-write-create", "/outside/second.txt", confine.RecoverWriteRoot)
 	testutil.WaitFor(t, "second refusal offered", func() bool { return offers.Load() >= 2 })
 
-	testutil.FailErr(t, "DeliverPending first", mgr.Coordinator.Guidance.DeliverPending(ctx, sess.ID))
+	testutil.FailErr(t, "DeliverPending first", mgr.Coordinator.Guidance.DeliverPending(ctx, sess.ID, nil))
 	if got := bg.Output.UnshownRefusals(sess.ID, handle); got != 0 {
 		t.Fatalf("unshown after delivering both = %d, want 0", got)
 	}
@@ -830,7 +834,7 @@ func TestTwoRefusalsBeforeQueueDeliveryAreBothToldOnce(t *testing.T) {
 	// A third refusal later reports only 1 unshown refusal (not repeating the first two).
 	lease.refuse("file-write-create", "/outside/third.txt", confine.RecoverWriteRoot)
 	testutil.WaitFor(t, "third refusal offered", func() bool { return offers.Load() >= 3 })
-	testutil.FailErr(t, "DeliverPending second", mgr.Coordinator.Guidance.DeliverPending(ctx, sess.ID))
+	testutil.FailErr(t, "DeliverPending second", mgr.Coordinator.Guidance.DeliverPending(ctx, sess.ID, nil))
 	msgs, err = sessionStore.Transcript.GetMessages(ctx, sess.ID)
 	testutil.FailErr(t, "get transcript after third", err)
 	last := msgs[len(msgs)-1].Content
@@ -889,7 +893,7 @@ func TestRefusalWhileFirstIsStagedIsImmediatelyOfferedOnAck(t *testing.T) {
 		t.Fatalf("remainder was not immediately queued on ack: pending=%v", pending)
 	}
 
-	testutil.FailErr(t, "DeliverPending remainder", mgr.Coordinator.Guidance.DeliverPending(ctx, sess.ID))
+	testutil.FailErr(t, "DeliverPending remainder", mgr.Coordinator.Guidance.DeliverPending(ctx, sess.ID, nil))
 	if got := bg.Output.UnshownRefusals(sess.ID, handle); got != 0 {
 		t.Fatalf("unshown after delivering remainder = %d, want 0", got)
 	}
@@ -1017,7 +1021,7 @@ func TestRefusalBetweenSelectOrParkAndEnterSleepWakesWorkerOnceAndKeepsWatch(t *
 	}
 
 	// Queued guidance from step 2 is suppressed because the wait already delivered the refusal.
-	testutil.FailErr(t, "DeliverPending", mgr.Coordinator.Guidance.DeliverPending(ctx, worker.ID))
+	testutil.FailErr(t, "DeliverPending", mgr.Coordinator.Guidance.DeliverPending(ctx, worker.ID, nil))
 	msgs, err := st.Transcript.GetMessages(ctx, worker.ID)
 	testutil.FailErr(t, "get worker transcript", err)
 	for _, m := range msgs {
@@ -1144,7 +1148,7 @@ func TestPlainProcessWaitWakesOnceWhenRefusalArrivedBeforeWait(t *testing.T) {
 			if gotUnshown := bg.Output.UnshownRefusals(sess.ID, handle); gotUnshown != 0 {
 				t.Fatalf("unshown refusals after plain wait wake = %d, want 0", gotUnshown)
 			}
-			testutil.FailErr(t, "DeliverPending", mgr.Coordinator.Guidance.DeliverPending(ctx, sess.ID))
+			testutil.FailErr(t, "DeliverPending", mgr.Coordinator.Guidance.DeliverPending(ctx, sess.ID, nil))
 			msgs, err := st.Transcript.GetMessages(ctx, sess.ID)
 			testutil.FailErr(t, "get transcript", err)
 			for _, m := range msgs {
