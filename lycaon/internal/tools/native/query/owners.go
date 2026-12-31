@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -33,6 +34,8 @@ type Owners struct {
 	Write *native.WriteTool
 	// Clock supplies elapsed-budget timestamps and timers; nil uses wall time.
 	Clock commandprogram.Clock
+	// SecretMatcher knows the managed secrets a file may already hold.
+	SecretMatcher *secretmatch.Matcher
 
 	catalog toolcontract.LanguageCatalog
 	specs   map[string]toolcontract.CommandSpecification
