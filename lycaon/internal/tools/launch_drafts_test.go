@@ -8,10 +8,12 @@ import (
 	"sort"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -61,6 +63,17 @@ func TestSaveLaunchDraftsAsksOnlyWhereDocumentsAreShared(t *testing.T) {
 				t.Fatalf("calls=%d result=%+v program=%+v", len(documents.calls), got, drafts.Unsaved())
 			}
 		})
+	}
+}
+
+func TestAskModeSavesNoLaunchDrafts(t *testing.T) {
+	documents := &launchDocuments{}
+	tc := launchContext(documents)
+	tc.Source.AskMode = true
+	_, err := SaveLaunchDrafts(t.Context(), tc)
+	reject := toolrejection.AsToolReject(err)
+	if len(documents.calls) != 0 || reject == nil || reject.Code != policycode.SessionAskModeActive {
+		t.Fatalf("calls=%d err=%v", len(documents.calls), err)
 	}
 }
 

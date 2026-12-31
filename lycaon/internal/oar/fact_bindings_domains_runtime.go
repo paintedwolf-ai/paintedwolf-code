@@ -49,6 +49,8 @@ func refusalsDomainBindings() []domainFactBinding {
 			func(gc *GuardContext) []string { return strList(gc.Refusals.RefusedOwnSocketPaths) }),
 		bindScalar(KeyRefusedSocketHostResources, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) []string { return strList(gc.Refusals.RefusedSocketHostResources) }),
+		bindScalar(KeyApprovedSocketPaths, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) []string { return strList(gc.Refusals.ApprovedSocketPaths) }),
 		bindScalar(KeyRefusedConnectPorts, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) []string { return strList(gc.Refusals.RefusedConnectPorts) }),
 		bindScalar(KeyRefusedListenPorts, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,

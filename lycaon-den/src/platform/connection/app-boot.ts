@@ -93,8 +93,8 @@ function bootSessionSwitchDeps(
 ): SessionSwitchDeps {
   return {
     returnToHome: () => shell.clearToHome({ preservePersistedSelection: true }),
-    clearChatForSessionSwitch: (lock) =>
-      appStore.actions.clearChatForSessionSwitch(lock),
+    clearChatForSessionSwitch: (lock, projectId) =>
+      appStore.actions.clearChatForSessionSwitch(lock, projectId),
     beginSessionResumeSwitch: (lock, projectId) =>
       appStore.actions.beginSessionResumeSwitch(lock, projectId),
     completeChatSessionHydration: () =>

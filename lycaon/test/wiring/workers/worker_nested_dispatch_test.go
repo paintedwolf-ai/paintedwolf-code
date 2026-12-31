@@ -45,7 +45,7 @@ func TestWorkerDispatchesNestedWorkerWherePolicyAllows(t *testing.T) {
 	f.seed("helper.go", "package parser\n")
 	result, child := nestedResult(t, f, "implementer", wiring.TaskToolArgs("implementer", "Fix the helper.", "helper.go"), "parser.go")
 	if result.Outcome == api.ToolResultOutcomeRejected || len(result.Codes) != 0 {
-		t.Fatalf("nested task = %s %v, want an admitted dispatch", result.Outcome, result.Codes)
+		t.Fatalf("nested task = %s %v (%s), want an admitted dispatch", result.Outcome, result.Codes, result.Content)
 	}
 	jobs := nestedJobs(t, f, child)
 	if len(jobs) != 1 || jobs[0].AgentType != "implementer" || jobs[0].ParentSessionID != child {

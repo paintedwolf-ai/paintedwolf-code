@@ -10,10 +10,12 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/chats"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -134,8 +136,8 @@ func TestUnreadableScopeOnLatestJobStartsNoRound(t *testing.T) {
 		Known:  true,
 		Rounds: map[string]int64{"reader": rounds[0].Ordinal},
 	})
-	if !errors.Is(instructErr, db.ErrDamaged) {
-		t.Fatalf("instruct_worker with unreadable scope err = %v, want ErrDamaged", instructErr)
+	if rej := toolrejection.AsToolReject(instructErr); rej == nil || rej.Code != policycode.InstructWorkerRecovering {
+		t.Fatalf("instruct_worker with unreadable scope err = %v, want %s", instructErr, policycode.InstructWorkerRecovering)
 	}
 	var roundCount int
 	err = f.h.Store.DB().QueryRowContext(f.ctx, `SELECT COUNT(*) FROM worker_rounds WHERE worker_id = ?`, snap.Worker.ID).Scan(&roundCount)

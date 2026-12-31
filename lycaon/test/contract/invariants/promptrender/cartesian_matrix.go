@@ -74,6 +74,8 @@ type CartesianSummary struct {
 	CacheMisses int
 	// setCase names the case the following renders belong to.
 	setCase func(string)
+	// tracker records the sweep that owns this summary while it runs.
+	tracker *hoststate.CoverageTracker
 }
 
 // mergeAccumulated folds every field accumulated by a sweep into sum.
@@ -322,8 +324,8 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 		"prompts.fillWorkerReaderFacts sets reject_codes from recoverableRejectCodes over the host's shipped hint catalog, which is never empty")
 	runnerReach := "native-tools.yaml: command accepts capability_request.socket_paths, " +
 		"and no runner tool reaches a turn without workspace roots (no_folder_allowlist omits them; internal/worker/task_tool.go WORKER_WORKSPACE_REQUIRED)"
-	tracker.ExpectZeroTemplateBranch("shared/partials/capability-request-grammar@L1:C732:if", hoststate.ExpectedZeroFalse, runnerReach)
-	tracker.ExpectZeroTemplateBranch("shared/partials/capability-request-grammar@L1:C320:if", hoststate.ExpectedZeroFalse,
+	tracker.ExpectZeroTemplateBranch("shared/partials/capability-request-grammar@L1:C627:if", hoststate.ExpectedZeroFalse, runnerReach)
+	tracker.ExpectZeroTemplateBranch("shared/partials/capability-request-grammar@L1:C215:if", hoststate.ExpectedZeroFalse,
 		"this grammar is shown for stock workspace runners, whose schemas accept a write root")
 	tracker.ExpectZeroTemplateBranch("shared/partials/coordinator-parallel-fanout-dispatch@L1:C418:if", hoststate.ExpectedZeroTrue,
 		"the stock implement_dispatch surface renders coordinator-mode-implement-dispatch; coordinator-surfaces.yaml exposes preview_overlay on the promotion floor only")
@@ -358,7 +360,7 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 	secretVarNaming := "stock secret_generate and ask_user schemas always declare the variable naming fields; can_name_secret_variable is false only when a custom overlay or build omits them"
 	for _, id := range []string{
 		"shared/units/managed-secret-tools@L3:C225:if",
-		"shared/units/managed-secret-tools@L3:C1065:if",
+		"shared/units/managed-secret-tools@L3:C1004:if",
 	} {
 		tracker.ExpectZeroTemplateBranch(id, hoststate.ExpectedZeroFalse, secretVarNaming)
 	}

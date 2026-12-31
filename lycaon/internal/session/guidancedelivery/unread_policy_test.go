@@ -29,7 +29,8 @@ func TestReviewGuidanceIsClearedOnlyByAKnownVerdict(t *testing.T) {
 		"in":      {verdictReading{}, true},
 	} {
 		svc := &Service{workflows: &WorkflowDomains{Policy: tc.reading}}
-		if got := svc.cleared(t.Context(), "session")(string(anchor.ReviewLoopContinue), ""); got != tc.cleared {
+		got, _ := svc.cleared(t.Context(), "session", string(anchor.ReviewLoopContinue), "")
+		if got != tc.cleared {
 			t.Errorf("guidance cleared = %v with a verdict that is %s", got, name)
 		}
 	}

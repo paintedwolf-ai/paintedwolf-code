@@ -170,8 +170,11 @@ func (e *Metadata) ProgramTable(ctx context.Context, filter platform.ToolFilter)
 		WithDatabaseCommands(records.command), nil
 }
 
-// turnRecords freezes what one turn may read of the host records.
-type turnRecords struct{ reach recordrelations.Reach }
+// turnRecords freezes what one turn may read and write of the host records.
+type turnRecords struct {
+	reach  recordrelations.Reach
+	writes shell.TurnWrites
+}
 
 func (e *Metadata) turnRecords(ctx context.Context, filter platform.ToolFilter) (turnRecords, error) {
 	sessionID := sandbox.SessionIDFromContext(ctx)
@@ -185,7 +188,7 @@ func (e *Metadata) turnRecords(ctx context.Context, filter platform.ToolFilter) 
 	if !ok {
 		reach = recordrelations.Reach{Kinds: map[recordrelations.Kind]bool{}}
 	}
-	return turnRecords{reach: reach}, nil
+	return turnRecords{reach: reach, writes: shell.TurnWrites{Mode: filter.RecordWriteMode, Serves: e.recordServes}}, nil
 }
 
 func (r turnRecords) relation(name, _ string) bool {
@@ -193,7 +196,7 @@ func (r turnRecords) relation(name, _ string) bool {
 }
 
 func (r turnRecords) command(ctx context.Context, words []string) bool {
-	return shell.CanRun(ctx, words, r.reach)
+	return shell.CanRun(ctx, words, r.reach, r.writes)
 }
 
 func (e *Metadata) catalogProgramAdmission(ctx context.Context, filter platform.ToolFilter) (map[string]bool, map[string]map[string]bool, bool, error) {
@@ -357,17 +360,15 @@ func (s ProgramSurface) boundEffectReject(code policycode.Code, facts toolcontra
 	return rejected
 }
 
-func (s ProgramSurface) profileReject(code policycode.Code, facts toolcontract.OperationFacts, invocation toolcontract.OperationInvocation) *toolrejection.ToolReject {
+// AdmittedForms words what a reader may use of each command: its whole grammar,
+// or its name with the modes that are admitted.
+func AdmittedForms(commands []toolcontract.CommandSpecification, admits func(toolcontract.CommandSpecification, toolcontract.EffectRequirement) bool) []string {
 	var forms []string
-	for _, command := range facts.Commands {
-		if s.selection.denied[facts.Identity][command.Name] {
-			continue
-		}
+	for _, command := range commands {
 		var modes []string
-		for _, mode := range command.Effects {
-			effects, err := mode.CommandEffects(nil)
-			if err == nil && s.allowed.Allows(effects) {
-				modes = append(modes, mode.Mode)
+		for _, effect := range command.Effects {
+			if admits(command, effect) {
+				modes = append(modes, effect.Mode)
 			}
 		}
 		if len(modes) == len(command.Effects) && len(modes) > 0 {
@@ -376,6 +377,14 @@ func (s ProgramSurface) profileReject(code policycode.Code, facts toolcontract.O
 			forms = append(forms, command.Name+" ["+strings.Join(modes, ", ")+"]")
 		}
 	}
+	return forms
+}
+
+func (s ProgramSurface) profileReject(code policycode.Code, facts toolcontract.OperationFacts, invocation toolcontract.OperationInvocation) *toolrejection.ToolReject {
+	forms := AdmittedForms(facts.Commands, func(command toolcontract.CommandSpecification, effect toolcontract.EffectRequirement) bool {
+		effects, err := effect.CommandEffects(nil)
+		return err == nil && s.allowed.Allows(effects) && !s.selection.denied[facts.Identity][command.Name]
+	})
 	return &toolrejection.ToolReject{Code: code, FailureClass: api.FailureClassPolicyRejection, OwnerRef: facts.Contract.Owner, Data: map[string]any{
 		"tool": facts.Identity, "profile": s.profile, "expected_form": strings.Join(forms, "\n"),
 		"source_start_byte": invocation.Span.StartByte, "source_end_byte": invocation.Span.EndByte,

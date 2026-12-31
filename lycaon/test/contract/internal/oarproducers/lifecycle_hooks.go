@@ -719,9 +719,6 @@ func (h *Harness) runCoordinatorMidTurnNoteHook(ctx context.Context, cells []Aut
 		for _, obsCode := range []string{
 			"mid_turn_note_ungrounded",
 			"mid_turn_note_wait_fallback",
-			"mid_turn_note_repair_invalid",
-			"mid_turn_note_repair_stale",
-			"mid_turn_note_repair_published",
 		} {
 			_ = h.takeAdvisories()
 			gc := oar.NewGuardContext()

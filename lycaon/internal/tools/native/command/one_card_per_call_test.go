@@ -998,3 +998,40 @@ func TestWholeCommandAnswerHoldsForRecordWrites(t *testing.T) {
 		})
 	}
 }
+
+// Allowing a command once to run outside the sandbox covers the files its
+// stages change in that call. The next call asks again.
+func TestOneTimeExecutionAnswerHoldsForFileChanges(t *testing.T) {
+	for name, tc := range map[string]struct {
+		line  string
+		cards int
+	}{
+		"one change":      {"rm b.txt", 1},
+		"several changes": {"rm a.txt; rm b.txt; cd sub; rm b.txt", 1},
+		"found by a loop": {`for f in *.txt; do rm "$f"; done`, 1},
+		"policy file":     {"rm b.txt; rm AGENTS.md", 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			af, mgr := newPipelineApprovalFixture(t)
+			mgr.once = true
+			reviewRemovals(af)
+			testutil.FailErr(t, "make sub", os.Mkdir(filepath.Join(af.Dir, "sub"), 0o700))
+			for _, file := range []string{"a.txt", "b.txt", "sub/b.txt", "AGENTS.md"} {
+				testutil.FailErr(t, "write "+file, os.WriteFile(filepath.Join(af.Dir, file), []byte("text\n"), 0o600))
+			}
+			for call := 1; call <= 2; call++ {
+				args := map[string]any{"command": tc.line, "capability_request": map[string]any{"host_execution": true}}
+				out, err := af.Invoke(t, t.Context(), "command", args, func(ctx context.Context, args map[string]any, call tools.ToolContext) (string, error) {
+					return af.Runtime.Executor.Invoke(ctx, "command", args, call)
+				})
+				testutil.FailErr(t, "run "+tc.line, err)
+				if got := decodeOutcome(t, out); got.Status != 0 {
+					t.Fatalf("%s = %+v", tc.line, got)
+				}
+				if got := mgr.cardCount(); got != call*tc.cards {
+					t.Fatalf("call %d: cards = %d, want %d: %s", call, got, call*tc.cards, cardTitles(mgr))
+				}
+			}
+		})
+	}
+}

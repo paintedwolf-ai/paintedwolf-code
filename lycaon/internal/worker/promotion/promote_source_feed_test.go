@@ -123,17 +123,16 @@ func TestPromoteOverlayEmitsRootScopeSourceChanges(t *testing.T) {
 	t.Cleanup(sourcefeed.Bind(feed))
 
 	task := &api.WorkerTask{
-		ID:                    "job-feed",
-		ParentSessionID:       "parent-1",
-		ProjectID:             testdbseed.DefaultProjectID,
-		WorkspacePath:         primary,
-		WorkerFolders:         testbaseline.Folders(t, overlay),
-		WorkspaceRootID:       rootID,
-		WorkspaceBaselinePath: baseline,
-		MergeStatus:           api.WorkerMergeStatusPending,
-		AgentType:             "implementer",
-		Scope:                 &scope,
-		Status:                api.WorkerStatusComplete,
+		ID:              "job-feed",
+		ParentSessionID: "parent-1",
+		ProjectID:       testdbseed.DefaultProjectID,
+		WorkspacePath:   primary,
+		WorkerFolders:   testbaseline.BranchWithBaseline(t, overlay, baseline),
+		WorkspaceRootID: rootID,
+		MergeStatus:     api.WorkerMergeStatusPending,
+		AgentType:       "implementer",
+		Scope:           &scope,
+		Status:          api.WorkerStatusComplete,
 	}
 	ledger := &promoteLedgerStub{
 		// Promotion preserves first-write order.
@@ -350,17 +349,16 @@ func newEditorSyncPromotion(t *testing.T, store *mergeStoreStub) editorSyncPromo
 	testutil.FailErr(t, "WriteFile edit", os.WriteFile(filepath.Join(overlay, "edited.go"), []byte("promoted\n"), 0o644))
 
 	task := &api.WorkerTask{
-		ID:                    "job-sync",
-		ParentSessionID:       "parent-coord",
-		ProjectID:             testdbseed.DefaultProjectID,
-		WorkspacePath:         primary,
-		WorkerFolders:         testbaseline.Folders(t, overlay),
-		WorkspaceRootID:       rootID,
-		WorkspaceBaselinePath: baseline,
-		MergeStatus:           api.WorkerMergeStatusPending,
-		AgentType:             "implementer",
-		Scope:                 &scope,
-		Status:                api.WorkerStatusComplete,
+		ID:              "job-sync",
+		ParentSessionID: "parent-coord",
+		ProjectID:       testdbseed.DefaultProjectID,
+		WorkspacePath:   primary,
+		WorkerFolders:   testbaseline.BranchWithBaseline(t, overlay, baseline),
+		WorkspaceRootID: rootID,
+		MergeStatus:     api.WorkerMergeStatusPending,
+		AgentType:       "implementer",
+		Scope:           &scope,
+		Status:          api.WorkerStatusComplete,
 	}
 
 	ledger := &promoteLedgerStub{}
@@ -472,17 +470,16 @@ func bookWorker(t *testing.T, jobID string, count, fileBytes int) (*api.WorkerTa
 	}
 
 	task := &api.WorkerTask{
-		ID:                    jobID,
-		ParentSessionID:       "parent-1",
-		ProjectID:             testdbseed.DefaultProjectID,
-		WorkspacePath:         primary,
-		WorkerFolders:         testbaseline.Folders(t, overlay),
-		WorkspaceRootID:       rootID,
-		WorkspaceBaselinePath: baseline,
-		MergeStatus:           api.WorkerMergeStatusPending,
-		AgentType:             "implementer",
-		Scope:                 &scope,
-		Status:                api.WorkerStatusComplete,
+		ID:              jobID,
+		ParentSessionID: "parent-1",
+		ProjectID:       testdbseed.DefaultProjectID,
+		WorkspacePath:   primary,
+		WorkerFolders:   testbaseline.BranchWithBaseline(t, overlay, baseline),
+		WorkspaceRootID: rootID,
+		MergeStatus:     api.WorkerMergeStatusPending,
+		AgentType:       "implementer",
+		Scope:           &scope,
+		Status:          api.WorkerStatusComplete,
 	}
 	ledger := &promoteLedgerStub{}
 	store := &mergeStoreStub{}
@@ -822,17 +819,16 @@ func TestPromoteOverlayPreservesFirstWriteOrderAcrossRoots(t *testing.T) {
 
 			scope := api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{relPath, "@lib/" + relPath}}
 			task := &api.WorkerTask{
-				ID:                    jobID,
-				ParentSessionID:       "parent-1",
-				ProjectID:             testdbseed.DefaultProjectID,
-				WorkspacePath:         primary,
-				WorkerFolders:         testbaseline.Folders(t, binding.Root),
-				WorkspaceRootID:       primaryRootID,
-				WorkspaceBaselinePath: baseline,
-				MergeStatus:           api.WorkerMergeStatusPending,
-				AgentType:             "implementer",
-				Scope:                 &scope,
-				Status:                api.WorkerStatusComplete,
+				ID:              jobID,
+				ParentSessionID: "parent-1",
+				ProjectID:       testdbseed.DefaultProjectID,
+				WorkspacePath:   primary,
+				WorkerFolders:   testbaseline.BranchWithBaseline(t, binding.Root, baseline),
+				WorkspaceRootID: primaryRootID,
+				MergeStatus:     api.WorkerMergeStatusPending,
+				AgentType:       "implementer",
+				Scope:           &scope,
+				Status:          api.WorkerStatusComplete,
 			}
 			rec := &recordingLedger{Store: store}
 			svc := &worker.MergeService{

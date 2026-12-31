@@ -31,12 +31,12 @@ type ChangedWorkingFile struct {
 // PreserveChangedWorkingFiles retains the changed paths of a canceled materialized worker in
 // its view's quarantine, under the same record and inventory as interrupted mounted work.
 // Nothing else holds a materialized worker's unpromoted bytes once its tree is deleted.
-func (c *Coordinator) PreserveChangedWorkingFiles(workerID, viewID, diag string, changed []ChangedWorkingFile) (*InterruptedWorkingRecord, error) {
+func (c *Coordinator) PreserveChangedWorkingFiles(workspace WorkspaceID, round RoundID, viewID, diag string, changed []ChangedWorkingFile) (*InterruptedWorkingRecord, error) {
 	if len(changed) == 0 {
 		return nil, nil
 	}
 	return preserveInQuarantine(c, InterruptedWorkingRecord{
-		WorkerID: workerID, ViewID: viewID, InterruptedPhase: PhaseRelease, Diagnostic: diag,
+		WorkerID: string(workspace), RoundID: round, ViewID: viewID, InterruptedPhase: PhaseRelease, Diagnostic: diag,
 	}, func(staging string) (salvagedWork, error) {
 		room := measureCopyRoom(staging)
 		work := salvagedWork{op: "cancel", paths: make([]layeredfs.QualifiedPath, 0, len(changed))}
@@ -59,12 +59,12 @@ func (c *Coordinator) PreserveChangedWorkingFiles(workerID, viewID, diag string,
 
 // RecordUnkeptSpecials names the pipes and sockets of a canceled copied worker whose other changes
 // checkpointID holds. Nothing can keep them, so without the record they would vanish unnamed.
-func (c *Coordinator) RecordUnkeptSpecials(workerID, viewID, checkpointID string, specials []layeredfs.QualifiedPath) error {
+func (c *Coordinator) RecordUnkeptSpecials(workspace WorkspaceID, round RoundID, viewID, checkpointID string, specials []layeredfs.QualifiedPath) error {
 	if len(specials) == 0 {
 		return nil
 	}
 	_, err := preserveInQuarantine(c, InterruptedWorkingRecord{
-		WorkerID: workerID, ViewID: viewID, BaseCheckpointID: checkpointID, InterruptedPhase: PhaseRelease, Diagnostic: onlySpecialsDiagnostic,
+		WorkerID: string(workspace), RoundID: round, ViewID: viewID, BaseCheckpointID: checkpointID, InterruptedPhase: PhaseRelease, Diagnostic: onlySpecialsDiagnostic,
 	}, func(string) (salvagedWork, error) {
 		return salvagedWork{op: "cancel", paths: specials, unkept: specials}, nil
 	})
@@ -73,9 +73,9 @@ func (c *Coordinator) RecordUnkeptSpecials(workerID, viewID, checkpointID string
 
 // PreserveWholeWorkingTree retains a canceled tree whose changes cannot be listed, so nothing
 // can say which paths matter. The record says the scope is unknown.
-func (c *Coordinator) PreserveWholeWorkingTree(workerID, viewID, diag, tree string) (*InterruptedWorkingRecord, error) {
+func (c *Coordinator) PreserveWholeWorkingTree(workspace WorkspaceID, round RoundID, viewID, diag, tree string) (*InterruptedWorkingRecord, error) {
 	return preserveInQuarantine(c, InterruptedWorkingRecord{
-		WorkerID: workerID, ViewID: viewID, InterruptedPhase: PhaseRelease, Diagnostic: diag,
+		WorkerID: string(workspace), RoundID: round, ViewID: viewID, InterruptedPhase: PhaseRelease, Diagnostic: diag,
 	}, func(staging string) (salvagedWork, error) {
 		room := measureCopyRoom(staging)
 		work := salvagedWork{op: "cancel", unknownScope: true}

@@ -301,7 +301,9 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 		out.CopyTarget = resp.CopyRefused.Target
 	}
 	out.CompletedEffects, out.UncertainEffects = pythonEffects(resp)
-	if resp.Stop != nil {
+	if resp.Stop == nil {
+		out.FileRefusal = refusedPythonFileChange(resp, toolcontract.ToolCommand)
+	} else {
 		out.HTTPRequest = stoppedPythonAdmission(resp).Family == pythonruntime.EffectHTTP
 		out.Port = resp.Stop.Port
 		out.InvalidPreparedURL = resp.Stop.InvalidPreparedURL

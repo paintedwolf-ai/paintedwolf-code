@@ -173,7 +173,7 @@ func newTerminalWaitHarness(t *testing.T) *terminalWaitHarness {
 	testutil.FailErr(t, "register wait", loopwake.RegisterWaitTool(reg, h.loop.Subscriptions, loopwake.WaitToolDeps{
 		Store:       h.waitStore,
 		Clock:       h.clock,
-		WorkerKnown: func(context.Context, string, string) bool { return true },
+		WorkerKnown: func(context.Context, string, string) (bool, error) { return true, nil },
 	}))
 	outTool := &command.CommandOutputTool{Registry: h.bg}
 	testutil.FailErr(t, "register command_output", reg.Register("command_output", outTool.Run))

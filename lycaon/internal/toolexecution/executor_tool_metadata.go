@@ -92,6 +92,9 @@ func (e *Metadata) SetPythonAvailability(available func() bool) {
 	e.pythonAvailable = available
 }
 
+// SetRecordServices binds what a turn may write to the records it can query.
+func (e *Metadata) SetRecordServices(serves func(service string) bool) { e.recordServes = serves }
+
 // PythonServices observes both host services used for managed requests.
 func (e *Metadata) PythonServices() toolcontract.PythonServices {
 	return toolcontract.PythonServices{Runtime: e.pythonAvailable != nil && e.pythonAvailable(), Resolver: e.secrets.ResolverAvailable()}

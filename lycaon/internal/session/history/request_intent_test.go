@@ -96,6 +96,42 @@ func TestRestoredRequestNamesOmittedHistory(t *testing.T) {
 	}
 }
 
+// A request leaves out stored rows it carries in another form. Only a cut that
+// removes something the model would have read is an omission.
+func TestOnlyCutHistoryIsNamedAsOmitted(t *testing.T) {
+	source := []api.Message{
+		{ID: "request", Ord: 1, Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Build a game"},
+		{ID: "withdrawn", Ord: 2, Role: api.MessageRoleAssistant, Kind: api.MessageKindDraft, DraftStatus: api.DraftStatusWithdrawn, Content: "First attempt"},
+		{ID: "carrier", Ord: 3, Role: api.MessageRoleAssistant, Content: "Writing it now.", ToolCalls: []api.ToolCall{{ID: "call", Name: "command"}}},
+		{ID: api.MidTurnNoteID("carrier"), Ord: 4, Role: api.MessageRoleAssistant, Kind: api.MessageKindAgentNote, NoteCarrierID: "carrier", Content: "Writing it now."},
+		{ID: "result", Ord: 5, Role: api.MessageRoleTool, Content: "written", ToolResult: &api.ToolResult{ToolCallID: "call", Tool: "command", AssistantMessageID: "carrier", Content: "written"}},
+		{ID: "kick", Ord: 6, Role: api.MessageRoleUser, Origin: api.MessageOriginHost, Visibility: api.MessageVisibilityInternal, Kind: api.MessageKindHostKick, HostSignalID: "worker.task.finished", Content: "Read the report.",
+			ContentParts: []api.MessageContentPart{{Source: api.ContentSourceKickInstruction, Content: "Read the report."}}},
+		{ID: "latest", Ord: 7, Role: api.MessageRoleAssistant, Content: "The game is ready."},
+	}
+	sent := api.FilterProviderPromptHistory(source)
+	budgets := catalogRequestBudgets{modelcall.NewCatalog("fixture", []modelinfo.Entry{{ID: "large", ContextLength: 196608}})}
+	fit := func(rows []api.Message) ([]modelcall.HistoryOmissionInterval, int) {
+		t.Helper()
+		fitted, err := (&Service{}).FitRequest(t.Context(), &api.Session{ID: "s-unsent", Model: "large"}, source, modelcall.CompletionRequest{Model: "large", Messages: rows}, budgets, nil)
+		testutil.FailErr(t, "fit request", err)
+		notices := 0
+		for _, row := range fitted.Messages {
+			if messageview.IsHistoryCoverageNotice(row) {
+				notices++
+			}
+		}
+		return fitted.Debug.HistoryCut.Omissions, notices
+	}
+	if omissions, notices := fit(sent); len(sent) != 4 || len(omissions) != 0 || notices != 0 {
+		t.Fatalf("uncut request of %d rows named %v with %d notices", len(sent), omissions, notices)
+	}
+	cut := []api.Message{source[0], source[6]}
+	if omissions, notices := fit(cut); notices != 1 || len(omissions) != 1 || omissions[0] != (modelcall.HistoryOmissionInterval{From: 2, Through: 6}) {
+		t.Fatalf("cut request named %v with %d notices, want one interval 2..6", omissions, notices)
+	}
+}
+
 func TestRestoredRequestNamesDisjointOmittedRangesAroundKeptRow(t *testing.T) {
 	opener := api.Message{ID: "request", Ord: 2, Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Build a game"}
 	omittedLeft := api.Message{ID: "omitted-left", Ord: 3, Role: api.MessageRoleAssistant, Content: "Left omitted work"}

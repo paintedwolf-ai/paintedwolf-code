@@ -75,7 +75,7 @@ func runKicksAndInjectsMatrix(
 	if err != nil {
 		return err
 	}
-	mergeInjectSummaries(sum, parts)
+	mergeSummaries(sum, parts)
 	return nil
 }
 
@@ -441,7 +441,6 @@ func renderRemainingCoordInjectsForRep(
 			ExecutionModeEntered:  tr.ExecutionModeEntered,
 			ExecutionModeLeft:     tr.ExecutionModeLeft,
 			DirectWorkReturns:     cr.state.DirectWorkReturns,
-			SiblingsInFlight:      cr.state.ImplementState.WorkersInFlight,
 		}, "", occ); err != nil {
 			return err
 		}

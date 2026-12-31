@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/evidence"
@@ -101,6 +102,34 @@ func TestCurlBodyHeadersAndWriteOut(t *testing.T) {
 	}
 	if r := h.curl(t.Context(), "--not-a-version-1-option", server.URL); r.err == nil {
 		t.Fatal("unsupported option bound")
+	}
+}
+
+// --silent keeps a failed transfer quiet, but never a file that was not
+// written.
+func TestSilentCoversOnlyTheTransfer(t *testing.T) {
+	server := fixedServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/missing" {
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	h := newHarness(t)
+	testutil.FailErr(t, "make folder", os.Mkdir(filepath.Join(h.root, "folder"), 0o700))
+	for name, tc := range map[string]struct {
+		args  []string
+		quiet bool
+	}{
+		"failed transfer":        {[]string{"-s", "--fail", server.URL + "/missing"}, true},
+		"failed transfer, shown": {[]string{"-sS", "--fail", server.URL + "/missing"}, false},
+		"file not written":       {[]string{"-s", "-o", "folder", server.URL + "/ok"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := h.curl(t.Context(), tc.args...)
+			var quiet *commandprogram.QuietFailure
+			if r.err == nil || r.result.Status == 0 || errors.As(r.err, &quiet) != tc.quiet {
+				t.Fatalf("settled as %+v, %v, quiet %v", r.result, r.err, quiet != nil)
+			}
+		})
 	}
 }
 

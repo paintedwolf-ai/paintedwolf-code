@@ -112,15 +112,7 @@ func shelveRound(t *testing.T, store *db.Store, workerID string, claimed *api.Wo
 // started does.
 func blockedPrerequisites(store *db.Store, workers *coordinatorcontrol.Workers) *worker.BlockedPrerequisites {
 	return &worker.BlockedPrerequisites{
-		List: func(ctx context.Context) ([]worker.BlockedPrerequisite, error) {
-			rows, err := db.New(store).ListBlockedWorkerPrerequisites(ctx)
-			var out []worker.BlockedPrerequisite
-			for _, r := range rows {
-				out = append(out, worker.BlockedPrerequisite{ConsumerJobID: r.ConsumerID, ProducerJobID: r.ProducerJobID, BlockingJobID: r.BlockingJobID, Reason: r.Reason})
-			}
-			return out, err
-		},
-		Jobs:   worker.NewTaskReads(store),
+		List:   db.New(store).WorkerPrerequisiteStates,
 		Notify: workers.PrerequisiteBlocked,
 	}
 }

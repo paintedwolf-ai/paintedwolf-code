@@ -1,6 +1,7 @@
 package projectcontrol
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -28,6 +29,20 @@ type RootDependentOverlay struct {
 	OverlayID string `json:"overlay_id"`
 	JobID     string `json:"job_id"`
 	SessionID string `json:"session_id"`
+	// Unreadable marks a job that cannot be read in full. Its changes can only be
+	// given up with the folder, and Worker names it to the person who decides that.
+	Unreadable bool   `json:"unreadable,omitempty"`
+	Worker     string `json:"worker,omitempty"`
+}
+
+// identity is what a confirmation covers. A job that became unreadable, or
+// readable again, is not the one that was shown.
+func (o RootDependentOverlay) identity() string {
+	id := o.OverlayID + "\x00" + o.JobID
+	if o.Unreadable {
+		id += "\x00unreadable"
+	}
+	return id
 }
 
 // RootDependentSession is a busy or preparing coordinator session bound to a project or root.
@@ -81,10 +96,13 @@ type use struct {
 
 // uses is the one list of the kinds, the most telling one first.
 func (d RootDependents) uses() []use {
+	unreadable := len(d.UnreadableWorkers())
 	return []use{
 		{count: len(d.Sessions), wait: project.PromotionWaitChat, holdsFolderList: true},
 		{count: len(d.Workers), wait: project.PromotionWaitWorker, holdsFolderList: true},
-		{count: len(d.Overlays), wait: project.PromotionWaitChanges, holdsFolderList: true},
+		{count: len(d.Overlays) - unreadable, wait: project.PromotionWaitChanges, holdsFolderList: true},
+		// Nobody can land or reject these, so waiting for them would never end.
+		{count: unreadable},
 		// A command works in one folder, which stays where it is when the list changes.
 		{count: len(d.BackgroundProcesses), wait: project.PromotionWaitCommand},
 		// A document belongs to the folder's identity, not to its place, and keeps
@@ -125,7 +143,7 @@ func (d RootDependents) Digest() (string, error) {
 		BackgroundProcesses []string `json:"background_processes"`
 	}{
 		Workers:   uniqueSortedStrings(len(d.Workers), func(i int) string { return d.Workers[i].JobID }),
-		Overlays:  uniqueSortedStrings(len(d.Overlays), func(i int) string { return d.Overlays[i].OverlayID + "\x00" + d.Overlays[i].JobID }),
+		Overlays:  uniqueSortedStrings(len(d.Overlays), func(i int) string { return d.Overlays[i].identity() }),
 		Sessions:  uniqueSortedStrings(len(d.Sessions), func(i int) string { return d.Sessions[i].SessionID }),
 		Documents: uniqueSortedStrings(len(d.Documents), func(i int) string { return d.Documents[i].DocumentID + "\x00" + d.Documents[i].Path }),
 		BackgroundProcesses: uniqueSortedStrings(len(d.BackgroundProcesses), func(i int) string {
@@ -170,11 +188,15 @@ func (d RootDependents) Details() map[string]any {
 	}
 	overlays := make([]map[string]any, 0, len(d.Overlays))
 	for _, o := range d.Overlays {
-		overlays = append(overlays, map[string]any{
+		entry := map[string]any{
 			"overlay_id": o.OverlayID,
 			"job_id":     o.JobID,
 			"session_id": o.SessionID,
-		})
+		}
+		if o.Unreadable {
+			entry["unreadable"], entry["worker"] = true, o.Worker
+		}
+		overlays = append(overlays, entry)
 	}
 	sessions := make([]map[string]any, 0, len(d.Sessions))
 	for _, s := range d.Sessions {
@@ -300,6 +322,17 @@ func (d RootDependents) SessionTitles() []string {
 	return out
 }
 
+// UnreadableWorkers names the worker of each job whose changes cannot be read.
+func (d RootDependents) UnreadableWorkers() []string {
+	var out []string
+	for _, o := range d.Overlays {
+		if o.Unreadable {
+			out = append(out, o.Worker)
+		}
+	}
+	return out
+}
+
 // RootDependents returns sandbox-bound work that would break if rootID were removed.
 func (m *Service) RootDependents(ctx context.Context, projectID, rootID string) (RootDependents, error) {
 	if m == nil {
@@ -353,27 +386,11 @@ func (m *Service) ProjectDependents(ctx context.Context, projectID string) (Root
 				Status:    task.Status,
 			})
 		}
-		complete, err := lister.List(ctx, projectID, api.WorkerStatusComplete)
+		ended, err := lister.List(ctx, projectID, api.WorkerStatusTerminalValues()...)
 		if err != nil {
 			return RootDependents{}, err
 		}
-		for _, task := range complete {
-			if !task.EffectiveScope().IsWrite() || strings.TrimSpace(task.WorkspaceRoot) == "" {
-				continue
-			}
-			if task.MergeStatus != api.WorkerMergeStatusPending {
-				continue
-			}
-			overlayID := strings.TrimSpace(task.OverlayID)
-			if overlayID == "" {
-				overlayID = task.ID
-			}
-			out.Overlays = append(out.Overlays, RootDependentOverlay{
-				OverlayID: overlayID,
-				JobID:     task.ID,
-				SessionID: task.ParentSessionID,
-			})
-		}
+		out.Overlays = m.undecidedOverlays(ctx, ended)
 	}
 	projectSessionIDs := map[string]struct{}(nil)
 	if m.sessionStore != nil {
@@ -425,6 +442,26 @@ func (m *Service) ProjectDependents(ctx context.Context, projectID string) (Root
 	return out, nil
 }
 
+// undecidedOverlays lists the ended jobs whose changes nobody has decided on.
+func (m *Service) undecidedOverlays(ctx context.Context, ended []api.WorkerTask) []RootDependentOverlay {
+	var out []RootDependentOverlay
+	for _, task := range ended {
+		overlay := RootDependentOverlay{
+			OverlayID:  cmp.Or(strings.TrimSpace(task.OverlayID), task.ID),
+			JobID:      task.ID,
+			SessionID:  task.ParentSessionID,
+			Unreadable: task.HasUnreadableChange(),
+		}
+		if overlay.Unreadable {
+			overlay.Worker = cmp.Or(task.WorkerName, m.names.Name(ctx, task.ID), task.ID)
+		} else if !task.HasLandableOverlay() {
+			continue
+		}
+		out = append(out, overlay)
+	}
+	return out
+}
+
 func (m *Service) rootDependentsFor(ctx context.Context, projectID string, detached projectroot.RootRef, projectRoots []projectroot.RootRef) (RootDependents, error) {
 	var out RootDependents
 	if lister := m.workers; lister != nil {
@@ -443,27 +480,13 @@ func (m *Service) rootDependentsFor(ctx context.Context, projectID string, detac
 				Status:    task.Status,
 			})
 		}
-		allTasks, err := lister.List(ctx, projectID, api.WorkerStatusComplete, api.WorkerStatusFailed, api.WorkerStatusCanceled)
+		ended, err := lister.List(ctx, projectID, api.WorkerStatusTerminalValues()...)
 		if err != nil {
 			return RootDependents{}, err
 		}
-		for _, task := range allTasks {
-			if !task.HasLandableOverlay() {
-				continue
-			}
-			if !projectroot.WorkerTaskBindsRoot(task, detached, projectRoots) {
-				continue
-			}
-			overlayID := strings.TrimSpace(task.OverlayID)
-			if overlayID == "" {
-				overlayID = task.ID
-			}
-			out.Overlays = append(out.Overlays, RootDependentOverlay{
-				OverlayID: overlayID,
-				JobID:     task.ID,
-				SessionID: task.ParentSessionID,
-			})
-		}
+		out.Overlays = m.undecidedOverlays(ctx, slices.DeleteFunc(ended, func(task api.WorkerTask) bool {
+			return !projectroot.WorkerTaskBindsRoot(task, detached, projectRoots)
+		}))
 	}
 	projectSessionIDs := map[string]struct{}(nil)
 	if m.sessionStore != nil {

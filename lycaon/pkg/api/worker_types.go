@@ -325,12 +325,16 @@ type WorkerSourceCall struct {
 	ArgsDigest string `json:"-"`
 }
 
-// WorkerFolders pairs the physical branch with the installation that holds
-// its records and whether an isolated folder was requested at admission.
+// WorkerFolders is where the host keeps a worker's branch: its folder, the installation that
+// holds its records, and the records themselves. IsolatedWorkspace is the request at admission.
 type WorkerFolders struct {
 	WorkspaceStateRoot string `json:"-"`
 	WorkspaceRoot      string `json:"-"`
 	IsolatedWorkspace  bool   `json:"-"`
+	// WorkspaceBaselinePath is the project as the branch began. WorkspaceOverlayPath is the
+	// sealed record of a completed write worker's changes; together they rebuild the branch tree.
+	WorkspaceBaselinePath string `json:"-"`
+	WorkspaceOverlayPath  string `json:"-"`
 }
 
 type WorkerTask struct {
@@ -379,15 +383,15 @@ type WorkerTask struct {
 	Files []string   `json:"files,omitempty"`
 
 	WorkerFolders `json:"-"`
+	// KeptWorkspace is the folder that still holds a failed or stopped round's changes.
+	KeptWorkspace string `json:"kept_workspace,omitempty"`
 
-	MergeStatus           WorkerMergeStatus `json:"merge_status,omitempty"`
-	Result                *WorkerResult     `json:"result,omitempty"`
-	Failure               *WorkerFailure    `json:"failure,omitempty"`
-	Error                 string            `json:"error,omitempty"`
-	WorkspaceBaselinePath string            `json:"-"`
-	// WorkspaceOverlayPath is the sealed record of a completed write worker's
-	// changes; with the baseline it rebuilds the branch tree on demand.
-	WorkspaceOverlayPath string `json:"-"`
+	MergeStatus WorkerMergeStatus `json:"merge_status,omitempty"`
+	// MergeStatusUnreadable is set when a stored merge status is not a known one. MergeStatus is then empty.
+	MergeStatusUnreadable bool           `json:"-"`
+	Result                *WorkerResult  `json:"result,omitempty"`
+	Failure               *WorkerFailure `json:"failure,omitempty"`
+	Error                 string         `json:"error,omitempty"`
 	// OverlayID identifies a write overlay and its stacked children.
 	OverlayID     string `json:"overlay_id,omitempty"`
 	ToolLoopsUsed int    `json:"tool_loops_used,omitempty"`
@@ -466,6 +470,14 @@ func (t WorkerTask) HasLandableOverlay() bool {
 		t.EffectiveScope().IsWrite() &&
 		strings.TrimSpace(t.WorkspaceRoot) != "" &&
 		t.MergeStatus == WorkerMergeStatusPending
+}
+
+// HasUnreadableChange reports an ended job that cannot be read in full and whose
+// changes are not known to be decided.
+func (t WorkerTask) HasUnreadableChange() bool {
+	return t.Status.IsTerminal() &&
+		t.WorkspaceKind == WorkerWorkspaceKindUnreadable &&
+		(t.MergeStatusUnreadable || t.MergeStatus.IsUnclaimed())
 }
 
 // WorkerTaskOverlayOpen reports ended write workers whose branch changes are
@@ -670,7 +682,8 @@ func WorkerLegOutcomes() []string {
 	return append(out, WorkerLegUnreported)
 }
 
-// WorkerReviewSucceeded requires a completed review and its accepted full closeout.
+// WorkerReviewSucceeded requires a completed review and its accepted full closeout,
+// read from an undamaged job.
 func WorkerReviewSucceeded(task WorkerTask) bool {
-	return WorkerTaskLegStatus(task) == string(CompletionLegStatusComplete) && !WorkerTaskOverlayOpen(&task)
+	return task.WorkspaceKind != WorkerWorkspaceKindUnreadable && WorkerTaskLegStatus(task) == string(CompletionLegStatusComplete) && !WorkerTaskOverlayOpen(&task)
 }

@@ -159,9 +159,6 @@ func (p *Provider) readScanLatestAttempt(ctx context.Context, scope RootScope, _
 // authority independently of root mounting. A pass that lacks a scanner's
 // result has no counts, only NULL, and a gap that says why.
 func (p *Provider) readScanStatus(ctx context.Context, scope SessionSummaryScope, req recordrelations.Request) ([]recordrelations.ScanStatusRow, []recordrelations.Incomplete, error) {
-	if !scope.admits() {
-		return nil, withheldGap(string(recordrelations.ScanStatus), true), nil
-	}
 	if p.Passes == nil {
 		return nil, nil, nil
 	}

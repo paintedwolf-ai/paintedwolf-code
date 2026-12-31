@@ -602,7 +602,11 @@ func (l *Ledger) Restore(sessionID string, recorded Standing, history []api.Mess
 	s.authorized = map[string]bool{}
 	s.identities = map[string]string{}
 	s.standing = standing
-	s.offered = offered
+	// A turn's receipt precedes the turn's requests, so an order still held here
+	// is the later one and the one the provider's cached tools follow.
+	if len(s.offered) == 0 {
+		s.offered = offered
+	}
 	s.fullCatalog = recorded.FullCatalog
 	s.epoch = recorded.HistoryEpoch
 	s.preload = clonePreload(recorded.Skill)

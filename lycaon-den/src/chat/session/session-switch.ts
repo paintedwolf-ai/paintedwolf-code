@@ -34,7 +34,7 @@ export const shellSessionSwitchGeneration = createSessionSwitchGeneration();
 export type SessionSwitchDeps = {
   /** Leave failed transitions on a retryable Home stage. */
   returnToHome: () => void;
-  clearChatForSessionSwitch: (hydrationLock?: string) => void;
+  clearChatForSessionSwitch: (hydrationLock?: string, projectId?: string) => void;
   beginSessionResumeSwitch: (hydrationLock?: string, projectId?: string) => void;
   completeChatSessionHydration: () => void;
   resetChat: () => void;
@@ -122,7 +122,7 @@ export async function runResumeSession(params: ResumeSessionParams): Promise<boo
     params.deps.snapshotSessionChat();
 
     if (params.kind === "cross-project") {
-      params.deps.clearChatForSessionSwitch("*");
+      params.deps.clearChatForSessionSwitch("*", params.scope.projectId);
       if (!params.generation.isLatest(generation)) return false;
       params.deps.openSession(params.scope);
       await params.deps.prepareProject?.(params.scope.projectId);
@@ -184,7 +184,7 @@ export async function runCreateSession(
   }
   if (!params.generation.isLatest(generation)) return null;
   const shouldApply = () => params.generation.isLatest(generation);
-  params.deps.clearChatForSessionSwitch("*");
+  params.deps.clearChatForSessionSwitch("*", params.projectId);
   params.deps.openSession({
     projectId: params.projectId,
     sessionId: SESSION_CREATE_PENDING_ID,

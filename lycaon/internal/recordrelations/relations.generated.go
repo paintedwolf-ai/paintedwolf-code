@@ -1575,7 +1575,7 @@ func (r WorkerRoundsRow) validate() error {
 	if r.StartedBy != nil && !slices.Contains([]string{"dispatch", "instruction", "continuation"}, string(*r.StartedBy)) {
 		return fmt.Errorf("record relation worker_rounds.started_by: unlisted value %q", string(*r.StartedBy))
 	}
-	if r.NextRefused != nil && !slices.Contains([]string{"spend_limit", "workflow_stopped", "approval_withdrawn", "results_waiting", "result_unsealed", "write_overlap"}, string(*r.NextRefused)) {
+	if r.NextRefused != nil && !slices.Contains([]string{"spend_limit", "workflow_stopped", "approval_withdrawn", "results_waiting", "result_unsealed", "write_overlap", "instructions_unreadable"}, string(*r.NextRefused)) {
 		return fmt.Errorf("record relation worker_rounds.next_refused: unlisted value %q", string(*r.NextRefused))
 	}
 	return nil

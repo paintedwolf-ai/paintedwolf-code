@@ -16,7 +16,7 @@ import (
 // with the checkpoint so collection and rollback need no separate sweep.
 type foldedDrops map[string][]int
 
-func (c *Coordinator) foldedDrops(id string) (foldedDrops, string, error) {
+func loadFoldedDrops(c *Coordinator, id string) (foldedDrops, string, error) {
 	path, err := filepath.Abs(filepath.Join(c.cfg.CheckpointStore.RootDir(), "checkpoints", id, "drop-index.json"))
 	if err != nil {
 		return nil, "", err
@@ -35,7 +35,7 @@ func (c *Coordinator) foldedDrops(id string) (foldedDrops, string, error) {
 	return index, path, nil
 }
 
-func (c *Coordinator) indexFoldedDrops(tx *checkpoint.Transaction, plan *StackedPromotionPlan, rec *checkpoint.PromotionJournalRecord) error {
+func indexFoldedDrops(c *Coordinator, tx *checkpoint.Transaction, plan *StackedPromotionPlan, rec *checkpoint.PromotionJournalRecord) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	positions := make(map[layeredfs.QualifiedPath]int, len(rec.DroppedPaths))
@@ -53,7 +53,7 @@ func (c *Coordinator) indexFoldedDrops(tx *checkpoint.Transaction, plan *Stacked
 		if len(offsets) == 0 {
 			continue
 		}
-		index, file, err := c.foldedDrops(id)
+		index, file, err := loadFoldedDrops(c, id)
 		if err != nil {
 			return err
 		}
@@ -68,7 +68,7 @@ func (c *Coordinator) indexFoldedDrops(tx *checkpoint.Transaction, plan *Stacked
 	return nil
 }
 
-func (c *Coordinator) loadCheckpointDroppedPaths(id string) (map[layeredfs.QualifiedPath]bool, error) {
+func loadCheckpointDroppedPaths(c *Coordinator, id string) (map[layeredfs.QualifiedPath]bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	store := c.cfg.CheckpointStore
@@ -85,7 +85,7 @@ func (c *Coordinator) loadCheckpointDroppedPaths(id string) (map[layeredfs.Quali
 			dropped[p] = true
 		}
 	}
-	index, _, err := c.foldedDrops(id)
+	index, _, err := loadFoldedDrops(c, id)
 	if err != nil {
 		return nil, err
 	}

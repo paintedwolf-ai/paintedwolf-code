@@ -80,10 +80,7 @@ func attachOutcomeNotices(tc tools.ToolContext, res recordcommits.CallOutcomeNot
 // writeMode is the mode for record writes. A read scope is about files. A worker
 // that has one still writes its records.
 func writeMode(tc tools.ToolContext) recordrelations.WriteMode {
-	if tc.Source.AskMode {
-		return recordrelations.WriteModeAsk
-	}
-	return recordrelations.WriteModeNormal
+	return recordrelations.WriteModeFor(tc.Source.AskMode)
 }
 
 // recordCommit decides one commit of record writes. It keeps the folders that

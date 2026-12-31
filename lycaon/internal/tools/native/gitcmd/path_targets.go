@@ -73,7 +73,7 @@ func gitPathTargets(argv commandprogram.BoundArgv, parsed *command, mode toolcon
 		for _, path := range afterDash {
 			addOperand(path, true)
 		}
-	case "git add", "git commit", "git apply", "git status", "git ls-files":
+	case "git add", "git commit", "git apply", "git status", "git ls-files", "git check-ignore":
 		for _, path := range operands {
 			addOperand(path, false)
 		}

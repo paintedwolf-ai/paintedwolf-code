@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/scan/scantest"
@@ -142,5 +143,11 @@ func TestRewindUndoesALandingForEveryReader(t *testing.T) {
 	}
 	if got := strings.Join(gateScan().TargetPaths, " "); strings.Contains(got, "undone.go") || !strings.Contains(got, "kept.go") || !strings.Contains(got, "after.go") {
 		t.Errorf("the next landing scans %q, want kept.go and after.go", got)
+	}
+
+	_, err = f.h.DB.ExecContext(f.ctx, `UPDATE worker_jobs SET merge_status = 'unknown' WHERE id = ?`, f.result("keeper", 1).JobID)
+	testutil.FailErr(t, "damage a landed job", err)
+	if got, err := workeroutcomes.ParentSessionMergedWriteChangedPaths(f.ctx, f.h.Workers.Tasks, f.sess.ProjectID, f.sess.ID); !db.IsDamaged(err) {
+		t.Errorf("promoted paths beside a damaged job = %q, %v, want them reported as unknown", got, err)
 	}
 }

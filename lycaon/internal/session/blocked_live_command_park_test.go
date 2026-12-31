@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -233,20 +234,22 @@ func TestCloseoutEvidenceListsDispatchedLegsSinceTheIntent(t *testing.T) {
 		{ID: "old", ParentSessionID: parent.ID, ChildSessionID: "child-old", CreatedAt: intent.Add(-time.Minute)},
 		{ID: "leg", ParentSessionID: parent.ID, ChildSessionID: "child-leg", LegID: "execute/leg-1", CreatedAt: intent.Add(time.Minute)},
 		{ID: "plain", ParentSessionID: parent.ID, ChildSessionID: "child-plain", CreatedAt: intent.Add(2 * time.Minute)},
+		{ID: "undated", ParentSessionID: parent.ID, ChildSessionID: "child-undated"},
 		{ID: "pending", ParentSessionID: parent.ID, CreatedAt: intent.Add(3 * time.Minute)},
 		{ID: "other", ParentSessionID: "someone-else", ChildSessionID: "child-other", CreatedAt: intent.Add(time.Minute)},
 	}}, nil, nil)
 
 	legs, err := mgr.Verification.Evidence.WorkerLegs(t.Context(), parent.ID, intent)
 	testutil.FailErr(t, "worker legs", err)
-	if len(legs) != 2 || legs[0].ChildSessionID != "child-leg" || legs[0].Namespace() != "execute/leg-1" ||
-		legs[1].ChildSessionID != "child-plain" || legs[1].Namespace() != "child-plain" {
-		t.Fatalf("legs = %+v, want the two legs dispatched since the intent", legs)
+	if len(legs) != 3 || legs[0].ChildSessionID != "child-leg" || legs[0].Namespace() != "execute/leg-1" ||
+		legs[1].ChildSessionID != "child-plain" || legs[1].Namespace() != "child-plain" ||
+		legs[0].Undated || legs[1].Undated || legs[2].ChildSessionID != "child-undated" || !legs[2].Undated {
+		t.Fatalf("legs = %+v, want the two legs dispatched since the intent and the undated one", legs)
 	}
 	all, err := mgr.Verification.Evidence.WorkerLegs(t.Context(), parent.ID, time.Time{})
 	testutil.FailErr(t, "every leg", err)
-	if len(all) != 3 {
-		t.Fatalf("legs without an intent = %+v, want every started leg", all)
+	if len(all) != 4 || slices.ContainsFunc(all, func(l guidance.EvidenceLeg) bool { return l.Undated }) {
+		t.Fatalf("legs without an intent = %+v, want every started leg, none of them in doubt", all)
 	}
 }
 

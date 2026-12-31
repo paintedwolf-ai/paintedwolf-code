@@ -32,15 +32,14 @@ func TestPromoteOverlayPreparesEveryMutationBeforeWriting(t *testing.T) {
 	testutil.FailErr(t, "write conflict branch", os.WriteFile(filepath.Join(branch, "conflict.go"), []byte("conflict-branch\n"), 0o644))
 
 	task := &api.WorkerTask{
-		ID:                    "job-atomic",
-		ParentSessionID:       "parent-1",
-		ProjectID:             testdbseed.DefaultProjectID,
-		WorkspacePath:         primary,
-		WorkerFolders:         testbaseline.Folders(t, branch),
-		WorkspaceBaselinePath: baseline,
-		MergeStatus:           api.WorkerMergeStatusPending,
-		Status:                api.WorkerStatusComplete,
-		Scope:                 &scope,
+		ID:              "job-atomic",
+		ParentSessionID: "parent-1",
+		ProjectID:       testdbseed.DefaultProjectID,
+		WorkspacePath:   primary,
+		WorkerFolders:   testbaseline.BranchWithBaseline(t, branch, baseline),
+		MergeStatus:     api.WorkerMergeStatusPending,
+		Status:          api.WorkerStatusComplete,
+		Scope:           &scope,
 	}
 	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)
 	svc := &worker.MergeService{
@@ -77,7 +76,7 @@ func TestPromoteOverlayRollsBackFilesystemWhenDurableCommitFails(t *testing.T) {
 	testutil.FailErr(t, "write branch", os.WriteFile(filepath.Join(branch, "main.go"), []byte("worker\n"), 0o644))
 	task := &api.WorkerTask{
 		ID: "job-rollback", ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID,
-		WorkspacePath: primary, WorkerFolders: testbaseline.Folders(t, branch), WorkspaceBaselinePath: baseline,
+		WorkspacePath: primary, WorkerFolders: testbaseline.BranchWithBaseline(t, branch, baseline),
 		MergeStatus: api.WorkerMergeStatusPending, Status: api.WorkerStatusComplete, Scope: &scope,
 	}
 	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)
@@ -125,7 +124,7 @@ func TestPromoteOverlayConflictMenuCannotLandCleanOrResolvedSubset(t *testing.T)
 	}
 	task := &api.WorkerTask{
 		ID: "job-conflicts", ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID,
-		WorkspacePath: primary, WorkerFolders: testbaseline.Folders(t, branch), WorkspaceBaselinePath: baseline,
+		WorkspacePath: primary, WorkerFolders: testbaseline.BranchWithBaseline(t, branch, baseline),
 		MergeStatus: api.WorkerMergeStatusPending, Status: api.WorkerStatusComplete,
 		Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: paths},
 	}
@@ -184,7 +183,7 @@ func TestDropReplacementKeepsProjectShapeAndLandsSibling(t *testing.T) {
 			write(branch, "worker", !originalDirectory)
 			task := &api.WorkerTask{
 				ID: "replacement", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "parent",
-				WorkspacePath: project, WorkerFolders: testbaseline.Folders(t, branch), WorkspaceBaselinePath: workspaceBaselinePath(t, project),
+				WorkspacePath: project, WorkerFolders: testbaseline.BranchWithBaseline(t, branch, workspaceBaselinePath(t, project)),
 				MergeStatus: api.WorkerMergeStatusPending, Status: api.WorkerStatusComplete,
 				AgentType: "implementer", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite},
 			}
