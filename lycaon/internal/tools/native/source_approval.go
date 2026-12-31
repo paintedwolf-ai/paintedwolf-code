@@ -5,9 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/sourceblob"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -134,4 +137,66 @@ func agentMutationPreview(tc tools.ToolContext, m agentMutation, target, from fs
 		p.PreviewNote = "Encoded file bytes change; decoded text is unchanged."
 	}
 	return p
+}
+
+// unversionedReplacement describes the removal of the file that mutation
+// replaces, when source history cannot hold it.
+func unversionedReplacement(ctx context.Context, tctx tools.ToolContext, target mutationTarget, mutation agentMutation) (agentMutation, bool, error) {
+	if mutation.Op != api.SourceChangeOpWrite || mutation.BeforeSize <= sourceblob.MaxRevisionContentBytes {
+		return agentMutation{}, false, nil
+	}
+	if info, err := os.Lstat(target.Abs); err != nil || !info.Mode().IsRegular() {
+		return agentMutation{}, false, err
+	}
+	replaced := agentMutation{Memory: mutation.Memory, Op: api.SourceChangeOpDelete, AbsPath: target.Abs,
+		BeforeSHA256: mutation.BeforeSHA256, BeforeSize: mutation.BeforeSize}
+	if _, ok := recoverableRemoval(tctx, replaced); !ok {
+		return agentMutation{}, false, nil
+	}
+	return replaced, true, measureAgentRemoval(ctx, tctx, target, &replaced, target.Location.Rel)
+}
+
+// PrepareRemovalFileChange builds the exact FileChange (including RecoveryLoss
+// measured by measureAgentRemoval) that RemovePath and removeAgentPath review.
+func PrepareRemovalFileChange(ctx context.Context, tctx tools.ToolContext, rootDir, relPath string) (tools.FileChange, error) {
+	rel := filepath.FromSlash(relPath)
+	target := mutationTarget{
+		Abs:      filepath.Join(rootDir, rel),
+		Location: fseffect.Location{Root: rootDir, Rel: rel},
+	}
+	before, err := captureRemovedEntry(ctx, target.Location, nil, true)
+	if err != nil {
+		return tools.FileChange{}, err
+	}
+	if before.release != nil {
+		defer before.release()
+	}
+	mutation := agentMutation{
+		Op:           api.SourceChangeOpDelete,
+		AbsPath:      target.Abs,
+		Before:       before.content,
+		BeforeSHA256: before.sha256,
+		BeforeSize:   before.size,
+		IsDir:        before.isDir,
+		IsLink:       before.isLink,
+	}
+	if err := measureAgentRemoval(ctx, tctx, target, &mutation, target.Location.Rel); err != nil {
+		return tools.FileChange{}, err
+	}
+	preview := agentMutationPreview(tctx, mutation, target.Location, fseffect.Location{})
+	return mutation.fileChange(preview, mutation.Unrecoverable), nil
+}
+
+func currentDiskRevision(role toolcontract.ExecutionRevisionRole, rootID, rel, sha string, size int64) toolcontract.ExecutionRevision {
+	return toolcontract.ExecutionRevision{
+		Role:           role,
+		Mode:           toolcontract.PublishedDiskRevision,
+		Basis:          toolcontract.CapturedRevision,
+		RootID:         rootID,
+		Path:           rel,
+		DiskSHA256:     sha,
+		Representation: toolcontract.OriginalEncodedBytes,
+		ContentSHA256:  sha,
+		ContentBytes:   size,
+	}
 }

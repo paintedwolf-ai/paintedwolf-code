@@ -441,7 +441,7 @@ func collectPreInvokeApprovals(
 			sockets: sockets, direct: direct,
 			socketPrepared: socketPrepared, directPrepared: directPrepared, executionPrepared: executionPrepared,
 		}
-		if err := e.collectToolPolicyReviews(ctx, prepCtx, tool, profileID, inspectArgs, tc, prepTC, authority, &out, collect); err != nil {
+		if err := collectToolPolicyReviews(e, ctx, prepCtx, tool, profileID, inspectArgs, tc, prepTC, authority, &out, collect); err != nil {
 			return out, err
 		}
 	}
@@ -461,7 +461,8 @@ type preparedCapabilityAuthority struct {
 // argument binding that ProgramDispatcher uses, so any deny refuses outright
 // with zero cards and any ask joins the one composed card with exact parity
 // to the in-run check.
-func (e *Executor) collectToolPolicyReviews(
+func collectToolPolicyReviews(
+	e *Executor,
 	ctx, prepCtx context.Context,
 	tool, profileID string,
 	inspectArgs map[string]any,
