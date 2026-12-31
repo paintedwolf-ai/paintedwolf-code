@@ -65,6 +65,8 @@ type ProjectState = {
   resyncClient: LycaonClient | null;
   /** True when the active resync fetch was started as a reconnect. */
   resyncReconnect: boolean;
+  /** Caller-supplied token identifying one connection/interruption for reconnect sharing. */
+  resyncReconnectToken: unknown;
   /** True when the active resync started while another read on the same client was already in flight. */
   resyncStartedWithPriorRead: boolean;
   /** Number of list reads currently in flight on this project (resync + metadata refresh). */
@@ -144,6 +146,7 @@ function state(projectId: string): ProjectState {
       resyncInFlight: false,
       resyncClient: null,
       resyncReconnect: false,
+      resyncReconnectToken: undefined,
       resyncStartedWithPriorRead: false,
       activeReads: 0,
       lastReadClient: null,
@@ -697,6 +700,7 @@ function clearResyncState(s: ProjectState): void {
   s.resyncBufferOverflowed = false;
   s.resyncClient = null;
   s.resyncReconnect = false;
+  s.resyncReconnectToken = undefined;
   s.resyncStartedWithPriorRead = false;
 }
 
@@ -728,6 +732,12 @@ async function refreshProjectBackgroundMetadata(
 type ResyncProjectBackgroundOptions = {
   /** True for a fresh reconnect after transport interruption or host restart. */
   reconnect?: boolean;
+  /**
+   * Optional identity for a single connection/interruption. Two concurrent
+   * reconnect callers share an in-flight read only when they pass the same
+   * non-undefined token; otherwise each reconnect starts a fresh read.
+   */
+  reconnectToken?: unknown;
 };
 
 /**
@@ -757,24 +767,34 @@ async function resyncProjectBackgroundInternal(
   const seq = ++s.snapshotSeq;
   const isReconnect = Boolean(options.reconnect);
   const sameClientResyncInFlight = s.resyncInFlight && s.resyncClient === client;
-  const crossesReconnectBoundary =
-    sameClientResyncInFlight && isReconnect && !s.resyncReconnect;
-  const { hadPriorRead, fetchedAtPatchSeq } = beginRead(s, client, followUp);
-
+  const sameReconnectBoundary =
+    sameClientResyncInFlight &&
+    isReconnect &&
+    s.resyncReconnect &&
+    options.reconnectToken !== undefined &&
+    s.resyncReconnectToken === options.reconnectToken;
   const startFreshReconnectRead =
-    isReconnect && (followUp || !sameClientResyncInFlight || crossesReconnectBoundary);
+    isReconnect && (followUp || !sameReconnectBoundary);
+  const { hadPriorRead, fetchedAtPatchSeq } = beginRead(
+    s,
+    client,
+    followUp || startFreshReconnectRead,
+  );
+
   if (followUp) {
     s.resyncClient = client;
     s.resyncReconnect = isReconnect;
+    s.resyncReconnectToken = options.reconnectToken;
     s.resyncStartedWithPriorRead = false;
-  } else if (!sameClientResyncInFlight || crossesReconnectBoundary) {
-    // Fence replay across client/epoch changes and reconnect boundaries while
+  } else if (!sameClientResyncInFlight || startFreshReconnectRead) {
+    // Fence replay across client/epoch changes and new reconnect boundaries while
     // retaining buffered events and overflow across overlapping resyncs that
     // share one in-flight GET within the same boundary.
     s.resyncBuffer = [];
     s.resyncBufferOverflowed = false;
     s.resyncClient = client;
     s.resyncReconnect = isReconnect;
+    s.resyncReconnectToken = isReconnect ? options.reconnectToken : undefined;
     s.resyncStartedWithPriorRead = startFreshReconnectRead ? false : hadPriorRead;
   }
   s.resyncInFlight = true;

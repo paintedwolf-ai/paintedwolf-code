@@ -48,6 +48,7 @@ import {
   getBackgroundProcessSnapshot,
   type BackgroundProcessSnapshot,
   hasHydratedBackgroundProcesses,
+  isBackgroundProcessAbsentAfterRead,
 } from "./background-process-store.ts";
 import { ACTION_FACT_KIND, BACKGROUND_PROCESS_TERMINATION_REASON, INVOCATION_STATUS } from "../../api/vocab.generated.ts";
 
@@ -214,7 +215,7 @@ export function toolPartDisplayStatus(
     if (sid) {
       const snapshot = getBackgroundProcessSnapshot(sid, job);
       if (snapshot) return processDisplayStatus(snapshot);
-      if (hasHydratedBackgroundProcesses(sid)) {
+      if (isBackgroundProcessAbsentAfterRead(sid, job)) {
         return part.status === "running" ? "completed" : part.status;
       }
     }
