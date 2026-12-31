@@ -419,6 +419,13 @@ ORDER BY created_at, id;
 -- name: SetWorkerJobChildSession :exec
 UPDATE worker_jobs SET child_session_id = ? WHERE id = ?;
 
+-- name: JobHasUnboundChat :one
+SELECT EXISTS (
+    SELECT 1 FROM worker_jobs j
+    JOIN sessions s ON s.id = sqlc.arg(chat_id) AND s.parent_session_id = j.parent_session_id
+    WHERE j.id = sqlc.arg(job_id) AND j.child_session_id IS NULL
+);
+
 -- SetWorkerJobWorkspace binds one sandbox and its matching baseline.
 -- A losing claim returns zero rows.
 -- name: SetWorkerJobWorkspace :execrows

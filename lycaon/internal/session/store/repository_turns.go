@@ -15,7 +15,6 @@ type TurnRepository interface {
 	ClearContinuationHandoff(ctx context.Context, sessionID string) error
 	ConfigureModelLimit(ctx context.Context, sessionID string, limit int) error
 	SettleTurnWithHandoff(ctx context.Context, turnID, attemptID string, status TurnStatus, continuationHandoff bool, finalOutputID, resultJSON, failure string, stoppedBy TurnStop) error
-	SettleTurn(ctx context.Context, turnID, attemptID string, status TurnStatus, finalOutputID, resultJSON, failure string, stoppedBy TurnStop) error
 	FinishTurn(ctx context.Context, turnID, attemptID string, status TurnStatus, finalOutputID, resultJSON, failure string) (Turn, error)
 	HasTurnDecision(ctx context.Context, sessionID string) (bool, error)
 	LatestTurnClock(ctx context.Context, sessionID string) (TurnClock, bool, error)

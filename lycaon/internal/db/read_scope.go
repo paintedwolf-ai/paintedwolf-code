@@ -8,26 +8,6 @@ import (
 
 type readScopeKeyType struct{}
 
-// HandleUnwrapper may be implemented by Handle wrappers (such as test hooks)
-// so ReadScope shares one pinned transaction with the underlying Handle.
-type HandleUnwrapper interface {
-	UnwrapHandle() Handle
-}
-
-func readScopeKey(h Handle) any {
-	for {
-		u, ok := h.(HandleUnwrapper)
-		if !ok {
-			return h
-		}
-		inner := u.UnwrapHandle()
-		if inner == nil || inner == h {
-			return h
-		}
-		h = inner
-	}
-}
-
 // ReadScope pins at most one read-only SQLite snapshot transaction per Handle
 // for the lifetime of a statement. Queries and snapshot reads using the scoped
 // context reuse that pinned transaction without acquiring another connection
@@ -35,7 +15,7 @@ func readScopeKey(h Handle) any {
 type ReadScope struct {
 	mu     sync.Mutex
 	closed bool
-	txs    map[any]*sql.Tx
+	txs    map[Handle]*sql.Tx
 }
 
 // WithReadScope shares the enclosing read when a watch asks several statements
@@ -82,14 +62,13 @@ func (s *ReadScope) Close() {
 }
 
 func (s *ReadScope) pin(ctx context.Context, database Handle) (*sql.Tx, bool, error) {
-	key := readScopeKey(database)
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
 		tx, err := BeginReadSnapshot(ctx, database)
 		return tx, err == nil, err
 	}
-	if tx, ok := s.txs[key]; ok && tx != nil {
+	if tx, ok := s.txs[database]; ok && tx != nil {
 		s.mu.Unlock()
 		return tx, false, nil
 	}
@@ -105,15 +84,15 @@ func (s *ReadScope) pin(ctx context.Context, database Handle) (*sql.Tx, bool, er
 		s.mu.Unlock()
 		return tx, true, nil
 	}
-	if existing, ok := s.txs[key]; ok && existing != nil {
+	if existing, ok := s.txs[database]; ok && existing != nil {
 		s.mu.Unlock()
 		_ = tx.Rollback()
 		return existing, false, nil
 	}
 	if s.txs == nil {
-		s.txs = make(map[any]*sql.Tx)
+		s.txs = make(map[Handle]*sql.Tx)
 	}
-	s.txs[key] = tx
+	s.txs[database] = tx
 	s.mu.Unlock()
 	return tx, false, nil
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/evidence"
@@ -22,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	"github.com/lycaon/lycaon/internal/testutil/oartest"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
@@ -372,6 +374,42 @@ func TestSessionUntrustedContentSpawnInheritance(t *testing.T) {
 	testutil.FailErr(t, "SpawnChild clean", err)
 	if cleanChild.UntrustedContent || store.Evidence.SessionUntrustedContent(cleanChild.ID) {
 		t.Fatal("child of trusted parent must stay clean until its own untrusted ingest")
+	}
+}
+
+// A start that stops after it stored the chat leaves one that the next start of the same job
+// completes, with all that a worker chat takes from its parent.
+func TestInterruptedWorkerStartKeepsOneChat(t *testing.T) {
+	ctx := t.Context()
+	store := storetest.New(t, testdbseed.DefaultProjectID)
+	mgr := session.NewHost(store, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
+	parent, err := store.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create parent", err)
+	testutil.FailErr(t, "mark parent untrusted", store.Evidence.SeedUntrustedContent(ctx, parent.ID))
+	for _, job := range []string{"job-1", "job-2"} {
+		_, err := store.DB().ExecContext(ctx, `INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, prompt, brief, created_at)
+			VALUES (?, ?, ?, 'implementer', 'do work', '', ?)`, job, testdbseed.DefaultProjectID, parent.ID, timelayout.Format(time.Now().UTC()))
+		testutil.FailErr(t, "insert "+job, err)
+	}
+	request := api.SpawnChildRequest{AgentType: "implementer", Prompt: "do work", WorkerJobID: "job-1"}
+	stored, err := store.Sessions.CreateChild(ctx, parent, request)
+	testutil.FailErr(t, "store chat", err)
+
+	child, err := mgr.Workers.SpawnChild(ctx, parent.ID, request)
+	testutil.FailErr(t, "start again", err)
+	if child.ID != stored.ID || !store.Evidence.SessionUntrustedContent(child.ID) {
+		t.Fatalf("second start has chat %s (untrusted %v), want %s", child.ID, child.UntrustedContent, stored.ID)
+	}
+	messages, err := store.Transcript.GetMessages(ctx, child.ID)
+	testutil.FailErr(t, "read chat", err)
+	if len(messages) != 1 {
+		t.Fatalf("assignment was given %d times", len(messages))
+	}
+	request.WorkerJobID = "job-2"
+	other, err := mgr.Workers.SpawnChild(ctx, parent.ID, request)
+	testutil.FailErr(t, "start another job", err)
+	if other.ID == child.ID {
+		t.Fatal("two jobs share a chat")
 	}
 }
 

@@ -21,6 +21,12 @@ type ApprovalRuleMatch struct {
 	Scope    string `json:"scope,omitempty"`
 }
 
+// SameRule reports whether two matches cite one rule, whatever they matched.
+func (m ApprovalRuleMatch) SameRule(other ApprovalRuleMatch) bool {
+	m.Command, other.Command = "", ""
+	return m == other
+}
+
 // DetectionMatch records the rule and declared effects that raised an ask.
 type DetectionMatch struct {
 	PackID        string
@@ -54,6 +60,9 @@ type ApprovalResult struct {
 	// FileAccess freezes exact canonical paths before review. It becomes
 	// invocation-local authority only after this action is approved.
 	FileAccess []pathgrant.Path
+	// FurtherStages names the program whose further stages in this call the
+	// answer covers, where the same rules ask about them.
+	FurtherStages string
 }
 
 // Required reports whether a human must answer before this action proceeds.

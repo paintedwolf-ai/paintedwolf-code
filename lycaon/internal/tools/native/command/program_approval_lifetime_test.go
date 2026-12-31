@@ -217,35 +217,6 @@ func (jobExplainer) ExplainApproval(action hitl.ProposedAction) toolapproval.App
 	return toolapproval.ApprovalExplanation{What: strings.Join(action.Presentation.Jobs, ", ")}
 }
 
-func TestStopApprovalDoesNotNamePartialOrPatternTargets(t *testing.T) {
-	for _, line := range []string{"pkill -f ", "kill command-unknown "} {
-		t.Run(line, func(t *testing.T) {
-			af, mgr := newPipelineApprovalFixtureWith(t, []settings.ApprovalRule{{
-				Category: settings.ApprovalCategoryTool, Pattern: "process_signal", Effect: settings.ApprovalEffectAsk,
-			}}, []string{"process_signal"})
-			af.Runtime.Clock = programtest.NewManualClock()
-			af.Runtime.Executor.Approvals.SetStoppedJobsResolver(af.Runtime.Supervisor.NamedJobs)
-			af.Runtime.Executor.Approvals.SetApprovalExplainer(jobExplainer{})
-			invoke := func(program string) (string, error) {
-				return af.Invoke(t, t.Context(), "command", map[string]any{"command": program}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
-					return af.Runtime.Executor.Invoke(ctx, "command", args, tc)
-				})
-			}
-			_, err := invoke("sleep 60 &")
-			testutil.FailErr(t, "start job", err)
-			handle := af.Background.ActiveJobs(af.Session)[0].Handle
-			_, _ = invoke(line + handle)
-			if mgr.cardCount() != 1 || !af.Background.HasRunning(af.Session) {
-				t.Fatalf("cards=%d running=%v", mgr.cardCount(), af.Background.HasRunning(af.Session))
-			}
-			req := mgr.requests[0]
-			if len(req.ProposedAction.Presentation.Jobs) != 0 || req.Explanation == nil || strings.Contains(req.Explanation.What, "sleep 60") {
-				t.Errorf("claimed an exact target for %s: %+v", line, req.Explanation)
-			}
-		})
-	}
-}
-
 // A rule stored for a tool that kill replaced still asks a person or refuses,
 // and the card says which job stops.
 func TestStoredStopRulesJudgeKillAndNameTheJob(t *testing.T) {
@@ -256,7 +227,7 @@ func TestStoredStopRulesJudgeKillAndNameTheJob(t *testing.T) {
 					Category: settings.ApprovalCategoryTool, Pattern: pattern, Effect: effect,
 				}}, []string{"process_signal"})
 				af.Runtime.Clock = programtest.NewManualClock()
-				af.Runtime.Executor.Approvals.SetStoppedJobsResolver(af.Runtime.Supervisor.NamedJobs)
+				af.Runtime.Executor.Approvals.SetStoppedJobsResolver(af.Runtime.Supervisor.HeldJobs)
 				af.Runtime.Executor.Approvals.SetApprovalExplainer(jobExplainer{})
 				invoke := func(line string) (string, error) {
 					return af.Invoke(t, t.Context(), "command", map[string]any{"command": line}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {

@@ -81,7 +81,7 @@ func waitForSessionJobs(ctx context.Context, jobs *SessionJobs, request commandp
 	if named {
 		exact = make([]string, len(references))
 		for i, reference := range references {
-			handle, err := jobs.Resolve(reference)
+			handle, err := jobs.ResolveChild(ctx, reference)
 			if err != nil {
 				return ownerFailure(err), err
 			}

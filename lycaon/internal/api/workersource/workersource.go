@@ -78,7 +78,7 @@ func Open(
 	if workspaces == nil {
 		return nil, &workerworkspace.Fault{Kind: workerworkspace.FaultNotFound, Message: "worker workspace not found"}
 	}
-	resolved, err := workspaces.Resolve(ctx, person, p.ID, strings.TrimSpace(sessionID), sel.WorkspaceKey, sel.ExpectedIncarnation, workerworkspace.IntentLive)
+	resolved, err := workspaces.Resolve(ctx, person, p.ID, strings.TrimSpace(sessionID), sel.WorkspaceKey, sel.ExpectedIncarnation)
 	if err != nil {
 		return nil, err
 	}

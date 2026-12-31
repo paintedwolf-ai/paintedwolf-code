@@ -156,20 +156,11 @@ func readCarriesOn(ctx context.Context, rc ReaderContext, results []workerrecord
 	return rc.Guards.ResultCarriesOn(ctx, rc.Tx, ids)
 }
 
-// sessionScanPredicate selects the scans a session asked for. A scan that
-// another one replaced is no longer bound to the session, but keeps the bounds
-// recorded for it.
-const sessionScanPredicate = `cs.id IN (
-			SELECT scan_id FROM session_scan_bindings WHERE session_id = ?
-			UNION
-			SELECT task_id FROM task_event_watermarks WHERE session_id = ? AND task_kind = 'scan'
-		)`
-
 func readScanTasks(ctx context.Context, rc ReaderContext, sessionID, scanIDFilter, activeEpoch, permScope string) ([]recordrelations.TasksRow, []recordrelations.Incomplete, error) {
 	query := `
 		SELECT DISTINCT cs.id, cs.status, COALESCE(cs.started_at, '')
 		FROM code_scans cs
-		WHERE ` + sessionScanPredicate
+		WHERE cs.id IN (` + questionledgers.SessionScanIDs + `)`
 	args := []any{sessionID, sessionID}
 	if scanIDFilter != "" {
 		query += ` AND cs.id = ?`
@@ -261,55 +252,4 @@ func ReadWorkerDetails(ctx context.Context, rc ReaderContext, req recordrelation
 		})
 	}
 	return out, nil
-}
-
-// ReadScanDetails computes scan_details rows inside rc.Tx for the requesting
-// session only.
-func ReadScanDetails(ctx context.Context, rc ReaderContext, req recordrelations.Request) ([]recordrelations.ScanDetailsRow, error) {
-	if rc.Tx == nil {
-		return nil, errors.New("questionrelations: read transaction required")
-	}
-	if !rc.Reach.AllowedKind(recordrelations.SessionKind) {
-		return nil, nil
-	}
-	sessionID := rc.sessionID()
-	if sessionID == "" {
-		return nil, nil
-	}
-	query := `
-		SELECT DISTINCT cs.id, COALESCE(cs.categories_json, '[]'),
-		       CASE WHEN fs.id IS NOT NULL THEN
-		           (SELECT COUNT(*) FROM scan_finding_entries e WHERE e.finding_set_id = fs.id)
-		       END
-		FROM code_scans cs
-		LEFT JOIN scan_run_facts f ON f.scan_id = cs.id
-		LEFT JOIN scan_finding_sets fs ON fs.id = f.finding_set_id
-		WHERE ` + sessionScanPredicate
-	args := []any{sessionID, sessionID}
-	if id := stringFilter(req, "id"); id != "" {
-		query += ` AND cs.id = ?`
-		args = append(args, id)
-	}
-	query += ` ORDER BY cs.created_at ASC, cs.id ASC`
-
-	rows, err := rc.Tx.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("read scan_details: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-
-	var out []recordrelations.ScanDetailsRow
-	for rows.Next() {
-		var id, cats string
-		var findings *int64
-		if err := rows.Scan(&id, &cats, &findings); err != nil {
-			return nil, err
-		}
-		out = append(out, recordrelations.ScanDetailsRow{
-			Id:           id,
-			Categories:   optString(cats),
-			FindingCount: findings,
-		})
-	}
-	return out, rows.Err()
 }

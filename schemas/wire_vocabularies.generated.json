@@ -3903,6 +3903,13 @@
         ]
       }
     },
+    "WorkerMessageReadState": {
+      "values": [
+        "read",
+        "unread",
+        "blocked"
+      ]
+    },
     "WorkerPathKind": {
       "values": [
         "scope",
@@ -3939,6 +3946,13 @@
         "result_unsealed",
         "write_overlap",
         "coordination_profile_required"
+      ]
+    },
+    "WorkerRoundStartedBy": {
+      "values": [
+        "dispatch",
+        "instruction",
+        "continuation"
       ]
     },
     "WorkerState": {

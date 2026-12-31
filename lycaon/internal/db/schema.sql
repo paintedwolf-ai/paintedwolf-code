@@ -5804,8 +5804,9 @@ CREATE TABLE worker_rounds (
     brief TEXT NOT NULL DEFAULT '',
     -- What caused this round to start: dispatch, instruction, or continuation.
     started_by TEXT NOT NULL DEFAULT 'dispatch' CHECK (started_by IN (
-        -- values:pkg/api.WorkerRoundStartedBy
+        -- codegen:WorkerRoundStartedBy:start
         'dispatch', 'instruction', 'continuation'
+        -- codegen:WorkerRoundStartedBy:end
     )),
     -- The round ordinal admitted in this round's settlement; NULL when none was admitted.
     next_round INTEGER,

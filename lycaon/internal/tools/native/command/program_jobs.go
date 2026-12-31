@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hostprocess"
-	"github.com/lycaon/lycaon/internal/lineage"
 	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -325,7 +324,7 @@ func (j *SessionJobs) record(handle string, result toolcontract.ProducerResult, 
 // any job the session holds, one its program started with & or not. Nothing
 // outside this session's jobs is addressable.
 func (j *SessionJobs) Resolve(reference string) (string, error) {
-	handle, _ := j.lookup(reference)
+	handle := j.lookup(reference)
 	if handle == "" {
 		return "", j.unknownReference(reference)
 	}
@@ -333,15 +332,15 @@ func (j *SessionJobs) Resolve(reference string) (string, error) {
 }
 
 // A stale job reference cannot fall through to another process.
-func (j *SessionJobs) lookup(reference string) (string, int) {
+func (j *SessionJobs) lookup(reference string) string {
 	if !strings.HasPrefix(reference, "%") {
 		if pid, err := strconv.Atoi(reference); err == nil && pid > 0 {
 			return j.resolveJobPID(pid)
 		}
 		if known, _ := j.Registry.State(j.SessionID, reference); known {
-			return reference, 0
+			return reference
 		}
-		return "", 0
+		return ""
 	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -352,7 +351,7 @@ func (j *SessionJobs) lookup(reference string) (string, int) {
 			continue
 		}
 		if job.number == n {
-			return job.handle, 0
+			return job.handle
 		}
 		if latest == nil || job.number > latest.number {
 			previous, latest = latest, job
@@ -363,39 +362,51 @@ func (j *SessionJobs) lookup(reference string) (string, int) {
 	switch reference {
 	case "%%", "%+", "%":
 		if latest != nil {
-			return latest.handle, 0
+			return latest.handle
 		}
 	case "%-":
 		if previous != nil {
-			return previous.handle, 0
+			return previous.handle
 		}
 	}
-	return "", 0
+	return ""
 }
 
-func (j *SessionJobs) resolveJobPID(pid int) (string, int) {
+// resolveJobPID finds the job a process number names. Another process can have
+// the number only after the job's end.
+func (j *SessionJobs) resolveJobPID(pid int) string {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	var retained string
-	count := 0
+	var ended []*shellJob
 	for _, job := range j.started {
 		if job.publicID != pid {
 			continue
 		}
-		if job.process.PID == 0 || hostprocess.IsCurrent(job.process.Identity) {
-			return job.handle, 0
+		if job.outcome == nil {
+			return job.handle
 		}
-		retained = job.handle
-		count++
+		ended = append(ended, job)
 	}
-	switch {
-	case count == 0:
-		return "", pid
-	case count == 1 && !hostprocess.ProcessExists(pid):
-		return retained, 0
-	default:
-		return "", 0
+	if len(ended) == 1 && (ended[0].process.PID == 0 || !hostprocess.ProcessExists(pid)) {
+		return ended[0].handle
 	}
+	return ""
+}
+
+// ResolveChild is Resolve for a program that waits: the number of a job the
+// program started names that job, whichever process has the number now.
+func (j *SessionJobs) ResolveChild(ctx context.Context, reference string) (string, error) {
+	if own, ok := ctx.Value(programJobsKey{}).(*programJobs); ok {
+		j.mu.Lock()
+		for _, job := range slices.Backward(own.launches) {
+			if job.publicID != 0 && strconv.Itoa(job.publicID) == reference {
+				j.mu.Unlock()
+				return job.handle, nil
+			}
+		}
+		j.mu.Unlock()
+	}
+	return j.Resolve(reference)
 }
 
 // unknownReference refuses a reference no job of this session answers to. A
@@ -456,7 +467,7 @@ func (j *SessionJobs) Wait(ctx context.Context, reference string, activity *comm
 		}
 	}
 	if own := j.Supervisor.continuedHandle(ctx); own != "" && handle == own {
-		return toolcontract.ProducerResult{}, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"job": reference, "word": reference, "reason": "a program can't wait for itself"})
+		return toolcontract.ProducerResult{}, projectpaths.RefuseOperandEarly("wait", "", reference, "a job other than the program that runs this command")
 	}
 	j.mu.Lock()
 	var waiter *jobWaiter
@@ -560,63 +571,6 @@ func jobSignal(signal string) (status int, name string, ok bool) {
 // refuseSignal refuses a signal that a job does not take.
 func refuseSignal(command, form, signal string) error {
 	return projectpaths.RefuseOperandEarly(command, form, signal, "TERM, INT or KILL")
-}
-
-// Signal accepts the catalog's TERM/INT/KILL. A job's signal requests the
-// job's stop; a process descended from a job is signaled itself, by its
-// kernel instance. Acknowledgement is not proof of exit.
-func (j *SessionJobs) Signal(ctx context.Context, reference, signal string) error {
-	status, name, ok := jobSignal(signal)
-	if !ok {
-		return refuseSignal("kill", "", signal)
-	}
-	handle, pid := j.lookup(reference)
-	if handle == "" {
-		if pid > 0 && (pid == os.Getpid() || hostprocess.ProcessExists(pid)) {
-			if err := j.signalDescendant(ctx, pid, name); !errors.Is(err, errDescendantGone) {
-				return err
-			}
-		}
-		return j.unknownReference(reference)
-	}
-	j.mu.Lock()
-	if job := j.started[handle]; job != nil {
-		job.signal = status
-	}
-	j.mu.Unlock()
-	if _, err := j.Registry.Lifecycle.Stop(j.SessionID, handle, bgprocess.TerminationStoppedByAgent); err != nil {
-		return j.jobLookupError(err, handle)
-	}
-	return nil
-}
-
-// errDescendantGone is a descendant that exited before its signal arrived.
-var errDescendantGone = errors.New("the process exited before it was signaled")
-
-// signalDescendant signals a process this session's launches started; any
-// other process is not the session's to signal.
-func (j *SessionJobs) signalDescendant(ctx context.Context, pid int, signal string) error {
-	members, err := lineage.SessionMembers(j.SessionID)
-	if err != nil {
-		return err
-	}
-	reference := strconv.Itoa(pid)
-	if _, ok := members[pid]; !ok || pid == os.Getpid() {
-		return processNotOwned("kill", reference)
-	}
-	process, err := hostprocess.Observe(pid)
-	if err == nil {
-		err = hostprocess.New().Signal(ctx, j.SessionID, process, signal)
-	}
-	switch {
-	case err == nil:
-		return nil
-	case !hostprocess.ProcessExists(pid):
-		return errDescendantGone
-	case errors.Is(err, hostprocess.ErrNotOwned), errors.Is(err, hostprocess.ErrStale):
-		return processNotOwned("kill", reference)
-	}
-	return err
 }
 
 // List reports this session's live jobs, never host-global processes.

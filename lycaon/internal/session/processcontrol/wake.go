@@ -23,22 +23,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// nudgeProcessWait wakes only the owning session's matching process subscription.
-func (m *Service) nudgeProcessWait(ctx context.Context, sessionID, handle string, env anchor.Envelope) bool {
-	if m == nil || strings.TrimSpace(sessionID) == "" {
-		return false
-	}
-	waits, nudges := m.waits, m.nudges
-	if waits == nil || nudges == nil {
-		return false
-	}
-	if !waits.SessionSleepingOnProcess(sessionID, handle) {
-		return false
-	}
-	nudges.NudgeProcessFinished(ctx, sessionID, handle, env)
-	return true
-}
-
 // HandleCommandCompletion records a settled command and wakes a matching wait.
 func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgprocess.Completion) {
 	if completion.ReleaseNotices != nil {
@@ -54,10 +38,8 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 	if !completion.TerminationReason.DeliversToSession() {
 		return
 	}
-	if waits, ok := m.waits.(interface {
-		WaitReportPending(context.Context, string, string)
-	}); ok {
-		waits.WaitReportPending(ctx, completion.SessionID, completion.Handle)
+	if m.waits != nil {
+		m.waits.WaitReportPending(ctx, completion.SessionID, completion.Handle)
 	}
 	sess, err := m.store.Get(ctx, completion.SessionID)
 	// A continued program recorded its own run, with what its checks judged.
@@ -93,7 +75,7 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 		occID = "process_done:" + handle + ":" + completion.FinishedAt.UTC().Format(time.RFC3339Nano)
 	}
 	outcome := awaitstore.OutcomeSatisfied
-	if completion.ExitCode != 0 || completion.Failure != nil || completion.BoundaryRefusal != "" {
+	if verification.BackgroundOutcome(completion) != api.SourceVerdictPassed {
 		outcome = awaitstore.OutcomeFailed
 	}
 	fact := watch.ProcessCompletionFact{
@@ -103,7 +85,7 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 		Code:         completion.ProgramStop.Code,
 		Report:       digest,
 	}
-	published := false
+	published, tell := false, m.tellEnd(completion.SessionID, fact, anchor.Envelope{Subject: handle, CommandCompletionDigest: digest})
 	m.recordOrHold(ctx, completion.SessionID, fact, func(ctx context.Context) error {
 		if err := m.recordReport(ctx, completion.SessionID, completion.Attempt, fact, completion.FinishedAt, publishedAt); err != nil {
 			return err
@@ -112,20 +94,28 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 			published = true
 			observePublishedReport(ctx, completion, fact, publishedAt)
 		}
-		return m.announceCompletion(ctx, completion.SessionID, fact)
+		return tell(ctx)
 	})
 }
 
-// announceCompletion tells the watches and waits on a command that its report
-// is stored.
-func (m *Service) announceCompletion(ctx context.Context, sessionID string, fact watch.ProcessCompletionFact) error {
-	if m.watches != nil {
-		if _, err := m.watches.RecordProcessDone(ctx, sessionID, fact); err != nil {
-			return err
+// tellEnd returns what tells the session's wait and watches of an end whose
+// report is stored. It runs again after an error, but offers the end to a wait
+// only once: a later wait reads the stored report when it starts.
+func (m *Service) tellEnd(sessionID string, fact watch.ProcessCompletionFact, env anchor.Envelope) func(context.Context) error {
+	offered := false
+	return func(ctx context.Context) error {
+		if !offered && m.nudges != nil {
+			if _, err := m.nudges.EndProcessWait(ctx, sessionID, fact.Handle, env); err != nil {
+				return err
+			}
+			offered = true
 		}
+		if m.watches == nil {
+			return nil
+		}
+		_, err := m.watches.RecordProcessDone(ctx, sessionID, fact)
+		return err
 	}
-	m.nudgeProcessWait(ctx, sessionID, fact.Handle, anchor.Envelope{Subject: fact.Handle, CommandCompletionDigest: fact.Report})
-	return nil
 }
 
 func observePublishedReport(ctx context.Context, completion bgprocess.Completion, fact watch.ProcessCompletionFact, publishedAt time.Time) {

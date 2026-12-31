@@ -570,6 +570,7 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 		natives[name] = native
 	}
 	dispatcher := newProgramDispatcher(run, builtins, natives, paths, owners)
+	toolexecution.StartProgramIn(ctx, paths.Directory())
 	if owners.Builtins != nil {
 		utilities, releaseUtilities, err := owners.Builtins(BuiltinPorts{Bindings: dispatcher, ToolContext: tc, Memory: memory, Admission: r.sessionResources(tc.Identity.SessionID)})
 		releaseSurface = releaseUtilities

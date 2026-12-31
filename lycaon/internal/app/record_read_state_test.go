@@ -41,14 +41,14 @@ type readStateMessage struct {
 	answered      bool
 }
 
-func (m readStateMessage) state() string {
+func (m readStateMessage) state() api.WorkerMessageReadState {
 	switch {
 	case m.readAt != "":
-		return "read"
+		return api.WorkerMessageReadStateRead
 	case m.blocked:
-		return "blocked"
+		return api.WorkerMessageReadStateBlocked
 	}
-	return "unread"
+	return api.WorkerMessageReadStateUnread
 }
 
 // readStateWorld is one chat with its workers, one of which has a worker of its
@@ -64,7 +64,7 @@ type readStateWorld struct {
 	workers []*readStateWorker
 
 	// states and laterOpenings count what the relations showed.
-	states        map[string]int
+	states        map[api.WorkerMessageReadState]int
 	laterOpenings int
 	// unsettledQueries counts the queries that changed no message.
 	unsettledQueries int
@@ -75,7 +75,7 @@ type readStateWorld struct {
 func newReadStateWorld(t *testing.T) *readStateWorld {
 	t.Helper()
 	w := &readStateWorld{t: t, db: testdbfixture.Open(t, "read-state.db"), rng: rand.New(rand.NewPCG(43, 13)),
-		clock: time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC), states: map[string]int{},
+		clock: time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC), states: map[api.WorkerMessageReadState]int{},
 		coord: coordinating("sess-coord")}
 	testdbseed.InsertSession(t, w.db, "sess-coord", testdbseed.DefaultProjectID)
 	w.store = workerrecords.New(w.db)
@@ -326,7 +326,7 @@ func (w *readStateWorld) checkReader(reader string, deps coordinationrecords.Dep
 			if !ok {
 				w.t.Fatalf("step %d %s: no row for %s", w.step, reader, key)
 			}
-			outstanding := m.state() == "unread" && m.toCoordinator != deps.IsWorker
+			outstanding := m.state() == api.WorkerMessageReadStateUnread && m.toCoordinator != deps.IsWorker
 			if outstanding {
 				unread[worker.id]++
 			}
@@ -392,7 +392,7 @@ func TestReadStateRelationsAgreeWithTheStoreForEveryReader(t *testing.T) {
 		w.act()
 		w.check()
 	}
-	if w.states["unread"] == 0 || w.states["read"] == 0 || w.states["blocked"] == 0 || w.laterOpenings == 0 || w.unsettledQueries == 0 || w.nestedQueries == 0 {
+	if w.states[api.WorkerMessageReadStateUnread] == 0 || w.states[api.WorkerMessageReadStateRead] == 0 || w.states[api.WorkerMessageReadStateBlocked] == 0 || w.laterOpenings == 0 || w.unsettledQueries == 0 || w.nestedQueries == 0 {
 		t.Fatalf("generated sequence never reached every state: %v, opened in a later round %d times, %d queries without effect, %d of a worker for its own worker", w.states, w.laterOpenings, w.unsettledQueries, w.nestedQueries)
 	}
 }

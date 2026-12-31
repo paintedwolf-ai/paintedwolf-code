@@ -73,6 +73,7 @@ type boardToolWorker struct {
 type boardToolOverlayMergePlan struct {
 	PendingCount       int                              `json:"pending_count,omitempty"`
 	Unreadable         string                           `json:"unreadable,omitempty"`
+	UnreadableWorkers  []string                         `json:"unreadable_workers,omitempty"`
 	SharedPaths        []api.OverlayMergeSharedPath     `json:"shared_paths,omitempty"`
 	SharedPathsOmitted int                              `json:"shared_paths_omitted,omitempty"`
 	Entries            []boardToolOverlayMergePlanEntry `json:"entries,omitempty"`
@@ -148,6 +149,7 @@ func buildBoardToolView(view api.BoardView, selection *overlayplan.Plan, lookup 
 		plan := &boardToolOverlayMergePlan{
 			PendingCount:       selection.PendingCount,
 			Unreadable:         selection.Unreadable,
+			UnreadableWorkers:  selection.UnreadableWorkers,
 			SharedPaths:        shared,
 			SharedPathsOmitted: sharedOmitted,
 		}

@@ -12,6 +12,10 @@ type PlanVisitor struct {
 	Arithmetic func(ArithmeticNode)
 	// Command comes after the words and statements it holds.
 	Command func(CommandNode)
+	// Apart walks a part whose changes to the shell the commands written after
+	// it do not see: a subshell, a side of a pipeline, a background statement, a
+	// substitution, or a body that only runs when it is called.
+	Apart func(walk func())
 }
 
 // Place says what surrounds a part of a word in the source.
@@ -103,7 +107,23 @@ func (w planWalker) statements(list []Statement) {
 	}
 }
 
+func (w planWalker) apart(walk func()) {
+	if w.Apart == nil {
+		walk()
+		return
+	}
+	w.Apart(walk)
+}
+
 func (w planWalker) statement(s Statement) {
+	if s.Background {
+		w.apart(func() { w.statementParts(s) })
+		return
+	}
+	w.statementParts(s)
+}
+
+func (w planWalker) statementParts(s Statement) {
 	if w.Statement != nil {
 		w.Statement(s)
 	}
@@ -128,10 +148,19 @@ func (w planWalker) command(node CommandNode) {
 		w.assignments(command.Assignments)
 		w.words(command.Words)
 	case StatementGroup:
-		w.statements(command.Statements)
+		if command.Isolated {
+			w.apart(func() { w.statements(command.Statements) })
+		} else {
+			w.statements(command.Statements)
+		}
 	case BinaryCommand:
-		w.statement(command.Left)
-		w.statement(command.Right)
+		if command.Operator == "|" || command.Operator == "|&" {
+			w.apart(func() { w.statement(command.Left) })
+			w.apart(func() { w.statement(command.Right) })
+		} else {
+			w.statement(command.Left)
+			w.statement(command.Right)
+		}
 	case Conditional:
 		w.statements(command.Condition)
 		w.statements(command.Then)
@@ -151,13 +180,13 @@ func (w planWalker) command(node CommandNode) {
 		w.words(command.Items)
 		w.statements(command.Body)
 	case FunctionDeclaration:
-		w.statement(command.Body)
+		w.apart(func() { w.statement(command.Body) })
 	case TestExpression:
 		w.test(command.Expression)
 	case ArithmeticCommand:
 		w.arithmetic(command.Expression)
 	case TrapCommand:
-		w.requote().statements(command.Statements)
+		w.apart(func() { w.requote().statements(command.Statements) })
 	case TimedCommand:
 		w.statements(command.Pipeline)
 	}
@@ -211,11 +240,11 @@ func (w planWalker) parts(nodes []WordNode, place Place) {
 				w.parts(part.Replacement.Parts, Place{Quoted: place.Quoted, Embedded: true})
 			}
 		case SubstitutionPart:
+			held := w
 			if part.Backquotes {
-				w.requote().statements(part.Statements)
-			} else {
-				w.statements(part.Statements)
+				held = w.requote()
 			}
+			w.apart(func() { held.statements(part.Statements) })
 		case ArithmeticPart:
 			w.arithmetic(part.Expression)
 		}

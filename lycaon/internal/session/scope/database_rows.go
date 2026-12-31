@@ -5,7 +5,6 @@ import (
 	"errors"
 	"maps"
 
-	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -134,11 +133,6 @@ func (m *Service) databaseRows(ctx context.Context, sess *api.Session, profile s
 		if !ok || !binding.Matches(row, profile, !kick) {
 			continue
 		}
-		if err != nil {
-			row["database_root_generation"] = int64(0)
-			row["database_candidate"] = prompts.DatabaseCandidate{FolderBinding: binding, Unread: unreadDatabase(err)}
-			continue
-		}
 		operand, _, ro := f.Operand(ref.ID, ref.Label)
 		if operand == "" {
 			continue
@@ -146,18 +140,6 @@ func (m *Service) databaseRows(ctx context.Context, sess *api.Session, profile s
 		row["database_root_generation"] = f.Epoch()
 		row["database_candidate"] = prompts.DatabaseCandidate{FolderBinding: binding, Operand: operand, Records: f.RecordsOperand(), Writable: !ro, RootGeneration: f.Epoch()}
 	}
-}
-
-// unreadDatabase types why the session's databases were not read.
-func unreadDatabase(err error) prompts.DatabaseUnread {
-	kind := shell.Kind(err)
-	switch {
-	case kind == shell.Stale, errors.Is(err, workspace.ErrStale), errors.Is(err, workspace.ErrBusy):
-		return prompts.DatabaseChanging
-	case kind == shell.Recovery:
-		return prompts.DatabaseDamaged
-	}
-	return prompts.DatabaseReadFailed
 }
 
 // RefreshDatabaseRows projects the live mapping at kick delivery, not enqueue.

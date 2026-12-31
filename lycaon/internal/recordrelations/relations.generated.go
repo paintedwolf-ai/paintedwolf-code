@@ -1565,9 +1565,9 @@ type WorkerRoundsRow struct {
 	ReplyState   *api.WorkerReplyState
 	Unread       *int64
 	ReadAt       *string
-	ReadState    *string
+	ReadState    *api.WorkerMessageReadState
 	OpenedRound  *int64
-	StartedBy    *string
+	StartedBy    *api.WorkerRoundStartedBy
 	NextRound    *int64
 	NextRefused  *api.WorkerRoundNextRefused
 	ResultHandle *string

@@ -85,7 +85,6 @@ func BindReaders(readers *recordrelations.Readers, within readScope) {
 	}
 	readers.Requirements = bindReader(within, ReadRequirements)
 	readers.WorkerDetails = bindReader(within, complete(ReadWorkerDetails))
-	readers.ScanDetails = bindReader(within, complete(ReadScanDetails))
 	readers.DecisionDetails = bindReader(within, complete(ReadDecisionDetails))
 	readers.Elapsed = bindReader(within, complete(func(_ context.Context, rc ReaderContext, _ recordrelations.Request) ([]recordrelations.ElapsedRow, error) {
 		return ReadElapsed(rc), nil
