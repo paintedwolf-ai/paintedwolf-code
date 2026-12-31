@@ -4,9 +4,18 @@ use std::path::Path;
 pub fn replace(tmp: &Path, target: &Path, durable: bool) -> std::io::Result<()> {
     std::fs::rename(tmp, target)?;
     if durable {
-        sync_parent(target)?;
+        sync_parent(target).map_err(|error| written_but(target, &error))?;
     }
     Ok(())
+}
+
+/// An error after the file got its name must not read like a file not written.
+#[cfg(not(target_os = "windows"))]
+fn written_but(target: &Path, error: &std::io::Error) -> std::io::Error {
+    std::io::Error::other(format!(
+        "The file was written to {}, but finishing the save failed: {error}",
+        target.display()
+    ))
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -23,11 +32,13 @@ fn sync_parent(target: &Path) -> std::io::Result<()> {
 /// Gives tmp the name target only if nothing has it, and syncs the folder.
 #[cfg(not(target_os = "windows"))]
 pub fn publish_new(tmp: &Path, target: &Path) -> std::io::Result<()> {
-    match rename_exclusive(tmp, target) {
+    let cleaned = match rename_exclusive(tmp, target) {
         Err(error) if exclusive_rename_unsupported(&error) => link_or_rename(tmp, target)?,
-        result => result?,
-    }
+        renamed => Ok(renamed?),
+    };
     sync_parent(target)
+        .and(cleaned)
+        .map_err(|error| written_but(target, &error))
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -69,17 +80,18 @@ fn exclusive_rename_unsupported(error: &std::io::Error) -> bool {
 }
 
 /// For a filesystem without exclusive renames. A hard link refuses an occupied
-/// name; one without hard links leaves only a look just before the rename.
+/// name; one without hard links leaves only a look just before the rename. The
+/// inner result is the removal of tmp once target is in place.
 #[cfg(not(target_os = "windows"))]
-fn link_or_rename(tmp: &Path, target: &Path) -> std::io::Result<()> {
+fn link_or_rename(tmp: &Path, target: &Path) -> std::io::Result<std::io::Result<()>> {
     match std::fs::hard_link(tmp, target) {
-        Ok(()) => return std::fs::remove_file(tmp),
+        Ok(()) => return Ok(std::fs::remove_file(tmp)),
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => return Err(error),
         Err(_) => {}
     }
     match std::fs::symlink_metadata(target) {
         Ok(_) => Err(std::io::ErrorKind::AlreadyExists.into()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => std::fs::rename(tmp, target),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => std::fs::rename(tmp, target).map(Ok),
         Err(error) => Err(error),
     }
 }
@@ -137,7 +149,9 @@ mod tests {
     #[cfg(not(target_os = "windows"))]
     #[test]
     fn publishes_a_new_name_without_replacing_an_occupant() {
-        for publish in [publish_new, link_or_rename] {
+        let ways: [fn(&Path, &Path) -> std::io::Result<()>; 2] =
+            [publish_new, |tmp, target| link_or_rename(tmp, target)?];
+        for publish in ways {
             let dir = TempDir::new("atomic-file-publish-new");
             let target = dir.join("target");
             let tmp = dir.join("target.tmp");
@@ -152,6 +166,27 @@ mod tests {
             publish(&tmp, &target).expect("free name");
             assert_eq!(fs::read_to_string(&target).expect("published"), "ours");
             assert!(!tmp.exists());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_folder_sync_says_that_the_file_was_written() {
+        use std::os::unix::fs::PermissionsExt;
+        let ways: [fn(&Path, &Path) -> std::io::Result<()>; 2] =
+            [publish_new, |tmp, target| replace(tmp, target, true)];
+        for publish in ways {
+            let dir = TempDir::new("atomic-file-unsynced");
+            let target = dir.join("target");
+            let tmp = dir.join("target.tmp");
+            fs::write(&tmp, "ours").expect("write temp");
+            // Names can change in this folder, but it cannot be opened to sync it.
+            fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o300)).expect("lock");
+            let result = publish(&tmp, &target);
+            fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).expect("unlock");
+            let message = result.expect_err("folder sync").to_string();
+            assert!(message.contains("was written to"), "{message}");
+            assert_eq!(fs::read_to_string(&target).expect("published"), "ours");
         }
     }
 }
