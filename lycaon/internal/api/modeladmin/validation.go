@@ -134,6 +134,7 @@ func providerModelUpdate(update wire.ProviderModelConfig, capabilities modelinfo
 			model.MaxTokens = prior.MaxTokens
 			model.ProviderMaxTokens = prior.ProviderMaxTokens
 			model.Temperature = prior.Temperature
+			model.ContinuationPolicy = prior.ContinuationPolicy
 			break
 		}
 	}
