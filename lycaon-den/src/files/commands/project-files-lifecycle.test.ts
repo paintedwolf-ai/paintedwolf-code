@@ -7,6 +7,7 @@ import { openFilesBuffer, resetProjectFilesForTests } from "../documents/project
 import { projectFilesState } from "../documents/files-buffer-state.ts";
 import { scheduleFilesDraftSync } from "../documents/files-draft-sync.ts";
 import {
+  copySourcePath,
   deleteSourcePath,
   nextDuplicatePath,
   renameSourcePath,
@@ -194,4 +195,21 @@ it("retries a move through its accepted operation identity", async () => {
   expect(client.renameProjectSource).not.toHaveBeenCalled();
   expect(retrySourceOperation).toHaveBeenCalledWith(PROJECT, "accepted-move");
   expect(confirmChange).toHaveBeenCalledWith(expect.objectContaining({ op: "rename", from_path: "source", path: "moved" }));
+});
+
+it("opens a copied file at the path the host gave it, and only lists a copied folder", async () => {
+  const c = clientMock();
+  c.copyProjectSource.mockImplementation(async (_pid, req) => ({ root_id: req.root_id, path: `${req.to}-host` }));
+  const hooks = { guardDirtyUnderPath: async () => "proceed" as const, confirmChange: vi.fn(), openFile: vi.fn(), rootLabelFor: () => "repo" };
+
+  await copySourcePath(c, PROJECT, { rootId: "r1", from: "notes", to: "notes copy", isDir: false }, hooks, "chat");
+  expect(c.copyProjectSource).toHaveBeenCalledExactlyOnceWith(
+    PROJECT, expect.objectContaining({ root_id: "r1", from: "notes", to: "notes copy" }), "chat", expect.anything(),
+  );
+  expect(hooks.confirmChange).toHaveBeenLastCalledWith(expect.objectContaining({ op: "create", path: "notes copy-host", is_dir: false }));
+  expect(hooks.openFile).toHaveBeenCalledExactlyOnceWith({ rootId: "r1", rootLabel: "repo", path: "notes copy-host" });
+
+  await copySourcePath(c, PROJECT, { rootId: "r1", from: "src", to: "src copy", isDir: true }, hooks, "chat");
+  expect(hooks.confirmChange).toHaveBeenLastCalledWith(expect.objectContaining({ op: "create", path: "src copy-host", is_dir: true }));
+  expect(hooks.openFile).toHaveBeenCalledOnce();
 });

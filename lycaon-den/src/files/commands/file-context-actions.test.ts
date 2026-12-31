@@ -18,7 +18,7 @@ import { resetAppStateSnapshotForTests } from "../../store/app-state-snapshot.ts
 import { required } from "../../test/at.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { copyToClipboard } from "../../utils/clipboard.ts";
-import { ensureProject, projectFilesState, setFilesStore } from "../documents/files-buffer-state.ts";
+import { ensureProject, projectFilesState, setFilesStore, type FileBuffer } from "../documents/files-buffer-state.ts";
 import { openFilesBuffer } from "../documents/project-files-buffer-lifecycle.ts";
 import { chatLocationsEpoch, recordChatLocations } from "../source/chat-locations.ts";
 import { recordOutsideRoot } from "../source/outside-namespace.ts";
@@ -47,9 +47,9 @@ const location: SourceChatLocation = {
   id: "loc", root_id: "outside", session_id: "chat", kind: "folder", label: "notes",
   anchor: "home/me/notes", path: "/home/me/notes", available: true, hidden: false,
 };
-function actionsFor(project: string, client: () => LycaonClient | null, openFileInNewWindow?: (rootId: string, path: string, title: string, fileId?: string) => void) {
+function actionsFor(project: string, client: () => LycaonClient | null, openFileInNewWindow?: (rootId: string, path: string, title: string, fileId?: string) => void,
+  activeBuffer: () => FileBuffer | null = () => null) {
   const projectId = () => project;
-  const activeBuffer = () => null;
   const paths = createFilePathIntents({
     projectId, filesRoots, activeBuffer, rootLabelFor: () => "project", openReviewRowFile: vi.fn(),
   });
@@ -288,4 +288,26 @@ it("formats worker paths, refuses external open/mutations on worker targets, and
   expect(setRenaming).not.toHaveBeenCalled();
   expect(setTrashConfirm).not.toHaveBeenCalled();
   clearWorkerWorkspacesForTests();
+});
+
+it("copies the address a project file's menus and info card name", () => {
+  const project = "copy-address-project";
+  const key = openFilesBuffer(project, { rootId: "attached", rootLabel: "project", path: "src/app.ts", intent: "permanent" });
+  const activeBuffer = () => projectFilesState(project).byKey[key] ?? null;
+  const info = createFilePathIntents({
+    projectId: () => project, filesRoots, activeBuffer, rootLabelFor: () => "project", openReviewRowFile: vi.fn(),
+  }).activeInfoActions();
+  const actions = actionsFor(project, () => null, undefined, activeBuffer);
+  const copied = (copy: () => void) => {
+    vi.mocked(copyToClipboard).mockClear();
+    copy();
+    return vi.mocked(copyToClipboard).mock.calls;
+  };
+
+  expect(copied(() => actions.copyTabPath(key))).toEqual([["/home/me/project/src/app.ts"]]);
+  expect(copied(() => actions.copyTabRelativePath(key))).toEqual([["src/app.ts"]]);
+  expect(copied(() => actions.copyPathLine("", 12))).toEqual([["/home/me/project/src/app.ts:12"]]);
+  expect(copied(() => actions.copyRelativePathLine("", 12))).toEqual([["src/app.ts:12"]]);
+  expect(copied(() => info?.copyPath())).toEqual([["/home/me/project/src/app.ts"]]);
+  expect(copied(() => info?.copyRelativePath())).toEqual([["src/app.ts"]]);
 });
