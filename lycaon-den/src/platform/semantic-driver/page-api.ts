@@ -4,6 +4,7 @@ import {
   type Json,
   type PointerReach,
   type TargetOpts,
+  accessibleName,
   describeElement,
   findTarget,
   isDisabled,
@@ -116,27 +117,12 @@ function boundedText(root: Element, maxLength: number): string {
 }
 
 function boundedAccessibleName(el: Element, maxLength: number): string {
-  const labelledBy = el.getAttribute("aria-labelledby")?.slice(0, 1_024);
-  if (labelledBy) {
-    let joined = "";
-    for (const id of labelledBy.split(/\s+/)) {
-      const label = document.getElementById(id);
-      if (!label) continue;
-      const text = boundedText(label, maxLength - joined.length);
-      if (text) joined += `${joined ? " " : ""}${text}`;
-      if (joined.length >= maxLength) break;
-    }
-    if (joined) return joined.slice(0, maxLength);
-  }
-  const aria = (el.getAttribute("aria-label") ?? "").trim();
-  if (aria) return aria.slice(0, maxLength);
-  if (el instanceof SVGElement) {
-    const titleEl = el.querySelector("title");
-    if (titleEl && titleEl.textContent?.trim()) {
-      return titleEl.textContent.trim().slice(0, maxLength);
-    }
-  }
-  return boundedText(el, maxLength);
+  return accessibleName(el, (node) => boundedText(node, maxLength)).slice(0, maxLength);
+}
+
+/** What a control shows: a text area's live value, since its child text is only the initial one. */
+function shownText(el: Element, maxLength: number): string {
+  return el instanceof HTMLTextAreaElement ? el.value.trim().slice(0, maxLength) : boundedText(el, maxLength);
 }
 
 function interactiveMap(): { items: Json[]; truncated: boolean } {
@@ -160,7 +146,7 @@ function interactiveMap(): { items: Json[]; truncated: boolean } {
       type: el instanceof HTMLInputElement ? el.type : undefined,
       checked: el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio") ? el.checked : undefined,
       role: el.getAttribute("role") ?? undefined,
-      text: boundedText(el, 80) || undefined,
+      text: shownText(el, 80) || undefined,
       name: name || undefined,
       testid: el.getAttribute("data-testid") || undefined,
       disabled: isDisabled(el),

@@ -66,13 +66,18 @@ export function resolve(testidOrSelector: string): HTMLElement | null {
 
 const INTERACTIVE = "button, [role=button], a, [role=link], input, textarea, select, [data-testid]";
 
-/** Resolve an accessible name. */
-export function accessibleName(el: Element): string {
+const wholeText = (node: Element): string => (node.textContent ?? "").trim();
+
+/** Resolve an accessible name; `textOf` reads an element's text, so a caller can bound it. */
+export function accessibleName(el: Element, textOf: (node: Element) => string = wholeText): string {
   const labelledBy = el.getAttribute("aria-labelledby");
   if (labelledBy) {
     const joined = labelledBy
       .split(/\s+/)
-      .map((id) => (document.getElementById(id)?.textContent ?? "").trim())
+      .map((id) => {
+        const label = document.getElementById(id);
+        return label ? textOf(label) : "";
+      })
       .filter(Boolean)
       .join(" ");
     if (joined) return joined;
@@ -82,14 +87,15 @@ export function accessibleName(el: Element): string {
   if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
     if (el.id) {
       const lab = document.querySelector<HTMLLabelElement>(`label[for="${cssEscape(el.id)}"]`);
-      const fromFor = (lab?.textContent ?? "").trim();
+      const fromFor = lab ? textOf(lab) : "";
       if (fromFor) return fromFor;
     }
     const wrap = el.closest("label");
-    const fromWrap = wrap ? (wrap.textContent ?? "").trim() : "";
+    const fromWrap = wrap ? textOf(wrap) : "";
     if (fromWrap) return fromWrap;
     const placeholder = "placeholder" in el ? String(el.placeholder ?? "").trim() : "";
-    if (placeholder) return placeholder;
+    // A field's contents are its value, never its name.
+    return placeholder;
   }
   if (el instanceof SVGElement) {
     const titleEl = el.querySelector("title");
@@ -97,7 +103,7 @@ export function accessibleName(el: Element): string {
       return titleEl.textContent.trim();
     }
   }
-  return (el.textContent ?? "").trim();
+  return textOf(el);
 }
 
 /** Find a control by label text. */

@@ -284,6 +284,32 @@ describe("semantic driver visibility and selector resolution", () => {
   });
 });
 
+describe("semantic driver state text", () => {
+  afterEach(() => {
+    delete window.__lycaonDriver;
+    document.body.replaceChildren();
+  });
+
+  it("names a field by its label and reports a text area's live value", () => {
+    document.body.innerHTML = `
+      <label for="note">Release note</label><textarea id="note">first draft</textarea>
+      <textarea id="unnamed">initial</textarea>
+      <button id="save">Save</button>
+    `;
+    for (const el of document.querySelectorAll("textarea, button")) {
+      Object.defineProperty(el, "offsetParent", { get: () => document.body });
+    }
+    document.querySelector<HTMLTextAreaElement>("#note")!.value = "typed since";
+    document.querySelector<HTMLTextAreaElement>("#unnamed")!.value = "";
+    const items = installLycaonDriver().state().interactive as { id: string; name?: string; text?: string }[];
+    expect(items.map(({ id, name, text }) => ({ id, name, text }))).toEqual([
+      { id: "note", name: "Release note", text: "typed since" },
+      { id: "unnamed", name: undefined, text: undefined },
+      { id: "save", name: "Save", text: "Save" },
+    ]);
+  });
+});
+
 describe("semantic driver select option identity and disabled guards", () => {
   beforeEach(() => {
     delete window.__lycaonPending;
