@@ -67,6 +67,8 @@ func newRestartWorld(t *testing.T, h *wiring.Harness, base string, wholeProject 
 // returns its operation. stop replaces a step of the real removal.
 func (w *restartWorld) crash(stop func(*projectremoval.Owner)) string {
 	w.t.Helper()
+	request, _ := w.ask()
+	request.OperationID, request.RemoveExtensions = uuid.NewString(), []string{}
 	run := w.owner.Run
 	answered, stopped := make(chan struct{}), make(chan struct{})
 	w.owner.Run = func(ctx context.Context, work func(context.Context)) {
@@ -77,10 +79,6 @@ func (w *restartWorld) crash(stop func(*projectremoval.Owner)) string {
 		})
 	}
 	stop(w.owner)
-	request := wire.ProjectRemovalRequest{OperationID: uuid.NewString(), RemoveExtensions: []string{}, Force: true}
-	if !w.c.wholeProject {
-		request.RootID = w.project.Roots[0].ID
-	}
 	body, err := json.Marshal(request)
 	testutil.FailErr(w.t, "encode the removal", err)
 	w.call(http.MethodPost, "/removals", string(body), http.StatusAccepted)

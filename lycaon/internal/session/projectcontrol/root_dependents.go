@@ -22,6 +22,8 @@ type RootDependentWorker struct {
 	SessionID string           `json:"session_id"`
 	AgentType string           `json:"agent_type,omitempty"`
 	Status    api.WorkerStatus `json:"status"`
+	// OwnSessionID is the worker's own session, which works for no one else.
+	OwnSessionID string `json:"own_session_id,omitempty"`
 }
 
 // RootDependentOverlay is a settled worker's open change to a root: its merge is
@@ -37,7 +39,8 @@ type RootDependentOverlay struct {
 	MergedFiles []string `json:"merged_files,omitempty"`
 }
 
-// RootDependentSession is a chat that prepares or runs a turn.
+// RootDependentSession is a chat that prepares or runs a turn. The session of a
+// listed worker is part of that worker.
 type RootDependentSession struct {
 	SessionID string            `json:"session_id"`
 	Title     string            `json:"title,omitempty"`
@@ -221,10 +224,13 @@ func (d RootDependents) Running() []string {
 }
 
 // Adds reports whether live holds work or documents that are not in d. The
-// change of a worker in d is not new.
+// change of a worker in d is not new, nor is its session.
 func (d RootDependents) Adds(live RootDependents) bool {
 	return adds(d.Workers, live.Workers, func(w RootDependentWorker) string { return w.JobID }) ||
-		adds(d.Sessions, live.Sessions, func(s RootDependentSession) string { return s.SessionID }) ||
+		slices.ContainsFunc(live.Sessions, func(s RootDependentSession) bool {
+			return !d.runsWorkerIn(s.SessionID) &&
+				!slices.ContainsFunc(d.Sessions, func(known RootDependentSession) bool { return known.SessionID == s.SessionID })
+		}) ||
 		adds(d.BackgroundProcesses, live.BackgroundProcesses, func(p RootDependentBackgroundProcess) string {
 			return p.ProjectBackgroundProcess.SessionID + "\x00" + p.ProjectBackgroundProcess.ProcessID
 		}) ||
@@ -233,6 +239,10 @@ func (d RootDependents) Adds(live RootDependents) bool {
 			return !slices.ContainsFunc(d.Overlays, func(known RootDependentOverlay) bool { return known.OverlayID == o.OverlayID }) &&
 				!slices.ContainsFunc(d.Workers, func(w RootDependentWorker) bool { return w.JobID == o.JobID })
 		})
+}
+
+func (d RootDependents) runsWorkerIn(sessionID string) bool {
+	return slices.ContainsFunc(d.Workers, func(w RootDependentWorker) bool { return w.OwnSessionID == sessionID })
 }
 
 func adds[T any](known, live []T, key func(T) string) bool {
@@ -375,7 +385,7 @@ func (m *Service) dependentsOf(ctx context.Context, projectID string, roots []pr
 			}
 			sessionIDs[sess.ID] = struct{}{}
 			// A chat reaches every folder of its project.
-			if sess.Status.IsWorking() {
+			if sess.Status.IsWorking() && !out.runsWorkerIn(sess.ID) {
 				out.Sessions = append(out.Sessions, RootDependentSession{SessionID: sess.ID, Title: strings.TrimSpace(sess.Title), Status: sess.Status})
 			}
 		}
@@ -402,10 +412,11 @@ func (m *Service) addWorkerDependents(ctx context.Context, out *RootDependents, 
 		}
 		if unsettled {
 			out.Workers = append(out.Workers, RootDependentWorker{
-				JobID:     task.ID,
-				SessionID: task.ParentSessionID,
-				AgentType: task.AgentType,
-				Status:    task.Status,
+				JobID:        task.ID,
+				SessionID:    task.ParentSessionID,
+				AgentType:    task.AgentType,
+				Status:       task.Status,
+				OwnSessionID: task.ChildSessionID,
 			})
 			continue
 		}

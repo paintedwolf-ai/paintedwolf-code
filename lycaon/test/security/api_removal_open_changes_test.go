@@ -237,14 +237,28 @@ func (w *openChangeWorld) call(method, path, body string, want int) []byte {
 	return got.Body.Bytes()
 }
 
-func (w *openChangeWorld) remove(force bool) removalAnswer {
+// ask sends a plain removal. The request it returns confirms the work that the
+// answer names.
+func (w *openChangeWorld) ask() (wire.ProjectRemovalRequest, wire.ProjectRemovalResult) {
 	w.t.Helper()
-	removal := wire.ProjectRemovalRequest{Force: force}
+	var removal wire.ProjectRemovalRequest
 	if !w.c.wholeProject {
 		removal.RootID = w.project.Roots[0].ID
 	}
 	result, err := contractfixture.SettleRemoval(w.t.Context(), w.h.Server, w.project.ID, removal)
-	testutil.FailErr(w.t, "remove", err)
+	testutil.FailErr(w.t, "ask for the removal", err)
+	removal.Force, removal.DependentsDigest = true, result.DependentsDigest
+	return removal, result
+}
+
+func (w *openChangeWorld) remove(force bool) removalAnswer {
+	w.t.Helper()
+	confirmed, result := w.ask()
+	if force && confirmed.DependentsDigest != "" {
+		var err error
+		result, err = contractfixture.SettleRemoval(w.t.Context(), w.h.Server, w.project.ID, confirmed)
+		testutil.FailErr(w.t, "remove", err)
+	}
 	removed := result.ProjectState == "deleted"
 	if !w.c.wholeProject {
 		var kept wire.Project
