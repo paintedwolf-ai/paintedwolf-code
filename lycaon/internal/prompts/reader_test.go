@@ -68,6 +68,7 @@ func TestReaderHeldComposesOfferedToolsAndReachMarks(t *testing.T) {
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "load tool profiles", err)
 
+	stopsJobs := toolcontract.ReachCommandTokenPrefix + string(toolcontract.TokenSessionProcessControl)
 	for _, tc := range []struct {
 		name            string
 		profileID       string
@@ -87,6 +88,7 @@ func TestReaderHeldComposesOfferedToolsAndReachMarks(t *testing.T) {
 			wantRequestable: []string{"fetch_url"},
 			wantHeld: map[string]bool{
 				"command":                             true,
+				stopsJobs:                             true,
 				"recall":                              true,
 				toolcontract.ReachCommandMutation:     true,
 				toolcontract.ReachCommandExternalExec: true,
@@ -95,6 +97,7 @@ func TestReaderHeldComposesOfferedToolsAndReachMarks(t *testing.T) {
 			},
 			wantReachable: map[string]bool{
 				"command":                             true,
+				stopsJobs:                             true,
 				"recall":                              true,
 				"fetch_url":                           true,
 				toolcontract.ReachCommandMutation:     true,
@@ -116,6 +119,7 @@ func TestReaderHeldComposesOfferedToolsAndReachMarks(t *testing.T) {
 			wantReachable: map[string]bool{
 				"recall":                          true,
 				"command":                         true,
+				stopsJobs:                         true,
 				toolcontract.ReachCommandMutation: true,
 			},
 		},
@@ -142,9 +146,11 @@ func TestReaderHeldComposesOfferedToolsAndReachMarks(t *testing.T) {
 			wantRequestable: []string{"source_history"},
 			wantHeld: map[string]bool{
 				"command": true,
+				stopsJobs: true,
 			},
 			wantReachable: map[string]bool{
 				"command":        true,
+				stopsJobs:        true,
 				"source_history": true,
 			},
 		},
@@ -162,6 +168,7 @@ func TestReaderHeldComposesOfferedToolsAndReachMarks(t *testing.T) {
 				"recall":                              true,
 				"request_tools":                       true,
 				"command":                             true,
+				stopsJobs:                             true,
 				toolcontract.ReachCommandMutation:     true,
 				toolcontract.ReachCommandExternalExec: true,
 				toolcontract.ReachCommandExternalExecSelector: true,
@@ -182,6 +189,7 @@ func TestReaderHeldComposesOfferedToolsAndReachMarks(t *testing.T) {
 				"recall":        true,
 				"request_tools": true,
 				"command":       true,
+				stopsJobs:       true,
 			},
 		},
 	} {

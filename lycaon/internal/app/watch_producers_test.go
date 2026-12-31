@@ -263,6 +263,7 @@ func TestWatchProducersHooksAndOutcomeBridge(t *testing.T) {
 		Categories:    []api.ScanCategory{"security", "quality"},
 		FindingsCount: 1,
 	})
+	testdbseed.InsertWorkerJob(t, database, "job-1", "child-bridge-1")
 	jobOwner := watch.JobOwner("child-bridge-1", "job-1")
 	jobOwner.ProjectID = testdbseed.DefaultProjectID
 	jobWatch, err := ws.Register(t.Context(), watch.RegisterRequest{

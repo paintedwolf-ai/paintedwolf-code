@@ -505,6 +505,7 @@ func TestAfterToolDeliversEveryUnlistedValueAndWebPageObservation(t *testing.T) 
 		}, nil)
 
 	out, facts := mgr.ToolPolicy.AfterTool(ctx, sess, "command", map[string]any{}, "{}", 1, raised)
+	out += facts.HostNote
 	if !facts.HasCode(policycode.RecordsValueUnknown) {
 		t.Fatalf("missing RECORDS_VALUE_UNKNOWN in facts: %v", facts.Codes)
 	}
@@ -530,6 +531,7 @@ func TestAfterToolDeliversEveryUnlistedValueAndWebPageObservation(t *testing.T) 
 			"host": "second.example.test", "bytes": "2400", "content_type": "text/html",
 		}, &api.FeedbackSubject{Kind: "host", ID: "second.example.test"})
 	pageOut, pageFacts := mgr.ToolPolicy.AfterTool(ctx, sess, "command", map[string]any{}, "{}", 1, pages)
+	pageOut += pageFacts.HostNote
 	if !pageFacts.HasCode(policycode.HttpRequestWebPage) {
 		t.Fatalf("missing HTTP_REQUEST_WEB_PAGE in facts: %v", pageFacts.Codes)
 	}

@@ -82,6 +82,7 @@ func onlyRecord(t *testing.T, engine *Runtime, jobID string) recovery.Interrupte
 
 func TestCancelKeepsTheMaterializedBranchAndItsInterruptedFiles(t *testing.T) {
 	f := newEngineFixture(t)
+	f.losePublications()
 	writeTreeFile(t, f.project, "gone.txt", "deleted by the worker\n")
 	writeTreeFile(t, f.project, "dir/inner.txt", "under a replaced directory\n")
 	writeTreeFile(t, f.project, "esc/inner.txt", "under a directory replaced by a link\n")
@@ -427,6 +428,7 @@ func TestCancelNamesTheLinkedFilesOfATreeKeptWhole(t *testing.T) {
 
 func TestCancelDuringPreparationRetainsThePartialTree(t *testing.T) {
 	f := newEngineFixture(t)
+	f.losePublications()
 	task := f.claimMaterializedWorker()
 	testutil.FailErr(t, "partial seed", os.Remove(filepath.Join(task.WorkspaceRoot, "keep.txt")))
 	testutil.FailErr(t, "closed dir", os.Mkdir(filepath.Join(task.WorkspaceRoot, "closed"), 0o755))
@@ -483,7 +485,7 @@ func TestCancelWithoutARecoveryCoordinatorStaysUnresolved(t *testing.T) {
 	f := newEngineFixture(t)
 	task := f.claimMaterializedWorker()
 	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "unpromoted edit\n")
-	blockPublication(t, task.WorkspaceRoot)
+	f.closeStore()
 	unrecorded := workspace.NewManager(f.engine.BranchRoot, platform.NewSelector(platform.Config{}), workspace.Filesystem{})
 	f.engine.Queue.Branches.SetWorkerWorkspaceManager(unrecorded)
 
@@ -579,12 +581,6 @@ func TestRetentionRetriesAcrossARestartWithoutDuplicating(t *testing.T) {
 
 func materializedSelector() *adapter.Selector {
 	return adapter.NewSelector("", nil, nil, adapter.NewEagerCopyAdapter())
-}
-
-func blockPublication(t *testing.T, root string) {
-	t.Helper()
-	writeTreeFile(t, root, "unreadable.txt", "no read bit\n")
-	testutil.FailErr(t, "remove read bit", os.Chmod(filepath.Join(root, "unreadable.txt"), 0))
 }
 
 func (f *engineFixture) reconcile() {
