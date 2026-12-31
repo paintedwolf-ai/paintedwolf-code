@@ -154,6 +154,7 @@ func TestWorkerBranchClaimAndReusePreservesSnapshotLineage(t *testing.T) {
 	if err != nil || !won {
 		t.Fatalf("fail round 1: won=%v err=%v", won, err)
 	}
+	testutil.FailErr(t, "deliver round 1", q.MarkOutcomeDelivered(ctx, round1.ID))
 
 	// 2. Between claims, trunk advances A (v1) -> B (v2) -> A (v3) so disk bytes return to "A\n".
 	testutil.FailErr(t, "write trunk B", os.WriteFile(filepath.Join(dir, "main.go"), []byte("B\n"), 0o644))

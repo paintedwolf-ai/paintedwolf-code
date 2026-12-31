@@ -88,14 +88,6 @@ func hostCancellationResult(ctx context.Context, task api.WorkerTask, reason str
 	}
 }
 
-// reportedPaths are the paths a worker was given, which its change summary groups by.
-func reportedPaths(task *api.WorkerTask) []string {
-	if paths := task.EffectiveScope().Paths; len(paths) > 0 {
-		return paths
-	}
-	return task.Files
-}
-
 func (deps ChangeReportDeps) messages(ctx context.Context, sessionID string) []api.Message {
 	if deps.Messages != nil && strings.TrimSpace(sessionID) != "" {
 		if msgs, err := deps.Messages(ctx, sessionID); err == nil {

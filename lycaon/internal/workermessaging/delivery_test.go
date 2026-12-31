@@ -274,14 +274,20 @@ func TestOversizedExceptionAllowedOncePerCoordinatorRequest(t *testing.T) {
 				})
 			}
 
-			// Each worker sends two 9,000-byte messages (exceeding the per-worker share and summing > 16,384 across two workers).
+			// Seed historical messages larger than the current write limit and the per-worker share.
 			const msgSize = 9000
 			wantPerWorker := map[string][]string{}
 			for wi, w := range workers {
 				for mi := range 2 {
 					prefix := fmt.Sprintf("%s-m%d:", w.name, mi+1)
 					body := prefix + strings.Repeat(strconv.Itoa(wi), msgSize-len(prefix))
-					_, err := f.records.AppendMessage(t.Context(), w.actor, workerrecords.Op{ID: fmt.Sprintf("op-%d-%d", wi, mi)}, w.id, workerrecords.MessageSpec{Body: body})
+					id := fmt.Sprintf("op-%d-%d", wi, mi)
+					err := db.New(f.db).InsertWorkerMessage(t.Context(), db.InsertWorkerMessageParams{
+						ID: id, WorkerID: w.id, Seq: int64(mi + 1),
+						SenderRole: string(w.actor.Role), SenderID: w.actor.PrincipalID,
+						RecipientRole: string(workerrecords.RoleCoordinator),
+						Body:          body, OperationID: id, CreatedAt: now,
+					})
 					testutil.FailErr(t, "append "+prefix, err)
 					wantPerWorker[w.name] = append(wantPerWorker[w.name], body)
 				}

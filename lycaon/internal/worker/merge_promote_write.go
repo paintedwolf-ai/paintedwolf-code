@@ -41,7 +41,7 @@ func (s *MergeService) recordPromoteOutput(ctx context.Context, sessionID, jobID
 	if s == nil || out == nil {
 		return
 	}
-	handles := s.resolveOverlaps(ctx, out)
+	handles := resolveOverlayOverlapHandles(ctx, s.Names, out)
 	settlePromoteOrder(out, scope)
 	// The plan addresses jobs. The tool and its spill address settled results.
 	jobs := *out
@@ -200,6 +200,9 @@ type promoteFinishInput struct {
 }
 
 func (s *MergeService) finishPromoteState(ctx context.Context, in promoteFinishInput) error {
+	if s.beforeSettle != nil {
+		s.beforeSettle()
+	}
 	roots := s.taskRootRefs(ctx, in.task)
 	fullPaths := in.expectedPaths
 	if in.checkpointID == "" {

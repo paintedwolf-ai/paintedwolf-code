@@ -244,6 +244,22 @@ func (unreadableWorkerLedger) ListPendingOutcomes(context.Context) ([]api.Worker
 	return nil, errors.New("worker ledger unreadable")
 }
 
+func (unreadableWorkerLedger) ListPendingOutcomesForParent(context.Context, string, string) ([]api.WorkerTask, error) {
+	return nil, errors.New("worker ledger unreadable")
+}
+
+func (unreadableWorkerLedger) ListPendingOverlaysForParent(context.Context, string, string) ([]api.WorkerTask, error) {
+	return nil, errors.New("worker ledger unreadable")
+}
+
+func (unreadableWorkerLedger) ReadTask(context.Context, string) (*api.WorkerTask, bool, error) {
+	return nil, false, errors.New("worker ledger unreadable")
+}
+
+func (unreadableWorkerLedger) ParentGeneration(context.Context, string) (int64, error) {
+	return 0, errors.New("worker ledger unreadable")
+}
+
 func (unreadableWorkerLedger) Get(string) (*api.WorkerTask, bool) {
 	return nil, false
 }

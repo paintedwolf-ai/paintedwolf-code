@@ -118,12 +118,18 @@ func runStackedAncestorEvidenceErrorCases(t *testing.T) {
 		)
 		promDir := filepath.Join(fx.cpStore.RootDir(), "promotions")
 		testutil.FailErr(t, "mkdir promotions", os.MkdirAll(promDir, 0o700))
-		testutil.FailErr(t, "corrupt promotion record", os.WriteFile(filepath.Join(promDir, "tx-parent.json"), []byte("{broken"), 0o600))
-		_, err := fx.coord.ResolveStackedPromotionPlan(t.Context(), recovery.StackedPromotionRequest{
-			ChildCheckpointID: "child", TargetRoots: map[string]string{"primary": project}, Promoter: promoter,
-		})
-		if err == nil {
-			t.Fatal("expected error for unreadable promotion record")
+		for _, raw := range []string{
+			"{broken", "{}",
+			`{"transaction_id":"tx-other","checkpoint_id":"parent","state":"applied","file_promotion_status":"completed","ref_import_status":"skipped"}`,
+			`{"transaction_id":"tx-parent","checkpoint_id":"parent","state":"applied"}`,
+		} {
+			testutil.FailErr(t, "corrupt promotion record", os.WriteFile(filepath.Join(promDir, "tx-parent.json"), []byte(raw), 0o600))
+			_, err := fx.coord.ResolveStackedPromotionPlan(t.Context(), recovery.StackedPromotionRequest{
+				ChildCheckpointID: "child", TargetRoots: map[string]string{"primary": project}, Promoter: promoter,
+			})
+			if err == nil {
+				t.Fatalf("accepted unreadable promotion record %s", raw)
+			}
 		}
 	})
 
@@ -389,10 +395,24 @@ func TestFoldedParentDoesNotReofferDroppedEdits(t *testing.T) {
 			testutil.FailErr(t, "conflict", os.WriteFile(target, []byte("local\n"), 0o644))
 			a := layeredfs.QualifiedPath{RootID: "primary", Rel: "a"}
 			roots := map[string]string{"primary": project}
-			testutil.FailErr(t, "keep target and land child", promoteStackedAndCommit(t, fx.coord, recovery.StackedPromotionRequest{
+			req := recovery.StackedPromotionRequest{
 				ChildCheckpointID: "child", TargetRoots: roots, Promoter: promoter, Unlanded: []string{"parent"},
 				Resolutions: map[layeredfs.QualifiedPath]checkpoint.ConflictResolution{a: {Choice: checkpoint.ResolutionKeepTarget}},
-			}))
+			}
+			tx, err := checkpoint.BeginTransaction(checkpoint.TransactionConfig{Dir: filepath.Join(t.TempDir(), "tx"), ID: "first"})
+			testutil.FailErr(t, "begin", err)
+			req.Transaction = tx
+			_, err = fx.coord.PromoteStackedCheckpoint(t.Context(), req)
+			testutil.FailErr(t, "apply before rollback", err)
+			testutil.FailErr(t, "rollback", tx.Rollback(t.Context()))
+			if _, err := os.Stat(filepath.Join(project, "b")); !os.IsNotExist(err) {
+				t.Fatalf("child survived rollback: %v", err)
+			}
+			_, err = fx.coord.ResolveStackedPromotionPlan(t.Context(), recovery.StackedPromotionRequest{
+				ChildCheckpointID: "next", TargetRoots: roots, Promoter: promoter,
+			})
+			testutil.FailErr(t, "resolve without a dangling reference", err)
+			testutil.FailErr(t, "keep target and land child", promoteStackedAndCommit(t, fx.coord, req))
 			if got, err := os.ReadFile(target); err != nil || string(got) != "local\n" {
 				t.Fatalf("kept target = %q, %v", got, err)
 			}

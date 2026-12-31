@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -31,13 +30,7 @@ func (s *SQLStore) ListCancellationRequestsByRunID(ctx context.Context, runID st
 		api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusWaiting, api.WorkerStatusHeld, api.WorkerStatusCanceled)
 }
 
-// ListByWorkspacePath returns jobs sharing one workspace bucket.
-func (s *SQLStore) ListByWorkspacePath(ctx context.Context, workspacePath string, statuses ...api.WorkerStatus) ([]api.WorkerTask, error) {
-	return s.list(ctx, workerListScope{workspaceKey: enginepaths.ProjectKey(workspacePath)}, statuses...)
-}
-
 const defaultPendingOutcomePageLimit = 256
-
 // ListPendingOutcomes returns terminal or suspended jobs whose side effects are
 // unacknowledged. It paginates through all pages so unreadable jobs at the front
 // never hide later ones; the next pass begins at the front again so repaired
@@ -153,9 +146,7 @@ type workerListScope struct {
 	cancellationRequestedOnly                         bool
 }
 
-func (s *SQLStore) list(ctx context.Context, scope workerListScope, statuses ...api.WorkerStatus) ([]api.WorkerTask, error) {
-	var rows []db.WorkerJobs
-	var err error
+func (scope workerListScope) rows(ctx context.Context, q *db.Queries, statuses []api.WorkerStatus) ([]db.WorkerJobs, error) {
 	filter := make([]string, 0, len(statuses))
 	for _, status := range statuses {
 		filter = append(filter, string(status))
@@ -166,16 +157,18 @@ func (s *SQLStore) list(ctx context.Context, scope workerListScope, statuses ...
 	}
 	switch {
 	case scope.sessionID != "":
-		rows, err = s.queries.ListSessionWorkerJobs(ctx, db.ListSessionWorkerJobsParams{ParentSessionID: db.NullString(scope.sessionID), StatusesJson: raw.String})
+		return q.ListSessionWorkerJobs(ctx, db.ListSessionWorkerJobsParams{ParentSessionID: db.NullString(scope.sessionID), StatusesJson: raw.String})
 	case scope.workflowRunID != "":
-		rows, err = s.queries.ListWorkflowWorkerJobs(ctx, db.ListWorkflowWorkerJobsParams{WorkflowRunID: db.NullString(scope.workflowRunID), StatusesJson: raw.String})
-	case scope.workspaceKey != "":
-		rows, err = s.queries.ListWorkerJobs(ctx, raw.String)
+		return q.ListWorkflowWorkerJobs(ctx, db.ListWorkflowWorkerJobsParams{WorkflowRunID: db.NullString(scope.workflowRunID), StatusesJson: raw.String})
 	case scope.projectID != "":
-		rows, err = s.queries.ListProjectWorkerJobs(ctx, db.ListProjectWorkerJobsParams{ProjectID: scope.projectID, StatusesJson: raw.String})
+		return q.ListProjectWorkerJobs(ctx, db.ListProjectWorkerJobsParams{ProjectID: scope.projectID, StatusesJson: raw.String})
 	default:
-		rows, err = s.queries.ListWorkerJobs(ctx, raw.String)
+		return q.ListWorkerJobs(ctx, raw.String)
 	}
+}
+
+func (s *SQLStore) list(ctx context.Context, scope workerListScope, statuses ...api.WorkerStatus) ([]api.WorkerTask, error) {
+	rows, err := scope.rows(ctx, s.queries, statuses)
 	if err != nil {
 		return nil, err
 	}

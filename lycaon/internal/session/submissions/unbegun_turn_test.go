@@ -56,7 +56,7 @@ func newOwedTurn(t *testing.T) *owedTurn {
 	o.sessionID = sess.ID
 	o.svc = New(o.st.Sessions, o.st.Submissions, o.st.People, queue.New(), lifecycle.New(o.st.Sessions),
 		nil, nil, nil, &submissionstate.Service{}, &promptstate.MutexRegistry{},
-		func(ctx context.Context, _ string, _ promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
+		func(ctx context.Context, _ lifecycle.Turn, _ string, _ promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
 			defer lock.Unlock()
 			if o.refuse != nil {
 				return nil, o.refuse

@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/session/profiles"
 	sessionworkercontext "github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -240,11 +241,12 @@ func TestCompositeWorkerContextScanDigestAndInvocationPreservation(t *testing.T)
 	called := false
 	c := &workercontext.CompositeWorkerContext{
 		PromptJob: func(context.Context, *api.Session) (*api.WorkerTask, error) { return task, nil },
-		Scans: digestScans{check: func(got context.Context) {
-			if sessionworkercontext.Job(got) != task.ID {
-				t.Fatalf("scan context lost job: %q", sessionworkercontext.Job(got))
+		Scans: func(got context.Context, child *api.Session) (scan.WorkerScanLister, error) {
+			if sessionworkercontext.Job(got) != task.ID || child != sess {
+				t.Fatalf("scan context lost worker binding: %q %p", sessionworkercontext.Job(got), child)
 			}
-		}},
+			return digestScans{}, nil
+		},
 		Tools: workercontext.LegToolListerFunc(func(context.Context, *api.Session, string) []string {
 			return []string{"scan_query"}
 		}),
@@ -282,7 +284,9 @@ func TestWorkerScansRequireAnOfferedToolThatCanInspectScanIDs(t *testing.T) {
 		t.Helper()
 		calls := 0
 		builder := &workercontext.CompositeWorkerContext{
-			Scans: digestScans{check: func(context.Context) { calls++ }},
+			Scans: func(context.Context, *api.Session) (scan.WorkerScanLister, error) {
+				return digestScans{check: func(context.Context) { calls++ }}, nil
+			},
 			Tools: workercontext.LegToolListerFunc(func(context.Context, *api.Session, string) []string {
 				return offered
 			}),

@@ -181,8 +181,24 @@ func TestResultStandingsNeverGuess(t *testing.T) {
 			t.Fatalf("%s: standings %v, err %v", id, got, err)
 		}
 	}
-	if rounds, err := workeroutcomes.QuerySessionWorkerRounds(t.Context(), database, "coord"); !errors.Is(err, workeroutcomes.ErrResultStandingUnknown) {
-		t.Fatalf("rounds with an unreadable result = %+v, err %v", rounds, err)
+}
+
+func TestParentReadingRefusesMalformedSettledResult(t *testing.T) {
+	f := newLifecycleFixture(t)
+	w := f.createWorker(t, "broken", "c-broken", "path-explorer", "read", "")
+	id := f.enqueueAndAdmit(t, w, "broken-job", api.WorkerStatusRunning, api.TaskScope{Mode: api.TaskScopeModeRead}, "", nil)
+	f.settleJob(t, w, 1, id, api.WorkerStatusComplete, "complete", "", "", true)
+	if before := f.read(t); !before.Known {
+		t.Fatalf("intact reading unknown: %+v", before)
+	}
+	_, err := f.db.ExecContext(t.Context(), "UPDATE worker_jobs SET result_json = '[]' WHERE id = ?", id)
+	testutil.FailErr(t, "damage settled result", err)
+	reading, err := workeroutcomes.ReadParent(t.Context(), workeroutcomes.ReadParentRequest{
+		ProjectID: f.projectID, CoordinatorSessionID: f.parentID, WorkerEnabled: true,
+		Ledger: f.tasks, Facts: workeroutcomes.WorkerFactsPort{Records: f.records, Decisions: f.decisions},
+	})
+	if err == nil || reading.Known {
+		t.Fatalf("damaged result yielded %+v, error %v", reading, err)
 	}
 }
 
@@ -234,8 +250,8 @@ func insertFinishedJobs(t *testing.T, database *db.Store, jobs []finishedJob, as
 		SELECT value->>'id', ?, 'coord', 'implementer', value->>'status', value->>'result', 'work', 'work', '2026-05-01T10:00:00Z' FROM json_each(?)`,
 		testdbseed.DefaultProjectID, string(encoded))
 	if asRounds {
-		exec(`INSERT INTO worker_rounds (worker_id, ordinal, job_id, execution_target, operation_id, created_at, settled_at, next_round, next_refused)
-			SELECT 'worker', key + 1, value->>'id', 'local', 'op', '2026-05-01T10:00:00Z', '2026-05-01T10:01:00Z', NULLIF(value->>'next_round', 0), value->>'next_refused' FROM json_each(?)`,
+		exec(`INSERT INTO worker_rounds (worker_id, ordinal, job_id, execution_target, operation_id, created_at, settled_at, checkpoint_id, next_round, next_refused)
+			SELECT 'worker', key + 1, value->>'id', 'local', 'op', '2026-05-01T10:00:00Z', '2026-05-01T10:01:00Z', '', NULLIF(value->>'next_round', 0), value->>'next_refused' FROM json_each(?)`,
 			string(encoded))
 	}
 }

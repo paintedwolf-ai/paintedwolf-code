@@ -592,7 +592,7 @@ func (s *Store) StartWorkerRound(ctx context.Context, req StartWorkerRequest) (S
 		return StartWorkerResult{}, err
 	}
 	if review && spec.StartedBy == api.WorkerRoundStartedByDispatch {
-		if _, err := accountResultInTx(ctx, q, tx, now, req.Actor, req.ReviewOp, reviewSubject.ResultID); err != nil {
+		if err := accountResultInTx(ctx, q, tx, now, req.Actor, req.ReviewOp, reviewSubject.ResultID); err != nil {
 			return StartWorkerResult{}, err
 		}
 	}
@@ -605,17 +605,6 @@ func (s *Store) StartWorkerRound(ctx context.Context, req StartWorkerRequest) (S
 // Rounds lists a worker's rounds in order.
 func (s *Store) Rounds(ctx context.Context, actor Actor, workerID string) ([]Round, error) {
 	return actorRounds(ctx, s.q, actor, workerID)
-}
-
-// AdmissionRefused reports an admission the records turned down, so the round
-// was not recorded and its job has none. A storage error does not say that.
-func AdmissionRefused(err error) bool {
-	var moved *RoundMovedError
-	if errors.As(err, &moved) {
-		return true
-	}
-	return runstate.RunCannotContinue(err) || errors.Is(err, runstate.ErrNotFound) || errors.Is(err, ErrRoundUnsettled) || errors.Is(err, ErrWorkerClosed) ||
-		errors.Is(err, ErrMessageTooLarge) || errors.Is(err, ErrInvalidRound) || errors.Is(err, ErrWorkerNotFound) || errors.Is(err, ErrJobBinding)
 }
 
 func actorRounds(ctx context.Context, q *db.Queries, actor Actor, workerID string) ([]Round, error) {

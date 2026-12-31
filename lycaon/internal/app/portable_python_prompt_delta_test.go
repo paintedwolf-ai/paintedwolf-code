@@ -106,8 +106,10 @@ func TestPortablePythonMatchedModelRequestDelta(t *testing.T) {
 	absentYAML := rewriteCoordinatorSurfacesPython(t, baseSurfRaw, "absent")
 
 	// The standing prompt renders the workspace path and project root label.
-	// Give all three independent sessions the same values.
+	// Give all three independent sessions the same non-empty workspace so
+	// RepoKnownEmpty stays deterministically false while background indexing runs.
 	wsDir := t.TempDir()
+	testutil.FailErr(t, "seed matched workspace file", os.WriteFile(filepath.Join(wsDir, "README.md"), []byte("# matched project\n"), 0o644))
 
 	measure := func(variant, surfaceOverlay string) variantPromptMetrics {
 		t.Helper()

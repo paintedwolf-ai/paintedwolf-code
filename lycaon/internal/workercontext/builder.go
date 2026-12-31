@@ -10,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/repoinfo"
-	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/session/profiles"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
@@ -36,7 +35,7 @@ type CompositeWorkerContext struct {
 	PromptJob     func(context.Context, *api.Session) (*api.WorkerTask, error)
 	Runs          WorkflowRuns
 	Tools         LegToolLister
-	Scans         scan.WorkerScanLister
+	Scans         WorkerScans
 	AgentsMDChain AgentsMDChainBuilder
 	Repo          repoinfo.Provider
 	Topology      func(workflowID string) string
@@ -98,11 +97,11 @@ func (c *CompositeWorkerContext) BuildWorkerPromptContext(ctx context.Context, c
 	} else if len(checklist) > 0 {
 		out.Checklist = checklist
 	}
-	var scans scan.WorkerScanLister
+	var scans WorkerScans
 	if c != nil {
 		scans = c.Scans
 	}
-	out, err = attachWorkerScanDigest(ctx, out, sess.WorkspacePath, runID, scans)
+	out, err = attachWorkerScanDigest(ctx, out, sess, runID, scans)
 	if err != nil {
 		return out, err
 	}

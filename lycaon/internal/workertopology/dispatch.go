@@ -39,7 +39,7 @@ func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string) (*or
 
 	actor := coordinatorActorForSession(batchCopy.SessionID)
 	roundOp := workerrecords.Op{ID: "topology:" + batchID + ":round:" + unitID}
-	if kind, raw, exists, err := r.Records.Operation(ctx, actor, roundOp.ID); err != nil {
+	if kind, raw, exists, err := r.Records.Operation(ctx, actor, roundOp); err != nil {
 		return nil, err
 	} else if exists {
 		if kind != "admit_round" {

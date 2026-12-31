@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
+	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -155,8 +156,8 @@ func (w *keptWorker) work(task *api.WorkerTask) {
 
 // view is the mounted view that serves the round's workspace, or nil if it is a plain folder.
 func (w *keptWorker) view(task *api.WorkerTask) *adapter.PreparedView {
-	state, readErr := workspace.BranchWorkspaceState(task.WorkspaceRoot)
-	if readErr != nil || state.Availability != workspace.BranchPresent || !w.kind.mounted {
+	state, ok := workspace.BranchWorkspaceState(task.WorkspaceRoot)
+	if !ok || !w.kind.mounted {
 		return nil
 	}
 	view, _ := adaptertest.LiveView(w.bound, state.Identity.ViewID)
@@ -511,11 +512,11 @@ type contestedWorkspaces struct {
 
 func (c *contestedWorkspaces) DestroyWorkerWorkspace(ctx context.Context, binding *workspace.Binding) error {
 	contested := *binding
-	contested.Removal = func(ctx context.Context) (workspace.RemovalGrounds, error) {
+	contested.ReleaseReference = func(proof *recovery.WorkingProof) (bool, error) {
 		if err := c.during(binding.Root); err != nil {
-			return workspace.RemovalGrounds{}, err
+			return false, err
 		}
-		return binding.Removal(ctx)
+		return binding.ReleaseReference(proof)
 	}
 	if err := c.before(binding.Root); err != nil {
 		return err
@@ -534,13 +535,15 @@ func TestLandingAndEvictionDoNotWaitForEachOther(t *testing.T) {
 			w.merge.Workspace = &contestedWorkspaces{Manager: w.engine.Workspace,
 				before: func(root string) error {
 					contested++
-					hold, err := workspace.HoldBranch(t.Context(), root)
-					hold.Release()
+					release, err := workspace.HoldBranchAddress(t.Context(), w.stateRoot, root)
+					if err == nil {
+						release()
+					}
 					return err
 				},
 				during: func(root string) error {
 					contested++
-					if err := w.engine.Workspace.EvictWorkerBranch(t.Context(), root); !errors.Is(err, workspace.ErrBranchInUse) {
+					if err := workspace.EvictJobTree(t.Context(), w.stateRoot, root, nil); !errors.Is(err, workspace.ErrBranchInUse) {
 						t.Errorf("evict a workspace that is being removed: %v", err)
 					}
 					return nil

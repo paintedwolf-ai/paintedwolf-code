@@ -81,7 +81,7 @@ func safeComponent(id string) bool {
 }
 
 // validateJournal refuses any record no build writes, before recovery touches a target.
-func (txn *Transaction) validateJournal(tx transactionJournal) error {
+func validateJournal(tx transactionJournal) error {
 	if tx.Version != transactionVersion || !safeComponent(tx.ID) {
 		return ErrInvalidManifest
 	}
@@ -217,7 +217,7 @@ func validateJournalRefs(tx transactionJournal) error {
 	}
 	for _, ref := range tx.Refs {
 		key := ref.RootID + "\x00" + ref.Name
-		if _, known := tx.Roots[ref.RootID]; !known || allowed[key] != ref.After || !isHexOID(ref.After) || (ref.Before != "" && ref.Before != ref.After && ref.Before != prior[key]) {
+		if _, known := tx.Roots[ref.RootID]; !known || allowed[key] != ref.After || !isHexOID(ref.After) || !validRefTransition(ref.Before, ref.After, prior[key]) {
 			return ErrInvalidManifest
 		}
 	}

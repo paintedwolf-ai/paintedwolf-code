@@ -53,8 +53,11 @@ type PublishRequest struct {
 	SourceObservations []SourceObservation
 	PrivateGit         PrivateGitSnapshot
 	CandidateBases     map[layeredfs.QualifiedPath][]layeredfs.BaseCapture
-	ParentCheckpointID string
-	CommitRetention    func(ctx context.Context, checkpointID string, blobs []string, gitObjects []string) error
+	// ParentCheckpoints, when non-empty, overrides the publisher's prepared
+	// parent chain (for example, chaining a later round on the same lane onto
+	// its prior settled checkpoint).
+	ParentCheckpoints []string
+	CommitRetention   func(ctx context.Context, checkpointID string, blobs []string, gitObjects []string) error
 	FaultInjector      func(stage FaultStage) error
 }
 

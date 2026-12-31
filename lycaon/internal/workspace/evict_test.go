@@ -2,6 +2,7 @@ package workspace_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
@@ -251,6 +252,15 @@ func TestUnreadableTreeRecordPreservesWorkerFiles(t *testing.T) {
 	file := filepath.Join(root, "unpublished.txt")
 	testutil.FailErr(t, "write edit", os.WriteFile(file, []byte("unsaved"), 0o600))
 	record := filepath.Join(enginepaths.MetaDirForBranchRoot(root), enginepaths.WorkerRecord.Name())
+	meta, err := workspace.LoadJobMeta(filepath.Dir(record))
+	testutil.FailErr(t, "read metadata", err)
+	meta.Settled, meta.SnapshotComplete = true, true
+	raw, err := json.Marshal(meta)
+	testutil.FailErr(t, "encode contradictory metadata", err)
+	testutil.FailErr(t, "write contradictory metadata", os.WriteFile(record, raw, 0o600))
+	if present, err := workspace.BranchTreePresent(root); err == nil || present {
+		t.Fatalf("contradictory record gave present=%t, err=%v", present, err)
+	}
 	testutil.FailErr(t, "damage record", os.WriteFile(record, []byte("{"), 0o600))
 	if present, err := workspace.BranchTreePresent(root); err == nil || present {
 		t.Fatalf("damaged record gave present=%t, err=%v", present, err)

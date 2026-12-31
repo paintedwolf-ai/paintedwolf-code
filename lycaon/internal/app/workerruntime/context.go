@@ -139,7 +139,6 @@ func (r *Runtime) wireWorkerContext(deps Dependencies) error {
 		PromptJob:     deps.Sessions.Manager.Workers.Workspaces.PromptJob,
 		Runs:          deps.Workflows.Manager.Phases,
 		Tools:         legToolLister,
-		Scans:         deps.Scanning.Coordinator,
 		AgentsMDChain: deps.Sessions.Manager.Coordinator.PolicyIndex.ForPaths,
 		Repo:          nil, // Bound via SetRepoProvider.
 		Topology: func(workflowID string) string {

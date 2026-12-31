@@ -105,11 +105,11 @@ func (p *ProgramPaths) Chdir(ctx context.Context, operand string, physical bool)
 	}
 	bound, err := p.Bind(ctx, target, false)
 	if err != nil {
-		return utilityPathError(operand, err)
+		return p.utilityPathError(operand, err)
 	}
 	bound, info, err := p.directoryBinding(ctx, bound)
 	if err != nil {
-		return utilityPathError(operand, err)
+		return p.utilityPathError(operand, err)
 	}
 	if physical {
 		bound.exactRelative = readRelative(bound.Resolved.ScopeRel)

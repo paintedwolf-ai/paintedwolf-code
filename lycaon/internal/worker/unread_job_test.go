@@ -165,7 +165,7 @@ func TestAFailedReadDoesNotChangeHowARoundEnds(t *testing.T) {
 				task := claimCancellationWorker(t, q)
 				executor := &steppedExecutor{step: func() {
 					if c.stopped {
-						_, err := q.RequestCancellation(t.Context(), id, askedByPerson())
+						_, err := q.RequestCancellation(t.Context(), id, workerrecords.NewStop(workerrecords.StopByPerson, ""))
 						testutil.FailErr(t, "request stop", err)
 					}
 					if c.panics {
@@ -198,7 +198,7 @@ func TestClaimRenewalAndReasonAreSeparate(t *testing.T) {
 	}{
 		"held": {arrange: func(*testing.T, *SQLQueue, string) {}},
 		"stopped": {want: context.Canceled, arrange: func(t *testing.T, q *SQLQueue, id string) {
-			_, err := q.RequestCancellation(t.Context(), id, askedByPerson())
+			_, err := q.RequestCancellation(t.Context(), id, workerrecords.NewStop(workerrecords.StopByPerson, ""))
 			testutil.FailErr(t, "request stop", err)
 		}},
 		"lost": {want: ErrClaimLost, arrange: func(t *testing.T, q *SQLQueue, id string) {
@@ -250,7 +250,7 @@ func TestAnExpiredClaimIsLeftWhileItsJobCannotBeRead(t *testing.T) {
 				id := enqueueCancellationWorker(t, q)
 				claimCancellationWorker(t, q)
 				if c.stopped {
-					_, err := q.RequestCancellation(t.Context(), id, askedByPerson())
+					_, err := q.RequestCancellation(t.Context(), id, workerrecords.NewStop(workerrecords.StopByPerson, ""))
 					testutil.FailErr(t, "request stop", err)
 				}
 				expireCancellationClaim(t, q, id)

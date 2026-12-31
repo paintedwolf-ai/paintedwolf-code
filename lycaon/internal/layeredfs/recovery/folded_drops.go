@@ -36,9 +36,6 @@ func (c *Coordinator) foldedDrops(id string) (foldedDrops, string, error) {
 }
 
 func (c *Coordinator) indexFoldedDrops(tx *checkpoint.Transaction, plan *StackedPromotionPlan, rec *checkpoint.PromotionJournalRecord) error {
-	if len(rec.DroppedPaths) == 0 {
-		return nil
-	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	positions := make(map[layeredfs.QualifiedPath]int, len(rec.DroppedPaths))
@@ -83,7 +80,7 @@ func (c *Coordinator) loadCheckpointDroppedPaths(id string) (map[layeredfs.Quali
 		return nil, fmt.Errorf("read promotion record for %s: %w", id, err)
 	}
 	dropped := make(map[layeredfs.QualifiedPath]bool)
-	if found && rec.State == checkpoint.PromotionStateApplied {
+	if found {
 		for _, p := range rec.DroppedPaths {
 			dropped[p] = true
 		}
@@ -97,7 +94,7 @@ func (c *Coordinator) loadCheckpointDroppedPaths(id string) (map[layeredfs.Quali
 		if err != nil {
 			return nil, err
 		}
-		if !found || rec.TransactionID != tx || rec.State != checkpoint.PromotionStateApplied || len(offsets) == 0 {
+		if !found || len(offsets) == 0 {
 			return nil, fmt.Errorf("missing applied promotion %s for %s", tx, id)
 		}
 		for _, i := range offsets {

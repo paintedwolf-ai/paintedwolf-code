@@ -120,8 +120,9 @@ type MergeService struct {
 	Accounted func(sessionID string, jobIDs []string)
 	// Lanes keeps a worker's lane through landing and rejection; its next
 	// round refreshes or resets it.
-	Lanes   *WorkerLanes
-	reviews checkpointReviews
+	Lanes        *WorkerLanes
+	reviews      checkpointReviews
+	beforeSettle func()
 }
 
 // PreviewForSession assesses one overlay without changing state.
@@ -171,7 +172,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	if strings.TrimSpace(task.WorkspaceRoot) == "" && session.CheckpointStoreDirForTask(task) == "" {
 		return api.WorkerMergeResult{}, s.reject(ctx, policycode.OverlayPromoteNotPending, map[string]any{"job_id": jobID, "reason": "no isolated branch"})
 	}
-	if task.MergeStatus != api.WorkerMergeStatusPending {
+	if !task.MergeStatus.IsUnclaimed() {
 		return api.WorkerMergeResult{}, s.reject(ctx, policycode.OverlayPromoteNotPending, map[string]any{
 			"job_id":       jobID,
 			"merge_status": string(task.MergeStatus),
@@ -229,7 +230,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	s.attachSourceEvidence(ctx, task, &out, entries, checkpointID)
 	s.reviews.replace(jobID, assessment.checkpointPreview, assessment.shownFiles())
 	s.recordPromoteOutput(ctx, sessionID, jobID, &out, scope)
-	s.attachPromoteSpill(out.SpillHostDir, jobID, &out, assessment)
+	attachPromoteSpill(out.SpillHostDir, jobID, &out, assessment)
 	return out, nil
 }
 
@@ -247,21 +248,6 @@ func (s *MergeService) resolvePreviewMergePaths(ctx context.Context, jobID strin
 		return nil, fileSelection, s.reject(ctx, policycode.OverlayPromoteNoPaths, map[string]any{"job_id": jobID, "remaining_overlay_paths": sample})
 	}
 	return mergePaths, scopeOfPaths(changed, mergePaths), nil
-}
-
-func (s *MergeService) overlayMessages(ctx context.Context, task *api.WorkerTask) []api.Message {
-	if s == nil || task == nil || s.Reports.Messages == nil {
-		return nil
-	}
-	childID := strings.TrimSpace(task.ChildSessionID)
-	if childID == "" {
-		return nil
-	}
-	msgs, err := s.Reports.Messages(ctx, childID)
-	if err != nil {
-		return nil
-	}
-	return msgs
 }
 
 func (s *MergeService) attachSourceEvidence(ctx context.Context, task *api.WorkerTask, out *api.WorkerMergeResult, entries []workercompletion.ChangedEntry, checkpointID string) {
@@ -334,13 +320,6 @@ func (s *MergeService) hostDataDirFor(task *api.WorkerTask) string {
 	return strings.TrimSpace(task.WorkspacePath)
 }
 
-func (s *MergeService) reports() ChangeReportDeps {
-	if s == nil {
-		return ChangeReportDeps{}
-	}
-	return s.Reports
-}
-
 func (s *MergeService) reject(ctx context.Context, code policycode.Code, data map[string]any) error {
 	var formatter *guidance.StaticRejectFormatter
 	var refs JobNamer
@@ -348,34 +327,6 @@ func (s *MergeService) reject(ctx context.Context, code policycode.Code, data ma
 		formatter, refs = s.Reject, s.Names
 	}
 	return toolrejection.FormatDecisionReject(code, withResultRef(ctx, refs, data), formatter)
-}
-
-func normalizeMergePaths(ctx context.Context, paths []string, task api.WorkerTask, roots []projectroot.RootRef, checkpointID string) []string {
-	seen := map[string]struct{}{}
-	var out []string
-	add := func(p string) {
-		p = strings.TrimSpace(p)
-		if p == "" {
-			return
-		}
-		if _, ok := seen[p]; ok {
-			return
-		}
-		seen[p] = struct{}{}
-		out = append(out, p)
-	}
-	for _, p := range paths {
-		add(p)
-	}
-	if len(out) > 0 {
-		return out
-	}
-	if changed, err := session.InspectOverlayChanges(ctx, &task, roots, checkpointID); err == nil {
-		for _, p := range changed {
-			add(p)
-		}
-	}
-	return out
 }
 
 func (s *MergeService) taskRootRefs(ctx context.Context, task *api.WorkerTask) []projectroot.RootRef {

@@ -52,11 +52,19 @@ type Actor struct {
 	PrincipalID string
 }
 
+// InstructionRequest identifies a send across retries. The observed round,
+// assigned job and delivery route can change after the first send.
+type InstructionRequest struct {
+	WorkerID, Body, Goal, AgentType string
+	AskMode                         bool
+}
+
 // Op identifies one mutation. Hook runs inside the transaction after the
 // state change, so its writes commit or roll back with it.
 type Op struct {
-	ID   string
-	Hook func(ctx context.Context, tx *sql.Tx, receipt any) error
+	ID          string
+	Instruction *InstructionRequest
+	Hook        func(ctx context.Context, tx *sql.Tx, receipt any) error
 }
 
 var (
@@ -160,6 +168,9 @@ func runInTx[R any](ctx context.Context, q *db.Queries, stamp string, actor Acto
 	}
 	if strings.TrimSpace(op.ID) == "" {
 		return zero, ErrOperationRequired
+	}
+	if op.Instruction != nil {
+		request = op.Instruction
 	}
 	digest, err := requestDigest(kind, actor, request)
 	if err != nil {
@@ -289,11 +300,11 @@ func nullInt(v int64) sql.NullInt64 { return sql.NullInt64{Int64: v, Valid: v > 
 // Operation returns the receipt an operation identity already recorded for
 // this session, so a caller composing several operations can replay its
 // first outcome. ok is false for an identity not used yet.
-func (s *Store) Operation(ctx context.Context, actor Actor, opID string) (kind string, receipt json.RawMessage, ok bool, err error) {
+func (s *Store) Operation(ctx context.Context, actor Actor, op Op) (kind string, receipt json.RawMessage, ok bool, err error) {
 	if err := actor.check(); err != nil {
 		return "", nil, false, err
 	}
-	prior, err := s.q.GetWorkerOperation(ctx, strings.TrimSpace(opID))
+	prior, err := s.q.GetWorkerOperation(ctx, strings.TrimSpace(op.ID))
 	if db.IsNoRows(err) {
 		return "", nil, false, nil
 	}
@@ -302,6 +313,15 @@ func (s *Store) Operation(ctx context.Context, actor Actor, opID string) (kind s
 	}
 	if prior.SessionID != actor.SessionID {
 		return "", nil, false, ErrOperationConflict
+	}
+	if op.Instruction != nil {
+		digest, err := requestDigest(prior.Kind, actor, op.Instruction)
+		if err != nil {
+			return "", nil, false, err
+		}
+		if digest != prior.RequestDigest {
+			return "", nil, false, ErrOperationConflict
+		}
 	}
 	return prior.Kind, json.RawMessage(prior.ReceiptJson), true, nil
 }

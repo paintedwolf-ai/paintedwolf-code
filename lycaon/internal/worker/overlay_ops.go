@@ -120,7 +120,7 @@ func (s *MergeService) preparePromoteOverlayPlans(
 		}
 		return promotePlans{}, nil, out, err
 	}
-	left, err := s.conflictsAfterResolutions(ctx, work, plans)
+	left, err := conflictsAfterResolutions(work, plans)
 	if err != nil {
 		return promotePlans{}, nil, api.WorkerMergeResult{}, err
 	}
@@ -325,7 +325,7 @@ func recordPendingReviewAssessment(ctx context.Context, s *MergeService, work pr
 		}
 	}
 	s.recordPromoteOutput(ctx, work.sessionID, work.overlayID, &out, scope)
-	s.attachPromoteSpill(out.SpillHostDir, work.overlayID, &out, assessment)
+	attachPromoteSpill(out.SpillHostDir, work.overlayID, &out, assessment)
 	return out, nil
 }
 
@@ -438,20 +438,24 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 		AuthorizedRootGitDirs: authorizedPromoteGitDirs(work.task, work.roots),
 		ReadLanded: func(landed map[string]checkpoint.LandedChange) error {
 			var readErr error
-			facts, readErr = s.promotedSourceFacts(claimCtx, work.sessionID, in.ToolCallID, sourceworkspace.ID(work.task.ProjectID, work.roots), in.UserTurn, work.task, work.targets, applied, documents, landed)
+			facts, readErr = promotedSourceFacts(claimCtx, s.SourceHistory, s.SourceLedger != nil, work.sessionID, in.ToolCallID, sourceworkspace.ID(work.task.ProjectID, work.roots), in.UserTurn, work.task, work.targets, applied, documents, landed)
 			return readErr
 		},
 	})
 	if err != nil {
 		return api.WorkerMergeResult{}, errors.Join(err, revertPending())
 	}
-	if err := s.applyPromoteEffects(claimCtx, tx, promote, work, plans); err != nil {
+	if err := applyPromoteEffects(claimCtx, tx, promote, work, plans); err != nil {
 		return api.WorkerMergeResult{}, failPromoteTransaction(ctx, tx, revertPending, err)
 	}
 	if len(promoteMutationPaths(plans.all)) > 0 {
 		notifyMergeWorktreeChanged(ctx, work.task, work.roots)
 	}
-	rebased, childStatuses, err := s.assessChildRebases(claimCtx, work.chat, append([]string{work.overlayID}, work.carried...))
+	var heldRoot string
+	if work.lease != nil {
+		heldRoot = work.lease.Root
+	}
+	rebased, childStatuses, err := s.assessChildRebases(claimCtx, work.chat, append([]string{work.overlayID}, work.carried...), heldRoot)
 	if err != nil {
 		return api.WorkerMergeResult{}, failPromoteTransaction(ctx, tx, revertPending, err)
 	}
@@ -517,7 +521,7 @@ func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overla
 		}
 		task.MergeStatus = api.WorkerMergeStatusPending
 	}
-	if task.MergeStatus != api.WorkerMergeStatusPending {
+	if !task.MergeStatus.IsUnclaimed() {
 		return promoteWork{}, s.reject(ctx, policycode.OverlayPromoteNotPending, map[string]any{
 			"job_id": overlayID, "merge_status": string(task.MergeStatus),
 		})
@@ -556,7 +560,7 @@ func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overla
 		return promoteWork{}, err
 	}
 	var carried []string
-	if bound != nil && bound.stacked != nil {
+	if bound != nil {
 		line, err := chat.Of(task.ID)
 		if err != nil {
 			lease.Release()
@@ -580,7 +584,11 @@ func (s *MergeService) finalizeEmptyPromote(ctx context.Context, work promoteWor
 		return out, err
 	}
 	defer claim.stop()
-	rebased, childStatuses, err := s.assessChildRebases(claimCtx, work.chat, append([]string{work.overlayID}, work.carried...))
+	var heldRoot string
+	if work.lease != nil {
+		heldRoot = work.lease.Root
+	}
+	rebased, childStatuses, err := s.assessChildRebases(claimCtx, work.chat, append([]string{work.overlayID}, work.carried...), heldRoot)
 	if err != nil {
 		return out, errors.Join(err, s.releaseMergeClaim(ctx, claim))
 	}
@@ -617,7 +625,7 @@ func (s *MergeService) finalizeEmptyPromote(ctx context.Context, work promoteWor
 }
 
 // applyPromoteEffects lands a checkpoint from its bound preview, or the plans of a task without one.
-func (s *MergeService) applyPromoteEffects(ctx context.Context, tx *promoteTransaction, promote PromoteRoots, work promoteWork, plans promotePlans) error {
+func applyPromoteEffects(ctx context.Context, tx *promoteTransaction, promote PromoteRoots, work promoteWork, plans promotePlans) error {
 	if work.checkpointID == "" {
 		return tx.apply(ctx, promote, work.task)
 	}
