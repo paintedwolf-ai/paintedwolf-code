@@ -369,7 +369,7 @@ func TestPromoteLargeFileAllCasesWithBoundedMemory(t *testing.T) {
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
 
-		assessment, err := AssessPromotePaths3Way(ctx, nil, task.ParentSessionID, task, []string{"big.dat"})
+		assessment, err := AssessPromotePaths3Way(ctx, nil, ChatResults{SessionID: task.ParentSessionID}, task, []string{"big.dat"})
 		testutil.FailErr(t, "AssessPromotePaths3Way", err)
 		if len(assessment.Conflicts) != 0 {
 			t.Fatalf("conflicts = %+v, want none", assessment.Conflicts)
@@ -425,7 +425,7 @@ func TestPromoteLargeFileAllCasesWithBoundedMemory(t *testing.T) {
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
 
-		assessment, err := AssessPromotePaths3Way(ctx, nil, task.ParentSessionID, task, []string{"big.dat"})
+		assessment, err := AssessPromotePaths3Way(ctx, nil, ChatResults{SessionID: task.ParentSessionID}, task, []string{"big.dat"})
 		testutil.FailErr(t, "AssessPromotePaths3Way", err)
 
 		runtime.ReadMemStats(&after)
@@ -460,7 +460,7 @@ func TestPromoteLargeFileAllCasesWithBoundedMemory(t *testing.T) {
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
 
-		assessment, err := AssessPromotePaths3Way(ctx, nil, task.ParentSessionID, task, []string{"big.dat"})
+		assessment, err := AssessPromotePaths3Way(ctx, nil, ChatResults{SessionID: task.ParentSessionID}, task, []string{"big.dat"})
 		testutil.FailErr(t, "AssessPromotePaths3Way", err)
 		if len(assessment.Conflicts) != 1 {
 			t.Fatalf("conflicts = %d, want 1", len(assessment.Conflicts))
@@ -520,7 +520,7 @@ func TestPromoteLargeFileAllCasesWithBoundedMemory(t *testing.T) {
 					res.Hunks = []api.WorkerPromoteHunkResolution{{StartLine: 1, EndLine: 1, Content: "edited\n"}}
 					want = "edited\n" + belowLines[len("project\n"):]
 				}
-				assessment, err := AssessPromotePaths3Way(ctx, nil, task.ParentSessionID, task, []string{"big.dat"})
+				assessment, err := AssessPromotePaths3Way(ctx, nil, ChatResults{SessionID: task.ParentSessionID}, task, []string{"big.dat"})
 				testutil.FailErr(t, "assess conflict", err)
 				plans, err := preparePromoteResolutions(ctx, promoteWork{task: task, shownFiles: assessment.shownFiles()}, []string{"big.dat"}, map[string]api.WorkerPromoteResolution{"big.dat": res})
 				testutil.FailErr(t, "preparePromoteResolutions below", err)
@@ -751,7 +751,7 @@ func TestLandingRejectsChangedLargeFilesAndUnrootedParents(t *testing.T) {
 		}
 	}
 	writeLargeFixtureFile(t, projectFile, size, 'A')
-	assessment, err := AssessPromotePaths3Way(t.Context(), nil, task.ParentSessionID, task, []string{"big.dat"})
+	assessment, err := AssessPromotePaths3Way(t.Context(), nil, ChatResults{SessionID: task.ParentSessionID}, task, []string{"big.dat"})
 	testutil.FailErr(t, "assess", err)
 	plans, err := prepareMergeMutations(assessment)
 	testutil.FailErr(t, "prepare", err)
