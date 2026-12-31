@@ -229,7 +229,7 @@ func executeWatchWait(ctx context.Context, loop *WaitSubscriptions, deps WaitToo
 	worker := strings.TrimSpace(tctx.Identity.WorkerJobID) != ""
 	if !worker {
 		if winner, ok := loop.Deliveries.waitWinner(sessionID); ok && winner.LeaseID != lease.ID {
-			loop.Deliveries.waitWinners.CompareAndDelete(strings.TrimSpace(sessionID), winner)
+			loop.Deliveries.dropWinner(sessionID, winner)
 		}
 	}
 	sleepTriggers := triggers

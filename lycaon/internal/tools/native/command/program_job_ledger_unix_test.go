@@ -5,9 +5,12 @@ package command_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -133,6 +136,39 @@ func TestTheResultThatShowsAJobsEndSaysSo(t *testing.T) {
 	}
 }
 
+// Of several jobs that ended, wait -n takes the one whose status it returns. The
+// others stay for the next one.
+func TestWaitForTheNextJobTakesOneJob(t *testing.T) {
+	f := newProgramFixture(t)
+	shown := &tools.ToolInvocationOut{}
+	f.Configure = func(tc *tools.ToolContext) { tc.Effects.Out = shown }
+	jobs, left := f.Runtime.Supervisor.Jobs(f.Session, "default"), map[string]int{}
+	const launch = "external -- /bin/sh -c 'until test -e go; do sleep 0.02; done; exit %d' &\n"
+	_, err := f.call(t, t.Context(), fmt.Sprintf(launch+launch+launch+launch, 1, 2, 3, 4))
+	testutil.FailErr(t, "launch & jobs", err)
+	for i := range 4 {
+		handle, err := jobs.Resolve(fmt.Sprintf("%%%d", i+1))
+		testutil.FailErr(t, "resolve the job", err)
+		left[handle] = i + 1
+	}
+	testutil.FailErr(t, "let the jobs end", os.WriteFile(filepath.Join(f.Dir, "go"), nil, 0o600))
+	for handle := range left {
+		_, _, err = f.Background.Lifecycle.Wait(t.Context(), f.Session, handle)
+		testutil.FailErr(t, "wait for the job to end", err)
+	}
+	for len(left) > 0 {
+		waiting := "wait -n " + strings.Join(slices.Sorted(maps.Keys(left)), " ")
+		shown.TakeShownEnds()
+		out, err := f.call(t, t.Context(), waiting)
+		testutil.FailErr(t, waiting, err)
+		ends := shown.TakeShownEnds()
+		if len(ends) != 1 || left[ends[0].SourceID] != decodeOutcome(t, out).Status {
+			t.Fatalf("%s shows %v of %v: %s", waiting, ends, left, out)
+		}
+		delete(left, ends[0].SourceID)
+	}
+}
+
 // A command that parks says with its own result, not with the parked call's,
 // which jobs' ends it shows, also of a job that ended before the command parked.
 func TestAParkedCommandsResultNamesTheJobEndsItShows(t *testing.T) {
@@ -227,11 +263,18 @@ func TestAFireOfAProgramThatLeavesItsCallGoesWithItsOutput(t *testing.T) {
 			}
 			testutil.FailErr(t, "let the job end", os.WriteFile(filepath.Join(f.Dir, "go"), nil, 0o600))
 			if parks {
-				settled := testutil.Receive(t, "the program settles", testutil.Receive(t, "the program parks", parking.parked).settled)
+				parked := testutil.Receive(t, "the program parks", parking.parked)
+				settled := testutil.Receive(t, "the program settles", parked.settled)
 				testutil.FailErr(t, "settle the program", settled.err)
 				if !slices.Contains(settled.shown, owedresults.KindWatchFire.End("fire")) {
 					t.Fatalf("the program's result shows %v", settled.shown)
 				}
+				select {
+				case <-released:
+					t.Fatal("another wait may take the fire before the program's message is stored")
+				default:
+				}
+				parked.tell()
 			} else {
 				var running command.RunningProgramResult
 				testutil.FailErr(t, "decode the running program", json.Unmarshal([]byte(returned.content), &running))

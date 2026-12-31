@@ -512,6 +512,61 @@ func TestAnInterruptedWaitIsClosedAfterTheStoreRefusedIt(t *testing.T) {
 	}
 }
 
+// What a parked program reserved for its message stays reserved until that
+// message is stored or never will be, whatever ends the wait, and is then
+// released once.
+func TestAProgramsReservationsEndWithItsMessage(t *testing.T) {
+	for name, end := range map[string]func(t *testing.T, f *endingFixture, parked tools.ParkedProgram, reserve func(), reserved func() bool){
+		"the program ends": func(t *testing.T, f *endingFixture, parked tools.ParkedProgram, reserve func(), _ func() bool) {
+			reserve()
+			parked.Settle(t.Context(), endingResult, nil, nil)
+			f.join()
+		},
+		"an input interrupts it": func(t *testing.T, f *endingFixture, parked tools.ParkedProgram, reserve func(), reserved func() bool) {
+			f.loop.Waits.InterruptSleep(t.Context(), endingSession)
+			reserve()
+			parked.Settle(t.Context(), endingResult, nil, nil)
+			if err := f.openTurn(errors.New("the chat refused it")); err == nil || !reserved() {
+				t.Fatalf("after a refused message (%v) the reservation holds: %t", err, reserved())
+			}
+			testutil.FailErr(t, "open the turn", f.openTurn(nil))
+		},
+		"its end is seen after its message": func(t *testing.T, f *endingFixture, _ tools.ParkedProgram, reserve func(), _ func() bool) {
+			f.loop.Waits.InterruptSleep(t.Context(), endingSession)
+			testutil.FailErr(t, "open the turn", f.openTurn(nil))
+			reserve()
+		},
+		"the session goes": func(t *testing.T, f *endingFixture, _ tools.ParkedProgram, reserve func(), reserved func() bool) {
+			f.loop.Waits.InterruptSleep(t.Context(), endingSession)
+			reserve()
+			if !reserved() {
+				t.Fatal("the reservation ended with the wait")
+			}
+			f.loop.ForgetSession(t.Context(), endingSession)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, released := newEndingFixture(t, false), 0
+			reserved := func() bool { return released == 0 }
+			f.host = func(deps *loopwake.LoopDeps) {
+				resume := deps.RunWaitResume
+				deps.RunWaitResume = func(ctx context.Context, id string, delivery loopwake.WaitDelivery) (*promptresult.Result, error) {
+					if !reserved() {
+						t.Error("the reservation ended before the message was stored")
+					}
+					return resume(ctx, id, delivery)
+				}
+			}
+			f.start()
+			parked := f.park()
+			end(t, f, parked, func() { parked.HoldUntilTold(func() { released++ }) }, reserved)
+			if released != 1 {
+				t.Fatalf("the reservation was released %d times", released)
+			}
+		})
+	}
+}
+
 // After a restart only the chat can say whether it had the result of a wait that was never recorded as over.
 func TestARestartAsksTheChatForAnInterruptedWait(t *testing.T) {
 	for _, delivered := range []bool{false, true} {

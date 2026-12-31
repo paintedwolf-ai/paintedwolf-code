@@ -59,6 +59,9 @@ type ParkedProgram interface {
 	LeaseID() string
 	// KeepResume replaces the lease's record of how to continue the program.
 	KeepResume(ctx context.Context, resume json.RawMessage) error
+	// HoldUntilTold runs release once the session has the message with the
+	// program's result, or never will.
+	HoldUntilTold(release func())
 	// Settle delivers the program's end: its result and the finished work whose
 	// end that shows, or the host error that kept one from being produced.
 	Settle(ctx context.Context, result string, shown []api.ShownEnd, err error)
