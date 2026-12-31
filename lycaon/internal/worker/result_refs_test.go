@@ -117,17 +117,17 @@ func TestUnreadSiblingNamesStayBoundedAndCounted(t *testing.T) {
 			gap.WorkersOmitted != 2 || len(gap.Workers) != MaxOverlayHandleList+3 {
 			t.Fatalf("bytes=%d, original omissions=%d, projected %+v", len(raw), gap.WorkersOmitted, read)
 		}
-		inputSet := make(map[string]bool, len(gap.Results))
-		for _, h := range gap.Results {
+		inputSet := make(map[string]bool, len(gap.Workers))
+		for _, h := range gap.Workers {
 			inputSet[h] = true
 		}
-		seen := make(map[string]bool, len(read.Results))
-		for _, h := range read.Results {
+		seen := make(map[string]bool, len(read.Workers))
+		for _, h := range read.Workers {
 			if !inputSet[h] {
-				t.Fatalf("retained unread handle %q not present in input", h)
+				t.Fatalf("retained worker %q not present in input", h)
 			}
 			if seen[h] {
-				t.Fatalf("duplicate retained unread handle %q", h)
+				t.Fatalf("duplicate retained worker %q", h)
 			}
 			seen[h] = true
 		}

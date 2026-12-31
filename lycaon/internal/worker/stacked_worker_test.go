@@ -980,8 +980,8 @@ func TestStackedOrderAdviceExcludesIncludedAncestorsButKeepsRealSiblings(t *test
 	if !slices.Contains(prev.OverlapOverlayIDs, sibling.ID) {
 		t.Fatalf("real competing sibling %s missing from OverlapOverlayIDs: %v", sibling.ID, prev.OverlapOverlayIDs)
 	}
-	if !slices.Contains(prev.OverlapJobIDs, failedSibling.ID) {
-		t.Fatalf("failed sibling with pending checkpoint %s missing from OverlapJobIDs: %v", failedSibling.ID, prev.OverlapJobIDs)
+	if !slices.Contains(prev.OverlapOverlayIDs, failedSibling.ID) {
+		t.Fatalf("failed sibling with pending checkpoint %s missing from OverlapOverlayIDs: %v", failedSibling.ID, prev.OverlapOverlayIDs)
 	}
 	for _, row := range prev.PathStatus {
 		if row.Path == "a.txt" && len(row.OverlapOverlayIDs) != 0 {

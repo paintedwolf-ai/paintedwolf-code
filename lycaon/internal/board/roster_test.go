@@ -130,10 +130,6 @@ func TestBuildBoardViewForensicIncludesNoticeAndTasks(t *testing.T) {
 			State:       api.WorkerStateDelivered,
 			LatestJobID: "job-1",
 		}},
-		"promote_paths": []api.WorkerPromoteJobPathStatus{{
-			WorkerID: "job-1",
-			Paths:    []api.WorkerPromotePathStatus{{Path: "src/main.go", Status: api.WorkerPromotePathOutcomeApplied}},
-		}},
 		"tasks": []api.WorkerTask{{
 			ID:                    "job-1",
 			Status:                api.WorkerStatusComplete,
@@ -151,9 +147,6 @@ func TestBuildBoardViewForensicIncludesNoticeAndTasks(t *testing.T) {
 	}
 	if len(view.Workers) != 1 || view.Workers[0].Name != "fixer" {
 		t.Fatalf("forensic workers = %+v, want named worker fixer", view.Workers)
-	}
-	if len(view.PromotePaths) != 1 || view.PromotePaths[0].WorkerID != "job-1" {
-		t.Fatalf("forensic promote_paths = %+v, want job-1", view.PromotePaths)
 	}
 	if view.ForensicWorkers == nil {
 		t.Fatal("forensic_workers missing")

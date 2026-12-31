@@ -446,21 +446,20 @@ func TestFormatScansDetailLinesIncludesLatestAttemptWithoutFindingsByKind(t *tes
 	}
 }
 
-func TestPulseFingerprintReflectsMergeCountsAndLandingOrder(t *testing.T) {
+func TestPulseFingerprintReflectsMergeCountsAndSharedPaths(t *testing.T) {
 	now := time.Date(2026, 7, 13, 12, 0, 0, 0, time.UTC)
 	baseTasks := []api.WorkerTask{
 		{ID: "job-1", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending},
 		{ID: "job-2", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending},
 	}
-	basePlan := &api.OverlayMergePlan{
-		PendingCount:    2,
-		PromoteSequence: []string{"ov-a", "ov-b"},
+	basePlan := &overlayplan.Plan{OverlayMergePlan: api.OverlayMergePlan{
+		PendingCount: 2,
 		Entries: []api.OverlayMergePlanEntry{
 			{OverlayID: "ov-a", Worker: "alpha"},
 			{OverlayID: "ov-b", Worker: "beta"},
 		},
-	}
-	makeSnap := func(tasks []api.WorkerTask, plan *api.OverlayMergePlan) api.BoardSnapshot {
+	}}
+	makeSnap := func(tasks []api.WorkerTask, plan *overlayplan.Plan) api.BoardSnapshot {
 		return api.BoardSnapshot{
 			Workers: &api.BoardWorkersSlice{
 				"tasks":              tasks,
@@ -482,12 +481,12 @@ func TestPulseFingerprintReflectsMergeCountsAndLandingOrder(t *testing.T) {
 		t.Fatalf("changing ended worker merge counts did not change PulseFingerprint: %s", fp1)
 	}
 
-	reorderedPlan := &api.OverlayMergePlan{
-		PendingCount:    2,
-		PromoteSequence: []string{"ov-b", "ov-a"},
-		Entries:         basePlan.Entries,
-	}
-	if fpReordered := packboard.PulseFingerprint(makeSnap(baseTasks, reorderedPlan), now); fpReordered == fp1 {
-		t.Fatalf("changing overlay landing order did not change PulseFingerprint: %s", fp1)
+	sharedPlan := &overlayplan.Plan{OverlayMergePlan: api.OverlayMergePlan{
+		PendingCount: 2,
+		SharedPaths:  []api.OverlayMergeSharedPath{{Path: "main.go", OverlayIDs: []string{"ov-a", "ov-b"}}},
+		Entries:      basePlan.Entries,
+	}}
+	if fpShared := packboard.PulseFingerprint(makeSnap(baseTasks, sharedPlan), now); fpShared == fp1 {
+		t.Fatalf("a newly shared path did not change PulseFingerprint: %s", fp1)
 	}
 }
