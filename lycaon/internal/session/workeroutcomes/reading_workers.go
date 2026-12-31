@@ -216,6 +216,7 @@ func (wr *WorkerReading) applyState(s Observation) {
 		wr.ApprovalWait = round.ApprovalWait
 		wr.Parked = round.Parked
 		wr.Queued = round.Queued
+		wr.RoundOpen = !round.Settled
 		if round.Held {
 			wr.Prerequisite = resolvePrerequisiteState(s.LatestJob)
 		}
