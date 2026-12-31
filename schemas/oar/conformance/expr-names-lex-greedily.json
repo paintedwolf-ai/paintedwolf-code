@@ -11,12 +11,19 @@
     "on": "tool.pre_invoke",
     "selector": {},
     "effect": "block",
-    "when": "\"in\" in [\"in\", \"international\"] && size(\"international\") == 13"
+    "when": "international.code == \"intl\" && \"in\" in [\"in\", \"international\"] && size(international.code) == 4",
+    "requires_facts": [
+      "international.code"
+    ]
   },
   "input": {
     "anchor": "tool.pre_invoke",
     "facts": {
-      "tool": "read"
+      "tool": "read",
+      "international.code": "intl"
+    },
+    "host_facts": {
+      "international.code": "string"
     }
   },
   "expected": {

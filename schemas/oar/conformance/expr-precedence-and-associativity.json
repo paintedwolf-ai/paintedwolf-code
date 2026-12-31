@@ -11,7 +11,7 @@
     "on": "tool.pre_invoke",
     "selector": {},
     "effect": "block",
-    "when": "1 + 2 * 3 == 7 && 10 - 4 - 3 == 3 && (true ? false : true ? true : false) == false || false"
+    "when": "1 + 2 * 3 == 7 && 10 - 4 - 3 == 3 && (true ? true : false ? false : true) == true || false"
   },
   "input": {
     "anchor": "tool.pre_invoke",
