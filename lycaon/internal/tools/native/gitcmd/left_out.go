@@ -134,7 +134,11 @@ func (r leavingRead) excluded(ctx context.Context, args []string) ([]string, []b
 			return nil, diagnostics, status, err
 		}
 		before := len(excluded)
-		for _, name := range listedNames(args[0], names.String()) {
+		listed, err := listedNames(args[0], names.String())
+		if err != nil {
+			return nil, nil, 0, err
+		}
+		for _, name := range listed {
 			if held := r.held(name); held != "" {
 				if spec := ":(top,exclude,literal)" + held; !slices.Contains(excluded, spec) {
 					excluded = append(excluded, spec)
@@ -150,43 +154,59 @@ func (r leavingRead) excluded(ctx context.Context, args []string) ([]string, []b
 // listedNames extracts verbatim repository-relative paths from a -z listing.
 // For log and show with --format=%x00, each commit's file list begins after an
 // empty NUL record with a single separator newline before its first filename;
-// any further leading newline belongs to the filename itself.
-func listedNames(subcommand, raw string) []string {
+// any further leading newline belongs to the filename itself. Unexpected record
+// shapes return an error so the read fails closed instead of dropping names.
+func listedNames(subcommand, raw string) ([]string, error) {
+	if raw == "" {
+		return nil, nil
+	}
 	parts := strings.Split(raw, "\x00")
 	switch subcommand {
 	case "log", "show":
 		var out []string
 		inFiles, firstInCommit := false, false
-		for _, part := range parts {
+		for i, part := range parts {
 			if part == "" {
 				inFiles, firstInCommit = true, true
 				continue
 			}
+			isTagHeader := subcommand == "show" && strings.HasPrefix(part, "tag ") && i+1 < len(parts) && parts[i+1] == ""
 			if !inFiles {
-				continue
+				if isTagHeader {
+					continue
+				}
+				return nil, fmt.Errorf("unexpected Git %s listing record before commit header", subcommand)
 			}
 			if firstInCommit {
 				rest, ok := strings.CutPrefix(part, "\n")
 				if !ok {
-					inFiles = false
-					continue
+					if isTagHeader {
+						inFiles = false
+						continue
+					}
+					return nil, fmt.Errorf("missing separator newline in Git %s listing", subcommand)
+				}
+				if rest == "" {
+					return nil, fmt.Errorf("empty Git %s filename record", subcommand)
 				}
 				part = rest
 				firstInCommit = false
 			}
-			if part != "" {
-				out = append(out, part)
-			}
+			out = append(out, part)
 		}
-		return out
+		return out, nil
 	case "status":
 		var out []string
 		for _, part := range parts {
-			if len(part) > 3 {
-				out = append(out, part[3:])
+			if part == "" {
+				continue
 			}
+			if len(part) <= 3 {
+				return nil, fmt.Errorf("short Git status listing record")
+			}
+			out = append(out, part[3:])
 		}
-		return out
+		return out, nil
 	default:
 		var out []string
 		for _, part := range parts {
@@ -194,7 +214,7 @@ func listedNames(subcommand, raw string) []string {
 				out = append(out, part)
 			}
 		}
-		return out
+		return out, nil
 	}
 }
 

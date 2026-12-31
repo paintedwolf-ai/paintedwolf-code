@@ -91,3 +91,29 @@ func TestPinnedReadsOutliveMovingRevisions(t *testing.T) {
 		}
 	}
 }
+
+func TestListedNamesFailsClosedOnMalformedRecords(t *testing.T) {
+	got, err := listedNames("show", "tag v1\n\nnote\n\x00\x00\n\nheld.txt\x00beside.txt\x00")
+	if err != nil || len(got) != 2 || got[0] != "\nheld.txt" || got[1] != "beside.txt" {
+		t.Fatalf("valid show with tag = (%q, %v), want [\nheld.txt beside.txt]", got, err)
+	}
+	got, err = listedNames("status", " M \nheld.txt\x00?? beside.txt\x00")
+	if err != nil || len(got) != 2 || got[0] != "\nheld.txt" || got[1] != "beside.txt" {
+		t.Fatalf("valid status = (%q, %v), want [\nheld.txt beside.txt]", got, err)
+	}
+	for _, tc := range []struct {
+		name, subcommand, raw string
+	}{
+		{"log record before header", "log", "held.txt\x00"},
+		{"show non-tag before header", "show", "commit abc\n\x00\x00\nheld.txt\x00"},
+		{"log missing separator newline", "log", "\x00\x00held.txt\x00"},
+		{"show empty filename after newline", "show", "\x00\x00\n\x00"},
+		{"status short record", "status", " M \x00"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if names, err := listedNames(tc.subcommand, tc.raw); err == nil {
+				t.Fatalf("listedNames(%q, %q) = %q, want error", tc.subcommand, tc.raw, names)
+			}
+		})
+	}
+}
