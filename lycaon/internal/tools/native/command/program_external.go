@@ -26,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/command/programstages"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/tools/sourcerelations"
 )
@@ -149,7 +150,7 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 	if bound.lease != nil {
 		stage.Lease = bound.lease
 	}
-	settleJob := attachProgramStage(ctx, stage)
+	settleJob := programstages.Attach(ctx, stage)
 	logExternalLaunchProvenance(ctx, request.Invocation.Identity.ExecutionID, async.ExecutablePath())
 	if bound.directIPApplied {
 		tools.EmitDirectIPLifecycle(tctx, tools.DirectIPLifecycleStarted)
@@ -373,7 +374,7 @@ type launchClosure struct{ lycexec.StageRun }
 
 func (launchClosure) Error() string { return "external producer stopped after its consumer closed" }
 
-func (l ExternalStages) settleStageConfine(ctx context.Context, tctx tools.ToolContext, bound commandForegroundConfine, boundary confine.Boundary, report confine.Report, settleJob stageSettler, commandLine string, launchArgv, stageEnv []string, run *lycexec.PipelineResult) {
+func (l ExternalStages) settleStageConfine(ctx context.Context, tctx tools.ToolContext, bound commandForegroundConfine, boundary confine.Boundary, report confine.Report, settleJob programstages.Settler, commandLine string, launchArgv, stageEnv []string, run *lycexec.PipelineResult) {
 	settleCtx := context.WithoutCancel(ctx)
 	refusals := bound.lease.SettledRefusals(settleCtx)
 	network := bound.close(settleCtx)

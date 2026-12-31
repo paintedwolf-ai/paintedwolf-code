@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	coordgrounding "github.com/lycaon/lycaon/internal/coordinator/grounding"
 	"github.com/lycaon/lycaon/internal/curationctx"
@@ -220,6 +221,7 @@ type Harness struct {
 	FactTypes         map[string]string
 	CapabilityFacts   map[string]bool
 	EvalCount         int
+	evalMu            sync.Mutex
 	advisoryMu        sync.Mutex
 	advisories        []*oar.Decision
 	edgeMu            sync.Mutex
@@ -488,11 +490,15 @@ func selectCellsForRejectedRule(rule *oar.Rule, rIdx int, cells []AuthCell) []Au
 
 // ObserveRejectedTool delivers an occurrence using the cell's current authority
 // and captures the model-visible refusal after the production block plane.
+//
+// Cells may be observed in parallel: every cell has its own session.
 func (h *Harness) ObserveRejectedTool(ctx context.Context, cell AuthCell, tool string, args map[string]any, rejection *toolrejection.ToolReject) DeliveredRefusalObservation {
 	sessID := "matrix-reject:" + cell.Label
 	h.bindSession(sessID, cell)
 	err := h.BlockPlane.RejectObservation(cell.Context(ctx, sessID), tool, cell.ProfileID, args, rejection)
+	h.evalMu.Lock()
 	h.EvalCount++
+	h.evalMu.Unlock()
 	refusal, _ := guidance.RefusalFromError(err)
 	return ObserveDeliveredRefusal(refusal)
 }
@@ -797,6 +803,10 @@ func resolveRejectedInvocation(
 		} else if NativeHTTPAvailable(cell.Auth) || cell.IsBoundary {
 			return "command", args, data, NativeHTTPAvailable(cell.Auth)
 		}
+		return "", nil, nil, false
+	}
+	if code == policycode.VerifyCommandUndeclared.String() && !cell.Auth.Reach.Program(commandprogram.CheckCommand) {
+		// A turn that may run no check is refused for the effect instead.
 		return "", nil, nil, false
 	}
 	if v.need != "" {

@@ -17,7 +17,7 @@ Start a lone worker only when the user asks for one, a workflow step requires it
 
 Keep a tightly coupled repair together.{% if profile_has_instruct_worker %} For work you do give away, `instruct_worker` reaches an idle worker that already knows the area.{% endif %}
 
-Read workers{% if spawn_read_agent_ids %} (`{{ spawn_read_agent_ids|join:"`, `" }}`){% endif %} survey, review, or research; write workers{% if spawn_write_agent_ids %} (`{{ spawn_write_agent_ids|join:"`, `" }}`){% endif %} edit.
+Read workers{% if spawn_read_agent_ids %} (`{{ spawn_read_agent_ids|join:"`, `" }}`){% endif %} look things up and report; write workers{% if spawn_write_agent_ids %} (`{{ spawn_write_agent_ids|join:"`, `" }}`){% endif %} edit.
 
 Workers start with their brief and attachment handles, not parent chat or peer files. Provide the goal, facts, constraints, context references, and `done_when`; put focus paths in `files` / `scope`. Preserve the full requested scope, including a complete redesign. Do not paste code you could apply inline or refer to an unshared discussion. Name shared contracts and ask peers to exchange decisions as sibling notes.
 

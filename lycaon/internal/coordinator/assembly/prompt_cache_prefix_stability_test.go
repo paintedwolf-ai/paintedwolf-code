@@ -172,7 +172,7 @@ func TestPromptCacheStableKeyChangesWithEffectiveCapabilitySurface(t *testing.T)
 		t.Fatalf("build ask surface: %v", err)
 	}
 	first := eng.Cache().LoadTurn(sess.ID)
-	const askRow = "local-db ask (ask)"
+	const askRow = "local-db (ask)"
 	if !strings.Contains(first.StablePrompt, askRow) {
 		t.Fatalf("stable prompt does not show host resource access %q", askRow)
 	}
@@ -188,8 +188,42 @@ func TestPromptCacheStableKeyChangesWithEffectiveCapabilitySurface(t *testing.T)
 	if second.StablePromptKey == firstKey {
 		t.Fatalf("effective policy change reused stable prompt key %q", firstKey)
 	}
-	if !strings.Contains(second.StablePrompt, "local-db deny (blocked)") || strings.Contains(second.StablePrompt, askRow) {
-		t.Fatal("stable prompt did not replace the prior host resource access with deny (blocked)")
+	if !strings.Contains(second.StablePrompt, "local-db (blocked)") || strings.Contains(second.StablePrompt, askRow) {
+		t.Fatal("stable prompt did not replace the prior host resource access with (blocked)")
+	}
+}
+
+func TestStandingPromptIgnoresRepoKnownEmptyFlip(t *testing.T) {
+	eng := prefixStabilityEngine(t)
+	empty := false
+	deps := eng.deps()
+	deps.RepoKnownEmpty = func(context.Context, string) bool { return empty }
+	eng.SetDeps(withTestTurnReader(deps))
+	sess := &api.Session{
+		ID: "standing-empty-flip", Posture: api.SessionPostureBuild,
+		AgentType: orchestration.ProfileCoordinator, WorkspacePath: t.TempDir(),
+	}
+	ctx := context.Background()
+	eng.BeginPromptTurn(sess.ID, "")
+	eng.SetTurnSurfaceID(sess.ID, "implement_investigate")
+	if _, err := eng.BuildCompletionMessages(ctx, sess, nil, nil); err != nil {
+		t.Fatalf("build before repo_known_empty: %v", err)
+	}
+	first := eng.Cache().LoadTurn(sess.ID)
+	firstPrompt := first.StablePrompt
+	firstKey := first.StablePromptKey
+
+	empty = true
+	first.Iteration = 0
+	if _, err := eng.BuildCompletionMessages(ctx, sess, nil, nil); err != nil {
+		t.Fatalf("build after repo_known_empty: %v", err)
+	}
+	second := eng.Cache().LoadTurn(sess.ID)
+	if second.StablePromptKey != firstKey {
+		t.Fatalf("standing prompt key changed on repo_known_empty flip: %q vs %q", firstKey, second.StablePromptKey)
+	}
+	if second.StablePrompt != firstPrompt {
+		t.Fatal("standing prompt text changed on repo_known_empty flip")
 	}
 }
 

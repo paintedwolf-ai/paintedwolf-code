@@ -161,7 +161,6 @@ func (e *turnContextAssembler) prependTransitionInject(
 			ExecutionModeEntered:  transition.ExecutionModeEntered,
 			ExecutionModeLeft:     transition.ExecutionModeLeft,
 			DirectWorkReturns:     directWorkReturns,
-			SiblingsInFlight:      implState.WorkersInFlight,
 		},
 		implState.VerifyCommand,
 		occ,

@@ -2,7 +2,7 @@
 
 {% if profile_mutation_capable %}Vet coordinator — review the project and leave product files unchanged, even though this turn can reach tools that change them.{% else %}Readonly coordinator — no product mutations.{% endif %}
 
-- **Read paths:** `{{ read_globs|join:"`, `" }}`
+{% include "partials/coordinator-read-scope.md" %}
 {% if not profile_mutation_capable %}
 No tool on this turn changes the project.
 {% endif %}

@@ -514,11 +514,11 @@ func TestPostLoadSchemaProjectionAndLoadingOnlyAuthority(t *testing.T) {
 	for _, okProse := range []string{
 		`Load ` + "`edit`" + ` via ` + "`request_tools(need=\"edit\")`" + ` before setting ` + "`edit.file_path`" + `.`,
 		`Load ` + "`edit`" + ` via ` + "`request_tools(need=\"edit\")`" + ` before calling ` + "`edit(file_path=\"a.go\", old_string=\"x\", new_string=\"y\")`" + `.`,
-		`Load ` + "`command`" + ` via ` + "`request_tools(need=\"command\")`" + ` before passing ` + "`command.verification`" + `.`,
-		`Load ` + "`command`" + ` via ` + "`request_tools(need=\"command\")`" + ` before calling ` + "`command(command=\"ls\", verification=true)`" + `.`,
+		`Load ` + "`command`" + ` via ` + "`request_tools(need=\"command\")`" + ` before passing ` + "`command.socks_proxy`" + `.`,
+		`Load ` + "`command`" + ` via ` + "`request_tools(need=\"command\")`" + ` before calling ` + "`command(command=\"ls\", socks_proxy=true)`" + `.`,
 	} {
 		useCtx := fullCtx
-		if okProse == `Load `+"`command`"+` via `+"`request_tools(need=\"command\")`"+` before calling `+"`command(command=\"ls\", verification=true)`"+`.` {
+		if okProse == `Load `+"`command`"+` via `+"`request_tools(need=\"command\")`"+` before calling `+"`command(command=\"ls\", socks_proxy=true)`"+`.` {
 			implAuth, wErr := toolvocabtest.ResolveWorkerAuthorityForSession(t.Context(), eff, api.SessionModeAgent, api.SessionPostureBuild, 1, true, true, true, false, "implementer")
 			testutil.FailErr(t, "implementer auth", wErr)
 			useCtx.Self = toolvocabtest.AuthorityFromReaderAndMetas(
@@ -547,12 +547,12 @@ func TestPostLoadSchemaProjectionAndLoadingOnlyAuthority(t *testing.T) {
 		roReader, nil, reqOnlyMetas, toolvocabtest.WithPostLoadAuthority(roPostSchemas, nil),
 	)
 	for _, prunedProse := range []string{
-		`Load ` + "`command`" + ` via ` + "`request_tools(need=\"command\")`" + ` before passing ` + "`command.verification`" + `.`,
-		`Load ` + "`command`" + ` via ` + "`request_tools(need=\"command\")`" + ` before calling ` + "`command(command=\"ls\", verification=true)`" + `.`,
+		`Load ` + "`command`" + ` via ` + "`request_tools(need=\"command\")`" + ` before passing ` + "`command.socks_proxy`" + `.`,
+		`Load ` + "`command`" + ` via ` + "`request_tools(need=\"command\")`" + ` before calling ` + "`command(command=\"ls\", socks_proxy=true)`" + `.`,
 	} {
 		got := toolvocabtest.EvaluateClaimBlock(roCtx, toolvocabtest.ClaimBlock{Label: "postload-pruned", Subject: toolvocabtest.SubjectSelfNow(), Text: prunedProse})
-		if !hasViolationClaim(got, "verification") {
-			t.Fatalf("expected pruned verification violation for %q, got %+v", prunedProse, got)
+		if !hasViolationClaim(got, "socks_proxy") {
+			t.Fatalf("expected pruned socks_proxy violation for %q, got %+v", prunedProse, got)
 		}
 	}
 

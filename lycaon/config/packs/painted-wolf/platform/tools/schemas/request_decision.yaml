@@ -16,7 +16,7 @@ schema:
       enum: [decision, checkpoint, sandbox]
       description: >-
         Machine class of the blocker — decision (coordinator may answer),
-        checkpoint (user must approve child HITL), sandbox (confinement
+        checkpoint (user must approve or decide), sandbox (confinement
         write-boundary or true host-env block after write-root declaration — not
         missing paths, typos, or bad cwd; those are decision or fix-and-retry).
     artifact_id:

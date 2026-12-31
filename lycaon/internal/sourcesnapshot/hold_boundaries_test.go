@@ -47,7 +47,9 @@ func TestIdentifySkipsSymlinksAndBoundsHashSize(t *testing.T) {
 	testutil.FailErr(t, "symlink", os.Symlink(outside, link))
 
 	store := openSnapshotStore(t)
-	base := &observed{rootPath: rootDir, pending: make(map[string]observation)}
+	base, err := store.newObserved(ctx, rootDir)
+	testutil.FailErr(t, "open observations", err)
+	defer base.close()
 
 	// Negative: symlink is skipped via Lstat check.
 	if _, err := store.identify(ctx, base, nil, fileRef{Path: "sym.txt", Abs: link}, VerifyContent); !errors.Is(err, errSkipped) {

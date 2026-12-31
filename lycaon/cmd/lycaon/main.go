@@ -198,7 +198,7 @@ func parseServeDBFlag(args []string) (string, error) {
 // in use before the next collection. A share of the live heap keeps `pw serve`
 // small on a small project and leaves room to work on a large one. A fixed
 // memory limit cannot: once the live heap reaches it, collection never pauses.
-const serveGCPercent = 50
+const serveGCPercent = 30
 
 // applyServeGCPercent leaves an explicit GOGC in force.
 func applyServeGCPercent() {

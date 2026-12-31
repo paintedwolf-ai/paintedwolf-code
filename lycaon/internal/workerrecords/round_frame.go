@@ -66,7 +66,10 @@ func cloneRoundFrame(f RoundFrame) RoundFrame {
 		f.Instructions[i].ReplyTo = append([]int64(nil), f.Instructions[i].ReplyTo...)
 	}
 	f.EarlierResults = append([]string(nil), f.EarlierResults...)
-	f.Charter = normalizeCharter(f.Charter)
+	f.Charter.KnownFacts = slices.Clone(f.Charter.KnownFacts)
+	f.Charter.Constraints = slices.Clone(f.Charter.Constraints)
+	f.Charter.DoneWhen = slices.Clone(f.Charter.DoneWhen)
+	f.Charter.ContextRefs = slices.Clone(f.Charter.ContextRefs)
 	return f
 }
 
@@ -180,6 +183,9 @@ func (c *roundFrameCache) delete(workerID string) {
 func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, error) {
 	w, err := s.Self(ctx, actor)
 	if err != nil {
+		if w.Damage != nil {
+			s.frameCache.delete(w.ID)
+		}
 		return RoundFrame{}, false, err
 	}
 	current, err := s.q.GetUnsettledWorkerRound(ctx, w.ID)

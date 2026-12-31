@@ -70,7 +70,9 @@ func newWW04ToolRegistry(t *testing.T, store *Store) (*tools.DefaultRegistry, st
 				"http_ready": true, "port_ready": true, "timer": true,
 			},
 		},
-		WorkerKnown:  func(_, h string) bool { return h == "scout" || h == "reviewer" || h == "implementer" },
+		WorkerKnown: func(_ context.Context, _, h string) (bool, error) {
+			return h == "scout" || h == "reviewer" || h == "implementer", nil
+		},
 		ProcessKnown: func(_, h string) bool { return strings.HasPrefix(h, "cmd-") },
 		ProjectChat:  func(_ context.Context, projectID string) bool { return projectID == testdbseed.DefaultProjectID },
 	}))

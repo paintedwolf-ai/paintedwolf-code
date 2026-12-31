@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -40,7 +41,7 @@ type UnkeptSpecialsRecorder interface {
 
 // RecoveredWorkReader reports paths already preserved in the recovery folder for a job.
 type RecoveredWorkReader interface {
-	RecoveredWorkPaths(jobID string) ([]string, bool)
+	RecoveredWorkPaths(root, jobID string) ([]string, bool)
 }
 
 var _ CanceledWorkRetainer = (*workspace.Manager)(nil)
@@ -70,7 +71,12 @@ func (b *BranchService) retryOnFullDisk(write func() error) error {
 func (b *BranchService) settleCanceledRuntime(ctx context.Context, jobID string, publish func(), needsRetention func() bool) (workspace.RuntimeSettlement, *recovery.InterruptedWorkingRecord) {
 	task, ok, err := b.store.readTask(ctx, jobID)
 	if err != nil {
-		return workspace.RuntimeSettlement{Err: err}, nil
+		var damaged bool
+		task, damaged, err = jobstate.ReadableTask(task, err)
+		if err != nil {
+			return workspace.RuntimeSettlement{Err: err}, nil
+		}
+		ok = damaged
 	}
 	if !ok || task.Status.IsTerminal() || strings.TrimSpace(task.WorkspaceRoot) == "" {
 		return workspace.RuntimeSettlement{}, nil
@@ -179,7 +185,7 @@ func (b *BranchService) settleFailedMountedRuntime(ctx context.Context, task *ap
 		return settlement.Report()
 	}
 	losses := extractWriteLossDetails(settlement.Report())
-	paths, recovered := b.recoveredWorkPaths(task.ID)
+	paths, recovered := b.recoveredWorkPaths(task)
 	if !recovered && len(losses) == 0 {
 		return nil
 	}
@@ -216,7 +222,7 @@ func applyRecoveryRecord(kept *keptChanges, rec *recovery.InterruptedWorkingReco
 	}
 }
 
-func (b *BranchService) recoveredWorkPaths(jobID string) ([]string, bool) {
+func (b *BranchService) recoveredWorkPaths(task *api.WorkerTask) ([]string, bool) {
 	b.mu.Lock()
 	ws := b.workerWorkspace
 	b.mu.Unlock()
@@ -224,5 +230,5 @@ func (b *BranchService) recoveredWorkPaths(jobID string) ([]string, bool) {
 	if !ok {
 		return nil, false
 	}
-	return reader.RecoveredWorkPaths(jobID)
+	return reader.RecoveredWorkPaths(task.WorkspaceRoot, task.ID)
 }

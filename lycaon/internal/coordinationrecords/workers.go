@@ -14,9 +14,6 @@ import (
 )
 
 func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkersRow, []recordrelations.Incomplete, error) {
-	if d.IsWorker && strings.TrimSpace(d.WorkerID) == "" {
-		return nil, nil, nil
-	}
 	sessionID := d.effectiveRootSession()
 	boardWorkers, err := d.Workers.BoardWorkers(ctx, sessionID)
 	if err != nil {
@@ -59,7 +56,7 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 		if filterID != "" && wid != filterID {
 			continue
 		}
-		if d.IsWorker && wid != d.WorkerID {
+		if !d.topology().CanSeeCoordinationRow(recordrelations.Workers, wid, "") {
 			if recordrelations.MatchesRequestedWorkerRecordID(recordrelations.Workers, req, wid, bw.LatestJobID, bw.ChildSessionID) {
 				excludedByID = true
 			}
@@ -200,10 +197,6 @@ func (d Deps) unreadForReader(ctx context.Context, workerID string) (int64, erro
 }
 
 func (d Deps) readWorkerReports(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkerReportsRow, []recordrelations.Incomplete, error) {
-	workerID := strings.TrimSpace(d.WorkerID)
-	if d.IsWorker && workerID == "" {
-		return nil, nil, nil
-	}
 	tasks, err := d.Workers.WorkerTasks(ctx, d.effectiveRootSession())
 	if err != nil {
 		return nil, nil, err
@@ -218,7 +211,7 @@ func (d Deps) readWorkerReports(ctx context.Context, req recordrelations.Request
 		if task.Result == nil && task.Failure == nil && task.Error == "" {
 			continue
 		}
-		if d.IsWorker && strings.TrimSpace(task.WorkerRecordID) != workerID {
+		if !d.topology().CanSeeCoordinationRow(recordrelations.WorkerReports, task.WorkerRecordID, "") {
 			if recordrelations.MatchesRequestedWorkerRecordID(recordrelations.WorkerReports, req, task.ID) {
 				excludedByID = true
 			}
@@ -282,10 +275,6 @@ func workerReportHasUntrustedText(row recordrelations.WorkerReportsRow) bool {
 }
 
 func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkerPathsRow, []recordrelations.Incomplete, error) {
-	workerID := strings.TrimSpace(d.WorkerID)
-	if d.IsWorker && workerID == "" {
-		return nil, nil, nil
-	}
 	tasks, err := d.Workers.WorkerTasks(ctx, d.effectiveRootSession())
 	if err != nil {
 		return nil, nil, err
@@ -332,13 +321,16 @@ func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) 
 		if filterTaskID != "" && task.ID != filterTaskID {
 			continue
 		}
-		if d.IsWorker && strings.TrimSpace(task.WorkerRecordID) != workerID {
+		if !d.topology().CanSeeCoordinationRow(recordrelations.WorkerPaths, task.WorkerRecordID, "") {
 			if recordrelations.MatchesRequestedWorkerRecordID(recordrelations.WorkerPaths, req, task.ID) {
 				excludedByID = true
 			}
 			continue
 		}
 		rootID := strings.TrimSpace(task.WorkspaceRootID)
+		if task.WorkspaceKind == api.WorkerWorkspaceKindUnreadable {
+			gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonUnreadable, Subject: task.ID, Count: 1})
+		}
 		if task.Scope != nil {
 			add(task.ID, rootID, WorkerPathKindScope, task.Scope.Paths)
 		}

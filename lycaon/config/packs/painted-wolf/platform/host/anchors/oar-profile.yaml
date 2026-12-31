@@ -327,6 +327,9 @@ host_facts:
  - name: paintedwolf.refused_socket_host_resources
    type: list<string>
    observation: Available host resource ids whose local service is one of the refused sockets and whose launch points a client at it; empty when none.
+ - name: paintedwolf.approved_socket_paths
+   type: list<string>
+   observation: Refused socket paths that a saved approval for this chat, project or device still covers; empty when none.
  - name: paintedwolf.refused_connect_ports
    type: list<string>
    observation: Ports of TCP or UDP connections the kernel refused the invocation's processes; the kernel does not name the peer address. Empty when none.
@@ -2372,12 +2375,6 @@ host_facts:
    type: bool
    diagnostic: true
  - name: paintedwolf.observed_handles_sample
-   type: string
-   diagnostic: true
- - name: paintedwolf.mid_turn_repair_token
-   type: string
-   diagnostic: true
- - name: paintedwolf.mid_turn_repair_reason
    type: string
    diagnostic: true
  - name: paintedwolf.remaining_overlay_paths

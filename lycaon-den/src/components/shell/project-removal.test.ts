@@ -493,6 +493,25 @@ it("names unsaved files and active chats with overflow summary in forced removal
   expect(message).toContain("and 2 more");
 });
 
+it("names every worker whose changes cannot be read", async () => {
+  const f = setup();
+  const workers = ["Ada", "Ben", "Cleo", "Dora", "Emil", "Finn"];
+  f.client.createProjectRemoval.mockResolvedValueOnce({
+    ...result,
+    project_state: "retained",
+    cleanup_state: "retained",
+    failure_code: "root_busy",
+    overlays: 8,
+    unreadable_workers: workers,
+    dependents_digest: "digest-unreadable",
+  });
+  f.confirm.mockResolvedValueOnce(false);
+  await f.remove("p");
+  const message = f.confirm.mock.calls[0]?.[0]?.message ?? "";
+  for (const worker of workers) expect(message).toContain(`• ${worker}`);
+  expect(message).toContain("and 2 more");
+});
+
 it("explains wait when busy with empty dependents list and lets user cancel", async () => {
   const f = setup();
   f.client.createProjectRemoval.mockResolvedValueOnce({

@@ -73,7 +73,7 @@ func resolveStackedPromotionPlan(ctx context.Context, c *Coordinator, req Stacke
 			continue
 		}
 		if !slices.Contains(req.Unlanded, m.CheckpointID) {
-			dropped, err := c.loadCheckpointDroppedPaths(m.CheckpointID)
+			dropped, err := loadCheckpointDroppedPaths(c, m.CheckpointID)
 			if err != nil {
 				return nil, err
 			}
@@ -230,7 +230,7 @@ func (c *Coordinator) PromoteStackedCheckpoint(ctx context.Context, req StackedP
 		Preview:       plan.Preview,
 		ImportGitRefs: req.ImportGitRefs,
 		IndexDrops: func(rec *checkpoint.PromotionJournalRecord) error {
-			return c.indexFoldedDrops(req.Transaction, plan, rec)
+			return indexFoldedDrops(c, req.Transaction, plan, rec)
 		},
 		FaultInjector: func(stage checkpoint.ApplyFaultStage) error {
 			if stage == checkpoint.ApplyFaultMidFileApply {

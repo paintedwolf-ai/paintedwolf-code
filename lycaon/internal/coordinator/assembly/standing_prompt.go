@@ -36,7 +36,6 @@ type standingPromptInputs struct {
 	ExecutionMode     string                `json:"execution_mode,omitempty"`
 	VerifyCommand     string                `json:"verify_command,omitempty"`
 	DirectWorkReturns bool                  `json:"direct_work_returns,omitempty"`
-	SiblingsInFlight  int                   `json:"siblings_in_flight,omitempty"`
 	ReaderFingerprint string                `json:"reader_fingerprint"`
 	CustomTemplates   bool                  `json:"custom_templates,omitempty"`
 
@@ -95,17 +94,47 @@ func stockStandingPromptVars(vars map[string]any) map[string]any {
 	return clean
 }
 
-func (in standingPromptInputs) cacheKey() (string, error) {
+func (in standingPromptInputs) keyed() ([]byte, error) {
 	keyed := in
 	if !in.CustomTemplates {
 		keyed.Vars = stockStandingPromptVars(in.Vars)
 	}
 	b, err := json.Marshal(keyed)
 	if err != nil {
-		return "", fmt.Errorf("marshal standing prompt inputs: %w", err)
+		return nil, fmt.Errorf("marshal standing prompt inputs: %w", err)
+	}
+	return b, nil
+}
+
+func (in standingPromptInputs) cacheKey() (string, error) {
+	b, err := in.keyed()
+	if err != nil {
+		return "", err
 	}
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:]), nil
+}
+
+// inputDigests digests each input of the cache key under its own name.
+func (in standingPromptInputs) inputDigests() (map[string]string, error) {
+	b, err := in.keyed()
+	if err != nil {
+		return nil, err
+	}
+	return digestFields(b)
+}
+
+// digestFields digests each field of a JSON object.
+func digestFields(object []byte) (map[string]string, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(object, &fields); err != nil {
+		return nil, fmt.Errorf("read prompt inputs: %w", err)
+	}
+	digests := make(map[string]string, len(fields))
+	for name, value := range fields {
+		digests[name] = hashString(string(value))
+	}
+	return digests, nil
 }
 
 func renderStandingPrompt(ctx context.Context, pe prompts.PromptTemplateEngine, in standingPromptInputs) (string, error) {
@@ -123,7 +152,6 @@ func renderStandingPrompt(ctx context.Context, pe prompts.PromptTemplateEngine, 
 		in.Profile.SurfaceID,
 		prompts.ExecutionModePromptTransition{
 			DirectWorkReturns: in.DirectWorkReturns,
-			SiblingsInFlight:  in.SiblingsInFlight,
 		},
 		in.VerifyCommand,
 		occ,

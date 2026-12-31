@@ -31,9 +31,8 @@ const (
 	LoopWakeNudge LoopWake = "nudge"
 	// LoopWakeBreaksSleep means the anchor ends a host-driven sleep.
 	LoopWakeBreaksSleep LoopWake = "breaks_sleep"
-	// LoopWakeRunningWorker means the anchor concerns a worker job that is
-	// still running: it is actionable before the job settles and resumes a
-	// wait on that job without satisfying it.
+	// LoopWakeRunningWorker means a job has not settled yet. Even before it
+	// starts, a notice can resume a wait on that job without satisfying it.
 	LoopWakeRunningWorker LoopWake = "running_worker"
 )
 

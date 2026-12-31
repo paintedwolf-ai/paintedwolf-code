@@ -11,9 +11,11 @@ import (
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/browserengine/browsertest"
 	"github.com/lycaon/lycaon/internal/captureprojection"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -48,14 +50,29 @@ func TestResolveCaptureProjectDirUsesActiveAttachedRoot(t *testing.T) {
 	tctx := tools.ToolContext{
 		Source: tools.InvocationSource{Roots: []projectroot.RootRef{
 			{ID: "project", Label: "app", Path: primary, IsPrimary: true},
-			{ID: "docs", Label: "docs", Path: secondary},
+			{ID: "docs", Label: "docs", Variable: "docs", Path: secondary},
 		},
 			ActiveRootID: "project"},
 	}
-	resolved, err := resolveCaptureProjectDir(t.Context(), tctx, "@docs")
-	testutil.FailErr(t, "resolve attached capture root", err)
-	if resolved != secondary {
-		t.Fatalf("capture root = %q want secondary %q", resolved, secondary)
+	for _, dir := range []string{"@docs", "$docs"} {
+		resolved, err := resolveCaptureProjectDir(t.Context(), tctx, dir)
+		testutil.FailErr(t, "resolve attached capture root", err)
+		if resolved != secondary {
+			t.Fatalf("%s: capture root = %q want secondary %q", dir, resolved, secondary)
+		}
+	}
+	for dir, want := range map[string]struct {
+		code policycode.Code
+		path string
+	}{
+		"$docs/missing": {policycode.CaptureProjectDirMissing, "$docs/missing"},
+		"@other/site":   {policycode.UnknownRootLabel, "@other/site"},
+	} {
+		_, err := resolveCaptureProjectDir(t.Context(), tctx, dir)
+		reject := toolrejection.AsToolReject(err)
+		if reject == nil || reject.Code != want.code || reject.Data["path"] != want.path {
+			t.Fatalf("%s: refusal = %+v, want %s for %q", dir, reject, want.code, want.path)
+		}
 	}
 }
 

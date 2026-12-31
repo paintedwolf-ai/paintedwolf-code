@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"path/filepath"
@@ -194,13 +195,7 @@ func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, 
 	postCtx, cancel := promoteCleanupContext(ctx)
 	defer cancel()
 	for _, update := range updates {
-		s.reviews.replace(update.JobID, nil, nil)
-		if s.Reconcile != nil {
-			s.Reconcile.SetMergeReconcilePaths(sessionID, update.JobID, nil)
-		}
-		if s.Coord != nil {
-			_ = s.Coord.ReleaseReservations(postCtx, sessionID, update.JobID)
-		}
+		s.forgetOpenChange(postCtx, sessionID, update.JobID)
 	}
 	for _, update := range updates {
 		if err := s.teardownBranch(context.WithoutCancel(ctx), update.JobID); err != nil {
@@ -220,6 +215,35 @@ func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, 
 		}
 	}
 	return out, nil
+}
+
+// forgetOpenChange drops what is kept for a change while it is open.
+func (s *MergeService) forgetOpenChange(ctx context.Context, sessionID, jobID string) {
+	s.reviews.replace(jobID, nil, nil)
+	if s.Reconcile != nil {
+		s.Reconcile.SetMergeReconcilePaths(sessionID, jobID, nil)
+	}
+	if s.Coord != nil {
+		_ = s.Coord.ReleaseReservations(ctx, sessionID, jobID)
+	}
+}
+
+// DiscardUnreadable gives up the changes of an ended job that cannot be read,
+// once a person confirmed that they are lost with their folder.
+func (s *MergeService) DiscardUnreadable(ctx context.Context, sessionID, jobID string) error {
+	if s == nil || s.Store == nil {
+		return errors.New("merge service not configured")
+	}
+	ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
+	commitCtx, cancel := promoteCleanupContext(ctx)
+	defer cancel()
+	if err := s.Store.DiscardUnreadable(commitCtx, jobID); err != nil {
+		return err
+	}
+	s.forgetOpenChange(commitCtx, sessionID, jobID)
+	// A folder that cannot be released now is retained and logged there.
+	_ = s.teardownBranch(context.WithoutCancel(ctx), jobID)
+	return nil
 }
 
 // assessChildRebases re-reads every open result that carries one of the landed

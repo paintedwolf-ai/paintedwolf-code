@@ -110,7 +110,7 @@ func (s *SQLStore) cancelJob(ctx context.Context, id string, result *api.WorkerR
 			return false, settlementOutcome{}, err
 		}
 	}
-	if err := s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, id); err != nil {
+	if err := s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, id); err != nil && !db.IsDamaged(err) {
 		return false, settlementOutcome{}, err
 	}
 	if err := tx.Commit(); err != nil {

@@ -161,12 +161,18 @@ type ToolInvocationOut struct {
 
 // WorkerWriteCoordinator coordinates isolated worker writes.
 type WorkerWriteCoordinator interface {
-	BeforeWorkerWrite(ctx context.Context, tctx ToolContext, relPath string) error
+	BeforeWorkerWrite(ctx context.Context, tctx ToolContext, target WorkerWriteTarget) error
 	AfterWorkerWrite(ctx context.Context, tctx ToolContext, facts WorkerFileObservationFacts)
 	BeginWorkerEffect(jobID string) func(untracked bool)
 	ReleaseReservations(ctx context.Context, parentSessionID, jobID string) error
 	// EnsureBranch prepares a write worker's private branch.
 	EnsureBranch(ctx context.Context, tctx ToolContext) (ToolContext, error)
+}
+
+// WorkerWriteTarget is the file a worker is about to write. RootID is empty for
+// scratch and other files outside the attached folders, which workers do not share.
+type WorkerWriteTarget struct {
+	RootID, Path string
 }
 
 // WorkerFileObservationFacts carries structured file identity, layer, and digest
@@ -401,6 +407,8 @@ type InvocationTurn struct {
 	// TurnToolPlan freezes availability for this model turn.
 	// Zero indicates a caller without a compiled model surface.
 	TurnToolPlan toolsurface.Plan
+	// CitationRepair marks a turn that only corrects the citations of a kept answer.
+	CitationRepair bool
 	// TurnWorkerRoster freezes the scoped worker observation captured when the
 	// model turn was compiled, for invocation-time round revalidation.
 	TurnWorkerRoster TurnWorkerRoster
@@ -613,8 +621,9 @@ type InvocationEffects struct {
 	CanonicalArgs map[string]any
 	// RequestedArgs are the arguments as sent, before the host expanded command
 	// globs into CanonicalArgs; nil when nothing expanded.
-	RequestedArgs map[string]any
-	Secrets       *secretcap.Resolution
+	RequestedArgs          map[string]any
+	Secrets                *secretcap.Resolution
+	ResolveFileSecretWrite FileSecretWriteResolver
 	// CredentialFiles receives credential-file reads and model-authored writes.
 	CredentialFiles CredentialFiles
 	Out             *ToolInvocationOut
@@ -795,15 +804,16 @@ type Invocation struct {
 	NativeOperation *toolcontract.BoundOperation
 	NativeStages    []toolcontract.ExecutionStage
 	hitl.ActionEntry
-	ID             string
-	ProjectID      string
-	SessionID      string
-	MessageID      string
-	ToolCallID     string
-	ToolName       string
-	ArgsDigest     string
-	ContractDigest string
-	Contract       toolcontract.Contract
+	ID                   string
+	ProjectID            string
+	SessionID            string
+	MessageID            string
+	ToolCallID           string
+	ToolName             string
+	ArgsDigest           string
+	ContractDigest       string
+	Contract             toolcontract.Contract
+	DeferredManagedWrite *FileSecretWriteRequest
 }
 
 // Definition is one atomically published registry entry.

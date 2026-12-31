@@ -211,6 +211,21 @@ func (o documentOpener) openObservedDocument(ctx context.Context, p *project.Pro
 	defer s.ops.RUnlock()
 	unlockIdentity := s.docLocks.lock(identityLockKey(p.ID+"\x00"+branch.String(), read.RootID, read.Path))
 	defer unlockIdentity()
+	for {
+		// The record of a move can bring a document here after the lookup, so
+		// a refused insert means that there is one to open.
+		d, err := o.openDocumentAtPlace(ctx, p, observation, read, decodeAs, clientID, options)
+		if !errors.Is(err, errPlaceTaken) {
+			return d, err
+		}
+	}
+}
+
+// openDocumentAtPlace opens the document that the observed path has, or makes
+// one. The caller holds the path's identity lock.
+func (o documentOpener) openDocumentAtPlace(ctx context.Context, p *project.Project, observation *projectsource.SourceReadObservation, read *projectsource.SourceReadResult, decodeAs, clientID string, options documentOpenOptions) (*Document, error) {
+	s := o.s
+	branch := p.BranchForRoot(read.RootID)
 	d, err := s.store.GetByIdentity(ctx, p.ID, branch, read.RootID, read.Path)
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return nil, err

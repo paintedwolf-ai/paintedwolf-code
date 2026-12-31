@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -122,6 +123,50 @@ func TestWorkerReportRefusesAResultThatIsNotTheWorkersEarlier(t *testing.T) {
 	}
 }
 
+// complete_leg takes the handle of every settled result, and no other kind of
+// handle the worker sees.
+func TestCompleteLegTakesOnlyTheHandlesOfSettledResults(t *testing.T) {
+	database := testdbfixture.Open(t, "worker-report-result-handles.db")
+	testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
+	runtime := New(database, nil, worker.WorkersConfig{})
+	settle := func(end func(*api.WorkerTask) (bool, error)) string {
+		id, err := runtime.Queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{ParentSessionID: "parent", AgentType: "implementer", Prompt: "Inspect source", Brief: "Inspect source", ExecutionTarget: api.ExecutionTargetLocal})
+		testutil.FailErr(t, "enqueue worker", err)
+		claimed, err := runtime.Queue.ClaimNext(t.Context(), worker.ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+		testutil.FailErr(t, "claim worker", err)
+		won, err := end(claimed)
+		testutil.FailErr(t, "settle worker", err)
+		if !won {
+			t.Fatal("settlement lost its claim")
+		}
+		var handle string
+		testutil.FailErr(t, "read result handle", database.QueryRowContext(t.Context(), `SELECT id FROM worker_results WHERE worker_job_id = ?`, id).Scan(&handle))
+		return handle
+	}
+	completed := settle(func(task *api.WorkerTask) (bool, error) {
+		return runtime.Queue.Complete(t.Context(), task, api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete), Summary: "done"})
+	})
+	failed := settle(func(task *api.WorkerTask) (bool, error) {
+		return runtime.Queue.Fail(t.Context(), task, errors.New("stopped"))
+	})
+
+	schemas, err := toolschema.LoadSchemaDirWithOperations(filepath.Join(testutil.CheckoutRoot(t), "lycaon/config/packs/painted-wolf/platform/tools/schemas"))
+	testutil.FailErr(t, "load tool schemas", err)
+	meta, ok := schemas.ToolMeta("complete_leg")
+	if !ok {
+		t.Fatal("complete_leg schema missing")
+	}
+	for handle, want := range map[string]bool{
+		completed: true, failed: true, "migrated-result-" + completed: true,
+		"read#1": false, "scan#3": false, "call_0a1b2c3d": false, completed + ":read#1": false,
+	} {
+		err := tools.ValidateToolArgs(meta.ArgsSchema, map[string]any{"leg_status": "partial", "brief": "Observed result", "cited_results": []any{handle}})
+		if (err == nil) != want {
+			t.Errorf("cited_results %q: %v, want accepted=%v", handle, err, want)
+		}
+	}
+}
+
 func TestReviewSubjectNamesResolvesSubjectWorkerAndResult(t *testing.T) {
 	database := testdbfixture.Open(t, "worker-review-subject-names.db")
 	testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
@@ -171,6 +216,13 @@ func TestReviewSubjectNamesResolvesSubjectWorkerAndResult(t *testing.T) {
 	testutil.FailErr(t, "resolve review subject names", err)
 	if !ok || workerName != "parser" || resultID != "res-1" {
 		t.Fatalf("review subject names mismatch: worker=%q result=%q ok=%v", workerName, resultID, ok)
+	}
+	for _, damaged := range []string{`{"result_id":"res-1"}`, `{"result_id":"res-1","checkpoint_id":"cp-1","job_id":"missing"}`} {
+		_, err = database.ExecContext(t.Context(), "UPDATE worker_rounds SET review_subject_json=? WHERE job_id=?", damaged, revJob)
+		testutil.FailErr(t, "damage subject", err)
+		if _, _, ok, err := reviewSubjectNames(t.Context(), records, revJob); err == nil || ok {
+			t.Fatalf("damaged subject resolved=%v err=%v", ok, err)
+		}
 	}
 }
 

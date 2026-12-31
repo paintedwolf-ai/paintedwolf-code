@@ -60,7 +60,7 @@ type BranchRecorder struct {
 	Aliases           map[string]string
 	Hits              map[string]*BranchHit
 	ObserveConditions bool
-	Partition         func(scope map[string]any) string
+	Partition         func(scope ScopeLookup) string
 	Label             func() string
 	Conditions        map[string]*ConditionHit
 	// SelectRecorder can route a render to a context-scoped recorder.

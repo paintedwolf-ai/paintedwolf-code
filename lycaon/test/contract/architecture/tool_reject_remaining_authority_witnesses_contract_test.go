@@ -170,7 +170,7 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	contractcheck.FailErr(t, "register wait tool", loopwake.RegisterWaitTool(
 		waitReg,
 		waitLoop.Subscriptions,
-		loopwake.WaitToolDeps{WorkerKnown: func(context.Context, string, string) bool { return false }},
+		loopwake.WaitToolDeps{WorkerKnown: func(context.Context, string, string) (bool, error) { return false, nil }},
 	))
 	_, portWaitErr := waitReg.Run(t.Context(), "wait", map[string]any{
 		"conditions": []any{map[string]any{"kind": "port_ready", "host": "localhost", "port": 8080}},

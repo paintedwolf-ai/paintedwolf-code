@@ -64,10 +64,6 @@ type SessionSummaryScope struct {
 	Folders []scanfindings.InventoryScope
 }
 
-// admits reports whether the reader may read the session's summary at all. An
-// answer to anyone else is withheld, because no rows would mean no scans.
-func (s SessionSummaryScope) admits() bool { return s.Authorized && s.ProjectID != "" }
-
 type scopedScan struct {
 	scan   api.CodeScan
 	counts scanfindings.ScanCounts
@@ -312,25 +308,55 @@ func (p *Provider) BindRoot(readers *recordrelations.Readers, scope RootScope, s
 	}
 }
 
+// BindUnreadRoot attaches every per-root scan reader failing with err, for a
+// root whose scope could not be read.
+func (p *Provider) BindUnreadRoot(readers *recordrelations.Readers, err error) {
+	readers.ScanPasses = unread[recordrelations.ScanPassesRow](err)
+	readers.ScanRuns = unread[recordrelations.ScanRunsRow](err)
+	readers.ScanFindings = unread[recordrelations.ScanFindingsRow](err)
+	readers.FindingRequirements = unread[recordrelations.FindingRequirementsRow](err)
+	readers.ScanGroups = unread[recordrelations.ScanGroupsRow](err)
+	readers.ScanCoverage = unread[recordrelations.ScanCoverageRow](err)
+	readers.ScanTotals = unread[recordrelations.ScanTotalsRow](err)
+	readers.ScanTotalsForPass = unread[recordrelations.ScanTotalsForPassRow](err)
+	readers.ScanComparison = unread[recordrelations.ScanComparisonRow](err)
+	readers.ScanCurrentAssessment = unread[recordrelations.ScanCurrentAssessmentRow](err)
+	readers.ScanLatestAttempt = unread[recordrelations.ScanLatestAttemptRow](err)
+	readers.ScanAccounting = unread[recordrelations.ScanAccountingRow](err)
+}
+
+func unread[R any](err error) func(context.Context, recordrelations.Request) ([]R, []recordrelations.Incomplete, error) {
+	return func(context.Context, recordrelations.Request) ([]R, []recordrelations.Incomplete, error) {
+		return nil, nil, err
+	}
+}
+
 // BindSession attaches the session-level scan readers for records.db authorized
 // by session and project scope independently of root mounting.
 func (p *Provider) BindSession(readers *recordrelations.Readers, readScope func(context.Context) (SessionSummaryScope, error)) {
 	if readers == nil || p == nil || readScope == nil {
 		return
 	}
-	readers.ScanStatus = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanStatusRow, []recordrelations.Incomplete, error) {
+	readers.ScanStatus = admitted(readScope, recordrelations.ScanStatus, p.readScanStatus)
+	readers.ScanDetails = admitted(readScope, recordrelations.ScanDetails, p.readScanDetails)
+}
+
+// admitted runs a session-level reader only for a session that may read the
+// summary. Any other answer is withheld, because no rows would mean no scans.
+func admitted[R any](
+	readScope func(context.Context) (SessionSummaryScope, error),
+	rel recordrelations.Name,
+	read func(context.Context, SessionSummaryScope, recordrelations.Request) ([]R, []recordrelations.Incomplete, error),
+) func(context.Context, recordrelations.Request) ([]R, []recordrelations.Incomplete, error) {
+	return func(ctx context.Context, req recordrelations.Request) ([]R, []recordrelations.Incomplete, error) {
 		scope, err := readScope(ctx)
 		if err != nil {
 			return nil, nil, err
 		}
-		return p.readScanStatus(ctx, scope, req)
-	}
-	readers.ScanDetails = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanDetailsRow, []recordrelations.Incomplete, error) {
-		scope, err := readScope(ctx)
-		if err != nil {
-			return nil, nil, err
+		if !scope.Authorized || scope.ProjectID == "" {
+			return nil, withheldGap(string(rel), true), nil
 		}
-		return p.readScanDetails(ctx, scope, req)
+		return read(ctx, scope, req)
 	}
 }
 

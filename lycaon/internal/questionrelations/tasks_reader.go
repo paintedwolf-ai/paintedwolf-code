@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -146,31 +147,19 @@ func readCarriesOn(ctx context.Context, rc ReaderContext, results []workerrecord
 }
 
 func readScanTasks(ctx context.Context, rc ReaderContext, sessionID, scanIDFilter, activeEpoch, permScope string) ([]recordrelations.TasksRow, error) {
-	query := `
-		SELECT DISTINCT cs.id, cs.status, COALESCE(cs.started_at, '')
-		FROM code_scans cs
-		WHERE cs.id IN (` + questionledgers.SessionScanIDs + `)`
-	args := []any{sessionID, sessionID}
-	if scanIDFilter != "" {
-		query += ` AND cs.id = ?`
-		args = append(args, scanIDFilter)
-	}
-	query += ` ORDER BY cs.created_at ASC, cs.id ASC`
-
-	rows, err := rc.Tx.QueryContext(ctx, query, args...)
+	scans, err := db.New(rc.Tx).ListSessionScanStates(ctx, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("read scan tasks: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
 
 	now := rc.nowUTC()
 	var out []recordrelations.TasksRow
-	for rows.Next() {
-		var id, status, startedAt string
-		if err := rows.Scan(&id, &status, &startedAt); err != nil {
-			return nil, err
+	for _, scan := range scans {
+		id := scan.ID
+		if scanIDFilter != "" && id != scanIDFilter {
+			continue
 		}
-		mapped, err := questionledgers.MapScanStatus(api.CodeScanStatus(status))
+		mapped, err := questionledgers.MapScanStatus(api.CodeScanStatus(scan.Status))
 		if err != nil {
 			return nil, fmt.Errorf("map scan status for %s: %w", id, err)
 		}
@@ -180,12 +169,11 @@ func readScanTasks(ctx context.Context, rc ReaderContext, sessionID, scanIDFilte
 		}
 		var resultRef *string
 		if mapped.State == questionledgers.TaskDone {
-			idCopy := id
-			resultRef = &idCopy
+			resultRef = &id
 		}
 		var runningMS *int64
-		if mapped.State == questionledgers.TaskRunning && startedAt != "" {
-			if started, err := time.Parse(time.RFC3339Nano, startedAt); err == nil {
+		if mapped.State == questionledgers.TaskRunning && scan.StartedAt.String != "" {
+			if started, err := time.Parse(time.RFC3339Nano, scan.StartedAt.String); err == nil {
 				ms := max(int64(0), now.Sub(started.UTC()).Milliseconds())
 				runningMS = &ms
 			}
@@ -203,7 +191,7 @@ func readScanTasks(ctx context.Context, rc ReaderContext, sessionID, scanIDFilte
 			RunningMs:  runningMS,
 		})
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // ReadWorkerDetails computes worker_details rows inside rc.Tx.

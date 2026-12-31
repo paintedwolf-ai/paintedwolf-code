@@ -14,7 +14,7 @@ import (
 func TestJqEditPreservesFormatAndPublishesAtItsPins(t *testing.T) {
 	yamlSource := "# service settings\nname: api # the service\nversion: 1.0\nport: 8080\n"
 	tomlSource := "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nratio = 1.0\n"
-	h := newHarness(t, map[string]string{"settings.json": "{\"enabled\":false,\"n\":1.50}\n", "svc.yaml": yamlSource, "Cargo.toml": tomlSource, "tagged.yaml": "ref: !Ref bucket\n", "commented.toml": "[a]\n# keep\nb = 1\n"})
+	h := newHarness(t, map[string]string{"settings.json": "{\"enabled\":false,\"n\":1.50}\n", "svc.yaml": yamlSource, "Cargo.toml": tomlSource, "tagged.yaml": "ref: !Ref bucket\n", "aliased.yaml": "base: &x 1\nuse: *x\n", "commented.toml": "[a]\n# keep\nb = 1\n"})
 
 	r := h.exec("", "jq-edit", "--path", "settings.json", "--query", ".enabled = true")
 	r.expect(t, "json edit", "", 0)
@@ -44,9 +44,14 @@ func TestJqEditPreservesFormatAndPublishesAtItsPins(t *testing.T) {
 		t.Fatalf("identity edit published: %+v", unchanged.result)
 	}
 
+	h.exec("", "jq-edit", "--path", "tagged.yaml", "--query", `.ref = "other"`).expect(t, "tagged value", "", 0)
+	h.exec("", "jq-edit", "--path", "commented.toml", "--query", ".a.b = 2").expect(t, "commented table", "", 0)
+	if tagged, commented := h.disk("tagged.yaml"), h.disk("commented.toml"); tagged != "ref: !Ref other\n" || commented != "[a]\n# keep\nb = 2\n" {
+		t.Fatalf("tag or comment lost: %q, %q", tagged, commented)
+	}
+
 	for _, c := range []struct{ path, query, code string }{
-		{"tagged.yaml", `.ref = "other"`, "JQ_EDIT_LOSSY"},
-		{"commented.toml", ".a.b = 2", "JQ_EDIT_LOSSY"},
+		{"aliased.yaml", "del(.base)", "JQ_EDIT_LOSSY"},
 		{"settings.json", "empty", "JQ_EDIT_EMPTY"},
 		{"settings.json", ".[", "JQ_QUERY_INVALID"},
 	} {

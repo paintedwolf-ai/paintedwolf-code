@@ -128,8 +128,8 @@ func TestSealedRoundCanLandAfterAnUnchangedRoundOnTheSameBranch(t *testing.T) {
 			testutil.FailErr(t, "bind baseline", b.bindWorkerBranch(ctx, claim, binding, workspace.SandboxLayout{}, b.baselines, f.manager, false, nil))
 			stored, found, err := f.queue.reads.ReadTask(ctx, id)
 			testutil.FailErr(t, "read binding", err)
-			want := api.WorkerFolders{WorkspaceStateRoot: testbaseline.DataDir(t, f.db), WorkspaceRoot: branch}
-			if !found || claim.WorkerFolders != want || stored.WorkerFolders != want || claim.WorkspaceBaselinePath != stored.WorkspaceBaselinePath {
+			want := api.WorkerFolders{WorkspaceStateRoot: testbaseline.DataDir(t, f.db), WorkspaceRoot: branch, WorkspaceBaselinePath: stored.WorkspaceBaselinePath}
+			if !found || claim.WorkerFolders != want || stored.WorkerFolders != want {
 				t.Fatalf("claim %s returned %+v, stored %+v, want %+v", id, claim.WorkerFolders, stored, want)
 			}
 		}

@@ -28,7 +28,7 @@ func (m *Service) Apply(ctx context.Context, id string, in promptinput.Input) (s
 		if empty && strings.TrimSpace(in.WorkerJobID) == "" || !errors.Is(err, owedresults.ErrUnread) {
 			return "", err
 		}
-		slog.WarnContext(ctx, "a turn opens without results that cannot be read", "session_id", id, "error", err)
+		slog.WarnContext(ctx, "a turn opens without results or notices that cannot be read", "session_id", id, "error", err)
 	}
 	if empty {
 		// A worker's first round runs on the assignment its session was

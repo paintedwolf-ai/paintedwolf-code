@@ -168,6 +168,55 @@ func TestScanSummaryWithoutAuthorityIsWithheld(t *testing.T) {
 	}
 }
 
+// A project that cannot be read fails every scan reader. Its folders are never
+// left out, because the remaining counts would look complete. A project that is
+// gone, or whose folders changed since, has no folder to read.
+func TestScanScopeReportsAFailedProjectRead(t *testing.T) {
+	projects := project.NewSQLRegistry(testdbfixture.Open(t, "scan-unread-project"))
+	proj, err := projects.Create(t.Context(), project.CreateParams{Name: "unread", Roots: []project.AttachRootParams{{Path: t.TempDir()}}})
+	testutil.FailErr(t, "create project", err)
+	refs := proj.SourceRoots()
+	roots := scanRoots{projects: projects}
+	callFor := func(projectID string) tools.ToolContext {
+		return tools.ToolContext{
+			Identity: tools.InvocationIdentity{ProjectID: projectID, SessionID: "chat", Agent: "coordinator"},
+			Source:   tools.InvocationSource{Roots: refs, ActiveRootID: refs[0].ID},
+		}
+	}
+
+	stopped, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, failure := projects.Get(stopped, proj.ID)
+	if failure == nil {
+		t.Fatal("the project was read after its context ended")
+	}
+	if _, ok, err := roots.scope(stopped, callFor(proj.ID), refs[0].ID, ""); ok || !errors.Is(err, failure) {
+		t.Errorf("failed read: folder admitted %v with error %v, want %v", ok, err, failure)
+	}
+	if caller, err := roots.toolScope(stopped, callFor(proj.ID)); !errors.Is(err, failure) {
+		t.Errorf("failed read: scan tools got folders %v with error %v, want %v", caller.Folders, err, failure)
+	}
+	for name, c := range map[string]struct{ project, epoch string }{
+		"project gone":    {"gone", ""},
+		"folders changed": {proj.ID, "another"},
+	} {
+		if _, ok, err := roots.scope(t.Context(), callFor(c.project), refs[0].ID, c.epoch); ok || err != nil {
+			t.Errorf("%s: folder admitted %v with error %v, want no folder", name, ok, err)
+		}
+	}
+
+	readers := &recordrelations.Readers{}
+	(&scanrecords.Provider{}).BindUnreadRoot(readers, failure)
+	for _, rel := range recordrelations.All() {
+		if rel.Database != recordrelations.RootDatabase || rel.Owner != "scans" {
+			continue
+		}
+		if _, _, err := readers.ReadRows(t.Context(), rel.Name, recordrelations.Request{}); !errors.Is(err, failure) {
+			t.Errorf("%s: error %v, want the failed read", rel.Name, err)
+		}
+	}
+}
+
 func TestScanRootsVisibleUsesSessionToolProfile(t *testing.T) {
 	ctx := t.Context()
 	sqlDB := testdbfixture.Open(t, "scan-roots")

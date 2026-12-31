@@ -47,13 +47,12 @@ func TestPromoteExcludesUnchangedSiblingPath(t *testing.T) {
 	scope := api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"space_pacifism/main.py"}}
 
 	task := &api.WorkerTask{
-		AgentType:             "implementer",
-		ProjectID:             testdbseed.DefaultProjectID,
-		WorkspacePath:         primary,
-		WorkerFolders:         testbaseline.Folders(t, overlay),
-		ChildSessionID:        "child-1",
-		Scope:                 &scope,
-		WorkspaceBaselinePath: baseline,
+		AgentType:      "implementer",
+		ProjectID:      testdbseed.DefaultProjectID,
+		WorkspacePath:  primary,
+		WorkerFolders:  testbaseline.BranchWithBaseline(t, overlay, baseline),
+		ChildSessionID: "child-1",
+		Scope:          &scope,
 	}
 	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)
 

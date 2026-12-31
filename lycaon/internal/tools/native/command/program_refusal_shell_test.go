@@ -16,7 +16,7 @@ func TestRedirectRefusalKeepsPolicyCopyOutOfChildStderr(t *testing.T) {
 	reject := &toolrejection.ToolReject{Code: policycode.ProgressMissing}
 	refusal := guidance.NewRefusal(reject.Code, "Rejected: update the checklist\nCode: PROGRESS_MISSING").
 		WithPolicyCopy(map[string]string{"cause": "Project file edits need a checklist."}).WithCause(reject)
-	(&ProgramDispatcher{}).reportRefusal(&stderr, commandprogram.RefusalReport{
+	(&ProgramDispatcher{}).reportRefusal(t.Context(), &stderr, commandprogram.RefusalReport{
 		Operation: ">", Operand: "config.json", Code: reject.Code, Cause: refusal,
 	})
 	if got := stderr.String(); got != ">: config.json: Project file edits need a checklist [PROGRESS_MISSING]\n" {
