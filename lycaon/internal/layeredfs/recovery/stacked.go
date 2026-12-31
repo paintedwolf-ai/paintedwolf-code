@@ -156,9 +156,13 @@ func (c *Coordinator) PrepareStackedWorkerView(ctx context.Context, req StackedV
 		return nil, errors.Join(err, c.ReleaseClaim(claimID), releaseGitLease())
 	}
 	abort := func(cause error) (*StackedWorkerSession, error) {
+		settleCtx := context.WithoutCancel(ctx)
 		var released error
 		if req.Release != nil {
-			released = req.Release(context.WithoutCancel(ctx), view)
+			released = req.Release(settleCtx, view)
+		}
+		if c.cfg.GitManager != nil && view != nil && view.ViewID != "" {
+			released = errors.Join(released, c.cfg.GitManager.ReleaseView(view.ViewID))
 		}
 		return nil, errors.Join(cause, released, c.ReleaseClaim(claimID), releaseGitLease())
 	}
@@ -220,10 +224,10 @@ func (c *Coordinator) OverlayParentChainOnMaterializedView(view *adapter.Prepare
 
 func (c *Coordinator) overlayParentEntry(matPath string, e checkpoint.ManifestEntry) error {
 	if e.Deleted || e.Kind == layeredfs.EntryAbsent {
-		return os.RemoveAll(matPath)
+		return removeMaterializedPath(matPath)
 	}
 	if e.DirectoryReplaced {
-		if err := os.RemoveAll(matPath); err != nil {
+		if err := removeMaterializedPath(matPath); err != nil {
 			return err
 		}
 	}
@@ -232,9 +236,14 @@ func (c *Coordinator) overlayParentEntry(matPath string, e checkpoint.ManifestEn
 	}
 	switch e.Kind {
 	case layeredfs.EntryDirectory:
+		if info, statErr := os.Lstat(matPath); statErr == nil && !info.IsDir() {
+			if err := removeMaterializedPath(matPath); err != nil {
+				return err
+			}
+		}
 		return os.MkdirAll(matPath, e.Final.Mode.Perm()|0o700)
 	case layeredfs.EntrySymlink:
-		if err := os.RemoveAll(matPath); err != nil {
+		if err := removeMaterializedPath(matPath); err != nil {
 			return err
 		}
 		return os.Symlink(e.Final.LinkTarget, matPath)
@@ -247,7 +256,7 @@ func (c *Coordinator) overlayParentEntry(matPath string, e checkpoint.ManifestEn
 		if mode == 0 {
 			mode = 0o644
 		}
-		if err := os.RemoveAll(matPath); err != nil {
+		if err := removeMaterializedPath(matPath); err != nil {
 			return err
 		}
 		return os.WriteFile(matPath, raw, mode)
