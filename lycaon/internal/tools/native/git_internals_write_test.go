@@ -35,6 +35,9 @@ func TestWriteGitInternalsDenied(t *testing.T) {
 			if reject.Data["class"] != tc.class {
 				t.Fatalf("class = %v, want %s", reject.Data["class"], tc.class)
 			}
+			if _, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(tc.path))); !os.IsNotExist(err) {
+				t.Fatalf("refused write left %s: %v", tc.path, err)
+			}
 		})
 		t.Run("overwrite/"+tc.path, func(t *testing.T) {
 			dir := t.TempDir()
@@ -49,6 +52,11 @@ func TestWriteGitInternalsDenied(t *testing.T) {
 			}
 			if reject.Data["class"] != tc.class {
 				t.Fatalf("class = %v, want %s", reject.Data["class"], tc.class)
+			}
+			kept, err := os.ReadFile(abs)
+			testutil.FailErr(t, "read refused file", err)
+			if string(kept) != "old\n" {
+				t.Fatalf("refused write changed %s to %q", tc.path, kept)
 			}
 		})
 	}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
@@ -78,13 +79,36 @@ func TestGitCommitAndMutatePathsBoundary(t *testing.T) {
 		t.Fatalf("git commit sub failed: status=%d err=%v stderr=%q", r.result.Status, r.err, r.stderr)
 	}
 
-	// Negative: out-of-repo traversal path is refused by repoRelPaths before staging/committing.
-	traversal := "../" + filepath.Base(outside) + "/external.txt"
-	if r := h.exec("git", "add", traversal); r.err == nil && r.result.Status == 0 {
-		t.Fatal("git add admitted traversal path outside repo")
+	// Negative: a path outside the project, and one inside it but outside the
+	// repository, are refused before staging or committing.
+	h.write("nested/ok.txt", "ok\n")
+	nested := filepath.Join(h.root, "nested")
+	if _, stderr, status := h.direct(nested, "init", "-q", "-b", "main"); status != 0 {
+		t.Fatalf("init nested repository: %s", stderr)
 	}
-	if r := h.exec("git", "commit", "-m", "escape", traversal); r.err == nil && r.result.Status == 0 {
-		t.Fatal("git commit admitted traversal path outside repo")
+	if r := h.exec("git", "-C", "nested", "add", "ok.txt"); r.err != nil || r.result.Status != 0 {
+		t.Fatalf("git add in nested repository failed: %+v %v %q", r.result, r.err, r.stderr)
+	}
+	for _, tc := range []struct{ dir, path, code string }{
+		{".", "../" + filepath.Base(outside) + "/external.txt", "SURVEY_PATH_ESCAPE"},
+		{"nested", "../new.txt", "GIT_PATH_DENIED"},
+	} {
+		state := func() [2]string {
+			head, _, _ := h.direct(filepath.Join(h.root, tc.dir), "rev-parse", "--verify", "HEAD")
+			index, _, _ := h.direct(filepath.Join(h.root, tc.dir), "ls-files", "--stage")
+			return [2]string{head, index}
+		}
+		before := state()
+		for _, words := range [][]string{{"add", tc.path}, {"commit", "-m", "escape", tc.path}} {
+			r := h.exec(append([]string{"git", "-C", tc.dir}, words...)...)
+			r.refused(t, "git "+words[0]+" "+tc.path, tc.code)
+			if r.result.EffectCertainty != toolcontract.EffectNone {
+				t.Fatalf("git %s %s = %+v, want no effect", words[0], tc.path, r.result)
+			}
+		}
+		if after := state(); after != before {
+			t.Fatalf("refused paths changed %s from %q to %q", tc.dir, before, after)
+		}
 	}
 }
 

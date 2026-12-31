@@ -321,7 +321,7 @@ func TestProgramEntryAppliesHeredocPatchesThroughBothCommands(t *testing.T) {
 	}
 }
 
-// bindMutationOwners serves git and patch from one program's mutation owners.
+// bindMutationOwners serves git, patch and cp from one program's mutation owners.
 func (f *programFixture) bindMutationOwners(t *testing.T) {
 	t.Helper()
 	classes, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandMutation)
@@ -338,6 +338,13 @@ func (f *programFixture) bindMutationOwners(t *testing.T) {
 	f.runtime.Owners = func(_ tools.ToolContext, _ *projectpaths.ProgramPaths, memory *toolcontract.ProgramMemory, _ tooloutput.SpillAdmission) (command.ProgramOwners, error) {
 		program := *mutations
 		program.Revisions.Memory = memory
+		files := func(_ context.Context, frame *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
+			prepared, err := program.Prepare(mutation.Program{Paths: frame}, request)
+			if err != nil {
+				return command.NativePrepared{}, err
+			}
+			return command.NativePrepared{Mode: prepared.Mode, Review: prepared.Review, Invoke: prepared.InvokeOwner}, nil
+		}
 		return command.ProgramOwners{Natives: map[string]command.NativeOperation{
 			"git": {Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
 				prepared, err := owners.PrepareGit(frame, &program, request)
@@ -346,13 +353,8 @@ func (f *programFixture) bindMutationOwners(t *testing.T) {
 				}
 				return command.NativePrepared{Command: prepared.Command, Mode: prepared.Mode, Review: prepared.Review, Invoke: prepared.InvokeOwner}, nil
 			}},
-			"patch": {Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
-				prepared, err := program.Prepare(mutation.Program{Paths: frame}, request)
-				if err != nil {
-					return command.NativePrepared{}, err
-				}
-				return command.NativePrepared{Mode: prepared.Mode, Review: prepared.Review, Invoke: prepared.InvokeOwner}, nil
-			}},
+			"patch": {Prepare: files},
+			"cp":    {Prepare: files},
 		}}, nil
 	}
 }
@@ -454,13 +456,21 @@ func TestProgramEntryBisectRunDispatchesItsCheck(t *testing.T) {
 
 	// The check is admitted as its own child: one that writes outside the
 	// project is refused like the same command run directly.
+	copyCheck := func(destination string) (string, string) {
+		t.Helper()
+		out, err := f.call(t, t.Context(), "git bisect reset -q; git bisect start HEAD HEAD~11 && git bisect run cp state "+destination)
+		return out + fmt.Sprint(err), f.executions(t)["cp"]
+	}
+	out, copies := copyCheck("copied")
+	if _, err := os.Stat(filepath.Join(f.dir, "copied")); err != nil || !strings.HasPrefix(copies, "completed;") {
+		t.Fatalf("bisect run's check did not copy inside the project: %v, receipts %q (%s)", err, copies, out)
+	}
 	outside := filepath.Join(t.TempDir(), "copied")
-	out, err = f.call(t, t.Context(), "git bisect reset -q; git bisect start HEAD HEAD~11 && git bisect run cp state "+outside)
-	testutil.FailErr(t, "bisect program with an outside check", err)
-	if _, err := os.Stat(outside); !os.IsNotExist(err) {
+	out, copies = copyCheck(outside)
+	if _, err := os.Lstat(outside); !os.IsNotExist(err) {
 		t.Fatalf("bisect run's check wrote outside the project: %v (%s)", err, out)
 	}
-	if executions := f.executions(t); strings.HasPrefix(executions["copy"], "completed;") {
-		t.Fatalf("outside copy completed: %v", executions)
+	if !strings.Contains(out, "SURVEY_PATH_ESCAPE") {
+		t.Fatalf("outside copy = %s, want refusal of its path (receipts %q)", out, copies)
 	}
 }
