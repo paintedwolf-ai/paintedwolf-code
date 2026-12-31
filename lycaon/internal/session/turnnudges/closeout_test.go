@@ -169,7 +169,9 @@ func TestForcedFinalTurnKicksReadWhatCloseoutSends(t *testing.T) {
 		realSvc.SetPrompts(realEngine)
 		realSvc.SetSurface(fixedSurface(tc.surface))
 		rendered := realSvc.Closeout(t.Context(), &api.Session{ID: "parent", WorkspacePath: "/tmp/proj"}, surfaceReader(t, tc.surface, api.SessionModeAgent), promptloop.TurnCloseoutCause{Reason: promptloop.TurnCloseoutLLMTimeout})
-		if rendered.SignalID != string(tc.signal) || strings.TrimSpace(rendered.Content) == "" || strings.HasPrefix(rendered.Content, "[host:") {
+		// Without a reader the kick is its bare marker; a rendered one carries its guidance below it.
+		body := strings.TrimSpace(strings.TrimPrefix(rendered.Content, "[host:"+tc.stem+"]"))
+		if rendered.SignalID != string(tc.signal) || body == "" {
 			t.Fatalf("%s: real renderer nudge = %+v, want rendered guidance for %s", tc.surface, rendered, tc.signal)
 		}
 	}
