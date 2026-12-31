@@ -1,0 +1,6 @@
+{
+  "category": "test_directories",
+  "artifact": "lycaon/internal/coordinator/promptloop",
+  "cap": 101,
+  "reason": "White-box tests of one prompt turn share its fixtures and unexported state, so they stay in the package."
+}
