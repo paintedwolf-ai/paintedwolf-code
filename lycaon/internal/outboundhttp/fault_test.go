@@ -85,25 +85,27 @@ func TestStreamAttributesATransferFailureToTheTransfer(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	sinkFailure := errors.New("write dest: disk is on fire")
+	var received int64
 	_, err := Do(context.Background(), Request{
 		Method: http.MethodGet, URL: server.URL, AllowAddress: allowLoopback,
 		StreamBody: func(_ ResponseHead, body io.Reader) error {
-			if _, readErr := io.Copy(io.Discard, body); readErr != nil {
+			n, readErr := io.Copy(io.Discard, body)
+			received = n
+			if readErr != nil {
 				return fmt.Errorf("write dest: %w", readErr)
 			}
 			return sinkFailure
 		},
 	})
 	var transfer *TransferError
-	switch {
-	case errors.As(err, &transfer):
-		if errors.Is(err, sinkFailure) {
-			t.Fatal("a transfer failure was reported as the sink's own failure")
-		}
-	case err == nil:
-		t.Skip("the server completed the body before the connection dropped")
-	default:
-		t.Fatalf("error = %v, want a TransferError", err)
+	if !errors.As(err, &transfer) || !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("error = %v, want a TransferError for the unfinished body", err)
+	}
+	if errors.Is(err, sinkFailure) {
+		t.Fatal("a transfer failure was reported as the sink's own failure")
+	}
+	if received != 8 {
+		t.Fatalf("sink received %d bytes, want the 8 sent", received)
 	}
 }
 

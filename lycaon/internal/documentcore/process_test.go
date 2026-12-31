@@ -87,18 +87,24 @@ func TestMemoryCeilingEndsOnlyTheCore(t *testing.T) {
 func TestCoreRefusesMalformedFraming(t *testing.T) {
 	core, err := Binary()
 	testutil.FailErr(t, "resolve core", err)
-	for name, input := range map[string][]byte{
-		"oversized frame":   binary.LittleEndian.AppendUint32(nil, maxRequestBytes+1),
-		"truncated header":  {1, 0},
-		"truncated payload": append(binary.LittleEndian.AppendUint32(nil, 10), '{'),
+	for name, tc := range map[string]struct {
+		input  []byte
+		reason string
+	}{
+		"oversized frame":   {binary.LittleEndian.AppendUint32(nil, maxRequestBytes+1), "exceeds the limit"},
+		"truncated header":  {[]byte{1, 0}, "input ended inside a frame header"},
+		"truncated payload": {append(binary.LittleEndian.AppendUint32(nil, 10), '{'), "failed to fill whole buffer"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cmd := exec.CommandContext(context.Background(), core, "serve", "--memory-limit-bytes", strconv.Itoa(memoryLimitBytes))
-			cmd.Stdin = bytes.NewReader(input)
+			cmd.Stdin = bytes.NewReader(tc.input)
 			out, err := cmd.Output()
 			var exit *exec.ExitError
 			if !errors.As(err, &exit) || exit.ExitCode() != 2 {
 				t.Fatalf("core on %s = %v, want protocol exit 2", name, err)
+			}
+			if !strings.Contains(string(exit.Stderr), tc.reason) {
+				t.Fatalf("core on %s reported %q, want %q", name, exit.Stderr, tc.reason)
 			}
 			if hello, err := readFrame(bytes.NewReader(out)); err != nil || string(hello) != `{"protocol":1}` {
 				t.Fatalf("core did not announce its protocol first: %q, %v", hello, err)

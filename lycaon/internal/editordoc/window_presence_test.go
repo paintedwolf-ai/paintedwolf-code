@@ -43,8 +43,25 @@ func TestWindowPresenceIdentityAndSelections(t *testing.T) {
 	if rejoined.Participants[0].WindowNumber != firstNumber {
 		t.Fatal("rejoining renumbered the window")
 	}
-	if err := f.service.UpdatePresence(t.Context(), a.ID, f.project.ID, Participant{ClientID: "first-window", Main: 1}); err == nil {
-		t.Fatal("accepted a primary range outside the selection")
+	selection := Participant{ClientID: "first-window", Incarnation: rejoined.Participants[0].Incarnation}
+	testutil.FailErr(t, "publish an empty selection", f.service.UpdatePresence(t.Context(), a.ID, f.project.ID, selection))
+	selection.Main = 1
+	if err := f.service.UpdatePresence(t.Context(), a.ID, f.project.ID, selection); !errors.Is(err, ErrReplicaIdentity) {
+		t.Fatalf("primary range of an empty selection = %v", err)
+	}
+	selection.Ranges = []PresenceRange{{Anchor: []byte{1}, Head: []byte{2}}, {Anchor: []byte{3}, Head: []byte{4}}}
+	testutil.FailErr(t, "publish the last range as primary", f.service.UpdatePresence(t.Context(), a.ID, f.project.ID, selection))
+	for _, main := range []int{-1, len(selection.Ranges)} {
+		outside := selection
+		outside.Main = main
+		if err := f.service.UpdatePresence(t.Context(), a.ID, f.project.ID, outside); !errors.Is(err, ErrReplicaIdentity) {
+			t.Fatalf("primary range %d of %d = %v", main, len(selection.Ranges), err)
+		}
+	}
+	current, err = f.service.CurrentSnapshot(t.Context(), f.project.ID, a.ID)
+	testutil.FailErr(t, "read presence after refusals", err)
+	if person := current.Participants[0]; person.Main != 1 || len(person.Ranges) != 2 {
+		t.Fatalf("a refused selection replaced the published one: %+v", person)
 	}
 }
 
