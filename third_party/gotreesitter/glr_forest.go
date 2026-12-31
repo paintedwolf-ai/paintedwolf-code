@@ -1173,6 +1173,20 @@ func (alternatives *forestAlternativeIndex) promote() bool {
 	return true
 }
 
+// usedBytes returns the payload of the index's maps: the entries, or the
+// capacity promote reserved for them if that is more. Map overhead is not
+// included. An index that still fits its inline arrays holds no maps.
+func (alternatives *forestAlternativeIndex) usedBytes() int64 {
+	if alternatives == nil || !alternatives.promoted {
+		return 0
+	}
+	entries := int64(max(len(alternatives.nodes), alternatives.targetCapacity)) *
+		int64(unsafe.Sizeof(forestAlternativeNodeEntry{}))
+	entries += int64(max(len(alternatives.slots), alternatives.targetCapacity)) *
+		int64(unsafe.Sizeof(forestAlternativeSlotEntry{}))
+	return entries
+}
+
 func (alternatives *forestAlternativeIndex) node(key *Node) *gssForestNode {
 	if alternatives == nil || key == nil {
 		return nil
@@ -2242,7 +2256,7 @@ func (p *Parser) forestEOFRecoveryCouldCompete(idx *gssForestIndex, arena *nodeA
 		if node == nil || node.byteOffset != eofByte {
 			continue
 		}
-		if reason := p.forestMemoryBudgetStopReason(arena, false, &gssScratch); reason != ParseStopNone {
+		if reason := p.forestMemoryBudgetStopReason(arena, &gssScratch); reason != ParseStopNone {
 			return false, reason
 		}
 		stack, ok := forestNodeBestLinearStack(p, arena, node)
@@ -2254,7 +2268,7 @@ func (p *Parser) forestEOFRecoveryCouldCompete(idx *gssForestIndex, arena *nodeA
 		if reason != ParseStopNone {
 			return false, reason
 		}
-		if reason := p.forestMemoryBudgetStopReason(arena, false, &gssScratch); reason != ParseStopNone {
+		if reason := p.forestMemoryBudgetStopReason(arena, &gssScratch); reason != ParseStopNone {
 			return false, reason
 		}
 		for _, entry := range summary {
@@ -3247,6 +3261,23 @@ func (s *gssForestNodeSlab) resetForRelease() {
 	s.linkIdx = 0
 }
 
+// usedBytes returns the size of the batches this parse has entered. Batches the
+// pool kept from an earlier parse do not count until they are used, so the same
+// source always yields the same number.
+func (s *gssForestNodeSlab) usedBytes() int64 {
+	if s == nil {
+		return 0
+	}
+	var total int64
+	for i := 0; i <= s.nodeBatch && i < len(s.nodeBatches); i++ {
+		total += int64(len(s.nodeBatches[i])) * int64(unsafe.Sizeof(gssForestNode{}))
+	}
+	for i := 0; i <= s.linkBatch && i < len(s.linkBatches); i++ {
+		total += int64(len(s.linkBatches[i])) * int64(unsafe.Sizeof(gssLink{}))
+	}
+	return total
+}
+
 func (s *gssForestNodeSlab) retainedBytes() int {
 	total := 0
 	nodeSize := int(unsafe.Sizeof(gssForestNode{}))
@@ -3379,7 +3410,7 @@ func (p *Parser) parseForest(arena *nodeArena, source []byte, captureExternalChe
 			progress.beginDetail(time.Now(), "forest_step_begin", "", iter, tokens, Token{}, false, nil, 0, 0, 0, true, 0, 0,
 				forestProgressExtra(frontier, work, nextFrontier, curIndex, nextIndex, processEpoch, recoverCount, reducer, nil, ""))
 		}
-		if p.forestMemoryBudgetExceeded(arena, false) {
+		if p.forestMemoryBudgetExceeded(arena, slab.usedBytes()+alternatives.usedBytes(), false) {
 			// Memory budget hit; decline so the production parser retains
 			// authoritative completion and stop semantics. The forest has no
 			// partial-tree path and may have a narrower speculative allowance.
@@ -3926,7 +3957,7 @@ func (p *Parser) parseForest(arena *nodeArena, source []byte, captureExternalChe
 						if int(eroot.endByte) < len(source) && bytesAreTrivia(source[eroot.endByte:]) {
 							extendNodeEndTo(eroot, uint32(len(source)), source)
 						}
-						if p.forestMemoryBudgetExceeded(arena, true) {
+						if p.forestMemoryBudgetExceeded(arena, slab.usedBytes()+alternatives.usedBytes(), true) {
 							p.recordForestDecline("budget", tok, nil)
 							return nil, false
 						}
@@ -3978,7 +4009,7 @@ func (p *Parser) parseForest(arena *nodeArena, source []byte, captureExternalChe
 				}
 				return nil, false
 			}
-			if p.forestMemoryBudgetExceeded(arena, true) {
+			if p.forestMemoryBudgetExceeded(arena, slab.usedBytes()+alternatives.usedBytes(), true) {
 				p.recordForestDecline("budget", tok, nil)
 				return nil, false
 			}
@@ -4111,26 +4142,25 @@ func (p *Parser) enterForestMemoryBudgetWithLimit(arena *nodeArena, sourceLen in
 	return p.enterRuntimeMemoryBudget(memoryBudget, sourceLen)
 }
 
-func (p *Parser) forestMemoryBudgetExceeded(arena *nodeArena, final bool) bool {
+// forestMemoryBudgetExceeded reports whether the forest must decline. The
+// parse's limit covers the tree in arena and forestBytes, the forest's own nodes,
+// links and alternative index, together. Both are counted from what this parse
+// allocated, so the same source stops at the same token every time.
+func (p *Parser) forestMemoryBudgetExceeded(arena *nodeArena, forestBytes int64, final bool) bool {
 	if arena.budgetExhausted() {
+		return true
+	}
+	if arena != nil && arena.budgetBytes > 0 && max(0, arena.allocatedBytes-arena.budgetBaselineBytes)+forestBytes >= arena.budgetBytes {
+		p.noteMemoryBudgetStop(parseMemoryBudgetStopSourceScratch)
 		return true
 	}
 	if final {
 		return p.runtimeMemoryBudgetStopReasonNow() == ParseStopMemoryBudget
 	}
-	// arenaAllocatedVolume(arena) + scratchAllocatedVolume(p.budgetScratch)
-	// matches the same watermark computation resultMaterializationStopReason
-	// uses (parser_result.go), for the same volume-triggered-poll reasoning.
-	// The forest fast path (tryForestFastPath / ParseForestExperimental) runs
-	// before parseInternal ever sets p.budgetScratch (it has its own,
-	// separate GSS-forest node pool, not parserScratch/gssScratch), so
-	// scratchAllocatedVolume is a nil-safe no-op here today; it is included
-	// for unit consistency with the production watermark rather than because
-	// it currently contributes anything.
-	return p.forestMemoryBudgetStopReason(arena, final, nil) != ParseStopNone
+	return p.runtimeMemoryBudgetStopReason(arenaAllocatedVolume(arena)+uint64(forestBytes)) != ParseStopNone
 }
 
-func (p *Parser) forestMemoryBudgetStopReason(arena *nodeArena, final bool, summaryScratch *gssScratch) ParseStopReason {
+func (p *Parser) forestMemoryBudgetStopReason(arena *nodeArena, summaryScratch *gssScratch) ParseStopReason {
 	if arena != nil && arena.budgetExhausted() {
 		return p.noteMemoryBudgetStop(parseMemoryBudgetStopSourceArena)
 	}
@@ -4138,12 +4168,6 @@ func (p *Parser) forestMemoryBudgetStopReason(arena *nodeArena, final bool, summ
 		if reason := summaryScratch.summaryBudgetStopReason(); reason != ParseStopNone {
 			return p.noteMemoryBudgetStop(parseMemoryBudgetStopSourceScratch)
 		}
-	}
-	if final {
-		if p.runtimeMemoryBudgetStopReasonNow() == ParseStopMemoryBudget {
-			return ParseStopMemoryBudget
-		}
-		return ParseStopNone
 	}
 	return p.runtimeMemoryBudgetStopReason(arenaAllocatedVolume(arena) + scratchAllocatedVolume(p.budgetScratch))
 }
