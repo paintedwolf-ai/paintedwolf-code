@@ -150,6 +150,15 @@ func TestParseConfidenceTieVsUniqueAndCancellation(t *testing.T) {
 	if betweenRes.Tier != TierRegexDegraded || betweenRes.Grammar != nil {
 		t.Fatalf("between-candidate canceled Detect promoted partial winner: tier=%d grammar=%+v", betweenRes.Tier, betweenRes.Grammar)
 	}
+
+	// Verify candidate 0 actually scored above floor before cancellation, so
+	// the between-candidate cancellation above is proving post-score discard.
+	if conf, ok := parseConfidenceScore(t.Context(), cands[0], shared); !ok || conf < ParseConfidenceFloor {
+		t.Fatalf("candidate %q did not score above floor: ok=%v conf=%v", cands[0], ok, conf)
+	}
+	if betweenCtx.Err() == nil {
+		t.Fatalf("between-candidate context was never canceled (doneHits=%d)", betweenCtx.doneHits.Load())
+	}
 }
 
 type cancelOnNthDoneContext struct {
