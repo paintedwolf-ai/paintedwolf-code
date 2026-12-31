@@ -22249,6 +22249,7 @@ components:
     SearchResponse:
       x-go-generate: true
       type: object
+      additionalProperties: false
       required:
         - hits
         - status
@@ -38743,6 +38744,41 @@ components:
           type: string
           format: date-time
           description: When the request reached its terminal state; present exactly when complete.
+      allOf:
+        - if:
+            properties:
+              state:
+                enum:
+                  - queued
+                  - running
+          then:
+            properties:
+              complete:
+                const: false
+            not:
+              required:
+                - completed_at
+        - if:
+            properties:
+              state:
+                enum:
+                  - completed
+                  - failed
+                  - canceled
+                  - interrupted
+          then:
+            properties:
+              complete:
+                const: true
+            required:
+              - completed_at
+        - if:
+            properties:
+              state:
+                const: failed
+          then:
+            required:
+              - error
     SourceOperationList:
       x-go-generate: true
       type: object

@@ -563,6 +563,9 @@
           "invalid_json",
           "invalid_request",
           "project_settings_need_repair",
+          "project_limits_device_only",
+          "project_spend_looser",
+          "project_spend_ceiling_required",
           "project_fields_forbidden",
           "unauthorized",
           "forbidden"
