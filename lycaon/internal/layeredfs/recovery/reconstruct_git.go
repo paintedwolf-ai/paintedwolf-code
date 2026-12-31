@@ -17,19 +17,53 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 )
 
-func materializedPathForRoot(view *adapter.PreparedView, qp layeredfs.QualifiedPath) string {
+func materializedRootForEntry(view *adapter.PreparedView, qp layeredfs.QualifiedPath) (string, string) {
 	if view == nil || view.Facts.PreparationKind != adapter.PreparationMaterialized {
-		return ""
+		return "", ""
 	}
 	for _, r := range view.Roots {
 		if r.RootID == qp.RootID && r.WorkspacePath != "" {
-			return filepath.Join(r.WorkspacePath, filepath.FromSlash(qp.Rel))
+			return r.WorkspacePath, filepath.Join(r.WorkspacePath, filepath.FromSlash(qp.Rel))
 		}
 	}
-	return ""
+	return "", ""
 }
 
-func ensureParentDirsInCore(core *layeredfs.Core, qp layeredfs.QualifiedPath, matPath string) error {
+func checkMaterializedParentsNoSymlink(rootDir, rel string) error {
+	if rootDir == "" {
+		return nil
+	}
+	dir := filepath.ToSlash(filepath.Dir(filepath.FromSlash(rel)))
+	if dir == "" || dir == "." {
+		return nil
+	}
+	curRel := ""
+	curPath := rootDir
+	for _, part := range strings.Split(dir, "/") {
+		if part == "" || part == "." {
+			continue
+		}
+		if curRel == "" {
+			curRel = part
+		} else {
+			curRel = curRel + "/" + part
+		}
+		curPath = filepath.Join(curPath, part)
+		info, err := os.Lstat(curPath)
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("recovery: stat materialized parent %s: %w", curRel, err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("recovery: materialized parent %s is a symlink", curRel)
+		}
+	}
+	return nil
+}
+
+func ensureParentDirsInCore(core *layeredfs.Core, qp layeredfs.QualifiedPath, matRoot, matPath string) error {
 	dir := filepath.ToSlash(filepath.Dir(qp.Rel))
 	if dir == "" || dir == "." {
 		return nil
@@ -60,6 +94,9 @@ func ensureParentDirsInCore(core *layeredfs.Core, qp layeredfs.QualifiedPath, ma
 		}
 	}
 	if matPath != "" {
+		if err := checkMaterializedParentsNoSymlink(matRoot, qp.Rel); err != nil {
+			return err
+		}
 		if err := os.MkdirAll(filepath.Dir(matPath), 0o755); err != nil {
 			return fmt.Errorf("recovery: ensure materialized parent dir %s: %w", filepath.Dir(matPath), err)
 		}

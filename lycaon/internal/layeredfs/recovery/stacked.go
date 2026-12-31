@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 )
 
 // StackedParents is the immutable checkpoint chain a stacked child starts from, newest first.
@@ -142,7 +143,10 @@ func (c *Coordinator) PrepareStackedWorkerView(ctx context.Context, req StackedV
 		if c.cfg.GitStore == nil || gitLeaseID == "" {
 			return nil
 		}
-		return c.cfg.GitStore.ReleaseLease(gitLeaseID)
+		if err := c.cfg.GitStore.ReleaseLease(gitLeaseID); err != nil && !errors.Is(err, privategit.ErrLeaseNotFound) {
+			return err
+		}
+		return nil
 	}
 	claimID := fmt.Sprintf("claim-stacked-%s-%s", req.ChildWorkerID, req.ParentCheckpointID)
 	if err := c.AcquireClaim(RetentionClaim{
@@ -153,7 +157,7 @@ func (c *Coordinator) PrepareStackedWorkerView(ctx context.Context, req StackedV
 	}
 	view, err := req.Prepare(ctx, parents)
 	if err != nil {
-		return nil, errors.Join(err, c.ReleaseClaim(claimID), releaseGitLease())
+		return nil, errors.Join(err, releaseGitLease(), c.ReleaseClaim(claimID))
 	}
 	abort := func(cause error) (*StackedWorkerSession, error) {
 		settleCtx := context.WithoutCancel(ctx)
@@ -164,7 +168,7 @@ func (c *Coordinator) PrepareStackedWorkerView(ctx context.Context, req StackedV
 		if c.cfg.GitManager != nil && view != nil && view.ViewID != "" {
 			released = errors.Join(released, c.cfg.GitManager.ReleaseView(view.ViewID))
 		}
-		return nil, errors.Join(cause, released, c.ReleaseClaim(claimID), releaseGitLease())
+		return nil, errors.Join(cause, released, releaseGitLease(), c.ReleaseClaim(claimID))
 	}
 	if len(manifests) > 0 {
 		if err := applyPrivateGitSnapshotToView(ctx, c, view, req.ChildWorkerID, manifests[0].PrivateGit); err != nil {
@@ -209,12 +213,15 @@ func (c *Coordinator) recordStackedWorker(req StackedViewRequest, parents Stacke
 // oldest first, reading only immutable checkpoint content.
 func (c *Coordinator) OverlayParentChainOnMaterializedView(view *adapter.PreparedView, newestToOldest []checkpoint.Manifest) error {
 	for i := len(newestToOldest) - 1; i >= 0; i-- {
-		for _, e := range newestToOldest[i].Entries {
-			matPath := materializedPathForRoot(view, e.Path)
+		entries := slices.Clone(newestToOldest[i].Entries)
+		slices.SortFunc(entries, compareEntriesForReconstruction)
+		groupPrimary := make(map[string]layeredfs.QualifiedPath)
+		for _, e := range entries {
+			matRoot, matPath := materializedRootForEntry(view, e.Path)
 			if matPath == "" {
 				continue
 			}
-			if err := c.overlayParentEntry(matPath, e); err != nil {
+			if err := c.overlayParentEntry(matRoot, matPath, e, groupPrimary); err != nil {
 				return fmt.Errorf("overlay parent entry %s: %w", e.Path.Rel, err)
 			}
 		}
@@ -222,7 +229,14 @@ func (c *Coordinator) OverlayParentChainOnMaterializedView(view *adapter.Prepare
 	return nil
 }
 
-func (c *Coordinator) overlayParentEntry(matPath string, e checkpoint.ManifestEntry) error {
+func (c *Coordinator) overlayParentEntry(
+	matRoot, matPath string,
+	e checkpoint.ManifestEntry,
+	groupPrimary map[string]layeredfs.QualifiedPath,
+) error {
+	if err := checkMaterializedParentsNoSymlink(matRoot, e.Path.Rel); err != nil {
+		return err
+	}
 	if e.Deleted || e.Kind == layeredfs.EntryAbsent {
 		return removeMaterializedPath(matPath)
 	}
@@ -248,6 +262,16 @@ func (c *Coordinator) overlayParentEntry(matPath string, e checkpoint.ManifestEn
 		}
 		return os.Symlink(e.Final.LinkTarget, matPath)
 	case layeredfs.EntryRegular:
+		if grp := e.Final.HardLinkGroup; grp != "" {
+			if src, ok := groupPrimary[grp]; ok && src.RootID == e.Path.RootID {
+				srcMat := filepath.Join(matRoot, filepath.FromSlash(src.Rel))
+				if err := removeMaterializedPath(matPath); err != nil {
+					return err
+				}
+				return os.Link(srcMat, matPath)
+			}
+			groupPrimary[grp] = e.Path
+		}
 		raw, err := c.cfg.CheckpointStore.ReadBlob(e.Final.SHA256)
 		if err != nil {
 			return err
