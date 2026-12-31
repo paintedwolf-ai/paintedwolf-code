@@ -252,7 +252,7 @@ func TestIndexOnlyInstructionChangeDoesNotEditInstructions(t *testing.T) {
 		t.Fatalf("index-only change asked %s: %+v", api.GateAgentPolicyChange, recGate.lastResult)
 	}
 
-	// Isolated worktree change to the same AGENTS.md path must classify as an instruction edit and trigger GateAgentPolicyChange.
+	// A worktree change to the same AGENTS.md is an instruction edit and asks for approval.
 	_, err = executor.Invoke(t.Context(), "git_restore", map[string]any{"target": ""}, tc)
 	if err == nil {
 		t.Fatal("worktree change to AGENTS.md completed without requiring approval")

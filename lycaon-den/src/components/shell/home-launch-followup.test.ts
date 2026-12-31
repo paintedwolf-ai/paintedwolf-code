@@ -308,7 +308,7 @@ describe("home launch durable follow-up handoff", () => {
     expect(homeLaunches.record(id)?.proposedText).toBe("Edited replacement");
 
     // Subcase B: older stage ("Edited replacement") enters shared mutation, then edit() replaces it before rejection.
-    // Gate replacement staging so we can verify durable manifest persistence after the stale rejection and recover across reload.
+    // The replacement's staging is held, so the manifest is read before it finishes.
     updateComposerDocumentDraft(chat, "");
     let releaseOlderFailure!: () => void;
     const enteredB = new Promise<void>((resolve) => { sharedBehavior.onMutationEnter = resolve; });
@@ -330,7 +330,7 @@ describe("home launch durable follow-up handoff", () => {
     });
     expect(homeLaunches.runtime(id)?.blocker).toBeUndefined();
 
-    // Simulate reload before the in-memory replacement finishes: replacement survives in the manifest and stages without resending.
+    // A reload before the replacement finishes stages it from the manifest without resending.
     vi.mocked(driveLaunch).mockClear();
     reloadWindow(outbox);
     const reloaded = createControllerFixture();

@@ -84,7 +84,7 @@ func TestRetentionReconcilesOrphanWindowsAndPreservesOtherPeople(t *testing.T) {
 	testutil.FailErr(t, "retain other person window a", f.service.ReplaceRetention(otherCtx, f.project.ID, "window:other-a", []string{d.ID}, nil, nil))
 	testutil.FailErr(t, "retain other person window b", f.service.ReplaceRetention(otherCtx, f.project.ID, "window:other-b", []string{d.ID}, nil, nil))
 
-	// Owner's sweep removes only owner's omitted window:lost, preserving window:restored and all of otherPersonID's windows.
+	// The owner's sweep removes only the owner's window:lost, no window of the other person.
 	testutil.FailErr(t, "reconcile owner windows", f.service.ReplaceRetention(t.Context(), f.project.ID, "window:main", nil, []string{"window:main", "window:restored"}, nil))
 	assertRetained("after owner sweep", []retentionTuple{
 		{personID: owner.ID, clientID: "window:restored"},

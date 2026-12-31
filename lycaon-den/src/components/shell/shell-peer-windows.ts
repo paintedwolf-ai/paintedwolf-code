@@ -41,7 +41,7 @@ export type ShellPeerWindows = ReturnType<typeof createShellPeerWindows>;
 
 type WindowFile = Pick<FileBuffer, "rootId"> & Partial<Pick<FileBuffer, "worktreeId" | "branchId" | "checkoutUnavailable" | "fileId">>;
 
-/** Window addresses distinguish an explicit main checkout from an unresolved tab. Files outside the project open by ID. */
+/** Tells an explicit main checkout from an unresolved tab. Files outside the project open by ID. */
 function checkoutAddressForBuffer(
   projectId: string,
   buffer: WindowFile,

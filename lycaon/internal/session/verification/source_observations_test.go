@@ -63,7 +63,7 @@ func TestEarlierTurnCheckFinishingInCurrentTurnIsPriorInGateAndSummary(t *testin
 		{ID: "intent-2", Role: api.MessageRoleUser, CreatedAt: t2},
 	}
 
-	// Check started under intent-1 that finishes AFTER intent-2's timestamp must be treated as prior by BOTH gate and summary.
+	// Gate and summary both treat a check begun under intent-1 as prior, even if it ends after intent-2 starts.
 	priorRec := checkRecord("chk-prior", "rev-1", "root-1", t2.Add(5*time.Second))
 	priorRec.RunID = sess.ID
 	priorRec.Artifacts["user_intent_id"] = "intent-1"

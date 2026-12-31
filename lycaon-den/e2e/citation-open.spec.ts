@@ -168,7 +168,7 @@ webE2e.describe("citation source opens in-app", () => {
       await expect(page.getByTestId("files-editor-host")).toContainText(
         "func main()",
       );
-      // Verify the editor selected the full cited line range (9-13), from line 9's first character through line 13's last character.
+      // The selection covers the whole cited range, lines 9 to 13.
       await expect.poll(async () => {
         return page.getByTestId("files-editor-host").locator(".cm-content").evaluate((el) => {
           type CmLine = { number: number; from: number; to: number };
