@@ -193,7 +193,7 @@ func (o *Owner) TellAll(ctx context.Context, hold func(projectID string) (func()
 // or in all, and does the work for those that owe something. One that fails
 // keeps no other from it.
 func (o *Owner) eachOpenFolder(ctx context.Context, projectID string, work func(record) error) error {
-	return eachPage(func(after string) ([]string, error) { return o.Store.openFolders(ctx, projectID, after) }, func(id string) error {
+	return eachPage(ctx, func(after string) ([]string, error) { return o.Store.openFolders(ctx, projectID, after) }, func(id string) error {
 		row, err := o.recoverOperation(ctx, id)
 		if err != nil || !row.due() {
 			return err
@@ -202,8 +202,8 @@ func (o *Owner) eachOpenFolder(ctx context.Context, projectID string, work func(
 	})
 }
 
-// eachPage does the work for every operation that the pages name.
-func eachPage(page func(after string) ([]string, error), work func(id string) error) error {
+// eachPage does the work for every operation that the pages name, until ctx ends.
+func eachPage(ctx context.Context, page func(after string) ([]string, error), work func(id string) error) error {
 	after := ""
 	var failed []error
 	for {
@@ -212,6 +212,9 @@ func eachPage(page func(after string) ([]string, error), work func(id string) er
 			return errors.Join(append(failed, err)...)
 		}
 		for _, id := range ids {
+			if err := ctx.Err(); err != nil {
+				return errors.Join(append(failed, err)...)
+			}
 			if err := work(id); err != nil {
 				failed = append(failed, fmt.Errorf("removal %s: %w", id, err))
 			}

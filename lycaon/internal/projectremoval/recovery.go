@@ -14,7 +14,7 @@ import (
 // since turns can run beside it. A record that it cannot settle keeps no other
 // one from it.
 func (o *Owner) Recover(ctx context.Context) error {
-	return eachPage(func(after string) ([]string, error) { return o.Store.unsettled(ctx, after) }, func(id string) error {
+	return eachPage(ctx, func(after string) ([]string, error) { return o.Store.unsettled(ctx, after) }, func(id string) error {
 		row, err := o.recoverOperation(ctx, id)
 		if err != nil || !row.due() {
 			return err
