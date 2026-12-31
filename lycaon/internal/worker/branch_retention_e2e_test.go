@@ -714,6 +714,55 @@ func TestOnlyRecoverableRepositoryStateAllowsRemoval(t *testing.T) {
 	}
 }
 
+// The repository of a linked worktree lies outside the project folder.
+func TestAWorkerOfALinkedWorktreeIsRemovedLikeAnyOther(t *testing.T) {
+	for _, change := range []string{"none", "tag", "foreign repository"} {
+		t.Run(change, func(t *testing.T) {
+			parent, err := filepath.EvalSymlinks(t.TempDir())
+			testutil.FailErr(t, "resolve", err)
+			repository, linked := filepath.Join(parent, "repository"), filepath.Join(parent, "linked")
+			testutil.FailErr(t, "make repository", os.Mkdir(repository, 0o755))
+			testutil.FailErr(t, "write readme", os.WriteFile(filepath.Join(repository, "README"), []byte("shared\n"), 0o644))
+			gittest.InitCommit(t, repository, "initial")
+			gittest.Run(t, repository, "worktree", "add", "-q", "-b", "topic", linked)
+			selector := platform.NewSelector(platform.Config{})
+			selector.Confinement = nil
+			f := layeredWorkerAt(t, selector, linked, workspace.Filesystem{})
+			gittest.CommitAll(t, linked, "project files")
+			head := gittest.Run(t, linked, "rev-parse", "HEAD")
+			job := f.claim(t)
+			root := job.WorkspaceRoot
+			switch change {
+			case "tag":
+				gittest.Run(t, root, "tag", "saved")
+			case "foreign repository":
+				testutil.FailErr(t, "point the project elsewhere", os.WriteFile(filepath.Join(linked, ".git"),
+					[]byte("gitdir: "+filepath.Join(repository, ".git")+"\n"), 0o644))
+			}
+			err = f.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: job.ID, Root: root})
+			_, statErr := os.Lstat(root)
+			switch change {
+			case "none":
+				testutil.FailErr(t, "release an unchanged worker", err)
+				if !errors.Is(statErr, os.ErrNotExist) {
+					t.Fatalf("worker folder remains: %v", statErr)
+				}
+				if got := gittest.Run(t, linked, "rev-parse", "HEAD"); got != head || gittest.Run(t, linked, "status", "--porcelain") != "" {
+					t.Fatalf("cleanup changed the project's worktree: HEAD %q, want %q", got, head)
+				}
+			case "tag":
+				if !errors.Is(err, workspace.ErrBranchRetained) || gittest.Run(t, root, "rev-parse", "refs/tags/saved") != head {
+					t.Fatalf("a tag only the worker has was not kept: %v", err)
+				}
+			case "foreign repository":
+				if !errors.Is(err, checkpoint.ErrUnauthorizedGitDir) || statErr != nil {
+					t.Fatalf("an unproven link released the worker: %v, folder %v", err, statErr)
+				}
+			}
+		})
+	}
+}
+
 func TestReleaseNeedsEverySavedGitBranch(t *testing.T) {
 	for _, object := range []string{"topic", "topic:main.go"} {
 		t.Run(object, func(t *testing.T) {
