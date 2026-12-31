@@ -183,12 +183,10 @@ func TestAnsweredOptionTiesAnswerToPendingQuestion(t *testing.T) {
 	testutil.FailErr(t, "install", controller.Install(h.parent.ID, setup, Evidence{}))
 
 	job1 := h.dispatch("", api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"app.py"}}, nil)
-	res1, err := controller.Execute(t.Context(), *job1, worker.WorkerRunContext{ProjectDir: h.root})
+	_, err := controller.Execute(t.Context(), *job1, worker.WorkerRunContext{ProjectDir: h.root})
 	testutil.FailErr(t, "stage 1 ask", err)
 	bound, _ := h.tasks.Get(job1.ID)
 	job1.ChildSessionID = bound.ChildSessionID
-	_, err = h.queue.Complete(t.Context(), job1, res1)
-	testutil.FailErr(t, "hold stage 1", err)
 
 	// Answer Q1 with "alpha" and complete Q1's delivery.
 	testutil.FailErr(t, "answer Q1", h.sessions.Transcript.AppendMessages(t.Context(), bound.ChildSessionID,
@@ -198,6 +196,9 @@ func TestAnsweredOptionTiesAnswerToPendingQuestion(t *testing.T) {
 	if res1Done.Status != string(api.WorkerSummaryStatusComplete) || h.outcome(job1.ID).Option != "alpha" {
 		t.Fatalf("stage 1 delivery = %+v outcome=%+v", res1Done, h.outcome(job1.ID))
 	}
+
+	_, err = h.queue.Complete(t.Context(), job1, res1Done)
+	testutil.FailErr(t, "settle stage 1", err)
 
 	// Stage 2 asks Q2; Q1's earlier "alpha" answer must not satisfy Q2.
 	job2 := h.dispatch(bound.ChildSessionID, api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"app.py"}}, nil)
