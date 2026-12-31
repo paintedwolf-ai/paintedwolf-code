@@ -81,7 +81,7 @@ func (w workerWait) condition(proj workeroutcomes.WholeSetProjection, reports wo
 		} else if id := strings.TrimSpace(event.CompletingJobID); id != "" {
 			if len(w.handles) == 0 {
 				handle = event.workerHandle(id)
-			} else if !event.hasGeneration && !event.nameUnread {
+			} else if !proj.Known && !event.hasGeneration && !event.nameUnread {
 				if candidate := event.workerHandle(id); handleMatches(w.handles, candidate) {
 					handle = candidate
 				}
