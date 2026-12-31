@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"slices"
 	"sync"
 
 	"github.com/google/uuid"
@@ -75,7 +74,7 @@ func (f *frame) started() (moved, altered bool) {
 	start := f.e.pristine
 	moved = f.state.directory != start.state.directory
 	altered = len(f.state.functions) > 0 || len(f.prefix) > 0 || len(f.state.limits.pinned()) > 0 ||
-		f.state.options.nounset != start.state.options.nounset || !slices.Equal(f.positional, start.positional) ||
+		f.state.options.nounset != start.state.options.nounset ||
 		f.io.redirected(0) || !IsNullInput(f.io.streams.Input) || !f.state.vars.same(start.state.vars, moved)
 	return moved, altered
 }

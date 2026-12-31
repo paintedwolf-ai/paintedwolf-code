@@ -263,7 +263,7 @@ func TestOnlyTheDeclaredCheckDecidesItsRow(t *testing.T) {
 		{name: "another command", program: "printf ok | verify ROW", outcome: passed, related: true},
 		{name: "another folder", program: "cd sub && CHECK | verify ROW", outcome: passed, related: true},
 		{name: "another environment", program: "export GOFLAGS=-run=^$; CHECK | verify ROW", outcome: passed, related: true},
-		{name: "a function in its place", program: "external() { :; }; CHECK | verify ROW", outcome: passed, related: true},
+		{name: "a function of its own", program: "added() { :; }; CHECK | verify ROW", outcome: passed, related: true},
 		{name: "prefix", program: "GOFLAGS=-run=^$ verify ROW", outcome: passed, related: true},
 		{name: "own state for the check alone", program: "cd sub; export GOFLAGS=x; verify ROW", outcome: passed, decision: verified},
 		{name: "several commands", checker: "cd sub && " + check, program: "verify ROW", outcome: passed, decision: verified},

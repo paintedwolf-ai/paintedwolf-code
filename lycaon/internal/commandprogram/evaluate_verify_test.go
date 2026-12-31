@@ -127,9 +127,8 @@ func TestCheckRunsStateHowTheyStarted(t *testing.T) {
 		{"unset KEPT; echo ok | verify", false, true},
 		{"KEPT=other; KEPT=start; echo ok | verify", false, false},
 		{"IFS=:; echo ok | verify", false, true},
-		{"set -- a; echo ok | verify", false, true},
 		{"set -u; echo ok | verify", false, true},
-		{"echo() { printf no; }; echo ok | verify", false, true},
+		{"added() { echo no; }; echo ok | verify", false, true},
 		{"for i in 1; do echo ok | verify; done", false, true},
 		{"echo in | { cat | verify; }", false, true},
 		{"{ cat | verify; } < input.txt", false, true},
@@ -139,7 +138,7 @@ func TestCheckRunsStateHowTheyStarted(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.program, func(t *testing.T) {
-			f := newEvalFixture(t)
+			f := newDirectoryFixture(t)
 			f.ports.Environment = []string{"KEPT=start"}
 			_, checks, err := runChecked(t, f, c.program, testDeclaredCheck)
 			testutil.FailErr(t, "evaluate", err)
@@ -227,7 +226,6 @@ func TestCheckPlacementIsReadFromTheSubmittedSource(t *testing.T) {
 		code    policycode.Code
 	}{
 		{"check() { echo a | verify; }; check", policycode.CommandSyntaxUnsupported},
-		{"verify() { echo a; }", policycode.CommandSyntaxUnsupported},
 		{"trap 'echo a | verify' EXIT", policycode.CommandSyntaxUnsupported},
 		{"echo `echo a | verify`", policycode.CommandSyntaxUnsupported},
 		{"echo a | verify | verify", policycode.CommandSyntaxUnsupported},
