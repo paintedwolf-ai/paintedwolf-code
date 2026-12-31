@@ -122,7 +122,7 @@ func (f *SourceLedger) QueryAttribution(_ context.Context, _ string, _ sourcebra
 }
 
 func (f *SourceLedger) QueryFileVersions(_ context.Context, _, fileID string, limit int, _ int64) (sourceledger.FileVersionsResult, error) {
-	Versions := f.FileVersions[fileID]
+	versions := f.FileVersions[fileID]
 	if len(versions) > limit {
 		versions = versions[:limit]
 	}
