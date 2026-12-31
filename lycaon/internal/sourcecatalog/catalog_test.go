@@ -44,7 +44,11 @@ func TestCatalogCoalescesConcurrentColdReaders(t *testing.T) {
 	}
 
 	const readers = 24
-	revisions := make(chan uint64, readers)
+	type readerResult struct {
+		rev   uint64
+		files int
+	}
+	results := make(chan readerResult, readers)
 	errs := make(chan error, readers)
 	var wg sync.WaitGroup
 	for range readers {
@@ -56,15 +60,35 @@ func TestCatalogCoalescesConcurrentColdReaders(t *testing.T) {
 				errs <- err
 				return
 			}
-			revisions <- snapshot.Revision
+			results <- readerResult{rev: snapshot.Revision, files: len(snapshot.Entries)}
 		}()
 	}
 	<-started
 	close(release)
 	wg.Wait()
 	close(errs)
+	close(results)
 	for err := range errs {
 		testutil.FailErr(t, "snapshot", err)
+	}
+	var sharedRev uint64
+	seen := 0
+	for res := range results {
+		seen++
+		if res.rev == 0 {
+			t.Fatal("reader received zero revision")
+		}
+		if res.files != 1 {
+			t.Fatalf("reader received %d files, want 1", res.files)
+		}
+		if sharedRev == 0 {
+			sharedRev = res.rev
+		} else if res.rev != sharedRev {
+			t.Fatalf("reader revision %d != shared revision %d", res.rev, sharedRev)
+		}
+	}
+	if seen != readers {
+		t.Fatalf("collected %d reader results, want %d", seen, readers)
 	}
 	if got := builds.Load(); got != 1 {
 		t.Fatalf("catalog builds = %d, want 1", got)

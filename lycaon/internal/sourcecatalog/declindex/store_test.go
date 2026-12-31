@@ -115,10 +115,9 @@ func TestStoreLifecycleParserSwitchAndDetachDrain(t *testing.T) {
 	_, _, releaseReader, err := store.acquireDB(ctx, "v2")
 	testutil.FailErr(t, "acquire foreground reader lease", err)
 
-	retireDone := make(chan struct{})
+	retireErr := make(chan error, 1)
 	go func() {
-		testutil.FailErr(t, "retire root binding", mgr.RetireBinding("", rootDir, true, false, false))
-		close(retireDone)
+		retireErr <- mgr.RetireBinding("", rootDir, true, false, false)
 	}()
 
 	testutil.WaitFor(t, "retirement waiting for active foreground reader", func() bool {
@@ -143,7 +142,7 @@ func TestStoreLifecycleParserSwitchAndDetachDrain(t *testing.T) {
 		t.Fatalf("expected DB file to remain present while foreground reader holds lease, statErr=%v", statErr)
 	}
 	releaseReader()
-	<-retireDone
+	testutil.FailErr(t, "retire root binding", <-retireErr)
 
 	store.dbMu.Lock()
 	dbAfterRetire := store.db
@@ -183,10 +182,9 @@ func TestStoreSuspendToReleaseUnlinkEscalation(t *testing.T) {
 	_, _, releaseLease2, err := store2.acquireDB(ctx, "v2")
 	testutil.FailErr(t, "acquire lease2", err)
 
-	suspendDone := make(chan struct{})
+	suspendErr := make(chan error, 1)
 	go func() {
-		_ = mgr.RetireBinding("p1", "", false, false, false)
-		close(suspendDone)
+		suspendErr <- mgr.RetireBinding("p1", "", false, false, false)
 	}()
 	testutil.WaitFor(t, "suspend waiting on lease2", func() bool {
 		store2.dbMu.Lock()
@@ -198,10 +196,9 @@ func TestStoreSuspendToReleaseUnlinkEscalation(t *testing.T) {
 		return waiting
 	})
 
-	releaseDone := make(chan struct{})
+	releaseErr := make(chan error, 1)
 	go func() {
-		testutil.FailErr(t, "release root during suspend", mgr.RetireBinding("", rootDir, true, false, false))
-		close(releaseDone)
+		releaseErr <- mgr.RetireBinding("", rootDir, true, false, false)
 	}()
 	testutil.WaitFor(t, "release escalated retireUnlink", func() bool {
 		store2.mu.Lock()
@@ -210,8 +207,8 @@ func TestStoreSuspendToReleaseUnlinkEscalation(t *testing.T) {
 		return escalated
 	})
 	releaseLease2()
-	<-suspendDone
-	<-releaseDone
+	testutil.FailErr(t, "suspend root binding", <-suspendErr)
+	testutil.FailErr(t, "release root during suspend", <-releaseErr)
 	if _, statErr := os.Stat(store2.file); !errors.Is(statErr, os.ErrNotExist) {
 		t.Fatalf("expected DB file unlinked after suspend->release overlap, statErr=%v", statErr)
 	}
