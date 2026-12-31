@@ -2,10 +2,10 @@ package sourcerewind
 
 import "github.com/lycaon/lycaon/internal/sourceeffect"
 
-func SetTestHookBeforeRenameRemove(fn func()) func() {
-	prev := testHookBeforeRenameRemove
-	testHookBeforeRenameRemove = fn
-	return func() { testHookBeforeRenameRemove = prev }
+func SetTestHookBetweenWrites(fn func()) func() {
+	prev := testHookBetweenWrites
+	testHookBetweenWrites = fn
+	return func() { testHookBetweenWrites = prev }
 }
 
 func SetTestHookBeforeRemoveCommit(fn func() error) func() {

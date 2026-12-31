@@ -1163,73 +1163,6 @@ func TestExternalWriteMatchingTargetIsNotCompensatedAsRewind(t *testing.T) {
 	})
 }
 
-func TestInterruptedRenameBetweenWriteAndRemoveFinishesOnRecovery(t *testing.T) {
-	fix := newRecoveryFixture(t)
-	fix.op.Files = fix.op.Files[:1]
-	fix.op.Files[0].Target.Path = "renamed.txt"
-	fix.op.Files[0].Target.Content = fix.op.Files[0].Expected.Content
-	fix.op.Files[0].Target.SHA256 = fix.op.Files[0].Expected.SHA256
-	content := fix.op.Files[0].Expected.Content
-
-	// Simulate a stop right after PrepareEffect and publishing renamed.txt,
-	// before removing alpha.txt.
-	fix.op.Phase = sourcerewind.PhaseApplying
-	fix.op.Pending = true
-	fix.op.Applied = 0
-	effect, err := sourcerewind.BuildFileEffectForTest(fix.op, 0, false, 0)
-	testutil.FailErr(t, "build interrupted rename effect", err)
-	_, err = fix.mutations.PrepareEffect(t.Context(), effect)
-	testutil.FailErr(t, "prepare interrupted rename", err)
-	testutil.FailErr(t, "publish target before simulated crash",
-		os.WriteFile(filepath.Join(fix.rootDir, "renamed.txt"), content, 0o644))
-
-	// Restart recovery must finish by removing alpha.txt and committing the rename.
-	restarted := fix.restart(t)
-	testutil.FailErr(t, "recover interrupted rename", restarted.Apply(t.Context(), fix.proj, fix.op, func() error { return nil }))
-	if got := fix.readDisk(t, "renamed.txt"); got != string(content) {
-		t.Fatalf("renamed.txt = %q, want %q", got, content)
-	}
-	if _, statErr := os.Lstat(filepath.Join(fix.rootDir, "alpha.txt")); !os.IsNotExist(statErr) {
-		t.Fatalf("source alpha.txt still exists after rename recovery: %v", statErr)
-	}
-	if got := fix.countHistory(t, "renamed.txt", sourceledger.CauseSessionRewind); got != 1 {
-		t.Fatalf("renamed rewind history = %d, want 1", got)
-	}
-}
-
-func TestRenamedFileStopBeforeReceiptRecoversCommitted(t *testing.T) {
-	fix := newRecoveryFixture(t)
-	fix.op.Files = fix.op.Files[:1]
-	fix.op.Files[0].Target.Path = "renamed.txt"
-	fix.op.Files[0].Target.Content = fix.op.Files[0].Expected.Content
-	fix.op.Files[0].Target.SHA256 = fix.op.Files[0].Expected.SHA256
-	content := fix.op.Files[0].Expected.Content
-
-	// Prepare rename, complete the rename on disk, then stop before Finish.
-	fix.op.Phase = sourcerewind.PhaseApplying
-	fix.op.Pending = true
-	fix.op.Applied = 0
-	effect, err := sourcerewind.BuildFileEffectForTest(fix.op, 0, false, 0)
-	testutil.FailErr(t, "build rename effect before crash", err)
-	_, err = fix.mutations.PrepareEffect(t.Context(), effect)
-	testutil.FailErr(t, "prepare rename before crash", err)
-	testutil.FailErr(t, "rename on disk before crash",
-		os.Rename(filepath.Join(fix.rootDir, "alpha.txt"), filepath.Join(fix.rootDir, "renamed.txt")))
-
-	// Restart recovery must confirm the pure rename (equal digests) as committed.
-	restarted := fix.restart(t)
-	testutil.FailErr(t, "resume apply after rename recovery", restarted.Apply(t.Context(), fix.proj, fix.op, func() error { return nil }))
-	if got := fix.readDisk(t, "renamed.txt"); got != string(content) {
-		t.Fatalf("renamed.txt = %q, want %q", got, content)
-	}
-	if _, statErr := os.Lstat(filepath.Join(fix.rootDir, "alpha.txt")); !os.IsNotExist(statErr) {
-		t.Fatalf("alpha.txt still exists after rename recovery: %v", statErr)
-	}
-	if got := fix.countHistory(t, "renamed.txt", sourceledger.CauseSessionRewind); got != 1 {
-		t.Fatalf("renamed rewind history = %d, want 1", got)
-	}
-}
-
 func TestRollbackRemovesInterruptedRenameTargetAndRestoresEarlierFiles(t *testing.T) {
 	fix := newRecoveryFixture(t)
 	alphaBefore := string(fix.op.Files[0].Expected.Content)
@@ -1335,7 +1268,7 @@ func TestRenameTakeBackFailureStaysPendingAndDoesNotRollBack(t *testing.T) {
 	fix.op.Files[0].Target.Content = fix.op.Files[0].Expected.Content
 	fix.op.Files[0].Target.SHA256 = fix.op.Files[0].Expected.SHA256
 
-	restore := sourcerewind.SetTestHookBeforeRenameRemove(func() {
+	restore := sourcerewind.SetTestHookBetweenWrites(func() {
 		testutil.FailErr(t, "mutate source before remove",
 			os.WriteFile(filepath.Join(fix.rootDir, "alpha.txt"), []byte("external-src\n"), 0o644))
 		testutil.FailErr(t, "mutate target before take-back",

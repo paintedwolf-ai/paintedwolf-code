@@ -2,14 +2,10 @@ package projectsource
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/sourceblob"
-	"io"
-	"os"
 	"slices"
 	"time"
 
@@ -224,81 +220,34 @@ func (s *SourceMutationService) recoverAgentEffect(ctx context.Context, row *sou
 	return s.settlement.commit(ctx, row)
 }
 
+// observeAgentEffect confirms from the disk alone that a prepared effect is complete.
 func observeAgentEffect(effect *sourceeffect.Plan) error {
 	if effect.MetadataOnly {
 		return fmt.Errorf("metadata effect has no durable completion marker")
 	}
-	if effect.Record.Op == api.SourceChangeOpDelete {
-		file, err := fseffect.OpenRead(effect.Target)
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		if err == nil {
-			_ = file.Close()
-			return fmt.Errorf("deleted path still exists")
-		}
-		return err
+	kind := fseffect.EndpointFile
+	switch effect.Record.EntryKind {
+	case sourceledger.EntryKindLink:
+		kind = fseffect.EndpointLink
+	case sourceledger.EntryKindDirectory:
+		kind = fseffect.EndpointFolder
 	}
-	if effect.Record.Op == api.SourceChangeOpRename {
-		if err := ensureRenameSourceAbsent(effect.From); err != nil {
-			return err
-		}
+	before := fseffect.Endpoint{Location: effect.Target, Kind: kind, SHA256: effect.Record.BeforeSHA256}
+	after := fseffect.Endpoint{Location: effect.Target, Kind: kind, SHA256: effect.Record.AfterSHA256}
+	switch effect.Record.Op {
+	case api.SourceChangeOpCreate:
+		before.Kind = fseffect.EndpointAbsent
+	case api.SourceChangeOpDelete:
+		after.Kind = fseffect.EndpointAbsent
+	case api.SourceChangeOpRename:
+		before.Location = effect.From
+	default:
 	}
-	if effect.Record.EntryKind == sourceledger.EntryKindLink {
-		root, err := os.OpenRoot(effect.Target.Root)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = root.Close() }()
-		target, err := root.Readlink(effect.Target.Rel)
-		if err != nil {
-			return err
-		}
-		digest := sha256.Sum256([]byte(target))
-		if hex.EncodeToString(digest[:]) != effect.Record.AfterSHA256 {
-			return fmt.Errorf("link target differs from the prepared effect")
-		}
+	view := fseffect.LookAtStep(before, after)
+	if view.State == fseffect.StepDone {
 		return nil
 	}
-	file, err := fseffect.OpenRead(effect.Target)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = file.Close() }()
-	info, err := file.Stat()
-	if err != nil {
-		return err
-	}
-	if effect.Record.EntryKind == sourceledger.EntryKindDirectory && info.IsDir() {
-		return nil
-	}
-	if !info.Mode().IsRegular() || effect.Record.AfterSHA256 == "" {
-		return fmt.Errorf("file effect has no verifiable content fingerprint")
-	}
-	hash := sha256.New()
-	if _, err := io.Copy(hash, file); err != nil {
-		return err
-	}
-	if hex.EncodeToString(hash.Sum(nil)) != effect.Record.AfterSHA256 {
-		return fmt.Errorf("file content differs from the prepared effect")
-	}
-	return nil
-}
-
-func ensureRenameSourceAbsent(from fseffect.Location) error {
-	root, err := os.OpenRoot(from.Root)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = root.Close() }()
-	_, err = root.Lstat(from.Rel)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err == nil {
-		return fmt.Errorf("rename source still exists")
-	}
-	return err
+	return errors.Join(errors.New("file effect is not complete on disk"), view.Reason)
 }
 
 // Attribution and removal of duplicate journal bodies commit in one transaction.
