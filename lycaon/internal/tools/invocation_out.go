@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"slices"
 
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/sourceref"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -140,7 +142,7 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 	for _, pin := range child.RecordDeliveries.Emitted {
 		o.addEmittedRecordPin(pin)
 	}
-	for _, end := range child.RecordDeliveries.Ends {
+	for _, end := range child.ShownEnds {
 		o.addShownEnd(end)
 	}
 	if child.Listener != nil {
@@ -181,7 +183,9 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 	}
 }
 
-// TakeCommitted drains the effects recorded so far into a new value.
+// TakeCommitted drains the effects recorded so far into a new value. It leaves
+// the shown ends, which belong to the result that shows them: a program that
+// leaves its call has not returned one yet.
 func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	taken := &ToolInvocationOut{}
 	if o == nil {
@@ -207,11 +211,37 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	return taken
 }
 
-// ShownFire is a subscription fire a result shows. Release ends its reservation
-// once the result is stored or will not be.
+// ShownFire is a subscription fire that a program printed.
 type ShownFire struct {
-	ID      string
+	ID string
+	// Release ends its reservation once the result is stored or will not be.
 	Release func()
+	// LeaveWithJob records that the fire is in the output of a job, so the
+	// message that tells the job's end shows it.
+	LeaveWithJob func(ctx context.Context, handle string) error
+}
+
+// FireEnds names fires for the message that shows them.
+func FireEnds(fires []ShownFire) []api.ShownEnd {
+	ends := make([]api.ShownEnd, 0, len(fires))
+	for _, fire := range fires {
+		ends = append(ends, owedresults.KindWatchFire.End(fire.ID))
+	}
+	return ends
+}
+
+// LeaveFiresWithJob leaves fires with the job that printed them and ends their
+// reservations. One that cannot be recorded is told again.
+func LeaveFiresWithJob(ctx context.Context, handle string, fires []ShownFire) {
+	for _, fire := range fires {
+		if fire.LeaveWithJob == nil || handle == "" {
+			continue
+		}
+		if err := fire.LeaveWithJob(ctx, handle); err != nil {
+			slog.WarnContext(ctx, "a subscription's result is told again after the job that printed it", "handle", handle, "error", err)
+		}
+	}
+	ReleaseFires(fires)
 }
 
 // ReleaseFires ends the reservations of fires.
@@ -295,9 +325,16 @@ func (o *ToolInvocationOut) AddShownEnd(end api.ShownEnd) {
 }
 
 func (o *ToolInvocationOut) addShownEnd(end api.ShownEnd) {
-	if end.SourceID != "" && !slices.Contains(o.RecordDeliveries.Ends, end) {
-		o.RecordDeliveries.Ends = append(o.RecordDeliveries.Ends, end)
+	if end.SourceID != "" && !slices.Contains(o.ShownEnds, end) {
+		o.ShownEnds = append(o.ShownEnds, end)
 	}
+}
+
+// TakeShownEnds drains the shown ends for the result that shows them.
+func (o *ToolInvocationOut) TakeShownEnds() []api.ShownEnd {
+	var taken []api.ShownEnd
+	o.WithLock(func(o *ToolInvocationOut) { taken, o.ShownEnds = o.ShownEnds, nil })
+	return taken
 }
 
 // AddUncreditedRecordRead records one uncredited evidence-relation read reason,

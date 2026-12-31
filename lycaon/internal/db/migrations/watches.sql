@@ -367,6 +367,8 @@ CREATE TABLE IF NOT EXISTS watch_query_deliveries (
     created_at TEXT NOT NULL,
     -- Null until the engine offered it to its reader.
     offered_at TEXT,
+    -- The job whose output holds it. The message that tells the job's end shows it.
+    job_handle TEXT NOT NULL DEFAULT '',
     -- Set with the message that shows it, in the same transaction.
     shown_at TEXT,
     shown_ref TEXT,

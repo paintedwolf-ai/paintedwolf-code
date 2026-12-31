@@ -151,7 +151,8 @@ func (a *SQLDeliveryArbiter) Waiting(ctx context.Context, sessionID, handle stri
 	defer a.mu.Unlock()
 	rows, err := a.db.QueryContext(ctx, `
 SELECT presentation_id FROM watch_query_deliveries
-WHERE handle = ?1 AND session_id = ?2 AND offered_at IS NOT NULL AND shown_at IS NULL`, handle, sessionID)
+WHERE handle = ?1 AND session_id = ?2 AND offered_at IS NOT NULL AND shown_at IS NULL
+  AND presentation_id NOT IN (SELECT presentation_id FROM watch_fires_with_job)`, handle, sessionID)
 	if err != nil {
 		return 0, err
 	}
@@ -166,6 +167,13 @@ WHERE handle = ?1 AND session_id = ?2 AND offered_at IS NOT NULL AND shown_at IS
 		}
 	}
 	return waiting, rows.Err()
+}
+
+// LeaveWithJob records that a fire is in the output of a job. The message that
+// tells the job's end shows it; without one, the next wait gets it.
+func (a *SQLDeliveryArbiter) LeaveWithJob(ctx context.Context, id, jobHandle string) error {
+	_, err := a.db.ExecContext(ctx, `UPDATE watch_query_deliveries SET job_handle = ?1 WHERE presentation_id = ?2 AND shown_at IS NULL`, jobHandle, id)
+	return err
 }
 
 // OwesTurn reports whether a fire of a --deliver wake subscription was not told
@@ -201,8 +209,9 @@ func (a *SQLDeliveryArbiter) Hold(ctx context.Context, env DeliveryEnvelope) (re
 	if a.held[id] != nil {
 		return nil, false
 	}
-	a.held[id] = &hold{look: true}
-	return func() { a.release(context.WithoutCancel(ctx), id, env.Handle, env.RecipientSessionID) }, true
+	own := &hold{look: true}
+	a.held[id] = own
+	return func() { a.release(context.WithoutCancel(ctx), id, own, env.Handle, env.RecipientSessionID) }, true
 }
 
 // ForgetWithdrawn drops the rows held in memory for fires of a subscription that
@@ -269,6 +278,7 @@ func (a *SQLDeliveryArbiter) Drained(ctx context.Context, handle string, caller 
 	err = a.db.QueryRowContext(ctx, `
 SELECT state = 'terminal' AND NOT EXISTS (
     SELECT 1 FROM watch_query_deliveries fire WHERE fire.watch_id = sub.watch_id AND fire.shown_at IS NULL
+      AND fire.presentation_id NOT IN (SELECT presentation_id FROM watch_fires_with_job)
 )
 FROM watch_query_subscriptions sub
 WHERE handle = ?1 AND session_id = ?2 AND owner_id = ?3`, handle, caller.SessionID, caller.OwnerID).Scan(&drained)
@@ -327,6 +337,7 @@ func (a *SQLDeliveryArbiter) holdOldest(ctx context.Context, handle string, call
 SELECT presentation_id, envelope_json, visibility_fingerprint, row_bytes, offered_at IS NOT NULL
 FROM watch_query_deliveries
 WHERE handle = ?1 AND session_id = ?2 AND owner_id = ?3 AND shown_at IS NULL
+  AND presentation_id NOT IN (SELECT presentation_id FROM watch_fires_with_job)
 ORDER BY id`, handle, caller.SessionID, caller.OwnerID)
 	if err != nil {
 		return Fire{}, false, false, err
@@ -363,22 +374,28 @@ ORDER BY id`, handle, caller.SessionID, caller.OwnerID)
 		if whole, ok := a.unstored[id]; ok && size > 0 {
 			env = whole
 		}
-		a.held[id] = &hold{}
-		release := func() { a.release(context.WithoutCancel(ctx), id, handle, caller.SessionID) }
+		own := &hold{}
+		a.held[id] = own
+		release := func() { a.release(context.WithoutCancel(ctx), id, own, handle, caller.SessionID) }
 		return Fire{ID: id, Envelope: env, Release: release}, true, false, nil
 	}
 	return Fire{}, false, withheld, rows.Err()
 }
 
-func (a *SQLDeliveryArbiter) release(ctx context.Context, id, handle, sessionID string) {
+// release ends own, the hold of one reader. Ending it again changes nothing for
+// the reader after it.
+func (a *SQLDeliveryArbiter) release(ctx context.Context, id string, own *hold, handle, sessionID string) {
 	a.mu.Lock()
-	held := a.held[id]
+	if a.held[id] != own {
+		a.mu.Unlock()
+		return
+	}
 	delete(a.held, id)
 	a.forgetUnlessUnread(ctx, id)
 	a.mu.Unlock()
 	// A look that nobody met changed nothing for the waits. Waking them would have
 	// them ask for another look.
-	if held == nil || held.look && !held.missed {
+	if own.look && !own.missed {
 		return
 	}
 	a.LookAgain(handle)

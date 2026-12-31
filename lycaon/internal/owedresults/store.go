@@ -167,6 +167,11 @@ func WithdrawWatchFireTx(ctx context.Context, tx *sql.Tx, presentationID string)
 	return db.New(tx).WithdrawOwedWatchFire(ctx, presentationID)
 }
 
+// WithdrawWatchTx drops the rows of every fire of a subscription.
+func WithdrawWatchTx(ctx context.Context, tx *sql.Tx, watchID string) error {
+	return db.New(tx).WithdrawOwedWatchFires(ctx, watchID)
+}
+
 func openTx(ctx context.Context, tx *sql.Tx, sessionID string, occurrence Occurrence, startsTurn bool, at time.Time) error {
 	if strings.TrimSpace(sessionID) == "" {
 		return fmt.Errorf("owed result needs a session")
@@ -195,6 +200,35 @@ func CloseTx(ctx context.Context, tx *sql.Tx, sessionID string, by ClosedBy, ref
 	if strings.TrimSpace(ref) == "" {
 		return nil, fmt.Errorf("closing owed results needs the message that shows them")
 	}
+	var jobs []string
+	for _, occurrence := range occurrences {
+		if occurrence.Kind == KindProcess {
+			jobs = append(jobs, occurrence.SourceID)
+		}
+	}
+	// A told end of a job shows the fires in its output.
+	if err := closeFiresTx(ctx, tx, sessionID, by, ref, nil, jobs); err != nil {
+		return nil, err
+	}
+	return closeTx(ctx, tx, sessionID, by, ref, occurrences)
+}
+
+// closeFiresTx closes fires whose rows a message shows, and what the session is
+// owed for them.
+func closeFiresTx(ctx context.Context, tx *sql.Tx, sessionID string, by ClosedBy, ref string, fires, jobs []string) error {
+	closed, err := db.CloseShownFiresTx(ctx, tx, sessionID, ref, fires, jobs, time.Now().UTC())
+	if err != nil {
+		return err
+	}
+	told := make([]Occurrence, 0, len(closed))
+	for _, id := range closed {
+		told = append(told, Occurrence{Kind: KindWatchFire, SourceID: id})
+	}
+	_, err = closeTx(ctx, tx, sessionID, by, ref, told)
+	return err
+}
+
+func closeTx(ctx context.Context, tx *sql.Tx, sessionID string, by ClosedBy, ref string, occurrences []Occurrence) ([]Occurrence, error) {
 	q := db.New(tx)
 	closedAt := db.NullString(timelayout.Format(time.Now().UTC()))
 	var closed []Occurrence
@@ -241,6 +275,9 @@ func Names(sources map[Kind][]string, occurrence Occurrence) bool {
 // CloseSourcesTx closes the open rows of the named sources, for a delivery that
 // knows what finished but not which attempt. It returns what it closed.
 func CloseSourcesTx(ctx context.Context, tx *sql.Tx, sessionID string, by ClosedBy, ref string, sources map[Kind][]string) ([]Occurrence, error) {
+	if err := closeFiresTx(ctx, tx, sessionID, by, ref, sources[KindWatchFire], sources[KindProcess]); err != nil {
+		return nil, err
+	}
 	rows, err := Open(ctx, tx, sessionID)
 	if err != nil {
 		return nil, err
@@ -263,13 +300,20 @@ func CloseShownTx(ctx context.Context, tx *sql.Tx, sessionID, messageID string, 
 	if len(ends) == 0 {
 		return nil
 	}
+	_, err := CloseSourcesTx(ctx, tx, sessionID, ClosedByRead, messageID, Sources(ends))
+	return err
+}
+
+// Sources lists the sources of ends by kind.
+func Sources(ends []api.ShownEnd) map[Kind][]string {
+	if len(ends) == 0 {
+		return nil
+	}
 	sources := map[Kind][]string{}
 	for _, end := range ends {
-		kind := Kind(end.Kind)
-		sources[kind] = append(sources[kind], end.SourceID)
+		sources[Kind(end.Kind)] = append(sources[Kind(end.Kind)], end.SourceID)
 	}
-	_, err := CloseSourcesTx(ctx, tx, sessionID, ClosedByRead, messageID, sources)
-	return err
+	return sources
 }
 
 // ErrSourceGone reports that the source of an owed result no longer exists, as

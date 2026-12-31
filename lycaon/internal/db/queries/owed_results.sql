@@ -33,6 +33,12 @@ WHERE owed_results.kind = 'watch_fire' AND owed_results.closed_at IS NULL AND ow
 DELETE FROM owed_results
 WHERE kind = 'watch_fire' AND source_id = sqlc.arg(presentation_id) AND closed_at IS NULL;
 
+-- name: WithdrawOwedWatchFires :exec
+DELETE FROM owed_results
+WHERE owed_results.kind = 'watch_fire' AND owed_results.source_id IN (
+    SELECT fire.presentation_id FROM watch_query_deliveries fire WHERE fire.watch_id = sqlc.arg(watch_id)
+);
+
 -- An open row with what decides how it is shown and whether it starts a turn:
 -- the worker and round it settled, and whether the host finished its own steps
 -- for it. After a person stops a session, nothing starts by itself until the

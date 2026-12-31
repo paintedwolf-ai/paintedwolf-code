@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sqlshape"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -23,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/watch/queryengine"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // endingWatch is a session whose subscription can end in every way there is. The
@@ -146,7 +148,7 @@ func (w *endingWatch) take(t *testing.T, res WaitResult, err error) bool {
 	}
 	tx, err := w.database.BeginTx(t.Context(), nil)
 	testutil.FailErr(t, "begin the message", err)
-	testutil.FailErr(t, "show the result", db.CloseShownFiresTx(t.Context(), tx, "s1", "m", []string{res.fire.ID}, w.Now()))
+	testutil.FailErr(t, "show the result", owedresults.CloseShownTx(t.Context(), tx, "s1", "m", []api.ShownEnd{owedresults.KindWatchFire.End(res.fire.ID)}))
 	testutil.FailErr(t, "commit the message", tx.Commit())
 	res.fire.Release()
 	return true
@@ -451,5 +453,52 @@ func TestAPermissionLostAfterTheEndTakesBackTheResult(t *testing.T) {
 	}
 	if res, err := w.port.WaitHandle(t.Context(), sub.Handle, nil, 0, nil); w.take(t, res, err) {
 		t.Fatalf("a second result was told: %+v", res.Envelope)
+	}
+}
+
+// A wait on a query is the only reader of its watch, so a fire that comes as the
+// wait is stopped stays with nobody.
+func TestAStoppedWaitLeavesNoFire(t *testing.T) {
+	w := newEndingWatch(t)
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	route := w.port.RouteFunc
+	w.port.RouteFunc = func(ctx context.Context) (queryengine.RouteContext, error) {
+		current, err := route(ctx)
+		// It is asked to register, to look, and to take the offered fire.
+		if w.looks.Load() == 3 {
+			stop()
+			return queryengine.RouteContext{}, ctx.Err()
+		}
+		return current, err
+	}
+	ended := make(chan error, 1)
+	go func() {
+		_, _, err := w.port.WaitQuery(ctx, queryengine.ParsedBuiltin{Database: "$db/records.db", SQL: findingsIn("open")}, nil, 0, nil)
+		ended <- err
+	}()
+	testutil.WaitFor(t, "the wait has looked for a result", func() bool { return w.looks.Load() == 2 })
+	w.change(func() { w.holds = true })
+	w.settle(t)
+	if err := testutil.Receive(t, "the wait returns", ended); !errors.Is(err, context.Canceled) {
+		t.Fatalf("the wait ended with %v", err)
+	}
+	var left int
+	testutil.FailErr(t, "count what is left", w.database.QueryRowContext(t.Context(), `
+SELECT (SELECT count(*) FROM watch_query_deliveries) + (SELECT count(*) FROM owed_results)`).Scan(&left))
+	if left != 0 {
+		t.Fatalf("%d rows stay for a fire that nobody can read", left)
+	}
+}
+
+func TestAFireThatComesWithTheLimitIsTold(t *testing.T) {
+	looks := 0
+	res, err := awaitFire(t.Context(), nil, func() (WaitResult, bool, error) {
+		looks++
+		return WaitResult{Output: "fire"}, looks > 1, nil
+	}, func() {}, nil, time.Nanosecond, "wait")
+	testutil.FailErr(t, "wait", err)
+	if res.Capped || res.Output != "fire" {
+		t.Fatalf("the wait returns %+v", res)
 	}
 }

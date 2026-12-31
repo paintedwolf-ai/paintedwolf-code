@@ -102,6 +102,12 @@ type programEnding struct {
 	recordOnce sync.Once
 	encoded    string
 	encodeErr  error
+	// shown names the finished work whose end the result shows, for a program
+	// that left its call. It stays owed until a message with the result is
+	// stored, so a result that is never stored loses nothing.
+	shown []api.ShownEnd
+	// fires are the subscription fires among shown, still held from other waits.
+	fires []tools.ShownFire
 }
 
 func (e *programEnding) content() (string, error) {
@@ -318,8 +324,12 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 // reported from its receipts.
 func (r *ProgramRuntime) interruptProgram(ctx context.Context, run *programRun, ending *programEnding) tools.ProgramReceipt {
 	if interruptForeground(ctx, r.Supervisor, r.clock(), run.root.Identity.ProgramID, ending) {
+		r.recordDetachedSettlement(context.WithoutCancel(ctx), run, ending)
 		if content, err := ending.content(); err == nil {
-			return tools.ProgramReceipt{State: foregroundEnd(ending.settlement.outcome.State, ending.settlement.foreground), Result: content}
+			return tools.ProgramReceipt{
+				State:  foregroundEnd(ending.settlement.outcome.State, ending.settlement.foreground),
+				Result: content, Shown: ending.shown,
+			}
 		}
 	}
 	outcome, published, err := recordedOutcome(context.WithoutCancel(ctx), r.Recorder, run.tc.Identity.SessionID, run.root.Identity.ProgramID)
@@ -365,7 +375,9 @@ func foregroundEnd(stored, seen api.CommandProgramState) api.CommandProgramState
 func (r *ProgramRuntime) recordDetachedSettlement(ctx context.Context, run *programRun, ending *programEnding) {
 	ending.recordOnce.Do(func() {
 		r.recordParkedRun(ctx, run)
-		recordDetachedEffects(ctx, r.Effects, run, ending.err)
+		recordDetachedEffects(ctx, r.Effects, run)
+		ending.fires = run.tc.Effects.Out.TakeShownFires()
+		ending.shown = append(run.tc.Effects.Out.TakeShownEnds(), tools.FireEnds(ending.fires)...)
 		reviewProgramPathRefusals(ctx, r, run)
 	})
 }
@@ -388,35 +400,16 @@ func recordDetachedRun(ctx context.Context, sourceRuns SourceRunRecorder, sessio
 	sourceRuns.RecordSourceRunEvidence(ctx, sess.ID, sess, tool, *capture)
 }
 
-// Commit effects recorded after the program's tool result was published. The
-// settled program stored its output, so the fires it printed are shown; a
-// program that failed to settle showed none.
-func recordDetachedEffects(ctx context.Context, effects tools.ProgramEffectSink, run *programRun, failed error) {
-	late, fires := run.tc.Effects.Out.TakeCommitted(), run.tc.Effects.Out.TakeShownFires()
-	if effects == nil || failed != nil {
-		tools.ReleaseFires(fires)
-		fires = nil
-	}
+// Commit effects recorded after the program's tool result was published.
+func recordDetachedEffects(ctx context.Context, effects tools.ProgramEffectSink, run *programRun) {
 	if effects == nil {
 		return
 	}
+	late := run.tc.Effects.Out.TakeCommitted()
 	effects.AppendProgramEffects(ctx, run.tc.Identity.SessionID, run.tc.Identity.ToolCallID, tools.ProgramEffects{
 		FileEdits: late.FileEdits, OmittedEdits: late.OmittedEdits,
-		SourceContext: late.SourceContext, Observation: observationFact(run.window.fact()), ShownFires: fires,
+		SourceContext: late.SourceContext, Observation: observationFact(run.window.fact()),
 	})
-}
-
-// recordJobFires records the fires that & jobs printed after their program
-// ended.
-func recordJobFires(ctx context.Context, effects tools.ProgramEffectSink, run *programRun, failed error) {
-	fires := run.tc.Effects.Out.TakeShownFires()
-	if effects == nil || failed != nil {
-		tools.ReleaseFires(fires)
-		return
-	}
-	if len(fires) > 0 {
-		effects.AppendProgramEffects(ctx, run.tc.Identity.SessionID, run.tc.Identity.ToolCallID, tools.ProgramEffects{ShownFires: fires})
-	}
 }
 
 // ReceiptResult is how a program ended as its durable receipts record it, for
@@ -516,16 +509,12 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	lifetime := &programLifetime{release: e.release}
 	defer lifetime.callerDone()
 	settler := objective.Settler{Recorder: r.Recorder, ProgressStore: r.ProgressStore}
-	var jobsOutlive atomic.Bool
 	delayed := newDelayedVerificationHook(run, e, settler, r.SourceRuns, r.Sessions)
 	r.Supervisor.AfterJobs(run.root.Identity.ProgramID, func(stopped bool) {
 		invocationErr := e.invokeSettlement(ctx)
 		settlement, err := settleProgram(ctx, r.Recorder, run, result, evaluated, stopped)
 		err = errors.Join(invocationErr, err)
 		settled <- err
-		if jobsOutlive.Load() {
-			recordJobFires(context.WithoutCancel(ctx), r.Effects, run, err)
-		}
 		delayed.onAfterJobs(ctx, settlement, err)
 		lifetime.settled()
 	})
@@ -536,7 +525,6 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		settledNow = true
 	default:
 		// & jobs still run under supervision; the program settles when they end.
-		jobsOutlive.Store(true)
 	}
 	feedbackCtx := ctx
 	if errors.Is(evalErr, ErrProgramInterrupted) {

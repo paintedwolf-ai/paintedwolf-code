@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ErrGenerationMismatch reports that the parent session's durable worker
@@ -113,6 +114,8 @@ type Condition struct {
 	// ReceiptHandles are derived from visible matches at presentation, never
 	// trusted from an earlier delivery.
 	ReceiptHandles []string `json:"-"`
+	// Shown names the finished work whose end a parked program's Report shows.
+	Shown []api.ShownEnd `json:"shown,omitempty"`
 }
 
 type Lease struct {

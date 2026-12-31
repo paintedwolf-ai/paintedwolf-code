@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/policycode"
 	storepkg "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -68,7 +69,7 @@ func TestOps8ToolResultPolicyControlsEveryDeliveredCapture(t *testing.T) {
 				t.Fatalf("[OAR-OPS-6] result delivery ignored the policy decision: seen=%d result=%s", seen, encoded)
 			}
 			// A withheld result shows no subscription fire, so it closes none.
-			if shown := slices.Contains(out.toolMsg.ShownFires, "fire"); shown == block {
+			if shown := slices.Contains(out.toolMsg.ShownEnds, owedresults.KindWatchFire.End("fire")); shown == block {
 				t.Fatalf("message shows the fire = %v", shown)
 			}
 		})

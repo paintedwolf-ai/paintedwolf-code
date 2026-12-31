@@ -2,12 +2,16 @@ package queryengine
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/sqlshape"
@@ -139,9 +143,13 @@ func (f *fireFixture) reserve(t *testing.T, visibility string) (Fire, string) {
 
 func (f *fireFixture) storeResult(t *testing.T, fires ...string) {
 	t.Helper()
+	var ends []api.ShownEnd
+	for _, fire := range fires {
+		ends = append(ends, owedresults.KindWatchFire.End(fire))
+	}
 	testutil.FailErr(t, "store result", f.sessions.Transcript.AppendMessages(t.Context(), f.route.SessionID,
 		api.Message{ID: "question", Role: api.MessageRoleUser, Content: "go"},
-		api.Message{ID: "result", Role: api.MessageRoleTool, Content: "{}", ShownFires: fires}))
+		api.Message{ID: "result", Role: api.MessageRoleTool, Content: "{}", ShownEnds: ends}))
 }
 
 // A host can stop after any step. The fire waits for the next wait until a
@@ -386,5 +394,57 @@ func TestAStoredQuestionEndsTheSameWayWhereverItsReaderFindsTheChange(t *testing
 				notice.Release()
 			})
 		}
+	}
+}
+
+// A fire that a job printed is told with the job's end. A job whose end the
+// session is never told leaves it to the next wait.
+func TestAFireInTheOutputOfAJobIsToldWithTheJobsEnd(t *testing.T) {
+	for name, told := range map[string]bool{"the end is told": true, "nobody is told of the end": false} {
+		t.Run(name, func(t *testing.T) {
+			f := newFireFixture(t)
+			f.fire(t, "f1", true)
+			fire, _ := f.reserve(t, "wide")
+			database := f.sessions.DB()
+			_, err := database.ExecContext(t.Context(), `INSERT INTO process_runs (handle, attempt, session_id, incarnation, mode, backgrounded, command, started_at)
+				VALUES ('job', 1, ?, 'boot', 'background', 1, 'wait', '2026-01-01T00:00:00Z')`, f.route.SessionID)
+			testutil.FailErr(t, "start a job", err)
+			testutil.FailErr(t, "leave the fire with the job", f.arbiter.LeaveWithJob(t.Context(), fire.ID, "job"))
+			fire.Release()
+			unread := func(when string, want bool) {
+				t.Helper()
+				held, id := f.reserve(t, "wide")
+				if id != "" {
+					held.Release()
+				}
+				waiting, err := f.arbiter.Waiting(t.Context(), f.route.SessionID, "w_watch")
+				testutil.FailErr(t, "count the waiting fires", err)
+				if (id != "") != want || (waiting == 1) != want {
+					t.Fatalf("%s: a wait gets %q and %d are waiting, want one: %t", when, id, waiting, want)
+				}
+			}
+			unread("while the job runs", false)
+			testutil.FailErr(t, "end the job", db.InTx(t.Context(), database, db.New(database), nil, func(_ *db.Queries, tx *sql.Tx) error {
+				if _, err := tx.ExecContext(t.Context(), `UPDATE process_runs SET ended_at = '2026-01-01T00:01:00Z', outcome = 'succeeded', sub_state = 'exited', exit_code = 0, refusals = 0`); err != nil || !told {
+					return err
+				}
+				return owedresults.OpenProcessTx(t.Context(), tx, f.route.SessionID, "job", 1, time.Now())
+			}))
+			unread("once the job ended", !told)
+			if !told {
+				return
+			}
+			testutil.FailErr(t, "tell the end", db.InTx(t.Context(), database, db.New(database), nil, func(_ *db.Queries, tx *sql.Tx) error {
+				_, err := owedresults.CloseTx(t.Context(), tx, f.route.SessionID, owedresults.ClosedByOpening, "message",
+					[]owedresults.Occurrence{{Kind: owedresults.KindProcess, SourceID: "job", Attempt: 1}})
+				return err
+			}))
+			unread("once the end was told", false)
+			owed, err := owedresults.Open(t.Context(), database, f.route.SessionID)
+			testutil.FailErr(t, "read what is owed", err)
+			if len(owed) != 0 {
+				t.Fatalf("still owed: %+v", owed)
+			}
+		})
 	}
 }

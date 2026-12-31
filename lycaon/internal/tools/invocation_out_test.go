@@ -26,6 +26,9 @@ const (
 	wholeProgramFact
 	// outerEnvelope describes the child's own call and never crosses.
 	outerEnvelope
+	// shownByResult crosses every merge and stays when a program leaves its
+	// call: the result that shows it takes it.
+	shownByResult
 )
 
 // Every exported field of ToolInvocationOut has exactly one merge rule.
@@ -37,6 +40,7 @@ var invocationOutRules = map[string]mergeRule{
 	"SourceReads":           committedEffect,
 	"SourceDeliveries":      committedEffect,
 	"RecordDeliveries":      committedEffect,
+	"ShownEnds":             shownByResult,
 	"Listener":              committedEffect,
 	"ExternalAccess":        committedEffect,
 	"Facts":                 advisoryFact,
@@ -99,8 +103,8 @@ func filledOut(t *testing.T) *tools.ToolInvocationOut {
 	out.OmittedEdits = tools.OmittedFileEdits{Count: 1}
 	out.SourceDeliveries = []tools.SourceDeliveryTag{{Handle: "delivery-1"}}
 	out.Facts = guidance.ToolResultFacts{ProviderErrorCode: "provider"}.WithFeedback(policycode.ToolOutputTruncated, nil, nil)
+	out.ShownEnds = []api.ShownEnd{{Kind: "scan", SourceID: "scan-1"}}
 	out.RecordDeliveries = tools.RecordDeliveries{
-		Ends:       []api.ShownEnd{{Kind: "scan", SourceID: "scan-1"}},
 		Uncredited: []tools.UncreditedRecordRead{{Relation: "messages", EvidenceKind: "recall", Reason: "cut"}},
 		Emitted:    []tools.EmittedRecordPin{{SourceID: "record:messages/m1", Relation: "messages", EvidenceKind: "recall", RecordID: "m1"}},
 	}
@@ -137,9 +141,9 @@ func TestMergeChildAppliesEachFieldRule(t *testing.T) {
 			for name, rule := range invocationOutRules {
 				merged := !value.FieldByName(name).IsZero()
 				switch rule {
-				case committedEffect:
+				case committedEffect, shownByResult:
 					if !merged {
-						t.Errorf("committed effect %s did not cross", name)
+						t.Errorf("effect %s did not cross", name)
 					}
 				case outerEnvelope:
 					if merged {

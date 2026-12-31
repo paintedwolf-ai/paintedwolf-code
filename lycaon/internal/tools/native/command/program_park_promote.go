@@ -17,7 +17,10 @@ func settleParked(r *ProgramRuntime, ctx context.Context, run *programRun, endin
 	if err == nil {
 		content = r.renderParkedResult(ctx, run, content, guidance.ToolResultFacts{})
 	}
-	parked.Settle(ctx, content, err)
+	parked.Settle(ctx, content, ending.shown, err)
+	if !ending.continued.Load() {
+		tools.ReleaseFires(ending.fires)
+	}
 }
 
 func (r *ProgramRuntime) renderParkedResult(ctx context.Context, run *programRun, content string, extra guidance.ToolResultFacts) string {

@@ -11,9 +11,11 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sqlshape"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // hostStopped unwinds the engine at the step where the host stops.
@@ -405,7 +407,7 @@ func (j *journey) take() bool {
 	j.at("store the message")
 	tx, err := j.database.BeginTx(j.t.Context(), nil)
 	testutil.FailErr(j.t, "begin message", err)
-	testutil.FailErr(j.t, "close the fire", db.CloseShownFiresTx(j.t.Context(), tx, "s", "message", []string{fire.ID}, j.clock.Now()))
+	testutil.FailErr(j.t, "close the fire", owedresults.CloseShownTx(j.t.Context(), tx, "s", "message", []api.ShownEnd{owedresults.KindWatchFire.End(fire.ID)}))
 	testutil.FailErr(j.t, "commit message", tx.Commit())
 	j.reasons = append(j.reasons, fire.Envelope.Reason)
 	j.fires = append(j.fires, fire.Envelope)

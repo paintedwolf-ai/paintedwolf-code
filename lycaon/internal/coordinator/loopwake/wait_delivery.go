@@ -57,17 +57,22 @@ func WaitShows(winner awaitstore.Condition) map[owedresults.Kind][]string {
 		}
 		return nil
 	}
+	if winner.Kind == string(WaitTriggerProgramDone) {
+		return owedresults.Sources(winner.Shown)
+	}
 	if winner.Kind != string(WaitTriggerProcessDone) || winner.Outcome != awaitstore.OutcomeSatisfied || winner.Report == "" {
 		return nil
 	}
 	return map[owedresults.Kind][]string{owedresults.KindProcess: winner.Handles}
 }
 
-// showCommandEnds records the ended commands whose report the wait's result
+// showCommandEnds records the finished work whose report the wait's result
 // carries.
 func showCommandEnds(tctx tools.ToolContext, winner awaitstore.Condition) {
-	for _, handle := range WaitShows(winner)[owedresults.KindProcess] {
-		tctx.Effects.Out.AddShownEnd(owedresults.KindProcess.End(handle))
+	for kind, sources := range WaitShows(winner) {
+		for _, source := range sources {
+			tctx.Effects.Out.AddShownEnd(kind.End(source))
+		}
 	}
 }
 

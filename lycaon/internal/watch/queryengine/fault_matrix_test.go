@@ -66,6 +66,10 @@ func (f *faultyStore) CancelWithNoticeAtomic(ctx context.Context, watchID string
 	return f.inner.CancelWithNoticeAtomic(ctx, watchID, reason, notice)
 }
 
+func (f *faultyStore) Discard(ctx context.Context, watchID string) error {
+	return f.inner.Discard(ctx, watchID)
+}
+
 func (f *faultyStore) ReplaceUnreadable(ctx context.Context, notice DeliveryEnvelope) (bool, error) {
 	return f.inner.ReplaceUnreadable(ctx, notice)
 }

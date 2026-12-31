@@ -278,6 +278,27 @@ func (e *Engine) Cancel(ctx context.Context, watchID string) error {
 	return nil
 }
 
+// Discard ends a watch that nobody reads any more and takes back everything it
+// would still tell, also what was offered.
+func (e *Engine) Discard(ctx context.Context, watchID string) error {
+	if err := e.Cancel(ctx, watchID); err != nil {
+		return err
+	}
+	if e.store != nil {
+		if err := e.store.Discard(ctx, watchID); err != nil {
+			return err
+		}
+	}
+	e.live.mu.Lock()
+	sub := e.live.byID[watchID]
+	e.live.mu.Unlock()
+	if sub != nil {
+		e.live.forget(sub)
+		e.deliveries.forgetWithdrawn(ctx, sub)
+	}
+	return nil
+}
+
 // NextStep returns when the engine next has work, or false when only an advance,
 // a registration or the end of an evaluation can bring it any.
 func (e *Engine) NextStep() (time.Time, bool) { return e.live.nextStep() }

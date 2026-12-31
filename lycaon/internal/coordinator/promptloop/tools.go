@@ -3,6 +3,7 @@ package promptloop
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/observability"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -59,15 +61,13 @@ type toolCaptures struct {
 	commandStarted           bool
 	sourceDeliveries         []tools.SourceDeliveryTag
 	shownEnds                []api.ShownEnd
-	// shownFires lists the subscription fires the output shows.
-	shownFires   []string
-	sourceRun    *tools.SourceRunCapture
-	listener     *api.LoopbackListenerFact
-	cardFacts    []api.ActionFact
-	dispatch     *api.WorkerDispatch
-	instruction  *api.WorkerInstructReceipt
-	workerReport *api.WorkerReportAcceptance
-	completion   *api.ToolCompletion
+	sourceRun                *tools.SourceRunCapture
+	listener                 *api.LoopbackListenerFact
+	cardFacts                []api.ActionFact
+	dispatch                 *api.WorkerDispatch
+	instruction              *api.WorkerInstructReceipt
+	workerReport             *api.WorkerReportAcceptance
+	completion               *api.ToolCompletion
 	// retrievedFrom is the handler-observed retrieval host.
 	retrievedFrom string
 	mcpEvidence   *evidence.MCPContent
@@ -403,7 +403,9 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 	}()
 	if run.runErr != nil {
 		// A failed call shows an error, not what its program printed.
-		captures.shownFires = nil
+		captures.shownEnds = slices.DeleteFunc(captures.shownEnds, func(end api.ShownEnd) bool {
+			return end.Kind == string(owedresults.KindWatchFire)
+		})
 		content := run.runErr.Error()
 		if trimmed := strings.TrimSpace(run.output); trimmed != "" {
 			content = trimmed + "\n" + content
@@ -453,12 +455,7 @@ func toolCapturesFrom(out *tools.ToolInvocationOut) toolCaptures {
 	if out == nil {
 		return toolCaptures{}
 	}
-	var shownFires []string
-	for _, fire := range out.ShownFires {
-		shownFires = append(shownFires, fire.ID)
-	}
 	return toolCaptures{
-		shownFires:               shownFires,
 		programRefusal:           out.ProgramRefusal,
 		programProgressPublished: out.ProgramProgressPublished(),
 		planItemCompleted:        out.PlanItemCompleted(),
@@ -471,7 +468,7 @@ func toolCapturesFrom(out *tools.ToolInvocationOut) toolCaptures {
 		skill:          out.Skill, process: out.Process, verdict: out.Verdict,
 		commandProgram: out.CommandProgram, pythonReceiptID: out.PythonReceiptID, commandStarted: out.CommandStarted,
 		sourceDeliveries: append([]tools.SourceDeliveryTag(nil), out.SourceDeliveries...),
-		shownEnds:        append([]api.ShownEnd(nil), out.RecordDeliveries.Ends...),
+		shownEnds:        slices.Concat(out.ShownEnds, tools.FireEnds(out.ShownFires)),
 		sourceRun:        out.SourceRun, dispatch: out.Dispatch, instruction: out.Instruction, completion: out.Completion,
 		listener:      out.Listener,
 		cardFacts:     append([]api.ActionFact(nil), out.CardFacts...),

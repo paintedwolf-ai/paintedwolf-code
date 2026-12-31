@@ -146,6 +146,8 @@ type ToolInvocationOut struct {
 	SourceDeliveries []SourceDeliveryTag
 	// RecordDeliveries is what the call showed of the host's records.
 	RecordDeliveries RecordDeliveries
+	// ShownEnds names the finished work whose end the result shows.
+	ShownEnds []api.ShownEnd
 	// Listener is Den UI and wire metadata for loopback listener attribution on http_request.
 	Listener *api.LoopbackListenerFact
 	// CardFacts are facts the handler states for its action card; the model never sees them.
@@ -250,8 +252,6 @@ type RecordDeliveries struct {
 	// Emitted lists the record pins sqlite3 emitted, before later pipeline
 	// stages, screening or redirection.
 	Emitted []EmittedRecordPin
-	// Ends names the finished work whose end the result shows.
-	Ends []api.ShownEnd
 }
 
 // UncreditedRecordRead records an evidence relation read that did not earn

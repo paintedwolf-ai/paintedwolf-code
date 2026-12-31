@@ -31,9 +31,10 @@ type WaitResult struct {
 	shown func(tools.ShownFire)
 }
 
-// print writes the wait's fire. A printed fire goes with the program's result;
-// one that could not be printed waits for the next wait.
-func (r WaitResult) print(output io.Writer) error {
+// print writes the wait's fire. A printed fire goes with the program's result,
+// or with the end of job when one printed it; one that could not be printed
+// waits for the next wait.
+func (r WaitResult) print(ctx context.Context, job string, output io.Writer) error {
 	if r.Output == "" {
 		return nil
 	}
@@ -41,7 +42,11 @@ func (r WaitResult) print(output io.Writer) error {
 		tools.ReleaseFires([]tools.ShownFire{r.fire})
 		return err
 	}
-	if r.shown != nil && r.fire.ID != "" {
+	switch {
+	case r.fire.ID == "":
+	case job != "":
+		tools.LeaveFiresWithJob(context.WithoutCancel(ctx), job, []tools.ShownFire{r.fire})
+	case r.shown != nil:
 		r.shown(r.fire)
 	}
 	return nil
@@ -161,8 +166,15 @@ func (p *EnginePort) WaitQuery(ctx context.Context, parsed queryengine.ParsedBui
 		return p.reserve(ctx, handle)
 	}, p.tellUnknown(handle, unknown), execWait, capDuration, fmt.Sprintf("wait %q %q", parsed.Database, parsed.SQL))
 	// Nobody else can receive from this watch. It has ended already when its
-	// condition was met, and a notice such as a changed basis leaves it live.
-	_ = p.Engine.Cancel(context.WithoutCancel(ctx), watchID)
+	// condition was met, and a notice such as a changed basis leaves it live. A
+	// fire offered as the wait ended has no reader.
+	end := p.Engine.Cancel
+	if res.Envelope == nil {
+		end = p.Engine.Discard
+	}
+	if endErr := end(context.WithoutCancel(ctx), watchID); endErr != nil {
+		slog.WarnContext(ctx, "the watch of a finished wait goes on", "handle", handle, "error", endErr)
+	}
 	return res, nil, err
 }
 
@@ -294,7 +306,10 @@ func (p *EnginePort) taken(ctx context.Context, handle string, route queryengine
 		fire.Release()
 		return WaitResult{}, false, err
 	}
-	res := WaitResult{Envelope: &fire.Envelope, Output: output, fire: tools.ShownFire{ID: fire.ID, Release: fire.Release}, shown: p.Shown}
+	shown := tools.ShownFire{ID: fire.ID, Release: fire.Release, LeaveWithJob: func(ctx context.Context, job string) error {
+		return p.Arbiter.LeaveWithJob(ctx, fire.ID, job)
+	}}
+	res := WaitResult{Envelope: &fire.Envelope, Output: output, fire: shown, shown: p.Shown}
 	if fire.Envelope.Reason == queryengine.DeliveryTerminal && fire.Envelope.TerminalReason != queryengine.TerminalCompleted {
 		res.Status = 1
 	}
@@ -335,6 +350,10 @@ func awaitFire(
 			}
 		case <-limited.Done():
 			if ctx.Err() == nil && release() {
+				// A fire may have come together with the limit.
+				if res, ok, err := take(); ok || err != nil {
+					return res, err
+				}
 				return WaitResult{Status: 124, Capped: true}, nil
 			}
 			return WaitResult{}, ctx.Err()

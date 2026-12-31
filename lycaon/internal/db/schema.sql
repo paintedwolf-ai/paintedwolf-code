@@ -7299,6 +7299,8 @@ CREATE TABLE IF NOT EXISTS watch_query_deliveries (
     created_at TEXT NOT NULL,
     -- Null until the engine offered it to its reader.
     offered_at TEXT,
+    -- The job whose output holds it. The message that tells the job's end shows it.
+    job_handle TEXT NOT NULL DEFAULT '',
     -- Set with the message that shows it, in the same transaction.
     shown_at TEXT,
     shown_ref TEXT,
@@ -7381,6 +7383,16 @@ CREATE TABLE owed_results (
 CREATE INDEX idx_owed_results_open ON owed_results(session_id, opened_at) WHERE closed_at IS NULL;
 CREATE INDEX idx_owed_results_closed_ref ON owed_results(session_id, closed_ref) WHERE closed_ref IS NOT NULL;
 
+-- The unread fires in the output of a job that runs or whose end the session is
+-- still owed. Once neither holds, no message will show them with the job.
+CREATE VIEW IF NOT EXISTS watch_fires_with_job AS
+SELECT fire.presentation_id
+FROM watch_query_deliveries fire
+WHERE fire.job_handle != '' AND fire.shown_at IS NULL AND (
+    EXISTS (SELECT 1 FROM process_runs run WHERE run.handle = fire.job_handle AND run.outcome IS NULL)
+    OR EXISTS (SELECT 1 FROM owed_results owed WHERE owed.session_id = fire.session_id AND owed.kind = 'process' AND owed.source_id = fire.job_handle AND owed.closed_at IS NULL)
+);
+
 -- The fires of --deliver wake subscriptions that a session was not told of. Its
 -- workers read theirs with wait.
 CREATE VIEW IF NOT EXISTS watch_fires_owed_turn AS
@@ -7388,4 +7400,5 @@ SELECT fire.session_id, fire.presentation_id
 FROM watch_query_deliveries fire
 JOIN owed_results owed
   ON owed.session_id = fire.session_id AND owed.kind = 'watch_fire' AND owed.source_id = fire.presentation_id
-WHERE fire.owner_id = fire.session_id AND owed.starts_turn = 1 AND owed.closed_at IS NULL AND fire.offered_at IS NOT NULL AND fire.shown_at IS NULL;
+WHERE fire.owner_id = fire.session_id AND owed.starts_turn = 1 AND owed.closed_at IS NULL AND fire.offered_at IS NOT NULL AND fire.shown_at IS NULL
+  AND fire.presentation_id NOT IN (SELECT presentation_id FROM watch_fires_with_job);

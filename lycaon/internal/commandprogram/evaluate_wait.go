@@ -328,6 +328,17 @@ func (a *ExecutionWait) Job(handle string) {
 	a.set.mu.Unlock()
 }
 
+// JobHandle names the & job that the activity runs in, or "" for the program
+// itself.
+func (a *ExecutionWait) JobHandle() string {
+	if a == nil {
+		return ""
+	}
+	a.set.mu.Lock()
+	defer a.set.mu.Unlock()
+	return a.job
+}
+
 // Process observes supervised completion without guessing whether the child runs.
 // Only a deadline or an explicit wait on its job makes this a program wait.
 func (a *ExecutionWait) Process(ctx context.Context) (func(), error) {

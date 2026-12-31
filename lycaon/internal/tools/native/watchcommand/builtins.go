@@ -79,7 +79,7 @@ func (b Builtins) Wait(ctx context.Context, parsed queryengine.ParsedBuiltin, wa
 	}
 	if parsed.Kind == queryengine.BuiltinHandleWait {
 		res, err := b.Port.WaitHandle(ctx, parsed.Handle, wait, limit, tellUnknown(streams))
-		return b.tell(ctx, res, err, streams)
+		return b.tell(ctx, res, err, wait, streams)
 	}
 	if reject := b.Databases.name(&parsed); reject != nil {
 		return 0, reject
@@ -91,10 +91,10 @@ func (b Builtins) Wait(ctx context.Context, parsed queryengine.ParsedBuiltin, wa
 	if err := Refused(ctx, "wait", refusal, err); err != nil {
 		return 0, err
 	}
-	return b.tell(ctx, res, nil, streams)
+	return b.tell(ctx, res, nil, wait, streams)
 }
 
-func (b Builtins) tell(ctx context.Context, res WaitResult, err error, streams commandprogram.Streams) (int, error) {
+func (b Builtins) tell(ctx context.Context, res WaitResult, err error, wait *commandprogram.ExecutionWait, streams commandprogram.Streams) (int, error) {
 	if err != nil {
 		return 0, err
 	}
@@ -104,7 +104,7 @@ func (b Builtins) tell(ctx context.Context, res WaitResult, err error, streams c
 	if res.Envelope != nil && res.Envelope.Untrusted && b.Untrusted != nil {
 		b.Untrusted(ctx)
 	}
-	return res.Status, res.print(orDiscard(streams.Output))
+	return res.Status, res.print(ctx, wait.JobHandle(), orDiscard(streams.Output))
 }
 
 // Capped ends a wait at the session's limit.

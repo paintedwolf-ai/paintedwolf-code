@@ -101,6 +101,8 @@ type DurableStore interface {
 	// ReplaceUnreadable takes back every fire of an ended watch that no message has
 	// shown and owes notice in their place. It returns false when there was none.
 	ReplaceUnreadable(ctx context.Context, notice DeliveryEnvelope) (bool, error)
+	// Discard deletes a subscription with every fire it still owes.
+	Discard(ctx context.Context, watchID string) error
 	// EndSessionsTx ends the live subscriptions of sessionIDs inside tx, each with
 	// the notice that it owes. Fires that were not offered yet stay owed.
 	EndSessionsTx(ctx context.Context, tx *sql.Tx, sessionIDs []string, reason TerminalReason, notice func(*Subscription) DeliveryEnvelope) error
@@ -235,6 +237,19 @@ WHERE watch_id = ?1 AND shown_at IS NULL AND (?2 OR offered_at IS NULL) AND json
 		}
 	}
 	return len(ids), nil
+}
+
+func (s *SQLStore) Discard(ctx context.Context, watchID string) error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	return db.InTx(ctx, s.db, db.New(s.db), nil, func(_ *db.Queries, tx *sql.Tx) error {
+		if err := owedresults.WithdrawWatchTx(ctx, tx, watchID); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM watch_query_subscriptions WHERE watch_id = ?1`, watchID)
+		return err
+	})
 }
 
 func (s *SQLStore) ReplaceUnreadable(ctx context.Context, notice DeliveryEnvelope) (bool, error) {
