@@ -517,7 +517,7 @@ func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overla
 		}
 		task.MergeStatus = api.WorkerMergeStatusPending
 	}
-	if task.MergeStatus != api.WorkerMergeStatusPending {
+	if !task.MergeStatus.IsUnclaimed() {
 		return promoteWork{}, s.reject(ctx, policycode.OverlayPromoteNotPending, map[string]any{
 			"job_id": overlayID, "merge_status": string(task.MergeStatus),
 		})

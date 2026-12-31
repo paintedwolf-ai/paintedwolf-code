@@ -113,9 +113,6 @@ func (s Snapshot) LatestChanged() (workerrecords.Round, bool) {
 // reading their jobs, and scanning stops as soon as the latest open change is
 // found.
 func (r Reader) LatestOpenChange(ctx context.Context, actor workerrecords.Actor, w workerrecords.Worker) (workerrecords.Round, bool, bool, error) {
-	if w.ClosedAt != "" {
-		return workerrecords.Round{}, false, false, nil
-	}
 	rounds, err := r.Records.Rounds(ctx, actor, w.ID)
 	if err != nil {
 		return workerrecords.Round{}, false, false, err
@@ -181,9 +178,10 @@ func (r Reader) Read(ctx context.Context, actor workerrecords.Actor, w workerrec
 	for _, d := range dispositions {
 		snap.Dispositions[d.ResultID] = d
 	}
+	sessionUnusable := w.ClosedReason == workerrecords.CloseChatDeleted || (len(rounds) > 0 && w.ChildSessionID == "")
 	f := workerstate.Facts{
-		Closed:          w.ClosedAt != "",
-		SessionUnusable: w.ClosedReason == workerrecords.CloseChatDeleted,
+		Closed:          w.ClosedAt != "" || sessionUnusable,
+		SessionUnusable: sessionUnusable,
 		Planned:         w.LegID != "" && len(rounds) == 0,
 		Role:            workerstate.RoleUnbound,
 	}
@@ -300,9 +298,10 @@ func (r Reader) ReadBounded(ctx context.Context, actor workerrecords.Actor, w wo
 			return Snapshot{}, err
 		}
 	}
+	sessionUnusable := w.ClosedReason == workerrecords.CloseChatDeleted || (summary.HasRounds && w.ChildSessionID == "")
 	f := workerstate.Facts{
-		Closed:          w.ClosedAt != "",
-		SessionUnusable: w.ClosedReason == workerrecords.CloseChatDeleted,
+		Closed:          w.ClosedAt != "" || sessionUnusable,
+		SessionUnusable: sessionUnusable,
 		Planned:         w.LegID != "" && !summary.HasRounds,
 		Role:            workerstate.RoleUnbound,
 		OpenChanges:     summary.HasOpenChanges,

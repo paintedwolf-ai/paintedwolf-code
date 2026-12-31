@@ -561,7 +561,7 @@ func TestLandingDisposesEarlierRoundsByAncestry(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("begin apply: ok=%v err=%v", ok, err)
 	}
-	testutil.FailErr(t, "land", f.queue.store.CommitPromotion(t.Context(), "job-4", token, PromotionCommit{}))
+	testutil.FailErr(t, "land", f.queue.store.CommitPromotion(t.Context(), "job-4", token, PromotionCommit{Carried: []string{"job-2", "job-3"}}))
 
 	ds, err := f.records.Dispositions(t.Context(), f.coord, f.workerID)
 	testutil.FailErr(t, "dispositions", err)

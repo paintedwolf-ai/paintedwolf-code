@@ -17,6 +17,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -40,6 +41,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerroster"
 	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -375,9 +377,13 @@ func overlayNewDispositionHarness(t *testing.T, initialFiles map[string][]byte) 
 	testutil.FailErr(t, "RegisterOverlayTools", RegisterOverlayTools(reg, OverlayToolDeps{
 		Merge: f.merge, Results: ops,
 	}))
+	mgr := workspace.NewManager(filepath.Join(f.dataDir, "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+	f.svcs.Queue.Branches.SetWorkerWorkspaceManager(mgr)
+	coord, err := mgr.CheckpointCoordinator()
+	testutil.FailErr(t, "open checkpoint coordinator", err)
 	return &overlayDispositionHarness{
 		overlaySQLFixture: f,
-		checkpoints:       openRecoveryCheckpointStore(t),
+		checkpoints:       coord.CheckpointStore(),
 		rootID:            rootID,
 		records:           records,
 		decisions:         decisions,
@@ -443,9 +449,8 @@ func (h *overlayDispositionHarness) createWorkerAndRound(
 
 	if scopeMode == string(api.TaskScopeModeWrite) && len(branchEdits) > 0 {
 		testutil.FailErr(t, "publish result", h.checkpoints.PublishComposedManifest(ctx, checkpoint.Manifest{
-			CheckpointID: "chk-" + jobID, WorkerID: jobID, TaskID: jobID, ProjectID: testdbseed.DefaultProjectID,
+			CheckpointID: "chk-" + jobID, FormatVersion: checkpoint.FormatVersion, WorkerID: jobID, TaskID: jobID, ProjectID: testdbseed.DefaultProjectID,
 		}, nil))
-		bindRecoveryCheckpoint(t, claimed.WorkspaceRoot, h.primary, h.checkpoints, "chk-"+jobID)
 		comp, err := h.svcs.Queue.store.CompleteJob(
 			ctx, deliveryPending, jobID, api.WorkerResult{Status: "complete", Summary: "done " + jobID},
 			claimed.ClaimToken, api.WorkerMergeStatusPending, "", "chk-"+jobID, "",
@@ -733,8 +738,8 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 		}
 		handleToJob := map[string]string{"r-plan-1": "overlay-plan-1", "r-plan-2": "overlay-plan-2"}
 		latest := map[string]overlayplan.LatestResult{
-			"overlay-plan-1": {Worker: "w-one", Handle: "r-plan-1"},
-			"overlay-plan-2": {Worker: "w-two", Handle: "r-plan-2"},
+			"overlay-plan-1": {Worker: "w-one", Handle: "r-plan-1", CanPromote: true},
+			"overlay-plan-2": {Worker: "w-two", Handle: "r-plan-2", CanPromote: true},
 		}
 		plan, err := overlayplan.Build(f.parent, []api.WorkerTask{*t1, *t2}, overlayplan.Inputs{
 			Latest: latest,

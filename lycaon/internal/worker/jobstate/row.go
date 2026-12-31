@@ -124,7 +124,6 @@ func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 }
 
 var errInvalidMerge = errors.New("invalid worker merge phase")
-var errInvalidResult = errors.New("invalid worker result")
 
 var ErrUnreadableAssignment = errors.New("worker assignment cannot be read")
 
@@ -167,8 +166,8 @@ func (reader Reader) fromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 	}
 	_ = db.UnmarshalJSON(r.FilesJson, &task.Files)
 	assignmentErr := readOutput(&task, r.ScopeJson, r.MergeStatus, r.ResultJson)
-	// An unknown phase or malformed result cannot cross the wire or be omitted.
-	if assignmentErr != nil && (claiming || errors.Is(assignmentErr, errInvalidMerge) || errors.Is(assignmentErr, errInvalidResult)) {
+	// An unknown phase cannot cross the wire or be omitted as if no overlay existed.
+	if assignmentErr != nil && (claiming || errors.Is(assignmentErr, errInvalidMerge)) {
 		return nil, fmt.Errorf("%w for job %s: %w", ErrUnreadableAssignment, r.ID, assignmentErr)
 	}
 	var failure api.WorkerFailure
@@ -236,7 +235,6 @@ func readOutput(task *api.WorkerTask, scope, merge, result sql.NullString) error
 	resultErr := db.UnmarshalJSON(result, &task.Result)
 	if resultErr != nil {
 		task.Result = nil
-		resultErr = fmt.Errorf("%w: %w", errInvalidResult, resultErr)
 	}
 	return errors.Join(scopeErr, mergeErr, resultErr)
 }

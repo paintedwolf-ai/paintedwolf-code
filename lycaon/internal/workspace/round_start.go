@@ -35,6 +35,13 @@ type BranchOrigin struct {
 // ReadBranchOrigin reads a branch's origin from its record.
 func ReadBranchOrigin(branchRoot string) (BranchOrigin, error) {
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(filepath.Clean(branchRoot)))
+	if errors.Is(err, os.ErrNotExist) {
+		present, presentErr := BranchTreePresent(branchRoot)
+		if presentErr != nil {
+			return BranchOrigin{}, presentErr
+		}
+		return BranchOrigin{Lost: !present}, nil
+	}
 	if err != nil {
 		return BranchOrigin{}, fmt.Errorf("read branch origin: %w", err)
 	}
