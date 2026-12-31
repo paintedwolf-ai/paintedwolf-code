@@ -241,23 +241,43 @@ fn gnome_shell_idle_is_accepted_only_from_the_compositor_process() {
     });
 }
 
+struct ChildGuard(Child);
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 #[test]
 fn a_session_bus_idle_monitor_from_another_process_is_refused() {
     let mut fixture = Fixture::new(Facts::default(), false);
     fixture.compositor = None;
-    let mut child = Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "vault_lock::linux::tests::compositor::compositor_child",
-            "--nocapture",
-        ])
-        .env(compositor::CHILD_SOCKET_ENV, &fixture.wayland)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
+    let mut child = ChildGuard(
+        Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "vault_lock::linux::tests::compositor::compositor_child",
+                "--nocapture",
+            ])
+            .env(compositor::CHILD_SOCKET_ENV, &fixture.wayland)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while UnixStream::connect(&fixture.wayland).is_err() {
-        assert!(child.try_wait().unwrap().is_none(), "compositor process exited before listening");
+        assert!(
+            child.0.try_wait().unwrap().is_none(),
+            "compositor process exited before listening"
+        );
+        assert!(
+            std::time::Instant::now() < deadline,
+            "compositor child did not listen on {:?} within 10s",
+            fixture.wayland
+        );
         thread::sleep(Duration::from_millis(20));
     }
     // This process owns the idle monitor; the compositor is the child.
@@ -271,8 +291,6 @@ fn a_session_bus_idle_monitor_from_another_process_is_refused() {
         );
         assert!(!h.allowed());
     });
-    let _ = child.kill();
-    let _ = child.wait();
 }
 
 #[test]
@@ -297,32 +315,30 @@ fn an_x11_session_without_its_display_reports_it_unreachable() {
 
 /// An X server that serves MIT-SCREEN-SAVER; Xvfb ships it.
 struct XServer {
-    child: Child,
+    _child: ChildGuard,
     display: String,
 }
 
 impl XServer {
     fn start() -> Self {
-        let mut child = Command::new("Xvfb")
-            .args(["-displayfd", "1", "-nolisten", "tcp", "-noreset"])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("Xvfb is a Den Linux test dependency");
+        let mut child = ChildGuard(
+            Command::new("Xvfb")
+                .args(["-displayfd", "1", "-nolisten", "tcp", "-noreset"])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("Xvfb is a Den Linux test dependency"),
+        );
         let mut number = String::new();
-        BufReader::new(child.stdout.take().unwrap())
+        BufReader::new(child.0.stdout.take().unwrap())
             .read_line(&mut number)
             .unwrap();
         let display = format!(":{}", number.trim());
         assert!(display.len() > 1, "Xvfb chose no display");
-        Self { child, display }
-    }
-}
-
-impl Drop for XServer {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        Self {
+            _child: child,
+            display,
+        }
     }
 }
 
