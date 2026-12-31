@@ -2,8 +2,12 @@ package detectionpack
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"unicode"
+
+	"github.com/lycaon/lycaon/internal/packageexec"
 )
 
 // transparentWrappers, credentialBrokers, and packageRunners are peeled only during image normalization.
@@ -139,22 +143,32 @@ func resolveBoundStage(tokens []string) resolvedStage {
 	return resolvedStage{image: image, argv: argv}
 }
 
-var wrapperOptionsWithValue = map[string]map[string]struct{}{
-	"sudo": {"-C": {}, "-D": {}, "-g": {}, "-h": {}, "-p": {}, "-R": {}, "-T": {}, "-u": {},
-		"--chdir": {}, "--close-from": {}, "--group": {}, "--host": {}, "--prompt": {},
-		"--role": {}, "--type": {}, "--user": {}},
-	"env":    {"-C": {}, "-S": {}, "-u": {}, "--chdir": {}, "--split-string": {}, "--unset": {}},
-	"exec":   {"-a": {}},
-	"nice":   {"-n": {}, "--adjustment": {}},
-	"stdbuf": {"-i": {}, "-o": {}, "-e": {}},
-	"time":   {"-f": {}, "-o": {}, "--format": {}, "--output": {}},
-	"xargs": {"-a": {}, "-d": {}, "-E": {}, "-I": {}, "-L": {}, "-n": {}, "-P": {}, "-s": {},
-		"--arg-file": {}, "--delimiter": {}, "--eof": {}, "--max-args": {}, "--max-chars": {},
-		"--max-lines": {}, "--max-procs": {}, "--replace": {}},
+// moreOptionsWithValue adds to the package execution catalog. There, env -S has
+// no place among the options to skip, because its value is a command.
+var moreOptionsWithValue = map[string][]string{
+	"sudo": {"-C", "-D", "-g", "-h", "-p", "-R", "-T", "-u", "--chdir", "--close-from", "--group", "--host",
+		"--prompt", "--role", "--type", "--user"},
+	"env":    {"-S", "--split-string"},
+	"stdbuf": {"-i", "-o", "-e"},
+	"xargs": {"--arg-file", "--delimiter", "--eof", "--max-args", "--max-chars", "--max-lines", "--max-procs",
+		"--replace"},
 }
 
+// optionsWithValue holds the options of each wrapper that take a value. The
+// engine does not start with a catalog that cannot be loaded.
+var optionsWithValue = sync.OnceValue(func() map[string][]string {
+	options, err := packageexec.WrapperValueFlags()
+	if err != nil {
+		return moreOptionsWithValue
+	}
+	for wrapper, more := range moreOptionsWithValue {
+		options[wrapper] = slices.Concat(options[wrapper], more)
+	}
+	return options
+})
+
 func peelTransparentWrapper(wrapper string, args []string) []string {
-	wantsValue := wrapperOptionsWithValue[wrapper]
+	wantsValue := optionsWithValue()[wrapper]
 	for len(args) > 0 {
 		tok := args[0]
 		if tok == "--" {
@@ -171,7 +185,7 @@ func peelTransparentWrapper(wrapper string, args []string) []string {
 			args = args[1:]
 			continue
 		}
-		if _, ok := wantsValue[tok]; ok && len(args) > 1 {
+		if slices.Contains(wantsValue, tok) && len(args) > 1 {
 			args = args[2:]
 			continue
 		}

@@ -143,6 +143,19 @@ func loadCatalog() (*catalog, error) {
 	return out, nil
 }
 
+// WrapperValueFlags lists the options that take a value, by wrapper program.
+func WrapperValueFlags() (map[string][]string, error) {
+	cat, err := loadCatalog()
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string][]string, len(cat.wrappers))
+	for name, w := range cat.wrappers {
+		out[name] = w.ValueFlags
+	}
+	return out, nil
+}
+
 func validWrapperMode(mode string) bool {
 	switch mode {
 	case "command_after_options", "command_after_options_and_assignments", "module_command", "shell_command", "posix_shell_command":

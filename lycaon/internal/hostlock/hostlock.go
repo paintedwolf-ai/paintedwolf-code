@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/filelock"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/workcount"
 )
 
@@ -279,41 +280,19 @@ func storeLockPaths(dbPath string) ([]string, error) {
 	}, nil
 }
 
-// maxStoreLinks bounds a chain of links, as operating systems do.
-const maxStoreLinks = 40
-
 // linkedFile follows the links of a file that need not exist yet.
 func linkedFile(path string) (string, error) {
-	for range maxStoreLinks {
-		info, err := os.Lstat(path)
-		if errors.Is(err, os.ErrNotExist) {
-			return path, nil
-		}
-		if err != nil {
-			return "", err
-		}
-		if info.Mode()&os.ModeSymlink == 0 {
-			return path, nil
-		}
-		target, err := os.Readlink(path)
-		if err != nil {
-			return "", err
-		}
-		if !filepath.IsAbs(target) {
-			// The link is relative to its real folder.
-			dir, err := filepath.EvalSymlinks(filepath.Dir(path))
-			if err != nil {
-				return "", err
-			}
-			target = filepath.Join(dir, target)
-		}
-		// A link's folder is never created for it.
-		if _, err := os.Stat(filepath.Dir(target)); err != nil {
-			return "", err
-		}
-		path = target
+	file, ok := fspath.CanonicalPathOrMissing(path)
+	if !ok {
+		return "", fmt.Errorf("cannot resolve %s", path)
 	}
-	return "", fmt.Errorf("%s: too many links", path)
+	if _, err := os.Readlink(path); err == nil {
+		// A link's folder is never created for it.
+		if _, err := os.Stat(filepath.Dir(file)); err != nil {
+			return "", err
+		}
+	}
+	return file, nil
 }
 
 // holderPIDPath sits beside the lock, not inside it: the Windows byte-range
