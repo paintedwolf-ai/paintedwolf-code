@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 8b085551118ce2e567629bfbda2923b1d27ee06cad654096d51360b67457f3ad
+DDL SHA-256 3420e14d5b633cfcd05fa103792653bcf73c914181bded519c52b0adc32dde11
 
 Generated from [schema.sql](schema.sql). Run `./task codegen:workspace-schema` to regenerate this reference.
 
@@ -482,7 +482,7 @@ CREATE TABLE workers(worker_id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, ag
 ## records.worker_rounds
 
 ```sql
-CREATE TABLE worker_rounds(worker_id TEXT NOT NULL, round INTEGER, seq INTEGER, agent_type TEXT, scope_mode TEXT CHECK(scope_mode IN ('read', 'write')), from_actor TEXT, text TEXT, settled INTEGER, changed INTEGER, overlay_id TEXT, needs_reply INTEGER NOT NULL, reply_to TEXT, result_handle TEXT, created_at TEXT NOT NULL, PRIMARY KEY(worker_id,round,seq));
+CREATE TABLE worker_rounds(worker_id TEXT NOT NULL, round INTEGER, seq INTEGER, agent_type TEXT, scope_mode TEXT CHECK(scope_mode IN ('read', 'write')), from_actor TEXT, text TEXT, settled INTEGER, changed INTEGER, overlay_id TEXT, needs_reply INTEGER NOT NULL, reply_to TEXT /* JSON array of the seq of every message this one answers, NULL for none; answers to 4: EXISTS (SELECT 1 FROM json_each(reply_to) WHERE value=4) */, reply_state TEXT, result_handle TEXT, created_at TEXT NOT NULL, PRIMARY KEY(worker_id,round,seq));
 ```
 
 ## records.worker_reports
