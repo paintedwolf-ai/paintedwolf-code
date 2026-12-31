@@ -29,6 +29,7 @@ import {
   resetAppearancePrefsForTests,
   setAppearanceMode,
   setAppearanceTheme,
+  startAppearanceWatch,
   syncAppearanceFromSnapshot,
 } from "./appearance-prefs.ts";
 
@@ -122,6 +123,33 @@ describe("syncAppearanceFromSnapshot", () => {
 
     expect(document.documentElement.dataset.denAppearance).toBe("light");
     expect(document.documentElement.style.colorScheme).toBe("light");
+  });
+
+  it("repaints with the matching theme palette when the system scheme changes in system mode", () => {
+    const nightshade = customDarkTheme();
+    seedContributionFrameForTest(frameWith(nightshade));
+    setAppStateSnapshot({
+      ...EMPTY_APP_STATE_V1,
+      appearance: { mode: "system", darkTheme: nightshade.id },
+    });
+    reconcileOsColorScheme(false);
+    syncAppearanceFromSnapshot();
+    const stop = startAppearanceWatch();
+    try {
+      expect(document.documentElement.dataset.denAppearance).toBe("light");
+      syncWindowBackdrop.mockClear();
+
+      reconcileOsColorScheme(true);
+
+      expect(document.documentElement.dataset.denAppearance).toBe("dark");
+      expect(document.documentElement.style.colorScheme).toBe("dark");
+      expect(
+        document.documentElement.style.getPropertyValue("--den-background").trim(),
+      ).toBe("#0b0b10");
+      expect(syncWindowBackdrop).toHaveBeenCalled();
+    } finally {
+      stop();
+    }
   });
 
   it("persists theme choices without deleting font choices", async () => {
