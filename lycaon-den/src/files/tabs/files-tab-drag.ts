@@ -99,10 +99,14 @@ export function createFilesTabDrag({ projectId, state, filesRoots, tabsElement, 
     return true;
   };
 
-  const pullOffWithoutNativeDrag = (key: FileBufferKey, position?: ItemWindowDropPosition) => {
+  /** Names the open tab a gesture picked up, so a tab reopened meanwhile is not moved in its place. */
+  const pickUpTab = (key: FileBufferKey) => {
     const originProjectId = projectId();
-    const runTransfers = transfers;
-    const originOpening = runTransfers.captureOpening(originProjectId, key);
+    return { originProjectId, runTransfers: transfers, originOpening: transfers.captureOpening(originProjectId, key) };
+  };
+
+  const pullOffWithoutNativeDrag = (key: FileBufferKey, position?: ItemWindowDropPosition, pickedUp = pickUpTab(key)) => {
+    const { originProjectId, runTransfers, originOpening } = pickedUp;
     if (!originOpening) return;
     void runTransfers.publishDraft(key, originProjectId, originOpening)
       .then(async () => {
@@ -160,6 +164,7 @@ export function createFilesTabDrag({ projectId, state, filesRoots, tabsElement, 
     const pointerId = e.pointerId;
     const startX = e.clientX;
     const startY = e.clientY;
+    const pickedUp = pickUpTab(key);
     let dragging = false;
     let pulledOff = false;
     type NativePull = {
@@ -240,9 +245,7 @@ export function createFilesTabDrag({ projectId, state, filesRoots, tabsElement, 
     ) => {
       const controller = fileTabWindowDrag();
       if (!controller) return;
-      const originProjectId = projectId();
-      const runTransfers = transfers;
-      const originOpening = runTransfers.captureOpening(originProjectId, key);
+      const { originProjectId, runTransfers, originOpening } = pickedUp;
       pull.mode = "finish";
       pull.queuedPosition = null;
       if (nativePull === pull) nativePull = null;
@@ -396,7 +399,7 @@ export function createFilesTabDrag({ projectId, state, filesRoots, tabsElement, 
           finishNativePull(nativePull, position);
           return;
         }
-        pullOffWithoutNativeDrag(key, position);
+        pullOffWithoutNativeDrag(key, position, pickedUp);
         return;
       }
       if (nativePull) cancelNativePull(nativePull);
