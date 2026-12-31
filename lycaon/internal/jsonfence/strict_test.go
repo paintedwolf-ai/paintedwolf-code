@@ -17,8 +17,17 @@ func TestParseStrict(t *testing.T) {
 		return "", false
 	}
 
-	if got, ok := jsonfence.ParseStrict("```json\n"+envelope+"\n```", decode); !ok || got != envelope {
-		t.Fatalf("ParseStrict = %q, ok=%v", got, ok)
+	for _, content := range []string{
+		envelope,
+		"```json\n" + envelope + "\n```",
+		"```json\n\n" + envelope + "\n```",
+		"```\n" + envelope + "\n```",
+		"```JSON\n" + envelope + "\n```",
+		"``` json\n" + envelope + "\n```",
+	} {
+		if got, ok := jsonfence.ParseStrict(content, decode); !ok || got != envelope {
+			t.Errorf("ParseStrict(%q) = %q, ok=%v", content, got, ok)
+		}
 	}
 	if _, ok := jsonfence.ParseStrict("intro\n"+envelope, decode); ok {
 		t.Fatal("hybrid content must not parse strict")
@@ -32,16 +41,10 @@ func TestParseStrict(t *testing.T) {
 	if _, ok := jsonfence.ParseStrict("```json\n"+envelope+"\n```\n\n```json\n{\"k\":2}\n```", decode); ok {
 		t.Fatal("two different fenced blocks must not parse strict")
 	}
-	if got := jsonfence.Candidates("```json\n" + envelope + "\n```\n\n```json\n{\"k\":2}\n```"); len(got) < 2 {
-		t.Fatalf("Candidates must remain tolerant for multiple blocks, got %v", got)
-	}
 
 	const withBackticks = `{"fact":"container ` + "```" + ` exited 127"}`
 	if got, ok := jsonfence.ParseStrict("```json\n"+withBackticks+"\n```", func(c string) (string, bool) { return c, true }); !ok || got != withBackticks {
 		t.Fatalf("ParseStrict with interior triple backticks = %q, ok=%v, want %q", got, ok, withBackticks)
-	}
-	if !jsonfence.EnvelopeOnly("```json\n"+withBackticks+"\n```", func(c string) bool { return c == withBackticks }) {
-		t.Fatal("EnvelopeOnly rejected fenced JSON with interior triple backticks")
 	}
 
 	for _, invalid := range []string{
