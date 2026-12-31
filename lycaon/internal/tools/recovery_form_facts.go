@@ -129,7 +129,7 @@ func registerWriteAndArchiveFormRecoveryFacts(
 		return cmdFieldAdmitted && request.ProgramMode("external", "dispatch")
 	})
 	oar.RegisterRecoveryProvider(gc, oar.KeySecretVariableAdmitted, func(*oar.GuardContext) bool {
-		return cmdFieldAdmitted || request.Status("verify") == toolreach.Callable
+		return cmdFieldAdmitted
 	})
 	oar.RegisterRecoveryProvider(gc, oar.KeySecretFormsLoadableWithoutSchema, func(*oar.GuardContext) bool {
 		return loaderOnly(editSecret, replaceSecret, jqSecret) || (cmdLoaderOnly && request.ProgramMode("external", "dispatch"))

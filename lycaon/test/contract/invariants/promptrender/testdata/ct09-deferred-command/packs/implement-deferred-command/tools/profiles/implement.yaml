@@ -1,5 +1,5 @@
 id: implement
-description: Implementer with write tools and deferred command without verify
+description: Implementer with write tools and deferred command
 command_effects: [read_only, mutation, external_exec, network_egress]
 command_tokens: [session-owned-process-control]
 tools:

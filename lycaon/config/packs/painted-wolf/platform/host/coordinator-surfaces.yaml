@@ -103,7 +103,7 @@ implement_overlay_promote:
   # skills_read resolves a described need and opens one procedure.
   # terminal_open stays beside command so a running program can be shown;
   # its session controls arrive once a terminal is open.
-  floor: [recall, promote_overlay, reject_overlay, shelve_overlay, preview_overlay, worker_cancel, answer_decision, instruct_worker, worker_history, update_progress, task, pack_board, read_review, skills_read, command, python, terminal_open, verify, wait, scan_query, scan_summary, scan_list, ask_user, request_tools, summarize, survey_repo]
+  floor: [recall, promote_overlay, reject_overlay, shelve_overlay, preview_overlay, worker_cancel, answer_decision, instruct_worker, worker_history, update_progress, task, pack_board, read_review, skills_read, command, python, terminal_open, wait, scan_query, scan_summary, scan_list, ask_user, request_tools, summarize, survey_repo]
   # Web, visual, browser, terminal, and secret checks load when the landed
   # change needs them.
   loadable: [read_findings, web_search, fetch_url, command_output, render_view, view_image, view_video, capture_page, measure_page, page_open, page_act, page_snapshot, page_close, terminal_send, terminal_read, terminal_snapshot, terminal_close, secret_generate, secret_list, secret_revoke]
@@ -162,7 +162,6 @@ implement_investigate:
     - restore_version
     # process and terminal
     - command_output
-    - verify
     - terminal_send
     - terminal_read
     - terminal_snapshot

@@ -78,25 +78,23 @@ func TestGuidanceFollowsSingleHostStateFlips(t *testing.T) {
 
 	t.Run("verification_call_follows_loading_and_posture", func(t *testing.T) {
 		t.Parallel()
-		type offer struct{ commandVerify, verify, load bool }
+		type offer struct{ check, load bool }
 		for _, tc := range []struct {
 			st   hoststate.CoordinatorState
 			want func(offer) bool
 		}{
-			{investigate(api.SessionModeAgent, api.SessionPostureBuild, hoststate.LoadingAllLoaded, hoststate.RootsSingleGit), func(o offer) bool { return o.commandVerify || o.verify }},
-			{investigate(api.SessionModeAgent, api.SessionPostureBuild, hoststate.LoadingFloorOnly, hoststate.RootsSingleGit), func(o offer) bool { return !o.verify }},
-			{investigate(api.SessionModeAgent, api.SessionPostureSpec, hoststate.LoadingAllLoaded, hoststate.RootsSingleGit), func(o offer) bool { return !o.commandVerify && o.verify }},
-			{investigate(api.SessionModeAgent, api.SessionPostureSpec, hoststate.LoadingFloorOnly, hoststate.RootsSingleGit), func(o offer) bool { return !o.commandVerify && !o.verify }},
+			{investigate(api.SessionModeAgent, api.SessionPostureBuild, hoststate.LoadingAllLoaded, hoststate.RootsSingleGit), func(o offer) bool { return o.check }},
+			{investigate(api.SessionModeAgent, api.SessionPostureBuild, hoststate.LoadingFloorOnly, hoststate.RootsSingleGit), func(o offer) bool { return !o.check }},
+			{investigate(api.SessionModeAgent, api.SessionPostureSpec, hoststate.LoadingAllLoaded, hoststate.RootsSingleGit), func(o offer) bool { return !o.check }},
+			{investigate(api.SessionModeAgent, api.SessionPostureSpec, hoststate.LoadingFloorOnly, hoststate.RootsSingleGit), func(o offer) bool { return !o.check }},
 		} {
 			text := renderStandingForWitness(t, s, tc.st, "./task test:digest")
-			calls := toolvocabtest.ParseCallExamples(s.Names, text)
 			got := offer{
-				commandVerify: slices.ContainsFunc(calls, func(c toolvocabtest.CallExample) bool { return c.Tool == "command" && c.Args["verification"] == true }),
-				verify:        slices.ContainsFunc(calls, func(c toolvocabtest.CallExample) bool { return c.Tool == "verify" }),
-				load:          slices.Contains(toolvocab.ToolsIn(s.Names, text), "request_tools"),
+				check: strings.Contains(text, "`verify`"),
+				load:  slices.Contains(toolvocab.ToolsIn(s.Names, text), "request_tools"),
 			}
 			if !tc.want(got) {
-				t.Errorf("%s: parsed verification calls %+v", tc.st.ID, got)
+				t.Errorf("%s: verification offer %+v", tc.st.ID, got)
 			}
 		}
 	})

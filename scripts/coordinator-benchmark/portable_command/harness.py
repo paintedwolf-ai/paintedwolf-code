@@ -255,10 +255,10 @@ def run_case(case, out_dir, *, export_dir=None, engine_bin=None, engine_manifest
             call_ids = [cid for cid, _ in results]
             await_meta = await_running_handle(application, session_id, results[-1][1], send_calls=lambda a, s, c: send_tool_calls(a, s, c, surface=session_surface)) if case['id'] != 'cancellation' else None
             job_probe = probe_background_job_handles(application, session_id, ledger_path(app_dir), other_job=other_job, send_calls=lambda a, s, c: send_tool_calls(a, s, c, surface=session_surface)) if case['id'] == 'owned-background-state' and app_factory is smoke.Application else None
-            verify_ids = [cid for cid, _ in send_tool_calls(application, session_id, [{'name': 'verify', 'args': {'command': 'python3 -B -m unittest discover'}}], surface=session_surface)] if 'verification_source_match' in (case.get('required_evidence') or ()) and app_factory is smoke.Application else []
+            verify_ids = [cid for cid, _ in send_tool_calls(application, session_id, [{'name': 'command', 'args': {'command': 'python3 -B -m unittest discover | verify'}}], surface=session_surface)] if 'verification_source_match' in (case.get('required_evidence') or ()) and app_factory is smoke.Application else []
             await_ids = ((await_meta['wait_call_ids'] + await_meta['output_call_ids']) if await_meta else []) + (job_probe['call_ids'] if job_probe else []) + verify_ids
             turn_records.append({
-                'program': turn['program'], 'command_call_id': call_ids[-1], 'call_ids': call_ids, 'await_call_ids': await_ids,
+                'program': turn['program'], 'command_call_id': call_ids[-1], 'call_ids': call_ids, 'await_call_ids': await_ids, 'check_call_ids': verify_ids,
                 'handle_await': await_meta, 'job_probe': job_probe, 'batch_plan': [c['name'] for c in batch], 'envelope_mode': envelope_mode,
                 'batch_outcomes': [{'call_id': cid, 'tool': c['name'], 'outcome': res.get('outcome')} for c, (cid, res) in zip(batch, results)],
             })

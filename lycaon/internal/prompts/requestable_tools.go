@@ -30,7 +30,6 @@ var capabilityLabels = []struct{ id, label string }{
 	{toolpresentation.RoleResearch, "web research"},
 	{toolpresentation.RoleEndpoint, "HTTP requests"},
 	{toolpresentation.RoleSecurityScan, "security scans"},
-	{toolpresentation.RoleAutomatedTest, "automated verification"},
 	{toolpresentation.RoleCoordination, "workers, workflows, budgets, and managed secrets"},
 }
 

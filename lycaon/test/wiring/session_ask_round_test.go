@@ -114,7 +114,7 @@ func assertAskUpgradeRounds(t *testing.T, requests []modelcall.CompletionRequest
 		t.Fatalf("round 1 Ask command DescriptionParts = %v, want [base]", round1Cmd.DescriptionParts)
 	}
 	round1Props, _ := round1Cmd.ArgsSchema["properties"].(map[string]any)
-	for _, pruned := range []string{"capability_request", "secret_use", "snapshot_capture", "socks_proxy", "terminal_capture", "verification"} {
+	for _, pruned := range []string{"capability_request", "secret_use", "snapshot_capture", "socks_proxy", "terminal_capture"} {
 		if _, present := round1Props[pruned]; present {
 			t.Fatalf("round 1 Ask command schema still includes pruned field %q", pruned)
 		}
@@ -131,7 +131,7 @@ func assertAskUpgradeRounds(t *testing.T, requests []modelcall.CompletionRequest
 		t.Fatalf("round 2 Agent command DescriptionParts = %v, expected mutation", round2Cmd.DescriptionParts)
 	}
 	round2Props, _ := round2Cmd.ArgsSchema["properties"].(map[string]any)
-	for _, restored := range []string{"capability_request", "verification"} {
+	for _, restored := range []string{"capability_request"} {
 		if _, present := round2Props[restored]; !present {
 			t.Fatalf("round 2 Agent command schema missing restored field %q", restored)
 		}

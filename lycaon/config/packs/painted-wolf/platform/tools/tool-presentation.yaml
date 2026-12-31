@@ -623,16 +623,6 @@ tools:
     title_fallback: "Update progress"
     visibility: coordinator_internal
     activity: {headline: "coordinating", salience: incidental, role: coordination}
-  verify:
-    label: "Run checks"
-    kind: command
-    title_keys: [command]
-    running_label: "Running tests…"
-    visibility: long_running
-    program_activity: plain
-    title_format: command_pipeline
-    activity: {headline: "checking work", salience: defining, role: automated_test}
-    noun: command
   view_image:
     label: "View image"
     title_keys: [path]

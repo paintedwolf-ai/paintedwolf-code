@@ -993,11 +993,7 @@ func TestRecordBindingFailureInterruptsAndReclaimsSource(t *testing.T) {
 		BEGIN SELECT RAISE(ABORT, 'binding failed'); END`)
 	testutil.FailErr(t, "install binding failure trigger", err)
 
-	res, callErr := f.CallArgs(t, ctx, map[string]any{
-		"command":      "echo hi",
-		"objective_id": objID,
-		"verification": true,
-	})
+	res, callErr := f.CallArgs(t, ctx, map[string]any{"command": "verify " + objID})
 	if callErr == nil || !strings.Contains(callErr.Error(), "binding failed") || res != "" {
 		t.Fatalf("expected binding failure, got res=%q err=%v", res, callErr)
 	}
