@@ -16,8 +16,11 @@ func TestActivationsExplainAProcedureChangeAndAreJudgedOnlyForOne(t *testing.T) 
 			activation := StandingActivation{ID: 7, Authority: authority, Tools: []string{"task"}}
 			procedures := PromptSourceEntry{Tier: PromptSourceTierStanding, SourceID: StandingToolProceduresSourceID}
 			before := map[string]PromptSourceEntry{procedures.SourceID: procedures}
+			var offered []PromptSourceEntry
 			if f.sentBefore {
-				before[toolSourceID("task")] = PromptSourceEntry{Tier: PromptSourceTierTools, SourceID: toolSourceID("task")}
+				task := PromptSourceEntry{Tier: PromptSourceTierTools, SourceID: toolSourceID("task")}
+				before[task.SourceID] = task
+				offered = append(offered, task)
 			}
 			var previous StandingState
 			if f.seen {
@@ -37,7 +40,7 @@ func TestActivationsExplainAProcedureChangeAndAreJudgedOnlyForOne(t *testing.T) 
 				}
 				return nil
 			}}
-			receipts := current.TransitionReceipts(previous, before, []PromptSourceEntry{procedures})
+			receipts := current.TransitionReceipts(previous, before, append(offered, procedures))
 			wantJudged, wantReceipts := 0, 0
 			if !f.seen && !f.sentBefore && f.changed {
 				wantJudged = 1
