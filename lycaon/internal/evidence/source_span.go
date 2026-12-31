@@ -65,18 +65,19 @@ func deliveredExcerptAt(lines []string, index int, excerpt string) bool {
 }
 
 // printedRowsAt reports whether the excerpt repeats rows as the host prints them,
-// each under its own line number, for the lines beginning at line.
+// each under its own line number, from line on. Without the numbers their text is
+// held to the same rule as any excerpt.
 func printedRowsAt(lines []string, index, line int, excerpt string) bool {
-	if !ExcerptMeaningful(excerpt) {
-		return false
-	}
-	for i, row := range strings.Split(excerpt, "\n") {
+	rows := strings.Split(excerpt, "\n")
+	for i, row := range rows {
 		n, text, numbered := hostmarker.ParseNumberedLine(row)
-		if !numbered || n != line+i || index+i >= len(lines) || !strings.Contains(lines[index+i], text) {
+		if !numbered || n != line+i {
 			return false
 		}
+		rows[i] = text
 	}
-	return true
+	text := strings.Join(rows, "\n")
+	return strings.TrimSpace(text) != "" && deliveredExcerptAt(lines, index, text)
 }
 
 // wholeLine reports whether the excerpt is all the text of the cited line. Such a

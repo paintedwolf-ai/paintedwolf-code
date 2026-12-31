@@ -159,6 +159,7 @@ func TestRedactStringKeepsCitedLocations(t *testing.T) {
 	}
 	for _, text := range []string{
 		"db_password:8841", "[db_password:8841]", "[conf/password:" + secret + "]",
+		"[conf/password:8841-1234]", "[conf/password:12345678]",
 		"[password:8841](other.go#L8841)", "[password:8841](password#L9)",
 	} {
 		if got := RedactString(text); got == text {

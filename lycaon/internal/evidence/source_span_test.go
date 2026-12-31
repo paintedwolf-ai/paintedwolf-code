@@ -45,6 +45,8 @@ func TestDeliveredSourceContiguousExcerpt(t *testing.T) {
 		{"printed rows", Claim{Line: 2, Excerpt: "     2: def test_catalog():\n     3:     result = catalog()"}, ""},
 		{"row of another line", Claim{Line: 2, Excerpt: "3:def test_catalog():"}, VerifyReasonSourceExcerpt},
 		{"printed row with other text", Claim{Line: 2, Excerpt: "2:def test_index():"}, VerifyReasonSourceExcerpt},
+		{"printed rows without text", Claim{Line: 2, Excerpt: "2:\n     3:\n     4:"}, VerifyReasonSourceExcerpt},
+		{"printed rows with fragments", Claim{Line: 2, Excerpt: "2: d\n     3: r"}, VerifyReasonSourceExcerpt},
 		{"unseen body", Claim{Excerpt: "hidden footer"}, VerifyReasonSourceExcerpt},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

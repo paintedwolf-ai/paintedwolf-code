@@ -2,6 +2,7 @@ package observability
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/credentialname"
@@ -37,30 +38,46 @@ func captureCredential(name string) bool {
 	return fieldFragmentRE.MatchString(name) || credentialname.Bundled().Matches(credentialname.Field, name)
 }
 
-const lineSpan = `[1-9][0-9]{0,6}(?:-[1-9][0-9]{0,6})?`
+const lineSpan = `([1-9][0-9]{0,6})(?:-([1-9][0-9]{0,6}))?`
 
 var (
 	// citedLines is a host-written location: a path with its lines, in brackets, that
 	// names its record or holds a folder.
-	citedLines = regexp.MustCompile(`\[(?:` + hostmarker.EvidenceHandlePattern + ` [^\s\[\]:=]+|[^\s\[\]:=]+/[^\s\[\]:=]+):(` + lineSpan + `)\]`)
+	citedLines = regexp.MustCompile(`\[(?:` + hostmarker.EvidenceHandlePattern + ` [^\s\[\]:=]+|[^\s\[\]:=]+/[^\s\[\]:=]+):` + lineSpan + `\]`)
 	// linkedLines is the same location as a link. Its label and destination must agree.
-	linkedLines = regexp.MustCompile(`\[([^\s\[\]:=]+):(` + lineSpan + `)\]\(([^\s()#:=]+)#(L[0-9]+(?:-L[0-9]+)?)\)`)
+	linkedLines = regexp.MustCompile(`\[([^\s\[\]:=]+):` + lineSpan + `\]\(([^\s()#:=]+)#L([0-9]+)(?:-L([0-9]+))?\)`)
 )
 
 // citedLineStarts finds where the line numbers of host-written locations begin, so a
 // file named after a credential does not lose its lines as if they were the value.
 func citedLineStarts(s string) map[int]bool {
 	starts := map[int]bool{}
+	group := func(loc []int, n int) string {
+		if loc[2*n] < 0 {
+			return ""
+		}
+		return s[loc[2*n]:loc[2*n+1]]
+	}
 	for _, loc := range citedLines.FindAllStringSubmatchIndex(s, -1) {
-		starts[loc[2]] = true
+		if ascendingLines(group(loc, 1), group(loc, 2)) {
+			starts[loc[2]] = true
+		}
 	}
 	for _, loc := range linkedLines.FindAllStringSubmatchIndex(s, -1) {
-		path, lines := strings.ReplaceAll(s[loc[2]:loc[3]], `\`, ""), s[loc[4]:loc[5]]
-		if s[loc[6]:loc[7]] == path && s[loc[8]:loc[9]] == "L"+strings.Replace(lines, "-", "-L", 1) {
+		start, end := group(loc, 2), group(loc, 3)
+		if ascendingLines(start, end) && start == group(loc, 5) && end == group(loc, 6) &&
+			strings.ReplaceAll(group(loc, 1), `\`, "") == group(loc, 4) {
 			starts[loc[4]] = true
 		}
 	}
 	return starts
+}
+
+// ascendingLines reports whether the numbers can be a line or a range of lines.
+func ascendingLines(start, end string) bool {
+	first, _ := strconv.Atoi(start)
+	last, _ := strconv.Atoi(end)
+	return end == "" || first < last
 }
 
 // Scan names independently so a boolean switch cannot consume the next flag.
