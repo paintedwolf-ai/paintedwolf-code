@@ -71,6 +71,9 @@ func RecordRead(name recordrelations.Name, where map[string]string) string {
 // CitedRecordRead is the RecordRead of the one row a record source names by its
 // escaped identity.
 func CitedRecordRead(relation, identity string) string {
+	if identity == "" {
+		return ""
+	}
 	rel, ok := recordrelations.Lookup(relation)
 	parts := strings.Split(identity, "/")
 	if !ok || len(parts) != len(rel.Evidence.Identity) {

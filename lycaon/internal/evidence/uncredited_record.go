@@ -238,7 +238,7 @@ func ResolveUncreditedCitation(sessionID string, currentTurn int, ungroundedHand
 
 	only := matched[0]
 	out := ResolvedUncreditedCitation{Reason: only.Reason, Relation: only.Relation}
-	if only.Database != "" && only.Query != "" && mayRead != nil && mayRead(only.Relation, only.RootID) {
+	if only.Database != "" && mayRead != nil && mayRead(only.Relation, only.RootID) {
 		out.Database, out.Query = only.Database, only.Query
 	}
 	return out, true

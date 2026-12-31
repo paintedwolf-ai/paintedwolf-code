@@ -172,7 +172,7 @@ func attachedRecordsFixture(t *testing.T) *programtest.Fixture {
 		tc.Host.RootRecordReaders = func(rootID, _ string) *recordrelations.Readers {
 			return &recordrelations.Readers{
 				SourceChanges: func(context.Context, recordrelations.Request) ([]recordrelations.SourceChangesRow, []recordrelations.Incomplete, error) {
-					return []recordrelations.SourceChangesRow{{Epoch: "e-" + rootID, Seq: 1, RootId: &rootID, Path: rootID + ".go", Actor: "coordinator", EffectKind: "edit", ChangeClass: "edit", Timestamp: "2026-12-20T00:00:00Z"}}, nil, nil
+					return []recordrelations.SourceChangesRow{{Epoch: "e-" + rootID, Seq: 1, RootId: &rootID, Path: rootID + ".go", Actor: "coordinator", EffectKind: api.SourceChangeOpWrite, ChangeClass: "edit", Timestamp: "2026-12-20T00:00:00Z"}}, nil, nil
 				},
 				GitCommits: func(context.Context, recordrelations.Request) ([]recordrelations.GitCommitsRow, []recordrelations.Incomplete, error) {
 					return []recordrelations.GitCommitsRow{{RootId: rootID, Sha: "sha-" + rootID, Subject: "add " + recordTestSecret}},
