@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 edbc5e2d3d46ed5f8ebcc512a94968ddc3cb8c5198ed2c1f8260e394b3fc3ec3
+DDL SHA-256 730c905f06670b155fb0a1487a4c7b5cecde9543b73fba862ee1328180dc2951
 
 Generated from [schema.sql](schema.sql). Run `./task codegen:workspace-schema` to regenerate this reference.
 
@@ -488,7 +488,7 @@ CREATE TABLE workers(worker_id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, ag
 ## records.worker_rounds
 
 ```sql
-CREATE TABLE worker_rounds(worker_id TEXT NOT NULL, round INTEGER, seq INTEGER, agent_type TEXT, scope_mode TEXT CHECK(scope_mode IN ('read', 'write')), from_actor TEXT, text TEXT, settled INTEGER, changed INTEGER, overlay_id TEXT, needs_reply INTEGER NOT NULL, reply_to TEXT /* JSON array of answered seq, NULL for none; answers 4: EXISTS (SELECT 1 FROM json_each(reply_to) WHERE value=4) */, reply_state TEXT CHECK(reply_state IN ('waiting', 'answered', 'ended')), unread INTEGER, read_at TEXT, read_state TEXT, opened_round INTEGER, started_by TEXT, next_round INTEGER, next_refused TEXT CHECK(next_refused IN ('spend_limit', 'workflow_stopped', 'approval_withdrawn', 'results_waiting', 'result_unsealed', 'write_overlap', 'coordination_profile_required')), result_handle TEXT, created_at TEXT NOT NULL, PRIMARY KEY(worker_id,round,seq));
+CREATE TABLE worker_rounds(worker_id TEXT NOT NULL, round INTEGER, seq INTEGER, agent_type TEXT, scope_mode TEXT CHECK(scope_mode IN ('read', 'write')), from_actor TEXT, text TEXT, settled INTEGER, changed INTEGER, overlay_id TEXT, needs_reply INTEGER NOT NULL, reply_to TEXT /* JSON array of answered seq, NULL for none; answers 4: EXISTS (SELECT 1 FROM json_each(reply_to) WHERE value=4) */, reply_state TEXT CHECK(reply_state IN ('waiting', 'answered', 'ended')), unread INTEGER, read_at TEXT, read_state TEXT CHECK(read_state IN ('read', 'unread', 'blocked')), opened_round INTEGER, started_by TEXT CHECK(started_by IN ('dispatch', 'instruction', 'continuation')), next_round INTEGER, next_refused TEXT CHECK(next_refused IN ('spend_limit', 'workflow_stopped', 'approval_withdrawn', 'results_waiting', 'result_unsealed', 'write_overlap', 'coordination_profile_required')), result_handle TEXT, created_at TEXT NOT NULL, PRIMARY KEY(worker_id,round,seq));
 ```
 
 ## records.worker_reports
