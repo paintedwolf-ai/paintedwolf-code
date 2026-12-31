@@ -174,6 +174,32 @@ func TestRestoreReviewRejectsAndPreservesConcurrentEdits(t *testing.T) {
 	}
 }
 
+func TestRestoreRefusesFolderLinkMadeDuringReview(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	gittest.Init(t, dir)
+	docs := filepath.Join(dir, "docs")
+	testutil.FailErr(t, "create folder", os.Mkdir(docs, 0o755))
+	testutil.FailErr(t, "write committed file", os.WriteFile(filepath.Join(docs, "guide"), []byte("committed\n"), 0o644))
+	gittest.Run(t, dir, "add", ".")
+	gittest.Run(t, dir, "commit", "-m", "Seed docs")
+	testutil.FailErr(t, "remove folder", os.RemoveAll(docs))
+	testutil.FailErr(t, "create link target", os.Mkdir(filepath.Join(dir, "other"), 0o755))
+
+	err := NewManager().Restore(t.Context(), dir, GitRestoreOpts{Paths: []string{"docs/guide"}, Review: func(context.Context, []RestoreFile) error {
+		return os.Symlink("other", docs)
+	}})
+	var refused *OperationError
+	if !errors.As(err, &refused) || refused.Reason != "repository_changed_during_review" {
+		t.Fatalf("restore over a link made during the review = %v", err)
+	}
+	target, err := os.Readlink(docs)
+	testutil.FailErr(t, "read surviving link", err)
+	if target != "other" {
+		t.Fatalf("surviving link = %q", target)
+	}
+}
+
 func TestRestoreIndexPreviewUsesStoredBytes(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

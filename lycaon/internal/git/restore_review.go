@@ -23,6 +23,8 @@ type RestoreFile struct {
 	IndexOnly     bool
 	IndexStage    int
 	Before, After RestoreContent
+	// link names the linked parent folder that hides Path, relative to the project.
+	link string
 }
 
 type RestoreContent struct {
@@ -175,7 +177,13 @@ func (r *restoreReview) prepareFiles(ctx context.Context, dir string, staged, wo
 					return err
 				}
 			}
-			r.appendFile(RestoreFile{Path: filepath.ToSlash(rel), Before: before, After: after})
+			file := RestoreFile{Path: filepath.ToSlash(rel), Before: before, After: after}
+			if link != "" {
+				if file.link, err = filepath.Rel(prefix, link); err != nil {
+					return err
+				}
+			}
+			r.appendFile(file)
 		}
 		if staged {
 			before, err := readRestoreTreeFile(ctx, top, r.indexTree, path)
@@ -355,11 +363,11 @@ func (r *restoreReview) validate(ctx context.Context, dir string) error {
 		if file.IndexOnly {
 			continue
 		}
-		current, _, err := readRestoreWorktree(dir, file.Path)
+		current, link, err := readRestoreWorktree(dir, file.Path)
 		if err != nil {
 			return err
 		}
-		if current.Exists != file.Before.Exists || current.Mode != file.Before.Mode || current.SHA256 != file.Before.SHA256 {
+		if link != file.link || current.Exists != file.Before.Exists || current.Mode != file.Before.Mode || current.SHA256 != file.Before.SHA256 {
 			return operationRefusal("repository_changed_during_review", file.Path)
 		}
 	}
