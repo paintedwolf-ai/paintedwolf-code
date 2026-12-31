@@ -35,7 +35,8 @@ func TestCloneSourceFollowsSymlinkBeforeDotDot(t *testing.T) {
 	seedRepoAt(t, wrongOrigin)
 	testutil.FailErr(t, "symlink link -> real/sub", os.Symlink(realSub, filepath.Join(runDir, "link")))
 
-	resolved, release, err := CloneSource(t.Context(), runDir, filepath.Join("link", "..", "origin"))
+	// filepath.Join would resolve the ".." before the link is followed.
+	resolved, release, err := CloneSource(t.Context(), runDir, "link/../origin")
 	testutil.FailErr(t, "clone source through symlink", err)
 	defer release()
 

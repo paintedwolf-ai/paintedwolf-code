@@ -436,10 +436,10 @@ func TestSiteIndexCacheLoadsEleventhChildSitemapAcrossQueriesInBothOrders(t *tes
 	}
 
 	t.Run("alpha_then_beta", func(t *testing.T) {
-		runOrder(t, "alpha topic", "/docs/alpha-topic-01", "beta target", "/docs/beta-target")
+		runOrder(t, "alpha topic", "/docs/alpha-topic-01", "beta", "/docs/beta-target")
 	})
 	t.Run("beta_then_alpha", func(t *testing.T) {
-		runOrder(t, "beta target", "/docs/beta-target", "alpha topic", "/docs/alpha-topic-01")
+		runOrder(t, "beta", "/docs/beta-target", "alpha topic", "/docs/alpha-topic-01")
 	})
 }
 

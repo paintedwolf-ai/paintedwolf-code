@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -179,8 +181,11 @@ func (s *stubDomainEditorDocs) RememberAgentRead(_ string, _ string, doc tools.E
 
 func TestSummarizeBuiltinRecordsProgramWindowForReadCredit(t *testing.T) {
 	h := domainHarness(t)
+	// The window of a one-definition file is the whole document.
+	const source = "def main():\n    return 1\n"
+	testutil.FailErr(t, "write the summarized file", os.WriteFile(filepath.Join(h.root, "tool.py"), []byte(source), 0o600))
 	docs := &stubDomainEditorDocs{
-		doc:  tools.EditorDocumentText{ID: "doc-main", Revision: 3, Text: domainSource},
+		doc:  tools.EditorDocumentText{ID: "doc-main", Revision: 3, Text: source},
 		open: true,
 	}
 	h.tc.Identity.ProjectID = "proj-1"
@@ -197,7 +202,7 @@ func TestSummarizeBuiltinRecordsProgramWindowForReadCredit(t *testing.T) {
 		Output: &stdout,
 		Error:  &stderr,
 	}
-	result, err := h.owners.Invoke(ctx, h.tc, mustPaths(t, h), requestFor(h, "summarize", "--path", "main.go", "--focus", "entry point"), streams)
+	result, err := h.owners.Invoke(ctx, h.tc, mustPaths(t, h), requestFor(h, "summarize", "--path", "tool.py", "--focus", "entry point"), streams)
 	if err != nil || result.Status != 0 {
 		t.Fatalf("summarize = %+v %v stderr=%q", result, err, stderr.String())
 	}
@@ -207,16 +212,16 @@ func TestSummarizeBuiltinRecordsProgramWindowForReadCredit(t *testing.T) {
 	}
 	var matched *tools.ProgramWindow
 	for i := range recorded {
-		if recorded[i].ScopeRel == "main.go" {
+		if recorded[i].ScopeRel == "tool.py" {
 			matched = &recorded[i]
 			break
 		}
 	}
 	if matched == nil {
-		t.Fatalf("recorded windows = %+v, missing main.go", recorded)
+		t.Fatalf("recorded windows = %+v, missing tool.py", recorded)
 	}
 	if matched.RootID != "r1" || matched.StartLine != 1 || matched.DocumentID != "doc-main" || matched.DocumentRevision != 3 || matched.Body == "" {
-		t.Fatalf("recorded main.go window = %+v, want pinned doc-main rev 3 from line 1", *matched)
+		t.Fatalf("recorded tool.py window = %+v, want pinned doc-main rev 3 from line 1", *matched)
 	}
 	tools.RememberCommandDocumentWindow(t.Context(), h.tc, *matched)
 	if len(docs.remembered) != 1 || docs.remembered[0].ID != "doc-main" {

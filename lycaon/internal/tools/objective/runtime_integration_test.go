@@ -23,6 +23,19 @@ type noopSourceRunRecorder struct{}
 func (noopSourceRunRecorder) RecordSourceRunEvidence(context.Context, string, *api.Session, string, tools.SourceRunCapture) {
 }
 
+// jobHandoffs hands every unjoined job to the caller by its own handle.
+type jobHandoffs struct{}
+
+func (jobHandoffs) HandoffCommand(_ context.Context, _ tools.ToolContext, handle string, cursor int64) (command.DerivedCommandHandoff, bool, error) {
+	return jobHandoffs{}.HandoffBound(handle, cursor), true, nil
+}
+
+func (jobHandoffs) HandoffBound(handle string, cursor int64) command.DerivedCommandHandoff {
+	return command.DerivedCommandHandoff{Handle: handle, WatchHandle: "watch-" + handle, OutputCursor: cursor}
+}
+
+func (jobHandoffs) ReconcileShellJoin(context.Context, tools.ToolContext, string) error { return nil }
+
 func TestObjectiveDelayedAfterJobsBackgroundCompletion(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
@@ -69,6 +82,7 @@ func TestObjectiveDelayedAfterJobsBackgroundCompletion(t *testing.T) {
 			f.Runtime.ProgressStore = store
 			f.Runtime.RootSession = func(_ context.Context, s string) string { return s }
 			f.Runtime.SourceRuns = noopSourceRunRecorder{}
+			f.Runtime.SetDerivedWatches(jobHandoffs{})
 
 			raw, err := f.Invoke(t, t.Context(), "command", map[string]any{
 				"command":      tc.bgCmd,

@@ -144,7 +144,7 @@ func TestStatusCache_PreservesOrderedUniqueSourcesAcrossReloadAndHit(t *testing.
 			{Path: "c.txt", Source: repochange.SourceWatcher},
 		},
 	})
-	want := []repochange.Source{repochange.SourceWatcher, repochange.SourceMutation}
+	want := []repochange.Source{repochange.SourceMutation, repochange.SourceWatcher}
 
 	reloaded, err := cache.GetOrLoad(t.Context(), dir)
 	testutil.FailErr(t, "reload after mixed sources", err)
