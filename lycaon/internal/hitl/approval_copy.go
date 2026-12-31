@@ -57,6 +57,8 @@ const (
 	CoverageOnlyThisExactAction     = "only this exact action"
 	CoverageRestOfThisCall          = "every such listing until this call ends"
 	ReaskWhenCallRunsAgain          = "another call lists host processes"
+	ExpiresWhenCommandEnds          = "when this command ends"
+	ReaskWhenAnotherCommandRunsIt   = "another command runs it, or another rule asks"
 	CoverageOnlyExactActionArgs     = "only this exact action and arguments, apart from time limits and output framing"
 	CoverageOnlyEnumeratedActions   = "only the enumerated actions shown here"
 	ReaskWhenDifferentPath          = "a different path, direction, or project"
@@ -98,6 +100,12 @@ func CoverageWritesTo(path string) string { return "writes to `" + path + "`" }
 // the chat: every host it reaches is still observed and recorded.
 func CoverageCommandNetwork(command string) string {
 	return "every host `" + command + "` reaches through network mediation, for this chat"
+}
+
+// CoverageFurtherStages is the coverage of an answer to one stage of a command
+// that holds for every stage of the same program the same rules ask about.
+func CoverageFurtherStages(program string) string {
+	return "this and every further `" + program + "` this command runs that the same rule asks about"
 }
 
 // CoverageTrustProvider is the device-wide provider trust coverage.

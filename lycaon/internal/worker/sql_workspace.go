@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/questionledgers"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workerplacement"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -26,22 +27,33 @@ func (s *SQLStore) SetChildSessionID(ctx context.Context, jobID, childSessionID 
 		return fmt.Errorf("job_id and child_session_id required")
 	}
 	return s.inTx(ctx, func(q *db.Queries, tx *sql.Tx) error {
-		if err := q.SetWorkerJobChildSession(ctx, db.SetWorkerJobChildSessionParams{
-			ChildSessionID: db.NullString(childSessionID),
-			ID:             jobID,
-		}); err != nil {
-			return err
-		}
-		if _, err := q.BindWorkerChildByJob(ctx, db.BindWorkerChildByJobParams{
-			ChildSessionID: db.NullString(childSessionID), UpdatedAt: timelayout.Format(time.Now().UTC()), JobID: jobID,
-		}); err != nil {
-			return err
-		}
-		if err := questionledgers.RecordTaskStartedTx(ctx, tx, "worker", jobID); err != nil {
+		if err := bindChatTx(ctx, tx, q, jobID, childSessionID); err != nil {
 			return err
 		}
 		return s.emitJobTx(ctx, tx, jobID)
 	})
+}
+
+func bindChatTx(ctx context.Context, tx *sql.Tx, q *db.Queries, jobID, chatID string) error {
+	if err := q.SetWorkerJobChildSession(ctx, db.SetWorkerJobChildSessionParams{ChildSessionID: db.NullString(chatID), ID: jobID}); err != nil {
+		return err
+	}
+	if _, err := q.BindWorkerChildByJob(ctx, db.BindWorkerChildByJobParams{
+		ChildSessionID: db.NullString(chatID), UpdatedAt: timelayout.Format(time.Now().UTC()), JobID: jobID,
+	}); err != nil {
+		return err
+	}
+	return questionledgers.RecordTaskStartedTx(ctx, tx, "worker", jobID)
+}
+
+// bindInterruptedChatTx gives a job that ends the chat that an interrupted start stored for it.
+func bindInterruptedChatTx(ctx context.Context, tx *sql.Tx, q *db.Queries, jobID string) error {
+	chatID := sessionstore.WorkerChatID(jobID)
+	unbound, err := q.JobHasUnboundChat(ctx, db.JobHasUnboundChatParams{JobID: jobID, ChatID: chatID})
+	if err != nil || unbound == 0 {
+		return err
+	}
+	return bindChatTx(ctx, tx, q, jobID, chatID)
 }
 
 // errRoundStartUnread leaves a round without its folder, so another attempt can

@@ -1,6 +1,6 @@
 diff --git b/hostassets.go b/hostassets.go
 new file mode 100644
-index 0000000..663a023
+index 0000000000000000000000000000000000000000..663a023d8a55eb0caef95eb308d7e26208479338
 --- /dev/null
 +++ b/hostassets.go
 @@ -0,0 +1,54 @@
@@ -59,7 +59,7 @@ index 0000000..663a023
 +	return formatScript("key-bindings.nu", nushellKeyBindings) + formatScript("completion.nu", nushellCompletion)
 +}
 diff --git a/src/algo/algo.go b/src/algo/algo.go
-index 7748a07..86059ab 100644
+index 7748a070da58371279c15158e7b175e1ea8d31b1..86059ab3534efb0cac56f765450a39535755fb1d 100644
 --- a/src/algo/algo.go
 +++ b/src/algo/algo.go
 @@ -90,8 +90,6 @@ import (
@@ -515,7 +515,7 @@ index 7748a07..86059ab 100644
  }
 diff --git b/src/algo/scheme_test.go b/src/algo/scheme_test.go
 new file mode 100644
-index 0000000..8ba947a
+index 0000000000000000000000000000000000000000..8ba947a50a99d20f3e5ef58841b257a054e6c3b0
 --- /dev/null
 +++ b/src/algo/scheme_test.go
 @@ -0,0 +1,47 @@
@@ -567,7 +567,7 @@ index 0000000..8ba947a
 +	}
 +}
 diff --git a/src/core.go b/src/core.go
-index 2883488..5269dde 100644
+index 28834880cb6679b8153bb66e905d5464dcea8c27..5269ddeb5c9bbcaf82c13f1527f4eefdc2843dd5 100644
 --- a/src/core.go
 +++ b/src/core.go
 @@ -9,6 +9,7 @@ import (
@@ -591,7 +591,7 @@ index 2883488..5269dde 100644
  	matcher := NewMatcher(cache, patternBuilder, sort, opts.Tac, eventBox, inputRevision, opts.Threads)
 diff --git b/src/hostadapter.go b/src/hostadapter.go
 new file mode 100644
-index 0000000..423b94d
+index 0000000000000000000000000000000000000000..423b94d7e685650522905e26a6f21bc313fd7eda
 --- /dev/null
 +++ b/src/hostadapter.go
 @@ -0,0 +1,586 @@
@@ -1182,7 +1182,7 @@ index 0000000..423b94d
 +	return scheme.FuzzyMatchV2
 +}
 diff --git a/src/options.go b/src/options.go
-index cfbc857..d019f82 100644
+index cfbc857ed37a885be17c77883ffe42a4232f064f..d019f826cb06602b471106144cfe74394da79db6 100644
 --- a/src/options.go
 +++ b/src/options.go
 @@ -602,6 +602,7 @@ type Options struct {
@@ -1350,7 +1350,7 @@ index cfbc857..d019f82 100644
  	if opts.HeaderLines < 0 {
  		return errors.New("header lines must be a non-negative integer")
 diff --git a/src/pattern.go b/src/pattern.go
-index 8215c41..6943407 100644
+index 8215c41d52a072029c7f46b2c0911d217b5f577a..6943407d1b6f133cc38c8d8d133c690b2d2278c8 100644
 --- a/src/pattern.go
 +++ b/src/pattern.go
 @@ -67,6 +67,7 @@ type Pattern struct {
@@ -1458,7 +1458,7 @@ index 8215c41..6943407 100644
  
  func (p *Pattern) extendedMatch(item *Item, withPos bool, slab *util.Slab) ([]Offset, int, *[]int) {
 diff --git a/src/result.go b/src/result.go
-index 433f575..bc91787 100644
+index 433f57506b529f68f3aa48d78d3441302e49cb1f..bc91787adaab7f68ecb35e5101c144b502fc4d41 100644
 --- a/src/result.go
 +++ b/src/result.go
 @@ -30,6 +30,10 @@ type Result struct {

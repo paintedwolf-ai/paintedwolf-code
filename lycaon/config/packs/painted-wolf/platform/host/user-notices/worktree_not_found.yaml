@@ -11,10 +11,6 @@ context_schema:
     - put_back
     - not_put_back
     - restore
-    - action
-    - completed_step
-    - status
-    - conflicts
 title: Worktree not found
 message: >-
   {% if action == "pop" and completed_step == "apply" -%}

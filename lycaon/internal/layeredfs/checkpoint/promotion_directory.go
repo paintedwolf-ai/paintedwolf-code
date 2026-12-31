@@ -46,6 +46,9 @@ func (l *landingPreview) observeRemovedDirectory(parent layeredfs.QualifiedPath)
 			if err != nil {
 				return false, err
 			}
+			if current.Unreadable {
+				return false, nil
+			}
 			chosen := l.choices[entry.Path].Choice == ResolutionApplyWorker
 			if !chosen && (!targetMatchesBase(current, entry.Base) || (entry.Base.Mode != 0 && entry.Base.Mode.Perm() != current.Mode.Perm())) {
 				return false, nil

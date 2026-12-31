@@ -94,6 +94,10 @@ func (m *pythonPauseHITL) PollCheckpoint(_ context.Context, checkpointID string)
 func (m *pythonPauseHITL) ResolveCheckpoint(context.Context, string, string, wire.CheckpointKind, *hitl.DecisionResult, *hitl.ContentApplyResolve) (*hitl.CheckpointResponse, error) {
 	return nil, nil
 }
+func (m *pythonPauseHITL) HasPending(context.Context, string, wire.CheckpointKind) (bool, error) {
+	return false, nil
+}
+
 func (m *pythonPauseHITL) ListPending(context.Context, string, *wire.CheckpointKind) ([]wire.CheckpointEvent, error) {
 	return nil, nil
 }

@@ -23,6 +23,7 @@ const (
 	ConflictDirectoryReplaced ConflictKind = "directory_replacement_conflict"
 	ConflictTypeMismatch      ConflictKind = "type_mismatch"
 	ConflictSharedTarget      ConflictKind = "shared_target"
+	ConflictUnreadableTarget  ConflictKind = "unreadable_target"
 )
 
 // ResolutionChoice identifies a supported manual resolution strategy for a PromotionConflict.
