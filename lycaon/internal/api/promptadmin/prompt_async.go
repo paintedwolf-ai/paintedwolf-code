@@ -132,26 +132,22 @@ func (s *Execution) runPromptAsync(parent context.Context, sessionID, submission
 
 // RecoverPromptSubmissions requeues pending receipts in submission order.
 func (s *Execution) RecoverPromptSubmissions(ctx context.Context) error {
-	ids, err := s.Sessions.Submissions.RecoverPromptSubmissions(ctx)
+	queued, err := s.Sessions.Submissions.RecoverPromptSubmissions(ctx)
 	if err != nil {
 		return err
 	}
-	drainSessions := make([]string, 0, len(ids))
-	seen := make(map[string]struct{}, len(ids))
+	drainSessions := make([]string, 0, len(queued))
+	seen := make(map[string]struct{}, len(queued))
 	retentionsBySession := make(map[string][]promptAttachmentRetentionSet)
-	for _, id := range ids {
-		row, getErr := s.Sessions.Submissions.GetPromptSubmission(ctx, id)
-		if getErr != nil {
-			return getErr
-		}
-		retentions, retentionErr := s.Attachments.capturePromptAttachmentRetentions(ctx, id)
+	for _, prompt := range queued {
+		retentions, retentionErr := s.Attachments.capturePromptAttachmentRetentions(ctx, prompt.ID)
 		if retentionErr != nil {
 			return retentionErr
 		}
-		retentionsBySession[row.SessionID] = append(retentionsBySession[row.SessionID], retentions)
-		if _, ok := seen[row.SessionID]; !ok {
-			seen[row.SessionID] = struct{}{}
-			drainSessions = append(drainSessions, row.SessionID)
+		retentionsBySession[prompt.SessionID] = append(retentionsBySession[prompt.SessionID], retentions)
+		if _, ok := seen[prompt.SessionID]; !ok {
+			seen[prompt.SessionID] = struct{}{}
+			drainSessions = append(drainSessions, prompt.SessionID)
 		}
 	}
 	for _, sessionID := range drainSessions {

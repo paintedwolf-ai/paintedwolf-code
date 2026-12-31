@@ -124,3 +124,27 @@ func TestByteBudgetOverflowCannotWrapAdmission(t *testing.T) {
 		t.Fatal("negative charge changed budget")
 	}
 }
+
+func TestBytePipeOriginsDeduplicatesAndCopies(t *testing.T) {
+	p := fixturePipe(t, t.Context(), 64)
+	if held, got := p.Origins(); held || got != nil {
+		t.Fatalf("empty pipe origins = (%v, %v), want (false, nil)", held, got)
+	}
+	p.AddOrigins(false, nil)
+	if held, got := p.Origins(); held || got != nil {
+		t.Fatalf("zero add pipe origins = (%v, %v), want (false, nil)", held, got)
+	}
+	p.AddOrigins(true, nil)
+	if held, got := p.Origins(); !held || got != nil {
+		t.Fatalf("addressless pipe origins = (%v, %v), want (true, nil)", held, got)
+	}
+	p.AddOrigins(true, []string{"", "https://a.example/one", "https://a.example/one", "https://b.example/two"})
+	held, got := p.Origins()
+	if !held || len(got) != 2 || got[0] != "https://a.example/one" || got[1] != "https://b.example/two" {
+		t.Fatalf("pipe origins = (%v, %v), want (true, [a, b])", held, got)
+	}
+	got[0] = "mutated"
+	if afterHeld, after := p.Origins(); !afterHeld || len(after) != 2 || after[0] != "https://a.example/one" {
+		t.Fatalf("Origins returned aliased slice: (%v, %v)", afterHeld, after)
+	}
+}

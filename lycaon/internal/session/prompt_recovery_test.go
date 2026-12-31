@@ -529,7 +529,9 @@ func (c crash) restart(t *testing.T, texts []string, unreadable ...int) *restart
 	if c.end != "" {
 		waiting = after.ids[c.linked:]
 	}
-	if !slices.Equal(recovered, waiting) {
+	if !slices.EqualFunc(recovered, waiting, func(row store.QueuedPrompt, id string) bool {
+		return row.ID == id && row.SessionID == sess.ID && row.ChatID == sess.ID
+	}) {
 		t.Fatalf("recovered %v, want the prompts whose turn had not ended %v", recovered, waiting)
 	}
 	testutil.FailErr(t, "drain while a worker runs", after.Submissions.DrainPromptSubmissions(ctx, sess.ID))

@@ -31,8 +31,8 @@ func seedAppScopeTestScans(t *testing.T, ctx context.Context, sqlStore *scanbase
 	seedScan := func(id, assessID, scanner string, target api.ScanTargetKind, targetPaths []string, baseSnap string, findings []api.SecurityFinding, warnings []api.ScanWarning, at time.Time) {
 		t.Helper()
 		rec := api.CodeScan{
-			ScanSource: api.ScanSource{SourceSnapshotID: "snap-" + id, SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope)},
-			ID:         id, AssessmentID: assessID, CanonicalPath: canonicalPath, ScannerID: scanner,
+			ID: id, AssessmentID: assessID, CanonicalPath: canonicalPath,
+			SourceSnapshotID: "snap-" + id, ScannerID: scanner,
 			Categories: []api.ScanCategory{api.ScanCategorySAST, api.ScanCategorySecurity},
 			Status:     api.CodeScanStatusPending, Trigger: api.ScanTriggerManual,
 			TargetKind: target, TargetPaths: targetPaths,
@@ -42,6 +42,7 @@ func seedAppScopeTestScans(t *testing.T, ctx context.Context, sqlStore *scanbase
 				FingerprintScheme: api.ScanFingerprintScheme,
 			},
 			ExecutionFingerprint: strings.Repeat("b", 64), FingerprintScheme: api.ScanFingerprintScheme,
+			SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope),
 			CreatedAt: at,
 		}
 		testutil.FailErr(t, "insert "+id, sqlStore.Runs.Insert(ctx, rec, targetPaths, baseSnap))
@@ -266,8 +267,8 @@ func TestUnrestrictedProfileExcludesRecoveryPathConsistently(t *testing.T) {
 	seedComplete := func(passID, scanID string, order int64, findings []api.SecurityFinding, at time.Time) {
 		t.Helper()
 		rec := api.CodeScan{
-			ScanSource: api.ScanSource{SourceSnapshotID: "snap-" + scanID, SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope)},
-			ID:         scanID, AssessmentID: passID, CanonicalPath: canonicalPath, ScannerID: "opengrep",
+			ID: scanID, AssessmentID: passID, CanonicalPath: canonicalPath,
+			SourceSnapshotID: "snap-" + scanID, ScannerID: "opengrep",
 			Categories: []api.ScanCategory{api.ScanCategorySAST, api.ScanCategorySecurity},
 			Status:     api.CodeScanStatusPending, Trigger: api.ScanTriggerManual,
 			TargetKind: api.ScanTargetFull,
@@ -277,6 +278,7 @@ func TestUnrestrictedProfileExcludesRecoveryPathConsistently(t *testing.T) {
 				FingerprintScheme: api.ScanFingerprintScheme,
 			},
 			ExecutionFingerprint: strings.Repeat("b", 64), FingerprintScheme: api.ScanFingerprintScheme,
+			SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope),
 			CreatedAt: at,
 		}
 		testutil.FailErr(t, "insert "+scanID, sqlStore.Runs.Insert(ctx, rec, nil, ""))

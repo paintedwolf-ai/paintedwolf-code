@@ -1,0 +1,10 @@
+steps:
+  - tool: "preview_overlay"
+    args:
+      overlay_id: "{{ paintedwolf.overlay_id }}"
+    say: "Preview the current state with {% if load %}{{ load }}, then {% endif %}{{ call }}."
+    otherwise: "Keep the result and report that a fresh preview is needed before landing."
+  - tool: "promote_overlay"
+    args:
+      overlay_id: "{{ paintedwolf.overlay_id }}"
+    say: "After checking the fresh preview, land the result with {% if load %}{{ load }}, then {% endif %}{{ call }}."

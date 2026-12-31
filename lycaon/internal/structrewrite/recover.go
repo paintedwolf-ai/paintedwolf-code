@@ -11,5 +11,5 @@ func sourceAnalysisRecovered(operation, language string, sourceBytes int, recove
 		language = "unknown"
 	}
 	cause := fmt.Errorf("%s panicked: %v", operation, recovered)
-	return &tsparse.Failure{Reason: "panic", Language: language, SourceBytes: sourceBytes, Cause: cause, Detail: cause.Error()}
+	return &tsparse.Failure{Reason: tsparse.ReasonPanic, Language: language, SourceBytes: sourceBytes, Cause: cause, Detail: cause.Error()}
 }

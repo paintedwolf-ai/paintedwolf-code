@@ -111,8 +111,8 @@ var querySamples = map[string]string{
 	"ql":              "class Foo extends int {}\n",
 	"sql":             "CREATE TABLE users (id int);\nCREATE VIEW v AS SELECT 1;\n",
 	"svelte":          "{#snippet foo()}{/snippet}\n",
-	"vue":             "<template><div></div></template>\n",
-	"astro":           "<div></div>\n",
+	"vue":             "<template><h1>Hi</h1></template>\n",
+	"astro":           "<h1>Hi</h1>\n",
 	"blade":           "@section('content')\n@endsection\n",
 	"heex":            "<div></div>\n",
 	"css":             ".foo { color: red; }\n#bar { color: blue; }\n",
@@ -174,6 +174,7 @@ var querySamples = map[string]string{
 	"scheme":          "(define (foo x) x)\n(define bar 2)\n",
 	"requirements":    "flask==2.0.1\nrequests>=1.0\n",
 	"yuck":            "(defwidget foo []\n  (box))\n(defvar bar 1)\n",
+	"cairo":           "pub fn f(x: felt252) -> felt252 { x }\n",
 }
 
 // Queries need both valid node types and a definition match.

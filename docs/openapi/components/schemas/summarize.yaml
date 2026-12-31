@@ -79,6 +79,9 @@ components:
                 type: string
               outline_source:
                 type: string
+              partial:
+                type: string
+                description: Set when a part of the source could not be read, with the line it starts at
               import_path:
                 type: string
               log_digest:

@@ -78,6 +78,9 @@ func (s *SQLStore) cancelJob(ctx context.Context, id string, result *api.WorkerR
 	if err := withholdUnadmittedOutcome(ctx, q, job, completedAt); err != nil {
 		return false, settlementOutcome{}, err
 	}
+	if err := withholdUnadmittedOutcome(ctx, q, job, completedAt); err != nil {
+		return false, settlementOutcome{}, err
+	}
 	alreadyOrphaned := api.WorkerMergeStatus(strings.TrimSpace(db.StringFromNull(job.MergeStatus))) == api.WorkerMergeStatusOrphaned
 	if err := endJobTx(ctx, tx, q, questionledgers.WorkerFinish{
 		JobID: id, ResultID: resultID, JobStatus: api.WorkerStatusCanceled, ResultStatus: result.Status,
