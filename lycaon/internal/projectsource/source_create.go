@@ -110,23 +110,14 @@ func ApplySourceWriteCreate(p ProjectSource, req SourceWriteRequest) (*SourceWri
 		return nil, fmt.Errorf("stat source: %w", err)
 	}
 	location := fseffect.Location{Root: root.Path, Rel: filepath.FromSlash(rel)}
-	if _, err := fseffect.Replace(fseffect.ReplaceRequest{
+	if _, err := fseffect.CreateExclusive(fseffect.ReplaceRequest{
 		Location:               location,
 		ExpectedParentIdentity: req.OutsideParentIdentity,
 		Source:                 bytes.NewReader(next),
 		Mode:                   sourceCreateFileMode,
 		DirMode:                sourceCreateDirMode,
-		BeforeCommit: func(target fseffect.Target, _ fseffect.Result) error {
-			// The target must still be free under the parent lock.
-			if _, err := target.Lstat(); err == nil {
-				return ErrSourceWriteConflict
-			} else if !errors.Is(err, os.ErrNotExist) {
-				return fmt.Errorf("stat source: %w", err)
-			}
-			return nil
-		},
 	}); err != nil {
-		if errors.Is(err, ErrSourceWriteConflict) || errors.Is(err, fseffect.ErrPredicateChanged) {
+		if errors.Is(err, fseffect.ErrDestinationExists) || errors.Is(err, fseffect.ErrPredicateChanged) {
 			return nil, ErrSourceWriteConflict
 		}
 		return nil, fmt.Errorf("create source: %w", err)

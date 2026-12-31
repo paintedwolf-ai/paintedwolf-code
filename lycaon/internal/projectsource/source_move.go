@@ -196,7 +196,7 @@ func restoreSourcePublicationMode(plan *sourceMutationPlan) error {
 	}
 	entry := filepath.Join(plan.StageAbs, "entry")
 	target := plan.ToAbs
-	if plan.Kind == "restore" {
+	if plan.Kind == "restore" || plan.Kind == "create" {
 		target = plan.AbsPath
 	}
 	if sourceMutationPathExists(target) {
