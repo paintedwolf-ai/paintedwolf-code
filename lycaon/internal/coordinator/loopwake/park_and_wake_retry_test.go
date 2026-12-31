@@ -1007,12 +1007,11 @@ func TestSettleDurableWaitWakeDeferredDuringLongPromotePreservesOriginalWake(t *
 		}()
 		<-promoteStarted
 
-		// Send a non-timer wake with content while Promote is in flight.
-		origEnv := anchor.Envelope{Subject: "leg-42", Vars: map[string]any{"leg_id": "leg-42"}}
+		// A blocked gate may end a parked wait. It arrives while Promote is in flight.
+		origEnv := anchor.Envelope{Subject: "gate-42", Vars: map[string]any{"gate": "gate-42"}}
 		f.loop.Nudges.deliverNudge(ctx, parkSession, pendingLoopWake{
-			wake:   anchor.LegFinished,
-			inform: anchor.LegFinished,
-			legID:  "leg-42",
+			wake:   anchor.GateBlocked,
+			inform: anchor.GateBlocked,
 			env:    origEnv,
 		})
 
@@ -1039,8 +1038,8 @@ func TestSettleDurableWaitWakeDeferredDuringLongPromotePreservesOriginalWake(t *
 			t.Fatalf("received wakes = %d, want 1 (%+v)", len(receivedWakes), receivedWakes)
 		}
 		got := receivedWakes[0]
-		if got.Wake != anchor.LegFinished || got.Inform != anchor.LegFinished || got.Env.Subject != "leg-42" {
-			t.Fatalf("delivered wake = %+v, want original LegFinished with Subject=leg-42", got)
+		if got.Wake != anchor.GateBlocked || got.Inform != anchor.GateBlocked || got.Env.Subject != "gate-42" {
+			t.Fatalf("delivered wake = %+v, want original GateBlocked with Subject=gate-42", got)
 		}
 	})
 }
