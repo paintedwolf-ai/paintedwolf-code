@@ -110,7 +110,7 @@ func TestQuietRoundsWiring(t *testing.T) {
 		Manager:     &session.Host{Coordinator: &coordinatorcontrol.Service{Workers: &coordinatorcontrol.Workers{}}},
 		Checkpoints: &hitl.Checkpoints{Store: hitl.NewSQLStore(store)},
 	}
-	quiet := quietRounds(store, workerruntime.New(store, nil, cfg).Tasks, host, cfg)
+	quiet := newQuietRounds(store, workerruntime.New(store, nil, cfg).Tasks, host, cfg)
 	jobs, err := quiet.Jobs(ctx)
 	testutil.FailErr(t, "quiet.Jobs", err)
 	if len(jobs) != 0 {

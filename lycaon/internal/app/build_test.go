@@ -371,8 +371,8 @@ func TestQuietRoundsReadsQueueProgressAndPendingApprovals(t *testing.T) {
 	})
 	testutil.FailErr(t, "enqueue worker", err)
 
-	quiet := quietRounds(store, app.Workers.Tasks, app.Sessions, worker.DefaultWorkersConfig())
-	blocked := blockedPrerequisites(store, app.Workers.Tasks, app.Sessions)
+	quiet := newQuietRounds(store, app.Workers.Tasks, app.Sessions, worker.DefaultWorkersConfig())
+	blocked := newBlockedPrerequisites(store, app.Workers.Tasks, app.Sessions)
 	blockedList, err := blocked.List(t.Context())
 	testutil.FailErr(t, "list blocked prerequisites", err)
 	if len(blockedList) != 0 {
@@ -515,7 +515,7 @@ func TestAWorkerWhosePrerequisiteCannotBeReadCountsAsWaiting(t *testing.T) {
 	consumer := job
 	consumer.AfterWorkers = []string{producer}
 
-	waiting := quietRounds(store, services.Tasks, host, worker.DefaultWorkersConfig()).Waiting
+	waiting := newQuietRounds(store, services.Tasks, host, worker.DefaultWorkersConfig()).Waiting
 	if !waiting(t.Context(), &consumer) {
 		t.Fatal("a worker whose producer has not finished is not waiting")
 	}

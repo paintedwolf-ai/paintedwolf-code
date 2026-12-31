@@ -13,9 +13,9 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-// blockedPrerequisites lists waiting jobs whose prerequisite can no longer be
+// newBlockedPrerequisites lists waiting jobs whose prerequisite can no longer be
 // met, for their coordinators' attention.
-func blockedPrerequisites(database *db.Store, tasks worker.WorkerTasks, runtime *sessions.Runtime) *worker.BlockedPrerequisites {
+func newBlockedPrerequisites(database *db.Store, tasks worker.WorkerTasks, runtime *sessions.Runtime) *worker.BlockedPrerequisites {
 	queries := db.New(database)
 	return &worker.BlockedPrerequisites{
 		List: func(ctx context.Context) ([]worker.BlockedPrerequisite, error) {
@@ -31,8 +31,8 @@ func blockedPrerequisites(database *db.Store, tasks worker.WorkerTasks, runtime 
 	}
 }
 
-// quietRounds measures working rounds against their turns' durable progress.
-func quietRounds(database *db.Store, tasks worker.WorkerTasks, runtime *sessions.Runtime, cfg worker.WorkersConfig) *worker.QuietRounds {
+// newQuietRounds measures working rounds against their turns' durable progress.
+func newQuietRounds(database *db.Store, tasks worker.WorkerTasks, runtime *sessions.Runtime, cfg worker.WorkersConfig) *worker.QuietRounds {
 	queries := db.New(database)
 	quiet := &worker.QuietRounds{
 		Jobs: func(ctx context.Context) ([]wire.WorkerTask, error) {

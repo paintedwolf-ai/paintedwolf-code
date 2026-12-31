@@ -52,16 +52,14 @@ func (r *Reader) Bounds(schema string, relation recordrelations.Name) (recordrel
 	return bounds, lease.Validate(r.ctx)
 }
 
+// Prepared is a compiled statement, from which Facts tells what it reads.
 type Prepared struct {
 	owner *Reader
-	text  string
-	toks  []string
 	plan  *admit.Plan
-	index int
 }
 
 // Prepare compiles a single SQL statement on this connection without stepping
-// it. Copy-state checks run when Execute is called.
+// it.
 func (r *Reader) Prepare(text string) (*Prepared, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -76,7 +74,7 @@ func (r *Reader) Prepare(text string) (*Prepared, error) {
 	case "attach", "detach":
 		return nil, fail(Unsupported, "unsupported reader operation")
 	}
-	p := &Prepared{owner: r, text: text, toks: toks, index: r.s.statements}
+	p := &Prepared{owner: r}
 	err = r.s.meter(r.ctx, func(ctx context.Context) error {
 		plan, err := r.s.store.policy.Compile(ctx, r.s.store.c, text, toks)
 		if err != nil {
@@ -89,17 +87,6 @@ func (r *Reader) Prepare(text string) (*Prepared, error) {
 		return nil, err
 	}
 	return p, nil
-}
-
-// Execute uses the plan only while its attachments and reader are unchanged.
-func (p *Prepared) Execute(params Parameters) (*Cursor, error) {
-	r := p.owner
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.s == nil || r.active != nil || r.s.statements != p.index {
-		return nil, fail(Admission, "reader changed after prepare")
-	}
-	return r.execute(p.text, p.toks, p.plan, params)
 }
 
 // PlanRead is one schema/relation/column read recorded by SQLite's authorizer.

@@ -133,7 +133,7 @@ func (r *Reader) Rollback() (err error) {
 	if r.s.store.autocommit() {
 		return r.s.store.leases["main"].Validate(r.ctx)
 	}
-	return r.s.statement(r.ctx, "ROLLBACK", []string{"ROLLBACK"}, nil)
+	return r.s.statement(r.ctx, "ROLLBACK", []string{"ROLLBACK"})
 }
 
 // Commit implements DB-API commit. On a staged connection it commits to the
@@ -147,7 +147,7 @@ func (r *Reader) Commit() error {
 	if r.s.store.autocommit() {
 		return r.s.store.leases["main"].Validate(r.ctx)
 	}
-	if err := r.s.statement(r.ctx, "COMMIT", []string{"COMMIT"}, nil); err != nil {
+	if err := r.s.statement(r.ctx, "COMMIT", []string{"COMMIT"}); err != nil {
 		return &diagnostic{err}
 	}
 	return nil
@@ -247,7 +247,7 @@ func (r *Reader) Execute(text string, params Parameters) (*Cursor, error) {
 	if err != nil {
 		return nil, err
 	}
-	return r.execute(text, toks, nil, params)
+	return r.execute(text, toks, params)
 }
 
 func (r *Reader) statementText(text string) (string, []string, error) {
@@ -269,7 +269,7 @@ func (r *Reader) statementText(text string) (string, []string, error) {
 	return text, toks, nil
 }
 
-func (r *Reader) execute(text string, toks []string, plan *admit.Plan, params Parameters) (*Cursor, error) {
+func (r *Reader) execute(text string, toks []string, params Parameters) (*Cursor, error) {
 	cur := &Cursor{
 		reader: r, broker: r.s.store.in.Broker, RowCount: -1, isDML: isDMLToken(toks[0]),
 		roots: []string{r.s.store.leases["main"].RootID},
@@ -282,7 +282,7 @@ func (r *Reader) execute(text string, toks []string, plan *admit.Plan, params Pa
 		s.reader = cur
 		s.params = params
 		defer func() { s.reader = nil; s.params = Parameters{}; s.bindings = nil; s.arguments = nil }()
-		if err := s.statement(r.ctx, text, toks, plan); err != nil {
+		if err := s.statement(r.ctx, text, toks); err != nil {
 			err = nameLimit(err, ReaderRowLimit)
 			report(r.ctx, &err)
 			cur.err = &diagnostic{err}

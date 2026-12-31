@@ -96,7 +96,7 @@ func (e *evaluator) Authorize(ctx context.Context, route queryengine.RouteContex
 	if err == nil {
 		defer func() { _ = reader.Close() }()
 		var facts sqlshape.AuthorizerFacts
-		if _, facts, err = prepareWatch(reader, req); err == nil {
+		if facts, err = prepareWatch(reader, req); err == nil {
 			if analysis, refusal := sqlshape.Analyze(req, e.catalog, facts); refusal == nil && len(analysis.BoundIDs) != 0 {
 				facts.IDKinds, err = reader.idKinds(analysis.BoundIDs)
 			}
@@ -112,30 +112,30 @@ func (e *evaluator) Authorize(ctx context.Context, route queryengine.RouteContex
 
 // prepareWatch distinguishes a read outside the recipient's reach from a
 // permitted read whose owner is unavailable.
-func prepareWatch(reader *watchReader, req sqlshape.AnalyzeRequest) (*shell.Prepared, sqlshape.AuthorizerFacts, error) {
+func prepareWatch(reader *watchReader, req sqlshape.AnalyzeRequest) (sqlshape.AuthorizerFacts, error) {
 	prepared, err := reader.Prepare(req.SQL)
 	if denied, ok := shell.RecordsDenied(err); ok {
-		return nil, sqlshape.AuthorizerFacts{Compiled: true, Stopped: true, Withheld: []string{string(denied.Relation)}}, nil
+		return sqlshape.AuthorizerFacts{Compiled: true, Stopped: true, Withheld: []string{string(denied.Relation)}}, nil
 	}
 	if function, ok := shell.FunctionRefused(err); ok {
-		return nil, sqlshape.AuthorizerFacts{Compiled: true, Stopped: true, Functions: []string{function}, CompileError: err.Error()}, nil
+		return sqlshape.AuthorizerFacts{Compiled: true, Stopped: true, Functions: []string{function}, CompileError: err.Error()}, nil
 	}
 	if err != nil {
 		// A dropped object or column can leave no statement to analyze.
 		if len(req.Saved.Objects) != 0 {
 			lost, checkErr := reader.missingInputs(req.Saved.Objects)
 			if checkErr != nil || len(lost.Removed)+len(lost.Redefined) > 0 {
-				return nil, lost, checkErr
+				return lost, checkErr
 			}
 		}
-		return nil, sqlshape.AuthorizerFacts{}, err
+		return sqlshape.AuthorizerFacts{}, err
 	}
 	plan, err := prepared.Facts()
 	if err != nil {
-		return nil, sqlshape.AuthorizerFacts{}, err
+		return sqlshape.AuthorizerFacts{}, err
 	}
 	if plan.Writes || plan.DDL {
-		return nil, sqlshape.AuthorizerFacts{CompileError: "watch statements only read"}, nil
+		return sqlshape.AuthorizerFacts{CompileError: "watch statements only read"}, nil
 	}
 	facts := sqlshape.AuthorizerFacts{Compiled: true, Schemas: plan.Schemas, TempObjects: plan.TempObjects, Functions: plan.Functions, Unserved: plan.Unserved, Roots: reader.roots}
 	for _, read := range plan.Reads {
@@ -161,11 +161,11 @@ func prepareWatch(reader *watchReader, req sqlshape.AnalyzeRequest) (*shell.Prep
 	if len(req.Saved.Objects) != 0 && !req.Saved.SameObjects(facts.Saved) {
 		lost, err := reader.missingInputs(req.Saved.Objects)
 		if err != nil {
-			return nil, sqlshape.AuthorizerFacts{}, err
+			return sqlshape.AuthorizerFacts{}, err
 		}
 		facts.Removed = lost.Removed
 	}
-	return prepared, facts, nil
+	return facts, nil
 }
 
 // missingInputs distinguishes a missing table from a missing column when
@@ -196,8 +196,8 @@ type watchAnswer struct {
 }
 
 // query runs one statement to its end.
-func (r *watchReader) query(prepared *shell.Prepared, args ...any) (watchAnswer, error) {
-	cursor, err := prepared.Execute(shell.Parameters{Positional: args})
+func (r *watchReader) query(statement string, args ...any) (watchAnswer, error) {
+	cursor, err := r.Execute(statement, shell.Parameters{Positional: args})
 	if err != nil {
 		return watchAnswer{}, err
 	}
@@ -435,11 +435,7 @@ func readCompleteBranches(ctx context.Context, source *watchSource, req sqlshape
 		}
 		defer func() { _ = reader.Close() }()
 		statement, params := compound.Only(snap.Columns, req.Params, branches...)
-		prepared, _, err := prepareWatch(reader, sqlshape.AnalyzeRequest{SQL: statement})
-		if err != nil {
-			return nil, false, err
-		}
-		answer, err := reader.query(prepared, watchArgs(params)...)
+		answer, err := reader.query(statement, watchArgs(params)...)
 		if err != nil {
 			return nil, false, err
 		}
@@ -474,7 +470,7 @@ func (e *evaluator) evaluate(ctx context.Context, reader *watchReader, clock *qu
 		req.SQL = sub.Analysis.EvaluatedSQL
 	}
 	req.ReAdmission = true
-	prepared, facts, err := prepareWatch(reader, req)
+	facts, err := prepareWatch(reader, req)
 	if err != nil {
 		err = reader.failure(ctx, err)
 		var failed *queryengine.EvalError
@@ -509,7 +505,7 @@ func (e *evaluator) evaluate(ctx context.Context, reader *watchReader, clock *qu
 	if snap.ClockValues, err = reader.clockValues(sub.Analysis.ClockComparisons); err != nil {
 		return snap, err
 	}
-	args := watchArgs(req.Params)
+	statement, args := req.SQL, watchArgs(req.Params)
 	if sub.Analysis.Mode == sqlshape.ModeOccurrence {
 		after, owed := sub.OccurrencesToRead(snap.OccurrenceEpoch)
 		least := slices.Min(append(slices.Clone(owed), after+1))
@@ -526,12 +522,10 @@ func (e *evaluator) evaluate(ctx context.Context, reader *watchReader, clock *qu
 		if err != nil {
 			return snap, err
 		}
-		if prepared, err = reader.Prepare(occurrencePage(req.SQL, occurrence.sequence)); err != nil {
-			return snap, err
-		}
+		statement = occurrencePage(req.SQL, occurrence.sequence)
 		args = append(args, least, after, string(owedJSON), int64(queryengine.OccurrencePageSize))
 	}
-	answer, err := reader.query(prepared, args...)
+	answer, err := reader.query(statement, args...)
 	if err != nil {
 		return snap, err
 	}
@@ -539,7 +533,7 @@ func (e *evaluator) evaluate(ctx context.Context, reader *watchReader, clock *qu
 	snap.HasMorePages = sub.Analysis.Mode == sqlshape.ModeOccurrence && len(answer.rows) == queryengine.OccurrencePageSize
 	snap.Rows = watchRows(answer.columns, answer.rows, occurrence, reader.Untrusted(), !reader.CopyState().HasNonPersistable())
 	if occurrence.zone != nil {
-		if err := nextGenerated(reader, clock, prepared, args, occurrence, sub.ExpiresAt, &snap); err != nil {
+		if err := nextGenerated(reader, clock, statement, args, occurrence, sub.ExpiresAt, &snap); err != nil {
 			return snap, err
 		}
 	}
@@ -674,12 +668,9 @@ func anyToParamValue(v any) sqlshape.ParamValue {
 
 func (r *watchReader) openOccurrences(source occurrenceSource) ([]int64, error) {
 	open := source.open
-	prepared, err := r.Prepare("SELECT " + quoteSQLIdent(source.sequence) + " FROM " + quoteSQLIdent(source.schema) + "." + quoteSQLIdent(string(source.name)) +
-		" WHERE kind = ? AND " + quoteSQLIdent(open.StateKey) + " IN (SELECT id FROM " + quoteSQLIdent(open.StateRelation) + " WHERE state = ?)")
-	if err != nil {
-		return nil, err
-	}
-	answer, err := r.query(prepared, open.EventKind, open.OpenState)
+	statement := "SELECT " + quoteSQLIdent(source.sequence) + " FROM " + quoteSQLIdent(source.schema) + "." + quoteSQLIdent(string(source.name)) +
+		" WHERE kind = ? AND " + quoteSQLIdent(open.StateKey) + " IN (SELECT id FROM " + quoteSQLIdent(open.StateRelation) + " WHERE state = ?)"
+	answer, err := r.query(statement, open.EventKind, open.OpenState)
 	if err != nil {
 		return nil, err
 	}
@@ -692,7 +683,7 @@ func (r *watchReader) openOccurrences(source occurrenceSource) ([]int64, error) 
 	return out, nil
 }
 
-func nextGenerated(reader *watchReader, clock *questionrelations.Clock, prepared *shell.Prepared, args []any, source occurrenceSource, expires time.Time, snap *queryengine.EvalSnapshot) error {
+func nextGenerated(reader *watchReader, clock *questionrelations.Clock, statement string, args []any, source occurrenceSource, expires time.Time, snap *queryengine.EvalSnapshot) error {
 	for i := range snap.Rows {
 		due := questionrelations.MinuteDue(source.zone, snap.Rows[i].OccurrenceSeq)
 		snap.Rows[i].DueInstant = &due
@@ -702,7 +693,7 @@ func nextGenerated(reader *watchReader, clock *questionrelations.Clock, prepared
 		snap.GeneratedUntil = expires
 	}
 	clock.After, clock.Until = clock.Now, snap.GeneratedUntil
-	answer, err := reader.query(prepared, args...)
+	answer, err := reader.query(statement, args...)
 	if err != nil {
 		return err
 	}
@@ -721,11 +712,8 @@ func (r *watchReader) clockValues(comparisons []sqlshape.ClockComparison) ([]que
 		if key := [2]string{compared.Relation, compared.Column}; !seen[key] {
 			seen[key] = true
 			column := quoteSQLIdent(compared.Column)
-			prepared, err := r.Prepare("SELECT DISTINCT " + column + " FROM " + quoteRelation(compared.Relation) + " WHERE " + column + " IS NOT NULL")
-			if err != nil {
-				return nil, err
-			}
-			answer, err := r.query(prepared)
+			statement := "SELECT DISTINCT " + column + " FROM " + quoteRelation(compared.Relation) + " WHERE " + column + " IS NOT NULL"
+			answer, err := r.query(statement)
 			if err != nil {
 				return nil, err
 			}
@@ -742,12 +730,9 @@ func (r *watchReader) clockValues(comparisons []sqlshape.ClockComparison) ([]que
 func (r *watchReader) idKinds(bound map[string][]sqlshape.ParamValue) (map[string]string, error) {
 	kinds := map[string]string{}
 	for relation, ids := range bound {
-		prepared, err := r.Prepare("SELECT kind FROM " + quoteRelation(relation) + " WHERE id = ? LIMIT 1")
-		if err != nil {
-			return nil, err
-		}
+		statement := "SELECT kind FROM " + quoteRelation(relation) + " WHERE id = ? LIMIT 1"
 		for _, id := range ids {
-			answer, err := r.query(prepared, id.Any())
+			answer, err := r.query(statement, id.Any())
 			if err != nil {
 				return nil, err
 			}
