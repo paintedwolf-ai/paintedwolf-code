@@ -1,15 +1,75 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/cmd/internal/denvocab"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/denvocabtest"
 )
+
+type renderedVocab struct {
+	ConstName  string
+	SchemaName string
+	Members    []denvocab.Member
+}
+
+func parseRenderedDenVocab(t *testing.T, raw []byte) ([]string, map[string]renderedVocab) {
+	t.Helper()
+	lines := strings.Split(string(raw), "\n")
+	var imports []string
+	exports := make(map[string]renderedVocab)
+
+	inImports := false
+	var current *renderedVocab
+	for _, line := range lines {
+		switch {
+		case line == "import type {":
+			inImports = true
+		case inImports && line == `} from "./types.ts";`:
+			inImports = false
+		case inImports:
+			trimmed := strings.TrimSpace(line)
+			name, ok := strings.CutSuffix(trimmed, ",")
+			if !ok || name == "" {
+				t.Fatalf("malformed import line %q", line)
+			}
+			imports = append(imports, name)
+		case strings.HasPrefix(line, "export const ") && strings.HasSuffix(line, " = {"):
+			constName := strings.TrimSuffix(strings.TrimPrefix(line, "export const "), " = {")
+			current = &renderedVocab{ConstName: constName}
+		case current != nil && strings.HasPrefix(line, "} as const satisfies Record<string, ") && strings.HasSuffix(line, ">;"):
+			schemaName := strings.TrimSuffix(strings.TrimPrefix(line, "} as const satisfies Record<string, "), ">;")
+			current.SchemaName = schemaName
+			if _, dup := exports[schemaName]; dup {
+				t.Fatalf("duplicate rendered export for schema %s", schemaName)
+			}
+			exports[schemaName] = *current
+			current = nil
+		case current != nil:
+			trimmed := strings.TrimSpace(line)
+			key, rest, ok := strings.Cut(trimmed, ": ")
+			if !ok || !strings.HasSuffix(rest, ",") {
+				t.Fatalf("malformed member line in %s: %q", current.ConstName, line)
+			}
+			rawVal := strings.TrimSuffix(rest, ",")
+			var val string
+			if err := json.Unmarshal([]byte(rawVal), &val); err != nil {
+				t.Fatalf("unmarshal member value in %s.%s (%q): %v", current.ConstName, key, rawVal, err)
+			}
+			current.Members = append(current.Members, denvocab.Member{Key: key, Value: val})
+		}
+	}
+	if inImports || current != nil {
+		t.Fatalf("unclosed block in rendered vocab output")
+	}
+	return imports, exports
+}
 
 func TestRenderDenVocabGeneratesTypedConstantNamespaces(t *testing.T) {
 	t.Parallel()
@@ -34,22 +94,55 @@ func TestRenderDenVocabGeneratesTypedConstantNamespaces(t *testing.T) {
 `)
 	got, err := renderDenVocab(source)
 	testutil.FailErr(t, "render Den vocab", err)
-	text := string(got)
 
-	wantSnippets := []string{
-		"import type {\n  CompletionReportDefectCode,\n  EventTopic,\n  LLMCallStatus,\n  SourceEncoding,\n} from \"./types.ts\";",
-		"export const COMPLETION_REPORT_DEFECT_CODE = {\n  REPORT_FENCE_UNREADABLE: \"REPORT_FENCE_UNREADABLE\",\n} as const satisfies Record<string, CompletionReportDefectCode>;",
-		"export const EVENT_TOPIC = {\n  SESSION: \"session\",\n  WATCH_UPDATED: \"watch.updated\",\n} as const satisfies Record<string, EventTopic>;",
-		"export const LLM_CALL_STATUS = {\n  RUNNING: \"running\",\n  COMPLETED: \"completed\",\n} as const satisfies Record<string, LLMCallStatus>;",
-		"export const SOURCE_ENCODING = {\n  UTF_8: \"utf-8\",\n  UTF_16LE_BOM: \"utf-16le-bom\",\n} as const satisfies Record<string, SourceEncoding>;",
+	imports, exports := parseRenderedDenVocab(t, got)
+	wantImports := []string{
+		"CompletionReportDefectCode",
+		"EventTopic",
+		"LLMCallStatus",
+		"SourceEncoding",
 	}
-	for _, want := range wantSnippets {
-		if !strings.Contains(text, want) {
-			t.Fatalf("missing expected snippet:\n%s\n\nin output:\n%s", want, text)
-		}
+	if !reflect.DeepEqual(imports, wantImports) {
+		t.Fatalf("imports = %v, want %v", imports, wantImports)
 	}
-	if strings.Contains(text, "NonEnumObject") {
-		t.Fatalf("non-enum schema should not be emitted:\n%s", text)
+	wantExports := map[string]renderedVocab{
+		"CompletionReportDefectCode": {
+			ConstName:  "COMPLETION_REPORT_DEFECT_CODE",
+			SchemaName: "CompletionReportDefectCode",
+			Members: []denvocab.Member{
+				{Key: "REPORT_FENCE_UNREADABLE", Value: "REPORT_FENCE_UNREADABLE"},
+			},
+		},
+		"EventTopic": {
+			ConstName:  "EVENT_TOPIC",
+			SchemaName: "EventTopic",
+			Members: []denvocab.Member{
+				{Key: "SESSION", Value: "session"},
+				{Key: "WATCH_UPDATED", Value: "watch.updated"},
+			},
+		},
+		"LLMCallStatus": {
+			ConstName:  "LLM_CALL_STATUS",
+			SchemaName: "LLMCallStatus",
+			Members: []denvocab.Member{
+				{Key: "RUNNING", Value: "running"},
+				{Key: "COMPLETED", Value: "completed"},
+			},
+		},
+		"SourceEncoding": {
+			ConstName:  "SOURCE_ENCODING",
+			SchemaName: "SourceEncoding",
+			Members: []denvocab.Member{
+				{Key: "UTF_8", Value: "utf-8"},
+				{Key: "UTF_16LE_BOM", Value: "utf-16le-bom"},
+			},
+		},
+	}
+	if !reflect.DeepEqual(exports, wantExports) {
+		t.Fatalf("exports = %+v\nwant    = %+v", exports, wantExports)
+	}
+	if _, ok := exports["NonEnumObject"]; ok {
+		t.Fatalf("non-enum schema should not be emitted")
 	}
 }
 
@@ -105,30 +198,41 @@ func TestDenVocabCoversAllBundledStringEnums(t *testing.T) {
 	openapiRaw, err := os.ReadFile(filepath.Join(repoRoot, "docs", "openapi.yaml"))
 	testutil.FailErr(t, "read openapi.yaml", err)
 
-	vocabs, err := loadDenVocabSchemas(openapiRaw)
-	testutil.FailErr(t, "load Den vocab schemas", err)
-	if len(vocabs) == 0 {
-		t.Fatal("expected OpenAPI string enum schemas")
+	rendered, err := renderDenVocab(openapiRaw)
+	testutil.FailErr(t, "render Den vocab", err)
+	imports, exports := parseRenderedDenVocab(t, rendered)
+	if len(exports) == 0 {
+		t.Fatal("expected rendered OpenAPI string enum schemas")
 	}
 
-	bySchema := make(map[string][]string, len(vocabs))
-	for _, v := range vocabs {
-		vals := make([]string, len(v.Members))
-		for i, m := range v.Members {
-			vals[i] = m.Value
-		}
-		bySchema[v.SchemaName] = vals
+	importedSet := make(map[string]bool, len(imports))
+	for _, name := range imports {
+		importedSet[name] = true
 	}
 
 	want := denvocabtest.StringEnums(t, openapiRaw)
 	for name, values := range want {
-		if !reflect.DeepEqual(bySchema[name], values) {
-			t.Errorf("Den schema %s members = %v, want %v", name, bySchema[name], values)
+		got, ok := exports[name]
+		if !ok {
+			t.Errorf("rendered Den vocab missing schema %s", name)
+			continue
+		}
+		if !importedSet[name] {
+			t.Errorf("rendered Den vocab missing import for schema %s", name)
+		}
+		wantConst := denvocab.Key(name)
+		if got.ConstName != wantConst {
+			t.Errorf("Den schema %s const = %q, want %q", name, got.ConstName, wantConst)
+		}
+		wantMembers, err := denvocab.Members(name, values)
+		testutil.FailErr(t, "validate expected members for "+name, err)
+		if !reflect.DeepEqual(got.Members, wantMembers) {
+			t.Errorf("Den schema %s rendered members = %+v, want %+v", name, got.Members, wantMembers)
 		}
 	}
-	for name := range bySchema {
+	for name := range exports {
 		if _, ok := want[name]; !ok {
-			t.Errorf("unexpected Den schema %s", name)
+			t.Errorf("unexpected rendered Den schema %s", name)
 		}
 	}
 }
