@@ -171,6 +171,8 @@ def run_case(case: dict, plan: dict, root: Path, work: Path, config: Path, evide
         verify_semantics(config, fixture, after, evidence, "activated", published=published)
         installation.launch()
         restart = installation.healthy(plan["candidate"]["version"])
+        if restart["health"].get("schema_version") != plan["schema_version"]:
+            raise ValueError("restarted engine has an unexpected schema")
         verify_preferences(preferences, case["channel"])
         installation.stop()
         verify_semantics(config, fixture, restart, evidence, "restarted", published=published)
