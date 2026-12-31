@@ -229,11 +229,23 @@ def install_cask(dmg: Path, release: str, work: Path) -> dict:
                  "--version", release, "--sha256", hashlib.sha256(dmg.read_bytes()).hexdigest(),
                  "--base-url", base, "--output", str(directory / f"{token}.rb")])
             run(["brew", "install", "--cask", f"{tap}/{token}"], env=environment)
-            installed = plistlib.loads((application / "Contents/Info.plist").read_bytes())["CFBundleShortVersionString"]
-            recorded = json.loads(marker.read_text())
-            if recorded != {"install_source": "homebrew_cask", "release_channel": "preview"} or marker.stat().st_mode & 0o777 != 0o600:
-                raise ValueError("the cask did not record a private preview install marker")
-            run(["brew", "uninstall", "--cask", f"{tap}/{token}"], env=environment)
+            expected_short = release.split("-", 1)[0].split("+", 1)[0]
+            try:
+                installed_short = plistlib.loads((application / "Contents/Info.plist").read_bytes())["CFBundleShortVersionString"]
+                installed = (application / "Contents/Resources/release-version").read_text().strip()
+                if installed != release:
+                    raise ValueError(
+                        f"the installed app release-version {installed!r} does not match release {release!r}"
+                    )
+                if installed_short != expected_short:
+                    raise ValueError(
+                        f"the installed app CFBundleShortVersionString {installed_short!r} does not match {expected_short!r}"
+                    )
+                recorded = json.loads(marker.read_text())
+                if recorded != {"install_source": "homebrew_cask", "release_channel": "preview"} or marker.stat().st_mode & 0o777 != 0o600:
+                    raise ValueError("the cask did not record a private preview install marker")
+            finally:
+                run(["brew", "uninstall", "--cask", f"{tap}/{token}"], env=environment)
             if application.exists() or marker.exists():
                 raise ValueError("uninstalling the cask left the app or its install marker")
         finally:
