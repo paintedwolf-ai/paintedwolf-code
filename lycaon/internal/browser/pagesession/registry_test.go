@@ -120,8 +120,8 @@ func TestRegistryFindByTargetAndTargetURL(t *testing.T) {
 	entry, err := reg.Open(ctx, "sess-find", held)
 	testutil.FailErr(t, "Open", err)
 
-	if got := reg.TargetURL("sess-find", entry.ID); got != entry.TargetURL {
-		t.Fatalf("TargetURL = %q, want %q", got, entry.TargetURL)
+	if got := reg.TargetURL("sess-find", entry.ID); got != entry.Held.CurrentURL() {
+		t.Fatalf("TargetURL = %q, want %q", got, entry.Held.CurrentURL())
 	}
 	if got := reg.TargetURL("sess-find", "no-such-page"); got != "" {
 		t.Fatalf("unknown page id returned %q", got)
@@ -131,7 +131,7 @@ func TestRegistryFindByTargetAndTargetURL(t *testing.T) {
 		t.Fatal("TargetURL bumped LastUsed")
 	}
 
-	target := browser.PageTarget{URL: entry.TargetURL, RootDir: held.RootDir}
+	target := browser.PageTarget{URL: held.TargetURL, RootDir: held.RootDir}
 	id, ok := reg.FindByTarget("sess-find", target)
 	if !ok || id != entry.ID {
 		t.Fatalf("FindByTarget = (%q, %v), want (%q, true)", id, ok, entry.ID)
@@ -140,7 +140,7 @@ func TestRegistryFindByTargetAndTargetURL(t *testing.T) {
 		t.Fatal("FindByTarget matched an unheld target")
 	}
 	// Every project_dir page shares one synthetic origin; the served tree tells them apart.
-	if _, ok := reg.FindByTarget("sess-find", browser.PageTarget{URL: entry.TargetURL, RootDir: t.TempDir()}); ok {
+	if _, ok := reg.FindByTarget("sess-find", browser.PageTarget{URL: held.TargetURL, RootDir: t.TempDir()}); ok {
 		t.Fatal("FindByTarget matched a different project tree at the same URL")
 	}
 	if _, ok := reg.FindByTarget("other-session", target); ok {

@@ -193,8 +193,13 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 	if len(pathSubject.Create) > 0 {
 		var createErr error
 		creations, createErr = hitl.ApprovedCreationsForSubject(pathSubject)
-		if createErr != nil && in.CreateDirectory {
-			return out, createErr
+		if createErr != nil {
+			if in.CreateDirectory {
+				return out, createErr
+			}
+			// Only refuse early when the host itself is asked to create the
+			// directory; otherwise still ask without host-side creations.
+			pathSubject.Create = nil
 		}
 	}
 	// The posture decides whether declared authority needs a prompt.

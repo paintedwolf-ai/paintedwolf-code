@@ -46,7 +46,7 @@ func TestDeliveryGatesRequireSessionLandingScans(t *testing.T) {
 		{name: "historical delegation evidence satisfies gate", evidence: true, histEvidence: true, want: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			scan := &api.CodeScan{ID: "scan", Status: api.CodeScanStatusComplete, SourceSnapshotID: "current"}
+			scan := &api.CodeScan{ScanSource: api.ScanSource{SourceSnapshotID: "current"}, ID: "scan", Status: api.CodeScanStatusComplete}
 			if tc.histEvidence {
 				scan.DelegationID = "dep-hist"
 			}

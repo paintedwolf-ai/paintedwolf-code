@@ -50,29 +50,6 @@ func BuildBoardRollup(scan *api.CodeScan) BoardRollup {
 	return rollup
 }
 
-// ApplyBoardRollup copies rollup fields onto BoardScanSummary.
-func ApplyBoardRollup(summary *api.BoardScanSummary, scan *api.CodeScan) {
-	if summary == nil || scan == nil {
-		return
-	}
-	rollup := BuildBoardRollup(scan)
-	if rollup.HeadShort != "" {
-		summary.HeadShort = rollup.HeadShort
-	}
-	if len(rollup.FindingsByLevel) > 0 {
-		summary.FindingsByLevel = rollup.FindingsByLevel
-	}
-	if len(rollup.FindingsByKind) > 0 {
-		summary.FindingsByKind = rollup.FindingsByKind
-	}
-	if rollup.UnmappedSAST > 0 {
-		summary.UnmappedCount = rollup.UnmappedSAST
-	}
-	if len(rollup.TopLocations) > 0 {
-		summary.TopLocations = rollup.TopLocations
-	}
-}
-
 // CountFindingsByKind tallies findings by properties.lycaon.kind.
 func CountFindingsByKind(findings []api.SecurityFinding) map[string]int {
 	if len(findings) == 0 {
@@ -163,7 +140,7 @@ func primaryLocation(f api.SecurityFinding) (uri string, line int) {
 		return "", 0
 	}
 	loc := f.Locations[0]
-	return strings.TrimSpace(loc.URI), loc.StartLine
+	return loc.URI, loc.StartLine
 }
 
 const boardCompareTopNewCap = 2

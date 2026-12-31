@@ -48,7 +48,6 @@ var readerFactConstraints = map[string]map[string]string{
 		"can_spawn_implementer":      srcSpawnRoster,
 		"can_spawn_web_research":     srcSpawnRoster,
 		"can_spawn_workers":          srcSpawnRoster,
-		"card_edit_deferred":         srcCoordinatorOnlyFacts,
 		"card_may_dispatch":          srcCoordinatorOnlyFacts,
 		"card_may_edit":              srcCoordinatorOnlyFacts,
 		"card_may_run":               srcCoordinatorOnlyFacts,

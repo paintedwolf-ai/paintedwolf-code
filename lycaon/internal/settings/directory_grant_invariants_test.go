@@ -75,7 +75,9 @@ func TestBroadAttachedRootsRetainSensitiveReadReview(t *testing.T) {
 				t.Fatalf("root %q concealed protected read %q: %+v", root, path, result)
 			}
 			wantPath := pathgrant.Canonical(path)
-			for _, offer := range review.GrantOffers(action, result) {
+			offers, offerErr := review.GrantOffers(action, result)
+			testutil.FailErr(t, "build approval offers", offerErr)
+			for _, offer := range offers {
 				access := offer.Grant.Predicate.Path
 				if access == nil || access.Tree || access.Access != pathgrant.AccessRead || access.Path != wantPath {
 					t.Fatalf("protected read authority widened: %+v", offer)

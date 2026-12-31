@@ -492,6 +492,8 @@ var (
 	ScanPassNotFound                            = Code{"SCAN_PASS_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	ScanProjectDirHost                          = Code{"SCAN_PROJECT_DIR_HOST", api.ToolResultUiVisibilityBenign}
 	ScanQueryAccountingInactive                 = Code{"SCAN_QUERY_ACCOUNTING_INACTIVE", api.ToolResultUiVisibilityBenign}
+	ScanReceipt                                 = Code{"SCAN_RECEIPT", api.ToolResultUiVisibilityBenign}
+	ScanWorkerEvidence                          = Code{"SCAN_WORKER_EVIDENCE", api.ToolResultUiVisibilityBenign}
 	SecretGenerateInvalid                       = Code{"SECRET_GENERATE_INVALID", api.ToolResultUiVisibilityBenign}
 	SecretRedactedReceipt                       = Code{"SECRET_REDACTED_RECEIPT", api.ToolResultUiVisibilityBenign}
 	SecretReferenceAgentUseExpired              = Code{"SECRET_REFERENCE_AGENT_USE_EXPIRED", api.ToolResultUiVisibilityBenign}
@@ -585,6 +587,8 @@ var (
 	SynthHandleNotInLegs                        = Code{"SYNTH_HANDLE_NOT_IN_LEGS", api.ToolResultUiVisibilityBenign}
 	SynthNoNewEvidence                          = Code{"SYNTH_NO_NEW_EVIDENCE", api.ToolResultUiVisibilityBenign}
 	SynthUrlNotObserved                         = Code{"SYNTH_URL_NOT_OBSERVED", api.ToolResultUiVisibilityBenign}
+	SystemPathRefused                           = Code{"SYSTEM_PATH_REFUSED", api.ToolResultUiVisibilityBenign}
+	SystemPathUnavailable                       = Code{"SYSTEM_PATH_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	TaskReviewFreshWorkspaceRequired            = Code{"TASK_REVIEW_FRESH_WORKSPACE_REQUIRED", api.ToolResultUiVisibilityBenign}
 	TaskScopeProfileReadOnly                    = Code{"TASK_SCOPE_PROFILE_READ_ONLY", api.ToolResultUiVisibilityBenign}
 	TaskScopeReadMutationDenied                 = Code{"TASK_SCOPE_READ_MUTATION_DENIED", api.ToolResultUiVisibilityBenign}

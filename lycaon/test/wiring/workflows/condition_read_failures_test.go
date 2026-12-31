@@ -295,8 +295,9 @@ func seedConditionSources(t *testing.T, h *wiring.Harness, dir string) rules.Eva
 		VALUES ('reads-job', ?, ?, ?, 'reads-child', 'implementer', 'fixture', 'fixture', 'local', 'complete', ?)`, testdbseed.DefaultProjectID, dir, sess.ID, now)
 	testutil.FailErr(t, "insert worker job", err)
 	testutil.FailErr(t, "insert scan", scan.NewSQLStore(h.DB).Runs.Insert(ctx, api.CodeScan{
-		ID: "reads-scan", CanonicalPath: dir, SessionID: sess.ID, Categories: []api.ScanCategory{api.ScanCategorySecurity},
-		Status: api.CodeScanStatusComplete, CreatedAt: time.Now().UTC(), DelegationID: "reads", SourceSnapshotID: "reads", Trigger: api.ScanTriggerManual,
+		ScanSource: api.ScanSource{SourceSnapshotID: "reads"},
+		ID:         "reads-scan", CanonicalPath: dir, SessionID: sess.ID, Categories: []api.ScanCategory{api.ScanCategorySecurity},
+		Status: api.CodeScanStatusComplete, CreatedAt: time.Now().UTC(), DelegationID: "reads", Trigger: api.ScanTriggerManual,
 	}, nil, ""))
 	_, err = h.DB.ExecContext(ctx, `INSERT INTO landed_changes (id, worker_job_id, canonical_path, scan_required, scan_id, created_at) VALUES ('reads-landed', 'reads-job', ?, 1, 'reads-scan', ?)`, dir, now)
 	testutil.FailErr(t, "insert landed change", err)

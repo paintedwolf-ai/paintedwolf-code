@@ -200,7 +200,7 @@ func (r *ToolDiscovery) discoverOne(ctx context.Context, entry MCPProviderEntry)
 	}
 	list, err := sess.ListTools(providerCtx)
 	if err != nil {
-		r.Connections.evictDeadSession(scope, entry.ID, err)
+		r.Connections.evictDeadSession(scope, entry.ID, sess, err)
 		return providerDiscovery{entry: entry, stage: "list_tools", err: err}
 	}
 	return providerDiscovery{entry: entry, tools: list}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -122,7 +123,9 @@ func moveToRecoveryArea(dest Destination) (Receipt, error) {
 	if err := os.MkdirAll(dest.dir, 0o700); err != nil {
 		return Receipt{}, err
 	}
-	_ = gitrepo.EnsureRecoveryExcluded(dest.source.Root)
+	if err := gitrepo.EnsureRecoveryExcluded(dest.source.Root); err != nil {
+		slog.Warn("the recovery folder could not be excluded from Git", "error", err)
+	}
 	relocate := dest.relocate
 	if relocate == nil {
 		relocate = fseffect.RelocateGuarded
