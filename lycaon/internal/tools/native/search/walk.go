@@ -4,7 +4,6 @@ import (
 	"errors"
 	"io/fs"
 	"math"
-	"path/filepath"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -398,18 +397,8 @@ func (w *walker) filter(bound projectpaths.BoundPath) (sandbox.ReadFilter, error
 	if err != nil {
 		return nil, err
 	}
-	profile := scope.Profile
-	if leftOut := sandbox.LeftOutFilesFrom(w.inv.ctx); leftOut != nil {
-		base := profile
-		profile = func(rel string, isDir bool) bool {
-			if base != nil && !base(rel, isDir) {
-				return false
-			}
-			return !leftOut.Leave(filepath.Join(root, filepath.FromSlash(rel)))
-		}
-	}
-	w.filters[root] = profile
-	return profile, nil
+	w.filters[root] = scope.Filter
+	return scope.Filter, nil
 }
 
 // identity names a followed directory for cycle detection.
