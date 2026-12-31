@@ -61,8 +61,8 @@ describe("outbox relay retirement boundaries", () => {
       ]);
       const outbox = memoryDocumentOutbox();
       const client = stubClient({
-        syncEditorDocument: (projectId, documentId, input) => hosts.get(documentId)!.sync(projectId, documentId, input),
-        submitEditorDocumentUpdate: (projectId, documentId, input) => hosts.get(documentId)!.submit(projectId, documentId, input),
+        syncEditorDocument: (projectId: string, documentId: string, input: Parameters<DocumentFixture["sync"]>[2]) => hosts.get(documentId)!.sync(projectId, documentId, input),
+        submitEditorDocumentUpdate: (projectId: string, documentId: string, input: Parameters<DocumentFixture["submit"]>[2]) => hosts.get(documentId)!.submit(projectId, documentId, input),
         createEditorDocumentSnapshot: vi.fn(async (_projectId, documentId) => hosts.get(documentId)!.snapshot()),
       });
       for (const [host, text] of [[first, "Pending first"], [second, "Pending second"]] as const) {
