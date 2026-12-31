@@ -2,7 +2,6 @@ import { createEffect, createMemo, createSignal, onCleanup, untrack } from "soli
 import type {
   ContributionSearchResult,
   ContributionSearchSource,
-  SearchHit,
   SearchResponse,
   SourceIndexRootCoverage,
   SourceRevisionComparison,
@@ -29,12 +28,19 @@ import { createSourceSearchRefresh } from "../../search/source-search-refresh.ts
 import { type SearchMatchPrefs } from "../../search/search-match-prefs.ts";
 import {
   crossbarArm,
+  shouldRunCrossbarServerSearch,
   type CrossbarLineTarget,
   type CrossbarSymbolRow,
 } from "../../search/crossbar-model.ts";
 import type { CrossbarMode } from "../../search/crossbar-modes.ts";
 import { contributionFrame } from "../../contributions/contribution-store.ts";
-import { createCrossbarRequests, SEARCH_DEBOUNCE_MS } from "./crossbar-requests.ts";
+import {
+  createCrossbarRequests,
+  crossbarHitsRequestKey,
+  EMPTY_HITS_PAGE,
+  SEARCH_DEBOUNCE_MS,
+  type CrossbarHitsPage,
+} from "./crossbar-requests.ts";
 import { sourceDisabledLabel } from "./CrossbarResults.tsx";
 import { SOURCE_INDEX_STATE } from "../../api/vocab.generated.ts";
 
@@ -94,7 +100,8 @@ export type UseCrossbarDataSourcesOptions = {
 };
 
 export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
-  const [hits, setHits] = createSignal<SearchHit[]>([]);
+  const [hitsPage, setHitsPage] = createSignal<CrossbarHitsPage>(EMPTY_HITS_PAGE);
+  const hits = () => hitsPage().hits;
   const [searching, setSearching] = createSignal(false);
   const [indexPage, setIndexPage] = createSignal<IndexPage>(EMPTY_INDEX_PAGE);
   const [indexing, setIndexing] = createSignal(false);
@@ -145,6 +152,26 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
     return sourceResultsMatch(source.id, activeSourceQuery());
   };
 
+  const currentHitsRequestKey = () =>
+    crossbarHitsRequestKey(
+      options.query(),
+      options.mode(),
+      options.originProjectId(),
+      sessionId(),
+      options.matchPrefs(),
+    );
+
+  const hitsResultsCurrent = () => {
+    if (activeSource()) return true;
+    if (!shouldRunCrossbarServerSearch(options.query().trim(), options.mode(), hasLocalFileArm())) {
+      return true;
+    }
+    return hitsPage().key === currentHitsRequestKey();
+  };
+
+  const hitsResultsFailed = () =>
+    hitsPage().key === currentHitsRequestKey() && hitsPage().failed;
+
   const { runSearch, scheduleSearch, cancelWhenClosed, dispose: disposeSearchRequests } = createCrossbarRequests({
     open: options.open,
     originProjectId: options.originProjectId,
@@ -153,7 +180,7 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
     hasLocalFileArm,
     activeSource,
     matchPrefs: options.matchPrefs,
-    setHits,
+    setHitsPage,
     setSearchCoverage,
     setSearchErrorNote,
     setSearching,
@@ -173,7 +200,7 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
     const query = untrack(() => options.open() ? options.query() : undefined, false);
     setRevisions(EMPTY_REVISIONS);
     if (query === undefined) return;
-    setHits([]);
+    setHitsPage(EMPTY_HITS_PAGE);
     setSearchCoverage(null);
     scheduleSearch(query);
   }, { defer: true });
@@ -513,7 +540,7 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
   });
 
   const resetSearchState = () => {
-    setHits([]);
+    setHitsPage(EMPTY_HITS_PAGE);
     setSearchErrorNote("");
     setSearchCoverage(null);
     setSearching(false);
@@ -527,6 +554,8 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
   return {
     projectId,
     hits,
+    hitsResultsCurrent,
+    hitsResultsFailed,
     searchBusy,
     indexPage,
     symbolRows,

@@ -119,6 +119,8 @@ export function Crossbar(props: CrossbarProps) {
   const {
     projectId,
     hits,
+    hitsResultsCurrent,
+    hitsResultsFailed,
     searchBusy,
     indexPage,
     symbolRows,
@@ -155,6 +157,7 @@ export function Crossbar(props: CrossbarProps) {
   let inputEl: HTMLInputElement | undefined;
   let modesEl: HTMLDivElement | undefined;
   let lastActiveRowId: string | undefined;
+  let userSelectedRow = false;
   let restoreFocusOnClose = true;
 
   const cancelAwaitingActivation = () => {
@@ -163,6 +166,7 @@ export function Crossbar(props: CrossbarProps) {
 
   const resetActiveSelection = () => {
     lastActiveRowId = undefined;
+    userSelectedRow = false;
     setActiveIndex(0);
   };
 
@@ -316,6 +320,7 @@ export function Crossbar(props: CrossbarProps) {
     setActiveIndex(index);
   };
   const moveActive = (delta: 1 | -1) => {
+    userSelectedRow = true;
     setActiveTo(nextCrossbarIndex(activeIndex(), selectionLength(), delta));
   };
 
@@ -546,17 +551,34 @@ export function Crossbar(props: CrossbarProps) {
       return;
     }
     const currentRows = selectable();
-    // Enter waits for an active search result.
-    if (searchBusy() && currentRows.every((r) => r.kind === "escalate")) {
-      setAwaitingActivation(true);
-      return;
-    }
     const row = currentRows[activeIndex()];
+    if (!userSelectedRow) {
+      const localRow =
+        row &&
+        (row.kind === "action" ||
+          row.kind === "line" ||
+          row.kind === "outside" ||
+          row.kind === "goto" ||
+          row.kind === "recent");
+      if (!localRow) {
+        if (searchBusy() || !hitsResultsCurrent()) {
+          setAwaitingActivation(true);
+          return;
+        }
+        if (hitsResultsFailed()) {
+          return;
+        }
+      }
+    }
     if (row) activateRow(row);
   };
 
   createEffect(
-    () => awaitingActivation() && (activeSource() ? sourceResultsCurrent() && !sourcePending() : !searchBusy()),
+    () =>
+      awaitingActivation() &&
+      (activeSource()
+        ? sourceResultsCurrent() && !sourcePending()
+        : !searchBusy() && hitsResultsCurrent()),
     (ready) => {
       if (!ready) return;
       setAwaitingActivation(false);
