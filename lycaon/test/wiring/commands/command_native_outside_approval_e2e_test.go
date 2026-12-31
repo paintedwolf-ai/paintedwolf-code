@@ -1,7 +1,6 @@
 package commands
 
 import (
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -163,26 +163,43 @@ func TestDeletesInBracesNameEveryPath(t *testing.T) {
 				args["capability_request"] = map[string]any{"write_root": outside}
 			}
 			s := p.programWithArgs(t, args, wire.CreateSessionRequest{}, "")
-			cards := runCommandApprovingAll(t, s)
+			var targets []wire.ApprovalTarget
+			named := false
+			runCommandApprovingAll(t, s, func(plan wire.ApprovalPlan) {
+				targets = append(targets, plan.Subject.Targets...)
+				if _, err := os.Lstat(kept); err == nil && slices.ContainsFunc(plan.Subject.Targets, func(target wire.ApprovalTarget) bool {
+					return targetNamesPath(target, kept)
+				}) {
+					named = true
+				}
+			})
 			_, statErr := os.Lstat(kept)
+			outcome := s.outcome(t, "program-1")
 			if tc.held {
 				if statErr != nil {
 					t.Fatalf("the rule did not hold the second path: %v", statErr)
 				}
+				if outcome.Refusal == nil || outcome.Refusal.Code != policycode.ApprovalRuleDenied.String() || outcome.Refusal.Details["rule_pattern"] != kept {
+					t.Fatalf("the rule is not the reason of the refusal: %+v", outcome.Refusal)
+				}
 				return
 			}
-			if outcome := s.outcome(t, "program-1"); !os.IsNotExist(statErr) || strings.Contains(outcome.Stdout, "build") {
+			if !os.IsNotExist(statErr) || strings.Contains(outcome.Stdout, "build") {
 				t.Fatalf("the delete left something: %v, outcome=%+v", statErr, outcome)
 			}
-			if !slices.ContainsFunc(cards, func(card wire.CheckpointEvent) bool {
-				shown, err := json.Marshal(card)
-				testutil.FailErr(t, "encode the card", err)
-				return strings.Contains(string(shown), kept)
-			}) {
-				t.Fatalf("%s was deleted, and no card of %d named it", kept, len(cards))
+			if !named {
+				t.Fatalf("%s was deleted, and no card asked for it while it was there: %+v", kept, targets)
 			}
 		})
 	}
+}
+
+// targetNamesPath reports whether a card's target is the path, or a command
+// with exactly that path among its words.
+func targetNamesPath(target wire.ApprovalTarget, path string) bool {
+	return slices.Contains(strings.FieldsFunc(target.Label, func(r rune) bool {
+		return strings.ContainsRune(" \n;,{}'\"", r)
+	}), path)
 }
 
 func TestDeclaredAbsentWriteRootCreatesOnlyAfterApproval(t *testing.T) {
