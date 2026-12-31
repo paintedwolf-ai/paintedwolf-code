@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -71,7 +72,7 @@ func TestProf10HandlerRulePreventsActualToolExecution(t *testing.T) {
 		Identity: tools.InvocationIdentity{SessionID: "handler-boundary",
 			Agent: "implement"},
 	})
-	if calls != 1 || ctrlErr == nil || ctrlErr.Error() != "handler failed" {
-		t.Fatalf("pre_invoke-only control: calls=%d err=%v, want calls=1 err='handler failed'", calls, ctrlErr)
+	if failure := toolrejection.AsToolReject(ctrlErr); calls != 1 || failure == nil || failure.Code != policycode.ToolOwnerFailed {
+		t.Fatalf("pre_invoke-only control: calls=%d err=%v, want one call and its owner's failure", calls, ctrlErr)
 	}
 }
