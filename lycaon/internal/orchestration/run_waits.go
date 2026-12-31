@@ -24,9 +24,9 @@ var ErrTopologyUnitNotFound = errors.New("topology unit not found")
 var ErrTopologyChangeRefused = errors.New("topology change refused")
 
 // awaitAnswer looks at the store until look reports that its answer is in. A
-// failed read is no answer and a paused run may be resumed, so the wait goes on;
-// it ends when what it waits for, or the run itself, is gone. While reads fail,
-// the run says that it waits for fact.
+// failed read is no answer, so the wait goes on; it ends when what it waits
+// for is gone or the run cannot continue (including a pause). While reads
+// fail, the run says that it waits for fact.
 func (o *OrchestratorImpl) awaitAnswer(ctx context.Context, workflowRunID, name string, fact runstate.UnreadFact, interval time.Duration, look func() (bool, error)) error {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -39,13 +39,13 @@ func (o *OrchestratorImpl) awaitAnswer(ctx context.Context, workflowRunID, name 
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if errors.Is(err, ErrTopologyUnitNotFound) || runstate.EndsRun(err) {
+		if _, notRunnable := runstate.IsNotRunnable(err); notRunnable || errors.Is(err, ErrTopologyUnitNotFound) || runstate.EndsRun(err) {
 			return err
 		}
 		if err == nil && answered {
 			return nil
 		}
-		if _, paused := runstate.IsNotRunnable(err); err != nil && !paused {
+		if err != nil {
 			if ended := o.runEnded(ctx, workflowRunID); ended != nil {
 				return ended
 			}
@@ -86,7 +86,7 @@ func (o *OrchestratorImpl) awaitWrite(ctx context.Context, workflowRunID, name s
 	err := o.awaitAnswer(ctx, workflowRunID, name, runstate.UnreadRun, unitLookInterval, func() (bool, error) {
 		result = write()
 		var notWritten *runstate.NotWrittenError
-		if _, notRunnable := runstate.IsNotRunnable(result); notRunnable || errors.As(result, &notWritten) {
+		if errors.As(result, &notWritten) {
 			return false, result
 		}
 		return true, nil
