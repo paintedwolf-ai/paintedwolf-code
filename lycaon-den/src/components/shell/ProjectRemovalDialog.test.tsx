@@ -31,14 +31,17 @@ describe("project removal review",()=>{
     fireEvent.click(assertNamedControl(screen.getByTestId("project-removal-confirm"), "button"));
     await expect(f.result).resolves.toEqual(["acme/eligible"]);
   });
-  it("keeps every extension when assessment fails",async()=>{
+  it("keeps every extension and names the unread command check when assessment fails",async()=>{
     const f=setup(null);
+    expect(screen.getByRole("dialog").textContent).toContain("Could not check whether background commands are running in this project");
     expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
     fireEvent.click(assertNamedControl(screen.getByTestId("project-removal-confirm"), "button"));
     await expect(f.result).resolves.toEqual([]);
   });
   it("cancels without authorizing deletion",async()=>{
-    const f=setup(assessment);fireEvent.click(assertNamedControl(screen.getByTestId("cancel"), "button"));await expect(f.result).resolves.toBeNull();
+    const f=setup(assessment);
+    expect(screen.getByRole("dialog").textContent).not.toContain("Could not check whether background commands");
+    fireEvent.click(assertNamedControl(screen.getByTestId("cancel"), "button"));await expect(f.result).resolves.toBeNull();
   });
   it("confirms project deletion when there are no extensions", async () => {
     const f = setup({ ...assessment, extensions: [] });
