@@ -440,7 +440,8 @@ func (b *serveBuilder) wireMCP() error {
 			b.execution.Host.Executor.Secrets.SetSecretMatcher(matcher)
 			b.execution.Host.Executor.Secrets.SetSecretIgnores(b.security.Ignores)
 		}
-		sourcecatalog.Process().SetSecretMatcher(matcher)
+		releaseCatalogMatcher := sourcecatalog.Process().SetSecretMatcher(matcher)
+		b.startup.resources.Track("source-catalog-secret-matcher", 160, func(context.Context) error { releaseCatalogMatcher(); return nil })
 		// Editor spans preview outbound screening.
 		b.security.Spans = secretspan.New(matcher)
 		b.security.BindTranscript(matcher, b.sessions.Manager.Runner.Transcript)
