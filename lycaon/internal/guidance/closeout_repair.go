@@ -135,8 +135,9 @@ func citationTargetsUnavailableBody(ev evidence.Ledger, citation citationmd.Cita
 
 // citationRepairOffer names a replacement the model can actually send for a refused
 // coordinate: the path form with the cited lines the path's numbered records showed,
-// and when they showed none of them the bare handle of its newest record. A coordinate on a worker's record may
-// have no other repair, since nothing lets the coordinator re-read for that worker.
+// and when they showed none of them the bare handle of its newest record. A coordinate
+// on a worker's record may have no other repair, since nothing lets the coordinator
+// re-read for that worker.
 func citationRepairOffer(roots evidence.CitationRoots, ev evidence.Ledger, citation citationmd.Citation) map[string]any {
 	if citation.Line <= 0 && citation.Path == "" {
 		return nil
