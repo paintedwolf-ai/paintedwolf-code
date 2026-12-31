@@ -116,7 +116,23 @@ func TestBuildBoardViewForensicIncludesNoticeAndTasks(t *testing.T) {
 	rawBaseline := testbaseline.FromFiles(t, "root", baseline)
 
 	snap := fixtureSnapshot()
+	snap.ActiveWorkflowRun = &api.WorkflowRun{
+		ID:           "run-forensic-1",
+		WorkflowID:   "bugbash",
+		CurrentPhase: "verify",
+		Status:       api.WorkflowRunStatusRunning,
+	}
 	snap.Workers = &api.BoardWorkersSlice{
+		"workers": []api.BoardWorker{{
+			Name:        "fixer",
+			AgentType:   "implementer",
+			State:       api.WorkerStateDelivered,
+			LatestJobID: "job-1",
+		}},
+		"promote_paths": []api.WorkerPromoteJobPathStatus{{
+			WorkerID: "job-1",
+			Paths:    []api.WorkerPromotePathStatus{{Path: "src/main.go", Status: api.WorkerPromotePathOutcomeApplied}},
+		}},
 		"tasks": []api.WorkerTask{{
 			ID:                    "job-1",
 			Status:                api.WorkerStatusComplete,
@@ -129,6 +145,15 @@ func TestBuildBoardViewForensicIncludesNoticeAndTasks(t *testing.T) {
 	snap.PackContentHash = PackContentHash(snap, time.Now().UTC())
 
 	view := BuildBoardView(&snap, "sess-1", api.BoardDetailLevelForensic, time.Now().UTC())
+	if view.ActiveWorkflowRun == nil || view.ActiveWorkflowRun.ID != "run-forensic-1" {
+		t.Fatalf("forensic active_workflow_run = %+v, want run-forensic-1", view.ActiveWorkflowRun)
+	}
+	if len(view.Workers) != 1 || view.Workers[0].Name != "fixer" {
+		t.Fatalf("forensic workers = %+v, want named worker fixer", view.Workers)
+	}
+	if len(view.PromotePaths) != 1 || view.PromotePaths[0].WorkerID != "job-1" {
+		t.Fatalf("forensic promote_paths = %+v, want job-1", view.PromotePaths)
+	}
 	if view.ForensicWorkers == nil {
 		t.Fatal("forensic_workers missing")
 	}

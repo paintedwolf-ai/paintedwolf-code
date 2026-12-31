@@ -86,6 +86,16 @@ not-a-pid row
             ["ps", "-eo", "pid,pcpu,user,args"], ["ps", "-eo", "pid,ppid"],
         ])
 
+    def test_failed_process_listing_is_not_a_quiet_host(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            listing = Path(temporary) / "ps"
+            listing.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+            listing.chmod(0o755)
+            with patch.dict(monitor_host.os.environ, {"PATH": temporary}):
+                for look in (monitor_host.scan_competing_processes, monitor_host.list_descendant_pids):
+                    with self.subTest(look=look.__name__), self.assertRaises(subprocess.CalledProcessError):
+                        look({100})
+
     def test_unavailable_host_metrics_use_stable_fallback(self):
         with (
             patch.object(monitor_host.os, "getloadavg", side_effect=OSError),

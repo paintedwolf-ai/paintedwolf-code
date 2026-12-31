@@ -64,6 +64,53 @@ var workerPaths = []invariants.Invariant{{
 		for _, group := range r.TypedPackages(invariants.Source...) {
 			syntax := group.Syntax()
 			for i, file := range group.Files {
+				copiedField := map[types.Object]string{}
+				fieldOf := func(expr ast.Expr) (string, bool) {
+					switch e := ast.Unparen(expr).(type) {
+					case *ast.SelectorExpr:
+						if fields[group.Info.Uses[e.Sel]] {
+							return e.Sel.Name, true
+						}
+					case *ast.Ident:
+						if name, ok := copiedField[group.Info.ObjectOf(e)]; ok {
+							return name, true
+						}
+					}
+					return "", false
+				}
+				// Track local copies of recorded path fields (e.g. p := plan.path; TrimSpace(p)).
+				for changed := true; changed; {
+					changed = false
+					ast.Inspect(syntax[i], func(n ast.Node) bool {
+						switch node := n.(type) {
+						case *ast.AssignStmt:
+							for j, rhs := range node.Rhs {
+								if j < len(node.Lhs) {
+									if name, ok := fieldOf(rhs); ok {
+										if id, ok := ast.Unparen(node.Lhs[j]).(*ast.Ident); ok {
+											if obj := group.Info.ObjectOf(id); obj != nil && copiedField[obj] == "" {
+												copiedField[obj] = name
+												changed = true
+											}
+										}
+									}
+								}
+							}
+						case *ast.ValueSpec:
+							for j, rhs := range node.Values {
+								if j < len(node.Names) {
+									if name, ok := fieldOf(rhs); ok {
+										if obj := group.Info.ObjectOf(node.Names[j]); obj != nil && copiedField[obj] == "" {
+											copiedField[obj] = name
+											changed = true
+										}
+									}
+								}
+							}
+						}
+						return true
+					})
+				}
 				r.RefsTo(file, syntax[i], func(ref invariants.Reference) {
 					if ref.Use != invariants.RefCall {
 						return
@@ -72,9 +119,8 @@ var workerPaths = []invariants.Invariant{{
 					if len(call.Args) == 0 {
 						return
 					}
-					sel, ok := ast.Unparen(call.Args[0]).(*ast.SelectorExpr)
-					if ok && fields[group.Info.Uses[sel.Sel]] {
-						r.ReportAt(sel.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: file.Site(sel.Pos()) + ":" + sel.Sel.Name}, "trimming a recorded name can select a different file")
+					if name, ok := fieldOf(call.Args[0]); ok {
+						r.ReportAt(call.Args[0].Pos(), invariants.ID{Call: "check", Finding: "violation", Key: file.Site(call.Args[0].Pos()) + ":" + name}, "trimming a recorded name can select a different file")
 					}
 				}, trims...)
 			}

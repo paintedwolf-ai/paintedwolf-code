@@ -257,8 +257,18 @@ func TestRequestRecordRelationChecksAuthorityPrerequisitesAndRoot(t *testing.T) 
 		t.Fatal("bound authority should still allow permitted relation on visible root")
 	}
 
-	// Without sqlite3 query mode, every relation is denied.
-	noSQLite := Offered([]string{"read_file"})
+	// Without command offered, every relation is denied even with bound authority.
+	noCommand := Offered([]string{"read_file"}).WithProgramTable(
+		basePrograms.WithRecordRelations(func(string, string) bool { return true }),
+	)
+	if noCommand.RecordRelation("messages", "", bothRoots) {
+		t.Fatal("messages must be denied when command tool is not offered")
+	}
+
+	// Without sqlite3 query mode, every relation is denied even with command and bound authority.
+	noSQLite := Offered([]string{"command"}).WithProgramTable(
+		NewProgramTable(nil, nil).WithRecordRelations(func(string, string) bool { return true }),
+	)
 	if noSQLite.RecordRelation("messages", "", bothRoots) {
 		t.Fatal("messages must be denied when sqlite3 query is not offered")
 	}

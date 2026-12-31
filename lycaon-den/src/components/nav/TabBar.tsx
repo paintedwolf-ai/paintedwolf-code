@@ -21,6 +21,7 @@ import { chromeProps } from "../../styling/ui-chrome.ts";
 import { type FirstTimeTipId } from "../../first-time-tips/first-time-tips-catalog.ts";
 import { requestFirstTimeTip } from "../../first-time-tips/first-time-tips-service.ts";
 import { prefersReducedMotion } from "../../platform/interaction/reduced-motion.ts";
+import { LatestOperation } from "../../shared/latest-operation.ts";
 
 import { Scrollport } from "../primitives/Scrollport.tsx";
 
@@ -109,19 +110,20 @@ export function TabBar(props: TabBarProps) {
   const testId = (name: string) => (inStage() ? `stage-${name}` : name);
   const panelId = `tabs-panel-${createUniqueId()}`;
 
-  // A window drag consumes its trailing chip click.
-  let draggedDuringPress = false;
+  // A window drag begun on a chip consumes only that chip's trailing pointer click.
+  let draggedTabId: string | null = null;
   const onRailPointerDown = (e: PointerEvent) => {
-    draggedDuringPress = false;
+    const pressedTabId =
+      (e.target as Element | null)?.closest<HTMLElement>("[data-tab-id]")?.dataset.tabId ?? null;
+    draggedTabId = null;
     dragWindowOnMove(e, () => {
-      draggedDuringPress = true;
+      draggedTabId = pressedTabId;
     });
   };
-  const onChipClick = (tab: TabSpec) => {
-    if (draggedDuringPress) {
-      draggedDuringPress = false;
-      return;
-    }
+  const onChipClick = (tab: TabSpec, e: MouseEvent) => {
+    const trailsDrag = e.detail !== 0 && draggedTabId === tab.id;
+    draggedTabId = null;
+    if (trailsDrag) return;
     setOpen(nextOpen(open(), tab.id));
   };
 
@@ -133,11 +135,27 @@ export function TabBar(props: TabBarProps) {
   let dockEl: HTMLDivElement | undefined;
   let dockAnim: Animation | undefined;
   let pendingTimer: ReturnType<typeof setTimeout> | undefined;
+  let pendingLayoutOuterFrame: number | undefined;
+  let pendingLayoutInnerFrame: number | undefined;
   let fadeListener: { panel: Element; onEnd: (e: Event) => void } | undefined;
   let contentRo: ResizeObserver | undefined;
   let contentResizeFrame: number | undefined;
+  const transitionOp = new LatestOperation();
+
+  const cancelPendingLayout = () => {
+    if (pendingLayoutOuterFrame !== undefined) {
+      cancelAnimationFrame(pendingLayoutOuterFrame);
+      pendingLayoutOuterFrame = undefined;
+    }
+    if (pendingLayoutInnerFrame !== undefined) {
+      cancelAnimationFrame(pendingLayoutInnerFrame);
+      pendingLayoutInnerFrame = undefined;
+    }
+  };
 
   const clearPending = () => {
+    transitionOp.invalidate();
+    cancelPendingLayout();
     if (pendingTimer) clearTimeout(pendingTimer);
     pendingTimer = undefined;
     if (fadeListener) {
@@ -147,7 +165,14 @@ export function TabBar(props: TabBarProps) {
   };
 
   const measureAfterLayout = (fn: () => void) => {
-    requestAnimationFrame(() => requestAnimationFrame(fn));
+    cancelPendingLayout();
+    pendingLayoutOuterFrame = requestAnimationFrame(() => {
+      pendingLayoutOuterFrame = undefined;
+      pendingLayoutInnerFrame = requestAnimationFrame(() => {
+        pendingLayoutInnerFrame = undefined;
+        fn();
+      });
+    });
   };
 
   const readClipRenderedHeight = (clip: HTMLDivElement): number =>
@@ -356,6 +381,7 @@ export function TabBar(props: TabBarProps) {
 
   const runTransition = () => {
     clearPending();
+    const token = transitionOp.begin();
     const tab = open();
     const cur = mounted();
 
@@ -367,6 +393,7 @@ export function TabBar(props: TabBarProps) {
       const from = clipEl ? snapClipHeight(clipEl) : 0;
       animateHeight(from, 0, "0px");
       pendingTimer = setTimeout(() => {
+        if (!token.finish()) return;
         pendingTimer = undefined;
         setMounted(null);
       }, TAB_PANEL_TRANSITION_MS);
@@ -378,7 +405,7 @@ export function TabBar(props: TabBarProps) {
       setMounted(tab);
       setContentVisible(true);
       measureAfterLayout(() => {
-        if (!clipEl) return;
+        if (!token.finish() || !clipEl) return;
         const expanded = !(props.retracted ?? false);
         const to = panelTargetHeight(expanded);
         animateHeight(0, to, expanded ? "auto" : "0px");
@@ -388,6 +415,7 @@ export function TabBar(props: TabBarProps) {
     }
 
     if (cur === tab) {
+      token.finish();
       setContentVisible(true);
       if (props.retracted ?? false) stopExpandedContentWatch();
       else bindExpandedContentWatch();
@@ -398,12 +426,12 @@ export function TabBar(props: TabBarProps) {
     setContentVisible(false);
     const panel = clipEl?.querySelector(".tabs__panel");
     afterContentFadeOut(panel, () => {
-      if (!clipEl) return;
+      if (!token.isCurrent() || !clipEl) return;
       const from = freezeClipHeight(clipEl);
       setMounted(tab);
       setContentVisible(true);
       measureAfterLayout(() => {
-        if (!clipEl) return;
+        if (!token.finish() || !clipEl) return;
         const expanded = !(props.retracted ?? false);
         const to = panelTargetHeight(expanded);
         animateHeight(from, to, expanded ? "auto" : "0px");
@@ -502,11 +530,12 @@ export function TabBar(props: TabBarProps) {
                           tab()?.icon && !inStage() ? ".tabs__chip-label" : undefined
                         }
                         data-testid={testId(`tab-${id}`)}
+                        data-tab-id={id}
                         data-first-time-tip-anchor={firstTimeTip()}
                         onMouseDown={keepEditorFocus}
-                        onClick={() => {
+                        onClick={(e) => {
                           const spec = tab();
-                          if (spec) onChipClick(spec);
+                          if (spec) onChipClick(spec, e);
                         }}
                       >
                         <Show when={tab()?.active === true}>

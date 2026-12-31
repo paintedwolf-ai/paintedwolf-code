@@ -2,8 +2,8 @@ package hitl_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
-	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"testing"
 	"time"
 
@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -59,6 +60,29 @@ func detectionCheckpointRequest(sessionID string) hitl.CheckpointRequest {
 	}
 }
 
+func assertDetectionResolvedDetail(t *testing.T, row authzcontext.Event, wantDecision api.ExternalAccessDecision) {
+	t.Helper()
+	var detail authzcontext.EventDetail
+	testutil.FailErr(t, "unmarshal detection_resolved detail", json.Unmarshal([]byte(row.DetailJSON), &detail))
+	if detail.ExternalAccess == nil {
+		t.Fatalf("detection_resolved missing external_access: %s", row.DetailJSON)
+	}
+	if len(detail.ExternalAccess.Detections) != 1 {
+		t.Fatalf("detection_resolved detections = %+v, want 1", detail.ExternalAccess.Detections)
+	}
+	det := detail.ExternalAccess.Detections[0]
+	if det.PackID != "pack-cloud" || det.RuleID != "rule-42" || det.RuleTitle != "IAM principal creation" || det.Level != "high" || det.ActionID != "call-detection" {
+		t.Fatalf("detection_resolved citation = %+v", det)
+	}
+	if len(detail.ExternalAccess.Endpoints) != 1 {
+		t.Fatalf("detection_resolved endpoints = %+v, want 1", detail.ExternalAccess.Endpoints)
+	}
+	ep := detail.ExternalAccess.Endpoints[0]
+	if ep.Host != "iam.amazonaws.com" || ep.Port != 443 || ep.Transport != api.ExternalAccessTransportHTTPConnect || ep.Decision != wantDecision || ep.AttemptCount != 1 {
+		t.Fatalf("detection_resolved endpoint = %+v, want iam.amazonaws.com:443 %s attempt=1", ep, wantDecision)
+	}
+}
+
 // Approving a detection-cited card seals approval_decision and
 // detection_resolved in the same transaction that resolves the checkpoint.
 func TestApproveSealsDetectionResolvedWithDecision(t *testing.T) {
@@ -81,6 +105,7 @@ func TestApproveSealsDetectionResolvedWithDecision(t *testing.T) {
 	if resolved[0].ToolName != "command" {
 		t.Fatalf("detection_resolved tool = %q", resolved[0].ToolName)
 	}
+	assertDetectionResolvedDetail(t, resolved[0], api.ExternalAccessDecisionAllow)
 }
 
 // The detection citation is persisted with the pending checkpoint, so a
@@ -112,6 +137,7 @@ func TestDetectionResolvedSurvivesRestart(t *testing.T) {
 	if len(resolved) != 1 || resolved[0].Outcome != authzcontext.EventOutcomeDenied || resolved[0].ResolvedBy != authzcontext.ResolvedByExpiry {
 		t.Fatalf("detection_resolved rows = %+v", resolved)
 	}
+	assertDetectionResolvedDetail(t, resolved[0], api.ExternalAccessDecisionDeny)
 }
 
 // A human denial is sealed inside the resolving transaction: when the ledger

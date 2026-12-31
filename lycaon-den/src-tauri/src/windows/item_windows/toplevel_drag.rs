@@ -92,23 +92,34 @@ mod tests {
     extern "C" {
         fn pw_toplevel_drag_test_without_libwayland_entry();
         fn pw_toplevel_drag_test_disabled() -> libc::c_int;
+        fn pw_toplevel_drag_test_forward_entered() -> libc::c_int;
+        fn pw_toplevel_drag_test_with_mock_delegate();
+        fn pw_toplevel_drag_test_mock_calls() -> libc::c_int;
+        fn pw_toplevel_drag_test_mock_opcode() -> u32;
+        fn pw_toplevel_drag_test_mock_arg(index: u32) -> usize;
         fn wl_proxy_marshal_flags(proxy: *mut libc::c_void, opcode: u32, interface: *const libc::c_void,
                                   version: u32, flags: u32, ...) -> *mut libc::c_void;
     }
 
     const MARKER: &str = "PW_TOPLEVEL_DRAG_FAIL_SAFE";
+    const FORWARD_MARKER: &str = "PW_TOPLEVEL_DRAG_FORWARD";
 
     #[test]
     fn without_libwayland_entry_the_feature_is_off_and_nothing_is_forwarded() {
         if std::env::var_os(MARKER).is_some() {
             unsafe {
                 pw_toplevel_drag_test_without_libwayland_entry();
+                // First call before pw_toplevel_drag_init resolves missing and never enters forwarding.
+                assert!(wl_proxy_marshal_flags(std::ptr::null_mut(), 0, std::ptr::null(), 1, 0).is_null());
+                assert_eq!(pw_toplevel_drag_test_disabled(), 1);
+                assert_eq!(pw_toplevel_drag_test_forward_entered(), 0);
                 assert_eq!(super::pw_toplevel_drag_init(std::ptr::null_mut()), 0);
                 assert_eq!(pw_toplevel_drag_test_disabled(), 1);
                 super::arm_source();
                 assert!(!super::active());
                 assert!(wl_proxy_marshal_flags(std::ptr::null_mut(), 0, std::ptr::null(), 1, 0).is_null());
                 assert!(wl_proxy_marshal_flags(std::ptr::null_mut(), 0, std::ptr::null(), 1, 0, 7u32).is_null());
+                assert_eq!(pw_toplevel_drag_test_forward_entered(), 0);
                 super::finish();
             }
             println!("\nfail-safe-ok");
@@ -122,6 +133,42 @@ mod tests {
             .unwrap();
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert!(output.status.success() && stdout.lines().any(|line| line == "fail-safe-ok"),
+            "{}\n{stdout}\n{}", output.status, String::from_utf8_lossy(&output.stderr));
+    }
+
+    #[test]
+    fn enabled_forwarding_passes_exact_supplied_arguments_to_delegate() {
+        if std::env::var_os(FORWARD_MARKER).is_some() {
+            unsafe {
+                pw_toplevel_drag_test_with_mock_delegate();
+                let sentinel = 0x1234usize as *mut libc::c_void;
+                // Zero variadic arguments: delegate receives proxy and opcode unchanged.
+                let ret0 = wl_proxy_marshal_flags(sentinel, 3, std::ptr::null(), 1, 0);
+                assert_eq!(ret0, sentinel);
+                assert_eq!(pw_toplevel_drag_test_mock_calls(), 1);
+                assert_eq!(pw_toplevel_drag_test_mock_opcode(), 3);
+                // Eight variadic arguments (both register and stack slots on x86_64/aarch64).
+                let ret8 = wl_proxy_marshal_flags(
+                    sentinel, 9, std::ptr::null(), 2, 8,
+                    11usize, 22usize, 33usize, 44usize, 55usize, 66usize, 77usize, 88usize,
+                );
+                assert_eq!(ret8, sentinel);
+                assert_eq!(pw_toplevel_drag_test_mock_calls(), 2);
+                assert_eq!(pw_toplevel_drag_test_mock_opcode(), 9);
+                for (i, expected) in [11usize, 22, 33, 44, 55, 66, 77, 88].into_iter().enumerate() {
+                    assert_eq!(pw_toplevel_drag_test_mock_arg(i as u32), expected);
+                }
+            }
+            println!("\nforward-ok");
+            return;
+        }
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "windows::item_windows::toplevel_drag::tests::enabled_forwarding_passes_exact_supplied_arguments_to_delegate", "--nocapture", "--test-threads=1"])
+            .env(FORWARD_MARKER, "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success() && stdout.lines().any(|line| line == "forward-ok"),
             "{}\n{stdout}\n{}", output.status, String::from_utf8_lossy(&output.stderr));
     }
 

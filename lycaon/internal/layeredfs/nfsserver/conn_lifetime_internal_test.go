@@ -321,7 +321,9 @@ func TestServeConnIdleAndPartialRecordLifetime(t *testing.T) {
 		pushStep(t, conn, done, scriptedReadStep{data: encodeMountCallFrame(1, uid, gid, capCfg.ExportPath)}, "mount")
 		_ = parseMountReplyFH(t, requireReply(t, conn, done, "mount"), 1)
 
-		srv.state.closed.Store(true)
+		if err := srv.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
 		pushStep(t, conn, done, scriptedReadStep{err: scriptedTimeoutErr{}}, "stopped-server idle timeout")
 		requireServeConnTerminates(t, done, "stopped-server idle timeout")
 	})

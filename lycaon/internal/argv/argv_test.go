@@ -310,13 +310,26 @@ func TestSplitElementMarksUnquotedAddresses(t *testing.T) {
 }
 
 func TestJoinAddressedCommandLineKeepsLiteralAddressesLiteral(t *testing.T) {
-	line := JoinAddressedCommandLine(nil, "cat", []string{"@scratch/a", "@scratch/b", "plain"}, []bool{true, false, false})
+	wantArgs := []string{
+		"@scratch/a",
+		"@scratch/b",
+		"@scratch/two words",
+		"@scratch/two words",
+		"@scratch/a*b?[1]",
+		"@scratch/a*b?[1]",
+		"plain",
+	}
+	wantAddressed := []bool{true, false, true, false, true, false, false}
+	line := JoinAddressedCommandLine(nil, "cat", wantArgs, wantAddressed)
 	el, err := SplitElement(line)
 	if err != nil {
 		t.Fatalf("SplitElement(%q): %v", line, err)
 	}
-	if !reflect.DeepEqual(el.Args, []string{"@scratch/a", "@scratch/b", "plain"}) || !reflect.DeepEqual(el.Addressed, []bool{true, false, false}) {
-		t.Fatalf("%q parsed to %q addressed %v", line, el.Args, el.Addressed)
+	if !reflect.DeepEqual(el.Args, wantArgs) || !reflect.DeepEqual(el.Addressed, wantAddressed) {
+		t.Fatalf("%q parsed to %q addressed %v, want %q addressed %v", line, el.Args, el.Addressed, wantArgs, wantAddressed)
+	}
+	if len(el.Globs) != 0 {
+		t.Fatalf("%q unexpectedly parsed literal glob characters as globs: %q", line, el.Globs)
 	}
 	if got := JoinCommandLine(nil, "npm", []string{"i", "@types/node"}); got != "npm i @types/node" {
 		t.Fatalf("JoinCommandLine = %q, want the address unquoted", got)

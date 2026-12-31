@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/contribution"
 	"github.com/lycaon/lycaon/internal/editorturn"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -21,7 +22,7 @@ func deny(format string, args ...any) error {
 // PolicyAuthority verifies contributed actions against machine state.
 type PolicyAuthority struct {
 	FindingNamesPath func(context.Context, string, string) (bool, error)
-	DocumentRevision func(ctx context.Context, projectID, rootID, path string) (int64, bool, error)
+	DocumentRevision func(ctx context.Context, p *project.Project, rootID, path string) (int64, bool, error)
 }
 
 // Authorize implements Authority.
@@ -73,6 +74,9 @@ func (a PolicyAuthority) authorizeEditorAction(ctx context.Context, in Input) er
 	if boundary.RequiresTarget && in.Context.Path == "" {
 		return deny("Preset %s requires a structured file target", action.Execution.Preset)
 	}
+	if diff := in.CrossCheckout; boundary.Writes && diff != nil {
+		return deny("The selection is in %q and this chat works in %q. Use a chat that works in %q to edit this file.", diff.Selected, diff.Chat, diff.Selected)
+	}
 	if boundary.RequiresFinding {
 		if in.Context.FindingID == "" {
 			return deny("Preset %s requires a recorded finding", action.Execution.Preset)
@@ -107,7 +111,7 @@ func (a PolicyAuthority) verifyDocumentRevision(
 	if a.DocumentRevision == nil {
 		return fmt.Errorf("document revision cannot be verified: no document source is configured")
 	}
-	tracked, found, err := a.DocumentRevision(ctx, in.ProjectID, in.Context.RootID, in.Context.Path)
+	tracked, found, err := a.DocumentRevision(ctx, in.Checkout, in.Context.RootID, in.Context.Path)
 	if err != nil {
 		return fmt.Errorf("verify document revision: %w", err)
 	}

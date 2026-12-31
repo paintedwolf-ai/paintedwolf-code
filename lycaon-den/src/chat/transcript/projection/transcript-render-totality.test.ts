@@ -53,8 +53,11 @@ describe("transcript render totality", () => {
       );
 
       // Dropping rows silently is the same blank transcript by another route.
-      const rendered = blocks.flatMap((block) => block.items).length;
-      expect(rendered >= state.messages.length).toBe(true);
+      const renderedKeys = blocks.flatMap((block) => block.items.map((item) => item.key));
+      expect(renderedKeys.length).toBeGreaterThanOrEqual(state.messages.length);
+      for (const message of state.messages) {
+        expect(renderedKeys).toContain(message.id);
+      }
     });
   }
 });

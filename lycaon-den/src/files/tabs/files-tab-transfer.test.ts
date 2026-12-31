@@ -9,6 +9,7 @@ import { applyFilesBufferDraft, applyFilesBufferLoad } from "../documents/projec
 import { filesBufferText, projectFilesState, suspendFilesBufferContent } from "../documents/files-buffer-state.ts";
 import { closeFilesBuffer, openFilesBuffer, resetProjectFilesForTests, type FilesBufferRelease } from "../documents/project-files-buffer-lifecycle.ts";
 import { scheduleFilesDraftSync } from "../documents/files-draft-sync.ts";
+import { publishProjectFolders } from "../../test/project-checkout-fixture.ts";
 import { required } from "../../test/at.ts";
 
 const shell = vi.hoisted(() => {
@@ -76,6 +77,7 @@ function fixture() {
 beforeEach(() => {
   vi.clearAllMocks();
   resetProjectFilesForTests();
+  publishProjectFolders(PROJECT, "root");
   effects.publish.mockResolvedValue(true);
 });
 afterEach(() => {
@@ -150,6 +152,52 @@ function coordinateDrag(f: ReturnType<typeof fixture>, controller: FileTabWindow
 }
 
 describe("coordinate tab handoff", () => {
+  it.each(["window", "coordinate", "compositor"])("retains the draft if release rejects after a %s handoff", async mode => {
+    const f = fixture();
+    const failure = new Error("release failed");
+    const debug = vi.spyOn(console, "debug");
+    const controller = {
+      begin: vi.fn(async () => "window"), move: vi.fn(async () => true),
+      finish: vi.fn(async () => true), cancel: vi.fn(async () => true),
+    };
+    f.close.mockRejectedValueOnce(failure);
+    const stop = await f.transfers.observe();
+    try {
+      if (mode === "compositor") {
+        f.transfers.start(async () => "transfer", f.key);
+        await vi.waitFor(() => expect(shell.ready).toHaveBeenCalledWith("transfer"));
+        shell.settle({ token: "transfer", outcome: "committed" });
+      } else if (mode === "coordinate") {
+        coordinateDrag(f, controller)();
+      } else {
+        const open = vi.fn(async () => undefined);
+        const drag = createFilesTabDrag({
+          projectId: () => PROJECT, state: () => projectFilesState(PROJECT), filesRoots: () => [],
+          tabsElement: () => undefined, scrollerElement: () => undefined, closeBuffer: f.close,
+          fileTabWindowDrag: () => undefined, openInNewWindow: () => open, onFileTabMovedOut: () => f.moved,
+        });
+        drag.pullOffWithoutNativeDrag(f.key);
+        await vi.waitFor(() => expect(open).toHaveBeenCalledOnce());
+        expect(effects.publish).toHaveBeenCalledBefore(open);
+      }
+      await vi.waitFor(() => expect(debug.mock.calls.some(args => args.includes(failure))).toBe(true));
+      expect(f.close).toHaveBeenCalledExactlyOnceWith(f.key);
+      expect(effects.publish).toHaveBeenCalledBefore(f.close);
+      if (mode === "coordinate") {
+        expect(controller.finish).toHaveBeenCalledBefore(f.close);
+        expect(controller.cancel).not.toHaveBeenCalled();
+      }
+      const source = required(projectFilesState(PROJECT).byKey[f.key]);
+      expect(source.dirty).toBe(true);
+      expect(filesBufferText(source)).toBe("latest draft");
+      expect(effects.persist).not.toHaveBeenCalled();
+      expect(f.moved).not.toHaveBeenCalled();
+    } finally {
+      debug.mockRestore();
+      stop();
+    }
+  });
+
   it("waits for publication and outstanding movement before committing and releasing", async () => {
     const f = fixture();
     const publication = deferred<boolean>();
@@ -215,6 +263,7 @@ describe("coordinate tab handoff", () => {
     expect(shell.beginTransfer).toHaveBeenCalledWith({
       projectId: PROJECT,
       rootId: "root",
+      branchId: "",
       path: "draft.txt",
       title: "draft.txt",
     });
@@ -351,5 +400,39 @@ describe("coordinate tab handoff", () => {
 
     await vi.waitFor(() => expect(f.moved).toHaveBeenCalledWith(f.key));
     expect(f.close).toHaveBeenCalledWith(f.key);
+  });
+
+  it("keeps the tab open when pull-off has no openInNewWindow callback", async () => {
+    const f = fixture();
+    applyFilesBufferDraft(PROJECT, f.key, "latest draft");
+    const strip = document.createElement("div");
+    strip.getBoundingClientRect = () => new DOMRect(0, 0, 200, 30);
+    const tab = document.createElement("div");
+    Object.assign(tab, { setPointerCapture() {}, hasPointerCapture: () => false, releasePointerCapture() {} });
+    strip.append(tab);
+    document.body.append(strip);
+    const drag = createFilesTabDrag({
+      projectId: () => PROJECT,
+      state: () => projectFilesState(PROJECT),
+      filesRoots: () => [],
+      tabsElement: () => strip,
+      scrollerElement: () => strip,
+      closeBuffer: f.close,
+      fileTabWindowDrag: () => undefined,
+      openInNewWindow: () => undefined,
+      onFileTabMovedOut: () => f.moved,
+    });
+    tab.addEventListener("pointerdown", (event) => drag.onTabPointerDown(f.key, event));
+    tab.dispatchEvent(new PointerEvent("pointerdown", { button: 0, pointerId: 3, clientX: 10, clientY: 10 }));
+    window.dispatchEvent(new PointerEvent("pointermove", { pointerId: 3, clientX: 10, clientY: 100, screenX: 20, screenY: 200 }));
+    window.dispatchEvent(new PointerEvent("pointerup", { pointerId: 3, clientX: 10, clientY: 100, screenX: 20, screenY: 200 }));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(f.close).not.toHaveBeenCalled();
+    expect(f.moved).not.toHaveBeenCalled();
+    const source = required(projectFilesState(PROJECT).byKey[f.key]);
+    expect(source.dirty).toBe(true);
+    expect(filesBufferText(source)).toBe("latest draft");
   });
 });

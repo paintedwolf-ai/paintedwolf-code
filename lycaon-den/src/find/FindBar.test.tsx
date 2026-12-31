@@ -8,7 +8,9 @@ import { search } from "@codemirror/search";
 import { FindBar } from "./FindBar.tsx";
 import { FIND_BAR_ID } from "./command-bar-disclosure.ts";
 import {
+  closeFind,
   findController,
+  findEverywhereSeed,
   openFind,
   registerFindableView,
   resetFindControllerForTests,
@@ -216,6 +218,63 @@ describe("FindBar", () => {
     expect(screen.queryByTestId("find-bar")).toBeNull();
   });
 
+  it("navigates query history with ArrowUp and ArrowDown and restores the draft", async () => {
+    render(() => <FindBarStubHost corpus="first second draft edited" />);
+    await screen.findByTestId("find-bar");
+
+    fireEvent.input(screen.getByTestId("find-bar-input"), { target: { value: "first" } });
+    flush();
+    closeFind();
+    flush();
+
+    openFind();
+    flush();
+    fireEvent.input(screen.getByTestId("find-bar-input"), { target: { value: "second" } });
+    flush();
+    closeFind();
+    flush();
+
+    openFind();
+    flush();
+    const input = screen.getByTestId("find-bar-input") as HTMLInputElement;
+    fireEvent.input(input, { target: { value: "draft" } });
+    flush();
+    expect(input.value).toBe("draft");
+
+    fireEvent.keyDown(input, { key: "ArrowUp" });
+    flush();
+    expect(input.value).toBe("second");
+    expect(findController.query()).toBe("second");
+
+    fireEvent.keyDown(input, { key: "ArrowUp" });
+    flush();
+    expect(input.value).toBe("first");
+    expect(findController.query()).toBe("first");
+
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    flush();
+    expect(input.value).toBe("second");
+    expect(findController.query()).toBe("second");
+
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    flush();
+    expect(input.value).toBe("draft");
+    expect(findController.query()).toBe("draft");
+
+    // Ordinary input resets history navigation so ArrowUp starts at the latest entry.
+    fireEvent.keyDown(input, { key: "ArrowUp" });
+    flush();
+    expect(input.value).toBe("second");
+    fireEvent.input(input, { target: { value: "edited" } });
+    flush();
+    fireEvent.keyDown(input, { key: "ArrowUp" });
+    flush();
+    expect(input.value).toBe("second");
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    flush();
+    expect(input.value).toBe("edited");
+  });
+
   it("shows N in collapsed while hosts stay closed", async () => {
     render(() => <FindBarCollapsedHost />);
     await screen.findByTestId("find-bar");
@@ -228,13 +287,42 @@ describe("FindBar", () => {
   });
 
   it("Find everywhere carries only the query", async () => {
-    render(() => <FindBarStubHost corpus="needle" />);
-    await screen.findByTestId("find-bar");
-    setFindQuery("needle");
-    flush();
+    const dispatched: Array<{
+      seed: string;
+      findOpenAtDispatch: boolean;
+      caseSensitiveAtDispatch: boolean;
+    }> = [];
+    const unregister = registerCommandHandler("find.everywhere", () => {
+      dispatched.push({
+        seed: findEverywhereSeed(),
+        findOpenAtDispatch: findController.isOpen(),
+        caseSensitiveAtDispatch: findController.caseSensitive(),
+      });
+    });
+    try {
+      render(() => <FindBarStubHost corpus="needle" />);
+      await screen.findByTestId("find-bar");
+      setFindQuery("  needle  ");
+      fireEvent.click(screen.getByTestId("find-bar-case"));
+      flush();
 
-    const button = screen.getByTestId("find-bar-everywhere");
-    expect(button.getAttribute("data-tip")).not.toContain("Match case");
+      const button = screen.getByTestId("find-bar-everywhere");
+      expect(button.getAttribute("data-tip")).not.toContain("Match case");
+
+      fireEvent.click(button);
+      flush();
+
+      expect(dispatched).toEqual([
+        {
+          seed: "needle",
+          findOpenAtDispatch: false,
+          caseSensitiveAtDispatch: true,
+        },
+      ]);
+      expect(screen.queryByTestId("find-bar")).toBeNull();
+    } finally {
+      unregister();
+    }
   });
 
   it("offers no replace disclosure where the view cannot be written", async () => {

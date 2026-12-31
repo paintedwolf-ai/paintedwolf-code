@@ -186,7 +186,13 @@ func (t *Tracker) SelectForDecision(ctx context.Context, in SelectInput) Decisio
 		return DecisionBinding{}
 	}
 
-	delivered, boundSeq, hasCompletion, pendingCheck := t.snapshotForDecision(ctx, sessionID, workflowRunID, intentID)
+	delivered, boundSeq, hasCompletion, pendingCheck, loaded := t.snapshotForDecision(ctx, sessionID, workflowRunID, intentID)
+	if !loaded {
+		return DecisionBinding{
+			SessionID: sessionID,
+			IntentID:  intentID,
+		}
+	}
 	binding := DecisionBinding{
 		SessionID: sessionID,
 		IntentID:  intentID,
@@ -224,7 +230,7 @@ func (t *Tracker) SelectForDecision(ctx context.Context, in SelectInput) Decisio
 func (t *Tracker) snapshotForDecision(
 	ctx context.Context,
 	sessionID, workflowRunID, intentID string,
-) (DeliveredState, uint64, bool, *CheckFact) {
+) (DeliveredState, uint64, bool, *CheckFact, bool) {
 	t.mu.Lock()
 	store := t.store
 	win := t.windowLocked(sessionID)
@@ -232,10 +238,9 @@ func (t *Tracker) snapshotForDecision(
 	t.mu.Unlock()
 
 	var loaded DeliveredState
+	var loadErr error
 	if needLoad {
-		if st, err := store.GetCompletionCueState(ctx, sessionID); err == nil {
-			loaded = st
-		}
+		loaded, loadErr = store.GetCompletionCueState(ctx, sessionID)
 	}
 
 	t.mu.Lock()
@@ -243,6 +248,9 @@ func (t *Tracker) snapshotForDecision(
 	win = t.windowLocked(sessionID)
 	if !win.deliveredLoaded {
 		if needLoad {
+			if loadErr != nil {
+				return DeliveredState{}, 0, false, nil, false
+			}
 			win.delivered = loaded
 		}
 		win.deliveredLoaded = true
@@ -277,7 +285,7 @@ func (t *Tracker) snapshotForDecision(
 		copied := entry.fact
 		check = &copied
 	}
-	return win.delivered, win.seq, hasCompletion, check
+	return win.delivered, win.seq, hasCompletion, check, true
 }
 
 // CommitDecision marks any delivered cue durable and expires events up to BoundSeq.
@@ -307,8 +315,9 @@ func (t *Tracker) CommitDecision(ctx context.Context, binding DecisionBinding) e
 			}
 		}
 	}
+	store := t.store
 	intentID := strings.TrimSpace(binding.IntentID)
-	if intentID != "" {
+	if intentID != "" && (store == nil || win.deliveredLoaded) {
 		if win.delivered.IntentID != intentID {
 			win.delivered = DeliveredState{IntentID: intentID}
 			win.deliveredDirty = true
@@ -328,7 +337,6 @@ func (t *Tracker) CommitDecision(ctx context.Context, binding DecisionBinding) e
 		win.deliveredLoaded = true
 	}
 	var saveState *DeliveredState
-	store := t.store
 	if win.deliveredDirty && store != nil && win.delivered.IntentID != "" {
 		copied := win.delivered
 		saveState = &copied

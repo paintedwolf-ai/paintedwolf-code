@@ -35,6 +35,10 @@ grep -Fq "release_channel\\\":\\\"${CHANNEL}" "${OUTPUT}" || {
   echo "error: ${TOKEN} does not write the ${CHANNEL} install marker" >&2
   exit 1
 }
+grep -Fq "conflicts_with cask: \"${CONFLICTS}\"" "${OUTPUT}" || {
+  echo "error: ${TOKEN} does not declare conflicts_with cask: \"${CONFLICTS}\"" >&2
+  exit 1
+}
 if grep -n "@@" "${OUTPUT}"; then
   echo "error: unrendered placeholder in ${OUTPUT}" >&2
   exit 1

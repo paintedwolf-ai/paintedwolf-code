@@ -184,6 +184,9 @@ func TestHandlerPostCommitFinalizationDeferredReportsSuccessAtAPIBoundary(t *tes
 	if updateRec.Code != http.StatusOK {
 		t.Fatalf("UpdateProvider status = %d, want 200; body=%s", updateRec.Code, updateRec.Body.String())
 	}
+	if !failedFinalizationOnce {
+		t.Fatal("expected VerifyStaticCredentialWrite fault hook to fire during UpdateProvider")
+	}
 	var updated wire.McpProvider
 	testutil.FailErr(t, "decode updated provider", json.Unmarshal(updateRec.Body.Bytes(), &updated))
 	if updated.URL != "https://mcp.example.com/v2" || !updated.TokenPresent {

@@ -91,24 +91,74 @@ func TestTabulaZipBombRejectedBeforeWorker(t *testing.T) {
 	}
 }
 
-func TestBuiltInWorkerTimeoutIsKillableAndCleansStaging(t *testing.T) {
+func TestBuiltInWorkerCancellationIsKillableAndCleansStaging(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
 	t.Setenv("TMP", tmp)
 	t.Setenv("TEMP", tmp)
 	bounds := testBounds()
-	bounds.MaxParse = time.Millisecond
-	bounds.MaxBodyBytes = 8 << 20
-	raw := []byte(`{\rtf1 ` + strings.Repeat("word ", 1<<20) + `}`)
-	_, err := docext.New(bounds).Extract(context.Background(), docext.Request{
-		Filename: "slow.rtf", MIME: "application/rtf", Bytes: raw,
-	})
+	bounds.MaxParse = 15 * time.Second
+	bounds.MaxBodyBytes = 12 << 20
+	raw := []byte(`{\rtf1 ` + strings.Repeat("word ", 2<<20) + `}`)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := docext.New(bounds).Extract(ctx, docext.Request{
+			Filename: "slow.rtf", MIME: "application/rtf", Bytes: raw,
+		})
+		done <- err
+	}()
+
+	// Wait until the worker process has actually started and created its output staging directory
+	// (either directly under tmp or nested inside the parent's pw-document-worker-* directory).
+	deadline := time.Now().Add(10 * time.Second)
+	sawWorkerDir := false
+	for time.Now().Before(deadline) && !sawWorkerDir {
+		entries, err := os.ReadDir(tmp)
+		if err == nil {
+			for _, e := range entries {
+				if strings.HasPrefix(e.Name(), "pw-document-worker-output-") {
+					sawWorkerDir = true
+					break
+				}
+				if strings.HasPrefix(e.Name(), "pw-document-worker-") {
+					sub, subErr := os.ReadDir(tmp + "/" + e.Name())
+					if subErr == nil {
+						for _, se := range sub {
+							if strings.HasPrefix(se.Name(), "pw-document-worker-output-") {
+								sawWorkerDir = true
+								break
+							}
+						}
+					}
+				}
+			}
+		}
+		if !sawWorkerDir {
+			select {
+			case err := <-done:
+				t.Fatalf("worker exited before creating output staging directory: err=%v", err)
+			case <-time.After(5 * time.Millisecond):
+			}
+		}
+	}
+	if !sawWorkerDir {
+		cancel()
+		<-done
+		t.Fatal("timed out waiting for worker to create staging directory")
+	}
+
+	cancel()
+	err := <-done
 	if attacherr.CodeOf(err) != attacherr.CodeTooLarge {
 		t.Fatalf("err = %v want ATTACHMENT_TOO_LARGE", err)
 	}
 	entries, err := os.ReadDir(tmp)
 	testutil.FailErr(t, "read worker temp dir", err)
 	if len(entries) != 0 {
-		t.Fatalf("timed-out worker left temp entries: %v", entries)
+		t.Fatalf("stopped worker left temp entries: %v", entries)
 	}
 }

@@ -54,7 +54,7 @@ func TestDomainBuilderStructLimits(t *testing.T) {
 
 // Runtime resources close in ascending disposal order: stop admission first, then storage.
 func TestResourceLifetimeOrderInvariant(t *testing.T) {
-	resources := &runtimeResources{lifecycle: resourcelifecycle.New()}
+	resources := &runtimeResources{lifecycle: resourcelifecycle.New(), closeCtx: t.Context()}
 
 	var mu sync.Mutex
 	var closedOrder []string

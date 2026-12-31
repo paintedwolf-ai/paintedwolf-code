@@ -100,6 +100,23 @@ describe("find-provider-codemirror", () => {
     view.destroy();
   });
 
+  it("offers scope for selected lines, not for the line where the selection ends", () => {
+    const view = mountDoc("alpha\nalpha\nalpha");
+    const provider = createCodeMirrorFindProvider({ getView: () => view });
+    provider.setQuery("alpha", { caseSensitive: false });
+    // One whole line with its line break.
+    view.dispatch({ selection: { anchor: 0, head: 6 } });
+    expect(provider.selectionSpansMultipleLines()).toBe(false);
+    expect(provider.scopeToSelection(true)).toBe(false);
+    expect(provider.count().total).toBe(3);
+    // Two whole lines, selected backwards.
+    view.dispatch({ selection: { anchor: 12, head: 0 } });
+    expect(provider.selectionSpansMultipleLines()).toBe(true);
+    expect(provider.scopeToSelection(true)).toBe(true);
+    expect(provider.count().total).toBe(2);
+    view.destroy();
+  });
+
   it("advances past replacement text that still matches", () => {
     const view = mountDoc("a a");
     const provider = createCodeMirrorFindProvider({ getView: () => view });
@@ -112,12 +129,13 @@ describe("find-provider-codemirror", () => {
   });
 
   it("refuses replace-all when matching reaches the shared cap", () => {
-    const view = mountDoc(Array(FIND_MATCH_COUNT_CAP + 1).fill("x").join(" "));
+    const initial = Array(FIND_MATCH_COUNT_CAP + 1).fill("x").join(" ");
+    const view = mountDoc(initial);
     const provider = createCodeMirrorFindProvider({ getView: () => view });
     provider.setQuery("x", { caseSensitive: false });
 
     expect(provider.replaceAll("y")).toEqual({ replaced: 0, capped: true });
-    expect(view.state.doc.toString()).toContain("x");
+    expect(view.state.doc.toString()).toBe(initial);
     view.destroy();
   });
 

@@ -4,6 +4,7 @@ package nfsdarwin_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -11,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/fssync"
@@ -82,6 +84,47 @@ func TestReleaseKeepsAcknowledgedUnstableBytes(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("acknowledged bytes were dropped at release")
+	}
+}
+
+func TestReleasePreservesLostWritesAcrossCleanupRetry(t *testing.T) {
+	var syncs atomic.Int32
+	fault := &nfsserver.FaultInjector{
+		OnSync: func(_ nfsserver.ViewID, path layeredfs.QualifiedPath) error {
+			if path.Rel == "f" {
+				syncs.Add(1)
+				return errors.New("injected sync failure")
+			}
+			return nil
+		},
+	}
+	v := prepareRealMount(t, nfsdarwin.Config{FaultInjector: fault}, map[string]string{"f": "x"})
+	srv := v.adp.ServerForView(v.id)
+	uid, gid := uint32(os.Getuid()), uint32(os.Getgid())
+	conn, root := mountTestNFSConn(t, srv, extraTestExport(t, srv, v.id, uid, gid), uid, gid)
+	defer func() { _ = conn.Close() }()
+	fh := lookupTestNFSFile(t, conn, root, "f", uid, gid)
+	if st := sendTestNFSWrite(t, conn, fh, 0, []byte("pending"), uint32(nfsserver.Unstable), uid, gid); st != 0 || syncs.Load() != 0 {
+		t.Fatalf("expected a pending write, status=%v syncs=%d", st, syncs.Load())
+	}
+
+	busy := errors.New("runtime directory busy")
+	attempts := 0
+	v.adp.SetConfigCallbacksForTest(nil, func(path string) error {
+		attempts++
+		if attempts == 1 {
+			return busy
+		}
+		return os.RemoveAll(path)
+	})
+	first, err := v.adp.Release(t.Context(), v.id)
+	if !errors.Is(err, busy) || first.Settled || syncs.Load() != 1 {
+		t.Fatalf("first release = %+v, error=%v syncs=%d", first, err, syncs.Load())
+	}
+	retry, err := v.adp.Release(t.Context(), v.id)
+	testutil.FailErr(t, "retry release", err)
+	if !retry.Settled || syncs.Load() != 1 || retry.Diagnostic == "" || len(retry.LostWrites) != 1 || retry.LostWrites[0] != retry.Diagnostic {
+		t.Fatalf("retry lost the failed sync of an acknowledged write: receipt=%+v syncs=%d", retry, syncs.Load())
 	}
 }
 

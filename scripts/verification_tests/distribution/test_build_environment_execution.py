@@ -50,19 +50,37 @@ def literal_bindings(tree):
 def environment_reads(tree):
     """Each expression a module uses to read its process environment, with the names it can hold."""
     bound = literal_bindings(tree)
+    os_names = {"os"}
+    env_names = set(ENVIRONMENT)
+    getenv_names = {"os.getenv"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "os":
+                    local = alias.asname or alias.name
+                    os_names.add(local)
+                    env_names.add(f"{local}.environ")
+                    getenv_names.add(f"{local}.getenv")
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module == "os":
+            for alias in node.names:
+                local = alias.asname or alias.name
+                if alias.name == "environ":
+                    env_names.add(local)
+                elif alias.name == "getenv":
+                    getenv_names.add(local)
     for node in ast.walk(tree):
         key = None
         if isinstance(node, ast.Call) and node.args:
             function = node.func
-            if ast.unparse(function) == "os.getenv" or (
+            if ast.unparse(function) in getenv_names or (
                     isinstance(function, ast.Attribute) and function.attr in {"get", "pop", "setdefault"}
-                    and ast.unparse(function.value) in ENVIRONMENT):
+                    and ast.unparse(function.value) in env_names):
                 key = node.args[0]
         elif isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load) \
-                and ast.unparse(node.value) in ENVIRONMENT:
+                and ast.unparse(node.value) in env_names:
             key = node.slice
         elif isinstance(node, ast.Compare) and isinstance(node.ops[0], (ast.In, ast.NotIn)) \
-                and ast.unparse(node.comparators[0]) in ENVIRONMENT:
+                and ast.unparse(node.comparators[0]) in env_names:
             key = node.left
         if key is not None:
             yield ast.unparse(key), names(key, bound)
@@ -104,7 +122,9 @@ def rehearsal_sources():
 
 class BuildEnvironmentTests(unittest.TestCase):
     def test_no_credential_a_workflow_provides_is_allowlisted(self):
-        for name in sorted(credential_variables()):
+        credentials = credential_variables()
+        self.assertTrue(credentials)
+        for name in sorted(credentials):
             with self.subTest(name=name):
                 self.assertNotIn(name, ALLOWED)
 
@@ -119,11 +139,27 @@ class BuildEnvironmentTests(unittest.TestCase):
 
     def test_every_variable_the_rehearsal_reads_is_declared(self):
         declared = ALLOWED | WITHHELD | credential_variables()
-        for path, tree in rehearsal_sources().items():
+        sources = rehearsal_sources()
+        self.assertTrue(sources)
+        for path, tree in sources.items():
             for expression, possible in environment_reads(tree):
                 with self.subTest(source=path.relative_to(SCRIPTS).as_posix(), read=expression):
                     self.assertIsNotNone(possible)
                     self.assertLessEqual(possible, declared)
+
+    def test_environment_reads_catches_aliased_os_imports(self):
+        sample = ast.parse(
+            "import os as o\n"
+            "from os import getenv as g, environ as e\n"
+            "o.getenv('A')\n"
+            "g('B')\n"
+            "_ = e['C']\n"
+            "_ = e.get('D')\n"
+            "_ = 'E' in e\n"
+            "_ = o.environ.pop('F', None)\n"
+        )
+        found = set().union(*(possible for _, possible in environment_reads(sample) if possible))
+        self.assertEqual(found, {"A", "B", "C", "D", "E", "F"})
 
     def test_withheld_variables_never_reach_a_child(self):
         source = {name: "withheld" for name in WITHHELD} | {name: "allowed" for name in ALLOWED}

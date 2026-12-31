@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/go-rod/rod/lib/proto"
@@ -113,14 +114,39 @@ func TestCanceledAndUnfinishedDownloadsLeaveNoStagedFile(t *testing.T) {
 }
 
 func TestDownloadWaitEndsWithContext(t *testing.T) {
-	shortDownloadWaits(t)
-	downloadSettle = time.Hour
-	d := newTestDownloads(t.TempDir(), t.TempDir(), nil)
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	if got := d.finish(ctx); len(got) != 0 {
-		t.Fatalf("downloads = %+v", got)
-	}
+	t.Run("canceled exits before finish timeout", func(t *testing.T) {
+		shortDownloadWaits(t)
+		downloadSettle, downloadFinish = time.Hour, time.Hour
+		staging, dir := t.TempDir(), t.TempDir()
+		synctest.Test(t, func(t *testing.T) {
+			d := newTestDownloads(staging, dir, nil)
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			start := time.Now()
+			if got := d.finish(ctx); len(got) != 0 {
+				t.Fatalf("downloads = %+v", got)
+			}
+			if elapsed := time.Since(start); elapsed != 0 {
+				t.Fatalf("canceled wait took %v, want 0 (exited via timeout instead of ctx.Done)", elapsed)
+			}
+		})
+	})
+
+	t.Run("live context waits for settle", func(t *testing.T) {
+		shortDownloadWaits(t)
+		downloadSettle, downloadFinish = 10*time.Millisecond, time.Hour
+		staging, dir := t.TempDir(), t.TempDir()
+		synctest.Test(t, func(t *testing.T) {
+			d := newTestDownloads(staging, dir, nil)
+			start := time.Now()
+			if got := d.finish(t.Context()); len(got) != 0 {
+				t.Fatalf("downloads = %+v", got)
+			}
+			if elapsed := time.Since(start); elapsed != downloadSettle {
+				t.Fatalf("live wait took %v, want %v", elapsed, downloadSettle)
+			}
+		})
+	})
 }
 
 func TestFailedPublishReportsCanceled(t *testing.T) {

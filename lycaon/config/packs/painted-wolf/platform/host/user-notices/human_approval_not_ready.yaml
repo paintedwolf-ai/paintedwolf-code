@@ -1,5 +1,10 @@
 surfaces: [http]
 notification: { tier: non_catastrophic, scope: session }
+context_schema:
+  optional:
+    - reason
+    - task
+    - other_task
 title: Plan not ready to approve
 message: >-
   This plan still has open readiness items, so it can't be approved yet.

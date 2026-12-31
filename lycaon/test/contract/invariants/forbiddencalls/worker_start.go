@@ -36,9 +36,13 @@ func checkWorkerJobStart(r *invariants.Run) {
 		topologyPkg = internalPath + "workertopology"
 	)
 
-	// 1. Raw SQLite job inserts stay inside worker.insertTask.
+	// 1. Raw SQLite job inserts stay inside worker.insertTask, and insertTask stays
+	// inside SQLStore.InsertTask and SQLQueue.EnqueueWithTx.
 	checkWorkerStartRefs(r, invariants.Identity{Pkg: dbPkg, Recv: "Queries", Name: "InsertWorkerJob"}, map[string][]string{
 		workerPkg: {"insertTask"},
+	})
+	checkWorkerStartRefs(r, invariants.Identity{Pkg: workerPkg, Name: "insertTask"}, map[string][]string{
+		workerPkg: {"SQLStore.InsertTask", "SQLQueue.EnqueueWithTx"},
 	})
 
 	// 2. Direct store inserts stay inside SQLQueue.EnqueueWithProjectID (used by fixtures/tests).

@@ -313,8 +313,18 @@ func TestWorktreeAddRemovePruneAndOperandValidation(t *testing.T) {
 	if rm := h.exec("git", "worktree", "remove", "./wt"); rm.err != nil || rm.result.Status != 0 {
 		t.Fatalf("worktree remove: %+v %v %s", rm.result, rm.err, rm.stderr)
 	}
+	// Prune forgets a checkout whose folder is gone and keeps the one still there.
+	h.git("worktree", "add", "-q", "-b", "stale-topic", "./stale")
+	h.git("worktree", "add", "-q", "-b", "live-topic", "./live")
+	testutil.FailErr(t, "delete stale checkout", os.RemoveAll(filepath.Join(h.root, "stale")))
+	if before := h.git("worktree", "list", "--porcelain"); !strings.Contains(before, "stale-topic") || !strings.Contains(before, "live-topic") {
+		t.Fatalf("registrations before prune:\n%s", before)
+	}
 	if prune := h.exec("git", "worktree", "prune"); prune.err != nil || prune.result.Status != 0 {
 		t.Fatalf("worktree prune: %+v %v %s", prune.result, prune.err, prune.stderr)
+	}
+	if after := h.git("worktree", "list", "--porcelain"); strings.Contains(after, "stale-topic") || !strings.Contains(after, "live-topic") {
+		t.Fatalf("registrations after prune:\n%s", after)
 	}
 
 	for _, argv := range [][]string{
@@ -700,5 +710,113 @@ func TestStashPopPrintsRemovedEntryID(t *testing.T) {
 	}
 	if !strings.Contains(pop1.stdout, firstOID) || strings.Contains(pop1.stdout, topOID) {
 		t.Fatalf("stash pop stdout = %q, want removed OID %s (not top OID %s)", pop1.stdout, firstOID, topOID)
+	}
+}
+
+func TestFailedGitAddDoesNotRecordStagedPaths(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+
+	// A real failing git add (missing pathspec) returns OperationFailed with err == nil.
+	// Neither the unrelated already-staged file nor the missing path may enter sessionStaged.
+	failed := h.exec("git", "add", "staged.txt", "missing-file.txt")
+	if failed.err != nil || failed.result.Status == 0 {
+		t.Fatalf("expected failed git add, got status=%d err=%v stderr=%q", failed.result.Status, failed.err, failed.stderr)
+	}
+	if got := sessionStaged(h.owners, h.tc.ChatSessionID(), h.root); len(got) != 0 {
+		t.Fatalf("failed git add recorded staged paths %v, want empty", got)
+	}
+
+	// Any non-succeeded status (such as conflicts) also must not enter sessionStaged.
+	origGit := h.owners.Git
+	h.owners.Git = stubOperateBackend{
+		Backend: origGit,
+		fn: func(_ context.Context, _ string, _ git.OperationRequest) (git.OperationResult, error) {
+			return git.OperationResult{
+				Available:   true,
+				Attempted:   true,
+				Status:      git.OperationConflicts,
+				ExitCode:    1,
+				Paths:       []string{"a.txt"},
+				Diagnostics: "CONFLICT in a.txt",
+			}, nil
+		},
+	}
+	conflicted := h.exec("git", "add", "a.txt")
+	h.owners.Git = origGit
+	if conflicted.err != nil || conflicted.result.Status == 0 {
+		t.Fatalf("expected conflicted git add failure, got status=%d err=%v", conflicted.result.Status, conflicted.err)
+	}
+	if got := sessionStaged(h.owners, h.tc.ChatSessionID(), h.root); len(got) != 0 {
+		t.Fatalf("conflicted git add recorded staged paths %v, want empty", got)
+	}
+}
+
+func TestNoOpGitAddRecordsOnlyActuallyStagedPaths(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+
+	// Adding an unchanged tracked file is a no-op and must not record it in sessionStaged.
+	noop := h.exec("git", "add", "sub/b.txt")
+	if noop.err != nil || noop.result.Status != 0 {
+		t.Fatalf("git add unchanged sub/b.txt: status=%d err=%v stderr=%q", noop.result.Status, noop.err, noop.stderr)
+	}
+	if got := sessionStaged(h.owners, h.tc.ChatSessionID(), h.root); len(got) != 0 {
+		t.Fatalf("no-op git add on unchanged file recorded %v, want empty", got)
+	}
+
+	// Adding an already-staged file is also a no-op, and keeps that actually staged path recorded.
+	already := h.exec("git", "add", "staged.txt")
+	if already.err != nil || already.result.Status != 0 {
+		t.Fatalf("git add already-staged staged.txt: status=%d err=%v stderr=%q", already.result.Status, already.err, already.stderr)
+	}
+	got := sessionStaged(h.owners, h.tc.ChatSessionID(), h.root)
+	if len(got) != 1 || got[0] != "staged.txt" {
+		t.Fatalf("no-op git add on already-staged file recorded %v, want [staged.txt]", got)
+	}
+}
+
+func TestApplyIndexNonSucceededStageDoesNotRecordStagedPaths(t *testing.T) {
+	t.Parallel()
+	h := newApplyHarness(t)
+	h.git("reset", "--hard", "HEAD")
+	h.git("clean", "-fd")
+
+	patch := strings.Join([]string{
+		"diff --git a/a.txt b/a.txt",
+		"--- a/a.txt",
+		"+++ b/a.txt",
+		"@@ -1,3 +1,3 @@",
+		" one",
+		"-two",
+		"+two updated",
+		" three",
+		"",
+	}, "\n")
+	h.write("change.patch", patch)
+
+	origGit := h.owners.Git
+	h.owners.Git = stubOperateBackend{
+		Backend: origGit,
+		fn: func(_ context.Context, _ string, req git.OperationRequest) (git.OperationResult, error) {
+			if req.Kind == "stage" {
+				return git.OperationResult{
+					Available:   true,
+					Attempted:   true,
+					Status:      git.OperationConflicts,
+					ExitCode:    1,
+					Diagnostics: "CONFLICT staging a.txt",
+				}, nil
+			}
+			return origGit.Operate(t.Context(), h.root, req)
+		},
+	}
+	res := h.exec("git", "apply", "--index", "change.patch")
+	h.owners.Git = origGit
+	if res.err != nil || res.result.Status == 0 {
+		t.Fatalf("apply --index with non-succeeded stage = status %d err=%v, want non-zero failure", res.result.Status, res.err)
+	}
+	if got := sessionStaged(h.owners, h.tc.ChatSessionID(), h.root); len(got) != 0 {
+		t.Fatalf("apply --index recorded staged paths %v on non-succeeded stage, want empty", got)
 	}
 }

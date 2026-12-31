@@ -35,10 +35,6 @@ func TestSharedProtocolParityTableMatchesGoWireAndExitCodes(t *testing.T) {
 	if fixture.ExitCodes.NoGPU != exitNoGPU {
 		t.Fatalf("exitNoGPU = %d, fixture = %d", exitNoGPU, fixture.ExitCodes.NoGPU)
 	}
-	if len(fixture.Exchanges) == 0 {
-		t.Fatal("shared protocol-parity.json exchanges must not be empty")
-	}
-
 	builtRequests := map[string]request{
 		"hello": {
 			ID:     1,
@@ -69,7 +65,12 @@ func TestSharedProtocolParityTableMatchesGoWireAndExitCodes(t *testing.T) {
 		},
 	}
 
+	seen := map[string]bool{}
 	for _, ex := range fixture.Exchanges {
+		if seen[ex.Name] {
+			t.Fatalf("exchange %q appears twice in protocol-parity.json", ex.Name)
+		}
+		seen[ex.Name] = true
 		built, ok := builtRequests[ex.Name]
 		if !ok {
 			t.Fatalf("unhandled exchange %q in protocol-parity.json", ex.Name)
@@ -122,6 +123,11 @@ func TestSharedProtocolParityTableMatchesGoWireAndExitCodes(t *testing.T) {
 			if resp.Error != wantErr {
 				t.Fatalf("%s: decoded error = %q, want %q", ex.Name, resp.Error, wantErr)
 			}
+		}
+	}
+	for name := range builtRequests {
+		if !seen[name] {
+			t.Errorf("exchange %q is missing from protocol-parity.json", name)
 		}
 	}
 }

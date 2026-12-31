@@ -19,7 +19,11 @@ describe("UnsavedChangesDialog bulk-close", () => {
       />
     ));
 
-    expect(screen.getByTestId("editor-unsaved-bulk-body")).toBeTruthy();
+    const bulkBody = screen.getByTestId("editor-unsaved-bulk-body");
+    expect(bulkBody).toBeTruthy();
+    expect(
+      Array.from(bulkBody.querySelectorAll("li"), (item) => item.textContent),
+    ).toEqual(names.slice(0, 8));
     expect(screen.getByTestId("editor-unsaved-and-more").textContent).toContain(
       "and 2 more",
     );
@@ -36,6 +40,27 @@ describe("UnsavedChangesDialog bulk-close", () => {
     expect(onDiscard).toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("editor-unsaved-save"));
     expect(onSave).toHaveBeenCalled();
+    unmount();
+  });
+
+  it("identifies every unsaved file when under the cap and omits the overflow line", () => {
+    const names = ["alpha.ts", "beta.ts"];
+    const { unmount } = render(() => (
+      <UnsavedChangesDialog
+        intent="bulk-close"
+        canSave
+        fileNames={names}
+        onCancel={vi.fn()}
+        onDiscard={vi.fn()}
+        onSave={vi.fn()}
+      />
+    ));
+
+    const bulkBody = screen.getByTestId("editor-unsaved-bulk-body");
+    expect(
+      Array.from(bulkBody.querySelectorAll("li"), (item) => item.textContent),
+    ).toEqual(names);
+    expect(screen.queryByTestId("editor-unsaved-and-more")).toBeNull();
     unmount();
   });
 });

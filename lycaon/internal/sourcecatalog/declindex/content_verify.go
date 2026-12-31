@@ -40,6 +40,14 @@ type persistedRows struct {
 	// has not changed. Otherwise such a file is tried again.
 	keepFailures bool
 	dirty        dirtySnapshot
+	maxFileBytes int64
+}
+
+func (p persistedRows) maxBytes() int64 {
+	if p.maxFileBytes > 0 {
+		return p.maxFileBytes
+	}
+	return MaxFileBytes
 }
 
 // verdict is the outcome of checking one stored row. settles marks a
@@ -131,8 +139,9 @@ func (p persistedRows) wordsIn(ctx context.Context, paths []string, of map[strin
 			return
 		}
 		defer func() { _ = file.Close() }()
-		text, err := io.ReadAll(io.LimitReader(file, MaxFileBytes+1))
-		if err == nil && int64(len(text)) <= MaxFileBytes {
+		limit := p.maxBytes()
+		text, err := io.ReadAll(io.LimitReader(file, limit+1))
+		if err == nil && int64(len(text)) <= limit {
 			held[i] = filefacts.WordsOf(string(text), of)
 		}
 	})

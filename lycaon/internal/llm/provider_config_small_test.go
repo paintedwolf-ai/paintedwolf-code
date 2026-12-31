@@ -222,9 +222,16 @@ func TestProviderCatalogRejectsUnknownLocalFields(t *testing.T) {
 func TestProviderCatalogRejectsLocalRetryProfileWithoutKindTemplate(t *testing.T) {
 	stageShipProviders(t, "providers: []\n")
 	localPath := filepath.Join(t.TempDir(), "providers.local.yaml")
-	writeProvidersLocal(t, localPath, []byte("providers:\n  - id: test\n    http_retry_profile: hosted\n"))
-	if _, err := NewProviderCatalogAt(localPath); err == nil {
-		t.Fatal("local retry profile selection was accepted")
+	// Accepted baseline: declared kind without http_retry_profile loads cleanly.
+	writeProvidersLocal(t, localPath, []byte("providers:\n  - id: test\n    kind: openai-compatible\n    base_url: https://example.invalid/v1\n"))
+	if _, err := NewProviderCatalogAt(localPath); err != nil {
+		t.Fatalf("valid local provider without retry profile rejected: %v", err)
+	}
+	// Adding http_retry_profile without a shipped kind template must hit the template rule.
+	writeProvidersLocal(t, localPath, []byte("providers:\n  - id: test\n    kind: openai-compatible\n    base_url: https://example.invalid/v1\n    http_retry_profile: hosted\n"))
+	_, err := NewProviderCatalogAt(localPath)
+	if err == nil || !strings.Contains(err.Error(), "has no provider kind template") {
+		t.Fatalf("local retry profile without kind template err = %v, want missing provider kind template error", err)
 	}
 }
 

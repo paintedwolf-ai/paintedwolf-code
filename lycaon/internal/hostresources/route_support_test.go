@@ -2,28 +2,52 @@ package hostresources
 
 import (
 	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (fn roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return fn(req)
+}
 
 func fixtureSupportedRoutes() confine.RouteSupport {
 	return confine.RouteSupport{ProcessSandbox: true, UnixSocketGrants: true, UnixDatagrams: true, DirectIP: true}
 }
 
 func TestCatalogRouteSupportTracksBoundary(t *testing.T) {
+	ambient := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected ambient loopback HTTP probe to %s", r.URL.String())
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(ambient.Close)
+
 	service := stockServiceWithDaemons(t)
-	service.builtinDefs = append(service.builtinDefs, Definition{
-		ID: "test-direct", Label: "Direct fixture", Surfaces: []ExecutionSurface{SurfaceProcessExec},
-		Realizations: []Realization{{
-			Discover:    Expression{Executable: &ExecutableProbe{Names: []string{"docker"}}},
-			Connections: []ConnectionTemplate{{Mode: ConnectionDirectIP, Target: "127.0.0.1"}},
-		}},
-	})
+	service.builtinDefs = append(service.builtinDefs,
+		Definition{
+			ID: "test-direct", Label: "Direct fixture", Surfaces: []ExecutionSurface{SurfaceProcessExec},
+			Realizations: []Realization{{
+				Discover:    Expression{Executable: &ExecutableProbe{Names: []string{"docker"}}},
+				Connections: []ConnectionTemplate{{Mode: ConnectionDirectIP, Target: "127.0.0.1"}},
+			}},
+		},
+		Definition{
+			ID: "test-ambient-http", Label: "Ambient HTTP fixture", Surfaces: []ExecutionSurface{SurfaceProcessExec},
+			Realizations: []Realization{{
+				Discover: Expression{LoopbackHTTP: &LoopbackHTTPProbe{URLs: []string{ambient.URL}}},
+			}},
+		},
+	)
 	var routes confine.RouteSupport
 	service.routeSupport = func() confine.RouteSupport { return routes }
 	for _, tc := range []struct {
@@ -113,6 +137,14 @@ func stockServiceWithDaemons(t *testing.T) *Service {
 		return fakeFileInfo{FileInfo: info, mode: os.ModeSocket}, nil
 	}
 	service.env.namedPipeAvailable = func(string) (bool, error) { return true, nil }
+	service.env.httpClient = func(timeout time.Duration) *http.Client {
+		return &http.Client{
+			Timeout: timeout,
+			Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+				return nil, errors.New("loopback HTTP probes isolated in test")
+			}),
+		}
+	}
 	return service
 }
 

@@ -57,7 +57,9 @@ export function formatDecidingActivity(activity: ActivityEvent): string {
 
 export function formatPreparingContextActivity(activity: ActivityEvent): string {
   const phase = activity.local_phase;
-  const base = phase ? LOCAL_PHASE_LABELS[phase] : "Preparing context";
+  const base = phase && Object.hasOwn(LOCAL_PHASE_LABELS, phase)
+    ? LOCAL_PHASE_LABELS[phase]
+    : "Preparing context";
   return activity.stalled === true ? `${base} · stalled` : base;
 }
 

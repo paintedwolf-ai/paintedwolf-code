@@ -81,7 +81,7 @@ func (t *Tracker) callStarted(ctx context.Context, call Call, target Target, kin
 	t.mutate(ctx, ref, func(c *chatPresence) bool {
 		c.running = true
 		c.activities = slices.DeleteFunc(c.activities, func(a api.AgentActivity) bool { return a.ToolCallID == call.ToolCallID })
-		c.activities = append(c.activities, api.AgentActivity{ToolCallID: call.ToolCallID, WorkerID: ref.JobID, Tool: call.Tool, RootID: target.RootID, Path: target.Path, Kind: kind})
+		c.activities = append(c.activities, api.AgentActivity{ToolCallID: call.ToolCallID, WorkerID: ref.JobID, Tool: call.Tool, RootID: target.RootID, Path: target.Path, BranchID: target.BranchID, Kind: kind})
 		c.activities = keepNewest(c.activities, maxActivities)
 		return true
 	})
@@ -119,7 +119,7 @@ func (t *Tracker) readsReturned(ctx context.Context, call Call, reads []Read) {
 		if !anchoredOK && read.Document.ID == "" && read.Extent == api.AgentPresenceExtentMatches && ref.JobID == "" {
 			anchored, anchoredOK = t.anchorPath(ctx, ref.ProjectID, read.Target, spans)
 		}
-		wire := api.AgentRead{ToolCallID: call.ToolCallID, WorkerID: ref.JobID, Tool: call.Tool, RootID: read.RootID, Path: read.Path,
+		wire := api.AgentRead{ToolCallID: call.ToolCallID, WorkerID: ref.JobID, Tool: call.Tool, RootID: read.RootID, Path: read.Path, BranchID: read.BranchID,
 			Extent: read.Extent, Ranges: wireRanges(spans, anchored, anchoredOK)}
 		item := &anchoredRead{wire: wire}
 		if anchoredOK {
@@ -154,7 +154,7 @@ func (t *Tracker) intentsResolved(ctx context.Context, call Call, intents []Inte
 		spans := boundedSpans(intent.Spans, maxItemRanges)
 		anchored, anchoredOK := t.anchorDocument(ctx, ref.ProjectID, intent.Document, spans)
 		wire := api.AgentIntent{WorkerID: ref.JobID, ToolCallID: call.ToolCallID, Tool: call.Tool, Operation: intent.Operation,
-			State: api.AgentIntentStatePending, RootID: intent.RootID, Path: intent.Path, ToPath: intent.ToPath,
+			State: api.AgentIntentStatePending, RootID: intent.RootID, Path: intent.Path, BranchID: intent.BranchID, ToPath: intent.ToPath,
 			Extent: intent.Extent, Ranges: wireRanges(spans, anchored, anchoredOK)}
 		if anchoredOK {
 			wire.DocumentID, wire.Epoch = anchored.DocumentID, anchored.Epoch
@@ -312,15 +312,27 @@ func (t *Tracker) workerReady(ctx context.Context, chatSessionID, jobID string, 
 	})
 }
 
-// draftWires anchors a job's changed lines in the documents that exist for its files.
+// draftWires places a job's files in the checkout its chat works in and anchors
+// changed lines in the documents that exist there. A file whose checkout
+// cannot be read is left out rather than shown in the wrong one.
 func (t *Tracker) draftWires(ctx context.Context, ref ChatRef, jobID string, state api.AgentWorkerDraftState, files []DraftFile) []api.AgentWorkerDraft {
 	wires := make([]api.AgentWorkerDraft, 0, len(files))
+	branches := map[string]string{}
 	for _, file := range files {
 		if !validTarget(file.Target) {
 			continue
 		}
+		branch, known := branches[file.RootID]
+		if !known && t.drafts != nil {
+			var err error
+			if branch, err = t.drafts.RootBranch(ctx, ref, file.RootID); err != nil {
+				continue
+			}
+			branches[file.RootID] = branch
+		}
+		file.BranchID = branch
 		spans := boundedSpans(file.Spans, maxItemRanges)
-		wire := api.AgentWorkerDraft{WorkerID: jobID, State: state, RootID: file.RootID, Path: file.Path,
+		wire := api.AgentWorkerDraft{WorkerID: jobID, State: state, RootID: file.RootID, Path: file.Path, BranchID: file.BranchID,
 			Insertions: file.Insertions, Deletions: file.Deletions, Extent: api.AgentPresenceExtentWholeFile, Ranges: []api.AgentTextRange{}}
 		if len(spans) > 0 {
 			anchored, anchoredOK := t.anchorPath(ctx, ref.ProjectID, file.Target, spans)

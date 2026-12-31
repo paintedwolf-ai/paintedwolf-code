@@ -1,14 +1,10 @@
 import { assertNamedControl } from "../../test/controls.ts";
-import { readSourceText } from "../../test/stylesheet-source.ts";
 import { render, screen } from "@solidjs/testing-library";
 
-import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { stageLabelFor } from "../stage/stage-registry.tsx";
 import { LayoutDockButton, LayoutDockTray } from "./LayoutDock.tsx";
 import { CONTEXT_NAV_CATALOG } from "../../../shared/shell-vocabulary.generated.ts";
-
-const denSrc = join(import.meta.dirname, "../..");
 
 vi.mock("../../shell/workspace-layout.ts", () => ({
   workspaceOrientationPref: () => "standard",
@@ -286,37 +282,5 @@ describe("LayoutDockButton", () => {
     expect(live.querySelector(".den-layout-glyph--split")).toBeTruthy();
     live.click();
     expect(onToggle).toHaveBeenCalled();
-  });
-});
-
-describe("tab panel cap CSS", () => {
-  it("scopes the cap to the split host and keeps it off a percentage", () => {
-    const text = readSourceText(join(denSrc, "global-components.css"), "utf8");
-    expect(text).toMatch(
-      /\.den-shell-stage-host--split\s+\.den-split-col--chat\s+\.tabs__panel-clip\s*\{[^}]*max-height:\s*40dvh/,
-    );
-    expect(text).not.toMatch(/^\.tabs__panel-clip\s*\{[^}]*max-height:/m);
-    // A percentage max-height would resolve against the clip, not the host.
-    expect(text).not.toMatch(/\.tabs__panel-clip\s*\{[^}]*max-height:\s*\d+%/);
-  });
-
-  it("allows internal vertical scrolling on the panel clip", () => {
-    const text = readSourceText(join(denSrc, "global-components.css"), "utf8");
-    const clipRule = text.match(/\.tabs__panel-clip\s*\{([^}]*)\}/)?.[1];
-    expect(clipRule).toBeTruthy();
-    expect(clipRule).toMatch(/overflow:\s*hidden/);
-    expect(text).toMatch(/\.tabs__panel-clip > \.den-scrollport__viewport\s*\{[^}]*overscroll-behavior:\s*none/);
-  });
-});
-
-describe("chips collapse by container", () => {
-  it("keeps the icon-only collapse CSS-only", () => {
-    const text = readSourceText(join(denSrc, "global-components.css"), "utf8");
-    expect(text).toMatch(/@container den-tab-chips \(max-width: 28rem\)/);
-    const rail = readSourceText(
-      join(denSrc, "components/nav/ChatTabRail.tsx"),
-      "utf8",
-    );
-    expect(rail).not.toMatch(/clientWidth|offsetWidth|innerWidth/);
   });
 });

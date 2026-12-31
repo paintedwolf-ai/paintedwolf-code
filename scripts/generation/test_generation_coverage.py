@@ -379,20 +379,43 @@ class BenchmarkHelperTests(MLXFixture):
                 self.assertIn('"tokens": [7, 7]', output.call_args_list[-1].args[0])
 
     def test_prompt_renders_with_local_tokenizer_only(self):
-        tokenizer = types.SimpleNamespace(
-            apply_chat_template=lambda *_, **kwargs: [1, 2, 3])
+        pretrained_calls = []
+        template_calls = []
+
+        def apply_chat_template(*args, **kwargs):
+            template_calls.append((args, kwargs))
+            return [1, 2, 3]
+
+        def from_pretrained(*args, **kwargs):
+            pretrained_calls.append((args, kwargs))
+            return tokenizer
+
+        tokenizer = types.SimpleNamespace(apply_chat_template=apply_chat_template)
         transformers = types.ModuleType("transformers")
-        transformers.AutoTokenizer = types.SimpleNamespace(
-            from_pretrained=lambda *args, **kwargs: tokenizer)
+        transformers.AutoTokenizer = types.SimpleNamespace(from_pretrained=from_pretrained)
         with patch.dict(sys.modules, {"transformers": transformers}), tempfile.TemporaryDirectory() as temporary:
             prompt = self.load("prompt")
             root = Path(temporary)
             messages = root / "messages.json"
             output = root / "rendered.json"
-            messages.write_text(json.dumps({"messages": [{"role": "user", "content": "hello"}]}))
+            sample_messages = [{"role": "user", "content": "hello"}]
+            sample_tools = [{"type": "function", "function": {"name": "ping"}}]
+            messages.write_text(json.dumps({"messages": sample_messages, "tools": sample_tools}))
             with patch.object(sys, "argv", ["prompt", str(root), str(messages), str(output)]):
                 prompt.main()
             self.assertEqual(json.loads(output.read_text()), {"prompt_tokens": [1, 2, 3]})
+            self.assertEqual(pretrained_calls, [
+                ((root,), {"local_files_only": True, "trust_remote_code": False}),
+            ])
+            self.assertEqual(template_calls, [
+                ((sample_messages,), {
+                    "tools": sample_tools,
+                    "tokenize": True,
+                    "return_dict": False,
+                    "add_generation_prompt": True,
+                    "enable_thinking": False,
+                }),
+            ])
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 package events
 
 import (
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -9,6 +10,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -40,6 +43,8 @@ func (sub *subscriber) receives(env api.EventEnvelope) bool {
 
 type debouncedEntry struct {
 	env api.EventEnvelope
+	// order is the entry's place among all held publications.
+	order uint64
 
 	// lifecycle is the session lifecycle state a coalesced session update carries.
 	lifecycle *sessionLifecycle
@@ -51,6 +56,7 @@ type MemoryHub struct {
 	subscribers map[string]*subscriber
 	timers      map[string]*time.Timer
 	pending     map[string]debouncedEntry
+	held        uint64
 	generation  string
 	sequence    uint64
 	replay      []api.EventEnvelope
@@ -166,6 +172,8 @@ func (h *MemoryHub) debounceLocked(dkey string, entry debouncedEntry, window tim
 		entry.env.EntityRevision > 0 && pending.env.EntityRevision > entry.env.EntityRevision {
 		return
 	}
+	h.held++
+	entry.order = h.held
 	h.pending[dkey] = entry
 	if timer, ok := h.timers[dkey]; ok {
 		timer.Stop()
@@ -206,14 +214,18 @@ func (h *MemoryHub) recordLifecycleLocked(dkey string, lifecycle sessionLifecycl
 	}
 }
 
+// FlushDebounced delivers every held event now, in the order published.
 func (h *MemoryHub) FlushDebounced() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for _, timer := range h.timers {
 		timer.Stop()
 	}
-	for dkey, entry := range h.pending {
-		h.deliverPendingLocked(dkey, entry)
+	dkeys := slices.SortedFunc(maps.Keys(h.pending), func(a, b string) int {
+		return cmp.Compare(h.pending[a].order, h.pending[b].order)
+	})
+	for _, dkey := range dkeys {
+		h.deliverPendingLocked(dkey, h.pending[dkey])
 	}
 	h.timers = make(map[string]*time.Timer)
 	h.pending = make(map[string]debouncedEntry)

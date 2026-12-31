@@ -2,6 +2,8 @@ package editordoc
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"strings"
 	"testing"
@@ -41,8 +43,25 @@ func TestWindowPresenceIdentityAndSelections(t *testing.T) {
 	if rejoined.Participants[0].WindowNumber != firstNumber {
 		t.Fatal("rejoining renumbered the window")
 	}
-	if err := f.service.UpdatePresence(t.Context(), a.ID, f.project.ID, Participant{ClientID: "first-window", Main: 1}); err == nil {
-		t.Fatal("accepted a primary range outside the selection")
+	selection := Participant{ClientID: "first-window", Incarnation: rejoined.Participants[0].Incarnation}
+	testutil.FailErr(t, "publish an empty selection", f.service.UpdatePresence(t.Context(), a.ID, f.project.ID, selection))
+	selection.Main = 1
+	if err := f.service.UpdatePresence(t.Context(), a.ID, f.project.ID, selection); !errors.Is(err, ErrReplicaIdentity) {
+		t.Fatalf("primary range of an empty selection = %v", err)
+	}
+	selection.Ranges = []PresenceRange{{Anchor: []byte{1}, Head: []byte{2}}, {Anchor: []byte{3}, Head: []byte{4}}}
+	testutil.FailErr(t, "publish the last range as primary", f.service.UpdatePresence(t.Context(), a.ID, f.project.ID, selection))
+	for _, main := range []int{-1, len(selection.Ranges)} {
+		outside := selection
+		outside.Main = main
+		if err := f.service.UpdatePresence(t.Context(), a.ID, f.project.ID, outside); !errors.Is(err, ErrReplicaIdentity) {
+			t.Fatalf("primary range %d of %d = %v", main, len(selection.Ranges), err)
+		}
+	}
+	current, err = f.service.CurrentSnapshot(t.Context(), f.project.ID, a.ID)
+	testutil.FailErr(t, "read presence after refusals", err)
+	if person := current.Participants[0]; person.Main != 1 || len(person.Ranges) != 2 {
+		t.Fatalf("a refused selection replaced the published one: %+v", person)
 	}
 }
 
@@ -203,6 +222,20 @@ func TestAgentInsertionBetweenLinesKeepsTypingOnTheNeighbouringLine(t *testing.T
 	}
 }
 
+type applyErrorEngine struct {
+	replicaEngine
+	nextApplyErr error
+}
+
+func (e *applyErrorEngine) Call(ctx context.Context, req documentcore.Request) (documentcore.Snapshot, error) {
+	if req.Action == "apply" && req.Client != 0 && e.nextApplyErr != nil {
+		err := e.nextApplyErr
+		e.nextApplyErr = nil
+		return documentcore.Snapshot{}, err
+	}
+	return e.replicaEngine.Call(ctx, req)
+}
+
 // A document whose history no longer fits its budget starts a new epoch: the
 // text and the unsaved draft carry over, replicas of the old epoch must
 // synchronize again, and outside imports keep merging against the saved base.
@@ -216,14 +249,42 @@ func TestHistoryCapacityStartsANewEpochWithTheDraftIntact(t *testing.T) {
 		t.Fatalf("draft = %q", accepted.Document.Draft)
 	}
 
-	unlock := f.service.docLocks.lock(documentLockKey(d.ID))
-	err = f.service.rebaseEpoch(t.Context(), d.ID)
-	unlock()
-	testutil.FailErr(t, "start a new epoch", err)
+	f.service.replicas.mu.Lock()
+	wrapped := &applyErrorEngine{replicaEngine: f.service.replicas.engine}
+	f.service.replicas.engine = wrapped
+	f.service.replicas.mu.Unlock()
+
+	// An ordinary apply rejection returns the error without starting a new epoch.
+	ordinaryErr := &documentcore.Rejected{Code: "invalid_update"}
+	wrapped.nextApplyErr = ordinaryErr
+	ordinarySub := peerEdit(t, peer, joined, "window", documentcore.Edit{Index: 11, Insert: "ignored\n"})
+	if _, err := f.service.SubmitReplica(t.Context(), f.project.ID, d.ID, ordinarySub); !errors.Is(err, ordinaryErr) {
+		t.Fatalf("ordinary apply rejection = %v, want %v", err, ordinaryErr)
+	}
+	if wrapped.nextApplyErr != nil {
+		t.Fatal("ordinary apply error was not reached")
+	}
+	head, err := f.store.replicaHead(t.Context(), d.ID)
+	testutil.FailErr(t, "reload head after ordinary rejection", err)
+	if head.Epoch != 1 {
+		t.Fatalf("ordinary rejection changed epoch to %d, want 1", head.Epoch)
+	}
+
+	// A typed history capacity rejection through SubmitReplica returns the
+	// original rejection and triggers epoch recovery with the prior draft intact.
+	capacityErr := &documentcore.Rejected{Code: historyCapacityCode}
+	wrapped.nextApplyErr = capacityErr
+	capacitySub := peerEdit(t, peer, joined, "window", documentcore.Edit{Index: 11, Insert: "overflow\n"})
+	if _, err := f.service.SubmitReplica(t.Context(), f.project.ID, d.ID, capacitySub); !errors.Is(err, capacityErr) {
+		t.Fatalf("capacity apply rejection = %v, want %v", err, capacityErr)
+	}
+	if wrapped.nextApplyErr != nil {
+		t.Fatal("capacity apply error was not reached")
+	}
 
 	rebased, err := f.store.Get(t.Context(), d.ID)
 	testutil.FailErr(t, "reload", err)
-	head, err := f.store.replicaHead(t.Context(), d.ID)
+	head, err = f.store.replicaHead(t.Context(), d.ID)
 	testutil.FailErr(t, "reload head", err)
 	if head.Epoch != 2 || rebased.Draft != "base\ndraft\n" || rebased.BaseContent != "base\n" || !rebased.Dirty {
 		t.Fatalf("epoch rebase changed the text: epoch=%d %+v", head.Epoch, rebased)
@@ -254,5 +315,49 @@ func TestHistoryCapacityStartsANewEpochWithTheDraftIntact(t *testing.T) {
 	testutil.FailErr(t, "import after rebase", err)
 	if imported.Draft != "new BASE\ndraft\n" || imported.BaseContent != "BASE\n" {
 		t.Fatalf("import after rebase = %+v", imported)
+	}
+}
+
+func TestSubmitReplicaReplaysFixedLegacyTurnReceipt(t *testing.T) {
+	f := newExternalFixture(t, map[string]string{"a.txt": "base\n"})
+	d := f.open(t, "a.txt")
+	const opID = "11111111-1111-4111-8111-111111111111"
+	// Fixed JSON bytes produced by the pre-fix ReplicaSubmission digest (non-zero Turn, nil Vector).
+	const fixedLegacyReplicaJSON = `{"SessionID":"sess-legacy","Turn":1,"ClientID":"win-legacy","ReplicaID":7,"OperationID":"11111111-1111-4111-8111-111111111111","Epoch":1,"Update":"bGVnYWN5LXVwZGF0ZQ==","Vector":null}`
+	sum := sha256.Sum256([]byte(fixedLegacyReplicaJSON))
+	legacyDigest := hex.EncodeToString(sum[:])
+	_, err := f.store.db.ExecContext(t.Context(),
+		`INSERT INTO editor_replica_receipts (document_id,operation_id,input_digest,accepted_revision,epoch,created_at,command_history)
+		 VALUES (?,?,?,?,?,?,?)`,
+		d.ID, opID, legacyDigest, d.Revision, d.Epoch, time.Now().UTC().Format(time.RFC3339Nano), nil)
+	testutil.FailErr(t, "seed fixed legacy replica receipt", err)
+
+	sub := ReplicaSubmission{
+		SessionID:   "sess-legacy",
+		Turn:        1,
+		ClientID:    "win-legacy",
+		ReplicaID:   7,
+		OperationID: opID,
+		Epoch:       1,
+		Update:      []byte("legacy-update"),
+	}
+	replayed, err := f.service.SubmitReplica(t.Context(), f.project.ID, d.ID, sub)
+	testutil.FailErr(t, "exact same-turn legacy retry", err)
+	if replayed.AcceptedRevision != d.Revision || replayed.Document.Revision != d.Revision {
+		t.Fatalf("legacy replay = (%d, %d), want (%d, %d)", replayed.AcceptedRevision, replayed.Document.Revision, d.Revision, d.Revision)
+	}
+
+	for _, crossTurn := range []int{0, 2} {
+		retry := sub
+		retry.Turn = crossTurn
+		if _, err := f.service.SubmitReplica(t.Context(), f.project.ID, d.ID, retry); !errors.Is(err, ErrOperationConflict) {
+			t.Fatalf("cross-turn legacy retry (turn=%d) = %v, want ErrOperationConflict", crossTurn, err)
+		}
+	}
+
+	changedPayload := sub
+	changedPayload.Update = []byte("other-update")
+	if _, err := f.service.SubmitReplica(t.Context(), f.project.ID, d.ID, changedPayload); !errors.Is(err, ErrOperationConflict) {
+		t.Fatalf("changed payload legacy retry = %v, want ErrOperationConflict", err)
 	}
 }

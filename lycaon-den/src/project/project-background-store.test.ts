@@ -980,9 +980,9 @@ describe("project-background-store", () => {
       ports: ["127.0.0.1:9000"],
     });
 
-    // Reconnect resync starts while the pre-resync GET is still in flight on the same client.
+    // Reconnect resync starts a fresh GET past the pre-resync read on the same client.
     const resync = resyncProjectBackground(sharedClient, "proj_1", { reconnect: true });
-    expect(fetchCalls).toBe(1);
+    expect(fetchCalls).toBe(2);
 
     resolves[0]?.(
       new Response(
@@ -993,9 +993,8 @@ describe("project-background-store", () => {
         { status: 200, headers: { "content-type": "application/json" } },
       ),
     );
-    await vi.waitFor(() => expect(fetchCalls).toBe(2));
 
-    // Bounded fresh follow-up reflects rev 6 after the prior read retired.
+    // Fresh reconnect GET reflects rev 6.
     resolves[1]?.(
       new Response(
         JSON.stringify({
@@ -1041,7 +1040,7 @@ describe("project-background-store", () => {
     expect(fetchCalls).toBe(1);
 
     const reconnect = resyncProjectBackground(client, "proj_1", { reconnect: true });
-    expect(fetchCalls).toBe(1);
+    expect(fetchCalls).toBe(2);
 
     // Intervening new-epoch event rev 2 arrives while the prior read is still in flight.
     applyProjectBackgroundEvent({
@@ -1160,9 +1159,9 @@ describe("project-background-store", () => {
       ports: ["127.0.0.1:6000"],
     });
 
-    // Reconnect crosses boundary on the same client while GET #1 is still in flight.
+    // Reconnect crosses boundary on the same client and starts a fresh GET immediately.
     const reconnect = resyncProjectBackground(client, "proj_1", { reconnect: true });
-    expect(fetchCalls).toBe(1);
+    expect(fetchCalls).toBe(2);
 
     resolves[0]?.(
       new Response(
@@ -1170,7 +1169,6 @@ describe("project-background-store", () => {
         { status: 200, headers: { "content-type": "application/json" } },
       ),
     );
-    await vi.waitFor(() => expect(fetchCalls).toBe(2));
 
     resolves[1]?.(
       new Response(
@@ -1204,10 +1202,10 @@ describe("project-background-store", () => {
       apiToken: "test-token",
     });
 
-    const first = resyncProjectBackground(sharedClient, "proj_1", { reconnect: true });
+    const first = resyncProjectBackground(sharedClient, "proj_1", { reconnect: true, reconnectToken: "reconn-1" });
     expect(sharedCalls).toBe(1);
     patchProjectBackgroundSession("proj_1", "sess_1", { session_title: "Newer Local Title" });
-    const second = resyncProjectBackground(sharedClient, "proj_1", { reconnect: true });
+    const second = resyncProjectBackground(sharedClient, "proj_1", { reconnect: true, reconnectToken: "reconn-1" });
     expect(sharedCalls).toBe(1);
 
     resolveShared(
@@ -1316,7 +1314,7 @@ describe("project-background-store", () => {
       apiToken: "test-token",
     });
 
-    const r1 = resyncProjectBackground(client, "proj_1", { reconnect: true });
+    const r1 = resyncProjectBackground(client, "proj_1", { reconnect: true, reconnectToken: "reconn-shared" });
     applyProjectBackgroundEvent({
       project_id: "proj_1",
       process_id: "bg_new",
@@ -1326,7 +1324,7 @@ describe("project-background-store", () => {
       running: true,
       ports: ["127.0.0.1:4321"],
     });
-    const r2 = resyncProjectBackground(client, "proj_1", { reconnect: true });
+    const r2 = resyncProjectBackground(client, "proj_1", { reconnect: true, reconnectToken: "reconn-shared" });
     expect(fetchCount).toBe(1);
 
     resolveShared(
@@ -1390,5 +1388,291 @@ describe("project-background-store", () => {
     expect(projectBackgroundFor("proj_1").runningGroups[0]?.processes[0]?.ports).toEqual([
       "127.0.0.1:1111",
     ]);
+  });
+
+  it("starts a fresh read on reconnect when an older external read is still in flight and shares it with a second reconnect", async () => {
+    const resolvers: Array<(res: Response) => void> = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(
+      () => new Promise<Response>((resolve) => { resolvers.push(resolve); }),
+    );
+    const client = createLycaonClient({
+      baseUrl: "http://127.0.0.1:8787",
+      apiToken: "test-token",
+    });
+
+    const external = client.listProjectBackgroundProcesses("proj_1");
+    expect(resolvers).toHaveLength(1);
+
+    const r1 = resyncProjectBackground(client, "proj_1", { reconnect: true, reconnectToken: "conn-shared" });
+    expect(resolvers).toHaveLength(2);
+
+    const r2 = resyncProjectBackground(client, "proj_1", { reconnect: true, reconnectToken: "conn-shared" });
+    expect(resolvers).toHaveLength(2);
+
+    resolvers[1]!(
+      new Response(
+        JSON.stringify({
+          revision: 1,
+          processes: [makeProcess({ process_id: "bg_fresh", command: "fresh-cmd" })],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    resolvers[0]!(
+      new Response(
+        JSON.stringify({
+          revision: 50,
+          processes: [makeProcess({ process_id: "bg_stale", command: "stale-cmd" })],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+
+    await Promise.all([external, r1, r2]);
+    expect(projectBackgroundFor("proj_1").runningGroups[0]?.processes[0]?.process_id).toBe("bg_fresh");
+  });
+
+  it("starts a fresh read on each new reconnect interruption, shares only within the same interruption, and drops an older answer that arrives last", async () => {
+    const resolvers: Array<(res: Response) => void> = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(
+      () => new Promise<Response>((resolve) => { resolvers.push(resolve); }),
+    );
+    const client = createLycaonClient({
+      baseUrl: "http://127.0.0.1:8787",
+      apiToken: "test-token",
+    });
+
+    const external = client.listProjectBackgroundProcesses("proj_1");
+    expect(resolvers).toHaveLength(1);
+
+    // First reconnect bypasses the older external read.
+    const r1 = resyncProjectBackground(client, "proj_1", { reconnect: true, reconnectToken: "conn-1" });
+    expect(resolvers).toHaveLength(2);
+
+    // A second caller reporting the SAME interruption shares r1's in-flight read.
+    const r1Same = resyncProjectBackground(client, "proj_1", { reconnect: true, reconnectToken: "conn-1" });
+    expect(resolvers).toHaveLength(2);
+
+    // A second reconnect after a NEW interruption starts a fresh read instead of sharing r1.
+    const r2 = resyncProjectBackground(client, "proj_1", { reconnect: true });
+    expect(resolvers).toHaveLength(3);
+
+    // Second reconnect answers first; older reconnect and external answers arrive last and are dropped.
+    resolvers[2]!(
+      new Response(
+        JSON.stringify({
+          revision: 1,
+          processes: [makeProcess({ process_id: "bg_second_reconnect", command: "second-reconnect-cmd" })],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    resolvers[1]!(
+      new Response(
+        JSON.stringify({
+          revision: 25,
+          processes: [makeProcess({ process_id: "bg_first_reconnect_stale", command: "first-reconnect-stale" })],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    resolvers[0]!(
+      new Response(
+        JSON.stringify({
+          revision: 50,
+          processes: [makeProcess({ process_id: "bg_external_stale", command: "external-stale" })],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+
+    await Promise.all([external, r1, r1Same, r2]);
+    expect(projectBackgroundFor("proj_1").runningGroups[0]?.processes[0]?.process_id).toBe(
+      "bg_second_reconnect",
+    );
+  });
+
+  it("reads once more when a started command without a row arrives during resync and does not loop on failure", async () => {
+    let resolveInitial!: (resp: ProjectBackgroundProcessListResponse) => void;
+    let calls = 0;
+    const listProjectBackgroundProcesses = vi.fn(async () => {
+      calls += 1;
+      if (calls === 1) {
+        return await new Promise<ProjectBackgroundProcessListResponse>((resolve) => {
+          resolveInitial = resolve;
+        });
+      }
+      if (calls === 2) {
+        return {
+          revision: 2,
+          processes: [makeProcess({ process_id: "bg_started", command: "vite" })],
+        };
+      }
+      throw new Error("follow-up failed");
+    });
+    const client = stubClient({ listProjectBackgroundProcesses });
+
+    const initial = resyncProjectBackground(client, "proj_1");
+    applyProjectBackgroundEvent(
+      {
+        project_id: "proj_1",
+        process_id: "bg_started",
+        session_id: "sess_1",
+        action: "started",
+        revision: 2,
+        running: true,
+      },
+      client,
+    );
+    resolveInitial({ revision: 1, processes: [] });
+    await initial;
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(listProjectBackgroundProcesses).toHaveBeenCalledTimes(2);
+    expect(projectBackgroundFor("proj_1").runningGroups[0]?.processes[0]?.process_id).toBe("bg_started");
+
+    // A second started event whose follow-up fails must not loop.
+    let resolveNext!: (resp: ProjectBackgroundProcessListResponse) => void;
+    listProjectBackgroundProcesses.mockImplementationOnce(
+      () => new Promise<ProjectBackgroundProcessListResponse>((resolve) => { resolveNext = resolve; }),
+    );
+    listProjectBackgroundProcesses.mockRejectedValueOnce(new Error("offline"));
+    const second = resyncProjectBackground(client, "proj_1");
+    applyProjectBackgroundEvent(
+      {
+        project_id: "proj_1",
+        process_id: "bg_failed_followup",
+        session_id: "sess_1",
+        action: "started",
+        revision: 4,
+        running: true,
+      },
+      client,
+    );
+    resolveNext({ revision: 3, processes: [] });
+    await second;
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(listProjectBackgroundProcesses).toHaveBeenCalledTimes(4);
+  });
+
+  it("assigns ended_at on ended events so processes ending in reverse start order sort by end time", () => {
+    applyProjectBackgroundSnapshot("proj_1", {
+      revision: 1,
+      processes: [
+        makeProcess({ process_id: "bg_early", started_at: "2026-01-01T00:00:01Z" }),
+        makeProcess({ process_id: "bg_late", started_at: "2026-01-01T00:00:05Z" }),
+      ],
+    });
+
+    // End the later-started process first, then the earlier-started process second.
+    applyProjectBackgroundEvent({
+      project_id: "proj_1",
+      process_id: "bg_late",
+      session_id: "sess_1",
+      action: "ended",
+      revision: 2,
+      running: false,
+      exit_code: 0,
+    });
+    applyProjectBackgroundEvent({
+      project_id: "proj_1",
+      process_id: "bg_early",
+      session_id: "sess_1",
+      action: "ended",
+      revision: 3,
+      running: false,
+      exit_code: 0,
+    });
+
+    const ended = projectBackgroundFor("proj_1").recentlyEnded;
+    expect(ended.map((p) => p.process_id)).toEqual(["bg_early", "bg_late"]);
+    expect(ended[0]?.ended_at).toBeTruthy();
+    expect(ended[1]?.ended_at).toBeTruthy();
+  });
+
+  it("clears stopping state and refreshes when stop reply reports the process is already not running", async () => {
+    applyProjectBackgroundSnapshot("proj_1", {
+      revision: 1,
+      processes: [makeProcess({ process_id: "bg_done", running: true })],
+    });
+    const listProjectBackgroundProcesses = vi.fn(async () => ({
+      revision: 2,
+      processes: [
+        makeProcess({
+          process_id: "bg_done",
+          running: false,
+          ended_at: "2026-01-01T00:01:00Z",
+          exit_code: 0,
+        }),
+      ],
+    }));
+    const client = stubClient({
+      stopProjectBackgroundProcess: vi.fn(async () => ({
+        process_id: "bg_done",
+        stop_requested: false,
+        running: false,
+        exit_code: 0,
+      })),
+      listProjectBackgroundProcesses,
+    });
+
+    const ok = await stopProjectBackgroundCommand(client, "proj_1", "bg_done");
+    expect(ok).toBe(true);
+    expect(projectBackgroundFor("proj_1").stoppingIds.has("bg_done")).toBe(false);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(listProjectBackgroundProcesses).toHaveBeenCalledTimes(1);
+    expect(projectBackgroundFor("proj_1").runningCount).toBe(0);
+  });
+
+  it("does not subtract a short-lived post-baseline job from pre-hydration fallback count", () => {
+    // Baseline summary says 1 job is running; a new post-baseline job starts and ends before hydration.
+    applyProjectBackgroundEvent({
+      project_id: "proj_1",
+      process_id: "bg_short",
+      session_id: "sess_1",
+      action: "started",
+      revision: 2,
+      running: true,
+      process: makeProcess({ process_id: "bg_short", session_id: "sess_1", running: true }),
+    });
+    expect(sessionRunningBackgroundCount("proj_1", "sess_1", 1)).toBe(2);
+
+    applyProjectBackgroundEvent({
+      project_id: "proj_1",
+      process_id: "bg_short",
+      session_id: "sess_1",
+      action: "ended",
+      revision: 3,
+      running: false,
+      exit_code: 0,
+    });
+    expect(sessionRunningBackgroundCount("proj_1", "sess_1", 1)).toBe(1);
+  });
+
+  it("groups full snapshots by session and filters per-session running counts", () => {
+    expect(sessionRunningBackgroundCount("proj_filter", "sess_a", 7)).toBe(7);
+
+    applyProjectBackgroundSnapshot("proj_filter", {
+      revision: 1,
+      processes: [
+        makeProcess({ process_id: "bg_a1", project_id: "proj_filter", session_id: "sess_a", session_title: "Alpha", running: true }),
+        makeProcess({ process_id: "bg_a2", project_id: "proj_filter", session_id: "sess_a", session_title: "Alpha", running: false, ended_at: "2026-04-20T12:05:00Z", termination_reason: "exited" }),
+        makeProcess({ process_id: "bg_b1", project_id: "proj_filter", session_id: "sess_b", session_title: "Beta", running: true }),
+      ],
+    });
+
+    const view = projectBackgroundFor("proj_filter");
+    expect(view.runningCount).toBe(2);
+    expect(view.runningGroups.map((g) => [g.sessionId, g.processes.map((p) => p.process_id)])).toEqual([
+      ["sess_a", ["bg_a1"]],
+      ["sess_b", ["bg_b1"]],
+    ]);
+    expect(view.recentlyEnded.map((p) => p.process_id)).toEqual(["bg_a2"]);
+    expect(sessionRunningBackgroundCount("proj_filter", "sess_a", 7)).toBe(1);
+    expect(sessionRunningBackgroundCount("proj_filter", "sess_b", 7)).toBe(1);
+    expect(sessionRunningBackgroundCount("proj_filter", "sess_none", 7)).toBe(0);
   });
 });

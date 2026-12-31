@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 
@@ -17,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/flushhelper"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func setExecutablePathFnForTest(a *Adapter, fn func() (string, error)) {
@@ -65,6 +68,13 @@ func activeHelperPIDsForView(a *Adapter, viewID string) []int {
 	return pids
 }
 
+func helperTrackerPresentForAdapter(a *Adapter) bool {
+	helperRegMu.Lock()
+	defer helperRegMu.Unlock()
+	_, ok := helperTrackers[a]
+	return ok
+}
+
 func TestFuseBarrierFlushHelperSubprocessRegistrationAndCancellation(t *testing.T) {
 	tmp := t.TempDir()
 	trunkDir := filepath.Join(tmp, "trunk")
@@ -111,6 +121,16 @@ func TestFuseBarrierFlushHelperSubprocessRegistrationAndCancellation(t *testing.
 	if !errors.As(failErr, &aErr) || aErr.ReasonCode != adapter.ReasonBarrierFailed {
 		t.Fatalf("expected fail-closed ReasonBarrierFailed AdapterError when executable resolution fails, got %v", failErr)
 	}
+	// 1b. Launch failure on missing helper binary terminates cleanly and leaves no active PIDs.
+	setExecutablePathFnForTest(adp, func() (string, error) {
+		return filepath.Join(tmp, "missing-helper-binary"), nil
+	})
+	if _, _, launchErr := adp.syncMountedRootFiles(t.Context(), st, "primary", rm); launchErr == nil {
+		t.Fatal("expected launch failure when helper binary does not exist")
+	}
+	if active := activeHelperPIDsForView(adp, "view-helper-unit"); len(active) != 0 {
+		t.Fatalf("expected 0 active helper PIDs after launch failure, got %v", active)
+	}
 	setExecutablePathFnForTest(adp, nil)
 
 	// 2. Real child helper subprocess execution and PID registration/deregistration.
@@ -149,16 +169,36 @@ func TestFuseBarrierFlushHelperSubprocessRegistrationAndCancellation(t *testing.
 		errCh <- cErr
 	}()
 
-	runningPID := <-startedCh
+	var runningPID int
+	select {
+	case runningPID = <-startedCh:
+	case earlyErr := <-errCh:
+		t.Fatalf("helper ended before starting: %v", earlyErr)
+	case <-t.Context().Done():
+		t.Fatal("test ended before paused child helper started")
+	}
 	if runningPID <= 0 || runningPID == os.Getpid() {
 		t.Fatalf("expected valid child helper PID, got %d", runningPID)
 	}
+	testutil.WaitFor(t, "helper pause file written", func() bool {
+		select {
+		case earlyErr := <-errCh:
+			t.Fatalf("helper ended before writing pause file: %v", earlyErr)
+		default:
+		}
+		raw, rErr := os.ReadFile(pauseFile)
+		if rErr != nil {
+			return false
+		}
+		pid, pErr := strconv.Atoi(strings.TrimSpace(string(raw)))
+		return pErr == nil && pid > 0
+	})
 	if active := activeHelperPIDsForView(adp, "view-helper-unit"); len(active) != 1 || active[0] != runningPID {
 		t.Fatalf("expected active helper PID [%d] while paused, got %v", runningPID, active)
 	}
 
 	cancel()
-	cErr := <-errCh
+	cErr := testutil.Receive(t, "canceled helper exit", errCh)
 	if !errors.Is(cErr, context.Canceled) || classifyBarrierError(cErr) != adapter.ReasonContextCanceled {
 		t.Fatalf("expected context.Canceled / ReasonContextCanceled after helper cancellation, got %v", cErr)
 	}
@@ -217,17 +257,37 @@ func TestFuseMountedBarrierFlushCancelAndAbortOrdering(t *testing.T) {
 		errCh <- bErr
 	}()
 
-	runningPID := <-startedCh
+	var runningPID int
+	select {
+	case runningPID = <-startedCh:
+	case earlyErr := <-errCh:
+		t.Fatalf("mounted barrier helper ended before starting: %v", earlyErr)
+	case <-t.Context().Done():
+		t.Fatal("test ended before mounted barrier helper started")
+	}
 	if runningPID <= 0 || runningPID == os.Getpid() {
 		t.Fatalf("expected mounted CheckpointBarrier to spawn child helper PID, got %d", runningPID)
 	}
+	testutil.WaitFor(t, "mounted helper pause file written", func() bool {
+		select {
+		case earlyErr := <-errCh:
+			t.Fatalf("mounted barrier helper ended before writing pause file: %v", earlyErr)
+		default:
+		}
+		raw, rErr := os.ReadFile(pauseFile)
+		if rErr != nil {
+			return false
+		}
+		pid, pErr := strconv.Atoi(strings.TrimSpace(string(raw)))
+		return pErr == nil && pid > 0
+	})
 	if active := activeHelperPIDsForView(adp, viewID); len(active) != 1 || active[0] != runningPID {
 		t.Fatalf("expected active helper PID [%d] on mounted view, got %v", runningPID, active)
 	}
 
 	// Cancel the in-flight barrier helper before aborting/stopping the FUSE server and releasing the mount.
 	cancel()
-	cErr := <-errCh
+	cErr := testutil.Receive(t, "canceled mounted barrier helper", errCh)
 	var aErr *adapter.AdapterError
 	if !errors.As(cErr, &aErr) || aErr.ReasonCode != adapter.ReasonContextCanceled || !errors.Is(cErr, context.Canceled) {
 		t.Fatalf("expected ReasonContextCanceled AdapterError on barrier cancel, got %v", cErr)
@@ -241,6 +301,9 @@ func TestFuseMountedBarrierFlushCancelAndAbortOrdering(t *testing.T) {
 	relRec, relErr := adp.Release(context.Background(), viewID)
 	if relErr != nil || !relRec.Settled {
 		t.Fatalf("Release after helper cancellation and server abort failed: rec=%+v err=%v", relRec, relErr)
+	}
+	if helperTrackerPresentForAdapter(adp) {
+		t.Fatal("expected adapter helper tracker entry to be cleared after Release")
 	}
 }
 

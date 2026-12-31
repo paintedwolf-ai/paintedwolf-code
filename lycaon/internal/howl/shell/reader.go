@@ -10,6 +10,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
+	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/recordsql"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
@@ -43,16 +44,21 @@ type Parameters struct {
 }
 
 func OpenReader(ctx context.Context, in Invocation) (*Reader, error) {
-	return openReader(ctx, in, true)
+	return OpenSession(ctx, in, true)
 }
 
 // OpenStaged opens a writable connection on the broker's staged lease for
 // the operand. Writes and commits never reach the committed root.
 func OpenStaged(ctx context.Context, in Invocation) (*Reader, error) {
-	return openReader(ctx, in, false)
+	r, err := OpenSession(ctx, in, false)
+	if err == nil && !r.s.store.isStaged() {
+		return nil, &diagnostic{errors.Join(fail(Admission, errNotStaged.Error()), r.Close())}
+	}
+	return r, err
 }
 
-func openReader(ctx context.Context, in Invocation, readonly bool) (_ *Reader, err error) {
+// OpenSession opens a bounded SQL connection with the given access.
+func OpenSession(ctx context.Context, in Invocation, readonly bool) (_ *Reader, err error) {
 	if len(in.Args) != 1 {
 		return nil, fail(Admission, "single database required")
 	}
@@ -61,9 +67,6 @@ func openReader(ctx context.Context, in Invocation, readonly bool) (_ *Reader, e
 	s, err := openWorkspace(ctx, in, in.Args[0], readonly)
 	if err != nil {
 		return nil, err
-	}
-	if !readonly && !s.store.isStaged() {
-		return nil, &diagnostic{errors.Join(fail(Admission, errNotStaged.Error()), s.close(ctx))}
 	}
 	if err = sqlconn.LimitRows(s.store.c, ReaderRowLimit); err != nil {
 		return nil, &diagnostic{errors.Join(err, s.close(ctx))}
@@ -83,6 +86,18 @@ func (r *Reader) UnlistedValues() []UnlistedValue {
 
 // Conn returns the reader's pinned SQLite connection.
 func (r *Reader) Conn() *sql.Conn { return r.s.store.c }
+
+// available reports whether the connection can take an operation now.
+func (r *Reader) available() error {
+	if r.s == nil || r.active != nil {
+		return fail(Admission, "reader unavailable")
+	}
+	if err := r.s.store.usable(); err != nil {
+		return &diagnostic{err}
+	}
+	return nil
+}
+
 func (r *Reader) Close() error {
 	r.cancel()
 	r.mu.Lock()
@@ -111,8 +126,8 @@ func (r *Reader) Close() error {
 func (r *Reader) Rollback() (err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.s == nil || r.active != nil {
-		return fail(Admission, "reader unavailable")
+	if err := r.available(); err != nil {
+		return err
 	}
 	defer report(r.ctx, &err)
 	if r.s.store.autocommit() {
@@ -179,7 +194,7 @@ func (p Parameters) bind(plan *admit.Plan) ([]any, map[string]any, error) {
 			}
 		case []byte:
 			if len(x) > ReaderRowLimit {
-				return nil, nil, fail(BudgetExceeded, "blob limit")
+				return nil, nil, reached(hardening.BoundValue, ReaderRowLimit)
 			}
 		case float64:
 			if math.IsNaN(x) || math.IsInf(x, 0) {
@@ -225,11 +240,11 @@ type Cursor struct {
 func (r *Reader) Execute(text string, params Parameters) (*Cursor, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.s == nil || r.active != nil {
-		return nil, fail(Admission, "reader unavailable")
+	if err := r.available(); err != nil {
+		return nil, err
 	}
 	if len(text) > sqlconn.MaxSQL {
-		return nil, fail(BudgetExceeded, "oversized SQL")
+		return nil, reached(hardening.BoundStatement, sqlconn.MaxSQL)
 	}
 	// SQLite stops at the first terminator. Permit trailing SQLite space
 	// from multiline inputs without relaxing the single-statement check.
@@ -257,6 +272,7 @@ func (r *Reader) Execute(text string, params Parameters) (*Cursor, error) {
 		s.params = params
 		defer func() { s.reader = nil; s.params = Parameters{}; s.bindings = nil; s.arguments = nil }()
 		if err := s.statement(r.ctx, text, toks); err != nil {
+			err = nameLimit(err, ReaderRowLimit)
 			report(r.ctx, &err)
 			cur.err = &diagnostic{err}
 			return
@@ -292,7 +308,7 @@ func (c *Cursor) scanNext(ctx context.Context, rows *sql.Rows, deps proof, ncols
 		return nil, false, rows.Err()
 	}
 	if s.output.rowsLeft() <= 0 {
-		return nil, false, fail(BudgetExceeded, "row limit")
+		return nil, false, reached(hardening.BoundRows, maxRows)
 	}
 	values := make([]any, ncols)
 	args := make([]any, ncols)

@@ -51,7 +51,7 @@ describe("createFileRestoration undo toast handling", () => {
   beforeEach(resetProjectFilesViewTest);
 
   it("shows an undo toast when version restore returns undo and skips it when undo is omitted", async () => {
-    const bufferWithEncoding = { ...loadedBuffer(), fileId: "file-main", encoding: "utf-8" as const };
+    const bufferWithEncoding = { ...loadedBuffer(), branchId: "", fileId: "file-main", encoding: "utf-8" as const };
     const restoreWithVersion = vi.fn().mockResolvedValue({
       version_id: "version-old",
       previous_version_id: "version-prev",
@@ -83,6 +83,10 @@ describe("createFileRestoration undo toast handling", () => {
     });
     await commandsWithUndo.runSelectedVersionRestore(bufferWithEncoding, versionFixture());
     expect(getFileUndoToast("project-with-undo")?.undo).toHaveLength(1);
+    expect(returnToCurrent).toHaveBeenCalledExactlyOnceWith(bufferWithEncoding.key);
+    expect(reloadBuffer).toHaveBeenCalledExactlyOnceWith(bufferWithEncoding.key);
+    expect(refreshScopeMarks).toHaveBeenCalledOnce();
+    vi.clearAllMocks();
 
     vi.mocked(restoreRetainedVersion).mockResolvedValueOnce({
       ok: true,
@@ -105,7 +109,9 @@ describe("createFileRestoration undo toast handling", () => {
     expect(getFileUndoToast("project-no-undo")).toBeNull();
     expect(setSaveError).toHaveBeenCalledWith(null);
     expect(setSaveError).not.toHaveBeenCalledWith(expect.any(String));
-    expect(returnToCurrent).toHaveBeenCalledWith(bufferWithEncoding.key);
-    expect(reloadBuffer).toHaveBeenCalledWith(bufferWithEncoding.key);
+    expect(setRestoringVersion).toHaveBeenLastCalledWith(false);
+    expect(returnToCurrent).toHaveBeenCalledExactlyOnceWith(bufferWithEncoding.key);
+    expect(reloadBuffer).toHaveBeenCalledExactlyOnceWith(bufferWithEncoding.key);
+    expect(refreshScopeMarks).toHaveBeenCalledOnce();
   });
 });

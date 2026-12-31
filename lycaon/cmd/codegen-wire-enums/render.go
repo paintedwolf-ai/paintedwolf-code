@@ -458,7 +458,7 @@ func renderToolSchemaEnum(e EnumDef, source []byte) ([]byte, error) {
 		if at < 0 {
 			continue
 		}
-		suffix := strings.TrimSuffix(line[at+len(marker):], "\n")
+		suffix := strings.TrimRight(line[at+len(marker):], "\r\n")
 		if suffix != "" && !strings.HasPrefix(suffix, ".") {
 			continue
 		}
@@ -480,10 +480,9 @@ func renderToolSchemaEnum(e EnumDef, source []byte) ([]byte, error) {
 		}
 		sequence := "[" + strings.Join(values, ", ") + "]"
 		head := line[:at]
-		open := strings.Index(head, "[")
-		end := strings.LastIndex(head, "]")
-		if open < 0 || end < open {
-			return nil, fmt.Errorf("line %d: %s marks no flow sequence", i+1, marker)
+		open, end, ok := findMarkedEnumSequence(head)
+		if !ok {
+			return nil, fmt.Errorf("line %d: %s marks no unambiguous flow sequence", i+1, marker)
 		}
 		lines[i] = head[:open] + sequence + head[end+1:] + line[at:]
 		marked++
@@ -492,6 +491,62 @@ func renderToolSchemaEnum(e EnumDef, source []byte) ([]byte, error) {
 		return nil, fmt.Errorf("no line marked %s", marker)
 	}
 	return []byte(strings.Join(lines, "")), nil
+}
+
+// findMarkedEnumSequence locates the single [ ... ] flow sequence on head that
+// the codegen marker applies to. When head contains sibling arrays on the same
+// line, only the sequence directly under an enum: key is rewritten; ambiguous
+// or unbalanced lines are refused.
+func findMarkedEnumSequence(head string) (open, end int, ok bool) {
+	type span struct{ start, end int }
+	var spans []span
+	depth := 0
+	start := -1
+	for i := 0; i < len(head); i++ {
+		switch head[i] {
+		case '[':
+			if depth == 0 {
+				start = i
+			}
+			depth++
+		case ']':
+			if depth == 0 {
+				return 0, 0, false
+			}
+			depth--
+			if depth == 0 {
+				spans = append(spans, span{start: start, end: i})
+				start = -1
+			}
+		}
+	}
+	if depth != 0 || len(spans) == 0 {
+		return 0, 0, false
+	}
+	if len(spans) == 1 {
+		return spans[0].start, spans[0].end, true
+	}
+	matched := -1
+	for idx, sp := range spans {
+		before := strings.TrimRight(head[:sp.start], " \t")
+		if strings.HasSuffix(before, "enum:") {
+			prefix := before[:len(before)-len("enum:")]
+			if prefix == "" || isKeyBoundary(prefix[len(prefix)-1]) {
+				if matched >= 0 {
+					return 0, 0, false
+				}
+				matched = idx
+			}
+		}
+	}
+	if matched < 0 {
+		return 0, 0, false
+	}
+	return spans[matched].start, spans[matched].end, true
+}
+
+func isKeyBoundary(b byte) bool {
+	return b == ' ' || b == '\t' || b == '{' || b == ',' || b == '-'
 }
 
 // renderGoEffective emits the accessor security decisions read a restrictive

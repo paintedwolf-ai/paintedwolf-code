@@ -3,20 +3,35 @@ package oarcopy
 import "testing"
 
 func TestParserCopyFactsUseOnlyTypedKinds(t *testing.T) {
-	for _, kind := range []string{"unclosed_quote", "unclosed_heredoc", "expected_closer", "expected_following", "utf8_bom", "nul_byte", "invalid_utf8", "unknown", ""} {
-		facts := FactsFromData(map[string]any{"parser_kind": kind, "reason": "unclosed_quote", "parser_message": "unclosed_quote", "parser_expected": "'"})
-		count := 0
-		for _, name := range []string{"parser_unclosed_quote", "parser_unclosed_heredoc", "parser_expected_closer", "parser_expected_following", "parser_utf8_bom", "parser_nul_byte", "parser_invalid_utf8"} {
-			if facts["paintedwolf."+name] == true {
-				count++
+	allKinds := []string{
+		"unclosed_quote",
+		"unclosed_heredoc",
+		"expected_closer",
+		"expected_following",
+		"utf8_bom",
+		"nul_byte",
+		"invalid_utf8",
+	}
+	for _, kind := range append(append([]string(nil), allKinds...), "unknown", "") {
+		for _, expectedQuote := range []string{"'", `"`, ""} {
+			facts := FactsFromData(map[string]any{
+				"parser_kind":     kind,
+				"reason":          "unclosed_quote",
+				"parser_message":  "unclosed_quote",
+				"parser_expected": expectedQuote,
+			})
+			for _, candidate := range allKinds {
+				want := candidate == kind
+				got, _ := facts["paintedwolf.parser_"+candidate].(bool)
+				if got != want {
+					t.Fatalf("kind %q quote %q: paintedwolf.parser_%s = %v, want %v (facts=%#v)", kind, expectedQuote, candidate, got, want, facts)
+				}
 			}
-		}
-		expected := 1
-		if kind == "unknown" || kind == "" {
-			expected = 0
-		}
-		if count != expected || facts["paintedwolf.parser_single_quote"] != true {
-			t.Fatalf("kind %q: %#v", kind, facts)
+			wantSingleQuote := expectedQuote == "'"
+			gotSingleQuote, _ := facts["paintedwolf.parser_single_quote"].(bool)
+			if gotSingleQuote != wantSingleQuote {
+				t.Fatalf("kind %q quote %q: paintedwolf.parser_single_quote = %v, want %v", kind, expectedQuote, gotSingleQuote, wantSingleQuote)
+			}
 		}
 	}
 }

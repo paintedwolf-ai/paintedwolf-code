@@ -289,6 +289,33 @@ class LifecycleDigestTests(unittest.TestCase):
         self.assertTrue(any("initial assertion failed" in line for line in lines), lines[:5])
         self.assertTrue(any("final cleanup error" in line for line in lines), lines[-5:])
 
+    def test_repeated_passing_output_does_not_evict_failed_attempt_assertion(self):
+        scripts_dir = str(Path(__file__).resolve().parents[2])
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        from verification_lifecycle import digest as lifecycle_digest
+
+        records = {"pkg/a": {"failed": [], "tests": {}, "package": [], "build": [], "pending": []}}
+        lifecycle_digest.record_event(records, {"Package": "pkg/a", "Test": "TestRepeat", "Action": "run"})
+        for i in range(40):
+            lifecycle_digest.record_event(records, {"Package": "pkg/a", "Test": "TestRepeat", "Action": "output",
+                                                    "Output": f"    pass1 trace {i}\n"})
+        lifecycle_digest.record_event(records, {"Package": "pkg/a", "Test": "TestRepeat", "Action": "pass"})
+
+        lifecycle_digest.record_event(records, {"Package": "pkg/a", "Test": "TestRepeat", "Action": "run"})
+        lifecycle_digest.record_event(records, {"Package": "pkg/a", "Test": "TestRepeat", "Action": "output",
+                                                "Output": "    repeat_test.go:42: failed attempt assertion\n"})
+        lifecycle_digest.record_event(records, {"Package": "pkg/a", "Test": "TestRepeat", "Action": "fail"})
+
+        lifecycle_digest.record_event(records, {"Package": "pkg/a", "Test": "TestRepeat", "Action": "run"})
+        for i in range(40):
+            lifecycle_digest.record_event(records, {"Package": "pkg/a", "Test": "TestRepeat", "Action": "output",
+                                                    "Output": f"    pass2 trace {i}\n"})
+        lifecycle_digest.record_event(records, {"Package": "pkg/a", "Test": "TestRepeat", "Action": "pass"})
+
+        _, lines = lifecycle_digest.go_diagnostics(records["pkg/a"])
+        self.assertTrue(any("failed attempt assertion" in line for line in lines), lines)
+
     def test_lead_lines_respect_available_line_limit(self):
         scripts_dir = str(Path(__file__).resolve().parents[2])
         if scripts_dir not in sys.path:

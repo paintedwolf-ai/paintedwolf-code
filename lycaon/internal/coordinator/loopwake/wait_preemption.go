@@ -47,7 +47,7 @@ func (l *WaitSubscriptions) AdmitWakeTurn(ctx context.Context, sessionID, turnID
 		winner: awaitstore.Condition{Kind: "host_turn", Outcome: awaitstore.OutcomeInterrupted, Code: string(p.wake), Handle: turnID},
 		settled: func(ctx context.Context, answer waitAnswer) {
 			if answer.won {
-				l.Waits.breakSleep(ctx, sessionID, string(p.wake), true)
+				l.Waits.BreakSleep(ctx, sessionID, string(p.wake), true)
 			}
 		},
 	})

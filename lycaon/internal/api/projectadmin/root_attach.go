@@ -156,7 +156,7 @@ func (s *Roots) afterRootAttached(ctx context.Context, projectID, workspacePath 
 
 // attachRootBackgroundWarm performs whole-tree work outside the request.
 func (s *Roots) attachRootBackgroundWarm(ctx context.Context, projectID, workspacePath string) {
-	s.sourceWatch.ScheduleSourceWatch(ctx, projectID)
+	s.sourceWatch.ScheduleSourceWatchIfActive(ctx, projectID)
 	if removed := s.Sandboxes.reconcileProjectSandboxes(ctx, projectID, workspacePath); removed > 0 {
 		slog.InfoContext(ctx, "reconciled stale worker sandboxes on root attach", "project_id", projectID, "workspace_path", workspacePath, "removed", removed)
 	}

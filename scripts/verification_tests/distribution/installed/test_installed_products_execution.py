@@ -51,6 +51,47 @@ class InstalledProductTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             products.scanner_report(json.dumps(report).encode(), binding)
 
+    def test_scanner_expected_findings_come_from_go_fixture_contract(self):
+        self.assertTrue(
+            hasattr(products, "load_scanner_expected_findings"),
+            "products.py must derive SCANNER_EXPECTED_FINDINGS from lycaon/internal/scan/installed/fixtures.go",
+        )
+        go_fixtures = Path(__file__).resolve().parents[4] / "lycaon/internal/scan/installed/fixtures.go"
+        self.assertEqual(products.SCANNER_EXPECTED_FINDINGS, products.load_scanner_expected_findings(go_fixtures))
+        with tempfile.TemporaryDirectory() as directory:
+            mutated = Path(directory) / "fixtures.go"
+            mutated.write_text(
+                go_fixtures.read_text().replace(
+                    '"opengrep:lycaon.javascript.code-injection", 2',
+                    '"", 0',
+                )
+            )
+            derived = products.load_scanner_expected_findings(mutated)
+            self.assertEqual(derived["app.vue"], 0)
+            self.assertEqual(derived["main.rs"], 1)
+
+            # A row split across two lines must not be silently skipped.
+            multiline = Path(directory) / "multiline.go"
+            multiline.write_text(
+                go_fixtures.read_text().replace(
+                    '{"app.vue", ',
+                    '{\n\t"app.vue", ',
+                )
+            )
+            with self.assertRaisesRegex(ValueError, "parse|row|fixture"):
+                products.load_scanner_expected_findings(multiline)
+
+            # A duplicate filename entry in the Go table must be refused.
+            duplicate = Path(directory) / "duplicate.go"
+            duplicate.write_text(
+                go_fixtures.read_text().replace(
+                    '\t{".semgrepignore", "ignored.vue\\n", "", 0},\n',
+                    '\t{".semgrepignore", "ignored.vue\\n", "", 0},\n\t{"app.vue", "", "", 0},\n',
+                )
+            )
+            with self.assertRaisesRegex(ValueError, "duplicate"):
+                products.load_scanner_expected_findings(duplicate)
+
     def test_missing_driver_never_invokes_a_command_or_passes(self):
         with patch.object(products, "run") as execute:
             result = products.execute({}, "vault", "service-and-password-onboarding", Path("unused"))
@@ -201,3 +242,12 @@ class InstalledProductTests(unittest.TestCase):
                 run(binding, "ocr-observer", ["--list-langs"])
             self.assertEqual(captured_env["TESSDATA_PREFIX"], str(root / "engine-root/ocr/tessdata"))
             self.assertEqual(captured_env["OMP_THREAD_LIMIT"], "1")
+
+    def test_binding_with_recovery_case_input_dispatches_to_interrupted_recovery(self):
+        from scripts.linux_release.installed_cases import desktop_git_recovery, interrupted_recovery
+        binding = {"case_inputs": {"recovery": {"fixture": "ok"}}}
+        sentinel = ({"dispatched": True}, {"stdout.log": b"ok"})
+        with patch.object(interrupted_recovery, "run", return_value=sentinel) as recovery_run:
+            result = desktop_git_recovery._run_interrupted_capture_and_restore(binding)
+        self.assertEqual(result, sentinel)
+        recovery_run.assert_called_once_with(binding)

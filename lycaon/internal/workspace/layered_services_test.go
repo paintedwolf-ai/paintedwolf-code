@@ -6,16 +6,20 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/claim"
 	"github.com/lycaon/lycaon/internal/layeredfs/consumer"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
+	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
@@ -93,6 +97,178 @@ func TestFailedSettlementKeepsTheBranchAndItsMetadataInCustody(t *testing.T) {
 	}
 }
 
+type writeLossMount struct {
+	*adaptertest.Mounted
+	released string
+}
+
+func (a *writeLossMount) Release(ctx context.Context, viewID string) (adapter.ReleaseReceipt, error) {
+	receipt, err := a.Mounted.Release(ctx, viewID)
+	if err == nil && receipt.Settled {
+		a.released = viewID
+		receipt.Diagnostic = "root primary lost unstable writes: disk full"
+		receipt.LostWrites = []string{receipt.Diagnostic}
+	}
+	return receipt, err
+}
+
+func TestDestroyReportsLostWritesWhileCompletingRelease(t *testing.T) {
+	manager, selector := fixtureMountedManager(t, nil)
+	mount := &writeLossMount{Mounted: selector.LinuxAdapter.(*adaptertest.Mounted)}
+	selector.LinuxAdapter = mount
+	binding, _, err := manager.CreateWorkerBranch(t.Context(), singleRoot(t), "primary", "job-lost-writes")
+	testutil.FailErr(t, "create mounted branch", err)
+	if binding.View == nil || !mount.IsViewActive(binding.View.ViewID) {
+		t.Fatal("worker did not acquire a mounted view")
+	}
+	coord, err := manager.CheckpointCoordinator()
+	testutil.FailErr(t, "load recovery coordinator", err)
+	_, err = coord.LoadWorkerJournal(binding.ID)
+	testutil.FailErr(t, "load live worker journal", err)
+	references := 0
+	binding.ReleaseReference = func(proof *recovery.WorkingProof) (bool, error) {
+		if proof == nil || proof.BackingDir() != binding.View.BackingDir {
+			return false, errors.New("missing proof for the worker's backing storage")
+		}
+		references++
+		return true, nil
+	}
+	err = manager.DestroyWorkerWorkspace(t.Context(), binding)
+	if mount.released != binding.View.ViewID || mount.IsViewActive(binding.View.ViewID) || references != 1 {
+		t.Fatalf("released view=%q references=%d destroy=%v", mount.released, references, err)
+	}
+	if _, live := consumer.LookupBranchEngine(binding.Root); live {
+		t.Fatal("released view still has an engine")
+	}
+	for _, path := range []string{binding.Root, enginepaths.MetaDirForBranchRoot(binding.Root)} {
+		if _, statErr := os.Stat(path); !errors.Is(statErr, fs.ErrNotExist) {
+			t.Fatalf("settled release retained %s: %v", path, statErr)
+		}
+	}
+	if _, journalErr := coord.LoadWorkerJournal(binding.ID); !errors.Is(journalErr, fs.ErrNotExist) {
+		t.Fatalf("settled worker journal: %v", journalErr)
+	}
+	claims, claimErr := coord.ListClaims()
+	testutil.FailErr(t, "read remaining claims", claimErr)
+	for _, retained := range claims {
+		if retained.WorkerID == binding.ID {
+			t.Fatalf("settled worker still held by %+v", retained)
+		}
+	}
+	var blocked *workspace.SettlementError
+	var loss *adapter.ReleaseWriteLossError
+	if !errors.As(err, &loss) || loss.ViewID != binding.View.ViewID || loss.AdapterID != mount.ID() || len(loss.Details) != 1 ||
+		errors.As(err, &blocked) || errors.Is(err, claim.ErrSettlementUnresolved) {
+		t.Fatalf("destroy = %v, want a reported write loss after settlement", err)
+	}
+}
+
+// Fixture evidence: the unmount step of the fixture adapter fails, not a kernel unmount.
+func TestAStackedWorkerThatCouldNotBeCreatedKeepsItsParentsWhileItsViewStays(t *testing.T) {
+	failing := false
+	manager, _ := fixtureMountedManager(t, func(context.Context, string, string) error {
+		if failing {
+			return errors.New("still mounted")
+		}
+		return nil
+	})
+	roots := singleRoot(t)
+	gittest.InitCommit(t, roots[0].Path, "initial")
+	parent, _, err := manager.CreateWorkerBranch(t.Context(), roots, "primary", "job-parent")
+	testutil.FailErr(t, "create parent", err)
+	coord, err := manager.CheckpointCoordinator()
+	testutil.FailErr(t, "recovery coordinator", err)
+	publisher, err := checkpoint.NewPublisher(checkpoint.PublisherConfig{
+		Core: parent.View.Core, Store: coord.CheckpointStore(), WorkerID: "job-parent", TaskID: "job-parent", ProjectID: "project", SourceGeneration: "1",
+		SelectedRoots: []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: roots[0].Path, IsPrimary: true}},
+	})
+	testutil.FailErr(t, "publisher", err)
+	// Git refuses this HEAD after the child's view is live.
+	_, err = publisher.Publish(t.Context(), checkpoint.PublishRequest{
+		CheckpointID: "cp-parent", PrivateGit: checkpoint.PrivateGitSnapshot{HeadRef: "refs/heads/invalid..branch"},
+	})
+	testutil.FailErr(t, "publish parent", err)
+	holdsParents := func() bool {
+		claims, err := coord.ListClaims()
+		testutil.FailErr(t, "list claims", err)
+		return slices.ContainsFunc(claims, func(claim recovery.RetentionClaim) bool {
+			return claim.Kind == recovery.ClaimStackedChild && claim.WorkerID == "job-child"
+		})
+	}
+
+	failing = true
+	if _, _, err := manager.CreateStackedWorkerBranch(t.Context(), roots, "primary", "job-child", "cp-parent"); !errors.Is(err, claim.ErrSettlementUnresolved) {
+		t.Fatalf("create child = %v, want unresolved settlement", err)
+	}
+	if !holdsParents() {
+		t.Fatal("the parents of a view that is still mounted are no longer claimed")
+	}
+
+	failing = false
+	testutil.FailErr(t, "discard the child", manager.DiscardUnboundBranch(t.Context(), roots, "primary", "job-child", func(context.Context) error { return nil }))
+	if holdsParents() {
+		t.Fatal("a discarded child still claims its parents")
+	}
+	if _, kept, err := coord.LoadMountIdentity("job-child", "job-child"); err != nil || kept {
+		t.Fatalf("a released view kept its identity: kept=%t err=%v", kept, err)
+	}
+}
+
+func TestDestroyRetainsWriteLossWhenForgetReleasedViewFails(t *testing.T) {
+	manager, selector := fixtureMountedManager(t, nil)
+	mount := &writeLossMount{Mounted: selector.LinuxAdapter.(*adaptertest.Mounted)}
+	selector.LinuxAdapter = mount
+	binding, _, err := manager.CreateWorkerBranch(t.Context(), singleRoot(t), "primary", "job-forget-retry")
+	testutil.FailErr(t, "create mounted branch", err)
+	if binding.View == nil || !mount.IsViewActive(binding.View.ViewID) {
+		t.Fatal("worker did not acquire a mounted view")
+	}
+	references := 0
+	binding.ReleaseReference = func(proof *recovery.WorkingProof) (bool, error) {
+		if proof == nil || proof.BackingDir() != binding.View.BackingDir {
+			return false, errors.New("missing proof for the worker's backing storage")
+		}
+		references++
+		return true, nil
+	}
+
+	// Obstruct ForgetReleasedView after the adapter releases the view with lost writes.
+	branches := filepath.Dir(filepath.Dir(binding.Root))
+	claimPath := filepath.Join(branches, ".adapter", "recovery", "retention", "claim-unsettled-"+binding.View.ViewID+".json")
+	testutil.FailErr(t, "obstruct unsettled claim path", os.MkdirAll(claimPath, 0o755))
+
+	err = manager.DestroyWorkerWorkspace(t.Context(), binding)
+	var blocked *workspace.SettlementError
+	var loss *adapter.ReleaseWriteLossError
+	if !errors.As(err, &blocked) || !errors.As(err, &loss) || loss.ViewID != binding.View.ViewID || len(loss.Details) != 1 {
+		t.Fatalf("first destroy = %v, want SettlementError joined with ReleaseWriteLossError", err)
+	}
+	if mount.released != binding.View.ViewID || mount.IsViewActive(binding.View.ViewID) || references != 0 {
+		t.Fatalf("first destroy state: released=%q active=%v references=%d", mount.released, mount.IsViewActive(binding.View.ViewID), references)
+	}
+	if _, statErr := os.Stat(binding.Root); statErr != nil {
+		t.Fatalf("branch folder should remain in custody after ForgetReleasedView failure: %v", statErr)
+	}
+
+	// Remove the obstruction and retry; the lost writes from the first attempt must still be reported.
+	testutil.FailErr(t, "remove claim obstruction", os.Remove(claimPath))
+
+	err = manager.DestroyWorkerWorkspace(t.Context(), binding)
+	if references != 1 {
+		t.Fatalf("retry references = %d, want 1 (err=%v)", references, err)
+	}
+	for _, path := range []string{binding.Root, enginepaths.MetaDirForBranchRoot(binding.Root)} {
+		if _, statErr := os.Stat(path); !errors.Is(statErr, fs.ErrNotExist) {
+			t.Fatalf("retry retained %s: %v", path, statErr)
+		}
+	}
+	loss = nil
+	blocked = nil
+	if !errors.As(err, &loss) || loss.ViewID != binding.View.ViewID || loss.AdapterID != mount.ID() || len(loss.Details) != 1 || errors.As(err, &blocked) {
+		t.Fatalf("retry destroy = %v, want preserved ReleaseWriteLossError without SettlementError", err)
+	}
+}
+
 func TestRebuildRefusesABranchHoldingALiveView(t *testing.T) {
 	manager, selector := fixtureMountedManager(t, nil)
 	roots := singleRoot(t)
@@ -156,23 +332,49 @@ func (a refusingAdapter) Release(context.Context, string) (adapter.ReleaseReceip
 }
 
 func TestDestroyKeepsTheBranchWhenAViewDoesNotRelease(t *testing.T) {
-	for name, adp := range map[string]refusingAdapter{
-		"release error": {err: errors.New("still held")},
-		"unsettled":     {receipt: adapter.ReleaseReceipt{Settled: false, ReasonCode: adapter.ReasonCleanupFailed}},
+	// All cases use an empty folder: files without a preparation record are kept whatever the release says.
+	t.Run("settled release removes branch", func(t *testing.T) {
+		branches := t.TempDir()
+		root := filepath.Join(branches, "project", "job-removed")
+		testutil.FailErr(t, "mkdir branch", os.MkdirAll(root, 0o750))
+		manager := workspace.NewManager(branches, platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+		adp := refusingAdapter{receipt: adapter.ReleaseReceipt{Settled: true}}
+		binding := &workspace.Binding{ID: "job-removed", Root: root, Adapter: adp, View: &adapter.PreparedView{ViewID: "view-removed"}}
+
+		testutil.FailErr(t, "destroy settled branch", manager.DestroyWorkerWorkspace(t.Context(), binding))
+		if _, err := os.Stat(root); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("settled release left branch behind: %v", err)
+		}
+	})
+
+	errStillHeld := errors.New("still held")
+	for _, tc := range []struct {
+		name    string
+		adp     refusingAdapter
+		wantErr error
+		wantSub string
+	}{
+		{name: "release error", adp: refusingAdapter{err: errStillHeld}, wantErr: errStillHeld},
+		{name: "unsettled", adp: refusingAdapter{receipt: adapter.ReleaseReceipt{Settled: false, ReasonCode: adapter.ReasonCleanupFailed}}, wantSub: string(adapter.ReasonCleanupFailed)},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			branches := t.TempDir()
 			root := filepath.Join(branches, "project", "job-kept")
 			testutil.FailErr(t, "mkdir branch", os.MkdirAll(root, 0o750))
-			keep := filepath.Join(root, "result.txt")
-			testutil.FailErr(t, "write result", os.WriteFile(keep, []byte("result\n"), 0o644))
 			manager := workspace.NewManager(branches, platform.NewSelector(platform.Config{}), workspace.Filesystem{})
-			binding := &workspace.Binding{ID: "job-kept", Root: root, Adapter: adp, View: &adapter.PreparedView{ViewID: "view-kept"}}
+			binding := &workspace.Binding{ID: "job-kept", Root: root, Adapter: tc.adp, View: &adapter.PreparedView{ViewID: "view-kept"}}
 
-			if err := manager.DestroyWorkerWorkspace(t.Context(), binding); err == nil {
+			err := manager.DestroyWorkerWorkspace(t.Context(), binding)
+			if err == nil {
 				t.Fatal("destroy ignored the failed release")
 			}
-			if _, err := os.Stat(keep); err != nil {
+			if tc.wantErr != nil && !errors.Is(err, tc.wantErr) {
+				t.Fatalf("destroy err = %v, want %v", err, tc.wantErr)
+			}
+			if tc.wantSub != "" && !strings.Contains(err.Error(), tc.wantSub) {
+				t.Fatalf("destroy err = %v, want substring %q", err, tc.wantSub)
+			}
+			if _, err := os.Stat(root); err != nil {
 				t.Fatalf("failed release deleted the branch: %v", err)
 			}
 		})

@@ -133,7 +133,7 @@ var coordinatorWaits = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Package("internal/coordinator/loopwake")},
 	Exempt: []invariants.Exemption{
 		{Call: "check", Finding: "violation", Key: "internal/coordinator/loopwake/wait_timer.go:(*Waits).enterSleep", Reason: "arms the sleep and opens its lease"},
-		{Call: "check", Finding: "violation", Key: "internal/coordinator/loopwake/wait_lifecycle.go:(*Waits).breakSleep", Reason: "ends the sleep and closes its lease"},
+		{Call: "check", Finding: "violation", Key: "internal/coordinator/loopwake/wait_lifecycle.go:(*Waits).BreakSleep", Reason: "ends the sleep and closes its lease"},
 		{Call: "check", Finding: "violation", Key: "internal/coordinator/loopwake/wait_lifecycle.go:(*Waits).DisarmTimerBackstop", Reason: "disarms the backstop and moves the lease with it"},
 	},
 	Check: func(r *invariants.Run) {

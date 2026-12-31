@@ -10,12 +10,17 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 )
 
+// ViewReleaser releases a prepared view and proves it with the receipt. An adapter releases its own views.
+type ViewReleaser interface {
+	Release(ctx context.Context, viewID string) (adapter.ReleaseReceipt, error)
+}
+
 // CancelReleaseRequest specifies parameters for worker cancellation and view release.
 type CancelReleaseRequest struct {
 	WorkerID        string
 	ViewID          string
 	View            *adapter.PreparedView
-	Adapter         adapter.Adapter
+	Adapter         ViewReleaser
 	Publisher       *checkpoint.Publisher
 	CaptureOnCancel bool
 	CheckpointID    string
@@ -81,30 +86,29 @@ func cancelAndRelease(ctx context.Context, c *Coordinator, req CancelReleaseRequ
 		return nil, err
 	}
 
-	if err := settleMountAndAdapterRelease(ctx, c, req, viewID, backingDir, hasIdent, ident); err != nil {
-		return nil, err
+	receipt, releaseErr := releaseAndForgetView(ctx, c, req, viewID, backingDir, hasIdent, ident, "claim-view-"+viewID)
+	if !receipt.Settled {
+		return nil, releaseErr
 	}
-
-	if c.cfg.GitManager != nil {
-		_ = c.cfg.GitManager.ReleaseView(viewID)
-	}
-	if err := errors.Join(c.ReleaseClaim("claim-view-"+viewID), forgetSettledView(c, req.WorkerID, viewID)); err != nil {
-		return nil, err
-	}
-
-	if err := c.RecordTransition(req.WorkerID, viewID, PhaseRelease, StateCommitted, j.LastPublishedCheckpointID, "cancel_and_release", nil, false); err != nil {
-		return nil, err
-	}
-
-	return &CancelReleaseResult{
+	result := &CancelReleaseResult{
 		WorkerID:              req.WorkerID,
 		ViewID:                viewID,
 		CapturedCheckpoint:    captured,
 		PreservedCheckpointID: j.LastPublishedCheckpointID,
 		QuarantinedWork:       quarantined,
-		ReleaseReceipt:        adapter.ReleaseReceipt{ViewID: viewID, Settled: true},
+		ReleaseReceipt:        receipt,
 		SettledProcesses:      procRec,
-	}, nil
+	}
+
+	if releaseErr != nil {
+		return result, releaseErr
+	}
+
+	if err := c.RecordTransition(req.WorkerID, viewID, PhaseRelease, StateCommitted, j.LastPublishedCheckpointID, "cancel_and_release", nil, false); err != nil {
+		return result, err
+	}
+
+	return result, nil
 }
 
 func captureOrPreserveBeforeRelease(
@@ -167,14 +171,17 @@ func captureOrPreserveBeforeRelease(
 	if err != nil {
 		return nil, nil, err
 	}
-	if inspection.proof == nil {
-		if inspection.deletionsOnly {
+	if !inspection.leavesNothing() {
+		diagnostic := "unsealed working data preserved on cancellation"
+		if inspection.proof != nil {
+			backingDir, inspection.paths, diagnostic = "", inspection.specials, onlySpecialsDiagnostic
+		} else if inspection.deletionsOnly {
 			backingDir = ""
 		}
 		rec, qErr := c.PreserveInterruptedWorkingStorage(
 			req.WorkerID, viewID, j.LastPublishedCheckpointID, backingDir,
-			PhaseRelease, "cancel_preserve_unsealed", inspection.paths, false,
-			"unsealed working data preserved on cancellation",
+			PhaseRelease, "cancel_preserve_unsealed", inspection.paths, inspection.specials, false,
+			diagnostic,
 		)
 		if qErr != nil {
 			return nil, nil, qErr
@@ -182,6 +189,62 @@ func captureOrPreserveBeforeRelease(
 		return nil, rec, nil
 	}
 	return nil, nil, nil
+}
+
+// releaseAndForgetView releases a view this process may still serve, then its private Git, and only
+// then drops claims and the view's records. A step that fails keeps the identity a retry needs. The
+// receipt is settled once the view itself is gone, also when a later step failed.
+func releaseAndForgetView(
+	ctx context.Context,
+	c *Coordinator,
+	req CancelReleaseRequest,
+	viewID, backingDir string,
+	hasIdent bool,
+	ident MountIdentityRecord,
+	claims ...string,
+) (adapter.ReleaseReceipt, error) {
+	receipt, err := settleMountAndAdapterRelease(ctx, c, req, viewID, backingDir, hasIdent, ident)
+	if err != nil {
+		return receipt, err
+	}
+	return receipt, forgetReleasedView(c, req.WorkerID, viewID, claims...)
+}
+
+// forgetReleasedView gives up what a released view still held, its records last.
+func forgetReleasedView(c *Coordinator, workerID, viewID string, claims ...string) error {
+	if c.cfg.GitManager != nil {
+		if err := c.cfg.GitManager.ReleaseView(viewID); err != nil {
+			return err
+		}
+	}
+	for _, claim := range claims {
+		if err := c.ReleaseClaim(claim); err != nil {
+			return err
+		}
+	}
+	return forgetSettledView(c, workerID, viewID)
+}
+
+// ForgetReleasedView finishes the release of a view that its owner released outside the coordinator.
+// Without the receipt of a settled release it keeps everything the view still needs.
+func (c *Coordinator) ForgetReleasedView(workerID string, released adapter.ReleaseReceipt) error {
+	if !released.Settled || released.ViewID == "" {
+		return fmt.Errorf("%w: worker %s has no settled release of view %q", ErrUnresolvedSettlement, workerID, released.ViewID)
+	}
+	return forgetReleasedView(c, workerID, released.ViewID)
+}
+
+// releaseUnownedView tears down a freshly prepared view that no worker got. A view whose release
+// fails at any step keeps its claims and its identity, or gets an identity now if it had none, so
+// startup or deletion settles the rest.
+func releaseUnownedView(ctx context.Context, c *Coordinator, releaser ViewReleaser, workerID string, view *adapter.PreparedView, claims ...string) error {
+	ident, recorded, loadErr := c.LoadMountIdentity(workerID, view.ViewID)
+	_, err := releaseAndForgetView(context.WithoutCancel(ctx), c, CancelReleaseRequest{WorkerID: workerID, Adapter: releaser},
+		view.ViewID, view.BackingDir, recorded, ident, claims...)
+	if err != nil && !recorded && loadErr == nil {
+		err = errors.Join(err, recordPreparedViewIdentity(c, workerID, view))
+	}
+	return errors.Join(loadErr, err)
 }
 
 // settleMountAndAdapterRelease releases a view this process serves through its adapter. A view
@@ -193,26 +256,28 @@ func settleMountAndAdapterRelease(
 	viewID, backingDir string,
 	hasIdent bool,
 	ident MountIdentityRecord,
-) error {
+) (adapter.ReleaseReceipt, error) {
 	if req.Adapter != nil {
 		relRec, rErr := req.Adapter.Release(ctx, viewID)
 		if rErr == nil && relRec.Settled {
-			return nil
+			return relRec, nil
 		}
 		if relRec.ReasonCode != adapter.ReasonViewNotFound {
-			return recordUnresolvedSettlement(c, req.WorkerID, viewID, backingDir, nil, true, nil,
+			return adapter.ReleaseReceipt{}, recordUnresolvedSettlement(c, req.WorkerID, viewID, backingDir, nil, true, nil,
 				"adapter release did not settle handles or mount", rErr)
 		}
 	} else if req.View != nil && req.View.Core != nil {
 		if err := req.View.Core.ReleaseView(); err != nil && !errors.Is(err, layeredfs.ErrViewReleased) {
-			return recordUnresolvedSettlement(c, req.WorkerID, viewID, backingDir, nil, true, nil,
+			return adapter.ReleaseReceipt{}, recordUnresolvedSettlement(c, req.WorkerID, viewID, backingDir, nil, true, nil,
 				"core view release failed to settle", err)
 		}
 	}
 	if hasIdent {
-		return settleRecordedMount(ctx, c, ident)
+		if err := settleRecordedMount(ctx, c, ident); err != nil {
+			return adapter.ReleaseReceipt{}, err
+		}
 	}
-	return nil
+	return adapter.ReleaseReceipt{ViewID: viewID, Settled: true}, nil
 }
 
 // recordUnresolvedSettlement keeps the identity record and adds a durable claim, so eviction,

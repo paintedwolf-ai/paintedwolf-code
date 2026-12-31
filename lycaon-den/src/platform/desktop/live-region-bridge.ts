@@ -126,6 +126,19 @@ export function installLiveRegionBridge(root: Element, announce: Announce): () =
   const handle = (records: MutationRecord[]) => {
     const changed = new Map<Element, string[]>();
     const announcedAssertive = new Set<Element>();
+    const batchAdded = new Set<Node>();
+    for (const record of records) {
+      if (record.type === "childList") {
+        for (const node of record.addedNodes) batchAdded.add(node);
+      }
+    }
+    const coveredByBatchAncestor = (node: Node): boolean => {
+      for (let anc = node.parentNode; anc && anc !== root; anc = anc.parentNode) {
+        if (batchAdded.has(anc)) return true;
+      }
+      return false;
+    };
+    const seenAdded = new Set<Node>();
     const note = (region: Element, text: string) => {
       const texts = changed.get(region) ?? [];
       texts.push(text);
@@ -168,11 +181,14 @@ export function installLiveRegionBridge(root: Element, announce: Announce): () =
         continue;
       }
       if (record.type === "characterData") {
+        if (coveredByBatchAncestor(record.target)) continue;
         const region = owner(record.target);
         if (region && !hiddenBelow(record.target, region)) note(region, (record.target as Text).data);
         continue;
       }
       for (const node of record.addedNodes) {
+        if (seenAdded.has(node) || coveredByBatchAncestor(node)) continue;
+        seenAdded.add(node);
         registerTree(node);
         const region = owner(node);
         const ownerPoliteness = region ? regions.get(region)?.politeness : undefined;

@@ -15,7 +15,11 @@ import {
 } from "../../chat/worker/workers-model.ts";
 import { liveGeneratingTokensFromMessages } from "../../chat/transcript/projection/generating-tokens.ts";
 import { workerTranscriptRowsForDisplay } from "../../chat/worker/worker-transcript-coalesce.ts";
-import { loadWorkerTranscriptPage, watchWorkerTranscriptLoadMore } from "../../chat/worker/worker-transcript-load-more.ts";
+import {
+  ensureWorkerTranscriptRevealAnchorLoaded,
+  loadWorkerTranscriptPage,
+  watchWorkerTranscriptLoadMore,
+} from "../../chat/worker/worker-transcript-load-more.ts";
 import { createWorkerJobWorkspace } from "../../chat/worker/worker-job-workspace.ts";
 import { workerTranscriptKey } from "../../chat/worker/worker-transcript.ts";
 import type { TranscriptPageEdge } from "../../chat/transcript/layout/transcript-window.ts";
@@ -27,6 +31,10 @@ import { observeSharedContentBox } from "../../layout/shared-resize-observer.ts"
 import type { AppStore } from "../../store/app-state-model.ts";
 import { valueOf } from "../../store/load-state.ts";
 import { ChatDestinationScope, chatDestinationOf } from "../../chat/composer/chat-destination-scope.tsx";
+import {
+  createTranscriptViewportController,
+  TranscriptViewportProvider,
+} from "../../chat/stream/transcript-viewport.tsx";
 import { bindFindableView } from "../../find/use-findable-view.ts";
 import { MarkdownBody } from "../transcript/MarkdownBody.tsx";
 import { SessionTranscript } from "../transcript/SessionTranscript.tsx";
@@ -91,6 +99,20 @@ function WorkerTranscriptPane(props: WorkerTranscriptPaneProps) {
   const [paneRoot, setPaneRoot] = createSignal<HTMLDivElement | null>(null);
   const [activityBody, setActivityBody] = createSignal<HTMLElement>();
   const [loadingEdge, setLoadingEdge] = createSignal<TranscriptPageEdge>();
+  const childSessionId = () => props.worker().child_session_id?.trim() ?? "";
+  const transcriptViewport = createTranscriptViewportController({
+    sessionId: childSessionId,
+    followTail: false,
+  });
+  createEffect(paneRoot, (pane) => {
+    const streamEl = pane
+      ? (scrollportMotionContaining(pane)?.viewport ??
+        pane.closest<HTMLElement>(`.${DEN_SCROLLPORT_VIEWPORT_CLASS}`) ??
+        pane)
+      : null;
+    transcriptViewport.attachStream(streamEl);
+    return () => transcriptViewport.attachStream(null);
+  });
   bindFindableView({
     id: "worker-transcript",
     root: paneRoot,
@@ -211,19 +233,31 @@ function WorkerTranscriptPane(props: WorkerTranscriptPaneProps) {
         busy={loadingEdge() !== undefined}
       >
         <Show when={activityRows().length > 0}>
-          <SessionTranscript
-            messages={activityRows()}
-            layout="worker"
-            sessionId={props.worker().child_session_id?.trim() || null}
-            projectId={props.worker().project_id?.trim() || undefined}
-            branchJobId={props.worker().id}
-            branchWorkspace={jobWorkspace()}
-            checkpointClient={getLycaonClient()}
-            checkpointAppStore={props.appStore}
-            projectDir={props.projectDir}
-            activeRootId={props.worker().workspace_root_id?.trim() || undefined}
-            workerRounds={props.roundJoin()}
-          />
+          <TranscriptViewportProvider value={transcriptViewport}>
+            <SessionTranscript
+              messages={activityRows()}
+              layout="worker"
+              sessionId={props.worker().child_session_id?.trim() || null}
+              projectId={props.worker().project_id?.trim() || undefined}
+              branchJobId={props.worker().id}
+              branchWorkspace={jobWorkspace()}
+              checkpointClient={getLycaonClient()}
+              checkpointAppStore={props.appStore}
+              projectDir={props.projectDir}
+              activeRootId={props.worker().workspace_root_id?.trim() || undefined}
+              workerRounds={props.roundJoin()}
+              ensureWorkerAnchorLoaded={async (anchor) => {
+                const client = getLycaonClient();
+                if (!client) return;
+                await ensureWorkerTranscriptRevealAnchorLoaded(
+                  client,
+                  props.appStore,
+                  untrack(props.worker),
+                  anchor,
+                );
+              }}
+            />
+          </TranscriptViewportProvider>
         </Show>
         <Show
           when={

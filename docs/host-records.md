@@ -38,6 +38,12 @@ A row that reaches the model unchanged, with the columns that identify it, count
 
 Output is marked as untrusted when a statement reads a declared column whose row holds text that the host did not write.
 
+## Workers and messages
+
+`INSERT INTO workers` starts a worker, and an update that sets `stop` stops one. The rows and the worker tools use one service with the same rules, and a session writes the rows only where its profile has the tool that does the same ([Authorization](authorization.md#approval-pipeline)). A worker, its job and its first round are one transaction, and a commit with several rows starts all of its workers or none.
+
+A worker's message is read once a model request that carried its whole body was answered. The host places outstanding messages in the next request, and a query of `worker_rounds` counts for the rows that kept their identity and body through every pipe and limit. A cut message stays outstanding, and the output offers the command that reads it alone. A message withheld by secret screening is blocked until a later whole read. Waiting on `worker_rounds` or watching it never reads a message.
+
 ## Cost
 
 A relation reads only the columns and, where the order allows it, only the first rows that a statement asks for. Counting changes therefore loads no text, and the newest commits do not cost the whole history. Some answers need every file: `source_lines` without a path reads the saved text of each file in the folder, except that a `LIMIT` in path order, without another condition, stops it early. Every read is charged to the command's work and memory limits.

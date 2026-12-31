@@ -3,6 +3,8 @@
  * The body header prefix matches the host's `[User attached file: …]` hint shape.
  */
 
+import { slashPath } from "../../platform/files/reveal-in-file-manager.ts";
+
 export const USER_SELECTED_TEXT_PREFIX = "[User selected text: " as const;
 
 export type SelectionProvenance = {
@@ -141,7 +143,7 @@ export function formatSelectedTextAttachmentBody(
 export function selectionAttachmentFilename(path: string | undefined): string {
   const p = path?.trim();
   if (!p) return "selection.txt";
-  const norm = p.replace(/\\/g, "/");
+  const norm = slashPath(p);
   const base = norm.split("/").filter(Boolean).pop() || p;
   return `${base} (selection).txt`;
 }

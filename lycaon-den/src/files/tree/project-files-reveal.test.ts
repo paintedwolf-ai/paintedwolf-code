@@ -33,4 +33,24 @@ describe("project files reveal request", () => {
     expect(takeProjectFilesRevealRequest("p")).toBeNull();
   });
 
+  it("retains a worktree-scoped reveal while the checkout is unknown or mismatched", () => {
+    setProjectFilesRevealRequest({
+      projectId: "p1",
+      rootId: "r1",
+      path: "src/app.ts",
+      isDir: false,
+      worktreeId: "wt-2",
+    });
+    expect(takeProjectFilesRevealRequest("p1", () => false)).toBeNull();
+    expect(takeProjectFilesRevealRequest("p1", (req) => req.worktreeId === "wt-1")).toBeNull();
+    expect(takeProjectFilesRevealRequest("p1", (req) => req.worktreeId === "wt-2")).toEqual({
+      projectId: "p1",
+      rootId: "r1",
+      path: "src/app.ts",
+      isDir: false,
+      worktreeId: "wt-2",
+    });
+    expect(takeProjectFilesRevealRequest("p1")).toBeNull();
+  });
+
 });

@@ -167,8 +167,40 @@ func generatedClientNoticesMatch(r *invariants.Run) {
 	r.ExactCoverage("agree_1", snib.Side{Name: "client notice kinds", Items: kinds}, snib.Side{Name: "generated notices", Items: generated})
 }
 
+var (
+	denSchemaMember = regexp.MustCompile(`^        ([A-Za-z_][A-Za-z0-9_]*):`)
+	denSchemaNext   = regexp.MustCompile(`^    [a-zA-Z]`)
+	denSchemaAlias  = regexp.MustCompile(`(?m)^export type ([A-Za-z_][A-Za-z0-9_]*)\s*=\s*components\["schemas"\]\["([^"]+)"\];$`)
+)
+
+// denTypesSchemaAndAliases extracts eligible components.schemas identifiers and
+// flat exported schema aliases from generated Den wire types.
+func denTypesSchemaAndAliases(text string) (schemas []string, aliases [][2]string, offsets []int) {
+	inSchemas := false
+	for _, line := range strings.Split(text, "\n") {
+		if !inSchemas {
+			if line == "    schemas: {" {
+				inSchemas = true
+			}
+			continue
+		}
+		if denSchemaNext.MatchString(line) {
+			break
+		}
+		if m := denSchemaMember.FindStringSubmatch(line); m != nil {
+			schemas = append(schemas, m[1])
+		}
+	}
+	for _, m := range denSchemaAlias.FindAllStringSubmatchIndex(text, -1) {
+		aliases = append(aliases, [2]string{text[m[2]:m[3]], text[m[4]:m[5]]})
+		offsets = append(offsets, m[2])
+	}
+	return schemas, aliases, offsets
+}
+
 // Den's wire types come only from codegen: the generated file carries its
-// marker and flat aliases, and no hand mirror sits beside it.
+// marker and exact flat aliases for every eligible component schema, and no
+// hand mirror sits beside it.
 func denTypesAreGeneratedOnly(r *invariants.Run) {
 	text := r.Text(denTypesPath)
 	if !strings.Contains(text, denTypesMarker) {
@@ -177,6 +209,20 @@ func denTypesAreGeneratedOnly(r *invariants.Run) {
 	if !strings.Contains(text, `export type Session = components["schemas"]["Session"]`) {
 		r.ReportInput(snib.InputSite{File: denTypesPath, Line: 1, Key: "Session"}, invariants.ID{Call: "check", Finding: "violation", Key: "Session"}, "%s lacks the flat Session alias codegen emits", denTypesPath)
 	}
+	schemaNames, aliasPairs, aliasOffsets := denTypesSchemaAndAliases(text)
+	var schemaItems, aliasItems []snib.Item
+	for _, name := range schemaNames {
+		schemaItems = append(schemaItems, snib.InputItem(snib.InputSite{File: denTypesPath, Line: 1, Key: name}))
+	}
+	for i, pair := range aliasPairs {
+		site := invariants.TextSite(denTypesPath, text, aliasOffsets[i], pair[0])
+		if pair[0] != pair[1] {
+			r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: "alias-mismatch:" + pair[0]}, "%s exports %s pointing to schema %q instead of %q", denTypesPath, pair[0], pair[1], pair[0])
+		}
+		aliasItems = append(aliasItems, snib.InputItem(site))
+	}
+	r.Expect(len(schemaItems), denTypesPath+" component schemas")
+	r.ExactCoverage("agree_den_aliases", snib.Side{Name: "eligible component schemas", Items: schemaItems}, snib.Side{Name: "exported flat aliases", Items: aliasItems})
 	for _, path := range r.Glob("lycaon-den/src/api/types*.ts") {
 		if path != denTypesPath && !strings.HasSuffix(path, ".test.ts") {
 			r.ReportInput(snib.InputSite{File: path, Key: path}, invariants.ID{Call: "check", Finding: "violation", Key: path}, "%s mirrors wire types by hand beside %s", path, denTypesPath)

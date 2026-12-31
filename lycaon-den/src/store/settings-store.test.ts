@@ -7,11 +7,13 @@ import {
 } from "../settings/settings-invalidation.ts";
 import { emptyProjects } from "../test/projects-fixture.ts";
 import { stubClient } from "../test/client-fixture.ts";
+import { wireProject } from "../api/mocks/project-fixture.ts";
 import { createLycaonClient } from "../api/client-impl.ts";
 import { loadSettingsPanel, refreshSettingsSlices } from "../settings/settings-actions.ts";
 import type {
   ApprovalConfigResponse,
   ModelPolicy,
+  ReviewSettingsResponse,
   SettingsLimitsResponse,
   SettingsPricingResponse,
 } from "../api/types.ts";
@@ -38,7 +40,7 @@ describe("scoped settings projections", () => {
     });
     try {
       flush();
-      project.actions.setModelPolicy(policy("overlay"), policy("effective"));
+      project.actions.setModelPolicy(policy("overlay"), "project", policy("effective"));
       expect(readPolicies()).toEqual(["overlay", "effective"]);
       flush();
       expect(policies.mock.calls).toEqual([
@@ -58,11 +60,56 @@ describe("scoped settings projections", () => {
     }
   });
 
+  it("keeps what the host was read for during a save over the save's older answer", async () => {
+    const store = createSettingsStore();
+    const review = (revision: string): ReviewSettingsResponse => ({
+      scope: "project",
+      review_paths: [],
+      owned_review_paths: [],
+      inherited_review_paths: [],
+      revision,
+      merged_from: ["project"],
+    });
+    store.actions.setReview(review("before"), "project");
+
+    const overtaken = store.capture();
+    await store.load({}, "edit-review", async () => ({ review: review("other window"), reviewProjectId: "project" }));
+    overtaken.setReview(review("save"), "project");
+    expect(store.state.review?.revision).toBe("other window");
+
+    // Saves that overlap only each other store their answers in the order they arrive.
+    const first = store.capture();
+    const second = store.capture();
+    first.setReview(review("first"), "project");
+    second.setReview(review("second"), "project");
+    expect(store.state.review?.revision).toBe("second");
+  });
+
   it("settles unresolved project scope as a retryable panel error", async () => {
     const store = createSettingsStore();
-    const client = stubClient();
+    const policy: ModelPolicy = {
+      coordinator: { provider_id: "local", model: "resolved" },
+      lite: { provider_id: "local", model: "resolved" },
+      agent_pool: { selection: "round_robin", models: [] },
+    };
+    const client = stubClient({
+      listProviders: vi.fn(async () => ({ providers: [], model_rule_warnings: [] })),
+      listProviderKinds: vi.fn(async () => ({ kinds: [] })),
+      listModelRuleWarnings: vi.fn(async () => []),
+      getModelPolicySettings: vi.fn(async () => policy),
+    });
     await loadSettingsPanel(store, client, [], "providers", "/tmp/missing", { alwaysProjectScope: true });
     expect(store.panelReady(client, "providers")).toBe(true);
+    expect(store.panelError(client, "providers")).toBeTruthy();
+
+    // Retrying with a resolvable project scope clears the error and loads the panel.
+    await loadSettingsPanel(store, client, [wireProject("/tmp/missing", "proj-1")], "providers", "/tmp/missing", {
+      alwaysProjectScope: true,
+      projectId: "proj-1",
+      bypassSharedRead: true,
+    });
+    expect(store.panelError(client, "providers")).toBeUndefined();
+    expect(store.state.modelPolicy?.coordinator?.model).toBe("resolved");
   });
 
   it("keeps project policy separate while sharing device providers", async () => {
@@ -277,7 +324,7 @@ describe("setModelPolicy", () => {
         ],
       },
     };
-    settingsStore.actions.setModelPolicy(withTwoWorkers);
+    settingsStore.actions.setModelPolicy(withTwoWorkers, undefined);
     expect(settingsStore.state.modelPolicy?.agent_pool.models).toHaveLength(2);
 
     const withOneWorker: ModelPolicy = {
@@ -288,7 +335,7 @@ describe("setModelPolicy", () => {
         models: [{ provider_id: "openai", model: "gpt-4o-mini" }],
       },
     };
-    settingsStore.actions.setModelPolicy(withOneWorker);
+    settingsStore.actions.setModelPolicy(withOneWorker, undefined);
 
     expect(settingsStore.state.modelPolicy?.lite).toEqual({
       provider_id: "ollama",
@@ -457,10 +504,10 @@ describe("effective model policy", () => {
     const store = createSettingsStore();
     const overlay = policy("");
     const effective = policy("included");
-    store.actions.setModelPolicy(overlay, effective);
+    store.actions.setModelPolicy(overlay, undefined, effective);
     expect(store.state.modelPolicy).toEqual(overlay);
     expect(store.state.effectiveModelPolicy).toEqual(effective);
-    store.actions.setModelPolicy(policy("external"));
+    store.actions.setModelPolicy(policy("external"), undefined);
     expect(store.state.effectiveModelPolicy).toBeUndefined();
     expect(store.state.modelPolicy).toEqual(policy("external"));
   });

@@ -147,8 +147,15 @@ func TestLoadEffectiveToolSchemasIgnoresContributionlessDisable(t *testing.T) {
 		Packs:   []extpacks.PackContent{inventorySchemaPack(t, dir, "platform", "painted-wolf/platform")},
 		Desired: desired,
 	})
-	cfg, _, err := extpacks.LoadEffectiveToolSchemas(eff)
+	readUnit, ok := eff.Units["tools/schemas/read"]
+	if !ok || len(readUnit.Contributions) != 0 {
+		t.Fatalf("expected contributionless disabled unit for tools/schemas/read, got present=%v unit=%+v", ok, readUnit)
+	}
+	cfg, diags, err := extpacks.LoadEffectiveToolSchemas(eff)
 	testutil.FailErr(t, "LoadEffectiveToolSchemas", err)
+	if len(diags) != 0 {
+		t.Fatalf("contributionless disable produced unexpected diagnostics: %v", diags)
+	}
 	if _, ok := cfg.Tools["write"]; !ok {
 		t.Fatal("write must remain")
 	}

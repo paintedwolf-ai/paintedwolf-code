@@ -32,7 +32,7 @@ func TestEditorOpenEncodingRefusalsPreserveSource(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(f.Project.Roots[0].Path, tc.name+".txt")
 			testutil.FailErr(t, "write encoding fixture", os.WriteFile(path, tc.content, 0o600))
-			endpoint := "/editor-documents"
+			endpoint := "/editor-documents?checkout_target=project"
 			body, err := json.Marshal(wire.OpenEditorDocumentRequest{Path: filepath.Base(path), RootID: f.Project.Roots[0].ID, ClientID: "encoding-test", DecodeAs: tc.decodeAs})
 			testutil.FailErr(t, "encode open request", err)
 			response := httptest.NewRecorder()

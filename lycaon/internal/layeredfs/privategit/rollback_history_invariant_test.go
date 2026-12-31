@@ -197,13 +197,21 @@ func TestSourceModificationAfterImportDoesNotMutateRetainedStore(t *testing.T) {
 	// Make all source object files 0444 prior to import.
 	var srcFiles []string
 	srcObjDir := filepath.Join(srcRepo, ".git", "objects")
-	_ = filepath.WalkDir(srcObjDir, func(p string, d os.DirEntry, err error) error {
-		if err == nil && !d.IsDir() {
-			_ = os.Chmod(p, 0o444)
+	testutil.FailErr(t, "walk source objects", filepath.WalkDir(srcObjDir, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() {
+			if cErr := os.Chmod(p, 0o444); cErr != nil {
+				return cErr
+			}
 			srcFiles = append(srcFiles, p)
 		}
 		return nil
-	})
+	}))
+	if len(srcFiles) == 0 {
+		t.Fatal("expected at least one source object file")
+	}
 
 	store, err := NewRetainedObjectStoreContext(t.Context(), t.TempDir())
 	testutil.FailErr(t, "NewRetainedObjectStoreContext", err)
@@ -228,8 +236,10 @@ func TestSourceModificationAfterImportDoesNotMutateRetainedStore(t *testing.T) {
 		testutil.FailErr(t, "chmod src writable", os.Chmod(sp, 0o644))
 		f, oErr := os.OpenFile(sp, os.O_WRONLY|os.O_TRUNC, 0o644)
 		testutil.FailErr(t, "open src for overwrite", oErr)
-		_, _ = f.WriteString("CORRUPTED-SOURCE-INODE-BYTES")
-		_ = f.Close()
+		_, wErr := f.WriteString("CORRUPTED-SOURCE-INODE-BYTES")
+		cErr := f.Close()
+		testutil.FailErr(t, "write corrupted src", wErr)
+		testutil.FailErr(t, "close corrupted src", cErr)
 	}
 
 	// Verify retained store inventory and object contents remain completely uncorrupted.
@@ -240,6 +250,28 @@ func TestSourceModificationAfterImportDoesNotMutateRetainedStore(t *testing.T) {
 	}
 	_, err = verifyStoreConnectivity(t.Context(), store.ObjectsDir(), []string{c1, c2})
 	testutil.FailErr(t, "verifyStoreConnectivity after source corruption", err)
+
+	verifyRepo := t.TempDir()
+	gittest.Init(t, verifyRepo)
+	altPath := filepath.Join(verifyRepo, ".git", "objects", "info", "alternates")
+	testutil.FailErr(t, "mkdir alternates info", os.MkdirAll(filepath.Dir(altPath), 0o755))
+	testutil.FailErr(t, "write alternates", os.WriteFile(altPath, []byte(store.ObjectsDir()+"\n"), 0o644))
+	for _, check := range []struct {
+		spec string
+		want string
+	}{
+		{c1 + ":f1.txt", "immutable-packed-payload\n"},
+		{c2 + ":f2.txt", "immutable-loose-payload\n"},
+	} {
+		out, code, err := gitexec.Run(t.Context(), verifyRepo, []string{"cat-file", "-p", check.spec}, gitexec.Opts{Profile: gitexec.ProfileHermetic})
+		testutil.FailErr(t, "git cat-file "+check.spec, err)
+		if code != 0 {
+			t.Fatalf("git cat-file %s exited %d: %s", check.spec, code, string(out))
+		}
+		if string(out) != check.want {
+			t.Fatalf("retained payload for %s = %q, want %q", check.spec, string(out), check.want)
+		}
+	}
 }
 
 // Not parallel: mutates package-level compactPackThreshold.

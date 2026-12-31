@@ -120,6 +120,11 @@ func TestGrepFormsProduceExactBytes(t *testing.T) {
 		{name: "invalid UTF-8 line is binary", argv: []string{"grep", "alpha", "bad.txt"}, stderr: "grep: bad.txt: binary file matches\n"},
 		{name: "no match is status one", argv: []string{"grep", "zzz", "a.txt"}, status: 1},
 		{name: "missing file", argv: []string{"grep", "alpha", "missing", "input"}, stdout: "input:alpha\n", stderr: "grep: missing: No such file or directory\n", status: 2},
+		{name: "missing file after a match", argv: []string{"grep", "alpha", "input", "missing"}, stdout: "input:alpha\n", stderr: "grep: missing: No such file or directory\n", status: 2},
+		{name: "listing goes on past a missing file", argv: []string{"grep", "-l", "alpha", "missing", "a.txt"}, stdout: "a.txt\n", stderr: "grep: missing: No such file or directory\n", status: 2},
+		{name: "listing reports a later missing file", argv: []string{"grep", "-l", "alpha", "a.txt", "missing"}, stdout: "a.txt\n", stderr: "grep: missing: No such file or directory\n", status: 2},
+		{name: "max count goes on past a missing file", argv: []string{"grep", "-m", "1", "alpha", "missing", "a.txt"}, stdout: "a.txt:two alpha\n", stderr: "grep: missing: No such file or directory\n", status: 2},
+		{name: "max count reports a later missing file", argv: []string{"grep", "-m", "1", "alpha", "a.txt", "missing"}, stdout: "a.txt:two alpha\n", stderr: "grep: missing: No such file or directory\n", status: 2},
 		{name: "missing file suppressed", argv: []string{"grep", "-s", "alpha", "missing"}, status: 2},
 		{name: "directory without recursion", argv: []string{"grep", "alpha", "sub"}, stderr: "grep: sub: Is a directory\n", status: 2},
 		{name: "quiet match outranks error", argv: []string{"grep", "-q", "alpha", "missing", "a.txt"}, stderr: "grep: missing: No such file or directory\n"},
@@ -396,4 +401,18 @@ func TestTraversalVisitsCatalogCeilingAtBoundaryAndOnePast(t *testing.T) {
 	if reject == nil || reject.Data["limit_id"] != "traversal_visits" || reject.Data["maximum"] != maximum || reject.Data["observed"] != maximum+1 {
 		t.Fatalf("unexpected refusal data: %+v", reject)
 	}
+}
+
+func TestRgSmartCaseFixedRecognizesUppercaseAfterBackslash(t *testing.T) {
+	h := newHarness(t, map[string]string{
+		"ascii.txt":     "\\A\n\\a\n",
+		"multibyte.txt": "\\Ä\n\\ä\n",
+		"regex.txt":     "A\na\n",
+	})
+	h.exec("", "rg", "-S", "-F", `\A`, "ascii.txt").expect(t, "fixed smart-case operand uppercase after backslash", "\\A\n", "", 0)
+	h.exec("", "rg", "-S", "-F", "-e", `\A`, "ascii.txt").expect(t, "fixed smart-case -e uppercase after backslash", "\\A\n", "", 0)
+	h.exec("", "rg", "-S", "-F", `\Ä`, "multibyte.txt").expect(t, "fixed smart-case multibyte uppercase after backslash", "\\Ä\n", "", 0)
+	h.exec("", "rg", "-S", "-F", `\a`, "ascii.txt").expect(t, "fixed smart-case lowercase stays case-insensitive", "\\A\n\\a\n", "", 0)
+	h.exec("", "rg", "-S", "-F", "-s", `\a`, "ascii.txt").expect(t, "trailing -s forces case-sensitive", "\\a\n", "", 0)
+	h.exec("", "rg", "-S", `\Aa`, "regex.txt").expect(t, "regex smart-case ignores escape sequence \\A", "A\na\n", "", 0)
 }

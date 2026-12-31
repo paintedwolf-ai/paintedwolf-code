@@ -68,6 +68,9 @@ describe("ProjectFilesView agent presence", () => {
       }],
     });
     await vi.advanceTimersByTimeAsync(0);
+    expect(screen.getByTestId("files-tab").getAttribute("aria-label")).toBe(
+      "main.ts, Fix login: waiting for your approval to edit, Fix login: read this turn",
+    );
     expect(screen.queryByTestId("files-tab-presence")).toBeNull();
     expect(document.querySelector(".den-files-tab__header")?.textContent).toBe("");
     expect(document.querySelector(".den-files-tab__name.den-files-agent-name")).toBeNull();
@@ -83,6 +86,7 @@ describe("ProjectFilesView agent presence", () => {
       activities: [{ tool_call_id: "c1", tool: "read", root_id: "r1", path: "src/main.ts", kind: "reading" }],
     });
     await vi.advanceTimersByTimeAsync(0);
+    expect(screen.getByTestId("files-tab").getAttribute("aria-label")).toBe("main.ts");
     expect(screen.queryByTestId("files-tab-presence")).toBeNull();
     expect(document.querySelector(".den-files-agent-name")).toBeNull();
     view.unmount();

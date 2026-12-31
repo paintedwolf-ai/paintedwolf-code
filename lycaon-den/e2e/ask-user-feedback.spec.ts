@@ -1,4 +1,4 @@
-import { expect, test, type APIRequestContext } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Locator } from "@playwright/test";
 import {
   activateProject,
   apiConfig,
@@ -76,10 +76,20 @@ async function createVisualFixture(
   return id;
 }
 
+async function expectLoadedPreview(card: Locator) {
+  const img = card.locator("img");
+  await expect(img).toBeVisible({ timeout: 15_000 });
+  await expect
+    .poll(() => img.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0))
+    .toBe(true);
+  await expect(card.getByTestId("artifact-preview-unavailable")).toHaveCount(0);
+}
+
 // Injecting a question does not run a model turn. Resolution can precede delivery.
 async function expectResolvedAnswer(
   request: APIRequestContext,
   sessionId: string,
+  phaseId: string,
   response: string,
   timeout: number,
   responseType?: string,
@@ -95,12 +105,14 @@ async function expectResolvedAnswer(
         if (!res.ok()) return false;
         const body = (await res.json()) as {
           present?: boolean;
+          phase_id?: string;
           response?: string;
           source?: string;
           response_type?: string;
         };
         return (
           body.present === true &&
+          body.phase_id === phaseId &&
           body.response === response &&
           (body.source === "waiting" || body.source === "person_decision") &&
           (!responseType || body.response_type === responseType)
@@ -202,7 +214,7 @@ webE2e(
         "REST",
         { timeout: 15_000 },
       );
-      await expectResolvedAnswer(request, sessionId, "REST", 15_000);
+      await expectResolvedAnswer(request, sessionId, phaseId, "REST", 15_000);
     });
 
     await test.step("single choice arms Send and resolves the pick", async () => {
@@ -233,7 +245,7 @@ webE2e(
       await expect(dock.getByLabel("GraphQL", { exact: true })).toBeChecked();
       await send.click();
 
-      await expectResolvedAnswer(request, sessionId, "GraphQL", 30_000);
+      await expectResolvedAnswer(request, sessionId, phaseId, "GraphQL", 30_000);
       await expect(dock).toHaveCount(0);
     });
 
@@ -264,14 +276,32 @@ webE2e(
       await expect(page.getByTestId("workflow-feedback-remaining")).toHaveCount(0);
       await expect(dock.getByLabel("Neither")).toHaveCount(0);
 
+      const variantA = dock.locator(
+        '[data-testid="workflow-feedback-artifact"][data-compare-label="A"]',
+      );
       const variantB = dock.locator(
         '[data-testid="workflow-feedback-artifact"][data-compare-label="B"]',
       );
+      await expect(variantA).toHaveAttribute("data-artifact-id", fixtureIds[0]!);
+      await expect(variantB).toHaveAttribute("data-artifact-id", fixtureIds[1]!);
+      await expectLoadedPreview(variantA);
+      await expectLoadedPreview(variantB);
       await variantB.locator("label").click();
       await expect(dock.getByLabel("B", { exact: true })).toBeChecked();
       await send.click();
 
-      await expectResolvedAnswer(request, sessionId, "B", 15_000);
+      await expectResolvedAnswer(request, sessionId, phaseId, "B", 15_000);
+      await expect
+        .poll(
+          async () =>
+            (await sessionMessages(request, sessionId))?.some(
+              (m) =>
+                m.workflow_feedback?.phase_id === phaseId &&
+                m.workflow_feedback?.answer === "B",
+            ) ?? false,
+          { timeout: 15_000 },
+        )
+        .toBeTruthy();
       await expect(dock).toHaveCount(0);
     });
 
@@ -299,15 +329,76 @@ webE2e(
 
       await expect(dock).toBeVisible({ timeout: 30_000 });
       await expect(dock).toHaveAttribute("data-phase-id", phaseId);
-      await expect(page.getByTestId("workflow-feedback-artifact")).toBeVisible({
-        timeout: 15_000,
-      });
+      const reviewArtifact = dock.getByTestId("workflow-feedback-artifact");
+      await expect(reviewArtifact).toBeVisible({ timeout: 15_000 });
+      await expect(reviewArtifact).toHaveAttribute("data-artifact-id", artifactId);
+      await expectLoadedPreview(reviewArtifact);
       await expect(page.getByTestId("workflow-feedback-remaining")).toHaveCount(0);
       await dock.getByLabel("Approve", { exact: true }).click();
       await send.click();
       await expect(dock).toHaveCount(0);
 
-      await expectResolvedAnswer(request, sessionId, "Approve", 15_000);
+      await expectResolvedAnswer(request, sessionId, phaseId, "Approve", 15_000);
+      await expect
+        .poll(
+          async () =>
+            (await sessionMessages(request, sessionId))?.some(
+              (m) =>
+                m.workflow_feedback?.phase_id === phaseId &&
+                m.workflow_feedback?.artifact_id === artifactId &&
+                m.workflow_feedback?.answer === "Approve",
+            ) ?? false,
+          { timeout: 15_000 },
+        )
+        .toBeTruthy();
+    });
+
+    await test.step("unavailable compare preview falls back while staying selectable", async () => {
+      const sessionId = await openNewChatSession(page);
+      await waitActiveWorkflowRun(request, sessionId);
+      const validId = await createVisualFixture(request, sessionId, "loaded variant");
+      const brokenId = await createVisualFixture(request, sessionId, "unavailable variant");
+      const brokenUrl = `**/v1/sessions/${sessionId}/artifacts/${brokenId}`;
+      await page.route(brokenUrl, (route) =>
+        route.fulfill({
+          status: 500,
+          contentType: "application/json",
+          body: JSON.stringify({ code: "internal_error", message: "preview failed" }),
+        }),
+      );
+      try {
+        const { phaseId } = await injectAskUser(request, {
+          session_id: sessionId,
+          prompt: "Pick even if preview B fails to load",
+          purpose: "compare",
+          artifacts: [validId, brokenId],
+        });
+
+        await expect(dock).toBeVisible({ timeout: 30_000 });
+        await expect(dock).toHaveAttribute("data-phase-id", phaseId);
+        const variantA = dock.locator(
+          '[data-testid="workflow-feedback-artifact"][data-compare-label="A"]',
+        );
+        const variantB = dock.locator(
+          '[data-testid="workflow-feedback-artifact"][data-compare-label="B"]',
+        );
+        await expect(variantA).toHaveAttribute("data-artifact-id", validId);
+        await expect(variantB).toHaveAttribute("data-artifact-id", brokenId);
+        await expectLoadedPreview(variantA);
+        await expect(variantB.getByTestId("artifact-preview-unavailable")).toBeVisible({
+          timeout: 15_000,
+        });
+        await expect(variantB.locator("img")).toHaveCount(0);
+
+        await variantB.locator("label").click();
+        await expect(dock.getByLabel("B", { exact: true })).toBeChecked();
+        await send.click();
+
+        await expectResolvedAnswer(request, sessionId, phaseId, "B", 15_000);
+        await expect(dock).toHaveCount(0);
+      } finally {
+        await page.unroute(brokenUrl);
+      }
     });
   },
 );
@@ -336,7 +427,7 @@ webE2e("den:harness — ordinary composer reply to a secure question", async ({ 
   await composer.press("Enter");
   await expect(dock).toHaveCount(0);
   await expect(composer).toHaveValue("");
-  await expectResolvedAnswer(request, sessionId, ordinaryAnswer, 30_000, "text");
+  await expectResolvedAnswer(request, sessionId, phase, ordinaryAnswer, 30_000, "text");
   await expect.poll(async () => (await sessionMessages(request, sessionId))?.some(
     (row) => row.workflow_feedback?.phase_id === phase && row.workflow_feedback.answer === ordinaryAnswer,
   )).toBe(true);
@@ -357,5 +448,5 @@ webE2e("den:harness — ordinary composer reply to a secure question", async ({ 
   const answered = page.locator(`[data-testid="workflow-feedback-chicklet"][data-phase-id="${secondPhase}"]`);
   await expect(answered).toHaveAttribute("data-card-state", "answered");
   await expect(answered).toContainText(secondAnswer);
-  await expectResolvedAnswer(request, sessionId, secondAnswer, 30_000, "text");
+  await expectResolvedAnswer(request, sessionId, secondPhase, secondAnswer, 30_000, "text");
 });

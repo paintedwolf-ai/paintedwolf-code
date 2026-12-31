@@ -2,6 +2,7 @@ package hoststatecoverage_test
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -148,7 +149,7 @@ func TestRequireStockInstructionFamiliesRejectsEmptyAndMissing(t *testing.T) {
 	if err := requireStockInstructionFamilies(partial); err == nil || !strings.Contains(err.Error(), stockInstructionFamilies[0]) {
 		t.Fatalf("requireStockInstructionFamilies(partial) = %v, want error naming %s", err, stockInstructionFamilies[0])
 	}
-	complete := append(partial, interactions.InstructionSite{Family: stockInstructionFamilies[0]})
+	complete := append(slices.Clone(partial), interactions.InstructionSite{Family: stockInstructionFamilies[0]})
 	if err := requireStockInstructionFamilies(complete); err != nil {
 		t.Fatalf("requireStockInstructionFamilies(complete) = %v, want nil", err)
 	}

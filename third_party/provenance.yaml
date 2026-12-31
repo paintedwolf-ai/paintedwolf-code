@@ -1,0 +1,62 @@
+# Every folder here is the release named below plus the listed patches.
+# tree_sha256 digests the files the folder keeps, with the bytes of the release;
+# ./task test:contract takes the patches back and compares. README.md describes
+# which files are kept and how to write a patch again.
+
+vendors:
+  - id: gitleaks
+    upstream: https://github.com/zricethezav/gitleaks
+    ref: v8.30.1
+    commit: "8d1f98c7967eb1e79cb44ac6241a124e145d2165"
+    tree_sha256: "b64169f85d63e99fb09f871936574b92fc8a42c401e155cc5cc9b916475346fa"
+    patches: [gitleaks.patch]
+  - id: go-nfs
+    upstream: https://github.com/willscott/go-nfs
+    ref: v0.0.4
+    commit: "209a01f82ba9283bb36ec312d3908210b0b1cc89"
+    tree_sha256: "bed3b31b91c65e557facf6d018324a89843800da7042b243a7291a41e517d2a6"
+    patches: [go-nfs.patch]
+  - id: goawk
+    upstream: https://github.com/benhoyt/goawk
+    ref: v1.32.0
+    commit: "f59bf0db58a7dd3bebcdd64c9bd75ae2ea10932e"
+    tree_sha256: "8579a70858ba94cb4c8b2e727bc75fe6c4fbb206c880af5c79a61e2613567000"
+    patches: [goawk.patch]
+  - id: gojq
+    upstream: https://github.com/itchyny/gojq
+    ref: v0.12.19
+    commit: "b7ebffbfc038677520df0bae4c8c2d877f88ffea"
+    tree_sha256: "0202731f4d75413b82f6c76b4914e00561356c87008e707fe25df22becb4b5ef"
+    patches: [gojq.patch]
+  - id: gotreesitter
+    upstream: https://github.com/odvcencio/gotreesitter
+    ref: v0.52.0
+    commit: "2295871057f860598a006d6068588a6303fefb02"
+    tree_sha256: "cb81c01f473d0f5fadd4967512ab794a1d2863bba43547f058556b05538b0994"
+    patches: [gotreesitter.patch]
+  # pin.json holds the digest of every archive and patch in this folder.
+  - id: mlx
+    pins: pin.json
+  - id: mvdan-sh
+    upstream: https://github.com/mvdan/sh
+    ref: v3.14.1
+    commit: "a3f0c75d21d918756fa38de8b5d3429efde7948b"
+    tree_sha256: "bf3b3ef7b927e4a52f5d75ef4ce8d8146f612496d5bed06cfbcd3ffe8b78079d"
+    patches: [mvdan-sh.patch]
+  - id: regexp2
+    upstream: https://github.com/dlclark/regexp2
+    ref: v2.5.1
+    commit: "0ec61737c1e8483bb16083a916fa9a3bd21f91bb"
+    tree_sha256: "e84b73734f6b66af66746d79b4eae484f464ae9cac0a402956933dcfa7573320"
+    patches: [go-posix.patch, regexp2.patch]
+    also:
+      - upstream: https://github.com/golang/go
+        ref: go1.26.4
+        commit: "a9ce111d580581fb925ae88f125c69b7d93504ea"
+        files: [syntax/posix/LICENSE, syntax/posix/parse.go, syntax/posix/perl_groups.go]
+  - id: sqlite
+    upstream: https://gitlab.com/cznic/sqlite
+    ref: v1.63.0
+    commit: "65d59984f4cd1416aad39e11a0d25c20e7f190b5"
+    tree_sha256: "8387739edfe3d799256cf6357d35dcd83b24fdbe21c6d8b89cfdff335a0dc02c"
+    patches: [sqlite.patch]

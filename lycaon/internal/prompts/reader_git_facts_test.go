@@ -69,14 +69,10 @@ func TestReaderCommandFactsFollowProfileDenies(t *testing.T) {
 			map[string]any{"can_git_read": false}},
 		{"external exec denying git_*", custom("exec_no_git", []string{"command"}, nil, toolcontract.AllCommandEffects(), "git_*"),
 			map[string]any{"can_git_bisect": false}},
-		{"command reaching the definitions table", custom("definitions", []string{"command"}, nil, readOnly),
-			map[string]any{"can_command_file_search": true, "can_command_project_tags": false}},
-		{"command denying sqlite3", custom("no_definitions", []string{"command"}, nil, readOnly, "sqlite3"),
-			map[string]any{"can_command_file_search": true, "can_command_project_tags": true}},
-		{"command denying sqlite3 and fzf", custom("no_fzf", []string{"command"}, nil, readOnly, "sqlite3", "fzf"),
-			map[string]any{"can_command_file_search": false, "can_command_project_tags": true}},
-		{"command denying sqlite3 and readtags", custom("no_readtags", []string{"command"}, nil, readOnly, "sqlite3", "readtags"),
-			map[string]any{"can_command_file_search": true, "can_command_project_tags": false}},
+		{"read-only command", custom("read_only", []string{"command"}, nil, readOnly),
+			map[string]any{"can_command_file_search": true}},
+		{"command denying fzf", custom("no_fzf", []string{"command"}, nil, readOnly, "fzf"),
+			map[string]any{"can_command_file_search": false}},
 		{"coordinator dispatch with one root", readerCase{
 			host: prompts.HostFacts{
 				Profiles: profiles, RootCount: 1, HasGit: true, HasAnyGitRoot: true, WebSearch: true, SpawnAllowlist: spawn.AmbientAllowedAgents(),

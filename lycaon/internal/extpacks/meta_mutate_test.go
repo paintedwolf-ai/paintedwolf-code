@@ -55,9 +55,30 @@ func TestPrepareMetaMemberMutationDisableWarnsAndDisablesPresent(t *testing.T) {
 	if len(mutation.Warnings) == 0 || !strings.Contains(mutation.Warnings[0], "pw/missing") {
 		t.Fatalf("expected missing warning, got %v", mutation.Warnings)
 	}
-	desired := mutation.ApplyTo(EmptyDesired())
-	if PackEnabled(desired, "pw/a") || PackEnabled(desired, "pw/b") {
-		t.Fatalf("members should be disabled: %+v", desired.Packs)
+
+	on := true
+	initial := EmptyDesired()
+	initial = setPackRow(initial, DesiredPack{ID: "pw/a", Source: "github.com/pw/a", Enabled: &on})
+	initial = setPackRow(initial, DesiredPack{ID: "pw/b", Enabled: &on})
+	initial = setPackRow(initial, DesiredPack{ID: "other/unrelated", Source: "github.com/other/unrelated", Enabled: &on})
+
+	desired := mutation.ApplyTo(initial)
+	for _, id := range []string{"pw/a", "pw/b"} {
+		row, ok := DesiredPackRow(desired, id)
+		if !ok || row.Enabled == nil || *row.Enabled {
+			t.Fatalf("present member %s must be explicitly disabled, got row=%+v ok=%t", id, row, ok)
+		}
+		if PackEnabled(desired, id) {
+			t.Fatalf("present member %s still enabled: %+v", id, desired.Packs)
+		}
+	}
+	rowA, _ := DesiredPackRow(desired, "pw/a")
+	if rowA.Source != "github.com/pw/a" {
+		t.Fatalf("pw/a source was not preserved: %+v", rowA)
+	}
+	unrelated, ok := DesiredPackRow(desired, "other/unrelated")
+	if !ok || unrelated.Enabled == nil || !*unrelated.Enabled || unrelated.Source != "github.com/other/unrelated" {
+		t.Fatalf("unrelated pack row was altered: row=%+v ok=%t", unrelated, ok)
 	}
 }
 

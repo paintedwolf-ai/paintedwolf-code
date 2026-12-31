@@ -3,6 +3,7 @@ package confine
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -231,24 +232,32 @@ func TestHTTPObservationsKeepMethodAndPathDistinct(t *testing.T) {
 		Host: "api.example", Port: 80, Transport: egressproxy.TransportHTTPRequest,
 		RequestMethod: http.MethodGet, RequestPath: "/health",
 	}
+	deployGet := egressproxy.Endpoint{
+		Host: "api.example", Port: 80, Transport: egressproxy.TransportHTTPRequest,
+		RequestMethod: http.MethodGet, RequestPath: "/deploy",
+	}
 	deploy := egressproxy.Endpoint{
 		Host: "api.example", Port: 80, Transport: egressproxy.TransportHTTPRequest,
 		RequestMethod: http.MethodPost, RequestPath: "/deploy",
 	}
 	b.observeEndpoint("tok", health, true, nil)
+	b.observeEndpoint("tok", deployGet, true, nil)
 	b.observeEndpoint("tok", deploy, true, nil)
 	b.reportHTTPOutcome("tok", deploy, http.StatusAccepted, nil)
 
 	got := b.egress["tok"]
-	if len(got) != 2 {
+	if len(got) != 3 {
 		t.Fatalf("observations = %+v", got)
 	}
 	if got[0].RequestMethod != http.MethodGet || got[0].RequestPath != "/health" || got[0].Outcome != "" {
 		t.Fatalf("health observation = %+v", got[0])
 	}
-	if got[1].RequestMethod != http.MethodPost || got[1].RequestPath != "/deploy" ||
-		got[1].ResponseStatus != http.StatusAccepted || got[1].Outcome != "response_received" {
-		t.Fatalf("deploy observation = %+v", got[1])
+	if got[1].RequestMethod != http.MethodGet || got[1].RequestPath != "/deploy" || got[1].Outcome != "" {
+		t.Fatalf("GET deploy observation = %+v", got[1])
+	}
+	if got[2].RequestMethod != http.MethodPost || got[2].RequestPath != "/deploy" ||
+		got[2].ResponseStatus != http.StatusAccepted || got[2].Outcome != "response_received" {
+		t.Fatalf("POST deploy observation = %+v", got[2])
 	}
 }
 
@@ -273,9 +282,13 @@ func TestTheLatestAttemptsReplyIsShownWhole(t *testing.T) {
 			for _, laterFirst := range []bool{false, true} {
 				b := newTestBroker()
 				b.tokens["tok"] = EgressCommand{SessionID: "s1"}
+				b.resolver = func(context.Context, EgressCommand, egressproxy.Endpoint, *EgressDetectionCitation) bool { return true }
 				earlier, later := request, request
-				earlier.Attempt = b.observeEndpoint("tok", request, true, nil)
-				later.Attempt = b.observeEndpoint("tok", request, true, nil)
+				earlier.Attempt = b.decideEndpointDecision(t.Context(), "tok", request).Attempt
+				later.Attempt = b.decideEndpointDecision(t.Context(), "tok", request).Attempt
+				if earlier.Attempt == 0 || later.Attempt <= earlier.Attempt {
+					t.Fatalf("decideEndpointDecision attempts = (%d, %d), want increasing non-zero IDs", earlier.Attempt, later.Attempt)
+				}
 				if laterFirst {
 					replies[second](b, later)
 					replies[first](b, earlier)
@@ -596,21 +609,20 @@ func TestCoalesceSameHostWaiters(t *testing.T) {
 		<-release
 		return true
 	}
-	done := make(chan bool, 2)
-	go func() { done <- decideHTTPConnect(b, context.Background(), "tok", "shared.example") }()
-	// Wait until first parks.
-	for {
-		b.mu.Lock()
-		key := egressVerdictKey(b.tokens["tok"], "tok", egressproxy.Endpoint{
-			Host: "shared.example", Transport: egressproxy.TransportHTTPConnect, Port: 443,
-		}, nil)
-		_, parked := b.waiters[key]
-		b.mu.Unlock()
-		if parked || asked.Load() > 0 {
-			break
+	// parked reports whether one question is open with this many requests waiting behind it.
+	parked := func(behind int) func() bool {
+		return func() bool {
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			waiting := slices.Collect(maps.Values(b.waiters))
+			return len(waiting) == 1 && len(waiting[0]) == behind
 		}
 	}
+	done := make(chan bool, 2)
 	go func() { done <- decideHTTPConnect(b, context.Background(), "tok", "shared.example") }()
+	testutil.WaitFor(t, "first request asks", parked(0))
+	go func() { done <- decideHTTPConnect(b, context.Background(), "tok", "shared.example") }()
+	testutil.WaitFor(t, "second request waits behind the first", parked(1))
 	close(release)
 	a1 := <-done
 	a2 := <-done

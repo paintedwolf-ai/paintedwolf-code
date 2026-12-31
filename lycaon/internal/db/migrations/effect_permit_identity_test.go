@@ -96,6 +96,11 @@ func TestEffectPermitMigrationRollsBackEarlierBatchOnUnknownRow(t *testing.T) {
 	if columns(tx) != 3 {
 		t.Fatal("refusal came before the row conversion")
 	}
+	var inTx string
+	testutil.FailErr(t, "read converted first batch inside tx", tx.QueryRow(`SELECT payload_json FROM checkpoints WHERE id='A'`).Scan(&inTx))
+	if inTx == retainedOnceFixture || !strings.Contains(inTx, `"execution_id":""`) {
+		t.Fatalf("earlier batch was not converted before later refusal: %s", inTx)
+	}
 	testutil.FailErr(t, "rollback refused migration", tx.Rollback())
 	if columns(database) != 0 {
 		t.Fatal("refused migration kept its columns")
@@ -105,6 +110,23 @@ func TestEffectPermitMigrationRollsBackEarlierBatchOnUnknownRow(t *testing.T) {
 	if raw != retainedOnceFixture {
 		t.Fatal("refused migration changed earlier checkpoint")
 	}
+
+	// Fix row 33 and verify both batches commit their transformed payloads.
+	lastID := string(rune('A' + 32))
+	_, err = database.Exec(`UPDATE checkpoints SET payload_json = ? WHERE id = ?`, retainedOnceFixture, lastID)
+	testutil.FailErr(t, "repair second batch row", err)
+	tx, err = database.BeginTx(t.Context(), nil)
+	testutil.FailErr(t, "begin valid multi-batch migration", err)
+	testutil.FailErr(t, "migrate valid multi-batch rows", migrateEffectPermitIdentity(t.Context(), tx))
+	testutil.FailErr(t, "commit valid multi-batch migration", tx.Commit())
+	for _, id := range []string{"A", lastID} {
+		var migrated string
+		testutil.FailErr(t, "read committed row "+id, database.QueryRow(`SELECT payload_json FROM checkpoints WHERE id=?`, id).Scan(&migrated))
+		if !strings.Contains(migrated, `"execution_id":""`) {
+			t.Fatalf("committed row %s missing structured execution_id: %s", id, migrated)
+		}
+	}
+
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	tx, err = database.BeginTx(t.Context(), nil)

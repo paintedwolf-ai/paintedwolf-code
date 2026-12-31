@@ -29,6 +29,8 @@ const (
 type ReferenceDeps struct {
 	// SessionProjectID scopes every reference.
 	SessionProjectID string
+	// CheckoutName labels cross-checkout selections inside the untrusted fence.
+	CheckoutName string
 	// WorkspaceRootID is the session's active folder; display paths qualify
 	// against it.
 	WorkspaceRootID string
@@ -195,7 +197,7 @@ func ingestPathFileRef(deps ReferenceDeps, previewBudget *TurnPreviewBudget, i i
 			access.MIME = mime
 			part := FramedPart{
 				SourceContext: &api.SourceContext{Locations: []api.NavigationTarget{location}},
-				Fence:         FormatFence(name, mime, access.Hint(), false),
+				Fence:         FormatFence(name, mime, withCheckoutHint(access.Hint(), deps.CheckoutName), false),
 				Source:        rel,
 				MediaType:     mime,
 				Path:          partPath,
@@ -208,7 +210,7 @@ func ingestPathFileRef(deps ReferenceDeps, previewBudget *TurnPreviewBudget, i i
 		}
 	}
 
-	hint := access.Hint()
+	hint := withCheckoutHint(access.Hint(), deps.CheckoutName)
 	part := FramedPart{
 		SourceContext: &api.SourceContext{Locations: []api.NavigationTarget{location}},
 		Fence:         FormatFence(name, "text/plain", hint, false),
@@ -438,6 +440,13 @@ func ingestPathFolderRef(deps ReferenceDeps, i int, ref api.PromptReferencePathF
 func referencePaths(display string) (string, string) {
 	locator := filepath.ToSlash(display)
 	return strings.TrimPrefix(locator, "./"), locator
+}
+
+func withCheckoutHint(hint, checkoutName string) string {
+	if checkoutName == "" || !strings.HasSuffix(hint, "]") {
+		return hint
+	}
+	return strings.TrimSuffix(hint, "]") + fmt.Sprintf(" from checkout %q]", checkoutName)
 }
 
 func ingestArtifactRef(deps ReferenceDeps, i int, ref api.PromptReferenceArtifactPart) (string, error) {

@@ -125,6 +125,16 @@ func (f *credentialFixture) CreateCollection(map[string]dbus.Variant, string) (d
 	return credentialFixtureRoot, "/", nil
 }
 
+func (f *credentialFixture) Lock([]dbus.ObjectPath) ([]dbus.ObjectPath, dbus.ObjectPath, *dbus.Error) {
+	f.mutations.Add(1)
+	return []dbus.ObjectPath{}, "/", nil
+}
+
+func (f *credentialFixture) SetAlias(string, dbus.ObjectPath) *dbus.Error {
+	f.mutations.Add(1)
+	return nil
+}
+
 func (f *credentialFixture) Set(string, string, dbus.Variant) *dbus.Error {
 	f.mutations.Add(1)
 	return nil
@@ -253,8 +263,9 @@ func TestCredentialReadProtocolDeniesMutationsAndUnrelatedBusAuthority(t *testin
 	} {
 		t.Run(operation.method, func(t *testing.T) {
 			err := client.Object(operation.destination, operation.path).CallWithContext(t.Context(), operation.method, 0, operation.args...).Err
-			if err == nil {
-				t.Fatal("read approval admitted broader authority")
+			var dbusErr dbus.Error
+			if !errors.As(err, &dbusErr) || dbusErr.Name != ErrorAccessDenied {
+				t.Fatalf("read approval returned err = %v, want %s", err, ErrorAccessDenied)
 			}
 		})
 	}

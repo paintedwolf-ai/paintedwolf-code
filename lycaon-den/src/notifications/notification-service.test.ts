@@ -266,6 +266,29 @@ describe("device-wide chat notifications", () => {
     }
   });
 
+  it("drops delivery cleanly when notification permission is refused without a subsequent clear", async () => {
+    const permission = deferred<EnsureNotificationPermissionResult>();
+    const started = vi.fn();
+    const { svc, sends, cancel } = setup({
+      isFocused: () => false,
+      prefs: () => ({ enabled: true }),
+      ensurePermission: async () => {
+        started();
+        return permission.promise;
+      },
+    });
+    svc.observe([]);
+    svc.observe([row("s1", "ask")]);
+    await vi.waitFor(() => expect(started).toHaveBeenCalledOnce());
+    permission.resolve("denied");
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(sends).toHaveLength(0);
+    expect(cancel).not.toHaveBeenCalled();
+    svc.dispose();
+  });
+
   it("serializes withdrawal after an outstanding send and before its replacement", async () => {
     const delivered = deferred<void>();
     const order: string[] = [];

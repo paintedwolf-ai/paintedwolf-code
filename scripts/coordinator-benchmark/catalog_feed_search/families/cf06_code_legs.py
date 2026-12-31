@@ -350,7 +350,7 @@ def run_s02_sidecar(
         wait_for_catalog_ready(driver, pid)
         disk_before_bytes = draft_file.read_bytes()
         opened_resp = driver._transport.request(  # noqa: SLF001
-            f"/v1/projects/{pid}/editor-documents",
+            f"/v1/projects/{pid}/editor-documents?checkout_target=project",
             editor_open_request(root_id=roots[0], path="draft_target.txt", client_id="cfs-driver"),
             method="POST",
         )
@@ -367,7 +367,7 @@ def run_s02_sidecar(
         )
         # Documented idempotent open/read route (`POST /v1/projects/{id}/editor-documents`, Decision 063).
         reread_resp = driver._transport.request(  # noqa: SLF001
-            f"/v1/projects/{pid}/editor-documents",
+            f"/v1/projects/{pid}/editor-documents?checkout_target=project",
             editor_open_request(root_id=roots[0], path="draft_target.txt", client_id="cfs-driver-reader"),
             method="POST",
         )

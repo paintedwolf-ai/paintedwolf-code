@@ -14,9 +14,22 @@ import (
 
 func TestModePathsAndModeProjectParity(t *testing.T) {
 	root := configlayout.FindModuleRoot()
-
 	t.Run("missing child_next target rejected in both modes once", func(t *testing.T) {
-		yaml := `id: parity-child-next
+		testParityMissingChildNext(t, root)
+	})
+	t.Run("missing request rejected in both modes", func(t *testing.T) {
+		testParityMissingRequest(t, root)
+	})
+	t.Run("unreachable phase and errors inside it reported in both modes once", func(t *testing.T) {
+		testParityUnreachablePhase(t, root)
+	})
+	t.Run("unreadable project reports load_error in checkInvoke", func(t *testing.T) {
+		testParityUnreadableProjectInvoke(t, root)
+	})
+}
+
+func testParityMissingChildNext(t *testing.T, root string) {
+	yaml := `id: parity-child-next
 version: 1.0.0
 name: Parity child_next
 description: Missing child_next target
@@ -43,25 +56,25 @@ phases:
     complete_when: orchestration_complete
     terminal: true
 `
-		pathDiags := validateSinglePath(t, root, "parity-child-next.yaml", yaml)
-		projDiags := validateProjectOverlay(t, root, "parity-child-next", yaml)
+	pathDiags := validateSinglePath(t, root, "parity-child-next.yaml", yaml)
+	projDiags := validateProjectOverlay(t, root, "parity-child-next", yaml)
 
-		count := 0
-		for _, d := range pathDiags {
-			if d.Code == "phase_dangling_next" && d.Field == "phases[start].child_next" {
-				count++
-			}
+	count := 0
+	for _, d := range pathDiags {
+		if d.Code == "phase_dangling_next" && d.Field == "phases[start].child_next" {
+			count++
 		}
-		if count != 1 {
-			t.Fatalf("ModePaths expected 1 phase_dangling_next for child_next, got %d (%+v)", count, pathDiags)
-		}
-		if len(projDiags) == 0 {
-			t.Fatalf("ModeProject expected error for missing child_next, got none")
-		}
-	})
+	}
+	if count != 1 {
+		t.Fatalf("ModePaths expected 1 phase_dangling_next for child_next, got %d (%+v)", count, pathDiags)
+	}
+	if len(projDiags) == 0 {
+		t.Fatalf("ModeProject expected error for missing child_next, got none")
+	}
+}
 
-	t.Run("missing request rejected in both modes", func(t *testing.T) {
-		yaml := `id: parity-missing-request
+func testParityMissingRequest(t *testing.T, root string) {
+	yaml := `id: parity-missing-request
 version: 1.0.0
 name: Parity missing request
 description: Missing request block
@@ -77,25 +90,25 @@ phases:
     complete_when: orchestration_complete
     terminal: true
 `
-		pathDiags := validateSinglePath(t, root, "parity-missing-request.yaml", yaml)
-		projDiags := validateProjectOverlay(t, root, "parity-missing-request", yaml)
+	pathDiags := validateSinglePath(t, root, "parity-missing-request.yaml", yaml)
+	projDiags := validateProjectOverlay(t, root, "parity-missing-request", yaml)
 
-		foundPath := false
-		for _, d := range pathDiags {
-			if d.Field == "request" {
-				foundPath = true
-			}
+	foundPath := false
+	for _, d := range pathDiags {
+		if d.Field == "request" {
+			foundPath = true
 		}
-		if !foundPath {
-			t.Fatalf("ModePaths expected diagnostic on field 'request', got %+v", pathDiags)
-		}
-		if len(projDiags) == 0 {
-			t.Fatalf("ModeProject expected error for missing request, got none")
-		}
-	})
+	}
+	if !foundPath {
+		t.Fatalf("ModePaths expected diagnostic on field 'request', got %+v", pathDiags)
+	}
+	if len(projDiags) == 0 {
+		t.Fatalf("ModeProject expected error for missing request, got none")
+	}
+}
 
-	t.Run("unreachable phase and errors inside it reported in both modes once", func(t *testing.T) {
-		yaml := `id: parity-unreachable-error
+func testParityUnreachablePhase(t *testing.T, root string) {
+	yaml := `id: parity-unreachable-error
 version: 1.0.0
 name: Parity unreachable
 description: Unreachable phase with broken surface template
@@ -129,41 +142,41 @@ phases:
     complete_when: orchestration_complete
     terminal: true
 `
-		for _, mode := range []string{"ModePaths", "ModeProject"} {
-			var diags []string
-			rawDiags := validateSinglePath(t, root, "parity-unreachable.yaml", yaml)
-			if mode == "ModeProject" {
-				rawDiags = validateProjectOverlay(t, root, "parity-unreachable-error", yaml)
+	for _, mode := range []string{"ModePaths", "ModeProject"} {
+		var diags []string
+		rawDiags := validateSinglePath(t, root, "parity-unreachable.yaml", yaml)
+		if mode == "ModeProject" {
+			rawDiags = validateProjectOverlay(t, root, "parity-unreachable-error", yaml)
+		}
+		unreachableCount := 0
+		missingTmplCount := 0
+		for _, d := range rawDiags {
+			diags = append(diags, d.Code+":"+d.Field)
+			if d.Code == "phase_unreachable" && d.Field == "phases[orphan]" {
+				unreachableCount++
 			}
-			unreachableCount := 0
-			missingTmplCount := 0
-			for _, d := range rawDiags {
-				diags = append(diags, d.Code+":"+d.Field)
-				if d.Code == "phase_unreachable" && d.Field == "phases[orphan]" {
-					unreachableCount++
-				}
-				if d.Code == "missing_surface_template" && d.Field == "phases[orphan].surface_template" {
-					missingTmplCount++
-				}
-			}
-			if unreachableCount != 1 {
-				t.Fatalf("%s expected 1 phase_unreachable for phases[orphan], got %d (%v)", mode, unreachableCount, diags)
-			}
-			if missingTmplCount != 1 {
-				t.Fatalf("%s expected 1 missing_surface_template for phases[orphan].surface_template, got %d (%v)", mode, missingTmplCount, diags)
+			if d.Code == "missing_surface_template" && d.Field == "phases[orphan].surface_template" {
+				missingTmplCount++
 			}
 		}
-	})
+		if unreachableCount != 1 {
+			t.Fatalf("%s expected 1 phase_unreachable for phases[orphan], got %d (%v)", mode, unreachableCount, diags)
+		}
+		if missingTmplCount != 1 {
+			t.Fatalf("%s expected 1 missing_surface_template for phases[orphan].surface_template, got %d (%v)", mode, missingTmplCount, diags)
+		}
+	}
+}
 
-	t.Run("unreadable project reports load_error in checkInvoke", func(t *testing.T) {
-		project := t.TempDir()
-		brokenDir := filepath.Join(project, settingsoverlay.DirName(), "workflows", "broken")
-		testutil.FailErr(t, "mkdir broken", os.MkdirAll(brokenDir, 0o750))
-		testutil.FailErr(t, "write broken", os.WriteFile(filepath.Join(brokenDir, "workflow.yaml"), []byte("id: [\nunclosed"), 0o600))
+func testParityUnreadableProjectInvoke(t *testing.T, root string) {
+	project := t.TempDir()
+	brokenDir := filepath.Join(project, settingsoverlay.DirName(), "workflows", "broken")
+	testutil.FailErr(t, "mkdir broken", os.MkdirAll(brokenDir, 0o750))
+	testutil.FailErr(t, "write broken", os.WriteFile(filepath.Join(brokenDir, "workflow.yaml"), []byte("id: [\nunclosed"), 0o600))
 
-		dir := t.TempDir()
-		path := filepath.Join(dir, "invoker.yaml")
-		yaml := `id: parity-invoke-broken-project
+	dir := t.TempDir()
+	path := filepath.Join(dir, "invoker.yaml")
+	yaml := `id: parity-invoke-broken-project
 version: 1.0.0
 name: Invoker
 description: Invokes a child workflow
@@ -193,24 +206,23 @@ phases:
     complete_when: orchestration_complete
     terminal: true
 `
-		testutil.FailErr(t, "write invoker", os.WriteFile(path, []byte(yaml), 0o600))
-		diags, err := workflowvalidate.ValidateCatalog(t.Context(), workflowvalidate.CatalogValidateOptions{
-			ConfigRoot: root,
-			ProjectDir: project,
-			Mode:       workflowvalidate.ModePaths,
-			Paths:      []string{path},
-		})
-		testutil.FailErr(t, "ValidateCatalog", err)
-		found := false
-		for _, d := range diags {
-			if d.Code == "load_error" && d.Field == "invoke_workflow" {
-				found = true
-			}
-		}
-		if !found {
-			t.Fatalf("expected load_error on invoke_workflow when project cannot be read, got %+v", diags)
-		}
+	testutil.FailErr(t, "write invoker", os.WriteFile(path, []byte(yaml), 0o600))
+	diags, err := workflowvalidate.ValidateCatalog(t.Context(), workflowvalidate.CatalogValidateOptions{
+		ConfigRoot: root,
+		ProjectDir: project,
+		Mode:       workflowvalidate.ModePaths,
+		Paths:      []string{path},
 	})
+	testutil.FailErr(t, "ValidateCatalog", err)
+	found := false
+	for _, d := range diags {
+		if d.Code == "load_error" && d.Field == "invoke_workflow" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected load_error on invoke_workflow when project cannot be read, got %+v", diags)
+	}
 }
 
 func validateSinglePath(t *testing.T, root, name, yaml string) []api.ComposeValidationError {

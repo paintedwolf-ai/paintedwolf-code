@@ -295,4 +295,12 @@ func TestMatchModelIDPatternAnchorsEntireRegexAlternation(t *testing.T) {
 			t.Errorf("MatchModelIDPattern(%q, %q) = %v, want %v", tc.pattern, tc.id, got, tc.want)
 		}
 	}
+
+	// Unbalanced parentheses must fail standalone regex validation instead of
+	// breaking out of the internal ^(?:...)$ wrapper.
+	for _, bad := range []string{"re:foo)|(?:bar", "re:foo)|bar"} {
+		if _, err := MatchModelIDPattern(bad, "foo-extra"); err == nil {
+			t.Errorf("MatchModelIDPattern(%q, %q) accepted unbalanced regex", bad, "foo-extra")
+		}
+	}
 }

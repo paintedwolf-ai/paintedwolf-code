@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/oar"
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -36,7 +35,7 @@ func (panicSessionWorkerAbort) AbortAllWorkers(context.Context, string, string, 
 	panic("boom: worker abort panicked")
 }
 
-func (panicSessionWorkerAbort) AbortWorkersForRoot(context.Context, string, string, []projectroot.RootRef, string) error {
+func (panicSessionWorkerAbort) AbortWorkerJobs(context.Context, string, []string, string) error {
 	return nil
 }
 
@@ -224,7 +223,7 @@ func TestAbortRetainsAddressedQueuedTurn(t *testing.T) {
 	}
 }
 
-func (s *stubSessionWorkerAbort) AbortWorkersForRoot(_ context.Context, _, _ string, _ []projectroot.RootRef, _ string) error {
+func (s *stubSessionWorkerAbort) AbortWorkerJobs(_ context.Context, _ string, _ []string, _ string) error {
 	return nil
 }
 

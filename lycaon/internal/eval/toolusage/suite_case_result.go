@@ -29,7 +29,7 @@ func hasHarnessFailure(err error) bool {
 	if err == nil {
 		return false
 	}
-	if failure, ok := err.(*ExecutionFailure); ok && failure.Kind == "harness" {
+	if failure, ok := err.(*ExecutionFailure); ok && failure.Kind == "harness" { //nolint:errorlint // The walk below visits each wrapped and joined error itself.
 		return true
 	}
 	if multi, ok := err.(interface{ Unwrap() []error }); ok {

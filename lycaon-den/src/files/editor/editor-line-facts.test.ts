@@ -94,30 +94,44 @@ describe("editor line facts controller", () => {
     expect(view.state.selection.main.to).toBe(4);
   });
 
-  it("opens the worst-severity finding on a line when clicking the finding gutter mark", () => {
+  it.each([
+    ["most severe last", ["low", "critical"] as const],
+    ["most severe first", ["critical", "low"] as const],
+    ["most severe middle", ["low", "critical", "medium"] as const],
+  ])("opens the worst-severity finding on a line when clicking the finding gutter mark (%s)", (_label, order) => {
     vi.mocked(openFinding).mockClear();
     const parent = document.body.appendChild(document.createElement("div"));
     view = new EditorView({
       parent,
       state: createSourceEditorState({ surface: "files", doc: "alpha\nbeta\ngamma\n" }),
     });
-    const lowFinding = {
-      fingerprints: { primary: "fp-low" },
-      level: "low",
-      message: "Low issue",
-      rule_id: "r-low",
-      tool: { name: "scanner" },
-      locations: [],
-    } as unknown as SecurityFinding;
-    const criticalFinding = {
-      fingerprints: { primary: "fp-critical" },
-      level: "critical",
-      message: "Critical issue",
-      rule_id: "r-crit",
-      tool: { name: "scanner" },
-      locations: [],
-    } as unknown as SecurityFinding;
-    setLineGutterFindings(view, [{ line: 2, level: "critical", findings: [lowFinding, criticalFinding] }]);
+    const byLevel: Record<"low" | "medium" | "critical", SecurityFinding> = {
+      low: {
+        fingerprints: { primary: "fp-low" },
+        level: "low",
+        message: "Low issue",
+        rule_id: "r-low",
+        tool: { name: "scanner" },
+        locations: [],
+      } as unknown as SecurityFinding,
+      medium: {
+        fingerprints: { primary: "fp-medium" },
+        level: "medium",
+        message: "Medium issue",
+        rule_id: "r-med",
+        tool: { name: "scanner" },
+        locations: [],
+      } as unknown as SecurityFinding,
+      critical: {
+        fingerprints: { primary: "fp-critical" },
+        level: "critical",
+        message: "Critical issue",
+        rule_id: "r-crit",
+        tool: { name: "scanner" },
+        locations: [],
+      } as unknown as SecurityFinding,
+    };
+    setLineGutterFindings(view, [{ line: 2, level: "critical", findings: order.map(level => byLevel[level]) }]);
 
     const buffer = { key: "root:main.go", rootId: "root", path: "main.go", dirty: false } as ReturnType<FilesEditorScope["buffer"]>;
     const facts = createRoot(fn => {
@@ -138,6 +152,7 @@ describe("editor line facts controller", () => {
 
     const markBtn = view.dom.querySelector<HTMLButtonElement>(".files-line-gutter__finding")!;
     markBtn.click();
+    expect(openFinding).toHaveBeenCalledTimes(1);
     expect(openFinding).toHaveBeenCalledWith(expect.objectContaining({
       projectId: "proj-1",
       rootId: "root",

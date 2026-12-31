@@ -103,21 +103,22 @@ type rootMount struct {
 }
 
 type viewState struct {
-	view            *adapter.PreparedView
-	core            *layeredfs.Core
-	primaryRoot     string
-	mounts          map[string]*rootMount
-	denySourcePaths []string
-	quiesceHook     func(ctx context.Context, viewID string) error
-	flushHook       func(ctx context.Context, viewID string) error
-	privateGitMgr   *privategit.Manager
-	lastFilesSynced atomic.Int64
-	lastDirsSynced  atomic.Int64
-	accessCount     atomic.Int64
-	releasing       atomic.Bool
-	releaseMu       sync.Mutex
-	coreReleased    atomic.Bool
-	runtimeCleaned  atomic.Bool
+	view             *adapter.PreparedView
+	core             *layeredfs.Core
+	primaryRoot      string
+	mounts           map[string]*rootMount
+	denySourcePaths  []string
+	quiesceHook      func(ctx context.Context, viewID string) error
+	flushHook        func(ctx context.Context, viewID string) error
+	privateGitMgr    *privategit.Manager
+	lastFilesSynced  atomic.Int64
+	lastDirsSynced   atomic.Int64
+	accessCount      atomic.Int64
+	releasing        atomic.Bool
+	releaseMu        sync.Mutex
+	flushDiagnostics []string
+	coreReleased     atomic.Bool
+	runtimeCleaned   atomic.Bool
 }
 
 // Adapter implements adapter.Adapter for macOS built-in NFSv3 loopback worker mounts.

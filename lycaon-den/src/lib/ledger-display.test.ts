@@ -78,7 +78,15 @@ describe("ledger presentation", () => {
       coverage_status: "complete",
       execution_moved: true,
     });
-    expect(moved).toContain("full pass");
+    const unmoved = absenceSentence("unverified", {
+      observed_at: "2026-09-09T10:00:00Z",
+      coverage_status: "complete",
+      execution_moved: false,
+    });
+    expect(moved).not.toBe(unmoved);
+    expect(moved).toMatch(/engine|rules/i);
+    expect(unmoved).not.toMatch(/engine|rules/i);
+    expect(absenceSentence("unverified", undefined)).toBe(unmoved);
   });
 
   it("says nothing about presence states", () => {

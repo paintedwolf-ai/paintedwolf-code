@@ -31,7 +31,7 @@ type Journey = {
   /** Runs while the held request keeps the idea pending; returns the phase the invariant starts from. */
   during?: (page: Page) => Promise<string | undefined>;
   /** Optional settled layout assertions evaluated after frame collection. */
-  expectLayout?: () => Pick<StableWorkspaceOptions, "split" | "chatOrder" | "chatWidth">;
+  expectLayout?: () => Pick<StableWorkspaceOptions, "split" | "chatOrder" | "chatWidth" | "navSide">;
   /** The request held while the pending idea is on screen. */
   held: { pattern: string; method: string; phase: string; after?: "admission" };
 };
@@ -94,7 +94,7 @@ webE2e("a Home idea opens in the settled split frame while its reservation is he
   const prompts = countPrompts(page);
   await launchJourney(page, request, testInfo, {
     held: RESERVATION,
-    expectLayout: () => ({ split: true, chatOrder: "right-of-stage" }),
+    expectLayout: () => ({ split: true, chatOrder: "right-of-stage", navSide: "left" }),
   });
   await expect(liveChatStage(page).getByTestId("transcript-article-user")).toHaveCount(1);
   expect(prompts()).toEqual([1]);
@@ -103,7 +103,23 @@ webE2e("a Home idea opens in the settled split frame while its reservation is he
 webE2e("a Home idea keeps its frame while the bound transcript is held", async ({ page, request }, testInfo) => {
   await launchJourney(page, request, testInfo, {
     held: BOOTSTRAP,
-    expectLayout: () => ({ split: true, chatOrder: "right-of-stage" }),
+    expectLayout: () => ({ split: true, chatOrder: "right-of-stage", navSide: "left" }),
+  });
+});
+
+webE2e("a Home idea opens in a swapped split", async ({ page, request }, testInfo) => {
+  await launchJourney(page, request, testInfo, {
+    actions: ["layout-swap-columns"],
+    held: RESERVATION,
+    expectLayout: () => ({ split: true, chatOrder: "left-of-stage", navSide: "left" }),
+  });
+});
+
+webE2e("a Home idea opens in a mirrored split", async ({ page, request }, testInfo) => {
+  await launchJourney(page, request, testInfo, {
+    actions: ["layout-toggle-orientation"],
+    held: RESERVATION,
+    expectLayout: () => ({ split: true, chatOrder: "left-of-stage", navSide: "right" }),
   });
 });
 
@@ -111,7 +127,7 @@ webE2e("a Home idea opens in a swapped, mirrored split", async ({ page, request 
   await launchJourney(page, request, testInfo, {
     actions: ["layout-swap-columns", "layout-toggle-orientation"],
     held: RESERVATION,
-    expectLayout: () => ({ split: true, chatOrder: "right-of-stage" }),
+    expectLayout: () => ({ split: true, chatOrder: "right-of-stage", navSide: "right" }),
   });
 });
 

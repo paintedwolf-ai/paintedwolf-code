@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/claim"
 	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -192,5 +194,32 @@ func TestIdleRefreshLeavesARunningRoundsLane(t *testing.T) {
 	f.settleRound(t, "job-2", "result-2", "")
 	if !refresh("while idle") {
 		t.Fatal("an idle lane was not refreshed after its landing")
+	}
+}
+
+// A rewind takes a landed change back from the project. A lane prepared before
+// that still shows it, so the next round gets one prepared since, once.
+func TestALaneFromBeforeAnUndoneLandingIsRefreshed(t *testing.T) {
+	f := newRoundFixture(t)
+	_, err := f.db.ExecContext(t.Context(), `INSERT INTO landed_changes (id, worker_job_id, canonical_path, created_at, undone_at)
+		VALUES ('landed-1', 'job-1', '/repo', ?1, ?1)`, timelayout.Format(time.Now().UTC()))
+	testutil.FailErr(t, "insert the undone landing", err)
+	_, err = f.records.SetChange(t.Context(), f.actor, workerrecords.Op{ID: "land"}, "result-1", workerrecords.Change{
+		State: workerrecords.ChangeLanded, LandedChangeID: "landed-1",
+	})
+	testutil.FailErr(t, "land the result", err)
+
+	merged := f.lineage(api.WorkerMergeStatusMerged, api.WorkerMergeStatusMerged)
+	stale := f.facts(t, fakeState{}, merged)
+	if got := workerlane.Select(stale); got.Action != workerlane.ActionRefresh {
+		t.Fatalf("lane from before the rewind = %+v, want a refresh (facts %+v)", got, stale)
+	}
+	refreshed, err := f.lanes.Admit(t.Context(), workerlane.Request{Actor: f.actor, Op: workerrecords.Op{ID: "after-undo"}, WorkerID: f.workerID, Facts: stale})
+	testutil.FailErr(t, "refresh the lane", err)
+	if refreshed.Generation != stale.Generation+1 {
+		t.Fatalf("refreshed lane = %+v, want generation %d", refreshed, stale.Generation+1)
+	}
+	if got := workerlane.Select(f.facts(t, fakeState{}, merged)); got.Action != workerlane.ActionKeep {
+		t.Fatalf("lane prepared since the rewind = %+v, want it kept", got)
 	}
 }
