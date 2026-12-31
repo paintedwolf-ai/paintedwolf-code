@@ -2,6 +2,9 @@ package recovery_test
 
 import (
 	"context"
+	"errors"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -268,5 +271,231 @@ func TestApplyCheckpointToViewReportsGitHeadRestoreFailure(t *testing.T) {
 	err = fx.coord.ApplyCheckpointToView(ctx, view, manifest)
 	if err == nil || !strings.Contains(err.Error(), "symbolic-ref") {
 		t.Fatalf("ApplyCheckpointToView with invalid HeadRef = %v, want symbolic-ref error", err)
+	}
+}
+
+func snapshotDirTree(t *testing.T, root string) map[string]string {
+	t.Helper()
+	out := make(map[string]string)
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return err
+		}
+		if rel == "." || rel == ".git" || strings.HasPrefix(rel, ".git"+string(filepath.Separator)) {
+			if d.IsDir() && rel == ".git" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() {
+			out[filepath.ToSlash(rel)] = "<dir>"
+			return nil
+		}
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		out[filepath.ToSlash(rel)] = string(raw)
+		return nil
+	})
+	testutil.FailErr(t, "snapshot dir tree", err)
+	return out
+}
+
+func TestApplyCheckpointToViewClearsDeletedAndReplacedDirsWithoutTouchingProject(t *testing.T) {
+	fx := newRecoveryFixture(t)
+	ctx := t.Context()
+
+	// Seed trunk with nested files added after checkpoint capture, plus a file
+	// replacing what used to be a parent directory of a deleted path.
+	writeFile(t, filepath.Join(fx.trunkDir, "deleted_dir", "nested", "new_on_trunk.txt"), "trunk-deleted-new\n")
+	writeFile(t, filepath.Join(fx.trunkDir, "replaced_dir", "deep", "new_on_trunk.txt"), "trunk-replaced-new\n")
+	writeFile(t, filepath.Join(fx.trunkDir, "now_file"), "regular-file-now\n")
+
+	beforeTrunk := snapshotDirTree(t, fx.trunkDir)
+
+	replacedBody := []byte("fresh-replacement\n")
+	replacedBlob, _, err := fx.cpStore.WriteBlobBytes(replacedBody)
+	testutil.FailErr(t, "store replacement blob", err)
+
+	view, err := fx.mountedAdp.Prepare(ctx, adapter.PrepareRequest{
+		ViewID:     "view-clear-dirs",
+		WorkerID:   "worker-clear-dirs",
+		BackingDir: filepath.Join(fx.baseDir, "backing-clear-dirs"),
+		RuntimeDir: filepath.Join(fx.baseDir, "runtime"),
+		Grants: []adapter.RootGrant{
+			{RootID: "primary", Label: "primary", SourcePath: fx.trunkDir, IsPrimary: true},
+		},
+	})
+	testutil.FailErr(t, "prepare view", err)
+	defer func() { _, _ = fx.mountedAdp.Release(context.Background(), view.ViewID) }()
+
+	manifest := checkpoint.Manifest{
+		WorkerID: "worker-clear-dirs",
+		Entries: []checkpoint.ManifestEntry{
+			{
+				Path:    layeredfs.QualifiedPath{RootID: "primary", Rel: "deleted_dir"},
+				Kind:    layeredfs.EntryAbsent,
+				Deleted: true,
+			},
+			{
+				Path:    layeredfs.QualifiedPath{RootID: "primary", Rel: "now_file/child.txt"},
+				Kind:    layeredfs.EntryAbsent,
+				Deleted: true,
+			},
+			{
+				Path:              layeredfs.QualifiedPath{RootID: "primary", Rel: "replaced_dir"},
+				Kind:              layeredfs.EntryDirectory,
+				DirectoryReplaced: true,
+				Final:             layeredfs.ChangeFinalAttr{Mode: 0o755},
+			},
+			{
+				Path: layeredfs.QualifiedPath{RootID: "primary", Rel: "replaced_dir/replacement.txt"},
+				Kind: layeredfs.EntryRegular,
+				Final: layeredfs.ChangeFinalAttr{
+					Mode:   0o644,
+					SHA256: replacedBlob,
+					Size:   int64(len(replacedBody)),
+				},
+			},
+		},
+	}
+
+	testutil.FailErr(t, "ApplyCheckpointToView", fx.coord.ApplyCheckpointToView(ctx, view, manifest))
+
+	if _, err := view.Core.Lstat(layeredfs.QualifiedPath{RootID: "primary", Rel: "deleted_dir"}); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("deleted_dir Lstat = %v, want fs.ErrNotExist", err)
+	}
+	if _, err := view.Core.Lstat(layeredfs.QualifiedPath{RootID: "primary", Rel: "replaced_dir/deep/new_on_trunk.txt"}); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("replaced_dir/deep/new_on_trunk.txt Lstat = %v, want fs.ErrNotExist", err)
+	}
+	gotBody, err := view.Core.ReadFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "replaced_dir/replacement.txt"})
+	testutil.FailErr(t, "read replacement file", err)
+	if string(gotBody) != string(replacedBody) {
+		t.Fatalf("replacement body = %q, want %q", string(gotBody), string(replacedBody))
+	}
+
+	afterTrunk := snapshotDirTree(t, fx.trunkDir)
+	if !maps.Equal(beforeTrunk, afterTrunk) {
+		t.Fatalf("project folder changed during rebuild:\nbefore: %v\nafter:  %v", beforeTrunk, afterTrunk)
+	}
+}
+
+func TestApplyCheckpointToViewRestoresDanglingSymlinkWithXattrs(t *testing.T) {
+	fx := newRecoveryFixture(t)
+	ctx := t.Context()
+
+	view, err := fx.mountedAdp.Prepare(ctx, adapter.PrepareRequest{
+		ViewID:     "view-dangling-xattr",
+		WorkerID:   "worker-dangling-xattr",
+		BackingDir: filepath.Join(fx.baseDir, "backing-dangling-xattr"),
+		RuntimeDir: filepath.Join(fx.baseDir, "runtime"),
+		Grants: []adapter.RootGrant{
+			{RootID: "primary", Label: "primary", SourcePath: fx.trunkDir, IsPrimary: true},
+		},
+	})
+	testutil.FailErr(t, "prepare view", err)
+	defer func() { _, _ = fx.mountedAdp.Release(context.Background(), view.ViewID) }()
+
+	linkQP := layeredfs.QualifiedPath{RootID: "primary", Rel: "dangling-link"}
+	manifest := checkpoint.Manifest{
+		WorkerID: "worker-dangling-xattr",
+		Entries: []checkpoint.ManifestEntry{
+			{
+				Path: linkQP,
+				Kind: layeredfs.EntrySymlink,
+				Final: layeredfs.ChangeFinalAttr{
+					LinkTarget: "missing/target/path",
+					Xattrs: map[string][]byte{
+						"user.note": []byte("kept-on-link"),
+					},
+				},
+			},
+		},
+	}
+
+	testutil.FailErr(t, "ApplyCheckpointToView dangling symlink with xattr", fx.coord.ApplyCheckpointToView(ctx, view, manifest))
+
+	target, err := view.Core.Readlink(linkQP)
+	testutil.FailErr(t, "Readlink dangling-link", err)
+	if target != "missing/target/path" {
+		t.Fatalf("Readlink = %q, want %q", target, "missing/target/path")
+	}
+	val, err := view.Core.GetXattr(linkQP, "user.note", true)
+	testutil.FailErr(t, "GetXattr dangling-link", err)
+	if string(val) != "kept-on-link" {
+		t.Fatalf("GetXattr(user.note) = %q, want %q", string(val), "kept-on-link")
+	}
+}
+
+func TestApplyCheckpointToViewFailsThenSucceedsAfterClearingBlocker(t *testing.T) {
+	fx := newRecoveryFixture(t)
+	ctx := t.Context()
+
+	body := []byte("restored-after-retry\n")
+	blobSHA, _, err := fx.cpStore.WriteBlobBytes(body)
+	testutil.FailErr(t, "store retry blob", err)
+
+	eagerAdp := adapter.NewEagerCopyAdapter()
+	view, err := eagerAdp.Prepare(ctx, adapter.PrepareRequest{
+		ViewID:     "view-retry-rebuild",
+		WorkerID:   "worker-retry-rebuild",
+		BackingDir: filepath.Join(fx.baseDir, "backing-retry-rebuild"),
+		RuntimeDir: filepath.Join(fx.baseDir, "runtime"),
+		Grants: []adapter.RootGrant{
+			{RootID: "primary", Label: "primary", SourcePath: fx.trunkDir, IsPrimary: true},
+		},
+	})
+	testutil.FailErr(t, "prepare materialized view", err)
+	defer func() { _, _ = eagerAdp.Release(context.Background(), view.ViewID) }()
+
+	// Block the target file path with a non-empty directory so WriteFile fails
+	// and reports the step and path.
+	matDir := view.Roots[0].WorkspacePath
+	targetQP := layeredfs.QualifiedPath{RootID: "primary", Rel: "retry/out.txt"}
+	_, err = view.Core.Mkdir(layeredfs.QualifiedPath{RootID: "primary", Rel: "retry"}, 0o755)
+	testutil.FailErr(t, "mkdir retry", err)
+	_, err = view.Core.Mkdir(targetQP, 0o755)
+	testutil.FailErr(t, "mkdir blocker at target file path", err)
+	testutil.FailErr(t, "mkdir materialized blocker", os.MkdirAll(filepath.Join(matDir, "retry", "out.txt"), 0o755))
+
+	manifest := checkpoint.Manifest{
+		WorkerID: "worker-retry-rebuild",
+		Entries: []checkpoint.ManifestEntry{
+			{
+				Path: targetQP,
+				Kind: layeredfs.EntryRegular,
+				Final: layeredfs.ChangeFinalAttr{
+					Mode:   0o644,
+					SHA256: blobSHA,
+					Size:   int64(len(body)),
+				},
+			},
+		},
+	}
+
+	err = fx.coord.ApplyCheckpointToView(ctx, view, manifest)
+	if err == nil || !strings.Contains(err.Error(), "write") || !strings.Contains(err.Error(), "retry/out.txt") {
+		t.Fatalf("first ApplyCheckpointToView = %v, want write error naming retry/out.txt", err)
+	}
+
+	// Remove the blocker and retry the rebuild; it must now succeed.
+	testutil.FailErr(t, "unlink core blocker", view.Core.Unlink(targetQP, true))
+	testutil.FailErr(t, "remove materialized blocker", os.RemoveAll(filepath.Join(matDir, "retry", "out.txt")))
+	testutil.FailErr(t, "second ApplyCheckpointToView", fx.coord.ApplyCheckpointToView(ctx, view, manifest))
+
+	gotCore, err := view.Core.ReadFile(targetQP)
+	testutil.FailErr(t, "read restored core file", err)
+	if string(gotCore) != string(body) {
+		t.Fatalf("core body = %q, want %q", string(gotCore), string(body))
+	}
+	gotMat, err := os.ReadFile(filepath.Join(matDir, "retry", "out.txt"))
+	testutil.FailErr(t, "read restored materialized file", err)
+	if string(gotMat) != string(body) {
+		t.Fatalf("materialized body = %q, want %q", string(gotMat), string(body))
 	}
 }
