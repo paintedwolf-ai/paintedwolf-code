@@ -1,0 +1,302 @@
+package recovery_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/testutil"
+)
+
+// rebuiltView is what one way of writing a recorded checkpoint into a new view left behind.
+type rebuiltView struct {
+	core *layeredfs.Core
+	tree string
+}
+
+// Every case records a real worker's checkpoint, optionally changes the project afterwards, and
+// rebuilds it by each path the app uses. {target} is a folder a link leads to: once inside the
+// project, once outside it. Neither may change.
+func TestRecordedCheckpointRebuildsTheSameInEveryView(t *testing.T) {
+	primary := func(rel string) layeredfs.QualifiedPath {
+		return layeredfs.QualifiedPath{RootID: "primary", Rel: rel}
+	}
+	write := func(t *testing.T, core *layeredfs.Core, rel, body string) {
+		t.Helper()
+		_, err := core.WriteFile(primary(rel), []byte(body), 0o644)
+		testutil.FailErr(t, "worker writes "+rel, err)
+	}
+	remove := func(t *testing.T, core *layeredfs.Core, rel string, folder bool) {
+		t.Helper()
+		testutil.FailErr(t, "worker removes "+rel, core.Unlink(primary(rel), folder))
+	}
+	mkdir := func(t *testing.T, core *layeredfs.Core, rel string) {
+		t.Helper()
+		_, err := core.Mkdir(primary(rel), 0o755)
+		testutil.FailErr(t, "worker makes folder "+rel, err)
+	}
+	chmod := func(t *testing.T, core *layeredfs.Core, rel string, mode fs.FileMode) {
+		t.Helper()
+		_, err := core.SetAttr(primary(rel), layeredfs.SetAttrRequest{Mode: &mode})
+		testutil.FailErr(t, "worker changes mode of "+rel, err)
+	}
+	folderWithFiles := func(t *testing.T, trunk, _ string) {
+		writeFile(t, filepath.Join(trunk, "dir", "old.txt"), "old\n")
+		writeFile(t, filepath.Join(trunk, "dir", "stay.txt"), "stay\n")
+	}
+	folderBecomesLink := func(t *testing.T, trunk, target string) {
+		testutil.FailErr(t, "remove project folder", os.RemoveAll(filepath.Join(trunk, "dir")))
+		testutil.FailErr(t, "link in project", os.Symlink(target, filepath.Join(trunk, "dir")))
+	}
+	folderToLink := func(t *testing.T, core *layeredfs.Core, target string) {
+		remove(t, core, "dir/old.txt", false)
+		remove(t, core, "dir/stay.txt", false)
+		remove(t, core, "dir", true)
+		_, err := core.Symlink(target, primary("dir"))
+		testutil.FailErr(t, "worker links dir", err)
+	}
+
+	cases := []struct {
+		name    string
+		project func(t *testing.T, trunk, target string)
+		work    func(t *testing.T, core *layeredfs.Core, target string)
+		later   func(t *testing.T, trunk, target string)
+		want    map[string]string
+		refuses string
+	}{
+		{
+			name: "link replaced by folder",
+			project: func(t *testing.T, trunk, target string) {
+				testutil.FailErr(t, "link in project", os.Symlink(target, filepath.Join(trunk, "dir")))
+			},
+			work: func(t *testing.T, core *layeredfs.Core, _ string) {
+				remove(t, core, "dir", false)
+				mkdir(t, core, "dir")
+				write(t, core, "dir/new.txt", "new\n")
+			},
+			want: map[string]string{"dir": "folder 0755", "dir/old.txt": "absent", "dir/new.txt": "file 0644 new\n"},
+		},
+		{
+			name:    "folder remade while the project made it a link",
+			project: folderWithFiles,
+			work: func(t *testing.T, core *layeredfs.Core, _ string) {
+				remove(t, core, "dir/old.txt", false)
+				remove(t, core, "dir/stay.txt", false)
+				remove(t, core, "dir", true)
+				mkdir(t, core, "dir")
+				write(t, core, "dir/new.txt", "new\n")
+			},
+			later: folderBecomesLink,
+			want:  map[string]string{"dir": "folder 0755", "dir/old.txt": "absent", "dir/new.txt": "file 0644 new\n"},
+		},
+		{
+			name: "folder replaced by link", project: folderWithFiles, work: folderToLink,
+			want: map[string]string{"dir": "link {target}"},
+		},
+		{
+			name: "folder replaced by the link the project now has", project: folderWithFiles, work: folderToLink, later: folderBecomesLink,
+			want: map[string]string{"dir": "link {target}"},
+		},
+		{
+			name:    "deletion below a link only the project made",
+			project: folderWithFiles,
+			work:    func(t *testing.T, core *layeredfs.Core, _ string) { remove(t, core, "dir/old.txt", false) },
+			later:   folderBecomesLink,
+			refuses: "dir",
+		},
+		{
+			name:    "edit below a link only the project made",
+			project: folderWithFiles,
+			work:    func(t *testing.T, core *layeredfs.Core, _ string) { write(t, core, "dir/old.txt", "edited\n") },
+			later:   folderBecomesLink,
+			refuses: "dir",
+		},
+		{
+			name: "new file where the project now has a folder",
+			work: func(t *testing.T, core *layeredfs.Core, _ string) { write(t, core, "name", "file\n") },
+			later: func(t *testing.T, trunk, _ string) {
+				writeFile(t, filepath.Join(trunk, "name", "inner.txt"), "inner\n")
+			},
+			want: map[string]string{"name": "file 0644 file\n"},
+		},
+		{
+			name: "changed modes",
+			project: func(t *testing.T, trunk, target string) {
+				folderWithFiles(t, trunk, target)
+				writeFile(t, filepath.Join(trunk, "run.sh"), "run\n")
+			},
+			work: func(t *testing.T, core *layeredfs.Core, _ string) {
+				write(t, core, "dir/new.txt", "new\n")
+				chmod(t, core, "dir", 0o500)
+				chmod(t, core, "run.sh", 0o775)
+			},
+			want: map[string]string{
+				"dir": "folder 0500", "dir/new.txt": "file 0644 new\n", "dir/stay.txt": "file 0644 stay\n", "run.sh": "file 0775 run\n",
+			},
+		},
+	}
+	for _, tc := range cases {
+		for _, place := range []string{"inside", "outside"} {
+			t.Run(tc.name+"/"+place, func(t *testing.T) {
+				fx := newRecoveryFixture(t)
+				writeFile(t, filepath.Join(fx.trunkDir, "kept", "old.txt"), "kept\n")
+				target := "kept"
+				targetFile := filepath.Join(fx.trunkDir, "kept", "old.txt")
+				if place == "outside" {
+					target = t.TempDir()
+					targetFile = filepath.Join(target, "old.txt")
+					writeFile(t, targetFile, "kept\n")
+				}
+				if tc.project != nil {
+					tc.project(t, fx.trunkDir, target)
+				}
+				manifest := recordWork(t, fx, func(core *layeredfs.Core) { tc.work(t, core, target) })
+				if tc.later != nil {
+					tc.later(t, fx.trunkDir, target)
+				}
+				for name, rebuild := range fx.rebuilds(manifest) {
+					t.Run(name, func(t *testing.T) {
+						got, err := rebuild(t)
+						if body, readErr := os.ReadFile(targetFile); readErr != nil || string(body) != "kept\n" {
+							t.Errorf("rebuild changed the link's target: %q, %v", body, readErr)
+						}
+						if tc.refuses != "" {
+							if err == nil || !strings.Contains(err.Error(), tc.refuses+" is a symlink") && !strings.Contains(err.Error(), "parent dir "+tc.refuses+":") {
+								t.Fatalf("rebuild = %v, want a refusal naming %s", err, tc.refuses)
+							}
+							got.expect(t, "kept/old.txt", "file 0644 kept\n")
+							return
+						}
+						testutil.FailErr(t, "rebuild", err)
+						got.expect(t, "kept/old.txt", "file 0644 kept\n")
+						for rel, want := range tc.want {
+							got.expect(t, rel, strings.ReplaceAll(want, "{target}", target))
+						}
+					})
+				}
+			})
+		}
+	}
+}
+
+// recordWork publishes what a worker did in a view of the project and reads it back from the store.
+func recordWork(t *testing.T, fx *recoveryFixture, work func(*layeredfs.Core)) checkpoint.Manifest {
+	t.Helper()
+	view, err := fx.mountedAdp.Prepare(t.Context(), fx.prepareRequest("view-recorded"))
+	testutil.FailErr(t, "prepare worker view", err)
+	defer func() { _, _ = fx.mountedAdp.Release(context.Background(), view.ViewID) }()
+	work(view.Core)
+	publisher, err := checkpoint.NewPublisher(checkpoint.PublisherConfig{
+		Core: view.Core, Store: fx.cpStore, WorkerID: "worker-recorded", TaskID: "task", ProjectID: "project", SourceGeneration: "1",
+		SelectedRoots: []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: fx.trunkDir, IsPrimary: true}},
+	})
+	testutil.FailErr(t, "new publisher", err)
+	_, err = publisher.Publish(t.Context(), checkpoint.PublishRequest{CheckpointID: "cp-recorded"})
+	testutil.FailErr(t, "publish", err)
+	manifest, err := fx.cpStore.LoadManifest("cp-recorded")
+	testutil.FailErr(t, "load manifest", err)
+	return manifest
+}
+
+func (fx *recoveryFixture) rebuilds(manifest checkpoint.Manifest) map[string]func(*testing.T) (rebuiltView, error) {
+	prepare := func(t *testing.T, adp adapter.Adapter, viewID string, parents []layeredfs.ParentLayer) (*adapter.PreparedView, error) {
+		t.Helper()
+		req := fx.prepareRequest(viewID)
+		req.WorkerID, req.ParentLayers = viewID, parents
+		view, err := adp.Prepare(t.Context(), req)
+		if err == nil {
+			t.Cleanup(func() { _, _ = adp.Release(context.Background(), viewID) })
+		}
+		return view, err
+	}
+	return map[string]func(*testing.T) (rebuiltView, error){
+		"recovered mounted view": func(t *testing.T) (rebuiltView, error) {
+			view, err := prepare(t, fx.mountedAdp, "view-mounted", nil)
+			testutil.FailErr(t, "prepare", err)
+			return rebuiltView{core: view.Core}, fx.coord.ApplyCheckpointToView(t.Context(), view, manifest)
+		},
+		"recovered copied view": func(t *testing.T) (rebuiltView, error) {
+			view, err := prepare(t, adapter.NewEagerCopyAdapter(), "view-copied", nil)
+			testutil.FailErr(t, "prepare", err)
+			return rebuiltView{core: view.Core, tree: view.PrimaryWorkPath}, fx.coord.ApplyCheckpointToView(t.Context(), view, manifest)
+		},
+		"parent chain on plain copy": func(t *testing.T) (rebuiltView, error) {
+			view, err := prepare(t, adapter.NewEagerCopyAdapter(), "view-plain", nil)
+			testutil.FailErr(t, "prepare", err)
+			return rebuiltView{tree: view.PrimaryWorkPath}, fx.coord.OverlayParentChainOnMaterializedView(view, []checkpoint.Manifest{manifest})
+		},
+		"stacked copied view": func(t *testing.T) (rebuiltView, error) {
+			layers, manifests, err := fx.coord.OpenCheckpointChainLayers(t.Context(), []string{manifest.CheckpointID})
+			testutil.FailErr(t, "open parent", err)
+			view, err := prepare(t, adapter.NewEagerCopyAdapter(), "view-stacked", layers)
+			if err != nil {
+				return rebuiltView{}, err
+			}
+			return rebuiltView{tree: view.PrimaryWorkPath}, fx.coord.OverlayParentChainOnMaterializedView(view, manifests)
+		},
+	}
+}
+
+func (v rebuiltView) expect(t *testing.T, rel, want string) {
+	t.Helper()
+	if v.core != nil {
+		if got := coreEntry(t, v.core, rel); got != want {
+			t.Errorf("view has %s = %q, want %q", rel, got, want)
+		}
+	}
+	if v.tree != "" {
+		if got := diskEntry(t, filepath.Join(v.tree, filepath.FromSlash(rel))); got != want {
+			t.Errorf("copied tree has %s = %q, want %q", rel, got, want)
+		}
+	}
+}
+
+func coreEntry(t *testing.T, core *layeredfs.Core, rel string) string {
+	t.Helper()
+	qp := layeredfs.QualifiedPath{RootID: "primary", Rel: rel}
+	attr, err := core.Lstat(qp)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return "absent"
+	}
+	testutil.FailErr(t, "stat "+rel, err)
+	switch attr.Kind {
+	case layeredfs.EntryDirectory:
+		return fmt.Sprintf("folder %04o", attr.Mode.Perm())
+	case layeredfs.EntrySymlink:
+		return "link " + attr.LinkTarget
+	default:
+		body, err := core.ReadFile(qp)
+		testutil.FailErr(t, "read "+rel, err)
+		return fmt.Sprintf("file %04o %s", attr.Mode.Perm(), body)
+	}
+}
+
+func diskEntry(t *testing.T, path string) string {
+	t.Helper()
+	info, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return "absent"
+	}
+	testutil.FailErr(t, "stat "+path, err)
+	switch {
+	case info.IsDir():
+		return fmt.Sprintf("folder %04o", info.Mode().Perm())
+	case info.Mode()&fs.ModeSymlink != 0:
+		target, err := os.Readlink(path)
+		testutil.FailErr(t, "read link "+path, err)
+		return "link " + target
+	default:
+		body, err := os.ReadFile(path)
+		testutil.FailErr(t, "read "+path, err)
+		return fmt.Sprintf("file %04o %s", info.Mode().Perm(), body)
+	}
+}
