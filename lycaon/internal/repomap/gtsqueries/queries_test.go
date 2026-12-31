@@ -215,6 +215,29 @@ func TestCuratedQueries(t *testing.T) {
 	}
 }
 
+func TestRQueryDefinesOnlyAssignments(t *testing.T) {
+	entry := grammars.DetectLanguageByName("r")
+	if entry == nil || entry.Language() == nil {
+		t.Fatal("r grammar not registered")
+	}
+	query := allCuratedQueries()["r"]
+	tg, err := gts.NewTagger(entry.Language(), query)
+	if err != nil {
+		t.Fatalf("tagger: %v", err)
+	}
+	src := []byte("alpha <- function(x) x\nbeta <<- function(x) x\ngamma = function(x) x\nrun + function(a) 1\n")
+	var names []string
+	for _, tag := range tg.Tag(src) {
+		if strings.HasPrefix(tag.Kind, "definition.") {
+			names = append(names, tag.Name)
+		}
+	}
+	want := []string{"alpha", "beta", "gamma"}
+	if len(names) != len(want) || names[0] != want[0] || names[1] != want[1] || names[2] != want[2] {
+		t.Fatalf("R definitions = %v, want %v (non-assignment binary_operator must not define)", names, want)
+	}
+}
+
 // TestNoOrphanSamples keeps samples aligned with queries.
 func TestNoOrphanSamples(t *testing.T) {
 	curated := allCuratedQueries()
