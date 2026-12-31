@@ -264,6 +264,7 @@ for name in ("db", "db_2", "db_19"):
                 assert "REFUSED unreadable" in str(e), repr(e)
 open("db.txt", "w").write("plain")
 print(open("db.txt").read())
+os.remove("db.txt")
 `
 	resp, err := svc.ExecuteTool(t.Context(), ToolRequest{
 		RawArgs: map[string]any{"code": code},
