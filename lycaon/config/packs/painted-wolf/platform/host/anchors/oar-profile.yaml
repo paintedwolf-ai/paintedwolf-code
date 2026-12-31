@@ -2368,12 +2368,6 @@ host_facts:
  - name: paintedwolf.observed_handles_sample
    type: string
    diagnostic: true
- - name: paintedwolf.mid_turn_repair_token
-   type: string
-   diagnostic: true
- - name: paintedwolf.mid_turn_repair_reason
-   type: string
-   diagnostic: true
  - name: paintedwolf.remaining_overlay_paths
    type: list<string>
    diagnostic: true

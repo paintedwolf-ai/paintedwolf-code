@@ -101,7 +101,6 @@ func RenderPromptDump(
 			ExecutionModeEntered:  transition.ExecutionModeEntered,
 			ExecutionModeLeft:     transition.ExecutionModeLeft,
 			DirectWorkReturns:     surface.DirectWorkReturns(surface.FlowTable{}, frame.RunContext, history, implState, sess),
-			SiblingsInFlight:      implState.WorkersInFlight,
 		},
 		implState.VerifyCommand,
 		occ,

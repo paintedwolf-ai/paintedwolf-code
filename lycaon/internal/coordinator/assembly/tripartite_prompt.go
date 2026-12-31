@@ -78,12 +78,16 @@ func (e *promptSurface) renderCoordinatorStablePrompt(
 		ExecutionMode:     transition.ExecutionMode,
 		VerifyCommand:     strings.TrimSpace(implState.VerifyCommand),
 		DirectWorkReturns: directWorkReturns,
-		SiblingsInFlight:  implState.WorkersInFlight,
 		CustomTemplates:   hasCustomStandingTemplates(pe),
 	}.withReader(reader)
 	stableKey, err := in.cacheKey()
 	if err != nil {
 		return "", err
+	}
+	if turn != nil {
+		if turn.PrefixInputs, err = in.inputDigests(); err != nil {
+			return "", err
+		}
 	}
 	if cached, ok := e.cache.LoadStable(sess.ID, stableKey); ok {
 		if turn != nil {

@@ -77,7 +77,7 @@ func opengrepRelativeTargets(projectDir string, targets []string) ([]string, err
 			return nil, errors.New("opengrep requires a nonempty scan target")
 		}
 		if filepath.IsAbs(target) {
-			result[i], err = filepath.Rel(root, target)
+			result[i], err = opengrepPathFrom(root, target)
 			if err != nil {
 				return nil, fmt.Errorf("opengrep project-relative target: %w", err)
 			}
@@ -86,4 +86,21 @@ func opengrepRelativeTargets(projectDir string, targets []string) ([]string, err
 		}
 	}
 	return result, nil
+}
+
+// opengrepPathFrom relates an absolute target to the working directory. The
+// scanner follows ".." from the physical directory, so a target outside the
+// project is related by physical paths.
+func opengrepPathFrom(root, target string) (string, error) {
+	rel, err := filepath.Rel(root, target)
+	if err != nil || filepath.IsLocal(rel) {
+		return rel, err
+	}
+	if root, err = filepath.EvalSymlinks(root); err != nil {
+		return "", err
+	}
+	if target, err = filepath.EvalSymlinks(target); err != nil {
+		return "", err
+	}
+	return filepath.Rel(root, target)
 }

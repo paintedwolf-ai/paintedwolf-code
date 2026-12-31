@@ -100,7 +100,7 @@ func TestBuildPromptProvenanceClassifiesBaseAndSuffixedCoverageNotices(t *testin
 		}
 		byID[src.SourceID] = src
 	}
-	for _, wantNotice := range []string{"history:host-history-coverage:2:4", "history:host-history-coverage"} {
+	for _, wantNotice := range []string{"history:history-omission:2:4", "history:history-omission:6:19"} {
 		src, ok := byID[wantNotice]
 		if !ok || src.RowKind != "omission_notice" {
 			t.Fatalf("expected %s to classify as omission_notice, got ok=%v src=%+v", wantNotice, ok, src)

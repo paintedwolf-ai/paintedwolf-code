@@ -515,8 +515,6 @@ var (
 	KeyMidTurnCitationAttempted                 = NewFactKey[bool]("paintedwolf.mid_turn_citation_attempted", oarcore.TypeBool)
 	KeyMidTurnCitationsRequired                 = NewFactKey[bool]("paintedwolf.mid_turn_citations_required", oarcore.TypeBool)
 	KeyMidTurnEvidenceUnreadable                = NewFactKey[bool]("paintedwolf.mid_turn_evidence_unreadable", oarcore.TypeBool)
-	KeyMidTurnRepairReason                      = NewFactKey[string]("paintedwolf.mid_turn_repair_reason", oarcore.TypeString)
-	KeyMidTurnRepairToken                       = NewFactKey[string]("paintedwolf.mid_turn_repair_token", oarcore.TypeString)
 	KeyMime                                     = NewFactKey[string]("paintedwolf.mime", oarcore.TypeString)
 	KeyMinRequired                              = NewFactKey[string]("paintedwolf.min_required", oarcore.TypeString)
 	KeyMisplacedFields                          = NewFactKey[[]string]("paintedwolf.misplaced_fields", oarcore.TypeListString)

@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/verification"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -35,6 +36,10 @@ func (m *Summaries) committedProof(ctx context.Context, task *api.WorkerTask, me
 	proof := workercompletion.BuildWorkerCompletionProof(ctx, messages, workercompletion.SourceRevision{})
 	var err error
 	if report == nil {
+		if !hasOwnFolder(task) {
+			// The worker could only read, so there are no changes to check.
+			return proof, workercompletion.WorkspaceChangeObservation{Err: workercompletion.ErrNoSettledObservation}
+		}
 		err = workercompletion.ErrNoSettledObservation
 	} else {
 		proof.ChangedPaths = report.ChangedPaths
@@ -52,6 +57,16 @@ func (m *Summaries) committedProof(ctx context.Context, task *api.WorkerTask, me
 	}
 	proof, observation := m.validationProof(ctx, task, messages, projectDir, proof, err)
 	return proof.WithSettledChecks(report), observation
+}
+
+// hasOwnFolder also answers yes when the kind is not known: only a stored read-only
+// place says that the worker had no folder to change.
+func hasOwnFolder(task *api.WorkerTask) bool {
+	switch workerrecords.WorkspaceKindOf(task) {
+	case api.WorkerWorkspaceKindProject, api.WorkerWorkspaceKindReviewedState:
+		return false
+	}
+	return true
 }
 
 func (m *Summaries) validationProof(ctx context.Context, task *api.WorkerTask, messages []api.Message, projectDir string, proof workercompletion.WorkerCompletionProof, changeErr error) (workercompletion.WorkerCompletionProof, workercompletion.WorkspaceChangeObservation) {

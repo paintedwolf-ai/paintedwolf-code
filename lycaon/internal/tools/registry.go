@@ -402,6 +402,8 @@ type InvocationTurn struct {
 	// TurnToolPlan freezes availability for this model turn.
 	// Zero indicates a caller without a compiled model surface.
 	TurnToolPlan toolsurface.Plan
+	// CitationRepair marks a turn that only corrects the citations of a kept answer.
+	CitationRepair bool
 	// TurnWorkerRoster freezes the scoped worker observation captured when the
 	// model turn was compiled, for invocation-time round revalidation.
 	TurnWorkerRoster TurnWorkerRoster

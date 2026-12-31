@@ -46,6 +46,7 @@ func runCoordinatorPromptAndProcedureMatrix(
 	}
 	checkedToolDescAuth := map[string]bool{}
 	runStateAuthChecked := map[string]bool{}
+	driftChecked := map[string]bool{}
 	bundles := map[string]overlayEngineBundle{}
 	pairs, err := cachedCoordinatorPairs()
 	if err != nil {
@@ -93,6 +94,17 @@ func runCoordinatorPromptAndProcedureMatrix(
 		if err := renderAndCheckCoordinatorStandingPrompt(ctx, s, bundle.engine, bundle.unitCat, st, auth, stSkills, idx, resolveNamed, cache, sum); err != nil {
 			return err
 		}
+		if driftKey := auth.Digest + "|" + st.TurnProfile.SurfaceID + "|" + bKey; !driftChecked[driftKey] {
+			driftChecked[driftKey] = true
+			drift, dErr := standingDrift(st, func(v hoststate.CoordinatorState) (string, error) {
+				text, _, _, rErr := renderCoordinatorStanding(ctx, s, bundle.engine, bundle.unitCat, v, auth, stSkills, idx, cache)
+				return text, rErr
+			})
+			if dErr != nil {
+				return dErr
+			}
+			sum.Violations = append(sum.Violations, drift...)
+		}
 		if err := renderRunStateVariants(ctx, s, bundle, st, auth, stSkills, idx, resolveNamed, cache, runStateAuthChecked, sum); err != nil {
 			return err
 		}
@@ -134,22 +146,7 @@ func renderAndCheckCoordinatorStandingPrompt(
 	cache *hoststate.RenderCache,
 	sum *CartesianSummary,
 ) error {
-	vars, err := buildCoordinatorStandingVars(st, auth.Reader, skillsList, prompts.ExecutionModePromptTransition{}, variantIdx%2 == 0)
-	if err != nil {
-		return err
-	}
-	unitIDs := selectedUnitIDs(unitCat, auth.Reader.Selection())
-	templates := append([]string{st.TurnProfile.SurfaceTemplate}, st.TurnProfile.ModeRefs...)
-	keyVars := vars
-	if !hasSiteOverlayFiles(s.Site) {
-		refs := append([]string{surface.CoordinatorCoreTemplate, st.TurnProfile.SurfaceTemplate}, coordinatorModeRefs(st.TurnProfile)...)
-		refs = append(refs, selectedUnitRefs(unitCat, auth.Reader.Selection())...)
-		keyVars = overlayRenderInputs(s, st.Overlay).project(vars, refs...)
-	}
-	rKey := renderCacheKeyForVars("standing:"+strings.Join(templates, ",")+":"+s.Site, engineRev(s, st.Overlay), unitIDs, keyVars)
-	promptText, _, err := cache.RenderOrReuse(rKey, func() (string, error) {
-		return renderStandingFromVars(ctx, engine, unitCat, st.TurnProfile, auth.Reader.Selection(), vars)
-	})
+	promptText, rKey, vars, err := renderCoordinatorStanding(ctx, s, engine, unitCat, st, auth, skillsList, variantIdx, cache)
 	if err != nil {
 		return err
 	}
@@ -166,6 +163,66 @@ func renderAndCheckCoordinatorStandingPrompt(
 		return viols
 	})
 	return nil
+}
+
+func renderCoordinatorStanding(
+	ctx context.Context,
+	s *Stock,
+	engine *prompts.FileTemplateEngine,
+	unitCat promptunit.Catalog,
+	st hoststate.CoordinatorState,
+	auth hoststate.TurnAuthority,
+	skillsList []skills.Skill,
+	variantIdx int,
+	cache *hoststate.RenderCache,
+) (text, key string, vars map[string]any, err error) {
+	vars, err = buildCoordinatorStandingVars(st, auth.Reader, skillsList, prompts.ExecutionModePromptTransition{}, variantIdx%2 == 0)
+	if err != nil {
+		return "", "", nil, err
+	}
+	unitIDs := selectedUnitIDs(unitCat, auth.Reader.Selection())
+	templates := append([]string{st.TurnProfile.SurfaceTemplate}, st.TurnProfile.ModeRefs...)
+	keyVars := vars
+	if !hasSiteOverlayFiles(s.Site) {
+		refs := append([]string{surface.CoordinatorCoreTemplate, st.TurnProfile.SurfaceTemplate}, coordinatorModeRefs(st.TurnProfile)...)
+		refs = append(refs, selectedUnitRefs(unitCat, auth.Reader.Selection())...)
+		keyVars = overlayRenderInputs(s, st.Overlay).project(vars, refs...)
+	}
+	key = renderCacheKeyForVars("standing:"+strings.Join(templates, ",")+":"+s.Site, engineRev(s, st.Overlay), unitIDs, keyVars)
+	text, _, err = cache.RenderOrReuse(key, func() (string, error) {
+		return renderStandingFromVars(ctx, engine, unitCat, st.TurnProfile, auth.Reader.Selection(), vars)
+	})
+	if err != nil {
+		return "", "", nil, err
+	}
+	return text, key, vars, nil
+}
+
+// standingDrift reports each progress of the workers that alone changes the
+// standing prompt of st. The provider caches that prompt as the front of every
+// request, so such a change makes it read the whole chat again. The law does not
+// see a change of surface, which selects another prompt on purpose, nor a fact
+// that only the host's own caller puts into the prompt.
+func standingDrift(st hoststate.CoordinatorState, render func(hoststate.CoordinatorState) (string, error)) ([]string, error) {
+	variants, err := hoststate.WorkerProgressVariants(st)
+	if err != nil {
+		return nil, err
+	}
+	want, err := render(st)
+	if err != nil {
+		return nil, err
+	}
+	var drift []string
+	for _, v := range variants {
+		got, err := render(v)
+		if err != nil {
+			return nil, err
+		}
+		if got != want {
+			drift = append(drift, v.ID+": the standing prompt changes with the progress of the workers")
+		}
+	}
+	return drift, nil
 }
 
 // renderRunStateVariants renders st's standing prompt under each active run
@@ -243,7 +300,6 @@ func buildCoordinatorStandingVars(
 		}
 	}
 	transition.DirectWorkReturns = st.DirectWorkReturns
-	transition.SiblingsInFlight = st.ImplementState.WorkersInFlight
 	if err := prompts.MergeCoordinatorPromptVars(st.TurnProfile.SurfaceID, transition, verifyCmd, occ); err != nil {
 		return nil, err
 	}
