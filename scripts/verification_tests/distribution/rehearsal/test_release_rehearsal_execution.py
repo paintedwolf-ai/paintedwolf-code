@@ -198,30 +198,41 @@ class MacosTests(unittest.TestCase):
             item.start()
             self.addCleanup(item.stop)
 
-    def brew(self, uninstall_leaves=False):
+    def brew(self, uninstall_leaves=False, release=None, installed_version=None, installed_short=None):
         commands = []
         marker = self.home / ".config/paintedwolf/install-source.json"
+        target_release = release or rehearsal.version()
+        full_version = installed_version if installed_version is not None else target_release
+        short_version = (
+            installed_short
+            if installed_short is not None
+            else target_release.split("-", 1)[0].split("+", 1)[0]
+        )
+
         def run(arguments, **_):
             commands.append(arguments)
             if arguments[:2] == ["brew", "tap-new"]:
-                self.taps.mkdir()
+                self.taps.mkdir(exist_ok=True)
             if arguments[:2] == ["brew", "--repository"]:
                 return subprocess.CompletedProcess(arguments, 0, str(self.taps) + "\n")
             if arguments[:2] == ["bash", str(rehearsal.ROOT / "scripts/release_assembly/render-cask.sh")]:
                 return subprocess.run(arguments, check=True, capture_output=True, text=True)
             if arguments[:3] == ["brew", "install", "--cask"]:
                 cask = (self.taps / "Casks/painted-wolf-code@preview.rb").read_text()
-                url = cask.split('url "', 1)[1].split('"', 1)[0].replace("#{version}", rehearsal.version())
+                url = cask.split('url "', 1)[1].split('"', 1)[0].replace("#{version}", target_release)
                 with __import__("urllib.request").request.urlopen(url) as response:
                     self.assertEqual(response.read(), self.dmg.read_bytes())
-                (self.application / "Contents").mkdir(parents=True)
-                (self.application / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleShortVersionString": rehearsal.version()}))
-                marker.parent.mkdir(parents=True)
+                (self.application / "Contents/Resources").mkdir(parents=True)
+                (self.application / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleShortVersionString": short_version}))
+                (self.application / "Contents/Resources/release-version").write_text(full_version + "\n")
+                marker.parent.mkdir(parents=True, exist_ok=True)
                 marker.write_text(json.dumps({"install_source": "homebrew_cask", "release_channel": "preview"}))
                 marker.chmod(0o600)
             if arguments[:3] == ["brew", "uninstall", "--cask"] and not uninstall_leaves:
-                marker.unlink()
-                (self.application / "Contents/Info.plist").unlink()
+                marker.unlink(missing_ok=True)
+                (self.application / "Contents/Resources/release-version").unlink(missing_ok=True)
+                (self.application / "Contents/Resources").rmdir()
+                (self.application / "Contents/Info.plist").unlink(missing_ok=True)
                 (self.application / "Contents").rmdir()
                 self.application.rmdir()
             return subprocess.CompletedProcess(arguments, 0, "")
@@ -236,6 +247,25 @@ class MacosTests(unittest.TestCase):
         self.assertEqual(verbs, ["tap-new", "--repository", "install", "uninstall", "untap"])
         cask = (self.taps / "Casks/painted-wolf-code@preview.rb").read_text()
         self.assertIn(hashlib.sha256(self.dmg.read_bytes()).hexdigest(), cask)
+
+    def test_install_cask_verifies_full_and_short_versions_including_prereleases(self):
+        release = "1.2.3-rc.2"
+        commands, run = self.brew(release=release, installed_version="1.2.3-rc.2", installed_short="1.2.3")
+        with patch.object(rehearsal, "run", side_effect=run):
+            result = rehearsal.install_cask(self.dmg, release, self.root / "work-match")
+        self.assertEqual(result["installed_version"], release)
+
+        commands, run = self.brew(release=release, installed_version="1.2.3-rc.1", installed_short="1.2.3")
+        with patch.object(rehearsal, "run", side_effect=run), self.assertRaisesRegex(ValueError, "release-version"):
+            rehearsal.install_cask(self.dmg, release, self.root / "work-bad-prerelease")
+        verbs = [command[1] for command in commands if command[0] == "brew"]
+        self.assertEqual(verbs[-2:], ["uninstall", "untap"])
+
+        commands, run = self.brew(release=release, installed_version="1.2.3-rc.2", installed_short="1.2.2")
+        with patch.object(rehearsal, "run", side_effect=run), self.assertRaisesRegex(ValueError, "CFBundleShortVersionString"):
+            rehearsal.install_cask(self.dmg, release, self.root / "work-bad-short")
+        verbs = [command[1] for command in commands if command[0] == "brew"]
+        self.assertEqual(verbs[-2:], ["uninstall", "untap"])
 
     def test_an_uninstall_that_leaves_the_app_fails_and_still_untaps(self):
         commands, run = self.brew(uninstall_leaves=True)
