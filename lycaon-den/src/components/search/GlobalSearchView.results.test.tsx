@@ -244,43 +244,61 @@ describe("GlobalSearchView", () => {
   });
 
   it("downloads JSONL export and shows truncation notice", async () => {
+    const blob = new Blob(['{"hit_kind":"web"}\n'], { type: "application/x-ndjson" });
     exportMock.mockResolvedValue({
-      blob: new Blob(['{"hit_kind":"web"}\n'], { type: "application/x-ndjson" }),
+      blob,
       truncated: true,
       filename: "search-export.jsonl",
     });
-    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    const downloaded: Array<{ download: string; href: string }> = [];
+    const createUrlSpy = vi
+      .spyOn(URL, "createObjectURL")
+      .mockReturnValue("blob:search-export-jsonl");
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(function (this: HTMLAnchorElement) {
+        downloaded.push({ download: this.download, href: this.href });
+      });
 
-    render(() => (
-      <GlobalSearchView
-        projects={[]}
-        originProjectId="proj-a"
-        originName="Alpha"
-        seed="auth"
-        appStore={createAppStore()}
-        onNavigate={vi.fn()}
-      />
-    ));
-    await waitFor(() => expect(searchMock).toHaveBeenCalled());
-    fireEvent.click(await screen.findByTestId("search-overflow-trigger"));
-    fireEvent.click(await screen.findByTestId("search-export-jsonl"));
-    await waitFor(() =>
-      expect(exportMock).toHaveBeenCalledWith(
-        "auth",
-        "jsonl",
-        "proj-a",
-        {
-          regex: false,
-          includeDependencies: false,
-          caseSensitive: false,
-          wholeWord: false,
-          include: undefined,
-          exclude: undefined,
-        },
-      ),
-    );
-    expect(await screen.findByTestId("search-export-truncated")).toBeTruthy();
-    clickSpy.mockRestore();
+    try {
+      render(() => (
+        <GlobalSearchView
+          projects={[]}
+          originProjectId="proj-a"
+          originName="Alpha"
+          seed="auth"
+          appStore={createAppStore()}
+          onNavigate={vi.fn()}
+        />
+      ));
+      await waitFor(() => expect(searchMock).toHaveBeenCalled());
+      fireEvent.click(await screen.findByTestId("search-overflow-trigger"));
+      fireEvent.click(await screen.findByTestId("search-export-jsonl"));
+      await waitFor(() =>
+        expect(exportMock).toHaveBeenCalledWith(
+          "auth",
+          "jsonl",
+          "proj-a",
+          {
+            regex: false,
+            includeDependencies: false,
+            caseSensitive: false,
+            wholeWord: false,
+            include: undefined,
+            exclude: undefined,
+          },
+        ),
+      );
+      expect(await screen.findByTestId("search-export-truncated")).toBeTruthy();
+      expect(createUrlSpy).toHaveBeenCalledWith(blob);
+      expect(clickSpy).toHaveBeenCalledTimes(1);
+      expect(downloaded).toEqual([
+        { download: "search-export.jsonl", href: "blob:search-export-jsonl" },
+      ]);
+    } finally {
+      clickSpy.mockRestore();
+      createUrlSpy.mockRestore();
+    }
   });
 
   it("keeps Recent in the tools track with nothing to offer", async () => {
@@ -707,6 +725,7 @@ describe("GlobalSearchView", () => {
         expect.any(AbortSignal),
       ),
     );
+    searchMock.mockClear();
     fireEvent.click(assertNamedControl(screen.getByTestId("search-type-code"), "button"));
     await waitFor(() =>
       expect(searchMock).toHaveBeenCalledWith(
@@ -719,7 +738,7 @@ describe("GlobalSearchView", () => {
   });
 
   it("persists match toggles and sends flags on search", async () => {
-    render(() => (
+    const first = render(() => (
       <GlobalSearchView
         projects={[]}
         originProjectId="proj-a"
@@ -744,6 +763,36 @@ describe("GlobalSearchView", () => {
     );
     expect(screen.getByTestId("search-toggle-case").getAttribute("aria-pressed")).toBe(
       "true",
+    );
+    expect(screen.getByTestId("search-toggle-regex").getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+
+    first.unmount();
+    searchMock.mockClear();
+    render(() => (
+      <GlobalSearchView
+        projects={[]}
+        originProjectId="proj-a"
+        originName="Alpha"
+        seed="toolbar"
+        appStore={createAppStore()}
+        onNavigate={vi.fn()}
+      />
+    ));
+    expect(screen.getByTestId("search-toggle-case").getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    expect(screen.getByTestId("search-toggle-regex").getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    await waitFor(() =>
+      expect(searchMock).toHaveBeenCalledWith(
+        "toolbar",
+        "proj-a",
+        expect.objectContaining({ caseSensitive: true, regex: true }),
+        expect.any(AbortSignal),
+      ),
     );
   });
 
