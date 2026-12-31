@@ -19,6 +19,9 @@ const (
 // reason. Approvals compare the action's files themselves.
 const SourceActionFiles = "action_files"
 
+// SourceApprovalRules marks a fact of a person's own rule.
+const SourceApprovalRules = "approval_rules"
+
 // Declared gate fact keys shared by producers and card/review consumers.
 const (
 	FactKeyFilePath         = "file.path"
