@@ -7634,6 +7634,8 @@ type ProjectRemovalResult struct {
 	DocumentPaths []string `json:"document_paths,omitempty"`
 	// Titles or identifiers of active or preparing chats that blocked an unforced removal.
 	SessionTitles []string `json:"session_titles,omitempty"`
+	// Workers with an ended job that cannot be read in full, so that its changes can only be given up. The jobs are counted in overlays.
+	UnreadableWorkers []string `json:"unreadable_workers,omitempty"`
 	// Running background commands in this project that blocked an unforced removal.
 	BackgroundProcesses []ProjectBackgroundProcess `json:"background_processes,omitempty"`
 	// Canonical digest of the enumerated in-flight dependents when failure_code is root_busy.
