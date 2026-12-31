@@ -104,7 +104,7 @@ func (m *Service) WorkerRequestReader(ctx context.Context, parentID, childSessio
 		return prompts.Reader{}, fmt.Errorf("worker request reader not configured")
 	}
 	// Previewing a child's request must not inherit the caller's active worker job.
-	ctx = workercontext.WithJob(ctx, "")
+	ctx = workercontext.WithoutJob(ctx)
 	if id := strings.TrimSpace(childSessionID); id != "" {
 		return m.NextRequestReader(ctx, id, nil)
 	}

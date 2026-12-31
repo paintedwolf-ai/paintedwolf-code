@@ -20,6 +20,11 @@ func WithJob(ctx context.Context, workerJobID string) context.Context {
 	return context.WithValue(ctx, workerJobContextKey{}, workerJobID)
 }
 
+// WithoutJob clears any active worker job from ctx.
+func WithoutJob(ctx context.Context) context.Context {
+	return context.WithValue(ctx, workerJobContextKey{}, "")
+}
+
 func Job(ctx context.Context) string {
 	workerJobID, _ := ctx.Value(workerJobContextKey{}).(string)
 	return strings.TrimSpace(workerJobID)
