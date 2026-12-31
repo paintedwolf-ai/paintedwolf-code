@@ -111,4 +111,63 @@ func TestPromotionWritesCommitWithTheirEventAndOnlyInTheirState(t *testing.T) {
 			t.Fatalf("%s announced a folder's identity: %s", write.name, event)
 		}
 	}
+
+	// CancelPromotion is allowed at positions 0 (queued), 1 (staged), and 2
+	// (installed). For each, verify event-store failure leaves state unchanged
+	// and success writes exactly one event while removing the promotion.
+	for _, cancelAt := range []int{0, 1, 2} {
+		fresh, err := reg.Create(ctx, project.CreateParams{Draft: true})
+		testutil.FailErr(t, "create fresh draft for cancel", err)
+		_, err = reg.CreatePromotion(ctx, fresh.ID, t.TempDir(), false)
+		testutil.FailErr(t, "create promotion for cancel", err)
+		if cancelAt >= 1 {
+			_, err = reg.AdvancePromotion(ctx, fresh.ID, project.PromotionQueued, project.PromotionStaged, "source", "manifest", project.PromotionRecoveryNone)
+			testutil.FailErr(t, "advance to staged", err)
+		}
+		if cancelAt >= 2 {
+			_, err = reg.AdvancePromotion(ctx, fresh.ID, project.PromotionStaged, project.PromotionInstalled, "source", "manifest", project.PromotionRecoveryNone)
+			testutil.FailErr(t, "advance to installed", err)
+		}
+		readFresh := func() state {
+			t.Helper()
+			current, err := reg.Get(ctx, fresh.ID)
+			testutil.FailErr(t, "read fresh project", err)
+			rows, err := store.QueryContext(ctx, `SELECT data_json FROM event_outbox WHERE project_id = ? AND topic = 'project' ORDER BY id`, fresh.ID)
+			testutil.FailErr(t, "read fresh events", err)
+			defer func() { _ = rows.Close() }()
+			out := state{promotion: current.Promotion}
+			for rows.Next() {
+				var event string
+				testutil.FailErr(t, "scan fresh event", rows.Scan(&event))
+				out.events = append(out.events, event)
+			}
+			testutil.FailErr(t, "read fresh events", rows.Err())
+			return out
+		}
+		beforeFail := readFresh()
+		outbox.fail = errors.New("outbox unavailable")
+		if _, err := reg.CancelPromotion(ctx, fresh.ID); !errors.Is(err, outbox.fail) {
+			t.Fatalf("cancel at position %d error = %v want %v", cancelAt, err, outbox.fail)
+		}
+		if afterFail := readFresh(); !reflect.DeepEqual(beforeFail, afterFail) {
+			t.Fatalf("failed cancel at position %d changed %#v to %#v", cancelAt, beforeFail, afterFail)
+		}
+		outbox.fail = nil
+		beforeCancel := readFresh()
+		canceled, err := reg.CancelPromotion(ctx, fresh.ID)
+		testutil.FailErr(t, "cancel promotion", err)
+		if canceled.Promotion != nil {
+			t.Fatalf("cancel at position %d left promotion %#v", cancelAt, canceled.Promotion)
+		}
+		afterCancel := readFresh()
+		if afterCancel.promotion != nil {
+			t.Fatalf("stored promotion remained after cancel at position %d: %#v", cancelAt, afterCancel.promotion)
+		}
+		if len(afterCancel.events) != len(beforeCancel.events)+1 {
+			t.Fatalf("cancel at position %d wrote %d events want 1", cancelAt, len(afterCancel.events)-len(beforeCancel.events))
+		}
+		if event := afterCancel.events[len(afterCancel.events)-1]; strings.Contains(event, identity) {
+			t.Fatalf("cancel at position %d announced a folder's identity: %s", cancelAt, event)
+		}
+	}
 }
