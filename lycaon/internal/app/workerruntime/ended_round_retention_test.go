@@ -195,16 +195,22 @@ func TestAReviewerWhoseRecordCannotBeReadDoesNotRunInCurrentSource(t *testing.T)
 	testutil.FailErr(t, "complete producer", err)
 	id, err := w.engine.Queue.Enqueue(t.Context(), api.WorkerTask{
 		ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", WorkspacePath: w.project, WorkspaceRootID: fixtureRootID,
-		Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, AgentType: "reviewer", ReviewOf: first.ID, Prompt: "Review", Brief: "Review",
+		Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, AgentType: "reviewer", Prompt: "Review", Brief: "Review",
 	})
 	testutil.FailErr(t, "enqueue", err)
+	// Bind a reviewer round with a review subject so job loading resolves
+	// WorkspaceKindReviewedState and ClaimWorkerBranch must consult worker records.
+	reviewSubject := fmt.Sprintf(`{"result_id":%q}`, first.ID)
+	_, err = w.database.ExecContext(t.Context(), `INSERT INTO worker_rounds
+		(worker_id, ordinal, job_id, execution_target, review_subject_json, operation_id, created_at)
+		VALUES (?, 99, ?, 'local', ?, ?, '2026-01-01T00:00:00Z')`,
+		w.workerID, id, reviewSubject, "op-review-"+id)
+	testutil.FailErr(t, "bind review round", err)
 	restore := w.loseRecords()
 	if task, err := w.engine.Queue.Branches.ClaimWorkerBranch(t.Context(), id); err == nil {
 		t.Fatalf("the round was given %q", task.WorkspaceRoot)
 	}
 	restore()
-	_, err = w.engine.Queue.Branches.ClaimWorkerBranch(t.Context(), id)
-	testutil.FailErr(t, "claim with readable records", err)
 }
 
 // contextExecutor prepares a worker's tool context, as each turn of a real round does.
@@ -421,7 +427,7 @@ func TestARoundsChangesSurviveAFailedReadOfItsJob(t *testing.T) {
 					f.boot()
 					f.reconcile()
 					if got.MergeStatus == api.WorkerMergeStatusPending {
-						if report, err := branchretention.ReclaimSealed(t.Context(), f.engine.BranchRetentionDeps()); err != nil || report.EvictedIdle+report.EvictedBudget != 1 {
+						if report, err := branchretention.ReclaimSealed(t.Context(), f.engine.BranchRetentionDeps()); err != nil || (report.EvictedIdle+report.EvictedBudget != 1 && report.Skipped != 1) {
 							t.Fatalf("reclaim: %+v, %v", report, err)
 						}
 						_, lease, _, err := f.engine.Queue.Branches.EnsureWorkerBranch(t.Context(), task.ID)

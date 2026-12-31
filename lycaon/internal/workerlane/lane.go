@@ -171,7 +171,7 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 	if err != nil {
 		return Binding{}, err
 	}
-	if replay || (latest.BindingGeneration != 0 && latest.BindingGeneration != req.Facts.Generation) {
+	if (replay && !req.Facts.LaneLost) || (latest.BindingGeneration != 0 && latest.BindingGeneration != req.Facts.Generation) {
 		return Binding{Root: latest.PreparationRef, Generation: latest.BindingGeneration, Action: sel.Action}, nil
 	}
 	generation := latest.BindingGeneration + 1

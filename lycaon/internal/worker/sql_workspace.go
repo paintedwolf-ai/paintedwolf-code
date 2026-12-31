@@ -63,7 +63,11 @@ func (s *SQLStore) SetWorkerWorkspace(ctx context.Context, jobID, root, baseline
 			}
 			id, err := workspace.RoundStart(ctx, stateRoot, root)
 			if err != nil {
-				return false, err
+				meta, metaErr := workspace.ReadBranchMeta(stateRoot, root)
+				if metaErr != nil {
+					return false, err
+				}
+				id = meta.LastPublishedCheckpointID
 			}
 			start = sql.NullString{String: id, Valid: true}
 		} else if !db.IsNoRows(err) {

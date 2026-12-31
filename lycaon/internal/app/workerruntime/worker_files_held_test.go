@@ -529,7 +529,7 @@ func (c *contestedWorkspaces) DestroyWorkerWorkspace(ctx context.Context, bindin
 func TestLandingAndEvictionDoNotWaitForEachOther(t *testing.T) {
 	for _, decide := range []byte{'L', 'R'} {
 		t.Run(string(decide), func(t *testing.T) {
-			w := newKeptWorker(t, workspaceKind{name: "copied, one per job", ownWorkspace: true})
+			w := newKeptWorker(t, workspaceKind{name: "mounted, one per job", mounted: true, ownWorkspace: true})
 			w.step('W')
 			contested := 0
 			w.merge.Workspace = &contestedWorkspaces{Manager: w.engine.Workspace,

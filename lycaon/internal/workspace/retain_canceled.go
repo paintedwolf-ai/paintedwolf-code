@@ -83,6 +83,32 @@ func (m *Manager) ReleaseSpaceReserve() bool {
 	return m.recovery != nil && m.recovery.ReleaseSpaceReserve()
 }
 
+// RecoveredWorkPaths returns any changed relative paths already preserved in
+// the recovery folder for jobID (for example, by startup view recovery).
+func (m *Manager) RecoveredWorkPaths(jobID string) ([]string, bool) {
+	if m == nil || m.recovery == nil || strings.TrimSpace(jobID) == "" {
+		return nil, false
+	}
+	records, err := m.recovery.ListInterruptedRecords(jobID)
+	if err != nil || len(records) == 0 {
+		return nil, false
+	}
+	var paths []string
+	seen := make(map[string]struct{})
+	for _, rec := range records {
+		for _, p := range rec.AffectedPaths {
+			if p.Rel == "" {
+				continue
+			}
+			if _, ok := seen[p.Rel]; !ok {
+				seen[p.Rel] = struct{}{}
+				paths = append(paths, p.Rel)
+			}
+		}
+	}
+	return paths, true
+}
+
 func changedWorkingFiles(ctx context.Context, root, baselinePath string, roots []projectroot.RootRef) ([]recovery.ChangedWorkingFile, error) {
 	baseline, err := workspacebaseline.Open(ctx, baselinePath, workspacebaseline.ContentStore(baselinePath))
 	if err != nil {

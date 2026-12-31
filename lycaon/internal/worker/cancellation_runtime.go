@@ -27,7 +27,13 @@ type CanceledWorkRetainer interface {
 	RetainCanceledWork(ctx context.Context, jobID, root, baselinePath string, primary projectroot.RootRef) error
 }
 
+// RecoveredWorkReader reports paths already preserved in the recovery folder for a job.
+type RecoveredWorkReader interface {
+	RecoveredWorkPaths(jobID string) ([]string, bool)
+}
+
 var _ CanceledWorkRetainer = (*workspace.Manager)(nil)
+var _ RecoveredWorkReader = (*workspace.Manager)(nil)
 
 // retryOnFullDisk gives a cancellation write one more try with the reserve freed. A worker that
 // filled the volume the database shares must still be cancelable, or nothing can free the space.
@@ -101,4 +107,15 @@ func (b *BranchService) retainUnpublishedWork(ctx context.Context, task *api.Wor
 		return false, err
 	}
 	return true, nil
+}
+
+func (b *BranchService) recoveredWorkPaths(jobID string) ([]string, bool) {
+	b.mu.Lock()
+	ws := b.workerWorkspace
+	b.mu.Unlock()
+	reader, ok := ws.(RecoveredWorkReader)
+	if !ok {
+		return nil, false
+	}
+	return reader.RecoveredWorkPaths(jobID)
 }
