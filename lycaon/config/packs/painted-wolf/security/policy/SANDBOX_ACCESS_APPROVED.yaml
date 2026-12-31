@@ -27,7 +27,7 @@ x-paintedwolf-scenarios:
       - Try the remaining work again
   - id: read_and_declined_write
     vars:
-      tool: verify
+      tool: python
       approved_read_paths: [/opt/config/app.key]
       declined_write_paths: [/opt/output/report]
     expect_contains:
