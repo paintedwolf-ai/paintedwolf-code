@@ -21,7 +21,7 @@ import (
 
 type programCustodyReader interface {
 	ExternalCustody(ctx context.Context, sessionID, projectDir, excludeWrite string) (evidence.RecordedOrigins, error)
-	EvidenceVersion(ctx context.Context, sessionID string) (evidence.CustodyVersion, error)
+	EvidenceVersion(ctx context.Context, sessionID, excludeWrite string) (evidence.CustodyVersion, error)
 }
 
 type ProgramProvenance interface {
@@ -54,6 +54,13 @@ type programProvenanceState struct {
 	directWriteID        string
 	printedPages         []evidence.DeliveredPage
 	pipeEdges            map[any]pipeStageDisposition
+	announcedMu          sync.Mutex
+	announced            map[announcedOriginKey]evidence.ExternalContent
+}
+
+type announcedOriginKey struct {
+	path   string
+	folder bool
 }
 
 type opProvenanceTracker struct {

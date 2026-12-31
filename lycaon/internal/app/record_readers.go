@@ -117,8 +117,7 @@ func (r recordReaders) hostResources(ctx context.Context, tctx tools.ToolContext
 	if err != nil {
 		return hostresources.Snapshot{}, hostresources.Reach{}, err
 	}
-	snapshot, reach := r.sessions.Manager.Profiles.HostResources(ctx, sess, tctx.ProfileID())
-	return snapshot, reach, nil
+	return r.sessions.Manager.Profiles.HostResources(ctx, sess, tctx.ProfileID())
 }
 
 // bindProcesses attaches the commands this session started.

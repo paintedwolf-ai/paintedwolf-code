@@ -32,7 +32,10 @@ func (s *Submission) ingestPromptImages(ctx context.Context, sessionID, operatio
 			}
 		}
 	}
-	root := sessiontree.RootID(ctx, s.SessionQueries, sessionID)
+	root, err := sessiontree.RootOf(ctx, s.SessionQueries, sessionID)
+	if err != nil {
+		return nil, err
+	}
 	ids := make([]string, 0, len(images))
 	for i, img := range images {
 		artifactID := uuid.NewSHA1(uuid.NameSpaceOID, []byte(operationID+":"+group+":"+fmt.Sprint(i))).String()

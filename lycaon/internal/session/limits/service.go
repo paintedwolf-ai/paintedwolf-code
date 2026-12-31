@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerkind"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -16,8 +17,7 @@ type Provider interface {
 	SessionLimits(string) settings.SessionLimits
 }
 type Roots interface {
-	SettingsPath(context.Context, *api.Session) string
-	SettingsRoots(context.Context, *api.Session) []string
+	SettingsOverlay(context.Context, *api.Session) (project.OverlayResolution, error)
 }
 type ModelPolicySource interface {
 	GetForProjectRoots([]string) (llm.ModelPolicy, error)
@@ -70,37 +70,45 @@ func (m *Service) SetFallback(config ConfigSource) {
 	m.fallback = config
 }
 
-func (m *Service) Effective(ctx context.Context, sess *api.Session) settings.SessionLimits {
+func (m *Service) Effective(ctx context.Context, sess *api.Session) (settings.SessionLimits, error) {
 	m.mu.RLock()
 	lim, provider, roots := m.defaults, m.provider, m.roots
 	m.mu.RUnlock()
 	projectDir := ""
 	var rootPaths []string
 	if roots != nil {
-		projectDir = roots.SettingsPath(ctx, sess)
-		rootPaths = roots.SettingsRoots(ctx, sess)
+		overlay, err := roots.SettingsOverlay(ctx, sess)
+		if err != nil {
+			return settings.SessionLimits{}, err
+		}
+		projectDir, rootPaths = overlay.Active.Path, overlay.Paths
 	}
 	if provider != nil && sess != nil {
 		lim = provider.SessionLimits(projectDir)
 	}
 	_, derived := m.resolveForSession(rootPaths, sess)
 	eff := settings.ApplyDerivedSessionLimits(lim, derived)
-	return eff
+	return eff, nil
 }
 
-func (m *Service) Compaction(ctx context.Context, sess *api.Session) compaction.CompactionConfig {
+func (m *Service) Compaction(ctx context.Context, sess *api.Session) (compaction.CompactionConfig, error) {
 	var paths []string
 	if m.roots != nil {
-		paths = m.roots.SettingsRoots(ctx, sess)
+		overlay, err := m.roots.SettingsOverlay(ctx, sess)
+		if err != nil {
+			return compaction.CompactionConfig{}, err
+		}
+		paths = overlay.Paths
 	}
 	cfg, _ := m.resolveForSession(paths, sess)
-	return cfg
+	return cfg, nil
 }
 
 // WorkerSummaryMaxChars bounds a worker brief by the live budget of the
 // coordinator that receives it. Worker prompts and report checks both read it.
-func (m *Service) WorkerSummaryMaxChars(ctx context.Context, parent *api.Session) int {
-	return m.Compaction(ctx, parent).MaxWorkerSummaryChars
+func (m *Service) WorkerSummaryMaxChars(ctx context.Context, parent *api.Session) (int, error) {
+	cfg, err := m.Compaction(ctx, parent)
+	return cfg.MaxWorkerSummaryChars, err
 }
 
 func (m *Service) resolveForSession(projectDirs []string, sess *api.Session) (compaction.CompactionConfig, llm.SessionLimitFields) {

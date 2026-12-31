@@ -26,8 +26,15 @@ func TestCompactionSessionInfoUsesOriginalCurrentRequestForRelevance(t *testing.
 		{Role: api.MessageRoleUser, Content: "host wake", Visibility: api.MessageVisibilityInternal},
 	}
 
-	info := mgr.sessionInfo(context.Background(), sess, originals)
-	if info.MaxToolSpillBytes != mgr.Limits.Effective(t.Context(), sess).MaxToolSpillBytes {
+	info, err := mgr.sessionInfo(context.Background(), sess, originals)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolvedLimits, lookupErr := mgr.Limits.Effective(t.Context(), sess)
+	if lookupErr != nil {
+		t.Fatal(lookupErr)
+	}
+	if info.MaxToolSpillBytes != resolvedLimits.MaxToolSpillBytes {
 		t.Fatal("transcript compaction lost the session spill bound")
 	}
 	if info.LatestUserRequestID != "request" {
@@ -36,4 +43,13 @@ func TestCompactionSessionInfoUsesOriginalCurrentRequestForRelevance(t *testing.
 	if info.CurrentRequest == nil || info.CurrentRequest.Content != originals[1].Content || len(info.CurrentRequest.ContentParts) != 2 {
 		t.Fatal("summary relevance frame lost original instruction or attachment boundaries")
 	}
+}
+
+func requireHistoryBudget(t *testing.T, svc *Service, sess *api.Session) compaction.CompactionConfig {
+	t.Helper()
+	cfg, err := svc.compactionConfig(t.Context(), sess)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg
 }

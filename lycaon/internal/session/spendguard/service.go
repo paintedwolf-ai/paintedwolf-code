@@ -12,7 +12,7 @@ import (
 )
 
 type Limits interface {
-	Effective(context.Context, *api.Session) settings.SessionLimits
+	Effective(context.Context, *api.Session) (settings.SessionLimits, error)
 }
 type Costs interface {
 	Summary(context.Context, api.CostScope, string, string) (api.CostSummary, error)
@@ -96,7 +96,10 @@ func (m *Service) State(ctx context.Context, sessionID string, sess *api.Session
 	if tree.Root(sess) == "" {
 		return CeilingState{}, fmt.Errorf("session %s names no chat to count spending for", sessionID)
 	}
-	cfg := m.limits.Effective(ctx, sess)
+	cfg, err := m.limits.Effective(ctx, sess)
+	if err != nil {
+		return CeilingState{}, err
+	}
 	var execution CeilingState
 	if m.runSpend != nil {
 		run, err := m.runSpend(ctx, sessionID)

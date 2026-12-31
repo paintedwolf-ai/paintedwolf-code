@@ -74,6 +74,15 @@ func stashPath(t *testing.T, dir, path, body string) string {
 	return strings.TrimSpace(gittest.Run(t, dir, "rev-parse", "stash@{0}"))
 }
 
+// stashAboveOlder replaces the only entry by one with an older entry below it.
+// Git does not read an empty list, so only then does a drop read the list again.
+func stashAboveOlder(t *testing.T, dir string) {
+	t.Helper()
+	gittest.Run(t, dir, "stash", "pop")
+	stashPath(t, dir, "unrelated.txt", "older\n")
+	stashPath(t, dir, "shared.txt", "stashed\n")
+}
+
 func listStashes(t *testing.T, dir string) []StashEntry {
 	t.Helper()
 	entries, err := readStashes(t.Context(), dir)
@@ -258,17 +267,15 @@ func TestFailedStashOperationSaysHowFarItCame(t *testing.T) {
 		},
 		"the list cannot be read after the drop": {
 			prepare: func(t *testing.T, dir, _ string) []gitStep {
-				// An empty list is not read, so an older entry stays on it.
-				gittest.Run(t, dir, "stash", "pop")
-				stashPath(t, dir, "unrelated.txt", "older\n")
-				stashPath(t, dir, "shared.txt", "stashed\n")
+				stashAboveOlder(t, dir)
 				return []gitStep{{before: "stash drop"}, {before: "reflog show", act: func() error { return refused }}}
 			},
 			status: OperationFailed, step: StashDropUnknown, text: "stashed\n",
 		},
 		"a restored file is edited at once": {
 			prepare: func(t *testing.T, dir, _ string) []gitStep {
-				return []gitStep{{before: "stash drop"}, {before: "status --porcelain", act: func() error {
+				stashAboveOlder(t, dir)
+				return []gitStep{{before: "stash drop"}, {before: "reflog show", act: func() error {
 					operationWrite(t, dir, "shared.txt", "edited\n")
 					return nil
 				}}}

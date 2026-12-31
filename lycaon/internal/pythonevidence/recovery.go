@@ -57,21 +57,20 @@ func ReachableSurfaceFromRequest(req toolreach.Request, readOnly bool, admittedP
 	return surface
 }
 
-// RecoveryStopContext captures the initiating tool, stopped stage/child facts,
-// and prior effects needed to populate pack-owned OAR recovery facts.
+// RecoveryStopContext captures the initiating tool, and the
+// stopped stage and child that pack-owned OAR recovery facts need.
 type RecoveryStopContext struct {
-	PolicyCode            policycode.Code                 `json:"policy_code"`
-	InitiatingTool        string                          `json:"initiating_tool,omitempty"`
-	StageName             string                          `json:"stage_name,omitempty"`
-	ChildOperation        string                          `json:"child_operation,omitempty"`
-	RuntimeKind           string                          `json:"runtime_kind,omitempty"`
-	StoppedOperationID    string                          `json:"stopped_operation_id"`
-	StoppedOperation      string                          `json:"stopped_operation,omitempty"`
-	PriorCompletedEffects int                             `json:"prior_completed_effects,omitempty"`
-	ExitCode              int                             `json:"exit_code,omitempty"`
-	HeldOperationID       string                          `json:"held_operation_id,omitempty"`
-	Target                string                          `json:"target,omitempty"`
-	Conflict              *pythonruntime.RevisionConflict `json:"conflict,omitempty"`
+	PolicyCode         policycode.Code                 `json:"policy_code"`
+	InitiatingTool     string                          `json:"initiating_tool,omitempty"`
+	StageName          string                          `json:"stage_name,omitempty"`
+	ChildOperation     string                          `json:"child_operation,omitempty"`
+	RuntimeKind        string                          `json:"runtime_kind,omitempty"`
+	StoppedOperationID string                          `json:"stopped_operation_id"`
+	StoppedOperation   string                          `json:"stopped_operation,omitempty"`
+	ExitCode           int                             `json:"exit_code,omitempty"`
+	HeldOperationID    string                          `json:"held_operation_id,omitempty"`
+	Target             string                          `json:"target,omitempty"`
+	Conflict           *pythonruntime.RevisionConflict `json:"conflict,omitempty"`
 }
 
 // DirectPythonCallForm declares the exact projected schema arguments for the
@@ -119,7 +118,6 @@ type OARRecoveryFacts struct {
 	RuntimeKind            string                          `json:"runtime_kind,omitempty"`
 	StoppedOperationID     string                          `json:"stopped_operation_id"`
 	StoppedOperation       string                          `json:"stopped_operation,omitempty"`
-	PriorEffects           int                             `json:"prior_effects"`
 	ExitCode               int                             `json:"exit_code,omitempty"`
 	DiagnosticPreserved    bool                            `json:"diagnostic_preserved,omitempty"`
 	PendingHeldOperationID string                          `json:"pending_held_operation_id,omitempty"`
@@ -143,7 +141,6 @@ func BuildOARRecoveryFacts(surface ReachableSurface, ctx RecoveryStopContext) OA
 		RuntimeKind:            strings.TrimSpace(ctx.RuntimeKind),
 		StoppedOperationID:     ctx.StoppedOperationID,
 		StoppedOperation:       ctx.StoppedOperation,
-		PriorEffects:           ctx.PriorCompletedEffects,
 		ExitCode:               ctx.ExitCode,
 		PendingHeldOperationID: strings.TrimSpace(ctx.HeldOperationID),
 		Conflict:               ctx.Conflict,

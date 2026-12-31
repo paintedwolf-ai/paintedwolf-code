@@ -31,7 +31,11 @@ func (s *Submission) HandleCreateComposerSecret(w http.ResponseWriter, r *http.R
 	if !ok {
 		return
 	}
-	chatSessionID := sessiontree.RootID(r.Context(), s.SessionQueries, sessionID)
+	chatSessionID, err := sessiontree.RequireRoot(sess)
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
 	put, err := s.ManagedSecrets.Put(r.Context(), secretcap.PutRequest{
 		ProjectID: sess.ProjectID, ChatSessionID: chatSessionID, SessionID: sessionID,
 		OperationID: operationID.String(), Name: strings.TrimSpace(body.Name),

@@ -228,15 +228,14 @@ func loadFilesForPaths(ctx context.Context, db *sql.DB, paths []string) (map[str
 // paths in a single SQLite transaction, enforcing monotonic write_gen so an
 // older scan finishing last can never overwrite newer rows. The revision
 // advances only when an answer changes, not when a scan confirms one.
-func applyUpdates(ctx context.Context, db *sql.DB, parserVersion string, scanGen uint64, updates []fileUpdate, tombstones []string, fastInsert bool) (uint64, []string, error) {
-	return applyUpdatesScreened(ctx, db, parserVersion, scanGen, updates, tombstones, fastInsert, defaultScreenFunc(ctx))
-}
-
-func applyUpdatesScreened(ctx context.Context, db *sql.DB, parserVersion string, scanGen uint64, updates []fileUpdate, tombstones []string, fastInsert bool, screen func(string) string) (uint64, []string, error) {
+func applyUpdates(ctx context.Context, db *sql.DB, parserVersion string, scanGen uint64, updates []fileUpdate, tombstones []string, fastInsert bool, screen func(string) string) (uint64, []string, error) {
 	if len(updates) == 0 && len(tombstones) == 0 {
 		var rev uint64
 		_ = db.QueryRowContext(ctx, "SELECT revision FROM decl_meta WHERE id=1").Scan(&rev)
 		return rev, nil, nil
+	}
+	if len(updates) > 0 && screen == nil {
+		return 0, nil, ErrSecretMatcherUnavailable
 	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {

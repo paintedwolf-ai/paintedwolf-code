@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 func buildRichTestLedger(t *testing.T) *ExecutionLedger {
@@ -37,8 +38,8 @@ func buildRichTestLedger(t *testing.T) *ExecutionLedger {
 			OperationID: fmt.Sprintf("op-read-%d", i),
 			Target:      target,
 			Revision: pythondocuments.DocumentRevision{
-				DocumentID:       fmt.Sprintf("doc-%d", i),
-				DocumentRevision: fmt.Sprintf("rev-%d", i),
+				DocumentID: fmt.Sprintf("doc-%d", i),
+				Version:    int64(i),
 			},
 			BytesDeliveredToGuest: int64(100 * i),
 		}, "op-loop-read", 1, nil, nil)
@@ -54,10 +55,10 @@ func buildRichTestLedger(t *testing.T) *ExecutionLedger {
 			RelPath:   "pkg/summary.json",
 		},
 		Operation:    "write",
-		BaseRevision: pythondocuments.DocumentRevision{DocumentID: "doc-sum", DocumentRevision: "rev-1"},
+		BaseRevision: pythondocuments.DocumentRevision{DocumentID: "doc-sum", Version: 1},
 		CommittedRevision: &pythondocuments.DocumentRevision{
-			DocumentID:       "doc-sum",
-			DocumentRevision: "rev-2",
+			DocumentID: "doc-sum",
+			Version:    2,
 		},
 		BytesWritten: 256,
 	}, "op-sys-settle", "pub-101", AttributionPythonWorkspacePublication, nil, nil)
@@ -144,7 +145,7 @@ func TestDenProjectionGroupsRepeatedReadsAndRetainsMembers(t *testing.T) {
 	}
 	for i, m := range grp.Members {
 		wantPath := fmt.Sprintf("pkg/file_%d.py", i+1)
-		if m.Target.RelPath != wantPath || m.BytesDeliveredToGuest != int64(100*(i+1)) || m.Revision.DocumentRevision != fmt.Sprintf("rev-%d", i+1) {
+		if m.Target.RelPath != wantPath || m.BytesDeliveredToGuest != int64(100*(i+1)) || m.Revision.Version != int64(i+1) {
 			t.Fatalf("member %d mismatch: %+v", i, m)
 		}
 	}
@@ -266,8 +267,8 @@ func TestPublicationLandedAndFileCount(t *testing.T) {
 	rev := func(sha string) *pythondocuments.DocumentRevision {
 		return &pythondocuments.DocumentRevision{DiskSHA256: sha}
 	}
-	draftRev := func(id string) *pythondocuments.DocumentRevision {
-		return &pythondocuments.DocumentRevision{DocumentID: "doc-open", DocumentRevision: id, UnsavedDraft: true}
+	draftRev := func(version int64) *pythondocuments.DocumentRevision {
+		return &pythondocuments.DocumentRevision{DocumentID: "doc-open", Version: version, UnsavedDraft: true}
 	}
 	delRev := &pythondocuments.DocumentRevision{Absent: true}
 
@@ -287,7 +288,7 @@ func TestPublicationLandedAndFileCount(t *testing.T) {
 		{OperationID: "op-8", Operation: "write", Target: pythonruntime.CanonicalTarget{RootID: "r1", RelPath: "conflict.txt"}, Conflict: &pythonruntime.RevisionConflict{ExpectedRevision: "1", ActualRevision: "2"}},
 		{OperationID: "op-9", Operation: "write", Target: pythonruntime.CanonicalTarget{RootID: "r1", RelPath: "failed.txt"}},
 		// Unsaved editor buffer edit -> counts once.
-		{OperationID: "op-10", Operation: "write", Target: pythonruntime.CanonicalTarget{RootID: "r1", RelPath: "open.md"}, CommittedRevision: draftRev("rev-9")},
+		{OperationID: "op-10", Operation: "write", Target: pythonruntime.CanonicalTarget{RootID: "r1", RelPath: "open.md"}, CommittedRevision: draftRev(9)},
 		// Binary PDF creation -> counts once.
 		{OperationID: "op-11", Operation: "create", Target: pythonruntime.CanonicalTarget{RootID: "r1", RelPath: "out.pdf"}, CommittedRevision: rev("pdf-sha")},
 		// Deletion of a file -> counts once.
@@ -317,5 +318,20 @@ func TestPublicationLandedAndFileCount(t *testing.T) {
 	// 13 total records - 1 conflict (op-8) - 2 unlanded failures (op-5, op-9) = 10 landed publications.
 	if len(proj.PublishedDiffs) != 10 {
 		t.Fatalf("published diffs = %d, want 10 (failed attempts must not be listed)", len(proj.PublishedDiffs))
+	}
+}
+
+// A request is shown as uncertain only when nobody knows what it did, whether
+// or not it ended with an error.
+func TestOnlyRequestsOfUnknownEffectAreUncertain(t *testing.T) {
+	for certainty, want := range map[toolcontract.EffectCertainty]int{
+		toolcontract.EffectNone: 0, toolcontract.EffectCompleted: 0, toolcontract.EffectUnknown: 1, "": 1,
+	} {
+		for _, failure := range []string{"", "ended early"} {
+			got := projectUncertainExternals(nil, []LedgerHTTP{{Record: pythonadmission.HTTPRecord{Error: failure, EffectCertainty: certainty}}})
+			if len(got) != want {
+				t.Errorf("certainty %q with error %q shows %d uncertain requests, want %d", certainty, failure, len(got), want)
+			}
+		}
 	}
 }

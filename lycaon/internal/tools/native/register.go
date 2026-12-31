@@ -178,30 +178,24 @@ func RegisterTerminalSessionTools(reg *tools.DefaultRegistry, bg *bgprocess.Regi
 	return reg.Register(terminal.CloseToolName, terminal.CloseHandler(bg))
 }
 
-func RegisterRecordFindingTool(reg *tools.DefaultRegistry, gates reporttools.RecordFindingGates, store findings.Store, scopeKey reporttools.FindingsScopeKey) error {
+func RegisterRecordFindingTool(reg *tools.DefaultRegistry, gates reporttools.RecordFindingGates, store findings.Store) error {
 	if reg == nil {
 		return fmt.Errorf("registry required")
-	}
-	if scopeKey == nil {
-		return fmt.Errorf("findings scope key required")
 	}
 	if store == nil {
 		return fmt.Errorf("findings store required")
 	}
-	return reg.Register("record_finding", reporttools.FindingsHandler(gates, store, scopeKey))
+	return reg.Register("record_finding", reporttools.FindingsHandler(gates, store))
 }
 
-func RegisterUpdateProgressTool(reg *tools.DefaultRegistry, store progress.Store, scopeKey reporttools.ProgressScopeKey, reconciliation progress.TxReconciler) error {
+func RegisterUpdateProgressTool(reg *tools.DefaultRegistry, store progress.Store, reconciliation progress.TxReconciler) error {
 	if reg == nil {
 		return fmt.Errorf("registry required")
 	}
 	if store == nil {
 		return fmt.Errorf("progress store required")
 	}
-	if scopeKey == nil {
-		return fmt.Errorf("progress scope key required")
-	}
-	return reg.Register("update_progress", reporttools.ProgressHandler(store, scopeKey, reconciliation))
+	return reg.Register("update_progress", reporttools.ProgressHandler(store, reconciliation))
 }
 
 func RegisterCompleteLegTool(reg *tools.DefaultRegistry, decode workertools.CompleteLegDecoder) error {
