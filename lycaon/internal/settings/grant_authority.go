@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -43,6 +44,12 @@ func (g *RuleApprovalGate) offersForCard(action hitl.ProposedAction, result *hit
 	group := ""
 	if !ownsCard {
 		group = hitl.GroupAlsoAllow
+	}
+	ruled := slices.ContainsFunc(result.MatchedRules, func(rule hitl.ApprovalRuleMatch) bool {
+		return rule.Category == string(ApprovalCategoryPath)
+	})
+	if ruled {
+		action = withRuledFiles(g.policyFor(context.Background(), action).layers, action)
 	}
 	if executionCapabilityDecision(result) {
 		return g.executionCapabilityOffers(action, result, ownsCard, group), nil
@@ -94,8 +101,10 @@ func (g *RuleApprovalGate) offersForCard(action hitl.ProposedAction, result *hit
 	if hostResourcePrimary {
 		predicate = hostResourceGrantPredicate(action)
 	}
-	if ownsCard && (predicate.Category == ApprovalCategoryCommand || predicate.Pattern == "") {
-		offers := withinReuse(exactActionGrantOffers(action, reuse, true, ""), reuse)
+	// Approving a tool or a command as such would not answer a path rule.
+	exact := predicate.Category == ApprovalCategoryCommand || predicate.Pattern == ""
+	if ownsCard && exact || ruled && !exact && predicate.Category != ApprovalCategoryPath {
+		offers := withinReuse(exactActionGrantOffers(action, reuse, ownsCard, group), reuse)
 		return append(offers, g.hostResourceGroupOffers(action, hostResourcePrimary)...), nil
 	}
 	offers := withinReuse(g.grantOffersForPredicate(action, predicate, ownsCard, reuse, group), reuse)

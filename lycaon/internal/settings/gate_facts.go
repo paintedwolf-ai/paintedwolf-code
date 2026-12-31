@@ -91,6 +91,7 @@ func (g *RuleApprovalGate) factsForAction(
 		facts.PackageExecution = packageExecutionFact(action)
 	}
 
+	action = withRuledFiles(layers, action)
 	// Action, host-resource, and granted-path leases cover separate authority.
 	actionLeased := g.actionLeaseCovers(cfg, action)
 	hostCovered := len(action.Resources.HostResources) == 0 || hostResourceGrantCovers(g, cfg.Grants, action)
@@ -101,7 +102,7 @@ func (g *RuleApprovalGate) factsForAction(
 	facts.AgentPolicyLeased = agentPolicyGrantCovers(g, action, cfg.Posture)
 	var matchedRules []ApprovalRule
 	for _, rules := range [][]ApprovalRule{layers.Device, layers.Project} {
-		matches, primary := effectiveAskRulesForLayer(rules, action, actionLeased, hostCovered)
+		matches, primary := effectiveAskRulesForLayer(g.unansweredRules(rules, cfg, action, actionLeased), action, hostCovered)
 		matchedRules = append(matchedRules, matches...)
 		switch {
 		case primary == nil:
@@ -146,11 +147,11 @@ func packageExecutionFact(action hitl.ProposedAction) *gate.PackageExecution {
 func effectiveAskRulesForLayer(
 	rules []ApprovalRule,
 	action hitl.ProposedAction,
-	actionLeased, hostCovered bool,
+	hostCovered bool,
 ) ([]ApprovalRule, *gate.UserRule) {
 	var matches []ApprovalRule
 	var primary *gate.UserRule
-	if rule, subject, ok := askPolicyRuleFor(rules, action, actionLeased, hostCovered); ok {
+	if rule, subject, ok := askPolicyRuleFor(rules, action, hostCovered); ok {
 		matches = append(matches, rule)
 		fact := gate.UserRule{Category: string(rule.Category), Pattern: rule.Pattern, Subject: subject, Files: pathRuleFiles(rule, action)}
 		if rule.Category != ApprovalCategoryPath {
@@ -279,17 +280,15 @@ func detectionFact(m hitl.DetectionMatch) gate.Match {
 }
 
 // askPolicyRuleFor returns the primary ask rule for an action.
-func askPolicyRuleFor(rules []ApprovalRule, action hitl.ProposedAction, actionLeased, hostCovered bool) (ApprovalRule, string, bool) {
+func askPolicyRuleFor(rules []ApprovalRule, action hitl.ProposedAction, hostCovered bool) (ApprovalRule, string, bool) {
 	units := commandUnitsForAction(action)
-	if !actionLeased && len(units) > 0 {
+	if len(units) > 0 {
 		if rule, matched, ok := matchCommandRules(rules, units); ok && rule.Effect == ApprovalEffectAsk {
 			return rule, matched, true
 		}
 	}
-	if !actionLeased {
-		if _, rule, ok := matchGeneralRules(rules, action); ok && rule.Effect == ApprovalEffectAsk {
-			return rule, generalRuleSubject(rule, action), true
-		}
+	if _, rule, ok := matchGeneralRules(rules, action); ok && rule.Effect == ApprovalEffectAsk {
+		return rule, generalRuleSubject(rule, action), true
 	}
 	if hostCovered {
 		return ApprovalRule{}, "", false

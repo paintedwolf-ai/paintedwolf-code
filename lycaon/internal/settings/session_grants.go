@@ -3,6 +3,7 @@ package settings
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -245,12 +246,7 @@ func grantMatchesAction(grant hitl.ApprovalGrant, action hitl.ProposedAction) bo
 		if key == "" {
 			return false
 		}
-		for _, allowed := range grant.ExactActionSet {
-			if allowed == key {
-				return true
-			}
-		}
-		return false
+		return slices.Contains(grant.ExactActionSet, key) || slices.Contains(grant.ExactActionSet, hitl.ExactApprovalKey(action))
 	}
 	rule := ApprovalRule{Category: ApprovalCategory(grant.Predicate.Category), Pattern: grant.Predicate.Pattern, Effect: ApprovalEffectAsk}
 	if rule.Category == ApprovalCategoryMCP {

@@ -64,6 +64,9 @@ type ActionInvocation struct {
 	// CallFiles are the files the call itself names, when this action is a change
 	// the call prepared.
 	CallFiles []ActionFile `json:"-"`
+	// RuledFiles are the files a path rule asks about, each with its access. An
+	// exact approval answers for those its own card named.
+	RuledFiles []string `json:"-"`
 	// ApprovedFileAccess carries exact authority already approved for this invocation.
 	ApprovedFileAccess []pathgrant.Path `json:"-"`
 	// CurrentActionReview carries the exact reasons approved by a human checkpoint for this invocation.
