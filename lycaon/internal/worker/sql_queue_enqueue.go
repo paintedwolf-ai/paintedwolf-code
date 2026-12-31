@@ -526,7 +526,13 @@ func (q *SQLQueue) uninspectedRoundCheckpoint(ctx context.Context, task *api.Wor
 	}
 	startID := ""
 	if found {
-		startID = strings.TrimSpace(round.StartCheckpointID)
+		var startErr error
+		startID, startErr = round.LiveStart()
+		if startErr != nil {
+			// Start is unknown; cannot prove this round published cpID.
+			return false
+		}
+		startID = strings.TrimSpace(startID)
 	}
 	if cpID == startID {
 		return false
@@ -581,7 +587,6 @@ func manifestChangeEntries(entries []checkpoint.ManifestEntry) []layeredfs.Chang
 			MetadataChanged:   e.MetadataChanged,
 			Final:             e.Final,
 			Base:              e.Base,
-			CandidateBases:    e.CandidateBases,
 		}
 	}
 	return out
