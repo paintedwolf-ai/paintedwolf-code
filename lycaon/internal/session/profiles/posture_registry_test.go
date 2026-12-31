@@ -118,7 +118,6 @@ func TestPostureOverlayNoticesFileEditsWithoutRestart(t *testing.T) {
 	posturesFile := filepath.Join(overlayDir, "postures.yaml")
 
 	testutil.FailErr(t, "write initial overlay", os.WriteFile(posturesFile, []byte("postures:\n  vet:\n    label: First\n"), 0o644))
-	testutil.FailErr(t, "warm overlay", svc.WarmPostureOverlay(dir))
 	got1, err := svc.loadPostureOverlays([]string{dir})
 	testutil.FailErr(t, "load initial overlay", err)
 	vet1, err := got1.Get(api.SessionPostureVet)
