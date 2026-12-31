@@ -763,13 +763,16 @@ describe("filesContextMenuItems", () => {
     const explain = allItems.find((i) => i.testId === "files-ctx-editor-explain");
     const documentVerb = allItems.find((i) => i.testId === "files-ctx-editor-document");
     const addTest = allItems.find((i) => i.testId === "files-ctx-editor-add-test");
-    expect(explain?.disabled).not.toBe(true);
-    expect(documentVerb?.disabled).not.toBe(true);
-    expect(addTest?.disabled).not.toBe(true);
+    const addToChat = items.find((i) => i.testId === "files-ctx-editor-add-to-chat");
+    expect(explain).toBeDefined();
+    expect(documentVerb).toBeDefined();
+    expect(addTest).toBeDefined();
+    expect(addToChat).toBeDefined();
+    expect(explain!.disabled).not.toBe(true);
+    expect(documentVerb!.disabled).not.toBe(true);
+    expect(addTest!.disabled).not.toBe(true);
     expect(allItems.find((i) => i.testId === "files-ctx-editor-improve")).toBeUndefined();
-    expect(
-      items.find((i) => i.testId === "files-ctx-editor-add-to-chat")?.disabled,
-    ).not.toBe(true);
+    expect(addToChat!.disabled).not.toBe(true);
     const goToDef = items.find(
       (i) => i.testId === "files-ctx-editor-go-to-definition",
     );
