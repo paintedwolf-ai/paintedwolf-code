@@ -48,10 +48,10 @@ func (m *Manager) RetainCanceledWork(ctx context.Context, jobID, root, baselineP
 		}
 		roots = layout.Roots
 	}
-	coord := m.recoveryCoordinator() //nolint:contextcheck // Private Git opens once for the engine.
-	if coord == nil {
+	if m.recovery == nil {
 		return unresolvedRetention(jobID, viewID, root, errNoRecoveryCoordinator)
 	}
+	coord := m.recovery
 	manifest, err := adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(root))
 	var changed []recovery.ChangedWorkingFile
 	if err == nil {
@@ -80,8 +80,33 @@ func (m *Manager) RetainCanceledWork(ctx context.Context, jobID, root, baselineP
 
 // ReleaseSpaceReserve frees the room set aside for finishing a cancel on a full volume.
 func (m *Manager) ReleaseSpaceReserve() bool {
-	coord := m.recoveryCoordinator()
-	return coord != nil && coord.ReleaseSpaceReserve()
+	return m.recovery != nil && m.recovery.ReleaseSpaceReserve()
+}
+
+// RecoveredWorkPaths returns any changed relative paths already preserved in
+// the recovery folder for jobID (for example, by startup view recovery).
+func (m *Manager) RecoveredWorkPaths(jobID string) ([]string, bool) {
+	if m == nil || m.recovery == nil || strings.TrimSpace(jobID) == "" {
+		return nil, false
+	}
+	records, err := m.recovery.ListInterruptedRecords(jobID)
+	if err != nil || len(records) == 0 {
+		return nil, false
+	}
+	var paths []string
+	seen := make(map[string]struct{})
+	for _, rec := range records {
+		for _, p := range rec.AffectedPaths {
+			if p.Rel == "" {
+				continue
+			}
+			if _, ok := seen[p.Rel]; !ok {
+				seen[p.Rel] = struct{}{}
+				paths = append(paths, p.Rel)
+			}
+		}
+	}
+	return paths, true
 }
 
 func changedWorkingFiles(ctx context.Context, root, baselinePath string, roots []projectroot.RootRef) ([]recovery.ChangedWorkingFile, error) {

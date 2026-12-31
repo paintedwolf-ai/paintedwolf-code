@@ -332,7 +332,7 @@ func (s *Service) queued(ctx context.Context, w workerrecords.Worker, m workerre
 
 // Replay preserves the instruction and profile, but reports the current worker state.
 func (s *Service) replay(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, snap Snapshot) (Receipt, bool, error) {
-	kind, raw, ok, err := s.Reader.Records.Operation(ctx, actor, op.ID)
+	kind, raw, ok, err := s.Reader.Records.Operation(ctx, actor, op)
 	if err != nil || !ok {
 		return Receipt{}, false, err
 	}
@@ -400,7 +400,7 @@ func (s *Service) Shelve(ctx context.Context, actor workerrecords.Actor, op work
 	if err != nil {
 		return workerrecords.Disposition{}, err
 	}
-	_, _, replayed, err := s.Reader.Records.Operation(ctx, actor, op.ID)
+	_, _, replayed, err := s.Reader.Records.Operation(ctx, actor, op)
 	if err != nil {
 		return workerrecords.Disposition{}, err
 	}

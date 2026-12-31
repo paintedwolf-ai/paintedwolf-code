@@ -152,11 +152,13 @@ func (b *BranchService) prepareCompletion(ctx context.Context, claimed *api.Work
 // Only a published checkpoint makes changes pending. Unsaved work and
 // shared lanes keep their folder without offering it for promotion.
 type keptChanges struct {
-	changes      RoundChanges
-	checkpointID string
-	unsaved      error
-	notice       *api.WorkerFailure
-	held         bool
+	changes          RoundChanges
+	checkpointID     string
+	unsaved          error
+	notice           *api.WorkerFailure
+	held             bool
+	inRecoveryFolder bool
+	inWorkspace      string
 }
 
 func (k keptChanges) any() bool { return k.checkpointID != "" || k.unsaved != nil || k.held }
