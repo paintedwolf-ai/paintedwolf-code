@@ -142,8 +142,9 @@ func testRestoreReplayPrefix(t *testing.T, prefix int, damage string) {
 	}
 }
 
-// An upper folder replaced by a file or a link means the file below it is not
-// installed. Applying puts the folders back, so inspection must not stop there.
+// An upper folder that is closed or replaced by a file or a link means the file
+// below it is not installed. Applying puts the folders back, so inspection must
+// not stop there.
 func TestInstalledFileIsNotSeenThroughAReplacedUpperFolder(t *testing.T) {
 	t.Parallel()
 	entry := PendingFile{RelPath: "projects/one/body", SHA256: sha256Hex([]byte("body")), Size: 4}
@@ -157,6 +158,9 @@ func TestInstalledFileIsNotSeenThroughAReplacedUpperFolder(t *testing.T) {
 		{"file", func(t *testing.T, upper string) {
 			testutil.FailErr(t, "remove", os.RemoveAll(upper))
 			testutil.FailErr(t, "write file", os.WriteFile(upper, nil, 0o600))
+		}, false},
+		{"closed folder", func(t *testing.T, upper string) {
+			testutil.FailErr(t, "close", os.Chmod(upper, 0o200))
 		}, false},
 		{"link loop", func(t *testing.T, upper string) {
 			testutil.FailErr(t, "remove", os.RemoveAll(upper))

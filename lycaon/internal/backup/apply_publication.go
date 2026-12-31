@@ -50,7 +50,7 @@ func walkFolders(root, leaf string, visit func(path string, info os.FileInfo) er
 func ensureDirectoryPath(root, leaf string) error {
 	return walkFolders(root, leaf, func(current string, info os.FileInfo) error {
 		if info != nil && info.IsDir() {
-			if info.Mode().Perm()&0o200 == 0 {
+			if info.Mode().Perm()&0o700 != 0o700 {
 				return os.Chmod(current, info.Mode().Perm()|0o700)
 			}
 			return nil
