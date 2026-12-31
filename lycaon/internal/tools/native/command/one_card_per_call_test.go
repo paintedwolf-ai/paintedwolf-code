@@ -9,7 +9,6 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -555,12 +554,12 @@ func (d loweredPolicyDraw) run(t *testing.T) {
 			d.seed, d.prog.Command, d.prog.Tool, allowLine, allowErr, allowMgr.cardCount(), allowReached.count(d.prog.Tool), allowReached.commandCount(d.prog.Command))
 	}
 
+	af, mgr := newPipelineApprovalFixtureWith(t, d.rules, d.identities)
+	// The fixture denies the network; a declared direct connection needs a host
+	// that can grant one.
 	if d.directIP {
 		t.Setenv("LYCAON_SANDBOX_NETWORK", "")
-	} else {
-		t.Setenv("LYCAON_SANDBOX_NETWORK", "deny")
 	}
-	af, mgr := newPipelineApprovalFixtureWith(t, d.rules, d.identities)
 	reached := stubNativeOwners(af, d.prog)
 	// Operands stay inside the project: a path reached only when a stage
 	// runs is decided by the frame that resolves it, on its own path card.
@@ -582,10 +581,10 @@ func (d loweredPolicyDraw) run(t *testing.T) {
 	}
 	if d.effect == settings.ApprovalEffectAsk {
 		// A program that changes files is asked about by its owner, on the
-		// changes it prepared. The stub has no owner behind it, so a rule on the
-		// tool alone shows no card here; the entry and a declared capability do.
+		// changes it prepared. The stub has no owner behind it, so only a
+		// declared capability shows a card here.
 		wantCards := 1
-		if contract, ok := toolcontract.Lookup(d.prog.Tool); ok && contract.Supports(toolcontract.CapabilityFileChange) && !d.directIP && !slices.Contains(d.patterns, "command") {
+		if toolcontract.ChangesFiles(d.prog.Tool) && !d.directIP {
 			wantCards = 0
 		}
 		if invokeErr != nil || cards != wantCards || reached.count(d.prog.Tool) == 0 || reached.commandCount(d.prog.Command) == 0 {
