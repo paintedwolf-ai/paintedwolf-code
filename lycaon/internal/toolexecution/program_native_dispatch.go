@@ -109,6 +109,10 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 	boundaryStarted := false
 	ownerStarted := false
 	defer func() {
+		if !ownerStarted && result.Producer.Terminal == "" {
+			// A resource limit met before the owner starts refuses the stage.
+			err = tools.CommandResourceRejection(err)
+		}
 		// Admission checks supply their own attribution, which can be shared across producers.
 		if result.Producer.Terminal == "" || (ownerStarted && result.Producer.Terminal == toolcontract.ProducerRefused) {
 			completeNativeRejection(bound, err)
