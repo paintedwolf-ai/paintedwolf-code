@@ -43,9 +43,10 @@ type Admission interface {
 	MaybePromote(context.Context, string)
 }
 
-// Prompts tells whether a chat has a person's message that the host will still run.
+// Prompts tells whether a chat has a person's message that the host will still
+// run or has not closed.
 type Prompts interface {
-	PromptPending(context.Context, string) (bool, error)
+	PromptOpen(context.Context, string) (bool, error)
 }
 type Batch interface{ Reconcile(context.Context, string) }
 type Instructions interface {
