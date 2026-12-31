@@ -317,6 +317,9 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 // and records how it finished. Every transition to a terminal status runs it in
 // the transaction that writes the status.
 func endJobTx(ctx context.Context, tx *sql.Tx, q *db.Queries, finish questionledgers.WorkerFinish) error {
+	if err := bindInterruptedChatTx(ctx, tx, q, finish.JobID); err != nil {
+		return err
+	}
 	now := time.Now().UTC()
 	if err := questionledgers.ClearDecisionsOfJobTx(ctx, tx, finish.JobID, now); err != nil {
 		return err

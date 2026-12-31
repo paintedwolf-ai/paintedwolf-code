@@ -451,7 +451,8 @@ func (*midBatchDecisionAnswerRecorder) OnOutcomeDelivered(context.Context, api.W
 
 func TestDeliverPendingOutcomesSkipsQuestionAnsweredMidBatch(t *testing.T) {
 	ctx := t.Context()
-	q := newTestQueue(t, 2, testdbseed.DefaultProjectID, "parent-1", "child-1")
+	q := newTestQueue(t, 2, testdbseed.DefaultProjectID, "parent-1")
+	testdbseed.InsertChildSession(t, q.store.db, "child-1", "parent-1")
 	first := seedTerminalWorkerTask(t, q, api.WorkerStatusComplete)
 
 	decisionID, err := q.Enqueue(ctx, api.WorkerTask{

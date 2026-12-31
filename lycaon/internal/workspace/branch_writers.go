@@ -110,15 +110,6 @@ func endBranchWriters(ctx context.Context, branchRoot string) error {
 	}
 }
 
-// refuseUsedBranch looks whether a folder may go, without waiting for anything.
-func refuseUsedBranch(branchRoot string) error {
-	writers, err := loadBranchWriters(filepath.Clean(branchRoot))
-	if err == nil && len(recovery.StillRunning(writers)) > 0 {
-		err = ErrBranchInUse
-	}
-	return errors.Join(err, RefuseMountedBranch(branchRoot))
-}
-
 // ProgramsLeft reports whether a program started in a worker's folder may still
 // run, by the folder's own records. A record that cannot be read proves nothing.
 func (m *Manager) ProgramsLeft(branchRoot string) bool {

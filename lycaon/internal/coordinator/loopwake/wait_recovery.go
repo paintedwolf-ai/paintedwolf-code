@@ -102,6 +102,10 @@ func RecoverWaitLeases(ctx context.Context, loop *WaitSubscriptions, store *awai
 		if outcome == recoveredWholeSetUnchanged && recErr != nil {
 			return recErr
 		}
+		if hasUnscopedProcessCondition(lease.Conditions) && !loop.processCycleOpen(lease.SessionID, nil) {
+			loop.recoverProcessWait(ctx, lease)
+			continue
+		}
 		loop.Waits.enterSleep(ctx, lease.SessionID, sleepArm{
 			until: until, untilComplete: lease.UntilComplete, reason: lease.Reason,
 			triggers: triggers, conditions: lease.Conditions,

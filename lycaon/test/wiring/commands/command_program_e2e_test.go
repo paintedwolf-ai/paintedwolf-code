@@ -159,7 +159,16 @@ func (s *commandProgramSession) promptUntilApproval(t *testing.T) (wire.Checkpoi
 	t.Helper()
 	checkpoint, done := s.promptOrApproval(t)
 	if checkpoint.ID == "" {
-		t.Fatalf("prompt ended before an approval was announced: %v", <-done)
+		err := <-done
+		msgs, readErr := s.h.Store.Transcript.GetMessages(t.Context(), s.session)
+		testutil.FailErr(t, "read transcript", readErr)
+		var results []string
+		for _, msg := range msgs {
+			if msg.ToolResult != nil {
+				results = append(results, msg.ToolResult.Content)
+			}
+		}
+		t.Fatalf("prompt ended before an approval was announced: %v; results: %q", err, results)
 	}
 	return checkpoint, done
 }

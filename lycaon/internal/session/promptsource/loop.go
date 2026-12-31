@@ -204,6 +204,7 @@ func (m *Loop) Build() loopwake.LoopDeps {
 			ProcessState:         m.Processes.HandleState,
 			ProcessSubject:       m.Processes.HandleSubject,
 			ProcessReport:        m.Processes.Report,
+			ProcessEndedSince:    m.Processes.EndedSince,
 			CheckProcessRefusals: m.Processes.NudgeUnshownProcessRefusal,
 			DropPendingKicksForBatchSeq: func(sessionID string, batchSeq int) {
 				m.Runtime.Kicks().DropPendingKicksForBatchSeq(sessionID, batchSeq)

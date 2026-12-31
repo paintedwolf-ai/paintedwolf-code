@@ -542,7 +542,7 @@ func TestProgramRuntimeOutputWindowFollowsActorSedAdmission(t *testing.T) {
 		t.Helper()
 		return &programFixture{programtest.New(t, programtest.Options{
 			Natives: func(string) map[string]command.NativeOperation {
-				return map[string]command.NativeOperation{"sed": {Tool: "sed", ClosedForms: true}}
+				return map[string]command.NativeOperation{"sed": {Tool: "sed"}}
 			},
 		})}
 	}

@@ -399,6 +399,7 @@ var promptReader = []invariants.Invariant{{
 	Exempt: []invariants.Exemption{
 		{Call: "check", Finding: "violation", Key: "internal/prompts/reader.go:readerProfileHeldSet", Reason: "composes the command marks in the held tool set"},
 		{Call: "check", Finding: "violation", Key: "internal/toolcontract/command_reach.go:ReachMarks", Reason: "defines the mark set shared with the prompt reader"},
+		{Call: "check", Finding: "violation", Key: "internal/toolcontract/command_effects_test.go:TestReachMarksRoundTripTheEffectSet", Reason: "checks the marks against HeldCommandEffects, the inverse that this package defines, for every effect set"},
 	},
 	Check: func(r *invariants.Run) {
 		reachMarksTarget := invariants.Identity{Pkg: toolcontractPkg, Name: "ReachMarks"}

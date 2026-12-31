@@ -165,8 +165,9 @@ func (f *endingFixture) start() {
 			HostWakeOverlayPromoteDue: func(ctx context.Context, _ string) (bool, error) { return f.overlayDue, f.ask(ctx) },
 		},
 		LoopProcessDeps: loopwake.LoopProcessDeps{
-			ProcessState:  func(string, string) (known, running bool) { return true, !f.commandDone },
-			ProcessReport: func(string, string) (string, bool) { return endingResult, f.commandDone },
+			ProcessState:   func(string, string) (known, running bool) { return true, !f.commandDone },
+			ProcessRunning: func(string, []string) bool { return !f.commandDone },
+			ProcessReport:  func(string, string) (string, bool) { return endingResult, f.commandDone },
 		},
 		PublishWaitLease: func(_ context.Context, _ string, lease loopwake.WaitLease) {
 			if lease.Active {
@@ -578,6 +579,80 @@ func TestAChatsDeadlineArrivesAfterTheStoreRefusedIt(t *testing.T) {
 	f.pass()
 	if status, _ := f.wait(leaseID); status != "timed_out" || len(f.resumed) != 1 || f.resumed[0].LeaseID != leaseID {
 		t.Fatalf("the wait is %s and the chat resumed with %+v", status, f.resumed)
+	}
+}
+
+// A wait that a turn took over no longer holds the chat, so a worker that
+// finishes then still wakes it while the store cannot close that wait.
+func TestAFinishedWorkerWakesAChatWhoseWaitWasTakenOver(t *testing.T) {
+	f := newEndingFixture(t, false)
+	turns, run := 0, &wokenHost{f: f, asked: map[string]bool{}}
+	f.host = func(deps *loopwake.LoopDeps) {
+		deps.WorkflowSource = &loopwake.WorkflowDomains{Runs: run, Approvals: run, Obligations: run}
+		deps.RunPrompt = func(_ context.Context, wake loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
+			if wake.CompletingJobID == "job-1" {
+				turns++
+				f.owed = nil
+			}
+			return &promptresult.Result{}, nil
+		}
+	}
+	f.start()
+	f.armWait(time.Time{})
+	f.finished = true
+	f.refused(func() {
+		f.loop.Waits.InterruptSleep(t.Context(), endingSession)
+		f.finish(anchor.WorkerTaskFinished, "job-1")
+		f.join()
+	})
+	f.pass()
+	f.pass()
+	if turns != 1 {
+		t.Fatalf("the finished worker woke the chat %d times", turns)
+	}
+}
+
+// A wait on any command ends at the restart that ended the commands, with the
+// one that ended while the session waited if there was one.
+func TestAWaitOnAnyCommandEndsWhenARestartLeftNone(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		ended   bool
+		unread  int
+		outcome awaitstore.Outcome
+	}{
+		{"none ended", false, 0, awaitstore.OutcomeUnavailable},
+		{"one ended", true, 0, awaitstore.OutcomeSatisfied},
+		{"one ended and was unread at first", true, 1, awaitstore.OutcomeSatisfied},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			forChatAndWorker(t, func(t *testing.T, f *endingFixture) {
+				armed, err := f.waits.Arm(t.Context(), f.lease(awaitstore.Condition{Kind: "process_done"}))
+				testutil.FailErr(t, "arm the wait", err)
+				f.parkJob()
+				f.commandDone = true
+				reads := 0
+				f.host = func(deps *loopwake.LoopDeps) {
+					deps.ProcessEndedSince = func(_ context.Context, _ string, since time.Time) (string, string, bool, error) {
+						if reads++; reads <= tc.unread {
+							return "", "", false, errors.New("the commands cannot be read")
+						}
+						if since.IsZero() || since.After(time.Now()) {
+							t.Errorf("asked for what ended since %v", since)
+						}
+						return "command-1", endingResult, tc.ended, nil
+					}
+				}
+				f.start()
+				testutil.FailErr(t, "recover the waits", loopwake.RecoverWaitLeases(t.Context(), f.loop.Subscriptions, f.waits))
+				f.pass()
+				f.pass()
+				winner := f.continues(armed.ID)
+				if winner.Outcome != tc.outcome || tc.ended && (winner.Report != endingResult || len(winner.Handles) != 1 || winner.Handles[0] != "command-1") {
+					t.Fatalf("the wait ended with %+v", winner)
+				}
+			})
+		})
 	}
 }
 

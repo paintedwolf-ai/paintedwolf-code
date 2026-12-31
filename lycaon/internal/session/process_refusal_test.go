@@ -56,7 +56,7 @@ func refusalObservation() confine.Observation {
 		all = append(all, confine.SandboxRefusal{Operation: "file-read-data", Target: fmt.Sprintf("/outside/%d", i), Process: "cat", Count: 1, Recovery: confine.RecoverHostExecution})
 	}
 	reported := confine.SandboxRefusals{Witness: confine.WitnessIncomplete, Refusals: all}
-	return confine.Observation{Applied: true, Running: true, Refusals: reported.Merge(confine.SandboxRefusals{Witness: confine.WitnessIncomplete})}
+	return confine.Observation{Applied: true, Running: true, RunningHandle: "command-1", Refusals: reported.Merge(confine.SandboxRefusals{Witness: confine.WitnessIncomplete})}
 }
 
 func assertRefusalDigest(t *testing.T, handle, digest string) {

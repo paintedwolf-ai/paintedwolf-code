@@ -31,11 +31,6 @@ func (t *sqlTurns) SettleTurnWithHandoff(ctx context.Context, turnID, attemptID 
 	return finishTurnSQL(ctx, t.core, turnID, attemptID, status, continuationHandoff, finalOutputID, resultJSON, failure, stoppedBy, nil)
 }
 
-// SettleTurn records a terminal outcome without opening protected prompt content.
-func (t *sqlTurns) SettleTurn(ctx context.Context, turnID, attemptID string, status TurnStatus, finalOutputID, resultJSON, failure string, stoppedBy TurnStop) error {
-	return t.SettleTurnWithHandoff(ctx, turnID, attemptID, status, false, finalOutputID, resultJSON, failure, stoppedBy)
-}
-
 func finishTurnSQL(ctx context.Context, s *sqlCore, turnID, attemptID string, status TurnStatus, continuationHandoff bool, finalOutputID, resultJSON, failure string, stoppedBy TurnStop, readback *Turn) error {
 	if status != TurnStatusComplete && status != TurnStatusFailed && status != TurnStatusInterrupted {
 		return fmt.Errorf("invalid terminal turn status %q", status)

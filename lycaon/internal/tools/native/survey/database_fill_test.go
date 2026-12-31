@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
@@ -48,6 +50,39 @@ func TestWholeQuestionReadsEveryImport(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A change that ended before a question began is part of the answer, also while
+// the watch has yet to report it.
+func TestWholeQuestionReadsWhatTheWatchHasNotReported(t *testing.T) {
+	t.Setenv(configdir.EnvConfigDir, t.TempDir())
+	root := t.TempDir()
+	writeSurveyFixtureFile(t, root, "first.py", []byte("import decimal\n"))
+	repochangetest.ControlStream(t, root, repochange.SettleUnproven) // It reports nothing.
+	repochangetest.Watch(t, root)
+	if watch := repochange.Coverage(root); !watch.Complete || watch.Opened.Value == 0 {
+		t.Fatalf("the folder is not watched: %+v", watch)
+	}
+	tc := testfixture.Context(root)
+	tc.Identity.ProjectID = "p"
+	catalog := sourcecatalog.New()
+	defer func() { testutil.FailErr(t, "drain catalog", catalog.Drain(t.Context())) }()
+	for step, change := range []struct {
+		name, text string
+		imports    int
+	}{
+		{"first.py", "import decimal\n", 1},
+		{"second.py", "import bisect\n", 2},
+		{"first.py", "import decimal\nimport heapq\n", 3},
+	} {
+		writeSurveyFixtureFile(t, root, change.name, []byte(change.text))
+		view, source, _ := scopedSource(t, root, tc)
+		view.Catalog = catalog
+		answer, ok, err := source.LoadQuestion(t.Context(), []string{"imports"}, relation.Question{})
+		if err != nil || !ok || len(answer.Tables["imports"]) != change.imports {
+			t.Fatalf("step %d: answered %t with %d imports, %v, want %d", step, ok, len(answer.Tables["imports"]), err, change.imports)
+		}
 	}
 }
 

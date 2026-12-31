@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"path"
+	"slices"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	"github.com/lycaon/lycaon/internal/scan/lockfile"
 )
 
@@ -44,7 +47,7 @@ func (v *artifactView) file(ctx context.Context, path string) artifact {
 	load, _ := v.files.LoadOrStore(path, sync.OnceValue(func() artifact {
 		text, digest, err := v.read(ctx, path)
 		file := artifact{digest: digest, err: err}
-		if err == nil && lockfile.Reads(path) {
+		if err == nil {
 			file.graph = sync.OnceValues(func() (*lockfile.Graph, error) {
 				return lockfile.Parse(path, []byte(text))
 			})
@@ -72,41 +75,42 @@ func (v *artifactView) current(ctx context.Context, f recordrelations.ScanFindin
 	}
 }
 
+// fileGaps holds one gap per file and reason, with the findings it affects.
+type fileGaps []recordrelations.Incomplete
+
+func (g *fileGaps) add(reason recordrelations.IncompleteReason, path string) {
+	at := slices.IndexFunc(*g, func(gap recordrelations.Incomplete) bool { return gap.Reason == reason && gap.Subject == path })
+	if at < 0 {
+		at = len(*g)
+		*g = append(*g, recordrelations.Incomplete{Reason: reason, Subject: path})
+	}
+	(*g)[at].Count++
+}
+
 // markCurrent fills in artifact_current. A statement that filters by it loses
 // the findings of a file that could not be read, so each such file is a gap.
 func (v *artifactView) markCurrent(ctx context.Context, findings []recordrelations.ScanFindingsRow) []recordrelations.Incomplete {
-	var gaps []recordrelations.Incomplete
-	unread := map[string]int{}
+	var gaps fileGaps
 	for i, f := range findings {
 		current, read := v.current(ctx, f)
 		findings[i].ArtifactCurrent = current
-		if read {
-			continue
+		if !read {
+			gaps.add(recordrelations.ReasonUnreadable, *f.Path)
 		}
-		at, known := unread[*f.Path]
-		if !known {
-			at = len(gaps)
-			unread[*f.Path] = at
-			gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonUnreadable, Subject: *f.Path})
-		}
-		gaps[at].Count++
 	}
 	return gaps
 }
 
 func (v *artifactView) requirements(ctx context.Context, findings []recordrelations.ScanFindingsRow, gaps []recordrelations.Incomplete) ([]recordrelations.FindingRequirementsRow, []recordrelations.Incomplete) {
 	var rows []recordrelations.FindingRequirementsRow
+	var missing fileGaps
 	for _, f := range findings {
-		if f.PackageName == nil || f.Path == nil || !lockfile.Reads(*f.Path) {
+		if f.PackageName == nil || f.Path == nil || !resolvesRequirements(*f.Path) {
 			continue
 		}
-		f.ArtifactCurrent, _ = v.current(ctx, f)
-		if f.ArtifactCurrent != nil && *f.ArtifactCurrent == 0 {
-			continue
-		}
-		requirements, known := v.lookup(ctx, f)
-		if !known {
-			gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonUnreadable, Subject: *f.Path, Count: 1})
+		requirements, reason := v.lookup(ctx, f)
+		if reason != "" {
+			missing.add(reason, *f.Path)
 			continue
 		}
 		for _, r := range requirements {
@@ -115,16 +119,35 @@ func (v *artifactView) requirements(ctx context.Context, findings []recordrelati
 			})
 		}
 	}
-	return rows, gaps
+	return rows, append(gaps, missing...)
 }
 
-func (v *artifactView) lookup(ctx context.Context, f recordrelations.ScanFindingsRow) ([]lockfile.Package, bool) {
-	if f.ArtifactCurrent == nil || f.PackageVersion == nil {
-		return nil, false
+// resolvesRequirements reports whether file records what the requirements were
+// resolved to. A go.mod and a plain manifest state the requirements themselves.
+func resolvesRequirements(file string) bool {
+	return path.Base(file) != "go.mod" && scanfindings.IsLockfileURI(file)
+}
+
+// lookup returns what brings a finding's package in, or why that is not known.
+// A file that changed since the scan answers for none of its findings;
+// artifact_current says so.
+func (v *artifactView) lookup(ctx context.Context, f recordrelations.ScanFindingsRow) ([]lockfile.Package, recordrelations.IncompleteReason) {
+	if f.ArtifactDigest == nil {
+		return nil, recordrelations.ReasonNotRetained
+	}
+	current, _ := v.current(ctx, f)
+	if current == nil {
+		return nil, recordrelations.ReasonUnreadable
+	}
+	if *current == 0 {
+		return nil, ""
+	}
+	if f.PackageVersion == nil {
+		return nil, recordrelations.ReasonUnrecordedHistory
 	}
 	graph, err := v.file(ctx, *f.Path).graph()
 	if err != nil {
-		return nil, false
+		return nil, recordrelations.ReasonUnreadable
 	}
-	return graph.BroughtInBy(lockfile.Package{Name: *f.PackageName, Version: *f.PackageVersion})
+	return graph.BroughtInBy(lockfile.Package{Name: *f.PackageName, Version: *f.PackageVersion}), ""
 }

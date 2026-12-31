@@ -29,11 +29,10 @@ import (
 )
 
 type completionFixture struct {
-	captures  []tools.SourceRunCapture
-	wakes     []anchor.ID
-	emitted   []anchor.ID
-	envelopes []anchor.Envelope
-	waiting   bool
+	captures []tools.SourceRunCapture
+	wakes    []anchor.ID
+	emitted  []anchor.ID
+	waiting  bool
 	// watched is a command the parked wait watches rather than names.
 	watched string
 }
@@ -47,18 +46,19 @@ func (f *completionFixture) RecordSourceRunTerminal(_ context.Context, _ *api.Se
 func (*completionFixture) AfterToolMessage(_ context.Context, _ *api.Session, _ string, _ map[string]any, out string, _ int, _ guidance.ToolResultFacts) string {
 	return out + "\npolicy guidance"
 }
-func (f *completionFixture) Emit(_ context.Context, _ string, id anchor.ID, env anchor.Envelope) {
+func (f *completionFixture) Emit(_ context.Context, _ string, id anchor.ID, _ anchor.Envelope) {
 	f.emitted = append(f.emitted, id)
-	f.envelopes = append(f.envelopes, env)
 }
-func (f *completionFixture) SessionSleepingOnProcess(_, handle string) bool {
-	return f.waiting && handle == "handle"
+func (*completionFixture) WaitReportPending(context.Context, string, string) {}
+func (f *completionFixture) SessionSleepingOnRefusal(_, handle string) bool {
+	return f.waiting && (handle == "handle" || handle == f.watched)
 }
-func (f *completionFixture) SessionSleepingOnRefusal(sessionID, handle string) bool {
-	return f.SessionSleepingOnProcess(sessionID, handle) || (f.waiting && handle == f.watched)
-}
-func (f *completionFixture) NudgeProcessFinished(context.Context, string, string, anchor.Envelope) {
+func (f *completionFixture) EndProcessWait(_ context.Context, _, handle string, _ anchor.Envelope) (bool, error) {
+	if !f.waiting || handle != "handle" {
+		return false, nil
+	}
 	f.wakes = append(f.wakes, anchor.ProcessFinished)
+	return true, nil
 }
 func (f *completionFixture) NudgeProcessRefused(ctx context.Context, sessionID, handle string, _ anchor.Envelope) *actionoutcome.Ticket {
 	if !f.SessionSleepingOnRefusal(sessionID, handle) {

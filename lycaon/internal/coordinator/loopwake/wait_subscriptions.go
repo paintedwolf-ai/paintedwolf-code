@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -24,6 +25,7 @@ type WaitSubscriptionsDeps struct {
 	ProcessRunning            func(sessionID string, handles []string) bool
 	ProcessState              func(sessionID, handle string) (known, running bool)
 	ProcessSubject            func(sessionID, handle string) string
+	ProcessEndedSince         func(ctx context.Context, sessionID string, since time.Time) (handle, report string, ended bool, err error)
 	ScanCycleOpen             func(ctx context.Context, sessionID string) bool
 	WorkerName                func(ctx context.Context, jobID string) (string, error)
 	HasMessage                func(ctx context.Context, sessionID, messageID string) (bool, error)
@@ -120,7 +122,7 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 		return false, false
 	}
 	for attempt := range maxGenerationCommitAttempts {
-		lease, active, err := store.ForSession(ctx, sessionID)
+		lease, active, err := l.sessionWait(ctx, sessionID)
 		if err != nil {
 			l.Nudges.holdUnread(ctx, sessionID, pending, err)
 			return true, true
@@ -279,12 +281,11 @@ func (l *WaitSubscriptions) resolveOwedWait(ctx context.Context, sessionID strin
 // retried here. With wholeSetOnly, one finished worker is no answer while
 // others still work.
 func (l *WaitSubscriptions) resolveSubscribedWait(ctx context.Context, sessionID string, delivered pendingLoopWake, wholeSetOnly bool) {
-	store := l.durableWaitStore()
-	if store == nil {
+	if l.durableWaitStore() == nil {
 		return
 	}
 	for range maxGenerationCommitAttempts {
-		lease, active, err := store.ForSession(ctx, sessionID)
+		lease, active, err := l.sessionWait(ctx, sessionID)
 		if err != nil {
 			l.Nudges.holdUnread(ctx, sessionID, delivered, err)
 			return

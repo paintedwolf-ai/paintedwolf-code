@@ -6,10 +6,11 @@ package workerroster
 
 import (
 	"context"
-	"slices"
+	"log/slog"
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -131,7 +132,7 @@ func (s Source) Board(ctx context.Context, sessionID string) ([]api.BoardWorker,
 			LatestJobID: row.LatestJobID, Round: row.Round,
 			Name: row.Name, AgentType: row.Agent, ScopeMode: row.ScopeMode,
 			WorkspaceState: row.WorkspaceState,
-			State:          api.WorkerState(row.State), Reason: api.WorkerStateReason(row.Reason),
+			State:          row.State, Reason: api.WorkerStateReason(row.Reason),
 			StateLabel: row.StateLabel, WorkspaceLabel: row.WorkspaceLabel, UpdatedAt: row.UpdatedAt,
 			About: row.About, Question: row.Question,
 			ParkedReason: row.ParkedReason, ParkedUntilAt: row.ParkedUntilAt,
@@ -169,7 +170,8 @@ func (s Source) MergePlan(ctx context.Context, sessionID string, tasks []api.Wor
 	return overlayplan.Build(results), nil
 }
 
-// LatestResults reads open results against one session's job inventory.
+// LatestResults reads open results against one session's job inventory. A worker
+// whose rounds cannot be read keeps its place without a handle.
 func (s Source) LatestResults(ctx context.Context, sessionID string, tasks []api.WorkerTask, previewJob string) ([]overlayplan.LatestResult, error) {
 	actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
 	workers, err := s.Reader.Records.Workers(ctx, actor)
@@ -183,8 +185,13 @@ func (s Source) LatestResults(ctx context.Context, sessionID string, tasks []api
 	var results []overlayplan.LatestResult
 	for _, w := range workers {
 		rounds, err := s.Reader.LatestOpenChange(ctx, actor, w, jobs, previewJob)
-		if err != nil {
+		if err != nil && !db.IsDamaged(err) {
 			return nil, err
+		}
+		if err != nil {
+			slog.WarnContext(ctx, "read a worker's open results", "worker_id", w.ID, "error", err)
+			results = append(results, overlayplan.LatestResult{Worker: w.Name})
+			continue
 		}
 		if len(rounds) == 0 {
 			continue
@@ -206,18 +213,17 @@ func (s Source) rows(ctx context.Context, sessionID string) ([]Row, error) {
 	}
 	var rows []Row
 	for _, w := range workers {
-		snap, err := s.Reader.ReadBounded(ctx, actor, w, MaxRoundPathScan)
-		if err != nil {
+		row, listed, err := s.listed(ctx, actor, w)
+		if err != nil && !db.IsDamaged(err) {
 			return nil, err
 		}
-		if !listedOnRoster(snap.View) {
-			continue
-		}
-		row, err := s.row(ctx, actor, snap)
 		if err != nil {
-			return nil, err
+			slog.WarnContext(ctx, "read a worker's state", "worker_id", w.ID, "error", err)
+			row, listed = unreadableRow(w), w.ClosedAt == ""
 		}
-		rows = append(rows, row)
+		if listed {
+			rows = append(rows, row)
+		}
 	}
 	sort.SliceStable(rows, func(i, j int) bool {
 		if a, b := priority(rows[i].State), priority(rows[j].State); a != b {
@@ -231,19 +237,38 @@ func (s Source) rows(ctx context.Context, sessionID string) ([]Row, error) {
 	return rows, nil
 }
 
-var attentionOrder = []workerstate.State{
-	workerstate.Asking, workerstate.Recovering, workerstate.Failed, workerstate.Delivered, workerstate.Closed,
-	workerstate.Working, workerstate.Waiting, workerstate.Planned, workerstate.Idle,
+func (s Source) listed(ctx context.Context, actor workerrecords.Actor, w workerrecords.Worker) (Row, bool, error) {
+	snap, err := s.Reader.ReadBounded(ctx, actor, w, MaxRoundPathScan)
+	if err != nil || !listedOnRoster(snap.View) {
+		return Row{}, false, err
+	}
+	row, err := s.row(ctx, actor, snap)
+	return row, true, err
+}
+
+// unreadableRow keeps the place of a worker whose stored values are damaged.
+func unreadableRow(w workerrecords.Worker) Row {
+	view := workerstate.Derive(workerstate.Facts{Recovery: workerstate.RecordUnavailable})
+	return Row{
+		WorkerID: w.ID, ChildSessionID: w.ChildSessionID, Name: w.Name, Agent: w.AgentType, ScopeMode: w.ScopeMode,
+		State: view.State, Reason: view.Reason, StateLabel: stateLabel(view.State, view.Reason),
+		WorkspaceState: api.WorkerRosterWorkspaceStateUnreadable, WorkspaceLabel: workspaceLabel(api.WorkerRosterWorkspaceStateUnreadable),
+		UpdatedAt: w.UpdatedAt, About: clip(w.Charter.Goal),
+	}
+}
+
+// attentionRanks orders the states by how much they need the coordinator, the
+// most urgent first.
+var attentionRanks = map[workerstate.State]int{
+	workerstate.Asking: 0, workerstate.Recovering: 1, workerstate.Failed: 2, workerstate.Delivered: 3, workerstate.Closed: 4,
+	workerstate.Working: 5, workerstate.Waiting: 6, workerstate.Planned: 7, workerstate.Idle: 8,
 }
 
 // AttentionRank returns the roster's attention rank for a listed worker state,
 // or (0, false) when state is not in the roster order.
 func AttentionRank(s workerstate.State) (int, bool) {
-	i := slices.Index(attentionOrder, s)
-	if i < 0 {
-		return 0, false
-	}
-	return i, true
+	rank, ok := attentionRanks[s]
+	return rank, ok
 }
 
 // priority orders states by how much they need the coordinator.
@@ -251,7 +276,7 @@ func priority(s workerstate.State) int {
 	if rank, ok := AttentionRank(s); ok {
 		return rank
 	}
-	return len(attentionOrder)
+	return len(attentionRanks)
 }
 
 func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workerops.Snapshot) (Row, error) {

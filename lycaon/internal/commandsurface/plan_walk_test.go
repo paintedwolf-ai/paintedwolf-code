@@ -8,7 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandsurface"
 )
 
-func TestWalkSimpleCommandsInParsedPlans(t *testing.T) {
+func TestWalkPlanReachesEveryCommand(t *testing.T) {
 	cases := []struct{ name, program, want string }{
 		{"pipeline and conditional", "if true; then { pwd | sort; }; elif false; then head; else tail; fi", "true pwd sort false head tail"},
 		{"loop tests and items", "while test ok; do wc; done; for i in $(date); do echo; done", "test wc date echo"},
@@ -24,7 +24,11 @@ func TestWalkSimpleCommandsInParsedPlans(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			plan := parseProgram(t, tc.program)
 			var got []string
-			commandsurface.WalkSimpleCommands(plan.Statements, func(cmd commandsurface.SimpleCommand) {
+			commandsurface.WalkPlan(plan.Statements, commandsurface.PlanVisitor{Command: func(command commandsurface.CommandNode) {
+				cmd, ok := command.(commandsurface.SimpleCommand)
+				if !ok {
+					return
+				}
 				if len(cmd.Words) == 0 {
 					got = append(got, "=")
 					return
@@ -34,11 +38,10 @@ func TestWalkSimpleCommandsInParsedPlans(t *testing.T) {
 					t.Fatalf("unexpected dynamic command in %q", tc.program)
 				}
 				got = append(got, name)
-			})
+			}})
 			if !slices.Equal(got, strings.Fields(tc.want)) {
 				t.Fatalf("visited %q, want %q", got, tc.want)
 			}
-			commandsurface.WalkSimpleCommands(plan.Statements, nil)
 		})
 	}
 }
