@@ -705,6 +705,29 @@ func (c *ProviderCatalog) Remove(id string) (bool, error) {
 	return true, replacePrivateConfig(c.localPath, out)
 }
 
+// StoredEntry reads the raw local-file entry for id without merging shipped defaults.
+func (c *ProviderCatalog) StoredEntry(id string) (ProviderEntry, bool, error) {
+	c.mutationMu.Lock()
+	defer c.mutationMu.Unlock()
+	data, err := os.ReadFile(c.localPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return ProviderEntry{}, false, nil
+		}
+		return ProviderEntry{}, false, err
+	}
+	cfg, _, err := decodeDeviceProviderConfig(data)
+	if err != nil {
+		return ProviderEntry{}, false, fmt.Errorf("parse local providers: %w", err)
+	}
+	for _, p := range cfg.Providers {
+		if p.ID == id {
+			return p, true, nil
+		}
+	}
+	return ProviderEntry{}, false, nil
+}
+
 // Put stores one complete live instance.
 func (c *ProviderCatalog) Put(entry ProviderEntry) error {
 	c.mutationMu.Lock()

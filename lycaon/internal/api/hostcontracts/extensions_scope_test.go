@@ -135,16 +135,24 @@ func TestExtensionsMutationsStayOpenWhenSuggestionsOff(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("catalog with suggestions off status=%d, want 200", w.Code)
 	}
+	var catalog struct {
+		Revision string `json:"revision"`
+	}
+	testutil.FailErr(t, "decode extensions catalog", json.Unmarshal(w.Body.Bytes(), &catalog))
+	if catalog.Revision == "" {
+		t.Fatalf("catalog missing revision: %s", w.Body.String())
+	}
 
-	body := `{"enabled":false,"expected_revision":"not-a-revision"}`
+	body, err := json.Marshal(map[string]any{"enabled": false, "expected_revision": catalog.Revision})
+	testutil.FailErr(t, "marshal patch body", err)
 	patch := contractfixture.NewAuthedRequest(http.MethodPatch,
 		"/v1/extensions/packs/"+url.PathEscape("painted-wolf/plan"),
-		bytes.NewReader([]byte(body)))
+		bytes.NewReader(body))
 	patch.Header.Set("Content-Type", "application/json")
 	resp := httptest.NewRecorder()
 	srv.ServeHTTP(resp, patch)
-	if resp.Code == http.StatusServiceUnavailable {
-		t.Fatalf("suggestion switch off refused a catalog mutation: %s", resp.Body.String())
+	if resp.Code != http.StatusOK {
+		t.Fatalf("suggestion switch off refused or failed catalog mutation: status=%d body=%s", resp.Code, resp.Body.String())
 	}
 }
 

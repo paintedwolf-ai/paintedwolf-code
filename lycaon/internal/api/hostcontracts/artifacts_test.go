@@ -143,6 +143,10 @@ func TestHandleUploadLiveToolRecordingPersistsMP4(t *testing.T) {
 			if got := fetch.Header().Get("Content-Type"); got != wantMIME {
 				t.Fatalf("fetched content type = %q want %q", got, wantMIME)
 			}
+			wantBody := []byte("movie " + mimeType)
+			if got := fetch.Body.Bytes(); !bytes.Equal(got, wantBody) {
+				t.Fatalf("fetched bytes = %q want %q", got, wantBody)
+			}
 		})
 	}
 
@@ -195,7 +199,7 @@ func TestHandleSessionArtifact_roundTrip(t *testing.T) {
 		t.Fatalf("content-type = %q", ct)
 	}
 	if got := rec.Body.Bytes(); !bytes.Equal(got, visual.TestPNG1x1Bytes()) {
-		t.Fatalf("bytes mismatch: len=%d want len=%d", len(got), len(visual.TestPNG1x1Bytes()))
+		t.Fatalf("bytes mismatch: got %d bytes, want exact %d-byte PNG", len(got), len(visual.TestPNG1x1Bytes()))
 	}
 }
 
@@ -536,7 +540,11 @@ func TestHandleArtifacts_durableRestartFetchAndGallery(t *testing.T) {
 		t.Fatalf("content-type = %q", ct)
 	}
 	if got := fetch.Body.Bytes(); !bytes.Equal(got, png) {
+<<<<<<< HEAD
 		t.Fatalf("fetch bytes mismatch: len=%d want len=%d", len(got), len(png))
+=======
+		t.Fatalf("fetch bytes mismatch: got %d bytes, want exact %d-byte PNG", len(got), len(png))
+>>>>>>> a67316832e8 (fix(api): repair model/project/prompt/settings/source admin rules and strengthen batch 2 contract tests)
 	}
 
 	gallery := httptest.NewRecorder()

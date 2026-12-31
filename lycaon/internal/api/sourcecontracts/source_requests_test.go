@@ -463,10 +463,11 @@ func buildDurableSourceOpCases(
 	srv *hostapi.Server,
 	projectID, root, rootID, seedRenameID string,
 	watchOp func(string) chan fileops.Request,
+	serveAsync func(*http.Request) *httptest.ResponseRecorder,
 	mustJSON func(any) []byte,
 ) []durableSourceOpCase {
 	t.Helper()
-	cases := buildDurableHistoryOpCases(t, srv, projectID, root, rootID, seedRenameID, watchOp, mustJSON)
+	cases := buildDurableHistoryOpCases(t, srv, projectID, root, rootID, seedRenameID, watchOp, serveAsync, mustJSON)
 	return append(cases, buildDurableEntryOpCases(t, projectID, root, rootID, mustJSON)...)
 }
 
@@ -475,10 +476,11 @@ func buildDurableHistoryOpCases(
 	srv *hostapi.Server,
 	projectID, root, rootID, seedRenameID string,
 	watchOp func(string) chan fileops.Request,
+	serveAsync func(*http.Request) *httptest.ResponseRecorder,
 	mustJSON func(any) []byte,
 ) []durableSourceOpCase {
 	t.Helper()
-	var extraRenameID string
+	var extraRenameID, redoSeedID string
 	return []durableSourceOpCase{
 		{
 			name:          "undo",
@@ -497,8 +499,7 @@ func buildDurableHistoryOpCases(
 				testutil.FailErr(t, "seed extra file", os.WriteFile(filepath.Join(root, "extra.txt"), []byte("tmp"), 0o600))
 				extraRenameID = uuid.NewString()
 				extraCh := watchOp(extraRenameID)
-				rec := httptest.NewRecorder()
-				srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+projectID+"/source/rename?checkout_target=project", bytes.NewReader(mustJSON(wire.RenameProjectSourceRequest{
+				rec := serveAsync(contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+projectID+"/source/rename?checkout_target=project", bytes.NewReader(mustJSON(wire.RenameProjectSourceRequest{
 					OperationID: extraRenameID, RootID: rootID, From: "extra.txt", To: "extra-moved.txt",
 				}))))
 				if rec.Code != http.StatusAccepted {
@@ -511,8 +512,7 @@ func buildDurableHistoryOpCases(
 				// Undo extraRenameID so seedRenameID is once again the undo head.
 				undoExtraID := uuid.NewString()
 				undoExtraCh := watchOp(undoExtraID)
-				rec := httptest.NewRecorder()
-				srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+projectID+"/source/history/undo?checkout_target=project", bytes.NewReader(mustJSON(wire.SourceHistoryMutationRequest{
+				rec := serveAsync(contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+projectID+"/source/history/undo?checkout_target=project", bytes.NewReader(mustJSON(wire.SourceHistoryMutationRequest{
 					OperationID: undoExtraID, ExpectedEntryID: extraRenameID,
 				}))))
 				if rec.Code != http.StatusAccepted {
@@ -538,30 +538,30 @@ func buildDurableHistoryOpCases(
 			},
 			body: func(opID string) []byte {
 				return mustJSON(wire.SourceHistoryMutationRequest{
-					OperationID: opID, ExpectedEntryID: seedRenameID,
+					OperationID: opID, ExpectedEntryID: redoSeedID,
 				})
 			},
 			prepareFail: func() {
-				// Redo seedRenameID once so history.Redo is empty and the first redo attempt fails.
-				prepRedoID := uuid.NewString()
-				prepRedoCh := watchOp(prepRedoID)
-				rec := httptest.NewRecorder()
-				srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+projectID+"/source/history/redo?checkout_target=project", bytes.NewReader(mustJSON(wire.SourceHistoryMutationRequest{
-					OperationID: prepRedoID, ExpectedEntryID: seedRenameID,
+				// Seed an independent rename so redo does not depend on undo subtest order;
+				// history.Redo is empty right after rename, so the first redo attempt fails with 409.
+				testutil.FailErr(t, "seed redo file", os.WriteFile(filepath.Join(root, "redo-hist.txt"), []byte("redo-bytes"), 0o600))
+				redoSeedID = uuid.NewString()
+				seedCh := watchOp(redoSeedID)
+				rec := serveAsync(contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+projectID+"/source/rename?checkout_target=project", bytes.NewReader(mustJSON(wire.RenameProjectSourceRequest{
+					OperationID: redoSeedID, RootID: rootID, From: "redo-hist.txt", To: "moved/redo-hist.txt",
 				}))))
 				if rec.Code != http.StatusAccepted {
-					t.Fatalf("prep redo status = %d, want 202 (body=%s)", rec.Code, rec.Body.String())
+					t.Fatalf("seed redo rename status = %d, want 202 (body=%s)", rec.Code, rec.Body.String())
 				}
-				awaitTerminalSourceOperation(t, srv, projectID, prepRedoID, prepRedoCh, wire.SourceOperationStateCompleted, http.StatusOK)
+				awaitTerminalSourceOperation(t, srv, projectID, redoSeedID, seedCh, wire.SourceOperationStateCompleted, http.StatusOK)
 			},
 			wantFailStatus: http.StatusConflict,
 			fixCondition: func() {
-				// Undo seedRenameID so seedRenameID is back at the redo head.
+				// Undo redoSeedID so redoSeedID is at the redo head.
 				prepUndoID := uuid.NewString()
 				prepUndoCh := watchOp(prepUndoID)
-				rec := httptest.NewRecorder()
-				srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+projectID+"/source/history/undo?checkout_target=project", bytes.NewReader(mustJSON(wire.SourceHistoryMutationRequest{
-					OperationID: prepUndoID, ExpectedEntryID: seedRenameID,
+				rec := serveAsync(contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+projectID+"/source/history/undo?checkout_target=project", bytes.NewReader(mustJSON(wire.SourceHistoryMutationRequest{
+					OperationID: prepUndoID, ExpectedEntryID: redoSeedID,
 				}))))
 				if rec.Code != http.StatusAccepted {
 					t.Fatalf("prep undo status = %d, want 202 (body=%s)", rec.Code, rec.Body.String())
@@ -570,10 +570,10 @@ func buildDurableHistoryOpCases(
 			},
 			wantOKStatus: http.StatusOK,
 			verifyEffect: func() {
-				raw, err := os.ReadFile(filepath.Join(root, "moved", "hist.txt"))
+				raw, err := os.ReadFile(filepath.Join(root, "moved", "redo-hist.txt"))
 				testutil.FailErr(t, "read redone file", err)
-				if string(raw) != "history-bytes" {
-					t.Fatalf("redone file = %q, want %q", raw, "history-bytes")
+				if string(raw) != "redo-bytes" {
+					t.Fatalf("redone file = %q, want %q", raw, "redo-bytes")
 				}
 			},
 		},
@@ -688,13 +688,47 @@ func TestDurableSourceOperationsRetryAllSixKindsAndExcludeSynchronousReplace(t *
 		d.Source.EditorDocuments = editordoc.New(editordoctest.NewStore(database), ledger, ledger.History, d.Core.Projects, documentcore.New)
 	})
 	root := t.TempDir()
+	trashDir := t.TempDir()
+	srv.Sources.Mutations.SourceMutations.Effects.SetTrashMover(func(_ context.Context, absPath string) (desktoptrash.Receipt, error) {
+		dest := filepath.Join(trashDir, filepath.Base(absPath)+"-"+uuid.NewString())
+		if err := os.Rename(absPath, dest); err != nil {
+			return desktoptrash.Receipt{}, err
+		}
+		return desktoptrash.Receipt{Path: dest}, nil
+	})
 	p, err := projecttest.CreateWithRoot(t.Context(), srv.Sources.Workspace.ProjectRegistry, root)
 	testutil.FailErr(t, "create project", err)
 	rootID := p.Roots[0].ID
 
+	// Hold background work while each async HTTP request is in flight so SyncWindow
+	// deterministically returns 202 Accepted before the operation completes.
+	var holdMu sync.Mutex
+	var holdRelease chan struct{}
+	srv.Sources.Mutations.FileOperations.HoldBeforeWorkForTest(func(ctx context.Context, _ fileops.Request) {
+		holdMu.Lock()
+		ch := holdRelease
+		holdMu.Unlock()
+		if ch == nil {
+			return
+		}
+		select {
+		case <-ch:
+		case <-ctx.Done():
+		}
+	})
 	expired := make(chan struct{})
 	close(expired)
 	srv.Sources.Mutations.SyncWindow = func(context.Context) <-chan struct{} { return expired }
+	serveAsync := func(req *http.Request) *httptest.ResponseRecorder {
+		release := make(chan struct{})
+		holdMu.Lock()
+		holdRelease = release
+		holdMu.Unlock()
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		close(release)
+		return rec
+	}
 
 	var obsMu sync.Mutex
 	obsChans := map[string]chan fileops.Request{}
@@ -727,8 +761,7 @@ func TestDurableSourceOperationsRetryAllSixKindsAndExcludeSynchronousReplace(t *
 	testutil.FailErr(t, "seed history note", os.WriteFile(filepath.Join(root, "hist.txt"), []byte("history-bytes"), 0o600))
 	seedRenameID := uuid.NewString()
 	seedCh := watchOp(seedRenameID)
-	seedRec := httptest.NewRecorder()
-	srv.ServeHTTP(seedRec, contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+p.ID+"/source/rename?checkout_target=project", bytes.NewReader(mustJSON(wire.RenameProjectSourceRequest{
+	seedRec := serveAsync(contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+p.ID+"/source/rename?checkout_target=project", bytes.NewReader(mustJSON(wire.RenameProjectSourceRequest{
 		OperationID: seedRenameID, RootID: rootID, From: "hist.txt", To: "moved/hist.txt",
 	}))))
 	if seedRec.Code != http.StatusAccepted {
@@ -736,8 +769,7 @@ func TestDurableSourceOperationsRetryAllSixKindsAndExcludeSynchronousReplace(t *
 	}
 	awaitTerminalSourceOperation(t, srv, p.ID, seedRenameID, seedCh, wire.SourceOperationStateCompleted, http.StatusOK)
 
-	// Order undo and redo first so seedRenameID is the active history head.
-	cases := buildDurableSourceOpCases(t, srv, p.ID, root, rootID, seedRenameID, watchOp, mustJSON)
+	cases := buildDurableSourceOpCases(t, srv, p.ID, root, rootID, seedRenameID, watchOp, serveAsync, mustJSON)
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -754,8 +786,7 @@ func TestDurableSourceOperationsRetryAllSixKindsAndExcludeSynchronousReplace(t *
 			} else {
 				initReq = contractfixture.NewAuthedRequest(tc.method, tc.path(opID), nil)
 			}
-			initRec := httptest.NewRecorder()
-			srv.ServeHTTP(initRec, initReq)
+			initRec := serveAsync(initReq)
 			if initRec.Code != http.StatusAccepted {
 				t.Fatalf("%s initial status = %d, want 202 (body=%s)", tc.name, initRec.Code, initRec.Body.String())
 			}
@@ -767,8 +798,7 @@ func TestDurableSourceOperationsRetryAllSixKindsAndExcludeSynchronousReplace(t *
 			tc.fixCondition()
 			retryReq := contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+p.ID+"/source/operations/"+opID+"/retry", nil)
 			retryReq.Header.Del("Content-Type")
-			retryRec := httptest.NewRecorder()
-			srv.ServeHTTP(retryRec, retryReq)
+			retryRec := serveAsync(retryReq)
 			if retryRec.Code != http.StatusAccepted {
 				t.Fatalf("%s retry status = %d, want 202 (body=%s)", tc.name, retryRec.Code, retryRec.Body.String())
 			}
