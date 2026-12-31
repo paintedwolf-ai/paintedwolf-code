@@ -1,7 +1,7 @@
 import { createRoot, createSignal, flush } from "solid-js";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { createChatWorkflowState } from "./chat-workflow-state.ts";
-import type { WorkflowSummary } from "../../api/types.ts";
+import type { WorkflowRun, WorkflowSummary } from "../../api/types.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { stubClient } from "../../test/client-fixture.ts";
@@ -415,5 +415,57 @@ describe("createChatWorkflowState", () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(appStore.state.workflowCatalog).toEqual([]);
+  });
+
+  it.each(["start", "pause", "resume", "advance", "exit"] as const)("tells an accepted %s from its failed refresh", async (command) => {
+    const run: WorkflowRun = {
+      id: "run-1", session_id: "sess-1", workflow_id: "plan", workflow_version: "1.0.0", revision: 4,
+      attach_policy: "session_create", status: "running", current_phase: "intake", created_at: "t", updated_at: "t",
+    };
+    const plan: WorkflowSummary = { id: "plan", version: "1.0.0", name: "Plan", trigger: "/plan" };
+    const appStore = createAppStore();
+    appStore.actions.setCurrentSession({
+      mode: "agent", started: true, root_session_id: "sess-1", id: "sess-1",
+      owner_person_id: "00000000-0000-4000-8000-000000000002", project_id: "proj-1", posture: "build",
+      status: "idle", created_at: "t", activity_at: "t", updated_at: "t",
+    });
+    appStore.actions.setWorkflowState("sess-1", appStore.state.sessionViewEpoch, {
+      activeWorkflowRun: command === "start" ? undefined : run,
+      workflowRuns: command === "start" ? [] : [run],
+      workflowCatalog: [plan],
+      blueprints: [],
+    });
+    const accepted = vi.fn().mockResolvedValue(run);
+    const client = stubClient({
+      startWorkflowRun: accepted, pauseWorkflowRun: accepted, resumeWorkflowRun: accepted,
+      advanceWorkflowRun: accepted, exitWorkflowRun: accepted,
+      getActiveWorkflowRun: vi.fn().mockRejectedValue(new Error("Connection lost")),
+      listSessionWorkflowRuns: vi.fn().mockResolvedValue({ runs: [] }),
+      listWorkflows: vi.fn().mockResolvedValue([plan]),
+      listBlueprints: vi.fn().mockResolvedValue([]),
+    });
+    const workflow = mountWorkflow({
+      appStore, projects: emptyProjects, sessionId: () => "sess-1", projectDir: () => "/repo",
+      catalogRun: () => null, workflowsOpen: () => false, setWorkflowsOpen: vi.fn(), scrollToRun: vi.fn(),
+      clientOrThrow: () => client,
+    });
+
+    if (command === "start") workflow.startProposalWorkflow({ workflow_id: "plan", workflow_version: "1.0.0" });
+    else if (command === "pause") workflow.bindPause();
+    else if (command === "resume") workflow.bindResume();
+    else if (command === "advance") workflow.bindAdvance();
+    else workflow.bindExit("Plan is done");
+
+    await vi.waitFor(() => expect(workflow.error()).toBe(
+      `Workflow ${command === "start" ? "started" : "updated"}, but refreshing workflow state failed: Connection lost`,
+    ));
+    await vi.waitFor(() => expect(workflow.busy()).toBe(false));
+    if (command === "start") {
+      expect(accepted).toHaveBeenCalledExactlyOnceWith("sess-1", expect.objectContaining({ workflow_id: "plan", workflow_version: "1.0.0" }));
+    } else {
+      expect(accepted).toHaveBeenCalledExactlyOnceWith("run-1", {
+        expected_revision: 4, ...(command === "exit" ? { reason: "Plan is done" } : {}),
+      });
+    }
   });
 });
