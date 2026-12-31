@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostresources"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -217,6 +218,7 @@ func (e *Executor) ReviewProgramCallCapabilities(
 	if request != nil {
 		tc.Execution.ProcessControl, tc.Execution.CredentialStore, tc.Execution.HostExecution = request.ProcessControl, request.CredentialStore, request.HostExecution
 	}
+	ctx, _ = withCallApprovals(ctx, tc)
 	ctx, err = reviewPreInvokeApprovals(e, ctx, tool, profileID, args, inspectArgs, tc, request, true)
 	if err != nil {
 		return ctx, nil, tc, err
@@ -289,23 +291,17 @@ func (e *Executor) applyPreInvokePolicy(
 		return args, nil
 	}
 	ctx = withReviewedNativeControlPlaneReads(ctx, *tc)
-	// The call's one card carried every tool-policy reason decided before the
-	// run. A reached stage may run under a different identity than the one
-	// decided, so its review records all of them; coverage still requires each
-	// reason the stage cites to have been on that card.
-	if approvedByTool, ok := ctx.Value(preInvokeToolPolicyApprovedKey{}).(map[string]preInvokeToolPolicyApproved); ok {
-		var final *hitl.CheckpointResponse
+	// A card approves what it showed: the command as a whole, and each stage
+	// whose words were known then.
+	call, _ := ctx.Value(callApprovalsKey{}).(*callApprovals)
+	reachedAction := reachedActionKey(e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq))
+	if approvals, final := call.covering(*tc, reachedAction); len(approvals) > 0 {
 		fileAccess := slices.Clone(tc.Files.ApprovedFileAccess)
-		for _, key := range slices.Sorted(maps.Keys(approvedByTool)) {
-			preApproved := approvedByTool[key]
-			if !hitl.CheckpointAuthorizes(preApproved.final) || preApproved.approval == nil {
-				continue
-			}
-			fileAccess = append(fileAccess, preApproved.approval.FileAccess...)
+		for _, approval := range approvals {
+			fileAccess = append(fileAccess, approval.FileAccess...)
 			tc.Files.ApprovedFileAccess = fileAccess
 			priorEval := e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
-			tc.RecordCurrentActionReview(args, confReq, proposedActionFromPolicy(priorEval), preApproved.approval)
-			final = preApproved.final
+			tc.RecordCurrentActionReview(args, confReq, proposedActionFromPolicy(priorEval), approval)
 		}
 		if final != nil {
 			priorEval := e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
@@ -359,6 +355,7 @@ func (e *Executor) applyPreInvokePolicy(
 		if reviewedApproval == nil {
 			break
 		}
+		call.addReached(reachedAction, reviewedApproval)
 		tc.Files.ApprovedFileAccess = append(slices.Clone(tc.Files.ApprovedFileAccess), reviewedApproval.FileAccess...)
 		if e.Boundary.pathGrantsSource != nil {
 			tc.Files.PathGrants = e.Boundary.pathGrants(*tc)
@@ -379,6 +376,18 @@ func (e *Executor) applyPreInvokePolicy(
 		}
 	}
 	return args, nil
+}
+
+// reachedActionKey is the exact action of a program's stage in its directory.
+func reachedActionKey(eval platform.PolicyContext) string {
+	if eval.NativeOperation == nil {
+		return ""
+	}
+	key := hitl.ActionKeyForCurrentReview(proposedActionFromPolicy(eval))
+	if key == "" {
+		return ""
+	}
+	return "action\x00" + key + "\x00" + eval.NativeOperation.Invocation().Scope.Directory
 }
 
 func (b *Boundary) preflightFileAccess(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext) error {

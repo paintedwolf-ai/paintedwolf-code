@@ -47,6 +47,10 @@ type pipelineCheckpointMgr struct {
 	writeRootRT *approvalstate.SandboxPathGrantRuntime
 	readPathRT  *approvalstate.SandboxPathGrantRuntime
 	decline     bool
+	// once answers for the shown action alone, without a grant for the chat.
+	once bool
+	// whileOpen runs between a card's request and its answer.
+	whileOpen func()
 }
 
 func (m *pipelineCheckpointMgr) RequestCheckpoint(_ context.Context, req hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
@@ -68,6 +72,13 @@ func (m *pipelineCheckpointMgr) RequestCheckpoint(_ context.Context, req hitl.Ch
 
 func (m *pipelineCheckpointMgr) PollCheckpoint(_ context.Context, checkpointID string) (*hitl.CheckpointResponse, error) {
 	m.mu.Lock()
+	whileOpen := m.whileOpen
+	m.whileOpen = nil
+	m.mu.Unlock()
+	if whileOpen != nil {
+		whileOpen()
+	}
+	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.decline {
 		return &hitl.CheckpointResponse{
@@ -83,7 +94,7 @@ func (m *pipelineCheckpointMgr) PollCheckpoint(_ context.Context, checkpointID s
 	var chosen hitl.ApprovalOption
 	found := false
 	for _, opt := range plan.Options {
-		if !opt.Disabled && opt.DecisionAction == hitl.ApprovalOptionApprove && opt.Rung == hitl.ApprovalRungChat {
+		if !m.once && !opt.Disabled && opt.DecisionAction == hitl.ApprovalOptionApprove && opt.Rung == hitl.ApprovalRungChat {
 			chosen, found = opt, true
 			break
 		}
@@ -634,4 +645,38 @@ func stubNativeOwners(af *askComposedFixture) *reachedNatives {
 		return owners, nil
 	}
 	return reached
+}
+
+// A card covers the stages it showed. One whose words only the run decides is
+// asked about when reached, once for the same action.
+func TestCardCoversOnlyTheStagesItShowed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		line  string
+		cards int
+	}{
+		"all known":           {"cat a.txt; cat 'b.txt'; eval 'cat a.txt'", 1},
+		"pattern":             {"cat a.txt; cat *.txt", 2},
+		"variable":            {"cat a.txt; F=b.txt; cat $F", 2},
+		"same action again":   {"for i in 1 2 3; do F=b.txt; cat $F; done", 1},
+		"variable shown once": {"cat b.txt; F=b.txt; cat $F", 1},
+		"built by eval":       {`cat a.txt; F=b.txt; eval "cat $F"`, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			af, mgr := newPipelineApprovalFixtureWith(t, []settings.ApprovalRule{{Category: settings.ApprovalCategoryTool, Pattern: "cat", Effect: settings.ApprovalEffectAsk}}, nil)
+			mgr.once = true
+			for _, file := range []string{"a.txt", "b.txt"} {
+				testutil.FailErr(t, "write "+file, os.WriteFile(filepath.Join(af.Dir, file), []byte("text\n"), 0o600))
+			}
+			out, err := af.Invoke(t, t.Context(), "command", map[string]any{"command": tc.line}, func(ctx context.Context, args map[string]any, call tools.ToolContext) (string, error) {
+				return af.Runtime.Executor.Invoke(ctx, "command", args, call)
+			})
+			testutil.FailErr(t, "run "+tc.line, err)
+			if got := decodeOutcome(t, out); got.Status != 0 {
+				t.Fatalf("%s = %+v", tc.line, got)
+			}
+			if got := mgr.cardCount(); got != tc.cards {
+				t.Errorf("cards = %d, want %d: %s", got, tc.cards, cardTitles(mgr))
+			}
+		})
+	}
 }

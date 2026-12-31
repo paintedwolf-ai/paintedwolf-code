@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
@@ -27,7 +28,6 @@ import (
 
 type capabilityReviewRootsKey struct{}
 type capabilityReviewSecretKey struct{}
-type preInvokeToolPolicyApprovedKey struct{}
 type preInvokeToolPolicyCaptureKey struct{}
 
 // Secret targets remain available until every capability replays the held subject.
@@ -37,16 +37,11 @@ func approveCapabilitySecretPermission(ctx context.Context, tc tools.ToolContext
 	}
 }
 
-type preInvokeToolPolicyApproved struct {
-	final    *hitl.CheckpointResponse
-	approval *hitl.ApprovalResult
-}
-
 type preparedPreInvokeCollection struct {
 	reviews             []*hitl.PreparedApproval
 	pendingEgress       []preRunEgressApproval
 	toolPolicyReviews   []*hitl.PreparedApproval
-	toolPolicyApprovals map[string]*hitl.ApprovalResult
+	toolPolicyApprovals []toolPolicyApproval
 	secretPermission    *hitl.SecretPermission
 }
 
@@ -134,14 +129,15 @@ func reviewPreInvokeApprovals(
 	}
 	commitPreRunEgressApprovals(e, ctx, collected.pendingEgress)
 	if len(collected.toolPolicyApprovals) > 0 {
-		approvedByTool := make(map[string]preInvokeToolPolicyApproved, len(collected.toolPolicyApprovals))
-		for evalTool, approval := range collected.toolPolicyApprovals {
-			approvedByTool[evalTool] = preInvokeToolPolicyApproved{
-				final:    final,
-				approval: approval,
+		var record *callApprovals
+		ctx, record = withCallApprovals(ctx, tc)
+		record.addCard(final, collected.toolPolicyApprovals)
+		reached := reachedActionKey(e.Boundary.preInvokePolicyContext(tool, profileID, inspectArgs, tc, confReq))
+		for _, item := range collected.toolPolicyApprovals {
+			if item.words == "" {
+				record.addReached(reached, item.approval)
 			}
 		}
-		ctx = context.WithValue(ctx, preInvokeToolPolicyApprovedKey{}, approvedByTool)
 	}
 	if raise.SecretScreenHit && collected.secretPermission != nil {
 		ctx = context.WithValue(ctx, capabilityReviewSecretKey{}, collected.secretPermission)
@@ -420,8 +416,10 @@ func (e *Executor) collectToolPolicyReviews(
 			executionPrepared
 
 		// stage is the reached command a stage evaluation decides; the entry's
-		// own evaluation has none.
-		evalPolicy := func(evalTool string, stage toolcontract.CommandSpecification, evalArgs map[string]any) error {
+		// own evaluation has none. A stage whose words the run still decides is
+		// asked about when reached; here only a deny rule answers for it.
+		reachedAsks := false
+		evalPolicy := func(evalTool string, stage toolcontract.CommandSpecification, words string, undecided bool, evalArgs map[string]any) error {
 			evalTC := prepTC
 			reached := stage.Name != ""
 			unbound := false
@@ -465,16 +463,20 @@ func (e *Executor) collectToolPolicyReviews(
 					return e.stageDenyRule(prepCtx, evalTool, profileID, evalArgs, evalTC, evalConfReq)
 				}
 			}
+			if undecided {
+				var review *hitl.PreparedApproval
+				if errors.As(policyErr, &review) {
+					reachedAsks = true
+					return nil
+				}
+			}
 			review, cErr := collect(policyErr)
 			if cErr != nil {
 				return cErr
 			}
 			if review != nil {
 				out.toolPolicyReviews = append(out.toolPolicyReviews, review)
-				if out.toolPolicyApprovals == nil {
-					out.toolPolicyApprovals = map[string]*hitl.ApprovalResult{}
-				}
-				out.toolPolicyApprovals[evalTool] = capturedApproval
+				out.toolPolicyApprovals = append(out.toolPolicyApprovals, toolPolicyApproval{words: words, approval: capturedApproval})
 			}
 			return nil
 		}
@@ -488,17 +490,17 @@ func (e *Executor) collectToolPolicyReviews(
 			stageTool := e.Metadata.registry.ProgramStageTool(op.Tool, op.Command)
 			review := op.Review
 			review.OperationID = stageTool
-			opKey := stageTool + "\x00" + strings.Join(op.Argv, "\x00")
+			opKey := stageTool + "\x00" + strconv.FormatBool(op.Undecided) + "\x00" + strings.Join(op.Argv, "\x00")
 			if evaluatedLowered[opKey] {
 				continue
 			}
 			evaluatedLowered[opKey] = true
-			if err := evalPolicy(stageTool, op.Spec, review.Arguments()); err != nil {
+			if err := evalPolicy(stageTool, op.Spec, stageWords(op.Argv), op.Undecided, review.Arguments()); err != nil {
 				return err
 			}
 		}
-		if len(out.reviews) > 0 {
-			if err := evalPolicy(tool, toolcontract.CommandSpecification{}, inspectArgs); err != nil {
+		if len(out.reviews) > 0 || reachedAsks {
+			if err := evalPolicy(tool, toolcontract.CommandSpecification{}, "", false, inspectArgs); err != nil {
 				return err
 			}
 		}
