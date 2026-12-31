@@ -564,7 +564,7 @@ func (q *Queries) GetCodeScan(ctx context.Context, id string) (CodeScans, error)
 
 const getLandedChangeForScan = `-- name: GetLandedChangeForScan :one
 SELECT id, worker_job_id, canonical_path, delegation_id, workflow_run_id,
-       changed_paths_json, deleted_paths_json, scan_required, scan_id, created_at
+       changed_paths_json, deleted_paths_json, scan_required, scan_id, created_at, undone_at
 FROM landed_changes
 WHERE scan_id = ?
 `
@@ -583,6 +583,7 @@ func (q *Queries) GetLandedChangeForScan(ctx context.Context, scanID sql.NullStr
 		&i.ScanRequired,
 		&i.ScanID,
 		&i.CreatedAt,
+		&i.UndoneAt,
 	)
 	return i, err
 }
@@ -1077,10 +1078,10 @@ func (q *Queries) LatestCoveringFindingSetBase(ctx context.Context, arg LatestCo
 
 const latestRequiredLandedChangeForSession = `-- name: LatestRequiredLandedChangeForSession :one
 SELECT lc.id, lc.worker_job_id, lc.canonical_path, lc.delegation_id, lc.workflow_run_id,
-       lc.changed_paths_json, lc.deleted_paths_json, lc.scan_required, lc.scan_id, lc.created_at
+       lc.changed_paths_json, lc.deleted_paths_json, lc.scan_required, lc.scan_id, lc.created_at, lc.undone_at
 FROM landed_changes lc
 JOIN worker_jobs wj ON wj.id = lc.worker_job_id
-WHERE wj.parent_session_id = ? AND lc.scan_required = 1
+WHERE wj.parent_session_id = ? AND lc.scan_required = 1 AND lc.undone_at IS NULL
 ORDER BY lc.rowid DESC
 LIMIT 1
 `
@@ -1099,6 +1100,7 @@ func (q *Queries) LatestRequiredLandedChangeForSession(ctx context.Context, pare
 		&i.ScanRequired,
 		&i.ScanID,
 		&i.CreatedAt,
+		&i.UndoneAt,
 	)
 	return i, err
 }

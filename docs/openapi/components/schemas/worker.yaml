@@ -325,12 +325,15 @@ components:
       - session_unusable
     WorkerResultDisposition:
       type: string
-      description: What became of a worker's latest result.
+      description: |
+        What became of a worker's latest result. undone is a landing whose files
+        a rewind took back.
       enum:
       - unaccounted
       - accounted
       - open
       - landed
+      - undone
       - rejected
       - shelved
     WorkerMergeStatus:

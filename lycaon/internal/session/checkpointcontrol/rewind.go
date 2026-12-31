@@ -465,4 +465,6 @@ func (m *Rewinds) publishRewound(ctx context.Context, sessionID string) {
 	}
 	m.events.PublishSession(ctx, sess.ProjectID, sessionID,
 		sess.Status, lastMessage)
+	// The rows below a removed turn also carried worker results the board shows.
+	m.events.PublishBoard(ctx, sess.ProjectID, sessionID)
 }

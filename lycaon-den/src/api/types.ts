@@ -11155,10 +11155,11 @@ export interface components {
          */
         WorkerStateReason: "queued" | "parked" | "approval_wait" | "prerequisite" | "run_paused" | "result_unaccounted" | "changes_unresolved" | "no_report" | "recovery_required" | "withdrawn" | "session_unusable";
         /**
-         * @description What became of a worker's latest result.
+         * @description What became of a worker's latest result. undone is a landing whose files
+         *     a rewind took back.
          * @enum {string}
          */
-        WorkerResultDisposition: "unaccounted" | "accounted" | "open" | "landed" | "rejected" | "shelved";
+        WorkerResultDisposition: "unaccounted" | "accounted" | "open" | "landed" | "undone" | "rejected" | "shelved";
         /**
          * @description Lifecycle of a write overlay. Every transition is an explicit event the coordinator can observe; there is no silent skipped state.
          * @enum {string}

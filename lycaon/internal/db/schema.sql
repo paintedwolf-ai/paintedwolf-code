@@ -2807,7 +2807,10 @@ CREATE TABLE IF NOT EXISTS landed_changes (
     deleted_paths_json TEXT NOT NULL DEFAULT '[]' CHECK (deleted_paths_json = '' OR json_valid(deleted_paths_json)),
     scan_required INTEGER NOT NULL DEFAULT 0 CHECK (scan_required IN (0, 1)),
     scan_id TEXT UNIQUE REFERENCES code_scans(id) ON DELETE SET NULL,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    -- When a rewind removed the turn that landed the change and took its files
+    -- back. The landing stays on record; it is current only while this is null.
+    undone_at TEXT
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS idx_landed_changes_delegation_created
@@ -6730,12 +6733,12 @@ CREATE VIEW worker_round_changes AS
 SELECT facts.*,
        COALESCE(facts.changed, facts.awaiting_decision, 0) AS file_result
 FROM (
-    SELECT r.*, res.id AS result_id, d.change_state, d.accounted_at, d.shelve_reason,
+    SELECT r.*, res.id AS result_id, d.change_state, l.undone_at, d.accounted_at, d.shelve_reason,
            CASE
                WHEN r.settled_at IS NULL OR j.id IS NULL OR res.id IS NULL THEN NULL
                WHEN r.checkpoint_id IS NOT NULL THEN
                    r.checkpoint_id != ''
-               WHEN l.id IS NOT NULL AND (
+               WHEN l.worker_job_id = j.id AND (
                    json_array_length(NULLIF(l.changed_paths_json, '')) > 0 OR
                    json_array_length(NULLIF(l.deleted_paths_json, '')) > 0
                ) THEN 1
@@ -6751,5 +6754,5 @@ FROM (
     LEFT JOIN worker_jobs j ON j.id = r.job_id
     LEFT JOIN worker_results res ON res.worker_job_id = r.job_id
     LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
-    LEFT JOIN landed_changes l ON l.id = d.landed_change_id AND l.worker_job_id = j.id
+    LEFT JOIN landed_changes l ON l.id = d.landed_change_id
 ) facts;

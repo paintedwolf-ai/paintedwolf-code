@@ -38,7 +38,7 @@ type RoundFrame struct {
 	InstructionsOmitted int
 	// Workspace is retained, refreshed or reset; empty on a first round.
 	Workspace string
-	// PriorChange is landed, rejected, shelved or open for the latest
+	// PriorChange is landed, undone, rejected, shelved or open for the latest
 	// earlier round that changed files; empty when none did.
 	PriorChange string
 	// EarlierResults are the handles of the worker's settled rounds, oldest
@@ -191,7 +191,7 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 		if pErr == nil {
 			rev.PriorResultID = prior.ResultID
 			rev.PriorSettledAt = prior.SettledAt
-			rev.PriorChange = prior.ChangeState
+			rev.PriorChange = CurrentChange(prior.ChangeState, prior.UndoneAt)
 		}
 		prep, prepErr := s.q.GetLatestWorkerWorkspacePreparation(ctx, w.ID)
 		if prepErr != nil && !db.IsNoRows(prepErr) {
@@ -232,7 +232,7 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 		// A preparation made after the earlier change settled was this round's.
 		if rev.PrepCreatedAt != "" && rev.PriorSettledAt != "" && rev.PrepCreatedAt > rev.PriorSettledAt {
 			switch frame.PriorChange {
-			case ChangeLanded:
+			case ChangeLanded, ChangeUndone:
 				frame.Workspace = WorkspaceRefreshed
 			case ChangeRejected:
 				frame.Workspace = WorkspaceReset

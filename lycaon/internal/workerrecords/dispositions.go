@@ -17,6 +17,19 @@ const (
 	ChangeShelved  = "shelved"
 )
 
+// ChangeUndone is what a landed change is once a rewind took its files back.
+// The landing itself stays recorded as landed.
+const ChangeUndone = "undone"
+
+// CurrentChange is what a recorded change state means now: a landing counts
+// as landed only until a rewind undoes it.
+func CurrentChange(changeState, undoneAt string) string {
+	if changeState == ChangeLanded && undoneAt != "" {
+		return ChangeUndone
+	}
+	return changeState
+}
+
 // Dispositions a settled result has before its changes reach a change state.
 const (
 	ResultUnaccounted = "unaccounted"
@@ -24,7 +37,7 @@ const (
 	ResultOpen        = "open"
 )
 
-// ResultDisposition names what became of a settled result: its change state,
+// ResultDisposition names what became of a settled result: its current change,
 // else open for a file result, else whether it was accounted for.
 func ResultDisposition(changeState string, fileResult bool, accountedAt string) string {
 	switch {
@@ -55,16 +68,20 @@ type Disposition struct {
 	ChangeState          string             `json:"change_state,omitempty"`
 	ChangeOperationID    string             `json:"change_operation_id,omitempty"`
 	LandedChangeID       string             `json:"landed_change_id,omitempty"`
+	UndoneAt             string             `json:"undone_at,omitempty"`
 	ShelveReason         string             `json:"shelve_reason,omitempty"`
 	ChangedAt            string             `json:"changed_at,omitempty"`
 	CriteriaOutcomes     []CriterionOutcome `json:"criteria_outcomes,omitempty"`
 }
 
-func dispositionFromRow(d db.WorkerResultDispositions) Disposition {
+// Current is what became of the result's changes as of now.
+func (d Disposition) Current() string { return CurrentChange(d.ChangeState, d.UndoneAt) }
+
+func dispositionFromRow(d db.GetWorkerResultDispositionRow) Disposition {
 	return Disposition{
 		ResultID: d.ResultID, WorkerID: d.WorkerID, AccountedOperationID: d.AccountedOperationID,
 		AccountedAt: d.AccountedAt.String, ChangeState: d.ChangeState, ChangeOperationID: d.ChangeOperationID,
-		LandedChangeID: d.LandedChangeID.String, ShelveReason: d.ShelveReason, ChangedAt: d.ChangedAt.String,
+		LandedChangeID: d.LandedChangeID.String, UndoneAt: d.UndoneAt, ShelveReason: d.ShelveReason, ChangedAt: d.ChangedAt.String,
 		CriteriaOutcomes: DecodeCriteriaOutcomes(d.CriteriaOutcomesJson),
 	}
 }
@@ -309,7 +326,7 @@ func (s *Store) Dispositions(ctx context.Context, actor Actor, workerID string) 
 	}
 	out := make([]Disposition, 0, len(rows))
 	for _, d := range rows {
-		out = append(out, dispositionFromRow(d))
+		out = append(out, dispositionFromRow(db.GetWorkerResultDispositionRow(d)))
 	}
 	return out, nil
 }
