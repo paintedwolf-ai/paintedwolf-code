@@ -30,8 +30,8 @@ import (
 
 type stubLimits struct{}
 
-func (stubLimits) WorkerSummaryMaxChars(context.Context, *api.Session) int {
-	return compaction.DefaultCompactionConfig().MaxWorkerSummaryChars
+func (stubLimits) WorkerSummaryMaxChars(context.Context, *api.Session) (int, error) {
+	return compaction.DefaultCompactionConfig().MaxWorkerSummaryChars, nil
 }
 
 type stubVerification struct{}
