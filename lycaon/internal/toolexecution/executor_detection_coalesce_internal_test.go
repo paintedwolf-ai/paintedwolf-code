@@ -401,7 +401,8 @@ func generateDeclaredForm(rng *rand.Rand, host string, form int) string {
 // it runs, the pre-run decision (refused, allowed, or asked with its gate,
 // reasons, and detection) equals the decision the real in-run hop makes for
 // that destination with nothing approved; and after the pre-run card is
-// approved, that in-run hop raises zero cards.
+// approved, that in-run hop raises zero cards. One refused destination refuses
+// the whole call before it runs, whatever its other destinations would get.
 //
 // Inputs are drawn directly from the shipped detection catalog, generated user
 // egress rules (allow/ask/deny), all transports/origins (attributed_host and
@@ -623,6 +624,15 @@ func TestPreRunEgressVerdictMatchesInRunHopProperty(t *testing.T) {
 			preByEP[k] = reviews[i]
 		}
 
+		// The package boundary holds the launched program. The host sends an http_request itself.
+		refusedHere := func(h string) bool {
+			h = strings.ToLower(h)
+			return denyHosts[h] || pkgExec && tool == "command" && !slices.Contains(tc.Files.PackageExecution.AllowedHosts, h)
+		}
+		if refused := slices.ContainsFunc(targets, func(target preRunEgressTarget) bool { return refusedHere(target.ep.Host) }); refused != (preErr != nil) {
+			t.Fatalf("I11 VIOLATION seed=%d iter=%d posture=%s pkg=%v: pre-run error %v, want a refusal: %v", seed, iter, posture, pkgExec, preErr, refused)
+		}
+
 		// Side 2: Real in-run hop oracle across EVERY transport egressproxy admits
 		// (NO reviewed recipients, fresh uncached ActionID).
 		for _, target := range targets {
@@ -652,7 +662,7 @@ func TestPreRunEgressVerdictMatchesInRunHopProperty(t *testing.T) {
 				confine.ForgetEgressAction(oracleCmd.SessionID, oracleCmd.ActionID)
 
 				if preErr != nil {
-					if inAllowed || len(inCards) != 0 {
+					if refusedHere(tEP.Host) && (inAllowed || len(inCards) != 0) {
 						t.Fatalf("I11 VIOLATION seed=%d iter=%d transport=%s posture=%s pkg=%v ep=%s:%d: pre-run refused (%v) but real in-run hop allowed=%v cards=%d",
 							seed, iter, transport, posture, pkgExec, tEP.Host, tEP.Port, preErr, inAllowed, len(inCards))
 					}
