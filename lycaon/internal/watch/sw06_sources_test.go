@@ -160,7 +160,7 @@ func TestSW06CoordinatorWorkAndParkAcrossWorkerDecisionAndFailure(t *testing.T) 
 		t.Fatal("expected parked wait lease to settle on worker failure")
 	}
 
-	// The same end told again is still the watch's to tell, and adds no match.
+	// The same end told again adds no match.
 	repeated, err := store.RecordWorkerEvent(t.Context(), "session-1", WorkerWatchEvent{
 		Kind:         "terminal",
 		WorkerHandle: "fixer",
@@ -173,8 +173,8 @@ func TestSW06CoordinatorWorkAndParkAcrossWorkerDecisionAndFailure(t *testing.T) 
 	var matches int
 	testutil.FailErr(t, "count the matches", database.QueryRowContext(t.Context(),
 		`SELECT COUNT(*) FROM watch_matches WHERE source_occurrence_id = 'worker_terminal:job-1'`).Scan(&matches))
-	if !repeated || matches != 1 {
-		t.Fatalf("the end told again: told by a watch = %t, matches = %d", repeated, matches)
+	if repeated || matches != 1 {
+		t.Fatalf("the end told again: recorded = %t, matches = %d", repeated, matches)
 	}
 }
 
