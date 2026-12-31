@@ -29,6 +29,8 @@ type Owners struct {
 	Pins      PinRecorder
 	// Write is the shared write door jq-edit publishes through.
 	Write *native.WriteTool
+	// Clock supplies elapsed-budget timestamps and timers; nil uses wall time.
+	Clock commandprogram.Clock
 
 	catalog toolcontract.LanguageCatalog
 	specs   map[string]toolcontract.CommandSpecification

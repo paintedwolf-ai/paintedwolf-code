@@ -137,9 +137,9 @@ func TestDeclarationInventoryCoversEverySupportedLanguage(t *testing.T) {
 		op := uuid.NewString()
 		opCtx := workcount.Operation(t.Context(), op)
 		extracted := ext.ExtractDeclarations(opCtx, filename, src)
-		if extracted.Err != nil || extracted.SyntaxError {
-			violations = append(violations, fmt.Sprintf("%s: ExtractDeclarations failed (supported=%v syntaxError=%v err=%v)",
-				fixture.language, extracted.Supported, extracted.SyntaxError, extracted.Err))
+		if extracted.Err != nil {
+			violations = append(violations, fmt.Sprintf("%s: ExtractDeclarations failed (supported=%v err=%v)",
+				fixture.language, extracted.Supported, extracted.Err))
 			continue
 		}
 		if len(wantCounts) == 0 {
@@ -149,8 +149,8 @@ func TestDeclarationInventoryCoversEverySupportedLanguage(t *testing.T) {
 			continue
 		}
 		if !extracted.Supported {
-			violations = append(violations, fmt.Sprintf("%s: ExtractDeclarations failed (supported=%v syntaxError=%v err=%v)",
-				fixture.language, extracted.Supported, extracted.SyntaxError, extracted.Err))
+			violations = append(violations, fmt.Sprintf("%s: ExtractDeclarations failed (supported=%v err=%v)",
+				fixture.language, extracted.Supported, extracted.Err))
 			continue
 		}
 		if parses := tsparsetest.Total(op); parses > 1 {

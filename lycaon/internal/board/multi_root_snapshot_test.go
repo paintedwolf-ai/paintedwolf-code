@@ -28,7 +28,8 @@ func TestSnapshotBuilder_MultiRootOrientation(t *testing.T) {
 	p := repotest.NewProvider(t)
 	t.Cleanup(func() { _ = p.Close() })
 	for _, dir := range []string{primary, secondary} {
-		repotest.AwaitBrief(t, p, dir)
+		_, err := repotest.AwaitBrief(t.Context(), p, dir)
+		testutil.FailErr(t, "AwaitBrief", err)
 	}
 	b := &board.SnapshotBuilder{Repo: p, DefaultExecutionTarget: api.ExecutionTargetRunner}
 	roots := []projectroot.RootRef{

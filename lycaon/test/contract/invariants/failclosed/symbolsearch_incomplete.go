@@ -25,18 +25,18 @@ func symbolsearchIncompleteFollowsGaps(r *invariants.Run) {
 	for i := range resStruct.NumFields() {
 		f := resStruct.Field(i)
 		if f.Name() == "Incomplete" {
-			r.ReportAt(f.Pos(), "symbolsearch.Result must derive Incomplete() from Coverage gaps, not store a second Incomplete field")
+			r.ReportAt(f.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: "Result.Incomplete"}, "symbolsearch.Result must derive Incomplete() from Coverage gaps, not store a second Incomplete field")
 		}
 	}
 	if meth, _, _ := types.LookupFieldOrMethod(resObj.Type(), false, pkg.Types, "Incomplete"); meth == nil {
-		r.ReportAt(resObj.Pos(), "symbolsearch.Result must expose Incomplete() derived from Coverage gaps")
+		r.ReportAt(resObj.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: "Result.IncompleteMethod"}, "symbolsearch.Result must expose Incomplete() derived from Coverage gaps")
 	}
 	if runObj, ok := pkg.Types.Scope().Lookup("symbolSearchRun").(*types.TypeName); ok {
 		if runStruct, ok := runObj.Type().Underlying().(*types.Struct); ok {
 			for i := range runStruct.NumFields() {
 				f := runStruct.Field(i)
 				if f.Name() == "incomplete" {
-					r.ReportAt(f.Pos(), "symbolSearchRun must derive completeness from coverage gaps, not store a second incomplete bool")
+					r.ReportAt(f.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: "symbolSearchRun.incomplete"}, "symbolSearchRun must derive completeness from coverage gaps, not store a second incomplete bool")
 				}
 			}
 		}
@@ -85,7 +85,7 @@ func symbolsearchIncompleteFollowsGaps(r *invariants.Run) {
 				}
 			}
 			if hasPartialTrue && !hasCoverage {
-				r.ReportAt(lit.Pos(), "partial symbolsearch.Result must carry Coverage gaps")
+				r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: "Result.PartialWithoutCoverage"}, "partial symbolsearch.Result must carry Coverage gaps")
 			}
 			return true
 		})

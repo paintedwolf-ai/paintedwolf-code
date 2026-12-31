@@ -47,6 +47,19 @@ func Watch(t testing.TB, root string) {
 	repochange.SettleRootStatus(t.Context(), root, 5*time.Second)
 }
 
+// RebindableWatch watches a temporary root and returns a callback that closes
+// and re-establishes the root watch with a new continuity incarnation.
+func RebindableWatch(t testing.TB) (string, func()) {
+	t.Helper()
+	root := t.TempDir()
+	Watch(t, root)
+	return root, func() {
+		t.Helper()
+		repochange.CloseRoot(root)
+		Watch(t, root)
+	}
+}
+
 func startWatch(t testing.TB, root string) error {
 	t.Helper()
 	Acquire(t)

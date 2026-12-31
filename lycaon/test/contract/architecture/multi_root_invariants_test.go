@@ -283,7 +283,8 @@ func TestMultiRootInvariantI9_AnalyzeRootsParity(t *testing.T) {
 	provider := repotest.NewProvider(t)
 	defer func() { _ = provider.Close() }()
 	// Brief is non-blocking: compare materialized counts, not the placeholder.
-	brief := repotest.AwaitBrief(t, provider, dir)
+	brief, err := repotest.AwaitBrief(ctx, provider, dir)
+	contractcheck.FailErr(t, "AwaitBrief", err)
 	if brief.FileCount != 1 {
 		t.Fatalf("materialized file count = %d want 1", brief.FileCount)
 	}
