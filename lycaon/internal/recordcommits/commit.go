@@ -50,6 +50,9 @@ func (c *Call) next(operationID string) (Commit, error) {
 	c.store.mu.Lock()
 	defer c.store.mu.Unlock()
 	call := c.store.live[callKey{c.sessionID, c.id}]
+	if call == nil {
+		return Commit{}, ErrCallRequired
+	}
 	call.wrote = true
 	call.positions[operationID]++
 	return Commit{Key: Key{c.sessionID, operationID, call.positions[operationID]}, ToolCallID: c.id, Principal: c.principal}, nil

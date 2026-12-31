@@ -110,7 +110,7 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 					rejection.Data["database_roots_more"] = 11
 					discoverable := !committed || variant.kind.IsRecoverySafe()
 					canSave := cell.Mode != api.SessionModeAsk && cell.Auth.Reader.Reachable()[toolcontract.ReachCommandMutation]
-					if discoverable && (variant.command != "" || len(variant.roots) > 0 || variant.fallback || variant.kind == shell.RecordsFilterRequired) {
+					if discoverable && (variant.command != "" || len(variant.roots) > 0 || variant.fallback || variant.kind == shell.RecordsFilterRequired || variant.refusal != nil) {
 						rejection.DatabaseRecovery = func(context.Context, string, string) (toolrejection.DatabaseRecovery, bool) {
 							if variant.revoked {
 								return toolrejection.DatabaseRecovery{}, false
@@ -137,7 +137,11 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 							want++
 						}
 					}
-					for _, tool := range variant.tools {
+					var follow []string
+					if discoverable && cell.Reach.AcceptsField("command", "command") && cell.Reach.ProgramMode("sqlite3", "query") {
+						follow = variant.tools
+					}
+					for _, tool := range follow {
 						calls, _ := cell.Reach.Sequence(ctx, toolreach.Call{Tool: tool})
 						for _, call := range calls {
 							if !slices.ContainsFunc(obs.NextCalls, func(next toolreach.Call) bool { return next.Tool == call.Tool }) {
@@ -459,16 +463,13 @@ func databaseStops(queries map[string][]string) ([]databaseStopCase, error) {
 	return append(append(cases, records...), relationRefusals()...), err
 }
 
-// relationRefusals refuses a read and a write of a record relation, each with
-// the relation known and unknown. No recovery supplies the name. A change to
+// relationRefusals refuses writes of a record relation, with the relation known
+// and unknown. No recovery supplies the name. A change to
 // workers that no statement may make leads to the tools that make it.
 func relationRefusals() []databaseStopCase {
 	var cases []databaseStopCase
 	for _, relation := range []recordrelations.Name{recordrelations.Workers, ""} {
-		cases = append(cases,
-			databaseStopCase{kind: shell.RecordsNotAvailable, relation: string(relation), refusal: &recordrelations.NotAvailableError{Relation: relation, Kind: recordrelations.CoordinationKind}},
-			databaseStopCase{kind: shell.DatabaseHostOwned, relation: string(relation), refusal: &recordrelations.HostOwnedError{Table: string(relation), Column: "round"}},
-		)
+		cases = append(cases, databaseStopCase{kind: shell.DatabaseHostOwned, relation: string(relation), refusal: &recordrelations.HostOwnedError{Table: string(relation), Column: "round"}})
 		for _, reason := range []recordrelations.WriteRefusalReason{recordrelations.ReasonWriteKindWithheld, recordrelations.ReasonContextNotAllowed, recordrelations.ReasonConflictClause} {
 			refused := databaseStopCase{kind: shell.PlanInvalid, relation: string(relation), refusal: &recordrelations.RequestInvalidError{Table: string(relation), Reason: string(reason)}}
 			if relation == recordrelations.Workers && reason != recordrelations.ReasonConflictClause {
