@@ -256,28 +256,8 @@ linters:
         linters:
           - funlen
       # One scenario whose steps share the state they check; not split yet.
-      - path: '^internal/api/workflowadmin/topology_reentry_patterns_test\.go$'
-        source: '^func runReentryPatternCase\('
-        linters:
-          - funlen
-      # One scenario whose steps share the state they check; not split yet.
       - path: '^internal/layeredfs/recovery/(collection_invariants|reconstruct_entry|reconstruct_git)_test\.go$'
         source: '^func (TestCollectionRemovalRefusedAtEachStep|TestRecordedCheckpointRebuildsTheSameInEveryView|TestApplyCheckpointToViewRestoresPrimaryAndSecondaryRootGitRefs)\('
-        linters:
-          - funlen
-      # One scenario whose steps share the state they check; not split yet.
-      - path: '^internal/session/overlay_source_evidence_test\.go$'
-        source: '^func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice\('
-        linters:
-          - funlen
-      # One scenario whose steps share the state they check; not split yet.
-      - path: '^internal/toolexecution/terminal_scratch_operands_test\.go$'
-        source: '^func TestFP02RetiredVariableRefusesBeforeEffectAcrossAllThreeTools\('
-        linters:
-          - funlen
-      # One scenario whose steps share the state they check; not split yet.
-      - path: '^internal/toolhost/database_records_test\.go$'
-        source: '^func TestRecordsRecoveryTargetsFailedDatabaseAndWrongTypeArgument\('
         linters:
           - funlen
       # Executes sandboxed subprocesses.

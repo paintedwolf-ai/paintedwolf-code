@@ -26,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workertopology"
+	"github.com/lycaon/lycaon/internal/workflow"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowinputs "github.com/lycaon/lycaon/internal/workflow/inputs"
 	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
@@ -327,8 +328,16 @@ func runReentryPatternCase(t *testing.T, tc reentryPatternCase, timing string) {
 
 	f.handler.Topology.StartOrchestratedTopologyForRun(ctx, sess.ID, run)
 
+	assertReviewHoldsVisit2Result(t, wfMgr, topoHook, run.ID, tc, timing, &reentered)
+	assertVisit2WorkersDispatchedOnce(t, records, run.ID, tc.workersPerVisit, &mu, dispatchCount)
+}
+
+// assertReviewHoldsVisit2Result waits until the reentered run is in review, with the output and the wake of its second visit.
+func assertReviewHoldsVisit2Result(t *testing.T, wfMgr *workflow.RunManager, topoHook *hookRecordTopology, runID string, tc reentryPatternCase, timing string, reentered *atomic.Bool) {
+	t.Helper()
+	ctx := t.Context()
 	testutil.WaitFor(t, "reentered "+tc.name+" advances to review with visit-2 result", func() bool {
-		cur, getErr := wfMgr.Store.Runs.Get(ctx, run.ID)
+		cur, getErr := wfMgr.Store.Runs.Get(ctx, runID)
 		if getErr != nil || cur == nil {
 			return false
 		}
@@ -338,12 +347,12 @@ func runReentryPatternCase(t *testing.T, tc reentryPatternCase, timing string) {
 		return cur.Status == wire.WorkflowRunStatusRunning && cur.CurrentPhase == "review" && reentered.Load()
 	})
 
-	vars, err := wfMgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
+	vars, err := wfMgr.Store.Runs.GetScaffoldVars(ctx, runID)
 	testutil.FailErr(t, "get final vars", err)
 	if out := runstate.TopologyStageOutput(vars, tc.stage); !strings.Contains(out, "visit-2:") {
 		t.Fatalf("final stage output = %q, want visit-2 result", out)
 	}
-	curRun, err := wfMgr.Store.Runs.Get(ctx, run.ID)
+	curRun, err := wfMgr.Store.Runs.Get(ctx, runID)
 	testutil.FailErr(t, "get final run", err)
 	finalWake := runstate.PhaseWakeFromVars(vars, curRun)
 	if finalWake.EntryID <= 0 {
@@ -355,7 +364,6 @@ func runReentryPatternCase(t *testing.T, tc reentryPatternCase, timing string) {
 		defer topoHook.mu.Unlock()
 		return slices.Contains(topoHook.advanceEntryIDs, finalWake.EntryID)
 	})
-	assertVisit2WorkersDispatchedOnce(t, records, run.ID, tc.workersPerVisit, &mu, dispatchCount)
 }
 
 func assertVisit2WorkersDispatchedOnce(t *testing.T, records *workerrecords.Store, runID string, want int, mu *sync.Mutex, dispatchCount map[string]int) {
