@@ -318,13 +318,13 @@ func TestSettlePublishesCreateDeleteMkdirAndDirectoryMove(t *testing.T) {
 	if _, ok := store.SavedBytes("r1", "", "obsolete.txt"); ok {
 		t.Fatal("obsolete.txt still present after settled delete")
 	}
-	if st, errno := store.StatDocument(ctx, pythonruntime.CanonicalTarget{RootID: "r1", RelPath: "newdir"}); errno != pythonruntime.ErrnoSuccess || !st.IsDir {
+	if st, errno := store.StatDocument(ctx, pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "r1", RelPath: "newdir"}); errno != pythonruntime.ErrnoSuccess || !st.IsDir {
 		t.Fatalf("newdir stat = (%+v, %v), want existing dir", st, errno)
 	}
-	if st, errno := store.StatDocument(ctx, pythonruntime.CanonicalTarget{RootID: "r1", RelPath: "moveddir"}); errno != pythonruntime.ErrnoSuccess || !st.IsDir {
+	if st, errno := store.StatDocument(ctx, pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "r1", RelPath: "moveddir"}); errno != pythonruntime.ErrnoSuccess || !st.IsDir {
 		t.Fatalf("moveddir stat = (%+v, %v), want existing dir", st, errno)
 	}
-	if st, errno := store.StatDocument(ctx, pythonruntime.CanonicalTarget{RootID: "r1", RelPath: "olddir"}); errno != pythonruntime.ErrnoENOENT {
+	if st, errno := store.StatDocument(ctx, pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "r1", RelPath: "olddir"}); errno != pythonruntime.ErrnoENOENT {
 		t.Fatalf("olddir stat = (%+v, %v), want ENOENT after move", st, errno)
 	}
 }
