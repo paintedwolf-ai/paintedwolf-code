@@ -18,10 +18,12 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/pathnotice"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/scan"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -241,7 +243,12 @@ func TestOutsideChangesWakeSubscriptionsOfUnattendedProjects(t *testing.T) {
 	a := newWatchApp(t)
 	gittest.InitCommit(t, a.dir, "first")
 	// The history of changes begins with a file that a session wrote.
-	a.run(t, `printf 'mine\n' > written.txt`)
+	testutil.FailErr(t, "write written.txt", os.WriteFile(filepath.Join(a.dir, "written.txt"), []byte("mine\n"), 0o644))
+	testutil.FailErr(t, "record the session's write", a.context.Source.SourceLedger.Record(t.Context(), sourceledger.RecordInput{
+		RecordLocation: sourceledger.RecordLocation{RootID: a.context.Source.ActiveRootID, Path: "written.txt"},
+		ProjectID:      a.session.ProjectID, BranchID: a.context.Source.ProjectSourceBranch, SessionID: a.session.ID,
+		Op: wire.SourceChangeOpWrite, Origin: wire.SourceChangeOriginAgent, After: []byte("mine\n"),
+	}))
 	handles := map[string]string{
 		"made-outside.txt": a.subscribe(t, `"$db/watched.db" "SELECT path FROM git_status WHERE path='made-outside.txt'"`),
 		"written.txt":      a.subscribe(t, `"$db/watched.db" "SELECT path FROM source_changes WHERE path='written.txt' AND actor='external'"`),
@@ -287,13 +294,28 @@ func TestSubscriptionsFollowNamedFiles(t *testing.T) {
 // refused, and what it had begun to follow is free for the next one.
 func TestSubscriptionsOnTooManyFoldersAreRefused(t *testing.T) {
 	a := newWatchApp(t)
-	for i := range 600 {
+	const free = 10
+	for i := range 4 * free {
 		testutil.FailErr(t, "folder", os.MkdirAll(filepath.Join(a.dir, "many", fmt.Sprint(i)), 0o755))
 	}
+	// Others follow all paths but a few.
+	others, last, dir := pathnotice.New(func(string) {}), pathnotice.New(func(string) {}), t.TempDir()
+	defer others.Close()
+	for i, full := 0, false; !full; i++ {
+		name, set := filepath.Join(dir, fmt.Sprint(i)), others
+		if i < free {
+			set = last
+		}
+		testutil.FailErr(t, "file", os.WriteFile(name, nil, 0o600))
+		err := set.Arm(name)
+		if full = errors.Is(err, pathnotice.ErrLimit); !full {
+			testutil.FailErr(t, "follow a file", err)
+		}
+	}
+	last.Close()
 	for range 2 {
-		output := a.run(t, `subscribe --deliver collect "$db/watched.db" "SELECT path FROM observed_files WHERE path LIKE 'many/%/none'" || echo refused`)
-		if !strings.HasSuffix(output, "refused") {
-			t.Fatalf("output = %q", output)
+		if status, handle, raw := a.execute(t, `subscribe --deliver collect "$db/watched.db" "SELECT path FROM observed_files WHERE path LIKE 'many/%/none'"`); status == 0 || handle != "" {
+			t.Fatalf("a subscription on too many folders gives %s", raw)
 		}
 	}
 	handle := a.subscribe(t, `"$db/watched.db" "SELECT path FROM observed_files WHERE path='made.txt'"`)
