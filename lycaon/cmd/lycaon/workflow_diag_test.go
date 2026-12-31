@@ -63,6 +63,21 @@ func TestParseValidateFlagsRejectsRemovedStrictMerchandisingAndUnknownFlags(t *t
 	}
 }
 
+func TestWorkflowCommandNamesWhatWasMistyped(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{nil, "usage: pw workflow validate"},
+		{[]string{"validat"}, `unknown workflow command "validat"`},
+		{[]string{"validate", "--strict-merchandising"}, `unknown flag "--strict-merchandising"`},
+	} {
+		if err := runWorkflow(t.Context(), tc.args); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("pw workflow %v = %v, want %q", tc.args, err, tc.want)
+		}
+	}
+}
+
 // A script reads the exit code and stdout; a person reads the file and the
 // reason on stderr.
 func TestWorkflowValidateReportsABrokenFile(t *testing.T) {
