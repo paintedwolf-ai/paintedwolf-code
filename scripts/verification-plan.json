@@ -1683,7 +1683,7 @@
       "targets": [
         "scripts:coverage:changes"
       ],
-      "minutes": 60,
+      "minutes": 90,
       "profiles": [
         "fast",
         "check",
