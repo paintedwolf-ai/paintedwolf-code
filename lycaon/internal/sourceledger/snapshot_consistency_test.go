@@ -313,6 +313,12 @@ func TestReadViewConsistentSnapshotAndSingleConnection(t *testing.T) {
 		},
 	}))
 
+	// Seed a git transition before opening the ReadView.
+	_, err := store.sqlDB.ExecContext(ctx, `INSERT INTO source_git_transitions
+		(id, project_id, root_id, kind, ordinal, observed_ts)
+		VALUES ('tr-before', 'p1', 'r1', 'checkout', 1, '2026-01-01T00:00:00Z')`)
+	testutil.FailErr(t, "seed pre-view git transition", err)
+
 	callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
@@ -356,6 +362,12 @@ func TestReadViewConsistentSnapshotAndSingleConnection(t *testing.T) {
 		},
 	}))
 
+	// Commit a second git transition while the ReadView is open.
+	_, err = store.sqlDB.ExecContext(ctx, `INSERT INTO source_git_transitions
+		(id, project_id, root_id, kind, ordinal, observed_ts)
+		VALUES ('tr-after', 'p1', 'r1', 'checkout', 2, '2026-01-01T00:01:00Z')`)
+	testutil.FailErr(t, "seed post-view git transition", err)
+
 	// Every read inside the open view must still observe only the pre-write state.
 	for _, rel := range []string{"a.txt", "b.txt"} {
 		attr, err := rv.History.QueryAttribution(callCtx, "p1", sourcebranch.Trunk, "r1", rel)
@@ -381,14 +393,19 @@ func TestReadViewConsistentSnapshotAndSingleConnection(t *testing.T) {
 	if len(snap.Effects) != 2 {
 		t.Fatalf("QueryRootEffects in ReadView = %d effects, want 2", len(snap.Effects))
 	}
-	if _, err := rv.Git.GitTransitionsByIDs(callCtx, []string{"missing-tr"}); err != nil {
-		t.Fatalf("GitTransitionsByIDs in ReadView: %v", err)
+	gitTrs, err := rv.Git.GitTransitionsByIDs(callCtx, []string{"tr-before", "tr-after"})
+	testutil.FailErr(t, "GitTransitionsByIDs in ReadView", err)
+	if _, ok := gitTrs["tr-before"]; !ok {
+		t.Fatalf("ReadView missing pre-view git transition: %+v", gitTrs)
+	}
+	if _, leaked := gitTrs["tr-after"]; leaked {
+		t.Fatalf("ReadView leaked post-view git transition: %+v", gitTrs)
 	}
 
 	testutil.FailErr(t, "close ReadView", rv.Close())
 	testutil.FailErr(t, "idempotent second Close", rv.Close())
 
-	// A new ReadView sees the updated state for both files.
+	// A new ReadView sees the updated state for both files and both git transitions.
 	rv2, err := store.History.OpenReadView(callCtx)
 	testutil.FailErr(t, "OpenReadView after write", err)
 	defer func() { _ = rv2.Close() }()
@@ -396,6 +413,11 @@ func TestReadViewConsistentSnapshotAndSingleConnection(t *testing.T) {
 	testutil.FailErr(t, "QueryRootEffects in second ReadView", err)
 	if len(snap2.Effects) != 4 {
 		t.Fatalf("QueryRootEffects after close = %d effects, want 4", len(snap2.Effects))
+	}
+	gitTrs2, err := rv2.Git.GitTransitionsByIDs(callCtx, []string{"tr-before", "tr-after"})
+	testutil.FailErr(t, "GitTransitionsByIDs in second ReadView", err)
+	if len(gitTrs2) != 2 {
+		t.Fatalf("second ReadView git transitions = %+v, want both tr-before and tr-after", gitTrs2)
 	}
 }
 
