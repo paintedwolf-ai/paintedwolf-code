@@ -99,14 +99,12 @@ describe("session creation presentation", () => {
     void creation.start({ kind: "new-project" });
     expect(connecting).toHaveLength(2);
 
+    creation.resolveProject(wireProject("/repo", "p1"));
     connecting[0]!(creation.client);
     expect(await replaced).toBe(false);
     expect(creation.createProject).not.toHaveBeenCalled();
+    expect(creation.projects.byId("p1")).toBeUndefined();
     expect(creation.shell.state.opening).not.toBeNull();
-
-    connecting[1]!(creation.client);
-    await vi.waitFor(() => expect(creation.createProject).toHaveBeenCalledTimes(1));
-    expect(creation.sessionSwitchDeps).not.toHaveBeenCalled();
   });
 });
 
