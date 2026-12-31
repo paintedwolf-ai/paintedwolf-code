@@ -473,9 +473,12 @@ func TestLoadEffectiveSkillsAuthoringBoundaries(t *testing.T) {
 		if sk.AllowedTools != "" {
 			t.Fatalf("%s AllowedTools must be empty; got %q", name, sk.AllowedTools)
 		}
-		scriptsDir := filepath.Join(sk.Dir, "scripts")
-		if fi, err := os.Stat(scriptsDir); err == nil && fi.IsDir() {
-			t.Fatalf("%s must not ship a scripts/ directory", name)
+		entries, err := config.List(config.Rel(sk.Dir))
+		testutil.FailErr(t, "list "+sk.Dir, err)
+		for _, entry := range entries {
+			if entry.IsDir() && entry.Name() == "scripts" {
+				t.Fatalf("%s must not ship a scripts/ directory", name)
+			}
 		}
 	}
 }
