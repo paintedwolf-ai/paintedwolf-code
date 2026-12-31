@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -507,5 +508,91 @@ func TestContinuationAndNoticeReachTheSessionSubscriber(t *testing.T) {
 	testutil.FailErr(t, "decode notice", json.Unmarshal(got.Data, &notice))
 	if notice != n {
 		t.Fatalf("notice = %+v", notice)
+	}
+}
+
+func TestCloneCommandActivityProgramSharesNothing(t *testing.T) {
+	exitCode := 7
+	httpStatus := 201
+	port := 8080
+	decidedAt := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+
+	orig := &api.CommandProgramReceipt{
+		ProgramID: "prog-1",
+		Activities: []api.CommandProgramActivity{
+			{
+				ActivityID: "act-1",
+				Action: &api.ActionDescriptor{
+					Label:  "Run",
+					Status: "completed",
+					Facts: []api.ActionFact{
+						{
+							Kind:           api.ActionFactResult,
+							ExitCode:       &exitCode,
+							HTTPStatus:     &httpStatus,
+							Port:           &port,
+							DecidedAt:      &decidedAt,
+							Items:          []string{"a"},
+							Sequence:       []string{"s1"},
+							Hosts:          []string{"example.com"},
+							SourceWindows:  []string{"win-1"},
+							SourceCoverage: []api.CommandFolderCoverage{{Folder: "/repo", Boundaries: []api.SourceWindowBoundary{{}}}},
+						},
+					},
+					Links: []api.ActionLink{
+						{
+							Kind: "receipt",
+							ContentRef: &api.ChatContentReference{
+								Field:       "output",
+								PreviewRows: []api.ChatContentRow{{}},
+							},
+							Receipts: []api.ActionReceiptScope{{ProgramID: "prog-1", ActivityID: "act-1"}},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	cloned := cloneCommandActivityProgram(orig)
+	if cloned == nil || len(cloned.Activities) != 1 || cloned.Activities[0].Action == nil {
+		t.Fatalf("unexpected clone: %+v", cloned)
+	}
+
+	// Mutate every nested pointer and slice in the original.
+	*orig.Activities[0].Action.Facts[0].ExitCode = 99
+	*orig.Activities[0].Action.Facts[0].HTTPStatus = 500
+	*orig.Activities[0].Action.Facts[0].Port = 9999
+	*orig.Activities[0].Action.Facts[0].DecidedAt = decidedAt.Add(time.Hour)
+	orig.Activities[0].Action.Facts[0].Items[0] = "mutated"
+	orig.Activities[0].Action.Facts[0].Sequence[0] = "mutated"
+	orig.Activities[0].Action.Facts[0].Hosts[0] = "mutated"
+	orig.Activities[0].Action.Facts[0].SourceWindows[0] = "mutated"
+	orig.Activities[0].Action.Facts[0].SourceCoverage[0].Folder = "/mutated"
+	orig.Activities[0].Action.Links[0].Receipts[0].ActivityID = "mutated"
+	orig.Activities[0].Action.Links[0].ContentRef.Field = "mutated"
+
+	fact := cloned.Activities[0].Action.Facts[0]
+	if fact.ExitCode == nil || *fact.ExitCode != 7 {
+		t.Fatalf("cloned ExitCode = %v, want 7", fact.ExitCode)
+	}
+	if fact.HTTPStatus == nil || *fact.HTTPStatus != 201 {
+		t.Fatalf("cloned HTTPStatus = %v, want 201", fact.HTTPStatus)
+	}
+	if fact.Port == nil || *fact.Port != 8080 {
+		t.Fatalf("cloned Port = %v, want 8080", fact.Port)
+	}
+	if fact.DecidedAt == nil || !fact.DecidedAt.Equal(decidedAt) {
+		t.Fatalf("cloned DecidedAt = %v, want %v", fact.DecidedAt, decidedAt)
+	}
+	if fact.Items[0] != "a" || fact.Sequence[0] != "s1" || fact.Hosts[0] != "example.com" || fact.SourceWindows[0] != "win-1" || fact.SourceCoverage[0].Folder != "/repo" {
+		t.Fatalf("cloned fact slices mutated: %+v", fact)
+	}
+	link := cloned.Activities[0].Action.Links[0]
+	if link.Receipts[0].ActivityID != "act-1" {
+		t.Fatalf("cloned link receipts mutated: %+v", link.Receipts)
+	}
+	if link.ContentRef == nil || link.ContentRef.Field != "output" {
+		t.Fatalf("cloned link ContentRef mutated: %+v", link.ContentRef)
 	}
 }
