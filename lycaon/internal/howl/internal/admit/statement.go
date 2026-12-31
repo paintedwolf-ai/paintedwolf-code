@@ -272,6 +272,7 @@ func (a Policy) Compile(ctx context.Context, c *sql.Conn, text string, tokens []
 	}
 	var denied error
 	var needPlaces bool
+	var unplaced []Action
 	err = sqlconn.Access(c, func(raw sqlconn.Control) error {
 		if err := raw.RegisterAuthorizer(func(code sqlite.AuthorizerActionCode, x, y, db, origin string) sqlite.AuthorizerReturnCode {
 			action := Action{code, x, y, db, origin}
@@ -281,14 +282,10 @@ func (a Policy) Compile(ctx context.Context, c *sql.Conn, text string, tokens []
 				if a.places == nil && a.relation(Fold(x)) {
 					needPlaces = true
 				}
-				// SQLite may read a condition of the statement inside a view,
-				// and a view never reads its own name.
-				if db == "" && (origin == "" || Fold(origin) == Fold(x)) {
-					if named.own(Fold(x)) {
-						p.actions[action] = true
-						return sqlite.AuthorizerOK
-					}
-					db = named.database(Fold(x), a.Schemas)
+				if db == "" && !a.metadata {
+					unplaced = append(unplaced, action)
+					p.actions[action] = true
+					return sqlite.AuthorizerOK
 				}
 				resolved.Database = a.schemaOf(db, Fold(x))
 			case sqlite.AuthPragma:
@@ -298,15 +295,7 @@ func (a Policy) Compile(ctx context.Context, c *sql.Conn, text string, tokens []
 				resolved.Database = a.schemaOf(db, Fold(y))
 			default: // Only reads and pragmas can leave the schema open.
 			}
-			if denyErr := a.reachRefusal(resolved); denyErr != nil {
-				denied = &Refusal{Code: code, Database: resolved.Database, NotAvailable: denyErr}
-				return sqlite.AuthorizerDeny
-			}
-			if !a.record(p, resolved) {
-				refusal := &Refusal{Code: code, ReadOnly: a.readOnlyViolation(resolved)}
-				if target, ok := a.recordWrite(resolved); ok {
-					refusal.Records, refusal.Target = true, target
-				}
+			if refusal := a.judge(p, resolved); refusal != nil {
 				denied = refusal
 				return sqlite.AuthorizerDeny
 			}
@@ -351,6 +340,11 @@ func (a Policy) Compile(ctx context.Context, c *sql.Conn, text string, tokens []
 		}
 		return a.Compile(ctx, c, text, tokens)
 	}
+	if denied == nil && len(unplaced) > 0 {
+		if refusal := a.judgeUnplaced(ctx, c, p, named, unplaced); refusal != nil {
+			return nil, refusal
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -358,6 +352,19 @@ func (a Policy) Compile(ctx context.Context, c *sql.Conn, text string, tokens []
 		return nil, err
 	}
 	return p, nil
+}
+
+// judge refuses an action outside the policy, or notes in the plan what it does.
+func (a Policy) judge(p *Plan, v Action) *Refusal {
+	if unavailable := a.reachRefusal(v); unavailable != nil {
+		return &Refusal{Code: v.Code, Database: v.Database, NotAvailable: unavailable}
+	}
+	if a.record(p, v) {
+		return nil
+	}
+	refusal := &Refusal{Code: v.Code, ReadOnly: a.readOnlyViolation(v)}
+	refusal.Target, refusal.Records = a.recordWrite(v)
+	return refusal
 }
 
 // suppliedModules names the tables SQLite supplies itself. The driver fixes the

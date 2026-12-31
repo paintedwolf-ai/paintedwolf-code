@@ -553,3 +553,39 @@ func TestABoundedStatementKeepsItsLimitFromTheReader(t *testing.T) {
 		}
 	}
 }
+
+// The module asks the same rule as statement admission, so a read that reaches
+// it runs a reader exactly when the session may read the relation.
+func TestAReaderRunsOnlyWithinReach(t *testing.T) {
+	ctx := t.Context()
+	reaches := map[string]*recordrelations.Reach{
+		"none":                 {Kinds: map[recordrelations.Kind]bool{}},
+		"all":                  {Kinds: recordrelations.AllKinds(), CommandExecution: true, LoopbackProbe: true},
+		"without commands":     {Kinds: recordrelations.AllKinds()},
+		"records only":         {Kinds: recordrelations.AllKinds(), CommandScope: recordrelations.CommandScopeRecords, RootRelations: []string{"scans"}},
+		"a worker":             {Kinds: recordrelations.AllKinds(), Topology: recordrelations.Topology{IsWorker: true, SessionID: "s", WorkerID: "w"}},
+		"a tool was left out":  {Kinds: recordrelations.AllKinds(), Withheld: map[recordrelations.Name]bool{recordrelations.Secrets: true, recordrelations.GitRefs: true}},
+		"records of the shell": {Kinds: map[recordrelations.Kind]bool{recordrelations.SandboxKind: true}},
+	}
+	for name, reach := range reaches {
+		for _, records := range []bool{false, true} {
+			rec := &recorded{calls: map[recordrelations.Name]int{}, reqs: map[recordrelations.Name][]recordrelations.Request{}}
+			m, c := openRecords(t, rec)
+			m.BindReach("main", reach, records)
+			for _, rel := range catalogRelations(t) {
+				if rel.Name == recordrelations.Coverage {
+					continue
+				}
+				m.Begin(ctx)
+				_, err := drain(ctx, c, "SELECT count(*) FROM "+string(rel.Name)+whereClauseForRequires(t, rel))
+				failure := m.Failure()
+				m.End()
+				allowed, _ := reach.CanReadObject(string(rel.Name), !records)
+				var refused *recordrelations.NotAvailableError
+				if errors.As(failure, &refused) == allowed || (err == nil) != allowed || (rec.calls[rel.Name] > 0) != allowed {
+					t.Errorf("%s, records database %v, %s: %d reads, %v; allowed %v", name, records, rel.Name, rec.calls[rel.Name], err, allowed)
+				}
+			}
+		}
+	}
+}

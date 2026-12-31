@@ -51,7 +51,7 @@ type CoverageRecord struct {
 type Module struct {
 	objects                map[string]relation
 	readers                map[string]*recordrelations.Readers
-	reach                  map[string]*recordrelations.Reach
+	reach                  map[string]boundReach
 	origins                map[string]Origin
 	boundTables            map[string]map[string]bool
 	statement              context.Context
@@ -76,6 +76,12 @@ type Module struct {
 	unlisted map[columnRead]*UnlistedValue
 	// Calls counts reader calls in the current statement.
 	Calls int
+}
+
+// boundReach is what the session may read of one schema alias.
+type boundReach struct {
+	*recordrelations.Reach
+	records bool
 }
 
 type tableRead struct{ alias, relation string }
@@ -113,7 +119,7 @@ func Register(d *sqlite.Driver) (*Module, error) {
 	m := &Module{
 		objects:     map[string]relation{},
 		readers:     map[string]*recordrelations.Readers{},
-		reach:       map[string]*recordrelations.Reach{},
+		reach:       map[string]boundReach{},
 		origins:     map[string]Origin{},
 		boundTables: map[string]map[string]bool{},
 	}
@@ -191,10 +197,11 @@ func (m *Module) Bind(alias string, readers *recordrelations.Readers) error {
 	return nil
 }
 
-// BindReach attaches the pinned Reach for one schema alias.
-func (m *Module) BindReach(alias string, r *recordrelations.Reach) {
+// BindReach attaches the pinned Reach for one schema alias. records marks the
+// records database.
+func (m *Module) BindReach(alias string, r *recordrelations.Reach, records bool) {
 	if r != nil {
-		m.reach[alias] = r
+		m.reach[alias] = boundReach{Reach: r, records: records}
 	}
 }
 
@@ -644,11 +651,14 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 	if v, ok := req.Equal["scope"]; ok {
 		scopeVal, _ = v.(string)
 	}
-	if reach := t.m.reach[t.alias]; reach != nil {
+	reach, limited := t.m.reach[t.alias]
+	if limited {
+		if allowed, denyErr := reach.CanReadObject(t.rel.object.Name, !reach.records); !allowed {
+			return denyErr
+		}
 		if denyErr := reach.CheckWidening(t.rel.catalog.Name, scopeVal); denyErr != nil {
 			return denyErr
 		}
-
 	}
 	if idxNum == 1 {
 		pinned := map[int]bool{}
@@ -686,7 +696,7 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 				return fmt.Errorf("invalid width in %s", t.rel.object.Name)
 			}
 		}
-		if reach := t.m.reach[t.alias]; reach != nil {
+		if limited {
 			// A reader leaves out what its caller may not see and says so. A row
 			// that still has to be dropped here makes the answer incomplete, except
 			// when a worker-narrowed relation is read without an exact id. How many

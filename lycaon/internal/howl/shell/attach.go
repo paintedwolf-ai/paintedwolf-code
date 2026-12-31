@@ -163,7 +163,7 @@ func (s *session) executeAttach(ctx context.Context, req attachRequest) (err err
 	if err := s.records.Bind(alias, l.RecordReaders); err != nil {
 		return err
 	}
-	s.records.BindReach(alias, l.Reach)
+	s.records.BindReach(alias, l.Reach, l.Records)
 	s.result.Ran = true
 	if err := sqlconn.Change(ctx, s.store.c, "ATTACH DATABASE ? AS \""+alias+"\"", uri); err != nil {
 		return err
