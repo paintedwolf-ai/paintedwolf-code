@@ -175,6 +175,10 @@ func TestWatchProducersAuthorityAndStateLookup(t *testing.T) {
 	if gotParent != parent.ID || gotJob != "job-p1" {
 		t.Fatalf("resolveChildWorkerIdentity = (%q, %q), want (%q, job-p1)", gotParent, gotJob, parent.ID)
 	}
+	// Verify task lookup resolves a missing child independently of the seeded job.
+	if missingParent, _, missingJob := resolveChildWorkerIdentity(b, t.Context(), "child-missing"); missingParent != "" || missingJob != "" {
+		t.Fatalf("resolveChildWorkerIdentity(missing) = (%q, %q), want empty", missingParent, missingJob)
+	}
 }
 
 // Registration before or after terminal delivery observes the same watch outcome.
@@ -300,7 +304,19 @@ func TestWatchProducersHooksAndOutcomeBridge(t *testing.T) {
 		Categories:    []api.ScanCategory{"security", "quality"},
 		FindingsCount: 1,
 	})
+	// Verify job retirement independently withdraws child-session watches.
+	childOwner := watch.Owner{Kind: watch.OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: "child-bridge-1"}
+	childReg, err := ws.Register(t.Context(), watch.RegisterRequest{
+		Owner: childOwner, InvocationID: "retire-check",
+		Conditions: []awaitstore.Condition{{Kind: "next_worker_done", Handles: []string{"job-1"}}},
+	})
+	testutil.FailErr(t, "register child watch before retirement", err)
 	b.workerRuntime.Cancel.OnJobRetired(t.Context(), "child-bridge-1", "job-1")
+	if insp, err := ws.Inspect(t.Context(), childOwner, childReg.Handle); err != nil {
+		t.Fatalf("inspect child watch after retirement: %v", err)
+	} else if insp.State == "active" {
+		t.Fatalf("child watch remained active after job retirement: %+v", insp)
+	}
 
 	bridge := &worker.SessionOutcomeBridge{}
 	bindWorkerOutcomeWatches(b, bridge)
