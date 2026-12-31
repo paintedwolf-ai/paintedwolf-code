@@ -61,7 +61,7 @@ func TestAShownFolderAnswersForWhatItShowed(t *testing.T) {
 // that file under the same path rule, as long as the file is the one that was
 // shown. A loss the card did not state, another rule and a new link ask again.
 func TestACommandsAnswerHoldsForTheFileItNames(t *testing.T) {
-	decision := func(mode gate.Mode, pattern string) *gate.Decision {
+	decision := func(mode gate.FileMode, pattern string) *gate.Decision {
 		return &gate.Decision{Primary: api.GateUserRule, Cited: []gate.Fact{
 			{Key: "rule.pattern", Value: pattern, Source: gate.SourceApprovalRules},
 			{Key: gate.FactKeyFileMode, Value: string(mode), Source: gate.SourceApprovalRules},
