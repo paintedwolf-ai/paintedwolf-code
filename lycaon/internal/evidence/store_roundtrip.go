@@ -1,5 +1,7 @@
 package evidence
 
+import "slices"
+
 // RecordAux carries unexported index fields for durable store round-trip.
 type RecordAux struct {
 	PathsTouched     []string
@@ -12,10 +14,10 @@ type RecordAux struct {
 	ExternalCustody  bool
 	CustodyTree      bool
 	CustodySeq       int
-	// PathRoots maps a stored path key to its root ID for keys whose
-	// root differs from the record's primary RootID; empty values mark
-	// unrooted tokens.
-	PathRoots map[string]string
+	// PathRoots maps a stored path key to every root ID it was observed under,
+	// unless that is the record's primary RootID alone; an empty ID marks an
+	// unrooted token.
+	PathRoots map[string][]string
 }
 
 // CloneRecordForStore copies auxiliary index fields for persistence.
@@ -80,9 +82,9 @@ func ApplyRecordAux(rec *Record, aux RecordAux) {
 		}
 	}
 	if aux.PathRoots != nil {
-		rec.rooted.owners = make(map[string]string, len(aux.PathRoots))
-		for path, rootID := range aux.PathRoots {
-			rec.rooted.owners[NormalizeLedgerPath(path)] = rootID
+		rec.rooted.owners = make(map[string][]string, len(aux.PathRoots))
+		for path, rootIDs := range aux.PathRoots {
+			rec.rooted.owners[NormalizeLedgerPath(path)] = slices.Clone(rootIDs)
 		}
 	}
 	if aux.UntrustedContent {
