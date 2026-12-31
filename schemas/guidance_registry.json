@@ -122,7 +122,7 @@
       "summary": "The requested response_type {{ paintedwolf.response_type }} is not supported."
     },
     "ASK_USER_REVIEW_OPTIONS": {
-      "branch_instruction": "Branch on Code ASK_USER_REVIEW_OPTIONS; keep all review artifacts and omit options",
+      "branch_instruction": "Branch on Code ASK_USER_REVIEW_OPTIONS; keep all review artifacts, omit options, and omit response_type or use single_choice or text",
       "category": "recoverable",
       "emit": "guard:ask_user",
       "summary": "ask_user for artifact review synthesizes Approve / Request changes / Reject; caller must not pass options or multi_choice."
