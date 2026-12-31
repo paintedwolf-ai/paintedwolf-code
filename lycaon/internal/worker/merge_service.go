@@ -220,7 +220,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	roots := s.taskRootRefs(ctx, task)
 	entries, bound, err := s.inspectPromotePlan(ctx, chat, task, roots, checkpointID)
 	if err != nil {
-		return api.WorkerMergeResult{}, err
+		return api.WorkerMergeResult{}, s.goneTarget(ctx, chat, task, roots, err)
 	}
 	out.ChangedPaths = workercompletion.EntryPaths(entries)
 	mergePaths, err := s.resolvePreviewMergePaths(ctx, jobID, task, roots, paths, out.ChangedPaths)

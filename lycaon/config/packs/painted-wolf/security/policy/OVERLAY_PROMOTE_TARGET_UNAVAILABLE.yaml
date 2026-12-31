@@ -5,7 +5,7 @@ on: tool.rejected
 selector:
   x-paintedwolf-tools:
     - {class: overlay_promote}
-requires_facts: [paintedwolf.next_steps, paintedwolf.overlay_id, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.root_label, paintedwolf.root_status, paintedwolf.worker]
+requires_facts: [paintedwolf.folder_kind, paintedwolf.next_steps, paintedwolf.overlay_id, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.root_label, paintedwolf.root_status, paintedwolf.worker]
 when: paintedwolf.rejection_code == "OVERLAY_PROMOTE_TARGET_UNAVAILABLE"
 effect: block
 x-paintedwolf-category: recoverable
@@ -14,8 +14,8 @@ message: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{%
 what: 'The result is still pending for folder{% if paintedwolf.root_label %} `{{ paintedwolf.root_label }}`{% endif %}{% if paintedwolf.path %} (`{{ paintedwolf.path }}`){% endif %}.'
 cause: 'The target folder is {% if paintedwolf.root_status %}{{ paintedwolf.root_status }}{% else %}unavailable{% endif %}{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}.'
 why: 'Landing the result could recreate stale paths or write outside the current workspace.'
-fix: 'Check that the original folder is attached and accessible before retrying. Shelve the result to keep it for later.{% if paintedwolf.next_steps %} {{ paintedwolf.next_steps }}{% endif %}'
-instead: 'Restore access or shelve the result.'
+fix: '{% if paintedwolf.folder_kind == "chat_worktree" %}Only the user can restore this chat''s worktree. Ask them to choose Create worktree in the Git tab, which uses the same folder again. If the tab still shows the missing worktree, they first choose Return to project folder.{% elif paintedwolf.folder_kind == "project" %}Ask the user to put the project folder back at that path, and to choose Return to project folder in the Git tab if this chat has a worktree.{% else %}Ask the user to restore that folder and attach it to the project (Folders button).{% endif %} Then land the result again with the same `overlay_id`. Until then the result stays pending: shelve it to keep it for later, or reject it to discard it.{% if paintedwolf.next_steps %} {{ paintedwolf.next_steps }}{% endif %}'
+instead: 'If the folder is not coming back, start a worker in the current folder to make the changes again.'
 x-paintedwolf-scenarios:
   - id: missing
     vars:
@@ -24,6 +24,7 @@ x-paintedwolf-scenarios:
       root_label: repo
       path: /tmp/worktree
       root_status: missing
+      folder_kind: chat_worktree
   - id: inaccessible
     vars:
       path: /tmp/worktree

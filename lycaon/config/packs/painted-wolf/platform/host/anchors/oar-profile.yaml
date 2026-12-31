@@ -2502,6 +2502,10 @@ host_facts:
  - name: paintedwolf.root_status
    type: string
    diagnostic: true
+ - name: paintedwolf.folder_kind
+   type: string
+   observation: Set to project for the project's own folder and to chat_worktree for the place of this chat's worktree. Empty for any other folder.
+   diagnostic: true
  - name: paintedwolf.attached_folders
    type: list<string>
    diagnostic: true

@@ -217,6 +217,7 @@ func TestWorktreeChatWorker_RealPath(t *testing.T) {
 	t.Run("changing_chat_worktree_after_enqueue_does_not_move_job", testWorktreeChatRebindAfterEnqueue)
 	t.Run("worker_second_round_stays_on_worktree", testWorktreeChatSecondRound)
 	t.Run("removed_worktree_meanwhile_keeps_result_and_refuses_landing", testWorktreeChatRemovedWorktree)
+	t.Run("result_of_a_removed_worktree_lands_in_the_next_one", testWorktreeChatResultOutlivesWorktree)
 	t.Run("pre_repair_unstarted_job_corrected_at_claim", testWorktreeChatPreRepairUnstarted)
 	t.Run("worktree_bound_after_finish_refuses", testWorktreeChatBoundAfterFinish)
 	t.Run("two_folder_untouched_missing_lands", testWorktreeChatTwoFolderUntouchedMissingLands)
@@ -674,7 +675,10 @@ func testWorktreeChatBoundAfterFinish(t *testing.T) {
 	}))
 
 	_, _, promErr := f.runTool(t, "promote_overlay", "call-prerep-fin-prom", map[string]any{"overlay_id": handle})
-	requireWorktreeRejectCode(t, promErr, policycode.OverlayPromoteTargetMismatch)
+	rej := requireWorktreeRejectCode(t, promErr, policycode.OverlayPromoteTargetMismatch)
+	if rej.Data["path"] != f.repoDir || rej.Data["requested_path"] != wt2 || rej.Data["folder_kind"] != "project" {
+		t.Errorf("refusal = %+v, want the result's folder %s and the chat's %s", rej.Data, f.repoDir, wt2)
+	}
 	if fileExists(filepath.Join(f.repoDir, "prerep-finished.txt")) {
 		t.Errorf("prerep-finished.txt silently landed in project folder %s", f.repoDir)
 	}
@@ -684,6 +688,66 @@ func testWorktreeChatBoundAfterFinish(t *testing.T) {
 	kept, ok := f.app.Workers.Tasks.Get(claimed.ID)
 	if !ok || kept == nil || kept.MergeStatus != wire.WorkerMergeStatusPending {
 		t.Errorf("finished result was not kept pending: ok=%v task=%+v", ok, kept)
+	}
+
+	testutil.FailErr(t, "return to the project folder", f.app.Sessions.Store.Sessions.RetireWorktreeBinding(t.Context(), sess2.ID))
+	_, _, err = f.runTool(t, "promote_overlay", "call-prerep-fin-back", map[string]any{"overlay_id": handle})
+	testutil.FailErr(t, "land after the return", err)
+	if !fileExists(filepath.Join(f.repoDir, "prerep-finished.txt")) {
+		t.Errorf("the result did not land in its folder %s after the return", f.repoDir)
+	}
+}
+
+// A result of a worktree that is gone lands once the chat has a worktree again.
+func testWorktreeChatResultOutlivesWorktree(t *testing.T) {
+	f := newWorktreeChatWorkerFixture(t, false)
+	sessions := f.app.Sessions.Store.Sessions
+	gm := git.NewManager()
+	base, err := gm.Branch(t.Context(), f.repoDir)
+	testutil.FailErr(t, "base branch", err)
+	place := enginepaths.SessionWorktreeDir(enginepaths.SessionWorktreesRootUnder(f.app.Workers.Merge.DataDir), f.repoDir, f.sess.ID)
+	testutil.FailErr(t, "worktree parent", os.MkdirAll(filepath.Dir(place), 0o700))
+	parent, err := filepath.EvalSymlinks(filepath.Dir(place))
+	testutil.FailErr(t, "resolve worktree parent", err)
+	place = filepath.Join(parent, filepath.Base(place))
+	create := func(branch string) {
+		testutil.FailErr(t, "leave the old worktree", sessions.RetireWorktreeBinding(t.Context(), f.sess.ID))
+		testutil.FailErr(t, "add worktree", gm.AddWorktree(t.Context(), f.repoDir, place, branch, base))
+		testutil.FailErr(t, "bind worktree", sessions.PutWorktreeBinding(t.Context(), store.WorktreeBinding{
+			SessionID: f.sess.ID, ProjectID: f.proj.ID, RepoID: "r-test", Toplevel: f.repoDir,
+			WorktreePath: place, Branch: branch, BaseBranch: base,
+		}))
+	}
+	create("chat/first")
+	_, eff, err := f.runTool(t, "task", "call-outlive", map[string]any{
+		"agent_type": "implementer",
+		"name":       "outlive-writer",
+		"scope":      map[string]any{"mode": "write"},
+		"brief":      worktreeBrief("write outlive.txt"),
+	})
+	testutil.FailErr(t, "spawn", err)
+	claimed := f.claimNextAndBranch(t, eff.Dispatch.WorkerID)
+	testutil.FailErr(t, "write outlive.txt", os.WriteFile(filepath.Join(claimed.WorkspaceRoot, "outlive.txt"), []byte("kept\n"), 0o644))
+	handle := f.completeAndHandle(t, claimed)
+
+	testutil.FailErr(t, "remove the worktree", gm.RemoveWorktree(t.Context(), f.repoDir, place))
+	testutil.FailErr(t, "return to the project folder", sessions.RetireWorktreeBinding(t.Context(), f.sess.ID))
+	for _, tool := range []string{"preview_overlay", "promote_overlay"} {
+		_, _, err := f.runTool(t, tool, "call-outlive-"+tool, map[string]any{"overlay_id": handle})
+		rej := requireWorktreeRejectCode(t, err, policycode.OverlayPromoteTargetUnavailable)
+		if rej.Data["path"] != place || rej.Data["root_status"] != "missing" || rej.Data["folder_kind"] != "chat_worktree" {
+			t.Errorf("%s: refusal = %+v, want the missing worktree %s", tool, rej.Data, place)
+		}
+	}
+	if fileExists(place) || fileExists(filepath.Join(f.repoDir, "outlive.txt")) {
+		t.Error("a refused landing wrote files")
+	}
+
+	create("chat/second")
+	_, _, err = f.runTool(t, "promote_overlay", "call-outlive-again", map[string]any{"overlay_id": handle})
+	testutil.FailErr(t, "land in the new worktree", err)
+	if !fileExists(filepath.Join(place, "outlive.txt")) || fileExists(filepath.Join(f.repoDir, "outlive.txt")) {
+		t.Error("the result did not land in the new worktree alone")
 	}
 }
 

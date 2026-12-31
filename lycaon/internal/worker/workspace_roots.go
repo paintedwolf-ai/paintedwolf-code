@@ -8,8 +8,10 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
@@ -100,6 +102,7 @@ func (s *MergeService) validatePromoteTargets(
 			"root_label":  workerlane.RootLabel(root),
 			"root_status": status,
 			"reason":      reason,
+			"folder_kind": s.landingFolderKind(ctx, task, root),
 		})
 	}
 	current, known, err := s.currentFolders(ctx, task)
@@ -111,11 +114,13 @@ func (s *MergeService) validatePromoteTargets(
 	}
 	if len(current) == 0 {
 		path, label := workerlane.FirstNonOutsideRoot(touched)
+		first := touched[slices.IndexFunc(touched, func(r projectroot.RootRef) bool { return !r.Outside && r.Path != "" })]
 		return s.reject(ctx, policycode.OverlayPromoteTargetUnavailable, map[string]any{
 			"job_id":      overlayID,
 			"path":        path,
 			"root_label":  label,
 			"root_status": "unavailable",
+			"folder_kind": s.landingFolderKind(ctx, task, first),
 		})
 	}
 	// Other folders do not affect this result. Only a changed or detached
@@ -126,9 +131,42 @@ func (s *MergeService) validatePromoteTargets(
 			"path":           filepath.Clean(recorded.Path),
 			"root_label":     workerlane.RootLabel(recorded),
 			"requested_path": now.Path,
+			"folder_kind":    s.landingFolderKind(ctx, task, recorded),
 		})
 	}
 	return nil
+}
+
+// The folders a chat can be taken back to from the Git tab.
+const (
+	projectFolder = "project"
+	chatWorktree  = "chat_worktree"
+)
+
+// landingFolderKind says whether root is the project's own folder or the place
+// of the chat's worktree, which a new worktree of the same chat takes again.
+// It is empty for any other folder.
+func (s *MergeService) landingFolderKind(ctx context.Context, task *api.WorkerTask, root projectroot.RootRef) string {
+	if s.Projects == nil || strings.TrimSpace(task.ProjectID) == "" {
+		return ""
+	}
+	p, err := s.Projects.Get(ctx, task.ProjectID)
+	if err != nil || p == nil {
+		slog.WarnContext(ctx, "read the project of a result", "job_id", task.ID, "err", err)
+		return ""
+	}
+	if own, _, _ := workerlane.SameRootSet([]projectroot.RootRef{root}, project.RootRefsFrom(p)); own {
+		return projectFolder
+	}
+	chat := strings.TrimSpace(task.ParentSessionID)
+	if chat == "" || strings.TrimSpace(s.DataDir) == "" {
+		return ""
+	}
+	dir := enginepaths.SessionWorktreeDir(enginepaths.SessionWorktreesRootUnder(s.DataDir), project.PrimaryRootPath(p), chat)
+	if projectroot.PathWithinRoot(dir, root.Path) {
+		return chatWorktree
+	}
+	return ""
 }
 
 // goneTarget names a folder the result can no longer land in as the reason for

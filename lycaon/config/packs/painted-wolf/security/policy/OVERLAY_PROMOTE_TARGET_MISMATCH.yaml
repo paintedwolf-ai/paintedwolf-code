@@ -5,7 +5,7 @@ on: tool.rejected
 selector:
   x-paintedwolf-tools:
     - {class: overlay_promote}
-requires_facts: [paintedwolf.next_steps, paintedwolf.overlay_id, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.requested_path, paintedwolf.root_label, paintedwolf.worker]
+requires_facts: [paintedwolf.folder_kind, paintedwolf.next_steps, paintedwolf.overlay_id, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.requested_path, paintedwolf.root_label, paintedwolf.worker]
 when: paintedwolf.rejection_code == "OVERLAY_PROMOTE_TARGET_MISMATCH"
 effect: block
 x-paintedwolf-category: recoverable
@@ -14,8 +14,8 @@ message: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{%
 what: 'The result is still pending for folder{% if paintedwolf.root_label %} `{{ paintedwolf.root_label }}`{% endif %}{% if paintedwolf.path %} (`{{ paintedwolf.path }}`){% endif %}.'
 cause: '{% if paintedwolf.requested_path %}The chat now uses `{{ paintedwolf.requested_path }}` instead.{% else %}The original folder is no longer attached to this chat.{% endif %}'
 why: 'Landing the result could write outside the current workspace.'
-fix: 'Return to the original folder or shelve the result and run the worker again in this workspace.{% if paintedwolf.next_steps %} {{ paintedwolf.next_steps }}{% endif %}'
-instead: 'Check the destination before retrying.'
+fix: '{% if paintedwolf.folder_kind == "project" %}Only the user can move this chat. Ask them to choose Return to project folder in the Git tab, which removes this chat''s worktree and needs its changes committed first.{% else %}Ask the user to attach that folder to the project again (Folders button).{% endif %} Then land the result again with the same `overlay_id`. Until then the result stays pending: shelve it to keep it for later, or reject it to discard it.{% if paintedwolf.next_steps %} {{ paintedwolf.next_steps }}{% endif %}'
+instead: 'To have the changes here instead, preview the result and start a worker in the current folder to make them again.'
 x-paintedwolf-scenarios:
   - id: default
     vars:
@@ -24,6 +24,7 @@ x-paintedwolf-scenarios:
       root_label: repo
       path: /tmp/project
       requested_path: /tmp/worktree
+      folder_kind: project
   - id: detached
     vars:
       overlay_id: result-legacy
