@@ -301,10 +301,16 @@ func toolMatchRank(r ApprovalRule, action hitl.ProposedAction) int {
 	case matchGlob(pattern, tool):
 		rank = 1
 	}
-	if matchedToolName(pattern, hitl.ActionInvocation{Tool: action.Invocation.EntryTool}) == "" {
+	if matchedEntryName(pattern, action.Invocation) == "" {
 		rank += 3
 	}
 	return rank
+}
+
+// matchedEntryName is the name by which a rule covers the tool that ran a
+// stage. It is empty for a rule about the stage alone.
+func matchedEntryName(pattern string, invocation hitl.ActionInvocation) string {
+	return matchedToolName(pattern, hitl.ActionInvocation{Tool: invocation.EntryTool})
 }
 
 // EvaluateHostResourceSubjects resolves policy across resource IDs and families.

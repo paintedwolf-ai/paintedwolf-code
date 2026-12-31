@@ -840,6 +840,7 @@ func TestWholeCommandAnswerHoldsForFileChanges(t *testing.T) {
 		cards int
 	}{
 		"whole command":                {ask("command"), "cat a.txt; rm b.txt", 1},
+		"every tool":                   {ask("*"), "cat a*; rm b.txt", 1},
 		"whole command and change":     {ask("command", "rm"), "cat a.txt; rm b.txt", 2},
 		"whole command and later read": {ask("command", "cat"), "cat a*; rm b.txt", 2},
 		"changes in two directories":   {ask("rm"), `rm b.txt; D=sub; cd "$D"; rm b.txt`, 2},
