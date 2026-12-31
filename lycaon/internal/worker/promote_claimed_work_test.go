@@ -417,7 +417,7 @@ func (j promotionJobs) Lineage(context.Context, string, string) (*resultlineage.
 	if j.chosen != nil {
 		results = append(results, resultlineage.Result{JobID: j.chosen.ID, CheckpointID: j.chosen.ID, Status: j.chosen.MergeStatus})
 	}
-	if j.other != nil && j.other.Scope != nil && j.other.Scope.BaseOverlayID != "" {
+	if j.stage == "child" && j.other != nil && j.other.Scope != nil && j.other.Scope.BaseOverlayID != "" {
 		results = append(results, resultlineage.Result{JobID: j.other.ID, StartsFrom: []string{j.other.Scope.BaseOverlayID}, Status: j.other.MergeStatus})
 	}
 	return resultlineage.New(results, func(string) (resultlineage.Checkpoint, error) { return resultlineage.Checkpoint{}, nil }), nil
