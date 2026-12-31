@@ -164,7 +164,7 @@ def _read_session(db, row, project_id):
         messages.append(msg)
     invocations = [
         {
-            'id': r['id'], 'tool_call_id': r['tool_call_id'], 'tool_name': r['tool_name'],
+            'id': r['id'], 'tool_call_id': r['tool_call_id'], 'tool': r['tool_name'],
             'status': r['status'], 'invoked': bool(r['invoked']),
             'source_verdict': r['source_verdict'], 'source_revision': r['source_revision'],
             'source_root_digest': r['source_root_digest'], 'started_at': r['started_at'],
