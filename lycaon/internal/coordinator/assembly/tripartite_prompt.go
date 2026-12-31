@@ -75,7 +75,6 @@ func (e *promptSurface) renderCoordinatorStablePrompt(
 		ExecutionMode:     transition.ExecutionMode,
 		VerifyCommand:     strings.TrimSpace(implState.VerifyCommand),
 		DirectWorkReturns: directWorkReturns,
-		SiblingsInFlight:  implState.WorkersInFlight,
 		CustomTemplates:   hasCustomStandingTemplates(pe),
 	}.withReader(reader)
 	stableKey, err := in.cacheKey()

@@ -36,7 +36,6 @@ type standingPromptInputs struct {
 	ExecutionMode     string                `json:"execution_mode,omitempty"`
 	VerifyCommand     string                `json:"verify_command,omitempty"`
 	DirectWorkReturns bool                  `json:"direct_work_returns,omitempty"`
-	SiblingsInFlight  int                   `json:"siblings_in_flight,omitempty"`
 	ReaderFingerprint string                `json:"reader_fingerprint"`
 	CustomTemplates   bool                  `json:"custom_templates,omitempty"`
 
@@ -153,7 +152,6 @@ func renderStandingPrompt(ctx context.Context, pe prompts.PromptTemplateEngine, 
 		in.Profile.SurfaceID,
 		prompts.ExecutionModePromptTransition{
 			DirectWorkReturns: in.DirectWorkReturns,
-			SiblingsInFlight:  in.SiblingsInFlight,
 		},
 		in.VerifyCommand,
 		occ,

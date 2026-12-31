@@ -243,7 +243,6 @@ func buildCoordinatorStandingVars(
 		}
 	}
 	transition.DirectWorkReturns = st.DirectWorkReturns
-	transition.SiblingsInFlight = st.ImplementState.WorkersInFlight
 	if err := prompts.MergeCoordinatorPromptVars(st.TurnProfile.SurfaceID, transition, verifyCmd, occ); err != nil {
 		return nil, err
 	}

@@ -441,7 +441,6 @@ func renderRemainingCoordInjectsForRep(
 			ExecutionModeEntered:  tr.ExecutionModeEntered,
 			ExecutionModeLeft:     tr.ExecutionModeLeft,
 			DirectWorkReturns:     cr.state.DirectWorkReturns,
-			SiblingsInFlight:      cr.state.ImplementState.WorkersInFlight,
 		}, "", occ); err != nil {
 			return err
 		}
