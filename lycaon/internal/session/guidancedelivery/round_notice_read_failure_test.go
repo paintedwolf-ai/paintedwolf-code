@@ -90,20 +90,21 @@ func checkNoticesAcrossReadFailure(t *testing.T, order []anchor.ID, ended bool) 
 		}
 		return "", false, false, nil
 	})
-	results.SetResultNotices(func(_ context.Context, jobID string) (*anchor.FinishedWorker, int, error) {
+	results.SetResultNotices(func(_ context.Context, jobID string) (map[string]any, int, error) {
 		if jobs.err != nil {
 			return nil, 0, jobs.err
 		}
 		if jobID != doneJob {
 			return nil, 0, nil
 		}
-		return &anchor.FinishedWorker{
-			Worker:       "builder",
-			LegStatus:    "complete",
-			ResultHandle: "result-1",
-			Disposition:  "pending",
-			Acknowledged: false,
-			Changed:      []string{"app.go"},
+		return map[string]any{
+			"worker":        "builder",
+			"leg_status":    "complete",
+			"result_handle": "result-1",
+			"disposition":   "pending",
+			"acknowledged":  false,
+			"changed":       []string{"app.go"},
+			"not_applied":   []string(nil),
 		}, 1, nil
 	})
 

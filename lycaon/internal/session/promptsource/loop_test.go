@@ -90,7 +90,7 @@ func TestLoopRunPromptResumesStoredReceipt(t *testing.T) {
 		nil,
 		subState,
 		&promptstate.MutexRegistry{},
-		func(ctx context.Context, sessionID string, _ promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
+		func(ctx context.Context, _ lifecycle.Turn, sessionID string, _ promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
 			defer lock.Unlock()
 			subState.MarkTurnBegan(ctx)
 			if sessionID != sess.ID {
@@ -155,7 +155,7 @@ func TestLoopRunPromptWrapsRetryStoppedLookupErrorAsUnbegunTurn(t *testing.T) {
 		nil,
 		submissionstate.New(st.Sessions, st.Transcript, st.Submissions, nil),
 		&promptstate.MutexRegistry{},
-		func(_ context.Context, _ string, _ promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
+		func(_ context.Context, _ lifecycle.Turn, _ string, _ promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
 			lock.Unlock()
 			dispatched.Add(1)
 			return &promptresult.Result{}, nil
@@ -289,6 +289,16 @@ func (l overlayTestLedger) Get(id string) (*api.WorkerTask, bool) {
 func (l overlayTestLedger) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
 	task, ok := l.Get(id)
 	return task, ok, nil
+}
+
+func (l overlayTestLedger) ListPendingOutcomesForParent(_ context.Context, parentSessionID string) ([]api.WorkerTask, error) {
+	var out []api.WorkerTask
+	for _, task := range l.tasks {
+		if task.ParentSessionID == parentSessionID {
+			out = append(out, task)
+		}
+	}
+	return out, nil
 }
 
 func TestLoopHostWakeOverlayPromoteDueReflectsSessionAndOverlayState(t *testing.T) {
