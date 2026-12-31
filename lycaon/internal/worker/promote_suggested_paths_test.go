@@ -2,6 +2,7 @@ package worker_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -261,13 +262,16 @@ func TestPromoteOverlaySyntaxCanceledContextPreservesCancellationGuidance(t *tes
 		t.Fatal("expected refusal for canceled context, got nil")
 	}
 	if rej := toolrejection.AsToolReject(err); rej != nil {
-		if rej.Code == policycode.OverlayPromoteSyntaxUnhealthy {
-			if rej.Data["parse_syntax_error"] != false || rej.Data["parse_canceled"] != true {
-				t.Fatalf("canceled syntax check misreported facts: %+v", rej.Data)
-			}
-			if _, ok := rej.Data["unhealthy_count"]; ok {
-				t.Fatalf("canceled promotion must not emit partial unhealthy_count: %+v", rej.Data)
-			}
+		if rej.Code != policycode.OverlayPromoteSyntaxUnhealthy {
+			t.Fatalf("canceled syntax check returned unrelated reject code %s: %v", rej.Code, err)
 		}
+		if rej.Data["parse_syntax_error"] != false || rej.Data["parse_canceled"] != true {
+			t.Fatalf("canceled syntax check misreported facts: %+v", rej.Data)
+		}
+		if _, ok := rej.Data["unhealthy_count"]; ok {
+			t.Fatalf("canceled promotion must not emit partial unhealthy_count: %+v", rej.Data)
+		}
+	} else if !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled promotion failed with unrelated error %v, want context.Canceled or cancellation reject", err)
 	}
 }
