@@ -40,7 +40,6 @@ var declaredReaderFactScalarNames = []string{
 	"lane_s_sync_tools",
 	"more_tools_loadable",
 	"multi_root",
-	"native_edit_limit_mib",
 	"on_worker_branch",
 	"plan_research_depths",
 	"plan_stub_headings",
@@ -142,7 +141,6 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"lane_s_sync_tools":                   {Name: "lane_s_sync_tools", Type: "[]string", States: "Offered tools that synchronize on the serial lane."},
 	"more_tools_loadable":                 {Name: "more_tools_loadable", Type: "bool", States: "Deferred tools remain loadable via request_tools on this turn."},
 	"multi_root":                          {Name: "multi_root", Type: "bool", States: "More than one workspace root is attached to the session."},
-	"native_edit_limit_mib":               {Name: "native_edit_limit_mib", Type: "int", States: "Maximum file size in MiB accepted by native file edit tools."},
 	"on_worker_branch":                    {Name: "on_worker_branch", Type: "bool", States: "The workspace is on an isolated worker branch."},
 	"plan_research_depths":                {Name: "plan_research_depths", Type: "[]map[string]any", States: "Research depths a plan may declare, each with its id and when to choose it."},
 	"plan_stub_headings":                  {Name: "plan_stub_headings", Type: "[]string", States: "Section headings the plan stub gate requires, in document order."},
@@ -275,7 +273,6 @@ var (
 	ReaderFactLaneSSyncTools                  = ReaderScalarKey[[]string]{Name: "lane_s_sync_tools", Type: "[]string"}
 	ReaderFactMoreToolsLoadable               = ReaderScalarKey[bool]{Name: "more_tools_loadable", Type: "bool"}
 	ReaderFactMultiRoot                       = ReaderScalarKey[bool]{Name: "multi_root", Type: "bool"}
-	ReaderFactNativeEditLimitMiB              = ReaderScalarKey[int]{Name: "native_edit_limit_mib", Type: "int"}
 	ReaderFactOnWorkerBranch                  = ReaderScalarKey[bool]{Name: "on_worker_branch", Type: "bool"}
 	ReaderFactPlanResearchDepths              = ReaderScalarKey[[]map[string]any]{Name: "plan_research_depths", Type: "[]map[string]any"}
 	ReaderFactPlanStubHeadings                = ReaderScalarKey[[]string]{Name: "plan_stub_headings", Type: "[]string"}

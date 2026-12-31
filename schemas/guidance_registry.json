@@ -939,12 +939,6 @@
       "emit": "guard:editor_document",
       "summary": "Read `{{ paintedwolf.path }}` before editing its shared document."
     },
-    "EDIT_ARGS_CONFLICT": {
-      "branch_instruction": "Retry edit with the corrected arguments.",
-      "category": "recoverable",
-      "emit": "guard:tool",
-      "summary": "edit received conflicting arguments: {{ paintedwolf.detail }}."
-    },
     "EDIT_FILE_TOO_LARGE": {
       "branch_instruction": "{% if paintedwolf.admitted_stream_edit_forms %}Change bounded parts with command, or split the file into smaller files{% else %}Report the size dependency, or split the file into smaller files{% endif %}",
       "category": "recoverable",
@@ -952,22 +946,16 @@
       "summary": "{{ tool }} did not change {{ paintedwolf.path }}: the file or its new content exceeds the {{ paintedwolf.max_file_bytes }}-byte whole-file mutation limit.{% if paintedwolf.size %} Measured size is at least {{ paintedwolf.size }} bytes.{% endif %}"
     },
     "EDIT_OLD_STRING_AMBIGUOUS": {
-      "branch_instruction": "Branch on Code; set replace_all true for all sites, else widen the searched text until unique",
+      "branch_instruction": "Branch on Code; narrow the search to one line",
       "category": "recoverable",
-      "emit": "guard:edit",
-      "summary": "edit on {{ paintedwolf.path }} found {{ paintedwolf.occurrences }} matches for the searched text — a single-occurrence edit needs a unique target."
+      "emit": "guard:write",
+      "summary": "Nothing was written: {{ paintedwolf.occurrences }} lines of {{ paintedwolf.path }} match the searched text."
     },
     "EDIT_OLD_STRING_NOT_FOUND": {
       "branch_instruction": "{{ paintedwolf.next_steps }} Do not replace the whole file to bypass a missing match.",
       "category": "recoverable",
-      "emit": "guard:edit",
-      "summary": "{% if paintedwolf.replacement_matches %}No edit was applied to {{ paintedwolf.path }}. The requested replacement is already present {{ paintedwolf.replacement_matches }} time(s), first at line {{ paintedwolf.replacement_line }}.{% else %}No edit was applied to {{ paintedwolf.path }}: The searched text ({{ paintedwolf.old_string_chars }} chars) is absent from the edit basis ({{ paintedwolf.total_lines }} lines).{% endif %}"
-    },
-    "EDIT_TARGET_CHANGED_BY_OTHERS": {
-      "branch_instruction": "{{ paintedwolf.next_steps }} Do not repeat the same edit or replace the whole file merely to bypass a missing match.",
-      "category": "recoverable",
-      "emit": "guard:edit",
-      "summary": "edit on {{ paintedwolf.path }} could not find old_string ({{ paintedwolf.old_string_chars }} chars), and the ledger recorded {{ paintedwolf.change_count }} change(s) to this file by other actors during this session."
+      "emit": "guard:write",
+      "summary": "Nothing was written: no line of {{ paintedwolf.path }} ({{ paintedwolf.total_lines }} lines) matches the searched text."
     },
     "ENV_KEY_INVALID": {
       "category": "recoverable",
@@ -1522,32 +1510,26 @@
     "JQ_EDIT_EMPTY": {
       "branch_instruction": "Branch on Code; return the full document from the program",
       "category": "recoverable",
-      "emit": "guard:jq_edit",
+      "emit": "guard:jq",
       "summary": "The program produced no document for {{ paintedwolf.path }}; nothing was written."
     },
     "JQ_EDIT_ENCODE": {
       "branch_instruction": "Branch on Code; keep the result representable in the document's format",
       "category": "recoverable",
-      "emit": "guard:jq_edit",
+      "emit": "guard:jq",
       "summary": "The result cannot be written as {{ paintedwolf.format }} for {{ paintedwolf.path }}: {{ paintedwolf.detail }}."
     },
     "JQ_EDIT_LOSSY": {
       "branch_instruction": "Branch on Code; edit the text directly",
       "category": "recoverable",
-      "emit": "guard:jq_edit",
+      "emit": "guard:jq",
       "summary": "{{ paintedwolf.path }} was not changed: its {{ paintedwolf.format }} text cannot state the result and leave everything else as it is ({{ paintedwolf.kind }}{% if paintedwolf.line %} at line {{ paintedwolf.line }}{% endif %})."
     },
     "JQ_EDIT_RESULT_COUNT": {
       "branch_instruction": "Branch on Code; make the program return one document",
       "category": "recoverable",
-      "emit": "guard:jq_edit",
+      "emit": "guard:jq",
       "summary": "The program produced {{ paintedwolf.count }} documents from the single document {{ paintedwolf.path }}; nothing was written."
-    },
-    "JQ_EDIT_STREAM_CAP": {
-      "branch_instruction": "Branch on Code; do not retry the same program on this file",
-      "category": "recoverable",
-      "emit": "guard:jq_edit",
-      "summary": "The program produced more than {{ paintedwolf.cap }} documents for {{ paintedwolf.path }}; nothing was written."
     },
     "JQ_FORMAT_INVALID": {
       "branch_instruction": "Branch on Code; use a supported format value",
@@ -1585,23 +1567,11 @@
       "emit": "guard:jq",
       "summary": "jq was called without a path to a structured document."
     },
-    "JQ_QUERY_ERROR": {
-      "branch_instruction": "Branch on Code; adjust the jq program to the document shape",
-      "category": "recoverable",
-      "emit": "guard:jq",
-      "summary": "jq program failed while running over the document: {{ paintedwolf.detail }}."
-    },
     "JQ_QUERY_INVALID": {
       "branch_instruction": "Branch on Code; fix the jq program before retrying",
       "category": "recoverable",
       "emit": "guard:jq",
       "summary": "jq could not compile the program: {{ paintedwolf.detail }}."
-    },
-    "JQ_TIMEOUT": {
-      "branch_instruction": "Branch on Code; simplify the query before retrying",
-      "category": "recoverable",
-      "emit": "guard:jq",
-      "summary": "jq query exceeded the {{ paintedwolf.timeout_ms }}ms execution budget."
     },
     "LIST_DIR_CURSOR_STALE": {
       "branch_instruction": "Remove cursor and retry the same scope once",
@@ -1822,25 +1792,25 @@
     "MUTATION_BROKE_PARSE": {
       "branch_instruction": "Correct the candidate and retry one atomic mutation",
       "category": "recoverable",
-      "emit": "guard:edit",
+      "emit": "guard:write",
       "summary": "{{ tool }} on {{ paintedwolf.path }} was not applied because the parser reports a syntax error in the proposed file ({{ paintedwolf.parse_error }})."
     },
     "MUTATION_PARSE_FAILED": {
       "branch_instruction": "{% if paintedwolf.parse_errors %}Repair the candidate diagnostics and retry{% else %}Preserve the work and report the host failure with these diagnostics{% endif %}",
       "category": "recoverable",
-      "emit": "guard:edit",
+      "emit": "guard:write",
       "summary": "{{ tool }} did not change {{ paintedwolf.path }}: {{ paintedwolf.parse_language }} syntax validation failed inside the host."
     },
     "MUTATION_PARSE_INCOMPLETE": {
       "branch_instruction": "{% if paintedwolf.parse_errors %}Repair the candidate diagnostics and retry{% else %}Preserve the work and report the host failure with these diagnostics{% endif %}",
       "category": "recoverable",
-      "emit": "guard:edit",
+      "emit": "guard:write",
       "summary": "{{ tool }} did not change {{ paintedwolf.path }}: {{ paintedwolf.parse_language }} syntax validation could not finish."
     },
     "MUTATION_REPAIR_NOT_IMPROVED": {
       "branch_instruction": "Branch on Code; reduce syntax burden with one atomic repair",
       "category": "recoverable",
-      "emit": "guard:edit",
+      "emit": "guard:write",
       "summary": "{{ tool }} on {{ paintedwolf.path }} was not applied because the file already has syntax errors and the proposed edit does not reduce them."
     },
     "OPERATION_ADDRESSED_SESSION_ONLY": {
@@ -2408,24 +2378,6 @@
       "category": "recoverable",
       "emit": "guard:render_view",
       "summary": "{{ tool }} could not find old_string in render handle \"{{ paintedwolf.handle }}\"."
-    },
-    "REPLACE_LINES_BEYOND_EOF": {
-      "branch_instruction": "Branch on Code; lower the line range within total_lines after a fresh read",
-      "category": "recoverable",
-      "emit": "guard:replace_lines",
-      "summary": "The line-range replacement on {{ paintedwolf.path }} range {{ paintedwolf.start_line }}–{{ paintedwolf.end_line }} exceeds file length ({{ paintedwolf.total_lines }} lines)."
-    },
-    "REPLACE_LINES_INDENT_MISMATCH": {
-      "branch_instruction": "Branch on Code; read the range and use its exact shared prefix",
-      "category": "recoverable",
-      "emit": "guard:replace_lines",
-      "summary": "The line-range replacement did not change {{ paintedwolf.path }} because line {{ paintedwolf.line }} does not begin with the exact dedent prefix."
-    },
-    "REPLACE_LINES_INVALID_RANGE": {
-      "branch_instruction": "Branch on Code; fix the line range and retry with a valid 1-based range",
-      "category": "recoverable",
-      "emit": "guard:replace_lines",
-      "summary": "The line-range replacement on {{ paintedwolf.path }} rejected range {{ paintedwolf.start_line }}–{{ paintedwolf.end_line }} — {{ paintedwolf.rejection_reason }}."
     },
     "REPORT_CLAIM_UNREPORTED": {
       "branch_instruction": "Do not change the claims, and do not report an open claim as resolved; each title states where its claim stands.",

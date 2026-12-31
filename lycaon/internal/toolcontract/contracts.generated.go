@@ -14,7 +14,6 @@ var compiledContracts = map[string]Contract{
 	"copy":                           {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
 	"delete":                         {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
 	"diff":                           {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true},
-	"edit":                           {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true, SecretReferenceSurface: SecretSurfaceFile, SecretReferenceArgs: []string{"old_string", "new_string"}},
 	"extract_archive":                {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
 	"fanout_plan":                    {Owner: "blueprints", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true},
 	"fetch_url":                      {Owner: "web_research", Reversibility: ReversibilityRecoverable, Batch: BatchSameTool, BatchOptInArg: "parallel", BatchConcurrencyLimit: 4, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: 0, AskAllowed: true},
@@ -37,7 +36,6 @@ var compiledContracts = map[string]Contract{
 	"http_request":                   {Owner: "outbound_http", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityDirectIP | CapabilityLoopbackConnect, SocketArg: "unix_socket", SecretReferenceSurface: SecretSurfaceHTTPRequest},
 	"instruct_worker":                {Owner: "workers", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDurableJob, Capabilities: 0, AskAllowed: true},
 	"jq":                             {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true, PaginatedArguments: []string{"offset", "limit"}},
-	"jq_edit":                        {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true, SecretReferenceSurface: SecretSurfaceFile, SecretReferenceArgs: []string{"vars"}},
 	"list_dir":                       {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true, PaginatedArguments: []string{"offset", "max_entries"}},
 	"measure_page":                   {Owner: "browser", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityLoopbackConnect},
 	"message_coordinator":            {Owner: "workers", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true, SessionScope: SessionScopeWorkerChild},
@@ -61,7 +59,6 @@ var compiledContracts = map[string]Contract{
 	"record_finding":                 {Owner: "findings", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true},
 	"reject_overlay":                 {Owner: "worker_merge", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: 0},
 	"render_view":                    {Owner: "visual", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: 0},
-	"replace_lines":                  {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, ChunkablePayload: true, BoundedInProcess: true, SecretReferenceSurface: SecretSurfaceFile, SecretReferenceArgs: []string{"new_content", "operations.[].new_content"}},
 	"request_decision":               {Owner: "checkpoints", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderTerminal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true, SessionScope: SessionScopeWorkerChild},
 	"request_tools":                  {Owner: "tool_surface", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEphemeralControl, Capabilities: 0, AskAllowed: true, SurveyNeutral: true},
 	"restore_version":                {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
@@ -117,7 +114,6 @@ const (
 	ToolCopy                        = "copy"
 	ToolDelete                      = "delete"
 	ToolDiff                        = "diff"
-	ToolEdit                        = "edit"
 	ToolExtractArchive              = "extract_archive"
 	ToolFanoutPlan                  = "fanout_plan"
 	ToolFetchUrl                    = "fetch_url"
@@ -140,7 +136,6 @@ const (
 	ToolHttpRequest                 = "http_request"
 	ToolInstructWorker              = "instruct_worker"
 	ToolJq                          = "jq"
-	ToolJqEdit                      = "jq_edit"
 	ToolListDir                     = "list_dir"
 	ToolMeasurePage                 = "measure_page"
 	ToolMessageCoordinator          = "message_coordinator"
@@ -164,7 +159,6 @@ const (
 	ToolRecordFinding               = "record_finding"
 	ToolRejectOverlay               = "reject_overlay"
 	ToolRenderView                  = "render_view"
-	ToolReplaceLines                = "replace_lines"
 	ToolRequestDecision             = "request_decision"
 	ToolRequestTools                = "request_tools"
 	ToolRestoreVersion              = "restore_version"
@@ -278,9 +272,7 @@ var compiledClasses = map[string]Class{
 	"command":             ClassAskReadOnlySurface | ClassCommandSurface | ClassExecutionReceipt | ClassInlineSurvey | ClassProgramExecution,
 	"command_output":      ClassExecutionReceipt | ClassPollsWork,
 	"complete_leg":        ClassEndsWorkerCycle,
-	"edit":                ClassPartialFileChange,
 	"instruct_worker":     ClassDelegation | ClassStartsWorkerRound,
-	"jq_edit":             ClassPartialFileChange,
 	"measure_page":        ClassStaticPageTarget,
 	"pack_board":          ClassInlineSurvey | ClassWorkerLifecycle,
 	"page_open":           ClassPageView | ClassStaticPageTarget,
@@ -292,7 +284,6 @@ var compiledClasses = map[string]Class{
 	"recall":              ClassSourceExcerptProjection,
 	"reject_overlay":      ClassOverlayPromote | ClassWorkerLifecycle,
 	"render_view":         ClassProducesVisual,
-	"replace_lines":       ClassPartialFileChange,
 	"request_decision":    ClassEndsWorkerCycle,
 	"scan_list":           ClassScanDrilldown,
 	"scan_query":          ClassScanDrilldown,
@@ -310,6 +301,9 @@ var compiledClasses = map[string]Class{
 	"workflow_transition": ClassDefersPhaseExit,
 	"code_rewrite":        ClassPartialFileChange,                                              // retired
 	"delegate_dispatch":   ClassStartsWorkerRound,                                              // retired
+	"edit":                ClassPartialFileChange,                                              // retired
+	"jq_edit":             ClassPartialFileChange,                                              // retired
+	"replace_lines":       ClassPartialFileChange,                                              // retired
 	"verify":              ClassCommandSurface | ClassExecutionReceipt | ClassProgramExecution, // retired
 }
 
@@ -324,7 +318,7 @@ var compiledClassMembers = map[Class][]string{
 	ClassInlineSurvey:            {"command", "pack_board"},
 	ClassOverlayPromote:          {"preview_overlay", "promote_overlay", "reject_overlay"},
 	ClassPageView:                {"capture_page", "page_open"},
-	ClassPartialFileChange:       {"edit", "replace_lines", "jq_edit"},
+	ClassPartialFileChange:       {},
 	ClassPollsWork:               {"command_output", "terminal_read", "terminal_snapshot", "wait"},
 	ClassProcessControl:          {"process_list"},
 	ClassProducesVisual:          {"render_view", "capture_page", "terminal_open", "terminal_snapshot"},
@@ -439,9 +433,6 @@ var compiledResourceImplied = map[string][]string{
 // Content mutations include host-produced tools without contract rows.
 var compiledMutatesContent = map[string]struct{}{
 	"content_apply": {},
-	"edit":          {},
-	"jq_edit":       {},
-	"replace_lines": {},
 	"write":         {},
 }
 
@@ -458,7 +449,6 @@ var compiledMultiRoot = map[string]MultiRootCapability{
 	"copy":                           MultiRootPathConsume,
 	"delete":                         MultiRootPathConsume,
 	"diff":                           MultiRootPathConsume,
-	"edit":                           MultiRootPathConsume,
 	"extract_archive":                MultiRootPathConsume,
 	"fanout_plan":                    MultiRootNone,
 	"fetch_url":                      MultiRootNone,
@@ -481,7 +471,6 @@ var compiledMultiRoot = map[string]MultiRootCapability{
 	"http_request":                   MultiRootNone,
 	"instruct_worker":                MultiRootNone,
 	"jq":                             MultiRootPathConsume,
-	"jq_edit":                        MultiRootPathConsume,
 	"list_dir":                       MultiRootDiscovery,
 	"measure_page":                   MultiRootNone,
 	"message_coordinator":            MultiRootNone,
@@ -505,7 +494,6 @@ var compiledMultiRoot = map[string]MultiRootCapability{
 	"record_finding":                 MultiRootNone,
 	"reject_overlay":                 MultiRootNone,
 	"render_view":                    MultiRootNone,
-	"replace_lines":                  MultiRootPathConsume,
 	"request_decision":               MultiRootNone,
 	"request_tools":                  MultiRootNone,
 	"restore_version":                MultiRootPathConsume,
@@ -631,8 +619,11 @@ var compiledRetirements = map[string]Retirement{
 
 // Command operations nothing can run any more.
 var compiledRetiredOperations = map[string]bool{
-	"code_rewrite": true,
-	"survey_repo":  true,
+	"code_rewrite":  true,
+	"edit":          true,
+	"jq_edit":       true,
+	"replace_lines": true,
+	"survey_repo":   true,
 }
 
 // ScanInspectionTools lists scan drilldowns that accept scan identifiers.
