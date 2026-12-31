@@ -41,6 +41,19 @@ func (r *SQLRegistry) inspectLeftoverDraft(ctx context.Context, p *Project) (str
 	return leftoverDraft(ctx, p)
 }
 
+// leftoverDraftForProject reads the project's leftover-draft notice before a
+// write transaction begins so disk lookups never block an open transaction.
+func (r *SQLRegistry) leftoverDraftForProject(ctx context.Context, id string) (string, error) {
+	p, err := r.loadProject(ctx, r.queries, id)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return "", nil
+		}
+		return "", err
+	}
+	return r.inspectLeftoverDraft(ctx, p)
+}
+
 // SetRootHistory binds the engine's in-memory root history so new attaches and
 // renames never reuse a folder variable name retired in this engine run.
 func (r *SQLRegistry) SetRootHistory(history *projectroot.History) {
@@ -228,7 +241,14 @@ func (r *SQLRegistry) Get(ctx context.Context, id string) (*Project, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return r.loadProject(ctx, r.queries, id)
+	p, err := r.loadProject(ctx, r.queries, id)
+	if err != nil {
+		return nil, err
+	}
+	if p.LeftoverDraft, err = r.inspectLeftoverDraft(ctx, p); err != nil {
+		return nil, err
+	}
+	return p, nil
 }
 
 func (r *SQLRegistry) GetForRemoval(ctx context.Context, id string) (*Project, error) {
@@ -341,6 +361,10 @@ func (r *SQLRegistry) Patch(ctx context.Context, id string, params PatchParams) 
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	leftover, err := r.leftoverDraftForProject(ctx, id)
+	if err != nil {
+		return nil, err
+	}
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -367,6 +391,7 @@ func (r *SQLRegistry) Patch(ctx context.Context, id string, params PatchParams) 
 	if err != nil {
 		return nil, err
 	}
+	after.LeftoverDraft = leftover
 	if err := r.enqueueProjectEventTx(ctx, tx, api.ProjectEventUpdated, after); err != nil {
 		return nil, err
 	}
