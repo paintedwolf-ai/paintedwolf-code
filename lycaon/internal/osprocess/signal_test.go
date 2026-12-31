@@ -12,7 +12,8 @@ import (
 	"strings"
 	"syscall"
 	"testing"
-	"time"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func assertCatRoundTrip(t *testing.T, stdin io.Writer, stdout *bufio.Reader, payload string) {
@@ -29,16 +30,12 @@ func assertCatRoundTrip(t *testing.T, stdin io.Writer, stdout *bufio.Reader, pay
 		line, err := stdout.ReadString('\n')
 		ch <- result{line: line, err: err}
 	}()
-	select {
-	case res := <-ch:
-		if res.err != nil {
-			t.Fatalf("read round-trip reply: %v", res.err)
-		}
-		if strings.TrimSpace(res.line) != payload {
-			t.Fatalf("round-trip reply = %q, want %q", res.line, payload)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for cat round-trip reply after refused signal")
+	res := testutil.Receive(t, "cat round-trip reply after refused signal", ch)
+	if res.err != nil {
+		t.Fatalf("read round-trip reply: %v", res.err)
+	}
+	if strings.TrimSpace(res.line) != payload {
+		t.Fatalf("round-trip reply = %q, want %q", res.line, payload)
 	}
 }
 
@@ -71,7 +68,6 @@ func TestSignalVerifiesIncarnationBeforeDelivery(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stdin pipe: %v", err)
 	}
-	defer func() { _ = stdin.Close() }()
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatalf("stdout pipe: %v", err)
@@ -79,12 +75,13 @@ func TestSignalVerifiesIncarnationBeforeDelivery(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start cat: %v", err)
 	}
-	defer func() {
+	t.Cleanup(func() {
+		_ = stdin.Close()
 		if cmd.ProcessState == nil {
 			_ = cmd.Process.Kill()
 			_ = cmd.Wait()
 		}
-	}()
+	})
 
 	inc, ok := IncarnationOf(cmd.Process.Pid)
 	if !ok {
@@ -126,7 +123,6 @@ func TestSignalGroupRequiresLiveVerifiedLeader(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stdin pipe: %v", err)
 	}
-	defer func() { _ = stdin.Close() }()
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatalf("stdout pipe: %v", err)
@@ -134,12 +130,13 @@ func TestSignalGroupRequiresLiveVerifiedLeader(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start group leader: %v", err)
 	}
-	defer func() {
+	t.Cleanup(func() {
+		_ = stdin.Close()
 		if cmd.ProcessState == nil {
 			_ = cmd.Process.Kill()
 			_ = cmd.Wait()
 		}
-	}()
+	})
 
 	leader, ok := IncarnationOf(cmd.Process.Pid)
 	if !ok {
@@ -282,6 +279,7 @@ wait "$child"`
 	type lineMsg struct {
 		line string
 		err  error
+		eof  bool
 	}
 	lines := make(chan lineMsg, 16)
 	go func() {
@@ -295,6 +293,7 @@ wait "$child"`
 				if !errors.Is(rErr, io.EOF) {
 					lines <- lineMsg{err: rErr}
 				}
+				lines <- lineMsg{eof: true}
 				close(lines)
 				return
 			}
@@ -303,20 +302,14 @@ wait "$child"`
 
 	nextLine := func(label string) string {
 		t.Helper()
-		select {
-		case msg, ok := <-lines:
-			if !ok {
-				t.Fatalf("%s: stdout closed early", label)
-			}
-			if msg.err != nil {
-				t.Fatalf("%s: %v", label, msg.err)
-			}
-			return strings.TrimSpace(msg.line)
-		case <-time.After(5 * time.Second):
-			killGroup()
-			t.Fatalf("%s: timed out waiting for group output", label)
-			return ""
+		msg := testutil.Receive(t, label, lines)
+		if msg.eof {
+			t.Fatalf("%s: stdout closed early", label)
 		}
+		if msg.err != nil {
+			t.Fatalf("%s: %v", label, msg.err)
+		}
+		return strings.TrimSpace(msg.line)
 	}
 
 	var memberPID int
@@ -370,23 +363,16 @@ wait "$child"`
 	}
 
 	var drained []string
-	deadline := time.After(5 * time.Second)
 	for {
-		select {
-		case msg, ok := <-lines:
-			if !ok {
-				goto doneReading
-			}
-			if msg.err != nil {
-				t.Fatalf("read group output: %v", msg.err)
-			}
-			drained = append(drained, strings.TrimSpace(msg.line))
-		case <-deadline:
-			killGroup()
-			t.Fatalf("timed out waiting for group members to exit after SignalGroup (output=%v)", drained)
+		msg := testutil.Receive(t, "drain group output after SignalGroup", lines)
+		if msg.eof {
+			break
 		}
+		if msg.err != nil {
+			t.Fatalf("read group output: %v", msg.err)
+		}
+		drained = append(drained, strings.TrimSpace(msg.line))
 	}
-doneReading:
 	if err := cmd.Wait(); err != nil {
 		t.Fatalf("group leader exited abnormally: %v (output=%v)", err, drained)
 	}
