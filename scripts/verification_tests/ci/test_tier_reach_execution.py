@@ -570,10 +570,17 @@ class TierReachTests(unittest.TestCase):
             	}
             	startCell(t, "^"+t.Name()+"$")
             }
+
+            func TestNeitherSkipsNorReturns(t *testing.T) {
+            	if os.Getenv("EXAMPLE_NOBODY") != "" {
+            		t.Run("nobody", func(t *testing.T) {})
+            	}
+            }
             """).lstrip())
         found = tier_reach.unreached(Index(self.root, MODULE), [run("plain")], set(), set())
         self.assertEqual({f.split(":", 2)[1] for f in found if f.startswith("sub/restart_test.go")},
-                         {"TestRestartsItself/other program", "TestRestartsItself/nobody"})
+                         {"TestRestartsItself/other program", "TestRestartsItself/nobody",
+                          "TestNeitherSkipsNorReturns/nobody"})
 
     def test_unnamed_testing_parameter_is_recognized_as_a_go_test(self):
         from ci_policy.tier_reach.source import test_kind

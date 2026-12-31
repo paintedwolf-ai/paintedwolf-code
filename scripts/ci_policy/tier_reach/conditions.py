@@ -141,8 +141,7 @@ class Index:
         if key in self.clauses_memo:
             return self.clauses_memo[key]
         self.clauses_memo[key] = []
-        if not (function.skips or function.calls & self.may_skip()
-                or test and function.returns):
+        if not (test or function.skips or function.calls & self.may_skip()):
             return []
         result = []
         walker = Walker(function)
