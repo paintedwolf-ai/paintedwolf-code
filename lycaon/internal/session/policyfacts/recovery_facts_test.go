@@ -249,7 +249,7 @@ func TestObserveConfineSplitsNamedListenPortsFromAnyPort(t *testing.T) {
 				})
 			}
 			gc := oar.NewGuardContext()
-			ObserveConfine(gc, confine.Observation{Applied: true, Refusals: confine.SandboxRefusals{Refusals: refusals}})
+			ObserveConfine(gc, "", confine.Observation{Applied: true, Refusals: confine.SandboxRefusals{Refusals: refusals}})
 			if gc.Refusals.RefusedListenAnyPort != tc.wantAny {
 				t.Fatalf("RefusedListenAnyPort = %v, want %v", gc.Refusals.RefusedListenAnyPort, tc.wantAny)
 			}
@@ -267,7 +267,7 @@ func TestObserveConfineSplitsNamedListenPortsFromAnyPort(t *testing.T) {
 
 func TestObserveConfineRecordsNestedSandboxProcesses(t *testing.T) {
 	gc := oar.NewGuardContext()
-	ObserveConfine(gc, confine.Observation{Applied: true, Refusals: confine.SandboxRefusals{
+	ObserveConfine(gc, "", confine.Observation{Applied: true, Refusals: confine.SandboxRefusals{
 		Witness: confine.WitnessKernel,
 		Refusals: []confine.SandboxRefusal{
 			{Operation: "forbidden-sandbox-reinit", Process: "Helper", Recovery: confine.RecoverNestedSandbox},
