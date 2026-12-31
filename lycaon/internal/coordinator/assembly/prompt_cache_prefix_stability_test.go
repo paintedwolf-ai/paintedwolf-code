@@ -194,11 +194,9 @@ func TestPromptCacheStableKeyChangesWithEffectiveCapabilitySurface(t *testing.T)
 }
 
 func TestStandingPromptIgnoresRepoKnownEmptyFlip(t *testing.T) {
-	t.Parallel()
-	eng := NewEngine()
-	eng.ConfigurePrompt(newTestPromptEngine(t), "rev-empty-flip")
+	eng := prefixStabilityEngine(t)
 	empty := false
-	deps := defaultTurnContextDeps()
+	deps := eng.deps()
 	deps.RepoKnownEmpty = func(context.Context, string) bool { return empty }
 	eng.SetDeps(withTestTurnReader(deps))
 	sess := &api.Session{
