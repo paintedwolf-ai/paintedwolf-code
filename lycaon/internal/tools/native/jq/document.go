@@ -154,9 +154,6 @@ func (d *Document) CandidateValues(text string) ([]*docedit.Value, error) {
 	return again.Values(), nil
 }
 
-// Recognizable makes an edit write each text that quote spells in that spelling.
-func (d *Document) Recognizable(quote func(text string) (string, error)) { d.doc.Quote = quote }
-
 // Format returns the resolved source format ("json", "yaml", or "toml").
 func (d *Document) Format() string { return d.format }
 
@@ -310,8 +307,9 @@ func guarded(trail []*docedit.Value) bool {
 // AssignScalar sets the scalar at steps in a single-document file to a string
 // and returns the edited text. When oldValue is non-nil, the existing scalar
 // must be a string equal to *oldValue; otherwise matched is false and no error
-// is returned so the caller can emit a value-free no-match diagnostic.
-func (d *Document) AssignScalar(steps []ScalarPathStep, newValue string, oldValue *string) (text string, matched bool, err error) {
+// is returned so the caller can emit a value-free no-match diagnostic. quote
+// spells the texts that have to stay recognizable in the file, or is nil.
+func (d *Document) AssignScalar(steps []ScalarPathStep, newValue string, oldValue *string, quote docedit.Quoter) (text string, matched bool, err error) {
 	matched, err = d.ValidateScalarTarget(steps, oldValue != nil)
 	if err != nil || !matched {
 		return "", false, err
@@ -335,6 +333,7 @@ func (d *Document) AssignScalar(steps []ScalarPathStep, newValue string, oldValu
 	for n := len(steps) - 1; n >= 0; n-- {
 		now = replaced(trail[n], steps[n], now)
 	}
+	d.doc.Quote = quote
 	text, err = d.Edit("", source, []docedit.Result{{Value: now}}, d.CandidateValues)
 	return text, err == nil, err
 }

@@ -257,7 +257,6 @@ func applyScalarAssign(doc *nativejq.Document, content, displayPath string, assi
 	if err != nil {
 		return "", err
 	}
-	doc.Recognizable(resolution.QuoteForFile)
 	var oldPtr *string
 	if assign.OldRefID != "" {
 		oldVal, err := resolveOperandValue(resolution, assign.OldRefID)
@@ -266,7 +265,7 @@ func applyScalarAssign(doc *nativejq.Document, content, displayPath string, assi
 		}
 		oldPtr = &oldVal
 	}
-	updated, matched, err := doc.AssignScalar(assign.Path, newVal, oldPtr)
+	updated, matched, err := doc.AssignScalar(assign.Path, newVal, oldPtr, resolution.QuoteForFile)
 	if err != nil {
 		return "", err
 	}
@@ -276,7 +275,7 @@ func applyScalarAssign(doc *nativejq.Document, content, displayPath string, assi
 		})
 	}
 	if oldPtr != nil {
-		named, _, err := doc.AssignScalar(assign.Path, secretmatch.ReferenceToken(assign.OldRefID), nil)
+		named, _, err := doc.AssignScalar(assign.Path, secretmatch.ReferenceToken(assign.OldRefID), nil, nil)
 		if err != nil {
 			return "", err
 		}

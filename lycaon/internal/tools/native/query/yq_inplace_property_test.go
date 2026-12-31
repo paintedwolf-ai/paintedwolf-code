@@ -136,7 +136,7 @@ func (c *inPlaceCheck) all(t *testing.T, scalars, members []string, added string
 // writes do.
 func (c *inPlaceCheck) jq(t *testing.T, text, expression string) (string, bool) {
 	t.Helper()
-	got, err := nativejq.Edit(t.Context(), nativejq.EditRequest{Path: "sample." + c.format, Query: expression, Text: text})
+	got, err := nativejq.Edit(t.Context(), nativejq.EditRequest{Path: "sample." + c.format, Query: expression, Text: text}, nil)
 	if err != nil {
 		t.Errorf("%s: %s refused: %s", c.label, expression, describe(err))
 	}

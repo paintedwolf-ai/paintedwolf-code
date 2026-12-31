@@ -19,8 +19,6 @@ type EditRequest struct {
 	Text   string
 	// Variables are the program's named values.
 	Variables []Variable
-	// Quote spells the texts that have to stay recognizable in the file, or is nil.
-	Quote func(text string) (string, error)
 }
 
 // Output is one result of a jq program and the document it came from, or a
@@ -31,13 +29,14 @@ type Output struct {
 }
 
 // Edit runs query over the document and changes the text where the results
-// differ from the input. It never writes; the caller lands the text.
-func Edit(ctx context.Context, req EditRequest) (string, error) {
+// differ from the input. It never writes; the caller lands the text. quote
+// spells the texts that have to stay recognizable in the file, or is nil.
+func Edit(ctx context.Context, req EditRequest, quote docedit.Quoter) (string, error) {
 	doc, err := OpenDocument(req.Path, req.Format, req.Text)
 	if err != nil {
 		return "", err
 	}
-	doc.Recognizable(req.Quote)
+	doc.doc.Quote = quote
 	program, err := CompileProgram(req.Query, ProgramOptions{Variables: req.Variables})
 	if err != nil {
 		return "", safecmd.Reject(policycode.JqQueryInvalid, map[string]any{

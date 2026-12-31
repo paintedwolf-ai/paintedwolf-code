@@ -16,7 +16,7 @@ import (
 
 func runEdit(t *testing.T, path, text, query string) (string, error) {
 	t.Helper()
-	return Edit(context.Background(), EditRequest{Path: path, Query: query, Text: text})
+	return Edit(context.Background(), EditRequest{Path: path, Query: query, Text: text}, nil)
 }
 
 func mustEdit(t *testing.T, path, text, query string) string {
@@ -203,7 +203,7 @@ func TestEditFormatSelectionPreservesSourceSemantics(t *testing.T) {
 		} {
 			req.Text = tc.input
 			req.Query = "walk(if type == \"number\" then . + 1 else . end)"
-			got, err := Edit(t.Context(), req)
+			got, err := Edit(t.Context(), req, nil)
 			testutil.FailErr(t, "edit "+tc.format, err)
 			if want := strings.Replace(tc.input, "1", "2", 1); got != want {
 				t.Fatalf("%+v yielded %q", req, got)
@@ -265,7 +265,7 @@ func TestScalarAssignmentAgreesWithItsCheck(t *testing.T) {
 		"guard field of text":   {path: []ScalarPathStep{key("token"), key("x")}, old: &old},
 	} {
 		checked, checkErr := doc.ValidateScalarTarget(tc.path, tc.old != nil)
-		text, matched, err := doc.AssignScalar(tc.path, "new", tc.old)
+		text, matched, err := doc.AssignScalar(tc.path, "new", tc.old, nil)
 		if (checkErr != nil) != tc.fails || (err != nil) != tc.fails || checked != tc.matched || matched != tc.matched {
 			t.Errorf("%s: check=%t (%v) assign=%t (%v), want matched=%t fails=%t", name, checked, checkErr, matched, err, tc.matched, tc.fails)
 		}
@@ -273,7 +273,7 @@ func TestScalarAssignmentAgreesWithItsCheck(t *testing.T) {
 			t.Errorf("%s: edited text = %q", name, text)
 		}
 	}
-	if text, matched, err := doc.AssignScalar([]ScalarPathStep{key("token")}, "new", &other); err != nil || matched || text != "" {
+	if text, matched, err := doc.AssignScalar([]ScalarPathStep{key("token")}, "new", &other, nil); err != nil || matched || text != "" {
 		t.Errorf("a different old value matched: %q %t %v", text, matched, err)
 	}
 	if got, _ := doc.Values()[0].Member("token"); got.Text != "old" {
@@ -284,7 +284,7 @@ func TestScalarAssignmentAgreesWithItsCheck(t *testing.T) {
 	testutil.FailErr(t, "open stream", err)
 	_, checkErr := stream.ValidateScalarTarget([]ScalarPathStep{key("a")}, false)
 	wantReject(t, checkErr, "JQ_EDIT_RESULT_COUNT")
-	_, _, err = stream.AssignScalar([]ScalarPathStep{key("a")}, "new", nil)
+	_, _, err = stream.AssignScalar([]ScalarPathStep{key("a")}, "new", nil, nil)
 	wantReject(t, err, "JQ_EDIT_RESULT_COUNT")
 }
 
@@ -302,10 +302,11 @@ func TestEditTOMLOpensAnImpliedTableOnce(t *testing.T) {
 	}
 }
 
-// A text that has to be found in the file again is written in the one spelling
-// its readers know, also as a part of a longer text; a key cannot be.
-func TestEditSpellsRecognizableTextsOneWay(t *testing.T) {
-	const secret = "first line\nsecond\x1b line"
+// Whatever format a file has, a text that has to be found in it again is
+// written in a spelling its readers know, also as a part of a longer text; a
+// key cannot be. A new format needs a sample here.
+func TestEveryFormatSpellsRecognizableTexts(t *testing.T) {
+	const secret = "first line\nsecond\x1b\x7f\u0085 line"
 	quote := func(text string) (string, error) {
 		if !strings.Contains(text, secret) {
 			return "", nil
@@ -313,16 +314,34 @@ func TestEditSpellsRecognizableTextsOneWay(t *testing.T) {
 		quoted, _ := secretmatch.QuotedLine(text)
 		return quoted, nil
 	}
-	for path, src := range map[string]string{"a.json": "{\"a\": \"x\"}\n", "a.yaml": "a: |-\n  x\n  y\n", "a.toml": "a = \"x\"\n"} {
-		request := EditRequest{Path: path, Text: src, Quote: quote, Variables: []Variable{{Name: "v", Value: secret}}}
-		request.Query = `.a = "Bearer \($v)!" | .list = [$v] | .other = "p\nq"`
-		got, err := Edit(t.Context(), request)
-		testutil.FailErr(t, "edit "+path, err)
-		if strings.Count(got, `first line\nsecond\u001b line`) != 2 {
-			t.Errorf("%s = %q", path, got)
+	samples := map[string]string{"json": "{\"a\": \"x\"}\n", "yaml": "a: |-\n  x\n  y\n", "toml": "a = \"x\"\n"}
+	for format := range documentFormats {
+		if format == "auto" {
+			continue
+		}
+		src, ok := samples[format]
+		if !ok {
+			t.Errorf("no sample of a %s file", format)
+			continue
+		}
+		request := EditRequest{Path: "a", Format: format, Text: src, Variables: []Variable{{Name: "v", Value: secret}}}
+		request.Query = `.a = "Bearer \($v)!" | .list = [$v] | .table = {deep: $v} | .other = "p\nq"`
+		got, err := Edit(t.Context(), request, quote)
+		testutil.FailErr(t, "edit "+format, err)
+		again, err := openAs(format, got)
+		testutil.FailErr(t, "reopen "+format, err)
+		if held, _ := again.Values()[0].Member("a"); held == nil || held.Text != "Bearer "+secret+"!" {
+			t.Errorf("%s holds another text: %q", format, got)
+		}
+		hidden := got
+		for _, form := range secretmatch.EncodedForms(secret) {
+			hidden = strings.ReplaceAll(hidden, form, "")
+		}
+		if strings.Contains(hidden, "first line") || strings.Contains(hidden, "second") {
+			t.Errorf("%s states the text in an unknown spelling: %q", format, got)
 		}
 		request.Query = `.[$v] = 1`
-		_, err = Edit(t.Context(), request)
+		_, err = Edit(t.Context(), request, quote)
 		wantReject(t, err, "JQ_EDIT_LOSSY")
 	}
 }
