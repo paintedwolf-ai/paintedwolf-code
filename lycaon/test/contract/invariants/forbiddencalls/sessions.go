@@ -28,7 +28,7 @@ var sessions = []invariants.Invariant{{
 	Exempt: []invariants.Exemption{
 		{Call: "check", Finding: "violation", Key: "internal/session/history.Service.runBackgroundCompactionPage", Reason: "background compaction publishes its page"},
 		{Call: "check", Finding: "violation", Key: "internal/session/history.Service.forceCompact", Reason: "forced compaction publishes its view"},
-		{Call: "check", Finding: "violation", Key: "internal/session/history.Service.publishReductionSynthesis", Reason: "reduction synthesis publishes its view"},
+		{Call: "check", Finding: "violation", Key: "internal/session/history.reductionSynthesizer.publish", Reason: "reduction synthesis publishes its view"},
 	},
 	Check: func(r *invariants.Run) {
 		writeCompaction := invariants.Identity{
@@ -263,6 +263,7 @@ var matcherNonNeedle = map[string]bool{
 	"Equal":         true, // bytes.Equal compares byte slices
 	"Compare":       true, // bytes.Compare compares byte slices
 	"LastIndexByte": true, // byte argument, not a string needle
+	"Lines":         true, // splits on line breaks; there is no needle
 }
 
 // Literal word spacing distinguishes prose from regex escapes and character classes.

@@ -22,7 +22,7 @@ func BuildBoardSummary(snap api.BoardSnapshot) string {
 			if id := strings.TrimSpace(w.LatestJobID); id != "" {
 				linkedJobs[id] = struct{}{}
 			}
-			switch workerstate.State(w.State) {
+			switch w.State {
 			case workerstate.Working, workerstate.Asking:
 				inFlight++
 			case workerstate.Planned, workerstate.Waiting, workerstate.Delivered, workerstate.Idle, workerstate.Failed, workerstate.Recovering, workerstate.Closed:

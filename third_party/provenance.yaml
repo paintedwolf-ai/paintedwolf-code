@@ -4,6 +4,12 @@
 # which files are kept and how to write a patch again.
 
 vendors:
+  - id: fzf
+    upstream: https://github.com/junegunn/fzf
+    ref: v0.73.1
+    commit: "ce4bef75954bebd87e0886435bcf8c6904328ab0"
+    tree_sha256: "4247f389bcdde1553b352ef17ffcd097f0eee734c5f3ce1a8a3cd2caec3f500e"
+    patches: [fzf.patch]
   - id: gitleaks
     upstream: https://github.com/zricethezav/gitleaks
     ref: v8.30.1
@@ -32,7 +38,7 @@ vendors:
     upstream: https://github.com/odvcencio/gotreesitter
     ref: v0.52.0
     commit: "2295871057f860598a006d6068588a6303fefb02"
-    tree_sha256: "cb81c01f473d0f5fadd4967512ab794a1d2863bba43547f058556b05538b0994"
+    tree_sha256: "dd75b2733bf8f0d3f6e11ac9dddc123bf3b76e561bf81ca323aa954ddcf3ed49"
     patches: [gotreesitter.patch]
   # pin.json holds the digest of every archive and patch in this folder.
   - id: mlx

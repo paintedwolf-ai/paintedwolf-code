@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -259,36 +260,35 @@ var workerViews = []invariants.Invariant{{
 		r.Expect(writes, "typed writes to api.Message.WorkerSummary")
 	},
 }, {
-	// A worker's branch can hold the only copy of its work. One function runs
-	// that check under the branch's locks and gives the consent, and the
-	// removal takes nothing else, so neither can be written a second time.
+	// A worker's folder can hold the only copy of its work. The removal deletes a
+	// folder that is present only for a proof carrying that folder's identity, so
+	// each place that makes such a proof is named here with what it checked.
+	// worker-folder-references names the callers of the removal.
 	Name:  "worker-branches-are-removed-with-consent",
-	Claim: "A worker's tree goes only with a consent that the check for work nothing else holds has given.",
+	Claim: "Only a place that has checked a worker's folder makes the proof that lets the folder be removed.",
 	Anchors: []invariants.Anchor{
-		invariants.Func("internal/workspace", "RemovalConsent.removeTree"),
-		invariants.Func("internal/workspace", "checkedRemoval"),
+		invariants.Decl("internal/workspace", "verifiedTree"),
+		invariants.Func("internal/workspace", "verifiedTree.validate"),
+		invariants.Func("internal/workspace", "removeVerifiedTree"),
+	},
+	Exempt: []invariants.Exemption{
+		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_inspection.go:accountBranchFiles", Reason: "accounted for every file in the folder and saved that as its release"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_release.go:removeReleasedTree", Reason: "compares the folder with its saved release or inspects it before the removal"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_create.go:(*Manager).createBranchSkeleton", Reason: "names the folder this call has just made, which is removed only while it is empty"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/evict.go:evictTree", Reason: "finishes an eviction whose folder has already moved, under its saved release"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/evict.go:(*Manager).rebuildWorkerWorkspace", Reason: "finishes an eviction whose folder has already moved, under its saved release"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/evict.go:(*Binding).withdrawReplacement", Reason: "names the replacement this rebuild made, which is removed only while it is empty"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/unfinished.go:(*Manager).DiscardUnboundBranch", Reason: "checks that an unfinished preparation still has the folder it recorded"},
 	},
 	Check: func(r *invariants.Run) {
-		const (
-			removal = "internal/workspace/branch_removal.go"
-			gate    = "checkedRemoval"
-		)
 		for _, f := range r.GoFiles(invariants.Production, "internal/workspace") {
-			if f.Rel != removal {
-				r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-					r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "deletes a tree outside the branch removal; take the gate's RemovalConsent")
-				}, invariants.Identity{Pkg: "os", Name: "RemoveAll"}, invariants.Identity{Pkg: "os", Recv: "Root", Name: "RemoveAll"})
-			}
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
-				if fn, ok := n.(*ast.FuncDecl); ok && f.Rel == removal && fn.Recv == nil && fn.Name.Name == gate {
-					return false
-				}
 				lit, ok := n.(*ast.CompositeLit)
-				if !ok || len(lit.Elts) == 0 {
+				if !ok {
 					return true
 				}
-				if name, ok := lit.Type.(*ast.Ident); ok && name.Name == "RemovalConsent" {
-					r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(lit.Pos())}, "gives a RemovalConsent without the check for work that nothing else holds")
+				if name, ok := lit.Type.(*ast.Ident); ok && name.Name == "verifiedTree" && namesFolder(lit) {
+					r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(lit.Pos())}, "makes the proof that lets a worker's folder be removed; take it from InspectBranch")
 				}
 				return true
 			})
@@ -489,4 +489,17 @@ func commandLikeName(x ast.Expr) bool {
 	}
 	name := strings.ToLower(id.Name)
 	return name == "c" || strings.Contains(name, "cmd") || strings.Contains(name, "command") || strings.Contains(name, "proc") || name == "final"
+}
+
+// namesFolder reports whether a verifiedTree literal carries an identity.
+// Without one it cannot remove a folder that is present.
+func namesFolder(lit *ast.CompositeLit) bool {
+	return slices.ContainsFunc(lit.Elts, func(elt ast.Expr) bool {
+		field, keyed := elt.(*ast.KeyValueExpr)
+		if !keyed {
+			return true
+		}
+		name, ok := field.Key.(*ast.Ident)
+		return ok && name.Name == "identity"
+	})
 }

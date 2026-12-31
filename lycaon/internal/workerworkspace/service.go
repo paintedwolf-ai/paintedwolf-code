@@ -108,7 +108,8 @@ type BackgroundRunner interface {
 // Branches leases either a job binding or a preparation that has no job.
 type Branches interface {
 	worker.WorkerBranches
-	LeasePreparedBranch(ctx context.Context, workerID string, generation int64, restore bool) (*worker.BranchLease, bool, error)
+	LeasePreparedBranch(ctx context.Context, workerID string, generation int64) (*worker.BranchLease, error)
+	RestorePreparedBranch(ctx context.Context, workerID string, generation int64) (*worker.BranchLease, bool, error)
 }
 
 // Dependencies supplies the stores and services used by Service.

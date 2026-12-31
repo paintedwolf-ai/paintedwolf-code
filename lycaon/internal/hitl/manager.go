@@ -212,7 +212,10 @@ type ActionMutations struct {
 type ActionPresentation struct {
 	Command string
 	// Jobs are the command lines of the session's jobs the action stops.
-	Jobs             []string
+	Jobs []string
+	// FurtherStages names the program whose further stages in this call the
+	// answer covers too.
+	FurtherStages    string
 	PresentationTool string
 	EstimatedImpact  string
 }

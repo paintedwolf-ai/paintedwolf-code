@@ -104,7 +104,7 @@ func FormatOverlayMergePlanLine(plan *overlayplan.Plan) string {
 	if plan != nil && plan.Unreadable != "" {
 		return plan.Unreadable
 	}
-	if plan == nil || plan.PendingCount == 0 {
+	if plan == nil || (plan.PendingCount == 0 && len(plan.UnreadableWorkers) == 0) {
 		return ""
 	}
 	workers := make(map[string]string, len(plan.Entries))
@@ -129,6 +129,9 @@ func FormatOverlayMergePlanLine(plan *overlayplan.Plan) string {
 	}
 	if len(shared) > 0 {
 		line += " · shared " + strings.Join(shared, "; ")
+	}
+	if len(plan.UnreadableWorkers) > 0 {
+		line += " · could not read the changes of " + strings.Join(plan.UnreadableWorkers, ", ")
 	}
 	return line
 }
