@@ -52,7 +52,7 @@ func TestPreRunStageDecisionsFollowTheStageIdentity(t *testing.T) {
 	executor := toolexecution.NewExecutor(policy, registry, "implement")
 	executor.Approvals.SetCheckpointManager(t.Context(), &asyncHITL{requested: make(chan struct{}, 1)}, &countingApprovalGate{})
 	root := t.TempDir()
-	checked, decided, entryDecisions := 0, 0, -1
+	checked, decided, umbrellas, entryDecisions := 0, 0, 0, -1
 	checkedNames := map[string]bool{}
 	for _, spec := range catalog.Commands {
 		resolved, err := commandprogram.ResolveNativeOperations(t.Context(), spec.Name)
@@ -93,7 +93,13 @@ func TestPreRunStageDecisionsFollowTheStageIdentity(t *testing.T) {
 				decided++
 			}
 		}
-		if stageDecided == 0 {
+		// Bare git names no operation: its subcommand is decided when reached.
+		if spec.Name == "git" {
+			if stageDecided != 0 {
+				t.Fatalf("bare git was decided as a stage: %+v", all)
+			}
+			umbrellas++
+		} else if stageDecided == 0 {
 			t.Fatalf("%q ran without any pre-run stage decision (decisions=%+v)", spec.Name, all)
 		}
 		if entryDecisions >= 0 && entryCount != entryDecisions {
@@ -101,7 +107,7 @@ func TestPreRunStageDecisionsFollowTheStageIdentity(t *testing.T) {
 		}
 		entryDecisions = entryCount
 	}
-	if checked == 0 || decided < checked {
+	if checked == 0 || decided < checked-umbrellas {
 		t.Fatalf("%d reached stages ran, %d decided before the run", checked, decided)
 	}
 	for _, mustCheck := range []string{"ls", "pwd"} {

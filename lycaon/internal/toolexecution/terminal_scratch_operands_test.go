@@ -315,8 +315,17 @@ func TestFP02RetiredVariableRefusesBeforeEffectAcrossAllThreeTools(t *testing.T)
 			if !handlerRan {
 				t.Fatalf("%s active neighbor $my_app_2 did not reach handler", toolName)
 			}
-			if gotCmd != `cat "$my_app_2/config.json"` {
-				t.Fatalf("%s command = %q", toolName, gotCmd)
+			// The host resolves the address for a command; a terminal's shell
+			// resolves it itself.
+			want := `cat "$my_app_2/config.json"`
+			if toolName != "terminal_open" {
+				want = `cat "` + filepath.Join(dir2, "config.json") + `"`
+			}
+			if gotCmd != want {
+				t.Fatalf("%s command = %q, want %q", toolName, gotCmd, want)
+			}
+			if orig["command"] != `cat "$my_app_2/config.json"` {
+				t.Fatalf("%s requested command mutated: %q", toolName, orig["command"])
 			}
 		})
 	}
