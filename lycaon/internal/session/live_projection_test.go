@@ -421,7 +421,13 @@ func TestPhaseGuidanceIsDeliveredOnTheNextModelCall(t *testing.T) {
 	if again, err := mgr.Coordinator.Guidance.TakePhase(t.Context(), sess.ID); err != nil || len(again) != 0 {
 		t.Fatalf("second take = %+v %v, want the guidance delivered once", again, err)
 	}
-	if got, ok := kicks.PeekPendingKickID(sess.ID); !ok || got != staged {
-		t.Fatalf("the kick staged for the turn start = %q %v", got, ok)
+	openings := 0
+	for _, m := range storedMsgs {
+		if m.HostSignalID == anchor.ComposeDone.String() && m.Content != phaseGuidance {
+			openings++
+		}
+	}
+	if got, ok := kicks.PeekPendingKickID(sess.ID); ok || openings != 1 {
+		t.Fatalf("the kick staged for the turn start was delivered %d times, still pending %q: %+v", openings, got, storedMsgs)
 	}
 }
