@@ -2,6 +2,7 @@ package worker_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
@@ -18,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -48,10 +50,10 @@ func TestTaskToolWorkflowWorkSuppliesOmittedFields(t *testing.T) {
 				Scope: &api.TaskScope{Mode: api.TaskScopeModeRead, Paths: []string{"internal/**"}},
 			}, true, nil
 		},
-		BindWorkflowTask: func(_ context.Context, _ tools.ToolContext, workID string, _ *api.WorkerTask) error {
+		Workflow: bindWorkflow(func(_ context.Context, _ tools.ToolContext, workID string, _ *api.WorkerTask) error {
 			boundWorkID = workID
 			return nil
-		},
+		}),
 	})
 	_, err := reg.Run(t.Context(), "task", map[string]any{
 		"brief": taskBrief("trace the subsystem"), "workflow_work_id": "leg-2",
@@ -97,7 +99,7 @@ func taskTool(t *testing.T, sqlDB *db.Store, wrap func(worker.WorkerQueue) worke
 		deps.Plan = plantest.New(t, plantest.Deps(deps.WorkerRecords))
 	}
 	if deps.ComposePrompt == nil {
-		deps.ComposePrompt = func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, _ *api.WorkerTask) (string, error) {
+		deps.ComposePrompt = func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, _ *api.WorkerTask, _ *reviewcoverage.Binding) (string, error) {
 			return brief.Goal, nil
 		}
 	}
@@ -127,6 +129,11 @@ func (c *captureQueue) EnqueueWithTx(
 ) (api.WorkerTask, error) {
 	*c.out = task
 	return c.WorkerQueue.EnqueueWithTx(ctx, projectID, task, write)
+}
+
+func (c *captureQueue) InsertTaskTx(ctx context.Context, tx *sql.Tx, task api.WorkerTask) error {
+	*c.out = task
+	return c.WorkerQueue.InsertTaskTx(ctx, tx, task)
 }
 
 func TestTaskToolDraftScratchSpawnsImplementerWithWorkspacePath(t *testing.T) {

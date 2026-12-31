@@ -13,16 +13,15 @@ import (
 )
 
 type StubDecisionRecorder struct {
-	// DecisionID is the identity the recorder gives the request.
-	DecisionID string
 	Request    api.WorkerDecisionRequest
+	DecisionID string
 	Calls      int
 }
 
 func (s *StubDecisionRecorder) Put(_ context.Context, req api.WorkerDecisionRequest) (api.WorkerDecisionRequest, error) {
 	s.Request = req
-	s.Calls++
 	req.DecisionID = s.DecisionID
+	s.Calls++
 	return req, nil
 }
 

@@ -175,12 +175,16 @@ CREATE TABLE records.workers(worker_id TEXT NOT NULL PRIMARY KEY, name TEXT NOT 
 -- codegen:WorkerRosterWorkspaceState:start
 'shared', 'retained', 'preparing', 'refreshed', 'reset', 'recovering', 'unreadable'
 -- codegen:WorkerRosterWorkspaceState:end
-)), about TEXT, parked_reason TEXT, parked_until TEXT, latest_task_id TEXT, child_session_id TEXT, blueprint_path TEXT, unread_messages INTEGER NOT NULL, attention_rank INTEGER, started_at TEXT, updated_at TEXT, ended_at TEXT);
+)), about TEXT, parked_reason TEXT, parked_until TEXT, latest_task_id TEXT, child_session_id TEXT, blueprint_path TEXT, unread_messages INTEGER NOT NULL, replies_waiting INTEGER NOT NULL, results_ahead INTEGER NOT NULL, brief TEXT, scope TEXT, files TEXT, after_workers TEXT, review_of TEXT, shared_context TEXT, workflow_work_id TEXT, stop TEXT, stop_reason TEXT, outcome TEXT, round INTEGER, attention_rank INTEGER, started_at TEXT, updated_at TEXT, ended_at TEXT);
 CREATE TABLE records.worker_rounds(worker_id TEXT NOT NULL, round INTEGER, seq INTEGER, agent_type TEXT, scope_mode TEXT CHECK(scope_mode IN (
 -- codegen:TaskScopeMode:start
 'read', 'write'
 -- codegen:TaskScopeMode:end
-)), from_actor TEXT, text TEXT, settled INTEGER, changed INTEGER, overlay_id TEXT, needs_reply INTEGER NOT NULL, reply_to TEXT /* JSON array of the seq of every message this one answers, NULL for none; answers to 4: EXISTS (SELECT 1 FROM json_each(reply_to) WHERE value=4) */, reply_state TEXT, result_handle TEXT, created_at TEXT NOT NULL, PRIMARY KEY(worker_id,round,seq));
+)), from_actor TEXT, text TEXT, settled INTEGER, changed INTEGER, overlay_id TEXT, needs_reply INTEGER NOT NULL, reply_to TEXT /* JSON array of the seq of every message this one answers, NULL for none; answers to 4: EXISTS (SELECT 1 FROM json_each(reply_to) WHERE value=4) */, reply_state TEXT, unread INTEGER, read_at TEXT, read_state TEXT, opened_round INTEGER, started_by TEXT, next_round INTEGER, next_refused TEXT CHECK(next_refused IN (
+-- codegen:WorkerRoundNextRefused:start
+'spend_limit', 'workflow_stopped', 'approval_withdrawn', 'results_waiting', 'result_unsealed', 'write_overlap'
+-- codegen:WorkerRoundNextRefused:end
+)), result_handle TEXT, created_at TEXT NOT NULL, PRIMARY KEY(worker_id,round,seq));
 CREATE TABLE records.worker_reports(task_id TEXT NOT NULL PRIMARY KEY, leg_status TEXT NOT NULL, declared_leg_status TEXT CHECK(declared_leg_status IN (
 -- codegen:CompletionLegStatus:start
 'complete', 'partial', 'blocked'

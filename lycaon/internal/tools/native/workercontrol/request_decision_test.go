@@ -96,13 +96,13 @@ func TestRequestDecisionRecords(t *testing.T) {
 	if cmpRec.Calls != 1 || cmpRec.Request.ArtifactID != "" || !slices.Equal(cmpRec.Request.ArtifactIDs, wantIDs) {
 		t.Fatalf("comparison recorder = %+v, want ArtifactIDs=%v", cmpRec, wantIDs)
 	}
-	var cmpReply struct {
+	var compared struct {
 		ArtifactID  string   `json:"artifact_id"`
 		ArtifactIDs []string `json:"artifact_ids"`
 	}
-	testutil.FailErr(t, "decode comparison reply", json.Unmarshal([]byte(cmpOut), &cmpReply))
-	if cmpReply.ArtifactID != "" || !slices.Equal(cmpReply.ArtifactIDs, wantIDs) {
-		t.Fatalf("comparison reply = %+v, want artifact_ids=%v", cmpReply, wantIDs)
+	testutil.FailErr(t, "decode comparison reply", json.Unmarshal([]byte(cmpOut), &compared))
+	if compared.ArtifactID != "" || !slices.Equal(compared.ArtifactIDs, wantIDs) {
+		t.Fatalf("comparison reply = %+v, want artifact_ids=%v", compared, wantIDs)
 	}
 }
 
