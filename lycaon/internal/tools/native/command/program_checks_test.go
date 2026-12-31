@@ -120,18 +120,20 @@ func TestRefusedCheckIsUnverifiable(t *testing.T) {
 // has its verdict, and one that starts a program is refused.
 func TestCheckInAskModeRunsWhatAskModeRuns(t *testing.T) {
 	for source, verdict := range map[string]string{
+		"echo ok | verify":       api.SourceVerdictPassed,
 		"printf ok | verify":     api.SourceVerdictPassed,
 		"/bin/echo ok | verify":  api.SourceVerdictUnverifiable,
 		"verify":                 api.SourceVerdictUnverifiable,
-		"printf ok | verify; ls": api.SourceVerdictPassed,
+		"echo ok | verify; true": api.SourceVerdictPassed,
 	} {
-		f := newCheckFixture(t, "/bin/echo declared")
-		f.Configure = func(tc *tools.ToolContext) {
-			tc.Source.AskMode = true
-			tc.Effects.Out = f.out
-		}
-		if result := f.check(t, source); result.Outcome != verdict {
-			t.Errorf("%s = %+v", source, result)
+		f := newAskComposedFixture(t)
+		f.Runtime.DeclaredCommand = func(string) string { return "/bin/echo declared" }
+		raw, err := f.Call(t, t.Context(), source)
+		testutil.FailErr(t, "run "+source, err)
+		var result command.ProgramOutcome
+		testutil.FailErr(t, "decode "+source, json.Unmarshal([]byte(raw), &result))
+		if result.Outcome != verdict {
+			t.Errorf("%s = %q, refused %+v", source, result.Outcome, result.Refusal)
 		}
 	}
 }
