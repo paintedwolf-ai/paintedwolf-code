@@ -636,6 +636,10 @@ func TestAFailedStepIsNamedByItsProgram(t *testing.T) {
 		named := map[string]bool{}
 		for _, failed := range resp.Settlement.Failed {
 			named[failed.Target.RelPath] = true
+			// A stopped program has its own explanation.
+			if resp.Stop == nil && !strings.Contains(resp.Stderr, failed.Target.RelPath) {
+				t.Errorf("the program's errors do not name %s: %q", failed.Target.RelPath, resp.Stderr)
+			}
 		}
 		next, err := engine.run(t, "next", "pass")
 		if err != nil || !next.CleanCompletion {
